@@ -78,6 +78,7 @@ def test_empty_create_builds_code_workspace_skeleton_and_project_root(workspace)
     assert not list(workspace_dir.rglob("test_*.py"))
     manifest = yaml.safe_load((workspace_dir / "TEST_PROJECT.yaml").read_text(encoding="utf-8"))
     assert manifest["project"]["root"] == ".."
+    assert manifest["source"]["repo"] == "code"
     for path in manifest["assets"].values():
         assert (workspace_dir / path).exists(), path
 

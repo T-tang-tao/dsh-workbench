@@ -12,6 +12,7 @@ import time
 import yaml
 
 from runner.project import MANIFEST_NAME, SUPPORTED_SCHEMA_VERSIONS, WORKSPACE_NAME, load_workspace, project_context
+from workbench.io import write_yaml
 
 _RESERVED = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", re.I)
 
@@ -374,6 +375,11 @@ def create_project(workspace, payload):
                 (stage / "code").mkdir(parents=True)
                 (stage / "code" / "README.md").write_text(
                     f"# {name.strip()}\n\n在此放置项目源码与工程规则。\n", encoding="utf-8")
+                # 清单里的源码目录指向同一项目根下的 code/，资产仍留在 workspace/。
+                manifest_path = stage_assets / MANIFEST_NAME
+                manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+                manifest.setdefault("source", {})["repo"] = "code"
+                write_yaml(manifest_path, manifest)
             # 暂存目录在工作区之外，先按「暂存位置」自检；落到最终位置后再按
             # 工作区根做包含性校验（见下方 _preview(asset_dir, path.parent)）。
             _preview(stage_assets)

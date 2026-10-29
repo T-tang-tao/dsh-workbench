@@ -2,7 +2,7 @@
     - id: dev-workbench
       name: dsh-dev-workbench
       config:
-        workspaceRoot: ''
+        workspaceRoot: 'project'
         pythonExecutable: python
     - id: preset-requirement-engineer
       name: '@deepseek-ai/dsh-agent-preset'

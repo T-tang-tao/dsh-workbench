@@ -38,7 +38,7 @@ status: active
 
 `ProjectView.projectRoot` 返回解析后的项目根绝对路径。交给 Agent 的 prompt 必须写明「项目根目录：<绝对路径>」；创建 DSH 会话时使用项目根作为 workspace，使 Agent 会话 cwd 为项目根并能同时看到 `code/` 与 `workspace/`。Agent 执行记录按工作区根或当前项目根识别宿主会话，旧资产目录 cwd 不再作为新会话的期望值。
 
-脚手架项目统一采用 `<项目>/{code,workspace}`：`code` 放源码与工程规则，`workspace` 放需求、方案、用例、自动化、数据和报告。新建空项目默认落在工作区根下的 `<项目>/`，生成 `code/` 说明目录与 `workspace/{TEST_PROJECT.yaml,docs/功能模块,testcases,automation,test_data,reports}`，清单写 `project.root: ".."`。`source.repo` 相对项目根解析，用于连接 `code/`；`source.remote.url` 与 `source.remote.branch` 继续描述源码仓库。
+脚手架项目统一采用 `<项目>/{code,workspace}`：`code` 放源码与工程规则，`workspace` 放需求、方案、用例、自动化、数据和报告。新建空项目默认落在工作区根下的 `<项目>/`，生成 `code/` 说明目录与 `workspace/{TEST_PROJECT.yaml,docs/功能模块,testcases,automation,test_data,reports}`，清单写 `project.root: ".."` 与 `source.repo: code`。`source.repo` 相对项目根解析，用于连接 `code/`；`source.remote.url` 与 `source.remote.branch` 继续描述源码仓库。
 
 ## 使用反馈与问题转需求（2026-10-23）
 

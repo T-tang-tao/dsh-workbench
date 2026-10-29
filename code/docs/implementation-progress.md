@@ -797,3 +797,34 @@ order-center 资产项目（prefix `ORDER_CENTER`）接入后，驾驶舱出现�
 - `pnpm pack:plugin` → `tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz`；`node tools/check-package.mjs` → `package: 230 files, 10 Skills; 0 errors`。
 - runtime CLI 自检（`--workspace F:\AgentWork\dsh-base\project --project dsh-workbench`）：`workspace` 返回 `workspaceRoot=F:\AgentWork\dsh-base\project`、`project.path=...\dsh-workbench\workspace`、`projectRoot=...\dsh-workbench`、`projectsRoot="."`；`assets`、`preview-project`、`audit` 均 exit 0，`audit` 返回 `"status": "PASS"`，errors/warnings 为空。
 - 真实 Web 验收（3094 test Profile）见本文件后续记录。
+
+## 2026-10-30 脚手架拆分收尾与真实安装验收
+
+### 变更范围
+
+本轮完成 dsh-base / dsh-workbench 两层仓库拆分的收尾，并补两处实现缺口。
+
+### 一、默认工作区被配置覆盖
+
+- `cordis.patch.yml` 里 `workspaceRoot: ''` 会覆盖配置 schema 的默认值 `project`，导致新装 Profile 的「项目配置」页显示「尚未配置测试资产工作区」。改为 `workspaceRoot: 'project'`，与 schema 默认值一致，相对路径仍由 Host 进程 cwd 解析。
+
+### 二、新建项目清单写 `source.repo: code`
+
+- `create_project` 生成 `<项目>/{code,workspace}` 骨架时，清单除 `project.root: ".."` 外一并写 `source.repo: code`，使「源码目录 = code/」在新建项目上直接成立（此前只对已登记项目成立）。
+- 补单测断言 `manifest["source"]["repo"] == "code"`。
+
+### 三、验证
+
+- `pnpm verify`（cwd `code/`）→ exit 0：typecheck + 24 个测试文件 **233 项测试**全部通过 + build + `check-client`（`client delivery: ModuleLoader activation and stylesheet cleanup passed`）。
+- `python -m pytest tests/python -q`（cwd `code/`）→ **434 passed, 1 skipped**。
+  - 说明：未设 `PYTHONIOENCODING` 时，`tests/python/test_lint_requirements.py` 有 3 项失败（子进程中文 stdout 在 GBK 控制台下被解码成乱码，断言里的中文子串匹配不上）。该失败与本次改动无关——`git stash` 后同样复现；设 `PYTHONIOENCODING=utf-8` 后 5 项全部通过。
+- `pnpm pack:plugin` → `tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz`；`node tools/check-package.mjs` → `package: 230 files, 10 Skills; 0 errors`。
+- 插件重装核对：test Profile 已安装包与源码工程逐文件 SHA256 一致——`cordis.patch.yml` `3D0F2575…`、`runtime/dev_workbench/projects.py` `F960B07F…`、`lib/host.js` `505942EE…`、`lib/client.js` `57D295EF…`、`lib/client.css` `8DA1303A…`。
+- runtime CLI 自检（`--workspace F:\AgentWork\dsh-base\project --project dsh-workbench`）：`workspace` 返回 `workspaceRoot=F:\AgentWork\dsh-base\project`、`projectRoot=F:\AgentWork\dsh-base\project\dsh-workbench`、`projectsRoot="."`；`assets` 退出 0；`preview-project`（`path=dsh-workbench/workspace`）退出 0，warnings 为空。
+
+### 四、真实 Web 验收（3094 test Profile，cwd = `F:\AgentWork\dsh-base`）
+
+- 「项目配置」页：资产工作区根（只读，绝对路径）= `F:\AgentWork\dsh-base\project`；已登记项目 `dsh-workbench`，项目根目录 = `F:\AgentWork\dsh-base\project\dsh-workbench`；默认项目目录 = `.`。
+- 「新建空项目」（经 runtime CLI `create-project`，与 UI 同一 Python 代码路径）：生成 `project/<新项目>/{code/README.md, workspace/{TEST_PROJECT.yaml, docs/功能模块/*, testcases/{workflows,ui,perf}, automation/*, test_data/env-test.yaml, reports/}}`，清单写 `project.root: ".."` 并自动登记进 `DEV_WORKSPACE.yaml`。
+- Agent 任务：「准备 Agent 任务」草稿 prompt 真实包含 `项目根目录：F:\AgentWork\dsh-base\project\dsh-workbench`；点「交给 Agent」后真实创建会话并投递 prompt，DSH workspace 记录（`storages/workspace.json` → `workspaces`，id `4ae3e707-200d-45d7-8721-1ad8862ba53d`）的 path = `F:\AgentWork\dsh-base\project\dsh-workbench`，即**会话 cwd = 项目根**，Agent 同时可见 `code/` 与 `workspace/`。
+  - 该次会话最终因 DeepSeek 账号 **QUOTA 额度用尽**失败，属账号侧限制，与本次工作区改造无关。
