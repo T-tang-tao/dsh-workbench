@@ -15,7 +15,7 @@ import { Changes } from '../../src/client/modules/Changes.js'
 import { Workbench } from '../../src/client/Workbench.js'
 import { domains, domainDefinition, legacyPanels, legacyTarget, needsEnvironment, sectionDefinition } from '../../src/client/navigation.js'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { WorkbenchConfig } from '../../src/client/Settings.js'
+import type { WorkbenchConfig } from '../../src/client/modules/ConnectionSettings.js'
 import type { AgentServices } from '../../src/client/agent.js'
 import type { DomainId } from '../../src/client/navigation.js'
 import type { ModuleProps } from '../../src/client/ui.js'
@@ -23,6 +23,17 @@ import { requirementTask } from '../../src/client/requirementTasks.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
 
 const ok = <T>(value: T) => Promise.resolve({ ok: true as const, value })
+/** 配置表单的最小可用替身；getSnapshot 必须返回稳定引用，否则 useSyncExternalStore 会判定快照一直在变。 */
+function fakeForm(value: WorkbenchConfig = { workspaceRoot: 'project', pythonExecutable: 'python' }): ConfigForm<WorkbenchConfig> {
+  const snapshot = { status: 'ready' as const, value, base: undefined, user: undefined, revision: 1, writable: true }
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: () => () => {},
+    mutate: async () => true,
+    set: async () => true,
+    unset: async () => true,
+  } as unknown as ConfigForm<WorkbenchConfig>
+}
 /** 与 runtime/dev_workbench/cockpit.py 的真实返回结构一致：未知指标是 null，真实零是 0。 */
 function cockpitSummary(counts: Record<string, number> = {}) {
   const metrics = { requirements: 0, coveredRequirements: 0, acceptanceCriteria: 0, coveredAcceptanceCriteria: 0, highRiskUncovered: 0, functionalCases: 0, automationCases: 0, implementedCases: 0, pendingReviews: 0, apiDefinitions: 0, apiCases: 0, businessScenarios: 0, testPlans: 0, defects: 0, openDefects: 0, openFeedback: 0, openProposals: 0, ...counts }
@@ -108,7 +119,7 @@ describe('test engineer module content', () => {
   it('renders the cockpit as a workspace-wide page without a project context switcher', async () => {
     const { store } = await fixture()
     await store.loadCockpit()
-    const html = renderToStaticMarkup(React.createElement(Workbench, { store, domain: 'cockpit', navigate: () => {}, form: {} as ConfigForm<WorkbenchConfig>, agentServices: {} as AgentServices }))
+    const html = renderToStaticMarkup(React.createElement(Workbench, { store, domain: 'cockpit', navigate: () => {}, form: fakeForm(), agentServices: {} as AgentServices }))
     expect(html).toContain('全局概览')
     expect(html).not.toContain('aria-label="当前项目"')
     expect(html).not.toContain('准备 Agent 任务')
@@ -301,7 +312,7 @@ describe('requirement handoff', () => {
 })
 
 describe('domain navigation', () => {
-  const render = (store: WorkbenchStore, domain: DomainId, section?: Parameters<typeof sectionDefinition>[0]) => renderToStaticMarkup(React.createElement(Workbench, { store, domain, section, navigate: () => {}, form: {} as ConfigForm<WorkbenchConfig>, agentServices: {} as AgentServices }))
+  const render = (store: WorkbenchStore, domain: DomainId, section?: Parameters<typeof sectionDefinition>[0]) => renderToStaticMarkup(React.createElement(Workbench, { store, domain, section, navigate: () => {}, form: fakeForm(), agentServices: {} as AgentServices }))
   const nav = (html: string) => html.match(/<nav[^>]*aria-label="项目与模块导航"[^>]*>([\s\S]*?)<\/nav>/)?.[1] || ''
   const ordered = (text: string, labels: readonly string[]) => {
     const positions = labels.map(label => text.indexOf(label))
@@ -373,6 +384,17 @@ describe('domain navigation', () => {
     expect(html).not.toContain('aria-label="当前测试环境"')
     expect(html).toContain('工作区默认项')
     expect(html).toContain('已登记项目')
+    // 配置入口统一收敛到「项目配置」页：宿主连接设置与存量项目迁移都在这一页。
+    expect(html).toContain('宿主连接设置')
+    expect(html).toContain('资产工作区')
+    expect(html).toContain('Python 解释器')
+    expect(html).toContain('存量项目迁移')
+    expect(html).not.toContain('DSH 设置')
+  })
+  it('keeps the DSH global settings free of a workbench section', async () => {
+    // 回归守卫：插件不再注册 settings.section，配置只走侧栏「项目配置」。
+    const source = await import('node:fs/promises').then(fs => fs.readFile(new URL('../../src/client/index.ts', import.meta.url), 'utf8'))
+    expect(source).not.toContain('settings.section')
   })
   it('keeps legacy panel keys addressable so saved links keep working', async () => {
     const { store } = await fixture()

@@ -828,3 +828,38 @@ order-center 资产项目（prefix `ORDER_CENTER`）接入后，驾驶舱出现�
 - 「新建空项目」（经 runtime CLI `create-project`，与 UI 同一 Python 代码路径）：生成 `project/<新项目>/{code/README.md, workspace/{TEST_PROJECT.yaml, docs/功能模块/*, testcases/{workflows,ui,perf}, automation/*, test_data/env-test.yaml, reports/}}`，清单写 `project.root: ".."` 并自动登记进 `DEV_WORKSPACE.yaml`。
 - Agent 任务：「准备 Agent 任务」草稿 prompt 真实包含 `项目根目录：F:\AgentWork\dsh-base\project\dsh-workbench`；点「交给 Agent」后真实创建会话并投递 prompt，DSH workspace 记录（`storages/workspace.json` → `workspaces`，id `4ae3e707-200d-45d7-8721-1ad8862ba53d`）的 path = `F:\AgentWork\dsh-base\project\dsh-workbench`，即**会话 cwd = 项目根**，Agent 同时可见 `code/` 与 `workspace/`。
   - 该次会话最终因 DeepSeek 账号 **QUOTA 额度用尽**失败，属账号侧限制，与本次工作区改造无关。
+## 2026-10-30 配置入口收敛到侧栏「项目配置」页
+
+### 问题
+
+插件此前向 DSH 全局设置注册 `settings.section`（「开发工作台」分区），把资产工作区根、Python 解释器、默认项目与默认项目目录、存量项目迁移分散在两个入口；且「默认项目目录」既能在 DSH 设置改、又能从「项目配置」页改，两个可编辑入口会互相覆盖。
+
+### 变更
+
+### 一、移除 DSH 全局设置分区
+
+- 删除 `src/client/index.ts` 中的 `settings.section` 注册行与 `src/client/Settings.tsx`；插件不再出现在 DSH 全局设置页。
+- 新增 `src/client/modules/ConnectionSettings.tsx`：导出 `WorkbenchConfig { workspaceRoot, pythonExecutable }` 与连接设置表单组件，只写宿主 `ConfigForm`，回显解析后的工作区绝对路径。`useSyncExternalStore` 补第三个参数 `getServerSnapshot`，避免 React 服务端渲染报 "Missing getServerSnapshot"。
+- 删除无引用的死代码 `src/client/modules/WorkspaceConfig.tsx`、`src/client/modules/Environments.tsx`。
+- `src/client/Workbench.tsx` 的渲染分支把 `activeSection === 'config'` 提到「工作区未配置」空状态**之前**：工作区没配好时「项目配置」页仍可打开并修路径，否则用户在界面里无法自救；其余子页保持空状态引导，空状态文案改为「请在侧栏「项目配置」中维护资产工作区目录与 Python 解释器。」。
+
+### 二、配置归位到「项目配置」页
+
+`src/client/modules/ProjectConfig.tsx` 重写为五张卡片：宿主连接设置 → 工作区默认项 → 存量项目迁移 → 已登记项目 → 环境管理。
+
+- 工作区默认项写 `DEV_WORKSPACE.yaml`；空串是「清除」语义（传 `undefined` 会在 JSON 序列化时被丢掉，反而清除不了）。
+- 存量项目迁移的目标取**已保存**的 `projectsRoot`，不用未落盘的输入去搬文件。
+
+### 三、`projectsRoot` 唯一真相源归到清单
+
+- 宿主插件 `Config` 与 schema 删除 `projectsRoot`（schema 行尾保持 `...volatile()})`）；`snapshot()` 与 `RuntimeConfig` 同步去掉该字段。
+- `createProject` 不再向运行时注入 `projectsRoot`，新建项目落点由 `DEV_WORKSPACE.yaml` 决定；`ProjectCreateRequest.projectsRoot` 仅保留为单次调用的显式覆盖。
+- `src/client/navigation.ts` 更新 config 域与 section 的描述文案。
+
+### 四、验证
+
+- `pnpm verify`（cwd `code/`）→ exit 0：typecheck + 24 个测试文件 **235 项测试**全部通过 + build + `check-client`（`client delivery: ModuleLoader activation and stylesheet cleanup passed`）。
+  - 新增 2 项测试：config 域断言「宿主连接设置 / 资产工作区 / Python 解释器 / 存量项目迁移」存在且不含「DSH 设置」；回归守卫读 `src/client/index.ts` 断言不含 `settings.section`；host 侧新增断言 `create-project` payload 不含 `projectsRoot`。
+- `python -m pytest tests/python -q`（cwd `code/`）→ **434 passed, 1 skipped**，与基线一致。
+- `pnpm pack:plugin` → `tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz`；`node tools/check-package.mjs` → `package: 232 files, 10 Skills; 0 errors`。
+- dsh-base 侧 `pnpm verify` → exit 0；`pnpm prechange` → `96 documents, 490 relative links, 6 JS files, 5 contracts, 77 temp paths; 0 errors`。dsh-base 本轮无代码改动（`project/` 已整体 gitignore）。

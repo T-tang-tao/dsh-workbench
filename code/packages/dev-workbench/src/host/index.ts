@@ -25,8 +25,8 @@ export type * from '../shared/api.ts'
 
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
-export interface Config { workspaceRoot:Volatile<string>; pythonExecutable:Volatile<string>; projectsRoot:Volatile<string> }
-export const Config=schema.object({workspaceRoot:schema.string().default('project').description('Asset workspace root containing DEV_WORKSPACE.yaml; a relative path resolves against the DSH process cwd').volatile(),pythonExecutable:schema.string().default('python').description('Python executable (absolute path or PATH name)').volatile(),projectsRoot:schema.string().default('').description('Default directory for new project folders; empty falls back to the workspace root').volatile()})
+export interface Config { workspaceRoot:Volatile<string>; pythonExecutable:Volatile<string> }
+export const Config=schema.object({workspaceRoot:schema.string().default('project').description('Asset workspace root containing DEV_WORKSPACE.yaml; a relative path resolves against the DSH process cwd').volatile(),pythonExecutable:schema.string().default('python').description('Python executable (absolute path or PATH name)').volatile()})
 const packageRoot=dirname(createRequire(import.meta.url).resolve('dsh-dev-workbench/package.json'))
 const commandSchema=z.object({executable:z.string(),argv:z.array(z.string()),cwd:z.string(),display:z.string()})
 const taskSchema=z.object({taskId:z.string(),runId:z.string(),projectId:z.string(),env:z.string(),suite:z.string(),status:z.string(),createdAt:z.string(),finishedAt:z.string(),outputDir:z.string(),workspaceRoot:z.string(),archiveComplete:z.boolean(),effectivePass:z.boolean(),message:z.string(),exitCode:z.number().nullable(),command:commandSchema,config:z.object({workspaceRoot:z.string(),pythonExecutable:z.string(),runtimeRoot:z.string()}),logPath:z.string(),cancelRequested:z.boolean()})
@@ -62,7 +62,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   private snapshot():RuntimeConfig{
     const workspaceRoot=this.config.workspaceRoot.get()
-    return {workspaceRoot:workspaceRoot.trim()?resolve(workspaceRoot):workspaceRoot,pythonExecutable:this.config.pythonExecutable.get(),runtimeRoot:join(packageRoot,'runtime'),projectsRoot:this.config.projectsRoot.get()}
+    return {workspaceRoot:workspaceRoot.trim()?resolve(workspaceRoot):workspaceRoot,pythonExecutable:this.config.pythonExecutable.get(),runtimeRoot:join(packageRoot,'runtime')}
   }
   private cacheScope(config:RuntimeConfig,projectId:string):string{return JSON.stringify([config.workspaceRoot,projectId])}
   /** Share one filesystem walk while a read burst starts; never memoize a completed walk. */
@@ -263,9 +263,8 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('createProject')
   async createProject(request:ProjectCreateRequest):Promise<WorkspaceView>{
-    // projectsRoot 优先取自工作区持久化配置，其次宿主配置，最后请求体；显式 path 仍然优先。
-    const projectsRoot=request.projectsRoot || this.config.projectsRoot?.get() || ''
-    return this.projectMutation('create-project',projectsRoot.trim()?{...request,projectsRoot}:request)
+    // 默认项目目录以 DEV_WORKSPACE.yaml 为唯一真相源；请求体里的 projectsRoot 只是单次调用的显式覆盖。
+    return this.projectMutation('create-project',request)
   }
   @Remote('updateWorkspaceConfig')
   async updateWorkspaceConfig(request:WorkspaceConfigWrite):Promise<WorkspaceView>{

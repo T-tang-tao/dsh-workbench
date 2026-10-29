@@ -260,6 +260,7 @@
 .twb-settings-note { display: flex; gap: 9px; margin-top: 23px; padding: 12px 14px; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-soft); color: var(--twb-muted); font-size: 12px; line-height: 1.8; }
 .twb-settings-note > span { color: var(--twb-accent); font-weight: 650; }
 .twb-settings-note code { font-size: 11px; }
+.twb-card > .twb-settings-form { padding: 16px; border: 0; background: transparent; }
 .twb-settings-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--twb-border); }
 .twb-settings-footer > div { display: flex; align-items: center; gap: 8px; }
 .twb-save-state { color: var(--twb-muted); font-size: 12px; }
@@ -516,7 +517,6 @@
 .twb-check-result > div { margin-top: 14px; }
 .twb-check-result ul { padding-left: 20px; margin: 7px 0; }
 .twb-check-result pre { max-height: 300px; overflow: auto; padding: 15px; background: var(--twb-soft); }
-.twb-connection-settings > .twb-settings { max-width: none; padding: 23px; }
 .twb-pad { padding: 16px; }
 .twb-asset-warnings { margin-top: 18px; padding: 14px; border: 1px solid var(--twb-border); border-radius: 6px; color: var(--twb-muted); font-size: 12px; }
 .twb-asset-warnings summary { cursor: pointer; }

@@ -1,6 +1,6 @@
 import { join, resolve } from 'node:path'
 import type { CommandView, CollectRequest, RunRequest } from '../shared/api.ts'
-export interface RuntimeConfig { workspaceRoot: string; pythonExecutable: string; runtimeRoot: string; projectsRoot?: string }
+export interface RuntimeConfig { workspaceRoot: string; pythonExecutable: string; runtimeRoot: string }
 function value(text: string, label: string): string {
   if(typeof text !== 'string' || !text.trim() || text.includes('\0')) throw new Error(`${label} is required`)
   return text

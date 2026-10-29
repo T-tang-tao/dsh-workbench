@@ -28,7 +28,7 @@ it('resolves a relative workspace root against the host process cwd before query
   const absolute=mkdtempSync(join(process.cwd(),'.tmp-workspace-'))
   writeFileSync(join(absolute,'DEV_WORKSPACE.yaml'),'schema_version: 2\nprojects: {}\n')
   try {
-    Object.assign(f.target,{config:{workspaceRoot:{get:()=> basename(absolute)},pythonExecutable:{get:()=> 'python'},projectsRoot:{get:()=> '.'}}})
+    Object.assign(f.target,{config:{workspaceRoot:{get:()=> basename(absolute)},pythonExecutable:{get:()=> 'python'}}})
     await f.target.workspace(new AbortController().signal)
     expect(f.query).toHaveBeenCalledWith('workspace',[],expect.any(AbortSignal),expect.objectContaining({workspaceRoot:resolve(process.cwd(),basename(absolute))}))
   } finally { rmSync(absolute,{recursive:true,force:true}) }
@@ -37,7 +37,7 @@ it('resolves a relative workspace root against the host process cwd before query
 it('reports the resolved absolute path when the workspace manifest is missing',async()=>{
   const f=fixture()
   delete (f.target as unknown as {snapshot?:()=>unknown}).snapshot
-  Object.assign(f.target,{config:{workspaceRoot:{get:()=> 'project'},pythonExecutable:{get:()=> 'python'},projectsRoot:{get:()=> '.'}}})
+  Object.assign(f.target,{config:{workspaceRoot:{get:()=> 'project'},pythonExecutable:{get:()=> 'python'}}})
   const view=await f.target.workspace(new AbortController().signal)
   expect(view.configured).toBe(false)
   expect(view.message).toContain(resolve(process.cwd(),'project'))
@@ -50,6 +50,14 @@ it('delegates lifecycle mutations through the same stdin CLI contract and reject
   expect(f.query).toHaveBeenCalledWith('create-project',['--input'],expect.any(AbortSignal),expect.objectContaining({workspaceRoot:'C:/workspace'}),expect.objectContaining({id:'new',expectedRevision:'one'}))
   await expect(f.target.removeProject({...removal,workspaceRoot:'C:/other'})).rejects.toThrow(/workspace|工作区/i)
   expect(f.query.mock.calls.some(([action])=>action==='remove-project')).toBe(false)
+})
+
+it('lets the workspace manifest decide where a new project lands',async()=>{
+  // 默认项目目录的唯一真相源是 DEV_WORKSPACE.yaml：宿主配置不再注入 projectsRoot。
+  const f=fixture()
+  await f.target.createProject({...removal,id:'new',name:'New'})
+  const call=f.query.mock.calls.find(([action])=>action==='create-project')
+  expect(call?.[4]).not.toHaveProperty('projectsRoot')
 })
 
 it('blocks removing a project until saving finishes and rejects new writes while removing',async()=>{

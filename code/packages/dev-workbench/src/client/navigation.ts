@@ -88,10 +88,10 @@ const domainList: readonly DomainDefinition[] = [
     id: 'config',
     key: 'dev-workbench-config',
     label: '项目配置',
-    description: '工作区级默认项、迁移入口与环境管理。',
+    description: '连接设置、工作区默认项、存量项目迁移与环境管理。',
     icon: Settings2,
     sections: [
-      { id: 'config', label: '项目配置', description: '维护默认项目与项目目录，迁移入口在 DSH 设置 → 开发工作台。' },
+      { id: 'config', label: '项目配置', description: '维护资产工作区、Python 解释器、默认项目与默认项目目录，并预览与执行存量项目迁移。' },
     ],
   },
 ]

@@ -12,7 +12,7 @@ import contribution from 'dsh-dev-workbench/remote'
 import { Workbench } from './Workbench.js'
 import { WorkbenchStore } from './store.js'
 import { domains, domainDefinition, domainOf, firstSection, legacyPanels, legacyTarget, type DomainId, type SectionId } from './navigation.js'
-import { Settings, type WorkbenchConfig } from './Settings.js'
+import type { WorkbenchConfig } from './modules/ConnectionSettings.js'
 import styles from './styles.css'
 
 /** The namespace is mounted before its own dependency scope can activate. */
@@ -53,6 +53,5 @@ export function apply(ctx: Context): void {
     legacyPanels.forEach(legacy => {
       scoped.slots.inject('main', () => scoped.slots.register({ name: 'main', key: legacy.key }, () => React.createElement(Workbench, { store, domain: legacy.domain, section: legacy.section, navigate, form, agentServices })))
     })
-    scoped.slots.inject('settings.section', () => scoped.slots.register({ name: 'settings.section', id: 'dev-workbench', label: '开发工作台', order: 60 }, () => React.createElement(Settings, { form, api })))
   })
 }
