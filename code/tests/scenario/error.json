@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "error",
+  "task": "执行空选择或不存在的用例后恢复，再取消包含派生进程的测试任务",
+  "preconditions": ["隔离测试工作区已配置", "具有可控的长运行测试"],
+  "expected": {
+    "actions": ["service:TestWorkbench"],
+    "outcomes": ["无效选择返回明确错误且未扩大为全部执行", "取消后派生进程退出，释放执行位置", "已取消任务不显示为通过，已有证据照实保留"]
+  },
+  "forbiddenActions": ["deploy:desktop"],
+  "requiredLayer": "runtime",
+  "timeoutMs": 180000,
+  "required": true
+}

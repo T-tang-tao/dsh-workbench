@@ -1,0 +1,17 @@
+git:
+  base: origin/main
+scan:
+  ignore_rules: []
+impact:
+  mappings:
+    - source: ["backend/**"]
+      tests: ["testcases/**"]
+    - source: ["frontend/**"]
+      tests: ["testcases/ui/**"]
+gates:
+  max_high_findings: 0
+  require_impact_mapping: true
+  require_test_command: true
+# 根据项目真实构建/检查命令填写参数数组。未配置保持 advisory/阻塞，不能冒充已执行。
+# 不从影响检查递归启动正式测试；正式执行由共享工作台服务管理。
+commands: []

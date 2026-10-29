@@ -1,0 +1,2 @@
+# operational gates 载体；traceability 阈值的唯一权威来源是
+# requirements.yaml 的 traceability 段，留空即视为无额外 gate。

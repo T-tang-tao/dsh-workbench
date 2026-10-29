@@ -1,0 +1,196 @@
+apis:
+- id: getDocumentAgentConfig
+  name: Query template prompt and binding configuration
+  module: document-agent-config
+  method: GET
+  path: /api/dev-workbench/document-agent/config
+  requestSchemaJson: '{"type": "object", "properties": {}}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: saveDocumentAgentDraftVersion
+  name: Save immutable draft version with expectedRevision
+  module: document-agent-config
+  method: POST
+  path: /api/dev-workbench/document-agent/configs/draft
+  requestSchemaJson: '{"type": "object", "properties": {"_json": {"type": "object"}},
+    "required": ["_json"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: setDocumentAgentConfigStatus
+  name: Enable disable or activate a config version
+  module: document-agent-config
+  method: POST
+  path: /api/dev-workbench/document-agent/configs/status
+  requestSchemaJson: '{"type": "object", "properties": {"_json": {"type": "object"}},
+    "required": ["_json"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: copyDocumentAgentConfig
+  name: Copy a template or prompt into another scope
+  module: document-agent-config
+  method: POST
+  path: /api/dev-workbench/document-agent/configs/copy
+  requestSchemaJson: '{"type": "object", "properties": {"_json": {"type": "object"}},
+    "required": ["_json"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: saveDocumentAgentBinding
+  name: Save exact project taskType role binding
+  module: document-agent-binding
+  method: POST
+  path: /api/dev-workbench/document-agent/bindings
+  requestSchemaJson: '{"type": "object", "properties": {"_json": {"type": "object"}},
+    "required": ["_json"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: previewDocumentAgentTask
+  name: Resolve and freeze candidate config in preview
+  module: document-agent-task
+  method: POST
+  path: /api/dev-workbench/document-tasks/preview
+  requestSchemaJson: '{"type": "object", "properties": {"_json": {"type": "object"}},
+    "required": ["_json"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: createDocumentAgentTask
+  name: Persist task and frozen input before session creation
+  module: document-agent-task
+  method: POST
+  path: /api/dev-workbench/document-tasks
+  requestSchemaJson: '{"type": "object", "properties": {"_json": {"type": "object"}},
+    "required": ["_json"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: getAgentDocumentTask
+  name: Read task state and frozen config
+  module: document-agent-task
+  method: GET
+  path: /api/dev-workbench/agent-tasks/{taskId}
+  requestSchemaJson: '{"type": "object", "properties": {"_path": {"type": "object",
+    "properties": {"taskId": {"type": "string"}}, "required": ["taskId"]}}, "required":
+    ["_path"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: confirmAgentTaskDispatch
+  name: Persist sessionId after confirmed dispatch
+  module: document-agent-task
+  method: POST
+  path: /api/dev-workbench/agent-tasks/{taskId}/dispatch
+  requestSchemaJson: '{"type": "object", "properties": {"_path": {"type": "object",
+    "properties": {"taskId": {"type": "string"}}, "required": ["taskId"]}, "_json":
+    {"type": "object"}}, "required": ["_path", "_json"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: cancelAgentDocumentTask
+  name: Cancel an active document task
+  module: document-agent-task
+  method: POST
+  path: /api/dev-workbench/agent-tasks/{taskId}/cancel
+  requestSchemaJson: '{"type": "object", "properties": {"_path": {"type": "object",
+    "properties": {"taskId": {"type": "string"}}, "required": ["taskId"]}, "_json":
+    {"type": "object"}}, "required": ["_path", "_json"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: retryAgentDocumentTask
+  name: Retry using frozen or latest config
+  module: document-agent-task
+  method: POST
+  path: /api/dev-workbench/agent-tasks/{taskId}/retry
+  requestSchemaJson: '{"type": "object", "properties": {"_path": {"type": "object",
+    "properties": {"taskId": {"type": "string"}}, "required": ["taskId"]}, "_json":
+    {"type": "object"}}, "required": ["_path", "_json"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: failAgentDocumentTask
+  name: Dedicated Agent tool records failure
+  module: document-agent-tool
+  method: POST
+  path: /api/dev-workbench/agent-tasks/{taskId}/fail
+  requestSchemaJson: '{"type": "object", "properties": {"_path": {"type": "object",
+    "properties": {"taskId": {"type": "string"}}, "required": ["taskId"]}, "_json":
+    {"type": "object"}}, "required": ["_path", "_json"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: validateAgentDocument
+  name: Validate ATX required sections
+  module: document-agent-tool
+  method: POST
+  path: /api/dev-workbench/agent-documents/validate
+  requestSchemaJson: '{"type": "object", "properties": {"_json": {"type": "object"}},
+    "required": ["_json"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: saveAgentDocument
+  name: Validate and save generated document through dedicated tool
+  module: document-agent-tool
+  method: POST
+  path: /api/dev-workbench/agent-documents/save
+  requestSchemaJson: '{"type": "object", "properties": {"_json": {"type": "object"}},
+    "required": ["_json"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: listGeneratedDocuments
+  name: List generated documents with externalChanged state
+  module: generated-document
+  method: GET
+  path: /api/dev-workbench/generated-documents
+  requestSchemaJson: '{"type": "object", "properties": {}}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: editGeneratedDocument
+  name: Save human edit as a new draft version
+  module: generated-document
+  method: POST
+  path: /api/dev-workbench/generated-documents/{documentId}/versions
+  requestSchemaJson: '{"type": "object", "properties": {"_path": {"type": "object",
+    "properties": {"documentId": {"type": "string"}}, "required": ["documentId"]},
+    "_json": {"type": "object"}}, "required": ["_path", "_json"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: adoptExternalDocumentChange
+  name: Adopt external file change as new version
+  module: generated-document
+  method: POST
+  path: /api/dev-workbench/generated-documents/{documentId}/adopt-external
+  requestSchemaJson: '{"type": "object", "properties": {"_path": {"type": "object",
+    "properties": {"documentId": {"type": "string"}}, "required": ["documentId"]},
+    "_json": {"type": "object"}}, "required": ["_path", "_json"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: reviewGeneratedDocument
+  name: Submit review bound to current document version
+  module: generated-document
+  method: POST
+  path: /api/dev-workbench/generated-documents/{documentId}/review
+  requestSchemaJson: '{"type": "object", "properties": {"_path": {"type": "object",
+    "properties": {"documentId": {"type": "string"}}, "required": ["documentId"]},
+    "_json": {"type": "object"}}, "required": ["_path", "_json"]}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false
+- id: getDocumentAgentCockpit
+  name: Aggregate generated document review and failed task metrics
+  module: document-agent-cockpit
+  method: GET
+  path: /api/dev-workbench/cockpit
+  requestSchemaJson: '{"type": "object", "properties": {}}'
+  responseSchemaJson: '{"200": {"type": "object"}}'
+  source: openapi
+  deprecated: false

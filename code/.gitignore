@@ -1,0 +1,14 @@
+node_modules/
+dist/
+lib/
+coverage/
+.runtime/
+.env
+.env.*
+!.env.example
+tmp/
+.tmp/
+.pytest_cache/
+__pycache__/
+.playwright-cli/
+*.tsbuildinfo

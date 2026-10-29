@@ -1,0 +1,435 @@
+import { createRequire } from 'node:module'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import type { Context, Volatile } from '@deepseek-ai/cordis'
+import schema from '@deepseek-ai/schemastery'
+import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
+import type { Domain } from '@deepseek-ai/dsh-storage-domain'
+import type {} from '@deepseek-ai/dsh-subprocess'
+import type {} from '@deepseek-ai/dsh-tools'
+import { z } from 'zod'
+import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, ProposalRow, ProposalWrite, ProposalUpdate, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView } from '../shared/api.ts'
+import { command, collectArgs, runCommand } from './command.ts'
+import type { RuntimeConfig } from './command.ts'
+import { TaskManager } from './tasks.ts'
+import type { TaskStore } from './tasks.ts'
+import { registerTools } from './tools.ts'
+import { QueryCache } from './query-cache.ts'
+import { projectFingerprint } from './fingerprint.ts'
+import { ProjectOperations, workspaceIdentity } from './project-operations.ts'
+import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.ts'
+export type * from '../shared/api.ts'
+
+declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
+import type {} from '../shared/errors.ts'
+export interface Config { workspaceRoot:Volatile<string>; pythonExecutable:Volatile<string>; projectsRoot:Volatile<string> }
+export const Config=schema.object({workspaceRoot:schema.string().default('project').description('Asset workspace root containing DEV_WORKSPACE.yaml; a relative path resolves against the DSH process cwd').volatile(),pythonExecutable:schema.string().default('python').description('Python executable (absolute path or PATH name)').volatile(),projectsRoot:schema.string().default('').description('Default directory for new project folders; empty falls back to the workspace root').volatile()})
+const packageRoot=dirname(createRequire(import.meta.url).resolve('dsh-dev-workbench/package.json'))
+const commandSchema=z.object({executable:z.string(),argv:z.array(z.string()),cwd:z.string(),display:z.string()})
+const taskSchema=z.object({taskId:z.string(),runId:z.string(),projectId:z.string(),env:z.string(),suite:z.string(),status:z.string(),createdAt:z.string(),finishedAt:z.string(),outputDir:z.string(),workspaceRoot:z.string(),archiveComplete:z.boolean(),effectivePass:z.boolean(),message:z.string(),exitCode:z.number().nullable(),command:commandSchema,config:z.object({workspaceRoot:z.string(),pythonExecutable:z.string(),runtimeRoot:z.string()}),logPath:z.string(),cancelRequested:z.boolean()})
+const tasksDomain=defineDomain({name:'dev_workbench',version:1,tables:{tasks:domainTable(taskSchema)}})
+function errorOf(error:unknown):RemoteError<'dev-workbench/runtime'> {const message=error instanceof Error?error.message:String(error);return new RemoteError('dev-workbench/runtime',message,{message},{cause:error})}
+type QueryCleanupResult={ok:true}|{ok:false;error:unknown}
+
+/** Shared business service for typed Remote and native Agent Tools. */
+export class TestWorkbench extends TypertRemoteService {
+  static inject=['subprocess','storageDomain','tools']
+  private readonly initialization:Promise<void>
+  private manager!:TaskManager
+  private domain?:Domain<typeof tasksDomain>
+  private readonly queries=new Set<AbortController>()
+  private readonly queryCompletions=new Set<Promise<QueryCleanupResult>>()
+  private readonly cache=new QueryCache()
+  private readonly observedTerminalTasks=new Set<string>()
+  private fingerprints?: Map<string,Promise<string>>
+  private closing=false
+  private scheduler?:ReturnType<typeof setTimeout>
+  private readonly scheduledProjects=new Set<string>()
+  private scheduleRunning=false
+  private readonly scheduledAnalyses=new Set<string>()
+  private readonly startedAt=new Date()
+  private projectOperations?:ProjectOperations
+  private uploadOrigins?:Map<string,{config:RuntimeConfig;projectId:string}>
+  constructor(ctx:Context,private readonly config:Config) {
+    super(ctx,'testWorkbench',{namespace:'testWorkbench'})
+    this.initialization=this.initialize()
+    ctx.effect(()=>()=>this.close())
+    ctx.effect(async()=>{await this.initialization;return registerTools(ctx,this,packageRoot)})
+    this.scheduler=setTimeout(()=>{void this.scheduleTick()},1000)
+  }
+  private snapshot():RuntimeConfig{
+    const workspaceRoot=this.config.workspaceRoot.get()
+    return {workspaceRoot:workspaceRoot.trim()?resolve(workspaceRoot):workspaceRoot,pythonExecutable:this.config.pythonExecutable.get(),runtimeRoot:join(packageRoot,'runtime'),projectsRoot:this.config.projectsRoot.get()}
+  }
+  private cacheScope(config:RuntimeConfig,projectId:string):string{return JSON.stringify([config.workspaceRoot,projectId])}
+  /** Share one filesystem walk while a read burst starts; never memoize a completed walk. */
+  private fingerprint(config:RuntimeConfig,projectId:string):Promise<string>{
+    const key=JSON.stringify([config,projectId])
+    const memo=this.fingerprints??=new Map()
+    const running=memo.get(key)
+    if(running)return running
+    const value=projectFingerprint(config,projectId)
+    memo.set(key,value)
+    const settle=()=>{if(memo.get(key)===value)memo.delete(key)}
+    value.then(settle,settle)
+    return value
+  }
+  private invalidate(scope?:string):void{this.cache.invalidate(scope);this.fingerprints?.clear()}
+  private validateWorkspace(workspaceRoot:string):RuntimeConfig {
+    const config=this.snapshot()
+    if(this.closing)throw new Error('Workbench is stopping')
+    if(!config.workspaceRoot.trim()||workspaceIdentity(config.workspaceRoot)!==workspaceIdentity(workspaceRoot))throw new Error('工作区已切换，请刷新项目列表后重试（workspace changed）。')
+    return config
+  }
+  private async registered(config:RuntimeConfig,projectId:string,origin=false):Promise<void> {
+    if(!origin)this.validateWorkspace(config.workspaceRoot)
+    const workspace=await this.query<WorkspaceView>('workspace',[],new AbortController().signal,config)
+    if(!origin)this.validateWorkspace(config.workspaceRoot)
+    if(!workspace.projects.some(project=>project.id===projectId))throw new Error(`项目未登记（not registered）：${projectId}`)
+  }
+  private async projectOperation<T>(config:RuntimeConfig,projectId:string,operation:()=>Promise<T>,mode:boolean|'environment'|'mutation'|'execution'=false,origin=false):Promise<T> {
+    this.projectOperations??=new ProjectOperations()
+    return this.projectOperations.run(config.workspaceRoot,projectId,mode,async()=>{
+      if((mode===true||mode==='environment'||mode==='mutation')&&this.manager?.isBusy(config.workspaceRoot,projectId))throw new Error('项目有正式运行任务（busy），请等待执行及进程清理完成后修改或移除。')
+      await this.registered(config,projectId,origin)
+      return operation()
+    })
+  }
+  private observeTerminal(task:TaskView):TaskView {
+    if(['completed','failed','cancelled','interrupted','orphaned'].includes(task.status) && !this.observedTerminalTasks.has(task.taskId)) {
+      this.observedTerminalTasks.add(task.taskId)
+      this.invalidate(this.cacheScope({...this.snapshot(),workspaceRoot:task.workspaceRoot},task.projectId))
+      if(this.observedTerminalTasks.size>256)this.observedTerminalTasks.delete(this.observedTerminalTasks.values().next().value!)
+    }
+    return task
+  }
+  private async initialize():Promise<void> {
+    this.domain=await this.ctx.storageDomain.open(tasksDomain)
+    const table=this.domain.table('tasks')
+    const store:TaskStore={entries:()=>[...table.entries()].map(([,v])=>v),get:id=>table.get(id),put:task=>table.put(task.taskId,task)}
+    this.manager=new TaskManager(store,spec=>this.ctx.subprocess.spawn(spec),()=>this.snapshot(),executable=>this.ctx.subprocess.resolveExecutable(executable))
+    await this.manager.ready
+  }
+  private async close():Promise<void> {
+    this.closing=true
+    if(this.scheduler)clearTimeout(this.scheduler)
+    this.cache?.close()
+    for(const controller of this.queries)controller.abort()
+    const shutdowns=[
+      this.initialization.then(()=>this.manager.close()),
+      Promise.all([...this.queryCompletions]).then(results=>{
+        const errors=results.flatMap(result=>result.ok?[]:[result.error])
+        if(errors.length)throw new AggregateError(errors,'Query process cleanup failed')
+      }),
+    ]
+    const results=await Promise.allSettled(shutdowns)
+    const errors=results.flatMap(result=>result.status==='rejected'?[result.reason]:[])
+    if(errors.length)throw new AggregateError(errors,'Workbench shutdown incomplete')
+    await this.domain?.close()
+  }
+  private async cachedQuery<T extends object>(action:string,args:string[],projectId:string,signal:AbortSignal,refresh=false):Promise<{value:T;cacheHit:boolean}> {
+    try {
+      if(this.closing)throw new Error('Workbench is stopping')
+      signal.throwIfAborted()
+      const config=this.snapshot()
+      const fingerprint=await this.fingerprint(config,projectId)
+      signal.throwIfAborted()
+      const key=JSON.stringify([config,action,args])
+      return await this.cache.read<T>(key,this.cacheScope(config,projectId),fingerprint,async sharedSignal=>{
+        const result=await this.query<T>(action,args,sharedSignal,{...config})
+        return action==='collect'?{...result,collectedAt:new Date().toISOString()}:result
+      },signal,{refresh,cacheable:result=>!(result as {errors?:string[]}).errors?.length})
+    }catch(error){throw errorOf(error)}
+  }
+  private stateRoot(workspaceRoot=this.snapshot().workspaceRoot):string {
+    const identity=createHash('sha256').update(resolve(workspaceRoot)).digest('hex')
+    return join(homedir(),'.dsh','dev-workbench','state',identity)
+  }
+  private async query<T>(action:string,args:string[],signal:AbortSignal,config=this.snapshot(),input?:Record<string,unknown>):Promise<T> {
+    if(this.closing)throw errorOf(new Error('Workbench is stopping'))
+    const controller=new AbortController();this.queries.add(controller)
+    let complete!:(result:QueryCleanupResult)=>void
+    const completion=new Promise<QueryCleanupResult>(resolve=>{complete=resolve})
+    this.queryCompletions.add(completion)
+    const relay=()=>controller.abort(signal.reason);signal.addEventListener('abort',relay,{once:true});if(signal.aborted)relay()
+    let handle
+    try {
+      config.pythonExecutable=await this.ctx.subprocess.resolveExecutable(config.pythonExecutable,undefined,controller.signal)
+      const spec=command(config,action,args)
+      handle=this.ctx.subprocess.spawn({argv:[spec.executable,...spec.argv],cwd:spec.cwd,stdio:{stdin:input?{data:JSON.stringify(input)}:'ignore',stdout:{maxBytes:4*1024*1024},stderr:{maxBytes:128*1024}},graceMs:1500,signal:controller.signal,env:{PYTHONUTF8:'1',PYTHONUNBUFFERED:'1',TSTWB_STATE_DIR:this.stateRoot(config.workspaceRoot)}})
+      const outcome=await handle.done;handle.terminate();if(!await handle.waitForExit())throw new Error('Query process cleanup incomplete')
+      signal.throwIfAborted()
+      const output=handle.collected.stdout!.readFrom(0)
+      if(output.lossy)throw new Error('Runtime JSON exceeded the 4 MiB protocol limit')
+      let result:T & {errors?:string[]}
+      try{result=JSON.parse(output.text.trim())}catch(error){throw new Error(`Runtime returned invalid JSON: ${error instanceof Error?error.message:String(error)}\n${handle.collected.stderr!.readFrom(0).text}`)}
+      if(outcome.exitCode!==0 && !['check','audit','collect'].includes(action))throw new Error(result.errors?.join('\n')||handle.collected.stderr!.readFrom(0).text||`${action} failed (${outcome.exitCode})`)
+      return result
+    }catch(error){throw errorOf(error)}finally {
+      let cleanup:QueryCleanupResult={ok:true}
+      try {
+        if(handle){handle.terminate();if(!await handle.waitForExit())throw new Error('Query process cleanup incomplete')}
+      }catch(error){cleanup={ok:false,error};throw errorOf(error)}finally {
+        signal.removeEventListener('abort',relay);this.queries.delete(controller)
+        // Preserve failed cleanup results so a later disposer cannot report success.
+        if(cleanup.ok)this.queryCompletions.delete(completion)
+        complete(cleanup)
+      }
+    }
+  }
+  private async scheduleTick():Promise<void> {
+    if(this.closing)return
+    this.scheduler=setTimeout(()=>{void this.scheduleTick()},30_000)
+    if(this.scheduleRunning)return
+    this.scheduleRunning=true
+    const config=this.snapshot()
+    if(!config.workspaceRoot.trim()){this.scheduleRunning=false;return}
+    try {
+      const workspace=await this.query<WorkspaceView>('workspace',[],new AbortController().signal,config)
+      const local=new Date();const now=local.getHours()*60+local.getMinutes()
+      const day=`${local.getFullYear()}-${local.getMonth()}-${local.getDate()}`
+      for(const project of workspace.projects) {
+        const impact=await this.query<ImpactView>('impact',['--project',project.id,'--input'],new AbortController().signal,config,{})
+        const [hour,minute]=impact.source.scheduleTime.split(':').map(Number)
+        const scope=this.cacheScope(config,project.id)
+        const slot=`${scope}:${day}`
+        if(!impact.source.scheduleEnabled||now<hour!*60+minute!||this.scheduledProjects.has(slot)||this.scheduledAnalyses.has(scope))continue
+        this.scheduledAnalyses.add(scope)
+        try {
+          const startedDay=`${this.startedAt.getFullYear()}-${this.startedAt.getMonth()}-${this.startedAt.getDate()}`
+          const startedAtMinutes=this.startedAt.getHours()*60+this.startedAt.getMinutes()
+          const delayed=startedDay===day&&startedAtMinutes>=hour!*60+minute!
+          const result=await this.projectOperation(config,project.id,()=>this.query<ImpactView>('analyze-changes',['--project',project.id,'--input'],new AbortController().signal,config,{delayed}))
+          this.invalidate(scope)
+          if(!result.lastError)this.scheduledProjects.add(slot)
+        }finally{this.scheduledAnalyses.delete(scope)}
+      }
+    }catch{/* Keep the next timer tick available for retry; status is persisted by the Python runtime. */}
+    finally{this.scheduleRunning=false}
+  }
+  private async payload<T>(operation:string,projectId:string,payload:Record<string,unknown>,signal?:AbortSignal,mode:'mutation'|'environment'='mutation',config=this.snapshot(),origin=false,cleanup=false):Promise<T>{
+    await this.initialization
+    try{return await this.projectOperation(config,projectId,async()=>{
+      const result=await this.query<T>(operation,['--project',projectId,'--input'],signal??new AbortController().signal,config,payload)
+      this.invalidate(this.cacheScope(config,projectId))
+      return result
+    },cleanup?false:mode,origin)}catch(error){throw errorOf(error)}
+  }
+  private fileConfig(request:{workspaceRoot?:string}):RuntimeConfig{return request.workspaceRoot===undefined?this.snapshot():this.validateWorkspace(request.workspaceRoot)}
+  private async uploadPayload<T>(operation:string,request:FileUploadRequest):Promise<T>{
+    const origin=this.uploadOrigins?.get(request.uploadId)
+    try {
+      if(origin&&origin.projectId!==request.projectId)throw new Error('上传所属项目不匹配（project changed）。')
+      if(origin&&request.workspaceRoot!==undefined&&workspaceIdentity(origin.config.workspaceRoot)!==workspaceIdentity(request.workspaceRoot))throw new Error('上传所属工作区不匹配（workspace changed）。')
+      const config=origin?{...origin.config}:this.fileConfig(request)
+      // Cleanup only needs the origin binding; it must stay possible while a formal run holds the project.
+      const result=await this.payload<T>(operation,request.projectId,request as unknown as Record<string,unknown>,undefined,'mutation',config,!!origin,operation==='upload-cancel')
+      if(operation==='upload-finish'||operation==='upload-cancel')this.uploadOrigins?.delete(request.uploadId)
+      return result
+    }catch(error){throw errorOf(error)}
+  }
+  @Remote('files')
+  async files(projectId:string,workspaceRoot?:string,signal?:AbortSignal):Promise<FileView>{try{return await this.query('files',['--project',projectId],signal??new AbortController().signal,this.fileConfig({workspaceRoot}))}catch(error){throw errorOf(error)}}
+  @Remote('beginFileUpload')
+  async beginFileUpload(request:FileUploadBeginRequest):Promise<FileUploadSession>{
+    try {
+      const config=this.fileConfig(request)
+      const session=await this.payload<FileUploadSession>('upload-begin',request.projectId,request as unknown as Record<string,unknown>,undefined,'mutation',config)
+      this.uploadOrigins??=new Map();this.uploadOrigins.set(session.uploadId,{config:{...config},projectId:request.projectId})
+      return session
+    }catch(error){throw errorOf(error)}
+  }
+  @Remote('uploadFileChunk')
+  async uploadFileChunk(request:FileUploadChunkRequest):Promise<FileUploadSession>{return this.uploadPayload('upload-chunk',request)}
+  @Remote('finishFileUpload')
+  async finishFileUpload(request:FileUploadRequest):Promise<FileView>{return this.uploadPayload('upload-finish',request)}
+  @Remote('cancelFileUpload')
+  async cancelFileUpload(request:FileUploadRequest):Promise<FileView>{return this.uploadPayload('upload-cancel',request)}
+  @Remote('readFile')
+  async readFile(request:FileReadRequest,signal:AbortSignal):Promise<FileChunk>{try{return await this.query('file-chunk',['--project',request.projectId,'--input'],signal,this.fileConfig(request),request as unknown as Record<string,unknown>)}catch(error){throw errorOf(error)}}
+  @Remote('deleteFile')
+  async deleteFile(request:FileDeleteRequest):Promise<FileView>{try{return await this.payload('delete-file',request.projectId,request as unknown as Record<string,unknown>,undefined,'mutation',this.fileConfig(request))}catch(error){throw errorOf(error)}}
+  @Remote('environments')
+  async environments(projectId:string,workspaceRoot?:string,signal?:AbortSignal):Promise<EnvironmentView>{try{return await this.query('environments',['--project',projectId],signal??new AbortController().signal,this.fileConfig({workspaceRoot}))}catch(error){throw errorOf(error)}}
+  @Remote('environmentDocument')
+  async environmentDocument(projectId:string,id:string,workspaceRoot?:string,signal?:AbortSignal):Promise<EnvironmentDocument>{try{return await this.query('environment-document',['--project',projectId,'--input'],signal??new AbortController().signal,this.fileConfig({workspaceRoot}),{id})}catch(error){throw errorOf(error)}}
+  @Remote('environmentOperation')
+  async environmentOperation(request:EnvironmentWrite):Promise<EnvironmentView>{try{return await this.payload('environment-operation',request.projectId,request as unknown as Record<string,unknown>,undefined,'environment',this.fileConfig(request))}catch(error){throw errorOf(error)}}
+  private async projectMutation(action:string,request:{workspaceRoot:string}):Promise<WorkspaceView>{
+    try {const config=this.validateWorkspace(request.workspaceRoot);return await this.query(action,['--input'],new AbortController().signal,config,request as Record<string,unknown>)}catch(error){throw errorOf(error)}
+  }
+  @Remote('createProject')
+  async createProject(request:ProjectCreateRequest):Promise<WorkspaceView>{
+    // projectsRoot 优先取自工作区持久化配置，其次宿主配置，最后请求体；显式 path 仍然优先。
+    const projectsRoot=request.projectsRoot || this.config.projectsRoot?.get() || ''
+    return this.projectMutation('create-project',projectsRoot.trim()?{...request,projectsRoot}:request)
+  }
+  @Remote('updateWorkspaceConfig')
+  async updateWorkspaceConfig(request:WorkspaceConfigWrite):Promise<WorkspaceView>{
+    await this.initialization
+    try{
+      this.validateWorkspace(request.workspaceRoot)
+      const result=await this.projectMutation('update-workspace-config',request)
+      this.invalidate()
+      return result
+    }catch(error){throw errorOf(error)}
+  }
+  @Remote('previewProject')
+  async previewProject(request:ProjectPreviewRequest):Promise<ProjectPreview>{
+    try {const config=this.validateWorkspace(request.workspaceRoot);return await this.query('preview-project',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)}catch(error){throw errorOf(error)}
+  }
+  @Remote('registerProject')
+  async registerProject(request:ProjectRegisterRequest):Promise<WorkspaceView>{return this.projectMutation('register-project',request)}
+  @Remote('removeProject')
+  async removeProject(request:ProjectRemoveRequest):Promise<WorkspaceView>{
+    await this.initialization
+    try {
+      const config=this.validateWorkspace(request.workspaceRoot)
+      return await this.projectOperation(config,request.projectId,async()=>{
+        const result=await this.projectMutation('remove-project',request)
+        const scope=this.cacheScope(config,request.projectId)
+        this.invalidate(scope)
+        for(const slot of this.scheduledProjects)if(slot.startsWith(`${scope}:`))this.scheduledProjects.delete(slot)
+        return result
+      },true)
+    }catch(error){throw errorOf(error)}
+  }
+  @Remote('migrateProjects')
+  async migrateProjects(request:ProjectMigrateRequest):Promise<ProjectMigrateResult>{
+    await this.initialization
+    try {
+      const config=this.validateWorkspace(request.workspaceRoot)
+      const result=await this.query<ProjectMigrateResult>('migrate-projects',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)
+      // 迁移改动了项目路径：清掉全部缓存快照，避免读到旧路径。
+      this.invalidate()
+      return result
+    }catch(error){throw errorOf(error)}
+  }
+  @Remote('overview')
+  async overview(request:{projectIds:string[]},signal:AbortSignal):Promise<OverviewView>{return this.query('overview',['--input'],signal,this.snapshot(),{projectIds:request.projectIds})}
+  @Remote('cockpit')
+  async cockpit(signal:AbortSignal):Promise<CockpitView>{return this.query('cockpit',[],signal,this.snapshot())}
+  @Remote('automation')
+  async automation(projectId:string,signal:AbortSignal):Promise<AutomationView>{return this.query('automation',['--project',projectId],signal)}
+  @Remote('saveAutomation')
+  async saveAutomation(request:AutomationWrite):Promise<AutomationView>{return this.payload('save-automation',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('importOpenApi')
+  async importOpenApi(request:OpenApiRequest):Promise<OpenApiPreview>{return this.payload('import-openapi',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('impact')
+  async impact(projectId:string,signal:AbortSignal):Promise<ImpactView>{return this.query('impact',['--project',projectId,'--input'],signal,this.snapshot(),{})}
+  @Remote('configureSource')
+  async configureSource(request:ProjectWrite):Promise<ImpactView>{return this.payload('configure-source',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('analyzeChanges')
+  async analyzeChanges(request:AnalysisRequest,signal:AbortSignal):Promise<ImpactView>{return this.payload('analyze-changes',request.projectId,request as unknown as Record<string,unknown>,signal)}
+  @Remote('saveImpactSuggestions')
+  async saveImpactSuggestions(request:SuggestionWrite):Promise<ImpactView>{return this.payload('impact-suggestions',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('saveVersionPlan')
+  async saveVersionPlan(request:ProjectWrite):Promise<ImpactView>{return this.payload('version-plan',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('setRepositoryCredential')
+  async setRepositoryCredential(request:CredentialWrite):Promise<CredentialView>{return this.payload('credential-set',request.projectId,{remoteUrl:request.remoteUrl,username:request.username,token:request.token})}
+  @Remote('repositoryCredential')
+  async repositoryCredential(projectId:string,signal:AbortSignal):Promise<CredentialView>{return this.query('credential',['--project',projectId,'--input'],signal,this.snapshot(),{})}
+  @Remote('reviewFunctionalCases')
+  async reviewFunctionalCases(request:FunctionalReviewRequest):Promise<AssetView>{return this.payload('functional-review',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('engines')
+  async engines(signal:AbortSignal):Promise<EngineCapability[]>{return this.query('engines',[],signal)}
+  @Remote('workspace')
+  async workspace(signal:AbortSignal):Promise<WorkspaceView> {
+    const config=this.snapshot()
+    if(!config.workspaceRoot.trim())return {configured:false,...config,projects:[],message:'请在设置中选择含 DEV_WORKSPACE.yaml 的测试资产工作区。'}
+    const manifest=join(config.workspaceRoot,'DEV_WORKSPACE.yaml')
+    if(!existsSync(manifest))return {configured:false,...config,projects:[],message:'未找到工作区清单 DEV_WORKSPACE.yaml：'+manifest}
+    return this.query('workspace',[],signal,config)
+  }
+  @Remote('project')
+  async project(projectId:string,signal:AbortSignal):Promise<ProjectView>{return (await this.cachedQuery<ProjectView>('project',['--project',projectId],projectId,signal)).value}
+  @Remote('assets')
+  async assets(projectId:string,signal:AbortSignal):Promise<AssetView>{return (await this.cachedQuery<AssetView>('assets',['--project',projectId],projectId,signal)).value}
+  @Remote('documents')
+  async documents(projectId:string,signal:AbortSignal):Promise<DocumentList>{return (await this.cachedQuery<DocumentList>('documents',['--project',projectId],projectId,signal)).value}
+  @Remote('document')
+  async document(projectId:string,path:string,signal:AbortSignal):Promise<DocumentContent>{return this.query<DocumentContent>('document',['--project',projectId,'--input'],signal,this.snapshot(),{projectId,path})}
+  @Remote('tasks')
+  async tasks():Promise<TaskView[]>{await this.initialization;return this.manager.list()}
+  @Remote('listFeedback')
+  async listFeedback(projectId:string,signal:AbortSignal):Promise<{feedback:FeedbackRow[]}>{return (await this.cachedQuery<{feedback:FeedbackRow[]}>('feedback',['--project',projectId],projectId,signal)).value}
+  @Remote('createFeedback')
+  async createFeedback(request:FeedbackWrite):Promise<FeedbackRow>{return this.payload('create-feedback',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('updateFeedback')
+  async updateFeedback(request:FeedbackUpdate):Promise<FeedbackRow>{return this.payload('update-feedback',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('listProposals')
+  async listProposals(projectId:string,signal:AbortSignal):Promise<{proposals:ProposalRow[]}>{return (await this.cachedQuery<{proposals:ProposalRow[]}>('proposals',['--project',projectId],projectId,signal)).value}
+  @Remote('createProposal')
+  async createProposal(request:ProposalWrite):Promise<ProposalRow>{return this.payload('create-proposal',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('updateProposal')
+  async updateProposal(request:ProposalUpdate):Promise<ProposalRow>{return this.payload('update-proposal',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('refresh')
+  async refresh(projectId:string):Promise<RefreshView>{
+    if(!projectId.trim())throw errorOf(new Error('projectId is required'))
+    this.invalidate(this.cacheScope(this.snapshot(),projectId))
+    return {invalidated:true}
+  }
+  @Remote('check')
+  async check(projectId:string,env:string,probe:boolean,signal:AbortSignal):Promise<CheckView>{
+    const config=this.snapshot();const check=()=>this.query<CheckView>('check',['--project',projectId,'--env',env,...probe?['--probe']:[]],signal,config)
+    return probe?this.projectOperation(config,projectId,check,'execution'):check()
+  }
+  @Remote('audit')
+  async audit(projectId:string,signal:AbortSignal):Promise<CheckView>{return this.query('audit',['--project',projectId],signal)}
+  @Remote('collect')
+  async collect(request:CollectRequest,signal:AbortSignal):Promise<CollectionView>{
+    return this.projectOperation(this.snapshot(),request.projectId,async()=>{
+      const result=await this.cachedQuery<CollectionView>('collect',collectArgs(request),request.projectId,signal,request.refresh)
+      return {...result.value,cacheHit:result.cacheHit}
+    },'execution')
+  }
+  @Remote('preview')
+  async preview(request:RunRequest):Promise<CommandView>{try{const config=this.snapshot();config.pythonExecutable=await this.ctx.subprocess.resolveExecutable(config.pythonExecutable);return runCommand(config,request,`run-${randomUUID()}`)}catch(error){throw errorOf(error)}}
+  @Remote('start')
+  async start(request:RunRequest):Promise<TaskView>{
+    await this.initialization
+    try {
+      if(this.closing)throw new Error('Workbench is stopping')
+      const config=this.snapshot()
+      const task=await this.projectOperation(config,request.projectId,async()=>{
+        const project=await this.query<ProjectView>('project',['--project',request.projectId],new AbortController().signal,config)
+        let originalEnv=request.env
+        if(request.selection==='rerun-failed') {
+          const history=await this.query<RunView[]>('history',['--project',request.projectId],new AbortController().signal,config)
+          const run=history.find(run=>run.runId===request.rerunFailed)
+          if(!run)throw new Error(`原运行不存在：${request.rerunFailed}`)
+          originalEnv=run.env
+          if(originalEnv!==request.env)throw new Error(`失败重跑必须使用原环境 ${originalEnv}，请重新准备重跑。`)
+        }
+        if(!project.environments.some(env=>env.id===originalEnv))throw new Error(`原环境已不存在：${originalEnv}。请重新创建环境或选择新的测试范围。`)
+        return this.manager.start(request,config)
+      },'execution')
+      this.invalidate(this.cacheScope({...this.snapshot(),workspaceRoot:task.workspaceRoot},task.projectId))
+      void this.manager.wait(task.taskId).then(()=>this.observeTerminal(this.manager.task(task.taskId))).catch(()=>{})
+      return task
+    }catch(error){throw errorOf(error)}
+  }
+  @Remote('stop')
+  async stop(taskId:string):Promise<TaskView>{await this.initialization;try{return this.observeTerminal(await this.manager.stop(taskId))}catch(error){throw errorOf(error)}}
+  @Remote('history')
+  async history(projectId:string,signal:AbortSignal):Promise<RunView[]>{return this.query('history',['--project',projectId],signal)}
+  @Remote('historyPage')
+  async historyPage(request:HistoryRequest,signal:AbortSignal):Promise<HistoryPage>{
+    if(!Number.isSafeInteger(request.offset)||request.offset<0)throw errorOf(new Error('offset must be a non-negative integer'))
+    if(!Number.isSafeInteger(request.limit)||request.limit<1||request.limit>100)throw errorOf(new Error('limit must be an integer between 1 and 100'))
+    return this.query('history-page',['--project',request.projectId,'--offset',String(request.offset),'--limit',String(request.limit)],signal)
+  }
+  @Remote('task')
+  async task(taskId:string):Promise<TaskView>{await this.initialization;try{return this.observeTerminal(this.manager.task(taskId))}catch{throw new RemoteError('dev-workbench/task-not-found',`Task not found: ${taskId}`,{taskId})}}
+  @Remote('logs')
+  async logs(taskId:string,cursor:number):Promise<LogView>{await this.initialization;try{return await this.manager.logs(taskId,cursor)}catch(error){throw errorOf(error)}}
+  @Remote('artifact')
+  async artifact(projectId:string,runId:string,name:string,signal:AbortSignal):Promise<ArtifactView>{return this.query('artifact',['--project',projectId,'--run-id',runId,'--name',name],signal)}
+}
+export const name='dev-workbench'
+export const inject=['subprocess','storageDomain','tools']
+export function apply(ctx:Context,config:Config):void {ctx.plugin(TestWorkbench,config)}
+

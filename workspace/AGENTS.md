@@ -1,0 +1,35 @@
+---
+title: 开发工作台项目规则
+type: agent-guide
+created: 2026-10-23
+status: active
+---
+
+# 开发工作台（自测项目）规则
+
+本项目的被测系统就是开发工作台自身（test Profile 的 Web 实例）。
+先读 [项目上下文](docs/PROJECT.md)、[项目清单](TEST_PROJECT.yaml) 与
+[仓库规则](../AGENTS.md)。
+
+## 资产
+
+| 资产 | 位置 |
+|---|---|
+| 需求与验收标准 | [requirements.yaml](docs/%E5%8A%9F%E8%83%BD%E6%A8%A1%E5%9D%97/requirements.yaml) |
+| 需求写作规范 | [功能模块 README](docs/%E5%8A%9F%E8%83%BD%E6%A8%A1%E5%9D%97/README.md) |
+| 术语表 | [GLOSSARY.md](docs/GLOSSARY.md) |
+| 功能设计 | `docs/功能模块/<模块>/功能用例.csv` |
+| pytest 用例与数据 | `testcases/<模块>/{api_case,business_case,data}/` |
+| 环境 | `test_data/env-*.yaml` |
+| 报告与证据 | `reports/<runId>/` |
+
+## 规则
+
+1. 需求只写 `docs/功能模块/requirements.yaml`，人读正文写对应模块 `README.md`；不改 active 需求。模块 ID 与目录名用中文，支持用 `/` 分层（如 `网关`、`项目管理/需求管理`）；顶层目录为 `NN-<中文模块名>`，子模块目录名等于路径段，去掉顶层数字前缀后的相对路径必须等于完整模块 ID。
+2. 写需求前先读 [写作规范](docs/%E5%8A%9F%E8%83%BD%E6%A8%A1%E5%9D%97/README.md)，按八段结构与可观测 AC 写。
+3. 写完必须跑 `audit`，`errors` 为空；评审结论登记在模块 README 的评审表。
+4. 功能设计先于自动化：CSV 描述业务步骤与可观察结果，YAML/pytest 承载机器身份与断言。
+5. 正式执行只通过工作台共享服务或参数化 CLI；不生成 `run.yaml`，不自动重跑。
+6. 设计评审、自动化状态、执行状态分别记录；未执行就是未执行。
+7. 报告与证据只增不改，保留首次失败。
+8. 当前页面导航与模块入口以源码工程的 [开发工作台功能规格](../../code/docs/modules/workbench.md) 为准。若功能规格与现有 draft 需求的模块归属不一致，不要直接改写 `requirements.yaml` 或重命名稳定需求/用例 ID；先通过工作台走需求变更与评审，再同步模块索引、README、CSV 和自动化 `meta.module`。

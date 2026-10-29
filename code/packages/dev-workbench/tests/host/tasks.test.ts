@@ -1,0 +1,151 @@
+import { Readable } from 'node:stream'
+import { mkdtemp, rm, appendFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { TaskManager } from '../../src/host/tasks.ts'
+import type { StoredTask, TaskStore } from '../../src/host/tasks.ts'
+import type { RunRequest } from '../../src/shared/api.ts'
+const request: RunRequest={projectId:'p',env:'test',suite:'all',level:'all',selection:'all',caseIds:[],nodeids:[],report:'json'}
+const dirs:string[]=[]
+afterEach(async()=>{for(const path of dirs.splice(0))await rm(path,{recursive:true,force:true})})
+async function fixture() {
+  const workspaceRoot=await mkdtemp(join(tmpdir(),'workbench-host-'));dirs.push(workspaceRoot)
+  const values=new Map<string,StoredTask>(); const store:TaskStore={entries:()=>[...values.values()],get:id=>values.get(id),put:async task=>{values.set(task.taskId,structuredClone(task))}}
+  let release!:()=>void; let finish!:(v:{exitCode:number|null;signal:null})=>void
+  const done=new Promise<{exitCode:number|null;signal:null}>(resolve=>{finish=resolve})
+  const cleanup=new Promise<boolean>(resolve=>{release=()=>resolve(true)})
+  let terminated=false
+  const spawn=()=>({stdin:undefined,stdout:Readable.from(['{"runId":"x","outputDir":"reports/x","archiveComplete":true,"effectivePass":true,"state":"passed","errors":[]}']),stderr:Readable.from(['live log\n']),control:undefined,collected:{},done,terminate:()=>{terminated=true;finish({exitCode:0,signal:null})},waitForExit:()=>cleanup})
+  const tasks=new TaskManager(store,spawn,()=>({workspaceRoot,pythonExecutable:'python',runtimeRoot:workspaceRoot}))
+  await tasks.ready
+  return {tasks,store,spawn,values,finish,release,get terminated(){return terminated},workspaceRoot}
+}
+it('reserves one slot before asynchronous launch and persists cancellation before cleanup',async()=>{
+  const f=await fixture(); const first=await f.tasks.start(request)
+  await vi.waitFor(()=>expect(f.store.get(first.taskId)?.status).toBe('running'))
+  await expect(f.tasks.start(request)).rejects.toThrow(/busy/i)
+  const stopping=f.tasks.stop(first.taskId)
+  await new Promise(resolve=>setImmediate(resolve))
+  expect(f.store.get(first.taskId)?.cancelRequested).toBe(true)
+  await vi.waitFor(()=>expect(f.terminated).toBe(true))
+  await expect(f.tasks.start(request)).rejects.toThrow(/busy/i)
+  f.release(); const result=await stopping
+  expect(result.status).toBe('cancelled');expect(result.effectivePass).toBe(false)
+  expect((await f.tasks.logs(first.taskId,0)).text).toContain('live log')
+})
+it('marks stale running records interrupted without spawning or manufacturing success',async()=>{
+  const f=await fixture();const first=await f.tasks.start(request); const saved=structuredClone(f.store.get(first.taskId)!)
+  f.finish({exitCode:0,signal:null}); f.release();await f.tasks.wait(first.taskId)
+  await f.store.put({...saved,status:'running'})
+  let launches=0
+  const recovered=new TaskManager(f.store,()=>{launches++;return f.spawn()},()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}))
+  await recovered.ready
+  expect(launches).toBe(0);expect(recovered.task(first.taskId).status).toBe('interrupted');expect(recovered.task(first.taskId).effectivePass).toBe(false)
+})
+it('drains all terminal log chunks and preserves UTF8 characters at cursor boundaries',async()=>{
+  const f=await fixture();const task=await f.tasks.start(request);f.finish({exitCode:0,signal:null});f.release();await f.tasks.wait(task.taskId)
+  const content='中文日志'.repeat(18000)
+  await appendFile(f.store.get(task.taskId)!.logPath,content)
+  let cursor=0;let text='';let done=false;let chunks=0
+  do{const delta=await f.tasks.logs(task.taskId,cursor);text+=delta.text;cursor=delta.nextCursor;done=delta.done;chunks++}while(!done&&chunks<20)
+  expect(chunks).toBeGreaterThan(1);expect(text).toBe('live log\n'+content);expect(done).toBe(true)
+})
+it('close waits for executable resolution and prevents a reserved launch from spawning',async()=>{
+  const f=await fixture();let resolveExecutable!:(value:string)=>void;let launches=0
+  const executable=new Promise<string>(resolve=>{resolveExecutable=resolve})
+  const tasks=new TaskManager(f.store,()=>{launches++;return f.spawn()},()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}),()=>executable)
+  const starting=tasks.start(request)
+  await vi.waitFor(()=>expect(f.values.size).toBe(1))
+  let closed=false;const closing=tasks.close().then(()=>{closed=true})
+  await new Promise(resolve=>setImmediate(resolve))
+  expect(closed).toBe(false)
+  resolveExecutable('C:/Python/python.exe')
+  const task=await starting;await closing
+  expect(launches).toBe(0);expect(tasks.task(task.taskId).status).toBe('cancelled')
+  await expect(tasks.start(request)).rejects.toThrow(/stopping/i)
+})
+it('close waits for the first durable task write before finishing a reserved launch',async()=>{
+  const f=await fixture();let release!:()=>void;let entered!:()=>void
+  const blocked=new Promise<void>(resolve=>{release=resolve});const writing=new Promise<void>(resolve=>{entered=resolve})
+  let first=true;let launches=0
+  const store:TaskStore={...f.store,put:async task=>{if(first){first=false;entered();await blocked}await f.store.put(task)}}
+  const tasks=new TaskManager(store,()=>{launches++;return f.spawn()},()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}))
+  const starting=tasks.start(request);await writing
+  let closed=false;const closing=tasks.close().then(()=>{closed=true})
+  await new Promise(resolve=>setImmediate(resolve));expect(closed).toBe(false)
+  release();const task=await starting;await closing
+  expect(launches).toBe(0);expect(tasks.task(task.taskId).status).toBe('cancelled')
+})
+it('releases a reserved slot when the first durable write fails',async()=>{
+  const f=await fixture();let first=true;let launches=0
+  const store:TaskStore={...f.store,put:async task=>{if(first){first=false;throw new Error('storage unavailable')}await f.store.put(task)}}
+  const tasks=new TaskManager(store,()=>{launches++;return f.spawn()},()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}),async()=> 'C:/Python/python.exe')
+  await expect(tasks.start(request)).rejects.toThrow('storage unavailable')
+  expect(launches).toBe(0)
+  const task=await tasks.start(request)
+  expect(task.command.executable).toBe('C:/Python/python.exe')
+  expect(task.command.display).toContain('C:/Python/python.exe')
+  f.finish({exitCode:0,signal:null});f.release();await tasks.wait(task.taskId)
+  await tasks.close()
+})
+it('keeps failed cleanup retryable until the managed range has exited',async()=>{
+  const f=await fixture();let cleaned=false;let cleanupChecks=0
+  const tasks=new TaskManager(f.store,()=>({...f.spawn(),waitForExit:async()=>{cleanupChecks++;return cleaned}}),()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}))
+  const task=await tasks.start(request)
+  f.finish({exitCode:0,signal:null});await tasks.wait(task.taskId)
+  expect(tasks.task(task.taskId).status).toBe('cleanup-failed')
+  expect((await tasks.stop(task.taskId)).status).toBe('cleanup-failed')
+  await expect(tasks.start(request)).rejects.toThrow(/busy/)
+  await expect(tasks.close()).rejects.toThrow(/cleanup/i)
+  cleaned=true
+  expect((await tasks.stop(task.taskId)).status).toBe('cancelled')
+  expect(cleanupChecks).toBe(5)
+  await tasks.close()
+})
+it('finalizes cancellation queued behind an in-flight completed write',async()=>{
+  const f=await fixture();let releaseCompleted!:()=>void;let enterCompleted!:()=>void;let queueCancellation!:()=>void
+  const blocked=new Promise<void>(resolve=>{releaseCompleted=resolve})
+  const completedWriting=new Promise<void>(resolve=>{enterCompleted=resolve})
+  const cancellationQueued=new Promise<void>(resolve=>{queueCancellation=resolve})
+  let pending=Promise.resolve()
+  const store:TaskStore={...f.store,put:task=>{
+    const snapshot=structuredClone(task)
+    if(snapshot.status==='cancelling')queueCancellation()
+    const writing=pending.then(async()=>{
+      if(snapshot.status==='completed'){enterCompleted();await blocked}
+      await f.store.put(snapshot)
+    })
+    pending=writing
+    return writing
+  }}
+  const tasks=new TaskManager(store,f.spawn,()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}))
+  const task=await tasks.start(request)
+  await vi.waitFor(()=>expect(tasks.task(task.taskId).status).toBe('running'))
+  f.finish({exitCode:0,signal:null});f.release();await completedWriting
+  const stopping=tasks.stop(task.taskId)
+  await cancellationQueued;releaseCompleted()
+  const stopped=await stopping
+  expect(stopped.status).toBe('cancelled');expect(stopped.finishedAt).not.toBe('');expect(stopped.effectivePass).toBe(false)
+  expect(tasks.task(task.taskId).status).toBe('cancelled')
+  expect((await tasks.logs(task.taskId,0)).done).toBe(true)
+  await tasks.close()
+})
+it('lists only this workspace\'s tasks newest first and clamps the limit',async()=>{
+  const f=await fixture()
+  const started=await f.tasks.start(request)
+  f.finish({exitCode:0,signal:null});f.release();await f.tasks.wait(started.taskId)
+  const other={...structuredClone(f.store.get(started.taskId)!),taskId:'other',createdAt:'2026-10-26T00:00:00.000Z',workspaceRoot:'C:/another-workspace',runId:'run-other'}
+  await f.store.put(other)
+  const older={...structuredClone(f.store.get(started.taskId)!),taskId:'older',createdAt:'2020-01-01T00:00:00.000Z'}
+  await f.store.put(older)
+  const listed=f.tasks.list()
+  expect(listed.map(task=>task.taskId)).toEqual([started.taskId,'older'])
+  expect(listed.every(task=>task.workspaceRoot===f.workspaceRoot)).toBe(true)
+  expect(Object.keys(listed[0])).not.toContain('config')
+  expect(Object.keys(listed[0])).not.toContain('logPath')
+  expect(f.tasks.list(1)).toHaveLength(1)
+  expect(f.tasks.list(0)).toHaveLength(1)
+  expect(f.tasks.list(10000)).toHaveLength(2)
+})
+

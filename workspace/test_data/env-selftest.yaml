@@ -1,0 +1,17 @@
+# 被测系统 = DSH 测试工作台 Web 实例本身（dogfooding）
+# 真实 HTTP 服务：127.0.0.1:3094（DSH test profile）
+# 鉴权语义：无 token 访问 / 返回 401；带合法 token 返回 200（应用外壳）
+http:
+  base_url: http://127.0.0.1:3094
+  timeout: 10
+  probe:
+    path: /
+    method: GET
+    expected_status: [401]
+    timeout: 5
+    allow_redirects: false
+label: selftest
+auth:
+  # 工作台用 query token 鉴权；不可达/无效 token 时返回 401（这是被测行为之一）
+  header: X-DSH-Token
+  token: 0000000000000000000000000000000000000000

@@ -1,0 +1,19 @@
+meta:
+  module: 示例模块
+cases:
+  - case_id: sample_sample_health_right_01
+    title: 待实现的健康检查示例
+    execution_model: pytest
+    priority: P0
+    type: api
+    requirement_ids: [SAMPLE-001]
+    acceptance_criteria: [SAMPLE-001-AC-001]
+    automation:
+      status: planned
+      type: api
+      implementation: testcases/sample/api_case/test_health_right_01.py
+      reviewed: false
+    inputs: {}
+    expectations:
+      http_status: 200
+    notes: 示例尚未设计评审或实现，不构成真实执行或产品通过证据。

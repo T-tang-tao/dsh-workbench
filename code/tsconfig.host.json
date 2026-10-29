@@ -1,0 +1,22 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "packages/.typert-protocol/tsconfig.host.json"
+    },
+    {
+      "path": "packages/dev-workbench/tsconfig.host.json"
+    }
+  ],
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@deepseek-ai/dsh-typert-protocol/types": [
+        "./packages/.typert-protocol/src/types.d.ts"
+      ],
+      "@deepseek-ai/dsh-typert-protocol": [
+        "./packages/.typert-protocol/src/index.d.ts"
+      ]
+    }
+  }
+}

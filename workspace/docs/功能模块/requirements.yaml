@@ -1,0 +1,1031 @@
+# 被测系统 = 开发工作台（原「DSH 测试工作台」）Web 实例自身，运行在 test Profile、
+# 默认端口 3094。显示名已改为「开发工作台」，但包名、preset id、项目 id 与前缀
+# DEV_WORKBENCH 都是历史稳定标识，保持不变，避免重写已登记资产与用例 ID。
+#
+# 本文件是需求与验收标准的唯一真相源：页面、Agent 工具（dsh_dev_get_assets /
+# dsh_dev_audit_project）与参数化 CLI 读取同一份内容。
+#
+# 2026-10-26：功能模块「需求编写」改名为「项目管理」，并按产品子模块启用「/」分层：
+#   modules 声明 项目管理（父）、项目管理/需求管理、项目管理/方案审阅、
+#   项目管理/问题反馈、项目管理/文件管理。原 6 条 REQ 只改归属，ID/AC/状态不变；
+#   新增 PM-001..PM-007 覆盖模块总览与其余三个子模块。子模块目录为
+#   docs/功能模块/02-项目管理/<子模块>，父模块 README 保留产品总览。
+#
+# 状态口径（2026-10-23 起）：
+#   draft —— 已登记、未评审。完整展示，但默认不进覆盖率分母。
+#   active —— 已评审、纳入基线。进入分母，active 禁止直接改正文；要改就新开需求
+#             或在模块 README 记录变更并退回 draft。
+# 覆盖率分母由文件末尾 traceability.coverage_statuses 决定，当前只含 active。
+# 禁止为了提升覆盖率删除 draft、伪造用例或调低阈值。
+#
+# 已有 4 条 GATEWAY 需求来自 2026-10-22 对运行实例的实测，状态 active，原样保留。
+
+modules:
+  - module_id: 网关
+    name: 网关与鉴权
+    docs: docs/功能模块/01-网关
+    status: active
+  - module_id: 项目管理
+    name: 项目管理
+    docs: docs/功能模块/02-项目管理
+    status: draft
+  - module_id: 项目管理/需求管理
+    name: 需求管理
+    docs: docs/功能模块/02-项目管理/需求管理
+    status: draft
+  - module_id: 项目管理/方案审阅
+    name: 方案审阅
+    docs: docs/功能模块/02-项目管理/方案审阅
+    status: draft
+  - module_id: 项目管理/问题反馈
+    name: 问题反馈
+    docs: docs/功能模块/02-项目管理/问题反馈
+    status: draft
+  - module_id: 项目管理/文件管理
+    name: 文件管理
+    docs: docs/功能模块/02-项目管理/文件管理
+    status: draft
+  - module_id: 工作驾驶舱
+    name: 工作驾驶舱
+    docs: docs/功能模块/03-工作驾驶舱
+    status: draft
+
+# 变更流水（changes）：每次写台账追加一条，不修改历史条目。
+# 与模块 README 的评审表分工：这里记录「谁在什么时候改了什么」这个事实，
+# 评审表记录「谁批准了什么」这个结论。日期用 YYYY-MM-DD；action 取
+# created / updated / reviewed / activated / returned。
+changes:
+  - date: 2026-10-22
+    requirement_id: DEV_WORKBENCH-GATEWAY-001
+    actor: 测试工程师
+    action: created
+    from: ''
+    to: active
+    summary: 实测无 token 与错误 token 均返回 401，登记为基线
+    source: 实测 2026-10-22
+  - date: 2026-10-22
+    requirement_id: DEV_WORKBENCH-GATEWAY-002
+    actor: 测试工程师
+    action: created
+    from: ''
+    to: active
+    summary: 实测未知路由返回 404，登记为基线
+    source: 实测 2026-10-22
+  - date: 2026-10-22
+    requirement_id: DEV_WORKBENCH-GATEWAY-003
+    actor: 测试工程师
+    action: created
+    from: ''
+    to: active
+    summary: 实测 /api 无 token 返回 401，登记为基线
+    source: 实测 2026-10-22
+  - date: 2026-10-22
+    requirement_id: DEV_WORKBENCH-GATEWAY-004
+    actor: 测试工程师
+    action: created
+    from: ''
+    to: active
+    summary: 实测 401 响应含 Cache-Control no-store，登记为基线
+    source: 实测 2026-10-22
+  - date: 2026-10-23
+    requirement_id: DEV_WORKBENCH-REQ-001
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「需求台账是唯一真相源，稳定 ID 可追溯」
+    source: 用户 2026-10-23 确认 Agent 直接写台账
+  - date: 2026-10-23
+    requirement_id: DEV_WORKBENCH-REQ-002
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「需求正文采用固定八段结构并区分目标与非目标」
+    source: 用户 2026-10-23 询问如何写高质量需求
+  - date: 2026-10-23
+    requirement_id: DEV_WORKBENCH-REQ-003
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「验收标准可观测并覆盖正常边界异常与非功能」
+    source: 用户 2026-10-23 询问高质量需求标准
+  - date: 2026-10-23
+    requirement_id: DEV_WORKBENCH-REQ-004
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「需求评审与变更留痕，active 需求禁止直接修改」
+    source: 用户 2026-10-23 确认本轮用文件记录评审
+  - date: 2026-10-23
+    requirement_id: DEV_WORKBENCH-REQ-005
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「需求页可唤起需求 Agent 并携带完整任务上下文」
+    source: 用户 2026-10-23 要求在需求页面快速唤起对话
+  - date: 2026-10-23
+    requirement_id: DEV_WORKBENCH-REQ-006
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「需求质量门可执行，机检与人评清单缺一不可」
+    source: 用户 2026-10-23 要求把质量控制设计出来
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-REQ-001
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「需求编写」调整为「项目管理」，正文、AC 与 ID 不变
+    source: 用户 2026-10-26 指令：需求编写模块改成项目管理
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-REQ-002
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「需求编写」调整为「项目管理」，正文、AC 与 ID 不变
+    source: 用户 2026-10-26 指令：需求编写模块改成项目管理
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-REQ-003
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「需求编写」调整为「项目管理」，正文、AC 与 ID 不变
+    source: 用户 2026-10-26 指令：需求编写模块改成项目管理
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-REQ-004
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「需求编写」调整为「项目管理」，正文、AC 与 ID 不变
+    source: 用户 2026-10-26 指令：需求编写模块改成项目管理
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-REQ-005
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「需求编写」调整为「项目管理」，正文、AC 与 ID 不变
+    source: 用户 2026-10-26 指令：需求编写模块改成项目管理
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-REQ-006
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「需求编写」调整为「项目管理」，正文、AC 与 ID 不变
+    source: 用户 2026-10-26 指令：需求编写模块改成项目管理
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-PM-001
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「项目管理是需求、方案、反馈与资料的统一入口」
+    source: 用户 2026-10-26 指令：把工作台的项目管理写成一个模块
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-PM-002
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「方案审阅先判定新增模块或迭代，再给出实施计划与影响范围」
+    source: 用户 2026-10-26 指令：把工作台的项目管理写成一个模块
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-PM-003
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「方案与需求、反馈保持可追溯且不进入覆盖率分母」
+    source: 用户 2026-10-26 指令：把工作台的项目管理写成一个模块
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-PM-004
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「使用问题可登记、分级与跟踪」
+    source: 用户 2026-10-26 指令：把工作台的项目管理写成一个模块
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-PM-005
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「反馈转需求必须留痕且不得伪造」
+    source: 用户 2026-10-26 指令：把工作台的项目管理写成一个模块
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-PM-006
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「项目资料可安全上传、预览、下载与删除」
+    source: 用户 2026-10-26 指令：把工作台的项目管理写成一个模块
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-PM-007
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「资料可交给 Agent 生成带来源的需求草稿」
+    source: 用户 2026-10-26 指令：把工作台的项目管理写成一个模块
+
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-REQ-001
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「项目管理」调整为「项目管理/需求管理」
+    source: 用户 2026-10-26 指令：解决反馈中「台账不支持子模块层级」并启用分层
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-REQ-002
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「项目管理」调整为「项目管理/需求管理」
+    source: 用户 2026-10-26 指令：解决反馈中「台账不支持子模块层级」并启用分层
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-REQ-003
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「项目管理」调整为「项目管理/需求管理」
+    source: 用户 2026-10-26 指令：解决反馈中「台账不支持子模块层级」并启用分层
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-REQ-004
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「项目管理」调整为「项目管理/需求管理」
+    source: 用户 2026-10-26 指令：解决反馈中「台账不支持子模块层级」并启用分层
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-REQ-005
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「项目管理」调整为「项目管理/需求管理」
+    source: 用户 2026-10-26 指令：解决反馈中「台账不支持子模块层级」并启用分层
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-REQ-006
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「项目管理」调整为「项目管理/需求管理」
+    source: 用户 2026-10-26 指令：解决反馈中「台账不支持子模块层级」并启用分层
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-PM-002
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「项目管理」调整为「项目管理/方案审阅」
+    source: 用户 2026-10-26 指令：解决反馈中「台账不支持子模块层级」并启用分层
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-PM-003
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「项目管理」调整为「项目管理/方案审阅」
+    source: 用户 2026-10-26 指令：解决反馈中「台账不支持子模块层级」并启用分层
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-PM-004
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「项目管理」调整为「项目管理/问题反馈」
+    source: 用户 2026-10-26 指令：解决反馈中「台账不支持子模块层级」并启用分层
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-PM-005
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「项目管理」调整为「项目管理/问题反馈」
+    source: 用户 2026-10-26 指令：解决反馈中「台账不支持子模块层级」并启用分层
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-PM-006
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「项目管理」调整为「项目管理/文件管理」
+    source: 用户 2026-10-26 指令：解决反馈中「台账不支持子模块层级」并启用分层
+  - date: 2026-10-26
+    requirement_id: DEV_WORKBENCH-PM-007
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 模块归属由「项目管理」调整为「项目管理/文件管理」
+    source: 用户 2026-10-26 指令：解决反馈中「台账不支持子模块层级」并启用分层
+  - date: 2026-10-27
+    requirement_id: DEV_WORKBENCH-PM-008
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「项目概览改为单项目工作台并移除多项目汇总」
+    source: 用户 2026-10-27 指令：按需求文档 02《项目管理（单项目工作台）》V1.0 改造
+  - date: 2026-10-27
+    requirement_id: DEV_WORKBENCH-COCKPIT-001
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「工作驾驶舱：跨项目汇总入口」并新增模块「工作驾驶舱」
+    source: 需求文档 01《工作驾驶舱》V1.0（用户 2026-10-27 指令）
+  - date: 2026-10-27
+    requirement_id: DEV_WORKBENCH-REQ-007
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「模板与提示词配置按系统/项目级版本冻结并真实进入 Agent 执行链路」
+    source: 用户 2026-10-27 批准的实施计划；the coding assistant-doc-templates.zip V1.0
+  - date: 2026-10-27
+    requirement_id: DEV_WORKBENCH-REQ-008
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「受管文档任务只能通过专用工具校验保存且写入冲突可检测」
+    source: 用户 2026-10-27 批准的实施计划；用户 2026-10-27 确认冲突语义为拒绝并报错
+  - date: 2026-10-27
+    requirement_id: DEV_WORKBENCH-REQ-009
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「生成文档版本审查留痕且历史可追溯」
+    source: 用户 2026-10-27 批准的实施计划
+  - date: 2026-10-27
+    requirement_id: DEV_WORKBENCH-REQ-010
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「受管文档任务与审查状态汇入工作驾驶舱」
+    source: 用户 2026-10-27 批准的实施计划；docs/modules/workbench.md「工作驾驶舱（2026-10-27）」
+  - date: 2026-10-27
+    requirement_id: DEV_WORKBENCH-REQ-007
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 按用户意图完善：模板扩为 8 类并各配 1 个提示词，绑定键 projectId+taskType+role，优先级显式选择>项目级>系统级，新增同层多命中冲突与项目级引用失效必须阻断的 AC，新增历史任务/文档隔离 AC；需求 ID 与 AC-001..004 编号不变，新增 AC-005..008
+    source: 用户 2026-10-27 指令（开发工作台 · 需求任务，已授权直接落盘）
+  - date: 2026-10-27
+    requirement_id: DEV_WORKBENCH-REQ-007
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 按已批准方案补种子幂等导入、8 份初始模板与 8 个提示词、SHA256、转义标题修正的可测 AC，冻结范围扩为提示词正文+模板正文+版本引用，新增绑定键不完整与角色通配拒绝 AC；删除模板文本、role 清单、缺 role 默认、项目级配置评审、版本号格式等待确认项；ID 与 AC-001..008 编号不变，新增 AC-009..013
+    source: 用户 2026-10-27 已批准方案决定事项（第二轮，已授权直接落盘）
+  - date: 2026-10-27
+    requirement_id: DEV_WORKBENCH-REQ-008
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 按已批准方案补四个 Agent 专用工具与配置接口 Tool 排除清单、任务状态机 preparing->queued->running->succeeded 旁路 failed/cancelled/interrupted、先持久化再建会话回写 sessionId、同任务幂等保存与拒绝覆盖、重启标 interrupted、磁盘 SHA 检测 externalChanged 及其禁写、expectedRevision 冲突、512 KiB 上限、人工草稿审查前必过校验；原 AC-001..003 语义保留，AC-004 由「ID/基版本不存在」改写为 externalChanged 禁写，新增 AC-005..009
+    source: 用户 2026-10-27 已批准方案决定事项（第二轮，已授权直接落盘）
+  - date: 2026-10-27
+    requirement_id: DEV_WORKBENCH-REQ-009
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 按已批准方案补文档状态机 draft -> pending_review -> approved | changes_requested、人工编辑生成新版本回 draft、审查记录关联具体版本、历史版本/来源任务/模板提示词版本可追溯、普通历史文档不批量迁移且只读；ID 与 AC-001..003 编号不变，新增 AC-004..006
+    source: 用户 2026-10-27 已批准方案决定事项（第二轮，已授权直接落盘）
+  - date: 2026-10-27
+    requirement_id: DEV_WORKBENCH-REQ-010
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 按已批准方案补驾驶舱生成文档数、待审查数、失败/中断 Agent 任务数三类指标与 document-review、agent-task 两个待办来源及下钻筛选，明确真实零值与未知/失败严格区分且不得写成 0；ID 与 AC-001..002 编号不变，新增 AC-003..004
+    source: 用户 2026-10-27 已批准方案决定事项（第二轮，已授权直接落盘）
+requirements:
+  - requirement_id: DEV_WORKBENCH-GATEWAY-001
+    title: 未认证访问被拒绝并返回 401
+    module_id: 网关
+    priority: P0
+    risk: high
+    status: active
+    source: 实测 2026-10-22（无 token / 错误 token 均返回 401）
+    description: |
+      工作台的 Web 入口必须先经过鉴权门禁。任何未携带有效 token 的请求，
+      不得进入应用外壳，必须返回 HTTP 401。这条要求同时覆盖「完全不带 token」
+      和「携带无效 token」两种情形，两者必须表现一致，避免存在只拦一种的攻击面。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-GATEWAY-001-AC-001
+        text: 不带任何 token 访问 GET / 时返回 HTTP 401；同一请求携带无效 token（?token=INVALID_TOKEN_000）时同样返回 HTTP 401，两种情形状态码一致，且都不返回 200。
+        status: active
+
+  - requirement_id: DEV_WORKBENCH-GATEWAY-002
+    title: 未知路由返回 404 而非 401 或 5xx
+    module_id: 网关
+    priority: P1
+    risk: medium
+    status: active
+    source: 实测 2026-10-22（/definitely-not-a-route 返回 404）
+    description: |
+      对不存在的路径，服务应明确返回 404。不应把未知路由误报成 401（会把
+      路由缺失伪装成鉴权问题，误导排查），也不应返回 5xx（说明未捕获异常）。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-GATEWAY-002-AC-001
+        text: 访问不存在的路径 GET /definitely-not-a-route 时返回 HTTP 404；不得返回 401，也不得返回 5xx。
+        status: active
+
+  - requirement_id: DEV_WORKBENCH-GATEWAY-003
+    title: 受保护 API 前缀同样受鉴权保护
+    module_id: 网关
+    priority: P0
+    risk: high
+    status: active
+    source: 实测 2026-10-22（/api 无 token 返回 401）
+    description: |
+      业务 API 前缀（/api）承载数据读写，安全等级不低于页面外壳。
+      未认证访问 /api 必须被拦截在 401，不能因为它是 API 前缀而绕过门禁。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-GATEWAY-003-AC-001
+        text: 不带 token 访问 GET /api 时返回 HTTP 401，且不返回 200；即 API 前缀与页面入口适用同一套鉴权门禁。
+        status: active
+
+  - requirement_id: DEV_WORKBENCH-GATEWAY-004
+    title: 鉴权失败响应不得被缓存
+    module_id: 网关
+    priority: P1
+    risk: medium
+    status: active
+    source: 实测 2026-10-22（401 响应头含 Cache-Control 的 no-store 指令）
+    description: |
+      鉴权失败与鉴权成功的内容必须隔离。若反向代理或浏览器缓存了 401 响应，
+      可能导致后续合法请求也拿到错误结果；因此鉴权相关响应必须声明不可缓存。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-GATEWAY-004-AC-001
+        text: 未认证访问 GET / 返回的 401 响应头中，Cache-Control 的值包含 no-store 指令（表明该响应不得被任何缓存保存）。
+        status: active
+
+  - requirement_id: DEV_WORKBENCH-REQ-001
+    title: 需求台账是唯一真相源，稳定 ID 可追溯
+    module_id: 项目管理/需求管理
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-10-23 确认「Agent 直接写 requirements.yaml + 模块 README」；规格 docs/modules/workbench.md「项目化工作流」；实现 runtime/workbench/catalog.py
+    description: |
+      需求与验收标准只登记在项目清单 assets.requirements 指向的 requirements.yaml。
+      页面、Agent 工具和参数化 CLI 必须读取同一份内容，不得出现第二套需求数据。
+      稳定 ID 是需求、AC、用例、缺陷之间追溯的锚点，修改标题、描述或状态时 ID 不得变化。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-001-AC-001
+        text: 在 requirements.yaml 新增或修改需求后，dsh_dev_get_assets 与 dsh_dev_audit_project 返回的需求集合、模块归属和 AC 数量与该文件逐条一致，页面需求追踪显示相同条数，不出现文件中不存在的条目。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-001-AC-002
+        text: 已登记需求的 requirement_id 与 ac_id 在全项目内唯一；修改标题、描述或状态后再次审计，ID 保持不变且不产生重复 ID 或格式错误。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-001-AC-003
+        text: traceability 等级配置只允许出现在 requirements.yaml；当 quality-gates.yaml 同时包含 traceability 段时，审计返回配置冲突错误而不是静默采用其中一份。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-REQ-002
+    title: 需求正文采用固定八段结构并区分目标与非目标
+    module_id: 项目管理/需求管理
+    priority: P1
+    risk: high
+    status: draft
+    source: 用户 2026-10-23「怎么写出高质量的需求文档」；规范 docs/功能模块/README.md
+    description: |
+      requirements.yaml 只承载机器可读的台账字段，人读正文写在模块 README。
+      正文必须使用固定的八段结构，使评审者能在固定位置找到背景、范围、规则和开放问题；
+      目标与非目标分开书写，防止范围在实现阶段悄悄扩张。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-002-AC-001
+        text: 每条需求在所属模块 README 中有且仅有一个小节，依次出现背景与问题、目标与非目标、用户与场景、行为规则、验收标准、边界与异常、非功能、依赖风险与待确认八个小标题；缺少任一小节的条目在评审表结论中记为退回。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-002-AC-002
+        text: 非目标小节至少写出一条明确不做的范围项，或写明本需求没有非目标并给出理由；仅罗列目标、未说明非目标的需求评审不通过。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-002-AC-003
+        text: 行为规则使用 R1 起连续编号，每条规则可在正文中对应到至少一条验收标准，或被明确标注为非功能约束。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-REQ-003
+    title: 验收标准可观测并覆盖正常边界异常与非功能
+    module_id: 项目管理/需求管理
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-10-23「高质量需求」；skills/test-design/SKILL.md 与 templates/specs/case-template.md
+    description: |
+      验收标准是需求能否被判定的唯一依据。每条 AC 必须给出可观测判据，
+      使不同评审者、Agent 和自动化用例得到同一结论；高风险需求还必须覆盖
+      异常或边界路径，避免只验证顺利路径。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-003-AC-001
+        text: 每条 AC 至少包含一个可观测判据（HTTP 状态码、字段值、数值阈值、时长上限、错误码或可检查的文件内容之一）；只以「友好」「合理」「尽量」「稳定」这类措辞作为判据的 AC 被机检或评审拒绝。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-003-AC-002
+        text: risk 为 high 的需求至少登记 2 条 AC，且其中至少 1 条描述异常、失败或边界路径；只有正常路径的 high 风险需求评审不通过。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-003-AC-003
+        text: 每条 AC 在模块 README 中标注验证层次（api、ui 或 manual）与证据形式；未标注的 AC 在评审表中列为待补项，不进入 active。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-REQ-004
+    title: 需求评审与变更留痕，active 需求禁止直接修改
+    module_id: 项目管理/需求管理
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-10-23 确认「本轮文件记录评审」；traceability 口径见 requirements.yaml
+    description: |
+      需求从 draft 变为 active 必须经过明确评审并留下记录，评审结论不能只存在于会话里。
+      已进入基线（active）的需求如果被直接改写，会导致已有用例与报告失去可比对的对象，
+      因此变更必须通过新开需求或退回 draft 再评审。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-004-AC-001
+        text: draft 需求只有在模块 README 评审表记录评审人、日期、结论（通过、有条件通过或退回）与依据之后才改为 active；缺少任一字段的 active 需求被审计或评审标记为不合格。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-004-AC-002
+        text: 已 active 的需求不得直接修改正文或 AC；需要变更时新开需求，或在评审表记录变更并把该需求退回 draft，退回后审计不因该需求为 draft 而报错。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-004-AC-003
+        text: 覆盖率分母只包含 active 需求；draft 需求在页面与审计输出中显式标注未纳入分母，禁止通过删除 draft 或下调阈值来提升覆盖率。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-REQ-005
+    title: 需求页可唤起需求 Agent 并携带完整任务上下文
+    module_id: 项目管理/需求管理
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-10-23「在需求页面快速唤起写需求的对话」；规格 docs/modules/workbench.md「页面及 Agent」
+    description: |
+      写需求必须在工作台内完成：需求页提供入口，把当前项目、模块与写作要求组装成任务，
+      交给负责需求的 Agent 会话。任务上下文必须足够完整，使 Agent 不必猜项目路径、
+      写作模式和输出位置，也不会撞已有 ID。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-005-AC-001
+        text: 在项目管理 · 需求追踪页点击「写需求」后弹出任务预览，内容包含项目 ID、模块、写作模式、输出文件路径、禁止修改 active 需求以及已存在需求 ID 清单，用户可编辑后再提交。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-005-AC-002
+        text: 提交后创建并打开原生会话，会话使用的 preset 为需求分析师；该 preset 不可用时页面显示明确错误并保留任务草稿，不静默改用其他 preset。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-005-AC-003
+        text: 需求任务的首次回复必须加载 requirement-writing skill；当该 skill 不在目录中时，Agent 明确报告缺失并停止编写，而不是凭记忆产出格式不符的正文。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-REQ-006
+    title: 需求质量门可执行，机检与人评清单缺一不可
+    module_id: 项目管理/需求管理
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-10-23「看看怎么设计」；实现计划中的 R1-R8 规则
+    description: |
+      需求质量不能只靠口头约定。可机械判定的规则由脚本检查并给出稳定退出码，
+      需要判断力的部分（目标是否单一、规则是否冲突）留给评审清单，
+      两者共同构成需求进入 active 的门。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-006-AC-001
+        text: 运行需求机检脚本时，对 ID 格式、前缀一致性、AC 配对、来源锚点、高风险 AC 数量、评审记录等规则逐条输出结果与退出码；存在 FAIL 级规则时退出码非 0，全部通过时退出码为 0。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-006-AC-002
+        text: 机检的 WARN 级规则（模糊措辞、描述过长）不影响退出码，但必须在输出中列出文件、需求 ID 与命中文本，供评审逐条确认或修复。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-006-AC-003
+        text: 评审清单固定包含目标单一、非目标明确、规则无冲突、术语一致、可测、风险已评、依赖已列、开放问题有负责人八项，评审表逐项打勾并允许记录未通过项。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-006-AC-004
+        text: 当需求文件缺失、YAML 无法解析或模块目录不存在时，机检以非 0 退出码结束并输出具体路径与原因，不得静默通过或输出空结果。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-PM-001
+    title: 项目管理是需求、方案、反馈与资料的统一入口
+    module_id: 项目管理
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-10-26 指令「需求编写模块改成项目管理」；docs/modules/workbench.md「页面及 Agent」
+    description: |
+      项目管理是开发工作台里从「资料与反馈」到「可验收需求」再到「实施方案」的工作区。
+      产品负责人、需求分析师、测试工程师和开发工程师需要在同一个项目上下文里看到需求、
+      方案、反馈与资料，而不是在多个页面之间来回切换。本需求只定义入口、上下文与子模块
+      边界，不规定具体实现方式。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-PM-001-AC-001
+        text: 进入「项目管理」页时，页面同时展示当前项目标识与需求管理、方案审阅、问题反馈、文件管理四个子模块入口；四个入口在同一层级可见，且不要求先选择测试环境。
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-001-AC-002
+        text: 切换项目后，四个子模块的列表、计数与筛选条件全部切换到新项目；如果新项目没有对应数据，显示空状态，不得残留上一个项目的条目或报错。
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-001-AC-003
+        text: 未选择项目或项目未配置时，页面显示可读的引导文案；不得出现空白表格、异常堆栈或仍可提交的写需求按钮。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-PM-002
+    title: 方案审阅先判定新增模块或迭代，再给出实施计划与影响范围
+    module_id: 项目管理/方案审阅
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-10-26 指令；docs/modules/workbench.md「方案审阅与开发流程约束」
+    description: |
+      方案审阅是需求进入实现前的判断关口。它要先回答「这是新增模块还是迭代现有模块」，
+      再给出目标、非目标、实施步骤、依赖、风险和影响范围，避免 Agent 或开发人员跳过方案
+      直接改代码。方案不是需求，也不进入覆盖率分母。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-PM-002-AC-001
+        text: 方案列表逐条展示标题、类型（新增模块/迭代）、状态、所属模块与关联需求或反馈 ID；按类型或状态筛选后只显示匹配条目。
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-002-AC-002
+        text: 新建方案必须填写标题与描述；缺少任一项时保存失败并给出可读提示，不得产生半条方案记录。
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-002-AC-003
+        text: 方案任务首轮只输出方案草稿，内容包含目标、非目标、实施步骤、依赖、风险、验收要点与影响范围；用户确认前不得写入 proposals.yaml。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-PM-003
+    title: 方案与需求、反馈保持可追溯且不进入覆盖率分母
+    module_id: 项目管理/方案审阅
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-10-26 指令；docs/modules/workbench.md「方案审阅与开发流程约束」
+    description: |
+      方案需要能回答「它为什么存在、影响哪些需求和反馈」。方案状态流转与需求台账相互独立，
+      方案被采纳或实施不应改变需求覆盖率分母，也不应直接修改 active 需求正文。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-PM-003-AC-001
+        text: 方案详情展示关联需求 ID 与反馈 ID，且这些 ID 能在对应台账中找到；引用不存在的 ID 时页面明确标注，不静默显示为有效关联。
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-003-AC-002
+        text: 方案状态在 draft、accepted、implemented、rejected 之间流转后，requirements.yaml 的覆盖率分母与 active 需求正文保持不变。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-PM-004
+    title: 使用问题可登记、分级与跟踪
+    module_id: 项目管理/问题反馈
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-10-26 指令；docs/modules/workbench.md「使用反馈与问题转需求」
+    description: |
+      使用中遇到的问题、痛点和不好做的地方需要一个统一台账，而不是散落在聊天记录或临时文档。
+      反馈要能分级、跟踪状态，并作为后续转需求的输入；反馈本身不是需求，不进入覆盖率分母。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-PM-004-AC-001
+        text: 反馈表单必填标题（至少 4 字）与描述（至少 10 字）；缺少任一项时保存失败并给出可读提示。
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-004-AC-002
+        text: 反馈列表展示 ID、标题、所属模块、严重程度、状态与创建日期，并可按状态、严重度或模块筛选。
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-004-AC-003
+        text: 反馈状态只能取 open、analyzing、converted、closed；提交非法状态时请求被拒绝并返回错误码或可读错误。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-PM-005
+    title: 反馈转需求必须留痕且不得伪造
+    module_id: 项目管理/问题反馈
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-10-26 指令；docs/modules/workbench.md「使用反馈与问题转需求」
+    description: |
+      反馈转需求是反馈台账与需求台账之间唯一的正式通道。转需求必须携带反馈原文与来源，
+      落盘后回填关联需求 ID，避免 Agent 凭空改写反馈或把未落盘的反馈提前标记为已转换。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-PM-005-AC-001
+        text: '点击「交给需求 Agent」时，任务上下文包含反馈 ID、标题、描述、所属模块与严重程度；需求来源字段注明「反馈 <feedback_id>: <title>」。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-005-AC-002
+        text: 需求落盘成功后，反馈状态改为 converted 并回填 linked_requirement_id；如果需求落盘失败或尚未落盘，反馈必须保持 open 或 analyzing，不得提前标记 converted。
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-005-AC-003
+        text: 由反馈转成的需求初始状态必须是 draft，不得直接 active；需求背景必须引用反馈内容，不得凭空捏造或简化。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-PM-006
+    title: 项目资料可安全上传、预览、下载与删除
+    module_id: 项目管理/文件管理
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-10-26 指令；docs/modules/workbench.md「项目导航、资料与环境」
+    description: |
+      需求资料（文档、表格、截图等）是写需求的输入。资料管理要保证上传完整、同名不覆盖、
+      预览与下载可用、删除可确认，并在失败时清理临时数据，避免把半截文件当成正式资料。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-PM-006-AC-001
+        text: 单文件超过 20 MiB 时上传被拒绝并返回可读错误；分块上传完成后校验 SHA256，校验不一致时拒绝落盘。
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-006-AC-002
+        text: 同名文件已存在时拒绝覆盖并保留原文件；删除前需要用户确认，删除失败时原文件仍可下载。
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-006-AC-003
+        text: 文件列表展示名称、类型、大小、上传时间与版本；文本文件可预览，二进制文件只提供下载入口。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-PM-007
+    title: 资料可交给 Agent 生成带来源的需求草稿
+    module_id: 项目管理/文件管理
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-10-26 指令；docs/modules/workbench.md「项目导航、资料与环境」
+    description: |
+      资料上传后如果还要手工复制到对话里，来源很容易丢失。产品需要允许用户选定资料后
+      直接交给需求 Agent，由 Agent 生成引用该资料的需求草稿，同时资料本身不参与用例扫描。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-PM-007-AC-001
+        text: 选定资料后交给 Agent 的任务上下文包含项目 ID、文件 ID、文件名称与来源；生成的需求草稿在 source 中引用该文件。
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-007-AC-002
+        text: 上传、预览或删除资料不改变 pytest 用例数量与实际执行项；资料不参与用例扫描。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-PM-008
+    title: 项目概览改为单项目工作台并移除多项目汇总
+    module_id: 项目管理
+    priority: P0
+    risk: medium
+    status: draft
+    source: 需求文档 02《项目管理（单项目工作台）》V1.0（用户 2026-10-27 指令）
+    description: |
+      项目概览只围绕当前一个项目展示，不再提供多项目汇总。页面包含五部分：项目头部
+      （项目名称、项目 ID、路径、状态说明、项目切换与项目配置入口）、关键指标（只统计
+      当前项目，未知显示「暂不可用」而不是 0）、项目风险（高风险需求未覆盖、未关闭缺陷、
+      待评审功能用例，均取自该项目的资产快照）、项目资产入口（产品文档、需求列表、文件
+      管理，仅在来源明确时显示真实数量）、空状态与错误态。删除「已选 N 个项目」「全部」
+      多选汇总与多项目明细表格；指标只在对应模块支持按当前项目定位时才可跳转，跳转后
+      保留当前项目上下文。数据来源是该项目的 AssetView.summary（与项目页一致），不在
+      项目对象中重复存储计数。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-PM-008-AC-001
+        text: '给定 工作区已登记至少两个项目且已打开项目概览页，当 页面渲染完成，则 页面出现 aria-label="项目概览" 的区块，区块内显示当前项目名称与项目 ID，且页面不出现文案「已选」的汇总按钮、文案「全部」的按钮与表头「项目明细」的表格。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-008-AC-002
+        text: '给定 当前项目资产快照中某项指标字段缺失或为 null，当 项目概览渲染该指标，则 该指标位置显示文案「暂不可用」，且该位置不出现数字 0。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-008-AC-003
+        text: '给定 当前项目已选定且「功能用例」指标的数据来源明确并支持按当前项目定位，当 用户点击该指标，则 页面进入测试用例页，页面顶部「当前项目」下拉的选中值为当前项目 ID；数据来源不明或不支持定位的指标渲染为不可点击的文本。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-008-AC-004
+        text: '给定 当前项目资产快照读取失败并返回错误，当 项目概览渲染指标区，则 指标区显示错误提示文案与「重试」按钮，且指标区不出现任何数字。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-008-AC-005
+        text: '给定 项目概览页的项目下拉可选两个及以上项目，当 用户切换到另一个项目，则 页面标题、项目名称、项目 ID 与全部指标更新为新项目的数据；切换进行中页面显示 role="status" 的加载状态，且不显示上一项目的数字。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-008-AC-006
+        text: '给定 当前项目没有需求数据，当 项目概览渲染资产入口区，则 该区显示文案「尚无需求，可前往需求列表创建或导入」的引导，且需求入口不显示数字 0。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-008-AC-007
+        text: '给定 当前项目已选定，当 项目概览页渲染完成，则 页面上文案为「项目配置」的入口数量为 1，点击该入口后进入项目配置页，且不出现第二个配置入口。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-008-AC-008
+        text: '给定 用户在工作驾驶舱点击某个项目，当 跳转完成进入项目概览页，则 项目概览的当前项目 ID 与驾驶舱点击的项目 ID 一致，且指标区展示该项目的快照数据。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-COCKPIT-001
+    title: 工作驾驶舱跨项目汇总进度、待办与 Agent 执行情况
+    module_id: 工作驾驶舱
+    priority: P0
+    risk: high
+    status: draft
+    source: 需求文档 01《工作驾驶舱》V1.0（用户 2026-10-27 指令）；docs/modules/workbench.md「工作驾驶舱（2026-10-27）」
+    description: |
+      当前工作台缺少统一跨项目总览入口。新增左侧一级导航「工作驾驶舱」，集中汇总用户有权访问的
+      全部已登记项目、跨项目待处理事项与 Agent 执行情况，帮助判断整体是否正常、哪些项目要关注、
+      下一步进哪里。驾驶舱只做汇总与导航：不创建或编辑业务记录、不替代专业模块、不执行有副作用
+      的操作。数字一律来自真实数据源，口径与项目页一致；某项目读取失败或指标缺失时该项为未知并
+      显示「暂不可用」，绝不写成 0；项目清单没有生命周期或归档字段，因此项目状态与活跃项目数同样
+      显示为未知。数据接收口是工作区级只读操作 cockpit，与项目级 asset_view 同源。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-COCKPIT-001-AC-001
+        text: '给定 工作区已连接且登记了至少一个启用项目，当 用户点击侧栏一级导航「工作驾驶舱」，则 主面板渲染工作驾驶舱页面、该侧栏项处于选中状态，且页面无需先选择项目即展示跨项目汇总。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-001-AC-002
+        text: '给定 DEV_WORKSPACE.yaml 登记了 N 个启用项目，当 驾驶舱汇总加载完成，则 项目状态区行数为 N 且页面显示覆盖项目数与数据更新时间；被登出或超出权限范围的项目不出现在行内，也不暴露其名称与路径。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-001-AC-003
+        text: '给定 用户在驾驶舱项目状态区点击某个项目，当 跳转完成，则 进入该项目概览且当前项目 ID 等于被点击的项目 ID；返回驾驶舱后仍展示全部可访问项目的汇总，不残留单个项目的范围。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-001-AC-004
+        text: '给定 存在来自多个项目的问题反馈、缺陷、方案或待评审功能用例，当 渲染待处理事项区，则 每条同时显示所属项目与来源模块文字，点击后进入该项目的对应列表并把筛选收敛到该条记录；仅汇总已有台账条目，不新建独立待办。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-001-AC-005
+        text: '给定 Agent 任务账读取成功，当 渲染 Agent 执行概况，则 运行中、已完成、失败三类数量由任务账状态直接统计；给定 任务账读取失败，当 渲染该区，则 显示可读错误与重试入口，且该区不出现任何数字。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-001-AC-006
+        text: '给定 某个项目的资产快照读取失败或某指标字段缺失、值为 null，当 渲染该指标，则 该位置显示「暂不可用」并说明原因，位置内不出现数字 0；给定 数据源返回真实 0，则 显示数字 0，两种情况视觉上可区分。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-001-AC-007
+        text: '给定 项目清单 TEST_PROJECT.yaml 没有生命周期或归档字段，当 渲染项目状态列与活跃项目数，则 显示「暂不可用」并说明缺少数据源，不虚构「活跃」「已归档」等状态文字，也不把未知数计入总数。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-001-AC-008
+        text: '给定 驾驶舱汇总进行中、可访问项目为空、待处理事项为空或部分项目读取失败，当 页面渲染，则 分别显示加载状态、「暂无项目」引导入口、「目前没有待处理事项」说明与分区的错误提示加重试；仅当整页请求失败时显示整页错误与重试。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-001-AC-009
+        text: '给定 用户停留在驾驶舱，当 点击「重新汇总」，则 按钮在请求进行中处于禁用状态且同一时刻只发出一次汇总请求，完成后数据更新时间随之更新；请求失败时保留上一次汇总数据并给出错误提示与重试入口。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-001-AC-010
+        text: '给定 用户停留在工作驾驶舱，当 页面渲染完成，则 页面内不存在创建、编辑、删除业务记录的表单或按钮，所有业务动作都只能通过跳转到对应模块的列表后执行。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-REQ-007
+    title: 模板与提示词配置按 8 类三层优先级绑定、版本冻结并真实进入 Agent 执行链路
+    module_id: 项目管理/需求管理
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-10-27 批准的实施计划及同日已批准方案决定事项（8 类模板与 8 个提示词、projectId+taskType+role 严格绑定且首版不支持角色通配、三层优先级、阻断语义、冻结正文、历史隔离、种子幂等导入、SHA256、转义标题修正）；the coding assistant-doc-templates.zip V1.0（含 01-05 共 5 份文档模板）；docs/modules/workbench.md「开发工作台定位与需求写作（2026-10-23）」
+    description: |
+      模板与提示词是 Agent 生成各类产物（产品文档、需求、需求清单、测试分析、测试用例、开发任务、
+      文档审查报告、需求变更影响分析）的依据。内置 8 类模板并各配 1 个对应提示词，共 8 份初始模板与
+      8 个提示词，测试分析使用独立模板、不与测试用例合并；由种子导入在系统级一次性创建且幂等，每条
+      记录携带内容 SHA256，种子模板与提示词标题为无转义残留的可读中文。按 projectId+taskType+role
+      三键严格绑定，首版不支持角色通配，绑定键不完整时任务创建被拒绝。任务解析优先级为：任务显式
+      选择 > 项目级 > 系统级。同层多命中冲突或项目级引用失效必须阻断任务创建并报错，禁止静默回退。
+      任务创建时冻结完整提示词正文、模板正文与模板版本引用，冻结内容在真实 Agent 会话中原样使用；
+      配置更新或停用不影响历史任务执行与历史已生成文档。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-001
+        text: '给定 系统级初始化完成，当 查询内置模板与提示词清单，则 返回产品文档、需求、需求清单、测试分析、测试用例、开发任务、文档审查报告、需求变更影响分析共 8 类模板，每类恰好 1 个对应提示词（共 8 个提示词），且每类模板与提示词均带独立版本号。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-002
+        text: '给定 系统级与项目级各配置了一版模板与提示词，当 保存配置，则 每类配置带唯一版本号（系统级与项目级独立编号）且配置生效后同一版本号下的模板内容与提示词文本不可通过保存接口修改；需要变更时保存必须产生新版本号。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-003
+        text: '给定 某任务绑定键为 projectId+taskType+role 且三个层级各有可用配置，当 任务创建解析配置，则 冻结记录登记实际生效来源层级与版本号，且优先级恒为任务显式选择 > 项目级 > 系统级：任务显式选择存在时冻结任务所选版本，否则冻结项目级版本，仅当项目级该类无配置时冻结系统级版本。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-004
+        text: '给定 某版本配置已存在，当 用相同版本号重复保存不同内容，则 保存被拒绝并返回错误码，原版本内容保持不变。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-005
+        text: '给定 同一绑定键（projectId+taskType+role）在同一层级命中 2 条及以上可用配置，当 任务创建解析配置，则 任务创建被阻断并返回指明绑定键与命中数量的冲突错误，不创建任务记录，也不自动任选一条配置执行。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-006
+        text: '给定 项目级配置引用的模板或提示词版本已不存在或被停用，当 以该绑定键创建任务，则 任务创建被阻断并返回指明失效引用的错误，不回退到系统级配置，也不创建无有效配置的任务记录。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-007
+        text: '给定 某任务创建时冻结了完整提示词正文、模板正文与模板版本引用，当 该任务在真实 Agent 会话中执行，则 会话实际加载并使用的提示词文本与模板内容等于冻结时内容，执行记录中登记所用模板版本号与提示词版本号；配置在任务提交后升级到新版本不改变该任务的实际使用内容。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-008
+        text: '给定 某类配置存在已完成的历史任务与已生成的历史文档，当 该配置被更新为新版本或停用，则 历史任务执行记录与历史文档内容及其登记的版本号保持不变且仍可读取；历史文档不受新版本影响，被停用配置的历史引用仍指向原版本内容。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-009
+        text: '给定 全新工作区首次初始化，当 种子导入完成，则 系统级存在 8 份初始模板与 8 个对应提示词，每条记录包含内容 SHA256 字段且该值与按记录内容重新计算的 SHA256 一致。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-010
+        text: '给定 系统级已完成种子导入，当 再次执行种子导入，则 模板与提示词记录数仍为 8+8，已有记录的版本号、内容与 SHA256 保持不变，不产生重复记录或新版本号。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-011
+        text: '给定 种子导入完成，当 读取任一初始模板或提示词的标题，则 标题为可读中文且不含 &#xNNNN;、\\uXXXX 等转义残留序列。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-012
+        text: '给定 任务请求未携带完整绑定键（缺 projectId、taskType 或 role 任一段），当 创建任务，则 任务创建被拒绝并返回指明缺失键段的错误。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-013
+        text: '给定 任务请求的绑定键中 role 为通配值，当 创建任务，则 任务创建被拒绝并返回不支持角色通配的错误（首版不支持角色通配）。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-REQ-008
+    title: 受管文档任务只能通过 Agent 专用工具校验保存且写入冲突可检测
+    module_id: 项目管理/需求管理
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-10-27 批准的实施计划及同日已批准方案决定事项（四个 Agent 专用工具与 Tool 排除清单、任务状态机 preparing->queued->running->succeeded 旁路 failed/cancelled/interrupted、幂等保存与拒绝覆盖、先持久化再建会话、重启标 interrupted、磁盘 SHA 检测 externalChanged、expectedRevision 冲突拒绝、单篇 512 KiB）；docs/modules/workbench.md「共享服务及状态」
+    description: |
+      受管文档（按模板生成的产品文档、需求文档、研发任务等）必须由任务产出并经 Agent 专用工具校验
+      后保存。Agent 侧提供且仅提供四个专用工具：dsh_dev_get_agent_document_task（取任务与冻结上下文）、
+      dsh_dev_validate_agent_document（Markdown 章节校验）、dsh_dev_save_agent_document（校验并保存）、
+      dsh_dev_fail_agent_document_task（登记失败）；模板与提示词等配置管理接口保持客户端专用，并建立
+      显式 Tool 排除清单，这些接口不得暴露给 Agent 工具层。任务状态机为 preparing -> queued ->
+      running -> succeeded，旁路状态 failed / cancelled / interrupted；只有专用保存工具成功落盘后
+      任务才进入 succeeded。创建任务必须先持久化任务记录、冻结引用、输入与来源快照，再创建会话并发
+      冻结提示词，会话创建成功后回写 sessionId。重启时遗留的 preparing/queued/running 任务标记为
+      interrupted。保存采用乐观并发控制：写接口携带 expectedRevision，与当前版本不一致时拒绝写入并
+      返回错误；同任务重复保存相同内容幂等返回成功，已 succeeded 的任务拒绝不同内容覆盖。Agent 保存
+      必须 Markdown 章节校验通过；人工草稿可暂时不完整，但提交审查前必须通过。单篇文档大小上限
+      512 KiB。读取时用磁盘内容 SHA 与台账记录比对检测工作台外修改并标记 externalChanged；存在
+      externalChanged 时禁止覆盖保存、提交审查和批准，直到采纳为新版本。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-008-AC-001
+        text: '给定 一份受管文档及其当前版本号 V1，当 通过专用保存工具提交合法内容且携带基版本 V1，则 保存成功且文档版本递增为 V2；当 提交内容缺少模板必填章节或超出 512 KiB 大小上限，则 保存被拒绝并返回具体校验错误，文档版本仍为 V1。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-008-AC-002
+        text: '给定 两个会话先后读取同一受管文档的版本 V1，当 双方各自携带 expectedRevision=V1 提交保存，则 先提交者成功且版本变 V2，后提交者被拒绝并返回版本冲突错误（含当前版本号 V2）；后提交者基于 V2 重新提交后保存成功。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-008-AC-003
+        text: '给定 某受管文档保存成功，当 绕过专用工具直接修改该文档文件（如手工编辑或非工具路径写入），当 通过专用工具读取该文档，则 磁盘内容 SHA 与台账记录比对不一致，文档被标记 externalChanged 并返回写入冲突检测错误，不静默采用被篡改内容。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-008-AC-004
+        text: '给定 某文档处于 externalChanged 状态，当 提交覆盖保存、提交审查或批准操作，则 三类操作均被拒绝并返回指明 externalChanged 的错误；当 用户确认采纳外部修改为新版本，则 文档解除 externalChanged 且新版本留痕，此后保存与审查可正常进行。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-008-AC-005
+        text: '给定 Agent 会话可用的工具清单，当 枚举该清单，则 恰好包含 dsh_dev_get_agent_document_task、dsh_dev_validate_agent_document、dsh_dev_save_agent_document、dsh_dev_fail_agent_document_task 四个文档工具；当 在 Agent 会话内调用任一模板/提示词配置管理接口，则 调用被拒绝并返回接口不暴露给 Agent 的错误。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-008-AC-006
+        text: '给定 创建一个受管文档任务，当 任务记录落盘完成，则 该记录已包含冻结的模板与提示词版本引用、输入与来源快照，而 sessionId 字段为空；当 会话创建成功，则 sessionId 被回写到该任务记录。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-008-AC-007
+        text: '给定 一个已成功落盘（succeeded）的受管文档任务，当 同一任务再次提交与已保存内容一致（SHA256 相同）的保存请求，则 保存幂等成功且文档版本号不变、不产生新版本记录；当 提交内容不同的保存请求，则 被拒绝并返回任务已完成的错误，已保存内容不变。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-008-AC-008
+        text: '给定 状态机为 preparing -> queued -> running -> succeeded 且旁路 failed、cancelled、interrupted，当 服务在存在 preparing/queued/running 任务时重启，则 重启后这三类遗留任务均被标记为 interrupted 且标记时间留痕；当 专用保存工具成功落盘前，则 任务状态不得为 succeeded。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-008-AC-009
+        text: '给定 人工撰写的文档草稿缺少模板必填章节，当 使用保存工具保存草稿，则 保存成功且文档状态保持草稿态；当 该草稿未补全必填章节前提交审查，则 提交被拒绝并返回缺失章节的校验错误。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-REQ-009
+    title: 生成文档按版本审查留痕且历史可追溯
+    module_id: 项目管理/需求管理
+    priority: P1
+    risk: high
+    status: draft
+    source: 用户 2026-10-27 批准的实施计划及同日已批准方案决定事项（文档状态机 draft -> pending_review -> approved | changes_requested、人工编辑生成新版本回到 draft、审查记录关联具体版本、历史文档不批量迁移且只读）；docs/modules/workbench.md「方案审阅与开发流程约束（2026-10-23）」
+    description: |
+      Agent 按模板与任务生成的文档在保存时形成版本记录，每条记录可回答：谁在何时用哪个版本的
+      模板与提示词、基于哪个基版本生成了哪份文档、审查结论是什么。文档状态机为 draft ->
+      pending_review -> approved | changes_requested；人工编辑生成新版本并回到 draft。审查记录必须
+      关联具体文档版本；审查通过前文档处于待审查状态。审查记录只增不改，任何一次生成与审查都能按
+      版本回查历史版本、来源任务与所用模板/提示词版本。普通历史文档不批量迁移到新状态机，保持
+      只读可访问，不做状态流转。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-009-AC-001
+        text: '给定 一次受管文档保存成功，当 查询该文档的版本历史，则 每个版本记录包含文档 ID、版本号、来源任务标识、所用模板与提示词版本号、生成时间与审查状态，且记录生成后不可通过任何接口修改或删除。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-009-AC-002
+        text: '给定 某文档版本处于待审查状态，当 审查人提交审查结论（通过/退回）并附意见，则 该版本审查状态更新且意见与审查人、审查时间一并留痕；已得出结论的版本再次提交审查结论被拒绝。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-009-AC-003
+        text: '给定 某文档历史版本 V1 已被 V2 替代，当 查询 V1，则 V1 的完整内容、来源任务标识与所用模板/提示词版本号仍可读取；给定 生成任务未登记所用模板版本，则 该版本的保存被拒绝并在错误信息中指出缺失字段。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-009-AC-004
+        text: '给定 文档状态机为 draft -> pending_review -> approved | changes_requested，当 对各状态提交合法流转，则 状态按机变迁移；当 提交状态机之外的流转（如 draft 直接到 approved、approved 回 pending_review），则 流转被拒绝并返回非法流转错误。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-009-AC-005
+        text: '给定 一份处于 approved 或 changes_requested 状态的文档，当 人工编辑该文档并保存，则 生成新版本且文档状态回到 draft，原版本内容与审查记录保持不变。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-009-AC-006
+        text: '给定 任一条审查记录，当 查询该记录，则 记录中包含被审查的具体文档版本号，且该版本号能在该文档的版本历史中找到；给定 存量普通历史文档（非任务产出、无状态机记录），当 从文档列表访问，则 仍可只读打开其内容，且不参与 draft/pending_review/approved/changes_requested 状态流转，也不被批量迁移。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-REQ-010
+    title: 受管文档任务与审查状态汇入工作驾驶舱
+    module_id: 项目管理/需求管理
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-10-27 批准的实施计划及同日已批准方案决定事项（驾驶舱新增生成文档数、待审查数、失败/中断任务数与 document-review、agent-task 两个待办来源，可下钻筛选，未知/失败不写成 0）；docs/modules/workbench.md「工作驾驶舱（2026-10-27）」；需求 DEV_WORKBENCH-COCKPIT-001
+    description: |
+      工作驾驶舱已汇总进度、待办与 Agent 执行情况（COCKPIT-001）。本需求把受管文档闭环的新状态汇入
+      既有驾驶舱口径：驾驶舱新增生成文档数、待审查数、失败/中断的 Agent 任务数三项指标；待处理事项
+      新增 document-review（文档待审查）与 agent-task（Agent 任务失败/中断）两个来源，点击后跳转到
+      对应项目列表并可下钻筛选到具体记录。沿用「只读汇总、真实零值与未知严格区分、不新增业务模型」
+      的驾驶舱数据规则：数据缺失、读取失败或字段为 null 时显示「暂不可用」并附原因，绝不写成 0，
+      也不影响其他项目统计；不为驾驶舱单独建台账。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-010-AC-001
+        text: '给定 某项目存在 1 条运行中的受管文档任务与 2 份待审查文档版本，当 工作驾驶舱汇总完成，则 该项目行或待处理事项区显示这两类数量且与该项目台账逐条对应；不存在受管文档数据的项目不显示这两类计数。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-010-AC-002
+        text: '给定 某项目的受管文档台账读取失败，当 驾驶舱渲染相关指标，则 该项显示「暂不可用」并附原因，不写成 0，也不影响其他项目的统计；给定 点击该待处理事项，则 跳转到对应项目的文档审查列表并把筛选收敛到该条记录。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-010-AC-003
+        text: '给定 驾驶舱指标区，当 渲染受管文档相关指标，则 指标包含生成文档数、待审查数、失败/中断的 Agent 任务数三类；给定 某项目数据源返回真实 0，则 该项显示数字 0 且与「暂不可用」视觉上可区分。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-010-AC-004
+        text: '给定 驾驶舱待处理事项区，当 渲染受管文档闭环相关待办，则 待办来源包含 document-review（文档待审查）与 agent-task（Agent 任务失败/中断）两类且各自标注来源；给定 点击任一条 agent-task 待办，则 跳转到对应项目的 Agent 任务列表并把筛选收敛到该条失败/中断任务。'
+        status: draft
+
+traceability:
+  coverage_statuses: [active]
+  fail_high_risk_zero_coverage: true
+  min_requirement_coverage: 0
+  min_acceptance_criteria_coverage: 0
+  min_automation_coverage: 0
+  warnings_as_errors: false

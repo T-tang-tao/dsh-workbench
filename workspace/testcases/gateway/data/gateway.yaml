@@ -1,0 +1,118 @@
+meta:
+  module: 网关
+cases:
+  - case_id: DEV_WORKBENCH_gateway_root_01
+    title: 未认证访问根路径返回 401
+    priority: P0
+    type: api
+    requirement_ids: [DEV_WORKBENCH-GATEWAY-001]
+    acceptance_criteria: [DEV_WORKBENCH-GATEWAY-001-AC-001]
+    automation:
+      status: automated
+      type: api
+      implementation: testcases/gateway/api/test_gateway.py
+      reviewed: true
+    auth: anonymous
+    steps:
+      - step_id: 1
+        action: GET /
+        request_data: {}
+    expected:
+      - layer: L1
+        expr: http_status
+        op: eq
+        value: 401
+
+  - case_id: DEV_WORKBENCH_gateway_badtoken_02
+    title: 无效 token 访问根路径同样返回 401
+    priority: P0
+    type: api
+    requirement_ids: [DEV_WORKBENCH-GATEWAY-001]
+    acceptance_criteria: [DEV_WORKBENCH-GATEWAY-001-AC-001]
+    automation:
+      status: automated
+      type: api
+      implementation: testcases/gateway/api/test_gateway.py
+      reviewed: true
+    auth: anonymous
+    steps:
+      - step_id: 1
+        action: GET /
+        request_data:
+          _query:
+            token: INVALID_TOKEN_000
+    expected:
+      - layer: L1
+        expr: http_status
+        op: eq
+        value: 401
+
+  - case_id: DEV_WORKBENCH_gateway_notfound_03
+    title: 未知路由返回 404
+    priority: P1
+    type: api
+    requirement_ids: [DEV_WORKBENCH-GATEWAY-002]
+    acceptance_criteria: [DEV_WORKBENCH-GATEWAY-002-AC-001]
+    automation:
+      status: automated
+      type: api
+      implementation: testcases/gateway/api/test_gateway.py
+      reviewed: true
+    auth: anonymous
+    steps:
+      - step_id: 1
+        action: GET /definitely-not-a-route
+        request_data: {}
+    expected:
+      - layer: L1
+        expr: http_status
+        op: eq
+        value: 404
+
+  - case_id: DEV_WORKBENCH_gateway_apiprefix_04
+    title: API 前缀未认证返回 401
+    priority: P0
+    type: api
+    requirement_ids: [DEV_WORKBENCH-GATEWAY-003]
+    acceptance_criteria: [DEV_WORKBENCH-GATEWAY-003-AC-001]
+    automation:
+      status: automated
+      type: api
+      implementation: testcases/gateway/api/test_gateway.py
+      reviewed: true
+    auth: anonymous
+    steps:
+      - step_id: 1
+        action: GET /api
+        request_data: {}
+    expected:
+      - layer: L1
+        expr: http_status
+        op: eq
+        value: 401
+
+  - case_id: DEV_WORKBENCH_gateway_cache_05
+    title: 401 响应 Cache-Control 含 no-store
+    priority: P1
+    type: api
+    requirement_ids: [DEV_WORKBENCH-GATEWAY-004]
+    acceptance_criteria: [DEV_WORKBENCH-GATEWAY-004-AC-001]
+    automation:
+      status: automated
+      type: api
+      implementation: testcases/gateway/api/test_gateway.py
+      reviewed: true
+    auth: anonymous
+    steps:
+      - step_id: 1
+        action: GET /
+        request_data: {}
+    expected:
+      - layer: L1
+        expr: http_status
+        op: eq
+        value: 401
+      - layer: L2
+        expr: header.Cache-Control
+        op: contains
+        value: no-store

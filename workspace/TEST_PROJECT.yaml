@@ -1,0 +1,40 @@
+schema_version: 2
+project:
+  id: dsh-workbench
+  name: 开发工作台（自测）
+  prefix: DEV_WORKBENCH
+  root: ".."
+source:
+  remote:
+    url: 'https://github.com/T-tang-tao/dsh-workbench.git'
+    branch: master
+  repo: code
+execution:
+  test_entry: testcases
+  suites:
+    api: testcases
+    workflow: testcases/workflows
+    ui: testcases/ui
+    perf: testcases/perf
+  default_suite: api
+  default_env: selftest
+  default_level: all
+  default_report: json
+output:
+  directory: reports
+  retention:
+    mode: manual
+    keep_all: true
+    sort_by: run_id
+data:
+  directory: test_data
+assets:
+  requirements: docs/功能模块/requirements.yaml
+  defects: docs/功能模块/defects.yaml
+  quality_gates: docs/功能模块/quality-gates.yaml
+  pretest: docs/功能模块/pretest.yaml
+  cases: testcases
+  designs: docs/功能模块
+  apis: automation/apis.yaml
+  api_cases: automation/api-cases.yaml
+  scenarios: automation/scenarios.yaml

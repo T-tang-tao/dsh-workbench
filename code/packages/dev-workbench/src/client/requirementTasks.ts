@@ -1,0 +1,203 @@
+import type { AgentContext } from './agent.js'
+
+/** 需求页三种写作模式：新建、完善 draft、为 active 需求准备评审材料。 */
+export type RequirementMode = 'create' | 'refine' | 'review'
+
+export interface RequirementTaskInput {
+  mode: RequirementMode
+  moduleId: string
+  moduleIsNew?: boolean
+  intent: string
+  risk?: string
+  source?: string
+  moduleOptions?: string[]
+  existingRequirementIds?: string[]
+  duplicateCandidates?: { id: string; title: string }[]
+  requirementIds?: string[]
+  feedbackId?: string
+}
+
+export const REQUIREMENT_INTENT_MIN = 10
+const STOP_WORDS = new Set(['一个', '可以', '需要', '我们', '这个', '那个', '进行', '支持', '实现', '功能', '问题', '时候'])
+
+/** 中文按二元组切分、英文按词切分，用于把「用户意图」和现有需求标题做粗匹配。 */
+function tokens(text: string): string[] {
+  const lower = text.toLocaleLowerCase()
+  const latin = lower.match(/[a-z0-9_-]{3,}/g) || []
+  const bigrams: string[] = []
+  for (const run of lower.match(/[\u4e00-\u9fff]+/g) || []) {
+    for (let index = 0; index + 2 <= run.length; index += 1) bigrams.push(run.slice(index, index + 2))
+  }
+  return [...new Set([...latin, ...bigrams.filter(token => !STOP_WORDS.has(token))])]
+}
+
+/**
+ * 找出可能与本次意图重复的现有需求。只做提示，不阻止提交：
+ * 需求是否重复必须由人和 Agent 判断，页面只负责把候选摆出来。
+ */
+export function matchDuplicateRequirements(
+  intent: string,
+  requirements: readonly { id: string; title?: string }[],
+  limit = 3,
+): { id: string; title: string }[] {
+  const wanted = tokens(intent)
+  if (!wanted.length) return []
+  const scored = requirements.map(requirement => {
+    const haystack = `${requirement.id} ${requirement.title || ''}`.toLocaleLowerCase()
+    return { requirement, score: wanted.filter(token => haystack.includes(token)).length }
+  }).filter(row => row.score >= 2).sort((left, right) => right.score - left.score)
+  return scored.slice(0, limit).map(row => ({ id: row.requirement.id, title: row.requirement.title || '' }))
+}
+
+/** 需求页交给 Agent 的完整载荷；页面与单测共用同一份定义。 */
+export function requirementTask(input: RequirementTaskInput): Pick<AgentContext, 'objective' | 'expected'> & Partial<AgentContext> {
+  const scope = input.requirementIds?.length ? input.requirementIds.join('、') : '（未指定，按目标模块定位）'
+  const moduleHint = input.moduleIsNew
+    ? `在新建模块「${input.moduleId}」下登记：同时更新 modules、模块索引表与新目录 README，并确认模块名用中文业务名`
+    : input.moduleId ? `登记到模块「${input.moduleId}」` : '模块未指定：先读模块索引并与用户确认归属'
+  const base: Partial<AgentContext> = {
+    preset: 'requirement-engineer',
+    mode: input.mode,
+    moduleId: input.moduleId,
+    moduleIsNew: input.moduleIsNew,
+    intent: input.intent,
+    risk: input.risk,
+    moduleOptions: input.moduleOptions,
+    existingRequirementIds: input.existingRequirementIds,
+    duplicateCandidates: input.duplicateCandidates,
+    requirementIds: input.requirementIds,
+    sources: [...(input.source ? [input.source] : []), ...(input.feedbackId ? [`反馈 ${input.feedbackId}`] : [])],
+  }
+  if (input.mode === 'review') return {
+    ...base,
+    objective: `为需求 ${scope} 准备评审材料与变更建议`,
+    expected: [
+      '只准备评审材料与变更建议，不修改 active 需求的正文或 AC',
+      '列出本次变更对已有用例、报告与覆盖率分母的影响范围',
+      `评审结论与状态变更留给工程师确认；${moduleHint}`,
+      '把待确认问题汇总成清单，标明由谁回答',
+    ],
+  }
+  if (input.mode === 'refine') return {
+    ...base,
+    objective: `按用户意图完善需求 ${scope} 的正文与验收标准`,
+    expected: [
+      '保持需求 ID 与 AC ID 不变，只补正文与 AC；缺项按八段结构补齐',
+      `按用户意图收敛目标与非目标；${moduleHint}`,
+      'AC 必须可观测并覆盖异常或边界路径，高风险需求至少 2 条',
+      '完成后运行审计与需求机检，列出待确认项与变更记录',
+    ],
+  }
+  return {
+    ...base,
+    objective: '把用户意图写成一条新需求，登记到 requirements.yaml 与对应模块 README',
+    expected: [
+      '先读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID，再确认模块归属与是否重复',
+      `按用户意图写正文与 AC，不改写用户意图原意；${moduleHint}`,
+      '台账新增 status: draft 条目，并在 changes 追加一条 created 记录',
+      '信息不足时先问 3–5 个关键问题；不确定的内容写入待确认并标明责任方',
+      ...(input.feedbackId ? [`本需求来源于使用反馈 ${input.feedbackId}，需求背景需引用该反馈，不得凭空捏造或简化反馈内容`] : []),
+      '完成后运行审计与需求机检，errors 为空且无 FAIL 才报告完成',
+    ],
+  }
+}
+
+export type ModuleManageAction = 'add-submodule' | 'rename' | 'reorder'
+
+export interface ModuleManageInput {
+  action: ModuleManageAction
+  parentId?: string
+  moduleId?: string
+  name: string
+  moduleOptions?: string[]
+  existingRequirementIds?: string[]
+  order?: string[]
+}
+
+/** 模块维护交给 Agent 的载荷：只生成任务草稿，Agent 先给方案再落盘。 */
+export function moduleManageTask(input: ModuleManageInput): Pick<AgentContext, 'objective' | 'expected'> & Partial<AgentContext> {
+  const targetId = input.action === 'add-submodule'
+    ? [input.parentId, input.name].filter(Boolean).join('/')
+    : input.moduleId || ''
+  const base: Partial<AgentContext> = {
+    preset: 'requirement-engineer',
+    moduleAction: input.action,
+    moduleParentId: input.parentId,
+    moduleName: input.name,
+    moduleId: targetId,
+    moduleOrder: input.order,
+    moduleOptions: input.moduleOptions,
+    existingRequirementIds: input.existingRequirementIds,
+  }
+  if (input.action === 'add-submodule') return {
+    ...base,
+    objective: `在${input.parentId ? `父模块「${input.parentId}」下` : '根模块下'}新增子模块「${input.name}」`,
+    expected: [
+      '先读项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 与现有模块/需求清单，确认目标路径、目录和命名',
+      '模块 ID 用中文业务名，可用 / 分层；顶层目录 NN-<模块名>，子模块目录名等于路径段，去掉顶层数字前缀后的相对路径必须等于 module_id',
+      '同步 requirements.yaml 的 modules、模块索引表与新目录 README；父模块可只做分组，也可以有自己的需求',
+      '第一轮只给模块维护方案（目标、影响文件、目录与索引变更、迁移步骤），用户确认后再落盘',
+      '不得修改或删除 active 需求正文；新增需求一律 draft；完成后运行 audit 与 lint-requirements.py，errors 为空且无 FAIL',
+    ],
+  }
+  if (input.action === 'reorder') return {
+    ...base,
+    objective: `调整模块顺序为：${(input.order || []).join(' → ')}`,
+    expected: [
+      '先读 requirements.yaml 的 modules 与模块索引表，确认当前顺序和所有模块路径',
+      '按用户给定顺序重排 modules 与模块索引表；不得改变 module_id、目录、需求归属、ID/AC 与 active 正文',
+      '第一轮只给重排方案（旧顺序、新顺序、影响文件），用户确认后再落盘',
+      '完成后运行 audit 与 lint-requirements.py，errors 为空且无 FAIL',
+    ],
+  }
+  return {
+    ...base,
+    objective: `把模块「${input.moduleId}」重命名为「${input.name}」`,
+    expected: [
+      '先读项目 AGENTS.md、docs/功能模块/README.md 与现有模块/需求清单，确认旧模块 ID、目录、README 和所有引用点',
+      '重命名模块 ID 与目录时，同步 requirements.yaml 的 modules、每条需求的 module_id、模块索引、README 链接与功能用例/测试数据中的模块列',
+      '保留所有需求 ID、AC ID 与 active 需求正文不变；只改归属与展示名',
+      '第一轮只给迁移方案（影响文件、迁移步骤、回滚方式），用户确认后再落盘',
+      '完成后运行 audit 与 lint-requirements.py，errors 为空且无 FAIL',
+    ],
+  }
+}
+
+export interface BatchRequirementEntry { moduleId: string; intent: string }
+
+/** 批量需求行解析：每行「模块 | 意图」或只写意图（用默认模块）。 */
+export function parseBatchLines(text: string, defaultModule: string): { entries: BatchRequirementEntry[]; errors: string[] } {
+  const entries: BatchRequirementEntry[] = []
+  const errors: string[] = []
+  text.split(/\r?\n/).forEach((raw, index) => {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) return
+    const parts = line.split(/[|｜]/)
+    const moduleId = (parts.length > 1 ? parts[0] : defaultModule).trim()
+    const intent = (parts.length > 1 ? parts.slice(1).join('|') : line).trim()
+    if (!moduleId) { errors.push(`第 ${index + 1} 行缺少模块`); return }
+    if (intent.length < REQUIREMENT_INTENT_MIN) { errors.push(`第 ${index + 1} 行意图少于 ${REQUIREMENT_INTENT_MIN} 字`); return }
+    entries.push({ moduleId, intent })
+  })
+  return { entries, errors }
+}
+
+export interface BatchRequirementInput { entries: BatchRequirementEntry[]; moduleOptions?: string[]; existingRequirementIds?: string[] }
+
+/** 批量写需求交给 Agent 的载荷：一次会话起草多条 draft，仍先草稿后落盘。 */
+export function batchRequirementTask(input: BatchRequirementInput): Pick<AgentContext, 'objective' | 'expected'> & Partial<AgentContext> {
+  return {
+    preset: 'requirement-engineer',
+    batchRequirements: input.entries,
+    moduleOptions: input.moduleOptions,
+    existingRequirementIds: input.existingRequirementIds,
+    objective: `批量起草 ${input.entries.length} 条新需求，登记到 requirements.yaml 与对应模块 README`,
+    expected: [
+      '先读项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 与现有需求 ID，逐条确认模块归属、是否重复',
+      '逐条按八段正文与可观测 AC 起草，保留用户意图原意；信息不足先问 3–5 个关键问题，不猜',
+      '第一轮只把草稿输出到对话（逐条编号），用户确认后再落盘；落盘时新增 status: draft 并在 changes 追加 created',
+      '不得修改 active 需求、不得调整 traceability 阈值、不得伪造用例；完成后运行 audit 与 lint-requirements.py',
+      '报告新增 ID、模块归属、状态与仍待确认的问题，提醒刷新工作台资产',
+    ],
+  }
+}

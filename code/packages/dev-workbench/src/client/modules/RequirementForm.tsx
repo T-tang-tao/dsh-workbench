@@ -1,0 +1,87 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { FilePlus2, X } from 'lucide-react'
+import type { ModuleRow, RequirementRow } from '../../shared/api.js'
+import { REQUIREMENT_INTENT_MIN, matchDuplicateRequirements, requirementTask, type RequirementMode } from '../requirementTasks.js'
+import { ModuleSelect } from './ModuleSelect.js'
+import { Field, type ModuleProps } from '../ui.js'
+
+export interface RequirementDraft {
+  mode: RequirementMode
+  moduleId: string
+  moduleIsNew: boolean
+  intent: string
+  risk: string
+  source: string
+}
+
+/** 新建模块用这个哨兵值，避免和真实中文模块名冲突。 */
+const NEW_MODULE = '#new'
+
+export interface RequirementFormInitial extends Partial<RequirementDraft> {
+  mode: RequirementMode
+  requirementIds?: string[]
+}
+
+export function RequirementForm({ state, onAgent, onClose, initial }: Pick<ModuleProps, 'state' | 'onAgent'> & { onClose: () => void; initial: RequirementFormInitial }) {
+  const declarations: readonly ModuleRow[] = state.assets?.modules || []
+  const requirements: readonly RequirementRow[] = state.assets?.requirements || []
+  const [draft, setDraft] = useState<RequirementDraft>(() => ({ mode: initial.mode, moduleId: initial.moduleId || '', moduleIsNew: false, intent: initial.intent || '', risk: initial.risk || 'medium', source: initial.source || '' }))
+  const [newModule, setNewModule] = useState('')
+  const element = useRef<HTMLDivElement>(null)
+  const frozen = draft.mode === 'review'
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null
+    const node = element.current
+    ;(node?.querySelector<HTMLElement>('select, textarea, input') || node?.querySelector<HTMLElement>('button'))?.focus()
+    return () => previous?.focus()
+  }, [])
+  const moduleOptions = useMemo(() => declarations.map(row => row.id), [declarations])
+  const duplicates = useMemo(() => matchDuplicateRequirements(draft.intent, requirements), [draft.intent, requirements])
+  const resolvedModule = draft.moduleIsNew ? newModule.trim() : draft.moduleId
+  const intentReady = draft.intent.trim().length >= REQUIREMENT_INTENT_MIN
+  const ready = intentReady && !!resolvedModule && !(draft.moduleIsNew && !newModule.trim())
+  const title = draft.mode === 'create' ? '写需求' : draft.mode === 'refine' ? '完善此需求' : '发起需求变更/评审'
+  const submit = () => {
+    if (!ready) return
+    onAgent(requirementTask({
+      mode: draft.mode,
+      moduleId: resolvedModule,
+      moduleIsNew: draft.moduleIsNew,
+      intent: draft.intent.trim(),
+      risk: draft.risk,
+      source: draft.source.trim(),
+      moduleOptions,
+      existingRequirementIds: requirements.map(row => row.id),
+      duplicateCandidates: duplicates,
+      requirementIds: initial.requirementIds,
+    }))
+    onClose()
+  }
+  return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><div ref={element} className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label={title} onKeyDown={event => {
+    if (event.key === 'Escape') { event.stopPropagation(); onClose() }
+    if (event.key === 'Tab') {
+      const focusable = element.current?.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea:not(:disabled)')
+      const first = focusable?.[0]; const last = focusable?.[focusable.length - 1]
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
+      if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
+    }
+  }}>
+    <div className="twb-project-heading"><div><h2><FilePlus2 size={18} />{title}</h2><p>{frozen ? 'active 需求的正文已冻结，本次只准备评审材料与变更建议，不改正文。' : '只填目标模块和一句话意图就能提交，其余字段可留空由 Agent 澄清。'}</p></div><button aria-label="关闭需求录入" onClick={onClose}><X size={17} /></button></div>
+    <div className="twb-req-fields">
+      <Field title="目标模块（必填）">
+        <ModuleSelect modules={declarations} value={draft.moduleIsNew ? NEW_MODULE : draft.moduleId} onChange={value => setDraft(current => ({ ...current, moduleId: value === NEW_MODULE ? '' : value, moduleIsNew: value === NEW_MODULE }))} ariaLabel="目标模块" emptyLabel="请选择模块" allowNew />
+      </Field>
+      {draft.moduleIsNew && <Field title="新模块名称"><input aria-label="新模块名称" autoFocus value={newModule} placeholder="中文业务名，例如：结算对账 或 项目管理/结算对账" onChange={event => setNewModule(event.target.value)} /></Field>}
+      <Field title="一句话意图（必填，至少 10 字）">
+        <textarea aria-label="一句话意图" rows={3} value={draft.intent} placeholder="谁，在什么条件下，要做什么，怎么算做对了" onChange={event => { const intent = event.target.value; setDraft(current => ({ ...current, intent })) }} />
+      </Field>
+      <div className="twb-form-grid">
+        <Field title="风险级别"><select aria-label="风险级别" value={draft.risk} onChange={event => setDraft(current => ({ ...current, risk: event.target.value }))}><option value="high">high</option><option value="medium">medium</option><option value="low">low</option></select></Field>
+        <Field title="来源依据（可选）"><input aria-label="来源依据" value={draft.source} placeholder="实测记录、docs/ 路径、URL 或「用户 2026-10-23 确认」" onChange={event => setDraft(current => ({ ...current, source: event.target.value }))} /></Field>
+      </div>
+      {!!duplicates.length && <div className="twb-req-duplicate" role="status"><strong>可能重复</strong>{duplicates.map(row => <p key={row.id}><code>{row.id}</code> {row.title}</p>)}<small>先确认是否需要合并；确需新建时也请在意图里说明区别。</small></div>}
+      <details className="twb-req-preview"><summary>查看交给 Agent 的任务草稿</summary><p className="twb-muted">提交后仍会在「交给需求 Agent」对话框里显示完整内容，可编辑后再发送。</p></details>
+    </div>
+    <div className="twb-project-actions"><button onClick={onClose}>返回</button><button className="twb-primary" disabled={!ready} onClick={submit}>交给需求 Agent</button></div>
+  </div></div>
+}

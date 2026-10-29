@@ -1,0 +1,41 @@
+# =====================================================================
+# 测试环境配置（模板，复制后填真实值）
+# 路径固定：<测试项目>/test_data/env-test.yaml（测试项目可位于独立仓库）
+# 切换环境：runner --env test|staging|prod → 对应 env-<env>.yaml
+# 凭据可直写明文（测试环境即可），也可用 ${VAR} 占位并在同目录 .env 填真值（参考 .env.example，.gitignore 忽略）。
+# =====================================================================
+
+http:
+  base_url: ${TEST_API_BASE_URL}     # 例：http://127.0.0.1:8080
+  timeout: 10
+
+# 鉴权（二选一，删掉不用的）：
+auth:
+  token: ${TEST_ADMIN_TOKEN}         # 方式 A：静态 token
+  # login:                            # 方式 B：登录换取
+  #   url: /auth/login
+  #   data: {username: ${TEST_ADMIN_USER}, password: ${TEST_ADMIN_PWD}}
+  header: Authorization
+
+# 多账号：用例里用 {env.accounts.<role>.<field>} 引用
+accounts:
+  admin:
+    user: ${TEST_ADMIN_USER}
+    token: ${TEST_ADMIN_TOKEN}
+  normal:
+    user: ${TEST_NORMAL_USER}
+    token: ${TEST_NORMAL_TOKEN}
+
+# DB / SSH 按需启用（删掉不用的）：
+# db:
+#   type: mysql
+#   host: ${TEST_DB_HOST}
+#   port: 3306
+#   user: qa_ro
+#   password: ${TEST_DB_PWD}
+#   database: <your_db>
+# ssh:
+#   host: ${TEST_SSH_HOST}
+#   username: qa
+#   password: ${TEST_SSH_PWD}
+#   port: 22

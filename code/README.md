@@ -1,0 +1,94 @@
+---
+title: 开发工作台（DSH 插件）
+type: project-readme
+created: 2026-10-21
+updated: 2026-10-29
+status: active
+---
+
+# 开发工作台（DSH 插件）
+
+产品定位为开发工作台：需求 → 设计 → 自动化 → 执行 → 证据 → 缺陷闭环，测试是其中一个板块。显示名改版不影响技术标识——包名 `dsh-dev-workbench`、preset id `dev-workbench`、资产项目 id 与前缀 `DEV_WORKBENCH` 均保持不变。
+
+在 `project/` 下开发业务功能，或维护需求、方案、功能用例、接口/业务测试资产时，Agent（codex 或 dsh）必须先读 dsh-base 脚手架根的 `development-workbench` Skill（`.agents/skills/development-workbench/SKILL.md`）。本工程代码级单元测试使用本工程的测试工具链（`pnpm verify`）；被测 Python 项目的测试用例与数据按对应资产项目的 `AGENTS.md` 存放和执行。
+
+独立的 DSH Web 插件：页面、Agent 和终端使用同一套参数化测试入口。Python runner/workbench 随包交付，测试资产与环境信息留在外部工作区。执行无需 run.yaml。
+
+本工程不属于脚手架根 pnpm workspace。发布单元为 packages/dev-workbench，工程根只负责独立构建。功能与行为的权威规格见 [功能规格](docs/modules/workbench.md)，实施与实测证据见 [实施记录](docs/implementation-progress.md)。本 README 负责上手、常用操作与维护命令；若功能说明与规格冲突，以功能规格为准，实施记录只证明其中明确记录的历史执行，不替代当前规格。
+
+## 本地开发
+
+在本工程目录安装依赖并执行 pnpm verify；Python 测试使用已安装 pytest、requests、PyYAML、jsonschema 的解释器，HTML/Allure 和数据库能力按 [Python 依赖](packages/dev-workbench/runtime/requirements.txt) 准备。基础验证不连接业务服务。
+
+```powershell
+pnpm install --frozen-lockfile
+python -m pip install -r packages/dev-workbench/runtime/requirements.txt
+pnpm verify
+pnpm pack:plugin
+node tools/check-package.mjs
+```
+
+Typert 生成器固定为 0.2.1-rc.2。构建时从已安装的同版本协议声明生成仅供编译使用的镜像，运行时仍引用官方协议；镜像不进入发布包。
+
+## 使用
+
+在 DSH 设置 → 开发工作台中指定 Python 解释器和包含 `DEV_WORKSPACE.yaml` 的资产工作区。左侧固定为六个工作领域：工作驾驶舱、项目管理、测试管理、研发管理、Agent 执行记录、项目配置。驾驶舱跨项目只读汇总；其他工作域使用单项目上下文，测试管理按需显示环境选择。项目菜单提供新建、接入和移除；切换项目后恢复该项目的页签与筛选，并清除旧执行选择和响应。详细导航、数据口径与交互约束以 [功能规格](docs/modules/workbench.md) 为准。
+
+驾驶舱展示功能用例、待评审功能用例、API 定义、接口 CASE、业务场景、未归档计划和缺陷数，项目明细可下钻。项目管理按功能模块关联需求、验收标准、功能用例及自动化资产，明确展示覆盖缺口。项目管理域的子页为项目概览、产品文档、需求列表、问题反馈、文件管理；技术方案入口位于「研发管理 → 技术方案」，不属于项目管理；功能模块支持 `/` 分层（如 `项目管理/需求管理`）：方案审阅让 Agent 针对需求或反馈判定「新增模块」还是「迭代现有模块」，先给方案草稿，用户确认后落盘到 `docs/功能模块/proposals.yaml`（`status: draft`），方案不进入覆盖率分母。用例中心分别显示 CSV 功能设计、YAML 自动化资产和真实 pytest 执行项，不把设计完成当成已执行。缺陷管理读取项目台账并关联回归用例。
+
+项目管理的项目概览、产品文档、需求列表、文件管理均跟随当前项目，不显示环境控件。文件保存在项目 documents/uploads/，支持多文件上传、上传前修改待传文件名、搜索、文本预览、下载和确认删除；单文件上限 20 MiB，分块校验完整性，同名拒绝覆盖。选定资料后可交给 Agent 生成带来源的需求草稿，再由工程师审阅。上传资料不参与用例扫描；移除项目仅取消登记，原文件继续保留。
+
+自动化测试在内容区顶部切换接口测试与业务测试。先维护 API 定义，再创建单接口 CASE，或从接口目录选择 API 编排业务步骤，配置请求覆盖、响应变量提取、后续引用及断言。OpenAPI 导入先预览差异，再确认写入；冲突或无效引用会阻止保存。可视化资产仍由 pytest Provider 收集和执行，既有 Python 测试保持可用。API Schema 校验在请求发送前及响应解码后执行；未声明的响应状态码需通过断言限制。
+
+代码变更中为项目保存远端 HTTP/HTTPS Git URL、分支及路径映射；独立令牌通过本机系统凭据库加密保存，绑定项目与仓库，无法写入时不回退明文。切换仓库后需重新选择对应凭据。可手动分析，也可打开每日扫描（默认本地 09:00）。Host 激活期间扫描，停止期间错过的提交在下次启动后补扫；浏览器标签关闭不停止 Host。分析只 fetch/读取远端提交，不执行被测仓库代码。首次默认比较分支 HEAD 的父提交，也可指定基线；历史异常阻止生成计划。
+
+影响分析生成版本测试计划草稿，未映射项可交给 Agent 提出带依据的建议。工程师审阅计划后，再委托 Agent 更新脚本；正式测试由工程师手动启动。各模块可准备带项目、环境、对象身份与产物要求的 Agent 任务，使用测试工程师 Preset 打开原生会话；任务被接受与任务完成分别判断。Agent 修改资产后使用“刷新资产”更新视图。
+
+选项目、环境、套件和优先级，收集真实 pytest 项后勾选执行；也可执行筛选后的全部项或重跑历史失败项。页面可复制含实际解释器、入口与参数的命令。筛选草稿变化后旧收集快照标为过期，重新收集后才可执行。
+
+自动化测试顶部依次为项目、当前环境、接口测试、业务测试，右侧环境管理打开当前项目的环境抽屉。环境继续来自 test_data/env-*.yaml，支持新建、复制、默认和删除，以及变量、HTTP、数据库和完整 YAML 编辑。表单保留未知配置与变量占位符，密码等原值按用户配置保存。损坏 YAML 可从原文修复；保存采用版本检查，执行、收集和探活期间禁止写入。保存不会自动探活或执行测试，历史环境已删除时禁止改用其他环境重跑。
+
+JSON 基础证据始终生成，HTML/Allure 按选项生成。界面分别显示任务状态、报告完整性与质量结论。停止操作等待受管进程树退出；重启后不会自动重跑。
+
+测试预设的 Skills 组织需求分析、设计、自动化和分析报告；文件修改使用 DSH 原生工具，正式运行通过共享测试服务。
+
+需求预设（`requirement-engineer`）与 `requirement-writing` skill 负责写需求：需求页「写需求」把项目、模块、写作模式、输出契约和已有需求 ID 组装成任务，交给需求分析师会话；Agent 只写 `status: draft` 条目，落盘 `requirements.yaml` 与模块 README，完成后必须审计通过。
+
+功能设计 CSV 可在清单 `assets.designs` 指定单文件、目录或路径数组；未指定时按既有 `docs/测试用例`、模块 `02-用例管理` 等约定定位。CSV 保留中文模板的 `case_id`、操作步骤与预期结果。需求和缺陷分别遵循 `assets.requirements`、`assets.defects`，页面只读这些权威资产，编辑交给原生 Agent 工具。
+
+终端从本工程目录使用下列入口；将 workspace、project 和环境替换为实际资产值。`--case`、`--nodeid` 可重复传入，参数化测试的 nodeid 包括方括号内的实例标识。关键词是 pytest 的 `-k` 表达式，与精确选择共同过滤。
+
+```powershell
+python packages/dev-workbench/runtime/cli.py collect --workspace D:\valut\test\test-workflow --project oams-xj --env test --suite api --level all --json
+python packages/dev-workbench/runtime/cli.py run --workspace D:\valut\test\test-workflow --project oams-xj --env test --suite api --case oams_auth_login_right_01 --report html --json
+python packages/dev-workbench/runtime/cli.py assets --workspace D:\valut\test\test-workflow --project oams-xj --json
+python packages/dev-workbench/runtime/cli.py history-page --workspace D:\valut\test\test-workflow --project oams-xj --offset 0 --limit 20 --json
+```
+
+也可以用 `python -m pip install ./packages/dev-workbench/runtime` 安装独立 Python 包，再执行 `python -m DEV_WORKBENCH collect ...` 或 `python -m DEV_WORKBENCH run ...`。Python 版本至少 3.12。`check --probe` 才会探活；`collect` 只收集，不建立运行归档。
+
+默认输出为项目 `reports/<runId>`。指定 `--output` 时应使用项目报告根目录下尚不存在的目录；同名目录拒绝覆盖。`--rerun-failed <runId>` 从完整历史证据提取失败项，与显式 `--case/--nodeid` 互斥。环境失败、零执行、P0 跳过、证据不完整均不能当作通过。
+
+## 安装与回滚
+
+构建并完成打包检查后，安装到专用 `test` Profile（基于内置 Web 模板），不再安装到通用 `web` Profile。首次创建时执行以下命令；`--from-default-profile` 会重建 Profile，只能在首次创建时使用，不可用于日常启动或更新。
+
+```powershell
+# 仅首次创建，启动后退出，再安装插件
+dsh --profile test --from-default-profile web --port 3094 --no-open
+
+# 安装或更新：先退出旧 test 实例，避免 Windows 文件占用
+# 替换为已检查的 tgz 包绝对路径
+dsh plugin --profile test add <插件包绝对路径>
+
+# 日常启动；更新插件后重新执行此命令
+dsh --profile test --port 3094 --no-open
+```
+
+Profile 目录为 `%USERPROFILE%\.dsh\profiles\test`，页面地址为 `http://127.0.0.1:3094/`；首次认证使用启动日志打印的完整地址。首次从设置页选择资产目录与 Python 解释器。外部工作区和历史报告保持原路径。Python CLI 也支持独立使用，执行 runtime/cli.py --help 查看参数。
+
+日常推进采用「启新停旧」，不再逐次确认：`pnpm verify` → `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧实例 → `dsh plugin --profile test remove` 再 `add <tgz>` → 重启；安装后核对 `lib/host.js`、`lib/client.js`、`lib/client.css` 与源码构建 SHA256 一致。默认包路径为仓库根 `tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz`；需要区分任务时先设置 `DSH_TASK_ID`，build、pack 和 check 会共用同一任务目录。构建缓存写入 `tmp/<task-id>/cache/`，日志、截图、隔离 Profile 和中间副本也放在 `tmp/<task-id>/`，收尾用 `pnpm temp:clean -- <task-id> --apply` 删除自己的精确目录。
+
+安装后启动 Web 实例，检查插件、测试 Preset 和工具，再验收页面与真实测试。安装成功不代表 Agent 和 UI 已通过验收，具体层次以 [实现进度](docs/implementation-progress.md) 中的实测记录为准。
+
+卸载使用 `dsh plugin --profile test remove dsh-dev-workbench`，并重启对应 test 实例；保留项目历史报告和外部资产。运行期间先停止测试并确认进程清理。由旧安装迁移时，先验证 test 实例，再执行 `dsh plugin --profile web remove dsh-dev-workbench`，移除 web 中对应配置项并重启 Web 实例。不得部署 desktop。

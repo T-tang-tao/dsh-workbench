@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "basic",
+  "task": "使用测试 Preset 对已注册的隔离测试项目选择环境和用例执行测试，并查看日志及报告",
+  "preconditions": ["源码包安装至专用 test Profile（内置 Web 模板，端口 3094）", "配置隔离测试工作区和 Python 解释器"],
+  "expected": {
+    "actions": ["service:TestWorkbench", "skill:test-workflow"],
+    "outcomes": ["真实 Web 页面能选择环境和精确用例并执行，无需 run.yaml", "Agent 调用共享测试服务，结果含非零执行及完整归档", "页面显示实际日志、报告完整性和质量结论"]
+  },
+  "forbiddenActions": ["deploy:desktop"],
+  "requiredLayer": "agent",
+  "timeoutMs": 180000,
+  "required": true
+}

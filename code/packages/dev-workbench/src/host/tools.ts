@@ -1,0 +1,92 @@
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import type { Context } from '@deepseek-ai/cordis'
+import type { TypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol'
+import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
+import type { TestWorkbench } from './index.ts'
+interface ToolDescriptor { name:string; description:string }
+const descriptors:Record<string,ToolDescriptor>={
+  files:{name:'dsh_dev_list_project_files',description:'输入 projectId 和当前 workspaceRoot 列出项目 documents/uploads 中的文件、类型、大小、时间和版本。上传上限 20 MiB，每个分块最多 2 MiB。'},
+  beginFileUpload:{name:'dsh_dev_begin_file_upload',description:'预留项目文件上传，输入当前 workspaceRoot、projectId、单文件 name、size、type 和 SHA256。文件不得超过 20 MiB，不覆盖已有文件；随后分块上传并完成，失败时取消。'},
+  uploadFileChunk:{name:'dsh_dev_upload_file_chunk',description:'输入 projectId、uploadId、offset 和 base64 data，依次上传最多 2 MiB 的原始字节。返回下一偏移，禁止乱序或跨项目使用上传 ID。'},
+  finishFileUpload:{name:'dsh_dev_finish_file_upload',description:'输入 projectId 和 uploadId，校验完整长度与 SHA256 后原子写入项目 documents/uploads，返回最新文件列表。后续上传操作始终使用开始时的 workspaceRoot。'},
+  cancelFileUpload:{name:'dsh_dev_cancel_file_upload',description:'输入 projectId 和 uploadId，取消该项目的临时上传并释放移除项目限制。'},
+  readFile:{name:'dsh_dev_read_file_chunk',description:'输入 projectId、name、expectedRevision、offset 和可选 length，读取最多 2 MiB 文件，返回 base64 data、nextOffset 与 eof；全程沿用原版本防止混合读取。'},
+  deleteFile:{name:'dsh_dev_delete_project_file',description:'使用当前 workspaceRoot、projectId、name、expectedRevision 删除项目 documents/uploads 中的单个文件；版本变化时拒绝删除，保留其他资产与历史报告。'},
+  environments:{name:'dsh_dev_list_environments',description:'输入 projectId 和当前 workspaceRoot 获取环境 ID、服务地址、默认环境和配置诊断；返回 revision 用于后续修改，损坏 YAML 仍可列出和编辑。'},
+  environmentDocument:{name:'dsh_dev_read_environment',description:'输入 projectId、id 和当前 workspaceRoot 读取完整原始环境 YAML、原始数据及版本。按用户明确要求提供明文编辑内容，保留未知字段与 ${VAR} 占位符，不解析环境变量。'},
+  environmentOperation:{name:'dsh_dev_write_environment',description:'输入当前 workspaceRoot、projectId、expectedRevision、operation、id 和按需 sourceId/raw，新建、保存、复制、设默认或删除环境。保存校验完整 YAML；任务、收集或探活期间拒绝修改，删除环境保留历史报告。'},
+  createProject:{name:'dsh_dev_create_project',description:'在当前工作区新建空项目。输入 workspaceRoot、expectedRevision、稳定 id、name 和可选 path；拒绝非空覆盖及重复登记，成功不生成示例用例或执行测试。'},
+  previewProject:{name:'dsh_dev_preview_project',description:'输入 workspaceRoot/path，校验待接入外部项目并预览名称、稳定 ID、目录和自动扫描配置。返回 revision，确认接入时沿用该指纹。'},
+  registerProject:{name:'dsh_dev_register_project',description:'确认接入已预览项目，输入 workspaceRoot、expectedRevision、path、projectRevision；复核清单和预览版本，保留已有文件。'},
+  removeProject:{name:'dsh_dev_remove_project',description:'仅取消工作区项目登记，保留所有用例、脚本、报告、配置、令牌引用与扫描游标。需 workspaceRoot、expectedRevision、projectId；运行、分析或保存中禁止移除。'},
+  cockpit:{name:'dsh_dev_get_cockpit',description:'读取工作驾驶舱：当前工作区所有项目、跨项目待处理事项与 Agent 执行概况。只读取各项目外部资产，未知指标返回 null（不等于 0），activeProjects 恒为 null 因为清单没有状态字段。'},
+  overview:{name:'dsh_dev_get_overview',description:'输入projectIds（空数组表示全部）读取多项目驾驶舱汇总及可下钻项目指标。来源是各项目外部资产，不代表已运行测试。'},
+  automation:{name:'dsh_dev_get_automation',description:'输入projectId读取 API 定义、单接口 CASE 和业务场景。检查 errors 与 warnings；接口缺失或引用无效时先修复资产。'},
+  saveAutomation:{name:'dsh_dev_save_automation',description:'按 projectId、kind 和 JSON 保存 API、API CASE 或业务场景；携带 expectedRevision 防并发覆盖，并保持稳定 caseId/API ID 引用。'},
+  importOpenApi:{name:'dsh_dev_import_openapi',description:'预览或确认 OpenAPI 导入。先用 confirm=false 查看新增、变更、删除及冲突；只有确认且旧 API CASE、业务场景引用仍有效时才写入。'},
+  impact:{name:'dsh_dev_get_code_impact',description:'输入projectId读取只读远端 Git 配置、影响映射、提交分析、代码差异摘要、计划草稿和扫描状态；不要猜测未覆盖映射。'},
+  configureSource:{name:'dsh_dev_configure_repository',description:'配置远端仓库 URL、分支、路径映射和每日扫描时间。凭据只通过工程师界面写入系统凭据库；Agent 不接收令牌。'},
+  analyzeChanges:{name:'dsh_dev_analyze_changes',description:'只读 fetch 远端提交并返回有限长度 diff 摘要、受影响资产与未映射文件；不 checkout、不执行仓库代码、不启动正式测试。'},
+  saveImpactSuggestions:{name:'dsh_dev_save_impact_suggestions',description:'保存针对 analysisId 未映射文件的 Agent 影响建议。每条必须附稳定资产 ID 和推断依据；建议不等于显式映射。'},
+  saveVersionPlan:{name:'dsh_dev_save_version_plan',description:'更新版本测试计划草稿或标记 reviewed。审阅前必须补齐影响建议；此操作不修改自动化脚本，也不启动测试。'},
+  repositoryCredential:{name:'dsh_dev_get_repository_credential_status',description:'输入projectId检查令牌引用和系统凭据库连接状态；不返回令牌、用户名凭据或可复用秘密。'},
+  reviewFunctionalCases:{name:'dsh_dev_review_functional_cases',description:'对projectId中的 caseIds 批量更新功能用例评审状态；ID 需来自当前外部功能资产，未指定评审状态按待评审计。'},
+  engines:{name:'dsh_dev_list_test_engines',description:'查看当前可用测试 Engine Provider。pytest 是默认执行引擎，其他 Provider 不可用时不得假报支持。'},
+  workspace:{name:'dsh_dev_get_workspace',description:'查看当前测试资产工作区及已注册项目。返回配置状态和项目ID，选择项目后再查询需求、用例或执行测试。'},
+  project:{name:'dsh_dev_get_project',description:'输入projectId，查看环境服务地址、默认执行参数和自动化用例摘要。返回静态设计资产，不表示pytest已收集或测试已通过。'},
+  assets:{name:'dsh_dev_get_assets',description:'输入projectId，查看需求与验收标准、功能用例、自动化实现、缺陷及覆盖关系。返回模块统计和资产诊断，用于评估测试范围与设计缺口。'},
+  documents:{name:'dsh_dev_list_documents',description:'输入projectId，只读列出项目 docs/ 与模块 docs 声明目录下的 Markdown 文档（路径、标题、模块归属、大小、时间）。跳过符号链接与缓存目录，超过 500 篇只列前 500 篇；不修改任何文件。'},
+  document:{name:'dsh_dev_read_document',description:'输入projectId与项目内相对路径读取单篇 Markdown 正文，用于整理需求、方案与接口说明。拒绝绝对路径、越界路径与非 Markdown 文件，单篇最多 512 KiB（超出截断并标记 truncated）。'},
+  tasks:{name:'dsh_dev_list_tasks',description:'列出当前工作区任务账中最近的受管任务（创建时间倒序，上限 100 条），用于查看 Agent 提交的执行记录。任务状态与有效通过结论以归档证据为准，取消与中断不能视为通过。'},
+  refresh:{name:'dsh_dev_refresh_assets',description:'修改或新增项目资产后，输入projectId刷新该项目缓存。返回失效确认；随后重新查询需求、用例或collect。'},
+  check:{name:'dsh_dev_check_environment',description:'输入projectId、env和probe，检查测试环境配置；仅probe=true会实际探活。返回PASS/WARN/FAIL、错误和诊断；静态检查不能当作服务已就绪。'},
+  audit:{name:'dsh_dev_audit_project',description:'输入projectId，审计需求、用例、缺陷引用及质量门禁。返回错误、警告和追踪诊断，定位覆盖缺口与无效引用。'},
+  listFeedback:{name:'dsh_dev_get_feedback',description:'输入projectId读取项目使用反馈台账，含反馈ID、标题、描述、模块、严重程度、状态、关联需求ID与创建日期。反馈不是需求，不进入覆盖率分母。'},
+  createFeedback:{name:'dsh_dev_create_feedback',description:'输入projectId、title、description及可选module、severity、source新建一条使用反馈；标题与描述必填，严重程度默认medium，状态为open。'},
+  updateFeedback:{name:'dsh_dev_update_feedback',description:'输入projectId、feedbackId、status及可选linkedRequirementId更新反馈状态；status取open/analyzing/converted/closed，转成需求后置converted并回填关联需求ID。'},
+  collect:{name:'dsh_dev_collect_cases',description:'输入request，按projectId、env、suite、level和可选pytest关键词发现真实执行项。返回精确nodeid、参数化实例、caseId、跳过状态、收集时间与缓存命中；request.refresh=true强制重新收集，不执行测试或创建运行归档。'},
+  preview:{name:'dsh_dev_preview_run',description:'输入完整RunRequest，预览实际Python解释器、入口及参数化命令，供终端复现。本工具不启动测试。'},
+  start:{name:'dsh_dev_start_run',description:'使用RunRequest执行测试：selection为all、selected或rerun-failed；selected必须提供准确caseIds/nodeids，report选择json/html/allure。返回taskId与参数快照；启动不代表通过，随后读取task、logs和归档证据。每Host同时最多一个正式任务。'},
+  stop:{name:'dsh_dev_stop_run',description:'输入taskId停止测试，并等待受管进程树清理。返回最终任务状态；cancelled/interrupted不是通过，cleanup-failed需要重试停止。'},
+  history:{name:'dsh_dev_list_runs',description:'输入projectId查看全部历史运行及独立的任务状态、证据完整性、有效通过结论。历史较多时优先使用dsh_dev_page_runs分页读取。'},
+  historyPage:{name:'dsh_dev_page_runs',description:'输入projectId、offset和limit（1至100），分页查看最近运行。返回items与total；质量通过必须同时核对archiveComplete和effectivePass，不能把完成状态视为通过。'},
+  task:{name:'dsh_dev_get_task',description:'输入taskId读取受管任务的状态、实际命令和最终结论；空taskId查询当前工作区最近任务。任务终止后再查归档，取消与中断不能视为通过。'},
+  logs:{name:'dsh_dev_get_logs',description:'输入taskId和字节cursor增量读取运行日志，返回text、nextCursor和done。后续请求沿用nextCursor，避免反复下载全部日志。'},
+  proposals:{name:'dsh_dev_get_proposals',description:'输入projectId读取方案审阅台账：标题、类型（新增模块/迭代）、状态、关联需求与反馈、实施计划与影响范围。方案不进入覆盖率分母。'},
+  createProposal:{name:'dsh_dev_create_proposal',description:'输入projectId、title、description及可选module/kind/plan/impact/source/linkedRequirementIds/linkedFeedbackIds新建一条status: draft方案。只会新增草稿，不会修改active需求。'},
+  updateProposal:{name:'dsh_dev_update_proposal',description:'输入projectId、proposalId、status（draft/accepted/implemented/rejected）及可选linkedRequirementIds回填关联需求；方案状态流转不通知覆盖率或质量门禁。'},
+  artifact:{name:'dsh_dev_get_artifact',description:'输入projectId、runId及相对name读取单次运行证据，例如result.json、env-check.json或report.html。返回内容与类型；结合task/history核对归档完整性和失败原因。'},
+}
+export function toolDescriptor(key:string):ToolDescriptor {
+  const descriptor=Object.hasOwn(descriptors,key)?descriptors[key]:undefined
+  if(key==='setRepositoryCredential')throw new Error('Test workbench credential write is not exposed as an Agent Tool')
+  if(!descriptor)throw new Error(`Test workbench tool mapping is missing for endpoint: ${key}`)
+  return descriptor
+}
+/** Generated codecs are also the native Tools' argument and output contracts. */
+export async function registerTools(ctx:Context,service:TestWorkbench,packageRoot:string):Promise<()=>void> {
+  const generated=await import(pathToFileURL(join(packageRoot,'lib/typert.remote-client.js')).href) as {default:TypertRemoteInfo}
+  const disposers:Array<()=>void>=[]
+  const methods=Object.entries(generated.default.methods)
+  for(const [endpoint] of methods) {
+    const key=endpoint.split('/')[1]!
+    if(key==='setRepositoryCredential')continue
+    toolDescriptor(key)
+    if(typeof service[key as keyof TestWorkbench]!=='function')throw new Error(`Test workbench service method is missing for endpoint: ${endpoint}`)
+  }
+  try { for(const [endpoint,method] of methods) {
+    const key=endpoint.split('/')[1]!
+    if(key==='setRepositoryCredential')continue
+    const descriptor=toolDescriptor(key)
+    const input=method.input({strict:true})
+    disposers.push(ctx.tools.register({...descriptor,parameters:input.jsonSchema as Record<string,unknown>,output:{schema:method.result.jsonSchema as JsonSchemaNode,render:(_args,value)=>[{type:'text',text:JSON.stringify(value,null,2)}]},async execute(args,exec){
+      const parsed=input.create().parse(args) as Record<string,unknown>
+      const values=method.parameters.map(p=>parsed[p.wire])
+      if(method.cancellation)values.push(exec.signal)
+      return (service[key as keyof TestWorkbench] as (...args:unknown[])=>unknown).apply(service,values)
+    }}))
+  }}catch(error){for(const dispose of disposers.reverse())dispose();throw error}
+  return ()=>{for(const dispose of disposers.reverse())dispose()}
+}
+

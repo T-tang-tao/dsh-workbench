@@ -1,0 +1,1 @@
+{"name":"@deepseek-ai/dsh-typert-protocol","private":true,"type":"module","exports":{".":{"types":"./src/index.d.ts"},"./types":{"types":"./src/types.d.ts"}}}

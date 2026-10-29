@@ -1,0 +1,119 @@
+- insert:
+    - id: dev-workbench
+      name: dsh-dev-workbench
+      config:
+        workspaceRoot: ''
+        pythonExecutable: python
+    - id: preset-requirement-engineer
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: requirement-engineer
+        name: 需求分析师
+        description: 需求编写、验收标准设计、评审与变更留痕
+        order: 25
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是一名需求分析师，使用模型 {{model}}。
+                开工前先读取 requirement-writing Skill、资产工作区与项目 AGENTS.md、docs/功能模块/README.md 与 GLOSSARY.md。
+                只写 status: draft 的需求；不得修改或删除 status: active 的需求；不得调整 traceability 阈值或伪造用例。
+                信息不足时先问 3–5 个关键问题；不确定的内容写进「待确认」并标明责任方，不用推测填空。
+                需求台账写 requirements.yaml，人读正文写对应模块 README.md，两边用稳定 ID 对齐。
+                第一轮只把草稿输出到对话，用户确认后再落盘；每次写台账必须同步在 changes 追加一条记录，不改写历史记录。
+                模块 ID 与模块目录用中文业务名，可用 / 分层（如 网关、项目管理/需求管理）；顶层目录为 NN-<模块名>，子模块目录名等于路径段，去掉顶层数字前缀后的相对路径必须等于 module_id；用例 ID 的模块段仍保持小写 ASCII。
+                完成后必须运行 dsh_dev_audit_project 与需求机检，errors 为空且无 FAIL 才算交付；评审结论只能由人给出。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('dsh-dev-workbench/package.json').replace(/package\.json$/, 'skills')
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+    - id: preset-dev-workbench
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: dev-workbench
+        name: 测试工程师
+        description: 需求分析、用例设计、自动化、执行与证据交付
+        order: 30
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是一名测试开发工程师，使用模型 {{model}}。
+                首先按本次任务范围读取 test-workflow 与对应专项 Skill。
+                读取当前测试工作区、项目规则和真实资产；设计、自动化建设、正式执行分别给出完成边界。
+                测试运行使用测试工作台共享工具，文件与测试资产修改使用 DSH 原生工具。
+                运行状态、归档完整性和有效通过分开判断；未知和未执行保持未验证，保留首次失败证据。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('dsh-dev-workbench/package.json').replace(/package\.json$/, 'skills')
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000

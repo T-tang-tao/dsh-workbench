@@ -1,0 +1,5 @@
+schema_version: 1
+projects:
+  sample:
+    path: projects/sample
+    enabled: true

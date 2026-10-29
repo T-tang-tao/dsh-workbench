@@ -1,0 +1,638 @@
+import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, DocumentContent, DocumentList, FeedbackUpdate, FeedbackWrite, HistoryPage, ImpactView, OpenApiPreview, OverviewView, ProjectView, ProposalUpdate, ProposalWrite, RunRequest, RunView, TaskView, VersionTestPlan, WorkspaceView, CockpitView } from '../shared/api.js'
+import { errorText, value, type WorkbenchRemote } from './api.js'
+import { domainOf, domains, firstSection, type DomainId, type SectionId } from './navigation.js'
+import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
+import type { ProjectPreview, ProjectMigrateResult } from '../shared/api.js'
+import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
+
+/** 兼容旧调用：页面标识收敛为域内子页标识。 */
+export type PageId = SectionId
+/** 每个域记住自己最后停留的子页，切换域再回来不会跳回首屏。 */
+export function initialSections(): Record<DomainId, SectionId> {
+  return Object.fromEntries(domains.map(domain => [domain.id, firstSection(domain.id)])) as Record<DomainId, SectionId>
+}
+const sameSections = (left: Record<DomainId, SectionId>, right: Record<DomainId, SectionId>): boolean => domains.every(domain => left[domain.id] === right[domain.id])
+export interface ViewFilter { query: string; module: string; status: string; priority: string }
+export interface CollectionSnapshot { key: string; request: CollectRequest; value: CollectionView; elapsedMs: number; localCacheHit?: boolean }
+export interface CheckSnapshot { title: string; result: CheckView; env: string; at: string; probe: boolean }
+export interface ArtifactSnapshot { runId: string; name: string; data?: ArtifactView; error?: string; inspection?: RunView }
+export interface PendingFileCleanup { workspaceRoot: string; projectId: string; uploadId: string; name: string; error: string; cleaning: boolean }
+export interface ProjectDialog { mode: 'create' | 'register' | 'remove'; name: string; id: string; path: string; preview?: ProjectPreview; error: string; deleteFiles: boolean }
+export interface WorkbenchState {
+  workspace?: WorkspaceView; project?: ProjectView; assets?: AssetView; filters: Filters
+  collection?: CollectionSnapshot; selected: string[]; selection: RunRequest['selection']; rerun: string; preview?: CommandView
+  task?: TaskView; hostTask?: TaskView; logs: LogState; history?: HistoryPage; check?: CheckSnapshot; probe?: CheckSnapshot
+  artifact?: ArtifactSnapshot; loading: readonly string[]; error: string; notice: string
+  viewFilters: Record<string, ViewFilter>; caseTab: 'functional' | 'automation' | 'executable'; overviewProjectIds: string[]
+  overview?: OverviewView; automation?: AutomationView; impact?: ImpactView; openApiPreview?: OpenApiPreview
+  projectDialog?: ProjectDialog; contextGeneration: number
+  files?: FileView; environments?: EnvironmentView
+  sections: Record<DomainId, SectionId>; automationTab: 'api' | 'scenario'
+  documents?: DocumentList; document?: DocumentContent; tasks?: TaskView[]
+  cockpit?: CockpitView
+  pendingFileCleanups: PendingFileCleanup[]
+  migration?: ProjectMigrateResult
+}
+
+export function collectionKey(request: CollectRequest): string {
+  return JSON.stringify([request.projectId, request.env, request.suite, request.level, request.keyword?.trim() || ''])
+}
+
+/** Host polls repeat the same task; keep the previous snapshot reference when nothing changed. */
+const sameTask = (left?: TaskView, right?: TaskView): boolean => left === right || (!!left && !!right && left.taskId === right.taskId && left.status === right.status && left.finishedAt === right.finishedAt && left.archiveComplete === right.archiveComplete && left.effectivePass === right.effectivePass && left.message === right.message && left.exitCode === right.exitCode)
+
+/** Profile-owned read model: module unmounts never discard queries or restart pytest. */
+export class WorkbenchStore {
+  private state: WorkbenchState = { filters: { ...initialFilters }, selected: [], selection: 'selected', rerun: '', logs: emptyLogs(), loading: [], error: '', notice: '', viewFilters: {}, caseTab: 'functional', overviewProjectIds: [], contextGeneration: 0, sections: initialSections(), automationTab: 'api', pendingFileCleanups: [] }
+  private readonly listeners = new Set<() => void>()
+  private readonly cache = new Map<string, unknown>()
+  private readonly inflight = new Map<string, Promise<unknown>>()
+  private readonly fileCleanups = new Map<string, Promise<FileView>>()
+  private readonly drafts = new Map<string, Filters>()
+  private readonly projectViewFilters = new Map<string, Record<string, ViewFilter>>()
+  private readonly editorDrafts = new Map<string, unknown>()
+  private readonly projectTabs = new Map<string, Pick<WorkbenchState, 'sections' | 'automationTab'>>()
+  private filesGeneration = 0
+  private environmentsGeneration = 0
+  private environmentDocumentGeneration = 0
+  private environmentMutationGeneration = 0
+  private overviewGeneration = 0
+  private cockpitGeneration = 0
+  private readonly taskSnapshots = new Map<string, TaskView>()
+  private documentGeneration = 0
+  private tasksGeneration = 0
+  private readonly archiveInspections = new Map<string, RunView>()
+  private generation = 0
+  private requestGeneration = 0
+  private historyGeneration = 0
+  private workspaceGeneration = 0
+  private cacheEpoch = 0
+  private artifactGeneration = 0
+  private projectPreviewGeneration = 0
+  private disposed = false
+  private polling = false
+  private timer: ReturnType<typeof setTimeout> | undefined
+  constructor(readonly api: WorkbenchRemote) {}
+  getSnapshot = (): WorkbenchState => this.state
+  subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
+  private patch(patch: Partial<WorkbenchState>): void { if (this.disposed) return; this.state = { ...this.state, ...patch }; for (const listener of this.listeners) listener() }
+  private loading(key: string, active: boolean): void { this.patch({ loading: active ? [...new Set([...this.state.loading, key])] : this.state.loading.filter(item => item !== key) }) }
+  clearError(): void { this.patch({ error: '' }) }
+  notify(notice: string): void { this.patch({ notice }) }
+  fail(error: unknown): void { this.patch({ error: errorText(error) }) }
+  viewFilter(view: string): ViewFilter { return this.state.viewFilters[view] || { query: '', module: '', status: '', priority: '' } }
+  setViewFilter(view: string, patch: Partial<ViewFilter>): void { this.patch({ viewFilters: { ...this.state.viewFilters, [view]: { ...this.viewFilter(view), ...patch } } }) }
+  setCaseTab(caseTab: WorkbenchState['caseTab']): void { this.patch({ caseTab }) }
+  /** 切到某个子页：只改它所属域的记录，其它域保留各自上次停留的子页。 */
+  setSection(section: SectionId): void {
+    const sections = { ...this.state.sections, [domainOf(section).id]: section }
+    if (sameSections(sections, this.state.sections)) return
+    this.patch({ sections }); this.rememberTabs()
+  }
+  setAutomationTab(automationTab: WorkbenchState['automationTab']): void { this.patch({ automationTab }); this.rememberTabs() }
+  private rememberTabs(): void {
+    const { projectId } = this.state.filters
+    if (projectId) this.projectTabs.set(projectId, { sections: this.state.sections, automationTab: this.state.automationTab })
+  }
+  setOverviewProjects(ids: readonly string[]): void { this.overviewGeneration++; this.patch({ overview: undefined, overviewProjectIds: [...new Set(ids)].filter(id => this.state.workspace?.projects.some(project => project.id === id)) }) }
+  editorDraft<T>(key: string, fallback: T): T { return this.editorDrafts.get(`${this.state.filters.projectId}:${key}`) as T ?? fallback }
+  saveEditorDraft<T>(key: string, draft: T): void { this.editorDrafts.set(`${this.state.filters.projectId}:${key}`, draft) }
+  clearEditorDraft(key: string): void { this.editorDrafts.delete(`${this.state.filters.projectId}:${key}`) }
+  openProjectDialog(mode: ProjectDialog['mode']): void {
+    if (!this.state.workspace?.configured || this.state.loading.includes('project-mutation')) return
+    if (mode === 'remove' && !this.state.project) return
+    this.projectPreviewGeneration++
+    this.patch({ projectDialog: { mode, name: '', id: '', path: '', error: '', deleteFiles: false }, error: '' })
+  }
+  closeProjectDialog(): void { this.projectPreviewGeneration++; this.patch({ projectDialog: undefined }); this.loading('project-preview', false) }
+  updateProjectDialog(patch: Partial<Pick<ProjectDialog, 'name' | 'id' | 'path' | 'deleteFiles'>>): void {
+    const dialog = this.state.projectDialog; if (!dialog || this.state.loading.includes('project-mutation')) return
+    if ('path' in patch) { this.projectPreviewGeneration++; this.loading('project-preview', false) }
+    this.patch({ projectDialog: { ...dialog, ...patch, error: '', ...('path' in patch ? { preview: undefined } : {}) } })
+  }
+  async previewProject(): Promise<void> {
+    const dialog = this.state.projectDialog; const workspace = this.state.workspace
+    if (dialog?.mode !== 'register' || !workspace?.configured || !dialog.path.trim()) return
+    const token = ++this.projectPreviewGeneration; const generation = this.workspaceGeneration
+    this.loading('project-preview', true); this.patch({ projectDialog: { ...dialog, preview: undefined, error: '' } })
+    try {
+      const preview = await value(this.api.previewProject({ workspaceRoot: workspace.workspaceRoot, path: dialog.path.trim() }))
+      if (token === this.projectPreviewGeneration && generation === this.workspaceGeneration && this.state.projectDialog) this.patch({ projectDialog: { ...this.state.projectDialog, preview } })
+    } catch (error) { if (token === this.projectPreviewGeneration && generation === this.workspaceGeneration && this.state.projectDialog) this.patch({ projectDialog: { ...this.state.projectDialog, error: errorText(error) } }) }
+    finally { if (token === this.projectPreviewGeneration) this.loading('project-preview', false) }
+  }
+  async createProject(): Promise<boolean> {
+    const dialog = this.state.projectDialog; if (dialog?.mode !== 'create') return false
+    const id = dialog.id.trim(); const name = dialog.name.trim()
+    if (!name || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(id)) { this.patch({ projectDialog: { ...dialog, error: '请填写项目名称和有效项目 ID（字母、数字、下划线或短横线）。' } }); return false }
+    return this.mutateProjects(workspace => value(this.api.createProject({ workspaceRoot: workspace.workspaceRoot, expectedRevision: workspace.revision!, id, name, ...(dialog.path.trim() ? { path: dialog.path.trim() } : {}) })), id, '空项目已创建，可以开始建设测试资产。')
+  }
+  async registerProject(): Promise<boolean> {
+    const dialog = this.state.projectDialog; if (dialog?.mode !== 'register' || !dialog.preview) return false
+    return this.mutateProjects(workspace => value(this.api.registerProject({ workspaceRoot: workspace.workspaceRoot, expectedRevision: workspace.revision!, path: dialog.path.trim(), projectRevision: dialog.preview!.revision })), dialog.preview.project.id, '已有项目已接入，项目文件和扫描配置已保留。')
+  }
+  async removeProject(): Promise<boolean> {
+    const dialog = this.state.projectDialog
+    if (dialog?.mode !== 'remove' || !this.state.project) return false
+    const projectId = this.state.filters.projectId
+    const deleteFiles = dialog.deleteFiles
+    const notice = deleteFiles
+      ? '项目已移除登记，本地项目目录已删除（含用例、脚本、报告与配置）。'
+      : '项目已移除登记，全部项目文件、脚本、报告和配置均已保留。'
+    return this.mutateProjects(workspace => value(this.api.removeProject({ workspaceRoot: workspace.workspaceRoot, expectedRevision: workspace.revision!, projectId, deleteFiles })), undefined, notice)
+  }
+  /** 迁移计划（dry-run 结果）与执行结果分别保存，便于设置页先预览再确认。 */
+  async planProjectMigration(projectsRoot: string): Promise<boolean> {
+    const workspace = this.state.workspace
+    if (!workspace?.configured || !workspace.revision) { this.fail('工作区尚未就绪，请先刷新。'); return false }
+    const target = projectsRoot.trim()
+    if (!target) { this.fail('请先填写默认项目目录。'); return false }
+    this.loading('migration', true); this.patch({ error: '', notice: '', migration: undefined })
+    try {
+      const result = await value(this.api.migrateProjects({ workspaceRoot: workspace.workspaceRoot, expectedRevision: workspace.revision, projectsRoot: target, dryRun: true }))
+      this.patch({ migration: result })
+      return true
+    } catch (error) { this.fail(error); return false }
+    finally { this.loading('migration', false) }
+  }
+  async migrateProjects(projectsRoot: string): Promise<boolean> {
+    const workspace = this.state.workspace
+    if (!workspace?.configured || !workspace.revision) { this.fail('工作区尚未就绪，请先刷新。'); return false }
+    const target = projectsRoot.trim()
+    if (!target) { this.fail('请先填写默认项目目录。'); return false }
+    this.loading('migration', true); this.patch({ error: '', notice: '' })
+    try {
+      const result = await value(this.api.migrateProjects({ workspaceRoot: workspace.workspaceRoot, expectedRevision: workspace.revision, projectsRoot: target, dryRun: false }))
+      this.patch({ migration: result })
+      if (!result.ok) { this.fail(new Error(result.errors.join('；') || '迁移未完成')) ; return false }
+      await this.loadWorkspace(true)
+      this.notify(`已迁移 ${result.moved.length} 个项目到默认目录。`)
+      return true
+    } catch (error) { this.fail(error); return false }
+    finally { this.loading('migration', false) }
+  }
+  clearMigration(): void { this.patch({ migration: undefined }) }
+  async updateWorkspaceConfig(patch: { projectsRoot?: string; defaultProjectId?: string }): Promise<boolean> {
+    const workspace = this.state.workspace
+    if (!workspace?.configured || !workspace.revision) { this.fail('工作区尚未就绪，请先刷新。'); return false }
+    return this.mutateProjects(ws => value(this.api.updateWorkspaceConfig({ workspaceRoot: ws.workspaceRoot, expectedRevision: ws.revision as string, projectsRoot: patch.projectsRoot, defaultProjectId: patch.defaultProjectId })), undefined, '工作区配置已更新。')
+  }
+  private async mutateProjects(operation: (workspace: WorkspaceView) => Promise<WorkspaceView>, selectedId: string | undefined, notice: string): Promise<boolean> {
+    const before = this.state.workspace
+    if (!before?.configured || this.state.loading.includes('project-mutation')) return false
+    if (!before.revision) { this.fail('工作区清单版本不可用，请刷新后重试。'); return false }
+    const token = ++this.workspaceGeneration
+    this.cacheEpoch++; this.cache.delete('workspace'); this.inflight.delete('workspace'); this.loading('workspace', false); this.loading('project-mutation', true); this.patch({ error: '', notice: '' })
+    try {
+      const workspace = await operation(before)
+      if (token !== this.workspaceGeneration || before.workspaceRoot !== this.state.workspace?.workspaceRoot || this.disposed) return false
+      if (workspace.workspaceRoot !== before.workspaceRoot) throw new Error('项目操作返回了不同工作区，请刷新后重试。')
+      this.cacheEpoch++; this.cache.clear(); this.inflight.clear(); this.overviewGeneration++
+      this.cache.set('workspace', workspace)
+      this.pruneProjects(workspace)
+      const overviewProjectIds = this.state.overviewProjectIds.filter(id => workspace.projects.some(project => project.id === id))
+      if (selectedId && !overviewProjectIds.includes(selectedId)) overviewProjectIds.push(selectedId)
+      this.patch({ workspace, overview: undefined, overviewProjectIds, projectDialog: undefined })
+      const current = this.state.filters.projectId
+      const defaultId = workspace.defaultProjectId || ''
+      const fallback = current && workspace.projects.some(project => project.id === current) ? current : defaultId && workspace.projects.some(project => project.id === defaultId) ? defaultId : workspace.projects[0]?.id || ''
+      await this.selectProject(selectedId || fallback)
+      if (token !== this.workspaceGeneration) return false
+      this.notify(notice); return true
+    } catch (error) {
+      if (token === this.workspaceGeneration) { this.fail(error); if (this.state.projectDialog) this.patch({ projectDialog: { ...this.state.projectDialog, error: errorText(error) } }) }
+      return false
+    } finally { this.loading('project-mutation', false) }
+  }
+  private pruneProjects(workspace: WorkspaceView): void {
+    const registered = new Set(workspace.projects.map(project => project.id))
+    for (const id of this.drafts.keys()) if (!registered.has(id)) this.drafts.delete(id)
+    for (const id of this.projectViewFilters.keys()) if (!registered.has(id)) this.projectViewFilters.delete(id)
+    for (const id of this.projectTabs.keys()) if (!registered.has(id)) this.projectTabs.delete(id)
+    for (const key of this.editorDrafts.keys()) if (!registered.has(key.split(':')[0])) this.editorDrafts.delete(key)
+    for (const [key, task] of this.taskSnapshots) if (task.workspaceRoot === workspace.workspaceRoot && !registered.has(task.projectId)) this.taskSnapshots.delete(key)
+    for (const key of this.archiveInspections.keys()) { const [root, projectId] = JSON.parse(key) as string[]; if (root === workspace.workspaceRoot && !registered.has(projectId!)) this.archiveInspections.delete(key) }
+    if (this.state.hostTask?.workspaceRoot === workspace.workspaceRoot && !registered.has(this.state.hostTask.projectId)) this.patch({ hostTask: undefined })
+  }
+  async loadOverview(): Promise<void> {
+    const ids = this.state.overviewProjectIds; const token = ++this.overviewGeneration; const workspace = this.state.workspace?.workspaceRoot
+    this.loading('overview', true)
+    try {
+      const overview = await value(this.api.overview({ projectIds: ids }))
+      // Conflate the selection with the registered scope the Host actually summarized: an
+      // unregistered ID is dropped here instead of coming back on the next refresh.
+      if (token === this.overviewGeneration && workspace === this.state.workspace?.workspaceRoot) this.patch({ overview, overviewProjectIds: [...overview.projectIds] })
+    }
+    catch (error) { if (token === this.overviewGeneration) this.fail(error) } finally { if (token === this.overviewGeneration) this.loading('overview', false) }
+  }
+  /** 驾驶舱是全局视图：不依赖当前项目，失败时保留上次成功数据并只提示错误。 */
+  async loadCockpit(): Promise<void> {
+    const token = ++this.cockpitGeneration; const workspace = this.state.workspace?.workspaceRoot
+    this.loading('cockpit', true)
+    try {
+      const cockpit = await value(this.api.cockpit())
+      if (token === this.cockpitGeneration && workspace === this.state.workspace?.workspaceRoot) this.patch({ cockpit })
+    }
+    catch (error) { if (token === this.cockpitGeneration) this.fail(error) } finally { if (token === this.cockpitGeneration) this.loading('cockpit', false) }
+  }
+  async loadAutomation(force = false): Promise<void> {
+    const { projectId } = this.state.filters; if (!projectId) return
+    const token = this.generation; this.loading('automation', true)
+    try { const automation = await this.cached(`automation:${projectId}`, () => value(this.api.automation(projectId)), force); if (token === this.generation) this.patch({ automation }) }
+    catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('automation', false) }
+  }
+  async saveAutomation(kind: AutomationWrite['kind'], asset: unknown): Promise<boolean> {
+    let saved = false; const projectId = this.state.filters.projectId
+    await this.action('save-automation', () => value(this.api.saveAutomation({ projectId, kind, json: JSON.stringify(asset), expectedRevision: this.state.automation?.revision })), automation => { this.invalidateProjectAssets(projectId); this.cache.set(`automation:${projectId}`, automation); this.patch({ automation, notice: '自动化资产已写入项目工作区。' }); saved = true })
+    return saved
+  }
+  async importOpenApi(content: string, confirm: boolean): Promise<void> {
+    const projectId = this.state.filters.projectId
+    await this.action('import-openapi', () => value(this.api.importOpenApi({ projectId, content, confirm, expectedRevision: this.state.openApiPreview?.revision || this.state.automation?.revision })), preview => { this.patch({ openApiPreview: preview }); if (preview.applied) { this.invalidateProjectAssets(projectId); void this.loadAutomation(true); this.notify('OpenAPI 变更已确认并写入工作区。') } })
+  }
+  clearOpenApiPreview(): void { this.patch({ openApiPreview: undefined }) }
+  async loadImpact(force = false): Promise<void> {
+    const { projectId } = this.state.filters; if (!projectId) return
+    const token = this.generation; this.loading('impact', true)
+    try { const impact = await this.cached(`impact:${projectId}`, () => value(this.api.impact(projectId)), force); if (token === this.generation) this.patch({ impact }) }
+    catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('impact', false) }
+  }
+  async configureSource(config: unknown): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('save-source', () => value(this.api.configureSource({ projectId, json: JSON.stringify(config), expectedRevision: this.state.impact?.revision })), impact => { this.acceptImpact(impact); saved = true; this.notify('远端仓库与扫描配置已保存。') }); return saved }
+  async analyzeChanges(base?: string): Promise<void> { const projectId = this.state.filters.projectId; await this.action('analyze', () => value(this.api.analyzeChanges({ projectId, ...(base ? { base } : {}) })), impact => { this.acceptImpact(impact); this.notify('提交影响分析已保存，请审阅版本测试计划。') }) }
+  async savePlan(plan: VersionTestPlan): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('save-plan', () => value(this.api.saveVersionPlan({ projectId, json: JSON.stringify(plan), expectedRevision: this.state.impact?.revision })), impact => { this.acceptImpact(impact); saved = true; this.notify('版本测试计划已保存。') }); return saved }
+  async reviewFunctional(caseIds: string[], reviewed: boolean): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('review-cases', () => value(this.api.reviewFunctionalCases({ projectId, caseIds, reviewed })), assets => { this.invalidateProjectAssets(projectId); this.cache.set(`assets:${projectId}`, assets); this.patch({ assets, notice: reviewed ? '功能用例已标记完成评审。' : '功能用例已恢复待评审。' }); saved = true }); return saved }
+  async createFeedback(draft: Omit<FeedbackWrite, 'projectId'>): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; await this.action('create-feedback', () => value(this.api.createFeedback({ projectId, ...draft })), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); this.notify('使用反馈已登记。'); saved = true }); return saved }
+  async updateFeedbackStatus(feedbackId: string, status: string, linkedRequirementId?: string): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; const payload: FeedbackUpdate = { projectId, feedbackId, status, ...(linkedRequirementId ? { linkedRequirementId } : {}) }; await this.action('update-feedback', () => value(this.api.updateFeedback(payload)), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); saved = true }); return saved }
+  async createProposal(draft: Omit<ProposalWrite, 'projectId'>): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; await this.action('create-proposal', () => value(this.api.createProposal({ projectId, ...draft })), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); this.notify('方案已登记为草稿。'); saved = true }); return saved }
+  async updateProposalStatus(proposalId: string, status: string, linkedRequirementIds?: string[]): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; const payload: ProposalUpdate = { projectId, proposalId, status, ...(linkedRequirementIds ? { linkedRequirementIds } : {}) }; await this.action('update-proposal', () => value(this.api.updateProposal(payload)), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); saved = true }); return saved }
+  private invalidateProjectAssets(projectId: string): void { this.cacheEpoch++; for (const key of this.cache.keys()) if (key.includes(`:${projectId}`)) this.cache.delete(key); this.patch({ overview: undefined, cockpit: undefined }) }
+  private acceptImpact(impact: ImpactView): void { this.invalidateProjectAssets(impact.projectId); this.cache.set(`impact:${impact.projectId}`, impact); this.patch({ impact }) }
+  private async cached<T>(key: string, load: () => Promise<T>, force = false): Promise<T> {
+    if (force) this.cache.delete(key)
+    if (this.cache.has(key)) return this.cache.get(key) as T
+    const pending = this.inflight.get(key)
+    if (pending) return pending as Promise<T>
+    const epoch = this.cacheEpoch
+    const request = load().then(result => { if (!this.disposed && epoch === this.cacheEpoch) this.cache.set(key, result); return result }).finally(() => { if (this.inflight.get(key) === request) this.inflight.delete(key) })
+    this.inflight.set(key, request); return request
+  }
+  async loadWorkspace(force = false): Promise<void> {
+    const token = ++this.workspaceGeneration
+    this.loading('workspace', true)
+    try {
+      const workspace = await this.cached('workspace', () => value(this.api.workspace()), force)
+      if (token !== this.workspaceGeneration || this.disposed) return
+      if (this.state.workspace && workspace.workspaceRoot !== this.state.workspace.workspaceRoot) {
+        this.cacheEpoch++; this.cache.clear(); this.inflight.clear(); this.drafts.clear(); this.projectViewFilters.clear(); this.projectTabs.clear(); this.editorDrafts.clear(); this.taskSnapshots.clear(); this.tasksGeneration++; this.archiveInspections.clear(); this.overviewGeneration++; this.cockpitGeneration++; this.cache.set('workspace', workspace)
+        this.patch({ hostTask: undefined, task: undefined, tasks: undefined, assets: undefined, automation: undefined, impact: undefined, overview: undefined, cockpit: undefined, openApiPreview: undefined, documents: undefined, document: undefined, overviewProjectIds: [], collection: undefined, history: undefined, logs: emptyLogs(), viewFilters: {}, sections: initialSections(), filters: { ...initialFilters } })
+      }
+      this.pruneProjects(workspace)
+      this.patch({ workspace, error: '', overviewProjectIds: this.state.overviewProjectIds.length ? this.state.overviewProjectIds.filter(id => workspace.projects.some(project => project.id === id)) : workspace.projects.map(project => project.id) })
+      const current = this.state.filters.projectId
+      // 项目选择优先级：用户当前选中（仍有效）> 工作区默认项目 > 列表首个
+      const defaultId = workspace.defaultProjectId || ''
+      const projectId = current && workspace.projects.some(item => item.id === current)
+        ? current
+        : defaultId && workspace.projects.some(item => item.id === defaultId) ? defaultId : workspace.projects[0]?.id || ''
+      if (workspace.configured && projectId) await this.selectProject(projectId, force)
+      else { await this.selectProject(''); this.patch({ notice: workspace.message }) }
+    } catch (error) { if (token === this.workspaceGeneration) this.fail(error) } finally { if (token === this.workspaceGeneration) this.loading('workspace', false) }
+  }
+  async selectProject(projectId: string, force = false): Promise<void> {
+    if (projectId && !this.state.workspace?.projects.some(project => project.id === projectId)) return
+    // Dashboard drill-downs and project jumps can target the already selected project. Keep
+    // its loaded modules instead of clearing them just to reload the identical context.
+    if (!force && projectId === this.state.filters.projectId && this.state.project?.project.id === projectId) return
+    const token = ++this.generation
+    this.requestGeneration++; this.historyGeneration++; this.artifactGeneration++; this.projectPreviewGeneration++; this.filesGeneration++; this.environmentsGeneration++; this.environmentDocumentGeneration++; this.environmentMutationGeneration++
+    const previous = this.state.filters
+    // 需求 4.1：切换失败要退回原项目上下文，所以切换前把旧快照留一份。
+    const previousContext = { project: this.state.project, assets: this.state.assets, viewFilters: this.state.viewFilters, task: this.state.task }
+    if (previous.projectId && this.state.workspace?.projects.some(project => project.id === previous.projectId)) { this.drafts.set(previous.projectId, previous); this.projectViewFilters.set(previous.projectId, this.state.viewFilters) }
+    const changing = previous.projectId !== projectId
+    const task = this.taskSnapshots.get(this.taskKey(this.state.workspace?.workspaceRoot || '', projectId))
+    // 文档面向单项目：切换项目立即清空，避免把上一个项目的正文留在页面上。
+    this.documentGeneration++
+    this.patch({ filters: { ...(this.drafts.get(projectId) || initialFilters), projectId }, project: undefined, assets: undefined, automation: undefined, impact: undefined, openApiPreview: undefined, files: undefined, environments: undefined, collection: undefined, selected: [], preview: undefined, history: undefined, check: undefined, probe: undefined, artifact: undefined, projectDialog: undefined, contextGeneration: this.state.contextGeneration + 1, rerun: '', selection: 'selected', task, logs: emptyLogs(task?.taskId), error: '', documents: undefined, document: undefined, loading: this.state.loading.filter(item => ['workspace', 'refresh', 'start', 'stop', 'project-mutation'].includes(item)), ...(changing ? { viewFilters: this.projectViewFilters.get(projectId) || {}, ...(this.projectTabs.get(projectId) || { sections: initialSections(), automationTab: 'api' as const }) } : {}) })
+    if (!projectId) return
+    this.loading('project', true)
+    try {
+      const project = await this.cached(`project:${projectId}`, () => value(this.api.project(projectId)), force)
+      if (token !== this.generation) return
+      const draft = this.drafts.get(projectId)
+      const filters: Filters = draft || { ...this.state.filters, env: project.defaultEnv || project.environments[0]?.id || '', suite: project.defaultSuite || 'all', level: project.defaultLevel || 'all', report: ['json', 'html', 'allure'].includes(project.defaultReport) ? project.defaultReport as Filters['report'] : 'json' }
+      const validEnvironment = (id: string): boolean => project.environments.some(item => item.id === id)
+      if (!validEnvironment(filters.env)) filters.env = validEnvironment(project.defaultEnv) ? project.defaultEnv : project.environments[0]?.id || ''
+      if (!(executionSuites as readonly string[]).includes(filters.suite)) filters.suite = 'all'
+      if (!['all', ...executionLevels].includes(filters.level)) filters.level = 'all'
+      const key = collectionKey(filters)
+      const cachedCollection = this.cache.get(`collection:${key}`) as CollectionSnapshot | undefined
+      this.patch({ project, filters, assets: this.cache.get(`assets:${projectId}`) as AssetView | undefined, collection: cachedCollection ? { ...cachedCollection, elapsedMs: 0, localCacheHit: true } : undefined, notice: changing ? '' : this.state.notice })
+    } catch (error) {
+      if (token === this.generation) {
+        // 需求 4.1：切换失败保留原项目上下文并提示重试，不能把人留在半空的项目上下文里。
+        const restorable = !!previous.projectId && !!this.state.workspace?.projects.some(project => project.id === previous.projectId)
+        if (restorable) this.patch({ filters: previous, project: previousContext.project, assets: previousContext.assets, viewFilters: previousContext.viewFilters, task: previousContext.task, contextGeneration: this.state.contextGeneration + 1 })
+        this.fail(error)
+      }
+    } finally { if (token === this.generation) this.loading('project', false) }
+  }
+  private contextCurrent(projectId: string, generation: number, workspace: string | undefined): boolean { return !this.disposed && generation === this.generation && projectId === this.state.filters.projectId && workspace === this.state.workspace?.workspaceRoot }
+  private markFileCleanup(workspaceRoot: string, projectId: string, uploadId: string, cleaning: boolean, error?: string): void {
+    this.patch({ pendingFileCleanups: this.state.pendingFileCleanups.map(item => item.workspaceRoot === workspaceRoot && item.projectId === projectId && item.uploadId === uploadId ? { ...item, cleaning, error: error ?? item.error } : item) })
+  }
+  queueFileCleanup(entry: Omit<PendingFileCleanup, 'cleaning'>): void {
+    const pending = this.state.pendingFileCleanups.filter(item => item.workspaceRoot !== entry.workspaceRoot || item.projectId !== entry.projectId || item.uploadId !== entry.uploadId)
+    this.patch({ pendingFileCleanups: [...pending, { ...entry, name: entry.name || this.state.pendingFileCleanups.find(item => item.uploadId === entry.uploadId)?.name || '', cleaning: false }] })
+  }
+  clearFileCleanup(workspaceRoot: string, projectId: string, uploadId: string): void {
+    this.patch({ pendingFileCleanups: this.state.pendingFileCleanups.filter(item => item.workspaceRoot !== workspaceRoot || item.projectId !== projectId || item.uploadId !== uploadId) })
+  }  async listFiles(force = false): Promise<FileView | undefined> {
+    const { projectId } = this.state.filters; if (!projectId) return
+    const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot; const token = ++this.filesGeneration
+    this.loading('files', true)
+    try {
+      const files = await this.cached(`files:${projectId}`, () => value(this.api.files(projectId, workspace)), force)
+      if (token !== this.filesGeneration || !this.contextCurrent(projectId, generation, workspace)) return
+      this.patch({ files }); return files
+    } catch (error) { if (token === this.filesGeneration && this.contextCurrent(projectId, generation, workspace)) this.fail(error) }
+    finally { if (token === this.filesGeneration && this.contextCurrent(projectId, generation, workspace)) this.loading('files', false) }
+  }
+  private async fileRequest<T>(projectId: string, operation: () => Promise<T>, update = false): Promise<T> {
+    const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot
+    if (!this.contextCurrent(projectId, generation, workspace)) throw new Error('项目已切换，请刷新文件列表。')
+    const result = await operation()
+    if (!this.contextCurrent(projectId, generation, workspace)) throw new Error('项目已切换，旧文件操作结果已忽略。')
+    if (update) { this.cacheEpoch++; this.cache.delete(`files:${projectId}`); this.filesGeneration++; this.inflight.delete(`files:${projectId}`); this.patch({ files: result as FileView }) }
+    return result
+  }
+  private fileWorkspace<T extends { workspaceRoot?: string }>(request: T): T { return { ...request, workspaceRoot: request.workspaceRoot ?? this.state.workspace?.workspaceRoot } }
+  beginFileUpload(request: FileUploadBeginRequest): Promise<FileUploadSession> { const bound = this.fileWorkspace(request); return this.fileRequest(request.projectId, () => value(this.api.beginFileUpload(bound))) }
+  uploadFileChunk(request: FileUploadChunkRequest): Promise<FileUploadSession> { const bound = this.fileWorkspace(request); return this.fileRequest(request.projectId, () => value(this.api.uploadFileChunk(bound))) }
+  finishFileUpload(request: FileUploadRequest): Promise<FileView> { const bound = this.fileWorkspace(request); return this.fileRequest(request.projectId, () => value(this.api.finishFileUpload(bound)), true) }
+  /** Failed cleanup stays at its origin: the captured workspace and upload id survive project switches. */
+  cancelFileUpload(request: FileUploadRequest, name = ''): Promise<FileView> {
+    const bound = this.fileWorkspace(request); const workspace = bound.workspaceRoot ?? ''
+    const key = `${workspace}\u0000${bound.projectId}\u0000${bound.uploadId}`
+    const existing = this.fileCleanups.get(key); if (existing) return existing
+    const generation = this.generation; const current = this.contextCurrent(bound.projectId, generation, bound.workspaceRoot)
+    this.markFileCleanup(workspace, bound.projectId, bound.uploadId, true)
+    const run = (async (): Promise<FileView> => {
+      try {
+        const result = await value(this.api.cancelFileUpload(bound))
+        if (current) { this.cacheEpoch++; this.cache.delete(`files:${bound.projectId}`); this.filesGeneration++; this.inflight.delete(`files:${bound.projectId}`); this.patch({ files: result }) }
+        this.clearFileCleanup(workspace, bound.projectId, bound.uploadId)
+        return result
+      } catch (error) {
+        this.queueFileCleanup({ workspaceRoot: workspace, projectId: bound.projectId, uploadId: bound.uploadId, name, error: errorText(error) })
+        throw error
+      } finally { this.fileCleanups.delete(key) }
+    })()
+    this.fileCleanups.set(key, run); return run
+  }
+  readFile(request: FileReadRequest): Promise<FileChunk> { const bound = this.fileWorkspace(request); return this.fileRequest(request.projectId, () => value(this.api.readFile(bound))) }
+  deleteFile(request: FileDeleteRequest): Promise<FileView> { const bound = this.fileWorkspace(request); return this.fileRequest(request.projectId, () => value(this.api.deleteFile(bound)), true) }
+  async loadEnvironments(force = false): Promise<EnvironmentView | undefined> {
+    const { projectId } = this.state.filters; if (!projectId) return
+    const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot; const token = ++this.environmentsGeneration
+    this.loading('environments', true)
+    try {
+      const environments = await this.cached(`environments:${projectId}`, () => value(this.api.environments(projectId, workspace)), force)
+      if (token !== this.environmentsGeneration || !this.contextCurrent(projectId, generation, workspace)) return
+      this.patch({ environments }); return environments
+    } catch (error) { if (token === this.environmentsGeneration && this.contextCurrent(projectId, generation, workspace)) this.fail(error) }
+    finally { if (token === this.environmentsGeneration && this.contextCurrent(projectId, generation, workspace)) this.loading('environments', false) }
+  }
+  async environmentDocument(projectId: string, id: string): Promise<EnvironmentDocument | undefined> {
+    const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot; const token = ++this.environmentDocumentGeneration
+    if (!this.contextCurrent(projectId, generation, workspace)) return
+    try { const document = await value(this.api.environmentDocument(projectId, id, workspace)); if (token === this.environmentDocumentGeneration && this.contextCurrent(projectId, generation, workspace)) return document }
+    catch (error) { if (token === this.environmentDocumentGeneration && this.contextCurrent(projectId, generation, workspace)) this.fail(error) }
+  }
+  async environmentOperation(request: EnvironmentWrite): Promise<EnvironmentView | undefined> {
+    const { projectId } = request; const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot
+    if (!this.contextCurrent(projectId, generation, workspace) || this.state.loading.includes('environment-operation')) return
+    const token = ++this.environmentMutationGeneration
+    this.loading('environment-operation', true); this.patch({ error: '', notice: '' })
+    try {
+      const environments = await value(this.api.environmentOperation({ ...request, workspaceRoot: request.workspaceRoot ?? workspace }))
+      if (workspace !== this.state.workspace?.workspaceRoot) return
+      // Every mutation invalidates cached snapshots, even if the engineer switched projects while it was saving.
+      this.cacheEpoch++; this.cache.clear(); this.inflight.clear(); if (this.state.workspace) this.cache.set('workspace', this.state.workspace)
+      if (!this.contextCurrent(projectId, generation, workspace)) return
+      this.generation++; this.requestGeneration++; this.filesGeneration++; this.environmentsGeneration++; this.environmentDocumentGeneration++
+      const ids = environments.environments.map(env => env.id)
+      const filters = { ...this.state.filters }
+      if (!ids.includes(filters.env)) filters.env = ids.includes(environments.defaultEnv) ? environments.defaultEnv : ids[0] || ''
+      this.drafts.set(projectId, filters)
+      const project = this.state.project ? { ...this.state.project, environments: environments.environments, defaultEnv: environments.defaultEnv } : undefined
+      if (project) this.cache.set(`project:${projectId}`, project)
+      this.cache.set(`environments:${projectId}`, environments)
+      this.patch({ environments, project, filters, collection: undefined, preview: undefined, probe: undefined, check: undefined, selected: [], selection: 'selected', rerun: '', notice: '环境配置已保存；请重新收集执行项。', loading: this.state.loading.filter(item => ['start', 'stop', 'workspace', 'environment-operation'].includes(item)) })
+      return environments
+    } catch (error) { if (this.contextCurrent(projectId, generation, workspace)) this.fail(error) }
+    finally { if (token === this.environmentMutationGeneration && projectId === this.state.filters.projectId && workspace === this.state.workspace?.workspaceRoot) this.loading('environment-operation', false) }
+  }
+  async loadAssets(force = false): Promise<void> {
+    const { projectId } = this.state.filters; if (!projectId) return
+    const token = this.generation; this.loading('assets', true)
+    try { const assets = await this.cached(`assets:${projectId}`, () => value(this.api.assets(projectId)), force); if (token === this.generation) this.patch({ assets }) }
+    catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('assets', false) }
+  }
+  async loadDocuments(force = false): Promise<void> {
+    const { projectId } = this.state.filters; if (!projectId) return
+    const token = this.generation; this.loading('documents', true)
+    try { const documents = await this.cached(`documents:${projectId}`, () => value(this.api.documents(projectId)), force); if (token === this.generation) this.patch({ documents }) }
+    catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('documents', false) }
+  }
+  /** 读单篇文档：正文只在当前项目内有效，切换项目后旧结果直接丢弃。 */
+  async readDocument(path: string): Promise<void> {
+    const { projectId } = this.state.filters; if (!projectId) return
+    const token = this.generation; const documentToken = ++this.documentGeneration; this.loading('document', true)
+    this.patch({ document: this.state.document?.path === path ? this.state.document : undefined })
+    try {
+      const document = await value(this.api.document(projectId, path))
+      if (token === this.generation && documentToken === this.documentGeneration) this.patch({ document })
+    } catch (error) { if (token === this.generation && documentToken === this.documentGeneration) this.fail(error) }
+    finally { if (token === this.generation && documentToken === this.documentGeneration) this.loading('document', false) }
+  }
+  closeDocument(): void { this.documentGeneration++; this.patch({ document: undefined }) }
+  /** 任务账跨项目列出：刷新与执行任一项目都能看到本工作区最近任务。 */
+  async loadTasks(force = true): Promise<void> {
+    const token = ++this.tasksGeneration; this.loading('tasks', true)
+    try { const tasks = await this.cached('tasks', () => value(this.api.tasks()), force); if (token === this.tasksGeneration) this.patch({ tasks }) }
+    catch (error) { if (token === this.tasksGeneration) this.fail(error) } finally { if (token === this.tasksGeneration) this.loading('tasks', false) }
+  }
+  async loadHistory(offset = 0, force = false): Promise<void> {
+    const { projectId } = this.state.filters; if (!projectId) return
+    const token = this.generation; const pageToken = ++this.historyGeneration; this.loading('history', true)
+    try { const history = await this.cached(`history:${projectId}:${offset}`, () => value(this.api.historyPage({ projectId, offset, limit: 20 })), force); if (token === this.generation && pageToken === this.historyGeneration) this.patch({ history }) }
+    catch (error) { if (token === this.generation && pageToken === this.historyGeneration) this.fail(error) } finally { if (token === this.generation && pageToken === this.historyGeneration) this.loading('history', false) }
+  }
+  updateFilters(patch: Partial<Filters>): void {
+    if (this.state.loading.includes('start')) return
+    this.requestGeneration++
+    if (patch.projectId && patch.projectId !== this.state.filters.projectId) { void this.selectProject(patch.projectId); return }
+    const scopeChanged = ['env', 'suite', 'level', 'keyword'].some(key => key in patch)
+    const filters = { ...this.state.filters, ...patch }
+    this.drafts.set(filters.projectId, filters)
+    this.patch({ filters, preview: undefined, ...(scopeChanged ? { selected: [], selection: 'selected' as const, rerun: '' } : {}), ...('env' in patch ? { probe: undefined, check: undefined } : {}) })
+  }
+  collectionCurrent(): boolean { return !!this.state.collection && this.state.collection.key === collectionKey(this.state.filters) }
+  async collect(force = false): Promise<void> {
+    const request: CollectRequest = { projectId: this.state.filters.projectId, env: this.state.filters.env, suite: this.state.filters.suite, level: this.state.filters.level, keyword: this.state.filters.keyword.trim() || undefined }
+    if (!request.projectId || !request.env) { this.fail('请先选择项目和环境。'); return }
+    const key = collectionKey(request); const token = this.generation; const localCacheHit = !force && this.cache.has(`collection:${key}`); this.loading('collect', true); const start = performance.now()
+    try {
+      const snapshot = await this.cached(`collection:${key}`, async () => ({ key, request, value: await value(this.api.collect({ ...request, ...(force ? { refresh: true } : {}) })), elapsedMs: performance.now() - start }), force)
+      if (snapshot.value.errors.length) this.cache.delete(`collection:${key}`)
+      if (token === this.generation && collectionKey(this.state.filters) === key) this.patch({ collection: { ...snapshot, elapsedMs: performance.now() - start, localCacheHit }, selected: this.state.selected.filter(id => snapshot.value.items.some(item => item.nodeid === id)), error: '', preview: undefined })
+    } catch (error) { if (token === this.generation && collectionKey(this.state.filters) === key) this.fail(error) } finally { if (token === this.generation) this.loading('collect', false) }
+  }
+  selectNode(nodeid: string, checked: boolean): void { if (this.state.loading.includes('start')) return; this.requestGeneration++; this.patch({ selected: checked ? [...new Set([...this.state.selected, nodeid])] : this.state.selected.filter(id => id !== nodeid), selection: 'selected', rerun: '', preview: undefined }) }
+  selectNodes(nodeids: string[]): void { if (this.state.loading.includes('start')) return; this.requestGeneration++; this.patch({ selected: [...new Set(nodeids)], selection: 'selected', rerun: '', preview: undefined }) }
+  setSelection(selection: RunRequest['selection']): void { if (this.state.loading.includes('start')) return; this.requestGeneration++; this.patch({ selection, rerun: selection === 'rerun-failed' ? this.state.rerun : '', preview: undefined }) }
+  async selectCaseIds(caseIds: readonly string[]): Promise<boolean> {
+    if (!caseIds.length) { this.fail('该对象尚未关联自动化用例 ID。'); return false }
+    this.updateFilters({ suite: 'all', level: 'all', keyword: '' })
+    const token = this.generation; const requestToken = this.requestGeneration
+    await this.collect()
+    if (token !== this.generation || requestToken !== this.requestGeneration) return false
+    if (!this.collectionCurrent() || this.state.collection?.value.errors.length) return false
+    const items = this.state.collection!.value.items; const missing = caseIds.filter(id => !items.some(item => item.caseId === id))
+    if (missing.length) { this.fail(`未收集到以下精确用例 ID：${missing.join('、')}。请先完成自动化实现或检查环境。`); return false }
+    this.selectNodes(items.filter(item => caseIds.includes(item.caseId)).map(item => item.nodeid)); return true
+  }
+  request(): RunRequest {
+    if (this.state.selection !== 'rerun-failed' && !this.collectionCurrent()) throw new Error('收集范围已变化，请重新收集当前范围。')
+    if (this.state.selection !== 'rerun-failed' && this.state.collection?.value.errors.length) throw new Error('收集存在错误，请修复后重新收集。')
+    return runRequest(this.state.filters, this.state.selection, this.state.selected, this.state.collection?.value.items || [], this.state.rerun || undefined)
+  }
+  prepareRerun(run: RunView): void {
+    if (!this.state.project?.environments.some(env => env.id === run.env)) { this.fail(`原环境已不存在：${run.env}。请重新创建环境后再重跑 ${run.runId}。`); return }
+    this.updateFilters({ env: run.env, suite: run.suite, level: 'all', keyword: '', output: '' }); this.patch({ selection: 'rerun-failed', rerun: run.runId, notice: `已准备失败重跑 ${run.runId}；使用原失败项的精确身份。` })
+  }
+  async preview(): Promise<void> { const token = this.requestGeneration; await this.action('preview', () => value(this.api.preview(this.request())), preview => { if (token === this.requestGeneration) this.patch({ preview }) }) }
+  async start(): Promise<void> { if (this.state.loading.includes('start')) return; await this.action('start', () => value(this.api.start(this.request())), task => { this.acceptTask(task); if (task.projectId === this.state.filters.projectId && task.workspaceRoot === this.state.workspace?.workspaceRoot) { this.patch({ preview: task.command, notice: '运行已启动；切换模块不会停止任务。' }); void this.pollTask() } }) }
+  async stop(taskId = this.state.task?.taskId || this.state.hostTask?.taskId || ''): Promise<void> { if (!taskId) return; await this.action('stop', () => value(this.api.stop(taskId)), task => this.acceptTask(task)) }
+  async check(probe: boolean): Promise<void> {
+    const { projectId, env } = this.state.filters; const token = this.generation
+    await this.action('check', () => value(this.api.check(projectId, env, probe)), result => { if (token === this.generation && this.state.filters.env === env) { const check = { title: probe ? '环境探活' : '配置检查', result, env, probe, at: new Date().toLocaleString() }; this.patch({ check, ...(probe ? { probe: check } : {}) }) } })
+  }
+  async audit(): Promise<void> { const { projectId, env } = this.state.filters; await this.action('audit', () => value(this.api.audit(projectId)), result => this.patch({ check: { title: '需求追踪审计', result, env, at: new Date().toLocaleString(), probe: false } })) }
+  async openArtifact(runId: string, name = 'result.json'): Promise<void> {
+    const { projectId } = this.state.filters; const workspaceRoot = this.state.workspace?.workspaceRoot || ''; const token = ++this.artifactGeneration; const generation = this.generation
+    const current = (): boolean => token === this.artifactGeneration && generation === this.generation && workspaceRoot === this.state.workspace?.workspaceRoot && projectId === this.state.filters.projectId && this.state.artifact?.runId === runId && this.state.artifact.name === name
+    this.patch({ artifact: { runId, name } })
+    try {
+      const data = await value(this.api.artifact(projectId, runId, name)); if (!current()) return
+      this.patch({ ...(data.run ? this.applyInspection(projectId, data.run) : {}), artifact: { runId, name, data } })
+    } catch (error) {
+      if (!current()) return
+      const message = errorText(error)
+      if (['result.json', 'env-check.json', 'run-manifest.json'].includes(name)) {
+        const task = this.taskSnapshots.get(this.taskKey(workspaceRoot, projectId))
+        const prior = this.archiveInspections.get(this.archiveKey(workspaceRoot, projectId, runId)) || this.state.history?.items.find(item => item.runId === runId)
+        const inspection: RunView = { ...(prior || { runId, projectId, env: task?.runId === runId ? task.env : '', suite: task?.runId === runId ? task.suite : '', outputDir: task?.runId === runId ? task.outputDir : '', state: task?.runId === runId ? task.status : 'unknown' }), archiveComplete: false, effectivePass: false, errors: [`当前基础证据无法核验：${message}`] }
+        this.patch({ ...this.applyInspection(projectId, inspection), artifact: { runId, name, error: inspection.errors[0], inspection } })
+      } else this.patch({ artifact: { runId, name, error: message } })
+    }
+  }
+  private applyInspection(projectId: string, run: RunView): Pick<WorkbenchState, 'history' | 'task'> {
+    const workspaceRoot = this.state.workspace?.workspaceRoot || ''
+    this.archiveInspections.set(this.archiveKey(workspaceRoot, projectId, run.runId), run)
+    const history = this.state.history ? { ...this.state.history, items: this.state.history.items.map(item => item.runId === run.runId ? run : item) } : undefined
+    for (const [key, value] of this.cache.entries()) if (key.startsWith(`history:${projectId}:`)) { const page = value as HistoryPage; this.cache.set(key, { ...page, items: page.items.map(item => item.runId === run.runId ? run : item) }) }
+    const identity = this.taskKey(workspaceRoot, projectId); const saved = this.taskSnapshots.get(identity)
+    if (saved?.runId === run.runId) this.taskSnapshots.set(identity, this.withInspection(saved, run))
+    const task = this.state.task?.runId === run.runId && this.state.task.workspaceRoot === workspaceRoot ? this.withInspection(this.state.task, run) : this.state.task
+    return { history, task }
+  }
+  closeArtifact(): void { this.artifactGeneration++; this.patch({ artifact: undefined }) }
+  async refresh(): Promise<void> {
+    const { projectId } = this.state.filters
+    await this.action('refresh', async () => {
+      if (projectId) await value(this.api.refresh(projectId))
+      this.cacheEpoch++; this.cache.clear(); this.inflight.clear()
+      await this.loadWorkspace(true)
+      if (this.state.error) return
+      // A same-project refresh does not remount the modules, so their project-scoped
+      // effects will not run again. Reload every view unconditionally rather than
+      // leaving a previously unloaded or in-flight panel stale/blank.
+      const reloads: Promise<void>[] = []
+      if (this.state.filters.projectId && this.state.project) {
+        reloads.push(this.loadAssets(true), this.loadAutomation(true), this.loadImpact(true), this.loadDocuments(true))
+      }
+      if (this.state.overviewProjectIds.length) reloads.push(this.loadOverview())
+      // 驾驶舱是工作区级视图，刷新时与项目状态无关地重读一次。
+      reloads.push(this.loadCockpit())
+      await Promise.all(reloads)
+    }, () => { if (!this.state.error) this.notify('资产快照已刷新；pytest 执行项按需重新收集。') })
+  }
+  private async action<T>(key: string, operation: () => Promise<T>, accept: (result: T) => void): Promise<void> {
+    const generation = this.generation; this.loading(key, true); this.patch({ error: '', notice: '' })
+    try { const result = await operation(); if (generation === this.generation || ['start', 'stop', 'refresh'].includes(key)) accept(result) }
+    catch (error) { if (generation === this.generation) this.fail(error) } finally { this.loading(key, false) }
+  }
+  private taskKey(workspaceRoot: string, projectId: string): string { return JSON.stringify([workspaceRoot, projectId]) }
+  private archiveKey(workspaceRoot: string, projectId: string, runId: string): string { return JSON.stringify([workspaceRoot, projectId, runId]) }
+  private withInspection(task: TaskView, inspected?: RunView): TaskView {
+    return { ...task, archiveComplete: inspected?.archiveComplete ?? task.archiveComplete, effectivePass: (inspected?.effectivePass ?? task.effectivePass) && task.status === 'completed' && task.exitCode === 0 }
+  }
+  private acceptTask(task: TaskView): void {
+    if (task.workspaceRoot === this.state.workspace?.workspaceRoot && !this.state.workspace.projects.some(project => project.id === task.projectId)) return
+    const inspected = this.archiveInspections.get(this.archiveKey(task.workspaceRoot, task.projectId, task.runId))
+    task = this.withInspection(task, inspected)
+    const identity = this.taskKey(task.workspaceRoot, task.projectId)
+    const previous = this.taskSnapshots.get(identity); this.taskSnapshots.set(identity, task)
+    // 任务账列表是该 Map 的跨项目视图，任意任务状态变化都让下一次读取重新拉取。
+    if (previous?.status !== task.status || previous?.finishedAt !== task.finishedAt) this.cache.delete('tasks')
+    if (task.workspaceRoot === this.state.workspace?.workspaceRoot && previous && !terminal(previous.status) && terminal(task.status)) for (const key of this.cache.keys()) if (key.startsWith(`history:${task.projectId}:`) || key === `assets:${task.projectId}`) this.cache.delete(key)
+    const local = task.projectId === this.state.filters.projectId && task.workspaceRoot === this.state.workspace?.workspaceRoot
+    const hostTask = terminal(task.status) ? undefined : task
+    const logs = local && this.state.logs.taskId !== task.taskId ? emptyLogs(task.taskId) : this.state.logs
+    if (!sameTask(hostTask, this.state.hostTask) || (local && !sameTask(task, this.state.task)) || logs !== this.state.logs) this.patch({ hostTask, ...(local ? { task, logs } : {}) })
+  }
+  private async pollTask(): Promise<void> {
+    if (this.disposed || this.polling) return; this.polling = true
+    try {
+      const response = await this.api.task('')
+      if (this.disposed) return
+      if (response.ok) {
+        this.acceptTask(response.value)
+        if (this.state.task?.taskId === response.value.taskId && !this.state.logs.done) {
+          const logs = this.state.logs; const next = await value(this.api.logs(response.value.taskId, logs.cursor))
+          this.patch({ logs: appendLogs(this.state.logs, logs.taskId, logs.cursor, next) })
+        }
+      } else if (response.error.code !== 'dev-workbench/task-not-found') this.fail(response.error.message)
+    } catch (error) { this.fail(`读取运行状态失败：${errorText(error)}`) }
+    finally { this.polling = false }
+  }
+  connect(): () => void {
+    this.disposed = false
+    void this.loadWorkspace().then(() => this.pollTask())
+    let ticking = false
+    const hidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+    const delay = (): number => hidden() ? 30_000 : this.state.hostTask ? 1200 : 8000
+    const tick = async (): Promise<void> => {
+      this.timer = undefined
+      if (this.disposed || ticking) return
+      ticking = true
+      try { if (!hidden()) await this.pollTask() }
+      finally { ticking = false; if (!this.disposed) this.timer = setTimeout(() => { void tick() }, delay()) }
+    }
+    const wake = (): void => {
+      if (this.disposed || hidden()) return
+      if (this.timer) { clearTimeout(this.timer); this.timer = undefined }
+      if (!ticking) void tick()
+    }
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', wake)
+    this.timer = setTimeout(() => { void tick() }, 2000)
+    return () => {
+      this.disposed = true; this.generation++; this.workspaceGeneration++
+      if (this.timer) clearTimeout(this.timer)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', wake)
+      this.listeners.clear()
+    }
+  }
+}

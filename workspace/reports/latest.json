@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "path": "dev-workbench-all-20261023-004937-656149-2df33192",
+  "run_id": "dev-workbench-all-20261023-004937-656149-2df33192",
+  "manifest_sha256": "da6ca72e04620d5ecd43bcb832c2c44a446809b7fdcee00f7041ecf9c90abcbf",
+  "state": "completed",
+  "effective_pass": true,
+  "suite": "all",
+  "env": "selftest"
+}

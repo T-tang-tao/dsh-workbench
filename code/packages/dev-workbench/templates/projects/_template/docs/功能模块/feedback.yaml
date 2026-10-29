@@ -1,0 +1,5 @@
+feedback: []
+storage:
+  mode: local
+  path: docs/功能模块/feedback.yaml
+  note: 使用中遇到的问题与痛点登记在此；转成需求后状态置为 converted 并回填 linked_requirement_id。

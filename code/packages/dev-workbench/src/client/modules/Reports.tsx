@@ -1,0 +1,14 @@
+import React, { useEffect } from 'react'
+import { Bot, FileCheck2, RefreshCw, RotateCcw } from 'lucide-react'
+import { Empty, Flag, Loading, Pagination, Status, type ModuleProps } from '../ui.js'
+import { Artifacts } from './Artifacts.js'
+
+export function Reports(props: ModuleProps) {
+  const { store, state, navigate, onAgent } = props
+  useEffect(() => { void store.loadHistory(state.history?.offset || 0) }, [store, state.filters.projectId])
+  const history = state.history
+  return <div className="twb-module"><section className="twb-card"><div className="twb-section-head"><div><h2><FileCheck2 size={18} />历史运行</h2><p className="twb-muted">每页核验 20 次运行；运行状态、归档完整性与有效通过分开展示。</p></div><div className="twb-flags"><button disabled={state.loading.includes('history')} onClick={() => { void store.loadHistory(history?.offset || 0, true) }}><RefreshCw size={14} />刷新本页</button><button onClick={() => onAgent({ objective: '汇总本项目测试执行与质量结论，生成可追溯报告', expected: ['按需要分页查询真实历史，不将未执行当通过', '引用 run ID、环境、执行项、失败原因及证据完整性', '输出风险、回归建议及未验证事项，报告写回项目指定位置'] })}><Bot size={15} />交给 Agent 汇总</button></div></div>
+      {!history && state.loading.includes('history') ? <Loading label="正在核验本页历史归档…" /> : !history?.items.length ? <Empty title="尚无历史运行"><p>完成测试后，可在这里检查原始证据和报告。宿主重启不会自动重跑。</p></Empty> : <div className="twb-history-table"><table><thead><tr><th>运行 / 环境</th><th>任务状态</th><th>证据完整性</th><th>质量结论</th><th>操作</th></tr></thead><tbody>{history.items.map(run => <tr key={run.runId}><td><button className="twb-link twb-run-id" onClick={() => { void store.openArtifact(run.runId) }}>{run.runId}</button><small>{run.env} · {run.suite}</small></td><td><Status value={run.state} /></td><td><Flag label="完整" ok={run.archiveComplete} /></td><td><Flag label="有效通过" ok={run.effectivePass} quality />{!!run.errors.length && <details className="twb-identity"><summary>核验诊断</summary><p>{run.errors.join('；')}</p></details>}</td><td><div className="twb-table-actions"><button className="twb-link" disabled={!run.archiveComplete || run.effectivePass || !!state.hostTask} title={!run.archiveComplete ? '需要完整归档才能提取失败项' : undefined} onClick={() => { store.prepareRerun(run); navigate('execution') }}><RotateCcw size={13} />失败重跑</button><button className="twb-link" onClick={() => onAgent({ objective: `分析测试运行 ${run.runId} 的结果，定位失败或证据问题`, runId: run.runId, env: run.env, sources: [run.outputDir], expected: ['读取该次 result、env-check、run-manifest 和日志，保留原失败证据', '区分环境、用例、运行中断与证据损坏，提出有依据的原因', '若需要重跑，沿用失败项精确身份并生成新的独立归档'] })}><Bot size={13} />分析此运行</button></div></td></tr>)}</tbody></table></div>}
+      {history && <Pagination offset={history.offset} count={history.items.length} total={history.total} limit={history.limit} busy={state.loading.includes('history')} onChange={offset => { void store.loadHistory(offset) }} />}
+    </section><Artifacts store={store} state={state} /></div>
+}

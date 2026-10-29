@@ -1,0 +1,84 @@
+proposals:
+- proposal_id: PROP-20261027-001
+  title: 工作驾驶舱：跨项目只读汇总入口
+  description: 新增左侧一级导航「工作驾驶舱」与工作区级只读聚合操作 cockpit，把当前用户可访问的全部已登记项目的进度指标、跨项目待处理事项与 Agent 执行概况汇总到一页，每条信息都能跳到具体记录。本期只做汇总与导航，不做业务写入、不新建待办模型、不虚构未知指标。
+  module: 工作驾驶舱
+  kind: new-module
+  status: draft
+  plan: '1. 后端：新增 runtime/DEV_WORKBENCH/cockpit.py，提供 cockpit(workspace) 工作区级只读聚合；复用 asset_view 的指标与待办谓词，指标缺键或项目读取失败一律返回
+    null。
+
+    2. 接线：cli.py 的 operation 增加 cockpit，dispatch 在项目级边界之前分支；Host 增加 @Remote(''cockpit'') 与 dsh_dev_get_cockpit 工具描述。
+
+    3. 前端：navigation.ts 新增 cockpit 域排在第一位并标记为工作区级；新增 src/client/modules/Cockpit.tsx 渲染全局概览、风险概览、项目状态、待处理事项与 Agent 执行概况；Workbench.tsx
+    增加 cockpit 分支并不渲染项目切换与子导航。
+
+    4. 状态：store 增加 cockpit 快照、分代丢弃与 loadCockpit；工作区切换与台账写入后失效；刷新资产时一并重读。
+
+    5. 规格与台账：docs/modules/workbench.md 增加「工作驾驶舱（2026-10-27）」节；登记需求 DEV_WORKBENCH-COCKPIT-001 与模块「工作驾驶舱」；补术语与模块索引。
+
+    6. 验证：pnpm verify（typecheck + vitest + build + check-client）全绿，pytest tests/python/test_cockpit.py 覆盖聚合谓词与未知口径，真实工作区冒烟后装到
+    test Profile 在线验收。'
+  impact: '受影响模块：工作驾驶舱（新增）、项目管理 · 项目概览（并列关系澄清，不改行为）。
+
+    受影响需求：新增 DEV_WORKBENCH-COCKPIT-001（draft，不进覆盖率分母）。
+
+    受影响功能用例：新增模块的功能用例待补，不修改既有网关模块用例。
+
+    受影响自动化资产：新增 pytest test_cockpit.py；接口测试通过 Host @Remote(''cockpit'') 调用；不改既有自动化用例。'
+  source: 需求文档 01《工作驾驶舱》V1.0（用户 2026-10-27 指令）；docs/modules/workbench.md「工作驾驶舱（2026-10-27）」
+  linked_requirement_ids:
+  - DEV_WORKBENCH-COCKPIT-001
+  linked_feedback_ids: []
+  created: '2026-10-27'
+  updated_at: '2026-10-27'
+- proposal_id: PROP-20261027-002
+  title: 项目概览改为单项目工作台并移除多项目汇总
+  description: 把项目概览从跨项目多选汇总改造为单项目工作台：页面只围绕内容顶部「当前项目」下拉选中的项目展示头部信息、关键指标、项目风险与资产入口；删除「已选 N 个项目」「全部」多选汇总与多项目明细表格；未知口径一律显示「暂不可用」而不是
+    0；指标只在数据来源明确且能按当前项目定位时才可点击。跨项目汇总保留在工作驾驶舱。
+  module: 项目管理
+  kind: iterate
+  status: draft
+  plan: '1. 前端：重写 src/client/modules/Dashboard.tsx 为单项目工作台，删除多选项目汇总与多项目明细表格，改为项目头部（名称、项目 ID、工作目录、状态说明、切换项目、项目配置）+ 关键指标 + 风险与待处理
+    + 项目资产三块。
+
+    2. 数据口径：指标与风险只取当前项目资产快照 state.assets.summary，且只在 snapshot.projectId 等于当前项目时采用；documents 同理按 projectId 匹配，切换项目期间不残留上一项目的数字。
+
+    3. 未知与错误：新增 Unknown 组件统一渲染「暂不可用」；资产读取失败时在指标区上方渲染 role="alert" 的错误提示与「重试读取」按钮，不显示任何数字。
+
+    4. 跳转：drill() 在跳转前若 store 中的 filters.projectId 与当前项目不一致，先 selectProject 再 navigate，保证跳转后仍是当前项目上下文；只有来源明确且支持按当前项目定位的指标才渲染为按钮。
+
+    5. 台账：登记需求 DEV_WORKBENCH-PM-008（draft，不进覆盖率分母）与本方案（draft）；新增 02-项目管理/功能用例.csv 8 条功能用例（未执行）；模块人读正文补「项目概览（单项目工作台）」八段小节。
+
+    6. 验证：pnpm verify（typecheck + vitest + build + check-client）通过；真实工作区打开项目概览页按 8 条 AC 逐条验收；lint-requirements 0 FAIL；workbench
+    audit errors 为空。'
+  impact: '受影响模块：项目管理 · 模块总览（项目概览页重写为单项目工作台），与工作驾驶舱形成「单项目工作台 / 跨项目汇总」分工。
+
+    受影响需求：新增 DEV_WORKBENCH-PM-008（draft，不进覆盖率分母），不修改任何 active 需求。
+
+    受影响功能用例：新增 02-项目管理/功能用例.csv 8 条（首轮、未执行），不修改网关模块既有用例。
+
+    受影响自动化资产：本期不新增 pytest 与接口/业务测试资产，既有网关自动化用例不变。'
+  source: 需求文档 02《项目管理（单项目工作台）》V1.0（用户 2026-10-27 指令）；docs/modules/workbench.md
+  linked_requirement_ids:
+  - DEV_WORKBENCH-PM-008
+  linked_feedback_ids: []
+  created: '2026-10-27'
+  updated_at: '2026-10-27'
+- proposal_id: PROP-20261027-003
+  title: 工作台文档模板与 Agent 生成闭环
+  description: 实现模板、提示词、绑定、真实 Agent 文档任务、Markdown 校验、文档版本保存与审查、历史追溯及驾驶舱汇总。
+  module: 项目管理/需求管理
+  kind: iterate
+  status: accepted
+  plan: 按用户 2026-10-27 批准的实施计划执行；先更新权威规格，再实现运行时存储、校验、工具、Remote、页面和测试。
+  impact: 新增文档 Agent 配置、任务、生成文档、审查、审计与驾驶舱口径，保留既有普通 Agent 入口；涉及 runtime/DEV_WORKBENCH、shared API、Host、Client、文档规格与测试。
+  source: 用户 2026-10-27 批准的「工作台文档模板与 Agent 生成闭环」实施计划
+  linked_requirement_ids:
+  - DEV_WORKBENCH-REQ-007
+  - DEV_WORKBENCH-REQ-008
+  - DEV_WORKBENCH-REQ-009
+  - DEV_WORKBENCH-REQ-010
+  linked_feedback_ids: []
+  created: '2026-10-27'
+  updated_at: '2026-10-27'

@@ -1,0 +1,490 @@
+"""Parameterized workspace CLI. Only the final JSON value is written to stdout."""
+from __future__ import annotations
+
+import argparse
+from contextlib import redirect_stdout
+from dataclasses import replace
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from urllib.parse import urlsplit, urlunsplit
+
+import yaml
+
+from dev_workbench import CORE_ROOT, RUNTIME_ROOT
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
+def parser():
+    result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
+    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "update-workspace-config", "documents", "document"))
+    result.add_argument("--workspace", required=True)
+    result.add_argument("--project")
+    result.add_argument("--env")
+    result.add_argument("--suite", choices=("api", "workflow", "ui", "perf", "all"))
+    result.add_argument("--level", choices=("P0", "P1", "P2", "all"))
+    result.add_argument("--case", action="append", default=[])
+    result.add_argument("--nodeid", action="append", default=[])
+    result.add_argument("--keyword")
+    result.add_argument("--report", choices=("json", "html", "allure"))
+    result.add_argument("--output")
+    result.add_argument("--rerun-failed")
+    result.add_argument("--run-id")
+    result.add_argument("--name")
+    result.add_argument("--offset", type=int, default=0)
+    result.add_argument("--limit", type=int, default=20)
+    result.add_argument("--probe", action="store_true")
+    result.add_argument("--json", action="store_true")
+    result.add_argument("--input", action="store_true", help="Read the operation payload as JSON from stdin; never place credentials on argv")
+    return result
+
+
+def project_row(context):
+    return {"id": context.project_id, "name": str(context.manifest.get("project", {}).get("name") or context.project_id),
+            "path": str(context.project_dir), "projectRoot": str(context.project_root)}
+
+
+def workspace_view(workspace):
+    from dev_workbench.projects import workspace_view as view
+    return view(workspace)
+
+
+def safe_address(value):
+    if not isinstance(value, str):
+        return ""
+    url = urlsplit(value)
+    if url.username or url.password:
+        return urlunsplit((url.scheme, url.hostname or "", url.path, "", ""))
+    # Environment discovery needs a service address, not authentication query parameters.
+    return urlunsplit((url.scheme, url.netloc, url.path, "", ""))
+
+
+def project_view(context):
+    from workbench.catalog import load_catalog
+    from security.paths import ensure_within
+    from utils.case_schema import automation_status, canonical_case_id
+    from dev_workbench.environments import list_environments
+    rows = list_environments(context)
+    cases = []
+    catalog = load_catalog(context.project_dir)
+    for case in catalog.cases:
+        automation = case.get("automation") or {}
+        implementation = automation.get("implementation", "") if isinstance(automation, dict) else ""
+        implementation_path = ensure_within(context.project_dir / implementation, context.project_dir, label="case implementation") if implementation else None
+        cases.append({"caseId": canonical_case_id(str(case.get("case_id", ""))), "title": str(case.get("title", case.get("name", ""))),
+                      "module": catalog.case_module(case), "suite": str(case.get("type", "api")), "priority": str(case.get("priority", "P2")),
+                      "automation": automation_status(case), "source": str(case.get("_source", "")),
+                      "implemented": bool(implementation_path and implementation_path.is_file())})
+    from dev_workbench.automation import automation_view
+    automatic = automation_view(context)
+    for case in [*automatic["apiCases"], *automatic["scenarios"]]:
+        cases.append({"caseId": case["caseId"], "title": case["title"], "module": case["module"],
+                      "suite": "workflow" if "steps" in case else "api", "priority": case["priority"],
+                      "automation": "automated", "source": "automation", "implemented": not automatic["errors"] and case["enabled"]})
+    execution = context.manifest.get("execution") or {}
+    return {"project": project_row(context), "environments": rows, "cases": cases,
+            "defaultEnv": str(execution.get("default_env", "test")), "defaultSuite": str(execution.get("default_suite", "api")),
+            "defaultLevel": str(execution.get("default_level", "all")), "defaultReport": str(execution.get("default_report", "json"))}
+
+
+def check_view(data):
+    from security.redaction import redact
+    safe = redact(data)
+    return {"status": str(safe.get("status", "FAIL")), "errors": [str(value) for value in safe.get("errors", [])],
+            "warnings": [str(value) for value in safe.get("warnings", [])], "notes": [str(value) for value in safe.get("notes", [])],
+            "json": json.dumps(safe, ensure_ascii=False, indent=2)}
+
+
+def configuration(args, context):
+    import importlib.util
+    from runner.run_config import RunConfig
+    from security.paths import ensure_within
+    execution = context.manifest.get("execution") or {}
+    env = args.env or execution.get("default_env", "test")
+    if args.rerun_failed:
+        from runner.artifacts import find_run_directory
+        previous = find_run_directory(context.output_dir, args.rerun_failed, context.project_id)
+        original = run_view(previous, context.project_id)["env"]
+        if not original:
+            raise ValueError("Previous run has no original environment identity")
+        if args.env and args.env != original:
+            raise ValueError(f"Rerun must use the original environment: {original}")
+        env = original
+    if not isinstance(env, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", env):
+        raise ValueError("Environment must be an environment ID")
+    path = ensure_within(context.project_dir / "test_data" / f"env-{env}.yaml", context.project_dir / "test_data", label="environment")
+    if not path.is_file():
+        raise ValueError(f"Environment file does not exist: {path}")
+    if args.rerun_failed and (args.case or args.nodeid):
+        raise ValueError("--rerun-failed cannot be combined with --case or --nodeid")
+    report = args.report or execution.get("default_report", "json")
+    if args.operation == "run" and report in {"html", "allure"}:
+        module, package = {"html": ("pytest_html", "pytest-html"), "allure": ("allure_pytest", "allure-pytest")}[report]
+        if importlib.util.find_spec(module) is None:
+            raise ValueError(f"{report} report requires {package}; install runtime/requirements.txt")
+    return RunConfig(context=context, env=env, suite=args.suite or execution.get("default_suite", "api"),
+                     level=args.level or execution.get("default_level", "all"), report=report,
+                     case_ids=tuple(dict.fromkeys(args.case)), nodeids=tuple(dict.fromkeys(args.nodeid)), keyword=args.keyword,
+                     run_id=args.run_id, output=args.output, rerun_failed=args.rerun_failed)
+
+
+def collection(spec):
+    from runner.service import build_environment, build_pytest_argv
+    environment = build_environment(spec)
+    environment.pop("TEST_OUTPUT_DIR", None)
+    with tempfile.TemporaryDirectory(prefix="dsh-test-collect-") as temporary:
+        path = Path(temporary) / "collection.json"
+        environment["dev_workbench_COLLECTION"] = str(path)
+        result = subprocess.run([sys.executable, "-m", "pytest", *build_pytest_argv(replace(spec, report="json")), "--collect-only", "-q"],
+                                cwd=spec.core_dir, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        if result.stdout:
+            print(result.stdout, file=sys.stderr, end="")
+        if result.stderr:
+            print(result.stderr, file=sys.stderr, end="")
+        if path.is_file():
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        else:
+            payload = {"items": [], "errors": [f"pytest collection produced no JSON document (exit {result.returncode})"]}
+        return payload, 0 if result.returncode == 0 and not payload["errors"] else 2
+
+
+def run_view(directory, project_id):
+    from runner.artifacts import inspect_run
+    inspection = inspect_run(directory, expected={"project": project_id})
+    try:
+        manifest = json.loads((directory / "run-manifest.json").read_text(encoding="utf-8"))
+        identity = manifest.get("identity", {})
+        if not isinstance(identity, dict):
+            identity = {}
+        identity = {key: value for key, value in identity.items() if isinstance(value, str) and value}
+    except (OSError, ValueError, AttributeError):
+        identity = {}
+    return {"runId": str(identity.get("run_id", directory.name)), "projectId": project_id,
+            "env": str(identity.get("env", "")), "suite": str(identity.get("suite", "")), "outputDir": str(directory),
+            "state": inspection["state"], "archiveComplete": inspection["archive_complete"],
+            "effectivePass": inspection["effective_pass"], "errors": inspection["errors"]}
+
+
+def run_directories(context):
+    from security.paths import ensure_within
+    directories = {ensure_within(path.parent, context.output_dir, label="run directory") for path in context.output_dir.rglob("run-manifest.json")} if context.output_dir.exists() else set()
+    return sorted(directories, key=lambda path: (path.stat().st_mtime_ns, str(path)), reverse=True)
+
+
+def history(context):
+    return [run_view(path, context.project_id) for path in run_directories(context)]
+
+
+def history_page(context, offset, limit):
+    if offset < 0 or not 1 <= limit <= 100:
+        raise ValueError("history-page requires offset >= 0 and limit between 1 and 100")
+    directories = run_directories(context)
+    return {"items": [run_view(path, context.project_id) for path in directories[offset:offset + limit]],
+            "offset": offset, "limit": limit, "total": len(directories)}
+
+
+def artifact(args, context):
+    from runner.artifacts import find_run_directory
+    from security.ids import validate_run_id
+    from security.paths import ensure_within
+    run_id = validate_run_id(args.run_id)
+    directory = find_run_directory(context.output_dir, run_id, context.project_id, allow_damaged=True)
+    if not args.name:
+        raise ValueError("--name is required for artifact")
+    path = ensure_within(directory / args.name, directory, label="artifact")
+    if not path.is_file():
+        raise ValueError("Artifact does not exist")
+    content_type = {".json": "application/json", ".html": "text/html", ".xml": "application/xml"}.get(path.suffix, "text/plain")
+    return {"name": path.relative_to(directory).as_posix(), "content": path.read_text(encoding="utf-8"), "contentType": content_type,
+            "run": run_view(directory, context.project_id)}
+
+
+def execute(args, config, cli_argv):
+    from runner.service import prepare_run, run_pytest, evaluate_run_result
+    from runner.artifacts import create_run, finalize_run, atomic_json
+    from utils.logger import run_logging
+    spec = prepare_run(config, core_dir=CORE_ROOT)
+    if spec is None:
+        raise ValueError("Previous run contains no failed cases to rerun")
+    create_run(spec)
+    atomic_json(spec.output_dir / "metadata.json", {"schemaVersion": 1, "argv": cli_argv,
+                "executable": sys.executable, "workspaceRoot": str(Path(args.workspace).resolve()),
+                "runtimeRoot": str(RUNTIME_ROOT), "projectId": spec.project, "env": spec.env,
+                "suite": spec.suite, "level": spec.level, "report": spec.report,
+                "caseIds": list(spec.selected_case_ids), "nodeids": list(spec.selected_nodeids), "rerunFailed": config.rerun_failed})
+    with run_logging(spec.output_dir, spec.run_id, spec.project) as log:
+        log.info("Run %s project=%s env=%s suite=%s level=%s", spec.run_id, spec.project, spec.env, spec.suite, spec.level)
+        try:
+            pytest_rc = run_pytest(spec)
+        except KeyboardInterrupt:
+            pytest_rc = 2
+        except OSError as exc:
+            log.error("Unable to start pytest: %s", exc)
+            pytest_rc = 3
+        inspection = finalize_run(spec.output_dir, pytest_rc)
+        rc = evaluate_run_result(spec, pytest_rc, inspection)
+    errors = list(inspection["errors"])
+    if rc and not errors:
+        errors.append(f"Run did not pass execution and quality gates (exit {rc})")
+    return {"runId": spec.run_id, "outputDir": str(spec.output_dir), "exitCode": rc,
+            "archiveComplete": inspection["archive_complete"], "effectivePass": inspection["effective_pass"],
+            "state": inspection["state"], "errors": errors}, rc
+
+
+MAX_PAYLOAD_BYTES = 4 * 1024 * 1024
+# 载荷读完后的静默期：调用方不关 stdin 时用它判定「已经全写完了」。
+_PAYLOAD_IDLE_SECONDS = 0.35
+
+
+def _read_payload() -> dict:
+    """从 stdin 读取 JSON 载荷，读到 EOF 或达到上限即停止。
+
+    历史实现是 ``sys.stdin.read(MAX + 1)``：它会一直阻塞到读满 4 MiB 或遇到 EOF。
+    调用方（DSH 宿主）写入载荷后若不关闭 stdin，进程会永久阻塞；实测表现为工作台
+    「驾驶舱」一直停在「正在汇总选中项目…」。
+
+    修法：把阻塞读放到后台线程，主线程最多等待 ``_PAYLOAD_IDLE_SECONDS`` 的静默期。
+    线程一旦读到数据就续期；EOF 立刻结束；超时则采用已读到的内容。
+    不用 ``select``：Windows 上对管道调用 select 会抛 WinError 10093。
+    """
+    buffer = bytearray()
+    state = {"eof": False, "error": None, "last": time.monotonic()}
+    # 测试与被嵌入场景可能把 stdin 换成无 .buffer 的文本流（如 StringIO）；
+    # 这种流本身就是内存对象，直接同步读取即可，不需要也没有阻塞线程。
+    raw = getattr(sys.stdin, "buffer", None)
+    if raw is None:
+        text = sys.stdin.read() or ""
+        return json.loads(text) if text.strip() else {}
+
+    def drain() -> None:
+        try:
+            while True:
+                chunk = raw.read1(65536)
+                if not chunk:
+                    state["eof"] = True
+                    return
+                buffer.extend(chunk)
+                state["last"] = time.monotonic()
+                if len(buffer) > MAX_PAYLOAD_BYTES:
+                    state["error"] = f"Operation payload exceeds {MAX_PAYLOAD_BYTES} bytes"
+                    return
+        except (OSError, ValueError, AttributeError) as exc:  # 包括管道被关闭
+            state["error"] = str(exc)
+        except BaseException:  # 线程内绝不外泄异常，否则会污染宿主测试进程
+            state["eof"] = True
+
+    # daemon 线程：进程可能带着一个仍阻塞在 stdin 上的读线程退出。
+    # 这种情形下解释器退出会尝试再次取 stdin 缓冲锁，Windows 上抛
+    # Fatal Python error（_enter_buffered_busy）。因此本函数返回后，
+    # 若读线程仍存活，main() 走 os._exit 直接结束进程，跳过清理。
+    worker = threading.Thread(target=drain, name="payload-reader", daemon=True)
+    worker.start()
+    deadline = time.monotonic() + _PAYLOAD_IDLE_SECONDS
+    while not state["eof"] and state["error"] is None:
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.02)
+        deadline = max(deadline, state["last"] + _PAYLOAD_IDLE_SECONDS)
+    _read_payload.lingering = worker.is_alive()  # type: ignore[attr-defined]
+    if state["error"]:
+        raise ValueError(state["error"])
+    text = buffer.decode("utf-8-sig")
+    if not text.strip():
+        return {}
+    return json.loads(text)
+
+
+def dispatch(args, argv):
+    from runner.project import resolve_project
+    workspace = Path(args.workspace).resolve()
+    payload = _read_payload() if args.input else {}
+    if not isinstance(payload, dict):
+        raise ValueError("Operation payload must be an object")
+    if args.operation == "workspace":
+        return workspace_view(workspace), 0
+    if args.operation in {"create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "update-workspace-config"}:
+        from dev_workbench import projects
+        return getattr(projects, args.operation.replace("-", "_"))(workspace, payload), 0
+    if args.operation == "engines":
+        from dev_workbench.engines import capabilities
+        return capabilities(), 0
+    if args.operation == "overview":
+        from dev_workbench.overview import overview
+        return overview(workspace, payload.get("projectIds", [])), 0
+    if args.operation == "cockpit":
+        from dev_workbench.cockpit import cockpit
+        return cockpit(workspace), 0
+    if args.operation in {"files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file"}:
+        from dev_workbench import files
+        functions = {"files": "file_view", "upload-begin": "begin_upload", "upload-chunk": "upload_chunk",
+                     "upload-finish": "finish_upload", "upload-cancel": "cancel_upload", "file-chunk": "read_file_chunk", "delete-file": "delete_file"}
+        operation = getattr(files, functions[args.operation])
+        return (operation(workspace, args.project) if args.operation == "files" else operation(workspace, args.project, payload)), 0
+    if args.operation == "environment-operation":
+        from dev_workbench.environments import mutate_environment
+        return mutate_environment(workspace, args.project, payload), 0
+    context = resolve_project(project=args.project, workspace=workspace)
+    writes_or_executes = args.operation in {"functional-review", "save-automation", "credential-set", "configure-source", "create-feedback", "update-feedback",
+                                            "create-proposal", "update-proposal",
+                                            "analyze-changes", "impact-suggestions", "version-plan", "collect", "run"}
+    writes_or_executes = writes_or_executes or args.operation == "check" and args.probe
+    writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)
+    if not writes_or_executes:
+        return dispatch_project(args, argv, workspace, payload, context)
+    from dev_workbench.projects import project_lease
+    with project_lease(workspace, context.project_id):
+        # Removal can win the race between initial lookup and acquiring the
+        # lease. Re-read registration before importing or running project code.
+        context = resolve_project(project=args.project, workspace=workspace)
+        return dispatch_project(args, argv, workspace, payload, context)
+
+
+def dispatch_project(args, argv, workspace, payload, context):
+    if args.operation in {"environments", "environment-document"}:
+        from dev_workbench.environments import environment_view, environment_document
+        return (environment_view(context) if args.operation == "environments" else environment_document(context, payload.get("id", ""))), 0
+    if args.operation == "project":
+        return project_view(context), 0
+    if args.operation == "assets":
+        from dev_workbench.assets import asset_view
+        return asset_view(context), 0
+    if args.operation in {"documents", "document"}:
+        from dev_workbench.documents import list_documents, read_document
+        return (list_documents(context) if args.operation == "documents" else read_document(context, payload)), 0
+    if args.operation in {"feedback", "create-feedback", "update-feedback"}:
+        from workbench.feedback import list_feedback, create_feedback, update_feedback_status
+        if args.operation == "feedback":
+            return {"feedback": list_feedback(context.project_dir)}, 0
+        if args.operation == "create-feedback":
+            return create_feedback(context.project_dir, payload), 0
+        return update_feedback_status(context.project_dir, payload.get("feedbackId", ""), payload.get("status", ""), payload.get("linkedRequirementId")), 0
+    if args.operation in {"proposals", "create-proposal", "update-proposal"}:
+        from workbench.proposals import list_proposals, create_proposal, update_proposal_status
+        if args.operation == "proposals":
+            return {"proposals": list_proposals(context.project_dir)}, 0
+        if args.operation == "create-proposal":
+            return create_proposal(context.project_dir, payload), 0
+        return update_proposal_status(context.project_dir, payload.get("proposalId", ""), payload.get("status", ""), payload.get("linkedRequirementIds")), 0
+    if args.operation == "functional-review":
+        from dev_workbench.overview import review_functional
+        return review_functional(context, payload.get("caseIds"), payload.get("reviewed")), 0
+    if args.operation in {"automation", "save-automation", "import-openapi"}:
+        from dev_workbench.automation import automation_view, save_asset, import_openapi
+        if args.operation == "automation":
+            return automation_view(context), 0
+        if args.operation == "save-automation":
+            return save_asset(context, payload.get("kind"), json.loads(payload.get("json", "{}")), payload.get("expectedRevision", "")), 0
+        return import_openapi(context, payload.get("content", ""), payload.get("confirm", False), payload.get("expectedRevision", "")), 0
+    if args.operation in {"credential", "credential-set"}:
+        from dev_workbench.credentials import credential_view, store_credential
+        from dev_workbench.impact import impact_view
+        remote_url = impact_view(context)["source"].get("url", "")
+        if args.operation == "credential-set":
+            from dev_workbench.credentials import normalize_remote
+            requested_remote = normalize_remote(payload.get("remoteUrl", ""))
+            configured_remote = normalize_remote(remote_url)
+            if requested_remote != configured_remote:
+                raise ValueError("Project remote repository configuration changed; refresh before saving credentials")
+            return store_credential(workspace, context.project_id, remote_url, payload.get("username", ""), payload.get("token", "")), 0
+        return credential_view(workspace, context.project_id, remote_url), 0
+    if args.operation in {"impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan"}:
+        from dev_workbench.impact import impact_view, configure_source, analyze, save_suggestions, save_plan
+        if args.operation == "impact":
+            return impact_view(context), 0
+        if args.operation == "configure-source":
+            value = json.loads(payload.get("json", "{}"))
+            value["expectedRevision"] = payload.get("expectedRevision", "")
+            return configure_source(context, value), 0
+        if args.operation == "impact-suggestions":
+            return save_suggestions(context, payload.get("analysisId", ""), json.loads(payload.get("json", "[]"))), 0
+        if args.operation == "version-plan":
+            return save_plan(context, json.loads(payload.get("json", "{}")), payload.get("expectedRevision", "")), 0
+        from dev_workbench.credentials import read_credential, credential_id
+        source = impact_view(context)["source"]
+        analysis_source_url = source.get("url", "")
+        credential = None
+        if source.get("credentialId"):
+            if source["credentialId"] != credential_id(workspace, context.project_id, source.get("url", "")):
+                raise ValueError("Repository credential reference does not belong to this project and remote repository")
+            credential = read_credential(workspace, context.project_id, source.get("url", ""))
+            if credential is None:
+                raise ValueError("Repository credential was not found in the system vault")
+        cache = Path(os.environ.get("TSTWB_STATE_DIR", str(Path.home() / ".dsh" / "dev-workbench" / "standalone"))) / "git"
+        return analyze(context, cache, token=(credential or {}).get("token", ""), base=payload.get("base", ""),
+                       delayed=payload.get("delayed", False), username=(credential or {}).get("username") or "x-access-token",
+                       expected_remote=analysis_source_url), 0
+    if args.operation == "history":
+        return history(context), 0
+    if args.operation == "history-page":
+        return history_page(context, args.offset, args.limit), 0
+    if args.operation == "artifact":
+        return artifact(args, context), 0
+    if args.operation == "check":
+        from workbench.project import doctor
+        data = doctor(context.manifest_path, env=args.env, probe=args.probe)
+        return check_view(data), 2 if data["status"] == "FAIL" else 0
+    if args.operation == "audit":
+        from workbench.catalog import audit, apply_gates
+        data = audit(context.project_dir)
+        failures = apply_gates(data, context.project_dir)
+        errors = list(data.get("errors", [])) + list(failures)
+        data.update(status="FAIL" if errors else "WARN" if data.get("warnings") else "PASS", errors=errors)
+        return check_view(data), 2 if errors else 0
+    config = configuration(args, context)
+    if args.operation == "collect":
+        from runner.service import prepare_run
+        spec = prepare_run(config, core_dir=CORE_ROOT)
+        if spec is None:
+            raise ValueError("No failed cases available")
+        from dev_workbench.engines import provider
+        return provider(context).collect(spec)
+    from dev_workbench.engines import provider
+    return provider(context).run(args, config, argv)
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    # Clean before importing generic helpers: logger initialization can create a run.log.
+    for name in list(os.environ):
+        if name.startswith("TEST_"):
+            del os.environ[name]
+    operation = argv[0] if argv else ""
+    try:
+        args = parser().parse_args(argv)
+        with redirect_stdout(sys.stderr):
+            payload, rc = dispatch(args, argv)
+    except (ValueError, OSError, TypeError, KeyError, yaml.YAMLError) as exc:
+        message = "YAML document is invalid" if isinstance(exc, yaml.YAMLError) else str(exc)
+        print(message, file=sys.stderr)
+        payload, rc = {"errors": [message]}, 2
+        if operation == "run":
+            payload.update(runId="", outputDir="", exitCode=2, archiveComplete=False, effectivePass=False, state="failed")
+        elif operation == "collect":
+            payload["items"] = []
+        elif operation in {"check", "audit"}:
+            payload = check_view({"status": "FAIL", "errors": [message], "warnings": [], "notes": []})
+    print(json.dumps(payload, ensure_ascii=False))
+    sys.stdout.flush()
+    if getattr(_read_payload, "lingering", False):
+        # 调用方没有关闭 stdin，后台读线程仍阻塞在内核读取上；正常 return 会触发
+        # 解释器 shutdown，Windows 上可能直接崩溃（_enter_buffered_busy）。
+        # 输出已 flush，直接结束进程。
+        os._exit(rc)
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

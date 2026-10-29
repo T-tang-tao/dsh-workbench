@@ -1,0 +1,22 @@
+# traceability 阈值的唯一权威来源。quality-gates.yaml 不再承载 traceability。
+# 模块 ID 支持 / 分层；顶层目录为 NN-<模块名>，子模块目录名等于路径段。
+
+modules:
+  - module_id: 示例模块
+    name: 示例模块
+    docs: docs/功能模块/01-示例模块
+    status: template
+
+requirements: []
+
+# 变更流水：每次写台账追加一条；date 用 YYYY-MM-DD，
+# action 取 created / updated / reviewed / activated / returned。
+changes: []
+
+traceability:
+  coverage_statuses: [active, pending, blocked, draft]
+  fail_high_risk_zero_coverage: true
+  min_requirement_coverage: 0
+  min_acceptance_criteria_coverage: 0
+  min_automation_coverage: 0
+  warnings_as_errors: false

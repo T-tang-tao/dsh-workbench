@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "argv": [
+    "run",
+    "--workspace",
+    "F:\\AgentWork\\dsh-test\\project\\dev-workbench\\artifacts\\project-flow-ui\\workspace",
+    "--project",
+    "dev-workbench",
+    "--suite",
+    "all",
+    "--level",
+    "all",
+    "--json"
+  ],
+  "executable": "C:\\Users\\29009\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
+  "workspaceRoot": "F:\\AgentWork\\dsh-test\\project\\dev-workbench\\artifacts\\project-flow-ui\\workspace",
+  "runtimeRoot": "F:\\AgentWork\\dsh-test\\project\\dev-workbench\\packages\\dev-workbench\\runtime",
+  "projectId": "dev-workbench",
+  "env": "selftest",
+  "suite": "all",
+  "level": "all",
+  "report": "json",
+  "caseIds": [],
+  "nodeids": [],
+  "rerunFailed": null
+}

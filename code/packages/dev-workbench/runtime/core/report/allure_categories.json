@@ -1,0 +1,26 @@
+[
+  {
+    "name": "环境类缺陷（env）",
+    "matchedStatuses": ["failed", "broken"],
+    "messageRegex": ".*(Connection|Timeout|env-check|401).*",
+    "flaky": false
+  },
+  {
+    "name": "脚本类缺陷（script）",
+    "matchedStatuses": ["broken"],
+    "messageRegex": ".*(AttributeError|TypeError|KeyError|NotImplemented).*",
+    "flaky": false
+  },
+  {
+    "name": "数据类缺陷（data）",
+    "matchedStatuses": ["failed"],
+    "messageRegex": ".*(数据|seed|cleanup|unique).*",
+    "flaky": false
+  },
+  {
+    "name": "产品缺陷（defect）",
+    "matchedStatuses": ["failed"],
+    "messageRegex": ".*",
+    "flaky": false
+  }
+]

@@ -1,0 +1,118 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "test-agent result.json",
+  "type": "object",
+  "required": ["run_id", "project", "suite", "env", "summary", "cases"],
+  "properties": {
+    "schema_version": {"type": "integer", "enum": [1, 2, 3]},
+    "state": {"type": "string", "enum": ["running", "started", "env-check", "executed", "completed", "failed", "cancelled", "incomplete"]},
+    "attempt": {"type": "integer", "minimum": 1},
+    "run_id": {"type": "string"},
+    "project": {"type": "string"},
+    "suite": {"type": "string"},
+    "env": {"type": "string"},
+    "level": {"type": ["string", "null"]},
+    "start": {"type": ["string", "null"]},
+    "end": {"type": "string"},
+    "environment_passed": {"type": ["boolean", "null"]},
+    "quality_gate": {
+      "type": "object",
+      "required": ["status", "passed", "reasons"],
+      "properties": {
+        "status": {"enum": ["PASS", "FAIL"]},
+        "passed": {"type": "boolean"},
+        "reasons": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
+      },
+      "additionalProperties": false
+    },
+    "summary": {
+      "type": "object",
+      "required": ["all", "success", "fail", "error", "skipped", "pass_rate"],
+      "properties": {
+        "all": {"type": "integer", "minimum": 0},
+        "selected": {"type": "integer", "minimum": 0},
+        "executed": {"type": "integer", "minimum": 0},
+        "success": {"type": "integer", "minimum": 0},
+        "fail": {"type": "integer", "minimum": 0},
+        "error": {"type": "integer", "minimum": 0},
+        "skipped": {"type": "integer", "minimum": 0},
+        "pass_flaky": {"type": "integer", "minimum": 0},
+        "incomplete": {"type": "integer", "minimum": 0},
+        "p0_skipped": {"type": "integer", "minimum": 0},
+        "pass_rate": {"type": "string"},
+        "pass_rate_basis": {"type": "string"}
+      }
+    },
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["case_id", "name", "status", "steps"],
+        "properties": {
+          "case_id": {"type": "string"},
+          "name": {"type": "string"},
+          "nodeid": {"type": "string"},
+          "duration": {"type": ["number", "null"], "minimum": 0},
+          "status": {"type": "string", "enum": ["success", "fail", "error", "skipped", "pass_flaky", "incomplete"]},
+          "priority": {"enum": ["P0", "P1", "P2"]},
+          "executed": {"type": "boolean"},
+          "finalized": {"type": "boolean"},
+          "identity_source": {"enum": ["canonical", "nodeid", "case_id"]},
+          "case_digest": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+          "instance_digest": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+          "retries": {"type": "integer"},
+          "broke_at": {},
+          "error": {"type": ["string", "null"]},
+          "requirement_ids": {"type": "array", "items": {"type": "string"}},
+          "acceptance_criteria": {"type": "array", "items": {"type": "string"}},
+          "precondition_results": {"type": "array", "items": {"type": "object"}},
+          "cleanup_results": {"type": "array", "items": {"type": "object"}},
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "step_id": {},
+                "step_name": {"type": "string"},
+                "result_step": {"type": "string"},
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "request_data": {},
+                    "response": {},
+                    "assert_result": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "layer": {"type": "string"},
+                          "expr": {},
+                          "op": {"type": "string"},
+                          "expected": {},
+                          "actual": {},
+                          "passed": {"type": "boolean"}
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "log_data": {"type": ["string", "null"]},
+          "attachments": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    }
+  },
+  "allOf": [{
+    "if": {"properties": {"schema_version": {"const": 3}}, "required": ["schema_version"]},
+    "then": {
+      "required": ["schema_version", "state", "quality_gate", "environment_passed"],
+      "properties": {
+        "summary": {"required": ["selected", "executed", "incomplete", "p0_skipped", "pass_flaky"]},
+        "cases": {"items": {"required": ["priority", "executed", "finalized", "identity_source", "requirement_ids", "acceptance_criteria"]}}
+      }
+    }
+  }]
+}

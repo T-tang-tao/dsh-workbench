@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from security.paths import ensure_within
+
+from .io import load_data
+
+
+MANIFEST_NAME = "TEST_PROJECT.yaml"
+WORKSPACE_NAME = "DEV_WORKSPACE.yaml"
+SUPPORTED_SCHEMA_VERSIONS = {1, 2}
+CURRENT_SCHEMA_VERSION = 2
+# Backward-compatible import for callers that used the old constant.
+SUPPORTED_SCHEMA_VERSION = CURRENT_SCHEMA_VERSION
+
+
+@dataclass(frozen=True)
+class ProjectContext:
+    project_id: str
+    project_dir: Path
+    project_root: Path
+    manifest_path: Path | None
+    manifest: dict[str, Any]
+    output_dir: Path
+    test_entry: Path
+    suites: dict[str, Path] | None = None
+
+    def suite_entry(self, suite: str) -> Path:
+        if suite == "all" or not self.suites:
+            return self.test_entry
+        return self.suites.get(suite, self.test_entry)
+
+
+def _resolve_from(base: Path, value: str | Path) -> Path:
+    path = Path(value)
+    return path.resolve() if path.is_absolute() else (base / path).resolve()
+
+
+def load_manifest(path_or_dir: Path) -> tuple[Path, dict[str, Any]]:
+    path = path_or_dir.resolve()
+    manifest_path = path / MANIFEST_NAME if path.is_dir() else path
+    data = load_data(manifest_path, None)
+    if not isinstance(data, dict):
+        raise ValueError(f"项目清单不存在或格式错误: {manifest_path}")
+    if data.get("schema_version") not in SUPPORTED_SCHEMA_VERSIONS:
+        raise ValueError(
+            f"{manifest_path} schema_version={data.get('schema_version')}，"
+            f"当前支持 {sorted(SUPPORTED_SCHEMA_VERSIONS)}"
+        )
+    project = data.get("project") or {}
+    if not isinstance(project.get("id"), str) or not project["id"].strip():
+        raise ValueError(f"{manifest_path} 缺少 project.id")
+    return manifest_path, data
+
+
+def load_workspace(path: Path) -> tuple[Path, dict[str, Any]]:
+    resolved = path.resolve()
+    workspace_path = resolved / WORKSPACE_NAME if resolved.is_dir() else resolved
+    data = load_data(workspace_path, None)
+    if not isinstance(data, dict):
+        raise ValueError(f"工作区清单不存在或格式错误: {workspace_path}")
+    if data.get("schema_version") not in SUPPORTED_SCHEMA_VERSIONS:
+        raise ValueError(
+            f"{workspace_path} schema_version={data.get('schema_version')}，"
+            f"当前支持 {sorted(SUPPORTED_SCHEMA_VERSIONS)}"
+        )
+    if not isinstance(data.get("projects", {}), dict):
+        raise ValueError(f"{workspace_path} 的 projects 必须是对象")
+    return workspace_path, data
+
+
+def workspace_projects(path: Path) -> dict[str, Path]:
+    workspace_path, data = load_workspace(path)
+    result: dict[str, Path] = {}
+    for project_id, item in data.get("projects", {}).items():
+        if isinstance(item, dict) and item.get("enabled") is False:
+            continue
+        raw = item.get("path") if isinstance(item, dict) else item
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError(f"工作区项目 {project_id} 缺少 path")
+        resolved = _resolve_from(workspace_path.parent, raw)
+        result[str(project_id)] = resolved.parent if resolved.name == MANIFEST_NAME else resolved
+    return result
+
+
+def _project_root(manifest_path: Path, data: dict[str, Any], workspace_root: Path | None) -> Path:
+    raw = (data.get("project") or {}).get("root", ".")
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"{manifest_path} 的 project.root 必须是非空相对路径")
+    relative = Path(raw)
+    if relative.is_absolute():
+        raise ValueError(f"{manifest_path} 的 project.root 必须是相对路径")
+    parts = [part for part in relative.parts if part not in {"", "."}]
+    if parts.count("..") > 1 or (".." in parts and parts[0] != ".."):
+        raise ValueError(f"{manifest_path} 的 project.root 只允许一层前导 ..")
+    resolved = (manifest_path.parent / relative).resolve()
+    if workspace_root is not None and resolved != manifest_path.parent.resolve():
+        # 项目根只能落在工作区根内。工作区外显式登记的项目，其项目根就是资产
+        # 目录本身（默认 "."），因此这里跳过包含性校验；其余情况一律拦截。
+        ensure_within(resolved, workspace_root, label="project.root")
+    return resolved
+
+
+def project_context(manifest_path: Path, *, workspace_root: Path | None = None) -> ProjectContext:
+    path, data = load_manifest(manifest_path)
+    root = path.parent
+    project = data["project"]
+    execution = data.get("execution") or {}
+    output = data.get("output") or {}
+    test_entry = ensure_within(_resolve_from(root, execution.get("test_entry", ".")), root, label="execution.test_entry")
+    output_dir = ensure_within(_resolve_from(root, output.get("directory", "reports")), root, label="output.directory")
+    suites: dict[str, Path] = {}
+    raw_suites = execution.get("suites") or {}
+    if raw_suites and not isinstance(raw_suites, dict):
+        raise ValueError(f"{path} 的 execution.suites 必须是对象")
+    for suite, item in raw_suites.items():
+        raw_entry = item.get("test_entry") if isinstance(item, dict) else item
+        if not isinstance(raw_entry, str) or not raw_entry.strip():
+            raise ValueError(f"{path} 的 execution.suites.{suite} 缺少 test_entry")
+        suites[str(suite)] = ensure_within(_resolve_from(root, raw_entry), root, label=f"execution.suites.{suite}")
+    return ProjectContext(
+        project_id=project["id"].strip(),
+        project_dir=root,
+        project_root=_project_root(path, data, workspace_root),
+        manifest_path=path,
+        manifest=data,
+        output_dir=output_dir,
+        test_entry=test_entry,
+        suites=suites,
+    )
+
+
+def resolve_project(
+    *,
+    project: str | None,
+    manifest: Path | None = None,
+    workspace: Path | None = None,
+    project_dir: Path | None = None,
+) -> ProjectContext:
+    if manifest:
+        context = project_context(manifest)
+        if project and project != context.project_id:
+            raise ValueError(f"--project {project} 与清单 project.id={context.project_id} 不一致")
+        return context
+    if workspace:
+        if not project:
+            raise ValueError("使用 --workspace 时必须指定 --project")
+        projects = workspace_projects(workspace)
+        if project not in projects:
+            raise ValueError(f"工作区未注册项目 {project}")
+        workspace_path, _ = load_workspace(workspace)
+        context = project_context(projects[project], workspace_root=workspace_path.parent)
+        if context.project_id != project:
+            raise ValueError(f"工作区 ID {project} 与项目清单 ID {context.project_id} 不一致")
+        return context
+    if project_dir:
+        root = project_dir.resolve()
+        candidate = root / MANIFEST_NAME
+        if candidate.exists():
+            return project_context(candidate)
+        project_id = project or root.name
+        return ProjectContext(project_id, root, root, None, {}, root / "reports", root)
+    raise ValueError("无法定位项目；请使用 --manifest、--workspace + --project 或 --project-dir")

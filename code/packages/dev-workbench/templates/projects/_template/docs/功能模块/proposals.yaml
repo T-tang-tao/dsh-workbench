@@ -1,0 +1,6 @@
+# 方案审阅台账：agent 针对需求或反馈给出的实施方案（新增模块 / 迭代）。
+# 方案不进入覆盖率分母，不冒充需求，也不直接修改 active 需求。
+# fields: proposal_id / title / description / module / kind(new-module|iterate) /
+#         status(draft|accepted|implemented|rejected) / plan / impact / source /
+#         linked_requirement_ids / linked_feedback_ids / created / updated_at
+proposals: []

@@ -1,0 +1,339 @@
+"""Read-only projections of manifest-owned test assets, without execution evidence."""
+from __future__ import annotations
+
+import csv
+from datetime import date, datetime
+import os
+from pathlib import Path
+import re
+from typing import Any, Mapping
+
+from security.paths import ensure_within
+from utils.case_schema import canonical_case_id
+from workbench.catalog import _catalog_requirements_path, _validate_id_format, audit, load_catalog
+from workbench.defects import defect_ledger_path
+from workbench.feedback import feedback_ledger_path
+from workbench.io import load_data
+from workbench.proposals import proposals_ledger_path
+
+
+_IGNORED = {".git", ".cache", ".pytest_cache", ".mypy_cache", ".ruff_cache", "__pycache__", ".venv", "venv", "node_modules", "allure-report", "allure-results"}
+
+
+def text(value: Any) -> str:
+    return value.replace("\r\n", "\n").replace("\r", "\n").strip() if isinstance(value, str) else ""
+
+
+def strings(value: Any) -> list[str]:
+    return [item.strip() for item in value if isinstance(item, str) and item.strip()] if isinstance(value, list) else []
+
+
+def implemented(case: dict[str, Any], project: Path) -> bool:
+    automation = case.get("automation")
+    raw = text(automation.get("implementation")) if isinstance(automation, dict) else ""
+    return bool(raw and ensure_within(project / raw, project, label="automation.implementation").is_file())
+
+
+def _design_files(context, declarations: list[dict[str, Any]], errors: list[str]) -> list[Path]:
+    project = context.project_dir
+    roots = {project / "docs"}
+    for module in declarations:
+        raw = text(module.get("docs"))
+        if raw:
+            path = ensure_within(project / raw, project, label="module.docs")
+            roots.add(path if path.is_dir() else path.parent)
+    assets = context.manifest.get("assets") or {}
+    declared = assets.get("designs", assets.get("functional_cases"))
+    if declared is not None:
+        values = declared if isinstance(declared, list) else [declared]
+        if any(not isinstance(item, str) or not item.strip() for item in values):
+            raise ValueError("assets.designs 必须是项目内路径或路径数组")
+        roots = {ensure_within(project / item, project, label="assets.designs") for item in values}
+    files = set()
+    archive_root = context.output_dir.resolve()
+    separate_archive = archive_root != project.resolve()
+    for root in sorted(roots):
+        relative = root.relative_to(project)
+        if declared is not None and not root.exists():
+            errors.append(f"assets.designs 指定的功能设计来源不存在: {relative.as_posix()}")
+            continue
+        if (separate_archive and root.is_relative_to(archive_root)) or any(part.lower() in _IGNORED for part in relative.parts):
+            continue
+        if root.is_file():
+            if root.suffix.lower() == ".csv":
+                files.add(root)
+            continue
+        for directory, children, names in os.walk(root, followlinks=False):
+            current = ensure_within(directory, project, label="functional design directory")
+            children[:] = [name for name in children if name.lower() not in _IGNORED and not (current / name).is_symlink()
+                           and (not separate_archive or (current / name).resolve() != archive_root)]
+            for name in names:
+                candidate = current / name
+                conventional = name == "功能用例.csv" or any("用例管理" in part or part == "测试用例" for part in candidate.relative_to(project).parts)
+                if name.lower().endswith(".csv") and (declared is not None or conventional):
+                    files.add(ensure_within(candidate, project, label="functional design"))
+    return sorted(files)
+
+
+def _functional_cases(context, declarations, automation, errors, warnings):
+    project = context.project_dir
+    prefix = text((context.manifest.get("project") or {}).get("prefix")) or None
+    rows, seen = [], {}
+    module_names: dict[str, set[str]] = {}
+    module_ids = {text(module.get("module_id")) for module in declarations}
+    for module in declarations:
+        identity = text(module.get("module_id"))
+        if identity:
+            for field in ("name", "title"):
+                label = text(module.get(field))
+                if label:
+                    module_names.setdefault(label, set()).add(identity)
+    aliases = {
+        "caseId": ("case_id", "caseid", "用例id", "用例编号"),
+        "title": ("用例标题", "用例名称", "业务场景", "title", "scenario"),
+        "module": ("所属模块", "模块", "module", "module_id"),
+        "suite": ("类型", "测试类型", "type", "suite"),
+        "priority": ("级别", "优先级", "priority"),
+        "preconditions": ("前置条件", "preconditions"),
+        "steps": ("操作步骤", "测试步骤", "steps"),
+        "expected": ("预期结果", "期望结果", "expected"),
+        "stage": ("阶段", "stage"),
+        "status": ("实际状态", "用例状态", "状态", "status"),
+        "reviewStatus": ("评审状态", "审阅状态", "review_status", "reviewed"),
+        "requirementsRaw": ("需求id", "需求编号", "requirement_ids", "requirementids"),
+        "automationRaw": ("自动化用例", "自动化用例id", "automation_case_ids"),
+    }
+    for path in _design_files(context, declarations, errors):
+        try:
+            with path.open(encoding="utf-8-sig", newline="") as stream:
+                reader = csv.DictReader(stream, strict=True)
+                headers = [text(value).lower() for value in reader.fieldnames or []]
+                if not any(key in headers for key in aliases["caseId"]):
+                    warnings.append(f"{path.relative_to(project).as_posix()}: CSV 缺少 case_id 列，未纳入功能设计")
+                    continue
+                previous_line = reader.line_num
+                for raw in reader:
+                    line = previous_line + 1
+                    previous_line = reader.line_num
+                    if not any(text(value) for key, value in raw.items() if key is not None):
+                        continue
+                    source = f"{path.relative_to(project).as_posix()}:{line}"
+                    normalized = {text(key).lower(): value for key, value in raw.items() if key is not None}
+                    row = {field: next((text(normalized[key]) for key in keys if text(normalized.get(key))), "") for field, keys in aliases.items()}
+                    original_id = row["caseId"]
+                    issue = _validate_id_format(original_id, "case", prefix)
+                    if issue:
+                        errors.append(f"{source}: {issue}" + (" (missing case_id)" if not original_id else ""))
+                    if original_id in seen and original_id:
+                        errors.append(f"{source}: 重复功能设计 case_id {original_id}，首次位于 {seen[original_id]}")
+                    seen.setdefault(original_id, source)
+                    row["caseId"] = canonical_case_id(original_id)
+                    candidates = module_names.get(row["module"], set())
+                    if row["module"] not in module_ids and len(candidates) == 1:
+                        row["module"] = next(iter(candidates))
+                    row["source"] = source
+                    binding = automation.get(row["caseId"])
+                    row["implemented"] = bool(binding and implemented(binding, project))
+                    row["reviewed"] = row.pop("reviewStatus").lower() in {"true", "yes", "approved", "reviewed", "passed", "已评审", "已通过", "评审通过"}
+                    row["requirementIds"] = [value for value in re.split(r"[,;，；\s]+", row.pop("requirementsRaw")) if value]
+                    row["automationCaseIds"] = [canonical_case_id(value) for value in re.split(r"[,;，；\s]+", row.pop("automationRaw")) if value]
+                    rows.append(row)
+        except (OSError, UnicodeError, csv.Error) as exc:
+            errors.append(f"{path.relative_to(project).as_posix()}: 无法读取功能设计 CSV: {exc}")
+    return rows
+
+
+CHANGE_ACTIONS = {"created", "updated", "reviewed", "activated", "returned"}
+
+
+def _scalar(value: Any) -> str:
+    """YAML 里未加引号的日期会被解析成 date/datetime，这里统一成字符串。"""
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    return text(value)
+
+
+def _requirement_changes(data: Mapping[str, Any], known_ids: set[str], errors: list[str], warnings: list[str]) -> list[dict[str, Any]]:
+    """把 requirements.yaml 顶层 changes 投影成页面可读的变更流水。
+
+    变更记录是事实流水（谁在什么时候改了什么），与模块 README 的评审表
+    （谁批准了什么）分工不同。格式问题只记为 warning：历史台账可能还没有
+    这个字段，不能让缺记录变成审计失败。
+    """
+    raw = data.get("changes")
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        warnings.append("requirements.changes 必须是数组，已忽略")
+        return []
+    rows: list[dict[str, Any]] = []
+    for index, item in enumerate(raw, start=1):
+        if not isinstance(item, dict):
+            warnings.append(f"changes 第 {index} 条不是对象，已忽略")
+            continue
+        requirement_id = text(item.get("requirement_id"))
+        action = text(item.get("action"))
+        changed_on = _scalar(item.get("date"))
+        summary = text(item.get("summary"))
+        if requirement_id and requirement_id not in known_ids:
+            warnings.append(f"changes 第 {index} 条引用未登记需求 {requirement_id}")
+        if action and action not in CHANGE_ACTIONS:
+            warnings.append(f"changes 第 {index} 条 action 非法: {action}")
+        rows.append({
+            "date": changed_on, "requirementId": requirement_id, "actor": text(item.get("actor")),
+            "action": action, "from": text(item.get("from")), "to": text(item.get("to")),
+            "summary": summary, "source": text(item.get("source")),
+        })
+    return rows
+
+
+def asset_view(context) -> dict[str, Any]:
+    project = context.project_dir
+    requirements_path = ensure_within(_catalog_requirements_path(project), project, label="assets.requirements")
+    defects_path = ensure_within(defect_ledger_path(project), project, label="assets.defects")
+    feedback_path = ensure_within(feedback_ledger_path(project), project, label="assets.feedback")
+    proposals_path = ensure_within(proposals_ledger_path(project), project, label="assets.proposals")
+    catalog = load_catalog(project)
+    report = audit(project)
+    errors, warnings = list(report["errors"]), list(report["warnings"])
+    assets = context.manifest.get("assets") or {}
+    if "designs" in assets and "functional_cases" in assets and assets["designs"] != assets["functional_cases"]:
+        warnings.append("assets.designs 与 assets.functional_cases 不同，采用 assets.designs")
+    requirement_data = load_data(requirements_path, {}) or {}
+    declarations = requirement_data.get("modules", []) if isinstance(requirement_data, dict) else []
+    declarations = [module for module in declarations if isinstance(module, dict)] if isinstance(declarations, list) else []
+    product_changes = _requirement_changes(requirement_data, {text(row.get("requirement_id")) for row in catalog.requirements}, errors, warnings)
+    matrix = {row["requirement_id"]: row for row in report["matrix"]}
+    # This projection carries inherited display metadata; raw catalog cases remain
+    # untouched because they also feed execution digests and evidence validation.
+    automation = {canonical_case_id(text(case.get("case_id"))): {**case, "module": catalog.case_module(case)}
+                  for case in catalog.cases if text(case.get("case_id"))}
+    requirements = []
+    for requirement in catalog.requirements:
+        identity = text(requirement.get("requirement_id"))
+        coverage = matrix.get(identity, {})
+        criteria = coverage.get("acceptance_criteria", [])
+        linked = {row["ac_id"]: row.get("covered_by", []) for row in criteria}
+        requirement_changes = [row for row in product_changes if row["requirementId"] == identity and row["date"]]
+        requirements.append({
+            "id": identity, "title": text(requirement.get("title")), "description": text(requirement.get("description")),
+            "updatedAt": max((row["date"] for row in requirement_changes), default=""),
+            "module": text(requirement.get("module_id")), "risk": text(requirement.get("risk")), "status": text(requirement.get("status")),
+            "source": text(requirement.get("source")) or requirements_path.relative_to(project).as_posix(),
+            "caseIds": [canonical_case_id(value) for value in strings(coverage.get("case_ids"))],
+            "acceptanceCriteria": [{"id": text(ac.get("ac_id")), "text": text(ac.get("text")),
+                                    "caseIds": [canonical_case_id(value) for value in strings(linked.get(text(ac.get("ac_id"))))]}
+                                   for ac in requirement.get("acceptance_criteria", []) if isinstance(ac, dict)],
+        })
+    functional = _functional_cases(context, declarations, automation, errors, warnings)
+    from dev_workbench.automation import automation_view
+    from dev_workbench.impact import impact_view
+    from dev_workbench.overview import reviews
+    automatic = automation_view(context)
+    errors.extend(automatic["errors"])
+    warnings.extend(automatic["warnings"])
+    new_cases = [*automatic["apiCases"], *automatic["scenarios"]]
+    review_states = reviews(context)
+    for row in functional:
+        row["reviewed"] = review_states.get(row["caseId"], row["reviewed"])
+        matches = [case for case in new_cases if row["caseId"] in case["functionalCaseIds"] or row["caseId"] == case["caseId"]]
+        linked = row["automationCaseIds"] + ([row["caseId"]] if row["caseId"] in automation else []) + [case["caseId"] for case in matches]
+        row["automationCaseIds"] = list(dict.fromkeys(linked))
+        row["requirementIds"] = list(dict.fromkeys(row["requirementIds"] + [req["id"] for req in requirements if row["caseId"] in req["caseIds"]] + [identity for case in matches for identity in case["requirementIds"]]))
+        row["implemented"] = row["implemented"] or bool(matches and not automatic["errors"])
+        known_automation = set(automation) | {case["caseId"] for case in new_cases}
+        for identity in row["automationCaseIds"]:
+            if identity not in known_automation:
+                errors.append(f"功能用例 {row['caseId']} 引用缺失自动化资产 {identity}")
+        for identity in row["requirementIds"]:
+            if identity not in {req["id"] for req in requirements}:
+                errors.append(f"功能用例 {row['caseId']} 引用缺失需求 {identity}")
+    for requirement in requirements:
+        requirement["caseIds"] = list(dict.fromkeys(requirement["caseIds"] + [row["caseId"] for row in functional if requirement["id"] in row["requirementIds"]] + [row["caseId"] for row in new_cases if requirement["id"] in row["requirementIds"]]))
+    plan_view = impact_view(context)
+    requirement_modules = {row["id"]: row["module"] for row in requirements}
+    defects = []
+    for defect in catalog.defects:
+        module = text(defect.get("module_id")) or text(defect.get("module"))
+        if not module:
+            module = next((requirement_modules.get(identity, "") for identity in strings(defect.get("requirement_ids")) if requirement_modules.get(identity)), "")
+        if not module:
+            module = next((text(automation[canonical_case_id(identity)].get("module")) for identity in strings(defect.get("case_ids")) if canonical_case_id(identity) in automation), "")
+        defects.append({
+            "id": text(defect.get("defect_id")), "title": text(defect.get("title")), "module": module,
+            "severity": text(defect.get("severity")), "status": text(defect.get("status")),
+            "expected": text(defect.get("expected")), "actual": text(defect.get("actual")),
+            "caseIds": [canonical_case_id(value) for value in strings(defect.get("case_ids"))],
+            "regressionCaseIds": [canonical_case_id(value) for value in strings(defect.get("regression_case_ids"))],
+            "evidence": strings(defect.get("evidence")), "source": defects_path.relative_to(project).as_posix(),
+        })
+    feedback = []
+    for item in catalog.feedback:
+        feedback.append({
+            "id": text(item.get("feedback_id")), "title": text(item.get("title")),
+            "description": text(item.get("description")), "module": text(item.get("module")),
+            "severity": text(item.get("severity")), "status": text(item.get("status")),
+            "source": text(item.get("source")),
+            "linkedRequirementId": text(item.get("linked_requirement_id")),
+            "created": text(item.get("created")),
+        })
+    proposals = []
+    for item in catalog.proposals:
+        proposals.append({
+            "id": text(item.get("proposal_id")), "title": text(item.get("title")),
+            "description": text(item.get("description")), "module": text(item.get("module")),
+            "kind": text(item.get("kind")), "status": text(item.get("status")),
+            "plan": text(item.get("plan")), "impact": text(item.get("impact")),
+            "source": text(item.get("source")) or proposals_path.relative_to(project).as_posix(),
+            "linkedRequirementIds": strings(item.get("linked_requirement_ids")),
+            "linkedFeedbackIds": strings(item.get("linked_feedback_ids")),
+            "created": text(item.get("created")), "updatedAt": text(item.get("updated_at")),
+        })
+    modules = {text(item.get("module_id")): text(item.get("name")) or text(item.get("title")) for item in declarations if text(item.get("module_id"))}
+    for row in [*requirements, *functional, *automation.values(), *new_cases, *defects]:
+        identity = text(row.get("module"))
+        if identity:
+            modules.setdefault(identity, identity)
+    module_rows = []
+    for identity, name in modules.items():
+        included = [row for row in requirements if row["module"] == identity and matrix.get(row["id"], {}).get("included", True)]
+        bindings = [row for row in automation.values() if text(row.get("module")) == identity]
+        additions = [row for row in new_cases if row["module"] == identity and row["caseId"] not in automation]
+        module_rows.append({"id": identity, "name": name or identity, "requirements": len(included),
+                            "coveredRequirements": sum(bool(row["caseIds"]) for row in included),
+                            "functionalCases": sum(row["module"] == identity for row in functional), "automationCases": len(bindings) + len(additions),
+                            "implementedCases": sum(implemented(row, project) for row in bindings) + (len(additions) if not automatic["errors"] else 0)})
+    summary = report["summary"]
+    included_requirements = {row["requirement_id"] for row in report["matrix"] if row.get("included", True)}
+    # Requirement-level additions are merged above after the catalog audit;
+    # derive this KPI from the final projection so its coverage basis matches.
+    high_risk_uncovered = sum(
+        requirement["risk"] in {"high", "critical"}
+        and requirement["id"] in included_requirements
+        and not requirement["caseIds"]
+        for requirement in requirements
+    ) + sum(
+        row.get("included", True)
+        for row in report["diagnostics"]["high_risk_zero_coverage"]
+        if row["reference_type"] == "acceptance_criteria"
+    )
+    return {
+        "projectId": context.project_id, "generatedAt": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "requirements": requirements, "functionalCases": functional, "defects": defects, "feedback": feedback, "proposals": proposals, "modules": module_rows,
+        "changes": product_changes,
+        "summary": {"requirements": summary.get("requirement_denominator", summary["requirements"]),
+                    "coveredRequirements": sum(bool(row["caseIds"]) for row in requirements if row["id"] in included_requirements),
+                    "acceptanceCriteria": summary.get("acceptance_criteria_denominator", summary["acceptance_criteria"]),
+                    "coveredAcceptanceCriteria": summary["acceptance_criteria_covered"],
+                    "highRiskUncovered": high_risk_uncovered,
+                    "functionalCases": len(functional), "automationCases": len(set(automation) | {row["caseId"] for row in new_cases}),
+                    "implementedCases": sum(implemented(case, project) for case in automation.values()) + (sum(row["caseId"] not in automation for row in new_cases) if not automatic["errors"] else 0),
+                    "pendingReviews": sum(not row["reviewed"] for row in functional),
+                    "apiDefinitions": len(automatic["apis"]), "apiCases": len(automatic["apiCases"]),
+                    "businessScenarios": len(automatic["scenarios"]), "testPlans": sum(row["status"] != "archived" for row in plan_view["plans"]),
+                    "defects": len(defects),
+                    "openDefects": sum(row["status"].lower() not in {"closed", "已关闭"} for row in defects),
+                    "openFeedback": sum(row["status"] not in {"converted", "closed"} for row in feedback),
+                    "openProposals": sum(row["status"] not in {"implemented", "rejected"} for row in proposals)},
+        "errors": list(dict.fromkeys(errors)), "warnings": list(dict.fromkeys(warnings)),
+    }

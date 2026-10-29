@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "identity": {
+    "run_id": "dev-workbench-all-20261023-004154-812401-b09f976d",
+    "project": "dev-workbench",
+    "suite": "all",
+    "env": "selftest"
+  },
+  "state": "failed",
+  "archive_complete": true,
+  "history": [
+    {
+      "state": "started",
+      "at": "2026-10-22T16:41:54.813403+00:00"
+    },
+    {
+      "state": "env-check",
+      "at": "2026-10-22T16:41:58.012904+00:00"
+    },
+    {
+      "state": "executed",
+      "at": "2026-10-22T16:41:58.066552+00:00"
+    },
+    {
+      "state": "failed",
+      "at": "2026-10-22T16:41:58.819404+00:00"
+    }
+  ],
+  "artifacts": {
+    "result.json": {
+      "sha256": "15f4d70bad199002157d60f314af4db08a9ac214d2c37d731e9d8273c1b915fb",
+      "size": 9324
+    },
+    "env-check.json": {
+      "sha256": "9b1b9adf0485845f67824fd0dab47d503d874b0d263956c6608af74acc114a34",
+      "size": 1349
+    }
+  },
+  "pytest_exit_code": 1
+}

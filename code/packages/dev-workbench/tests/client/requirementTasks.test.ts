@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest'
+import { REQUIREMENT_INTENT_MIN, batchRequirementTask, matchDuplicateRequirements, moduleManageTask, parseBatchLines, requirementTask } from '../../src/client/requirementTasks.js'
+
+const requirements = [
+  { id: 'DEV_WORKBENCH-GATEWAY-001', title: '未认证访问被拒绝并返回 401' },
+  { id: 'DEV_WORKBENCH-REQ-003', title: '验收标准可观测并覆盖正常边界异常与非功能' },
+  { id: 'DEV_WORKBENCH-REQ-005', title: '需求页可唤起需求 Agent 并携带完整任务上下文' },
+]
+describe('requirement duplicate hint', () => {
+  it('suggests existing requirements that share wording with the new intent', () => {
+    const hits = matchDuplicateRequirements('希望需求页能唤起 Agent 并带上上下文', requirements)
+    expect(hits.map(row => row.id)).toContain('DEV_WORKBENCH-REQ-005')
+    expect(hits.length).toBeLessThanOrEqual(3)
+  })
+  it('stays quiet when the intent shares nothing with existing titles', () => {
+    expect(matchDuplicateRequirements('财务月末批量导出对账差异', requirements)).toEqual([])
+  })
+  it('ignores intents too short to compare', () => {
+    expect(matchDuplicateRequirements('   ', requirements)).toEqual([])
+  })
+})
+describe('requirement task payload', () => {
+  const base = { moduleId: '需求编写', intent: '希望按模块统计评审通过率', moduleOptions: ['网关', '需求编写'], existingRequirementIds: ['dev-workbench-REQ-001'] }
+  it('keeps create mode additive and requires a draft plus change record', () => {
+    const task = requirementTask({ ...base, mode: 'create' })
+    expect(task.preset).toBe('requirement-engineer')
+    expect(task.mode).toBe('create')
+    expect(task.moduleId).toBe('需求编写')
+    expect(task.intent).toBe(base.intent)
+    const expected = (task.expected || []).join(' ')
+    expect(expected).toContain('status: draft')
+    expect(expected).toContain('changes')
+    expect(expected).toContain('3–5 个关键问题')
+  })
+  it('marks a brand-new module so the agent updates modules, index and directory', () => {
+    const task = requirementTask({ ...base, mode: 'create', moduleId: '结算对账', moduleIsNew: true })
+    expect(task.moduleIsNew).toBe(true)
+    expect((task.expected || []).join(' ')).toContain('新建模块')
+  })
+  it('refine mode keeps IDs stable and forbids renumbering', () => {
+    const task = requirementTask({ ...base, mode: 'refine', requirementIds: ['DEV_WORKBENCH-REQ-003'] })
+    expect(task.mode).toBe('refine')
+    expect(task.requirementIds).toEqual(['DEV_WORKBENCH-REQ-003'])
+    expect((task.expected || []).join(' ')).toContain('保持需求 ID 与 AC ID 不变')
+  })
+  it('review mode is read-only material preparation for active requirements', () => {
+    const task = requirementTask({ ...base, mode: 'review', requirementIds: ['DEV_WORKBENCH-GATEWAY-001'] })
+    expect(task.objective).toContain('评审材料')
+    const expected = (task.expected || []).join(' ')
+    expect(expected).toContain('不修改 active 需求')
+    expect(expected).not.toContain('status: draft')
+  })
+  it('records the source anchor when the form supplies one', () => {
+    const task = requirementTask({ ...base, mode: 'create', source: '用户 2026-10-23 口头确认' })
+    expect(task.sources).toEqual(['用户 2026-10-23 口头确认'])
+    expect(requirementTask({ ...base, mode: 'create' }).sources).toEqual([])
+  })
+  it('documents the minimum intent length used by the form', () => {
+    expect(REQUIREMENT_INTENT_MIN).toBe(10)
+  })
+})
+
+describe('module maintenance and batch task payloads', () => {
+  it('builds an add-submodule task with hierarchy guidance', () => {
+    const task = moduleManageTask({ action: 'add-submodule', parentId: '项目管理', name: '需求管理', moduleOptions: ['项目管理'], existingRequirementIds: ['DEV_WORKBENCH-PM-001'] })
+    expect(task.preset).toBe('requirement-engineer')
+    expect(task.moduleAction).toBe('add-submodule')
+    expect(task.moduleId).toBe('项目管理/需求管理')
+    expect(task.moduleName).toBe('需求管理')
+    const expected = (task.expected || []).join(' ')
+    expect(expected).toContain('/ 分层')
+    expect(expected).toContain('active 需求')
+  })
+  it('builds a reorder task that keeps module ids and ownership', () => {
+    const task = moduleManageTask({ action: 'reorder', order: ['项目管理', '项目管理/需求管理'], moduleOptions: ['项目管理', '项目管理/需求管理'] })
+    expect(task.moduleAction).toBe('reorder')
+    expect(task.moduleOrder).toEqual(['项目管理', '项目管理/需求管理'])
+    expect(task.objective).toContain('顺序')
+    expect((task.expected || []).join(' ')).toContain('不得改变 module_id')
+  })
+  it('builds a rename task that keeps stable IDs', () => {
+    const task = moduleManageTask({ action: 'rename', moduleId: '项目管理/需求管理', name: '需求与验收' })
+    expect(task.moduleAction).toBe('rename')
+    expect(task.objective).toContain('重命名')
+    expect((task.expected || []).join(' ')).toContain('保留所有需求 ID')
+  })
+  it('parses batch lines with explicit and default modules', () => {
+    const parsed = parseBatchLines('项目管理/需求管理 | 希望按模块统计评审通过率\n反馈列表需要按严重度分组', '项目管理/问题反馈')
+    expect(parsed.errors).toEqual([])
+    expect(parsed.entries).toEqual([
+      { moduleId: '项目管理/需求管理', intent: '希望按模块统计评审通过率' },
+      { moduleId: '项目管理/问题反馈', intent: '反馈列表需要按严重度分组' },
+    ])
+  })
+  it('reports short intents and builds a batch task', () => {
+    const parsed = parseBatchLines('太短', '项目管理')
+    expect(parsed.entries).toEqual([])
+    expect(parsed.errors.join(' ')).toContain('少于')
+    const task = batchRequirementTask({ entries: [{ moduleId: '项目管理', intent: '希望按模块统计需求评审通过率' }], moduleOptions: ['项目管理'], existingRequirementIds: ['DEV_WORKBENCH-PM-001'] })
+    expect(task.preset).toBe('requirement-engineer')
+    expect(task.batchRequirements).toEqual([{ moduleId: '项目管理', intent: '希望按模块统计需求评审通过率' }])
+    expect((task.expected || []).join(' ')).toContain('逐条')
+  })
+})

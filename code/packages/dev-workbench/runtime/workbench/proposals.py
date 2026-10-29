@@ -1,0 +1,131 @@
+"""方案审阅台账：agent 针对需求或反馈给出的实施方案（新增模块 / 迭代）。
+
+方案是项目级资产，与需求、反馈、缺陷同构但语义独立：
+不进入覆盖率分母，不冒充需求，也不直接修改 active 需求。
+"""
+from __future__ import annotations
+
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+from security.paths import ensure_within
+
+from .io import load_data, write_yaml
+
+
+# 方案台账默认落在 docs/功能模块/；其余目录是为历史项目保留的兼容回退。
+PROPOSALS_LEDGER_DIRS = ("功能模块", "缺陷管理", "治理", "governance")
+VALID_KINDS = {"new-module", "iterate"}
+VALID_STATUSES = {"draft", "accepted", "implemented", "rejected"}
+
+
+def proposals_ledger_path(project: Path) -> Path:
+    """返回项目方案台账路径，支持 TEST_PROJECT.yaml 的 assets.proposals 覆盖。"""
+    project = project.resolve()
+    manifest = load_data(project / "TEST_PROJECT.yaml", {}) or {}
+    assets = (manifest.get("assets") or {}) if isinstance(manifest, dict) else {}
+    if isinstance(assets, dict) and "proposals" in assets:
+        raw = assets["proposals"]
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError("assets.proposals 必须是项目内路径")
+        return ensure_within(project / raw, project, label="assets.proposals")
+    for directory in PROPOSALS_LEDGER_DIRS:
+        candidate = project / "docs" / directory / "proposals.yaml"
+        if candidate.parent.exists():
+            return ensure_within(candidate, project, label="proposals")
+    return ensure_within(project / "docs" / PROPOSALS_LEDGER_DIRS[0] / "proposals.yaml", project, label="proposals")
+
+
+def _strings(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item.strip() for item in value if isinstance(item, str) and item.strip()]
+
+
+def list_proposals(project: Path) -> list[dict[str, Any]]:
+    """读取全部方案，按 created 倒序；台账不存在时返回空列表。"""
+    path = proposals_ledger_path(project)
+    data = load_data(path, {"proposals": []}) or {"proposals": []}
+    items = data.get("proposals") or []
+    if not isinstance(items, list):
+        return []
+    rows = [item for item in items if isinstance(item, dict)]
+    rows.sort(key=lambda item: str(item.get("created", "")), reverse=True)
+    return rows
+
+
+def _next_proposal_id(existing: list[dict[str, Any]]) -> str:
+    prefix = f"PROP-{date.today().strftime('%Y%m%d')}-"
+    sequence = 1
+    used = {str(item.get("proposal_id", "")) for item in existing if isinstance(item, dict)}
+    while f"{prefix}{sequence:03d}" in used:
+        sequence += 1
+    return f"{prefix}{sequence:03d}"
+
+
+def create_proposal(project: Path, fields: dict[str, Any]) -> dict[str, Any]:
+    """新建一条方案，返回写入后的完整条目。"""
+    title = (fields.get("title") or "").strip()
+    if not title:
+        raise ValueError("方案标题不能为空")
+    description = (fields.get("description") or "").strip()
+    if not description:
+        raise ValueError("方案描述不能为空")
+    kind = fields.get("kind") or "iterate"
+    if kind not in VALID_KINDS:
+        raise ValueError(f"kind 必须是 new-module/iterate，收到 {kind}")
+    path = proposals_ledger_path(project)
+    data = load_data(path, {"proposals": []}) or {"proposals": []}
+    items = data.setdefault("proposals", [])
+    if not isinstance(items, list):
+        items = []
+        data["proposals"] = items
+    today = date.today().isoformat()
+    proposal = {
+        "proposal_id": _next_proposal_id(items),
+        "title": title,
+        "description": description,
+        "module": (fields.get("module") or "").strip(),
+        "kind": kind,
+        "status": "draft",
+        "plan": (fields.get("plan") or "").strip(),
+        "impact": (fields.get("impact") or "").strip(),
+        "source": (fields.get("source") or "").strip(),
+        "linked_requirement_ids": _strings(fields.get("linkedRequirementIds")),
+        "linked_feedback_ids": _strings(fields.get("linkedFeedbackIds")),
+        "created": today,
+        "updated_at": today,
+    }
+    items.append(proposal)
+    write_yaml(path, data)
+    return proposal
+
+
+def update_proposal_status(
+    project: Path,
+    proposal_id: str,
+    status: str,
+    linked_requirement_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """更新方案状态，可选回填关联需求 ID 列表；找不到时抛 KeyError。"""
+    if status not in VALID_STATUSES:
+        raise ValueError(f"status 必须是 draft/accepted/implemented/rejected，收到 {status}")
+    path = proposals_ledger_path(project)
+    data = load_data(path, {"proposals": []}) or {"proposals": []}
+    items = data.get("proposals") or []
+    if not isinstance(items, list):
+        raise KeyError(proposal_id)
+    target = None
+    for item in items:
+        if isinstance(item, dict) and str(item.get("proposal_id")) == proposal_id:
+            target = item
+            break
+    if target is None:
+        raise KeyError(proposal_id)
+    target["status"] = status
+    if linked_requirement_ids is not None:
+        target["linked_requirement_ids"] = _strings(linked_requirement_ids)
+    target["updated_at"] = datetime.now().astimezone().date().isoformat()
+    write_yaml(path, data)
+    return target

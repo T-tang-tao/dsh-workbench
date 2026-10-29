@@ -1,0 +1,6 @@
+﻿defects: []
+storage:
+  mode: local
+  path: docs/功能模块/defects.yaml
+  note: 外部缺陷平台未配置时，缺陷记录暂存本项目本地文件。
+
