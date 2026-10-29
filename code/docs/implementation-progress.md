@@ -863,3 +863,11 @@ order-center 资产项目（prefix `ORDER_CENTER`）接入后，驾驶舱出现�
 - `python -m pytest tests/python -q`（cwd `code/`）→ **434 passed, 1 skipped**，与基线一致。
 - `pnpm pack:plugin` → `tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz`；`node tools/check-package.mjs` → `package: 232 files, 10 Skills; 0 errors`。
 - dsh-base 侧 `pnpm verify` → exit 0；`pnpm prechange` → `96 documents, 490 relative links, 6 JS files, 5 contracts, 77 temp paths; 0 errors`。dsh-base 本轮无代码改动（`project/` 已整体 gitignore）。
+
+### 五、真实 Web 验收（3094 test Profile，cwd = `F:\AgentWork\dsh-base`）
+
+- 插件重装核对：test Profile 已安装包与源码工程逐文件 SHA256 一致——`lib/client.js` `72ED20B693C8`、`lib/host.js` `0EE22E931F59`、`lib/client.css` `1F8409FE6A2D`、`cordis.patch.yml` `3D0F25754FC0`；已安装 `lib/client.js` 内检索 `settings.section` 命中 0 次。
+- **DSH 全局设置页已无「开发工作台」分区**：设置弹窗的「账号与余额 / 通用设置 / 模型 / 内置插件 / Agent 预设」逐页检查，正文均不含「开发工作台」；侧栏「插件」页正文也不含「资产工作区」「Python 解释器」标签。
+- **侧栏「项目配置」页承载全部配置**：宿主连接设置（资产工作区 = `project`，回显解析为 `F:\AgentWork\dsh-base\project`；Python 解释器 = `python`）、工作区默认项（默认项目、默认项目目录 = `.`，修订 `b8046d6bb6a0`）、存量项目迁移、已登记项目 (`dsh-workbench`，项目根 `F:\AgentWork\dsh-base\project\dsh-workbench`)、环境管理 (`selftest`) 均可见。
+- **保存往返**：把 Python 解释器改成 `python.exe` 并保存 → 宿主配置落盘到 test Profile 的 `cordis.patch.yml`（`pythonExecutable: python.exe`），页面状态回到「已与宿主配置同步」；改回 `python` 再保存 → 该文件恢复原样（值等于插件默认值时宿主不再保留覆盖项）。
+- **工作区未配置时仍可自救**：把资产工作区改成 `project-missing-check` 保存 → 「项目配置」页照常打开并显示「宿主连接设置」卡片与解析后的绝对路径，未被「尚未配置测试资产工作区」空状态挡住；此时其他子页显示空状态并引导「请在侧栏「项目配置」中维护资产工作区目录与 Python 解释器。」，错误信息带绝对清单路径。验收后已改回 `project`。
