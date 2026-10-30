@@ -53,13 +53,13 @@ const descriptors:Record<string,ToolDescriptor>={
   historyPage:{name:'dsh_dev_page_runs',description:'输入projectId、offset和limit（1至100），分页查看最近运行。返回items与total；质量通过必须同时核对archiveComplete和effectivePass，不能把完成状态视为通过。'},
   task:{name:'dsh_dev_get_task',description:'输入taskId读取受管任务的状态、实际命令和最终结论；空taskId查询当前工作区最近任务。任务终止后再查归档，取消与中断不能视为通过。'},
   logs:{name:'dsh_dev_get_logs',description:'输入taskId和字节cursor增量读取运行日志，返回text、nextCursor和done。后续请求沿用nextCursor，避免反复下载全部日志。'},
-  proposals:{name:'dsh_dev_get_proposals',description:'输入projectId读取方案审阅台账：标题、类型（新增模块/迭代）、状态、关联需求与反馈、实施计划与影响范围。方案不进入覆盖率分母。'},
+  listProposals:{name:'dsh_dev_get_proposals',description:'输入projectId读取方案审阅台账：标题、类型（新增模块/迭代）、状态、关联需求与反馈、实施计划与影响范围。方案不进入覆盖率分母。'},
   createProposal:{name:'dsh_dev_create_proposal',description:'输入projectId、title、description及可选module/kind/plan/impact/source/linkedRequirementIds/linkedFeedbackIds新建一条status: draft方案。只会新增草稿，不会修改active需求。'},
   updateProposal:{name:'dsh_dev_update_proposal',description:'输入projectId、proposalId、status（draft/accepted/implemented/rejected）及可选linkedRequirementIds回填关联需求；方案状态流转不通知覆盖率或质量门禁。'},
   artifact:{name:'dsh_dev_get_artifact',description:'输入projectId、runId及相对name读取单次运行证据，例如result.json、env-check.json或report.html。返回内容与类型；结合task/history核对归档完整性和失败原因。'},
 }
-/** 不暴露给 Agent 的端点：创建与登记必须走页面确认流程，令牌写入不得绕过确认。 */
-const AGENT_EXCLUDED=new Set(['setRepositoryCredential','createProject','registerProject','executeProjectInit','getProjectInitStatus','cancelProjectInit'])
+/** 不暴露给 Agent 的端点：创建、登记、迁移与工作区清单写入必须走页面确认流程，令牌写入不得绕过确认。每个远程端点要么有描述符，要么在此显式排除；漏掉任一项会让 registerTools 整体失败。 */
+const AGENT_EXCLUDED=new Set(['setRepositoryCredential','createProject','registerProject','migrateProjects','updateWorkspaceConfig','executeProjectInit','getProjectInitStatus','cancelProjectInit'])
 export function toolDescriptor(key:string):ToolDescriptor {
   const descriptor=Object.hasOwn(descriptors,key)?descriptors[key]:undefined
   if(AGENT_EXCLUDED.has(key))throw new Error(`Test workbench endpoint is not exposed as an Agent Tool: ${key}`)
