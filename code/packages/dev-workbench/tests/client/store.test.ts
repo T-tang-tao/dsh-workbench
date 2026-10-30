@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchStore, collectionKey } from '../../src/client/store.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
 import type { AssetView, CollectionView, ProjectInitDraft, ProjectInitPlan, ProjectInitProgress, ProjectInitResult, ProjectInitSourceScan, ProjectView, TaskView, WorkspaceView } from '../../src/shared/api.js'
@@ -137,6 +137,18 @@ const initStatus = (overrides: Partial<ProjectInitProgress> = {}): ProjectInitPr
   cancelRequested: false,
   ...overrides,
 })
+function memoryStorage(): Storage {
+  const values = new Map<string, string>()
+  return {
+    get length() { return values.size },
+    clear: () => values.clear(),
+    getItem: key => values.get(key) ?? null,
+    key: index => [...values.keys()][index] ?? null,
+    removeItem: key => { values.delete(key) },
+    setItem: (key, value) => { values.set(key, String(value)) },
+  }
+}
+afterEach(() => vi.unstubAllGlobals())
 
 describe('shared workbench read model', () => {
   it('retains failed upload cleanup at its origin across project and workspace switches until retry succeeds', async () => {
@@ -237,13 +249,67 @@ describe('shared workbench read model', () => {
     expect(store.getSnapshot().projectDialog).toMatchObject({ path: 'C:/second', scan: { path: 'C:/second', projectId: 'second' } })
     expect(store.getSnapshot().loading).not.toContain('project-scan')
   })
+  it('restores the same initialization draft after a page reload', async () => {
+    const storage = memoryStorage()
+    vi.stubGlobal('localStorage', storage)
+    const first = fixture().store
+    await first.loadWorkspace()
+    first.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'existing', brief: '接入已有项目', path: 'C:/legacy', remoteUrl: '', branch: '', assetsDir: '' })
+    expect(first.hasPersistedProjectInitSession('session-1')).toBe(true)
+
+    const second = fixture({ getProjectInitStatus: () => ok(initStatus()) }).store
+    await second.loadWorkspace()
+    expect(second.getSnapshot().projectInit).toBeUndefined()
+    expect(second.restoreProjectInitSession('session-1')).toBe(true)
+    expect(second.getSnapshot().projectInit).toMatchObject({
+      initId: 'init-1',
+      sessionId: 'session-1',
+      workspaceRoot: workspace.workspaceRoot,
+      source: 'existing',
+      brief: '接入已有项目',
+      path: 'C:/legacy',
+    })
+    await second.refreshProjectInit('init-1')
+    expect(second.getSnapshot().projectInit?.status?.plan?.planDigest).toBe('digest-1')
+  })
+  it('does not restore a missing, corrupt or cross-workspace initialization record', async () => {
+    const storage = memoryStorage()
+    vi.stubGlobal('localStorage', storage)
+    const first = fixture().store
+    await first.loadWorkspace()
+    first.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'unified', brief: '新建项目', path: '', remoteUrl: '', branch: '', assetsDir: '' })
+
+    const missing = fixture().store
+    await missing.loadWorkspace()
+    expect(missing.hasPersistedProjectInitSession('session-2')).toBe(false)
+    expect(missing.restoreProjectInitSession('session-2')).toBe(false)
+
+    storage.setItem('dsh-dev-workbench.project-init.v1:session-3', '{broken')
+    expect(missing.hasPersistedProjectInitSession('session-3')).toBe(false)
+    expect(missing.restoreProjectInitSession('session-3')).toBe(false)
+
+    const otherWorkspace: WorkspaceView = { ...workspace, workspaceRoot: 'D:/other workspace', revision: 'workspace-2' }
+    const other = fixture({ workspace: () => ok(otherWorkspace) }).store
+    await other.loadWorkspace()
+    expect(other.hasPersistedProjectInitSession('session-1')).toBe(true)
+    expect(other.restoreProjectInitSession('session-1')).toBe(false)
+    expect(other.getSnapshot().projectInit).toBeUndefined()
+  })
+  it('keeps the current initialization session working when local storage is unavailable', async () => {
+    vi.stubGlobal('localStorage', undefined)
+    const { store } = fixture()
+    await store.loadWorkspace()
+    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'unified', brief: '新建项目', path: '', remoteUrl: '', branch: '', assetsDir: '' })
+    expect(store.hasPersistedProjectInitSession('session-1')).toBe(false)
+    expect(store.getSnapshot().projectInit).toMatchObject({ initId: 'init-1', sessionId: 'session-1' })
+  })
   it('starts and reopens one native initialization session without creating another init ID', async () => {
     const { store } = fixture(); const opener = vi.fn(); store.setProjectInitOpener(opener)
     await store.loadWorkspace(); store.openProjectInit()
-    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/workspace/new-project/workspace' })
+    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/workspace/new-project/workspace' })
     store.openProjectInitSession(); store.openProjectInitSession()
     expect(opener.mock.calls).toEqual([['session-1'], ['session-1'], ['session-1']])
-    expect(store.getSnapshot().projectInit).toMatchObject({ initId: 'init-1', sessionId: 'session-1', source: 'unified', executing: false })
+    expect(store.getSnapshot().projectInit).toMatchObject({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'unified', executing: false })
     expect(store.getSnapshot().projectDialog).toBeUndefined()
   })
   it('keeps structured plan edits local, merges requirement fields and blocks execution until reset', async () => {
@@ -251,7 +317,7 @@ describe('shared workbench read model', () => {
     const prepareProjectInit = vi.fn()
     const { store } = fixture({ executeProjectInit, getProjectInitStatus: () => ok(initStatus()), prepareProjectInit })
     await store.loadWorkspace()
-    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/workspace/new-project/workspace' })
+    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/workspace/new-project/workspace' })
     await store.refreshProjectInit('init-1')
 
     store.editProjectInitPlan('init-1', { name: '本地项目名', requirementDraft: { title: '本地需求标题' } })
@@ -279,7 +345,7 @@ describe('shared workbench read model', () => {
   it('clears dirty state when edited fields return to their frozen values', async () => {
     const { store } = fixture({ getProjectInitStatus: () => ok(initStatus()) })
     await store.loadWorkspace()
-    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/workspace/new-project/workspace' })
+    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/workspace/new-project/workspace' })
     await store.refreshProjectInit('init-1')
 
     store.editProjectInitPlan('init-1', { name: '临时名称' })
@@ -294,7 +360,7 @@ describe('shared workbench read model', () => {
       .mockResolvedValueOnce(ok(initStatus({ plan: newPlan, planDigest: 'digest-2' })))
     const { store } = fixture({ getProjectInitStatus })
     await store.loadWorkspace()
-    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/workspace/new-project/workspace' })
+    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/workspace/new-project/workspace' })
     await store.refreshProjectInit('init-1')
     store.editProjectInitPlan('init-1', { name: '未冻结修改' })
 
@@ -313,7 +379,7 @@ describe('shared workbench read model', () => {
       getProjectInitStatus,
       executeProjectInit,
     })
-    await store.loadWorkspace(); store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: row.path })
+    await store.loadWorkspace(); store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: row.path })
     await store.refreshProjectInit('init-1')
     const first = store.executeProjectInit('init-1', 'digest-1', 'workspace-1')
     expect(await store.executeProjectInit('init-1', 'digest-1', 'workspace-1')).toBe(false)
@@ -333,7 +399,7 @@ describe('shared workbench read model', () => {
       .mockResolvedValue(ok(initStatus({ state: 'completed', stage: 'completed', planDigest: 'digest-2', result: initResult() })))
     const { store } = fixture({ executeProjectInit, getProjectInitStatus })
     await store.loadWorkspace()
-    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/workspace/new-project/workspace' })
+    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/workspace/new-project/workspace' })
     await store.refreshProjectInit('init-1')
     store.invalidateProjectInitPlan('init-1')
     await store.refreshProjectInit('init-1')
@@ -351,7 +417,7 @@ describe('shared workbench read model', () => {
       workspace: () => { workspaceReads++; return ok(workspace) },
       getProjectInitStatus: () => ok(initStatus({ state: 'completed', stage: 'completed', result: initResult({ registered: false, state: 'failed', errors: ['分支不存在'] }) })),
     })
-    await store.loadWorkspace(); store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', source: 'existing', brief: '接入已有项目', path: 'C:/legacy', remoteUrl: '', branch: '', assetsDir: '' })
+    await store.loadWorkspace(); store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'existing', brief: '接入已有项目', path: 'C:/legacy', remoteUrl: '', branch: '', assetsDir: '' })
     await store.refreshProjectInit('init-1')
     expect(workspaceReads).toBe(1)
     expect(store.getSnapshot().filters.projectId).toBe('a')
@@ -365,7 +431,7 @@ describe('shared workbench read model', () => {
       getProjectInitStatus: () => ok(initStatus({ state: 'failed', stage: '获取代码', error: '认证失败', result: initResult({ state: 'failed', registered: false, errors: ['认证失败'] }) })),
       executeProjectInit,
     })
-    await store.loadWorkspace(); store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', source: 'remote-code-separate-docs', brief: 'clone 私有代码', path: '', remoteUrl: 'https://example.test/private.git', branch: 'main', assetsDir: '' })
+    await store.loadWorkspace(); store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'remote-code-separate-docs', brief: 'clone 私有代码', path: '', remoteUrl: 'https://example.test/private.git', branch: 'main', assetsDir: '' })
     await store.refreshProjectInit('init-1')
     expect(await store.executeProjectInit('init-1', 'digest-1', 'workspace-1')).toBe(false)
     expect(executeProjectInit).not.toHaveBeenCalled()
@@ -376,7 +442,7 @@ describe('shared workbench read model', () => {
   it('cancels the current initialization with the workspace and init ID', async () => {
     const cancelProjectInit = vi.fn(() => ok(initStatus({ state: 'cancelled', stage: 'cancelled', cancelRequested: true })))
     const { store } = fixture({ cancelProjectInit })
-    await store.loadWorkspace(); store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', source: 'unified', brief: '新建项目', path: '', remoteUrl: '', branch: '', assetsDir: '' })
+    await store.loadWorkspace(); store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'unified', brief: '新建项目', path: '', remoteUrl: '', branch: '', assetsDir: '' })
     await store.cancelProjectInit('init-1')
     expect(cancelProjectInit).toHaveBeenCalledWith({ workspaceRoot: workspace.workspaceRoot, initId: 'init-1' })
     expect(store.getSnapshot().projectInit?.status).toMatchObject({ state: 'cancelled', cancelRequested: true })

@@ -434,7 +434,7 @@ describe('domain navigation', () => {
       executeProjectInit,
     } as unknown as WorkbenchRemote)
     await store.loadWorkspace()
-    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', source: 'unified', brief: '新建项目', path: '', remoteUrl: '', branch: '', assetsDir: draft.assetsDir })
+    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: 'C:/workspace', source: 'unified', brief: '新建项目', path: '', remoteUrl: '', branch: '', assetsDir: draft.assetsDir })
     await store.refreshProjectInit('init-1')
     store.editProjectInitPlan('init-1', { name: '本地项目名', requirementDraft: { title: '本地需求标题' } })
     const html = renderToStaticMarkup(React.createElement(ProjectInitPanel, { store, services: {} as AgentServices }))

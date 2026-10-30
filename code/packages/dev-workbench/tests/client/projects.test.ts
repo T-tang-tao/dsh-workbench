@@ -116,7 +116,7 @@ describe('project lifecycle controls', () => {
     const store = await fixture(true)
     const opener = vi.fn()
     store.setProjectInitOpener(opener)
-    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/assets/order/workspace' })
+    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: 'C:/assets', source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/assets/order/workspace' })
     store.openProjectInitSession()
     expect(opener).toHaveBeenNthCalledWith(1, 'session-1')
     expect(opener).toHaveBeenNthCalledWith(2, 'session-1')

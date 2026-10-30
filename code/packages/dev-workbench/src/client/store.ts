@@ -19,8 +19,8 @@ export interface ArtifactSnapshot { runId: string; name: string; data?: Artifact
 export interface PendingFileCleanup { workspaceRoot: string; projectId: string; uploadId: string; name: string; error: string; cleaning: boolean }
 /** 建项弹窗第一屏只选来源；名称、ID 与技术栈由 Agent 在会话里与用户确认。 */
 export interface ProjectDialog { mode: 'init' | 'remove'; source: ProjectInitSource; brief: string; name: string; id: string; path: string; remoteUrl: string; branch: string; assetsDir: string; scan?: ProjectInitSourceScan; error: string; deleteFiles: boolean }
-/** 建项会话：原生会话与右栏初始化面板共享同一个 initId。 */
-export interface ProjectInitSession { initId: string; sessionId: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; error: string; executing: boolean; planInvalidated: boolean; planEdits?: ProjectInitDraft; planEditsDirty: boolean }
+/** 建项会话：原生会话与右栏初始化面板共享同一个 initId；工作区用于阻止跨工作区误恢复。 */
+export interface ProjectInitSession { initId: string; sessionId: string; workspaceRoot: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; error: string; executing: boolean; planInvalidated: boolean; planEdits?: ProjectInitDraft; planEditsDirty: boolean }
 export interface WorkbenchState {
   workspace?: WorkspaceView; project?: ProjectView; assets?: AssetView; filters: Filters
   collection?: CollectionSnapshot; selected: string[]; selection: RunRequest['selection']; rerun: string; preview?: CommandView
@@ -35,6 +35,36 @@ export interface WorkbenchState {
   cockpit?: CockpitView
   pendingFileCleanups: PendingFileCleanup[]
   migration?: ProjectMigrateResult
+}
+
+const PROJECT_INIT_STORAGE_PREFIX = 'dsh-dev-workbench.project-init.v1:'
+type ProjectInitContext = Pick<ProjectInitSession, 'initId' | 'sessionId' | 'workspaceRoot' | 'source' | 'brief' | 'path' | 'remoteUrl' | 'branch' | 'assetsDir'>
+const PROJECT_INIT_SOURCES: readonly ProjectInitSource[] = ['unified', 'existing', 'remote-code-separate-docs', 'unsure']
+
+/** 浏览器本地存储只保存会话关联与首屏输入；Host 状态和冻结计划始终按 initId 重新读取。 */
+function projectInitStorage(): Storage | undefined {
+  try { return (globalThis as typeof globalThis & { localStorage?: Storage }).localStorage } catch { return undefined }
+}
+function projectInitStorageKey(sessionId: string): string { return `${PROJECT_INIT_STORAGE_PREFIX}${sessionId}` }
+function readProjectInitContext(sessionId: string): ProjectInitContext | undefined {
+  if (!sessionId) return undefined
+  const storage = projectInitStorage(); if (!storage) return undefined
+  try {
+    const parsed = JSON.parse(storage.getItem(projectInitStorageKey(sessionId)) || '') as Record<string, unknown>
+    if (parsed.schemaVersion !== 1 || parsed.sessionId !== sessionId || typeof parsed.initId !== 'string' || typeof parsed.workspaceRoot !== 'string' || !PROJECT_INIT_SOURCES.includes(parsed.source as ProjectInitSource) || typeof parsed.brief !== 'string' || typeof parsed.path !== 'string' || typeof parsed.remoteUrl !== 'string' || typeof parsed.branch !== 'string' || typeof parsed.assetsDir !== 'string') return undefined
+    return { initId: parsed.initId, sessionId, workspaceRoot: parsed.workspaceRoot, source: parsed.source as ProjectInitSource, brief: parsed.brief, path: parsed.path, remoteUrl: parsed.remoteUrl, branch: parsed.branch, assetsDir: parsed.assetsDir }
+  } catch { return undefined }
+}
+function persistProjectInitContext(context: ProjectInitContext): void {
+  const storage = projectInitStorage(); if (!storage) return
+  try { storage.setItem(projectInitStorageKey(context.sessionId), JSON.stringify({ schemaVersion: 1, ...context })) } catch { /* 存储不可用时仍允许当前页面继续工作。 */ }
+}
+function sameWorkspaceRoot(left: string, right: string): boolean {
+  const normalize = (value: string): string => {
+    const path = value.trim().replace(/[\\/]+$/, '')
+    return /^[a-z]:/i.test(path) ? path.toLowerCase() : path
+  }
+  return normalize(left) === normalize(right)
 }
 
 export function collectionKey(request: CollectRequest): string {
@@ -133,10 +163,23 @@ export class WorkbenchStore {
       if (token === this.projectPreviewGeneration && generation === this.workspaceGeneration && this.state.projectDialog) this.patch({ projectDialog: { ...this.state.projectDialog, error: errorText(error) } })
     } finally { if (token === this.projectPreviewGeneration) this.loading("project-scan", false) }
   }
-  /** 记录建项会话：原生会话与右栏面板共用同一个 initId。 */
-  startProjectInitSession(input: { initId: string; sessionId: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string }): void {
+  /** 记录建项会话：原生会话与右栏面板共用同一个 initId，并按 sessionId 保存刷新恢复所需的上下文。 */
+  startProjectInitSession(input: ProjectInitContext): void {
+    persistProjectInitContext(input)
     this.patch({ projectInit: { ...input, status: undefined, error: "", executing: false, planInvalidated: false, planEditsDirty: false }, projectDialog: undefined })
     this.projectInitOpener?.(input.sessionId)
+  }
+  /** 判断右栏所属会话是否有可恢复记录；读取本身不改 store，供首帧选择加载态或空状态。 */
+  hasPersistedProjectInitSession(sessionId: string): boolean { return !!readProjectInitContext(sessionId) }
+  /** 刷新后按原生 sessionId 恢复同一 initId；只接受当前工作区的记录。 */
+  restoreProjectInitSession(sessionId: string): boolean {
+    const context = readProjectInitContext(sessionId)
+    const workspace = this.state.workspace
+    if (!context || !workspace?.configured || !sameWorkspaceRoot(context.workspaceRoot, workspace.workspaceRoot)) return false
+    const current = this.state.projectInit
+    if (current?.sessionId === sessionId && sameWorkspaceRoot(current.workspaceRoot, workspace.workspaceRoot)) return true
+    this.patch({ projectInit: { ...context, status: undefined, error: "", executing: false, planInvalidated: false, planEditsDirty: false }, projectDialog: undefined })
+    return true
   }
   private patchProjectInit(patch: Partial<ProjectInitSession>): void {
     const current = this.state.projectInit; if (!current) return

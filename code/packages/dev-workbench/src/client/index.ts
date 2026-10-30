@@ -69,10 +69,12 @@ export function apply(ctx: Context): void {
         priority: 'extension',
         title: () => '初始化草稿',
       }), 'dev-workbench: project init tab type')
+      // 会话作用域插槽通过注入面拿到当前 sessionId；右栏刷新后据此恢复同一份初始化草稿上下文。
       right.slots.inject('sidebar.right.pane.tab', () => right.slots.register({
         name: 'sidebar.right.pane.tab',
         key: projectInitTabId,
-      }, () => React.createElement(ProjectInitPanel, { store, services: agentServices })))
+        inject: sessionId => ({ sessionId: String(sessionId) }),
+      }, ({ sessionId }) => React.createElement(ProjectInitPanel, { store, services: agentServices, sessionId })))
     })
     // 需求文档 01 建议「工作驾驶舱」是左侧第一个入口；内置「插件」「自动化任务」分别占 order 0 与 10，
     // 因此驾驶舱用负 order 排到它们之前，其余工作台域仍排在平台入口之后。

@@ -111,9 +111,10 @@ function StageList({ status }: { status: ProjectInitProgress }) {
 }
 
 /** 右栏初始化草稿：结构化编辑只保存在客户端；冻结与执行仍以 Host 计划为准。 */
-export function ProjectInitPanel({ store, services }: { store: WorkbenchStore; services: AgentServices }) {
+export function ProjectInitPanel({ store, services, sessionId }: { store: WorkbenchStore; services: AgentServices; sessionId?: string }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
-  const session = state.projectInit
+  const storedSession = state.projectInit
+  const session = !sessionId || storedSession?.sessionId === sessionId ? storedSession : undefined
   const status = session?.status
   const plan = status?.plan
   const draft = plan ? (session?.planEdits ?? plan.draft) : undefined
@@ -123,7 +124,18 @@ export function ProjectInitPanel({ store, services }: { store: WorkbenchStore; s
   const [working, setWorking] = useState<'adjust' | 'analyze' | 'cancel' | ''>('')
   const [localError, setLocalError] = useState('')
   const [localNotice, setLocalNotice] = useState('')
+  const [restoredFor, setRestoredFor] = useState('')
   const initId = session?.initId || ''
+
+  useEffect(() => {
+    if (!sessionId || restoredFor === sessionId) return
+    const current = store.getSnapshot().projectInit
+    if (current?.sessionId === sessionId) { setRestoredFor(sessionId); return }
+    if (!store.hasPersistedProjectInitSession(sessionId)) { setRestoredFor(sessionId); return }
+    if (!state.workspace?.configured) return
+    store.restoreProjectInitSession(sessionId)
+    setRestoredFor(sessionId)
+  }, [store, sessionId, restoredFor, state.workspace?.configured, state.workspace?.workspaceRoot])
 
   useEffect(() => {
     if (!initId || terminal(status?.state)) return
@@ -137,11 +149,14 @@ export function ProjectInitPanel({ store, services }: { store: WorkbenchStore; s
     return () => { disposed = true; window.clearInterval(timer) }
   }, [store, initId, status?.state])
 
-  if (!session) return <div className="twb twb-init-panel twb-init-panel-empty">
-    <div className="twb-init-panel-empty-icon"><Bot size={24} /></div>
-    <h2>尚未打开初始化草稿</h2>
-    <p>从「项目 → 新建 / 接入项目」开始，Agent 会在对话中确认目标与来源，再把方案交给你确认。</p>
-  </div>
+  if (!session) {
+    const restoring = !!sessionId && restoredFor !== sessionId && store.hasPersistedProjectInitSession(sessionId)
+    return <div className="twb twb-init-panel twb-init-panel-empty" aria-live="polite">
+      <div className="twb-init-panel-empty-icon">{restoring ? <LoaderCircle size={24} className="twb-init-spin" /> : <Bot size={24} />}</div>
+      <h2>{restoring ? '正在恢复初始化草稿…' : '尚未打开初始化草稿'}</h2>
+      <p>{restoring ? '正在按当前对话恢复项目来源与方案，请稍候。' : '从「项目 → 新建 / 接入项目」开始，Agent 会在对话中确认目标与来源，再把方案交给你确认。'}</p>
+    </div>
+  }
 
   const canEdit = !!plan && status?.state === 'prepared' && !session.executing && !session.planInvalidated && working === ''
   const executable = !!plan && !!status && !session.executing && !session.planInvalidated && !session.planEditsDirty && working === '' && !plan.blockingIssues.length && status.state === 'prepared'
