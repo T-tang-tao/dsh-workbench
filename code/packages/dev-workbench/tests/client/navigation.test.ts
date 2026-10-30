@@ -25,9 +25,9 @@ describe('work domain navigation contract', () => {
 
   it('orders subsections by the work a tester does inside the domain', () => {
     for (const domain of domains) expect(domain.sections.map(section => section.id)).toEqual(SECTIONS[domain.id])
-    expect(domainDefinition('project').sections.map(section => section.label)).toEqual(['项目概览', '产品文档', '需求列表', '问题反馈', '文件管理'])
+    expect(domainDefinition('project').sections.map(section => section.label)).toEqual(['项目概览', '产品文档', '需求列表', '问题反馈', '项目资料'])
     expect(domainDefinition('testing').sections.map(section => section.label)).toEqual(['测试分析', '测试用例', '接口与场景', '测试执行', '缺陷管理'])
-    expect(domainDefinition('dev').sections.map(section => section.label)).toEqual(['技术方案', '开发任务', '代码变更与 Review'])
+    expect(domainDefinition('dev').sections.map(section => section.label)).toEqual(['技术方案', '开发任务', '代码变更与评审'])
   })
 
   it('resolves every subsection back to its owning domain', () => {
@@ -36,7 +36,7 @@ describe('work domain navigation contract', () => {
     }
     expect(sectionDefinition('docs')).toMatchObject({ id: 'docs', label: '产品文档' })
     expect(sectionDefinition('feedback')).toMatchObject({ id: 'feedback', label: '问题反馈' })
-    expect(pageDefinition('changes')).toMatchObject({ id: 'changes', label: '代码变更与 Review' })
+    expect(pageDefinition('changes')).toMatchObject({ id: 'changes', label: '代码变更与评审' })
     expect(firstSection('testing')).toBe('analysis')
     expect(firstSection('config')).toBe('config')
     expect(firstSection('cockpit')).toBe('cockpit')

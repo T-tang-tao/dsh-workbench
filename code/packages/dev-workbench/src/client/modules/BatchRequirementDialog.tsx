@@ -5,7 +5,7 @@ import { batchRequirementTask, parseBatchLines } from '../requirementTasks.js'
 import { ModuleSelect, sortModules } from './ModuleSelect.js'
 import { Field, type ModuleProps } from '../ui.js'
 
-/** 批量写需求：每行一条「模块 | 意图」，一次交给 Agent 起草多条 draft。 */
+/** 批量写需求。 */
 export function BatchRequirementDialog({ modules, requirements, onAgent, onClose }: {
   modules: readonly ModuleRow[]
   requirements: readonly { id: string }[]
@@ -26,7 +26,7 @@ export function BatchRequirementDialog({ modules, requirements, onAgent, onClose
   }
   return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
     <div className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label="批量写需求" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}>
-      <div className="twb-project-heading"><div><h2><ListPlus size={18} />批量写需求</h2><p>每行一条：<code>模块路径 | 一句话意图</code>；只写意图时使用下面的默认模块。Agent 会先给草稿，确认后逐条落盘为 draft。</p></div><button aria-label="关闭批量写需求" onClick={onClose}><X size={17} /></button></div>
+      <div className="twb-project-heading"><div><h2><ListPlus size={18} />批量写需求</h2><p>每行一条 <code>模块路径 | 需求意图</code>；只写意图时使用默认模块。Agent 先给草稿，确认后保存。</p></div><button aria-label="关闭批量写需求" onClick={onClose}><X size={17} /></button></div>
       <div className="twb-req-fields">
         <Field title="默认模块"><ModuleSelect modules={modules} value={defaultModule} onChange={setDefaultModule} ariaLabel="批量需求默认模块" emptyLabel="请选择模块" /></Field>
         <Field title="需求清单（每行一条）"><textarea aria-label="批量需求清单" rows={9} value={text} placeholder={['项目管理/需求管理 | 希望按模块统计需求评审通过率', '项目管理/问题反馈 | 反馈列表需要按严重度分组'].join('\n')} onChange={event => setText(event.target.value)} /></Field>

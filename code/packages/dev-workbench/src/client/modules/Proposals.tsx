@@ -16,7 +16,7 @@ const STATUS_OPTIONS = [
 const KIND_LABELS: Record<string, string> = { 'new-module': '新增模块', iterate: '迭代现有模块' }
 
 function statusLabel(value: string): string {
-  return STATUS_OPTIONS.find(item => item.value === value)?.label || value || '未登记'
+  return STATUS_OPTIONS.find(item => item.value === value)?.label || value || '未填写'
 }
 
 function statusTone(value: string): Tone {
@@ -51,14 +51,14 @@ export function Proposals({ store, state, onAgent }: ModuleProps) {
   const [formOpen, setFormOpen] = useState(false)
   const open = items.filter(item => item.status !== 'implemented' && item.status !== 'rejected').length
   return <section className="twb-card">
-    <div className="twb-section-head"><div><h2><ListChecks size={18} />方案审阅</h2><p className="twb-muted">Agent 审阅需求或反馈，判定新增模块还是迭代现有模块，给出实施计划与影响范围。方案不进入覆盖率分母。{items.length} 条方案 · {open} 条待处理</p></div>
+    <div className="twb-section-head"><div><h2><ListChecks size={18} />方案审阅</h2><p className="twb-muted">审阅需求或反馈，形成实施计划与影响范围。{items.length} 条方案 · {open} 条待处理</p></div>
       <div className="twb-inline-actions"><button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写方案</button></div>
     </div>
     <div className="twb-asset-filters">
       <Filters filter={filter} onChange={patch => store.setViewFilter('proposals', patch)} modules={modules.map(row => row.id)} statuses={STATUS_OPTIONS.map(item => ({ value: item.value, label: item.label }))} placeholder="搜索方案标题、描述或实施计划" />
       <select aria-label="按方案类型筛选" value={filter.priority} onChange={event => store.setViewFilter('proposals', { priority: event.target.value })}><option value="">全部类型</option><option value="new-module">新增模块</option><option value="iterate">迭代现有模块</option></select>
     </div>
-    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配方案' : '尚未登记方案'} action={<button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写第一条方案</button>}><p>针对需求或反馈发起方案审阅，Agent 先给草稿，确认后落盘为方案台账条目。</p></Empty> : <div className="twb-object-list">{rows.map(item => <ProposalItem key={item.id} item={item} onAgent={onAgent} onUpdateStatus={(status) => store.updateProposalStatus(item.id, status)} />)}</div>}
+    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配方案' : '暂无技术方案'} action={<button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写第一条方案</button>}><p>针对需求或反馈发起方案审阅。</p></Empty> : <div className="twb-object-list">{rows.map(item => <ProposalItem key={item.id} item={item} onAgent={onAgent} onUpdateStatus={(status) => store.updateProposalStatus(item.id, status)} />)}</div>}
     <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />
     {formOpen && <ProposalForm modules={modules} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createProposal(draft); if (saved) setFormOpen(false) }} onAgentSubmit={task => { onAgent(task); setFormOpen(false) }} />}
   </section>
@@ -68,11 +68,11 @@ function ProposalItem({ item, onAgent, onUpdateStatus }: { item: ProposalRow; on
   const kind = item.kind as ProposalKind | undefined
   const [updating, setUpdating] = useState(false)
   const update = async (status: string) => { if (updating) return; setUpdating(true); try { await onUpdateStatus(status) } finally { setUpdating(false) } }
-  return <details className="twb-object"><summary><div className="twb-object-heading"><code>{item.id}</code><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}{item.created ? ` · ${item.created}` : ''}</small></div>
+  return <details className="twb-object"><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}{item.created ? ` · ${item.created}` : ''}</small></div>
     <div className="twb-flags"><Badge tone={kind === 'new-module' ? 'purple' : 'blue'}>{KIND_LABELS[item.kind] || item.kind || '未定类型'}</Badge><Badge tone={statusTone(item.status)}>{statusLabel(item.status)}</Badge></div>
   </summary>
     <div className="twb-object-body">
-      <p className="twb-preserve">{item.description || '未登记方案描述。'}</p>
+      <p className="twb-preserve">{item.description || '未填写方案描述。'}</p><details className="twb-identity"><summary>方案信息</summary><code>{item.id}</code></details>
       {item.plan && <><h4>实施计划</h4><p className="twb-preserve">{item.plan}</p></>}
       {item.impact && <><h4>影响范围</h4><p className="twb-preserve">{item.impact}</p></>}
       {!!item.linkedRequirementIds.length && <p className="twb-tone-blue">关联需求：{item.linkedRequirementIds.map(id => <code key={id}>{id}</code>)}</p>}
@@ -104,7 +104,7 @@ function ProposalForm({ modules, onClose, onSubmit, onAgentSubmit }: {
   const draft = () => ({ title: title.trim(), description: description.trim(), module: moduleId || undefined, kind, linkedRequirementIds: split(requirementIds), linkedFeedbackIds: split(feedbackIds) })
   const save = async () => { if (!ready || busy) return; setBusy(true); try { await onSubmit(draft()) } finally { setBusy(false) } }
   return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><div className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label="写方案">
-    <div className="twb-project-heading"><div><h2><FilePlus2 size={18} />写方案</h2><p>必填标题与描述；类型、模块与关联 ID 可留空由 Agent 判断。只登记草稿，不修改 active 需求。</p></div><button aria-label="关闭方案录入" onClick={onClose}><X size={17} /></button></div>
+    <div className="twb-project-heading"><div><h2><FilePlus2 size={18} />写方案</h2><p>必填标题与描述；类型、模块与关联编号可留空由 Agent 判断。</p></div><button aria-label="关闭方案录入" onClick={onClose}><X size={17} /></button></div>
     <div className="twb-req-fields">
       <Field title="方案标题（必填，至少 4 字）"><input autoFocus aria-label="方案标题" value={title} placeholder="一句话说清要解决什么" onChange={event => setTitle(event.target.value)} /></Field>
       <Field title="方案描述（必填，至少 10 字）"><textarea aria-label="方案描述" rows={4} value={description} placeholder="谁遇到什么问题、期望怎样、涉及哪些模块" onChange={event => setDescription(event.target.value)} /></Field>
@@ -113,8 +113,8 @@ function ProposalForm({ modules, onClose, onSubmit, onAgentSubmit }: {
         <Field title="所属模块"><ModuleSelect modules={modules} value={moduleId} onChange={setModuleId} ariaLabel="所属模块" emptyLabel="未分组 / 由 Agent 判断" /></Field>
       </div>
       <div className="twb-form-grid">
-        <Field title="关联需求 ID（可选，逗号分隔）"><input aria-label="关联需求 ID" value={requirementIds} placeholder="DEV_WORKBENCH-REQ-001" onChange={event => setRequirementIds(event.target.value)} /></Field>
-        <Field title="关联反馈 ID（可选，逗号分隔）"><input aria-label="关联反馈 ID" value={feedbackIds} placeholder="FB-20261023-001" onChange={event => setFeedbackIds(event.target.value)} /></Field>
+        <Field title="关联需求编号（可选，逗号分隔）"><input aria-label="关联需求编号" value={requirementIds} placeholder="DEV_WORKBENCH-REQ-001" onChange={event => setRequirementIds(event.target.value)} /></Field>
+        <Field title="关联反馈编号（可选，逗号分隔）"><input aria-label="关联反馈编号" value={feedbackIds} placeholder="FB-20261023-001" onChange={event => setFeedbackIds(event.target.value)} /></Field>
       </div>
     </div>
     <div className="twb-project-actions"><button onClick={onClose}>取消</button><button disabled={!ready || busy} onClick={save}>{busy ? '正在保存…' : '保存草稿'}</button><button className="twb-primary" disabled={!ready || busy} onClick={() => onAgentSubmit(proposalTask(draft()))}><Bot size={15} />交给 Agent 审阅</button></div>

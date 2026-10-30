@@ -80,7 +80,7 @@ describe('test engineer module content', () => {
     for (const text of ['全局概览', '项目总数', '活跃项目数', '待处理事项数', '运行中 Agent 任务', '项目状态', '待处理事项', 'Agent 执行概况', '示例', '登录失败缺少业务提示', '问题反馈', '2 个功能用例待评审', '用例评审', '进入项目', '打开记录']) expect(html).toContain(text)
     // 项目清单没有生命周期字段：活跃项目数必须显示未知而不是 0，且不参与任何加法。
     expect(html).toContain('暂不可用')
-    expect(html).toContain('项目清单未提供状态字段')
+    expect(html).not.toContain('项目清单未提供状态字段')
     expect(html).toContain('数据更新 2026-10-26T10:00:00+08:00')
   })
   it('keeps unknown cockpit metrics apart from real zeroes and never fabricates a project state', async () => {
@@ -89,12 +89,12 @@ describe('test engineer module content', () => {
     const view = { ...cockpitView(), summary: { ...cockpitView().summary, highRiskUncovered: null, openDefects: 0, pending: null } }
     const html = renderToStaticMarkup(React.createElement(Cockpit, { ...props, state: { ...store.getSnapshot(), cockpit: view, tasks: [] } }))
     // 未知显示暂不可用并给出原因，真实零仍然渲染 0。
-    expect(html).toContain('存在项目读取失败，合计不可用')
+    expect(html).not.toContain('存在项目读取失败，合计不可用')
     expect(html).toContain('高风险需求未覆盖')
     const metrics = html.match(/<div class="twb-metric[\s\S]*?<\/div>/g) || []
     expect(metrics.some(block => block.includes('暂不可用'))).toBe(true)
     expect(metrics.some(block => block.includes('未关闭缺陷') && block.includes('>0<'))).toBe(true)
-    expect(html).toContain('项目清单未提供状态字段')
+    expect(html).not.toContain('项目清单未提供状态字段')
   })
   it('explains the cockpit when a project source cannot be read instead of showing zero', async () => {
     const { store, props } = await fixture()
@@ -103,7 +103,7 @@ describe('test engineer module content', () => {
     const html = renderToStaticMarkup(React.createElement(Cockpit, { ...props, state: { ...store.getSnapshot(), cockpit: broken, tasks: [] } }))
     expect(html).toContain('部分项目无法读取')
     expect(html).toContain('无法解析')
-    expect(html).toContain('资产读取失败，进度未知')
+    expect(html).toContain('项目数据读取失败，进度未知')
     expect(html).not.toContain('无已知风险')
   })
   it('routes every cockpit todo source to the page that owns it', () => {
@@ -129,9 +129,9 @@ describe('test engineer module content', () => {
   it('shows the current project workbench without any multi-project summary control', async () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(Dashboard, props))
     // 单项目工作台：项目头部 + 当前项目指标 + 风险待处理 + 项目资产入口（PM-008 AC-001）。
-    for (const text of ['项目概览', '项目 demo', '状态', '工作目录', 'C:/workspace/demo', '切换项目', '项目配置', '功能用例', '待评审功能用例', '接口 API', '接口 CASE', '接口场景', '测试计划', '缺陷数', '风险与待处理', '项目资产', '产品文档', '需求列表', '文件管理']) expect(html).toContain(text)
+    for (const text of ['项目概览', '示例', '项目信息', 'C:/workspace/demo', '切换项目', '项目配置', '功能用例', '待评审功能用例', '接口定义', '单接口用例', '业务场景', '测试计划', '缺陷数', '风险与待处理', '项目内容', '产品文档', '需求列表', '项目资料']) expect(html).toContain(text)
     expect(html).toContain('aria-label="项目概览"')
-    expect(html).toContain('aria-label="当前项目测试资产统计"')
+    expect(html).toContain('aria-label="当前项目数据统计"')
     // 需求 3.3-5 与 AC-001：多项目选择、汇总范围与明细表必须从项目管理概览里消失。
     expect(html).not.toContain('已选 ')
     expect(html).not.toContain('twb-project-picker')
@@ -151,10 +151,10 @@ describe('test engineer module content', () => {
     expect(block('待评审功能用例')).not.toContain('twb-metric-button')
     expect(block('待评审功能用例')).toContain('暂不可用')
     expect(block('功能用例')).toContain('twb-metric-button')
-    // 文件管理没有可信来源：同样是不可点击的文本。
-    const assetSection = html.slice(html.indexOf('aria-label="项目资产"'))
-    expect(assetSection).toContain('文件管理')
-    expect(assetSection).toContain('项目资料列表只在「文件管理」页读取')
+    // 项目资料没有可信来源：同样是不可点击的文本。
+    const assetSection = html.slice(html.indexOf('aria-label="项目内容"'))
+    expect(assetSection).toContain('项目资料')
+    expect(assetSection).toContain('需求文档、表格与截图')
     expect(store.getSnapshot().filters.projectId).toBe('demo')
   })
   it('guides an empty requirement ledger instead of printing a zero on the entry', async () => {
@@ -169,12 +169,12 @@ describe('test engineer module content', () => {
   })
   it('offers API definitions and cases with automation tabs owned by the content navigation', async () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(Automation, props))
-    for (const text of ['新建接口', '导入 OpenAPI', '接口 CASE']) expect(html).toContain(text)
+    for (const text of ['新建接口', '导入 OpenAPI', '单接口用例']) expect(html).toContain(text)
     expect(html).not.toContain('role="tablist"')
   })
   it('makes remote source, explicit schedule and reviewed test plans visible without accepting a login', async () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(Changes, props))
-    for (const text of ['远端代码仓库', '每日扫描', '手动分析', '版本测试计划', '加密令牌']) expect(html).toContain(text)
+    for (const text of ['远端代码仓库', '每日检查更新', '手动分析', '版本测试计划', '加密令牌']) expect(html).toContain(text)
     expect(html).toContain('type="password"')
   })
   it('shows requirement AC gaps, exact links and source without declaring tests passed', async () => {
@@ -194,7 +194,8 @@ describe('test engineer module content', () => {
   it('shows proposal verdict, plan, impact and linked requirement without inflating coverage', async () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(Proposals, props))
     for (const text of ['方案审阅', 'PROP-1', '拆分结算模块', '新增模块', '草稿', '实施计划', '拆出独立模块', '影响范围', 'REQ-1', 'FB-1']) expect(html).toContain(text)
-    expect(html).toContain('不进入覆盖率分母')
+    expect(html).toContain('审阅需求或反馈，形成实施计划与影响范围')
+expect(html).not.toContain('不进入覆盖率分母')
   })
   it('shows resolved defects for pending regression with expected, actual and evidence', async () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(Defects, props))
@@ -203,21 +204,21 @@ describe('test engineer module content', () => {
   it('keeps damaged content visible beside the current failed integrity conclusion', async () => {
     const { store } = await fixture(); await store.openArtifact('run-broken')
     const html = renderToStaticMarkup(React.createElement(Artifacts, { store, state: store.getSnapshot() }))
-    for (const text of ['当前归档完整', '当前有效通过', '目标归档核验未通过', '结果摘要不匹配', 'JSON 无法解析', '{broken']) expect(html).toContain(text)
+    for (const text of ['证据完整', '当前有效通过', '目标记录检查未通过', '结果摘要不匹配', 'JSON 无法解析', '{broken']) expect(html).toContain(text)
   })
   it('keeps unknown metrics apart from real zeroes on the single project workbench', async () => {
     const { store, props } = await fixture()
     // fixture 的 summary 只给了必需口径：可选口径缺省即「没有可信来源」，必须显示暂不可用而不是 0。
     const html = renderToStaticMarkup(React.createElement(Dashboard, props))
     expect(html).toContain('暂不可用')
-    expect(html).toContain('当前项目资产未读取成功，或该口径暂无可信来源')
+    expect(html).toContain('项目数据暂不可用')
     // 真实 0 仍然渲染 0，不因为「可能未知」就把所有数字抹成暂不可用。
     const state = store.getSnapshot()
     // 把全部可选口径都补成真实数字后，「暂不可用」只能来自尚未读取的来源，不能出现在指标值里。
     const withZeroes = { ...state, assets: { ...state.assets!, summary: { ...state.assets!.summary, pendingReviews: 0, apiDefinitions: 0, apiCases: 0, businessScenarios: 0, testPlans: 0, defects: 0, openDefects: 2, openFeedback: 0, openProposals: 0 } } }
     const labelled = renderToStaticMarkup(React.createElement(Dashboard, { ...props, state: withZeroes }))
-    expect(labelled).not.toContain('当前项目资产未读取成功，或该口径暂无可信来源')
-    expect(labelled).toContain('其中未关闭 2 项')
+    expect(labelled).not.toContain('部分项目数据尚未读取')
+    expect(labelled).toContain('未关闭 2 项')
   })
   it('keeps real asset read errors loud with a retry while asset entries stay reachable', async () => {
     const { store } = await fixture()
@@ -227,11 +228,11 @@ describe('test engineer module content', () => {
       return renderToStaticMarkup(React.createElement(Dashboard, { store, state, navigate: () => {}, onAgent: () => {} }))
     }
     const broken = render({ ...current, errors: ['requirements.yaml: 无法解析'] })
-    expect(broken).toContain('当前项目资产存在读取问题')
+    expect(broken).toContain('当前项目数据存在读取问题')
     expect(broken).toContain('requirements.yaml: 无法解析')
     expect(broken).toContain('重试读取')
     const quiet = render({ ...current, errors: [] })
-    expect(quiet).not.toContain('当前项目资产存在读取问题')
+    expect(quiet).not.toContain('当前项目数据存在读取问题')
   })
   it('never shows another project snapshot as the current project while a switch is pending', async () => {
     const { store } = await fixture()
@@ -239,11 +240,11 @@ describe('test engineer module content', () => {
     // 资产快照仍属于上一个项目：指标必须退回「暂不可用」，不能把上个项目的数字挂在当前项目头上。
     const state = { ...store.getSnapshot(), assets: { ...stale, projectId: 'other' } }
     const html = renderToStaticMarkup(React.createElement(Dashboard, { store, state, navigate: () => {}, onAgent: () => {} }))
-    expect(html).toContain('当前项目资产尚未读取成功')
+    expect(html).toContain('部分项目数据尚未读取')
     // 上个项目的 1 条功能用例与 1 条需求都不能继续渲染在当前项目头上。
     expect(html).not.toContain('<span>功能用例</span><strong>1</strong>')
     expect(html).not.toContain('验收标准覆盖')
-    expect(html).toContain('当前项目资产未读取成功，或该口径暂无可信来源')
+    expect(html).toContain('部分项目数据尚未读取')
   })
   it('offers every CLI suite and only CLI-supported priorities for collection', async () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(ExecutionScope, props))
@@ -325,15 +326,15 @@ describe('domain navigation', () => {
     expect(domains.map(domain => domain.label)).toEqual(['工作驾驶舱', '项目管理', '测试管理', '研发管理', 'Agent 执行记录', '项目配置'])
     expect(domains.map(domain => domain.key)).toEqual(['dev-workbench-cockpit', 'dev-workbench-project', 'dev-workbench-testing', 'dev-workbench-dev', 'dev-workbench-agents', 'dev-workbench-config'])
     expect(domains[0].sections.map(section => section.label)).toEqual(['工作驾驶舱'])
-    expect(domains[1].sections.map(section => section.label)).toEqual(['项目概览', '产品文档', '需求列表', '问题反馈', '文件管理'])
+    expect(domains[1].sections.map(section => section.label)).toEqual(['项目概览', '产品文档', '需求列表', '问题反馈', '项目资料'])
     expect(domains[2].sections.map(section => section.label)).toEqual(['测试分析', '测试用例', '接口与场景', '测试执行', '缺陷管理'])
-    expect(domains[3].sections.map(section => section.label)).toEqual(['技术方案', '开发任务', '代码变更与 Review'])
+    expect(domains[3].sections.map(section => section.label)).toEqual(['技术方案', '开发任务', '代码变更与评审'])
   })
   it('keeps the project domain project-scoped without environment or connection controls', async () => {
     const { store } = await fixture()
     const html = render(store, 'project', 'requirements'); const navigation = nav(html)
     // 页签固定在左侧，项目上下文收在右侧，页签起点不再随上下文显隐而漂移。
-    ordered(navigation, ['项目概览', '产品文档', '需求列表', '问题反馈', '文件管理', 'aria-label="当前项目"'])
+    ordered(navigation, ['项目概览', '产品文档', '需求列表', '问题反馈', '项目资料', 'aria-label="当前项目"'])
     expect(html).not.toContain('aria-label="当前测试环境"')
     for (const old of ['连接测试工作区', '快照与连接信息', 'twb-context-address']) expect(html).not.toContain(old)
     for (const action of ['新建 / 接入项目', '移除当前项目']) expect(navigation).toContain(action)
@@ -374,8 +375,8 @@ describe('domain navigation', () => {
     const { store } = await fixture(); const html = render(store, 'agents')
     expect(nav(html)).toBe('')
     expect(html).not.toContain('aria-label="当前项目"')
-    expect(html).toContain('工作台任务账')
-    expect(html).toContain('宿主最近会话')
+    expect(html).toContain('Agent 任务')
+    expect(html).toContain('最近对话')
     expect(render(store, 'agents')).not.toContain('当前工作区尚无可用项目')
   })
   it('renders the project config domain without project or environment controls', async () => {
@@ -384,13 +385,13 @@ describe('domain navigation', () => {
     expect(nav(html)).toBe('')
     expect(html).not.toContain('aria-label="当前项目"')
     expect(html).not.toContain('aria-label="当前测试环境"')
-    expect(html).toContain('工作区默认项')
-    expect(html).toContain('已登记项目')
+    expect(html).toContain('项目默认设置')
+    expect(html).toContain('项目列表')
     // 配置入口统一收敛到「项目配置」页：宿主连接设置与存量项目迁移都在这一页。
-    expect(html).toContain('宿主连接设置')
-    expect(html).toContain('资产工作区')
+    expect(html).toContain('项目数据与 Python 解释器')
+    expect(html).toContain('项目数据目录')
     expect(html).toContain('Python 解释器')
-    expect(html).toContain('存量项目迁移')
+    expect(html).toContain('项目目录迁移')
     expect(html).not.toContain('DSH 设置')
   })
   it('keeps the DSH global settings free of a workbench section', async () => {
@@ -440,8 +441,8 @@ describe('domain navigation', () => {
     expect(html).toContain('aria-label="初始化项目名称"')
     expect(html).toContain('value="本地项目名"')
     expect(html).toContain('value="本地需求标题"')
-    expect(html).toContain('本地编辑尚未冻结，不会执行')
-    expect(html).toContain('还原冻结值')
+    expect(html).toContain('修改尚未应用，暂不能执行')
+    expect(html).toContain('还原方案值')
     expect(html).toMatch(/<button[^>]*aria-label="确认并初始化"[^>]*disabled=""/)
     expect(prepareProjectInit).not.toHaveBeenCalled()
     expect(executeProjectInit).not.toHaveBeenCalled()
@@ -452,16 +453,16 @@ describe('domain navigation', () => {
     const html = render(store, 'project', 'requirements')
     expect(nav(html)).toContain('新建 / 接入项目')
     expect(nav(html)).toContain('初始化第一个项目')
-    expect(html).toContain('当前工作区尚无可用项目')
-    expect(html).toContain('确认初始化方案后 Host 才会写入文件并登记项目')
+    expect(html).toContain('当前还没有项目')
+    expect(html).toContain('新建或接入项目后，即可开始管理文档、需求、测试和开发任务')
   })
   it('routes an unconfigured workspace to connection settings before project creation', async () => {
     const store = new WorkbenchStore({ workspace: () => ok({ configured: false, workspaceRoot: '', projects: [], message: '请选择资产工作区' }) } as unknown as WorkbenchRemote)
     await store.loadWorkspace()
     const html = render(store, 'project', 'requirements')
     expect(nav(html)).toContain('去配置')
-    expect(html).toContain('工作空间尚未配置')
-    expect(html).toContain('项目配置 → 连接设置')
+    expect(html).toContain('尚未配置项目数据')
+    expect(html).toContain('请先选择项目数据目录并检查 Python 解释器')
     expect(html).not.toContain('初始化第一个项目')
   })
 })

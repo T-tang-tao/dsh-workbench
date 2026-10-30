@@ -365,9 +365,9 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('workspace')
   async workspace(signal:AbortSignal):Promise<WorkspaceView> {
     const config=this.snapshot()
-    if(!config.workspaceRoot.trim())return {configured:false,...config,projects:[],message:'请在设置中选择含 DEV_WORKSPACE.yaml 的测试资产工作区。'}
+    if(!config.workspaceRoot.trim())return {configured:false,...config,projects:[],message:'请先在设置中选择工作台使用的项目目录。'}
     const manifest=join(config.workspaceRoot,'DEV_WORKSPACE.yaml')
-    if(!existsSync(manifest))return {configured:false,...config,projects:[],message:'未找到工作区清单 DEV_WORKSPACE.yaml：'+manifest}
+    if(!existsSync(manifest))return {configured:false,...config,projects:[],message:'所选目录缺少项目清单，请重新选择工作台目录。'+manifest}
     return this.query('workspace',[],signal,config)
   }
   @Remote('project')
@@ -458,4 +458,3 @@ export class TestWorkbench extends TypertRemoteService {
 export const name='dev-workbench'
 export const inject=['subprocess','storageDomain','tools']
 export function apply(ctx:Context,config:Config):void {ctx.plugin(TestWorkbench,config)}
-

@@ -45,18 +45,18 @@ describe('agent execution records', () => {
   it('lists the workbench task ledger with status and effective pass', async () => {
     const { props } = await fixture([task('aaaaaaaa-1', '2026-10-26T10:00:00', 'completed'), task('bbbbbbbb-2', '2026-10-25T10:00:00', 'cancelled')])
     const html = renderToStaticMarkup(React.createElement(AgentRecords, props))
-    expect(html).toContain('工作台任务账 (2)')
+    expect(html).toContain('Agent 任务 (2)')
     expect(html).toContain('aaaaaaaa')
     expect(html).toContain('run-aaaaaaaa-1')
     expect(html).toContain('有效通过')
-    expect(html).toContain('取消与中断不能视为通过')
+    expect(html).toContain('取消或中断不代表通过')
   })
 
   it('only offers stopping for tasks the workbench still runs', async () => {
     const { props } = await fixture([task('aaaaaaaa-1', '2026-10-26T10:00:00', 'running')])
     const html = renderToStaticMarkup(React.createElement(AgentRecords, props))
     expect(html).toContain('停止')
-    expect(html).toContain('有 1 个任务在运行')
+    expect(html).toContain('有 1 个任务正在处理')
   })
 
   it('filters host sessions by the current workspace and states the missing preset information', async () => {
@@ -66,11 +66,11 @@ describe('agent execution records', () => {
       { id: 's3', title: '未记录目录会话', updatedAt: 1 },
     ])
     const html = renderToStaticMarkup(React.createElement(AgentRecords, props))
-    expect(html).toContain('宿主最近会话 (2)')
+    expect(html).toContain('最近对话 (2)')
     expect(html).toContain('本工作区会话')
     expect(html).toContain('未记录目录会话')
     expect(html).not.toContain('别的工作区会话')
-    expect(html).toContain('不含 Agent Preset 与工作台来源标记')
+    expect(html).toContain('当前项目中最近更新的对话')
   })
 
   it('orders host sessions by the most recent update', async () => {
@@ -85,8 +85,8 @@ describe('agent execution records', () => {
   it('states both empty states instead of implying history exists', async () => {
     const { props } = await fixture([])
     const html = renderToStaticMarkup(React.createElement(AgentRecords, props))
-    expect(html).toContain('当前工作区还没有工作台提交的受管任务')
-    expect(html).toContain('当前工作区还没有可见的宿主会话')
+    expect(html).toContain('当前项目还没有 Agent 任务')
+    expect(html).toContain('当前项目还没有最近对话')
   })
 
   it('opens a host session through the workspace service', async () => {

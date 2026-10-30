@@ -103,7 +103,7 @@ describe('product document page', () => {
     expect(html).toContain('aria-label="搜索文档"')
     expect(html).toContain('01-示例模块')
     expect(html).toContain('docs/PROJECT.md')
-    expect(html).toContain('docs、docs/功能模块/01-示例模块')
+    expect(html).toContain('浏览项目产品文档与模块说明')
     expect(html).toContain('选择左侧文档开始阅读')
   })
 
@@ -128,7 +128,7 @@ describe('product document page', () => {
     await store.loadWorkspace()
     await store.loadDocuments()
     const html = renderToStaticMarkup(React.createElement(ProductDocs, { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {} }))
-    expect(html).toContain('没有读到项目文档')
+    expect(html).toContain('当前未找到产品文档')
     expect(html).toContain('没有可读取的 Markdown 文档')
   })
 })

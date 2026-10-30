@@ -202,7 +202,7 @@ export class WorkbenchStore {
     try {
       const result = await value(this.api.executeProjectInit({ workspaceRoot: workspace.workspaceRoot, initId, planDigest, expectedRevision, idempotencyKey: `${initId}:${planDigest}` }))
       await this.refreshProjectInit(initId)
-      this.notify(result.registered ? "项目已初始化并登记到工作区。" : "初始化未完成，项目未登记。")
+      this.notify(result.registered ? "项目已初始化并加入工作台。" : "初始化未完成，项目尚未加入工作台。")
       return result.registered
     } catch (error) {
       if (this.state.projectInit?.initId === initId) this.patchProjectInit({ error: errorText(error) })
@@ -338,12 +338,12 @@ export class WorkbenchStore {
   }
   async saveAutomation(kind: AutomationWrite['kind'], asset: unknown): Promise<boolean> {
     let saved = false; const projectId = this.state.filters.projectId
-    await this.action('save-automation', () => value(this.api.saveAutomation({ projectId, kind, json: JSON.stringify(asset), expectedRevision: this.state.automation?.revision })), automation => { this.invalidateProjectAssets(projectId); this.cache.set(`automation:${projectId}`, automation); this.patch({ automation, notice: '自动化资产已写入项目工作区。' }); saved = true })
+    await this.action('save-automation', () => value(this.api.saveAutomation({ projectId, kind, json: JSON.stringify(asset), expectedRevision: this.state.automation?.revision })), automation => { this.invalidateProjectAssets(projectId); this.cache.set(`automation:${projectId}`, automation); this.patch({ automation, notice: '自动化用例已保存。' }); saved = true })
     return saved
   }
   async importOpenApi(content: string, confirm: boolean): Promise<void> {
     const projectId = this.state.filters.projectId
-    await this.action('import-openapi', () => value(this.api.importOpenApi({ projectId, content, confirm, expectedRevision: this.state.openApiPreview?.revision || this.state.automation?.revision })), preview => { this.patch({ openApiPreview: preview }); if (preview.applied) { this.invalidateProjectAssets(projectId); void this.loadAutomation(true); this.notify('OpenAPI 变更已确认并写入工作区。') } })
+    await this.action('import-openapi', () => value(this.api.importOpenApi({ projectId, content, confirm, expectedRevision: this.state.openApiPreview?.revision || this.state.automation?.revision })), preview => { this.patch({ openApiPreview: preview }); if (preview.applied) { this.invalidateProjectAssets(projectId); void this.loadAutomation(true); this.notify('接口定义已更新。') } })
   }
   clearOpenApiPreview(): void { this.patch({ openApiPreview: undefined }) }
   async loadImpact(force = false): Promise<void> {
@@ -612,7 +612,7 @@ export class WorkbenchStore {
   async stop(taskId = this.state.task?.taskId || this.state.hostTask?.taskId || ''): Promise<void> { if (!taskId) return; await this.action('stop', () => value(this.api.stop(taskId)), task => this.acceptTask(task)) }
   async check(probe: boolean): Promise<void> {
     const { projectId, env } = this.state.filters; const token = this.generation
-    await this.action('check', () => value(this.api.check(projectId, env, probe)), result => { if (token === this.generation && this.state.filters.env === env) { const check = { title: probe ? '环境探活' : '配置检查', result, env, probe, at: new Date().toLocaleString() }; this.patch({ check, ...(probe ? { probe: check } : {}) }) } })
+    await this.action('check', () => value(this.api.check(projectId, env, probe)), result => { if (token === this.generation && this.state.filters.env === env) { const check = { title: probe ? '服务检查' : '配置检查', result, env, probe, at: new Date().toLocaleString() }; this.patch({ check, ...(probe ? { probe: check } : {}) }) } })
   }
   async audit(): Promise<void> { const { projectId, env } = this.state.filters; await this.action('audit', () => value(this.api.audit(projectId)), result => this.patch({ check: { title: '需求追踪审计', result, env, at: new Date().toLocaleString(), probe: false } })) }
   async openArtifact(runId: string, name = 'result.json'): Promise<void> {

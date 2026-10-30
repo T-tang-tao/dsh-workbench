@@ -66,7 +66,7 @@ export function RequirementForm({ state, onAgent, onClose, initial }: Pick<Modul
       if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
     }
   }}>
-    <div className="twb-project-heading"><div><h2><FilePlus2 size={18} />{title}</h2><p>{frozen ? 'active 需求的正文已冻结，本次只准备评审材料与变更建议，不改正文。' : '只填目标模块和一句话意图就能提交，其余字段可留空由 Agent 澄清。'}</p></div><button aria-label="关闭需求录入" onClick={onClose}><X size={17} /></button></div>
+    <div className="twb-project-heading"><div><h2><FilePlus2 size={18} />{title}</h2><p>{frozen ? '已启用的需求正文不可修改；本次准备评审材料与变更建议，不修改正文。' : '填写目标模块和一句话意图；其余字段可留空，由 Agent 澄清。'}</p></div><button aria-label="关闭需求录入" onClick={onClose}><X size={17} /></button></div>
     <div className="twb-req-fields">
       <Field title="目标模块（必填）">
         <ModuleSelect modules={declarations} value={draft.moduleIsNew ? NEW_MODULE : draft.moduleId} onChange={value => setDraft(current => ({ ...current, moduleId: value === NEW_MODULE ? '' : value, moduleIsNew: value === NEW_MODULE }))} ariaLabel="目标模块" emptyLabel="请选择模块" allowNew />
@@ -76,11 +76,11 @@ export function RequirementForm({ state, onAgent, onClose, initial }: Pick<Modul
         <textarea aria-label="一句话意图" rows={3} value={draft.intent} placeholder="谁，在什么条件下，要做什么，怎么算做对了" onChange={event => { const intent = event.target.value; setDraft(current => ({ ...current, intent })) }} />
       </Field>
       <div className="twb-form-grid">
-        <Field title="风险级别"><select aria-label="风险级别" value={draft.risk} onChange={event => setDraft(current => ({ ...current, risk: event.target.value }))}><option value="high">high</option><option value="medium">medium</option><option value="low">low</option></select></Field>
-        <Field title="来源依据（可选）"><input aria-label="来源依据" value={draft.source} placeholder="实测记录、docs/ 路径、URL 或「用户 2026-10-23 确认」" onChange={event => setDraft(current => ({ ...current, source: event.target.value }))} /></Field>
+        <Field title="风险级别"><select aria-label="风险级别" value={draft.risk} onChange={event => setDraft(current => ({ ...current, risk: event.target.value }))}><option value="high">高</option><option value="medium">中</option><option value="low">低</option></select></Field>
+        <Field title="来源依据（可选）"><input aria-label="来源依据" value={draft.source} placeholder="实测记录、文档路径、URL 或确认记录" onChange={event => setDraft(current => ({ ...current, source: event.target.value }))} /></Field>
       </div>
       {!!duplicates.length && <div className="twb-req-duplicate" role="status"><strong>可能重复</strong>{duplicates.map(row => <p key={row.id}><code>{row.id}</code> {row.title}</p>)}<small>先确认是否需要合并；确需新建时也请在意图里说明区别。</small></div>}
-      <details className="twb-req-preview"><summary>查看交给 Agent 的任务草稿</summary><p className="twb-muted">提交后仍会在「交给需求 Agent」对话框里显示完整内容，可编辑后再发送。</p></details>
+      <details className="twb-req-preview"><summary>查看任务说明</summary><p className="twb-muted">提交后可在任务对话框中修改并发送。</p></details>
     </div>
     <div className="twb-project-actions"><button onClick={onClose}>返回</button><button className="twb-primary" disabled={!ready} onClick={submit}>交给需求 Agent</button></div>
   </div></div>

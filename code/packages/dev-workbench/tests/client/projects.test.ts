@@ -69,7 +69,7 @@ describe('project lifecycle controls', () => {
     const store = await fixture(true)
     store.openProjectInit()
     const html = render(store)
-    for (const text of ['项目从哪里来？', '新建统一仓库项目', '接入已有项目', '远端代码 + 独立文档', '我不确定，让 Agent 判断', '项目目标描述', '项目名称（可选）', '项目 ID（可选）', '不需要选择技术栈']) expect(html).toContain(text)
+    for (const text of ['项目从哪里来？', '新建统一仓库项目', '接入已有项目', '远端代码 + 独立文档', '我不确定，让 Agent 判断', '项目目标描述', '项目名称（可选）', '项目标识（可选）', '不需要选择技术栈']) expect(html).toContain(text)
     expect(html).toContain('role="dialog"')
     expect(html).not.toContain('技术栈（必选）')
   })
@@ -78,8 +78,8 @@ describe('project lifecycle controls', () => {
     const store = await fixture(true)
     store.openProjectInit()
     const html = render(store)
-    const continueButton = html.match(/<button type="button" class="twb-primary"[^>]*>继续到 Agent<\/button>/)?.[0] || ''
-    expect(continueButton).toContain('继续到 Agent')
+    const continueButton = html.match(/<button type="button" class="twb-primary"[^>]*>继续<\/button>/)?.[0] || ''
+    expect(continueButton).toContain('继续')
     expect(continueButton).not.toContain('disabled')
     expect(html).not.toContain('&lt;项目ID&gt;')
     expect(html).not.toContain('<项目ID>')
@@ -90,7 +90,7 @@ describe('project lifecycle controls', () => {
     store.updateProjectDialog({ source: 'existing', brief: '接入已有订单服务', path: 'C:/assets/legacy' })
     await store.scanProjectSource()
     const html = render(store)
-    for (const text of ['已有项目目录', '只读扫描', '扫描摘要', 'TEST_PROJECT.yaml', 'legacy', '有代码', '有文档工作区', 'feature/init', '有未提交变更', '扫描只读，不会创建、移动或覆盖任何文件']) expect(html).toContain(text)
+    for (const text of ['已有项目目录', '检查目录', '目录检查', '项目配置', '已发现', 'legacy', '有代码', '有项目文档目录', 'feature/init', '有未提交变更', '目录检查不会改动任何文件']) expect(html).toContain(text)
   })
 
   it('collects remote code and separate docs without providing a token field', async () => {
@@ -98,7 +98,7 @@ describe('project lifecycle controls', () => {
     store.openProjectInit()
     store.updateProjectDialog({ source: 'remote-code-separate-docs', brief: '远端代码，独立维护文档', remoteUrl: 'https://example.test/team/service.git' })
     const html = render(store)
-    for (const text of ['远端仓库 URL', '远端分支', '文档目录', '本地已有代码路径（可选）', 'Git token 不在这里填写']) expect(html).toContain(text)
+    for (const text of ['远端仓库地址', '远端分支', '项目数据目录', '本地代码目录（可选）', 'Git 访问令牌不会保存在这里']) expect(html).toContain(text)
     expect(html).not.toContain('name="token"')
     expect(html).not.toContain('aria-label="Git token"')
   })
@@ -108,8 +108,8 @@ describe('project lifecycle controls', () => {
     store.openProjectInit()
     store.updateProjectDialog({ source: 'unsure', brief: '我还不确定代码和文档应不应该放在一起' })
     const html = render(store)
-    expect(html).toContain('Agent 会先问业务目标与已有资产')
-    expect(html).toContain('继续到 Agent')
+    expect(html).toContain('我不确定，让 Agent 判断')
+    expect(html).toContain('继续')
   })
 
   it('reopens the same native initialization session instead of creating another draft', async () => {
