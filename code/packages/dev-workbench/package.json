@@ -65,7 +65,8 @@
     "@deepseek-ai/dsh-client-ui-renderer": "0.2.1-rc.2",
     "@deepseek-ai/dsh-client-ui-workspace": "0.2.1-rc.2",
     "@deepseek-ai/dsh-api-workspace-controller": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-api-session-controller": "0.2.1-rc.2"
+    "@deepseek-ai/dsh-api-session-controller": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-client-ui-sidebar-right": "0.2.1-rc.2"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.0.5",
@@ -87,7 +88,8 @@
     "@deepseek-ai/dsh-api-workspace-controller": "0.2.1-rc.2",
     "@deepseek-ai/dsh-api-session-controller": "0.2.1-rc.2",
     "lucide-react": "0.468.0",
-    "yaml": "2.8.1"
+    "yaml": "2.8.1",
+    "@deepseek-ai/dsh-client-ui-sidebar-right": "0.2.1-rc.2"
   },
   "dsh": {
     "client": {
@@ -97,6 +99,7 @@
         "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
         "@deepseek-ai/dsh-api-workspace-controller",
         "@deepseek-ai/dsh-api-session-controller"
       ],

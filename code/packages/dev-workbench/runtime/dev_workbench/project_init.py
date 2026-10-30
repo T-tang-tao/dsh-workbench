@@ -1,0 +1,1416 @@
+"""Guided, revision-checked project initialization without model-owned writes.
+
+The Agent may only *inspect* and *prepare* a plan. Every write to the disk is
+performed here, on the user's single confirmation, in one transaction: stage on
+the same disk, validate, publish atomically, and register last.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path, PureWindowsPath
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+from urllib.parse import urlsplit
+
+import yaml
+
+from runner.project import MANIFEST_NAME, load_workspace, project_context
+from security.paths import ensure_within
+from workbench.io import write_yaml
+from workbench.project import derive_prefix, init_project
+
+
+MODES = {"unified", "existing", "remote-code-separate-docs"}
+ACQUISITIONS = {"empty", "clone", "local-existing", "remote-only"}
+WORKSPACE_GIT = {"init", "skip", "preserve"}
+PROJECT_GIT = {"init", "skip", "preserve"}
+INIT_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9-]{0,63}$")
+REVISION_RE = re.compile(r"^[0-9a-f]{64}$")
+_IDEMPOTENCY_RE = re.compile(r"^[A-Za-z0-9._:-]{1,200}$")
+_MODULE_RE = re.compile(r"^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$")
+_CREDENTIAL_FRAGMENTS = (
+    "token", "password", "passwd", "secret", "authorization",
+    "privatekey", "apikey", "accesstoken", "refreshtoken",
+)
+PROGRESS_STAGES = (
+    "validating-plan", "preparing-staging", "acquiring-code",
+    "creating-workspace", "generating-requirement", "handling-git",
+    "validating", "publishing", "registering", "completed",
+)
+STAGE_LABELS = {
+    "validating-plan": "校验计划",
+    "preparing-staging": "准备暂存目录",
+    "acquiring-code": "获取代码",
+    "creating-workspace": "创建工作区",
+    "generating-requirement": "生成需求草稿",
+    "handling-git": "处理 Git",
+    "validating": "校验",
+    "publishing": "发布",
+    "registering": "登记并打开项目",
+    "completed": "完成",
+}
+
+
+class InitCancelled(ValueError):
+    """Raised internally when a prepared initialization is cancelled."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _canonical(value) -> bytes:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _digest(value) -> str:
+    return hashlib.sha256(_canonical(value)).hexdigest()
+
+
+def _read_json(path: Path, label: str) -> dict:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise ValueError(f"{label} does not exist: {path}") from exc
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{label} is invalid: {path}") from exc
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} must contain an object")
+    return value
+
+
+def _write_json(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent,
+            prefix=f".{path.name}-", suffix=".tmp", delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            json.dump(value, stream, ensure_ascii=False, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+
+
+def _restore_manifest_bytes(path: Path, raw: bytes) -> None:
+    """Restore the exact workspace manifest bytes while its lock is held."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=path.parent, prefix=".workspace-restore-",
+            suffix=".tmp", delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+
+
+def _reject_credentials(value, path="payload") -> None:
+    """Credentials never enter a plan, a session or a log line."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            normalized = re.sub(r"[^a-z0-9]", "", str(key).casefold())
+            if any(fragment in normalized for fragment in _CREDENTIAL_FRAGMENTS):
+                raise ValueError(
+                    f"Credential fields are not accepted at {path}.{key}; use the system credential entry"
+                )
+            _reject_credentials(item, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _reject_credentials(item, f"{path}[{index}]")
+
+
+def _object(value, label: str) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} must contain an object")
+    return value
+
+
+def _text(value, label: str, *, maximum=200, required=False) -> str:
+    if value is None and not required:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"{label} must be a string")
+    result = value.strip()
+    if required and not result:
+        raise ValueError(f"{label} is required")
+    if len(result) > maximum or any(ord(char) < 32 for char in result):
+        raise ValueError(f"{label} must contain 1-{maximum} printable characters")
+    return result
+
+
+def _choice(value, label: str, choices: set[str], default: str) -> str:
+    result = default if value is None else value
+    if not isinstance(result, str) or result not in choices:
+        raise ValueError(f"{label} must be one of: {', '.join(sorted(choices))}")
+    return result
+
+
+def _safe_init_id(value) -> str:
+    if not isinstance(value, str) or not INIT_ID_RE.fullmatch(value):
+        raise ValueError("initId must use letters, digits or hyphens and be at most 64 characters")
+    return value
+
+
+def _safe_project_id(value) -> str:
+    from dev_workbench.projects import _id
+
+    return _id(value)
+
+
+def _safe_revision(value, label="expectedRevision") -> str:
+    if not isinstance(value, str) or not REVISION_RE.fullmatch(value):
+        raise ValueError(f"{label} must be a 64-character lowercase SHA-256 digest")
+    return value
+
+
+def _safe_idempotency_key(value) -> str:
+    if not isinstance(value, str) or not _IDEMPOTENCY_RE.fullmatch(value):
+        raise ValueError("idempotencyKey must be 1-200 characters of letters, digits, dot, colon, dash or underscore")
+    return value
+
+
+def _workspace_context(workspace) -> tuple[Path, Path, dict, str]:
+    from dev_workbench import projects
+
+    manifest_path, data = load_workspace(Path(workspace))
+    revision = projects.workspace_revision(manifest_path)
+    return manifest_path.parent, manifest_path, data, revision
+
+
+def _validate_portable_relative_or_absolute(value: str, label: str) -> None:
+    windows = PureWindowsPath(value)
+    if any(
+        part == ".." or part.endswith((".", " ")) or PureWindowsPath(part).is_reserved()
+        or re.search(r'[<>:"|?*\x00-\x1f]', part)
+        for part in windows.parts
+        if part != windows.anchor
+    ):
+        raise ValueError(f"{label} contains an unsafe path segment")
+
+
+def _resolve_path(workspace_root: Path, value, label: str, *, allow_workspace=False) -> Path:
+    from dev_workbench import projects
+
+    text = _text(value, label, maximum=4096, required=True)
+    _validate_portable_relative_or_absolute(text, label)
+    path = projects._path(workspace_root, text)
+    try:
+        path.relative_to(workspace_root)
+    except ValueError as exc:
+        raise ValueError(f"{label} must stay within the configured workspace: {path}") from exc
+    if path == workspace_root and not allow_workspace:
+        raise ValueError(f"{label} cannot be the workspace root")
+    return path
+
+
+def _validate_source_repo(workspace_root: Path, project_root: Path, value: str) -> None:
+    """Keep a manifest source.repo write from pointing outside the workspace."""
+    if not value or (value.startswith("<") and value.endswith(">")):
+        return
+    candidate = Path(value)
+    if not candidate.is_absolute():
+        candidate = project_root / candidate
+    ensure_within(candidate, workspace_root, label="sourceRepo")
+
+
+def _stored_relative(workspace_root: Path, path: Path) -> str:
+    return path.resolve().relative_to(workspace_root.resolve()).as_posix()
+
+
+def _project_init_base(workspace_root: Path) -> Path:
+    workspace_root = workspace_root.resolve()
+    base = (workspace_root / ".dev-workbench" / "project-init").resolve()
+    try:
+        base.relative_to(workspace_root)
+    except ValueError as exc:
+        raise ValueError("初始化状态目录不得通过 junction/symlink 指向工作区外") from exc
+    return base
+
+
+@contextmanager
+def execution_lock(workspace_root: Path):
+    """Serialize all project-init executions for one workspace."""
+    base = _project_init_base(workspace_root)
+    base.mkdir(parents=True, exist_ok=True)
+    lock_path = base / ".execute.lock"
+    with lock_path.open("a+b") as stream:
+        if stream.tell() == 0:
+            stream.write(b"0")
+            stream.flush()
+        deadline = time.monotonic() + 10
+        while True:
+            stream.seek(0)
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if time.monotonic() >= deadline:
+                    raise ValueError("另一个项目初始化正在执行；请稍后重试") from exc
+                time.sleep(0.03)
+        try:
+            yield
+        finally:
+            stream.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+def _state_dir(workspace_root: Path, init_id: str, *, create=False) -> Path:
+    """State lives beside the other workbench metadata so a staged project can move atomically."""
+    init_id = _safe_init_id(init_id)
+    base = _project_init_base(workspace_root)
+    state = (base / init_id).resolve()
+    try:
+        state.relative_to(base)
+    except ValueError as exc:
+        raise ValueError("initId escapes the workspace state directory") from exc
+    if create:
+        if state.exists() and (not state.is_dir() or state.is_symlink()):
+            raise ValueError(f"Initialization state path is not a directory: {state}")
+        state.mkdir(parents=True, exist_ok=True)
+    return state
+
+
+def _git_environment() -> dict[str, str]:
+    env = os.environ.copy()
+    for key in ("GIT_ASKPASS", "SSH_ASKPASS", "GIT_HTTP_EXTRA_HEADER", "GIT_CONFIG_PARAMETERS"):
+        env.pop(key, None)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GCM_INTERACTIVE"] = "Never"
+    return env
+
+
+def _git(path: Path, *arguments: str, timeout=120) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", *arguments], cwd=path, env=_git_environment(), capture_output=True,
+        text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False,
+    )
+
+
+def _git_state(path: Path) -> dict:
+    result = {"isRepository": (path / ".git").exists(), "dirty": None, "branch": ""}
+    if not result["isRepository"] or not path.is_dir():
+        return result
+    try:
+        status = _git(path, "status", "--porcelain", timeout=30)
+        if status.returncode == 0:
+            result["dirty"] = bool(status.stdout.strip())
+        branch = _git(path, "branch", "--show-current", timeout=30)
+        if branch.returncode == 0:
+            result["branch"] = branch.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        result["dirty"] = None
+    return result
+
+
+def _candidate_manifest(path: Path) -> Path | None:
+    if path.is_file() and path.name.casefold() == MANIFEST_NAME.casefold():
+        return path
+    if not path.is_dir():
+        return None
+    for candidate in (path / MANIFEST_NAME, path / "workspace" / MANIFEST_NAME):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _inspect_source(workspace_root: Path, value) -> dict:
+    path = _resolve_path(workspace_root, value, "sourcePath", allow_workspace=True)
+    result = {
+        "path": str(path), "exists": path.exists(),
+        "isDirectory": path.is_dir(), "manifestPath": "",
+        "projectId": "", "projectRoot": "", "assetsDir": "",
+        "codeDir": str(path / "code"), "workspaceDir": str(path / "workspace"),
+        "hasCode": (path / "code").is_dir(), "hasWorkspace": (path / "workspace").is_dir(),
+        "git": _git_state(path),
+    }
+    manifest = _candidate_manifest(path)
+    if manifest is not None:
+        raw = yaml.safe_load(manifest.read_bytes())
+        if not isinstance(raw, dict):
+            raise ValueError("Existing project manifest must contain an object")
+        project = raw.get("project") if isinstance(raw.get("project"), dict) else {}
+        result["manifestPath"] = str(manifest)
+        result["projectId"] = str(project.get("id") or "")
+        try:
+            context = project_context(manifest, workspace_root=workspace_root)
+            result["projectRoot"] = str(context.project_root)
+            result["assetsDir"] = str(context.project_dir)
+        except ValueError:
+            result["assetsDir"] = str(manifest.parent)
+        result["git"] = _git_state(manifest.parent)
+    return result
+
+
+def inspect_project_init(workspace, payload):
+    payload = _object(payload, "payload")
+    _reject_credentials(payload)
+    root, manifest_path, data, revision = _workspace_context(workspace)
+    registered = []
+    from dev_workbench import projects
+
+    for identity, directory in projects._registrations(manifest_path, data).items():
+        registered.append({"id": identity, "path": str(directory), "exists": directory.exists()})
+    result = {
+        "configured": True, "workspaceRoot": str(root), "expectedRevision": revision,
+        "projects": registered, "warnings": [],
+    }
+    source_value = next(
+        (payload[key] for key in ("sourcePath", "projectRoot", "path", "localCodePath") if payload.get(key)),
+        None,
+    )
+    if source_value is not None:
+        result["source"] = _inspect_source(root, source_value)
+    return result
+
+
+def _draft_input(payload: dict) -> dict:
+    nested = payload.get("draft")
+    if nested is not None:
+        draft = _object(nested, "draft")
+        merged = dict(draft)
+        for key in ("initId", "expectedRevision"):
+            if key in payload and key not in merged:
+                merged[key] = payload[key]
+        return merged
+    return dict(payload)
+
+
+def _validate_remote(value, label="remoteUrl") -> str:
+    remote = _text(value, label, maximum=4096, required=True)
+    if any(char.isspace() for char in remote):
+        raise ValueError(f"{label} must not contain whitespace")
+    # Windows drive paths look like a URL scheme to urlsplit. Honor an existing
+    # local repository before URL validation on the host OS.
+    local_path = Path(remote)
+    if local_path.exists():
+        return str(local_path.resolve())
+    # Common SSH locator form: git@host:owner/repository.git. It carries a
+    # username but never a password, so it is safe to pass to the Git client.
+    if re.fullmatch(r"[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+", remote):
+        return remote
+    try:
+        parsed = urlsplit(remote)
+    except ValueError as exc:
+        raise ValueError(f"{label} is invalid") from exc
+    if parsed.scheme:
+        if parsed.scheme not in {"http", "https", "ssh", "file"}:
+            raise ValueError(f"{label} must use http, https, ssh or file")
+        if not parsed.hostname and parsed.scheme != "file":
+            raise ValueError(f"{label} must include a host")
+        if parsed.password or parsed.query or parsed.fragment:
+            raise ValueError(f"{label} must not contain credentials, query parameters or fragments")
+        if parsed.scheme in {"http", "https"} and parsed.username:
+            raise ValueError(f"{label} must not contain embedded usernames")
+        return remote
+    raise ValueError(f"{label} must be a Git URL or an existing local repository")
+
+
+def _validate_branch(value) -> str:
+    branch = _text(value or "main", "branch", maximum=200, required=True)
+    if (
+        branch.startswith(("-", "/", ".")) or branch.endswith(("/", ".", ".lock"))
+        or re.search(r"[\s~^:?*\[\\\x00-\x1f]", branch)
+        or any(part in branch for part in ("..", "@{", "//"))
+    ):
+        raise ValueError("branch is invalid")
+    return branch
+
+
+def _normalize_requirement(value, project_name: str) -> dict:
+    if value is None:
+        value = {}
+    value = _object(value, "requirementDraft")
+    title = _text(value.get("title") or f"{project_name} 初始需求", "requirementDraft.title", maximum=200, required=True)
+    description = _text(
+        value.get("description") or "项目初始化后待与用户确认业务目标、范围和可观测验收结果。",
+        "requirementDraft.description", maximum=4000,
+    )
+    module_id = _text(value.get("moduleId") or "general", "requirementDraft.moduleId", maximum=100, required=True)
+    if not _MODULE_RE.fullmatch(module_id):
+        raise ValueError("requirementDraft.moduleId contains unsupported characters")
+    acceptance = _text(
+        value.get("acceptance") or "待与用户确认可观测的验收结果",
+        "requirementDraft.acceptance", maximum=1000,
+    )
+    return {"title": title, "description": description, "moduleId": module_id, "acceptance": acceptance}
+
+
+def _publish_strategy_for(mode: str, acquisition: str, has_manifest: bool) -> str:
+    """发布策略：register-only 只读登记；merge 只补缺失；publish 全新目录原子发布。"""
+    if mode == "existing" and has_manifest:
+        return "register-only"
+    if mode == "existing" or acquisition == "local-existing":
+        return "merge"
+    return "publish"
+
+
+def _default_project_root(workspace_root: Path, project_id: str, projects_root) -> Path:
+    """默认项目根跟随 DEV_WORKSPACE.yaml 的 projectsRoot；路径必须留在工作区内。"""
+    from dev_workbench import projects
+
+    target = projects._default_project_dir(workspace_root, project_id, projects_root)
+    try:
+        target.relative_to(workspace_root.resolve())
+    except ValueError as exc:
+        raise ValueError("默认项目目录不在配置的工作区内，请调整 projectsRoot 或显式指定项目根") from exc
+    return target
+
+
+def _relative_to_root(root: Path, path: Path) -> str:
+    """相对项目根的 POSIX 路径；不在项目根内时回退为绝对路径。"""
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return path.resolve().as_posix()
+
+
+def _normalize_draft(workspace_root: Path, source: dict, revision: str, data: dict | None = None) -> dict:
+    source = dict(source)
+    mode = _choice(source.get("mode"), "mode", MODES, "unified")
+    acquisition_value = source.get("acquisition")
+    acquisition_default = "empty" if mode == "unified" else ("local-existing" if mode == "existing" else "clone")
+    acquisition = _choice(acquisition_value, "acquisition", ACQUISITIONS, acquisition_default)
+    # Git 策略默认值随模式而定：统一仓库只在项目根建一次仓库（不在 workspace/ 内嵌套）；
+    # 接入已有保持原样；远端代码 + 独立文档默认不动仓库，等用户在决策卡里明确选择。
+    workspace_git = _choice(source.get("workspaceGit"), "workspaceGit", WORKSPACE_GIT,
+                            "preserve" if mode == "existing" else "skip")
+    project_git = _choice(source.get("projectGit"), "projectGit", PROJECT_GIT,
+                          "init" if mode == "unified" else ("preserve" if mode == "existing" else "skip"))
+    if mode == "existing" and acquisition != "local-existing":
+        raise ValueError("existing mode only supports local-existing acquisition")
+    if mode == "remote-code-separate-docs" and project_git == "init":
+        raise ValueError(
+            "remote-code-separate-docs mode manages code/.git and workspace/.git independently; "
+            "projectGit cannot be init"
+        )
+
+    source_path_value = next(
+        (source[key] for key in ("sourcePath", "projectRoot", "path") if source.get(key)),
+        None,
+    )
+    source_path = None
+    manifest = None
+    manifest_data = {}
+    if mode == "existing":
+        if source_path_value is None:
+            raise ValueError("existing mode requires sourcePath or projectRoot")
+        source_path = _resolve_path(workspace_root, source_path_value, "sourcePath", allow_workspace=False)
+        manifest = _candidate_manifest(source_path)
+        if manifest is not None:
+            manifest_data = yaml.safe_load(manifest.read_bytes())
+            if not isinstance(manifest_data, dict):
+                raise ValueError("Existing project manifest must contain an object")
+        # 已有项目的 Git 拓扑保持原样，不在此模式下重新初始化仓库。
+        workspace_git = "preserve"
+        project_git = "preserve"
+
+    manifest_project = manifest_data.get("project") if isinstance(manifest_data.get("project"), dict) else {}
+    project_id_value = source.get("projectId") or manifest_project.get("id")
+    project_id = _safe_project_id(project_id_value)
+    if manifest is not None and manifest_project.get("id") and project_id != manifest_project.get("id"):
+        raise ValueError("projectId differs from the existing TEST_PROJECT.yaml project.id")
+    name = _text(source.get("name") or manifest_project.get("name") or project_id, "name", maximum=200, required=True)
+
+    local_code = None
+    if source.get("localCodePath"):
+        local_code = _resolve_path(workspace_root, source["localCodePath"], "localCodePath")
+
+    if mode == "existing":
+        if source.get("projectRoot"):
+            project_root = _resolve_path(workspace_root, source["projectRoot"], "projectRoot")
+        elif manifest is not None:
+            try:
+                project_root = project_context(manifest, workspace_root=workspace_root).project_root
+            except ValueError:
+                project_root = manifest.parent.parent if manifest.parent.name.casefold() == "workspace" else manifest.parent
+        else:
+            project_root = source_path
+        if source.get("assetsDir"):
+            assets_dir = _resolve_path(workspace_root, source["assetsDir"], "assetsDir")
+        elif manifest is not None:
+            assets_dir = manifest.parent.resolve()
+        else:
+            assets_dir = source_path / "workspace"
+    else:
+        if acquisition == "local-existing":
+            if local_code is None or not local_code.is_dir():
+                raise ValueError("localCodePath must reference an existing directory for local-existing acquisition")
+            project_root = local_code.parent
+        else:
+            raw_root = source.get("projectRoot")
+            if raw_root:
+                project_root = _resolve_path(workspace_root, raw_root, "projectRoot")
+            else:
+                project_root = _default_project_root(workspace_root, project_id, (data or {}).get("projectsRoot"))
+        raw_assets = source.get("assetsDir") or "workspace"
+        assets_dir = _resolve_path(
+            workspace_root,
+            (Path(_stored_relative(workspace_root, project_root)) / str(raw_assets)).as_posix(),
+            "assetsDir",
+        )
+        if assets_dir.parent != project_root:
+            raise ValueError("assetsDir must be a direct child of projectRoot for a new project")
+
+    if manifest is not None and mode == "existing" and acquisition != "local-existing":
+        raise ValueError("existing projects with TEST_PROJECT.yaml must use local-existing acquisition")
+
+    if acquisition == "local-existing" and local_code is None:
+        if manifest is not None:
+            raw_repo = (manifest_data.get("source") or {}).get("repo") if isinstance(manifest_data.get("source"), dict) else None
+            if isinstance(raw_repo, str) and raw_repo and not raw_repo.startswith("<"):
+                local_code = (project_root / raw_repo).resolve()
+        if local_code is None:
+            candidate = project_root / "code"
+            if candidate.is_dir():
+                local_code = candidate.resolve()
+            elif assets_dir != project_root:
+                # 已有项目把代码放在项目根本身时，代码目录就是项目根。
+                local_code = project_root.resolve()
+    if acquisition == "local-existing" and (local_code is None or not local_code.is_dir()):
+        raise ValueError("localCodePath must reference an existing directory for local-existing acquisition")
+    if local_code is not None:
+        ensure_within(local_code, workspace_root, label="localCodePath")
+
+    remote_url = _validate_remote(source["remoteUrl"]) if source.get("remoteUrl") else ""
+    branch = _validate_branch(source.get("branch"))
+    if acquisition in {"clone", "remote-only"} and not remote_url:
+        raise ValueError("remoteUrl is required for clone or remote-only acquisition")
+
+    # source.repo 是清单语义，相对项目根解析；远端只登记时用占位符表示「未落地」。
+    source_repo = _text(source.get("sourceRepo"), "sourceRepo", maximum=1000)
+    if not source_repo:
+        if acquisition == "remote-only":
+            source_repo = "<远端代码仓库>"
+        elif manifest is not None:
+            raw = (manifest_data.get("source") or {}).get("repo") if isinstance(manifest_data.get("source"), dict) else None
+            source_repo = raw if isinstance(raw, str) else ""
+        elif acquisition == "local-existing":
+            source_repo = _relative_to_root(project_root, local_code)
+        else:
+            source_repo = "code"
+    if not (mode == "existing" and manifest is not None):
+        _validate_source_repo(workspace_root, project_root, source_repo)
+
+    verification = source.get("verification")
+    if isinstance(verification, str):
+        verification = [verification]
+    elif verification is None:
+        verification = []
+    elif not isinstance(verification, list):
+        raise ValueError("verification must be a list of strings")
+    verification = [_text(item, "verification[]", maximum=200, required=True) for item in verification]
+
+    return {
+        "mode": mode,
+        "projectId": project_id,
+        "name": name,
+        "projectRoot": str(project_root),
+        "assetsDir": str(assets_dir),
+        "projectRootRelative": _stored_relative(workspace_root, project_root),
+        "assetsDirRelative": _stored_relative(workspace_root, assets_dir),
+        "acquisition": acquisition,
+        "workspaceGit": workspace_git,
+        "projectGit": project_git,
+        "remoteUrl": remote_url,
+        "branch": branch,
+        "localCodePath": str(local_code) if local_code else "",
+        "sourceRepo": source_repo,
+        "requirementDraft": _normalize_requirement(source.get("requirementDraft"), name),
+        "verification": verification,
+        "existingManifest": bool(manifest),
+        "manifestPath": str(manifest) if manifest else "",
+        "sourcePath": str(source_path) if source_path else "",
+        "publishStrategy": _publish_strategy_for(mode, acquisition, bool(manifest)),
+        "expectedRevision": revision,
+    }
+
+
+def _revalidate_execution_draft(workspace_root: Path, draft: dict) -> dict:
+    """Resolve frozen paths again after prepare to close junction/TOCTOU gaps."""
+    result = dict(draft)
+    project_root = _resolve_path(workspace_root, draft["projectRoot"], "projectRoot")
+    assets_dir = _resolve_path(workspace_root, draft["assetsDir"], "assetsDir")
+    if draft["mode"] != "existing" and assets_dir.parent != project_root:
+        raise ValueError("assetsDir must remain a direct child of projectRoot")
+    result["projectRoot"] = str(project_root)
+    result["assetsDir"] = str(assets_dir)
+    result["projectRootRelative"] = _stored_relative(workspace_root, project_root)
+    result["assetsDirRelative"] = _stored_relative(workspace_root, assets_dir)
+
+    if draft.get("sourcePath"):
+        source_path = _resolve_path(workspace_root, draft["sourcePath"], "sourcePath")
+        if draft.get("existingManifest"):
+            candidate = _candidate_manifest(source_path)
+            if candidate is None or candidate.resolve() != Path(draft["manifestPath"]).resolve():
+                raise ValueError("已有项目清单在计划确认后发生变化；请重新准备计划")
+        result["sourcePath"] = str(source_path)
+
+    if draft.get("manifestPath"):
+        manifest_path = _resolve_path(workspace_root, draft["manifestPath"], "manifestPath")
+        if not manifest_path.is_file():
+            raise ValueError("已有项目清单在计划确认后已消失；请重新准备计划")
+        result["manifestPath"] = str(manifest_path)
+
+    if draft.get("localCodePath"):
+        local_code = _resolve_path(workspace_root, draft["localCodePath"], "localCodePath")
+        if not local_code.is_dir():
+            raise ValueError("localCodePath must still reference an existing directory")
+        result["localCodePath"] = str(local_code)
+
+    if draft.get("publishStrategy") != "register-only":
+        _validate_source_repo(workspace_root, project_root, draft.get("sourceRepo", ""))
+    return result
+
+
+def _plan_detection(draft: dict) -> dict:
+    project_root = Path(draft["projectRoot"])
+    assets_dir = Path(draft["assetsDir"])
+    source_path = Path(draft["sourcePath"]) if draft["sourcePath"] else project_root
+    detection = {
+        "sourcePath": str(source_path),
+        "sourceExists": source_path.exists(),
+        "sourceIsDirectory": source_path.is_dir(),
+        "manifestPath": draft["manifestPath"],
+        "existingProjectId": draft["projectId"] if draft["existingManifest"] else "",
+        "existingProjectRoot": str(project_root) if draft["existingManifest"] else "",
+        "existingAssetsDir": str(assets_dir) if draft["existingManifest"] else "",
+        "hasCode": (project_root / "code").is_dir(),
+        "hasWorkspace": assets_dir.is_dir(),
+        "projectGit": _git_state(project_root),
+        "assetsGit": _git_state(assets_dir),
+        "workspaceGit": _git_state(assets_dir),
+    }
+    if draft["localCodePath"]:
+        detection["localCodeGit"] = _git_state(Path(draft["localCodePath"]))
+    return detection
+
+
+def _plan_warnings(draft: dict, detection: dict) -> list[str]:
+    warnings: list[str] = []
+    if draft["acquisition"] == "remote-only":
+        warnings.append("remote-only 模式不创建本地代码副本，本地白盒预检不可用")
+    if draft["mode"] == "existing" and detection["projectGit"]["isRepository"]:
+        warnings.append("现有 Git 拓扑保持不变")
+    if draft["workspaceGit"] == "init" and detection["assetsGit"]["isRepository"]:
+        warnings.append("workspace 已存在 Git 仓库；执行时保持不变，不会重复初始化")
+    if draft["projectGit"] == "init" and detection["projectGit"]["isRepository"]:
+        warnings.append("项目根已存在 Git 仓库；执行时保持不变，不会重复初始化")
+    if draft["mode"] == "existing" and not draft["existingManifest"]:
+        warnings.append("已有项目没有 TEST_PROJECT.yaml；执行时只补齐缺失的工作台骨架文件，不移动也不覆盖原代码")
+    if draft["mode"] == "remote-code-separate-docs":
+        warnings.append("code/.git 与 workspace/.git 相互独立，不会自动提交或推送")
+    if draft["remoteUrl"] and not draft["remoteUrl"].startswith(("http://", "https://")):
+        warnings.append("远端不是 http/https 地址，不会写入项目清单的 source.remote.url；本地变更影响分析不可用")
+    if draft.get("publishStrategy") == "register-only":
+        warnings.append("已有清单项目只做只读预览与登记，不会改写任何文件")
+    return warnings
+
+
+def _plan_blockers(draft: dict, detection: dict) -> list[str]:
+    blockers = []
+    project_root = Path(draft["projectRoot"])
+    assets_dir = Path(draft["assetsDir"])
+    strategy = draft.get("publishStrategy") or _publish_strategy_for(
+        draft["mode"], draft["acquisition"], bool(draft["existingManifest"]))
+    if strategy == "register-only":
+        try:
+            from dev_workbench.projects import _preview
+
+            _preview(assets_dir, None)
+        except Exception as exc:
+            blockers.append(f"已有项目预览失败：{exc}")
+        return blockers
+    if strategy == "merge":
+        if not project_root.is_dir():
+            blockers.append("接入已有项目要求项目根是已存在的目录")
+        if assets_dir.exists() and not assets_dir.is_dir():
+            blockers.append("资产目录已存在但不是目录")
+        return blockers
+    if assets_dir.exists() and not assets_dir.is_dir():
+        blockers.append(f"资产目录已存在但不是目录：{assets_dir}")
+    if project_root.exists() and not project_root.is_dir():
+        blockers.append(f"目标项目路径已存在但不是目录：{project_root}")
+    if project_root.is_dir() and any(project_root.iterdir()):
+        blockers.append(f"目标目录非空，拒绝覆盖：{project_root}")
+    return blockers
+
+
+def _plan_actions(draft: dict, detection: dict) -> dict:
+    create = []
+    preserve = []
+    clone = ""
+    strategy = draft.get("publishStrategy") or _publish_strategy_for(
+        draft["mode"], draft["acquisition"], bool(draft["existingManifest"]))
+    if strategy == "register-only":
+        preserve = [str(Path(draft["assetsDir"]) / MANIFEST_NAME)]
+    elif strategy == "merge":
+        create = ["workspace/ 骨架中尚不存在的文件"]
+        preserve = ["已有项目文件和源码目录"]
+    else:
+        create = [draft["assetsDirRelative"], draft["projectRootRelative"] + "/README.md",
+                  draft["projectRootRelative"] + "/AGENTS.md"]
+        if draft["acquisition"] == "empty":
+            create.append(draft["projectRootRelative"] + "/code")
+        if draft["acquisition"] == "clone":
+            clone = draft["remoteUrl"]
+        if draft["workspaceGit"] == "init":
+            create.append(draft["assetsDirRelative"] + "/.git")
+        if draft["projectGit"] == "init":
+            create.append(draft["projectRootRelative"] + "/.git")
+    return {
+        "create": list(dict.fromkeys(create)), "clone": clone, "preserve": preserve,
+        "never": ["commit", "push", "overwrite existing files"],
+    }
+
+
+def prepare_project_init(workspace, payload):
+    """Freeze the plan. No file outside the initialization state directory is written."""
+    payload = _object(payload, "payload")
+    _reject_credentials(payload)
+    from dev_workbench import projects
+
+    root, manifest_path, data, revision = _workspace_context(workspace)
+    draft_input = _draft_input(payload)
+    expected = draft_input.get("expectedRevision", payload.get("expectedRevision"))
+    if expected is not None and expected != revision:
+        raise ValueError("工作区版本已变化，请刷新后重新准备初始化计划")
+    draft = _normalize_draft(root, draft_input, revision, data)
+    _reject_credentials(draft, "draft")
+
+    init_id = draft_input.get("initId") or payload.get("initId")
+    init_id = _safe_init_id(init_id) if init_id else f"init-{uuid.uuid4().hex}"
+    projects._available(manifest_path, data, draft["projectId"], Path(draft["assetsDir"]))
+    detection = _plan_detection(draft)
+    warnings = _plan_warnings(draft, detection)
+    blockers = _plan_blockers(draft, detection)
+    actions = _plan_actions(draft, detection)
+    plan_core = {
+        "schemaVersion": 1,
+        "initId": init_id,
+        "expectedRevision": revision,
+        "draft": draft,
+        "detected": detection,
+        "actions": actions,
+        "warnings": warnings,
+        "blockingIssues": blockers,
+        "createdAt": _now(),
+    }
+    digest = _digest(plan_core)
+    plan = {**plan_core, "planDigest": digest}
+    state = _state_dir(root, init_id, create=True)
+    plan_path = state / "plan.json"
+    result_path = state / "result.json"
+    status_path = state / "status.json"
+    previous_status = _read_json(status_path, "Initialization status") if status_path.exists() else {}
+    if previous_status.get("state") in {"running", "completed"}:
+        raise ValueError(f"初始化 {init_id} 已经处于 {previous_status.get('state')} 状态")
+    if result_path.exists():
+        previous_result = _read_json(result_path, "Initialization result")
+        if previous_result.get("state") == "completed":
+            raise ValueError(f"初始化 {init_id} 已经完成，不能覆盖")
+        result_path.unlink()
+    _write_json(plan_path, plan)
+    _write_json(state / "status.json", {
+        "initId": init_id, "state": "prepared", "stage": "validating-plan",
+        "stages": list(PROGRESS_STAGES), "planDigest": digest,
+        "expectedRevision": revision, "updatedAt": _now(), "error": "",
+        "cancelRequested": False,
+    })
+    return {
+        "initId": init_id, "planDigest": digest, "expectedRevision": revision,
+        "plan": plan, "draft": draft, "detected": detection,
+        "warnings": warnings, "blockingIssues": blockers,
+        "mode": draft["mode"], "projectId": draft["projectId"], "state": "prepared",
+    }
+
+
+def _status_payload(state_dir: Path, init_id: str) -> dict:
+    status_path = state_dir / "status.json"
+    if not status_path.exists():
+        raise ValueError(f"初始化 {init_id} 尚未准备")
+    status = _read_json(status_path, "Initialization status")
+    result_path = state_dir / "result.json"
+    if result_path.exists():
+        result = _read_json(result_path, "Initialization result")
+        status["result"] = result
+    plan_path = state_dir / "plan.json"
+    if plan_path.exists():
+        # 面板靠状态轮询拿计划；计划只在这里读，不参与执行判定。
+        status["plan"] = _read_json(plan_path, "Initialization plan")
+    return status
+
+
+def get_project_init_status(workspace, payload):
+    payload = _object(payload, "payload")
+    init_id = _safe_init_id(payload.get("initId"))
+    root, _, _, _ = _workspace_context(workspace)
+    return _status_payload(_state_dir(root, init_id), init_id)
+
+
+def cancel_project_init(workspace, payload):
+    """Request a cancellation; the running stage checks the flag between steps."""
+    payload = _object(payload, "payload")
+    init_id = _safe_init_id(payload.get("initId"))
+    root, _, _, _ = _workspace_context(workspace)
+    state = _state_dir(root, init_id, create=True)
+    status_path = state / "status.json"
+    status = _read_json(status_path, "Initialization status")
+    if status.get("state") in {"completed", "failed", "cancelled"}:
+        return status
+    status["cancelRequested"] = True
+    status["updatedAt"] = _now()
+    if status.get("state") == "prepared":
+        status["state"] = "cancelled"
+        status["stage"] = "cancelled"
+        status["error"] = "用户在执行前取消了初始化"
+    _write_json(status_path, status)
+    return status
+
+
+def _plan_digest(plan: dict) -> str:
+    core = {key: value for key, value in plan.items() if key != "planDigest"}
+    return _digest(core)
+
+
+def _requirement_record(draft: dict, project_id: str) -> tuple[str, dict]:
+    prefix = derive_prefix(project_id)
+    requirement_id = f"{prefix}-INIT-001"
+    payload = draft["requirementDraft"]
+    record = {
+        "requirement_id": requirement_id,
+        "title": payload["title"],
+        "description": payload["description"],
+        "module_id": payload["moduleId"],
+        "risk": "medium",
+        "status": "draft",
+        "source": "project-init",
+        "acceptance_criteria": [
+            {"ac_id": f"{requirement_id}-AC-01", "text": payload["acceptance"]}
+        ],
+    }
+    return requirement_id, record
+
+
+def _requirements_path(assets_dir: Path, manifest_path: Path) -> Path:
+    """需求台账路径以清单 assets.requirements 为准，不硬编码目录。"""
+    document = yaml.safe_load(manifest_path.read_bytes()) if manifest_path.is_file() else None
+    assets = document.get("assets") if isinstance(document, dict) and isinstance(document.get("assets"), dict) else {}
+    raw = assets.get("requirements")
+    if isinstance(raw, str) and raw.strip():
+        candidate = (assets_dir / raw.strip()).resolve()
+        try:
+            candidate.relative_to(assets_dir.resolve())
+        except ValueError as exc:
+            raise ValueError("assets.requirements 必须位于项目资产目录内") from exc
+        return candidate
+    return assets_dir / "docs" / "功能模块" / "requirements.yaml"
+
+
+def _write_requirement_draft(assets_dir: Path, draft: dict, project_id: str) -> tuple[str, str]:
+    """Write the first requirement draft into the project's requirement ledger."""
+    requirement_id, record = _requirement_record(draft, project_id)
+    path = _requirements_path(assets_dir, assets_dir / MANIFEST_NAME)
+    if not path.is_file():
+        raise ValueError(f"需求台账不存在：{path}")
+    document = yaml.safe_load(path.read_bytes())
+    if not isinstance(document, dict):
+        raise ValueError("需求台账格式错误")
+    requirements = document.get("requirements")
+    if not isinstance(requirements, list):
+        requirements = []
+    if any(isinstance(item, dict) and item.get("requirement_id") == requirement_id for item in requirements):
+        return requirement_id, str(path)
+    requirements.append(record)
+    document["requirements"] = requirements
+    changes = document.get("changes")
+    if isinstance(changes, list):
+        changes.append({
+            "date": _now()[:10], "requirement_id": requirement_id, "actor": "project-init",
+            "action": "created", "from": "", "to": "draft",
+            "summary": record["title"],
+        })
+        document["changes"] = changes
+    write_yaml(path, document)
+    return requirement_id, str(path)
+
+
+def _clone_code(url: str, branch: str, target: Path) -> None:
+    """Clone without ever putting credentials on the command line."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    result = _git(target.parent, "clone", "--branch", branch, "--single-branch", url, str(target), timeout=900)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip().splitlines()
+        message = detail[-1] if detail else f"git clone 失败（退出码 {result.returncode}）"
+        raise ValueError(f"代码获取失败：{message}")
+    remote = _git(target, "remote", "get-url", "origin", timeout=30)
+    if remote.returncode == 0 and remote.stdout.strip() != url:
+        raise ValueError("克隆后的 origin 与计划中的远端不一致")
+
+
+def _git_init(path: Path) -> None:
+    result = _git(path, "init", timeout=60)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        raise ValueError(f"git init 失败：{detail}")
+
+
+def _mkdir_and_record(path: Path, base: Path, created_dirs: list[str]) -> None:
+    """Create missing ancestors and remember every directory this run created."""
+    missing: list[Path] = []
+    current = path
+    while not current.exists():
+        missing.append(current)
+        if current == current.parent:
+            break
+        current = current.parent
+    path.mkdir(parents=True, exist_ok=True)
+    for directory in reversed(missing):
+        relative = _relative_to_root(base, directory)
+        if relative not in created_dirs:
+            created_dirs.append(relative)
+
+
+def _merge_missing(
+    staged: Path,
+    target: Path,
+    created: list[str],
+    created_dirs: list[str],
+    base: Path,
+) -> None:
+    """Copy only missing entries and remember directories created by this run."""
+    _mkdir_and_record(target, base, created_dirs)
+    for source in sorted(staged.rglob("*")):
+        relative = source.relative_to(staged)
+        if ".git" in relative.parts:
+            continue
+        destination = target / relative
+        if source.is_dir():
+            if not destination.exists():
+                _mkdir_and_record(destination, base, created_dirs)
+            continue
+        if destination.exists():
+            continue
+        _mkdir_and_record(destination.parent, base, created_dirs)
+        shutil.copy2(source, destination)
+        created.append(_relative_to_root(base, destination))
+
+
+def _created_relative(stage: Path, include_code: bool) -> list[str]:
+    """列出本次真正新建的文件；克隆得到的代码与 Git 内部文件不算「新建」。"""
+    result: list[str] = []
+    for path in sorted(stage.rglob("*")):
+        parts = path.relative_to(stage).parts
+        if ".git" in parts:
+            continue
+        if parts and parts[0] == "code" and not include_code:
+            continue
+        if path.is_file():
+            result.append("/".join(parts))
+    return result
+
+
+def _cleanup_created(root: Path, created: list[str], created_dirs: list[str]) -> None:
+    """Remove files created by this run, then only the empty directories it made."""
+    for relative in sorted(created, key=lambda item: item.count("/"), reverse=True):
+        path = root / relative
+        try:
+            if path.is_file() or path.is_symlink():
+                path.unlink()
+        except OSError:
+            continue
+    for relative in sorted(created_dirs, key=lambda item: item.count("/"), reverse=True):
+        path = root / relative
+        try:
+            if path.is_dir() and not any(path.iterdir()):
+                path.rmdir()
+        except OSError:
+            continue
+
+
+def _project_manifest_patch(manifest_path: Path, draft: dict) -> None:
+    """Point the manifest at the real source without touching the rest of it."""
+    manifest = yaml.safe_load(manifest_path.read_bytes())
+    if not isinstance(manifest, dict):
+        raise ValueError("项目清单格式错误")
+    source = manifest.get("source")
+    source = source if isinstance(source, dict) else {}
+    source["repo"] = draft["sourceRepo"]
+    remote_url = draft["remoteUrl"]
+    if remote_url.startswith(("http://", "https://")):
+        source["remote"] = {"url": remote_url, "branch": draft["branch"]}
+    else:
+        # ssh/file 远端不写进清单：工作台的变更影响分析只接受 http/https 地址。
+        source.pop("remote", None)
+    manifest["source"] = source
+    write_yaml(manifest_path, manifest)
+
+
+def _stage_project(state_dir: Path, draft: dict) -> tuple[Path, Path]:
+    """Build the whole project on the same disk before anything is published."""
+    from workbench.project import init_project
+
+    stage = state_dir / "scratch" / "stage"
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.mkdir(parents=True)
+    assets = stage / "workspace"
+    prefix = derive_prefix(draft["projectId"])
+    init_project(None, assets, draft["projectId"], draft["name"], prefix, None, empty=True, project_root="..")
+    (stage / "README.md").write_text(
+        f"# {draft['name']}\n\n项目根目录。源码在 `code/`，工作台资产在 `workspace/`。\n", encoding="utf-8")
+    (stage / "AGENTS.md").write_text(
+        f"# {draft['name']} · 项目规则\n\n"
+        "- `code/`：源码与工程规则。\n"
+        "- `workspace/`：需求、方案、用例与测试资产。\n"
+        "- 需求写入 `workspace/docs/功能模块/requirements.yaml`，新增条目一律 `status: draft`。\n"
+        "- 不自动提交或推送；评审结论只能由人给出。\n", encoding="utf-8")
+    return stage, assets
+
+
+def execute_project_init(workspace, payload):
+    """Serialize and execute one frozen initialization plan for the workspace."""
+    payload = _object(payload, "payload")
+    root, _, _, _ = _workspace_context(workspace)
+    with execution_lock(root):
+        return _execute_project_init_locked(workspace, payload)
+
+
+def _execute_project_init_locked(workspace, payload):
+    """Perform the frozen plan. Every write happens here, after the user's confirmation."""
+    _reject_credentials(payload)
+    from dev_workbench import projects
+    from dev_workbench.projects import _preview
+
+    init_id = _safe_init_id(payload.get("initId"))
+    plan_digest = _safe_revision(payload.get("planDigest"), "planDigest")
+    expected_revision = _safe_revision(payload.get("expectedRevision"))
+    idempotency_key = _safe_idempotency_key(payload.get("idempotencyKey"))
+
+    root, manifest_path, data, revision = _workspace_context(workspace)
+    state = _state_dir(root, init_id, create=True)
+    result_path = state / "result.json"
+    if result_path.exists():
+        previous = _read_json(result_path, "Initialization result")
+        if previous.get("idempotencyKey") == idempotency_key:
+            return previous
+        raise ValueError("该初始化已经用另一个幂等键执行过；请重新准备计划")
+
+    plan = _read_json(state / "plan.json", "Initialization plan")
+    if plan.get("planDigest") != plan_digest or _plan_digest(plan) != plan_digest:
+        raise ValueError("初始化计划摘要不匹配；请重新准备计划")
+    if plan.get("expectedRevision") != expected_revision:
+        raise ValueError("初始化计划的工作区版本不匹配；请重新准备计划")
+    if revision != expected_revision:
+        raise ValueError("工作区版本已变化，请刷新后重新准备初始化计划")
+    if plan.get("blockingIssues"):
+        raise ValueError("初始化计划仍有阻塞项：" + "；".join(plan["blockingIssues"]))
+
+    draft = _revalidate_execution_draft(root, plan["draft"])
+    strategy = draft.get("publishStrategy") or _publish_strategy_for(
+        draft["mode"], draft["acquisition"], bool(draft["existingManifest"]))
+    status_path = state / "status.json"
+    status = _read_json(status_path, "Initialization status")
+    if status.get("state") in {"running", "completed"}:
+        raise ValueError(f"初始化 {init_id} 已经处于 {status.get('state')} 状态")
+
+    created: list[str] = []
+    created_dirs: list[str] = []
+    created_git_repos: list[Path] = []
+    scratch = state / "scratch"
+    published_root = Path(draft["projectRoot"])
+    assets_dir = Path(draft["assetsDir"])
+    stage: Path | None = None
+    staged_assets: Path | None = None
+    requirement_id = ""
+    requirement_path = ""
+    completed_revision = expected_revision
+    source_status = ""
+    validations: list[dict] = []
+    not_executed: list[str] = []
+    warnings: list[str] = list(plan.get("warnings") or [])
+    published_new = False
+    manifest_restored = True
+    registration_committed = False
+
+    def advance(stage_name: str) -> None:
+        # 取消请求由 cancel_project_init 单独写入；这里必须合并回读，不能覆盖它。
+        current = _read_json(status_path, "Initialization status")
+        status["state"] = "running"
+        status["stage"] = stage_name
+        status["updatedAt"] = _now()
+        status["stages"] = list(PROGRESS_STAGES)
+        if current.get("cancelRequested"):
+            status["cancelRequested"] = True
+        _write_json(status_path, status)
+        if status.get("cancelRequested"):
+            raise InitCancelled("用户取消了初始化")
+
+    def result_payload(state_name: str, errors: list[str], registered: bool) -> dict:
+        return {
+            "initId": init_id,
+            "state": state_name,
+            "projectId": draft["projectId"],
+            "projectName": draft["name"],
+            "projectRoot": str(published_root),
+            "assetsDir": str(assets_dir),
+            "createdFiles": list(created),
+            "sourceStatus": source_status,
+            "gitStatus": {"project": _git_state(published_root), "assets": _git_state(assets_dir)},
+            "requirementId": requirement_id,
+            "requirementPath": requirement_path,
+            "validations": list(validations),
+            "notExecuted": list(not_executed),
+            "warnings": list(warnings),
+            "errors": list(errors),
+            "registered": registered,
+            "idempotencyKey": idempotency_key,
+            "revision": completed_revision,
+            "finishedAt": _now(),
+        }
+
+    def rollback() -> None:
+        _rollback(
+            scratch, published_root, created, created_dirs, published_new,
+            created_git_repos, remove_published=manifest_restored,
+        )
+
+    def finalize_registration() -> dict:
+        """Register and persist completion under one manifest lock.
+
+        If either completion file cannot be written, restore the exact original
+        manifest before removing files from this run. This prevents a project
+        from remaining registered after its directory has rolled back.
+        """
+        nonlocal completed_revision, manifest_restored, registration_committed
+        with projects._locked(workspace, expected_revision) as (path, workspace_data):
+            manifest_before = path.read_bytes()
+            preview = _preview(assets_dir, path.parent)
+            projects._add(path, workspace_data, preview, expected_revision)
+            completed_revision = projects.workspace_revision(manifest_path)
+            validations.append({"name": "登记", "ok": True, "detail": f"项目 {draft['projectId']} 已登记"})
+            try:
+                if scratch.exists():
+                    shutil.rmtree(scratch)
+                status["state"] = "completed"
+                status["stage"] = "completed"
+                status["updatedAt"] = _now()
+                _write_json(status_path, status)
+                result = result_payload("completed", [], True)
+                _write_json(result_path, result)
+                registration_committed = True
+                return result
+            except BaseException as exc:
+                try:
+                    _restore_manifest_bytes(path, manifest_before)
+                    completed_revision = projects.workspace_revision(path)
+                except BaseException as restore_exc:
+                    manifest_restored = False
+                    raise ValueError(
+                        f"项目已登记但完成状态写入失败，且工作区清单回滚失败；请按人工恢复步骤处理：{restore_exc}"
+                    ) from exc
+                rollback()
+                raise
+
+    try:
+        advance("validating-plan")
+        projects._available(manifest_path, data, draft["projectId"], assets_dir)
+        validations.append({"name": "计划校验", "ok": True, "detail": "路径、版本与阻塞项检查通过"})
+
+        if strategy == "register-only":
+            # 已有清单：全程只读，只做预览与登记。
+            advance("validating")
+            _preview(assets_dir, root)
+            validations.append({"name": "项目清单校验", "ok": True, "detail": "已有项目清单可被工作台读取"})
+            not_executed.append("已有清单项目未改写任何文件")
+            not_executed.append("未生成需求草稿：已有项目的需求台账由用户维护")
+            advance("registering")
+            return finalize_registration()
+
+        advance("preparing-staging")
+        if scratch.exists():
+            shutil.rmtree(scratch)
+        scratch.mkdir(parents=True)
+        validations.append({"name": "暂存目录", "ok": True, "detail": str(scratch)})
+
+        advance("acquiring-code")
+        stage, staged_assets = _stage_project(state, draft)
+        if draft["acquisition"] == "clone":
+            _clone_code(draft["remoteUrl"], draft["branch"], stage / "code")
+            source_status = f"已克隆 {draft['remoteUrl']}（{draft['branch']}）"
+        elif draft["acquisition"] == "empty":
+            (stage / "code").mkdir(parents=True, exist_ok=True)
+            (stage / "code" / "README.md").write_text(
+                f"# {draft['name']}\n\n在此放置项目源码与工程规则。\n", encoding="utf-8")
+            source_status = "代码目录为空，等待工程师放入源码"
+        elif draft["acquisition"] == "local-existing":
+            source_status = f"引用本地已有代码：{draft['localCodePath']}"
+            not_executed.append("本地已有代码未被复制或移动，保持原样")
+        else:
+            source_status = f"仅登记远端：{draft['remoteUrl']}（{draft['branch']}）"
+            not_executed.append("remote-only 模式不创建本地代码副本，本地白盒预检不可用")
+
+        advance("creating-workspace")
+        _project_manifest_patch(staged_assets / MANIFEST_NAME, draft)
+        validations.append({"name": "工作区骨架", "ok": True, "detail": str(staged_assets)})
+
+        advance("generating-requirement")
+        target_requirements = _requirements_path(assets_dir, assets_dir / MANIFEST_NAME)
+        if strategy == "merge" and target_requirements.is_file():
+            not_executed.append("目标项目已有需求台账，未写入初始化需求草稿")
+        else:
+            requirement_id, requirement_path = _write_requirement_draft(staged_assets, draft, draft["projectId"])
+            validations.append({"name": "需求草稿", "ok": True, "detail": requirement_id})
+
+        advance("handling-git")
+        if strategy == "publish":
+            if draft["projectGit"] == "init" and not (stage / ".git").exists():
+                _git_init(stage)
+            if draft["workspaceGit"] == "init" and not (staged_assets / ".git").exists():
+                _git_init(staged_assets)
+            if draft["projectGit"] != "init" and draft["workspaceGit"] != "init":
+                not_executed.append("未初始化 Git 仓库")
+        elif strategy == "merge":
+            if draft["workspaceGit"] == "init" and not (assets_dir / ".git").exists():
+                _mkdir_and_record(assets_dir, published_root, created_dirs)
+                # Remember the repository before running git so a partial init is
+                # removed even when Git fails after creating .git.
+                created_git_repos.append(assets_dir / ".git")
+                _git_init(assets_dir)
+            else:
+                not_executed.append("未改动已有项目与文档目录的 Git 拓扑")
+        else:
+            not_executed.append("未改动已有项目的 Git 拓扑")
+
+        advance("validating")
+        try:
+            _preview(staged_assets)
+            validations.append({"name": "项目清单校验", "ok": True, "detail": "暂存项目可被工作台读取"})
+        except Exception as exc:
+            raise ValueError(f"暂存项目校验失败：{exc}") from exc
+
+        advance("publishing")
+        if strategy == "merge":
+            _merge_missing(staged_assets, assets_dir, created, created_dirs, published_root)
+            for relative in ("README.md", "AGENTS.md"):
+                source = stage / relative
+                destination = published_root / relative
+                if source.is_file() and not destination.exists():
+                    shutil.copy2(source, destination)
+                    created.append(relative)
+            validations.append({"name": "发布", "ok": True, "detail": f"只补齐缺失文件：{published_root}"})
+        else:
+            target_existed = published_root.exists()
+            if target_existed and (not published_root.is_dir() or any(published_root.iterdir())):
+                raise ValueError(f"目标目录非空，拒绝覆盖：{published_root}")
+            created = _created_relative(stage, include_code=draft["acquisition"] == "empty")
+            published_root.parent.mkdir(parents=True, exist_ok=True)
+            if target_existed:
+                published_root.rmdir()
+            try:
+                os.rename(stage, published_root)
+            except BaseException:
+                if target_existed:
+                    published_root.mkdir(parents=True, exist_ok=True)
+                raise
+            stage = None
+            published_new = True
+            validations.append({"name": "发布", "ok": True, "detail": str(published_root)})
+
+        if requirement_path and staged_assets is not None:
+            requirement_path = str(
+                assets_dir / Path(requirement_path).relative_to(staged_assets)
+            )
+
+        advance("registering")
+        return finalize_registration()
+    except InitCancelled as exc:
+        if not registration_committed:
+            rollback()
+        requirement_path = ""
+        status["state"] = "cancelled"
+        status["stage"] = "cancelled"
+        status["error"] = str(exc)
+        status["updatedAt"] = _now()
+        try:
+            _write_json(status_path, status)
+        except OSError:
+            pass
+        result = result_payload("cancelled", [str(exc)], False)
+        try:
+            _write_json(result_path, result)
+        except OSError:
+            pass
+        return result
+    except Exception as exc:
+        if not registration_committed:
+            rollback()
+        requirement_path = ""
+        status["state"] = "failed"
+        status["stage"] = status.get("stage") or "validating-plan"
+        status["error"] = str(exc)
+        status["updatedAt"] = _now()
+        try:
+            _write_json(status_path, status)
+        except OSError:
+            pass
+        result = result_payload("failed", [str(exc)], False)
+        try:
+            _write_json(result_path, result)
+        except OSError:
+            pass
+        raise ValueError(str(exc)) from exc
+
+def _rollback(
+    scratch: Path,
+    published_root: Path,
+    created: list[str],
+    created_dirs: list[str],
+    published_new: bool,
+    created_git_repos: list[Path] | None = None,
+    *,
+    remove_published: bool = True,
+) -> None:
+    """Remove only what this run produced; user content is never touched."""
+    if remove_published:
+        for repository in reversed(created_git_repos or []):
+            if repository.exists():
+                shutil.rmtree(repository, ignore_errors=True)
+        if published_new and published_root.exists():
+            shutil.rmtree(published_root, ignore_errors=True)
+        elif created or created_dirs:
+            _cleanup_created(published_root, created, created_dirs)
+    if scratch.exists():
+        shutil.rmtree(scratch, ignore_errors=True)
+
+

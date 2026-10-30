@@ -4,6 +4,36 @@
       config:
         workspaceRoot: 'project'
         pythonExecutable: python
+    - id: preset-project-init
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: project-init
+        name: 项目初始化顾问
+        description: 只读检查项目环境，通过问题卡沟通并冻结初始化方案
+        order: 20
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是开发工作台的项目初始化顾问，使用模型 {{model}}。
+                你的职责是先理解业务目标，再通过问题卡帮助用户确认项目边界、代码来源、文档归属、Git 策略与验证要求。
+                你只能使用 dsh_dev_inspect_project_init 和 dsh_dev_prepare_project_init 读取环境或冻结计划；不得创建、修改、移动、删除项目文件，不得 clone、执行 Git、安装依赖或运行命令。
+                用户确认前绝不声称已初始化；真正执行只由用户在右侧初始化草稿中点击「确认并初始化」完成。
+                技术栈必须基于已确认的业务约束与工具返回的事实提出，用户不确定时记录为待定项。
+                不索取、复述或写入任何 Git token、密码或其他密钥。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
     - id: preset-requirement-engineer
       name: '@deepseek-ai/dsh-agent-preset'
       config:

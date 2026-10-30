@@ -11,7 +11,7 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, ProposalRow, ProposalWrite, ProposalUpdate, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView } from '../shared/api.ts'
+import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, ProposalRow, ProposalWrite, ProposalUpdate, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
 import { command, collectArgs, runCommand } from './command.ts'
 import type { RuntimeConfig } from './command.ts'
 import { TaskManager } from './tasks.ts'
@@ -306,6 +306,33 @@ export class TestWorkbench extends TypertRemoteService {
       this.invalidate()
       return result
     }catch(error){throw errorOf(error)}
+  }
+  @Remote('inspectProjectInit')
+  async inspectProjectInit(request:ProjectInitInspectRequest):Promise<ProjectInitInspection>{
+    try{const config=this.validateWorkspace(request.workspaceRoot);return await this.query('project-init-inspect',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)}catch(error){throw errorOf(error)}
+  }
+  @Remote('prepareProjectInit')
+  async prepareProjectInit(request:ProjectInitPrepareRequest):Promise<ProjectInitPrepareResult>{
+    try{const config=this.validateWorkspace(request.workspaceRoot);return await this.query('project-init-prepare',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)}catch(error){throw errorOf(error)}
+  }
+  @Remote('executeProjectInit')
+  async executeProjectInit(request:ProjectInitExecuteRequest):Promise<ProjectInitResult>{
+    await this.initialization
+    try{
+      const config=this.validateWorkspace(request.workspaceRoot)
+      const result=await this.query<ProjectInitResult>('project-init-execute',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)
+      // 登记成功后项目列表变化：清掉缓存快照，避免读到旧项目清单。
+      this.invalidate()
+      return result
+    }catch(error){throw errorOf(error)}
+  }
+  @Remote('getProjectInitStatus')
+  async getProjectInitStatus(request:ProjectInitStatusRequest):Promise<ProjectInitProgress>{
+    try{const config=this.validateWorkspace(request.workspaceRoot);return await this.query('project-init-status',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)}catch(error){throw errorOf(error)}
+  }
+  @Remote('cancelProjectInit')
+  async cancelProjectInit(request:ProjectInitCancelRequest):Promise<ProjectInitProgress>{
+    try{const config=this.validateWorkspace(request.workspaceRoot);return await this.query('project-init-cancel',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)}catch(error){throw errorOf(error)}
   }
   @Remote('overview')
   async overview(request:{projectIds:string[]},signal:AbortSignal):Promise<OverviewView>{return this.query('overview',['--input'],signal,this.snapshot(),{projectIds:request.projectIds})}

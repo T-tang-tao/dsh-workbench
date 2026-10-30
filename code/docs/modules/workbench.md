@@ -52,6 +52,55 @@ status: active
 `projectsRoot` 以 `DEV_WORKSPACE.yaml` 为唯一真相源：宿主插件配置不再保留 `projectsRoot` 字段，避免同一语义存在两个可编辑入口互相覆盖；`ProjectCreateRequest.projectsRoot` 仍保留为单次调用的显式覆盖，默认由清单决定新建项目落点。
 
 工作区未配置（`configured: false`）时，「项目配置」页必须仍可打开并可编辑连接设置，否则用户无法在界面里修复工作区路径；因此该页的渲染分支优先于「尚未配置测试资产工作区」空状态，其余子页保持空状态引导。
+## Agent 引导式建项与接入（2026-10-30）
+
+建项不再是「先填名称、路径、技术栈」的一次性表单，而是 **先选项目来源 → 原生 Agent 会话沟通 → 动态决策卡 → 可编辑初始化方案 → 用户一次确认 → Host 事务化执行**。
+
+### 三种项目模式
+
+| 模式 | `ProjectInitMode` | 代码来源 | 文档归属 |
+|---|---|---|---|
+| 统一仓库项目 | `unified` | `code/`（可为空或 clone） | `workspace/`（同一 Git 仓库） |
+| 接入已有项目 | `existing` | 用户已有目录，只读扫描 | 原样保留或补齐骨架 |
+| 远端代码 + 独立文档 | `remote-code-separate-docs` | `code/` 与远端各自独立 | `workspace/` 独立 Git |
+
+代码获取方式 `CodeAcquisition`：`empty`（空目录）、`clone`（克隆远端）、`local-existing`（引用本地已有代码）、`remote-only`（只登记远端 URL，不落本地副本）。
+
+### 页面交互
+
+1. **配置工作空间**：侧栏「项目配置」→「连接设置」选择资产工作区（默认启动目录下的 `project/`），配置 Python 解释器并执行只读检查。未完成连接配置时，建项页显示「工作空间尚未配置」并只提供「去配置」，不提前索取项目名称或技术栈。
+2. **进入项目初始化**：顶部项目区「项目管理」→「新建 / 接入项目」。工作区没有项目时，项目选择器旁同时显示「初始化第一个项目」。
+3. **第一屏只问来源**：新建统一仓库项目 / 接入已有项目 / 远端代码 + 独立文档 / 我不确定，让 Agent 判断。第一屏不要求技术栈。
+4. **选择本地目录**：「接入已有项目」用系统目录选择器选中后只做只读扫描（`.git`、`TEST_PROJECT.yaml`、`DEV_WORKSPACE.yaml`、代码目录、文档目录、未提交状态）；「新建统一仓库项目」显示将要创建的项目根并可在工作空间范围内调整；「远端代码 + 独立文档」在会话中填写仓库 URL、分支与文档目录。
+5. **原生 Agent 初始化会话**：打开 DSH 原生会话，左侧是原生对话与 `ask_user_question` 动态决策卡，右侧是「初始化草稿」。Agent 先只读检查环境，再沟通业务目标、项目边界、代码来源、文档归属与验证要求。每轮只问 1–3 个关键问题；选项带影响说明，推荐项排第一，并提供「不确定，帮我判断」与自定义回答。技术栈只在了解业务约束、检查现有代码或远端仓库之后才推荐；用户未确定时记为待定项，不擅自写成技术结论。Git token 不进入会话与问题卡，需要认证时由工程师界面调用系统凭据入口。
+6. **确认初始化方案**：Agent 生成可编辑的「初始化方案」卡，至少包含项目名称、建议 ID、项目根与资产目录；项目模式、代码来源、获取方式、远端 URL 与分支；文档目录是否使用独立 Git；将创建、克隆、保留与不修改的文件；第一条需求草稿；校验项、未执行项、风险与待定项。提供「确认并初始化」「调整方案」「仅分析」。存在冲突、认证缺失或未决阻塞项时禁用执行按钮并给出处理入口。
+7. **进度与结果**：执行期间显示阶段（校验计划 → 准备暂存目录 → 获取代码 → 创建工作区 → 生成需求草稿 → 处理 Git → 校验 → 发布并登记 → 打开项目）。完成后显示实际文件、代码来源状态、Git 状态、需求草稿链接、校验结果与未执行项。**只有登记完成后项目才出现在顶部项目下拉框**；会话状态「已接受」不等于初始化完成。
+
+### 接口与执行机制
+
+| 类型 | 含义 |
+|---|---|
+| `ProjectInitDraft` | 来源模式、名称、ID、项目根、资产目录、代码来源、Git 策略、初始化文件、需求草稿与验证选项 |
+| `ProjectInitPlan` | 冻结后的 draft、检测结果、命令预览、警告、阻塞项、`planDigest`、`expectedRevision` |
+| `ProjectInitProgress` / `ProjectInitResult` | 阶段、错误、实际文件、Git 状态、需求 ID、校验结果与未执行项 |
+
+新增五个 Remote 方法：`inspectProjectInit`、`prepareProjectInit`、`executeProjectInit`、`getProjectInitStatus`、`cancelProjectInit`。
+
+- **Agent 只能调用只读的 `dsh_dev_inspect_project_init` 与 `dsh_dev_prepare_project_init`**；真正执行只由用户点击「确认并初始化」触发，不向 Agent 暴露可绕过确认的执行工具。`executeProjectInit` / `getProjectInitStatus` / `cancelProjectInit` 与 `createProject` / `registerProject` / `setRepositoryCredential` 同样对 Agent 屏蔽。
+- 执行请求携带 `initId`、`planDigest`、`expectedRevision` 与 `idempotencyKey`，防止计划过期、重复点击与重复 clone。
+- 新项目先在**同一磁盘**的暂存目录创建；全部文件、代码来源、Git 初始化、需求草稿与清单校验通过后，再原子移动到正式目录，**最后**原子更新 `DEV_WORKSPACE.yaml`。
+- 已有项目只修改方案明确列出的缺失文件；Host 记录本次创建的文件，失败时只清理这些文件和精确暂存目录，不触碰用户原有内容。
+- 任一步失败均不登记项目；保留具体失败阶段、恢复建议与可重试状态。**绝不自动提交、推送或覆盖已有文件。**
+
+### 路径、凭据与 Git 边界
+
+- 所有路径必须限制在配置的工作空间根内；`..`、保留名与控制字符一律拒绝。
+- 统一 Git 模式只在项目根执行一次 `git init`，不在 `workspace/` 内创建嵌套仓库；`code/.git` 与 `workspace/.git` 独立管理。
+- `remote-only` 模式不创建本地代码副本，不要求 `source.repo` 指向现存目录；结果明确标记「本地白盒预检不可用」。
+- 已有 `TEST_PROJECT.yaml` 的项目以只读预览确认 ID、项目根、资产目录与源码来源后直接登记；只有代码没有清单时，Agent 提供「生成工作区骨架后接入」的方案，不复制、不移动、不覆盖原代码。重复 ID、重复路径、无效清单或目标文件冲突时中止。
+- 凭据字段（token / password / secret / authorization / api key 等）一律不进入会话、方案、日志与 Agent Tool 参数。
+- 初始化阶段只生成**第一条需求草稿**，不自动生成技术方案与业务代码。
+
 ## 使用反馈与问题转需求（2026-10-23）
 
 开发工作台自身是本项目的第一个 dogfood 项目：使用中遇到的问题、痛点和不好做的地方，统一在「项目管理 · 问题反馈」页登记，不允许散落在聊天记录或临时文档。反馈台账是项目级资产，与需求、缺陷同构，落盘到 `docs/功能模块/feedback.yaml`（`TEST_PROJECT.yaml` 的 `assets.feedback` 可覆盖路径），字段为 `feedback_id`、`title`、`description`、`module`、`severity(low/medium/high)`、`status(open/analyzing/converted/closed)`、`source`、`linked_requirement_id`、`created`。ID 格式为 `FB-YYYYMMDD-NNN`，与需求、缺陷 ID 分属不同命名空间，避免撞号。

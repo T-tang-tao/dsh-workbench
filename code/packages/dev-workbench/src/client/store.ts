@@ -1,8 +1,8 @@
-import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, DocumentContent, DocumentList, FeedbackUpdate, FeedbackWrite, HistoryPage, ImpactView, OpenApiPreview, OverviewView, ProjectView, ProposalUpdate, ProposalWrite, RunRequest, RunView, TaskView, VersionTestPlan, WorkspaceView, CockpitView } from '../shared/api.js'
+import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, DocumentContent, DocumentList, FeedbackUpdate, FeedbackWrite, HistoryPage, ImpactView, OpenApiPreview, OverviewView, ProjectView, ProposalUpdate, ProposalWrite, RunRequest, RunView, TaskView, VersionTestPlan, WorkspaceView, CockpitView, ProjectInitProgress, ProjectInitResult, ProjectInitSource, ProjectInitSourceScan } from '../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { domainOf, domains, firstSection, type DomainId, type SectionId } from './navigation.js'
 import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
-import type { ProjectPreview, ProjectMigrateResult } from '../shared/api.js'
+import type { ProjectMigrateResult } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
 
 /** 兼容旧调用：页面标识收敛为域内子页标识。 */
@@ -17,7 +17,10 @@ export interface CollectionSnapshot { key: string; request: CollectRequest; valu
 export interface CheckSnapshot { title: string; result: CheckView; env: string; at: string; probe: boolean }
 export interface ArtifactSnapshot { runId: string; name: string; data?: ArtifactView; error?: string; inspection?: RunView }
 export interface PendingFileCleanup { workspaceRoot: string; projectId: string; uploadId: string; name: string; error: string; cleaning: boolean }
-export interface ProjectDialog { mode: 'create' | 'register' | 'remove'; name: string; id: string; path: string; preview?: ProjectPreview; error: string; deleteFiles: boolean }
+/** 建项弹窗第一屏只选来源；名称、ID 与技术栈由 Agent 在会话里与用户确认。 */
+export interface ProjectDialog { mode: 'init' | 'remove'; source: ProjectInitSource; brief: string; name: string; id: string; path: string; remoteUrl: string; branch: string; assetsDir: string; scan?: ProjectInitSourceScan; error: string; deleteFiles: boolean }
+/** 建项会话：原生会话与右栏初始化面板共享同一个 initId。 */
+export interface ProjectInitSession { initId: string; sessionId: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; error: string; executing: boolean; planInvalidated: boolean }
 export interface WorkbenchState {
   workspace?: WorkspaceView; project?: ProjectView; assets?: AssetView; filters: Filters
   collection?: CollectionSnapshot; selected: string[]; selection: RunRequest['selection']; rerun: string; preview?: CommandView
@@ -25,7 +28,7 @@ export interface WorkbenchState {
   artifact?: ArtifactSnapshot; loading: readonly string[]; error: string; notice: string
   viewFilters: Record<string, ViewFilter>; caseTab: 'functional' | 'automation' | 'executable'; overviewProjectIds: string[]
   overview?: OverviewView; automation?: AutomationView; impact?: ImpactView; openApiPreview?: OpenApiPreview
-  projectDialog?: ProjectDialog; contextGeneration: number
+  projectDialog?: ProjectDialog; projectInit?: ProjectInitSession; contextGeneration: number
   files?: FileView; environments?: EnvironmentView
   sections: Record<DomainId, SectionId>; automationTab: 'api' | 'scenario'
   documents?: DocumentList; document?: DocumentContent; tasks?: TaskView[]
@@ -69,6 +72,7 @@ export class WorkbenchStore {
   private cacheEpoch = 0
   private artifactGeneration = 0
   private projectPreviewGeneration = 0
+  private projectInitOpener: ((sessionId: string) => void) | undefined
   private disposed = false
   private polling = false
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -98,39 +102,108 @@ export class WorkbenchStore {
   editorDraft<T>(key: string, fallback: T): T { return this.editorDrafts.get(`${this.state.filters.projectId}:${key}`) as T ?? fallback }
   saveEditorDraft<T>(key: string, draft: T): void { this.editorDrafts.set(`${this.state.filters.projectId}:${key}`, draft) }
   clearEditorDraft(key: string): void { this.editorDrafts.delete(`${this.state.filters.projectId}:${key}`) }
-  openProjectDialog(mode: ProjectDialog['mode']): void {
-    if (!this.state.workspace?.configured || this.state.loading.includes('project-mutation')) return
-    if (mode === 'remove' && !this.state.project) return
+  openProjectDialog(mode: ProjectDialog["mode"]): void {
+    if (!this.state.workspace?.configured || this.state.loading.includes("project-mutation")) return
+    if (mode === "remove" && !this.state.project) return
     this.projectPreviewGeneration++
-    this.patch({ projectDialog: { mode, name: '', id: '', path: '', error: '', deleteFiles: false }, error: '' })
+    this.patch({ projectDialog: { mode, source: "unified", brief: "", name: "", id: "", path: "", remoteUrl: "", branch: "", assetsDir: "", error: "", deleteFiles: false }, error: "" })
   }
-  closeProjectDialog(): void { this.projectPreviewGeneration++; this.patch({ projectDialog: undefined }); this.loading('project-preview', false) }
-  updateProjectDialog(patch: Partial<Pick<ProjectDialog, 'name' | 'id' | 'path' | 'deleteFiles'>>): void {
-    const dialog = this.state.projectDialog; if (!dialog || this.state.loading.includes('project-mutation')) return
-    if ('path' in patch) { this.projectPreviewGeneration++; this.loading('project-preview', false) }
-    this.patch({ projectDialog: { ...dialog, ...patch, error: '', ...('path' in patch ? { preview: undefined } : {}) } })
+  /** 打开引导式建项入口；第一屏只选来源，技术栈在原生 Agent 会话中沟通。 */
+  openProjectInit(): void { this.openProjectDialog("init") }
+  /** 注册原生会话右栏打开器；右栏能力不可用时主工作台继续工作。 */
+  setProjectInitOpener(opener: (sessionId: string) => void): void { this.projectInitOpener = opener }
+  /** 重新打开当前建项会话，不创建第二个初始化编号。 */
+  openProjectInitSession(): void { const session = this.state.projectInit; if (session) this.projectInitOpener?.(session.sessionId) }
+  closeProjectDialog(): void { this.projectPreviewGeneration++; this.patch({ projectDialog: undefined }); this.loading("project-scan", false) }
+  updateProjectDialog(patch: Partial<Pick<ProjectDialog, "source" | "brief" | "name" | "id" | "path" | "remoteUrl" | "branch" | "assetsDir" | "deleteFiles">>): void {
+    const dialog = this.state.projectDialog; if (!dialog || this.state.loading.includes("project-mutation")) return
+    if ("path" in patch || "source" in patch) { this.projectPreviewGeneration++; this.loading("project-scan", false) }
+    this.patch({ projectDialog: { ...dialog, ...patch, error: "", ...("path" in patch || "source" in patch ? { scan: undefined } : {}) } })
   }
-  async previewProject(): Promise<void> {
+  /** 只读扫描已有项目目录：清单、代码目录、文档目录与 Git 状态；不写任何文件。 */
+  async scanProjectSource(): Promise<void> {
     const dialog = this.state.projectDialog; const workspace = this.state.workspace
-    if (dialog?.mode !== 'register' || !workspace?.configured || !dialog.path.trim()) return
+    if (dialog?.mode !== "init" || !workspace?.configured || !dialog.path.trim()) return
     const token = ++this.projectPreviewGeneration; const generation = this.workspaceGeneration
-    this.loading('project-preview', true); this.patch({ projectDialog: { ...dialog, preview: undefined, error: '' } })
+    this.loading("project-scan", true); this.patch({ projectDialog: { ...dialog, scan: undefined, error: "" } })
     try {
-      const preview = await value(this.api.previewProject({ workspaceRoot: workspace.workspaceRoot, path: dialog.path.trim() }))
-      if (token === this.projectPreviewGeneration && generation === this.workspaceGeneration && this.state.projectDialog) this.patch({ projectDialog: { ...this.state.projectDialog, preview } })
-    } catch (error) { if (token === this.projectPreviewGeneration && generation === this.workspaceGeneration && this.state.projectDialog) this.patch({ projectDialog: { ...this.state.projectDialog, error: errorText(error) } }) }
-    finally { if (token === this.projectPreviewGeneration) this.loading('project-preview', false) }
+      const inspection = await value(this.api.inspectProjectInit({ workspaceRoot: workspace.workspaceRoot, sourcePath: dialog.path.trim() }))
+      if (token === this.projectPreviewGeneration && generation === this.workspaceGeneration && this.state.projectDialog) this.patch({ projectDialog: { ...this.state.projectDialog, scan: inspection.source } })
+    } catch (error) {
+      if (token === this.projectPreviewGeneration && generation === this.workspaceGeneration && this.state.projectDialog) this.patch({ projectDialog: { ...this.state.projectDialog, error: errorText(error) } })
+    } finally { if (token === this.projectPreviewGeneration) this.loading("project-scan", false) }
   }
-  async createProject(): Promise<boolean> {
-    const dialog = this.state.projectDialog; if (dialog?.mode !== 'create') return false
-    const id = dialog.id.trim(); const name = dialog.name.trim()
-    if (!name || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(id)) { this.patch({ projectDialog: { ...dialog, error: '请填写项目名称和有效项目 ID（字母、数字、下划线或短横线）。' } }); return false }
-    return this.mutateProjects(workspace => value(this.api.createProject({ workspaceRoot: workspace.workspaceRoot, expectedRevision: workspace.revision!, id, name, ...(dialog.path.trim() ? { path: dialog.path.trim() } : {}) })), id, '空项目已创建，可以开始建设测试资产。')
+  /** 记录建项会话：原生会话与右栏面板共用同一个 initId。 */
+  startProjectInitSession(input: { initId: string; sessionId: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string }): void {
+    this.patch({ projectInit: { ...input, status: undefined, error: "", executing: false, planInvalidated: false }, projectDialog: undefined })
+    this.projectInitOpener?.(input.sessionId)
   }
-  async registerProject(): Promise<boolean> {
-    const dialog = this.state.projectDialog; if (dialog?.mode !== 'register' || !dialog.preview) return false
-    return this.mutateProjects(workspace => value(this.api.registerProject({ workspaceRoot: workspace.workspaceRoot, expectedRevision: workspace.revision!, path: dialog.path.trim(), projectRevision: dialog.preview!.revision })), dialog.preview.project.id, '已有项目已接入，项目文件和扫描配置已保留。')
+  private patchProjectInit(patch: Partial<ProjectInitSession>): void {
+    const current = this.state.projectInit; if (!current) return
+    this.patch({ projectInit: { ...current, ...patch } })
   }
+  /** 轮询初始化状态：Agent 每轮回答后重新冻结计划，右栏实时显示已确认信息与未决问题。 */
+  async refreshProjectInit(initId: string): Promise<ProjectInitProgress | undefined> {
+    const workspace = this.state.workspace
+    if (!workspace?.configured) return undefined
+    try {
+      const status = await value(this.api.getProjectInitStatus({ workspaceRoot: workspace.workspaceRoot, initId }))
+      const current = this.state.projectInit
+      if (current?.initId !== initId) return status
+      const nextDigest = status.planDigest || status.plan?.planDigest || ""
+      const previousDigest = current.status?.planDigest || current.status?.plan?.planDigest || ""
+      // 调整或仅分析后，同一份冻结计划立即失效；只有 Agent 重新 prepare 出新 digest 才恢复可执行。
+      const planInvalidated = current.planInvalidated && (!nextDigest || nextDigest === previousDigest)
+      this.patchProjectInit({ status, error: "", planInvalidated })
+      if (status.state === "completed" && status.result?.registered) await this.refreshWorkspaceAfterInit(status.result.projectId)
+      return status
+    } catch (error) {
+      // 计划尚未冻结时 Host 会拒绝查询；这不是失败，只是 Agent 还在沟通。
+      const message = errorText(error)
+      if (this.state.projectInit?.initId === initId && !/尚未准备|not prepared/i.test(message)) this.patchProjectInit({ error: message })
+      return undefined
+    }
+  }
+  /** 调整或仅分析后立即使当前冻结计划失效；新计划必须由 Agent 重新 prepare。 */
+  invalidateProjectInitPlan(initId: string): void {
+    const session = this.state.projectInit
+    if (!session || session.initId !== initId || !session.status?.plan) return
+    this.patchProjectInit({ planInvalidated: true, error: "" })
+  }
+  /** 确认并初始化：一次点击对应一次事务；失败时保留失败阶段与未执行项。 */
+  async executeProjectInit(initId: string, planDigest: string, expectedRevision: string): Promise<boolean> {
+    const workspace = this.state.workspace
+    const session = this.state.projectInit
+    const status = session?.status
+    if (!workspace?.configured || !session || session.executing || session.planInvalidated || session.initId !== initId || !planDigest.trim() || !expectedRevision.trim() || status?.state !== "prepared" || !status.plan || (status.plan.blockingIssues?.length ?? 0) > 0 || status.planDigest !== planDigest || status.expectedRevision !== expectedRevision) return false
+    this.patchProjectInit({ executing: true, error: "" })
+    try {
+      const result = await value(this.api.executeProjectInit({ workspaceRoot: workspace.workspaceRoot, initId, planDigest, expectedRevision, idempotencyKey: `${initId}:${planDigest}` }))
+      await this.refreshProjectInit(initId)
+      this.notify(result.registered ? "项目已初始化并登记到工作区。" : "初始化未完成，项目未登记。")
+      return result.registered
+    } catch (error) {
+      if (this.state.projectInit?.initId === initId) this.patchProjectInit({ error: errorText(error) })
+      await this.refreshProjectInit(initId)
+      return false
+    } finally {
+      if (this.state.projectInit?.initId === initId) this.patchProjectInit({ executing: false })
+    }
+  }
+  async cancelProjectInit(initId: string): Promise<void> {
+    const workspace = this.state.workspace
+    if (!workspace?.configured) return
+    try {
+      const status = await value(this.api.cancelProjectInit({ workspaceRoot: workspace.workspaceRoot, initId }))
+      if (this.state.projectInit?.initId === initId) this.patchProjectInit({ status, error: "" })
+    } catch (error) { this.fail(error) }
+  }
+  /** 只有登记完成后项目才出现在顶部下拉框；未登记时项目列表不动。 */
+  private async refreshWorkspaceAfterInit(projectId: string): Promise<void> {
+    await this.loadWorkspace(true)
+    if (this.state.workspace?.projects.some(project => project.id === projectId) && this.state.filters.projectId !== projectId) await this.selectProject(projectId, true)
+  }
+
   async removeProject(): Promise<boolean> {
     const dialog = this.state.projectDialog
     if (dialog?.mode !== 'remove' || !this.state.project) return false

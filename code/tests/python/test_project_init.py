@@ -1,0 +1,684 @@
+"""Transactional project initialization tests against real workspaces and Git repos."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+import yaml
+
+import dev_workbench.project_init as project_init
+from dev_workbench.project_init import (
+    cancel_project_init,
+    execute_project_init,
+    get_project_init_status,
+    prepare_project_init,
+)
+from workbench.project import init_project
+
+
+@pytest.fixture
+def workspace(tmp_path: Path) -> Path:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "DEV_WORKSPACE.yaml").write_text("schema_version: 2\nprojects: {}\n", encoding="utf-8")
+    return root
+
+
+def revision(root: Path) -> str:
+    return hashlib.sha256((root / "DEV_WORKSPACE.yaml").read_bytes()).hexdigest()
+
+
+def registered_ids(root: Path) -> list[str]:
+    data = yaml.safe_load((root / "DEV_WORKSPACE.yaml").read_text(encoding="utf-8"))
+    return sorted(data.get("projects", {}))
+
+
+def snapshot(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file() and ".git" not in path.parts
+    }
+
+
+def prepare(root: Path, init_id: str, **draft) -> dict:
+    return prepare_project_init(root, {
+        "initId": init_id,
+        "expectedRevision": revision(root),
+        "draft": {"projectId": "demo", "name": "Demo", **draft},
+    })
+
+
+def execute(root: Path, prepared: dict, key: str = "confirm-1") -> dict:
+    return execute_project_init(root, {
+        "initId": prepared["initId"],
+        "planDigest": prepared["planDigest"],
+        "expectedRevision": prepared["expectedRevision"],
+        "idempotencyKey": key,
+    })
+
+
+def git(path: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", *args], cwd=path, check=True,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+
+
+def make_remote(tmp_path: Path) -> Path:
+    remote = tmp_path / "remote-source"
+    remote.mkdir()
+    git(remote, "init", "-b", "main")
+    git(remote, "config", "user.email", "init@example.test")
+    git(remote, "config", "user.name", "Project Init Test")
+    (remote / "app.txt").write_text("remote code\n", encoding="utf-8")
+    git(remote, "add", "app.txt")
+    git(remote, "commit", "-m", "initial")
+    return remote
+
+
+def make_existing_manifest_project(root: Path, project_id: str = "existing") -> Path:
+    project_root = root / project_id
+    init_project(None, project_root / "workspace", project_id, "Existing", project_id.upper()[:15], None,
+                 empty=True, project_root="..")
+    (project_root / "code").mkdir()
+    (project_root / "code" / "app.py").write_text("print('keep')\n", encoding="utf-8")
+    return project_root
+
+
+def test_unified_creation_registers_last_and_returns_live_requirement_path(workspace: Path):
+    prepared = prepare(
+        workspace,
+        "unified-1",
+        mode="unified",
+        acquisition="empty",
+        projectGit="init",
+        workspaceGit="skip",
+    )
+    assert prepared["blockingIssues"] == []
+    project_root = Path(prepared["draft"]["projectRoot"])
+    assets_dir = Path(prepared["draft"]["assetsDir"])
+    before_revision = revision(workspace)
+    assert not project_root.exists()
+
+    result = execute(workspace, prepared)
+
+    assert result["state"] == "completed"
+    assert result["registered"] is True
+    assert registered_ids(workspace) == ["demo"]
+    assert result["revision"] == revision(workspace)
+    assert result["revision"] != before_revision
+    assert (project_root / ".git").is_dir()
+    assert not (assets_dir / ".git").exists()
+    assert (project_root / "code" / "README.md").is_file()
+    assert (assets_dir / "TEST_PROJECT.yaml").is_file()
+    assert result["requirementId"] == "DEMO-INIT-001"
+    requirement_path = Path(result["requirementPath"])
+    assert requirement_path.is_file()
+    assert requirement_path.is_relative_to(assets_dir)
+    assert ".dev-workbench" not in requirement_path.parts
+    requirements = yaml.safe_load(requirement_path.read_text(encoding="utf-8"))
+    assert requirements["requirements"][0]["status"] == "draft"
+    assert not (workspace / ".dev-workbench" / "project-init" / "unified-1" / "scratch").exists()
+
+
+def test_existing_manifest_is_read_only_registration(workspace: Path):
+    project_root = make_existing_manifest_project(workspace)
+    before = snapshot(project_root)
+    before_revision = revision(workspace)
+
+    prepared = prepare(
+        workspace,
+        "existing-1",
+        mode="existing",
+        acquisition="local-existing",
+        projectId="existing",
+        sourcePath=str(project_root),
+    )
+    result = execute(workspace, prepared)
+
+    assert result["state"] == "completed"
+    assert result["registered"] is True
+    assert result["revision"] == revision(workspace) != before_revision
+    assert result["requirementPath"] == ""
+    assert snapshot(project_root) == before
+    assert "已有清单项目未改写任何文件" in result["notExecuted"]
+
+
+def test_existing_project_without_manifest_only_adds_missing_skeleton(workspace: Path):
+    project_root = workspace / "legacy"
+    (project_root / "code").mkdir(parents=True)
+    app = project_root / "code" / "main.py"
+    app.write_text("VALUE = 42\n", encoding="utf-8")
+    (project_root / "README.md").write_text("user readme\n", encoding="utf-8")
+
+    prepared = prepare(
+        workspace,
+        "existing-merge",
+        mode="existing",
+        acquisition="local-existing",
+        sourcePath=str(project_root),
+    )
+    result = execute(workspace, prepared)
+
+    assert result["state"] == "completed"
+    assert app.read_text(encoding="utf-8") == "VALUE = 42\n"
+    assert (project_root / "README.md").read_text(encoding="utf-8") == "user readme\n"
+    assert (project_root / "AGENTS.md").is_file()
+    assert (project_root / "workspace" / "TEST_PROJECT.yaml").is_file()
+    assert Path(result["requirementPath"]).is_file()
+    assert "code/main.py" not in result["createdFiles"]
+
+
+def test_clone_creates_separate_code_and_document_git_repositories(workspace: Path, tmp_path: Path):
+    remote = make_remote(tmp_path)
+    prepared = prepare(
+        workspace,
+        "remote-1",
+        mode="remote-code-separate-docs",
+        acquisition="clone",
+        projectRoot=str(workspace / "remote-demo"),
+        assetsDir="workspace",
+        remoteUrl=str(remote),
+        branch="main",
+        workspaceGit="init",
+    )
+    result = execute(workspace, prepared)
+
+    project_root = Path(result["projectRoot"])
+    assets_dir = Path(result["assetsDir"])
+    assert result["state"] == "completed"
+    assert (project_root / "code" / "app.txt").read_text(encoding="utf-8") == "remote code\n"
+    assert (project_root / "code" / ".git").is_dir()
+    assert not (project_root / ".git").exists()
+    assert (assets_dir / ".git").is_dir()
+    assert "已克隆" in result["sourceStatus"]
+    assert Path(result["requirementPath"]).is_file()
+
+
+def test_missing_clone_branch_does_not_register_or_leave_staging(workspace: Path, tmp_path: Path):
+    remote = make_remote(tmp_path)
+    prepared = prepare(
+        workspace,
+        "remote-bad-branch",
+        mode="remote-code-separate-docs",
+        acquisition="clone",
+        projectRoot=str(workspace / "failed-demo"),
+        assetsDir="workspace",
+        remoteUrl=str(remote),
+        branch="does-not-exist",
+    )
+    with pytest.raises(ValueError, match="代码获取失败"):
+        execute(workspace, prepared)
+
+    assert registered_ids(workspace) == []
+    assert not (workspace / "failed-demo").exists()
+    assert not (workspace / ".dev-workbench" / "project-init" / "remote-bad-branch" / "scratch").exists()
+    status = get_project_init_status(workspace, {"initId": "remote-bad-branch"})
+    assert status["state"] == "failed"
+    assert status["result"]["registered"] is False
+
+
+def test_local_existing_code_is_referenced_not_copied(workspace: Path):
+    project_root = workspace / "local-demo"
+    code = project_root / "code"
+    code.mkdir(parents=True)
+    (code / "existing.py").write_text("KEEP = True\n", encoding="utf-8")
+
+    prepared = prepare(
+        workspace,
+        "local-1",
+        mode="remote-code-separate-docs",
+        acquisition="local-existing",
+        projectRoot=str(project_root),
+        assetsDir="workspace",
+        localCodePath=str(code),
+        projectGit="skip",
+        workspaceGit="skip",
+    )
+    result = execute(workspace, prepared)
+
+    assert result["state"] == "completed"
+    assert (code / "existing.py").read_text(encoding="utf-8") == "KEEP = True\n"
+    manifest = yaml.safe_load((project_root / "workspace" / "TEST_PROJECT.yaml").read_text(encoding="utf-8"))
+    assert manifest["source"]["repo"] == "code"
+    assert "本地已有代码未被复制或移动，保持原样" in result["notExecuted"]
+
+
+def test_remote_only_registers_without_local_code_copy(workspace: Path):
+    prepared = prepare(
+        workspace,
+        "remote-only-1",
+        mode="remote-code-separate-docs",
+        acquisition="remote-only",
+        projectRoot=str(workspace / "remote-only"),
+        assetsDir="workspace",
+        remoteUrl="https://example.test/team/repo.git",
+        branch="release",
+        projectGit="skip",
+        workspaceGit="skip",
+    )
+    result = execute(workspace, prepared)
+
+    project_root = Path(result["projectRoot"])
+    assert result["state"] == "completed"
+    assert not (project_root / "code").exists()
+    manifest = yaml.safe_load((project_root / "workspace" / "TEST_PROJECT.yaml").read_text(encoding="utf-8"))
+    assert manifest["source"]["repo"] == "<远端代码仓库>"
+    assert manifest["source"]["remote"] == {"url": "https://example.test/team/repo.git", "branch": "release"}
+    assert any("remote-only" in item for item in result["notExecuted"])
+
+
+@pytest.mark.parametrize(
+    ("project_git", "workspace_git", "project_repo", "assets_repo"),
+    [
+        ("skip", "skip", False, False),
+        ("init", "skip", True, False),
+        ("skip", "init", False, True),
+        ("init", "init", True, True),
+        ("preserve", "preserve", False, False),
+    ],
+)
+def test_new_project_git_policies(
+    workspace: Path,
+    project_git: str,
+    workspace_git: str,
+    project_repo: bool,
+    assets_repo: bool,
+):
+    prepared = prepare(
+        workspace,
+        f"git-{project_git}-{workspace_git}",
+        mode="unified",
+        acquisition="empty",
+        projectGit=project_git,
+        workspaceGit=workspace_git,
+    )
+    result = execute(workspace, prepared)
+    project_root = Path(result["projectRoot"])
+    assets_dir = Path(result["assetsDir"])
+    assert (project_root / ".git").is_dir() is project_repo
+    assert (assets_dir / ".git").is_dir() is assets_repo
+
+
+def test_duplicate_project_id_and_path_are_rejected_before_writing(workspace: Path):
+    first = prepare(workspace, "first", mode="unified", acquisition="empty")
+    execute(workspace, first)
+    project_root = Path(first["draft"]["projectRoot"])
+
+    with pytest.raises(ValueError, match="already registered"):
+        prepare(workspace, "duplicate-id", mode="unified", acquisition="empty")
+    with pytest.raises(ValueError, match="already registered"):
+        prepare(
+            workspace,
+            "duplicate-path",
+            mode="unified",
+            acquisition="empty",
+            projectId="other",
+            projectRoot=str(project_root),
+            assetsDir="workspace",
+        )
+
+
+def test_non_empty_target_is_blocked_and_not_registered(workspace: Path):
+    target = workspace / "occupied"
+    target.mkdir()
+    (target / "user.txt").write_text("keep\n", encoding="utf-8")
+    prepared = prepare(
+        workspace,
+        "occupied-1",
+        mode="unified",
+        acquisition="empty",
+        projectRoot=str(target),
+        assetsDir="workspace",
+    )
+    assert prepared["blockingIssues"]
+    with pytest.raises(ValueError, match="阻塞项"):
+        execute(workspace, prepared)
+    assert (target / "user.txt").read_text(encoding="utf-8") == "keep\n"
+    assert registered_ids(workspace) == []
+
+
+@pytest.mark.parametrize("project_root", ["../outside", "sub/../../outside"])
+def test_project_root_cannot_escape_workspace(workspace: Path, project_root: str):
+    with pytest.raises(ValueError, match="unsafe path segment|within the configured workspace"):
+        prepare(
+            workspace,
+            "escape",
+            mode="unified",
+            acquisition="empty",
+            projectRoot=project_root,
+            assetsDir="workspace",
+        )
+
+
+def test_execute_is_idempotent_and_cancelled_plans_never_register(workspace: Path):
+    prepared = prepare(workspace, "idempotent", mode="unified", acquisition="empty")
+    first = execute(workspace, prepared, key="same-key")
+    second = execute(workspace, prepared, key="same-key")
+    assert second == first
+    assert registered_ids(workspace) == ["demo"]
+    with pytest.raises(ValueError, match="already"):
+        prepare(workspace, "idempotent", mode="unified", acquisition="empty")
+
+    cancelled = prepare(
+        workspace,
+        "cancelled",
+        mode="unified",
+        acquisition="empty",
+        projectId="cancelled",
+        projectRoot=str(workspace / "cancelled"),
+        assetsDir="workspace",
+    )
+    cancel_project_init(workspace, {"initId": cancelled["initId"]})
+    result = execute(workspace, cancelled, key="cancel-key")
+    assert result["state"] == "cancelled"
+    assert result["registered"] is False
+    assert not (workspace / "cancelled").exists()
+    assert registered_ids(workspace) == ["demo"]
+
+
+def test_credentials_are_rejected_before_plan_or_status_output(workspace: Path):
+    with pytest.raises(ValueError, match="Credential fields"):
+        prepare_project_init(workspace, {
+            "initId": "credential-plan",
+            "expectedRevision": revision(workspace),
+            "draft": {
+                "mode": "unified",
+                "projectId": "demo",
+                "name": "Demo",
+                "requirementDraft": {"title": "Draft", "token": "never-store-this"},
+            },
+        })
+    assert not (workspace / ".dev-workbench" / "project-init" / "credential-plan").exists()
+    assert "never-store-this" not in json.dumps(
+        {"workspace": (workspace / "DEV_WORKSPACE.yaml").read_text(encoding="utf-8")},
+        ensure_ascii=False,
+    )
+
+def make_dir_link(link: Path, target: Path) -> None:
+    """Create a directory junction/symlink for path-boundary regression tests."""
+    target.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        completed = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        if completed.returncode != 0:
+            raise RuntimeError(completed.stderr or completed.stdout)
+        return
+    os.symlink(target, link, target_is_directory=True)
+
+
+def test_registration_rolls_back_exact_manifest_when_completed_status_write_fails(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    prepared = prepare(workspace, "status-write-failure", mode="unified", acquisition="empty")
+    project_root = Path(prepared["draft"]["projectRoot"])
+    manifest_before = (workspace / "DEV_WORKSPACE.yaml").read_bytes()
+    original_write = project_init._write_json
+
+    def fail_completed_status(path: Path, value: dict) -> None:
+        if path.name == "status.json" and value.get("state") == "completed":
+            raise OSError("injected status write failure")
+        original_write(path, value)
+
+    monkeypatch.setattr(project_init, "_write_json", fail_completed_status)
+    with pytest.raises(ValueError, match="injected status write failure"):
+        execute(workspace, prepared)
+
+    assert (workspace / "DEV_WORKSPACE.yaml").read_bytes() == manifest_before
+    assert registered_ids(workspace) == []
+    assert not project_root.exists()
+
+
+def test_registration_rolls_back_exact_manifest_when_completed_result_write_fails(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    prepared = prepare(workspace, "result-write-failure", mode="unified", acquisition="empty")
+    project_root = Path(prepared["draft"]["projectRoot"])
+    manifest_before = (workspace / "DEV_WORKSPACE.yaml").read_bytes()
+    original_write = project_init._write_json
+
+    def fail_completed_result(path: Path, value: dict) -> None:
+        if path.name == "result.json" and value.get("state") == "completed":
+            raise OSError("injected result write failure")
+        original_write(path, value)
+
+    monkeypatch.setattr(project_init, "_write_json", fail_completed_result)
+    with pytest.raises(ValueError, match="injected result write failure"):
+        execute(workspace, prepared)
+
+    assert (workspace / "DEV_WORKSPACE.yaml").read_bytes() == manifest_before
+    assert registered_ids(workspace) == []
+    assert not project_root.exists()
+
+
+@pytest.mark.parametrize("acquisition", ["empty", "clone", "remote-only"])
+def test_existing_mode_rejects_non_local_acquisition(workspace: Path, acquisition: str):
+    source = workspace / "legacy-source"
+    source.mkdir()
+    (source / "code").mkdir()
+    with pytest.raises(ValueError, match="existing mode only supports local-existing"):
+        prepare(
+            workspace,
+            f"existing-invalid-{acquisition}",
+            mode="existing",
+            acquisition=acquisition,
+            sourcePath=str(source),
+            remoteUrl="https://example.test/team/repo.git",
+        )
+
+
+def test_remote_mode_rejects_project_level_git_init_and_never_creates_outer_repo(workspace: Path):
+    with pytest.raises(ValueError, match="projectGit cannot be init"):
+        prepare(
+            workspace,
+            "remote-project-git",
+            mode="remote-code-separate-docs",
+            acquisition="remote-only",
+            remoteUrl="https://example.test/team/repo.git",
+            projectGit="init",
+        )
+
+    prepared = prepare(
+        workspace,
+        "remote-no-outer-git",
+        mode="remote-code-separate-docs",
+        acquisition="remote-only",
+        remoteUrl="https://example.test/team/repo.git",
+        projectGit="skip",
+    )
+    result = execute(workspace, prepared)
+    project_root = Path(result["projectRoot"])
+    assert result["state"] == "completed"
+    assert not (project_root / ".git").exists()
+
+
+def test_prepare_rejects_assets_dir_junction_replaced_before_execute(workspace: Path, tmp_path: Path):
+    prepared = prepare(workspace, "assets-junction", mode="unified", acquisition="empty")
+    project_root = Path(prepared["draft"]["projectRoot"])
+    assets_dir = Path(prepared["draft"]["assetsDir"])
+    outside = tmp_path / "outside-assets"
+    project_root.mkdir()
+    make_dir_link(assets_dir, outside)
+
+    with pytest.raises(ValueError, match="assetsDir must stay within the configured workspace"):
+        execute(workspace, prepared)
+
+    assert registered_ids(workspace) == []
+    assert list(outside.iterdir()) == []
+
+
+def test_project_init_state_junction_outside_workspace_is_rejected(workspace: Path, tmp_path: Path):
+    metadata = workspace / ".dev-workbench"
+    metadata.mkdir()
+    outside = tmp_path / "outside-state"
+    make_dir_link(metadata / "project-init", outside)
+
+    with pytest.raises(ValueError, match="junction/symlink"):
+        prepare(workspace, "state-junction", mode="unified", acquisition="empty")
+
+    assert list(outside.iterdir()) == []
+
+
+def test_source_repo_cannot_escape_workspace(workspace: Path):
+    with pytest.raises(ValueError, match="sourceRepo"):
+        prepare(
+            workspace,
+            "source-repo-escape",
+            mode="remote-code-separate-docs",
+            acquisition="remote-only",
+            remoteUrl="https://example.test/team/repo.git",
+            sourceRepo="../../outside",
+        )
+
+
+def test_scp_like_git_url_is_accepted(workspace: Path):
+    prepared = prepare(
+        workspace,
+        "scp-like-url",
+        mode="remote-code-separate-docs",
+        acquisition="remote-only",
+        remoteUrl="git@github.com:org/repo.git",
+        branch="main",
+    )
+    assert prepared["blockingIssues"] == []
+    assert prepared["draft"]["remoteUrl"] == "git@github.com:org/repo.git"
+    assert any("http/https" in item for item in prepared["warnings"])
+
+
+def test_local_existing_merge_initializes_assets_git_only(workspace: Path):
+    project_root = workspace / "merge-git"
+    code = project_root / "code"
+    code.mkdir(parents=True)
+    (code / "main.py").write_text("KEEP = True\n", encoding="utf-8")
+
+    prepared = prepare(
+        workspace,
+        "merge-git-init",
+        mode="remote-code-separate-docs",
+        acquisition="local-existing",
+        projectRoot=str(project_root),
+        assetsDir="workspace",
+        localCodePath=str(code),
+        projectGit="skip",
+        workspaceGit="init",
+    )
+    result = execute(workspace, prepared)
+
+    assert result["state"] == "completed"
+    assert (project_root / "workspace" / ".git").is_dir()
+    assert not (project_root / ".git").exists()
+    assert (code / "main.py").read_text(encoding="utf-8") == "KEEP = True\n"
+
+
+def test_merge_failure_cleans_only_generated_files_and_empty_dirs(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    project_root = workspace / "merge-failure"
+    code = project_root / "code"
+    code.mkdir(parents=True)
+    (code / "keep.py").write_text("KEEP = True\n", encoding="utf-8")
+    docs = project_root / "workspace" / "docs"
+    docs.mkdir(parents=True)
+    owned = docs / "user-notes.txt"
+    owned.write_text("user-owned\n", encoding="utf-8")
+
+    prepared = prepare(
+        workspace,
+        "merge-failure",
+        mode="remote-code-separate-docs",
+        acquisition="local-existing",
+        projectRoot=str(project_root),
+        assetsDir="workspace",
+        localCodePath=str(code),
+        projectGit="skip",
+        workspaceGit="skip",
+    )
+    original_merge = project_init._merge_missing
+
+    def fail_after_merge(*args, **kwargs) -> None:
+        original_merge(*args, **kwargs)
+        generated = project_root / "workspace" / "docs" / "功能模块"
+        (generated / "user-during-failure.txt").write_text("preserve me\n", encoding="utf-8")
+        raise OSError("injected merge failure")
+
+    monkeypatch.setattr(project_init, "_merge_missing", fail_after_merge)
+    with pytest.raises(ValueError, match="injected merge failure"):
+        execute(workspace, prepared)
+
+    assert owned.read_text(encoding="utf-8") == "user-owned\n"
+    assert (docs / "功能模块" / "user-during-failure.txt").read_text(encoding="utf-8") == "preserve me\n"
+    assert not (docs / "功能模块" / "requirements.yaml").exists()
+    assert not (project_root / "workspace" / "TEST_PROJECT.yaml").exists()
+    assert not (project_root / "AGENTS.md").exists()
+    assert (code / "keep.py").read_text(encoding="utf-8") == "KEEP = True\n"
+    assert registered_ids(workspace) == []
+
+
+def test_failed_init_id_can_be_prepared_and_retried(workspace: Path, tmp_path: Path):
+    remote = make_remote(tmp_path)
+    first = prepare(
+        workspace,
+        "retry-init",
+        mode="remote-code-separate-docs",
+        acquisition="clone",
+        projectRoot=str(workspace / "retry-demo"),
+        assetsDir="workspace",
+        remoteUrl=str(remote),
+        branch="missing-branch",
+    )
+    with pytest.raises(ValueError, match="代码获取失败"):
+        execute(workspace, first, key="retry-key-1")
+
+    second = prepare(
+        workspace,
+        "retry-init",
+        mode="remote-code-separate-docs",
+        acquisition="clone",
+        projectRoot=str(workspace / "retry-demo"),
+        assetsDir="workspace",
+        remoteUrl=str(remote),
+        branch="main",
+    )
+    result = execute(workspace, second, key="retry-key-2")
+
+    assert result["state"] == "completed"
+    assert registered_ids(workspace) == ["demo"]
+    assert (Path(result["projectRoot"]) / "code" / "app.txt").is_file()
+    status = get_project_init_status(workspace, {"initId": "retry-init"})
+    assert status["state"] == "completed"
+    assert status["result"]["idempotencyKey"] == "retry-key-2"
+
+
+def test_same_init_execution_is_serialized_and_idempotent(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    prepared = prepare(workspace, "concurrent-init", mode="unified", acquisition="empty")
+    original_stage = project_init._stage_project
+    entered = threading.Event()
+
+    def delayed_stage(*args, **kwargs):
+        entered.set()
+        time.sleep(0.35)
+        return original_stage(*args, **kwargs)
+
+    monkeypatch.setattr(project_init, "_stage_project", delayed_stage)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(execute, workspace, prepared, "same-key")
+        assert entered.wait(timeout=2)
+        second = pool.submit(execute, workspace, prepared, "same-key")
+        results = [first.result(timeout=20), second.result(timeout=20)]
+
+    assert results[0] == results[1]
+    assert results[0]["state"] == "completed"
+    assert results[0]["registered"] is True
+    assert registered_ids(workspace) == ["demo"]

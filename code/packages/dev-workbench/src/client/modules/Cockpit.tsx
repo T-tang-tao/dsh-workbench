@@ -132,7 +132,7 @@ export function Cockpit({ store, state, navigate }: ModuleProps) {
         <label className="twb-search twb-cockpit-search"><Search size={15} /><input aria-label="搜索项目" placeholder="搜索项目名称或 ID" value={query} onChange={event => setQuery(event.target.value)} /></label>
       </div>
       {!projects.length
-        ? <Empty title="没有可展示的项目" action={<button disabled={!state.workspace?.configured} onClick={() => store.openProjectDialog('create')}>新建项目</button>}><p>当前工作区没有已登记且启用的项目。可以在工作区中创建项目，或接入已有项目后重新汇总。</p></Empty>
+        ? <Empty title="没有可展示的项目" action={<button disabled={!state.workspace?.configured} onClick={() => store.openProjectInit()}>新建项目</button>}><p>当前工作区没有已登记且启用的项目。可以在工作区中创建项目，或接入已有项目后重新汇总。</p></Empty>
         : !filtered.length
           ? <Empty title="没有匹配的项目"><p>换个关键词试试，或清空搜索框查看全部项目。</p></Empty>
           : <div className="twb-table-scroll"><table><thead><tr><th>项目</th><th>项目状态</th><th>关键进度</th><th>待处理</th><th>风险提示</th><th>操作</th></tr></thead><tbody>{filtered.map(project => <tr key={project.id}>

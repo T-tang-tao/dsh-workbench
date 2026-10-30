@@ -8,11 +8,13 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import contribution from 'dsh-dev-workbench/remote'
 import { Workbench } from './Workbench.js'
 import { WorkbenchStore } from './store.js'
 import { domains, domainDefinition, domainOf, firstSection, legacyPanels, legacyTarget, type DomainId, type SectionId } from './navigation.js'
 import type { WorkbenchConfig } from './modules/ConnectionSettings.js'
+import { ProjectInitPanel } from './modules/ProjectInitPanel.js'
 import styles from './styles.css'
 
 /** The namespace is mounted before its own dependency scope can activate. */
@@ -42,6 +44,36 @@ export function apply(ctx: Context): void {
       scoped.layout.selectPanel(domain.key as PanelKey)
     }
     const agentServices = { workspaces: scoped.workspaces, sessions: scoped.sessions, uiWorkspace: scoped.uiWorkspace }
+    const projectInitTabId = '@dev-dsh/workbench/project-init'
+    const projectInitTabKind = 'dev-workbench-project-init'
+    // 右栏是可选的会话增强；能力缺失或目标会话尚未 mint 时，主工作台和原生会话仍能继续。
+    scoped.inject(['sidebarRight', 'sidebarRightTabs'], right => {
+      type SessionTarget = Parameters<typeof right.sidebarRight.openTabIn>[0]
+      const openProjectInitTab = (sessionId: string): void => {
+        const target = sessionId as SessionTarget
+        const attempt = (remaining: number): void => {
+          try {
+            if (right.sidebarRight.tabsIn(target).some(tab => tab.kind === projectInitTabKind)) return
+            right.sidebarRight.openTabIn(target, projectInitTabKind)
+          } catch {
+            // 会话 store 的 mint 晚于会话创建；有限重试后放弃，不阻塞主流程。
+          }
+          if (remaining > 0) window.setTimeout(() => attempt(remaining - 1), 200)
+        }
+        attempt(14)
+      }
+      store.setProjectInitOpener(openProjectInitTab)
+      right.effect(() => right.sidebarRightTabs.register({
+        id: projectInitTabId,
+        kind: projectInitTabKind,
+        priority: 'extension',
+        title: () => '初始化草稿',
+      }), 'dev-workbench: project init tab type')
+      right.slots.inject('sidebar.right.pane.tab', () => right.slots.register({
+        name: 'sidebar.right.pane.tab',
+        key: projectInitTabId,
+      }, () => React.createElement(ProjectInitPanel, { store, services: agentServices })))
+    })
     // 需求文档 01 建议「工作驾驶舱」是左侧第一个入口；内置「插件」「自动化任务」分别占 order 0 与 10，
     // 因此驾驶舱用负 order 排到它们之前，其余工作台域仍排在平台入口之后。
     const sidebarOrder = (id: DomainId, index: number): number => (id === 'cockpit' ? -10 : 60 + index)

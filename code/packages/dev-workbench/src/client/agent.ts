@@ -2,13 +2,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type { ProjectInitSource } from '../shared/api.js'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap { testWorkbenchTask: unknown }
 }
 
-/** Handoff roles: the testing preset and the requirement-analysis preset. */
-export type AgentPreset = 'dev-workbench' | 'requirement-engineer'
+/** Handoff roles: the testing, requirement-analysis and read-only project-initialization presets. */
+export type AgentPreset = 'dev-workbench' | 'requirement-engineer' | 'project-init'
 /** Requirement writing modes; only these three are offered by the requirement page. */
 export type RequirementMode = 'create' | 'refine' | 'review'
 
@@ -138,10 +139,92 @@ export async function dispatchAgentTask(services: AgentServices, context: AgentC
   // 会话工作目录 = 项目根目录：Agent 同时看到 code/ 与 workspace/，资产路径仍相对 workspace/。
   const workspace = await services.workspaces.create({ path: context.projectRoot || context.workspaceRoot })
   const sessionId = await services.sessions.create({ workspaceId: workspace.workspaceId, agentPreset: context.preset ?? DEFAULT_AGENT_PRESET })
-  await services.sessions.using(sessionId, { source: 'testWorkbenchTask' }, async reference => {
+  type SessionTarget = Parameters<AgentServices['sessions']['using']>[0]
+  const target = sessionId as SessionTarget
+  await services.sessions.using(target, { source: 'testWorkbenchTask' }, async reference => {
     const result = await reference.binding.session.prompt([{ type: 'text', text: prompt }], 'queue')
     if (!result.ok) throw new Error(result.error.message)
-    services.uiWorkspace.openSession(sessionId)
+    services.uiWorkspace.openSession(target)
   })
   return { sessionId, accepted: true }
+}
+
+/* ---------- Agent 引导式建项（2026-10-30） ---------- */
+
+/** 建项会话的输入：来源、可选目录与远端信息；名称与技术栈由 Agent 与用户确认。 */
+export interface ProjectInitAgentContext {
+  workspaceRoot: string
+  initId: string
+  source: ProjectInitSource
+  brief: string
+  projectPath?: string
+  remoteUrl?: string
+  branch?: string
+  assetsDir?: string
+  suggestedName?: string
+  suggestedId?: string
+}
+
+const SOURCE_LABELS: Record<ProjectInitSource, string> = {
+  unified: '新建统一仓库项目（code/ 与 workspace/ 同一项目根）',
+  existing: '接入已有项目（扫描本地已有代码与文档）',
+  'remote-code-separate-docs': '远端代码 + 独立文档（代码仓与文档分开管理）',
+  unsure: '我不确定，请 Agent 根据我的描述判断',
+}
+
+/** 建项提示词：Agent 只沟通与冻结计划，任何写操作都由用户在右侧面板确认后由 Host 执行。 */
+export function buildProjectInitPrompt(context: ProjectInitAgentContext): string {
+  return [
+    '开发工作台 · 项目初始化会话',
+    `初始化编号：${context.initId}`,
+    `资产工作区：${context.workspaceRoot}`,
+    `项目来源：${SOURCE_LABELS[context.source]}`,
+    context.projectPath ? `用户选定的项目目录：${context.projectPath}` : '',
+    context.remoteUrl ? `远端仓库：${context.remoteUrl}${context.branch ? `（分支 ${context.branch}）` : ''}` : '',
+    context.assetsDir ? `文档目录：${context.assetsDir}` : '',
+    context.suggestedName ? `用户填写的项目名称（可改）：${context.suggestedName}` : '',
+    context.suggestedId ? `用户填写的项目 ID（可改）：${context.suggestedId}` : '',
+    '用户对项目的描述（原始内容）：' + context.brief,
+    '你的任务：与用户沟通后产出一份可编辑的初始化方案。本轮不要自行创建目录、clone、初始化 Git 或写任何文件。',
+    '执行顺序：',
+    '1. 先调用 dsh_dev_inspect_project_init（只读）检查工作区现状与目标目录：清单、代码目录、文档目录与 Git 状态。',
+    '2. 与用户沟通项目边界。每轮最多问 3 个关键问题，使用 ask_user_question 动态问题卡；每个选项写清影响，推荐项排第一，并提供「不确定，帮我判断」和自定义回答。',
+    '3. 每轮用户回答后，调用 dsh_dev_prepare_project_init 冻结一份计划（传 initId 与 draft），并把已确认信息与未决问题反馈给用户。draft 至少包含 mode、projectId、name、projectRoot、assetsDir、acquisition、workspaceGit、projectGit、remoteUrl、branch、requirementDraft。',
+    '4. 用户确认方案后，在对话中给出完整方案：项目名称、建议 ID、项目根与资产目录、项目模式、代码来源与获取方式、远端 URL 与分支、文档目录是否独立 Git、将创建 / 克隆 / 保留 / 不修改的文件、第一条需求草稿、校验项、未执行项、风险与待定项。',
+    '5. 结束前不要执行任何写操作：执行由用户在右侧「初始化草稿」面板点击「确认并初始化」触发。',
+    '技术栈：只有在了解业务目标、读完现有代码或远端仓库后才提出建议，由用户确认；用户无法决定时记为待定项，不要写进技术结论。',
+    '凭据：不要索取、复述或写入 Git token 与密码。需要认证时告诉用户在界面的凭据入口单独配置。',
+    '需求草稿：只写标题、描述、所属模块与验收要点各一条，不生成技术方案。',
+  ].filter(Boolean).join('\n')
+}
+
+/** 打开原生建项会话：会话工作目录是资产工作区根，Agent 可读整个工作区但写操作由 Host 拦在确认之后。 */
+export function createProjectInitId(): string {
+  return `init-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
+}
+
+export async function dispatchProjectInitSession(services: AgentServices, context: ProjectInitAgentContext, prompt: string): Promise<AgentReceipt & { initId: string }> {
+  if (!context.workspaceRoot || !context.initId || !prompt.trim()) throw new Error('建项会话需要工作区、初始化编号与任务内容。')
+  const workspace = await services.workspaces.create({ path: context.workspaceRoot })
+  const sessionId = await services.sessions.create({ workspaceId: workspace.workspaceId, agentPreset: 'project-init' })
+  type SessionTarget = Parameters<AgentServices['sessions']['using']>[0]
+  const target = sessionId as SessionTarget
+  await services.sessions.using(target, { source: 'testWorkbenchTask' }, async reference => {
+    const result = await reference.binding.session.prompt([{ type: 'text', text: prompt }], 'queue')
+    if (!result.ok) throw new Error(result.error.message)
+    services.uiWorkspace.openSession(target)
+  })
+  return { sessionId, initId: context.initId, accepted: true }
+}
+
+/** 追加一轮对话：用户在右侧面板点「调整方案」后继续与同一个会话沟通。 */
+export async function sendSessionMessage(services: AgentServices, sessionId: string, text: string): Promise<void> {
+  if (!sessionId || !text.trim()) throw new Error('需要会话编号与消息内容。')
+  type SessionTarget = Parameters<AgentServices['sessions']['using']>[0]
+  const target = sessionId as SessionTarget
+  await services.sessions.using(target, { source: 'testWorkbenchTask' }, async reference => {
+    const result = await reference.binding.session.prompt([{ type: 'text', text }], 'queue')
+    if (!result.ok) throw new Error(result.error.message)
+  })
+  services.uiWorkspace.openSession(target)
 }

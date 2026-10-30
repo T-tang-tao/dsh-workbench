@@ -16,9 +16,9 @@ const descriptors:Record<string,ToolDescriptor>={
   environments:{name:'dsh_dev_list_environments',description:'输入 projectId 和当前 workspaceRoot 获取环境 ID、服务地址、默认环境和配置诊断；返回 revision 用于后续修改，损坏 YAML 仍可列出和编辑。'},
   environmentDocument:{name:'dsh_dev_read_environment',description:'输入 projectId、id 和当前 workspaceRoot 读取完整原始环境 YAML、原始数据及版本。按用户明确要求提供明文编辑内容，保留未知字段与 ${VAR} 占位符，不解析环境变量。'},
   environmentOperation:{name:'dsh_dev_write_environment',description:'输入当前 workspaceRoot、projectId、expectedRevision、operation、id 和按需 sourceId/raw，新建、保存、复制、设默认或删除环境。保存校验完整 YAML；任务、收集或探活期间拒绝修改，删除环境保留历史报告。'},
-  createProject:{name:'dsh_dev_create_project',description:'在当前工作区新建空项目。输入 workspaceRoot、expectedRevision、稳定 id、name 和可选 path；拒绝非空覆盖及重复登记，成功不生成示例用例或执行测试。'},
+  inspectProjectInit:{name:'dsh_dev_inspect_project_init',description:'只读检查当前工作区的建项环境：已登记项目、工作区版本、以及指定目录的清单、代码目录、文档目录与 Git 状态。不写任何文件，不修改登记。'},
+  prepareProjectInit:{name:'dsh_dev_prepare_project_init',description:'冻结一份建项初始化计划：输入 workspaceRoot、mode（unified/existing/remote-code-separate-docs）、acquisition、项目信息与代码来源，返回 planDigest、将创建/克隆/保留的文件、警告与阻塞项。仅写入工作区内的初始化状态目录，不创建项目文件，不登记项目；执行只能由用户在页面点击确认触发。'} ,
   previewProject:{name:'dsh_dev_preview_project',description:'输入 workspaceRoot/path，校验待接入外部项目并预览名称、稳定 ID、目录和自动扫描配置。返回 revision，确认接入时沿用该指纹。'},
-  registerProject:{name:'dsh_dev_register_project',description:'确认接入已预览项目，输入 workspaceRoot、expectedRevision、path、projectRevision；复核清单和预览版本，保留已有文件。'},
   removeProject:{name:'dsh_dev_remove_project',description:'仅取消工作区项目登记，保留所有用例、脚本、报告、配置、令牌引用与扫描游标。需 workspaceRoot、expectedRevision、projectId；运行、分析或保存中禁止移除。'},
   cockpit:{name:'dsh_dev_get_cockpit',description:'读取工作驾驶舱：当前工作区所有项目、跨项目待处理事项与 Agent 执行概况。只读取各项目外部资产，未知指标返回 null（不等于 0），activeProjects 恒为 null 因为清单没有状态字段。'},
   overview:{name:'dsh_dev_get_overview',description:'输入projectIds（空数组表示全部）读取多项目驾驶舱汇总及可下钻项目指标。来源是各项目外部资产，不代表已运行测试。'},
@@ -58,9 +58,11 @@ const descriptors:Record<string,ToolDescriptor>={
   updateProposal:{name:'dsh_dev_update_proposal',description:'输入projectId、proposalId、status（draft/accepted/implemented/rejected）及可选linkedRequirementIds回填关联需求；方案状态流转不通知覆盖率或质量门禁。'},
   artifact:{name:'dsh_dev_get_artifact',description:'输入projectId、runId及相对name读取单次运行证据，例如result.json、env-check.json或report.html。返回内容与类型；结合task/history核对归档完整性和失败原因。'},
 }
+/** 不暴露给 Agent 的端点：创建与登记必须走页面确认流程，令牌写入不得绕过确认。 */
+const AGENT_EXCLUDED=new Set(['setRepositoryCredential','createProject','registerProject','executeProjectInit','getProjectInitStatus','cancelProjectInit'])
 export function toolDescriptor(key:string):ToolDescriptor {
   const descriptor=Object.hasOwn(descriptors,key)?descriptors[key]:undefined
-  if(key==='setRepositoryCredential')throw new Error('Test workbench credential write is not exposed as an Agent Tool')
+  if(AGENT_EXCLUDED.has(key))throw new Error(`Test workbench endpoint is not exposed as an Agent Tool: ${key}`)
   if(!descriptor)throw new Error(`Test workbench tool mapping is missing for endpoint: ${key}`)
   return descriptor
 }
@@ -71,13 +73,13 @@ export async function registerTools(ctx:Context,service:TestWorkbench,packageRoo
   const methods=Object.entries(generated.default.methods)
   for(const [endpoint] of methods) {
     const key=endpoint.split('/')[1]!
-    if(key==='setRepositoryCredential')continue
+    if(AGENT_EXCLUDED.has(key))continue
     toolDescriptor(key)
     if(typeof service[key as keyof TestWorkbench]!=='function')throw new Error(`Test workbench service method is missing for endpoint: ${endpoint}`)
   }
   try { for(const [endpoint,method] of methods) {
     const key=endpoint.split('/')[1]!
-    if(key==='setRepositoryCredential')continue
+    if(AGENT_EXCLUDED.has(key))continue
     const descriptor=toolDescriptor(key)
     const input=method.input({strict:true})
     disposers.push(ctx.tools.register({...descriptor,parameters:input.jsonSchema as Record<string,unknown>,output:{schema:method.result.jsonSchema as JsonSchemaNode,render:(_args,value)=>[{type:'text',text:JSON.stringify(value,null,2)}]},async execute(args,exec){

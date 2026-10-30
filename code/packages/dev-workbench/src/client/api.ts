@@ -1,6 +1,7 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite } from '../shared/api.js'
+import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
 import type {} from '../shared/errors.js'
 import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, CockpitView } from '../shared/api.js'
 
@@ -21,6 +22,11 @@ export interface WorkbenchRemote {
   previewProject(request: ProjectPreviewRequest): Promise<RemoteResult<ProjectPreview>>
   registerProject(request: ProjectRegisterRequest): Promise<RemoteResult<WorkspaceView>>
   removeProject(request: ProjectRemoveRequest): Promise<RemoteResult<WorkspaceView>>
+  inspectProjectInit(request: ProjectInitInspectRequest): Promise<RemoteResult<ProjectInitInspection>>
+  prepareProjectInit(request: ProjectInitPrepareRequest): Promise<RemoteResult<ProjectInitPrepareResult>>
+  executeProjectInit(request: ProjectInitExecuteRequest): Promise<RemoteResult<ProjectInitResult>>
+  getProjectInitStatus(request: ProjectInitStatusRequest): Promise<RemoteResult<ProjectInitProgress>>
+  cancelProjectInit(request: ProjectInitCancelRequest): Promise<RemoteResult<ProjectInitProgress>>
   migrateProjects(request: ProjectMigrateRequest): Promise<RemoteResult<ProjectMigrateResult>>
   updateWorkspaceConfig(request: WorkspaceConfigWrite): Promise<RemoteResult<WorkspaceView>>
   project(projectId: string): Promise<RemoteResult<ProjectView>>

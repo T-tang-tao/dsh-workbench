@@ -81,7 +81,7 @@ export function Dashboard({ store, state, navigate }: ModuleProps) {
   if (!projectId || !project) return <div className="twb-module twb-project-workbench">
     {state.loading.includes('project') || state.loading.includes('workspace')
       ? <Loading label="正在读取当前项目…" />
-      : <section className="twb-card"><Empty title="尚未选择项目" action={<button disabled={!state.workspace?.configured} onClick={() => store.openProjectDialog('create')}>新建项目</button>}><p>项目概览只展示单个项目的数据。请先在内容顶部的「当前项目」下拉菜单中选择一个项目，或新建、接入一个项目。</p></Empty></section>}
+      : <section className="twb-card"><Empty title="尚未选择项目" action={<button disabled={!state.workspace?.configured} onClick={() => store.openProjectInit()}>新建项目</button>}><p>项目概览只展示单个项目的数据。请先在内容顶部的「当前项目」下拉菜单中选择一个项目，或新建、接入一个项目。</p></Empty></section>}
   </div>
 
   const documentCount = documents?.documents.length

@@ -203,3 +203,175 @@ export interface CockpitView {
   errors: string[]; warnings: string[]
 }
 
+
+/* ---------- Agent 引导式建项与接入（2026-10-30） ---------- */
+
+/** 建项模式：统一仓库、接入已有、远端代码 + 独立文档。 */
+export type ProjectInitMode = 'unified' | 'existing' | 'remote-code-separate-docs'
+/** 代码获取方式：空目录、克隆远端、引用本地已有代码、只登记远端 URL。 */
+export type CodeAcquisition = 'empty' | 'clone' | 'local-existing' | 'remote-only'
+/** Git 策略：初始化仓库、跳过、保持现状。 */
+export type ProjectInitGitPolicy = 'init' | 'skip' | 'preserve'
+
+/** 页面上的来源选项；unsure 交由 Agent 判断。 */
+export type ProjectInitSource = 'unified' | 'existing' | 'remote-code-separate-docs' | 'unsure'
+
+export interface ProjectInitGitState {
+  isRepository: boolean
+  dirty: boolean | null
+  branch: string
+}
+
+export interface ProjectInitDetection {
+  sourcePath: string
+  sourceExists: boolean
+  sourceIsDirectory: boolean
+  manifestPath: string
+  existingProjectId: string
+  existingProjectRoot: string
+  existingAssetsDir: string
+  hasCode: boolean
+  hasWorkspace: boolean
+  projectGit: ProjectInitGitState
+  assetsGit: ProjectInitGitState
+  workspaceGit: ProjectInitGitState
+  localCodeGit?: ProjectInitGitState
+}
+
+export interface ProjectInitActions {
+  create: string[]
+  clone: string
+  preserve: string[]
+  never: string[]
+}
+
+/** Agent 与用户共同确认的初始化草稿；所有路径都限制在配置的工作空间内。 */
+export interface ProjectInitDraft {
+  mode: ProjectInitMode
+  projectId: string
+  name: string
+  projectRoot: string
+  assetsDir: string
+  projectRootRelative: string
+  assetsDirRelative: string
+  acquisition: CodeAcquisition
+  workspaceGit: ProjectInitGitPolicy
+  projectGit: ProjectInitGitPolicy
+  remoteUrl: string
+  branch: string
+  localCodePath: string
+  sourceRepo: string
+  requirementDraft: ProjectInitRequirementDraft
+  verification: string[]
+  existingManifest: boolean
+  manifestPath: string
+  sourcePath: string
+  publishStrategy: ProjectInitPublishStrategy
+  expectedRevision: string
+}
+
+/** 初始化阶段写入的第一条需求草稿。 */
+export interface ProjectInitRequirementDraft {
+  title: string
+  description: string
+  moduleId: string
+  acceptance: string
+}
+
+/** 发布策略：只读登记、只补缺失文件、整目录原子发布。 */
+export type ProjectInitPublishStrategy = 'register-only' | 'merge' | 'publish'
+
+/** 冻结后的初始化计划；planDigest 覆盖除时间戳外的全部内容。 */
+export interface ProjectInitPlan {
+  schemaVersion: number
+  initId: string
+  expectedRevision: string
+  planDigest: string
+  createdAt: string
+  draft: ProjectInitDraft
+  detected: ProjectInitDetection
+  actions: ProjectInitActions
+  warnings: string[]
+  blockingIssues: string[]
+}
+
+/** 只读扫描结果：已有项目目录的清单、代码目录、文档目录与 Git 状态。 */
+export interface ProjectInitSourceScan {
+  path: string
+  exists: boolean
+  isDirectory: boolean
+  manifestPath: string
+  projectId: string
+  projectRoot: string
+  assetsDir: string
+  codeDir: string
+  workspaceDir: string
+  hasCode: boolean
+  hasWorkspace: boolean
+  git: ProjectInitGitState
+}
+
+export interface ProjectInitInspection {
+  configured: boolean
+  workspaceRoot: string
+  expectedRevision: string
+  projects: { id: string; path: string; exists: boolean }[]
+  warnings: string[]
+  source?: ProjectInitSourceScan
+}
+
+export interface ProjectInitPrepareResult {
+  initId: string
+  planDigest: string
+  expectedRevision: string
+  plan: ProjectInitPlan
+  draft: ProjectInitDraft
+  detected: ProjectInitDetection
+  warnings: string[]
+  blockingIssues: string[]
+  mode: ProjectInitMode
+  projectId: string
+  state: string
+}
+
+export interface ProjectInitProgress {
+  initId: string
+  state: 'prepared' | 'running' | 'completed' | 'failed' | 'cancelled'
+  stage: string
+  stages: string[]
+  /** 冻结后的计划；准备完成后随状态一起返回，供右栏实时显示已确认信息。 */
+  plan?: ProjectInitPlan
+  planDigest: string
+  expectedRevision: string
+  updatedAt: string
+  error: string
+  cancelRequested: boolean
+  result?: ProjectInitResult
+}
+
+export interface ProjectInitResult {
+  initId: string
+  state: 'completed' | 'failed' | 'cancelled'
+  projectId: string
+  projectName: string
+  projectRoot: string
+  assetsDir: string
+  createdFiles: string[]
+  sourceStatus: string
+  gitStatus: { project: ProjectInitGitState; assets: ProjectInitGitState }
+  requirementId: string
+  requirementPath: string
+  validations: { name: string; ok: boolean; detail: string }[]
+  notExecuted: string[]
+  warnings: string[]
+  errors: string[]
+  revision?: string
+  idempotencyKey?: string
+  registered: boolean
+}
+
+export interface ProjectInitInspectRequest { workspaceRoot: string; sourcePath?: string; initId?: string }
+export interface ProjectInitPrepareRequest { workspaceRoot: string; initId?: string; expectedRevision?: string; draft: Partial<ProjectInitDraft> & { mode: ProjectInitMode; requirementDraft?: Partial<ProjectInitRequirementDraft> } }
+export interface ProjectInitExecuteRequest { workspaceRoot: string; initId: string; planDigest: string; expectedRevision: string; idempotencyKey: string }
+export interface ProjectInitStatusRequest { workspaceRoot: string; initId: string }
+export interface ProjectInitCancelRequest { workspaceRoot: string; initId: string }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildAgentPrompt, dispatchAgentTask, type AgentContext, type AgentServices } from '../../src/client/agent.js'
+import { buildAgentPrompt, buildProjectInitPrompt, dispatchAgentTask, dispatchProjectInitSession, type AgentContext, type AgentServices, type ProjectInitAgentContext } from '../../src/client/agent.js'
 
 const context: AgentContext = { workspaceRoot: 'C:/测试 workspace', projectId: 'oams', projectPath: 'C:/测试 workspace/oams', projectRoot: 'C:/测试 workspace/oams', env: 'test', objective: '补齐登录需求的功能设计与自动化', expected: ['更新需求关联与 CSV 步骤', '保留执行证据'], requirementIds: ['REQ-1'], caseIds: ['login'], nodeids: ['tests.py::test_login[second]'], runId: 'run-1', sources: ['requirements/login.yaml'] }
 describe('Agent handoff', () => {
@@ -91,5 +91,28 @@ describe('Agent handoff', () => {
     } as unknown as AgentServices
     await dispatchAgentTask(services, { ...context, preset: 'requirement-engineer' }, 'prompt')
     expect(events[0]).toEqual({ workspaceId: 'w-1', agentPreset: 'requirement-engineer' })
+  })
+  it('does not invent a project path or ID before the user and Agent agree on the brief', () => {
+    const initContext: ProjectInitAgentContext = { workspaceRoot: 'C:/workspace', initId: 'init-empty', source: 'unsure', brief: '' }
+    const prompt = buildProjectInitPrompt(initContext)
+    expect(prompt).toContain('用户对项目的描述（原始内容）：')
+    expect(prompt).toContain('先调用 dsh_dev_inspect_project_init')
+    expect(prompt).not.toContain('<项目ID>')
+    expect(prompt).not.toContain('用户填写的项目名称')
+  })
+  it('uses the read-only project-init preset instead of the general testing preset', async () => {
+    const events: unknown[] = []
+    const services = {
+      workspaces: { create: async () => ({ workspaceId: 'w-init' }) },
+      sessions: {
+        create: async (request: unknown) => { events.push(request); return 's-init' },
+        using: async (_id: string, _options: unknown, callback: (value: unknown) => Promise<unknown>) => callback({ binding: { session: { prompt: async () => ({ ok: true, value: { accepted: true } }) } } }),
+      },
+      uiWorkspace: { openSession: () => {} },
+    } as unknown as AgentServices
+    const initContext: ProjectInitAgentContext = { workspaceRoot: 'C:/workspace', initId: 'init-1', source: 'unsure', brief: '先沟通项目目标' }
+    await dispatchProjectInitSession(services, initContext, '只读初始化提示词')
+    expect(events[0]).toEqual({ workspaceId: 'w-init', agentPreset: 'project-init' })
+    expect(events[0]).not.toEqual({ workspaceId: 'w-init', agentPreset: 'dev-workbench' })
   })
 })
