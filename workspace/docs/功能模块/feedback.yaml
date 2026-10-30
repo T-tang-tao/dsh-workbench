@@ -1,1 +1,26 @@
-feedback: []
+feedback:
+- feedback_id: FB-20261030-001
+  title: 新建项目对话中刷新页面后，右栏初始化草稿丢失
+  description: 复现：项目管理 → 新建 / 接入项目 → 填写来源与目标 → 继续，等待 Agent 在会话中沟通；此时在浏览器刷新页面，右栏「初始化草稿」变为空状态「尚未打开初始化草稿 / 从项目 → 新建 / 接入项目 开始」，与左侧仍在进行的初始化会话脱节。期望：刷新后右栏按当前会话
+    sessionId 恢复同一 initId、来源与首屏输入，并重新读取 Host 状态与冻结方案；无记录或工作区不匹配时才保持空状态。修复后实测：刷新后右栏恢复同一初始化编号 init-2add265fd7a24486，状态与操作按钮正常。
+  module: 项目管理/方案审阅
+  severity: high
+  status: open
+  source: 2026-10-30 实测；页面：项目管理 → 新建 / 接入项目 → 初始化草稿
+  linked_requirement_id: ''
+  created: '2026-10-30'
+- feedback_id: FB-20261030-002
+  title: 方案确定后右栏初始化草稿不更新，「确认并初始化」按钮始终为灰
+  description: 复现：项目管理 → 新建 / 接入项目 → 选「我不确定，让 Agent 判断」→ 描述并入会话，Agent 正常提问、用户回答后，右栏「初始化草稿」一直停在「Agent 正在确认项目边界」，方案不显示，「确认并初始化」始终
+    disabled；对话里却提示用户去点初始化。根因：dev-workbench Host 的 registerTools 对整个端点清单做前置预检，listProposals 的描述符键名误写为 proposals，migrateProjects
+    与 updateWorkspaceConfig 未列入 AGENT_EXCLUDED，预检失败后 catch 回滚全部 disposer，Host 侧 0 个 dsh_dev_* 工具注册；Agent 因此无法调用 dsh_dev_inspect_project_init
+    / dsh_dev_prepare_project_init，面板只能如实显示「Host 从未 prepare」。修复：修正 listProposals 描述符键名；把两个管理端点显式排除并补注释说明预检语义；新增 packages/dev-workbench/tests/host/tools.test.ts，从
+    host/index.ts 抽取全部 @Remote 端点，逐个断言有描述符或显式排除，并校验 inspectProjectInit / prepareProjectInit 的工具名。实测（pnpm verify 25 文件 255
+    用例通过；重新 pack 并安装到 test Profile，host.js SHA256 与源码一致）：探针实例 dev 工具数 51，清单含 dsh_dev_inspect_project_init、dsh_dev_prepare_project_init、dsh_dev_get_proposals；真实页面回答问题卡后
+    prepare 返回 state=prepared，右栏转为「等待确认」并展示完整初始化方案，「确认并初始化」可点；刷新页面后状态与方案保持。
+  module: 项目管理/方案审阅
+  severity: high
+  status: open
+  source: 2026-10-30 实测；页面：项目管理 → 新建 / 接入项目 → 初始化草稿；test Profile 实例 3094
+  linked_requirement_id: ''
+  created: '2026-10-30'
