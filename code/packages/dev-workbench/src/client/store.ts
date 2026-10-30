@@ -1,4 +1,4 @@
-import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, DocumentContent, DocumentList, FeedbackUpdate, FeedbackWrite, HistoryPage, ImpactView, OpenApiPreview, OverviewView, ProjectView, ProposalUpdate, ProposalWrite, RunRequest, RunView, TaskView, VersionTestPlan, WorkspaceView, CockpitView, ProjectInitProgress, ProjectInitResult, ProjectInitSource, ProjectInitSourceScan } from '../shared/api.js'
+import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, DocumentContent, DocumentList, FeedbackUpdate, FeedbackWrite, HistoryPage, ImpactView, OpenApiPreview, OverviewView, ProjectView, ProposalUpdate, ProposalWrite, RunRequest, RunView, TaskView, VersionTestPlan, WorkspaceView, CockpitView, ProjectInitDraft, ProjectInitDraftPatch, ProjectInitProgress, ProjectInitResult, ProjectInitSource, ProjectInitSourceScan } from '../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { domainOf, domains, firstSection, type DomainId, type SectionId } from './navigation.js'
 import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
@@ -20,7 +20,7 @@ export interface PendingFileCleanup { workspaceRoot: string; projectId: string; 
 /** 建项弹窗第一屏只选来源；名称、ID 与技术栈由 Agent 在会话里与用户确认。 */
 export interface ProjectDialog { mode: 'init' | 'remove'; source: ProjectInitSource; brief: string; name: string; id: string; path: string; remoteUrl: string; branch: string; assetsDir: string; scan?: ProjectInitSourceScan; error: string; deleteFiles: boolean }
 /** 建项会话：原生会话与右栏初始化面板共享同一个 initId。 */
-export interface ProjectInitSession { initId: string; sessionId: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; error: string; executing: boolean; planInvalidated: boolean }
+export interface ProjectInitSession { initId: string; sessionId: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; error: string; executing: boolean; planInvalidated: boolean; planEdits?: ProjectInitDraft; planEditsDirty: boolean }
 export interface WorkbenchState {
   workspace?: WorkspaceView; project?: ProjectView; assets?: AssetView; filters: Filters
   collection?: CollectionSnapshot; selected: string[]; selection: RunRequest['selection']; rerun: string; preview?: CommandView
@@ -135,7 +135,7 @@ export class WorkbenchStore {
   }
   /** 记录建项会话：原生会话与右栏面板共用同一个 initId。 */
   startProjectInitSession(input: { initId: string; sessionId: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string }): void {
-    this.patch({ projectInit: { ...input, status: undefined, error: "", executing: false, planInvalidated: false }, projectDialog: undefined })
+    this.patch({ projectInit: { ...input, status: undefined, error: "", executing: false, planInvalidated: false, planEditsDirty: false }, projectDialog: undefined })
     this.projectInitOpener?.(input.sessionId)
   }
   private patchProjectInit(patch: Partial<ProjectInitSession>): void {
@@ -154,7 +154,9 @@ export class WorkbenchStore {
       const previousDigest = current.status?.planDigest || current.status?.plan?.planDigest || ""
       // 调整或仅分析后，同一份冻结计划立即失效；只有 Agent 重新 prepare 出新 digest 才恢复可执行。
       const planInvalidated = current.planInvalidated && (!nextDigest || nextDigest === previousDigest)
-      this.patchProjectInit({ status, error: "", planInvalidated })
+      // 本地结构化编辑只对同一份冻结摘要有效；Agent 冻结新计划后以新计划为准。
+      const keepPlanEdits = current.planEditsDirty && !!nextDigest && nextDigest === previousDigest
+      this.patchProjectInit({ status, error: "", planInvalidated, planEdits: keepPlanEdits ? current.planEdits : undefined, planEditsDirty: keepPlanEdits })
       if (status.state === "completed" && status.result?.registered) await this.refreshWorkspaceAfterInit(status.result.projectId)
       return status
     } catch (error) {
@@ -163,6 +165,26 @@ export class WorkbenchStore {
       if (this.state.projectInit?.initId === initId && !/尚未准备|not prepared/i.test(message)) this.patchProjectInit({ error: message })
       return undefined
     }
+  }
+  /** 结构化编辑仅保存在客户端；不会发送给 Agent，也不会改变已冻结的 planDigest。 */
+  editProjectInitPlan(initId: string, patch: ProjectInitDraftPatch): void {
+    const session = this.state.projectInit
+    const frozen = session?.status?.plan?.draft
+    if (!session || session.initId !== initId || !frozen) return
+    const current = session.planEdits ?? frozen
+    const next: ProjectInitDraft = {
+      ...current,
+      ...patch,
+      requirementDraft: patch.requirementDraft ? { ...current.requirementDraft, ...patch.requirementDraft } : current.requirementDraft,
+    }
+    const dirty = JSON.stringify(next) !== JSON.stringify(frozen)
+    this.patchProjectInit({ planEdits: dirty ? next : undefined, planEditsDirty: dirty })
+  }
+  /** 放弃本地结构化编辑，恢复当前冻结方案的字段值。 */
+  resetProjectInitPlanEdits(initId: string): void {
+    const session = this.state.projectInit
+    if (!session || session.initId !== initId) return
+    this.patchProjectInit({ planEdits: undefined, planEditsDirty: false })
   }
   /** 调整或仅分析后立即使当前冻结计划失效；新计划必须由 Agent 重新 prepare。 */
   invalidateProjectInitPlan(initId: string): void {
@@ -175,7 +197,7 @@ export class WorkbenchStore {
     const workspace = this.state.workspace
     const session = this.state.projectInit
     const status = session?.status
-    if (!workspace?.configured || !session || session.executing || session.planInvalidated || session.initId !== initId || !planDigest.trim() || !expectedRevision.trim() || status?.state !== "prepared" || !status.plan || (status.plan.blockingIssues?.length ?? 0) > 0 || status.planDigest !== planDigest || status.expectedRevision !== expectedRevision) return false
+    if (!workspace?.configured || !session || session.executing || session.planInvalidated || session.planEditsDirty || session.initId !== initId || !planDigest.trim() || !expectedRevision.trim() || status?.state !== "prepared" || !status.plan || (status.plan.blockingIssues?.length ?? 0) > 0 || status.planDigest !== planDigest || status.expectedRevision !== expectedRevision) return false
     this.patchProjectInit({ executing: true, error: "" })
     try {
       const result = await value(this.api.executeProjectInit({ workspaceRoot: workspace.workspaceRoot, initId, planDigest, expectedRevision, idempotencyKey: `${initId}:${planDigest}` }))

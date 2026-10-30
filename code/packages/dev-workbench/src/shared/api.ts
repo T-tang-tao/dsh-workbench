@@ -278,6 +278,11 @@ export interface ProjectInitRequirementDraft {
   acceptance: string
 }
 
+/** 初始化草稿的局部更新；需求草稿字段允许逐项修改。 */
+export type ProjectInitDraftPatch = Omit<Partial<ProjectInitDraft>, 'requirementDraft'> & {
+  requirementDraft?: Partial<ProjectInitRequirementDraft>
+}
+
 /** 发布策略：只读登记、只补缺失文件、整目录原子发布。 */
 export type ProjectInitPublishStrategy = 'register-only' | 'merge' | 'publish'
 
@@ -371,7 +376,7 @@ export interface ProjectInitResult {
 }
 
 export interface ProjectInitInspectRequest { workspaceRoot: string; sourcePath?: string; initId?: string }
-export interface ProjectInitPrepareRequest { workspaceRoot: string; initId?: string; expectedRevision?: string; draft: Partial<ProjectInitDraft> & { mode: ProjectInitMode; requirementDraft?: Partial<ProjectInitRequirementDraft> } }
+export interface ProjectInitPrepareRequest { workspaceRoot: string; initId?: string; expectedRevision?: string; draft: ProjectInitDraftPatch & { mode: ProjectInitMode } }
 export interface ProjectInitExecuteRequest { workspaceRoot: string; initId: string; planDigest: string; expectedRevision: string; idempotencyKey: string }
 export interface ProjectInitStatusRequest { workspaceRoot: string; initId: string }
 export interface ProjectInitCancelRequest { workspaceRoot: string; initId: string }

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { WorkbenchStore, collectionKey } from '../../src/client/store.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
-import type { AssetView, CollectionView, ProjectInitProgress, ProjectInitResult, ProjectInitSourceScan, ProjectView, TaskView, WorkspaceView } from '../../src/shared/api.js'
+import type { AssetView, CollectionView, ProjectInitDraft, ProjectInitPlan, ProjectInitProgress, ProjectInitResult, ProjectInitSourceScan, ProjectView, TaskView, WorkspaceView } from '../../src/shared/api.js'
 
 const ok = <T>(value: T) => Promise.resolve({ ok: true as const, value })
 const workspace: WorkspaceView = { configured: true, workspaceRoot: 'C:/测试 workspace', pythonExecutable: 'python', runtimeRoot: 'runtime', message: '', revision: 'workspace-1', projects: [{ id: 'a', name: 'A', path: 'C:/a' }, { id: 'b', name: 'B', path: 'C:/b' }] }
@@ -35,6 +35,61 @@ function fixture(overrides: Partial<WorkbenchRemote> = {}) {
   return { store: new WorkbenchStore(api), calls }
 }
 const initGit = (overrides: Partial<ProjectInitSourceScan['git']> = {}) => ({ isRepository: false, dirty: null, branch: '', ...overrides })
+const initDraft = (overrides: Partial<ProjectInitDraft> = {}): ProjectInitDraft => ({
+  mode: 'unified',
+  projectId: 'new-project',
+  name: '新项目',
+  projectRoot: 'C:/workspace/new-project',
+  assetsDir: 'C:/workspace/new-project/workspace',
+  projectRootRelative: 'new-project',
+  assetsDirRelative: 'new-project/workspace',
+  acquisition: 'empty',
+  workspaceGit: 'init',
+  projectGit: 'init',
+  remoteUrl: '',
+  branch: '',
+  localCodePath: '',
+  sourceRepo: 'code',
+  requirementDraft: {
+    title: '初始化订单服务',
+    description: '建立可维护的订单服务项目骨架。',
+    moduleId: 'order',
+    acceptance: '项目可通过工作台打开，首条需求已生成。',
+  },
+  verification: [],
+  existingManifest: false,
+  manifestPath: '',
+  sourcePath: '',
+  publishStrategy: 'publish',
+  expectedRevision: 'workspace-1',
+  ...overrides,
+})
+const initPlan = (overrides: Partial<ProjectInitPlan> = {}): ProjectInitPlan => ({
+  schemaVersion: 1,
+  initId: 'init-1',
+  expectedRevision: 'workspace-1',
+  planDigest: 'digest-1',
+  createdAt: '2026-10-30T10:00:00+08:00',
+  draft: initDraft(),
+  detected: {
+    sourcePath: 'C:/workspace/new-project',
+    sourceExists: false,
+    sourceIsDirectory: false,
+    manifestPath: '',
+    existingProjectId: '',
+    existingProjectRoot: '',
+    existingAssetsDir: '',
+    hasCode: false,
+    hasWorkspace: false,
+    projectGit: initGit(),
+    assetsGit: initGit(),
+    workspaceGit: initGit(),
+  },
+  actions: { create: [], clone: '', preserve: [], never: [] },
+  warnings: [],
+  blockingIssues: [],
+  ...overrides,
+})
 const initScan = (overrides: Partial<ProjectInitSourceScan> = {}): ProjectInitSourceScan => ({
   path: 'C:/workspace/new-project',
   exists: true,
@@ -74,7 +129,7 @@ const initStatus = (overrides: Partial<ProjectInitProgress> = {}): ProjectInitPr
   state: 'prepared',
   stage: 'prepared',
   stages: ['校验计划', '获取代码', '登记项目'],
-  plan: {} as ProjectInitProgress['plan'],
+  plan: initPlan(),
   planDigest: 'digest-1',
   expectedRevision: 'workspace-1',
   updatedAt: '',
@@ -190,6 +245,61 @@ describe('shared workbench read model', () => {
     expect(opener.mock.calls).toEqual([['session-1'], ['session-1'], ['session-1']])
     expect(store.getSnapshot().projectInit).toMatchObject({ initId: 'init-1', sessionId: 'session-1', source: 'unified', executing: false })
     expect(store.getSnapshot().projectDialog).toBeUndefined()
+  })
+  it('keeps structured plan edits local, merges requirement fields and blocks execution until reset', async () => {
+    const executeProjectInit = vi.fn(() => ok(initResult()))
+    const prepareProjectInit = vi.fn()
+    const { store } = fixture({ executeProjectInit, getProjectInitStatus: () => ok(initStatus()), prepareProjectInit })
+    await store.loadWorkspace()
+    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/workspace/new-project/workspace' })
+    await store.refreshProjectInit('init-1')
+
+    store.editProjectInitPlan('init-1', { name: '本地项目名', requirementDraft: { title: '本地需求标题' } })
+    expect(store.getSnapshot().projectInit).toMatchObject({
+      planEditsDirty: true,
+      planEdits: {
+        name: '本地项目名',
+        requirementDraft: {
+          title: '本地需求标题',
+          description: initDraft().requirementDraft.description,
+          acceptance: initDraft().requirementDraft.acceptance,
+        },
+      },
+    })
+    expect(await store.executeProjectInit('init-1', 'digest-1', 'workspace-1')).toBe(false)
+    expect(executeProjectInit).not.toHaveBeenCalled()
+    expect(prepareProjectInit).not.toHaveBeenCalled()
+
+    store.resetProjectInitPlanEdits('init-1')
+    expect(store.getSnapshot().projectInit).toMatchObject({ planEdits: undefined, planEditsDirty: false })
+    expect(await store.executeProjectInit('init-1', 'digest-1', 'workspace-1')).toBe(true)
+    expect(executeProjectInit).toHaveBeenCalledTimes(1)
+    expect(prepareProjectInit).not.toHaveBeenCalled()
+  })
+  it('clears dirty state when edited fields return to their frozen values', async () => {
+    const { store } = fixture({ getProjectInitStatus: () => ok(initStatus()) })
+    await store.loadWorkspace()
+    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/workspace/new-project/workspace' })
+    await store.refreshProjectInit('init-1')
+
+    store.editProjectInitPlan('init-1', { name: '临时名称' })
+    expect(store.getSnapshot().projectInit?.planEditsDirty).toBe(true)
+    store.editProjectInitPlan('init-1', { name: initDraft().name })
+    expect(store.getSnapshot().projectInit).toMatchObject({ planEditsDirty: false })
+  })
+  it('drops local edits when Agent freezes a new plan digest', async () => {
+    const newPlan = initPlan({ planDigest: 'digest-2', draft: initDraft({ name: 'Agent 新方案' }) })
+    const getProjectInitStatus = vi.fn()
+      .mockResolvedValueOnce(ok(initStatus()))
+      .mockResolvedValueOnce(ok(initStatus({ plan: newPlan, planDigest: 'digest-2' })))
+    const { store } = fixture({ getProjectInitStatus })
+    await store.loadWorkspace()
+    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/workspace/new-project/workspace' })
+    await store.refreshProjectInit('init-1')
+    store.editProjectInitPlan('init-1', { name: '未冻结修改' })
+
+    await store.refreshProjectInit('init-1')
+    expect(store.getSnapshot().projectInit).toMatchObject({ planEdits: undefined, planEditsDirty: false, status: { planDigest: 'digest-2', plan: { draft: { name: 'Agent 新方案' } } } })
   })
   it('executes exactly once, sends the frozen plan proof and refreshes only after registration', async () => {
     const pending = deferred<Awaited<ReturnType<WorkbenchRemote['executeProjectInit']>>>()

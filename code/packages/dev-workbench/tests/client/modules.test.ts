@@ -1,6 +1,6 @@
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { WorkbenchStore } from '../../src/client/store.js'
 import { Requirements } from '../../src/client/modules/Requirements.js'
 import { Proposals } from '../../src/client/modules/Proposals.js'
@@ -13,6 +13,7 @@ import { Cockpit, TODO_SECTION, TODO_VIEW } from '../../src/client/modules/Cockp
 import { Automation } from '../../src/client/modules/Automation.js'
 import { Changes } from '../../src/client/modules/Changes.js'
 import { Workbench } from '../../src/client/Workbench.js'
+import { ProjectInitPanel } from '../../src/client/modules/ProjectInitPanel.js'
 import { domains, domainDefinition, legacyPanels, legacyTarget, needsEnvironment, sectionDefinition } from '../../src/client/navigation.js'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { WorkbenchConfig } from '../../src/client/modules/ConnectionSettings.js'
@@ -21,6 +22,7 @@ import type { DomainId } from '../../src/client/navigation.js'
 import type { ModuleProps } from '../../src/client/ui.js'
 import { requirementTask } from '../../src/client/requirementTasks.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
+import type { ProjectInitDraft, ProjectInitPlan } from '../../src/shared/api.js'
 
 const ok = <T>(value: T) => Promise.resolve({ ok: true as const, value })
 /** 配置表单的最小可用替身；getSnapshot 必须返回稳定引用，否则 useSyncExternalStore 会判定快照一直在变。 */
@@ -404,6 +406,45 @@ describe('domain navigation', () => {
     expect(new Set(legacyPanels.map(panel => panel.key)).size).toBe(legacyPanels.length)
     expect(legacyPanels.every(panel => domainDefinition(panel.domain).sections.some(section => section.id === panel.section))).toBe(true)
     expect(render(store, 'testing', 'analysis')).toContain('环境与配置检查')
+  })
+  it('renders structured local plan editing and blocks execution while edits are unfrozen', async () => {
+    const git = { isRepository: false, dirty: null, branch: '' }
+    const draft: ProjectInitDraft = {
+      mode: 'unified', projectId: 'new-project', name: '新项目',
+      projectRoot: 'C:/workspace/new-project', assetsDir: 'C:/workspace/new-project/workspace',
+      projectRootRelative: 'new-project', assetsDirRelative: 'new-project/workspace',
+      acquisition: 'empty', workspaceGit: 'init', projectGit: 'init', remoteUrl: '', branch: '',
+      localCodePath: '', sourceRepo: 'code',
+      requirementDraft: { title: '初始化订单服务', description: '建立项目骨架', moduleId: 'order', acceptance: '项目可以通过工作台打开' },
+      verification: [], existingManifest: false, manifestPath: '', sourcePath: '', publishStrategy: 'publish', expectedRevision: 'workspace-1',
+    }
+    const plan: ProjectInitPlan = {
+      schemaVersion: 1, initId: 'init-1', expectedRevision: 'workspace-1', planDigest: 'digest-1', createdAt: '',
+      draft,
+      detected: { sourcePath: '', sourceExists: false, sourceIsDirectory: false, manifestPath: '', existingProjectId: '', existingProjectRoot: '', existingAssetsDir: '', hasCode: false, hasWorkspace: false, projectGit: git, assetsGit: git, workspaceGit: git },
+      actions: { create: [], clone: '', preserve: [], never: [] }, warnings: [], blockingIssues: [],
+    }
+    const prepareProjectInit = vi.fn()
+    const executeProjectInit = vi.fn()
+    const store = new WorkbenchStore({
+      workspace: () => ok({ configured: true, workspaceRoot: 'C:/workspace', pythonExecutable: 'python', runtimeRoot: 'runtime', message: '', revision: 'workspace-1', projects: [] }),
+      getProjectInitStatus: () => ok({ initId: 'init-1', state: 'prepared', stage: 'prepared', stages: [], plan, planDigest: 'digest-1', expectedRevision: 'workspace-1', updatedAt: '', error: '', cancelRequested: false }),
+      prepareProjectInit,
+      executeProjectInit,
+    } as unknown as WorkbenchRemote)
+    await store.loadWorkspace()
+    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', source: 'unified', brief: '新建项目', path: '', remoteUrl: '', branch: '', assetsDir: draft.assetsDir })
+    await store.refreshProjectInit('init-1')
+    store.editProjectInitPlan('init-1', { name: '本地项目名', requirementDraft: { title: '本地需求标题' } })
+    const html = renderToStaticMarkup(React.createElement(ProjectInitPanel, { store, services: {} as AgentServices }))
+    expect(html).toContain('aria-label="初始化项目名称"')
+    expect(html).toContain('value="本地项目名"')
+    expect(html).toContain('value="本地需求标题"')
+    expect(html).toContain('本地编辑尚未冻结，不会执行')
+    expect(html).toContain('还原冻结值')
+    expect(html).toMatch(/<button[^>]*aria-label="确认并初始化"[^>]*disabled=""/)
+    expect(prepareProjectInit).not.toHaveBeenCalled()
+    expect(executeProjectInit).not.toHaveBeenCalled()
   })
   it('keeps guided project initialization available without an existing project', async () => {
     const store = new WorkbenchStore({ workspace: () => ok({ configured: true, workspaceRoot: 'C:/empty', projects: [], message: '' }) } as unknown as WorkbenchRemote)
