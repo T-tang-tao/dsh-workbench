@@ -223,6 +223,52 @@ export class WorkbenchStore {
     const dirty = JSON.stringify(next) !== JSON.stringify(frozen)
     this.patchProjectInit({ planEdits: dirty ? next : undefined, planEditsDirty: dirty })
   }
+  /**
+   * 应用本地结构化编辑：以当前冻结版本为并发基线重新冻结计划。
+   * 成功后以服务端重新计算的方案替换右栏展示；失败时保留编辑并显示错误。
+   */
+  async applyProjectInitPlanEdits(initId: string): Promise<boolean> {
+    const workspace = this.state.workspace
+    const session = this.state.projectInit
+    const draft = session?.planEdits
+    const status = session?.status
+    if (!workspace?.configured || !session || session.initId !== initId || !draft || !session.planEditsDirty ||
+      session.executing || session.planInvalidated || !status?.expectedRevision) return false
+    this.patchProjectInit({ executing: true, error: "" })
+    try {
+      // 只提交界面可编辑字段；sourcePath/manifestPath 等派生值由服务端按其规则重新推导，
+      // 避免冻结计划里的旧路径覆盖用户对项目目录的修改。
+      await value(this.api.prepareProjectInit({
+        workspaceRoot: workspace.workspaceRoot,
+        initId,
+        expectedRevision: status.expectedRevision,
+        draft: {
+          mode: draft.mode,
+          projectId: draft.projectId,
+          name: draft.name,
+          projectRoot: draft.projectRoot,
+          assetsDir: draft.assetsDir,
+          acquisition: draft.acquisition,
+          workspaceGit: draft.workspaceGit,
+          projectGit: draft.projectGit,
+          remoteUrl: draft.remoteUrl,
+          branch: draft.branch,
+          localCodePath: draft.localCodePath,
+          sourceRepo: draft.sourceRepo,
+          requirementDraft: draft.requirementDraft,
+        },
+      }))
+      if (this.state.projectInit?.initId === initId) this.patchProjectInit({ planEdits: undefined, planEditsDirty: false })
+      await this.refreshProjectInit(initId)
+      this.notify("方案修改已应用，确认后可执行初始化。")
+      return true
+    } catch (error) {
+      if (this.state.projectInit?.initId === initId) this.patchProjectInit({ error: errorText(error) })
+      return false
+    } finally {
+      if (this.state.projectInit?.initId === initId) this.patchProjectInit({ executing: false })
+    }
+  }
   /** 放弃本地结构化编辑，恢复当前冻结方案的字段值。 */
   resetProjectInitPlanEdits(initId: string): void {
     const session = this.state.projectInit

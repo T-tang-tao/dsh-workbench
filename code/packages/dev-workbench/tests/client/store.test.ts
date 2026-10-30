@@ -312,7 +312,7 @@ describe('shared workbench read model', () => {
     expect(store.getSnapshot().projectInit).toMatchObject({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'unified', executing: false })
     expect(store.getSnapshot().projectDialog).toBeUndefined()
   })
-  it('keeps structured plan edits local, merges requirement fields and blocks execution until reset', async () => {
+  it('merges structured plan edits locally and blocks execution until re-frozen', async () => {
     const executeProjectInit = vi.fn(() => ok(initResult()))
     const prepareProjectInit = vi.fn()
     const { store } = fixture({ executeProjectInit, getProjectInitStatus: () => ok(initStatus()), prepareProjectInit })
@@ -341,6 +341,70 @@ describe('shared workbench read model', () => {
     expect(await store.executeProjectInit('init-1', 'digest-1', 'workspace-1')).toBe(true)
     expect(executeProjectInit).toHaveBeenCalledTimes(1)
     expect(prepareProjectInit).not.toHaveBeenCalled()
+  })
+  it('applies structured plan edits by re-freezing with the current revision', async () => {
+    const editedDraft = initDraft({ name: '本地项目名', requirementDraft: { ...initDraft().requirementDraft, title: '本地需求标题' } })
+    const editedPlan = initPlan({ planDigest: 'digest-2', draft: editedDraft })
+    let prepared = false
+    const prepareProjectInit = vi.fn(() => {
+      prepared = true
+      return ok({
+        initId: 'init-1', planDigest: 'digest-2', expectedRevision: 'workspace-1', plan: editedPlan,
+        draft: editedDraft, detected: editedPlan.detected, warnings: [], blockingIssues: [],
+        mode: 'unified' as const, projectId: 'new-project', state: 'prepared',
+      })
+    })
+    const getProjectInitStatus = vi.fn(() => ok(prepared ? initStatus({ plan: editedPlan, planDigest: 'digest-2' }) : initStatus()))
+    const executeProjectInit = vi.fn(() => ok(initResult()))
+    const { store } = fixture({ prepareProjectInit, getProjectInitStatus, executeProjectInit })
+    await store.loadWorkspace()
+    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/workspace/new-project/workspace' })
+    await store.refreshProjectInit('init-1')
+
+    store.editProjectInitPlan('init-1', { name: '本地项目名', requirementDraft: { title: '本地需求标题' } })
+    expect(await store.executeProjectInit('init-1', 'digest-1', 'workspace-1')).toBe(false)
+    expect(prepareProjectInit).not.toHaveBeenCalled()
+
+    expect(await store.applyProjectInitPlanEdits('init-1')).toBe(true)
+    expect(prepareProjectInit).toHaveBeenCalledWith({
+      workspaceRoot: workspace.workspaceRoot,
+      initId: 'init-1',
+      expectedRevision: 'workspace-1',
+      draft: expect.objectContaining({
+        mode: 'unified',
+        name: '本地项目名',
+        requirementDraft: expect.objectContaining({
+          title: '本地需求标题',
+          description: initDraft().requirementDraft.description,
+        }),
+      }),
+    })
+    // 只提交界面可编辑字段，冻结计划里的派生路径不能覆盖用户的修改。
+    expect(prepareProjectInit.mock.calls[0][0].draft).not.toHaveProperty('sourcePath')
+    expect(prepareProjectInit.mock.calls[0][0].draft).not.toHaveProperty('manifestPath')
+    expect(store.getSnapshot().projectInit).toMatchObject({
+      planEdits: undefined,
+      planEditsDirty: false,
+      status: { planDigest: 'digest-2', plan: { draft: { name: '本地项目名' } } },
+    })
+    expect(await store.executeProjectInit('init-1', 'digest-2', 'workspace-1')).toBe(true)
+    expect(executeProjectInit).toHaveBeenCalledTimes(1)
+  })
+  it('keeps edited draft and surfaces the re-freeze error when apply fails', async () => {
+    const prepareProjectInit = vi.fn(() => Promise.reject(new Error('工作区版本已变化，请刷新后重新准备初始化计划')))
+    const { store } = fixture({ prepareProjectInit, getProjectInitStatus: () => ok(initStatus()) })
+    await store.loadWorkspace()
+    store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'unified', brief: '新建订单服务', path: '', remoteUrl: '', branch: '', assetsDir: 'C:/workspace/new-project/workspace' })
+    await store.refreshProjectInit('init-1')
+    store.editProjectInitPlan('init-1', { projectGit: 'skip' })
+
+    expect(await store.applyProjectInitPlanEdits('init-1')).toBe(false)
+    expect(store.getSnapshot().projectInit).toMatchObject({
+      planEditsDirty: true,
+      planEdits: { projectGit: 'skip' },
+      error: '工作区版本已变化，请刷新后重新准备初始化计划',
+      executing: false,
+    })
   })
   it('clears dirty state when edited fields return to their frozen values', async () => {
     const { store } = fixture({ getProjectInitStatus: () => ok(initStatus()) })

@@ -121,7 +121,7 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
   const result = status?.result
   const [adjusting, setAdjusting] = useState(false)
   const [adjustment, setAdjustment] = useState('')
-  const [working, setWorking] = useState<'adjust' | 'analyze' | 'cancel' | ''>('')
+  const [working, setWorking] = useState<'adjust' | 'analyze' | 'cancel' | 'apply' | ''>('')
   const [localError, setLocalError] = useState('')
   const [localNotice, setLocalNotice] = useState('')
   const [restoredFor, setRestoredFor] = useState('')
@@ -161,6 +161,14 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
   const canEdit = !!plan && status?.state === 'prepared' && !session.executing && !session.planInvalidated && working === ''
   const executable = !!plan && !!status && !session.executing && !session.planInvalidated && !session.planEditsDirty && working === '' && !plan.blockingIssues.length && status.state === 'prepared'
   const editDraft = (patch: ProjectInitDraftPatch) => store.editProjectInitPlan(session.initId, patch)
+  const applyEdits = async () => {
+    setWorking('apply'); setLocalError(''); setLocalNotice('')
+    try {
+      const applied = await store.applyProjectInitPlanEdits(session.initId)
+      if (applied) setLocalNotice('方案修改已应用，核对下方文件与阻塞项后即可确认初始化。')
+    } catch (error) { setLocalError(error instanceof Error ? error.message : String(error)) }
+    finally { setWorking('') }
+  }
   const sendAdjustment = async () => {
     const text = adjustment.trim()
     if (!text) return
@@ -211,10 +219,13 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
       {session.planInvalidated && <div className="twb-init-warning" role="status"><AlertTriangle size={16} /><div><strong>方案正在更新</strong><p>Agent 正在根据调整意见或分析结果更新方案；新方案就绪前不能执行。</p></div></div>}
       {status.state === 'failed' && <div className="twb-init-blocker" role="alert"><AlertTriangle size={16} /><div><strong>上次初始化失败</strong><p>项目尚未创建。请让 Agent 重新检查并生成新方案。</p></div></div>}
       <div className="twb-init-edit-toolbar">
-        <div><strong>可调整项</strong><span>{session.planEditsDirty ? '修改尚未应用，暂不能执行。' : '可调整 Agent 已识别的内容；修改不会自动发送给 Agent。'}</span></div>
-        {session.planEditsDirty && <button disabled={session.executing} onClick={() => store.resetProjectInitPlanEdits(session.initId)}><RotateCcw size={13} />还原方案值</button>}
+        <div><strong>可调整项</strong><span>{session.planEditsDirty ? '有未应用的修改；应用后会重新计算方案。' : '可调整 Agent 已识别的内容；应用后才会重新计算方案。'}</span></div>
+        {session.planEditsDirty && <div className="twb-init-edit-actions">
+          <button className="twb-primary" disabled={session.executing || working !== ''} onClick={() => { void applyEdits() }}>{working === 'apply' ? <><LoaderCircle size={13} className="twb-init-spin" />正在应用…</> : <><Check size={13} />应用修改</>}</button>
+          <button disabled={session.executing || working !== ''} onClick={() => store.resetProjectInitPlanEdits(session.initId)}><RotateCcw size={13} />还原方案值</button>
+        </div>}
       </div>
-      {session.planEditsDirty && <div className="twb-init-dirty" role="status"><AlertTriangle size={16} /><div><strong>修改尚未应用，暂不能执行</strong><p>当前展示仍按原方案计算。还原修改后可继续。</p></div></div>}
+      {session.planEditsDirty && <div className="twb-init-dirty" role="status"><AlertTriangle size={16} /><div><strong>有未应用的修改</strong><p>当前展示仍按原方案计算。点击上方「应用修改」重新冻结方案后即可确认初始化；也可以还原为方案原值。</p></div></div>}
       <div className="twb-init-fields">
         <InitField title="项目名称"><input aria-label="初始化项目名称" value={draft.name} disabled={!canEdit} onChange={event => editDraft({ name: event.target.value })} /></InitField>
         <InitField title="项目标识"><input aria-label="初始化项目标识" value={draft.projectId} disabled={!canEdit} onChange={event => editDraft({ projectId: event.target.value })} /></InitField>
@@ -230,15 +241,14 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
         <InitField title="本地代码目录" wide><input aria-label="初始化本地代码目录" value={draft.localCodePath} disabled={!canEdit} spellCheck={false} onChange={event => editDraft({ localCodePath: event.target.value })} /></InitField>
       </div>
       <section className="twb-init-requirement twb-init-requirement-editor">
-        <div><h4>第一条需求草稿</h4><Badge tone="purple">草稿</Badge></div>
-        <div className="twb-init-fields">
+        <div className="twb-init-requirement-head"><h4>第一条需求草稿</h4><Badge tone="purple">草稿</Badge></div>
+        <div className="twb-init-fields twb-init-requirement-fields">
           <InitField title="需求标题"><input aria-label="初始化需求标题" value={draft.requirementDraft.title} disabled={!canEdit} onChange={event => editDraft({ requirementDraft: { title: event.target.value } })} /></InitField>
           <InitField title="模块标识"><input aria-label="初始化需求模块标识" value={draft.requirementDraft.moduleId} disabled={!canEdit} onChange={event => editDraft({ requirementDraft: { moduleId: event.target.value } })} /></InitField>
-          <InitField title="需求描述" wide><textarea aria-label="初始化需求描述" rows={3} value={draft.requirementDraft.description} disabled={!canEdit} onChange={event => editDraft({ requirementDraft: { description: event.target.value } })} /></InitField>
-          <InitField title="验收要点" wide><textarea aria-label="初始化需求验收要点" rows={3} value={draft.requirementDraft.acceptance} disabled={!canEdit} onChange={event => editDraft({ requirementDraft: { acceptance: event.target.value } })} /></InitField>
+          <InitField title="需求描述" wide><textarea className="twb-init-prose" aria-label="初始化需求描述" rows={4} placeholder="说明要解决的问题、目标用户与核心范围。" value={draft.requirementDraft.description} disabled={!canEdit} onChange={event => editDraft({ requirementDraft: { description: event.target.value } })} /></InitField>
+          <InitField title="验收要点" wide><textarea className="twb-init-prose" aria-label="初始化需求验收要点" rows={4} placeholder="每行写一条可验证的验收条件，例如：项目可通过工作台打开。" value={draft.requirementDraft.acceptance} disabled={!canEdit} onChange={event => editDraft({ requirementDraft: { acceptance: event.target.value } })} /></InitField>
         </div>
       </section>
-      {session.planEditsDirty && <p className="twb-init-stale-note">方案修改尚未生效。</p>}
       <div className="twb-init-plan-file-grid">
         <FileList title="将创建" items={plan.actions.create} empty="没有计划创建的文件。" />
         <FileList title="将下载" items={plan.actions.clone ? [plan.actions.clone] : []} empty="不会下载代码。" />
@@ -257,7 +267,7 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
     {adjusting && <section className="twb-init-adjust"><label htmlFor={`project-init-adjust-${session.initId}`}>要调整什么？</label><textarea id={`project-init-adjust-${session.initId}`} rows={4} value={adjustment} placeholder="例如：文档目录独立管理；先不拉取代码；调整项目名称或目录。" onChange={event => setAdjustment(event.target.value)} /><div><button disabled={!adjustment.trim() || working === 'adjust'} onClick={() => { void sendAdjustment() }}><Send size={14} />{working === 'adjust' ? '正在发送…' : '发送调整意见'}</button><button disabled={working === 'adjust'} onClick={() => setAdjusting(false)}>收起</button></div></section>}
 
     <div className="twb-init-actions">
-      <button className="twb-primary twb-init-execute" aria-label="确认并初始化" disabled={!executable} onClick={() => { if (plan && status) void store.executeProjectInit(session.initId, plan.planDigest, status.expectedRevision) }}>{session.executing || status?.state === 'running' ? <><LoaderCircle size={15} className="twb-init-spin" />正在初始化…</> : status?.state === 'completed' ? <><Check size={15} />已完成</> : status?.state === 'cancelled' ? <><X size={15} />已取消</> : <><Check size={15} />确认并初始化</>}</button>
+      <button className="twb-primary twb-init-execute" aria-label="确认并初始化" title={session.planEditsDirty ? '请先点击「应用修改」' : undefined} disabled={!executable} onClick={() => { if (plan && status) void store.executeProjectInit(session.initId, plan.planDigest, status.expectedRevision) }}>{working === 'apply' ? <><LoaderCircle size={15} className="twb-init-spin" />正在应用修改…</> : session.planEditsDirty ? <><AlertTriangle size={15} />先应用修改</> : session.executing || status?.state === 'running' ? <><LoaderCircle size={15} className="twb-init-spin" />正在初始化…</> : status?.state === 'completed' ? <><Check size={15} />已完成</> : status?.state === 'cancelled' ? <><X size={15} />已取消</> : <><Check size={15} />确认并初始化</>}</button>
       <button disabled={session.executing || working !== ''} onClick={() => setAdjusting(value => !value)}><RefreshCw size={14} />调整方案</button>
       <button disabled={session.executing || working !== ''} onClick={() => { void analyzeOnly() }}><Bot size={14} />{working === 'analyze' ? '正在发送…' : '仅分析'}</button>
       <button className="twb-danger" disabled={session.executing || working === 'cancel' || terminal(status?.state)} onClick={() => { void cancel() }}><Square size={13} />{working === 'cancel' ? '正在取消…' : '取消初始化'}</button>

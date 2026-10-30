@@ -408,7 +408,7 @@ describe('domain navigation', () => {
     expect(legacyPanels.every(panel => domainDefinition(panel.domain).sections.some(section => section.id === panel.section))).toBe(true)
     expect(render(store, 'testing', 'analysis')).toContain('环境与配置检查')
   })
-  it('renders structured local plan editing and blocks execution while edits are unfrozen', async () => {
+  it('offers apply for structured plan edits and enables execution after re-freezing', async () => {
     const git = { isRepository: false, dirty: null, branch: '' }
     const draft: ProjectInitDraft = {
       mode: 'unified', projectId: 'new-project', name: '新项目',
@@ -425,11 +425,21 @@ describe('domain navigation', () => {
       detected: { sourcePath: '', sourceExists: false, sourceIsDirectory: false, manifestPath: '', existingProjectId: '', existingProjectRoot: '', existingAssetsDir: '', hasCode: false, hasWorkspace: false, projectGit: git, assetsGit: git, workspaceGit: git },
       actions: { create: [], clone: '', preserve: [], never: [] }, warnings: [], blockingIssues: [],
     }
-    const prepareProjectInit = vi.fn()
+    let prepared = false
+    const appliedDraft: ProjectInitDraft = { ...draft, name: '本地项目名', requirementDraft: { ...draft.requirementDraft, title: '本地需求标题' } }
+    const appliedPlan: ProjectInitPlan = { ...plan, planDigest: 'digest-2', draft: appliedDraft }
+    const prepareProjectInit = vi.fn(() => {
+      prepared = true
+      return ok({
+        initId: 'init-1', planDigest: 'digest-2', expectedRevision: 'workspace-1', plan: appliedPlan,
+        draft: appliedDraft, detected: appliedPlan.detected, warnings: [], blockingIssues: [],
+        mode: 'unified' as const, projectId: 'new-project', state: 'prepared',
+      })
+    })
     const executeProjectInit = vi.fn()
     const store = new WorkbenchStore({
       workspace: () => ok({ configured: true, workspaceRoot: 'C:/workspace', pythonExecutable: 'python', runtimeRoot: 'runtime', message: '', revision: 'workspace-1', projects: [] }),
-      getProjectInitStatus: () => ok({ initId: 'init-1', state: 'prepared', stage: 'prepared', stages: [], plan, planDigest: 'digest-1', expectedRevision: 'workspace-1', updatedAt: '', error: '', cancelRequested: false }),
+      getProjectInitStatus: () => ok({ initId: 'init-1', state: 'prepared', stage: 'prepared', stages: [], plan: prepared ? appliedPlan : plan, planDigest: prepared ? 'digest-2' : 'digest-1', expectedRevision: 'workspace-1', updatedAt: '', error: '', cancelRequested: false }),
       prepareProjectInit,
       executeProjectInit,
     } as unknown as WorkbenchRemote)
@@ -437,15 +447,26 @@ describe('domain navigation', () => {
     store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: 'C:/workspace', source: 'unified', brief: '新建项目', path: '', remoteUrl: '', branch: '', assetsDir: draft.assetsDir })
     await store.refreshProjectInit('init-1')
     store.editProjectInitPlan('init-1', { name: '本地项目名', requirementDraft: { title: '本地需求标题' } })
-    const html = renderToStaticMarkup(React.createElement(ProjectInitPanel, { store, services: {} as AgentServices }))
+    let html = renderToStaticMarkup(React.createElement(ProjectInitPanel, { store, services: {} as AgentServices }))
     expect(html).toContain('aria-label="初始化项目名称"')
     expect(html).toContain('value="本地项目名"')
     expect(html).toContain('value="本地需求标题"')
-    expect(html).toContain('修改尚未应用，暂不能执行')
+    expect(html).toContain('twb-init-requirement-head')
+    expect(html).toContain('twb-init-requirement-fields')
+    expect(html).toContain('有未应用的修改')
+    expect(html).toContain('应用修改')
     expect(html).toContain('还原方案值')
     expect(html).toMatch(/<button[^>]*aria-label="确认并初始化"[^>]*disabled=""/)
+    expect(html).toContain('请先点击')
     expect(prepareProjectInit).not.toHaveBeenCalled()
     expect(executeProjectInit).not.toHaveBeenCalled()
+
+    expect(await store.applyProjectInitPlanEdits('init-1')).toBe(true)
+    expect(prepareProjectInit).toHaveBeenCalledTimes(1)
+    html = renderToStaticMarkup(React.createElement(ProjectInitPanel, { store, services: {} as AgentServices }))
+    expect(html).not.toContain('有未应用的修改')
+    expect(html).not.toContain('应用修改')
+    expect(html).not.toMatch(/<button[^>]*aria-label="确认并初始化"[^>]*disabled=""/)
   })
   it('keeps guided project initialization available without an existing project', async () => {
     const store = new WorkbenchStore({ workspace: () => ok({ configured: true, workspaceRoot: 'C:/empty', projects: [], message: '' }) } as unknown as WorkbenchRemote)
