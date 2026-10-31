@@ -7,6 +7,7 @@ import type { SubprocessHandle, SubprocessSpawnSpec } from '@deepseek-ai/dsh-sub
 import type { LogView, RunRequest, TaskView } from '../shared/api.ts'
 import { runCommand } from './command.ts'
 import type { RuntimeConfig } from './command.ts'
+import { callerSessionId } from './call-session.ts'
 import { workspaceIdentity } from './project-operations.ts'
 
 export interface StoredTask extends TaskView { config: RuntimeConfig; logPath: string; cancelRequested: boolean }
@@ -62,6 +63,8 @@ export class TaskManager {
     return !!this.active&&workspaceIdentity(this.active.workspaceRoot)===workspaceIdentity(workspaceRoot)&&this.active.projectId===projectId
   }
   async start(request:RunRequest,configOverride?:RuntimeConfig):Promise<TaskView> {
+    // 会话归属在入口同步读取：调用方会话只在这一层可见，落盘后才能判断该记录是否还该展示。
+    const sessionId=callerSessionId()
     await this.ready
     if(this.closing)throw new Error('Workbench is stopping')
     if(this.active)throw new Error(`busy: task ${this.active.taskId} is still active`)
@@ -76,7 +79,7 @@ export class TaskManager {
     this.active=slot
     const command=runCommand(config,request,runId)
     const logPath=join(config.workspaceRoot,'.dev-workbench','logs',`${taskId}.log`)
-    const task:StoredTask={taskId,runId,projectId:request.projectId,env:request.env,suite:request.suite,status:'starting',createdAt:new Date().toISOString(),finishedAt:'',outputDir:request.output??'',workspaceRoot:config.workspaceRoot,archiveComplete:false,effectivePass:false,message:'Starting',exitCode:null,command,config,logPath,cancelRequested:false}
+    const task:StoredTask={taskId,runId,projectId:request.projectId,env:request.env,suite:request.suite,status:'starting',createdAt:new Date().toISOString(),finishedAt:'',outputDir:request.output??'',workspaceRoot:config.workspaceRoot,archiveComplete:false,effectivePass:false,message:'Starting',exitCode:null,command,config,logPath,cancelRequested:false,...(sessionId?{sessionId}:{})}
     slot.completion=this.launch(task,request,slot)
     // Completion errors are recorded; this observer prevents an abandoned rejection.
     void slot.completion.catch(()=>{})

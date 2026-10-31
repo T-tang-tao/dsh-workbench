@@ -10,8 +10,8 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 
 /** Handoff roles: the testing, requirement-analysis and read-only project-initialization presets. */
 export type AgentPreset = 'dev-workbench' | 'requirement-engineer' | 'project-init'
-/** Requirement writing modes; only these three are offered by the requirement page. */
-export type RequirementMode = 'create' | 'refine' | 'review'
+/** Requirement writing modes; only these are offered by the requirement page. */
+export type RequirementMode = 'create' | 'refine' | 'review' | 'activate' | 'impact'
 
 export interface AgentContext {
   workspaceRoot: string
@@ -26,6 +26,12 @@ export interface AgentContext {
   moduleId?: string
   moduleIsNew?: boolean
   mode?: RequirementMode
+  /** 启用模式：工程师在页面上确认的评审结论。 */
+  reviewConclusion?: 'passed' | 'conditional' | 'returned'
+  reviewer?: string
+  reviewNotes?: string
+  /** 需求级「不需要开发」：impact 模式要落盘的目标值，module 需要改代码，none 只改文档或配置。 */
+  codeImpact?: 'module' | 'none'
   /** 用户原话。需求模式下原样传给 Agent，禁止改写后再当作需求正文。 */
   intent?: string
   risk?: string
@@ -58,6 +64,13 @@ const MODE_LABELS: Record<RequirementMode, string> = {
   create: '新建需求（只新增 status: draft 条目）',
   refine: '完善现有 draft 需求（可改字段，不改 ID）',
   review: '发起需求评审（只准备评审材料，不改正文）',
+  activate: '评审落盘并启用为基线需求（不改正文与 AC）',
+  impact: '调整需求是否需要开发（只改 code_impact，不改正文与 AC）',
+}
+const REVIEW_CONCLUSION_LABELS: Record<'passed' | 'conditional' | 'returned', string> = {
+  passed: '通过',
+  conditional: '有条件通过',
+  returned: '退回草稿',
 }
 export type AgentServices = Pick<Context, 'workspaces' | 'sessions' | 'uiWorkspace'>
 export interface AgentReceipt { sessionId: string; accepted: true }
@@ -75,6 +88,11 @@ export function buildAgentPrompt(context: AgentContext): string {
       ? `目标模块：${context.moduleId}${context.moduleIsNew ? '（新建模块，需同时更新 modules、模块索引表与新目录 README）' : ''}`
       : context.preset === 'requirement-engineer' ? '目标模块：未指定，先读模块索引并与用户确认归属' : '',
     context.mode ? `写作模式：${MODE_LABELS[context.mode]}` : '',
+    context.mode === 'activate' && context.reviewConclusion
+      ? `评审结论：${REVIEW_CONCLUSION_LABELS[context.reviewConclusion]}${context.reviewer ? `；评审人：${context.reviewer}` : '；评审人未填写，按待确认处理'}`
+      : '',
+    context.reviewNotes ? `评审依据与遗留项：\n${context.reviewNotes}` : '',
+    context.codeImpact ? `代码影响（code_impact）：${context.codeImpact === 'none' ? 'none（不需要开发，只改文档或配置）' : 'module（需要改代码）'}` : '',
     context.risk ? `风险级别：${context.risk}` : '',
     context.intent ? `用户意图（原始表述，不得改写）：\n${context.intent}` : '',
     context.moduleOptions?.length ? `可选模块：${context.moduleOptions.join('、')}` : '',
@@ -115,6 +133,12 @@ export function buildAgentPrompt(context: AgentContext): string {
       : '',
     context.preset === 'requirement-engineer' && context.moduleAction
       ? '本轮只做模块维护：先给模块结构/迁移方案，用户确认后再改文件；保留需求 ID 与 active 正文，新增需求一律 draft。'
+      : '',
+    context.preset === 'requirement-engineer' && context.mode === 'activate'
+      ? '本轮只做评审落盘与状态启用：把评审结论登记到目标模块 README 的评审表（需求 ID / 评审人 / 日期 / 结论 / 依据 / 遗留项），把 requirements.yaml 对应需求 status 改为 active 并在 changes 追加 activated；结论为退回时保持 draft 并追加 returned。不得修改需求正文与 AC，不得改动其他需求。完成后运行审计与需求机检，errors 为空且 0 FAIL 才能报告完成。'
+      : '',
+    context.preset === 'requirement-engineer' && context.mode === 'impact'
+      ? '本轮只调整是否需要开发：把 requirements.yaml 对应需求的 code_impact 改为上面给定的值（none 表示不需要开发，直接从需求进入测试），在 changes 追加一条 updated 记录并写明改动理由；不得修改需求正文、AC、状态与其他需求，不得借机调整 traceability 阈值。完成后运行审计与需求机检，errors 为空且 0 FAIL 才报告完成。'
       : '',
     context.preset === 'requirement-engineer' && context.batchRequirements?.length
       ? '本轮批量起草需求：逐条保留用户原意，第一轮只输出草稿，确认后再落盘；不得合并条目或改写意图。'

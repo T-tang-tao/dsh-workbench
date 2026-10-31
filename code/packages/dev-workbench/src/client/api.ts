@@ -3,7 +3,7 @@ import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChu
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite } from '../shared/api.js'
 import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
 import type {} from '../shared/errors.js'
-import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, CockpitView } from '../shared/api.js'
+import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, CockpitView } from '../shared/api.js'
 
 /** Structural face checked against the generated Remote namespace at the composition boundary. */
 export interface WorkbenchRemote {
@@ -30,6 +30,7 @@ export interface WorkbenchRemote {
   migrateProjects(request: ProjectMigrateRequest): Promise<RemoteResult<ProjectMigrateResult>>
   updateWorkspaceConfig(request: WorkspaceConfigWrite): Promise<RemoteResult<WorkspaceView>>
   project(projectId: string): Promise<RemoteResult<ProjectView>>
+  saveProjectSettings(request: ProjectSettingsWrite): Promise<RemoteResult<ProjectView>>
   assets(projectId: string): Promise<RemoteResult<AssetView>>
   overview(request: { projectIds: string[] }): Promise<RemoteResult<OverviewView>>
   cockpit(): Promise<RemoteResult<CockpitView>>

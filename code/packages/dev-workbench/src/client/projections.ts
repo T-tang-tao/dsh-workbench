@@ -11,11 +11,14 @@ export function requirementCoverage(requirement: RequirementRow): { linked: bool
   const coveredCriteria = requirement.acceptanceCriteria.filter(item => item.caseIds.length > 0).length
   return { linked: requirement.caseIds.length > 0, criteria, coveredCriteria, complete: requirement.caseIds.length > 0 && (!criteria || coveredCriteria === criteria) }
 }
+/** 生命周期分桶：只有草稿与基线是本工作台动作产生的两个状态，其余归到「其他状态」。 */
+export function lifecycleOf(status: string): string { const value = (status || 'draft').toLowerCase(); return value === 'active' || value === 'draft' ? value : 'other' }
 export function filterRequirements(items: readonly RequirementRow[], filter: ViewFilter): RequirementRow[] {
   return items.filter(item => {
     if (!matchesQuery([item.id, item.title, item.description, item.caseIds.join(' ')], filter.query)) return false
     if (filter.module && !matchesModule(item.module, filter.module)) return false
     if (filter.priority && filter.priority !== item.risk) return false
+    if (filter.lifecycle && lifecycleOf(item.status) !== filter.lifecycle) return false
     if (!filter.status) return true
     const complete = requirementCoverage(item).complete
     return filter.status === 'gap' ? !complete : complete

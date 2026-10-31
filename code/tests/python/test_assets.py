@@ -130,6 +130,32 @@ def test_assets_tolerates_malformed_change_log_with_warnings_only(asset_project)
     assert "changes 第 2 条" in joined
 
 
+def _set_requirement_code_impact(asset_project, requirement_id, value):
+    """在需求台账上给指定需求写 code_impact，用于验证需求级投影。"""
+    path = asset_project[1] / "docs/requirements.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for row in data["requirements"]:
+        if row["requirement_id"] == requirement_id:
+            row["code_impact"] = value
+    write_yaml(path, data)
+
+
+def test_assets_projects_requirement_code_impact_with_module_default(asset_project):
+    process = call_assets(asset_project)
+    assert process.returncode == 0, process.stderr
+    view = json.loads(process.stdout)
+    # 未写 code_impact 的需求一律按 module（需要研发改动）投影。
+    assert [row["codeImpact"] for row in view["requirements"]] == ["module", "module", "module"]
+
+    _set_requirement_code_impact(asset_project, "DEMO-DATA-001", " none ")
+    process = call_assets(asset_project)
+    assert process.returncode == 0, process.stderr
+    view = json.loads(process.stdout)
+    impact = {row["id"]: row["codeImpact"] for row in view["requirements"]}
+    assert impact == {"DEMO-AUTH-001": "module", "DEMO-DATA-001": "none", "DEMO-AUTH-002": "module"}
+    assert view["errors"] == []
+
+
 def test_assets_without_change_log_reports_empty_list(asset_project):
     process = call_assets(asset_project)
     assert process.returncode == 0, process.stderr
@@ -145,6 +171,7 @@ def test_assets_exposes_real_requirements_design_steps_and_full_manifest_defects
     assert view["projectId"] == "demo"
     assert view["requirements"][0] == {
         "id": "DEMO-AUTH-001", "title": "登录", "description": "合法账号可以登录", "module": "auth", "risk": "high", "status": "active",
+        "codeImpact": "module",
         "source": "https://example.test/req/1", "caseIds": ["demo_auth_login_01"], "updatedAt": "",
         "acceptanceCriteria": [{"id": "DEMO-AUTH-001-AC-001", "text": "进入工作台", "caseIds": ["demo_auth_login_01"]}],
     }
@@ -205,6 +232,20 @@ def test_assets_without_proposals_ledger_stays_quiet(asset_project):
     assert not any("proposals.yaml" in message for message in view["warnings"])
 
 
+def test_assets_quality_gates_share_the_catalog_definition(asset_project):
+    """门禁与审计/状态报告同源：资产快照直接带 catalog.apply_gates 的失败项，页面不复算阈值。"""
+    from dev_workbench.assets import asset_view
+    from runner.project import project_context
+    from workbench.catalog import apply_gates, audit
+
+    project = asset_project[1]
+    view = asset_view(project_context(project))
+    expected = apply_gates(audit(project), project)
+    assert view["qualityGates"]["failures"] == expected
+    # 夹具里 DEMO-DATA-001 是高风险 active 且零用例：门禁必须报出来，而不是悄悄通过。
+    assert any("DEMO-DATA-001" in message for message in expected)
+
+
 def test_api_only_requirement_coverage_matches_project_and_module_without_covering_acceptance_criteria(asset_project):
     from runner.project import project_context
     from dev_workbench.assets import asset_view
@@ -252,6 +293,37 @@ def test_project_coverage_retains_active_deferred_audit_denominator(asset_projec
     assert view["requirements"][-1]["caseIds"] == []
     assert auth["requirements"] == 1
     assert auth["coveredRequirements"] == 1
+
+
+def test_audit_without_declared_traceability_keeps_draft_out_of_the_denominator(asset_project):
+    """未声明 traceability.coverage_statuses 时按规格默认只把 active 计入分母。"""
+    from workbench.catalog import audit
+
+    project = asset_project[1]
+    path = project / "docs/requirements.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data.pop("traceability")
+    data["requirements"].append({
+        "requirement_id": "DEMO-AUTH-003", "title": "未评审草稿", "module_id": "auth", "risk": "low",
+        "status": "draft", "acceptance_criteria": [{"ac_id": "DEMO-AUTH-003-AC-001", "text": "待评审确认", "status": "draft"}],
+    })
+    write_yaml(path, data)
+
+    report = audit(project)
+
+    assert report["errors"] == []
+    assert report["coverage_policy"]["coverage_statuses"] == ["active"]
+    assert report["summary"]["requirements"] == 4
+    assert report["summary"]["requirement_denominator"] == 2
+    assert report["summary"]["acceptance_criteria_denominator"] == 2
+    assert {row["requirement_id"]: row["included"] for row in report["matrix"]} == {
+        "DEMO-AUTH-001": True,
+        "DEMO-DATA-001": True,
+        "DEMO-AUTH-002": False,
+        "DEMO-AUTH-003": False,
+    }
+    draft = next(row for row in report["matrix"] if row["requirement_id"] == "DEMO-AUTH-003")
+    assert draft["exclusion_reason"] == "status excluded by coverage_statuses"
 
 
 def test_functional_design_links_cover_requirements_without_counting_as_automation(asset_project):

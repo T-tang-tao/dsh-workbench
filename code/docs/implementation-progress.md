@@ -2,7 +2,7 @@
 title: 开发工作台实施记录
 type: implementation-ledger
 created: 2026-10-21
-updated: 2026-10-29
+updated: 2026-10-31
 status: active
 ---
 
@@ -871,3 +871,424 @@ order-center 资产项目（prefix `ORDER_CENTER`）接入后，驾驶舱出现�
 - **侧栏「项目配置」页承载全部配置**：宿主连接设置（资产工作区 = `project`，回显解析为 `F:\AgentWork\dsh-base\project`；Python 解释器 = `python`）、工作区默认项（默认项目、默认项目目录 = `.`，修订 `b8046d6bb6a0`）、存量项目迁移、已登记项目 (`dsh-workbench`，项目根 `F:\AgentWork\dsh-base\project\dsh-workbench`)、环境管理 (`selftest`) 均可见。
 - **保存往返**：把 Python 解释器改成 `python.exe` 并保存 → 宿主配置落盘到 test Profile 的 `cordis.patch.yml`（`pythonExecutable: python.exe`），页面状态回到「已与宿主配置同步」；改回 `python` 再保存 → 该文件恢复原样（值等于插件默认值时宿主不再保留覆盖项）。
 - **工作区未配置时仍可自救**：把资产工作区改成 `project-missing-check` 保存 → 「项目配置」页照常打开并显示「宿主连接设置」卡片与解析后的绝对路径，未被「尚未配置测试资产工作区」空状态挡住；此时其他子页显示空状态并引导「请在侧栏「项目配置」中维护资产工作区目录与 Python 解释器。」，错误信息带绝对清单路径。验收后已改回 `project`。
+
+## 2026-10-31 工作台主流程 M1：需求状态闭环与生命周期展示
+
+用户反馈（2026-10-31）：需求确认后同时面对「整理产品文档 / 结合需求做测试与验收 / 开发」，「假如不需要开发呢」，从需求到产品需求的状态不知道怎么处理，导航里需求是否该排第二。诊断与方案记录在 `docs/superpowers/plans/2026-10-31-workflow-stage-gate.md`（方案 A：阶段门 + 需求状态闭环 + 按流程重排导航，分 M1/M2/M3）。本轮只交付 M1。
+
+### 一、需求状态闭环
+
+- `src/client/agent.ts`：`RequirementMode` 增加 `activate`；`AgentContext` 增加 `reviewConclusion` / `reviewer` / `reviewNotes`；新增 `REVIEW_CONCLUSION_LABELS`；`buildAgentPrompt` 增加评审结论行与 activate 铁律段（在模块 README 评审表登记六列、`status` 改 `active` 并在 `changes` 追加 `activated`；结论为退回则保持 `draft` 并追加 `returned`；不得改正文与 AC；audit `errors` 为空且机检 0 FAIL）。
+- `src/client/requirementTasks.ts`：新增 activate 载荷；`intent` 改为可选（该模式不写正文）。
+- 新增 `src/client/modules/RequirementActivateDialog.tsx`：评审结论三选（通过 / 有条件通过 / 退回草稿）、评审人可空、评审依据与遗留项（非「通过」时必填才允许提交）。
+- `src/client/modules/Requirements.tsx`：draft 行加「评审并启用」并置为主按钮，active 行改为「重新评审」；此前只有「发起变更 / 完善此需求」，页面没有把评审结论落盘的出口。
+
+### 二、生命周期展示与筛选
+
+- 需求行摘要新增生命周期徽章（`draft` 草稿、`active` 基线，`pending` / `blocked` / `deferred` 原样展示）。
+- `src/client/ui.tsx` 的通用 `Filters` 增加可选 `statusLabel` 与 `extra`，签名向后兼容（6 个模块复用，不动既有调用）。
+- 需求页修掉了一直错位的筛选语义：覆盖率筛选改名「覆盖情况」，另加页面本地的「生命周期」筛选且不进 `ViewFilter`，避免 `filterRequirements` 两个维度混用。
+
+### 三、覆盖率分母口径
+
+- `runtime/workbench/catalog.py:521-524`：`_DEFAULT_GATES["coverage_statuses"]` 由 `["active","pending","blocked","draft"]` 改为 `["active"]`，与规格「draft 不进分母」一致；项目显式声明的 `traceability.coverage_statuses` 仍优先，非法声明回退到新默认值。
+- `templates/projects/_template/docs/功能模块/requirements.yaml:17`：模板显式声明同步改为 `[active]`，否则新建项目会用旧口径绕过默认值。
+- `tests/python/test_assets.py`：新增 `test_audit_without_declared_traceability_keeps_draft_out_of_the_denominator`，走真实 `workbench.catalog.audit()` 断言 `coverage_policy`、分母与 matrix 的 included 标记；把默认值改回旧四状态时该测试立即红。
+
+### 四、规格与测试
+
+- `docs/modules/workbench.md` 新增「需求状态闭环与生命周期展示（2026-10-31）」：唯一启用入口、落盘契约（不新增 Host 写工具，写文件仍走 Agent 通道）、展示与筛选、概览口径、分母默认值、不在本节范围的项；同步更新 :29 状态流转段与「页面及 Agent」需求列表行。
+- `tests/client/modules.test.ts` 新增 4 条：activate 任务载荷、退回保持 draft + returned、需求页生命周期徽章与「评审并启用」、筛选标签与概览口径。
+
+### 五、验证
+
+- `pnpm verify`（cwd `code/`）→ exit 0：typecheck + 25 个测试文件 **262 项** + build + `check-client`。
+- `python -X utf8 -m pytest tests/python/test_assets.py -q` → **55 passed**；同轮独立全量 `python -m pytest tests/python -q` → **467 passed, 1 skipped**。
+- `pnpm pack:plugin` → `tmp/workflow-stage-gate/artifacts/dsh-dev-workbench.tgz`；`node tools/check-package.mjs` → `package: 237 files, 10 Skills; 0 errors`。
+
+### 六、部署与真实 Web 验收
+
+- 停旧启新：停旧实例 PID 28124（含 `cmd.exe` 父进程 14948）→ `dsh plugin --profile test remove/add` → 3094 重启（新实例 PID 28160；为取访问 token 又带 `-RedirectStandardOutput` 重启一次，token 只留在启动日志）。
+- 安装包与源码构建 SHA256 一致：`lib/client.js` `F96F8160C3C9…`、`lib/host.js` `09FC24C5…`。
+- HTTP 三判据：无 token `GET /` → **401**；带 token → **303** 并下发 Cookie；带 Cookie `GET /` → **200**、39,012 字节、含 `dsh-dev-workbench/client.js`。
+- 浏览器（Playwright，`pageerror` 0）：需求列表 49 行，生命周期徽章 **4 基线 / 20 草稿**；「按生命周期筛选」选项为「全部生命周期 / 草稿（待评审启用）/ 基线（已启用）/ 其他状态」，切换后行数 49 → 41 → 9；active 行按钮「准备关联用例执行 / 方案审阅 / 发起变更 / 重新评审 / 让 Agent 补齐此需求」，draft 行按钮「准备关联用例执行 / 方案审阅 / 完善此需求 / 评审并启用 / 让 Agent 补齐此需求」；弹窗三字段齐全，默认「通过」可提交、切「退回草稿」后提交禁用、填依据后恢复、取消可关闭；项目概览需求卡为「基线 4 · 待评审启用 20 · 验收标准覆盖 4/4」。
+- 未在真实页面提交一次 activate 任务（会消耗模型额度并改写台账）；按钮到任务的载荷由 `tests/client/modules.test.ts` 覆盖，该路径保持 `runtime-unverified`。
+
+### 七、未做
+
+- M2「当前阶段 + 下一步」行动卡、M3 导航重排与「不需要开发」分支均未开始；M1 只解决「需求怎么变成基线」与状态可见性，项目概览仍无阶段引导。
+- M2 完成后：项目概览已有阶段门与唯一主按钮；导航重排与「不需要开发」显式开关仍未开始。
+
+## 2026-10-31 工作台主流程 M2：项目概览的阶段门行动卡
+
+### 一、要解决的问题
+
+用户原话里的三条：「确定好之后开始有 2 个 1，一个整理产品文档，一个结合需求做测试验收」，「假设我是开发就需要开发，但假如我不需要开发呢」，「从需求到产品需求的状态怎么处理」。M1 补上了需求状态的唯一出口，但页面上仍然只看到七个统计指标和一堆风险条目：从哪一步开始、这一步做完下一步点哪里、这个项目到底要不要开发，全靠使用者自己拼。
+
+### 二、改动
+
+- `src/client/stages.ts`（新增）：`stageProgress(assets: AssetView | undefined): StageProgress` 纯函数，把项目资产快照合成六阶段（S1 需求起草 / S2 需求基线 / S3 方案与开发 / S4 功能用例 / S5 执行与验收 / S6 缺陷与交付），返回 `{ current, headline, detail, action, steps }`。不发起请求、不写文件、不新增台账。
+- S3 用宽松门：`openProposals === 0` 即视为这个项目不需要开发，标 `skipped` 直接进 S4；不要求「每条需求都有已采纳方案」，否则永远卡在方案阶段，正好复现用户的抱怨。
+- S5/S6 恒为 `unknown`（「待确认」）：执行结果与版本测试计划都不在项目资产快照里，宁可说不知道，也不臆造阶段结论；`errors` 非空或资产未加载时整卡只显示「数据不可用」，不给阶段、不给主按钮。
+- `src/client/projections.ts` 新增 `lifecycleOf(status)`，`filterRequirements` 增加可选 `lifecycle` 维度（`draft` / `active` / 其余 `other`）；`src/client/store.ts` 的 `ViewFilter` 增加可选 `lifecycle`。不传时行为与改动前完全一致，`projections.test.ts` 既有字面量无需改动。
+- `src/client/modules/Requirements.tsx`：生命周期筛选从页面本地 `useState` 改为读 `filter.lifecycle` 并写回 `store.setViewFilter`，`lifecycleOf` 从页面尾部迁到 `projections.ts`。这样阶段卡的主按钮可以直接把需求列表收到草稿桶。
+- `src/client/modules/Dashboard.tsx`：概览头部之下、统计之上插入一张「当前阶段与下一步」卡（`aria-label="当前阶段与下一步"`）——当前状态一句、原因一句、唯一主按钮（`aria-label="当前阶段下一步：…"`，文案带条数）、六阶段进度带（`aria-current="step"`，`skipped` 标「可跳过」、`unknown` 标「待确认」）；`startStage(action)` 先写 `ViewFilter.lifecycle`（仅当按钮声明 `lifecycle`）再复用既有 `drill()`。
+- `src/client/styles.css`：追加 `.twb-stage-card` / `.twb-stage-strip` / `.twb-stage-<state>` / `.twb-stage-note` 等样式，跳过与待确认用虚线边框区分「没做」与「不知道」。
+- `docs/modules/workbench.md`：新增「项目主流程与阶段门（2026-10-31）」一节（六阶段定义、S3 宽松门、唯一出口与不做页头常驻的理由、主按钮契约、不臆造结论、不在本节范围）；同时把上一节「生命周期筛选是页面状态，不进 ViewFilter」改成交代 `ViewFilter.lifecycle` 的真实口径。
+
+### 三、测试
+
+- `tests/client/stages.test.ts`（新增 7 条）：无需求停在起草 / 非 active 需求进基线且按钮带 `lifecycle: 'draft'` / 有待定稿方案进方案阶段 / 无待定稿方案时方案阶段标 `skipped` 并进用例 / `summary` 缺 `openProposals` 时回退快照计数 / 有未评审用例时按钮带 `review: true` / 评审完停在执行且执行与交付为 `unknown` / 资产损坏或未加载时「数据不可用」且无按钮。
+- `tests/client/projections.test.ts`（新增 1 条）：`lifecycle` 与覆盖率筛选互不干扰，不传时结果不变。
+- `tests/client/modules.test.ts`（新增 3 条）：概览阶段卡存在且只有一个主按钮、文案含「待确认」；`store.setViewFilter('requirements', { lifecycle: 'draft' })` 后需求页筛选器渲染为选中草稿（阶段按钮的写路径可见）；资产 `errors` 时显示「数据不可用」且不出现主按钮。
+
+### 四、验证
+
+- `pnpm verify`（cwd `code/`）→ exit 0：typecheck + **26 个测试文件 / 273 项**（M1 后为 25 / 262，新增 11 项）+ build + `check-client`（`client delivery: ModuleLoader activation and stylesheet cleanup passed`）。
+
+### 五、真实 Web 发现并修掉的一个缺陷
+
+首轮真实页面验收发现：在需求列表里用「按生命周期筛选」切到草稿，行数不变（49 → 49），而从概览阶段卡点进来却是 41。原因是 `Requirements.tsx` 的 `useMemo` 依赖写成了 `[items, filter.query, filter.module, filter.status, filter.priority]`，新增的 `filter.lifecycle` 不在依赖里，选择器改了 store 但投影不重算；从阶段卡进来是首次挂载，所以只有那条路径正确。
+
+修法：依赖收敛成 `[items, filter]`——`store.setViewFilter` 每次都换新对象，后续再加筛选维度不必改这里，也不会再漏依赖。SSR 快照渲染测不出这类缓存缺陷，所以这条只能靠真实页面回归，已记在这里作为教训。
+
+### 六、部署与真实 Web 验收
+
+- 打包与核对：`pnpm pack:plugin` → `tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz`；`node tools/check-package.mjs` → `package: 239 files, 10 Skills; 0 errors`（M1 为 237 文件）。
+- 停旧启新：停 3094 旧实例（PID 3200）→ `dsh plugin --profile test remove/add` → 重启（本次实例由带 `-RedirectStandardOutput` 的启动方式取得访问 token，token 只留在启动日志里）。
+- 安装包与源码构建 SHA256 一致：`lib/client.js` `BC13018E36F835CC3563425E5D148CEDE3D9F1FC253D1FED5EB1D6BAC89E3CBD`、`lib/host.js` `09FC24C50D53B57EF2D69F3B486C3E3005B86F17F3B8E74A90117B508755073D`。
+- 浏览器（Playwright，`pageerror` 0）：项目管理 · 项目概览顶部出现「当前阶段与下一步」卡——`需求待评审进入基线` + `还有 20 条需求没有进入基线：只有评审通过并启用的需求才计入覆盖率分母。` + 唯一主按钮 `评审并启用 20 条需求`；六阶段进度带 `需求起草（done）/ 需求基线（current，aria-current=step）/ 方案与开发（pending）/ 功能用例（pending）/ 执行与验收（unknown，待确认）/ 缺陷与交付（unknown，待确认）`。
+- 主按钮写路径验证：点击后落到需求列表且「按生命周期筛选」为 `draft`、恰好 20 行；改回「全部生命周期」24 行、切「基线（已启用）」4 行、切回草稿 20 行，行摘要徽章为「草稿 + high + 待补齐」。
+
+## 2026-10-31 Agent 执行记录：会话归档后不再展示该会话的记录
+
+### 一、要解决的问题
+
+用户原话（两句）：「那我假设在绘画区归档啊，那你岂不是安静的执行记录里面的执行记录是我点击的是打开了之前的，但是我不确定之前的绘画假设是归档了，我点过去就是空白的呀」；「我说的是 agent 执行记录里面不不展示，只是这个模块东西。就是我归档的会话，比如说一个初始化的执行记录，我归档了，你这里还要展示吗？」
+
+问题的两层：
+1. 归档会话在 DSH 里是**工作区级归档集合**（`workspaceRegistry.archivedSessionIds`，跨重启持久、归档不清空 workspace 名额、恢复即回原位），归档后会话从所有分组界面消失，`uiWorkspace.openSession` 又是无回执的 `void`，页面无从判断点过去是空白还是真会话。
+2. 执行记录页当时还挂着「最近对话」卡片，直接渲染宿主会话列表快照（`services.sessions.list`）——这个接口既不是 Client Service 契约的一部分，也不含归档概念，会话一被归档就整条凭空消失，用户看到的「记录没了」其实是宿主会话列表抖动。
+
+结论口径（用户定）：**归档是用户「收起这段对话」的意图，该会话产生的执行记录整体不再在执行记录页展示**；记录本体（任务账、`.dev-workbench/logs`、运行归档）不删不改。
+
+### 二、改动
+
+- `src/shared/api.ts`：`TaskView` 增加可选 `sessionId`（发起该任务的 DSH 会话；页面手动发起的运行没有归属，缺省即无入口）。
+- `src/host/call-session.ts`（新增）：`AsyncLocalStorage<string>` 实现的 `withCallerSession(sessionId, run)` / `callerSessionId()`。会话归属靠调用链携带，不给 `RunRequest` 加字段、不加依赖。
+- `src/host/tools.ts`：工具执行处用 `exec.agent?.id`（`ToolExecutionInput.agent`）包裹 dispatch，使「Agent 通过工具发起运行」这条路径能落到发起它的会话。
+- `src/host/tasks.ts`：`start()` 开头读 `callerSessionId()`，非空时写进 `StoredTask`；旧记录无该字段照旧工作。
+- `src/host/archived.ts`（新增）：`archivedSessionIds(ctx)` 经 `ctx.get('workspaceRegistry').archivedSessionIds` 读归档集合；`requireState()` 可能抛错，**取不到就按「没有归档」处理**（fail-open，宁可多显示一条也不误藏证据）。
+- `src/host/index.ts`：`@Remote('tasks')` 在返回前过滤掉归档会话的记录。归档只影响读，不影响写。
+- `src/client/modules/AgentRecords.tsx`：删掉「最近对话」卡片与 `useSessions`，页面只剩工作台任务账；`task.sessionId` 存在才显示「打开会话」，`openSession` 抛错时提示「无法打开该会话，它可能已被归档或删除。」；尾注写明归档即不展示、恢复即恢复。
+- `docs/modules/workbench.md`：Agent 执行记录一节改为「页面只有一个 Agent 任务任务账区块，初始化记录与 Agent 任务记录都在其中，不渲染任何宿主会话清单」，新增「归档会话」条款（判定只认工作区归档集合、不得用会话列表快照推断、归档不动任务账与日志、无 `sessionId` 的记录不受影响、读不到归档集合按没有归档处理），并同步域表格与页面表两行。
+
+### 三、测试
+
+- `tests/client/agentRecords.test.ts` 重写为 5 条：任务账渲染与有效通过；只有运行中才给「停止」；页面不再出现「最近对话 / 宿主会话」；只有带 `sessionId` 的记录渲染 1 个「打开会话」且渲染期间不调用 `openSession`；空态只出现「当前项目还没有 Agent 任务」。
+- `tests/client/modules.test.ts`：既有的「最近对话」断言由 `toContain` 改为 `not.toContain`。
+- `tests/host/records.test.ts`（新增 2 条）：归档会话 s2 后 `tasks()` 只返回另外两条；归档集合读不到（registry 缺失）时三条全保留。
+- `tests/host/tasks.test.ts`（新增 1 条）：`withCallerSession('session-1', …)` 包裹后落盘的 `sessionId` 与 `list()` 返回值均为 `session-1`；未包裹的 `start()` 为 `undefined`。
+
+### 四、验证
+
+- `pnpm verify`（cwd `code/`）→ exit 0：typecheck + **27 个测试文件 / 275 项**（上一节为 26 / 273）+ build + `check-client`（`client delivery: ModuleLoader activation and stylesheet cleanup passed`）。唯一 stderr 是既有的 `useLayoutEffect does nothing on the server` 警告（`Workbench.tsx:67`，与会话归档无关）。
+- 打包：`node tools/pack-plugin.mjs` → `tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz`；`node tools/check-package.mjs` → `package: 243 files, 10 Skills; 0 errors`（上一节为 239 文件）。
+- 工作区审计：`python code\packages\dev-workbench\runtime\cli.py --workspace F:\AgentWork\dsh-base\project --project dsh-workbench audit --json` → `errors: []`、`warnings: []`、`status: PASS`（新增的 `DEV_WORKBENCH-EXEC-001-AC-009` 因需求仍为 draft 不进入覆盖率分母）。
+- 顺带记一条命令口径：`audit` 必须同时给 `--workspace` 与 `--project`，且 `--workspace` 指向**含 `DEV_WORKSPACE.yaml` 的工作区根**（本仓库的清单在 `dsh-base/project/`，不在 `workspace/` 下）；`python -m DEV_WORKBENCH` 未安装，只能走 `code/packages/dev-workbench/runtime/cli.py`。
+
+### 五、部署
+
+- 停旧启新：停 3094 旧实例（PID 10984）→ `dsh plugin --profile test remove dsh-dev-workbench` → `add tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz` → `dsh --profile test --port 3094 --no-open` 重启，`GET /?token=…` → 200。
+- 安装包与源码构建 SHA256 一致：`lib/host.js` `1178DD9AAF7A…`、`lib/client.js` `49C861160D36…`、`lib/client.css` `20E57D4F9206…`。
+- 真实页面（Playwright，chromium，1440×900，`pageerror` 0）：带 token 打开 `http://127.0.0.1:3094`，点侧栏「Agent 执行记录」→ 页面只剩「Agent 任务 (0)」任务账与空态「当前项目还没有 Agent 任务」，**页面上已无「最近对话 / 宿主会话」任何文本**；尾注为「会话归档后它的记录不再显示，恢复归档即恢复」。截图 `tmp/dev-workbench/artifacts/agent-records-3094.png`。
+- 安装产物抽查：`lib/host.js` 内可见 `callerSessionId`（:107、:184）、`archivedSessionIds`（:392-395）与 `const archived = archivedSessionIds(this.ctx)`（:1209）；`lib/client.js` 经 esbuild 压缩，中文已转成大写 `\uXXXX`，用转义形式能命中「打开会话」、且「最近对话」无命中。
+
+### 六、未做
+
+- 存档/取消归档的**点击闭环**仍未跑：要验证「归档 → 该会话记录消失 → 取消归档 → 记录恢复」需要在真实工作台会话里产生一条 Agent 发起的运行、再归档那个会话，会消耗模型额度并改动 test Profile 的真实会话数据。该链路保持 `runtime-unverified`，行为由 `tests/host/records.test.ts` 与 `tests/client/agentRecords.test.ts` 覆盖；真实页面只验证到「页面不再有宿主会话区块、任务账与空态正常」。
+- 任务账里目前不会出现项目初始化记录：初始化走的是独立 `project-init` 会话 + 客户端本地状态，`tasks()` 只返回 `TaskManager` 的任务。也就是说页面现在只剩 Agent 任务记录，`DEV_WORKBENCH-EXEC-001` 的 R1/AC-001（初始化完成后出现 1 条初始化记录）在实现上仍未落地，属既有缺口，本次未扩大范围去补。
+- 需求 `DEV_WORKBENCH-EXEC-001` 仍是 draft，未评审进入基线；`04-Agent 执行记录` 模块的功能用例（`.csv`）仍待补，AC-009 目前无自动化用例登记。
+
+### 七、同日补正：导航描述同步与重装复验
+
+- `src/client/navigation.ts`：Agent 执行记录域的 `description` 与分节 `description` 由「查看工作台任务和最近的 Agent 对话。」改为「查看工作台交给 Agent 的任务；会话归档后它的记录不再展示。」——页面已不渲染任何宿主会话清单，旧文案与实际不符。
+- 复验（重装后）：`pnpm verify` 27 个测试文件 / 275 项通过 + build + check-client；`node tools/pack-plugin.mjs` + `check-package.mjs` → 243 files, 10 Skills; 0 errors；安装包与源码构建 SHA256 一致：`lib/host.js` `1178DD9AAF7A…`、`lib/client.js` `F3AF137F6062…`（较上表变化来自本次文案）、`lib/client.css` `20E57D4F9206…`。
+- 真实页面（Playwright）：页面结构已按 M3 重排，侧栏无「Agent 执行记录」，需先点「工作驾驶舱」再点页头入口才进入该页；进入后页面描述为新文案，任务账「Agent 任务 (0)」、空态「当前项目还没有 Agent 任务。」正常，页面上无「最近对话 / 宿主会话」。截图 `tmp/dev-workbench/artifacts/agent-records-3094.png`。
+- 部署口径教训（本轮踩坑）：①`dsh` CLI 打印 `dsh web: http://…?token=…` 后会另起一个脱离的进程承载服务器，重定向的日志抓不到真正监听进程的 token，日志里的 token 可能是上一轮的旧值；②token 每次启动重新生成，重启后旧链接一律 401（浏览器提示 `dsh web authentication required; reopen the URL printed by dsh web.`）；③后台 job 里起的实例会随 job 结束被连带终止，交付给用户时以用户自己终端执行 `dsh --profile test --port 3094 --no-open` 打印的 URL 为准。
+
+## 2026-10-31 工作台主流程 M3：导航按主流程重排与需求级「不需要开发」
+
+用户反馈的第二层问题（导航顺序、「假如不需要开发呢」）在 M3 收口，方案与 M1/M2 记录见 docs/superpowers/plans/2026-10-31-workflow-stage-gate.md。
+
+### 一、导航重排
+
+- 侧栏由「工作驾驶舱 / 项目管理 / 测试管理 / 研发管理 / Agent 执行记录 / 项目配置」改为「工作驾驶舱 / 需求 / 方案 / 测试 / 交付 / 项目」，需求按用户反馈落到第二位。
+- navigation.ts：DomainDefinition 增加 sidebar: boolean；agents 与 config 只注册 main 面板不占侧栏位次；新增 sidebarDomains 与 needsProject(section)；legacyPanels 保留 9 条旧面板 key（含 'dev-workbench-dev' → plan/proposals、'dev-workbench-changes' → delivery/changes），'dev-workbench-requirements' 已是域 key 从别名表移除。
+- Workbench.tsx：「当前项目」选择器的显示条件从硬编码域名改为 needsProject(activeSection)；页头新增「Agent 执行记录」「项目配置」两个入口，低频页不再占侧栏。
+- index.ts：main 面板对全部域注册，sidebar.panellist 只渲染 sidebarDomains，order 按数组位次。
+
+### 二、需求级「不需要开发」
+
+- code_impact 字段（module 默认 / none）贯穿三处：runtime/workbench/assets.py 的归一与投影、src/shared/api.ts 的 RequirementRow、tools/lint-requirements.py 新增 R12 机检。
+- 需求列表：code_impact: none 显示「不需要开发」徽章，行内动作可在「标记需要开发 / 标记不需要开发」间切换，走 Agent 的 impact 模式（只改该字段，不改正文与 AC）。
+- 阶段门：S3 只在「基线需求里还有需要改代码的、且没有任何已采纳/已实施方案」时阻塞；全部标为不需要开发时 S3 显示为跳过，直接从需求进测试。
+
+### 三、规格与测试
+
+- docs/modules/workbench.md 新增「工作领域导航按主流程重排（2026-10-31）」，「项目主流程与阶段门」补需求级「不需要开发」段与 S3 门描述；旧导航节改名标注已被取代。
+- 测试：navigation.test.ts 整文件重写；stages.test.ts 覆盖 S3 三种判定；modules.test.ts 覆盖徽章与反向动作；requirementTasks.test.ts 覆盖 impact 载荷；store.test.ts 的 sections 期望值同步。
+
+### 四、验证
+
+- pnpm verify（cwd code/）→ exit 0：27 个测试文件 **281 项** + build + check-client。
+- python -X utf8 tools/lint-requirements.py ..\workspace → 24 requirements / 100 ACs，0 FAIL / 2 WARN（R5 既有）。
+- pnpm pack:plugin → tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz；node tools/check-package.mjs → 243 files, 10 Skills; 0 errors。
+
+### 五、部署与真实 Web 验收
+
+- 停旧实例 → dsh plugin --profile test remove/add → 3094 重启；安装包与源码构建 SHA256 一致（lib/client.js 6AE5F8E1…、lib/host.js 1178DD9A…）。
+- 侧栏 6 个域入口顺序正确；需求 / 方案 / 测试 / 交付 / 项目五域页头、页签与项目选择器均按新结构渲染；交付域为单页域（无页签）但保留当前项目选择器，页头出现「Agent 执行记录」「项目配置」。
+- 概览阶段卡与需求列表联动复验：主按钮 → 需求列表 按生命周期筛选=draft 20 行；切「基线」→ 4 行；每行带「标记不需要开发 <ID>」动作。
+- 排查记录：首轮探测出现的「交付域 h1 超时 / 找不到侧栏『项目』按钮」是复用了过期 token 的旧实例（页面停在 401 提示）导致，重启实例后两次全部通过，非回归缺陷。
+
+### 六、未做
+
+- activate 链路已真实跑通并回滚（见文末「2026-10-31 M3.1」）；impact 任务未真跑，载荷由单元测试覆盖。
+- 项目级「整个项目不需要开发」开关未做。
+
+## 2026-10-31 M3.1 真实链路补验：评审并启用端到端
+
+### 一、目的
+
+M1 交付的「需求状态闭环」里，draft → active 的落盘只经单元测试覆盖，没有在真实页面跑过一次。本次补验用一次真实点击验证：弹窗字段 → Agent 载荷 → 两文件写入 → 评审表与 changes 一致性。
+
+### 二、执行
+
+- 目标需求 DEV_WORKBENCH-REQ-001（draft，high，项目管理/需求管理）；台账先整目录备份到 tmp/workflow-stage-gate/scratch/backup-功能模块（17 文件）。
+- 需求域 → 生命周期筛选 draft → 展开该行 → 「评审并启用」弹窗填 结论=通过 / 评审人=lead（工作台自测）/ 依据 → 「交给 Agent 启用」→ Agent 任务确认弹窗 → 「交给 Agent」。
+- 会话约 2 分钟完成（requirement-engineer）。
+
+### 三、结果
+
+- 只改 2 个文件、其余 15 个 SHA 未变：requirements.yaml（status → active，changes 追加 action: activated 共 8 行）与 02-项目管理/需求管理/README.md（frontmatter updated、索引表状态、评审表 6 列）。
+- 弹窗三字段与评审结论原样进入 Agent 任务说明（外部确认的结论未被改写）。
+
+### 四、发现
+
+- 启用后 traceability 质量门禁 FAIL：「高风险 requirement DEV_WORKBENCH-REQ-001 零覆盖」（fail_high_risk_zero_coverage=true）；资产审计 errors 空，需求机检 0 FAIL 2 WARN。
+- 启用入口不做覆盖预检：high 风险需求可以零用例进入基线，用户会得到「启用成功但门禁红」。这是流程缺口，不是启用逻辑缺陷。
+
+### 五、处置与验证
+
+- 撤销自测改写：从备份恢复两个文件，17 个文件哈希全部一致；门禁复验 gate_failures 回到 []，需求机检仍 0 FAIL 2 WARN。撤销理由：评审记录为自测伪造，不应留在项目真实台账，且会让门禁长期 FAIL。
+- 改写前后文件另存 tmp/workflow-stage-gate/artifacts/activated-requirements.yaml、activated-需求管理-README.md 作为证据；截图 scratch/m3-20-activate-dialog.png、m3-22-agent-task-dialog.png、m3-23-agent-session.png。
+
+### 六、未做
+
+- 「启用前覆盖预检」未实现（候选方案见计划文档第十二节第 6 小节）。
+- impact（标记不需要开发）任务未真跑，载荷仍由单元测试覆盖。
+
+## 2026-10-31 工作台 M4：启用前覆盖预检
+
+**背景**：M3.1 真实补验发现，完全没有关联用例的高风险需求可以一键进基线，进门后审计质量门禁立刻 FAIL（「高风险 requirement X 零覆盖」），用户拿到的是「启用成功 + 门禁红」。计划文档第十二节列了三个候选，采纳候选 1（弹窗覆盖预检），否决候选 2（用例先行硬顺序，与用户「需求确认后先做产品文档与测试验收」的诉求冲突）。
+
+**设计**：只预检、不禁止。
+
+- 判据 activationCoverageGate(requirement)（src/client/activation.ts）：只看审计矩阵口径的需求–用例关联（requirement.caseIds，来自 matrix.case_ids，即用例声明的 requirement_ids）；只关联验收标准而没有用例引用需求的同样算零覆盖；有覆盖返回 null。
+- 分流三条：结论为「退回草稿」不预检（不改状态，门禁不受影响）；risk 为 high / critical 且零覆盖 → role=alert 阻塞警示 + 勾选框「已知晓高风险零覆盖门禁风险」，勾选后才能提交；其余风险 → role=note 只提示不阻塞。
+- 不发起请求、不改 Agent 载荷、不新增 Host 工具；不校验 AC 级零覆盖（页面资产没有 AC 状态字段，AC 未进基线时本来就不进分母）。
+
+**交付文件**（packages/dev-workbench/ 下）：
+
+| 文件 | 改动 |
+|---|---|
+| src/client/activation.ts | 新增：BLOCKING_RISKS、ActivationGate、activationCoverageGate |
+| src/client/modules/RequirementActivateDialog.tsx | 引入预检；新增 acknowledged 状态；渲染 gate 区（alert / note）；ready 追加「阻塞未勾选则禁止提交」 |
+| src/client/styles.css | 新增 .twb-activate-gate 与 .twb-activate-gate.twb-blocking |
+| tests/client/activation.test.ts | 新增 7 条（高风险/Critical 阻塞、medium 只提示、有用例返回 null、只关联 AC 仍零覆盖、弹窗静态渲染含阻塞类与勾选框、有覆盖不渲染警示） |
+| docs/modules/workbench.md | 「需求状态闭环与生命周期展示（2026-10-31）」内新增「启用前覆盖预检（2026-10-31）」段 |
+
+**验证**：
+
+- pnpm verify（cwd project/dsh-workbench/code）→ exit 0，28 个测试文件 288 项通过（M3 后为 27/281）。
+- pnpm pack:plugin → tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz；node tools/check-package.mjs → 245 files, 10 Skills; 0 errors。
+- 部署：停旧 3094 监听进程 → dsh plugin --profile test remove/add → dsh --profile test --port 3094 --no-open。SHA256 与源码一致：lib/client.js 7EF815A293031A7ECE442246D0C2B5A8DCF4AA185BAA768C3BEFE0F44180E737；lib/host.js 未变 1178DD9AAF7A6EAE5A06826B8B21472BBEFA8A0E8627D83741478CAAC09F47A1。
+- 真实 Web（Playwright probe_m4.py，pageerror 0）：需求域生命周期筛 draft；DEV_WORKBENCH-PM-003（medium 零覆盖）→ 警示 role=note、无勾选框、文案含「不会触发高风险零覆盖门禁」；DEV_WORKBENCH-REQ-001（high 零覆盖）→ role=alert、class 为 twb-activate-gate twb-blocking，填依据后提交按钮仍 disabled，勾选后才 enabled；把结论改为「退回草稿」→ 警示消失。全程未点提交。
+- 台账未改动：审计 errors []、gate failures []、REQ-001 仍 draft、active 仍 4 条；需求机检 25 requirements 108 ACs 0 FAIL 2 WARN（R5 既有）。截图 scratch/m4-01-medium-note.png、m4-02-high-blocked.png、m4-03-high-acked.png、m4-04-returned.png。
+
+**未做**：不阻止提交（先启用后补用例是工程师的真实决策，页面只把后果说清）；不校验验收标准级零覆盖；项目级「整个项目不需要开发」开关（用户未要求）；activate 与 impact 的 Agent 任务本轮未再真跑。
+
+## 2026-10-31 工作台 M5：项目概览并入工作驾驶舱（总览范围）
+
+**触发**：用户「项目概览和驾驶舱貌似可以合并啊。好像你切换也可以放在驾驶舱啊。好像用不着分开」（2026-10-31）。两页同口径（风险 4 项与项目概览 5 条同源自 `summary`），切换要换页、下钻要换页，改一处口径要改两处。
+
+**设计**：不揉成一页，而是把驾驶舱升级为「带总览范围的页面」。
+
+- 驾驶舱主面板顶部 `select[aria-label="总览范围"]`，选项「全部项目（N）」+ 各可访问项目，默认全部项目，每次进入都从全部项目开始（不进入按项目记忆的页签快照）。
+- 范围=全部项目：保留原五区块（全局概览 / 风险概览 / 项目状态 / 待处理事项 / Agent 执行概况）；删除恒为未知的「活跃项目数」；项目状态行「进入项目」改为「只看此项目」，只切范围不跳页。
+- 范围=某个项目：只渲染原项目概览五区块（项目头 / 当前阶段与下一步 / 当前项目数据统计 / 风险与待处理 / 项目内容）；项目头不再有「切换项目」「项目配置」，切换由范围控件承担。
+- 范围选中项目时 `selectProject`，其他域跟随；范围回到全部项目不回滚其他域当前项目。
+- 「项目」域删除「项目概览」子页，只剩「项目资料」「问题反馈」；`dev-workbench` 旧面板 key 别名改指工作驾驶舱。
+
+**交付文件**（packages/dev-workbench/ 下）：
+
+| 文件 | 改动 |
+|---|---|
+| src/client/navigation.ts | SectionId 去掉 overview；project 域 sections 收为 files/feedback；sectionIcons 删 overview；legacyPanels 的 dev-workbench 改指 cockpit |
+| src/client/Workbench.tsx | 移除 Dashboard 的 sections 映射与分发分支；面板 key 抽出 panelKey，驾驶舱只随工作区根变化 |
+| src/client/modules/Cockpit.tsx | 拆外层 Cockpit（范围控件 / 失效回退 / choose 切换并 selectProject）与内层 GlobalScope（原五区块，行按钮改「只看此项目」） |
+| src/client/modules/Dashboard.tsx | 改为可嵌入区块：props 收窄 store/state/navigate，删 focusSwitcher 与两个页内按钮，头部说明指向范围控件 |
+| src/client/styles.css | .twb-cockpit 子选择器改后代选择器；新增总览范围条、跨项目区块与单项目区块容器规则 |
+| docs/modules/workbench.md | 新增「工作驾驶舱合并项目概览（2026-10-31）」节；就地更新位次表、别名、模块职责表、多项目汇总口径、切换与跳转规则、取数与性能（含面板不重建）、能力矩阵 |
+| tests/client/{modules,navigation,store}.test.ts | 断言改到新口径；新增驾驶舱面板 key 守卫（不随 projectId/上下文代次重建） |
+
+**台账**（workspace/）：
+
+- `docs/功能模块/requirements.yaml`：新增 `DEV_WORKBENCH-COCKPIT-002`（P0/high/draft，AC-001..008）+ changes 两条（created、updated）。
+- `docs/功能模块/03-工作驾驶舱/README.md`：需求索引加 COCKPIT-002；新增八段正文（R1-R10、AC 表、边界 8 条）；COCKPIT-001 末尾追加「AC-003 与 AC-007 已被取代」；评审表加行。
+- `docs/功能模块/03-工作驾驶舱/功能用例.csv`：新建 6 条（COCKPIT_scope_01..06）。
+- `docs/功能模块/proposals.yaml`：新增 `PROP-20261031-001`（iterate，draft）。
+- `docs/功能模块/02-项目管理/README.md`：PM-008 标题下方加现状变更说明，索引行与用例表说明标注相关 AC 移交 COCKPIT-002。
+- `docs/功能模块/README.md`：模块索引工作驾驶舱改为 2 条需求。
+
+**验证**：
+
+- pnpm verify（cwd project/dsh-workbench/code）→ 28 个测试文件 289 项通过（原 281）；check-client 通过。
+- `python -X utf8 tools/lint-requirements.py ..\workspace` → 25 requirements / 108 ACs / 8 modules，0 FAIL、2 WARN（既有 GATEWAY-001/003 AC 少于 2 条）。
+- `python -X utf8 packages\dev-workbench\runtime\cli.py --workspace F:\AgentWork\dsh-base\project --project dsh-workbench audit --json` → status PASS，errors/warnings/defects 全空。
+- 打包部署：pnpm pack:plugin → 245 files / 10 Skills / 0 errors；停旧 3094 → dsh plugin --profile test remove/add → dsh --profile test --port 3094 --no-open。
+- 真实 Web（Playwright accept_cockpit.py，pageerror 0，1440×1100）：AC-001 范围默认「全部项目（3）」且只列 3 个可访问项目、页头无项目下拉；AC-002 五区块齐全、无「活跃项目数」也无任何「暂不可用」占位；AC-003 切到「开发工作台（自测）」后只剩单项目五区块、跨项目三区块消失、提示「当前总览范围只包含这个项目」；AC-004 全文「切换项目」0 次、内容区「项目配置」0 个、整页 1 个、页头无项目下拉；AC-005 点「只看此项目」仍停在驾驶舱（侧栏 aria-current=page）、范围变为该项目、需求页当前项目同步为该项目；AC-006 切回全部项目后需求页当前项目仍为原项目；AC-007 首次进入只发 cockpit+tasks，二次进入不再汇总，切单项目只发 project/assets/documents 不发 cockpit；AC-008 项目域页签只有「项目资料」「问题反馈」。截图 cockpit-scope-all.png、cockpit-scope-project.png、cockpit-scope-entered.png、project-domain.png。
+- 环境备注：3094 的 URL token 只能用一次——重启后先 Invoke-WebRequest 预检会消耗掉 token，随后浏览器加载得到 dsh web authentication required 与 401。正确顺序是重启 → 从日志取 token → 直接交给 Playwright；页面刚起来时侧栏渲染慢，导航按钮要 wait_for_selector 等 60s。
+
+**过程中修正的真机缺陷**：范围切换后页面「点了没反应」——面板 ErrorBoundary 的 key 含 `state.filters.projectId` 与 `state.contextGeneration`，`selectProject` 会把驾驶舱整体重建，局部范围状态被重置回「全部项目」。改为驾驶舱的 key 只随工作区根变化（其他子页不变），并加源码守卫测试锁定。
+
+**未做**：COCKPIT-001 的覆盖用例仍为「待补」（新 CSV 只覆盖 COCKPIT-002 的范围切换）；`02-项目管理/功能用例.csv` 的 `project_single_01..08` 作为历史设计保留不改（PM-008 走变更评审）；不把单项目范围提升为全局「视图模式」。## 2026-10-31 工作台 M5：质量门禁状态上阶段卡
+
+**背景**：M2 的阶段卡只回答「走到哪一步」。阶段卡在「需求基线」时，门禁可能已经 FAIL（例如某条高风险需求零覆盖却已启用），页面上看不到任何提示——用户在流程里前进，门禁在后台变红。M3.1 记录的第 3 个候选即此问题。
+
+**设计**：门禁与阶段并列，但不合并。
+
+- 门禁只有一处算法：runtime/workbench/catalog.py 的 apply_gates(report, project)（覆盖率阈值 + fail_high_risk_zero_coverage + warnings_as_errors），审计报告、状态报告与现在的工作台页面共用它，前端不复算，避免同一项目两套结论。
+- 资产快照 AssetView 多一项 qualityGates.failures：runtime/dev_workbench/assets.py 的 asset_view 在 audit(project) 之后直接调用 apply_gates，不做第二套聚合。
+- 页面只在阶段卡内加一行 div[aria-label="质量门禁"]：无失败项「质量门禁 PASS」；有失败项「质量门禁 FAIL · N 项」，用 details 展开失败项原文；errors 非空或快照未加载显示「质量门禁：待确认」，不写 PASS。
+- 门禁不参与阶段判定，也不加按钮：门禁答「基线是否达标」，阶段答「下一步做什么」，两者可以同时为真。
+- 位置：阶段卡渲染在「工作驾驶舱」的单项目范围（2026-10-31 起项目概览已并入驾驶舱，见 docs/modules/workbench.md「工作驾驶舱合并项目概览（2026-10-31）」）。
+
+**落盘**：code/packages/dev-workbench 下六个文件——runtime/dev_workbench/assets.py（import apply_gates、asset_view 增加 qualityGates）、src/shared/api.ts（QualityGateView + AssetView.qualityGates?）、src/client/stages.ts（gateSummary(assets) 纯函数与 GateState/GateSummary）、src/client/modules/Dashboard.tsx（阶段卡内渲染门禁行）、src/client/styles.css（.twb-stage-gates / .twb-gate-pass|fail|unknown）、测试三个（tests/client/stages.test.ts 4 条、tests/client/modules.test.ts 概览 2 处、tests/python/test_assets.py 1 条锁定「快照门禁 == catalog.apply_gates」）。规格 docs/modules/workbench.md 新增「门禁状态上阶段卡（2026-10-31）」，并把「页面及 Agent」单项目范围一行补上门禁行。
+
+**验证**：
+
+- pnpm verify（cwd project/dsh-workbench/code）exit 0：28 个测试文件 294 项通过（M4 后为 288），typecheck / build / check-client 全过。
+- python -X utf8 -m pytest tests/python/test_assets.py -q → 57 passed。
+- pnpm pack:plugin + node tools/check-package.mjs → 245 files, 10 Skills, 0 errors；停旧实例、plugin remove/add 后核对 SHA256 一致：lib/client.js B287315D1B35A1F6B78E3DD67DD6402C2CDFCADD5D4482FCEDD976A454D7E5CF、lib/host.js 1178DD9AAF7A6EAE5A06826B8B21472BBEFA8A0E8627D83741478CAAC09F47A1（Python 侧改动不进 host.js 打包）。
+
+**真实 Web（Playwright，pageerror 0）**：
+
+- PASS 分支：工作驾驶舱 → 总览范围切到「开发工作台（自测）」→ 阶段卡多出一行，class 为 twb-stage-gates twb-gate-pass，文本「质量门禁 PASS」，无 details；阶段仍为「需求待评审进入基线」。
+- FAIL 分支：为验证真实渲染，临时把一条 high 风险草稿需求（DEV_WORKBENCH-REQ-001）置为 active，Python apply_gates 得到 ["高风险 requirement DEV_WORKBENCH-REQ-001 零覆盖"]，页面渲染 class twb-stage-gates twb-gate-fail、文本「质量门禁 FAIL · 1 项」，展开 details 得到同一条原文；阶段判定仍是「需求待评审进入基线」，证明门禁不参与阶段。
+- 数据已恢复：requirements.yaml 从备份原文回写，requirements.yaml.gatebak 已删除；复验 catalog.apply_gates → []，机检 25 requirements / 108 ACs / 0 FAIL / 2 WARN（R5 既有），页面复验回到「质量门禁 PASS」。
+- 截图：tmp/workflow-stage-gate/scratch/m5-01-cockpit-gates.png（PASS）、m5-02-cockpit-gate-fail.png（FAIL）、m5-03-cockpit-gate-pass.png（恢复后 PASS）。
+
+**观察（未修）**：实例刚启动后的首次资产读取有一次返回「数据不可用」，页面正确显示「质量门禁：待确认」与「数据不可用」，第二次进入即恢复；属 DSH 启动竞态，与本功能无关，但顺带验证了 unknown 分支的真实渲染。
+
+**未做**：门禁行不提供「去补用例」跳转（避免阶段卡多出第二个按钮）；门禁历史与趋势未记录（审计报告里已有，页面不重复存储）。
+
+## 2026-10-31 工作台 M6：项目级「不需要开发」开关
+
+### 背景
+M3 只做了需求级 `code_impact`（单条需求可标「不需要开发」）。整个项目是纯配置、运维或文档类交付时，逐条标记繁琐，且阶段卡仍会停在「方案与开发」。用户选择第②个后续候选：给项目级总开关。
+
+### 设计
+- 真相源是项目清单 `TEST_PROJECT.yaml` 的 `project.development: required | none`，缺省 `required`；不用第二套台账。
+- 读取：`ProjectView.development` 与 `ProjectView.revision`（revision = 清单文件 SHA256）。
+- 写入：远端端点 `saveProjectSettings`（运行时 `project-settings`），载荷 `{ projectId, development, expectedRevision }`；工具名 `dsh_dev_update_project_settings`。只改这一个键，写前比 expectedRevision，原子写（tempfile + fsync + os.replace）。
+- 生效：`stageProgress(assets, development)`，`development === 'none'` 时 S3「方案与开发」整段跳过（`skipped`），阶段卡下方多一行说明。
+- 需求级与项目级的关系：项目 `none` 时资产投影的 `code_impact` 缺省跟随项目模式，需求里显式写 `module`/`none` 仍优先。
+
+### 落盘文件
+| 文件 | 改动 |
+| --- | --- |
+| `packages/dev-workbench/runtime/dev_workbench/project_settings.py`（新建） | `DEVELOPMENT_MODES`、`project_development(manifest)`、`manifest_revision(path)`、`save_project_settings(context, payload)` |
+| `packages/dev-workbench/runtime/dev_workbench/assets.py` | `:190-192` `_code_impact(requirement, default="module")`；`:221-222` 用 `project_development` 算 default；`:234` 传参 |
+| `packages/dev-workbench/runtime/dev_workbench/cli.py` | `:30` choices 加 `project-settings`；`:77` import；`:99` project_view 增 development/revision；`:354` 写操作清单；`:373-379` dispatch（写后重新解析项目，避免投影旧值） |
+| `src/shared/api.ts` | `ProjectSettingsWrite`；`ProjectView.development/revision` |
+| `src/client/api.ts` | `saveProjectSettings(request)` |
+| `src/host/index.ts` / `src/host/tools.ts` | `@Remote('saveProjectSettings')` → `payload('project-settings', …)`；工具描述符 `dsh_dev_update_project_settings` |
+| `src/client/store.ts` | `saveProjectSettings(development)`：无项目或清单 revision 时 fail；成功后写回 `project:${id}` 缓存、`invalidateProjectAssets`、重读资产 |
+| `src/client/stages.ts` | `stageProgress(assets, development = 'required')`，S3 判定改为受 development 控制 |
+| `src/client/modules/Dashboard.tsx` | 取 `state.project?.development` 传入；阶段卡加 muted 说明行 |
+| `src/client/modules/ProjectConfig.tsx` | 新卡 `section[aria-label="研发模式"]`（`select[aria-label="项目研发模式"]` + 保存按钮） |
+| `tests/client/{stages,store,modules}.test.ts` | 4 条新用例 |
+| `tests/python/test_project_settings.py`（新建） | 14 条 |
+| `docs/modules/workbench.md` | 新增「项目级「不需要开发」（2026-10-31）」段 |
+
+### 验证
+- `pnpm typecheck` / `pnpm verify`（cwd `code/`）exit 0：28 个测试文件 **298 项**通过，build 与 check-client 均绿。
+- `pytest tests/python -q`（`PYTHONUTF8=1`）**487 passed, 1 skipped**，249s。不设 PYTHONUTF8 时 `test_lint_requirements.py` 3 条因 cp936 解码失败，属既有环境问题（该文件不导入 dev_workbench）。
+- `pnpm pack:plugin` + `node tools/check-package.mjs`：246 files, 10 Skills, 0 errors。
+- 部署到 test Profile 后核对 SHA256 与 `tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz` 内一致：`lib/client.js` `93D53ACE3DEAC175AFAA6AAAD31B2FC5157C890709B0203F549CF39FB6509F2F`，`lib/host.js` `9A1FAAC1C620037BFCB3407D751336D95E0BE8467EB1730889115C8BF38B1207`（host 变化来自新增 @Remote）。
+
+### 真实 Web 验收（Playwright，pageerror 0）
+工作驾驶舱 → 项目配置 → `section[aria-label="研发模式"]`：
+- 初始 `select[aria-label="项目研发模式"]` = `required`，按钮「已生效」；卡片说明含「此开关不改需求状态、评审记录与覆盖率口径」。
+- 切到 `none` 保存 → notice「已标记为不需要开发：方案与开发阶段会整段跳过。」，`TEST_PROJECT.yaml` 出现 `development: none`。
+- 工作驾驶舱单项目范围阶段卡多出「本项目在「项目配置 → 研发模式」标记为不需要开发：方案与开发阶段整段跳过。」；质量门禁仍 PASS（开关不影响门禁口径）。
+- 切回 `required` 保存 → 清单恢复 `development: required`；验收后按备份覆盖回原文件（SHA256 `3C111D8BE44B51FA8EB236EA27478186F40C3A5BC4D3E3328B2F7A6F5F48957C`），清单里不再保留该键。
+- 截图：`tmp/workflow-stage-gate/scratch/m6-01-config-required.png`、`m6-02-config-none.png`、`m6-03-cockpit-skipped.png`、`m6-04-config-restored.png`。
+
+### 未做
+- 项目级 `none` 与「需求级显式值」的冲突提示没有加到需求列表；仍按「显式优先」静默处理。
+- 开关切换没有历史留痕（不改 changes），只有 project 清单的一行值。
+
+## 2026-10-31 工作台 M7：取消「项目」域，项目资料与问题反馈并入「需求」域
+
+### 触发
+用户原话（2026-10-31）：「问题反馈和和资料也可以放到需求里面吧？感觉项目这个没有必要存在了吧？好像。」上一轮把单项目总览并入驾驶舱后，「项目」域只剩项目资料与问题反馈两页，两页都是需求的输入侧：资料是待整理的原始素材，反馈是意见来源；项目管理的真实入口（新建/接入/切换、项目配置）本来在页头动作区与驾驶舱「总览范围」。用户选择「搬两页 + 删域」，需求域保留四个页签，不做资料页合并。
+
+### 设计
+- 侧栏由六项变五项：工作驾驶舱 → 需求 → 方案 → 测试 → 交付。`DomainId` 删除 `project`；面板 key `dev-workbench-project` 保留为别名，指向「需求 · 项目资料」，旧入口不 404。
+- 需求域四个子页：需求列表 / 产品文档 / 项目资料 / 问题反馈；域描述改为「整理产品文档、资料与需求，登记反馈；评审通过后进入基线。」
+- 反馈与缺陷分工写进子页描述（「登记问题；能复现的提缺陷，要做的事转需求或方案。」），不新增字段、不与测试域缺陷重复建模。
+- 驾驶舱「待处理事项」的 feedback 行照旧下钻，目标域自动从项目域换到需求域（`navigate()` 走 `domainOf(section)` + `selectPanel(domain.key)`，分发逻辑不用改）。
+- 规格：`code/docs/modules/workbench.md` 新增「项目域并入需求域（2026-10-31）」一节，并就地更新位次表、`main` key 与别名表、模块职责表、能力矩阵；2026-10-26 的历史快照节按「不重写历史」原则保持原样。
+
+### 交付文件
+| 文件 | 改动 |
+| --- | --- |
+| `docs/modules/workbench.md` | 新增「项目域并入需求域（2026-10-31）」节；位次表删「项目」行、需求域子页与职责改写；`main` key 删 `dev-workbench-project` 并写入别名表；模块职责段/职责表/能力矩阵改五项 |
+| `packages/dev-workbench/src/client/navigation.ts` | `DomainId` 去 `project`；需求域 sections 追加 files/feedback 并改写域描述；删除 project 域定义块与 `FolderKanban`；`legacyPanels` 加 `dev-workbench-project → requirements/files` |
+| `packages/dev-workbench/src/client/index.ts` | 侧栏入口注释 6 → 5 |
+| `tests/client/navigation.test.ts` | 五入口、需求域四页签、`firstSection('requirements')`、`panelKey('files')`、`legacyTarget('dev-workbench-project')` |
+| `tests/client/modules.test.ts` | 五入口与四页签断言；项目域 scoped 测试改需求域；feedback/files 子页 render 改需求域 |
+| `tests/client/store.test.ts` | 页签记忆快照去掉 `project` 键 |
+| `workspace/docs/功能模块/requirements.yaml` | 新增 `DEV_WORKBENCH-PM-009`（7 条 AC）；changes 追加 PM-009 created 与 COCKPIT-002 updated（收窄 AC-008） |
+| `workspace/docs/功能模块/02-项目管理/README.md` | 需求索引行、PM-009 八段正文、评审表行 |
+| `workspace/docs/功能模块/02-项目管理/功能用例.csv` | 追加 `DEV_WORKBENCH_pm_nav_01..05` |
+| `workspace/docs/功能模块/README.md` | 项目管理模块说明（3 条需求，入口并入需求域） |
+| `workspace/docs/功能模块/proposals.yaml` | 追加 `PROP-20261031-002`（iterate，draft） |
+
+### 台账
+- `requirements.yaml` 现 26 requirements / 51 changes；PM-009 为 P0/high/draft，AC-001..007：侧栏五项无项目域 / 需求域四页签顺序 / 项目资料行为不变 / 问题反馈写回与缺陷分流说明 / 旧 key 与页签映射不报错不 404 / 驾驶舱 feedback 待办跳需求域并收敛筛选 / 未配置工作区空态无残留入口无 404。
+- COCKPIT-002 的 AC-008 只保留「总览范围所选项目被移除、读取失败或不可访问 → 回退全部项目、失败项显示暂不可用而不是 0」，结构口径转由 PM-009 接管。
+- `02-项目管理/功能用例.csv` 现 34 行（表头 + 33），新增 5 条导航用例；PM-008 正文与 `project_single_01..05` 作为历史设计不改。
+
+### 验证
+- `pnpm verify`（cwd `code/`）：28 个测试文件 **298 项**通过，build 与 check-client 全绿。
+- `python -X utf8 code\tools\lint-requirements.py workspace`：`26 requirements, 115 ACs, 8 modules; 0 FAIL, 2 WARN`（WARN 为既有 GATEWAY-001/003 AC 少于 2 条）。
+- `audit --json`：`status: PASS`，errors/warnings 空。
+- `pnpm pack:plugin` + `node tools/check-package.mjs`：246 files, 10 Skills, 0 errors。
+- 真实 Web 验收（3094 test Profile，Playwright，视口 1440×1100，`page_errors: []`）：
+  - AC-001 侧栏域标签 `['工作驾驶舱','需求','方案','测试','交付']`，无「项目」。
+  - AC-002 点侧栏「需求」后页签 `['需求列表','产品文档','项目资料','问题反馈']`，h1 = 需求列表。
+  - AC-003 项目资料页 h1 = 项目资料、正文含「上传」、页头 `select[aria-label="当前项目"]` 1 个。
+  - AC-004 问题反馈页 h1 = 问题反馈、正文含「缺陷」与「转需求/转方案」。
+  - AC-005 需求 → 项目资料 → 驾驶舱 → 需求 来回后仍停在「问题反馈」（页签记忆），侧栏仍无项目域。
+  - AC-006 驾驶舱待处理事项里 feedback 行点「打开记录」→ 落到需求域问题反馈页（`domain_button_current` 含「需求」）。
+  - 截图：`tmp/dev-workbench/artifacts/pm009-sidebar.png`、`pm009-requirements-files.png`、`pm009-requirements-feedback.png`、`pm009-feedback-from-todo.png`。
+  - 环境备注：3094 的 token 单次有效且页面刷新会重新鉴权，故「旧 key 兼容」改用单测覆盖（`legacyTarget('dev-workbench-project')` → `{domain:'requirements',section:'files'}`、`panelKey('files')` → `dev-workbench-requirements`），真机不再 reload。
+
+### 未做
+- 需求域两个「资料」入口（产品文档 vs 项目资料）没有合并，按用户决定保留两页。
+- 问题反馈与测试域缺陷仍是两个模型，只靠页面说明分流，没有跨模块转换按钮。
+- 项目域删除后没有迁移已保存的项目域页签数据（`projectTabs` 只是内存记忆，无持久化残留）。

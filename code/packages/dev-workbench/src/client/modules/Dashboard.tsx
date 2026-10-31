@@ -1,7 +1,11 @@
 import React, { useEffect } from 'react'
-import { ArrowRight, FolderKanban, Settings2, TriangleAlert } from 'lucide-react'
+import { ArrowRight, Compass, FolderKanban, TriangleAlert } from 'lucide-react'
 import { Empty, Loading, Metric, type ModuleProps, type Tone } from '../ui.js'
 import type { SectionId } from '../navigation.js'
+import { gateSummary, stageProgress, type StageAction, type StageState } from '../stages.js'
+
+/** 阶段卡里每个状态给一个短标签：只有「可跳过 / 待确认」需要文字说明，其余靠样式与顺序表达。 */
+const STAGE_STATE_LABELS: Partial<Record<StageState, string>> = { skipped: '可跳过', unknown: '待确认' }
 
 /** 来源缺失时显示「暂不可用」，避免把未知数据误认为 0。 */
 function Unknown({ title }: { title?: string }) { return <span className="twb-muted" title={title}>暂不可用</span> }
@@ -13,16 +17,25 @@ function metricValue(value: number | null | undefined, title: string): React.Rea
 
 interface MetricEntry { label: string; value: number | null | undefined; note: string; tone: Tone; page: SectionId; review?: boolean; automationTab?: 'api' | 'business' }
 
-/** 项目概览。 */
-export function Dashboard({ store, state, navigate }: ModuleProps) {
+/** 单项目总览区块：由工作驾驶舱在「总览范围 = 某个项目」时渲染。 */
+export function Dashboard({ store, state, navigate }: Pick<ModuleProps, 'store' | 'state' | 'navigate'>) {
   const projectId = state.filters.projectId
   const project = state.project?.project ?? state.workspace?.projects.find(row => row.id === projectId)
   // 项目切换期间只使用当前项目的快照。
   const assets = state.assets?.projectId === projectId ? state.assets : undefined
   const documents = state.documents?.projectId === projectId ? state.documents : undefined
   const summary = assets?.summary
+  // 需求行用于区分基线（active）与待评审（draft）；summary 只有总数。
+  const requirements = assets?.requirements || []
+  const baselines = requirements.filter(row => row.status === 'active').length
   // 读取不完整时不展示容易误读的指标。
   const degraded = !!assets?.errors.length
+  // 项目级研发模式来自项目清单快照：none 时整个项目跳过方案与开发阶段。
+  const development = state.project?.development ?? 'required'
+  // 主流程阶段只由当前项目快照推导，不落状态；数据不可用时不给阶段结论。
+  const stage = stageProgress(assets, development)
+  // 门禁与阶段分开：门禁答「基线是否达标」，阶段答「下一步做什么」，两者可以同时为真。
+  const gates = gateSummary(assets)
   const loading = state.loading.includes('assets') || state.loading.includes('project')
   useEffect(() => {
     if (!projectId) return
@@ -43,11 +56,10 @@ export function Dashboard({ store, state, navigate }: ModuleProps) {
     void store.selectProject(projectId).then(enter)
   }
 
-  /** 聚焦内容顶部的项目选择器。 */
-  const focusSwitcher = (): void => {
-    const select = typeof document === 'undefined' ? null : document.querySelector<HTMLSelectElement>('select[aria-label="当前项目"]')
-    if (!select) { store.notify('项目切换入口在内容顶部的「当前项目」下拉菜单。'); return }
-    select.focus()
+  /** 阶段主按钮：先把目标页的筛选按阶段结论收窄，再切页。 */
+  const startStage = (action: StageAction): void => {
+    if (action.lifecycle) store.setViewFilter('requirements', { query: '', module: '', status: '', priority: '', lifecycle: action.lifecycle })
+    drill(action.page, !!action.review)
   }
 
   const unknownTitle = degraded ? '项目数据读取失败，数字不可信' : '项目数据暂不可用'
@@ -74,7 +86,7 @@ export function Dashboard({ store, state, navigate }: ModuleProps) {
     ...((summary.openProposals ?? 0) > 0 ? [{ label: `${summary.openProposals} 份技术方案待定稿`, page: 'proposals' as SectionId }] : []),
   ] : []
 
-  if (!projectId || !project) return <div className="twb-module twb-project-workbench">
+  if (!projectId || !project) return <div className="twb-project-workbench">
     {state.loading.includes('project') || state.loading.includes('workspace')
       ? <Loading label="正在读取当前项目…" />
       : <section className="twb-card"><Empty title="尚未选择项目" action={<button disabled={!state.workspace?.configured} onClick={() => store.openProjectInit()}>新建项目</button>}><p>请选择一个项目，或新建、接入项目。</p></Empty></section>}
@@ -88,18 +100,37 @@ export function Dashboard({ store, state, navigate }: ModuleProps) {
     ? '尚无需求，可前往需求列表创建或导入'
     : requirementCount === undefined || requirementCount === null || !assets?.summary
       ? '需求列表暂不可用'
-      : `验收标准覆盖 ${summary?.coveredAcceptanceCriteria}/${summary?.acceptanceCriteria}`
+      : `基线 ${baselines} · 待评审启用 ${Math.max(requirements.length - baselines, 0)} · 验收标准覆盖 ${summary?.coveredAcceptanceCriteria}/${summary?.acceptanceCriteria}`
 
-  return <div className="twb-module twb-project-workbench">
+  return <div className="twb-project-workbench">
     <section className="twb-project-overview" aria-label="项目概览">
       <div className="twb-section-head">
-        <h2><FolderKanban size={18} />{project.name || project.id}</h2>
-        <div className="twb-flags">
-          <button onClick={focusSwitcher}>切换项目</button>
-          <button disabled={!state.workspace?.configured} onClick={() => navigate('config')}><Settings2 size={14} />项目配置</button>
+        <div>
+          <h2><FolderKanban size={18} />{project.name || project.id}</h2>
+          <p className="twb-muted">当前总览范围只包含这个项目；切换请用上方的「总览范围」。</p>
         </div>
       </div>
       <details className="twb-identity"><summary>项目信息</summary><code>{project.id}</code><code>{project.path}</code></details>
+    </section>
+
+    <section className="twb-card twb-stage-card" aria-label="当前阶段与下一步">
+      <div className="twb-section-head">
+        <div>
+          <h2><Compass size={18} />当前阶段</h2>
+          <p className="twb-stage-headline">{stage.headline}</p>
+          <p className="twb-muted">{stage.detail}</p>
+          {development === 'none' && <p className="twb-muted">本项目在「项目配置 → 研发模式」标记为不需要开发：方案与开发阶段整段跳过。</p>}
+        </div>
+        {stage.action && <button className="twb-primary" aria-label={`当前阶段下一步：${stage.action.label}`} onClick={() => startStage(stage.action!)}>{stage.action.label}<ArrowRight size={13} /></button>}
+      </div>
+      <div className={`twb-stage-gates twb-gate-${gates.state}`} aria-label="质量门禁">
+        {gates.state === 'unknown'
+          ? <p>质量门禁：待确认</p>
+          : gates.state === 'pass'
+            ? <p>质量门禁 PASS</p>
+            : <details><summary>质量门禁 FAIL · {gates.failures.length} 项</summary>{gates.failures.map((message, index) => <p key={index}>{message}</p>)}</details>}
+      </div>
+      <ol className="twb-stage-strip">{stage.steps.map(step => <li key={step.id} className={`twb-stage twb-stage-${step.state}`} aria-current={step.id === stage.current ? 'step' : undefined}>{step.label}{STAGE_STATE_LABELS[step.state] && <small className="twb-stage-note">{STAGE_STATE_LABELS[step.state]}</small>}</li>)}</ol>
     </section>
 
     {!assets && loading ? <Loading label="正在读取当前项目数据…" /> : <>

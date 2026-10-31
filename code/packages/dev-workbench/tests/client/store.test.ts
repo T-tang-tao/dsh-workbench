@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+﻿import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchStore, collectionKey } from '../../src/client/store.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
-import type { AssetView, CollectionView, ProjectInitDraft, ProjectInitPlan, ProjectInitProgress, ProjectInitResult, ProjectInitSourceScan, ProjectView, TaskView, WorkspaceView } from '../../src/shared/api.js'
+import type { AssetView, CollectionView, ProjectInitDraft, ProjectInitPlan, ProjectInitProgress, ProjectInitResult, ProjectInitSourceScan, ProjectSettingsWrite, ProjectView, TaskView, WorkspaceView } from '../../src/shared/api.js'
 
 const ok = <T>(value: T) => Promise.resolve({ ok: true as const, value })
 const workspace: WorkspaceView = { configured: true, workspaceRoot: 'C:/测试 workspace', pythonExecutable: 'python', runtimeRoot: 'runtime', message: '', revision: 'workspace-1', projects: [{ id: 'a', name: 'A', path: 'C:/a' }, { id: 'b', name: 'B', path: 'C:/b' }] }
@@ -182,9 +182,9 @@ describe('shared workbench read model', () => {
     const { store } = fixture();await store.loadWorkspace()
     store.setSection('files');store.setSection('analysis');store.setAutomationTab('scenario')
     await store.selectProject('b')
-    expect(store.getSnapshot()).toMatchObject({sections:{project:'overview',testing:'analysis',dev:'proposals'},automationTab:'api'})
+    expect(store.getSnapshot()).toMatchObject({sections:{requirements:'requirements',testing:'cases',plan:'proposals',delivery:'changes'},automationTab:'api'})
     await store.selectProject('a')
-    expect(store.getSnapshot()).toMatchObject({sections:{project:'files',testing:'analysis'},automationTab:'scenario'})
+    expect(store.getSnapshot()).toMatchObject({sections:{requirements:'files',testing:'analysis'},automationTab:'scenario'})
     store.prepareRerun({...passingTask(),env:'deleted',errors:[],state:'failed'})
     expect(store.getSnapshot().error).toContain('deleted')
     expect(store.getSnapshot().selection).toBe('selected')
@@ -912,5 +912,31 @@ describe('shared workbench read model', () => {
       expect(store.getSnapshot().task).toMatchObject({ ...outcome, effectivePass: false })
       expect(store.getSnapshot().artifact?.data?.run?.effectivePass).toBe(true)
     } finally { disconnect() }
+  })
+})
+describe('project development mode', () => {
+  /** 项目清单快照带 SHA256 版本，写入沿用该版本做并发保护。 */
+  const versioned = (development: 'required' | 'none' = 'required'): ProjectView => ({ ...project('a'), development, revision: 'manifest-1' })
+  it('refuses to save the mode without a manifest revision instead of overwriting somebody else', async () => {
+    const { store } = fixture()
+    await store.loadWorkspace(); await store.loadAssets()
+    expect(await store.saveProjectSettings('none')).toBe(false)
+    expect(store.getSnapshot().error).toContain('项目清单版本不可用')
+    expect(store.getSnapshot().project?.development).toBeUndefined()
+  })
+  it('saves the mode with the manifest revision and reloads the assets it changes', async () => {
+    const requests: ProjectSettingsWrite[] = []
+    const { store, calls } = fixture({
+      project: () => ok(versioned()),
+      saveProjectSettings: request => { requests.push(request); return ok(versioned('none')) },
+    })
+    await store.loadWorkspace(); await store.loadAssets()
+    const reads = calls.assets
+    expect(await store.saveProjectSettings('none')).toBe(true)
+    expect(requests).toEqual([{ projectId: 'a', development: 'none', expectedRevision: 'manifest-1' }])
+    expect(store.getSnapshot().project).toMatchObject({ development: 'none', revision: 'manifest-1' })
+    expect(store.getSnapshot().notice).toContain('不需要开发')
+    // 研发模式决定资产投影里 code_impact 的缺省值：不重读资产，需求列表与阶段卡会停在旧口径。
+    await vi.waitFor(() => expect(calls.assets).toBe(reads + 1))
   })
 })

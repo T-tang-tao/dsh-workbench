@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Bot, FolderKanban, LayoutDashboard, RefreshCw, Search, TriangleAlert } from 'lucide-react'
+import { Bot, FolderKanban, Gauge, LayoutDashboard, RefreshCw, Search, TriangleAlert } from 'lucide-react'
 import type { AssetSummary, CockpitProjectRow, CockpitTodo, TaskView } from '../../shared/api.js'
 import type { SectionId } from '../navigation.js'
 import { Badge, Empty, Loading, Metric, Priority, Status, statusTone, type ModuleProps, type Tone } from '../ui.js'
+import { Dashboard } from './Dashboard.js'
 
 /** 运行中的任务状态。 */
 const ACTIVE = new Set(['queued', 'starting', 'running', 'cancelling'])
@@ -42,10 +43,10 @@ function riskCell(project: CockpitProjectRow): React.ReactNode {
   </div>
 }
 
-/** 工作驾驶舱：跨项目进度、风险、待办与 Agent 执行概况。 */
-export function Cockpit({ store, state, navigate }: ModuleProps) {
+/** 全部项目范围：跨项目汇总。 */
+function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'store' | 'state' | 'navigate'> & { onEnter: (projectId: string) => void }) {
   const [query, setQuery] = useState('')
-  // 没有快照时自动汇总。
+  // 没有快照时自动汇总；单项目范围不触发全项目读取。
   useEffect(() => { if (!store.getSnapshot().cockpit) void store.loadCockpit() }, [store])
   useEffect(() => { if (!store.getSnapshot().tasks) void store.loadTasks() }, [store])
   const cockpit = state.cockpit
@@ -61,12 +62,6 @@ export function Cockpit({ store, state, navigate }: ModuleProps) {
     if (!keyword) return projects
     return projects.filter(project => `${project.id} ${project.name} ${project.path}`.toLowerCase().includes(keyword))
   }, [projects, query])
-
-  /** 进入项目概览。 */
-  const enterProject = (projectId: string, section: SectionId = 'overview'): void => {
-    if (!accessible(projectId)) { store.fail('当前项目不在可访问范围内，无法进入；请确认它未被移除或超出权限范围。'); return }
-    void store.selectProject(projectId).then(() => navigate(section))
-  }
 
   /** 打开待办对应的来源记录。 */
   const openTodo = (todo: CockpitTodo): void => {
@@ -87,7 +82,7 @@ export function Cockpit({ store, state, navigate }: ModuleProps) {
     if (!tasks || taskLoading === false) void store.loadTasks(true)
   }
 
-  if (!cockpit) return <div className="twb-module twb-cockpit">
+  if (!cockpit) return <div className="twb-cockpit-global">
     {loading ? <Loading label="正在汇总可访问项目…" /> : <section className="twb-card"><Empty title="未能读取全局概览" action={<button onClick={() => { void store.loadCockpit() }}>重试汇总</button>}><p>{state.error ? '读取失败，请重试。' : '请先在项目配置中选择项目数据目录。'}</p></Empty></section>}
   </div>
 
@@ -96,10 +91,10 @@ export function Cockpit({ store, state, navigate }: ModuleProps) {
   const failed = tasks ? tasks.filter(task => task.status === 'failed' || task.status === 'cleanup-failed' || task.status === 'interrupted').length : null
   const recent: readonly TaskView[] = tasks ? tasks.slice(0, 5) : []
 
-  return <div className="twb-module twb-cockpit">
+  return <div className="twb-cockpit-global">
     <section className="twb-project-overview" aria-label="全局概览">
       <div className="twb-section-head">
-        <h2><LayoutDashboard size={18} />全局概览</h2>
+        <h2><Gauge size={18} />全局概览</h2>
         <div className="twb-flags">
           <span className="twb-muted">数据更新 {cockpit.generatedAt} · 覆盖 {projects.length} 个可访问项目</span>
           <button disabled={loading} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button>
@@ -107,7 +102,6 @@ export function Cockpit({ store, state, navigate }: ModuleProps) {
       </div>
       <section className="twb-overview" aria-label="全局指标">
         <Metric label="项目总数" value={projects.length} note="当前可访问项目" tone="blue" />
-        <Metric label="活跃项目数" value={summary?.activeProjects === null || summary?.activeProjects === undefined ? <Unknown /> : summary.activeProjects} note="状态为活跃" />
         <Metric label="待处理事项数" value={summary?.pending === null || summary?.pending === undefined ? <Unknown /> : summary.pending} note={summary?.pending === null || summary?.pending === undefined ? '未读取' : '待处理'} tone={metricTone(summary?.pending, 'amber')} />
         <Metric label="运行中 Agent 任务" value={running === null ? <Unknown /> : running} note={running === null ? '未读取' : '任务运行中'} tone={metricTone(running, 'blue')} />
       </section>
@@ -137,7 +131,7 @@ export function Cockpit({ store, state, navigate }: ModuleProps) {
             <td>{progressCell(project.summary)}</td>
             <td>{project.pending === null ? <Unknown /> : project.pending}</td>
             <td>{riskCell(project)}</td>
-            <td><div className="twb-inline-actions"><button disabled={!accessible(project.id)} onClick={() => enterProject(project.id)}>进入项目</button></div></td>
+            <td><div className="twb-inline-actions"><button disabled={!accessible(project.id)} onClick={() => onEnter(project.id)}>只看此项目</button></div></td>
           </tr>)}</tbody></table></div>}
     </section>
 
@@ -186,5 +180,43 @@ export function Cockpit({ store, state, navigate }: ModuleProps) {
             <p className="twb-hint">最近 {recent.length} 条。完整记录见「Agent 执行记录」。</p>
           </>}
     </section>
+  </div>
+}
+
+/** 工作驾驶舱：以「总览范围」在跨项目汇总与单项目总览之间切换。 */
+export function Cockpit({ store, state, navigate }: ModuleProps) {
+  const projects = state.workspace?.projects || []
+  const [scope, setScope] = useState('all')
+  // 项目被移除或工作区切换后，失效的范围回到全部项目。
+  useEffect(() => {
+    if (scope === 'all') return
+    if (!projects.some(project => project.id === scope)) setScope('all')
+  }, [projects, scope])
+  const current = scope === 'all' || projects.some(project => project.id === scope) ? scope : 'all'
+  const active = projects.find(project => project.id === current)
+  /** 切换总览范围：选中项目时同步设置全局项目上下文。 */
+  const choose = (value: string): void => {
+    if (value === current) return
+    if (value === 'all') { setScope('all'); return }
+    if (!projects.some(project => project.id === value)) { store.fail('该项目当前不可访问，可能已被移除或超出权限范围。'); return }
+    setScope(value)
+    if (store.getSnapshot().filters.projectId !== value) void store.selectProject(value)
+  }
+  return <div className="twb-module twb-cockpit">
+    <section className="twb-project-overview twb-cockpit-scope" aria-label="总览范围">
+      <div className="twb-section-head">
+        <div>
+          <h2><LayoutDashboard size={18} />总览范围</h2>
+          <p className="twb-muted">{current === 'all' ? `跨项目汇总 ${projects.length} 个可访问项目` : `只看 ${active?.name || active?.id}，其他页面同步切到该项目`}</p>
+        </div>
+        <label className="twb-project-select"><span>范围</span><select aria-label="总览范围" value={current} disabled={!projects.length} onChange={event => choose(event.target.value)}>
+          <option value="all">全部项目（{projects.length}）</option>
+          {projects.map(project => <option key={project.id} value={project.id}>{project.name || project.id}</option>)}
+        </select></label>
+      </div>
+    </section>
+    {current === 'all'
+      ? <GlobalScope store={store} state={state} navigate={navigate} onEnter={choose} />
+      : <Dashboard store={store} state={state} navigate={navigate} />}
   </div>
 }

@@ -50,6 +50,20 @@ describe('requirement task payload', () => {
     expect(expected).toContain('不修改 active 需求')
     expect(expected).not.toContain('status: draft')
   })
+  it('impact mode only flips code_impact and never touches the requirement body', () => {
+    const none = requirementTask({ ...base, mode: 'impact', requirementIds: ['DEV_WORKBENCH-REQ-003'], codeImpact: 'none' })
+    expect(none.mode).toBe('impact')
+    expect(none.codeImpact).toBe('none')
+    expect(none.objective).toContain('不需要开发')
+    const expected = (none.expected || []).join(' ')
+    expect(expected).toContain('code_impact: none')
+    expect(expected).toContain('不得修改需求正文')
+    const module = requirementTask({ ...base, mode: 'impact', requirementIds: ['DEV_WORKBENCH-REQ-003'], codeImpact: 'module' })
+    expect(module.codeImpact).toBe('module')
+    expect(module.objective).toContain('需要开发')
+    // 缺省按需要开发处理：不传 codeImpact 也不能落成 none。
+    expect(requirementTask({ ...base, mode: 'impact', requirementIds: ['DEV_WORKBENCH-REQ-003'] }).codeImpact).toBe('module')
+  })
   it('records the source anchor when the form supplies one', () => {
     const task = requirementTask({ ...base, mode: 'create', source: '用户 2026-10-23 口头确认' })
     expect(task.sources).toEqual(['用户 2026-10-23 口头确认'])

@@ -28,7 +28,15 @@ export interface ProjectMigrateRow { projectId: string; from: string; to: string
 export interface ProjectMigrateResult { dryRun: boolean; projectsRoot: string; ok: boolean; plan: ProjectMigrateRow[]; moved: { projectId: string; from: string; to: string }[]; skipped: string[]; conflicts: { projectId: string; reason: string }[]; errors: string[]; revision?: string }
 export interface EnvironmentRow { id: string; address: string; isDefault?: boolean; error?: string; revision?: string }
 export interface DesignCase { caseId: string; title: string; module: string; suite: string; priority: string; automation: string; source: string; implemented: boolean }
-export interface ProjectView { project: ProjectRow; environments: EnvironmentRow[]; cases: DesignCase[]; defaultEnv: string; defaultSuite: string; defaultLevel: string; defaultReport: string }
+export interface ProjectView {
+  project: ProjectRow; environments: EnvironmentRow[]; cases: DesignCase[]; defaultEnv: string; defaultSuite: string; defaultLevel: string; defaultReport: string
+  /** 项目级研发模式：required 需要研发改动（缺省），none 整个项目跳过方案与开发阶段。 */
+  development?: 'required' | 'none'
+  /** 项目清单 TEST_PROJECT.yaml 的 SHA256；项目设置写入沿用该版本防并发覆盖。 */
+  revision?: string
+}
+/** 项目级设置写入：目前只有研发模式，值为 required / none。 */
+export interface ProjectSettingsWrite { projectId: string; development: 'required' | 'none'; expectedRevision?: string }
 export interface CheckView { status: string; errors: string[]; warnings: string[]; notes: string[]; json: string }
 export interface CollectedItem { nodeid: string; caseId: string; title: string; module: string; file: string; suite: string; priority: string; skipped: boolean; skipReason: string; digest: string }
 export interface CollectionView { items: CollectedItem[]; errors: string[]; collectedAt?: string; cacheHit?: boolean }
@@ -38,6 +46,8 @@ export interface TaskView {
   status: string; createdAt: string; finishedAt: string; outputDir: string
   workspaceRoot: string; archiveComplete: boolean; effectivePass: boolean
   message: string; exitCode: number | null; command: CommandView
+  /** 发起该任务的 DSH 会话；页面手动发起的运行没有归属，缺省即无入口。 */
+  sessionId?: string
 }
 export interface RunView { runId: string; projectId: string; env: string; suite: string; outputDir: string; state: string; archiveComplete: boolean; effectivePass: boolean; errors: string[] }
 export interface LogView { text: string; nextCursor: number; done: boolean }
@@ -50,6 +60,8 @@ export interface RequirementRow {
   source: string; caseIds: string[]; acceptanceCriteria: AcceptanceCriterion[]
   /** 由 requirements.yaml 的 changes 按需求聚合出的最后变更日期；无记录时为空串。 */
   updatedAt?: string
+  /** 该需求是否需要研发改动：module 需要（缺省），none 表示纯文档/流程改动、不进入方案阶段。 */
+  codeImpact?: 'module' | 'none'
 }
 /** 需求变更流水的一条事实记录；评审结论仍以模块 README 的评审表为准。 */
 export interface RequirementChange {
@@ -100,10 +112,13 @@ export interface AssetSummary {
   pendingReviews?: number; apiDefinitions?: number; apiCases?: number; businessScenarios?: number; testPlans?: number; defects?: number
   openFeedback?: number; openProposals?: number
 }
+/** 质量门禁结果：由 Python 侧 catalog.apply_gates 计算，页面只展示，不复算阈值。 */
+export interface QualityGateView { failures: string[] }
 export interface AssetView {
   projectId: string; generatedAt: string; requirements: RequirementRow[]; functionalCases: FunctionalCase[]
   defects: DefectRow[]; feedback: FeedbackRow[]; proposals: ProposalRow[]; modules: ModuleRow[]; summary: AssetSummary; errors: string[]; warnings: string[]
   changes?: RequirementChange[]
+  qualityGates?: QualityGateView
 }
 export interface HistoryRequest { projectId: string; offset: number; limit: number }
 export interface HistoryPage { items: RunView[]; offset: number; limit: number; total: number }

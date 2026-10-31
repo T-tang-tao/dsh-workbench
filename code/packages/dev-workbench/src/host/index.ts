@@ -11,11 +11,12 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, ProposalRow, ProposalWrite, ProposalUpdate, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
+import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, ProposalRow, ProposalWrite, ProposalUpdate, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
 import { command, collectArgs, runCommand } from './command.ts'
 import type { RuntimeConfig } from './command.ts'
 import { TaskManager } from './tasks.ts'
 import type { TaskStore } from './tasks.ts'
+import { archivedSessionIds } from './archived.ts'
 import { registerTools } from './tools.ts'
 import { QueryCache } from './query-cache.ts'
 import { projectFingerprint } from './fingerprint.ts'
@@ -50,6 +51,9 @@ export class TestWorkbench extends TypertRemoteService {
   private readonly scheduledProjects=new Set<string>()
   private scheduleRunning=false
   private readonly scheduledAnalyses=new Set<string>()
+  /** Per-project daily scan plan cached from one `impact` read; dropped on configuration change and day rollover. */
+  private readonly schedulePlans=new Map<string,{enabled:boolean;minutes:number;day:string}>()
+  private readonly scheduleRetries=new Map<string,number>()
   private readonly startedAt=new Date()
   private projectOperations?:ProjectOperations
   private uploadOrigins?:Map<string,{config:RuntimeConfig;projectId:string}>
@@ -77,7 +81,39 @@ export class TestWorkbench extends TypertRemoteService {
     value.then(settle,settle)
     return value
   }
-  private invalidate(scope?:string):void{this.cache.invalidate(scope);this.fingerprints?.clear()}
+  private invalidate(scope?:string):void{
+    this.cache.invalidate(scope);this.fingerprints?.clear()
+    if(scope)this.schedulePlans.delete(scope);else this.schedulePlans.clear()
+    this.scheduleSoon()
+  }
+  /** Re-plan shortly after a configuration change; a scan never runs from here. */
+  private scheduleSoon():void{
+    if(this.closing||this.scheduleRunning)return
+    if(this.scheduler)clearTimeout(this.scheduler)
+    this.scheduler=setTimeout(()=>{void this.scheduleTick()},1000)
+  }
+  private scheduleDay(at=new Date()):string{return `${at.getFullYear()}-${at.getMonth()}-${at.getDate()}`}
+  /** Wake for the next due scan, the day rollover, or a bounded re-check of the project list; never a fixed 30s poll. */
+  private scheduleNextWake():void{
+    if(this.closing)return
+    if(this.scheduler)clearTimeout(this.scheduler)
+    const now=Date.now()
+    const midnight=new Date()
+    midnight.setHours(0,0,0,0)
+    const day=this.scheduleDay()
+    let next=now+30*60_000
+    for(const [scope,plan] of this.schedulePlans) {
+      if(!plan.enabled)continue
+      if(this.scheduledProjects.has(`${scope}:${day}`)){next=Math.min(next,midnight.getTime()+24*3600_000+60_000);continue}
+      const due=midnight.getTime()+plan.minutes*60_000
+      next=Math.min(next,due>now?due:Math.max(this.scheduleRetries.get(scope)??0,now+1000))
+    }
+    this.scheduler=setTimeout(()=>{void this.scheduleTick()},Math.min(Math.max(next-now,1000),30*60_000))
+  }
+  private pruneScheduleHistory(day:string):void{
+    for(const slot of this.scheduledProjects)if(!slot.endsWith(`:${day}`))this.scheduledProjects.delete(slot)
+    for(const scope of this.scheduleRetries.keys())if(!this.schedulePlans.has(scope))this.scheduleRetries.delete(scope)
+  }
   private validateWorkspace(workspaceRoot:string):RuntimeConfig {
     const config=this.snapshot()
     if(this.closing)throw new Error('Workbench is stopping')
@@ -181,34 +217,43 @@ export class TestWorkbench extends TypertRemoteService {
     }
   }
   private async scheduleTick():Promise<void> {
-    if(this.closing)return
-    this.scheduler=setTimeout(()=>{void this.scheduleTick()},30_000)
-    if(this.scheduleRunning)return
+    if(this.closing||this.scheduleRunning)return
     this.scheduleRunning=true
-    const config=this.snapshot()
-    if(!config.workspaceRoot.trim()){this.scheduleRunning=false;return}
     try {
+      const config=this.snapshot()
+      if(!config.workspaceRoot.trim())return
       const workspace=await this.query<WorkspaceView>('workspace',[],new AbortController().signal,config)
-      const local=new Date();const now=local.getHours()*60+local.getMinutes()
-      const day=`${local.getFullYear()}-${local.getMonth()}-${local.getDate()}`
+      const local=new Date()
+      const day=this.scheduleDay(local)
+      const now=local.getHours()*60+local.getMinutes()
       for(const project of workspace.projects) {
-        const impact=await this.query<ImpactView>('impact',['--project',project.id,'--input'],new AbortController().signal,config,{})
-        const [hour,minute]=impact.source.scheduleTime.split(':').map(Number)
         const scope=this.cacheScope(config,project.id)
+        let plan=this.schedulePlans.get(scope)
+        // One `impact` read per project per day (or after a configuration change) supplies the schedule; it is not re-read on every wake.
+        if(!plan||plan.day!==day) {
+          const impact=await this.query<ImpactView>('impact',['--project',project.id,'--input'],new AbortController().signal,config,{})
+          const [hour,minute]=impact.source.scheduleTime.split(':').map(Number)
+          const valid=Number.isSafeInteger(hour)&&Number.isSafeInteger(minute)&&hour!>=0&&hour!<24&&minute!>=0&&minute!<60
+          plan={enabled:impact.source.scheduleEnabled&&valid,minutes:valid?hour!*60+minute!:0,day}
+          this.schedulePlans.set(scope,plan)
+        }
         const slot=`${scope}:${day}`
-        if(!impact.source.scheduleEnabled||now<hour!*60+minute!||this.scheduledProjects.has(slot)||this.scheduledAnalyses.has(scope))continue
+        if(!plan.enabled||now<plan.minutes||this.scheduledProjects.has(slot)||this.scheduledAnalyses.has(scope))continue
         this.scheduledAnalyses.add(scope)
         try {
-          const startedDay=`${this.startedAt.getFullYear()}-${this.startedAt.getMonth()}-${this.startedAt.getDate()}`
+          const startedDay=this.scheduleDay(this.startedAt)
           const startedAtMinutes=this.startedAt.getHours()*60+this.startedAt.getMinutes()
-          const delayed=startedDay===day&&startedAtMinutes>=hour!*60+minute!
-          const result=await this.projectOperation(config,project.id,()=>this.query<ImpactView>('analyze-changes',['--project',project.id,'--input'],new AbortController().signal,config,{delayed}))
-          this.invalidate(scope)
-          if(!result.lastError)this.scheduledProjects.add(slot)
+          const delayed=startedDay===day&&startedAtMinutes>=plan.minutes
+          // Scheduled writes obey the same project mutex as UI mutations.
+          const result=await this.projectOperation(config,project.id,()=>this.query<ImpactView>('analyze-changes',['--project',project.id,'--input'],new AbortController().signal,config,{delayed}),'mutation')
+          this.cache.invalidate(scope);this.fingerprints?.clear()
+          if(result.lastError)this.scheduleRetries.set(scope,Date.now()+5*60_000)
+          else {this.scheduleRetries.delete(scope);this.scheduledProjects.add(slot)}
         }finally{this.scheduledAnalyses.delete(scope)}
       }
+      this.pruneScheduleHistory(day)
     }catch{/* Keep the next timer tick available for retry; status is persisted by the Python runtime. */}
-    finally{this.scheduleRunning=false}
+    finally{this.scheduleRunning=false;this.scheduleNextWake()}
   }
   private async payload<T>(operation:string,projectId:string,payload:Record<string,unknown>,signal?:AbortSignal,mode:'mutation'|'environment'='mutation',config=this.snapshot(),origin=false,cleanup=false):Promise<T>{
     await this.initialization
@@ -346,6 +391,8 @@ export class TestWorkbench extends TypertRemoteService {
   async importOpenApi(request:OpenApiRequest):Promise<OpenApiPreview>{return this.payload('import-openapi',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('impact')
   async impact(projectId:string,signal:AbortSignal):Promise<ImpactView>{return this.query('impact',['--project',projectId,'--input'],signal,this.snapshot(),{})}
+  @Remote('saveProjectSettings')
+  async saveProjectSettings(request:ProjectSettingsWrite):Promise<ProjectView>{return this.payload('project-settings',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('configureSource')
   async configureSource(request:ProjectWrite):Promise<ImpactView>{return this.payload('configure-source',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('analyzeChanges')
@@ -379,7 +426,12 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('document')
   async document(projectId:string,path:string,signal:AbortSignal):Promise<DocumentContent>{return this.query<DocumentContent>('document',['--project',projectId,'--input'],signal,this.snapshot(),{projectId,path})}
   @Remote('tasks')
-  async tasks():Promise<TaskView[]>{await this.initialization;return this.manager.list()}
+  async tasks():Promise<TaskView[]>{
+    await this.initialization
+    // 归档会话产生的记录不再展示：归档是收起对话的意图，记录不该指向不可达的会话。
+    const archived=archivedSessionIds(this.ctx)
+    return this.manager.list().filter(task=>!task.sessionId||!archived.has(task.sessionId))
+  }
   @Remote('listFeedback')
   async listFeedback(projectId:string,signal:AbortSignal):Promise<{feedback:FeedbackRow[]}>{return (await this.cachedQuery<{feedback:FeedbackRow[]}>('feedback',['--project',projectId],projectId,signal)).value}
   @Remote('createFeedback')

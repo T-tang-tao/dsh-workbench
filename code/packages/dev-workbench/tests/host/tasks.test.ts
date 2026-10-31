@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { TaskManager } from '../../src/host/tasks.ts'
 import type { StoredTask, TaskStore } from '../../src/host/tasks.ts'
+import { withCallerSession } from '../../src/host/call-session.ts'
 import type { RunRequest } from '../../src/shared/api.ts'
 const request: RunRequest={projectId:'p',env:'test',suite:'all',level:'all',selection:'all',caseIds:[],nodeids:[],report:'json'}
 const dirs:string[]=[]
@@ -147,5 +148,14 @@ it('lists only this workspace\'s tasks newest first and clamps the limit',async(
   expect(f.tasks.list(1)).toHaveLength(1)
   expect(f.tasks.list(0)).toHaveLength(1)
   expect(f.tasks.list(10000)).toHaveLength(2)
+})
+it('records the calling session and leaves page-launched runs unowned',async()=>{
+  const f=await fixture()
+  const owned=await withCallerSession('session-1',()=>f.tasks.start(request))
+  f.finish({exitCode:0,signal:null});f.release();await f.tasks.wait(owned.taskId)
+  expect(f.store.get(owned.taskId)?.sessionId).toBe('session-1')
+  expect(f.tasks.list().find(task=>task.taskId===owned.taskId)?.sessionId).toBe('session-1')
+  const plain=await f.tasks.start(request)
+  expect(f.store.get(plain.taskId)?.sessionId).toBeUndefined()
 })
 

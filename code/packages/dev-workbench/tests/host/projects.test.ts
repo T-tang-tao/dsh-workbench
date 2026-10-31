@@ -17,6 +17,7 @@ function fixture() {
   const target=Object.assign(Object.create(TestWorkbench.prototype),{
     config:{},snapshot:()=>({...config}),initialization:Promise.resolve(),closing:false,
     query,manager,cache:new QueryCache(),scheduledProjects:new Set(),scheduledAnalyses:new Set(),
+    schedulePlans:new Map(),scheduleRetries:new Map(),scheduleSoon:()=>{},
   }) as TestWorkbench
   return {target,query,manager,config,setRegistered:(value:boolean)=>{registered=value}}
 }

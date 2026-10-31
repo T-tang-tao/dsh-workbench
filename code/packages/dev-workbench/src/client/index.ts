@@ -12,7 +12,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import contribution from 'dsh-dev-workbench/remote'
 import { Workbench } from './Workbench.js'
 import { WorkbenchStore } from './store.js'
-import { domains, domainDefinition, domainOf, firstSection, legacyPanels, legacyTarget, type DomainId, type SectionId } from './navigation.js'
+import { domains, domainDefinition, domainOf, firstSection, legacyPanels, legacyTarget, sidebarDomains, type DomainId, type SectionId } from './navigation.js'
 import type { WorkbenchConfig } from './modules/ConnectionSettings.js'
 import { ProjectInitPanel } from './modules/ProjectInitPanel.js'
 import styles from './styles.css'
@@ -34,7 +34,7 @@ export function apply(ctx: Context): void {
     const store = new WorkbenchStore(api)
     scoped.effect(() => store.connect(), 'dev-workbench: shared module read model')
     type PanelKey = Parameters<typeof scoped.layout.selectPanel>[0]
-    // 侧栏只有 6 个域入口（工作驾驶舱 + 五个工作领域）；域内子页切换只改 store，不新增侧栏项。
+    // 侧栏只有 5 个域入口（驾驶舱 + 需求/方案/测试/交付，按主流程排序）；域内子页切换只改 store，不新增侧栏项。
     const navigate = (target: SectionId | DomainId): void => {
       const legacy = legacyTarget(target)
       const isDomain = domains.some(item => item.id === target)
@@ -49,16 +49,22 @@ export function apply(ctx: Context): void {
     // 右栏是可选的会话增强；能力缺失或目标会话尚未 mint 时，主工作台和原生会话仍能继续。
     scoped.inject(['sidebarRight', 'sidebarRightTabs'], right => {
       type SessionTarget = Parameters<typeof right.sidebarRight.openTabIn>[0]
+      let retry: number | undefined
+      // 重试定时器随本层 effect 释放：插件停用或右栏能力卸载后不再触碰已释放的服务。
+      right.effect(() => () => { if (retry !== undefined) window.clearTimeout(retry); retry = undefined })
       const openProjectInitTab = (sessionId: string): void => {
         const target = sessionId as SessionTarget
         const attempt = (remaining: number): void => {
+          retry = undefined
           try {
             if (right.sidebarRight.tabsIn(target).some(tab => tab.kind === projectInitTabKind)) return
             right.sidebarRight.openTabIn(target, projectInitTabKind)
-          } catch {
+            return
+          } catch (error) {
             // 会话 store 的 mint 晚于会话创建；有限重试后放弃，不阻塞主流程。
+            console.debug('dev-workbench: right tab not ready', { sessionId, error })
           }
-          if (remaining > 0) window.setTimeout(() => attempt(remaining - 1), 200)
+          if (remaining > 0) retry = window.setTimeout(() => attempt(remaining - 1), 200)
         }
         attempt(14)
       }
@@ -76,12 +82,15 @@ export function apply(ctx: Context): void {
         inject: sessionId => ({ sessionId: String(sessionId) }),
       }, ({ sessionId }) => React.createElement(ProjectInitPanel, { store, services: agentServices, sessionId })))
     })
-    // 需求文档 01 建议「工作驾驶舱」是左侧第一个入口；内置「插件」「自动化任务」分别占 order 0 与 10，
-    // 因此驾驶舱用负 order 排到它们之前，其余工作台域仍排在平台入口之后。
-    const sidebarOrder = (id: DomainId, index: number): number => (id === 'cockpit' ? -10 : 60 + index)
-    domains.forEach((domain, index) => {
-      scoped.slots.inject('sidebar.panellist', () => scoped.slots.register({ name: 'sidebar.panellist', id: domain.key, label: domain.label, order: sidebarOrder(domain.id, index) }, ({ size }: { size: number }) => React.createElement(domain.icon, { size, strokeWidth: 1.65 })))
+    // 需求文档 01 建议「工作驾驶舱」是左侧第一个入口，六个工作域入口还必须连续相邻；
+    // 平台内置「插件」「自动化任务」等从 order 0 起，工作台整块用负 order 排在它们之前。
+    const sidebarOrder = (index: number): number => -10 + index
+    // 项目配置与 Agent 执行记录不占侧栏位次，只注册 main 面板，入口在页头动作区。
+    domains.forEach(domain => {
       scoped.slots.inject('main', () => scoped.slots.register({ name: 'main', key: domain.key }, () => React.createElement(Workbench, { store, domain: domain.id, navigate, form, agentServices })))
+    })
+    sidebarDomains.forEach((domain, index) => {
+      scoped.slots.inject('sidebar.panellist', () => scoped.slots.register({ name: 'sidebar.panellist', id: domain.key, label: domain.label, order: sidebarOrder(index) }, ({ size }: { size: number }) => React.createElement(domain.icon, { size, strokeWidth: 1.65 })))
     })
     // 旧 main key 仍可解析到对应域与子页，保存的链接不会失效；不新增侧栏入口。
     legacyPanels.forEach(legacy => {

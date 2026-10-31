@@ -10,24 +10,14 @@ import type { TaskView } from '../../src/shared/api.js'
 
 const ok = <T>(value: T) => Promise.resolve({ ok: true as const, value })
 
-const task = (taskId: string, createdAt: string, status: string): TaskView => ({
+const task = (taskId: string, createdAt: string, status: string, sessionId?: string): TaskView => ({
   taskId, runId: 'run-' + taskId, projectId: 'demo', env: 'test', suite: 'api', status, createdAt, finishedAt: '',
   outputDir: 'out', workspaceRoot: 'C:/workspace', archiveComplete: true, effectivePass: status === 'completed',
   message: '', exitCode: 0, command: { executable: 'python', argv: [], cwd: 'C:/workspace/demo', display: 'pytest' },
+  ...(sessionId ? { sessionId } : {}),
 })
 
-function sessions(entries: { id: string; title: string; cwd?: string; updatedAt: number }[]) {
-  const state = {
-    ids: entries.map(entry => entry.id),
-    byId: Object.fromEntries(entries.map(entry => [entry.id, {
-      id: entry.id, displayTitle: entry.title, cwd: entry.cwd, updatedAt: entry.updatedAt, running: false, retainedBy: {}, blank: false,
-    }])),
-    phase: 'ready', projectionsBySession: {},
-  }
-  return { getSnapshot: () => state, subscribe: () => () => {} }
-}
-
-async function fixture(tasks: TaskView[], entries: Parameters<typeof sessions>[0] = []) {
+async function fixture(tasks: TaskView[]) {
   const openSession = vi.fn()
   const store = new WorkbenchStore({
     workspace: () => ok({ configured: true, workspaceRoot: 'C:/workspace', pythonExecutable: 'python', runtimeRoot: 'runtime', message: '', projects: [{ id: 'demo', path: 'C:/workspace/demo', name: '示例' }] }),
@@ -36,7 +26,7 @@ async function fixture(tasks: TaskView[], entries: Parameters<typeof sessions>[0
   } as unknown as WorkbenchRemote)
   await store.loadWorkspace()
   await store.loadTasks()
-  const services = { sessions: { list: sessions(entries) }, uiWorkspace: { openSession } } as unknown as AgentServices
+  const services = { uiWorkspace: { openSession } } as unknown as AgentServices
   const props: ModuleProps = { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {}, services }
   return { store, props, openSession }
 }
@@ -59,40 +49,24 @@ describe('agent execution records', () => {
     expect(html).toContain('有 1 个任务正在处理')
   })
 
-  it('filters host sessions by the current workspace and states the missing preset information', async () => {
-    const { props } = await fixture([], [
-      { id: 's1', title: '本工作区会话', cwd: 'C:/workspace', updatedAt: 2 },
-      { id: 's2', title: '别的工作区会话', cwd: 'C:/other', updatedAt: 3 },
-      { id: 's3', title: '未记录目录会话', updatedAt: 1 },
-    ])
+  it('never renders a host session list, because archiving hides those sessions anyway', async () => {
+    const { props } = await fixture([task('aaaaaaaa-1', '2026-10-26T10:00:00', 'completed')])
     const html = renderToStaticMarkup(React.createElement(AgentRecords, props))
-    expect(html).toContain('最近对话 (2)')
-    expect(html).toContain('本工作区会话')
-    expect(html).toContain('未记录目录会话')
-    expect(html).not.toContain('别的工作区会话')
-    expect(html).toContain('当前项目中最近更新的对话')
+    expect(html).not.toContain('最近对话')
+    expect(html).not.toContain('宿主会话')
   })
 
-  it('orders host sessions by the most recent update', async () => {
-    const { props } = await fixture([], [
-      { id: 's1', title: '较早会话', cwd: 'C:/workspace', updatedAt: 1 },
-      { id: 's2', title: '最新会话', cwd: 'C:/workspace', updatedAt: 9 },
-    ])
+  it('offers opening the session only for records that carry one', async () => {
+    const { props, openSession } = await fixture([task('aaaaaaaa-1', '2026-10-26T10:00:00', 'completed', 'session-1'), task('bbbbbbbb-2', '2026-10-25T10:00:00', 'completed')])
     const html = renderToStaticMarkup(React.createElement(AgentRecords, props))
-    expect(html.indexOf('最新会话')).toBeLessThan(html.indexOf('较早会话'))
+    expect((html.match(/打开会话/g) || []).length).toBe(1)
+    expect(openSession).not.toHaveBeenCalled()
   })
 
-  it('states both empty states instead of implying history exists', async () => {
+  it('states the empty ledger instead of implying history exists', async () => {
     const { props } = await fixture([])
     const html = renderToStaticMarkup(React.createElement(AgentRecords, props))
     expect(html).toContain('当前项目还没有 Agent 任务')
-    expect(html).toContain('当前项目还没有最近对话')
-  })
-
-  it('opens a host session through the workspace service', async () => {
-    const { props, openSession } = await fixture([], [{ id: 's1', title: '可打开会话', cwd: 'C:/workspace', updatedAt: 1 }])
-    const html = renderToStaticMarkup(React.createElement(AgentRecords, props))
-    expect(html).toContain('可打开会话')
-    expect(openSession).not.toHaveBeenCalled()
+    expect(html).not.toContain('最近对话')
   })
 })

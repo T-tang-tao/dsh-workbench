@@ -1,13 +1,14 @@
 import type { AgentContext } from './agent.js'
 
-/** 需求页三种写作模式：新建、完善 draft、为 active 需求准备评审材料。 */
-export type RequirementMode = 'create' | 'refine' | 'review'
+/** 需求页五种写作模式：新建、完善 draft、为 active 需求准备评审材料、评审落盘并启用、调整是否需要开发。 */
+export type RequirementMode = 'create' | 'refine' | 'review' | 'activate' | 'impact'
 
 export interface RequirementTaskInput {
   mode: RequirementMode
   moduleId: string
   moduleIsNew?: boolean
-  intent: string
+  /** 用户原话；启用模式不写正文，可不传。 */
+  intent?: string
   risk?: string
   source?: string
   moduleOptions?: string[]
@@ -15,6 +16,12 @@ export interface RequirementTaskInput {
   duplicateCandidates?: { id: string; title: string }[]
   requirementIds?: string[]
   feedbackId?: string
+  /** 启用模式的评审结论与依据；页面必填结论，其余可空。 */
+  reviewConclusion?: 'passed' | 'conditional' | 'returned'
+  reviewer?: string
+  reviewNotes?: string
+  /** impact 模式：目标值。module 需要改代码，none 不需要开发（只改文档或配置）。 */
+  codeImpact?: 'module' | 'none'
 }
 
 export const REQUIREMENT_INTENT_MIN = 10
@@ -66,7 +73,48 @@ export function requirementTask(input: RequirementTaskInput): Pick<AgentContext,
     existingRequirementIds: input.existingRequirementIds,
     duplicateCandidates: input.duplicateCandidates,
     requirementIds: input.requirementIds,
+    reviewConclusion: input.reviewConclusion,
+    reviewer: input.reviewer,
+    reviewNotes: input.reviewNotes,
+    codeImpact: input.codeImpact,
     sources: [...(input.source ? [input.source] : []), ...(input.feedbackId ? [`反馈 ${input.feedbackId}`] : [])],
+  }
+  if (input.mode === 'activate') {
+    const conclusion = input.reviewConclusion || 'passed'
+    const returned = conclusion === 'returned'
+    return {
+      ...base,
+      objective: returned
+        ? `记录需求 ${scope} 的评审退回结论，保持 draft 并列出补齐要求`
+        : `按工程师确认的评审结论，把需求 ${scope} 启用为基线（status: active）`,
+      expected: [
+        `评审结论为「${conclusion === 'passed' ? '通过' : conclusion === 'conditional' ? '有条件通过' : '退回草稿'}」，以工程师确认的结论为准，不得改写成其他结论`,
+        '在目标模块 README 的评审表登记：需求 ID、评审人、日期、结论、依据、遗留项；评审人未填写时写「待确认」并提示工程师补充',
+        returned
+          ? '保持 status: draft，不改正文；在 changes 追加一条 returned 记录，并把补齐要求写成待确认项与责任方'
+          : '把该需求 status 改为 active，并在 changes 追加一条 activated 记录（含结论摘要与 actor）；有条件通过时把遗留项写入待确认并标明责任方',
+        '不得修改需求正文与 AC，不得新增或删除需求，不得调整 traceability 阈值',
+        `完成后运行审计与需求机检，errors 为空且 0 FAIL 才报告完成；报告修改的文件、状态变化与校验结果，提醒工程师刷新工作台资产`,
+      ],
+    }
+  }
+  if (input.mode === 'impact') {
+    const target = input.codeImpact === 'none' ? 'none' : 'module'
+    return {
+      ...base,
+      codeImpact: target,
+      objective: target === 'none'
+        ? `把需求 ${scope} 标记为不需要开发（code_impact: none）`
+        : `把需求 ${scope} 标记为需要开发（code_impact: module）`,
+      expected: [
+        target === 'none'
+          ? '只改 requirements.yaml 里该需求的 code_impact: none，说明判定依据（只改文档、配置或数据，不需要改代码）'
+          : '只改 requirements.yaml 里该需求的 code_impact: module 或删除该字段（默认即 module）',
+        '不得修改需求正文、AC、状态与其他需求，不得调整 traceability 阈值',
+        '在 changes 追加一条 updated 记录，写明改动理由与 actor',
+        '完成后运行审计与需求机检，errors 为空且 0 FAIL 才报告完成；提醒工程师刷新工作台资产',
+      ],
+    }
   }
   if (input.mode === 'review') return {
     ...base,

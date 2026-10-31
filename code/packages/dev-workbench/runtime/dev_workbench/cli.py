@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "update-workspace-config", "documents", "document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel"))
+    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "update-workspace-config", "documents", "document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -74,6 +74,7 @@ def project_view(context):
     from security.paths import ensure_within
     from utils.case_schema import automation_status, canonical_case_id
     from dev_workbench.environments import list_environments
+    from dev_workbench.project_settings import manifest_revision, project_development
     rows = list_environments(context)
     cases = []
     catalog = load_catalog(context.project_dir)
@@ -94,7 +95,8 @@ def project_view(context):
     execution = context.manifest.get("execution") or {}
     return {"project": project_row(context), "environments": rows, "cases": cases,
             "defaultEnv": str(execution.get("default_env", "test")), "defaultSuite": str(execution.get("default_suite", "api")),
-            "defaultLevel": str(execution.get("default_level", "all")), "defaultReport": str(execution.get("default_report", "json"))}
+            "defaultLevel": str(execution.get("default_level", "all")), "defaultReport": str(execution.get("default_report", "json")),
+            "development": project_development(context.manifest), "revision": manifest_revision(context.manifest_path)}
 
 
 def check_view(data):
@@ -349,7 +351,7 @@ def dispatch(args, argv):
     context = resolve_project(project=args.project, workspace=workspace)
     writes_or_executes = args.operation in {"functional-review", "save-automation", "credential-set", "configure-source", "create-feedback", "update-feedback",
                                             "create-proposal", "update-proposal",
-                                            "analyze-changes", "impact-suggestions", "version-plan", "collect", "run"}
+                                            "analyze-changes", "impact-suggestions", "version-plan", "collect", "run", "project-settings"}
     writes_or_executes = writes_or_executes or args.operation == "check" and args.probe
     writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)
     if not writes_or_executes:
@@ -368,6 +370,12 @@ def dispatch_project(args, argv, workspace, payload, context):
         return (environment_view(context) if args.operation == "environments" else environment_document(context, payload.get("id", ""))), 0
     if args.operation == "project":
         return project_view(context), 0
+    if args.operation == "project-settings":
+        from dev_workbench.project_settings import save_project_settings
+        from runner.project import resolve_project
+        save_project_settings(context, payload)
+        # 清单已被重写：重新解析项目，否则视图会回投影写入前的 project.development。
+        return project_view(resolve_project(project=args.project, workspace=workspace)), 0
     if args.operation == "assets":
         from dev_workbench.assets import asset_view
         return asset_view(context), 0

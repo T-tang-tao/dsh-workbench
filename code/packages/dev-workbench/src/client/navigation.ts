@@ -1,12 +1,12 @@
-import { Bot, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, FlaskConical, FolderKanban, FolderOpen, GitBranch, GitCompareArrows, LayoutDashboard, ListChecks, MessageSquarePlus, ScanSearch, Settings2 } from 'lucide-react'
+import { Bot, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, FlaskConical, FolderOpen, GitBranch, GitCompareArrows, LayoutDashboard, ListChecks, MessageSquarePlus, PackageCheck, ScanSearch, Settings2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
-/** 侧栏一级工作领域。 */
-export type DomainId = 'cockpit' | 'project' | 'testing' | 'dev' | 'agents' | 'config'
+/** 侧栏一级工作领域，按主流程排序：驾驶舱 → 需求 → 方案 → 测试 → 交付。 */
+export type DomainId = 'cockpit' | 'requirements' | 'plan' | 'testing' | 'delivery' | 'config' | 'agents'
 /** 域内子页。 */
 export type SectionId =
   | 'cockpit'
-  | 'overview' | 'docs' | 'requirements' | 'feedback' | 'files'
+  | 'docs' | 'requirements' | 'feedback' | 'files'
   | 'analysis' | 'cases' | 'automation' | 'execution' | 'defects'
   | 'proposals' | 'tasks' | 'changes'
   | 'agents'
@@ -21,6 +21,8 @@ export interface DomainDefinition {
   description: string
   icon: LucideIcon
   sections: readonly SectionDefinition[]
+  /** 是否占用侧栏位次；false 的域只保留 main 面板，入口放在页头动作区。 */
+  sidebar: boolean
 }
 
 const cockpit: DomainDefinition = {
@@ -32,57 +34,71 @@ const cockpit: DomainDefinition = {
   sections: [
     { id: 'cockpit', label: '工作驾驶舱', description: '查看所有项目的进度、待办和 Agent 执行情况。' },
   ],
+  sidebar: true,
 }
 const domainList: readonly DomainDefinition[] = [
   {
-    id: 'project',
-    key: 'dev-workbench-project',
-    label: '项目管理',
-    description: '维护产品文档、需求和项目资料。',
-    icon: FolderKanban,
+    id: 'requirements',
+    key: 'dev-workbench-requirements',
+    label: '需求',
+    description: '整理产品文档、资料与需求，登记反馈；评审通过后进入基线。',
+    icon: ClipboardList,
     sections: [
-      { id: 'overview', label: '项目概览', description: '查看当前项目的覆盖、进度和待办。' },
-      { id: 'docs', label: '产品文档', description: '浏览项目产品文档。' },
       { id: 'requirements', label: '需求列表', description: '管理需求及其用例关联。' },
-      { id: 'feedback', label: '问题反馈', description: '登记问题，并推动转化为需求或方案。' },
-      { id: 'files', label: '项目资料', description: '管理项目资料。' },
+      { id: 'docs', label: '产品文档', description: '浏览项目产品文档。' },
+      { id: 'files', label: '项目资料', description: '上传并管理待整理的原始资料。' },
+      { id: 'feedback', label: '问题反馈', description: '登记问题；能复现的提缺陷，要做的事转需求或方案。' },
     ],
+    sidebar: true,
   },
   {
-    id: 'testing',
-    key: 'dev-workbench-testing',
-    label: '测试管理',
-    description: '分析、设计、执行测试并跟踪缺陷。',
-    icon: FlaskConical,
-    sections: [
-      { id: 'analysis', label: '测试分析', description: '检查测试环境与需求覆盖。' },
-      { id: 'cases', label: '测试用例', description: '管理功能用例、自动化用例和执行项。' },
-      { id: 'automation', label: '接口与场景', description: '管理接口测试与业务场景。' },
-      { id: 'execution', label: '测试执行', description: '运行测试，查看结果与历史证据。' },
-      { id: 'defects', label: '缺陷管理', description: '跟踪缺陷、证据与回归范围。' },
-    ],
-  },
-  {
-    id: 'dev',
-    key: 'dev-workbench-dev',
-    label: '研发管理',
-    description: '管理技术方案、开发任务和代码变更。',
+    id: 'plan',
+    key: 'dev-workbench-plan',
+    label: '方案',
+    description: '审阅技术方案，并据此拆解开发任务。',
     icon: GitBranch,
     sections: [
       { id: 'proposals', label: '技术方案', description: '审阅技术方案与影响范围。' },
       { id: 'tasks', label: '开发任务', description: '跟踪方案和测试计划中的开发任务。' },
+    ],
+    sidebar: true,
+  },
+  {
+    id: 'testing',
+    key: 'dev-workbench-testing',
+    label: '测试',
+    description: '设计用例、执行测试并跟踪缺陷。',
+    icon: FlaskConical,
+    sections: [
+      { id: 'cases', label: '测试用例', description: '管理功能用例、自动化用例和执行项。' },
+      { id: 'analysis', label: '测试分析', description: '检查测试环境与需求覆盖。' },
+      { id: 'automation', label: '接口与场景', description: '管理接口测试与业务场景。' },
+      { id: 'execution', label: '测试执行', description: '运行测试，查看结果与历史证据。' },
+      { id: 'defects', label: '缺陷管理', description: '跟踪缺陷、证据与回归范围。' },
+    ],
+    sidebar: true,
+  },
+  {
+    id: 'delivery',
+    key: 'dev-workbench-delivery',
+    label: '交付',
+    description: '审阅代码变更并推进上线交付。',
+    icon: PackageCheck,
+    sections: [
       { id: 'changes', label: '代码变更与评审', description: '审阅代码变更和版本测试计划。' },
     ],
+    sidebar: true,
   },
   {
     id: 'agents',
     key: 'dev-workbench-agents',
     label: 'Agent 执行记录',
-    description: '查看工作台任务和最近的 Agent 对话。',
+    description: '查看工作台交给 Agent 的任务；会话归档后它的记录不再展示。',
     icon: Bot,
     sections: [
-      { id: 'agents', label: 'Agent 执行记录', description: '查看工作台任务和最近的 Agent 对话。' },
+      { id: 'agents', label: 'Agent 执行记录', description: '查看工作台交给 Agent 的任务；会话归档后它的记录不再展示。' },
     ],
+    sidebar: false,
   },
   {
     id: 'config',
@@ -93,15 +109,17 @@ const domainList: readonly DomainDefinition[] = [
     sections: [
       { id: 'config', label: '项目配置', description: '设置项目数据、解释器和默认项。' },
     ],
+    sidebar: false,
   },
 ]
-/** 侧栏顺序。 */
+/** 域顺序：同时是侧栏位次与面板注册顺序。 */
 export const domains: readonly DomainDefinition[] = [cockpit, ...domainList]
+/** 侧栏入口（项目配置与 Agent 执行记录不占位次，入口在页头动作区）。 */
+export const sidebarDomains: readonly DomainDefinition[] = domains.filter(domain => domain.sidebar)
 
 /** 子页图标。 */
 export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = {
   cockpit: LayoutDashboard,
-  overview: CircleGauge,
   docs: FileText,
   requirements: ClipboardList,
   feedback: MessageSquarePlus,
@@ -124,22 +142,25 @@ export function sectionDefinition(section: SectionId): SectionDefinition {
 }
 /** 需要测试环境的子页。 */
 export function needsEnvironment(section: SectionId): boolean { return section === 'analysis' || section === 'cases' || section === 'automation' || section === 'execution' }
-/** 不绑定单项目上下文的页面。 */
-export function isWorkspaceWide(section: SectionId): boolean { return section === 'cockpit' }
+/** 不绑定单项目上下文的页面：驾驶舱汇总全部项目，配置与执行记录只与宿主相关。 */
+export function isWorkspaceWide(section: SectionId): boolean { return section === 'cockpit' || section === 'config' || section === 'agents' }
+/** 需要项目上下文的子页（决定页头项目选择器是否出现）。 */
+export function needsProject(section: SectionId): boolean { return !isWorkspaceWide(section) }
 /** 域内第一个子页。 */
 export function firstSection(domain: DomainId): SectionId { return domainDefinition(domain).sections[0].id }
 
 export interface LegacyPanel { key: string; domain: DomainId; section: SectionId; openEnvironment?: boolean }
-/** 已保存的入口 key 映射到当前域名和子页。 */
+/** 已保存的入口 key 映射到当前域名和子页；域 key 本身（如 dev-workbench-testing）不走这里，直接命中域。 */
 export const legacyPanels: readonly LegacyPanel[] = [
-  { key: 'dev-workbench', domain: 'project', section: 'overview' },
-  { key: 'dev-workbench-requirements', domain: 'project', section: 'requirements' },
+  { key: 'dev-workbench', domain: 'cockpit', section: 'cockpit' },
+  { key: 'dev-workbench-project', domain: 'requirements', section: 'files' },
+  { key: 'dev-workbench-dev', domain: 'plan', section: 'proposals' },
   { key: 'dev-workbench-cases', domain: 'testing', section: 'cases' },
   { key: 'dev-workbench-automation', domain: 'testing', section: 'automation' },
   { key: 'dev-workbench-execution', domain: 'testing', section: 'execution' },
   { key: 'dev-workbench-reports', domain: 'testing', section: 'execution' },
   { key: 'dev-workbench-defects', domain: 'testing', section: 'defects' },
-  { key: 'dev-workbench-changes', domain: 'dev', section: 'changes' },
+  { key: 'dev-workbench-changes', domain: 'delivery', section: 'changes' },
   { key: 'dev-workbench-environments', domain: 'testing', section: 'analysis', openEnvironment: true },
 ]
 export function legacyTarget(key: string): LegacyPanel | undefined { return legacyPanels.find(panel => panel.key === key) }

@@ -12,7 +12,8 @@ export function initialSections(): Record<DomainId, SectionId> {
   return Object.fromEntries(domains.map(domain => [domain.id, firstSection(domain.id)])) as Record<DomainId, SectionId>
 }
 const sameSections = (left: Record<DomainId, SectionId>, right: Record<DomainId, SectionId>): boolean => domains.every(domain => left[domain.id] === right[domain.id])
-export interface ViewFilter { query: string; module: string; status: string; priority: string }
+/** lifecycle 是需求页的生命周期分桶（draft / active / other），只有需求页会读它。 */
+export interface ViewFilter { query: string; module: string; status: string; priority: string; lifecycle?: string }
 export interface CollectionSnapshot { key: string; request: CollectRequest; value: CollectionView; elapsedMs: number; localCacheHit?: boolean }
 export interface CheckSnapshot { title: string; result: CheckView; env: string; at: string; probe: boolean }
 export interface ArtifactSnapshot { runId: string; name: string; data?: ArtifactView; error?: string; inspection?: RunView }
@@ -360,6 +361,24 @@ export class WorkbenchStore {
     const workspace = this.state.workspace
     if (!workspace?.configured || !workspace.revision) { this.fail('工作区尚未就绪，请先刷新。'); return false }
     return this.mutateProjects(ws => value(this.api.updateWorkspaceConfig({ workspaceRoot: ws.workspaceRoot, expectedRevision: ws.revision as string, projectsRoot: patch.projectsRoot, defaultProjectId: patch.defaultProjectId })), undefined, '工作区配置已更新。')
+  }
+  /** 项目级研发模式：整个项目不需要研发改动时，方案与开发阶段整段跳过。 */
+  async saveProjectSettings(development: 'required' | 'none'): Promise<boolean> {
+    const projectId = this.state.filters.projectId
+    const project = this.state.project
+    if (!projectId) return false
+    // 清单版本是写入的前置条件：没有版本就没有并发保护，拒绝保存而不是覆盖别人的改动。
+    if (!project?.revision) { this.fail('项目清单版本不可用，请先刷新项目再保存研发模式。'); return false }
+    let saved = false
+    await this.action('save-project-settings', () => value(this.api.saveProjectSettings({ projectId, development, expectedRevision: project.revision })), updated => {
+      this.cache.set(`project:${projectId}`, updated)
+      // 研发模式决定资产投影里 code_impact 的缺省值：需求列表与阶段卡都要重读。
+      this.invalidateProjectAssets(projectId)
+      this.patch({ project: updated, notice: development === 'none' ? '已标记为不需要开发：方案与开发阶段会整段跳过。' : '已标记为需要开发：需求基线后要先落技术方案。' })
+      void this.loadAssets(true)
+      saved = true
+    })
+    return saved
   }
   private async mutateProjects(operation: (workspace: WorkspaceView) => Promise<WorkspaceView>, selectedId: string | undefined, notice: string): Promise<boolean> {
     const before = this.state.workspace

@@ -10,7 +10,7 @@ from typing import Any, Mapping
 
 from security.paths import ensure_within
 from utils.case_schema import canonical_case_id
-from workbench.catalog import _catalog_requirements_path, _validate_id_format, audit, load_catalog
+from workbench.catalog import _catalog_requirements_path, _validate_id_format, apply_gates, audit, load_catalog
 from workbench.defects import defect_ledger_path
 from workbench.feedback import feedback_ledger_path
 from workbench.io import load_data
@@ -187,6 +187,14 @@ def _requirement_changes(data: Mapping[str, Any], known_ids: set[str], errors: l
     return rows
 
 
+def _code_impact(requirement: Mapping[str, Any], default: str = "module") -> str:
+    """需求级 code_impact：module=需要研发改动，none=纯文档/流程改动、跳过方案阶段。
+
+    需求未显式声明时取项目级默认值（project.development），显式值始终优先。
+    """
+    return text(requirement.get("code_impact")).lower() or default
+
+
 def asset_view(context) -> dict[str, Any]:
     project = context.project_dir
     requirements_path = ensure_within(_catalog_requirements_path(project), project, label="assets.requirements")
@@ -195,6 +203,8 @@ def asset_view(context) -> dict[str, Any]:
     proposals_path = ensure_within(proposals_ledger_path(project), project, label="assets.proposals")
     catalog = load_catalog(project)
     report = audit(project)
+    # 质量门禁与审计报告、状态报告共用 catalog.apply_gates，页面不做第二套口径。
+    gate_failures = apply_gates(report, project)
     errors, warnings = list(report["errors"]), list(report["warnings"])
     assets = context.manifest.get("assets") or {}
     if "designs" in assets and "functional_cases" in assets and assets["designs"] != assets["functional_cases"]:
@@ -208,6 +218,8 @@ def asset_view(context) -> dict[str, Any]:
     # untouched because they also feed execution digests and evidence validation.
     automation = {canonical_case_id(text(case.get("case_id"))): {**case, "module": catalog.case_module(case)}
                   for case in catalog.cases if text(case.get("case_id"))}
+    from dev_workbench.project_settings import project_development
+    default_impact = "none" if project_development(context.manifest) == "none" else "module"
     requirements = []
     for requirement in catalog.requirements:
         identity = text(requirement.get("requirement_id"))
@@ -219,6 +231,7 @@ def asset_view(context) -> dict[str, Any]:
             "id": identity, "title": text(requirement.get("title")), "description": text(requirement.get("description")),
             "updatedAt": max((row["date"] for row in requirement_changes), default=""),
             "module": text(requirement.get("module_id")), "risk": text(requirement.get("risk")), "status": text(requirement.get("status")),
+            "codeImpact": _code_impact(requirement, default_impact),
             "source": text(requirement.get("source")) or requirements_path.relative_to(project).as_posix(),
             "caseIds": [canonical_case_id(value) for value in strings(coverage.get("case_ids"))],
             "acceptanceCriteria": [{"id": text(ac.get("ac_id")), "text": text(ac.get("text")),
@@ -320,7 +333,7 @@ def asset_view(context) -> dict[str, Any]:
     return {
         "projectId": context.project_id, "generatedAt": datetime.now().astimezone().isoformat(timespec="seconds"),
         "requirements": requirements, "functionalCases": functional, "defects": defects, "feedback": feedback, "proposals": proposals, "modules": module_rows,
-        "changes": product_changes,
+        "changes": product_changes, "qualityGates": {"failures": gate_failures},
         "summary": {"requirements": summary.get("requirement_denominator", summary["requirements"]),
                     "coveredRequirements": sum(bool(row["caseIds"]) for row in requirements if row["id"] in included_requirements),
                     "acceptanceCriteria": summary.get("acceptance_criteria_denominator", summary["acceptance_criteria"]),

@@ -50,6 +50,7 @@ it('keeps collection timestamps stable on cache hits and refreshes after asset o
     const collections=()=>query.mock.calls.filter(([action])=>action==='collect').length
     const target = Object.assign(Object.create(TestWorkbench.prototype) as TestWorkbench, {
       closing: false, cache: new QueryCache(), observedTerminalTasks: new Set(), snapshot: () => config, query,
+      schedulePlans: new Map(), scheduleRetries: new Map(), scheduleSoon: () => {},
     })
     const request = { projectId: 'demo', env: 'mock', suite: 'all', level: 'all' }
     const first = await target.collect(request, new AbortController().signal)

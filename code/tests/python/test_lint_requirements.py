@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
 import yaml
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools" / "lint-requirements.py"
@@ -50,6 +51,14 @@ def requirement(requirement_id: str, module_id: str) -> dict:
             }
         ],
     }
+
+
+def module_project(tmp_path: Path, requirement_row: dict) -> Path:
+    return write_project(
+        tmp_path,
+        [{"module_id": "项目管理", "name": "项目管理", "docs": "docs/功能模块/02-项目管理", "status": "draft"}],
+        [requirement_row],
+    )
 
 
 def run_lint(project: Path) -> subprocess.CompletedProcess:
@@ -132,3 +141,27 @@ def test_declared_child_without_requirement_fails(tmp_path):
     assert result.returncode == 1
     assert "[R7]" in result.stdout
     assert "项目管理/需求管理" in result.stdout
+
+
+@pytest.mark.parametrize("code_impact", ["module", "none", None])
+def test_code_impact_accepts_module_none_and_omitted(tmp_path, code_impact):
+    """R12：module / none / 不写（等于 module）三种情况都必须通过。"""
+    row = requirement("DEMO-PM-001", "项目管理")
+    if code_impact is not None:
+        row["code_impact"] = code_impact
+    project = module_project(tmp_path, row)
+    result = run_lint(project)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "[R12]" not in result.stdout
+
+
+def test_code_impact_rejects_unknown_value(tmp_path):
+    """R12：非法取值 FAIL，文案带需求 ID 与非法值。"""
+    row = requirement("DEMO-PM-001", "项目管理")
+    row["code_impact"] = "development"
+    project = module_project(tmp_path, row)
+    result = run_lint(project)
+    assert result.returncode == 1
+    assert "[R12]" in result.stdout
+    assert "DEMO-PM-001" in result.stdout
+    assert "development" in result.stdout

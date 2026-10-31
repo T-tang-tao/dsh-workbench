@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { TypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import type { TestWorkbench } from './index.ts'
+import { withCallerSession } from './call-session.ts'
 interface ToolDescriptor { name:string; description:string }
 const descriptors:Record<string,ToolDescriptor>={
   files:{name:'dsh_dev_list_project_files',description:'输入 projectId 和当前 workspaceRoot 列出项目 documents/uploads 中的文件、类型、大小、时间和版本。上传上限 20 MiB，每个分块最多 2 MiB。'},
@@ -26,6 +27,7 @@ const descriptors:Record<string,ToolDescriptor>={
   saveAutomation:{name:'dsh_dev_save_automation',description:'按 projectId、kind 和 JSON 保存 API、API CASE 或业务场景；携带 expectedRevision 防并发覆盖，并保持稳定 caseId/API ID 引用。'},
   importOpenApi:{name:'dsh_dev_import_openapi',description:'预览或确认 OpenAPI 导入。先用 confirm=false 查看新增、变更、删除及冲突；只有确认且旧 API CASE、业务场景引用仍有效时才写入。'},
   impact:{name:'dsh_dev_get_code_impact',description:'输入projectId读取只读远端 Git 配置、影响映射、提交分析、代码差异摘要、计划草稿和扫描状态；不要猜测未覆盖映射。'},
+  saveProjectSettings:{name:'dsh_dev_update_project_settings',description:'输入projectId与development（required 需要研发改动 / none 整个项目不需要开发），更新项目清单 TEST_PROJECT.yaml 的研发模式；携带 expectedRevision 防并发覆盖。none 会让方案与开发阶段整段跳过，不改需求状态与覆盖率口径。'},
   configureSource:{name:'dsh_dev_configure_repository',description:'配置远端仓库 URL、分支、路径映射和每日扫描时间。凭据只通过工程师界面写入系统凭据库；Agent 不接收令牌。'},
   analyzeChanges:{name:'dsh_dev_analyze_changes',description:'只读 fetch 远端提交并返回有限长度 diff 摘要、受影响资产与未映射文件；不 checkout、不执行仓库代码、不启动正式测试。'},
   saveImpactSuggestions:{name:'dsh_dev_save_impact_suggestions',description:'保存针对 analysisId 未映射文件的 Agent 影响建议。每条必须附稳定资产 ID 和推断依据；建议不等于显式映射。'},
@@ -86,7 +88,8 @@ export async function registerTools(ctx:Context,service:TestWorkbench,packageRoo
       const parsed=input.create().parse(args) as Record<string,unknown>
       const values=method.parameters.map(p=>parsed[p.wire])
       if(method.cancellation)values.push(exec.signal)
-      return (service[key as keyof TestWorkbench] as (...args:unknown[])=>unknown).apply(service,values)
+      // 调用方会话只用于记录归属，服务方法签名不因此变化。
+      return withCallerSession(exec.agent?.id,()=>(service[key as keyof TestWorkbench] as (...args:unknown[])=>unknown).apply(service,values))
     }}))
   }}catch(error){for(const dispose of disposers.reverse())dispose();throw error}
   return ()=>{for(const dispose of disposers.reverse())dispose()}

@@ -20,6 +20,17 @@ describe('engineering projections', () => {
     const defect = { id: 'BUG-2', title: '缺陷', module: '项目管理/问题反馈', severity: 'high', status: 'open', expected: '', actual: '', caseIds: [], regressionCaseIds: [], evidence: [], source: '' } satisfies DefectRow
     expect(filterDefects([defect], { query: '', module: '项目管理', status: '', priority: '' })).toEqual([defect])
   })
+  it('separates the requirement lifecycle from the coverage filter', () => {
+    const draft = { ...requirement, id: 'REQ-draft', status: 'draft' }
+    const active = { ...requirement, id: 'REQ-active', status: 'active' }
+    const base = { query: '', module: '', status: '', priority: '' }
+    // 生命周期是独立维度：只有草稿与基线是本工作台动作产生的两个状态，其余归到「其他状态」。
+    expect(filterRequirements([draft, active], { ...base, lifecycle: 'draft' })).toEqual([draft])
+    expect(filterRequirements([draft, active], { ...base, lifecycle: 'active' })).toEqual([active])
+    expect(filterRequirements([requirement], { ...base, lifecycle: 'other' })).toEqual([requirement])
+    // 不传 lifecycle 时保持原有语义：覆盖率筛选不受影响。
+    expect(filterRequirements([draft, active], base)).toEqual([draft, active])
+  })
   it('decodes actual result summaries, failed instances and diagnostics while preserving invalid JSON', () => {
     const text = JSON.stringify({ summary: { executed: 2, success: 1, fail: 1 }, cases: [{ case_id: 'login', nodeid: 'tests.py::test_login[second]', name: '登录', status: 'fail', error: 'expected 200 got 500', duration: .2 }] })
     expect(resultEvidence(text)).toMatchObject({ summary: { executed: 2, success: 1, fail: 1 }, cases: [{ nodeid: 'tests.py::test_login[second]', error: 'expected 200 got 500' }] })

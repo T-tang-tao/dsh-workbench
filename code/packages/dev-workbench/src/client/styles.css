@@ -737,16 +737,40 @@
 @media(max-width:760px){.twb-env-drawer{padding:16px;width:100vw}.twb-env-layout{grid-template-columns:1fr;overflow:auto}.twb-env-list{border-right:0;border-bottom:1px solid var(--twb-border);padding:0 0 16px}.twb-env-editor{overflow:visible}.twb-env-variable{grid-template-columns:1fr}.twb-env-list-item{min-height:54px}}
 .twb-file-cleanup{display:flex;flex-direction:column;gap:10px;padding:14px 16px;background:color-mix(in srgb,var(--twb-danger) 7%,var(--twb-panel));border-bottom:1px solid var(--twb-border);color:var(--twb-ink)}
 .twb-file-cleanup>div{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+
+/* 项目主流程阶段卡：概览顶部唯一的主线指引（2026-10-31），只显示当前阶段与下一个动作。 */
+.twb-stage-card{margin-bottom:14px}
+.twb-stage-card>.twb-section-head{align-items:flex-start}
+.twb-stage-headline{margin-top:4px;font-size:13px;font-weight:600;color:var(--twb-ink)}
+.twb-stage-card>.twb-section-head>button{flex:none;display:inline-flex;align-items:center;gap:6px}
+.twb-stage-strip{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0 16px 14px;list-style:none}
+.twb-stage{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border:1px solid var(--twb-border);border-radius:999px;background:var(--twb-soft);color:var(--twb-muted);font-size:11px;line-height:1.7}
+.twb-stage-current{border-color:color-mix(in srgb,var(--twb-accent) 45%,var(--twb-border));background:color-mix(in srgb,var(--twb-accent) 10%,var(--twb-panel));color:var(--twb-accent);font-weight:600}
+.twb-stage-done{color:color-mix(in srgb,var(--twb-ink) 70%,var(--twb-muted))}
+.twb-stage-skipped,.twb-stage-unknown{border-style:dashed}
+.twb-stage-note{font-size:10px;color:inherit;opacity:.85}
+/* 质量门禁行：只陈述当前基线是否达标，不参与阶段判定（2026-10-31）。 */
+.twb-stage-gates{padding:0 16px 10px;font-size:11px;color:var(--twb-muted)}
+.twb-stage-gates p{margin:0}
+.twb-stage-gates details>summary{cursor:pointer;font-weight:600}
+.twb-gate-pass p{color:color-mix(in srgb,var(--twb-ink) 65%,var(--twb-muted))}
+.twb-gate-fail summary,.twb-gate-fail p{color:var(--twb-danger)}
+.twb-gate-fail p{padding-left:14px;overflow-wrap:anywhere}
+.twb-gate-unknown p{opacity:.8}
 .twb-file-cleanup small{display:block;color:var(--twb-muted);font-size:11px;overflow-wrap:anywhere}
 /* ── 工作驾驶舱：工作区级只读汇总（跨项目概览 + 待办 + Agent 概况） ───────────────── */
 .twb-cockpit { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 /* 概览区不沿用项目概览的底部分割线：驾驶舱里下面是并列的三块工作区，而不是同一张表。 */
-.twb-cockpit > .twb-project-overview { display: flex; flex-direction: column; gap: 14px; border-bottom: 0; }
-.twb-cockpit > .twb-project-overview > .twb-section-head { padding: 0; border: 0; align-items: flex-start; gap: 16px 20px; flex-wrap: wrap; }
-.twb-cockpit > .twb-project-overview .twb-flags { margin-left: auto; }
+.twb-cockpit .twb-project-overview { display: flex; flex-direction: column; gap: 14px; border-bottom: 0; }
+.twb-cockpit .twb-project-overview > .twb-section-head { padding: 0; border: 0; align-items: flex-start; gap: 16px 20px; flex-wrap: wrap; }
+.twb-cockpit .twb-project-overview .twb-flags { margin-left: auto; }
+/* 总览范围条与两种范围的容器：同一个驾驶舱面板，只换下面的区块。 */
+.twb-cockpit-scope > .twb-section-head { align-items: center; }
+.twb-cockpit-scope .twb-project-select { flex: none; }
+.twb-cockpit-global, .twb-project-workbench { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .twb-cockpit-risks > .twb-metric { background: color-mix(in srgb, var(--twb-warning) 4%, var(--twb-panel)); }
 .twb-cockpit-agent-metrics { padding: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.twb-cockpit > .twb-card > .twb-section-head { align-items: flex-start; gap: 16px 20px; flex-wrap: wrap; }
+.twb-cockpit .twb-card > .twb-section-head { align-items: flex-start; gap: 16px 20px; flex-wrap: wrap; }
 .twb-cockpit-search { flex: 0 1 300px; }
 /* 驾驶舱三张表同构：左对齐、可换行、只用底部细线分隔，与其它页面的资产表保持一致。 */
 .twb-cockpit table { width: 100%; border-collapse: collapse; }
@@ -763,7 +787,7 @@
 @container workbench (max-width: 800px) {
   .twb-cockpit-agent-metrics { grid-template-columns: minmax(0, 1fr); }
   .twb-cockpit-search { flex: 1 1 100%; }
-  .twb-cockpit > .twb-project-overview .twb-flags { margin-left: 0; }
+  .twb-cockpit .twb-project-overview .twb-flags { margin-left: 0; }
 }
 
 /* ── 引导式建项 / 接入：来源选择、原生会话右栏与事务结果 ───────────────────── */
@@ -912,3 +936,10 @@
   .twb-init-edit-toolbar { align-items: flex-start; flex-direction: column; }
   .twb-init-actions > button:not(.twb-init-execute) { flex: 1 1 calc(50% - 8px); }
 }
+
+/* 启用前的覆盖预检：高风险零覆盖会让质量门禁 FAIL，必须显式确认 */
+.twb-activate-gate { margin: 12px 0 0; padding: 11px 13px; border: 1px solid var(--twb-border); border-left: 3px solid var(--twb-warning); border-radius: 7px; background: color-mix(in srgb, var(--twb-warning) 8%, var(--twb-panel)); font-size: 12px; line-height: 1.6; }
+.twb-activate-gate.twb-blocking { border-left-color: var(--twb-danger); background: color-mix(in srgb, var(--twb-danger) 8%, var(--twb-panel)); }
+.twb-activate-gate p { margin: 0; }
+.twb-activate-gate label { display: flex; align-items: flex-start; gap: 8px; margin-top: 9px; cursor: pointer; }
+.twb-activate-gate input { flex: 0 0 auto; margin-top: 2px; accent-color: var(--twb-danger); }

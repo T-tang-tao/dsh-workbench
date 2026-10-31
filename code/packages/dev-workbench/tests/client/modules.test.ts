@@ -1,4 +1,5 @@
-import React from 'react'
+﻿import React from 'react'
+import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { WorkbenchStore } from '../../src/client/store.js'
@@ -14,7 +15,8 @@ import { Automation } from '../../src/client/modules/Automation.js'
 import { Changes } from '../../src/client/modules/Changes.js'
 import { Workbench } from '../../src/client/Workbench.js'
 import { ProjectInitPanel } from '../../src/client/modules/ProjectInitPanel.js'
-import { domains, domainDefinition, legacyPanels, legacyTarget, needsEnvironment, sectionDefinition } from '../../src/client/navigation.js'
+import { ProjectConfig } from '../../src/client/modules/ProjectConfig.js'
+import { domains, domainDefinition, legacyPanels, legacyTarget, needsEnvironment, needsProject, sectionDefinition, sidebarDomains } from '../../src/client/navigation.js'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { WorkbenchConfig } from '../../src/client/modules/ConnectionSettings.js'
 import type { AgentServices } from '../../src/client/agent.js'
@@ -22,7 +24,7 @@ import type { DomainId } from '../../src/client/navigation.js'
 import type { ModuleProps } from '../../src/client/ui.js'
 import { requirementTask } from '../../src/client/requirementTasks.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
-import type { ProjectInitDraft, ProjectInitPlan } from '../../src/shared/api.js'
+import type { ProjectInitDraft, ProjectInitPlan, ProjectView } from '../../src/shared/api.js'
 
 const ok = <T>(value: T) => Promise.resolve({ ok: true as const, value })
 /** 配置表单的最小可用替身；getSnapshot 必须返回稳定引用，否则 useSyncExternalStore 会判定快照一直在变。 */
@@ -77,9 +79,9 @@ describe('test engineer module content', () => {
     const { store, props } = await fixture()
     await store.loadCockpit(); await store.loadTasks()
     const html = renderToStaticMarkup(React.createElement(Cockpit, { ...props, state: store.getSnapshot() }))
-    for (const text of ['全局概览', '项目总数', '活跃项目数', '待处理事项数', '运行中 Agent 任务', '项目状态', '待处理事项', 'Agent 执行概况', '示例', '登录失败缺少业务提示', '问题反馈', '2 个功能用例待评审', '用例评审', '进入项目', '打开记录']) expect(html).toContain(text)
-    // 项目清单没有生命周期字段：活跃项目数必须显示未知而不是 0，且不参与任何加法。
-    expect(html).toContain('暂不可用')
+    for (const text of ['总览范围', '全部项目', '全局概览', '项目总数', '待处理事项数', '运行中 Agent 任务', '项目状态', '待处理事项', 'Agent 执行概况', '示例', '登录失败缺少业务提示', '问题反馈', '2 个功能用例待评审', '用例评审', '只看此项目', '打开记录']) expect(html).toContain(text)
+    // 项目清单没有生命周期字段：恒为未知的「活跃项目数」已从驾驶舱删除，不再渲染占位指标。
+    expect(html).not.toContain('活跃项目数')
     expect(html).not.toContain('项目清单未提供状态字段')
     expect(html).toContain('数据更新 2026-10-26T10:00:00+08:00')
   })
@@ -118,28 +120,89 @@ describe('test engineer module content', () => {
     expect(TODO_VIEW.cases).toBe('functional')
     expect(Object.keys(TODO_SECTION).sort()).toEqual(['cases', 'defect', 'feedback', 'proposal'])
   })
-  it('renders the cockpit as a workspace-wide page without a project context switcher', async () => {
+  it('renders the cockpit with a scope control instead of a project context switcher', async () => {
     const { store } = await fixture()
     await store.loadCockpit()
     const html = renderToStaticMarkup(React.createElement(Workbench, { store, domain: 'cockpit', navigate: () => {}, form: fakeForm(), agentServices: {} as AgentServices }))
     expect(html).toContain('全局概览')
+    // COCKPIT-002：驾驶舱自带「总览范围」控件，默认全部项目；页头不再出现项目下拉。
+    expect(html).toContain('aria-label="总览范围"')
+    expect(html).toContain('全部项目')
     expect(html).not.toContain('aria-label="当前项目"')
     expect(html).not.toContain('准备 Agent 任务')
   })
+  it('keeps the cockpit panel mounted when the overview scope switches the current project', () => {
+    // COCKPIT-002：切换总览范围会调用 selectProject；若面板 ErrorBoundary 的 key 仍带 projectId 与
+    // 上下文代次，驾驶舱会被整体重建，范围立刻退回「全部项目」。驾驶舱是工作区级页面，key 只随工作区变化。
+    const source = readFileSync(new URL('../../src/client/Workbench.tsx', import.meta.url), 'utf8')
+    expect(source).toContain('activeSection === \'cockpit\' ? `cockpit:${state.workspace?.workspaceRoot}`')
+    expect(source).not.toContain('key={`${activeSection}:${state.workspace?.workspaceRoot}:${state.filters.projectId}:${state.contextGeneration}`}')
+  })
   it('shows the current project workbench without any multi-project summary control', async () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(Dashboard, props))
-    // 单项目工作台：项目头部 + 当前项目指标 + 风险待处理 + 项目资产入口（PM-008 AC-001）。
-    for (const text of ['项目概览', '示例', '项目信息', 'C:/workspace/demo', '切换项目', '项目配置', '功能用例', '待评审功能用例', '接口定义', '单接口用例', '业务场景', '测试计划', '缺陷数', '风险与待处理', '项目内容', '产品文档', '需求列表', '项目资料']) expect(html).toContain(text)
+    // 单项目范围：项目头部 + 当前项目指标 + 风险待处理 + 项目资产入口。
+    for (const text of ['项目概览', '示例', '项目信息', 'C:/workspace/demo', '功能用例', '待评审功能用例', '接口定义', '单接口用例', '业务场景', '测试计划', '缺陷数', '风险与待处理', '项目内容', '产品文档', '需求列表', '项目资料', '总览范围']) expect(html).toContain(text)
     expect(html).toContain('aria-label="项目概览"')
     expect(html).toContain('aria-label="当前项目数据统计"')
-    // 需求 3.3-5 与 AC-001：多项目选择、汇总范围与明细表必须从项目管理概览里消失。
+    // 需求 3.3-5 与 AC-001：多项目选择、汇总范围与明细表必须从单项目范围里消失。
     expect(html).not.toContain('已选 ')
     expect(html).not.toContain('twb-project-picker')
     expect(html).not.toContain('项目明细')
     expect(html).not.toContain('>全部<')
     expect(html).not.toContain('aria-label="项目测试资产统计"')
-    // AC-007：整页只有一个「项目配置」入口，点击进入项目配置页。
-    expect(html.split('项目配置').length - 1).toBe(1)
+    // COCKPIT-002：单项目范围不再重复提供「切换项目」「项目配置」入口，切换只在驾驶舱顶部的总览范围。
+    expect(html).not.toContain('切换项目</button>')
+    expect(html).not.toContain('项目配置</button>')
+    expect(html).not.toContain('aria-label="总览范围"')
+  })
+  it('splits requirement totals into baselines and pending activation on the overview', async () => {
+    const { store, props } = await fixture()
+    const state = store.getSnapshot()
+    const first = state.assets!.requirements[0]
+    const assets = { ...state.assets!, requirements: [{ ...first, status: 'active' }, { ...first, id: 'REQ-2', title: '会话超时', status: 'draft' }], summary: { ...state.assets!.summary, requirements: 2 } }
+    const html = renderToStaticMarkup(React.createElement(Dashboard, { ...props, state: { ...state, assets } }))
+    // 概览要能看出「还有几条没进基线」，否则需求状态流转在首页不可见。
+    expect(html).toContain('基线 1 · 待评审启用 1')
+  })
+  it('leads the overview with the current stage and exactly one next action', async () => {
+    const { props } = await fixture()
+    const html = renderToStaticMarkup(React.createElement(Dashboard, props))
+    // 用户反馈「流程不流畅」：概览必须先说清现在停在哪一步、下一步点哪里，而不是只给一堆指标。
+    expect(html).toContain('aria-label="当前阶段与下一步"')
+    expect(html).toContain('需求待评审进入基线')
+    expect(html).toContain('aria-label="当前阶段下一步：评审并启用 1 条需求"')
+    // 执行之后的阶段在资产快照里没有可信来源，只能标待确认。
+    expect(html).toContain('待确认')
+    expect(html.split('当前阶段下一步').length - 1).toBe(1)
+    // 阶段与门禁是两件事：阶段说下一步做什么，门禁说基线是否达标，同一张卡上并列展示。
+    expect(html).toContain('aria-label="质量门禁"')
+    expect(html).toContain('质量门禁 PASS')
+  })
+  it('keeps the requirement lifecycle filter in the store so a stage action can pre-filter the list', async () => {
+    const { store, props } = await fixture()
+    store.setViewFilter('requirements', { lifecycle: 'draft' })
+    const html = renderToStaticMarkup(React.createElement(Requirements, { ...props, state: store.getSnapshot() }))
+    expect(html).toContain('aria-label="按生命周期筛选"')
+    // 阶段主按钮只写 ViewFilter，不新建页面状态：需求页的筛选器必须直接反映它。
+    expect(html).toMatch(/value="draft" selected/)
+    expect(store.getSnapshot().viewFilters.requirements?.lifecycle).toBe('draft')
+  })
+  it('shows no stage conclusion when the project snapshot is unreadable', async () => {
+    const { store } = await fixture()
+    const current = store.getSnapshot().assets!
+    const html = renderToStaticMarkup(React.createElement(Dashboard, { store, state: { ...store.getSnapshot(), assets: { ...current, errors: ['requirements.yaml: 无法解析'] } }, navigate: () => {}, onAgent: () => {} }))
+    expect(html).toContain('数据不可用')
+    expect(html).not.toContain('当前阶段下一步')
+    // 快照读不通时门禁不能写 PASS，只能是待确认。
+    expect(html).toContain('质量门禁：待确认')
+  })
+  it('lists the gate failures the snapshot reports instead of recomputing them in the page', async () => {
+    const { store } = await fixture()
+    const current = store.getSnapshot().assets!
+    const skills = ['需求覆盖率 12% 低于阈值 60%', '高风险 requirement REQ-1 零覆盖']
+    const html = renderToStaticMarkup(React.createElement(Dashboard, { store, state: { ...store.getSnapshot(), assets: { ...current, qualityGates: { failures: skills } } }, navigate: () => {}, onAgent: () => {} }))
+    expect(html).toContain('质量门禁 FAIL · 2 项')
+    for (const message of skills) expect(html).toContain(message)
   })
   it('renders a metric with no trustworthy source as plain text that cannot be clicked', async () => {
     const { store, props } = await fixture()
@@ -258,7 +321,7 @@ describe('requirement handoff', () => {
   const render = async (page: 'requirements') => {
     const store = new WorkbenchStore({
       workspace: () => ok({ configured: true, workspaceRoot: 'C:/workspace', pythonExecutable: 'python', runtimeRoot: 'runtime', message: '', projects: [{ id: 'demo', path: 'C:/workspace/demo', name: '示例' }] }),
-      assets: () => ok({ projectId: 'demo', generatedAt: '', requirements: [{ id: 'TEST-REQ-001', title: '台账唯一真相源', description: '只登记一处', module: '需求编写', risk: 'high', status: 'draft', source: 'docs/功能模块/README.md', updatedAt: '2026-10-23', caseIds: [], acceptanceCriteria: [{ id: 'TEST-REQ-001-AC-001', text: '审计 errors 为空', caseIds: [] }] }], functionalCases: [], defects: [], modules: [{ id: '网关', name: '网关与鉴权', requirements: 0, coveredRequirements: 0, functionalCases: 0, automationCases: 0, implementedCases: 0 }, { id: '需求编写', name: '需求编写与质量门', requirements: 1, coveredRequirements: 0, functionalCases: 0, automationCases: 0, implementedCases: 0 }], changes: [{ date: '2026-10-23', requirementId: 'TEST-REQ-001', actor: '需求分析师', action: 'created', from: '', to: 'draft', summary: '登记台账唯一真相源', source: '用户确认' }], summary: { requirements: 1, coveredRequirements: 0, acceptanceCriteria: 1, coveredAcceptanceCriteria: 0, highRiskUncovered: 1, functionalCases: 0, automationCases: 0, implementedCases: 0, openDefects: 0 }, errors: [], warnings: [] }),
+      assets: () => ok({ projectId: 'demo', generatedAt: '', requirements: [{ id: 'TEST-REQ-001', title: '台账唯一真相源', description: '只登记一处', module: '需求编写', risk: 'high', status: 'draft', source: 'docs/功能模块/README.md', updatedAt: '2026-10-23', caseIds: [], acceptanceCriteria: [{ id: 'TEST-REQ-001-AC-001', text: '审计 errors 为空', caseIds: [] }] }, { id: 'TEST-REQ-002', title: '文档补全不需要改代码', description: '只改文档', module: '需求编写', risk: 'medium', status: 'active', codeImpact: 'none', source: 'docs/功能模块/README.md', updatedAt: '2026-10-23', caseIds: [], acceptanceCriteria: [] }], functionalCases: [], defects: [], modules: [{ id: '网关', name: '网关与鉴权', requirements: 0, coveredRequirements: 0, functionalCases: 0, automationCases: 0, implementedCases: 0 }, { id: '需求编写', name: '需求编写与质量门', requirements: 2, coveredRequirements: 0, functionalCases: 0, automationCases: 0, implementedCases: 0 }], changes: [{ date: '2026-10-23', requirementId: 'TEST-REQ-001', actor: '需求分析师', action: 'created', from: '', to: 'draft', summary: '登记台账唯一真相源', source: '用户确认' }], summary: { requirements: 2, coveredRequirements: 0, acceptanceCriteria: 1, coveredAcceptanceCriteria: 0, highRiskUncovered: 1, functionalCases: 0, automationCases: 0, implementedCases: 0, openDefects: 0 }, errors: [], warnings: [] }),
       automation: () => ok({ projectId: 'demo', apis: [], apiCases: [], scenarios: [], revision: 'r', errors: [], warnings: [] }),
     } as unknown as WorkbenchRemote)
     await store.loadWorkspace(); await store.loadAssets()
@@ -294,6 +357,44 @@ describe('requirement handoff', () => {
     expect(task.expected.join(' ')).toContain('不修改 active 需求')
     expect(task.objective).toContain('评审材料')
   })
+  it('hands the confirmed review conclusion to the agent as an activation task', () => {
+    const task = requirementTask({ mode: 'activate', moduleId: '网关', requirementIds: ['DEV_WORKBENCH-GATEWAY-001'], reviewConclusion: 'conditional', reviewer: '张工', reviewNotes: '遗留：异常路径 AC 待补' })
+    // 评审结论由工程师在页面上确认，Agent 只负责落盘：写评审表、改状态、追加变更记录。
+    expect(task.mode).toBe('activate')
+    expect(task.objective).toContain('启用为基线')
+    expect(task.reviewConclusion).toBe('conditional')
+    expect(task.reviewer).toBe('张工')
+    expect(task.reviewNotes).toBe('遗留：异常路径 AC 待补')
+    const text = task.expected.join(' ')
+    expect(text).toContain('评审表')
+    expect(text).toContain('activated')
+    expect(text).toContain('不得修改需求正文与 AC')
+    expect(text).toContain('0 FAIL')
+  })
+  it('keeps a returned requirement in draft and records the returned change', () => {
+    const task = requirementTask({ mode: 'activate', moduleId: '网关', requirementIds: ['GW-001'], reviewConclusion: 'returned', reviewNotes: '正文缺非目标与边界' })
+    expect(task.objective).toContain('退回')
+    expect(task.expected.join(' ')).toContain('returned')
+    expect(task.expected.join(' ')).toContain('status: draft')
+  })
+  it('shows each requirement lifecycle and keeps it apart from the coverage filter', async () => {
+    const { html } = await render('requirements')
+    // draft 需求徽章标草稿，入口是「评审并启用」；覆盖情况筛选改名为「覆盖情况」以免与生命周期混淆。
+    expect(html).toContain('>草稿</span>')
+    expect(html).toContain('评审并启用')
+    // 基线行才是「发起变更」，草稿行是「完善此需求」：两种状态各走各的出口。
+    expect(html).toContain('发起变更')
+    expect(html).toContain('完善此需求')
+    expect(html).toContain('aria-label="按生命周期筛选"')
+    expect(html).toContain('aria-label="按覆盖情况筛选"')
+  })
+  it('marks the requirements that do not need development and offers the reverse handoff', async () => {
+    const { html } = await render('requirements')
+    // 需求级「不需要开发」：徽章可见，动作把目标值交给 Agent 落盘 code_impact。
+    expect(html).toContain('不需要开发')
+    expect(html).toContain('aria-label="标记需要开发 TEST-REQ-002"')
+    expect(html).toContain('aria-label="标记不需要开发 TEST-REQ-001"')
+  })
   it('lists declared modules with zero requirements in the navigation', async () => {
     const { html } = await render('requirements')
     // fixture 里 需求编写 模块有 1 条需求，空模块 网关 只有声明
@@ -322,36 +423,52 @@ describe('domain navigation', () => {
     expect(positions.every(position => position >= 0)).toBe(true)
     expect(positions).toEqual([...positions].sort((left, right) => left - right))
   }
-  it('exposes the cockpit entry and five work domains in the documented order', () => {
-    expect(domains.map(domain => domain.label)).toEqual(['工作驾驶舱', '项目管理', '测试管理', '研发管理', 'Agent 执行记录', '项目配置'])
-    expect(domains.map(domain => domain.key)).toEqual(['dev-workbench-cockpit', 'dev-workbench-project', 'dev-workbench-testing', 'dev-workbench-dev', 'dev-workbench-agents', 'dev-workbench-config'])
-    expect(domains[0].sections.map(section => section.label)).toEqual(['工作驾驶舱'])
-    expect(domains[1].sections.map(section => section.label)).toEqual(['项目概览', '产品文档', '需求列表', '问题反馈', '项目资料'])
-    expect(domains[2].sections.map(section => section.label)).toEqual(['测试分析', '测试用例', '接口与场景', '测试执行', '缺陷管理'])
-    expect(domains[3].sections.map(section => section.label)).toEqual(['技术方案', '开发任务', '代码变更与评审'])
+  it('exposes the five sidebar entries along the delivery flow', () => {
+    expect(sidebarDomains.map(domain => domain.label)).toEqual(['工作驾驶舱', '需求', '方案', '测试', '交付'])
+    expect(sidebarDomains.map(domain => domain.key)).toEqual(['dev-workbench-cockpit', 'dev-workbench-requirements', 'dev-workbench-plan', 'dev-workbench-testing', 'dev-workbench-delivery'])
+    expect(sidebarDomains[0].sections.map(section => section.label)).toEqual(['工作驾驶舱'])
+    expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['需求列表', '产品文档', '项目资料', '问题反馈'])
+    expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['技术方案', '开发任务'])
+    expect(sidebarDomains[3].sections.map(section => section.label)).toEqual(['测试用例', '测试分析', '接口与场景', '测试执行', '缺陷管理'])
+    expect(sidebarDomains[4].sections.map(section => section.label)).toEqual(['代码变更与评审'])
   })
-  it('keeps the project domain project-scoped without environment or connection controls', async () => {
+  it('keeps the requirement domain project-scoped after absorbing project files and feedback', async () => {
     const { store } = await fixture()
-    const html = render(store, 'project', 'requirements'); const navigation = nav(html)
+    const html = render(store, 'requirements', 'feedback'); const navigation = nav(html)
     // 页签固定在左侧，项目上下文收在右侧，页签起点不再随上下文显隐而漂移。
-    ordered(navigation, ['项目概览', '产品文档', '需求列表', '问题反馈', '项目资料', 'aria-label="当前项目"'])
+    ordered(navigation, ['需求列表', '产品文档', '项目资料', '问题反馈', 'aria-label="当前项目"'])
     expect(html).not.toContain('aria-label="当前测试环境"')
     for (const old of ['连接测试工作区', '快照与连接信息', 'twb-context-address']) expect(html).not.toContain(old)
     for (const action of ['新建 / 接入项目', '移除当前项目']) expect(navigation).toContain(action)
-    // 「项目配置」已由侧栏第 5 域承担，内容区不再重复入口。
-    expect(navigation).not.toContain('>项目配置<')
-    expect(render(store, 'project', 'files')).toContain('项目资料')
+    // 项目配置与 Agent 执行记录不占侧栏位次，导航条里没有它们，入口固定在页头动作区。
+    expect(navigation).not.toContain('项目配置')
+    expect(html).toContain('项目配置')
+    expect(html).toContain('Agent 执行记录')
+    expect(render(store, 'requirements', 'files')).toContain('项目资料')
   })
-  it('orders testing sections first and keeps project context after them', async () => {
+  it('keeps the single section delivery domain project scoped', async () => {
+    const { store } = await fixture(); const html = render(store, 'delivery', 'changes'); const navigation = nav(html)
+    // 单页域不渲染页签，但代码变更仍需要项目上下文。
+    expect(navigation).not.toContain('role="tablist"')
+    expect(navigation).toContain('aria-label="当前项目"')
+    expect(html).toContain('<h1>代码变更与评审</h1>')
+  })
+  it('moves requirements and product docs into the second sidebar domain', async () => {
+    const { store } = await fixture()
+    const navigation = nav(render(store, 'requirements', 'requirements'))
+    ordered(navigation, ['需求列表', '产品文档', '项目资料', '问题反馈', 'aria-label="当前项目"'])
+    expect(render(store, 'requirements', 'docs')).toContain('<h1>产品文档</h1>')
+  })
+  it('orders testing sections by execution order and keeps project context after them', async () => {
     const { store } = await fixture(); const navigation = nav(render(store, 'testing', 'cases'))
-    ordered(navigation, ['测试分析', '测试用例', '接口与场景', '测试执行', '缺陷管理', 'aria-label="当前项目"', 'aria-label="当前测试环境"', '环境管理'])
+    ordered(navigation, ['测试用例', '测试分析', '接口与场景', '测试执行', '缺陷管理', 'aria-label="当前项目"', 'aria-label="当前测试环境"', '环境管理'])
   })
   it('keeps the section tabs at the same offset whether or not the environment selector shows', async () => {
     const { store } = await fixture()
     // 缺陷管理不需要环境：页签仍然排在最前，因此起点与需要环境的子页一致。
     for (const section of ['cases', 'defects'] as const) {
       const navigation = nav(render(store, 'testing', section))
-      expect(navigation.indexOf('测试分析')).toBeLessThan(navigation.indexOf('aria-label="当前项目"'))
+      expect(navigation.indexOf('测试用例')).toBeLessThan(navigation.indexOf('aria-label="当前项目"'))
     }
   })
   it('exposes environments only for the testing sections that need one', async () => {
@@ -359,25 +476,27 @@ describe('domain navigation', () => {
     for (const section of ['analysis', 'cases', 'automation', 'execution'] as const) expect(nav(render(store, 'testing', section))).toContain('aria-label="当前测试环境"')
     expect(nav(render(store, 'testing', 'defects'))).toContain('aria-label="当前项目"')
     expect(nav(render(store, 'testing', 'defects'))).not.toContain('aria-label="当前测试环境"')
-    for (const section of ['overview', 'docs', 'requirements', 'feedback', 'files'] as const) expect(needsEnvironment(section)).toBe(false)
+    for (const section of ['docs', 'requirements', 'feedback', 'files'] as const) expect(needsEnvironment(section)).toBe(false)
     for (const section of ['proposals', 'tasks', 'changes', 'agents', 'config'] as const) expect(needsEnvironment(section)).toBe(false)
   })
   it('shows feedback as its own subsection with its own header instead of an inner view switch', async () => {
     const { store } = await fixture()
-    const html = render(store, 'project', 'feedback'); const navigation = nav(html)
+    const html = render(store, 'requirements', 'feedback'); const navigation = nav(html)
     // 单一页签组：问题反馈是子页之一，头部标题跟着变，不再与内容不一致。
     expect(navigation.match(/role="tablist"/g)).toHaveLength(1)
     expect(navigation).not.toContain('需求台账')
     expect(html).toContain('<h1>问题反馈</h1>')
-    expect(render(store, 'project', 'requirements')).toContain('<h1>需求列表</h1>')
+    expect(render(store, 'requirements', 'requirements')).toContain('<h1>需求列表</h1>')
   })
   it('renders the agent records domain as a single page without project switching', async () => {
     const { store } = await fixture(); const html = render(store, 'agents')
     expect(nav(html)).toBe('')
     expect(html).not.toContain('aria-label="当前项目"')
     expect(html).toContain('Agent 任务')
-    expect(html).toContain('最近对话')
+    expect(html).not.toContain('最近对话')
     expect(render(store, 'agents')).not.toContain('当前工作区尚无可用项目')
+    // 该页不占侧栏位次，页头入口标出当前所在位置。
+    expect(html).toContain('aria-current="page"')
   })
   it('renders the project config domain without project or environment controls', async () => {
     const { store } = await fixture(); const html = render(store, 'config')
@@ -394,6 +513,20 @@ describe('domain navigation', () => {
     expect(html).toContain('项目目录迁移')
     expect(html).not.toContain('DSH 设置')
   })
+  it('switches the whole project to needing no development on the config page', async () => {
+    const { store } = await fixture()
+    const view = (development: 'required' | 'none'): ProjectView => ({ project: { id: 'demo', name: '示例', path: 'C:/workspace/demo' }, environments: [{ id: 'test', address: 'localhost' }], cases: [], defaultEnv: 'test', defaultSuite: 'all', defaultLevel: 'all', defaultReport: 'json', development, revision: 'manifest-1' })
+    const page = (development: 'required' | 'none') => renderToStaticMarkup(React.createElement(ProjectConfig, { store, state: { ...store.getSnapshot(), project: view(development) }, navigate: () => {}, onAgent: () => {}, form: fakeForm() }))
+    const on = page('required')
+    expect(on).toContain('aria-label="研发模式"')
+    expect(on).toContain('aria-label="项目研发模式"')
+    expect(on).toContain('需要开发：需求基线后先落技术方案')
+    expect(on).toContain('不需要开发：跳过方案与开发')
+    // 值没变就说明已经生效，避免同值重复提交。
+    expect(on).toContain('已生效')
+    // 关掉之后页面反映当前状态，仍可切回需要开发。
+    expect(page('none')).toContain('<option value="none" selected=""')
+  })
   it('keeps the DSH global settings free of a workbench section', async () => {
     // 回归守卫：插件不再注册 settings.section，配置只走侧栏「项目配置」。
     const source = await import('node:fs/promises').then(fs => fs.readFile(new URL('../../src/client/index.ts', import.meta.url), 'utf8'))
@@ -401,8 +534,10 @@ describe('domain navigation', () => {
   })
   it('keeps legacy panel keys addressable so saved links keep working', async () => {
     const { store } = await fixture()
-    expect(legacyTarget('dev-workbench')).toMatchObject({ domain: 'project', section: 'overview' })
-    expect(legacyTarget('dev-workbench-requirements')).toMatchObject({ domain: 'project', section: 'requirements' })
+    expect(legacyTarget('dev-workbench')).toMatchObject({ domain: 'cockpit', section: 'cockpit' })
+    expect(legacyTarget('dev-workbench-dev')).toMatchObject({ domain: 'plan', section: 'proposals' })
+    // 'dev-workbench-requirements' 已成为需求域 key，不再走别名。
+    expect(legacyTarget('dev-workbench-requirements')).toBeUndefined()
     expect(legacyTarget('dev-workbench-environments')).toMatchObject({ domain: 'testing', section: 'analysis', openEnvironment: true })
     expect(new Set(legacyPanels.map(panel => panel.key)).size).toBe(legacyPanels.length)
     expect(legacyPanels.every(panel => domainDefinition(panel.domain).sections.some(section => section.id === panel.section))).toBe(true)
@@ -471,7 +606,7 @@ describe('domain navigation', () => {
   it('keeps guided project initialization available without an existing project', async () => {
     const store = new WorkbenchStore({ workspace: () => ok({ configured: true, workspaceRoot: 'C:/empty', projects: [], message: '' }) } as unknown as WorkbenchRemote)
     await store.loadWorkspace()
-    const html = render(store, 'project', 'requirements')
+    const html = render(store, 'requirements', 'requirements')
     expect(nav(html)).toContain('新建 / 接入项目')
     expect(nav(html)).toContain('初始化第一个项目')
     expect(html).toContain('当前还没有项目')
@@ -480,7 +615,7 @@ describe('domain navigation', () => {
   it('routes an unconfigured workspace to connection settings before project creation', async () => {
     const store = new WorkbenchStore({ workspace: () => ok({ configured: false, workspaceRoot: '', projects: [], message: '请选择资产工作区' }) } as unknown as WorkbenchRemote)
     await store.loadWorkspace()
-    const html = render(store, 'project', 'requirements')
+    const html = render(store, 'requirements', 'requirements')
     expect(nav(html)).toContain('去配置')
     expect(html).toContain('尚未配置项目数据')
     expect(html).toContain('请先选择项目数据目录并检查 Python 解释器')
