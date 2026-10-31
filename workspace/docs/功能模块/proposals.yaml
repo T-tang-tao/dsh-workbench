@@ -5,8 +5,7 @@ proposals:
   module: 工作驾驶舱
   kind: new-module
   status: draft
-  plan: '1. 后端：新增 runtime/DEV_WORKBENCH/cockpit.py，提供 cockpit(workspace) 工作区级只读聚合；复用 asset_view 的指标与待办谓词，指标缺键或项目读取失败一律返回
-    null。
+  plan: '1. 后端：新增 runtime/DEV_WORKBENCH/cockpit.py，提供 cockpit(workspace) 工作区级只读聚合；复用 asset_view 的指标与待办谓词，指标缺键或项目读取失败一律返回 null。
 
     2. 接线：cli.py 的 operation 增加 cockpit，dispatch 在项目级边界之前分支；Host 增加 @Remote(''cockpit'') 与 dsh_dev_get_cockpit 工具描述。
 
@@ -82,3 +81,239 @@ proposals:
   linked_feedback_ids: []
   created: '2026-10-27'
   updated_at: '2026-10-27'
+- proposal_id: PROP-20261030-001
+  title: Agent 执行记录收敛为「项目初始化 + 工作台 Agent 任务」，初始化不再生成业务需求
+  description: 把「Agent 执行记录」从「工作台任务账 + 宿主最近会话」收敛为只记录工作台 Agent 的核心操作：项目初始化与工作台 Agent 任务。普通对话与宿主最近会话不进入本记录，会话本身仍通过会话入口查看。项目初始化作为工程生命周期记录并入同一任务账，包含项目名称与
+    ID、初始化编号、开始与结束时间、最终状态与失败阶段，并使用任务账同一套状态，使工作驾驶舱「运行中 Agent 任务数」在初始化期间自然包含它。初始化是可追溯的工程生命周期记录，不是业务需求：初始化只完成 code/、workspace/、Git
+    与工作区清单登记等工程事务，不生成任何业务需求，初始化后需求台账必须是空骨架，不生成 *-INIT-* 业务需求，方案卡与结果中也不再有「第一条需求草稿」。页面删除宿主最近会话区块，仅在记录自带会话标识时保留「打开会话」入口；数据源读取失败时显示可读错误与重试入口，不写成
+    0。历史初始化数据按兼容方式读取展示：未知阶段与已废弃字段容忍读取，不阻断页面。初始化记录写入任务账失败不阻断工程操作，只在页面提示读取失败。
+  module: Agent 执行记录
+  kind: iterate
+  status: rejected
+  plan: '1. 规格先行：改写 code/docs/modules/workbench.md 第 47 行（去掉「按工作区根识别宿主会话」）、第 86 行（方案卡字段去掉「第一条需求草稿」）、第 89 行（进度阶段去掉「生成需求草稿」，「需求草稿链接」改为初始化记录入口）、第
+    114 行（初始化不生成业务需求，需求台账为空骨架，不生成 *-INIT-* 业务需求）、第 158/298/307 行（本页只列项目初始化与工作台 Agent 任务，不列宿主最近会话）；新增「项目初始化执行记录（2026-10-30）」小节，写清记录字段、状态映射、失败阶段与历史数据兼容规则。责任方：插件规格维护者，先改规格再改代码。
+
+
+    2. 后端不再生成需求草稿：runtime/dev_workbench/project_init.py 删除 _write_requirement_draft、generating-requirement 阶段与标签（第 44-60 行）、draft
+    归一化中的 requirementDraft（第 453-465、649 行）、ProjectInitResult.requirementId/requirementPath（第 909 行附近）、相关 not_executed 文案（第
+    1256、1287-1293 行）；merge 与 register-only 分支口径同步。完成判据：新建项目后目标 requirements.yaml 存在，内容为 requirements: []；TEST_PROJECT.yaml
+    存在；不出现 *-INIT-*；结果对象无 requirementId，台账为已登记的空骨架。
+
+
+    3. 契约层：src/shared/api.ts 删除 ProjectInitRequirementDraft、requirementDraft、ProjectInitDraftPatch.requirementDraft、requirementId/requirementPath；TaskView
+    增加 kind（''run'' | ''project-init''，历史记录缺省按 ''run'' 读出）、可选 sessionId、projectName、initId、failureStage；ProjectInitExecuteRequest
+    增加可选 sessionId。完成判据：typecheck 通过，旧记录可解析。
+
+
+    4. 初始化记录进同一任务账：src/host/tasks.ts 增加 record()，只写台账、不占 active 单槽、不进 isBusy；src/host/index.ts 的 executeProjectInit 在调用前后各写一次（starting
+    → running → completed/failed/cancelled）；不改 recover()，运行中被宿主重启的初始化记录自动标为 interrupted（满足 AC-006）；写入失败只记录日志并在页面显示读取失败，不阻断工程操作（产品口径
+    4）。
+
+
+    5. 页面收敛：src/client/modules/AgentRecords.tsx 删除「最近对话」区块与 useSessions（连带去掉 dsh-api-session-controller/client 引用），表格增加「类型」列、初始化编号、起止时间、失败阶段；「打开会话」仅在记录带
+    sessionId 时渲染；数据源失败显示可读错误与「重试」，该区域不出现任何数字（含 0）；空态提供「新建 / 接入项目」入口；src/client/navigation.ts 第 81、84 行 description 改为「查看项目初始化与工作台
+    Agent 任务」。
+
+
+    6. 建项面板去需求草稿：src/client/modules/ProjectInitPanel.tsx 删除「第一条需求草稿」编辑块（第 243-249 行）、结果区两处「首条需求」（第 84、88 行）、STAGE_LABELS 的
+    generating-requirement（第 48 行）；src/client/store.ts 去掉 editProjectInitPlan 的 requirementDraft 分支与 prepare 载荷（第 221、258
+    行）；src/client/agent.ts 初始化提示词去掉 requirementDraft 与「第一条需求草稿」（第 192、193、197 行）；store.executeProjectInit 透传 sessionId。改动前先确认反馈
+    FB-20261030-001/002 已修复的草稿恢复逻辑不被回退。
+
+
+    7. 驾驶舱口径：不改 src/client/modules/Cockpit.tsx 代码；按产品口径 2，运行中、已完成、失败三类计数都包含初始化记录（与 COCKPIT-001-AC-005「由任务账状态直接统计」一致），只做回归验证。
+
+
+    8. 历史数据兼容：读取端容忍旧初始化状态文件里的 generating-requirement 阶段与旧结果 JSON 里的 requirementId/requirementPath，按原样展示或跳过未知阶段，不抛错、不删除历史。
+
+
+    9. 测试：code/tests/python/test_project_init.py 删除/替换 requirementId、requirementPath 断言（第 96-128、150、176、203 行）并新增「初始化不写需求台账、台账为空骨架」断言；packages/dev-workbench/tests/client/{modules,store,agent}.test.ts
+    同步去掉 requirementDraft 夹具；新增 packages/dev-workbench/tests/host/tasks.test.ts 覆盖 record() 写入、重启中断与 kind 缺省解析。完成判据：code/
+    内 pnpm verify（typecheck + test + build + check-client）全绿。
+
+
+    10. 资产与验收：本期不写功能用例；后续在测试用例中心补 docs/功能模块/04-Agent 执行记录/功能用例.csv 8 条对应 8 条 AC；装 test Profile（3094）按 AC-001..AC-008 逐条在线验收并留档。'
+  impact: '受影响模块：Agent 执行记录（主体，iterate，模块 ID 与 docs/功能模块/04-Agent 执行记录 目录不变，无需新增模块目录）；项目管理（建项面板与初始化草稿数据流实现口径变化，模块 README 正文不改）；工作驾驶舱（计数口径回归验证，不改代码与正文）。不涉及网关、项目管理/需求管理、问题反馈、文件管理。
+
+
+    受影响需求：主 DEV_WORKBENCH-EXEC-001（draft，状态不变，仍待评审）；只读回归 DEV_WORKBENCH-COCKPIT-001（AC-005 计数口径）、DEV_WORKBENCH-REQ-008（任务状态机命名依赖）、DEV_WORKBENCH-PM-001（项目管理入口不变）。不新增需求，不修改任何
+    active 需求，不调整 traceability.coverage_statuses。
+
+
+    受影响功能用例：本期不新增、不修改功能用例。待建项：docs/功能模块/04-Agent 执行记录/功能用例.csv 8 条（该模块当前无用例文件）；01-网关/功能用例.csv 与 02-项目管理/功能用例.csv 不动。
+
+
+    受影响自动化资产：代码级必改 code/tests/python/test_project_init.py、packages/dev-workbench/tests/client/{modules,store,agent}.test.ts，新增
+    packages/dev-workbench/tests/host/tasks.test.ts；工作区自动化 automation/{apis,api-cases,scenarios}.yaml 现为 document-agent-task
+    与网关两类，与本方案无交集，执行记录相关接口/UI 自动化列为待建项；不改 testcases/gateway/**。'
+  source: 用户 2026-10-30 确认的方案草稿与产品口径（五项待确认全选推荐方案）；关联需求 DEV_WORKBENCH-EXEC-001；规格 code/docs/modules/workbench.md 第 47/86/89/114/158/230/298/307
+    行
+  linked_requirement_ids:
+  - DEV_WORKBENCH-EXEC-001
+  linked_feedback_ids: []
+  created: '2026-10-30'
+  updated_at: '2026-10-30'
+- proposal_id: PROP-20261030-002
+  title: Agent 执行记录收敛为「项目初始化 + 工作台 Agent 任务」，初始化不再生成业务需求（修订版）
+  description: 把 Agent 执行记录收敛为工作台 Agent 的核心操作：项目初始化与工作台 Agent 任务。普通会话不进入记录；初始化只完成工程事务，不生成业务需求。初始化进入同一任务账并参与驾驶舱运行状态统计，但独占任务管理器
+    active 槽。读取失败显示错误和重试，不显示数字。
+  module: Agent 执行记录
+  kind: iterate
+  status: rejected
+  plan: '1. 规格口径：保留 code/docs/modules/workbench.md 已确认的产品边界——项目初始化是工程生命周期记录，不是业务需求；初始化只完成 code/、workspace/、Git、工作区清单登记等工程事务，初始化后需求台账为空骨架，不生成
+    *-INIT-* 需求。Agent 执行记录只展示项目初始化与工作台 Agent 任务，普通宿主会话不进入记录，但记录有 sessionId 时保留会话跳转。
+
+
+    2. Python 初始化：runtime/dev_workbench/project_init.py 删除 generating-requirement 阶段、requirementDraft 归一化、_write_requirement_draft、需求
+    ID/路径结果字段及执行阶段的需求写入；runtime/workbench/project.py 空项目骨架统一写 {"requirements": []}。完成判据：创建成功后 TEST_PROJECT.yaml 存在、requirements.yaml
+    为空骨架、没有 *-INIT-*、结果中无 requirementId/requirementPath。
+
+
+    3. 契约层：src/shared/api.ts 删除 ProjectInitRequirementDraft、ProjectInitDraft.requirementDraft、ProjectInitDraftPatch.requirementDraft、ProjectInitResult.requirementId/requirementPath；TaskView
+    增加可选 kind（run | project-init，历史缺省按 run）、sessionId、projectName、initId、failureStage；ProjectInitExecuteRequest 增加可选 sessionId。
+
+
+    4. 初始化任务账：src/host/tasks.ts 增加 appendProjectInitTask(task: StoredTask): Promise<void>，只写任务账，不占 TaskManager.active，不影响
+    isBusy；task('''') 的最近运行查询必须排除 kind=project-init，避免客户端轮询误认初始化。src/host/index.ts 扩展 taskSchema 保存新增字段；executeProjectInit
+    在调用 Python 前后写 starting → running → completed/failed，失败保留 stage，取消写 cancelled；终态保存 sessionId；任务账写入失败不得阻断工程初始化。recover()
+    继续覆盖运行中初始化，重启后写 interrupted，并新增测试锁定该行为。
+
+
+    5. Client：src/client/modules/AgentRecords.tsx 删除宿主最近会话读取与「最近对话」区块，先展示「项目初始化」再展示「Agent 任务」；初始化记录不显示停止或查看运行；仅 sessionId
+    非空显示「打开会话」；读取失败显示错误与重试且该区域不显示任何数字；空态提供新建 / 接入项目入口。src/client/navigation.ts 描述改为项目初始化与工作台 Agent 任务。
+
+
+    6. 初始化 UI 与 Agent prompt：src/client/modules/ProjectInitPanel.tsx 删除第一条需求草稿编辑器、首条需求字段、generating-requirement 标签与相关文案，新增「本次仅完成工程初始化；业务需求请进入项目后单独登记。」；src/client/store.ts
+    删除 requirementDraft 数据流，executeProjectInit 透传会话标识，初始化开始/取消/终态刷新 Agent 任务，并增加独立 tasksError；src/client/agent.ts 删除初始化提示词中的需求草稿与需求写作规则。
+
+
+    7. 驾驶舱：src/client/modules/Cockpit.tsx 不改代码；初始化记录进入任务账后，运行中计数自然包含它，终态后不再计入，按 DEV_WORKBENCH-EXEC-001-AC-008 做回归验证。
+
+
+    8. 测试资产按当前仓库事实修订：扩展 packages/dev-workbench/tests/host/tasks.test.ts，覆盖 appendProjectInitTask 写入、不占 active、task('''') 排除初始化、重启中断、历史缺
+    kind 按 run；重写 packages/dev-workbench/tests/client/agentRecords.test.ts，覆盖页面顺序、无宿主会话、仅 sessionId 显示会话入口、读取失败不显示数字；同步扩展
+    tests/client/{store,modules,agent,navigation}.test.ts 与 code/tests/python/test_project_init.py。完成判据：code/ 内 pnpm verify（typecheck
+    + test + build + check-client）全绿，Python pytest 全绿。
+
+
+    9. 数据清理：备份 project/test-demo 后，仅移除历史错误需求 TEST_DEMO-INIT-001 与对应 changes，保留模块和用户其他资产，最终 requirements: []；禁止批量删除用户文件。
+
+
+    10. 部署与验收：pnpm pack:plugin → node tools/check-package.mjs → 停旧 3094 → test Profile remove/add → 启新 3094，核对源码与安装包 SHA256；按
+    DEV_WORKBENCH-EXEC-001-AC-001..008 在真实页面逐条验收并保存证据。普通会话不作为执行记录验收对象。'
+  impact: 受影响模块：Agent 执行记录（主体，iterate）、项目管理（初始化面板和记录接线）、工作驾驶舱（只读计数回归）。受影响需求：DEV_WORKBENCH-EXEC-001（draft，主需求）；只读回归 DEV_WORKBENCH-COCKPIT-001
+    AC-005、DEV_WORKBENCH-REQ-008 和 DEV_WORKBENCH-PM-001。不新增业务需求，不修改 active 需求，不调整 coverage_statuses。功能用例本期待建，代码测试覆盖 Python/Host/Client。关联反馈：FB-20261030-003（方案正文修订通道现状），本方案为按事实修正的替代版本。
+  source: 用户 2026-10-30 确认的产品口径与推荐方案；修正 PROP-20261030-001 的 API/恢复逻辑/测试清单事实偏差；关联反馈 FB-20261030-003
+  linked_requirement_ids:
+  - DEV_WORKBENCH-EXEC-001
+  linked_feedback_ids:
+  - FB-20261030-003
+  created: '2026-10-30'
+  updated_at: '2026-10-30'
+- proposal_id: PROP-20261030-003
+  title: Agent 执行记录收敛为「项目初始化 + 工作台 Agent 任务」，初始化不再生成业务需求（最终修订版）
+  description: 把 Agent 执行记录收敛为工作台 Agent 的核心操作：项目初始化与工作台 Agent 任务。普通会话不进入记录；初始化只完成工程事务，不生成业务需求。初始化进入同一任务账并参与驾驶舱状态统计，但不占用任务管理器
+    active 槽，不影响 isBusy。读取失败显示错误和重试，不显示数字。
+  module: Agent 执行记录
+  kind: iterate
+  status: draft
+  plan: '1. 规格口径：保留 code/docs/modules/workbench.md 已确认的产品边界——项目初始化是工程生命周期记录，不是业务需求；初始化只完成 code/、workspace/、Git、工作区清单登记等工程事务，初始化后需求台账为空骨架，不生成
+    *-INIT-* 需求。Agent 执行记录只展示项目初始化与工作台 Agent 任务，普通宿主会话不进入记录，但记录有 sessionId 时保留会话跳转。
+
+
+    2. Python 初始化：runtime/dev_workbench/project_init.py 删除 generating-requirement 阶段、requirementDraft 归一化、_write_requirement_draft、需求
+    ID/路径结果字段及执行阶段的需求写入；runtime/workbench/project.py 空项目骨架统一写 {"requirements": []}。完成判据：创建成功后 TEST_PROJECT.yaml 存在、requirements.yaml
+    为空骨架、没有 *-INIT-*、结果中无 requirementId/requirementPath。
+
+
+    3. 契约层：src/shared/api.ts 删除 ProjectInitRequirementDraft、ProjectInitDraft.requirementDraft、ProjectInitDraftPatch.requirementDraft、ProjectInitResult.requirementId/requirementPath；TaskView
+    增加可选 kind（run | project-init，历史缺省按 run）、sessionId、projectName、initId、failureStage；ProjectInitExecuteRequest 增加可选 sessionId。
+
+
+    4. 初始化任务账：src/host/tasks.ts 增加 appendProjectInitTask(task: StoredTask): Promise<void>，只写任务账，不占 TaskManager.active，不影响
+    isBusy；task('''') 的最近运行查询必须排除 kind=project-init，避免客户端轮询误认初始化。src/host/index.ts 扩展 taskSchema 保存新增字段；executeProjectInit
+    在调用 Python 前后写 starting → running → completed/failed，失败保留 stage，取消写 cancelled；终态保存 sessionId；任务账写入失败不得阻断工程初始化。recover()
+    继续覆盖运行中初始化，重启后写 interrupted，并新增测试锁定该行为。
+
+
+    5. Client：src/client/modules/AgentRecords.tsx 删除宿主最近会话读取与「最近对话」区块，先展示「项目初始化」再展示「Agent 任务」；初始化记录不显示停止或查看运行；仅 sessionId
+    非空显示「打开会话」；读取失败显示错误与重试且该区域不显示任何数字；空态提供新建 / 接入项目入口。src/client/navigation.ts 描述改为项目初始化与工作台 Agent 任务。
+
+
+    6. 初始化 UI 与 Agent prompt：src/client/modules/ProjectInitPanel.tsx 删除第一条需求草稿编辑器、首条需求字段、generating-requirement 标签与相关文案，新增「本次仅完成工程初始化；业务需求请进入项目后单独登记。」；src/client/store.ts
+    删除 requirementDraft 数据流，executeProjectInit 透传会话标识，初始化开始/取消/终态刷新 Agent 任务，并增加独立 tasksError；src/client/agent.ts 删除初始化提示词中的需求草稿与需求写作规则。
+
+
+    7. 驾驶舱：src/client/modules/Cockpit.tsx 不改代码；初始化记录进入任务账后，运行中计数自然包含它，终态后不再计入，按 DEV_WORKBENCH-EXEC-001-AC-008 做回归验证。
+
+
+    8. 测试资产按当前仓库事实修订：扩展 packages/dev-workbench/tests/host/tasks.test.ts，覆盖 appendProjectInitTask 写入、不占 active、task('''') 排除初始化、重启中断、历史缺
+    kind 按 run；重写 packages/dev-workbench/tests/client/agentRecords.test.ts，覆盖页面顺序、无宿主会话、仅 sessionId 显示会话入口、读取失败不显示数字；同步扩展
+    tests/client/{store,modules,agent,navigation}.test.ts 与 code/tests/python/test_project_init.py。完成判据：code/ 内 pnpm verify（typecheck
+    + test + build + check-client）全绿，Python pytest 全绿。
+
+
+    9. 数据清理：备份 project/test-demo 后，仅移除历史错误需求 TEST_DEMO-INIT-001 与对应 changes，保留模块和用户其他资产，最终 requirements: []；禁止批量删除用户文件。
+
+
+    10. 部署与验收：pnpm pack:plugin → node tools/check-package.mjs → 停旧 3094 → test Profile remove/add → 启新 3094，核对源码与安装包 SHA256；按
+    DEV_WORKBENCH-EXEC-001-AC-001..008 在真实页面逐条验收并保存证据。普通会话不作为执行记录验收对象。'
+  impact: 受影响模块：Agent 执行记录（主体，iterate）、项目管理（初始化面板和记录接线）、工作驾驶舱（只读计数回归）。受影响需求：DEV_WORKBENCH-EXEC-001（draft，主需求）；只读回归 DEV_WORKBENCH-COCKPIT-001
+    AC-005、DEV_WORKBENCH-REQ-008 和 DEV_WORKBENCH-PM-001。不新增业务需求，不修改 active 需求，不调整 coverage_statuses。功能用例本期待建，代码测试覆盖 Python/Host/Client。关联反馈：FB-20261030-003（方案正文修订通道现状），本方案为按事实修正的替代版本。
+  source: 用户 2026-10-30 确认的产品口径与推荐方案；替代 PROP-20261030-001、PROP-20261030-002 的事实偏差版本；关联反馈 FB-20261030-003
+  linked_requirement_ids:
+  - DEV_WORKBENCH-EXEC-001
+  linked_feedback_ids:
+  - FB-20261030-003
+  created: '2026-10-30'
+  updated_at: '2026-10-30'
+- proposal_id: PROP-20261031-001
+  title: 项目概览并入工作驾驶舱，用「总览范围」在全部项目与单个项目之间切换
+  description: 工作驾驶舱（跨项目汇总）与「项目 · 项目概览」（单项目工作台）表达同一套进度与风险口径，分成两页导致同一数字维护两处、项目之间还要靠页头下拉切换、下钻时要换页。本方案把驾驶舱升级为带范围的总览页：顶部「总览范围」控件取值为「全部项目」与各个可访问项目，范围为全部项目时保留既有五区块，范围为某个项目时只渲染原项目概览的区块；项目域删除「项目概览」子页，只剩「项目资料」「问题反馈」。范围选到某个项目时同步设置全局项目上下文，其他页面随之切换；范围切回全部项目不回滚其他域当前项目。恒为未知的「活跃项目数」指标一并删除。
+  module: 工作驾驶舱
+  kind: iterate
+  status: draft
+  plan: '1. 规格先行：docs/modules/workbench.md 新增「工作驾驶舱合并项目概览（2026-10-31）」节，并就地更新导航位次表、模块职责表、多项目汇总口径、项目范围切换与跳转规则、查询与性能、能力矩阵。
+  2. 导航：src/client/navigation.ts 的 SectionId 去掉 overview，project 域 sections 改为「项目资料」「问题反馈」，sectionIcons 去掉 overview，legacyPanels 的 dev-workbench 别名改指向工作驾驶舱。
+  3. 驾驶舱：src/client/modules/Cockpit.tsx 拆成外层 Cockpit（总览范围控件、范围失效回退、choose 切换并 selectProject）与内层 GlobalScope（原五个区块；全局指标删除活跃项目数；项目状态行按钮改「只看此项目」并切范围而不是跳页）。
+  4. 单项目范围：src/client/modules/Dashboard.tsx 改为可嵌入的区块组件（props 收窄为 store/state/navigate），删除「切换项目」「项目配置」按钮与 focusSwitcher，头部改为指向「总览范围」的说明。
+  5. 样式：styles.css 把 .twb-cockpit 的子选择器改为后代选择器，新增总览范围条、跨项目区块容器与单项目区块容器规则。
+  6. 测试与台账：同步 tests/client/{modules,navigation,store}.test.ts；登记需求 DEV_WORKBENCH-COCKPIT-002（AC-001..008）、模块 README 正文与功能用例 CSV；在 02 项目管理 README 标注 PM-008 的相关 AC 转由 COCKPIT-002 接管。
+  7. 验证与验收：code/ 内 pnpm verify 全绿，python lint-requirements 0 FAIL，工作台 audit PASS；打包安装 test Profile 3094，在真实页面按 COCKPIT-002 AC-001..008 逐条验收并保存截图。'
+  impact: '受影响模块：工作驾驶舱（主体，iterate）、项目管理（删除项目概览子页）。
+  受影响需求：新增 DEV_WORKBENCH-COCKPIT-002（draft，不进覆盖率分母）；DEV_WORKBENCH-COCKPIT-001 的 AC-003、AC-007 与其冲突，由 COCKPIT-002 取代（不修改 001 正文，只在模块 README 标注）；DEV_WORKBENCH-PM-008 的 AC-007、AC-008 涉及页内「切换项目」「项目配置」入口与驾驶舱跳转，转由 COCKPIT-002 接管。
+  受影响功能用例：新增 03-工作驾驶舱/功能用例.csv；02 项目管理 CSV 中 project_single_01..05 作为历史设计保留不改。
+  受影响自动化资产：code/packages/dev-workbench/tests/client 下三个测试文件；不改 Python pytest。
+  不修改 active 需求，不调整 traceability 阈值。'
+  source: 用户 2026-10-31 界面合并决定（项目概览与工作驾驶舱合并、项目切换放进驾驶舱）；code/docs/modules/workbench.md「工作驾驶舱合并项目概览（2026-10-31）」
+  linked_requirement_ids:
+  - DEV_WORKBENCH-COCKPIT-002
+  - DEV_WORKBENCH-COCKPIT-001
+  - DEV_WORKBENCH-PM-008
+  linked_feedback_ids: []
+  created: '2026-10-31'
+  updated_at: '2026-10-31'
+- id: PROP-20261031-002
+  title: 取消「项目」域，项目资料与问题反馈并入「需求」域
+  module: 项目管理
+  kind: iterate
+  status: draft
+  plan: '1. 规格先行：docs/modules/workbench.md 新增「项目域并入需求域（2026-10-31）」节，并就地更新侧栏位次表（五项）、main key 与别名表、模块职责表、能力矩阵；历史快照节不重写。
+  2. 导航：src/client/navigation.ts 删除 project 域与 DomainId 成员，requirements 域 sections 追加项目资料与问题反馈，legacyPanels 增加 dev-workbench-project 到需求 · 项目资料的别名；src/client/index.ts 的侧栏入口注释由六项改为五项。
+  3. 测试：同步 tests/client/navigation.test.ts（domains 顺序、main key、sidebarDomains、panelKey、firstSection）与 tests/client/modules.test.ts（sidebarDomains 标签、需求域四页签渲染、旧 key 目标）。
+  4. 台账：登记需求 DEV_WORKBENCH-PM-009（AC-001..007），02 项目管理 README 增加八段正文、需求索引行与评审表行；COCKPIT-002 的 AC-008 收窄为范围失效回退部分，结构口径转由 PM-009 接管并记 changes updated。
+  5. 用例：02 项目管理 功能用例.csv 增加 pm_nav_01..05（五项侧栏、四页签顺序、旧 key 兼容、反馈与缺陷分流、驾驶舱反馈待办下钻）。
+  6. 验证与验收：code/ 内 pnpm verify 全绿，python lint-requirements 0 FAIL，工作台 audit PASS；打包安装 test Profile 3094，在真实页面按 PM-009 AC-001..007 逐条验收并保存截图。'
+  impact: '受影响模块：项目管理（入口归属调整，iterate）、需求管理/问题反馈/文件管理（页面所属域改变，正文不动）。
+  受影响需求：新增 DEV_WORKBENCH-PM-009（draft，不进覆盖率分母）；DEV_WORKBENCH-COCKPIT-002 的 AC-008 收窄，结构口径由 PM-009 接管；PM-001 的「四个子模块入口」表述按新导航解释，不改正文。
+  受影响功能用例：02 项目管理 CSV 新增 pm_nav_01..05；project_single_01..05 与既有子模块用例保留为历史设计不改。
+  受影响自动化资产：code/packages/dev-workbench/tests/client 下两个测试文件；不改 Python pytest。
+  不修改 active 需求，不调整 traceability 阈值。'
+  source: 用户 2026-10-31 反馈「问题反馈和资料也可以放到需求里面吧？感觉项目这个没有必要存在了吧」；code/docs/modules/workbench.md「项目域并入需求域（2026-10-31）」
+  linked_requirement_ids:
+  - DEV_WORKBENCH-PM-009
+  - DEV_WORKBENCH-COCKPIT-002
+  - DEV_WORKBENCH-PM-001
+  linked_feedback_ids: []
+  created: '2026-10-31'
+  updated_at: '2026-10-31'

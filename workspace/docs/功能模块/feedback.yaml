@@ -24,3 +24,18 @@ feedback:
   source: 2026-10-30 实测；页面：项目管理 → 新建 / 接入项目 → 初始化草稿；test Profile 实例 3094
   linked_requirement_id: ''
   created: '2026-10-30'
+- feedback_id: FB-20261030-003
+  title: 方案审阅只能改状态，无法按评审意见修订方案正文
+  description: '复现：项目管理 → 研发管理 · 技术方案 → 打开 draft 方案 PROP-20261030-001（Agent 执行记录，kind: iterate）→ 无法修改 description/plan/impact
+    正文。核对实现：Typert 工具 dsh_dev_update_proposal 只接受 status 与 linkedRequirementIds；runtime/workbench/proposals.py 的 update_proposal_status
+    同样只处理状态与关联需求，仅刷新 updated_at；代码仓规则 code/AGENTS.md 铁律 6 又禁止 Agent 直接手写 proposals.yaml。结果：方案评审发现正文需修订时没有任何合规写入通道，只能新建一条重复方案或让台账与实况长期不一致。期望：草稿（draft）状态允许按评审意见修订
+    title/description/plan/impact 并留痕（revision 或 updated_at 记录），已 accepted/implemented 方案正文保持不可改；或提供显式的「新建修正版本并把旧版标记为 superseded」。影响实例：2026-10-30
+    对 DEV_WORKBENCH-EXEC-001 / PROP-20261030-001 的方案审阅发现实施计划第 9 步测试资产清单有 3 处事实偏差——tests/host/tasks.test.ts 已存在（应写「扩展」而非「新增」）、漏
+    tests/client/agentRecords.test.ts 与 tests/client/navigation.test.ts（均断言「最近对话」等旧口径）、漏 tests/client/modules.test.ts（第 379
+    行「最近对话」、第 419-449 行 requirementDraft 夹具）；因无正文修订通道，修正只能留在对话中，方案台账与代码实况保留偏差。'
+  module: 项目管理/方案审阅
+  severity: medium
+  status: open
+  source: 2026-10-30 方案审阅任务（需求 DEV_WORKBENCH-EXEC-001 / 方案 PROP-20261030-001）；页面：项目管理 → 研发管理 · 技术方案
+  linked_requirement_id: ''
+  created: '2026-10-30'

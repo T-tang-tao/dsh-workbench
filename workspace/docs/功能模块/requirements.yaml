@@ -49,6 +49,10 @@ modules:
     name: 工作驾驶舱
     docs: docs/功能模块/03-工作驾驶舱
     status: draft
+  - module_id: Agent 执行记录
+    name: Agent 执行记录
+    docs: docs/功能模块/04-Agent 执行记录
+    status: draft
 
 # 变更流水（changes）：每次写台账追加一条，不修改历史条目。
 # 与模块 README 的评审表分工：这里记录「谁在什么时候改了什么」这个事实，
@@ -424,6 +428,46 @@ changes:
     to: draft
     summary: 按已批准方案补驾驶舱生成文档数、待审查数、失败/中断 Agent 任务数三类指标与 document-review、agent-task 两个待办来源及下钻筛选，明确真实零值与未知/失败严格区分且不得写成 0；ID 与 AC-001..002 编号不变，新增 AC-003..004
     source: 用户 2026-10-27 已批准方案决定事项（第二轮，已授权直接落盘）
+  - date: 2026-10-30
+    requirement_id: DEV_WORKBENCH-EXEC-001
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「Agent 执行记录只展示工作台 Agent 的项目初始化与任务」并新增模块「Agent 执行记录」
+    source: 用户 2026-10-30 对项目初始化、需求与 Agent 执行记录边界的确认（Q1–Q5 取推荐项 A，标题与 P1 优先级均经用户确认，授权直接落盘）
+  - date: 2026-10-31
+    requirement_id: DEV_WORKBENCH-COCKPIT-002
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「项目概览并入工作驾驶舱，用总览范围在全部项目与单个项目之间切换」，项目域去掉项目概览子页，删除恒为未知的活跃项目数指标，新增 AC-001..008
+    source: 用户 2026-10-31 界面合并决定（「项目概览和驾驶舱貌似可以合并」「切换也可以放在驾驶舱」）；规格 code/docs/modules/workbench.md「工作驾驶舱合并项目概览（2026-10-31）」
+  - date: 2026-10-31
+    requirement_id: DEV_WORKBENCH-COCKPIT-002
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 修正 AC-001 措辞（「记录数与被登出或超出权限范围的项目」改为「已登出或超出权限范围的项目」），不改变验收口径
+    source: 落盘后复核发现语句截断，按同一口径更正
+  - date: 2026-10-31
+    requirement_id: DEV_WORKBENCH-PM-009
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「取消项目域，项目资料与问题反馈并入需求域」，侧栏由六项改为五项，新增 AC-001..007
+    source: 用户 2026-10-31 反馈「问题反馈和资料也可以放到需求里面吧？感觉项目这个没有必要存在了吧」；规格 code/docs/modules/workbench.md「项目域并入需求域（2026-10-31）」
+  - date: 2026-10-31
+    requirement_id: DEV_WORKBENCH-COCKPIT-002
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 收窄 AC-008：「项目域只含项目资料与问题反馈两个子页」随项目域取消而失效，该结构口径由 DEV_WORKBENCH-PM-009 接管；AC-008 只保留范围失效回退部分
+    source: 同一日项目域并入需求域，避免两条需求对同一结构给出口径冲突
 requirements:
   - requirement_id: DEV_WORKBENCH-GATEWAY-001
     title: 未认证访问被拒绝并返回 401
@@ -1020,6 +1064,129 @@ requirements:
         status: draft
       - ac_id: DEV_WORKBENCH-REQ-010-AC-004
         text: '给定 驾驶舱待处理事项区，当 渲染受管文档闭环相关待办，则 待办来源包含 document-review（文档待审查）与 agent-task（Agent 任务失败/中断）两类且各自标注来源；给定 点击任一条 agent-task 待办，则 跳转到对应项目的 Agent 任务列表并把筛选收敛到该条失败/中断任务。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-EXEC-001
+    title: Agent 执行记录只展示工作台 Agent 的项目初始化与任务
+    module_id: Agent 执行记录
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-10-30 对项目初始化、需求与 Agent 执行记录边界的确认；规格 code/docs/modules/workbench.md「工作领域导航」「多项目根目录与 Agent 会话」；相关需求 DEV_WORKBENCH-COCKPIT-001（驾驶舱口径）、DEV_WORKBENCH-REQ-008（任务状态机）
+    description: |
+      项目初始化是工程生命周期操作，必须以「项目初始化」类型的记录登记到 Agent 执行记录，
+      可追溯项目、初始化编号、开始与结束时间、最终状态与失败阶段；初始化本身不产生业务需求，
+      需求台账不出现以项目初始化为主题的需求条目。执行记录只展示工作台 Agent 产生的记录
+      （项目初始化与工作台 Agent 任务），不再展示宿主最近会话列表，但保留任务记录上的会话跳转。
+      初始化记录使用任务账同一套任务状态，使工作驾驶舱运行中 Agent 任务数在初始化执行期间自然
+      包含它，结束后不再计入。数据源读取失败时显示可读错误与重试入口，不写成 0。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-EXEC-001-AC-001
+        text: '给定 项目 P1 通过「确认并初始化」完成一次项目初始化且执行结果为成功，当 打开「Agent 执行记录」页，则 列表出现 1 条类型为「项目初始化」的记录，显示 P1 的项目名称与项目 ID、初始化编号、开始时间、结束时间与最终状态「已完成」，且同一次初始化在列表中只出现 1 条记录。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-EXEC-001-AC-002
+        text: '给定 某项目完成一次项目初始化，当 读取该项目的 requirements.yaml，则 需求条目数量与初始化前相等，且不存在标题或描述以「项目初始化」为主题的需求条目，changes 中不出现该初始化产生的 created 记录。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-EXEC-001-AC-003
+        text: '给定 当前工作区存在至少 1 个非工作台来源的 DSH 宿主会话，当 打开「Agent 执行记录」页，则 页面不存在标题为「宿主最近会话」或「宿主会话」的列表区块，且页面每条记录都能在工作台任务账或项目初始化记录中找到对应任务标识；页面出现宿主会话标题或目录即判为不通过。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-EXEC-001-AC-004
+        text: '给定 一条工作台 Agent 任务记录已登记会话标识，当 点击该记录的「打开会话」入口，则 打开的 DSH 会话标识与记录中的会话标识一致；给定 该记录没有会话标识，则该入口不显示。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-EXEC-001-AC-005
+        text: '给定 一次项目初始化在代码获取阶段失败，当 打开「Agent 执行记录」页，则 该记录状态显示为「失败」并显示失败阶段与原因摘要，且同一次初始化不存在状态为「已完成」的记录。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-EXEC-001-AC-006
+        text: '给定 一次项目初始化在执行期间因宿主重启中断，当 再次打开「Agent 执行记录」页，则 该记录状态显示为「已中断」而非「已完成」，且中断标记时间可见。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-EXEC-001-AC-007
+        text: '给定 执行记录数据源读取失败，当 渲染「Agent 执行记录」页，则 该区域显示可读错误文案与「重试」按钮，区域内不出现任何数字（包括 0），其余区块内容不受影响。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-EXEC-001-AC-008
+        text: '给定 一次项目初始化正在执行且已进入运行中状态，当 读取工作驾驶舱全局概览的「运行中 Agent 任务数」，则 该数包含这 1 条初始化记录；给定 该初始化执行结束，则该数不再计入这条记录。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-COCKPIT-002
+    title: 项目概览并入工作驾驶舱，用「总览范围」在全部项目与单个项目之间切换
+    module_id: 工作驾驶舱
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-10-31 对工作台界面合并的决定（项目概览与工作驾驶舱合并、项目切换放进驾驶舱）；code/docs/modules/workbench.md「工作驾驶舱合并项目概览（2026-10-31）」
+    description: |
+      工作驾驶舱（跨项目汇总）与「项目 · 项目概览」（单项目工作台）表达同一套进度与风险口径，
+      分成两个页面导致同一数字要维护两处、项目之间还要靠页头下拉切换、下钻时又要换页。合并方案是
+      把驾驶舱升级为带范围的总览页：页面顶部提供「总览范围」控件，取值为「全部项目」与各个可访问
+      项目。范围为全部项目时保留驾驶舱既有五区块（全局概览、风险概览、项目状态、待处理事项、
+      Agent 执行概况）；范围为某个项目时只渲染原项目概览的区块（项目头、当前阶段与下一步、
+      当前项目数据统计、风险与待处理、项目内容）。项目域只保留「项目资料」与「问题反馈」两个
+      子页。范围选到某个项目时同步设置全局项目上下文，其他页面的当前项目随之切换；范围切回
+      全部项目不回滚其他域的当前项目。驾驶舱仍是工作区级页面，页头不出现项目下拉；汇总口径、
+      真实零值、未知显示「暂不可用」等既有规则全部沿用。原「活跃项目数」恒为未知，本次一并
+      从页面与规格中删除。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-COCKPIT-002-AC-001
+        text: '给定 工作区已连接且登记了 N 个可访问项目，当 打开侧栏「工作驾驶舱」，则 页面顶部渲染「总览范围」控件，选中值为「全部项目（N）」且下拉包含 N 个可访问项目；已登出或超出权限范围的项目不出现在选项里，也不暴露其名称与路径。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-002-AC-002
+        text: '给定 总览范围为「全部项目」，当 驾驶舱渲染完成，则 页面同时显示全局概览、风险概览、项目状态、待处理事项与 Agent 执行概况五个区块，且页面不再出现「活跃项目数」指标或任何恒为「暂不可用」的指标占位。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-002-AC-003
+        text: '给定 用户在「总览范围」中选中某个项目，当 渲染完成，则 控件下方只显示该项目的项目头、当前阶段与下一步、当前项目数据统计、风险与待处理与项目内容五个区块，跨项目汇总的三个区块在这个范围内不出现。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-002-AC-004
+        text: '给定 总览范围为某个项目且用户停留在驾驶舱，当 页面渲染完成，则 驾驶舱内不存在「切换项目」「项目配置」按钮；页头也不存在项目下拉，项目切换与项目配置入口仍只在其他项目级页面的页头出现。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-002-AC-005
+        text: '给定 总览范围为「全部项目」，当 用户在项目状态区点击某项目行的「只看此项目」，则 总览范围变为该项目并停留在驾驶舱，页面不跳转到其他页面；其他项目级页面的当前项目同步为该项目的项目 ID。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-002-AC-006
+        text: '给定 总览范围已切到某个项目，当 用户把范围切回「全部项目」，则 驾驶舱重新显示跨项目汇总，其他域（需求、方案、测试、交付、项目）的当前项目保持不变，不回滚成其他项目。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-002-AC-007
+        text: '给定 总览范围为某个项目，当 该项目的资产快照尚未读取，则 只读取该项目的资产视图而不重算全部项目汇总；给定 总览范围为「全部项目」且已有汇总快照，则 进入页面不再自动重算，仅「重新汇总」按钮触发刷新。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-002-AC-008
+        text: '给定 总览范围所选项目随后被移除、读取失败或变得不可访问，则 范围自动回到「全部项目」并给出可读提示，页面不残留该项目的名称与路径，失败项显示「暂不可用」而不是 0。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-PM-009
+    title: 取消「项目」域，项目资料与问题反馈并入「需求」域
+    module_id: 项目管理
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-10-31 反馈「问题反馈和资料也可以放到需求里面吧？感觉项目这个没有必要存在了吧」；code/docs/modules/workbench.md「项目域并入需求域（2026-10-31）」
+    description: |
+      工作驾驶舱合并单项目总览之后，「项目」域只剩项目资料与问题反馈两页，而这两页都不是
+      项目管理本身：项目资料是需求的上游输入（上传原始资料后交给 Agent 起草需求），问题反馈是
+      需求的意见来源；项目管理的真实入口（新建、接入、切换、项目配置）本来就在页头动作区与
+      驾驶舱的「总览范围」里。因此取消「项目」域，把两页并入「需求」域，侧栏由六项改为五项：
+      工作驾驶舱、需求、方案、测试、交付，即「入口 + 主流程四段」。需求域的子页顺序是
+      需求列表、产品文档、项目资料、问题反馈。项目资料与问题反馈仍需要项目上下文，与需求列表
+      共享项目选择器与查询快照；反馈与缺陷的分工写在反馈页上（能复现的提缺陷，要做的事转需求
+      或方案）。旧的面板 key 与已保存页签按别名映射到需求域对应子页，不报错、不空白。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-PM-009-AC-001
+        text: '给定 工作区已连接，当 渲染侧栏，则 侧栏只有五个域入口，顺序为工作驾驶舱、需求、方案、测试、交付，不存在「项目」域入口；项目配置与 Agent 执行记录仍只在页头动作区。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-009-AC-002
+        text: '给定 用户点击侧栏「需求」，当 页签渲染完成，则 子页按需求列表、产品文档、项目资料、问题反馈的顺序出现，选中任一子页时页签高亮与页头标题一致。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-009-AC-003
+        text: '给定 用户在需求域进入「项目资料」，当 执行上传、预览、下载、删除与「交给 Agent 整理需求」，则 行为与原「项目 · 项目资料」页一致，页面不需要先切换到其他域。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-009-AC-004
+        text: '给定 用户在需求域进入「问题反馈」，当 登记问题、分级、跟踪状态或转需求与方案，则 写回 feedback.yaml 台账的行为不变；页面同时给出与缺陷的分流说明（能复现的问题提缺陷，要做的事转需求或方案）。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-009-AC-005
+        text: '给定 用户此前保存过旧「项目」域面板 key 或页签，当 打开发送该入口，则 落到需求域的项目资料或问题反馈子页，不报错、不出现空白页与 404；映射失败时回退到需求域第一个子页并提示可读文案。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-009-AC-006
+        text: '给定 工作驾驶舱「待处理事项」中存在来源为 feedback 的行，当 打开该行记录，则 跳转到需求域的问题反馈子页并把筛选收敛到该条记录，目标域不再是已取消的项目域。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-009-AC-007
+        text: '给定 工作区未配置或项目为空，当 进入需求域任一子页，则 显示与合并前一致的引导空态（去配置或初始化项目），页面不出现项目域的残留入口，也不出现 404 或未捕获异常。'
         status: draft
 
 traceability:

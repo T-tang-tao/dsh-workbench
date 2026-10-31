@@ -1,0 +1,12 @@
+{
+  "source": {
+    "url": "https://github.com/T-tang-tao/dsh-workbench.git",
+    "branch": "master",
+    "credentialId": "",
+    "scheduleEnabled": false,
+    "scheduleTime": "09:00"
+  },
+  "mappings": [],
+  "analyses": [],
+  "plans": []
+}
