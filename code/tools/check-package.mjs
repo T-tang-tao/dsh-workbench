@@ -30,6 +30,7 @@ if (!files.includes('skills/requirement-writing/SKILL.md')) errors.push('Missing
 const patch = spawnSync('tar', ['-xOf', archive, 'package/cordis.patch.yml'], { encoding: 'utf8' })
 if (patch.status !== 0 || !patch.stdout.includes('@deepseek-ai/dsh-agent-preset') || !patch.stdout.includes('id: preset-dev-workbench')) errors.push('Missing declarative testing Preset')
 if (!patch.stdout.includes('id: preset-requirement-engineer') || !patch.stdout.includes('id: requirement-engineer')) errors.push('Missing declarative requirement Preset')
+if (!patch.stdout.includes('id: preset-project-init') || !patch.stdout.includes('id: project-init')) errors.push('Missing declarative project init Preset')
 // Loader expressions provide process/baseUrl, not an imported createRequire global.
 const skillPathExpression = patch.stdout.match(/^\s+- !!js (.+resolve\('dsh-dev-workbench\/package\.json'\).+)$/m)?.[1]
 try {
@@ -47,6 +48,11 @@ const checkExport = value => {
   else if (value && typeof value === 'object') Object.values(value).forEach(checkExport)
 }
 checkExport(metadata.exports)
+// Every client half named in the load-order contract must also be a declared peer, so the injected
+// package set cannot drift away from the dependencies that actually provide those services.
+for (const name of metadata.dsh?.client?.inject ?? []) {
+  if (!metadata.peerDependencies?.[name]) errors.push(`Client inject entry has no peer dependency: ${name}`)
+}
 console.log(`package: ${files.length} files, ${skills.length} Skills; ${errors.length} errors`)
 errors.forEach(error => console.error(error))
 process.exitCode = errors.length ? 1 : 0

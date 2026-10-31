@@ -85,7 +85,7 @@ dsh plugin --profile test add <插件包绝对路径>
 dsh --profile test --port 3094 --no-open
 ```
 
-Profile 目录为 `%USERPROFILE%\.dsh\profiles\test`，页面地址为 `http://127.0.0.1:3094/`；首次认证使用启动日志打印的完整地址。首次从设置页选择资产目录与 Python 解释器。外部工作区和历史报告保持原路径。Python CLI 也支持独立使用，执行 runtime/cli.py --help 查看参数。
+Profile 目录为 `%USERPROFILE%\.dsh\profiles\test`，页面地址为 `http://127.0.0.1:3094/`；首次认证使用启动日志打印的完整地址。首次在侧栏「项目配置」页选择资产目录与 Python 解释器（插件不单设 DSH 设置分区）。外部工作区和历史报告保持原路径。Python CLI 也支持独立使用，执行 runtime/cli.py --help 查看参数。
 
 日常推进采用「启新停旧」，不再逐次确认：`pnpm verify` → `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧实例 → `dsh plugin --profile test remove` 再 `add <tgz>` → 重启；安装后核对 `lib/host.js`、`lib/client.js`、`lib/client.css` 与源码构建 SHA256 一致。默认包路径为仓库根 `tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz`；需要区分任务时先设置 `DSH_TASK_ID`，build、pack 和 check 会共用同一任务目录。构建缓存写入 `tmp/<task-id>/cache/`，日志、截图、隔离 Profile 和中间副本也放在 `tmp/<task-id>/`，收尾用 `pnpm temp:clean -- <task-id> --apply` 删除自己的精确目录。
 
