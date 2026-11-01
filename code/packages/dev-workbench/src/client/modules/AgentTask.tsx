@@ -3,6 +3,28 @@ import { Bot, Copy, Send, X } from 'lucide-react'
 import { buildAgentPrompt, dispatchAgentTask, type AgentContext, type AgentReceipt, type AgentServices } from '../agent.js'
 import { errorText } from '../api.js'
 
+/** 弹窗可见文案：按任务意图映射，不能只按 preset 分支，否则方案审阅/产品文档/影响标记都会套用需求文案。 */
+function taskLabels(context: AgentContext): { title: string; subtitle: string; chip: string | null } {
+  if (context.devTasks) return { title: '拆解开发任务', subtitle: '基于已采纳方案、版本测试计划与影响分析拆解开发任务；不新增需求与方案。', chip: '拆解开发任务' }
+  if (context.proposal) return { title: '方案审阅', subtitle: '只读审阅方案：判定新增模块还是迭代现有模块，产出实施计划与影响范围；用户确认后才落盘为草稿方案。', chip: '方案审阅' }
+  if (context.productDoc) return { title: '交给需求 Agent', subtitle: '梳理或撰写产品文档：遵守 12 章固定骨架与 A/B/C 权限三表，第一轮只给草稿与缺口清单。', chip: null }
+  if (context.moduleAction) {
+    const chip = context.moduleAction === 'add-submodule' ? '新增子模块' : context.moduleAction === 'rename' ? '重命名模块' : '调整模块顺序'
+    return { title: '模块维护', subtitle: '只改模块结构：新增子模块、重命名或调整顺序；先给出迁移方案，用户确认后再改文件，保留需求 ID 与 active 正文。', chip }
+  }
+  if (context.preset === 'requirement-engineer') {
+    const chip = context.mode === 'impact'
+      ? context.codeImpact === 'none' ? '标记不需要开发' : '标记需要开发'
+      : context.mode === 'create' ? '新建需求'
+      : context.mode === 'refine' ? '完善需求草稿'
+      : context.mode === 'review' ? '发起评审'
+      : context.mode === 'activate' ? '评审落盘并启用'
+      : null
+    return { title: '交给需求 Agent', subtitle: '整理并保存需求，结果以实际执行和审计状态为准。', chip: chip ? chip + (context.moduleIsNew ? ' · 新建模块' : '') : null }
+  }
+  return { title: '交给测试 Agent', subtitle: '把当前任务交给测试 Agent，并在对话中继续。', chip: null }
+}
+
 export function AgentTask({ context, services, onClose, onAccepted }: { context: AgentContext; services: AgentServices; onClose: () => void; onAccepted: (receipt: AgentReceipt) => void }) {
   const [prompt, setPrompt] = useState(() => buildAgentPrompt(context)); const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [notice, setNotice] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
@@ -13,9 +35,10 @@ export function AgentTask({ context, services, onClose, onAccepted }: { context:
     try { const receipt = await dispatchAgentTask(services, context, prompt); onAccepted(receipt); onClose() }
     catch (failure) { setError(errorText(failure)) } finally { setBusy(false) }
   }
+  const labels = taskLabels(context)
   return <dialog ref={dialog} className="twb twb-agent-dialog" onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
-    <div className="twb-agent-dialog-heading"><div><h2><Bot size={19} />{context.devTasks ? '拆解开发任务' : context.preset === 'requirement-engineer' ? '交给需求 Agent' : '交给测试 Agent'}</h2><p>{context.devTasks ? '基于已采纳方案、版本测试计划与影响分析拆解开发任务；不新增需求与方案。' : context.preset === 'requirement-engineer' ? '整理并保存需求，结果以实际执行和审计状态为准。' : '把当前任务交给测试 Agent，并在对话中继续。'}</p></div><button aria-label="关闭 Agent 任务" disabled={busy} onClick={onClose}><X size={17} /></button></div>
-    <div className="twb-agent-context"><span>当前项目</span><code>{context.projectId || '未选择'}</code>{context.moduleId ? <span>模块 {context.moduleId}</span> : null}{context.devTasks ? <span>拆解开发任务</span> : context.mode ? <span>{context.mode === 'create' ? '新建需求' : context.mode === 'refine' ? '完善需求草稿' : '发起评审'}{context.moduleIsNew ? ' · 新建模块' : ''}</span> : null}{context.preset !== 'requirement-engineer' ? <span>环境 · {context.env || '未选环境'}</span> : null}{context.intent ? <span title={context.intent}>意图 · {context.intent.slice(0, 40)}{context.intent.length > 40 ? '…' : ''}</span> : null}{context.duplicateCandidates?.length ? <span className="twb-tone-amber">疑似重复 {context.duplicateCandidates.length} 条</span> : null}</div>
+    <div className="twb-agent-dialog-heading"><div><h2><Bot size={19} />{labels.title}</h2><p>{labels.subtitle}</p></div><button aria-label="关闭 Agent 任务" disabled={busy} onClick={onClose}><X size={17} /></button></div>
+    <div className="twb-agent-context"><span>当前项目</span><code>{context.projectId || '未选择'}</code>{context.moduleId ? <span>模块 {context.moduleId}</span> : null}{labels.chip ? <span>{labels.chip}</span> : null}{context.preset !== 'requirement-engineer' ? <span>环境 · {context.env || '未选环境'}</span> : null}{context.intent ? <span title={context.intent}>{context.proposal ? '方案依据' : '意图'} · {context.intent.slice(0, 40)}{context.intent.length > 40 ? '…' : ''}</span> : null}{context.duplicateCandidates?.length ? <span className="twb-tone-amber">疑似重复 {context.duplicateCandidates.length} 条</span> : null}</div>
     <details className="twb-agent-prompt"><summary>任务说明（高级）</summary><textarea aria-label="任务说明" value={prompt} disabled={busy} onChange={event => setPrompt(event.target.value)} rows={15} /></details>
     <p className="twb-muted">提交后会打开对话。任务是否完成，以实际执行和产物为准。</p>
     {error && <div className="twb-alert" role="alert"><strong>未能创建对话</strong><span>{error}</span></div>}

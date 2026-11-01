@@ -55,9 +55,10 @@ export function Proposals({ store, state, onAgent }: ModuleProps) {
   const rows = filtered.slice(offset, offset + 30)
   const [formOpen, setFormOpen] = useState(false)
   const open = items.filter(item => item.status !== 'implemented' && item.status !== 'rejected').length
+  const filterEmpty = items.length > 0 && !filtered.length
   return <section className="twb-card">
     <div className="twb-section-head"><div><h2><ListChecks size={18} />方案审阅</h2><p className="twb-muted">{items.length} 条方案 · {open} 条待处理{busy && <span role="status"> · 正在刷新…</span>}</p></div>
-      <div className="twb-inline-actions"><button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写方案</button></div>
+      <div className="twb-inline-actions">{!filterEmpty && <button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写方案</button>}</div>
     </div>
     <Filters filter={filter} onChange={patch => store.setViewFilter('proposals', patch)} modules={modules.map(row => row.id)} statuses={STATUS_OPTIONS.map(item => ({ value: item.value, label: item.label }))} placeholder="搜索方案标题、描述或实施计划" extra={<select aria-label="按方案类型筛选" value={filter.priority} onChange={event => store.setViewFilter('proposals', { priority: event.target.value })}><option value="">全部类型</option><option value="new-module">新增模块</option><option value="iterate">迭代现有模块</option></select>} />
     {!assets && busy ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配方案' : '暂无技术方案'} action={items.length ? <button onClick={() => store.setViewFilter('proposals', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写第一条方案</button>}>{items.length ? <p className="twb-muted">共 {items.length} 条方案，清空筛选条件可看到全部。</p> : undefined}</Empty> : <div className="twb-object-list">{rows.map(item => <ProposalItem key={item.id} item={item} onAgent={onAgent} onNotify={text => store.notify(text)} onUpdateStatus={(status) => store.updateProposalStatus(item.id, status)} />)}</div>}
@@ -102,7 +103,7 @@ function ProposalItem({ item, onAgent, onNotify, onUpdateStatus }: { item: Propo
     }
     onNotify(`已撤销状态变更，方案 ${item.id} 回到「${statusLabel(previous.from)}」。`)
   }
-  return <details className="twb-object"><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}{item.created ? ` · ${item.created}` : ''}</small></div>
+  return <details className="twb-object"><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}{item.created ? ` · ${item.created}` : ''}{!!item.linkedRequirementIds.length ? ` · 需求 ${item.linkedRequirementIds.join('、')}` : ''}{!!item.linkedFeedbackIds.length ? ` · 反馈 ${item.linkedFeedbackIds.join('、')}` : ''}</small></div>
     <div className="twb-flags"><Badge tone={kind === 'new-module' ? 'purple' : 'blue'}>{KIND_LABELS[item.kind] || item.kind || '未定类型'}</Badge><Badge tone={statusTone(item.status)}>{statusLabel(item.status)}</Badge></div>
   </summary>
     <div className="twb-object-body">

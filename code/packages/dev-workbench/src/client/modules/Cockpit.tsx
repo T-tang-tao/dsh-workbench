@@ -107,7 +107,10 @@ function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'sto
         <Metric label="待处理事项数" value={summary?.pending === null || summary?.pending === undefined ? <Unknown /> : summary.pending} note={summary?.pending === null || summary?.pending === undefined ? '未读取' : '待处理'} tone={metricTone(summary?.pending, 'amber')} />
         <Metric label="运行中 Agent 任务" value={running === null ? <Unknown /> : running} note={running === null ? '未读取' : '任务运行中'} tone={metricTone(running, 'blue')} />
       </section>
-      <section className="twb-overview twb-cockpit-risks" aria-label="风险概览">
+    </section>
+    <section className="twb-card" aria-label="风险概览">
+      <div className="twb-section-head"><div><h2><TriangleAlert size={17} />风险概览</h2></div></div>
+      <section className="twb-overview twb-cockpit-risks">
         <Metric label="高风险需求未覆盖" value={summary?.highRiskUncovered === null || summary?.highRiskUncovered === undefined ? <Unknown /> : summary.highRiskUncovered} note="高风险、未覆盖" tone={metricTone(summary?.highRiskUncovered, 'red')} />
         <Metric label="未关闭缺陷" value={summary?.openDefects === null || summary?.openDefects === undefined ? <Unknown /> : summary.openDefects} note="待处理" tone={metricTone(summary?.openDefects, 'red')} />
         <Metric label="待评审功能用例" value={summary?.pendingReviews === null || summary?.pendingReviews === undefined ? <Unknown /> : summary.pendingReviews} note="待评审" tone={metricTone(summary?.pendingReviews, 'amber')} />
