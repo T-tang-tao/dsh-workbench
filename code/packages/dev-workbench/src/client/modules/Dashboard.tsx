@@ -135,7 +135,7 @@ export function Dashboard({ store, state, navigate }: Pick<ModuleProps, 'store' 
         {gates.state === 'unknown'
           ? <p>质量门禁：待确认</p>
           : gates.state === 'pass'
-            ? <p>质量门禁 PASS</p>
+            ? <p>质量门禁 PASS{!degraded && assets?.summary ? <span className="twb-muted"> · 只看已启用需求 {baselines} 条{hasDrafts ? `，草稿 ${draftRequirements} 条待评审` : ''}</span> : null}</p>
             : <details><summary>质量门禁 FAIL · {gates.failures.length} 项</summary>{gates.failures.map((message, index) => <p key={index}>{message}</p>)}</details>}
       </div>
       <ol className="twb-stage-strip">{stage.steps.map(step => <li key={step.id} className={`twb-stage twb-stage-${step.state}`} aria-current={step.id === stage.current ? 'step' : undefined}>{step.label}{STAGE_STATE_LABELS[step.state] && <small className="twb-stage-note">{STAGE_STATE_LABELS[step.state]}</small>}</li>)}</ol>

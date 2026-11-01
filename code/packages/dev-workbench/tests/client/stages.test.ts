@@ -101,8 +101,30 @@ describe('project main-flow stages', () => {
     const stage = stageProgress(view({ requirements: [requirement('REQ-1', 'active', 'none')], functionalCases: [testCase('FUNC-1', true)], summary: { openProposals: 0, pendingReviews: 0 } }))
     expect(stage.current).toBe('execution')
     expect(stage.action).toEqual({ label: '去测试执行', page: 'execution' })
-    // 执行结果与版本测试计划都不在资产快照里：这两段只能是待确认，不能显示为已完成。
-    expect(stateOf(view({ requirements: [requirement('REQ-1', 'active', 'none')], functionalCases: [testCase('FUNC-1', true)], summary: { openProposals: 0, pendingReviews: 0 } }))).toMatchObject({ plan: 'skipped', cases: 'done', execution: 'unknown', delivery: 'unknown' })
+    // 执行结果与版本测试计划都不在资产快照里：执行段只能是待确认；缺陷段接 openDefects，0 时标已完成。
+    expect(stateOf(view({ requirements: [requirement('REQ-1', 'active', 'none')], functionalCases: [testCase('FUNC-1', true)], summary: { openProposals: 0, pendingReviews: 0 } }))).toMatchObject({ plan: 'skipped', cases: 'done', execution: 'unknown', delivery: 'done' })
+  })
+  it('stops at delivery while defects remain open and closes it once they are cleared', () => {
+    const base = { requirements: [requirement('REQ-1', 'active', 'none')], functionalCases: [testCase('FUNC-1', true)] }
+    const stage = stageProgress(view({ ...base, summary: { openProposals: 0, pendingReviews: 0, openDefects: 2 } }))
+    expect(stage.current).toBe('delivery')
+    expect(stage.headline).toBe('缺陷待闭环')
+    expect(stage.detail).toContain('有 2 个缺陷未关闭')
+    expect(stage.action).toEqual({ label: '处理 2 个未关闭缺陷', page: 'defects' })
+    expect(stage.steps.find(step => step.id === 'delivery')!.state).toBe('current')
+    // 清零后：缺陷段标完成，流程回到执行段；执行段仍待确认，不臆造执行结果。
+    const cleared = stageProgress(view({ ...base, summary: { openProposals: 0, pendingReviews: 0, openDefects: 0 } }))
+    expect(cleared.current).toBe('execution')
+    expect(cleared.steps.find(step => step.id === 'delivery')!.state).toBe('done')
+    expect(cleared.detail).toContain('缺陷已闭环（未关闭 0 项）')
+  })
+  it('keeps delivery pending when the snapshot carries no open-defects number', () => {
+    const legacy = view({ requirements: [requirement('REQ-1', 'active', 'none')], functionalCases: [testCase('FUNC-1', true)], summary: { openProposals: 0, pendingReviews: 0 } })
+    delete legacy.summary!.openDefects
+    const stage = stageProgress(legacy)
+    expect(stage.current).toBe('execution')
+    expect(stage.steps.find(step => step.id === 'delivery')!.state).toBe('unknown')
+    expect(stage.detail).not.toContain('缺陷已闭环')
   })
   it('gives no stage conclusion at all when the project snapshot is unreadable', () => {
     const broken = stageProgress(view({ requirements: [requirement('REQ-1', 'draft')], errors: ['requirements.yaml: 无法解析'] }))

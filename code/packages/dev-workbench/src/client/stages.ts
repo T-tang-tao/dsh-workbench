@@ -154,10 +154,24 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
     }
   }
   states.cases = 'done'
+  // S6 缺陷与交付接快照 openDefects：有未关闭缺陷停在此段并给唯一出口，清零标完成，缺失保持待确认。
+  const openDefects = summary?.openDefects
+  if (typeof openDefects === 'number' && openDefects > 0) {
+    states.delivery = 'current'
+    return {
+      current: 'delivery',
+      headline: '缺陷待闭环',
+      detail: `有 ${openDefects} 个缺陷未关闭：处理并复核后再交付。${docNote}`,
+      action: { label: `处理 ${openDefects} 个未关闭缺陷`, page: 'defects' },
+      steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
+    }
+  }
+  if (typeof openDefects === 'number') states.delivery = 'done'
+  const defectNote = typeof openDefects === 'number' && openDefects === 0 ? '缺陷已闭环（未关闭 0 项）。' : ''
   return {
     current: 'execution',
     headline: '执行与验收待确认',
-    detail: `用例已评审，下一步是执行并留下证据；执行结果不在项目资产快照里，请到「测试执行」页确认。${docNote}`,
+    detail: `用例已评审，下一步是执行并留下证据；执行结果不在项目资产快照里，请到「测试执行」页确认。${defectNote}${docNote}`,
     action: { label: '去测试执行', page: 'execution' },
     steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
   }
