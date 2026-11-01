@@ -44,7 +44,7 @@ export function ProjectConfig({ store, state, navigate, form }: ModuleProps & { 
   const missingConventions = conventions && !conventions.ok ? conventions : undefined
   return <div className="twb-module">
     {missingConventions && <section className="twb-card twb-conventions-hint" aria-label="项目约定未初始化">
-      <div className="twb-section-head"><div><h2><Wrench size={18} />项目约定未初始化</h2><p className="twb-muted">外部 Agent（Codex / Claude）读不到工作台规则，建议把 README.md 与 AGENTS.md 的约束补齐；新建项目会自动写入这三份文件。</p></div></div>
+      <div className="twb-section-head"><div><h2><Wrench size={18} />项目约定未初始化</h2><p className="twb-muted">该项目尚未启用项目约定（不影响工作台内使用）；需要外部 Agent（Codex / Claude）按项目规则协作时，再补齐 README.md、AGENTS.md 与产品文档模板。新建项目会自动写入这三份文件。</p></div></div>
       {missingConventions.missing.length
         ? <><p className="twb-muted">缺少以下文件：</p><ul className="twb-plain-list">{missingConventions.missing.map(path => <li key={path}><code>{path}</code></li>)}</ul></>
         : <p className="twb-muted">三份约定文件尚未检查完整，刷新项目设置后重试。</p>}

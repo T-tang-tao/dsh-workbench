@@ -59,7 +59,7 @@ describe('agent execution records', () => {
   it('offers opening the session only for records that carry one', async () => {
     const { props, openSession } = await fixture([task('aaaaaaaa-1', '2026-10-26T10:00:00', 'completed', 'session-1'), task('bbbbbbbb-2', '2026-10-25T10:00:00', 'completed')])
     const html = renderToStaticMarkup(React.createElement(AgentRecords, props))
-    expect((html.match(/打开会话/g) || []).length).toBe(1)
+    expect((html.match(/>打开会话</g) || []).length).toBe(1)
     expect(openSession).not.toHaveBeenCalled()
   })
 

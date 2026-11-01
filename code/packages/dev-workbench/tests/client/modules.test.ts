@@ -511,7 +511,7 @@ describe('domain navigation', () => {
   })
   it('keeps the section tabs at the same offset whether or not the environment selector shows', async () => {
     const { store } = await fixture()
-    // 缺陷管理不需要环境：页签仍然排在最前，因此起点与需要环境的子页一致。
+    // 页签始终排在最前，起点与项目选择器一致；环境选择器紧跟其后。
     for (const section of ['cases', 'defects'] as const) {
       const navigation = nav(render(store, 'testing', section))
       expect(navigation.indexOf('测试用例')).toBeLessThan(navigation.indexOf('aria-label="当前项目"'))
@@ -519,9 +519,7 @@ describe('domain navigation', () => {
   })
   it('exposes environments only for the testing sections that need one', async () => {
     const { store } = await fixture()
-    for (const section of ['analysis', 'cases', 'automation', 'execution'] as const) expect(nav(render(store, 'testing', section))).toContain('aria-label="当前测试环境"')
-    expect(nav(render(store, 'testing', 'defects'))).toContain('aria-label="当前项目"')
-    expect(nav(render(store, 'testing', 'defects'))).not.toContain('aria-label="当前测试环境"')
+    for (const section of ['analysis', 'cases', 'automation', 'execution', 'defects'] as const) expect(nav(render(store, 'testing', section))).toContain('aria-label="当前测试环境"')
     for (const section of ['docs', 'requirements', 'feedback', 'files'] as const) expect(needsEnvironment(section)).toBe(false)
     for (const section of ['proposals', 'tasks', 'changes', 'agents', 'config'] as const) expect(needsEnvironment(section)).toBe(false)
   })
@@ -647,7 +645,7 @@ describe('domain navigation', () => {
     expect(missing).toContain('项目约定未初始化')
     expect(missing).toContain('AGENTS.md')
     expect(missing).toContain('docs/产品文档模板.md')
-    expect(missing).toContain('外部 Agent（Codex / Claude）读不到工作台规则')
+    expect(missing).toContain('该项目尚未启用项目约定（不影响工作台内使用）')
     // 齐备（ok=true）或后端还没投影该字段时不渲染提示卡，既有布局与文案保持不变。
     const ready = page({ ...base, conventions: { ok: true, present: ['README.md', 'AGENTS.md', 'docs/产品文档模板.md'], missing: [], checked: ['README.md', 'AGENTS.md', 'docs/产品文档模板.md'] } })
     expect(ready).not.toContain('项目约定未初始化')

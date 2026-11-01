@@ -172,7 +172,7 @@ function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'sto
           : <>
             <div className="twb-overview twb-cockpit-agent-metrics">
               <Metric label="运行中" value={running} note="进行中的任务" tone={metricTone(running, 'blue')} />
-              <Metric label="已完成" value={completed} note="仍需核对结果" tone="green" />
+              <Metric label="已完成" value={completed} note="结果以实际执行与产物为准" tone="green" />
               <Metric label="失败或中断" value={failed} note="需人工确认" tone={metricTone(failed, 'red')} />
             </div>
             <div className="twb-table-scroll"><table><thead><tr><th>任务</th><th>项目</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>{recent.map(task => <tr key={task.taskId}>

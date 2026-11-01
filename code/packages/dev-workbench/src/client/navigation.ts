@@ -141,7 +141,7 @@ export function sectionDefinition(section: SectionId): SectionDefinition {
   return domains[0].sections[0]
 }
 /** 需要测试环境的子页。 */
-export function needsEnvironment(section: SectionId): boolean { return section === 'analysis' || section === 'cases' || section === 'automation' || section === 'execution' }
+export function needsEnvironment(section: SectionId): boolean { return section === 'analysis' || section === 'cases' || section === 'automation' || section === 'execution' || section === 'defects' }
 /** 不绑定单项目上下文的页面：驾驶舱汇总全部项目，配置与执行记录只与宿主相关。 */
 export function isWorkspaceWide(section: SectionId): boolean { return section === 'cockpit' || section === 'config' || section === 'agents' }
 /** 需要项目上下文的子页（决定页头项目选择器是否出现）。 */

@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   domainDefinition, domainOf, domains, firstSection, isWorkspaceWide, legacyPanels, legacyTarget, needsEnvironment, needsProject, pageDefinition, panelKey, sectionDefinition, sidebarDomains,
 } from '../../src/client/navigation.js'
@@ -64,8 +64,8 @@ describe('work domain navigation contract', () => {
   })
 
   it('exposes an environment selector only for sections that read an environment', () => {
-    for (const section of ['analysis', 'cases', 'automation', 'execution'] as const) expect(needsEnvironment(section)).toBe(true)
-    for (const section of ['cockpit', 'docs', 'requirements', 'feedback', 'files', 'defects', 'proposals', 'tasks', 'changes', 'agents', 'config'] as const) {
+    for (const section of ['analysis', 'cases', 'automation', 'execution', 'defects'] as const) expect(needsEnvironment(section)).toBe(true)
+    for (const section of ['cockpit', 'docs', 'requirements', 'feedback', 'files', 'proposals', 'tasks', 'changes', 'agents', 'config'] as const) {
       expect(needsEnvironment(section)).toBe(false)
     }
   })

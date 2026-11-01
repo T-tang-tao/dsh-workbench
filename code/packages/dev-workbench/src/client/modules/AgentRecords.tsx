@@ -46,7 +46,7 @@ export function AgentRecords({ store, state, navigate, services }: ModuleProps) 
         <td><div className="twb-inline-actions">{task.sessionId && <button onClick={() => open(task.sessionId!)}>打开会话</button>}<button disabled={!state.workspace?.projects.some(item => item.id === task.projectId)} title={!state.workspace?.projects.some(item => item.id === task.projectId) ? '任务所属项目不在当前工作区，无法查看运行。' : undefined} onClick={() => { void store.selectProject(task.projectId).then(() => navigate('execution')) }}>查看运行</button>{ACTIVE.has(task.status) && <button className="twb-danger" disabled={state.loading.includes('stop')} onClick={() => { void store.stop(task.taskId) }}><Square size={13} />停止</button>}</div></td>
       </tr>)}</tbody></table></div>}
       {!error && running > 0 && <p className="twb-muted">有 {running} 个任务正在处理。</p>}
-      {!error && <p className="twb-muted">查看单次运行的日志与产物，请前往「测试执行 → 历史运行」；会话归档后它的记录不再显示，恢复归档即恢复。</p>}
+      {!error && <p className="twb-muted">查看单次运行的日志与产物，请前往「测试执行 → 历史运行」；带会话记录的任务才会显示「打开会话」并跳转对应 DSH 会话；会话归档后它的记录不再显示，恢复归档即恢复。</p>}
     </section>
   </div>
 }
