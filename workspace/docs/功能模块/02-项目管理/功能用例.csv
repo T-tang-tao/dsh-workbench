@@ -1,38 +1,39 @@
-所属系统,所属模块,业务场景,case_id,前置条件,操作步骤,预期结果,级别,类型,阶段,实际状态
-DSH测试工作台,项目管理,概览只展示当前项目,DEV_WORKBENCH_project_single_01,已选择项目 dev-workbench 且当前项目资产快照读取成功,打开项目管理下的项目概览页并查看概览区块,出现 aria-label 为「项目概览」的区块且含当前项目名称与项目 ID；不出现「已选」「全部」按钮与「项目明细」表格,P0,ui,首轮,未执行
-DSH测试工作台,项目管理,未知指标显示暂不可用,DEV_WORKBENCH_project_single_02,当前项目资产快照缺少功能用例计数字段,打开项目概览页查看「功能用例」指标,「功能用例」指标显示「暂不可用」且不显示 0,P0,ui,首轮,未执行
-DSH测试工作台,项目管理,指标跳转保留当前项目,DEV_WORKBENCH_project_single_03,已选择当前项目且概览指标读取成功,点击「功能用例」指标,进入测试用例页且页面顶部「当前项目」下拉值为当前项目 ID,P0,ui,首轮,未执行
-DSH测试工作台,项目管理,资产读取失败的错误态,DEV_WORKBENCH_project_single_04,当前项目资产快照读取失败,打开项目概览页查看指标区,指标区显示读取错误提示与含「重试」字样的按钮且不显示任何数字,P0,ui,首轮,未执行
-DSH测试工作台,项目管理,切换项目后数据全部更新,DEV_WORKBENCH_project_single_05,工作区至少存在两个已登记项目,在内容顶部「当前项目」下拉切换到另一个项目并等待加载结束,标题与项目名称与项目 ID 与全部指标更新为新项目数据；切换中显示 role=status 加载状态且不残留上一项目数字,P1,ui,首轮,未执行
-DSH测试工作台,项目管理,无需求时显示引导文案,DEV_WORKBENCH_project_single_06,当前项目需求台账没有需求记录,打开项目概览页查看项目资产区,显示尚无需求的引导文案且不以 0 冒充统计,P1,ui,首轮,未执行
-DSH测试工作台,项目管理,项目配置入口唯一,DEV_WORKBENCH_project_single_07,已选择当前项目,查看概览页头部的项目配置入口并点击,「项目配置」入口数量为 1 且点击后进入项目配置页,P1,ui,首轮,未执行
-DSH测试工作台,项目管理,驾驶舱进入保持项目上下文,DEV_WORKBENCH_project_single_08,工作驾驶舱的项目状态表包含目标项目,在工作驾驶舱点击该项目的进入入口,项目概览页当前项目 ID 与该行项目 ID 一致,P1,ui,首轮,未执行
-DSH测试工作台,项目管理,种子模板与提示词导入,DEV_WORKBENCH_document_agent_seed_01,系统级种子导入完成,打开模板与提示词页并核对 8 类模板、8 个提示词及内容 SHA256,8 类模板各有且仅有一个对应提示词且全部版本号和 SHA256 可核验,P0,ui,首轮,未执行
-DSH测试工作台,项目管理,种子导入幂等,DEV_WORKBENCH_document_agent_seed_02,系统级已有 8 份模板与 8 个提示词,再次初始化并重新读取配置清单,记录数仍为 8+8 且版本、正文与 SHA256 均不变,P0,api,首轮,未执行
-DSH测试工作台,项目管理,项目级优先于系统级,DEV_WORKBENCH_document_agent_resolve_01,同一绑定键存在可用的项目级与系统级配置,创建任务并查看冻结配置来源,任务冻结项目级版本且来源登记为项目级,P0,api,首轮,未执行
-DSH测试工作台,项目管理,显式选择优先,DEV_WORKBENCH_document_agent_resolve_02,任务显式选择与项目级配置均可用,显式选择指定版本创建任务,冻结任务选择的版本且来源登记为任务显式选择,P0,api,首轮,未执行
-DSH测试工作台,项目管理,无项目配置回退系统级,DEV_WORKBENCH_document_agent_resolve_03,项目级无匹配但系统级配置可用,创建任务并查看冻结配置,冻结系统级版本且来源登记为系统级,P0,api,首轮,未执行
-DSH测试工作台,项目管理,同层冲突阻断,DEV_WORKBENCH_document_agent_resolve_04,同一绑定键在同一层级命中两条可用配置,创建任务并查询任务列表,返回含绑定键和命中数的冲突且不创建任务,P0,api,首轮,未执行
-DSH测试工作台,项目管理,项目引用失效阻断,DEV_WORKBENCH_document_agent_resolve_05,项目级绑定引用的模板或提示词版本失效,创建任务,返回失效引用错误且不回退系统级、不创建任务,P0,api,首轮,未执行
-DSH测试工作台,项目管理,停用配置不参与匹配,DEV_WORKBENCH_document_agent_resolve_06,项目级配置已停用而系统级配置可用,创建同绑定键任务,不得选中停用版本且按规则使用可用的系统级配置,P1,api,首轮,未执行
-DSH测试工作台,项目管理,绑定键缺失与通配拒绝,DEV_WORKBENCH_document_agent_resolve_07,任务创建入口可用,分别提交缺 projectId、taskType、role 以及 role 为通配值的请求,全部请求被明确拒绝且不创建任务,P0,api,首轮,未执行
-DSH测试工作台,项目管理,配置版本不可变,DEV_WORKBENCH_document_agent_config_01,某模板或提示词版本已保存,用同版本号提交不同正文并再次读取原版本,写入被拒绝且原版本和 SHA256 不变,P0,api,首轮,未执行
-DSH测试工作台,项目管理,启用新版本不影响历史,DEV_WORKBENCH_document_agent_config_02,存在引用旧版本的历史任务与文档,启用新版本并停用旧版本后读取历史记录,历史任务与文档仍引用并展示旧版本正文,P0,api,首轮,未执行
-DSH测试工作台,项目管理,Markdown 章节校验,DEV_WORKBENCH_document_agent_markdown_01,冻结模板声明必填章节,分别提交合法正文、缺章节正文和位于代码围栏内的同名标题,合法正文通过而缺章节与代码围栏伪标题均被识别,P0,api,首轮,未执行
-DSH测试工作台,项目管理,受管任务状态机,DEV_WORKBENCH_document_agent_task_01,已创建受管文档任务,观察持久化与会话创建过程并调用保存工具,任务按 preparing→queued→running→succeeded 推进且保存前不得成功,P0,api,首轮,未执行
-DSH测试工作台,项目管理,重启遗留任务中断,DEV_WORKBENCH_document_agent_task_02,台账中存在 preparing、queued、running 三类任务,重启宿主并查询任务,三类任务均变为 interrupted 且记录中断时间,P0,api,首轮,未执行
-DSH测试工作台,项目管理,成功任务幂等保存,DEV_WORKBENCH_document_agent_task_03,受管任务已成功保存文档,重复保存相同正文后提交不同正文,相同正文幂等成功且不增版本；不同正文被拒绝且原内容不变,P0,api,首轮,未执行
-DSH测试工作台,项目管理,外部修改检测与采纳,DEV_WORKBENCH_document_agent_external_01,受管文档已保存,直接修改磁盘文件后读取并尝试覆盖、审查与批准,读取标记 externalChanged 且三类写操作被拒绝，采纳后才可继续,P0,api,首轮,未执行
-DSH测试工作台,项目管理,人工草稿与审查前校验,DEV_WORKBENCH_document_agent_review_01,人工编辑生成缺少必填章节的草稿,保存草稿后直接提交审查并补全后重试,缺章节草稿可保存但提交审查被拒；补全后进入 pending_review,P0,api,首轮,未执行
-DSH测试工作台,项目管理,文档版本审查追溯,DEV_WORKBENCH_document_agent_review_02,文档已有多个版本和来源任务,提交通过或退回意见并查询版本历史,审查记录关联具体版本且任务、模板和提示词版本均可追溯,P0,api,首轮,未执行
-DSH测试工作台,项目管理,普通历史文档保持只读,DEV_WORKBENCH_document_agent_review_03,项目存在不属于受管任务的普通 Markdown 文档,从产品文档页打开并尝试状态操作,内容只读可访问且不出现受管文档状态流转,P1,ui,首轮,未执行
-DSH测试工作台,项目管理,驾驶舱新增指标与待办,DEV_WORKBENCH_document_agent_cockpit_01,项目包含生成文档、待审查文档和失败或中断任务,打开工作驾驶舱并点击 document-review 与 agent-task 待办,指标与台账一致且待办可下钻到对应记录,P0,ui,首轮,未执行
-DSH测试工作台,项目管理,侧栏只保留五个域入口,DEV_WORKBENCH_pm_nav_01,工作区已连接,查看侧栏域入口列表,侧栏入口顺序为工作驾驶舱、需求、方案、测试、交付且不存在项目入口,P0,ui,首轮,未执行
-DSH测试工作台,项目管理,需求域四个页签按顺序排列,DEV_WORKBENCH_pm_nav_02,工作区已连接并选中有数据的项目,点击侧栏需求并依次切换页签,页签依次为需求列表、产品文档、项目资料、问题反馈且选中态与页头标题一致,P0,ui,首轮,未执行
-DSH测试工作台,项目管理,旧项目域入口落到需求域,DEV_WORKBENCH_pm_nav_03,浏览器保存过旧的项目域面板 key,用旧 key 打开工作台,落到需求域的项目资料或问题反馈子页且不报错、不出现空白页,P1,ui,首轮,未执行
-DSH测试工作台,项目管理,问题反馈与缺陷分流说明,DEV_WORKBENCH_pm_nav_04,项目已有反馈记录,在需求域打开问题反馈页,页面显示能复现提缺陷、要做转需求或方案的分流说明且登记与转需求写回正常,P1,ui,首轮,未执行
-DSH测试工作台,项目管理,驾驶舱反馈待办下钻到需求域,DEV_WORKBENCH_pm_nav_05,驾驶舱存在来源 feedback 的待处理事项,点击该行记录,跳到需求域问题反馈子页并收敛到该条记录,P0,ui,首轮,未执行
-DSH测试工作台,项目管理,驾驶舱可直接新建项目,DEV_WORKBENCH_pm_entry_01,工作区已配置且存在可访问项目,在驾驶舱「总览范围」卡片查看入口并点击「新建 / 接入项目」,卡片内同时有「新建 / 接入项目」「项目设置」与范围选择器；点主按钮打开项目初始化弹层,P0,ui,首轮,未执行
-DSH测试工作台,项目管理,工作区页面可返回驾驶舱,DEV_WORKBENCH_pm_entry_02,已进入「Agent 执行记录」或「项目配置」页,点击页头「返回工作驾驶舱」,回到工作驾驶舱；驾驶舱与其他子页不出现该按钮,P0,ui,首轮,未执行
-DSH测试工作台,项目管理,项目列表行内移除不切换当前项目,DEV_WORKBENCH_pm_entry_03,项目配置页存在至少两个项目,在非当前项目行点击「移除…」并确认,弹层显示该行项目名称与路径；确认后该项目被移除；当前项目仍是原项目,P0,ui,首轮,未执行
-DSH测试工作台,项目管理,菜单项目设置与页头入口一致,DEV_WORKBENCH_pm_entry_04,已进入需要项目上下文的子页,打开内容导航「项目管理」菜单并点击「项目设置」,进入项目配置页且与页头「项目配置」是同一页,P1,ui,首轮,未执行
+所属系统,所属模块,业务场景,case_id,前置条件,操作步骤,预期结果,级别,类型,阶段,实际状态,需求id
+DSH测试工作台,项目管理,概览只展示当前项目,DEV_WORKBENCH_project_single_01,已选择项目 dev-workbench 且当前项目资产快照读取成功,打开项目管理下的项目概览页并查看概览区块,出现 aria-label 为「项目概览」的区块且含当前项目名称与项目 ID；不出现「已选」「全部」按钮与「项目明细」表格,P0,ui,首轮,未执行,DEV_WORKBENCH-PM-008
+DSH测试工作台,项目管理,未知指标显示暂不可用,DEV_WORKBENCH_project_single_02,当前项目资产快照缺少功能用例计数字段,打开项目概览页查看「功能用例」指标,「功能用例」指标显示「暂不可用」且不显示 0,P0,ui,首轮,未执行,DEV_WORKBENCH-PM-008
+DSH测试工作台,项目管理,指标跳转保留当前项目,DEV_WORKBENCH_project_single_03,已选择当前项目且概览指标读取成功,点击「功能用例」指标,进入测试用例页且页面顶部「当前项目」下拉值为当前项目 ID,P0,ui,首轮,未执行,DEV_WORKBENCH-PM-008
+DSH测试工作台,项目管理,资产读取失败的错误态,DEV_WORKBENCH_project_single_04,当前项目资产快照读取失败,打开项目概览页查看指标区,指标区显示读取错误提示与含「重试」字样的按钮且不显示任何数字,P0,ui,首轮,未执行,DEV_WORKBENCH-PM-008
+DSH测试工作台,项目管理,切换项目后数据全部更新,DEV_WORKBENCH_project_single_05,工作区至少存在两个已登记项目,在内容顶部「当前项目」下拉切换到另一个项目并等待加载结束,标题与项目名称与项目 ID 与全部指标更新为新项目数据；切换中显示 role=status 加载状态且不残留上一项目数字,P1,ui,首轮,未执行,DEV_WORKBENCH-PM-008
+DSH测试工作台,项目管理,无需求时显示引导文案,DEV_WORKBENCH_project_single_06,当前项目需求台账没有需求记录,打开项目概览页查看项目资产区,显示尚无需求的引导文案且不以 0 冒充统计,P1,ui,首轮,未执行,DEV_WORKBENCH-PM-008
+DSH测试工作台,项目管理,项目配置入口唯一,DEV_WORKBENCH_project_single_07,已选择当前项目,查看概览页头部的项目配置入口并点击,「项目配置」入口数量为 1 且点击后进入项目配置页,P1,ui,首轮,未执行,DEV_WORKBENCH-PM-008
+DSH测试工作台,项目管理,驾驶舱进入保持项目上下文,DEV_WORKBENCH_project_single_08,工作驾驶舱的项目状态表包含目标项目,在工作驾驶舱点击该项目的进入入口,项目概览页当前项目 ID 与该行项目 ID 一致,P1,ui,首轮,未执行,DEV_WORKBENCH-PM-008
+DSH测试工作台,项目管理,种子模板与提示词导入,DEV_WORKBENCH_document_agent_seed_01,系统级种子导入完成,打开模板与提示词页并核对 8 类模板、8 个提示词及内容 SHA256,8 类模板各有且仅有一个对应提示词且全部版本号和 SHA256 可核验,P0,ui,首轮,未执行,DEV_WORKBENCH-REQ-007
+DSH测试工作台,项目管理,种子导入幂等,DEV_WORKBENCH_document_agent_seed_02,系统级已有 8 份模板与 8 个提示词,再次初始化并重新读取配置清单,记录数仍为 8+8 且版本、正文与 SHA256 均不变,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-007
+DSH测试工作台,项目管理,项目级优先于系统级,DEV_WORKBENCH_document_agent_resolve_01,同一绑定键存在可用的项目级与系统级配置,创建任务并查看冻结配置来源,任务冻结项目级版本且来源登记为项目级,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-007
+DSH测试工作台,项目管理,显式选择优先,DEV_WORKBENCH_document_agent_resolve_02,任务显式选择与项目级配置均可用,显式选择指定版本创建任务,冻结任务选择的版本且来源登记为任务显式选择,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-007
+DSH测试工作台,项目管理,无项目配置回退系统级,DEV_WORKBENCH_document_agent_resolve_03,项目级无匹配但系统级配置可用,创建任务并查看冻结配置,冻结系统级版本且来源登记为系统级,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-007
+DSH测试工作台,项目管理,同层冲突阻断,DEV_WORKBENCH_document_agent_resolve_04,同一绑定键在同一层级命中两条可用配置,创建任务并查询任务列表,返回含绑定键和命中数的冲突且不创建任务,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-007
+DSH测试工作台,项目管理,项目引用失效阻断,DEV_WORKBENCH_document_agent_resolve_05,项目级绑定引用的模板或提示词版本失效,创建任务,返回失效引用错误且不回退系统级、不创建任务,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-007
+DSH测试工作台,项目管理,停用配置不参与匹配,DEV_WORKBENCH_document_agent_resolve_06,项目级配置已停用而系统级配置可用,创建同绑定键任务,不得选中停用版本且按规则使用可用的系统级配置,P1,api,首轮,未执行,DEV_WORKBENCH-REQ-007
+DSH测试工作台,项目管理,绑定键缺失与通配拒绝,DEV_WORKBENCH_document_agent_resolve_07,任务创建入口可用,分别提交缺 projectId、taskType、role 以及 role 为通配值的请求,全部请求被明确拒绝且不创建任务,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-007
+DSH测试工作台,项目管理,配置版本不可变,DEV_WORKBENCH_document_agent_config_01,某模板或提示词版本已保存,用同版本号提交不同正文并再次读取原版本,写入被拒绝且原版本和 SHA256 不变,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-007
+DSH测试工作台,项目管理,启用新版本不影响历史,DEV_WORKBENCH_document_agent_config_02,存在引用旧版本的历史任务与文档,启用新版本并停用旧版本后读取历史记录,历史任务与文档仍引用并展示旧版本正文,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-007
+DSH测试工作台,项目管理,Markdown 章节校验,DEV_WORKBENCH_document_agent_markdown_01,冻结模板声明必填章节,分别提交合法正文、缺章节正文和位于代码围栏内的同名标题,合法正文通过而缺章节与代码围栏伪标题均被识别,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-008
+DSH测试工作台,项目管理,受管任务状态机,DEV_WORKBENCH_document_agent_task_01,已创建受管文档任务,观察持久化与会话创建过程并调用保存工具,任务按 preparing→queued→running→succeeded 推进且保存前不得成功,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-008
+DSH测试工作台,项目管理,重启遗留任务中断,DEV_WORKBENCH_document_agent_task_02,台账中存在 preparing、queued、running 三类任务,重启宿主并查询任务,三类任务均变为 interrupted 且记录中断时间,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-008
+DSH测试工作台,项目管理,成功任务幂等保存,DEV_WORKBENCH_document_agent_task_03,受管任务已成功保存文档,重复保存相同正文后提交不同正文,相同正文幂等成功且不增版本；不同正文被拒绝且原内容不变,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-008
+DSH测试工作台,项目管理,外部修改检测与采纳,DEV_WORKBENCH_document_agent_external_01,受管文档已保存,直接修改磁盘文件后读取并尝试覆盖、审查与批准,读取标记 externalChanged 且三类写操作被拒绝，采纳后才可继续,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-008
+DSH测试工作台,项目管理,人工草稿与审查前校验,DEV_WORKBENCH_document_agent_review_01,人工编辑生成缺少必填章节的草稿,保存草稿后直接提交审查并补全后重试,缺章节草稿可保存但提交审查被拒；补全后进入 pending_review,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-009
+DSH测试工作台,项目管理,文档版本审查追溯,DEV_WORKBENCH_document_agent_review_02,文档已有多个版本和来源任务,提交通过或退回意见并查询版本历史,审查记录关联具体版本且任务、模板和提示词版本均可追溯,P0,api,首轮,未执行,DEV_WORKBENCH-REQ-009
+DSH测试工作台,项目管理,普通历史文档保持只读,DEV_WORKBENCH_document_agent_review_03,项目存在不属于受管任务的普通 Markdown 文档,从产品文档页打开并尝试状态操作,内容只读可访问且不出现受管文档状态流转,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-009
+DSH测试工作台,项目管理,驾驶舱新增指标与待办,DEV_WORKBENCH_document_agent_cockpit_01,项目包含生成文档、待审查文档和失败或中断任务,打开工作驾驶舱并点击 document-review 与 agent-task 待办,指标与台账一致且待办可下钻到对应记录,P0,ui,首轮,未执行,DEV_WORKBENCH-REQ-010
+DSH测试工作台,项目管理,侧栏只保留五个域入口,DEV_WORKBENCH_pm_nav_01,工作区已连接,查看侧栏域入口列表,侧栏入口顺序为工作驾驶舱、需求、方案、测试、交付且不存在项目入口,P0,ui,首轮,未执行,DEV_WORKBENCH-PM-009
+DSH测试工作台,项目管理,需求域四个页签按顺序排列,DEV_WORKBENCH_pm_nav_02,工作区已连接并选中有数据的项目,点击侧栏需求并依次切换页签,页签依次为需求列表、产品文档、项目资料、问题反馈且选中态与页头标题一致,P0,ui,首轮,未执行,DEV_WORKBENCH-PM-009
+DSH测试工作台,项目管理,旧项目域入口落到需求域,DEV_WORKBENCH_pm_nav_03,浏览器保存过旧的项目域面板 key,用旧 key 打开工作台,落到需求域的项目资料或问题反馈子页且不报错、不出现空白页,P1,ui,首轮,未执行,DEV_WORKBENCH-PM-009
+DSH测试工作台,项目管理,问题反馈与缺陷分流说明,DEV_WORKBENCH_pm_nav_04,项目已有反馈记录,在需求域打开问题反馈页,页面显示能复现提缺陷、要做转需求或方案的分流说明且登记与转需求写回正常,P1,ui,首轮,未执行,DEV_WORKBENCH-PM-009
+DSH测试工作台,项目管理,驾驶舱反馈待办下钻到需求域,DEV_WORKBENCH_pm_nav_05,驾驶舱存在来源 feedback 的待处理事项,点击该行记录,跳到需求域问题反馈子页并收敛到该条记录,P0,ui,首轮,未执行,DEV_WORKBENCH-PM-009
+DSH测试工作台,项目管理,驾驶舱可直接新建项目,DEV_WORKBENCH_pm_entry_01,工作区已配置且存在可访问项目,在驾驶舱「总览范围」卡片查看入口并点击「新建 / 接入项目」,卡片内同时有「新建 / 接入项目」「项目设置」与范围选择器；点主按钮打开项目初始化弹层,P0,ui,首轮,未执行,DEV_WORKBENCH-PM-010
+DSH测试工作台,项目管理,工作区页面可返回驾驶舱,DEV_WORKBENCH_pm_entry_02,已进入「Agent 执行记录」或「项目配置」页,点击页头「返回工作驾驶舱」,回到工作驾驶舱；驾驶舱与其他子页不出现该按钮,P0,ui,首轮,未执行,DEV_WORKBENCH-PM-010
+DSH测试工作台,项目管理,项目列表行内移除不切换当前项目,DEV_WORKBENCH_pm_entry_03,项目配置页存在至少两个项目,在非当前项目行点击「移除…」并确认,弹层显示该行项目名称与路径；确认后该项目被移除；当前项目仍是原项目,P0,ui,首轮,未执行,DEV_WORKBENCH-PM-010
+DSH测试工作台,项目管理,菜单项目设置与页头入口一致,DEV_WORKBENCH_pm_entry_04,已进入需要项目上下文的子页,打开内容导航「项目管理」菜单并点击「项目设置」,进入项目配置页且与页头「项目配置」是同一页,P1,ui,首轮,未执行,DEV_WORKBENCH-PM-010
+DSH测试工作台,项目管理,需求方案反馈资料统一入口,DEV_WORKBENCH_pm_unified_01,已进入工作台且选中开发工作台项目,依次查看需求域四个页签与方案域两个页签的入口可见性,需求列表、产品文档、项目资料、问题反馈四个页签均可进入且页头标题一致；方案域可进入技术方案与开发任务,P1,ui,首轮,未执行,DEV_WORKBENCH-PM-001

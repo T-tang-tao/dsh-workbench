@@ -1,7 +1,7 @@
-所属系统,所属模块,业务场景,case_id,前置条件,操作步骤,预期结果,级别,类型,阶段,实际状态
-DSH测试工作台,网关,未认证访问根路径,DEV_WORKBENCH_gateway_root_01,工作台实例运行中且不携带任何 token,GET / 且不带 token,返回 HTTP 401 且不返回 200,P0,api,首轮,未执行
-DSH测试工作台,网关,无效 token 访问根路径,DEV_WORKBENCH_gateway_badtoken_02,工作台实例运行中,GET /?token=INVALID_TOKEN_000,返回 HTTP 401 且与无 token 情形状态码一致,P0,api,首轮,未执行
-DSH测试工作台,网关,未知路由,DEV_WORKBENCH_gateway_notfound_03,工作台实例运行中,GET /definitely-not-a-route,返回 HTTP 404 且不得返回 401 或 5xx,P1,api,首轮,未执行
-DSH测试工作台,网关,API 前缀鉴权,DEV_WORKBENCH_gateway_apiprefix_04,工作台实例运行中且不携带 token,GET /api,返回 HTTP 401 且不返回 200,P0,api,首轮,未执行
-DSH测试工作台,网关,鉴权响应禁止缓存,DEV_WORKBENCH_gateway_cache_05,工作台实例运行中且不携带 token,GET / 后读取响应头 Cache-Control,响应头 Cache-Control 包含 no-store 指令,P1,api,首轮,未执行
-DSH测试工作台,网关,有效 token 可进入应用,DEV_WORKBENCH_gateway_authed_06,持有启动日志打印的合法 token,GET /?token=<合法token>,返回 HTTP 200 且响应包含应用外壳,P1,api,首轮,未执行
+所属系统,所属模块,业务场景,case_id,前置条件,操作步骤,预期结果,级别,类型,阶段,实际状态,需求id
+DSH测试工作台,网关,未认证访问根路径,DEV_WORKBENCH_gateway_root_01,工作台实例运行中且不携带任何 token,GET / 且不带 token,返回 HTTP 401 且不返回 200,P0,api,首轮,未执行,DEV_WORKBENCH-GATEWAY-001
+DSH测试工作台,网关,无效 token 访问根路径,DEV_WORKBENCH_gateway_badtoken_02,工作台实例运行中,GET /?token=INVALID_TOKEN_000,返回 HTTP 401 且与无 token 情形状态码一致,P0,api,首轮,未执行,DEV_WORKBENCH-GATEWAY-001
+DSH测试工作台,网关,未知路由,DEV_WORKBENCH_gateway_notfound_03,工作台实例运行中,GET /definitely-not-a-route,返回 HTTP 404 且不得返回 401 或 5xx,P1,api,首轮,未执行,DEV_WORKBENCH-GATEWAY-002
+DSH测试工作台,网关,API 前缀鉴权,DEV_WORKBENCH_gateway_apiprefix_04,工作台实例运行中且不携带 token,GET /api,返回 HTTP 401 且不返回 200,P0,api,首轮,未执行,DEV_WORKBENCH-GATEWAY-003
+DSH测试工作台,网关,鉴权响应禁止缓存,DEV_WORKBENCH_gateway_cache_05,工作台实例运行中且不携带 token,GET / 后读取响应头 Cache-Control,响应头 Cache-Control 包含 no-store 指令,P1,api,首轮,未执行,DEV_WORKBENCH-GATEWAY-004
+DSH测试工作台,网关,有效 token 可进入应用,DEV_WORKBENCH_gateway_authed_06,持有启动日志打印的合法 token,GET /?token=<合法token>,返回 HTTP 200 且响应包含应用外壳,P1,api,首轮,未执行,DEV_WORKBENCH-GATEWAY-001
