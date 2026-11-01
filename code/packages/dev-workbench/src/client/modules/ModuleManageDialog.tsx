@@ -3,7 +3,7 @@ import { FolderPlus, X } from 'lucide-react'
 import type { ModuleRow } from '../../shared/api.js'
 import { moduleManageTask } from '../requirementTasks.js'
 import { ModuleSelect, sortModules } from './ModuleSelect.js'
-import { Field, type ModuleProps } from '../ui.js'
+import { Field, dialogKeys, useDialogFocus, type ModuleProps } from '../ui.js'
 
 /** 模块管理。 */
 export function ModuleManageDialog({ modules, requirements, onAgent, onClose }: {
@@ -13,6 +13,7 @@ export function ModuleManageDialog({ modules, requirements, onAgent, onClose }: 
   onClose: () => void
 }) {
   const [action, setAction] = useState<'add-submodule' | 'rename' | 'reorder'>('add-submodule')
+  const element = useDialogFocus<HTMLDivElement>()
   const [parentId, setParentId] = useState('')
   const [name, setName] = useState('')
   const [moduleId, setModuleId] = useState('')
@@ -35,7 +36,7 @@ export function ModuleManageDialog({ modules, requirements, onAgent, onClose }: 
     onClose()
   }
   return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
-    <div className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label="模块管理" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}>
+    <div ref={element} tabIndex={-1} className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label="模块管理" onKeyDown={dialogKeys(element, onClose)}>
       <div className="twb-project-heading"><div><h2><FolderPlus size={18} />模块管理</h2><p>维护模块名称、归属与显示顺序。</p></div><button aria-label="关闭模块管理" onClick={onClose}><X size={17} /></button></div>
       <div className="twb-req-fields">
         <Field title="操作"><select aria-label="模块维护操作" value={action} onChange={event => setAction(event.target.value as 'add-submodule' | 'rename' | 'reorder')}><option value="add-submodule">新增子模块</option><option value="rename">重命名模块</option><option value="reorder">调整模块顺序</option></select></Field>

@@ -17,6 +17,8 @@ export interface RunRequest {
 export interface CollectRequest { projectId: string; env: string; suite: string; level: string; keyword?: string; refresh?: boolean }
 export interface ProjectRow { id: string; name: string; path: string; projectRoot: string }
 export interface WorkspaceView { configured: boolean; workspaceRoot: string; pythonExecutable: string; runtimeRoot: string; projects: ProjectRow[]; message: string; revision?: string; deletedPath?: string; deleted?: boolean; projectsRoot?: string; defaultProjectId?: string }
+/** Python 解释器探测：保存连接设置前先确认命令可执行，避免把不存在的解释器写进宿主配置。 */
+export interface ExecutableProbe { command: string; ok: boolean; resolved: string; error: string }
 export interface ProjectCreateRequest { workspaceRoot: string; expectedRevision: string; id: string; name: string; path?: string; projectsRoot?: string }
 export interface ProjectPreviewRequest { workspaceRoot: string; path: string }
 export interface ProjectPreview { project: ProjectRow; revision: string; source: SourceConfig; warnings: string[] }
@@ -34,7 +36,11 @@ export interface ProjectView {
   development?: 'required' | 'none'
   /** 项目清单 TEST_PROJECT.yaml 的 SHA256；项目设置写入沿用该版本防并发覆盖。 */
   revision?: string
+  /** 项目约定的三份文件检查结果；缺省表示后端还没投影该字段，页面不提示。 */
+  conventions?: ProjectConventions
 }
+/** 项目约定齐备性：三份文件分别是项目根 README.md、AGENTS.md 与资产侧产品文档模板。 */
+export interface ProjectConventions { ok: boolean; present: string[]; missing: string[]; checked: string[] }
 /** 项目级设置写入：目前只有研发模式，值为 required / none。 */
 export interface ProjectSettingsWrite { projectId: string; development: 'required' | 'none'; expectedRevision?: string }
 export interface CheckView { status: string; errors: string[]; warnings: string[]; notes: string[]; json: string }
@@ -105,6 +111,26 @@ export interface ProposalUpdate {
 export interface ModuleRow {
   id: string; name: string; requirements: number; coveredRequirements: number
   functionalCases: number; automationCases: number; implementedCases: number
+  /** 是否在 requirements.yaml 的 modules 里声明；只有声明的模块进模块树与模块筛选。 */
+  declared: boolean
+}
+/** 产品文档机检状态：missing 待补；invalid 不合规；draft 待确认；stale 待同步；ok 已确认。 */
+export type ProductDocsState = 'missing' | 'invalid' | 'draft' | 'stale' | 'ok'
+/** 单条机检问题：level=error 计入不合规（invalid），level=warning 计入待同步（stale）。 */
+export interface ProductDocsIssue { level: 'error' | 'warning'; code: string; message: string }
+/** 单模块产品文档投影：Python 侧按 PD1~PD10 判定，页面只展示，不复算规则。 */
+export interface ProductDocsModule {
+  moduleId: string; name: string; readmePath: string; docPath: string; exists: boolean
+  state: ProductDocsState; status: string; docId: string; version: string; updated: string
+  activeRequirements: number; coveredRequirements: number
+  missingSections: string[]; uncoveredRequirements: string[]; unknownRequirements: string[]
+  issues: ProductDocsIssue[]
+}
+/** 产品文档状态区数据；available=false 表示本次快照没能算出来，页面按「待确认」展示。 */
+export interface ProductDocsView {
+  available: boolean; errors: string[]; warnings: string[]
+  modules: ProductDocsModule[]
+  summary: { modules: number; ok: number; draft: number; stale: number; missing: number; invalid: number }
 }
 export interface AssetSummary {
   requirements: number; coveredRequirements: number; acceptanceCriteria: number; coveredAcceptanceCriteria: number
@@ -119,6 +145,8 @@ export interface AssetView {
   defects: DefectRow[]; feedback: FeedbackRow[]; proposals: ProposalRow[]; modules: ModuleRow[]; summary: AssetSummary; errors: string[]; warnings: string[]
   changes?: RequirementChange[]
   qualityGates?: QualityGateView
+  /** 旧快照没有该字段：页面按「产品文档状态待确认」处理，不得当成合规。 */
+  productDocs?: ProductDocsView
 }
 export interface HistoryRequest { projectId: string; offset: number; limit: number }
 export interface HistoryPage { items: RunView[]; offset: number; limit: number; total: number }

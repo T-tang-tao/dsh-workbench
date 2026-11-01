@@ -193,7 +193,18 @@ def test_assets_summary_respects_audit_denominators_and_does_not_count_csv_as_au
                                "pendingReviews": 2, "apiDefinitions": 0, "apiCases": 0, "businessScenarios": 0, "testPlans": 0, "defects": 1,
                                "openFeedback": 0, "openProposals": 0}
     auth = next(module for module in view["modules"] if module["id"] == "auth")
-    assert auth == {"id": "auth", "name": "账号认证", "requirements": 1, "coveredRequirements": 1, "functionalCases": 2, "automationCases": 1, "implementedCases": 1}
+    assert auth == {"id": "auth", "name": "账号认证", "requirements": 1, "coveredRequirements": 1, "functionalCases": 2, "automationCases": 1, "implementedCases": 1, "declared": True}
+
+
+def test_module_rows_mark_declared_modules(asset_project):
+    process = call_assets(asset_project)
+    assert process.returncode == 0, process.stderr
+    view = json.loads(process.stdout)
+    rows = {row["id"]: row for row in view["modules"]}
+    # 台账声明过的模块带 declared=True。
+    assert rows["auth"]["declared"] is True
+    # 只在需求/用例 module 字段里被引用的模块保留计数，但不进模块树与模块筛选。
+    assert rows["data"]["declared"] is False
 
 
 

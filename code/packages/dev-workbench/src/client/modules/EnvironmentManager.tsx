@@ -2,7 +2,17 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Check, Copy, Plus, Radio, RefreshCw, Save, Settings2, Trash2, X } from 'lucide-react'
 import { environmentDraftCanSave, environmentHttpParts, environmentHttpPort, environmentScalarValue, updateEnvironmentSection, withEnvironmentHttpPart, withEnvironmentHttpPort, withEnvironmentProbeStatuses, type EnvironmentData, type EnvironmentDocument, type EnvironmentScalarType, type EnvironmentWrite } from '../../shared/environments.js'
 import { terminal } from '../model.js'
-import { Badge, Field, Loading, type ModuleProps } from '../ui.js'
+import { errorText } from '../api.js'
+import { Badge, Field, Loading, Status, type ModuleProps } from '../ui.js'
+
+/** 检查结论里 Runtime 会留下内部键前缀（`variable.TEST_API_BASE_URL:`、`configuration: http.base_url:`），
+ *  直接渲染等于把实现细节丢给用户；这里换成「环境变量 X：」「配置项 Y：」再交给本地化。 */
+export function checkText(message: string): string {
+  return errorText(message)
+    .replace(/^\s*variable\.([A-Za-z0-9_]+)\s*:\s*/i, (_match, name: string) => `环境变量 ${name}：`)
+    .replace(/^\s*configuration\s*:\s*([\w.-]+)\s*:\s*/i, (_match, key: string) => `配置项 ${key}：`)
+    .replace(/^\s*configuration\s*:\s*/i, '')
+}
 
 type Tab = 'variables' | 'http' | 'db' | 'advanced'
 interface Draft {
@@ -111,7 +121,12 @@ export function EnvironmentManager({ store, state, onClose }: ModuleProps & { on
     const updated = await store.environmentOperation({ projectId, operation, id, expectedRevision, ...extra })
     if (!mounted.current) return
     setBusy(false)
-    if (!updated) return
+    if (!updated) {
+      // 失败（如项目忙碌）由 store 写进页面级 state.error；搬到抽屉内提示并清掉页面级副本，避免同一文本渲染两条（系统测试 TP-07）。
+      const failure = store.getSnapshot().error
+      if (failure) { setError(failure); store.clearError() }
+      return
+    }
     setRemove(false)
     if (operation === 'delete') {
       store.clearEditorDraft(key(id))
@@ -135,6 +150,11 @@ export function EnvironmentManager({ store, state, onClose }: ModuleProps & { on
     void operate('save', selected, { raw })
   }
 
+  // 禁用状态要看得出原因：条件散落在各个按钮上，用户只看到一个灰按钮会当成界面坏了。
+  const busyReason = locked ? '正在提交上一个操作，请稍后。' : '正在读取环境，请稍后。'
+  const createReason = locked || !environments ? busyReason : !newId.trim() ? '先填写环境名称，再新建。' : ''
+  const copyReason = createReason || (!current ? '先选择一个环境。' : current.dirty ? '先保存或放弃当前草稿，再复制。' : current.document.error ? '当前环境配置有误，先在“高级配置”中修复。' : '')
+  const saveReason = locked || reading ? busyReason : !current?.dirty ? '没有需要保存的修改。' : portInvalid ? 'HTTP 端口格式不正确，先修正标红的输入。' : Object.keys(invalidFields).length ? '有字段格式不正确，先修正标红的输入。' : ''
   return <div className="twb-env-backdrop" onClick={event => { if (event.target === event.currentTarget && !busy) onClose() }}>
     <section ref={dialog} className="twb-env-drawer" role="dialog" aria-modal="true" aria-labelledby="twb-env-title" tabIndex={-1}>
       <div className="twb-section-head"><div><h2 id="twb-env-title"><Settings2 size={18} />环境管理</h2><p className="twb-muted">管理当前项目的连接与凭据。</p></div><button aria-label="关闭环境管理" disabled={busy} onClick={onClose}><X size={18} /></button></div>
@@ -143,11 +163,12 @@ export function EnvironmentManager({ store, state, onClose }: ModuleProps & { on
           {rows.map(row => <button key={row.id} className={`twb-env-list-item ${row.id === selected ? 'is-active' : ''}`} aria-pressed={row.id === selected} disabled={busy} onClick={() => select(row.id)}><strong>{row.id}</strong>{row.id === (environments?.defaultEnv || state.project?.defaultEnv) && <Badge tone="blue">默认</Badge>}{'error' in row && !!row.error && <Badge tone="red">需修复</Badge>}<small>{row.address || '未填写地址'}</small></button>)}
           <Field title="环境名称"><input value={newId} placeholder="如 staging" disabled={locked} onChange={event => setNewId(event.target.value)} /></Field>
           <p className="twb-muted">使用字母、数字、下划线或短横线，创建后不可重命名。</p>
-          <div className="twb-inline-actions"><button disabled={locked || !newId.trim() || !environments} onClick={() => { void operate('create', newId.trim(), { raw: 'variables: {}\nhttp:\n  base_url: ""\n  timeout: 10\ndb: {}\n' }) }}><Plus size={14} />新建</button><button disabled={locked || !newId.trim() || !current || current.dirty || !!current.document.error || !environments} onClick={() => { void operate('copy', newId.trim(), { sourceId: selected }) }}><Copy size={14} />复制当前</button></div>
+          <div className="twb-inline-actions"><button title={createReason || undefined} disabled={locked || !newId.trim() || !environments} onClick={() => { void operate('create', newId.trim(), { raw: 'variables: {}\nhttp:\n  base_url: ""\n  timeout: 10\ndb: {}\n' }) }}><Plus size={14} />新建</button><button title={copyReason || undefined} disabled={locked || !newId.trim() || !current || current.dirty || !!current.document.error || !environments} onClick={() => { void operate('copy', newId.trim(), { sourceId: selected }) }}><Copy size={14} />复制当前</button></div>
         </aside>
         <div className="twb-env-editor">
           {task && <p className="twb-env-error" role="status">当前项目正在执行任务，完成或停止后可修改环境。</p>}
-          {(error || state.error) && <p className="twb-env-error" role="alert">{error || state.error}</p>}
+          {/* 抽屉内的失败提示与页面级 alert 共用同一文本时只保留就近的一条（系统测试 TP-07）。 */}
+        {(error || state.error) && <p className="twb-env-error" role="alert">{error || state.error}</p>}
           {reading && <Loading label="正在读取环境…" />}
           {current && <>
             <div className="twb-section-head"><div><h3>{selected} {current.dirty && <Badge tone="amber">未保存草稿</Badge>}</h3><p className="twb-muted">修改后保存生效。</p></div><button disabled={locked || reading} onClick={() => { void read(selected, true) }}><RefreshCw size={14} />{current.dirty ? '放弃草稿并重新读取' : '重新读取'}</button></div>
@@ -192,10 +213,11 @@ export function EnvironmentManager({ store, state, onClose }: ModuleProps & { on
               {current.tab === 'advanced' && <Field title="高级配置"><textarea rows={24} spellCheck={false} value={current.raw} onChange={event => { setPortInvalid(false); setInvalidFields({}); setError(''); remember({ ...current, raw: event.target.value, dirty: true, rawEdited: true }) }} /></Field>}
             </fieldset>
             {Object.values(invalidFields).map((message, index) => <p key={index} className="twb-env-error" role="alert">{message}</p>)}
-            <div className="twb-editor-footer"><div className="twb-inline-actions"><button disabled={locked || current.dirty || isDefault || !!current.document.error || !environments} onClick={() => { void operate('default', selected) }}><Check size={14} />{isDefault ? '默认环境' : '设为默认'}</button><button disabled={locked || isDefault || rows.length <= 1 || !environments} onClick={() => setRemove(!remove)}><Trash2 size={14} />删除环境</button></div><button className="twb-primary" disabled={locked || reading || !environmentDraftCanSave(current, portInvalid, invalidFields)} onClick={save}><Save size={14} />保存环境</button></div>
+            <div className="twb-editor-footer"><div className="twb-inline-actions"><button disabled={locked || current.dirty || isDefault || !!current.document.error || !environments} onClick={() => { void operate('default', selected) }}><Check size={14} />{isDefault ? '默认环境' : '设为默认'}</button><button disabled={locked || isDefault || rows.length <= 1 || !environments} onClick={() => setRemove(!remove)}><Trash2 size={14} />删除环境</button></div><button className="twb-primary" title={saveReason || undefined} disabled={locked || reading || !environmentDraftCanSave(current, portInvalid, invalidFields)} onClick={save}><Save size={14} />保存环境</button></div>
+            {!!saveReason && current.dirty && <p className="twb-hint" role="status">{saveReason}</p>}
             {remove && <div className="twb-env-error"><p>删除环境 {selected}？未保存的草稿也会丢失。</p><div className="twb-inline-actions"><button disabled={locked} onClick={() => { void operate('delete', selected) }}>确认删除 {selected}</button><button onClick={() => setRemove(false)}>取消</button></div></div>}
             <div className="twb-inline-actions"><button disabled={!!current.dirty || locked || state.loading.includes('check')} onClick={() => { store.updateFilters({ env: selected }); void store.check(false) }}><Settings2 size={14} />配置检查</button><button disabled={!!current.dirty || locked || state.loading.includes('check')} onClick={() => { store.updateFilters({ env: selected }); void store.check(true) }}><Radio size={14} />检查服务</button><span className="twb-muted">配置检查通过不代表服务已经连通。</span></div>
-            {state.check?.env === selected && <section className="twb-env-check"><h3>{state.check.title} · {state.check.result.status}</h3><p className="twb-muted">{state.check.probe ? '已检查服务连通性' : '配置检查'} · {state.check.at}</p>{[...state.check.result.errors, ...state.check.result.warnings, ...state.check.result.notes].map((message, index) => <p key={index}>{message}</p>)}<details><summary>查看检查证据</summary><pre>{state.check.result.json}</pre></details></section>}
+            {state.check?.env === selected && <section className="twb-env-check"><h3>{state.check.title} · <Status value={state.check.result.status} /></h3><p className="twb-muted">{state.check.probe ? '已检查服务连通性' : '配置检查'} · {state.check.at}</p>{[...state.check.result.errors, ...state.check.result.warnings, ...state.check.result.notes].map((message, index) => <p key={index}>{checkText(message)}</p>)}{state.check.result.status.toLowerCase() !== 'pass' && state.check.result.errors.length > 0 ? <p className="twb-hint">修复建议：按上面列出的问题改好配置并保存，再点「配置检查」；服务类失败还需确认目标服务已启动、地址与端口与环境变量一致。</p> : null}<details><summary>查看检查证据</summary><pre>{state.check.result.json}</pre></details></section>}
           </>}
         </div>
       </div>

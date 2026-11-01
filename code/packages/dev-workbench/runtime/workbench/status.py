@@ -250,6 +250,47 @@ def module_readiness(project_id: str, project_dir: Path, env: str, *, environmen
     return rows
 
 
+def product_docs_section(project_dir: Path) -> dict[str, Any]:
+    """产品文档检查（PD1..PD15）：只提示，不改既有 checks/status 与文案。"""
+    from dev_workbench.product_docs import product_doc_report
+    from workbench.project import project_context
+
+    try:
+        report = product_doc_report(project_context(project_dir))
+    except Exception as exc:  # noqa: BLE001 - 产品文档是附加检查，失败只降级
+        report = {"available": False, "errors": [f"产品文档检查不可用：{exc}"], "warnings": [], "modules": [],
+                  "summary": {"modules": 0, "ok": 0, "draft": 0, "stale": 0, "missing": 0, "invalid": 0}}
+    issues: list[dict[str, Any]] = []
+    for message in report.get("errors") or []:
+        issues.append({"level": "error", "code": "product-docs", "moduleId": "", "path": "", "message": str(message)})
+    for module in report.get("modules") or []:
+        state = str(module.get("state", ""))
+        identity = str(module.get("moduleId", ""))
+        path = str(module.get("docPath", ""))
+        issue = {"level": "", "code": "product-docs", "moduleId": identity, "path": path, "message": ""}
+        if state == "invalid":
+            codes = "、".join(sorted({str(item.get("code", "")) for item in module.get("issues") or []
+                                      if item.get("level") == "error"}))
+            issue.update(level="error", message=f"模块 {identity} 产品文档 {path} 校验失败（{codes or 'PD'}）")
+        elif state == "missing":
+            issue.update(level="warning", message=f"模块 {identity} 缺少产品文档 {path}")
+        elif state == "draft":
+            issue.update(level="warning", message=f"模块 {identity} 产品文档 {path} 仍为 {module.get('status') or 'draft'} 状态，等待确认")
+        elif state == "stale":
+            details = []
+            if module.get("uncoveredRequirements"):
+                details.append("未覆盖基线需求 " + "、".join(str(value) for value in module["uncoveredRequirements"]))
+            if module.get("unknownRequirements"):
+                details.append("来源需求不在基线 " + "、".join(str(value) for value in module["unknownRequirements"]))
+            details.extend(str(item.get("message", "")) for item in module.get("issues") or []
+                           if item.get("level") == "warning" and item.get("code") not in {"PD6", "PD7"})
+            issue.update(level="warning", message=f"模块 {identity} 产品文档 {path} " + "；".join(details))
+        else:
+            continue
+        issues.append(issue)
+    return {"available": bool(report.get("available")), "summary": report.get("summary") or {}, "issues": issues}
+
+
 def status(project_id: str, project_dir: Path, *, env: str | None = None, probe: bool = False) -> dict[str, Any]:
     """Run the read-only project checks and return an aggregated report."""
     from workbench.catalog import apply_gates, audit
@@ -262,6 +303,9 @@ def status(project_id: str, project_dir: Path, *, env: str | None = None, probe:
     report["environment"] = doctor_report.get("environment")
     selected_env = env or project_context(project_dir).manifest.get("execution", {}).get("default_env", "test")
     report["modules"] = module_readiness(project_id, project_dir, selected_env, environment=report["environment"])
+    product_docs = product_docs_section(project_dir)
+    report["product_docs"] = product_docs
+    report["summary"] = {"product_docs": product_docs["summary"]}
     if any(row["status"] == "blocked" for row in report["modules"]):
         report.update(status="blocked", next_action="修复模块文档或用例阻断项后重试 status")
     elif report["status"] == "ready" and any(row["status"] in {"template", "unknown"} for row in report["modules"]):
@@ -285,4 +329,13 @@ def render_status(report: dict[str, Any], format_name: str) -> str:
             lines.append(f"[status] {name} WARN {warning}")
     for module in report.get("modules", []):
         lines.append(f"[status] module={module['module_id']} status={module['status']} automated={module['cases']['automated']} evidence={module['evidence']['status']}")
+    product_docs = report.get("product_docs") or {}
+    counts = product_docs.get("summary") or {}
+    if product_docs:
+        lines.append("[status] product-docs modules={} ok={} draft={} stale={} missing={} invalid={}".format(
+            counts.get("modules", 0), counts.get("ok", 0), counts.get("draft", 0),
+            counts.get("stale", 0), counts.get("missing", 0), counts.get("invalid", 0)))
+        for issue in product_docs.get("issues") or []:
+            level = "ERROR" if issue.get("level") == "error" else "WARN"
+            lines.append(f"[status] product-docs {level} {issue.get('message', '')}")
     return "\n".join(lines) + "\n"

@@ -1,14 +1,26 @@
 import { describe, expect, it } from 'vitest'
 import { gateSummary, stageProgress } from '../../src/client/stages.js'
-import type { AssetSummary, AssetView, FunctionalCase, ProposalRow, RequirementRow } from '../../src/shared/api.js'
+import type { AssetSummary, AssetView, FunctionalCase, ProductDocsModule, ProductDocsState, ProductDocsView, ProposalRow, RequirementRow } from '../../src/shared/api.js'
 
 // 可选口径（pendingReviews / openProposals）默认不写进 summary，只有断言「回退到快照计数」的用例才不传。
 const summary: AssetSummary = { requirements: 0, coveredRequirements: 0, acceptanceCriteria: 0, coveredAcceptanceCriteria: 0, highRiskUncovered: 0, functionalCases: 0, automationCases: 0, implementedCases: 0, openDefects: 0 }
 function requirement(id: string, status: string, codeImpact?: 'module' | 'none'): RequirementRow { return { id, title: id, description: '', module: 'auth', risk: 'high', status, codeImpact, source: 'docs/功能模块/requirements.yaml', caseIds: [], acceptanceCriteria: [] } }
 function proposal(id: string, status: string): ProposalRow { return { id, title: id, description: '', module: 'auth', kind: 'new-module', status, plan: '', impact: '', source: 'proposals.yaml', linkedRequirementIds: [], linkedFeedbackIds: [], created: '2026-10-31', updatedAt: '2026-10-31' } }
 function testCase(caseId: string, reviewed: boolean): FunctionalCase { return { caseId, title: caseId, module: 'auth', suite: 'functional', priority: 'P0', preconditions: '', steps: '', expected: '', stage: 'design', status: 'ready', source: 'functional.csv', implemented: false, reviewed } }
+function docModule(moduleId: string, state: ProductDocsState): ProductDocsModule {
+  return {
+    moduleId, name: moduleId, readmePath: `docs/功能模块/${moduleId}/README.md`, docPath: `docs/功能模块/${moduleId}/产品文档.md`,
+    exists: state !== 'missing', state, status: state === 'ok' ? 'active' : 'draft', docId: `PD-${moduleId}`, version: '1.0', updated: '2026-11-01',
+    activeRequirements: 1, coveredRequirements: state === 'ok' ? 1 : 0, missingSections: [], uncoveredRequirements: [], unknownRequirements: [], issues: [],
+  }
+}
+/** 产品文档投影同样只读：summary 计数由模块列表推出，available=false 表示这次没算出来。 */
+function docsView(modules: ProductDocsModule[], available = true): ProductDocsView {
+  const count = (state: ProductDocsState) => modules.filter(row => row.state === state).length
+  return { available, errors: [], warnings: [], modules, summary: { modules: modules.length, ok: count('ok'), draft: count('draft'), stale: count('stale'), missing: count('missing'), invalid: count('invalid') } }
+}
 /** 阶段只由项目资产快照推导：summary 缺省值按快照内容补齐，避免测试里出现第二个真相源。 */
-function view(patch: { requirements?: RequirementRow[]; proposals?: ProposalRow[]; functionalCases?: FunctionalCase[]; summary?: Partial<AssetSummary>; errors?: string[]; gateFailures?: string[] } = {}): AssetView {
+function view(patch: { requirements?: RequirementRow[]; proposals?: ProposalRow[]; functionalCases?: FunctionalCase[]; summary?: Partial<AssetSummary>; errors?: string[]; gateFailures?: string[]; productDocs?: ProductDocsView } = {}): AssetView {
   const requirements = patch.requirements ?? []
   const functionalCases = patch.functionalCases ?? []
   return {
@@ -16,6 +28,8 @@ function view(patch: { requirements?: RequirementRow[]; proposals?: ProposalRow[
     summary: { ...summary, requirements: requirements.filter(row => row.status === 'active').length, functionalCases: functionalCases.length, ...patch.summary },
     errors: patch.errors ?? [], warnings: [],
     qualityGates: { failures: patch.gateFailures ?? [] },
+    // 旧快照没有该字段：只有用例显式给值时才挂上，才能断言「缺字段」与「available=false」两种降级。
+    ...(patch.productDocs ? { productDocs: patch.productDocs } : {}),
   }
 }
 const stateOf = (assets: AssetView): Record<string, string> => Object.fromEntries(stageProgress(assets).steps.map(step => [step.id, step.state]))
@@ -97,6 +111,63 @@ describe('project main-flow stages', () => {
     expect(broken.action).toBeUndefined()
     expect(broken.steps.every(step => step.state === 'unknown')).toBe(true)
     expect(stageProgress(undefined).headline).toBe('数据不可用')
+  })
+})
+
+describe('product document sync on the baseline stage', () => {
+  const active = [requirement('REQ-1', 'active', 'none')]
+
+  it('keeps S2 current when baseline requirements still have missing, stale or invalid documents', () => {
+    const stage = stageProgress(view({ requirements: active, productDocs: docsView([docModule('auth', 'missing'), docModule('billing', 'stale'), docModule('order', 'invalid'), docModule('report', 'draft'), docModule('gateway', 'ok')]) }))
+    expect(stage.current).toBe('baseline')
+    expect(stage.headline).toBe('需求已进基线，产品文档待同步')
+    expect(stage.detail).toContain('3 个模块的产品文档缺失、过期或不合规')
+    expect(stage.action).toEqual({ label: '更新 3 个模块的产品文档', page: 'docs' })
+    expect(stateOf(view({ requirements: active, productDocs: docsView([docModule('auth', 'missing')]) }))).toMatchObject({ requirements: 'done', baseline: 'current', plan: 'pending', cases: 'pending' })
+  })
+
+  it('checks the document gate before the plan stage so a synced doc never hides behind a proposal', () => {
+    // 判定顺序：需求基线 → 产品文档 → 方案与开发；有草稿方案也不能把产品文档待同步压到后面。
+    const stage = stageProgress(view({ requirements: active, proposals: [proposal('PROP-1', 'draft')], summary: { openProposals: 1 }, productDocs: docsView([docModule('auth', 'missing')]) }))
+    expect(stage.current).toBe('baseline')
+    expect(stage.action).toEqual({ label: '更新 1 个模块的产品文档', page: 'docs' })
+  })
+
+  it('lets draft-only documents through with a note instead of blocking the stage', () => {
+    const stage = stageProgress(view({ requirements: active, productDocs: docsView([docModule('report', 'draft'), docModule('gateway', 'ok')]) }))
+    expect(stage.current).toBe('cases')
+    expect(stage.action).toEqual({ label: '设计功能用例', page: 'cases' })
+    expect(stage.detail).toContain('另有 1 个模块的产品文档仍是草稿，待确认后同步。')
+  })
+
+  it('leaves earlier stages untouched and says nothing about documents when everything is confirmed', () => {
+    const stage = stageProgress(view({ requirements: active, productDocs: docsView([docModule('gateway', 'ok')]) }))
+    expect(stage.current).toBe('cases')
+    expect(stage.steps.find(step => step.id === 'baseline')!.state).toBe('done')
+    expect(stage.detail).not.toContain('产品文档')
+  })
+
+  it('keeps the previous judgement when the snapshot has no product docs status', () => {
+    // 旧快照缺字段：阶段结论必须与接入前完全一致，只多一句待确认说明。
+    const stage = stageProgress(view({ requirements: active }))
+    expect(stage.current).toBe('cases')
+    expect(stage.action).toEqual({ label: '设计功能用例', page: 'cases' })
+    expect(stage.detail).toContain('产品文档状态待确认')
+    expect(stage.detail).toContain('先不要据此判断是否已同步')
+  })
+
+  it('treats an unavailable product docs status as pending, never as synced', () => {
+    const stage = stageProgress(view({ requirements: active, productDocs: docsView([docModule('auth', 'missing')], false) }))
+    expect(stage.current).toBe('cases')
+    expect(stage.detail).toContain('产品文档状态待确认')
+    expect(stage.action).toEqual({ label: '设计功能用例', page: 'cases' })
+  })
+
+  it('still reports the baseline stage first while requirements have not been activated', () => {
+    // 需求没进基线时产品文档不参与判定：先评审需求，再谈文档同步。
+    const stage = stageProgress(view({ requirements: [requirement('REQ-1', 'draft')], productDocs: docsView([docModule('auth', 'missing')]) }))
+    expect(stage.headline).toBe('需求待评审进入基线')
+    expect(stage.action).toEqual({ label: '评审并启用 1 条需求', page: 'requirements', lifecycle: 'draft' })
   })
 })
 

@@ -1,11 +1,11 @@
 import React, { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Bot, Check, Plus, RefreshCw, Settings2, X } from 'lucide-react'
+import { ArrowLeft, Bot, Check, Plus, RefreshCw, Settings2, TriangleAlert, X } from 'lucide-react'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { AgentContext, AgentServices } from './agent.js'
 import type { WorkbenchStore } from './store.js'
 import type { WorkbenchConfig } from './modules/ConnectionSettings.js'
 import { domainDefinition, needsEnvironment, needsProject, sectionDefinition, type DomainId, type SectionId } from './navigation.js'
-import { Projects } from './Projects.js'
+import { ProjectModal, Projects } from './Projects.js'
 import { AgentTask } from './modules/AgentTask.js'
 import { AgentRecords } from './modules/AgentRecords.js'
 import { Analysis } from './modules/Analysis.js'
@@ -63,6 +63,15 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   useLayoutEffect(() => { if (openEnvironment) setEnvironmentOpen(true) }, [openEnvironment])
   const pageScroll = useRef<HTMLElement>(null)
   useLayoutEffect(() => { if (pageScroll.current) pageScroll.current.scrollTop = 0 }, [domain, activeSection])
+  // 换域/换子页时清掉上一页留下的错误条：它属于上一个页面的动作，
+  // 跟着用户一起换页会让人以为当前页也出错了。
+  const routeKey = `${domain}:${activeSection}`
+  const lastRouteKey = useRef('')
+  useLayoutEffect(() => {
+    // 首帧同样清：跨域导航会重新挂载 Workbench，若首帧跳过清理，上一个页面的错误条会跟着用户进新页。
+    if (lastRouteKey.current !== routeKey) store.clearError()
+    lastRouteKey.current = routeKey
+  }, [store, routeKey])
   const generation = useRef(state.contextGeneration)
   useLayoutEffect(() => {
     setAgent(undefined)
@@ -81,12 +90,43 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const showProject = needsProject(activeSection)
   // 单页域没有子导航时不渲染空导航条。
   const showNavigation = showProject || activeDomain.sections.length > 1
+  // 项目配置与 Agent 执行记录只由页头进入、没有侧栏位次，进页后必须能一键回到驾驶舱。
+  const showBack = activeSection === 'agents' || activeSection === 'config'
+  // 「刷新」是页级动作：只有带资产快照的页面需要它，两个工作区级页面各自提供所需操作。
+  const showRefresh = activeSection !== 'agents' && activeSection !== 'config'
   // 工作驾驶舱是工作区级页面，切换总览范围会改当前项目，但它自身的视图状态（范围）不能被重建，故 key 不带项目与上下文代次。
   const panelKey = activeSection === 'cockpit' ? `cockpit:${state.workspace?.workspaceRoot}` : `${activeSection}:${state.workspace?.workspaceRoot}:${state.filters.projectId}:${state.contextGeneration}`
+  // FB-20261031-044：页头刷新的加载态不能只靠 disabled——要有 aria-busy 与文案变化，读屏才能知道正在刷新。
+  const refreshing = state.loading.includes('refresh') || state.loading.includes('workspace') || state.loading.includes('project-mutation')
+  // FB-20261031-064：页签用 roving tabindex——当前页签 tabIndex=0、其余 -1，Tab 首个落点就是当前页签；方向键与 Home/End 在页签间移动并切换。
+  const domainTabs = activeDomain.sections
+  const focusDomainTab = (id: SectionId): void => { window.requestAnimationFrame(() => { document.querySelector<HTMLElement>(`[data-twb-domain-tab="${id}"]`)?.focus() }) }
+  const onDomainTabKey = (event: React.KeyboardEvent<HTMLButtonElement>): void => {
+    const index = domainTabs.findIndex(item => item.id === activeSection)
+    const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+    const target = offset ? domainTabs[(index + offset + domainTabs.length) % domainTabs.length] : event.key === 'Home' ? domainTabs[0] : event.key === 'End' ? domainTabs[domainTabs.length - 1] : undefined
+    if (!target) return
+    event.preventDefault()
+    if (target.id !== activeSection) store.setSection(target.id)
+    focusDomainTab(target.id)
+  }
   return <div className="twb-viewport"><main ref={pageScroll} className="twb twb-page"><div className="twb-shell">
-    <header className="twb-header"><div className="twb-header-title"><div className="twb-logo-mark"><Icon size={21} /></div><div><h1>{definition.label}</h1><p>{definition.description}</p></div></div>{activeSection !== 'config' && <div className="twb-header-actions"><button disabled={state.loading.includes('refresh') || state.loading.includes('workspace') || state.loading.includes('project-mutation')} onClick={() => { void store.refresh() }}><RefreshCw size={14} className={state.loading.includes('refresh') ? 'twb-spin' : ''} />刷新</button></div>}<div className="twb-header-actions"><button aria-current={activeSection === 'agents' ? 'page' : undefined} onClick={() => navigate('agents')}><Bot size={14} />Agent 执行记录</button><button aria-current={activeSection === 'config' ? 'page' : undefined} onClick={() => navigate('config')}><Settings2 size={14} />项目配置</button></div></header>
+    {/* 页头只有两簇：左簇（标题）与右簇（页头动作区）。动作不再各自成一个 flex 子项被 space-between 撑到页头中部。 */}
+    <header className="twb-header">
+      <div className="twb-header-lead">
+        <div className="twb-header-title"><div className="twb-logo-mark"><Icon size={21} /></div><div><h1>{definition.label}</h1><p>{definition.description}</p></div></div>
+      </div>
+      <div className="twb-header-actions">
+        {/* 动作区分两组：先就地动作（返回上一级、刷新当前页），再用分隔线接工作区级入口。返回按钮不占页头最左，否则与标题抢位、看着像第二个标题。 */}
+        {showBack && <button aria-label="返回工作驾驶舱" onClick={() => navigate('cockpit')}><ArrowLeft size={14} />返回工作驾驶舱</button>}
+        {showRefresh && <button aria-busy={refreshing || undefined} disabled={refreshing} onClick={() => { void store.refresh() }}><RefreshCw size={14} className={refreshing ? 'twb-spin' : ''} />{refreshing ? '正在刷新…' : '刷新'}</button>}
+        {(showBack || showRefresh) && <span className="twb-header-divider" aria-hidden="true" />}
+        <button aria-current={activeSection === 'agents' ? 'page' : undefined} onClick={() => navigate('agents')}><Bot size={14} />Agent 执行记录</button>
+        <button aria-current={activeSection === 'config' ? 'page' : undefined} onClick={() => navigate('config')}><Settings2 size={14} />项目配置</button>
+      </div>
+    </header>
     {showNavigation && <nav className="twb-content-nav" aria-label="项目与模块导航">
-      {activeDomain.sections.length > 1 && <div className="twb-domain-tabs" role="tablist" aria-label={`${activeDomain.label}页面`}>{activeDomain.sections.map(item => <button key={item.id} role="tab" aria-selected={activeSection === item.id} aria-current={activeSection === item.id ? 'page' : undefined} onClick={() => { if (activeSection === item.id) { pageScroll.current?.scrollTo({ top: 0 }); return } store.setSection(item.id) }}>{item.label}</button>)}</div>}
+      {activeDomain.sections.length > 1 && <div className="twb-domain-tabs" role="tablist" aria-label={`${activeDomain.label}页面`}>{activeDomain.sections.map(item => <button key={item.id} role="tab" data-twb-domain-tab={item.id} tabIndex={activeSection === item.id ? 0 : -1} aria-selected={activeSection === item.id} aria-current={activeSection === item.id ? 'page' : undefined} onKeyDown={onDomainTabKey} onClick={() => { if (activeSection === item.id) { pageScroll.current?.scrollTo({ top: 0 }); return } store.setSection(item.id) }}>{item.label}</button>)}</div>}
       {(showProject || needsEnvironment(activeSection)) && <div className="twb-nav-context">
         {showProject && <Projects store={store} state={state} services={agentServices} navigate={navigate} />}
         {needsEnvironment(activeSection) && <label className="twb-environment-select"><span>当前环境</span><select aria-label="当前测试环境" value={state.filters.env} disabled={!state.project || state.loading.includes('start')} onChange={event => store.updateFilters({ env: event.target.value })}>
@@ -96,8 +136,9 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
       </div>}
     </nav>}
     {state.error && <div className="twb-alert" role="alert"><strong>操作未完成</strong><span>{state.error}</span><button aria-label="关闭错误" onClick={() => store.clearError()}><X size={14} /></button></div>}
-    {state.notice && <div className="twb-notice" role="status"><Check size={15} /><span>{state.notice}</span></div>}    {state.hostTask && (state.hostTask.projectId !== state.filters.projectId || state.hostTask.workspaceRoot !== state.workspace?.workspaceRoot) && <div className="twb-notice twb-host-task"><span>另一个项目正在运行：{state.workspace?.projects.find(item => item.id === state.hostTask?.projectId)?.name || state.hostTask.projectId} · <Status value={state.hostTask.status} /></span><div><button disabled={state.hostTask.workspaceRoot !== state.workspace?.workspaceRoot || !state.workspace?.projects.some(item => item.id === state.hostTask?.projectId)} onClick={() => { void store.selectProject(state.hostTask!.projectId).then(() => navigate('execution')) }}>查看运行</button><button className="twb-danger" disabled={state.loading.includes('stop')} onClick={() => { void store.stop(state.hostTask!.taskId) }}>停止运行</button></div></div>}
+    {state.notice && <div className={state.noticeTone === 'warning' ? 'twb-notice twb-notice-warning' : 'twb-notice'} role="status">{state.noticeTone === 'warning' ? <TriangleAlert size={15} /> : <Check size={15} />}<span>{state.notice}</span></div>}    {state.hostTask && (state.hostTask.projectId !== state.filters.projectId || state.hostTask.workspaceRoot !== state.workspace?.workspaceRoot) && <div className="twb-notice twb-host-task"><span>另一个项目正在运行：{state.workspace?.projects.find(item => item.id === state.hostTask?.projectId)?.name || state.hostTask.projectId} · <Status value={state.hostTask.status} /></span><div><button disabled={state.hostTask.workspaceRoot !== state.workspace?.workspaceRoot || !state.workspace?.projects.some(item => item.id === state.hostTask?.projectId)} onClick={() => { void store.selectProject(state.hostTask!.projectId).then(() => navigate('execution')) }}>查看运行</button><button className="twb-danger" disabled={state.loading.includes('stop')} onClick={() => { void store.stop(state.hostTask!.taskId) }}>停止运行</button></div></div>}
     <ErrorBoundary key={panelKey} title={definition.label}>{!state.workspace && state.loading.includes('workspace') ? <Loading label="正在读取项目数据…" /> : activeSection === 'config' ? <ProjectConfig {...props} form={form} /> : !connected ? <section className="twb-card"><Empty title="尚未配置项目数据"><p>请先选择项目数据目录并检查 Python 解释器。</p><p>{state.workspace?.message}</p></Empty><div className="twb-empty-actions"><button className="twb-primary" onClick={() => navigate('config')}><Settings2 size={14} />去配置</button></div></section> : activeSection === 'cockpit' ? <Cockpit {...props} /> : state.loading.includes('project') ? <Loading label="正在读取项目…" /> : state.project ? <Module key={`${activeSection}:${state.workspace?.workspaceRoot}:${state.filters.projectId}`} {...props} /> : <section className="twb-card"><Empty title="当前还没有项目" action={<button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button>}><p>新建或接入项目后，即可开始管理文档、需求、测试和开发任务。</p></Empty></section>}</ErrorBoundary>
+    {state.projectDialog && <ProjectModal key={`project-dialog:${state.projectDialog.mode}`} store={store} state={state} services={agentServices} dialog={state.projectDialog} busy={state.loading.includes('project-mutation')} />}
     {environmentOpen && state.project && <ErrorBoundary key={`environment:${state.workspace?.workspaceRoot}:${state.filters.projectId}`} title="环境管理" onClose={() => setEnvironmentOpen(false)}><EnvironmentManager {...props} onClose={() => setEnvironmentOpen(false)} /></ErrorBoundary>}
     {!!state.assets?.errors.length && <div className="twb-alert" role="alert"><strong>部分数据无法读取</strong>{state.assets.errors.map((message, index) => <p key={index}>{message}</p>)}</div>}
     {!!state.assets?.warnings.length && <details className="twb-asset-warnings"><summary>数据读取提示 ({state.assets.warnings.length})</summary>{state.assets.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}

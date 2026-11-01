@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Bot, FolderKanban, Gauge, LayoutDashboard, RefreshCw, Search, TriangleAlert } from 'lucide-react'
+import { Bot, FolderKanban, Gauge, LayoutDashboard, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
 import type { AssetSummary, CockpitProjectRow, CockpitTodo, TaskView } from '../../shared/api.js'
 import type { SectionId } from '../navigation.js'
 import { Badge, Empty, Loading, Metric, Priority, Status, statusTone, type ModuleProps, type Tone } from '../ui.js'
@@ -23,7 +23,8 @@ function metricTone(value: number | null | undefined, tone: Tone): Tone { return
 function progressCell(summary: AssetSummary | null): React.ReactNode {
   if (!summary) return <span className="twb-muted">项目数据读取失败，进度未知</span>
   return <div className="twb-cockpit-progress">
-    <span>需求 <b>{summary.requirements}</b> 条，已覆盖 <b>{summary.coveredRequirements}</b> 条</span>
+    {/* 口径写在行内：草稿需求不进基线分母，否则「需求 0 条」会被读成需求没有落盘。 */}
+    <span>需求 <b>{summary.requirements}</b> 条（基线口径，草稿不计入），已覆盖 <b>{summary.coveredRequirements}</b> 条</span>
     <span>功能用例 <b>{summary.functionalCases}</b> 条，待评审 {summary.pendingReviews === undefined ? <Unknown /> : <b>{summary.pendingReviews}</b>}</span>
     <span>高风险未覆盖 <b>{summary.highRiskUncovered}</b> 项，未关闭缺陷 <b>{summary.openDefects}</b> 个</span>
   </div>
@@ -39,7 +40,8 @@ function riskCell(project: CockpitProjectRow): React.ReactNode {
     {project.risks.length
       ? project.risks.map((risk, index) => <Badge key={index} tone="amber"><TriangleAlert size={12} />{risk}</Badge>)
       : <span className="twb-muted">无已知风险</span>}
-    {!!project.warnings.length && <small className="twb-muted">{project.warnings.length} 条数据提示</small>}
+    {/* 数据提示要能展开看到原文：只计数等于死数字，读屏和鼠标都拿不到内容。 */}
+    {!!project.warnings.length && <details className="twb-asset-warnings"><summary title={project.warnings.join('；')}>{project.warnings.length} 条数据提示</summary>{project.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
   </div>
 }
 
@@ -97,7 +99,7 @@ function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'sto
         <h2><Gauge size={18} />全局概览</h2>
         <div className="twb-flags">
           <span className="twb-muted">数据更新 {cockpit.generatedAt} · 覆盖 {projects.length} 个可访问项目</span>
-          <button disabled={loading} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button>
+          <button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button>
         </div>
       </div>
       <section className="twb-overview" aria-label="全局指标">
@@ -131,7 +133,7 @@ function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'sto
             <td>{progressCell(project.summary)}</td>
             <td>{project.pending === null ? <Unknown /> : project.pending}</td>
             <td>{riskCell(project)}</td>
-            <td><div className="twb-inline-actions"><button disabled={!accessible(project.id)} onClick={() => onEnter(project.id)}>只看此项目</button></div></td>
+            <td><div className="twb-inline-actions"><button aria-label={`只看此项目：${project.name || project.id}`} disabled={!accessible(project.id)} onClick={() => onEnter(project.id)}>只看此项目</button></div></td>
           </tr>)}</tbody></table></div>}
     </section>
 
@@ -148,7 +150,7 @@ function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'sto
           <td><Badge tone={statusTone(todo.status)}>{todoStatus(todo.status)}</Badge></td>
           <td>{todo.priority ? <Priority value={todo.priority} /> : <span className="twb-muted">未填写优先级</span>}</td>
           <td>{todo.at ? <span className="twb-source">{todo.atLabel ? `${todo.atLabel} ` : ''}{todo.at}</span> : <span className="twb-muted">暂无更新时间</span>}</td>
-          <td><div className="twb-inline-actions"><button disabled={!accessible(todo.projectId)} onClick={() => openTodo(todo)}>打开记录</button></div></td>
+          <td><div className="twb-inline-actions"><button aria-label={`打开记录：${todo.title || todo.id}`} disabled={!accessible(todo.projectId)} onClick={() => openTodo(todo)}>打开记录</button></div></td>
         </tr>)}</tbody></table></div>}
     </section>
 
@@ -156,7 +158,7 @@ function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'sto
       <div className="twb-section-head">
         <div><h2><Bot size={18} />Agent 执行概况</h2></div>
         <div className="twb-flags">
-          <button disabled={taskLoading} onClick={() => { void store.loadTasks(true) }}><RefreshCw size={14} className={taskLoading ? 'twb-spin' : undefined} />刷新任务</button>
+          <button disabled={taskLoading} aria-busy={taskLoading || undefined} onClick={() => { void store.loadTasks(true) }}><RefreshCw size={14} className={taskLoading ? 'twb-spin' : undefined} />{taskLoading ? '正在读取…' : '刷新任务'}</button>
           <button onClick={() => navigate('agents')}>查看执行记录</button>
         </div>
       </div>
@@ -175,7 +177,7 @@ function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'sto
               <td>{state.workspace?.projects.find(project => project.id === task.projectId)?.name || projects.find(project => project.id === task.projectId)?.name || '未关联项目'}</td>
               <td><Status value={task.status} />{task.effectivePass && <span className="twb-muted"> · 有效通过</span>}</td>
               <td><span className="twb-source">{task.createdAt}</span></td>
-              <td><button onClick={() => navigate('agents')}>查看执行记录</button></td>
+              <td><button aria-label={`查看执行记录：${task.suite || task.taskId}`} onClick={() => navigate('agents')}>查看执行记录</button></td>
             </tr>)}</tbody></table></div>
             <p className="twb-hint">最近 {recent.length} 条。完整记录见「Agent 执行记录」。</p>
           </>}
@@ -209,10 +211,14 @@ export function Cockpit({ store, state, navigate }: ModuleProps) {
           <h2><LayoutDashboard size={18} />总览范围</h2>
           <p className="twb-muted">{current === 'all' ? `跨项目汇总 ${projects.length} 个可访问项目` : `只看 ${active?.name || active?.id}，其他页面同步切到该项目`}</p>
         </div>
-        <label className="twb-project-select"><span>范围</span><select aria-label="总览范围" value={current} disabled={!projects.length} onChange={event => choose(event.target.value)}>
-          <option value="all">全部项目（{projects.length}）</option>
-          {projects.map(project => <option key={project.id} value={project.id}>{project.name || project.id}</option>)}
-        </select></label>
+        <div className="twb-flags">
+          <button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />新建 / 接入项目</button>
+          <button onClick={() => navigate('config')}><Settings2 size={14} />项目设置</button>
+          <label className="twb-project-select"><span>范围</span><select aria-label="总览范围" value={current} disabled={!projects.length} onChange={event => choose(event.target.value)}>
+            <option value="all">全部项目（{projects.length}）</option>
+            {projects.map(project => <option key={project.id} value={project.id}>{project.name || project.id}</option>)}
+          </select></label>
+        </div>
       </div>
     </section>
     {current === 'all'

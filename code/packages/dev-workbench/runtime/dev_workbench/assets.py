@@ -303,16 +303,23 @@ def asset_view(context) -> dict[str, Any]:
             "created": text(item.get("created")), "updatedAt": text(item.get("updated_at")),
         })
     modules = {text(item.get("module_id")): text(item.get("name")) or text(item.get("title")) for item in declarations if text(item.get("module_id"))}
+    # 模块聚合口径是「已声明的模块 ∪ 需求/功能用例/自动化用例/缺陷引用的模块」：用例里的 module
+    # 必须能在模块行上聚合出 automationCases/implementedCases 计数（见 tests/python/test_assets.py
+    # 的 test_static_case_modules_inherit_file_metadata_without_changing_execution_payload）。
+    # 但导航口径只认 requirements.yaml 的 modules 声明（workbench.md「模块 ID 与模块目录」），
+    # 所以模块行额外带 declared 标记，客户端据此把只出现在用例 module 字段里的模块挡在模块树与
+    # 模块筛选之外，计数仍保留在投影上供审计与执行页使用。
     for row in [*requirements, *functional, *automation.values(), *new_cases, *defects]:
         identity = text(row.get("module"))
         if identity:
             modules.setdefault(identity, identity)
+    declared_ids = {text(item.get("module_id")) for item in declarations if text(item.get("module_id"))}
     module_rows = []
     for identity, name in modules.items():
         included = [row for row in requirements if row["module"] == identity and matrix.get(row["id"], {}).get("included", True)]
         bindings = [row for row in automation.values() if text(row.get("module")) == identity]
         additions = [row for row in new_cases if row["module"] == identity and row["caseId"] not in automation]
-        module_rows.append({"id": identity, "name": name or identity, "requirements": len(included),
+        module_rows.append({"id": identity, "name": name or identity, "declared": identity in declared_ids, "requirements": len(included),
                             "coveredRequirements": sum(bool(row["caseIds"]) for row in included),
                             "functionalCases": sum(row["module"] == identity for row in functional), "automationCases": len(bindings) + len(additions),
                             "implementedCases": sum(implemented(row, project) for row in bindings) + (len(additions) if not automatic["errors"] else 0)})
@@ -330,10 +337,18 @@ def asset_view(context) -> dict[str, Any]:
         for row in report["diagnostics"]["high_risk_zero_coverage"]
         if row["reference_type"] == "acceptance_criteria"
     )
+    # 产品文档投影（PD1..PD10）是只读附加键：任何失败都降级成 available:false，
+    # 绝不改变其它键（既有 summary/modules 精确断言依赖它们原样输出）。
+    try:
+        from dev_workbench.product_docs import product_doc_report
+        product_docs = product_doc_report(context)
+    except Exception as exc:  # noqa: BLE001 - 投影失败不得影响资产快照其它键
+        product_docs = {"available": False, "errors": [f"产品文档检查失败：{exc}"], "warnings": [], "modules": [],
+                        "summary": {"modules": 0, "ok": 0, "draft": 0, "stale": 0, "missing": 0, "invalid": 0}}
     return {
         "projectId": context.project_id, "generatedAt": datetime.now().astimezone().isoformat(timespec="seconds"),
         "requirements": requirements, "functionalCases": functional, "defects": defects, "feedback": feedback, "proposals": proposals, "modules": module_rows,
-        "changes": product_changes, "qualityGates": {"failures": gate_failures},
+        "changes": product_changes, "qualityGates": {"failures": gate_failures}, "productDocs": product_docs,
         "summary": {"requirements": summary.get("requirement_denominator", summary["requirements"]),
                     "coveredRequirements": sum(bool(row["caseIds"]) for row in requirements if row["id"] in included_requirements),
                     "acceptanceCriteria": summary.get("acceptance_criteria_denominator", summary["acceptance_criteria"]),

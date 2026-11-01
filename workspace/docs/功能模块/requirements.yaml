@@ -468,6 +468,47 @@ changes:
     to: draft
     summary: 收窄 AC-008：「项目域只含项目资料与问题反馈两个子页」随项目域取消而失效，该结构口径由 DEV_WORKBENCH-PM-009 接管；AC-008 只保留范围失效回退部分
     source: 同一日项目域并入需求域，避免两条需求对同一结构给出口径冲突
+  - date: 2026-10-31
+    requirement_id: DEV_WORKBENCH-PM-010
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「项目管理入口收敛与工作区页面返回」：驾驶舱新增「新建 / 接入项目」与「项目设置」、两个工作区页面加返回驾驶舱、项目配置项目列表加行内切换与移除，新增 AC-001..007
+    source: 用户 2026-10-31 反馈；规格 code/docs/modules/workbench.md「项目管理入口与工作区页面返回（2026-10-31）」
+  - date: 2026-10-31
+    requirement_id: DEV_WORKBENCH-PM-001
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 补充口径：项目管理的入口自 2026-10-31 起收敛为驾驶舱「新建 / 接入项目」、内容导航「项目管理」菜单与项目配置的项目列表三处，详见 DEV_WORKBENCH-PM-010
+    source: DEV_WORKBENCH-PM-010 created
+  - date: 2026-11-01
+    requirement_id: DEV_WORKBENCH-PM-011
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「产品文档按固定 12 章模板生成并随需求基线同步」：模块产品文档载体与 frontmatter、12 章骨架机检、权限矩阵与来源需求必填、阶段门唯一出口与一次 Agent 交接，新增 AC-001..010
+    source: 用户 2026-11-01 指令；code/docs/modules/workbench.md「产品文档规范与 Agent 写作闭环（2026-11-01）」
+  - date: 2026-10-31
+    requirement_id: DEV_WORKBENCH-COCKPIT-003
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「项目初始化问题卡逐题作答：点选项只记录选择、下一题只前进一页、未作答且未跳过的题不得被跳过提交」，新增 AC-001..008
+    source: 反馈 FB-20261031-001（系统测试 CI-A01 @ cockpit-init）；用户 2026-10-31 确认 Q1–Q5 取推荐项 A，授权直接落盘
+  - date: 2026-10-31
+    requirement_id: DEV_WORKBENCH-REQ-011
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「产品文档的 Agent 交接归需求域」：产品文档页三处入口改用需求侧预设、弹窗标题统一为「交给需求 Agent」、上下文与任务说明去掉测试环境行、任务头统一为产品文档任务、梳理入口 README 只读、预设不可用报错不降级，新增 AC-001..007
+    source: 反馈 FB-20261031-010「产品文档页三处交接全部落到测试 Agent，产品文档应由需求域承接」（系统测试 REQ-DOC-001 @ req-pages）；用户 2026-10-31 确认 Q1–Q5 取推荐项 A，授权直接落盘
+
 requirements:
   - requirement_id: DEV_WORKBENCH-GATEWAY-001
     title: 未认证访问被拒绝并返回 401
@@ -1187,6 +1228,173 @@ requirements:
         status: draft
       - ac_id: DEV_WORKBENCH-PM-009-AC-007
         text: '给定 工作区未配置或项目为空，当 进入需求域任一子页，则 显示与合并前一致的引导空态（去配置或初始化项目），页面不出现项目域的残留入口，也不出现 404 或未捕获异常。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-PM-010
+    title: 项目管理入口收敛：驾驶舱可直接新建项目，工作区页面可返回驾驶舱
+    module_id: 项目管理
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-10-31 反馈「驾驶舱不能新增项目，Agent 执行记录与项目配置点进去不能返回，项目列表不能快速移除」；code/docs/modules/workbench.md「项目管理入口与工作区页面返回（2026-10-31）」
+    description: |
+      项目动作原来分散在三处且互不可见：新建与接入只在项目区旁的「项目管理」菜单里，切换只在页头「当前项目」下拉，移除必须先把该项目切成当前项目再从菜单移除；驾驶舱作为工作区级汇总页没有任何项目动作入口。
+      与此同时「项目配置」与「Agent 执行记录」只由页头动作区进入、没有侧栏位次，进页后没有返回出口，用户只能绕到侧栏再点回驾驶舱。
+      本次把项目动作收敛为三条路径：驾驶舱「总览范围」卡片提供「新建 / 接入项目」主按钮与「项目设置」次按钮；内容导航「项目管理」菜单增加「项目设置」；
+      项目配置的项目列表增加行内「切换」与「移除…」，移除复用既有确认弹窗并由弹窗携带目标项目，不要求先切换当前项目。
+      两个没有侧栏位次的工作区页面在页头提供「返回工作驾驶舱」，与驾驶舱「Agent 执行概况」卡头的「查看执行记录」形成闭环。
+      不新增项目改名或项目级编辑能力（没有对应接口），不新建第二种移除口径，不把这两页重新塞回侧栏。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-PM-010-AC-001
+        text: '给定 工作区已配置且存在可访问项目，当 打开工作驾驶舱，则 「总览范围」卡片内同时提供「新建 / 接入项目」「项目设置」与范围选择器，不需要先选择项目。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-010-AC-002
+        text: '给定 用户在工作驾驶舱，当 点「新建 / 接入项目」，则 打开项目初始化弹层；当 点「项目设置」，则 进入项目配置页；两处落点与页头入口一致。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-010-AC-003
+        text: '给定 用户在「Agent 执行记录」或「项目配置」，当 点击页头「返回工作驾驶舱」，则 回到工作驾驶舱；驾驶舱与其他子页不出现该按钮。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-010-AC-004
+        text: '给定 项目配置页存在至少两个项目，当 查看项目列表，则 每行提供「切换」与「移除…」，当前项目行的切换按钮禁用并显示「当前项目」。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-010-AC-005
+        text: '给定 用户在项目列表的非当前项目行点「移除…」，当 确认弹层打开，则 弹层标题与路径显示该行项目；目标项目未被登记或读取失败时不打开弹层。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-010-AC-006
+        text: '给定 弹层显示的是非当前项目，当 确认移除，则 该项目被移除、当前项目保持不变；移除失败时保留错误信息且弹层不关闭。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-010-AC-007
+        text: '给定 用户在需要项目上下文的子页，当 打开内容导航「项目管理」菜单并点「项目设置」，则 进入项目配置页，不产生第二套配置口径。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-PM-011
+    title: 产品文档按固定 12 章模板生成并随需求基线同步
+    module_id: 项目管理/需求管理
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-01 指令；code/docs/modules/workbench.md「产品文档规范与 Agent 写作闭环（2026-11-01）」
+    description: |
+      产品文档此前只散落在模块 README 与《项目管理》的产品说明里，写作口径随人变化：有产品级内容的
+      模块写得长，没有的模块完全不写，评审时无法判断「这一章该不该有、写到的行为是否成立」。需求进
+      基线之后也没有强制动作把新能力同步进产品说明，页面读得到需求台账，却回答不了「这个模块现在是
+      什么产品」。
+      本条把产品文档收敛为单一载体与单一机检：每个模块一份 <模块 docs 目录>/产品文档.md，按固定 12 章
+      顺序写，frontmatter 带模块 ID、状态、版本与该模块全部 active 需求 ID；功能、规则、权限、待确认
+      条目逐条带来源需求；第 8 章权限矩阵必须有数据行；第 9 章页面四态逐个写明。
+      机检由单一实现输出 state（missing、invalid、draft、stale、ok），页面与审计只读这份投影，不自行
+      解析 Markdown；需求进基线后该模块状态不再是 ok，阶段门给出唯一出口与一次 Agent 交接。
+      本条不改既有文档命名、不强制迁移既有模块总览片段、不改变覆盖率分母与质量门 FAIL 口径。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-PM-011-AC-001
+        text: '给定 某模块目录下存在产品文档.md，当 运行 python tools/lint-product-docs.py 检查该文件，则 12 章按固定顺序全部命中；缺章或章节错序时以 error 逐条报出缺失或错位的章节名并以非 0 退出码结束。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-011-AC-002
+        text: '给定 产品文档第 8 章只有一句结论、没有权限矩阵数据行，当 运行机检，则 输出 PD4 error 并以非 0 退出码结束；补上 PERM-01 数据行后同一命令不再报该 error。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-011-AC-003
+        text: '给定 某条功能、规则或权限条目引用的需求 ID 在 requirements.yaml 中不存在，或存在但状态不是 active，当 运行机检，则 以 warning 报出该需求 ID 与所在条目 ID，不静默通过。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-011-AC-004
+        text: '给定 某模块有一条 active 需求未列入该模块产品文档 frontmatter 的 requirements，当 运行 cli product-docs --json，则 该模块 state 为 stale，并在 uncoveredRequirements 中列出该需求 ID；补齐后 state 回到 ok 或 draft。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-011-AC-005
+        text: '给定 某项目全部需求已进基线而仍有模块缺产品文档或产品文档过期，当 打开项目概览阶段卡，则 headline 为「需求已进基线，产品文档待同步」，整卡只有一个主按钮「更新 N 个模块的产品文档」，点击后进入产品文档页。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-011-AC-006
+        text: '给定 打开产品文档页，当 模块列表渲染完成，则 每个模块显示 state（missing、draft、stale、invalid、ok 之一）与 activeRequirements、coveredRequirements 计数，页面不解析 Markdown 正文。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-011-AC-007
+        text: '给定 用户在产品文档页对某模块点「按模板写产品文档」，当 交接发往 Agent，则 载荷包含模块 README 路径、现有产品文档路径、模板路径、本轮新增或变更的 active 需求 ID 与正文、该模块功能用例 CSV 路径、必填章节与禁用词清单，并要求加载 product-doc-writing Skill。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-011-AC-008
+        text: '给定 新增两份产品文档，当 运行 cli audit、python tools/lint-product-docs.py 与 python tools/lint-requirements.py，则 audit 的 errors 为空，两个脚本均 0 FAIL 且退出码为 0。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-011-AC-009
+        text: '给定 某模块从未写过产品文档，当 运行审计与机检，则 该模块只产生 missing 级 warning，不产生 error；覆盖率分母与 quality-gates 的 FAIL 口径与改动前一致，既有模块 README 不迁移、不报错。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PM-011-AC-010
+        text: '给定 资产快照中 productDocs.available 为 false 或 errors 非空，当 渲染产品文档页与阶段卡，则 页面显示「待确认」与原因，不显示 ok 计数、不显示 0，也不给出更新按钮。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-COCKPIT-003
+    title: 项目初始化问题卡逐题作答：点选项只记录选择，「下一题」只前进一页
+    module_id: 工作驾驶舱
+    priority: P1
+    risk: high
+    status: draft
+    source: '反馈 FB-20261031-001: 点选项后卡片自动翻页，再点「下一题」跳过中间题，导致问题未经作答即提交（系统测试 CI-A01 @ cockpit-init，2026-10-31；证据 tmp/e2e-sys/artifacts/dom/cockpit-init-exec.json）；用户 2026-10-31 确认 Q1–Q5 取推荐项 A 并授权直接落盘'
+    description: |
+      项目初始化方案沟通使用 ask_user_question 问题卡逐题提问，规格要求每轮只问 1–3 个关键问题并
+      逐题作答。现状点选项即自动翻页，再点「下一题」又前进一页，中间题未经展示与作答就随末题提交；
+      选项也没有 aria-pressed 选中态。本需求要求：点选项只记录选择、不翻页；「下一题」一次只前进一题；
+      当前题未作答且未跳过时不得前进或提交；「跳过」是显式的作答替代并在提交内容中留痕；选中态对用户
+      与辅助技术可见。只改问题卡交互，不改问题生成侧、初始化方案字段、冻结与执行链路，也不改变
+      初始化只做工程事务的边界。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-COCKPIT-003-AC-001
+        text: '给定 问题卡显示「1 / 3」，当 用户点击该页任一选项，则 进度文本仍为「1 / 3」且页面不出现第 2 题的问题标题。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-003-AC-002
+        text: '给定 用户在「1 / 3」点击选项 1，当 读取该页选项状态，则 aria-pressed 值为 true 的选项恰好 1 个且为选项 1，同页其余选项该项值为 false。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-003-AC-003
+        text: '给定 用户在「1 / 3」已选答案，当 点击「下一题」一次，则 进度文本变为「2 / 3」并显示第 2 题的问题标题，且不出现第 3 题内容。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-003-AC-004
+        text: '给定 处于「2 / 3」且该题未选选项、未填自定义回答、未点「跳过」，当 用户点击「下一题」，则 该按钮 disabled 为 true、进度保持「2 / 3」，且页面显示包含「未作答」字样的提示。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-003-AC-005
+        text: '给定 处于「2 / 3」且该题未作答，当 点击「跳过」，则 进度变为「3 / 3」并显示第 3 题，且提交内容中第 2 题标记为已跳过。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-003-AC-006
+        text: '给定 本轮 3 题中第 1、3 题已选答案且第 2 题已跳过，当 点击「提交」，则 提交载荷包含 3 条题目状态（2 条已选答案与 1 条已跳过），不存在既无答案也无跳过标记的题。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-003-AC-007
+        text: '给定 本轮存在既未作答也未跳过的题，当 点击「提交」，则 提交被拒绝并显示可读提示，页面停留在该题，且不出现「方案已就绪」或「可确认」状态。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-COCKPIT-003-AC-008
+        text: '给定 用户在同一题先后点击选项 1 与选项 3，当 两次点击完成，则 aria-pressed 值为 true 的选项恰好 1 个且为选项 3，进度仍停留在该题。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-REQ-011
+    title: 产品文档的 Agent 交接归需求域，统一使用「交给需求 Agent」与产品文档任务说明
+    module_id: 项目管理/需求管理
+    priority: P1
+    risk: high
+    status: draft
+    source: 反馈 FB-20261031-010「产品文档页三处交接全部落到测试 Agent，产品文档应由需求域承接」（系统测试 REQ-DOC-001 @ req-pages，复现 3/3，2026-10-31 登记）；疑似位置 code/packages/dev-workbench/src/client/modules/ProductDocs.tsx 三处入口载荷；规格 code/docs/modules/workbench.md「产品文档页版式（2026-11-01）」；相关需求 DEV_WORKBENCH-PM-011、DEV_WORKBENCH-REQ-005；用户 2026-10-31 确认 Q1–Q5 取推荐项 A
+    description: |
+      产品文档是需求域资产（需求 → 产品文档）。当前该页三处 Agent 交接入口——模块文档头部的
+      「更新产品文档 / 按模板写产品文档」、卡头「交给 Agent 梳理文档」、空态「按模板写第一份产品
+      文档」——都走测试域通道：弹窗标题为「交给测试 Agent」，上下文为「当前项目 / 未选环境」，
+      任务说明头为「开发工作台 · 测试任务」或「开发工作台 · 产品文档任务」，并带「测试环境：未
+      选择；执行前确认环境」行。用户以为在找需求 Agent，实际落到测试 Agent，还被要求确认一个与
+      本任务无关的测试环境，与产品文档只读需求台账、由需求侧写作模式承接的口径冲突。本条要求
+      三处入口统一由需求域派发：交接对象为需求 Agent，弹窗与任务说明不出现测试环境与「交给测试
+      Agent」，三处任务说明头统一为产品文档任务，梳理入口对模块 README 只读，预设不可用时明确
+      报错而不降级。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-011-AC-001
+        text: '给定 已选项目且该项目至少有一份产品文档，当 分别打开文档头部「更新产品文档」、卡头「交给 Agent 梳理文档」与空态「按模板写第一份产品文档」三处交接弹窗，则 三处弹窗标题文本均为「交给需求 Agent」，且三处弹窗内均不出现「交给测试 Agent」文本。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-011-AC-002
+        text: '给定 当前测试环境为空或已选择任一值，当 打开产品文档页三处任一交接弹窗，则 弹窗上下文区只出现「当前项目」与该入口的模块或意图信息，不出现「未选环境」与「当前环境」文本。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-011-AC-003
+        text: '给定 产品文档页三处入口均可用，当 展开任一弹窗的「任务说明（高级）」，则 任务说明中不出现「测试环境：」行与「执行前确认环境」文本，且首行不以「开发工作台 · 测试任务」开头。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-011-AC-004
+        text: '给定 分别从文档头部、卡头与空态三处入口打开任务说明，当 读取任务说明首行，则 三处首行均为「开发工作台 · 产品文档任务」。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-011-AC-005
+        text: '给定 从卡头「交给 Agent 梳理文档」入口提交任务，当 读取任务说明中的写入范围，则 可写文件只有该模块的产品文档路径，模块 README 与需求台账标为只读，任务说明中出现「不得修改 README」类禁止项。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-011-AC-006
+        text: '给定 需求分析师预设不可用，当 从三处任一入口提交交接任务，则 弹窗显示可读错误、任务说明草稿保留、不创建会话，页面不出现「已交给 Agent」提示；给定 该预设可用，则 打开的会话预设为需求分析师，不为测试域预设。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-011-AC-007
+        text: '给定 用户在测试域任一页面打开交接弹窗，当 读取弹窗标题与上下文，则 标题仍为「交给测试 Agent」且上下文仍出现测试环境项；产品文档页三处入口不出现该标题。'
         status: draft
 
 traceability:

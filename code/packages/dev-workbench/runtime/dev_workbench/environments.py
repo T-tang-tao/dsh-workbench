@@ -178,9 +178,14 @@ def mutate_environment(workspace, identity, payload):
             else:
                 content = payload.get("raw", "{}\n" if operation == "create" else None)
                 if not isinstance(content, str):
-                    raise ValueError("Environment raw YAML is required")
-                _parse(content)
-                raw = content.encode("utf-8")
+                    raise ValueError("环境原始 YAML 不能为空")
+                parsed = _parse(content)
+                # 表单编辑回传的是整份文档的 JSON 序列化：落盘要还原成 YAML 表示，环境文档是人读资产，
+                # 不能被一次保存改写成 JSON（FB-20261031-053）。
+                if content.lstrip()[:1] in {"{", "["}:
+                    raw = yaml.safe_dump(parsed, allow_unicode=True, sort_keys=False).encode("utf-8")
+                else:
+                    raw = content.encode("utf-8")
             path.parent.mkdir(parents=True, exist_ok=True)
             _atomic_write(path, raw, check, create=operation in {"create", "copy"})
         elif operation == "delete":

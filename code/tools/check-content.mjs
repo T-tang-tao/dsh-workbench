@@ -22,7 +22,8 @@ for await (const file of walk(root)) {
     const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)
     if (!frontmatter || !/^title:/m.test(frontmatter[1])) problems.push(`${relative(root, file)}: missing title frontmatter`)
     if (file.endsWith('SKILL.md') && (!frontmatter || !/^name:/m.test(frontmatter[1]) || !/^description:/m.test(frontmatter[1]))) problems.push(`${relative(root, file)}: missing skill metadata`)
-    const prose = text.replace(/^```[^\n]*\n[\s\S]*?^```[^\n]*$/gm, '')
+    // 代码块与行内代码里的 `](…)` 不是链接（例如正则 `^[a-z](?:[a-z0-9_]-?)*$`），先剔除再扫
+    const prose = text.replace(/^```[^\n]*\n[\s\S]*?^```[^\n]*$/gm, '').replace(/`[^`\n]*`/g, '')
     for (const match of prose.matchAll(/\]\(([^)]+)\)/g)) {
       const target = match[1].replace(/^<|>$/g, '').split('#')[0]
       if (!target || /^(https?:|mailto:|app:|codex:|data:)/i.test(target)) continue

@@ -28,6 +28,7 @@ audience: AI coding agents (维护开发工作台本工程时生效)
 - `code/` 不纳入 dsh-base 根 pnpm workspace；在本目录执行 `pnpm install`、`pnpm verify`、`pnpm pack:plugin`。
 - 7 个包固定、Typert 0.2.1-rc.2、构建产物写入 `lib/`，不要手改 `lib/`。
 - 页面读取和写入的需求、缺陷、反馈、方案台账属于**资产工作区中各项目自己的 `docs/功能模块/`**，具体路径由该项目的 `TEST_PROJECT.yaml` 的 `assets` 配置决定；本仓库内开发工作台的 dogfood 资产位于本仓库的 `workspace/` 目录。这些文件是页面只读投影的权威数据源，写入走 Host 服务与 Typert 工具，不要误写到本工程源码目录下的 `docs/`。
+- 每个模块面向人的产品文档是 `<模块 docs 目录>/产品文档.md`，骨架固定为包内 `templates/docs/product-document.md` 的 12 章（写作规则见 `docs/modules/workbench.md` 的「产品文档规范与 Agent 写作闭环」，机检 PD1–PD11 由 `runtime/dev_workbench/product_docs.py` 提供，`tools/lint-product-docs.py` 是它的薄封装）。新建项目的 `README.md`、`AGENTS.md`、`workspace/docs/产品文档模板.md` 由 `templates/projects/_template/` 渲染，改这三份文件等于改所有新项目的约定，必须同步改模板。
 
 ## 三、交付形态
 

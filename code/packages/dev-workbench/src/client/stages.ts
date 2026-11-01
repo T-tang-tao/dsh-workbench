@@ -91,13 +91,32 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
     }
   }
   states.baseline = 'done'
+  // 产品文档与需求基线同属 S2：需求全部进基线后，文档缺失/过期/不合规仍算这一步没做完。
+  const docs = assets.productDocs
+  const usableDocs = docs?.available ? docs : undefined
+  const blockingDocs = (usableDocs?.modules || []).filter(row => row.state === 'missing' || row.state === 'stale' || row.state === 'invalid')
+  const draftDocs = (usableDocs?.modules || []).filter(row => row.state === 'draft')
+  if (blockingDocs.length) {
+    states.baseline = 'current'
+    return {
+      current: 'baseline',
+      headline: '需求已进基线，产品文档待同步',
+      detail: `${blockingDocs.length} 个模块的产品文档缺失、过期或不合规：需求已进基线，产品文档要同步到同一版再进入下一阶段。`,
+      action: { label: `更新 ${blockingDocs.length} 个模块的产品文档`, page: 'docs' },
+      steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
+    }
+  }
+  // 草稿产品文档不拦阶段；快照没有可信来源时只说明待确认，不给同步结论。
+  const docNote = !usableDocs
+    ? '产品文档状态待确认：当前资产快照没有可用的产品文档状态，先不要据此判断是否已同步。'
+    : draftDocs.length ? `另有 ${draftDocs.length} 个模块的产品文档仍是草稿，待确认后同步。` : ''
   // 项目级「不需要开发」压过需求级：整段跳过方案与开发，草稿方案也不再拦阶段。
   if (development !== 'none' && openProposals > 0) {
     states.plan = 'current'
     return {
       current: 'plan',
       headline: '技术方案待定稿',
-      detail: `有 ${openProposals} 份技术方案仍是草稿：定稿或否决后才需要判断是否进入开发。`,
+      detail: `有 ${openProposals} 份技术方案仍是草稿：定稿或否决后才需要判断是否进入开发。${docNote}`,
       action: { label: `定稿 ${openProposals} 份技术方案`, page: 'proposals' },
       steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
     }
@@ -107,7 +126,7 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
     return {
       current: 'plan',
       headline: '基线需求需要开发，先落技术方案',
-      detail: `有 ${needsDevelopment.length} 条基线需求标记为需要改代码，但还没有定稿的技术方案；如果其中有些需求只改文档或配置，在需求列表把它们标为「不需要开发」，就会直接从需求进入测试。`,
+      detail: `有 ${needsDevelopment.length} 条基线需求标记为需要改代码，但还没有定稿的技术方案；如果其中有些需求只改文档或配置，在需求列表把它们标为「不需要开发」，就会直接从需求进入测试。${docNote}`,
       action: { label: '写技术方案', page: 'proposals' },
       steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
     }
@@ -119,7 +138,7 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
     return {
       current: 'cases',
       headline: '为基线需求设计功能用例',
-      detail: '基线需求还没有功能用例：先把正向、边界与异常场景写清楚，评审后再谈执行。',
+      detail: `基线需求还没有功能用例：先把正向、边界与异常场景写清楚，评审后再谈执行。${docNote}`,
       action: { label: '设计功能用例', page: 'cases' },
       steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
     }
@@ -129,7 +148,7 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
     return {
       current: 'cases',
       headline: '功能用例待评审',
-      detail: `有 ${pendingReviews} 个功能用例还没有评审：未评审的用例不能作为验收依据。`,
+      detail: `有 ${pendingReviews} 个功能用例还没有评审：未评审的用例不能作为验收依据。${docNote}`,
       action: { label: `评审 ${pendingReviews} 个功能用例`, page: 'cases', review: true },
       steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
     }
@@ -138,7 +157,7 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
   return {
     current: 'execution',
     headline: '执行与验收待确认',
-    detail: '用例已评审，下一步是执行并留下证据；执行结果不在项目资产快照里，请到「测试执行」页确认。',
+    detail: `用例已评审，下一步是执行并留下证据；执行结果不在项目资产快照里，请到「测试执行」页确认。${docNote}`,
     action: { label: '去测试执行', page: 'execution' },
     steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
   }

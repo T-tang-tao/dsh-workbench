@@ -196,7 +196,10 @@ def load_catalog(project: Path) -> Catalog:
     catalog = Catalog(project=project)
     catalog.requirements = _items(_catalog_requirements_path(project), "requirements", catalog)
     catalog.defects = _items(defect_ledger_path(project), "defects", catalog, required=False)
-    catalog.feedback = _items(feedback_ledger_path(project), "feedback", catalog, required=False)
+    # 反馈台账是新增资产：新建项目与老项目还没有 feedback.yaml 时保持安静（首次记录反馈时由写入方创建），
+    # 否则「缺少治理文件」会作为常驻警告出现在多个页面上。
+    feedback_path = feedback_ledger_path(project)
+    catalog.feedback = _items(feedback_path, "feedback", catalog, required=False) if feedback_path.is_file() else []
     # 方案台账是新增资产：老项目没有 proposals.yaml 时保持安静，不额外制造治理告警。
     proposals_path = proposals_ledger_path(project)
     if proposals_path.is_file():

@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchStore, collectionKey } from '../../src/client/store.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
 import type { AssetView, CollectionView, ProjectInitDraft, ProjectInitPlan, ProjectInitProgress, ProjectInitResult, ProjectInitSourceScan, ProjectSettingsWrite, ProjectView, TaskView, WorkspaceView } from '../../src/shared/api.js'
@@ -166,6 +166,71 @@ describe('shared workbench read model', () => {
     expect(store.getSnapshot().pendingFileCleanups).toEqual([])
     expect(store.getSnapshot().files).toBeUndefined()
     expect(store.getSnapshot().notice).not.toContain('清理')
+  })
+
+  it('retries a busy write instead of surfacing the project busy error to the user', async () => {
+    // FB-20261031-071/072：宿主 busy 表示写锁没拿到、操作没有执行，客户端必须等一会儿重试，
+    // 而不是把「项目正忙」直接弹给用户让他手动重来（撤销入口会因此消失）。
+    vi.useFakeTimers()
+    try {
+      const updateProposal = vi.fn()
+        .mockResolvedValueOnce({ ok: false, error: { code: 'dev-workbench/busy', message: '项目 a 正忙（busy）：分析、保存、收集、探活或移除尚未完成，请稍后重试。' } })
+        .mockImplementation(() => ok(assets('a')))
+      const { store } = fixture({ updateProposal } as Partial<WorkbenchRemote>)
+      await store.loadWorkspace()
+      await store.selectProject('a')
+      const saving = store.updateProposalStatus('PROP-1', 'accepted')
+      await vi.advanceTimersByTimeAsync(1500)
+      await expect(saving).resolves.toBe(true)
+      expect(updateProposal).toHaveBeenCalledTimes(2)
+      expect(store.getSnapshot().error).toBe('')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('surfaces a non-busy write failure immediately without retrying', async () => {
+    const updateProposal = vi.fn().mockResolvedValue({ ok: false, error: { code: 'dev-workbench/revision-conflict', message: '项目清单版本已过期，请刷新后重试。' } })
+    const { store } = fixture({ updateProposal } as Partial<WorkbenchRemote>)
+    await store.loadWorkspace()
+    await store.selectProject('a')
+    await expect(store.updateProposalStatus('PROP-1', 'accepted')).resolves.toBe(false)
+    expect(updateProposal).toHaveBeenCalledTimes(1)
+    expect(store.getSnapshot().error).toContain('版本已过期')
+  })
+
+  it('waits out a busy project lock recorded in the collection errors instead of reporting a failure', async () => {
+    // R3：宿主把项目写锁被占用记进收集结果的 errors 里（RPC 本身成功）；客户端要按结果重试，
+    // 而不是把「项目正忙」当成收集失败。
+    vi.useFakeTimers()
+    try {
+      const collect = vi.fn()
+        .mockResolvedValueOnce(ok({ items: [], errors: ['项目 a 正忙（busy）：分析、保存、收集、探活或移除尚未完成，请稍后重试。'] }))
+        .mockImplementation(() => ok({ items: [], errors: [] }))
+      const { store } = fixture({ collect } as Partial<WorkbenchRemote>)
+      await store.loadWorkspace()
+      const collecting = store.collect()
+      await vi.advanceTimersByTimeAsync(1500)
+      await collecting
+      expect(collect).toHaveBeenCalledTimes(2)
+      // 重试成功后等待提示必须撤掉，否则页面会留下过时的「项目正忙」。
+      expect(store.getSnapshot().notice).not.toContain('项目正忙')
+      expect(store.getSnapshot().error).toBe('')
+      expect(store.getSnapshot().collection?.value.errors).toEqual([])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('stops retrying a busy collection after eight attempts and keeps the recorded error', async () => {
+    // 锁一直不放时不能无限等：最多重试 8 次，之后把宿主记录的错误如实显示出来。
+    vi.useFakeTimers()
+    try {
+      const collect = vi.fn(() => Promise.resolve(ok({ items: [], errors: ['项目 a 正忙（busy）：分析、保存、收集、探活或移除尚未完成，请稍后重试。'] })))
+      const { store } = fixture({ collect } as Partial<WorkbenchRemote>)
+      await store.loadWorkspace()
+      const collecting = store.collect()
+      await vi.advanceTimersByTimeAsync(1200 * 8 + 200)
+      await collecting
+      expect(collect).toHaveBeenCalledTimes(8)
+      expect(store.getSnapshot().collection?.value.errors).toHaveLength(1)
+    } finally { vi.useRealTimers() }
   })
 
   it('shares concurrent cleanup attempts without losing the retained failure diagnostic', async () => {
@@ -537,6 +602,7 @@ describe('shared workbench read model', () => {
     expect(calls).toHaveLength(1)
     expect((calls[0] as { deleteFiles?: boolean }).deleteFiles).toBe(false)
     expect(store.getSnapshot().notice).toContain('全部项目文件')
+    expect(store.getSnapshot().noticeTone).toBe('success')
   })
   it('sends deleteFiles only when the operator ticks the destructive option', async () => {
     const calls: unknown[] = []
@@ -546,12 +612,30 @@ describe('shared workbench read model', () => {
     expect(await store.removeProject()).toBe(true)
     expect((calls[0] as { deleteFiles?: boolean }).deleteFiles).toBe(true)
     expect(store.getSnapshot().notice).toContain('本地项目目录已删除')
+    expect(store.getSnapshot().noticeTone).toBe('warning')
   })
   it('keeps the destructive option off for every newly opened removal dialog', async () => {
     const { store } = fixture()
     await store.loadWorkspace(); store.openProjectDialog('remove'); store.updateProjectDialog({ deleteFiles: true })
     store.closeProjectDialog(); store.openProjectDialog('remove')
     expect(store.getSnapshot().projectDialog?.deleteFiles).toBe(false)
+  })
+  it('removes the project named by the dialog without switching the current project', async () => {
+    const calls: unknown[] = []
+    const { store } = fixture({ removeProject: request => { calls.push(request); return ok({ ...workspace, projects: [workspace.projects[0]], revision: 'workspace-2' }) } })
+    await store.loadWorkspace()
+    expect(store.getSnapshot().filters.projectId).toBe('a')
+    // 行内移除：弹窗携带目标项目，当前项目保持不变。
+    store.openProjectDialog('remove', 'b')
+    expect(store.getSnapshot().projectDialog?.projectId).toBe('b')
+    expect(await store.removeProject()).toBe(true)
+    expect((calls[0] as { projectId?: string }).projectId).toBe('b')
+    expect(store.getSnapshot().filters.projectId).toBe('a')
+  })
+  it('refuses a removal dialog for a project that is not registered', async () => {
+    const { store } = fixture(); await store.loadWorkspace()
+    store.openProjectDialog('remove', 'missing')
+    expect(store.getSnapshot().projectDialog).toBeUndefined()
   })
   it('does not restore an old command or notice when a delayed start response belongs to a removed project', async () => {
     const pending = deferred<Awaited<ReturnType<WorkbenchRemote['start']>>>()

@@ -1,6 +1,7 @@
 """R10/R7 的模块分层回归：嵌套目录、父模块分组、路径不匹配与空层级。"""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -62,12 +63,17 @@ def module_project(tmp_path: Path, requirement_row: dict) -> Path:
 
 
 def run_lint(project: Path) -> subprocess.CompletedProcess:
+    # Windows 下子进程默认按 cp936 打印中文，父进程按 utf-8 解码会变成乱码：
+    # 强制子进程用 utf-8 输出，断言才对得上（与 test_product_docs.py 同口径）。
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
     return subprocess.run(
         [sys.executable, str(TOOLS), str(project)],
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
+        env=env,
     )
 
 

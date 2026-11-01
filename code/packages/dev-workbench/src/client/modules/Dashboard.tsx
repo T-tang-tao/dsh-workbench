@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react'
 import { ArrowRight, Compass, FolderKanban, TriangleAlert } from 'lucide-react'
-import { Empty, Loading, Metric, type ModuleProps, type Tone } from '../ui.js'
+import { Card, Empty, Loading, Metric, type ModuleProps, type Tone } from '../ui.js'
 import type { SectionId } from '../navigation.js'
+import { lifecycleOf } from '../projections.js'
 import { gateSummary, stageProgress, type StageAction, type StageState } from '../stages.js'
 
 /** 阶段卡里每个状态给一个短标签：只有「可跳过 / 待确认」需要文字说明，其余靠样式与顺序表达。 */
@@ -89,18 +90,25 @@ export function Dashboard({ store, state, navigate }: Pick<ModuleProps, 'store' 
   if (!projectId || !project) return <div className="twb-project-workbench">
     {state.loading.includes('project') || state.loading.includes('workspace')
       ? <Loading label="正在读取当前项目…" />
-      : <section className="twb-card"><Empty title="尚未选择项目" action={<button disabled={!state.workspace?.configured} onClick={() => store.openProjectInit()}>新建项目</button>}><p>请选择一个项目，或新建、接入项目。</p></Empty></section>}
+      : <Card body={false}><Empty title="尚未选择项目" action={<button disabled={!state.workspace?.configured} onClick={() => store.openProjectInit()}>新建项目</button>}><p>请选择一个项目，或新建、接入项目。</p></Empty></Card>}
   </div>
 
   const documentCount = documents?.documents.length
-  // 需求为空时直接引导到需求页。
+  // 需求口径：summary.requirements 只算基线（覆盖率分母），草稿不进基线但必须看得见——
+  // 否则阶段卡说「还有 N 条需求没有进入基线」时，同一页却写着「尚无需求 / 需求 0 条」。
   const requirementCount = count(summary?.requirements)
-  const requirementValue: React.ReactNode = requirementCount === 0 ? '尚无需求' : metricValue(requirementCount, '需求数量暂不可用')
-  const requirementNote = requirementCount === 0
+  const draftRequirements = degraded ? 0 : requirements.filter(row => lifecycleOf(row.status) === 'draft').length
+  const requirementLedger = degraded ? undefined : Math.max(summary?.requirements ?? 0, requirements.length)
+  const hasDrafts = !!draftRequirements && requirementLedger !== undefined
+  // 需求为空时直接引导到需求页。
+  const requirementValue: React.ReactNode = hasDrafts
+    ? metricValue(requirementLedger, '需求数量暂不可用')
+    : requirementCount === 0 ? '尚无需求' : metricValue(requirementCount, '需求数量暂不可用')
+  const requirementNote = !hasDrafts && requirementCount === 0
     ? '尚无需求，可前往需求列表创建或导入'
     : requirementCount === undefined || requirementCount === null || !assets?.summary
       ? '需求列表暂不可用'
-      : `基线 ${baselines} · 待评审启用 ${Math.max(requirements.length - baselines, 0)} · 验收标准覆盖 ${summary?.coveredAcceptanceCriteria}/${summary?.acceptanceCriteria}`
+      : `基线 ${baselines} · 待评审启用 ${Math.max(requirements.length - baselines, 0)}${hasDrafts ? '（草稿不计入基线）' : ''} · 验收标准覆盖 ${summary?.coveredAcceptanceCriteria}/${summary?.acceptanceCriteria}`
 
   return <div className="twb-project-workbench">
     <section className="twb-project-overview" aria-label="项目概览">
@@ -142,8 +150,7 @@ export function Dashboard({ store, state, navigate }: Pick<ModuleProps, 'store' 
       {!!assets?.warnings.length && <details className="twb-asset-warnings"><summary>数据读取提示 ({assets.warnings.length})</summary>{assets.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
     </>}
 
-    <section className="twb-card" aria-label="风险与待处理">
-      <div className="twb-section-head"><div><h2><TriangleAlert size={18} />风险与待处理</h2></div></div>
+    <Card label="风险与待处理" title="风险与待处理" icon={<TriangleAlert size={18} />}>
       {degraded
         ? <p className="twb-muted">当前项目数据读取失败，风险暂不可用。</p>
         : !summary
@@ -151,15 +158,14 @@ export function Dashboard({ store, state, navigate }: Pick<ModuleProps, 'store' 
           : !risks.length
             ? <p className="twb-muted">当前没有待处理风险。</p>
             : <ul className="twb-flags twb-risk-list">{risks.map(risk => <li key={risk.label}><button className="twb-link" onClick={() => drill(risk.page, !!risk.review)}>{risk.label}<ArrowRight size={13} /></button></li>)}</ul>}
-    </section>
+    </Card>
 
-    <section className="twb-card" aria-label="项目内容">
-      <div className="twb-section-head"><div><h2>项目内容</h2></div></div>
+    <Card label="项目内容" title="项目内容">
       <div className="twb-overview">
         <Metric label="产品文档" value={documentCount === undefined ? <Unknown title="项目文档暂不可用" /> : documentCount} note={documentCount === undefined ? '暂不可用' : `${documentCount} 篇文档`} tone={metricTone(documentCount, 'blue')} onClick={() => navigate('docs')} />
-        <Metric label="需求列表" value={requirementValue} note={requirementNote} tone={metricTone(requirementCount, 'purple')} onClick={() => navigate('requirements')} />
+        <Metric label="需求列表" value={requirementValue} note={requirementNote} tone={metricTone(hasDrafts ? requirementLedger : requirementCount, 'purple')} onClick={() => navigate('requirements')} />
         <Metric label="项目资料" value="查看" note="需求文档、表格与截图" tone="gray" onClick={() => navigate('files')} />
       </div>
-    </section>
+    </Card>
   </div>
 }

@@ -100,6 +100,13 @@ describe('Agent handoff', () => {
     expect(prompt).not.toContain('<项目ID>')
     expect(prompt).not.toContain('用户填写的项目名称')
   })
+  it('keeps asking until every init boundary is settled instead of freezing after one answer', () => {
+    const prompt = buildProjectInitPrompt({ workspaceRoot: 'C:/workspace', initId: 'init-ask', source: 'unsure', brief: '做个交易系统' })
+    expect(prompt).toContain('冻结草稿不等于问询结束')
+    expect(prompt).toContain('每轮只问 1 个关键问题')
+    expect(prompt).toContain('上述边界都定下且用户确认方案后')
+    expect(prompt).toContain('第一条需求草稿的标题与所属模块')
+  })
   it('uses the read-only project-init preset instead of the general testing preset', async () => {
     const events: unknown[] = []
     const services = {

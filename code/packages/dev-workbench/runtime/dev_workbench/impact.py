@@ -59,21 +59,23 @@ def _load(context) -> tuple[dict[str, Any], str]:
     raw = path.read_bytes() if path.exists() else b""
     content = load_data(path, {})
     if not isinstance(content, dict):
-        raise ValueError("impact asset must contain an object")
+        raise ValueError("影响分析资产（impact.json）必须是一个对象")
     for key in ("mappings", "analyses", "plans"):
         if not isinstance(content.get(key, []), list):
-            raise ValueError(f"impact.{key} must contain an array")
+            raise ValueError(f"影响分析资产的 {key} 必须是数组")
     if not isinstance(content.get("source", {}), dict):
-        raise ValueError("impact.source must contain an object")
+        raise ValueError("影响分析资产里的远端仓库配置必须是一个对象")
     state.update(content)
     state["source"] = {**_default(context)["source"], **content.get("source", {})}
     scan_path = _scan_path(context)
     if scan_path and scan_path.exists():
         scan = load_data(scan_path)
         if not isinstance(scan, dict):
-            raise ValueError("Host scan state must contain an object")
+            raise ValueError("宿主扫描状态必须是一个对象")
         state.update({key: scan[key] for key in _SCAN_FIELDS if key in scan})
-        raw += b"\0" + scan_path.read_bytes()
+    # revision 只覆盖用户可见的资产内容。宿主扫描游标(cursor/lastError)由后台写入，
+    # 若计入 revision，后台每完成一次每日检查都会让页面手里的 revision 失效，
+    # 用户随后点「保存配置」就会随机撞上 Impact revision conflict。
     return state, hashlib.sha256(raw).hexdigest() if raw else ""
 
 
@@ -129,11 +131,11 @@ def _locked(context, expected_revision: str = ""):
                 import fcntl
                 fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
-            raise ValueError("Impact asset is busy; retry after the current operation") from exc
+            raise ValueError("影响分析资产正忙（busy）：分析、保存或检查尚未完成，请稍后重试。") from exc
         try:
             state, revision = _load(context)
             if expected_revision and expected_revision != revision:
-                raise ValueError("Impact revision conflict; refresh before saving")
+                raise ValueError("影响分析版本冲突（revision conflict）：后台刚更新过数据，请刷新页面后重试保存。")
             yield state
         finally:
             stream.seek(0)
@@ -151,12 +153,12 @@ def impact_view(context) -> dict[str, Any]:
 
 def _source(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
-        raise ValueError("source must contain an object")
+        raise ValueError("远端仓库配置必须是一个对象")
     if any(key.lower() in {"token", "password", "secret", "authorization"} for key in value):
-        raise ValueError("Source accepts a credential reference only")
+        raise ValueError("远端仓库配置只接受凭据引用：令牌请在上方「加密令牌」区保存，不要写进仓库配置")
     url = value.get("url", "")
     if not isinstance(url, str) or not url.strip() or any(ord(char) < 32 for char in url):
-        raise ValueError("A remote HTTP/HTTPS Git URL is required")
+        raise ValueError("远端 Git URL 必填：请填写 HTTP/HTTPS 的远端仓库地址")
     url = url.strip()
     try:
         parsed = urlsplit(url)
@@ -164,22 +166,22 @@ def _source(value: Any) -> dict[str, Any]:
         if os.environ.get("dev_workbench_ALLOW_FILE_REMOTE") == "1":
             valid = valid or parsed.scheme == "file" and not parsed.netloc
         if not valid or parsed.username or parsed.password or parsed.query or parsed.fragment:
-            raise ValueError("invalid remote")
+            raise ValueError("远端仓库地址无效")
         parsed.port
     except ValueError as exc:
-        raise ValueError("Use a remote Git URL without embedded credentials or query parameters") from exc
+        raise ValueError("请使用不含内嵌账号、查询参数或锚点的远端 Git URL") from exc
     branch = value.get("branch", "main")
     if not isinstance(branch, str) or not branch or branch.startswith(("-", "/")) or branch.endswith(("/", ".", ".lock")) or re.search(r"[\s~^:?*\[\\\x00-\x1f]", branch) or any(part in branch for part in ("..", "@{", "//")):
-        raise ValueError("Invalid Git branch")
+        raise ValueError("跟踪分支不合法：不能为空、不能以 - 或 / 开头，也不能包含空格或 ~ ^ : ? * [ \\ 等字符")
     credential = value.get("credentialId", "")
     if not isinstance(credential, str) or len(credential) > 200 or any(ord(char) < 32 for char in credential):
-        raise ValueError("Invalid credential reference")
+        raise ValueError("凭据引用不合法")
     schedule = value.get("scheduleTime", "09:00")
     if not isinstance(schedule, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", schedule):
-        raise ValueError("scheduleTime must be HH:MM")
+        raise ValueError("每日检查时间必须是 HH:MM（例如 09:00）")
     enabled = value.get("scheduleEnabled", False)
     if not isinstance(enabled, bool):
-        raise ValueError("scheduleEnabled must be boolean")
+        raise ValueError("每日检查开关必须是布尔值")
     return {"url": url, "branch": branch, "credentialId": credential, "scheduleEnabled": enabled, "scheduleTime": schedule}
 
 
@@ -190,7 +192,7 @@ def _assets(context) -> dict[str, Any]:
     for field, rows in (("requirement_id", catalog.requirements), ("case_id", catalog.cases)):
         identities = [row.get(field) for row in rows]
         if len(identities) != len(set(identities)):
-            raise ValueError(f"Duplicate {field} prevents reliable impact analysis")
+            raise ValueError(f"{field} 存在重复编号，无法可靠分析影响范围")
     automatic = {str(row["case_id"]): str(catalog.case_module(row) or "") for row in catalog.cases if row.get("case_id")}
     relations = {str(row["case_id"]): {"apiIds": [], "requirementIds": row.get("requirement_ids", []), "manualCaseIds": row.get("functional_case_ids", [])}
                  for row in catalog.cases if row.get("case_id")}
@@ -203,7 +205,7 @@ def _assets(context) -> dict[str, Any]:
     else:
         automation = automation_view(context)
         if automation.get("errors"):
-            raise ValueError("Automation assets are invalid: " + "; ".join(automation["errors"]))
+            raise ValueError("自动化资产不合法，无法分析影响范围：" + "；".join(automation["errors"]))
         apis = {row["id"] for row in automation.get("apis", [])}
         api_modules = {row["id"]: row.get("module", "") for row in automation.get("apis", [])}
         for row in [*automation.get("apiCases", []), *automation.get("scenarios", [])]:
@@ -215,7 +217,7 @@ def _assets(context) -> dict[str, Any]:
     for identity, relation in relations.items():
         missing = (set(relation["requirementIds"]) - known_requirements) | (set(relation["manualCaseIds"]) - known_manual)
         if missing:
-            raise ValueError(f"{identity} contains missing asset references: {', '.join(sorted(missing))}")
+            raise ValueError(f"{identity} 引用了不存在的资产编号：{'、'.join(sorted(missing))}")
     return {"view": view, "automatic": automatic, "relations": relations, "apiModules": api_modules,
             "manual": {row["caseId"]: row["module"] for row in view["functionalCases"]},
             "moduleIds": {row["id"] for row in view["modules"]}, "requirementIds": {row["id"] for row in view["requirements"]},
@@ -226,7 +228,7 @@ def _ids(value: Any, label: str) -> list[str]:
     if value is None:
         return []
     if not isinstance(value, list) or any(not isinstance(item, str) or not item.strip() for item in value):
-        raise ValueError(f"{label} must contain IDs")
+        raise ValueError(f"{label} 必须是编号数组")
     return list(dict.fromkeys(item.strip() for item in value))
 
 
@@ -236,33 +238,46 @@ def _references(value: dict[str, Any], assets: dict[str, Any]) -> dict[str, list
         result[field] = _ids(value.get(field), field)
         missing = sorted(set(result[field]) - assets[field])
         if missing:
-            raise ValueError(f"Unknown {field}: {', '.join(missing)}")
+            raise ValueError(f"{field} 引用了不存在的编号：{'、'.join(missing)}")
     return result
 
 
 def _mappings(value: Any, assets: dict[str, Any]) -> list[dict[str, Any]]:
     if not isinstance(value, list):
-        raise ValueError("mappings must be an array")
+        raise ValueError("影响映射必须是 JSON 数组")
     result = []
     for row in value:
         if not isinstance(row, dict):
-            raise ValueError("Mapping must contain an object")
+            raise ValueError("影响映射的每一条规则必须是对象")
         pattern = row.get("pattern")
         if not isinstance(pattern, str) or not pattern.strip() or pattern.startswith(("/", "\\")) or ".." in pattern.split("/") or any(ord(char) < 32 for char in pattern):
-            raise ValueError("Mapping pattern must be a repository-relative glob")
+            raise ValueError("影响映射的路径规则必须是仓库内相对 glob（例如 src/auth/**）")
         references = _references(row, assets)
         if not any(references.values()):
-            raise ValueError("Mapping must reference a module, requirement, case or API")
+            raise ValueError("影响映射的每条规则至少要关联一个模块、需求、用例或接口")
         result.append({"pattern": pattern, **references})
     return result
 
 
 def configure_source(context, payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
-        raise ValueError("Configuration must contain an object")
+        raise ValueError("仓库配置必须是一个对象")
     assets = _assets(context)
     with _locked(context, payload.get("expectedRevision", "")) as state:
-        source = _source({**state["source"], **payload.get("source", {key: value for key, value in payload.items() if key in state["source"]})})
+        previous = state["source"]
+        if "source" in payload:
+            incoming = payload["source"]
+            if not isinstance(incoming, dict):
+                raise ValueError("远端仓库配置必须是一个对象")
+        else:
+            incoming = {key: value for key, value in payload.items() if key in previous}
+        merged = {**previous, **incoming}
+        if not merged.get("credentialId") and merged.get("url", "") == previous.get("url", ""):
+            # 页面保存仓库配置时不回传凭据引用（令牌只存在系统凭据库里）。
+            # 地址没变就沿用已绑定的凭据，否则每次「保存配置」都会把令牌绑定擦掉，
+            # 用户明明保存过令牌，分析却永远拿不到它。
+            merged["credentialId"] = previous.get("credentialId", "")
+        source = _source(merged)
         mappings = _mappings(payload.get("mappings", state["mappings"]), assets)
         if (source["url"], source["branch"]) != (state["source"]["url"], state["source"]["branch"]):
             state.update(cursor="", lastAttemptAt="", lastSuccessAt="", lastError="", warnings=[])
@@ -271,6 +286,22 @@ def configure_source(context, payload: dict[str, Any]) -> dict[str, Any]:
             # reference immediately so changing a repository cannot reuse it.
             source["credentialId"] = ""
         state.update(source=source, mappings=mappings)
+        _persist(context, state)
+    return impact_view(context)
+
+
+def bind_credential(context, credential_id: str) -> dict[str, Any]:
+    """把已存进系统凭据库的令牌引用记到仓库配置上。
+
+    令牌本身只存在系统凭据库里，资产里只留引用；没有这一步，分析时
+    读不到 token，远端私有仓库取不到内容。
+    """
+    if not isinstance(credential_id, str) or not credential_id.strip() or len(credential_id) > 200:
+        raise ValueError("凭据引用不合法")
+    with _locked(context) as state:
+        if not state["source"].get("url"):
+            raise ValueError("请先保存远端仓库配置，再保存该仓库的令牌")
+        state["source"] = {**state["source"], "credentialId": credential_id.strip()}
         _persist(context, state)
     return impact_view(context)
 
@@ -284,9 +315,9 @@ def _environment(token: str = "", url: str = "", username: str = "x-access-token
         configuration.append(("protocol.file.allow", "always"))
     if token:
         if not isinstance(token, str) or any(ord(char) < 32 for char in token):
-            raise ValueError("Invalid Git credential")
+            raise ValueError("Git 凭据不合法")
         if not isinstance(username, str) or any(ord(char) < 32 or char == ":" for char in username):
-            raise ValueError("Invalid Git credential username")
+            raise ValueError("Git 凭据用户名不合法")
         encoded = base64.b64encode(f"{username or 'x-access-token'}:{token}".encode()).decode("ascii")
         configuration.append((f"http.{url}.extraheader", f"Authorization: Basic {encoded}"))
     environment["GIT_CONFIG_COUNT"] = str(len(configuration))
@@ -300,7 +331,7 @@ def _git(cache: Path, arguments: list[str], environment: dict[str, str], allow_f
     process = subprocess.run(["git", "--git-dir", str(cache), *arguments], env=environment, capture_output=True, timeout=120)
     if process.returncode and not allow_failure:
         # Git errors may contain URLs/headers from remote servers; never persist them.
-        raise ValueError(f"Git {arguments[0]} failed (exit {process.returncode}); check remote access, credentials and branch")
+        raise ValueError(f"拉取远端仓库失败（git {arguments[0]} 退出码 {process.returncode}）：请检查仓库地址、凭据与跟踪分支")
     return process
 
 
@@ -390,7 +421,7 @@ def analyze(context, cache_root: str | Path, token: str = "", base: str = "", de
         try:
             source = _source(state["source"])
             if expected_remote and source["url"] != expected_remote:
-                raise ValueError("Repository configuration changed during analysis; refresh and retry")
+                raise ValueError("分析期间远端仓库配置已变化，请刷新后重试")
             assets = _assets(context)
             mappings = _mappings(state["mappings"], assets)
             environment = _environment(token, source["url"], username)
@@ -400,28 +431,28 @@ def analyze(context, cache_root: str | Path, token: str = "", base: str = "", de
             if not (cache / "HEAD").is_file():
                 initialized = subprocess.run(["git", "init", "--bare", "--template=", str(cache)], env=environment, capture_output=True, timeout=30)
                 if initialized.returncode:
-                    raise ValueError("Cannot initialize read-only Git cache")
+                    raise ValueError("无法初始化只读 Git 缓存目录")
             _git(cache, ["fetch", "--no-tags", "--no-recurse-submodules", source["url"], f"+refs/heads/{source['branch']}:refs/heads/analysis"], environment)
             head = _git(cache, ["rev-parse", "--verify", "refs/heads/analysis^{commit}"], environment).stdout.decode().strip()
             if not _SHA.fullmatch(head):
-                raise ValueError("Invalid Git head")
+                raise ValueError("远端返回的提交号不合法")
             baseline = base or state["cursor"]
             if baseline and not _SHA.fullmatch(baseline):
-                raise ValueError("Analysis base must be a full commit SHA")
+                raise ValueError("比较起点必须是完整的提交 SHA")
             warnings = []
             if not baseline:
                 parents = _git(cache, ["rev-list", "--parents", "-n", "1", head], environment).stdout.decode().split()[1:]
                 if not parents:
                     state.update(cursor=head, lastAttemptAt=attempted, lastSuccessAt=attempted, lastError="",
-                                 warnings=["Repository has one root commit; baseline established. A test plan will be created after new commits."])
+                                 warnings=["仓库只有一个根提交，已建立基线；产生新提交后会生成版本测试计划。"])
                     _persist(context, state)
                     return impact_view(context)
                 baseline = parents[0]
-                warnings.append("First analysis compares the latest commit with its first parent; choose an explicit base to analyze older history.")
+                warnings.append("首次分析以最新提交与其第一个父提交比较；要分析更早的历史，请指定比较起点。")
             if _git(cache, ["merge-base", "--is-ancestor", baseline, head], environment, allow_failure=True).returncode:
-                raise ValueError("Repository history changed or base is unavailable; select an explicit ancestor commit before re-analysis")
+                raise ValueError("仓库历史已变化或比较起点不可用；请先选择一个可用的祖先提交再分析")
             if baseline == head:
-                state.update(lastAttemptAt=attempted, lastSuccessAt=attempted, lastError="", warnings=["No new commits since the last successful analysis."])
+                state.update(lastAttemptAt=attempted, lastSuccessAt=attempted, lastError="", warnings=["上次成功分析之后没有新提交。"])
                 _persist(context, state)
                 return impact_view(context)
             existing = next((row for row in state["analyses"] if row["base"] == baseline and row["head"] == head and row["branch"] == source["branch"]), None)
@@ -446,7 +477,7 @@ def analyze(context, cache_root: str | Path, token: str = "", base: str = "", de
             analysis = {"id": "impact-" + uuid.uuid4().hex[:16], "base": baseline, "head": head, "branch": source["branch"], "createdAt": attempted,
                         "delayed": bool(delayed), "commits": commits, "files": files, "matches": matches, "unmapped": unmapped, "suggestions": [],
                         "diffPreview": diff_preview, "diffTruncated": diff_truncated,
-                        "summary": f"{len(commits)} commits, {len(files)} changed files, {len(unmapped)} files need Agent analysis",
+                        "summary": f"{len(commits)} 个提交、{len(files)} 个变更文件、{len(unmapped)} 个文件待 Agent 分析",
                         "status": "pending-agent" if unmapped else "complete"}
             analysis = _redact_remote(analysis, secrets)
             preview = analysis["diffPreview"].encode("utf-8")
@@ -470,22 +501,22 @@ def save_suggestions(context, analysis_id: str, suggestions: list[dict[str, Any]
     with _locked(context) as state:
         analysis = next((row for row in state["analyses"] if row["id"] == analysis_id), None)
         if not analysis:
-            raise ValueError("Unknown impact analysis")
+            raise ValueError("未找到该提交影响分析")
         plan = next((row for row in state["plans"] if row["analysisId"] == analysis_id), None)
         if plan and plan["status"] != "draft":
-            raise ValueError("Only draft plans accept Agent suggestions")
+            raise ValueError("只有草稿状态的版本测试计划可以接收 Agent 建议")
         if not isinstance(suggestions, list):
-            raise ValueError("suggestions must contain an array")
+            raise ValueError("Agent 建议必须是 JSON 数组")
         result, seen = [], set()
         for row in suggestions:
             if not isinstance(row, dict) or row.get("path") not in analysis["unmapped"] or row["path"] in seen:
-                raise ValueError("Suggestion must reference a unique unmapped changed file")
+                raise ValueError("每条 Agent 建议只能引用一个尚未关联的变更文件")
             rationale = row.get("rationale", "")
             if not isinstance(rationale, str) or not rationale.strip():
-                raise ValueError("Agent suggestion requires a rationale")
+                raise ValueError("Agent 建议必须填写理由")
             references = _references(row, assets)
             if not any(references.values()):
-                raise ValueError("Agent suggestion requires an asset reference")
+                raise ValueError("Agent 建议必须关联模块、需求、用例或接口")
             result.append({"path": row["path"], **_expand(references, assets), "source": "agent", "rationale": rationale.strip()})
             seen.add(row["path"])
         analysis["suggestions"] = result
@@ -500,38 +531,38 @@ def save_suggestions(context, analysis_id: str, suggestions: list[dict[str, Any]
 
 def save_plan(context, payload: dict[str, Any], expected_revision: str = "") -> dict[str, Any]:
     if not isinstance(payload, dict):
-        raise ValueError("Plan must contain an object")
+        raise ValueError("版本测试计划必须是一个对象")
     assets = _assets(context)
     with _locked(context, expected_revision or payload.get("expectedRevision", "")) as state:
         plan = next((row for row in state["plans"] if row["id"] == payload.get("id")), None)
         if not plan:
-            raise ValueError("Unknown test plan")
+            raise ValueError("未找到该版本测试计划")
         status = payload.get("status", plan["status"])
         if status not in {"draft", "reviewed", "archived"}:
-            raise ValueError("Invalid plan status")
+            raise ValueError("版本测试计划状态不合法")
         if plan["status"] == "archived" and status != "archived":
-            raise ValueError("Archived test plans cannot be reopened")
+            raise ValueError("已归档的版本测试计划不能重新开启")
         analysis = next((row for row in state["analyses"] if row["id"] == plan["analysisId"]), None)
         if status == "reviewed" and (not analysis or analysis["status"] != "complete"):
-            raise ValueError("Resolve unmapped code changes before reviewing the test plan")
+            raise ValueError("请先处理未关联的代码变更，再审阅版本测试计划")
         refs = _references({**plan, **payload}, assets)
         manual = _ids(payload.get("manualCaseIds", plan["manualCaseIds"]), "manualCaseIds")
         if set(manual) - set(assets["manual"]):
-            raise ValueError("Unknown manualCaseIds")
+            raise ValueError("手工功能用例编号不存在")
         if set(refs["caseIds"]) - set(assets["automatic"]):
-            raise ValueError("Plan caseIds must reference executable automation assets")
+            raise ValueError("计划里的自动化用例必须来自可执行的自动化资产")
         name, notes = payload.get("name", plan["name"]), payload.get("notes", plan["notes"])
         if not isinstance(name, str) or not name.strip() or not isinstance(notes, str):
-            raise ValueError("Plan name and notes must contain text")
+            raise ValueError("版本测试计划名称与备注必须包含文本")
         version = payload.get("version", plan["version"])
         if not isinstance(version, str) or not version.strip() or len(version.strip()) > 200:
-            raise ValueError("Plan version must contain 1 to 200 characters")
+            raise ValueError("版本号 version 必须为 1 至 200 个字符")
         version = version.strip()
         changed = (any(refs[field] != plan[field] for field in _ID_FIELDS)
                    or manual != plan["manualCaseIds"] or name.strip() != plan["name"]
                    or notes != plan["notes"] or version != plan["version"])
         if plan["status"] == "reviewed" and status == "reviewed" and changed:
-            raise ValueError("Plan content changed; save as draft and review it again")
+            raise ValueError("计划内容已变更：请先保存草稿，再重新审阅（review it again）")
         plan.update(**refs, manualCaseIds=manual, name=name.strip(), notes=notes, version=version, status=status)
         plan["reviewedAt"] = _now() if status == "reviewed" else ""
         _persist(context, state)

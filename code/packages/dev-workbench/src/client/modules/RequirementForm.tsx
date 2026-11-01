@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { FilePlus2, X } from 'lucide-react'
 import type { ModuleRow, RequirementRow } from '../../shared/api.js'
 import { REQUIREMENT_INTENT_MIN, matchDuplicateRequirements, requirementTask, type RequirementMode } from '../requirementTasks.js'
-import { ModuleSelect } from './ModuleSelect.js'
+import { ModuleSelect, governanceModules } from './ModuleSelect.js'
 import { Field, type ModuleProps } from '../ui.js'
 
 export interface RequirementDraft {
@@ -23,7 +23,8 @@ export interface RequirementFormInitial extends Partial<RequirementDraft> {
 }
 
 export function RequirementForm({ state, onAgent, onClose, initial }: Pick<ModuleProps, 'state' | 'onAgent'> & { onClose: () => void; initial: RequirementFormInitial }) {
-  const declarations: readonly ModuleRow[] = state.assets?.modules || []
+  // 目标模块只列 requirements.yaml 声明过的模块（含已声明但零需求的模块）。
+  const declarations: readonly ModuleRow[] = governanceModules(state.assets?.modules || [])
   const requirements: readonly RequirementRow[] = state.assets?.requirements || []
   const [draft, setDraft] = useState<RequirementDraft>(() => ({ mode: initial.mode, moduleId: initial.moduleId || '', moduleIsNew: false, intent: initial.intent || '', risk: initial.risk || 'medium', source: initial.source || '' }))
   const [newModule, setNewModule] = useState('')

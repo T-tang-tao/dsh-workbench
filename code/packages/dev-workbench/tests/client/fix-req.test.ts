@@ -1,0 +1,156 @@
+import React from 'react'
+import { readFileSync } from 'node:fs'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { buildAgentPrompt } from '../../src/client/agent.js'
+import type { AgentContext } from '../../src/client/agent.js'
+import { documentDisplayTitle } from '../../src/client/modules/ProductDocs.js'
+import { Feedback } from '../../src/client/modules/Feedback.js'
+import { Requirements } from '../../src/client/modules/Requirements.js'
+import type { ModuleProps } from '../../src/client/ui.js'
+import type { ViewFilter } from '../../src/client/store.js'
+import type { FeedbackRow, ModuleRow, RequirementRow } from '../../src/shared/api.js'
+
+/** 需求与反馈组件只用到 store 的这几个入口，替身保持最小。 */
+function fakeStore(filter: ViewFilter) {
+  return {
+    loadAssets: () => Promise.resolve(),
+    loadAutomation: () => Promise.resolve(),
+    viewFilter: () => filter,
+    setViewFilter: () => {},
+    selectCaseIds: () => Promise.resolve(true),
+    selectCaseIdsForRun: () => Promise.resolve(true),
+    updateFeedbackStatus: () => Promise.resolve(true),
+    createFeedback: () => Promise.resolve(true),
+    api: { listFiles: () => Promise.resolve({ files: [] }) },
+  } as unknown as ModuleProps['store']
+}
+const blankFilter: ViewFilter = { query: '', module: '', status: '', priority: '' }
+function fakeState(assets: unknown, loading: string[] = []) {
+  return {
+    assets, loading, filters: { projectId: 'demo' }, workspace: undefined, project: undefined,
+    automation: undefined, contextGeneration: 0, pendingFileCleanups: [], sections: {}, automationTab: 'api',
+  } as unknown as ModuleProps['state']
+}
+const moduleRow = (patch: Partial<ModuleRow> & Pick<ModuleRow, 'id'>): ModuleRow => ({
+  id: patch.id, name: patch.id, requirements: 0, coveredRequirements: 0, functionalCases: 0, automationCases: 0, implementedCases: 0, declared: true, ...patch,
+})
+const requirementRow = (patch: Partial<RequirementRow> & Pick<RequirementRow, 'id'>): RequirementRow => ({
+  id: patch.id, title: patch.id, description: '', module: 'auth', risk: '', status: 'draft', source: '',
+  caseIds: [], acceptanceCriteria: [], ...patch,
+})
+const feedbackRow = (patch: Partial<FeedbackRow> & Pick<FeedbackRow, 'id'>): FeedbackRow => ({
+  id: patch.id, title: patch.id, description: '描述内容足够长', module: 'auth', severity: 'medium', status: 'open', source: '', ...patch,
+})
+const renderRequirements = (requirements: RequirementRow[], modules: ModuleRow[], filter: ViewFilter = blankFilter) => renderToStaticMarkup(React.createElement(Requirements, {
+  store: fakeStore(filter), state: fakeState({ requirements, modules, functionalCases: [], changes: [] }), navigate: () => {}, onAgent: () => {},
+} as unknown as ModuleProps))
+
+describe('方案审阅交接 prompt（FB-20261031-011）', () => {
+  const proposal = { preset: 'requirement-engineer', proposal: true, mode: 'create', moduleId: 'auth', intent: '把登录失败提示改清楚', objective: '审阅方案：针对登录失败提示，判定应新增模块还是迭代现有模块，产出实施计划与影响范围', sources: [], expected: [] } as unknown as AgentContext
+  it('只读审阅不出现「写作模式：新建需求」，改说只读审阅并保留方案依据原文', () => {
+    const text = buildAgentPrompt(proposal)
+    expect(text).not.toContain('写作模式：新建需求')
+    expect(text).toContain('工作模式：只读方案审阅')
+    expect(text).toContain('方案依据（原始表述，不得改写）')
+    // 只读审阅时不再要求「新增条目一律 status: draft」，避免与实际动作冲突。
+    expect(text).not.toContain('新增条目一律 status: draft')
+  })
+  it('新建需求的写作模式与用户意图标签保持原样', () => {
+    const text = buildAgentPrompt({ preset: 'requirement-engineer', mode: 'create', moduleId: 'auth', intent: '把登录失败提示改清楚', objective: '把用户意图写成一条新需求', sources: [], expected: [] } as unknown as AgentContext)
+    expect(text).toContain('写作模式：新建需求')
+    expect(text).toContain('用户意图（原始表述，不得改写）')
+  })
+  it('拆解开发任务的写作模式不被 proposal 分支覆盖', () => {
+    const text = buildAgentPrompt({ preset: 'requirement-engineer', devTasks: true, objective: '拆解开发任务', sources: [], expected: [] } as unknown as AgentContext)
+    expect(text).toContain('写作模式：拆解开发任务')
+  })
+})
+
+describe('产品文档显示名（FB-026 相邻：缺 H1 的文档不再全部叫「产品文档」）', () => {
+  it('标题退化成文件名时补上所属目录', () => {
+    // 目录前缀的序号（01-）是排序用的，显示名去掉它。
+    expect(documentDisplayTitle('产品文档', 'docs/功能模块/01-需求管理/产品文档.md')).toBe('产品文档（需求管理）')
+    expect(documentDisplayTitle('产品文档', 'docs/功能模块/需求管理/产品文档.md')).toBe('产品文档（需求管理）')
+  })
+  it('有真实标题时原样显示', () => {
+    expect(documentDisplayTitle('需求管理与评审', 'docs/功能模块/01-需求管理/产品文档.md')).toBe('需求管理与评审')
+    expect(documentDisplayTitle('', 'docs/功能模块/01-需求管理/产品文档.md')).toBe('产品文档（需求管理）')
+  })
+})
+
+describe('问题反馈页（FB-059 / FB-060 / FB-069）', () => {
+  it('状态下拉只表达意向，未确认前不出现保存/取消，也不直接写库', () => {
+    const text = renderToStaticMarkup(React.createElement(Feedback, {
+      store: fakeStore(blankFilter), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1' })], modules: [moduleRow({ id: 'auth', requirements: 1 })] }), navigate: () => {}, onAgent: () => {},
+    } as unknown as ModuleProps))
+    expect(text).toContain('aria-label="选择反馈 FB-1 的新状态"')
+    expect(text).not.toContain('保存状态')
+    expect(text).not.toContain('取消反馈 FB-1 状态修改')
+  })
+  it('空态分「尚无使用反馈」与「筛选无匹配」两种，只有前者给新建入口', () => {
+    const empty = renderToStaticMarkup(React.createElement(Feedback, {
+      store: fakeStore(blankFilter), state: fakeState({ feedback: [], modules: [] }), navigate: () => {}, onAgent: () => {},
+    } as unknown as ModuleProps))
+    expect(empty).toContain('尚无使用反馈')
+    expect(empty).toContain('记录第一条反馈')
+    const noMatch = renderToStaticMarkup(React.createElement(Feedback, {
+      store: fakeStore({ ...blankFilter, query: 'zzz' }), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1' })], modules: [] }), navigate: () => {}, onAgent: () => {},
+    } as unknown as ModuleProps))
+    expect(noMatch).toContain('当前筛选没有匹配反馈')
+    expect(noMatch).not.toContain('记录第一条反馈')
+  })
+  it('未分组反馈交给需求 Agent 时不再猜目标模块', () => {
+    const source = readFileSync(new URL('../../src/client/modules/Feedback.tsx', import.meta.url), 'utf8')
+    expect(source).toContain("moduleId: item.module || ''")
+    expect(source).not.toContain('modules[0]?.id')
+  })
+})
+
+describe('需求列表页（FB-026 / FB-028 / FB-063 / FB-069）', () => {
+  it('active 需求的行按钮可访问名是「重新评审」而不是「评审并启用」', () => {
+    const text = renderRequirements([
+      requirementRow({ id: 'REQ-1', status: 'draft' }),
+      requirementRow({ id: 'REQ-2', status: 'active' }),
+    ], [moduleRow({ id: 'auth', requirements: 2, coveredRequirements: 2 })])
+    expect(text).toContain('aria-label="重新评审 REQ-2"')
+    expect(text).toContain('aria-label="评审并启用 REQ-1"')
+  })
+  it('只出现在用例 module 字段里的模块不进模块树与筛选下拉', () => {
+    const text = renderRequirements([requirementRow({ id: 'REQ-1' })], [
+      moduleRow({ id: 'auth', requirements: 1 }),
+      // 只在用例 module 字段里出现过、台账未声明：declared=false，即使有用例计数也不进导航。
+      moduleRow({ id: '文档 Agent 配置', automationCases: 2, implementedCases: 2, declared: false }),
+      moduleRow({ id: '尚未开工的模块' }),
+    ])
+    expect(text).toContain('auth')
+    expect(text).toContain('尚未开工的模块')
+    expect(text).not.toContain('文档 Agent 配置')
+  })
+  it('筛选无匹配时只给清空筛选的提示，不再给写需求按钮', () => {
+    const text = renderRequirements([requirementRow({ id: 'REQ-1' })], [moduleRow({ id: 'auth', requirements: 1 })], { ...blankFilter, query: 'zzz' })
+    expect(text).toContain('当前筛选没有匹配需求')
+    expect(text).toContain('清空筛选条件查看全部需求。')
+    // 卡头常驻「写需求」按钮，空态里不再重复给一个。
+    expect(text.split('>写需求<').length - 1).toBe(1)
+  })
+  it('0 需求时仍给写需求入口', () => {
+    const text = renderRequirements([], [])
+    expect(text).toContain('项目尚无需求')
+    expect(text.split('>写需求<').length - 1).toBe(2)
+  })
+  it('卡头描述只给数字，不重复页头目的', () => {
+    const source = readFileSync(new URL('../../src/client/modules/Requirements.tsx', import.meta.url), 'utf8')
+    expect(source).not.toContain('管理需求、验收标准与测试追踪。')
+    expect(source).toContain('待评审草稿')
+  })
+})
+
+describe('项目资料页（FB-062）', () => {
+  it('加载完成后先渲染表头，空态落在表体单元格里', () => {
+    const source = readFileSync(new URL('../../src/client/modules/ProjectFiles.tsx', import.meta.url), 'utf8')
+    expect(source).not.toContain('!visible.length ? <Empty')
+    expect(source).toContain('colSpan={6}')
+    expect(source).toContain('还没有项目资料')
+  })
+})

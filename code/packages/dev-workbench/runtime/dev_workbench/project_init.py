@@ -41,9 +41,10 @@ _CREDENTIAL_FRAGMENTS = (
     "token", "password", "passwd", "secret", "authorization",
     "privatekey", "apikey", "accesstoken", "refreshtoken",
 )
+# 初始化只做工程事务：不再有「生成需求草稿」阶段（FB-20261031-002）。
 PROGRESS_STAGES = (
     "validating-plan", "preparing-staging", "acquiring-code",
-    "creating-workspace", "generating-requirement", "handling-git",
+    "creating-workspace", "handling-git",
     "validating", "publishing", "registering", "completed",
 )
 STAGE_LABELS = {
@@ -51,7 +52,6 @@ STAGE_LABELS = {
     "preparing-staging": "准备暂存目录",
     "acquiring-code": "获取代码",
     "creating-workspace": "创建工作区",
-    "generating-requirement": "生成需求草稿",
     "handling-git": "处理 Git",
     "validating": "校验",
     "publishing": "发布",
@@ -447,25 +447,6 @@ def _validate_branch(value) -> str:
     return branch
 
 
-def _normalize_requirement(value, project_name: str) -> dict:
-    if value is None:
-        value = {}
-    value = _object(value, "requirementDraft")
-    title = _text(value.get("title") or f"{project_name} 初始需求", "requirementDraft.title", maximum=200, required=True)
-    description = _text(
-        value.get("description") or "项目初始化后待与用户确认业务目标、范围和可观测验收结果。",
-        "requirementDraft.description", maximum=4000,
-    )
-    module_id = _text(value.get("moduleId") or "general", "requirementDraft.moduleId", maximum=100, required=True)
-    if not _MODULE_RE.fullmatch(module_id):
-        raise ValueError("requirementDraft.moduleId contains unsupported characters")
-    acceptance = _text(
-        value.get("acceptance") or "待与用户确认可观测的验收结果",
-        "requirementDraft.acceptance", maximum=1000,
-    )
-    return {"title": title, "description": description, "moduleId": module_id, "acceptance": acceptance}
-
-
 def _publish_strategy_for(mode: str, acquisition: str, has_manifest: bool) -> str:
     """发布策略：register-only 只读登记；merge 只补缺失；publish 全新目录原子发布。"""
     if mode == "existing" and has_manifest:
@@ -631,6 +612,16 @@ def _normalize_draft(workspace_root: Path, source: dict, revision: str, data: di
         raise ValueError("verification must be a list of strings")
     verification = [_text(item, "verification[]", maximum=200, required=True) for item in verification]
 
+    # 首条需求草稿随计划一起冻结并原样回传：界面据此展示「初始化草稿」，
+    # 缺这一项会让计划的输出契约不成立（执行入口整段不渲染）。
+    requirement_draft_input = _object(source.get("requirementDraft") or {}, "requirementDraft")
+    requirement_draft = {
+        "title": _text(requirement_draft_input.get("title"), "requirementDraft.title", maximum=200),
+        "description": _text(requirement_draft_input.get("description"), "requirementDraft.description", maximum=2000),
+        "moduleId": _text(requirement_draft_input.get("moduleId"), "requirementDraft.moduleId", maximum=100),
+        "acceptance": _text(requirement_draft_input.get("acceptance"), "requirementDraft.acceptance", maximum=2000),
+    }
+
     return {
         "mode": mode,
         "projectId": project_id,
@@ -646,7 +637,7 @@ def _normalize_draft(workspace_root: Path, source: dict, revision: str, data: di
         "branch": branch,
         "localCodePath": str(local_code) if local_code else "",
         "sourceRepo": source_repo,
-        "requirementDraft": _normalize_requirement(source.get("requirementDraft"), name),
+        "requirementDraft": requirement_draft,
         "verification": verification,
         "existingManifest": bool(manifest),
         "manifestPath": str(manifest) if manifest else "",
@@ -812,7 +803,11 @@ def prepare_project_init(workspace, payload):
     init_id = _safe_init_id(init_id) if init_id else f"init-{uuid.uuid4().hex}"
     projects._available(manifest_path, data, draft["projectId"], Path(draft["assetsDir"]))
     detection = _plan_detection(draft)
-    warnings = _plan_warnings(draft, detection)
+    pending = _pending_decisions(draft_input, draft)
+    warnings = _plan_warnings(draft, detection) + [
+        f"「{item['label']}」未经你确认，暂用默认值 {item['value']}；如需变更请在方案里调整"
+        for item in pending
+    ]
     blockers = _plan_blockers(draft, detection)
     actions = _plan_actions(draft, detection)
     plan_core = {
@@ -824,6 +819,7 @@ def prepare_project_init(workspace, payload):
         "actions": actions,
         "warnings": warnings,
         "blockingIssues": blockers,
+        "pendingDecisions": pending,
         "createdAt": _now(),
     }
     digest = _digest(plan_core)
@@ -883,8 +879,24 @@ def cancel_project_init(workspace, payload):
     payload = _object(payload, "payload")
     init_id = _safe_init_id(payload.get("initId"))
     root, _, _, _ = _workspace_context(workspace)
-    state = _state_dir(root, init_id, create=True)
+    state = _state_dir(root, init_id)
     status_path = state / "status.json"
+    if not status_path.is_file():
+        # 方案还没冻结的会话没有 status.json；取消仍必须能终止会话（FB-20261031-007）：
+        # 这里补写一份终态 status.json，轮询与页面都拿到 cancelled，不留无法终止的空目录。
+        reached = _now()
+        status = {
+            "initId": init_id, "state": "cancelled", "stage": "cancelled",
+            "stages": list(PROGRESS_STAGES), "planDigest": "", "expectedRevision": "",
+            "updatedAt": reached, "cancelledAt": reached,
+            "error": "用户在方案确认前取消了初始化，未创建或修改任何项目文件", "cancelRequested": True,
+        }
+        try:
+            _state_dir(root, init_id, create=True)
+            _write_json(status_path, status)
+        except OSError:
+            pass
+        return status
     status = _read_json(status_path, "Initialization status")
     if status.get("state") in {"completed", "failed", "cancelled"}:
         return status
@@ -893,7 +905,8 @@ def cancel_project_init(workspace, payload):
     if status.get("state") == "prepared":
         status["state"] = "cancelled"
         status["stage"] = "cancelled"
-        status["error"] = "用户在执行前取消了初始化"
+        status["cancelledAt"] = status["updatedAt"]
+        status["error"] = "用户在执行前取消了初始化，未创建或修改任何项目文件"
     _write_json(status_path, status)
     return status
 
@@ -903,66 +916,45 @@ def _plan_digest(plan: dict) -> str:
     return _digest(core)
 
 
-def _requirement_record(draft: dict, project_id: str) -> tuple[str, dict]:
-    prefix = derive_prefix(project_id)
-    requirement_id = f"{prefix}-INIT-001"
-    payload = draft["requirementDraft"]
-    record = {
-        "requirement_id": requirement_id,
-        "title": payload["title"],
-        "description": payload["description"],
-        "module_id": payload["moduleId"],
-        "risk": "medium",
-        "status": "draft",
-        "source": "project-init",
-        "acceptance_criteria": [
-            {"ac_id": f"{requirement_id}-AC-01", "text": payload["acceptance"]}
-        ],
-    }
-    return requirement_id, record
+# 用户没作答、由系统按默认值补上的决定：必须在方案里标成「待定」，不能静默冻结（FB-20261031-005）。
+MODE_TEXT = {
+    "unified": "统一仓库项目",
+    "existing": "接入已有项目",
+    "remote-code-separate-docs": "远端代码 + 独立文档",
+}
+ACQUISITION_TEXT = {
+    "empty": "创建空代码目录",
+    "clone": "下载远端代码",
+    "local-existing": "引用本地已有代码",
+    "remote-only": "只登记远端仓库，不下载代码",
+}
+GIT_TEXT = {"init": "初始化独立仓库", "skip": "不初始化 Git", "preserve": "保持现有 Git 拓扑"}
 
 
-def _requirements_path(assets_dir: Path, manifest_path: Path) -> Path:
-    """需求台账路径以清单 assets.requirements 为准，不硬编码目录。"""
-    document = yaml.safe_load(manifest_path.read_bytes()) if manifest_path.is_file() else None
-    assets = document.get("assets") if isinstance(document, dict) and isinstance(document.get("assets"), dict) else {}
-    raw = assets.get("requirements")
-    if isinstance(raw, str) and raw.strip():
-        candidate = (assets_dir / raw.strip()).resolve()
-        try:
-            candidate.relative_to(assets_dir.resolve())
-        except ValueError as exc:
-            raise ValueError("assets.requirements 必须位于项目资产目录内") from exc
-        return candidate
-    return assets_dir / "docs" / "功能模块" / "requirements.yaml"
+def _pending_decisions(source: dict, draft: dict) -> list[dict]:
+    """列出未由用户确认、由默认值补上的决定；跳过的题必须留下「待定」痕迹。"""
+    pending: list[dict] = []
 
+    def note(key: str, label: str, value: str, *, relevant: bool = True) -> None:
+        if not relevant:
+            return
+        raw = source.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return
+        pending.append({"field": key, "label": label, "value": value})
 
-def _write_requirement_draft(assets_dir: Path, draft: dict, project_id: str) -> tuple[str, str]:
-    """Write the first requirement draft into the project's requirement ledger."""
-    requirement_id, record = _requirement_record(draft, project_id)
-    path = _requirements_path(assets_dir, assets_dir / MANIFEST_NAME)
-    if not path.is_file():
-        raise ValueError(f"需求台账不存在：{path}")
-    document = yaml.safe_load(path.read_bytes())
-    if not isinstance(document, dict):
-        raise ValueError("需求台账格式错误")
-    requirements = document.get("requirements")
-    if not isinstance(requirements, list):
-        requirements = []
-    if any(isinstance(item, dict) and item.get("requirement_id") == requirement_id for item in requirements):
-        return requirement_id, str(path)
-    requirements.append(record)
-    document["requirements"] = requirements
-    changes = document.get("changes")
-    if isinstance(changes, list):
-        changes.append({
-            "date": _now()[:10], "requirement_id": requirement_id, "actor": "project-init",
-            "action": "created", "from": "", "to": "draft",
-            "summary": record["title"],
-        })
-        document["changes"] = changes
-    write_yaml(path, document)
-    return requirement_id, str(path)
+    mode = draft["mode"]
+    acquisition = draft["acquisition"]
+    note("mode", "项目模式", MODE_TEXT.get(mode, mode))
+    note("acquisition", "代码获取方式", ACQUISITION_TEXT.get(acquisition, acquisition), relevant=mode != "existing")
+    note("projectGit", "项目 Git 策略", GIT_TEXT.get(draft["projectGit"], draft["projectGit"]), relevant=mode != "existing")
+    note("workspaceGit", "文档 Git 策略", GIT_TEXT.get(draft["workspaceGit"], draft["workspaceGit"]), relevant=mode != "existing")
+    note(
+        "branch", "分支",
+        draft["branch"] or "（默认分支）",
+        relevant=acquisition in {"clone", "remote-only"} or draft["projectGit"] == "init" or draft["workspaceGit"] == "init",
+    )
+    return pending
 
 
 def _clone_code(url: str, branch: str, target: Path) -> None:
@@ -978,11 +970,23 @@ def _clone_code(url: str, branch: str, target: Path) -> None:
         raise ValueError("克隆后的 origin 与计划中的远端不一致")
 
 
-def _git_init(path: Path) -> None:
-    result = _git(path, "init", timeout=60)
+def _git_init(path: Path, branch: str) -> None:
+    """按方案确认的分支初始化仓库，不沿用环境默认的 master（FB-20261031-015）。"""
+    result = _git(path, "init", "-b", branch, timeout=60)
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()
-        raise ValueError(f"git init 失败：{detail}")
+        # 老版本 Git 不支持 init -b：退化为 init + 改写 HEAD。
+        result = _git(path, "init", timeout=60)
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout or "").strip()
+            raise ValueError(f"git init 失败：{detail}")
+        head = _git(path, "symbolic-ref", "HEAD", f"refs/heads/{branch}", timeout=30)
+        if head.returncode != 0:
+            detail = (head.stderr or head.stdout or "").strip()
+            raise ValueError(f"git init 无法切换到方案确认的分支 {branch}：{detail}")
+    current = _git(path, "rev-parse", "--abbrev-ref", "HEAD", timeout=30)
+    actual = current.stdout.strip() if current.returncode == 0 else ""
+    if actual and actual != branch:
+        raise ValueError(f"git init 落在分支 {actual}，与方案确认的 {branch} 不一致")
 
 
 def _mkdir_and_record(path: Path, base: Path, created_dirs: list[str]) -> None:
@@ -1076,10 +1080,11 @@ def _project_manifest_patch(manifest_path: Path, draft: dict) -> None:
     write_yaml(manifest_path, manifest)
 
 
-def _stage_project(state_dir: Path, draft: dict) -> tuple[Path, Path]:
+def _stage_project(state_dir: Path, draft: dict, warnings: list[str] | None = None) -> tuple[Path, Path]:
     """Build the whole project on the same disk before anything is published."""
     from workbench.project import init_project
 
+    notes = warnings if warnings is not None else []
     stage = state_dir / "scratch" / "stage"
     if stage.exists():
         shutil.rmtree(stage)
@@ -1087,15 +1092,73 @@ def _stage_project(state_dir: Path, draft: dict) -> tuple[Path, Path]:
     assets = stage / "workspace"
     prefix = derive_prefix(draft["projectId"])
     init_project(None, assets, draft["projectId"], draft["name"], prefix, None, empty=True, project_root="..")
-    (stage / "README.md").write_text(
-        f"# {draft['name']}\n\n项目根目录。源码在 `code/`，工作台资产在 `workspace/`。\n", encoding="utf-8")
-    (stage / "AGENTS.md").write_text(
-        f"# {draft['name']} · 项目规则\n\n"
-        "- `code/`：源码与工程规则。\n"
-        "- `workspace/`：需求、方案、用例与测试资产。\n"
-        "- 需求写入 `workspace/docs/功能模块/requirements.yaml`，新增条目一律 `status: draft`。\n"
-        "- 不自动提交或推送；评审结论只能由人给出。\n", encoding="utf-8")
+    _write_conventions(stage, assets, draft, notes)
     return stage, assets
+
+
+CONVENTIONS_DIR = "projects/_template"
+PRODUCT_DOC_TEMPLATE = "docs/product-document.md"
+PRODUCT_DOC_TEMPLATE_NAME = "产品文档模板.md"
+
+
+def _package_templates() -> Path:
+    """`packages/dev-workbench/templates`，按包内位置解析，不依赖当前工作目录。"""
+    return Path(__file__).resolve().parents[2] / "templates"
+
+
+def _template_text(relative: str, values: dict[str, str]) -> str | None:
+    """读包内模板并替换占位；模板缺失返回 None，由调用方降级。"""
+    path = _package_templates() / relative
+    try:
+        raw = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return None
+    for key, value in values.items():
+        raw = raw.replace("{{" + key + "}}", value)
+    return raw
+
+
+_FRONT_MATTER_UPDATED_RE = re.compile(r"^updated:s*.*$", re.MULTILINE)
+
+
+def _stamp_front_matter(text: str) -> str:
+    """front matter 的 updated 一律写生成当天，模板里写死的日期不再生效（FB-20261031-039）。"""
+    today = datetime.now(timezone.utc).date().isoformat()
+    if not text.startswith("---"):
+        return text
+    head, separator, rest = text.partition("\n---")
+    if not separator:
+        return text
+    return _FRONT_MATTER_UPDATED_RE.sub(f"updated: {today}", head, count=1) + separator + rest
+
+
+def _write_conventions(stage: Path, assets: Path, draft: dict, warnings: list[str]) -> None:
+    """写项目约定三件套：README.md、AGENTS.md、资产目录下的产品文档模板。"""
+    # {{TODAY}} 用生成当天日期，模板里的 updated 不再写死未来日期（FB-20261031 模板 front matter 硬编码）。
+    values = {"PROJECT_NAME": draft["name"], "PROJECT_ID": draft["projectId"], "ASSETS_DIR": assets.name, "TODAY": datetime.now(timezone.utc).date().isoformat()}
+    fallbacks = {
+        "README.md": f"# {draft['name']}\n\n项目根目录。源码在 `code/`，工作台资产在 `workspace/`。\n",
+        "AGENTS.md": (
+            f"# {draft['name']} · 项目规则\n\n"
+            "- `code/`：源码与工程规则。\n"
+            "- `workspace/`：需求、方案、用例与测试资产。\n"
+            "- 需求写入 `workspace/docs/功能模块/requirements.yaml`，新增条目一律 `status: draft`。\n"
+            "- 不自动提交或推送；评审结论只能由人给出。\n"),
+    }
+    for name in ("README.md", "AGENTS.md"):
+        text = _template_text(f"{CONVENTIONS_DIR}/{name}", values)
+        if text is None:
+            text = fallbacks[name]
+            warnings.append(f"缺少项目约定模板 {CONVENTIONS_DIR}/{name}，已退化为最小正文")
+        (stage / name).write_text(_stamp_front_matter(text), encoding="utf-8")
+
+    source = _package_templates() / PRODUCT_DOC_TEMPLATE
+    destination = assets / "docs" / PRODUCT_DOC_TEMPLATE_NAME
+    if not source.is_file():
+        warnings.append(f"缺少产品文档模板 {PRODUCT_DOC_TEMPLATE}，未生成 {PRODUCT_DOC_TEMPLATE_NAME}")
+        return
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination)
 
 
 def execute_project_init(workspace, payload):
@@ -1152,12 +1215,14 @@ def _execute_project_init_locked(workspace, payload):
     assets_dir = Path(draft["assetsDir"])
     stage: Path | None = None
     staged_assets: Path | None = None
-    requirement_id = ""
-    requirement_path = ""
     completed_revision = expected_revision
     source_status = ""
     validations: list[dict] = []
-    not_executed: list[str] = []
+    # 初始化只做工程事务：需求台账保持空骨架，也不替用户做首次提交（FB-20261031-002/003）。
+    not_executed: list[str] = [
+        "未登记业务需求：需求台账保持空骨架，业务需求请进入项目后单独登记",
+        "未执行首次提交：初始化不创建 Git 提交，需要时请确认后自行提交",
+    ]
     warnings: list[str] = list(plan.get("warnings") or [])
     published_new = False
     manifest_restored = True
@@ -1187,8 +1252,8 @@ def _execute_project_init_locked(workspace, payload):
             "createdFiles": list(created),
             "sourceStatus": source_status,
             "gitStatus": {"project": _git_state(published_root), "assets": _git_state(assets_dir)},
-            "requirementId": requirement_id,
-            "requirementPath": requirement_path,
+            "requirementId": "",
+            "requirementPath": "",
             "validations": list(validations),
             "notExecuted": list(not_executed),
             "warnings": list(warnings),
@@ -1264,7 +1329,7 @@ def _execute_project_init_locked(workspace, payload):
         validations.append({"name": "暂存目录", "ok": True, "detail": str(scratch)})
 
         advance("acquiring-code")
-        stage, staged_assets = _stage_project(state, draft)
+        stage, staged_assets = _stage_project(state, draft, warnings)
         if draft["acquisition"] == "clone":
             _clone_code(draft["remoteUrl"], draft["branch"], stage / "code")
             source_status = f"已克隆 {draft['remoteUrl']}（{draft['branch']}）"
@@ -1284,20 +1349,12 @@ def _execute_project_init_locked(workspace, payload):
         _project_manifest_patch(staged_assets / MANIFEST_NAME, draft)
         validations.append({"name": "工作区骨架", "ok": True, "detail": str(staged_assets)})
 
-        advance("generating-requirement")
-        target_requirements = _requirements_path(assets_dir, assets_dir / MANIFEST_NAME)
-        if strategy == "merge" and target_requirements.is_file():
-            not_executed.append("目标项目已有需求台账，未写入初始化需求草稿")
-        else:
-            requirement_id, requirement_path = _write_requirement_draft(staged_assets, draft, draft["projectId"])
-            validations.append({"name": "需求草稿", "ok": True, "detail": requirement_id})
-
         advance("handling-git")
         if strategy == "publish":
             if draft["projectGit"] == "init" and not (stage / ".git").exists():
-                _git_init(stage)
+                _git_init(stage, draft["branch"])
             if draft["workspaceGit"] == "init" and not (staged_assets / ".git").exists():
-                _git_init(staged_assets)
+                _git_init(staged_assets, draft["branch"])
             if draft["projectGit"] != "init" and draft["workspaceGit"] != "init":
                 not_executed.append("未初始化 Git 仓库")
         elif strategy == "merge":
@@ -1306,7 +1363,7 @@ def _execute_project_init_locked(workspace, payload):
                 # Remember the repository before running git so a partial init is
                 # removed even when Git fails after creating .git.
                 created_git_repos.append(assets_dir / ".git")
-                _git_init(assets_dir)
+                _git_init(assets_dir, draft["branch"])
             else:
                 not_executed.append("未改动已有项目与文档目录的 Git 拓扑")
         else:
@@ -1325,9 +1382,14 @@ def _execute_project_init_locked(workspace, payload):
             for relative in ("README.md", "AGENTS.md"):
                 source = stage / relative
                 destination = published_root / relative
-                if source.is_file() and not destination.exists():
-                    shutil.copy2(source, destination)
-                    created.append(relative)
+                if not source.is_file():
+                    continue
+                if destination.exists():
+                    # 已有项目只补缺失骨架：用户写过的约定正文一律不动。
+                    warnings.append(f"已存在 {relative}，未覆盖")
+                    continue
+                shutil.copy2(source, destination)
+                created.append(relative)
             validations.append({"name": "发布", "ok": True, "detail": f"只补齐缺失文件：{published_root}"})
         else:
             target_existed = published_root.exists()
@@ -1347,17 +1409,11 @@ def _execute_project_init_locked(workspace, payload):
             published_new = True
             validations.append({"name": "发布", "ok": True, "detail": str(published_root)})
 
-        if requirement_path and staged_assets is not None:
-            requirement_path = str(
-                assets_dir / Path(requirement_path).relative_to(staged_assets)
-            )
-
         advance("registering")
         return finalize_registration()
     except InitCancelled as exc:
         if not registration_committed:
             rollback()
-        requirement_path = ""
         status["state"] = "cancelled"
         status["stage"] = "cancelled"
         status["error"] = str(exc)
@@ -1375,7 +1431,6 @@ def _execute_project_init_locked(workspace, payload):
     except Exception as exc:
         if not registration_committed:
             rollback()
-        requirement_path = ""
         status["state"] = "failed"
         status["stage"] = status.get("stage") or "validating-plan"
         status["error"] = str(exc)

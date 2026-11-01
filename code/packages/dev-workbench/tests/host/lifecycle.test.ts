@@ -9,7 +9,7 @@ it('waits for query process cleanup before the Host disposer closes its domain',
   const cleanup=new Promise<boolean>(resolve=>{release=()=>resolve(true)})
   const target={
     closing:false,queries:new Set<AbortController>(),queryCompletions:new Set<Promise<void>>(),
-    initialization:Promise.resolve(),manager:{close:vi.fn(async()=>{}),start:vi.fn()},domain:{close:vi.fn(async()=>{closed=true})},
+    initialization:Promise.resolve(),ready:async()=>{},manager:{close:vi.fn(async()=>{}),start:vi.fn()},domain:{close:vi.fn(async()=>{closed=true})},
     snapshot:()=>({workspaceRoot:'C:/workspace',pythonExecutable:'python',runtimeRoot:'C:/runtime'}),
     stateRoot:()=> 'C:/workspace/.dsh/dev-workbench/state',
     ctx:{subprocess:{resolveExecutable:async()=>'C:/Python/python.exe',spawn:(spec:{signal:AbortSignal})=>{
@@ -35,7 +35,7 @@ it.each(['false','throw'])('reports query cleanup returning %s and still stops t
   const cleanup=new Promise<void>(resolve=>{release=resolve})
   const target={
     closing:false,queries:new Set<AbortController>(),queryCompletions:new Set<Promise<unknown>>(),
-    initialization:Promise.resolve(),manager:{close:vi.fn(async()=>{})},domain:{close:vi.fn(async()=>{})},
+    initialization:Promise.resolve(),ready:async()=>{},manager:{close:vi.fn(async()=>{})},domain:{close:vi.fn(async()=>{})},
     snapshot:()=>({workspaceRoot:'C:/workspace',pythonExecutable:'python',runtimeRoot:'C:/runtime'}),
     stateRoot:()=> 'C:/workspace/.dsh/dev-workbench/state',
     ctx:{subprocess:{resolveExecutable:async()=>'C:/Python/python.exe',spawn:(spec:{signal:AbortSignal})=>{
@@ -61,7 +61,7 @@ it.each(['false','throw'])('reports query cleanup returning %s and still stops t
 it('keeps the storage domain open when formal task cleanup fails',async()=>{
   const target={
     closing:false,queries:new Set<AbortController>(),queryCompletions:new Set<Promise<unknown>>(),
-    initialization:Promise.resolve(),manager:{close:vi.fn(async()=>{throw new Error('Managed task cleanup incomplete')})},domain:{close:vi.fn(async()=>{})},
+    initialization:Promise.resolve(),ready:async()=>{},manager:{close:vi.fn(async()=>{throw new Error('Managed task cleanup incomplete')})},domain:{close:vi.fn(async()=>{})},
   }
   const close=TestWorkbench.prototype as unknown as {close:(this:typeof target)=>Promise<void>}
   await expect(close.close.call(target)).rejects.toThrow('Workbench shutdown incomplete')
@@ -76,7 +76,7 @@ it('keeps tracking subprocess cleanup after the last cached-query subscriber can
   const cache=new QueryCache()
   const target={
     closing:false,cache,queries:new Set<AbortController>(),queryCompletions:new Set<Promise<unknown>>(),
-    initialization:Promise.resolve(),manager:{close:vi.fn(async()=>{})},domain:{close:vi.fn(async()=>{})},
+    initialization:Promise.resolve(),ready:async()=>{},manager:{close:vi.fn(async()=>{})},domain:{close:vi.fn(async()=>{})},
     snapshot:()=>({workspaceRoot:'C:/workspace',pythonExecutable:'python',runtimeRoot:'C:/runtime'}),
     stateRoot:()=> 'C:/workspace/.dsh/dev-workbench/state',
     ctx:{subprocess:{resolveExecutable:async()=>'C:/Python/python.exe',spawn:(spec:{signal:AbortSignal})=>{

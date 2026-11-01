@@ -1,11 +1,24 @@
 import React, { useEffect, useState } from 'react'
 import { Bot, CheckCheck, GitCompareArrows, KeyRound, Play, Save } from 'lucide-react'
 import type { CredentialView, ImpactAnalysis, ImpactMapping, SourceConfig, VersionTestPlan } from '../../shared/api.js'
-import { value } from '../api.js'
+import { errorText, value } from '../api.js'
 import { Badge, Empty, Field, IdListField, Loading, Status, type ModuleProps } from '../ui.js'
 
 interface SourceDraft { source: SourceConfig; mappings: ImpactMapping[]; mappingsJson: string }
 const defaultSource: SourceConfig = { url: '', branch: 'main', credentialId: '', scheduleEnabled: false, scheduleTime: '09:00' }
+/** 表单就近校验：返回每个字段自己的错误文案，空串表示通过（DEL-03）。 */
+export function sourceDraftErrors(draft: SourceDraft): { url: string; branch: string; schedule: string; mappings: string } {
+  const url = draft.source.url.trim()
+  return {
+    url: !url ? '' : /^https?:\/\/\S+$/i.test(url) ? '' : '远端 Git URL 需要以 http:// 或 https:// 开头，且不能带空格。',
+    branch: draft.source.branch.trim() ? '' : '填写跟踪分支，例如 main。',
+    schedule: draft.source.scheduleEnabled && !/^\d{2}:\d{2}$/.test(draft.source.scheduleTime) ? '开启每日检查后需要填写检查时间。' : '',
+    mappings: (() => {
+      try { return Array.isArray(JSON.parse(draft.mappingsJson)) ? '' : '影响映射应为 JSON 数组，例如 [{"pattern":"src/**","moduleIds":["A1"]}]。' }
+      catch { return '影响映射格式有误，应为 JSON 数组。' }
+    })(),
+  }
+}
 
 export function Changes(props: ModuleProps) {
   const { store, state } = props
@@ -16,9 +29,28 @@ export function Changes(props: ModuleProps) {
   const [credential, setCredential] = useState<CredentialView>()
   const [savingCredential, setSavingCredential] = useState(false)
   const impact = state.impact; const projectId = state.filters.projectId
+  // impact.errors 里带一条 lastError 的副本：它已经由下方「上次更新检查未完成」单独展示，
+  // 同一句话在两块告警里各出现一次会让人以为是两个问题。
+  const checkErrors = (impact?.errors || []).filter(message => message !== impact?.lastError)
   const persistedUrl = impact?.source.url || ''
   const draftUrlIsPersisted = !!draft.source.url.trim() && draft.source.url.trim() === persistedUrl
+  // 改了 URL / 分支 / 检查计划 / 映射规则但还没点「保存配置」时，界面上要能看出来，
+  // 否则用户会以为改动已经生效，或者在令牌区看到「先保存当前仓库配置」而误判。
+  const unsaved = !!impact && (
+    draft.source.url.trim() !== persistedUrl ||
+    draft.source.branch.trim() !== (impact.source.branch || '') ||
+    !!draft.source.scheduleEnabled !== !!impact.source.scheduleEnabled ||
+    draft.source.scheduleTime !== (impact.source.scheduleTime || '') ||
+    draft.mappingsJson.trim() !== JSON.stringify(impact.mappings, null, 2).trim()
+  )
   useEffect(() => { void store.loadImpact() }, [store, projectId])
+  // 校验就近显示在字段旁：只把错误丢进页头横幅，用户得自己猜是哪个输入框的问题（DEL-03）。
+  const fieldErrors = sourceDraftErrors(draft)
+  const urlError = fieldErrors.url
+  const branchError = fieldErrors.branch
+  const scheduleError = fieldErrors.schedule
+  const mappingsError = fieldErrors.mappings
+  const blocking = urlError || branchError || scheduleError || mappingsError || (!draft.source.url.trim() ? '填写远端 Git URL 后才能保存。' : '')
   useEffect(() => {
     if (!impact) return
     const fresh = { source: impact.source, mappings: impact.mappings, mappingsJson: JSON.stringify(impact.mappings, null, 2) }
@@ -32,25 +64,32 @@ export function Changes(props: ModuleProps) {
   }, [store, projectId, persistedUrl])
   const change = (patch: Partial<SourceDraft>) => { const next = { ...draft, ...patch }; setDraft(next); store.saveEditorDraft('source-config', next) }
   const sourceChange = (patch: Partial<SourceConfig>) => { if (patch.url !== undefined && patch.url !== draft.source.url) { setToken(''); setUsername('') }; change({ source: { ...draft.source, ...patch } }) }
-  const saveConfig = async () => { try { const mappings: unknown = JSON.parse(draft.mappingsJson); if (!Array.isArray(mappings)) throw new Error('影响映射格式有误，应为 JSON 数组。'); if (await store.configureSource({ source: draft.source, mappings })) store.clearEditorDraft('source-config') } catch (error) { store.fail(error) } }
+  const parseMappings = (raw: string): unknown => {
+    // JSON.parse 的 SyntaxError 是英文原文（"Expected property name or '}' ..."），
+    // 直接冒到页面上会和同卡里其它中文校验混成两种语言，这里统一成本地文案。
+    try { return JSON.parse(raw) } catch { throw new Error('影响映射格式有误，应为 JSON 数组。') }
+  }
+  const saveConfig = async () => { try { const mappings = parseMappings(draft.mappingsJson); if (!Array.isArray(mappings)) throw new Error('影响映射格式有误，应为 JSON 数组。'); if (await store.configureSource({ source: draft.source, mappings })) store.clearEditorDraft('source-config') } catch (error) { store.fail(error) } }
   const saveCredential = async () => {
     if (!draftUrlIsPersisted) { store.fail(new Error('请先保存当前远端仓库配置，再保存该仓库的令牌。')); return }
     setSavingCredential(true)
     const savedProject = projectId; const savedUrl = persistedUrl
-    try { const result = await value(store.api.setRepositoryCredential({ projectId, remoteUrl: savedUrl, username, token })); if (store.getSnapshot().filters.projectId === savedProject && store.getSnapshot().impact?.source.url === savedUrl) { setCredential(result); setToken(''); setUsername(''); const current = store.editorDraft('source-config', draft); if (current.source.url.trim() === savedUrl) { const next = { ...current, source: { ...current.source, credentialId: result.credentialId } }; setDraft(next); store.saveEditorDraft('source-config', next) }; store.notify('令牌已加密保存；点击“保存配置”后生效。') } }
+    try { const result = await value(store.api.setRepositoryCredential({ projectId, remoteUrl: savedUrl, username, token })); if (store.getSnapshot().filters.projectId === savedProject && store.getSnapshot().impact?.source.url === savedUrl) { setCredential(result); setToken(''); setUsername(''); const current = store.editorDraft('source-config', draft); if (current.source.url.trim() === savedUrl) { const next = { ...current, source: { ...current.source, credentialId: result.credentialId } }; setDraft(next); store.saveEditorDraft('source-config', next) }; // 绑定令牌会推进 impact 的 revision；不刷新的话下一次「保存配置」会拿旧 expectedRevision 报版本冲突。
+        // 必须等新的 revision 到手再提示成功：只是发起刷新的话，用户立刻点「保存配置」仍会拿旧 expectedRevision 报版本冲突。
+        await store.loadImpact(true); store.notify('令牌已加密保存；点击“保存配置”后生效。') } }
     catch (error) { if (store.getSnapshot().filters.projectId === savedProject) store.fail(error) } finally { setSavingCredential(false) }
   }
   return <div className="twb-module">
-    <section className="twb-asset-section"><div className="twb-section-head"><div><h2><GitCompareArrows size={18} />远端代码仓库</h2><p>检查远端提交，生成影响分析和版本计划草稿。</p></div><button className="twb-primary" disabled={state.loading.includes('save-source')} onClick={() => { void saveConfig() }}><Save size={14} />保存配置</button></div><div className="twb-editor"><div className="twb-form-grid"><Field title="远端 Git URL"><input value={draft.source.url} onChange={event => sourceChange({ url: event.target.value })} placeholder="https://git.example.com/team/project.git" /></Field><Field title="跟踪分支"><input value={draft.source.branch} onChange={event => sourceChange({ branch: event.target.value })} /></Field><label className="twb-check"><input type="checkbox" checked={draft.source.scheduleEnabled} onChange={event => sourceChange({ scheduleEnabled: event.target.checked })} />每日检查更新</label><Field title="检查时间（本机时区）"><input type="time" value={draft.source.scheduleTime} onChange={event => sourceChange({ scheduleTime: event.target.value })} /></Field></div><p className="twb-muted">工作台运行期间会按时检查远端更新；关闭期间产生的提交会在下次启动后继续检查。</p><details className="twb-mapping-editor"><summary>影响映射（高级） · {impact?.mappings.length ?? 0} 条</summary><Field title="映射规则 JSON"><textarea spellCheck={false} rows={7} value={draft.mappingsJson} onChange={event => change({ mappingsJson: event.target.value })} placeholder={'[{"pattern":"src/auth/**","moduleIds":["auth"],"requirementIds":["REQ-1"],"caseIds":["CASE-1"],"apiIds":[]}]'} /></Field></details></div>
-      <div className="twb-credential"><div><h3><KeyRound size={15} />加密令牌</h3><p className={credential?.configured ? 'twb-tone-blue' : 'twb-muted'}>{!draftUrlIsPersisted ? '先保存当前仓库配置，再配置该仓库的令牌。' : credential?.message || (credential?.configured ? '已配置凭据' : '尚未配置独立令牌')}</p></div><Field title="Git 用户名"><input autoComplete="off" value={username} onChange={event => setUsername(event.target.value)} placeholder="用户名 / oauth2" /></Field><Field title="访问令牌"><input type="password" autoComplete="new-password" value={token} onChange={event => setToken(event.target.value)} placeholder="输入新令牌以保存或更新" /></Field><button disabled={!draftUrlIsPersisted || !token.trim() || savingCredential} onClick={() => { void saveCredential() }}><Save size={14} />保存令牌</button></div>
+    <section className="twb-asset-section"><div className="twb-section-head"><div><h2><GitCompareArrows size={18} />远端代码仓库</h2><p>检查远端提交，生成影响分析和版本计划草稿。</p></div><div className="twb-inline-actions">{!!blocking && <span className="twb-muted" role="status">{blocking}</span>}{unsaved && <span className="twb-tone-amber" role="status">有未保存的配置修改</span>}<button className="twb-primary" disabled={state.loading.includes('save-source') || !!blocking} onClick={() => { void saveConfig() }}><Save size={14} />保存配置</button></div></div><div className="twb-editor"><div className="twb-form-grid"><Field title="远端 Git URL"><input value={draft.source.url} aria-invalid={!!urlError} onChange={event => sourceChange({ url: event.target.value })} placeholder="https://git.example.com/team/project.git" />{!!urlError && <span className="twb-field-error" role="alert">{urlError}</span>}</Field><Field title="跟踪分支"><input value={draft.source.branch} aria-invalid={!!branchError} onChange={event => sourceChange({ branch: event.target.value })} />{!!branchError && <span className="twb-field-error" role="alert">{branchError}</span>}</Field><label className="twb-check"><input type="checkbox" checked={draft.source.scheduleEnabled} onChange={event => sourceChange({ scheduleEnabled: event.target.checked })} />每日检查更新</label><Field title="检查时间（本机时区）"><input type="time" value={draft.source.scheduleTime} aria-invalid={!!scheduleError} onChange={event => sourceChange({ scheduleTime: event.target.value })} />{!!scheduleError && <span className="twb-field-error" role="alert">{scheduleError}</span>}</Field></div><p className="twb-muted">工作台运行期间会按时检查远端更新；关闭期间产生的提交会在下次启动后继续检查。</p><details className="twb-mapping-editor"><summary>影响映射（高级） · {impact?.mappings.length ?? 0} 条</summary><Field title="映射规则 JSON"><textarea aria-label="映射规则 JSON" aria-invalid={!!mappingsError} spellCheck={false} rows={7} value={draft.mappingsJson} onChange={event => change({ mappingsJson: event.target.value })} placeholder={'[{"pattern":"src/auth/**","moduleIds":["auth"],"requirementIds":["REQ-1"],"caseIds":["CASE-1"],"apiIds":[]}]'} />{!!mappingsError && <span className="twb-field-error" role="alert">{mappingsError}</span>}</Field></details></div>
+      <div className="twb-credential"><div><h3><KeyRound size={15} />加密令牌</h3><p className={credential?.configured ? 'twb-tone-blue' : 'twb-muted'}>{!draftUrlIsPersisted ? '先保存当前仓库配置，再配置该仓库的令牌。' : credential?.message || (credential?.configured ? '已配置凭据' : '尚未配置独立令牌')}</p></div><Field title="Git 用户名"><input autoComplete="off" value={username} onChange={event => setUsername(event.target.value)} placeholder="用户名 / oauth2" /></Field><Field title="访问令牌"><input type="password" autoComplete="new-password" value={token} onChange={event => setToken(event.target.value)} placeholder="输入新令牌以保存或更新" /></Field><button disabled={!draftUrlIsPersisted || !token.trim() || savingCredential} title={!draftUrlIsPersisted ? '先保存仓库配置，再保存令牌。' : !token.trim() ? '先输入访问令牌。' : undefined} onClick={() => { void saveCredential() }}><Save size={14} />保存令牌</button></div>
       <div className="twb-analysis-toolbar"><Field title="比较起点（可选提交）"><input value={base} onChange={event => setBase(event.target.value)} placeholder={impact?.cursor ? impact.cursor.slice(0, 12) : '默认从当前跟踪范围开始'} /></Field><button className="twb-primary" disabled={!impact?.source.url || state.loading.includes('analyze')} onClick={() => { void store.analyzeChanges(base.trim() || undefined) }}><Play size={14} />{state.loading.includes('analyze') ? '正在分析…' : '手动分析'}</button><div className="twb-scan-status"><span>上次检查 {impact?.lastSuccessAt || '尚未分析'}</span><code>当前进度 {impact?.cursor?.slice(0, 12) || '未建立'}</code></div></div>
-      {!!impact?.lastError && <div className="twb-alert"><strong>上次更新检查未完成</strong><p>{impact.lastError}</p></div>}
+      {!!impact?.lastError && <div className="twb-alert"><strong>上次更新检查未完成</strong><p>{errorText(impact.lastError)}</p></div>}
     </section>
     {!impact && state.loading.includes('impact') ? <Loading label="正在读取代码分析与测试计划…" /> : <>
       <section className="twb-asset-section"><div className="twb-section-head"><h2>提交影响分析</h2><span className="twb-muted">{impact?.analyses.length ?? 0} 次分析</span></div>{!impact?.analyses.length ? <Empty title="尚无提交分析"><p>保存仓库配置后开始分析，或开启每日检查。</p></Empty> : <div className="twb-object-list">{impact.analyses.map(analysis => <Analysis key={analysis.id} analysis={analysis} {...props} />)}</div>}</section>
       <Plans {...props} />
     </>}
-    {!!impact?.errors.length && <div className="twb-alert" role="alert"><strong>数据检查问题</strong>{impact.errors.map((message, index) => <p key={index}>{message}</p>)}</div>}
+    {!!checkErrors.length && <div className="twb-alert" role="alert"><strong>数据检查问题</strong>{checkErrors.map((message, index) => <p key={index}>{message}</p>)}</div>}
     {!!impact?.warnings.length && <details className="twb-asset-warnings"><summary>检查提示 ({impact.warnings.length})</summary>{impact.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
   </div>
 }

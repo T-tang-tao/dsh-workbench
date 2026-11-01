@@ -7,6 +7,9 @@ export function moduleLeaf(id: string): string { return id.split('/').filter(Boo
 export function isGroupModule(modules: readonly ModuleRow[], id: string): boolean { return modules.some(row => row.id.startsWith(id + '/')) }
 export function sortModules(modules: readonly ModuleRow[]): ModuleRow[] { return [...modules].sort((left, right) => left.id.localeCompare(right.id, 'zh-Hans-CN')) }
 
+/** 治理模块：只有 requirements.yaml 声明过的模块进模块树、模块筛选与需求录入下拉（workbench.md「模块 ID 与模块目录」）。 */
+export function governanceModules(modules: readonly ModuleRow[]): ModuleRow[] { return modules.filter(row => row.declared !== false) }
+
 /** 层级模块下拉：父模块标注「（分组）」，子模块用全角空格缩进；可附带「新建模块」哨兵。 */
 export function ModuleSelect({ modules, value, onChange, ariaLabel, emptyLabel, allowNew = false, newLabel = '＋ 新建模块…' }: {
   modules: readonly ModuleRow[]

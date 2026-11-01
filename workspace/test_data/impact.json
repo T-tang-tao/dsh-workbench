@@ -2,9 +2,9 @@
   "source": {
     "url": "https://github.com/T-tang-tao/dsh-workbench.git",
     "branch": "master",
-    "credentialId": "",
+    "credentialId": "dsh-dev-workbench/e8abd2d0e1b37afb5ff3e37e57707efa309d551053c1824b7a10a18fafd9936d",
     "scheduleEnabled": false,
-    "scheduleTime": "09:00"
+    "scheduleTime": "11:15"
   },
   "mappings": [],
   "analyses": [],

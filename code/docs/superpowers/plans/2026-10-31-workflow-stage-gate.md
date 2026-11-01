@@ -384,3 +384,84 @@ M1/M2/M3 唯一没有真实运行过的链路是「评审并启用」（需求 d
 ### 遗留
 - 没有项目级开关的变更留痕。
 - 阶段门「方案与开发」在 `none` 下只显示 skipped，尚未验证「全部需求已基线 + 项目 none」时能直接落到「功能用例」的真实页面（单测已覆盖，页面未造该场景数据）。
+
+
+## 十六、M8 交付记录：方案与开发任务页卡片层级与文案收口（2026-10-31）
+
+用户反馈（m01834）：「方案的开发任务，这个 UI 这个页面有几个卡片。有那个，没有那个 I 显示不好，没有 Padding……还有一些过渡性的防御性注释在 UI 里面展示就很奇怪……UI 上的功能它还还要解释一遍，很奇怪。优化一下。」这是 §五 里程碑之外的体验收口，不改主流程判定、不动阶段门与资产口径。
+
+### 文件级交付
+| 文件 | 改动 |
+| --- | --- |
+| `src/client/modules/DevTasks.tsx` | 整页外层卡删除，改 `.twb-module` + `.twb-workspace-grid`；左列 `.twb-stack`（三张来源卡）；右侧 `.twb-card` = section-head + card-body + 主按钮；删除「选择要带入…」三处、「可选择要包含…未选择时包含全部可用来源。」与重复页头标题 |
+| `src/client/modules/Proposals.tsx` | section-head 只留「N 条方案 · M 条待处理」；Empty 去掉「针对需求或反馈发起方案审阅。」；新建方案弹窗去掉填写说明 |
+| `src/client/styles.css` | 新增 `.twb-card-body`（`padding:14px 16px`、`gap:12px`）与 `.twb-stack`（`gap:16px`） |
+| `tests/client/modules.test.ts` | 方案页断言改计数 + 说明句消失；新增「开发任务页只有一层带留白的卡片」用例（卡片数 4 / 空态 1 / 三句文案不出现） |
+| `docs/modules/workbench.md` | 「UI 文案与信息层级（2026-10-30）」补「卡片与版式（2026-10-31）」段 |
+
+### 与计划的偏差
+- 阶段卡、导航、需求状态在这个假想主流程之外没有变化——M8 只改版式与文案，不新增状态、不新增 Host 端点，也不需要 `server` 侧改动（Python 与 `lib/host.js` 未变）。
+- 原以为「卡片没 padding」要给 `.twb-card` 加内边距，实测后否掉：加内边距会让 `.twb-object-list` 行与 section-head 的分隔线内缩错位，改为正文容器 `.twb-card-body` 承担留白。
+
+### 验证
+- `pnpm verify`（cwd `code/`）exit 0：28 files / 299 tests（M6 为 298），build + check-client 通过。
+- `pnpm pack:plugin` + `node tools/check-package.mjs`：246 files, 10 Skills, 0 errors；重装后 `lib/client.js` SHA256 `1C28D7C2545B8F24F4DC911BE924C8963170CA651767696F9F88187E4D0BA4C0`、`lib/host.js` `9A1FAAC1C620037BFCB3407D751336D95E0BE8467EB1730889115C8BF38B1207`（与包内一致）。
+- 真实 Web 几何：4 张 `.twb-card`（三张来源卡 x=296 w=920 y=156/307/421、aside x=1236 w=308）；`.twb-card-body` padding 全为「14px 16px」；`.twb-stack` 相邻间距 16 / 16（改前 0）；嵌套卡计数 0；`pageerror` 0。
+
+### 遗留
+- 其他页面（需求列表、测试用例、代码变更）仍是外层卡包内层卡，未统一到 `.twb-stack`；规格已定约定，逐页收口另开任务。
+- 窄屏未重新截图复核。
+
+## 十七、M9 交付记录：全站卡片统一与通用 Card 组件（2026-10-31）
+
+用户诉求：方案页卡片大小与内边距不一，需求页 padding 也怪；要求全站卡片风格统一，并给出通用卡片组件，避免每次开发 UI 都不一致。
+
+### 文件级交付
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/client/ui.tsx` | 新增 `Card`（`title` / `icon` / `description` / `actions` / `label` / `body`），正文默认 `.twb-card-body` |
+| `src/client/modules/Dashboard.tsx` | 「风险与待处理」「项目内容」改用 `Card`；空态用 `Card body={false}` |
+| `src/client/styles.css` | 「卡片尺度统一（2026-10-31）」段：三条兜底内距规则、`.twb-tree-panel` 卡化、`.twb-doc-split` 内距令牌化、29 处页面带内距换令牌、`.twb-asset-section` 去掉 `margin-bottom` 并给 `.twb-module > [role="tabpanel"]` 加 `gap` |
+| `tests/client/card.test.ts` | 新增 7 条：Card 结构、共用外观规则、内距令牌、无页面把 section-head 左右内距归零 |
+| `tests/client/modules.test.ts` | 新增概览两张卡的结构断言 |
+
+### 与计划的偏差
+- 计划只要求 `.twb-card` 内的正文有统一留白；实测发现更普遍的病灶是 20px / 16px 两套内距与「只包一层的卡」混用，于是把页面带内距整体收敛到四个令牌，并补一条兜底规则让直接子元素自动获得卡内距。
+- `.twb-asset-section` 原先自带 `margin-bottom` 与容器 `gap` 叠加，导致「交付」页卡间距 40px 而「接口与场景」页 20px；改为只由容器 `gap` 决定。
+- `.twb-environment` 子卡保留 15px 内距（其标题与下方内容同为 15px，是对称设计），未强行统一到 16px。
+
+### 验证证据
+- `pnpm verify`（cwd `code/`）exit 0：29 files / 315 tests（M8 为 28/299）。
+- `pnpm pack:plugin` + `node tools/check-package.mjs`：246 files, 10 Skills, 0 errors。
+- 安装包与产物一致：`lib/client.js` 3451AF15AC0D650B67D5837A0D688E57FE2BB8503C7210229562EC6BECA8EF46。
+- 真实 Web：16 个页面 `low-inset=0`；接口与场景卡间距 `[20]`、交付 `[20, 20]`（修正前 `[40, 40]`）；标题 inset `15 / 17`；pageerror 0。
+
+### 未做
+- 窄屏未逐页复核。
+- 仍有页面用 `.twb-card` 之外的老结构（如测试执行的多卡直排）未迁到 `Card` 组件；规格已定为新增页面统一走 `Card`，存量逐页迁移另开任务。
+
+## 十八、M10 交付记录：折叠导航竖排叠字与全站文字重叠审计（2026-10-31）
+
+用户诉求（m02175）：需求页左栏折叠后文字叠在一起。
+
+### 文件级交付
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/client/styles.css` | 折叠态专用四条规则（面板清内距 + `overflow:hidden`、标题撑满居中、折叠态隐藏标题、标题 nowrap + 省略号） |
+| `tests/client/card.test.ts` | 新增 1 条折叠态叠字回归断言（含规则顺序） |
+| `docs/modules/workbench.md` | 「UI 文案与信息层级」下新增「折叠态导航条（2026-10-31）」 |
+
+### 与计划的偏差
+- 原计划在 JSX 里 `{!treeCollapsed && <span>业务模块</span>}` 让折叠态没有这段文字；实测 CSS 方案更灵活（单列窄屏时仍是同一个组件），最终 JSX 不动、全部由 CSS 承担。
+- 计划里的 `@container` 条件隐藏被删除：容器查询按 `workbench-viewport` 匹配，1100 视口不触发，等于没写。
+
+### 验证证据
+- `pnpm verify` exit 0：29 files / 316 tests。
+- `pnpm pack:plugin` + `check-package`：246 files / 10 Skills / 0 errors；`lib/client.js` = BFADDEDDFA3383CDF35AF3A1C39243768F7DF73579040DD201410C9910A8AE4E。
+- 折叠条实测 `scrollWidth 42 == clientWidth 42`（修复前 62）、面板内可见文字 0、按钮居中在面板内；展开态三宽度无重叠。
+- 全站审计：15 页 × 2 视口，`overlapHits` 全 0、`pageerrors` 空。
+
+### 未做
+- 未覆盖页面内部深层滚动位置；窄屏 <1100px 未逐页复核。

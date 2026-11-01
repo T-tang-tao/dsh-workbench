@@ -93,7 +93,7 @@ def make_existing_manifest_project(root: Path, project_id: str = "existing") -> 
     return project_root
 
 
-def test_unified_creation_registers_last_and_returns_live_requirement_path(workspace: Path):
+def test_unified_creation_registers_last_and_leaves_requirement_ledger_empty(workspace: Path):
     prepared = prepare(
         workspace,
         "unified-1",
@@ -119,14 +119,47 @@ def test_unified_creation_registers_last_and_returns_live_requirement_path(works
     assert not (assets_dir / ".git").exists()
     assert (project_root / "code" / "README.md").is_file()
     assert (assets_dir / "TEST_PROJECT.yaml").is_file()
-    assert result["requirementId"] == "DEMO-INIT-001"
-    requirement_path = Path(result["requirementPath"])
-    assert requirement_path.is_file()
-    assert requirement_path.is_relative_to(assets_dir)
-    assert ".dev-workbench" not in requirement_path.parts
-    requirements = yaml.safe_load(requirement_path.read_text(encoding="utf-8"))
-    assert requirements["requirements"][0]["status"] == "draft"
+    # FB-20261031-002：初始化只做工程事务，需求台账保持空骨架。
+    assert result["requirementId"] == ""
+    assert result["requirementPath"] == ""
+    requirements_path = assets_dir / "docs" / "功能模块" / "requirements.yaml"
+    requirements = yaml.safe_load(requirements_path.read_text(encoding="utf-8"))
+    assert requirements["requirements"] == []
+    assert any("业务需求请进入项目后单独登记" in item for item in result["notExecuted"])
+    # FB-20261031-003：首次提交未执行，必须如实写进未执行项。
+    assert any(item.startswith("未执行首次提交") for item in result["notExecuted"])
+    # FB-20261031-015：git init 分支必须落在方案确认的 main。
+    assert (project_root / ".git" / "HEAD").read_text(encoding="utf-8").strip() == "ref: refs/heads/main"
     assert not (workspace / ".dev-workbench" / "project-init" / "unified-1" / "scratch").exists()
+
+
+def test_plan_carries_requirement_draft_for_panel_and_status(workspace: Path):
+    # CORE-01：计划的输出契约要求 draft.requirementDraft 必填，缺这一项时
+    # 宿主会拒绝工具结果（missing required property），页面拿不到 planDigest 就不再渲染执行入口。
+    draft = {
+        "title": "初始化后的首条需求",
+        "description": "验证草稿随计划一起冻结",
+        "moduleId": "M1",
+        "acceptance": "给定工作台，当初始化完成，则首条需求草稿可见",
+    }
+    prepared = prepare(
+        workspace,
+        "draft-1",
+        mode="unified",
+        acquisition="empty",
+        requirementDraft=draft,
+    )
+    assert prepared["plan"]["draft"]["requirementDraft"] == draft
+    assert prepared["draft"]["requirementDraft"] == draft
+
+    status = get_project_init_status(workspace, {"initId": "draft-1"})
+    assert status["plan"]["draft"]["requirementDraft"] == draft
+
+    # 未提供草稿时字段仍然存在（空串），保证输出契约始终成立。
+    bare = prepare(workspace, "draft-2", mode="unified", acquisition="empty", projectId="demo2")
+    assert bare["plan"]["draft"]["requirementDraft"] == {
+        "title": "", "description": "", "moduleId": "", "acceptance": "",
+    }
 
 
 def test_existing_manifest_is_read_only_registration(workspace: Path):
@@ -173,7 +206,9 @@ def test_existing_project_without_manifest_only_adds_missing_skeleton(workspace:
     assert (project_root / "README.md").read_text(encoding="utf-8") == "user readme\n"
     assert (project_root / "AGENTS.md").is_file()
     assert (project_root / "workspace" / "TEST_PROJECT.yaml").is_file()
-    assert Path(result["requirementPath"]).is_file()
+    assert result["requirementPath"] == ""
+    legacy_requirements = project_root / "workspace" / "docs" / "功能模块" / "requirements.yaml"
+    assert yaml.safe_load(legacy_requirements.read_text(encoding="utf-8"))["requirements"] == []
     assert "code/main.py" not in result["createdFiles"]
 
 
@@ -200,7 +235,10 @@ def test_clone_creates_separate_code_and_document_git_repositories(workspace: Pa
     assert not (project_root / ".git").exists()
     assert (assets_dir / ".git").is_dir()
     assert "已克隆" in result["sourceStatus"]
-    assert Path(result["requirementPath"]).is_file()
+    assert result["requirementPath"] == ""
+    clone_requirements = assets_dir / "docs" / "功能模块" / "requirements.yaml"
+    assert yaml.safe_load(clone_requirements.read_text(encoding="utf-8"))["requirements"] == []
+    assert (assets_dir / ".git" / "HEAD").read_text(encoding="utf-8").strip() == "ref: refs/heads/main"
 
 
 def test_missing_clone_branch_does_not_register_or_leave_staging(workspace: Path, tmp_path: Path):
@@ -682,3 +720,63 @@ def test_same_init_execution_is_serialized_and_idempotent(
     assert results[0]["state"] == "completed"
     assert results[0]["registered"] is True
     assert registered_ids(workspace) == ["demo"]
+
+
+def test_conventions_come_from_the_packaged_templates(workspace: Path):
+    prepared = prepare(workspace, "conventions-templates", mode="unified", acquisition="empty")
+
+    result = execute(workspace, prepared)
+
+    project_root = Path(result["projectRoot"])
+    assets_dir = Path(result["assetsDir"])
+    with (project_init._package_templates() / "projects/_template/README.md").open(encoding="utf-8-sig") as stream:
+        readme_template = stream.read()
+    assert result["state"] == "completed"
+    readme = (project_root / "README.md").read_text(encoding="utf-8")
+    agents = (project_root / "AGENTS.md").read_text(encoding="utf-8")
+    # 三份约定文件都生成，且占位全部替换成真实项目名 / 项目 ID / 资产目录名。
+    assert (project_root / "README.md").is_file() and (project_root / "AGENTS.md").is_file()
+    assert (assets_dir / "docs" / "产品文档模板.md").is_file()
+    for text in (readme, agents):
+        assert "{{PROJECT_NAME}}" not in text and "{{PROJECT_ID}}" not in text and "{{ASSETS_DIR}}" not in text
+        assert "Demo" in text and "demo" in text
+    assert "项目约定" in readme and readme != readme_template
+    assert (assets_dir / "docs" / "产品文档模板.md").read_bytes() == (
+        project_init._package_templates() / "docs/product-document.md").read_bytes()
+
+
+def test_existing_conventions_are_not_overwritten(workspace: Path):
+    project_root = workspace / "legacy"
+    (project_root / "code").mkdir(parents=True)
+    (project_root / "README.md").write_text("user readme\n", encoding="utf-8")
+    (project_root / "AGENTS.md").write_text("user agents\n", encoding="utf-8")
+    prepared = prepare(
+        workspace,
+        "conventions-merge",
+        mode="existing",
+        acquisition="local-existing",
+        sourcePath=str(project_root),
+    )
+
+    result = execute(workspace, prepared)
+
+    assert result["state"] == "completed"
+    assert (project_root / "README.md").read_text(encoding="utf-8") == "user readme\n"
+    assert (project_root / "AGENTS.md").read_text(encoding="utf-8") == "user agents\n"
+    assert "已存在 README.md，未覆盖" in result["warnings"]
+    assert "已存在 AGENTS.md，未覆盖" in result["warnings"]
+    assert (project_root / "workspace" / "docs" / "产品文档模板.md").is_file()
+
+
+def test_missing_templates_degrade_to_minimal_text(workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(project_init, "_package_templates", lambda: tmp_path / "no-templates")
+    prepared = prepare(workspace, "conventions-fallback", mode="unified", acquisition="empty")
+
+    result = execute(workspace, prepared)
+
+    project_root = Path(result["projectRoot"])
+    assert result["state"] == "completed"
+    assert (project_root / "README.md").read_text(encoding="utf-8").startswith("# Demo")
+    assert any("缺少项目约定模板" in item for item in result["warnings"])
+    assert any("产品文档模板" in item for item in result["warnings"])
+    assert not (Path(result["assetsDir"]) / "docs" / "产品文档模板.md").exists()

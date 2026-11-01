@@ -4,6 +4,13 @@ import { domainOf, domains, firstSection, type DomainId, type SectionId } from '
 import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
 import type { ProjectMigrateResult } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
+import type { ProductDocsView } from '../shared/api.js'
+
+/** 宿主 busy 错误表示写锁被占用、本次操作没有执行：这类错误可以安全重试。 */
+function busyError(error: unknown): boolean { return /正忙|\bbusy\b/i.test(errorText(error)) }
+
+/** 收集结果的 errors 里也可能只有项目写锁被占用（busy）：这类错误不代表用例有问题，等锁释放后重试即可。 */
+function busyErrors(errors: readonly string[]): boolean { return errors.some(error => /正忙|\bbusy\b/i.test(error)) }
 
 /** 兼容旧调用：页面标识收敛为域内子页标识。 */
 export type PageId = SectionId
@@ -12,6 +19,18 @@ export function initialSections(): Record<DomainId, SectionId> {
   return Object.fromEntries(domains.map(domain => [domain.id, firstSection(domain.id)])) as Record<DomainId, SectionId>
 }
 const sameSections = (left: Record<DomainId, SectionId>, right: Record<DomainId, SectionId>): boolean => domains.every(domain => left[domain.id] === right[domain.id])
+/** 反馈 FB-20261031-033：整页刷新后项目选择回退到工作区默认项目。这里按工作区记住用户最后一次
+ *  手动选中的项目，刷新后优先恢复；只有该记忆失效（项目被移除）时才回退到 defaultProjectId。 */
+const projectMemoryKey = (workspaceRoot: string): string => `dsh.workbench.project:${workspaceRoot}`
+function readProjectMemory(workspaceRoot: string): string {
+  try { return (globalThis.localStorage?.getItem(projectMemoryKey(workspaceRoot)) || '').trim() } catch { return '' }
+}
+function writeProjectMemory(workspaceRoot: string, projectId: string): void {
+  try {
+    if (projectId) globalThis.localStorage?.setItem(projectMemoryKey(workspaceRoot), projectId)
+    else globalThis.localStorage?.removeItem(projectMemoryKey(workspaceRoot))
+  } catch { /* 隐私模式/禁用存储时忽略：只是少了一次记忆 */ }
+}
 /** lifecycle 是需求页的生命周期分桶（draft / active / other），只有需求页会读它。 */
 export interface ViewFilter { query: string; module: string; status: string; priority: string; lifecycle?: string }
 export interface CollectionSnapshot { key: string; request: CollectRequest; value: CollectionView; elapsedMs: number; localCacheHit?: boolean }
@@ -19,14 +38,14 @@ export interface CheckSnapshot { title: string; result: CheckView; env: string; 
 export interface ArtifactSnapshot { runId: string; name: string; data?: ArtifactView; error?: string; inspection?: RunView }
 export interface PendingFileCleanup { workspaceRoot: string; projectId: string; uploadId: string; name: string; error: string; cleaning: boolean }
 /** 建项弹窗第一屏只选来源；名称、ID 与技术栈由 Agent 在会话里与用户确认。 */
-export interface ProjectDialog { mode: 'init' | 'remove'; source: ProjectInitSource; brief: string; name: string; id: string; path: string; remoteUrl: string; branch: string; assetsDir: string; scan?: ProjectInitSourceScan; error: string; deleteFiles: boolean }
+export interface ProjectDialog { mode: 'init' | 'remove'; source: ProjectInitSource; brief: string; name: string; id: string; path: string; remoteUrl: string; branch: string; assetsDir: string; scan?: ProjectInitSourceScan; error: string; deleteFiles: boolean; projectId?: string }
 /** 建项会话：原生会话与右栏初始化面板共享同一个 initId；工作区用于阻止跨工作区误恢复。 */
 export interface ProjectInitSession { initId: string; sessionId: string; workspaceRoot: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; error: string; executing: boolean; planInvalidated: boolean; planEdits?: ProjectInitDraft; planEditsDirty: boolean }
 export interface WorkbenchState {
   workspace?: WorkspaceView; project?: ProjectView; assets?: AssetView; filters: Filters
   collection?: CollectionSnapshot; selected: string[]; selection: RunRequest['selection']; rerun: string; preview?: CommandView
   task?: TaskView; hostTask?: TaskView; logs: LogState; history?: HistoryPage; check?: CheckSnapshot; probe?: CheckSnapshot
-  artifact?: ArtifactSnapshot; loading: readonly string[]; error: string; notice: string
+  artifact?: ArtifactSnapshot; loading: readonly string[]; error: string; notice: string; noticeTone: 'success' | 'warning'
   viewFilters: Record<string, ViewFilter>; caseTab: 'functional' | 'automation' | 'executable'; overviewProjectIds: string[]
   overview?: OverviewView; automation?: AutomationView; impact?: ImpactView; openApiPreview?: OpenApiPreview
   projectDialog?: ProjectDialog; projectInit?: ProjectInitSession; contextGeneration: number
@@ -72,12 +91,17 @@ export function collectionKey(request: CollectRequest): string {
   return JSON.stringify([request.projectId, request.env, request.suite, request.level, request.keyword?.trim() || ''])
 }
 
+/** 产品文档状态的只读投影：随 assets 快照一起读取，页面不再单独发请求。 */
+export function productDocsView(state: WorkbenchState): ProductDocsView | undefined {
+  return state.assets?.productDocs
+}
+
 /** Host polls repeat the same task; keep the previous snapshot reference when nothing changed. */
 const sameTask = (left?: TaskView, right?: TaskView): boolean => left === right || (!!left && !!right && left.taskId === right.taskId && left.status === right.status && left.finishedAt === right.finishedAt && left.archiveComplete === right.archiveComplete && left.effectivePass === right.effectivePass && left.message === right.message && left.exitCode === right.exitCode)
 
 /** Profile-owned read model: module unmounts never discard queries or restart pytest. */
 export class WorkbenchStore {
-  private state: WorkbenchState = { filters: { ...initialFilters }, selected: [], selection: 'selected', rerun: '', logs: emptyLogs(), loading: [], error: '', notice: '', viewFilters: {}, caseTab: 'functional', overviewProjectIds: [], contextGeneration: 0, sections: initialSections(), automationTab: 'api', pendingFileCleanups: [] }
+  private state: WorkbenchState = { filters: { ...initialFilters }, selected: [], selection: 'selected', rerun: '', logs: emptyLogs(), loading: [], error: '', notice: '', noticeTone: 'success', viewFilters: {}, caseTab: 'functional', overviewProjectIds: [], contextGeneration: 0, sections: initialSections(), automationTab: 'api', pendingFileCleanups: [] }
   private readonly listeners = new Set<() => void>()
   private readonly cache = new Map<string, unknown>()
   private readonly inflight = new Map<string, Promise<unknown>>()
@@ -113,7 +137,7 @@ export class WorkbenchStore {
   private patch(patch: Partial<WorkbenchState>): void { if (this.disposed) return; this.state = { ...this.state, ...patch }; for (const listener of this.listeners) listener() }
   private loading(key: string, active: boolean): void { this.patch({ loading: active ? [...new Set([...this.state.loading, key])] : this.state.loading.filter(item => item !== key) }) }
   clearError(): void { this.patch({ error: '' }) }
-  notify(notice: string): void { this.patch({ notice }) }
+  notify(notice: string, tone: 'success' | 'warning' = 'success'): void { this.patch({ notice, noticeTone: tone }) }
   fail(error: unknown): void { this.patch({ error: errorText(error) }) }
   viewFilter(view: string): ViewFilter { return this.state.viewFilters[view] || { query: '', module: '', status: '', priority: '' } }
   setViewFilter(view: string, patch: Partial<ViewFilter>): void { this.patch({ viewFilters: { ...this.state.viewFilters, [view]: { ...this.viewFilter(view), ...patch } } }) }
@@ -133,11 +157,13 @@ export class WorkbenchStore {
   editorDraft<T>(key: string, fallback: T): T { return this.editorDrafts.get(`${this.state.filters.projectId}:${key}`) as T ?? fallback }
   saveEditorDraft<T>(key: string, draft: T): void { this.editorDrafts.set(`${this.state.filters.projectId}:${key}`, draft) }
   clearEditorDraft(key: string): void { this.editorDrafts.delete(`${this.state.filters.projectId}:${key}`) }
-  openProjectDialog(mode: ProjectDialog["mode"]): void {
+  openProjectDialog(mode: ProjectDialog["mode"], projectId?: string): void {
     if (!this.state.workspace?.configured || this.state.loading.includes("project-mutation")) return
-    if (mode === "remove" && !this.state.project) return
+    // 移除目标由弹窗携带，行内移除任意项目都不必先切换当前项目。
+    const target = projectId ?? this.state.filters.projectId
+    if (mode === "remove" && !this.state.workspace.projects.some(project => project.id === target)) return
     this.projectPreviewGeneration++
-    this.patch({ projectDialog: { mode, source: "unified", brief: "", name: "", id: "", path: "", remoteUrl: "", branch: "", assetsDir: "", error: "", deleteFiles: false }, error: "" })
+    this.patch({ projectDialog: { mode, source: "unified", brief: "", name: "", id: "", path: "", remoteUrl: "", branch: "", assetsDir: "", error: "", deleteFiles: false, projectId: mode === "remove" ? target : undefined }, error: "" })
   }
   /** 打开引导式建项入口；第一屏只选来源，技术栈在原生 Agent 会话中沟通。 */
   openProjectInit(): void { this.openProjectDialog("init") }
@@ -282,6 +308,12 @@ export class WorkbenchStore {
     if (!session || session.initId !== initId || !session.status?.plan) return
     this.patchProjectInit({ planInvalidated: true, error: "" })
   }
+  /** 撤回调整：用户放弃这次调整请求，恢复对当前冻结方案的执行资格（方案本身未变，只是解除本地失效态）。 */
+  clearPlanInvalidation(initId: string): void {
+    const session = this.state.projectInit
+    if (!session || session.initId !== initId || !session.planInvalidated || !session.status?.plan) return
+    this.patchProjectInit({ planInvalidated: false, error: "" })
+  }
   /** 确认并初始化：一次点击对应一次事务；失败时保留失败阶段与未执行项。 */
   async executeProjectInit(initId: string, planDigest: string, expectedRevision: string): Promise<boolean> {
     const workspace = this.state.workspace
@@ -318,13 +350,15 @@ export class WorkbenchStore {
 
   async removeProject(): Promise<boolean> {
     const dialog = this.state.projectDialog
-    if (dialog?.mode !== 'remove' || !this.state.project) return false
-    const projectId = this.state.filters.projectId
+    // 移除目标来自弹窗：行内移除别的项目时不改动当前项目。
+    const projectId = dialog?.projectId ?? this.state.filters.projectId
+    if (dialog?.mode !== 'remove' || !projectId) return false
+    if (!this.state.workspace?.projects.some(project => project.id === projectId)) return false
     const deleteFiles = dialog.deleteFiles
     const notice = deleteFiles
       ? '项目已移除登记，本地项目目录已删除（含用例、脚本、报告与配置）。'
       : '项目已移除登记，全部项目文件、脚本、报告和配置均已保留。'
-    return this.mutateProjects(workspace => value(this.api.removeProject({ workspaceRoot: workspace.workspaceRoot, expectedRevision: workspace.revision!, projectId, deleteFiles })), undefined, notice)
+    return this.mutateProjects(workspace => value(this.api.removeProject({ workspaceRoot: workspace.workspaceRoot, expectedRevision: workspace.revision!, projectId, deleteFiles })), undefined, notice, deleteFiles ? 'warning' : 'success')
   }
   /** 迁移计划（dry-run 结果）与执行结果分别保存，便于设置页先预览再确认。 */
   async planProjectMigration(projectsRoot: string): Promise<boolean> {
@@ -357,10 +391,18 @@ export class WorkbenchStore {
     finally { this.loading('migration', false) }
   }
   clearMigration(): void { this.patch({ migration: undefined }) }
-  async updateWorkspaceConfig(patch: { projectsRoot?: string; defaultProjectId?: string }): Promise<boolean> {
+  async updateWorkspaceConfig(patch: { projectsRoot?: string; defaultProjectId?: string }, notice = '工作区配置已更新。'): Promise<boolean> {
     const workspace = this.state.workspace
     if (!workspace?.configured || !workspace.revision) { this.fail('工作区尚未就绪，请先刷新。'); return false }
-    return this.mutateProjects(ws => value(this.api.updateWorkspaceConfig({ workspaceRoot: ws.workspaceRoot, expectedRevision: ws.revision as string, projectsRoot: patch.projectsRoot, defaultProjectId: patch.defaultProjectId })), undefined, '工作区配置已更新。')
+    return this.mutateProjects(ws => value(this.api.updateWorkspaceConfig({ workspaceRoot: ws.workspaceRoot, expectedRevision: ws.revision as string, projectsRoot: patch.projectsRoot, defaultProjectId: patch.defaultProjectId })), undefined, notice)
+  }
+  /**
+   * 页头「项目管理」菜单的一键默认项目：只写 defaultProjectId，不动默认项目目录。
+   * 空串是「清除」语义（DEV_WORKSPACE.yaml 里删掉该键），撤销后回退到列表首个项目。
+   */
+  async setDefaultProject(projectId: string): Promise<boolean> {
+    const name = this.state.workspace?.projects.find(project => project.id === projectId)?.name || projectId
+    return this.updateWorkspaceConfig({ defaultProjectId: projectId }, projectId ? `已将「${name}」设为默认项目。` : '已取消默认项目。')
   }
   /** 项目级研发模式：整个项目不需要研发改动时，方案与开发阶段整段跳过。 */
   async saveProjectSettings(development: 'required' | 'none'): Promise<boolean> {
@@ -380,7 +422,7 @@ export class WorkbenchStore {
     })
     return saved
   }
-  private async mutateProjects(operation: (workspace: WorkspaceView) => Promise<WorkspaceView>, selectedId: string | undefined, notice: string): Promise<boolean> {
+  private async mutateProjects(operation: (workspace: WorkspaceView) => Promise<WorkspaceView>, selectedId: string | undefined, notice: string, tone: 'success' | 'warning' = 'success'): Promise<boolean> {
     const before = this.state.workspace
     if (!before?.configured || this.state.loading.includes('project-mutation')) return false
     if (!before.revision) { this.fail('工作区清单版本不可用，请刷新后重试。'); return false }
@@ -401,7 +443,7 @@ export class WorkbenchStore {
       const fallback = current && workspace.projects.some(project => project.id === current) ? current : defaultId && workspace.projects.some(project => project.id === defaultId) ? defaultId : workspace.projects[0]?.id || ''
       await this.selectProject(selectedId || fallback)
       if (token !== this.workspaceGeneration) return false
-      this.notify(notice); return true
+      this.notify(notice, tone); return true
     } catch (error) {
       if (token === this.workspaceGeneration) { this.fail(error); if (this.state.projectDialog) this.patch({ projectDialog: { ...this.state.projectDialog, error: errorText(error) } }) }
       return false
@@ -479,6 +521,11 @@ export class WorkbenchStore {
     const request = load().then(result => { if (!this.disposed && epoch === this.cacheEpoch) this.cache.set(key, result); return result }).finally(() => { if (this.inflight.get(key) === request) this.inflight.delete(key) })
     this.inflight.set(key, request); return request
   }
+  /** 保存连接设置前先确认解释器可执行：返回中文失败原因，空串表示可用。 */
+  async probeExecutable(command: string): Promise<string> {
+    try { const probe = await value(this.api.probeExecutable(command)); return probe.ok ? '' : probe.error || `Python 解释器不可用：${command}。` }
+    catch (error) { return errorText(error) }
+  }
   async loadWorkspace(force = false): Promise<void> {
     const token = ++this.workspaceGeneration
     this.loading('workspace', true)
@@ -492,17 +539,21 @@ export class WorkbenchStore {
       this.pruneProjects(workspace)
       this.patch({ workspace, error: '', overviewProjectIds: this.state.overviewProjectIds.length ? this.state.overviewProjectIds.filter(id => workspace.projects.some(project => project.id === id)) : workspace.projects.map(project => project.id) })
       const current = this.state.filters.projectId
-      // 项目选择优先级：用户当前选中（仍有效）> 工作区默认项目 > 列表首个
+      // 项目选择优先级：用户当前选中（仍有效）> 上次手动选中的项目（刷新后恢复）> 工作区默认项目 > 列表首个
+      const remembered = readProjectMemory(workspace.workspaceRoot)
       const defaultId = workspace.defaultProjectId || ''
       const projectId = current && workspace.projects.some(item => item.id === current)
         ? current
-        : defaultId && workspace.projects.some(item => item.id === defaultId) ? defaultId : workspace.projects[0]?.id || ''
+        : remembered && workspace.projects.some(item => item.id === remembered) ? remembered
+          : defaultId && workspace.projects.some(item => item.id === defaultId) ? defaultId : workspace.projects[0]?.id || ''
       if (workspace.configured && projectId) await this.selectProject(projectId, force)
       else { await this.selectProject(''); this.patch({ notice: workspace.message }) }
     } catch (error) { if (token === this.workspaceGeneration) this.fail(error) } finally { if (token === this.workspaceGeneration) this.loading('workspace', false) }
   }
   async selectProject(projectId: string, force = false): Promise<void> {
     if (projectId && !this.state.workspace?.projects.some(project => project.id === projectId)) return
+    // 记住用户手动选中的项目：刷新后由 loadWorkspace 恢复，而不是回退到 defaultProjectId。
+    if (this.state.workspace?.workspaceRoot) writeProjectMemory(this.state.workspace.workspaceRoot, projectId)
     // Dashboard drill-downs and project jumps can target the already selected project. Keep
     // its loaded modules instead of clearing them just to reload the identical context.
     if (!force && projectId === this.state.filters.projectId && this.state.project?.project.id === projectId) return
@@ -687,7 +738,8 @@ export class WorkbenchStore {
     if (!request.projectId || !request.env) { this.fail('请先选择项目和环境。'); return }
     const key = collectionKey(request); const token = this.generation; const localCacheHit = !force && this.cache.has(`collection:${key}`); this.loading('collect', true); const start = performance.now()
     try {
-      const snapshot = await this.cached(`collection:${key}`, async () => ({ key, request, value: await value(this.api.collect({ ...request, ...(force ? { refresh: true } : {}) })), elapsedMs: performance.now() - start }), force)
+      // 收集会占用项目写锁；锁被上一次保存或运行占住时 busy 表示本次收集没有执行，等锁释放后重试即可。
+      const snapshot = await this.cached(`collection:${key}`, async () => ({ key, request, value: await this.collectWithBusyRetry({ ...request, ...(force ? { refresh: true } : {}) }), elapsedMs: performance.now() - start }), force)
       if (snapshot.value.errors.length) this.cache.delete(`collection:${key}`)
       if (token === this.generation && collectionKey(this.state.filters) === key) this.patch({ collection: { ...snapshot, elapsedMs: performance.now() - start, localCacheHit }, selected: this.state.selected.filter(id => snapshot.value.items.some(item => item.nodeid === id)), error: '', preview: undefined })
     } catch (error) { if (token === this.generation && collectionKey(this.state.filters) === key) this.fail(error) } finally { if (token === this.generation) this.loading('collect', false) }
@@ -772,9 +824,44 @@ export class WorkbenchStore {
       await Promise.all(reloads)
     }, () => { if (!this.state.error) this.notify('资产快照已刷新；pytest 执行项按需重新收集。') })
   }
+  /** 收集把项目写锁被占用的失败记进结果的 errors 里，而不是让 RPC 失败：这里按结果重试，等锁释放后重新收集。 */
+  private async collectWithBusyRetry(request: CollectRequest): Promise<CollectionView> {
+    const attempts = 8
+    let retried = false
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const collection = await value(this.api.collect(request))
+        if (attempt >= attempts || !busyErrors(collection.errors)) {
+          // 重试成功后必须撤掉等待提示，否则页面上会留下过时的「项目正忙」。
+          if (retried) this.patch({ notice: '' })
+          return collection
+        }
+      } catch (error) {
+        if (attempt >= attempts || !busyError(error)) {
+          if (retried && !busyError(error)) this.patch({ notice: '' })
+          throw error
+        }
+      }
+      retried = true
+      this.notify('项目正忙，正在等待上一次保存完成…')
+      await new Promise(resolve => setTimeout(resolve, 1200))
+    }
+  }
+  /** 项目级写锁被占用时自动等待重试：busy 表示操作没有被执行，重试不会重复落盘。 */
+  private async withBusyRetry<T>(operation: () => Promise<T>): Promise<T> {
+    const attempts = 8
+    for (let attempt = 1; ; attempt += 1) {
+      try { return await operation() }
+      catch (error) {
+        if (attempt >= attempts || !busyError(error)) throw error
+        this.notify('项目正忙，正在等待上一次保存完成…')
+        await new Promise(resolve => setTimeout(resolve, 1200))
+      }
+    }
+  }
   private async action<T>(key: string, operation: () => Promise<T>, accept: (result: T) => void): Promise<void> {
     const generation = this.generation; this.loading(key, true); this.patch({ error: '', notice: '' })
-    try { const result = await operation(); if (generation === this.generation || ['start', 'stop', 'refresh'].includes(key)) accept(result) }
+    try { const result = await this.withBusyRetry(operation); if (generation === this.generation || ['start', 'stop', 'refresh'].includes(key)) accept(result) }
     catch (error) { if (generation === this.generation) this.fail(error) } finally { this.loading(key, false) }
   }
   private taskKey(workspaceRoot: string, projectId: string): string { return JSON.stringify([workspaceRoot, projectId]) }

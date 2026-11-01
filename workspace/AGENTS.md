@@ -17,6 +17,8 @@ status: active
 |---|---|
 | 需求与验收标准 | [requirements.yaml](docs/%E5%8A%9F%E8%83%BD%E6%A8%A1%E5%9D%97/requirements.yaml) |
 | 需求写作规范 | [功能模块 README](docs/%E5%8A%9F%E8%83%BD%E6%A8%A1%E5%9D%97/README.md) |
+| 产品文档 | `docs/功能模块/<模块目录>/产品文档.md`（12 章固定骨架） |
+| 产品文档模板 | [产品文档模板.md](docs/产品文档模板.md)（由插件包 `templates/docs/product-document.md` 派生，可照抄） |
 | 术语表 | [GLOSSARY.md](docs/GLOSSARY.md) |
 | 功能设计 | `docs/功能模块/<模块>/功能用例.csv` |
 | pytest 用例与数据 | `testcases/<模块>/{api_case,business_case,data}/` |
@@ -33,3 +35,4 @@ status: active
 6. 设计评审、自动化状态、执行状态分别记录；未执行就是未执行。
 7. 报告与证据只增不改，保留首次失败。
 8. 当前页面导航与模块入口以源码工程的 [开发工作台功能规格](../../code/docs/modules/workbench.md) 为准。若功能规格与现有 draft 需求的模块归属不一致，不要直接改写 `requirements.yaml` 或重命名稳定需求/用例 ID；先通过工作台走需求变更与评审，再同步模块索引、README、CSV 和自动化 `meta.module`。
+9. 产品文档按 `<模块目录>/产品文档.md` 的固定 12 章模板写（frontmatter 齐全、第 8 章 A/B/C 三张权限表都有数据行、功能/规则/权限逐条带来源需求、不写需求阶段的分析与台账统计即 PD11），骨架照抄 [产品文档模板.md](docs/产品文档模板.md)，通过产品文档页的 Agent 交接生成与更新，不手写随意的产品说明；需求进基线后必须同步该模块的产品文档。机检：`python -m dev_workbench.cli product-docs --workspace … --project … --json` 与 `python tools/lint-product-docs.py`（在 `code/` 内跑）。

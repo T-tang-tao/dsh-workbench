@@ -155,7 +155,7 @@ def assert_no_active_transfers(workspace, identity):
     """Call under project_lease before unregister; stale uploads are cleaned."""
     context = resolve_project(project=identity, workspace=Path(workspace))
     if _active(workspace, identity, context.project_dir):
-        raise ValueError(f"Project {identity} is busy; finish or cancel active file uploads")
+        raise ValueError(f"项目 {identity} 正忙（busy）：请等待当前文件上传完成或取消后再操作。")
 
 
 def _session(workspace, identity, payload, root):
@@ -346,7 +346,7 @@ def cancel_upload(workspace, identity, payload):
 def _expected(payload):
     revision = payload.get("expectedRevision")
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{64}", revision):
-        raise ValueError("File expectedRevision is required; refresh before reading or deleting")
+        raise ValueError("缺少文件版本号（expectedRevision）：请刷新后再读取或删除。")
     return revision
 
 

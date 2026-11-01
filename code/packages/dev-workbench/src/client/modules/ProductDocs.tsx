@@ -1,15 +1,107 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Bot, FileText, RefreshCw } from 'lucide-react'
 import { Markdown } from '../markdown.js'
+import { productDocsView } from '../store.js'
 import { Empty, Loading, type ModuleProps } from '../ui.js'
+import type { AgentContext } from '../agent.js'
+import type { ProductDocsModule, ProductDocsState, ProductDocsView, RequirementRow } from '../../shared/api.js'
 
-/** 浏览项目产品文档与模块说明。 */
+/** 12 章固定骨架：顺序与标题由产品文档规范锁定，页面只展示，不改写。 */
+export const PRODUCT_DOC_SECTIONS: readonly string[] = [
+  '1 背景与问题', '2 产品目标与非目标', '3 用户与使用场景', '4 核心概念与术语',
+  '5 业务流程', '6 功能范围', '7 业务规则', '8 信息与权限（A/B/C 权限三表必填）',
+  '9 页面与交互（四态）', '10 指标与口径', '11 依赖、限制与风险', '12 待确认问题与变更记录',
+]
+/** 机检 PD8 的禁用词与占位标记：草稿里出现就算不合规，交接时原样告诉 Agent。 */
+export const PRODUCT_DOC_FORBIDDEN_WORDS: readonly string[] = ['友好', '合理', '尽量', '等等', '若干', '尽快', 'TODO', '待补']
+/** 模板在插件包内的固定路径；产品文档只按它落地，不在页面里另存一份骨架。 */
+export const PRODUCT_DOC_TEMPLATE = 'packages/dev-workbench/templates/docs/product-document.md'
+/** 状态文案取规格口径（PD1 待补、PD7 待同步、error 不合规、draft 待确认、active 已确认）；页面不再展示状态徽标，这层措辞只给交接与测试共用。 */
+const PRODUCT_DOC_STATE_LABELS: Record<ProductDocsState, string> = { missing: '待补', invalid: '不合规', draft: '待确认', stale: '待同步', ok: '已确认' }
+const PRODUCT_DOC_STATE_ORDER: Record<ProductDocsState, number> = { missing: 0, invalid: 1, stale: 2, draft: 3, ok: 4 }
+
+export function productDocStateLabel(state: ProductDocsState): string {
+  return PRODUCT_DOC_STATE_LABELS[state] || state
+}
+/** 状态排序固定 missing → invalid → stale → draft → ok，同状态按模块名，避免每次刷新行序跳动。 */
+export function sortProductDocModules(modules: readonly ProductDocsModule[]): ProductDocsModule[] {
+  return [...modules].sort((left, right) => (PRODUCT_DOC_STATE_ORDER[left.state] ?? 9) - (PRODUCT_DOC_STATE_ORDER[right.state] ?? 9) || (left.name || left.moduleId).localeCompare(right.name || right.moduleId, 'zh-CN'))
+}
+/** 每模块只有一个主按钮：缺文档先写，已存在则更新，合规时禁用并显示已同步。 */
+export function productDocAction(module: ProductDocsModule): { label: string; disabled: boolean } {
+  if (module.state === 'ok') return { label: '已同步', disabled: true }
+  if (!module.exists || module.state === 'missing') return { label: '按模板写产品文档', disabled: false }
+  return { label: '更新产品文档', disabled: false }
+}
+
+/**
+ * 交接载荷：objective 带模块、文档路径与待补需求 ID，documentTask 带写入范围并要求加载 product-doc-writing Skill。
+ * preset 固定 requirement-engineer：交接对象归需求域（规格「交接对象归需求域」），弹窗标题为「交给需求 Agent」，
+ * 上下文不带测试环境项，任务说明首行是「开发工作台 · 产品文档任务」。
+ */
+export type ProductDocHandoff = Pick<AgentContext, 'preset' | 'objective' | 'sources' | 'expected' | 'productDoc' | 'documentTask' | 'moduleId' | 'requirementIds'>
+
+export function productDocHandoff(module: ProductDocsModule, requirements: readonly RequirementRow[]): ProductDocHandoff {
+  const uncovered = module.uncoveredRequirements || []
+  // 未覆盖需求的台账路径取需求快照里的 source，不按模块名猜目录。
+  const requirementSources = [...new Set(requirements.filter(row => uncovered.includes(row.id)).map(row => row.source).filter(Boolean))]
+  const sources = [...new Set([module.readmePath, ...(module.exists && module.docPath ? [module.docPath] : []), ...requirementSources, PRODUCT_DOC_TEMPLATE].filter(Boolean))]
+  return {
+    preset: 'requirement-engineer',
+    moduleId: module.moduleId,
+    requirementIds: uncovered,
+    productDoc: true,
+    // 写入范围、骨架来源与允许/禁止的改动都在 AgentContext.documentTask 里，提示词据此注入硬规则。
+    documentTask: { moduleId: module.moduleId, docPath: module.docPath, readmePath: module.readmePath, templatePath: PRODUCT_DOC_TEMPLATE, requirementIds: uncovered },
+    objective: `为模块「${module.name || module.moduleId}」${module.exists ? '更新' : '按模板编写'}产品文档 ${module.docPath}${uncovered.length ? `；本轮待补需求 ID：${uncovered.join('、')}` : ''}。先加载 product-doc-writing Skill，再按 12 章固定骨架与 A/B/C 权限三表给出草稿。`,
+    sources,
+    expected: [
+      `按模板 12 章结构给出 ${module.docPath} 草稿与缺口清单：缺失章节、未覆盖需求 ID、待确认问题逐条列出。`,
+      '不编造权限三表与未实现行为：没有依据的条目写「待确认」，不虚构页面、指标与依赖。',
+      `未经用户确认不写文件：第一轮只输出草稿与缺口清单，确认后才允许写 ${module.docPath}。`,
+    ],
+  }
+}
+
+/** 空状态唯一出口：项目还没有任何产品文档时，先按模板写第一份。 */
+export function firstProductDocHandoff(requirements: readonly RequirementRow[]): ProductDocHandoff {
+  const requirementSources = [...new Set(requirements.map(row => row.source).filter(Boolean))]
+  return {
+    preset: 'requirement-engineer',
+    productDoc: true,
+    objective: '项目还没有任何产品文档：先加载 product-doc-writing Skill，按 12 章固定骨架与 A/B/C 权限三表为第一个业务模块写产品文档草稿，并和我确认模块归属与文档路径。',
+    sources: [...new Set([PRODUCT_DOC_TEMPLATE, ...requirementSources])],
+    expected: [
+      '按模板 12 章结构给出第一份产品文档草稿与缺口清单：缺失章节、未覆盖需求 ID、待确认问题逐条列出。',
+      '不编造模块归属、权限三表与未实现行为：没有依据的条目写「待确认」。',
+      '未经用户确认不写文件：第一轮只输出草稿与缺口清单。',
+    ],
+  }
+}
+
+/**
+ * 文档显示名：台账没写 H1 时后端的标题会退化成文件名（两份模块文档都叫「产品文档」），
+ * 页面补上所在目录（去掉 NN- 序号前缀）作为限定语，保证左侧文档树里的同名文档可区分。
+ */
+export function documentDisplayTitle(title: string, path: string): string {
+  const parts = path.split('/')
+  const stem = (parts[parts.length - 1] || '').replace(/\.[^.]+$/, '')
+  const name = (title || '').trim() || stem
+  if (name !== stem) return name
+  const folder = (parts[parts.length - 2] || '').replace(/^\d+\s*[-_.、]\s*/, '')
+  return folder && folder !== name ? `${name}（${folder}）` : name
+}
+
+/** 浏览项目产品文档与模块说明：页面只呈现文档本身，状态机检与规范骨架不进入界面。 */
 export function ProductDocs({ store, state, onAgent }: ModuleProps) {
   const [query, setQuery] = useState('')
   const projectId = state.filters.projectId
-  useEffect(() => { void store.loadDocuments() }, [store, projectId])
+  useEffect(() => { void store.loadDocuments(); void store.loadAssets() }, [store, projectId])
   const documents = state.documents?.documents || []
   const current = state.document
+  const view: ProductDocsView | undefined = productDocsView(state)
+  const requirements = state.assets?.requirements || []
+  const modules = useMemo(() => sortProductDocModules(view?.modules || []), [view])
   const filtered = useMemo(() => {
     const keyword = query.trim().toLowerCase()
     if (!keyword) return documents
@@ -21,14 +113,29 @@ export function ProductDocs({ store, state, onAgent }: ModuleProps) {
     return [...map.entries()].sort((left, right) => left[0].localeCompare(right[0], 'zh-CN'))
   }, [filtered])
   const open = (path: string): void => { void store.readDocument(path) }
-  return <section className="twb-card"><div className="twb-section-head"><div><h2><FileText size={18} />产品文档</h2><p className="twb-muted">浏览项目产品文档与模块说明。</p></div><div className="twb-flags"><button disabled={state.loading.includes('documents')} onClick={() => { void store.loadDocuments(true) }}><RefreshCw size={14} />刷新文档</button><button disabled={!documents.length} onClick={() => onAgent({ objective: '梳理项目产品文档与模块 README，指出与当前需求列表不一致或缺失的部分', sources: documents.slice(0, 30).map(item => item.path), expected: ['读取真实文档内容，按模块列出结构、术语与既有约束', '对照需求列表与功能用例，指出文档缺口、过期表述与冲突', '给出补充或修订建议；未经确认不要修改文档'] })}><Bot size={15} />交给 Agent 梳理文档</button></div></div>
-    {!state.documents && state.loading.includes('documents') ? <Loading label="正在读取项目文档…" /> : !documents.length ? <Empty title="当前未找到产品文档"><p>{state.documents?.warnings.join('；') || '项目内暂未发现可浏览的 Markdown 文档。'}</p></Empty> : <div className="twb-doc-layout">
-      <aside className="twb-doc-tree"><label className="twb-search"><input aria-label="搜索文档" value={query} placeholder="搜索标题或路径" onChange={event => setQuery(event.target.value)} /></label>
-        {groups.map(([module, items]) => <div className="twb-doc-group" key={module}><h3>{module}</h3><ul>{items.map(item => <li key={item.path}><button className={current?.path === item.path ? 'twb-doc-item twb-doc-item-active' : 'twb-doc-item'} aria-current={current?.path === item.path ? 'true' : undefined} onClick={() => open(item.path)}><span>{item.title}</span><small>{item.path}</small></button></li>)}</ul></div>)}
-        {!filtered.length && <p className="twb-muted">没有匹配的文档。</p>}
-        {!!state.documents?.errors.length && <details className="twb-asset-warnings"><summary>文档提示 ({state.documents.errors.length})</summary>{state.documents.errors.map((message, index) => <p key={index}>{message}</p>)}</details>}
-      </aside>
-      <article className="twb-doc-body">{!current ? <Empty title="选择左侧文档开始阅读"><p>文档内容将在这里显示。</p></Empty> : state.loading.includes('document') && !current.content ? <Loading label="正在读取文档…" /> : <><header className="twb-doc-head"><h3>{current.title}</h3><p className="twb-muted"><code>{current.path}</code> · {Math.max(1, Math.round(current.bytes / 1024))} KiB</p>{current.truncated && <p className="twb-muted">文档较大，当前显示部分内容。</p>}<div className="twb-inline-actions"><button className="twb-link" onClick={() => onAgent({ objective: `基于文档 ${current.path} 评估对现有需求与用例的影响`, sources: [current.path], expected: ['读取该文档全文，提炼约束、术语与验收要点', '对照需求列表与功能用例，指出受影响的条目', '给出可执行建议；未经确认不修改文档与需求'] })}><Bot size={13} />评估影响</button><button className="twb-link" onClick={() => store.closeDocument()}>关闭</button></div></header><Markdown content={current.content} dedupeTitle={current.title} /></>}</article>
-    </div>}
-  </section>
+  // 写入入口只剩两处，都贴着文档本身：项目还没有任何产品文档时给第一份，打开某个模块的产品文档时给该模块的更新。
+  const currentModule = current ? modules.find(module => module.docPath === current.path) : undefined
+  const currentAction = currentModule ? productDocAction(currentModule) : undefined
+  const pristine = !!view?.available && !!modules.length && !modules.some(module => module.exists)
+  // 只有快照算不出状态时留一行提示：此时不能默认「全部合规」；状态本身不进入页面。
+  const statusWarning = (() => {
+    if (!view) return <p className="twb-muted twb-product-doc-pending">产品文档状态待确认：当前资产快照还没有产品文档状态；已有文档照常可在下方浏览。</p>
+    if (!view.available) return <div className="twb-product-doc-pending"><p className="twb-muted">本次快照没有算出产品文档状态，先按待确认处理。</p>{view.errors.map((message, index) => <p className="twb-muted" key={index}>{message}</p>)}</div>
+    return null
+  })()
+
+  return <>
+    {statusWarning}
+
+    <section className="twb-card"><div className="twb-section-head"><div><h2><FileText size={18} />产品文档</h2><p className="twb-muted">浏览项目产品文档与模块说明。</p></div><div className="twb-flags">{pristine && <button className="twb-primary" onClick={() => onAgent(firstProductDocHandoff(requirements))}>按模板写第一份产品文档</button>}<button disabled={state.loading.includes('documents')} onClick={() => { void store.loadDocuments(true) }}><RefreshCw size={14} />刷新文档</button><button disabled={!documents.length} onClick={() => onAgent({ preset: 'requirement-engineer', productDoc: true, objective: '梳理项目产品文档与模块 README，指出与当前需求列表不一致或缺失的部分', sources: documents.slice(0, 30).map(item => item.path), expected: ['读取真实文档内容，按模块列出结构、术语与既有约束', '对照需求列表与功能用例，指出文档缺口、过期表述与冲突', '给出补充或修订建议；未经确认不要修改文档'] })}><Bot size={15} />交给 Agent 梳理文档</button></div></div>
+      {!state.documents && state.loading.includes('documents') ? <Loading label="正在读取项目文档…" /> : !documents.length ? <Empty title="当前未找到产品文档"><p>{state.documents?.warnings.join('；') || '项目内暂未发现可浏览的 Markdown 文档。'}</p><div className="twb-empty-actions"><button className="twb-primary" onClick={() => onAgent(firstProductDocHandoff(requirements))}>按模板写第一份产品文档</button></div></Empty> : <div className="twb-doc-layout twb-doc-split">
+        <aside className="twb-doc-tree"><label className="twb-search"><input aria-label="搜索文档" value={query} placeholder="搜索标题或路径" onChange={event => setQuery(event.target.value)} /></label>
+          {groups.map(([module, items]) => <div className="twb-doc-group" key={module}><h3>{module}</h3><ul>{items.map(item => <li key={item.path}><button className={current?.path === item.path ? 'twb-doc-item twb-doc-item-active' : 'twb-doc-item'} aria-current={current?.path === item.path ? 'true' : undefined} onClick={() => open(item.path)}><span>{documentDisplayTitle(item.title, item.path)}</span><small>{item.path}</small></button></li>)}</ul></div>)}
+          {!filtered.length && <p className="twb-muted">没有匹配的文档。</p>}
+          {!!state.documents?.errors.length && <details className="twb-asset-warnings"><summary>文档提示 ({state.documents.errors.length})</summary>{state.documents.errors.map((message, index) => <p key={index}>{message}</p>)}</details>}
+        </aside>
+        <article className="twb-doc-body">{!current ? <Empty title="选择左侧文档开始阅读"><p>文档内容将在这里显示。</p></Empty> : state.loading.includes('document') && !current.content ? <Loading label="正在读取文档…" /> : <><header className="twb-doc-head"><h3>{documentDisplayTitle(current.title, current.path)}</h3><p className="twb-muted"><code>{current.path}</code> · {Math.max(1, Math.round(current.bytes / 1024))} KiB</p>{current.truncated && <p className="twb-muted">文档较大，当前显示部分内容。</p>}<div className="twb-inline-actions">{currentModule && currentAction && <button className="twb-link" disabled={currentAction.disabled} onClick={() => onAgent(productDocHandoff(currentModule, requirements))}><Bot size={13} />{currentAction.label}</button>}<button className="twb-link" onClick={() => onAgent({ objective: `基于文档 ${current.path} 评估对现有需求与用例的影响`, sources: [current.path], expected: ['读取该文档全文，提炼约束、术语与验收要点', '对照需求列表与功能用例，指出受影响的条目', '给出可执行建议；未经确认不修改文档与需求'] })}><Bot size={13} />评估影响</button><button className="twb-link" onClick={() => store.closeDocument()}>关闭</button></div></header><Markdown content={current.content} dedupeTitle={current.title} /></>}</article>
+      </div>}
+    </section>
+  </>
 }

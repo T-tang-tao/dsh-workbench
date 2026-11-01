@@ -30,7 +30,7 @@ proposals:
   - DEV_WORKBENCH-COCKPIT-001
   linked_feedback_ids: []
   created: '2026-10-27'
-  updated_at: '2026-10-27'
+  updated_at: '2026-10-31'
 - proposal_id: PROP-20261027-002
   title: 项目概览改为单项目工作台并移除多项目汇总
   description: 把项目概览从跨项目多选汇总改造为单项目工作台：页面只围绕内容顶部「当前项目」下拉选中的项目展示头部信息、关键指标、项目风险与资产入口；删除「已选 N 个项目」「全部」多选汇总与多项目明细表格；未知口径一律显示「暂不可用」而不是
@@ -273,18 +273,18 @@ proposals:
   module: 工作驾驶舱
   kind: iterate
   status: draft
-  plan: '1. 规格先行：docs/modules/workbench.md 新增「工作驾驶舱合并项目概览（2026-10-31）」节，并就地更新导航位次表、模块职责表、多项目汇总口径、项目范围切换与跳转规则、查询与性能、能力矩阵。
-  2. 导航：src/client/navigation.ts 的 SectionId 去掉 overview，project 域 sections 改为「项目资料」「问题反馈」，sectionIcons 去掉 overview，legacyPanels 的 dev-workbench 别名改指向工作驾驶舱。
-  3. 驾驶舱：src/client/modules/Cockpit.tsx 拆成外层 Cockpit（总览范围控件、范围失效回退、choose 切换并 selectProject）与内层 GlobalScope（原五个区块；全局指标删除活跃项目数；项目状态行按钮改「只看此项目」并切范围而不是跳页）。
-  4. 单项目范围：src/client/modules/Dashboard.tsx 改为可嵌入的区块组件（props 收窄为 store/state/navigate），删除「切换项目」「项目配置」按钮与 focusSwitcher，头部改为指向「总览范围」的说明。
-  5. 样式：styles.css 把 .twb-cockpit 的子选择器改为后代选择器，新增总览范围条、跨项目区块容器与单项目区块容器规则。
-  6. 测试与台账：同步 tests/client/{modules,navigation,store}.test.ts；登记需求 DEV_WORKBENCH-COCKPIT-002（AC-001..008）、模块 README 正文与功能用例 CSV；在 02 项目管理 README 标注 PM-008 的相关 AC 转由 COCKPIT-002 接管。
-  7. 验证与验收：code/ 内 pnpm verify 全绿，python lint-requirements 0 FAIL，工作台 audit PASS；打包安装 test Profile 3094，在真实页面按 COCKPIT-002 AC-001..008 逐条验收并保存截图。'
-  impact: '受影响模块：工作驾驶舱（主体，iterate）、项目管理（删除项目概览子页）。
-  受影响需求：新增 DEV_WORKBENCH-COCKPIT-002（draft，不进覆盖率分母）；DEV_WORKBENCH-COCKPIT-001 的 AC-003、AC-007 与其冲突，由 COCKPIT-002 取代（不修改 001 正文，只在模块 README 标注）；DEV_WORKBENCH-PM-008 的 AC-007、AC-008 涉及页内「切换项目」「项目配置」入口与驾驶舱跳转，转由 COCKPIT-002 接管。
-  受影响功能用例：新增 03-工作驾驶舱/功能用例.csv；02 项目管理 CSV 中 project_single_01..05 作为历史设计保留不改。
-  受影响自动化资产：code/packages/dev-workbench/tests/client 下三个测试文件；不改 Python pytest。
-  不修改 active 需求，不调整 traceability 阈值。'
+  plan: 1. 规格先行：docs/modules/workbench.md 新增「工作驾驶舱合并项目概览（2026-10-31）」节，并就地更新导航位次表、模块职责表、多项目汇总口径、项目范围切换与跳转规则、查询与性能、能力矩阵。 2.
+    导航：src/client/navigation.ts 的 SectionId 去掉 overview，project 域 sections 改为「项目资料」「问题反馈」，sectionIcons 去掉 overview，legacyPanels
+    的 dev-workbench 别名改指向工作驾驶舱。 3. 驾驶舱：src/client/modules/Cockpit.tsx 拆成外层 Cockpit（总览范围控件、范围失效回退、choose 切换并 selectProject）与内层
+    GlobalScope（原五个区块；全局指标删除活跃项目数；项目状态行按钮改「只看此项目」并切范围而不是跳页）。 4. 单项目范围：src/client/modules/Dashboard.tsx 改为可嵌入的区块组件（props 收窄为
+    store/state/navigate），删除「切换项目」「项目配置」按钮与 focusSwitcher，头部改为指向「总览范围」的说明。 5. 样式：styles.css 把 .twb-cockpit 的子选择器改为后代选择器，新增总览范围条、跨项目区块容器与单项目区块容器规则。
+    6. 测试与台账：同步 tests/client/{modules,navigation,store}.test.ts；登记需求 DEV_WORKBENCH-COCKPIT-002（AC-001..008）、模块 README 正文与功能用例
+    CSV；在 02 项目管理 README 标注 PM-008 的相关 AC 转由 COCKPIT-002 接管。 7. 验证与验收：code/ 内 pnpm verify 全绿，python lint-requirements 0 FAIL，工作台
+    audit PASS；打包安装 test Profile 3094，在真实页面按 COCKPIT-002 AC-001..008 逐条验收并保存截图。
+  impact: 受影响模块：工作驾驶舱（主体，iterate）、项目管理（删除项目概览子页）。 受影响需求：新增 DEV_WORKBENCH-COCKPIT-002（draft，不进覆盖率分母）；DEV_WORKBENCH-COCKPIT-001
+    的 AC-003、AC-007 与其冲突，由 COCKPIT-002 取代（不修改 001 正文，只在模块 README 标注）；DEV_WORKBENCH-PM-008 的 AC-007、AC-008 涉及页内「切换项目」「项目配置」入口与驾驶舱跳转，转由
+    COCKPIT-002 接管。 受影响功能用例：新增 03-工作驾驶舱/功能用例.csv；02 项目管理 CSV 中 project_single_01..05 作为历史设计保留不改。 受影响自动化资产：code/packages/dev-workbench/tests/client
+    下三个测试文件；不改 Python pytest。 不修改 active 需求，不调整 traceability 阈值。
   source: 用户 2026-10-31 界面合并决定（项目概览与工作驾驶舱合并、项目切换放进驾驶舱）；code/docs/modules/workbench.md「工作驾驶舱合并项目概览（2026-10-31）」
   linked_requirement_ids:
   - DEV_WORKBENCH-COCKPIT-002
@@ -293,26 +293,50 @@ proposals:
   linked_feedback_ids: []
   created: '2026-10-31'
   updated_at: '2026-10-31'
-- id: PROP-20261031-002
+- proposal_id: PROP-20261031-002
   title: 取消「项目」域，项目资料与问题反馈并入「需求」域
+  description: 把当轮用户诉求落成可追溯的 iterate 方案：取消「项目」域，项目资料与问题反馈并入「需求」域
   module: 项目管理
   kind: iterate
   status: draft
-  plan: '1. 规格先行：docs/modules/workbench.md 新增「项目域并入需求域（2026-10-31）」节，并就地更新侧栏位次表（五项）、main key 与别名表、模块职责表、能力矩阵；历史快照节不重写。
-  2. 导航：src/client/navigation.ts 删除 project 域与 DomainId 成员，requirements 域 sections 追加项目资料与问题反馈，legacyPanels 增加 dev-workbench-project 到需求 · 项目资料的别名；src/client/index.ts 的侧栏入口注释由六项改为五项。
-  3. 测试：同步 tests/client/navigation.test.ts（domains 顺序、main key、sidebarDomains、panelKey、firstSection）与 tests/client/modules.test.ts（sidebarDomains 标签、需求域四页签渲染、旧 key 目标）。
-  4. 台账：登记需求 DEV_WORKBENCH-PM-009（AC-001..007），02 项目管理 README 增加八段正文、需求索引行与评审表行；COCKPIT-002 的 AC-008 收窄为范围失效回退部分，结构口径转由 PM-009 接管并记 changes updated。
-  5. 用例：02 项目管理 功能用例.csv 增加 pm_nav_01..05（五项侧栏、四页签顺序、旧 key 兼容、反馈与缺陷分流、驾驶舱反馈待办下钻）。
-  6. 验证与验收：code/ 内 pnpm verify 全绿，python lint-requirements 0 FAIL，工作台 audit PASS；打包安装 test Profile 3094，在真实页面按 PM-009 AC-001..007 逐条验收并保存截图。'
-  impact: '受影响模块：项目管理（入口归属调整，iterate）、需求管理/问题反馈/文件管理（页面所属域改变，正文不动）。
-  受影响需求：新增 DEV_WORKBENCH-PM-009（draft，不进覆盖率分母）；DEV_WORKBENCH-COCKPIT-002 的 AC-008 收窄，结构口径由 PM-009 接管；PM-001 的「四个子模块入口」表述按新导航解释，不改正文。
-  受影响功能用例：02 项目管理 CSV 新增 pm_nav_01..05；project_single_01..05 与既有子模块用例保留为历史设计不改。
-  受影响自动化资产：code/packages/dev-workbench/tests/client 下两个测试文件；不改 Python pytest。
-  不修改 active 需求，不调整 traceability 阈值。'
+  plan: 1. 规格先行：docs/modules/workbench.md 新增「项目域并入需求域（2026-10-31）」节，并就地更新侧栏位次表（五项）、main key 与别名表、模块职责表、能力矩阵；历史快照节不重写。 2. 导航：src/client/navigation.ts
+    删除 project 域与 DomainId 成员，requirements 域 sections 追加项目资料与问题反馈，legacyPanels 增加 dev-workbench-project 到需求 · 项目资料的别名；src/client/index.ts
+    的侧栏入口注释由六项改为五项。 3. 测试：同步 tests/client/navigation.test.ts（domains 顺序、main key、sidebarDomains、panelKey、firstSection）与 tests/client/modules.test.ts（sidebarDomains
+    标签、需求域四页签渲染、旧 key 目标）。 4. 台账：登记需求 DEV_WORKBENCH-PM-009（AC-001..007），02 项目管理 README 增加八段正文、需求索引行与评审表行；COCKPIT-002 的 AC-008
+    收窄为范围失效回退部分，结构口径转由 PM-009 接管并记 changes updated。 5. 用例：02 项目管理 功能用例.csv 增加 pm_nav_01..05（五项侧栏、四页签顺序、旧 key 兼容、反馈与缺陷分流、驾驶舱反馈待办下钻）。
+    6. 验证与验收：code/ 内 pnpm verify 全绿，python lint-requirements 0 FAIL，工作台 audit PASS；打包安装 test Profile 3094，在真实页面按 PM-009 AC-001..007
+    逐条验收并保存截图。
+  impact: 受影响模块：项目管理（入口归属调整，iterate）、需求管理/问题反馈/文件管理（页面所属域改变，正文不动）。 受影响需求：新增 DEV_WORKBENCH-PM-009（draft，不进覆盖率分母）；DEV_WORKBENCH-COCKPIT-002
+    的 AC-008 收窄，结构口径由 PM-009 接管；PM-001 的「四个子模块入口」表述按新导航解释，不改正文。 受影响功能用例：02 项目管理 CSV 新增 pm_nav_01..05；project_single_01..05
+    与既有子模块用例保留为历史设计不改。 受影响自动化资产：code/packages/dev-workbench/tests/client 下两个测试文件；不改 Python pytest。 不修改 active 需求，不调整 traceability
+    阈值。
   source: 用户 2026-10-31 反馈「问题反馈和资料也可以放到需求里面吧？感觉项目这个没有必要存在了吧」；code/docs/modules/workbench.md「项目域并入需求域（2026-10-31）」
   linked_requirement_ids:
   - DEV_WORKBENCH-PM-009
   - DEV_WORKBENCH-COCKPIT-002
+  - DEV_WORKBENCH-PM-001
+  linked_feedback_ids: []
+  created: '2026-10-31'
+  updated_at: '2026-10-31'
+- proposal_id: PROP-20261031-003
+  title: 项目管理入口收敛：驾驶舱可直接新建项目，工作区页面可返回驾驶舱
+  description: 把当轮用户诉求落成可追溯的 iterate 方案：项目管理入口收敛与工作区页面返回。
+  module: 项目管理
+  kind: iterate
+  status: draft
+  plan: 1. 规格先行：docs/modules/workbench.md 新增「项目管理入口与工作区页面返回（2026-10-31）」节，就地更新配置入口收敛段、项目导航段、能力矩阵 UI 行与页面不提供入口的说明。 2. 代码：store.ts
+    让项目弹层携带目标 projectId（openProjectDialog(mode, projectId?)），removeProject 用弹层目标而不是当前项目；Workbench.tsx 在项目配置与 Agent 执行记录页头加「返回工作驾驶舱」；Cockpit.tsx
+    的「总览范围」卡片加「新建 / 接入项目」与「项目设置」；ProjectConfig.tsx 的项目列表加操作列（切换 / 移除…）与卡头新建按钮；Projects.tsx 菜单加「项目设置」，移除项传当前项目 id，弹层显示目标项目名并把
+    Esc 关闭提升到 document。 3. 测试：modules.test.ts 新增驾驶舱入口、两页返回、项目列表行内操作三例；store.test.ts 新增按弹层目标移除与未登记项目不开弹层两例。 4. 台账：登记需求 DEV_WORKBENCH-PM-010（AC-001..007），02
+    项目管理 README 增加八段正文、需求索引行与评审表行；PM-001 记 changes updated 指向 PM-010。 5. 用例：02 项目管理 功能用例.csv 增加 pm_entry_01..04（驾驶舱新建入口、工作区页面返回、行内移除不切换当前项目、菜单项目设置一致）。
+    6. 验证与验收：code/ 内 pnpm verify 全绿，python lint-requirements 0 FAIL，工作台 audit PASS；打包安装 test Profile 3094，在真实页面按 PM-010 AC-001..007
+    逐条验收并保存截图。
+  impact: 受影响模块：项目管理（入口收敛，iterate）。 受影响需求：新增 DEV_WORKBENCH-PM-010（draft，不进覆盖率分母）；PM-001 补一条 changes updated 说明入口收敛，不改正文；不改任何
+    active 需求。 受影响功能用例：02 项目管理 CSV 新增 pm_entry_01..04；既有子模块用例保留不改。 受影响自动化资产：code/packages/dev-workbench/tests/client 下 modules.test.ts
+    与 store.test.ts。 不调整 traceability 阈值；不新增项目改名或项目级编辑能力。
+  source: 用户 2026-10-31 反馈「驾驶舱不能新增项目，Agent 执行记录与项目配置点进去不能返回，项目列表不能快速移除」；code/docs/modules/workbench.md「项目管理入口与工作区页面返回（2026-10-31）」
+  linked_requirement_ids:
+  - DEV_WORKBENCH-PM-010
   - DEV_WORKBENCH-PM-001
   linked_feedback_ids: []
   created: '2026-10-31'

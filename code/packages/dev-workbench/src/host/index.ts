@@ -11,7 +11,7 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, ProposalRow, ProposalWrite, ProposalUpdate, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
+import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, ProposalRow, ProposalWrite, ProposalUpdate, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
 import { command, collectArgs, runCommand } from './command.ts'
 import type { RuntimeConfig } from './command.ts'
 import { TaskManager } from './tasks.ts'
@@ -38,7 +38,7 @@ type QueryCleanupResult={ok:true}|{ok:false;error:unknown}
 /** Shared business service for typed Remote and native Agent Tools. */
 export class TestWorkbench extends TypertRemoteService {
   static inject=['subprocess','storageDomain','tools']
-  private readonly initialization:Promise<void>
+  private initialization?:Promise<void>
   private manager!:TaskManager
   private domain?:Domain<typeof tasksDomain>
   private readonly queries=new Set<AbortController>()
@@ -59,9 +59,10 @@ export class TestWorkbench extends TypertRemoteService {
   private uploadOrigins?:Map<string,{config:RuntimeConfig;projectId:string}>
   constructor(ctx:Context,private readonly config:Config) {
     super(ctx,'testWorkbench',{namespace:'testWorkbench'})
-    this.initialization=this.initialize()
+    // 首次初始化在后台启动；失败时丢弃缓存的 Promise，等下一次请求重新初始化（见 ready()）。
+    void this.ready().catch(()=>{})
     ctx.effect(()=>()=>this.close())
-    ctx.effect(async()=>{await this.initialization;return registerTools(ctx,this,packageRoot)})
+    ctx.effect(async()=>{await this.ready();return registerTools(ctx,this,packageRoot)})
     this.scheduler=setTimeout(()=>{void this.scheduleTick()},1000)
   }
   private snapshot():RuntimeConfig{
@@ -149,13 +150,30 @@ export class TestWorkbench extends TypertRemoteService {
     this.manager=new TaskManager(store,spec=>this.ctx.subprocess.spawn(spec),()=>this.snapshot(),executable=>this.ctx.subprocess.resolveExecutable(executable))
     await this.manager.ready
   }
+  /** 宿主 storage domain 的 open() 会以 "domain ... is already open" 拒绝（并发激活/重载后的瞬时状态）。
+   * 初始化失败不能把服务永久锁死：清掉缓存的 Promise，下一次请求重新初始化；对 already open 再就地重试一次。 */
+  private ready():Promise<void>{
+    if(this.initialization)return this.initialization
+    const attempt=this.initializeWithRetry()
+    this.initialization=attempt
+    attempt.catch(()=>{if(this.initialization===attempt)this.initialization=undefined})
+    return attempt
+  }
+  private async initializeWithRetry():Promise<void>{
+    try { await this.initialize() }
+    catch(error){
+      if(!/already open/i.test(String((error as Error)?.message??error)))throw error
+      await new Promise(resolve=>setTimeout(resolve,250))
+      await this.initialize()
+    }
+  }
   private async close():Promise<void> {
     this.closing=true
     if(this.scheduler)clearTimeout(this.scheduler)
     this.cache?.close()
     for(const controller of this.queries)controller.abort()
     const shutdowns=[
-      this.initialization.then(()=>this.manager.close()),
+      (this.initialization??Promise.resolve()).then(()=>this.manager?.close()),
       Promise.all([...this.queryCompletions]).then(results=>{
         const errors=results.flatMap(result=>result.ok?[]:[result.error])
         if(errors.length)throw new AggregateError(errors,'Query process cleanup failed')
@@ -256,7 +274,7 @@ export class TestWorkbench extends TypertRemoteService {
     finally{this.scheduleRunning=false;this.scheduleNextWake()}
   }
   private async payload<T>(operation:string,projectId:string,payload:Record<string,unknown>,signal?:AbortSignal,mode:'mutation'|'environment'='mutation',config=this.snapshot(),origin=false,cleanup=false):Promise<T>{
-    await this.initialization
+    await this.ready()
     try{return await this.projectOperation(config,projectId,async()=>{
       const result=await this.query<T>(operation,['--project',projectId,'--input'],signal??new AbortController().signal,config,payload)
       this.invalidate(this.cacheScope(config,projectId))
@@ -313,7 +331,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('updateWorkspaceConfig')
   async updateWorkspaceConfig(request:WorkspaceConfigWrite):Promise<WorkspaceView>{
-    await this.initialization
+    await this.ready()
     try{
       this.validateWorkspace(request.workspaceRoot)
       const result=await this.projectMutation('update-workspace-config',request)
@@ -329,7 +347,7 @@ export class TestWorkbench extends TypertRemoteService {
   async registerProject(request:ProjectRegisterRequest):Promise<WorkspaceView>{return this.projectMutation('register-project',request)}
   @Remote('removeProject')
   async removeProject(request:ProjectRemoveRequest):Promise<WorkspaceView>{
-    await this.initialization
+    await this.ready()
     try {
       const config=this.validateWorkspace(request.workspaceRoot)
       return await this.projectOperation(config,request.projectId,async()=>{
@@ -343,7 +361,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('migrateProjects')
   async migrateProjects(request:ProjectMigrateRequest):Promise<ProjectMigrateResult>{
-    await this.initialization
+    await this.ready()
     try {
       const config=this.validateWorkspace(request.workspaceRoot)
       const result=await this.query<ProjectMigrateResult>('migrate-projects',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)
@@ -362,7 +380,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('executeProjectInit')
   async executeProjectInit(request:ProjectInitExecuteRequest):Promise<ProjectInitResult>{
-    await this.initialization
+    await this.ready()
     try{
       const config=this.validateWorkspace(request.workspaceRoot)
       const result=await this.query<ProjectInitResult>('project-init-execute',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)
@@ -417,6 +435,14 @@ export class TestWorkbench extends TypertRemoteService {
     if(!existsSync(manifest))return {configured:false,...config,projects:[],message:'所选目录缺少项目清单，请重新选择工作台目录。'+manifest}
     return this.query('workspace',[],signal,config)
   }
+  /** 保存连接设置前校验 Python 解释器：只解析可执行文件，不启动进程。 */
+  @Remote('probeExecutable')
+  async probeExecutable(command:string):Promise<ExecutableProbe>{
+    const target=String(command??'').trim()
+    if(!target)return {command:target,ok:false,resolved:'',error:'Python 解释器不能为空：请填写已安装的解释器（例如 python）或它的完整路径。'}
+    try{return {command:target,ok:true,resolved:await this.ctx.subprocess.resolveExecutable(target),error:''}}
+    catch{return {command:target,ok:false,resolved:'',error:`Python 解释器不可用：找不到可执行命令「${target}」；请填写已安装的解释器（例如 python）或它的完整路径。`}}
+  }
   @Remote('project')
   async project(projectId:string,signal:AbortSignal):Promise<ProjectView>{return (await this.cachedQuery<ProjectView>('project',['--project',projectId],projectId,signal)).value}
   @Remote('assets')
@@ -427,7 +453,7 @@ export class TestWorkbench extends TypertRemoteService {
   async document(projectId:string,path:string,signal:AbortSignal):Promise<DocumentContent>{return this.query<DocumentContent>('document',['--project',projectId,'--input'],signal,this.snapshot(),{projectId,path})}
   @Remote('tasks')
   async tasks():Promise<TaskView[]>{
-    await this.initialization
+    await this.ready()
     // 归档会话产生的记录不再展示：归档是收起对话的意图，记录不该指向不可达的会话。
     const archived=archivedSessionIds(this.ctx)
     return this.manager.list().filter(task=>!task.sessionId||!archived.has(task.sessionId))
@@ -468,7 +494,7 @@ export class TestWorkbench extends TypertRemoteService {
   async preview(request:RunRequest):Promise<CommandView>{try{const config=this.snapshot();config.pythonExecutable=await this.ctx.subprocess.resolveExecutable(config.pythonExecutable);return runCommand(config,request,`run-${randomUUID()}`)}catch(error){throw errorOf(error)}}
   @Remote('start')
   async start(request:RunRequest):Promise<TaskView>{
-    await this.initialization
+    await this.ready()
     try {
       if(this.closing)throw new Error('Workbench is stopping')
       const config=this.snapshot()
@@ -491,7 +517,7 @@ export class TestWorkbench extends TypertRemoteService {
     }catch(error){throw errorOf(error)}
   }
   @Remote('stop')
-  async stop(taskId:string):Promise<TaskView>{await this.initialization;try{return this.observeTerminal(await this.manager.stop(taskId))}catch(error){throw errorOf(error)}}
+  async stop(taskId:string):Promise<TaskView>{await this.ready();try{return this.observeTerminal(await this.manager.stop(taskId))}catch(error){throw errorOf(error)}}
   @Remote('history')
   async history(projectId:string,signal:AbortSignal):Promise<RunView[]>{return this.query('history',['--project',projectId],signal)}
   @Remote('historyPage')
@@ -501,9 +527,9 @@ export class TestWorkbench extends TypertRemoteService {
     return this.query('history-page',['--project',request.projectId,'--offset',String(request.offset),'--limit',String(request.limit)],signal)
   }
   @Remote('task')
-  async task(taskId:string):Promise<TaskView>{await this.initialization;try{return this.observeTerminal(this.manager.task(taskId))}catch{throw new RemoteError('dev-workbench/task-not-found',`Task not found: ${taskId}`,{taskId})}}
+  async task(taskId:string):Promise<TaskView>{await this.ready();try{return this.observeTerminal(this.manager.task(taskId))}catch{throw new RemoteError('dev-workbench/task-not-found',`Task not found: ${taskId}`,{taskId})}}
   @Remote('logs')
-  async logs(taskId:string,cursor:number):Promise<LogView>{await this.initialization;try{return await this.manager.logs(taskId,cursor)}catch(error){throw errorOf(error)}}
+  async logs(taskId:string,cursor:number):Promise<LogView>{await this.ready();try{return await this.manager.logs(taskId,cursor)}catch(error){throw errorOf(error)}}
   @Remote('artifact')
   async artifact(projectId:string,runId:string,name:string,signal:AbortSignal):Promise<ArtifactView>{return this.query('artifact',['--project',projectId,'--run-id',runId,'--name',name],signal)}
 }

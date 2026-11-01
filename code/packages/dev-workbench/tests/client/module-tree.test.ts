@@ -5,7 +5,7 @@ import { ModuleTree } from '../../src/client/modules/ModuleTree.js'
 import { ModuleSelect } from '../../src/client/modules/ModuleSelect.js'
 import type { ModuleRow } from '../../src/shared/api.js'
 
-const row = (id: string, requirements = 0): ModuleRow => ({ id, name: id, requirements, coveredRequirements: 0, functionalCases: 0, automationCases: 0, implementedCases: 0 })
+const row = (id: string, requirements = 0): ModuleRow => ({ id, name: id, requirements, coveredRequirements: 0, functionalCases: 0, automationCases: 0, implementedCases: 0, declared: true })
 
 describe('hierarchical module tree', () => {
   it('counts parent rows from the all-requirement counts map', () => {

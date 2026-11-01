@@ -11,7 +11,14 @@ import sys
 import pytest
 import yaml
 
-from dev_workbench.project_settings import DEVELOPMENT_MODES, manifest_revision, project_development, save_project_settings
+from dev_workbench.project_settings import (
+    DEVELOPMENT_MODES,
+    PROJECT_CONVENTIONS,
+    manifest_revision,
+    project_conventions,
+    project_development,
+    save_project_settings,
+)
 from runner.project import project_context
 
 CLI = Path(__file__).resolve().parents[2] / "packages/dev-workbench/runtime/cli.py"
@@ -141,3 +148,61 @@ def test_assets_uses_project_development_as_default_code_impact(settings_project
     impact = {row["id"]: row["codeImpact"] for row in view["requirements"]}
     # 项目级 none 只改缺省值：显式 code_impact 仍然优先。
     assert impact == {"DEMO-AUTH-001": "module", "DEMO-AUTH-002": "none"}
+
+
+def test_conventions_are_checked_against_project_root_and_assets(settings_project):
+    _, project = settings_project
+    # 项目根就是清单所在目录：README.md 与 AGENTS.md 落在项目根。
+    (project / "README.md").write_text("# Demo\n", encoding="utf-8")
+    (project / "AGENTS.md").write_text("# Demo 规则\n", encoding="utf-8")
+    (project / "docs/产品文档模板.md").write_text("---\ntitle: 模板\n---\n", encoding="utf-8")
+
+    view = project_conventions(project_context(manifest_path(settings_project)))
+
+    assert PROJECT_CONVENTIONS == (("README.md", "root"), ("AGENTS.md", "root"), ("docs/产品文档模板.md", "assets"))
+    assert view == {"ok": True, "present": ["README.md", "AGENTS.md", "docs/产品文档模板.md"],
+                    "missing": [], "checked": ["README.md", "AGENTS.md", "docs/产品文档模板.md"]}
+
+
+def test_conventions_report_each_missing_file(settings_project):
+    _, project = settings_project
+    (project / "README.md").write_text("# Demo\n", encoding="utf-8")
+
+    view = project_conventions(project_context(manifest_path(settings_project)))
+
+    assert view["ok"] is False
+    assert view["present"] == ["README.md"]
+    assert view["missing"] == ["AGENTS.md", "docs/产品文档模板.md"]
+    assert view["checked"] == ["README.md", "AGENTS.md", "docs/产品文档模板.md"]
+
+
+def test_conventions_degrade_to_error_instead_of_raising():
+    class Broken:
+        @property
+        def project_root(self):
+            raise RuntimeError("清单已损坏")
+
+        @property
+        def project_dir(self):
+            return Path(".")
+
+    view = project_conventions(Broken())
+
+    assert view["ok"] is False and view["missing"] == [] and "清单已损坏" in view["error"]
+
+
+def test_project_view_exposes_conventions(settings_project):
+    _, project = settings_project
+    rc, view = call(settings_project, "project")
+    assert rc == 0, view
+    assert view["conventions"]["ok"] is False
+    assert view["conventions"]["missing"] == ["README.md", "AGENTS.md", "docs/产品文档模板.md"]
+
+    for relative in ("README.md", "AGENTS.md", "docs/产品文档模板.md"):
+        (project / relative).parent.mkdir(parents=True, exist_ok=True)
+        (project / relative).write_text("# Demo\n", encoding="utf-8")
+
+    rc, view = call(settings_project, "project")
+    assert rc == 0, view
+    assert view["conventions"] == {"ok": True, "present": ["README.md", "AGENTS.md", "docs/产品文档模板.md"],
+                                   "missing": [], "checked": ["README.md", "AGENTS.md", "docs/产品文档模板.md"]}

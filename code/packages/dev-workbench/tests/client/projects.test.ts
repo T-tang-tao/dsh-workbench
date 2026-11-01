@@ -1,7 +1,7 @@
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { Projects, suggestProjectId } from '../../src/client/Projects.js'
+import { ProjectModal, Projects, suggestProjectId } from '../../src/client/Projects.js'
 import { WorkbenchStore } from '../../src/client/store.js'
 import type { AgentServices } from '../../src/client/agent.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
@@ -31,10 +31,10 @@ const scan = (overrides: Partial<ProjectInitSourceScan> = {}): ProjectInitSource
   ...overrides,
 })
 
-async function fixture(empty = false, overrides: Partial<WorkbenchRemote> = {}) {
+async function fixture(empty = false, overrides: Partial<WorkbenchRemote> = {}, defaultProjectId = '') {
   const row = { id: 'demo', name: '演示项目', path: 'C:/assets/projects/demo' }
   const store = new WorkbenchStore({
-    workspace: () => ok({ configured: true, workspaceRoot: 'C:/assets', pythonExecutable: 'python', runtimeRoot: '', message: '', revision: 'workspace-1', projects: empty ? [] : [row] }),
+    workspace: () => ok({ configured: true, workspaceRoot: 'C:/assets', pythonExecutable: 'python', runtimeRoot: '', message: '', revision: 'workspace-1', projects: empty ? [] : [row], defaultProjectId }),
     project: () => ok({ project: row, environments: [], cases: [], defaultEnv: '', defaultSuite: 'all', defaultLevel: 'all', defaultReport: 'json' }),
     inspectProjectInit: () => ok({ configured: true, workspaceRoot: 'C:/assets', expectedRevision: 'workspace-1', projects: [], warnings: [], source: scan() }),
     ...overrides,
@@ -42,7 +42,14 @@ async function fixture(empty = false, overrides: Partial<WorkbenchRemote> = {}) 
   await store.loadWorkspace()
   return store
 }
-const render = (store: WorkbenchStore) => renderToStaticMarkup(React.createElement(Projects, { store, state: store.getSnapshot(), services: agentServices, navigate }))
+const render = (store: WorkbenchStore) => {
+  const state = store.getSnapshot()
+  // 弹层由工作台根节点渲染（驾驶舱、项目配置这类没有项目上下文导航的页面也要能弹出），这里同步挂上。
+  return renderToStaticMarkup(React.createElement(React.Fragment, null,
+    React.createElement(Projects, { store, state, services: agentServices, navigate }),
+    state.projectDialog ? React.createElement(ProjectModal, { key: state.projectDialog.mode, store, state, services: agentServices, dialog: state.projectDialog, busy: false }) : null,
+  ))
+}
 
 describe('project lifecycle controls', () => {
   it('offers both menu and first-project entry points when the workspace has no projects', async () => {
@@ -140,6 +147,32 @@ describe('project lifecycle controls', () => {
     expect(html).toContain('不可恢复')
     expect(html).toContain('永久删除')
     expect(html).toContain('确认移除并删除文件')
+  })
+
+  it('sets the default project from the switcher menu instead of asking for another page', async () => {
+    // 默认项目是「打开工作台时选哪个项目」：入口必须在切换项目的地方，否则用户会以为没有这个配置。
+    const updateWorkspaceConfig = vi.fn((request: { defaultProjectId?: string }) => ok({
+      configured: true, workspaceRoot: 'C:/assets', pythonExecutable: 'python', runtimeRoot: '', message: '', revision: 'workspace-2',
+      projects: [{ id: 'demo', name: '演示项目', path: 'C:/assets/projects/demo' }], defaultProjectId: request.defaultProjectId,
+    }))
+    const store = await fixture(false, { updateWorkspaceConfig } as unknown as Partial<WorkbenchRemote>)
+    const html = render(store)
+    expect(html).toContain('设为默认项目')
+    expect(html).not.toContain('取消默认项目')
+    expect(html).toContain('<option value="demo"')
+    expect(html).not.toContain('（默认）')
+    await store.setDefaultProject('demo')
+    expect(updateWorkspaceConfig).toHaveBeenCalledWith(expect.objectContaining({ workspaceRoot: 'C:/assets', expectedRevision: 'workspace-1', defaultProjectId: 'demo' }))
+    // 只写默认项目，默认项目目录不跟着提交。
+    expect(updateWorkspaceConfig.mock.calls[0]?.[0]).not.toHaveProperty('projectsRoot', expect.anything())
+    expect(store.getSnapshot().workspace?.defaultProjectId).toBe('demo')
+  })
+
+  it('marks the default project in the select and offers to cancel it', async () => {
+    const html = render(await fixture(false, {}, 'demo'))
+    expect(html).toContain('演示项目（默认）')
+    expect(html).toContain('取消默认项目')
+    expect(html).not.toContain('设为默认项目')
   })
 
   it('suggests safe unique IDs for Latin and Chinese names and lets the UI use a manually supplied ID', () => {

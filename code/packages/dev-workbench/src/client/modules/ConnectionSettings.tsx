@@ -5,13 +5,23 @@ import { errorText } from '../api.js'
 /** 宿主级插件配置：资产工作区与 Python 解释器。 */
 export interface WorkbenchConfig { workspaceRoot: string; pythonExecutable: string }
 
+/** FB-20261031-034：解释器改动后先探测可执行性，返回空串表示可以保存。
+ *  值没改动时不重复探测，避免每次保存都多跑一次宿主解析。 */
+export async function interpreterProblem(next: string, saved: string, probe?: (command: string) => Promise<string>): Promise<string> {
+  const command = next.trim()
+  if (!probe || !command || command === saved) return ''
+  return probe(command)
+}
+
 /** 连接设置表单。 */
-export function ConnectionSettings({ form, resolvedRoot, onSaved }: {
+export function ConnectionSettings({ form, resolvedRoot, onSaved, probe }: {
   form: ConfigForm<WorkbenchConfig>
   /** 宿主解析后的工作区绝对路径。 */
   resolvedRoot?: string
   /** 保存成功后重新读取工作区。 */
   onSaved?: (workspaceRoot: string) => void
+  /** 保存前探测 Python 解释器：返回空串表示可用，否则返回中文原因。 */
+  probe?: (command: string) => Promise<string>
 }) {
   // 服务端渲染也使用同一份配置快照。
   const state = useSyncExternalStore(listener => form.subscribe(listener), () => form.getSnapshot(), () => form.getSnapshot())
@@ -34,6 +44,9 @@ export function ConnectionSettings({ form, resolvedRoot, onSaved }: {
     if (!canSave) return
     setSaving(true); setFeedback(undefined)
     try {
+      // 不存在的解释器一旦写进宿主配置，之后每次读数据都会以内部错误失败：保存前先挡住。
+      const problem = await interpreterProblem(pythonExecutable, state.value?.pythonExecutable || '', probe)
+      if (problem) { setFeedback({ kind: 'error', message: problem }); return }
       const accepted = await form.mutate([{ op: 'set', path: ['workspaceRoot'], value: workspaceRoot.trim() }, { op: 'set', path: ['pythonExecutable'], value: pythonExecutable.trim() }], state.revision)
       if (accepted) { setFeedback({ kind: 'success', message: '连接设置已保存。' }); onSaved?.(workspaceRoot.trim()) }
       else setFeedback({ kind: 'warning', message: '保存未生效，设置已刷新，请重新确认后保存。' })
@@ -56,7 +69,7 @@ export function ConnectionSettings({ form, resolvedRoot, onSaved }: {
     </div>
     <footer className="twb-settings-footer">
       <span className={`twb-save-state ${dirty ? 'twb-dirty' : ''}`} role="status">{state.status === 'loading' ? '正在读取设置…' : state.status === 'unavailable' ? '连接设置暂不可用' : saving ? '正在保存…' : dirty ? '有未保存的修改' : !state.writable ? '当前设置不可修改' : '设置已同步'}</span>
-      <div><button type="button" disabled={!editable || !dirty} onClick={reset}>还原修改</button><button type="submit" className="twb-primary" disabled={!canSave}>{saving ? '保存中…' : '保存设置'}</button></div>
+      <div><button type="button" disabled={!editable || !dirty} title={!editable ? '当前设置不可修改或正在保存。' : !dirty ? '没有需要还原的修改。' : undefined} onClick={reset}>还原修改</button><button type="submit" className="twb-primary" disabled={!canSave} title={!editable ? (state.writable ? '正在读取或保存设置，稍后再试。' : '当前设置不可修改。') : !dirty ? '没有需要保存的修改。' : !workspaceRoot.trim() ? '先填写项目数据目录。' : !pythonExecutable.trim() ? '先填写 Python 解释器。' : undefined}>{saving ? '保存中…' : '保存设置'}</button></div>
     </footer>
     {feedback && <p className={`twb-settings-feedback twb-${feedback.kind}`} role={feedback.kind === 'error' ? 'alert' : 'status'}>{feedback.message}</p>}
   </form>

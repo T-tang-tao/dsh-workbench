@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Bot, FolderInput, FolderOpen, Plus, Settings2, Trash2, X } from 'lucide-react'
+import { Bot, FolderInput, FolderOpen, Plus, Settings2, Star, Trash2, X } from 'lucide-react'
 import type { ProjectDialog, WorkbenchState, WorkbenchStore } from './store.js'
 import { Field } from './ui.js'
 import { buildProjectInitPrompt, createProjectInitId, dispatchProjectInitSession, type AgentServices } from './agent.js'
@@ -11,6 +11,26 @@ export function suggestProjectId(name: string, existing: readonly string[]): str
   let id = base; let suffix = 2
   while (existing.includes(id)) id = `${base}-${suffix++}`
   return id
+}
+
+/** 项目标识的字符集：与弹窗 `pattern` 属性同一口径，页面先校验，不把非法值留给英文原生气泡。 */
+export const PROJECT_ID_PATTERN = /^[a-zA-Z0-9](?:[a-zA-Z0-9_]|-)*$/
+export const PROJECT_ID_HINT = '项目标识只能用字母或数字开头，可含字母、数字、下划线与短横线，例如 order-service。'
+
+/** 拼接工作区根与子目录：分隔符跟随工作区根，避免建议路径里反斜杠混正斜杠。 */
+export function joinWorkspacePath(root: string, segment: string): string {
+  const base = root.replace(/[\\/]+$/, '')
+  if (!base) return segment
+  return `${base}${base.includes('\\') && !base.includes('/') ? '\\' : '/'}${segment}`
+}
+
+/** 项目标识与该目录最后一段名称不一致时返回目录名，一致或缺少任一侧时返回空串。 */
+export function mismatchedDirectoryName(id: string, path: string): string {
+  const trimmedId = id.trim()
+  const trimmedPath = path.trim().replace(/[\\/]+$/, '')
+  if (!trimmedId || !trimmedPath) return ''
+  const leaf = trimmedPath.split(/[\\/]/).pop() || ''
+  return leaf && leaf !== trimmedId ? leaf : ''
 }
 
 const SOURCE_OPTIONS: { id: ProjectInitSource; title: string; description: string; icon: React.ReactNode }[] = [
@@ -39,11 +59,17 @@ export function Projects({ store, state, services, navigate }: {
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', escape) }
   }, [menuOpen])
   const openInit = () => { setMenuOpen(false); store.openProjectInit() }
-  const openRemove = () => { setMenuOpen(false); store.openProjectDialog('remove') }
+  const openRemove = () => { setMenuOpen(false); store.openProjectDialog('remove', state.filters.projectId) }
+  const openSettings = () => { setMenuOpen(false); navigate('config') }
+  // 默认项目：打开工作台时优先选中的项目。没有它每次都要从列表首个手动切回自己常做的那个。
+  const defaultProjectId = state.workspace?.defaultProjectId || ''
+  const currentProjectId = state.filters.projectId
+  const currentIsDefault = !!currentProjectId && currentProjectId === defaultProjectId
+  const toggleDefault = () => { setMenuOpen(false); void store.setDefaultProject(currentIsDefault ? '' : currentProjectId) }
   return <>
     <label className="twb-project-select"><span>项目</span><select aria-label="当前项目" value={state.filters.projectId} disabled={!configured || state.loading.includes('start')} onChange={event => { void store.selectProject(event.target.value) }}>
       {!state.workspace?.projects.length && <option value="">暂无项目</option>}
-      {state.workspace?.projects.map(project => <option key={project.id} value={project.id}>{project.name || project.id}</option>)}
+      {state.workspace?.projects.map(project => <option key={project.id} value={project.id}>{project.name || project.id}{project.id === defaultProjectId ? '（默认）' : ''}</option>)}
     </select></label>
     {!configured && <button className="twb-project-first" onClick={() => navigate('config')}><Settings2 size={14} />去配置</button>}
     {configured && !state.workspace?.projects.length && <button className="twb-project-first" disabled={busy} onClick={openInit}><Plus size={14} />初始化第一个项目</button>}
@@ -53,14 +79,17 @@ export function Projects({ store, state, services, navigate }: {
       <div className="twb-project-menu-panel" role="menu" aria-label="项目管理操作" hidden={!menuOpen}>
         <button role="menuitem" onClick={openInit}><Plus size={14} />新建 / 接入项目</button>
         {state.projectInit && <button role="menuitem" onClick={() => { setMenuOpen(false); store.openProjectInitSession() }}><Bot size={14} />继续初始化草稿</button>}
+        <button role="menuitem" onClick={openSettings}><Settings2 size={14} />项目设置</button>
+        {/* 默认项目就在切换项目的地方设置：不用为了「打开时默认哪个项目」再跳进项目配置页。 */}
+        {currentProjectId && <button role="menuitem" onClick={toggleDefault}><Star size={14} />{currentIsDefault ? '取消默认项目' : '设为默认项目'}</button>}
         {state.project && <button role="menuitem" className="twb-danger" onClick={openRemove}><Trash2 size={14} />移除当前项目…</button>}
       </div>
     </div>
-    {state.projectDialog && <ProjectModal key={state.projectDialog.mode} store={store} state={state} services={services} dialog={state.projectDialog} busy={busy} />}
   </>
 }
 
-function ProjectModal({ store, state, services, dialog, busy }: { store: WorkbenchStore; state: WorkbenchState; services: AgentServices; dialog: ProjectDialog; busy: boolean }) {
+/** 项目弹层挂在 Workbench 根上：驾驶舱与项目配置没有项目上下文导航，入口在那里也要能弹出来。 */
+export function ProjectModal({ store, state, services, dialog, busy }: { store: WorkbenchStore; state: WorkbenchState; services: AgentServices; dialog: ProjectDialog; busy: boolean }) {
   const element = useRef<HTMLDivElement>(null)
   const manuallyNamed = useRef(false)
   const [starting, setStarting] = useState(false)
@@ -74,14 +103,31 @@ function ProjectModal({ store, state, services, dialog, busy }: { store: Workben
     node?.querySelector<HTMLElement>('textarea, input, button')?.focus()
     return () => previous?.focus()
   }, [])
+  // 焦点不在弹窗内时（例如刚点过页面别处）也要能按 Esc 关闭，避免整页被遮罩挡住。
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      if (!busy && !starting) store.closeProjectDialog()
+    }
+    document.addEventListener('keydown', escape)
+    return () => document.removeEventListener('keydown', escape)
+  }, [store, busy, starting])
   const workspaceRoot = (state.workspace?.workspaceRoot || '').replace(/[\\/]+$/, '')
+  // 移除目标来自弹窗，可能与当前项目不同（项目配置里的行内移除）。
+  const removing = dialog.mode === 'remove' ? state.workspace?.projects.find(project => project.id === dialog.projectId) : undefined
+  const removingName = removing?.name || removing?.id || dialog.projectId || state.project?.project.name || state.filters.projectId
+  const removingPath = removing?.path || removing?.projectRoot || state.project?.project.path || ''
   const suggestedId = dialog.id.trim()
-  const defaultPath = suggestedId ? `${workspaceRoot}/${suggestedId}` : ''
-  const defaultAssets = defaultPath ? `${defaultPath}/workspace` : ''
+  const defaultPath = suggestedId ? joinWorkspacePath(workspaceRoot, suggestedId) : ''
+  const defaultAssets = defaultPath ? joinWorkspacePath(defaultPath, 'workspace') : ''
   const scanning = state.loading.includes('project-scan')
   const existing = dialog.source === 'existing'
   const remote = dialog.source === 'remote-code-separate-docs'
-  const canContinue = !starting && (!existing || !!dialog.path.trim()) && (!remote || !!dialog.remoteUrl.trim())
+  const idInvalid = !!suggestedId && !PROJECT_ID_PATTERN.test(suggestedId)
+  // 项目根与项目标识必须同名（远端代码 + 独立文档的本地目录名不参与判定）：不一致时进会话只能回头追问目录归属。
+  const directoryName = existing || dialog.source === 'unified' ? mismatchedDirectoryName(suggestedId, dialog.path) : ''
+  const canContinue = !starting && !idInvalid && !directoryName && (!existing || !!dialog.path.trim()) && (!remote || !!dialog.remoteUrl.trim())
   const pickDirectory = async () => {
     setLocalError(''); setPicking(true)
     try {
@@ -127,20 +173,24 @@ function ProjectModal({ store, state, services, dialog, busy }: { store: Workben
         <input type="radio" name="project-init-source" value={option.id} checked={dialog.source === option.id} onChange={() => store.updateProjectDialog({ source: option.id })} />
         <span className="twb-init-source-icon">{option.icon}</span><span><strong>{option.title}</strong><small>{option.description}</small></span>
       </label>)}</fieldset>
-      <Field title="你希望这个项目解决什么问题？"><textarea required aria-label="项目目标描述" value={dialog.brief} disabled={starting} rows={5} placeholder="例如：接入已有订单服务代码，维护独立的需求与测试文档；代码在 Gitee，文档希望单独建 Git 仓库。我还不确定技术栈和目录怎么分。" onChange={event => store.updateProjectDialog({ brief: event.target.value })} /></Field>
-      <p className="twb-muted">现在不需要选择技术栈；不确定的内容会列为待确认项。</p>
-      <div className="twb-form-grid"><Field title="项目名称（可选）"><input aria-label="项目名称" value={dialog.name} disabled={starting} placeholder="Agent 会与你确认" onChange={event => store.updateProjectDialog({ name: event.target.value, ...(!manuallyNamed.current ? { id: suggestProjectId(event.target.value, state.workspace?.projects.map(project => project.id) || []) } : {}) })} /></Field><Field title="项目标识（可选）"><input aria-label="项目标识" pattern="[a-zA-Z0-9](?:[a-zA-Z0-9_]|-)*" value={dialog.id} disabled={starting} placeholder="agent-will-suggest" onChange={event => { manuallyNamed.current = true; store.updateProjectDialog({ id: event.target.value }) }} /></Field></div>
-      {dialog.source === 'unified' && <><Field title="项目目录"><input aria-label="项目目录" value={dialog.path} disabled={starting} placeholder={defaultPath} onChange={event => store.updateProjectDialog({ path: event.target.value })} /></Field><p className="twb-source">目标目录非空时中止；确认后按方案创建项目文件。</p></>}
-      {existing && <section className="twb-init-location"><Field title="已有项目目录"><input required aria-label="已有项目目录" value={dialog.path} disabled={starting} placeholder="包含代码、文档或项目配置的目录" onChange={event => store.updateProjectDialog({ path: event.target.value })} /></Field><div className="twb-inline-actions"><button type="button" disabled={!dialog.path.trim() || scanning || picking} onClick={() => { void pickDirectory() }}><FolderOpen size={14} />{picking ? '正在选择…' : '选择目录'}</button><button type="button" disabled={!dialog.path.trim() || scanning || starting} onClick={() => { void store.scanProjectSource() }}>{scanning ? '正在检查…' : '检查目录'}</button></div>{dialog.scan && <div className="twb-init-scan"><strong>目录检查</strong><dl><dt>存在</dt><dd>{dialog.scan.exists ? '是' : '否'}</dd><dt>项目配置</dt><dd>{dialog.scan.manifestPath ? '已发现' : '未发现'}</dd><dt>项目标识</dt><dd>{dialog.scan.projectId || '待 Agent 确认'}</dd><dt>代码 / 文档</dt><dd>{dialog.scan.hasCode ? '有代码' : '无代码'} · {dialog.scan.hasWorkspace ? '有项目文档目录' : '无项目文档目录'}</dd><dt>Git</dt><dd>{dialog.scan.git.isRepository ? `${dialog.scan.git.branch || '已初始化'}${dialog.scan.git.dirty ? ' · 有未提交变更' : ''}` : '未初始化'}</dd></dl><small>目录检查不会改动任何文件。</small></div>}</section>}
+      <Field title="你希望这个项目解决什么问题？（可留空）"><textarea aria-label="项目目标描述" value={dialog.brief} disabled={starting} rows={5} placeholder="例如：接入已有订单服务代码，维护独立的需求与测试文档；代码在 Gitee，文档希望单独建 Git 仓库。我还不确定技术栈和目录怎么分。" onChange={event => store.updateProjectDialog({ brief: event.target.value })} /></Field>
+      <p className="twb-muted">现在不需要选择技术栈；不确定的内容会列为待确认项。留空也能继续，Agent 会先问清目标再判断项目结构。</p>
+      <div className="twb-form-grid"><Field title="项目名称（可选）"><input aria-label="项目名称" value={dialog.name} disabled={starting} placeholder="Agent 会与你确认" onChange={event => store.updateProjectDialog({ name: event.target.value, ...(!manuallyNamed.current ? { id: suggestProjectId(event.target.value, state.workspace?.projects.map(project => project.id) || []) } : {}) })} /></Field><Field title="项目标识（可选）"><input aria-label="项目标识" pattern="[a-zA-Z0-9](?:[a-zA-Z0-9_]|-)*" value={dialog.id} disabled={starting} aria-invalid={idInvalid || undefined} aria-describedby={idInvalid || directoryName ? 'twb-project-identity-error' : undefined} placeholder="agent-will-suggest" onChange={event => { manuallyNamed.current = true; store.updateProjectDialog({ id: event.target.value }) }} /></Field></div>
+      {(idInvalid || directoryName) && <div className="twb-alert" id="twb-project-identity-error" role="alert">
+        {idInvalid && <p>{PROJECT_ID_HINT}</p>}
+        {directoryName && <p>项目标识「{suggestedId}」与项目目录名「{directoryName}」不一致：两者同名，Agent 才不用再回头确认这个目录属于哪个项目。{PROJECT_ID_PATTERN.test(directoryName) && <button type="button" onClick={() => store.updateProjectDialog({ id: directoryName })}>改用目录名 {directoryName}</button>}</p>}
+      </div>}
+      {dialog.source === 'unified' && <><Field title="项目目录"><input aria-label="项目目录" value={dialog.path} disabled={starting} placeholder={defaultPath} onChange={event => store.updateProjectDialog({ path: event.target.value })} /></Field><p className="twb-source">目标目录非空时中止；确认后按方案创建项目文件。留空则使用建议目录 <code>{defaultPath || '（先填项目标识）'}</code>。</p></>}
+      {existing && <section className="twb-init-location"><Field title="已有项目目录"><input required aria-label="已有项目目录" value={dialog.path} disabled={starting} placeholder="包含代码、文档或项目配置的目录" onChange={event => store.updateProjectDialog({ path: event.target.value })} /></Field><div className="twb-inline-actions"><button type="button" title="打开系统目录选择器，选中后只读扫描" disabled={picking || scanning || starting} onClick={() => { void pickDirectory() }}><FolderOpen size={14} />{picking ? '正在选择…' : '选择目录'}</button><button type="button" title={dialog.path.trim() ? '只读检查这个目录的代码、文档与 Git 状态' : '先选择或填写目录，再检查'} disabled={!dialog.path.trim() || scanning || starting} onClick={() => { void store.scanProjectSource() }}>{scanning ? '正在检查…' : '检查目录'}</button></div>{dialog.scan && <div className="twb-init-scan"><strong>目录检查</strong><dl><dt>存在</dt><dd>{dialog.scan.exists ? '是' : '否'}</dd><dt>项目配置</dt><dd>{dialog.scan.manifestPath ? '已发现' : '未发现'}</dd><dt>项目标识</dt><dd>{dialog.scan.projectId || '待 Agent 确认'}</dd><dt>代码 / 文档</dt><dd>{dialog.scan.hasCode ? '有代码' : '无代码'} · {dialog.scan.hasWorkspace ? '有项目文档目录' : '无项目文档目录'}</dd><dt>Git</dt><dd>{dialog.scan.git.isRepository ? `${dialog.scan.git.branch || '已初始化'}${dialog.scan.git.dirty ? ' · 有未提交变更' : ''}` : '未初始化'}</dd></dl><small>目录检查不会改动任何文件。</small></div>}</section>}
       {remote && <section className="twb-init-remote"><div className="twb-form-grid"><Field title="远端仓库地址"><input required aria-label="远端仓库地址" value={dialog.remoteUrl} disabled={starting} placeholder="https://example.com/team/service.git" onChange={event => store.updateProjectDialog({ remoteUrl: event.target.value })} /></Field><Field title="分支（可选）"><input aria-label="远端分支" value={dialog.branch} disabled={starting} placeholder="main" onChange={event => store.updateProjectDialog({ branch: event.target.value })} /></Field></div><Field title="项目数据目录"><input aria-label="项目数据目录" value={dialog.assetsDir} disabled={starting} placeholder={defaultAssets} onChange={event => store.updateProjectDialog({ assetsDir: event.target.value })} /></Field><Field title="本地代码目录（可选）"><input aria-label="本地代码目录" value={dialog.path} disabled={starting} placeholder="留空则由 Agent 询问是否下载代码或只登记远端仓库" onChange={event => store.updateProjectDialog({ path: event.target.value })} /></Field><p className="twb-muted">Git 访问令牌不会保存在这里，也不会交给 Agent。需要认证时请使用系统凭据入口。</p></section>}
       {dialog.source === 'unsure' && <p className="twb-source">Agent 会先确认业务目标和现有资料，再判断项目结构。</p>}
     </>}
     {dialog.mode === 'remove' && <section className="twb-card">
-      <h3>{state.project?.project.name || state.filters.projectId}</h3>
-      <p><code>{state.project?.project.path}</code></p>
+      <h3>{removingName}</h3>
+      <p><code>{removingPath}</code></p>
       {!dialog.deleteFiles && <><p>从工作台移除后，项目文件、测试脚本、历史报告、凭据和配置都会保留。</p><p>自动检查将停止；重新接入同一目录可继续使用原有资料。</p></>}
       <label className="twb-danger-check"><input type="checkbox" aria-label="同时删除本地项目目录" checked={dialog.deleteFiles} disabled={busy} onChange={event => store.updateProjectDialog({ deleteFiles: event.target.checked })} /><span>同时删除本地项目目录</span></label>
-      {dialog.deleteFiles && <div className="twb-alert" role="alert"><strong>不可恢复</strong><p>将从磁盘永久删除以下目录，其中包含全部用例、脚本、报告与配置：</p><p><code>{state.project?.project.path}</code></p><p>其他项目和项目数据不会被删除。请确认没有需要保留的历史证据。</p></div>}
+      {dialog.deleteFiles && <div className="twb-alert" role="alert"><strong>不可恢复</strong><p>将从磁盘永久删除以下目录，其中包含全部用例、脚本、报告与配置：</p><p><code>{removingPath}</code></p><p>其他项目和项目数据不会被删除。请确认没有需要保留的历史证据。</p></div>}
       <p className="twb-muted">正在执行、分析或保存的项目需等操作完成后再移除。</p>
     </section>}
     {(dialog.error || localError) && <div className="twb-project-error twb-alert" role="alert"><span>{dialog.error || localError}</span></div>}

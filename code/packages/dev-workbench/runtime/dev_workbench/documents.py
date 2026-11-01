@@ -19,6 +19,7 @@ MAX_DOCUMENT_BYTES = 512 * 1024
 MAX_DOCUMENTS = 500
 _FRONTMATTER_TITLE = re.compile(r"^title:\s*(.+?)\s*$", re.MULTILINE)
 _HEADING = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
+_NUMBERED_DIR = re.compile(r"^\d+\s*[-_.、]\s*")
 
 
 def _text(value: Any) -> str:
@@ -77,7 +78,10 @@ def _title(content: str, path: Path) -> str:
     heading = _HEADING.search(content)
     if heading:
         return _text(heading.group(1))
-    return path.stem
+    # 标题退化成文件名时补上所在目录（去掉 NN- 序号前缀）：两个模块的「产品文档.md」
+    # 否则在文档树、CLI 与 Agent 视图里都同名，无法分辨打开的是哪一份。
+    folder = _NUMBERED_DIR.sub("", path.parent.name) if path.parent.name else ""
+    return f"{path.stem}（{folder}）" if folder and folder != path.stem else path.stem
 
 
 def _read(project: Path, path: Path) -> str:

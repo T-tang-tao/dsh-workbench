@@ -1,10 +1,11 @@
-﻿import React from 'react'
+import React from 'react'
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { WorkbenchStore } from '../../src/client/store.js'
 import { Requirements } from '../../src/client/modules/Requirements.js'
 import { Proposals } from '../../src/client/modules/Proposals.js'
+import { DevTasks } from '../../src/client/modules/DevTasks.js'
 import { Cases } from '../../src/client/modules/Cases.js'
 import { Defects } from '../../src/client/modules/Defects.js'
 import { Artifacts } from '../../src/client/modules/Artifacts.js'
@@ -230,10 +231,14 @@ describe('test engineer module content', () => {
     expect(html).toContain('尚无需求')
     expect(html).not.toContain('>0</strong>')
   })
-  it('offers API definitions and cases with automation tabs owned by the content navigation', async () => {
+  it('offers API definitions and cases with the API/business partition switch required by the spec', async () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(Automation, props))
     for (const text of ['新建接口', '导入 OpenAPI', '单接口用例']) expect(html).toContain(text)
-    expect(html).not.toContain('role="tablist"')
+    // 规格：自动化测试顶部为接口测试、业务测试（workbench.md 第 655、691 行）。
+    expect(html).toContain('role="tablist"')
+    for (const text of ['接口测试', '业务测试']) expect(html).toContain(text)
+    expect(html).toContain('role="tabpanel"')
+    expect(html).toContain('aria-selected="true"')
   })
   it('makes remote source, explicit schedule and reviewed test plans visible without accepting a login', async () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(Changes, props))
@@ -257,8 +262,38 @@ describe('test engineer module content', () => {
   it('shows proposal verdict, plan, impact and linked requirement without inflating coverage', async () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(Proposals, props))
     for (const text of ['方案审阅', 'PROP-1', '拆分结算模块', '新增模块', '草稿', '实施计划', '拆出独立模块', '影响范围', 'REQ-1', 'FB-1']) expect(html).toContain(text)
-    expect(html).toContain('审阅需求或反馈，形成实施计划与影响范围')
-expect(html).not.toContain('不进入覆盖率分母')
+    // 页头已经交代页面用途，页内只报事实计数，不再复述一遍要做什么。
+    expect(html).toContain('1 条方案 · 1 条待处理')
+    expect(html).not.toContain('审阅需求或反馈')
+    expect(html).not.toContain('不进入覆盖率分母')
+  })
+  it('keeps the dev task page to one level of padded cards without restating what the page does', async () => {
+    const { store, props } = await fixture()
+    const snapshot = store.getSnapshot()
+    const assets = snapshot.assets!
+    const state = {
+      ...snapshot,
+      assets: { ...assets, proposals: [{ ...assets.proposals[0], status: 'accepted' }] },
+      impact: {
+        projectId: 'demo', source: { url: '', branch: '', credentialId: '', scheduleEnabled: false, scheduleTime: '' }, mappings: [],
+        analyses: [{ id: 'ANA-1', base: 'a', head: 'b', branch: 'main', createdAt: '', delayed: false, commits: [], files: [], matches: [], suggestions: [], unmapped: [], summary: '拆分结算', status: 'complete' as const }],
+        plans: [{ id: 'PLAN-1', name: 'v1 回归', analysisId: 'ANA-1', version: 'v1', status: 'draft' as const, caseIds: [], manualCaseIds: [], apiIds: [], moduleIds: [], requirementIds: [], notes: '', createdAt: '', reviewedAt: '', runIds: [] }],
+        cursor: '', lastAttemptAt: '', lastSuccessAt: '', lastError: '', revision: '', errors: [], warnings: [],
+      },
+    }
+    const html = renderToStaticMarkup(React.createElement(DevTasks, { ...props, state }))
+    // 卡片只有一层：三张来源卡 + 一张交接卡，不再有把它们包起来的外层卡。
+    expect(html.match(/class="twb-card"/g)?.length).toBe(4)
+    // 页头已给出标题与说明，页内不再重复「从……整理开发任务」，也不再逐卡交代「选择要带入……」。
+    expect(html).not.toContain('从已采纳方案')
+    expect(html).not.toContain('选择要带入')
+    expect(html).not.toContain('未选择时包含全部可用来源')
+    for (const text of ['已采纳方案 (1)', '版本测试计划 (1)', '提交影响分析 (1)', '本次交给 Agent', '交给 Agent 拆解开发任务']) expect(html).toContain(text)
+    // 没有来源时只留一张空态卡，交接面板不出现。
+    const bare = renderToStaticMarkup(React.createElement(DevTasks, { ...props, state: { ...snapshot, impact: undefined } }))
+    expect(bare).toContain('还没有可用来源')
+    expect(bare.match(/class="twb-card"/g)?.length).toBe(1)
+    expect(bare).not.toContain('本次交给 Agent')
   })
   it('shows resolved defects for pending regression with expected, actual and evidence', async () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(Defects, props))
@@ -268,6 +303,15 @@ expect(html).not.toContain('不进入覆盖率分母')
     const { store } = await fixture(); await store.openArtifact('run-broken')
     const html = renderToStaticMarkup(React.createElement(Artifacts, { store, state: store.getSnapshot() }))
     for (const text of ['证据完整', '当前有效通过', '目标记录检查未通过', '结果摘要不匹配', 'JSON 无法解析', '{broken']) expect(html).toContain(text)
+  })
+  it('puts the overview panels on the shared card shape with the padded body', async () => {
+    const { props } = await fixture()
+    const html = renderToStaticMarkup(React.createElement(Dashboard, props))
+    // 卡片只有一种形态：除阶段卡（自带 class）外的两张概览卡都走 Card 组件，正文都带统一留白。
+    expect(html.match(/class="twb-card"/g)?.length).toBe(2)
+    expect(html.match(/class="twb-card-body"/g)?.length).toBe(2)
+    expect(html).toContain('<section class="twb-card" aria-label="风险与待处理">')
+    expect(html).toContain('<section class="twb-card" aria-label="项目内容">')
   })
   it('keeps unknown metrics apart from real zeroes on the single project workbench', async () => {
     const { store, props } = await fixture()
@@ -418,6 +462,8 @@ describe('requirement handoff', () => {
 describe('domain navigation', () => {
   const render = (store: WorkbenchStore, domain: DomainId, section?: Parameters<typeof sectionDefinition>[0]) => renderToStaticMarkup(React.createElement(Workbench, { store, domain, section, navigate: () => {}, form: fakeForm(), agentServices: {} as AgentServices }))
   const nav = (html: string) => html.match(/<nav[^>]*aria-label="项目与模块导航"[^>]*>([\s\S]*?)<\/nav>/)?.[1] || ''
+  // 页头片段：执行记录页卡头自身也有「刷新」，判断页头动作只能按 header 切入，不能整页找文案。
+  const header = (html: string) => html.match(/<header[^>]*>([\s\S]*?)<\/header>/)?.[1] || ''
   const ordered = (text: string, labels: readonly string[]) => {
     const positions = labels.map(label => text.indexOf(label))
     expect(positions.every(position => position >= 0)).toBe(true)
@@ -513,6 +559,70 @@ describe('domain navigation', () => {
     expect(html).toContain('项目目录迁移')
     expect(html).not.toContain('DSH 设置')
   })
+  it('offers project creation and project settings from the cockpit scope card', async () => {
+    const { store } = await fixture(); const html = render(store, 'cockpit')
+    // 驾驶舱原先没有任何项目动作入口，用户只能记住侧栏「项目配置」。
+    expect(html).toContain('aria-label="总览范围"')
+    expect(html).toContain('新建 / 接入项目')
+    expect(html).toContain('项目设置')
+  })
+  it('returns to the cockpit from the pages that have no sidebar entry', async () => {
+    const { store } = await fixture()
+    // 「Agent 执行记录」「项目配置」只由页头进入，没有侧栏位次，进页后必须能一键回到驾驶舱。
+    for (const page of ['agents', 'config'] as const) expect(render(store, page)).toContain('aria-label="返回工作驾驶舱"')
+    expect(render(store, 'cockpit')).not.toContain('aria-label="返回工作驾驶舱"')
+    expect(render(store, 'requirements')).not.toContain('aria-label="返回工作驾驶舱"')
+  })
+  it('opens the project dialog from the pages that have no project context', async () => {
+    // 驾驶舱与项目配置都没有项目上下文导航，弹层原先只挂在项目选择器里，点入口只会改状态、不出现弹窗。
+    const { store } = await fixture()
+    store.openProjectInit()
+    for (const page of ['cockpit', 'config'] as const) {
+      const html = render(store, page)
+      expect(html).toContain('twb-project-dialog')
+      expect(html).toContain('aria-label="新建 / 接入项目"')
+    }
+    store.closeProjectDialog()
+    expect(render(store, 'cockpit')).not.toContain('twb-project-dialog')
+  })
+  it('keeps every header action inside one right-hand cluster', async () => {
+    const { store } = await fixture(); const page = header(render(store, 'requirements'))
+    // 左簇只装标题、右簇装全部动作：动作不再各自成一个 flex 子项被 space-between 摊到页头中部。
+    expect(page.match(/twb-header-lead/g)).toHaveLength(1)
+    expect(page.match(/twb-header-actions/g)).toHaveLength(1)
+    expect(page.indexOf('twb-header-lead')).toBeLessThan(page.indexOf('twb-header-actions'))
+    // 动作区内先就地动作「刷新」，再用分隔线分开工作区级的两个入口。
+    ordered(page, ['刷新', 'twb-header-divider', 'Agent 执行记录', '项目配置'])
+    expect(page).toContain('aria-hidden="true"')
+  })
+  it('keeps the workspace back button inside the right-hand action cluster', async () => {
+    const { store } = await fixture()
+    // 「返回工作驾驶舱」原先占页头最左，抢了标题的位置；它属于动作区，和它要回去的那两个入口同组。
+    for (const page of ['agents', 'config'] as const) {
+      const html = header(render(store, page))
+      const lead = html.slice(html.indexOf('twb-header-lead'), html.indexOf('twb-header-actions'))
+      const actions = html.slice(html.indexOf('twb-header-actions'))
+      expect(lead).not.toContain('返回工作驾驶舱')
+      expect(actions).toContain('返回工作驾驶舱')
+      ordered(actions, ['返回工作驾驶舱', 'twb-header-divider', 'Agent 执行记录', '项目配置'])
+    }
+  })
+  it('drops the header refresh button on the pages that provide their own actions', async () => {
+    const { store } = await fixture()
+    // 「刷新」是页级动作：只有带资产快照的页面需要它，Agent 执行记录与项目配置各自提供所需操作。
+    expect(header(render(store, 'cockpit'))).toContain('刷新')
+    expect(header(render(store, 'requirements'))).toContain('刷新')
+    for (const page of ['agents', 'config'] as const) expect(header(render(store, page))).not.toContain('刷新')
+  })
+  it('switches and removes every project from the config project list', async () => {
+    const { store } = await fixture(); const html = render(store, 'config')
+    expect(html).toContain('<th>操作</th>')
+    // 当前项目按 WCAG 2.5.3 让可访问名包含可见文本「当前项目」；其他项目才是「切换到 <名称>」。
+    expect(html).toContain('aria-label="当前项目 示例"')
+    expect(html).toContain('aria-label="移除 示例"')
+    // 当前项目不再给「切换」，避免点了没有反应。
+    expect(html).toContain('当前项目')
+  })
   it('switches the whole project to needing no development on the config page', async () => {
     const { store } = await fixture()
     const view = (development: 'required' | 'none'): ProjectView => ({ project: { id: 'demo', name: '示例', path: 'C:/workspace/demo' }, environments: [{ id: 'test', address: 'localhost' }], cases: [], defaultEnv: 'test', defaultSuite: 'all', defaultLevel: 'all', defaultReport: 'json', development, revision: 'manifest-1' })
@@ -520,12 +630,30 @@ describe('domain navigation', () => {
     const on = page('required')
     expect(on).toContain('aria-label="研发模式"')
     expect(on).toContain('aria-label="项目研发模式"')
-    expect(on).toContain('需要开发：需求基线后先落技术方案')
-    expect(on).toContain('不需要开发：跳过方案与开发')
+    expect(on).toContain('<option value="required" selected="">需要开发</option>')
+    expect(on).toContain('<option value="none">不需要开发</option>')
+    // 选项收敛为短标签，两个选项的后果合并进一条说明行，不再把整句塞进下拉框。
+    expect(on).toContain('需要开发：需求基线后先落技术方案，再进入功能用例；不需要开发：直接做功能用例。')
     // 值没变就说明已经生效，避免同值重复提交。
     expect(on).toContain('已生效')
     // 关掉之后页面反映当前状态，仍可切回需要开发。
     expect(page('none')).toContain('<option value="none" selected=""')
+  })
+  it('warns on the config page when the project conventions are not initialised', async () => {
+    const { store } = await fixture()
+    const base: ProjectView = { project: { id: 'demo', name: '示例', path: 'C:/workspace/demo' }, environments: [], cases: [], defaultEnv: 'test', defaultSuite: 'all', defaultLevel: 'all', defaultReport: 'json', development: 'required', revision: 'manifest-1' }
+    const page = (project: ProjectView) => renderToStaticMarkup(React.createElement(ProjectConfig, { store, state: { ...store.getSnapshot(), project }, navigate: () => {}, onAgent: () => {}, form: fakeForm() }))
+    const missing = page({ ...base, conventions: { ok: false, present: ['README.md'], missing: ['AGENTS.md', 'docs/产品文档模板.md'], checked: ['README.md', 'AGENTS.md', 'docs/产品文档模板.md'] } })
+    expect(missing).toContain('项目约定未初始化')
+    expect(missing).toContain('AGENTS.md')
+    expect(missing).toContain('docs/产品文档模板.md')
+    expect(missing).toContain('外部 Agent（Codex / Claude）读不到工作台规则')
+    // 齐备（ok=true）或后端还没投影该字段时不渲染提示卡，既有布局与文案保持不变。
+    const ready = page({ ...base, conventions: { ok: true, present: ['README.md', 'AGENTS.md', 'docs/产品文档模板.md'], missing: [], checked: ['README.md', 'AGENTS.md', 'docs/产品文档模板.md'] } })
+    expect(ready).not.toContain('项目约定未初始化')
+    const absent = page(base)
+    expect(absent).not.toContain('项目约定未初始化')
+    expect(absent).toContain('研发模式')
   })
   it('keeps the DSH global settings free of a workbench section', async () => {
     // 回归守卫：插件不再注册 settings.section，配置只走侧栏「项目配置」。
@@ -585,9 +713,10 @@ describe('domain navigation', () => {
     let html = renderToStaticMarkup(React.createElement(ProjectInitPanel, { store, services: {} as AgentServices }))
     expect(html).toContain('aria-label="初始化项目名称"')
     expect(html).toContain('value="本地项目名"')
-    expect(html).toContain('value="本地需求标题"')
-    expect(html).toContain('twb-init-requirement-head')
-    expect(html).toContain('twb-init-requirement-fields')
+    // 初始化不写业务需求（规格 workbench.md:304）：面板不再提供「首条需求草稿」编辑区，草稿里的需求标题不渲染。
+    expect(html).not.toContain('value="本地需求标题"')
+    expect(html).not.toContain('twb-init-requirement-head')
+    expect(html).not.toContain('twb-init-requirement-fields')
     expect(html).toContain('有未应用的修改')
     expect(html).toContain('应用修改')
     expect(html).toContain('还原方案值')

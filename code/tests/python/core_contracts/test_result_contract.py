@@ -314,6 +314,10 @@ def test_provisional(request):
     assert result["summary"]["pass_rate"] == "0%"
     assert cases["test_setup"]["status"] == "error"
     assert "setup-root" in cases["test_setup"]["error"]
+    # FB-20261031-078：setup 失败要落异常消息，不能把 ExceptionInfo 的对象表示
+    # （<ExceptionInfo ... tblen=32>）写进结果表的失败原因列。
+    assert "<ExceptionInfo" not in cases["test_setup"]["error"]
+    assert "tblen" not in cases["test_setup"]["error"]
     assert cases["test_teardown"]["status"] == "error"
     assert "teardown-root" in cases["test_teardown"]["error"]
     assert cases["test_executor"]["status"] == "error"

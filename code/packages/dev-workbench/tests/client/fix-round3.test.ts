@@ -1,0 +1,48 @@
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { errorText } from '../../src/client/api.js'
+import { Pagination, Status } from '../../src/client/ui.js'
+
+describe('error localisation patterns', () => {
+  it('turns a missing interpreter into an actionable Chinese hint', () => {
+    const text = errorText('subprocess-local: command "python3.13" was not found on PATH')
+    expect(text).toContain('找不到可执行命令「python3.13」')
+    expect(text).toContain('项目配置')
+    expect(text).not.toContain('subprocess-local')
+  })
+
+  it('localises a manifest identity mismatch', () => {
+    const text = errorText('run manifest identity mismatch: expected abc got def')
+    expect(text).toContain('运行记录与产物清单不一致')
+    expect(text).not.toContain('identity mismatch: expected')
+  })
+
+  it('strips an internal prefix when no rule matches', () => {
+    expect(errorText('engine: 引擎已停止')).toBe('引擎已停止')
+    expect(errorText('普通失败原因')).toBe('普通失败原因')
+  })
+})
+
+describe('status vocabulary', () => {
+  it('renders the unfinished run state in Chinese', () => {
+    expect(renderToStaticMarkup(React.createElement(Status, { value: 'incomplete' }))).toContain('未完成')
+  })
+
+  it('keeps unknown values visible instead of hiding them', () => {
+    expect(renderToStaticMarkup(React.createElement(Status, { value: 'weird-state' }))).toContain('weird-state')
+  })
+})
+
+describe('pagination', () => {
+  it('stays hidden while everything fits on one page', () => {
+    expect(renderToStaticMarkup(React.createElement(Pagination, { offset: 0, count: 9, total: 9, limit: 20, onChange: () => {} }))).toBe('')
+    expect(renderToStaticMarkup(React.createElement(Pagination, { offset: 0, count: 0, total: 0, limit: 20, onChange: () => {} }))).toBe('')
+  })
+
+  it('appears once there is a second page', () => {
+    const html = renderToStaticMarkup(React.createElement(Pagination, { offset: 0, count: 20, total: 45, limit: 20, onChange: () => {} }))
+    expect(html).toContain('1–20')
+    expect(html).toContain('45')
+  })
+})

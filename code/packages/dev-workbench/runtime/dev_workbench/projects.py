@@ -135,7 +135,7 @@ def project_lease(workspace, identity):
                 import fcntl
                 fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
-            raise ValueError(f"Project {identity} is busy; retry after the current operation") from exc
+            raise ValueError(f"项目 {identity} 正忙（busy）：分析、保存、收集、探活或移除尚未完成，请稍后重试。") from exc
         try:
             yield
         finally:
@@ -150,7 +150,7 @@ def project_lease(workspace, identity):
 def _locked(workspace, expected):
     path, _ = load_workspace(Path(workspace))
     if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
-        raise ValueError("Workspace expectedRevision is required; refresh before saving")
+        raise ValueError("缺少工作区版本号（expectedRevision）：请刷新后重新保存。")
     with path.with_name(path.name + ".lock").open("a+b") as stream:
         if stream.tell() == 0:
             stream.write(b"0")
@@ -168,12 +168,12 @@ def _locked(workspace, expected):
                 break
             except OSError as exc:
                 if time.monotonic() >= deadline:
-                    raise ValueError("Workspace is busy; retry after the current operation") from exc
+                    raise ValueError("工作区正忙（busy）：配置保存或项目登记尚未完成，请稍后重试。") from exc
                 time.sleep(0.03)
         try:
             data, revision = _workspace_snapshot(path)
             if revision != expected:
-                raise ValueError("Workspace revision conflict; refresh before saving")
+                raise ValueError("工作区配置已变更（revision conflict）：请刷新后重新保存。")
             _registrations(path, data)
             yield path, data
         finally:
@@ -194,7 +194,7 @@ def _atomic_write(path, data, expected):
             os.fsync(stream.fileno())
         revision = workspace_revision(temporary)
         if workspace_revision(path) != expected:
-            raise ValueError("Workspace revision conflict; refresh before saving")
+            raise ValueError("工作区配置已变更（revision conflict）：请刷新后重新保存。")
         os.replace(temporary, path)
         return revision
     finally:

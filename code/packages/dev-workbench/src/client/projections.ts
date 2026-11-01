@@ -1,4 +1,4 @@
-import type { DefectRow, RequirementRow } from '../shared/api.js'
+import type { DefectRow, FunctionalCase, RequirementRow } from '../shared/api.js'
 import type { ViewFilter } from './store.js'
 
 export function matchesQuery(values: readonly unknown[], query: string): boolean { return !query.trim() || values.join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) }
@@ -24,14 +24,23 @@ export function filterRequirements(items: readonly RequirementRow[], filter: Vie
     return filter.status === 'gap' ? !complete : complete
   })
 }
+/** 功能用例筛选：评审状态（待评审/已评审）与 CSV 实际状态（执行状态）分属两个维度，不共用一个下拉（系统测试 TP-09）。 */
+export function filterFunctionalCases(items: readonly FunctionalCase[], filter: ViewFilter, executionStatus: string): FunctionalCase[] {
+  return items.filter(item => matchesQuery([item.caseId, item.title, item.steps, item.expected], filter.query)
+    && (!filter.module || matchesModule(item.module, filter.module))
+    && (!filter.priority || item.priority === filter.priority)
+    && (!filter.status || (filter.status === 'pending-review' ? item.reviewed !== true : filter.status === 'reviewed' ? item.reviewed === true : item.status === filter.status))
+    && (!executionStatus || item.status === executionStatus))
+}
 export function filterDefects(items: readonly DefectRow[], filter: ViewFilter): DefectRow[] { return items.filter(item => matchesQuery([item.id, item.title, item.actual, ...item.caseIds], filter.query) && (!filter.module || matchesModule(item.module, filter.module)) && (!filter.status || filter.status === item.status) && (!filter.priority || filter.priority === item.severity)) }
-export interface ResultCase { caseId: string; nodeid: string; name: string; status: string; error: string; duration: number; steps: unknown[] }
+/** executed=false 表示该实例在 setup/门禁阶段就报错，实际没有执行，耗时无从计算（系统测试 TP-11）。 */
+export interface ResultCase { caseId: string; nodeid: string; name: string; status: string; error: string; duration: number; executed: boolean; steps: unknown[] }
 export interface ResultEvidence { summary: Record<string, unknown>; cases: ResultCase[]; error?: string }
 function record(value: unknown): Record<string, unknown> { return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {} }
 function text(value: unknown): string { return typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value) }
 export function resultEvidence(content: string): ResultEvidence {
   try {
     const parsed = record(JSON.parse(content)); if (!Array.isArray(parsed.cases)) return { summary: record(parsed.summary), cases: [], error: '结果缺少 cases 数组，请核对原始证据及归档完整性。' }
-    return { summary: record(parsed.summary), cases: parsed.cases.map(value => { const item = record(value); return { caseId: text(item.case_id), nodeid: text(item.nodeid), name: text(item.name), status: text(item.status), error: text(item.error), duration: Number(item.duration) || 0, steps: Array.isArray(item.steps) ? item.steps : [] } }) }
+    return { summary: record(parsed.summary), cases: parsed.cases.map(value => { const item = record(value); return { caseId: text(item.case_id), nodeid: text(item.nodeid), name: text(item.name), status: text(item.status), error: text(item.error), duration: Number(item.duration) || 0, executed: item.executed !== false, steps: Array.isArray(item.steps) ? item.steps : [] } }) }
   } catch { return { summary: {}, cases: [], error: 'JSON 无法解析；原始内容保留如下，不能据此判断测试通过。' } }
 }

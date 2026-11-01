@@ -48,6 +48,18 @@ export interface AgentContext {
   feedbackId?: string
   /** 方案审阅：判定新增模块还是迭代现有模块，产出实施计划与影响范围。 */
   proposal?: boolean
+  /** 开发任务拆解：只读派生自方案 / 版本测试计划 / 影响分析，不新增需求与方案（FB-20261031-023）。 */
+  devTasks?: boolean
+  /** 产品文档写作：只写目标模块的产品文档，第一轮只给草稿与缺口清单。 */
+  productDoc?: boolean
+  /** 产品文档任务载荷：目标模块的文档 / README / 模板路径与本轮基线需求；存在时注入写作硬规则。 */
+  documentTask?: {
+    moduleId: string
+    docPath: string
+    readmePath: string
+    templatePath: string
+    requirementIds: string[]
+  }
   proposalKind?: 'new-module' | 'iterate'
   linkedRequirementIds?: string[]
   linkedFeedbackIds?: string[]
@@ -77,7 +89,7 @@ export interface AgentReceipt { sessionId: string; accepted: true }
 
 export function buildAgentPrompt(context: AgentContext): string {
   return [
-    context.preset === 'requirement-engineer' ? '开发工作台 · 需求任务' : '开发工作台 · 测试任务',
+    context.productDoc ? '开发工作台 · 产品文档任务' : context.devTasks ? '开发工作台 · 开发任务拆解' : context.preset === 'requirement-engineer' ? '开发工作台 · 需求任务' : '开发工作台 · 测试任务',
     `目标：${context.objective}`,
     `外部资产工作区：${context.workspaceRoot}`,
     `项目：${context.projectId}`,
@@ -87,14 +99,20 @@ export function buildAgentPrompt(context: AgentContext): string {
     context.moduleId
       ? `目标模块：${context.moduleId}${context.moduleIsNew ? '（新建模块，需同时更新 modules、模块索引表与新目录 README）' : ''}`
       : context.preset === 'requirement-engineer' ? '目标模块：未指定，先读模块索引并与用户确认归属' : '',
-    context.mode ? `写作模式：${MODE_LABELS[context.mode]}` : '',
+    // 开发任务是只读派生视图：不能复用「新建需求」的写作模式，否则 Agent 会去 requirements.yaml 造条目。
+    // 方案审阅同理：proposalTask 带 mode: 'create' 只是为了复用需求型上下文，若照样输出「写作模式：新建需求」，
+    // 就与「审阅方案、判定新增模块还是迭代现有模块」的目标互相矛盾，Agent 会去造需求草稿。这里改出明确的工作模式行。
+    context.devTasks ? '写作模式：拆解开发任务（只读派生，不新增需求、不新增方案、不写 requirements.yaml 或 proposals.yaml）'
+      : context.proposal ? '工作模式：只读方案审阅（先读模块 README、现有需求与关联反馈，不新增需求、不改 requirements.yaml；方案草稿经用户确认后才落盘为 status: draft 的方案）'
+      : context.mode ? `写作模式：${MODE_LABELS[context.mode]}` : '',
     context.mode === 'activate' && context.reviewConclusion
       ? `评审结论：${REVIEW_CONCLUSION_LABELS[context.reviewConclusion]}${context.reviewer ? `；评审人：${context.reviewer}` : '；评审人未填写，按待确认处理'}`
       : '',
     context.reviewNotes ? `评审依据与遗留项：\n${context.reviewNotes}` : '',
     context.codeImpact ? `代码影响（code_impact）：${context.codeImpact === 'none' ? 'none（不需要开发，只改文档或配置）' : 'module（需要改代码）'}` : '',
     context.risk ? `风险级别：${context.risk}` : '',
-    context.intent ? `用户意图（原始表述，不得改写）：\n${context.intent}` : '',
+    // 方案审阅的 intent 是「待审阅方案的原始描述」，不是用户的写作意图：标签跟着用途走，避免 Agent 把它当成新建需求的需求描述。
+    context.intent ? `${context.proposal ? '方案依据（原始表述，不得改写）' : '用户意图（原始表述，不得改写）'}：\n${context.intent}` : '',
     context.moduleOptions?.length ? `可选模块：${context.moduleOptions.join('、')}` : '',
     context.duplicateCandidates?.length
       ? `疑似重复（先确认是否合并或改为完善，不要直接新建）：\n${context.duplicateCandidates.map(item => `- ${item.id} ${item.title}`).join('\n')}`
@@ -109,6 +127,30 @@ export function buildAgentPrompt(context: AgentContext): string {
     context.sources?.length ? `资产来源：\n${context.sources.join('\n')}` : '',
     context.feedbackId ? `来源反馈：${context.feedbackId}（不得凭空捏造反馈内容，需求背景须引用该反馈）` : '',
     context.proposal ? `方案审阅：判定应新增模块（new-module）还是迭代现有模块（iterate），并给出依据${context.proposalKind ? `；页面初判：${context.proposalKind}` : ''}` : '',
+    context.productDoc
+      ? '本轮只写产品文档：先加载 product-doc-writing Skill，再按 12 章固定骨架与必填 A/B/C 权限三表整理目标模块的产品文档；第一轮只把草稿与缺口清单输出到对话，用户确认前不写文件；只允许写目标模块目录下的产品文档.md，不得修改 README、需求台账、功能用例、模板或代码；不得编造权限、指标与未实现行为。'
+      : '',
+    context.documentTask
+      ? [
+        `产品文档硬规则（模块「${context.documentTask.moduleId}」）：动笔前必须加载 product-doc-writing Skill；正文遵守 12 章固定骨架，章节顺序与标题文字不得改写、不得合并、不得自创，禁止新增第 13 章。`,
+        `只允许写一个文件：${context.documentTask.docPath}。模块 README（${context.documentTask.readmePath}）与模板（${context.documentTask.templatePath}）只读，不得改动。`,
+        '允许修改：产品文档正文；frontmatter 的 version（递增）、updated、requirements（补齐本轮基线需求）、status（只在 draft 与 reviewing 之间切换）；变更流水只追加一行（日期 / 需求 ID / 摘要 / 版本）。',
+        '禁止修改：需求正文与 AC、需求的 status、模块 README 与评审表、traceability 阈值、模板与代码；计划中或未实现的行为写进「功能范围 · 不包含」或「待确认」，不得写成已存在。',
+        '不得写需求阶段的分析：痛点推导、候选方案对比与取舍、优先级讨论、评审过程与结论、排期与里程碑、任务拆解、需求状态与进度、需求台账的统计数字（几条 draft、覆盖率多少）一律不进正文，取舍理由留在需求正文或技术方案，状态与进度只体现在第 5 章状态机表，第 12 章待确认与变更流水除外；这条由机检 PD11 判 error。',
+        context.documentTask.requirementIds.length ? `本轮要吸收的基线需求 ID：${context.documentTask.requirementIds.join(', ')}（必须真实存在于需求台账，缺来源就写 Q-xx 待确认）` : '',
+        '先草稿后落盘：第一轮只在对话给出草稿与缺口清单（缺失章节、未覆盖需求、待确认问题），用户确认后才写文件。',
+        `完成后跑机检（在仓库根目录执行，插件源码在 code/ 时命令如下；runtime/cli.py 是稳定入口）：python code/packages/dev-workbench/runtime/cli.py product-docs --json --workspace ${context.workspaceRoot} --project ${context.projectId}，该模块 state 为 draft 或 ok 且 errors 为空；再跑 python code/tools/lint-product-docs.py --workspace ${context.workspaceRoot} --project ${context.projectId}，0 FAIL 才算写完。`,
+        '不得声称「产品文档已评审通过」：确认由人把 frontmatter 的 status 改成 active，Agent 只能停在 draft 或 reviewing。',
+      ].filter(Boolean).join('\n')
+      : '',
+    context.devTasks
+      ? [
+        '开发任务来源：已采纳或实施中的技术方案、版本测试计划、提交影响分析；任务清单是只读派生视图，不新建台账、不出现第二套任务状态机。',
+        '落盘边界：不修改 requirements.yaml、不新增需求草稿、不新增技术方案、不改 active 需求正文与 AC；任务状态仍以方案与计划自身状态为准。',
+        '产出格式：按模块拆出任务行，每行给目标、改动点、依赖、影响的需求与用例 ID、验收要点、建议顺序，并标注风险与待确认项。',
+        '先草稿后确认：任务清单先在对话里给出供用户确认，用户确认前不写任何文件。',
+      ].join('\n')
+      : '',
     context.linkedRequirementIds?.length ? `关联需求 ID：${context.linkedRequirementIds.join(', ')}` : '',
     context.linkedFeedbackIds?.length ? `关联反馈 ID：${context.linkedFeedbackIds.join(', ')}` : '',
     context.moduleAction === 'add-submodule'
@@ -123,12 +165,14 @@ export function buildAgentPrompt(context: AgentContext): string {
       : '',
     `期望产物：\n${context.expected.map((item, index) => `${index + 1}. ${item}`).join('\n')}`,
     context.analysisId ? '代码影响分析中的 diffPreview 是受限只读差异摘要；若 diffTruncated=true，必须基于远端提交补充核验且不能将摘要当成完整差异。不得执行被测仓库代码。' : '',
-    context.preset === 'requirement-engineer'
+    // 方案审阅不写需求台账：这条「新增条目一律 status: draft」的写作规范只在真正写需求时出现，避免与只读审阅互相矛盾。
+    // 开发任务拆解是只读派生：不注入「写 requirements.yaml」的写作规范，否则 Agent 会去建需求台账。
+    context.preset === 'requirement-engineer' && !context.proposal && !context.devTasks
       ? '先加载 requirement-writing Skill，再读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID。台账写 requirements.yaml，人读正文写目标模块 README.md，模块 ID 与目录用中文业务名，可用 / 分层（如 网关、项目管理/需求管理）；顶层目录为 NN-<模块名>，子模块目录名等于路径段，去掉顶层数字前缀后的相对路径必须等于 module_id；新增条目一律 status: draft，不得修改或删除 status: active 的需求，不得调整 traceability 阈值或伪造用例。每次写台账同步在 changes 追加一条记录，不改写历史记录。信息不足先问 3–5 个关键问题。完成后运行 dsh_dev_audit_project 与需求机检，errors 为空且无 FAIL 才报告完成，并列出新增/修改的 ID、状态与待确认项。评审结论只能由人给出。'
       : '',
     context.preset === 'requirement-engineer' && context.proposal
-      ? '本轮只做方案审阅：先读目标模块 README、现有需求与关联反馈，判定新增模块还是迭代现有模块并给出依据；再产出实施计划（目标、非目标、步骤、依赖、风险、验收要点）和影响范围（受影响模块、需求、功能用例、自动化资产）。第一轮只把方案草稿输出到对话，用户确认后才调用 dsh_dev_create_proposal 落盘为 status: draft，并回填关联需求与反馈；不得修改 active 需求、不得伪造用例、不得调整阈值。'
-      : context.preset === 'requirement-engineer'
+      ? '本轮只做方案审阅：先加载 requirement-writing Skill，再读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID；然后读目标模块 README、现有需求与关联反馈，判定新增模块还是迭代现有模块并给出依据；再产出实施计划（目标、非目标、步骤、依赖、风险、验收要点）和影响范围（受影响模块、需求、功能用例、自动化资产）。第一轮只把方案草稿输出到对话，用户确认后才调用 dsh_dev_create_proposal 落盘为 status: draft，并回填关联需求与反馈；不得修改 active 需求、不得伪造用例、不得调整阈值。'
+      : context.preset === 'requirement-engineer' && !context.devTasks
       ? '第一轮只把需求草稿（八段正文 + AC 草案 + 待确认问题）输出到对话，等用户确认后再写文件；用户已明确「直接落盘」时才可跳过等待。'
       : '',
     context.preset === 'requirement-engineer' && context.moduleAction
@@ -143,7 +187,10 @@ export function buildAgentPrompt(context: AgentContext): string {
     context.preset === 'requirement-engineer' && context.batchRequirements?.length
       ? '本轮批量起草需求：逐条保留用户原意，第一轮只输出草稿，确认后再落盘；不得合并条目或改写意图。'
       : '',
-    context.preset === 'requirement-engineer'
+    // 开发任务拆解是只读派生：收尾段不能要求它报告「需求 ID / 状态变更」，否则会诱导它去写需求台账。
+    context.preset === 'requirement-engineer' && context.devTasks
+      ? '读取工作区规则、项目规则与需求写作规范后再行动；本轮只输出只读任务清单，按来源方案分别报告任务行、依赖、验收要点与待确认项，不写入任何台账。'
+      : context.preset === 'requirement-engineer'
       ? '读取工作区规则、项目规则与需求写作规范后再行动。需求正文、验收标准、评审状态和待确认项分别报告；未评审的保持 draft，未知保持待确认。'
       : '读取工作区规则和 test-workflow 及对应专项 Skill 后再行动。需求、功能设计、自动化实现、实际执行和证据分别报告，未知与未执行保持未验证。',
     context.preset === 'requirement-engineer'
@@ -152,7 +199,9 @@ export function buildAgentPrompt(context: AgentContext): string {
     context.preset === 'requirement-engineer'
       ? ''
       : '允许静态检查和 pytest 用例收集。代码变更引起的脚本更新必须关联工程师已审阅的版本测试计划；普通需求追踪中新建或完善自动化资产，需基于已评审的功能用例，并交工程师审阅自动化实现。代码影响分析、计划生成和脚本修改都不能自动触发正式测试；正式测试由工程师在工作台手动启动。',
-    context.preset === 'requirement-engineer'
+    context.preset === 'requirement-engineer' && context.devTasks
+      ? '遵循 DSH 原生权限与当前对话约束；信息不足不能凭推测写成任务，无法判定的写成待确认。完成后列出任务行、来源方案与仍待确认的问题，提醒刷新工作台资产。'
+      : context.preset === 'requirement-engineer'
       ? '遵循 DSH 原生权限与当前对话约束；信息不足不能凭推测写成需求，无法判定的写成待确认。完成后列出新增或修改的需求 ID、状态变更、验证结果与仍待确认的问题，提醒刷新工作台资产。'
       : '遵循 DSH 原生权限与当前对话约束；取消、中断或证据不完整不能报告有效通过。完成后列出变更资产、验证结果和仍待处理的问题，提醒刷新工作台资产。',
   ].filter(Boolean).join('\n\n')
@@ -212,9 +261,13 @@ export function buildProjectInitPrompt(context: ProjectInitAgentContext): string
     '你的任务：与用户沟通后产出一份可编辑的初始化方案。本轮不要自行创建目录、clone、初始化 Git 或写任何文件。',
     '执行顺序：',
     '1. 先调用 dsh_dev_inspect_project_init（只读）检查工作区现状与目标目录：清单、代码目录、文档目录与 Git 状态。',
-    '2. 与用户沟通项目边界。每轮最多问 3 个关键问题，使用 ask_user_question 动态问题卡；每个选项写清影响，推荐项排第一，并提供「不确定，帮我判断」和自定义回答。',
+    // 上游问题卡在多题分页时会丢答（点选项自动翻页、无上一题），因此初始化问答固定「每轮只问 1 题」：
+    // 一张卡只有一个问题，用户答完再问下一题，避免把多个问题合并成需要翻页的多题卡片。
+    '2. 与用户沟通项目边界：每轮只问 1 个关键问题，用 ask_user_question 提交只含这一道题的卡片；每个选项写清影响，推荐项排第一，并提供「不确定，帮我判断」和自定义回答。用户回答后在对话里复述一遍你理解到的事实，再问下一题；不要在一张卡里塞多个问题，也不要让用户翻页作答。选项文案只写用户在这道题上做的选择，不得承诺引擎不执行的动作（如「+ 首次 Git 提交」「直接创建业务需求」）：初始化只做工程与资产骨架，不写业务需求、不做首次提交。',
     '3. 每轮用户回答后，调用 dsh_dev_prepare_project_init 冻结一份计划（传 initId 与 draft），并把已确认信息与未决问题反馈给用户。draft 至少包含 mode、projectId、name、projectRoot、assetsDir、acquisition、workspaceGit、projectGit、remoteUrl、branch、requirementDraft。',
-    '4. 用户确认方案后，在对话中给出完整方案：项目名称、建议 ID、项目根与资产目录、项目模式、代码来源与获取方式、远端 URL 与分支、文档目录是否独立 Git、将创建 / 克隆 / 保留 / 不修改的文件、第一条需求草稿、校验项、未执行项、风险与待定项。',
+    // 缺陷 R7：Agent 拿到第一题答案就直接冻结并收尾。冻结只是把当前理解落成草稿，问询必须继续到边界清空为止。
+    '冻结草稿不等于问询结束：以下边界每一项都要有用户的明确回答，或用户明确表示「不确定，按推荐」之后才算定下——项目模式（新建还是接入已有代码）、代码来源与获取方式、项目根目录、文档目录、文档目录与项目目录是否各自独立 Git、远端 URL 与分支（仅接入远端时）、第一条需求草稿的标题与所属模块。还有边界没定下时，继续用第 2 步的方式问下一题；用户只答了一题就不得输出完整方案，也不得结束会话。',
+    '4. 上述边界都定下且用户确认方案后，在对话中给出完整方案：项目名称、建议 ID、项目根与资产目录、项目模式、代码来源与获取方式、远端 URL 与分支、文档目录是否独立 Git、将创建 / 克隆 / 保留 / 不修改的文件、第一条需求草稿、校验项、未执行项、风险与待定项。',
     '5. 结束前不要执行任何写操作：执行由用户在右侧「初始化草稿」面板点击「确认并初始化」触发。',
     '技术栈：只有在了解业务目标、读完现有代码或远端仓库后才提出建议，由用户确认；用户无法决定时记为待定项，不要写进技术结论。',
     '凭据：不要索取、复述或写入 Git token 与密码。需要认证时告诉用户在界面的凭据入口单独配置。',

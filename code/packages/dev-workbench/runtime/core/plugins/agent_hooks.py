@@ -155,7 +155,8 @@ def pytest_runtest_makereport(item, call):
     if report.when == "setup":
         if report.failed:
             rec.status = "error"
-            rec.error = str(call.excinfo)[:300] if call.excinfo else str(report.longrepr)[:300]
+            # 只取异常消息，不写 ExceptionInfo 的 repr（形如 <ExceptionInfo RuntimeError('...') tblen=32>）。
+            rec.error = (str(call.excinfo.value) if call.excinfo else str(report.longrepr))[:300]
         elif report.skipped:
             rec.status = "skipped"
             rec.failure_class = ""

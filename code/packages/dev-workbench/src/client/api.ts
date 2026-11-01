@@ -1,6 +1,6 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
-import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite } from '../shared/api.js'
+import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
 import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
 import type {} from '../shared/errors.js'
 import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, CockpitView } from '../shared/api.js'
@@ -18,6 +18,7 @@ export interface WorkbenchRemote {
   environmentDocument(projectId: string, id: string, workspaceRoot?: string): Promise<RemoteResult<EnvironmentDocument>>
   environmentOperation(request: EnvironmentWrite): Promise<RemoteResult<EnvironmentView>>
   workspace(): Promise<RemoteResult<WorkspaceView>>
+  probeExecutable(command: string): Promise<RemoteResult<ExecutableProbe>>
   createProject(request: ProjectCreateRequest): Promise<RemoteResult<WorkspaceView>>
   previewProject(request: ProjectPreviewRequest): Promise<RemoteResult<ProjectPreview>>
   registerProject(request: ProjectRegisterRequest): Promise<RemoteResult<WorkspaceView>>
@@ -72,4 +73,29 @@ export async function value<T>(request: Promise<RemoteResult<T>>): Promise<T> {
   if (!result.ok) throw new Error(result.error.message)
   return result.value
 }
-export function errorText(error: unknown): string { return error instanceof Error ? error.message : String(error) }
+/** 宿主/Runtime 抛出的内部错误里有一部分是英文原文（storage domain、git、quality gate 等），
+ *  直接渲染会把内部实现细节暴露给用户。这里按已知模式改写成可读中文，原文留在控制台便于排查。 */
+const errorPatterns: { pattern: RegExp; text: (match: RegExpMatchArray) => string }[] = [
+  { pattern: /domain '([^']+)' is already open/i, text: () => '工作台状态存储已被占用，部分写操作可能失败；刷新页面可恢复。' },
+  { pattern: /Impact revision conflict[^\n]*/i, text: () => '影响分析版本已过期（后台刚刚更新过扫描结果），请稍后重试保存。' },
+  { pattern: /Git fetch failed \(exit (\d+)\)[^\n]*/i, text: match => `拉取远端仓库失败（git 退出码 ${match[1]}）：请检查仓库地址、凭据与跟踪分支。` },
+  { pattern: /Run did not pass execution and quality gates \(exit (\d+)\)/i, text: match => `运行未通过执行与质量门禁（退出码 ${match[1]}）。` },
+  { pattern: /Please match the requested format\.?/i, text: () => '填写格式不符合要求。' },
+  { pattern: /Initialization status does not exist[^\n]*/i, text: () => '初始化会话状态不存在，可能已被取消或从未创建；请重新发起新建项目。' },
+  { pattern: /is already open[^\n]*/i, text: () => '工作台状态存储已被占用；刷新页面可恢复。' },
+  { pattern: /command "([^"]+)" was not found on PATH/i, text: match => `找不到可执行命令「${match[1]}」：请到页头「项目配置」把 Python 解释器改成已安装的解释器（例如 python，或解释器的完整路径）后重试。` },
+  { pattern: /(manifest|archive) identity mismatch[^\n]*/i, text: () => '运行记录与产物清单不一致（identity mismatch），本次证据无法核对；请重新运行该用例，并确认环境在运行期间未被改动。' },
+]
+/** Runtime 会在错误前置内部域前缀（如 `subprocess-local:`），对用户没有意义。 */
+const internalPrefix = /^\s*(?:subprocess-local|subprocess-remote|runtime|engine|host|storage|git|impact)(?:[-.][\w.]+)?:\s*/i
+export function errorText(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error)
+  for (const item of errorPatterns) {
+    const match = raw.match(item.pattern)
+    if (match) {
+      if (typeof console !== 'undefined') console.warn('[workbench] 内部错误已本地化：', raw)
+      return item.text(match)
+    }
+  }
+  return raw.replace(internalPrefix, '')
+}

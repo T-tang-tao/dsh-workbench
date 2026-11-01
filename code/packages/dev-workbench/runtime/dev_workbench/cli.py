@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "update-workspace-config", "documents", "document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings"))
+    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "update-workspace-config", "documents", "document", "product-docs", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -74,7 +74,7 @@ def project_view(context):
     from security.paths import ensure_within
     from utils.case_schema import automation_status, canonical_case_id
     from dev_workbench.environments import list_environments
-    from dev_workbench.project_settings import manifest_revision, project_development
+    from dev_workbench.project_settings import manifest_revision, project_conventions, project_development
     rows = list_environments(context)
     cases = []
     catalog = load_catalog(context.project_dir)
@@ -96,7 +96,8 @@ def project_view(context):
     return {"project": project_row(context), "environments": rows, "cases": cases,
             "defaultEnv": str(execution.get("default_env", "test")), "defaultSuite": str(execution.get("default_suite", "api")),
             "defaultLevel": str(execution.get("default_level", "all")), "defaultReport": str(execution.get("default_report", "json")),
-            "development": project_development(context.manifest), "revision": manifest_revision(context.manifest_path)}
+            "development": project_development(context.manifest), "revision": manifest_revision(context.manifest_path),
+            "conventions": project_conventions(context)}
 
 
 def check_view(data):
@@ -382,6 +383,13 @@ def dispatch_project(args, argv, workspace, payload, context):
     if args.operation in {"documents", "document"}:
         from dev_workbench.documents import list_documents, read_document
         return (list_documents(context) if args.operation == "documents" else read_document(context, payload)), 0
+    if args.operation == "product-docs":
+        from dev_workbench.product_docs import product_doc_report, render_product_docs
+        report = product_doc_report(context)
+        errors = [issue for module in report["modules"] for issue in module["issues"] if issue["level"] == "error"]
+        # --json 输出版本规格定义的投影；人类可读模式追加每模块一行文本。
+        payload_view = report if args.json else {**report, "text": render_product_docs(report)}
+        return payload_view, 1 if report["errors"] or errors else 0
     if args.operation in {"feedback", "create-feedback", "update-feedback"}:
         from workbench.feedback import list_feedback, create_feedback, update_feedback_status
         if args.operation == "feedback":
@@ -415,8 +423,13 @@ def dispatch_project(args, argv, workspace, payload, context):
             requested_remote = normalize_remote(payload.get("remoteUrl", ""))
             configured_remote = normalize_remote(remote_url)
             if requested_remote != configured_remote:
-                raise ValueError("Project remote repository configuration changed; refresh before saving credentials")
-            return store_credential(workspace, context.project_id, remote_url, payload.get("username", ""), payload.get("token", "")), 0
+                raise ValueError("远端仓库配置已变化：请刷新页面后重新保存令牌")
+            stored = store_credential(workspace, context.project_id, remote_url, payload.get("username", ""), payload.get("token", ""))
+            # 令牌只落在系统凭据库里，资产里只留引用；不把引用写回仓库配置的话，
+            # 分析时读不到 token，私有远端仓库永远取不到内容。
+            from dev_workbench.impact import bind_credential
+            bind_credential(context, stored.get("credentialId", ""))
+            return stored, 0
         return credential_view(workspace, context.project_id, remote_url), 0
     if args.operation in {"impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan"}:
         from dev_workbench.impact import impact_view, configure_source, analyze, save_suggestions, save_plan
@@ -436,14 +449,19 @@ def dispatch_project(args, argv, workspace, payload, context):
         credential = None
         if source.get("credentialId"):
             if source["credentialId"] != credential_id(workspace, context.project_id, source.get("url", "")):
-                raise ValueError("Repository credential reference does not belong to this project and remote repository")
+                raise ValueError("这个凭据引用不属于当前项目与该远端仓库（remote repository credential mismatch）：请重新保存令牌")
             credential = read_credential(workspace, context.project_id, source.get("url", ""))
             if credential is None:
-                raise ValueError("Repository credential was not found in the system vault")
+                raise ValueError("系统凭据库里找不到该远端仓库的令牌：请重新保存令牌")
         cache = Path(os.environ.get("TSTWB_STATE_DIR", str(Path.home() / ".dsh" / "dev-workbench" / "standalone"))) / "git"
-        return analyze(context, cache, token=(credential or {}).get("token", ""), base=payload.get("base", ""),
+        view = analyze(context, cache, token=(credential or {}).get("token", ""), base=payload.get("base", ""),
                        delayed=payload.get("delayed", False), username=(credential or {}).get("username") or "x-access-token",
-                       expected_remote=analysis_source_url), 0
+                       expected_remote=analysis_source_url)
+        if view.get("lastError") and not payload.get("delayed"):
+            # 交互式「手动分析」失败时必须让页面看到失败，不能提示「已保存」。
+            # 宿主每日检查(delayed)保持正常返回：它依赖返回体里的 lastError 安排 5 分钟后的重试。
+            raise ValueError(f"影响分析未完成：{view['lastError']}")
+        return view, 0
     if args.operation == "history":
         return history(context), 0
     if args.operation == "history-page":

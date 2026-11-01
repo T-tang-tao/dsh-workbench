@@ -13,3 +13,8 @@ __pycache__/
 .playwright-cli/
 *.tsbuildinfo
 *.log
+
+# DSH 工具运行时产物
+.dsh-ops/
+.dsh-vision-router/
+workspace/test_data/*.lock

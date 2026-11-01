@@ -6,8 +6,8 @@ import { ModuleManageDialog } from '../../src/client/modules/ModuleManageDialog.
 import type { ModuleRow } from '../../src/shared/api.js'
 
 const modules: ModuleRow[] = [
-  { id: '项目管理', name: '项目管理', requirements: 0, coveredRequirements: 0, functionalCases: 0, automationCases: 0, implementedCases: 0 },
-  { id: '项目管理/需求管理', name: '需求管理', requirements: 0, coveredRequirements: 0, functionalCases: 0, automationCases: 0, implementedCases: 0 },
+  { id: '项目管理', name: '项目管理', requirements: 0, coveredRequirements: 0, functionalCases: 0, automationCases: 0, implementedCases: 0, declared: true },
+  { id: '项目管理/需求管理', name: '需求管理', requirements: 0, coveredRequirements: 0, functionalCases: 0, automationCases: 0, implementedCases: 0, declared: true },
 ]
 const requirements = [{ id: 'DEV_WORKBENCH-PM-001' }]
 

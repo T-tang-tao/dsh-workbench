@@ -1,0 +1,89 @@
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { errorText } from '../../src/client/api.js'
+import { Automation } from '../../src/client/modules/Automation.js'
+import { filterFunctionalCases, resultEvidence } from '../../src/client/projections.js'
+import type { ModuleProps } from '../../src/client/ui.js'
+import type { FunctionalCase } from '../../src/shared/api.js'
+
+const functionalCase = (patch: Partial<FunctionalCase> & Pick<FunctionalCase, 'caseId'>): FunctionalCase => ({
+  caseId: patch.caseId, title: patch.caseId, module: 'auth', suite: 'api', priority: 'P1',
+  preconditions: '', steps: '', expected: '', stage: '', status: '未执行', source: '', implemented: false, ...patch,
+})
+
+describe('test domain fixes', () => {
+  // 系统测试 TP-09：评审状态与 CSV 实际状态（执行状态）是两个维度，各走各的筛选项。
+  it('filters functional cases by review state and execution state as separate dimensions', () => {
+    const items = [
+      functionalCase({ caseId: 'C-reviewed', reviewed: true, status: '未执行' }),
+      functionalCase({ caseId: 'C-pending', reviewed: false, status: '未执行' }),
+      functionalCase({ caseId: 'C-executed', reviewed: true, status: '已执行' }),
+    ]
+    const base = { query: '', module: '', status: '', priority: '' }
+    expect(filterFunctionalCases(items, base, '').map(item => item.caseId)).toEqual(['C-reviewed', 'C-pending', 'C-executed'])
+    expect(filterFunctionalCases(items, { ...base, status: 'pending-review' }, '').map(item => item.caseId)).toEqual(['C-pending'])
+    expect(filterFunctionalCases(items, { ...base, status: 'reviewed' }, '').map(item => item.caseId)).toEqual(['C-reviewed', 'C-executed'])
+    expect(filterFunctionalCases(items, base, '未执行').map(item => item.caseId)).toEqual(['C-reviewed', 'C-pending'])
+    expect(filterFunctionalCases(items, { ...base, status: 'reviewed' }, '未执行').map(item => item.caseId)).toEqual(['C-reviewed'])
+    expect(filterFunctionalCases(items, { ...base, query: 'C-pending' }, '').map(item => item.caseId)).toEqual(['C-pending'])
+  })
+  // 系统测试 TP-11：setup/门禁阶段报错、实际未执行的实例标记 executed=false，页面据此显示「未执行」而不是 0.000s。
+  it('marks unevaluated instances as not executed instead of zero duration', () => {
+    const text = JSON.stringify({
+      summary: { selected: 2, executed: 0, error: 1 },
+      cases: [
+        { case_id: 'E2E_CASE_PING', nodeid: 'automation/api-cases.yaml::E2E_CASE_PING', name: '探活', status: 'error', error: 'env-check 门禁失败', duration: null, executed: false },
+        { case_id: 'C-ran', nodeid: 'tests.py::test_ran', name: '实际执行', status: 'fail', error: 'expected 200 got 500', duration: 0.236 },
+      ],
+    })
+    const evidence = resultEvidence(text)
+    expect(evidence.cases[0]).toMatchObject({ caseId: 'E2E_CASE_PING', status: 'error', executed: false, duration: 0 })
+    // 历史归档没有 executed 字段时按已执行处理，保持既有展示。
+    expect(evidence.cases[1]).toMatchObject({ caseId: 'C-ran', executed: true, duration: 0.236 })
+  })
+  // 系统测试 TP-12：运行结论里的英文门禁原文在渲染前本地化。
+  it('localizes the runtime quality-gate sentence before rendering', () => {
+    expect(errorText('Run did not pass execution and quality gates (exit 2)')).toBe('运行未通过执行与质量门禁（退出码 2）。')
+  })
+})
+describe('接口与场景分区', () => {
+  const automation = {
+    revision: 'r1', errors: [], warnings: [],
+    apis: [{ id: 'API-1', name: '创建订单', module: 'order', method: 'POST', path: '/orders', requestSchemaJson: '{}', responseSchemaJson: '{}', source: 'manual', deprecated: false }],
+    apiCases: [{ caseId: 'API-CASE-1', title: '创建订单成功', module: 'order', apiId: 'API-1', priority: 'P1', requirementIds: [], functionalCaseIds: [], inputJson: '{}', assertionsJson: '[]', reviewed: true, enabled: true }],
+    scenarios: [{ caseId: 'SC-1', title: '下单并核对', module: 'order', priority: 'P1', requirementIds: [], functionalCaseIds: [], steps: [{ id: 'step-1', apiId: 'API-1', inputJson: '{}', extractsJson: '{}', assertionsJson: '[]' }], cleanupSteps: [], variablesJson: '{}', reviewed: true, enabled: true }],
+  }
+  const render = (automationTab: 'api' | 'scenario'): string => {
+    const store = {
+      loadAutomation: () => Promise.resolve(), editorDraft: () => undefined, saveEditorDraft: () => {}, clearEditorDraft: () => {},
+      viewFilter: () => ({ query: '', module: '', status: '', priority: '' }), setViewFilter: () => {}, saveAutomation: () => Promise.resolve(true),
+      fail: () => {}, notify: () => {}, clearOpenApiPreview: () => {}, importOpenApi: () => Promise.resolve(), setAutomationTab: () => {},
+    }
+    const state = { automationTab, automation, loading: [], filters: { projectId: 'demo', env: 'selftest' } }
+    const props = { store, state, navigate: () => {}, onAgent: () => {} }
+    return renderToStaticMarkup(React.createElement(Automation, props as unknown as ModuleProps))
+  }
+  // 系统测试 TP-02：规格要求「自动化测试顶部为接口测试、业务测试」，业务场景分区与其「新建场景」入口必须可达。
+  it('exposes the API/business partition switch and reaches the scenario partition', () => {
+    const api = render('api')
+    expect(api).toContain('role="tablist"')
+    expect(api).toContain('aria-label="接口与业务测试分区"')
+    expect(api).toContain('接口测试')
+    expect(api).toContain('业务测试')
+    expect(api).toContain('aria-controls="twb-automation-content"')
+    expect(api).toContain('单接口用例')
+    expect(api).toContain('创建订单成功')
+    expect(api).not.toContain('新建场景')
+    const business = render('scenario')
+    expect(business).toContain('业务场景')
+    expect(business).toContain('新建场景')
+    expect(business).toContain('下单并核对')
+    expect(business).not.toContain('新建接口')
+  })
+  // 系统测试 TP-08：tabpanel 必须由分区的 tablist 标注，不再出现无主 tabpanel 与空 tablist。
+  it('labels the automation tabpanel with the active partition tab', () => {
+    expect(render('api')).toContain('aria-labelledby="twb-automation-tab-api"')
+    expect(render('scenario')).toContain('aria-labelledby="twb-automation-tab-scenario"')
+  })
+})

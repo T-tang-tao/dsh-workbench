@@ -15,7 +15,9 @@ const required = [
   'lib/client-loader.js', 'lib/client.css', 'lib/typert.host.js',
   'lib/typert.remote-client.js', 'runtime/cli.py', 'runtime/dev_workbench/__main__.py',
   'runtime/core/pytest.ini', 'runtime/core/report/result_schema.json',
-  'runtime/requirements.txt', 'templates/projects/_template/TEST_PROJECT.yaml', 'icon.svg',
+  'runtime/requirements.txt', 'templates/projects/_template/TEST_PROJECT.yaml',
+  'templates/projects/_template/README.md', 'templates/projects/_template/AGENTS.md',
+  'templates/docs/product-document.md', 'icon.svg',
 ]
 const errors = required.filter(path => !files.includes(path)).map(path => `Missing ${path}`)
 for (const path of files) {
@@ -24,9 +26,11 @@ for (const path of files) {
   if (/(^|\/)run\.ya?ml$|(^|\/)(reports|acceptance-workspace)(\/|$)/.test(path)) errors.push(`Execution asset shipped: ${path}`)
 }
 const skills = files.filter(path => /^skills\/[^/]+\/SKILL\.md$/.test(path))
-// Ten shipped Skills: the original nine test skills plus requirement-writing.
-if (skills.length !== 10) errors.push(`Expected ten Skills, found ${skills.length}`)
-if (!files.includes('skills/requirement-writing/SKILL.md')) errors.push('Missing requirement-writing Skill')
+// Eleven shipped Skills: the original nine test skills plus requirement-writing and product-doc-writing.
+if (skills.length !== 11) errors.push(`Expected eleven Skills, found ${skills.length}`)
+for (const skill of ['requirement-writing', 'product-doc-writing']) {
+  if (!files.includes(`skills/${skill}/SKILL.md`)) errors.push(`Missing ${skill} Skill`)
+}
 const patch = spawnSync('tar', ['-xOf', archive, 'package/cordis.patch.yml'], { encoding: 'utf8' })
 if (patch.status !== 0 || !patch.stdout.includes('@deepseek-ai/dsh-agent-preset') || !patch.stdout.includes('id: preset-dev-workbench')) errors.push('Missing declarative testing Preset')
 if (!patch.stdout.includes('id: preset-requirement-engineer') || !patch.stdout.includes('id: requirement-engineer')) errors.push('Missing declarative requirement Preset')
