@@ -1,0 +1,48 @@
+meta:
+  module: 项目管理/文件管理
+cases:
+- case_id: DEV_WORKBENCH_pm_006_manual_01
+  title: 项目资料可安全上传、预览、下载与删除
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-PM-006
+  acceptance_criteria:
+  - DEV_WORKBENCH-PM-006-AC-001
+  - DEV_WORKBENCH-PM-006-AC-002
+  - DEV_WORKBENCH-PM-006-AC-003
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-PM-006 的验收标准
+- case_id: DEV_WORKBENCH_pm_007_manual_01
+  title: 资料可交给 Agent 生成带来源的需求草稿
+  priority: P1
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-PM-007
+  acceptance_criteria:
+  - DEV_WORKBENCH-PM-007-AC-001
+  - DEV_WORKBENCH-PM-007-AC-002
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-PM-007 的验收标准

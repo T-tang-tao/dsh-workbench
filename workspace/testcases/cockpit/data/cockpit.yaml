@@ -1,0 +1,89 @@
+meta:
+  module: 工作驾驶舱
+cases:
+- case_id: DEV_WORKBENCH_cockpit_001_manual_01
+  title: 工作驾驶舱跨项目汇总进度、待办与 Agent 执行情况
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-COCKPIT-001
+  acceptance_criteria:
+  - DEV_WORKBENCH-COCKPIT-001-AC-001
+  - DEV_WORKBENCH-COCKPIT-001-AC-002
+  - DEV_WORKBENCH-COCKPIT-001-AC-003
+  - DEV_WORKBENCH-COCKPIT-001-AC-004
+  - DEV_WORKBENCH-COCKPIT-001-AC-005
+  - DEV_WORKBENCH-COCKPIT-001-AC-006
+  - DEV_WORKBENCH-COCKPIT-001-AC-007
+  - DEV_WORKBENCH-COCKPIT-001-AC-008
+  - DEV_WORKBENCH-COCKPIT-001-AC-009
+  - DEV_WORKBENCH-COCKPIT-001-AC-010
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-COCKPIT-001 的验收标准
+- case_id: DEV_WORKBENCH_cockpit_002_manual_01
+  title: 项目概览并入工作驾驶舱，用「总览范围」在全部项目与单个项目之间切换
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-COCKPIT-002
+  acceptance_criteria:
+  - DEV_WORKBENCH-COCKPIT-002-AC-001
+  - DEV_WORKBENCH-COCKPIT-002-AC-002
+  - DEV_WORKBENCH-COCKPIT-002-AC-003
+  - DEV_WORKBENCH-COCKPIT-002-AC-004
+  - DEV_WORKBENCH-COCKPIT-002-AC-005
+  - DEV_WORKBENCH-COCKPIT-002-AC-006
+  - DEV_WORKBENCH-COCKPIT-002-AC-007
+  - DEV_WORKBENCH-COCKPIT-002-AC-008
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-COCKPIT-002 的验收标准
+- case_id: DEV_WORKBENCH_cockpit_003_manual_01
+  title: 项目初始化问题卡逐题作答：点选项只记录选择，「下一题」只前进一页
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-COCKPIT-003
+  acceptance_criteria:
+  - DEV_WORKBENCH-COCKPIT-003-AC-001
+  - DEV_WORKBENCH-COCKPIT-003-AC-002
+  - DEV_WORKBENCH-COCKPIT-003-AC-003
+  - DEV_WORKBENCH-COCKPIT-003-AC-004
+  - DEV_WORKBENCH-COCKPIT-003-AC-005
+  - DEV_WORKBENCH-COCKPIT-003-AC-006
+  - DEV_WORKBENCH-COCKPIT-003-AC-007
+  - DEV_WORKBENCH-COCKPIT-003-AC-008
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-COCKPIT-003 的验收标准

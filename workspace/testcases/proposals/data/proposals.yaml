@@ -1,0 +1,48 @@
+meta:
+  module: 项目管理/方案审阅
+cases:
+- case_id: DEV_WORKBENCH_pm_002_manual_01
+  title: 方案审阅先判定新增模块或迭代，再给出实施计划与影响范围
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-PM-002
+  acceptance_criteria:
+  - DEV_WORKBENCH-PM-002-AC-001
+  - DEV_WORKBENCH-PM-002-AC-002
+  - DEV_WORKBENCH-PM-002-AC-003
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-PM-002 的验收标准
+- case_id: DEV_WORKBENCH_pm_003_manual_01
+  title: 方案与需求、反馈保持可追溯且不进入覆盖率分母
+  priority: P1
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-PM-003
+  acceptance_criteria:
+  - DEV_WORKBENCH-PM-003-AC-001
+  - DEV_WORKBENCH-PM-003-AC-002
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-PM-003 的验收标准

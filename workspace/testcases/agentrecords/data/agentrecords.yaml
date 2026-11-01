@@ -1,0 +1,31 @@
+meta:
+  module: Agent 执行记录
+cases:
+- case_id: DEV_WORKBENCH_exec_001_manual_01
+  title: Agent 执行记录只展示工作台 Agent 的项目初始化与任务
+  priority: P1
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-EXEC-001
+  acceptance_criteria:
+  - DEV_WORKBENCH-EXEC-001-AC-001
+  - DEV_WORKBENCH-EXEC-001-AC-002
+  - DEV_WORKBENCH-EXEC-001-AC-003
+  - DEV_WORKBENCH-EXEC-001-AC-004
+  - DEV_WORKBENCH-EXEC-001-AC-005
+  - DEV_WORKBENCH-EXEC-001-AC-006
+  - DEV_WORKBENCH-EXEC-001-AC-007
+  - DEV_WORKBENCH-EXEC-001-AC-008
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-EXEC-001 的验收标准

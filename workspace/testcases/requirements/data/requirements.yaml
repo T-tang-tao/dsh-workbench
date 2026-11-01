@@ -1,0 +1,311 @@
+meta:
+  module: 项目管理/需求管理
+cases:
+- case_id: DEV_WORKBENCH_req_001_manual_01
+  title: 需求台账是唯一真相源，稳定 ID 可追溯
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-REQ-001
+  acceptance_criteria:
+  - DEV_WORKBENCH-REQ-001-AC-001
+  - DEV_WORKBENCH-REQ-001-AC-002
+  - DEV_WORKBENCH-REQ-001-AC-003
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-REQ-001 的验收标准
+- case_id: DEV_WORKBENCH_req_002_manual_01
+  title: 需求正文采用固定八段结构并区分目标与非目标
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-REQ-002
+  acceptance_criteria:
+  - DEV_WORKBENCH-REQ-002-AC-001
+  - DEV_WORKBENCH-REQ-002-AC-002
+  - DEV_WORKBENCH-REQ-002-AC-003
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-REQ-002 的验收标准
+- case_id: DEV_WORKBENCH_req_003_manual_01
+  title: 验收标准可观测并覆盖正常边界异常与非功能
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-REQ-003
+  acceptance_criteria:
+  - DEV_WORKBENCH-REQ-003-AC-001
+  - DEV_WORKBENCH-REQ-003-AC-002
+  - DEV_WORKBENCH-REQ-003-AC-003
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-REQ-003 的验收标准
+- case_id: DEV_WORKBENCH_req_004_manual_01
+  title: 需求评审与变更留痕，active 需求禁止直接修改
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-REQ-004
+  acceptance_criteria:
+  - DEV_WORKBENCH-REQ-004-AC-001
+  - DEV_WORKBENCH-REQ-004-AC-002
+  - DEV_WORKBENCH-REQ-004-AC-003
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-REQ-004 的验收标准
+- case_id: DEV_WORKBENCH_req_005_manual_01
+  title: 需求页可唤起需求 Agent 并携带完整任务上下文
+  priority: P1
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-REQ-005
+  acceptance_criteria:
+  - DEV_WORKBENCH-REQ-005-AC-001
+  - DEV_WORKBENCH-REQ-005-AC-002
+  - DEV_WORKBENCH-REQ-005-AC-003
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-REQ-005 的验收标准
+- case_id: DEV_WORKBENCH_req_006_manual_01
+  title: 需求质量门可执行，机检与人评清单缺一不可
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-REQ-006
+  acceptance_criteria:
+  - DEV_WORKBENCH-REQ-006-AC-001
+  - DEV_WORKBENCH-REQ-006-AC-002
+  - DEV_WORKBENCH-REQ-006-AC-003
+  - DEV_WORKBENCH-REQ-006-AC-004
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-REQ-006 的验收标准
+- case_id: DEV_WORKBENCH_req_007_manual_01
+  title: 模板与提示词配置按 8 类三层优先级绑定、版本冻结并真实进入 Agent 执行链路
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-REQ-007
+  acceptance_criteria:
+  - DEV_WORKBENCH-REQ-007-AC-001
+  - DEV_WORKBENCH-REQ-007-AC-002
+  - DEV_WORKBENCH-REQ-007-AC-003
+  - DEV_WORKBENCH-REQ-007-AC-004
+  - DEV_WORKBENCH-REQ-007-AC-005
+  - DEV_WORKBENCH-REQ-007-AC-006
+  - DEV_WORKBENCH-REQ-007-AC-007
+  - DEV_WORKBENCH-REQ-007-AC-008
+  - DEV_WORKBENCH-REQ-007-AC-009
+  - DEV_WORKBENCH-REQ-007-AC-010
+  - DEV_WORKBENCH-REQ-007-AC-011
+  - DEV_WORKBENCH-REQ-007-AC-012
+  - DEV_WORKBENCH-REQ-007-AC-013
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-REQ-007 的验收标准
+- case_id: DEV_WORKBENCH_req_008_manual_01
+  title: 受管文档任务只能通过 Agent 专用工具校验保存且写入冲突可检测
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-REQ-008
+  acceptance_criteria:
+  - DEV_WORKBENCH-REQ-008-AC-001
+  - DEV_WORKBENCH-REQ-008-AC-002
+  - DEV_WORKBENCH-REQ-008-AC-003
+  - DEV_WORKBENCH-REQ-008-AC-004
+  - DEV_WORKBENCH-REQ-008-AC-005
+  - DEV_WORKBENCH-REQ-008-AC-006
+  - DEV_WORKBENCH-REQ-008-AC-007
+  - DEV_WORKBENCH-REQ-008-AC-008
+  - DEV_WORKBENCH-REQ-008-AC-009
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-REQ-008 的验收标准
+- case_id: DEV_WORKBENCH_req_009_manual_01
+  title: 生成文档按版本审查留痕且历史可追溯
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-REQ-009
+  acceptance_criteria:
+  - DEV_WORKBENCH-REQ-009-AC-001
+  - DEV_WORKBENCH-REQ-009-AC-002
+  - DEV_WORKBENCH-REQ-009-AC-003
+  - DEV_WORKBENCH-REQ-009-AC-004
+  - DEV_WORKBENCH-REQ-009-AC-005
+  - DEV_WORKBENCH-REQ-009-AC-006
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-REQ-009 的验收标准
+- case_id: DEV_WORKBENCH_req_010_manual_01
+  title: 受管文档任务与审查状态汇入工作驾驶舱
+  priority: P1
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-REQ-010
+  acceptance_criteria:
+  - DEV_WORKBENCH-REQ-010-AC-001
+  - DEV_WORKBENCH-REQ-010-AC-002
+  - DEV_WORKBENCH-REQ-010-AC-003
+  - DEV_WORKBENCH-REQ-010-AC-004
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-REQ-010 的验收标准
+- case_id: DEV_WORKBENCH_pm_011_manual_01
+  title: 产品文档按固定 12 章模板生成并随需求基线同步
+  priority: P1
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-PM-011
+  acceptance_criteria:
+  - DEV_WORKBENCH-PM-011-AC-001
+  - DEV_WORKBENCH-PM-011-AC-002
+  - DEV_WORKBENCH-PM-011-AC-003
+  - DEV_WORKBENCH-PM-011-AC-004
+  - DEV_WORKBENCH-PM-011-AC-005
+  - DEV_WORKBENCH-PM-011-AC-006
+  - DEV_WORKBENCH-PM-011-AC-007
+  - DEV_WORKBENCH-PM-011-AC-008
+  - DEV_WORKBENCH-PM-011-AC-009
+  - DEV_WORKBENCH-PM-011-AC-010
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-PM-011 的验收标准
+- case_id: DEV_WORKBENCH_req_011_manual_01
+  title: 产品文档的 Agent 交接归需求域，统一使用「交给需求 Agent」与产品文档任务说明
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-REQ-011
+  acceptance_criteria:
+  - DEV_WORKBENCH-REQ-011-AC-001
+  - DEV_WORKBENCH-REQ-011-AC-002
+  - DEV_WORKBENCH-REQ-011-AC-003
+  - DEV_WORKBENCH-REQ-011-AC-004
+  - DEV_WORKBENCH-REQ-011-AC-005
+  - DEV_WORKBENCH-REQ-011-AC-006
+  - DEV_WORKBENCH-REQ-011-AC-007
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-REQ-011 的验收标准

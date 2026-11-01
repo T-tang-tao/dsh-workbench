@@ -1,0 +1,108 @@
+meta:
+  module: 项目管理
+cases:
+- case_id: DEV_WORKBENCH_pm_001_manual_01
+  title: 项目管理是需求、方案、反馈与资料的统一入口
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-PM-001
+  acceptance_criteria:
+  - DEV_WORKBENCH-PM-001-AC-001
+  - DEV_WORKBENCH-PM-001-AC-002
+  - DEV_WORKBENCH-PM-001-AC-003
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-PM-001 的验收标准
+- case_id: DEV_WORKBENCH_pm_008_manual_01
+  title: 项目概览改为单项目工作台并移除多项目汇总
+  priority: P1
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-PM-008
+  acceptance_criteria:
+  - DEV_WORKBENCH-PM-008-AC-001
+  - DEV_WORKBENCH-PM-008-AC-002
+  - DEV_WORKBENCH-PM-008-AC-003
+  - DEV_WORKBENCH-PM-008-AC-004
+  - DEV_WORKBENCH-PM-008-AC-005
+  - DEV_WORKBENCH-PM-008-AC-006
+  - DEV_WORKBENCH-PM-008-AC-007
+  - DEV_WORKBENCH-PM-008-AC-008
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-PM-008 的验收标准
+- case_id: DEV_WORKBENCH_pm_009_manual_01
+  title: 取消「项目」域，项目资料与问题反馈并入「需求」域
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-PM-009
+  acceptance_criteria:
+  - DEV_WORKBENCH-PM-009-AC-001
+  - DEV_WORKBENCH-PM-009-AC-002
+  - DEV_WORKBENCH-PM-009-AC-003
+  - DEV_WORKBENCH-PM-009-AC-004
+  - DEV_WORKBENCH-PM-009-AC-005
+  - DEV_WORKBENCH-PM-009-AC-006
+  - DEV_WORKBENCH-PM-009-AC-007
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-PM-009 的验收标准
+- case_id: DEV_WORKBENCH_pm_010_manual_01
+  title: 项目管理入口收敛：驾驶舱可直接新建项目，工作区页面可返回驾驶舱
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-PM-010
+  acceptance_criteria:
+  - DEV_WORKBENCH-PM-010-AC-001
+  - DEV_WORKBENCH-PM-010-AC-002
+  - DEV_WORKBENCH-PM-010-AC-003
+  - DEV_WORKBENCH-PM-010-AC-004
+  - DEV_WORKBENCH-PM-010-AC-005
+  - DEV_WORKBENCH-PM-010-AC-006
+  - DEV_WORKBENCH-PM-010-AC-007
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-PM-010 的验收标准

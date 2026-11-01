@@ -1,0 +1,49 @@
+meta:
+  module: 项目管理/问题反馈
+cases:
+- case_id: DEV_WORKBENCH_pm_004_manual_01
+  title: 使用问题可登记、分级与跟踪
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-PM-004
+  acceptance_criteria:
+  - DEV_WORKBENCH-PM-004-AC-001
+  - DEV_WORKBENCH-PM-004-AC-002
+  - DEV_WORKBENCH-PM-004-AC-003
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-PM-004 的验收标准
+- case_id: DEV_WORKBENCH_pm_005_manual_01
+  title: 反馈转需求必须留痕且不得伪造
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-PM-005
+  acceptance_criteria:
+  - DEV_WORKBENCH-PM-005-AC-001
+  - DEV_WORKBENCH-PM-005-AC-002
+  - DEV_WORKBENCH-PM-005-AC-003
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-PM-005 的验收标准
