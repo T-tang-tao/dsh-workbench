@@ -278,6 +278,7 @@ def asset_view(context) -> dict[str, Any]:
             "expected": text(defect.get("expected")), "actual": text(defect.get("actual")),
             "caseIds": [canonical_case_id(value) for value in strings(defect.get("case_ids"))],
             "regressionCaseIds": [canonical_case_id(value) for value in strings(defect.get("regression_case_ids"))],
+            "requirementIds": strings(defect.get("requirement_ids")),
             "evidence": strings(defect.get("evidence")), "source": defects_path.relative_to(project).as_posix(),
         })
     feedback = []

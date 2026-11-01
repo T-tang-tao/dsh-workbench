@@ -2,7 +2,7 @@ import type { AssetView } from '../shared/api.js'
 import type { SectionId } from './navigation.js'
 import { lifecycleOf } from './projections.js'
 
-/** 主流程阶段：需求起草 → 需求基线 → 方案与开发（可跳过）→ 功能用例 → 执行与验收 → 缺陷与交付。 */
+/** 主流程阶段：需求起草 → 需求基线 → 方案与开发（可跳过）→ 功能用例 → 执行与验收 → 缺陷闭环。 */
 export type StageId = 'requirements' | 'baseline' | 'plan' | 'cases' | 'execution' | 'delivery'
 /** done 已通过；current 当前停在这里；pending 还没轮到；skipped 业务上不需要；unknown 资产快照没有可信来源。 */
 export type StageState = 'done' | 'current' | 'pending' | 'skipped' | 'unknown'
@@ -41,7 +41,7 @@ const STAGES: readonly { id: StageId; label: string }[] = [
   { id: 'plan', label: '方案与开发' },
   { id: 'cases', label: '功能用例' },
   { id: 'execution', label: '执行与验收' },
-  { id: 'delivery', label: '缺陷与交付' },
+  { id: 'delivery', label: '缺陷闭环' },
 ]
 
 /**
@@ -154,7 +154,7 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
     }
   }
   states.cases = 'done'
-  // S6 缺陷与交付接快照 openDefects：有未关闭缺陷停在此段并给唯一出口，清零标完成，缺失保持待确认。
+  // S6 缺陷闭环接快照 openDefects：有未关闭缺陷停在此段并给唯一出口，清零标完成，缺失保持待确认。
   const openDefects = summary?.openDefects
   if (typeof openDefects === 'number' && openDefects > 0) {
     states.delivery = 'current'

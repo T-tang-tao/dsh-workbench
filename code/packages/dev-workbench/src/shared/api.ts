@@ -82,6 +82,8 @@ export interface FunctionalCase {
 export interface DefectRow {
   id: string; title: string; module: string; severity: string; status: string; expected: string; actual: string
   caseIds: string[]; regressionCaseIds: string[]; evidence: string[]; source: string
+  /** 缺陷转需求后回填的需求 ID；未关联时为空数组。 */
+  requirementIds?: string[]
 }
 /** 使用反馈：使用中遇到的问题与痛点，转成需求前不进入覆盖率分母。 */
 export interface FeedbackRow {
