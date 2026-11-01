@@ -670,7 +670,14 @@
 .twb-doc-layout { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 20px; align-items: start; }
 .twb-doc-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .twb-doc-tree { display: flex; flex-direction: column; gap: 14px; max-height: 640px; overflow: auto; padding-right: 4px; }
-.twb-doc-group > h3 { margin: 0 0 6px; color: var(--twb-muted); font-size: 12px; font-weight: 600; letter-spacing: .02em; overflow-wrap: anywhere; }
+.twb-doc-tree .twb-doc-branch { display: flex; align-items: center; gap: 6px; width: 100%; min-height: auto; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--twb-muted); text-align: left; white-space: normal; overflow-wrap: anywhere; font-size: 12.5px; font-weight: 600; line-height: 1.45; }
+.twb-doc-tree .twb-doc-branch:hover { background: var(--twb-soft); }
+.twb-doc-tree .twb-doc-branch > span { color: var(--twb-ink); overflow-wrap: anywhere; }
+.twb-doc-tree .twb-doc-branch > small { margin-left: auto; color: var(--twb-muted); font-size: 11px; font-weight: 400; flex: none; }
+.twb-doc-tree .twb-doc-branch-sub { padding-left: 24px; font-weight: 500; }
+.twb-doc-tree .twb-doc-chevron { flex: none; color: var(--twb-muted); transition: transform .12s ease; }
+.twb-doc-tree .twb-doc-chevron-open { transform: rotate(90deg); }
+
 /* 目录条目是按钮：.twb button 的 inline-flex + nowrap 会压过单类选择器，这里用两级选择器改回块级并允许折行。 */
 .twb-doc-tree .twb-doc-item { display: block; width: 100%; min-height: auto; padding: 7px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--twb-ink); text-align: left; white-space: normal; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.45; }
 .twb-doc-tree .twb-doc-item:hover { background: var(--twb-soft); }
