@@ -427,17 +427,17 @@ reviews:
 
 反馈台账是可选资产：项目还没有 `docs/功能模块/feedback.yaml` 时不进「数据读取提示」，按空清单展示，首次登记反馈时由 Host 创建该文件；只有 `requirements.yaml` 缺失才算治理文件缺失。新建出来的项目里没有一条反馈是常态，不该在需求列表、产品文档、项目资料、问题反馈四页常驻一条读取提示。开发工作台自身是本项目的第一个 dogfood 项目：使用中遇到的问题、痛点和不好做的地方，统一在「项目管理 · 问题反馈」页登记，不允许散落在聊天记录或临时文档。反馈台账是项目级资产，与需求、缺陷同构，落盘到 `docs/功能模块/feedback.yaml`（`TEST_PROJECT.yaml` 的 `assets.feedback` 可覆盖路径），字段为 `feedback_id`、`title`、`description`、`module`、`severity(low/medium/high)`、`status(open/analyzing/converted/closed)`、`source`、`linked_requirement_id`、`created`。ID 格式为 `FB-YYYYMMDD-NNN`，与需求、缺陷 ID 分属不同命名空间，避免撞号。
 
-反馈不是需求本身，不能直接进入覆盖率分母。把反馈转成需求的唯一路径是点击反馈条目的「交给需求 Agent」：页面把反馈 ID、标题、描述、模块与严重程度组装成 `requirement-engineer` 预设任务，来源注明 `反馈 <feedback_id>: <title>`。Agent 按 `requirement-writing` Skill 处理，**首轮只把草稿输出到对话，用户确认后才落盘**；落盘时在 `requirements.yaml` 新增 `status: draft` 条目并在 `changes` 追加 `created` 记录，同时把反馈 `status` 置为 `converted`、`linked_requirement_id` 填新需求 ID。Agent 不得凭空捏造反馈内容，不得跳过确认直接写文件，也不得把反馈直接标记为 active。
+反馈不是需求本身，不能直接进入覆盖率分母。把反馈转成需求的唯一路径是点击反馈条目的「交给需求 Agent」：页面把反馈 ID、标题、描述、模块与严重程度组装成 `requirement-engineer` 预设任务（反馈未填模块时模块留空，由 Agent 按模块索引判断归属），来源注明 `反馈 <feedback_id>: <title>`。Agent 按 `requirement-writing` Skill 处理，**首轮只把草稿输出到对话，用户确认后才落盘**；落盘时在 `requirements.yaml` 新增 `status: draft` 条目并在 `changes` 追加 `created` 记录，同时把反馈 `status` 置为 `converted`、`linked_requirement_id` 填新需求 ID。Agent 不得凭空捏造反馈内容，不得跳过确认直接写文件，也不得把反馈直接标记为 active。
 
 页面提供反馈列表（按状态/严重度/模块筛选）、新建表单（必填标题与描述，模块下拉取 `AssetView.modules`，严重度默认 medium）与状态流转操作。状态流转是两步操作：行内下拉只表达意向，选中后出现「保存状态」与「取消」，点「保存状态」才写库，写库期间显示「正在保存…」并禁用两个按钮；不得下拉变更即写库——写错状态后页面没有撤销入口，只能再改一次，且每次误触都会在台账留下一条变更记录。必填校验不只靠按钮禁用：点「保存反馈」后未达标的字段给出内联提示（标题至少 4 字、描述至少 10 字，并显示当前字数），字段带 `aria-invalid` 与指向该提示的 `aria-describedby`，提示用 `role="alert"`；按钮只在保存过程中禁用。反馈与需求、缺陷共享同一套变更留痕原则：禁止改写历史条目，修正错误要追加说明。反馈台账只读投影由 `AssetView.feedback` 提供，写操作通过 Host 服务与 Typert 工具（`dsh_dev_get_feedback` / `dsh_dev_create_feedback` / `dsh_dev_update_feedback`）完成，页面不直接写文件。
 
 本项目根目录的 `AGENTS.md` 声明此约束；进入本工程的 Agent 必须先读该文件，再决定需求与反馈的落点。
 
-页面只问它已经知道答案的内容：页头「写需求」打开录入表单，必填两项——**目标模块**（下拉取自 `AssetView.modules`，含已声明但零需求的模块，可切「新建模块」，名称要求中文业务名）与**一句话意图**（≥10 字）；风险级别与来源依据可留空。表单会自动附上可选模块清单、已存在需求 ID 与按字符二元组粗匹配出的疑似重复项（仅提示不阻断）。行内按钮按状态分流：draft 显示「完善此需求」，active 显示「发起变更」并在表单顶部声明正文冻结。
+页面只问它已经知道答案的内容：页头「写需求」打开录入表单，必填只剩**一句话意图**（≥10 字）；**目标模块可选**——下拉取自 `AssetView.modules`（含已声明但零需求的模块，可切「新建模块」，名称要求中文业务名），留空时由 Agent 读模块索引与需求意图判断归属并在草稿里说明依据，候选都不匹配时再向用户确认或新建模块；风险级别与来源依据可留空。表单会自动附上可选模块清单、已存在需求 ID 与按字符二元组粗匹配出的疑似重复项（仅提示不阻断）。行内按钮按状态分流：draft 显示「完善此需求」，active 显示「发起变更」并在表单顶部声明正文冻结。
 
 Agent 只问必须读项目才知道的问题（判定标准、边界、非功能、非目标），一次最多 5 个、每题给候选，顺序为「谁在什么条件下触发 → 成功如何观察 → 失败要怎样 → 明确不做什么」。首轮只把草稿输出到对话，用户确认后才落盘；用户明确要求直接落盘时跳过等待。
 
-提交后创建并打开 `requirement-engineer` 预设的原生会话，缺失该预设时页面报错并保留草稿，不静默降级。需求 prompt 携带用户意图原文（禁止改写后当正文）、目标模块与是否新建、风险、来源、可选模块、疑似重复与已存在 ID。Agent 只写 `status: draft`，不改 active 需求、不调阈值、不伪造用例；每次写台账必须在顶层 `changes` 追加一条记录（date / requirement_id / actor / action / from / to / summary / source），禁止改写历史条目。页面底部「最近变更」时间线读这份数据，需求行显示「更新于」，两者都由 `assets` 投影的 `changes` 与 `updatedAt` 提供。首轮加载 `requirement-writing` skill，完成后运行审计与机检，结果与待确认项回到会话与页面。
+提交后创建并打开 `requirement-engineer` 预设的原生会话，缺失该预设时页面报错并保留草稿，不静默降级。需求 prompt 携带用户意图原文（禁止改写后当正文）、目标模块与是否新建（未选模块时注明由 Agent 判断归属）、风险、来源、可选模块、疑似重复与已存在 ID。Agent 只写 `status: draft`，不改 active 需求、不调阈值、不伪造用例；每次写台账必须在顶层 `changes` 追加一条记录（date / requirement_id / actor / action / from / to / summary / source），禁止改写历史条目。页面底部「最近变更」时间线读这份数据，需求行显示「更新于」，两者都由 `assets` 投影的 `changes` 与 `updatedAt` 提供。首轮加载 `requirement-writing` skill，完成后运行审计与机检，结果与待确认项回到会话与页面。
 
 ## 方案审阅与开发流程约束（2026-10-23）
 

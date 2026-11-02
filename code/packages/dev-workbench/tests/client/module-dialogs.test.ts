@@ -26,5 +26,6 @@ describe('module management dialogs', () => {
     expect(html).toContain('需求清单')
     expect(html).toContain('交给需求 Agent')
     expect(html).toContain('项目管理（分组）')
+    expect(html).toContain('不指定，由 Agent 判断归属')
   })
 })

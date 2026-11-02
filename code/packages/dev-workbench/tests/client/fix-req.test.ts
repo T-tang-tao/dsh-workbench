@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { buildAgentPrompt } from '../../src/client/agent.js'
 import type { AgentContext } from '../../src/client/agent.js'
 import { documentDisplayTitle } from '../../src/client/modules/ProductDocs.js'
+import { RequirementForm } from '../../src/client/modules/RequirementForm.js'
 import { Feedback } from '../../src/client/modules/Feedback.js'
 import { Requirements } from '../../src/client/modules/Requirements.js'
 import type { ModuleProps } from '../../src/client/ui.js'
@@ -64,6 +65,31 @@ describe('方案审阅交接 prompt（FB-20261031-011）', () => {
   it('拆解开发任务的写作模式不被 proposal 分支覆盖', () => {
     const text = buildAgentPrompt({ preset: 'requirement-engineer', devTasks: true, objective: '拆解开发任务', sources: [], expected: [] } as unknown as AgentContext)
     expect(text).toContain('写作模式：拆解开发任务')
+  })
+  it('未选模块时由 Agent 按模块索引判断归属，不要求用户先选', () => {
+    const text = buildAgentPrompt({ preset: 'requirement-engineer', mode: 'create', intent: '希望按模块统计评审通过率', objective: '把用户意图写成一条新需求', moduleOptions: ['项目管理/需求管理'], sources: [], expected: [] } as unknown as AgentContext)
+    expect(text).toContain('目标模块：未指定')
+    expect(text).toContain('自行判断归属')
+    expect(text).not.toContain('与用户确认归属')
+  })
+})
+
+describe('需求录入表单（模块可选）', () => {
+  const renderForm = (intent: string) => renderToStaticMarkup(React.createElement(RequirementForm, {
+    state: fakeState({ requirements: [], modules: [moduleRow({ id: '项目管理/需求管理' })] }),
+    onAgent: () => {},
+    onClose: () => {},
+    initial: { mode: 'create', intent },
+  }))
+  it('未选模块也能提交，只剩一句话意图是必填', () => {
+    const text = renderForm('希望按模块统计评审通过率')
+    expect(text).toContain('目标模块（可选，留空由 Agent 判断归属）')
+    expect(text).toContain('不指定，由 Agent 判断归属')
+    expect(text).toContain('交给需求 Agent')
+    expect(text).not.toMatch(/<button[^>]*disabled/)
+  })
+  it('意图不足 10 字时仍不可提交', () => {
+    expect(renderForm('太短')).toMatch(/<button[^>]*disabled/)
   })
 })
 

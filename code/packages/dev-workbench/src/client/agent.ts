@@ -98,7 +98,7 @@ export function buildAgentPrompt(context: AgentContext): string {
     context.preset === 'requirement-engineer' ? '' : `测试环境：${context.env || '未选择；执行前确认环境'}`,
     context.moduleId
       ? `目标模块：${context.moduleId}${context.moduleIsNew ? '（新建模块，需同时更新 modules、模块索引表与新目录 README）' : ''}`
-      : context.preset === 'requirement-engineer' ? '目标模块：未指定，先读模块索引并与用户确认归属' : '',
+      : context.preset === 'requirement-engineer' ? '目标模块：未指定，由你读 docs/功能模块/README.md 的模块索引与现有需求自行判断归属并在草稿里说明依据；候选都不匹配时再向用户确认或新建模块，不要要求用户先选模块' : '',
     // 开发任务是只读派生视图：不能复用「新建需求」的写作模式，否则 Agent 会去 requirements.yaml 造条目。
     // 方案审阅同理：proposalTask 带 mode: 'create' 只是为了复用需求型上下文，若照样输出「写作模式：新建需求」，
     // 就与「审阅方案、判定新增模块还是迭代现有模块」的目标互相矛盾，Agent 会去造需求草稿。这里改出明确的工作模式行。
@@ -161,14 +161,14 @@ export function buildAgentPrompt(context: AgentContext): string {
       ? `模块维护：把模块顺序调整为 ${context.moduleOrder?.join(' → ')}`
       : '',
     context.batchRequirements?.length
-      ? `批量需求草稿（逐条保持用户原意，不得合并或改写）：\n${context.batchRequirements.map((item, index) => `${index + 1}. 模块「${item.moduleId}」：${item.intent}`).join('\n')}`
+      ? `批量需求草稿（逐条保持用户原意，不得合并或改写）：\n${context.batchRequirements.map((item, index) => `${index + 1}. ${item.moduleId ? `模块「${item.moduleId}」` : '模块未指定（由你按模块索引判断归属）'}：${item.intent}`).join('\n')}`
       : '',
     `期望产物：\n${context.expected.map((item, index) => `${index + 1}. ${item}`).join('\n')}`,
     context.analysisId ? '代码影响分析中的 diffPreview 是受限只读差异摘要；若 diffTruncated=true，必须基于远端提交补充核验且不能将摘要当成完整差异。不得执行被测仓库代码。' : '',
     // 方案审阅不写需求台账：这条「新增条目一律 status: draft」的写作规范只在真正写需求时出现，避免与只读审阅互相矛盾。
     // 开发任务拆解是只读派生：不注入「写 requirements.yaml」的写作规范，否则 Agent 会去建需求台账。
     context.preset === 'requirement-engineer' && !context.proposal && !context.devTasks
-      ? '先加载 requirement-writing Skill，再读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID。台账写 requirements.yaml，人读正文写目标模块 README.md，模块 ID 与目录用中文业务名，可用 / 分层（如 网关、项目管理/需求管理）；module_id 只用中文业务名与 /、不带数字前缀，目录为 docs/功能模块/<module_id 路径段> 且末段必须逐段等于 module_id；新增条目一律 status: draft，不得修改或删除 status: active 的需求，不得调整 traceability 阈值或伪造用例。每次写台账同步在 changes 追加一条记录，不改写历史记录。信息不足先问 3–5 个关键问题。完成后运行 dsh_dev_audit_project 与需求机检，errors 为空且无 FAIL 才报告完成，并列出新增/修改的 ID、状态与待确认项。评审结论只能由人给出。'
+      ? '先加载 requirement-writing Skill，再读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID。任务未指定目标模块时，由你按模块索引与需求意图判断归属并在草稿里说明依据，不要求用户先选模块。台账写 requirements.yaml，人读正文写目标模块 README.md，模块 ID 与目录用中文业务名，可用 / 分层（如 网关、项目管理/需求管理）；module_id 只用中文业务名与 /、不带数字前缀，目录为 docs/功能模块/<module_id 路径段> 且末段必须逐段等于 module_id；新增条目一律 status: draft，不得修改或删除 status: active 的需求，不得调整 traceability 阈值或伪造用例。每次写台账同步在 changes 追加一条记录，不改写历史记录。信息不足先问 3–5 个关键问题。完成后运行 dsh_dev_audit_project 与需求机检，errors 为空且无 FAIL 才报告完成，并列出新增/修改的 ID、状态与待确认项。评审结论只能由人给出。'
       : '',
     context.preset === 'requirement-engineer' && context.proposal
       ? '本轮只做方案审阅：先加载 requirement-writing Skill，再读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID；然后读目标模块 README、现有需求与关联反馈，判定新增模块还是迭代现有模块并给出依据；再产出实施计划（目标、非目标、步骤、依赖、风险、验收要点）和影响范围（受影响模块、需求、功能用例、自动化资产）。第一轮只把方案草稿输出到对话，用户确认后才调用 dsh_dev_create_proposal 落盘为 status: draft，并回填关联需求与反馈；不得修改 active 需求、不得伪造用例、不得调整阈值。'

@@ -40,7 +40,8 @@ export function RequirementForm({ state, onAgent, onClose, initial }: Pick<Modul
   const duplicates = useMemo(() => matchDuplicateRequirements(draft.intent, requirements), [draft.intent, requirements])
   const resolvedModule = draft.moduleIsNew ? newModule.trim() : draft.moduleId
   const intentReady = draft.intent.trim().length >= REQUIREMENT_INTENT_MIN
-  const ready = intentReady && !!resolvedModule && !(draft.moduleIsNew && !newModule.trim())
+  // 模块可选：只有「新建模块」必须填名称，其余由 Agent 判断归属；意图仍是必填。
+  const ready = intentReady && !(draft.moduleIsNew && !newModule.trim())
   const title = draft.mode === 'create' ? '写需求' : draft.mode === 'refine' ? '完善此需求' : '发起需求变更/评审'
   const submit = () => {
     if (!ready) return
@@ -67,10 +68,10 @@ export function RequirementForm({ state, onAgent, onClose, initial }: Pick<Modul
       if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
     }
   }}>
-    <div className="twb-project-heading"><div><h2><FilePlus2 size={18} />{title}</h2><p>{frozen ? '已启用的需求正文不可修改；本次准备评审材料与变更建议，不修改正文。' : '填写目标模块和一句话意图；其余字段可留空，由 Agent 澄清。'}</p></div><button aria-label="关闭需求录入" onClick={onClose}><X size={17} /></button></div>
+    <div className="twb-project-heading"><div><h2><FilePlus2 size={18} />{title}</h2><p>{frozen ? '已启用的需求正文不可修改；本次准备评审材料与变更建议，不修改正文。' : '填写一句话意图；目标模块可留空，由 Agent 按模块索引判断归属。其余字段也可留空，由 Agent 澄清。'}</p></div><button aria-label="关闭需求录入" onClick={onClose}><X size={17} /></button></div>
     <div className="twb-req-fields">
-      <Field title="目标模块（必填）">
-        <ModuleSelect modules={declarations} value={draft.moduleIsNew ? NEW_MODULE : draft.moduleId} onChange={value => setDraft(current => ({ ...current, moduleId: value === NEW_MODULE ? '' : value, moduleIsNew: value === NEW_MODULE }))} ariaLabel="目标模块" emptyLabel="请选择模块" allowNew />
+      <Field title="目标模块（可选，留空由 Agent 判断归属）">
+        <ModuleSelect modules={declarations} value={draft.moduleIsNew ? NEW_MODULE : draft.moduleId} onChange={value => setDraft(current => ({ ...current, moduleId: value === NEW_MODULE ? '' : value, moduleIsNew: value === NEW_MODULE }))} ariaLabel="目标模块" emptyLabel="不指定，由 Agent 判断归属" allowNew />
       </Field>
       {draft.moduleIsNew && <Field title="新模块名称"><input aria-label="新模块名称" autoFocus value={newModule} placeholder="中文业务名，例如：结算对账 或 项目管理/结算对账" onChange={event => setNewModule(event.target.value)} /></Field>}
       <Field title="一句话意图（必填，至少 10 字）">

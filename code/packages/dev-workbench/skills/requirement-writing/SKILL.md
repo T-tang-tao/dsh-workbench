@@ -43,8 +43,8 @@ description: Use when writing, reviewing or revising product requirements and ac
 - `module_id` 用中文业务名，可用 `/` 分层：`网关`、`项目管理`、`项目管理/需求管理`、`结算对账`。不要用 `gateway`、`requirement`、拼音缩写。
 - 顶层目录为 `docs/功能模块/NN-<中文模块名>`；子模块目录名等于模块 ID 的路径段；去掉顶层数字前缀后的相对路径必须等于完整 `module_id`（如 `项目管理/需求管理` → `项目管理/需求管理`）。
 - 子模块以 `父模块/子模块` 声明为独立 `module_id`，模块树按 `/` 建树；父模块可以只做分组，也可以有自己的需求，每个叶子模块至少一条需求。
-- 判断模块归属不确定时，先读 `docs/功能模块/README.md` 的模块索引；确实要新开模块，同时更新
-  `requirements.yaml` 的 `modules`、模块索引表、新目录 `README.md`，并向用户确认模块名。
+- 任务未指定模块时不要要求用户先选模块：读 `docs/功能模块/README.md` 的模块索引、现有需求与 `GLOSSARY.md`，按需求意图判断归属，并在草稿里用一句话说明归属依据；多个候选都成立时把候选列给用户确认。
+- 确实要新开模块时，同时更新 `requirements.yaml` 的 `modules`、模块索引表与新目录 `README.md`，并向用户确认模块名。
 - 用例 ID 里的模块段仍保持小写 ASCII（`DEV_WORKBENCH_gateway_root_01`），因为 ID 有正则约束；
   CSV 的「所属模块」列与 `testcases/*/data/*.yaml` 的 `meta.module` 写中文。
 - 已有英文模块 ID 是历史值；只有用户明确要求时才改名，改名必须同步所有引用点。

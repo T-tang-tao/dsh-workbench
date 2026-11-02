@@ -32,6 +32,14 @@ describe('requirement task payload', () => {
     expect(expected).toContain('changes')
     expect(expected).toContain('3–5 个关键问题')
   })
+  it('create mode without a module lets the agent decide the owning module', () => {
+    const task = requirementTask({ mode: 'create', intent: '希望按模块统计评审通过率', moduleOptions: ['网关', '需求编写'], existingRequirementIds: [] })
+    expect(task.moduleId).toBeUndefined()
+    const expected = (task.expected || []).join(' ')
+    expect(expected).toContain('目标模块由页面留空')
+    expect(expected).toContain('模块索引')
+    expect(expected).toContain('不得要求用户先补模块')
+  })
   it('marks a brand-new module so the agent updates modules, index and directory', () => {
     const task = requirementTask({ ...base, mode: 'create', moduleId: '结算对账', moduleIsNew: true })
     expect(task.moduleIsNew).toBe(true)
@@ -105,6 +113,13 @@ describe('module maintenance and batch task payloads', () => {
       { moduleId: '项目管理/需求管理', intent: '希望按模块统计评审通过率' },
       { moduleId: '项目管理/问题反馈', intent: '反馈列表需要按严重度分组' },
     ])
+  })
+  it('parses lines without a module for agent-side assignment', () => {
+    const parsed = parseBatchLines('希望按模块统计评审通过率', '')
+    expect(parsed.errors).toEqual([])
+    expect(parsed.entries).toEqual([{ moduleId: '', intent: '希望按模块统计评审通过率' }])
+    const task = batchRequirementTask({ entries: parsed.entries, moduleOptions: ['项目管理'] })
+    expect((task.expected || []).join(' ')).toContain('模块留空')
   })
   it('reports short intents and builds a batch task', () => {
     const parsed = parseBatchLines('太短', '项目管理')

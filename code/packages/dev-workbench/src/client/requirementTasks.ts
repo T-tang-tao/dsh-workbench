@@ -5,7 +5,8 @@ export type RequirementMode = 'create' | 'refine' | 'review' | 'activate' | 'imp
 
 export interface RequirementTaskInput {
   mode: RequirementMode
-  moduleId: string
+  /** 新建需求时可不传：由 Agent 按模块索引判断归属，不要求用户先选模块。 */
+  moduleId?: string
   moduleIsNew?: boolean
   /** 用户原话；启用模式不写正文，可不传。 */
   intent?: string
@@ -59,13 +60,14 @@ export function matchDuplicateRequirements(
 /** 需求页交给 Agent 的完整载荷；页面与单测共用同一份定义。 */
 export function requirementTask(input: RequirementTaskInput): Pick<AgentContext, 'objective' | 'expected'> & Partial<AgentContext> {
   const scope = input.requirementIds?.length ? input.requirementIds.join('、') : '（未指定，按目标模块定位）'
+  // 页面不再强制选模块：留空时由 Agent 读模块索引与现有需求判断归属，看不到候选再问用户。
   const moduleHint = input.moduleIsNew
     ? `在新建模块「${input.moduleId}」下登记：同时更新 modules、模块索引表与新目录 README，并确认模块名用中文业务名`
-    : input.moduleId ? `登记到模块「${input.moduleId}」` : '模块未指定：先读模块索引并与用户确认归属'
+    : input.moduleId ? `登记到模块「${input.moduleId}」` : '模块未指定：先读 docs/功能模块/README.md 的模块索引与现有需求自行判断归属，在草稿里写明依据；候选都不匹配时再向用户确认或新建模块'
   const base: Partial<AgentContext> = {
     preset: 'requirement-engineer',
     mode: input.mode,
-    moduleId: input.moduleId,
+    moduleId: input.moduleId || undefined,
     moduleIsNew: input.moduleIsNew,
     intent: input.intent,
     risk: input.risk,
@@ -141,6 +143,7 @@ export function requirementTask(input: RequirementTaskInput): Pick<AgentContext,
     objective: '把用户意图写成一条新需求，登记到 requirements.yaml 与对应模块 README',
     expected: [
       '先读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID，再确认模块归属与是否重复',
+      ...(input.moduleId ? [] : ['目标模块由页面留空：按模块索引与现有需求判断归属，不得要求用户先补模块；草稿写明归属依据，多个模块都成立时把候选交给用户确认']),
       `按用户意图写正文与 AC，不改写用户意图原意；${moduleHint}`,
       '台账新增 status: draft 条目，并在 changes 追加一条 created 记录',
       '信息不足时先问 3–5 个关键问题；不确定的内容写入待确认并标明责任方',
@@ -211,9 +214,9 @@ export function moduleManageTask(input: ModuleManageInput): Pick<AgentContext, '
   }
 }
 
-export interface BatchRequirementEntry { moduleId: string; intent: string }
+export interface BatchRequirementEntry { /** 留空表示由 Agent 按模块索引判断归属。 */ moduleId: string; intent: string }
 
-/** 批量需求行解析：每行「模块 | 意图」或只写意图（用默认模块）。 */
+/** 批量需求行解析：每行「模块 | 意图」或只写意图（用默认模块）；模块留空时交给 Agent 判断归属。 */
 export function parseBatchLines(text: string, defaultModule: string): { entries: BatchRequirementEntry[]; errors: string[] } {
   const entries: BatchRequirementEntry[] = []
   const errors: string[] = []
@@ -223,7 +226,6 @@ export function parseBatchLines(text: string, defaultModule: string): { entries:
     const parts = line.split(/[|｜]/)
     const moduleId = (parts.length > 1 ? parts[0] : defaultModule).trim()
     const intent = (parts.length > 1 ? parts.slice(1).join('|') : line).trim()
-    if (!moduleId) { errors.push(`第 ${index + 1} 行缺少模块`); return }
     if (intent.length < REQUIREMENT_INTENT_MIN) { errors.push(`第 ${index + 1} 行意图少于 ${REQUIREMENT_INTENT_MIN} 字`); return }
     entries.push({ moduleId, intent })
   })
@@ -242,6 +244,7 @@ export function batchRequirementTask(input: BatchRequirementInput): Pick<AgentCo
     objective: `批量起草 ${input.entries.length} 条新需求，登记到 requirements.yaml 与对应模块 README`,
     expected: [
       '先读项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 与现有需求 ID，逐条确认模块归属、是否重复',
+      ...(input.entries.some(entry => !entry.moduleId) ? ['模块留空的条目由你按模块索引判断归属，不得要求用户先补模块；逐条写明归属依据，多个候选时交用户确认'] : []),
       '逐条按八段正文与可观测 AC 起草，保留用户意图原意；信息不足先问 3–5 个关键问题，不猜',
       '第一轮只把草稿输出到对话（逐条编号），用户确认后再落盘；落盘时新增 status: draft 并在 changes 追加 created',
       '不得修改 active 需求、不得调整 traceability 阈值、不得伪造用例；完成后运行 audit 与 lint-requirements.py',
