@@ -2,7 +2,7 @@
 title: 开发工作台实施记录
 type: implementation-ledger
 created: 2026-10-21
-updated: 2026-10-31
+updated: 2026-11-02
 status: active
 ---
 
@@ -2134,3 +2134,42 @@ M16 收尾时列出两件待定，其中一件是「ai-trading-os 的需求还�
 验证：`pnpm verify` → **423 tests passed（40 files）**；重新 pack/部署 3094；ego-browser 在线走查 + vision 确认「下拉框与已生效无粘连、表单字段不再贴边、卡片间距均匀、无冗长防御性文字」。
 
 踩坑记录：inline `python -c` 写入中文注释被 shell GBK 编码破坏（写成字面 `\uXXXX`），改用 write 工具写 UTF-8 脚本按字节区间替换修复；styles.css 尾部 GBK 历史注释未损坏。
+
+## 2026-11-02 工作台 M21：写需求时目标模块可选，由 Agent 判断归属
+
+### 触发
+
+用户反馈（m00001）：「写需求时 模块不是必须选择的 agent可以自己分析到哪个模块」。原流程把目标模块作为必填项，用户没想清楚归属时被迫先选一个，容易选错；模块归属本可由 Agent 读模块索引与需求意图判断。
+
+### 设计
+
+1. **表单只留一句话意图为必填**：`RequirementForm` 的 `ready` 去掉 `!!resolvedModule` 条件；模块下拉的 `emptyLabel` 改为「不指定，由 Agent 判断归属」，文案说明留空后由 Agent 判断。仅选「新建模块」时仍需填模块名。
+2. **载荷允许空模块**：`RequirementTaskInput.moduleId` 改为可选；`moduleHint` 的空模块分支改为「读模块索引与现有需求自行判断归属，在草稿里写明依据；候选都不匹配时再确认或新建」；create 与批量任务在模块留空时追加「不得要求用户先补模块」的 expected，避免 Agent 反问用户。
+3. **批量写需求同样可选**：去掉 `BatchRequirementDialog` 默认预选叶子模块，默认模块留空；`parseBatchLines` 不再把「缺少模块」当错误，模块留空条目交给 Agent 逐条判断。
+4. **反馈转需求与其余交接复用同一口径**：反馈未填模块时载荷模块留空，prompt 与规格同步说明由 Agent 判断归属。
+5. **规格与 Skill 先行**：`docs/modules/workbench.md`、`skills/requirement-writing/SKILL.md`、`workspace/docs/功能模块/README.md` §8 交接契约同步为「模块可选」。
+
+### 交付文件
+
+| 文件 | 改动 |
+| --- | --- |
+| `code/docs/modules/workbench.md` | 录入表单必填收敛、prompt 携带项注明未选模块、反馈组装句补充归属判断 |
+| `code/packages/dev-workbench/skills/requirement-writing/SKILL.md` | 模块命名段：未指定模块时自行判断并说明依据 |
+| `code/packages/dev-workbench/src/client/requirementTasks.ts` | `moduleId` 可选；空模块 moduleHint；create/批量 expected 补归属约束；批量解析不再报缺模块 |
+| `code/packages/dev-workbench/src/client/agent.ts` | 无模块兜底行与 requirement-writing 规则补「自行判断归属」 |
+| `code/packages/dev-workbench/src/client/modules/RequirementForm.tsx` | `ready` 去掉模块必填；标题与空选项文案 |
+| `code/packages/dev-workbench/src/client/modules/BatchRequirementDialog.tsx` | 默认模块不再预选；留空条目展示「由 Agent 判断」 |
+| `code/packages/dev-workbench/tests/client/{fix-req,requirementTasks,module-dialogs}.test.ts` | 补未选模块可提交、prompt 兜底、空模块解析与空选项断言 |
+| `workspace/docs/功能模块/README.md` | §8 写需求与交接清单改为模块可选 |
+
+### 验证
+
+- `pnpm verify` → **450 tests passed（41 files）**，build 通过。
+- `pnpm pack:plugin` + `node tools/check-package.mjs`（Windows bsdtar）→ `250 files, 11 Skills; 0 errors`。
+- 部署 test Profile（3094）：remove 旧包 → add 新 tgz → 桌面内置 CLI `dsh --profile test --port 3094 --no-open` 重启；`lib/client.js / lib/host.js / lib/client.css` 与源码构建 SHA256 一致；`GET /` 未认证 401。
+- 在线验收：3094「需求」页打开「写需求」，弹窗可见「目标模块（可选，留空由 Agent 判断归属）」「不指定，由 Agent 判断归属」与说明「目标模块可留空，由 Agent 按模块索引判断归属」；用户在 3094 实测通过后要求推送。
+
+### 未做
+
+- `workspace/docs/功能模块/requirements.yaml` 的 REQ-005（draft）AC-001 与 `项目管理/需求管理/产品文档.md` F-03 仍按「模块必选」描述旧行为；两份资产属于需求正文与产品文档，按仓库规则不走外部改写，待经工作台需求变更与评审后同步。
+- 未提交 `tmp/optional-module/` 下的构建产物（工作区临时目录，不入库）。
