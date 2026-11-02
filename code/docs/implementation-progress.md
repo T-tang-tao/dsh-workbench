@@ -109,7 +109,7 @@ status: active
 - 资产工作区新增 `AGENTS.md`：明确本文件优先于仓库脚手架 `AGENTS.md`，并写入八条写需求铁律（唯一真相源、稳定 ID、只增不改、必须留来源、状态流转、写前先查、必须审计、澄清优先）。
 - 项目 `dev-workbench` 的 `TEST_PROJECT.yaml` 仅改 `project.name` 为「开发工作台（自测）」；`source.remote` 修正为本仓库远端 `https://github.com/T-tang-tao/dsh-dev-workbench.git`（分支 `master`），本地路径不变。
 - `requirements.yaml`：新增模块 `requirement` 与 6 条 draft 需求（台账唯一真相源、八段结构、AC 可观测、评审与变更留痕、需求页唤起 Agent、质量门可执行），共 23 条 AC；已有 4 条 GATEWAY 需求逐字保留且仍为 active。`traceability.coverage_statuses` 改为 `[active]`，覆盖率分母只含已评审基线。
-- 新增 `docs/功能模块/README.md`（模块索引 + 写作规范 + 质量门 R1–R9 + Agent 交接契约）、`docs/功能模块/02-需求编写/README.md`（6 条需求完整八段正文与评审表）、`docs/功能模块/01-网关/README.md`（4 条存量需求按八段补齐并单列质量门遗留）、`docs/PROJECT.md`、`docs/GLOSSARY.md`、项目级 `AGENTS.md` 与 `testcases/AGENTS.md`。
+- 新增 `docs/功能模块/README.md`（模块索引 + 写作规范 + 质量门 R1–R9 + Agent 交接契约）、`docs/功能模块/02-需求编写/README.md`（6 条需求完整八段正文与评审表）、`docs/功能模块/网关/README.md`（4 条存量需求按八段补齐并单列质量门遗留）、`docs/PROJECT.md`、`docs/GLOSSARY.md`、项目级 `AGENTS.md` 与 `testcases/AGENTS.md`。
 - 新增 `tools/lint-requirements.py`：R1–R9 机检，FAIL 级失败使退出码为 1；已 active 的历史需求只在 R5 上降级为 WARN，避免规则上线即让存量基线失败，缺口在网关 README 单列并要求补 AC 后再改状态。
 
 ### 实测结果
@@ -147,8 +147,8 @@ status: active
 
 ### 模块命名改中文（2026-10-23）
 
-- 模块 ID 与模块目录统一为中文：`gateway` → `网关`，`requirement` → `需求编写`。目录保持 `01-网关`、`02-需求编写`，去掉数字前缀后与模块 ID 一致。
-- 同步引用点：`requirements.yaml` 的 `modules` 与 10 条需求的 `module_id`、两个模块 README 首段、`01-网关/功能用例.csv` 的「所属模块」列（6 行）、`testcases/gateway/data/gateway.yaml` 的 `meta.module`。
+- 模块 ID 与模块目录统一为中文：`gateway` → `网关`，`requirement` → `需求编写`。目录保持 `网关`、`02-需求编写`，去掉数字前缀后与模块 ID 一致。
+- 同步引用点：`requirements.yaml` 的 `modules` 与 10 条需求的 `module_id`、两个模块 README 首段、`网关/功能用例.csv` 的「所属模块」列（6 行）、`testcases/gateway/data/gateway.yaml` 的 `meta.module`。
 - 约束落到四处：工作区 `AGENTS.md` 第 7 条、项目 `AGENTS.md` 第 1 条、`docs/功能模块/README.md` 新增「模块命名约束」段、`skills/requirement-writing/SKILL.md`；预设人设与需求任务 prompt 同步；模板 `templates/projects/_template` 的 `requirements.yaml`、`testcases/sample/data/health_right_01.yaml`、`AGENTS.md`、`testcases/README.md` 改为 `示例模块`。
 - 需求机检新增 R10：模块 ID 必须含中文（否则 WARN），模块目录去数字前缀后必须等于模块 ID（否则 FAIL）。用构造用例验证过 FAIL 与 WARN 两条路径。
 - 实测：`audit` `errors=[]`；`assets.modules` 为 `网关(4)`、`需求编写(0)`；6 条功能用例模块均为 `网关`；`lint-requirements.py` 0 FAIL、2 WARN（历史 high 风险 AC 不足）。
@@ -385,9 +385,9 @@ order-center 资产项目（prefix `ORDER_CENTER`）接入后，驾驶舱出现�
 
 ### 资产与内容
 
-- 功能模块 `需求编写` 改名为 `项目管理`，仍是一个模块；目录 `02-需求编写` → `02-项目管理`。
+- 功能模块 `需求编写` 改名为 `项目管理`，仍是一个模块；目录 `02-需求编写` → `项目管理`。
 - `requirements.yaml`：`modules` 收敛为 `网关` + `项目管理`；原 6 条 REQ 只把 `module_id` 改为 `项目管理`，ID/标题/AC/状态逐字保留；新增 `PM-001..PM-007`（draft），覆盖模块总览、方案审阅、问题反馈、文件管理；`changes` 追加 6 条 updated + 7 条 created，历史条目未改写。
-- `02-项目管理/README.md`：新增产品总览（定位、用户、主流程、子模块地图、成功指标、非目标）与四个子模块章节；13 条需求均按八段正文 + 评审表组织。
+- `项目管理/README.md`：新增产品总览（定位、用户、主流程、子模块地图、成功指标、非目标）与四个子模块章节；13 条需求均按八段正文 + 评审表组织。
 - 同步更新：功能模块索引、`PROJECT.md`、`GLOSSARY.md`、工作区/项目 `AGENTS.md`、`docs/modules/workbench.md`。
 
 ### 验证
@@ -431,7 +431,7 @@ order-center 资产项目（prefix `ORDER_CENTER`）接入后，驾驶舱出现�
 ### 数据与文档
 
 - `requirements.yaml`：modules 为 网关 + 项目管理 + 4 个子模块；12 条需求 module_id 调整到子模块；追加 12 条 updated changes；原 6 条 REQ 与 4 条 GATEWAY 的 ID/AC/正文不变。
-- README 拆分：`02-项目管理/README.md`（总览 + PM-001）、`需求管理/README.md`（6 条 REQ）、`方案审阅/README.md`（PM-002/003）、`问题反馈/README.md`（PM-004/005）、`文件管理/README.md`（PM-006/007）。
+- README 拆分：`项目管理/README.md`（总览 + PM-001）、`需求管理/README.md`（6 条 REQ）、`方案审阅/README.md`（PM-002/003）、`问题反馈/README.md`（PM-004/005）、`文件管理/README.md`（PM-006/007）。
 - 同步：功能模块索引、PROJECT、GLOSSARY、工作区/项目 AGENTS、workbench 规格、requirement-writing Skill、需求分析师人设、模板 AGENTS/requirements。
 
 ### 验证
@@ -574,7 +574,7 @@ order-center 资产项目（prefix `ORDER_CENTER`）接入后，驾驶舱出现�
 - 新增回归：`navigation.test.ts`（域/子页/旧 key 别名/环境边界）、`documents.test.ts`（Markdown 渲染 + 产品文档页）、`devTasks.test.ts`（拆解载荷）、`agentRecords.test.ts`（任务账 + 宿主会话过滤）、`tasks.test.ts`（`list` 排序与上限）、`projections.test.ts`（三条新工具描述）、`tests/python/test_documents.py`（读取边界与截断）。
 - 交付包：`pnpm pack:plugin` + `node tools/check-package.mjs` → `package: 227 files, 10 Skills; 0 errors`；`node tools/check-content.mjs` → `content: 28 documents, 43 relative links, 4 JS files; 0 errors`。
 - 部署（启新停旧，共六轮）：每轮 `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧实例（含 cmd.exe 父进程）→ `dsh plugin --profile test remove/add dsh-dev-workbench` → 3094 重启；每轮均核对无 token `GET /` 401、带 token 303、随后带会话 `GET /` 200 且启动清单含 `dsh-dev-workbench/client.js`，并比对安装包 `lib/host.js`、`lib/client.js`、`lib/client.css` 与源码构建的 SHA256。最终实例 PID 45364；`host.js` 319597A1BF075E5D861CFC1F5175A1C3A1F5F0843C93E4D9681794FE6A63D61C、`client.js` 4F55AB9FF76EC1726A3DBEDA32BEBE128EE426C9CBCD1D940C11274D329ECB94、`client.css` 0174E617F67140AD745141E5E66353C7C735EB30A0822AB39DD033886C6A1000（后两轮只改 `styles.css`，`host.js` 始终未变）。
-- 服务端实跑：对活动工作区 `F:\AgentWork\dsh-test\workspace` 的 `dev-workbench` 项目执行 `documents`，返回 1 个根（`docs/功能模块`）与 7 篇文档（README、01-网关、02-项目管理及其子目录 README，标题取自 frontmatter），`document` 读取其中一篇返回 7462 字节正文且 `truncated: false`；浏览器实际加载的 `dsh-dev-workbench/client.js` 已包含 `twb-domain-tabs`、`twb-doc-layout`、`sectionDefinition`、`legacyTarget`、`devTask`、`markdownBlocks` 等新标识。
+- 服务端实跑：对活动工作区 `F:\AgentWork\dsh-test\workspace` 的 `dev-workbench` 项目执行 `documents`，返回 1 个根（`docs/功能模块`）与 7 篇文档（README、网关、项目管理及其子目录 README，标题取自 frontmatter），`document` 读取其中一篇返回 7462 字节正文且 `truncated: false`；浏览器实际加载的 `dsh-dev-workbench/client.js` 已包含 `twb-domain-tabs`、`twb-doc-layout`、`sectionDefinition`、`legacyTarget`、`devTask`、`markdownBlocks` 等新标识。
 
 ### 浏览器走查与走查中修掉的缺陷
 
@@ -656,7 +656,7 @@ order-center 资产项目（prefix `ORDER_CENTER`）接入后，驾驶舱出现�
 
 ### 留痕
 
-- 需求 `DEV_WORKBENCH-PM-008`「项目概览改为单项目工作台并移除多项目汇总」（status: draft，8 条 `-AC-001..008`）+ 方案 `PROP-20261027-002`（kind iterate，status draft，linked_requirement_ids 指向 PM-008）落盘到 `workspace/dev-workbench/docs/功能模块/requirements.yaml` 与 `proposals.yaml`；`02-项目管理/README.md` 补八段正文与评审表，模块索引计数同步，新增 `02-项目管理/功能用例.csv` 8 条 UI 用例。
+- 需求 `DEV_WORKBENCH-PM-008`「项目概览改为单项目工作台并移除多项目汇总」（status: draft，8 条 `-AC-001..008`）+ 方案 `PROP-20261027-002`（kind iterate，status draft，linked_requirement_ids 指向 PM-008）落盘到 `workspace/dev-workbench/docs/功能模块/requirements.yaml` 与 `proposals.yaml`；`项目管理/README.md` 补八段正文与评审表，模块索引计数同步，新增 `项目管理/功能用例.csv` 8 条 UI 用例。
 - 自检：`tools/lint-requirements.py` → 19 requirements / 60 ACs / 7 modules，0 FAIL，2 WARN（GATEWAY-001/003 历史高风险 AC 不足 2 条，未掩盖）；`cli.py audit` → status PASS、errors 为空，覆盖率分母仍只含 4 条 active 需求（draft 与方案不进分母）。
 
 ### 改动
@@ -1008,7 +1008,7 @@ order-center 资产项目（prefix `ORDER_CENTER`）接入后，驾驶舱出现�
 
 - 存档/取消归档的**点击闭环**仍未跑：要验证「归档 → 该会话记录消失 → 取消归档 → 记录恢复」需要在真实工作台会话里产生一条 Agent 发起的运行、再归档那个会话，会消耗模型额度并改动 test Profile 的真实会话数据。该链路保持 `runtime-unverified`，行为由 `tests/host/records.test.ts` 与 `tests/client/agentRecords.test.ts` 覆盖；真实页面只验证到「页面不再有宿主会话区块、任务账与空态正常」。
 - 任务账里目前不会出现项目初始化记录：初始化走的是独立 `project-init` 会话 + 客户端本地状态，`tasks()` 只返回 `TaskManager` 的任务。也就是说页面现在只剩 Agent 任务记录，`DEV_WORKBENCH-EXEC-001` 的 R1/AC-001（初始化完成后出现 1 条初始化记录）在实现上仍未落地，属既有缺口，本次未扩大范围去补。
-- 需求 `DEV_WORKBENCH-EXEC-001` 仍是 draft，未评审进入基线；`04-Agent 执行记录` 模块的功能用例（`.csv`）仍待补，AC-009 目前无自动化用例登记。
+- 需求 `DEV_WORKBENCH-EXEC-001` 仍是 draft，未评审进入基线；`执行记录` 模块的功能用例（`.csv`）仍待补，AC-009 目前无自动化用例登记。
 
 ### 七、同日补正：导航描述同步与重装复验
 
@@ -1071,7 +1071,7 @@ M1 交付的「需求状态闭环」里，draft → active 的落盘只经单元
 
 ### 三、结果
 
-- 只改 2 个文件、其余 15 个 SHA 未变：requirements.yaml（status → active，changes 追加 action: activated 共 8 行）与 02-项目管理/需求管理/README.md（frontmatter updated、索引表状态、评审表 6 列）。
+- 只改 2 个文件、其余 15 个 SHA 未变：requirements.yaml（status → active，changes 追加 action: activated 共 8 行）与 项目管理/需求管理/README.md（frontmatter updated、索引表状态、评审表 6 列）。
 - 弹窗三字段与评审结论原样进入 Agent 任务说明（外部确认的结论未被改写）。
 
 ### 四、发现
@@ -1146,10 +1146,10 @@ M1 交付的「需求状态闭环」里，draft → active 的落盘只经单元
 **台账**（workspace/）：
 
 - `docs/功能模块/requirements.yaml`：新增 `DEV_WORKBENCH-COCKPIT-002`（P0/high/draft，AC-001..008）+ changes 两条（created、updated）。
-- `docs/功能模块/03-工作驾驶舱/README.md`：需求索引加 COCKPIT-002；新增八段正文（R1-R10、AC 表、边界 8 条）；COCKPIT-001 末尾追加「AC-003 与 AC-007 已被取代」；评审表加行。
-- `docs/功能模块/03-工作驾驶舱/功能用例.csv`：新建 6 条（COCKPIT_scope_01..06）。
+- `docs/功能模块/工作驾驶舱/README.md`：需求索引加 COCKPIT-002；新增八段正文（R1-R10、AC 表、边界 8 条）；COCKPIT-001 末尾追加「AC-003 与 AC-007 已被取代」；评审表加行。
+- `docs/功能模块/工作驾驶舱/功能用例.csv`：新建 6 条（COCKPIT_scope_01..06）。
 - `docs/功能模块/proposals.yaml`：新增 `PROP-20261031-001`（iterate，draft）。
-- `docs/功能模块/02-项目管理/README.md`：PM-008 标题下方加现状变更说明，索引行与用例表说明标注相关 AC 移交 COCKPIT-002。
+- `docs/功能模块/项目管理/README.md`：PM-008 标题下方加现状变更说明，索引行与用例表说明标注相关 AC 移交 COCKPIT-002。
 - `docs/功能模块/README.md`：模块索引工作驾驶舱改为 2 条需求。
 
 **验证**：
@@ -1163,7 +1163,7 @@ M1 交付的「需求状态闭环」里，draft → active 的落盘只经单元
 
 **过程中修正的真机缺陷**：范围切换后页面「点了没反应」——面板 ErrorBoundary 的 key 含 `state.filters.projectId` 与 `state.contextGeneration`，`selectProject` 会把驾驶舱整体重建，局部范围状态被重置回「全部项目」。改为驾驶舱的 key 只随工作区根变化（其他子页不变），并加源码守卫测试锁定。
 
-**未做**：COCKPIT-001 的覆盖用例仍为「待补」（新 CSV 只覆盖 COCKPIT-002 的范围切换）；`02-项目管理/功能用例.csv` 的 `project_single_01..08` 作为历史设计保留不改（PM-008 走变更评审）；不把单项目范围提升为全局「视图模式」。## 2026-10-31 工作台 M5：质量门禁状态上阶段卡
+**未做**：COCKPIT-001 的覆盖用例仍为「待补」（新 CSV 只覆盖 COCKPIT-002 的范围切换）；`项目管理/功能用例.csv` 的 `project_single_01..08` 作为历史设计保留不改（PM-008 走变更评审）；不把单项目范围提升为全局「视图模式」。## 2026-10-31 工作台 M5：质量门禁状态上阶段卡
 
 **背景**：M2 的阶段卡只回答「走到哪一步」。阶段卡在「需求基线」时，门禁可能已经 FAIL（例如某条高风险需求零覆盖却已启用），页面上看不到任何提示——用户在流程里前进，门禁在后台变红。M3.1 记录的第 3 个候选即此问题。
 
@@ -1263,15 +1263,15 @@ M3 只做了需求级 `code_impact`（单条需求可标「不需要开发」）
 | `tests/client/modules.test.ts` | 五入口与四页签断言；项目域 scoped 测试改需求域；feedback/files 子页 render 改需求域 |
 | `tests/client/store.test.ts` | 页签记忆快照去掉 `project` 键 |
 | `workspace/docs/功能模块/requirements.yaml` | 新增 `DEV_WORKBENCH-PM-009`（7 条 AC）；changes 追加 PM-009 created 与 COCKPIT-002 updated（收窄 AC-008） |
-| `workspace/docs/功能模块/02-项目管理/README.md` | 需求索引行、PM-009 八段正文、评审表行 |
-| `workspace/docs/功能模块/02-项目管理/功能用例.csv` | 追加 `DEV_WORKBENCH_pm_nav_01..05` |
+| `workspace/docs/功能模块/项目管理/README.md` | 需求索引行、PM-009 八段正文、评审表行 |
+| `workspace/docs/功能模块/项目管理/功能用例.csv` | 追加 `DEV_WORKBENCH_pm_nav_01..05` |
 | `workspace/docs/功能模块/README.md` | 项目管理模块说明（3 条需求，入口并入需求域） |
 | `workspace/docs/功能模块/proposals.yaml` | 追加 `PROP-20261031-002`（iterate，draft） |
 
 ### 台账
 - `requirements.yaml` 现 26 requirements / 51 changes；PM-009 为 P0/high/draft，AC-001..007：侧栏五项无项目域 / 需求域四页签顺序 / 项目资料行为不变 / 问题反馈写回与缺陷分流说明 / 旧 key 与页签映射不报错不 404 / 驾驶舱 feedback 待办跳需求域并收敛筛选 / 未配置工作区空态无残留入口无 404。
 - COCKPIT-002 的 AC-008 只保留「总览范围所选项目被移除、读取失败或不可访问 → 回退全部项目、失败项显示暂不可用而不是 0」，结构口径转由 PM-009 接管。
-- `02-项目管理/功能用例.csv` 现 34 行（表头 + 33），新增 5 条导航用例；PM-008 正文与 `project_single_01..05` 作为历史设计不改。
+- `项目管理/功能用例.csv` 现 34 行（表头 + 33），新增 5 条导航用例；PM-008 正文与 `project_single_01..05` 作为历史设计不改。
 
 ### 验证
 - `pnpm verify`（cwd `code/`）：28 个测试文件 **298 项**通过，build 与 check-client 全绿。
@@ -1415,8 +1415,8 @@ M3 只做了需求级 `code_impact`（单条需求可标「不需要开发」）
 ### 台账
 
 - `workspace/docs/功能模块/requirements.yaml`：新增 `DEV_WORKBENCH-PM-010`（P0 / high / draft，AC-001..007），`changes` 追加 PM-010 `created` 与 PM-001 `updated`（入口口径由 PM-010 承接）。
-- `workspace/docs/功能模块/02-项目管理/README.md`：PM-010 八段正文 + 需求索引行 + 评审表行。
-- `workspace/docs/功能模块/02-项目管理/功能用例.csv`：新增 `DEV_WORKBENCH_pm_entry_01..04`。
+- `workspace/docs/功能模块/项目管理/README.md`：PM-010 八段正文 + 需求索引行 + 评审表行。
+- `workspace/docs/功能模块/项目管理/功能用例.csv`：新增 `DEV_WORKBENCH_pm_entry_01..04`。
 - `workspace/docs/功能模块/README.md`：项目管理条数 3 → 4。
 - `workspace/docs/功能模块/proposals.yaml`：`PROP-20261031-003`（iterate / draft）。
 
@@ -1551,7 +1551,7 @@ M3 只做了需求级 `code_impact`（单条需求可标「不需要开发」）
 
 ### 触发
 
-用户原话（m00001，语音转写）：「产品文档也需要做一个规范……不同项目可以有一个通用模板……不是让 agent 随机发挥去写这个产品文档……我先写一个需求，需求我通过了，那这个时候我们要保持产品文档到最新。」实测（3094）：产品文档页只有只读浏览 + 「交给 Agent 梳理文档」「评估影响」两个只读交接，没有模板、没有状态、没有覆盖度；`runtime/dev_workbench/documents.py` 只做目录投影（`_title` / `_module_of`），从不判断「这篇文档是否符合规范」；`cli.py` 的 operation 列表里没有文档状态入口；仓库里唯一像产品文档的东西是 `workspace/docs/功能模块/02-项目管理/README.md` 顶部的「模块总览」片段，其余模块只有需求索引与八段正文——同样的问题由不同 Agent 写出来结构各不相同。
+用户原话（m00001，语音转写）：「产品文档也需要做一个规范……不同项目可以有一个通用模板……不是让 agent 随机发挥去写这个产品文档……我先写一个需求，需求我通过了，那这个时候我们要保持产品文档到最新。」实测（3094）：产品文档页只有只读浏览 + 「交给 Agent 梳理文档」「评估影响」两个只读交接，没有模板、没有状态、没有覆盖度；`runtime/dev_workbench/documents.py` 只做目录投影（`_title` / `_module_of`），从不判断「这篇文档是否符合规范」；`cli.py` 的 operation 列表里没有文档状态入口；仓库里唯一像产品文档的东西是 `workspace/docs/功能模块/项目管理/README.md` 顶部的「模块总览」片段，其余模块只有需求索引与八段正文——同样的问题由不同 Agent 写出来结构各不相同。
 
 ### 设计
 
@@ -1589,7 +1589,7 @@ M3 只做了需求级 `code_impact`（单条需求可标「不需要开发」）
 | `tests/python/test_product_doc_template.py` | 新增 6 例：模板/Skill 骨架、序号标题、A/B/C 表头 |
 | `tests/python/test_lint_requirements.py` | `run_lint()` 补 `PYTHONIOENCODING=utf-8`（Windows 子进程中文 stdout 断言假失败，与产品代码无关） |
 | `workspace/AGENTS.md`、`workspace/docs/功能模块/README.md` | 资产表加产品文档行与写作规则第 9 条；模块索引加「产品文档」列，新增「五、产品文档规范」（含权限三表口径） |
-| `workspace/docs/功能模块/requirements.yaml`、`02-项目管理/需求管理/README.md` | 登记 `DEV_WORKBENCH-PM-011`（status: draft，模板生成 + 随基线同步），含八段正文与评审表行 |
+| `workspace/docs/功能模块/requirements.yaml`、`项目管理/需求管理/README.md` | 登记 `DEV_WORKBENCH-PM-011`（status: draft，模板生成 + 随基线同步），含八段正文与评审表行 |
 | `workspace/docs/功能模块/**/产品文档.md` | 新增 7 份、改 2 份，共 8 个模块（网关 / 项目管理 + 4 个子模块 / 工作驾驶舱 / Agent 执行记录），全部 12 章 + A/B/C 三表，`status: draft`、`version: v0.1` |
 
 ### 验证
@@ -1910,7 +1910,7 @@ M13 收尾时向用户报告三件待定，其中第一条是 ai-trading-os 有�
 - `pnpm verify`（cwd `code/`）：36 个测试文件 **392 项**全过，typecheck / build / check-client 全绿。
 - 并发说明：本轮验证期间同一工作目录里有另一路会话在改写 `src/client/**` 与 `tests/client/**`（当时 `ProjectInitPanel.tsx` 报 TS18048、`modules.test.ts` 期望 `aria-label="切换到 示例"`、`store.test.ts` 的 sections 结构），所以打包推迟到那一路停下来、`pnpm verify` 重新全绿之后才做；并发期间我顺手修了 `ProjectFiles.tsx` 一处 JSX 三元表达式缺括号的语法错（typecheck 曾停在 TS1005）。
 - 并发说明：全量 `pytest tests/python -q` 在写入窗口里两次被环境杀掉（`exit=-1`，停在 `test_cli.py::test_selected_native_nodeid_runs_once_and_records_actual_cli` 附近，该用例单跑 1 passed），改为按文件分三组跑：**142 passed + 1 skipped / 100 passed / 247 passed，全部 exit 0**，无失败项。
-- 真实页面验收（headless Chrome CDP 9335，脚本 `tmp/m16-acceptance/scratch/cdp-m16.mjs`）：开发工作台产品文档页 9 个分组 / 17 个叶子，点开「网关产品文档」→ 头部标题、路径 `docs/功能模块/01-网关/产品文档.md`、动作「更新产品文档 / 评估影响 / 关闭」，第 8 章「信息与权限」在正文里，`statusWarning:false`、无 error 横幅；驾驶舱页同样无横幅。截图 `tmp/m16-acceptance/artifacts/{m16-product-docs-dsh-workbench,m16-cockpit}.png`。
+- 真实页面验收（headless Chrome CDP 9335，脚本 `tmp/m16-acceptance/scratch/cdp-m16.mjs`）：开发工作台产品文档页 9 个分组 / 17 个叶子，点开「网关产品文档」→ 头部标题、路径 `docs/功能模块/网关/产品文档.md`、动作「更新产品文档 / 评估影响 / 关闭」，第 8 章「信息与权限」在正文里，`statusWarning:false`、无 error 横幅；驾驶舱页同样无横幅。截图 `tmp/m16-acceptance/artifacts/{m16-product-docs-dsh-workbench,m16-cockpit}.png`。
 
 ### 未做
 

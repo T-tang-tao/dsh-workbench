@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass
 from typing import Any, Dict
 
@@ -282,3 +283,46 @@ def case_runner(env, http, http_anonymous, db, ssh, recorder):
         return CaseResult(passed=passed, message="" if passed else _failure_message(recorder), raw=raw)
 
     return run
+
+
+# ---------------------------------------------------------------------------
+# 运行中进度：每个 case 完成时输出结构化日志，前端正则匹配后实时展示进度
+# ---------------------------------------------------------------------------
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_runtest_makereport(item, call):
+    """每个 case 结束后输出 [CASE_RESULT] 行，供前端实时统计完成数。
+
+    日志格式：[CASE_RESULT] case_id=<canonical|nodeid> status=<outcome> priority=<P0|P1|P2>
+    - canonical_case_id 优先；原生 pytest case 没有时回退 nodeid
+    - outcome: success / fail / error / skipped / pass_flaky / incomplete
+    - 前端不依赖此行判断 pass/fail，只用来算"已有多少 case 完成"，最终结果仍以 result.json 为准
+    """
+    outcome = yield
+    report = outcome.get_result()
+    if report.when == "call" and report.failed:
+        status = "fail"
+    elif report.when == "setup" and report.failed:
+        status = "error"
+    elif report.skipped:
+        status = "skipped"
+    elif report.passed:
+        status = "success"
+    else:
+        status = "incomplete"
+
+    callspec = getattr(item, "callspec", None)
+    case = None
+    if callspec:
+        case = callspec.params.get("business_case", callspec.params.get("case"))
+    if isinstance(case, dict):
+        case_id = canonical_case_id(str(case.get("case_id") or item.nodeid))
+        priority = str(case.get("priority", "P2")).upper()
+    else:
+        case_id = item.nodeid
+        priority = next(
+            (str(name).upper() for name in ("P0", "P1", "P2") if item.get_closest_marker(name)),
+            "P2",
+        )
+
+    # 结构化事件输出到 stderr（与 pytest 默认输出同流，Host 的 subprocess 捕获到日志文件）
+    print(f"[CASE_RESULT] case_id={case_id} status={status} priority={priority}", file=sys.stderr, flush=True)

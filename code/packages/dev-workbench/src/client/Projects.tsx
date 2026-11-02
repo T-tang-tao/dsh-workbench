@@ -71,6 +71,8 @@ export function Projects({ store, state, services, navigate }: {
       {!state.workspace?.projects.length && <option value="">暂无项目</option>}
       {state.workspace?.projects.map(project => <option key={project.id} value={project.id}>{project.name || project.id}{project.id === defaultProjectId ? '（默认）' : ''}</option>)}
     </select></label>
+    {/* 登记项坏掉时项目清单仍可用：只给一条可点入口，详情在项目设置里逐条列。 */}
+    {!!state.workspace?.warnings?.length && <button className="twb-link twb-project-warning" onClick={() => navigate('config')}>{state.workspace.warnings.length} 个项目登记无效</button>}
     {!configured && <button className="twb-project-first" onClick={() => navigate('config')}><Settings2 size={14} />去配置</button>}
     {configured && !state.workspace?.projects.length && <button className="twb-project-first" disabled={busy} onClick={openInit}><Plus size={14} />初始化第一个项目</button>}
     <div className="twb-project-menu" ref={menu}>

@@ -285,7 +285,7 @@ M1/M2/M3 唯一没有真实运行过的链路是「评审并启用」（需求 d
 只改动 2 个文件，其余 15 个文件 SHA 未变，无越权改写：
 
 - workspace/docs/功能模块/requirements.yaml：DEV_WORKBENCH-REQ-001 status draft → active；changes 追加 1 条 action: activated（from draft / to active，含评审人与依据）。
-- workspace/docs/功能模块/02-项目管理/需求管理/README.md：frontmatter updated → 2026-10-31；需求索引表该行 draft → active；评审表该行填成「lead（工作台自测） | 2026-10-31 | 通过 | <依据> | 无」。
+- workspace/docs/功能模块/项目管理/需求管理/README.md：frontmatter updated → 2026-10-31；需求索引表该行 draft → active；评审表该行填成「lead（工作台自测） | 2026-10-31 | 通过 | <依据> | 无」。
 
 即「评审表 6 列 + status + changes + 索引表」四处一致性一次到位，符合 M1 规格的落盘契约。
 
@@ -301,7 +301,7 @@ M1/M2/M3 唯一没有真实运行过的链路是「评审并启用」（需求 d
 
 ### 5. 处置
 
-- 已把自测改写撤销：从备份恢复 requirements.yaml 与 02-项目管理/需求管理/README.md，哈希核对 17 个文件全部一致，门禁复验 PASS。
+- 已把自测改写撤销：从备份恢复 requirements.yaml 与 项目管理/需求管理/README.md，哈希核对 17 个文件全部一致，门禁复验 PASS。
 - 撤销理由：这次评审记录是自测伪造的（评审人写作「lead（工作台自测）」），不应留在项目真实台账里；保留会让项目质量门禁长期 FAIL。改写前后的两个文件已另存到 tmp/workflow-stage-gate/artifacts/activated-requirements.yaml 与 activated-需求管理-README.md 作为证据。
 - 该链路的验证结论仍然有效：M1 的落盘契约、弹窗字段、Agent 载荷、两文件写入范围都经真实页面确认。
 

@@ -16,7 +16,10 @@ export interface RunRequest {
 }
 export interface CollectRequest { projectId: string; env: string; suite: string; level: string; keyword?: string; refresh?: boolean }
 export interface ProjectRow { id: string; name: string; path: string; projectRoot: string }
-export interface WorkspaceView { configured: boolean; workspaceRoot: string; pythonExecutable: string; runtimeRoot: string; projects: ProjectRow[]; message: string; revision?: string; deletedPath?: string; deleted?: boolean; projectsRoot?: string; defaultProjectId?: string }
+export interface WorkspaceView { configured: boolean; workspaceRoot: string; pythonExecutable: string; runtimeRoot: string; projects: ProjectRow[]; message: string; revision?: string; deletedPath?: string; deleted?: boolean; projectsRoot?: string; defaultProjectId?: string
+  /** 登记项无法读取时逐条披露：被跳过的项目不会出现在 projects 里，但异常原因必须可见。 */
+  warnings?: string[]
+}
 /** Python 解释器探测：保存连接设置前先确认命令可执行，避免把不存在的解释器写进宿主配置。 */
 export interface ExecutableProbe { command: string; ok: boolean; resolved: string; error: string }
 export interface ProjectCreateRequest { workspaceRoot: string; expectedRevision: string; id: string; name: string; path?: string; projectsRoot?: string }
@@ -101,6 +104,8 @@ export interface ProposalRow {
   id: string; title: string; description: string; module: string; kind: string; status: string
   plan: string; impact: string; source: string; linkedRequirementIds: string[]; linkedFeedbackIds: string[]
   created: string; updatedAt: string
+  /** 旧台账没有修订记录：缺省按空数组读取。 */
+  revisions?: ProposalRevision[]
 }
 export interface ProposalWrite {
   projectId: string; title: string; description: string; module?: string; kind?: string
@@ -109,6 +114,12 @@ export interface ProposalWrite {
 }
 export interface ProposalUpdate {
   projectId: string; proposalId: string; status: string; linkedRequirementIds?: string[]
+}
+/** 方案正文修订：只在 draft/accepted 状态可用；module/kind/source 与机器字段不可改。 */
+export interface ProposalRevision { at: string; fields: string[]; summary: string }
+export interface ProposalReviseRequest {
+  projectId: string; proposalId: string
+  title?: string; description?: string; plan?: string; impact?: string; summary?: string
 }
 export interface ModuleRow {
   id: string; name: string; requirements: number; coveredRequirements: number

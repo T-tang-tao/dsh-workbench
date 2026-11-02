@@ -6,7 +6,7 @@ updated: 2026-10-31
 status: draft
 ---
 
-# 04 Agent 执行记录
+# Agent 执行记录
 
 模块 ID：`Agent 执行记录`（顶层模块，无子模块）。状态：draft，尚未评审进入基线。
 需求台账见 [requirements.yaml](../requirements.yaml)，模块索引见 [功能模块 README](../README.md)。
@@ -22,7 +22,7 @@ status: draft
 | DEV_WORKBENCH-EXEC-001 | Agent 执行记录只展示工作台 Agent 的项目初始化与任务 | medium | draft | 待补 |
 
 功能用例尚未登记：本模块的功能用例需要在测试用例中心按业务场景补齐后，
-写入 `docs/功能模块/04-Agent 执行记录/功能用例.csv`，不在本文件里另立一套。
+写入 `docs/功能模块/执行记录/功能用例.csv`，不在本文件里另立一套。
 
 ---
 

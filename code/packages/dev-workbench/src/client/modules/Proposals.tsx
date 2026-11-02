@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Bot, FilePlus2, FilterX, ListChecks, X } from 'lucide-react'
+import { Bot, FilePlus2, FilterX, ListChecks, Pencil, X } from 'lucide-react'
 import type { ModuleRow, ProposalRow } from '../../shared/api.js'
 import { keepWhileLoading } from '../devTasks.js'
 import { proposalTask, type ProposalKind } from '../proposalTasks.js'
@@ -61,15 +61,24 @@ export function Proposals({ store, state, onAgent }: ModuleProps) {
       <div className="twb-inline-actions">{!filterEmpty && <button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写方案</button>}</div>
     </div>
     <Filters filter={filter} onChange={patch => store.setViewFilter('proposals', patch)} modules={modules.map(row => row.id)} statuses={STATUS_OPTIONS.map(item => ({ value: item.value, label: item.label }))} placeholder="搜索方案标题、描述或实施计划" extra={<select aria-label="按方案类型筛选" value={filter.priority} onChange={event => store.setViewFilter('proposals', { priority: event.target.value })}><option value="">全部类型</option><option value="new-module">新增模块</option><option value="iterate">迭代现有模块</option></select>} />
-    {!assets && busy ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配方案' : '暂无技术方案'} action={items.length ? <button onClick={() => store.setViewFilter('proposals', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写第一条方案</button>}>{items.length ? <p className="twb-muted">共 {items.length} 条方案，清空筛选条件可看到全部。</p> : undefined}</Empty> : <div className="twb-object-list">{rows.map(item => <ProposalItem key={item.id} item={item} onAgent={onAgent} onNotify={text => store.notify(text)} onUpdateStatus={(status) => store.updateProposalStatus(item.id, status)} />)}</div>}
+    {!assets && busy ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配方案' : '暂无技术方案'} action={items.length ? <button onClick={() => store.setViewFilter('proposals', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写第一条方案</button>}>{items.length ? <p className="twb-muted">共 {items.length} 条方案，清空筛选条件可看到全部。</p> : undefined}</Empty> : <div className="twb-object-list">{rows.map(item => <ProposalItem key={item.id} item={item} onAgent={onAgent} onNotify={text => store.notify(text)} onUpdateStatus={(status) => store.updateProposalStatus(item.id, status)} onRevise={draft => store.reviseProposal(item.id, draft)} />)}</div>}
     <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />
     {formOpen && <ProposalForm modules={modules} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createProposal(draft); if (saved) setFormOpen(false) }} onAgentSubmit={task => { onAgent(task); setFormOpen(false) }} />}
   </section>
 }
 
-function ProposalItem({ item, onAgent, onNotify, onUpdateStatus }: { item: ProposalRow; onAgent: ModuleProps['onAgent']; onNotify: (notice: string) => void; onUpdateStatus: (status: string) => Promise<boolean> }) {
+function ProposalItem({ item, onAgent, onNotify, onUpdateStatus, onRevise }: {
+  item: ProposalRow
+  onAgent: ModuleProps['onAgent']
+  onNotify: (notice: string) => void
+  onUpdateStatus: (status: string) => Promise<boolean>
+  onRevise: (draft: { title?: string; description?: string; plan?: string; impact?: string; summary?: string }) => Promise<boolean>
+}) {
   const kind = item.kind as ProposalKind | undefined
   const [updating, setUpdating] = useState(false)
+  const [editing, setEditing] = useState(false)
+  // 正文修订只在 draft/accepted 开放；module/kind/source 与状态不走这条通道。
+  const editable = item.status === 'draft' || item.status === 'accepted'
   // 状态会改待办统计与开发任务投影：下拉只做「选择」，二次确认后才落盘，落盘后 15 秒内可撤销。
   const [pending, setPending] = useState('')
   const [undo, setUndo] = useState<{ from: string; to: string } | undefined>(undefined)
@@ -108,6 +117,9 @@ function ProposalItem({ item, onAgent, onNotify, onUpdateStatus }: { item: Propo
   </summary>
     <div className="twb-object-body">
       <p className="twb-preserve">{item.description || '未填写方案描述。'}</p><details className="twb-identity"><summary>方案信息</summary><code>{item.id}</code></details>
+      {!!item.revisions?.length && <details className="twb-identity"><summary>修订记录（{item.revisions.length}）</summary>
+        {item.revisions.map((revision, index) => <p key={index}><code>{revision.at}</code>{` · ${revision.fields.join('、')}`}{revision.summary ? ` · ${revision.summary}` : ''}</p>)}
+      </details>}
       {item.plan && <><h4>实施计划</h4><p className="twb-preserve">{item.plan}</p></>}
       {item.impact && <><h4>影响范围</h4><p className="twb-preserve">{item.impact}</p></>}
       {!!item.linkedRequirementIds.length && <p className="twb-tone-blue">关联需求：{item.linkedRequirementIds.map(id => <code key={id}>{id}</code>)}</p>}
@@ -124,10 +136,60 @@ function ProposalItem({ item, onAgent, onNotify, onUpdateStatus }: { item: Propo
           <span className="twb-muted" role="status">状态已改为「{statusLabel(undo.to)}」</span>
           <button disabled={updating} onClick={() => { void revert() }}>撤销</button>
         </>}
-        <button className="twb-primary" onClick={() => onAgent(proposalTask({ title: item.title, description: item.description, moduleId: item.module || undefined, kind, linkedRequirementIds: item.linkedRequirementIds, linkedFeedbackIds: item.linkedFeedbackIds }))}><Bot size={15} />交给 Agent 完善方案</button>
+        <button className="twb-primary" disabled={updating} onClick={() => onAgent(proposalTask({ title: item.title, description: item.description, moduleId: item.module || undefined, kind, linkedRequirementIds: item.linkedRequirementIds, linkedFeedbackIds: item.linkedFeedbackIds }))}><Bot size={15} />交给 Agent 完善方案</button>
+        {editable && <button disabled={updating} onClick={() => setEditing(true)}><Pencil size={15} />编辑正文</button>}
       </div>
     </div>
+    {editing && <ProposalEditor item={item} onClose={() => setEditing(false)} onSubmit={async draft => { if (await onRevise(draft)) setEditing(false) }} />}
   </details>
+}
+
+function ProposalEditor({ item, onClose, onSubmit }: {
+  item: ProposalRow
+  onClose: () => void
+  onSubmit: (draft: { title?: string; description?: string; plan?: string; impact?: string; summary?: string }) => Promise<void>
+}) {
+  const [title, setTitle] = useState(item.title)
+  const [description, setDescription] = useState(item.description)
+  const [plan, setPlan] = useState(item.plan || '')
+  const [impact, setImpact] = useState(item.impact || '')
+  const [summary, setSummary] = useState('')
+  const [busy, setBusy] = useState(false)
+  const element = useRef<HTMLDivElement>(null)
+  const returnTo = useRef<HTMLElement | null>(typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null))
+  useEffect(() => () => { returnTo.current?.focus() }, [])
+  // 只提交实际变化的字段：后端对「无变化」请求直接拒绝，空修订不落盘。
+  const draft = () => {
+    const next: { title?: string; description?: string; plan?: string; impact?: string; summary?: string } = {}
+    if (title.trim() !== item.title) next.title = title.trim()
+    if (description.trim() !== item.description) next.description = description.trim()
+    if (plan.trim() !== (item.plan || '')) next.plan = plan.trim()
+    if (impact.trim() !== (item.impact || '')) next.impact = impact.trim()
+    if (summary.trim()) next.summary = summary.trim()
+    return next
+  }
+  const ready = title.trim().length > 0 && description.trim().length > 0
+  const changed = !!(draft().title || draft().description || draft().plan !== undefined || draft().impact !== undefined)
+  const save = async () => { if (!ready || !changed || busy) return; setBusy(true); try { await onSubmit(draft()) } finally { setBusy(false) } }
+  return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><div ref={element} className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label="编辑方案正文" onKeyDown={event => {
+    if (event.key === 'Escape' && !busy) { event.stopPropagation(); onClose() }
+    if (event.key !== 'Tab') return
+    const focusable = element.current?.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea:not(:disabled)')
+    const first = focusable?.[0]
+    const last = focusable?.[focusable.length - 1]
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
+    if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
+  }}>
+    <div className="twb-project-heading"><div><h2><Pencil size={18} />编辑方案正文</h2><p className="twb-muted">修订会追加修订记录并刷新更新时间；模块、类型与依据来源不可改，变化请新建方案。</p></div><button aria-label="关闭方案修订" onClick={onClose}><X size={17} /></button></div>
+    <div className="twb-req-fields">
+      <Field title="方案标题（必填）"><input autoFocus aria-label="方案标题" value={title} onChange={event => setTitle(event.target.value)} /></Field>
+      <Field title="方案描述（必填）"><textarea aria-label="方案描述" rows={4} value={description} onChange={event => setDescription(event.target.value)} /></Field>
+      <Field title="实施计划"><textarea aria-label="实施计划" rows={5} value={plan} onChange={event => setPlan(event.target.value)} /></Field>
+      <Field title="影响范围"><textarea aria-label="影响范围" rows={4} value={impact} onChange={event => setImpact(event.target.value)} /></Field>
+      <Field title="修订说明（可选，说明为什么改）"><input aria-label="修订说明" value={summary} placeholder="例如：补齐实施步骤、修正影响范围" onChange={event => setSummary(event.target.value)} /></Field>
+    </div>
+    <div className="twb-project-actions">{!ready && <span className="twb-muted" role="status">方案标题与描述不能为空。</span>}{ready && !changed && <span className="twb-muted" role="status">没有检测到正文变化。</span>}<button onClick={onClose}>取消</button><button className="twb-primary" disabled={!ready || !changed || busy} onClick={save}>{busy ? '正在保存…' : '保存修订'}</button></div>
+  </div></div>
 }
 
 function ProposalForm({ modules, onClose, onSubmit, onAgentSubmit }: {

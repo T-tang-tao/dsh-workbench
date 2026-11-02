@@ -293,6 +293,8 @@ def asset_view(context) -> dict[str, Any]:
         })
     proposals = []
     for item in catalog.proposals:
+        revisions = item.get("revisions")
+        revisions = revisions if isinstance(revisions, list) else []
         proposals.append({
             "id": text(item.get("proposal_id")), "title": text(item.get("title")),
             "description": text(item.get("description")), "module": text(item.get("module")),
@@ -302,6 +304,9 @@ def asset_view(context) -> dict[str, Any]:
             "linkedRequirementIds": strings(item.get("linked_requirement_ids")),
             "linkedFeedbackIds": strings(item.get("linked_feedback_ids")),
             "created": text(item.get("created")), "updatedAt": text(item.get("updated_at")),
+            # 修订记录只带日期、字段名与说明；旧台账没有该字段时按空数组投影。
+            "revisions": [{"at": text(entry.get("at")), "fields": strings(entry.get("fields")),
+                           "summary": text(entry.get("summary"))} for entry in revisions if isinstance(entry, dict)],
         })
     modules = {text(item.get("module_id")): text(item.get("name")) or text(item.get("title")) for item in declarations if text(item.get("module_id"))}
     # 模块聚合口径是「已声明的模块 ∪ 需求/功能用例/自动化用例/缺陷引用的模块」：用例里的 module

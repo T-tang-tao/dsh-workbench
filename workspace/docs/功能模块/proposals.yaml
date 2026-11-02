@@ -47,7 +47,7 @@ proposals:
 
     4. 跳转：drill() 在跳转前若 store 中的 filters.projectId 与当前项目不一致，先 selectProject 再 navigate，保证跳转后仍是当前项目上下文；只有来源明确且支持按当前项目定位的指标才渲染为按钮。
 
-    5. 台账：登记需求 DEV_WORKBENCH-PM-008（draft，不进覆盖率分母）与本方案（draft）；新增 02-项目管理/功能用例.csv 8 条功能用例（未执行）；模块人读正文补「项目概览（单项目工作台）」八段小节。
+    5. 台账：登记需求 DEV_WORKBENCH-PM-008（draft，不进覆盖率分母）与本方案（draft）；新增 项目管理/功能用例.csv 8 条功能用例（未执行）；模块人读正文补「项目概览（单项目工作台）」八段小节。
 
     6. 验证：pnpm verify（typecheck + vitest + build + check-client）通过；真实工作区打开项目概览页按 8 条 AC 逐条验收；lint-requirements 0 FAIL；workbench
     audit errors 为空。'
@@ -55,7 +55,7 @@ proposals:
 
     受影响需求：新增 DEV_WORKBENCH-PM-008（draft，不进覆盖率分母），不修改任何 active 需求。
 
-    受影响功能用例：新增 02-项目管理/功能用例.csv 8 条（首轮、未执行），不修改网关模块既有用例。
+    受影响功能用例：新增 项目管理/功能用例.csv 8 条（首轮、未执行），不修改网关模块既有用例。
 
     受影响自动化资产：本期不新增 pytest 与接口/业务测试资产，既有网关自动化用例不变。'
   source: 需求文档 02《项目管理（单项目工作台）》V1.0（用户 2026-10-27 指令）；docs/modules/workbench.md
@@ -132,15 +132,15 @@ proposals:
     内 pnpm verify（typecheck + test + build + check-client）全绿。
 
 
-    10. 资产与验收：本期不写功能用例；后续在测试用例中心补 docs/功能模块/04-Agent 执行记录/功能用例.csv 8 条对应 8 条 AC；装 test Profile（3094）按 AC-001..AC-008 逐条在线验收并留档。'
-  impact: '受影响模块：Agent 执行记录（主体，iterate，模块 ID 与 docs/功能模块/04-Agent 执行记录 目录不变，无需新增模块目录）；项目管理（建项面板与初始化草稿数据流实现口径变化，模块 README 正文不改）；工作驾驶舱（计数口径回归验证，不改代码与正文）。不涉及网关、项目管理/需求管理、问题反馈、文件管理。
+    10. 资产与验收：本期不写功能用例；后续在测试用例中心补 docs/功能模块/执行记录/功能用例.csv 8 条对应 8 条 AC；装 test Profile（3094）按 AC-001..AC-008 逐条在线验收并留档。'
+  impact: '受影响模块：Agent 执行记录（主体，iterate，模块 ID 与 docs/功能模块/执行记录 目录不变，无需新增模块目录）；项目管理（建项面板与初始化草稿数据流实现口径变化，模块 README 正文不改）；工作驾驶舱（计数口径回归验证，不改代码与正文）。不涉及网关、项目管理/需求管理、问题反馈、文件管理。
 
 
     受影响需求：主 DEV_WORKBENCH-EXEC-001（draft，状态不变，仍待评审）；只读回归 DEV_WORKBENCH-COCKPIT-001（AC-005 计数口径）、DEV_WORKBENCH-REQ-008（任务状态机命名依赖）、DEV_WORKBENCH-PM-001（项目管理入口不变）。不新增需求，不修改任何
     active 需求，不调整 traceability.coverage_statuses。
 
 
-    受影响功能用例：本期不新增、不修改功能用例。待建项：docs/功能模块/04-Agent 执行记录/功能用例.csv 8 条（该模块当前无用例文件）；01-网关/功能用例.csv 与 02-项目管理/功能用例.csv 不动。
+    受影响功能用例：本期不新增、不修改功能用例。待建项：docs/功能模块/执行记录/功能用例.csv 8 条（该模块当前无用例文件）；网关/功能用例.csv 与 项目管理/功能用例.csv 不动。
 
 
     受影响自动化资产：代码级必改 code/tests/python/test_project_init.py、packages/dev-workbench/tests/client/{modules,store,agent}.test.ts，新增
@@ -283,7 +283,7 @@ proposals:
     audit PASS；打包安装 test Profile 3094，在真实页面按 COCKPIT-002 AC-001..008 逐条验收并保存截图。
   impact: 受影响模块：工作驾驶舱（主体，iterate）、项目管理（删除项目概览子页）。 受影响需求：新增 DEV_WORKBENCH-COCKPIT-002（draft，不进覆盖率分母）；DEV_WORKBENCH-COCKPIT-001
     的 AC-003、AC-007 与其冲突，由 COCKPIT-002 取代（不修改 001 正文，只在模块 README 标注）；DEV_WORKBENCH-PM-008 的 AC-007、AC-008 涉及页内「切换项目」「项目配置」入口与驾驶舱跳转，转由
-    COCKPIT-002 接管。 受影响功能用例：新增 03-工作驾驶舱/功能用例.csv；02 项目管理 CSV 中 project_single_01..05 作为历史设计保留不改。 受影响自动化资产：code/packages/dev-workbench/tests/client
+    COCKPIT-002 接管。 受影响功能用例：新增 工作驾驶舱/功能用例.csv；02 项目管理 CSV 中 project_single_01..05 作为历史设计保留不改。 受影响自动化资产：code/packages/dev-workbench/tests/client
     下三个测试文件；不改 Python pytest。 不修改 active 需求，不调整 traceability 阈值。
   source: 用户 2026-10-31 界面合并决定（项目概览与工作驾驶舱合并、项目切换放进驾驶舱）；code/docs/modules/workbench.md「工作驾驶舱合并项目概览（2026-10-31）」
   linked_requirement_ids:

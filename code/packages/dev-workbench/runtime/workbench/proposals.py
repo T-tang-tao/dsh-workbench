@@ -18,6 +18,9 @@ from .io import load_data, write_yaml
 PROPOSALS_LEDGER_DIRS = ("功能模块", "缺陷管理", "治理", "governance")
 VALID_KINDS = {"new-module", "iterate"}
 VALID_STATUSES = {"draft", "accepted", "implemented", "rejected"}
+# 正文修订通道：模块归属、类型与依据来源不就地翻转，变化视为新方案。
+REVISABLE_FIELDS = ("title", "description", "plan", "impact")
+EDITABLE_STATUSES = {"draft", "accepted"}
 
 
 def proposals_ledger_path(project: Path) -> Path:
@@ -127,5 +130,63 @@ def update_proposal_status(
     if linked_requirement_ids is not None:
         target["linked_requirement_ids"] = _strings(linked_requirement_ids)
     target["updated_at"] = datetime.now().astimezone().date().isoformat()
+    write_yaml(path, data)
+    return target
+
+
+def _find_proposal(items: list[Any], proposal_id: str) -> dict[str, Any]:
+    for item in items:
+        if isinstance(item, dict) and str(item.get("proposal_id")) == proposal_id:
+            return item
+    raise KeyError(proposal_id)
+
+
+def revise_proposal(
+    project: Path,
+    proposal_id: str,
+    fields: dict[str, Any],
+    summary: str = "",
+) -> dict[str, Any]:
+    """修订方案正文（title/description/plan/impact），追加字段级修订记录。
+
+    只在 draft/accepted 状态可用；implemented/rejected 已冻结。没有实际变化时
+    拒绝写入，不制造空修订记录；title/description 修订后不能为空。
+    """
+    path = proposals_ledger_path(project)
+    data = load_data(path, {"proposals": []}) or {"proposals": []}
+    items = data.get("proposals") or []
+    if not isinstance(items, list):
+        raise KeyError(proposal_id)
+    target = _find_proposal(items, proposal_id)
+    status = str(target.get("status") or "")
+    if status not in EDITABLE_STATUSES:
+        raise ValueError(f"状态 {status or '未填写'} 的方案不可修订正文：只有 draft/accepted 可改")
+    changes: dict[str, str] = {}
+    for field in REVISABLE_FIELDS:
+        if field not in fields:
+            continue
+        raw = fields.get(field)
+        if not isinstance(raw, str):
+            raise ValueError(f"{field} 必须是字符串")
+        value = raw.strip()
+        if field in {"title", "description"} and not value:
+            raise ValueError(f"{field} 修订后不能为空")
+        if value != str(target.get(field) or "").strip():
+            changes[field] = value
+    if not changes:
+        raise ValueError("没有实际变化的可修订字段")
+    target.update(changes)
+    changed_fields = [field for field in REVISABLE_FIELDS if field in changes]
+    today = date.today().isoformat()
+    revisions = target.get("revisions")
+    if not isinstance(revisions, list):
+        revisions = []
+    revisions.append({
+        "at": today,
+        "fields": changed_fields,
+        "summary": summary.strip() or f"已更新 {'、'.join(changed_fields)}",
+    })
+    target["revisions"] = revisions
+    target["updated_at"] = today
     write_yaml(path, data)
     return target

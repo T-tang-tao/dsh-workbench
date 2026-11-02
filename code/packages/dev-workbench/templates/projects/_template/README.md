@@ -48,14 +48,14 @@ updated: {{TODAY}}
 | 内容 | 位置 |
 |------|------|
 | 需求台账 | `{{ASSETS_DIR}}/docs/功能模块/requirements.yaml`（由工作台页面写入） |
-| 单条需求正文与评审表 | `{{ASSETS_DIR}}/docs/功能模块/NN-<模块名>/README.md` |
-| 模块产品文档 | `{{ASSETS_DIR}}/docs/功能模块/NN-<模块名>/产品文档.md` |
-| 功能用例 | `{{ASSETS_DIR}}/docs/功能模块/NN-<模块名>/功能用例.csv` |
+| 单条需求正文与评审表 | `{{ASSETS_DIR}}/docs/功能模块/<module_id>/README.md` |
+| 模块产品文档 | `{{ASSETS_DIR}}/docs/功能模块/<module_id>/产品文档.md` |
+| 功能用例 | `{{ASSETS_DIR}}/docs/功能模块/<module_id>/功能用例.csv` |
 | 技术方案、问题反馈 | 同目录下的 `proposals.yaml`、`feedback.yaml` |
 | 自动化用例与数据 | `{{ASSETS_DIR}}/testcases/**`、`{{ASSETS_DIR}}/test_data/**` |
 | 验收证据与报告 | `{{ASSETS_DIR}}/reports/**` |
 
-模块目录命名：`NN-<中文模块名>`，去掉数字前缀后的相对路径必须等于台账里的完整 `module_id`（子模块用 `/` 分层）。
+模块目录命名：`docs/功能模块/<module_id 的路径段>`，不带数字前缀，末段必须逐段等于台账里的完整 `module_id`（子模块用 `/` 分层，如 `项目管理/需求管理`）；模块顺序取 `modules` 数组顺序。
 
 ## 五、自检清单
 

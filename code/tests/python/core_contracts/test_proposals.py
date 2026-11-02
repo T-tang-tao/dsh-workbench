@@ -8,6 +8,7 @@ from workbench.proposals import (
     create_proposal,
     list_proposals,
     proposals_ledger_path,
+    revise_proposal,
     update_proposal_status,
 )
 
@@ -85,3 +86,95 @@ def test_update_rejects_unknown_status_and_missing_id(tmp_path):
         update_proposal_status(project, created["proposal_id"], "archived")
     with pytest.raises(KeyError):
         update_proposal_status(project, "PROP-19700101-001", "accepted")
+
+
+def test_revise_draft_updates_body_and_records_changed_fields(tmp_path):
+    project = project_of(tmp_path)
+    created = create_proposal(project, {"title": "拆分结算模块", "description": "订单与结算耦合过深"})
+
+    revised = revise_proposal(
+        project,
+        created["proposal_id"],
+        {"title": "拆分结算模块（修订）", "plan": "先拆接口，再迁数据", "impact": "结算相关用例"},
+        "补齐实施步骤",
+    )
+
+    assert revised["title"] == "拆分结算模块（修订）"
+    assert revised["plan"] == "先拆接口，再迁数据"
+    assert revised["impact"] == "结算相关用例"
+    assert revised["revisions"] == [{
+        "at": revised["updated_at"],
+        "fields": ["title", "plan", "impact"],
+        "summary": "补齐实施步骤",
+    }]
+    stored = list_proposals(project)[0]
+    assert stored["plan"] == "先拆接口，再迁数据"
+    assert stored["revisions"][0]["fields"] == ["title", "plan", "impact"]
+
+
+def test_revise_accepted_is_allowed_and_default_summary_names_fields(tmp_path):
+    project = project_of(tmp_path)
+    created = create_proposal(project, {"title": "拆分结算模块", "description": "订单与结算耦合过深"})
+    update_proposal_status(project, created["proposal_id"], "accepted")
+
+    revised = revise_proposal(project, created["proposal_id"], {"description": "订单、结算与对账三处耦合"})
+
+    assert revised["revisions"][0]["summary"] == "已更新 description"
+
+
+def test_revise_rejects_frozen_statuses(tmp_path):
+    project = project_of(tmp_path)
+    created = create_proposal(project, {"title": "拆分结算模块", "description": "订单与结算耦合过深"})
+    for status in ("implemented", "rejected"):
+        update_proposal_status(project, created["proposal_id"], status)
+        with pytest.raises(ValueError):
+            revise_proposal(project, created["proposal_id"], {"plan": "新计划"})
+
+
+def test_revise_rejects_blank_required_fields_and_empty_changes(tmp_path):
+    project = project_of(tmp_path)
+    created = create_proposal(project, {"title": "拆分结算模块", "description": "订单与结算耦合过深"})
+    with pytest.raises(ValueError):
+        revise_proposal(project, created["proposal_id"], {"title": " "})
+    with pytest.raises(ValueError):
+        revise_proposal(project, created["proposal_id"], {"description": ""})
+    with pytest.raises(ValueError):
+        revise_proposal(project, created["proposal_id"], {"plan": created.get("plan", "")})
+    with pytest.raises(KeyError):
+        revise_proposal(project, "PROP-19700101-001", {"plan": "新计划"})
+
+
+def test_revise_ignores_non_revisable_fields(tmp_path):
+    project = project_of(tmp_path)
+    created = create_proposal(project, {"title": "拆分结算模块", "description": "订单与结算耦合过深", "module": "结算", "kind": "new-module"})
+
+    revised = revise_proposal(
+        project,
+        created["proposal_id"],
+        {"module": "订单", "kind": "iterate", "source": "改写来源", "plan": "拆出独立模块"},
+    )
+
+    assert revised["module"] == "结算"
+    assert revised["kind"] == "new-module"
+    assert revised["source"] == ""
+    assert revised["revisions"][0]["fields"] == ["plan"]
+
+
+def test_revise_tolerates_legacy_entries_without_revisions(tmp_path):
+    project = project_of(tmp_path)
+    path = proposals_ledger_path(project)
+    path.write_text(
+        "proposals:\n"
+        "- proposal_id: PROP-20260101-001\n"
+        "  title: 旧方案\n"
+        "  description: 历史条目\n"
+        "  status: draft\n"
+        "  plan: ''\n"
+        "  impact: ''\n"
+        "  created: '2026-01-01'\n"
+        "  updated_at: '2026-01-01'\n",
+        encoding="utf-8",
+    )
+    assert list_proposals(project)[0].get("revisions") is None
+    revised = revise_proposal(project, "PROP-20260101-001", {"plan": "补实施步骤"})
+    assert revised["revisions"][0]["fields"] == ["plan"]

@@ -11,7 +11,7 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, ProposalRow, ProposalWrite, ProposalUpdate, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
+import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
 import { command, collectArgs, runCommand } from './command.ts'
 import type { RuntimeConfig } from './command.ts'
 import { TaskManager } from './tasks.ts'
@@ -470,6 +470,8 @@ export class TestWorkbench extends TypertRemoteService {
   async createProposal(request:ProposalWrite):Promise<ProposalRow>{return this.payload('create-proposal',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('updateProposal')
   async updateProposal(request:ProposalUpdate):Promise<ProposalRow>{return this.payload('update-proposal',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('reviseProposal')
+  async reviseProposal(request:ProposalReviseRequest):Promise<ProposalRow>{return this.payload('revise-proposal',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('refresh')
   async refresh(projectId:string):Promise<RefreshView>{
     if(!projectId.trim())throw errorOf(new Error('projectId is required'))

@@ -131,10 +131,14 @@ def main(argv: list[str]) -> int:
             report.fail("R7", f"重复模块 {identity}")
         declared[identity] = module.get("docs")
         # R10：模块 ID 一律中文业务名，支持用 / 分层（如 项目管理/需求管理）。
-        # 目录路径去掉顶层数字前缀后必须与完整模块 ID 一致；英文/拼音代号只在历史值里容忍（WARN）。
+        # 目录相对路径必须与完整模块 ID 逐段相等；排序由 modules 数组决定，不靠数字前缀。
         segments = identity.split("/")
         if any(not segment.strip() for segment in segments):
             report.fail("R10", f"模块 ID 不能包含空层级: {identity!r}")
+        elif any(segment != segment.strip() for segment in segments):
+            report.fail("R10", f"模块 ID 层级不能带首尾空白: {identity!r}")
+        elif any(re.match(r"^\d+[-_]", segment) for segment in segments):
+            report.fail("R10", f"模块 {identity} 的 ID 仍带数字前缀；模块 ID 只用中文业务名，顺序由 modules 数组决定")
         elif not all(CHINESE_MODULE_RE.search(segment) for segment in segments):
             report.warn("R10", f"模块 {identity} 不是全中文名称；新模块请用中文业务名（如 网关、项目管理/需求管理）")
         docs = module.get("docs")
@@ -144,10 +148,9 @@ def main(argv: list[str]) -> int:
                 report.fail("R10", f"模块 {identity} 的目录 {docs} 层级少于模块 ID 层级")
             else:
                 tail = list(parts[-len(segments):])
-                tail[0] = re.sub(r"^\d+[-_]?", "", tail[0])
                 actual = "/".join(tail)
                 if actual != identity:
-                    report.fail("R10", f"模块 {identity} 的目录 {docs} 去掉顶层数字前缀后为 {actual}，与模块 ID 不一致")
+                    report.fail("R10", f"模块 {identity} 的目录 {docs} 末 {len(segments)} 段为 {actual}，与模块 ID 不一致")
 
     # ---- R1 / R2 / R3 / R4 / R5 ----
     seen_req: set[str] = set()

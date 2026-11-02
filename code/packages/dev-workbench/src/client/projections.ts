@@ -34,13 +34,35 @@ export function filterFunctionalCases(items: readonly FunctionalCase[], filter: 
 }
 export function filterDefects(items: readonly DefectRow[], filter: ViewFilter): DefectRow[] { return items.filter(item => matchesQuery([item.id, item.title, item.actual, ...item.caseIds], filter.query) && (!filter.module || matchesModule(item.module, filter.module)) && (!filter.status || filter.status === item.status) && (!filter.priority || filter.priority === item.severity)) }
 /** executed=false 表示该实例在 setup/门禁阶段就报错，实际没有执行，耗时无从计算（系统测试 TP-11）。 */
-export interface ResultCase { caseId: string; nodeid: string; name: string; status: string; error: string; duration: number; executed: boolean; steps: unknown[] }
+export interface ResultCase { caseId: string; nodeid: string; name: string; status: string; error: string; duration: number; executed: boolean; steps: unknown[]; requirementIds: string[]; acceptanceCriteria: string[]; priority: string; outOfScope: boolean }
 export interface ResultEvidence { summary: Record<string, unknown>; cases: ResultCase[]; error?: string }
 function record(value: unknown): Record<string, unknown> { return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {} }
 function text(value: unknown): string { return typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value) }
+function strings(value: unknown): string[] { return Array.isArray(value) ? value.filter(item => typeof item === 'string').map(item => item.trim()).filter(Boolean) : [] }
 export function resultEvidence(content: string): ResultEvidence {
   try {
     const parsed = record(JSON.parse(content)); if (!Array.isArray(parsed.cases)) return { summary: record(parsed.summary), cases: [], error: '结果缺少 cases 数组，请核对原始证据及归档完整性。' }
-    return { summary: record(parsed.summary), cases: parsed.cases.map(value => { const item = record(value); return { caseId: text(item.case_id), nodeid: text(item.nodeid), name: text(item.name), status: text(item.status), error: text(item.error), duration: Number(item.duration) || 0, executed: item.executed !== false, steps: Array.isArray(item.steps) ? item.steps : [] } }) }
+    return { summary: record(parsed.summary), cases: parsed.cases.map(value => { const item = record(value); return { caseId: text(item.case_id), nodeid: text(item.nodeid), name: text(item.name), status: text(item.status), error: text(item.error), duration: Number(item.duration) || 0, executed: item.executed !== false, steps: Array.isArray(item.steps) ? item.steps : [], requirementIds: strings(item.requirement_ids), acceptanceCriteria: strings(item.acceptance_criteria), priority: text(item.priority) || 'P2', outOfScope: item.out_of_scope === true } }) }
   } catch { return { summary: {}, cases: [], error: 'JSON 无法解析；原始内容保留如下，不能据此判断测试通过。' } }
+}
+/** 从运行日志里正则匹配 [CASE_RESULT] 行，实时统计进度。
+ *  只计数完成的 case；最终 pass/fail 判定仍以 result.json 为准。 */
+export interface CaseProgress { completed: number; total: number; success: number; fail: number; error: number; skipped: number; passFlaky: number }
+const CASE_RESULT_RE = /\[CASE_RESULT\]\s+case_id=(\S+)\s+status=(\w+)/g
+export function parseCaseProgressFromLogs(text: string, totalCases: number): CaseProgress {
+  let success = 0, fail = 0, error = 0, skipped = 0, passFlaky = 0
+  let match: RegExpExecArray | null
+  const seen = new Set<string>()
+  while ((match = CASE_RESULT_RE.exec(text)) !== null) {
+    if (seen.has(match[1])) continue
+    seen.add(match[1])
+    const status = match[2]
+    if (status === 'success') success++
+    else if (status === 'fail') fail++
+    else if (status === 'error') error++
+    else if (status === 'skipped') skipped++
+    else if (status === 'pass_flaky') passFlaky++
+  }
+  const completed = success + fail + error + skipped + passFlaky
+  return { completed, total: totalCases, success, fail, error, skipped, passFlaky }
 }

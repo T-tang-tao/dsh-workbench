@@ -214,7 +214,8 @@ def test_assets_projects_proposals_ledger_without_touching_coverage(asset_projec
         {"proposal_id": "PROP-20261023-001", "title": "拆分结算模块", "description": "订单与结算耦合过深",
          "module": "结算", "kind": "new-module", "status": "draft", "plan": "拆出独立模块", "impact": "订单",
          "source": "反馈 FB-20261023-001", "linked_requirement_ids": ["DEMO-DATA-001"],
-         "linked_feedback_ids": ["FB-20261023-001"], "created": "2026-10-23", "updated_at": "2026-10-23"},
+         "linked_feedback_ids": ["FB-20261023-001"], "created": "2026-10-23", "updated_at": "2026-11-02",
+         "revisions": [{"at": "2026-11-02", "fields": ["plan", "impact"], "summary": "补齐实施步骤"}]},
         {"proposal_id": "PROP-20261023-002", "title": "迭代登录模块", "description": "登录态续期",
          "module": "auth", "kind": "iterate", "status": "implemented", "created": "2026-10-23", "updated_at": "2026-10-23"},
     ]})
@@ -227,8 +228,11 @@ def test_assets_projects_proposals_ledger_without_touching_coverage(asset_projec
     assert first["linkedRequirementIds"] == ["DEMO-DATA-001"]
     assert first["linkedFeedbackIds"] == ["FB-20261023-001"]
     assert first["source"] == "反馈 FB-20261023-001"
+    # 修订记录只投影日期、字段名与说明；旧台账没有该字段时按空数组带出。
+    assert first["revisions"] == [{"at": "2026-11-02", "fields": ["plan", "impact"], "summary": "补齐实施步骤"}]
     second = next(row for row in view["proposals"] if row["id"] == "PROP-20261023-002")
     assert second["source"].endswith("docs/功能模块/proposals.yaml")
+    assert second["revisions"] == []
     assert view["summary"]["openProposals"] == 1
     # 方案是独立资产：不改写需求覆盖率口径。
     assert view["summary"]["requirements"] == 2

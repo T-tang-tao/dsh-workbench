@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "update-workspace-config", "documents", "document", "product-docs", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings"))
+    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "update-workspace-config", "documents", "document", "product-docs", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -351,7 +351,7 @@ def dispatch(args, argv):
         return mutate_environment(workspace, args.project, payload), 0
     context = resolve_project(project=args.project, workspace=workspace)
     writes_or_executes = args.operation in {"functional-review", "save-automation", "credential-set", "configure-source", "create-feedback", "update-feedback",
-                                            "create-proposal", "update-proposal",
+                                            "create-proposal", "update-proposal", "revise-proposal",
                                             "analyze-changes", "impact-suggestions", "version-plan", "collect", "run", "project-settings"}
     writes_or_executes = writes_or_executes or args.operation == "check" and args.probe
     writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)
@@ -397,12 +397,14 @@ def dispatch_project(args, argv, workspace, payload, context):
         if args.operation == "create-feedback":
             return create_feedback(context.project_dir, payload), 0
         return update_feedback_status(context.project_dir, payload.get("feedbackId", ""), payload.get("status", ""), payload.get("linkedRequirementId")), 0
-    if args.operation in {"proposals", "create-proposal", "update-proposal"}:
-        from workbench.proposals import list_proposals, create_proposal, update_proposal_status
+    if args.operation in {"proposals", "create-proposal", "update-proposal", "revise-proposal"}:
+        from workbench.proposals import list_proposals, create_proposal, update_proposal_status, revise_proposal
         if args.operation == "proposals":
             return {"proposals": list_proposals(context.project_dir)}, 0
         if args.operation == "create-proposal":
             return create_proposal(context.project_dir, payload), 0
+        if args.operation == "revise-proposal":
+            return revise_proposal(context.project_dir, payload.get("proposalId", ""), payload, payload.get("summary", "")), 0
         return update_proposal_status(context.project_dir, payload.get("proposalId", ""), payload.get("status", ""), payload.get("linkedRequirementIds")), 0
     if args.operation == "functional-review":
         from dev_workbench.overview import review_functional

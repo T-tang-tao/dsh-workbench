@@ -71,14 +71,27 @@ def document_roots(context, errors: list[str]) -> list[Path]:
     return resolved
 
 
+def _frontmatter_title(content: str) -> str:
+    """Frontmatter 里的 title 是文档自报的名字，优先于正文一级标题。
+
+    只在前 4 KB 的 frontmatter 块内查找：正文里出现的 `title:` 不是元数据。
+    """
+    if not content.startswith("---"):
+        return ""
+    close = content.find("\n---", 3)
+    block = content[: close if close != -1 else len(content)]
+    match = _FRONTMATTER_TITLE.search(block)
+    return _text(match.group(1)) if match else ""
+
+
 def _title(content: str, path: Path) -> str:
-    front = _text(_FRONTMATTER_TITLE.search(content)) if content.startswith("---") else ""
+    front = _frontmatter_title(content)
     if front:
         return front.strip('"\'')
     heading = _HEADING.search(content)
     if heading:
         return _text(heading.group(1))
-    # 标题退化成文件名时补上所在目录（去掉 NN- 序号前缀）：两个模块的「产品文档.md」
+    # 标题退化成文件名时补上所在目录：两个模块的「产品文档.md」
     # 否则在文档树、CLI 与 Agent 视图里都同名，无法分辨打开的是哪一份。
     folder = _NUMBERED_DIR.sub("", path.parent.name) if path.parent.name else ""
     return f"{path.stem}（{folder}）" if folder and folder != path.stem else path.stem

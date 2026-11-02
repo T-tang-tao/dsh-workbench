@@ -80,6 +80,30 @@ describe('proposal status change asks for confirmation first (FB-20261031-008)',
   })
 })
 
+describe('proposal body revision opens only in editable states (Phase 1 1.1)', () => {
+  it('offers the edit entry for draft and accepted proposals only', () => {
+    const html = renderToStaticMarkup(React.createElement(Proposals, props(assetsState([
+      proposal({ id: 'PROP-1', status: 'draft' }),
+      proposal({ id: 'PROP-2', status: 'accepted' }),
+      proposal({ id: 'PROP-3', status: 'implemented' }),
+      proposal({ id: 'PROP-4', status: 'rejected' }),
+    ]))))
+    // implemented / rejected 已冻结：页面不显示入口，后端仍按同一状态集合强制校验。
+    expect(html.match(/编辑正文/g)?.length).toBe(2)
+    expect(proposalsSource).toContain("item.status === 'draft' || item.status === 'accepted'")
+  })
+
+  it('shows the revision trail with date, changed fields and summary', () => {
+    const html = renderToStaticMarkup(React.createElement(Proposals, props(assetsState([
+      proposal({ revisions: [{ at: '2026-11-02', fields: ['plan', 'impact'], summary: '补齐结算拆分步骤' }] }),
+    ]))))
+    expect(html).toContain('修订记录（1）')
+    expect(html).toContain('2026-11-02')
+    expect(html).toContain('plan、impact')
+    expect(html).toContain('补齐结算拆分步骤')
+  })
+})
+
 describe('proposal dialog traps the keyboard (FB-20261031-049)', () => {
   it('closes on Escape and cycles Tab inside the dialog, returning focus to the trigger', () => {
     expect(proposalsSource).toContain('role="dialog" aria-modal="true"')

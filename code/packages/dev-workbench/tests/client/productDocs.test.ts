@@ -1,7 +1,7 @@
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { ProductDocs, PRODUCT_DOC_SECTIONS, PRODUCT_DOC_TEMPLATE, firstProductDocHandoff, productDocAction, productDocHandoff, productDocStateLabel, sortProductDocModules } from '../../src/client/modules/ProductDocs.js'
+import { ProductDocs, PRODUCT_DOC_SECTIONS, PRODUCT_DOC_TEMPLATE, documentBreadcrumb, firstProductDocHandoff, productDocAction, productDocHandoff, productDocStateLabel, sortProductDocModules } from '../../src/client/modules/ProductDocs.js'
 import { buildAgentPrompt } from '../../src/client/agent.js'
 import { WorkbenchStore } from '../../src/client/store.js'
 import type { ModuleProps } from '../../src/client/ui.js'
@@ -210,5 +210,45 @@ describe('product document writing skill', () => {
     expect(skill).toMatch(/质量自检清单（PD1–PD\d+）/)
     expect(skill).toContain('把需求阶段的分析写进正文')
     expect(skill).toContain('把台账统计、进度与排期写进正文')
+  })
+})
+
+describe('product document tree naming', () => {
+  const treeDocuments = [
+    { path: 'docs/功能模块/网关/产品文档.md', title: '产品文档', module: '网关', bytes: 1024, mtime: 1 },
+    { path: 'docs/功能模块/项目管理/需求管理/产品文档.md', title: '产品文档', module: '项目管理/需求管理', bytes: 1024, mtime: 2 },
+    { path: 'docs/PROJECT.md', title: '项目说明', module: 'docs', bytes: 512, mtime: 3 },
+  ]
+
+  it('turns a disk path into a breadcrumb and never shows the folder prefix', () => {
+    // 模块文档：面包屑只留模块层级与文件名；目录前缀 docs/功能模块/ 属于实现细节。
+    expect(documentBreadcrumb('docs/功能模块/网关/产品文档.md')).toEqual(['网关', '产品文档.md'])
+    expect(documentBreadcrumb('docs/功能模块/项目管理/需求管理/产品文档.md')).toEqual(['项目管理', '需求管理', '产品文档.md'])
+    // 非模块文档归「项目文档」，避免树里出现一个叫 docs 的分组。
+    expect(documentBreadcrumb('docs/PROJECT.md')).toEqual(['项目文档', 'PROJECT.md'])
+    expect(documentBreadcrumb('周报/2026-11.md')).toEqual(['项目文档', '周报', '2026-11.md'])
+    expect(documentBreadcrumb('')).toEqual([])
+  })
+
+  it('labels tree groups with the module name and follows the modules array order', async () => {
+    const modules = [docModule('项目管理', '项目管理', 'ok'), docModule('项目管理/需求管理', '需求管理', 'ok'), docModule('网关', '网关与鉴权', 'ok')]
+    const { props } = await fixture(docsView(modules), treeDocuments)
+    const html = renderToStaticMarkup(React.createElement(ProductDocs, props()))
+    // 组标题用人读名（name），不是 module_id：网关的 name 是「网关与鉴权」。
+    expect(html).toContain('网关与鉴权')
+    // 顺序由 modules 数组决定，不靠目录名前缀：网关在数组末位，必须排在项目管理之后。
+    expect(html.indexOf('项目管理')).toBeLessThan(html.indexOf('网关与鉴权'))
+    // 非模块文档单独成组，不再挂在 docs 组下：module 落到 docs 这类实现路径时也归「项目文档」。
+    expect(html).toContain('>项目文档<')
+    expect(html).not.toContain('>docs<')
+  })
+
+  it('shows the breadcrumb in place of the raw path when a module document is open', async () => {
+    const modules = [docModule('项目管理', '项目管理', 'ok'), docModule('项目管理/需求管理', '需求管理', 'ok')]
+    const { store, props } = await fixture(docsView(modules), treeDocuments)
+    await store.readDocument('docs/功能模块/项目管理/需求管理/产品文档.md')
+    const html = renderToStaticMarkup(React.createElement(ProductDocs, props()))
+    expect(html).toContain('<span class="twb-doc-breadcrumb">项目管理 › 需求管理 › 产品文档.md</span>')
+    expect(html).not.toContain('<code>docs/功能模块/项目管理/需求管理/产品文档.md</code>')
   })
 })

@@ -13,7 +13,7 @@
   --twb-danger: color-mix(in srgb, #dc4f61 70%, var(--twb-ink));
   --twb-success: color-mix(in srgb, #258756 70%, var(--twb-ink));
   --twb-gray: var(--twb-muted);
-  /* 卡片尺度：全站卡片、标题行、工具条、列表行共用这一组留白令牌（规则见文件末尾「卡片尺度统一」）。 */
+  /* å¡ç‰‡å°ºåº¦ï¼šå…¨ç«™å¡ç‰‡ã€æ ‡é¢˜è¡Œã€å·¥å…·æ¡ã€åˆ—è¡¨è¡Œå…±ç”¨è¿™ä¸€ç»„ç•™ç™½ä»¤ç‰Œï¼ˆè§„åˆ™è§æ–‡ä»¶æœ«å°¾ã€Œå¡ç‰‡å°ºåº¦ç»Ÿä¸€ã€ï¼‰ã€‚ */
   --twb-card-pad-x: 16px;
   --twb-card-pad-y: 14px;
   --twb-card-gap: 24px;
@@ -53,14 +53,14 @@
 .twb-warn { color: var(--twb-warning); }
 .twb-link { color: var(--twb-accent) !important; background: transparent !important; border: 0 !important; padding: 0 !important; min-height: auto !important; text-align: left; white-space: normal !important; }
 .twb-link:hover:not(:disabled) { text-decoration: underline; }
-/* 卡片只有一种形态：twb-card / twb-asset-section / twb-project-overview 共用同一套边框、圆角与背景。 */
+/* å¡ç‰‡åªæœ‰ä¸€ç§å½¢æ€ï¼štwb-card / twb-asset-section / twb-project-overview å…±ç”¨åŒä¸€å¥—è¾¹æ¡†ã€åœ†è§’ä¸ŽèƒŒæ™¯ã€‚ */
 .twb-card, .twb-asset-section, .twb-project-overview { min-width: 0; background: var(--twb-panel); border: 1px solid var(--twb-border); border-radius: var(--twb-card-radius); overflow: hidden; }
-/* 卡片本身没有内边距：正文放在 twb-card-body 里自带留白；整幅铺满的列表、表格、工具条各自带内距。 */
+/* å¡ç‰‡æœ¬èº«æ²¡æœ‰å†…è¾¹è·ï¼šæ­£æ–‡æ”¾åœ¨ twb-card-body é‡Œè‡ªå¸¦ç•™ç™½ï¼›æ•´å¹…é“ºæ»¡çš„åˆ—è¡¨ã€è¡¨æ ¼ã€å·¥å…·æ¡å„è‡ªå¸¦å†…è·ã€‚ */
 .twb-card-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: var(--twb-card-pad-y) var(--twb-card-pad-x); }
-/* 同列多张卡片：外层 grid 的 gap 只作用在列之间，列内堆叠由 twb-stack 负责。 */
+/* åŒåˆ—å¤šå¼ å¡ç‰‡ï¼šå¤–å±‚ grid çš„ gap åªä½œç”¨åœ¨åˆ—ä¹‹é—´ï¼Œåˆ—å†…å †å ç”± twb-stack è´Ÿè´£ã€‚ */
 .twb-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 
-/* 页头只有两簇：左簇（返回 + 标题）吃掉剩余宽度，右簇（动作区）贴右；动作不再被 space-between 摊到页头中部。 */
+/* é¡µå¤´åªæœ‰ä¸¤ç°‡ï¼šå·¦ç°‡ï¼ˆè¿”å›ž + æ ‡é¢˜ï¼‰åƒæŽ‰å‰©ä½™å®½åº¦ï¼Œå³ç°‡ï¼ˆåŠ¨ä½œåŒºï¼‰è´´å³ï¼›åŠ¨ä½œä¸å†è¢« space-between æ‘Šåˆ°é¡µå¤´ä¸­éƒ¨ã€‚ */
 .twb-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
 .twb-header-lead { display: flex; align-items: flex-start; gap: 12px; flex: 1 1 auto; min-width: 0; }
 .twb-header-brand, .twb-header-title { display: flex; align-items: center; gap: 11px; min-width: 0; }
@@ -70,7 +70,7 @@
 .twb-dot { height: 6px; width: 6px; border-radius: 50%; background: var(--twb-accent); }
 .twb-header p { margin-top: 3px; max-width: 72ch; color: var(--twb-muted); font-size: 12px; }
 .twb-header-actions, .twb-flags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-/* 动作区是一个整体：先页级动作（刷新），再用一条竖线分开工作区级导航入口。 */
+/* åŠ¨ä½œåŒºæ˜¯ä¸€ä¸ªæ•´ä½“ï¼šå…ˆé¡µçº§åŠ¨ä½œï¼ˆåˆ·æ–°ï¼‰ï¼Œå†ç”¨ä¸€æ¡ç«–çº¿åˆ†å¼€å·¥ä½œåŒºçº§å¯¼èˆªå…¥å£ã€‚ */
 .twb-header-actions { flex: 0 1 auto; justify-content: flex-end; }
 .twb-header-divider { width: 1px; align-self: stretch; min-height: 22px; margin: 0 2px; background: var(--twb-border); }
 .twb-overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 22px; }
@@ -102,7 +102,7 @@
 .twb-diagnostics { position: relative; }
 .twb-diagnostics > summary { display: flex; align-items: center; gap: 5px; min-height: 29px; padding: 4px 8px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; list-style: none; }
 .twb-diagnostics > summary::-webkit-details-marker { display: none; }
-.twb-diagnostics > summary::after { content: "⌄"; }
+.twb-diagnostics > summary::after { content: "âŒ„"; }
 .twb-diagnostics > summary:hover, .twb-diagnostics[open] > summary { background: var(--twb-panel); border-color: var(--twb-border); }
 .twb-diagnostics > div { position: absolute; right: 0; top: calc(100% + 6px); z-index: 5; display: flex; flex-direction: column; gap: 3px; width: 132px; padding: 5px; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-panel); box-shadow: 0 5px 18px #00000012; }
 .twb-diagnostics > div > button { justify-content: flex-start; border: 0; }
@@ -155,7 +155,7 @@
 .twb-identity { margin-top: 5px; max-width: 100%; }
 .twb-identity > summary { display: inline-block; color: var(--twb-muted); font-size: 11px; cursor: pointer; list-style: none; }
 .twb-identity > summary::-webkit-details-marker { display: none; }
-.twb-identity > summary::before { content: "›"; display: inline-block; width: 12px; margin-right: 2px; font-size: 14px; }
+.twb-identity > summary::before { content: "â€º"; display: inline-block; width: 12px; margin-right: 2px; font-size: 14px; }
 .twb-identity[open] > summary::before { transform: rotate(90deg); }
 .twb-identity > summary:hover { color: var(--twb-accent); }
 .twb-identity code { margin-top: 6px; padding: 7px 9px; border: 1px solid var(--twb-border); border-radius: 5px; background: var(--twb-soft); font-size: 11px; }
@@ -230,6 +230,12 @@
 .twb-runtime-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 18px; padding: 10px var(--twb-card-pad-x); background: var(--twb-soft); color: var(--twb-muted); font-size: 12px; }
 .twb-runtime-meta > div { display: flex; align-items: center; flex-wrap: wrap; gap: 18px; margin-left: auto; }
 .twb-runtime-meta strong { margin-left: 5px; color: var(--twb-ink); font-weight: 500; }
+.twb-run-progress { padding: 10px var(--twb-card-pad-x); border-top: 1px solid var(--twb-border); }
+.twb-run-progress-bar { height: 6px; border-radius: 3px; background: var(--twb-border); overflow: hidden; }
+.twb-run-progress-fill { height: 100%; background: var(--twb-primary, #3b82f6); border-radius: 3px; transition: width 0.4s ease; }
+.twb-run-progress-numbers { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 12px; color: var(--twb-muted); }
+.twb-run-progress-numbers strong { font-weight: 600; color: var(--twb-ink); }
+.twb-mono { font-family: Consolas, "SF Mono", Menlo, monospace; font-size: 12px; }
 .twb-log-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px var(--twb-card-pad-x); border-bottom: 1px solid var(--twb-border); font-size: 12px; }
 .twb-log-toolbar > div { display: flex; align-items: center; gap: 12px; }
 .twb-log-toolbar > span, .twb-log-foot > span:first-child { display: inline-flex; align-items: center; gap: 7px; }
@@ -302,7 +308,7 @@
   .twb-header-lead { align-items: center; }
   .twb-header h1 { font-size: 25px; }
   .twb-header-actions { justify-content: flex-start; }
-  /* 竖排后动作区自己换行分组，悬空的分隔线只会变成一条孤线。 */
+  /* ç«–æŽ’åŽåŠ¨ä½œåŒºè‡ªå·±æ¢è¡Œåˆ†ç»„ï¼Œæ‚¬ç©ºçš„åˆ†éš”çº¿åªä¼šå˜æˆä¸€æ¡å­¤çº¿ã€‚ */
   .twb-header-divider { display: none; }
   .twb-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .twb-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; padding: var(--twb-card-pad-y) var(--twb-card-pad-x); }
@@ -340,7 +346,7 @@
 }
 
 /* Each module owns its content; project context and snapshots remain shared. */
-/* 项目概览/全局概览头部也是一张卡（形态见文件开头的统一 skin 规则），只去掉标题行下方的分隔线。 */
+/* é¡¹ç›®æ¦‚è§ˆ/å…¨å±€æ¦‚è§ˆå¤´éƒ¨ä¹Ÿæ˜¯ä¸€å¼ å¡ï¼ˆå½¢æ€è§æ–‡ä»¶å¼€å¤´çš„ç»Ÿä¸€ skin è§„åˆ™ï¼‰ï¼ŒåªåŽ»æŽ‰æ ‡é¢˜è¡Œä¸‹æ–¹çš„åˆ†éš”çº¿ã€‚ */
 .twb-project-overview .twb-section-head { border-bottom: 0; }
 .twb-project-overview .twb-section-head > .twb-muted { margin-left: auto; }
 .twb-project-picker { display: flex; gap: 10px 22px; flex-wrap: wrap; padding: 0 0 18px; }
@@ -351,9 +357,9 @@
 .twb-overview-projects > .twb-metric:last-child { border-right: 0; }
 .twb-overview-projects .twb-metric strong { font-size: 28px; }
 .twb-overview-projects .twb-metric > span { overflow-wrap: anywhere; }
-/* 资产分区同样是一张卡；卡片间距交给容器 gap，避免页面之间差 20px（曾经 20 与 40 混用）。 */
+/* èµ„äº§åˆ†åŒºåŒæ ·æ˜¯ä¸€å¼ å¡ï¼›å¡ç‰‡é—´è·äº¤ç»™å®¹å™¨ gapï¼Œé¿å…é¡µé¢ä¹‹é—´å·® 20pxï¼ˆæ›¾ç» 20 ä¸Ž 40 æ··ç”¨ï¼‰ã€‚ */
 .twb-asset-section { margin-bottom: 0; }
-/* 页签内容容器没有 gap，由它自己按卡片间距堆叠。 */
+/* é¡µç­¾å†…å®¹å®¹å™¨æ²¡æœ‰ gapï¼Œç”±å®ƒè‡ªå·±æŒ‰å¡ç‰‡é—´è·å †å ã€‚ */
 .twb-module > [role="tabpanel"] { display: flex; flex-direction: column; gap: var(--twb-card-gap); min-width: 0; }
 .twb-inline-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .twb-inline-actions h3 { margin-right: auto; }
@@ -391,12 +397,12 @@
 .twb-module-tree { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; align-items: stretch; min-height: 0; }
 .twb-module-tree-collapsed { grid-template-columns: 44px minmax(0, 1fr); gap: 12px; }
 .twb-tree-panel { display: flex; flex-direction: column; gap: 6px; border-right: 1px solid var(--twb-border); padding-right: 12px; overflow: auto; min-width: 0; min-height: 0; }
-/* 固定双栏页（需求列表）：页面自身不滚动，左右两栏各自滚动，滚动右侧时模块树与页头保持不动。 */
+/* å›ºå®šåŒæ é¡µï¼ˆéœ€æ±‚åˆ—è¡¨ï¼‰ï¼šé¡µé¢è‡ªèº«ä¸æ»šåŠ¨ï¼Œå·¦å³ä¸¤æ å„è‡ªæ»šåŠ¨ï¼Œæ»šåŠ¨å³ä¾§æ—¶æ¨¡å—æ ‘ä¸Žé¡µå¤´ä¿æŒä¸åŠ¨ã€‚ */
 .twb-page:has(.twb-split) { overflow: hidden; }
 .twb-page:has(.twb-split) .twb-shell { display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 0; }
 .twb-split { flex: 1 1 auto; min-height: 0; }
 .twb-split > .twb-card { overflow: auto; min-height: 0; }
-/* 产品文档页同理：整页一张卡，卡内双栏，目录与正文各自滚动。规则在文件末尾（要盖住 .twb-doc-layout 的 align-items: start）。 */
+/* äº§å“æ–‡æ¡£é¡µåŒç†ï¼šæ•´é¡µä¸€å¼ å¡ï¼Œå¡å†…åŒæ ï¼Œç›®å½•ä¸Žæ­£æ–‡å„è‡ªæ»šåŠ¨ã€‚è§„åˆ™åœ¨æ–‡ä»¶æœ«å°¾ï¼ˆè¦ç›–ä½ .twb-doc-layout çš„ align-items: startï¼‰ã€‚ */
 .twb-tree-title { display: flex; align-items: center; justify-content: space-between; font-size: 11px; letter-spacing: .08em; color: var(--twb-muted); text-transform: uppercase; }
 .twb-tree-collapse { border: 0; background: transparent; cursor: pointer; color: var(--twb-muted); padding: 2px; border-radius: 3px; display: inline-flex; align-items: center; }
 .twb-tree-collapse:hover { background: var(--twb-soft); color: var(--twb-accent); }
@@ -472,7 +478,7 @@
 .twb-object:last-child { border-bottom: 0; }
 .twb-object > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: var(--twb-card-pad-y) var(--twb-card-pad-x); }
 .twb-object > summary::-webkit-details-marker { display: none; }
-.twb-object > summary::after { content: '›'; flex: 0 0 auto; color: var(--twb-muted); font-size: 18px; }
+.twb-object > summary::after { content: 'â€º'; flex: 0 0 auto; color: var(--twb-muted); font-size: 18px; }
 .twb-object[open] > summary::after { transform: rotate(90deg); }
 .twb-object > summary:hover { background: var(--twb-soft); }
 .twb-object-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 12px; min-width: 0; flex: 1; }
@@ -617,22 +623,22 @@
   .twb-agent-dialog-actions > div { flex: 1; justify-content: flex-end; }
 }
 
-/* 项目、环境和域内页签共用一条上下文导航。 */
+/* é¡¹ç›®ã€çŽ¯å¢ƒå’ŒåŸŸå†…é¡µç­¾å…±ç”¨ä¸€æ¡ä¸Šä¸‹æ–‡å¯¼èˆªã€‚ */
 .twb-content-nav { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 10px; margin-bottom: 16px; background: var(--twb-panel); border: 1px solid var(--twb-border); border-radius: 9px; }
 .twb-content-nav > label, .twb-project-select { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .twb-content-nav label > span, .twb-project-select > span { color: var(--twb-muted); white-space: nowrap; font-size: 12px; }
 .twb-content-nav select, .twb-project-select select { width: auto; min-width: 112px; max-width: 240px; min-height: 34px; padding: 5px 24px 5px 9px; background: var(--twb-soft); }
-/* 项目和环境位于右侧上下文区。 */
+/* é¡¹ç›®å’ŒçŽ¯å¢ƒä½äºŽå³ä¾§ä¸Šä¸‹æ–‡åŒºã€‚ */
 .twb-nav-context { display: flex; align-items: center; gap: 12px; margin-left: auto; min-width: 0; }
 .twb-nav-end { margin-left: auto; }
-/* 项目下拉负责切换，项目管理操作收在独立菜单。 */
+/* é¡¹ç›®ä¸‹æ‹‰è´Ÿè´£åˆ‡æ¢ï¼Œé¡¹ç›®ç®¡ç†æ“ä½œæ”¶åœ¨ç‹¬ç«‹èœå•ã€‚ */
 .twb-project-menu { position: relative; display: inline-flex; }
 .twb-project-menu-panel { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; display: flex; flex-direction: column; gap: 2px; min-width: 180px; padding: 6px; background: var(--twb-panel); border: 1px solid var(--twb-border); border-radius: 9px; box-shadow: 0 14px 34px color-mix(in srgb, #0f172a 16%, transparent); }
 .twb-project-menu-panel[hidden] { display: none; }
 .twb-project-menu-panel > button { justify-content: flex-start; gap: 8px; border: 0; border-radius: 6px; background: transparent; padding: 8px 10px; min-height: 34px; font-weight: 500; white-space: nowrap; }
 .twb-project-menu-panel > button:hover { background: var(--twb-soft); }
 .twb-metric-disabled { opacity: .72; cursor: not-allowed; }
-/* 域内子导航。 */
+/* åŸŸå†…å­å¯¼èˆªã€‚ */
 .twb-domain-tabs { display: flex; align-items: stretch; align-self: stretch; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .twb-domain-tabs > button { display: inline-flex; align-items: center; gap: 6px; border: 1px solid transparent; border-radius: 7px; background: transparent; padding: 6px 12px; min-height: 34px; color: var(--twb-muted); white-space: nowrap; font-weight: 500; }
 .twb-domain-tabs > button:hover { background: var(--twb-soft); color: var(--twb-ink); }
@@ -649,7 +655,7 @@
 .twb-file-preview pre { padding: 16px; max-height: 420px; overflow: auto; background: var(--twb-soft); }
 .twb-delete-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 14px 16px; background: color-mix(in srgb, var(--twb-danger) 7%, var(--twb-panel)); border-bottom: 1px solid var(--twb-border); }
 .twb-delete-confirm > p { flex: 1; }
-/* 项目配置：存量项目迁移。 */
+/* é¡¹ç›®é…ç½®ï¼šå­˜é‡é¡¹ç›®è¿ç§»ã€‚ */
 .twb-settings-migration { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--twb-border); }
 .twb-settings-migration-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .twb-settings-migration-head h3 { margin: 0 0 6px; font-size: 16px; }
@@ -661,12 +667,12 @@
 .twb-settings-migration-table .twb-path { overflow-wrap: anywhere; }
 .twb-settings-migration-table .twb-migration-conflict { background: color-mix(in srgb, var(--twb-danger) 8%, transparent); }
 
-/* 移除项目的危险操作确认。 */
+/* ç§»é™¤é¡¹ç›®çš„å±é™©æ“ä½œç¡®è®¤ã€‚ */
 .twb-danger-check { display: flex; align-items: center; gap: 9px; margin: 14px 0 4px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--twb-danger) 34%, var(--twb-border)); border-radius: 9px; background: color-mix(in srgb, var(--twb-danger) 6%, var(--twb-panel)); color: var(--twb-danger); font-weight: 600; cursor: pointer; }
 .twb-danger-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--twb-danger); cursor: pointer; }
 .twb-danger-check input:disabled, .twb-danger-check:has(input:disabled) { cursor: not-allowed; opacity: .6; }
 
-/* 产品文档：左目录右正文；窄屏退化单栏。 */
+/* äº§å“æ–‡æ¡£ï¼šå·¦ç›®å½•å³æ­£æ–‡ï¼›çª„å±é€€åŒ–å•æ ã€‚ */
 .twb-doc-layout { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 20px; align-items: start; }
 .twb-doc-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .twb-doc-tree { display: flex; flex-direction: column; gap: 14px; max-height: 640px; overflow: auto; padding-right: 4px; }
@@ -678,7 +684,7 @@
 .twb-doc-tree .twb-doc-chevron { flex: none; color: var(--twb-muted); transition: transform .12s ease; }
 .twb-doc-tree .twb-doc-chevron-open { transform: rotate(90deg); }
 
-/* 目录条目是按钮：.twb button 的 inline-flex + nowrap 会压过单类选择器，这里用两级选择器改回块级并允许折行。 */
+/* ç›®å½•æ¡ç›®æ˜¯æŒ‰é’®ï¼š.twb button çš„ inline-flex + nowrap ä¼šåŽ‹è¿‡å•ç±»é€‰æ‹©å™¨ï¼Œè¿™é‡Œç”¨ä¸¤çº§é€‰æ‹©å™¨æ”¹å›žå—çº§å¹¶å…è®¸æŠ˜è¡Œã€‚ */
 .twb-doc-tree .twb-doc-item { display: block; width: 100%; min-height: auto; padding: 7px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--twb-ink); text-align: left; white-space: normal; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.45; }
 .twb-doc-tree .twb-doc-item:hover { background: var(--twb-soft); }
 .twb-doc-tree .twb-doc-item[aria-current=true] { background: color-mix(in srgb, var(--twb-accent) 12%, var(--twb-panel)); color: var(--twb-accent); font-weight: 600; }
@@ -687,7 +693,7 @@
 .twb-doc-body { min-width: 0; padding: var(--twb-card-pad-y) var(--twb-card-pad-x); }
 .twb-doc-body > header { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--twb-border); }
 .twb-doc-body > header h2 { margin: 0 0 4px; font-size: 17px; }
-/* 轻量 Markdown 渲染：只覆盖标题、段落、列表、代码块、引用与分隔线。 */
+/* è½»é‡ Markdown æ¸²æŸ“ï¼šåªè¦†ç›–æ ‡é¢˜ã€æ®µè½ã€åˆ—è¡¨ã€ä»£ç å—ã€å¼•ç”¨ä¸Žåˆ†éš”çº¿ã€‚ */
 .twb-markdown { overflow-wrap: anywhere; }
 .twb-markdown h2, .twb-markdown h3, .twb-markdown h4, .twb-markdown h5, .twb-markdown h6 { margin: 20px 0 8px; line-height: 1.35; }
 .twb-markdown h2 { font-size: 17px; } .twb-markdown h3 { font-size: 15.5px; } .twb-markdown h4 { font-size: 14px; }
@@ -702,28 +708,28 @@
 .twb-markdown blockquote { margin: 12px 0; padding: 6px 14px; border-left: 3px solid var(--twb-border); color: var(--twb-muted); }
 .twb-markdown hr { margin: 18px 0; border: 0; border-top: 1px solid var(--twb-border); }
 .twb-markdown a { color: var(--twb-accent); }
-/* Markdown 表格：横向可滚动，避免窄屏撑破正文。 */
+/* Markdown è¡¨æ ¼ï¼šæ¨ªå‘å¯æ»šåŠ¨ï¼Œé¿å…çª„å±æ’‘ç ´æ­£æ–‡ã€‚ */
 .twb-markdown-table { margin: 14px 0; overflow-x: auto; }
 .twb-markdown-table table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .twb-markdown-table th, .twb-markdown-table td { padding: 7px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--twb-border); overflow-wrap: break-word; }
 .twb-markdown-table th { background: var(--twb-soft); color: var(--twb-muted); font-weight: 600; white-space: nowrap; }
 .twb-markdown-table code { white-space: nowrap; }
-/* 测试分析、开发任务与 Agent 记录共用的轻量列表。 */
+/* æµ‹è¯•åˆ†æžã€å¼€å‘ä»»åŠ¡ä¸Ž Agent è®°å½•å…±ç”¨çš„è½»é‡åˆ—è¡¨ã€‚ */
 .twb-plain-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .twb-plain-list > li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; padding: 9px 10px; border-bottom: 1px solid var(--twb-border); }
 .twb-plain-list > li:last-child { border-bottom: 0; }
 .twb-plain-list > li > span { color: var(--twb-muted); font-size: 12px; }
 .twb-plain-list > li > small { flex: 1 1 100%; color: var(--twb-muted); font-size: 11.5px; overflow-wrap: anywhere; }
-/* 只读派生行的勾选摘要：开发任务把方案/计划/分析三类来源并列展示。 */
+/* åªè¯»æ´¾ç”Ÿè¡Œçš„å‹¾é€‰æ‘˜è¦ï¼šå¼€å‘ä»»åŠ¡æŠŠæ–¹æ¡ˆ/è®¡åˆ’/åˆ†æžä¸‰ç±»æ¥æºå¹¶åˆ—å±•ç¤ºã€‚ */
 .twb-source-picks { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 0; }
 .twb-source-pick { display: flex; align-items: flex-start; gap: 10px; padding: 9px 11px; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-panel); cursor: pointer; }
 .twb-source-pick input { width: 15px; height: 15px; margin: 2px 0 0; accent-color: var(--twb-accent); flex: 0 0 auto; }
 .twb-source-pick > div { min-width: 0; }
 .twb-source-pick strong { font-weight: 600; }
 .twb-source-pick small { display: block; color: var(--twb-muted); font-size: 11.5px; overflow-wrap: anywhere; }
-/* 测试分析的覆盖指标：卡片内的指标网格，随内容宽度退到 3 列 / 2 列。 */
+/* æµ‹è¯•åˆ†æžçš„è¦†ç›–æŒ‡æ ‡ï¼šå¡ç‰‡å†…çš„æŒ‡æ ‡ç½‘æ ¼ï¼Œéšå†…å®¹å®½åº¦é€€åˆ° 3 åˆ— / 2 åˆ—ã€‚ */
 .twb-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: var(--twb-card-pad-y) var(--twb-card-pad-x); }
-/* 开发任务的来源清单：label 包住勾选框、标题与状态，与 .twb-object > summary 对齐。 */
+/* å¼€å‘ä»»åŠ¡çš„æ¥æºæ¸…å•ï¼šlabel åŒ…ä½å‹¾é€‰æ¡†ã€æ ‡é¢˜ä¸ŽçŠ¶æ€ï¼Œä¸Ž .twb-object > summary å¯¹é½ã€‚ */
 .twb-object-list { display: flex; flex-direction: column; }
 .twb-object-summary { display: flex; align-items: center; gap: 12px; padding: 12px var(--twb-card-pad-x); cursor: pointer; }
 .twb-object-summary:hover { background: var(--twb-soft); }
@@ -772,7 +778,7 @@
 .twb-file-cleanup{display:flex;flex-direction:column;gap:10px;padding:14px 16px;background:color-mix(in srgb,var(--twb-danger) 7%,var(--twb-panel));border-bottom:1px solid var(--twb-border);color:var(--twb-ink)}
 .twb-file-cleanup>div{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 
-/* 项目主流程阶段卡：概览顶部唯一的主线指引（2026-10-31），只显示当前阶段与下一个动作。 */
+/* é¡¹ç›®ä¸»æµç¨‹é˜¶æ®µå¡ï¼šæ¦‚è§ˆé¡¶éƒ¨å”¯ä¸€çš„ä¸»çº¿æŒ‡å¼•ï¼ˆ2026-10-31ï¼‰ï¼Œåªæ˜¾ç¤ºå½“å‰é˜¶æ®µä¸Žä¸‹ä¸€ä¸ªåŠ¨ä½œã€‚ */
 .twb-stage-card{margin-bottom:0}
 .twb-stage-card>.twb-section-head{align-items:flex-start}
 .twb-stage-headline{margin-top:4px;font-size:13px;font-weight:600;color:var(--twb-ink)}
@@ -783,7 +789,7 @@
 .twb-stage-done{color:color-mix(in srgb,var(--twb-ink) 70%,var(--twb-muted))}
 .twb-stage-skipped,.twb-stage-unknown{border-style:dashed}
 .twb-stage-note{font-size:10px;color:inherit;opacity:.85}
-/* 质量门禁行：只陈述当前基线是否达标，不参与阶段判定（2026-10-31）。 */
+/* è´¨é‡é—¨ç¦è¡Œï¼šåªé™ˆè¿°å½“å‰åŸºçº¿æ˜¯å¦è¾¾æ ‡ï¼Œä¸å‚ä¸Žé˜¶æ®µåˆ¤å®šï¼ˆ2026-10-31ï¼‰ã€‚ */
 .twb-stage-gates{padding:0 var(--twb-card-pad-x) 10px;font-size:11px;color:var(--twb-muted)}
 .twb-stage-gates p{margin:0}
 .twb-stage-gates details>summary{cursor:pointer;font-weight:600}
@@ -792,13 +798,13 @@
 .twb-gate-fail p{padding-left:14px;overflow-wrap:anywhere}
 .twb-gate-unknown p{opacity:.8}
 .twb-file-cleanup small{display:block;color:var(--twb-muted);font-size:11px;overflow-wrap:anywhere}
-/* ── 工作驾驶舱：工作区级只读汇总（跨项目概览 + 待办 + Agent 概况） ───────────────── */
+/* â”€â”€ å·¥ä½œé©¾é©¶èˆ±ï¼šå·¥ä½œåŒºçº§åªè¯»æ±‡æ€»ï¼ˆè·¨é¡¹ç›®æ¦‚è§ˆ + å¾…åŠž + Agent æ¦‚å†µï¼‰ â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 .twb-cockpit { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
-/* 概览区不沿用项目概览的底部分割线：驾驶舱里下面是并列的三块工作区，而不是同一张表。 */
+/* æ¦‚è§ˆåŒºä¸æ²¿ç”¨é¡¹ç›®æ¦‚è§ˆçš„åº•éƒ¨åˆ†å‰²çº¿ï¼šé©¾é©¶èˆ±é‡Œä¸‹é¢æ˜¯å¹¶åˆ—çš„ä¸‰å—å·¥ä½œåŒºï¼Œè€Œä¸æ˜¯åŒä¸€å¼ è¡¨ã€‚ */
 .twb-cockpit .twb-project-overview { display: flex; flex-direction: column; gap: 14px; }
 .twb-cockpit .twb-project-overview > .twb-section-head { border-bottom: 0; align-items: flex-start; gap: 16px 20px; flex-wrap: wrap; }
 .twb-cockpit .twb-project-overview .twb-flags { margin-left: auto; }
-/* 总览范围条与两种范围的容器：同一个驾驶舱面板，只换下面的区块。 */
+/* æ€»è§ˆèŒƒå›´æ¡ä¸Žä¸¤ç§èŒƒå›´çš„å®¹å™¨ï¼šåŒä¸€ä¸ªé©¾é©¶èˆ±é¢æ¿ï¼Œåªæ¢ä¸‹é¢çš„åŒºå—ã€‚ */
 .twb-cockpit-scope > .twb-section-head { align-items: center; }
 .twb-cockpit-scope .twb-project-select { flex: none; }
 .twb-cockpit-global, .twb-project-workbench { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
@@ -806,7 +812,7 @@
 .twb-cockpit-agent-metrics { padding: var(--twb-card-pad-y) var(--twb-card-pad-x); grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .twb-cockpit .twb-card > .twb-section-head { align-items: flex-start; gap: 16px 20px; flex-wrap: wrap; }
 .twb-cockpit-search { flex: 0 1 300px; }
-/* 驾驶舱三张表同构：左对齐、可换行、只用底部细线分隔，与其它页面的资产表保持一致。 */
+/* é©¾é©¶èˆ±ä¸‰å¼ è¡¨åŒæž„ï¼šå·¦å¯¹é½ã€å¯æ¢è¡Œã€åªç”¨åº•éƒ¨ç»†çº¿åˆ†éš”ï¼Œä¸Žå…¶å®ƒé¡µé¢çš„èµ„äº§è¡¨ä¿æŒä¸€è‡´ã€‚ */
 .twb-cockpit table { width: 100%; border-collapse: collapse; }
 .twb-cockpit table th, .twb-cockpit table td { padding: 11px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--twb-border); }
 .twb-cockpit table th { position: sticky; top: 0; z-index: 1; background: var(--twb-panel); color: var(--twb-muted); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
@@ -824,7 +830,7 @@
   .twb-cockpit .twb-project-overview .twb-flags { margin-left: 0; }
 }
 
-/* ── 引导式建项 / 接入：来源选择、原生会话右栏与事务结果 ───────────────────── */
+/* â”€â”€ å¼•å¯¼å¼å»ºé¡¹ / æŽ¥å…¥ï¼šæ¥æºé€‰æ‹©ã€åŽŸç”Ÿä¼šè¯å³æ ä¸Žäº‹åŠ¡ç»“æžœ â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 .twb-project-first { flex: 0 0 auto; gap: 6px; min-height: 34px; padding-inline: 10px; color: var(--twb-accent); border-color: color-mix(in srgb, var(--twb-accent) 30%, var(--twb-border)); background: color-mix(in srgb, var(--twb-accent) 6%, var(--twb-panel)); }
 .twb-project-init-dialog { max-width: 860px; }
 .twb-project-dialog textarea,
@@ -971,20 +977,20 @@
   .twb-init-actions > button:not(.twb-init-execute) { flex: 1 1 calc(50% - 8px); }
 }
 
-/* 启用前的覆盖预检：高风险零覆盖会让质量门禁 FAIL，必须显式确认 */
+/* å¯ç”¨å‰çš„è¦†ç›–é¢„æ£€ï¼šé«˜é£Žé™©é›¶è¦†ç›–ä¼šè®©è´¨é‡é—¨ç¦ FAILï¼Œå¿…é¡»æ˜¾å¼ç¡®è®¤ */
 .twb-activate-gate { margin: 12px 0 0; padding: 11px 13px; border: 1px solid var(--twb-border); border-left: 3px solid var(--twb-warning); border-radius: 7px; background: color-mix(in srgb, var(--twb-warning) 8%, var(--twb-panel)); font-size: 12px; line-height: 1.6; }
 .twb-activate-gate.twb-blocking { border-left-color: var(--twb-danger); background: color-mix(in srgb, var(--twb-danger) 8%, var(--twb-panel)); }
 .twb-activate-gate p { margin: 0; }
 .twb-activate-gate label { display: flex; align-items: flex-start; gap: 8px; margin-top: 9px; cursor: pointer; }
 .twb-activate-gate input { flex: 0 0 auto; margin-top: 2px; accent-color: var(--twb-danger); }
 
-/* 产品文档固定双栏：页面自身不滚动，目录与正文各自滚动，滚动正文时目录与页头不动。
-   放在文件末尾，用来盖住上面 .twb-doc-layout 的 align-items: start 与 max-height 限制。 */
+/* äº§å“æ–‡æ¡£å›ºå®šåŒæ ï¼šé¡µé¢è‡ªèº«ä¸æ»šåŠ¨ï¼Œç›®å½•ä¸Žæ­£æ–‡å„è‡ªæ»šåŠ¨ï¼Œæ»šåŠ¨æ­£æ–‡æ—¶ç›®å½•ä¸Žé¡µå¤´ä¸åŠ¨ã€‚
+   æ”¾åœ¨æ–‡ä»¶æœ«å°¾ï¼Œç”¨æ¥ç›–ä½ä¸Šé¢ .twb-doc-layout çš„ align-items: start ä¸Ž max-height é™åˆ¶ã€‚ */
 .twb-page:has(.twb-doc-split) { overflow: hidden; }
 .twb-page:has(.twb-doc-split) .twb-shell { display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 0; }
 .twb-page:has(.twb-doc-split) .twb-shell > .twb-card { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
-/* 卡头不许被压矮（2026-11-01）：卡片是定高 flex 列，卡头默认 flex: 0 1 auto + min-height: 0 会被均摊收缩到
-   38px，标题下面那行说明随即溢出卡头、压到目录搜索框上。卡头按内容高度固定，收缩只发生在目录与正文上。 */
+/* å¡å¤´ä¸è®¸è¢«åŽ‹çŸ®ï¼ˆ2026-11-01ï¼‰ï¼šå¡ç‰‡æ˜¯å®šé«˜ flex åˆ—ï¼Œå¡å¤´é»˜è®¤ flex: 0 1 auto + min-height: 0 ä¼šè¢«å‡æ‘Šæ”¶ç¼©åˆ°
+   38pxï¼Œæ ‡é¢˜ä¸‹é¢é‚£è¡Œè¯´æ˜Žéšå³æº¢å‡ºå¡å¤´ã€åŽ‹åˆ°ç›®å½•æœç´¢æ¡†ä¸Šã€‚å¡å¤´æŒ‰å†…å®¹é«˜åº¦å›ºå®šï¼Œæ”¶ç¼©åªå‘ç”Ÿåœ¨ç›®å½•ä¸Žæ­£æ–‡ä¸Šã€‚ */
 .twb-page:has(.twb-doc-split) .twb-shell > .twb-card > .twb-section-head { flex: 0 0 auto; }
 .twb-doc-split { flex: 1 1 auto; display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 20px; align-items: stretch; min-height: 0; }
 .twb-doc-split > .twb-doc-tree { max-height: none; min-height: 0; overflow: auto; }
@@ -994,8 +1000,8 @@
   .twb-doc-split > .twb-doc-tree { max-height: 280px; }
 }
 
-/* 窄屏（手机/窄面板）：双栏改为上下堆叠，改由整页滚动。
-   固定双栏在窄屏会把下半部压到几十像素高，反而不可用，所以这里恢复页面滚动，只给左栏限高。 */
+/* çª„å±ï¼ˆæ‰‹æœº/çª„é¢æ¿ï¼‰ï¼šåŒæ æ”¹ä¸ºä¸Šä¸‹å †å ï¼Œæ”¹ç”±æ•´é¡µæ»šåŠ¨ã€‚
+   å›ºå®šåŒæ åœ¨çª„å±ä¼šæŠŠä¸‹åŠéƒ¨åŽ‹åˆ°å‡ ååƒç´ é«˜ï¼Œåè€Œä¸å¯ç”¨ï¼Œæ‰€ä»¥è¿™é‡Œæ¢å¤é¡µé¢æ»šåŠ¨ï¼Œåªç»™å·¦æ é™é«˜ã€‚ */
 @container workbench-viewport (max-width: 800px) {
   .twb-page:has(.twb-split), .twb-page:has(.twb-doc-split) { overflow: auto; }
   .twb-page:has(.twb-split) .twb-shell, .twb-page:has(.twb-doc-split) .twb-shell { height: auto; }
@@ -1009,43 +1015,43 @@
   .twb-doc-split > .twb-doc-body { overflow: visible; }
 }
 
-/* 卡片尺度统一（2026-10-31）：三种卡片形态（twb-card / twb-asset-section / twb-project-overview）共用文件开头
-   的一条 skin 规则与 --twb-card-* 令牌，这里补齐「散装内容」的内距，让新页面不写容器也不会贴边，也挡住
-   以后各页各写一套 padding。 */
+/* å¡ç‰‡å°ºåº¦ç»Ÿä¸€ï¼ˆ2026-10-31ï¼‰ï¼šä¸‰ç§å¡ç‰‡å½¢æ€ï¼ˆtwb-card / twb-asset-section / twb-project-overviewï¼‰å…±ç”¨æ–‡ä»¶å¼€å¤´
+   çš„ä¸€æ¡ skin è§„åˆ™ä¸Ž --twb-card-* ä»¤ç‰Œï¼Œè¿™é‡Œè¡¥é½ã€Œæ•£è£…å†…å®¹ã€çš„å†…è·ï¼Œè®©æ–°é¡µé¢ä¸å†™å®¹å™¨ä¹Ÿä¸ä¼šè´´è¾¹ï¼Œä¹ŸæŒ¡ä½
+   ä»¥åŽå„é¡µå„å†™ä¸€å¥— paddingã€‚ */
 .twb-card > :where(p, ul, ol, dl, blockquote, details):not(.twb-object):not(.twb-identity):not(.twb-check):not(.twb-asset-warnings),
 .twb-asset-section > :where(p, ul, ol, dl, blockquote, details):not(.twb-object):not(.twb-identity):not(.twb-check):not(.twb-asset-warnings),
 .twb-project-overview > :where(p, ul, ol, dl, blockquote, details):not(.twb-object):not(.twb-identity):not(.twb-check):not(.twb-asset-warnings) { margin: 0; padding: var(--twb-card-pad-y) var(--twb-card-pad-x); }
-/* 卡片内裸 div 直接子元素（字段行、按钮行、表格滚动区）也补卡内距，不再贴边。 */
+/* å¡ç‰‡å†…è£¸ div ç›´æŽ¥å­å…ƒç´ ï¼ˆå­—æ®µè¡Œã€æŒ‰é’®è¡Œã€è¡¨æ ¼æ»šåŠ¨åŒºï¼‰ä¹Ÿè¡¥å¡å†…è·ï¼Œä¸å†è´´è¾¹ã€‚ */
 .twb-card > :where(.twb-req-fields, .twb-inline-actions, .twb-table-scroll) { margin-left: var(--twb-card-pad-x); margin-right: var(--twb-card-pad-x); }
 .twb-card > .twb-req-fields { margin-top: var(--twb-card-pad-y); }
 .twb-card > .twb-inline-actions { margin-top: 12px; }
 .twb-card > .twb-table-scroll { margin-top: var(--twb-card-pad-y); margin-bottom: var(--twb-card-pad-y); }
 
-/* 自带上下的工具块作卡片直接子元素时，补左右内距即可，不再叠一层上下留白。 */
+/* è‡ªå¸¦ä¸Šä¸‹çš„å·¥å…·å—ä½œå¡ç‰‡ç›´æŽ¥å­å…ƒç´ æ—¶ï¼Œè¡¥å·¦å³å†…è·å³å¯ï¼Œä¸å†å ä¸€å±‚ä¸Šä¸‹ç•™ç™½ã€‚ */
 .twb-card > :where(.twb-credential, .twb-analysis-toolbar, .twb-impact-match, .twb-editor),
 .twb-asset-section > :where(.twb-credential, .twb-analysis-toolbar, .twb-impact-match, .twb-editor) { margin-left: var(--twb-card-pad-x); margin-right: var(--twb-card-pad-x); }
-/* 指标网格自带单元格边框，作为卡片正文时只留卡内距。 */
+/* æŒ‡æ ‡ç½‘æ ¼è‡ªå¸¦å•å…ƒæ ¼è¾¹æ¡†ï¼Œä½œä¸ºå¡ç‰‡æ­£æ–‡æ—¶åªç•™å¡å†…è·ã€‚ */
 .twb-card > .twb-overview, .twb-asset-section > .twb-overview, .twb-project-overview > .twb-overview { margin: 0; padding: var(--twb-card-pad-y) var(--twb-card-pad-x); }
 .twb-card > .twb-overview + .twb-overview, .twb-asset-section > .twb-overview + .twb-overview, .twb-project-overview > .twb-overview + .twb-overview { padding-top: 0; }
 .twb-card-body > .twb-overview { margin-bottom: 0; }
-/* 告警折叠块自带边框与内距，贴在卡片里要留边。 */
+/* å‘Šè­¦æŠ˜å å—è‡ªå¸¦è¾¹æ¡†ä¸Žå†…è·ï¼Œè´´åœ¨å¡ç‰‡é‡Œè¦ç•™è¾¹ã€‚ */
 .twb-card > .twb-asset-warnings, .twb-asset-section > .twb-asset-warnings, .twb-project-overview > .twb-asset-warnings { margin: 0 var(--twb-card-pad-x) var(--twb-card-pad-y); }
-/* 左栏也是卡片：需求列表、产品文档的左树与右卡对称，不再一边有边框一边没有。 */
+/* å·¦æ ä¹Ÿæ˜¯å¡ç‰‡ï¼šéœ€æ±‚åˆ—è¡¨ã€äº§å“æ–‡æ¡£çš„å·¦æ ‘ä¸Žå³å¡å¯¹ç§°ï¼Œä¸å†ä¸€è¾¹æœ‰è¾¹æ¡†ä¸€è¾¹æ²¡æœ‰ã€‚ */
 .twb-tree-panel { background: var(--twb-panel); border: 1px solid var(--twb-border); border-radius: var(--twb-card-radius); padding: 10px 10px 12px; }
 .twb-split > .twb-tree-panel { min-height: 0; }
-/* 产品文档双栏：目录与正文各自是卡内的一栏，留白与卡片一致。 */
+/* äº§å“æ–‡æ¡£åŒæ ï¼šç›®å½•ä¸Žæ­£æ–‡å„è‡ªæ˜¯å¡å†…çš„ä¸€æ ï¼Œç•™ç™½ä¸Žå¡ç‰‡ä¸€è‡´ã€‚ */
 .twb-doc-split > .twb-doc-tree { padding: var(--twb-card-pad-y) 10px var(--twb-card-pad-y) var(--twb-card-pad-x); }
 .twb-doc-split > .twb-doc-body { padding: var(--twb-card-pad-y) var(--twb-card-pad-x); }
-/* 折叠态：左栏收成 44px 后没有标题文字的位置，「业务模块」会被压成 4 个竖排单字并顶到折叠按钮上（M9 给
-   面板加 10px 内距后更窄），因此折叠态直接不显示标题文字，只留居中的展开按钮，面板也不横向溢出。
-   展开态标题一律单行不折行。 */
+/* æŠ˜å æ€ï¼šå·¦æ æ”¶æˆ 44px åŽæ²¡æœ‰æ ‡é¢˜æ–‡å­—çš„ä½ç½®ï¼Œã€Œä¸šåŠ¡æ¨¡å—ã€ä¼šè¢«åŽ‹æˆ 4 ä¸ªç«–æŽ’å•å­—å¹¶é¡¶åˆ°æŠ˜å æŒ‰é’®ä¸Šï¼ˆM9 ç»™
+   é¢æ¿åŠ  10px å†…è·åŽæ›´çª„ï¼‰ï¼Œå› æ­¤æŠ˜å æ€ç›´æŽ¥ä¸æ˜¾ç¤ºæ ‡é¢˜æ–‡å­—ï¼Œåªç•™å±…ä¸­çš„å±•å¼€æŒ‰é’®ï¼Œé¢æ¿ä¹Ÿä¸æ¨ªå‘æº¢å‡ºã€‚
+   å±•å¼€æ€æ ‡é¢˜ä¸€å¾‹å•è¡Œä¸æŠ˜è¡Œã€‚ */
 .twb-module-tree-collapsed .twb-tree-panel { padding: 8px 0 0; align-items: center; overflow: hidden; }
 .twb-module-tree-collapsed .twb-tree-title { width: 100%; justify-content: center; }
 .twb-module-tree-collapsed .twb-tree-title > span { display: none; }
 .twb-tree-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* 产品文档状态区（2026-11-01）：状态卡按内容高度，只有下面的浏览卡撑满剩余高度，
-   否则固定双栏会被两张卡各分一半、正文只剩几十像素。 */
+/* äº§å“æ–‡æ¡£çŠ¶æ€åŒºï¼ˆ2026-11-01ï¼‰ï¼šçŠ¶æ€å¡æŒ‰å†…å®¹é«˜åº¦ï¼Œåªæœ‰ä¸‹é¢çš„æµè§ˆå¡æ’‘æ»¡å‰©ä½™é«˜åº¦ï¼Œ
+   å¦åˆ™å›ºå®šåŒæ ä¼šè¢«ä¸¤å¼ å¡å„åˆ†ä¸€åŠã€æ­£æ–‡åªå‰©å‡ ååƒç´ ã€‚ */
 .twb-page:has(.twb-doc-split) .twb-shell > .twb-card:not(:last-child) { display: block; flex: 0 0 auto; overflow: visible; }
 .twb-product-docs-status > .twb-product-doc-spec { border-bottom: 1px solid var(--twb-border); }
 .twb-product-doc-spec > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--twb-ink); }
@@ -1074,6 +1080,6 @@
 
 
 
-/* �ֶξͽ�У�飺�����ֶα�죬�����ֶ��·�����ԭ����ҳͷ����������������������ĸ������ */
+/* ×Ö¶Î¾Í½üÐ£Ñé£º³ö´í×Ö¶Î±êºì£¬²¢ÔÚ×Ö¶ÎÏÂ·½¸ø³öÔ­Òò£»ÓëÒ³Í·ºá·ù»¥²¹£¬²»ÓÃÀ´»ØÕÒÊÇÄÄ¸öÊäÈë¿ò¡£ */
 .twb-field-error { color: var(--twb-danger); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .twb-field input[aria-invalid='true'], .twb-field select[aria-invalid='true'], .twb-field textarea[aria-invalid='true'] { border-color: color-mix(in srgb, var(--twb-danger) 55%, var(--twb-border)); }

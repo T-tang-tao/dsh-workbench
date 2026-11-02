@@ -57,7 +57,7 @@ def requirement(requirement_id: str, module_id: str) -> dict:
 def module_project(tmp_path: Path, requirement_row: dict) -> Path:
     return write_project(
         tmp_path,
-        [{"module_id": "项目管理", "name": "项目管理", "docs": "docs/功能模块/02-项目管理", "status": "draft"}],
+        [{"module_id": "项目管理", "name": "项目管理", "docs": "docs/功能模块/项目管理", "status": "draft"}],
         [requirement_row],
     )
 
@@ -81,8 +81,8 @@ def test_nested_module_path_matches_and_parent_can_group(tmp_path):
     project = write_project(
         tmp_path,
         [
-            {"module_id": "项目管理", "name": "项目管理", "docs": "docs/功能模块/02-项目管理", "status": "draft"},
-            {"module_id": "项目管理/需求管理", "name": "需求管理", "docs": "docs/功能模块/02-项目管理/需求管理", "status": "draft"},
+            {"module_id": "项目管理", "name": "项目管理", "docs": "docs/功能模块/项目管理", "status": "draft"},
+            {"module_id": "项目管理/需求管理", "name": "需求管理", "docs": "docs/功能模块/项目管理/需求管理", "status": "draft"},
         ],
         [requirement("DEMO-PM-001", "项目管理/需求管理")],
     )
@@ -96,7 +96,7 @@ def test_nested_module_path_matches_and_parent_can_group(tmp_path):
 def test_flat_module_still_passes(tmp_path):
     project = write_project(
         tmp_path,
-        [{"module_id": "网关", "name": "网关与鉴权", "docs": "docs/功能模块/01-网关", "status": "draft"}],
+        [{"module_id": "网关", "name": "网关与鉴权", "docs": "docs/功能模块/网关", "status": "draft"}],
         [requirement("DEMO-GATEWAY-001", "网关")],
     )
     result = run_lint(project)
@@ -104,12 +104,36 @@ def test_flat_module_still_passes(tmp_path):
     assert "[R10]" not in result.stdout
 
 
+def test_numeric_prefix_in_module_directory_fails(tmp_path):
+    project = write_project(
+        tmp_path,
+        [{"module_id": "网关", "name": "网关与鉴权", "docs": "docs/功能模块/01-网关", "status": "draft"}],
+        [requirement("DEMO-GATEWAY-001", "网关")],
+    )
+    result = run_lint(project)
+    assert result.returncode == 1
+    assert "[R10]" in result.stdout
+    assert "与模块 ID 不一致" in result.stdout
+
+
+def test_numeric_prefix_in_module_id_fails(tmp_path):
+    project = write_project(
+        tmp_path,
+        [{"module_id": "01-网关", "name": "网关与鉴权", "docs": "docs/功能模块/01-网关", "status": "draft"}],
+        [requirement("DEMO-GATEWAY-001", "01-网关")],
+    )
+    result = run_lint(project)
+    assert result.returncode == 1
+    assert "[R10]" in result.stdout
+    assert "数字前缀" in result.stdout
+
+
 def test_nested_module_directory_mismatch_fails(tmp_path):
     project = write_project(
         tmp_path,
         [
-            {"module_id": "项目管理", "name": "项目管理", "docs": "docs/功能模块/02-项目管理", "status": "draft"},
-            {"module_id": "项目管理/需求管理", "name": "需求管理", "docs": "docs/功能模块/02-项目管理/方案审阅", "status": "draft"},
+            {"module_id": "项目管理", "name": "项目管理", "docs": "docs/功能模块/项目管理", "status": "draft"},
+            {"module_id": "项目管理/需求管理", "name": "需求管理", "docs": "docs/功能模块/项目管理/方案审阅", "status": "draft"},
         ],
         [requirement("DEMO-PM-001", "项目管理/需求管理")],
     )
@@ -123,8 +147,8 @@ def test_empty_module_segment_fails(tmp_path):
     project = write_project(
         tmp_path,
         [
-            {"module_id": "项目管理", "name": "项目管理", "docs": "docs/功能模块/02-项目管理", "status": "draft"},
-            {"module_id": "项目管理//需求管理", "name": "需求管理", "docs": "docs/功能模块/02-项目管理/需求管理", "status": "draft"},
+            {"module_id": "项目管理", "name": "项目管理", "docs": "docs/功能模块/项目管理", "status": "draft"},
+            {"module_id": "项目管理//需求管理", "name": "需求管理", "docs": "docs/功能模块/项目管理/需求管理", "status": "draft"},
         ],
         [requirement("DEMO-PM-001", "项目管理//需求管理")],
     )
@@ -138,8 +162,8 @@ def test_declared_child_without_requirement_fails(tmp_path):
     project = write_project(
         tmp_path,
         [
-            {"module_id": "项目管理", "name": "项目管理", "docs": "docs/功能模块/02-项目管理", "status": "draft"},
-            {"module_id": "项目管理/需求管理", "name": "需求管理", "docs": "docs/功能模块/02-项目管理/需求管理", "status": "draft"},
+            {"module_id": "项目管理", "name": "项目管理", "docs": "docs/功能模块/项目管理", "status": "draft"},
+            {"module_id": "项目管理/需求管理", "name": "需求管理", "docs": "docs/功能模块/项目管理/需求管理", "status": "draft"},
         ],
         [requirement("DEMO-PM-001", "项目管理")],
     )

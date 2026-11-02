@@ -6,7 +6,7 @@ updated: 2026-10-31
 status: draft
 ---
 
-# 03 工作驾驶舱
+# 工作驾驶舱
 
 模块 ID：`工作驾驶舱`（顶层模块，无子模块）。状态：draft，尚未评审进入基线。
 需求台账见 [requirements.yaml](../requirements.yaml)，模块索引见 [功能模块 README](../README.md)。

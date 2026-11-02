@@ -769,6 +769,18 @@ describe('shared workbench read model', () => {
     expect(await store.updateProposalStatus('PROP-1', 'accepted', ['R-1'])).toBe(true)
     expect(request).toHaveBeenCalledWith({ projectId: 'a', proposalId: 'PROP-1', status: 'accepted', linkedRequirementIds: ['R-1'] })
   })
+  it('revises a proposal body then drops the cached asset snapshot', async () => {
+    const request = vi.fn(() => ok({ proposalId: 'PROP-1' }))
+    const { store, calls } = fixture({ reviseProposal: request as unknown as WorkbenchRemote['reviseProposal'] })
+    await store.loadWorkspace(); await store.loadAssets()
+    expect(calls.assets).toBe(1)
+    expect(await store.reviseProposal('PROP-1', { plan: '补齐结算拆分步骤', summary: '补齐步骤' })).toBe(true)
+    // 只提交实际变化的字段；项目与方案 id 由 store 补齐，页面不重复传。
+    expect(request).toHaveBeenCalledWith({ projectId: 'a', proposalId: 'PROP-1', plan: '补齐结算拆分步骤', summary: '补齐步骤' })
+    expect(store.getSnapshot().notice).toContain('方案正文已修订')
+    await store.loadAssets()
+    expect(calls.assets).toBeGreaterThan(1)
+  })
   it('loads project context without collecting pytest or scanning history', async () => {
     const { store, calls } = fixture()
     await store.loadWorkspace()

@@ -638,3 +638,17 @@ def test_migrate_stores_workspace_relative_paths(workspace, tmp_path):
     assert stored == "managed/billing", data
     if isinstance(entry, dict):
         assert entry.get("enabled") is True, "迁移必须保留原有登记结构"
+
+
+def test_broken_registration_is_skipped_and_disclosed(workspace):
+    """一个登记项坏掉不能让整张项目清单失效：跳过并点名，其他项目照常可用。"""
+    rc, created = create(workspace)
+    assert rc == 0, created
+    data = yaml.safe_load((workspace / "DEV_WORKSPACE.yaml").read_text(encoding="utf-8"))
+    data["projects"]["ghost"] = {"path": "ghost/workspace", "enabled": True}
+    (workspace / "DEV_WORKSPACE.yaml").write_text(
+        yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    view = workspace_view(workspace)
+    assert [row["id"] for row in view["projects"]] == ["billing"]
+    assert len(view["warnings"]) == 1
+    assert "ghost" in view["warnings"][0] and "已跳过" in view["warnings"][0]

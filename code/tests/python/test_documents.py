@@ -98,3 +98,18 @@ def test_truncates_documents_over_the_read_limit(tmp_path):
     finally:
         documents.MAX_DOCUMENT_BYTES = monkey
     assert view["truncated"] is True and len(view["content"]) <= 300
+
+
+def test_frontmatter_title_wins_over_heading_and_body_title_lines(tmp_path):
+    """frontmatter 的 title 是文档自报名，优先于一级标题；正文里的 title: 不算元数据。"""
+    from dev_workbench.documents import list_documents
+    workspace = fixtures(tmp_path)
+    project = tmp_path / "外部 project"
+    # CRLF + 只有 frontmatter title、没有一级标题：读盘保留 \\r，标题仍必须取到
+    (project / "docs/功能模块/01-示例模块/产品文档.md").write_bytes(
+        "---\r\ntitle: 示例模块产品文档\r\ntype: product-document\r\n---\r\n\r\n正文\r\n".encode("utf-8"))
+    # frontmatter 无 title，正文里出现 title: 行：不得被当成元数据
+    (project / "docs/正文标题.md").write_text("# 真正标题\n\ntitle: 假标题\n", encoding="utf-8")
+    by_path = {item["path"]: item for item in list_documents(resolve(workspace, tmp_path))["documents"]}
+    assert by_path["docs/功能模块/01-示例模块/产品文档.md"]["title"] == "示例模块产品文档"
+    assert by_path["docs/正文标题.md"]["title"] == "真正标题"

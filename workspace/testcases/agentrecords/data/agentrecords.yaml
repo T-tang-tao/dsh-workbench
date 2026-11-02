@@ -1,5 +1,5 @@
 meta:
-  module: Agent 执行记录
+  module: 执行记录
 cases:
 - case_id: DEV_WORKBENCH_exec_001_manual_01
   title: Agent 执行记录只展示工作台 Agent 的项目初始化与任务

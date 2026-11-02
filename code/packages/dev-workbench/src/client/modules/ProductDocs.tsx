@@ -81,15 +81,29 @@ export function firstProductDocHandoff(requirements: readonly RequirementRow[]):
 
 /**
  * 文档显示名：台账没写 H1 时后端的标题会退化成文件名（两份模块文档都叫「产品文档」），
- * 页面补上所在目录（去掉 NN- 序号前缀）作为限定语，保证左侧文档树里的同名文档可区分。
+ * 页面补上所在目录作为限定语，保证左侧文档树里的同名文档可区分。
  */
 export function documentDisplayTitle(title: string, path: string): string {
   const parts = path.split('/')
   const stem = (parts[parts.length - 1] || '').replace(/\.[^.]+$/, '')
   const name = (title || '').trim() || stem
   if (name !== stem) return name
-  const folder = (parts[parts.length - 2] || '').replace(/^\d+\s*[-_.、]\s*/, '')
+  // 新规范的模块目录不带序号前缀；旧项目仍是 01-需求管理，显示名按人读名去掉前缀。
+  const folder = (parts[parts.length - 2] || '').trim().replace(/^\d+\s*[-_.、]\s*/, '')
   return folder && folder !== name ? `${name}（${folder}）` : name
+}
+
+/**
+ * 面包屑：模块文档显示「父模块 › 子模块 › 文件名」，非模块文档归「项目文档」。
+ * 页面不把磁盘路径原样露在标题下——路径是实现细节，人读的是模块层级。
+ */
+export function documentBreadcrumb(path: string): string[] {
+  const segments = path.split('/').filter(Boolean)
+  if (!segments.length) return []
+  const name = segments.pop() as string
+  const moduleRoot = ['docs', '功能模块']
+  if (moduleRoot.every((segment, index) => segments[index] === segment)) return [...segments.slice(moduleRoot.length), name]
+  return ['项目文档', ...(segments[0] === 'docs' ? segments.slice(1) : segments), name]
 }
 
 /** 浏览项目产品文档与模块说明：页面只呈现文档本身，状态机检与规范骨架不进入界面。 */
@@ -108,25 +122,44 @@ export function ProductDocs({ store, state, onAgent }: ModuleProps) {
     if (!keyword) return documents
     return documents.filter(item => item.path.toLowerCase().includes(keyword) || item.title.toLowerCase().includes(keyword) || item.module.toLowerCase().includes(keyword))
   }, [documents, query])
+  // 模块 ID → 人读名与顺序：树里显示 name，顺序取 requirements.yaml 的 modules 数组顺序（不靠目录名前缀）。
+  const moduleMeta = useMemo(() => {
+    const map = new Map<string, { label: string; order: number }>()
+    ;(view?.modules || []).forEach((module, index) => { map.set(module.moduleId, { label: module.name || module.moduleId, order: index }) })
+    return map
+  }, [view])
   const groups = useMemo(() => {
-    const roots = new Map<string, { docs: typeof filtered; subs: Map<string, typeof filtered> }>()
+    const PROJECT_DOCS_GROUP = '项目文档'
+    const roots = new Map<string, { label: string; order: number; docs: typeof filtered; subs: Map<string, typeof filtered> }>()
     for (const item of filtered) {
-      const key = (item.module || 'docs').trim()
-      const slash = key.indexOf('/')
-      const top = slash === -1 ? key : key.slice(0, slash)
-      const sub = slash === -1 ? '' : key.slice(slash + 1).trim()
-      let root = roots.get(top)
-      if (!root) { root = { docs: [], subs: new Map() }; roots.set(top, root) }
-      if (!sub) root.docs.push(item)
+      const moduleId = (item.module || '').trim()
+      const slash = moduleId.indexOf('/')
+      const top = slash === -1 ? moduleId : moduleId.slice(0, slash)
+      const sub = slash === -1 ? '' : moduleId.slice(slash + 1).trim()
+      // 只有声明过的模块才单独成组；其余文档（docs/、根级说明）统一归「项目文档」，不把 docs 这类实现路径当组名。
+      const meta = top ? moduleMeta.get(top) : undefined
+      const key = meta ? top : PROJECT_DOCS_GROUP
+      let root = roots.get(key)
+      if (!root) {
+        root = { label: meta?.label || PROJECT_DOCS_GROUP, order: meta ? meta.order : Number.MAX_SAFE_INTEGER, docs: [], subs: new Map() }
+        roots.set(key, root)
+      }
+      if (!sub || !meta) root.docs.push(item)
       else { const list = root.subs.get(sub) || []; list.push(item); root.subs.set(sub, list) }
     }
     const sortDocs = (list: typeof filtered): typeof filtered => [...list].sort((left, right) => left.path.localeCompare(right.path, 'zh-CN'))
-    return [...roots.entries()].sort((left, right) => left[0].localeCompare(right[0], 'zh-CN')).map(([name, root]) => ({
-      name,
-      docs: sortDocs(root.docs),
-      children: [...root.subs.entries()].sort((left, right) => left[0].localeCompare(right[0], 'zh-CN')).map(([sub, docs]) => ({ name: sub, docs: sortDocs(docs) })),
-    }))
-  }, [filtered])
+    const orderOf = (parent: string, sub: string): number => moduleMeta.get(`${parent}/${sub}`)?.order ?? Number.MAX_SAFE_INTEGER
+    return [...roots.entries()]
+      .sort((left, right) => left[1].order - right[1].order || left[1].label.localeCompare(right[1].label, 'zh-CN'))
+      .map(([key, root]) => ({
+        key,
+        name: root.label,
+        docs: sortDocs(root.docs),
+        children: [...root.subs.entries()]
+          .sort((left, right) => orderOf(key, left[0]) - orderOf(key, right[0]) || left[0].localeCompare(right[0], 'zh-CN'))
+          .map(([sub, docs]) => ({ key: sub, name: moduleMeta.get(`${key}/${sub}`)?.label || sub, docs: sortDocs(docs) })),
+      }))
+  }, [filtered, moduleMeta])
   const open = (path: string): void => { void store.readDocument(path) }
   const isDocOpen = (key: string): boolean => !collapsed[key]
   const toggleDoc = (key: string): void => setCollapsed(previous => ({ ...previous, [key]: !previous[key] }))
@@ -150,11 +183,11 @@ export function ProductDocs({ store, state, onAgent }: ModuleProps) {
     <section className="twb-card"><div className="twb-section-head"><div><h2><FileText size={18} />产品文档</h2><p className="twb-muted">浏览项目产品文档与模块说明。</p></div><div className="twb-flags">{pristine && <button className="twb-primary" onClick={() => onAgent(firstProductDocHandoff(requirements))}>按模板写第一份产品文档</button>}<button disabled={state.loading.includes('documents')} onClick={() => { void store.loadDocuments(true) }}><RefreshCw size={14} />刷新文档</button><button disabled={!documents.length} onClick={() => onAgent({ preset: 'requirement-engineer', productDoc: true, objective: '梳理项目产品文档与模块 README，指出与当前需求列表不一致或缺失的部分', sources: documents.slice(0, 30).map(item => item.path), expected: ['读取真实文档内容，按模块列出结构、术语与既有约束', '对照需求列表与功能用例，指出文档缺口、过期表述与冲突', '给出补充或修订建议；未经确认不要修改文档'] })}><Bot size={15} />交给 Agent 梳理文档</button></div></div>
       {!state.documents && state.loading.includes('documents') ? <Loading label="正在读取项目文档…" /> : !documents.length ? <Empty title="当前未找到产品文档"><p>{state.documents?.warnings.join('；') || '项目内暂未发现可浏览的 Markdown 文档。'}</p><div className="twb-empty-actions"><button className="twb-primary" onClick={() => onAgent(firstProductDocHandoff(requirements))}>按模板写第一份产品文档</button></div></Empty> : <div className="twb-doc-layout twb-doc-split">
         <aside className="twb-doc-tree"><label className="twb-search"><input aria-label="搜索文档" value={query} placeholder="搜索标题或路径" onChange={event => setQuery(event.target.value)} /></label>
-          {groups.map(root => <div className="twb-doc-group" key={root.name}><button type="button" className="twb-doc-branch" aria-expanded={isDocOpen(root.name)} onClick={() => toggleDoc(root.name)}><ChevronRight size={13} className={isDocOpen(root.name) ? 'twb-doc-chevron twb-doc-chevron-open' : 'twb-doc-chevron'} /><span>{root.name}</span><small>{root.docs.length + root.children.reduce((count, child) => count + child.docs.length, 0)}</small></button>{isDocOpen(root.name) && <>{!!root.docs.length && <ul>{root.docs.map(renderDoc)}</ul>}{root.children.map(child => { const childKey = `${root.name}/${child.name}`; return <div className="twb-doc-subgroup" key={childKey}><button type="button" className="twb-doc-branch twb-doc-branch-sub" aria-expanded={isDocOpen(childKey)} onClick={() => toggleDoc(childKey)}><ChevronRight size={13} className={isDocOpen(childKey) ? 'twb-doc-chevron twb-doc-chevron-open' : 'twb-doc-chevron'} /><span>{child.name}</span><small>{child.docs.length}</small></button>{isDocOpen(childKey) && <ul>{child.docs.map(renderDoc)}</ul>}</div>})}</>}</div>)}
+          {groups.map(root => <div className="twb-doc-group" key={root.key}><button type="button" className="twb-doc-branch" aria-expanded={isDocOpen(root.key)} onClick={() => toggleDoc(root.key)}><ChevronRight size={13} className={isDocOpen(root.key) ? 'twb-doc-chevron twb-doc-chevron-open' : 'twb-doc-chevron'} /><span>{root.name}</span><small>{root.docs.length + root.children.reduce((count, child) => count + child.docs.length, 0)}</small></button>{isDocOpen(root.key) && <>{!!root.docs.length && <ul>{root.docs.map(renderDoc)}</ul>}{root.children.map(child => { const childKey = `${root.key}/${child.key}`; return <div className="twb-doc-subgroup" key={childKey}><button type="button" className="twb-doc-branch twb-doc-branch-sub" aria-expanded={isDocOpen(childKey)} onClick={() => toggleDoc(childKey)}><ChevronRight size={13} className={isDocOpen(childKey) ? 'twb-doc-chevron twb-doc-chevron-open' : 'twb-doc-chevron'} /><span>{child.name}</span><small>{child.docs.length}</small></button>{isDocOpen(childKey) && <ul>{child.docs.map(renderDoc)}</ul>}</div>})}</>}</div>)}
           {!filtered.length && <p className="twb-muted">没有匹配的文档。</p>}
           {!!state.documents?.errors.length && <details className="twb-asset-warnings"><summary>文档提示 ({state.documents.errors.length})</summary>{state.documents.errors.map((message, index) => <p key={index}>{message}</p>)}</details>}
         </aside>
-        <article className="twb-doc-body">{!current ? <Empty title="选择左侧文档开始阅读"><p>文档内容将在这里显示。</p></Empty> : state.loading.includes('document') && !current.content ? <Loading label="正在读取文档…" /> : <><header className="twb-doc-head"><h3>{documentDisplayTitle(current.title, current.path)}</h3><p className="twb-muted"><code>{current.path}</code> · {Math.max(1, Math.round(current.bytes / 1024))} KiB</p>{current.truncated && <p className="twb-muted">文档较大，当前显示部分内容。</p>}<div className="twb-inline-actions">{currentModule && currentAction && <button className="twb-link" disabled={currentAction.disabled} onClick={() => onAgent(productDocHandoff(currentModule, requirements))}><Bot size={13} />{currentAction.label}</button>}<button className="twb-link" onClick={() => onAgent({ objective: `基于文档 ${current.path} 评估对现有需求与用例的影响`, sources: [current.path], expected: ['读取该文档全文，提炼约束、术语与验收要点', '对照需求列表与功能用例，指出受影响的条目', '给出可执行建议；未经确认不修改文档与需求'] })}><Bot size={13} />评估影响</button><button className="twb-link" onClick={() => store.closeDocument()}>关闭</button></div></header><Markdown content={current.content} dedupeTitle={current.title} /></>}</article>
+        <article className="twb-doc-body">{!current ? <Empty title="选择左侧文档开始阅读"><p>文档内容将在这里显示。</p></Empty> : state.loading.includes('document') && !current.content ? <Loading label="正在读取文档…" /> : <><header className="twb-doc-head"><h3>{documentDisplayTitle(current.title, current.path)}</h3><p className="twb-muted"><span className="twb-doc-breadcrumb">{documentBreadcrumb(current.path).join(' › ')}</span> · {Math.max(1, Math.round(current.bytes / 1024))} KiB</p>{current.truncated && <p className="twb-muted">文档较大，当前显示部分内容。</p>}<div className="twb-inline-actions">{currentModule && currentAction && <button className="twb-link" disabled={currentAction.disabled} onClick={() => onAgent(productDocHandoff(currentModule, requirements))}><Bot size={13} />{currentAction.label}</button>}<button className="twb-link" onClick={() => onAgent({ objective: `基于文档 ${current.path} 评估对现有需求与用例的影响`, sources: [current.path], expected: ['读取该文档全文，提炼约束、术语与验收要点', '对照需求列表与功能用例，指出受影响的条目', '给出可执行建议；未经确认不修改文档与需求'] })}><Bot size={13} />评估影响</button><button className="twb-link" onClick={() => store.closeDocument()}>关闭</button></div></header><Markdown content={current.content} dedupeTitle={current.title} /></>}</article>
       </div>}
     </section>
   </>

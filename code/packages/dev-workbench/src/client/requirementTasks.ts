@@ -182,7 +182,7 @@ export function moduleManageTask(input: ModuleManageInput): Pick<AgentContext, '
     objective: `在${input.parentId ? `父模块「${input.parentId}」下` : '根模块下'}新增子模块「${input.name}」`,
     expected: [
       '先读项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 与现有模块/需求清单，确认目标路径、目录和命名',
-      '模块 ID 用中文业务名，可用 / 分层；顶层目录 NN-<模块名>，子模块目录名等于路径段，去掉顶层数字前缀后的相对路径必须等于 module_id',
+      '模块 ID 用中文业务名，可用 / 分层、不带数字前缀；目录为 docs/功能模块/<module_id 路径段>，末段必须逐段等于 module_id',
       '同步 requirements.yaml 的 modules、模块索引表与新目录 README；父模块可只做分组，也可以有自己的需求',
       '第一轮只给模块维护方案（目标、影响文件、目录与索引变更、迁移步骤），用户确认后再落盘',
       '不得修改或删除 active 需求正文；新增需求一律 draft；完成后运行 audit 与 lint-requirements.py，errors 为空且无 FAIL',

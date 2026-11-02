@@ -42,12 +42,18 @@ export function ProjectConfig({ store, state, navigate, form }: ModuleProps & { 
   // 项目约定（README.md / AGENTS.md / 产品文档模板）只在后端投影了结果且判定不齐备时提示。
   const conventions = projectView?.conventions
   const missingConventions = conventions && !conventions.ok ? conventions : undefined
+  // 登记失败的项目不会出现在 projects 里，但原因必须能在设置页逐条读到。
+  const registrationWarnings = workspace?.warnings || []
   return <div className="twb-module">
     {missingConventions && <section className="twb-card twb-conventions-hint" aria-label="项目约定未初始化">
       <div className="twb-section-head"><div><h2><Wrench size={18} />项目约定未初始化</h2><p className="twb-muted">该项目尚未启用项目约定（不影响工作台内使用）；需要外部 Agent（Codex / Claude）按项目规则协作时，再补齐 README.md、AGENTS.md 与产品文档模板。新建项目会自动写入这三份文件。</p></div></div>
       {missingConventions.missing.length
         ? <><p className="twb-muted">缺少以下文件：</p><ul className="twb-plain-list">{missingConventions.missing.map(path => <li key={path}><code>{path}</code></li>)}</ul></>
         : <p className="twb-muted">三份约定文件尚未检查完整，刷新项目设置后重试。</p>}
+    </section>}
+    {!!registrationWarnings.length && <section className="twb-card" aria-label="项目登记异常">
+      <div className="twb-section-head"><div><h2><Wrench size={18} />项目登记异常</h2><p className="twb-muted">工作区登记了这些项目但读取失败，已从项目清单跳过；修正目录或项目清单后刷新即可恢复，其他项目不受影响。</p></div></div>
+      <ul className="twb-plain-list">{registrationWarnings.map(message => <li key={message}>{message}</li>)}</ul>
     </section>}
     <section className="twb-card"><div className="twb-section-head"><div><h2><Settings2 size={18} />项目数据与 Python 解释器</h2><p className="twb-muted">设置项目数据与测试运行环境。</p></div></div>
       <ConnectionSettings form={form} resolvedRoot={workspace?.workspaceRoot} probe={command => store.probeExecutable(command)} onSaved={() => { void store.loadWorkspace(true) }} />

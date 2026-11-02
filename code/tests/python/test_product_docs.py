@@ -24,7 +24,7 @@ CLI = RUNTIME / "dev_workbench/cli.py"
 LINT = Path(__file__).resolve().parents[2] / "tools/lint-product-docs.py"
 
 MODULE_ID = "网关"
-MODULE_DIR = "docs/功能模块/01-网关"
+MODULE_DIR = "docs/功能模块/网关"
 
 SECTIONS: tuple[tuple[str, str], ...] = (
     ("背景与问题", "网关只校验 token 是否存在，未校验签名与有效期。"),
@@ -149,8 +149,8 @@ def test_missing_document_reports_pd1(workspace):
 
     assert data["available"] is True and data["errors"] == []
     assert row["moduleId"] == MODULE_ID and row["name"] == "网关与鉴权"
-    assert row["readmePath"] == "docs/功能模块/01-网关/README.md"
-    assert row["docPath"] == "docs/功能模块/01-网关/产品文档.md"
+    assert row["readmePath"] == "docs/功能模块/网关/README.md"
+    assert row["docPath"] == "docs/功能模块/网关/产品文档.md"
     assert row["exists"] is False and row["state"] == "missing"
     assert codes(row) == ["PD1"] and row["issues"][0]["level"] == "warning"
     assert data["summary"] == {"modules": 1, "ok": 0, "draft": 0, "stale": 0, "missing": 1, "invalid": 0}
@@ -883,7 +883,7 @@ def test_cli_exits_one_on_error_and_zero_otherwise(workspace):
     write_doc(workspace, document())
     code, payload, _ = product_docs_cli(workspace)
     assert code == 0 and payload["modules"][0]["state"] == "ok"
-    assert payload["modules"][0]["docPath"] == "docs/功能模块/01-网关/产品文档.md"
+    assert payload["modules"][0]["docPath"] == "docs/功能模块/网关/产品文档.md"
 
 
 def test_cli_json_is_the_projection_and_text_mode_is_human_readable(workspace):

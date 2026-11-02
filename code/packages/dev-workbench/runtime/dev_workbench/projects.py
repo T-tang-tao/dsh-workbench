@@ -207,16 +207,23 @@ def _view(path, data):
     from dev_workbench import RUNTIME_ROOT
     import sys
     rows = []
+    warnings = []
     for key, directory in _registrations(path, data).items():
         item = data["projects"][key]
         if isinstance(item, dict) and item.get("enabled") is False:
             continue
-        context = project_context(directory, workspace_root=path.parent)
-        if context.project_id != key:
-            raise ValueError(f"Workspace project ID {key} differs from manifest ID {context.project_id}")
+        # 一个登记项坏掉不能让整张项目清单失效：跳过它并在 warnings 里点名披露，
+        # 其他项目照常可切换；否则目录被删或清单损坏会把用户挡在工作台外面。
+        try:
+            context = project_context(directory, workspace_root=path.parent)
+            if context.project_id != key:
+                raise ValueError(f"清单 project.id {context.project_id} 与登记 ID 不一致")
+        except Exception as error:  # noqa: BLE001 - 原样披露原因，不把异常类型丢给用户
+            warnings.append(f"项目 {key} 无法读取，已跳过：{error}")
+            continue
         rows.append(project_row(context))
     return {"configured": True, "workspaceRoot": str(path.parent), "pythonExecutable": sys.executable,
-            "runtimeRoot": str(RUNTIME_ROOT), "projects": rows, "message": "",
+            "runtimeRoot": str(RUNTIME_ROOT), "projects": rows, "message": "", "warnings": warnings,
             "projectsRoot": data.get("projectsRoot") or "", "defaultProjectId": data.get("defaultProjectId") or ""}
 
 

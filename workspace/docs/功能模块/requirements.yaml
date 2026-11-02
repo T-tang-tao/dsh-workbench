@@ -9,7 +9,10 @@
 #   modules 声明 项目管理（父）、项目管理/需求管理、项目管理/方案审阅、
 #   项目管理/问题反馈、项目管理/文件管理。原 6 条 REQ 只改归属，ID/AC/状态不变；
 #   新增 PM-001..PM-007 覆盖模块总览与其余三个子模块。子模块目录为
-#   docs/功能模块/02-项目管理/<子模块>，父模块 README 保留产品总览。
+#   docs/功能模块/项目管理/<子模块>，父模块 README 保留产品总览。
+# 2026-11-02：模块目录去掉数字序号前缀，模块顺序改由本文件 modules 数组决定；
+#   Agent 执行记录 的 module_id 改为 执行记录（name 保留人读名），doc_id 改为
+#   PD-<module_id 把 / 换成 ->-001。
 #
 # 状态口径（2026-10-23 起）：
 #   draft —— 已登记、未评审。完整展示，但默认不进覆盖率分母。
@@ -23,35 +26,35 @@
 modules:
   - module_id: 网关
     name: 网关与鉴权
-    docs: docs/功能模块/01-网关
+    docs: docs/功能模块/网关
     status: active
   - module_id: 项目管理
     name: 项目管理
-    docs: docs/功能模块/02-项目管理
+    docs: docs/功能模块/项目管理
     status: draft
   - module_id: 项目管理/需求管理
     name: 需求管理
-    docs: docs/功能模块/02-项目管理/需求管理
+    docs: docs/功能模块/项目管理/需求管理
     status: draft
   - module_id: 项目管理/方案审阅
     name: 方案审阅
-    docs: docs/功能模块/02-项目管理/方案审阅
+    docs: docs/功能模块/项目管理/方案审阅
     status: draft
   - module_id: 项目管理/问题反馈
     name: 问题反馈
-    docs: docs/功能模块/02-项目管理/问题反馈
+    docs: docs/功能模块/项目管理/问题反馈
     status: draft
   - module_id: 项目管理/文件管理
     name: 文件管理
-    docs: docs/功能模块/02-项目管理/文件管理
+    docs: docs/功能模块/项目管理/文件管理
     status: draft
   - module_id: 工作驾驶舱
     name: 工作驾驶舱
-    docs: docs/功能模块/03-工作驾驶舱
+    docs: docs/功能模块/工作驾驶舱
     status: draft
-  - module_id: Agent 执行记录
+  - module_id: 执行记录
     name: Agent 执行记录
-    docs: docs/功能模块/04-Agent 执行记录
+    docs: docs/功能模块/执行记录
     status: draft
 
 # 变更流水（changes）：每次写台账追加一条，不修改历史条目。
@@ -1109,7 +1112,7 @@ requirements:
 
   - requirement_id: DEV_WORKBENCH-EXEC-001
     title: Agent 执行记录只展示工作台 Agent 的项目初始化与任务
-    module_id: Agent 执行记录
+    module_id: 执行记录
     priority: P1
     risk: medium
     status: draft

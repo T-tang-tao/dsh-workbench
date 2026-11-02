@@ -55,7 +55,7 @@ dsh-workbench/
 
 不在工作台里（用 Codex / Claude 直接打开本仓库）时按本节落文件；完整说明与自检命令见 [README.md](README.md) 的「项目约定（不在工作台时怎么改）」，本节只留硬规则。
 
-1. **文件落位**：需求台账 `workspace/docs/功能模块/requirements.yaml`；单条需求正文与该模块评审表 `workspace/docs/功能模块/NN-<模块名>/README.md`；产品文档 `workspace/docs/功能模块/NN-<模块名>/产品文档.md`；功能用例 `同目录/功能用例.csv`；证据 `workspace/reports/**`；项目上下文 `workspace/docs/PROJECT.md`。`code/` 只放源码与插件规格。
+1. **文件落位**：需求台账 `workspace/docs/功能模块/requirements.yaml`；单条需求正文与该模块评审表 `workspace/docs/功能模块/<module_id>/README.md`；产品文档 `workspace/docs/功能模块/<module_id>/产品文档.md`；功能用例 `同目录/功能用例.csv`；证据 `workspace/reports/**`；项目上下文 `workspace/docs/PROJECT.md`。`code/` 只放源码与插件规格。
 2. **需求**：新建一律 `status: draft`，模块 README 按八段写（背景与问题 / 目标与非目标 / 用户与场景 / 行为规则 / 验收标准 / 边界与异常 / 非功能 / 依赖、风险与待确认），AC 写「给定…当…则…」。`active` 正文冻结，评审记录写模块 README 的「评审表」。
 3. **产品文档**：抄 [workspace/docs/产品文档模板.md](workspace/docs/产品文档模板.md) 的 12 章骨架，标题 `## <序号>. <标题>` 不改名不增删；第 8 章 A（角色 × 对象 × 操作）/ B（数据范围）/ C（越权与失败行为）三表都要有数据行；条目带「来源需求」；只写当前状态。
 4. **状态只能人推进**：不得把需求改成 `active`，不得改已 `active` 的需求正文与 AC，不得声称「已评审 / 已评审通过」。产品文档的 `version` / `updated` / 变更记录由改动人维护，`status` 只能由人改成 `active`。

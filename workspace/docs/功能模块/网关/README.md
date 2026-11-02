@@ -6,7 +6,7 @@ updated: 2026-10-23
 status: active
 ---
 
-# 01 网关与鉴权
+# 网关与鉴权
 
 模块 ID `网关`，状态 active。四条需求均来自 2026-10-22 对运行实例的实测，
 机器台账见 [requirements.yaml](../requirements.yaml)。
