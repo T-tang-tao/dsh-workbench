@@ -1,0 +1,52 @@
+{
+  "status": "ready",
+  "passed": true,
+  "probe_requested": true,
+  "probe_executed": true,
+  "probe_verified": true,
+  "verified_at": "2026-11-02T03:54:21.964973+00:00",
+  "generated_at": "2026-11-02T03:54:21.964973+00:00",
+  "config_fingerprint": "3ea6a9ddf237763f291570b1d4c15133fa0b274696c14bbbab4c747757cc578e",
+  "missing_variables": [],
+  "checks": [
+    {
+      "name": "http.base_url",
+      "category": "configuration",
+      "passed": true,
+      "detail": "有效 HTTP 地址"
+    },
+    {
+      "name": "http.probe.contract",
+      "category": "configuration",
+      "passed": true,
+      "detail": "只读探活契约有效"
+    },
+    {
+      "name": "http.reachable",
+      "passed": true,
+      "detail": "status=401 (expected 401)",
+      "deprecated": false,
+      "contract": {
+        "method": "GET",
+        "url": "http://127.0.0.1:3094/",
+        "timeout": 5.0,
+        "expected_status": [
+          401
+        ]
+      },
+      "request": {
+        "method": "GET",
+        "url": "http://127.0.0.1:3094/",
+        "timeout": 5.0,
+        "expected_status": [
+          401
+        ]
+      },
+      "category": "service"
+    }
+  ],
+  "run_id": "dsh-workbench-api-20261102-115419-280760-04f87a17",
+  "project": "dsh-workbench",
+  "suite": "api",
+  "env": "selftest"
+}

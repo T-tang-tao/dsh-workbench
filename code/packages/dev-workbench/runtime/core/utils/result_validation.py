@@ -60,11 +60,24 @@ def validate_result(result: dict[str, Any], expected: dict[str, Any] | None = No
         "selected": len(cases),
         "executed": sum(case["executed"] for case in cases),
         "incomplete": sum(not case["finalized"] for case in cases),
-        "p0_skipped": sum(case["status"] == "skipped" and case["priority"] == "P0" for case in cases),
+        # 范围外（未评审/停用）的 P0 跳过不否决门禁，必须与 p0_skipped 分开计数。
+        "p0_skipped": sum(
+            case["status"] == "skipped"
+            and case["priority"] == "P0"
+            and not bool(case.get("out_of_scope"))
+            for case in cases
+        ),
     }
     for key, value in derived.items():
         if summary.get(key) != value:
             raise ValueError(f"result count mismatch: {key}")
+    # 旧报告没有 out_of_scope_skipped，缺失时跳过一致性校验（向后兼容）。
+    if "out_of_scope_skipped" in summary:
+        out_of_scope_skipped = sum(
+            case["status"] == "skipped" and bool(case.get("out_of_scope")) for case in cases
+        )
+        if summary["out_of_scope_skipped"] != out_of_scope_skipped:
+            raise ValueError("result count mismatch: out_of_scope_skipped")
     if any((case["status"] == "incomplete") != (not case["finalized"]) for case in cases):
         raise ValueError("result lifecycle mismatch: incomplete/finalized")
     if any(case["status"] in {"success", "pass_flaky"} and not case["executed"] for case in cases):

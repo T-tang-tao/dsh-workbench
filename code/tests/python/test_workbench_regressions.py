@@ -201,6 +201,46 @@ def test_pass_rate_basis_omits_p0_clause_when_nothing_p0_skipped(tmp_path):
     built = result.build()
     assert built["summary"]["pass_rate_basis"] == "1/1 executed (1 selected, 0 skipped)"
 
+
+def test_out_of_scope_p0_skips_are_disclosed_without_failing_the_gate(tmp_path):
+    """未评审/停用的 P0 用例属范围外：单列披露，但不否决门禁。"""
+    RunResult.reset()
+    result = RunResult.instance()
+    result.start(run_id="sample-api-3", project="sample", suite="api", env="test", level="all", start="now")
+    result.add_case({"case_id": "C1", "name": "passes", "status": "success", "steps": [], "priority": "P1"})
+    result.add_case(
+        {"case_id": "C2", "name": "unreviewed", "status": "skipped", "steps": [],
+         "priority": "P0", "out_of_scope": True}
+    )
+    result.add_case(
+        {"case_id": "C3", "name": "disabled", "status": "skipped", "steps": [],
+         "priority": "P0", "out_of_scope": True}
+    )
+    built = result.build()
+    summary = built["summary"]
+    assert summary["p0_skipped"] == 0
+    assert summary["out_of_scope_skipped"] == 2
+    assert summary["pass_rate_basis"] == "1/1 executed (3 selected, 2 skipped, 2 范围外)"
+    assert built["quality_gate"]["passed"] is True, built["quality_gate"]
+
+
+def test_in_scope_p0_skip_still_blocks_the_gate(tmp_path):
+    """范围内的 P0 跳过仍然否决门禁，范围外标记不得被滥用。"""
+    RunResult.reset()
+    result = RunResult.instance()
+    result.start(run_id="sample-api-4", project="sample", suite="api", env="test", level="all", start="now")
+    result.add_case({"case_id": "C1", "name": "passes", "status": "success", "steps": [], "priority": "P1"})
+    result.add_case(
+        {"case_id": "C2", "name": "regressed", "status": "skipped", "steps": [],
+         "priority": "P0", "out_of_scope": False}
+    )
+    built = result.build()
+    assert built["summary"]["p0_skipped"] == 1
+    assert built["summary"]["out_of_scope_skipped"] == 0
+    assert built["quality_gate"]["passed"] is False
+    assert "p0_skipped" in built["quality_gate"]["reasons"]
+
+
 # ---------------------------------------------------------------------------
 # Executor: JSON decoding is only required when the case actually reads the body.
 #
@@ -263,6 +303,28 @@ def test_body_assertion_still_reports_decode_failure():
     result = execute_case(_dsl_case([{"layer": "L3", "expr": "body.ok", "op": "eq", "value": True}]), http=_Http(response))
     assert result["status"] == "error"
     assert "JSON decode failed" in result["error"]
+
+
+def test_response_schema_does_not_force_json_decode():
+    """声明了 response schema 的接口，不能反过来逼只断言状态码的用例解码。
+
+    实测缺陷：401 文本体 + schema 声明 → 旧实现在 ``_needs_json_body`` 里因为
+    ``responseSchemaJson`` 强制解码，把「期望 200 实得 401」改写成
+    ``JSON decode failed``，真因丢失。
+    """
+    from utils.executor import execute_case
+
+    response = _Body(401, {}, decode_error="无法解码响应(12 bytes, declared=None)")
+    case = _dsl_case([{"layer": "L1", "expr": "http_status", "op": "eq", "value": 200}])
+    case["_api_definitions"] = {
+        "api-1": {"id": "api-1", "method": "GET", "path": "/", "responseSchemaJson": "{\"type\": \"object\"}"}
+    }
+    case["steps"][0]["api_id"] = "api-1"
+    result = execute_case(case, http=_Http(response))
+    assert result["status"] == "fail", result
+    assert "JSON decode failed" not in (result["error"] or "")
+    assert result["assert_results"][0]["passed"] is False
+    assert result["assert_results"][0]["actual"] == 401
 
 
 def test_header_assertion_matches_case_insensitively():

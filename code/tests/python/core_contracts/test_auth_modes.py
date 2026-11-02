@@ -314,3 +314,69 @@ def test_anonymous_clients_are_isolated_between_cases():
     # 残留 cookie 断言：case A 的 session 在 close 后仍持有 cookie(已存盘),
     # 但 case B/C 的新 session 看不到它——证明隔离生效
     _ = _requests  # 显式依赖,避免 lint 误删
+
+
+# ---------------------------------------------------------------------------
+# 契约：认证头前缀只由环境配置决定，不按头名在代码里猜。
+#
+# 实测缺陷：env 写 ``header: X-DSH-Token`` + ``token: <静态 token>`` 时，旧实现
+# 无条件拼 ``Bearer ``，实发 ``X-DSH-Token: Bearer <token>``，服务端一律 401。
+# ---------------------------------------------------------------------------
+
+
+def test_custom_header_sends_token_without_bearer_prefix():
+    from utils.auth import build_auth_from_env
+
+    env = {"auth": {"header": "X-DSH-Token", "token": "abc123"}}
+    provider = build_auth_from_env(env, session=requests.Session())
+    assert provider.headers() == {"X-DSH-Token": "abc123"}
+
+
+def test_authorization_header_keeps_bearer_prefix():
+    from utils.auth import build_auth_from_env
+
+    env = {"auth": {"header": "Authorization", "token": "abc123"}}
+    provider = build_auth_from_env(env, session=requests.Session())
+    assert provider.headers() == {"Authorization": "Bearer abc123"}
+
+
+def test_authorization_header_matches_case_insensitively():
+    from utils.auth import build_auth_from_env
+
+    env = {"auth": {"header": "authorization", "token": "abc123"}}
+    provider = build_auth_from_env(env, session=requests.Session())
+    assert provider.headers() == {"authorization": "Bearer abc123"}
+
+
+def test_explicit_token_prefix_overrides_default():
+    from utils.auth import build_auth_from_env
+
+    env = {"auth": {"header": "Token", "token": "abc123", "token_prefix": "Token "}}
+    provider = build_auth_from_env(env, session=requests.Session())
+    assert provider.headers() == {"Token": "Token abc123"}
+
+    # 显式写空前缀表示「原样发送」，即使头名是 Authorization。
+    env = {"auth": {"header": "Authorization", "token": "abc123", "token_prefix": ""}}
+    provider = build_auth_from_env(env, session=requests.Session())
+    assert provider.headers() == {"Authorization": "abc123"}
+
+
+def test_numeric_token_is_sent_as_string_instead_of_dropped():
+    """YAML 会把 40 位纯数字 token 解析成 int；配置了就必须发出去。"""
+    from utils.auth import build_auth_from_env
+
+    env = {"auth": {"header": "X-DSH-Token", "token": 0}}
+    provider = build_auth_from_env(env, session=requests.Session())
+    assert provider.headers() == {"X-DSH-Token": "0"}
+
+    env = {"auth": {"header": "X-DSH-Token", "token": 123456}}
+    provider = build_auth_from_env(env, session=requests.Session())
+    assert provider.headers() == {"X-DSH-Token": "123456"}
+
+
+def test_unconfigured_token_sends_no_auth_header():
+    from utils.auth import build_auth_from_env
+
+    provider = build_auth_from_env({"auth": {"header": "X-DSH-Token"}}, session=requests.Session())
+    assert provider.headers() == {}
+

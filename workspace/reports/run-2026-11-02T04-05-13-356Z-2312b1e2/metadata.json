@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "argv": [
+    "run",
+    "--workspace",
+    "F:\\AgentWork\\dsh-base\\project",
+    "--project",
+    "dsh-workbench",
+    "--env",
+    "selftest",
+    "--suite",
+    "api",
+    "--level",
+    "all",
+    "--report",
+    "json",
+    "--run-id",
+    "run-2026-11-02T04-05-13-356Z-2312b1e2",
+    "--json"
+  ],
+  "executable": "C:\\Users\\29009\\AppData\\Local\\Programs\\Python\\Python312\\python.EXE",
+  "workspaceRoot": "F:\\AgentWork\\dsh-base\\project",
+  "runtimeRoot": "C:\\Users\\29009\\.dsh\\profiles\\test\\node_modules\\dsh-dev-workbench\\runtime",
+  "projectId": "dsh-workbench",
+  "env": "selftest",
+  "suite": "api",
+  "level": "all",
+  "report": "json",
+  "caseIds": [],
+  "nodeids": [],
+  "rerunFailed": null
+}

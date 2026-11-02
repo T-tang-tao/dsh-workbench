@@ -87,7 +87,7 @@ def build_auth_provider(
             except ValueError:
                 body = {}
             cached_token[0] = _extract_token(body)
-        if cached_token[0]:
+        if cached_token[0] is not None and str(cached_token[0]) != "":
             return {header_name: token_prefix + str(cached_token[0])}
         return {}
 
@@ -105,18 +105,32 @@ def build_auth_from_env(env: Dict[str, Any], session=None) -> AuthProvider:
     与 conftest.py:111-155 原 ``auth`` fixture 行为一致：
       - ``env.auth.token`` 存在时跳过登录
       - ``env.auth.login.url`` 存在时按登录换取
-      - ``env.auth.header`` 默认 ``Authorization``，值前缀 ``Bearer``
+      - ``env.auth.header`` 默认 ``Authorization``
+      - ``env.auth.token_prefix`` 显式指定值前缀；未指定时仅
+        ``Authorization`` 缺省 ``Bearer ``，自定义头不加前缀
     """
     auth_cfg = env.get("auth") or {}
     if session is None:
         session = requests.Session()
     login_cfg = auth_cfg.get("login") or {}
     login_url = login_cfg.get("url", "") if login_cfg else ""
+    header_name = str(auth_cfg.get("header", "Authorization"))
+    if "token_prefix" in auth_cfg:
+        token_prefix = str(auth_cfg.get("token_prefix") or "")
+    else:
+        # 只有标准 Authorization 头才走 Bearer；自定义头（如 X-DSH-Token）
+        # 原样发送 token，避免拼出 "Bearer xxx" 造成认证失败。
+        token_prefix = "Bearer " if header_name.strip().lower() == "authorization" else ""
+    # token 只要有值就算已配置：YAML 会把纯数字 token 解析成 int（如 0），
+    # 真值判断会把它当成"没配 token"而静默不发认证头。
+    raw_token = auth_cfg.get("token")
+    pre_cached_token = None if raw_token is None else str(raw_token)
     return build_auth_provider(
         session,
         login_url,
-        header_name=auth_cfg.get("header", "Authorization"),
-        pre_cached_token=auth_cfg.get("token"),
+        header_name=header_name,
+        token_prefix=token_prefix,
+        pre_cached_token=pre_cached_token,
         login_data=login_cfg.get("data"),
         can_refresh=bool(login_cfg),
     )

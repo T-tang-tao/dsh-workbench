@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "path": "run-2026-10-31T05-27-20-261Z-7c96ce74",
-  "run_id": "run-2026-10-31T05-27-20-261Z-7c96ce74",
-  "manifest_sha256": "6f9d4a7d59d82177517dc196ceef578f0face28590c6d26deb63013b442f7c81",
+  "path": "run-2026-11-02T04-05-13-356Z-2312b1e2",
+  "run_id": "run-2026-11-02T04-05-13-356Z-2312b1e2",
+  "manifest_sha256": "4194536510821ff60c272b86e1e50be847cbd6920202520d2ce6eacaf7632b0e",
   "state": "completed",
   "effective_pass": true,
-  "suite": "all",
+  "suite": "api",
   "env": "selftest"
 }

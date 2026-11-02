@@ -100,6 +100,9 @@ def pytest_collection_finish(session):
             rec.instance_digest = execution_digest(rec.case_digest, item.nodeid)
             rec.link(case.get("requirement_ids"), case.get("acceptance_criteria"))
             rec.set_auth_mode(resolve_auth_mode(case))
+            # 未评审/已停用的用例在收集阶段被 skip；标记范围外，让门禁与
+            # 摘要能把它和「范围内漏跑」区分开（见 result_builder.build）。
+            rec.out_of_scope = bool(case.get("out_of_scope"))
         else:
             rec.priority = next((level for level in ("P0", "P1", "P2") if item.get_closest_marker(level)), "P2")
 

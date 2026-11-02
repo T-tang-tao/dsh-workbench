@@ -28,6 +28,42 @@ def test_result_emitter_requires_schema_three_evidence_semantics():
     assert built["quality_gate"]["passed"] is False
 
 
+def test_out_of_scope_skip_is_published_but_not_gated():
+    """范围外（未评审/停用）的 P0 跳过必须单列披露，且不否决门禁。"""
+    from utils.result_validation import validate_result
+
+    RunResult.reset()
+    result = RunResult.instance()
+    result.start(run_id="validation", project="selfcheck", suite="api", env="mock", level="P0")
+    result.add_case({"case_id": "C1", "name": "ran", "status": "success", "priority": "P1", "steps": []})
+    result.add_case(
+        {"case_id": "C2", "name": "unreviewed", "status": "skipped", "priority": "P0",
+         "steps": [], "executed": False, "finalized": True, "out_of_scope": True}
+    )
+    built = result.build()
+    assert built["summary"]["p0_skipped"] == 0
+    assert built["summary"]["out_of_scope_skipped"] == 1
+    assert built["quality_gate"]["passed"] is True
+    validate_result(built)
+
+
+def test_out_of_scope_count_must_match_case_records():
+    """披露的数字必须和用例记录一致，不能只改摘要。"""
+    from utils.result_validation import validate_result
+
+    RunResult.reset()
+    result = RunResult.instance()
+    result.start(run_id="validation", project="selfcheck", suite="api", env="mock", level="P0")
+    result.add_case(
+        {"case_id": "C1", "name": "unreviewed", "status": "skipped", "priority": "P0",
+         "steps": [], "executed": False, "finalized": True, "out_of_scope": True}
+    )
+    built = result.build()
+    built["summary"]["out_of_scope_skipped"] = 0
+    with pytest.raises(ValueError, match="out_of_scope_skipped"):
+        validate_result(built)
+
+
 @pytest.mark.parametrize("version", [1, 2])
 def test_legacy_results_remain_readable_without_v3_field_invention(version):
     from utils.result_validation import validate_result

@@ -741,6 +741,14 @@ Web、Agent 与终端共用参数化 CLI。collect 发现实际 pytest 项；run
 
 执行身份为 pytest nodeid。同一 case ID 可关联多个参数实例，按 case ID 执行会选择其所有匹配实例，按 nodeid 执行只选择具体实例。归档保留 case_digest 作为用例定义及支持代码摘要，另存绑定 nodeid 的 instance_digest；失败重跑按原始 nodeid 选择。
 
+## 测试执行口径（2026-11-02）
+
+环境认证头按环境配置决定前缀：`auth.header` 为 `Authorization`（大小写不敏感）时缺省加 `Bearer `，自定义头（如 `X-DSH-Token`）不加任何前缀；需要其它前缀时在环境文件里显式写 `auth.token_prefix`，写空串表示不加。前缀只由环境配置决定，不按头名在代码里猜测，也不允许把前缀拼进 `auth.token` 本身。`auth.token` 一律按字符串发送：只要配置了值就必须出现在认证头里，纯数字 token 不因 YAML 把它解析成整数而被丢弃（占位 token 建议加引号）。
+
+响应体只在断言或提取真的需要 body 时解码：`extract` 非空、或断言表达式的取值域属于 body 时才强制 JSON 解码；只断言状态码、响应头、`db:` 与 `page.` 域的用例不因响应体不是 JSON 而失败。响应体不可解码且断言需要 body 时判 `error` 并保留 `JSON decode failed` 原文；响应体不可解码但断言只读状态码或响应头时，按断言实际结果判 `success` 或 `fail`，真因（如期望 200 实得 401）必须出现在失败原因里，不得改写成解码失败。响应 Schema 校验在能解码时执行，解码失败时跳过，不重复报错。
+
+自动化用例按是否纳入本轮执行范围分两类：已评审且启用的用例进入门禁统计；未评审或已停用的用例属范围外，被 pytest 跳过后不计 `p0_skipped`、不否决 `quality_gate`，但必须在摘要里单列 `out_of_scope_skipped` 与 basis 中的「N 范围外」，并在用例记录上标 `out_of_scope`，让报告读者能区分「范围外跳过」与「范围内漏跑」。范围外的 P0 用例不得静默消失，其数量与清单随报告一起发布。
+
 ## 共享服务及状态
 
 TestWorkbench 对 Agent Tools 与类型化 Remote 提供同一组 workspace/project/assets/documents/document/tasks/cockpit/refresh/check/audit/collect/preview/start/stop/history/historyPage/task/logs/artifact 操作。cockpit 是不带 project 参数的工作区级只读聚合：为每个已登记项目调用一次资产投影，跨项目汇总指标与待处理事项；指标缺失或某项目读取失败时该项为 `null`，绝不写成 0，`activeProjects` 恒为 `null`（`TEST_PROJECT.yaml` 没有生命周期字段）。documents/document 只读列出与读取项目内的 Markdown 文档，tasks 列出当前工作区的任务账（按创建时间倒序，上限 100 条），三者都不写文件、不进项目互斥。assets 读取需求、功能设计、缺陷和模块覆盖快照；refresh 失效项目缓存；historyPage 分页核验历史运行。配置使用 Config Forms，任务元数据使用 storageDomain。正式运行每 Host 一个，busy 直接返回；启动捕获配置快照。取消先持久保存意图，等待 DSH subprocess 管理的进程树清理后释放执行槽。任务状态与报告完整性、质量结论分开。重启不自动重跑、不调用 finalize 补造报告。客户端在页面可见时轮询任务：运行中 1.2 秒、空闲 8 秒；页面隐藏时暂停，恢复可见后立即刷新。相同任务快照不重复触发页面更新。

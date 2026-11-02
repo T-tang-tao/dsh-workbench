@@ -68,6 +68,12 @@ def _api_definition(case, action_spec):
     return definitions.get(action_spec["api_id"]) if isinstance(definitions, dict) else None
 
 
+def _declares_response_schema(case, step) -> bool:
+    """该步骤是否声明了响应 Schema（需要解码 body 才能校验与留证）。"""
+    api_definition = _api_definition(case, step) if isinstance(step, dict) else None
+    return isinstance(api_definition, dict) and bool(api_definition.get("responseSchemaJson"))
+
+
 def _parse_action(action: str):
     return parse_action(action)
 
@@ -91,18 +97,17 @@ def _expr_reads_body(expr: str) -> bool:
 def _needs_json_body(case, step) -> bool:
     """判断某一步是否真的需要把响应体按 JSON 解析。
 
-    只有三种情况需要：
+    只有两种情况需要：
       1) 该步骤声明了 ``extract``（要从响应体取值）；
-      2) 存在作用于该 step、且 expr 读取响应体的断言；
-      3) 该步骤声明了 response schema 校验（校验本身就要读到解析后的 body）。
+      2) 存在作用于该 step、且 expr 读取响应体的断言。
+
+    响应 Schema 校验不算「需要 body」：校验在响应体可解码时执行，不可解码时
+    跳过（见 ``_execute_action``），不能反过来把解码强加给只断言状态码的用例。
 
     其余情况（只断言 http_status 或 header.*）不强制解码，避免把合法的
     非 JSON 响应（如 401 的 text/plain 提示页）误判为执行错误。
     """
     if isinstance(step, dict) and step.get("extract"):
-        return True
-    api_definition = _api_definition(case, step) if isinstance(step, dict) else None
-    if isinstance(api_definition, dict) and api_definition.get("responseSchemaJson"):
         return True
     step_id = step.get("step_id") if isinstance(step, dict) else None
     for expected in case.get("expected", []) or []:
@@ -245,7 +250,12 @@ def execute_case(
                         # 在只断言 http_status / header.* 时不应被判为解码失败——
                         # 那不是被测系统的错误，而是我们多做了不需要的工作。
                         needs_json = _needs_json_body(case, step)
-                        body = response.json() if needs_json else {}
+                        # 声明了 response schema 的接口仍需解码：schema 校验与
+                        # 证据留痕都要读到解析后的 body。但这种「为了校验而解码」
+                        # 失败不升级为执行错误——解码失败只在断言真的读 body
+                        # （或步骤要 extract）时才影响结论。
+                        wants_body = needs_json or _declares_response_schema(case, step)
+                        body = response.json() if wants_body else {}
                         decode_error = getattr(response, "decode_error", None) if needs_json else None
                         # #7 P1 修复：响应 body 解码失败时把 step 状态降级
                         # 为 error。ResponseWrapper.json() 兜底返回 {} +

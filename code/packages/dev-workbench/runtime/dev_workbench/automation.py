@@ -219,6 +219,9 @@ def compile_case(row, apis, *, scenario=False):
             "type": "workflow" if scenario else "api", "steps": steps, "expected": expected, "cleanup": cleanups,
             "requirement_ids": row["requirementIds"], "functional_case_ids": row["functionalCaseIds"],
             "_params": variables, "_api_definitions": used,
+            # 未评审或已停用的用例属「本轮范围外」：pytest 仍会跳过它，
+            # 但它不计 p0_skipped、不否决门禁，只在摘要里单列披露。
+            "out_of_scope": not (row["reviewed"] and row["enabled"]),
             "automation": {"status": "automated" if row["reviewed"] and row["enabled"] else "draft"}}
     input_data = _json(row.get("inputJson", "{}"), "inputJson", dict)
     case["auth"] = input_data.get("auth", row.get("auth", "authenticated"))

@@ -181,7 +181,7 @@ def test_assets_exposes_real_requirements_design_steps_and_full_manifest_defects
     assert first["steps"] == "输入账号\n点击登录" and first["expected"] == "进入工作台"
     assert first["source"].endswith("02-用例管理/功能用例.csv:2")
     assert first["implemented"] and not view["functionalCases"][1]["implemented"]
-    assert view["defects"] == [{"id": "DFT-001", "title": "导出空文件", "module": "data", "severity": "high", "status": "new", "expected": "包含记录", "actual": "空文件", "caseIds": [], "regressionCaseIds": [], "evidence": ["reports/export-run/result.json"], "source": "docs/custom/issues.yaml"}]
+    assert view["defects"] == [{"id": "DFT-001", "title": "导出空文件", "module": "data", "severity": "high", "status": "new", "expected": "包含记录", "actual": "空文件", "caseIds": [], "regressionCaseIds": [], "requirementIds": ["DEMO-DATA-001"], "evidence": ["reports/export-run/result.json"], "source": "docs/custom/issues.yaml"}]
 
 
 def test_assets_summary_respects_audit_denominators_and_does_not_count_csv_as_automation(asset_project):

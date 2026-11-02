@@ -2429,3 +2429,19 @@ feedback:
   source: 系统测试回归 2026-10-31 夜间 PLAN-NEW-2
   linked_requirement_id: ''
   created: '2026-10-31'
+- feedback_id: FB-20261102-001
+  title: 19 条自动化 API 用例指向不存在的 /api/dev-workbench/** 路由，属规划态资产
+  description: 2026-11-02 测试执行轮取证：workspace/automation/api-cases.yaml 的 19 条 DEV_WORKBENCH_DOCUMENT_AGENT_API_* 用例（关联草稿需求
+    REQ-007 x6、REQ-008 x10、REQ-009 x5、REQ-010 x1）默认 reviewed=false、enabled=true，断言全为 http_status eq 200，指向 workspace/automation/apis.yaml
+    里的 19 个 /api/dev-workbench/** 路径；这些路径来自 code/output/playwright/document-agent-ledger-openapi.yaml（openapi3.0.3 占位，response
+    全为 {"type":"object"}）。但插件没有 REST 路由：宿主入口是 src/host/index.ts 的 TestWorkbench extends TypertRemoteService 与 52 个 dsh_dev_*
+    原生工具，/api 只是宿主网关前缀。实测 GET /api、/api/dev-workbench/cockpit、/api/dev-workbench/document-agent/config 全部 401，/definitely-not-a-route
+    返回 404；REQ-007/REQ-008/REQ-009/REQ-010 均为 draft，文档 Agent 功能实现代码 0 命中。临时把 19 条 reviewed 置 true 后执行（证据 reports/test-run-api-20261102-decodetruth.json）全部
+    status=fail，真因 [L1] http_status eq expected=200 actual=401。判定：这批用例是需求实现前导出的规划态资产，不是可执行证据。建议二选一：①规划态需求先只建 manual 功能用例，接口或工具落地后再置
+    automated 并补实现指针；②若要用 DSAL 覆盖产品自身能力（tools/Typert 远程服务），需给 case DSL 增加 tool/rpc 执行与断言能力——当前 DSL 只有 HTTP/page/ssh 三类 action。
+  module: 测试
+  severity: medium
+  status: open
+  source: 2026-11-02 测试执行轮 run-2026-11-02T04-05-13-356Z-2312b1e2 / reports/test-run-api-20261102-decodetruth.json
+  linked_requirement_id: ''
+  created: '2026-11-02'

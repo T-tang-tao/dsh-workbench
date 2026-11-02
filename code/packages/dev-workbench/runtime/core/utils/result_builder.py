@@ -237,6 +237,9 @@ class CaseRecorder:
         self.identity_source = "nodeid" if case_id == nodeid else "case_id"
         self.case_digest: str | None = None
         self.instance_digest: str | None = None
+        # 未评审/已停用的自动化用例属本轮范围外：仍记 skipped，但不计入
+        # p0_skipped，也不否决 quality_gate，只在摘要里单列披露。
+        self.out_of_scope = False
 
     def link(self, requirement_ids=None, acceptance_criteria=None):
         """记录需求与验收标准链接，供执行结果反向追踪。"""
@@ -305,6 +308,7 @@ class CaseRecorder:
             "identity_source": self.identity_source,
             "case_digest": self.case_digest,
             "instance_digest": self.instance_digest,
+            "out_of_scope": self.out_of_scope,
             "duration": self.duration,
             "status": self.status,
             "retries": self.retries,
@@ -365,6 +369,7 @@ class RunResult:
         case.setdefault("identity_source", "case_id")
         case.setdefault("requirement_ids", [])
         case.setdefault("acceptance_criteria", [])
+        case.setdefault("out_of_scope", False)
         self.cases.append(case)
 
     def set_env_check(self, data: Dict[str, Any]):
@@ -377,8 +382,15 @@ class RunResult:
             counts[st] = counts.get(st, 0) + 1
         all_count = len(self.cases)
         executed = sum(bool(case.get("executed")) for case in self.cases)
+        out_of_scope_skipped = sum(
+            case.get("status") == "skipped" and bool(case.get("out_of_scope")) for case in self.cases
+        )
+        # 只有范围内（已评审且启用）的 P0 跳过才否决门禁；未评审/停用属范围外。
         p0_skipped = sum(
-            case.get("status") == "skipped" and case.get("priority") == "P0" for case in self.cases
+            case.get("status") == "skipped"
+            and case.get("priority") == "P0"
+            and not bool(case.get("out_of_scope"))
+            for case in self.cases
         )
         considered = all_count - counts["skipped"]
         passed = counts["success"] + counts["pass_flaky"]
@@ -388,6 +400,8 @@ class RunResult:
         basis = f"{passed}/{considered} executed ({all_count} selected, {counts['skipped']} skipped"
         if p0_skipped:
             basis += f", {p0_skipped} P0"
+        if out_of_scope_skipped:
+            basis += f", {out_of_scope_skipped} 范围外"
         summary = {
             "all": all_count,
             "selected": all_count,
@@ -399,6 +413,7 @@ class RunResult:
             "pass_flaky": counts["pass_flaky"],
             "incomplete": counts["incomplete"],
             "p0_skipped": p0_skipped,
+            "out_of_scope_skipped": out_of_scope_skipped,
             "pass_rate": pass_rate,
             "pass_rate_basis": basis + ")",
         }
