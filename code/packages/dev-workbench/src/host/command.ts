@@ -25,6 +25,7 @@ export function runCommand(config: RuntimeConfig, request: RunRequest, runId: st
   }
   if(request.selection==='rerun-failed') args.push('--rerun-failed',value(request.rerunFailed ?? '','rerunFailed'))
   args.push('--report',request.report,'--run-id',value(runId,'runId'))
+  if(request.planId) args.push('--plan-id',value(request.planId,'planId'))
   if(request.output) args.push('--output',request.output)
   return command(config,'run',args)
 }

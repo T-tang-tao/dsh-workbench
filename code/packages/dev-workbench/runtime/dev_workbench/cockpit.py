@@ -1,13 +1,16 @@
-"""Workspace-wide cockpit projection: one read-only view over every registered project.
+"""Workspace-wide cockpit projection: one read-only view over every accessible project.
 
 The cockpit answers three questions for the workspace dashboard -- how far the
-registered projects are, what is still open, and what looks risky. Two rules
+accessible projects are, what is still open, and what looks risky. Three rules
 shape this module:
 
 1. Numbers are never invented. A project whose assets cannot be read keeps a
    row with `summary=None` and its own errors; every aggregate that would have
    to include it becomes `None` (unknown) instead of counting it as zero.
-2. Pending items reuse the exact predicates of `assets.asset_view`, so the
+2. The scan scope is the same accessible project set as the project settings
+   page (`projects.workspace_view`). A registration whose manifest cannot be
+   read is skipped and disclosed as a warning, never as a project row.
+3. Pending items reuse the exact predicates of `assets.asset_view`, so the
    per-project open counts can never drift from the project screens.
 """
 from __future__ import annotations
@@ -15,7 +18,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from runner.project import project_context, workspace_projects
+from runner.project import project_context
 
 
 # Same metric vocabulary as assets.asset_view()["summary"]; a total is only a
@@ -133,21 +136,33 @@ def _totals(summaries) -> dict:
 
 
 def cockpit(workspace: Path) -> dict:
-    """Project every registered, enabled project of one workspace."""
+    """Project every accessible project of one workspace."""
     from dev_workbench.assets import asset_view
-    registered = workspace_projects(workspace)
+    from dev_workbench.projects import workspace_view
+
+    # 项目配置页与驾驶舱共用同一份快照：只包含已登记、启用且项目清单可读的项目，
+    # 不可读的登记项在那里只作为 warning 披露，这里不能再把它变回一行「项目」。
+    accessible = workspace_view(workspace)
+    root = Path(accessible["workspaceRoot"])
     rows, todos, errors = [], [], []
+    warnings = list(accessible.get("warnings") or [])
     included, summaries = [], []
-    for key in sorted(registered):
-        manifest_path = registered[key]
+    for item in sorted(accessible["projects"], key=lambda row: row["id"]):
+        key = item["id"]
         try:
-            context = project_context(manifest_path)
+            context = project_context(Path(item["path"]), workspace_root=root)
+        except (ValueError, OSError) as exc:
+            # 两次读取之间清单被并发替换时仍不能让整页失败：与项目配置页同样跳过并披露。
+            warnings.append(f"项目 {key} 无法读取，已跳过：{exc}")
+            continue
+        included.append(key)
+        try:
             view = asset_view(context)
         except (ValueError, OSError) as exc:
-            # One broken project must not blank the dashboard: it keeps a row
-            # with summary=None and the other projects keep aggregating.
+            # 清单可读、资产不可读：项目本身仍可访问，保留行并让指标保持未知，
+            # 其他项目继续参与汇总。
             errors.append(f"{key}: {exc}")
-            rows.append({"id": key, "name": key, "path": str(manifest_path.parent), "summary": None,
+            rows.append({"id": key, "name": _project_name(context), "path": str(context.project_dir), "summary": None,
                          "pending": None, "risks": [], "errors": [str(exc)], "warnings": []})
             summaries.append(None)
             continue
@@ -157,7 +172,6 @@ def cockpit(workspace: Path) -> dict:
                      "errors": list(view["errors"]), "warnings": list(view["warnings"])})
         todos.extend(project_todos)
         summaries.append(view["summary"])
-        included.append(context.project_id)
     todos.sort(key=lambda row: (row["projectName"], SOURCE_ORDER.index(row["source"])))
     summary = {
         "projects": len(included),
@@ -175,5 +189,5 @@ def cockpit(workspace: Path) -> dict:
         "todos": todos,
         "summary": summary,
         "errors": errors,
-        "warnings": [],
+        "warnings": warnings,
     }

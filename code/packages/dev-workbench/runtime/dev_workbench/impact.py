@@ -151,6 +151,54 @@ def impact_view(context) -> dict[str, Any]:
             "errors": [state["lastError"]] if state.get("lastError") else []}
 
 
+def plan_run_projection(context) -> dict[str, dict[str, Any]]:
+    """从运行归档派生计划的 runIds 与最近一次执行；不写资产、不推进 revision。"""
+    from runner.artifacts import inspect_run
+    output = context.output_dir
+    if not output.exists():
+        return {}
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for path in output.rglob("run-manifest.json"):
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(manifest, dict):
+            continue
+        plan_id = manifest.get("plan_id")
+        identity = manifest.get("identity") or {}
+        run_id = identity.get("run_id") if isinstance(identity, dict) else ""
+        if not isinstance(plan_id, str) or not plan_id or not isinstance(run_id, str) or not run_id:
+            continue
+        try:
+            modified = path.stat().st_mtime_ns
+        except OSError:
+            continue
+        groups.setdefault(plan_id, []).append({"directory": path.parent, "runId": run_id,
+                                                "state": str(manifest.get("state") or ""), "modified": modified})
+    projection: dict[str, dict[str, Any]] = {}
+    for plan_id, rows in groups.items():
+        rows.sort(key=lambda row: (row["modified"], row["runId"]), reverse=True)
+        newest = rows[0]
+        inspection = inspect_run(newest["directory"], expected={"project": context.project_id})
+        projection[plan_id] = {
+            "runIds": [row["runId"] for row in rows[:20]],
+            "latestRun": {"runId": newest["runId"], "state": newest["state"],
+                          "archiveComplete": inspection["archive_complete"], "effectivePass": inspection["effective_pass"]},
+        }
+    return projection
+
+
+def with_plan_runs(context, view: dict[str, Any]) -> dict[str, Any]:
+    """计划视图返回前的投影；只改内存响应，不落盘。"""
+    projection = plan_run_projection(context)
+    for plan in view.get("plans") or []:
+        rows = projection.get(str(plan.get("id") or ""))
+        plan["runIds"] = rows["runIds"] if rows else []
+        plan["latestRun"] = rows["latestRun"] if rows else None
+    return view
+
+
 def _source(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("远端仓库配置必须是一个对象")

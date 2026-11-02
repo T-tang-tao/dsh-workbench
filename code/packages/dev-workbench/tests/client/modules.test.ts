@@ -313,7 +313,14 @@ describe('test engineer module content', () => {
   })
   it('shows resolved defects for pending regression with expected, actual and evidence', async () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(Defects, props))
-    for (const text of ['BUG-1', 'resolved', '显示业务提示', '显示内部堆栈', 'reports/failure.txt', '准备精确回归']) expect(html).toContain(text)
+    // 状态与严重程度用中文标签：徽标、筛选下拉与行内选项同口径，不把 state 原值露给用户。
+    for (const text of ['BUG-1', '已解决（历史兼容）', '显示业务提示', '显示内部堆栈', 'reports/failure.txt', '准备精确回归']) expect(html).toContain(text)
+    expect(html).not.toContain('>resolved<'); expect(html).not.toContain('>high<')
+    // 缺陷页可写：页头有登记入口，resolved 只能一步推进到 verified（标记回归通过），行仍带锚点供 1.2 定位复用。
+    for (const text of ['登记缺陷', '标记回归通过', 'data-anchor-id="BUG-1"']) expect(html).toContain(text)
+    // 状态推进按钮在保存前不出现；保存/取消只在选择下一状态后出现。
+    expect(html).not.toContain('保存状态')
+    expect(html).not.toContain('回归用例（关闭前必填）')
   })
   it('keeps damaged content visible beside the current failed integrity conclusion', async () => {
     const { store } = await fixture(); await store.openArtifact('run-broken')

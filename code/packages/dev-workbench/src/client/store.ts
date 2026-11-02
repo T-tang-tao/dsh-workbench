@@ -1,4 +1,4 @@
-import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, DocumentContent, DocumentList, FeedbackUpdate, FeedbackWrite, HistoryPage, ImpactView, OpenApiPreview, OverviewView, ProjectView, ProposalUpdate, ProposalWrite, ProposalReviseRequest, RunRequest, RunView, TaskView, VersionTestPlan, WorkspaceView, CockpitView, ProjectInitDraft, ProjectInitDraftPatch, ProjectInitProgress, ProjectInitResult, ProjectInitSource, ProjectInitSourceScan } from '../shared/api.js'
+import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackUpdate, FeedbackWrite, HistoryPage, ImpactView, OpenApiPreview, OverviewView, ProjectView, ProposalUpdate, ProposalWrite, ProposalReviseRequest, RunRequest, RunView, TaskView, VersionTestPlan, WorkspaceView, CockpitView, ProjectInitDraft, ProjectInitDraftPatch, ProjectInitProgress, ProjectInitResult, ProjectInitSource, ProjectInitSourceScan } from '../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { domainOf, domains, firstSection, type DomainId, type SectionId } from './navigation.js'
 import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
@@ -43,7 +43,7 @@ export interface ProjectDialog { mode: 'init' | 'remove'; source: ProjectInitSou
 export interface ProjectInitSession { initId: string; sessionId: string; workspaceRoot: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; error: string; executing: boolean; planInvalidated: boolean; planEdits?: ProjectInitDraft; planEditsDirty: boolean }
 export interface WorkbenchState {
   workspace?: WorkspaceView; project?: ProjectView; assets?: AssetView; filters: Filters
-  collection?: CollectionSnapshot; selected: string[]; selection: RunRequest['selection']; rerun: string; preview?: CommandView
+  collection?: CollectionSnapshot; selected: string[]; selection: RunRequest['selection']; rerun: string; runPlan?: { id: string; name: string }; preview?: CommandView
   task?: TaskView; hostTask?: TaskView; logs: LogState; history?: HistoryPage; check?: CheckSnapshot; probe?: CheckSnapshot
   artifact?: ArtifactSnapshot; loading: readonly string[]; error: string; notice: string; noticeTone: 'success' | 'warning'
   viewFilters: Record<string, ViewFilter>; caseTab: 'functional' | 'automation' | 'executable'; overviewProjectIds: string[]
@@ -432,12 +432,13 @@ export class WorkbenchStore {
       const workspace = await operation(before)
       if (token !== this.workspaceGeneration || before.workspaceRoot !== this.state.workspace?.workspaceRoot || this.disposed) return false
       if (workspace.workspaceRoot !== before.workspaceRoot) throw new Error('项目操作返回了不同工作区，请刷新后重试。')
-      this.cacheEpoch++; this.cache.clear(); this.inflight.clear(); this.overviewGeneration++
+      this.cacheEpoch++; this.cache.clear(); this.inflight.clear(); this.overviewGeneration++; this.cockpitGeneration++
       this.cache.set('workspace', workspace)
       this.pruneProjects(workspace)
       const overviewProjectIds = this.state.overviewProjectIds.filter(id => workspace.projects.some(project => project.id === id))
       if (selectedId && !overviewProjectIds.includes(selectedId)) overviewProjectIds.push(selectedId)
-      this.patch({ workspace, overview: undefined, overviewProjectIds, projectDialog: undefined })
+      // 登记变更会使旧驾驶舱快照多出或少掉项目：清空它，并让在途的旧汇总响应作废。
+      this.patch({ workspace, overview: undefined, cockpit: undefined, overviewProjectIds, projectDialog: undefined })
       const current = this.state.filters.projectId
       const defaultId = workspace.defaultProjectId || ''
       const fallback = current && workspace.projects.some(project => project.id === current) ? current : defaultId && workspace.projects.some(project => project.id === defaultId) ? defaultId : workspace.projects[0]?.id || ''
@@ -507,6 +508,8 @@ export class WorkbenchStore {
   async savePlan(plan: VersionTestPlan): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('save-plan', () => value(this.api.saveVersionPlan({ projectId, json: JSON.stringify(plan), expectedRevision: this.state.impact?.revision })), impact => { this.acceptImpact(impact); saved = true; this.notify('版本测试计划已保存。') }); return saved }
   async reviewFunctional(caseIds: string[], reviewed: boolean): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('review-cases', () => value(this.api.reviewFunctionalCases({ projectId, caseIds, reviewed })), assets => { this.invalidateProjectAssets(projectId); this.cache.set(`assets:${projectId}`, assets); this.patch({ assets, notice: reviewed ? '功能用例已标记完成评审。' : '功能用例已恢复待评审。' }); saved = true }); return saved }
   async createFeedback(draft: Omit<FeedbackWrite, 'projectId'>): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; await this.action('create-feedback', () => value(this.api.createFeedback({ projectId, ...draft })), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); this.notify('使用反馈已登记。'); saved = true }); return saved }
+  async createDefect(draft: Omit<DefectWrite, 'projectId'>): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; await this.action('create-defect', () => value(this.api.createDefect({ projectId, ...draft })), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); this.notify('缺陷已登记，当前状态为新登记。'); saved = true }); return saved }
+  async updateDefectStatus(defectId: string, status: string, regressionCaseIds?: string[]): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; const payload: DefectUpdate = { projectId, defectId, status, ...(regressionCaseIds ? { regressionCaseIds } : {}) }; await this.action('update-defect', () => value(this.api.updateDefect(payload)), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); saved = true }); return saved }
   async updateFeedbackStatus(feedbackId: string, status: string, linkedRequirementId?: string): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; const payload: FeedbackUpdate = { projectId, feedbackId, status, ...(linkedRequirementId ? { linkedRequirementId } : {}) }; await this.action('update-feedback', () => value(this.api.updateFeedback(payload)), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); saved = true }); return saved }
   async createProposal(draft: Omit<ProposalWrite, 'projectId'>): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; await this.action('create-proposal', () => value(this.api.createProposal({ projectId, ...draft })), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); this.notify('方案已登记为草稿。'); saved = true }); return saved }
   async updateProposalStatus(proposalId: string, status: string, linkedRequirementIds?: string[]): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; const payload: ProposalUpdate = { projectId, proposalId, status, ...(linkedRequirementIds ? { linkedRequirementIds } : {}) }; await this.action('update-proposal', () => value(this.api.updateProposal(payload)), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); saved = true }); return saved }
@@ -533,12 +536,16 @@ export class WorkbenchStore {
     try {
       const workspace = await this.cached('workspace', () => value(this.api.workspace()), force)
       if (token !== this.workspaceGeneration || this.disposed) return
-      if (this.state.workspace && workspace.workspaceRoot !== this.state.workspace.workspaceRoot) {
+      const previous = this.state.workspace
+      if (previous && workspace.workspaceRoot !== previous.workspaceRoot) {
         this.cacheEpoch++; this.cache.clear(); this.inflight.clear(); this.drafts.clear(); this.projectViewFilters.clear(); this.projectTabs.clear(); this.editorDrafts.clear(); this.taskSnapshots.clear(); this.tasksGeneration++; this.archiveInspections.clear(); this.overviewGeneration++; this.cockpitGeneration++; this.cache.set('workspace', workspace)
         this.patch({ hostTask: undefined, task: undefined, tasks: undefined, assets: undefined, automation: undefined, impact: undefined, overview: undefined, cockpit: undefined, openApiPreview: undefined, documents: undefined, document: undefined, overviewProjectIds: [], collection: undefined, history: undefined, logs: emptyLogs(), viewFilters: {}, sections: initialSections(), filters: { ...initialFilters } })
       }
+      // 同一工作区根下清单 revision 变化说明登记被别的写入方改过：旧驾驶舱快照不能再沿用。
+      const revisionChanged = !!previous && workspace.workspaceRoot === previous.workspaceRoot && workspace.revision !== previous.revision
+      if (revisionChanged) this.cockpitGeneration++
       this.pruneProjects(workspace)
-      this.patch({ workspace, error: '', overviewProjectIds: this.state.overviewProjectIds.length ? this.state.overviewProjectIds.filter(id => workspace.projects.some(project => project.id === id)) : workspace.projects.map(project => project.id) })
+      this.patch({ workspace, error: '', overviewProjectIds: this.state.overviewProjectIds.length ? this.state.overviewProjectIds.filter(id => workspace.projects.some(project => project.id === id)) : workspace.projects.map(project => project.id), ...(revisionChanged ? { cockpit: undefined } : {}) })
       const current = this.state.filters.projectId
       // 项目选择优先级：用户当前选中（仍有效）> 上次手动选中的项目（刷新后恢复）> 工作区默认项目 > 列表首个
       const remembered = readProjectMemory(workspace.workspaceRoot)
@@ -568,7 +575,7 @@ export class WorkbenchStore {
     const task = this.taskSnapshots.get(this.taskKey(this.state.workspace?.workspaceRoot || '', projectId))
     // 文档面向单项目：切换项目立即清空，避免把上一个项目的正文留在页面上。
     this.documentGeneration++
-    this.patch({ filters: { ...(this.drafts.get(projectId) || initialFilters), projectId }, project: undefined, assets: undefined, automation: undefined, impact: undefined, openApiPreview: undefined, files: undefined, environments: undefined, collection: undefined, selected: [], preview: undefined, history: undefined, check: undefined, probe: undefined, artifact: undefined, projectDialog: undefined, contextGeneration: this.state.contextGeneration + 1, rerun: '', selection: 'selected', task, logs: emptyLogs(task?.taskId), error: '', documents: undefined, document: undefined, loading: this.state.loading.filter(item => ['workspace', 'refresh', 'start', 'stop', 'project-mutation'].includes(item)), ...(changing ? { viewFilters: this.projectViewFilters.get(projectId) || {}, ...(this.projectTabs.get(projectId) || { sections: initialSections(), automationTab: 'api' as const }) } : {}) })
+    this.patch({ filters: { ...(this.drafts.get(projectId) || initialFilters), projectId }, project: undefined, assets: undefined, automation: undefined, impact: undefined, openApiPreview: undefined, files: undefined, environments: undefined, collection: undefined, selected: [], preview: undefined, history: undefined, check: undefined, probe: undefined, artifact: undefined, projectDialog: undefined, contextGeneration: this.state.contextGeneration + 1, rerun: '', selection: 'selected', runPlan: undefined, task, logs: emptyLogs(task?.taskId), error: '', documents: undefined, document: undefined, loading: this.state.loading.filter(item => ['workspace', 'refresh', 'start', 'stop', 'project-mutation'].includes(item)), ...(changing ? { viewFilters: this.projectViewFilters.get(projectId) || {}, ...(this.projectTabs.get(projectId) || { sections: initialSections(), automationTab: 'api' as const }) } : {}) })
     if (!projectId) return
     this.loading('project', true)
     try {
@@ -731,7 +738,7 @@ export class WorkbenchStore {
     const scopeChanged = ['env', 'suite', 'level', 'keyword'].some(key => key in patch)
     const filters = { ...this.state.filters, ...patch }
     this.drafts.set(filters.projectId, filters)
-    this.patch({ filters, preview: undefined, ...(scopeChanged ? { selected: [], selection: 'selected' as const, rerun: '' } : {}), ...('env' in patch ? { probe: undefined, check: undefined } : {}) })
+    this.patch({ filters, preview: undefined, ...(scopeChanged ? { selected: [], selection: 'selected' as const, rerun: '', runPlan: undefined } : {}), ...('env' in patch ? { probe: undefined, check: undefined } : {}) })
   }
   collectionCurrent(): boolean { return !!this.state.collection && this.state.collection.key === collectionKey(this.state.filters) }
   async collect(force = false): Promise<void> {
@@ -745,10 +752,10 @@ export class WorkbenchStore {
       if (token === this.generation && collectionKey(this.state.filters) === key) this.patch({ collection: { ...snapshot, elapsedMs: performance.now() - start, localCacheHit }, selected: this.state.selected.filter(id => snapshot.value.items.some(item => item.nodeid === id)), error: '', preview: undefined })
     } catch (error) { if (token === this.generation && collectionKey(this.state.filters) === key) this.fail(error) } finally { if (token === this.generation) this.loading('collect', false) }
   }
-  selectNode(nodeid: string, checked: boolean): void { if (this.state.loading.includes('start')) return; this.requestGeneration++; this.patch({ selected: checked ? [...new Set([...this.state.selected, nodeid])] : this.state.selected.filter(id => id !== nodeid), selection: 'selected', rerun: '', preview: undefined }) }
+  selectNode(nodeid: string, checked: boolean): void { if (this.state.loading.includes('start')) return; this.requestGeneration++; this.patch({ selected: checked ? [...new Set([...this.state.selected, nodeid])] : this.state.selected.filter(id => id !== nodeid), selection: 'selected', rerun: '', runPlan: undefined, preview: undefined }) }
   selectNodes(nodeids: string[]): void { if (this.state.loading.includes('start')) return; this.requestGeneration++; this.patch({ selected: [...new Set(nodeids)], selection: 'selected', rerun: '', preview: undefined }) }
-  setSelection(selection: RunRequest['selection']): void { if (this.state.loading.includes('start')) return; this.requestGeneration++; this.patch({ selection, rerun: selection === 'rerun-failed' ? this.state.rerun : '', preview: undefined }) }
-  async selectCaseIds(caseIds: readonly string[]): Promise<boolean> {
+  setSelection(selection: RunRequest['selection']): void { if (this.state.loading.includes('start')) return; this.requestGeneration++; this.patch({ selection, rerun: selection === 'rerun-failed' ? this.state.rerun : '', runPlan: undefined, preview: undefined }) }
+  async selectCaseIds(caseIds: readonly string[], plan?: { id: string; name: string }): Promise<boolean> {
     if (!caseIds.length) { this.fail('该对象尚未关联自动化用例 ID。'); return false }
     this.updateFilters({ suite: 'all', level: 'all', keyword: '' })
     const token = this.generation; const requestToken = this.requestGeneration
@@ -757,12 +764,13 @@ export class WorkbenchStore {
     if (!this.collectionCurrent() || this.state.collection?.value.errors.length) return false
     const items = this.state.collection!.value.items; const missing = caseIds.filter(id => !items.some(item => item.caseId === id))
     if (missing.length) { this.fail(`未收集到以下精确用例 ID：${missing.join('、')}。请先完成自动化实现或检查环境。`); return false }
-    this.selectNodes(items.filter(item => caseIds.includes(item.caseId)).map(item => item.nodeid)); return true
+    this.selectNodes(items.filter(item => caseIds.includes(item.caseId)).map(item => item.nodeid)); this.patch({ runPlan: plan }); return true
   }
   request(): RunRequest {
     if (this.state.selection !== 'rerun-failed' && !this.collectionCurrent()) throw new Error('收集范围已变化，请重新收集当前范围。')
     if (this.state.selection !== 'rerun-failed' && this.state.collection?.value.errors.length) throw new Error('收集存在错误，请修复后重新收集。')
-    return runRequest(this.state.filters, this.state.selection, this.state.selected, this.state.collection?.value.items || [], this.state.rerun || undefined)
+    const request = runRequest(this.state.filters, this.state.selection, this.state.selected, this.state.collection?.value.items || [], this.state.rerun || undefined)
+    return this.state.runPlan ? { ...request, planId: this.state.runPlan.id } : request
   }
   prepareRerun(run: RunView): void {
     if (!this.state.project?.environments.some(env => env.id === run.env)) { this.fail(`原环境已不存在：${run.env}。请重新创建环境后再重跑 ${run.runId}。`); return }

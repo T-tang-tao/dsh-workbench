@@ -11,7 +11,7 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
+import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
 import { command, collectArgs, runCommand } from './command.ts'
 import type { RuntimeConfig } from './command.ts'
 import { TaskManager } from './tasks.ts'
@@ -464,6 +464,10 @@ export class TestWorkbench extends TypertRemoteService {
   async createFeedback(request:FeedbackWrite):Promise<FeedbackRow>{return this.payload('create-feedback',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('updateFeedback')
   async updateFeedback(request:FeedbackUpdate):Promise<FeedbackRow>{return this.payload('update-feedback',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('createDefect')
+  async createDefect(request:DefectWrite):Promise<DefectRow>{return this.payload('create-defect',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('updateDefect')
+  async updateDefect(request:DefectUpdate):Promise<DefectRow>{return this.payload('update-defect',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('listProposals')
   async listProposals(projectId:string,signal:AbortSignal):Promise<{proposals:ProposalRow[]}>{return (await this.cachedQuery<{proposals:ProposalRow[]}>('proposals',['--project',projectId],projectId,signal)).value}
   @Remote('createProposal')

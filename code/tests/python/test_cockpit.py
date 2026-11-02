@@ -1,9 +1,11 @@
-"""Workspace cockpit: one read-only view over every registered project.
+"""Workspace cockpit: one read-only view over every accessible project.
 
-The cockpit deliberately differs from `overview` in one rule: a project that
-cannot be read makes the affected aggregates *unknown* (None) instead of zero.
-These tests pin that difference, the todo buckets shared with `asset_view`, and
-the CLI wiring.
+The cockpit deliberately differs from `overview` in one rule: a project whose
+assets cannot be read makes the affected aggregates *unknown* (None) instead of
+zero. A registration whose project manifest cannot be read is not a project at
+all: it is skipped exactly like the project settings page does, and only
+disclosed as a warning. These tests pin that scope, the todo buckets shared with
+`asset_view`, and the CLI wiring.
 """
 from __future__ import annotations
 
@@ -205,32 +207,47 @@ def test_cockpit_reports_true_zero_when_a_ledger_file_is_absent(asset_project):
     assert summary["pending"] == 2
 
 
-def test_cockpit_marks_totals_unknown_when_a_project_manifest_is_missing(cockpit_workspace):
+def test_cockpit_skips_an_unreadable_registration_and_only_discloses_it_as_a_warning(cockpit_workspace):
     from dev_workbench.cockpit import cockpit
 
     workspace, _beta = cockpit_workspace
     register_project(workspace, "ghost", "project/ghost")  # directory never created
 
     result = cockpit(workspace)
-    ghost = project_row(result, "ghost")
-    assert ghost["summary"] is None
-    assert ghost["pending"] is None
-    assert ghost["risks"] == [] and ghost["warnings"] == []
-    assert len(ghost["errors"]) == 1
-    assert "项目清单不存在或格式错误" in ghost["errors"][0]
-
+    # 与项目配置页同一个真相源：不可读的登记项不生成行、不计入项目总数。
+    assert [row["id"] for row in result["projects"]] == ["beta", "demo"]
     assert result["projectIds"] == ["beta", "demo"]
-    assert len(result["errors"]) == 1
-    assert result["errors"][0].startswith("ghost: ")
-    # Every aggregate would have to include the unreadable project: all unknown.
+    assert result["errors"] == []
+    assert len(result["warnings"]) == 1
+    assert result["warnings"][0].startswith("项目 ghost 无法读取，已跳过：")
+    assert "项目清单不存在或格式错误" in result["warnings"][0]
+    # 被跳过的登记项不参与汇总，可访问项目的指标仍是真实和而不是未知。
     for metric in metrics():
-        assert result["summary"][metric] is None, metric
-    assert result["summary"]["pending"] is None
+        assert isinstance(result["summary"][metric], int), metric
+    assert result["summary"]["pending"] == len(result["todos"]) == 6
     assert result["summary"]["projects"] == 2
     assert result["summary"]["activeProjects"] is None
-    # The healthy projects keep their real rows and notes.
-    assert [row["id"] for row in result["projects"]] == ["beta", "demo", "ghost"]
     assert project_row(result, "demo")["pending"] == 2
+
+
+def test_cockpit_drops_a_project_as_soon_as_its_registration_is_removed(cockpit_workspace):
+    from dev_workbench.cockpit import cockpit
+
+    workspace, beta = cockpit_workspace
+    manifest = workspace / "DEV_WORKSPACE.yaml"
+    data = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    del data["projects"]["beta"]
+    write_yaml(manifest, data)
+    assert beta.is_dir()  # 只取消登记，不依赖删除目录
+
+    result = cockpit(workspace)
+    # 驾驶舱只读 DEV_WORKSPACE.yaml：登记项删掉后立即不再扫描，也不留下警告。
+    assert result["projectIds"] == ["demo"]
+    assert [row["id"] for row in result["projects"]] == ["demo"]
+    assert result["warnings"] == []
+    assert result["errors"] == []
+    assert result["summary"]["projects"] == 1
+    assert all(row["projectId"] != "beta" for row in result["todos"])
 
 
 def test_cockpit_treats_an_asset_read_failure_as_unknown_and_keeps_the_rest(cockpit_workspace):
@@ -250,10 +267,13 @@ def test_cockpit_treats_an_asset_read_failure_as_unknown_and_keeps_the_rest(cock
     assert broken_row["summary"] is None
     assert broken_row["errors"] == ["assets.feedback 必须是项目内路径"]
     assert result["errors"] == ["broken: assets.feedback 必须是项目内路径"]
-    assert result["projectIds"] == ["beta", "demo"]
+    # 清单可读的 broken 仍是可访问项目：保留行并计入项目总数，只是指标未知。
+    assert result["projectIds"] == ["beta", "broken", "demo"]
+    assert result["summary"]["projects"] == 3
     for metric in metrics():
         assert result["summary"][metric] is None, metric
     assert result["summary"]["pending"] is None
+    assert result["warnings"] == []
     assert project_row(result, "beta")["summary"]["openProposals"] == 1
 
 

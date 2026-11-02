@@ -64,7 +64,7 @@ def prepare_run(config: RunConfig, *, core_dir: Path) -> RunSpec | None:
         output_dir=output_dir, core_dir=core_dir, keyword=config.keyword,
         selected_case_ids=config.case_ids, failed_case_ids=rerun[0], failed_nodeids=rerun[1],
         selected_nodeids=config.nodeids,
-        manifest_path=context.manifest_path,
+        manifest_path=context.manifest_path, plan_id=config.plan_id,
     )
     if not (spec.test_entry.is_dir() or spec.test_entry.is_file()):
         raise ValueError(f"execution.test_entry 不存在: {spec.test_entry}")

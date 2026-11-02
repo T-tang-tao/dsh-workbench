@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "update-workspace-config", "documents", "document", "product-docs", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings"))
+    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "product-docs", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -40,6 +40,7 @@ def parser():
     result.add_argument("--output")
     result.add_argument("--rerun-failed")
     result.add_argument("--run-id")
+    result.add_argument("--plan-id")
     result.add_argument("--name")
     result.add_argument("--offset", type=int, default=0)
     result.add_argument("--limit", type=int, default=20)
@@ -130,6 +131,9 @@ def configuration(args, context):
         raise ValueError(f"Environment file does not exist: {path}")
     if args.rerun_failed and (args.case or args.nodeid):
         raise ValueError("--rerun-failed cannot be combined with --case or --nodeid")
+    plan_id = args.plan_id
+    if plan_id is not None and (not plan_id.strip() or plan_id != plan_id.strip() or len(plan_id) > 200):
+        raise ValueError("--plan-id must be a non-empty identifier without surrounding whitespace (max 200 characters)")
     report = args.report or execution.get("default_report", "json")
     if args.operation == "run" and report in {"html", "allure"}:
         module, package = {"html": ("pytest_html", "pytest-html"), "allure": ("allure_pytest", "allure-pytest")}[report]
@@ -138,7 +142,7 @@ def configuration(args, context):
     return RunConfig(context=context, env=env, suite=args.suite or execution.get("default_suite", "api"),
                      level=args.level or execution.get("default_level", "all"), report=report,
                      case_ids=tuple(dict.fromkeys(args.case)), nodeids=tuple(dict.fromkeys(args.nodeid)), keyword=args.keyword,
-                     run_id=args.run_id, output=args.output, rerun_failed=args.rerun_failed)
+                     run_id=args.run_id, output=args.output, rerun_failed=args.rerun_failed, plan_id=plan_id)
 
 
 def collection(spec):
@@ -164,18 +168,21 @@ def collection(spec):
 def run_view(directory, project_id):
     from runner.artifacts import inspect_run
     inspection = inspect_run(directory, expected={"project": project_id})
+    plan_id = ""
     try:
         manifest = json.loads((directory / "run-manifest.json").read_text(encoding="utf-8"))
         identity = manifest.get("identity", {})
         if not isinstance(identity, dict):
             identity = {}
         identity = {key: value for key, value in identity.items() if isinstance(value, str) and value}
+        raw_plan = manifest.get("plan_id")
+        plan_id = raw_plan if isinstance(raw_plan, str) else ""
     except (OSError, ValueError, AttributeError):
         identity = {}
     return {"runId": str(identity.get("run_id", directory.name)), "projectId": project_id,
             "env": str(identity.get("env", "")), "suite": str(identity.get("suite", "")), "outputDir": str(directory),
             "state": inspection["state"], "archiveComplete": inspection["archive_complete"],
-            "effectivePass": inspection["effective_pass"], "errors": inspection["errors"]}
+            "effectivePass": inspection["effective_pass"], "errors": inspection["errors"], "planId": plan_id}
 
 
 def run_directories(context):
@@ -224,7 +231,8 @@ def execute(args, config, cli_argv):
                 "executable": sys.executable, "workspaceRoot": str(Path(args.workspace).resolve()),
                 "runtimeRoot": str(RUNTIME_ROOT), "projectId": spec.project, "env": spec.env,
                 "suite": spec.suite, "level": spec.level, "report": spec.report,
-                "caseIds": list(spec.selected_case_ids), "nodeids": list(spec.selected_nodeids), "rerunFailed": config.rerun_failed})
+                "caseIds": list(spec.selected_case_ids), "nodeids": list(spec.selected_nodeids), "rerunFailed": config.rerun_failed,
+                "planId": spec.plan_id})
     with run_logging(spec.output_dir, spec.run_id, spec.project) as log:
         log.info("Run %s project=%s env=%s suite=%s level=%s", spec.run_id, spec.project, spec.env, spec.suite, spec.level)
         try:
@@ -351,7 +359,7 @@ def dispatch(args, argv):
         return mutate_environment(workspace, args.project, payload), 0
     context = resolve_project(project=args.project, workspace=workspace)
     writes_or_executes = args.operation in {"functional-review", "save-automation", "credential-set", "configure-source", "create-feedback", "update-feedback",
-                                            "create-proposal", "update-proposal", "revise-proposal",
+                                            "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect",
                                             "analyze-changes", "impact-suggestions", "version-plan", "collect", "run", "project-settings"}
     writes_or_executes = writes_or_executes or args.operation == "check" and args.probe
     writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)
@@ -406,6 +414,11 @@ def dispatch_project(args, argv, workspace, payload, context):
         if args.operation == "revise-proposal":
             return revise_proposal(context.project_dir, payload.get("proposalId", ""), payload, payload.get("summary", "")), 0
         return update_proposal_status(context.project_dir, payload.get("proposalId", ""), payload.get("status", ""), payload.get("linkedRequirementIds")), 0
+    if args.operation in {"create-defect", "update-defect"}:
+        from workbench.defects import create_defect, update_defect_status
+        if args.operation == "create-defect":
+            return create_defect(context.project_dir, payload), 0
+        return update_defect_status(context.project_dir, payload.get("defectId", ""), payload.get("status", ""), payload.get("regressionCaseIds")), 0
     if args.operation == "functional-review":
         from dev_workbench.overview import review_functional
         return review_functional(context, payload.get("caseIds"), payload.get("reviewed")), 0
@@ -434,36 +447,37 @@ def dispatch_project(args, argv, workspace, payload, context):
             return stored, 0
         return credential_view(workspace, context.project_id, remote_url), 0
     if args.operation in {"impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan"}:
-        from dev_workbench.impact import impact_view, configure_source, analyze, save_suggestions, save_plan
+        from dev_workbench.impact import impact_view, configure_source, analyze, save_suggestions, save_plan, with_plan_runs
         if args.operation == "impact":
-            return impact_view(context), 0
-        if args.operation == "configure-source":
+            view = impact_view(context)
+        elif args.operation == "configure-source":
             value = json.loads(payload.get("json", "{}"))
             value["expectedRevision"] = payload.get("expectedRevision", "")
-            return configure_source(context, value), 0
-        if args.operation == "impact-suggestions":
-            return save_suggestions(context, payload.get("analysisId", ""), json.loads(payload.get("json", "[]"))), 0
-        if args.operation == "version-plan":
-            return save_plan(context, json.loads(payload.get("json", "{}")), payload.get("expectedRevision", "")), 0
-        from dev_workbench.credentials import read_credential, credential_id
-        source = impact_view(context)["source"]
-        analysis_source_url = source.get("url", "")
-        credential = None
-        if source.get("credentialId"):
-            if source["credentialId"] != credential_id(workspace, context.project_id, source.get("url", "")):
-                raise ValueError("这个凭据引用不属于当前项目与该远端仓库（remote repository credential mismatch）：请重新保存令牌")
-            credential = read_credential(workspace, context.project_id, source.get("url", ""))
-            if credential is None:
-                raise ValueError("系统凭据库里找不到该远端仓库的令牌：请重新保存令牌")
-        cache = Path(os.environ.get("TSTWB_STATE_DIR", str(Path.home() / ".dsh" / "dev-workbench" / "standalone"))) / "git"
-        view = analyze(context, cache, token=(credential or {}).get("token", ""), base=payload.get("base", ""),
-                       delayed=payload.get("delayed", False), username=(credential or {}).get("username") or "x-access-token",
-                       expected_remote=analysis_source_url)
-        if view.get("lastError") and not payload.get("delayed"):
-            # 交互式「手动分析」失败时必须让页面看到失败，不能提示「已保存」。
-            # 宿主每日检查(delayed)保持正常返回：它依赖返回体里的 lastError 安排 5 分钟后的重试。
-            raise ValueError(f"影响分析未完成：{view['lastError']}")
-        return view, 0
+            view = configure_source(context, value)
+        elif args.operation == "impact-suggestions":
+            view = save_suggestions(context, payload.get("analysisId", ""), json.loads(payload.get("json", "[]")))
+        elif args.operation == "version-plan":
+            view = save_plan(context, json.loads(payload.get("json", "{}")), payload.get("expectedRevision", ""))
+        else:
+            from dev_workbench.credentials import read_credential, credential_id
+            source = impact_view(context)["source"]
+            analysis_source_url = source.get("url", "")
+            credential = None
+            if source.get("credentialId"):
+                if source["credentialId"] != credential_id(workspace, context.project_id, source.get("url", "")):
+                    raise ValueError("这个凭据引用不属于当前项目与该远端仓库（remote repository credential mismatch）：请重新保存令牌")
+                credential = read_credential(workspace, context.project_id, source.get("url", ""))
+                if credential is None:
+                    raise ValueError("系统凭据库里找不到该远端仓库的令牌：请重新保存令牌")
+            cache = Path(os.environ.get("TSTWB_STATE_DIR", str(Path.home() / ".dsh" / "dev-workbench" / "standalone"))) / "git"
+            view = analyze(context, cache, token=(credential or {}).get("token", ""), base=payload.get("base", ""),
+                           delayed=payload.get("delayed", False), username=(credential or {}).get("username") or "x-access-token",
+                           expected_remote=analysis_source_url)
+            if view.get("lastError") and not payload.get("delayed"):
+                # 交互式「手动分析」失败时必须让页面看到失败，不能提示「已保存」。
+                # 宿主每日检查(delayed)保持正常返回：它依赖返回体里的 lastError 安排 5 分钟后的重试。
+                raise ValueError(f"影响分析未完成：{view['lastError']}")
+        return with_plan_runs(context, view), 0
     if args.operation == "history":
         return history(context), 0
     if args.operation == "history-page":

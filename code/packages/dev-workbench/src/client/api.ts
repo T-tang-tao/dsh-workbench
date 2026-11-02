@@ -3,7 +3,7 @@ import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChu
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
 import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
 import type {} from '../shared/errors.js'
-import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, CockpitView } from '../shared/api.js'
+import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, CockpitView } from '../shared/api.js'
 
 /** Structural face checked against the generated Remote namespace at the composition boundary. */
 export interface WorkbenchRemote {
@@ -49,6 +49,8 @@ export interface WorkbenchRemote {
   listFeedback(projectId: string): Promise<RemoteResult<{feedback:FeedbackRow[]}>>
   createFeedback(request: FeedbackWrite): Promise<RemoteResult<FeedbackRow>>
   updateFeedback(request: FeedbackUpdate): Promise<RemoteResult<FeedbackRow>>
+  createDefect(request: DefectWrite): Promise<RemoteResult<DefectRow>>
+  updateDefect(request: DefectUpdate): Promise<RemoteResult<DefectRow>>
   listProposals(projectId: string): Promise<RemoteResult<{proposals:ProposalRow[]}>>
   createProposal(request: ProposalWrite): Promise<RemoteResult<ProposalRow>>
   updateProposal(request: ProposalUpdate): Promise<RemoteResult<ProposalRow>>

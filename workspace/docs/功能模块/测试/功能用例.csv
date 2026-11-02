@@ -1,0 +1,10 @@
+所属系统,所属模块,业务场景,case_id,前置条件,操作步骤,预期结果,级别,类型,阶段,实际状态,需求id
+DSH测试工作台,测试,登记一条缺陷并落入台账,DEV_WORKBENCH_defect_register_01,已选项目且缺陷管理页可打开,点「登记缺陷」填标题「缺陷登记验证」、严重程度高、期望结果、实际结果后保存,台账新增 1 条 status 为 new 的缺陷且 ID 形如 DFT-YYYYMMDD-NNN；列表刷新后出现该条且期望与实际与填写一致,P1,ui,首轮,未执行,DEV_WORKBENCH-TEST-001
+DSH测试工作台,测试,必填校验不写台账,DEV_WORKBENCH_defect_required_02,已打开「登记缺陷」弹窗,标题填 2 字、期望结果留空后点保存,不写台账（条目数与打开前相等）；标题与期望字段出现 role=alert 的内联提示并带 aria-invalid；保存按钮未被禁用,P1,ui,首轮,未执行,DEV_WORKBENCH-TEST-001
+DSH测试工作台,测试,状态机只能前进一步,DEV_WORKBENCH_defect_step_03,台账有 1 条 status 为 new 的缺陷,提交把状态改为 fixed；随后提交改为 open,第一次被拒绝并提示只能从 new 推进到 open 且台账仍为 new；第二次写入成功且状态变为 open,P0,ui,首轮,未执行,DEV_WORKBENCH-TEST-001
+DSH测试工作台,测试,关闭缺陷前必须有回归用例,DEV_WORKBENCH_defect_close_gate_04,台账有 1 条 status 为 verified 且 regression_case_ids 为空的缺陷,提交把状态改为 closed；随后随请求传 regression_case_ids 再提交,第一次被拒绝并提示关闭前必须沉淀回归用例且状态仍为 verified；第二次写入成功且状态变为 closed,P0,ui,首轮,未执行,DEV_WORKBENCH-TEST-001
+DSH测试工作台,测试,状态下拉两步确认才写库,DEV_WORKBENCH_defect_confirm_05,台账有 1 条 status 为 new 的缺陷,行内下拉选中「确认为待修复」但不点保存；随后点「保存状态」,未点保存时台账不变且行内状态仍为 new；点保存后写库期间下拉与保存、取消均禁用并显示「正在保存…」；成功后行内状态为 open,P1,ui,首轮,未执行,DEV_WORKBENCH-TEST-001
+DSH测试工作台,测试,页面与 Agent 登记条目同构,DEV_WORKBENCH_defect_parity_06,同一项目且台账可写,页面登记 1 条缺陷；再调用 dsh_dev_create_defect 登记 1 条,两条记录字段集合一致且初始 status 均为 new；defect_id 依次递增不重复,P1,ui,首轮,未执行,DEV_WORKBENCH-TEST-001
+DSH测试工作台,测试,推进状态不改写历史条目,DEV_WORKBENCH_defect_audit_07,台账有 1 条带期望、实际与证据且 status 为 new 的缺陷,推进到 open；随后把一条 closed 缺陷再提交状态,推进后除 status 外其余字段不变；closed 缺陷再次提交被拒绝且状态保持 closed,P1,ui,首轮,未执行,DEV_WORKBENCH-TEST-001
+DSH测试工作台,测试,缺陷状态与严重程度显示中文,DEV_WORKBENCH_defect_labels_08,台账有 1 条 status 为 open、severity 为 medium 的缺陷,打开缺陷管理页读行内徽标与筛选下拉,行内状态显示「待修复」、严重程度显示「中」；筛选下拉与徽标文案一致；页面不出现裸的 open、medium 原值,P1,ui,首轮,未执行,DEV_WORKBENCH-TEST-001
+DSH测试工作台,测试,回归用例边输边提交即可关闭缺陷,DEV_WORKBENCH_defect_live_input_09,台账有 1 条 status 为 verified 的缺陷,选中「已关闭」后输入用例编号并直接点「保存状态」（不先点别处）,缺陷关闭为 closed；台账 regression_case_ids 记录该编号；页面不再提示「关闭缺陷前必须填写回归用例。」,P1,ui,首轮,未执行,DEV_WORKBENCH-TEST-001

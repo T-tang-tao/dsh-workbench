@@ -51,7 +51,7 @@ def _event(state: str) -> dict[str, str]:
     return {"state": state, "at": datetime.now(timezone.utc).isoformat()}
 
 
-def initialize_run(directory: Path | str, identity: dict[str, Any]) -> dict[str, Any]:
+def initialize_run(directory: Path | str, identity: dict[str, Any], plan_id: str | None = None) -> dict[str, Any]:
     directory = Path(directory)
     path = directory / "run-manifest.json"
     if path.exists():
@@ -61,6 +61,8 @@ def initialize_run(directory: Path | str, identity: dict[str, Any]) -> dict[str,
             raise ValueError(f"run identity missing: {key}")
     manifest = {"schema_version": 1, "identity": {key: identity[key] for key in IDENTITY_FIELDS},
                 "state": "started", "archive_complete": False, "history": [_event("started")], "artifacts": {}}
+    if plan_id:
+        manifest["plan_id"] = plan_id
     atomic_json(path, manifest)
     return manifest
 
@@ -73,7 +75,8 @@ def create_run(spec: RunSpec) -> None:
         raise ValueError(f"输出目录已存在，不能覆盖历史运行: {spec.output_dir}") from exc
     except OSError as exc:
         raise ValueError(f"无法创建输出目录: {spec.output_dir}: {exc}") from exc
-    initialize_run(spec.output_dir, {"run_id": spec.run_id, "project": spec.project, "suite": spec.suite, "env": spec.env})
+    initialize_run(spec.output_dir, {"run_id": spec.run_id, "project": spec.project, "suite": spec.suite, "env": spec.env},
+                   plan_id=spec.plan_id)
 
 
 def update_run_state(directory: Path | str, state: str) -> dict[str, Any]:

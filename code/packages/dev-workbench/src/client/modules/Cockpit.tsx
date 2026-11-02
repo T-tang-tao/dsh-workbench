@@ -54,6 +54,8 @@ function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'sto
   const cockpit = state.cockpit
   const summary = cockpit?.summary
   const projects = cockpit?.projects || []
+  // 三处数字同源：后端 summary.projects 就是可访问项目数，projects 行与它一致。
+  const projectCount = summary?.projects ?? projects.length
   const todos = cockpit?.todos || []
   const tasks = state.tasks
   const loading = state.loading.includes('cockpit')
@@ -98,12 +100,12 @@ function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'sto
       <div className="twb-section-head">
         <h2><Gauge size={18} />全局概览</h2>
         <div className="twb-flags">
-          <span className="twb-muted">数据更新 {cockpit.generatedAt} · 覆盖 {projects.length} 个可访问项目</span>
+          <span className="twb-muted">数据更新 {cockpit.generatedAt} · 覆盖 {projectCount} 个可访问项目</span>
           <button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button>
         </div>
       </div>
       <section className="twb-overview" aria-label="全局指标">
-        <Metric label="项目总数" value={projects.length} note="当前可访问项目" tone="blue" />
+        <Metric label="项目总数" value={projectCount} note="当前可访问项目" tone="blue" />
         <Metric label="待处理事项数" value={summary?.pending === null || summary?.pending === undefined ? <Unknown /> : summary.pending} note={summary?.pending === null || summary?.pending === undefined ? '未读取' : '待处理'} tone={metricTone(summary?.pending, 'amber')} />
         <Metric label="运行中 Agent 任务" value={running === null ? <Unknown /> : running} note={running === null ? '未读取' : '任务运行中'} tone={metricTone(running, 'blue')} />
       </section>

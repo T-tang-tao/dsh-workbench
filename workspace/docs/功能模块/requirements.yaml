@@ -52,6 +52,10 @@ modules:
     name: 工作驾驶舱
     docs: docs/功能模块/工作驾驶舱
     status: draft
+  - module_id: 测试
+    name: 测试管理
+    docs: docs/功能模块/测试
+    status: draft
   - module_id: 执行记录
     name: Agent 执行记录
     docs: docs/功能模块/执行记录
@@ -511,6 +515,30 @@ changes:
     to: draft
     summary: 登记「产品文档的 Agent 交接归需求域」：产品文档页三处入口改用需求侧预设、弹窗标题统一为「交给需求 Agent」、上下文与任务说明去掉测试环境行、任务头统一为产品文档任务、梳理入口 README 只读、预设不可用报错不降级，新增 AC-001..007
     source: 反馈 FB-20261031-010「产品文档页三处交接全部落到测试 Agent，产品文档应由需求域承接」（系统测试 REQ-DOC-001 @ req-pages）；用户 2026-10-31 确认 Q1–Q5 取推荐项 A，授权直接落盘
+  - date: 2026-11-02
+    requirement_id: DEV_WORKBENCH-TEST-001
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 新增模块「测试」（name 测试管理）与「缺陷台账登记与状态推进」：页面与 Host 工具共用同一端点登记缺陷、按状态机单步推进、关闭前必须有回归用例、推进不改写历史条目，新增 AC-001..007
+    source: 用户 2026-11-02 指令「给测试域补需求模块，让缺陷台账有写入口」；实测 workspace/docs/功能模块/defects.yaml 此前只有读投影、无登记入口；规格 code/docs/modules/workbench.md「缺陷 Web 写入（2026-11-02）」
+  - date: 2026-11-02
+    requirement_id: DEV_WORKBENCH-TEST-001
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 补 AC-008：缺陷行内的状态与严重程度徽标显示中文，与筛选下拉同口径。来源是登记缺陷 DFT-20261102-002 时实测徽标仍显示 open、medium 原值
+    source: 走查记录 tmp/20261101-agileflow/artifacts/final-report.md；缺陷 DFT-20261102-002
+  - date: 2026-11-02
+    requirement_id: DEV_WORKBENCH-TEST-001
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 补 AC-009：编号列表输入必须边输边提交，关缺陷时「输入回归用例后直接点保存」不得被误判为空。来源是关闭 DFT-20261102-002 时实测保存始终报「关闭缺陷前必须填写回归用例。」，根因 IdListField 只在失焦提交
+    source: 走查记录 tmp/20261101-agileflow/artifacts/final-report.md；缺陷 DFT-20261102-003；规格 code/docs/modules/workbench.md「行内输入必须边输边提交（2026-11-02）」
 
 requirements:
   - requirement_id: DEV_WORKBENCH-GATEWAY-001
@@ -1398,6 +1426,50 @@ requirements:
         status: draft
       - ac_id: DEV_WORKBENCH-REQ-011-AC-007
         text: '给定 用户在测试域任一页面打开交接弹窗，当 读取弹窗标题与上下文，则 标题仍为「交给测试 Agent」且上下文仍出现测试环境项；产品文档页三处入口不出现该标题。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-TEST-001
+    title: 缺陷台账登记与状态推进
+    module_id: 测试
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-02 指令「给测试域补需求模块，让缺陷台账有写入口」；实测缺陷管理页此前只有读投影（台账 defects.yaml 仅可人工编辑、无登记入口），缺陷闭环走到登记这一步就断了；规格 code/docs/modules/workbench.md「缺陷 Web 写入（2026-11-02）」；相关需求 DEV_WORKBENCH-PM-004（反馈登记）、DEV_WORKBENCH-TEST-001 所属模块「测试」
+    description: |
+      缺陷台账 defects.yaml 此前只能人工编辑，页面只能浏览与筛选：发现缺陷后无法在页面登记，
+      状态推进（new→open→fixed→verified→closed）没有入口，闭环在登记这一步断掉。本条要求
+      把缺陷管理升级为可写入口：页面登记缺陷（标题、严重程度、期望结果、实际结果必填）并按
+      状态机单步推进；Agent 通过 Host 工具 dsh_dev_create_defect / dsh_dev_update_defect_status
+      走同一端点，页面与 Agent 共用同一套校验（必填、状态机、关闭门禁），不靠前端补字段、
+      也不在前端绕过后端校验。台账只追加不改写历史条目：推进状态不改动期望、实际、证据与
+      创建日期，closed 为终态。登记成功即可进入缺陷闭环，供阶段门 S6 的「未关闭缺陷」口径读取。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-TEST-001-AC-001
+        text: '给定 已选项目且缺陷台账为空或已有记录，当 在缺陷管理页点「登记缺陷」并填写标题（至少 4 字）、严重程度、期望结果与实际结果后保存，则 台账新增 1 条 status 为 new 的记录，defect_id 形如 DFT-YYYYMMDD-NNN，列表刷新后出现该条且严重程度、期望结果、实际结果与填写内容一致。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-TEST-001-AC-002
+        text: '给定 已打开「登记缺陷」弹窗，当 标题不足 4 字或期望结果、实际结果为空时点保存，则 不写台账（defects.yaml 条目数与打开弹窗前相等），对应字段出现 role 为 alert 的内联提示并带 aria-invalid，保存按钮不因校验失败被禁用。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-TEST-001-AC-003
+        text: '给定 一条 status 为 new 的缺陷，当 提交把状态改为 fixed，则 请求被拒绝并提示只能从 new 推进到 open，台账中该条 status 仍为 new；给定 提交改为 open，则 写入成功且 status 变为 open。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-TEST-001-AC-004
+        text: '给定 一条 status 为 verified 且 regression_case_ids 为空的缺陷，当 提交改为 closed，则 请求被拒绝并提示关闭前必须沉淀回归用例，台账中该条 status 仍为 verified；给定 请求随附 regression_case_ids 或台账已有回归用例，则 允许关闭且 status 变为 closed。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-TEST-001-AC-005
+        text: '给定 一条缺陷行内的状态下拉，当 只选中下一状态而未点「保存状态」，则 台账不变且该行状态维持原值；给定 点「保存状态」，则 写库期间下拉与保存、取消三个控件均被禁用并显示「正在保存…」，写入成功后行内状态更新为新状态。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-TEST-001-AC-006
+        text: '给定 同一项目，当 页面登记一条缺陷、Agent 通过 dsh_dev_create_defect 再登记一条，则 两条记录字段集合一致（defect_id、title、module_id、severity、status、requirement_ids、case_ids、discovered_in、expected、actual、evidence、external_url、regression_case_ids、created），初始 status 均为 new，defect_id 依次递增且不重复。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-TEST-001-AC-007
+        text: '给定 一条已填写期望结果与实际结果并附证据的缺陷，当 推进状态（如 new 推进到 open），则 除 status 外的其余字段（defect_id、expected、actual、evidence、created）保持不变；给定 该条已是 closed，则 再次提交任何状态都被拒绝且状态保持 closed。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-TEST-001-AC-008
+        text: '给定 列表中有一条 status 为 open、severity 为 medium 的缺陷，当 打开缺陷管理页，则 行内的状态与严重程度徽标显示中文（待修复、中），与「全部状态」「全部等级」筛选下拉的选项文案一致，页面不出现裸的 open、medium 原值。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-TEST-001-AC-009
+        text: '给定 一条 status 为 verified 的缺陷，当 在「回归用例（关闭前必填）」输入一个用例编号后不点其它任何控件、直接点「保存状态」，则 该缺陷立即关闭为 closed，台账 regression_case_ids 记录该编号，页面不再提示「关闭缺陷前必须填写回归用例。」'
         status: draft
 
 traceability:

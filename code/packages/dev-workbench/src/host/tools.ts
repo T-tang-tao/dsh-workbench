@@ -47,6 +47,8 @@ const descriptors:Record<string,ToolDescriptor>={
   listFeedback:{name:'dsh_dev_get_feedback',description:'输入projectId读取项目使用反馈台账，含反馈ID、标题、描述、模块、严重程度、状态、关联需求ID与创建日期。反馈不是需求，不进入覆盖率分母。'},
   createFeedback:{name:'dsh_dev_create_feedback',description:'输入projectId、title、description及可选module、severity、source新建一条使用反馈；标题与描述必填，严重程度默认medium，状态为open。'},
   updateFeedback:{name:'dsh_dev_update_feedback',description:'输入projectId、feedbackId、status及可选linkedRequirementId更新反馈状态；status取open/analyzing/converted/closed，转成需求后置converted并回填关联需求ID。'},
+  createDefect:{name:'dsh_dev_create_defect',description:'输入projectId、title、severity（low/medium/high）、expected、actual及可选moduleId、evidence、caseIds、requirementIds、runId新建缺陷；初始status为new，回归用例如留空不能关闭。'},
+  updateDefect:{name:'dsh_dev_update_defect_status',description:'输入projectId、defectId、status推进缺陷状态；只能沿new→open→fixed→verified→closed前进一步，resolved按fixed处理，closed为终态；关闭时可传regressionCaseIds，回归用例仍为空则拒绝。'},
   collect:{name:'dsh_dev_collect_cases',description:'输入request，按projectId、env、suite、level和可选pytest关键词发现真实执行项。返回精确nodeid、参数化实例、caseId、跳过状态、收集时间与缓存命中；request.refresh=true强制重新收集，不执行测试或创建运行归档。'},
   preview:{name:'dsh_dev_preview_run',description:'输入完整RunRequest，预览实际Python解释器、入口及参数化命令，供终端复现。本工具不启动测试。'},
   start:{name:'dsh_dev_start_run',description:'使用RunRequest执行测试：selection为all、selected或rerun-failed；selected必须提供准确caseIds/nodeids，report选择json/html/allure。返回taskId与参数快照；启动不代表通过，随后读取task、logs和归档证据。每Host同时最多一个正式任务。'},

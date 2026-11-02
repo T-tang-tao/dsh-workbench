@@ -47,11 +47,15 @@ export function priorityTone(value: string): Tone {
   if (['p2', 'p3', 's3', 's4', 'minor', 'low', '低', '低风险'].includes(level)) return 'blue'
   return 'gray'
 }
-export function Priority({ value, fallback = '未定级' }: { value: string; fallback?: string }) { return <Badge tone={priorityTone(value)}>{value || fallback}</Badge> }
+/** 缺陷状态与严重程度在页面上用中文标签，与筛选下拉同口径；未知值原样显示，避免新状态被吞掉。 */
+export const DEFECT_STATUS_LABELS: Record<string, string> = { new: '新登记', open: '待修复', fixed: '已修复，待回归', resolved: '已解决（历史兼容）', verified: '回归通过', closed: '已关闭', reopened: '重新打开', blocked: '阻塞' }
+export const SEVERITY_LABELS: Record<string, string> = { low: '低', medium: '中', high: '高' }
+export function defectStatusLabel(value: string): string { const key = value.trim().toLowerCase(); return DEFECT_STATUS_LABELS[key] || value || '未知状态' }
+export function Priority({ value, fallback = '未定级' }: { value: string; fallback?: string }) { return <Badge tone={priorityTone(value)}>{SEVERITY_LABELS[value.trim().toLowerCase()] || value || fallback}</Badge> }
 export function DefectStatus({ value }: { value: string }) {
   const status = value.trim().toLowerCase()
   const tone: Tone = ['open', 'new', 'reopened', 'blocked', '打开', '新建', '重新打开', '阻塞'].includes(status) ? 'red' : ['resolved', 'fixed', 'in-progress', 'investigating', 'pending-regression', '已解决', '已修复', '处理中', '待回归'].includes(status) ? 'amber' : ['closed', 'verified', '已关闭', '已验证'].includes(status) ? 'blue' : 'gray'
-  return <Badge tone={tone}>{value || '未知状态'}</Badge>
+  return <Badge tone={tone}>{defectStatusLabel(value)}</Badge>
 }
 export function Method({ value }: { value: string }) {
   const method = value.trim().toUpperCase()
@@ -59,11 +63,36 @@ export function Method({ value }: { value: string }) {
   return <Badge tone={tone} className="twb-method">{value || '未知方法'}</Badge>
 }
 export function Field({ title, children }: { title: string; children: React.ReactNode }) { return <label className="twb-field"><span>{title}</span>{children}</label> }
+/**
+ * 编号列表输入：每敲一个字就把解析结果同步给父级，blur 只负责把显示归一成「a, b」。
+ * 只在 blur 提交会让「输入完直接点保存」读到上一帧的空数组——保存按钮的 mousedown 先触发 blur，
+ * click 的闭包仍是旧值，正当输入被当成没填。
+ */
+/**
+ * 编号列表输入：每敲一个字就把解析结果同步给父级，blur 只负责把显示归一成「a, b」。
+ * 只在 blur 提交会让「输入完直接点保存」读到上一帧的空数组——保存按钮的 mousedown 先触发 blur，
+ * click 的闭包仍是旧值，正当输入被当成没填。
+ */
+export function parseIdList(raw: string): string[] {
+  return [...new Set(raw.split(/[,，\s]+/).filter(Boolean))]
+}
 export function IdListField({ title, values, onChange }: { title: string; values: string[]; onChange: (values: string[]) => void }) {
   const [text, setText] = useState(values.join(', ')); const identity = values.join('\u0000')
-  useEffect(() => { setText(values.join(', ')) }, [identity])
-  const commit = () => { const next = [...new Set(text.split(/[,，\s]+/).filter(Boolean))]; setText(next.join(', ')); if (next.join('\u0000') !== identity) onChange(next) }
-  return <Field title={title}><input value={text} placeholder="多个编号用逗号或空格分隔" onChange={event => setText(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} /></Field>
+  const lastEmitted = useRef(identity)
+  useEffect(() => {
+    if (identity === lastEmitted.current) return
+    lastEmitted.current = identity
+    setText(identity.split('\u0000').filter(Boolean).join(', '))
+  }, [identity])
+  const emit = (raw: string) => {
+    const next = parseIdList(raw)
+    const key = next.join('\u0000')
+    if (key === lastEmitted.current) return
+    lastEmitted.current = key
+    onChange(next)
+  }
+  const commit = () => { setText(parseIdList(text).join(', ')); emit(text) }
+  return <Field title={title}><input value={text} placeholder="多个编号用逗号或空格分隔" onChange={event => { setText(event.target.value); emit(event.target.value) }} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} /></Field>
 }
 /** 卡片只有一种形态：标题行（可选图标、说明、动作）+ 正文。正文默认包进 twb-card-body 拿统一留白；
  *  整幅铺满的列表、表格、工具条自带内距时传 body={false}。新页面一律用它，不要再裸写 section.twb-card。 */
@@ -75,8 +104,8 @@ export function Metric({ label, value, note, onClick, disabled = false, tone = '
 export function Loading({ label = '正在加载…' }: { label?: string }) { return <div className="twb-inline-loading" role="status"><RefreshCw size={16} className="twb-spin" />{label}</div> }
 export function Source({ value }: { value: string }) { return value ? <span className="twb-source" title={value}>来源 · {value}</span> : <span className="twb-muted">未记录来源</span> }
 export function SelectAll({ checked, partial, onChange, disabled = false }: { checked: boolean; partial: boolean; onChange: (checked: boolean) => void; disabled?: boolean }) { const ref = useRef<HTMLInputElement>(null); useEffect(() => { if (ref.current) ref.current.indeterminate = partial }, [partial]); return <input ref={ref} type="checkbox" aria-label="选择全部当前可见执行项" checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} /> }
-export function Filters({ filter, onChange, modules, statuses, priorities, placeholder = '搜索名称或编号', statusLabel = '状态', extra }: { filter: ViewFilter; onChange: (patch: Partial<ViewFilter>) => void; modules: string[]; statuses?: { value: string; label: string }[]; priorities?: string[]; placeholder?: string; statusLabel?: string; extra?: React.ReactNode }) {
-  return <div className="twb-asset-filters"><label className="twb-search"><Search size={15} /><input aria-label="搜索内容" value={filter.query} placeholder={placeholder} onChange={event => onChange({ query: event.target.value })} /></label><select aria-label="按模块筛选" value={filter.module} onChange={event => onChange({ module: event.target.value })}><option value="">全部模块</option>{modules.map(value => <option key={value}>{value}</option>)}</select>{statuses && <select aria-label={`按${statusLabel}筛选`} value={filter.status} onChange={event => onChange({ status: event.target.value })}><option value="">全部{statusLabel}</option>{statuses.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>}{priorities && <select aria-label="按风险或优先级筛选" value={filter.priority} onChange={event => onChange({ priority: event.target.value })}><option value="">全部等级</option>{priorities.map(value => <option key={value}>{value}</option>)}</select>}{extra}</div>
+export function Filters({ filter, onChange, modules, statuses, priorities, placeholder = '搜索名称或编号', statusLabel = '状态', extra }: { filter: ViewFilter; onChange: (patch: Partial<ViewFilter>) => void; modules: string[]; statuses?: { value: string; label: string }[]; priorities?: (string | { value: string; label: string })[]; placeholder?: string; statusLabel?: string; extra?: React.ReactNode }) {
+  return <div className="twb-asset-filters"><label className="twb-search"><Search size={15} /><input aria-label="搜索内容" value={filter.query} placeholder={placeholder} onChange={event => onChange({ query: event.target.value })} /></label><select aria-label="按模块筛选" value={filter.module} onChange={event => onChange({ module: event.target.value })}><option value="">全部模块</option>{modules.map(value => <option key={value}>{value}</option>)}</select>{statuses && <select aria-label={`按${statusLabel}筛选`} value={filter.status} onChange={event => onChange({ status: event.target.value })}><option value="">全部{statusLabel}</option>{statuses.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select>}{priorities && <select aria-label="按风险或优先级筛选" value={filter.priority} onChange={event => onChange({ priority: event.target.value })}><option value="">全部等级</option>{priorities.map(item => { const option = typeof item === 'string' ? { value: item, label: item } : item; return <option key={option.value} value={option.value}>{option.label}</option> })}</select>}{extra}</div>
 }
 /** 只有一页数据时不渲染分页：页码、上一页、下一页对所有条目都不可用，只是占一行。 */
 export function Pagination({ offset, count, total, limit = 20, onChange, busy = false }: { offset: number; count: number; total: number; limit?: number; onChange: (offset: number) => void; busy?: boolean }) { if (!total || total <= limit) return null; return <div className="twb-pagination"><span>{total ? `${offset + 1}–${offset + count} / ${total}` : '0 项'}</span><div><button disabled={busy || offset === 0} onClick={() => onChange(Math.max(0, offset - limit))}>上一页</button><button disabled={busy || offset + count >= total} onClick={() => onChange(offset + limit)}>下一页</button></div></div> }

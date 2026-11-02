@@ -586,6 +586,26 @@ describe('shared workbench read model', () => {
     for (const key of ['project', 'assets', 'collection', 'automation', 'impact', 'history', 'artifact', 'projectDialog', 'task', 'hostTask']) expect(store.getSnapshot()[key as keyof ReturnType<typeof store.getSnapshot>]).toBeUndefined()
     expect(store.editorDraft('scenario', null)).toBeNull()
   })
+  it('drops the aggregated cockpit snapshot as soon as a project registration is removed', async () => {
+    const { store, calls } = fixture({ removeProject: () => ok({ ...workspace, revision: 'workspace-2', projects: [workspace.projects[1]] }) })
+    await store.loadWorkspace(); await store.loadCockpit()
+    expect(store.getSnapshot().cockpit).toBeDefined()
+    store.openProjectDialog('remove'); expect(await store.removeProject()).toBe(true)
+    // 移除后旧汇总里仍有被移除项目：必须清空，下一次进入驾驶舱重新汇总。
+    expect(store.getSnapshot().cockpit).toBeUndefined()
+    await store.loadCockpit()
+    expect(calls.cockpit).toBe(2)
+    expect(store.getSnapshot().cockpit).toBeDefined()
+  })
+  it('drops the stale cockpit snapshot when the workspace revision changes under the same root', async () => {
+    let revision = 'workspace-1'
+    const { store } = fixture({ workspace: () => ok({ ...workspace, revision }) })
+    await store.loadWorkspace(); await store.loadCockpit()
+    expect(store.getSnapshot().cockpit).toBeDefined()
+    revision = 'workspace-2'
+    await store.loadWorkspace(true)
+    expect(store.getSnapshot().cockpit).toBeUndefined()
+  })
   it('removes one project while retaining the next project filters and editor drafts', async () => {
     const { store } = fixture({ removeProject: () => ok({ ...workspace, projects: [workspace.projects[1]], revision: 'workspace-2' }) })
     await store.loadWorkspace(); await store.selectProject('b'); store.updateFilters({ keyword: 'orders' }); store.setViewFilter('requirements', { query: 'orders' }); store.saveEditorDraft('scenario', { title: 'keep me' })
@@ -780,6 +800,26 @@ describe('shared workbench read model', () => {
     expect(store.getSnapshot().notice).toContain('方案正文已修订')
     await store.loadAssets()
     expect(calls.assets).toBeGreaterThan(1)
+  })
+  it('creates a defect then drops the cached asset snapshot', async () => {
+    const request = vi.fn(() => ok({ id: 'DFT-1' }))
+    const { store, calls } = fixture({ createDefect: request as unknown as WorkbenchRemote['createDefect'] })
+    await store.loadWorkspace(); await store.loadAssets()
+    expect(calls.assets).toBe(1)
+    expect(await store.createDefect({ title: '登录失败无提示', severity: 'high', expected: '显示错误提示', actual: '显示内部堆栈' })).toBe(true)
+    expect(request).toHaveBeenCalledWith({ projectId: 'a', title: '登录失败无提示', severity: 'high', expected: '显示错误提示', actual: '显示内部堆栈' })
+    expect(store.getSnapshot().notice).toContain('缺陷已登记')
+    await store.loadAssets()
+    expect(calls.assets).toBeGreaterThan(1)
+  })
+  it('advances defect status and only sends regression ids when supplied', async () => {
+    const request = vi.fn(() => ok({ id: 'BUG-1', status: 'verified' }))
+    const { store } = fixture({ updateDefect: request as unknown as WorkbenchRemote['updateDefect'], assets: id => ok(assets(id)) })
+    await store.loadWorkspace()
+    expect(await store.updateDefectStatus('BUG-1', 'verified')).toBe(true)
+    expect(request).toHaveBeenLastCalledWith({ projectId: 'a', defectId: 'BUG-1', status: 'verified' })
+    expect(await store.updateDefectStatus('BUG-1', 'closed', ['FUNC-1'])).toBe(true)
+    expect(request).toHaveBeenLastCalledWith({ projectId: 'a', defectId: 'BUG-1', status: 'closed', regressionCaseIds: ['FUNC-1'] })
   })
   it('loads project context without collecting pytest or scanning history', async () => {
     const { store, calls } = fixture()

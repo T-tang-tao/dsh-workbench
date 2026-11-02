@@ -1,0 +1,192 @@
+meta:
+  module: 测试
+cases:
+- case_id: DEV_WORKBENCH_testmgmt_001_manual_01
+  title: 登记一条缺陷并落入台账
+  priority: P1
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-TEST-001
+  acceptance_criteria:
+  - DEV_WORKBENCH-TEST-001-AC-001
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-TEST-001-AC-001 的验收标准
+- case_id: DEV_WORKBENCH_testmgmt_002_manual_01
+  title: 必填校验不写台账
+  priority: P1
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-TEST-001
+  acceptance_criteria:
+  - DEV_WORKBENCH-TEST-001-AC-002
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-TEST-001-AC-002 的验收标准
+- case_id: DEV_WORKBENCH_testmgmt_003_manual_01
+  title: 状态机只能前进一步
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-TEST-001
+  acceptance_criteria:
+  - DEV_WORKBENCH-TEST-001-AC-003
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-TEST-001-AC-003 的验收标准
+- case_id: DEV_WORKBENCH_testmgmt_004_manual_01
+  title: 关闭缺陷前必须有回归用例
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-TEST-001
+  acceptance_criteria:
+  - DEV_WORKBENCH-TEST-001-AC-004
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-TEST-001-AC-004 的验收标准
+- case_id: DEV_WORKBENCH_testmgmt_005_manual_01
+  title: 状态下拉两步确认才写库
+  priority: P1
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-TEST-001
+  acceptance_criteria:
+  - DEV_WORKBENCH-TEST-001-AC-005
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-TEST-001-AC-005 的验收标准
+- case_id: DEV_WORKBENCH_testmgmt_006_manual_01
+  title: 页面与 Agent 登记条目同构
+  priority: P1
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-TEST-001
+  acceptance_criteria:
+  - DEV_WORKBENCH-TEST-001-AC-006
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-TEST-001-AC-006 的验收标准
+- case_id: DEV_WORKBENCH_testmgmt_007_manual_01
+  title: 推进状态不改写历史条目
+  priority: P1
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-TEST-001
+  acceptance_criteria:
+  - DEV_WORKBENCH-TEST-001-AC-007
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-TEST-001-AC-007 的验收标准
+- case_id: DEV_WORKBENCH_testmgmt_008_manual_01
+  title: 缺陷状态与严重程度徽标显示中文并与筛选下拉同口径
+  priority: P1
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-TEST-001
+  acceptance_criteria:
+  - DEV_WORKBENCH-TEST-001-AC-008
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-TEST-001-AC-008 的验收标准
+- case_id: DEV_WORKBENCH_testmgmt_009_manual_01
+  title: 回归用例边输边提交，输入后直接点保存即可关闭缺陷
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-TEST-001
+  acceptance_criteria:
+  - DEV_WORKBENCH-TEST-001-AC-009
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-TEST-001-AC-009 的验收标准

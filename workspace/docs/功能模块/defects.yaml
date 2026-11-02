@@ -1,1 +1,53 @@
-defects: []
+defects:
+- defect_id: DFT-20261102-001
+  title: 19 条规划态自动化用例指向不存在的 REST 路由
+  module_id: 测试
+  severity: medium
+  status: open
+  requirement_ids: []
+  case_ids: []
+  discovered_in: null
+  expected: 运行 19 条规划态用例时，接口返回业务响应（HTTP 200 且响应体为 JSON），断言按 L1 状态码与 L3 业务字段判定通过或失败。
+  actual: 19 条全部返回 HTTP 401 Unauthorized，响应体不是 JSON（12 bytes，declared=None）；断言实际值 401，与期望 200 不符。用例引用的 /api/dev-workbench/**
+    在插件里没有任何 REST 路由，真实入口是 Host 工具（dsh_dev_*）与 Typert Remote。
+  evidence:
+  - workspace/reports/test-run-api-20261102-decodetruth.json
+  - workspace/automation/api-cases.yaml（19 条 reviewed=false 的 DOCUMENT_AGENT_API_*）
+  - 工作区问题反馈 FB-20261102-001
+  external_url: ''
+  regression_case_ids: []
+  created: '2026-11-02'
+- defect_id: DFT-20261102-002
+  title: 缺陷状态与严重程度徽标显示英文原值，与筛选下拉口径不一致
+  module_id: 测试
+  severity: medium
+  status: closed
+  requirement_ids: []
+  case_ids: []
+  discovered_in: null
+  expected: 缺陷行内状态与严重程度徽标显示中文（待修复、中），与「全部状态」「全部等级」筛选下拉的文案一致。
+  actual: 行内徽标显示裸的 open、medium；同一页筛选下拉显示「待修复」与「中」，同屏出现两套口径。
+  evidence:
+  - workspace/docs/功能模块/defects.yaml 中 DFT-20261102-001（status open）
+  - tmp/20261101-agileflow/artifacts/verify-defect-badges-before.png
+  external_url: ''
+  regression_case_ids:
+  - DEV_WORKBENCH_testmgmt_008_manual_01
+  created: '2026-11-02'
+- defect_id: DFT-20261102-003
+  title: 关闭缺陷时回归用例只在失焦才提交，点保存会被误判为空
+  module_id: 测试
+  severity: medium
+  status: closed
+  requirement_ids: []
+  case_ids: []
+  discovered_in: null
+  expected: 在「回归用例（关闭前必填）」里输入用例编号后直接点「保存状态」，缺陷应关闭成功，台账 regression_case_ids 记下该编号。
+  actual: 点「保存状态」始终提示「关闭缺陷前必须填写回归用例。」，台账停在 verified。根因：IdListField 只在 onBlur 提交，保存按钮的 mousedown 先触发 blur，click 闭包里读到的仍是上一帧的空数组。
+  evidence:
+  - workspace/reports/defect-idlistfield-before.png
+  - code/packages/dev-workbench/src/client/ui.tsx IdListField 旧实现（仅 onBlur={commit}）
+  external_url: ''
+  regression_case_ids:
+  - DEV_WORKBENCH_testmgmt_009_manual_01
+  created: '2026-11-02'

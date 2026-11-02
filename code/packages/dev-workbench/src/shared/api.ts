@@ -13,6 +13,8 @@ export interface RunRequest {
   report: 'json' | 'html' | 'allure'
   output?: string
   rerunFailed?: string
+  /** 从版本测试计划发起时的来源计划 ID；写入运行归档并由计划视图回指。 */
+  planId?: string
 }
 export interface CollectRequest { projectId: string; env: string; suite: string; level: string; keyword?: string; refresh?: boolean }
 export interface ProjectRow { id: string; name: string; path: string; projectRoot: string }
@@ -58,7 +60,7 @@ export interface TaskView {
   /** 发起该任务的 DSH 会话；页面手动发起的运行没有归属，缺省即无入口。 */
   sessionId?: string
 }
-export interface RunView { runId: string; projectId: string; env: string; suite: string; outputDir: string; state: string; archiveComplete: boolean; effectivePass: boolean; errors: string[] }
+export interface RunView { runId: string; projectId: string; env: string; suite: string; outputDir: string; state: string; archiveComplete: boolean; effectivePass: boolean; errors: string[]; planId?: string }
 export interface LogView { text: string; nextCursor: number; done: boolean }
 export interface ArtifactView { name: string; content: string; contentType: string; run?: RunView }
 
@@ -87,6 +89,15 @@ export interface DefectRow {
   caseIds: string[]; regressionCaseIds: string[]; evidence: string[]; source: string
   /** 缺陷转需求后回填的需求 ID；未关联时为空数组。 */
   requirementIds?: string[]
+}
+/** 新建缺陷：页面要求标题、严重程度、期望与实际；模块、证据与关联 ID 可选。 */
+export interface DefectWrite {
+  projectId: string; title: string; severity: string; expected: string; actual: string
+  moduleId?: string; evidence?: string[]; caseIds?: string[]; requirementIds?: string[]; runId?: string
+}
+/** 缺陷状态只能沿 new→open→fixed→verified→closed 前进一步；关闭时可回填回归用例。 */
+export interface DefectUpdate {
+  projectId: string; defectId: string; status: string; regressionCaseIds?: string[]
 }
 /** 使用反馈：使用中遇到的问题与痛点，转成需求前不进入覆盖率分母。 */
 export interface FeedbackRow {
@@ -203,10 +214,14 @@ export interface ImpactAnalysis {
   diffPreview?: string; diffTruncated?: boolean
   status: 'complete' | 'pending-agent' | 'failed'
 }
+/** 计划最近一次运行的归档投影：state 是 manifest 生命周期状态，结论由页面按 archiveComplete/effectivePass 派生。 */
+export interface PlanRun { runId: string; state: string; archiveComplete: boolean; effectivePass: boolean }
 export interface VersionTestPlan {
   id: string; name: string; analysisId: string; version: string; status: 'draft' | 'reviewed' | 'archived'
   caseIds: string[]; manualCaseIds: string[]; apiIds: string[]; moduleIds: string[]; requirementIds: string[]
   notes: string; createdAt: string; reviewedAt: string; runIds: string[]
+  /** 从运行归档即时投影，不是 impact.json 台账字段；无运行时为 null。 */
+  latestRun?: PlanRun | null
 }
 export interface ImpactView {
   projectId: string; source: SourceConfig; mappings: ImpactMapping[]; analyses: ImpactAnalysis[]; plans: VersionTestPlan[]

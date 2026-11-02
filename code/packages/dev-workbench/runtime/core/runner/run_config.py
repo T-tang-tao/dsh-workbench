@@ -24,6 +24,7 @@ class RunConfig:
     rerun_failed: str | None = None
     output: str | None = None
     nodeids: tuple[str, ...] = ()
+    plan_id: str | None = None
 
 
 def _mapping(path: Path) -> dict:
