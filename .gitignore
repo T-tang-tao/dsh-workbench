@@ -18,3 +18,4 @@ __pycache__/
 .dsh-ops/
 .dsh-vision-router/
 workspace/test_data/*.lock
+workspace/reports/
