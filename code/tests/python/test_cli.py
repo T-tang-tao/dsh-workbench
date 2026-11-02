@@ -298,6 +298,18 @@ def test_history_validates_evidence_and_artifact_boundaries(assets):
     assert any("manifest identity" in error for error in artifact["run"]["errors"])
 
 
+def test_run_records_plan_source_and_history_replays_it(assets):
+    process, result = call(assets, "run", "--run-id", "plan-bound", "--keyword", "test_native", "--plan-id", "PLAN-1")
+    assert process.returncode == 0, process.stderr
+    assert result["planId"] == "PLAN-1"
+    manifest = json.loads((Path(result["outputDir"]) / "run-manifest.json").read_text(encoding="utf-8"))
+    assert manifest["plan_id"] == "PLAN-1"
+    assert manifest["identity"]["run_id"] == "plan-bound"
+    _, history = call(assets, "history")
+    row = next(item for item in history if item["runId"] == "plan-bound")
+    assert row["planId"] == "PLAN-1"
+
+
 def test_failure_rerun_uses_exact_historical_nodeid_and_refuses_overwrite(assets):
     (assets[1] / "fail.flag").touch()
     process, first = call(assets, "run", "--run-id", "failed-first", "--keyword", "test_failure")

@@ -76,6 +76,24 @@ def test_empty_view_is_read_only_and_defaults_schedule(project):
     assert sorted(path.relative_to(project.project_dir) for path in project.project_dir.rglob("*")) == before
 
 
+def test_plan_view_projects_latest_run_with_matching_plan_id(project):
+    from dev_workbench.impact import with_plan_runs
+    directory = project.output_dir / "run-1"
+    directory.mkdir(parents=True)
+    (directory / "run-manifest.json").write_text(json.dumps({
+        "schema_version": 1,
+        "identity": {"run_id": "run-1", "project": "demo", "suite": "api", "env": "alpha"},
+        "plan_id": "PLAN-1",
+        "state": "completed",
+    }), encoding="utf-8")
+    view = with_plan_runs(project, {"plans": [{"id": "PLAN-1"}, {"id": "PLAN-2"}]})
+    assert view["plans"][0]["runIds"] == ["run-1"]
+    assert view["plans"][0]["latestRun"]["runId"] == "run-1"
+    assert view["plans"][0]["latestRun"]["archiveComplete"] is False
+    assert view["plans"][0]["latestRun"]["effectivePass"] is False
+    assert view["plans"][1]["runIds"] == [] and view["plans"][1]["latestRun"] is None
+
+
 @pytest.mark.parametrize("url", ["C:/repo", "../repo", "file:///tmp/remote.git", "https://user:secret@example.test/repo.git", "https://example.test/repo.git?token=secret"])
 def test_source_rejects_local_paths_and_embedded_secrets(project, monkeypatch, url):
     from dev_workbench.impact import configure_source

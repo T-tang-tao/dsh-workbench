@@ -249,7 +249,7 @@ def execute(args, config, cli_argv):
         errors.append(f"Run did not pass execution and quality gates (exit {rc})")
     return {"runId": spec.run_id, "outputDir": str(spec.output_dir), "exitCode": rc,
             "archiveComplete": inspection["archive_complete"], "effectivePass": inspection["effective_pass"],
-            "state": inspection["state"], "errors": errors}, rc
+            "state": inspection["state"], "errors": errors, "planId": spec.plan_id or ""}, rc
 
 
 MAX_PAYLOAD_BYTES = 4 * 1024 * 1024

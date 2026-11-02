@@ -957,6 +957,17 @@ describe('shared workbench read model', () => {
     expect(store.getSnapshot().selected).toEqual([])
     expect(store.getSnapshot().filters.projectId).toBe('b')
   })
+  it('keeps the source plan only for the exact selection it belongs to', async () => {
+    const item = (nodeid: string) => ({ nodeid, caseId: 'shared-case', title: '', module: '', file: '', suite: 'api', priority: 'P0', skipped: false, skipReason: '', digest: '' })
+    const { store } = fixture({ collect: () => ok({ items: [item('api/test_shared.py::test_shared')], errors: [] }) })
+    await store.loadWorkspace(); await store.selectProject('a')
+    expect(await store.selectCaseIds(['shared-case'], { id: 'PLAN-1', name: 'v1 回归' })).toBe(true)
+    expect(store.request().planId).toBe('PLAN-1')
+    store.setSelection('all')
+    expect(store.request().planId).toBeUndefined()
+    expect(await store.selectCaseIds(['shared-case'])).toBe(true)
+    expect(store.request().planId).toBeUndefined()
+  })
   it('preserves fresh failed archive inspection when a stored terminal task snapshot arrives', async () => {
     const task: TaskView = { taskId: 'task-complete', runId: 'run-complete', projectId: 'a', workspaceRoot: workspace.workspaceRoot, env: 'test', suite: 'all', status: 'completed', createdAt: '', finishedAt: '', outputDir: 'out', archiveComplete: true, effectivePass: true, message: '', exitCode: 0, command: { executable: 'python', argv: [], cwd: '', display: '' } }
     const run = { runId: task.runId, projectId: task.projectId, env: task.env, suite: task.suite, outputDir: task.outputDir, state: task.status, archiveComplete: false, effectivePass: false, errors: ['Result JSON damaged'] }

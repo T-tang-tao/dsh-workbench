@@ -13,7 +13,7 @@ import { ExecutionScope } from '../../src/client/modules/ExecutionItems.js'
 import { Dashboard } from '../../src/client/modules/Dashboard.js'
 import { Cockpit, TODO_SECTION, TODO_VIEW } from '../../src/client/modules/Cockpit.js'
 import { Automation } from '../../src/client/modules/Automation.js'
-import { Changes } from '../../src/client/modules/Changes.js'
+import { Changes, planRunOutcome } from '../../src/client/modules/Changes.js'
 import { Workbench } from '../../src/client/Workbench.js'
 import { ProjectInitPanel } from '../../src/client/modules/ProjectInitPanel.js'
 import { ProjectConfig } from '../../src/client/modules/ProjectConfig.js'
@@ -260,6 +260,23 @@ describe('test engineer module content', () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(Changes, props))
     for (const text of ['远端代码仓库', '每日检查更新', '手动分析', '版本测试计划', '加密令牌']) expect(html).toContain(text)
     expect(html).toContain('type="password"')
+  })
+  it('maps the latest plan run to a user-facing outcome', () => {
+    expect(planRunOutcome(undefined)).toEqual({ label: '未执行', tone: 'gray' })
+    expect(planRunOutcome({ runId: 'r1', state: 'completed', archiveComplete: true, effectivePass: true })).toEqual({ label: '成功', tone: 'green' })
+    expect(planRunOutcome({ runId: 'r2', state: 'completed', archiveComplete: true, effectivePass: false })).toEqual({ label: '失败', tone: 'red' })
+    expect(planRunOutcome({ runId: 'r3', state: 'cancelled', archiveComplete: false, effectivePass: false })).toEqual({ label: '已中断', tone: 'amber' })
+    expect(planRunOutcome({ runId: 'r4', state: 'executed', archiveComplete: false, effectivePass: false })).toEqual({ label: '未完成', tone: 'gray' })
+  })
+  it('shows the latest plan run while keeping reviewed plans comparable', async () => {
+    const { store, props } = await fixture()
+    const plan = { id: 'PLAN-1', name: 'v1 回归', analysisId: 'ANA-1', version: 'v1', status: 'reviewed' as const, caseIds: ['login'], manualCaseIds: [], apiIds: [], moduleIds: [], requirementIds: [], notes: '', createdAt: '', reviewedAt: '2026-11-01', runIds: ['run-1'] }
+    const impact = { projectId: 'demo', source: { url: '', branch: '', credentialId: '', scheduleEnabled: false, scheduleTime: '' }, mappings: [], analyses: [], plans: [{ ...plan, latestRun: { runId: 'run-1', state: 'completed', archiveComplete: true, effectivePass: true } }, { ...plan, id: 'PLAN-2', name: 'v2', latestRun: { runId: 'run-2', state: 'completed', archiveComplete: true, effectivePass: false } }, { ...plan, id: 'PLAN-3', name: 'v3' }], cursor: '', lastAttemptAt: '', lastSuccessAt: '', lastError: '', revision: '', errors: [], warnings: [] }
+    const html = renderToStaticMarkup(React.createElement(Changes, { ...props, state: { ...store.getSnapshot(), impact } }))
+    expect(html).toContain('最近执行')
+    expect(html).toContain('成功')
+    expect(html).toContain('失败')
+    expect(html).toContain('未执行')
   })
   it('shows requirement AC gaps, exact links and source without declaring tests passed', async () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(Requirements, props))
