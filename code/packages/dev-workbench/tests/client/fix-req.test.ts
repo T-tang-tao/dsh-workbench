@@ -69,13 +69,12 @@ describe('方案审阅交接 prompt（FB-20261031-011）', () => {
 
 describe('产品文档显示名（FB-026 相邻：缺 H1 的文档不再全部叫「产品文档」）', () => {
   it('标题退化成文件名时补上所属目录', () => {
-    // 目录前缀的序号（01-）是排序用的，显示名去掉它。
-    expect(documentDisplayTitle('产品文档', 'docs/功能模块/01-需求管理/产品文档.md')).toBe('产品文档（需求管理）')
+    // 工作区目录已去掉序号前缀，显示名直接取目录名。
     expect(documentDisplayTitle('产品文档', 'docs/功能模块/需求管理/产品文档.md')).toBe('产品文档（需求管理）')
   })
   it('有真实标题时原样显示', () => {
-    expect(documentDisplayTitle('需求管理与评审', 'docs/功能模块/01-需求管理/产品文档.md')).toBe('需求管理与评审')
-    expect(documentDisplayTitle('', 'docs/功能模块/01-需求管理/产品文档.md')).toBe('产品文档（需求管理）')
+    expect(documentDisplayTitle('需求管理与评审', 'docs/功能模块/需求管理/产品文档.md')).toBe('需求管理与评审')
+    expect(documentDisplayTitle('', 'docs/功能模块/需求管理/产品文档.md')).toBe('产品文档（需求管理）')
   })
 })
 

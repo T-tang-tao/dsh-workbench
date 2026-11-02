@@ -35,15 +35,20 @@ export function filterFunctionalCases(items: readonly FunctionalCase[], filter: 
 export function filterDefects(items: readonly DefectRow[], filter: ViewFilter): DefectRow[] { return items.filter(item => matchesQuery([item.id, item.title, item.actual, ...item.caseIds], filter.query) && (!filter.module || matchesModule(item.module, filter.module)) && (!filter.status || filter.status === item.status) && (!filter.priority || filter.priority === item.severity)) }
 /** executed=false 表示该实例在 setup/门禁阶段就报错，实际没有执行，耗时无从计算（系统测试 TP-11）。 */
 export interface ResultCase { caseId: string; nodeid: string; name: string; status: string; error: string; duration: number; executed: boolean; steps: unknown[]; requirementIds: string[]; acceptanceCriteria: string[]; priority: string; outOfScope: boolean }
-export interface ResultEvidence { summary: Record<string, unknown>; cases: ResultCase[]; error?: string }
+/** 范围外（未评审/已停用）的跳过不算无效通过，但必须在页面上单列披露：`outOfScopeSkipped` 优先取摘要声明值，
+ *  历史归档没有该字段时按用例记录里的 out_of_scope 反推；`basis` 是分母口径原文，与数字一起显示。 */
+export interface ResultEvidence { summary: Record<string, unknown>; cases: ResultCase[]; basis: string; outOfScopeSkipped: number; error?: string }
 function record(value: unknown): Record<string, unknown> { return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {} }
 function text(value: unknown): string { return typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value) }
 function strings(value: unknown): string[] { return Array.isArray(value) ? value.filter(item => typeof item === 'string').map(item => item.trim()).filter(Boolean) : [] }
 export function resultEvidence(content: string): ResultEvidence {
   try {
-    const parsed = record(JSON.parse(content)); if (!Array.isArray(parsed.cases)) return { summary: record(parsed.summary), cases: [], error: '结果缺少 cases 数组，请核对原始证据及归档完整性。' }
-    return { summary: record(parsed.summary), cases: parsed.cases.map(value => { const item = record(value); return { caseId: text(item.case_id), nodeid: text(item.nodeid), name: text(item.name), status: text(item.status), error: text(item.error), duration: Number(item.duration) || 0, executed: item.executed !== false, steps: Array.isArray(item.steps) ? item.steps : [], requirementIds: strings(item.requirement_ids), acceptanceCriteria: strings(item.acceptance_criteria), priority: text(item.priority) || 'P2', outOfScope: item.out_of_scope === true } }) }
-  } catch { return { summary: {}, cases: [], error: 'JSON 无法解析；原始内容保留如下，不能据此判断测试通过。' } }
+    const parsed = record(JSON.parse(content)); const summary = record(parsed.summary)
+    if (!Array.isArray(parsed.cases)) return { summary, cases: [], basis: '', outOfScopeSkipped: 0, error: '结果缺少 cases 数组，请核对原始证据及归档完整性。' }
+    const cases = parsed.cases.map(value => { const item = record(value); return { caseId: text(item.case_id), nodeid: text(item.nodeid), name: text(item.name), status: text(item.status), error: text(item.error), duration: Number(item.duration) || 0, executed: item.executed !== false, steps: Array.isArray(item.steps) ? item.steps : [], requirementIds: strings(item.requirement_ids), acceptanceCriteria: strings(item.acceptance_criteria), priority: text(item.priority) || 'P2', outOfScope: item.out_of_scope === true } })
+    const declared = summary.out_of_scope_skipped
+    return { summary, cases, basis: text(summary.pass_rate_basis).trim(), outOfScopeSkipped: typeof declared === 'number' ? declared : cases.filter(item => item.outOfScope).length }
+  } catch { return { summary: {}, cases: [], basis: '', outOfScopeSkipped: 0, error: 'JSON 无法解析；原始内容保留如下，不能据此判断测试通过。' } }
 }
 /** 从运行日志里正则匹配 [CASE_RESULT] 行，实时统计进度。
  *  只计数完成的 case；最终 pass/fail 判定仍以 result.json 为准。 */

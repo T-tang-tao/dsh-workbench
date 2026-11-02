@@ -5,7 +5,7 @@ import { proposalTask } from '../proposalTasks.js'
 import { requirementTask } from '../requirementTasks.js'
 import { matchesModule } from '../projections.js'
 import { ModuleSelect } from './ModuleSelect.js'
-import { Badge, Empty, Field, Filters, Loading, Pagination, Priority, Source, dialogKeys, distinct, useDialogFocus, type ModuleProps } from '../ui.js'
+import { Badge, Empty, Field, Filters, Loading, Pagination, Priority, Source, dialogKeys, distinct, useAnchorReveal, useDialogFocus, type ModuleProps } from '../ui.js'
 
 const STATUS_OPTIONS = [
   { value: 'open', label: '待处理' },
@@ -34,6 +34,8 @@ function filterFeedback(items: readonly FeedbackRow[], query: string, module: st
 export function Feedback({ store, state, onAgent }: ModuleProps) {
   useEffect(() => { void store.loadAssets() }, [store, state.filters.projectId])
   const filter = store.viewFilter('feedback')
+  // 驾驶舱按稳定 ID 收敛后，列表把目标行滚到视口中央并短暂高亮；搜索框就是锚点，不新增状态。
+  const anchor = useAnchorReveal<HTMLDivElement>(filter.query, !!state.assets)
   const items = state.assets?.feedback || []
   const modules = state.assets?.modules || []
   const filtered = useMemo(() => filterFeedback(items, filter.query, filter.module, filter.status, filter.priority), [items, filter.query, filter.module, filter.status, filter.priority])
@@ -47,7 +49,7 @@ export function Feedback({ store, state, onAgent }: ModuleProps) {
     </div>
     <Filters filter={filter} onChange={patch => store.setViewFilter('feedback', patch)} modules={modules.map(row => row.id)} priorities={distinct(items.map(item => item.severity))} statuses={STATUS_OPTIONS.map(item => ({ value: item.value, label: item.label }))} />
     {/* 空态分两种：真没有反馈才给「记录第一条反馈」；筛选后为空给出清空筛选的动作，与提示文案一致。 */}
-    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配反馈' : '尚无使用反馈'} action={items.length ? <button onClick={() => store.setViewFilter('feedback', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录第一条反馈</button>}><p>{items.length ? '清空筛选条件查看全部反馈。' : '记录问题、痛点或改进建议。'}</p></Empty> : <div className="twb-object-list">{rows.map(item => <FeedbackItem key={item.id} item={item} modules={state.assets?.modules || []} onAgent={onAgent} onUpdateStatus={(status, linkedRequirementId) => store.updateFeedbackStatus(item.id, status, linkedRequirementId)} />)}</div>}
+    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配反馈' : '尚无使用反馈'} action={items.length ? <button onClick={() => store.setViewFilter('feedback', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录第一条反馈</button>}><p>{items.length ? '清空筛选条件查看全部反馈。' : '记录问题、痛点或改进建议。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <FeedbackItem key={item.id} item={item} modules={state.assets?.modules || []} onAgent={onAgent} onUpdateStatus={(status, linkedRequirementId) => store.updateFeedbackStatus(item.id, status, linkedRequirementId)} />)}</div>}
     {!!filtered.length && <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />}
     {formOpen && <FeedbackForm modules={modules} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createFeedback(draft); if (saved) setFormOpen(false) }} />}
   </section>
@@ -60,7 +62,7 @@ function FeedbackItem({ item, modules, onAgent, onUpdateStatus }: { item: Feedba
   const [pendingStatus, setPendingStatus] = useState('')
   const pending = pendingStatus && pendingStatus !== item.status ? pendingStatus : ''
   const update = async (status: string) => { if (updating) return; setUpdating(true); try { const saved = await onUpdateStatus(status); if (saved) setPendingStatus('') } finally { setUpdating(false) } }
-  return <details className="twb-object"><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}{item.created ? ` · ${item.created}` : ''}</small></div>
+  return <details className="twb-object" data-anchor-id={item.id} tabIndex={-1}><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}{item.created ? ` · ${item.created}` : ''}</small></div>
     <div className="twb-flags"><Priority value={item.severity} fallback="未标严重度" /><Badge tone={converted ? 'blue' : item.status === 'closed' ? 'gray' : item.status === 'analyzing' ? 'amber' : 'red'}>{statusLabel(item.status)}</Badge></div>
   </summary>
     <div className="twb-object-body">

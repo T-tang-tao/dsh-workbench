@@ -37,4 +37,13 @@ describe('engineering projections', () => {
     expect(resultEvidence('{broken').error).toContain('JSON')
     expect(resultEvidence('{broken').cases).toEqual([])
   })
+  // 范围外跳过不否决门禁，但披露必须带口径：只有数字没有分母说明，等于说不清 100% 是怎么算出来的。
+  it('publishes out-of-scope skips together with the pass-rate basis', () => {
+    const declared = JSON.stringify({ summary: { success: 1, skipped: 2, p0_skipped: 0, out_of_scope_skipped: 2, pass_rate_basis: '1/1 executed (3 selected, 2 skipped, 2 范围外)' }, cases: [{ case_id: 'C1', status: 'success' }, { case_id: 'C2', status: 'skipped', out_of_scope: true }] })
+    expect(resultEvidence(declared)).toMatchObject({ basis: '1/1 executed (3 selected, 2 skipped, 2 范围外)', outOfScopeSkipped: 2 })
+    // 历史归档没有 out_of_scope_skipped 时按用例记录反推，不能把 1 条范围外显示成 0 条。
+    const legacy = JSON.stringify({ summary: { success: 1, pass_rate_basis: '1/1 executed (2 selected, 1 skipped)' }, cases: [{ case_id: 'C1', status: 'success' }, { case_id: 'C2', status: 'skipped', out_of_scope: true }] })
+    expect(resultEvidence(legacy)).toMatchObject({ basis: '1/1 executed (2 selected, 1 skipped)', outOfScopeSkipped: 1 })
+    expect(resultEvidence('{broken')).toMatchObject({ basis: '', outOfScopeSkipped: 0 })
+  })
 })

@@ -81,6 +81,28 @@ export function Filters({ filter, onChange, modules, statuses, priorities, place
 /** 只有一页数据时不渲染分页：页码、上一页、下一页对所有条目都不可用，只是占一行。 */
 export function Pagination({ offset, count, total, limit = 20, onChange, busy = false }: { offset: number; count: number; total: number; limit?: number; onChange: (offset: number) => void; busy?: boolean }) { if (!total || total <= limit) return null; return <div className="twb-pagination"><span>{total ? `${offset + 1}–${offset + count} / ${total}` : '0 项'}</span><div><button disabled={busy || offset === 0} onClick={() => onChange(Math.max(0, offset - limit))}>上一页</button><button disabled={busy || offset + count >= total} onClick={() => onChange(offset + limit)}>下一页</button></div></div> }
 export function distinct(values: readonly string[]): string[] { return [...new Set(values.filter(Boolean))].sort() }
+/** 下钻高亮持续时长：2 秒足够看清目标，又不让列表长时间停留在一行被选中的错觉。 */
+export const ANCHOR_HIGHLIGHT_MS = 2000
+/** 搜索词与记录稳定 ID 完全相等时才视为下钻锚点；模糊搜索不参与定位。 */
+export function isAnchorTarget(query: string, id: string): boolean { return !!id && query.trim() === id }
+/** 驾驶舱下钻：把锚点行滚到视口中央、短暂高亮并接管焦点；返回列表容器 ref。 */
+export function useAnchorReveal<T extends HTMLElement>(anchorId: string, ready: boolean) {
+  const container = useRef<T>(null)
+  useEffect(() => {
+    const id = anchorId.trim()
+    if (!ready || !id) return
+    const target = Array.from(container.current?.querySelectorAll<HTMLElement>('[data-anchor-id]') || []).find(node => isAnchorTarget(anchorId, node.dataset.anchorId || ''))
+    if (!target) return
+    const reduce = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    target.scrollIntoView?.({ block: 'center', behavior: reduce ? 'auto' : 'smooth' })
+    // 焦点跟到目标行：读屏会朗读行标题，键盘用户不必再从列表头开始找。
+    target.focus?.({ preventScroll: true })
+    target.classList.add('twb-anchor')
+    const timer = window.setTimeout(() => target.classList.remove('twb-anchor'), ANCHOR_HIGHLIGHT_MS)
+    return () => { window.clearTimeout(timer); target.classList.remove('twb-anchor') }
+  }, [anchorId, ready])
+  return container
+}
 /** 自绘弹窗的键盘闭环：挂载时把焦点移进弹窗（否则 Esc 事件根本到不了弹窗），卸载时还原到触发按钮。 */
 export function useDialogFocus<T extends HTMLElement>() {
   const element = useRef<T>(null)

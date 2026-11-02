@@ -476,6 +476,10 @@
 .twb-source { display: block; margin-top: 5px; color: var(--twb-muted); font: 11px/1.5 Consolas, 'Microsoft YaHei', monospace; overflow-wrap: anywhere; }
 .twb-object { border-bottom: 1px solid var(--twb-border); }
 .twb-object:last-child { border-bottom: 0; }
+/* 驾驶舱下钻锚点：目标行滚到视口中央后短暂高亮 2 秒（时长由 useAnchorReveal 控制）。 */
+.twb-object.twb-anchor { background: color-mix(in srgb, var(--twb-accent) 10%, var(--twb-panel)); box-shadow: inset 3px 0 0 var(--twb-accent); transition: background-color .3s ease, box-shadow .3s ease; }
+/* 高亮结束后焦点仍留在目标行：焦点框必须可见，不能只靠已消失的高亮。 */
+.twb-object:focus { outline: 2px solid var(--twb-accent); outline-offset: -2px; }
 .twb-object > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: var(--twb-card-pad-y) var(--twb-card-pad-x); }
 .twb-object > summary::-webkit-details-marker { display: none; }
 .twb-object > summary::after { content: 'â€º'; flex: 0 0 auto; color: var(--twb-muted); font-size: 18px; }
@@ -524,6 +528,8 @@
 .twb-result-metrics span { display: block; color: var(--twb-muted); font-size: 11px; }
 .twb-result-metrics strong { font-size: 23px; font-weight: 600; }
 .twb-result-count { border-top: 2px solid color-mix(in srgb, var(--twb-tone) 40%, var(--twb-border)); }
+.twb-evidence-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px var(--twb-card-pad-x); border-bottom: 1px solid var(--twb-border); background: var(--twb-soft); font-size: 12px; }
+.twb-evidence-scope .twb-badge { flex-shrink: 0; }
 .twb-raw-evidence > summary { padding: 13px var(--twb-card-pad-x); color: var(--twb-muted); cursor: pointer; }
 .twb-artifact-verdict { padding: var(--twb-card-pad-y) var(--twb-card-pad-x); background: var(--twb-soft); border-bottom: 1px solid var(--twb-border); }
 .twb-artifact-verdict > p { margin-top: 8px; font-size: 11px; }

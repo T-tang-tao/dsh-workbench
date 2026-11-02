@@ -22,7 +22,7 @@ import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { WorkbenchConfig } from '../../src/client/modules/ConnectionSettings.js'
 import type { AgentServices } from '../../src/client/agent.js'
 import type { DomainId } from '../../src/client/navigation.js'
-import type { ModuleProps } from '../../src/client/ui.js'
+import { ANCHOR_HIGHLIGHT_MS, isAnchorTarget, type ModuleProps } from '../../src/client/ui.js'
 import { requirementTask } from '../../src/client/requirementTasks.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
 import type { ProjectInitDraft, ProjectInitPlan, ProjectView } from '../../src/shared/api.js'
@@ -62,14 +62,14 @@ function cockpitView(overrides: Record<string, unknown> = {}) {
     ...overrides,
   }
 }
-async function fixture() {
+async function fixture(artifactContent = '{broken') {
   const store = new WorkbenchStore({
     workspace: () => ok({ configured: true, workspaceRoot: 'C:/workspace', pythonExecutable: 'python', runtimeRoot: 'runtime', message: '', projects: [{ id: 'demo', path: 'C:/workspace/demo', name: '示例' }] }),
     project: () => ok({ project: { id: 'demo', path: 'C:/workspace/demo', name: '示例' }, environments: [{ id: 'test', address: 'localhost' }], cases: [], defaultEnv: 'test', defaultSuite: 'all', defaultLevel: 'all', defaultReport: 'json' }),
     assets: () => ok({ projectId: 'demo', generatedAt: '', requirements: [{ id: 'REQ-1', title: '密码登录', description: '支持错误路径', module: 'auth', risk: 'high', status: 'ready', source: 'requirements/login.yaml', caseIds: ['login'], acceptanceCriteria: [{ id: 'AC-2', text: '密码错误时拒绝访问', caseIds: [] }] }], functionalCases: [{ caseId: 'FUNC-1', title: '错误密码', module: 'auth', suite: 'functional', priority: 'P0', preconditions: '账号存在', steps: '输入错误密码\n点击登录', expected: '显示认证失败\n不创建登录态', stage: 'design', status: 'ready', source: 'functional/login.csv', implemented: false }], defects: [{ id: 'BUG-1', title: '异常错误信息', module: 'auth', severity: 'high', status: 'resolved', expected: '显示业务提示', actual: '显示内部堆栈', caseIds: ['login'], regressionCaseIds: ['login'], evidence: ['reports/failure.txt'], source: 'defects/bugs.yaml' }], proposals: [{ id: 'PROP-1', title: '拆分结算模块', description: '订单与结算耦合过深', module: 'auth', kind: 'new-module', status: 'draft', plan: '拆出独立模块', impact: '订单与结算', source: 'feedback.yaml', linkedRequirementIds: ['REQ-1'], linkedFeedbackIds: ['FB-1'], created: '2026-10-23', updatedAt: '2026-10-23' }], modules: [], summary: { requirements: 1, coveredRequirements: 1, acceptanceCriteria: 1, coveredAcceptanceCriteria: 0, highRiskUncovered: 1, functionalCases: 1, automationCases: 0, implementedCases: 0, openDefects: 1 }, errors: [], warnings: [] }),
     cockpit: () => ok(cockpitView()),
     tasks: () => ok([]),
-    artifact: () => ok({ name: 'result.json', content: '{broken', contentType: 'application/json', run: { runId: 'run-broken', projectId: 'demo', env: 'test', suite: 'api', outputDir: 'out', state: 'completed', archiveComplete: false, effectivePass: false, errors: ['结果摘要不匹配'] } }),
+    artifact: () => ok({ name: 'result.json', content: artifactContent, contentType: 'application/json', run: { runId: 'run-broken', projectId: 'demo', env: 'test', suite: 'api', outputDir: 'out', state: 'completed', archiveComplete: false, effectivePass: false, errors: ['结果摘要不匹配'] } }),
   } as unknown as WorkbenchRemote)
   await store.loadWorkspace(); await store.loadAssets()
   const props: ModuleProps = { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {} }
@@ -120,6 +120,22 @@ describe('test engineer module content', () => {
     expect(TODO_VIEW.defect).toBe('defects')
     expect(TODO_VIEW.cases).toBe('functional')
     expect(Object.keys(TODO_SECTION).sort()).toEqual(['cases', 'defect', 'feedback', 'proposal'])
+  })
+  it('reveals the exact cockpit todo record through the existing search filter', async () => {
+    // 驾驶舱下钻把稳定 ID 写进来源页已有的 query；列表只在「搜索词 === 记录 ID」时定位目标行，
+    // 不新增 focus 之类的第二份状态。模糊搜索仍按子串匹配。
+    expect(isAnchorTarget('PROP-1', 'PROP-1')).toBe(true)
+    expect(isAnchorTarget(' PROP-1 ', 'PROP-1')).toBe(true)
+    expect(isAnchorTarget('PROP-', 'PROP-1')).toBe(false)
+    expect(isAnchorTarget('', '')).toBe(false)
+    expect(ANCHOR_HIGHLIGHT_MS).toBe(2000)
+    const { store } = await fixture()
+    store.setViewFilter('proposals', { query: 'PROP-1', module: '', status: '', priority: '' })
+    const html = renderToStaticMarkup(React.createElement(Proposals, { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {} }))
+    // 目标行带稳定 ID 标记且可编程聚焦；容器交给 useAnchorReveal 查找并高亮 2 秒。
+    expect(html).toContain('data-anchor-id="PROP-1"')
+    expect(html).toContain('tabindex="-1"')
+    expect(html).toContain('class="twb-object-list"')
   })
   it('renders the cockpit with a scope control instead of a project context switcher', async () => {
     const { store } = await fixture()
@@ -303,6 +319,23 @@ describe('test engineer module content', () => {
     const { store } = await fixture(); await store.openArtifact('run-broken')
     const html = renderToStaticMarkup(React.createElement(Artifacts, { store, state: store.getSnapshot() }))
     for (const text of ['证据完整', '当前有效通过', '目标记录检查未通过', '结果摘要不匹配', 'JSON 无法解析', '{broken']) expect(html).toContain(text)
+  })
+  // 系统测试：范围外跳过不否决门禁，但页面上只给「跳过 2」等于把口径藏起来——必须连数字带口径一起披露。
+  it('discloses out-of-scope skips and the pass-rate basis beside the result counts', async () => {
+    const content = JSON.stringify({
+      summary: { selected: 3, executed: 1, success: 1, skipped: 2, p0_skipped: 0, out_of_scope_skipped: 2, pass_rate: '100%', pass_rate_basis: '1/1 executed (3 selected, 2 skipped, 2 范围外)' },
+      cases: [
+        { case_id: 'C-run', nodeid: 'tests.py::C-run', name: '实跑用例', status: 'success', priority: 'P0', executed: true, requirement_ids: ['REQ-1'], acceptance_criteria: [] },
+        { case_id: 'C-scope', nodeid: 'tests.py::C-scope', name: '未评审用例', status: 'skipped', priority: 'P0', executed: false, out_of_scope: true },
+      ],
+    })
+    const { store } = await fixture(content); await store.openArtifact('run-broken')
+    const html = renderToStaticMarkup(React.createElement(Artifacts, { store, state: store.getSnapshot() }))
+    expect(html).toContain('范围外 2')
+    expect(html).toContain('未评审或已停用的用例不参与有效通过判定')
+    expect(html).toContain('口径 1/1 executed (3 selected, 2 skipped, 2 范围外)')
+    // 范围外用例在结果表里单独带标记，不与普通跳过混为一谈（至少：口径条 1 处 + 用例标记 1 处）。
+    expect(html.match(/范围外/g)?.length).toBeGreaterThanOrEqual(3)
   })
   it('puts the overview panels on the shared card shape with the padded body', async () => {
     const { props } = await fixture()
