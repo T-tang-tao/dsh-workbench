@@ -10,9 +10,13 @@ tmp/
 .tmp/
 .pytest_cache/
 __pycache__/
+*.egg-info/
 .playwright-cli/
 *.tsbuildinfo
 *.log
+
+# Playwright / 页面走查的临时输出
+code/output/
 
 # DSH 工具运行时产物
 .dsh-ops/
@@ -21,4 +25,3 @@ __pycache__/
 workspace/test_data/*.lock
 workspace/reports/*
 !workspace/reports/*.md
-.gitignore
