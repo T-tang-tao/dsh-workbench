@@ -36,6 +36,24 @@ describe('Agent handoff', () => {
     expect(events[4]).toEqual(['open', 's-1'])
     expect(result).toMatchObject({ sessionId: 's-1', accepted: true })
   })
+  it('binds feedback before prompting and supplies the trusted session identity', async () => {
+    const events: string[] = []
+    let sent = ''
+    const services = {
+      workspaces: { create: async () => ({ workspaceId: 'w' }) },
+      sessions: { create: async () => 's-feedback', using: async (_id: string, _options: unknown, fn: (value: unknown) => Promise<unknown>) => fn({ binding: { session: { prompt: async (parts: { text: string }[]) => { events.push('prompt'); sent = parts[0].text; return { ok: true } } } } }) },
+      uiWorkspace: { openSession: () => {} },
+      bindFeedbackWorkflow: async (_context: AgentContext, session: string) => { events.push('bind:' + session) },
+    } as unknown as AgentServices
+    await dispatchAgentTask(services, { ...context, feedbackId: 'FB-1' }, 'task')
+    expect(events).toEqual(['bind:s-feedback', 'prompt'])
+    expect(sent).toContain('s-feedback')
+    expect(sent).toContain('dsh_dev_update_feedback_workflow')
+    services.bindFeedbackWorkflow = async () => { throw new Error('binding failed') }
+    events.length = 0
+    await expect(dispatchAgentTask(services, { ...context, feedbackId: 'FB-1' }, 'task')).rejects.toThrow('binding failed')
+    expect(events).toEqual([])
+  })
   it('falls back to the workspace root when the project has no explicit root', async () => {
     const events: unknown[] = []
     const services = { workspaces: { create: async (request: unknown) => { events.push(request); return { workspaceId: 'w-1' } } }, sessions: { create: async () => 's-1', using: async (_id: string, _options: unknown, callback: (value: unknown) => Promise<unknown>) => callback({ binding: { session: { prompt: async () => ({ ok: true, value: { accepted: true } }) } } }) }, uiWorkspace: { openSession: () => {} } } as unknown as AgentServices

@@ -44,6 +44,8 @@ const descriptors:Record<string,ToolDescriptor>={
   refresh:{name:'dsh_dev_refresh_assets',description:'修改或新增项目资产后，输入projectId刷新该项目缓存。返回失效确认；随后重新查询需求、用例或collect。'},
   check:{name:'dsh_dev_check_environment',description:'输入projectId、env和probe，检查测试环境配置；仅probe=true会实际探活。返回PASS/WARN/FAIL、错误和诊断；静态检查不能当作服务已就绪。'},
   audit:{name:'dsh_dev_audit_project',description:'输入projectId，审计需求、用例、缺陷引用及质量门禁。返回错误、警告和追踪诊断，定位覆盖缺口与无效引用。'},
+  getFeedbackWorkflow:{name:'dsh_dev_get_feedback_workflow',description:'读取绑定当前 Agent 会话的工作流。request 包含 workspaceRoot 和当前 sessionId；不能读取其他会话。真实资产投影为权威。'},
+  updateFeedbackWorkflow:{name:'dsh_dev_update_feedback_workflow',description:'更新当前 Agent 会话绑定的工作流。request 包含 workspaceRoot、projectId、expectedRevision、stage、draft、summary，可传 workflowId 或 feedbackId 校验身份；functionalCases 是独立人工用例阶段，不得代替人工审批。'},
   listFeedback:{name:'dsh_dev_get_feedback',description:'输入projectId读取项目使用反馈台账，含反馈ID、标题、描述、模块、严重程度、状态、关联需求ID与创建日期。反馈不是需求，不进入覆盖率分母。'},
   createFeedback:{name:'dsh_dev_create_feedback',description:'输入projectId、title、description及可选module、severity、source新建一条使用反馈；标题与描述必填，严重程度默认medium，状态为open。'},
   updateFeedback:{name:'dsh_dev_update_feedback',description:'输入projectId、feedbackId、status及可选linkedRequirementId更新反馈状态；status取open/analyzing/converted/closed，转成需求后置converted并回填关联需求ID。'},
@@ -64,7 +66,7 @@ const descriptors:Record<string,ToolDescriptor>={
   artifact:{name:'dsh_dev_get_artifact',description:'输入projectId、runId及相对name读取单次运行证据，例如result.json、env-check.json或report.html。返回内容与类型；结合task/history核对归档完整性和失败原因。'},
 }
 /** 不暴露给 Agent 的端点：创建、登记、迁移与工作区清单写入必须走页面确认流程，令牌写入不得绕过确认；probeExecutable 只服务于页头「项目配置」保存前的解释器校验。每个远程端点要么有描述符，要么在此显式排除；漏掉任一项会让 registerTools 整体失败。 */
-const AGENT_EXCLUDED=new Set(['setRepositoryCredential','createProject','registerProject','migrateProjects','updateWorkspaceConfig','executeProjectInit','getProjectInitStatus','cancelProjectInit','probeExecutable'])
+const AGENT_EXCLUDED=new Set(['setRepositoryCredential','createProject','registerProject','migrateProjects','updateWorkspaceConfig','executeProjectInit','getProjectInitStatus','cancelProjectInit','probeExecutable','bindFeedbackWorkflow','approveFeedbackWorkflow','setFeedbackWorkflowOptions'])
 export function toolDescriptor(key:string):ToolDescriptor {
   const descriptor=Object.hasOwn(descriptors,key)?descriptors[key]:undefined
   if(AGENT_EXCLUDED.has(key))throw new Error(`Test workbench endpoint is not exposed as an Agent Tool: ${key}`)

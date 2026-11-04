@@ -16,10 +16,10 @@ function render(row: RequirementRow): string {
 }
 
 describe('启用前的覆盖预检', () => {
-  it('高风险需求零覆盖时给出阻塞提示：启用后门禁必然失败', () => {
+  it('高风险需求零覆盖时要求确认风险', () => {
     const gate = activationCoverageGate(requirement())
     expect(gate?.blocking).toBe(true)
-    expect(gate?.message).toContain('质量门禁直接 FAIL')
+    expect(gate?.message).toContain('功能用例是可选的')
   })
   it('critical 风险与 high 同样阻塞', () => {
     expect(activationCoverageGate(requirement({ risk: 'critical' }))?.blocking).toBe(true)
@@ -27,7 +27,7 @@ describe('启用前的覆盖预检', () => {
   it('风险不高时只提示不阻塞', () => {
     const gate = activationCoverageGate(requirement({ risk: 'medium' }))
     expect(gate?.blocking).toBe(false)
-    expect(gate?.message).toContain('不会触发高风险零覆盖门禁')
+    expect(gate?.message).toContain('功能用例是可选的')
   })
   it('需求被用例引用后不再提示', () => {
     expect(activationCoverageGate(requirement({ caseIds: ['FUNC-1'] }))).toBeNull()

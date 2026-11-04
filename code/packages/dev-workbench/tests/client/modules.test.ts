@@ -489,12 +489,13 @@ describe('requirement handoff', () => {
     expect(html).toContain('aria-label="按生命周期筛选"')
     expect(html).toContain('aria-label="按覆盖情况筛选"')
   })
-  it('marks the requirements that do not need development and offers the reverse handoff', async () => {
+  it('preserves development status while offering workflow continuation and review', async () => {
     const { html } = await render('requirements')
-    // 需求级「不需要开发」：徽章可见，动作把目标值交给 Agent 落盘 code_impact。
     expect(html).toContain('不需要开发')
-    expect(html).toContain('aria-label="标记需要开发 TEST-REQ-002"')
-    expect(html).toContain('aria-label="标记不需要开发 TEST-REQ-001"')
+    expect(html).not.toContain('aria-label="标记需要开发 TEST-REQ-002"')
+    expect(html).not.toContain('aria-label="标记不需要开发 TEST-REQ-001"')
+    expect(html).toContain('aria-label="继续推进 TEST-REQ-001"')
+    expect(html).toContain('aria-label="Agent 评审需求 TEST-REQ-001"')
   })
   it('lists declared modules with zero requirements in the navigation', async () => {
     const { html } = await render('requirements')
