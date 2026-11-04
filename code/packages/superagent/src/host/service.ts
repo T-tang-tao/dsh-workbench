@@ -9,6 +9,7 @@ import type {
 import type { SuperagentConfig } from './config.ts'
 import { AGENT_SEEDS, pickAgent, STAGE_AGENT } from './agents.ts'
 import { evaluate } from './eval.ts'
+import { commitTask, diffTask, ensureTaskBranch, fetchRepo, logRepo, mergeTask, pullTask, pushTask, rebaseTask, repoStatus, reviewTask, taskBranch, type GitInput } from './git.ts'
 import { autoAction } from './autonomy.ts'
 import { boardStats, stageProgress } from './board.ts'
 import { contextOf, importedStagesFor, mergeImportedStages, nextActionFor, originSummary, shortHash, stageAfterImported, stageLabel, STAGE_LABELS, STAGE_ROLES } from './context.ts'
@@ -978,6 +979,178 @@ export class SuperagentService {
     return this.store.approvals(ticketId).map(item => ({ ...item }))
   }
 
+  /**
+   * The only Git write path for a worker. Branch/commit/review are local;
+   * push and merge require a pending Approval plus a Mandate, so the human
+   * keeps control of everything that leaves the machine or lands on a base branch.
+   */
+  async git(ticketId: string, op: string, input: GitInput, sessionId: string): Promise<Record<string, unknown>> {
+    const ticket = this.mustTicket(ticketId)
+    const identity = this.policy.identity(sessionId)
+    if (!identity || identity.role !== 'worker' || identity.ticketId !== ticketId) {
+      throw new Error('只有本 Ticket 的 Worker Session 可以执行 Git 操作')
+    }
+    if (ticket.stage !== 'development' && ticket.stage !== 'delivery') {
+      throw new Error('Git 操作只在开发或交付阶段可用')
+    }
+    if (ticket.status === 'COMPLETED' || ticket.status === 'CANCELLED') throw new Error(`Ticket 已${ticket.status === 'COMPLETED' ? '完成' : '取消'}，不能继续执行 Git 操作`)
+
+    switch (op) {
+      case 'status': {
+        const status = await repoStatus(ticket.projectRoot, input.base)
+        return { ...status, taskBranch: taskBranch(ticketId) }
+      }
+      case 'log': {
+        return { ...(await logRepo(ticket.projectRoot, input)) }
+      }
+      case 'diff': {
+        return { ...(await diffTask(ticket.projectRoot, input)) }
+      }
+      case 'fetch': {
+        const result = await fetchRepo(ticket.projectRoot, input)
+        await this.store.appendEvent(ticketId, 'git.fetched', `${result.remote} ${result.output}`.trim())
+        return result
+      }
+      case 'pull': {
+        const result = await pullTask(ticket.projectRoot, ticketId, input)
+        await this.store.appendEvent(ticketId, 'git.pulled', `${result.remote}/${result.base} → ${result.branch} ${result.head}`)
+        return { ...result }
+      }
+      case 'rebase': {
+        const result = await rebaseTask(ticket.projectRoot, ticketId, input)
+        await this.store.appendEvent(ticketId, 'git.rebased', `${result.branch} rebase 到 ${result.base} ${result.head}`)
+        return { ...result }
+      }
+      case 'branch': {
+        const status = await ensureTaskBranch(ticket.projectRoot, ticketId, input)
+        await this.store.appendEvent(ticketId, 'git.branch', `任务分支 ${status.branch}（基线 ${status.base}）`)
+        return { ...status, taskBranch: taskBranch(ticketId) }
+      }
+      case 'commit': {
+        const result = await commitTask(ticket.projectRoot, ticketId, input)
+        await this.store.appendEvent(ticketId, 'git.commit', `${result.short} ${input.message ?? ''}`.trim())
+        return result
+      }
+      case 'review': {
+        const review = await reviewTask(ticket.projectRoot, ticketId, this.config.artifactsSubdir, input)
+        await this.addDeliverable(ticketId, `code-review-${review.head}`, 'review', review.reviewPath, sessionId)
+        await this.store.appendEvent(ticketId, 'git.reviewed', JSON.stringify({
+          branch: review.branch,
+          base: review.base,
+          head: review.head,
+          files: review.files.length,
+          truncated: review.truncated,
+        }))
+        return {
+          branch: review.branch,
+          base: review.base,
+          head: review.head,
+          files: review.files,
+          stat: review.stat,
+          patch: review.patch,
+          truncated: review.truncated,
+          reviewPath: review.reviewPath,
+        }
+      }
+      case 'push': {
+        const status = await repoStatus(ticket.projectRoot, input.base)
+        const branch = taskBranch(ticketId)
+        this.requireReviewed(ticketId, branch, status.head)
+        const remote = input.remote ?? 'origin'
+        if (remote !== 'origin') throw new Error('当前只允许推送到 origin')
+        const authorization = await this.authorizeGit(ticket, identity, `git:push:${branch}`, `推送任务分支 ${branch} 到 origin`)
+        if ('approval' in authorization) return this.approvalReply(authorization.approval, `推送 ${branch}`)
+        const result = await pushTask(ticket.projectRoot, ticketId, { remote })
+        await this.consumeGitMandate(authorization.mandate)
+        await this.store.appendEvent(ticketId, 'git.pushed', `${remote}/${branch} ${result.output}`.trim())
+        return { ...result, status: 'pushed' }
+      }
+      case 'merge': {
+        const status = await repoStatus(ticket.projectRoot, input.base)
+        const branch = taskBranch(ticketId)
+        const base = input.base ?? status.base
+        const review = this.requireReviewed(ticketId, branch, status.head)
+        if (review.base !== base) throw new Error(`最近一次 review 的基线是 ${review.base}，与本次合并基线 ${base} 不一致`)
+        const authorization = await this.authorizeGit(ticket, identity, `git:merge:${branch}:${base}`, `合并任务分支 ${branch} 到 ${base}`)
+        if ('approval' in authorization) return this.approvalReply(authorization.approval, `合并 ${branch} 到 ${base}`)
+        const result = await mergeTask(ticket.projectRoot, ticketId, { base })
+        await this.consumeGitMandate(authorization.mandate)
+        await this.store.appendEvent(ticketId, 'git.merged', `${branch} → ${base}${result.alreadyMerged ? '（已合并）' : ''}`)
+        return { ...result, status: result.alreadyMerged ? 'already-merged' : 'merged' }
+      }
+      default:
+        throw new Error(`不支持的 Git 操作：${op}`)
+    }
+  }
+
+  private approvalReply(approval: ApprovalRecord, action: string): Record<string, unknown> {
+    return {
+      status: 'approval_required',
+      approvalId: approval.approvalId,
+      operation: approval.operation,
+      message: `${action}需要人工审批。已创建审批 ${approval.approvalId}；请调用 dsh_superagent_report，state="blocked"，并提示用户审批后重试。`,
+    }
+  }
+
+  private reviewEvent(ticketId: string, branch: string, head: string | undefined): { branch: string; base: string; head: string } | undefined {
+    if (!head) return undefined
+    for (const event of [...this.store.events(ticketId)].reverse()) {
+      if (event.type !== 'git.reviewed') continue
+      try {
+        const parsed = JSON.parse(event.message) as { branch?: string; base?: string; head?: string }
+        if (parsed.branch === branch && parsed.head === head && parsed.base) return { branch, base: parsed.base, head }
+      } catch { /* ignore a malformed historical event */ }
+    }
+    return undefined
+  }
+
+  private requireReviewed(ticketId: string, branch: string, head: string | undefined): { branch: string; base: string; head: string } {
+    const review = this.reviewEvent(ticketId, branch, head)
+    if (!review) throw new Error('当前提交还没有 review 记录；请先调用 dsh_superagent_git op="review"')
+    return review
+  }
+
+  private async authorizeGit(
+    ticket: TicketRecord,
+    identity: SessionIdentity,
+    operation: string,
+    reason: string,
+  ): Promise<{ mandate: MandateRecord } | { approval: ApprovalRecord }> {
+    const now = Date.now()
+    const mandate = this.store.mandates(ticket.ticketId).find(item =>
+      !item.revokedAt
+      && item.scope === 'once'
+      && (!item.expiresAt || Date.parse(item.expiresAt) > now)
+      && item.operation === operation)
+    if (mandate) return { mandate }
+    const pending = this.store.approvals(ticket.ticketId).find(item => item.status === 'pending' && item.operation === operation)
+    if (pending) {
+      await this.policy.block(ticket.ticketId, `等待审批：${reason}`)
+      return { approval: pending }
+    }
+    const approval: ApprovalRecord = {
+      approvalId: `approval-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      ticketId: ticket.ticketId,
+      assignmentId: identity.assignmentId,
+      sessionId: identity.sessionId,
+      tool: 'dsh_superagent_git',
+      operation,
+      reason,
+      status: 'pending',
+      scope: 'once',
+      createdAt: new Date().toISOString(),
+    }
+    await this.store.putApproval(approval)
+    await this.policy.block(ticket.ticketId, `等待审批：${reason}`)
+    await this.store.appendEvent(ticket.ticketId, 'git.approval-required', `${operation}：${reason}`)
+    return { approval }
+  }
+
+  private async consumeGitMandate(mandate: MandateRecord): Promise<void> {
+    if (mandate.scope !== 'once') return
+    await this.store.updateMandate(mandate.mandateId, current => ({ ...current, revokedAt: new Date().toISOString() }))
+  }
+
   async decideApproval(approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket', decidedBy: string): Promise<TicketDetailView> {
     const approval = this.store.approval(approvalId)
     if (!approval) throw new Error('审批事项不存在')
@@ -989,19 +1162,22 @@ export class SuperagentService {
       return this.detail(this.mustTicket(approval.ticketId))
     }
     const ticket = this.mustTicket(approval.ticketId)
+    // Git push/merge must be approved one action at a time; a ticket/session
+    // mandate would silently pre-authorize every later push or merge.
+    const effectiveScope = approval.operation.startsWith('git:') ? 'once' : scope
     const mandate: MandateRecord = {
       mandateId: `mandate-${approval.ticketId}-${Date.now().toString(36)}`,
       ticketId: approval.ticketId,
       projectId: ticket.projectId,
-      scope,
+      scope: effectiveScope,
       operation: approval.operation,
       policyVersion: 1,
       issuedAt: now,
-      expiresAt: scope === 'once' ? new Date(Date.now() + 60 * 60_000).toISOString() : undefined,
+      expiresAt: effectiveScope === 'once' ? new Date(Date.now() + 60 * 60_000).toISOString() : undefined,
     }
     await this.store.putMandate(mandate)
-    await this.store.updateApproval(approvalId, current => ({ ...current, status: 'approved', scope, decidedAt: now, decidedBy }))
-    await this.store.appendEvent(approval.ticketId, 'approval.approved', `批准 ${approval.operation}（${scope}）`)
+    await this.store.updateApproval(approvalId, current => ({ ...current, status: 'approved', scope: effectiveScope, decidedAt: now, decidedBy }))
+    await this.store.appendEvent(approval.ticketId, 'approval.approved', `批准 ${approval.operation}（${effectiveScope}）`)
     const assignment = ticket.activeAssignmentId ? this.store.assignment(ticket.activeAssignmentId) : undefined
     const resumable = assignment?.status === 'RUNNING' && assignment.currentSessionId
     await this.store.updateTicket(approval.ticketId, current => ({
@@ -1029,6 +1205,9 @@ export class SuperagentService {
 
   async grantMandate(ticketId: string, operation: string, scope: 'once' | 'session' | 'ticket', issuedBy: string): Promise<MandateView> {
     const ticket = this.mustTicket(ticketId)
+    if (operation.startsWith('git:') && scope !== 'once') {
+      throw new Error('Git 操作只能使用一次性授权')
+    }
     const now = new Date().toISOString()
     const mandate: MandateRecord = {
       mandateId: `mandate-${ticketId}-${Date.now().toString(36)}`,
@@ -1321,7 +1500,7 @@ export class SuperagentService {
       `验收标准：\n${acceptance}`,
       stageRule,
       `工作目录：${ticket.projectRoot}`,
-      '全局规则：只处理本 Ticket 范围；不启动正式测试（正式 run 必须由工程师在工作台手动启动）；不提交/合并/部署；高风险操作等待人工审批。',
+      '全局规则：只处理本 Ticket 范围；不启动正式测试（正式 run 必须由工程师在工作台手动启动）；Git 操作必须使用 dsh_superagent_git，禁止用 shell 直接执行 git；开发阶段按 status→branch→commit→review→push→merge 推进，push/merge 必须先获得人工审批；不做部署；高风险操作等待人工审批。',
       '完成或无法继续时，必须调用工具 dsh_superagent_report，参数包括：',
       `ticketId=${ticket.ticketId}, state="ready"|"blocked"|"failed", summary, evidence=[\n${evidence}\n], deliverables=[...], artifacts=[{"kind":"requirement|proposal|run|document|feedback|defect|ticket|text","id":"...","title":"...","moduleId":"...","path":"..."}], unresolved=[...], requestId="<唯一字符串>"。`,
       '只有真正完成、且每个验收项都有可核查证据时才能用 state="ready"；需求/方案阶段必须用 artifacts 指向真实落盘资产。',
@@ -1434,9 +1613,9 @@ const STAGE_INSTRUCTIONS: Record<StageName, string> = {
   analysis: '分析问题与现状，确认目标、范围、风险和建议阶段；本阶段不落盘需求或方案，结论写进汇报，供建单/续接使用。',
   requirements: '使用 requirement-writing 技能，把目标写成 draft 需求：先给用户看草稿，确认后写入 workspace/docs/功能模块/requirements.yaml 与对应模块 README，status 必须是 draft，禁止把需求改成 active。写完后运行 dsh_dev_audit_project，确保 errors 为空。汇报时 artifacts 必须带 kind="requirement"、真实需求 ID、moduleId。',
   design: '基于已确认需求写技术方案：用 dsh_dev_create_proposal 新建 draft 方案（或修订 draft），关联需求，写清实施计划与影响范围；禁止修改 active 需求。写完运行 dsh_dev_audit_project。汇报时 artifacts 必须带 kind="proposal"、真实方案 ID。',
-  development: '按已确认方案实现代码与文档，保持工作台资产同步；可运行只读检查与本地单元测试，但不能启动工作台正式 run，不能提交/合并/部署。汇报时给出可核查的文件/命令证据与交付物路径。',
+  development: '按已确认方案实现代码与文档，保持工作台资产同步；可运行只读检查与本地单元测试，但不能启动工作台正式 run。代码改完后走 Git 流程：dsh_superagent_git op="status" 查看仓库，op="branch" 切到任务分支，op="commit" 提交，op="review" 生成 diff 记录，op="push" 推送（需人工审批）。汇报时给出可核查的文件/命令证据与交付物路径。',
   testing: '编写或更新测试设计与功能用例，核对验收项；正式测试必须由工程师在工作台手动启动，只有 archiveComplete && effectivePass 的 run 才能作为通过证据，evidence.locator 用 run:<taskId>。',
-  delivery: '汇总交付物、文档与验收记录，确认可交付；不提交/合并/部署，不修改已 active 的需求。',
+  delivery: '汇总交付物、文档与验收记录，确认可交付；需要合并且已通过 review 时，用 dsh_superagent_git op="merge" 合并回基线分支（需人工审批）；不做部署，不修改已 active 的需求。',
 }
 
 const ORCHESTRATOR_PROMPT = [
@@ -1455,7 +1634,7 @@ function workerPrompt(ticket: TicketRecord, permission: string): string {
     `Ticket ${ticket.ticketId}，项目 ${ticket.projectRoot}，当前阶段 ${stageLabel(ticket.stage)}。`,
     `宿主授予的权限预设：${permission}。`,
     STAGE_INSTRUCTIONS[ticket.stage] ?? '按本阶段指令完成工作。',
-    '只做本 Ticket 范围的工作；不启动正式测试，不提交/合并/部署；高风险操作等待人工审批。',
+    '只做本 Ticket 范围的工作；不启动正式测试；Git 操作必须使用 dsh_superagent_git（status/branch/commit/review/push/merge），禁止用 shell 直接执行 git；push/merge 必须等待人工审批；不做部署。',
     '完成或阻塞时必须调用 dsh_superagent_report，需求/方案阶段用 artifacts 指向真实资产。',
   ].join('\n')
 }

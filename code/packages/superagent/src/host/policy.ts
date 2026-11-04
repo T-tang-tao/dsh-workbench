@@ -48,8 +48,9 @@ const STAGE_WRITES = new Set([
   'dsh_dev_revise_proposal',
 ])
 
+const GIT_TOOL = 'dsh_superagent_git'
 const WORKER_EXTRA_DENY = new Set(['dsh_superagent_submit', 'dsh_superagent_decide', 'dsh_superagent_agents'])
-const ORCHESTRATOR_EXTRA_DENY = new Set(['dsh_superagent_report', 'dsh_superagent_deliverable'])
+const ORCHESTRATOR_EXTRA_DENY = new Set(['dsh_superagent_report', 'dsh_superagent_deliverable', GIT_TOOL])
 
 export class PolicyEngine {
   private readonly sessions = new Map<string, SessionIdentity>()
@@ -111,6 +112,9 @@ export class PolicyEngine {
 
     if (identity.role === 'worker' && INTERACTIVE.has(tool)) return { reason: `Worker 不允许交互工具 ${tool}`, hard: true, operation: tool }
     if (identity.role === 'worker' && WORKER_EXTRA_DENY.has(tool)) return { reason: `Worker 不允许调用 ${tool}`, hard: true, operation: tool }
+    if (identity.role === 'worker' && tool === GIT_TOOL && ticket.stage !== 'development' && ticket.stage !== 'delivery') {
+      return { reason: 'Git 操作只在开发或交付阶段可用', hard: true, operation: tool }
+    }
     if (identity.role === 'orchestrator' && ORCHESTRATOR_EXTRA_DENY.has(tool)) return { reason: `主控 Agent 不允许调用 ${tool}`, hard: true, operation: tool }
     if (tool === 'dsh_dev_start_run' || tool === 'dsh_dev_stop_run') return { reason: '正式测试只能由工程师在工作台手动启动', hard: true, operation: tool }
     const stageWrite = identity.role === 'worker' && ticket.stage === 'design' && STAGE_WRITES.has(tool)

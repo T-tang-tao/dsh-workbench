@@ -412,7 +412,32 @@ P1 没有自动完成；最终完成必须有人工 `PASS` 决策。
 - Worker 可主动 `dsh_superagent_request_approval`，说明操作与理由。
 - 人工批准（once/session/ticket）→ 写 Mandate（绑定 `projectId`、`ticketRevision`、`policyVersion`、操作、路径、过期）→ 通知 Worker → `IN_PROGRESS`。
 - 拒绝保持 `BLOCKED`。
-- 硬拒绝操作不提供审批：`git commit/push/merge/rebase`、部署/上传、`rm -rf`、读写 `.git`、越界路径、正式测试启动。
+- 硬拒绝操作不提供审批：shell 中的 `git commit/push/merge/rebase/reset --hard`、部署/上传、`rm -rf`、读写 `.git`、越界路径、正式测试启动。Git 写操作只能走 6.7 的受控工具，不回退到 shell。
+- 不提供通用 `request_approval` 工具；需要审批的操作由受控工具（如 `dsh_superagent_git`）在 guard 中创建 Approval。
+
+### 6.7 Git 开发流程
+
+Worker 通过唯一受控工具 `dsh_superagent_git` 执行标准 Git 流程，不建设 Git 平台页面。
+
+| op | 行为 | 审批 |
+|---|---|---|
+| `status` | 返回仓库根、当前分支、基线、HEAD、脏文件、remote、ahead/behind | 否 |
+| `log` | 返回最近 `limit` 条提交（默认 10，最大 50）的 hash/short/author/date/subject | 否 |
+| `diff` | 返回 `base...HEAD` 的 files/stat/patch；patch 超过 160000 字符截断 | 否 |
+| `fetch` | `git fetch --prune <remote>`，只更新远端引用，不改工作区 | 否 |
+| `branch` | 创建或切换到本 Ticket 的任务分支 `sa/<ticketId>`；基线优先 `origin/HEAD`，其次 `main`、`master`；工作区脏或已在其他 `sa/*` 分支时拒绝 | 否 |
+| `pull` | 任务分支干净时 `fetch` 后 `merge --ff-only FETCH_HEAD`；分叉时拒绝并提示 rebase | 否 |
+| `commit` | 在任务分支提交 `paths`（省略则 `-A`），空改动报错；返回 commit/short/files | 否 |
+| `review` | 生成 `base...HEAD` 的 files/stat/patch，写 `.dev-workbench/superagent/<ticketId>/reviews/<base>-<head>.md`，登记 `kind:'review'` Deliverable 与 `git.reviewed` 事件 | 否 |
+| `rebase` | 把任务分支变基到基线；要求干净工作区；已推送到 remote 的分支拒绝（避免 force push）；冲突 `rebase --abort` | 否 |
+| `push` | 只推 `origin` 的当前任务分支；要求当前 HEAD 已有 review | 是 |
+| `merge` | `git switch <base>` 后 `git merge --no-ff <branch>`；要求干净工作区、当前 HEAD 已有 review、review 基线一致；失败 `merge --abort` 并切回任务分支 | 是 |
+
+- 仅本 Ticket 的 Worker Session、且 Ticket 处于 `development` 或 `delivery` 阶段可调用；主控与其他阶段硬拒绝。
+- `push`/`merge` 的审批操作分别为 `git:push:<branch>`、`git:merge:<branch>:<base>`；未授权时创建 once Approval、Ticket `BLOCKED`、事件 `git.approval-required`，Worker 必须 `report state=blocked`。批准后写 Mandate 并通知 Worker，重试同一操作即可执行；执行后 once Mandate 立即撤销。
+- `review` 写入前会把 `<artifactsSubdir>/` 追加到仓库 `.git/info/exclude`，避免 review 产物把工作区变脏而阻断后续 `merge` 或切分支。
+- 成功写事件：`git.fetched`、`git.pulled`、`git.rebased`、`git.branch`、`git.commit`、`git.reviewed`、`git.pushed`、`git.merged`。
+- 不做自动合并、自动部署、远程仓库托管或 PR 平台；review 是工作区内的 diff 记录，人工审批仍是合并的前置条件。
 
 ## 7. 权限与审批
 
@@ -452,7 +477,7 @@ artifactsSubdir: .dev-workbench/superagent
   `dsh_dev_start_run`、`dsh_dev_stop_run`、`dsh_dev_create_*`（proposal 除外）、`dsh_dev_update_*`、`dsh_dev_delete_*`、`dsh_dev_import_openapi`、`dsh_dev_write_environment`、`dsh_dev_upload_*`、`dsh_dev_prepare_project_init`、`dsh_dev_execute_project_init`、`dsh_dev_review_*`、`dsh_dev_confirm_*`。
 - 需求阶段的产品 Worker 通过 `requirement-writing` 技能直接写 `requirements.yaml`（只允许 draft）与模块 README；主控不代写。active 需求正文修改始终由人完成。
 - 允许 `dsh_dev_get_*`、`dsh_dev_list_*`、`dsh_dev_read_*`；带 `projectId` 时必须等于 Ticket 的 `projectId`。
-- 命令层拒绝：`dev_workbench.cli` 的 `start-run`/`run`/归档写入、`pytest` 归档命令、`git commit/push/merge/rebase/reset --hard`、部署/上传、`rm -rf`。
+- 命令层拒绝：`dev_workbench.cli` 的 `start-run`/`run`/归档写入、`pytest` 归档命令、`git commit/push/merge/rebase/reset --hard`、部署/上传、`rm -rf`。Git 写操作只允许 6.7 的 `dsh_superagent_git`；shell 绕过仍硬拒绝。
 - 不使用 `tools.restrict` 移除预设内工具；全部由 guard 按工具名拒绝。
 - 原生 DSH approval 是执行边界，Ticket Approval 是业务授权；两层都记录，不互相替代。
 
@@ -487,6 +512,7 @@ MessageSourceMap['dsh-workbench-superagent'] = {
 - `agent/disposed`：标记中断。
 - `session/event`：只记录工具名、调用 ID、结果状态；`tool/call` 累加 `toolCalls`，消息事件累加 `messages`，500ms 节流写入 Session metrics，供工作流节点展示。
 - `agent/inbox/claimed`：记录人工接管。
+- `git.fetched`/`git.pulled`/`git.rebased`/`git.branch`/`git.commit`/`git.reviewed`/`git.pushed`/`git.merged`：记录 Git 流程节点；`git.approval-required` 标记 push/merge 等待审批。
 
 ### 8.3 Idle 判定
 
@@ -557,7 +583,7 @@ config()
 ### 10.2 Agent 工具
 
 - 主控：`dsh_superagent_draft`、`dsh_superagent_submit`、`dsh_superagent_read`、`dsh_superagent_agents`、`dsh_superagent_decide`、`dsh_superagent_retry`。`draft` 只生成对话任务卡，`submit` 用于用户已确认立即建单。
-- Worker：`dsh_superagent_read`、`dsh_superagent_report`、`dsh_superagent_deliverable`、`dsh_superagent_request_approval`。
+- Worker：`dsh_superagent_read`、`dsh_superagent_report`、`dsh_superagent_deliverable`、`dsh_superagent_git`。`dsh_superagent_git` 只在 `development`/`delivery` 阶段可用，push/merge 自动创建审批。
 - 工具按会话注册到 `agent.ctx.tools`，不全局污染；guard 内二次校验角色、Ticket、Assignment。
 - 工具 schema 用 zod；输出同时提供 JSON schema 与文本渲染。
 

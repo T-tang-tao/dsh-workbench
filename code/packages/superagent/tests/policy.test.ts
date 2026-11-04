@@ -47,4 +47,20 @@ describe('policy', () => {
     engine.register({ sessionId: 'sa-worker2', ticketId: 'SA-1', assignmentId: 'asg-1', agentId: 'agent-product', role: 'worker', preset: 'requirement-engineer' })
     expect(engine.check('sa-worker2', 'bash', { command: 'git push origin main' })?.hard).toBe(true)
   })
+
+  it('limits the git tool to development and delivery workers', () => {
+    engine.register({ sessionId: 'sa-worker3', ticketId: 'SA-1', assignmentId: 'asg-1', agentId: 'agent-developer', role: 'worker', preset: 'development-engineer' })
+    expect(engine.check('sa-worker3', 'dsh_superagent_git', { op: 'status' })?.hard).toBe(true)
+
+    const devTicket: TicketRecord = { ...ticket, stage: 'development', stages: [{ name: 'development', status: 'RUNNING' }] }
+    const devStore = { ticket: () => devTicket, policy: () => policy, mandates: () => [] } as unknown as Store
+    const devEngine = new PolicyEngine(devStore, { ...DEFAULT_CONFIG })
+    devEngine.register({ sessionId: 'sa-worker4', ticketId: 'SA-1', assignmentId: 'asg-1', agentId: 'agent-developer', role: 'worker', preset: 'development-engineer' })
+    expect(devEngine.check('sa-worker4', 'dsh_superagent_git', { op: 'status' })).toBeUndefined()
+  })
+
+  it('does not give the git tool to the orchestrator', () => {
+    engine.register({ sessionId: 'sa-orch-git', ticketId: '', assignmentId: '', agentId: 'agent-orchestrator', role: 'orchestrator', preset: 'workbench-orchestrator' })
+    expect(engine.check('sa-orch-git', 'dsh_superagent_git', { op: 'status' })?.hard).toBe(true)
+  })
 })
