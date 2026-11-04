@@ -28,6 +28,23 @@ def strings(value: Any) -> list[str]:
     return [item.strip() for item in value if isinstance(item, str) and item.strip()] if isinstance(value, list) else []
 
 
+def proposal_view(item: dict[str, Any], project: Path) -> dict[str, Any]:
+    revisions = item.get("revisions")
+    revisions = revisions if isinstance(revisions, list) else []
+    return {
+        "id": text(item.get("proposal_id")), "title": text(item.get("title")),
+        "description": text(item.get("description")), "module": text(item.get("module")),
+        "kind": text(item.get("kind")), "status": text(item.get("status")),
+        "plan": text(item.get("plan")), "impact": text(item.get("impact")),
+        "source": text(item.get("source")) or proposals_ledger_path(project).relative_to(project).as_posix(),
+        "linkedRequirementIds": strings(item.get("linked_requirement_ids")),
+        "linkedFeedbackIds": strings(item.get("linked_feedback_ids")),
+        "created": text(item.get("created")), "updatedAt": text(item.get("updated_at")),
+        "revisions": [{"at": text(entry.get("at")), "fields": strings(entry.get("fields")),
+                       "summary": text(entry.get("summary"))} for entry in revisions if isinstance(entry, dict)],
+    }
+
+
 def implemented(case: dict[str, Any], project: Path) -> bool:
     automation = case.get("automation")
     raw = text(automation.get("implementation")) if isinstance(automation, dict) else ""
@@ -291,23 +308,7 @@ def asset_view(context) -> dict[str, Any]:
             "linkedRequirementId": text(item.get("linked_requirement_id")),
             "created": text(item.get("created")),
         })
-    proposals = []
-    for item in catalog.proposals:
-        revisions = item.get("revisions")
-        revisions = revisions if isinstance(revisions, list) else []
-        proposals.append({
-            "id": text(item.get("proposal_id")), "title": text(item.get("title")),
-            "description": text(item.get("description")), "module": text(item.get("module")),
-            "kind": text(item.get("kind")), "status": text(item.get("status")),
-            "plan": text(item.get("plan")), "impact": text(item.get("impact")),
-            "source": text(item.get("source")) or proposals_path.relative_to(project).as_posix(),
-            "linkedRequirementIds": strings(item.get("linked_requirement_ids")),
-            "linkedFeedbackIds": strings(item.get("linked_feedback_ids")),
-            "created": text(item.get("created")), "updatedAt": text(item.get("updated_at")),
-            # 修订记录只带日期、字段名与说明；旧台账没有该字段时按空数组投影。
-            "revisions": [{"at": text(entry.get("at")), "fields": strings(entry.get("fields")),
-                           "summary": text(entry.get("summary"))} for entry in revisions if isinstance(entry, dict)],
-        })
+    proposals = [proposal_view(item, project) for item in catalog.proposals]
     modules = {text(item.get("module_id")): text(item.get("name")) or text(item.get("title")) for item in declarations if text(item.get("module_id"))}
     # 模块聚合口径是「已声明的模块 ∪ 需求/功能用例/自动化用例/缺陷引用的模块」：用例里的 module
     # 必须能在模块行上聚合出 automationCases/implementedCases 计数（见 tests/python/test_assets.py

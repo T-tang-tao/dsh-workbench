@@ -1,0 +1,222 @@
+import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import type { SuperagentConfig } from './config.ts'
+import type { Store } from './store.ts'
+import type { ApprovalRecord, MandateRecord, PolicyRecord, TicketRecord } from './schema.ts'
+
+export interface SessionIdentity {
+  sessionId: string
+  ticketId: string
+  assignmentId: string
+  agentId: string
+  role: 'orchestrator' | 'worker'
+  preset: string
+}
+
+export interface Denial {
+  reason: string
+  hard: boolean
+  operation: string
+}
+
+const HARD_DENY = [
+  /(^|[^a-z])git\s+(commit|push|merge|rebase|reset\s+--hard|tag)(\s|$)/i,
+  /(^|[^a-z])git\s+-c\s+\S+\s+(commit|push|merge|rebase)/i,
+  /(^|[^a-z])(pnpm|npm|yarn)\s+(publish|deploy)(\s|$)/i,
+  /(^|[^a-z])(scp|rsync)\s/i,
+  /deploy|kubectl\s+apply|terraform\s+apply/i,
+  /Remove-Item\s+-Recurse\s+-Force\s+[A-Za-z]:\\?(\s|$)/i,
+  /rm\s+-rf\s+\/(\s|$)/i,
+]
+
+const COMMAND_DENY = [
+  /dev_workbench\.cli/i,
+  /(^|[^a-z])pytest\b.*(--junitxml|--html|report)/i,
+]
+
+const WORKBENCH_READ = /^dsh_dev_(get_|list_|read_|preview_|collect_|check_|page_|audit_|product_docs$)/
+
+const INTERACTIVE = new Set([
+  'ask_user', 'ask_user_question', 'present', 'plan', 'exit_plan_mode', 'update_plan',
+  'schedule_create', 'schedule_update', 'schedule_delete', 'schedule_list',
+  'subagent', 'subagent_fork', 'workflow', 'spawn_teammate', 'list_agents',
+  'send_message', 'wait_agent', 'interrupt_agent', 'team_task_create', 'team_task_list',
+  'team_task_get', 'team_task_update', 'run_code',
+])
+
+const STAGE_WRITES = new Set([
+  'dsh_dev_create_proposal',
+  'dsh_dev_revise_proposal',
+])
+
+const WORKER_EXTRA_DENY = new Set(['dsh_superagent_submit', 'dsh_superagent_decide', 'dsh_superagent_agents'])
+const ORCHESTRATOR_EXTRA_DENY = new Set(['dsh_superagent_report', 'dsh_superagent_deliverable'])
+
+export class PolicyEngine {
+  private readonly sessions = new Map<string, SessionIdentity>()
+
+  constructor(
+    private readonly store: Store,
+    private readonly config: SuperagentConfig,
+  ) {}
+
+  register(identity: SessionIdentity): void { this.sessions.set(identity.sessionId, identity) }
+  unregister(sessionId: string): void { this.sessions.delete(sessionId) }
+  identity(sessionId: string): SessionIdentity | undefined { return this.sessions.get(sessionId) }
+
+  defaultTicketPolicy(ticket: TicketRecord): PolicyRecord {
+    return {
+      policyId: `policy-${ticket.ticketId}-1`,
+      ticketId: ticket.ticketId,
+      projectId: ticket.projectId,
+      permissionCeiling: this.config.permissionCeiling,
+      allowedTools: [],
+      deniedTools: [],
+      allowedCommands: [],
+      deniedCommands: [],
+      writes: [ticket.projectRoot],
+      network: false,
+      version: 1,
+      createdAt: new Date().toISOString(),
+    }
+  }
+
+  /** Effective ceiling cannot exceed the host config; danger requires explicit host permission. */
+  effectiveCeiling(policy: PolicyRecord): PolicyRecord['permissionCeiling'] {
+    if (policy.permissionCeiling === 'danger-full-access' && !this.config.allowDangerFullAccess) return this.config.permissionCeiling
+    const rank = { 'read-only': 0, 'workspace-write': 1, 'danger-full-access': 2 } as const
+    return rank[policy.permissionCeiling] <= rank[this.config.permissionCeiling] ? policy.permissionCeiling : this.config.permissionCeiling
+  }
+
+  check(sessionId: string, tool: string, args: unknown): Denial | undefined {
+    const identity = this.sessions.get(sessionId)
+    if (!identity) {
+      // A session whose name belongs to this plugin must never execute unregistered. Other plugins' sessions pass.
+      return sessionId.startsWith('sa-') ? { reason: 'SuperAgent 会话未注册，拒绝执行', hard: true, operation: tool } : undefined
+    }
+    if (identity.role === 'orchestrator' && !identity.ticketId) {
+      // The orchestrator is project-scoped, not ticket-scoped: it may plan and ask,
+      // but never writes workbench data or starts formal tests.
+      if (tool === 'dsh_dev_start_run' || tool === 'dsh_dev_stop_run') return { reason: '正式测试只能由工程师在工作台手动启动', hard: true, operation: tool }
+      if (tool.startsWith('dsh_dev_') && !WORKBENCH_READ.test(tool)) return { reason: `主控 Agent 不允许工作台写操作 ${tool}`, hard: true, operation: tool }
+      if (ORCHESTRATOR_EXTRA_DENY.has(tool)) return { reason: `主控 Agent 不允许调用 ${tool}`, hard: true, operation: tool }
+      const baseCommand = commandOf(args)
+      const hard = baseCommand ? hardCommandDenial(baseCommand) : undefined
+      return hard
+    }
+    const ticket = this.store.ticket(identity.ticketId)
+    if (!ticket) return { reason: 'Ticket 不存在，拒绝执行', hard: true, operation: tool }
+    const policy = this.store.policy(`policy-${ticket.ticketId}-${this.policyVersion(ticket)}`) ?? this.store.policy(`policy-${ticket.ticketId}-1`)
+    if (!policy) return { reason: 'Ticket 缺少执行策略，拒绝执行', hard: true, operation: tool }
+    if (ticket.projectRoot && !ticket.projectRoot.trim()) return { reason: 'Ticket 缺少项目根目录，拒绝执行', hard: true, operation: tool }
+
+    if (identity.role === 'worker' && INTERACTIVE.has(tool)) return { reason: `Worker 不允许交互工具 ${tool}`, hard: true, operation: tool }
+    if (identity.role === 'worker' && WORKER_EXTRA_DENY.has(tool)) return { reason: `Worker 不允许调用 ${tool}`, hard: true, operation: tool }
+    if (identity.role === 'orchestrator' && ORCHESTRATOR_EXTRA_DENY.has(tool)) return { reason: `主控 Agent 不允许调用 ${tool}`, hard: true, operation: tool }
+    if (tool === 'dsh_dev_start_run' || tool === 'dsh_dev_stop_run') return { reason: '正式测试只能由工程师在工作台手动启动', hard: true, operation: tool }
+    const stageWrite = identity.role === 'worker' && ticket.stage === 'design' && STAGE_WRITES.has(tool)
+    if (tool.startsWith('dsh_dev_') && !WORKBENCH_READ.test(tool) && !stageWrite) return { reason: `SuperAgent 会话不允许工作台写操作 ${tool}`, hard: true, operation: tool }
+    if (policy.deniedTools.includes(tool)) return { reason: `策略拒绝工具 ${tool}`, hard: false, operation: tool }
+    if (policy.allowedTools.length > 0 && !policy.allowedTools.includes(tool)) return { reason: `工具 ${tool} 不在允许列表`, hard: false, operation: tool }
+
+    const command = commandOf(args)
+    if (command) {
+      const denied = hardCommandDenial(command)
+      if (denied) return denied
+      for (const pattern of COMMAND_DENY) {
+        if (pattern.test(command)) return { reason: `命令被策略拒绝: ${command.slice(0, 160)}`, hard: false, operation: `command:${command}` }
+      }
+      if (!policy.network && /(curl|wget|Invoke-WebRequest|Invoke-RestMethod)\b/i.test(command)) return { reason: '策略未授权网络访问', hard: false, operation: `command:${command}` }
+      if (policy.allowedCommands.length > 0 && !policy.allowedCommands.some(pattern => new RegExp(pattern, 'i').test(command))) {
+        return { reason: '命令不在允许列表', hard: false, operation: `command:${command}` }
+      }
+    }
+
+    const mandate = activeMandate(this.store.mandates(ticket.ticketId), tool, policy.version, command)
+    if (mandate) return undefined
+    return undefined
+  }
+
+  /** Record an approvable denial: block the Ticket and create one pending Approval per operation. */
+  async record(denial: Denial, identity: SessionIdentity, details: string): Promise<ApprovalRecord | undefined> {
+    await this.store.appendEvent(identity.ticketId, 'policy.denied', `${denial.operation}: ${denial.reason}`)
+    if (denial.hard) return undefined
+    const existing = this.store.approvals(identity.ticketId).find(item => item.status === 'pending' && item.operation === denial.operation)
+    if (existing) {
+      await this.block(identity.ticketId, `等待审批：${denial.reason}`)
+      return existing
+    }
+    const approval: ApprovalRecord = {
+      approvalId: `approval-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      ticketId: identity.ticketId,
+      assignmentId: identity.assignmentId,
+      sessionId: identity.sessionId,
+      tool: denial.operation.split(':')[0] ?? denial.operation,
+      operation: denial.operation,
+      reason: details || denial.reason,
+      status: 'pending',
+      scope: 'once',
+      createdAt: new Date().toISOString(),
+    }
+    await this.store.putApproval(approval)
+    await this.block(identity.ticketId, `等待审批：${denial.reason}`)
+    return approval
+  }
+
+  async block(ticketId: string, reason: string): Promise<void> {
+    const ticket = this.store.ticket(ticketId)
+    if (!ticket || ticket.status === 'BLOCKED' || ticket.status === 'COMPLETED' || ticket.status === 'CANCELLED' || ticket.status === 'FAILED') return
+    await this.store.updateTicket(ticketId, current => ({
+      ...current,
+      status: 'BLOCKED',
+      blockedReason: reason,
+      revision: current.revision + 1,
+      updatedAt: new Date().toISOString(),
+    }))
+    await this.store.appendEvent(ticketId, 'ticket.blocked', reason)
+  }
+
+  private policyVersion(ticket: TicketRecord): number {
+    return ticket.revision > 0 ? 1 : 1
+  }
+}
+
+export function commandOf(args: unknown): string | undefined {
+  if (!args || typeof args !== 'object') return undefined
+  const record = args as Record<string, unknown>
+  for (const key of ['command', 'script', 'cmd', 'shell']) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim()) return value
+  }
+  return undefined
+}
+
+function hardCommandDenial(command: string): Denial | undefined {
+  for (const pattern of HARD_DENY) {
+    if (pattern.test(command)) return { reason: '高风险命令被宿主永久拒绝', hard: true, operation: `command:${command}` }
+  }
+  return undefined
+}
+
+function activeMandate(mandates: MandateRecord[], tool: string, policyVersion: number, command: string | undefined): MandateRecord | undefined {
+  const now = Date.now()
+  return mandates.find(mandate => {
+    if (mandate.revokedAt) return false
+    if (mandate.expiresAt && Date.parse(mandate.expiresAt) <= now) return false
+    if (mandate.policyVersion !== policyVersion) return false
+    return mandate.operation === tool || (command !== undefined && mandate.operation === `command:${command}`)
+  })
+}
+
+export function toolGuard(engine: PolicyEngine) {
+  return (execution: Readonly<ToolExecution>): string | undefined => {
+    const sessionId = execution.agent?.id
+    if (!sessionId) return undefined
+    const denial = engine.check(String(sessionId), execution.name, execution.arguments)
+    if (!denial) return undefined
+    const identity = engine.identity(String(sessionId))
+    if (identity) {
+      void engine.record(denial, identity, `工具 ${execution.name} 被拒绝`).catch(() => {})
+    }
+    return denial.reason
+  }
+}

@@ -1,0 +1,34 @@
+所属系统,所属模块,业务场景,case_id,前置条件,操作步骤,预期结果,级别,类型,阶段,实际状态,需求id
+DSH测试工作台,智能任务编排,提交研发目标创建任务,DEV_WORKBENCH_superagent_create_01,已选择工作台项目并打开主控会话,在主控会话描述一个需要执行的研发目标,创建 1 个 ticket_id 形如 SA-YYYYMMDD-NNN 的 Ticket，记录 project_id、来源与目标，状态为 READY 或 CREATED，页面列表出现该条,P0,api,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,简单问答不建任务,DEV_WORKBENCH_superagent_create_02,已选择工作台项目并打开主控会话,询问当前项目已有需求数量,主控直接回答，Ticket 总数与提问前相同，不产生 Assignment 与 Session,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,失败重试保持同一任务,DEV_WORKBENCH_superagent_retry_01,一个 Ticket 的 Session 已失败,在详情页选择重试,该 Ticket 的 ticket_id 不变，同一 Ticket 下新增 Assignment 与 Session，旧 Session 仍在执行时间线中，Ticket 总数不增加,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,指定 Agent 执行,DEV_WORKBENCH_superagent_assign_01,创建 Ticket 时指定 agent-developer,启动任务,Assignment 的 agent_id 为 agent-developer，Session 使用开发工程师预设；未指定时按阶段与能力匹配,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,执行链路可追踪,DEV_WORKBENCH_superagent_track_01,一个 Ticket 已有两次执行记录,打开详情「执行」页,列出全部 Assignment 与每个 Assignment 的全部 Session，已结束会话可见，点击可打开对应原生命名会话,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,失败不判完成,DEV_WORKBENCH_superagent_fail_01,一个 Ticket 的 Session 执行失败或超时,等待系统结束本次执行,Ticket 进入 BLOCKED 并记录 blocked_reason，状态不是 COMPLETED，Session 结束不等于 Ticket 完成,P0,api,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,汇报与证据落库,DEV_WORKBENCH_superagent_report_01,Worker 已完成一次执行,调用 dsh_superagent_report 提交 ready 汇报,保存 summary、evidence、deliverables、unresolved 与 request_id；页面证据页与任务目录 report.json 内容一致,P0,api,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,缺证据不通过验收,DEV_WORKBENCH_superagent_eval_01,Worker 汇报 ready 但某条 AC 没有证据,等待系统执行 Eval,gate 结果为 INCOMPLETE，Ticket 进入 BLOCKED，页面指出缺失证据的 AC ID，不进入 REVIEW 或 COMPLETED,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,越权操作审批,DEV_WORKBENCH_superagent_policy_01,Ticket 策略不允许某条高风险命令,Worker 尝试执行该命令,guard 拒绝并记录事件，Ticket 进入 BLOCKED，页面出现待审批项；批准一次后同一操作被允许并记录 Mandate,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,详情完整展示,DEV_WORKBENCH_superagent_detail_01,一个 Ticket 已完成 Eval 且人工决策 PASS,打开 Ticket 详情,按概览/执行/证据/权限/事件展示目标、AC、阶段、Assignment/Session、gate、决策、交付物与事件，可从 Ticket 下钻 Session，不出现裸英文状态,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,双插件安装加载,DEV_WORKBENCH_superagent_install_01,test Profile 同时安装 dsh-dev-workbench 与 dsh-workbench-superagent,启动 3094 实例并打开页面,左侧出现「智能任务」入口，工作台原有导航与业务页面可用，SuperAgent 能读取当前工作台项目列表,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,项目隔离,DEV_WORKBENCH_superagent_project_01,未显式选择工作台项目,尝试创建或启动 Ticket,请求被拒绝并提示先选择项目；伪造其他项目 project_id 读取或派发同样被拒绝,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,幂等与并发,DEV_WORKBENCH_superagent_idem_01,同一 request_id 连续提交两次建单或汇报,观察 Ticket、Report、Assignment 与事件数量,第二次返回第一次结果，数量都不增加；同一 Ticket 并发两次启动只有一次创建 Assignment,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,重启恢复,DEV_WORKBENCH_superagent_restart_01,一个 Ticket 的 Session 正在执行,重启 test Profile 实例,该 Assignment 显示 INTERRUPTED，Ticket 显示 BLOCKED 且原因为执行中断，系统不自动重放提示词或创建新 Session,P0,api,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,正式测试边界,DEV_WORKBENCH_superagent_test_01,Worker 会话已启动,尝试调用 dsh_dev_start_run 或通过 shell 启动正式测试,调用被 guard 拒绝；Eval 只接受 archive_complete 与 effective_pass 同时为 true 的运行作为测试证据,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,工作台缺失降级,DEV_WORKBENCH_superagent_degrade_01,工作台插件未安装或被禁用,打开「智能任务」页,页面显示「未启用开发工作台」并禁用创建与派发，历史 Ticket 只读，进程不崩溃、不直接读 YAML/CSV 兜底,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,工作流图展示当前步骤,DEV_WORKBENCH_superagent_workflow_01,选中一个有活动 Ticket 的项目,打开右侧工作流 tab,顶部显示流程名、第 x/y 步、当前阶段与下一步动作；节点显示主代理与各阶段，当前节点高亮并展示消息/工具/耗时,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,已有需求续接,DEV_WORKBENCH_superagent_context_continue_01,工作台已有一条 active 需求,通过建单接口带 origin 需求创建 Ticket,分析/需求阶段标记为历史导入并显示为灰色节点，Ticket 从方案阶段开始，上下文完整且可直接开始方案,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,多任务导航与切换,DEV_WORKBENCH_superagent_tasknav_01,同一项目有多个不同状态的 Ticket,切换任务 chip 并观察图与会话,任务按进行中/待处理/待执行/已结束分组；切换后图、步骤条与会话同步切换；选中单个任务后仍保留全部任务 chip,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,审批等待与恢复,DEV_WORKBENCH_superagent_approval_01,Worker 触发策略拒绝并生成待审批项,在详情页批准本任务,步骤条显示等待审批；批准后 Ticket 回到执行中，Worker 继续执行并保留原 Ticket,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,缺失上下文补充后继续,DEV_WORKBENCH_superagent_context_repair_01,创建一个没有 origin 的需求 Ticket，当前阶段缺少前置上下文,打开补充上下文抽屉并选择需求资产后提交,步骤条红色显示缺少上下文；提交后上下文变为完整，Ticket 回到 READY，按钮变为开始阶段,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,阶段产物门禁,DEV_WORKBENCH_superagent_artifact_gate_01,需求阶段 Worker 汇报但未产生 requirement 交付物,提交 ready 汇报,gate 判 INCOMPLETE，Ticket 进入 BLOCKED，提示需求阶段缺少 requirement 产物；补齐产物后可重试,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,并行协作图仅显示执行节点,DEV_WORKBENCH_superagent_parallel_graph_01,同一 Ticket 存在历史导入、已执行与未执行阶段,打开任务工作台观察 Agent 协作图,只渲染导入/有会话/有尝试/有指标的执行节点；未执行阶段隐藏并提示隐藏数量；成员卡片横向并行排列，导入为灰色虚线、分派为蓝色虚线、重试为橙色虚线，卡片可展开,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,主控会话自动打开工作流,DEV_WORKBENCH_superagent_board_open_01,主控会话与 Worker 会话同时存在,分别从左导航、原生侧栏主控会话、Worker 会话切回主控会话,左导航进入与点击主控会话时右侧「工作流」自动打开并展开；Worker 会话不自动打开；右侧栏收起后点左导航可重新展开,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,写需求弹窗提交主控建单,DEV_WORKBENCH_superagent_composer_01,已选择 workbench-flow-demo 并打开主控会话,点击顶部“＋ 写需求”填写一句话需求与验收标准后提交,弹窗关闭且主控会话收到结构化需求消息；主控判断后创建 Ticket；项目为 workbench-flow-demo 且任务列表出现该条,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,任务类型标签展示,DEV_WORKBENCH_superagent_type_01,项目内存在 requirement 与 bug 等 Ticket,查看任务卡、任务下拉与详情头并在搜索框输入类型名,显示“问题转需求”“需求编写”“需求审核”“开发”“测试”等派生类型；搜索类型名可命中对应任务,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,下一步推进区可执行,DEV_WORKBENCH_superagent_next_01,存在 READY 的需求 Ticket,查看下一步卡并点击主按钮,卡内显示下一步动作、按钮与点击后果；点击后 Ticket 进入执行中并出现执行会话,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,提交后提示条保持,DEV_WORKBENCH_superagent_notice_01,已打开主控会话与工作流看板,在写需求弹窗填写有效需求并提交，观察顶部提示与看板重挂载,弹窗关闭后顶部显示“已把需求交给主控 Agent…”；看板重挂载后提示仍在，约 7 秒后消失,P2,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,主控对话内生成任务卡,DEV_WORKBENCH_superagent_draft_card_01,主控会话已选择 workbench-flow-demo,在主控对话描述一个需求并由主控调用 draft 工具,对话内出现任务卡并展示标题 目标 验收标准 项目与类型；点修改后可编辑标题 目标 验收标准,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,任务卡确认后交给 Agent 执行,DEV_WORKBENCH_superagent_draft_exec_01,主控已在对话内生成可执行任务卡,点击任务卡上的“交给 Agent 执行”,卡片显示已创建 SA-20261104-004 并交给 Agent 执行；工作流出现该任务且状态为进行中,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,打开会话时关闭工作流看板,DEV_WORKBENCH_superagent_open_session_01,工作流看板已展开且存在会话,点击任务卡 节点或头部的打开会话,右侧工作流 tab 关闭且右栏收起；主区显示目标会话；短时间内不自动重新展开看板,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,对话底部任务卡常驻与单入口执行,DEV_WORKBENCH_superagent_dock_01,主控会话已选择 workbench-flow-demo,在主控对话描述需求生成草稿 滚动对话并在卡片上修改标题 目标 验收标准后点击保存并交给 Agent 执行,任务卡固定在输入框上方不随消息滚走；默认紧凑且可展开编辑；唯一主按钮完成建单并收为已交给 Agent 状态条；点查看任务可打开对应任务,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
+DSH测试工作台,智能任务编排,问题反馈转需求任务交接,DEV_WORKBENCH_superagent_handoff_01,项目 workbench-flow-demo 存在使用反馈,打开问题反馈并点击转为需求任务 确认交给主控,弹窗显示问题转需求与交给主控；主控会话收到带来源反馈和验收要求的交接说明；主控只生成一张待确认任务卡 不直接创建 Ticket,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001

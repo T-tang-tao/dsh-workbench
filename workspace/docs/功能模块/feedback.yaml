@@ -2445,3 +2445,12 @@ feedback:
   source: 2026-11-02 测试执行轮 run-2026-11-02T04-05-13-356Z-2312b1e2 / reports/test-run-api-20261102-decodetruth.json
   linked_requirement_id: ''
   created: '2026-11-02'
+- feedback_id: FB-20261103-001
+  title: 需求验收标准内容列过窄
+  description: 需求列表展开后的验收标准第一列过窄，验收内容换行过多，不方便阅读和查找；请优化列宽和窄屏布局。
+  module: 需求管理
+  severity: medium
+  status: open
+  source: 用户反馈
+  linked_requirement_id: ''
+  created: '2026-11-03'

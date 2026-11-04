@@ -341,3 +341,131 @@ proposals:
   linked_feedback_ids: []
   created: '2026-10-31'
   updated_at: '2026-10-31'
+- proposal_id: PROP-20261103-001
+  title: 单需求工作流与产品文档确认门禁
+  description: 以单条需求为主线，落实需求评审、产品文档人工确认、并行开发与功能用例设计，以及后续测试和变更复核。状态必须绑定可核验的版本和证据，不以文档存在或机检通过替代人工确认。
+  module: 项目管理/需求管理
+  kind: iterate
+  status: draft
+  plan: 先建立可追溯的需求与产品文档版本确认及失效规则，再实现需求级流程投影与详情审阅；确认后开放开发和功能用例并行，开发与功能用例评审具备证据后进入测试；补充变更失效、旧数据、并发与端到端测试。分阶段实施，真实证据不足时显示待确认。
+  impact: 需求列表与详情、产品文档审阅、开发与测试入口、工作流状态及历史记录；兼容现有资产，不改变既有需求状态和覆盖率口径。
+  source: 用户工作流优化需求
+  linked_requirement_ids:
+  - DEV_WORKBENCH-REQ-004
+  - DEV_WORKBENCH-PM-011
+  linked_feedback_ids: []
+  created: '2026-11-03'
+  updated_at: '2026-11-03'
+- proposal_id: PROP-20261103-002
+  title: SuperAgent 智能任务编排插件
+  description: 引入独立伴生插件 dsh-workbench-superagent，把 SuperAgent 的 Ticket、Assignment、Session、Eval、Policy 机制落到开发工作台；任务生命周期独立于宿主会话，失败重试保持同一
+    Ticket，执行与验收有证据，高风险操作由宿主机制约束。
+  module: 智能任务编排
+  kind: new-module
+  status: draft
+  plan: 先落规格与需求资产，再建独立插件包与存储、服务、Remote 工具和页面；复用宿主原生 Session、消息、权限预设、工具 guard 与 storage domain，不新建运行时；完成单 Worker 串行闭环与失败重试，再接审批、恢复、项目隔离和双插件安装验收。
+  impact: 新增左侧「智能任务」入口与独立存储域，不修改工作台现有导航、页面、资产结构和测试执行；通过可选查询接口读取项目与资产，工作台不可用时只读降级。
+  source: 用户 2026-11-03 指令与 REQ-001；规格 code/docs/modules/superagent.md
+  linked_requirement_ids:
+  - DEV_WORKBENCH-SA-001
+  linked_feedback_ids: []
+  created: '2026-11-03'
+  updated_at: '2026-11-03'
+- proposal_id: PROP-20261103-003
+  title: 401 鉴权门禁缺口收口：门禁归属澄清与回归口径固化
+  description: '判定：iterate。迭代现有「网关」模块，不新增模块、不新增需求、不改任何 active 需求正文与 AC。
+
+
+    【要解决的问题】DEV_WORKBENCH-GATEWAY-001 要求未携带 token 访问 GET / 返回 401。实测结论是这条行为由宿主运行时实现、工作台插件不参与；但台账与文档把门禁归属记错，也没有把 401 的判定口径固化成规格。一旦宿主升级或启动方式变化，工作台侧无法在用户碰壁前判断「是门禁缺口还是环境不可达」。
+
+
+    【缺口事实（可核查）】
+
+    1. 归属记载错误：workspace/docs/功能模块/网关/README.md 第 8 段与 产品文档.md 第 11 章称门禁由 `@deepseek-ai/dsh-web` 提供。实测该包 lib/index.js 只导出 WebRuntime（ctx.web
+    的搜索/抓取能力 seam），没有 HTTP 服务器、没有鉴权逻辑。
+
+    2. 真实门禁在宿主运行时：打包运行时（resources/app.asar）内 client-connection 的 BrowserAuth 提供 authorizeIndex()/writeUnauthorized()/admit()。authorizeIndex
+    对 index 请求按顺序判断：Host/authority 可信 → `token` 查询参数与本进程启动 token 一致则 303 + Set-Cookie（HttpOnly、SameSite=Strict、名字为 dsh-auth-<authority
+    哈希>）+ cache-control: no-store；已持有有效签名 Cookie 则 303 或放行；其余一律 401（cache-control: no-store、content-type: text/plain、正文 `dsh
+    web authentication required; reopen the URL printed by dsh web.`）。admit() 对 /api 请求未认证返回 401，Host 不可信返回 403。`@deepseek-ai/dsh-host-frontend-static`
+    只在返回 index.html 前调用该门禁。
+
+    3. 工作台插件不拥有门禁：code/packages/dev-workbench/src 下没有 webServer 路由注册、没有鉴权判定代码；60 余个 @Remote 方法经宿主 api 网关暴露，鉴权由宿主 admit() 承担。因此本仓库不存在「改成返回
+    401」的代码点，能做的是把归属与判定口径写准并固定回归口径。
+
+    4. 401 判定链路已存在：workspace/test_data/env-selftest.yaml 的 http.probe 声明 path=/、expected_status=[401]；2026-11-02 正式运行 run-2026-11-02T04-05-13-356Z-2312b1e2
+    的 env-check.json 记录 status=401 (expected 401)、probe_verified=true；同轮 pytest 的 DEV_WORKBENCH_gateway_root_01、_badtoken_02
+    断言 actual=401。即 AC-01 当前成立，缺的是把口径固定下来而不是改行为。
+
+
+    【目标】
+
+    - 把「门禁由宿主提供、工作台插件不得自建或复制鉴权判定」写进唯一真相源规格，纠正台账/文档的错误归属。
+
+    - 把 AC-01（未携带 token 访问 / 返回 401）的判定口径固定为可执行链路，使「门禁缺口」与「实例不可达」在证据上可区分。
+
+
+    【非目标】
+
+    - 不改造 DSH 宿主 web 服务与 BrowserAuth，不在本仓库实现鉴权中间件，不新增 HTTP 路由。
+
+    - 不改 token 下发方式、过期策略、Cookie 版本与多用户隔离。
+
+    - 不新增或修改自动化脚本、用例 YAML、环境文件；不启动正式测试。
+
+    - 不修改任何 active 需求正文、AC 编号与覆盖率分母。'
+  module: 网关
+  kind: iterate
+  status: draft
+  plan: '1. 规格先行（唯一真相源）：在 code/docs/modules/workbench.md 新增「Web 入口鉴权门禁归属与回归口径（2026-11-03）」小节，写四部分：①归属表——宿主 client-connection
+    BrowserAuth 负责判定、dsh-host-frontend-static 在返回 index.html 前调用、工作台插件不注册路由不复制判定；②判断顺序与三态——Host 信任 → token/Cookie → 303（合法
+    token）/403（Host 不可信）/401（其余，含无 token 与无效 token）；③可观测契约——401 必带 cache-control 含 no-store、content-type text/plain、正文文案，/api
+    未认证同为 401；④token 生命周期——进程级启动 token，重启后旧链接一律 401，必须用启动日志打印的新地址。完成判据：规格内不出现「@deepseek-ai/dsh-web 提供鉴权门禁」的错误表述，且每一条口径可在运行时或证据文件中核对。
+
+    2. 资产更正（只改人读正文，不动机器字段）：workspace/docs/功能模块/网关/README.md 第 8 段「依赖」把 `@deepseek-ai/dsh-web` 更正为宿主运行时 client-connection 的门禁实现，并注明
+    dsh-web 是搜索/抓取能力 seam；workspace/docs/功能模块/网关/产品文档.md 第 11 章「依赖」第 1 条同步更正。完成判据：两处依赖条目指向真实归属，且不修改任何需求 ID、标题、描述、AC 与 risk。
+
+    3. 评审留痕：在 网关/README.md 的「评审表」追加一行「依赖归属更正 2026-11-03，依据：宿主运行时实现核对，改动范围仅依赖描述，不改正文与 AC」；不把任何需求状态改成 active，不写「已评审通过」。
+
+    4. 待确认登记：在 网关/产品文档.md 第 12 章待确认表追加 Q-07「非 index 静态资源（如 /assets/*.js）当前不经门禁即可取到，是否属于可接受边界」，责任方标为待确认；不擅自改行为，也不把该现象写成结论。
+
+    5. 回归口径固化：在本方案与规格中把 AC-01 的判定固定为「env probe（GET /，expected_status=[401]）+ DEV_WORKBENCH_gateway_root_01 + DEV_WORKBENCH_gateway_badtoken_02
+    两条用例」，并写明：实例不可达/探活失败时结论是 error 或 env-check FAIL，不得记成「门禁返回 200」；只有实测非 401 才算缺口。完成判据：口径文字与现有 test_data/env-selftest.yaml、testcases/gateway/data/gateway.yaml
+    逐条对得上，不需要改这两个文件。
+
+    6. 追踪说明：需求 caseIds 里的 DEV_WORKBENCH_gateway_authed_06 只存在于 网关/功能用例.csv、没有 pytest 数据项，因为它需要运行期真 token（token 是运行期秘密，不得写入数据文件）。本期在规格与方案中把它标注为
+    manual 层，不新增自动化，避免把「未自动化」误读成缺口。
+
+    7. 验证：code/ 内 pnpm verify（typecheck + test + build + check-client）全绿；python -m dev_workbench.cli lint-requirements 0 FAIL；dsh_dev_audit_project
+    errors 为空且 active 需求集合与分母（4 条 / 4 条 AC）不变。401 的真机复验由工程师在 3094 上手动发起正式 run，本方案不代为启动、不伪造运行结果。'
+  impact: '受影响模块：网关（主体，iterate；仅规格与文档更正，运行时行为不变）。
+
+
+    受影响需求：主 DEV_WORKBENCH-GATEWAY-001（active，只读引用，正文、AC、risk、状态均不改）；口径引用 DEV_WORKBENCH-GATEWAY-002 / 003 / 004（同一门禁面的 404、/api、no-store
+    口径）。不新增需求，不修改任何 active 需求，不调整 traceability.coverage_statuses 与覆盖率分母（保持 4 条需求 / 4 条 AC）。
+
+
+    受影响规格与文档：code/docs/modules/workbench.md 新增门禁归属与回归口径小节；workspace/docs/功能模块/网关/README.md 第 8 段与评审表；workspace/docs/功能模块/网关/产品文档.md
+    第 11 章与第 12 章。均为描述更正，不改变任何对外契约。
+
+
+    受影响功能用例：不新增、不修改。网关/功能用例.csv 的 6 条用例与 DEV_WORKBENCH_gateway_authed_06 的 manual 层标注保持一致。
+
+
+    受影响自动化资产：无。不改 testcases/gateway/{api,data}，不改 test_data/env-selftest.yaml，不改 code/ 下 Python 与 Client 测试。
+
+
+    代码影响：无代码改动。门禁实现在宿主运行时（client-connection BrowserAuth），不在本仓库；本仓库若出现自建鉴权判定即为越界，规格会把它写成硬约束。
+
+
+    部署影响：无。不打包、不重装 test Profile、不重启 3094。'
+  source: Ticket SA-20261103-004（方案阶段）｜来源需求 DEV_WORKBENCH-GATEWAY-001；缺口依据：网关模块 README 与产品文档的依赖归属核对、打包运行时 client-connection
+    BrowserAuth 实现核对、run-2026-11-02T04-05-13-356Z-2312b1e2 的 env-check.json（status=401 expected 401）与 result.json（root_01/badtoken_02
+    actual=401）
+  linked_requirement_ids:
+  - DEV_WORKBENCH-GATEWAY-001
+  - DEV_WORKBENCH-GATEWAY-003
+  - DEV_WORKBENCH-GATEWAY-004
+  linked_feedback_ids: []
+  created: '2026-11-03'
+  updated_at: '2026-11-03'

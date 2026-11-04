@@ -1,0 +1,36 @@
+---
+title: 开发工作台工程架构
+type: architecture
+status: active
+---
+
+# 开发工作台工程架构
+
+本文是开发者和开发 Agent 的代码导航，不替代[功能规格](modules/workbench.md)。业务规则与实现不一致时按项目规则停止并报告；历史实施记录见[实施进度](implementation-progress.md)。
+
+## 项目边界
+
+项目根包含独立插件工程 `code/` 和 dogfood 资产区 `workspace/`。项目清单 `workspace/TEST_PROJECT.yaml` 的 `project.root` 指向项目根，`source.repo` 指向 `code/`；资产路径相对 `workspace/`。需求、方案、功能用例和报告不以本工程文档为权威来源。
+
+## 代码组成
+
+| 位置 | 职责 |
+| --- | --- |
+| `packages/dev-workbench/src/client/` | React 页面、导航、客户端状态、Agent 任务载荷和原生会话交接。 |
+| `packages/superagent/` | 伴生插件 `dsh-workbench-superagent`：Ticket/Assignment/Session/Eval/Policy 账本、主控与 Worker 原生会话编排、智能任务页面。 |
+| `packages/dev-workbench/src/host/` | Cordis Host 服务、Remote 接口、工具注册、任务管理与 Python runtime 调用。 |
+| `packages/dev-workbench/src/shared/` | Host 与客户端共用的 API 契约及错误类型。 |
+| `packages/dev-workbench/runtime/` | Python 项目资产、环境、测试收集与执行、报告和审计；`core/` 为执行核心。 |
+| `packages/dev-workbench/cordis.patch.yml`、`skills/` | 插件注册的 Agent 预设及随包技能。 |
+| `packages/dev-workbench/templates/` | 初始化项目和文档所用模板；渲染规则以功能规格与初始化代码为准。 |
+| `scripts/`、`tools/` | 构建、校验和打包工具。 |
+
+页面经共享 API 调用 Host；Host 负责受管任务及调用 Python runtime；runtime 读取项目清单指定的外部资产。Agent 交接使用原生会话，任务被接受不代表执行或验收完成。正式测试结果需结合任务状态、归档完整性与实际结论判断。
+
+`packages/superagent` 是独立构建、独立打包、独立启停的伴生插件，只在运行期通过 `ctx.get('testWorkbench')` 与工作台公开的只读查询交互；工作台不 import 它。两个包各有 storage domain、Remote namespace、客户端入口和 `cordis.patch.yml`，共享仓库级构建/打包脚本。SuperAgent 的行为与边界见[规格](modules/superagent.md)。
+
+## 开发与验证
+
+先读[工程规则](../AGENTS.md)及[功能规格](modules/workbench.md)，改行为先改规格。命令与打包说明以[工程说明](../README.md)和 `package.json` 为准；在 `code/` 内运行 `pnpm verify`。Python 环境按 `packages/dev-workbench/runtime/requirements.txt` 准备。离线检查不替代真实 Host、Agent 和页面验收；生成的 `lib/` 不手改。
+
+`docs/superpowers/plans/` 和实施进度保留历史方案与证据，不将历史计划当作当前业务规格或现行开发任务。

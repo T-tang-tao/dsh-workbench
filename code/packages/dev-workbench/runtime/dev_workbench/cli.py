@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "product-docs", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings"))
+    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "product-docs", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -360,7 +360,7 @@ def dispatch(args, argv):
     context = resolve_project(project=args.project, workspace=workspace)
     writes_or_executes = args.operation in {"functional-review", "save-automation", "credential-set", "configure-source", "create-feedback", "update-feedback",
                                             "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect",
-                                            "analyze-changes", "impact-suggestions", "version-plan", "collect", "run", "project-settings"}
+                                            "analyze-changes", "impact-suggestions", "version-plan", "collect", "run", "project-settings", "confirm-product-document"}
     writes_or_executes = writes_or_executes or args.operation == "check" and args.probe
     writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)
     if not writes_or_executes:
@@ -391,6 +391,16 @@ def dispatch_project(args, argv, workspace, payload, context):
     if args.operation in {"documents", "document"}:
         from dev_workbench.documents import list_documents, read_document
         return (list_documents(context) if args.operation == "documents" else read_document(context, payload)), 0
+    if args.operation in {"review-snapshot", "review-status", "confirm-product-document"}:
+        from dev_workbench.review_snapshot import review_snapshot
+        from dev_workbench.review_confirmations import confirmation_status, confirm_product_document
+        if args.operation == "review-snapshot":
+            snapshot = review_snapshot(context, payload.get("requirementId"))
+            requirement = snapshot.pop("requirement")
+            return {**snapshot, "requirementJson": json.dumps(requirement, ensure_ascii=False, sort_keys=True, default=str)}, 0
+        if args.operation == "review-status":
+            return confirmation_status(context, payload.get("requirementId")), 0
+        return confirm_product_document(context, payload), 0
     if args.operation == "product-docs":
         from dev_workbench.product_docs import product_doc_report, render_product_docs
         report = product_doc_report(context)
@@ -406,14 +416,17 @@ def dispatch_project(args, argv, workspace, payload, context):
             return create_feedback(context.project_dir, payload), 0
         return update_feedback_status(context.project_dir, payload.get("feedbackId", ""), payload.get("status", ""), payload.get("linkedRequirementId")), 0
     if args.operation in {"proposals", "create-proposal", "update-proposal", "revise-proposal"}:
+        from dev_workbench.assets import proposal_view
         from workbench.proposals import list_proposals, create_proposal, update_proposal_status, revise_proposal
         if args.operation == "proposals":
-            return {"proposals": list_proposals(context.project_dir)}, 0
+            return {"proposals": [proposal_view(item, context.project_dir) for item in list_proposals(context.project_dir)]}, 0
         if args.operation == "create-proposal":
-            return create_proposal(context.project_dir, payload), 0
-        if args.operation == "revise-proposal":
-            return revise_proposal(context.project_dir, payload.get("proposalId", ""), payload, payload.get("summary", "")), 0
-        return update_proposal_status(context.project_dir, payload.get("proposalId", ""), payload.get("status", ""), payload.get("linkedRequirementIds")), 0
+            row = create_proposal(context.project_dir, payload)
+        elif args.operation == "revise-proposal":
+            row = revise_proposal(context.project_dir, payload.get("proposalId", ""), payload, payload.get("summary", ""))
+        else:
+            row = update_proposal_status(context.project_dir, payload.get("proposalId", ""), payload.get("status", ""), payload.get("linkedRequirementIds"))
+        return proposal_view(row, context.project_dir), 0
     if args.operation in {"create-defect", "update-defect"}:
         from workbench.defects import create_defect, update_defect_status
         if args.operation == "create-defect":

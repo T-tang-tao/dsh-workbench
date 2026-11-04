@@ -20,10 +20,11 @@ status: active
 | `项目管理` | [项目管理](%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86/README.md) | draft | 项目管理总览与子模块导航（页面入口自 2026-10-31 起并入「需求」域），4 条需求 | 待补 |
 | `项目管理/需求管理` | [需求管理](%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86/%E9%9C%80%E6%B1%82%E7%AE%A1%E7%90%86/README.md) | draft | 需求台账、写作、评审与变更，12 条需求 | 待补 |
 | `项目管理/方案审阅` | [方案审阅](%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86/%E6%96%B9%E6%A1%88%E5%AE%A1%E9%98%85/README.md) | draft | 新增模块/迭代判定、实施计划与影响范围，2 条需求 | 待补 |
-| `项目管理/问题反馈` | [问题反馈](%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86/%E9%97%AE%E9%A2%98%E5%8F%8D%E9%A6%88/README.md) | draft | 反馈登记、分级、跟踪与转需求，2 条需求 | 待补 |
+| `项目管理/问题反馈` | [Issues](%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86/%E9%97%AE%E9%A2%98%E5%8F%8D%E9%A6%88/README.md) | draft | Issue 登记、分级、跟踪与转需求任务，2 条需求 | 待补 |
 | `项目管理/文件管理` | [文件管理](%E9%A1%B9%E7%9B%AE%E7%AE%A1%E7%90%86/%E6%96%87%E4%BB%B6%E7%AE%A1%E7%90%86/README.md) | draft | 资料上传、预览、下载、删除与交给 Agent，2 条需求 | 待补 |
 | `工作驾驶舱` | [工作驾驶舱](%E5%B7%A5%E4%BD%9C%E9%A9%BE%E9%A9%B6%E8%88%B1/README.md) | draft | 工作区级总览入口：跨项目汇总与单项目总览（「总览范围」切换），3 条需求 | 待补 |
 | `执行记录` | [执行记录](%E6%89%A7%E8%A1%8C%E8%AE%B0%E5%BD%95/README.md) | draft | 工作台 Agent 执行记录：项目初始化与工作台 Agent 任务，不展示宿主会话，1 条需求 | [产品文档](%E6%89%A7%E8%A1%8C%E8%AE%B0%E5%BD%95/%E4%BA%A7%E5%93%81%E6%96%87%E6%A1%A3.md) |
+| `智能任务编排` | [智能任务编排](%E6%99%BA%E8%83%BD%E4%BB%BB%E5%8A%A1%E7%BC%96%E6%8E%92/README.md) | draft | 伴生插件：主控 Agent、Ticket/Assignment/Session/Eval、权限与审批，1 条需求 | 待补 |
 
 **模块命名约束**：`module_id` 是机器标识，只用中文业务名称与 `/` 分层（如 `网关`、`项目管理`、`项目管理/需求管理`），不使用拼音或英文代号，不带数字序号前缀、空格与标点。模块目录为 `docs/功能模块/<module_id 的路径段>`（如上表 `项目管理/需求管理` → `项目管理/需求管理`），末段必须与 `module_id` 逐段相等；模块顺序以 `requirements.yaml` 的 `modules` 数组顺序为准，不靠目录名前缀排序。`name` 是人读短名（缺省等于 `module_id` 末段，例如 `网关与鉴权`），页面导航的组标题与产品文档标题用 `name`；`doc_id = PD-<module_id 把 / 换成 ->-001>`，可直接推导。模块 ID 会出现在页面导航、审计报告、影响分析和缺陷台账中，必须让业务方直接读懂。改名要同步更新 `requirements.yaml` 的 `modules`、每条需求的 `module_id`、模块 `README.md`、产品文档 frontmatter 的 `module_id` / `doc_id`、`功能用例.csv` 的「所属模块」列和 `testcases/*/data/*.yaml` 的 `meta.module`。
 

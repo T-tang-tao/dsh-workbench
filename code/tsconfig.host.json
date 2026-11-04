@@ -6,6 +6,9 @@
     },
     {
       "path": "packages/dev-workbench/tsconfig.host.json"
+    },
+    {
+      "path": "packages/superagent/tsconfig.host.json"
     }
   ],
   "extends": "./tsconfig.base.json",

@@ -1,0 +1,844 @@
+import React, { useEffect, useState, useSyncExternalStore } from 'react'
+import type {
+  AttachContextInput, Autonomy, NextAction, StageName, TaskWorkflow, TicketStatus,
+  WorkflowNode, WorkbenchContextItem,
+} from '../shared/api.ts'
+import type { SuperagentStore } from './store.ts'
+import { enterProject, type SuperagentServices } from './session.ts'
+import { RequirementComposer } from './RequirementComposer.tsx'
+import { TicketModal } from './TicketModal.tsx'
+import {
+  KIND_LABEL, NODE_STATUS_LABEL, STAGE_LABEL, STATUS_LABEL, advanceHint, clock, duration, statusClass,
+  statusPhrase, taskTypeLabel, time,
+} from './labels.ts'
+import { activeNodes, buildStageRail, recentItems, type StageSegment } from './model.ts'
+import { clip } from './fold.ts'
+
+type TaskGroupKey = 'review' | 'running' | 'blocked' | 'done'
+
+/** 待办分组：先「等你动」再「跑着」再「卡住」最后「已结束」，已完成默认折叠。 */
+function taskGroup(status: TicketStatus): TaskGroupKey {
+  if (['REVIEW', 'PAUSED'].includes(status)) return 'review'
+  if (['BLOCKED', 'FAILED'].includes(status)) return 'blocked'
+  if (['COMPLETED', 'CANCELLED'].includes(status)) return 'done'
+  return 'running'
+}
+
+const GROUPS: { key: TaskGroupKey; label: string }[] = [
+  { key: 'review', label: '待处理' },
+  { key: 'running', label: '进行中' },
+  { key: 'blocked', label: '阻塞' },
+  { key: 'done', label: '已完成' },
+]
+
+/** Right-side SuperAgent workspace: task list, current workflow and live context. */
+export function SuperagentBoard({ store, services, sessionId }: {
+  store: SuperagentStore
+  services: SuperagentServices
+  sessionId: string
+}) {
+  const snap = useSyncExternalStore(store.subscribe, () => store.snapshot())
+  const [modal, setModal] = useState<string>()
+  const [drawer, setDrawer] = useState(false)
+  const [composer, setComposer] = useState(false)
+
+  useEffect(() => {
+    void (async () => {
+      await store.connect()
+      await store.attachSession(sessionId)
+    })()
+  }, [store, sessionId])
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void store.refresh()
+    }, 2000)
+    return () => window.clearInterval(timer)
+  }, [store])
+
+  const workflow = snap.workflow
+  const tasks = workflow?.tasks ?? snap.board?.tasks ?? []
+  const selectedId = snap.selectedTicketId ?? tasks[0]?.ticket.ticketId
+  const task = tasks.find(item => item.ticket.ticketId === selectedId) ?? tasks[0]
+  const project = workflow?.project ?? snap.board?.project
+    ?? snap.workspace?.projects.find(item => item.id === snap.projectId)
+  const recent = task ? recentItems(task) : []
+
+  if (!project) {
+    return (
+      <div className="sa-hub">
+        <div className="sa-app-head">
+          <span className="sa-mark">SA</span>
+          <div><h2>SuperAgent</h2><p>智能任务编排</p></div>
+        </div>
+        <div className="sa-app-empty">
+          <p>{snap.loading ? '正在读取工作台…' : snap.error ?? '没有读取到工作台项目。'}</p>
+          <button className="sa-btn" onClick={() => void store.connect().then(() => store.refresh())}>重试</button>
+        </div>
+      </div>
+    )
+  }
+
+  const openTask = (item: TaskWorkflow): void => { void store.select(item.ticket.ticketId) }
+  const openConversation = (item?: TaskWorkflow): void => {
+    const targetTask = item ?? task ?? tasks[0]
+    const active = targetTask?.nodes.find(node => node.sessionId && ['RUNNING', 'STARTING'].includes(node.status))
+    const target = active?.sessionId ?? targetTask?.nodes.find(node => node.sessionId)?.sessionId ?? workflow?.orchestratorSessionId
+    if (!target) return
+    services.openConversation(target)
+  }
+  const switchProject = (projectId: string): void => {
+    void enterProject(store, services, projectId).catch(() => undefined)
+  }
+  const autonomy = workflow?.autonomy ?? snap.board?.autonomy ?? 'confirm'
+  const toggleAutonomy = (): void => {
+    void store.setAutonomy(autonomy === 'auto' ? 'confirm' : 'auto')
+  }
+  const act = (action: NextAction['kind']): void => {
+    if (!task) return
+    if (action === 'provide-context') { setDrawer(true); return }
+    if (action === 'review' || action === 'approve') { setModal(task.ticket.ticketId); return }
+    if (action === 'start' || action === 'continue') { void store.action(action, task.ticket.ticketId); return }
+    if (action === 'retry') void store.retry(task.ticket.ticketId, 'new-session')
+  }
+
+  return (
+    <div className="sa-hub">
+      <header className="sa-app-head">
+        <span className="sa-mark">SA</span>
+        <div className="sa-app-title">
+          <h2>SuperAgent</h2>
+          <p><span className={`sa-live ${snap.realtime}`} />智能任务编排</p>
+        </div>
+        <div className="sa-app-tools">
+          {tasks.length > 0 && (
+            <select
+              className="sa-select sa-task-select"
+              value={selectedId ?? ''}
+              onChange={event => {
+                const item = tasks.find(task => task.ticket.ticketId === event.target.value)
+                if (item) openTask(item)
+              }}
+              aria-label="切换任务"
+            >
+              {tasks.map(item => (
+                <option key={item.ticket.ticketId} value={item.ticket.ticketId}>
+                  {taskTypeLabel(item)} · {item.ticket.title}
+                </option>
+              ))}
+            </select>
+          )}
+          <select className="sa-select" value={project.id} onChange={event => switchProject(event.target.value)} aria-label="切换项目">
+            {(snap.workspace?.projects ?? []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+          <button className="sa-btn sa-write-btn" onClick={() => setComposer(true)}>＋ 写需求</button>
+          <button className="sa-icon-btn" onClick={() => void store.refresh()} title="刷新" aria-label="刷新任务">↻</button>
+          <button className="sa-icon-btn" onClick={() => openConversation()} title="打开主控会话" aria-label="打开主控会话" disabled={!task && !workflow?.orchestratorSessionId}>◫</button>
+        </div>
+      </header>
+
+      {snap.error && <p className="sa-app-error">{snap.error}</p>}
+      {snap.notice && <p className="sa-app-notice">{snap.notice}</p>}
+
+      <BoardGuide onOpenSession={() => openConversation()} onCompose={() => setComposer(true)} />
+
+      <div className="sa-app-body">
+        <aside className="sa-side">
+          <div className="sa-side-head">
+            <h3>任务</h3>
+            <span>{tasks.length}</span>
+          </div>
+          <TaskList tasks={tasks} selected={task?.ticket.ticketId ?? ''} onSelect={openTask} />
+          <div className="sa-side-foot">
+            <AutonomySwitch autonomy={autonomy} onToggle={toggleAutonomy} />
+          </div>
+        </aside>
+
+        <main className="sa-main">
+          {!task && (
+            <div className="sa-app-empty">
+              <strong>这个项目还没有任务</strong>
+              <p>在左侧主控会话里说清目标，SuperAgent 会判断是直接回答、建单，还是拆成多个任务。</p>
+              <p className="sa-muted">建单后，这里会显示当前状态、下一步和阶段轨道。</p>
+              <button className="sa-btn" onClick={() => openConversation()}>打开主控会话</button>
+            </div>
+          )}
+
+          {task && (
+            <>
+              <section className="sa-task-head">
+                <div className="sa-task-head-top">
+                  <span className="sa-ticket-id">{task.ticket.ticketId}</span>
+                  <span className={`sa-pill type`}>{taskTypeLabel(task)}</span>
+                  <span className={`sa-pill ${statusClass(task.ticket.status)}`}>{STATUS_LABEL[task.ticket.status]}</span>
+                  {task.pendingApprovals > 0 && <span className="sa-pill warn">{task.pendingApprovals} 项待审批</span>}
+                </div>
+                <p className="sa-task-phrase">{statusPhrase(task.ticket.status, task.currentStageLabel, task.ticket.attempt)}</p>
+                {task.ticket.blockedReason && <p className="sa-task-blocked">{task.ticket.blockedReason}</p>}
+                <h1>{task.ticket.title}</h1>
+                <p className="sa-task-goal">{task.ticket.goal}</p>
+                <div className="sa-task-meta">
+                  <span>{task.flowLabel}</span>
+                  <span>第 {Math.min(task.progress.passed + 1, task.progress.total)}/{task.progress.total} 步 · {task.progress.percent}%</span>
+                  <span>上下文{task.context.status === 'complete' ? '完整' : task.context.status === 'missing' ? '缺失' : '已过期'}</span>
+                  {task.ticket.attempt > 0 && <span>第 {task.ticket.attempt} 次尝试</span>}
+                  <button className="sa-text-btn" onClick={() => setModal(task.ticket.ticketId)}>完整记录</button>
+                </div>
+                <StageRail
+                  segments={buildStageRail(task)}
+                  passed={task.progress.passed}
+                  total={task.progress.total}
+                  onOpen={node => {
+                    if (!node.sessionId) return
+                    services.openConversation(node.sessionId!)
+                  }}
+                  onSelect={() => setModal(task.ticket.ticketId)}
+                />
+              </section>
+
+              <section className={`sa-next ${statusClass(task.nextAction.kind)}`}>
+                <div className="sa-next-main">
+                  <p className="sa-kicker">下一步</p>
+                  <strong>{task.nextAction.label}</strong>
+                  <p>{task.nextAction.detail ?? `当前阶段：${STAGE_LABEL[task.currentStage]}`}</p>
+                </div>
+                <div className="sa-next-actions">
+                  <button
+                    className={`sa-btn ${task.nextAction.kind === 'none' || task.nextAction.kind === 'wait' ? '' : 'primary'}`}
+                    disabled={task.nextAction.kind === 'none' || task.nextAction.kind === 'wait'}
+                    onClick={() => act(task.nextAction.kind)}
+                  >
+                    {task.nextAction.label}
+                  </button>
+                  {['BLOCKED', 'FAILED'].includes(task.ticket.status) && (
+                    <button className="sa-btn" onClick={() => setDrawer(true)}>补充上下文</button>
+                  )}
+                  <button className="sa-btn" onClick={() => openConversation(task)}>看执行会话</button>
+                  <button className="sa-text-btn" onClick={() => setModal(task.ticket.ticketId)}>完整记录</button>
+                </div>
+                <p className="sa-next-hint">{advanceHint(task)}</p>
+              </section>
+
+              <ContextStrip task={task} onProvide={() => setDrawer(true)} onRefresh={() => void store.refreshContext(task.ticket.ticketId)} />
+
+              <section className="sa-trace">
+                <header className="sa-section-head">
+                  <h3>Agent 协作</h3>
+                  <span>并行分支 · 仅显示有执行记录</span>
+                </header>
+                <WorkflowTree
+                  task={task}
+                  onOpen={node => {
+                    if (!node.sessionId) return
+                    services.openConversation(node.sessionId!)
+                  }}
+                  onSelect={() => setModal(task.ticket.ticketId)}
+                />
+              </section>
+
+              <section className="sa-recent">
+                <header className="sa-section-head">
+                  <h3>最近发生</h3>
+                  <span>{recent.length > 0 ? `最近 ${recent.length} 条` : '暂无事件'}</span>
+                </header>
+                {recent.length > 0 ? (
+                  <ul className="sa-recent-list">
+                    {recent.map(item => (
+                      <li key={`${item.tone}:${item.text}`} className="sa-event">
+                        <span className={`sa-dot ${item.tone}`} />
+                        {item.at && <time>{clock(item.at)}</time>}
+                        <span className="sa-event-text">{item.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="sa-muted">还没有执行事件。启动任务后，这里合并显示事件、汇报与审批。</p>
+                )}
+                <div className="sa-recent-actions">
+                  <button className="sa-text-btn" onClick={() => setDrawer(true)}>补充或调整上下文</button>
+                  <button className="sa-text-btn" onClick={() => openConversation(task)}>打开会话</button>
+                  <button className="sa-text-btn" onClick={() => setModal(task.ticket.ticketId)}>完整记录</button>
+                </div>
+              </section>
+            </>
+          )}
+        </main>
+      </div>
+
+      {drawer && task && <ContextDrawer store={store} task={task} onClose={() => setDrawer(false)} />}
+      {modal && <TicketModal store={store} services={services} ticketId={modal} onClose={() => setModal(undefined)} />}
+      {composer && (
+        <RequirementComposer
+          store={store}
+          services={services}
+          onClose={() => setComposer(false)}
+          onSent={() => {
+            setComposer(false)
+            store.notify('已把需求交给主控 Agent，接下来由它判断是否建单和如何下发。')
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+/** 阶段轨道：6 段固定顺序，点一段就地展开该阶段节点，不再单列纵向长树。 */
+function StageRail({ segments, passed, total, onOpen, onSelect }: {
+  segments: StageSegment[]
+  passed: number
+  total: number
+  onOpen: (node: WorkflowNode) => void
+  onSelect: () => void
+}) {
+  const current = segments.find(segment => segment.current)
+  const [openStage, setOpenStage] = useState<StageName | 'none' | undefined>(undefined)
+  const activeKey = openStage === 'none' ? undefined : openStage ?? current?.stage
+  const detail = segments.find(segment => segment.stage === activeKey)
+  const visibleNodes = detail ? activeNodes(detail.nodes) : []
+
+  return (
+    <div className="sa-steps">
+      <p
+        className="sa-sr-only"
+        role="progressbar"
+        aria-label="阶段进度"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={passed}
+      />
+      <ol className="sa-step-bar" aria-label="阶段轨道">
+        {segments.map(segment => {
+          const active = segment.stage === activeKey
+          return (
+            <li key={segment.stage} className={`sa-step ${segment.state} ${segment.current ? 'current' : ''} ${active ? 'open' : ''}`}>
+              <button
+                type="button"
+                onClick={() => setOpenStage(active ? 'none' : segment.stage)}
+                aria-expanded={active}
+                title={`${segment.label} · ${segment.stateLabel}${segment.summary ? ` · ${segment.summary}` : ''}`}
+              >
+                <span className="sa-step-mark" aria-hidden />
+                <span className="sa-step-label">{segment.label}</span>
+                <span className="sa-step-state">{segment.stateLabel}</span>
+              </button>
+            </li>
+          )
+        })}
+      </ol>
+      {detail && (
+        <div className="sa-step-detail">
+          <header className="sa-step-detail-head">
+            <strong>{detail.label}阶段 · {detail.stateLabel}</strong>
+            {detail.summary && <span>{detail.summary}</span>}
+          </header>
+          {visibleNodes.length === 0 && <p className="sa-muted">这个阶段还没有执行记录。</p>}
+          {visibleNodes.map(node => (
+            <div className="sa-step-node" key={node.nodeId}>
+              <div className="sa-step-node-head">
+                <span className={`sa-dot ${statusClass(node.status)}`} />
+                <strong>{node.roleLabel}</strong>
+                <span>{node.imported ? '历史导入' : NODE_STATUS_LABEL[node.status] ?? node.status}</span>
+                {node.attempt ? <span>第 {node.attempt} 次</span> : null}
+                {node.metrics ? <span>{node.metrics.messages} 消息 · {node.metrics.toolCalls} 工具 · {duration(node.metrics.durationMs)}</span> : null}
+              </div>
+              {node.summary && <p className="sa-step-node-summary" title={node.summary}>{clip(node.summary)}</p>}
+              {node.artifacts.length > 0 && (
+                <div className="sa-step-chips">
+                  {node.artifacts.map(artifact => (
+                    <span key={`${artifact.kind}:${artifact.id}`} className="sa-chip" title={`${artifact.kind} · ${artifact.id}`}>
+                      {KIND_LABEL[artifact.kind] ?? artifact.kind} · {artifact.title || artifact.id}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="sa-step-actions">
+                {node.canOpenSession && node.sessionId && <button className="sa-text-btn" onClick={() => onOpen(node)}>打开会话</button>}
+                <button className="sa-text-btn" onClick={onSelect}>任务详情</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const GUIDE_KEY = 'dsh.superagent.board.guide.v1'
+
+/** 首次进入面板的三步引导条，可关闭；文案不替用户拍阶段。 */
+function BoardGuide({ onOpenSession, onCompose }: { onOpenSession: () => void; onCompose: () => void }) {
+  const [hidden, setHidden] = useState<boolean>(() => {
+    try { return window.localStorage.getItem(GUIDE_KEY) === 'hidden' } catch { return false }
+  })
+  const [copied, setCopied] = useState('')
+  if (hidden) return null
+
+  const dismiss = (): void => {
+    setHidden(true)
+    try { window.localStorage.setItem(GUIDE_KEY, 'hidden') } catch { /* 隐私模式忽略 */ }
+  }
+
+  const templates = [
+    { label: '写一条需求', text: '', compose: true },
+    { label: '修一个缺陷', text: '帮我修一个缺陷：现象是…，期望是…，复现步骤…', compose: false },
+    { label: '跑一轮验收', text: '帮我跑一轮验收：范围是…，重点是…', compose: false },
+  ]
+
+  const use = (text: string): void => {
+    void navigator.clipboard?.writeText(text).then(
+      () => setCopied('模板已复制，粘贴到主控会话即可'),
+      () => setCopied('打开主控会话后按模板描述'),
+    ).catch(() => setCopied('打开主控会话后按模板描述'))
+    onOpenSession()
+  }
+
+  return (
+    <section className="sa-guide" aria-label="使用引导">
+      <ol className="sa-guide-steps">
+        <li><strong>说目标</strong><span>在主控会话里描述问题、记录或需求</span></li>
+        <li><strong>主控建单</strong><span>它判断直接回答、建单，还是拆成多任务</span></li>
+        <li><strong>你验收</strong><span>阶段交付后你在轨道里就地验收</span></li>
+      </ol>
+      <div className="sa-guide-foot">
+        <div className="sa-templates">
+          {templates.map(template => (
+            <button
+              key={template.label}
+              className={`sa-template ${template.compose ? 'primary' : ''}`}
+              onClick={() => template.compose ? onCompose() : use(template.text)}
+              title={template.compose ? '在弹窗里收集模块、目标、验收标准和引用上下文' : template.text}
+            >
+              {template.label}
+            </button>
+          ))}
+        </div>
+        {copied && <span className="sa-guide-copied">{copied}</span>}
+        <button className="sa-text-btn" onClick={dismiss}>不再提示</button>
+      </div>
+    </section>
+  )
+}
+
+function TaskList({ tasks, selected, onSelect }: {
+  tasks: TaskWorkflow[]
+  selected: string
+  onSelect: (task: TaskWorkflow) => void
+}) {
+  const [query, setQuery] = useState('')
+  const [doneOpen, setDoneOpen] = useState(false)
+  const keyword = query.trim().toLowerCase()
+  const matched = keyword
+    ? tasks.filter(task => `${task.ticket.title} ${task.ticket.ticketId} ${task.ticket.goal} ${taskTypeLabel(task)}`.toLowerCase().includes(keyword))
+    : tasks
+
+  return (
+    <div className="sa-tasklist-wrap">
+      <label className="sa-search">
+        <input
+          type="search"
+          value={query}
+          onChange={event => setQuery(event.target.value)}
+          placeholder="搜索任务"
+          aria-label="搜索任务"
+        />
+      </label>
+      <nav className="sa-tasklist" aria-label="任务列表">
+        {GROUPS.map(group => {
+          const items = matched.filter(task => taskGroup(task.ticket.status) === group.key)
+          if (items.length === 0) return null
+          // 已完成默认折叠，避免历史任务把待办挤下去。
+          const collapsed = group.key === 'done' && !doneOpen
+          return (
+            <section className={`sa-taskgroup ${collapsed ? 'collapsed' : ''}`} key={group.key}>
+              <header>
+                {group.key === 'done' ? (
+                  <button className="sa-group-toggle" onClick={() => setDoneOpen(open => !open)} aria-expanded={doneOpen}>
+                    <h4>{group.label}</h4>
+                    <span>{items.length}</span>
+                    <em>{doneOpen ? '收起' : '展开'}</em>
+                  </button>
+                ) : (
+                  <><h4>{group.label}</h4><span>{items.length}</span></>
+                )}
+              </header>
+              {!collapsed && items.map(task => (
+                <button
+                  key={task.ticket.ticketId}
+                  className={`sa-taskcard ${task.ticket.ticketId === selected ? 'selected' : ''}`}
+                  data-status={group.key}
+                  onClick={() => onSelect(task)}
+                  title={`${task.ticket.ticketId} · ${task.ticket.title}`}
+                >
+                  <span className={`sa-taskrail ${statusClass(task.ticket.status)}`} />
+                  <span className="sa-taskcard-main">
+                    <strong>{task.ticket.title}</strong>
+                    <span className="sa-taskcard-sub">
+                      <span className="sa-type-tag">{taskTypeLabel(task)}</span>
+                      <span>{task.nextAction.label}</span>
+                      <em>{STAGE_LABEL[task.currentStage]} · {task.ticket.ticketId}</em>
+                    </span>
+                  </span>
+                  <span className={`sa-dot ${statusClass(task.ticket.status)}`} />
+                </button>
+              ))}
+            </section>
+          )
+        })}
+        {matched.length === 0 && (
+          <p className="sa-muted sa-tasklist-empty">
+            {tasks.length === 0 ? '还没有任务' : `没有匹配「${query.trim()}」的任务`}
+          </p>
+        )}
+      </nav>
+    </div>
+  )
+}
+
+function AutonomySwitch({ autonomy, onToggle }: { autonomy: Autonomy; onToggle: () => void }) {
+  const auto = autonomy === 'auto'
+  return (
+    <button className={`sa-autonomy ${auto ? 'auto' : ''}`} onClick={onToggle} aria-pressed={auto} title={auto ? '关闭后每步等待你验收' : '打开后 Agent 自动验收并推进'}>
+      <span className="sa-switch"><span className="sa-knob" /></span>
+      <span>
+        <strong>{auto ? '自动执行' : '需要我审核'}</strong>
+        <em>{auto ? '验收通过自动推进，高风险仍停下' : '每个阶段完成后等待验收'}</em>
+      </span>
+    </button>
+  )
+}
+
+function ContextStrip({ task, onProvide, onRefresh }: {
+  task: TaskWorkflow
+  onProvide: () => void
+  onRefresh: () => void
+}) {
+  const context = task.context
+  if (context.status === 'missing') {
+    return (
+      <section className="sa-context missing">
+        <div>
+          <strong>缺少上下文，无法继续</strong>
+          <p>{context.missing.join('；') || '当前阶段需要已有需求或方案。'}</p>
+        </div>
+        <button className="sa-btn small primary" onClick={onProvide}>补充上下文</button>
+      </section>
+    )
+  }
+  if (context.status === 'stale') {
+    return (
+      <section className="sa-context stale">
+        <div>
+          <strong>上下文已过期</strong>
+          <p>{context.stale.join('；')}</p>
+        </div>
+        <button className="sa-btn small" onClick={onRefresh}>重新导入并继续</button>
+      </section>
+    )
+  }
+  return (
+    <section className="sa-context complete">
+      <span className="sa-dot ok" />
+      <span>上下文完整</span>
+      {context.origin && <em>{KIND_LABEL[context.origin.kind] ?? context.origin.kind} · {context.origin.title}</em>}
+      {context.importedStages.length > 0 && (
+        <em title={context.importedStages.map(item => `${STAGE_LABEL[item.stage]}：${item.source.title}`).join('\n')}>
+          已导入 {context.importedStages.length} 个阶段 · {context.importedStages.map(item => STAGE_LABEL[item.stage]).join('、')}
+        </em>
+      )}
+      <button className="sa-text-btn" onClick={onProvide}>调整</button>
+    </section>
+  )
+}
+
+function WorkflowTree({ task, onOpen, onSelect }: {
+  task: TaskWorkflow
+  onOpen: (node: WorkflowNode) => void
+  onSelect: () => void
+}) {
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const scrollRef = React.useRef<HTMLDivElement>(null)
+  const root = task.nodes.find(node => node.kind === 'orchestrator')
+  const members = task.nodes.filter(node => node.kind !== 'orchestrator')
+  // 没有执行记录的阶段不画进协作图：图只回答“谁真的在做、做到哪”，
+  // 阶段计划由上面的步骤条表达，避免把未来节点伪装成并行分支。
+  const visible = members.filter(node => node.imported
+    || Boolean(node.sessionId)
+    || ['IN_PROGRESS', 'RUNNING', 'REVIEW', 'BLOCKED', 'FAILED', 'PASSED', 'COMPLETED'].includes(node.status)
+    || (node.attempt ?? 0) > 0
+    || (node.metrics?.messages ?? 0) > 0)
+  const hiddenCount = members.length - visible.length
+  const [containerWidth, setContainerWidth] = useState(0)
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(entries => {
+      const next = entries[0]?.contentRect.width ?? 0
+      setContainerWidth(current => (Math.abs(current - next) > 1 ? next : current))
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  const GAP = 14
+  const PAD = 16
+  const MEMBER_TOP = 218
+  const available = containerWidth > 0 ? containerWidth : 560
+  const CARD_W = Math.max(
+    148,
+    Math.min(196, Math.floor((available - PAD * 2 - GAP * Math.max(0, visible.length - 1)) / Math.max(1, visible.length))),
+  )
+  const MAIN_W = Math.min(320, Math.max(240, available - PAD * 2))
+  const canvasWidth = Math.max(available, PAD * 2 + Math.max(1, visible.length) * (CARD_W + GAP) - GAP)
+  const mainBottom = 24 + 126
+  const expanded = expandedId !== null
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    el.scrollLeft = Math.max(0, (el.scrollWidth - el.clientWidth) / 2)
+  }, [task.ticket.ticketId, visible.length, containerWidth])
+
+  return (
+    <div className="sa-graph" ref={scrollRef} aria-label="Agent 协作关系图">
+      <div className={`sa-graph-canvas ${expanded ? 'expanded' : ''}`} style={{ width: canvasWidth }}>
+        {visible.length > 0 && (
+          <svg className="sa-graph-edges" width={canvasWidth} height={expanded ? 680 : 560} aria-hidden>
+            <defs>
+              <marker id="sa-arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#4a90e2" />
+              </marker>
+              <marker id="sa-arrow-gray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#b0b8c4" />
+              </marker>
+            </defs>
+            {visible.map((node, index) => {
+              const targetX = PAD + index * (CARD_W + GAP) + CARD_W / 2
+              const archived = node.imported || node.status === 'CANCELLED'
+              const color = archived ? '#b0b8c4' : '#4a90e2'
+              return (
+                <path
+                  key={`edge:${node.nodeId}`}
+                  d={`M ${canvasWidth / 2} ${mainBottom} C ${canvasWidth / 2} ${mainBottom + 72}, ${targetX} ${MEMBER_TOP - 72}, ${targetX} ${MEMBER_TOP}`}
+                  fill="none"
+                  stroke={color}
+                  strokeWidth="1.5"
+                  strokeDasharray="5 4"
+                  markerEnd={archived ? 'url(#sa-arrow-gray)' : 'url(#sa-arrow-blue)'}
+                />
+              )
+            })}
+          </svg>
+        )}
+        {root && (
+          <article
+            className={`sa-node-main ${statusClass(root.status)}`}
+            style={{ left: (canvasWidth - MAIN_W) / 2, top: 24, width: MAIN_W }}
+          >
+            <header>
+              <span className="sa-role orchestrator">{root.roleLabel || '主控 Agent'}</span>
+              <span className="sa-node-kind">调度与管理</span>
+            </header>
+            <p className="sa-node-title">{root.title || '主控 Agent'}</p>
+            <p className="sa-node-sub">{task.flowLabel} · {task.currentStageLabel} · {task.progress.passed}/{task.progress.total} 步</p>
+            <div className={`sa-wf-bar ${statusClass(root.status)}`}>
+              <span className={`sa-dot ${statusClass(root.status)}`} />
+              <span className="sa-wf-bar-state">{NODE_STATUS_LABEL[root.status] ?? '运行中'}</span>
+              {root.metrics && <span className="sa-wf-bar-activity">{root.metrics.messages} 消息 · {root.metrics.toolCalls} 工具</span>}
+            </div>
+          </article>
+        )}
+        {visible.map((node, index) => {
+          const status = statusClass(node.status)
+          const current = !node.imported && node.stage === task.currentStage && node.status !== 'PASSED'
+          const stateText = node.imported ? '历史导入' : NODE_STATUS_LABEL[node.status] ?? node.status
+          const activity = node.metrics
+            ? `${node.metrics.messages} 消息 · ${node.metrics.toolCalls} 工具`
+            : node.agentName ?? ''
+          const open = expandedId === node.nodeId
+          const archived = node.imported || node.status === 'CANCELLED'
+          const retry = !archived && (node.attempt ?? 0) > 1
+          const edge = task.edges.find(item => item.to === node.nodeId && item.kind !== 'report')
+          // 连线标签写动作短语，不写「分派/汇报」两个字让人猜是谁对谁。
+          const linkLabel = archived
+            ? '导入'
+            : retry
+              ? `第 ${node.attempt} 次重试`
+              : edge
+                ? `分派给 ${node.roleLabel}`
+                : '汇报'
+          return (
+            <React.Fragment key={node.nodeId}>
+              {linkLabel && (
+                <span
+                  className={`sa-graph-edge-label ${archived ? 'archived' : retry ? 'retry' : ''}`}
+                  style={{ left: PAD + index * (CARD_W + GAP) + CARD_W / 2, top: MEMBER_TOP - 44 }}
+                >
+                  {linkLabel}
+                </span>
+              )}
+              <article
+                className={`sa-node ${status} ${archived ? 'archived' : ''} ${current ? 'current' : ''} ${open ? 'expanded' : ''}`}
+                style={{ left: PAD + index * (CARD_W + GAP), top: MEMBER_TOP, width: CARD_W }}
+              >
+                <header onClick={() => setExpandedId(open ? null : node.nodeId)}>
+                  <span className={`sa-role ${node.role}`}>{node.roleLabel}</span>
+                  <span className="sa-node-step">{node.imported ? '导' : index + 1}</span>
+                  <span className="sa-node-caret">{open ? '▴' : '▾'}</span>
+                </header>
+                <p className="sa-node-title" title={node.title}>{node.title || node.roleLabel}</p>
+                <p className="sa-node-sub">{node.summary || (node.imported ? '已导入历史上下文。' : '执行中。')}</p>
+                {open && (
+                  <div className="sa-node-detail">
+                    {node.attempt ? <div>第 {node.attempt} 次执行</div> : null}
+                    {node.metrics ? <div>{node.metrics.messages} 条消息 · {node.metrics.toolCalls} 次工具 · {duration(node.metrics.durationMs)}</div> : null}
+                    {node.artifacts.map(artifact => (
+                      <span key={`${artifact.kind}:${artifact.id}`} className="sa-chip">
+                        {KIND_LABEL[artifact.kind] ?? artifact.kind} · {artifact.title || artifact.id}
+                      </span>
+                    ))}
+                    <div className="sa-node-actions">
+                      {node.canOpenSession && node.sessionId && <button className="sa-text-btn" onClick={() => onOpen(node)}>打开会话</button>}
+                      {current && <button className="sa-text-btn" onClick={onSelect}>任务详情</button>}
+                    </div>
+                  </div>
+                )}
+                <div className={`sa-wf-bar ${status}`}>
+                  <span className={`sa-dot ${status}`} />
+                  <span className="sa-wf-bar-state">{stateText}</span>
+                  {activity && <span className="sa-wf-bar-activity" title={activity}>{activity}</span>}
+                </div>
+              </article>
+            </React.Fragment>
+          )
+        })}
+        {visible.length === 0 && (
+          <div className="sa-graph-empty">
+            <strong>还没有 Agent 执行记录</strong>
+            <span>启动任务后，这里显示主控与实际执行节点的协作关系。</span>
+          </div>
+        )}
+        <div className="sa-graph-hint">
+          {hiddenCount > 0 ? `已隐藏 ${hiddenCount} 个未执行阶段 · ` : ''}
+          仅显示有执行记录的 Agent · 并行分支横向排列
+          {visible.length > 3 ? ' · 横向滚动查看' : ''}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ContextDrawer({ store, task, onClose }: {
+  store: SuperagentStore
+  task: TaskWorkflow
+  onClose: () => void
+}) {
+  const snap = useSyncExternalStore(store.subscribe, () => store.snapshot())
+  const [tab, setTab] = useState<'asset' | 'text'>('asset')
+  const [picked, setPicked] = useState<WorkbenchContextItem>()
+  const [title, setTitle] = useState('')
+  const [body, setBody] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => { void store.loadContext(true) }, [store])
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  const items = snap.contextItems ?? []
+  const submit = async (): Promise<void> => {
+    if (busy) return
+    let input: AttachContextInput | undefined
+    if (tab === 'text') {
+      if (!body.trim()) return
+      input = {
+        ticketId: task.ticket.ticketId,
+        source: { kind: 'text', id: `text-${Date.now().toString(36)}`, title: title.trim() || '粘贴的上下文' },
+        text: body.trim(),
+        summary: body.trim().slice(0, 480),
+      }
+    } else if (picked) {
+      input = {
+        ticketId: task.ticket.ticketId,
+        source: {
+          kind: picked.kind, id: picked.id, title: picked.title, moduleId: picked.moduleId,
+          revision: picked.revision, updatedAt: picked.updatedAt,
+        },
+        summary: picked.summary,
+      }
+    }
+    if (!input) return
+    setBusy(true)
+    const ok = await store.attachContext(input)
+    setBusy(false)
+    if (ok) onClose()
+  }
+
+  return (
+    <div className="sa-drawer-backdrop" role="presentation" onMouseDown={onClose}>
+      <aside className="sa-drawer" role="dialog" aria-modal="true" aria-label="补充上下文" onMouseDown={event => event.stopPropagation()}>
+        <header>
+          <div>
+            <p className="sa-kicker">{task.ticket.ticketId}</p>
+            <h3>补充上下文</h3>
+          </div>
+          <button className="sa-modal-close" onClick={onClose} aria-label="关闭">×</button>
+        </header>
+        <p className="sa-sub">
+          {task.context.status === 'complete'
+            ? '当前上下文已完整。如需更正来源或补充说明，可继续追加。'
+            : `缺少：${task.context.missing.join('；') || '当前阶段需要上下文'}`}
+        </p>
+
+        <nav className="sa-tabs">
+          <button className={tab === 'asset' ? 'active' : ''} onClick={() => setTab('asset')}>已有资产</button>
+          <button className={tab === 'text' ? 'active' : ''} onClick={() => setTab('text')}>粘贴文本</button>
+        </nav>
+
+        {tab === 'asset' && (
+          <div className="sa-drawer-list">
+            {snap.contextLoading && <p className="sa-muted">读取工作台资产…</p>}
+            {!snap.contextLoading && items.length === 0 && <p className="sa-muted">工作台没有可导入的需求或方案。</p>}
+            {items.map(item => (
+              <button
+                key={`${item.kind}:${item.id}`}
+                className={`sa-drawer-item ${picked?.id === item.id && picked.kind === item.kind ? 'selected' : ''}`}
+                onClick={() => setPicked(item)}
+              >
+                <span className="sa-chip">{KIND_LABEL[item.kind] ?? item.kind}</span>
+                <strong>{item.title}</strong>
+                <em>{item.id}{item.updatedAt ? ` · ${time(item.updatedAt)}` : ''}</em>
+                <p>{item.summary}</p>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {tab === 'text' && (
+          <div className="sa-drawer-text">
+            <label className="sa-field"><span>标题</span><input value={title} onChange={event => setTitle(event.target.value)} placeholder="例如：需求补充说明" /></label>
+            <label className="sa-field"><span>正文</span><textarea rows={7} value={body} onChange={event => setBody(event.target.value)} placeholder="粘贴需求、方案、会议记录或约束条件" /></label>
+          </div>
+        )}
+
+        {task.context.importedStages.length > 0 && (
+          <section className="sa-drawer-history">
+            <h4>已导入的历史步骤</h4>
+            {task.context.importedStages.map(item => (
+              <p key={`${item.stage}:${item.source.kind}:${item.source.id}`}>
+                <span className="sa-chip">{STAGE_LABEL[item.stage]}</span> {item.source.title}
+              </p>
+            ))}
+          </section>
+        )}
+
+        <footer>
+          <button className="sa-btn" onClick={onClose}>取消</button>
+          <button className="sa-btn primary" disabled={busy || (tab === 'asset' ? !picked : !body.trim())} onClick={() => void submit()}>
+            {busy ? '补充中…' : task.context.status === 'complete' ? '保存上下文' : '补充并继续'}
+          </button>
+        </footer>
+      </aside>
+    </div>
+  )
+}

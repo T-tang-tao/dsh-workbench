@@ -45,6 +45,12 @@ describe('requirement task payload', () => {
     expect(task.moduleIsNew).toBe(true)
     expect((task.expected || []).join(' ')).toContain('新建模块')
   })
+  it('keeps the source feedback on the task so the handoff can carry its origin', () => {
+    const task = requirementTask({ ...base, mode: 'create', feedbackId: 'FB-20261102-001', handoffMode: 'task', title: '问题反馈转需求' })
+    expect(task.feedbackId).toBe('FB-20261102-001')
+    expect(task.handoffMode).toBe('task')
+    expect(task.title).toBe('问题反馈转需求')
+  })
   it('refine mode keeps IDs stable and forbids renumbering', () => {
     const task = requirementTask({ ...base, mode: 'refine', requirementIds: ['DEV_WORKBENCH-REQ-003'] })
     expect(task.mode).toBe('refine')

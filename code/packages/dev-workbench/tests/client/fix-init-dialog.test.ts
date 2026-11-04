@@ -216,8 +216,9 @@ describe('single project overview requirement scope', () => {
     const first = current.requirements[0]
     const assets = { ...current, requirements: [{ ...first, status: 'active' }, { ...first, id: 'REQ-2', title: '会话超时', status: 'draft' }], summary: { ...current.summary, requirements: 1 } }
     const html = renderToStaticMarkup(React.createElement(Dashboard, { ...props, state: { ...store.getSnapshot(), assets } }))
-    // FB-20261031-051：阶段门说「还有 1 条需求没有进入基线」，同一页不能再写「尚无需求 / 需求 0 条」。
-    expect(html).toContain('还有 1 条需求没有进入基线')
+    // FB-20261031-051：同时保留基线和草稿数量，草稿不阻塞已启用需求的后续工作。
+    expect(html).toContain('草稿 1 条待评审')
+    expect(html).toContain('为基线需求设计功能用例')
     expect(html).not.toContain('尚无需求')
     expect(html).toContain('基线 1 · 待评审启用 1（草稿不计入基线）')
   })

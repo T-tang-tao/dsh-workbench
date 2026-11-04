@@ -30,7 +30,7 @@ export function BatchRequirementDialog({ modules, requirements, onAgent, onClose
       <div className="twb-project-heading"><div><h2><ListPlus size={18} />批量写需求</h2><p>每行一条 <code>模块路径 | 需求意图</code>；只写意图时使用默认模块，默认模块留空则由 Agent 逐条判断归属。Agent 先给草稿，确认后保存。</p></div><button aria-label="关闭批量写需求" onClick={onClose}><X size={17} /></button></div>
       <div className="twb-req-fields">
         <Field title="默认模块（可选）"><ModuleSelect modules={modules} value={defaultModule} onChange={setDefaultModule} ariaLabel="批量需求默认模块" emptyLabel="不指定，由 Agent 判断归属" /></Field>
-        <Field title="需求清单（每行一条）"><textarea aria-label="批量需求清单" rows={9} value={text} placeholder={['项目管理/需求管理 | 希望按模块统计需求评审通过率', '项目管理/问题反馈 | 反馈列表需要按严重度分组'].join('\n')} onChange={event => setText(event.target.value)} /></Field>
+        <Field title="需求清单（每行一条）"><textarea aria-label="批量需求清单" rows={9} value={text} placeholder={['项目管理/需求管理 | 希望按模块统计需求评审通过率', '项目管理/Issues | Issue 列表需要按严重度分组'].join('\n')} onChange={event => setText(event.target.value)} /></Field>
         {!!parsed.errors.length && <div className="twb-req-duplicate" role="alert"><strong>需要修正</strong>{parsed.errors.map((message, index) => <p key={index}>{message}</p>)}</div>}
         {!!unknown.length && <div className="twb-req-duplicate" role="alert"><strong>模块不存在</strong>{unknown.map(id => <p key={id}><code>{id}</code> 不在当前模块清单中</p>)}</div>}
         {!!parsed.entries.length && <details className="twb-req-preview" open><summary>预览 {parsed.entries.length} 条</summary>{parsed.entries.map((entry, index) => <p key={index}><code>{entry.moduleId || '由 Agent 判断'}</code> {entry.intent}</p>)}</details>}

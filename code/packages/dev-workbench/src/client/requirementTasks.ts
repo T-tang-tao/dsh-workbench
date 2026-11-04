@@ -1,4 +1,4 @@
-import type { AgentContext } from './agent.js'
+import type { AgentContext, HandoffMode } from './agent.js'
 
 /** 需求页五种写作模式：新建、完善 draft、为 active 需求准备评审材料、评审落盘并启用、调整是否需要开发。 */
 export type RequirementMode = 'create' | 'refine' | 'review' | 'activate' | 'impact'
@@ -23,6 +23,10 @@ export interface RequirementTaskInput {
   reviewNotes?: string
   /** impact 模式：目标值。module 需要改代码，none 不需要开发（只改文档或配置）。 */
   codeImpact?: 'module' | 'none'
+  /** 任务通道：先由主控生成任务卡；consult 保持现有专业会话。 */
+  handoffMode?: HandoffMode
+  /** 任务卡标题；缺省从需求意图截取。 */
+  title?: string
 }
 
 export const REQUIREMENT_INTENT_MIN = 10
@@ -66,6 +70,8 @@ export function requirementTask(input: RequirementTaskInput): Pick<AgentContext,
     : input.moduleId ? `登记到模块「${input.moduleId}」` : '模块未指定：先读 docs/功能模块/README.md 的模块索引与现有需求自行判断归属，在草稿里写明依据；候选都不匹配时再向用户确认或新建模块'
   const base: Partial<AgentContext> = {
     preset: 'requirement-engineer',
+    handoffMode: input.handoffMode,
+    title: input.title,
     mode: input.mode,
     moduleId: input.moduleId || undefined,
     moduleIsNew: input.moduleIsNew,
@@ -75,6 +81,7 @@ export function requirementTask(input: RequirementTaskInput): Pick<AgentContext,
     existingRequirementIds: input.existingRequirementIds,
     duplicateCandidates: input.duplicateCandidates,
     requirementIds: input.requirementIds,
+    feedbackId: input.feedbackId,
     reviewConclusion: input.reviewConclusion,
     reviewer: input.reviewer,
     reviewNotes: input.reviewNotes,
@@ -147,7 +154,7 @@ export function requirementTask(input: RequirementTaskInput): Pick<AgentContext,
       `按用户意图写正文与 AC，不改写用户意图原意；${moduleHint}`,
       '台账新增 status: draft 条目，并在 changes 追加一条 created 记录',
       '信息不足时先问 3–5 个关键问题；不确定的内容写入待确认并标明责任方',
-      ...(input.feedbackId ? [`本需求来源于使用反馈 ${input.feedbackId}，需求背景需引用该反馈，不得凭空捏造或简化反馈内容`] : []),
+      ...(input.feedbackId ? [`本需求来源于 Issue ${input.feedbackId}，需求背景需引用该 Issue，不得凭空捏造或简化问题内容`] : []),
       '完成后运行审计与需求机检，errors 为空且无 FAIL 才报告完成',
     ],
   }

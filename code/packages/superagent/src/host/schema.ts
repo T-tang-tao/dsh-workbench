@@ -1,0 +1,262 @@
+import { z } from 'zod'
+import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
+
+export const ticketStatusSchema = z.enum([
+  'CREATED', 'PLANNING', 'READY', 'ASSIGNED', 'IN_PROGRESS',
+  'BLOCKED', 'PAUSED', 'REVIEW', 'COMPLETED', 'FAILED', 'CANCELLED',
+])
+export const stageNameSchema = z.enum(['analysis', 'requirements', 'design', 'development', 'testing', 'delivery'])
+export const stageStatusSchema = z.enum(['PENDING', 'READY', 'RUNNING', 'REVIEW', 'PASSED', 'FAILED', 'SKIPPED'])
+export const assignmentStatusSchema = z.enum(['PENDING', 'DISPATCHING', 'RUNNING', 'ENDED'])
+export const assignmentEndSchema = z.enum(['COMPLETED', 'FAILED', 'INTERRUPTED', 'CANCELLED', 'TIMEOUT'])
+export const sessionStatusSchema = z.enum(['STARTING', 'RUNNING', 'SUCCEEDED', 'FAILED', 'INTERRUPTED', 'CANCELLED', 'TIMED_OUT'])
+export const reportStateSchema = z.enum(['progress', 'ready', 'blocked', 'failed', 'dropped'])
+export const evalGateSchema = z.enum(['PASS', 'FAIL', 'INCOMPLETE'])
+export const decisionSchema = z.enum(['PASS', 'FAIL', 'NEEDS_REVIEW', 'INCOMPLETE'])
+export const approvalStatusSchema = z.enum(['pending', 'approved', 'rejected', 'expired'])
+
+const acceptanceSchema = z.object({ acId: z.string(), text: z.string(), status: z.enum(['pending', 'met', 'unmet']) })
+const planStepSchema = z.object({ id: z.string(), title: z.string(), stage: stageNameSchema, agentId: z.string(), instruction: z.string() })
+const stageStateSchema = z.object({ name: stageNameSchema, status: stageStatusSchema, assignmentId: z.string().optional() })
+const linkSchema = z.object({ kind: z.enum(['requirement', 'proposal', 'run', 'document', 'feedback', 'defect', 'ticket']), id: z.string(), title: z.string() })
+const originSchema = z.object({
+  kind: z.enum(['requirement', 'proposal', 'feedback', 'defect', 'document', 'ticket', 'text']),
+  id: z.string(),
+  title: z.string(),
+  moduleId: z.string().optional(),
+  revision: z.string().optional(),
+  updatedAt: z.string().optional(),
+  summary: z.string().optional(),
+})
+const importedStageSchema = z.object({
+  stage: stageNameSchema,
+  source: originSchema,
+  artifactIds: z.array(z.string()),
+  snapshotAt: z.string(),
+  snapshotHash: z.string().optional(),
+  summary: z.string(),
+})
+const sessionMetricsSchema = z.object({
+  messages: z.number().int().nonnegative(),
+  toolCalls: z.number().int().nonnegative(),
+  lastActivityAt: z.string().optional(),
+})
+const evidenceSchema = z.object({ acId: z.string(), kind: z.string(), locator: z.string(), note: z.string() })
+const evalCheckSchema = z.object({ name: z.string(), ok: z.boolean(), detail: z.string() })
+
+export const ticketSchema = z.object({
+  ticketId: z.string(),
+  projectId: z.string(),
+  projectRoot: z.string(),
+  title: z.string(),
+  goal: z.string(),
+  kind: z.string(),
+  sourceKind: z.string(),
+  status: ticketStatusSchema,
+  stage: stageNameSchema,
+  stages: z.array(stageStateSchema),
+  acceptance: z.array(acceptanceSchema),
+  plan: z.array(planStepSchema),
+  autonomy: z.enum(['manual', 'confirm', 'auto']),
+  priority: z.enum(['P0', 'P1', 'P2']),
+  mode: z.literal('async'),
+  attempt: z.number().int().nonnegative(),
+  maxAttempts: z.number().int().positive(),
+  parentTicketId: z.string().optional(),
+  dependsOn: z.array(z.string()),
+  activeAssignmentId: z.string().optional(),
+  latestEvalId: z.string().optional(),
+  latestDecision: decisionSchema.optional(),
+  revision: z.number().int().nonnegative(),
+  createdBy: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  completedAt: z.string().optional(),
+  blockedReason: z.string().optional(),
+  links: z.array(linkSchema),
+  origin: originSchema.optional(),
+  importedStages: z.array(importedStageSchema).optional(),
+  contextStatus: z.enum(['complete', 'missing', 'stale']).optional(),
+  contextMissing: z.array(z.string()).optional(),
+})
+
+export const assignmentSchema = z.object({
+  assignmentId: z.string(),
+  ticketId: z.string(),
+  agentId: z.string(),
+  stage: stageNameSchema,
+  instruction: z.string(),
+  expectedOutput: z.string(),
+  status: assignmentStatusSchema,
+  sessionIds: z.array(z.string()),
+  currentSessionId: z.string().optional(),
+  attempt: z.number().int().positive(),
+  createdAt: z.string(),
+  startedAt: z.string().optional(),
+  endedAt: z.string().optional(),
+  endReason: assignmentEndSchema.optional(),
+})
+
+export const sessionSchema = z.object({
+  sessionId: z.string(),
+  assignmentId: z.string(),
+  ticketId: z.string(),
+  agentId: z.string(),
+  preset: z.string(),
+  status: sessionStatusSchema,
+  startedAt: z.string(),
+  endedAt: z.string().optional(),
+  error: z.string().optional(),
+  metrics: sessionMetricsSchema.optional(),
+})
+
+export const reportSchema = z.object({
+  reportId: z.string(),
+  ticketId: z.string(),
+  assignmentId: z.string(),
+  sessionId: z.string(),
+  state: reportStateSchema,
+  summary: z.string(),
+  evidence: z.array(evidenceSchema),
+  deliverables: z.array(z.string()),
+  unresolved: z.array(z.string()),
+  humanAction: z.string().optional(),
+  createdAt: z.string(),
+})
+
+export const evalSchema = z.object({
+  evalId: z.string(),
+  ticketId: z.string(),
+  assignmentId: z.string(),
+  gate: evalGateSchema,
+  checks: z.array(evalCheckSchema),
+  summary: z.string(),
+  createdAt: z.string(),
+})
+
+export const agentSchema = z.object({
+  agentId: z.string(),
+  name: z.string(),
+  description: z.string(),
+  domain: z.string(),
+  tags: z.array(z.string()),
+  preset: z.string(),
+  assignable: z.boolean(),
+  enabled: z.boolean(),
+  runtimeStatus: z.enum(['unknown', 'available', 'busy']),
+})
+
+export const policySchema = z.object({
+  policyId: z.string(),
+  ticketId: z.string(),
+  projectId: z.string(),
+  permissionCeiling: z.enum(['read-only', 'workspace-write', 'danger-full-access']),
+  allowedTools: z.array(z.string()),
+  deniedTools: z.array(z.string()),
+  allowedCommands: z.array(z.string()),
+  deniedCommands: z.array(z.string()),
+  writes: z.array(z.string()),
+  network: z.boolean(),
+  version: z.number().int().positive(),
+  createdAt: z.string(),
+})
+
+export const mandateSchema = z.object({
+  mandateId: z.string(),
+  ticketId: z.string(),
+  projectId: z.string(),
+  scope: z.enum(['once', 'session', 'ticket']),
+  operation: z.string(),
+  policyVersion: z.number().int().positive(),
+  issuedAt: z.string(),
+  expiresAt: z.string().optional(),
+  revokedAt: z.string().optional(),
+})
+
+export const approvalSchema = z.object({
+  approvalId: z.string(),
+  ticketId: z.string(),
+  assignmentId: z.string().optional(),
+  sessionId: z.string().optional(),
+  tool: z.string(),
+  operation: z.string(),
+  reason: z.string(),
+  status: approvalStatusSchema,
+  scope: z.enum(['once', 'session', 'ticket']),
+  createdAt: z.string(),
+  decidedAt: z.string().optional(),
+  decidedBy: z.string().optional(),
+})
+
+export const deliverableSchema = z.object({
+  deliverableId: z.string(),
+  ticketId: z.string(),
+  assignmentId: z.string(),
+  name: z.string(),
+  kind: z.string(),
+  path: z.string().optional(),
+  version: z.number().int().positive(),
+  createdAt: z.string(),
+  assetKind: z.enum(['requirement', 'proposal', 'run', 'document', 'feedback', 'defect', 'ticket']).optional(),
+  assetId: z.string().optional(),
+  assetModule: z.string().optional(),
+  assetTitle: z.string().optional(),
+})
+
+export const eventSchema = z.object({
+  eventId: z.string(),
+  ticketId: z.string(),
+  at: z.string(),
+  type: z.string(),
+  message: z.string(),
+})
+
+export const configSchema = z.object({ key: z.string(), value: z.string() })
+export const sourceSchema = z.object({ sourceId: z.string(), ticketId: z.string(), kind: z.string(), createdAt: z.string() })
+export const triggerSchema = z.object({ triggerId: z.string(), ticketId: z.string(), kind: z.string(), createdAt: z.string() })
+export const threadSchema = z.object({ threadId: z.string(), projectId: z.string(), sessionId: z.string(), title: z.string(), createdAt: z.string() })
+export const messageSchema = z.object({ messageId: z.string(), ticketId: z.string(), assignmentId: z.string().optional(), form: z.string(), summary: z.string(), createdAt: z.string() })
+export const notificationSchema = z.object({ notificationId: z.string(), ticketId: z.string(), kind: z.string(), message: z.string(), createdAt: z.string(), deliveredAt: z.string().optional() })
+export const idempotencySchema = z.object({ key: z.string(), value: z.string(), createdAt: z.string() })
+
+export type TicketRecord = z.infer<typeof ticketSchema>
+export type AssignmentRecord = z.infer<typeof assignmentSchema>
+export type SessionRecord = z.infer<typeof sessionSchema>
+export type ReportRecord = z.infer<typeof reportSchema>
+export type EvalRecord = z.infer<typeof evalSchema>
+export type AgentRecord = z.infer<typeof agentSchema>
+export type PolicyRecord = z.infer<typeof policySchema>
+export type MandateRecord = z.infer<typeof mandateSchema>
+export type ApprovalRecord = z.infer<typeof approvalSchema>
+export type DeliverableRecord = z.infer<typeof deliverableSchema>
+export type EventRecord = z.infer<typeof eventSchema>
+export type SourceRecord = z.infer<typeof sourceSchema>
+export type TriggerRecord = z.infer<typeof triggerSchema>
+export type ThreadRecord = z.infer<typeof threadSchema>
+export type MessageRecord = z.infer<typeof messageSchema>
+export type NotificationRecord = z.infer<typeof notificationSchema>
+
+export const superagentDomain = defineDomain({
+  name: 'dev_workbench_superagent',
+  version: 1,
+  tables: {
+    config: domainTable(configSchema),
+    sources: domainTable(sourceSchema),
+    triggers: domainTable(triggerSchema),
+    threads: domainTable(threadSchema),
+    tickets: domainTable(ticketSchema),
+    assignments: domainTable(assignmentSchema),
+    sessions: domainTable(sessionSchema),
+    reports: domainTable(reportSchema),
+    evals: domainTable(evalSchema),
+    agents: domainTable(agentSchema),
+    policies: domainTable(policySchema),
+    mandates: domainTable(mandateSchema),
+    approvals: domainTable(approvalSchema),
+    deliverables: domainTable(deliverableSchema),
+    messages: domainTable(messageSchema),
+    events: domainTable(eventSchema),
+    notifications: domainTable(notificationSchema),
+    idempotency: domainTable(idempotencySchema),
+  },
+})

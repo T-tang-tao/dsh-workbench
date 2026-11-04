@@ -62,9 +62,6 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
   const active = rows.filter(row => lifecycleOf(row.status) === 'active')
   // 需求级「不需要开发」：code_impact 缺省按 module 处理，只有显式写 none 才跳过方案与开发。
   const needsDevelopment = active.filter(row => row.codeImpact !== 'none')
-  const proposals = assets.proposals || []
-  const openProposals = summary?.openProposals ?? proposals.filter(row => row.status === 'draft').length
-  const decidedProposal = proposals.some(row => row.status === 'accepted' || row.status === 'implemented')
   const functionalCases = summary?.functionalCases ?? (assets.functionalCases || []).length
   const pendingReviews = summary?.pendingReviews ?? (assets.functionalCases || []).filter(row => !row.reviewed).length
   const states: Record<StageId, StageState> = { requirements: 'pending', baseline: 'pending', plan: 'pending', cases: 'pending', execution: 'unknown', delivery: 'unknown' }
@@ -79,7 +76,7 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
     }
   }
   states.requirements = 'done'
-  if (pending.length) {
+  if (!active.length && pending.length) {
     states.baseline = 'current'
     return {
       current: 'baseline',
@@ -90,8 +87,9 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
       steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
     }
   }
-  states.baseline = 'done'
-  // 产品文档与需求基线同属 S2：需求全部进基线后，文档缺失/过期/不合规仍算这一步没做完。
+  states.baseline = pending.length ? 'current' : 'done'
+  states.plan = development === 'none' || !needsDevelopment.length ? 'skipped' : 'unknown'
+  // 模块级机检不能证明逐需求人工确认。
   const docs = assets.productDocs
   const usableDocs = docs?.available ? docs : undefined
   const blockingDocs = (usableDocs?.modules || []).filter(row => row.state === 'missing' || row.state === 'stale' || row.state === 'invalid')
@@ -101,38 +99,16 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
     return {
       current: 'baseline',
       headline: '需求已进基线，产品文档待同步',
-      detail: `${blockingDocs.length} 个模块的产品文档缺失、过期或不合规：需求已进基线，产品文档要同步到同一版再进入下一阶段。`,
+      detail: `${blockingDocs.length} 个模块的产品文档缺失、过期或不合规：请同步并逐需求审阅确认后，再开展需求开发和功能用例设计。`,
       action: { label: `更新 ${blockingDocs.length} 个模块的产品文档`, page: 'docs' },
       steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
     }
   }
-  // 草稿产品文档不拦阶段；快照没有可信来源时只说明待确认，不给同步结论。
+  // 模块机检与逐需求确认是不同的证据。
   const docNote = !usableDocs
     ? '产品文档状态待确认：当前资产快照没有可用的产品文档状态，先不要据此判断是否已同步。'
     : draftDocs.length ? `另有 ${draftDocs.length} 个模块的产品文档仍是草稿，待确认后同步。` : ''
-  // 项目级「不需要开发」压过需求级：整段跳过方案与开发，草稿方案也不再拦阶段。
-  if (development !== 'none' && openProposals > 0) {
-    states.plan = 'current'
-    return {
-      current: 'plan',
-      headline: '技术方案待定稿',
-      detail: `有 ${openProposals} 份技术方案仍是草稿：定稿或否决后才需要判断是否进入开发。${docNote}`,
-      action: { label: `定稿 ${openProposals} 份技术方案`, page: 'proposals' },
-      steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
-    }
-  }
-  if (development !== 'none' && needsDevelopment.length && !decidedProposal) {
-    states.plan = 'current'
-    return {
-      current: 'plan',
-      headline: '基线需求需要开发，先落技术方案',
-      detail: `有 ${needsDevelopment.length} 条基线需求标记为需要改代码，但还没有定稿的技术方案；如果其中有些需求只改文档或配置，在需求列表把它们标为「不需要开发」，就会直接从需求进入测试。${docNote}`,
-      action: { label: '写技术方案', page: 'proposals' },
-      steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
-    }
-  }
-  // 项目级开关关掉、方案已定稿或全部基线需求都不需要开发：这个项目不需要走方案与开发，直接进入测试设计。
-  states.plan = development === 'none' || !decidedProposal ? 'skipped' : 'done'
+  // 方案状态不是开发完成证据；开发项保持待确认，用例设计可并行进行。
   if (!functionalCases) {
     states.cases = 'current'
     return {
@@ -171,8 +147,8 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
   return {
     current: 'execution',
     headline: '执行与验收待确认',
-    detail: `用例已评审，下一步是执行并留下证据；执行结果不在项目资产快照里，请到「测试执行」页确认。${defectNote}${docNote}`,
-    action: { label: '去测试执行', page: 'execution' },
+    detail: `项目用例评审数量不能证明逐需求测试条件已满足。请逐条核对产品文档确认、关联用例评审及所需开发完成情况；当前快照无法确认开发完成或测试结果。${defectNote}${docNote}`,
+    action: { label: '核对需求测试条件', page: 'requirements' },
     steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
   }
 }

@@ -1,10 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Bot, Copy, Send, X } from 'lucide-react'
-import { buildAgentPrompt, dispatchAgentTask, type AgentContext, type AgentReceipt, type AgentServices } from '../agent.js'
+import { buildAgentPrompt, dispatchHandoff, type AgentContext, type AgentReceipt, type AgentServices } from '../agent.js'
 import { errorText } from '../api.js'
 
 /** 弹窗可见文案：按任务意图映射，不能只按 preset 分支，否则方案审阅/产品文档/影响标记都会套用需求文案。 */
 function taskLabels(context: AgentContext): { title: string; subtitle: string; chip: string | null } {
+  if (context.handoffMode === 'task') {
+    return {
+      title: context.feedbackId ? '问题转需求' : '交给主控 Agent',
+      subtitle: '主控先读现有需求、模块和同类资产并查重，再生成一张任务卡；你确认或修改后才会创建任务并下发。',
+      chip: context.feedbackId ? '问题转需求' : '任务卡',
+    }
+  }
   if (context.devTasks) return { title: '拆解开发任务', subtitle: '基于已采纳方案、版本测试计划与影响分析拆解开发任务；不新增需求与方案。', chip: '拆解开发任务' }
   if (context.proposal) return { title: '方案审阅', subtitle: '只读审阅方案：判定新增模块还是迭代现有模块，产出实施计划与影响范围；用户确认后才落盘为草稿方案。', chip: '方案审阅' }
   if (context.productDoc) return { title: '交给需求 Agent', subtitle: '梳理或撰写产品文档：遵守 12 章固定骨架与 A/B/C 权限三表，第一轮只给草稿与缺口清单。', chip: null }
@@ -32,17 +39,18 @@ export function AgentTask({ context, services, onClose, onAccepted }: { context:
   async function send() {
     if (busy || !prompt.trim()) return
     setBusy(true); setError('')
-    try { const receipt = await dispatchAgentTask(services, context, prompt); onAccepted(receipt); onClose() }
+    try { const receipt = await dispatchHandoff(services, context, prompt); onAccepted(receipt); onClose() }
     catch (failure) { setError(errorText(failure)) } finally { setBusy(false) }
   }
   const labels = taskLabels(context)
+  const taskMode = context.handoffMode === 'task'
   return <dialog ref={dialog} className="twb twb-agent-dialog" onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
     <div className="twb-agent-dialog-heading"><div><h2><Bot size={19} />{labels.title}</h2><p>{labels.subtitle}</p></div><button aria-label="关闭 Agent 任务" disabled={busy} onClick={onClose}><X size={17} /></button></div>
     <div className="twb-agent-context"><span>当前项目</span><code>{context.projectId || '未选择'}</code>{context.moduleId ? <span>模块 {context.moduleId}</span> : null}{labels.chip ? <span>{labels.chip}</span> : null}{context.preset !== 'requirement-engineer' ? <span>环境 · {context.env || '未选环境'}</span> : null}{context.intent ? <span title={context.intent}>{context.proposal ? '方案依据' : '意图'} · {context.intent.slice(0, 40)}{context.intent.length > 40 ? '…' : ''}</span> : null}{context.duplicateCandidates?.length ? <span className="twb-tone-amber">疑似重复 {context.duplicateCandidates.length} 条</span> : null}</div>
     <details className="twb-agent-prompt"><summary>任务说明（高级）</summary><textarea aria-label="任务说明" value={prompt} disabled={busy} onChange={event => setPrompt(event.target.value)} rows={15} /></details>
-    <p className="twb-muted">提交后会打开对话。任务是否完成，以实际执行和产物为准。</p>
+    <p className="twb-muted">{taskMode ? '提交后会打开主控并生成任务卡；你确认或修改后才创建任务。' : '提交后会打开对话。任务是否完成，以实际执行和产物为准。'}</p>
     {error && <div className="twb-alert" role="alert"><strong>未能创建对话</strong><span>{error}</span></div>}
     {notice && <p role="status">{notice}</p>}
-    <div className="twb-agent-dialog-actions"><button disabled={busy} onClick={() => { void navigator.clipboard.writeText(prompt).then(() => setNotice('任务说明已复制。'), () => setNotice('剪贴板不可用，请展开任务说明后手动复制。')) }}><Copy size={14} />复制任务说明</button><div><button disabled={busy} onClick={onClose}>返回工作台</button><button className="twb-primary" disabled={busy || !prompt.trim()} onClick={() => { void send() }}><Send size={15} />{busy ? '正在创建对话…' : '交给 Agent'}</button></div></div>
+    <div className="twb-agent-dialog-actions"><button disabled={busy} onClick={() => { void navigator.clipboard.writeText(prompt).then(() => setNotice('任务说明已复制。'), () => setNotice('剪贴板不可用，请展开任务说明后手动复制。')) }}><Copy size={14} />复制任务说明</button><div><button disabled={busy} onClick={onClose}>返回工作台</button><button className="twb-primary" disabled={busy || !prompt.trim()} onClick={() => { void send() }}><Send size={15} />{busy ? (taskMode ? '正在打开主控…' : '正在创建对话…') : (taskMode ? '交给主控' : '交给 Agent')}</button></div></div>
   </dialog>
 }

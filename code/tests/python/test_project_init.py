@@ -103,6 +103,7 @@ def test_unified_creation_registers_last_and_leaves_requirement_ledger_empty(wor
         workspaceGit="skip",
     )
     assert prepared["blockingIssues"] == []
+    assert any(item.endswith("/code/docs/architecture.md") for item in prepared["plan"]["actions"]["create"])
     project_root = Path(prepared["draft"]["projectRoot"])
     assets_dir = Path(prepared["draft"]["assetsDir"])
     before_revision = revision(workspace)
@@ -118,6 +119,10 @@ def test_unified_creation_registers_last_and_leaves_requirement_ledger_empty(wor
     assert (project_root / ".git").is_dir()
     assert not (assets_dir / ".git").exists()
     assert (project_root / "code" / "README.md").is_file()
+    architecture = (project_root / "code" / "docs" / "architecture.md").read_text(encoding="utf-8")
+    assert "尚无项目源码" in architecture
+    assert "{{" not in architecture
+    assert "code/docs/architecture.md" in result["createdFiles"]
     assert (assets_dir / "TEST_PROJECT.yaml").is_file()
     # FB-20261031-002：初始化只做工程事务，需求台账保持空骨架。
     assert result["requirementId"] == ""
@@ -203,6 +208,7 @@ def test_existing_project_without_manifest_only_adds_missing_skeleton(workspace:
 
     assert result["state"] == "completed"
     assert app.read_text(encoding="utf-8") == "VALUE = 42\n"
+    assert not (project_root / "code" / "docs" / "architecture.md").exists()
     assert (project_root / "README.md").read_text(encoding="utf-8") == "user readme\n"
     assert (project_root / "AGENTS.md").is_file()
     assert (project_root / "workspace" / "TEST_PROJECT.yaml").is_file()

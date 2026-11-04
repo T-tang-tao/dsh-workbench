@@ -54,6 +54,8 @@ JSON 基础证据始终生成，HTML/Allure 按选项生成。界面分别显示
 
 需求预设（`requirement-engineer`）与 `requirement-writing` skill 负责写需求：需求页「写需求」把项目、模块、写作模式、输出契约和已有需求 ID 组装成任务，交给需求分析师会话；Agent 只写 `status: draft` 条目，落盘 `requirements.yaml` 与模块 README，完成后必须审计通过。
 
+已评审的需求可分别发起「需求开发」和「设计功能用例」，两者互不等待。开发预设（`development-engineer`）先检查项目规则、工程文档与代码，提出包含实现、测试和风险的计划；经用户确认后通过工作台创建关联需求的方案草稿、读取核对计划，再等待用户明确指示开始开发。确认顺序由 Agent 指令约束，不是服务端强制门禁；方案草稿本身不表示开发或测试已完成。功能用例设计面向人工阅读，不自动开始正式测试。
+
 功能设计 CSV 可在清单 `assets.designs` 指定单文件、目录或路径数组；未指定时按既有 `docs/测试用例`、模块 `02-用例管理` 等约定定位。CSV 保留中文模板的 `case_id`、操作步骤与预期结果。需求和缺陷分别遵循 `assets.requirements`、`assets.defects`，页面只读这些权威资产，编辑交给原生 Agent 工具。
 
 终端从本工程目录使用下列入口；将 workspace、project 和环境替换为实际资产值。`--case`、`--nodeid` 可重复传入，参数化测试的 nodeid 包括方括号内的实例标识。关键词是 pytest 的 `-k` 表达式，与精确选择共同过滤。

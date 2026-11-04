@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest'
+import { PolicyEngine } from '../src/host/policy.ts'
+import { DEFAULT_CONFIG } from '../src/host/config.ts'
+import type { Store } from '../src/host/store.ts'
+import type { PolicyRecord, TicketRecord } from '../src/host/schema.ts'
+
+const ticket: TicketRecord = {
+  ticketId: 'SA-1', projectId: 'p', projectRoot: '/p', title: 't', goal: 'g', kind: 'analysis', sourceKind: 'chat',
+  status: 'IN_PROGRESS', stage: 'analysis', stages: [{ name: 'analysis', status: 'RUNNING' }],
+  acceptance: [{ acId: 'AC-1', text: 'a', status: 'pending' }], plan: [], autonomy: 'confirm', priority: 'P2',
+  mode: 'async', attempt: 1, maxAttempts: 3, dependsOn: [], revision: 1, createdBy: 'o', createdAt: 'x', updatedAt: 'x', links: [],
+}
+const policy: PolicyRecord = {
+  policyId: 'policy-SA-1-1', ticketId: 'SA-1', projectId: 'p', permissionCeiling: 'workspace-write',
+  allowedTools: [], deniedTools: [], allowedCommands: [], deniedCommands: [], writes: ['/p'], network: false, version: 1, createdAt: 'x',
+}
+const store = { ticket: () => ticket, policy: () => policy, mandates: () => [] } as unknown as Store
+const engine = new PolicyEngine(store, { ...DEFAULT_CONFIG })
+
+describe('policy', () => {
+  it('lets unrelated sessions pass', () => {
+    expect(engine.check('other-session', 'dsh_dev_start_run', {})).toBeUndefined()
+  })
+
+  it('denies unregistered superagent sessions', () => {
+    expect(engine.check('sa-worker-x', 'read_file', {})?.hard).toBe(true)
+  })
+
+  it('keeps the orchestrator read-only', () => {
+    engine.register({ sessionId: 'sa-orch', ticketId: '', assignmentId: '', agentId: 'agent-orchestrator', role: 'orchestrator', preset: 'workbench-orchestrator' })
+    expect(engine.check('sa-orch', 'dsh_dev_get_workspace', {})).toBeUndefined()
+    expect(engine.check('sa-orch', 'dsh_dev_audit_project', {})).toBeUndefined()
+    expect(engine.check('sa-orch', 'dsh_dev_create_defect', {})?.hard).toBe(true)
+    expect(engine.check('sa-orch', 'dsh_dev_start_run', {})?.hard).toBe(true)
+  })
+
+  it('denies interactive and workbench-writing tools to workers', () => {
+    engine.register({ sessionId: 'sa-worker', ticketId: 'SA-1', assignmentId: 'asg-1', agentId: 'agent-product', role: 'worker', preset: 'requirement-engineer' })
+    expect(engine.check('sa-worker', 'ask_user', {})?.hard).toBe(true)
+    expect(engine.check('sa-worker', 'dsh_superagent_submit', {})?.hard).toBe(true)
+    expect(engine.check('sa-worker', 'dsh_dev_create_defect', {})?.hard).toBe(true)
+    expect(engine.check('sa-worker', 'dsh_dev_audit_project', {})).toBeUndefined()
+    expect(engine.check('sa-worker', 'read_file', {})).toBeUndefined()
+  })
+
+  it('denies hard commands', () => {
+    engine.register({ sessionId: 'sa-worker2', ticketId: 'SA-1', assignmentId: 'asg-1', agentId: 'agent-product', role: 'worker', preset: 'requirement-engineer' })
+    expect(engine.check('sa-worker2', 'bash', { command: 'git push origin main' })?.hard).toBe(true)
+  })
+})

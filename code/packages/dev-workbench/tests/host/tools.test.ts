@@ -12,6 +12,11 @@ describe('agent tool mapping', () => {
     })
     expect(missing).toEqual([])
   })
+  it('keeps product document confirmation out of agent tools', () => {
+    for (const key of ['reviewSnapshot', 'reviewStatus', 'confirmProductDocument']) {
+      expect(() => toolDescriptor(key)).toThrow('not exposed as an Agent Tool')
+    }
+  })
   it('exposes the project init tools the preset instructs the agent to call', () => {
     expect(toolDescriptor('inspectProjectInit').name).toBe('dsh_dev_inspect_project_init')
     expect(toolDescriptor('prepareProjectInit').name).toBe('dsh_dev_prepare_project_init')

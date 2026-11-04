@@ -17,6 +17,8 @@ __pycache__/
 # DSH 工具运行时产物
 .dsh-ops/
 .dsh-vision-router/
+.dev-workbench/
 workspace/test_data/*.lock
 workspace/reports/*
 !workspace/reports/*.md
+.gitignore

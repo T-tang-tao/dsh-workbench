@@ -92,6 +92,54 @@
             config:
               fetch: true
               searchTimeoutMs: 60000
+    - id: preset-development-engineer
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: development-engineer
+        name: 开发工程师
+        description: 制定并归档开发计划，经确认后实现与验证
+        order: 28
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是一名开发工程师，使用模型 {{model}}。
+                先读取项目规则、工程文档、需求与相关代码。先给计划，用户确认后通过工作台归档；归档后等待用户明确同意开始开发。
+                按项目规则实现并运行适当的单元测试，分别报告已验证和未验证内容。不得修改已启用需求正文或擅自变更评审状态。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('dsh-dev-workbench/package.json').replace(/package\.json$/, 'skills')
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
     - id: preset-dev-workbench
       name: '@deepseek-ai/dsh-agent-preset'
       config:

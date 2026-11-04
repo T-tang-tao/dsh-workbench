@@ -9,7 +9,7 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 }
 
 /** Handoff roles: the testing, requirement-analysis and read-only project-initialization presets. */
-export type AgentPreset = 'dev-workbench' | 'requirement-engineer' | 'project-init'
+export type AgentPreset = 'dev-workbench' | 'requirement-engineer' | 'project-init' | 'development-engineer'
 /** Requirement writing modes; only these are offered by the requirement page. */
 export type RequirementMode = 'create' | 'refine' | 'review' | 'activate' | 'impact'
 
@@ -70,6 +70,26 @@ export interface AgentContext {
   moduleOrder?: string[]
   /** 批量写需求：一次任务携带多条草稿。 */
   batchRequirements?: { moduleId: string; intent: string }[]
+  /** 页面交接：咨询会话直接找专家，任务通道交给主控生成任务卡。 */
+  handoffMode?: HandoffMode
+  /** 任务卡标题；缺省时由页面从 objective 截取。 */
+  title?: string
+}
+export type HandoffMode = 'consult' | 'task'
+/** One page-to-Agent handoff; the page picks consult or the orchestrated task path. */
+export interface HandoffRequest {
+  projectId: string
+  title: string
+  body: string
+  origin?: { kind: string; id: string; title: string }
+  moduleId?: string
+  acceptance?: string
+  stages?: string[]
+  kind?: string
+}
+/** Optional client service exposed by SuperAgent; absent means fall back to consult. */
+export interface SuperagentTaskHandoff {
+  openTask(input: HandoffRequest): Promise<{ sessionId: string }>
 }
 export const DEFAULT_AGENT_PRESET: AgentPreset = 'dev-workbench'
 const MODE_LABELS: Record<RequirementMode, string> = {
@@ -84,10 +104,46 @@ const REVIEW_CONCLUSION_LABELS: Record<'passed' | 'conditional' | 'returned', st
   conditional: '有条件通过',
   returned: '退回草稿',
 }
-export type AgentServices = Pick<Context, 'workspaces' | 'sessions' | 'uiWorkspace'>
-export interface AgentReceipt { sessionId: string; accepted: true }
+export type AgentServices = Pick<Context, 'workspaces' | 'sessions' | 'uiWorkspace'> & {
+  /** Installed only when the SuperAgent plugin is present; callers must fall back to consult. */
+  superagentHandoff?: SuperagentTaskHandoff
+}
+export interface AgentReceipt { sessionId: string; accepted: true; mode?: HandoffMode }
 
 export function buildAgentPrompt(context: AgentContext): string {
+  if (context.handoffMode === 'task') {
+    return [
+      '开发工作台 · 交接给主控 Agent',
+      `项目：${context.projectId}`,
+      `标题：${context.title || context.objective}`,
+      context.moduleId ? `目标模块：${context.moduleId}` : '目标模块：未指定，由你读模块索引后判断归属',
+      context.feedbackId ? `来源反馈：${context.feedbackId}` : '',
+      context.intent ? `用户原话（不得改写）：\n${context.intent}` : '',
+      `任务目标：${context.objective}`,
+      context.expected.length > 0 ? `期望产物：\n${context.expected.map((item, index) => `${index + 1}. ${item}`).join('\n')}` : '',
+      '请先读取现有需求、模块索引、同类资产与关联反馈，判断是新建还是并入/完善现有需求，并查重。',
+      '只调用一次 dsh_superagent_draft 生成一张任务卡，等用户在卡片上确认或修改后再执行；不要直接调用 dsh_superagent_submit。',
+      '若信息不足，先向用户澄清；不得修改已 active 的需求正文或验收标准。',
+    ].filter(Boolean).join('\n\n')
+  }
+  if (context.preset === 'development-engineer') {
+    return [
+      '开发工作台 · 需求开发',
+      `目标：${context.objective}`,
+      `外部资产工作区：${context.workspaceRoot}`,
+      `项目：${context.projectId}`,
+      `项目目录：${context.projectPath}`,
+      context.projectRoot ? `项目根目录：${context.projectRoot}` : '',
+      context.moduleId ? `目标模块：${context.moduleId}` : '',
+      context.requirementIds?.length ? `需求 ID：${context.requirementIds.join(', ')}` : '',
+      context.sources?.length ? `资产来源：\n${context.sources.join('\n')}` : '',
+      `期望产物：\n${context.expected.map((item, index) => `${index + 1}. ${item}`).join('\n')}`,
+      '先读取项目规则、工程文档、需求和相关代码。先在对话中给出开发计划，包含目标与非目标、技术方案、改动范围、步骤、依赖与风险、单元测试和验证方式。确认归档前不得修改源码或业务资产。',
+      '用户确认计划后，使用 dsh_dev_create_proposal 将完整计划正文写入非空 plan，需求 ID 写入 linkedRequirementIds，归档为 draft 方案。使用 dsh_dev_get_proposals 读取并核对返回的 plan 和 linkedRequirementIds，核对失败不得声称归档成功。报告方案 ID，等待用户明确同意开始开发；开始指令前不得修改源码。',
+      '开始开发后遵循项目规则实现并验证，报告代码变更、单元测试及其他验证结果、未验证项和方案 ID。不得修改已启用需求正文或擅自改变需求、方案和用例的评审状态；不伪造测试结果。',
+      '遵循 DSH 原生权限与当前对话约束；保留已有文件和历史，不自动提交或推送。',
+    ].filter(Boolean).join('\n\n')
+  }
   return [
     context.productDoc ? '开发工作台 · 产品文档任务' : context.devTasks ? '开发工作台 · 开发任务拆解' : context.preset === 'requirement-engineer' ? '开发工作台 · 需求任务' : '开发工作台 · 测试任务',
     `目标：${context.objective}`,
@@ -209,6 +265,7 @@ export function buildAgentPrompt(context: AgentContext): string {
 
 export async function dispatchAgentTask(services: AgentServices, context: AgentContext, prompt: string): Promise<AgentReceipt> {
   if (!context.workspaceRoot || !context.projectId || !prompt.trim()) throw new Error('任务需要明确工作区、项目和任务内容。')
+  if (context.preset === 'development-engineer' && !context.projectRoot?.trim()) throw new Error('需求开发需要明确项目根目录，请检查项目配置后重试。')
   // 会话工作目录 = 项目根目录：Agent 同时看到 code/ 与 workspace/，资产路径仍相对 workspace/。
   const workspace = await services.workspaces.create({ path: context.projectRoot || context.workspaceRoot })
   const sessionId = await services.sessions.create({ workspaceId: workspace.workspaceId, agentPreset: context.preset ?? DEFAULT_AGENT_PRESET })
@@ -220,6 +277,40 @@ export async function dispatchAgentTask(services: AgentServices, context: AgentC
     services.uiWorkspace.openSession(target)
   })
   return { sessionId, accepted: true }
+}
+
+/**
+ * One handoff entry for both lanes. Consult keeps today's specialist session;
+ * task hands the work to the main Agent, which proposes a Ticket card and waits
+ * for the user to confirm it. A missing SuperAgent deployment degrades to the
+ * specialist lane instead of breaking the page button.
+ */
+export async function dispatchHandoff(
+  services: AgentServices,
+  context: AgentContext,
+  prompt: string,
+): Promise<AgentReceipt> {
+  if (context.handoffMode !== 'task') {
+    return { ...(await dispatchAgentTask(services, context, prompt)), mode: 'consult' }
+  }
+  const handoff = services.superagentHandoff
+  if (!handoff) {
+    return { ...(await dispatchAgentTask(services, context, prompt)), mode: 'consult' }
+  }
+  const title = context.title?.trim() || context.objective.trim().slice(0, 80) || '开发工作台任务'
+  const receipt = await handoff.openTask({
+    projectId: context.projectId,
+    title,
+    body: prompt,
+    ...(context.feedbackId
+      ? { origin: { kind: 'feedback', id: context.feedbackId, title } }
+      : {}),
+    ...(context.moduleId ? { moduleId: context.moduleId } : {}),
+    ...(context.expected.length > 0 ? { acceptance: context.expected.join('\n') } : {}),
+    kind: 'analysis',
+    stages: ['analysis', 'requirements'],
+  })
+  return { sessionId: receipt.sessionId, accepted: true, mode: 'task' }
 }
 
 /* ---------- Agent 引导式建项（2026-10-30） ---------- */

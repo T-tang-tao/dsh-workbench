@@ -869,6 +869,36 @@ def product_docs_cli(workspace: Path, *arguments: str) -> tuple[int, dict, str]:
     return completed.returncode, json.loads(completed.stdout), completed.stderr
 
 
+def test_review_confirmation_cli_roundtrip(workspace):
+    configure(workspace, [module()], [requirement("DEMO-GATE-001")])
+    doc = write_doc(workspace, document())
+    (doc.parent / "README.md").write_text("需求正文", encoding="utf-8")
+
+    def invoke(operation, payload):
+        return subprocess.run(
+            [sys.executable, str(CLI), operation, "--workspace", str(workspace), "--project", "demo", "--input"],
+            input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True,
+            encoding="utf-8", check=False, env=subprocess_env())
+
+    identity = {"requirementId": "DEMO-GATE-001"}
+    initial = invoke("review-snapshot", identity)
+    assert initial.returncode == 0, initial.stderr
+    snapshot = json.loads(initial.stdout)
+    assert json.loads(snapshot["requirementJson"])["requirement_id"] == identity["requirementId"]
+    payload = {**identity, "confirmedBy": "reviewer", "fingerprints": snapshot["fingerprints"],
+               "productDocumentPath": snapshot["productDocumentPath"]}
+    saved = invoke("confirm-product-document", payload)
+    assert saved.returncode == 0, saved.stderr
+    assert json.loads(saved.stdout)["confirmed"] is True
+    doc.write_text(document() + "\nchanged", encoding="utf-8")
+    status = invoke("review-status", identity)
+    assert status.returncode == 0, status.stderr
+    assert json.loads(status.stdout)["confirmed"] is False
+    stale = invoke("confirm-product-document", payload)
+    assert stale.returncode != 0
+    assert "changed" in stale.stderr
+
+
 def test_cli_exits_one_on_error_and_zero_otherwise(workspace):
     configure(workspace, [module()], [requirement("DEMO-GATE-001")])
 

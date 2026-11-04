@@ -2,6 +2,7 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
 import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
+import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.js'
 import type {} from '../shared/errors.js'
 import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, CockpitView } from '../shared/api.js'
 
@@ -45,6 +46,9 @@ export interface WorkbenchRemote {
   saveVersionPlan(request: ProjectWrite): Promise<RemoteResult<ImpactView>>
   setRepositoryCredential(request: CredentialWrite): Promise<RemoteResult<CredentialView>>
   repositoryCredential(projectId: string): Promise<RemoteResult<CredentialView>>
+  reviewSnapshot(request: ReviewRequest): Promise<RemoteResult<ReviewSnapshot>>
+  reviewStatus(request: ReviewRequest): Promise<RemoteResult<ReviewStatus>>
+  confirmProductDocument(request: ConfirmProductDocumentRequest): Promise<RemoteResult<ReviewStatus>>
   reviewFunctionalCases(request: FunctionalReviewRequest): Promise<RemoteResult<AssetView>>
   listFeedback(projectId: string): Promise<RemoteResult<{feedback:FeedbackRow[]}>>
   createFeedback(request: FeedbackWrite): Promise<RemoteResult<FeedbackRow>>

@@ -9,7 +9,7 @@ status: draft
 # 项目管理
 
 模块 ID `项目管理`，状态 draft。本模块是开发工作台里从「资料与反馈」到「可验收需求」
-再到「实施方案」的工作区，按四个产品子模块组织正文：需求管理、方案审阅、问题反馈、文件管理。
+再到「实施方案」的工作区，按四个产品子模块组织正文：需求管理、方案审阅、Issues、文件管理。
 
 本文件是需求的**人读正文**；机器台账见
 [requirements.yaml](../requirements.yaml)，写作规范见 [功能模块 README](../README.md)。
@@ -20,7 +20,7 @@ status: draft
 
 - 要做什么：需求管理把资料、反馈和业务决定收敛成可评审、可验收的需求。
 - 为什么这样做、影响什么：方案审阅先判定新增模块还是迭代现有模块，再给出实施计划与影响范围。
-- 哪里不好用：问题反馈把使用中的痛点登记成可跟踪、可转需求的台账。
+- 哪里不好用：Issues 把使用中的痛点登记成可跟踪、可转需求任务的台账。
 - 依据是什么：文件管理保存需求资料，并支持把资料交给 Agent 生成带来源的草稿。
 
 项目管理不负责测试执行、缺陷回归和报告归档；这些仍在用例中心、自动化测试、测试执行、
@@ -47,7 +47,7 @@ status: draft
 |---|---|---|---|
 | 需求管理 | 需求台账、写作、评审、变更与追溯 | `requirements.yaml`、本模块 README | 不做测试执行 |
 | 方案审阅 | 判定新增模块/迭代，产出实施计划与影响范围 | `proposals.yaml` | 不修改 active 需求 |
-| 问题反馈 | 登记、分级、跟踪使用问题，转成需求 | `feedback.yaml` | 不进入覆盖率分母 |
+| Issues | 登记、分级、跟踪使用问题，转为需求任务 | `feedback.yaml` | 不进入覆盖率分母 |
 | 文件管理 | 资料上传、预览、下载、删除，交给 Agent | `documents/uploads/` | 不参与用例扫描 |
 
 ## 四、成功指标
@@ -56,7 +56,7 @@ status: draft
 |---|---|---|
 | 需求可追溯率 | 有来源与 AC 的需求 / 全部需求 | draft 与 active 分别统计 |
 | 需求评审通过率 | 评审通过数 / 提交评审数 | 评审结论只能由人给出 |
-| 反馈转需求率 | converted / (open + analyzing + converted) | 反馈本身不计入覆盖率 |
+| 反馈转需求率 | converted / (open + converted) | Issue 本身不计入覆盖率 |
 | 方案采纳率 | accepted + implemented / 全部方案 | 方案不进入覆盖率分母 |
 | 资料复用率 | 被需求 source 引用的资料数 / 上传资料数 | 资料不参与用例扫描 |
 
@@ -85,8 +85,8 @@ status: draft
 | DEV_WORKBENCH-REQ-006 | 需求管理 | 需求质量门可执行，机检与人评清单缺一不可 | high | draft |
 | DEV_WORKBENCH-PM-002 | 方案审阅 | 方案审阅先判定新增模块或迭代，再给出实施计划与影响范围 | high | draft |
 | DEV_WORKBENCH-PM-003 | 方案审阅 | 方案与需求、反馈保持可追溯且不进入覆盖率分母 | medium | draft |
-| DEV_WORKBENCH-PM-004 | 问题反馈 | 使用问题可登记、分级与跟踪 | high | draft |
-| DEV_WORKBENCH-PM-005 | 问题反馈 | 反馈转需求必须留痕且不得伪造 | high | draft |
+| DEV_WORKBENCH-PM-004 | Issues | Issue 可登记、分级与跟踪 | high | draft |
+| DEV_WORKBENCH-PM-005 | Issues | Issue 转需求任务必须留痕且不得伪造 | high | draft |
 | DEV_WORKBENCH-PM-006 | 文件管理 | 项目资料可安全上传、预览、下载与删除 | high | draft |
 | DEV_WORKBENCH-PM-007 | 文件管理 | 资料可交给 Agent 生成带来源的需求草稿 | medium | draft |
 
@@ -96,7 +96,7 @@ status: draft
 
 - [需求管理](需求管理/README.md)
 - [方案审阅](方案审阅/README.md)
-- [问题反馈](问题反馈/README.md)
+- [Issues](问题反馈/README.md)
 - [文件管理](文件管理/README.md)
 
 ---

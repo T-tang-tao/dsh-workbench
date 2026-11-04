@@ -3,6 +3,12 @@ import { buildAgentPrompt, buildProjectInitPrompt, dispatchAgentTask, dispatchPr
 
 const context: AgentContext = { workspaceRoot: 'C:/测试 workspace', projectId: 'oams', projectPath: 'C:/测试 workspace/oams', projectRoot: 'C:/测试 workspace/oams', env: 'test', objective: '补齐登录需求的功能设计与自动化', expected: ['更新需求关联与 CSV 步骤', '保留执行证据'], requirementIds: ['REQ-1'], caseIds: ['login'], nodeids: ['tests.py::test_login[second]'], runId: 'run-1', sources: ['requirements/login.yaml'] }
 describe('Agent handoff', () => {
+  it('isolates development planning and confirmation from test handoff', () => {
+    const prompt = buildAgentPrompt({ ...context, preset: 'development-engineer' })
+    for (const text of ['REQ-1', '项目根目录：C:/测试 workspace/oams', 'dsh_dev_create_proposal', '非空 plan', 'linkedRequirementIds', 'dsh_dev_get_proposals', '核对失败不得声称归档成功', 'draft', '等待用户明确同意开始开发', '单元测试', '不得修改已启用需求正文']) expect(prompt).toContain(text)
+    expect(prompt).not.toContain('test-workflow')
+    expect(prompt).not.toContain('正式测试由工程师在工作台手动启动')
+  })
   it('carries stable project and instance identities plus expected assets in a reviewable prompt', () => {
     const prompt = buildAgentPrompt(context)
     for (const expected of ['C:/测试 workspace', 'oams', 'test', 'REQ-1', 'login', 'tests.py::test_login[second]', 'run-1', 'requirements/login.yaml', '更新需求关联与 CSV 步骤']) expect(prompt).toContain(expected)
@@ -35,6 +41,36 @@ describe('Agent handoff', () => {
     expect(events[3]).toEqual(['prompt', [{ type: 'text', text: 'reviewed prompt' }], 'queue'])
     expect(events[4]).toEqual(['open', 's-1'])
     expect(result).toMatchObject({ sessionId: 's-1', accepted: true })
+  })
+  it('creates the development preset session and sends its planning prompt', async () => {
+    const events: unknown[] = []
+    const services = {
+      workspaces: { create: async (request: unknown) => { events.push(['workspace', request]); return { workspaceId: 'w-dev' } } },
+      sessions: {
+        create: async (request: unknown) => { events.push(['session', request]); return 's-dev' },
+        using: async (_id: string, _options: unknown, callback: (value: unknown) => Promise<unknown>) => callback({ binding: { session: { prompt: async (parts: unknown, mode: string) => { events.push(['prompt', parts, mode]); return { ok: true, value: { accepted: true } } } } } }),
+      },
+      uiWorkspace: { openSession: (id: string) => { events.push(['open', id]) } },
+    } as unknown as AgentServices
+    const development = { ...context, preset: 'development-engineer' as const }
+    const prompt = buildAgentPrompt(development)
+    await dispatchAgentTask(services, development, prompt)
+    expect(events).toEqual([
+      ['workspace', { path: context.projectRoot }],
+      ['session', { workspaceId: 'w-dev', agentPreset: 'development-engineer' }],
+      ['prompt', [{ type: 'text', text: prompt }], 'queue'],
+      ['open', 's-dev'],
+    ])
+    expect(prompt).toContain('dsh_dev_create_proposal')
+    expect(prompt).toContain('等待用户明确同意开始开发')
+  })
+  it('rejects development handoff without a project root before creating a workspace', async () => {
+    let created = false
+    const services = { workspaces: { create: async () => { created = true; return { workspaceId: 'w' } } } } as unknown as AgentServices
+    for (const projectRoot of [undefined, '', '   ']) {
+      await expect(dispatchAgentTask(services, { ...context, preset: 'development-engineer', projectRoot }, 'prompt')).rejects.toThrow('需求开发需要明确项目根目录')
+    }
+    expect(created).toBe(false)
   })
   it('falls back to the workspace root when the project has no explicit root', async () => {
     const events: unknown[] = []

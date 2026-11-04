@@ -99,7 +99,7 @@ export interface DefectWrite {
 export interface DefectUpdate {
   projectId: string; defectId: string; status: string; regressionCaseIds?: string[]
 }
-/** 使用反馈：使用中遇到的问题与痛点，转成需求前不进入覆盖率分母。 */
+/** Issue：使用中遇到的问题与痛点，转成需求前不进入覆盖率分母。 */
 export interface FeedbackRow {
   id: string; title: string; description: string; module: string; severity: string; status: string
   source: string; linkedRequirementId: string; created: string
@@ -233,6 +233,13 @@ export interface AnalysisRequest { projectId: string; base?: string; delayed?: b
 export interface SuggestionWrite { projectId: string; analysisId: string; json: string }
 export interface CredentialWrite { projectId: string; remoteUrl: string; username: string; token: string }
 export interface CredentialView { configured: boolean; credentialId: string; message: string }
+export interface ReviewFingerprints { requirement: string; productDocument: string }
+export interface ReviewRequest { projectId: string; requirementId: string }
+export interface ReviewSnapshot { requirementJson: string; readmePath: string; readme: string; productDocumentPath: string; productDocument: string; fingerprints: ReviewFingerprints }
+export interface ReviewConfirmation { id: string; requirementId: string; requirementFingerprint: string; productDocumentFingerprint: string; productDocumentPath: string; confirmedAt: string; confirmedBy: string }
+export interface ReviewStatus { confirmed: boolean; history: ReviewConfirmation[] }
+export interface ConfirmProductDocumentRequest extends ReviewRequest { confirmedBy: string; productDocumentPath: string; fingerprints: ReviewFingerprints }
+
 export interface FunctionalReviewRequest { projectId: string; caseIds: string[]; reviewed: boolean }
 export interface OverviewProject { project: ProjectRow; summary: AssetSummary; errors: string[]; warnings: string[] }
 export interface OverviewView { projectIds: string[]; ignoredProjectIds: string[]; projects: OverviewProject[]; summary: AssetSummary; generatedAt: string; errors: string[] }

@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
+import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.ts'
 import { command, collectArgs, runCommand } from './command.ts'
 import type { RuntimeConfig } from './command.ts'
 import { TaskManager } from './tasks.ts'
@@ -423,6 +424,12 @@ export class TestWorkbench extends TypertRemoteService {
   async setRepositoryCredential(request:CredentialWrite):Promise<CredentialView>{return this.payload('credential-set',request.projectId,{remoteUrl:request.remoteUrl,username:request.username,token:request.token})}
   @Remote('repositoryCredential')
   async repositoryCredential(projectId:string,signal:AbortSignal):Promise<CredentialView>{return this.query('credential',['--project',projectId,'--input'],signal,this.snapshot(),{})}
+  @Remote('reviewSnapshot')
+  async reviewSnapshot(request:ReviewRequest,signal:AbortSignal):Promise<ReviewSnapshot>{return this.query('review-snapshot',['--project',request.projectId,'--input'],signal,this.snapshot(),{requirementId:request.requirementId})}
+  @Remote('reviewStatus')
+  async reviewStatus(request:ReviewRequest,signal:AbortSignal):Promise<ReviewStatus>{return this.query('review-status',['--project',request.projectId,'--input'],signal,this.snapshot(),{requirementId:request.requirementId})}
+  @Remote('confirmProductDocument')
+  async confirmProductDocument(request:ConfirmProductDocumentRequest):Promise<ReviewStatus>{return this.payload('confirm-product-document',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('reviewFunctionalCases')
   async reviewFunctionalCases(request:FunctionalReviewRequest):Promise<AssetView>{return this.payload('functional-review',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('engines')

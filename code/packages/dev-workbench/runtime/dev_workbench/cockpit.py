@@ -36,7 +36,7 @@ CLOSED_PROPOSALS = {"implemented", "rejected"}
 CLOSED_DEFECTS = {"closed", "已关闭"}
 
 SOURCE_ORDER = ("feedback", "defect", "proposal", "cases")
-SOURCE_LABELS = {"feedback": "问题反馈", "defect": "缺陷管理", "proposal": "方案审阅", "cases": "用例评审"}
+SOURCE_LABELS = {"feedback": "Issues", "defect": "缺陷管理", "proposal": "方案审阅", "cases": "用例评审"}
 SOURCE_SECTIONS = {"feedback": "feedback", "defect": "defects", "proposal": "proposals", "cases": "cases"}
 
 

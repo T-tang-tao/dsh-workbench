@@ -53,7 +53,7 @@ function cockpitView(overrides: Record<string, unknown> = {}) {
     ignoredProjectIds: [] as string[],
     projects: [{ ...project, summary, pending: 2, risks: ['1 条高风险需求未覆盖用例'], errors: [] as string[], warnings: [] as string[] }],
     todos: [
-      { id: 'FB-1', title: '登录失败缺少业务提示', source: 'feedback', sourceLabel: '问题反馈', projectId: 'demo', projectName: '示例', module: 'auth', status: 'open', priority: 'high', at: '2026-10-20', atLabel: '创建', section: 'feedback' },
+      { id: 'FB-1', title: '登录失败缺少业务提示', source: 'feedback', sourceLabel: 'Issues', projectId: 'demo', projectName: '示例', module: 'auth', status: 'open', priority: 'high', at: '2026-10-20', atLabel: '创建', section: 'feedback' },
       { id: 'cases:demo', title: '2 个功能用例待评审', source: 'cases', sourceLabel: '用例评审', projectId: 'demo', projectName: '示例', module: '', status: 'pending', priority: '', at: '', atLabel: '', section: 'cases', counter: 2 },
     ],
     summary: cockpitSummary({ requirements: 3, coveredRequirements: 2, highRiskUncovered: 1, functionalCases: 4, pendingReviews: 2, openDefects: 1 }),
@@ -76,11 +76,15 @@ async function fixture(artifactContent = '{broken') {
   return { store, props }
 }
 describe('test engineer module content', () => {
+  it('clears the displayed confirmation before submitting a new review', () => {
+    const source = readFileSync(new URL('../../src/client/modules/ProductReview.tsx', import.meta.url), 'utf8')
+    expect(source).toContain("setBusy(true); setError(''); setHistory(undefined); onStatus(undefined)")
+  })
   it('summarises every accessible project, pending items and agent records on the cockpit page', async () => {
     const { store, props } = await fixture()
     await store.loadCockpit(); await store.loadTasks()
     const html = renderToStaticMarkup(React.createElement(Cockpit, { ...props, state: store.getSnapshot() }))
-    for (const text of ['总览范围', '全部项目', '全局概览', '项目总数', '待处理事项数', '运行中 Agent 任务', '项目状态', '待处理事项', 'Agent 执行概况', '示例', '登录失败缺少业务提示', '问题反馈', '2 个功能用例待评审', '用例评审', '只看此项目', '打开记录']) expect(html).toContain(text)
+    for (const text of ['总览范围', '全部项目', '全局概览', '项目总数', '待处理事项数', '运行中 Agent 任务', '项目状态', '待处理事项', 'Agent 执行概况', '示例', '登录失败缺少业务提示', 'Issues', '2 个功能用例待评审', '用例评审', '只看此项目', '打开记录']) expect(html).toContain(text)
     // 项目清单没有生命周期字段：恒为未知的「活跃项目数」已从驾驶舱删除，不再渲染占位指标。
     expect(html).not.toContain('活跃项目数')
     expect(html).not.toContain('项目清单未提供状态字段')
@@ -489,6 +493,34 @@ describe('requirement handoff', () => {
     expect(html).toContain('aria-label="按生命周期筛选"')
     expect(html).toContain('aria-label="按覆盖情况筛选"')
   })
+  it('keeps development and case design closed until product document confirmation is loaded', async () => {
+    const { store, props } = await fixture()
+    const snapshot = store.getSnapshot()
+    const original = snapshot.assets!.requirements[0]
+    const renderButtons = (status: string, codeImpact: typeof original.codeImpact, project: typeof snapshot.project) => {
+      const assets = { ...snapshot.assets!, requirements: [{ ...original, status, codeImpact }] }
+      const html = renderToStaticMarkup(React.createElement(Requirements, { ...props, state: { ...snapshot, assets, project } }))
+      const button = (label: string) => html.match(new RegExp(`<button[^>]*aria-label="${label} REQ-1"[^>]*>`))?.[0] || ''
+      return { development: button('需求开发'), cases: button('设计功能用例') }
+    }
+    const active = renderButtons('active', undefined, snapshot.project)
+    expect(active.development).toContain('aria-label="需求开发 REQ-1"')
+    expect(active.cases).toContain('aria-label="设计功能用例 REQ-1"')
+    expect(active.development).toContain('disabled')
+    expect(active.cases).toContain('disabled')
+    const draft = renderButtons('draft', undefined, snapshot.project)
+    expect(draft.development).toContain('disabled')
+    expect(draft.cases).toContain('disabled')
+    const noCode = renderButtons('active', 'none', snapshot.project)
+    expect(noCode.development).toContain('disabled')
+    expect(noCode.cases).toContain('disabled')
+    const unloaded = renderButtons('active', undefined, null)
+    expect(unloaded.development).toContain('disabled')
+    expect(unloaded.cases).toContain('disabled')
+    const noDevelopment = renderButtons('active', undefined, { ...snapshot.project!, development: 'none' })
+    expect(noDevelopment.development).toContain('disabled')
+    expect(noDevelopment.cases).toContain('disabled')
+  })
   it('marks the requirements that do not need development and offers the reverse handoff', async () => {
     const { html } = await render('requirements')
     // 需求级「不需要开发」：徽章可见，动作把目标值交给 Agent 落盘 code_impact。
@@ -530,7 +562,7 @@ describe('domain navigation', () => {
     expect(sidebarDomains.map(domain => domain.label)).toEqual(['工作驾驶舱', '需求', '方案', '测试', '交付'])
     expect(sidebarDomains.map(domain => domain.key)).toEqual(['dev-workbench-cockpit', 'dev-workbench-requirements', 'dev-workbench-plan', 'dev-workbench-testing', 'dev-workbench-delivery'])
     expect(sidebarDomains[0].sections.map(section => section.label)).toEqual(['工作驾驶舱'])
-    expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['需求列表', '产品文档', '项目资料', '问题反馈'])
+    expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['需求列表', '产品文档', '项目资料', 'Issues'])
     expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['技术方案', '开发任务'])
     expect(sidebarDomains[3].sections.map(section => section.label)).toEqual(['测试用例', '测试分析', '接口与场景', '测试执行', '缺陷管理'])
     expect(sidebarDomains[4].sections.map(section => section.label)).toEqual(['代码变更与评审'])
@@ -539,7 +571,7 @@ describe('domain navigation', () => {
     const { store } = await fixture()
     const html = render(store, 'requirements', 'feedback'); const navigation = nav(html)
     // 页签固定在左侧，项目上下文收在右侧，页签起点不再随上下文显隐而漂移。
-    ordered(navigation, ['需求列表', '产品文档', '项目资料', '问题反馈', 'aria-label="当前项目"'])
+    ordered(navigation, ['需求列表', '产品文档', '项目资料', 'Issues', 'aria-label="当前项目"'])
     expect(html).not.toContain('aria-label="当前测试环境"')
     for (const old of ['连接测试工作区', '快照与连接信息', 'twb-context-address']) expect(html).not.toContain(old)
     for (const action of ['新建 / 接入项目', '移除当前项目']) expect(navigation).toContain(action)
@@ -559,7 +591,7 @@ describe('domain navigation', () => {
   it('moves requirements and product docs into the second sidebar domain', async () => {
     const { store } = await fixture()
     const navigation = nav(render(store, 'requirements', 'requirements'))
-    ordered(navigation, ['需求列表', '产品文档', '项目资料', '问题反馈', 'aria-label="当前项目"'])
+    ordered(navigation, ['需求列表', '产品文档', '项目资料', 'Issues', 'aria-label="当前项目"'])
     expect(render(store, 'requirements', 'docs')).toContain('<h1>产品文档</h1>')
   })
   it('orders testing sections by execution order and keeps project context after them', async () => {
@@ -583,10 +615,10 @@ describe('domain navigation', () => {
   it('shows feedback as its own subsection with its own header instead of an inner view switch', async () => {
     const { store } = await fixture()
     const html = render(store, 'requirements', 'feedback'); const navigation = nav(html)
-    // 单一页签组：问题反馈是子页之一，头部标题跟着变，不再与内容不一致。
+    // 单一页签组：Issues 是子页之一，头部标题跟着变，不再与内容不一致。
     expect(navigation.match(/role="tablist"/g)).toHaveLength(1)
     expect(navigation).not.toContain('需求台账')
-    expect(html).toContain('<h1>问题反馈</h1>')
+    expect(html).toContain('<h1>Issues</h1>')
     expect(render(store, 'requirements', 'requirements')).toContain('<h1>需求列表</h1>')
   })
   it('renders the agent records domain as a single page without project switching', async () => {
@@ -688,7 +720,7 @@ describe('domain navigation', () => {
     expect(on).toContain('<option value="required" selected="">需要开发</option>')
     expect(on).toContain('<option value="none">不需要开发</option>')
     // 选项收敛为短标签，两个选项的后果合并进一条说明行，不再把整句塞进下拉框。
-    expect(on).toContain('需要开发：需求基线后先落技术方案，再进入功能用例；不需要开发：直接做功能用例。')
+    expect(on).toContain('需要开发：需求启用后可并行进行开发和功能用例设计；不需要开发：只设计功能用例。')
     // 值没变就说明已经生效，避免同值重复提交。
     expect(on).toContain('已生效')
     // 关掉之后页面反映当前状态，仍可切回需要开发。

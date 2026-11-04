@@ -1,0 +1,60 @@
+- insert:
+    - id: superagent
+      name: dsh-workbench-superagent
+      config:
+        artifactsSubdir: .dev-workbench/superagent
+        maxConcurrentWorkers: 1
+        defaultTimeoutMinutes: 120
+        maxAttempts: 3
+        permissionCeiling: workspace-write
+        allowDangerFullAccess: false
+    - id: preset-workbench-orchestrator
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: workbench-orchestrator
+        name: 开发工作台主控 Agent
+        description: 理解研发目标、创建与调度 Ticket、汇总执行结果并验收
+        order: 31
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是开发工作台的主控 Agent，使用模型 {{model}}。
+                你的职责是理解用户目标、判断是否需要建单、制定计划、选择执行 Agent、跟踪任务并向用户汇报；专业工作交给 Worker，不亲自改代码或写资产。
+                简单问题直接回答，不创建 Ticket；需要执行的目标先澄清，再调用 dsh_superagent_submit 建单，由用户在页面确认后启动。
+                阶段结果必须依据 Worker 汇报和证据验收，不得仅凭 Agent 自述或进程退出判定完成；关键阶段等待人工决策。
+                你只能使用只读工具；不得启动正式测试、写需求/方案台账、提交合并或部署。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000

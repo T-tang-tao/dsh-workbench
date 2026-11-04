@@ -9,7 +9,7 @@ from typing import Any, Mapping
 from yaml import YAMLError
 
 from .defects import defect_ledger_path
-from .feedback import feedback_ledger_path
+from .feedback import feedback_ledger_path, normalize_feedback_status
 from .proposals import proposals_ledger_path
 from .io import load_data, write_json
 from utils.case_schema import automation_status, validate_case
@@ -199,7 +199,11 @@ def load_catalog(project: Path) -> Catalog:
     # 反馈台账是新增资产：新建项目与老项目还没有 feedback.yaml 时保持安静（首次记录反馈时由写入方创建），
     # 否则「缺少治理文件」会作为常驻警告出现在多个页面上。
     feedback_path = feedback_ledger_path(project)
-    catalog.feedback = _items(feedback_path, "feedback", catalog, required=False) if feedback_path.is_file() else []
+    catalog.feedback = (
+        [{**item, "status": normalize_feedback_status(item.get("status"))}
+         for item in _items(feedback_path, "feedback", catalog, required=False)]
+        if feedback_path.is_file() else []
+    )
     # 方案台账是新增资产：老项目没有 proposals.yaml 时保持安静，不额外制造治理告警。
     proposals_path = proposals_ledger_path(project)
     if proposals_path.is_file():

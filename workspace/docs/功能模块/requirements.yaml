@@ -41,7 +41,7 @@ modules:
     docs: docs/功能模块/项目管理/方案审阅
     status: draft
   - module_id: 项目管理/问题反馈
-    name: 问题反馈
+    name: Issues
     docs: docs/功能模块/项目管理/问题反馈
     status: draft
   - module_id: 项目管理/文件管理
@@ -59,6 +59,10 @@ modules:
   - module_id: 执行记录
     name: Agent 执行记录
     docs: docs/功能模块/执行记录
+    status: draft
+  - module_id: 智能任务编排
+    name: 智能任务编排
+    docs: docs/功能模块/智能任务编排
     status: draft
 
 # 变更流水（changes）：每次写台账追加一条，不修改历史条目。
@@ -540,6 +544,15 @@ changes:
     summary: 补 AC-009：编号列表输入必须边输边提交，关缺陷时「输入回归用例后直接点保存」不得被误判为空。来源是关闭 DFT-20261102-002 时实测保存始终报「关闭缺陷前必须填写回归用例。」，根因 IdListField 只在失焦提交
     source: 走查记录 tmp/20261101-agileflow/artifacts/final-report.md；缺陷 DFT-20261102-003；规格 code/docs/modules/workbench.md「行内输入必须边输边提交（2026-11-02）」
 
+  - date: 2026-11-03
+    requirement_id: DEV_WORKBENCH-SA-001
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「SuperAgent 智能任务编排」：独立伴生插件引入 Ticket/Assignment/Session/Eval/Policy，复用房生原生会话、消息、权限与存储，首期单 Agent 串行阶段、人工确认关键决策，新增 AC-001..015
+    source: 用户 2026-11-03 指令；方案 PROP-20261103-002；规格 code/docs/modules/superagent.md 与 code/docs/modules/workbench.md「独立 SuperAgent 编排边界」
+
 requirements:
   - requirement_id: DEV_WORKBENCH-GATEWAY-001
     title: 未认证访问被拒绝并返回 401
@@ -801,45 +814,46 @@ requirements:
         status: draft
 
   - requirement_id: DEV_WORKBENCH-PM-004
-    title: 使用问题可登记、分级与跟踪
+    title: Issues 可登记、分级与跟踪
     module_id: 项目管理/问题反馈
     priority: P0
     risk: high
     status: draft
-    source: 用户 2026-10-26 指令；docs/modules/workbench.md「使用反馈与问题转需求」
+    source: 用户 2026-10-26 指令；用户 2026-11-04 指令（改名 Issues、状态收敛）；docs/modules/workbench.md「Issues 与问题转需求」
     description: |
       使用中遇到的问题、痛点和不好做的地方需要一个统一台账，而不是散落在聊天记录或临时文档。
-      反馈要能分级、跟踪状态，并作为后续转需求的输入；反馈本身不是需求，不进入覆盖率分母。
+      Issues 要能分级、跟踪状态，并作为后续转需求的输入；Issue 本身不是需求，不进入覆盖率分母。
     acceptance_criteria:
       - ac_id: DEV_WORKBENCH-PM-004-AC-001
-        text: 反馈表单必填标题（至少 4 字）与描述（至少 10 字）；缺少任一项时保存失败并给出可读提示。
+        text: Issue 表单必填标题（至少 4 字）与描述（至少 10 字）；缺少任一项时保存失败并给出可读提示。
         status: draft
       - ac_id: DEV_WORKBENCH-PM-004-AC-002
-        text: 反馈列表展示 ID、标题、所属模块、严重程度、状态与创建日期，并可按状态、严重度或模块筛选。
+        text: Issue 列表展示 ID、标题、所属模块、严重程度、状态与创建日期，并可按状态、严重度或模块筛选。
         status: draft
       - ac_id: DEV_WORKBENCH-PM-004-AC-003
-        text: 反馈状态只能取 open、analyzing、converted、closed；提交非法状态时请求被拒绝并返回错误码或可读错误。
+        text: Issue 状态只能取 open、converted、closed；旧 analyzing 读取时归一为 open，保存时不得再写入 analyzing。
         status: draft
 
   - requirement_id: DEV_WORKBENCH-PM-005
-    title: 反馈转需求必须留痕且不得伪造
+    title: Issues 转需求必须留痕且不得伪造
     module_id: 项目管理/问题反馈
     priority: P0
     risk: high
     status: draft
-    source: 用户 2026-10-26 指令；docs/modules/workbench.md「使用反馈与问题转需求」
+    source: 用户 2026-10-26 指令；用户 2026-11-04 指令（转为需求任务、无独立方案审阅）；docs/modules/workbench.md「Issues 与问题转需求」
     description: |
-      反馈转需求是反馈台账与需求台账之间唯一的正式通道。转需求必须携带反馈原文与来源，
-      落盘后回填关联需求 ID，避免 Agent 凭空改写反馈或把未落盘的反馈提前标记为已转换。
+      Issue 转需求是 Issue 台账与需求台账之间唯一的正式通道。转需求必须携带 Issue 原文与来源，
+      由主控生成任务卡后交给 Agent；页面不直接写需求、不自动改 Issue 状态，需求落盘后由使用者
+      把状态改为 converted，避免 Agent 凭空改写 Issue 或把未落盘的 Issue 提前标记为已转换。
     acceptance_criteria:
       - ac_id: DEV_WORKBENCH-PM-005-AC-001
-        text: '点击「交给需求 Agent」时，任务上下文包含反馈 ID、标题、描述、所属模块与严重程度；需求来源字段注明「反馈 <feedback_id>: <title>」。'
+        text: '点击「转为需求任务」时，任务上下文包含 Issue ID、标题、描述、所属模块与严重程度；需求来源字段注明「Issue <feedback_id>: <title>」。'
         status: draft
       - ac_id: DEV_WORKBENCH-PM-005-AC-002
-        text: 需求落盘成功后，反馈状态改为 converted 并回填 linked_requirement_id；如果需求落盘失败或尚未落盘，反馈必须保持 open 或 analyzing，不得提前标记 converted。
+        text: 转需求任务只发起主控任务卡，不直接改 Issue 状态、不自动回填 linked_requirement_id；需求落盘后由使用者把状态改为 converted；需求落盘失败或尚未落盘时，Issue 必须保持 open，不得提前标记 converted。
         status: draft
       - ac_id: DEV_WORKBENCH-PM-005-AC-003
-        text: 由反馈转成的需求初始状态必须是 draft，不得直接 active；需求背景必须引用反馈内容，不得凭空捏造或简化。
+        text: 由 Issue 转成的需求初始状态必须是 draft，不得直接 active；需求背景必须引用 Issue 内容，不得凭空捏造或简化。
         status: draft
 
   - requirement_id: DEV_WORKBENCH-PM-006
@@ -1470,6 +1484,70 @@ requirements:
         status: draft
       - ac_id: DEV_WORKBENCH-TEST-001-AC-009
         text: '给定 一条 status 为 verified 的缺陷，当 在「回归用例（关闭前必填）」输入一个用例编号后不点其它任何控件、直接点「保存状态」，则 该缺陷立即关闭为 closed，台账 regression_case_ids 记录该编号，页面不再提示「关闭缺陷前必须填写回归用例。」'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-SA-001
+    title: SuperAgent 智能任务编排
+    module_id: 智能任务编排
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-11-03 指令「把 SuperAgent 的核心任务编排机制引入 DSH Workbench，探索 DSH 已有能力并结合开发」；方案 PROP-20261103-002；规格 code/docs/modules/superagent.md 与 code/docs/modules/workbench.md「独立 SuperAgent 编排边界」
+    description: |
+      开发工作台目前只有普通 Agent 对话与只读的「开发任务」派生视图，缺少可管理、可分配、可执行、
+      可追踪、可验收的任务闭环。本条要求新增独立伴生插件 dsh-workbench-superagent，引入 Ticket 管任务、
+      Assignment 管分配、Session 管执行、Eval 管验收、Policy 管边界；复用房生原生 Session、Agent 消息、
+      工具 guard、权限预设和 storage domain，不自建消息总线、Agent Runtime 或沙箱。首期只做单 Worker、
+      阶段串行、关键决策人工确认；Ticket 生命周期独立于 Session，失败重试追加 Assignment/Session 而不新建
+      业务任务；正式测试仍由工程师在工作台手动启动，Agent 自述或进程结束不等于完成。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-SA-001-AC-001
+        text: '给定 已在「智能任务」显式选择工作台项目并打开主控会话，当 通过对话提交一个需要执行的研发目标，则 系统创建 1 个 ticket_id 形如 SA-YYYYMMDD-NNN 的 Ticket，记录 project_id、来源与目标，状态进入 READY 或 CREATED，页面列表可见该条。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-001-AC-002
+        text: '给定 已打开主控会话，当 用户只提出一个可直接回答的问题（如询问当前项目已有需求数）且未要求执行变更，则 系统不创建 Ticket，直接返回回答，Ticket 总数不变。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-001-AC-003
+        text: '给定 一个 Ticket 的 Session 执行失败，当 用户选择重试，则 Ticket 的 ticket_id 保持不变，系统在同一 Ticket 下追加新的 Assignment 与 Session，旧 Session 仍出现在执行时间线中，Ticket 总数不增加。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-001-AC-004
+        text: '给定 创建 Ticket 时指定目标 Agent，当 启动任务，则 新 Assignment 的 agent_id 与指定值一致，执行 Session 使用该 Agent 对应预设；未指定时按阶段与能力标签匹配，不随机选择。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-001-AC-005
+        text: '给定 一个已有执行记录的 Ticket，当 打开详情「执行」页，则 能看到该 Ticket 下全部 Assignment 与每个 Assignment 的全部 Session（含已结束会话），并能从 Session 打开对应原生命名会话。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-001-AC-006
+        text: '给定 Session 执行失败或超时，当 系统结束该次执行，则 Ticket 保持未完成状态并进入 BLOCKED，blocked_reason 记录失败或超时原因，不把 Session 结束当作 Ticket 完成。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-001-AC-007
+        text: '给定 Worker 已完成一次执行，当 调用 dsh_superagent_report 提交 ready 汇报，则 系统保存 summary、evidence、deliverables、unresolved 与 request_id，页面「证据」页展示同样的交付物与证据 locator，任务目录下存在对应 report.json。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-001-AC-008
+        text: '给定 Worker 汇报 ready 但某条验收标准没有证据，当 系统执行 Eval，则 gate 结果为 INCOMPLETE，Ticket 进入 BLOCKED 而不是 REVIEW 或 COMPLETED，页面显示缺失证据的 AC ID。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-001-AC-009
+        text: '给定 Ticket 策略不允许执行某条高风险命令或工具，当 Worker 尝试执行，则 宿主 guard 拒绝该调用并记录事件，Ticket 进入 BLOCKED，页面出现待审批项；人工批准一次后同一操作被允许并记录 Mandate，拒绝则保持 BLOCKED。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-001-AC-010
+        text: '给定 一个已完成 Eval 且人工决策 PASS 的 Ticket，当 打开详情，则 页面按「概览、执行、证据、权限、事件」展示目标、AC、阶段、Assignment/Session、gate、决策、交付物与事件，能从 Ticket 下钻到 Session，不出现只有原始英文枚举的单元格。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-001-AC-011
+        text: '给定 test Profile 同时安装 dsh-dev-workbench 与 dsh-workbench-superagent，当 启动 3094 实例并打开页面，则 左侧出现「智能任务」入口，工作台原有导航与业务页面保持可用，SuperAgent 能读取当前工作台项目列表。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-001-AC-012
+        text: '给定 用户未显式选择工作台项目，当 尝试创建或启动 Ticket，则 请求被拒绝并提示先选择项目；给定 Ticket 属于项目 A，当 尝试用项目 B 的 project_id 读取其资产或派发，则 请求被拒绝。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-001-AC-013
+        text: '给定 同一个 request_id 连续提交两次建单或汇报，当 第二次请求到达，则 系统返回第一次的结果，Ticket、Report、Assignment 与事件数量都不增加；给定 同一 Ticket 同时收到两次启动请求，则 只有一次创建 Assignment，另一次返回冲突或已启动状态。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-001-AC-014
+        text: '给定 一个 Ticket 的 Session 正在执行时宿主重启，当 实例恢复，则 该 Assignment 显示为 INTERRUPTED、Ticket 显示为 BLOCKED 且原因为执行中断，系统不自动重放提示词或创建新 Session，人工重试后才继续。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-001-AC-015
+        text: '给定 Worker 会话，当 尝试调用 dsh_dev_start_run 或通过 shell 执行正式测试启动命令，则 调用被 guard 拒绝；Eval 只接受工作台 TaskView 中 archive_complete 与 effective_pass 同时为 true 的运行为测试证据，Agent 自述测试通过不满足验收。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-001-AC-016
+        text: '给定 工作台插件未安装或被禁用，当 打开「智能任务」页，则 页面显示「未启用开发工作台」并禁用创建与派发，历史 Ticket 仍可只读查看，SuperAgent 进程不崩溃、不直接读取 YAML/CSV 兜底。'
         status: draft
 
 traceability:

@@ -503,9 +503,10 @@
 .twb-object-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 9px; margin-top: 20px; }
 .twb-object-actions > .twb-badge { margin-right: auto; }
 .twb-ac-list { border: 1px solid var(--twb-border); border-radius: 6px; background: var(--twb-panel); }
-.twb-ac-list > div { display: grid; grid-template-columns: 90px minmax(0, 1fr) minmax(100px, .7fr); gap: 14px; padding: 12px; border-bottom: 1px solid var(--twb-border); }
+.twb-ac-list > div { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(0, 1fr); gap: 14px; padding: 12px; border-bottom: 1px solid var(--twb-border); }
 .twb-ac-list > div:last-child { border-bottom: 0; }
-.twb-ac-list small { overflow-wrap: anywhere; }
+.twb-ac-list span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.twb-ac-list code, .twb-ac-list small { min-width: 0; overflow-wrap: anywhere; }
 .twb-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
 .twb-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px var(--twb-card-pad-x); border-top: 1px solid var(--twb-border); font-size: 12px; color: var(--twb-muted); }
 .twb-pagination > div { display: flex; gap: 7px; }
@@ -682,6 +683,7 @@
 .twb-doc-layout { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 20px; align-items: start; }
 .twb-doc-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .twb-doc-tree { display: flex; flex-direction: column; gap: 14px; max-height: 640px; overflow: auto; padding-right: 4px; }
+.twb-doc-tree > .twb-search { flex: 0 0 auto; }
 .twb-doc-tree .twb-doc-branch { display: flex; align-items: center; gap: 6px; width: 100%; min-height: auto; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--twb-muted); text-align: left; white-space: normal; overflow-wrap: anywhere; font-size: 12.5px; font-weight: 600; line-height: 1.45; }
 .twb-doc-tree .twb-doc-branch:hover { background: var(--twb-soft); }
 .twb-doc-tree .twb-doc-branch > span { color: var(--twb-ink); overflow-wrap: anywhere; }
@@ -736,6 +738,16 @@
 /* æµ‹è¯•åˆ†æžçš„è¦†ç›–æŒ‡æ ‡ï¼šå¡ç‰‡å†…çš„æŒ‡æ ‡ç½‘æ ¼ï¼Œéšå†…å®¹å®½åº¦é€€åˆ° 3 åˆ— / 2 åˆ—ã€‚ */
 .twb-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: var(--twb-card-pad-y) var(--twb-card-pad-x); }
 /* å¼€å‘ä»»åŠ¡çš„æ¥æºæ¸…å•ï¼šlabel åŒ…ä½å‹¾é€‰æ¡†ã€æ ‡é¢˜ä¸ŽçŠ¶æ€ï¼Œä¸Ž .twb-object > summary å¯¹é½ã€‚ */
+/* Issues 页的 GitHub 入口：本期只占位，不发起连接、不存储凭据。 */
+.twb-issues-github { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px var(--twb-card-pad-x); border-bottom: 1px solid var(--twb-border); background: linear-gradient(90deg, color-mix(in srgb, var(--twb-accent) 4%, transparent), transparent 70%); }
+.twb-issues-github-main { display: flex; align-items: flex-start; gap: 10px; min-width: 0; color: var(--twb-muted); }
+.twb-issues-github-main > svg { flex: 0 0 auto; margin-top: 1px; }
+.twb-issues-github-main div { min-width: 0; }
+.twb-issues-github-main strong { color: var(--twb-ink); font-size: 13px; font-weight: 600; }
+.twb-issues-github-main p { margin-top: 3px; max-width: 62ch; font-size: 11.5px; }
+.twb-issues-github-badge { display: inline-flex; margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: var(--twb-soft); color: var(--twb-muted); font-size: 10.5px; font-weight: 500; white-space: nowrap; }
+.twb-issues-github > button { flex: 0 0 auto; }
+@media (max-width: 640px) { .twb-issues-github { align-items: flex-start; flex-direction: column; } .twb-issues-github > button { width: 100%; justify-content: center; } }
 .twb-object-list { display: flex; flex-direction: column; }
 .twb-object-summary { display: flex; align-items: center; gap: 12px; padding: 12px var(--twb-card-pad-x); cursor: pointer; }
 .twb-object-summary:hover { background: var(--twb-soft); }
@@ -747,7 +759,7 @@
 .twb-environment-select { min-width: 0; }
 @container workbench (max-width: 1100px) { .twb-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } }
 @container workbench (max-width: 600px) { .twb-metrics { grid-template-columns: minmax(0, 1fr); } }
-@container workbench (max-width: 1000px) { .twb-doc-layout { grid-template-columns: minmax(0, 1fr); } .twb-doc-tree { max-height: 280px; } .twb-doc-split { grid-template-rows: auto minmax(0, 1fr); } }
+@container workbench (max-width: 640px) { .twb-doc-layout { grid-template-columns: minmax(0, 1fr); } .twb-doc-tree { max-height: 280px; } .twb-doc-split { grid-template-rows: auto minmax(0, 1fr); } }
 
 @media (max-width: 480px) { .twb-page { padding: 12px 8px; } }
 @container workbench-viewport (max-width: 700px) { .twb-page { padding-left: 12px; padding-right: 12px; } }
@@ -1001,7 +1013,10 @@
 .twb-doc-split { flex: 1 1 auto; display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 20px; align-items: stretch; min-height: 0; }
 .twb-doc-split > .twb-doc-tree { max-height: none; min-height: 0; overflow: auto; }
 .twb-doc-split > .twb-doc-body { min-height: 0; overflow: auto; }
-@container workbench (max-width: 1000px) {
+@container workbench (max-width: 900px) {
+  .twb-doc-split { grid-template-columns: minmax(200px, 240px) minmax(0, 1fr); }
+}
+@container workbench (max-width: 640px) {
   .twb-doc-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .twb-doc-split > .twb-doc-tree { max-height: 280px; }
 }
@@ -1009,13 +1024,17 @@
 /* çª„å±ï¼ˆæ‰‹æœº/çª„é¢æ¿ï¼‰ï¼šåŒæ æ”¹ä¸ºä¸Šä¸‹å †å ï¼Œæ”¹ç”±æ•´é¡µæ»šåŠ¨ã€‚
    å›ºå®šåŒæ åœ¨çª„å±ä¼šæŠŠä¸‹åŠéƒ¨åŽ‹åˆ°å‡ ååƒç´ é«˜ï¼Œåè€Œä¸å¯ç”¨ï¼Œæ‰€ä»¥è¿™é‡Œæ¢å¤é¡µé¢æ»šåŠ¨ï¼Œåªç»™å·¦æ é™é«˜ã€‚ */
 @container workbench-viewport (max-width: 800px) {
-  .twb-page:has(.twb-split), .twb-page:has(.twb-doc-split) { overflow: auto; }
-  .twb-page:has(.twb-split) .twb-shell, .twb-page:has(.twb-doc-split) .twb-shell { height: auto; }
+  .twb-page:has(.twb-split) { overflow: auto; }
+  .twb-page:has(.twb-split) .twb-shell { height: auto; }
   .twb-page:has(.twb-split) .twb-shell > .twb-card { display: block; flex: none; overflow: visible; }
-  .twb-page:has(.twb-doc-split) .twb-shell > .twb-card { display: block; flex: none; overflow: visible; }
   .twb-split { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
   .twb-split > .twb-tree-panel { max-height: 240px; overflow: auto; }
   .twb-split > .twb-card { flex: none; overflow: visible; }
+}
+@container workbench-viewport (max-width: 640px) {
+  .twb-page:has(.twb-doc-split) { overflow: auto; }
+  .twb-page:has(.twb-doc-split) .twb-shell { height: auto; }
+  .twb-page:has(.twb-doc-split) .twb-shell > .twb-card { display: block; flex: none; overflow: visible; }
   .twb-doc-split { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
   .twb-doc-split > .twb-doc-tree { max-height: 240px; }
   .twb-doc-split > .twb-doc-body { overflow: visible; }
@@ -1066,6 +1085,12 @@
 .twb-product-docs-status > .twb-product-doc-list { list-style: none; margin: 0; padding: 0; }
 .twb-product-doc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px 14px; padding: 12px var(--twb-card-pad-x); }
 .twb-product-doc-row + .twb-product-doc-row { border-top: 1px solid var(--twb-border); }
+.twb-review-panel { margin: 16px 0; padding: 12px 0; border-top: 1px solid var(--twb-border); border-bottom: 1px solid var(--twb-border); }
+.twb-review-panel > h3 { margin-top: 0; }
+.twb-review-material { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; }
+.twb-review-material h4 { margin: 12px 0 0; overflow-wrap: anywhere; }
+.twb-review-material pre, .twb-review-document { box-sizing: border-box; width: 100%; max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border: 1px solid var(--twb-border); }
+.twb-review-material label { max-width: 100%; }
 .twb-product-doc-main { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .twb-product-doc-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .twb-product-doc-title small { font-size: 11px; }

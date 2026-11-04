@@ -1,0 +1,125 @@
+import type { StageName, TaskWorkflow, TicketStatus } from '../shared/api.ts'
+
+/** 六阶段固定顺序：新建任务、阶段轨道与详情页共用同一份。 */
+export const STAGE_ORDER: StageName[] = ['analysis', 'requirements', 'design', 'development', 'testing', 'delivery']
+
+/** 阶段名与 host 阶段枚举一一对应；design 统一叫「方案」，与 host 阶段名一致。 */
+export const STAGE_LABEL: Record<StageName, string> = {
+  analysis: '分析', requirements: '需求', design: '方案', development: '开发', testing: '测试', delivery: '交付',
+}
+
+export const STATUS_LABEL: Record<TicketStatus, string> = {
+  CREATED: '已创建', PLANNING: '规划中', READY: '待执行', ASSIGNED: '已分配', IN_PROGRESS: '执行中',
+  BLOCKED: '阻塞', PAUSED: '已暂停', REVIEW: '待验收', COMPLETED: '已完成', FAILED: '失败', CANCELLED: '已取消',
+}
+
+export const NODE_STATUS_LABEL: Record<string, string> = {
+  PASSED: '已完成', IN_PROGRESS: '执行中', RUNNING: '执行中', READY: '待执行', BLOCKED: '阻塞',
+  FAILED: '失败', PENDING: '未开始', IMPORTED: '历史导入', REVIEW: '待验收', CANCELLED: '已取消',
+}
+
+export const KIND_LABEL: Record<string, string> = {
+  requirement: '需求', proposal: '方案', feedback: '反馈', defect: '缺陷', document: '文档', ticket: '任务', text: '文本', run: '运行',
+}
+
+export const REPORT_LABEL: Record<string, string> = {
+  progress: '进展', ready: '待验收', blocked: '受阻', failed: '失败', dropped: '放弃',
+}
+
+const OK_STATUS = ['COMPLETED', 'PASS', 'PASSED', 'SUCCEEDED', 'approved', 'complete']
+const BAD_STATUS = ['FAILED', 'FAIL', 'CANCELLED', 'TIMED_OUT', 'rejected', 'expired', 'missing']
+const WARN_STATUS = ['BLOCKED', 'REVIEW', 'NEEDS_REVIEW', 'INCOMPLETE', 'pending', 'IMPORTED', 'stale']
+const ACTIVE_STATUS = ['IN_PROGRESS', 'RUNNING', 'ASSIGNED', 'DISPATCHING']
+
+/** 唯一的状态色映射：卡片、胶囊、节点、事件都走这一份。 */
+export function statusClass(status: string): string {
+  if (OK_STATUS.includes(status)) return 'ok'
+  if (BAD_STATUS.includes(status)) return 'bad'
+  if (WARN_STATUS.includes(status)) return 'warn'
+  if (ACTIVE_STATUS.includes(status)) return 'active'
+  return 'muted'
+}
+
+function format(value: string | undefined, options: Intl.DateTimeFormatOptions): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false, ...options })
+}
+
+/** 详情、抽屉与事件用完整日期时间。 */
+export function time(value?: string): string {
+  return format(value, {})
+}
+
+/** 看板内的时间统一只留时分秒，避免同一行里出现两种日期格式。 */
+export function clock(value?: string): string {
+  return format(value, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+}
+
+export function duration(value?: number): string {
+  if (!value || value < 1000) return '—'
+  const seconds = Math.round(value / 1000)
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.round(seconds / 60)
+  return minutes < 60 ? `${minutes}m` : `${Math.round(minutes / 60)}h`
+}
+
+const STATUS_PHRASE: Record<TicketStatus, (stage: string, attempt: number) => string> = {
+  CREATED: () => '主控 Agent 已登记任务，等待拆解',
+  PLANNING: stage => `主控 Agent 正在拆解目标，接下来是${stage}`,
+  READY: stage => `等待启动${stage}阶段`,
+  ASSIGNED: stage => `已分派执行 Agent，正在准备${stage}阶段`,
+  IN_PROGRESS: (stage, attempt) => `执行 Agent 正在推进${stage}阶段${attempt > 1 ? ` · 第 ${attempt} 次尝试` : ''}`,
+  BLOCKED: stage => `${stage}阶段被阻塞，需要你处理`,
+  PAUSED: stage => `${stage}阶段已暂停，等你恢复`,
+  REVIEW: stage => `${stage}阶段已交付，等你验收`,
+  COMPLETED: () => '任务已完成，没有待办',
+  FAILED: stage => `${stage}阶段执行失败，等待重试或终止`,
+  CANCELLED: () => '任务已取消',
+}
+
+/**
+ * 中栏第一行的第三人称状态句：回答「现在谁在做什么、卡在哪」，
+ * 不让用户从状态码和颜色里自己推。
+ */
+export function statusPhrase(status: TicketStatus, stageLabel: string, attempt: number): string {
+  return STATUS_PHRASE[status](stageLabel, attempt)
+}
+
+/**
+ * 任务类型不是独立字段：由 Ticket.kind 与当前阶段共同表达。
+ * 「问题转需求」「需求审核」「开发」「测试」都由这一处派生，列表和详情共用。
+ */
+export function taskTypeLabel(task: TaskWorkflow): string {
+  const { kind, status, stage } = task.ticket
+  if (kind === 'bug') return '缺陷修复'
+  if (status === 'REVIEW') {
+    if (stage === 'requirements') return '需求审核'
+    if (stage === 'design') return '方案审核'
+    if (stage === 'testing') return '测试验收'
+    if (stage === 'delivery') return '交付验收'
+    if (stage === 'development') return '开发验收'
+    return '分析验收'
+  }
+  if (stage === 'analysis') return kind === 'analysis' ? '问题转需求' : '需求分析'
+  if (stage === 'requirements') return '需求编写'
+  if (stage === 'design') return '方案设计'
+  if (stage === 'development') return '开发'
+  if (stage === 'testing') return '测试'
+  return '交付'
+}
+
+/** 一张卡只回答一件事：现在该做什么、做完会发生什么。 */
+export function advanceHint(task: TaskWorkflow): string {
+  const status = task.ticket.status
+  if (status === 'CREATED' || status === 'PLANNING') return '主控 Agent 正在拆解目标并排出阶段，先不用操作。'
+  if (status === 'READY') return '点上面的主按钮，把当前阶段交给执行 Agent；不需要你先写方案。'
+  if (status === 'ASSIGNED') return '执行 Agent 已分派，正在准备会话；稍等几秒会自动开始。'
+  if (status === 'IN_PROGRESS') return '执行 Agent 正在推进当前阶段。完成后会停下来等你验收，不会直接算任务完成。'
+  if (status === 'REVIEW') return '先核对交付物和验收标准。通过后进入下一阶段；不通过会退回执行，Ticket 不变。'
+  if (status === 'BLOCKED') return '先处理阻塞原因或补充上下文，再重试。重试只新建 Session，不会新建业务任务。'
+  if (status === 'PAUSED') return '任务已暂停。恢复后从当前阶段继续，不会重头再来。'
+  if (status === 'FAILED') return '执行失败。可以重试当前阶段，或终止任务并保留执行记录。'
+  if (status === 'COMPLETED') return '任务已验收完成。可以打开完整记录查看每个 Session 的成果与证据。'
+  return '任务已取消，执行记录仍保留可查。'
+}

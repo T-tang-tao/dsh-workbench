@@ -83,7 +83,7 @@ export function Dashboard({ store, state, navigate }: Pick<ModuleProps, 'store' 
     ...(summary.highRiskUncovered > 0 ? [{ label: `${summary.highRiskUncovered} 条高风险需求未覆盖用例`, page: 'requirements' as SectionId }] : []),
     ...(summary.openDefects > 0 ? [{ label: `${summary.openDefects} 个缺陷未关闭`, page: 'defects' as SectionId }] : []),
     ...((summary.pendingReviews ?? 0) > 0 ? [{ label: `${summary.pendingReviews} 个功能用例待评审`, page: 'cases' as SectionId, review: true }] : []),
-    ...((summary.openFeedback ?? 0) > 0 ? [{ label: `${summary.openFeedback} 条问题反馈待处理`, page: 'feedback' as SectionId }] : []),
+    ...((summary.openFeedback ?? 0) > 0 ? [{ label: `${summary.openFeedback} 条 Issues 待处理`, page: 'feedback' as SectionId }] : []),
     ...((summary.openProposals ?? 0) > 0 ? [{ label: `${summary.openProposals} 份技术方案待定稿`, page: 'proposals' as SectionId }] : []),
   ] : []
 

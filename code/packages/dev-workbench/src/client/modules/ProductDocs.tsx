@@ -16,8 +16,8 @@ export const PRODUCT_DOC_SECTIONS: readonly string[] = [
 export const PRODUCT_DOC_FORBIDDEN_WORDS: readonly string[] = ['友好', '合理', '尽量', '等等', '若干', '尽快', 'TODO', '待补']
 /** 模板在插件包内的固定路径；产品文档只按它落地，不在页面里另存一份骨架。 */
 export const PRODUCT_DOC_TEMPLATE = 'packages/dev-workbench/templates/docs/product-document.md'
-/** 状态文案取规格口径（PD1 待补、PD7 待同步、error 不合规、draft 待确认、active 已确认）；页面不再展示状态徽标，这层措辞只给交接与测试共用。 */
-const PRODUCT_DOC_STATE_LABELS: Record<ProductDocsState, string> = { missing: '待补', invalid: '不合规', draft: '待确认', stale: '待同步', ok: '已确认' }
+/** 机检状态不代表针对某条需求的人工确认。 */
+const PRODUCT_DOC_STATE_LABELS: Record<ProductDocsState, string> = { missing: '待补', invalid: '不合规', draft: '草稿', stale: '待同步', ok: '机检通过' }
 const PRODUCT_DOC_STATE_ORDER: Record<ProductDocsState, number> = { missing: 0, invalid: 1, stale: 2, draft: 3, ok: 4 }
 
 export function productDocStateLabel(state: ProductDocsState): string {

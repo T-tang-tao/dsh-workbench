@@ -11,7 +11,7 @@ const ACTIVE = new Set(['queued', 'starting', 'running', 'cancelling'])
 export const TODO_SECTION: Record<string, SectionId> = { feedback: 'feedback', defect: 'defects', proposal: 'proposals', cases: 'cases' }
 /** 待办来源对应的列表视图。 */
 export const TODO_VIEW: Record<string, string> = { feedback: 'feedback', defect: 'defects', proposal: 'proposals', cases: 'functional' }
-const TODO_STATUS: Record<string, string> = { pending: '待处理', open: '待处理', new: '新建', reopened: '重新打开', analyzing: '分析中', draft: '草稿', accepted: '已采纳', 'in-progress': '处理中', confirmed: '已确认' }
+const TODO_STATUS: Record<string, string> = { pending: '待处理', open: '待处理', new: '新建', reopened: '重新打开', draft: '草稿', accepted: '已采纳', 'in-progress': '处理中', confirmed: '已确认' }
 
 function todoStatus(value: string): string { return TODO_STATUS[value.trim().toLowerCase()] || value || '未知状态' }
 
@@ -116,7 +116,7 @@ function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'sto
         <Metric label="高风险需求未覆盖" value={summary?.highRiskUncovered === null || summary?.highRiskUncovered === undefined ? <Unknown /> : summary.highRiskUncovered} note="高风险、未覆盖" tone={metricTone(summary?.highRiskUncovered, 'red')} />
         <Metric label="未关闭缺陷" value={summary?.openDefects === null || summary?.openDefects === undefined ? <Unknown /> : summary.openDefects} note="待处理" tone={metricTone(summary?.openDefects, 'red')} />
         <Metric label="待评审功能用例" value={summary?.pendingReviews === null || summary?.pendingReviews === undefined ? <Unknown /> : summary.pendingReviews} note="待评审" tone={metricTone(summary?.pendingReviews, 'amber')} />
-        <Metric label="打开的问题反馈" value={summary?.openFeedback === null || summary?.openFeedback === undefined ? <Unknown /> : summary.openFeedback} note="待处理或分析中" tone={metricTone(summary?.openFeedback, 'amber')} />
+        <Metric label="待处理 Issues" value={summary?.openFeedback === null || summary?.openFeedback === undefined ? <Unknown /> : summary.openFeedback} note="待处理" tone={metricTone(summary?.openFeedback, 'amber')} />
       </section>
     </section>
 
@@ -147,7 +147,7 @@ function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'sto
         <div><h2><TriangleAlert size={18} />待处理事项 ({todos.length})</h2></div>
       </div>
       {!todos.length
-        ? <Empty title="目前没有待处理事项"><p>当前没有需要处理的问题反馈、缺陷、方案或待评审用例。</p></Empty>
+        ? <Empty title="目前没有待处理事项"><p>当前没有需要处理的 Issues、缺陷、方案或待评审用例。</p></Empty>
         : <div className="twb-table-scroll"><table><thead><tr><th>事项</th><th>来源模块</th><th>所属项目</th><th>状态</th><th>优先级</th><th>更新时间</th><th>操作</th></tr></thead><tbody>{todos.map(todo => <tr key={`${todo.projectId}:${todo.id}`}>
           <td><button className="twb-link" onClick={() => openTodo(todo)}>{todo.title || '未命名事项'}</button><details className="twb-identity"><summary>事项信息</summary><code>{todo.id}</code>{todo.module && <code>{todo.module}</code>}</details></td>
           <td><Badge tone="gray">{todo.sourceLabel || todo.source}</Badge></td>

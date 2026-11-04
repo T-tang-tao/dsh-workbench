@@ -1,0 +1,314 @@
+import React, { useEffect, useState, useSyncExternalStore } from 'react'
+import type {
+  ApprovalView, AssignmentView, DeliverableView, EvalView, EventView, MandateView, PolicyView, ReportView, TicketDetailView,
+} from '../shared/api.ts'
+import type { SuperagentStore } from './store.ts'
+import type { SuperagentServices } from './session.ts'
+import { REPORT_LABEL, STAGE_LABEL, STATUS_LABEL, statusClass, time } from './labels.ts'
+
+function useSnapshot(store: SuperagentStore) {
+  return useSyncExternalStore(store.subscribe, () => store.snapshot())
+}
+
+/** 完整记录抽屉：看板只回答「下一步」，五个 tab 的细节都在这里。 */
+export function TicketModal({ store, services, ticketId, onClose }: {
+  store: SuperagentStore
+  services: SuperagentServices
+  ticketId: string
+  onClose: () => void
+}) {
+  const snap = useSnapshot(store)
+  const [tab, setTab] = useState<'overview' | 'execution' | 'evidence' | 'permissions' | 'events'>('overview')
+  const [decisionNote, setDecisionNote] = useState('')
+  const [failReason, setFailReason] = useState('')
+
+  useEffect(() => { void store.select(ticketId) }, [store, ticketId])
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+  useEffect(() => { setTab('overview') }, [ticketId])
+
+  const detail = snap.detail?.ticket.ticketId === ticketId ? snap.detail : undefined
+  return (
+    <div className="sa-modal-backdrop" role="presentation" onMouseDown={onClose}>
+      <div className="sa-modal" role="dialog" aria-modal="true" aria-label="任务详情" onMouseDown={event => event.stopPropagation()}>
+        <button className="sa-modal-close" onClick={onClose} aria-label="关闭">×</button>
+        {!detail && <p className="sa-empty">读取任务详情…</p>}
+        {detail && (
+          <TicketDetail
+            detail={detail}
+            tab={tab}
+            setTab={setTab}
+            decisionNote={decisionNote}
+            setDecisionNote={setDecisionNote}
+            failReason={failReason}
+            setFailReason={setFailReason}
+            store={store}
+            services={services}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, failReason, setFailReason, store, services }: {
+  detail: TicketDetailView
+  tab: 'overview' | 'execution' | 'evidence' | 'permissions' | 'events'
+  setTab: (tab: 'overview' | 'execution' | 'evidence' | 'permissions' | 'events') => void
+  decisionNote: string
+  setDecisionNote: (value: string) => void
+  failReason: string
+  setFailReason: (value: string) => void
+  store: SuperagentStore
+  services: SuperagentServices
+}) {
+  const { ticket } = detail
+  const pendingApprovals = detail.approvals.filter(approval => approval.status === 'pending')
+  const openSession = (sessionId?: string): void => { if (sessionId) services.openConversation(sessionId) }
+  const act = (name: 'start' | 'continue' | 'pause' | 'resume' | 'cancel'): void => { void store.action(name, ticket.ticketId) }
+
+  return (
+    <>
+      <header className="sa-detail-head">
+        <div>
+          <p className="sa-eyebrow">{ticket.ticketId} · {ticket.projectId}</p>
+          <h2>{ticket.title}</h2>
+          <p className="sa-meta">
+            <em className={`sa-status ${statusClass(ticket.status)}`}>{STATUS_LABEL[ticket.status]}</em>
+            <span>阶段 {STAGE_LABEL[ticket.stage]}</span>
+            <span>尝试 {ticket.attempt}/{ticket.maxAttempts}</span>
+            <span>更新 {time(ticket.updatedAt)}</span>
+          </p>
+        </div>
+        <div className="sa-detail-actions">
+          {ticket.status === 'READY' && <button className="sa-btn primary" onClick={() => act('start')}>开始执行</button>}
+          {/* 验收只有「验收决策」四态一个入口；这里只负责把人带到那里。 */}
+          {ticket.status === 'REVIEW' && (
+            <button
+              className="sa-btn primary"
+              onClick={() => {
+                setTab('overview')
+                window.setTimeout(() => document.querySelector('.sa-decide')?.scrollIntoView({ block: 'center' }), 0)
+              }}
+            >
+              去验收
+            </button>
+          )}
+          {ticket.status === 'PAUSED' && <button className="sa-btn" onClick={() => act('resume')}>恢复</button>}
+          {['ASSIGNED', 'IN_PROGRESS'].includes(ticket.status) && <button className="sa-btn" onClick={() => act('pause')}>暂停</button>}
+          {!['COMPLETED', 'FAILED', 'CANCELLED'].includes(ticket.status) && <button className="sa-btn danger" onClick={() => act('cancel')}>取消</button>}
+        </div>
+      </header>
+
+      {ticket.blockedReason && <p className="sa-banner">{ticket.blockedReason}</p>}
+
+      {pendingApprovals.length > 0 && (
+        <section className="sa-approval">
+          <h3>待审批（{pendingApprovals.length}）</h3>
+          {pendingApprovals.map(approval => (
+            <div className="sa-approval-row" key={approval.approvalId}>
+              <span><strong>{approval.tool}</strong> {approval.reason}</span>
+              <span className="sa-approval-actions">
+                <button className="sa-btn small" onClick={() => void store.decideApproval(ticket.ticketId, approval.approvalId, true, 'once')}>批准一次</button>
+                <button className="sa-btn small" onClick={() => void store.decideApproval(ticket.ticketId, approval.approvalId, true, 'session')}>批准本会话</button>
+                <button className="sa-btn small" onClick={() => void store.decideApproval(ticket.ticketId, approval.approvalId, true, 'ticket')}>批准本任务</button>
+                <button className="sa-btn small danger" onClick={() => void store.decideApproval(ticket.ticketId, approval.approvalId, false, 'once')}>拒绝</button>
+              </span>
+            </div>
+          ))}
+        </section>
+      )}
+
+      <nav className="sa-tabs">
+        {(['overview', 'execution', 'evidence', 'permissions', 'events'] as const).map(key => (
+          <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
+            {{ overview: '概览', execution: '执行', evidence: '证据', permissions: '权限', events: '事件' }[key]}
+          </button>
+        ))}
+      </nav>
+
+      {tab === 'overview' && <Overview detail={detail} decisionNote={decisionNote} setDecisionNote={setDecisionNote} failReason={failReason} setFailReason={setFailReason} store={store} />}
+      {tab === 'execution' && <Execution assignments={detail.assignments} openSession={openSession} />}
+      {tab === 'evidence' && <Evidence reports={detail.reports} evalView={detail.eval} deliverables={detail.deliverables} />}
+      {tab === 'permissions' && <Permissions policy={detail.policy} mandates={detail.mandates} approvals={detail.approvals} />}
+      {tab === 'events' && <Events events={detail.events} />}
+    </>
+  )
+}
+
+function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailReason, store }: {
+  detail: TicketDetailView
+  decisionNote: string
+  setDecisionNote: (value: string) => void
+  failReason: string
+  setFailReason: (value: string) => void
+  store: SuperagentStore
+}) {
+  const { ticket } = detail
+  return (
+    <div className="sa-pane">
+      <section className="sa-block">
+        <h3>目标</h3>
+        <p className="sa-goal">{ticket.goal}</p>
+        {ticket.links.length > 0 && <p className="sa-links">关联：{ticket.links.map(link => `${link.kind}:${link.title || link.id}`).join('；')}</p>}
+      </section>
+      <section className="sa-block">
+        <h3>阶段</h3>
+        <ol className="sa-stages">
+          {ticket.stages.map(stage => (
+            <li key={stage.name} className={`sa-stage ${statusClass(stage.status)}`}>
+              <strong>{STAGE_LABEL[stage.name]}</strong>
+              <span>{stage.status}</span>
+            </li>
+          ))}
+        </ol>
+      </section>
+      <section className="sa-block">
+        <h3>验收标准</h3>
+        {ticket.acceptance.length === 0 && <p className="sa-empty">未填写验收标准；缺少验收证据的任务无法通过验收。</p>}
+        <ul className="sa-ac">
+          {ticket.acceptance.map(item => <li key={item.acId}><code>{item.acId}</code> {item.text}</li>)}
+        </ul>
+      </section>
+      {ticket.status === 'REVIEW' && (
+        <section className="sa-block sa-decide">
+          <h3>验收决策</h3>
+          <input className="sa-input" value={decisionNote} onChange={event => setDecisionNote(event.target.value)} placeholder="验收备注（可选）" />
+          <div className="sa-row">
+            <button className="sa-btn primary" onClick={() => void store.decide(ticket.ticketId, 'PASS', decisionNote)}>通过</button>
+            <button className="sa-btn" onClick={() => void store.decide(ticket.ticketId, 'NEEDS_REVIEW', decisionNote)}>需要人工复核</button>
+            <button className="sa-btn" onClick={() => void store.decide(ticket.ticketId, 'INCOMPLETE', decisionNote)}>不完整，退回</button>
+            <button className="sa-btn danger" onClick={() => void store.decide(ticket.ticketId, 'FAIL', decisionNote)}>不通过</button>
+          </div>
+        </section>
+      )}
+      {['BLOCKED', 'REVIEW'].includes(ticket.status) && (
+        <section className="sa-block">
+          <h3>重试</h3>
+          <div className="sa-row">
+            <button className="sa-btn" onClick={() => void store.retry(ticket.ticketId, 'new-session')}>同 Agent 新会话</button>
+            <button className="sa-btn" onClick={() => void store.retry(ticket.ticketId, 'reassign')}>重新分配 Agent</button>
+          </div>
+        </section>
+      )}
+      {ticket.status === 'PAUSED' && (
+        <section className="sa-block">
+          <h3>恢复执行</h3>
+          <div className="sa-row">
+            <button className="sa-btn" onClick={() => void store.retry(ticket.ticketId, 'resume')}>继续原会话</button>
+          </div>
+        </section>
+      )}
+      {!['COMPLETED', 'FAILED', 'CANCELLED'].includes(ticket.status) && (
+        <section className="sa-block">
+          <h3>终止任务</h3>
+          <div className="sa-row">
+            <input className="sa-input" value={failReason} onChange={event => setFailReason(event.target.value)} placeholder="失败原因（必填）" />
+            <button className="sa-btn danger" disabled={!failReason.trim()} onClick={() => void store.fail(ticket.ticketId, failReason.trim())}>标记失败</button>
+          </div>
+        </section>
+      )}
+    </div>
+  )
+}
+
+function Execution({ assignments, openSession }: { assignments: AssignmentView[]; openSession: (sessionId?: string) => void }) {
+  if (assignments.length === 0) return <p className="sa-empty">尚未产生任务分配。</p>
+  return (
+    <div className="sa-pane">
+      {assignments.map(assignment => (
+        <section className="sa-block" key={assignment.assignmentId}>
+          <h3>{assignment.assignmentId} <em className={`sa-status ${statusClass(assignment.status)}`}>{assignment.status}</em></h3>
+          <p className="sa-meta"><span>Agent {assignment.agentId}</span><span>阶段 {STAGE_LABEL[assignment.stage]}</span><span>第 {assignment.attempt} 次</span></p>
+          <p className="sa-instruction">{assignment.instruction}</p>
+          <ul className="sa-sessions">
+            {assignment.sessionIds.map(sessionId => (
+              <li key={sessionId}>
+                <code>{sessionId}</code>
+                {sessionId === assignment.currentSessionId && <em>当前</em>}
+                <button className="sa-link" onClick={() => openSession(sessionId)}>打开会话</button>
+              </li>
+            ))}
+          </ul>
+          {assignment.endReason && <p className="sa-meta">结束原因：{assignment.endReason}</p>}
+        </section>
+      ))}
+    </div>
+  )
+}
+
+function Evidence({ reports, evalView, deliverables }: { reports: ReportView[]; evalView?: EvalView; deliverables: DeliverableView[] }) {
+  return (
+    <div className="sa-pane">
+      {evalView && (
+        <section className="sa-block">
+          <h3>验收检查 <em className={`sa-status ${statusClass(evalView.gate)}`}>{evalView.gate}</em></h3>
+          <p>{evalView.summary}</p>
+          <ul className="sa-checks">
+            {evalView.checks.map(check => <li key={check.name} className={check.ok ? 'ok' : 'bad'}>{check.ok ? '通过' : '未通过'} · {check.name}：{check.detail}</li>)}
+          </ul>
+        </section>
+      )}
+      {reports.length === 0 && <p className="sa-empty">还没有 Agent 汇报。Agent 必须调用 dsh_superagent_report 且附验收证据。</p>}
+      {reports.map(report => (
+        <section className="sa-block" key={report.reportId}>
+          <h3>{REPORT_LABEL[report.state] ?? report.state} <span className="sa-meta">{time(report.createdAt)}</span></h3>
+          <p>{report.summary}</p>
+          {report.evidence.length > 0 && (
+            <ul className="sa-evidence">
+              {report.evidence.map((item, index) => <li key={`${item.acId}-${index}`}><code>{item.acId}</code> {item.kind}: {item.locator} {item.note}</li>)}
+            </ul>
+          )}
+          {report.unresolved.length > 0 && <p className="sa-warn">未解决：{report.unresolved.join('；')}</p>}
+          {report.humanAction && <p>需要人工：{report.humanAction}</p>}
+        </section>
+      ))}
+      {deliverables.length > 0 && (
+        <section className="sa-block">
+          <h3>成果</h3>
+          <ul>{deliverables.map(item => <li key={item.deliverableId}>{item.name} <span className="sa-meta">{item.kind}{item.path ? ` · ${item.path}` : ''} · v{item.version}</span></li>)}</ul>
+        </section>
+      )}
+    </div>
+  )
+}
+
+function Permissions({ policy, mandates, approvals }: { policy?: PolicyView; mandates: MandateView[]; approvals: ApprovalView[] }) {
+  return (
+    <div className="sa-pane">
+      {policy && (
+        <section className="sa-block">
+          <h3>任务策略</h3>
+          <p className="sa-meta"><span>上限 {policy.permissionCeiling}</span><span>版本 {policy.version}</span><span>网络 {policy.network ? '允许' : '禁止'}</span></p>
+          <p>可写路径：{policy.writes.join('；') || '无'}</p>
+          <p>禁止工具：{policy.deniedTools.join('、') || '无'}</p>
+        </section>
+      )}
+      <section className="sa-block">
+        <h3>授权（Mandate）</h3>
+        {mandates.length === 0 ? <p className="sa-empty">没有额外授权。</p> : (
+          <ul>{mandates.map(item => <li key={item.mandateId}>{item.scope} · {item.operation} · {item.revokedAt ? '已撤销' : item.expiresAt ? `至 ${time(item.expiresAt)}` : '有效'}</li>)}</ul>
+        )}
+      </section>
+      <section className="sa-block">
+        <h3>审批记录</h3>
+        {approvals.length === 0 ? <p className="sa-empty">没有审批记录。</p> : (
+          <ul>{approvals.map(item => <li key={item.approvalId}>{time(item.createdAt)} · {item.tool} · <em className={`sa-status ${statusClass(item.status)}`}>{item.status}</em> · {item.reason}</li>)}</ul>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function Events({ events }: { events: EventView[] }) {
+  return (
+    <div className="sa-pane">
+      <ul className="sa-events">
+        {events.map(event => <li key={event.eventId}><span>{time(event.at)}</span> <code>{event.type}</code> {event.message}</li>)}
+      </ul>
+    </div>
+  )
+}

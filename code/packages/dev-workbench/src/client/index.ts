@@ -15,6 +15,7 @@ import { WorkbenchStore } from './store.js'
 import { domains, domainDefinition, domainOf, firstSection, legacyPanels, legacyTarget, sidebarDomains, type DomainId, type SectionId } from './navigation.js'
 import type { WorkbenchConfig } from './modules/ConnectionSettings.js'
 import { ProjectInitPanel } from './modules/ProjectInitPanel.js'
+import type { SuperagentTaskHandoff } from './agent.js'
 import styles from './styles.css'
 
 /** The namespace is mounted before its own dependency scope can activate. */
@@ -43,7 +44,21 @@ export function apply(ctx: Context): void {
       store.setSection(section)
       scoped.layout.selectPanel(domain.key as PanelKey)
     }
-    const agentServices = { workspaces: scoped.workspaces, sessions: scoped.sessions, uiWorkspace: scoped.uiWorkspace }
+    const agentServices = {
+      workspaces: scoped.workspaces,
+      sessions: scoped.sessions,
+      uiWorkspace: scoped.uiWorkspace,
+      // SuperAgent is optional: the workbench reads its handoff service lazily and
+      // falls back to a specialist session when the plugin is not installed.
+      get superagentHandoff(): SuperagentTaskHandoff | undefined {
+        try {
+          const registry = scoped as unknown as { get(name: string, strict?: boolean): unknown }
+          return registry.get('superagent.handoff', false) as SuperagentTaskHandoff | undefined
+        } catch {
+          return undefined
+        }
+      },
+    }
     const projectInitTabId = '@dev-dsh/workbench/project-init'
     const projectInitTabKind = 'dev-workbench-project-init'
     // 右栏是可选的会话增强；能力缺失或目标会话尚未 mint 时，主工作台和原生会话仍能继续。

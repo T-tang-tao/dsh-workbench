@@ -773,6 +773,7 @@ def _plan_actions(draft: dict, detection: dict) -> dict:
                   draft["projectRootRelative"] + "/AGENTS.md"]
         if draft["acquisition"] == "empty":
             create.append(draft["projectRootRelative"] + "/code")
+            create.append(draft["projectRootRelative"] + "/code/docs/architecture.md")
         if draft["acquisition"] == "clone":
             clone = draft["remoteUrl"]
         if draft["workspaceGit"] == "init":
@@ -1337,6 +1338,16 @@ def _execute_project_init_locked(workspace, payload):
             (stage / "code").mkdir(parents=True, exist_ok=True)
             (stage / "code" / "README.md").write_text(
                 f"# {draft['name']}\n\n在此放置项目源码与工程规则。\n", encoding="utf-8")
+            architecture = _template_text("docs/engineering-architecture.md", {
+                "PROJECT_NAME": draft["name"], "ASSETS_DIR": assets_dir.name,
+                "TODAY": datetime.now(timezone.utc).date().isoformat(),
+            })
+            if architecture is None:
+                warnings.append("缺少工程架构模板 docs/engineering-architecture.md，未生成工程导航")
+            else:
+                docs_dir = stage / "code" / "docs"
+                docs_dir.mkdir(parents=True, exist_ok=True)
+                (docs_dir / "architecture.md").write_text(architecture, encoding="utf-8")
             source_status = "代码目录为空，等待工程师放入源码"
         elif draft["acquisition"] == "local-existing":
             source_status = f"引用本地已有代码：{draft['localCodePath']}"

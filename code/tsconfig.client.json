@@ -3,6 +3,9 @@
   "references": [
     {
       "path": "packages/dev-workbench/tsconfig.client.json"
+    },
+    {
+      "path": "packages/superagent/tsconfig.client.json"
     }
   ],
   "extends": "./tsconfig.base.json"

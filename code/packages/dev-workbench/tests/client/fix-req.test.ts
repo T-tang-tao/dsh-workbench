@@ -47,6 +47,15 @@ const renderRequirements = (requirements: RequirementRow[], modules: ModuleRow[]
   store: fakeStore(filter), state: fakeState({ requirements, modules, functionalCases: [], changes: [] }), navigate: () => {}, onAgent: () => {},
 } as unknown as ModuleProps))
 
+describe('需求关联测试入口', () => {
+  it('keeps preparation disabled even for linked cases until versioned evidence is available', () => {
+    const html = renderRequirements([requirementRow({ id: 'REQ-1', status: 'active', caseIds: ['CASE-1'] })], [])
+    expect(html).toMatch(/<button disabled=""[^>]*>准备关联用例执行<\/button>/)
+    expect(html).toContain('用例评审版本证据尚未接入')
+    expect(html).toContain('不需要开发的需求仍须核验用例评审版本')
+  })
+})
+
 describe('方案审阅交接 prompt（FB-20261031-011）', () => {
   const proposal = { preset: 'requirement-engineer', proposal: true, mode: 'create', moduleId: 'auth', intent: '把登录失败提示改清楚', objective: '审阅方案：针对登录失败提示，判定应新增模块还是迭代现有模块，产出实施计划与影响范围', sources: [], expected: [] } as unknown as AgentContext
   it('只读审阅不出现「写作模式：新建需求」，改说只读审阅并保留方案依据原文', () => {
@@ -104,31 +113,64 @@ describe('产品文档显示名（FB-026 相邻：缺 H1 的文档不再全部�
   })
 })
 
-describe('问题反馈页（FB-059 / FB-060 / FB-069）', () => {
+describe('Issues 页（FB-059 / FB-060 / FB-069）', () => {
   it('状态下拉只表达意向，未确认前不出现保存/取消，也不直接写库', () => {
     const text = renderToStaticMarkup(React.createElement(Feedback, {
       store: fakeStore(blankFilter), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1' })], modules: [moduleRow({ id: 'auth', requirements: 1 })] }), navigate: () => {}, onAgent: () => {},
     } as unknown as ModuleProps))
-    expect(text).toContain('aria-label="选择反馈 FB-1 的新状态"')
+    expect(text).toContain('aria-label="选择 Issue FB-1 的新状态"')
     expect(text).not.toContain('保存状态')
-    expect(text).not.toContain('取消反馈 FB-1 状态修改')
+    expect(text).not.toContain('取消 Issue FB-1 状态修改')
   })
-  it('空态分「尚无使用反馈」与「筛选无匹配」两种，只有前者给新建入口', () => {
+  it('空态分「尚无 Issues」与「筛选无匹配」两种，只有前者给新建入口', () => {
     const empty = renderToStaticMarkup(React.createElement(Feedback, {
       store: fakeStore(blankFilter), state: fakeState({ feedback: [], modules: [] }), navigate: () => {}, onAgent: () => {},
     } as unknown as ModuleProps))
-    expect(empty).toContain('尚无使用反馈')
-    expect(empty).toContain('记录第一条反馈')
+    expect(empty).toContain('尚无 Issues')
+    expect(empty).toContain('记录第一条 Issue')
     const noMatch = renderToStaticMarkup(React.createElement(Feedback, {
       store: fakeStore({ ...blankFilter, query: 'zzz' }), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1' })], modules: [] }), navigate: () => {}, onAgent: () => {},
     } as unknown as ModuleProps))
-    expect(noMatch).toContain('当前筛选没有匹配反馈')
-    expect(noMatch).not.toContain('记录第一条反馈')
+    expect(noMatch).toContain('当前筛选没有匹配 Issue')
+    expect(noMatch).not.toContain('记录第一条 Issue')
   })
-  it('未分组反馈交给需求 Agent 时不再猜目标模块', () => {
+  it('Issue 未分组时交给需求 Agent 仍不猜目标模块', () => {
     const source = readFileSync(new URL('../../src/client/modules/Feedback.tsx', import.meta.url), 'utf8')
     expect(source).toContain("moduleId: item.module || ''")
     expect(source).not.toContain('modules[0]?.id')
+  })
+  it('状态只保留三态，旧 analyzing 按待处理展示', () => {
+    const text = renderToStaticMarkup(React.createElement(Feedback, {
+      store: fakeStore(blankFilter), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1', status: 'analyzing' })], modules: [] }), navigate: () => {}, onAgent: () => {},
+    } as unknown as ModuleProps))
+    expect(text).toContain('待处理')
+    expect(text).not.toContain('分析中')
+    expect(text).toContain('value="open"')
+    expect(text).toContain('value="converted"')
+    expect(text).toContain('value="closed"')
+    expect(text).not.toContain('value="analyzing"')
+  })
+  it('已转需求、已关闭和已关联需求的 Issue 不再提供转需求按钮', () => {
+    for (const item of [
+      feedbackRow({ id: 'FB-1', status: 'converted' }),
+      feedbackRow({ id: 'FB-2', status: 'closed' }),
+      feedbackRow({ id: 'FB-3', status: 'open', linkedRequirementId: 'REQ-1' }),
+    ]) {
+      const text = renderToStaticMarkup(React.createElement(Feedback, {
+        store: fakeStore(blankFilter), state: fakeState({ feedback: [item], modules: [] }), navigate: () => {}, onAgent: () => {},
+      } as unknown as ModuleProps))
+      expect(text).not.toContain('转为需求任务')
+    }
+  })
+  it('Issues 只保留转需求入口，并提供仅 UI 的 GitHub 占位', () => {
+    const text = renderToStaticMarkup(React.createElement(Feedback, {
+      store: fakeStore(blankFilter), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1' })], modules: [] }), navigate: () => {}, onAgent: () => {},
+    } as unknown as ModuleProps))
+    expect(text).toContain('转为需求任务')
+    expect(text).not.toContain('方案审阅')
+    expect(text).toContain('GitHub Issues')
+    expect(text).toContain('未连接')
+    expect(text).toMatch(/<button[^>]*disabled=""[^>]*>.*连接 GitHub/s)
   })
 })
 

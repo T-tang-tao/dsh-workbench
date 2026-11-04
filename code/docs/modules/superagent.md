@@ -1,0 +1,687 @@
+---
+title: SuperAgent 智能任务编排规格
+type: module-spec
+created: 2026-11-03
+updated: 2026-11-03
+status: active
+---
+
+# SuperAgent 智能任务编排
+
+> 本文是 `dsh-workbench-superagent` 插件的行为与边界规格。项目、需求、方案、测试和证据的权威来源仍是[开发工作台](workbench.md)；两者关系以本文第 2 节和 `workbench.md` 的「独立 SuperAgent 编排边界」为准。实现状态以[实施进度](../implementation-progress.md)中的证据为准，不能从规格文本推断功能已验收。
+
+## 1. 定位
+
+SuperAgent 是开发工作台的伴生插件，提供任务编排与执行机制，不是普通专业 Agent，也不替代主控 Agent：
+
+- 主控 Agent 理解用户目标、判断是否建单、制定计划、选择 Agent、跟踪与汇总。
+- Ticket 管理「要完成的工作」，Assignment 管理「一次分配」，Session 管理「一次 Agent 执行」，Eval 管理「结果是否被接受」，Policy/Mandate 管理「允许做什么」。
+- Ticket 生命周期独立于 DSH Session；Session 结束不代表 Ticket 完成；重试在同一 Ticket 下追加 Assignment/Session。
+
+首期只做单 Worker、串行阶段、人工确认关键决策的闭环；并行多 Agent、动态 Agent、定时/外部事件触发不在首期。
+
+## 2. 与开发工作台的组织关系
+
+### 2.1 一个产品模块，两个插件包
+
+```text
+code/packages/
+  dev-workbench/     dsh-dev-workbench        项目、需求、方案、测试、证据与业务页面
+  superagent/        dsh-workbench-superagent Ticket、Assignment、Session、Eval、Policy 与智能任务页面
+```
+
+- 产品上，智能任务编排是开发工作台的一个模块；工程上，它是独立插件包，单独构建、单独打包、单独启停。
+- 两个包共享同一仓库、同一 pnpm workspace、同一套构建与打包脚本；不共享 storage domain，不共享 React 组件。
+- `dsh-workbench-superagent` 不声明对 `dsh-dev-workbench` 的硬 peer 依赖；运行期通过 `ctx.get('testWorkbench')` 探测。
+
+### 2.2 依赖方向
+
+```text
+superagent client ──remote.superagent──► superagent host
+superagent host   ──WorkbenchPort──────► workbench host 公开方法
+workbench host    ──✗──► superagent
+workbench client  ──✗──► superagent
+```
+
+- SuperAgent 只调用 Workbench 公开的只读查询：`workspace`、`project`、`assets`、`history`、`task`。
+- 不读 `requirements.yaml`、`proposals.yaml`、测试归档文件；避免绕过 Workbench 的缓存、版本和口径。
+- Workbench 不 import SuperAgent，不在 Workbench 页面里硬编码智能任务入口。
+- P2 若在 Workbench 页面增加“创建智能任务”按钮，通过可选 `remote.superagent` 桥接，仍不产生编译期依赖。
+
+### 2.3 数据边界
+
+- Workbench 仍是项目、需求、方案、测试运行和证据的权威。
+- SuperAgent 账本只保存 `projectId`、来源资产 ID、快照摘要和本插件自己的任务/执行/审批数据。
+- 不复制资产正文作为权威数据；资产变更后以 Workbench 当前值为准，历史 Ticket 保留当时摘要并标记“关联可能已变化”。
+- 不建立跨插件外键；资产被删除时 Ticket 显示关联失效，历史记录仍可查看。
+
+### 2.4 页面边界
+
+- 左导航独立入口「智能任务」（id `superagent`，order `-5`），位于工作台五个业务域之后、平台入口之前。
+- 不注册到 Workbench 的 domain 列表，不修改 Workbench 现有导航、页面和 `开发任务` 只读派生视图。
+- 需要跳转时使用宿主 `layout.selectPanel`；执行会话使用 `uiWorkspace.openSession`。
+
+### 2.5 降级
+
+Workbench 未安装、未启用或查询失败时：
+
+- 页面显示“未启用开发工作台”，禁用创建、派发、导入资产；历史 Ticket 只读。
+- 不直接读文件系统兜底，不伪造项目列表，不把默认项目当作用户选择。
+- 已创建的 Ticket 保持原状态；派发前重新校验项目，失败则 `BLOCKED` 并记录原因。
+
+## 3. 术语与数据对象
+
+| 对象 | 职责 | 关键关系 |
+|---|---|---|
+| Source | 任务来源（对话、工作台模块、API；事件/定时预留） | 一个 Source 可产生多个 Trigger |
+| Trigger | 触发条件；首期只支持人工触发 | 一个 Trigger 产生一个 Thread/Ticket |
+| Thread | 连续对话与上下文 | 可关联多个 Ticket |
+| Ticket | 待完成工作的生命周期 | 1:N Assignment；可父子/依赖 |
+| Assignment | 一次任务分配 | 1:N Session；同一时刻一个 active |
+| Session | 一次 DSH Agent 执行 | 属于一个 Assignment |
+| Agent | 执行资源与能力 | 静态注册，可被多个 Ticket 使用 |
+| Executor | 启动/停止/投递原生会话 | 不拥有 Ticket |
+| Channel | 主控、Worker、用户之间的消息 | 消息关联 Ticket/Assignment/Session |
+| Policy | 允许执行什么 | 版本化；Ticket 保存快照 |
+| Mandate | 特定范围内的授权 | 不可变；有项目/任务/策略版本/过期 |
+| Eval | 结果评估 | 每个 Report 产生一个 gate |
+| Report | Worker 对一次执行的汇报 | 关联 Assignment |
+| Deliverable | 成果与证据 | 带版本、来源、locator |
+| Approval | 待人工批准的操作 | 绑定项目、Ticket 版本、Policy 版本 |
+| Event | 审计事件 | 只追加，不修改 |
+
+### 3.1 核心字段
+
+**Ticket**
+
+```text
+ticketId            SA-YYYYMMDD-NNN
+projectId           工作台项目 ID
+projectRoot         派发时解析的项目根
+title, goal, kind   kind: analysis|bug|requirement（决定阶段模板）
+sourceKind          来源：chat|workbench|api|event|schedule
+status, stage      见状态机
+stages[]            本次要经过的阶段
+acceptance[]        {acId,text,status}
+plan[]              {id,title,stage,agentId,instruction}
+policyId            创建时快照
+autonomy            manual|confirm|auto（默认 confirm）
+priority            P0|P1|P2
+mode                async（首期固定）
+parentTicketId?     拆分来源
+dependsOn[]         前置 Ticket
+attempt, maxAttempts
+activeAssignmentId?
+latestEvalId?, latestDecision?
+revision            CAS
+createdBy, createdAt, updatedAt, completedAt?
+blockedReason?
+origin?             续接来源 {kind,id,title,moduleId?,revision?,updatedAt?,summary?}
+importedStages[]    已导入的历史阶段 {stage,source,artifactIds[],snapshotAt,snapshotHash?,summary}
+contextStatus       complete|missing|stale
+contextMissing[]    缺少的上下文项
+links[]             {kind:'requirement'|'proposal'|'run'|'document'|'feedback'|'defect'|'ticket', id, title, digest?}
+```
+
+`kind` 决定阶段模板：`requirement` 走分析→需求→方案→开发→测试→交付；`bug` 走分析→开发→测试→交付；`analysis` 只走分析。
+
+### 3.2 上下文续接与工作流投影
+
+**ImportedStage**：需求来源导入 `analysis/requirements`，方案来源再导入 `design`；导入项标记阶段 `PASSED`，图上渲染为灰色「历史导入」节点，不伪造 Session。
+
+**TaskContextView**：按当前阶段计算前置依赖（方案要需求、开发要方案、测试要开发交付、交付要测试证据），返回 `status/missing/stale/canContinue`。缺少任一前置上下文时 Ticket 进入 `BLOCKED`，事件 `context.missing`；UI 显示红色「缺少上下文，无法继续」和「补充上下文」入口，补充成功后回到 `READY`。
+
+**陈旧快照**：`origin.updatedAt` 与资产当前 `updatedAt` 不一致，或来源已删除，`status=stale`，必须 `refreshContext` 重新导入；不静默使用旧快照。
+
+**TaskWorkflow**：以主代理为根、阶段为节点的协作图；页面按执行记录过滤后横向排布。节点包含 `role/roleLabel/status/summary/agent/session/attempt/metrics{messages,toolCalls,durationMs}/artifacts[]/canOpenSession`；边分 `dispatch/report/retry/import`；`progress`、`currentStage`、`flowLabel`、`nextAction` 一起返回，页面直接回答「到哪一步、哪个流程、该干什么」。
+
+**NextAction**：`none|wait|start|retry|review|approve|provide-context|continue`，由 Ticket 状态、上下文、待审批和最近 gate 共同决定。`provide-context` 不是死路，进入补充抽屉。
+
+**Assignment**
+
+```text
+assignmentId, ticketId, agentId
+instruction, context, expectedOutput, constraints
+status, endReason
+attempt
+sessionIds[]        按时间追加
+currentSessionId?
+createdAt, endedAt?
+```
+
+**Session**
+
+```text
+sessionId, assignmentId, agentId
+status
+startedAt, endedAt?
+lastEventCursor?
+error?
+```
+
+**Report**
+
+```text
+reportId, ticketId, assignmentId
+state               progress|ready|blocked|failed|dropped
+summary
+evidence[]          {acId, kind:'file'|'command'|'run'|'url'|'note', locator, note?}
+deliverables[]      {kind,title,locator,digest?,version,source}
+unresolved[]        {item, blocking}
+humanAction?
+requestId
+createdAt
+```
+
+**Eval**
+
+```text
+evalId, ticketId, assignmentId
+gate                PASS|FAIL|INCOMPLETE
+checks[]            {code, ok, detail}
+policyVersion
+createdAt
+```
+
+**Approval / Mandate**
+
+```text
+approvalId
+projectId, ticketId, assignmentId
+ticketRevision, policyVersion
+operation           tool/command/path/network
+reason
+status              PENDING|APPROVED|REJECTED|EXPIRED
+scope               once|session|ticket
+decidedBy?, decidedAt?, expiresAt?
+
+mandateId
+projectId, ticketId, agentId
+operations[], paths[]
+ticketRevision, policyVersion
+approvalId
+expiresAt?, revokedAt?
+```
+
+**Agent**
+
+```text
+agentId, name, description
+domain, capabilities[]
+preset
+allowedTools[]
+inputRequirement, outputFormat
+permissionProfile
+enabled
+runtimeStatus       idle|busy|disabled（派生）
+```
+
+**Deliverable**
+
+```text
+deliverableId, ticketId, assignmentId
+kind, title, locator, digest?
+version, source
+createdAt
+```
+
+## 4. 状态机
+
+### 4.1 Ticket
+
+```text
+CREATED → PLANNING → READY → ASSIGNED → IN_PROGRESS → REVIEW → COMPLETED
+                │         │           │            │
+                └──────── BLOCKED ◄───┴────────────┘
+                          │  ↑
+                    PAUSED ┘  └── retry/continue
+FAILED / CANCELLED 为终态
+```
+
+- `CREATED`：已建单，尚无计划。
+- `PLANNING`：主控追问/制定计划。
+- `READY`：可派发，等待槽位或人工启动。
+- `ASSIGNED`：已创建 Assignment，尚未确认 Worker 收到。
+- `IN_PROGRESS`：Worker 正在执行。
+- `REVIEW`：gate 通过，等待人工决策。
+- `BLOCKED`：失败、缺证据、待审批、依赖未满足。
+- `PAUSED`：人工暂停，或“仅通过”后未继续。
+- `COMPLETED`：所有阶段 PASSED 且最终决策 PASS。
+- `FAILED`：人工终止、硬策略违规或不可恢复环境错误。
+- `CANCELLED`：人工取消。
+
+### 4.2 Assignment / Session / Stage
+
+```text
+Assignment: PENDING → DISPATCHING → RUNNING → ENDED
+endReason: COMPLETED|FAILED|INTERRUPTED|CANCELLED|TIMEOUT
+
+Session: STARTING → RUNNING → SUCCEEDED|FAILED|INTERRUPTED|CANCELLED|TIMED_OUT
+
+Stage: PENDING → READY → RUNNING → REVIEW → PASSED
+                          └────→ FAILED（可重试）
+```
+
+### 4.3 决策表
+
+`decideTicket` 只在 `REVIEW` 可用：
+
+| 决策 | stage | Ticket |
+|---|---|---|
+| PASS | PASSED | 全部完成 → COMPLETED；否则 READY（pass-and-continue）或 PAUSED（pass-only） |
+| NEEDS_REVIEW | 不变 | REVIEW |
+| FAIL | FAILED | BLOCKED |
+| INCOMPLETE | READY | BLOCKED |
+
+`continueTicket(mode)`：`pass-only` 只记录通过并暂停；`pass-and-continue` 进入下一阶段。两者都必须有明确动作，不自动推进。
+
+### 4.4 重试
+
+- 入口仅 `BLOCKED` / `REVIEW`。
+- `new-session`：同一 Assignment，追加 Session，`attempt+1`。
+- `reassign`：新建 Assignment，可换 Agent。
+- `resume`：仅人工接管后使用。
+- 同一 Ticket 的旧 Session 永久保留，详情页全部可见。
+- `maxAttempts` 默认 3；达到后保持 `BLOCKED`，提示拆分新 Ticket，不自动创建。
+
+## 5. 数据与持久化
+
+### 5.1 Storage domain
+
+`defineDomain({name:'dev_workbench_superagent', version:1, tables:{...}})`，18 张表：
+
+```text
+config, sources, triggers, threads, tickets, assignments, sessions,
+reports, evals, agents, policies, mandates, approvals, deliverables,
+messages, events, notifications, idempotency
+```
+
+- 所有写操作带 `revision` CAS；冲突返回 `conflict/revision`。
+- `submit`、`report`、`decide`、`approve` 带 `requestId`；命中 `idempotency` 直接返回上次结果。
+- `messages` 记录投递意图与去重键；`events` 只追加，每 Ticket 最多 1000 条，超出滚动截断。
+- 列表/状态索引在内存构建，启动时从表恢复；以表为唯一持久源。
+
+### 5.2 文件
+
+```text
+<projectRoot>/.dev-workbench/superagent/<ticketId>/
+  task.md
+  context.json
+  <assignmentId>/
+    prompt.md
+    report.json
+    outputs/
+```
+
+- 路径统一 `path.resolve` + 前缀校验；拒绝 `..`、符号链接逃逸、跨项目路径。
+- 账本目录不允许 Worker 写；Worker 只能写 `outputs/` 或项目允许路径。
+- 文件只是证据副本；Ticket 状态、Eval、审批以 storage 为准。
+
+### 5.3 迁移
+
+domain 版本 1。后续字段变更升版本并写迁移；不手改已有记录，不删除历史事件。
+
+## 6. 流程
+
+### 6.1 打开主控 / 建单
+
+1. 用户在「智能任务」显式选择 Workbench 项目。
+2. `ensureOrchestrator(projectId, sessionId)`：
+   - 客户端先 `workspaces.create({path:projectRoot})`，用确定性 ID `sa-orchestrator-<projectHash>` 调 `sessions.create({workspaceId, agentPreset:'workbench-orchestrator', sessionId})`，使会话进入项目 Workspace 列表。
+   - host 解析该 Session；不存在时兜底 `sessionController.create({sessionId, workspaceId, agentPreset})`。
+   - 无论新建或复用，host 重新执行 `permissionPresets.set(agent.session,'read-only')`、`rename('开发工作台主控 Agent')`、注入系统提示与主控工具，保证客户端创建的会话同样受宿主约束。
+   - 客户端随后 `sessions.refresh()`，先 `uiWorkspace.openWorkspace(workspaceId)` 选中项目工作区，再 `uiWorkspace.openSession(sessionId)`；重复打开不创建第二个会话。
+3. 用户在主控会话描述目标。
+4. 主控判断：
+   - 简单问答：直接回答，不建 Ticket。
+   - 识别为可执行需求：先调用 `dsh_superagent_draft`，在对话中生成任务卡；用户在卡上修改、确认「交给 Agent 执行」后才建单并启动。
+   - 用户明确说「直接建单 / 马上执行」：才可直接调用 `dsh_superagent_submit`。
+5. `draft` 入参：`title, goal, projectId, kind, stages[], acceptance[], agentId?, priority?, autonomy?, origin?`。工具只返回 `{draft:true,...}`，不写库、不建 Ticket。
+6. 对话内任务卡由 client 注册到 `conversation.input.dock`（`id:'superagent-draft'`, `order:30`），从 Chat 快照的 tool-result/running 节点读取草稿：默认紧凑，可展开编辑标题/目标/验收标准；唯一执行入口「保存并交给 Agent 执行」调用 `createFromDraft` → `startTicket`，成功后收为状态条并提供「查看任务/关闭」。`tool.call.toolview` 只保留内联只读回执。
+7. `submit` 入参：`goal, projectId, kind, stages[], acceptance[], plan[], agentId?, autonomy, sourceKind, requestId, parentTicketId?, dependsOn[], origin?`。`origin` 表示续接已有需求/方案/反馈/文档：host 自动生成 `importedStages`，把导入阶段标 PASSED，并从下一阶段开始。
+8. host 校验项目、阶段、AC、Agent、策略、依赖；创建 Ticket `CREATED`；有计划则 `READY`；需要澄清则 `PLANNING` 并回问。
+9. 建单不自动派发；对话任务卡确认、UI 或主控显式 `startTicket` 后才派发。
+10. 页面级交接走可选客户端服务 `superagent.handoff`：`consult` 仍由专业 preset 直接开会话；`task` 打开对应项目主控并通过 `sendToOrchestrator(...,{openBoard:false,openConversation:true})` 发送结构化任务说明，主控只生成一张 draft 卡，不直接 submit。服务缺失时调用方必须回退 consult。
+
+### 6.2 派发
+
+1. 校验：`READY`、依赖已完成、无 active Assignment、项目存在、Policy 快照有效。
+2. 能力匹配选 Agent；创建 Assignment `PENDING`。
+3. 全局 Worker 槽（默认 1）；忙则保持 `READY` 排队。
+4. 准备项目 workspace：缓存 `workspaceId`，否则 `workspaceRegistry.create(projectRoot)`。
+5. 创建 Session `sa-worker-<ticket>-<assignment>-<attempt>`：
+   - `sessionController.create({sessionId, workspaceId, agentPreset})`；
+   - `resolveAgent` 后 `permissionPresets.set`；
+   - 注册 Worker 工具，注入阶段提示，`rename`。
+6. 写 `task.md` / `prompt.md`。
+7. 通过 `AgentDelivery` 发送冻结消息：
+   - `messageId = MessageId('sa:assignment:' + assignmentId)`
+   - `source = {kind:'dsh-workbench-superagent', form:'assignment', ticketId, assignmentId}`
+   - `sessionPersistence` 去重；重复派发不产生第二条消息。
+8. Ticket `ASSIGNED → IN_PROGRESS`；Assignment `RUNNING`。
+9. 用户可直接在 Worker 会话发消息接管；记录 `agent/inbox/claimed`，状态不变，最终仍需 Report。
+
+### 6.3 Worker 汇报
+
+Worker 必须调用 `dsh_superagent_report`：
+
+```text
+state, summary, evidence[], deliverables[], artifacts[], unresolved[], humanAction?, requestId
+```
+
+`artifacts[]`：`{kind:'requirement'|'proposal'|'run'|'document'|'feedback'|'defect', id, title, moduleId?, path?}`。host 把它持久化为带 `assetKind/assetId/assetModule/assetTitle` 的 Deliverable，并合并进 Ticket links；产物 chip 由此出现在工作流节点上。
+
+- host 用 `execution.agent?.id` 映射 Session/Assignment；拒绝跨 Ticket 汇报。
+- `progress`：只记事件，重置 idle 计时；`ready`：进入 Eval；`blocked/failed/dropped`：更新 Ticket/Assignment。
+- Report 同时通过原生 inbox 转给主控（`form:'relay'`），主控可继续协调。
+- 未调用 Report 的执行不会被当作完成；gate 判 `INCOMPLETE`。
+
+### 6.4 Eval
+
+确定性 gate 九项：
+
+1. 存在 `ready` Report，且 Assignment 匹配；
+2. 每条 AC 至少一条证据；
+3. 必需交付物存在且 locator 可解析；
+4. 无阻塞性 `unresolved`；
+5. 无未处理策略拒绝/待审批；
+6. Session 未取消、未超时、未报错；
+7. Policy 版本与快照一致；
+8. 测试类声明必须关联 Workbench 运行且 `archiveComplete && effectivePass`；
+9. 不是“仅口头完成”。
+
+结果：
+
+- 全部通过 → `PASS` → Ticket `REVIEW`；
+- 关键项失败 → `FAIL` → `BLOCKED`；
+- 证据不足/未完成 → `INCOMPLETE` → `BLOCKED`。
+
+P1 没有自动完成；最终完成必须有人工 `PASS` 决策。
+
+### 6.5 失败与恢复
+
+- Worker 失败/无汇报空闲：`BLOCKED`，记录原因。
+- 瞬态错误（408/429/5xx/ECONNRESET）：同 Assignment 自动重试最多 3 次，15s 退避。
+- 超时默认 120 分钟：取消 Session，Assignment `TIMEOUT`，Ticket `BLOCKED`。
+- Host 重启：RUNNING Assignment 标 `INTERRUPTED`，Ticket `BLOCKED("执行中断")`，Mandate/Approval 过期，不自动重放。
+- 人工确认后可用 `new-session`/`reassign`/`resume` 重试。
+
+### 6.6 审批
+
+- Guard 拒绝 → 写事件；可审批操作生成 Approval `PENDING`，Ticket `BLOCKED`。
+- Worker 可主动 `dsh_superagent_request_approval`，说明操作与理由。
+- 人工批准（once/session/ticket）→ 写 Mandate（绑定 `projectId`、`ticketRevision`、`policyVersion`、操作、路径、过期）→ 通知 Worker → `IN_PROGRESS`。
+- 拒绝保持 `BLOCKED`。
+- 硬拒绝操作不提供审批：`git commit/push/merge/rebase`、部署/上传、`rm -rf`、读写 `.git`、越界路径、正式测试启动。
+
+## 7. 权限与审批
+
+### 7.1 有效权限
+
+```text
+effective = ticketPolicy ∩ hostCeiling ∩ activeMandates
+```
+
+- 默认 Worker `workspace-write`；主控 `read-only`；网络关闭。
+- 配置默认值：
+
+```text
+permissionCeiling: workspace-write
+allowDangerFullAccess: false
+maxConcurrentWorkers: 1
+defaultTimeoutMinutes: 120
+maxAttempts: 3
+artifactsSubdir: .dev-workbench/superagent
+```
+
+- `danger-full-access` 仅在配置显式开启 + 人工批准后临时授予；Assignment 结束/重启即失效。
+
+### 7.2 Guard 身份规则
+
+全局 `ctx.tools.guard` 注册一次：
+
+1. Session 在 SuperAgent 注册表：必须解析到 Ticket/Policy/Project；缺一 `deny`。
+2. Session ID 以 `sa-` 开头但未注册：`deny`（注册竞态/重启残留）。
+3. 其他 Session：`pass`（Workbench/平台会话不受影响）。
+
+### 7.3 角色策略
+
+- Worker 拒绝：`ask_user`、`present`、`plan`、`schedule_*`、`workflow`、`spawn_teammate`、`subagent*`、`send_message`、`wait_agent`、`list_agents`、`team_task_*`、`run_code`。
+- 主控拒绝全部 Workbench 写工具与正式运行；Worker 默认同样拒绝，唯一例外是 `design` 阶段允许 `dsh_dev_create_proposal` 与 `dsh_dev_revise_proposal`（方案只写 draft）。
+  其余写工具与正式运行始终拒绝：
+  `dsh_dev_start_run`、`dsh_dev_stop_run`、`dsh_dev_create_*`（proposal 除外）、`dsh_dev_update_*`、`dsh_dev_delete_*`、`dsh_dev_import_openapi`、`dsh_dev_write_environment`、`dsh_dev_upload_*`、`dsh_dev_prepare_project_init`、`dsh_dev_execute_project_init`、`dsh_dev_review_*`、`dsh_dev_confirm_*`。
+- 需求阶段的产品 Worker 通过 `requirement-writing` 技能直接写 `requirements.yaml`（只允许 draft）与模块 README；主控不代写。active 需求正文修改始终由人完成。
+- 允许 `dsh_dev_get_*`、`dsh_dev_list_*`、`dsh_dev_read_*`；带 `projectId` 时必须等于 Ticket 的 `projectId`。
+- 命令层拒绝：`dev_workbench.cli` 的 `start-run`/`run`/归档写入、`pytest` 归档命令、`git commit/push/merge/rebase/reset --hard`、部署/上传、`rm -rf`。
+- 不使用 `tools.restrict` 移除预设内工具；全部由 guard 按工具名拒绝。
+- 原生 DSH approval 是执行边界，Ticket Approval 是业务授权；两层都记录，不互相替代。
+
+### 7.4 正式测试边界
+
+- Worker 不能创建 Workbench 正式运行。
+- 即使直接执行本地 pytest，也不能产生 `TaskView` 的 `archiveComplete/effectivePass`。
+- Eval 只接受 Workbench 运行记录作为正式测试证据。
+- Guard 覆盖已知工具与 CLI 入口；无法覆盖的入口在验收中记录为限制。
+
+## 8. 消息与事件
+
+### 8.1 消息
+
+```text
+MessageSourceMap['dsh-workbench-superagent'] = {
+  kind: 'dsh-workbench-superagent'
+  form: 'assignment' | 'relay' | 'notice'
+  ticketId: string
+  assignmentId?: string
+} & ContextFormed
+```
+
+- 消息 ID：`sa:assignment:*`、`sa:report:*`、`sa:notice:*`。
+- 使用 `freezeMessage` + `sessionPersistence` 去重；重复投递不产生重复消息。
+- 主控忙/不存在时排队；重新挂载后重放未读通知。
+
+### 8.2 事件
+
+- `agent/status`：驱动“空闲未汇报”检测。
+- `agent/error`：驱动瞬态重试。
+- `agent/disposed`：标记中断。
+- `session/event`：只记录工具名、调用 ID、结果状态；`tool/call` 累加 `toolCalls`，消息事件累加 `messages`，500ms 节流写入 Session metrics，供工作流节点展示。
+- `agent/inbox/claimed`：记录人工接管。
+
+### 8.3 Idle 判定
+
+仅当同时满足：
+
+- Assignment `RUNNING`、Session `RUNNING`；
+- 无 pending Approval；
+- 当前 Assignment 无 `ready` Report；
+- 连续两次 `agent/status idle`（间隔 ≥5s）。
+
+才判定 missing-report。`progress` 汇报、审批等待、人工接管、派发后首轮思考都重置计时。
+
+## 9. Agent 注册表
+
+首期静态注册，不动态生成：
+
+| agentId | preset | 阶段 | 说明 |
+|---|---|---|---|
+| `agent-product` | `requirement-engineer` | requirements | 需求拆解与验收标准 |
+| `agent-architect` | `development-engineer` | design | 技术方案/影响分析 |
+| `agent-developer` | `development-engineer` | development | 编码与自测 |
+| `agent-tester` | `dev-workbench` | testing | 测试设计与证据核对，不启动正式测试 |
+| `agent-orchestrator` | `workbench-orchestrator` | 全程 | 不可分配，只协调 |
+
+- `runtimeStatus` 由当前 active Assignment 派生；`enabled` 默认 true。
+- 能力匹配只看 `stage/domain/capabilities` 与 `allowedTools`，不做模型自选。
+- 预设由 Workbench 提供；SuperAgent 不复制 worker 预设，只新增 `workbench-orchestrator`。
+
+## 10. 对外接口
+
+### 10.1 Remote
+
+namespace `superagent`：
+
+```text
+workspace()
+board(projectId)
+workflow(projectId, ticketId?)
+workbenchContext(projectId)
+assetDetail(projectId, kind, id)
+attachContext(input)
+refreshContext(ticketId)
+tickets(filter?)
+ticket(ticketId)
+createTicket(input)
+planTicket(ticketId, plan)
+startTicket(ticketId)
+continueTicket(ticketId, mode)
+retryTicket(ticketId, mode)
+pauseTicket(ticketId, reason?)
+resumeTicket(ticketId)
+cancelTicket(ticketId, reason?)
+failTicket(ticketId, reason)
+decideTicket(ticketId, decision, note?)
+approvals(ticketId?)
+decideApproval(approvalId, decision, scope)
+mandates(ticketId?)
+revokeMandate(mandateId)
+agents()
+ensureOrchestrator(projectId)
+artifact(ticketId, path)
+events(ticketId, after?)
+config()
+```
+
+所有方法返回结构化结果或 `{error:{code,message}}`；错误码稳定，UI 直接映射中文。
+
+### 10.2 Agent 工具
+
+- 主控：`dsh_superagent_draft`、`dsh_superagent_submit`、`dsh_superagent_read`、`dsh_superagent_agents`、`dsh_superagent_decide`、`dsh_superagent_retry`。`draft` 只生成对话任务卡，`submit` 用于用户已确认立即建单。
+- Worker：`dsh_superagent_read`、`dsh_superagent_report`、`dsh_superagent_deliverable`、`dsh_superagent_request_approval`。
+- 工具按会话注册到 `agent.ctx.tools`，不全局污染；guard 内二次校验角色、Ticket、Assignment。
+- 工具 schema 用 zod；输出同时提供 JSON schema 与文本渲染。
+
+## 11. 页面
+
+左导航「SuperAgent」，主面板 key `superagent`。
+
+### 11.1 入口与项目
+
+- 左导航「SuperAgent」，order -5；主面板 key `superagent`，与右侧 `sidebar.right.pane.tab` 布局（id `@dev-dsh/workbench/superagent-board`，kind `dev-workbench-superagent-board`）配合。
+- 进入后先选项目（记忆上次项目）；选中项目时打开该项目主控会话（`openWorkspace` 后 `openSession`），任务切换不新建会话。
+- 打开主控会话时自动打开并展开右侧「工作流」tab；来源包括左导航进入、原生侧栏点击主控会话、从其它会话切回主控会话。目标 Session 的右侧 seat 尚未 adopt 时 `openTabIn` 会静默失败，因此必须按 `sidebarRight.mounted` 判断并重试，不能调用一次后直接返回。Worker 会话不自动打开右侧 tab。
+- 从看板打开会话（任务卡、流程图节点、底部「打开会话/看执行会话」、头部「打开主控会话」）必须先关闭当前工作流 tab 并收起右栏，再切换会话；同时短暂抑制 `mounted` 触发的自动展开，防止看板在同一 tick 内被重新打开。统一走 `services.openConversation(sessionId)`，不要在各按钮里分别调用 `openSession` 和 `openBoardTab`。
+- 页面级任务交接通过可选客户端服务 `superagent.handoff.openTask({projectId,title,body,origin?,moduleId?,acceptance?,stages?,kind?})` 打开对应项目主控，不打开右栏看板；未安装 SuperAgent 的页面调用方必须回退专业会话。
+- 右侧 tab 标题「工作流」，可直接关闭/重开；新开 tab 才应用注册标题。
+- 面板使用两栏自适应布局：左栏待办列表（搜索 + 分组，288px）、中栏当前任务与工作流（自适应）。原来独立的右栏已并入中栏，事实、上下文来源与最近事件在同一列纵向排列。
+- 容器宽度小于 1100px 时左栏收窄到 240px、隐藏顶部任务下拉，任务列表继续可见；小于 980px 时左栏 220px；小于 620px 才隐藏左栏并改用顶部任务下拉。小于 760px 时头部改两行（第一行标识与标题，第二行工具条整条换行），任务下拉占满剩余宽度、项目下拉限宽 118px，两个下拉都不许截断到只剩租户前缀。窄容器下中栏保留状态句、下一步、上下文条、阶段轨道和完整工作流图。
+- 面板顶部（常驻，可关闭）有一条三步引导：说目标 → 主控建单 → 你验收，附三个目标模板；关闭状态记在 `localStorage`。
+- 措辞、状态色与时间格式只有一份来源 `packages/superagent/src/client/labels.ts`：`STAGE_LABEL`（design 统一叫「方案」）、`STATUS_LABEL`、`NODE_STATUS_LABEL`、`KIND_LABEL`、`REPORT_LABEL`、`statusClass()`、`statusPhrase()`、`time()`/`clock()`/`duration()`。页面不得再各写一份词表。
+- 阶段轨道与「最近发生」的取数逻辑在 `packages/superagent/src/client/model.ts`（`buildStageRail()`、`recentItems()`），折叠常量在 `packages/superagent/src/client/fold.ts`（`FOLD_AT`、`PREVIEW_CHARS`、`RECENT_MAX`）。
+- 视觉使用 DSH `--dsw-alias-*` token；控件高 30px、圆角 8px，卡片圆角 10px 并带 3px 状态条，正文 13px、元信息 12px。不新造大色块或渐变。
+
+### 11.2 任务导航与统一入口
+
+- 左栏是「待办」不是台账：顶部搜索框按标题/ID/目标过滤；分组固定为「待处理 / 进行中 / 阻塞 / 已完成」，已完成默认折叠、可展开。
+- 任务卡展示标题 + `nextAction.label`（等你做什么）+ 所在阶段与 Ticket ID，不再只给状态点；选中即切换任务并打开任务主控会话。
+- 未选任务时显示统一入口说明：问题、记录、需求都交给主控 Agent；默认不让人选阶段。
+- 主控会话负责判断直接回答、建单、续接或多任务拆分；高级用户仍可通过 Ticket 详情直接建单。
+- 主控在对话中识别到需求时，先通过 `dsh_superagent_draft` 生成草稿，不直接落库。草稿以 `conversation.input.dock` 常驻卡展示在输入框上方（`id:'superagent-draft'`, `order:30`），不随消息滚走；默认紧凑显示标题、目标摘要与验收数，展开后可编辑标题/目标/验收标准；唯一主按钮「保存并交给 Agent 执行」，成功后收为「已交给 Agent · SA-xxx」并提供「查看任务/关闭」。多张草稿按 callId 去重、最新在前、分页切换；建单使用 `requestId = draft:<callId>` 幂等，只有 Ticket 仍为 READY 才启动。工具调用位置的 `tool.call.toolview` 仅保留只读回执，不再提供第二个执行入口。
+- 页面级“交给 Agent”统一走咨询/任务两条通道：只读分析或专业共创走既有专业会话；需要落业务资产、跨阶段或验收的工作走任务通道，打开对应项目主控会话并发送带来源、模块、验收与阶段的任务说明，由主控查重后只生成一张任务卡，用户确认后才建单。Issues“转为需求任务”是首个试点；SuperAgent 未启用时回退专业会话。
+
+### 11.3 当前步骤条与阶段轨道
+
+- 上方显示 Ticket ID、状态徽标、待审批数。
+- 紧接着一行第三人称状态句（`statusPhrase(status, 当前阶段, 尝试次数)`），先回答「现在谁在做什么、卡在哪」；`BLOCKED` 时其下再显示阻塞原因。
+- 标题下显示目标摘要；元信息行显示 `flowLabel · 第 x/y 步 · 百分比`、上下文状态（完整/缺失/已过期）、尝试次数，以及「完整记录」入口。
+- 阶段轨道（`buildStageRail()`）：按 `analysis → delivery` 六段固定顺序横向排列，每段给状态色与状态词（已完成 / 执行中 / 待验收 / 阻塞 / 未开始），当前阶段高亮。进度语义由轨道内不可见的 `role="progressbar"` 元素承载（`aria-valuenow` / `aria-valuemax`），轨道本身是带 `aria-label` 的按钮组——可聚焦按钮不能塞进 progressbar 子树，否则会被读屏当作纯展示内容。
+- 点击任一段就地展开该阶段节点：执行角色、状态、第 N 次执行、消息/工具/耗时、产物 chip、打开会话与任务详情；默认展开当前阶段，再点收起。历史阶段折叠成一行摘要（`第 N 次尝试 · N 个产物 · 12m`），不再铺开纵向长树。
+- 摘要只写「第 N 次尝试 / N 个产物 / 耗时」里真实存在的部分，没有就留空，不拿状态词补位（否则标题会出现「分析 · 已完成 · 已完成」）。
+- 「有没有执行记录」按节点是否真跑过判断（`activeNodes()`：有消息、有工具、有产物、有摘要或是历史导入）；占位节点（0 消息 0 工具）不算记录，空段统一显示「这个阶段还没有执行记录。」
+- 验收只有「验收决策」四态一个入口：详情头部 REVIEW 态按钮只负责跳到该决策区，不直接判 PASS。
+- 「下一步」卡显示 `nextAction.detail`，按钮按 `nextAction.kind` 分派：开始/重试/验收/查看审批/补充上下文/恢复；`none|wait` 禁用，但必须解释在等谁、等什么。
+- 任何状态都不能只显示状态列表；必须同时给出下一步动作。
+
+### 11.4 上下文条与补充抽屉
+
+- 上下文完整：绿色「上下文完整」，显示 origin 与已导入阶段（阶段名 + 悬浮显示来源标题），「调整」打开抽屉。
+- 缺少：红色「缺少上下文，无法继续」+「补充上下文」；陈旧：黄色「重新导入并继续」。
+- 抽屉两个 tab：已有资产（需求/方案/运行，来自 `workbenchContext`）、粘贴文本（生成 `kind:'text'` origin）；显示已导入历史步骤；提交后 `attachContext`，BLOCKED→READY，auto 时继续。
+- 底部按钮：缺失时「补充并继续」，完整时「保存上下文」；不允许把缺失状态做成死路。
+
+### 11.5 Agent 协作图与右侧信息
+
+- 中栏「Agent 协作」：主控 Agent 卡片置顶居中，实际执行过的成员 Agent 卡片横向并行排列；每张卡片左侧 3px 状态条、角色标签、标题、摘要与底部状态条。白色点阵画布，宽度随容器自适应；成员数超出可视宽度时横向滚动并显示提示。
+- 只渲染有执行记录的节点：`imported`、有 `sessionId`、状态为 `IN_PROGRESS/RUNNING/REVIEW/BLOCKED/FAILED/PASSED/COMPLETED`、`attempt>0` 或 `metrics.messages>0`；未执行阶段不渲染，底部提示「已隐藏 N 个未执行阶段」。
+- 主控与成员之间用三次贝塞尔虚线连接，线中带箭头与标签：蓝色为正常分派，灰色为历史导入/已关闭，橙色为重试（尝试次数大于 1）；标签写动作短语「分派给 <角色>」「第 N 次重试」「汇报」「导入」。
+- 主控卡片显示「主代理」、调度与管理、标题、`flowLabel · 当前阶段 · passed/total 步` 与底部状态条；成员卡片显示角色标签、序号/「导」徽标、阶段标题、两行摘要、底部状态条。
+- 卡片状态：运行中/执行中（蓝）、待执行/未开始（灰）、已完成（绿）、阻塞/失败（橙/红）、历史导入（灰虚线）、已关闭（灰）；当前卡片蓝色描边。
+- 点击成员卡片头部（或 `▾/▴`）展开：第 N 次执行、消息/工具/耗时、产物 chip、打开会话/任务详情；再次点击收起。展开时画布增高。
+- 无执行记录时显示空态「还没有 Agent 执行记录」，不渲染空卡片。
+- 中栏底部「最近发生」：`recentItems()` 把阻塞原因、待审批、上下文缺失/过期、等待态与最后一条事件合并成最多 3 条，按「先卡住的、再等你动手的、最后事件」排序；有事件时间时显示时钟。底部入口为补充或调整上下文、打开会话、完整记录。不再保留独立右栏，任务事实与上下文状态在上方头部与上下文条内呈现。
+- 实时通道不可用时 2s 轮询兜底；事件文案最多 3 行，避免横向溢出。
+
+### 11.6 空态与首屏
+
+- 没有任务时中栏给空态：说明「说清目标 → 主控建单」并给「打开主控会话」按钮，不留白板。
+- 首次进入面板顶部出现三步引导条（说目标 / 主控建单 / 你验收）与三个目标模板（修一个缺陷 / 做一条需求 / 跑一轮验收）；点模板复制文本并打开主控会话，关闭后不再出现。
+- 首屏不滚动即可看到：一行状态句、下一步按钮、阶段轨道与「停在这里」的原因。
+
+### 11.7 Ticket 详情
+
+Tab：概览 / 执行 / 证据 / 权限 / 事件。
+
+- 概览：目标、AC 与证据、计划、阶段进度、gate/decision、阻塞原因、上下文。
+- 执行：Assignment/Session 时间线（全部 Session）、打开原生会话、重试/暂停/取消。
+- 证据：Report、交付物（资产引用）、Workbench 运行链接；`archiveComplete/effectivePass` 醒目。
+- 权限：Policy、Mandate、Approval 列表与批准/拒绝。
+- 事件：完整事件流，倒序。
+
+所有状态、按钮、错误使用中文；空态说明当前情况和下一步。
+
+## 12. 构建与安装
+
+- `code/` 内两个包，各自 `tsconfig.host.json` / `tsconfig.client.json`；`.typert-protocol` 共用。
+- `scripts/build.mjs`、`tools/pack-plugin.mjs`、`tools/check-client.mjs`、`tools/check-package.mjs`、`vitest.config.ts` 参数化，循环处理两个包。
+- `check-package.mjs`：Workbench 保留 11 skills/runtime/四预设；SuperAgent 校验 `lib/host.js`、`lib/client.js`、`lib/typert.remote-client.js`、`cordis.patch.yml`、`preset-workbench-orchestrator`、无 skills/runtime、exports 完整。
+- 产出两个 tgz；test Profile 同时安装；安装/升级顺序 Workbench → SuperAgent。
+- 安装前移除旧 `dsh-workbench-superagent` 包，避免旧面板/旧账本残留。
+- 不安装 desktop。
+
+## 13. 失败与降级
+
+| 场景 | 行为 |
+|---|---|
+| Workbench 未启用 | 页面禁用创建/派发；历史只读；不崩溃 |
+| 项目被移除/根变化 | 派发前拒绝；Ticket `BLOCKED` |
+| 资产被删除 | 关联失效提示；历史仍可查看 |
+| Session 创建失败 | Assignment `FAILED`；Ticket `BLOCKED`；可重试 |
+| 权限预检失败 | 禁止派发；Ticket 不进入 `READY` |
+| 审批过期 | Mandate 失效；Worker 收到通知；Ticket `BLOCKED` |
+| Host 重启 | 未完成执行标中断；不自动重放 |
+| 存储冲突 | 返回 `conflict/revision`；UI 刷新后重试 |
+
+## 14. 非目标（首期）
+
+- 并行多 Agent / Agent Teams / 动态 Agent 生成。
+- 定时、Webhook、外部事件触发；跨工作区任务。
+- 工作流市场、自动合并/部署、自动写回 Workbench 资产。
+- 自建消息总线、Agent Runtime、沙箱。
+- Worker 启动正式测试；同步执行；自动拆分/依赖调度。
+- Workbench 页面内的直接创建按钮（P2）。
+
+## 15. 验收映射
+
+| REQ-001 验收 | 本文落点 |
+|---|---|
+| 统一入口提交任务 | 6.1、10.1、11.2 |
+| 主控理解并决定建单 | 6.1、1 |
+| Ticket/Session 独立 | 4、5、6.5 |
+| 分配指定 Agent | 6.2、9 |
+| 追踪 Assignment/Session | 11.3 |
+| 失败重试不新建业务任务 | 4.4、6.5 |
+| 记录日志与成果 | 5.2、6.3、11.3 |
+| 按 AC 判断完成 | 6.4 |
+| Policy 控制高风险 | 7 |
+| 页面查看完整链路 | 11.3 |
+| 插件在 DSH 运行 | 12、13 |

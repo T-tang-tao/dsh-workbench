@@ -803,6 +803,36 @@ def test_artifact_damaged_archive_selection_is_exact_and_ambiguous_names_are_rej
         cli.artifact(SimpleNamespace(run_id="wanted", name="result.json"), context)
 
 
+def test_proposal_cli_returns_consistent_projected_rows(asset_project):
+    workspace, project = asset_project
+
+    def call(operation, payload=None):
+        args = [sys.executable, str(RUNTIME / "cli.py"), operation, "--workspace", str(workspace), "--project", "demo", "--json"]
+        if payload is not None:
+            args.append("--input")
+        result = subprocess.run(args, input=json.dumps(payload) if payload is not None else None,
+                                text=True, encoding="utf-8", capture_output=True,
+                                env={**os.environ, "PYTHONUTF8": "1"})
+        assert result.returncode == 0, result.stderr or result.stdout
+        return json.loads(result.stdout)
+
+    created = call("create-proposal", {"title": "Plan", "description": "Description", "plan": "Initial development plan", "linkedRequirementIds": ["DEMO-AUTH-001"]})
+    assert created["id"].startswith("PROP-")
+    assert created["linkedRequirementIds"] == ["DEMO-AUTH-001"]
+    assert created["plan"] == "Initial development plan"
+    assert created["linkedFeedbackIds"] == [] and created["revisions"] == []
+    assert created["source"] == "docs/功能模块/proposals.yaml"
+    assert call("proposals")["proposals"] == [created]
+    revised = call("revise-proposal", {"proposalId": created["id"], "plan": "Step one", "summary": "Expand plan"})
+    assert revised["revisions"][0]["fields"] == ["plan"]
+    updated = call("update-proposal", {"proposalId": created["id"], "status": "accepted"})
+    assert updated["status"] == "accepted" and updated["plan"] == "Step one"
+    assert call("proposals")["proposals"] == [updated]
+    stored = yaml.safe_load((project / "docs/功能模块/proposals.yaml").read_text(encoding="utf-8"))["proposals"][0]
+    assert stored["proposal_id"] == created["id"] and "id" not in stored
+    assert stored["plan"] == "Step one" and stored["linked_requirement_ids"] == ["DEMO-AUTH-001"]
+
+
 @pytest.mark.parametrize("identity", [{"run_id": "other", "project": "demo"}, {"run_id": "wanted", "project": "other"}, {"run_id": [], "project": "other"}])
 def test_artifact_named_directory_cannot_override_conflicting_manifest_identity(asset_project, identity):
     from runner.project import project_context

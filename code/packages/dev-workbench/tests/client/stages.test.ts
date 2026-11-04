@@ -42,46 +42,29 @@ describe('project main-flow stages', () => {
     expect(stage.action).toEqual({ label: '写第一条需求', page: 'requirements' })
     expect(stateOf(view())).toMatchObject({ requirements: 'current', baseline: 'pending', plan: 'pending', cases: 'pending', execution: 'unknown', delivery: 'unknown' })
   })
-  it('sends every non-active requirement to the baseline stage with the draft filter already applied', () => {
-    const stage = stageProgress(view({ requirements: [requirement('REQ-1', 'active'), requirement('REQ-2', 'draft'), requirement('REQ-3', 'draft')] }))
-    expect(stage.current).toBe('baseline')
-    expect(stage.detail).toContain('还有 2 条需求没有进入基线')
-    // 待启用需求全是草稿时，主按钮必须把需求页收到草稿桶，而不是只跳页面。
-    expect(stage.action).toEqual({ label: '评审并启用 2 条需求', page: 'requirements', lifecycle: 'draft' })
+  it('allows active requirements to proceed while other requirements remain drafts', () => {
+    const stage = stageProgress(view({ requirements: [requirement('REQ-1', 'active'), requirement('REQ-2', 'draft')] }))
+    expect(stage.current).toBe('cases')
+    expect(stage.steps.find(step => step.id === 'baseline')!.state).toBe('current')
+    expect(stage.steps.find(step => step.id === 'plan')!.state).toBe('unknown')
   })
-  it('keeps the plan stage open while base-lined requirements still need code', () => {
-    const all = [requirement('REQ-1', 'active')]
-    const withPlan = stageProgress(view({ requirements: all, proposals: [proposal('PROP-1', 'draft'), proposal('PROP-2', 'accepted')], summary: { openProposals: 1 } }))
-    expect(withPlan.current).toBe('plan')
-    expect(withPlan.action).toEqual({ label: '定稿 1 份技术方案', page: 'proposals' })
-    // 需求默认 code_impact: module：没有定稿方案时不能跳过方案与开发，也不能假装已经开发过。
-    const needsCode = stageProgress(view({ requirements: all, proposals: [], summary: { openProposals: 0 } }))
-    expect(needsCode.current).toBe('plan')
-    expect(needsCode.headline).toBe('基线需求需要开发，先落技术方案')
-    expect(needsCode.detail).toContain('1 条基线需求标记为需要改代码')
-    expect(needsCode.action).toEqual({ label: '写技术方案', page: 'proposals' })
-    expect(needsCode.steps.find(step => step.id === 'plan')!.state).toBe('current')
-    // 已有已采纳方案：方案与开发标为已完成，流程进入功能用例。
-    const planned = stageProgress(view({ requirements: all, proposals: [proposal('PROP-2', 'accepted')], summary: { openProposals: 0 } }))
-    expect(planned.current).toBe('cases')
-    expect(planned.steps.find(step => step.id === 'plan')!.state).toBe('done')
-    expect(planned.action).toEqual({ label: '设计功能用例', page: 'cases' })
-    // 全部基线需求标为不需要开发：方案与开发整体跳过。
-    const skipped = stageProgress(view({ requirements: [requirement('REQ-1', 'active', 'none')], proposals: [], summary: { openProposals: 0 } }))
-    expect(skipped.current).toBe('cases')
-    expect(skipped.steps.find(step => step.id === 'plan')!.state).toBe('skipped')
-    expect(skipped.action).toEqual({ label: '设计功能用例', page: 'cases' })
+  it('does not infer development completion from proposal status', () => {
+    for (const status of ['draft', 'accepted', 'implemented']) {
+      const stage = stageProgress(view({ requirements: [requirement('REQ-1', 'active')], proposals: [proposal('PROP-1', status)] }))
+      expect(stage.current).toBe('cases')
+      expect(stage.steps.find(step => step.id === 'plan')!.state).toBe('unknown')
+    }
   })
   it('lets a requirement marked as needing no development skip the plan stage', () => {
     const withCode = stageProgress(view({ requirements: [requirement('REQ-1', 'active'), requirement('REQ-2', 'active', 'none')], summary: { openProposals: 0 } }))
     // 只要还有一条基线需求要改代码，方案与开发就不能整体跳过。
-    expect(withCode.current).toBe('plan')
-    expect(withCode.detail).toContain('1 条基线需求标记为需要改代码')
+    expect(withCode.current).toBe('cases')
+    expect(withCode.steps.find(step => step.id === 'plan')!.state).toBe('unknown')
   })
   it('skips the whole plan stage when the project itself needs no development', () => {
     // 项目级开关压过需求级：草稿方案与「需要改代码」的需求都不再拦住流程。
     const project = view({ requirements: [requirement('REQ-1', 'active')], proposals: [proposal('PROP-1', 'draft')], summary: { openProposals: 1 } })
-    expect(stageProgress(project).current).toBe('plan')
+    expect(stageProgress(project).steps.find(step => step.id === 'plan')!.state).toBe('unknown')
     const stage = stageProgress(project, 'none')
     expect(stage.current).toBe('cases')
     expect(stage.steps.find(step => step.id === 'plan')!.state).toBe('skipped')
@@ -89,8 +72,8 @@ describe('project main-flow stages', () => {
   })
   it('counts open proposals from the snapshot when the summary does not carry them', () => {
     const stage = stageProgress(view({ requirements: [requirement('REQ-1', 'active')], proposals: [proposal('PROP-1', 'draft')] }))
-    expect(stage.current).toBe('plan')
-    expect(stage.action).toEqual({ label: '定稿 1 份技术方案', page: 'proposals' })
+    expect(stage.current).toBe('cases')
+    expect(stage.steps.find(step => step.id === 'plan')!.state).toBe('unknown')
   })
   it('asks for case review before claiming anything is executed', () => {
     const stage = stageProgress(view({ requirements: [requirement('REQ-1', 'active', 'none')], functionalCases: [testCase('FUNC-1', false), testCase('FUNC-2', true)], summary: { openProposals: 0, pendingReviews: 1 } }))
@@ -100,9 +83,17 @@ describe('project main-flow stages', () => {
   it('stops at the execution stage without inventing a result the asset snapshot cannot see', () => {
     const stage = stageProgress(view({ requirements: [requirement('REQ-1', 'active', 'none')], functionalCases: [testCase('FUNC-1', true)], summary: { openProposals: 0, pendingReviews: 0 } }))
     expect(stage.current).toBe('execution')
-    expect(stage.action).toEqual({ label: '去测试执行', page: 'execution' })
+    expect(stage.action).toEqual({ label: '核对需求测试条件', page: 'requirements' })
+    expect(stage.detail).toContain('不能证明逐需求测试条件已满足')
     // 执行结果与版本测试计划都不在资产快照里：执行段只能是待确认；缺陷段接 openDefects，0 时标已完成。
     expect(stateOf(view({ requirements: [requirement('REQ-1', 'active', 'none')], functionalCases: [testCase('FUNC-1', true)], summary: { openProposals: 0, pendingReviews: 0 } }))).toMatchObject({ plan: 'skipped', cases: 'done', execution: 'unknown', delivery: 'done' })
+  })
+  it('does not direct development-required projects to execute tests without completion evidence', () => {
+    const stage = stageProgress(view({ requirements: [requirement('REQ-1', 'active')], functionalCases: [testCase('FUNC-1', true)] }))
+    expect(stage.steps.find(step => step.id === 'plan')!.state).toBe('unknown')
+    expect(stage.steps.find(step => step.id === 'execution')!.state).toBe('unknown')
+    expect(stage.action).toEqual({ label: '核对需求测试条件', page: 'requirements' })
+    expect(stage.detail).toContain('无法确认开发完成或测试结果')
   })
   it('stops at delivery while defects remain open and closes it once they are cleared', () => {
     const base = { requirements: [requirement('REQ-1', 'active', 'none')], functionalCases: [testCase('FUNC-1', true)] }
@@ -144,8 +135,9 @@ describe('product document sync on the baseline stage', () => {
     expect(stage.current).toBe('baseline')
     expect(stage.headline).toBe('需求已进基线，产品文档待同步')
     expect(stage.detail).toContain('3 个模块的产品文档缺失、过期或不合规')
+    expect(stage.detail).toContain('逐需求审阅确认后')
     expect(stage.action).toEqual({ label: '更新 3 个模块的产品文档', page: 'docs' })
-    expect(stateOf(view({ requirements: active, productDocs: docsView([docModule('auth', 'missing')]) }))).toMatchObject({ requirements: 'done', baseline: 'current', plan: 'pending', cases: 'pending' })
+    expect(stateOf(view({ requirements: active, productDocs: docsView([docModule('auth', 'missing')]) }))).toMatchObject({ requirements: 'done', baseline: 'current', plan: 'skipped', cases: 'pending' })
   })
 
   it('checks the document gate before the plan stage so a synced doc never hides behind a proposal', () => {

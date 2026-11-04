@@ -1,0 +1,402 @@
+export type TicketStatus =
+  | 'CREATED' | 'PLANNING' | 'READY' | 'ASSIGNED' | 'IN_PROGRESS'
+  | 'BLOCKED' | 'PAUSED' | 'REVIEW' | 'COMPLETED' | 'FAILED' | 'CANCELLED'
+
+export type StageName = 'analysis' | 'requirements' | 'design' | 'development' | 'testing' | 'delivery'
+export type StageStatus = 'PENDING' | 'READY' | 'RUNNING' | 'REVIEW' | 'PASSED' | 'FAILED' | 'SKIPPED'
+export type AssignmentStatus = 'PENDING' | 'DISPATCHING' | 'RUNNING' | 'ENDED'
+export type AssignmentEnd = 'COMPLETED' | 'FAILED' | 'INTERRUPTED' | 'CANCELLED' | 'TIMEOUT'
+export type SessionStatus = 'STARTING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED' | 'CANCELLED' | 'TIMED_OUT'
+export type ReportState = 'progress' | 'ready' | 'blocked' | 'failed' | 'dropped'
+export type EvalGate = 'PASS' | 'FAIL' | 'INCOMPLETE'
+export type Decision = 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'INCOMPLETE'
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired'
+export type RetryMode = 'new-session' | 'reassign' | 'resume'
+export type Autonomy = 'manual' | 'confirm' | 'auto'
+export type ContextStatus = 'complete' | 'missing' | 'stale'
+export type OriginKind = 'requirement' | 'proposal' | 'feedback' | 'defect' | 'document' | 'ticket' | 'text'
+
+export interface TaskOrigin {
+  kind: OriginKind
+  id: string
+  title: string
+  moduleId?: string
+  revision?: string
+  updatedAt?: string
+  summary?: string
+}
+
+export interface ImportedStage {
+  stage: StageName
+  source: TaskOrigin
+  artifactIds: string[]
+  snapshotAt: string
+  snapshotHash?: string
+  summary: string
+}
+
+export interface ContextRequirement {
+  stage: StageName
+  label: string
+  provided: boolean
+  stale: boolean
+  detail: string
+}
+
+export interface TaskContextView {
+  status: ContextStatus
+  origin?: TaskOrigin
+  importedStages: ImportedStage[]
+  requirements: ContextRequirement[]
+  missing: string[]
+  stale: string[]
+  canContinue: boolean
+}
+
+export type NextActionKind = 'start' | 'retry' | 'review' | 'approve' | 'provide-context' | 'continue' | 'wait' | 'none'
+
+export interface NextAction {
+  kind: NextActionKind
+  label: string
+  detail?: string
+}
+
+export interface WorkflowMetrics {
+  messages: number
+  toolCalls: number
+  durationMs: number
+  lastActivityAt?: string
+}
+
+export interface WorkflowNode {
+  nodeId: string
+  kind: 'orchestrator' | 'stage' | 'session' | 'imported'
+  role: string
+  roleLabel: string
+  stage?: StageName
+  status: string
+  title: string
+  summary: string
+  agentId?: string
+  agentName?: string
+  sessionId?: string
+  attempt?: number
+  imported?: boolean
+  metrics?: WorkflowMetrics
+  artifacts: TicketLink[]
+  canOpenSession: boolean
+}
+
+export interface WorkflowEdge {
+  from: string
+  to: string
+  kind: 'dispatch' | 'report' | 'retry' | 'import'
+  label?: string
+}
+
+export interface TaskWorkflow {
+  ticket: TicketView
+  nodes: WorkflowNode[]
+  edges: WorkflowEdge[]
+  currentStage: StageName
+  currentStageLabel: string
+  flowLabel: string
+  nextAction: NextAction
+  context: TaskContextView
+  progress: { passed: number; total: number; percent: number }
+  pendingApprovals: number
+  lastEvent?: { at: string; type: string; message: string }
+  updatedAt: string
+}
+
+export interface ProjectWorkflow {
+  project: ProjectOption
+  tasks: TaskWorkflow[]
+  autonomy: Autonomy
+  orchestratorSessionId: string
+  revision: number
+  updatedAt: string
+}
+
+export interface WorkbenchContextItem {
+  kind: OriginKind
+  id: string
+  title: string
+  moduleId?: string
+  revision?: string
+  updatedAt?: string
+  summary: string
+}
+
+export interface AssetDetailView {
+  kind: OriginKind
+  id: string
+  title: string
+  moduleId?: string
+  status?: string
+  updatedAt?: string
+  body: string
+  fields: { label: string; value: string }[]
+}
+
+export interface AttachContextInput {
+  ticketId: string
+  source: TaskOrigin
+  text?: string
+  artifactIds?: string[]
+  summary?: string
+}
+
+export interface AcceptanceItem { acId: string; text: string; status: 'pending' | 'met' | 'unmet' }
+export interface PlanStep { id: string; title: string; stage: StageName; agentId: string; instruction: string }
+export interface StageState { name: StageName; status: StageStatus; assignmentId?: string }
+export interface TicketLink { kind: OriginKind | 'run'; id: string; title: string }
+
+export interface TicketView {
+  ticketId: string
+  projectId: string
+  projectRoot: string
+  title: string
+  goal: string
+  kind: string
+  sourceKind: string
+  status: TicketStatus
+  stage: StageName
+  stages: StageState[]
+  acceptance: AcceptanceItem[]
+  plan: PlanStep[]
+  autonomy: Autonomy
+  priority: 'P0' | 'P1' | 'P2'
+  mode: 'async'
+  attempt: number
+  maxAttempts: number
+  parentTicketId?: string
+  dependsOn: string[]
+  activeAssignmentId?: string
+  latestEvalId?: string
+  latestDecision?: Decision
+  revision: number
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+  completedAt?: string
+  blockedReason?: string
+  links: TicketLink[]
+  origin?: TaskOrigin
+  importedStages: ImportedStage[]
+  contextStatus: ContextStatus
+  contextMissing: string[]
+  nextAction?: NextAction
+}
+
+export interface AssignmentView {
+  assignmentId: string
+  ticketId: string
+  agentId: string
+  stage: StageName
+  instruction: string
+  expectedOutput: string
+  status: AssignmentStatus
+  sessionIds: string[]
+  currentSessionId?: string
+  attempt: number
+  createdAt: string
+  startedAt?: string
+  endedAt?: string
+  endReason?: AssignmentEnd
+}
+
+export interface SessionView {
+  sessionId: string
+  assignmentId: string
+  ticketId: string
+  agentId: string
+  preset: string
+  status: SessionStatus
+  startedAt: string
+  endedAt?: string
+  error?: string
+}
+
+export interface EvidenceView { acId: string; kind: string; locator: string; note: string }
+export interface ReportView {
+  reportId: string
+  ticketId: string
+  assignmentId: string
+  sessionId: string
+  state: ReportState
+  summary: string
+  evidence: EvidenceView[]
+  deliverables: string[]
+  unresolved: string[]
+  humanAction?: string
+  createdAt: string
+}
+
+export interface EvalCheck { name: string; ok: boolean; detail: string }
+export interface EvalView { evalId: string; ticketId: string; assignmentId: string; gate: EvalGate; checks: EvalCheck[]; summary: string; createdAt: string }
+
+export interface AgentView {
+  agentId: string
+  name: string
+  description: string
+  domain: string
+  tags: string[]
+  preset: string
+  assignable: boolean
+  enabled: boolean
+  runtimeStatus: 'unknown' | 'available' | 'busy'
+}
+
+export interface PolicyView {
+  policyId: string
+  ticketId: string
+  projectId: string
+  permissionCeiling: 'read-only' | 'workspace-write' | 'danger-full-access'
+  allowedTools: string[]
+  deniedTools: string[]
+  allowedCommands: string[]
+  deniedCommands: string[]
+  writes: string[]
+  network: boolean
+  version: number
+  createdAt: string
+}
+
+export interface MandateView {
+  mandateId: string
+  ticketId: string
+  projectId: string
+  scope: 'once' | 'session' | 'ticket'
+  operation: string
+  policyVersion: number
+  issuedAt: string
+  expiresAt?: string
+  revokedAt?: string
+}
+
+export interface ApprovalView {
+  approvalId: string
+  ticketId: string
+  assignmentId?: string
+  sessionId?: string
+  tool: string
+  operation: string
+  reason: string
+  status: ApprovalStatus
+  scope: 'once' | 'session' | 'ticket'
+  createdAt: string
+  decidedAt?: string
+  decidedBy?: string
+}
+
+export interface DeliverableView {
+  deliverableId: string
+  ticketId: string
+  assignmentId: string
+  name: string
+  kind: string
+  path?: string
+  version: number
+  createdAt: string
+  assetKind?: OriginKind
+  assetId?: string
+  assetModule?: string
+  assetTitle?: string
+}
+export interface EventView { eventId: string; ticketId: string; at: string; type: string; message: string }
+
+export interface TicketDetailView {
+  ticket: TicketView
+  assignments: AssignmentView[]
+  sessions: SessionView[]
+  reports: ReportView[]
+  eval?: EvalView
+  policy?: PolicyView
+  mandates: MandateView[]
+  approvals: ApprovalView[]
+  deliverables: DeliverableView[]
+  events: EventView[]
+  context?: TaskContextView
+}
+
+export interface ProjectOption { id: string; name: string; projectRoot: string }
+export interface SuperagentWorkspaceView {
+  workbenchAvailable: boolean
+  projects: ProjectOption[]
+  selectedProjectId?: string
+  maxConcurrentWorkers: number
+  activeTicketId?: string
+}
+
+export interface CreateTicketInput {
+  projectId: string
+  title: string
+  goal: string
+  kind?: string
+  stages?: StageName[]
+  priority?: 'P0' | 'P1' | 'P2'
+  autonomy?: Autonomy
+  acceptance?: { acId?: string; text: string }[]
+  plan?: PlanStep[]
+  agentId?: string
+  links?: TicketLink[]
+  sourceKind?: string
+  requestId?: string
+  origin?: TaskOrigin
+  importedStages?: ImportedStage[]
+}
+
+export interface SubmitTicketInput extends CreateTicketInput { requestId: string }
+
+export interface ReportEvidenceInput { acId: string; kind: string; locator: string; note?: string }
+export interface ReportArtifactInput { kind: OriginKind; id: string; title: string; moduleId?: string; path?: string }
+export interface ReportInput {
+  ticketId: string
+  state: ReportState
+  summary: string
+  evidence?: ReportEvidenceInput[]
+  deliverables?: string[]
+  artifacts?: ReportArtifactInput[]
+  unresolved?: string[]
+  humanAction?: string
+  requestId: string
+}
+
+
+export interface BoardTicketView {
+  ticket: TicketView
+  progress: { passed: number; total: number; percent: number }
+  activeAgent?: { agentId: string; name: string; sessionId: string; startedAt: string }
+  pendingApprovals: number
+  lastEvent?: { at: string; type: string; message: string }
+  nextAction?: NextAction
+  context?: TaskContextView
+}
+
+export interface BoardStats {
+  total: number
+  running: number
+  review: number
+  blocked: number
+  completed: number
+  percent: number
+}
+
+export interface BoardView {
+  project: ProjectOption
+  autonomy: Autonomy
+  tickets: BoardTicketView[]
+  stats: BoardStats
+  orchestratorSessionId: string
+  revision: number
+  updatedAt: string
+  tasks?: TaskWorkflow[]
+}
+
+export interface SuperagentChange {
+  projectId: string
+  ticketId?: string
+  kind: string
+  at: string
+}
