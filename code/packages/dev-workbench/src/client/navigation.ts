@@ -62,7 +62,7 @@ const domainList: readonly DomainDefinition[] = [
       { id: 'requirements', label: '需求列表', description: '管理需求及其用例关联。' },
       { id: 'docs', label: '产品文档', description: '浏览项目产品文档。' },
       { id: 'files', label: '项目资料', description: '上传并管理待整理的原始资料。' },
-      { id: 'feedback', label: 'Issues', description: '记录待处理问题；能复现的提缺陷，需要排期的转为需求任务。' },
+      { id: 'feedback', label: 'Issues', description: '记录待处理问题；能复现的提缺陷，需要排期的交给主控转需求。' },
     ],
     sidebar: true,
   },

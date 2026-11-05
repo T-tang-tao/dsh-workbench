@@ -437,6 +437,8 @@ export interface TicketDetailView {
 export interface ProjectOption { id: string; name: string; projectRoot: string }
 export interface SuperagentWorkspaceView {
   workbenchAvailable: boolean
+  /** 工作区根目录：客户端用它读取工作台记住的当前项目，面板不再单独维护一份项目记忆。 */
+  workspaceRoot?: string
   projects: ProjectOption[]
   selectedProjectId?: string
   maxConcurrentWorkers: number

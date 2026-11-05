@@ -227,10 +227,13 @@ export class SuperagentService {
 
   async workspace(): Promise<SuperagentWorkspaceView> {
     const projects = await this.workbench.projects()
+    const state = (await this.workbench.state?.()) ?? {}
     const active = this.store.tickets().find(ticket => ACTIVE_STATUSES.includes(ticket.status) || ticket.status === 'REVIEW')
     return {
       workbenchAvailable: this.workbench.available(),
+      ...(state.workspaceRoot ? { workspaceRoot: state.workspaceRoot } : {}),
       projects,
+      ...(state.defaultProjectId ? { selectedProjectId: state.defaultProjectId } : {}),
       maxConcurrentWorkers: this.config.maxConcurrentWorkers,
       activeTicketId: active?.ticketId,
     }
@@ -876,11 +879,22 @@ export class SuperagentService {
     const ticket = this.mustTicket(ticketId)
     if (['COMPLETED', 'FAILED', 'CANCELLED'].includes(ticket.status)) throw new Error(`Ticket 已结束（${ticket.status}）`)
     const assignment = ticket.activeAssignmentId ? this.store.assignment(ticket.activeAssignmentId) : undefined
-    if (assignment?.currentSessionId) await this.runtime.cancel(assignment.currentSessionId, true)
-    if (assignment) await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED', endReason: 'CANCELLED', endedAt: new Date().toISOString() }))
-    const updated = await this.store.updateTicket(ticketId, current => ({ ...current, status: 'CANCELLED', revision: current.revision + 1, updatedAt: new Date().toISOString() }))
+    const now = new Date().toISOString()
+    // 先落终态，再中止会话：sessionController.cancel 要等模型回合和工具让出控制权，
+    // 放在前面 await 会让「取消」在界面上长时间没有反应（用户反馈的“取消会卡住”）。
+    if (assignment) {
+      await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED', endReason: 'CANCELLED', endedAt: now }))
+      if (assignment.currentSessionId) {
+        await this.store.updateSession(assignment.currentSessionId, current => ({ ...current, status: 'INTERRUPTED', endedAt: now })).catch(() => undefined)
+      }
+    }
+    const updated = await this.store.updateTicket(ticketId, current => ({ ...current, status: 'CANCELLED', revision: current.revision + 1, updatedAt: now }))
     await this.store.appendEvent(ticketId, 'ticket.cancelled', '任务被取消')
-    await this.drainWorkerQueue().catch(() => undefined)
+    // 会话中止与队列补位都不阻塞取消结果：取消的语义是“别再继续了”，
+    // 不需要等当前回合真正退出；它们失败也不回滚已经写入的终态。
+    const sessionId = assignment?.currentSessionId
+    if (sessionId) void this.runtime.cancel(sessionId, true).catch(() => undefined)
+    void this.drainWorkerQueue().catch(() => undefined)
     return this.view(updated)
   }
 

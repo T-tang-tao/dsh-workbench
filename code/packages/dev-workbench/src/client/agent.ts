@@ -11,7 +11,7 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 /** Handoff roles: the testing, requirement-analysis and read-only project-initialization presets. */
 export type AgentPreset = 'dev-workbench' | 'requirement-engineer' | 'project-init' | 'development-engineer'
 /** Requirement writing modes; only these are offered by the requirement page. */
-export type RequirementMode = 'create' | 'refine' | 'review' | 'activate' | 'impact'
+export type RequirementMode = 'create' | 'refine' | 'review' | 'activate'
 
 export interface AgentContext {
   workspaceRoot: string
@@ -30,8 +30,6 @@ export interface AgentContext {
   reviewConclusion?: 'passed' | 'conditional' | 'returned'
   reviewer?: string
   reviewNotes?: string
-  /** 需求级「不需要开发」：impact 模式要落盘的目标值，module 需要改代码，none 只改文档或配置。 */
-  codeImpact?: 'module' | 'none'
   /** 用户原话。需求模式下原样传给 Agent，禁止改写后再当作需求正文。 */
   intent?: string
   risk?: string
@@ -119,7 +117,6 @@ const MODE_LABELS: Record<RequirementMode, string> = {
   refine: '完善现有 draft 需求（可改字段，不改 ID）',
   review: '发起需求评审（只准备评审材料，不改正文）',
   activate: '评审落盘并启用为基线需求（不改正文与 AC）',
-  impact: '调整需求是否需要开发（只改 code_impact，不改正文与 AC）',
 }
 const REVIEW_CONCLUSION_LABELS: Record<'passed' | 'conditional' | 'returned', string> = {
   passed: '通过',
@@ -145,10 +142,14 @@ export function buildAgentPrompt(context: AgentContext): string {
       context.entryId ? `工作入口：${context.entryId}` : '',
       context.moduleId ? `目标模块：${context.moduleId}` : '目标模块：未指定，由你读模块索引后判断归属',
       context.feedbackId ? `来源反馈：${context.feedbackId}` : '',
+      context.requirementIds?.length ? `需求 ID：${context.requirementIds.join(', ')}（继续推进既有需求，不要重复建需求）` : '',
+      context.sources?.length ? `资产来源：\n${context.sources.join('\n')}` : '',
       context.intent ? `用户原话（不得改写）：\n${context.intent}` : '',
       `任务目标：${context.objective}`,
       context.expected.length > 0 ? `期望产物：\n${context.expected.map((item, index) => `${index + 1}. ${item}`).join('\n')}` : '',
-      '请先读取现有需求、模块索引、同类资产与关联反馈，判断是新建还是并入/完善现有需求，并查重。',
+      context.requirementIds?.length && !context.feedbackId
+        ? '先读取该需求的正文、验收标准、产品文档与当前流程状态（已启用 / 待评审 / 已有方案），判断下一步属于方案设计、开发、用例设计还是评审推进，再据此建卡；不得改写需求正文或擅自推进状态。'
+        : '请先读取现有需求、模块索引、同类资产与关联反馈，判断是新建还是并入/完善现有需求，并查重。',
       '只调用一次 dsh_superagent_draft 生成一张任务卡，等用户在卡片上确认或修改后再执行；不要直接调用 dsh_superagent_submit。',
       '若信息不足，先向用户澄清；不得修改已 active 的需求正文或验收标准。',
     ].filter(Boolean).join('\n\n')
@@ -192,7 +193,6 @@ export function buildAgentPrompt(context: AgentContext): string {
       ? `评审结论：${REVIEW_CONCLUSION_LABELS[context.reviewConclusion]}${context.reviewer ? `；评审人：${context.reviewer}` : '；评审人未填写，按待确认处理'}`
       : '',
     context.reviewNotes ? `评审依据与遗留项：\n${context.reviewNotes}` : '',
-    context.codeImpact ? `代码影响（code_impact）：${context.codeImpact === 'none' ? 'none（不需要开发，只改文档或配置）' : 'module（需要改代码）'}` : '',
     context.risk ? `风险级别：${context.risk}` : '',
     // 方案审阅的 intent 是「待审阅方案的原始描述」，不是用户的写作意图：标签跟着用途走，避免 Agent 把它当成新建需求的需求描述。
     context.intent ? `${context.proposal ? '方案依据（原始表述，不得改写）' : '用户意图（原始表述，不得改写）'}：\n${context.intent}` : '',
@@ -263,9 +263,6 @@ export function buildAgentPrompt(context: AgentContext): string {
       : '',
     context.preset === 'requirement-engineer' && context.mode === 'activate'
       ? '本轮只做评审落盘与状态启用：把评审结论登记到目标模块 README 的评审表（需求 ID / 评审人 / 日期 / 结论 / 依据 / 遗留项），把 requirements.yaml 对应需求 status 改为 active 并在 changes 追加 activated；结论为退回时保持 draft 并追加 returned。不得修改需求正文与 AC，不得改动其他需求。完成后运行审计与需求机检，errors 为空且 0 FAIL 才能报告完成。'
-      : '',
-    context.preset === 'requirement-engineer' && context.mode === 'impact'
-      ? '本轮只调整是否需要开发：把 requirements.yaml 对应需求的 code_impact 改为上面给定的值（none 表示不需要开发，直接从需求进入测试），在 changes 追加一条 updated 记录并写明改动理由；不得修改需求正文、AC、状态与其他需求，不得借机调整 traceability 阈值。完成后运行审计与需求机检，errors 为空且 0 FAIL 才报告完成。'
       : '',
     context.preset === 'requirement-engineer' && context.batchRequirements?.length
       ? '本轮批量起草需求：逐条保留用户原意，第一轮只输出草稿，确认后再落盘；不得合并条目或改写意图。'

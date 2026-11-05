@@ -140,14 +140,14 @@ def test_project_settings_operation_reports_value_error_as_error_output(settings
     assert "required" in " ".join(view["errors"]) and "none" in " ".join(view["errors"])
 
 
-def test_assets_uses_project_development_as_default_code_impact(settings_project):
+def test_assets_follows_project_development_for_code_impact(settings_project):
     path = manifest_path(settings_project)
     save_project_settings(project_context(path), {"development": "none", "expectedRevision": None})
     rc, view = call(settings_project, "assets")
     assert rc == 0, view
     impact = {row["id"]: row["codeImpact"] for row in view["requirements"]}
-    # 项目级 none 只改缺省值：显式 code_impact 仍然优先。
-    assert impact == {"DEMO-AUTH-001": "module", "DEMO-AUTH-002": "none"}
+    # 需求级 code_impact 已删除：项目级 none 时全部为 none，台账遗留取值被忽略。
+    assert impact == {"DEMO-AUTH-001": "none", "DEMO-AUTH-002": "none"}
 
 
 def test_conventions_are_checked_against_project_root_and_assets(settings_project):

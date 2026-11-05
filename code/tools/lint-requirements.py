@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""需求质量机检（R1-R12）。
+"""需求质量机检（R1-R11）。
 
 只读检查：读取项目的 requirements.yaml 与各模块 README，按规则输出 FAIL/WARN。
 退出码：存在 FAIL 为 1，否则 0。不联网、不启动服务。
@@ -63,8 +63,6 @@ def _read_yaml(path: Path) -> dict:
 
 
 CHANGE_ACTIONS = {"created", "updated", "reviewed", "activated", "returned"}
-# 需求级 code_impact：module=需要研发改动（缺省），none=纯文档/流程/配置类需求，跳过方案阶段。
-CODE_IMPACT_VALUES = {"module", "none"}
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -185,11 +183,6 @@ def main(argv: list[str]) -> int:
             report.fail("R4", f"{identity} 缺少 source")
         elif not SOURCE_ANCHOR.search(source):
             report.fail("R4", f"{identity} 的 source 缺少可定位锚点: {source}")
-
-        # ---- R12：code_impact 只允许 module / none；不写等于 module ----
-        code_impact = str(requirement.get("code_impact") or "").strip().lower()
-        if code_impact and code_impact not in CODE_IMPACT_VALUES:
-            report.fail("R12", f"{identity} 的 code_impact 非法: {code_impact!r}（只允许 module / none，不写等于 module）")
 
         if not description:
             report.fail("R8", f"{identity} 缺少 description")

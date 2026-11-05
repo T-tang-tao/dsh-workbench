@@ -204,14 +204,6 @@ def _requirement_changes(data: Mapping[str, Any], known_ids: set[str], errors: l
     return rows
 
 
-def _code_impact(requirement: Mapping[str, Any], default: str = "module") -> str:
-    """需求级 code_impact：module=需要研发改动，none=纯文档/流程改动、跳过方案阶段。
-
-    需求未显式声明时取项目级默认值（project.development），显式值始终优先。
-    """
-    return text(requirement.get("code_impact")).lower() or default
-
-
 def asset_view(context) -> dict[str, Any]:
     project = context.project_dir
     requirements_path = ensure_within(_catalog_requirements_path(project), project, label="assets.requirements")
@@ -236,7 +228,8 @@ def asset_view(context) -> dict[str, Any]:
     automation = {canonical_case_id(text(case.get("case_id"))): {**case, "module": catalog.case_module(case)}
                   for case in catalog.cases if text(case.get("case_id"))}
     from dev_workbench.project_settings import project_development
-    default_impact = "none" if project_development(context.manifest) == "none" else "module"
+    # 是否开发只看项目研发模式；台账里遗留的 requirement.code_impact 不再读取。
+    project_code_impact = "none" if project_development(context.manifest) == "none" else "module"
     requirements = []
     for requirement in catalog.requirements:
         identity = text(requirement.get("requirement_id"))
@@ -248,7 +241,7 @@ def asset_view(context) -> dict[str, Any]:
             "id": identity, "title": text(requirement.get("title")), "description": text(requirement.get("description")),
             "updatedAt": max((row["date"] for row in requirement_changes), default=""),
             "module": text(requirement.get("module_id")), "risk": text(requirement.get("risk")), "status": text(requirement.get("status")),
-            "codeImpact": _code_impact(requirement, default_impact),
+            "codeImpact": project_code_impact,
             "source": text(requirement.get("source")) or requirements_path.relative_to(project).as_posix(),
             "caseIds": [canonical_case_id(value) for value in strings(coverage.get("case_ids"))],
             "acceptanceCriteria": [{"id": text(ac.get("ac_id")), "text": text(ac.get("text")),

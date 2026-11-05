@@ -4,7 +4,7 @@ import type {
   WorkflowNode, WorkbenchContextItem,
 } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
-import { enterProject, type SuperagentServices } from './session.ts'
+import type { SuperagentServices } from './session.ts'
 import { RequirementComposer } from './RequirementComposer.tsx'
 import { TicketModal } from './TicketModal.tsx'
 import {
@@ -81,9 +81,6 @@ export function SuperagentBoard({ store, services, sessionId }: {
     if (!target) return
     services.openConversation(target)
   }
-  const switchProject = (projectId: string): void => {
-    void enterProject(store, services, projectId).catch(() => undefined)
-  }
   const autonomy = workflow?.autonomy ?? snap.board?.autonomy ?? 'confirm'
   const health = snap.board?.health
   const toggleAutonomy = (): void => {
@@ -123,9 +120,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
               ))}
             </select>
           )}
-          <select className="sa-select" value={project.id} onChange={event => switchProject(event.target.value)} aria-label="切换项目" title={project.name}>
-            {(snap.workspace?.projects ?? []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
+          <span className="sa-project" title={project.name}>{project.name}</span>
           <button className="sa-btn sa-write-btn" onClick={() => setComposer(true)}>＋ 写需求</button>
           <button className="sa-icon-btn" onClick={() => void store.refresh()} title="刷新" aria-label="刷新任务">↻</button>
           <button className="sa-icon-btn" onClick={() => { try { window.localStorage.removeItem(GUIDE_KEY) } catch { /* 隐私模式忽略 */ } setGuideKey(key => key + 1) }} title="查看使用引导" aria-label="查看使用引导">?</button>
@@ -228,12 +223,20 @@ export function SuperagentBoard({ store, services, sessionId }: {
                       services.openConversation(node.sessionId!)
                     }}
                     onSelect={() => setModal(task.ticket.ticketId)}
+                    onAct={kind => act(kind)}
+                    onProvide={() => setDrawer(true)}
                   />
                 )}
 
                 <TaskActions
                   task={task}
                   act={act}
+                  hidePrimary={traceOpen && Boolean(nextStageNode(task))}
+                  onLocate={() => {
+                    const card = mainRef.current?.querySelector<HTMLElement>('.sa-node.next')
+                    card?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+                    card?.querySelector<HTMLElement>('.sa-node-cta button')?.focus()
+                  }}
                   onProvide={() => setDrawer(true)}
                   onOpenConversation={() => openConversation(task)}
                   onOpenRecord={() => setModal(task.ticket.ticketId)}
@@ -684,12 +687,15 @@ function PolicyDialog({ policy, onSave, onClose }: {
 }
 
 /**
- * 下一步动作条：和协作图同属一个执行区，固定贴在成员卡片下方。
- * 图收起时仍渲染，避免用户失去唯一的推进入口。
+ * 执行操作条：主推进按钮默认放进协作图里「下一步」那张卡片，
+ * 图收起或图上没有可点的下一步时，这里顶上主按钮兜底，避免入口消失。
+ * 其余动作（补充上下文 / 看执行会话 / 完整记录）始终留在这里。
  */
-export function TaskActions({ task, act, onProvide, onOpenConversation, onOpenRecord }: {
+export function TaskActions({ task, act, hidePrimary, onLocate, onProvide, onOpenConversation, onOpenRecord }: {
   task: TaskWorkflow
   act: (action: NextAction['kind']) => void
+  hidePrimary?: boolean
+  onLocate?: () => void
   onProvide: () => void
   onOpenConversation: () => void
   onOpenRecord: () => void
@@ -700,15 +706,20 @@ export function TaskActions({ task, act, onProvide, onOpenConversation, onOpenRe
       <div className="sa-next-main">
         <p className="sa-kicker">下一步</p>
         <strong>{task.nextAction.label}</strong>
+        {hidePrimary && (
+          <button type="button" className="sa-next-where" onClick={onLocate}>在上方协作图里点这一步的卡片执行 ▶</button>
+        )}
       </div>
       <div className="sa-next-actions">
-        <button
-          className={`sa-btn ${waiting ? '' : 'primary'}`}
-          disabled={waiting}
-          onClick={() => act(task.nextAction.kind)}
-        >
-          {task.nextAction.label}
-        </button>
+        {!hidePrimary && (
+          <button
+            className={`sa-btn ${waiting ? '' : 'primary'}`}
+            disabled={waiting}
+            onClick={() => act(task.nextAction.kind)}
+          >
+            {task.nextAction.label}
+          </button>
+        )}
         {['BLOCKED', 'FAILED'].includes(task.ticket.status) && (
           <button className="sa-btn" onClick={onProvide}>补充上下文</button>
         )}
@@ -763,23 +774,61 @@ function ContextStrip({ task, onProvide, onRefresh }: {
   )
 }
 
-function WorkflowTree({ task, onOpen, onSelect }: {
+/** 下一步要做、但还没开始的阶段节点：图上要留一张可点的卡片，而不是只有一句「未开始」。 */
+export function nextStageNode(task: TaskWorkflow): WorkflowNode | undefined {
+  const kind = task.nextAction.kind
+  if (kind === 'none' || kind === 'wait') return undefined
+  return task.nodes.find(node => node.kind !== 'orchestrator'
+    && !node.imported
+    && node.stage === task.currentStage
+    && !['PASSED', 'CANCELLED'].includes(node.status))
+}
+
+/** 卡片主按钮写动作而不是状态词：点之前就知道会发生什么。 */
+function ctaLabel(task: TaskWorkflow): string {
+  switch (task.nextAction.kind) {
+    case 'review':
+    case 'approve': return '去验收'
+    case 'retry': return '重试'
+    case 'provide-context': return '补充上下文'
+    default: return task.nextAction.label
+  }
+}
+
+export function WorkflowTree({ task, onOpen, onSelect, onAct, onProvide }: {
   task: TaskWorkflow
   onOpen: (node: WorkflowNode) => void
   onSelect: () => void
+  onAct: (action: NextAction['kind']) => void
+  onProvide: () => void
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [acting, setActing] = useState(false)
   const scrollRef = React.useRef<HTMLDivElement>(null)
   const root = task.nodes.find(node => node.kind === 'orchestrator')
   const members = task.nodes.filter(node => node.kind !== 'orchestrator')
-  // 没有执行记录的阶段不画进协作图：图只回答“谁真的在做、做到哪”，
-  // 阶段计划由上面的步骤条表达，避免把未来节点伪装成并行分支。
-  const visible = members.filter(node => node.imported
+  const next = nextStageNode(task)
+  // 没有执行记录的阶段默认不画：图只回答「谁真的在做、做到哪」，阶段计划由上面的步骤条表达。
+  // 例外是下一步：把它画成一张「未开始」卡片，用户才能在图上直接开始这一步。
+  const executed = members.filter(node => node.imported
     || Boolean(node.sessionId)
     || ['IN_PROGRESS', 'RUNNING', 'REVIEW', 'BLOCKED', 'FAILED', 'PASSED', 'COMPLETED'].includes(node.status)
     || (node.attempt ?? 0) > 0
     || (node.metrics?.messages ?? 0) > 0)
+  const visible = next && !executed.includes(next)
+    ? members.filter(node => executed.includes(node) || node === next)
+    : executed
   const hiddenCount = members.length - visible.length
+  const runNext = (): void => {
+    if (acting) return
+    const kind = task.nextAction.kind
+    // 只看不写的动作（验收、补充上下文）只是打开面板，不必进 pending。
+    if (kind === 'provide-context') { onProvide(); return }
+    if (kind === 'review' || kind === 'approve') { onAct(kind); return }
+    setActing(true)
+    onAct(kind)
+  }
+  useEffect(() => { setActing(false) }, [task.ticket.status, task.ticket.updatedAt, task.nextAction.kind])
   const [containerWidth, setContainerWidth] = useState(0)
   useEffect(() => {
     const el = scrollRef.current
@@ -828,7 +877,8 @@ function WorkflowTree({ task, onOpen, onSelect }: {
             </defs>
             {visible.map((node, index) => {
               const targetX = rowLeft + index * (CARD_W + GAP) + CARD_W / 2
-              const archived = node.imported || node.status === 'CANCELLED'
+              const pendingNext = next === node
+              const archived = node.imported || node.status === 'CANCELLED' || pendingNext
               const color = archived ? '#b0b8c4' : '#4a90e2'
               return (
                 <path
@@ -864,7 +914,8 @@ function WorkflowTree({ task, onOpen, onSelect }: {
         )}
         {visible.map((node, index) => {
           const status = statusClass(node.status)
-          const current = !node.imported && node.stage === task.currentStage && node.status !== 'PASSED'
+          const pendingNext = next === node
+          const current = !pendingNext && !node.imported && node.stage === task.currentStage && node.status !== 'PASSED'
           const stateText = node.imported ? '历史导入' : NODE_STATUS_LABEL[node.status] ?? node.status
           const activity = node.metrics
             ? `${node.metrics.messages} 消息 · ${node.metrics.toolCalls} 工具`
@@ -874,36 +925,53 @@ function WorkflowTree({ task, onOpen, onSelect }: {
           const retry = !archived && (node.attempt ?? 0) > 1
           const edge = task.edges.find(item => item.to === node.nodeId && item.kind !== 'report')
           // 连线标签写动作短语，不写「分派/汇报」两个字让人猜是谁对谁。
-          const linkLabel = archived
-            ? '导入'
-            : retry
-              ? `第 ${node.attempt} 次重试`
-              : edge
-                ? `分派给 ${node.roleLabel}`
-                : '汇报'
+          const linkLabel = pendingNext
+            ? '下一步'
+            : archived
+              ? '导入'
+              : retry
+                ? `第 ${node.attempt} 次重试`
+                : edge
+                  ? `分派给 ${node.roleLabel}`
+                  : '汇报'
           return (
             <React.Fragment key={node.nodeId}>
               {linkLabel && (
                 <span
-                  className={`sa-graph-edge-label ${archived ? 'archived' : retry ? 'retry' : ''}`}
+                  className={`sa-graph-edge-label ${archived ? 'archived' : retry ? 'retry' : ''} ${pendingNext ? 'next' : ''}`}
                   style={{ left: rowLeft + index * (CARD_W + GAP) + CARD_W / 2, top: MEMBER_TOP - 44 }}
                 >
                   {linkLabel}
                 </span>
               )}
               <article
-                className={`sa-node ${status} ${archived ? 'archived' : ''} ${current ? 'current' : ''} ${open ? 'expanded' : ''}`}
+                className={`sa-node ${status} ${archived ? 'archived' : ''} ${current ? 'current' : ''} ${pendingNext ? 'next' : ''} ${open ? 'expanded' : ''}`}
                 style={{ left: rowLeft + index * (CARD_W + GAP), top: MEMBER_TOP, width: CARD_W }}
               >
-                <header onClick={() => setExpandedId(open ? null : node.nodeId)}>
-                  <span className={`sa-role ${node.role}`}>{node.roleLabel}</span>
-                  <span className="sa-node-step">{node.imported ? '导' : index + 1}</span>
-                  <span className="sa-node-caret">{open ? '▴' : '▾'}</span>
+                <header>
+                  <button
+                    type="button"
+                    className="sa-node-toggle"
+                    aria-expanded={open}
+                    aria-controls={`sa-node-detail-${node.nodeId}`}
+                    onClick={() => setExpandedId(open ? null : node.nodeId)}
+                  >
+                    <span className={`sa-role ${node.role}`}>{node.roleLabel}</span>
+                    <span className="sa-node-step">{node.imported ? '导' : index + 1}</span>
+                    <span className="sa-node-caret">{open ? '▴' : '▾'}</span>
+                  </button>
                 </header>
                 <p className="sa-node-title" title={node.title}>{node.title || node.roleLabel}</p>
-                <p className="sa-node-sub">{node.summary || (node.imported ? '已导入历史上下文。' : '执行中。')}</p>
+                <p className="sa-node-sub">{node.summary || (node.imported ? '已导入历史上下文。' : pendingNext ? '这一步还没开始。' : '执行中。')}</p>
+                {pendingNext && (
+                  <div className="sa-node-cta">
+                    <button className="sa-btn primary" onClick={runNext} disabled={acting} title={task.nextAction.detail ?? undefined}>
+                      {acting ? '处理中…' : ctaLabel(task)}
+                    </button>
+                  </div>
+                )}
                 {open && (
-                  <div className="sa-node-detail">
+                  <div className="sa-node-detail" id={`sa-node-detail-${node.nodeId}`}>
                     {node.attempt ? <div>第 {node.attempt} 次执行</div> : null}
                     {node.metrics ? <div>{node.metrics.messages} 条消息 · {node.metrics.toolCalls} 次工具 · {duration(node.metrics.durationMs)}</div> : null}
                     {node.artifacts.map(artifact => (
@@ -929,12 +997,12 @@ function WorkflowTree({ task, onOpen, onSelect }: {
         {visible.length === 0 && (
           <div className="sa-graph-empty">
             <strong>还没有 Agent 执行记录</strong>
-            <span>启动任务后，这里显示主控与实际执行节点的协作关系。</span>
+            <span>启动任务后，这里显示主控与实际执行节点的协作关系，下一步会作为一张可点的卡片出现。</span>
           </div>
         )}
         <div className="sa-graph-hint">
-          {hiddenCount > 0 ? `已隐藏 ${hiddenCount} 个未执行阶段 · ` : ''}
-          仅显示有执行记录的 Agent · 并行分支以主控为中轴左右对称
+          {hiddenCount > 0 ? `已隐藏 ${hiddenCount} 个后续阶段 · ` : ''}
+          已执行的 Agent + 下一步卡片 · 并行分支以主控为中轴左右对称
           {visible.length > 3 ? ' · 横向滚动查看' : ''}
         </div>
       </div>

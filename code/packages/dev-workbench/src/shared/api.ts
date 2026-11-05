@@ -71,7 +71,7 @@ export interface RequirementRow {
   source: string; caseIds: string[]; acceptanceCriteria: AcceptanceCriterion[]
   /** 由 requirements.yaml 的 changes 按需求聚合出的最后变更日期；无记录时为空串。 */
   updatedAt?: string
-  /** 该需求是否需要研发改动：module 需要（缺省），none 表示纯文档/流程改动、不进入方案阶段。 */
+  /** 该需求是否需要研发改动：只跟随项目研发模式——development: none 时全部为 none，否则为 module；需求条目自带的值不参与。 */
   codeImpact?: 'module' | 'none'
 }
 /** 需求变更流水的一条事实记录；评审结论仍以模块 README 的评审表为准。 */

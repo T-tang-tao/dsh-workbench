@@ -34,7 +34,27 @@ export interface SuperagentApi {
   revokeMandate(mandateId: string): Promise<RemoteResult<unknown>>
 }
 
-const LAST_PROJECT = 'dsh-superagent:last-project'
+/** 工作台用它记住当前项目（见 dev-workbench 的 client/store.ts）；面板直接读同一个键，不再维护第二份项目记忆。 */
+const WORKBENCH_PROJECT_PREFIX = 'dsh.workbench.project:'
+
+export function readWorkbenchProject(workspaceRoot?: string): string {
+  if (!workspaceRoot) return ''
+  try { return globalThis.localStorage?.getItem(`${WORKBENCH_PROJECT_PREFIX}${workspaceRoot}`)?.trim() ?? '' } catch { return '' }
+}
+
+export function writeWorkbenchProject(workspaceRoot: string | undefined, projectId: string): void {
+  if (!workspaceRoot || !projectId) return
+  try { globalThis.localStorage?.setItem(`${WORKBENCH_PROJECT_PREFIX}${workspaceRoot}`, projectId) } catch { /* private mode */ }
+}
+
+/** 跟随工作台当前项目：工作台记住的项目 > 工作区默认项目 > 列表首个。 */
+export function preferredProject(workspace: SuperagentWorkspaceView): string {
+  const known = (id: string): boolean => workspace.projects.some(project => project.id === id)
+  const followed = readWorkbenchProject(workspace.workspaceRoot)
+  if (followed && known(followed)) return followed
+  if (workspace.selectedProjectId && known(workspace.selectedProjectId)) return workspace.selectedProjectId
+  return workspace.projects[0]?.id ?? ''
+}
 
 async function unwrap<T>(call: Promise<RemoteResult<T>>): Promise<T> {
   const result = await call
@@ -99,11 +119,7 @@ export class SuperagentStore {
   }
 
   lastProjectId(): string {
-    try { return window.localStorage.getItem(LAST_PROJECT) ?? '' } catch { return '' }
-  }
-
-  private rememberProject(projectId: string): void {
-    try { window.localStorage.setItem(LAST_PROJECT, projectId) } catch { /* private mode */ }
+    return readWorkbenchProject(this.snapshotValue.workspace?.workspaceRoot)
   }
 
   async connect(): Promise<void> {
@@ -111,18 +127,15 @@ export class SuperagentStore {
     this.update({ loading: true, error: undefined })
     try {
       const workspace = await unwrap(this.api.workspace())
-      const remembered = this.lastProjectId()
-      const candidate = workspace.projects.some(project => project.id === remembered)
-        ? remembered
-        : workspace.selectedProjectId ?? workspace.projects[0]?.id ?? ''
-      this.update({ workspace, projectId: candidate, loading: false })
+      this.update({ workspace, projectId: preferredProject(workspace), loading: false })
     } catch (error) {
       this.update({ loading: false, error: errorText(error) })
     }
   }
 
   async selectProject(projectId: string): Promise<void> {
-    this.rememberProject(projectId)
+    // 面板里换项目等于工作台里换项目：写回同一个记忆键，刷新后两边都停在同一处。
+    writeWorkbenchProject(this.snapshotValue.workspace?.workspaceRoot, projectId)
     this.update({
       projectId, detail: undefined, selectedTicketId: undefined, board: undefined, policy: undefined,
       workflow: undefined, tickets: [], contextItems: undefined,
@@ -136,6 +149,14 @@ export class SuperagentStore {
     this.refreshing = true
     try {
       const workspace = this.snapshotValue.workspace ?? await unwrap(this.api.workspace())
+      // 工作台侧切换项目会更新同一个记忆键；面板在下一轮刷新时跟随，避免两处项目各说各话。
+      const followed = readWorkbenchProject(workspace.workspaceRoot)
+      if (followed && followed !== projectId && workspace.projects.some(project => project.id === followed)) {
+        this.refreshing = false
+        this.update({ workspace })
+        await this.selectProject(followed)
+        return
+      }
       const [board, workflow, policy] = await Promise.all([
         unwrap(this.api.board(projectId)),
         unwrap(this.api.workflow(projectId, undefined)).catch(() => undefined),

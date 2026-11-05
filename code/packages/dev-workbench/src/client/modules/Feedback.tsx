@@ -179,7 +179,7 @@ function FeedbackItem({ item, modules, onAgent, onUpdateStatus }: { item: Feedba
           feedbackId: item.id,
           handoffMode: 'task',
           title: item.title || `Issue ${item.id} 转需求`,
-        }))}><Bot size={15} />转为需求任务</button>}
+        }))}><Bot size={15} />交给主控转需求</button>}
       </div>
     </div>
   </details>

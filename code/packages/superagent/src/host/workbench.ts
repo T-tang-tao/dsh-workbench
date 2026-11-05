@@ -43,13 +43,15 @@ export interface WorkbenchAsset {
 export interface WorkbenchPort {
   available(): boolean
   projects(): Promise<ProjectOption[]>
+  /** 工作区根与默认项目；面板据此跟随工作台当前项目，不再自带项目列表。 */
+  state?(): Promise<{ workspaceRoot?: string; defaultProjectId?: string }>
   project(projectId: string): Promise<WorkbenchProject | undefined>
   assets(projectId: string): Promise<WorkbenchAsset | undefined>
   run(taskId: string): Promise<WorkbenchRun | undefined>
 }
 
 interface RawWorkbench {
-  workspace(signal?: AbortSignal): Promise<{ projects?: { id?: string; name?: string; path?: string; projectRoot?: string }[] }>
+  workspace(signal?: AbortSignal): Promise<{ workspaceRoot?: string; defaultProjectId?: string; projects?: { id?: string; name?: string; path?: string; projectRoot?: string }[] }>
   project(projectId: string, signal?: AbortSignal): Promise<{ project?: { id?: string; name?: string; projectRoot?: string; path?: string } } | undefined>
   assets(projectId: string, signal?: AbortSignal): Promise<{ requirements?: Record<string, unknown>[]; proposals?: Record<string, unknown>[]; runs?: Record<string, unknown>[] } | undefined>
   task?(taskId: string, signal?: AbortSignal): Promise<Record<string, unknown> | undefined>
@@ -69,6 +71,20 @@ export class WorkbenchAdapter implements WorkbenchPort {
     if (this.reported.has(scope)) return
     this.reported.add(scope)
     console.warn(`[superagent] workbench ${scope} failed:`, error)
+  }
+
+  async state(): Promise<{ workspaceRoot?: string; defaultProjectId?: string }> {
+    if (!this.service) return {}
+    try {
+      const view = await this.service.workspace(this.signal())
+      return {
+        ...(typeof view.workspaceRoot === 'string' && view.workspaceRoot ? { workspaceRoot: view.workspaceRoot } : {}),
+        ...(typeof view.defaultProjectId === 'string' && view.defaultProjectId ? { defaultProjectId: view.defaultProjectId } : {}),
+      }
+    } catch (error) {
+      this.report('state', error)
+      return {}
+    }
   }
 
   async projects(): Promise<ProjectOption[]> {

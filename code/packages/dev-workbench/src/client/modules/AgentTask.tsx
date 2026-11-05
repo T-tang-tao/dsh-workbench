@@ -6,10 +6,14 @@ import { errorText } from '../api.js'
 /** 弹窗可见文案：按任务意图映射，不能只按 preset 分支，否则方案审阅/产品文档/影响标记都会套用需求文案。 */
 function taskLabels(context: AgentContext): { title: string; subtitle: string; chip: string | null } {
   if (context.handoffMode === 'task') {
+    // 需求行「交给主控推进」与 Issue「交给主控转需求」都走任务通道，但交给主控的前提不同：前者是接着已有需求往下推。
+    const continuing = !!context.requirementIds?.length && !context.feedbackId
     return {
-      title: context.feedbackId ? '问题转需求' : '交给主控 Agent',
-      subtitle: '主控先读现有需求、模块和同类资产并查重，再生成一张任务卡；你确认或修改后才会创建任务并下发。',
-      chip: context.feedbackId ? '问题转需求' : '任务卡',
+      title: context.feedbackId ? '问题转需求' : continuing ? '继续推进需求' : '交给主控 Agent',
+      subtitle: continuing
+        ? '主控先读该需求的正文、验收标准与当前流程状态，再生成一张任务卡；你确认或修改后才会创建任务并下发。'
+        : '主控先读现有需求、模块和同类资产并查重，再生成一张任务卡；你确认或修改后才会创建任务并下发。',
+      chip: context.feedbackId ? '问题转需求' : continuing ? '需求任务卡' : '任务卡',
     }
   }
   if (context.devTasks) return { title: '拆解开发任务', subtitle: '基于已采纳方案、版本测试计划与影响分析拆解开发任务；不新增需求与方案。', chip: '拆解开发任务' }
@@ -20,9 +24,7 @@ function taskLabels(context: AgentContext): { title: string; subtitle: string; c
     return { title: '模块维护', subtitle: '只改模块结构：新增子模块、重命名或调整顺序；先给出迁移方案，用户确认后再改文件，保留需求 ID 与 active 正文。', chip }
   }
   if (context.preset === 'requirement-engineer') {
-    const chip = context.mode === 'impact'
-      ? context.codeImpact === 'none' ? '标记不需要开发' : '标记需要开发'
-      : context.mode === 'create' ? '新建需求'
+    const chip = context.mode === 'create' ? '新建需求'
       : context.mode === 'refine' ? '完善需求草稿'
       : context.mode === 'review' ? '发起评审'
       : context.mode === 'activate' ? '评审落盘并启用'

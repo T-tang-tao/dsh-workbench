@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { boardStats, stageProgress } from '../src/host/board.ts'
-import type { NextAction, TaskWorkflow, TicketView } from '../src/shared/api.ts'
-import { TaskActions } from '../src/client/BoardPanel.tsx'
+import type { NextAction, TaskWorkflow, TicketView, WorkflowNode } from '../src/shared/api.ts'
+import { nextStageNode, TaskActions, WorkflowTree } from '../src/client/BoardPanel.tsx'
 
 function ticket(id: string, status: TicketView['status'], stages: TicketView['stages']): TicketView {
   return {
@@ -94,5 +94,61 @@ describe('task actions bar', () => {
     const source = readFileSync(new URL('../src/client/BoardPanel.tsx', import.meta.url), 'utf8')
     expect(source).not.toContain('className={`sa-next')
     expect(source).toContain('<TaskActions')
+  })
+})
+
+function graphNode(over: Partial<WorkflowNode>): WorkflowNode {
+  return {
+    nodeId: 'n', kind: 'stage', role: 'execute', roleLabel: '执行 Agent', stage: 'analysis', status: 'PENDING',
+    title: '', summary: '', artifacts: [], canOpenSession: false, ...over,
+  }
+}
+
+/** 图里要有一张「下一步」卡片：还没开始的阶段也能直接点开始。 */
+function graphWorkflow(kind: NextAction['kind'] = 'start'): TaskWorkflow {
+  return {
+    ...workflow('READY', { kind, label: '开始执行', detail: '设计阶段还没开始，点卡片开始' }),
+    currentStage: 'design',
+    currentStageLabel: '设计',
+    nodes: [
+      graphNode({ nodeId: 'root', kind: 'orchestrator', role: 'orchestrator', roleLabel: '主控 Agent', status: 'RUNNING' }),
+      graphNode({ nodeId: 'n-analysis', stage: 'analysis', status: 'PASSED', sessionId: 's-old' }),
+      graphNode({ nodeId: 'n-design', stage: 'design', status: 'PENDING' }),
+    ],
+  }
+}
+
+describe('collaboration graph', () => {
+  it('把下一步的未开始阶段选成可点卡片，等待态没有可点节点', () => {
+    expect(nextStageNode(graphWorkflow())?.nodeId).toBe('n-design')
+    expect(nextStageNode(graphWorkflow('wait'))).toBeUndefined()
+    expect(nextStageNode(graphWorkflow('none'))).toBeUndefined()
+  })
+
+  it('下一步渲染成卡片内主按钮，而不是只在图外的动作条里', () => {
+    const markup = renderToStaticMarkup(React.createElement(WorkflowTree, {
+      task: graphWorkflow(),
+      onOpen: () => undefined,
+      onSelect: () => undefined,
+      onAct: () => undefined,
+      onProvide: () => undefined,
+    }))
+    expect(markup).toContain('sa-node-cta')
+    expect(markup).toContain('开始执行')
+    expect(markup).toContain('下一步')
+    expect(markup).toContain('这一步还没开始')
+  })
+
+  it('图里有可点卡片时，动作条不再重复同一个主按钮', () => {
+    const markup = renderToStaticMarkup(React.createElement(TaskActions, {
+      task: graphWorkflow(),
+      act: () => undefined,
+      hidePrimary: true,
+      onProvide: () => undefined,
+      onOpenConversation: () => undefined,
+      onOpenRecord: () => undefined,
+    }))
+    expect(markup).toContain('在上方协作图里点这一步的卡片执行')
+    expect(markup).toContain('看执行会话')
   })
 })

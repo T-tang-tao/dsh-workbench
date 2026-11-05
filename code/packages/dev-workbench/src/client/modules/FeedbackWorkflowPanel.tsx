@@ -98,6 +98,6 @@ export function FeedbackWorkflowPanel({ api, store, services, sessionId }: { api
         {editing === id && <div className="twb-workflow-edit"><textarea aria-label={label + '修改意见'} value={instruction} onChange={event => setInstruction(event.target.value)} /><div><button onClick={() => setEditing(null)} disabled={busy}>取消</button><button disabled={busy || !instruction.trim()} onClick={() => { void message('请修改' + label + '草稿 v' + stage.draftRevision + '：' + instruction + '。请更新看板并等待用户审阅。') }}><Send size={14} />发送</button></div></div>}
       </section>
     })}
-    <button disabled={busy} onClick={() => { void message('请读取当前反馈流程看板，依据真实资产继续推进；验收点单元测试由你编写并执行，不需要用户审核。') }}><RefreshCw size={14} />继续推进</button>
+    <button disabled={busy} onClick={() => { void message('请读取当前反馈流程看板，依据真实资产继续推进；验收点单元测试由你编写并执行，不需要用户审核。') }}><RefreshCw size={14} />交给主控跟进</button>
   </div>
 }

@@ -425,7 +425,7 @@ describe('requirement handoff', () => {
   const render = async (page: 'requirements') => {
     const store = new WorkbenchStore({
       workspace: () => ok({ configured: true, workspaceRoot: 'C:/workspace', pythonExecutable: 'python', runtimeRoot: 'runtime', message: '', projects: [{ id: 'demo', path: 'C:/workspace/demo', name: '示例' }] }),
-      assets: () => ok({ projectId: 'demo', generatedAt: '', requirements: [{ id: 'TEST-REQ-001', title: '台账唯一真相源', description: '只登记一处', module: '需求编写', risk: 'high', status: 'draft', source: 'docs/功能模块/README.md', updatedAt: '2026-10-23', caseIds: [], acceptanceCriteria: [{ id: 'TEST-REQ-001-AC-001', text: '审计 errors 为空', caseIds: [] }] }, { id: 'TEST-REQ-002', title: '文档补全不需要改代码', description: '只改文档', module: '需求编写', risk: 'medium', status: 'active', codeImpact: 'none', source: 'docs/功能模块/README.md', updatedAt: '2026-10-23', caseIds: [], acceptanceCriteria: [] }], functionalCases: [], defects: [], modules: [{ id: '网关', name: '网关与鉴权', requirements: 0, coveredRequirements: 0, functionalCases: 0, automationCases: 0, implementedCases: 0 }, { id: '需求编写', name: '需求编写与质量门', requirements: 2, coveredRequirements: 0, functionalCases: 0, automationCases: 0, implementedCases: 0 }], changes: [{ date: '2026-10-23', requirementId: 'TEST-REQ-001', actor: '需求分析师', action: 'created', from: '', to: 'draft', summary: '登记台账唯一真相源', source: '用户确认' }], summary: { requirements: 2, coveredRequirements: 0, acceptanceCriteria: 1, coveredAcceptanceCriteria: 0, highRiskUncovered: 1, functionalCases: 0, automationCases: 0, implementedCases: 0, openDefects: 0 }, errors: [], warnings: [] }),
+      assets: () => ok({ projectId: 'demo', generatedAt: '', requirements: [{ id: 'TEST-REQ-001', title: '台账唯一真相源', description: '只登记一处', module: '需求编写', risk: 'high', status: 'draft', source: 'docs/功能模块/README.md', updatedAt: '2026-10-23', caseIds: [], acceptanceCriteria: [{ id: 'TEST-REQ-001-AC-001', text: '审计 errors 为空', caseIds: [] }] }, { id: 'TEST-REQ-002', title: '文档补全不需要改代码', description: '只改文档', module: '需求编写', risk: 'medium', status: 'active', source: 'docs/功能模块/README.md', updatedAt: '2026-10-23', caseIds: [], acceptanceCriteria: [] }], functionalCases: [], defects: [], modules: [{ id: '网关', name: '网关与鉴权', requirements: 0, coveredRequirements: 0, functionalCases: 0, automationCases: 0, implementedCases: 0 }, { id: '需求编写', name: '需求编写与质量门', requirements: 2, coveredRequirements: 0, functionalCases: 0, automationCases: 0, implementedCases: 0 }], changes: [{ date: '2026-10-23', requirementId: 'TEST-REQ-001', actor: '需求分析师', action: 'created', from: '', to: 'draft', summary: '登记台账唯一真相源', source: '用户确认' }], summary: { requirements: 2, coveredRequirements: 0, acceptanceCriteria: 1, coveredAcceptanceCriteria: 0, highRiskUncovered: 1, functionalCases: 0, automationCases: 0, implementedCases: 0, openDefects: 0 }, errors: [], warnings: [] }),
       automation: () => ok({ projectId: 'demo', apis: [], apiCases: [], scenarios: [], revision: 'r', errors: [], warnings: [] }),
     } as unknown as WorkbenchRemote)
     await store.loadWorkspace(); await store.loadAssets()
@@ -496,37 +496,46 @@ describe('requirement handoff', () => {
     const { store, props } = await fixture()
     const snapshot = store.getSnapshot()
     const original = snapshot.assets!.requirements[0]
-    const renderButtons = (status: string, codeImpact: typeof original.codeImpact, project: typeof snapshot.project) => {
-      const assets = { ...snapshot.assets!, requirements: [{ ...original, status, codeImpact }] }
+    const renderButtons = (status: string, project: typeof snapshot.project) => {
+      const assets = { ...snapshot.assets!, requirements: [{ ...original, status }] }
       const html = renderToStaticMarkup(React.createElement(Requirements, { ...props, state: { ...snapshot, assets, project } }))
       const button = (label: string) => html.match(new RegExp(`<button[^>]*aria-label="${label} REQ-1"[^>]*>`))?.[0] || ''
       return { development: button('需求开发'), cases: button('设计功能用例') }
     }
-    const active = renderButtons('active', undefined, snapshot.project)
+    const active = renderButtons('active', snapshot.project)
     expect(active.development).toContain('aria-label="需求开发 REQ-1"')
     expect(active.cases).toContain('aria-label="设计功能用例 REQ-1"')
     expect(active.development).toContain('disabled')
     expect(active.cases).toContain('disabled')
-    const draft = renderButtons('draft', undefined, snapshot.project)
+    const draft = renderButtons('draft', snapshot.project)
     expect(draft.development).toContain('disabled')
     expect(draft.cases).toContain('disabled')
-    const noCode = renderButtons('active', 'none', snapshot.project)
-    expect(noCode.development).toContain('disabled')
-    expect(noCode.cases).toContain('disabled')
-    const unloaded = renderButtons('active', undefined, null)
+    const unloaded = renderButtons('active', null)
     expect(unloaded.development).toContain('disabled')
     expect(unloaded.cases).toContain('disabled')
-    const noDevelopment = renderButtons('active', undefined, { ...snapshot.project!, development: 'none' })
+    const noDevelopment = renderButtons('active', { ...snapshot.project!, development: 'none' })
     expect(noDevelopment.development).toContain('disabled')
     expect(noDevelopment.cases).toContain('disabled')
   })
-  it('preserves development status while offering workflow continuation and review', async () => {
+  it('keeps a requirement row to three inline entrances and folds the rest behind 更多', async () => {
     const { html } = await render('requirements')
-    expect(html).toContain('不需要开发')
-    expect(html).toContain('aria-label="标记需要开发 TEST-REQ-002"')
-    expect(html).toContain('aria-label="标记不需要开发 TEST-REQ-001"')
-    expect(html).toContain('aria-label="继续推进 TEST-REQ-001"')
+    // 需求级「不需要开发」已删除：不再有徽章与标记入口，是否开发由项目研发模式与主控判断。
+    expect(html).not.toContain('aria-label="标记需要开发 TEST-REQ-002"')
+    expect(html).not.toContain('aria-label="标记不需要开发 TEST-REQ-001"')
+    // 恒不可用的死入口连同说明句一起删除。
+    expect(html).not.toContain('准备关联用例执行')
+    // 行内只留主操作、次操作与交给主控推进。
+    expect(html).toContain('aria-label="交给主控推进 TEST-REQ-001"')
+    expect(html).toContain('aria-label="完善此需求 TEST-REQ-001"')
+    expect(html).toContain('aria-label="评审并启用 TEST-REQ-001"')
+    expect(html).toContain('aria-label="重新评审 TEST-REQ-002"')
+    // 其余三项收进「更多」，默认收起且键盘可展开。
+    expect(html).toContain('aria-label="更多操作 TEST-REQ-001"')
+    expect(html).toContain('aria-expanded="false"')
     expect(html).toContain('aria-label="Agent 评审需求 TEST-REQ-001"')
+    // 禁用原因在菜单顶部用 role="status" 说一次，不逐项重复。
+    expect(html).toContain('需求未启用：评审并启用后才能开发或设计功能用例。')
+    expect(html).toContain('请先审阅并确认当前需求的产品文档。')
   })
   it('lists declared modules with zero requirements in the navigation', async () => {
     const { html } = await render('requirements')

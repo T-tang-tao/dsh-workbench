@@ -14,6 +14,10 @@ export function AgentRecords({ store, state, navigate, services }: ModuleProps) 
   const [tasks, setTasks] = useState<TaskView[] | undefined>(undefined)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  // 停止是破坏性操作：先二次确认，请求中禁用并显示进度，返回后回读任务账核对是否真的不在运行。
+  const [confirmStop, setConfirmStop] = useState('')
+  const [stopping, setStopping] = useState('')
+  const [stopError, setStopError] = useState<{ id: string; text: string }>()
   const generation = useRef(0)
   const load = useCallback(() => {
     const token = ++generation.current
@@ -36,6 +40,22 @@ export function AgentRecords({ store, state, navigate, services }: ModuleProps) 
     try { services?.uiWorkspace.openSession(sessionId as SessionTarget) }
     catch { store.fail('无法打开该会话，它可能已被归档或删除。') }
   }
+  /** 停止后必须回读任务账：接口返回成功不代表记录已不在运行中。 */
+  const stop = async (task: TaskView): Promise<void> => {
+    setStopping(task.taskId); setStopError(undefined)
+    try {
+      await store.stop(task.taskId)
+      const latest = await value(store.api.tasks())
+      setTasks(latest)
+      const current = latest.find(row => row.taskId === task.taskId)
+      if (current && ACTIVE.has(current.status)) setStopError({ id: task.taskId, text: `停止失败：任务仍处于「${statusName(current.status) || current.status}」，请刷新后重试。` })
+      else setConfirmStop('')
+    } catch (cause) {
+      setStopError({ id: task.taskId, text: `停止失败：${errorText(cause)}` })
+    } finally {
+      setStopping('')
+    }
+  }
   return <div className="twb-module">
     <section className="twb-card"><div className="twb-section-head"><div><h2><History size={18} />{error ? 'Agent 任务' : `Agent 任务 (${rows.length})`}</h2><p className="twb-muted">集中查看从工作台交给 Agent 的任务；取消或中断不代表通过，结果以实际执行和产物为准。</p></div><div className="twb-flags"><button disabled={busy} onClick={load}><RefreshCw size={14} className={busy ? 'twb-spin' : ''} />刷新</button></div></div>
       {error ? <div className="twb-alert" role="alert"><strong>任务账读取失败</strong><p>{error}</p><button onClick={load}><RefreshCw size={14} />重试</button></div> : !rows.length ? <div className="twb-empty-note"><p className="twb-muted">{busy ? '正在加载任务…' : '当前项目还没有 Agent 任务。'}</p>{!busy && <button onClick={() => store.openProjectInit()}><Plus size={14} />新建 / 接入项目</button>}</div> : <div className="twb-table-scroll"><table><thead><tr><th>任务</th><th>项目</th><th>环境</th><th>套件</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>{rows.map(task => <tr key={task.taskId}>
@@ -43,7 +63,7 @@ export function AgentRecords({ store, state, navigate, services }: ModuleProps) 
         <td>{state.workspace?.projects.find(project => project.id === task.projectId)?.name || '未关联项目'}</td><td>{task.env || '——'}</td><td>{task.suite || '——'}</td>
         <td><Status value={task.status} />{task.effectivePass && <span className="twb-muted"> · 有效通过</span>}</td>
         <td><span className="twb-source">{formatTime(task.createdAt)}</span>{task.message && <small className="twb-muted">{messageText(task.message)}</small>}</td>
-        <td><div className="twb-inline-actions">{task.sessionId && <button onClick={() => open(task.sessionId!)}>打开会话</button>}<button disabled={!state.workspace?.projects.some(item => item.id === task.projectId)} title={!state.workspace?.projects.some(item => item.id === task.projectId) ? '任务所属项目不在当前工作区，无法查看运行。' : undefined} onClick={() => { void store.selectProject(task.projectId).then(() => navigate('execution')) }}>查看运行</button>{ACTIVE.has(task.status) && <button className="twb-danger" disabled={state.loading.includes('stop')} onClick={() => { void store.stop(task.taskId) }}><Square size={13} />停止</button>}</div></td>
+        <td><div className="twb-inline-actions">{task.sessionId && <button onClick={() => open(task.sessionId!)}>打开会话</button>}<button disabled={!state.workspace?.projects.some(item => item.id === task.projectId)} title={!state.workspace?.projects.some(item => item.id === task.projectId) ? '任务所属项目不在当前工作区，无法查看运行。' : undefined} onClick={() => { void store.selectProject(task.projectId).then(() => navigate('execution')) }}>查看运行</button>{ACTIVE.has(task.status) && (confirmStop === task.taskId ? <><button className="twb-danger" disabled={!!stopping} onClick={() => { void stop(task) }}>{stopping === task.taskId ? '正在停止…' : '确认停止'}</button><button disabled={!!stopping} onClick={() => { setConfirmStop(''); setStopError(undefined) }}>保留</button></> : <button className="twb-danger" disabled={!!stopping} onClick={() => { setConfirmStop(task.taskId); setStopError(undefined) }}>{stopping === task.taskId ? '正在停止…' : <><Square size={13} />停止</>}</button>)}</div>{stopError?.id === task.taskId && <p className="twb-muted" role="status">{stopError.text}</p>}</td>
       </tr>)}</tbody></table></div>}
       {!error && running > 0 && <p className="twb-muted">有 {running} 个任务正在处理。</p>}
       {!error && <p className="twb-muted">查看单次运行的日志与产物，请前往「测试执行 → 历史运行」；带会话记录的任务才会显示「打开会话」并跳转对应 DSH 会话；会话归档后它的记录不再显示，恢复归档即恢复。</p>}

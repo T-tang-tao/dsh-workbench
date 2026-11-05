@@ -48,11 +48,10 @@ const renderRequirements = (requirements: RequirementRow[], modules: ModuleRow[]
 } as unknown as ModuleProps))
 
 describe('需求关联测试入口', () => {
-  it('keeps preparation disabled even for linked cases until versioned evidence is available', () => {
+  it('removes the permanently disabled preparation button instead of keeping a dead entrance', () => {
     const html = renderRequirements([requirementRow({ id: 'REQ-1', status: 'active', caseIds: ['CASE-1'] })], [])
-    expect(html).toMatch(/<button disabled=""[^>]*>准备关联用例执行<\/button>/)
-    expect(html).toContain('用例评审版本证据尚未接入')
-    expect(html).toContain('不需要开发的需求仍须核验用例评审版本')
+    expect(html).not.toContain('准备关联用例执行')
+    expect(html).not.toContain('用例评审版本证据尚未接入')
   })
 })
 
@@ -159,14 +158,14 @@ describe('Issues 页（FB-059 / FB-060 / FB-069）', () => {
       const text = renderToStaticMarkup(React.createElement(Feedback, {
         store: fakeStore(blankFilter), state: fakeState({ feedback: [item], modules: [] }), navigate: () => {}, onAgent: () => {},
       } as unknown as ModuleProps))
-      expect(text).not.toContain('转为需求任务')
+      expect(text).not.toContain('交给主控转需求')
     }
   })
   it('Issues 提供可配置的 GitHub 同步卡片，保留转需求入口且不伪造连接状态', () => {
     const text = renderToStaticMarkup(React.createElement(Feedback, {
       store: fakeStore(blankFilter), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1' })], modules: [] }), navigate: () => {}, onAgent: () => {},
     } as unknown as ModuleProps))
-    expect(text).toContain('转为需求任务')
+    expect(text).toContain('交给主控转需求')
     expect(text).not.toContain('方案审阅')
     expect(text).toContain('GitHub Issues')
     // 占位改成了真实设置：不再有「未连接 / 连接 GitHub」，也不假装已连上。

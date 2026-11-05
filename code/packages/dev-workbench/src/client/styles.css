@@ -517,6 +517,14 @@
 .twb-preserve { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.85; }
 .twb-object-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 9px; margin-top: 20px; }
 .twb-object-actions > .twb-badge { margin-right: auto; }
+/* 需求行「更多」折叠：默认收起，展开后浮在按钮下方，不挤压行内三个主入口。 */
+.twb-object-actions > .twb-more { position: relative; }
+.twb-more > summary { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid var(--twb-border); border-radius: 6px; background: var(--twb-panel); color: var(--twb-ink); font-size: 13px; line-height: 1.4; cursor: pointer; list-style: none; user-select: none; }
+.twb-more > summary::-webkit-details-marker { display: none; }
+.twb-more > summary:hover, .twb-more[open] > summary { border-color: var(--twb-accent); color: var(--twb-accent); }
+.twb-more-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 12; display: flex; flex-direction: column; gap: 2px; min-width: 190px; padding: 8px; border: 1px solid var(--twb-border); border-radius: 8px; background: var(--twb-panel); box-shadow: 0 10px 24px color-mix(in srgb, var(--twb-ink) 14%, transparent); }
+.twb-more-menu button { display: flex; justify-content: flex-start; width: 100%; }
+.twb-more-reason { margin: 0 0 6px; color: var(--twb-muted); font-size: 12px; line-height: 1.5; }
 .twb-ac-list { border: 1px solid var(--twb-border); border-radius: 6px; background: var(--twb-panel); }
 .twb-ac-list > div { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(0, 1fr); gap: 14px; padding: 12px; border-bottom: 1px solid var(--twb-border); }
 .twb-ac-list > div:last-child { border-bottom: 0; }

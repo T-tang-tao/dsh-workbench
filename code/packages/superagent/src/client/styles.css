@@ -381,6 +381,16 @@
 
 .sa-app-tools { display: flex; align-items: center; gap: 6px; flex: none; }
 
+/* 项目只跟随工作台，不再给第二个选择器：名称只读展示，切换去左侧工作台。 */
+.sa-project {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--sa-muted);
+}
+
 .sa-hub .sa-select {
   max-width: 200px;
   height: 30px;
@@ -1091,6 +1101,66 @@
 .sa-node-actions { display: flex; gap: 12px; width: 100%; margin-top: 2px; }
 .sa-node-main .sa-wf-bar, .sa-node .sa-wf-bar { margin: 10px -12px 0; border-radius: 0 0 10px 10px; }
 .sa-node-main .sa-wf-bar { margin-top: auto; }
+
+/* 下一步卡片：还没执行的阶段也要能在图上直接开始，而不是只有一句“未开始”。 */
+.sa-node.next {
+  border-style: dashed;
+  border-left-style: solid;
+  border-left-color: var(--sa-tert);
+  background: #fbfcfd;
+  box-shadow: none;
+}
+.sa-node.next .sa-node-title, .sa-node.next .sa-node-sub { color: var(--sa-sub); }
+.sa-node-cta { margin-top: 8px; }
+.sa-node-cta .sa-btn {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 11px;
+}
+.sa-graph-edge-label.next {
+  color: var(--sa-accent);
+  border-color: color-mix(in srgb, var(--sa-accent) 40%, var(--sa-line));
+  border-style: dashed;
+}
+.sa-trace-actions .sa-next-where {
+  display: block;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sa-tert);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 15px;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.sa-trace-actions .sa-next-where:hover { color: var(--sa-accent); }
+.sa-node-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sa-inline-error {
+  margin: 6px 0 0;
+  color: var(--sa-bad);
+  font-size: 11.5px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .sa-taskcard, .sa-switch, .sa-knob, .sa-node, .sa-node-main { transition: none; }}

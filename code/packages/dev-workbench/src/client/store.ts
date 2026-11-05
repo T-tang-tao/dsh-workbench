@@ -414,7 +414,7 @@ export class WorkbenchStore {
     let saved = false
     await this.action('save-project-settings', () => value(this.api.saveProjectSettings({ projectId, development, expectedRevision: project.revision })), updated => {
       this.cache.set(`project:${projectId}`, updated)
-      // 研发模式决定资产投影里 code_impact 的缺省值：需求列表与阶段卡都要重读。
+      // 研发模式决定资产投影里的 codeImpact：需求列表与阶段卡都要重读。
       this.invalidateProjectAssets(projectId)
       this.patch({ project: updated, notice: development === 'none' ? '已标记为不需要开发：方案与开发阶段会整段跳过。' : '已标记为需要开发：需求启用后可并行开发和设计功能用例。' })
       void this.loadAssets(true)

@@ -131,7 +131,7 @@ def test_assets_tolerates_malformed_change_log_with_warnings_only(asset_project)
 
 
 def _set_requirement_code_impact(asset_project, requirement_id, value):
-    """在需求台账上给指定需求写 code_impact，用于验证需求级投影。"""
+    """在需求台账上给指定需求写遗留 code_impact，用于验证该字段已被忽略。"""
     path = asset_project[1] / "docs/requirements.yaml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     for row in data["requirements"]:
@@ -140,19 +140,15 @@ def _set_requirement_code_impact(asset_project, requirement_id, value):
     write_yaml(path, data)
 
 
-def test_assets_projects_requirement_code_impact_with_module_default(asset_project):
-    process = call_assets(asset_project)
-    assert process.returncode == 0, process.stderr
-    view = json.loads(process.stdout)
-    # 未写 code_impact 的需求一律按 module（需要研发改动）投影。
-    assert [row["codeImpact"] for row in view["requirements"]] == ["module", "module", "module"]
-
+def test_assets_ignores_legacy_requirement_code_impact(asset_project):
+    """需求级 code_impact 已删除：投影只看项目研发模式，台账遗留取值被忽略。"""
     _set_requirement_code_impact(asset_project, "DEMO-DATA-001", " none ")
     process = call_assets(asset_project)
     assert process.returncode == 0, process.stderr
     view = json.loads(process.stdout)
-    impact = {row["id"]: row["codeImpact"] for row in view["requirements"]}
-    assert impact == {"DEMO-AUTH-001": "module", "DEMO-DATA-001": "none", "DEMO-AUTH-002": "module"}
+    assert {row["id"]: row["codeImpact"] for row in view["requirements"]} == {
+        "DEMO-AUTH-001": "module", "DEMO-DATA-001": "module", "DEMO-AUTH-002": "module",
+    }
     assert view["errors"] == []
 
 

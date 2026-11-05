@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { SuperagentStore } from './store.ts'
+import { preferredProject } from './store.ts'
 import { enterProject, type SuperagentServices } from './session.ts'
 
 /**
@@ -16,8 +17,8 @@ export function SuperagentHome({ store, services }: { store: SuperagentStore; se
 
   useEffect(() => {
     if (started.current || !snap.workspace) return
-    const remembered = store.lastProjectId()
-    const project = snap.workspace.projects.find(item => item.id === remembered) ?? snap.workspace.projects[0]
+    const preferred = preferredProject(snap.workspace)
+    const project = snap.workspace.projects.find(item => item.id === preferred) ?? snap.workspace.projects[0]
     if (!project) { setPhase('ready'); return }
     started.current = true
     void enterProject(store, services, project.id).catch(reason => {

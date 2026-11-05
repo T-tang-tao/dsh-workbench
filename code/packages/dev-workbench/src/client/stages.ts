@@ -60,8 +60,6 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
   const summary = assets.summary
   const pending = rows.filter(row => lifecycleOf(row.status) !== 'active')
   const active = rows.filter(row => lifecycleOf(row.status) === 'active')
-  // 需求级「不需要开发」：code_impact 缺省按 module 处理，只有显式写 none 才跳过方案与开发。
-  const needsDevelopment = active.filter(row => row.codeImpact !== 'none')
   const functionalCases = summary?.functionalCases ?? (assets.functionalCases || []).length
   const pendingReviews = summary?.pendingReviews ?? (assets.functionalCases || []).filter(row => !row.reviewed).length
   const states: Record<StageId, StageState> = { requirements: 'pending', baseline: 'pending', plan: 'pending', cases: 'pending', execution: 'unknown', delivery: 'unknown' }
@@ -88,7 +86,7 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
     }
   }
   states.baseline = pending.length ? 'current' : 'done'
-  states.plan = development === 'none' || !needsDevelopment.length ? 'skipped' : 'unknown'
+  states.plan = development === 'none' ? 'skipped' : 'unknown'
   // 模块级机检不能证明逐需求人工确认。
   const docs = assets.productDocs
   const usableDocs = docs?.available ? docs : undefined
@@ -180,7 +178,6 @@ export function stageSignals(assets: AssetView | undefined, development: Project
   const functionalCases = summary?.functionalCases ?? (assets.functionalCases || []).length
   const pendingReviews = summary?.pendingReviews ?? (assets.functionalCases || []).filter(row => !row.reviewed).length
   const openDefects = summary?.openDefects
-  const needsDevelopment = active.filter(row => row.codeImpact !== 'none')
   return STAGES.map(step => {
     if (step.id === 'requirements') {
       return { ...step, basis: rows.length ? [`需求 ${rows.length} 条（基线 ${active.length} · 草稿 ${draft.length}）`] : ['项目还没有需求'] }
@@ -196,9 +193,7 @@ export function stageSignals(assets: AssetView | undefined, development: Project
         ...step,
         basis: development === 'none'
           ? ['项目研发模式为「不需要研发」']
-          : needsDevelopment.length
-            ? [`需要开发的需求 ${needsDevelopment.length} 条；开发完成与否不在资产快照里`]
-            : ['没有需要开发改动的基线需求'],
+          : [`需要开发的需求 ${active.length} 条；开发完成与否不在资产快照里`],
       }
     }
     if (step.id === 'cases') {

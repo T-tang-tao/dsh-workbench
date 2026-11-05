@@ -1083,7 +1083,7 @@ describe('project development mode', () => {
     expect(requests).toEqual([{ projectId: 'a', development: 'none', expectedRevision: 'manifest-1' }])
     expect(store.getSnapshot().project).toMatchObject({ development: 'none', revision: 'manifest-1' })
     expect(store.getSnapshot().notice).toContain('不需要开发')
-    // 研发模式决定资产投影里 code_impact 的缺省值：不重读资产，需求列表与阶段卡会停在旧口径。
+    // 研发模式决定资产投影里的 codeImpact：不重读资产，需求列表与阶段卡会停在旧口径。
     await vi.waitFor(() => expect(calls.assets).toBe(reads + 1))
   })
 })

@@ -1,7 +1,7 @@
 import type { AgentContext, HandoffMode } from './agent.js'
 
-/** 需求页五种写作模式：新建、完善 draft、为 active 需求准备评审材料、评审落盘并启用、调整是否需要开发。 */
-export type RequirementMode = 'create' | 'refine' | 'review' | 'activate' | 'impact'
+/** 需求页四种写作模式：新建、完善 draft、为 active 需求准备评审材料、评审落盘并启用。 */
+export type RequirementMode = 'create' | 'refine' | 'review' | 'activate'
 
 export interface RequirementTaskInput {
   mode: RequirementMode
@@ -21,12 +21,29 @@ export interface RequirementTaskInput {
   reviewConclusion?: 'passed' | 'conditional' | 'returned'
   reviewer?: string
   reviewNotes?: string
-  /** impact 模式：目标值。module 需要改代码，none 不需要开发（只改文档或配置）。 */
-  codeImpact?: 'module' | 'none'
   /** 任务通道：先由主控生成任务卡；consult 保持现有专业会话。 */
   handoffMode?: HandoffMode
   /** 任务卡标题；缺省从需求意图截取。 */
   title?: string
+}
+
+/**
+ * 需求行「交给主控推进」：走任务通道交给主控 Agent，先读需求与流程状态再生成一张任务卡等用户确认。
+ * 不走专家会话：下一步是方案、开发、用例还是评审，由主控读现状后判断。
+ */
+export function continueRequirementTask(requirement: { id: string; source: string }): Pick<AgentContext, 'handoffMode' | 'title' | 'objective' | 'requirementIds' | 'sources' | 'expected'> {
+  return {
+    handoffMode: 'task',
+    title: `继续推进需求 ${requirement.id}`,
+    objective: `继续推进需求 ${requirement.id}，读取当前流程并根据实际状态确定下一步`,
+    requirementIds: [requirement.id],
+    sources: [requirement.source],
+    expected: [
+      '先读该需求的正文、验收标准与当前流程状态，判断下一步属于方案设计、开发、用例设计还是评审推进',
+      '只生成一张任务卡并等待用户确认，不直接创建任务或下发',
+      '恢复已有流程，保留人工评审和可选人工功能用例',
+    ],
+  }
 }
 
 export const REQUIREMENT_INTENT_MIN = 10
@@ -85,7 +102,6 @@ export function requirementTask(input: RequirementTaskInput): Pick<AgentContext,
     reviewConclusion: input.reviewConclusion,
     reviewer: input.reviewer,
     reviewNotes: input.reviewNotes,
-    codeImpact: input.codeImpact,
     sources: [...(input.source ? [input.source] : []), ...(input.feedbackId ? [`反馈 ${input.feedbackId}`] : [])],
   }
   if (input.mode === 'activate') {
@@ -104,24 +120,6 @@ export function requirementTask(input: RequirementTaskInput): Pick<AgentContext,
           : '把该需求 status 改为 active，并在 changes 追加一条 activated 记录（含结论摘要与 actor）；有条件通过时把遗留项写入待确认并标明责任方',
         '不得修改需求正文与 AC，不得新增或删除需求，不得调整 traceability 阈值',
         `完成后运行审计与需求机检，errors 为空且 0 FAIL 才报告完成；报告修改的文件、状态变化与校验结果，提醒工程师刷新工作台资产`,
-      ],
-    }
-  }
-  if (input.mode === 'impact') {
-    const target = input.codeImpact === 'none' ? 'none' : 'module'
-    return {
-      ...base,
-      codeImpact: target,
-      objective: target === 'none'
-        ? `把需求 ${scope} 标记为不需要开发（code_impact: none）`
-        : `把需求 ${scope} 标记为需要开发（code_impact: module）`,
-      expected: [
-        target === 'none'
-          ? '只改 requirements.yaml 里该需求的 code_impact: none，说明判定依据（只改文档、配置或数据，不需要改代码）'
-          : '只改 requirements.yaml 里该需求的 code_impact: module 或删除该字段（默认即 module）',
-        '不得修改需求正文、AC、状态与其他需求，不得调整 traceability 阈值',
-        '在 changes 追加一条 updated 记录，写明改动理由与 actor',
-        '完成后运行审计与需求机检，errors 为空且 0 FAIL 才报告完成；提醒工程师刷新工作台资产',
       ],
     }
   }
