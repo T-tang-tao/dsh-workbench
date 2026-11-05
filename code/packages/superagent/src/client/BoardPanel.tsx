@@ -192,30 +192,39 @@ export function SuperagentBoard({ store, services, sessionId }: {
                 />
               </section>
 
-              <section className={`sa-next ${statusClass(task.nextAction.kind)}`}>
-                <div className="sa-next-main">
-                  <p className="sa-kicker">下一步</p>
-                  <strong>{task.nextAction.label}</strong>
-                  <p>{task.nextAction.detail ?? `当前阶段：${STAGE_LABEL[task.currentStage]}`}</p>
-                </div>
-                <div className="sa-next-actions">
+              <section className="sa-trace">
+                <header className="sa-section-head">
                   <button
-                    className={`sa-btn ${task.nextAction.kind === 'none' || task.nextAction.kind === 'wait' ? '' : 'primary'}`}
-                    disabled={task.nextAction.kind === 'none' || task.nextAction.kind === 'wait'}
-                    onClick={() => act(task.nextAction.kind)}
+                    type="button"
+                    className="sa-section-toggle"
+                    onClick={() => setTraceOpen(open => !open)}
+                    aria-expanded={traceOpen}
                   >
-                    {task.nextAction.label}
+                    <span className="sa-section-title">Agent 协作</span>
+                    <span className="sa-section-hint">{traceOpen ? '收起' : '展开执行图'}</span>
                   </button>
-                  {['BLOCKED', 'FAILED'].includes(task.ticket.status) && (
-                    <button className="sa-btn" onClick={() => setDrawer(true)}>补充上下文</button>
-                  )}
-                  <button className="sa-btn" onClick={() => openConversation(task)}>看执行会话</button>
-                  <button className="sa-text-btn" onClick={() => setModal(task.ticket.ticketId)}>完整记录</button>
-                </div>
-                <p className="sa-next-hint">{advanceHint(task)}</p>
+                </header>
+                {traceOpen && (
+                  <WorkflowTree
+                    task={task}
+                    onOpen={node => {
+                      if (!node.sessionId) return
+                      services.openConversation(node.sessionId!)
+                    }}
+                    onSelect={() => setModal(task.ticket.ticketId)}
+                  />
+                )}
+
+                <TaskActions
+                  task={task}
+                  act={act}
+                  onProvide={() => setDrawer(true)}
+                  onOpenConversation={() => openConversation(task)}
+                  onOpenRecord={() => setModal(task.ticket.ticketId)}
+                />
               </section>
 
-              <ContextStrip task={task} onProvide={() => setDrawer(true)} onRefresh={() => void store.refreshContext(task.ticket.ticketId)} />
+<ContextStrip task={task} onProvide={() => setDrawer(true)} onRefresh={() => void store.refreshContext(task.ticket.ticketId)} />
 
               <section className="sa-recent">
                 <header className="sa-section-head">
@@ -242,29 +251,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
                 </div>
               </section>
 
-              <section className="sa-trace">
-                <header className="sa-section-head">
-                  <button
-                    type="button"
-                    className="sa-section-toggle"
-                    onClick={() => setTraceOpen(open => !open)}
-                    aria-expanded={traceOpen}
-                  >
-                    <span className="sa-section-title">Agent 协作</span>
-                    <span className="sa-section-hint">{traceOpen ? '收起' : '展开执行图'}</span>
-                  </button>
-                </header>
-                {traceOpen && (
-                  <WorkflowTree
-                    task={task}
-                    onOpen={node => {
-                      if (!node.sessionId) return
-                      services.openConversation(node.sessionId!)
-                    }}
-                    onSelect={() => setModal(task.ticket.ticketId)}
-                  />
-                )}
-              </section>
+
             </>
           )}
         </main>
@@ -680,6 +667,43 @@ function PolicyDialog({ policy, onSave, onClose }: {
   )
 }
 
+/**
+ * 下一步动作条：和协作图同属一个执行区，固定贴在成员卡片下方。
+ * 图收起时仍渲染，避免用户失去唯一的推进入口。
+ */
+export function TaskActions({ task, act, onProvide, onOpenConversation, onOpenRecord }: {
+  task: TaskWorkflow
+  act: (action: NextAction['kind']) => void
+  onProvide: () => void
+  onOpenConversation: () => void
+  onOpenRecord: () => void
+}) {
+  const waiting = task.nextAction.kind === 'none' || task.nextAction.kind === 'wait'
+  return (
+    <div className="sa-trace-actions">
+      <div className="sa-next-main">
+        <p className="sa-kicker">下一步</p>
+        <strong>{task.nextAction.label}</strong>
+      </div>
+      <div className="sa-next-actions">
+        <button
+          className={`sa-btn ${waiting ? '' : 'primary'}`}
+          disabled={waiting}
+          onClick={() => act(task.nextAction.kind)}
+        >
+          {task.nextAction.label}
+        </button>
+        {['BLOCKED', 'FAILED'].includes(task.ticket.status) && (
+          <button className="sa-btn" onClick={onProvide}>补充上下文</button>
+        )}
+        <button className="sa-btn" onClick={onOpenConversation}>看执行会话</button>
+        <button className="sa-text-btn" onClick={onOpenRecord}>完整记录</button>
+      </div>
+      <p className="sa-next-hint">{task.nextAction.detail ?? advanceHint(task)}</p>
+    </div>
+  )
+}
+
 function ContextStrip({ task, onProvide, onRefresh }: {
   task: TaskWorkflow
   onProvide: () => void
@@ -760,7 +784,10 @@ function WorkflowTree({ task, onOpen, onSelect }: {
     Math.min(196, Math.floor((available - PAD * 2 - GAP * Math.max(0, visible.length - 1)) / Math.max(1, visible.length))),
   )
   const MAIN_W = Math.min(320, Math.max(240, available - PAD * 2))
-  const canvasWidth = Math.max(available, PAD * 2 + Math.max(1, visible.length) * (CARD_W + GAP) - GAP)
+  const rowWidth = Math.max(0, visible.length * (CARD_W + GAP) - GAP)
+  const canvasWidth = Math.max(available, PAD * 2 + rowWidth)
+  // 成员行以画布中线为轴居中：少节点时不会全挤在左侧，多节点时两侧留白相等。
+  const rowLeft = Math.max(PAD, Math.round((canvasWidth - rowWidth) / 2))
   const mainBottom = 24 + 126
   const expanded = expandedId !== null
 
@@ -784,7 +811,7 @@ function WorkflowTree({ task, onOpen, onSelect }: {
               </marker>
             </defs>
             {visible.map((node, index) => {
-              const targetX = PAD + index * (CARD_W + GAP) + CARD_W / 2
+              const targetX = rowLeft + index * (CARD_W + GAP) + CARD_W / 2
               const archived = node.imported || node.status === 'CANCELLED'
               const color = archived ? '#b0b8c4' : '#4a90e2'
               return (
@@ -843,14 +870,14 @@ function WorkflowTree({ task, onOpen, onSelect }: {
               {linkLabel && (
                 <span
                   className={`sa-graph-edge-label ${archived ? 'archived' : retry ? 'retry' : ''}`}
-                  style={{ left: PAD + index * (CARD_W + GAP) + CARD_W / 2, top: MEMBER_TOP - 44 }}
+                  style={{ left: rowLeft + index * (CARD_W + GAP) + CARD_W / 2, top: MEMBER_TOP - 44 }}
                 >
                   {linkLabel}
                 </span>
               )}
               <article
                 className={`sa-node ${status} ${archived ? 'archived' : ''} ${current ? 'current' : ''} ${open ? 'expanded' : ''}`}
-                style={{ left: PAD + index * (CARD_W + GAP), top: MEMBER_TOP, width: CARD_W }}
+                style={{ left: rowLeft + index * (CARD_W + GAP), top: MEMBER_TOP, width: CARD_W }}
               >
                 <header onClick={() => setExpandedId(open ? null : node.nodeId)}>
                   <span className={`sa-role ${node.role}`}>{node.roleLabel}</span>
@@ -891,7 +918,7 @@ function WorkflowTree({ task, onOpen, onSelect }: {
         )}
         <div className="sa-graph-hint">
           {hiddenCount > 0 ? `已隐藏 ${hiddenCount} 个未执行阶段 · ` : ''}
-          仅显示有执行记录的 Agent · 并行分支横向排列
+          仅显示有执行记录的 Agent · 并行分支以主控为中轴左右对称
           {visible.length > 3 ? ' · 横向滚动查看' : ''}
         </div>
       </div>
