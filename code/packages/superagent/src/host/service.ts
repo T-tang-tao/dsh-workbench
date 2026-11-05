@@ -4,8 +4,8 @@ import type {
   AcceptanceItem, AgentView, ApprovalView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView,
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
   ProjectOption, ProjectPolicy, ProjectWorkflow, ReportArtifactInput, ReportInput, ReportView, ReviewInput, ReviewView, SessionView,
-  StageName, StageState, SuperagentWorkspaceView,
-  TaskContextView, TaskOrigin, TaskWorkflow, TicketDetailView, TicketLink, TicketStatus, TicketView, WorkbenchContextItem,
+  PromptStateView, SavePromptsInput, StageName, StageState, SuperagentWorkspaceView,
+  TaskContextView, TaskOrigin, TaskWorkflow, TicketDetailView, TicketLink, TicketStatus, TicketView, WaitingOn, WorkbenchContextItem,
 } from '../shared/api.ts'
 import type { SuperagentConfig } from './config.ts'
 import { AGENT_SEEDS, pickAgent, pickAgentForStep, reviewTargetFor, STAGE_AGENT } from './agents.ts'
@@ -16,6 +16,16 @@ import { promotionBlockers } from './promotion.ts'
 import { boardStats, stageProgress } from './board.ts'
 import { contextOf, importedStagesFor, mergeImportedStages, nextActionFor, originSummary, shortHash, stageAfterImported, stageLabel, STAGE_LABELS, STAGE_ROLES } from './context.ts'
 import { buildTaskWorkflow } from './workflow.ts'
+import { EffectQueue } from './effects.ts'
+import { buildWorkerPrompt, ORCHESTRATOR_PROMPT, rolePrompt } from './prompts.ts'
+import {
+  currentStep, nextPendingStep, normalizePlan, reviewFindingsBrief, reviewOutcome, reviewRetries, repeatedFindings, REVIEW_INSTRUCTION, stageSteps,
+} from './plan.ts'
+import { ticketDetail, ticketView } from './views.ts'
+import { ApprovalDesk } from './approvals.ts'
+import { PromptBook } from './promptBook.ts'
+import { Dispatcher } from './dispatch.ts'
+import { SessionMonitor } from './monitor.ts'
 import { PolicyEngine, type SessionIdentity } from './policy.ts'
 import { Runtime } from './runtime.ts'
 import type {
@@ -57,11 +67,6 @@ export const DEFAULT_PROJECT_POLICY: Omit<ProjectPolicy, 'autonomy' | 'maxAttemp
   maxReviewRetries: 2,
   maxTestRetries: 2,
   timeoutMinutes: 120,
-}
-
-const REVIEW_INSTRUCTION: Record<'requirement' | 'code', string> = {
-  requirement: '独立审核本阶段交付的需求：检查目标、范围、验收标准是否可执行、是否存在歧义或与既有需求冲突。用 dsh_superagent_review 提交结论（targetKind="requirement"，artifactId 填本次交付的需求 ID）；发现问题时给出 severity/category/problem 与修复建议。',
-  code: '独立审核本阶段代码：先用 dsh_superagent_git op="status" 与 op="diff" 读取仓库和改动，按功能、架构、质量、安全、测试质量逐项检查。用 dsh_superagent_review 提交结论（targetKind="code"，commit 填当前 HEAD）。存在 BLOCKER/CRITICAL/MAJOR 问题时必须判 NEEDS_FIX，不得判 PASS。',
 }
 
 /** 默认计划：每个阶段一个执行步骤（测试/交付用对应角色），需求与开发阶段追加独立审核步骤。 */
@@ -114,7 +119,38 @@ export interface ServiceDeps {
 }
 
 export class SuperagentService {
-  constructor(private readonly deps: ServiceDeps) {}
+  private readonly monitor: SessionMonitor
+  private readonly approvalDesk: ApprovalDesk
+  private readonly dispatcher: Dispatcher
+  private readonly promptBook: PromptBook
+
+  constructor(private readonly deps: ServiceDeps) {
+    // Constructed in the body: parameter properties are assigned after field
+    // initializers, so `this.store` is not readable in a field initializer.
+    this.monitor = new SessionMonitor({
+      store: this.deps.store,
+      policy: this.deps.policy,
+      report: (input, sessionId) => this.report(input, sessionId),
+    })
+    this.approvalDesk = new ApprovalDesk({
+      store: this.deps.store,
+      policy: this.deps.policy,
+      mustTicket: ticketId => this.mustTicket(ticketId),
+      detail: ticket => this.detail(ticket),
+      deliver: (ticketId, sessionId, text, meta) => this.deliver(ticketId, sessionId, text, meta),
+    })
+    this.promptBook = new PromptBook(this.deps.store)
+    this.dispatcher = new Dispatcher({
+      store: this.deps.store,
+      policy: this.deps.policy,
+      runtime: this.deps.runtime,
+      revalidate: ticket => this.approvalDesk.revalidate(ticket),
+      instruction: ticket => this.instruction(ticket),
+      workerPrompt: (ticket, assignmentId, agentName, mode) => this.workerPrompt(ticket, assignmentId, agentName, mode),
+      writeArtifacts: (ticket, assignmentId, prompt) => this.writeArtifacts(ticket, assignmentId, prompt),
+      deliver: (ticketId, sessionId, text, meta) => this.deliver(ticketId, sessionId, text, meta),
+    })
+  }
 
   private get store(): Store { return this.deps.store }
   private get config(): SuperagentConfig { return this.deps.config }
@@ -122,9 +158,14 @@ export class SuperagentService {
   private get workbench(): WorkbenchPort { return this.deps.workbench }
   private get policy(): PolicyEngine { return this.deps.policy }
 
-  private readonly idleTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  private readonly metricPending = new Map<string, { messages: number; toolCalls: number; timer: ReturnType<typeof setTimeout> }>()
+  private effectsQueue?: EffectQueue
+  private queueTimer?: ReturnType<typeof setInterval>
   private changeBus?: ChangeBus
+
+  private get effects(): EffectQueue {
+    this.effectsQueue ??= new EffectQueue(this.store)
+    return this.effectsQueue
+  }
 
   setChangeBus(bus: ChangeBus): void { this.changeBus = bus }
 
@@ -137,83 +178,42 @@ export class SuperagentService {
   }
 
   noteAgentStatus(sessionId: string, status: string): void {
-    const identity = this.policy.identity(sessionId)
-    if (!identity || identity.role !== 'worker') return
-    const timer = this.idleTimers.get(sessionId)
-    if (status !== 'idle') {
-      if (timer) { clearTimeout(timer); this.idleTimers.delete(sessionId) }
-      return
-    }
-    if (timer) return
-    this.idleTimers.set(sessionId, setTimeout(() => {
-      this.idleTimers.delete(sessionId)
-      void this.finishWithoutReport(sessionId)
-    }, 8000))
-  }
-
-  private async finishWithoutReport(sessionId: string): Promise<void> {
-    const identity = this.policy.identity(sessionId)
-    if (!identity?.ticketId) return
-    const ticket = this.store.ticket(identity.ticketId)
-    if (!ticket || ticket.status !== 'IN_PROGRESS') return
-    const assignment = ticket.activeAssignmentId ? this.store.assignment(ticket.activeAssignmentId) : undefined
-    if (!assignment || assignment.status !== 'RUNNING' || assignment.currentSessionId !== sessionId) return
-    if (this.store.reports(ticket.ticketId).some(item => item.sessionId === sessionId)) return
-    await this.report({
-      ticketId: ticket.ticketId,
-      state: 'blocked',
-      summary: 'Worker 本轮已结束，但没有调用 dsh_superagent_report；Ticket 保持未完成。',
-      evidence: [],
-      deliverables: [],
-      unresolved: ['缺少结构化汇报与验收证据'],
-      humanAction: '请重试并确保 Worker 调用 dsh_superagent_report 汇报结果。',
-      requestId: `missing-${sessionId}-${Date.now().toString(36)}`,
-    }, sessionId)
-    await this.store.appendEvent(ticket.ticketId, 'worker.missing-report', `Session ${sessionId} 结束但未汇报`)
+    this.monitor.noteAgentStatus(sessionId, status)
   }
 
   /** Accumulates native session events into per-session metrics; flushed at most twice a second. */
   noteSessionEvent(sessionId: string, event: { type?: string } | undefined): void {
-    const identity = this.policy.identity(sessionId)
-    if (!identity || identity.role !== 'worker') return
-    const type = typeof event?.type === 'string' ? event.type : ''
-    if (!type) return
-    let pending = this.metricPending.get(sessionId)
-    if (!pending) {
-      pending = {
-        messages: 0,
-        toolCalls: 0,
-        timer: setTimeout(() => { void this.flushSessionMetrics(sessionId) }, 500),
-      }
-      pending.timer.unref?.()
-      this.metricPending.set(sessionId, pending)
-    }
-    if (type === 'tool/call') pending.toolCalls += 1
-    else if (/message/.test(type)) pending.messages += 1
-  }
-
-  private async flushSessionMetrics(sessionId: string): Promise<void> {
-    const pending = this.metricPending.get(sessionId)
-    if (!pending) return
-    this.metricPending.delete(sessionId)
-    const session = this.store.session(sessionId)
-    if (!session) return
-    await this.store.updateSession(sessionId, current => ({
-      ...current,
-      metrics: {
-        messages: (current.metrics?.messages ?? 0) + pending.messages,
-        toolCalls: (current.metrics?.toolCalls ?? 0) + pending.toolCalls,
-        lastActivityAt: new Date().toISOString(),
-      },
-    })).catch(() => undefined)
+    this.monitor.noteSessionEvent(sessionId, event)
   }
 
   async initialize(): Promise<void> {
     for (const agent of AGENT_SEEDS) {
       if (!this.store.agent(agent.agentId)) await this.store.putAgent(agent)
     }
+    this.effects.register('deliver', async payload => {
+      const item = payload as {
+        sessionId: string
+        text: string
+        meta: { ticketId: string; assignmentId?: string; form: 'notice' | 'assignment' | 'relay'; id: string }
+        notificationId?: string
+      }
+      await this.runtime.prompt(item.sessionId, item.text, item.meta)
+      if (item.notificationId) {
+        await this.store.updateNotification(item.notificationId, current => ({ ...current, deliveredAt: new Date().toISOString() }))
+      }
+    })
+    this.effects.start(2000)
+    this.queueTimer = setInterval(() => { void this.drainWorkerQueue().catch(() => undefined) }, 15000)
+    this.queueTimer.unref?.()
     await this.recover()
     await this.reconcileWorkspaces()
+    await this.effects.drain().catch(() => undefined)
+  }
+
+  close(): void {
+    this.effects.stop()
+    if (this.queueTimer) { clearInterval(this.queueTimer); this.queueTimer = undefined }
+    this.monitor.close()
   }
 
   /** Historical Worker sessions created before the host passed a workspace id need a one-time repair. */
@@ -260,6 +260,10 @@ export class SuperagentService {
   async board(projectId: string): Promise<BoardView> {
     const project = await this.requireProject(projectId)
     const raw = this.store.tickets().filter(ticket => ticket.projectId === projectId)
+    const queue = raw
+      .filter(ticket => ticket.status === 'READY' && ticket.queuedAt)
+      .sort((left, right) => (left.queuedAt ?? '').localeCompare(right.queuedAt ?? ''))
+    const queuePosition = new Map(queue.map((ticket, index) => [ticket.ticketId, index + 1]))
     const tickets: BoardTicketView[] = raw.map(ticket => {
       const view = this.view(ticket)
       const progress = stageProgress(view)
@@ -275,6 +279,7 @@ export class SuperagentService {
           ? { agentId: agent.agentId, name: agent.name, sessionId, startedAt: session.startedAt }
           : undefined,
         pendingApprovals: this.store.approvals(ticket.ticketId).filter(item => item.status === 'pending').length,
+        queuePosition: queuePosition.get(ticket.ticketId),
         lastEvent: last ? { at: last.at, type: last.type, message: last.message } : undefined,
       }
     }).sort((left, right) => right.ticket.updatedAt.localeCompare(left.ticket.updatedAt))
@@ -285,10 +290,17 @@ export class SuperagentService {
       autonomy: this.projectAutonomy(projectId),
       tickets,
       stats,
+      health: {
+        workers: this.activeWorkers(),
+        maxWorkers: this.config.maxConcurrentWorkers,
+        queue: queue.length,
+        effectsPending: this.effects.pending(),
+        effectsFailed: this.effects.failed(),
+      },
       orchestratorSessionId: Runtime.orchestratorSessionId(project.id, project.projectRoot),
       revision: raw.reduce((max, ticket) => Math.max(max, ticket.revision), 0),
       updatedAt,
-      tasks: raw.map(ticket => this.taskWorkflow(ticket)),
+      tasks: raw.map(ticket => ({ ...this.taskWorkflow(ticket), queuePosition: queuePosition.get(ticket.ticketId) })),
     }
   }
 
@@ -296,12 +308,21 @@ export class SuperagentService {
     const project = await this.requireProject(projectId)
     const next: ProjectPolicy = { ...this.projectPolicy(project.id), ...patch }
     if (!['manual', 'confirm', 'auto'].includes(next.autonomy)) throw new Error('无效的自主级别')
-    for (const key of ['maxAttempts', 'maxReviewRetries', 'maxTestRetries', 'timeoutMinutes'] as const) {
+    for (const [key, max] of [['maxAttempts', 20], ['maxReviewRetries', 20], ['maxTestRetries', 20], ['timeoutMinutes', 1440]] as const) {
       const value = next[key]
-      if (!Number.isInteger(value) || value < 1 || value > 20) throw new Error(`${key} 必须是 1-20 的整数`)
+      if (!Number.isInteger(value) || value < 1 || value > max) throw new Error(`${key} 必须是 1-${max} 的整数`)
     }
+    const previous = this.projectPolicy(project.id)
     await this.store.putConfig(`project-policy:${project.id}`, JSON.stringify(next))
     await this.store.putConfig(`project:${project.id}:autonomy`, next.autonomy)
+    const permissionChanged = (['autoCommit', 'autoPush', 'autoMerge', 'requireRequirementConfirmation', 'requireFinalAcceptance'] as const)
+      .some(key => previous[key] !== next[key])
+    if (permissionChanged) {
+      for (const ticket of this.store.tickets()) {
+        if (ticket.projectId !== project.id || ['COMPLETED', 'FAILED', 'CANCELLED'].includes(ticket.status)) continue
+        await this.policy.bumpPolicy(ticket, '项目策略变化')
+      }
+    }
     for (const ticket of this.store.tickets().filter(item => item.projectId === project.id)) {
       if (['COMPLETED', 'FAILED', 'CANCELLED'].includes(ticket.status)) continue
       await this.store.updateTicket(ticket.ticketId, current => ({
@@ -656,7 +677,7 @@ export class SuperagentService {
     const rawPlan = input.plan?.length
       ? input.plan
       : defaultPlan(stages.filter(item => item.status !== 'PASSED').map(item => item.name), projectPolicy)
-    const plan = this.normalizePlan(rawPlan, goal, input.agentId)
+    const plan = normalizePlan(rawPlan, goal, input.agentId)
     const ticketId = this.nextTicketId()
     const now = new Date().toISOString()
     const links = (input.links ?? []).filter(link => link.kind !== 'text')
@@ -744,7 +765,7 @@ export class SuperagentService {
       const nextAcceptance = acceptance?.length
         ? acceptance.map((item, index) => ({ acId: item.acId ?? `AC-${String(index + 1).padStart(2, '0')}`, text: item.text, status: 'pending' as const }))
         : current.acceptance
-      const nextPlan = this.normalizePlan(plan, current.goal)
+      const nextPlan = normalizePlan(plan, current.goal)
       return {
         ...current,
         plan: nextPlan,
@@ -777,10 +798,16 @@ export class SuperagentService {
     }
     if (ticket.activeAssignmentId && this.store.assignment(ticket.activeAssignmentId)?.status === 'RUNNING') throw new Error('Ticket 已有正在执行的 Assignment')
     if (this.activeWorkers() >= this.config.maxConcurrentWorkers) {
+      await this.store.updateTicket(ticketId, current => ({
+        ...current,
+        queuedAt: current.queuedAt ?? new Date().toISOString(),
+        revision: current.revision + 1,
+        updatedAt: new Date().toISOString(),
+      }))
       await this.store.appendEvent(ticketId, 'ticket.queued', 'Worker 槽已满，Ticket 排队等待')
       return this.view(this.mustTicket(ticketId))
     }
-    await this.dispatch(ticket)
+    await this.dispatcher.dispatch(ticket)
     return this.view(this.mustTicket(ticketId))
   }
 
@@ -806,10 +833,18 @@ export class SuperagentService {
       return this.startTicket(ticketId)
     }
     if (this.activeWorkers() >= this.config.maxConcurrentWorkers) {
+      await this.store.updateTicket(ticketId, current => ({
+        ...current,
+        status: 'READY',
+        queuedAt: current.queuedAt ?? new Date().toISOString(),
+        blockedReason: undefined,
+        revision: current.revision + 1,
+        updatedAt: new Date().toISOString(),
+      }))
       await this.store.appendEvent(ticketId, 'ticket.queued', 'Worker 槽已满，重试排队')
       return this.view(this.mustTicket(ticketId))
     }
-    await this.relaunch(ticket, latest, mode)
+    await this.dispatcher.relaunch(ticket, latest, mode)
     return this.view(this.mustTicket(ticketId))
   }
 
@@ -824,6 +859,7 @@ export class SuperagentService {
     }
     const updated = await this.store.updateTicket(ticketId, current => ({ ...current, status: 'PAUSED', revision: current.revision + 1, updatedAt: new Date().toISOString() }))
     await this.store.appendEvent(ticketId, 'ticket.paused', '任务被暂停')
+    await this.drainWorkerQueue().catch(() => undefined)
     return this.view(updated)
   }
 
@@ -844,6 +880,7 @@ export class SuperagentService {
     if (assignment) await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED', endReason: 'CANCELLED', endedAt: new Date().toISOString() }))
     const updated = await this.store.updateTicket(ticketId, current => ({ ...current, status: 'CANCELLED', revision: current.revision + 1, updatedAt: new Date().toISOString() }))
     await this.store.appendEvent(ticketId, 'ticket.cancelled', '任务被取消')
+    await this.drainWorkerQueue().catch(() => undefined)
     return this.view(updated)
   }
 
@@ -879,7 +916,7 @@ export class SuperagentService {
     if (!['REVIEW', 'BLOCKED'].includes(ticket.status)) throw new Error(`Ticket 当前状态 ${ticket.status}，不能验收`)
     const evalRecord = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
     if (evalRecord?.gate !== 'PASS') throw new Error('最近一次 Eval 未通过，不能直接验收通过')
-    const open = this.stageSteps(ticket)
+    const open = stageSteps(ticket)
       .filter(step => step.status !== undefined && step.status !== 'PASSED' && step.status !== 'SKIPPED')
     if (open.length > 0) throw new Error(`本阶段还有未完成的计划步骤：${open.map(step => step.title).join('、')}`)
     const now = new Date().toISOString()
@@ -937,7 +974,7 @@ export class SuperagentService {
       return undefined
     }
     if (kind === 'DISPATCH' || kind === 'RE_REVIEW') {
-      if (this.currentStep(ticket)?.role !== 'review') return undefined
+      if (currentStep(ticket)?.role !== 'review') return undefined
       if (ticket.stage === 'requirements') {
         return policy.autoRequirementReview ? undefined : '需求自动审核已关闭：等待人工审核'
       }
@@ -951,8 +988,8 @@ export class SuperagentService {
     if (!ticket) return
     const evalRecord = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
     const policy = this.projectPolicy(ticket.projectId)
-    const step = this.currentStep(ticket)
-    const nextStep = this.nextPendingStep(ticket)
+    const step = currentStep(ticket)
+    const nextStep = nextPendingStep(ticket)
     const head = await headCommit(ticket.projectRoot)
     const target = reviewTargetFor(ticket.stage)
     const decision = decideNext({
@@ -1045,18 +1082,24 @@ export class SuperagentService {
     })
   }
 
-  /** Starts queued autonomous tickets when a worker slot frees up. */
+  /** Starts queued tickets, including ones whose autonomy is not auto, in queue order. */
   private async drainWorkerQueue(): Promise<void> {
     while (this.activeWorkers() < this.config.maxConcurrentWorkers) {
       const next = this.store.tickets()
-        .filter(ticket => ticket.status === 'READY' && ticket.autonomy === 'auto')
-        .sort((left, right) => left.createdAt.localeCompare(right.createdAt))[0]
+        .filter(ticket => ticket.status === 'READY' && Boolean(ticket.queuedAt))
+        .sort((left, right) => (left.queuedAt ?? '').localeCompare(right.queuedAt ?? ''))[0]
       if (!next) return
+      await this.store.updateTicket(next.ticketId, current => ({
+        ...current,
+        queuedAt: undefined,
+        revision: current.revision + 1,
+        updatedAt: new Date().toISOString(),
+      }))
       try {
         await this.startTicket(next.ticketId)
       } catch (error) {
         await this.store.appendEvent(next.ticketId, 'ticket.queue-failed', String(error))
-        return
+        continue
       }
     }
   }
@@ -1069,14 +1112,16 @@ export class SuperagentService {
     if (!assignment) throw new Error('Assignment 不存在')
     const currentTicket = this.mustTicket(input.ticketId)
     const currentSession = this.store.session(sessionId)
+    if (input.requestId) {
+      const existing = this.store.reportByRequest(input.ticketId, input.requestId)
+      if (existing) return this.detail(this.mustTicket(existing.ticketId))
+    }
     if (currentTicket.status !== 'IN_PROGRESS'
       || assignment.status !== 'RUNNING'
       || (currentSession && currentSession.status !== 'RUNNING')) {
-      return this.detail(currentTicket)
-    }
-    if (input.requestId) {
-      const existing = this.store.reportByRequest(input.requestId)
-      if (existing) return this.detail(this.mustTicket(existing.ticketId))
+      const reason = `汇报被拒绝：Ticket ${currentTicket.status}、Assignment ${assignment.status}、Session ${currentSession?.status ?? 'missing'} 已不再接收该会话的汇报`
+      await this.store.appendEvent(input.ticketId, 'report.rejected', reason)
+      throw new Error(reason)
     }
     const now = new Date().toISOString()
     const report: ReportRecord = {
@@ -1141,7 +1186,7 @@ export class SuperagentService {
 
     const ticketBefore = this.mustTicket(input.ticketId)
     const head = await headCommit(ticketBefore.projectRoot)
-    const step = this.currentStep(ticketBefore)
+    const step = currentStep(ticketBefore)
     const reviews = this.store.reviews(input.ticketId)
     const requiredReviews: ReviewTarget[] = step?.role === 'review' ? [reviewTargetFor(ticketBefore.stage)] : []
     const runs = await this.runsFor(ticketBefore)
@@ -1151,8 +1196,8 @@ export class SuperagentService {
       report,
       session: this.store.session(sessionId),
       pendingApproval: this.store.approvals(input.ticketId).some(item => item.status === 'pending'),
-      policyVersion: 1,
-      expectedPolicyVersion: 1,
+      policyVersion: this.policy.policyVersion(ticketBefore),
+      expectedPolicyVersion: this.policy.policyVersion(ticketBefore),
       runs,
       reviews,
       requiredReviews,
@@ -1429,126 +1474,46 @@ export class SuperagentService {
     throw new Error(blockers.join('；'))
   }
 
-  private async authorizeGit(
+  private authorizeGit(
     ticket: TicketRecord,
     identity: SessionIdentity,
     operation: string,
     reason: string,
   ): Promise<{ mandate: MandateRecord } | { approval: ApprovalRecord }> {
-    const now = Date.now()
-    const mandate = this.store.mandates(ticket.ticketId).find(item =>
-      !item.revokedAt
-      && item.scope === 'once'
-      && (!item.expiresAt || Date.parse(item.expiresAt) > now)
-      && item.operation === operation)
-    if (mandate) return { mandate }
-    const pending = this.store.approvals(ticket.ticketId).find(item => item.status === 'pending' && item.operation === operation)
-    if (pending) {
-      await this.policy.block(ticket.ticketId, `等待审批：${reason}`)
-      return { approval: pending }
-    }
-    const approval: ApprovalRecord = {
-      approvalId: `approval-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-      ticketId: ticket.ticketId,
-      assignmentId: identity.assignmentId,
-      sessionId: identity.sessionId,
-      tool: 'dsh_superagent_git',
-      operation,
-      reason,
-      status: 'pending',
-      scope: 'once',
-      createdAt: new Date().toISOString(),
-    }
-    await this.store.putApproval(approval)
-    await this.policy.block(ticket.ticketId, `等待审批：${reason}`)
-    await this.store.appendEvent(ticket.ticketId, 'git.approval-required', `${operation}：${reason}`)
-    return { approval }
+    return this.approvalDesk.authorizeGit(ticket, identity, operation, reason)
   }
 
-  private async consumeGitMandate(mandate: MandateRecord): Promise<void> {
-    if (mandate.scope !== 'once') return
-    await this.store.updateMandate(mandate.mandateId, current => ({ ...current, revokedAt: new Date().toISOString() }))
+  private consumeGitMandate(mandate: MandateRecord): Promise<void> {
+    return this.approvalDesk.consumeGitMandate(mandate)
   }
 
-  async decideApproval(approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket', decidedBy: string): Promise<TicketDetailView> {
-    const approval = this.store.approval(approvalId)
-    if (!approval) throw new Error('审批事项不存在')
-    if (approval.status !== 'pending') throw new Error('审批事项已处理')
-    const now = new Date().toISOString()
-    if (!approve) {
-      await this.store.updateApproval(approvalId, current => ({ ...current, status: 'rejected', decidedAt: now, decidedBy }))
-      await this.store.appendEvent(approval.ticketId, 'approval.rejected', `拒绝 ${approval.operation}`)
-      return this.detail(this.mustTicket(approval.ticketId))
+  decideApproval(approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket', decidedBy: string): Promise<TicketDetailView> {
+    return this.approvalDesk.decideApproval(approvalId, approve, scope, decidedBy)
+  }
+
+  promptVersions(): PromptStateView {
+    return {
+      current: this.promptBook.current(),
+      history: this.promptBook.history(),
+      defaultChanged: this.promptBook.defaultChanged(),
     }
-    const ticket = this.mustTicket(approval.ticketId)
-    // Git push/merge must be approved one action at a time; a ticket/session
-    // mandate would silently pre-authorize every later push or merge.
-    const effectiveScope = approval.operation.startsWith('git:') ? 'once' : scope
-    const mandate: MandateRecord = {
-      mandateId: `mandate-${approval.ticketId}-${Date.now().toString(36)}`,
-      ticketId: approval.ticketId,
-      projectId: ticket.projectId,
-      scope: effectiveScope,
-      operation: approval.operation,
-      policyVersion: 1,
-      issuedAt: now,
-      expiresAt: effectiveScope === 'once' ? new Date(Date.now() + 60 * 60_000).toISOString() : undefined,
-    }
-    await this.store.putMandate(mandate)
-    await this.store.updateApproval(approvalId, current => ({ ...current, status: 'approved', scope: effectiveScope, decidedAt: now, decidedBy }))
-    await this.store.appendEvent(approval.ticketId, 'approval.approved', `批准 ${approval.operation}（${effectiveScope}）`)
-    const assignment = ticket.activeAssignmentId ? this.store.assignment(ticket.activeAssignmentId) : undefined
-    const resumable = assignment?.status === 'RUNNING' && assignment.currentSessionId
-    await this.store.updateTicket(approval.ticketId, current => ({
-      ...current,
-      status: resumable ? 'IN_PROGRESS' : 'READY',
-      blockedReason: undefined,
-      revision: current.revision + 1,
-      updatedAt: now,
-    }))
-    if (resumable && assignment?.currentSessionId) {
-      await this.runtime.prompt(assignment.currentSessionId, `审批已通过：${approval.operation}。请继续执行。`, {
-        ticketId: approval.ticketId,
-        assignmentId: assignment.assignmentId,
-        form: 'notice',
-        id: `sa:notice:${approvalId}`,
-      }).catch(() => undefined)
-    }
-    return this.detail(this.mustTicket(approval.ticketId))
+  }
+
+  async savePrompts(input: SavePromptsInput): Promise<PromptStateView> {
+    await this.promptBook.save(input)
+    return this.promptVersions()
   }
 
   mandates(ticketId?: string): MandateView[] {
-    const tickets = ticketId ? [this.mustTicket(ticketId)] : this.store.tickets()
-    return tickets.flatMap(ticket => this.store.mandates(ticket.ticketId)).map(item => ({ ...item }))
+    return this.approvalDesk.mandates(ticketId)
   }
 
-  async grantMandate(ticketId: string, operation: string, scope: 'once' | 'session' | 'ticket', issuedBy: string): Promise<MandateView> {
-    const ticket = this.mustTicket(ticketId)
-    if (operation.startsWith('git:') && scope !== 'once') {
-      throw new Error('Git 操作只能使用一次性授权')
-    }
-    const now = new Date().toISOString()
-    const mandate: MandateRecord = {
-      mandateId: `mandate-${ticketId}-${Date.now().toString(36)}`,
-      ticketId,
-      projectId: ticket.projectId,
-      scope,
-      operation,
-      policyVersion: 1,
-      issuedAt: now,
-      expiresAt: scope === 'once' ? new Date(Date.now() + 60 * 60_000).toISOString() : undefined,
-    }
-    await this.store.putMandate(mandate)
-    await this.store.appendEvent(ticketId, 'mandate.granted', `${issuedBy} 授予 ${operation}（${scope}）`)
-    return { ...mandate }
+  grantMandate(ticketId: string, operation: string, scope: 'once' | 'session' | 'ticket', issuedBy: string): Promise<MandateView> {
+    return this.approvalDesk.grantMandate(ticketId, operation, scope, issuedBy)
   }
 
-  async revokeMandate(mandateId: string): Promise<MandateView> {
-    const mandate = this.store.mandate(mandateId)
-    if (!mandate) throw new Error('授权不存在')
-    const updated = await this.store.updateMandate(mandateId, current => ({ ...current, revokedAt: new Date().toISOString() }))
-    await this.store.appendEvent(mandate.ticketId, 'mandate.revoked', `撤销 ${mandate.operation}`)
-    return { ...updated }
+  revokeMandate(mandateId: string): Promise<MandateView> {
+    return this.approvalDesk.revokeMandate(mandateId)
   }
 
   async addDeliverable(ticketId: string, name: string, kind: string, path: string | undefined, sessionId: string): Promise<DeliverableView> {
@@ -1595,167 +1560,39 @@ export class SuperagentService {
     return this.store.events(ticketId).map(item => ({ ...item }))
   }
 
-  private async dispatch(ticket: TicketRecord): Promise<void> {
-    const step = this.currentStep(ticket)
-    const agent = step
-      ? pickAgentForStep(this.store.agents(), step)
-      : pickAgent(this.store.agents(), ticket.stage)
-    if (!agent) throw new Error(`没有可用的 Agent 执行阶段 ${ticket.stage}${step ? ` 的 ${step.role} 步骤` : ''}`)
-    const reviewStep = step?.role === 'review'
-    const policy = this.store.policy(`policy-${ticket.ticketId}-1`) ?? this.policy.defaultTicketPolicy(ticket)
-    const ceiling = reviewStep ? 'read-only' : this.policy.effectiveCeiling(policy)
+  /**
+   * Delivers one message to a session. Success marks the notification delivered;
+   * failure keeps the record and enqueues a durable retry instead of dropping it.
+   */
+  private async deliver(
+    ticketId: string,
+    sessionId: string,
+    text: string,
+    meta: { ticketId: string; assignmentId?: string; form: 'notice' | 'assignment' | 'relay'; id: string },
+  ): Promise<boolean> {
     const now = new Date().toISOString()
-    const assignmentId = `asg-${ticket.ticketId}-${ticket.attempt + 1}`
-    const assignment: AssignmentRecord = {
-      assignmentId,
-      ticketId: ticket.ticketId,
-      agentId: agent.agentId,
-      stage: ticket.stage,
-      stepId: step?.id,
-      role: step?.role ?? 'execute',
-      instruction: step?.instruction || this.instruction(ticket),
-      expectedOutput: reviewStep
-        ? '先调用 dsh_superagent_review 提交审核结论，再调用 dsh_superagent_report 汇报'
-        : '调用 dsh_superagent_report 提交 ready 汇报、证据与交付物',
-      status: 'DISPATCHING',
-      sessionIds: [],
-      attempt: ticket.attempt + 1,
-      createdAt: now,
-    }
-    await this.store.putAssignment(assignment)
-    await this.store.updateTicket(ticket.ticketId, current => ({
-      ...current,
-      status: 'ASSIGNED',
-      attempt: assignment.attempt,
-      activeAssignmentId: assignmentId,
-      activeStepId: step?.id,
-      blockedReason: undefined,
-      plan: step
-        ? current.plan.map(item => item.id === step.id ? { ...item, status: 'RUNNING' as const, agentId: agent.agentId } : item)
-        : current.plan,
-      stages: current.stages.map(item => item.name === current.stage ? { ...item, status: 'RUNNING' as const, assignmentId } : item),
-      revision: current.revision + 1,
-      updatedAt: now,
-    }))
-
-    const sessionId = `sa-worker-${ticket.ticketId}-${assignment.attempt}-${Date.now().toString(36)}`
-    const session: SessionRecord = {
-      sessionId,
-      assignmentId,
-      ticketId: ticket.ticketId,
-      agentId: agent.agentId,
-      preset: agent.preset,
-      status: 'STARTING',
-      startedAt: now,
-      metrics: { messages: 0, toolCalls: 0 },
-    }
-    await this.store.putSession(session)
-    await this.store.updateAssignment(assignmentId, current => ({ ...current, sessionIds: [...current.sessionIds, sessionId], currentSessionId: sessionId }))
-
+    await this.store.putMessage({ messageId: meta.id, ticketId, assignmentId: meta.assignmentId, form: meta.form, summary: text.slice(0, 500), createdAt: now })
+    const notificationId = `ntf-${meta.id}`
+    await this.store.putNotification({ notificationId, ticketId, kind: meta.form, message: text.slice(0, 1000), createdAt: now })
     try {
-      await this.runtime.ensureSession({
-        sessionId,
-        projectRoot: ticket.projectRoot,
-        preset: agent.preset,
-        permission: ceiling,
-        title: `${ticket.title} · ${ticket.stage}`,
-        roleText: workerPrompt(ticket, ceiling),
-      })
-      this.policy.register({
-        sessionId,
-        ticketId: ticket.ticketId,
-        assignmentId,
-        agentId: agent.agentId,
-        role: 'worker',
-        preset: agent.preset,
-      })
-      const prompt = this.workerPrompt(ticket, assignmentId, agent.name)
-      await this.writeArtifacts(ticket, assignmentId, prompt)
-      await this.runtime.prompt(sessionId, prompt, {
-        ticketId: ticket.ticketId,
-        assignmentId,
-        form: 'assignment',
-        id: `sa:assignment:${assignmentId}:${sessionId}`,
-      })
-      await this.store.updateSession(sessionId, current => ({ ...current, status: 'RUNNING' }))
-      await this.store.updateAssignment(assignmentId, current => ({ ...current, status: 'RUNNING', startedAt: now }))
-      await this.store.updateTicket(ticket.ticketId, current => ({
-        ...current,
-        status: 'IN_PROGRESS',
-        revision: current.revision + 1,
-        updatedAt: new Date().toISOString(),
-      }))
-      await this.store.appendEvent(ticket.ticketId, 'assignment.started', `${agent.name}（${sessionId}）开始执行 ${ticket.stage}`)
+      await this.runtime.prompt(sessionId, text, meta)
+      await this.store.updateNotification(notificationId, current => ({ ...current, deliveredAt: new Date().toISOString() }))
+      return true
     } catch (error) {
-      await this.failDispatch(ticket, assignment, session, error)
-      throw error
+      await this.effects.enqueue('deliver', `${sessionId}:${meta.id}`, { sessionId, text, meta, notificationId })
+      await this.store.appendEvent(ticketId, 'message.deferred', `投递失败，已进入重试队列：${error instanceof Error ? error.message : String(error)}`)
+      return false
     }
-  }
-
-  private async relaunch(ticket: TicketRecord, assignment: AssignmentRecord, mode: 'new-session' | 'reassign' | 'resume'): Promise<void> {
-    const agent = this.store.agent(assignment.agentId)
-    if (!agent) throw new Error('原 Assignment 的 Agent 不存在')
-    const policy = this.store.policy(`policy-${ticket.ticketId}-1`) ?? this.policy.defaultTicketPolicy(ticket)
-    const now = new Date().toISOString()
-    const sessionId = `sa-worker-${ticket.ticketId}-${assignment.attempt + 1}-${Date.now().toString(36)}`
-    const session: SessionRecord = {
-      sessionId,
-      assignmentId: assignment.assignmentId,
-      ticketId: ticket.ticketId,
-      agentId: agent.agentId,
-      preset: agent.preset,
-      status: 'STARTING',
-      startedAt: now,
-      metrics: { messages: 0, toolCalls: 0 },
-    }
-    await this.store.putSession(session)
-    await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'DISPATCHING', sessionIds: [...current.sessionIds, sessionId], currentSessionId: sessionId, endedAt: undefined, endReason: undefined }))
-    await this.store.updateTicket(ticket.ticketId, current => ({ ...current, status: 'IN_PROGRESS', attempt: current.attempt + 1, activeAssignmentId: assignment.assignmentId, blockedReason: undefined, revision: current.revision + 1, updatedAt: now }))
-    try {
-      await this.runtime.ensureSession({
-        sessionId,
-        projectRoot: ticket.projectRoot,
-        preset: agent.preset,
-        permission: this.policy.effectiveCeiling(policy),
-        title: `${ticket.title} · ${ticket.stage} · 重试 ${assignment.attempt + 1}`,
-        roleText: workerPrompt(ticket, this.policy.effectiveCeiling(policy)),
-      })
-      this.policy.register({ sessionId, ticketId: ticket.ticketId, assignmentId: assignment.assignmentId, agentId: agent.agentId, role: 'worker', preset: agent.preset })
-      const prompt = `${this.workerPrompt(ticket, assignment.assignmentId, agent.name, mode)}\n\n这是同一 Ticket 的第 ${assignment.attempt + 1} 次执行，请继续完成未完成的工作。`
-      await this.writeArtifacts(ticket, assignment.assignmentId, prompt)
-      await this.runtime.prompt(sessionId, prompt, { ticketId: ticket.ticketId, assignmentId: assignment.assignmentId, form: 'assignment', id: `sa:assignment:${assignment.assignmentId}:${sessionId}` })
-      await this.store.updateSession(sessionId, current => ({ ...current, status: 'RUNNING' }))
-      await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'RUNNING', startedAt: now }))
-      await this.store.appendEvent(ticket.ticketId, 'assignment.retried', `重试 Session ${sessionId}`)
-    } catch (error) {
-      await this.store.updateSession(sessionId, current => ({ ...current, status: 'FAILED', endedAt: now, error: String(error) })).catch(() => undefined)
-      await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED', endReason: 'FAILED', endedAt: now })).catch(() => undefined)
-      await this.store.updateTicket(ticket.ticketId, current => ({ ...current, status: 'BLOCKED', blockedReason: `重试启动失败：${String(error)}`, revision: current.revision + 1, updatedAt: now })).catch(() => undefined)
-      throw error
-    }
-  }
-
-  private async failDispatch(ticket: TicketRecord, assignment: AssignmentRecord, session: SessionRecord, error: unknown): Promise<void> {
-    const now = new Date().toISOString()
-    const message = error instanceof Error ? error.message : String(error)
-    await this.store.updateSession(session.sessionId, current => ({ ...current, status: 'FAILED', endedAt: now, error: message })).catch(() => undefined)
-    await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED', endReason: 'FAILED', endedAt: now })).catch(() => undefined)
-    await this.store.updateTicket(ticket.ticketId, current => ({ ...current, status: 'BLOCKED', blockedReason: `启动失败：${message}`, revision: current.revision + 1, updatedAt: now })).catch(() => undefined)
-    await this.store.appendEvent(ticket.ticketId, 'assignment.failed', message)
   }
 
   private async relay(ticket: TicketRecord, summary: string): Promise<void> {
-    try {
-      const sessionId = Runtime.orchestratorSessionId(ticket.projectId, ticket.projectRoot)
-      if (!this.policy.identity(sessionId)) return
-      await this.runtime.prompt(sessionId, `[Ticket ${ticket.ticketId}] 执行汇报：${summary}`, {
-        ticketId: ticket.ticketId,
-        form: 'relay',
-        id: `sa:report:${ticket.ticketId}:${Date.now().toString(36)}`,
-      })
-    } catch {
-      // Relay is best-effort; the ticket detail remains the source of truth.
-    }
+    const sessionId = Runtime.orchestratorSessionId(ticket.projectId, ticket.projectRoot)
+    if (!this.policy.identity(sessionId)) return
+    await this.deliver(ticket.ticketId, sessionId, `[Ticket ${ticket.ticketId}] 执行汇报：${summary}`, {
+      ticketId: ticket.ticketId,
+      form: 'relay',
+      id: `sa:report:${ticket.ticketId}:${Date.now().toString(36)}`,
+    })
   }
 
   private async recover(): Promise<void> {
@@ -1796,47 +1633,6 @@ export class SuperagentService {
     return runs.filter((run): run is NonNullable<typeof run> => Boolean(run))
   }
 
-  private normalizePlan(steps: PlanStep[], goal: string, fallbackAgentId?: string): PlanStep[] {
-    return (steps ?? []).map((step, index) => {
-      const role: PlanRole = step.role ?? 'execute'
-      const target = reviewTargetFor(step.stage)
-      const agentId = step.agentId
-        || (role === 'review'
-          ? (target === 'requirement' ? 'agent-requirement-reviewer' : 'agent-code-reviewer')
-          : STAGE_AGENT[step.stage])
-        || fallbackAgentId
-        || 'agent-developer'
-      return {
-        id: step.id || `step-${index + 1}`,
-        title: step.title || step.instruction.slice(0, 60) || `执行步骤 ${index + 1}`,
-        stage: step.stage,
-        agentId,
-        instruction: step.instruction || (role === 'review' ? REVIEW_INSTRUCTION[target] : goal),
-        role,
-        status: step.status ?? 'PENDING',
-        dependsOn: step.dependsOn,
-      }
-    })
-  }
-
-  private stageSteps(ticket: TicketRecord): PlanStep[] {
-    return ticket.plan.filter(step => step.stage === ticket.stage)
-  }
-
-  /** 当前阶段活跃步骤：优先 activeStepId，其次第一个未完成步骤。 */
-  private currentStep(ticket: TicketRecord): PlanStep | undefined {
-    const steps = this.stageSteps(ticket)
-    if (ticket.activeStepId) {
-      const active = steps.find(step => step.id === ticket.activeStepId)
-      if (active) return active
-    }
-    return steps.find(step => step.status !== 'PASSED' && step.status !== 'SKIPPED')
-  }
-
-  private nextPendingStep(ticket: TicketRecord): PlanStep | undefined {
-    return this.stageSteps(ticket).find(step => step.status === 'PENDING' || step.status === 'FAILED')
-  }
-
   private async markStep(ticketId: string, stepId: string | undefined, status: PlanStep['status']): Promise<void> {
     if (!stepId) return
     await this.store.updateTicket(ticketId, current => ({
@@ -1847,80 +1643,40 @@ export class SuperagentService {
     })).catch(() => undefined)
   }
 
-  /** 只统计当前阶段的审核轮次，避免跨阶段累计把返工次数算爆。 */
   private reviewRetries(ticket: TicketRecord, target: ReviewTarget): number {
-    return this.store.reviews(ticket.ticketId)
-      .filter(review => review.targetKind === target && review.stage === ticket.stage && review.result !== 'PASS')
-      .length
+    return reviewRetries(this.store.reviews(ticket.ticketId), ticket, target)
   }
 
-  /**
-   * 连续两轮 NEEDS_FIX 的阻断问题指纹完全相同：说明这一轮返工没有改动被指出的内容，
-   * 再派发一次执行只会重复劳动，直接停下等人工。
-   */
   private repeatedFindings(ticket: TicketRecord, target: ReviewTarget): boolean {
-    const reviews = this.store.reviews(ticket.ticketId)
-      .filter(item => item.targetKind === target && item.stage === ticket.stage && item.result === 'NEEDS_FIX')
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    if (reviews.length < 2) return false
-    const [latest, previous] = reviews
-    const fingerprint = findingsFingerprint(latest.findings)
-    return fingerprint !== '' && fingerprint === findingsFingerprint(previous.findings)
+    return repeatedFindings(this.store.reviews(ticket.ticketId), ticket, target)
   }
 
   private reviewOutcome(ticket: TicketRecord, head?: string): 'PASS' | 'NEEDS_FIX' | 'BLOCKED' | 'STALE' | 'MISSING' | undefined {
-    const reviewStep = this.stageSteps(ticket).find(step => step.role === 'review')
-    if (!reviewStep) return undefined
-    const target = reviewTargetFor(ticket.stage)
-    const review = this.store.reviews(ticket.ticketId)
-      .filter(item => item.targetKind === target && item.stage === ticket.stage)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
-    if (!review) return 'MISSING'
-    if (review.result === 'NEEDS_FIX') return 'NEEDS_FIX'
-    if (review.result === 'BLOCKED') return 'BLOCKED'
-    if (target === 'code') {
-      if (!review.commit || !head || review.commit !== head) return 'STALE'
-      const blocking = review.findings.filter(item => ['BLOCKER', 'CRITICAL', 'MAJOR'].includes(item.severity))
-      if (blocking.length > 0) return 'NEEDS_FIX'
-    }
-    return 'PASS'
+    return reviewOutcome(this.store.reviews(ticket.ticketId), ticket, head)
   }
 
-  /** 最近一轮未通过审核的阻断问题摘要，用于返工指令。 */
   private reviewFindingsBrief(ticket: TicketRecord): string {
-    const target = reviewTargetFor(ticket.stage)
-    const review = this.store.reviews(ticket.ticketId)
-      .filter(item => item.targetKind === target && item.stage === ticket.stage && item.result !== 'PASS')
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
-    if (!review) return ''
-    const findings = review.findings
-      .filter(item => ['BLOCKER', 'CRITICAL', 'MAJOR'].includes(item.severity))
-      .map(item => `[${item.severity}/${item.category}] ${item.file ? `${item.file}${item.line ? `:${item.line}` : ''} ` : ''}${item.problem}`)
-      .slice(0, 8)
-    return [review.summary, ...findings].filter(Boolean).join('；').slice(0, MAX_EVIDENCE_NOTE * 2)
+    return reviewFindingsBrief(this.store.reviews(ticket.ticketId), ticket)
   }
 
   private instruction(ticket: TicketRecord): string {
-    const step = this.currentStep(ticket)
+    const step = currentStep(ticket)
     return step?.instruction || ticket.goal
   }
 
   private workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode?: string): string {
-    const acceptance = ticket.acceptance.map(item => `- ${item.acId}: ${item.text}`).join('\n') || '- 无'
-    const evidence = ticket.acceptance.map(item => `  {"acId":"${item.acId}","kind":"file|command|report|test|run","locator":"...","note":"..."}`).join(',\n')
-    const instruction = this.instruction(ticket)
-    const step = this.currentStep(ticket)
-    const stagePlan = this.stageSteps(ticket)
+    const stagePlan = stageSteps(ticket)
       .map(item => `- [${item.status ?? 'PENDING'}] ${item.title}（${item.role ?? 'execute'}，${item.agentId}）`)
       .join('\n') || '- 无'
     const reviewBrief = this.reviewFindingsBrief(ticket)
-    const reviewBlock = step?.role === 'review'
+    const target = reviewTargetFor(ticket.stage)
+    const reviewBlock = currentStep(ticket)?.role === 'review'
       ? [
         '',
         '【审核步骤要求】',
-        `- 审核对象：${reviewTargetFor(ticket.stage) === 'requirement' ? '已落盘需求（用 dsh_superagent_read 读取需求正文与验收标准）' : '当前任务分支相对基线的代码改动'}`,
+        `- 审核对象：${target === 'requirement' ? '已落盘需求（用 dsh_superagent_read 读取需求正文与验收标准）' : '当前任务分支相对基线的代码改动'}`,
         '- 代码审核：先调用 dsh_superagent_git op="status"，op="diff"（base 传基线分支）读取改动；需要时用只读文件工具阅读上下文。',
-        `- 必须调用 dsh_superagent_review 提交结构化结论：ticketId=${ticket.ticketId}, targetKind="${reviewTargetFor(ticket.stage)}", result="PASS"|"NEEDS_FIX"|"BLOCKED", summary, findings=[{severity:"BLOCKER|CRITICAL|MAJOR|MINOR|INFO",category:"FUNCTIONAL|ARCHITECTURE|QUALITY|SECURITY|TEST|MAINTAINABILITY",file,line,problem,impact,suggestion}], checks={requirement_match,architecture_match,security,test_quality}${reviewTargetFor(ticket.stage) === 'code' ? ', commit="<当前 HEAD 的完整 SHA>"' : ', artifactId="<被审需求 ID>"'}。`,
+        `- 必须调用 dsh_superagent_review 提交结构化结论：ticketId=${ticket.ticketId}, targetKind="${target}", result="PASS"|"NEEDS_FIX"|"BLOCKED", summary, findings=[{severity:"BLOCKER|CRITICAL|MAJOR|MINOR|INFO",category:"FUNCTIONAL|ARCHITECTURE|QUALITY|SECURITY|TEST|MAINTAINABILITY",file,line,problem,impact,suggestion}], checks={requirement_match,architecture_match,security,test_quality}${target === 'code' ? ', commit="<当前 HEAD 的完整 SHA>"' : ', artifactId="<被审需求 ID>"'}。`,
         '- 存在 BLOCKER/CRITICAL/MAJOR 问题时 result 必须是 NEEDS_FIX 或 BLOCKED，不能给 PASS。',
         '- 审核只读：不要改代码、不要提交、不要 push/merge；不要自己改 Ticket 状态。',
         '- 提交审核后调用 dsh_superagent_report 汇报 ready，summary 里写审核结论，evidence 关联审核记录。',
@@ -1940,33 +1696,20 @@ export class SuperagentService {
     const origin = ticket.origin
       ? `来源：${ticket.origin.kind} ${ticket.origin.id}｜${ticket.origin.title}\n来源摘要：${ticket.origin.summary ?? '无'}`
       : '来源：用户对话'
-    const stageRule = STAGE_INSTRUCTIONS[ticket.stage] ?? '按本阶段指令完成工作。'
-    const retry = mode ? `\n这是同一 Ticket 的重试（${mode}），Ticket、Assignment 与阶段都不变，请接着未完成的部分继续。` : ''
-    return [
-      `你是开发工作台的专业执行 Agent「${agentName}」。`,
-      `Ticket：${ticket.ticketId}`,
-      `目标：${ticket.goal}`,
-      `当前阶段：${stageLabel(ticket.stage)}（${ticket.stage}）`,
-      `流程：${ticket.stages.map(item => stageLabel(item.name)).join(' → ')}`,
-      `本阶段指令：${instruction}`,
-      `本阶段计划：\n${stagePlan}`,
+    return buildWorkerPrompt({
+      ticket,
+      agentName,
+      instruction: this.instruction(ticket),
+      stagePlan,
       origin,
-      `已导入的历史上下文：\n${imported}`,
-      `最近汇报：\n${prior}`,
-      `验收标准：\n${acceptance}`,
-      stageRule,
+      imported,
+      prior,
       reviewBlock,
       repairBlock,
-      `工作目录：${ticket.projectRoot}`,
-      '全局规则：只处理本 Ticket 范围；不启动正式测试（正式 run 必须由工程师在工作台手动启动）；Git 操作必须使用 dsh_superagent_git，禁止用 shell 直接执行 git；开发阶段按 status→branch→commit→review→push→merge 推进，push/merge 必须先获得人工审批；不做部署；高风险操作等待人工审批。',
-      '完成或无法继续时，必须调用工具 dsh_superagent_report，参数包括：',
-      `ticketId=${ticket.ticketId}, state="ready"|"blocked"|"failed", summary, evidence=[\n${evidence}\n], deliverables=[...], artifacts=[{"kind":"requirement|proposal|run|document|feedback|defect|ticket|text","id":"...","title":"...","moduleId":"...","path":"..."}], unresolved=[...], requestId="<唯一字符串>"。`,
-      'unresolved 只填写会阻塞本次交付的问题；环境限制、范围外事项、测试留待正式 run 等非阻塞说明写进 summary，不要放进 unresolved。',
-      '只有真正完成、且每个验收项都有可核查证据时才能用 state="ready"；需求/方案阶段必须用 artifacts 指向真实落盘资产。',
-      retry,
-    ].join('\n')
+      mode,
+      teamRules: this.promptBook.teamRules(),
+    })
   }
-
   private async writeArtifacts(ticket: TicketRecord, assignmentId: string, prompt: string): Promise<void> {
     const dir = this.artifactDir(ticket)
     await mkdir(join(dir, assignmentId), { recursive: true })
@@ -2005,97 +1748,11 @@ export class SuperagentService {
   }
 
   private view(ticket: TicketRecord): TicketView {
-    const context = contextOf(ticket)
-    const pending = this.store.approvals(ticket.ticketId).filter(item => item.status === 'pending').length
-    const nextAction = nextActionFor(ticket, context, { pendingApprovals: pending, gate: this.latestGate(ticket) })
-    return {
-      ticketId: ticket.ticketId,
-      projectId: ticket.projectId,
-      projectRoot: ticket.projectRoot,
-      title: ticket.title,
-      goal: ticket.goal,
-      kind: ticket.kind,
-      sourceKind: ticket.sourceKind,
-      status: ticket.status,
-      stage: ticket.stage,
-      stages: ticket.stages,
-      acceptance: ticket.acceptance,
-      plan: ticket.plan,
-      autonomy: ticket.autonomy,
-      priority: ticket.priority,
-      mode: 'async',
-      attempt: ticket.attempt,
-      maxAttempts: ticket.maxAttempts,
-      parentTicketId: ticket.parentTicketId,
-      dependsOn: ticket.dependsOn,
-      activeAssignmentId: ticket.activeAssignmentId,
-      activeStepId: ticket.activeStepId,
-      latestEvalId: ticket.latestEvalId,
-      latestDecision: ticket.latestDecision,
-      revision: ticket.revision,
-      createdBy: ticket.createdBy,
-      createdAt: ticket.createdAt,
-      updatedAt: ticket.updatedAt,
-      completedAt: ticket.completedAt,
-      blockedReason: ticket.blockedReason,
-      links: ticket.links,
-      origin: ticket.origin,
-      importedStages: ticket.importedStages ?? [],
-      contextStatus: context.status,
-      contextMissing: context.missing,
-      nextAction,
-    }
+    return ticketView(this.store, ticket, this.latestGate(ticket))
   }
 
   private detail(ticket: TicketRecord): TicketDetailView {
-    const assignments = this.store.assignments(ticket.ticketId).map(item => ({ ...item }))
-    const sessions = this.store.sessions(ticket.ticketId).map(item => ({ ...item }))
-    const reports = this.store.reports(ticket.ticketId).map(item => ({ ...item }))
-    const evalRecord = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
-    const policy = this.store.policy(`policy-${ticket.ticketId}-1`)
-    return {
-      ticket: this.view(ticket),
-      assignments,
-      sessions,
-      reports,
-      eval: evalRecord ? { ...evalRecord } as EvalView : undefined,
-      policy: policy ? { ...policy } : undefined,
-      mandates: this.store.mandates(ticket.ticketId).map(item => ({ ...item })),
-      approvals: this.store.approvals(ticket.ticketId).map(item => ({ ...item })),
-      deliverables: this.store.deliverables(ticket.ticketId).map(item => ({ ...item })) as DeliverableView[],
-      reviews: this.store.reviews(ticket.ticketId).map(item => ({ ...item })) as ReviewView[],
-      events: this.store.events(ticket.ticketId).map(item => ({ ...item })),
-      context: contextOf(ticket),
-    }
+    return ticketDetail(this.store, ticket, this.view(ticket))
   }
 }
 
-const STAGE_INSTRUCTIONS: Record<StageName, string> = {
-  analysis: '分析问题与现状，确认目标、范围、风险和建议阶段；本阶段不落盘需求或方案，结论写进汇报，供建单/续接使用。',
-  requirements: '使用 requirement-writing 技能，把目标写成 draft 需求：先给用户看草稿，确认后写入 workspace/docs/功能模块/requirements.yaml 与对应模块 README，status 必须是 draft，禁止把需求改成 active。写完后运行 dsh_dev_audit_project，确保 errors 为空。汇报时 artifacts 必须带 kind="requirement"、真实需求 ID、moduleId。',
-  design: '基于已确认需求写技术方案：用 dsh_dev_create_proposal 新建 draft 方案（或修订 draft），关联需求，写清实施计划与影响范围；禁止修改 active 需求。写完运行 dsh_dev_audit_project。汇报时 artifacts 必须带 kind="proposal"、真实方案 ID。',
-  development: '按已确认方案实现代码与文档，保持工作台资产同步；可运行只读检查与本地单元测试，但不能启动工作台正式 run。代码改完后走 Git 流程：dsh_superagent_git op="status" 查看仓库，op="branch" 切到任务分支，op="commit" 提交，op="review" 生成 diff 记录，op="push" 推送（需人工审批）。汇报时给出可核查的文件/命令证据与交付物路径。',
-  testing: '编写或更新测试设计与功能用例，核对验收项；正式测试必须由工程师在工作台手动启动，只有 archiveComplete && effectivePass 的 run 才能作为通过证据，evidence.locator 用 run:<taskId>。',
-  delivery: '汇总交付物、文档与验收记录，确认可交付；需要合并且已通过 review 时，用 dsh_superagent_git op="merge" 合并回基线分支（需人工审批）；不做部署，不修改已 active 的需求。',
-}
-
-const ORCHESTRATOR_PROMPT = [
-  '你是开发工作台的主控 Agent，也是 SuperAgent 任务编排的协调者。',
-  '用户把问题、记录或需求交给你；先判断：简单问题直接回答，不建单；研发目标需要落成 Ticket。',
-  '当用户表达的是一个研发需求、但还没确认执行时，调用 dsh_superagent_draft 生成任务草稿：它会生成一张对话内任务卡，用户可以在卡上修改标题、目标和验收标准，再点「交给 Agent 执行」。不要在这时直接建单。同一个需求只生成一张草稿卡，不要在一条回复里重复调用 dsh_superagent_draft。',
-  '只有用户明确说“直接建单/马上执行”，或已经确认任务卡内容时，才调用 dsh_superagent_submit：projectId 必须显式；kind 用 requirement/bug/analysis；acceptance 至少一条；stages 可省略，后端按 kind 选模板。',
-  '如果用户已经提供了需求、方案、反馈或缺陷，把来源放进 origin（kind/id/title）；后端会导入历史阶段并在工作流图中显示，Worker 会拿到上下文包。',
-  'Ticket 创建后由用户或自主模式启动；你用 dsh_superagent_read 跟踪阶段、汇报与 Eval，并在需要时提示用户补充上下文或审批。',
-  '你不能直接启动正式测试、不能写工作台台账、不能提交或部署；所有高风险操作都需要人工审批。',
-].join('\n')
-
-function workerPrompt(ticket: TicketRecord, permission: string): string {
-  return [
-    '你是开发工作台 SuperAgent 的专业执行 Agent。',
-    `Ticket ${ticket.ticketId}，项目 ${ticket.projectRoot}，当前阶段 ${stageLabel(ticket.stage)}。`,
-    `宿主授予的权限预设：${permission}。`,
-    STAGE_INSTRUCTIONS[ticket.stage] ?? '按本阶段指令完成工作。',
-    '只做本 Ticket 范围的工作；不启动正式测试；Git 操作必须使用 dsh_superagent_git（status/branch/commit/review/push/merge），禁止用 shell 直接执行 git；push/merge 必须等待人工审批；不做部署。',
-    '完成或阻塞时必须调用 dsh_superagent_report，需求/方案阶段用 artifacts 指向真实资产。',
-  ].join('\n')
-}

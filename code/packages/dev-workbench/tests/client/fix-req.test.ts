@@ -162,15 +162,23 @@ describe('Issues 页（FB-059 / FB-060 / FB-069）', () => {
       expect(text).not.toContain('转为需求任务')
     }
   })
-  it('Issues 只保留转需求入口，并提供仅 UI 的 GitHub 占位', () => {
+  it('Issues 提供可配置的 GitHub 同步卡片，保留转需求入口且不伪造连接状态', () => {
     const text = renderToStaticMarkup(React.createElement(Feedback, {
       store: fakeStore(blankFilter), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1' })], modules: [] }), navigate: () => {}, onAgent: () => {},
     } as unknown as ModuleProps))
     expect(text).toContain('转为需求任务')
     expect(text).not.toContain('方案审阅')
     expect(text).toContain('GitHub Issues')
-    expect(text).toContain('未连接')
-    expect(text).toMatch(/<button[^>]*disabled=""[^>]*>.*连接 GitHub/s)
+    // 占位改成了真实设置：不再有「未连接 / 连接 GitHub」，也不假装已连上。
+    expect(text).not.toContain('未连接')
+    expect(text).not.toContain('连接 GitHub')
+    expect(text).toContain('同步模式')
+    expect(text).toContain('value="off"')
+    expect(text).toContain('value="manual"')
+    expect(text).toContain('value="auto"')
+    // 关闭同步时「立即同步」不可点，原因写在 title 里而不是静默失败。
+    expect(text).toMatch(/<button[^>]*disabled=""[^>]*title="同步已关闭[^"]*"[^>]*>.*立即同步/s)
+    expect(text).toContain('上次同步：从未同步')
   })
 })
 

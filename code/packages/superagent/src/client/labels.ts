@@ -1,4 +1,4 @@
-import type { StageName, TaskWorkflow, TicketStatus } from '../shared/api.ts'
+import type { StageName, TaskWorkflow, TicketStatus, WaitingOn } from '../shared/api.ts'
 
 /** 六阶段固定顺序：新建任务、阶段轨道与详情页共用同一份。 */
 export const STAGE_ORDER: StageName[] = ['analysis', 'requirements', 'design', 'development', 'testing', 'delivery']
@@ -11,6 +11,12 @@ export const STAGE_LABEL: Record<StageName, string> = {
 export const STATUS_LABEL: Record<TicketStatus, string> = {
   CREATED: '已创建', PLANNING: '规划中', READY: '待执行', ASSIGNED: '已分配', IN_PROGRESS: '执行中',
   BLOCKED: '阻塞', PAUSED: '已暂停', REVIEW: '待验收', COMPLETED: '已完成', FAILED: '失败', CANCELLED: '已取消',
+}
+
+/** 派生等待对象：看板只说「在等谁、要什么」，不重复状态码。 */
+export const WAITING_ON_LABEL: Record<WaitingOn, string> = {
+  start: '等你启动', queue: '排队等 Worker 槽', worker: 'Worker 执行中', approval: '等审批',
+  review: '等你验收', human: '等你处理', none: '—',
 }
 
 export const NODE_STATUS_LABEL: Record<string, string> = {

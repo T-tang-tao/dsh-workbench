@@ -16,14 +16,24 @@ function ticket(id: string, status: TicketView['status'], stages: TicketView['st
 }
 
 describe('board metrics', () => {
-  it('counts tickets by state and averages passed stages', () => {
+  it('counts tickets by state without averaging across tickets', () => {
     const tickets = [
       ticket('a', 'IN_PROGRESS', [{ name: 'analysis', status: 'PASSED' }, { name: 'development', status: 'RUNNING' }]),
       ticket('b', 'REVIEW', [{ name: 'analysis', status: 'PASSED' }]),
       ticket('c', 'BLOCKED', [{ name: 'analysis', status: 'READY' }]),
       ticket('d', 'COMPLETED', [{ name: 'analysis', status: 'PASSED' }]),
     ]
-    expect(boardStats(tickets)).toEqual({ total: 4, running: 1, review: 1, blocked: 1, completed: 1, percent: 60 })
+    expect(boardStats(tickets)).toEqual({
+      total: 4, running: 1, queued: 0, review: 1, blocked: 1, paused: 0, completed: 1, attention: 2,
+    })
+  })
+
+  it('counts queued tickets separately from blocked ones', () => {
+    const tickets = [
+      { ...ticket('a', 'READY', []), queuedAt: '2026-01-01T00:00:00Z' },
+      ticket('b', 'PAUSED', []),
+    ]
+    expect(boardStats(tickets)).toMatchObject({ queued: 1, blocked: 0, paused: 1, attention: 1 })
   })
 
   it('reports per-ticket progress and never divides by zero', () => {

@@ -81,6 +81,7 @@ function makePolicy(): PolicyEngine {
     identity: (sessionId: string) => sessionId === SESSION
       ? { sessionId, ticketId: ticket.ticketId, assignmentId: 'asg-1', agentId: 'agent-developer', role: 'worker', preset: 'development-engineer' }
       : undefined,
+    policyVersion: () => 1,
     block: async (_ticketId: string, reason: string) => {
       ticket = { ...ticket, status: 'BLOCKED', blockedReason: reason, revision: ticket.revision + 1 }
     },

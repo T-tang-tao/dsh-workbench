@@ -11,12 +11,14 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
+import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, IssuesSettingsWrite, IssuesSyncView, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.ts'
 import { command, collectArgs, runCommand } from './command.ts'
 import type { RuntimeConfig } from './command.ts'
 import { FeedbackWorkflows, feedbackWorkflowDomain, updateStage } from './feedback-workflow.ts'
 import type { WorkflowRecord } from './feedback-workflow.ts'
+import { IssuesSettingsManager, issueDescription, issueExternalKey, issueSource, issueTitle, issuesSettingsDomain, issuesSettingsOf, listGitHubIssues, repositoryFromRemote } from './issues.ts'
+import type { GhIssue } from './issues.ts'
 import { callerSessionId } from './call-session.ts'
 import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowUpdate, FeedbackWorkflowApproval, FeedbackWorkflowOptions, FeedbackWorkflowView } from '../shared/api.ts'
 import { TaskManager } from './tasks.ts'
@@ -38,6 +40,7 @@ const commandSchema=z.object({executable:z.string(),argv:z.array(z.string()),cwd
 const taskSchema=z.object({taskId:z.string(),runId:z.string(),projectId:z.string(),env:z.string(),suite:z.string(),status:z.string(),createdAt:z.string(),finishedAt:z.string(),outputDir:z.string(),workspaceRoot:z.string(),archiveComplete:z.boolean(),effectivePass:z.boolean(),message:z.string(),exitCode:z.number().nullable(),command:commandSchema,config:z.object({workspaceRoot:z.string(),pythonExecutable:z.string(),runtimeRoot:z.string()}),logPath:z.string(),cancelRequested:z.boolean()})
 const tasksDomain=defineDomain({name:'dev_workbench',version:1,tables:{tasks:domainTable(taskSchema)}})
 function errorOf(error:unknown):RemoteError<'dev-workbench/runtime'> {const message=error instanceof Error?error.message:String(error);return new RemoteError('dev-workbench/runtime',message,{message},{cause:error})}
+const messageOf=(error:unknown):string=>error instanceof Error?error.message:String(error)
 type QueryCleanupResult={ok:true}|{ok:false;error:unknown}
 
 /** Shared business service for typed Remote and native Agent Tools. */
@@ -48,6 +51,10 @@ export class TestWorkbench extends TypertRemoteService {
   private domain?:Domain<typeof tasksDomain>
   private workflowDomain?:Domain<typeof feedbackWorkflowDomain>
   private workflows!:FeedbackWorkflows
+  private issuesDomain?:Domain<typeof issuesSettingsDomain>
+  private issues?:IssuesSettingsManager
+  /** 同一项目的同步互斥：并发请求共享同一个 Promise，不重复调用 gh、不重复写台账。 */
+  private readonly issueSyncs=new Map<string,Promise<IssuesSyncView>>()
   private readonly queries=new Set<AbortController>()
   private readonly queryCompletions=new Set<Promise<QueryCleanupResult>>()
   private readonly cache=new QueryCache()
@@ -116,6 +123,14 @@ export class TestWorkbench extends TypertRemoteService {
       const due=midnight.getTime()+plan.minutes*60_000
       next=Math.min(next,due>now?due:Math.max(this.scheduleRetries.get(scope)??0,now+1000))
     }
+    // Issues 自动同步同样参与唤醒时间：上次尝试 + 间隔，30 分钟兜底一次重新核对项目清单。
+    const issuesWorkspace=workspaceIdentity(this.snapshot().workspaceRoot)
+    for(const record of this.issues?.entries()??[]) {
+      if(record.mode!=='auto'||record.workspaceRoot!==issuesWorkspace)continue
+      const attempted=Date.parse(record.lastAttemptAt)
+      const due=Number.isFinite(attempted)?attempted+record.intervalMinutes*60_000:now+1000
+      next=Math.min(next,Math.max(due,now+1000))
+    }
     this.scheduler=setTimeout(()=>{void this.scheduleTick()},Math.min(Math.max(next-now,1000),30*60_000))
   }
   private pruneScheduleHistory(day:string):void{
@@ -155,6 +170,9 @@ export class TestWorkbench extends TypertRemoteService {
     this.workflowDomain=await this.ctx.storageDomain.open(feedbackWorkflowDomain)
     const workflowTable=this.workflowDomain.table('workflows')
     this.workflows=new FeedbackWorkflows({entries:()=>workflowTable.entries(),put:(key,value)=>workflowTable.put(key,value)})
+    this.issuesDomain=await this.ctx.storageDomain.open(issuesSettingsDomain)
+    const issueTable=this.issuesDomain.table('settings')
+    this.issues=new IssuesSettingsManager({entries:()=>issueTable.entries(),put:(key,value)=>issueTable.put(key,value)})
     const table=this.domain.table('tasks')
     const store:TaskStore={entries:()=>[...table.entries()].map(([,v])=>v),get:id=>table.get(id),put:task=>table.put(task.taskId,task)}
     this.manager=new TaskManager(store,spec=>this.ctx.subprocess.spawn(spec),()=>this.snapshot(),executable=>this.ctx.subprocess.resolveExecutable(executable))
@@ -193,6 +211,7 @@ export class TestWorkbench extends TypertRemoteService {
     const errors=results.flatMap(result=>result.status==='rejected'?[result.reason]:[])
     if(errors.length)throw new AggregateError(errors,'Workbench shutdown incomplete')
     await this.workflowDomain?.close()
+    await this.issuesDomain?.close()
     await this.domain?.close()
   }
   private async cachedQuery<T extends object>(action:string,args:string[],projectId:string,signal:AbortSignal,refresh=false):Promise<{value:T;cacheHit:boolean}> {
@@ -257,6 +276,8 @@ export class TestWorkbench extends TypertRemoteService {
       const now=local.getHours()*60+local.getMinutes()
       for(const project of workspace.projects) {
         const scope=this.cacheScope(config,project.id)
+        // GitHub Issues 自动同步复用同一个 tick；失败只写 lastError，不在这里重排队列。
+        try { await this.issuesAutoSync(config,project.id) } catch { /* 单个项目失败不影响其它项目的扫描调度 */ }
         let plan=this.schedulePlans.get(scope)
         // One `impact` read per project per day (or after a configuration change) supplies the schedule; it is not re-read on every wake.
         if(!plan||plan.day!==day) {
@@ -569,6 +590,103 @@ export class TestWorkbench extends TypertRemoteService {
   async createFeedback(request:FeedbackWrite):Promise<FeedbackRow>{return this.payload('create-feedback',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('updateFeedback')
   async updateFeedback(request:FeedbackUpdate):Promise<FeedbackRow>{return this.payload('update-feedback',request.projectId,request as unknown as Record<string,unknown>)}
+  private issueStore():IssuesSettingsManager {
+    if(!this.issues)throw new Error('Issues 同步设置尚未初始化，请稍后重试。')
+    return this.issues
+  }
+  /** 从项目仓库信息（TEST_PROJECT.yaml 的 source.remote.url，经影响分析投影）推导 owner/repo。 */
+  private async deriveIssuesRepository(config:RuntimeConfig,projectId:string):Promise<string> {
+    const impact=await this.query<ImpactView>('impact',['--project',projectId,'--input'],new AbortController().signal,config,{})
+    return repositoryFromRemote(impact.source?.url??'')
+  }
+  private async issuesView(config:RuntimeConfig,projectId:string,repositoryOverride?:string):Promise<IssuesSyncView> {
+    const record=this.issueStore().get(workspaceIdentity(config.workspaceRoot),projectId)
+    const repository=repositoryOverride!==undefined?repositoryOverride:record.repository||await this.deriveIssuesRepository(config,projectId).catch(()=>'')
+    const view:IssuesSyncView={settings:{...issuesSettingsOf(record),repository},repositorySource:record.repository?'configured':repository?'derived':'missing',imported:record.imported,skipped:record.skipped}
+    if(record.lastSyncAt)view.lastSyncAt=record.lastSyncAt
+    if(record.lastError)view.lastError=record.lastError
+    return view
+  }
+  /** 一次同步：失败写 lastError 并原样返回，导入计数只统计真实写入；绝不自动改需求或转需求。 */
+  private async runIssuesSync(config:RuntimeConfig,projectId:string):Promise<IssuesSyncView> {
+    const workspaceRoot=workspaceIdentity(config.workspaceRoot)
+    const manager=this.issueStore()
+    const recordOutcome=async(outcome:{keys?:string[];imported:number;skipped:number;error?:string},repository?:string):Promise<IssuesSyncView>=>{
+      await manager.record(workspaceRoot,projectId,outcome)
+      return this.issuesView(config,projectId,repository)
+    }
+    try{await this.registered(config,projectId)}catch(error){return recordOutcome({imported:0,skipped:0,error:messageOf(error)},'')}
+    const record=manager.get(workspaceRoot,projectId)
+    // 关闭同步时不偷偷拉取：显式请求也按配置拒绝，页面与工具拿到同一条可读原因。
+    if(record.mode==='off')return recordOutcome({imported:0,skipped:0,error:'Issues 同步已关闭：请先把同步模式改为手动或自动。'})
+    let repository=record.repository
+    if(!repository){
+      try{repository=await this.deriveIssuesRepository(config,projectId)}
+      catch(error){return recordOutcome({imported:0,skipped:0,error:messageOf(error)},'')}
+    }
+    if(!repository)return recordOutcome({imported:0,skipped:0,error:'未配置 GitHub 仓库：请先填写 owner/repo（例如 T-tang-tao/dsh-workbench）。'},'')
+    let issues:GhIssue[]
+    try{issues=await listGitHubIssues(repository,record.labels)}
+    catch(error){return recordOutcome({imported:0,skipped:0,error:messageOf(error)},repository)}
+    const keys:string[]=[]
+    let imported=0
+    let skipped=0
+    for(const issue of issues){
+      const key=issueExternalKey(repository,issue.number)
+      if(manager.hasImported(workspaceRoot,projectId,key)){skipped++;continue}
+      try {
+        await this.payload<FeedbackRow>('create-feedback',projectId,{projectId,title:issueTitle(issue),description:issueDescription(issue),severity:'medium',source:issueSource(repository,issue.number)})
+        keys.push(key);imported++
+      } catch(error) {
+        // 已导入的保留；剩余不再尝试，错误如实返回，不把失败计成成功。
+        return recordOutcome({keys,imported,skipped,error:`导入 Issue #${issue.number} 失败：${messageOf(error)}`},repository)
+      }
+    }
+    return recordOutcome({keys,imported,skipped},repository)
+  }
+  /** 同一项目同时只跑一次同步：并发请求共享同一个 Promise，不重复调用 gh。 */
+  private syncIssuesInternal(config:RuntimeConfig,projectId:string):Promise<IssuesSyncView> {
+    const scope=this.cacheScope(config,projectId)
+    const running=this.issueSyncs.get(scope)
+    if(running)return running
+    const run=this.runIssuesSync(config,projectId).finally(()=>{if(this.issueSyncs.get(scope)===run)this.issueSyncs.delete(scope)})
+    this.issueSyncs.set(scope,run)
+    return run
+  }
+  /** 自动模式入口：复用 scheduleTick，距上次尝试不足间隔就跳过；失败由 record 记 lastError，下次按间隔再试。 */
+  private async issuesAutoSync(config:RuntimeConfig,projectId:string):Promise<void> {
+    if(!this.issues)return
+    const record=this.issues.get(workspaceIdentity(config.workspaceRoot),projectId)
+    if(record.mode!=='auto')return
+    const attempted=Date.parse(record.lastAttemptAt)
+    if(Number.isFinite(attempted)&&Date.now()-attempted<record.intervalMinutes*60_000)return
+    await this.syncIssuesInternal(config,projectId)
+  }
+  @Remote('issuesSettings')
+  async issuesSettings(projectId:string):Promise<IssuesSyncView> {
+    await this.ready()
+    if(!projectId?.trim())throw errorOf(new Error('projectId is required'))
+    try{return await this.issuesView(this.snapshot(),projectId)}
+    catch(error){throw errorOf(error)}
+  }
+  @Remote('setIssuesSettings')
+  async setIssuesSettings(request:IssuesSettingsWrite):Promise<IssuesSyncView> {
+    await this.ready()
+    if(!request.projectId?.trim())throw errorOf(new Error('projectId is required'))
+    const config=this.snapshot()
+    try {
+      await this.registered(config,request.projectId)
+      await this.issueStore().patch(workspaceIdentity(config.workspaceRoot),request.projectId,request)
+      return await this.issuesView(config,request.projectId)
+    } catch(error) { throw errorOf(error) }
+  }
+  @Remote('syncIssues')
+  async syncIssues(projectId:string):Promise<IssuesSyncView> {
+    await this.ready()
+    if(!projectId?.trim())throw errorOf(new Error('projectId is required'))
+    try{return await this.syncIssuesInternal(this.snapshot(),projectId)}
+    catch(error){throw errorOf(error)}
+  }
   @Remote('createDefect')
   async createDefect(request:DefectWrite):Promise<DefectRow>{return this.payload('create-defect',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('updateDefect')

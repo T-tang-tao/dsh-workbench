@@ -179,8 +179,26 @@ export class PolicyEngine {
     await this.store.appendEvent(ticketId, 'ticket.blocked', reason)
   }
 
-  private policyVersion(ticket: TicketRecord): number {
-    return ticket.revision > 0 ? 1 : 1
+  /** Version of the policy snapshot the ticket currently runs under. */
+  policyVersion(ticket: TicketRecord): number {
+    return this.store.policy(`policy-${ticket.ticketId}-1`)?.version ?? 1
+  }
+
+  /** Bump the ticket policy snapshot; existing mandates stop matching afterwards. */
+  async bumpPolicy(ticket: TicketRecord, reason: string): Promise<number> {
+    const policyId = `policy-${ticket.ticketId}-1`
+    const current = this.store.policy(policyId)
+    const version = (current?.version ?? 1) + 1
+    const next = current
+      ? { ...current, version, createdAt: new Date().toISOString() }
+      : {
+          ...this.defaultTicketPolicy(ticket),
+          version,
+          createdAt: new Date().toISOString(),
+        }
+    await this.store.putPolicy(next)
+    await this.store.appendEvent(ticket.ticketId, 'policy.updated', `策略版本更新为 v${version}：${reason}`)
+    return version
   }
 }
 

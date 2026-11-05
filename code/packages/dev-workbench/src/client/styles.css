@@ -753,16 +753,21 @@
 /* æµ‹è¯•åˆ†æžçš„è¦†ç›–æŒ‡æ ‡ï¼šå¡ç‰‡å†…çš„æŒ‡æ ‡ç½‘æ ¼ï¼Œéšå†…å®¹å®½åº¦é€€åˆ° 3 åˆ— / 2 åˆ—ã€‚ */
 .twb-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: var(--twb-card-pad-y) var(--twb-card-pad-x); }
 /* å¼€å‘ä»»åŠ¡çš„æ¥æºæ¸…å•ï¼šlabel åŒ…ä½å‹¾é€‰æ¡†ã€æ ‡é¢˜ä¸ŽçŠ¶æ€ï¼Œä¸Ž .twb-object > summary å¯¹é½ã€‚ */
-/* Issues 页的 GitHub 入口：本期只占位，不发起连接、不存储凭据。 */
-.twb-issues-github { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px var(--twb-card-pad-x); border-bottom: 1px solid var(--twb-border); background: linear-gradient(90deg, color-mix(in srgb, var(--twb-accent) 4%, transparent), transparent 70%); }
+/* Issues page GitHub sync card: per-project pull of open issues, errors shown verbatim. */
+.twb-issues-github { display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding: 12px var(--twb-card-pad-x); border-bottom: 1px solid var(--twb-border); background: linear-gradient(90deg, color-mix(in srgb, var(--twb-accent) 4%, transparent), transparent 70%); }
 .twb-issues-github-main { display: flex; align-items: flex-start; gap: 10px; min-width: 0; color: var(--twb-muted); }
 .twb-issues-github-main > svg { flex: 0 0 auto; margin-top: 1px; }
 .twb-issues-github-main div { min-width: 0; }
 .twb-issues-github-main strong { color: var(--twb-ink); font-size: 13px; font-weight: 600; }
-.twb-issues-github-main p { margin-top: 3px; max-width: 62ch; font-size: 11.5px; }
+.twb-issues-github-main p { margin-top: 3px; max-width: 78ch; font-size: 11.5px; }
+.twb-issues-github-main code { font-size: 11px; }
 .twb-issues-github-badge { display: inline-flex; margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: var(--twb-soft); color: var(--twb-muted); font-size: 10.5px; font-weight: 500; white-space: nowrap; }
-.twb-issues-github > button { flex: 0 0 auto; }
-@media (max-width: 640px) { .twb-issues-github { align-items: flex-start; flex-direction: column; } .twb-issues-github > button { width: 100%; justify-content: center; } }
+.twb-issues-github-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 14px; }
+.twb-issues-github-form small { display: block; margin-top: 3px; font-size: 11px; }
+.twb-issues-github-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.twb-issues-github-meta { color: var(--twb-muted); font-size: 11.5px; }
+.twb-issues-github .twb-alert { margin: 0; }
+@media (max-width: 640px) { .twb-issues-github-form { grid-template-columns: minmax(0, 1fr); } .twb-issues-github-actions > button { flex: 1 1 auto; justify-content: center; } }
 .twb-object-list { display: flex; flex-direction: column; }
 .twb-object-summary { display: flex; align-items: center; gap: 12px; padding: 12px var(--twb-card-pad-x); cursor: pointer; }
 .twb-object-summary:hover { background: var(--twb-soft); }

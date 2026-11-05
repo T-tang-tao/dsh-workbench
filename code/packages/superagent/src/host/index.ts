@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '../shared/errors.ts'
 import type {
   AgentView, ApprovalView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView,
-  PlanStep, ProjectPolicy, ProjectWorkflow, ReportInput, StageName, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
+  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, SavePromptsInput, StageName, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
 import { ChangeBus, hostHome, remoteEventSource } from './events.ts'
@@ -295,6 +295,17 @@ export class Superagent extends TypertRemoteService {
     return this.run(async () => this.service!.revokeMandate(mandateId))
   }
 
+  @Remote('promptVersions')
+  async promptVersions(): Promise<PromptStateView> {
+    await this.ready()
+    return this.service!.promptVersions()
+  }
+
+  @Remote('savePrompts')
+  async savePrompts(input: SavePromptsInput): Promise<PromptStateView> {
+    return this.run(async () => this.service!.savePrompts(input))
+  }
+
   @Remote('artifact')
   async artifact(ticketId: string, name: string): Promise<string> {
     return this.run(async () => this.service!.artifact(ticketId, name))
@@ -307,6 +318,7 @@ export class Superagent extends TypertRemoteService {
 
   private async close(): Promise<void> {
     this.closing = true
+    this.service?.close()
     this.guardDispose?.()
     await this.domain?.close()
   }

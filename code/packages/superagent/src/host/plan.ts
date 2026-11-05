@@ -1,0 +1,117 @@
+/**
+ * Plan and review helpers that only depend on a Ticket record and its reviews.
+ *
+ * They used to live inside SuperagentService; keeping them here makes the
+ * state machine readable and lets tests exercise the rules without a service.
+ */
+import type { PlanRole, PlanStep } from '../shared/api.ts'
+import { STAGE_AGENT } from './agents.ts'
+import { findingsFingerprint } from './autonomy.ts'
+import { reviewTargetFor } from './agents.ts'
+import type { ReviewTarget } from './eval.ts'
+import type { ReviewRecord, TicketRecord } from './schema.ts'
+
+const MAX_EVIDENCE_NOTE = 400
+
+export const REVIEW_INSTRUCTION: Record<'requirement' | 'code', string> = {
+  requirement: '独立审核本阶段交付的需求：检查目标、范围、验收标准是否可执行、是否存在歧义或与既有需求冲突。用 dsh_superagent_review 提交结论（targetKind="requirement"，artifactId 填本次交付的需求 ID）；发现问题时给出 severity/category/problem 与修复建议。',
+  code: '独立审核本阶段代码：先用 dsh_superagent_git op="status" 与 op="diff" 读取仓库和改动，按功能、架构、质量、安全、测试质量逐项检查。用 dsh_superagent_review 提交结论（targetKind="code"，commit 填当前 HEAD）。存在 BLOCKER/CRITICAL/MAJOR 问题时必须判 NEEDS_FIX，不得判 PASS。',
+}
+
+export function normalizePlan(steps: PlanStep[], goal: string, fallbackAgentId?: string): PlanStep[] {
+  return (steps ?? []).map((step, index) => {
+    const role: PlanRole = step.role ?? 'execute'
+    const target = reviewTargetFor(step.stage)
+    const agentId = step.agentId
+      || (role === 'review'
+        ? (target === 'requirement' ? 'agent-requirement-reviewer' : 'agent-code-reviewer')
+        : STAGE_AGENT[step.stage])
+      || fallbackAgentId
+      || 'agent-developer'
+    return {
+      id: step.id || `step-${index + 1}`,
+      title: step.title || step.instruction.slice(0, 60) || `执行步骤 ${index + 1}`,
+      stage: step.stage,
+      agentId,
+      instruction: step.instruction || (role === 'review' ? REVIEW_INSTRUCTION[target] : goal),
+      role,
+      status: step.status ?? 'PENDING',
+      dependsOn: step.dependsOn,
+    }
+  })
+}
+
+export function stageSteps(ticket: TicketRecord): PlanStep[] {
+  return ticket.plan.filter(step => step.stage === ticket.stage)
+}
+
+/** 当前阶段活跃步骤：优先 activeStepId，其次第一个未完成步骤。 */
+export function currentStep(ticket: TicketRecord): PlanStep | undefined {
+  const steps = stageSteps(ticket)
+  if (ticket.activeStepId) {
+    const active = steps.find(step => step.id === ticket.activeStepId)
+    if (active) return active
+  }
+  return steps.find(step => step.status !== 'PASSED' && step.status !== 'SKIPPED')
+}
+
+export function nextPendingStep(ticket: TicketRecord): PlanStep | undefined {
+  return stageSteps(ticket).find(step => step.status === 'PENDING' || step.status === 'FAILED')
+}
+
+/** 只统计当前阶段的审核轮次，避免跨阶段累计把返工次数算爆。 */
+export function reviewRetries(reviews: ReviewRecord[], ticket: TicketRecord, target: ReviewTarget): number {
+  return reviews
+    .filter(review => review.targetKind === target && review.stage === ticket.stage && review.result !== 'PASS')
+    .length
+}
+
+/**
+ * 连续两轮 NEEDS_FIX 的阻断问题指纹完全相同：说明这一轮返工没有改动被指出的内容，
+ * 再派发一次执行只会重复劳动，直接停下等人工。
+ */
+export function repeatedFindings(reviews: ReviewRecord[], ticket: TicketRecord, target: ReviewTarget): boolean {
+  const failed = reviews
+    .filter(item => item.targetKind === target && item.stage === ticket.stage && item.result === 'NEEDS_FIX')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  if (failed.length < 2) return false
+  const [latest, previous] = failed
+  const fingerprint = findingsFingerprint(latest.findings)
+  return fingerprint !== '' && fingerprint === findingsFingerprint(previous.findings)
+}
+
+export function reviewOutcome(
+  reviews: ReviewRecord[],
+  ticket: TicketRecord,
+  head?: string,
+): 'PASS' | 'NEEDS_FIX' | 'BLOCKED' | 'STALE' | 'MISSING' | undefined {
+  const reviewStep = stageSteps(ticket).find(step => step.role === 'review')
+  if (!reviewStep) return undefined
+  const target = reviewTargetFor(ticket.stage)
+  const review = reviews
+    .filter(item => item.targetKind === target && item.stage === ticket.stage)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+  if (!review) return 'MISSING'
+  if (review.result === 'NEEDS_FIX') return 'NEEDS_FIX'
+  if (review.result === 'BLOCKED') return 'BLOCKED'
+  if (target === 'code') {
+    if (!review.commit || !head || review.commit !== head) return 'STALE'
+    const blocking = review.findings.filter(item => ['BLOCKER', 'CRITICAL', 'MAJOR'].includes(item.severity))
+    if (blocking.length > 0) return 'NEEDS_FIX'
+  }
+  return 'PASS'
+}
+
+/** 最近一轮未通过审核的阻断问题摘要，用于返工指令。 */
+export function reviewFindingsBrief(reviews: ReviewRecord[], ticket: TicketRecord): string {
+  const target = reviewTargetFor(ticket.stage)
+  const review = reviews
+    .filter(item => item.targetKind === target && item.stage === ticket.stage && item.result !== 'PASS')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+  if (!review) return ''
+  const findings = review.findings
+    .filter(item => ['BLOCKER', 'CRITICAL', 'MAJOR'].includes(item.severity))
+    .map(item => `[${item.severity}/${item.category}] ${item.file ? `${item.file}${item.line ? `:${item.line}` : ''} ` : ''}${item.problem}`)
+    .slice(0, 8)
+  return [review.summary, ...findings].filter(Boolean).join('；').slice(0, MAX_EVIDENCE_NOTE * 2)
+}

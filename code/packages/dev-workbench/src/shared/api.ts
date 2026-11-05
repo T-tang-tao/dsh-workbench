@@ -110,6 +110,28 @@ export interface FeedbackWrite {
 export interface FeedbackUpdate {
   projectId: string; feedbackId: string; status: string; linkedRequirementId?: string
 }
+/** GitHub Issues 同步模式：off 关闭、manual 只由页面按钮触发、auto 由宿主按间隔拉取。 */
+export type IssuesMode = 'off' | 'manual' | 'auto'
+/** 项目级 Issues 设置；仓库为空时由项目 TEST_PROJECT.yaml 的 source.remote.url 推导。 */
+export interface IssuesSettings {
+  mode: IssuesMode; intervalMinutes: number; labels: string[]; repository: string
+}
+/** 仓库取值来源：configured 用户填写、derived 项目仓库推导、missing 推导不到需用户填写。 */
+export type IssuesRepositorySource = 'configured' | 'derived' | 'missing'
+/** 只改传入字段；未传字段保持原值。 */
+export interface IssuesSettingsPatch {
+  mode?: IssuesMode; intervalMinutes?: number; labels?: string[]; repository?: string
+}
+export interface IssuesSettingsWrite extends IssuesSettingsPatch { projectId: string }
+/** 同步结果：lastError 原样回传页面；imported/skipped 只统计最近一次真实结果。 */
+export interface IssuesSyncView {
+  settings: IssuesSettings
+  repositorySource: IssuesRepositorySource
+  lastSyncAt?: string
+  lastError?: string
+  imported: number
+  skipped: number
+}
 export type FeedbackWorkflowStage = 'requirement' | 'proposal' | 'development' | 'functionalCases' | 'verification'
 export interface FeedbackWorkflowStageView { draft: string; draftRevision: number; approvedRevision: number | null; summary: string }
 export interface FeedbackWorkflowBinding { workspaceRoot: string; projectId: string; feedbackId?: string; requirementId?: string; sessionId: string; workflowId?: string; expectedRevision?: number }

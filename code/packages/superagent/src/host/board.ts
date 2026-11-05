@@ -1,22 +1,27 @@
 import type { BoardStats, TicketStatus, TicketView } from '../shared/api.ts'
 
 const ACTIVE: TicketStatus[] = ['ASSIGNED', 'IN_PROGRESS']
-const BLOCKED: TicketStatus[] = ['BLOCKED', 'PAUSED']
+const BLOCKED: TicketStatus[] = ['BLOCKED']
+const PAUSED: TicketStatus[] = ['PAUSED']
 
-/** Aggregates the board header metrics from the authoritative ticket records. */
+/**
+ * Aggregates the board header metrics from the authoritative ticket records.
+ * Every number is the length of a list the panel can open; there is no synthetic
+ * completion percentage because stages are not comparable across tickets.
+ */
 export function boardStats(tickets: readonly TicketView[]): BoardStats {
-  const stageTotal = tickets.reduce((sum, ticket) => sum + (ticket.stages.length || 1), 0)
-  const stagePassed = tickets.reduce(
-    (sum, ticket) => sum + ticket.stages.filter(stage => stage.status === 'PASSED').length,
-    0,
-  )
+  const review = tickets.filter(ticket => ticket.status === 'REVIEW').length
+  const blocked = tickets.filter(ticket => BLOCKED.includes(ticket.status)).length
+  const paused = tickets.filter(ticket => PAUSED.includes(ticket.status)).length
   return {
     total: tickets.length,
     running: tickets.filter(ticket => ACTIVE.includes(ticket.status)).length,
-    review: tickets.filter(ticket => ticket.status === 'REVIEW').length,
-    blocked: tickets.filter(ticket => BLOCKED.includes(ticket.status)).length,
+    queued: tickets.filter(ticket => ticket.status === 'READY' && Boolean(ticket.queuedAt)).length,
+    review,
+    blocked,
+    paused,
     completed: tickets.filter(ticket => ticket.status === 'COMPLETED').length,
-    percent: stageTotal === 0 ? 0 : Math.round((stagePassed / stageTotal) * 100),
+    attention: review + blocked + paused,
   }
 }
 

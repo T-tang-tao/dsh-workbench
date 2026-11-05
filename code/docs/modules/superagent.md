@@ -303,6 +303,8 @@ FAILED / CANCELLED 为终态
 - `FAILED`：人工终止、硬策略违规或不可恢复环境错误。
 - `CANCELLED`：人工取消。
 
+`READY` 同时承担「等人启动」与「等 Worker 槽」两种含义，用可选字段 `queuedAt` 区分：存在 `queuedAt` 表示已进入等待队列，按 `queuedAt` 升序出队；出队、派发成功或取消时清除。前端展示的等待对象（`waitingOn`）是派生值，不新增状态、不落库。
+
 ### 4.2 Assignment / Session / Stage
 
 ```text
@@ -336,23 +338,27 @@ Stage: PENDING → READY → RUNNING → REVIEW → PASSED
 - `resume`：仅人工接管后使用。
 - 同一 Ticket 的旧 Session 永久保留，详情页全部可见。
 - `maxAttempts` 默认 3；达到后保持 `BLOCKED`，提示拆分新 Ticket，不自动创建。
+- 槽位已满时，重试把 Ticket 置回 `READY` 并写 `queuedAt` 排队，不丢重试意图；出队后以新 Assignment 执行。排队期间仍可 `pause` / `cancel`。
 
 ## 5. 数据与持久化
 
 ### 5.1 Storage domain
 
-`defineDomain({name:'dev_workbench_superagent', version:1, tables:{...}})`，19 张表：
+`defineDomain({name:'dev_workbench_superagent', version:1, tables:{...}})`，20 张表：
 
 ```text
 config, sources, triggers, threads, tickets, assignments, sessions,
 reports, evals, reviews, agents, policies, mandates, approvals, deliverables,
-messages, events, notifications, idempotency
+messages, notifications, effects, events, idempotency
 ```
 
-- 版本保持 1：新增 `reviews` 表与可选字段不升版本。`ctx.storageDomain` 的存储后端在打开单元时严格比较已存版本号，不识别 `compatibleVersions`，升版本会让既有项目直接 `version-mismatch` 打不开；因此 schema 演进限制为“只加可选字段、只加表”，需要改已有字段时必须先提供手工迁移方案再升版本。
+- 版本保持 1：新增 `reviews`、`effects` 表与可选字段不升版本。`ctx.storageDomain` 的存储后端在打开单元时严格比较已存版本号，不识别 `compatibleVersions`，升版本会让既有项目直接 `version-mismatch` 打不开；因此 schema 演进限制为“只加可选字段、只加表”，需要改已有字段时必须先提供手工迁移方案再升版本。
 - 所有写操作带 `revision` CAS；冲突返回 `conflict/revision`。
-- `submit`、`report`、`decide`、`approve` 带 `requestId`；命中 `idempotency` 直接返回上次结果。
-- `messages` 记录投递意图与去重键；`events` 只追加，每 Ticket 最多 1000 条，超出滚动截断。
+- 建单、`report`、`decide`、`approve` 带 `requestId`；`idempotency` 键包含 Ticket ID，重复请求直接返回上次结果，不产生第二条 Report/决策/授权。
+- `messages` 记录每次投递意图（`messageId` 为去重键）；`notifications` 记录待投递项与 `deliveredAt`，投递失败由 `effects` 重试。
+- `effects` 是持久副作用队列：`{kind, key, payload, status: pending|running|done|failed, attempts, dueAt, lastError}`。同一 `kind + key` 只保留一行；重复入队替换 payload 并立即到期，不改变队列顺序。失败按 2s/5s/15s/30s/60s 退避，6 次后置 `failed` 并计入健康项。
+- `mandates.basis` 记录授权依据：`{kind:'approval'|'manual'|'policy', reason?, approvalId?, at}`。恢复或续跑前按当前 Policy 版本复核，依据失效则撤销并留事件。
+- `events` 只追加，每 Ticket 最多 1000 条，超出滚动截断。
 - 列表/状态索引在内存构建，启动时从表恢复；以表为唯一持久源。
 
 ### 5.2 文件
@@ -373,7 +379,7 @@ messages, events, notifications, idempotency
 
 ### 5.3 迁移
 
-domain 版本保持 1：新增 `reviews` 表、`tickets.activeStepId`、`assignments.stepId/role`、`evals.stage/commit/reviewIds`，全部为可选表/字段，旧记录在打开的 schema 校验里直接通过，不做数据重写。后续只允许“加可选字段、加表”的兼容演进；改字段或删字段必须先提供手工迁移方案，再升版本并同步本段。
+domain 版本保持 1：新增 `reviews`、`effects` 表，`tickets.activeStepId`、`tickets.queuedAt`、`assignments.stepId/role`、`evals.stage/commit/reviewIds`、`mandates.basis`，全部为可选表/字段，旧记录在打开的 schema 校验里直接通过，不做数据重写。后续只允许“加可选字段、加表”的兼容演进；改字段或删字段必须先提供手工迁移方案，再升版本并同步本段。
 
 ## 6. 流程
 
@@ -401,7 +407,7 @@ domain 版本保持 1：新增 `reviews` 表、`tickets.activeStepId`、`assignm
 
 1. 校验：`READY`、依赖已完成、无 active Assignment、项目存在、Policy 快照有效。
 2. 能力匹配选 Agent；创建 Assignment `PENDING`。
-3. 全局 Worker 槽（默认 1）；忙则保持 `READY` 排队。
+3. 全局 Worker 槽（默认 1）；忙则写 `queuedAt`、保持 `READY` 并记录 `ticket.queued` 事件。出队按 `queuedAt` 升序，在状态变化后与每 15s 尝试；派发前复核 Mandate 依据（`revalidateMandates`），Policy 版本已变则撤销并重新走审批。
 4. 准备项目 workspace：缓存 `workspaceId`，否则 `workspaceRegistry.create(projectRoot)`。
 5. 创建 Session `sa-worker-<ticket>-<assignment>-<attempt>`：
    - `sessionController.create({sessionId, workspaceId, agentPreset})`；
@@ -426,6 +432,8 @@ state, summary, evidence[], deliverables[], artifacts[], unresolved[], humanActi
 `artifacts[]`：`{kind:'requirement'|'proposal'|'run'|'document'|'feedback'|'defect', id, title, moduleId?, path?}`。host 把它持久化为带 `assetKind/assetId/assetModule/assetTitle` 的 Deliverable，并合并进 Ticket links；产物 chip 由此出现在工作流节点上。
 
 - host 用 `execution.agent?.id` 映射 Session/Assignment；拒绝跨 Ticket 汇报。
+- 幂等键为 `report-<ticketId>-<requestId>`；重复 requestId 返回已有 Report，不追加第二条。
+- Ticket 已不在 `IN_PROGRESS`、Assignment 非 `RUNNING` 或 Session 非 `RUNNING` 时拒绝汇报：写 `report.rejected` 事件并返回错误，不静默忽略；Worker 必须重新读取状态或等待人工恢复。
 - `progress`：只记事件，重置 idle 计时；`ready`：进入 Eval；`blocked/failed/dropped`：更新 Ticket/Assignment。
 - Report 同时通过原生 inbox 转给主控（`form:'relay'`），主控可继续协调。
 - 未调用 Report 的执行不会被当作完成；gate 判 `INCOMPLETE`。
@@ -462,12 +470,15 @@ P1 没有自动完成；最终完成必须有人工 `PASS` 决策。
 - 超时默认 120 分钟：取消 Session，Assignment `TIMEOUT`，Ticket `BLOCKED`。
 - Host 重启：RUNNING Assignment 标 `INTERRUPTED`，Ticket `BLOCKED("执行中断")`，Mandate/Approval 过期，不自动重放。
 - 人工确认后可用 `new-session`/`reassign`/`resume` 重试。
+- 投递失败不丢消息：落 `messages`/`notifications` 并入队 `deliver` effect，按 2s/5s/15s/30s/60s 退避重试；同一 Ticket 同一会话保序，重试耗尽后计入健康项并在面板显示。
+- 「空闲未汇报」需两次 `agent/status idle`（间隔 ≥5s）才在 1.5s 后判定；存在待审批、已有 Report、Session 非 `RUNNING` 都不判定。
 
 ### 6.6 审批
 
 - Guard 拒绝 → 写事件；可审批操作生成 Approval `PENDING`，Ticket `BLOCKED`。
 - Worker 可主动 `dsh_superagent_request_approval`，说明操作与理由。
-- 人工批准（once/session/ticket）→ 写 Mandate（绑定 `projectId`、`ticketRevision`、`policyVersion`、操作、路径、过期）→ 通知 Worker → `IN_PROGRESS`。
+- 人工批准（once/session/ticket）→ 写 Mandate（绑定 `projectId`、`ticketRevision`、`policyVersion`、操作、路径、过期）→ 通知 Worker → `IN_PROGRESS`。Mandate 同时记录 `basis`：审批产生的写 `{kind:'approval', approvalId, reason}`，人工直接授予的写 `{kind:'manual', reason}`；依据只用于审计与复核，不扩大权限。
+- 项目策略变更（`autoCommit`/`autoPush`/`autoMerge`/需求确认/终验开关）递增 Policy 版本；活动 Mandate 因此失效，下一次派发或恢复前重新校验并撤销，需重新审批。
 - 拒绝保持 `BLOCKED`。
 - 硬拒绝操作不提供审批：shell 中的 `git commit/push/merge/rebase/reset --hard`、部署/上传、`rm -rf`、读写 `.git`、越界路径、正式测试启动。Git 写操作只能走 6.7 的受控工具，不回退到 shell。
 - 不提供通用 `request_approval` 工具；需要审批的操作由受控工具（如 `dsh_superagent_git`）在 guard 中创建 Approval。
@@ -496,6 +507,14 @@ Worker 通过唯一受控工具 `dsh_superagent_git` 执行标准 Git 流程，�
 - `review` 写入前会把 `<artifactsSubdir>/` 追加到仓库 `.git/info/exclude`，避免 review 产物把工作区变脏而阻断后续 `merge` 或切分支。
 - 成功写事件：`git.fetched`、`git.pulled`、`git.rebased`、`git.branch`、`git.commit`、`git.reviewed`、`git.pushed`、`git.merged`。
 - 不做自动合并、自动部署、远程仓库托管或 PR 平台；review 是工作区内的 diff 记录，人工审批仍是合并的前置条件。
+
+### 6.8 团队提示词版本
+
+- 团队可编辑三段提示词：沟通方式、Ticket 范围、交付要求；允许段落为空，单段上限 4000 字符。
+- 保存生成不可变版本（`revision` 递增，记录来源 panel/tool）；保存必须声明 `baseRevision`，过期直接拒绝并保留调用方草稿，不覆盖他人版本。
+- 派发时读取当前版本，把非空段落拼成「团队规则」插入 Worker 提示词；保存不重启、不打断运行中的 Session，下一次派发生效。
+- 首次保存记录内置默认文本（`prompt:builtin`）；默认文本变化时 `promptVersions.defaultChanged` 返回 `changed` 与旧默认，面板可提示「默认已更新」。
+- 历史最多保留 20 个版本，旧版本只读；版本内容随项目级存储持久化，不写入 Ticket 产物目录。
 
 ## 7. 权限与审批
 
@@ -689,7 +708,8 @@ config()
 
 - 上方显示 Ticket ID、状态徽标、待审批数。
 - 紧接着一行第三人称状态句（`statusPhrase(status, 当前阶段, 尝试次数)`），先回答「现在谁在做什么、卡在哪」；`BLOCKED` 时其下再显示阻塞原因。
-- 标题下显示目标摘要；元信息行显示 `flowLabel · 第 x/y 步 · 百分比`、上下文状态（完整/缺失/已过期）、尝试次数，以及「完整记录」入口。
+- 标题下显示目标摘要；元信息行显示 `flowLabel · 第 x/y 步 · 百分比`、上下文状态（完整/缺失/已过期）、尝试次数，以及「完整记录」入口。在等待时追加等待对象：排队中显示「队列第 N 位 · 等 Worker 槽」，否则显示「等审批 / 等 Worker 执行 / 等你验收」。
+- 面板头部只在非零时显示健康摘要：`N/M 个 Worker 在跑 · N 个排队 · N 条投递待重试 · N 条投递失败`；计数必须等于对应列表长度，健康时不占位。
 - 阶段轨道（`buildStageRail()`）：按 `analysis → delivery` 六段固定顺序横向排列，每段给状态色与状态词（已完成 / 执行中 / 待验收 / 阻塞 / 未开始），当前阶段高亮。进度语义由轨道内不可见的 `role="progressbar"` 元素承载（`aria-valuenow` / `aria-valuemax`），轨道本身是带 `aria-label` 的按钮组——可聚焦按钮不能塞进 progressbar 子树，否则会被读屏当作纯展示内容。
 - 点击任一段就地展开该阶段节点：执行角色、状态、第 N 次执行、消息/工具/耗时、产物 chip、打开会话与任务详情；默认展开当前阶段，再点收起。历史阶段折叠成一行摘要（`第 N 次尝试 · N 个产物 · 12m`），不再铺开纵向长树。
 - 段内证据正文默认限高三行（`FOLD_AT.lines`），超出给「展开全文 / 收起」并带 `aria-expanded`；收起态不吞掉节点头与产物 chip。
@@ -745,13 +765,13 @@ Tab：概览 / 执行 / 证据 / 权限 / 事件。
 
 ```text
 list(projectId) -> {
-  ticketId, title, status, stage, updatedAt, blockedReason?, open
+  ticketId, title, status, stage, updatedAt, blockedReason?, waitingOn?, open
 }[]
 open(projectId, ticketId) -> void
 ```
 
 - `list` 只读该项目未归档的 Ticket，按 `updatedAt` 倒序，全部返回（由调用方截断展示）；字段直接取自 Ticket 快照，不二次聚合、不改写状态词（状态文案仍由 `labels.ts` 提供，调用方只做展示）。
-- `open` 表示「等你处理」：`REVIEW`、`BLOCKED`、以及已建单但尚未派发的 `READY`；`ASSIGNED` / `IN_PROGRESS` / `PAUSED` 属于执行中，不算等你处理；`COMPLETED` / `FAILED` / `CANCELLED` 不算。
+- `open` 表示「等你处理」：`REVIEW`、`BLOCKED`、以及已建单但尚未派发且未排队的 `READY`；`READY` 已写 `queuedAt` 属于等槽位，不算等你处理；`ASSIGNED` / `IN_PROGRESS` / `PAUSED` 属于执行中；`COMPLETED` / `FAILED` / `CANCELLED` 不算。`waitingOn` 直接透传 Ticket 的派生值，调用方不自行推断。
 - `open(projectId, ticketId)` 复用既有入口：打开该项目主控会话、把该 Ticket 设为选中、打开右侧「工作流」tab；不新建会话、不派发任务。
 - 服务只读：不提供建单、submit、验收、改状态等写操作；调用方不得把它当成第二套任务状态机。
 - 失败语义：主控会话不可用或 Ticket 读取失败时 `list` 抛出，调用方必须 catch 并在页面上降级为一行说明；不得静默返回空数组冒充「没有任务」。
@@ -776,13 +796,15 @@ open(projectId, ticketId) -> void
 | Session 创建失败 | Assignment `FAILED`；Ticket `BLOCKED`；可重试 |
 | 权限预检失败 | 禁止派发；Ticket 不进入 `READY` |
 | 审批过期 | Mandate 失效；Worker 收到通知；Ticket `BLOCKED` |
+| 投递失败 | 消息落库并入 `deliver` effect 退避重试；耗尽后计入健康项，面板显示待重试/失败条数 |
+| Worker 槽满 | Ticket 保持 `READY` 并写 `queuedAt`；按 `queuedAt` 升序出队，面板显示位次 |
 | Host 重启 | 未完成执行标中断；不自动重放 |
 | 存储冲突 | 返回 `conflict/revision`；UI 刷新后重试 |
 
 ## 14. 非目标（首期）
 
 - 并行多 Agent / Agent Teams / 动态 Agent 生成。
-- 定时、Webhook、外部事件触发；跨工作区任务。
+- 定时、Webhook、外部事件触发；跨工作区任务。GitHub Issues 的拉取与导入由工作台按项目的「手动/自动」设置执行（见 `workbench.md`），不构成本插件的 Trigger；本插件仍只接受人工建单与人工启动。
 - 工作流市场、自动合并/部署、自动写回 Workbench 资产。
 - 自建消息总线、Agent Runtime、沙箱。
 - Worker 启动正式测试；同步执行；自动拆分/依赖调度。

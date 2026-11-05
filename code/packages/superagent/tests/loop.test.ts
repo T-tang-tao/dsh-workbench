@@ -165,6 +165,7 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
         identities.set(identity.sessionId, identity)
       },
       block: async (ticketId: string, reason: string) => { blocks.push(`${ticketId}:${reason}`) },
+      policyVersion: () => 1,
       effectiveCeiling: () => 'workspace-write',
       defaultTicketPolicy: (value: TicketRecord): PolicyRecord => ({
         policyId: `policy-${value.ticketId}-1`,

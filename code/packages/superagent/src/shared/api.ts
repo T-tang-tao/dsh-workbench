@@ -2,6 +2,9 @@ export type TicketStatus =
   | 'CREATED' | 'PLANNING' | 'READY' | 'ASSIGNED' | 'IN_PROGRESS'
   | 'BLOCKED' | 'PAUSED' | 'REVIEW' | 'COMPLETED' | 'FAILED' | 'CANCELLED'
 
+/** What a ticket is waiting on, derived from authoritative state (not stored twice). */
+export type WaitingOn = 'start' | 'queue' | 'worker' | 'approval' | 'review' | 'human' | 'none'
+
 export type StageName = 'analysis' | 'requirements' | 'design' | 'development' | 'testing' | 'delivery'
 export type StageStatus = 'PENDING' | 'READY' | 'RUNNING' | 'REVIEW' | 'PASSED' | 'FAILED' | 'SKIPPED'
 export type AssignmentStatus = 'PENDING' | 'DISPATCHING' | 'RUNNING' | 'ENDED'
@@ -105,6 +108,8 @@ export interface TaskWorkflow {
   context: TaskContextView
   progress: { passed: number; total: number; percent: number }
   pendingApprovals: number
+  /** 仅在 READY 且等待 Worker 槽时存在；队列位次由看板写入。 */
+  queuePosition?: number
   lastEvent?: { at: string; type: string; message: string }
   updatedAt: string
 }
@@ -185,6 +190,8 @@ export interface TicketView {
   dependsOn: string[]
   activeAssignmentId?: string
   activeStepId?: string
+  queuedAt?: string
+  waitingOn?: WaitingOn
   latestEvalId?: string
   latestDecision?: Decision
   revision: number
@@ -387,6 +394,28 @@ export interface DeliverableView {
   assetTitle?: string
 }
 export interface EventView { eventId: string; ticketId: string; at: string; type: string; message: string }
+export interface MessageView { messageId: string; ticketId: string; assignmentId?: string; form: string; summary: string; createdAt: string }
+export interface NotificationView { notificationId: string; ticketId: string; kind: string; message: string; createdAt: string; deliveredAt?: string }
+
+export type PromptSection = 'communication' | 'ticketScope' | 'delivery'
+export type PromptSections = Record<PromptSection, string>
+export interface PromptVersionView {
+  revision: number
+  sections: PromptSections
+  createdAt: string
+  source: 'default' | 'panel' | 'tool'
+  baseRevision?: number
+}
+export interface PromptStateView {
+  current: PromptVersionView
+  history: PromptVersionView[]
+  defaultChanged: { changed: boolean; previous?: PromptSections }
+}
+export interface SavePromptsInput {
+  baseRevision?: number
+  sections: PromptSections
+  source?: 'panel' | 'tool'
+}
 
 export interface TicketDetailView {
   ticket: TicketView
@@ -400,6 +429,8 @@ export interface TicketDetailView {
   approvals: ApprovalView[]
   deliverables: DeliverableView[]
   events: EventView[]
+  messages: MessageView[]
+  notifications: NotificationView[]
   context?: TaskContextView
 }
 
@@ -452,6 +483,8 @@ export interface BoardTicketView {
   progress: { passed: number; total: number; percent: number }
   activeAgent?: { agentId: string; name: string; sessionId: string; startedAt: string }
   pendingApprovals: number
+  /** 1-based position among READY tickets waiting for a worker slot. */
+  queuePosition?: number
   lastEvent?: { at: string; type: string; message: string }
   nextAction?: NextAction
   context?: TaskContextView
@@ -460,10 +493,13 @@ export interface BoardTicketView {
 export interface BoardStats {
   total: number
   running: number
+  queued: number
   review: number
   blocked: number
+  paused: number
   completed: number
-  percent: number
+  /** Tickets whose next step needs a person: review + blocked + paused. */
+  attention: number
 }
 
 export interface BoardView {
@@ -471,6 +507,8 @@ export interface BoardView {
   autonomy: Autonomy
   tickets: BoardTicketView[]
   stats: BoardStats
+  /** 系统健康：只报需要人看的量，不把正常状态塞进面板。 */
+  health?: { workers: number; maxWorkers: number; queue: number; effectsPending: number; effectsFailed: number }
   orchestratorSessionId: string
   revision: number
   updatedAt: string

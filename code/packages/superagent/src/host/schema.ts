@@ -77,6 +77,8 @@ export const ticketSchema = z.object({
   dependsOn: z.array(z.string()),
   activeAssignmentId: z.string().optional(),
   activeStepId: z.string().optional(),
+  /** Present while a start/retry waits for a worker slot; the scheduler drains it in order. */
+  queuedAt: z.string().optional(),
   latestEvalId: z.string().optional(),
   latestDecision: decisionSchema.optional(),
   revision: z.number().int().nonnegative(),
@@ -235,6 +237,13 @@ export const mandateSchema = z.object({
   operation: z.string(),
   policyVersion: z.number().int().positive(),
   issuedAt: z.string(),
+  /** 授权依据：审批单、人工直接授予，或策略规则；恢复执行前用它复核而不是假设仍然有效。 */
+  basis: z.object({
+    kind: z.enum(['approval', 'manual', 'policy']),
+    reason: z.string().max(500).optional(),
+    approvalId: z.string().optional(),
+    at: z.string(),
+  }).optional(),
   expiresAt: z.string().optional(),
   revokedAt: z.string().optional(),
 })
@@ -277,6 +286,19 @@ export const eventSchema = z.object({
   message: z.string(),
 })
 
+export const effectSchema = z.object({
+  effectId: z.string(),
+  kind: z.string(),
+  key: z.string(),
+  payload: z.string(),
+  status: z.enum(['pending', 'running', 'done', 'failed']),
+  attempts: z.number().int().nonnegative(),
+  dueAt: z.string(),
+  lastError: z.string().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+
 export const configSchema = z.object({ key: z.string(), value: z.string() })
 export const sourceSchema = z.object({ sourceId: z.string(), ticketId: z.string(), kind: z.string(), createdAt: z.string() })
 export const triggerSchema = z.object({ triggerId: z.string(), ticketId: z.string(), kind: z.string(), createdAt: z.string() })
@@ -304,6 +326,7 @@ export type EventRecord = z.infer<typeof eventSchema>
 export type SourceRecord = z.infer<typeof sourceSchema>
 export type TriggerRecord = z.infer<typeof triggerSchema>
 export type ThreadRecord = z.infer<typeof threadSchema>
+export type EffectRecord = z.infer<typeof effectSchema>
 export type MessageRecord = z.infer<typeof messageSchema>
 export type NotificationRecord = z.infer<typeof notificationSchema>
 
@@ -327,6 +350,7 @@ export const superagentDomain = defineDomain({
     approvals: domainTable(approvalSchema),
     deliverables: domainTable(deliverableSchema),
     messages: domainTable(messageSchema),
+    effects: domainTable(effectSchema),
     events: domainTable(eventSchema),
     notifications: domainTable(notificationSchema),
     idempotency: domainTable(idempotencySchema),

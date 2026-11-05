@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Bot, FilterX, Github, MessageSquarePlus, X } from 'lucide-react'
-import type { FeedbackRow, ModuleRow } from '../../shared/api.js'
+import type { FeedbackRow, IssuesMode, IssuesSyncView, ModuleRow } from '../../shared/api.js'
+import { errorText, value } from '../api.js'
 import { requirementTask } from '../requirementTasks.js'
 import { matchesModule } from '../projections.js'
 import { ModuleSelect } from './ModuleSelect.js'
@@ -51,16 +52,102 @@ export function Feedback({ store, state, onAgent }: ModuleProps) {
     <div className="twb-section-head"><div><h2><MessageSquarePlus size={18} />Issues</h2><p className="twb-muted">记录问题、痛点与改进建议。共 {items.length} 条 Issue</p></div>
       <div className="twb-inline-actions"><button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录 Issue</button></div>
     </div>
-    <div className="twb-issues-github" role="note">
-      <div className="twb-issues-github-main"><Github size={20} /><div><strong>GitHub Issues</strong><span className="twb-issues-github-badge">未连接</span><p>未来可同步仓库 Issues，自动汇总到当前列表。本期仅提供入口占位，不会发起连接。</p></div></div>
-      <button disabled aria-disabled="true" title="后续版本支持"><Github size={15} />连接 GitHub</button>
-    </div>
+    <GitHubIssues projectId={state.filters.projectId} store={store} />
     <Filters filter={filter} onChange={patch => store.setViewFilter('feedback', patch)} modules={modules.map(row => row.id)} priorities={distinct(items.map(item => item.severity))} statuses={STATUS_OPTIONS.map(item => ({ value: item.value, label: item.label }))} />
     {/* 空态分两种：真没有 Issue 才给「记录第一条 Issue」；筛选后为空给出清空筛选的动作，与提示文案一致。 */}
     {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配 Issue' : '尚无 Issues'} action={items.length ? <button onClick={() => store.setViewFilter('feedback', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录第一条 Issue</button>}><p>{items.length ? '清空筛选条件查看全部 Issue。' : '记录问题、痛点或改进建议。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <FeedbackItem key={item.id} item={item} modules={state.assets?.modules || []} onAgent={onAgent} onUpdateStatus={(status, linkedRequirementId) => store.updateFeedbackStatus(item.id, status, linkedRequirementId)} />)}</div>}
     {!!filtered.length && <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />}
     {formOpen && <FeedbackForm modules={modules} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createFeedback(draft); if (saved) setFormOpen(false) }} />}
   </section>
+}
+
+const MODE_OPTIONS: readonly { value: IssuesMode; label: string }[] = [
+  { value: 'off', label: '关闭' },
+  { value: 'manual', label: '手动（只点按钮）' },
+  { value: 'auto', label: '自动（按间隔）' },
+]
+
+function stamp(value: string): string {
+  if (!value) return '从未同步'
+  const time = new Date(value)
+  return Number.isNaN(time.getTime()) ? value : time.toLocaleString('zh-CN', { hour12: false })
+}
+
+/**
+ * GitHub Issues 同步卡片：设置按项目保存在 Host 存储里，同步结果与错误原样回显。
+ * 关掉同步时按钮不可用；其余状态都允许「立即同步」，失败原因直接展示，不假装成功。
+ */
+function GitHubIssues({ projectId, store }: { projectId: string; store: ModuleProps['store'] }) {
+  const [view, setView] = useState<IssuesSyncView>()
+  const [mode, setMode] = useState<IssuesMode>('off')
+  const [interval, setInterval] = useState('30')
+  const [repository, setRepository] = useState('')
+  const [labels, setLabels] = useState('')
+  const [busy, setBusy] = useState<'' | 'load' | 'save' | 'sync'>('')
+  const [loadError, setLoadError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [notice, setNotice] = useState('')
+  useEffect(() => {
+    if (!projectId) { setView(undefined); return }
+    let live = true
+    setView(undefined); setLoadError(''); setActionError(''); setNotice(''); setBusy('load')
+    void value(store.api.issuesSettings(projectId)).then(result => {
+      if (!live) return
+      setView(result); setMode(result.settings.mode); setInterval(String(result.settings.intervalMinutes))
+      setRepository(result.settings.repository); setLabels(result.settings.labels.join(', '))
+    }).catch(failure => { if (live) setLoadError(errorText(failure)) }).finally(() => { if (live) setBusy('') })
+    return () => { live = false }
+  }, [projectId, store])
+  const minutes = Number(interval)
+  const validInterval = Number.isInteger(minutes) && minutes >= 5 && minutes <= 1440
+  const save = async () => {
+    if (busy) return
+    if (!validInterval) { setActionError('自动同步间隔必须是 5–1440 之间的整数分钟。'); return }
+    setBusy('save'); setActionError(''); setNotice('')
+    try {
+      const next = await value(store.api.setIssuesSettings({ projectId, mode, intervalMinutes: minutes, labels: labels.split(',').map(item => item.trim()).filter(Boolean), repository }))
+      setView(next); setMode(next.settings.mode); setInterval(String(next.settings.intervalMinutes))
+      setRepository(next.settings.repository); setLabels(next.settings.labels.join(', ')); setNotice('设置已保存。')
+    } catch (failure) { setActionError(errorText(failure)) } finally { setBusy('') }
+  }
+  const sync = async () => {
+    if (busy) return
+    setBusy('sync'); setActionError(''); setNotice('')
+    try {
+      const next = await value(store.api.syncIssues(projectId))
+      setView(next)
+      // 失败要显示：lastError 由 Host 原样记录，导入计数只代表真实写入。
+      if (next.lastError) setActionError(next.lastError)
+      else setNotice(`同步完成：导入 ${next.imported} 条，跳过 ${next.skipped} 条（已导入过）。`)
+      if (next.imported > 0) void store.loadAssets(true)
+    } catch (failure) { setActionError(errorText(failure)) } finally { setBusy('') }
+  }
+  const modeName = mode === 'auto' ? `自动 · 每 ${validInterval ? minutes : '?'} 分钟` : mode === 'manual' ? '手动' : '关闭'
+  const repositoryHint = !view ? '留空时用项目仓库信息推导 owner/repo。' : view.repositorySource === 'missing'
+    ? '未从项目仓库推导出 GitHub 仓库，请填写 owner/repo 后再同步。'
+    : view.repositorySource === 'derived' ? '已按项目仓库自动推导，可改为其他仓库。' : '仓库来自项目设置。'
+  return <div className="twb-issues-github" role="group" aria-label="GitHub Issues 同步设置">
+    <div className="twb-issues-github-main"><Github size={20} /><div><strong>GitHub Issues</strong><span className="twb-issues-github-badge">{modeName}</span>
+      <p>按设置读取仓库的 open Issues 并导入下方列表，不接 webhook、不自动建单、不自动转需求或推进需求状态。已导入的按 <code>github:owner/repo#编号</code> 去重，最多保留最近 500 条。</p></div></div>
+    {busy === 'load' ? <p className="twb-muted">正在读取同步设置…</p> : <>
+      <div className="twb-issues-github-form">
+        <Field title="同步模式"><select aria-label="GitHub Issues 同步模式" value={mode} disabled={!!busy} onChange={event => setMode(event.target.value as IssuesMode)}>{MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
+        <Field title="自动间隔（分钟，5–1440）"><input aria-label="自动同步间隔（分钟）" type="number" min={5} max={1440} step={1} value={interval} disabled={!!busy || mode !== 'auto'} onChange={event => setInterval(event.target.value)} /></Field>
+        <Field title="仓库（owner/repo）"><input aria-label="GitHub 仓库" value={repository} placeholder="T-tang-tao/dsh-workbench" disabled={!!busy} onChange={event => setRepository(event.target.value)} /><small className="twb-muted">{repositoryHint}</small></Field>
+        <Field title="label 过滤（逗号分隔，可选）"><input aria-label="label 过滤" value={labels} placeholder="bug, enhancement" disabled={!!busy} onChange={event => setLabels(event.target.value)} /></Field>
+      </div>
+      <div className="twb-issues-github-actions">
+        <button className="twb-primary" disabled={!!busy} onClick={() => { void save() }}>{busy === 'save' ? '正在保存…' : '保存设置'}</button>
+        <button disabled={!!busy || mode === 'off'} title={mode === 'off' ? '同步已关闭：请先选择手动或自动' : undefined} onClick={() => { void sync() }}><Github size={15} />{busy === 'sync' ? '正在同步…' : '立即同步'}</button>
+      </div>
+      <p className="twb-issues-github-meta">上次同步：{stamp(view?.lastSyncAt || '')} · 最近一次导入 {view?.imported ?? 0} 条 · 跳过 {view?.skipped ?? 0} 条</p>
+      {mode === 'auto' && <p className="twb-issues-github-meta">自动模式：每 {validInterval ? minutes : '?'} 分钟检查一次，失败记录原因并在下个间隔重试。</p>}
+      {view?.lastError && <div className="twb-alert" role="alert"><strong>上次同步失败</strong><p>{view.lastError}</p></div>}
+      {loadError && <p className="twb-tone-amber" role="alert">{loadError}</p>}
+      {actionError && <div className="twb-alert" role="alert"><strong>同步未完成</strong><p>{actionError}</p></div>}
+      {notice && <p className="twb-tone-green" role="status">{notice}</p>}
+    </>}
+  </div>
 }
 
 function FeedbackItem({ item, modules, onAgent, onUpdateStatus }: { item: FeedbackRow; modules: readonly ModuleRow[]; onAgent: ModuleProps['onAgent']; onUpdateStatus: (status: string, linkedRequirementId?: string) => Promise<boolean> }) {

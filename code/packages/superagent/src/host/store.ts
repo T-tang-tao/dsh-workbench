@@ -1,7 +1,7 @@
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import type {
-  AgentRecord, ApprovalRecord, AssignmentRecord, DeliverableRecord, EvalRecord, EventRecord,
+  AgentRecord, ApprovalRecord, AssignmentRecord, DeliverableRecord, EffectRecord, EvalRecord, EventRecord,
   MandateRecord, MessageRecord, NotificationRecord, PolicyRecord, ReportRecord, ReviewRecord, SessionRecord,
   SourceRecord, TicketRecord, TriggerRecord,
 } from './schema.ts'
@@ -31,6 +31,7 @@ export class Store {
   private get approvalsTable(): KvTable<string, ApprovalRecord> { return this.domain.table('approvals') }
   private get deliverablesTable(): KvTable<string, DeliverableRecord> { return this.domain.table('deliverables') }
   private get eventsTable(): KvTable<string, EventRecord> { return this.domain.table('events') }
+  private get effectsTable(): KvTable<string, EffectRecord> { return this.domain.table('effects') }
   private get sourcesTable(): KvTable<string, SourceRecord> { return this.domain.table('sources') }
   private get triggersTable(): KvTable<string, TriggerRecord> { return this.domain.table('triggers') }
   private get messagesTable(): KvTable<string, MessageRecord> { return this.domain.table('messages') }
@@ -57,7 +58,10 @@ export class Store {
   report(id: string): ReportRecord | undefined { return this.reportsTable.get(id) }
   async putReport(value: ReportRecord): Promise<void> { await this.reportsTable.put(value.reportId, value); this.changed(value.ticketId) }
   reports(ticketId: string): ReportRecord[] { return [...this.reportsTable.entries()].map(([, value]) => value).filter(value => value.ticketId === ticketId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) }
-  reportByRequest(requestId: string): ReportRecord | undefined { return [...this.reportsTable.entries()].map(([, value]) => value).find(value => value.reportId === `report-${requestId}`) }
+  reportByRequest(ticketId: string, requestId: string): ReportRecord | undefined {
+    const reportId = `report-${ticketId}-${requestId}`
+    return [...this.reportsTable.entries()].map(([, value]) => value).find(value => value.reportId === reportId)
+  }
 
   eval(id: string): EvalRecord | undefined { return this.evalsTable.get(id) }
   async putEval(value: EvalRecord): Promise<void> { await this.evalsTable.put(value.evalId, value); this.changed(value.ticketId) }
@@ -99,6 +103,7 @@ export class Store {
   async putSource(value: SourceRecord): Promise<void> { await this.sourcesTable.put(value.sourceId, value) }
   async putTrigger(value: TriggerRecord): Promise<void> { await this.triggersTable.put(value.triggerId, value) }
   async putMessage(value: MessageRecord): Promise<void> { await this.messagesTable.put(value.messageId, value) }
+  messages(ticketId: string): MessageRecord[] { return [...this.messagesTable.entries()].map(([, value]) => value).filter(value => value.ticketId === ticketId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) }
   async putNotification(value: NotificationRecord): Promise<void> { await this.notificationsTable.put(value.notificationId, value) }
   async updateNotification(id: string, fn: (current: NotificationRecord) => NotificationRecord): Promise<NotificationRecord> { return this.notificationsTable.update(id, fn) }
   notifications(ticketId: string): NotificationRecord[] { return [...this.notificationsTable.entries()].map(([, value]) => value).filter(value => value.ticketId === ticketId) }
@@ -108,4 +113,9 @@ export class Store {
 
   idempotency(key: string): string | undefined { return this.idempotencyTable.get(key)?.value }
   async putIdempotency(key: string, value: string): Promise<void> { await this.idempotencyTable.put(key, { key, value, createdAt: new Date().toISOString() }) }
+
+  effect(id: string): EffectRecord | undefined { return this.effectsTable.get(id) }
+  async putEffect(value: EffectRecord): Promise<void> { await this.effectsTable.put(value.effectId, value); this.changed() }
+  async updateEffect(id: string, fn: (current: EffectRecord) => EffectRecord): Promise<EffectRecord> { const next = await this.effectsTable.update(id, fn); this.changed(); return next }
+  effects(): EffectRecord[] { return [...this.effectsTable.entries()].map(([, value]) => value) }
 }

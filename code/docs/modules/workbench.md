@@ -441,6 +441,18 @@ reviews:
 
 ## Issues 与问题转需求（2026-10-23，2026-11-04 修订）
 
+### GitHub Issues 同步（2026-11-05）
+
+GitHub Issues 不再是「未连接」占位。同步是项目级可选能力，**只读拉取并写入反馈台账**，不接 webhook、不自动建单、不自动转需求、不推进任何需求状态。
+
+- **设置**：按项目持久化在宿主配置存储（storage domain `dev_workbench_issue_syncs`），不写入 `workspace/` 资产目录，不进 `requirements.yaml` / `feedback.yaml` 台账。字段为 `mode(off/manual/auto，默认 off)`、`intervalMinutes(5–1440 的整数，默认 30)`、`labels(string[])`、`repository(owner/repo，可空)`；另存 `importedExternalIds`、`lastSyncAt`、`lastAttemptAt`、`lastError`、`imported`、`skipped` 作为同步状态与去重依据。
+- **仓库推导**：`repository` 为空时从项目 `TEST_PROJECT.yaml` 的 `source.remote.url` 推导 `owner/repo`（经影响分析投影读取，支持 `https://github.com/owner/repo(.git)`）；推不出时保存与同步都给出可读错误「未配置 GitHub 仓库：请先填写 owner/repo」。页面预填推导值，可显式覆盖。
+- **拉取**：`gh issue list --repo <owner/repo> --state open --limit 50 --json number,title,body,labels,url,author,createdAt`，配置了 `labels` 时追加 `--label`。子进程 `shell:false`、20 秒超时、输出上限 2 MiB；只读，不写 GitHub。
+- **落库与去重**：外部键为 `github:<owner/repo>#<number>`。首次导入写一条 `feedback` 记录：`status: open`、`severity: medium`、标题 `[#N] 标题`、描述为正文首段加 issue URL、来源 `GitHub <owner/repo>#<N>`；不填模块、不关联需求。已存在的外部键计入 `skipped`，不重复建单。`importedExternalIds` 上限 500 条，超出按 FIFO 裁剪（裁剪后旧 Issue 可能被再次导入，页面说明该上限）。
+- **失败口径**：`gh` 未安装、未登录、超时、仓库不可达、JSON 不可解析、写入台账失败时，错误原文写入 `lastError` 并随结果返回，页面在卡片内展示；`lastSyncAt` 不更新，`imported` / `skipped` 只统计真实写入。不做自动重试风暴：失败后按间隔或手动再试。
+- **自动模式**：复用宿主已有的 `setTimeout` 调度循环（不新增调度框架）。`mode === 'auto'` 且距上次尝试 ≥ `intervalMinutes` 时在 tick 内执行同步；同一项目同时只跑一次（互斥），失败只记录不重排重试。`off` 不拉取，`manual` 只响应页面「立即同步」按钮。
+- **互斥与刷新**：同步走既有项目写操作通道，项目繁忙时返回可读错误而不是并发写台账；导入成功后失效资产缓存，页面重新读取反馈列表。
+
 ## 反馈会话持续推进看板（2026-11-02）
 
 反馈交给需求 Agent 后，原生会话右栏展示与项目、反馈和会话绑定的持续推进看板；刷新或重新打开会话时恢复。需求草稿、评审、方案、开发和验证的状态由持久化记录与真实资产共同确定，读取失败显示未知或失败，不得显示虚假完成。Agent 在对话中通过结构化操作更新看板，用户可查看草稿、请求 Agent 审阅、提出修改意见，并对当前版本明确通过；草稿变更后旧确认失效。需求启用必须由用户明确通过，写入冲突、重复请求和失败应可识别并恢复，不得覆盖他人修改。流程以独立身份持久化，可由反馈、需求、方案及相关会话恢复；工作台 Agent 入口均展示看板，不确定的资产关联不得猜测。需求和方案分别由用户审阅当前版本。开发与人工功能用例是可独立启动的并行分支，人工功能用例指人按前置条件、步骤与预期执行的用例，默认可不编写；验收点单元测试由 Agent 编写与执行，不要求用户审核测试代码。未编写人工功能用例不阻断需求推进；覆盖率仍如实统计并保留风险提示，不伪造覆盖。右栏在会话激活且宿主就绪后打开、选中并展开，延迟和重开会话时可恢复。需求列表提供继续推进及并行分支入口，需求评审与方案审阅不得混淆；需求级「标记需要开发 / 不需要开发」入口保留，由用户显式调整 `code_impact`，Agent 不得代判。
@@ -452,7 +464,7 @@ reviews:
 
 Issue 不是需求本身，不能直接进入覆盖率分母。把 Issue 转成需求的唯一路径是点击条目的「转为需求任务」：页面把 Issue ID、标题、描述、模块与严重程度交给主控 Agent，并带 `handoffMode: task` 与来源 `Issue <feedback_id>: <title>`（未填模块时模块留空，由 Agent 按模块索引判断归属）。主控先读取现有需求、模块与同类资产并查重，再生成对话内任务卡；**首轮只给草稿卡，用户确认或修改后才创建 Ticket 并启动**；写需求时在 `requirements.yaml` 新增 `status: draft` 条目并在 `changes` 追加 `created` 记录；需求草稿落盘后由使用者把 Issue 状态改为 `converted`，页面不自动改状态，也不自动回填 `linked_requirement_id`，已有值只读展示。Agent 不得凭空捏造 Issue 内容，不得跳过确认直接写文件，也不得把 Issue 直接标记为 active。已 `converted`、`closed` 或已关联需求的 Issue 不再显示「转为需求任务」；Issue 不再提供独立的「方案审阅」入口，方案设计归入需求的 design 阶段。
 
-页面提供 Issue 列表（按状态/严重度/模块筛选）、新建表单（必填标题与描述，模块下拉取 `AssetView.modules`，严重度默认 medium）与状态流转操作。状态下拉只有待处理、已转需求、已关闭三项；状态流转是两步操作：行内下拉只表达意向，选中后出现「保存状态」与「取消」，点「保存状态」才写库，写库期间显示「正在保存…」并禁用两个按钮；不得下拉变更即写库——写错状态后页面没有撤销入口，只能再改一次，且每次误触都会在台账留下一条变更记录。必填校验不只靠按钮禁用：点「保存 Issue」后未达标的字段给出内联提示（标题至少 4 字、描述至少 10 字，并显示当前字数），字段带 `aria-invalid` 与指向该提示的 `aria-describedby`，提示用 `role="alert"`；按钮只在保存过程中禁用。页面顶部提供 GitHub Issues 占位条：显示「未连接」与未来可同步仓库 Issues 的说明，并提供禁用「连接 GitHub」按钮；当前不读取配置、不发网络请求、不写台账。台账只读投影由 `AssetView.feedback` 提供，写操作通过 Host 服务与 Typert 工具（`dsh_dev_get_feedback` / `dsh_dev_create_feedback` / `dsh_dev_update_feedback`）完成，页面不直接写文件。
+页面提供 Issue 列表（按状态/严重度/模块筛选）、新建表单（必填标题与描述，模块下拉取 `AssetView.modules`，严重度默认 medium）与状态流转操作。状态下拉只有待处理、已转需求、已关闭三项；状态流转是两步操作：行内下拉只表达意向，选中后出现「保存状态」与「取消」，点「保存状态」才写库，写库期间显示「正在保存…」并禁用两个按钮；不得下拉变更即写库——写错状态后页面没有撤销入口，只能再改一次，且每次误触都会在台账留下一条变更记录。必填校验不只靠按钮禁用：点「保存 Issue」后未达标的字段给出内联提示（标题至少 4 字、描述至少 10 字，并显示当前字数），字段带 `aria-invalid` 与指向该提示的 `aria-describedby`，提示用 `role="alert"`；按钮只在保存过程中禁用。页面顶部提供 GitHub Issues 同步卡片：模式（关闭 / 手动 / 自动）、自动间隔分钟数、仓库（预填由项目仓库信息推导的 `owner/repo`，可覆盖）、label 过滤、「立即同步」按钮，以及上次同步时间、上次错误与最近导入 / 跳过数。手动模式只响应按钮，自动模式显示「每 N 分钟」并按间隔定时拉取，`gh` 不可用时错误文案直接显示在卡片内；同步只写 `feedback.yaml` 台账，不改需求状态、不自动转需求。台账只读投影由 `AssetView.feedback` 提供，写操作通过 Host 服务与 Typert 工具（`dsh_dev_get_feedback` / `dsh_dev_create_feedback` / `dsh_dev_update_feedback` / `dsh_dev_issues_settings` / `dsh_dev_set_issues_settings` / `dsh_dev_sync_issues`）完成，页面不直接写文件。
 
 本项目根目录的 `AGENTS.md` 声明此约束；进入本工程的 Agent 必须先读该文件，再决定需求与反馈的落点。
 
@@ -1040,7 +1052,7 @@ TestWorkbench 对 Agent Tools 与类型化 Remote 提供同一组 workspace/proj
 | 需求 · 产品文档 | 按模块浏览项目 Markdown、搜索标题与路径、阅读正文，交给 Agent 梳理文档 | 项目 `docs/` 与模块 `docs` 声明目录下的 `.md`/`.markdown`；相对路径、标题来源、截断标记；只读不写 |
 | 需求 · 需求列表 | 搜索、按模块/风险/覆盖情况/生命周期筛选、查看 AC、功能设计及自动化关联、写需求、完善 draft、评审并启用（落盘结论并改状态）、重新评审、查看生命周期徽章与变更流水 | requirements.yaml 台账、模块 README 八段正文、AC 与评审表；draft 与反馈不进覆盖率分母；需求关联不冒充 AC 覆盖 |
 | 需求 · 项目资料 | 上传（可先改待传文件名）、预览、下载、删除项目资料，交给 Agent 生成需求草稿 | documents/uploads 中的资料、来源引用；已保存文件不支持页面内改名，资料不参与用例扫描；0 个文件时仍渲染表头，空态放进表体单元格（「还没有项目资料 / 支持需求文档、表格、图片和文本。」，筛选后为空时说「没有匹配的资料」），表头必须在首次上传前就在位 |
-| 需求 · Issues | 登记 Issue、分级、跟踪状态、转为需求任务，交给主控 Agent；已转需求/已关闭/已关联需求不再显示转需求；页面注明「能复现的提缺陷（测试 · 缺陷管理），要做的事转需求任务」，并提供 GitHub Issues 连接占位 | feedback.yaml 台账（`assets.feedback` 可覆盖路径）；Issue 不是需求，不进入覆盖率分母；GitHub 占位不读取配置、不发请求 |
+| 需求 · Issues | 登记 Issue、分级、跟踪状态、转为需求任务，交给主控 Agent；已转需求/已关闭/已关联需求不再显示转需求；页面注明「能复现的提缺陷（测试 · 缺陷管理），要做的事转需求任务」；按项目配置关闭/手动/自动同步 GitHub Issues，可设间隔、仓库与 label 过滤，卡片显示上次同步、上次错误与最近导入/跳过数 | feedback.yaml 台账（`assets.feedback` 可覆盖路径）；Issue 不是需求，不进入覆盖率分母；GitHub 同步按项目配置调用本机 `gh issue list`，以 `github:<owner/repo>#<number>` 去重，不接 webhook、不自动建单、不自动推进需求状态，失败原因回显不吞 |
 | 测试 · 测试分析 | 静态检查、显式探活、需求追踪审计，查看覆盖率缺口与高风险未覆盖项，交给 Agent 做覆盖风险分析 | env YAML 服务地址、检查类型与时间、审计矩阵与高风险清单；未探活不显示就绪 |
 | 测试 · 测试用例 | 分别查看功能设计、自动化资产和实际可执行项，筛选与多选；功能用例的「评审状态」（待评审/已评审）与 CSV 实际状态列派生的「执行状态」是两个独立筛选项，按 AND 组合 | CSV 步骤及期望、YAML 自动化身份、真实 pytest collection，不混用三种数量 |
 | 测试 · 接口与场景 | 顶部为「接口测试 / 业务测试」分区页签（`role="tablist"`、两枚 `role="tab"`，支持 ←/→/Home/End 漫游与 `aria-selected`；内容为 `role="tabpanel"` 并由当前页签标注），接口分区维护 API 与单接口 CASE，业务分区展示业务场景并支持「新建场景」，两个分区各有独立筛选草稿并按项目分别记忆上次分区；分区切换不重载资产、不丢编辑中的面板；预览及确认 OpenAPI 导入 | 外部 YAML 稳定 ID、请求覆盖/提取/引用/断言、引用及 Schema 校验；pytest 步骤证据；`automation/scenarios.yaml` 在业务分区可达 |

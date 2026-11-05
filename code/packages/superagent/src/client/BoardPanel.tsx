@@ -8,8 +8,8 @@ import { enterProject, type SuperagentServices } from './session.ts'
 import { RequirementComposer } from './RequirementComposer.tsx'
 import { TicketModal } from './TicketModal.tsx'
 import {
-  KIND_LABEL, NODE_STATUS_LABEL, STAGE_LABEL, STATUS_LABEL, advanceHint, clock, duration, statusClass,
-  statusPhrase, taskTypeLabel, time,
+  KIND_LABEL, NODE_STATUS_LABEL, STAGE_LABEL, STATUS_LABEL, WAITING_ON_LABEL, advanceHint, clock, duration,
+  statusClass, statusPhrase, taskTypeLabel, time,
 } from './labels.ts'
 import { activeNodes, buildStageRail, recentItems, taskCardView, visibleTaskGroups, type StageSegment } from './model.ts'
 import { clip } from './fold.ts'
@@ -85,6 +85,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
     void enterProject(store, services, projectId).catch(() => undefined)
   }
   const autonomy = workflow?.autonomy ?? snap.board?.autonomy ?? 'confirm'
+  const health = snap.board?.health
   const toggleAutonomy = (): void => {
     void store.setAutonomy(autonomy === 'auto' ? 'confirm' : 'auto')
   }
@@ -134,6 +135,14 @@ export function SuperagentBoard({ store, services, sessionId }: {
 
       {snap.error && <p className="sa-app-error">{snap.error}</p>}
       {snap.notice && <p className="sa-app-notice">{snap.notice}</p>}
+      {health && (health.effectsFailed > 0 || health.queue > 0) && (
+        <p className="sa-app-notice">
+          {health.workers}/{health.maxWorkers} 个 Worker 在跑
+          {health.queue > 0 ? ` · ${health.queue} 个排队` : ''}
+          {health.effectsPending > 0 ? ` · ${health.effectsPending} 条投递待重试` : ''}
+          {health.effectsFailed > 0 ? ` · ${health.effectsFailed} 条投递失败` : ''}
+        </p>
+      )}
 
       <BoardGuide key={guideKey} onOpenSession={() => openConversation()} onCompose={() => setComposer(true)} />
 
@@ -175,6 +184,13 @@ export function SuperagentBoard({ store, services, sessionId }: {
                 <p className="sa-task-goal">{task.ticket.goal}</p>
                 <div className="sa-task-meta">
                   <span>{task.flowLabel}</span>
+                  {task.ticket.waitingOn && task.ticket.waitingOn !== 'none' && (
+                    <span>
+                      {task.ticket.waitingOn === 'queue' && task.queuePosition
+                        ? `队列第 ${task.queuePosition} 位 · 等 Worker 槽`
+                        : WAITING_ON_LABEL[task.ticket.waitingOn]}
+                    </span>
+                  )}
                   <span>第 {Math.min(task.progress.passed + 1, task.progress.total)}/{task.progress.total} 步 · {task.progress.percent}%</span>
                   <span>上下文{task.context.status === 'complete' ? '完整' : task.context.status === 'missing' ? '缺失' : '已过期'}</span>
                   {task.ticket.attempt > 0 && <span>第 {task.ticket.attempt} 次尝试</span>}

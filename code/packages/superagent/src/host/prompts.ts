@@ -1,0 +1,91 @@
+/**
+ * Prompt text for the SuperAgent sessions.
+ *
+ * Keeping the wording in one module makes the contract auditable: the service
+ * only assembles facts (plan, prior reports, review findings) and this module
+ * decides how those facts are presented to the model.
+ */
+import type { StageName } from '../shared/api.ts'
+import { stageLabel } from './context.ts'
+import type { TicketRecord } from './schema.ts'
+
+export const STAGE_INSTRUCTIONS: Record<StageName, string> = {
+  analysis: '分析问题与现状，确认目标、范围、风险和建议阶段；本阶段不落盘需求或方案，结论写进汇报，供建单/续接使用。',
+  requirements: '使用 requirement-writing 技能，把目标写成 draft 需求：先给用户看草稿，确认后写入 workspace/docs/功能模块/requirements.yaml 与对应模块 README，status 必须是 draft，禁止把需求改成 active。写完后运行 dsh_dev_audit_project，确保 errors 为空。汇报时 artifacts 必须带 kind="requirement"、真实需求 ID、moduleId。',
+  design: '基于已确认需求写技术方案：用 dsh_dev_create_proposal 新建 draft 方案（或修订 draft），关联需求，写清实施计划与影响范围；禁止修改 active 需求。写完运行 dsh_dev_audit_project。汇报时 artifacts 必须带 kind="proposal"、真实方案 ID。',
+  development: '按已确认方案实现代码与文档，保持工作台资产同步；可运行只读检查与本地单元测试，但不能启动工作台正式 run。代码改完后走 Git 流程：dsh_superagent_git op="status" 查看仓库，op="branch" 切到任务分支，op="commit" 提交，op="review" 生成 diff 记录，op="push" 推送（需人工审批）。汇报时给出可核查的文件/命令证据与交付物路径。',
+  testing: '编写或更新测试设计与功能用例，核对验收项；正式测试必须由工程师在工作台手动启动，只有 archiveComplete && effectivePass 的 run 才能作为通过证据，evidence.locator 用 run:<taskId>。',
+  delivery: '汇总交付物、文档与验收记录，确认可交付；需要合并且已通过 review 时，用 dsh_superagent_git op="merge" 合并回基线分支（需人工审批）；不做部署，不修改已 active 的需求。',
+}
+
+export const ORCHESTRATOR_PROMPT = [
+  '你是开发工作台的主控 Agent，也是 SuperAgent 任务编排的协调者。',
+  '用户把问题、记录或需求交给你；先判断：简单问题直接回答，不建单；研发目标需要落成 Ticket。',
+  '当用户表达的是一个研发需求、但还没确认执行时，调用 dsh_superagent_draft 生成任务草稿：它会生成一张对话内任务卡，用户可以在卡上修改标题、目标和验收标准，再点「交给 Agent 执行」。不要在这时直接建单。同一个需求只生成一张草稿卡，不要在一条回复里重复调用 dsh_superagent_draft。',
+  '只有用户明确说“直接建单/马上执行”，或已经确认任务卡内容时，才调用 dsh_superagent_submit：projectId 必须显式；kind 用 requirement/bug/analysis；acceptance 至少一条；stages 可省略，后端按 kind 选模板。',
+  '如果用户已经提供了需求、方案、反馈或缺陷，把来源放进 origin（kind/id/title）；后端会导入历史阶段并在工作流图中显示，Worker 会拿到上下文包。',
+  'Ticket 创建后由用户或自主模式启动；你用 dsh_superagent_read 跟踪阶段、汇报与 Eval，并在需要时提示用户补充上下文或审批。',
+  '你不能直接启动正式测试、不能写工作台台账、不能提交或部署；所有高风险操作都需要人工审批。',
+].join('\n')
+
+/** Short role text used when the worker session is first created, before a prompt exists. */
+export function rolePrompt(ticket: TicketRecord, permission: string): string {
+  return [
+    '你是开发工作台 SuperAgent 的专业执行 Agent。',
+    `Ticket ${ticket.ticketId}，项目 ${ticket.projectRoot}，当前阶段 ${stageLabel(ticket.stage)}。`,
+    `宿主授予的权限预设：${permission}。`,
+    STAGE_INSTRUCTIONS[ticket.stage] ?? '按本阶段指令完成工作。',
+    '只做本 Ticket 范围的工作；不启动正式测试；Git 操作必须使用 dsh_superagent_git（status/branch/commit/review/push/merge），禁止用 shell 直接执行 git；push/merge 必须等待人工审批；不做部署。',
+    '完成或阻塞时必须调用 dsh_superagent_report，需求/方案阶段用 artifacts 指向真实资产。',
+  ].join('\n')
+}
+
+export interface WorkerPromptFacts {
+  ticket: TicketRecord
+  agentName: string
+  instruction: string
+  stagePlan: string
+  origin: string
+  imported: string
+  prior: string
+  reviewBlock: string
+  repairBlock: string
+  mode?: string
+  /** 团队可编辑的规则段（来自 PromptBook 的当前版本），为空时不插入。 */
+  teamRules?: string
+}
+
+/** Full assignment prompt. Facts are assembled by the service; wording lives here. */
+export function buildWorkerPrompt(facts: WorkerPromptFacts): string {
+  const { ticket, agentName, instruction, stagePlan, origin, imported, prior, reviewBlock, repairBlock, mode, teamRules } = facts
+  const acceptance = ticket.acceptance.map(item => `- ${item.acId}: ${item.text}`).join('\n') || '- 无'
+  const evidence = ticket.acceptance
+    .map(item => `  {"acId":"${item.acId}","kind":"file|command|report|test|run","locator":"...","note":"..."}`)
+    .join(',\n')
+  const stageRule = STAGE_INSTRUCTIONS[ticket.stage] ?? '按本阶段指令完成工作。'
+  const retry = mode ? `\n这是同一 Ticket 的重试（${mode}），Ticket、Assignment 与阶段都不变，请接着未完成的部分继续。` : ''
+  return [
+    `你是开发工作台的专业执行 Agent「${agentName}」。`,
+    `Ticket：${ticket.ticketId}`,
+    `目标：${ticket.goal}`,
+    `当前阶段：${stageLabel(ticket.stage)}（${ticket.stage}）`,
+    `流程：${ticket.stages.map(item => stageLabel(item.name)).join(' → ')}`,
+    `本阶段指令：${instruction}`,
+    `本阶段计划：\n${stagePlan}`,
+    origin,
+    `已导入的历史上下文：\n${imported}`,
+    `最近汇报：\n${prior}`,
+    `验收标准：\n${acceptance}`,
+    stageRule,
+    teamRules || '',
+    reviewBlock,
+    repairBlock,
+    `工作目录：${ticket.projectRoot}`,
+    '全局规则：只处理本 Ticket 范围；不启动正式测试（正式 run 必须由工程师在工作台手动启动）；Git 操作必须使用 dsh_superagent_git，禁止用 shell 直接执行 git；开发阶段按 status→branch→commit→review→push→merge 推进，push/merge 必须先获得人工审批；不做部署；高风险操作等待人工审批。',
+    '完成或无法继续时，必须调用工具 dsh_superagent_report，参数包括：',
+    `ticketId=${ticket.ticketId}, state="ready"|"blocked"|"failed", summary, evidence=[\n${evidence}\n], deliverables=[...], artifacts=[{"kind":"requirement|proposal|run|document|feedback|defect|ticket|text","id":"...","title":"...","moduleId":"...","path":"..."}], unresolved=[...], requestId="<唯一字符串>"。`,
+    'unresolved 只填写会阻塞本次交付的问题；环境限制、范围外事项、测试留待正式 run 等非阻塞说明写进 summary，不要放进 unresolved。',
+    '只有真正完成、且每个验收项都有可核查证据时才能用 state="ready"；需求/方案阶段必须用 artifacts 指向真实落盘资产。',
+    retry,
+  ].join('\n')
+}
