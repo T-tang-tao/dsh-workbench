@@ -117,7 +117,7 @@
 .twb-diagnostics { position: relative; }
 .twb-diagnostics > summary { display: flex; align-items: center; gap: 5px; min-height: 29px; padding: 4px 8px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; list-style: none; }
 .twb-diagnostics > summary::-webkit-details-marker { display: none; }
-.twb-diagnostics > summary::after { content: "âŒ„"; }
+.twb-diagnostics > summary::after { content: "⌄"; }
 .twb-diagnostics > summary:hover, .twb-diagnostics[open] > summary { background: var(--twb-panel); border-color: var(--twb-border); }
 .twb-diagnostics > div { position: absolute; right: 0; top: calc(100% + 6px); z-index: 5; display: flex; flex-direction: column; gap: 3px; width: 132px; padding: 5px; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-panel); box-shadow: 0 5px 18px #00000012; }
 .twb-diagnostics > div > button { justify-content: flex-start; border: 0; }
@@ -170,7 +170,7 @@
 .twb-identity { margin-top: 5px; max-width: 100%; }
 .twb-identity > summary { display: inline-block; color: var(--twb-muted); font-size: 11px; cursor: pointer; list-style: none; }
 .twb-identity > summary::-webkit-details-marker { display: none; }
-.twb-identity > summary::before { content: "â€º"; display: inline-block; width: 12px; margin-right: 2px; font-size: 14px; }
+.twb-identity > summary::before { content: "›"; display: inline-block; width: 12px; margin-right: 2px; font-size: 14px; }
 .twb-identity[open] > summary::before { transform: rotate(90deg); }
 .twb-identity > summary:hover { color: var(--twb-accent); }
 .twb-identity code { margin-top: 6px; padding: 7px 9px; border: 1px solid var(--twb-border); border-radius: 5px; background: var(--twb-soft); font-size: 11px; }
@@ -497,7 +497,7 @@
 .twb-object:focus { outline: 2px solid var(--twb-accent); outline-offset: -2px; }
 .twb-object > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: var(--twb-card-pad-y) var(--twb-card-pad-x); }
 .twb-object > summary::-webkit-details-marker { display: none; }
-.twb-object > summary::after { content: 'â€º'; flex: 0 0 auto; color: var(--twb-muted); font-size: 18px; }
+.twb-object > summary::after { content: '›'; flex: 0 0 auto; color: var(--twb-muted); font-size: 18px; }
 .twb-object[open] > summary::after { transform: rotate(90deg); }
 .twb-object > summary:hover { background: var(--twb-soft); }
 .twb-object-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 12px; min-width: 0; flex: 1; }
@@ -1192,3 +1192,14 @@
 /* ×Ö¶Î¾Í½üÐ£Ñé£º³ö´í×Ö¶Î±êºì£¬²¢ÔÚ×Ö¶ÎÏÂ·½¸ø³öÔ­Òò£»ÓëÒ³Í·ºá·ù»¥²¹£¬²»ÓÃÀ´»ØÕÒÊÇÄÄ¸öÊäÈë¿ò¡£ */
 .twb-field-error { color: var(--twb-danger); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .twb-field input[aria-invalid='true'], .twb-field select[aria-invalid='true'], .twb-field textarea[aria-invalid='true'] { border-color: color-mix(in srgb, var(--twb-danger) 55%, var(--twb-border)); }
+
+/* 驾驶舱「我的工作」：角色筛选只改默认过滤，不改权限；动作清单每行只给一个主操作。 */
+.twb-role-switch { display: inline-flex; border: 1px solid var(--twb-border); border-radius: 6px; overflow: hidden; }
+.twb-role-switch button { border: 0; border-radius: 0; background: transparent; padding: 4px 10px; font-size: 12px; color: var(--twb-muted); }
+.twb-role-switch button + button { border-left: 1px solid var(--twb-border); }
+.twb-role-switch .twb-role-active { background: var(--twb-soft); color: var(--twb-ink); font-weight: 600; }
+.twb-action-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.twb-action-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--twb-border); border-radius: 8px; }
+.twb-action-main { display: grid; gap: 4px; min-width: 0; }
+.twb-action-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.twb-action-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--twb-muted); }

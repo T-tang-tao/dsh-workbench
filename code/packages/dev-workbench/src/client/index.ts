@@ -20,13 +20,16 @@ import { FeedbackWorkflowPanel } from './modules/FeedbackWorkflowPanel.js'
 import { value } from './api.js'
 import type { AgentContext } from './agent.js'
 import styles from './styles.css'
+import shellTreeStyles from './shell-tree.css'
 
 /** The namespace is mounted before its own dependency scope can activate. */
 export const inject = ['remote', 'slots', 'configForms']
 export function apply(ctx: Context): void {
   ctx.effect(() => {
     const style = document.createElement('style')
-    style.textContent = styles
+    // 页面样式与「宿主侧栏工作区项目行」补丁合并进同一个 style：一个插件只挂一份样式，
+    // 卸载时一并移除；补丁本身不遮蔽 slot、不动会话导航。
+    style.textContent = `${styles}\n${shellTreeStyles}`
     document.head.append(style)
     return () => style.remove()
   })

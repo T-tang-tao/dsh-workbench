@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Bot, FolderKanban, Gauge, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
-import type { AssetSummary, CockpitProjectRow, CockpitTodo, TaskView } from '../../shared/api.js'
+import { Bot, Gauge, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
+import type { AssetSummary, CockpitProjectRow, CockpitSummary, CockpitTodo, TaskView } from '../../shared/api.js'
 import type { SectionId } from '../navigation.js'
 import { Badge, Empty, Loading, Metric, Priority, Status, statusTone, type ModuleProps, type Tone } from '../ui.js'
 
@@ -44,29 +44,80 @@ function riskCell(project: CockpitProjectRow): React.ReactNode {
   </div>
 }
 
-/** 全部项目范围：跨项目汇总。 */
-function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'store' | 'state' | 'navigate'> & { onEnter: (projectId: string) => void }) {
-  const [query, setQuery] = useState('')
-  // 没有快照时自动汇总；单项目范围不触发全项目读取。
+/** 角色只做默认过滤，不构成权限：任何角色都能打开全部记录。 */
+export type Role = 'all' | 'product' | 'dev' | 'qa' | 'delivery'
+export const ROLE_LABELS: Record<Role, string> = { all: '全部', product: '产品', dev: '研发', qa: '测试', delivery: '交付' }
+const ROLE_SOURCES: Record<Role, readonly string[]> = { all: [], product: ['feedback'], dev: ['proposal'], qa: ['defect', 'cases'], delivery: [] }
+const ROLE_KEY = 'dsh.workbench.cockpit.role'
+
+export function isRole(value: string | null | undefined): value is Role { return value === 'all' || value === 'product' || value === 'dev' || value === 'qa' || value === 'delivery' }
+
+/** 读上次选的角色；localStorage 不可用时退回「全部」，不影响页面。 */
+export function readRole(): Role {
+  try { const value = globalThis.localStorage?.getItem(ROLE_KEY); return isRole(value) ? value : 'all' } catch { return 'all' }
+}
+
+export function writeRole(role: Role): void {
+  try { globalThis.localStorage?.setItem(ROLE_KEY, role) } catch { /* 无痕模式或禁用存储时只是不记住，不影响筛选 */ }
+}
+
+/** 按角色过滤待办来源；交付没有独立来源，返回空数组由页面说明原因。 */
+export function todosForRole(todos: readonly CockpitTodo[], role: Role): readonly CockpitTodo[] {
+  if (role === 'all') return todos
+  const sources = ROLE_SOURCES[role]
+  if (!sources.length) return []
+  return todos.filter(todo => sources.includes(todo.source))
+}
+
+/** 「我负责的」三张卡的取值口径：没有独立台账的指标不回退到别的角色数据。 */
+function roleMetrics(summary: CockpitSummary | undefined, role: Role): { label: string; value: number | null | undefined; note: string; tone: Tone }[] {
+  const value = (key: keyof CockpitSummary): number | null | undefined => summary?.[key] as number | null | undefined
+  if (role === 'product') return [
+    { label: '基线需求', value: value('requirements'), note: '草稿不计入', tone: 'blue' },
+    { label: '待处理 Issues', value: value('openFeedback'), note: '等你判断或排期', tone: 'amber' },
+    { label: '高风险未覆盖', value: value('highRiskUncovered'), note: '需要补需求或用例', tone: 'red' },
+  ]
+  if (role === 'dev') return [
+    { label: '待处理方案', value: value('openProposals'), note: '等你评审或定稿', tone: 'amber' },
+    { label: '未关闭缺陷', value: value('openDefects'), note: '影响开发范围', tone: 'red' },
+    { label: '高风险未覆盖', value: value('highRiskUncovered'), note: '设计前就要对齐', tone: 'amber' },
+  ]
+  if (role === 'qa') return [
+    { label: '待评审用例', value: value('pendingReviews'), note: '等你确认', tone: 'amber' },
+    { label: '未关闭缺陷', value: value('openDefects'), note: '待回归或修复', tone: 'red' },
+    { label: '高风险未覆盖', value: value('highRiskUncovered'), note: '用例缺口', tone: 'red' },
+  ]
+  if (role === 'delivery') return [
+    { label: '未关闭缺陷', value: value('openDefects'), note: '上线前的回归风险', tone: 'red' },
+    { label: '高风险未覆盖', value: value('highRiskUncovered'), note: '决定是否放行', tone: 'amber' },
+    { label: '待处理事项', value: value('pending'), note: '含其他域未收口的事', tone: 'amber' },
+  ]
+  return [
+    { label: '基线需求', value: value('requirements'), note: '草稿不计入', tone: 'blue' },
+    { label: '功能用例', value: value('functionalCases'), note: '已落盘', tone: 'blue' },
+    { label: '未关闭缺陷', value: value('openDefects'), note: '全部项目合计', tone: 'red' },
+  ]
+}
+
+/** 我的工作：先回答「现在要做什么」，再给正在跑的任务与角色指标。 */
+function MyWork({ store, state, navigate }: Pick<ModuleProps, 'store' | 'state' | 'navigate'>) {
+  const [role, setRole] = useState<Role>(readRole)
   useEffect(() => { if (!store.getSnapshot().cockpit) void store.loadCockpit() }, [store])
   useEffect(() => { if (!store.getSnapshot().tasks) void store.loadTasks() }, [store])
   const cockpit = state.cockpit
   const summary = cockpit?.summary
   const projects = cockpit?.projects || []
-  // 三处数字同源：后端 summary.projects 就是可访问项目数，projects 行与它一致。
-  const projectCount = summary?.projects ?? projects.length
-  const todos = cockpit?.todos || []
   const tasks = state.tasks
   const loading = state.loading.includes('cockpit')
   const taskLoading = state.loading.includes('tasks')
   const accessible = (projectId: string): boolean => !!state.workspace?.projects.some(project => project.id === projectId)
-  const filtered = useMemo(() => {
-    const keyword = query.trim().toLowerCase()
-    if (!keyword) return projects
-    return projects.filter(project => `${project.id} ${project.name} ${project.path}`.toLowerCase().includes(keyword))
-  }, [projects, query])
+  const mine = useMemo(() => todosForRole(cockpit?.todos || [], role), [cockpit, role])
+  // 首页只给最靠前的五条：再多就变成第二张台账表，用户又要在列表里找重点。
+  const waiting = mine.slice(0, 5)
+  const running = (tasks || []).filter(task => ACTIVE.has(task.status)).slice(0, 5)
+  const projectName = (projectId: string): string => state.workspace?.projects.find(project => project.id === projectId)?.name || projects.find(project => project.id === projectId)?.name || projectId
 
-  /** 打开待办对应的来源记录。 */
+  /** 打开待办对应的来源记录：先切项目，再用来源页已有的搜索/筛选定位到这一条。 */
   const openTodo = (todo: CockpitTodo): void => {
     const section = TODO_SECTION[todo.source]
     const view = TODO_VIEW[todo.source]
@@ -85,47 +136,123 @@ function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'sto
     if (!tasks || taskLoading === false) void store.loadTasks(true)
   }
 
-  if (!cockpit) return <div className="twb-cockpit-global">
-    {loading ? <Loading label="正在汇总可访问项目…" /> : <section className="twb-card"><Empty title="未能读取全局概览" action={<button onClick={() => { void store.loadCockpit() }}>重试汇总</button>}><p>{state.error ? '读取失败，请重试。' : '请先在项目配置中选择项目数据目录。'}</p></Empty></section>}
-  </div>
-
-  const running = tasks ? tasks.filter(task => ACTIVE.has(task.status)).length : null
-  const completed = tasks ? tasks.filter(task => task.status === 'completed').length : null
-  const failed = tasks ? tasks.filter(task => task.status === 'failed' || task.status === 'cleanup-failed' || task.status === 'interrupted').length : null
-  const recent: readonly TaskView[] = tasks ? tasks.slice(0, 5) : []
-
-  return <div className="twb-cockpit-global">
-    <section className="twb-project-overview" aria-label="全局概览">
+  return <div className="twb-module twb-cockpit">
+    {/* 页头已经有标题与副标题，这里只放角色筛选与项目动作，避免同一屏出现两次「我的工作」。 */}
+    <section className="twb-project-overview" aria-label="我的工作">
       <div className="twb-section-head">
-        <h2><Gauge size={18} />全局概览</h2>
+        <div className="twb-role-switch" role="group" aria-label="按角色筛选">
+          {(Object.keys(ROLE_LABELS) as Role[]).map(item => <button key={item} aria-pressed={role === item} className={role === item ? 'twb-role-active' : undefined} onClick={() => { setRole(item); writeRole(item) }}>{ROLE_LABELS[item]}</button>)}
+        </div>
         <div className="twb-flags">
-          <span className="twb-muted">数据更新 {cockpit.generatedAt} · 覆盖 {projectCount} 个可访问项目</span>
+          <button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />新建 / 接入项目</button>
+          <button onClick={() => navigate('config')}><Settings2 size={14} />项目设置</button>
+        </div>
+      </div>
+    </section>
+
+    {!cockpit
+      ? <section className="twb-card">{loading ? <Loading label="正在汇总可访问项目…" /> : <Empty title="未能读取全局概览" action={<button onClick={() => { void store.loadCockpit() }}>重试汇总</button>}><p>{state.error ? '读取失败，请重试。' : '请先在项目配置中选择项目数据目录。'}</p></Empty>}</section>
+      : <>
+        {!!cockpit.errors.length && <div className="twb-alert" role="alert"><strong>部分项目无法读取</strong><span>{cockpit.errors.join('；')}</span><button aria-label="重新汇总" onClick={reload}>重试</button></div>}
+        {!!cockpit.warnings.length && <details className="twb-asset-warnings"><summary>概览提示 ({cockpit.warnings.length})</summary>{cockpit.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
+        {!!cockpit.ignoredProjectIds.length && <details className="twb-asset-warnings"><summary>已跳过部分无法访问的项目</summary><code>{cockpit.ignoredProjectIds.join('、')}</code></details>}
+
+        <section className="twb-card" aria-label="等我决定">
+          <div className="twb-section-head">
+            <div><h2><TriangleAlert size={18} />等我决定 ({mine.length})</h2></div>
+            <div className="twb-flags"><span className="twb-muted">数据更新 {cockpit.generatedAt}</span><button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button></div>
+          </div>
+          {role === 'delivery'
+            ? <Empty title="交付角色没有独立待办来源" action={<button onClick={() => navigate('projects')}>看项目总览的风险</button>}><p>上线前要看的未关闭缺陷与高风险未覆盖在「项目总览」的风险列；代码变更在「交付」域。</p></Empty>
+            : !mine.length
+              ? <Empty title={role === 'all' ? '目前没有待处理事项' : `没有属于「${ROLE_LABELS[role]}」的待处理事项`}><p>当前没有需要处理的 Issues、缺陷、方案或待评审用例。</p></Empty>
+              : <>
+                <ul className="twb-action-list">{waiting.map(todo => <li key={`${todo.projectId}:${todo.id}`}>
+                  <div className="twb-action-main">
+                    <div className="twb-action-title"><button className="twb-link" onClick={() => openTodo(todo)}>{todo.title || '未命名事项'}</button><Badge tone="gray">{todo.sourceLabel || todo.source}</Badge>{todo.priority ? <Priority value={todo.priority} /> : null}</div>
+                    <div className="twb-action-meta"><span>{projectName(todo.projectId)}</span>{todo.module && <span>{todo.module}</span>}<span><Badge tone={statusTone(todo.status)}>{todoStatus(todo.status)}</Badge></span>{todo.at && <span className="twb-source">{todo.atLabel ? `${todo.atLabel} ` : ''}{todo.at}</span>}</div>
+                  </div>
+                  <button disabled={!accessible(todo.projectId)} aria-label={`处理：${todo.title || todo.id}`} onClick={() => openTodo(todo)}>去处理</button>
+                </li>)}</ul>
+                {mine.length > waiting.length && <p className="twb-hint">{role === 'all' ? `还有 ${mine.length - waiting.length} 条。按来源到对应工作域查看全部。` : `还有 ${mine.length - waiting.length} 条。切到「${ROLE_LABELS[role]}」对应的工作域查看全部。`}</p>}
+              </>}
+        </section>
+
+        <section className="twb-card" aria-label="正在跑">
+          <div className="twb-section-head">
+            <div><h2><Bot size={18} />正在跑 ({running.length})</h2></div>
+            <div className="twb-flags"><button disabled={taskLoading} aria-busy={taskLoading || undefined} onClick={() => { void store.loadTasks(true) }}><RefreshCw size={14} className={taskLoading ? 'twb-spin' : undefined} />{taskLoading ? '正在读取…' : '刷新任务'}</button><button onClick={() => navigate('agents')}>全部执行记录</button></div>
+          </div>
+          {tasks === undefined
+            ? <p className="twb-muted">{taskLoading ? '正在读取任务…' : '执行记录暂不可用，请重试。'}</p>
+            : !running.length
+              ? <Empty title="没有正在跑的 Agent 任务"><p>从「测试执行」或「工作任务」发起任务后，可在这里看进度。</p></Empty>
+              : <div className="twb-table-scroll"><table><thead><tr><th>任务</th><th>项目</th><th>状态</th><th>操作</th></tr></thead><tbody>{running.map((task: TaskView) => <tr key={task.taskId}>
+                <td><strong>{task.suite || 'Agent 任务'}</strong><small className="twb-muted">{task.env}</small></td>
+                <td>{projectName(task.projectId)}</td>
+                <td><Status value={task.status} /></td>
+                <td><button aria-label={`查看执行记录：${task.suite || task.taskId}`} onClick={() => navigate('agents')}>查看</button></td>
+              </tr>)}</tbody></table></div>}
+        </section>
+
+        <section className="twb-card" aria-label="我负责的">
+          <div className="twb-section-head"><div><h2><Gauge size={18} />我负责的 · {ROLE_LABELS[role]}</h2><p className="twb-muted">口径与各工作域列表一致；数字为全部可访问项目合计。</p></div></div>
+          <section className="twb-overview">{roleMetrics(summary, role).map(item => <Metric key={item.label} label={item.label} value={item.value === null || item.value === undefined ? <Unknown /> : item.value} note={item.note} tone={metricTone(item.value, item.tone)} />)}</section>
+        </section>
+      </>}
+  </div>
+}
+
+/** 项目总览：跨项目汇总。单项目细节从这一页下钻到项目档案。 */
+export function ProjectOverview({ store, state, navigate }: ModuleProps) {
+  const [query, setQuery] = useState('')
+  useEffect(() => { if (!store.getSnapshot().cockpit) void store.loadCockpit() }, [store])
+  const cockpit = state.cockpit
+  const summary = cockpit?.summary
+  const projects = cockpit?.projects || []
+  const loading = state.loading.includes('cockpit')
+  const running = state.tasks ? state.tasks.filter(task => ACTIVE.has(task.status)).length : null
+  const accessible = (projectId: string): boolean => !!state.workspace?.projects.some(project => project.id === projectId)
+  const filtered = useMemo(() => {
+    const keyword = query.trim().toLowerCase()
+    if (!keyword) return projects
+    return projects.filter(project => `${project.id} ${project.name} ${project.path}`.toLowerCase().includes(keyword))
+  }, [projects, query])
+
+  /** 进入项目：先切项目上下文，再落到产品生命线；项目不可访问时不切，避免上下文错位。 */
+  const enterProject = (projectId: string): void => {
+    if (!accessible(projectId)) { store.fail('该项目当前不可访问，可能已被移除或超出权限范围。'); return }
+    const enter = (): void => navigate('overview')
+    if (store.getSnapshot().filters.projectId === projectId) { enter(); return }
+    void store.selectProject(projectId).then(enter)
+  }
+  const reload = (): void => { if (!loading) void store.loadCockpit() }
+
+  if (!cockpit) return <div className="twb-module twb-cockpit">{loading ? <Loading label="正在汇总可访问项目…" /> : <section className="twb-card"><Empty title="未能读取全局概览" action={<button onClick={() => { void store.loadCockpit() }}>重试汇总</button>}><p>{state.error ? '读取失败，请重试。' : '请先在项目配置中选择项目数据目录。'}</p></Empty></section>}</div>
+
+  return <div className="twb-module twb-cockpit">
+    {/* 页头已经有「项目总览」标题与说明，这里只保留数据时间与动作，避免重复标题。 */}
+    <section className="twb-project-overview" aria-label="项目总览">
+      <div className="twb-section-head">
+        <span className="twb-muted">数据更新 {cockpit.generatedAt}</span>
+        <div className="twb-flags">
           <button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button>
+          <button onClick={() => navigate('cockpit')}>回我的工作</button>
         </div>
       </div>
       <section className="twb-overview" aria-label="全局指标">
-        <Metric label="项目总数" value={projectCount} note="当前可访问项目" tone="blue" />
-        <Metric label="待处理事项数" value={summary?.pending === null || summary?.pending === undefined ? <Unknown /> : summary.pending} note={summary?.pending === null || summary?.pending === undefined ? '未读取' : '待处理'} tone={metricTone(summary?.pending, 'amber')} />
-        <Metric label="运行中 Agent 任务" value={running === null ? <Unknown /> : running} note={running === null ? '未读取' : '任务运行中'} tone={metricTone(running, 'blue')} />
-      </section>
-    </section>
-    <section className="twb-card" aria-label="风险概览">
-      <div className="twb-section-head"><div><h2><TriangleAlert size={17} />风险概览</h2></div></div>
-      <section className="twb-overview twb-cockpit-risks">
-        <Metric label="高风险需求未覆盖" value={summary?.highRiskUncovered === null || summary?.highRiskUncovered === undefined ? <Unknown /> : summary.highRiskUncovered} note="高风险、未覆盖" tone={metricTone(summary?.highRiskUncovered, 'red')} />
-        <Metric label="未关闭缺陷" value={summary?.openDefects === null || summary?.openDefects === undefined ? <Unknown /> : summary.openDefects} note="待处理" tone={metricTone(summary?.openDefects, 'red')} />
-        <Metric label="待评审功能用例" value={summary?.pendingReviews === null || summary?.pendingReviews === undefined ? <Unknown /> : summary.pendingReviews} note="待评审" tone={metricTone(summary?.pendingReviews, 'amber')} />
-        <Metric label="待处理 Issues" value={summary?.openFeedback === null || summary?.openFeedback === undefined ? <Unknown /> : summary.openFeedback} note="待处理" tone={metricTone(summary?.openFeedback, 'amber')} />
+        <Metric label="项目总数" value={summary?.projects ?? projects.length} note="当前可访问项目" tone="blue" />
+        <Metric label="待处理事项" value={summary?.pending === null || summary?.pending === undefined ? <Unknown /> : summary.pending} note={summary?.pending === null || summary?.pending === undefined ? '未读取' : '全部项目合计'} tone={metricTone(summary?.pending, 'amber')} />
+        <Metric label="运行中任务" value={running === null ? <Unknown /> : running} note={running === null ? '未读取' : 'Agent 任务运行中'} tone={metricTone(running, 'blue')} />
       </section>
     </section>
 
     {!!cockpit.errors.length && <div className="twb-alert" role="alert"><strong>部分项目无法读取</strong><span>{cockpit.errors.join('；')}</span><button aria-label="重新汇总" onClick={reload}>重试</button></div>}
     {!!cockpit.warnings.length && <details className="twb-asset-warnings"><summary>概览提示 ({cockpit.warnings.length})</summary>{cockpit.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
-    {!!cockpit.ignoredProjectIds.length && <details className="twb-asset-warnings"><summary>已跳过部分无法访问的项目</summary><code>{cockpit.ignoredProjectIds.join('、')}</code></details>}
 
     <section className="twb-card" aria-label="项目状态">
       <div className="twb-section-head">
-        <div><h2><FolderKanban size={18} />项目状态 ({filtered.length})</h2></div>
+        <div><h2>项目状态 ({filtered.length})</h2><p className="twb-muted">风险列合并了原来的风险概览；点项目名旁的「项目信息」看路径与编号。</p></div>
         <label className="twb-search twb-cockpit-search"><Search size={15} /><input aria-label="搜索项目" placeholder="搜索项目名称或编号" value={query} onChange={event => setQuery(event.target.value)} /></label>
       </div>
       {!projects.length
@@ -137,82 +264,13 @@ function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'sto
             <td>{progressCell(project.summary)}</td>
             <td>{project.pending === null ? <Unknown /> : project.pending}</td>
             <td>{riskCell(project)}</td>
-            <td><div className="twb-inline-actions"><button aria-label={`进入项目：${project.name || project.id}`} disabled={!accessible(project.id)} onClick={() => onEnter(project.id)}>进入项目</button></div></td>
+            <td><div className="twb-inline-actions"><button aria-label={`进入项目：${project.name || project.id}`} disabled={!accessible(project.id)} onClick={() => enterProject(project.id)}>进入项目</button></div></td>
           </tr>)}</tbody></table></div>}
-    </section>
-
-    <section className="twb-card" aria-label="待处理事项">
-      <div className="twb-section-head">
-        <div><h2><TriangleAlert size={18} />待处理事项 ({todos.length})</h2></div>
-      </div>
-      {!todos.length
-        ? <Empty title="目前没有待处理事项"><p>当前没有需要处理的 Issues、缺陷、方案或待评审用例。</p></Empty>
-        : <div className="twb-table-scroll"><table><thead><tr><th>事项</th><th>来源模块</th><th>所属项目</th><th>状态</th><th>优先级</th><th>更新时间</th><th>操作</th></tr></thead><tbody>{todos.map(todo => <tr key={`${todo.projectId}:${todo.id}`}>
-          <td><button className="twb-link" onClick={() => openTodo(todo)}>{todo.title || '未命名事项'}</button><details className="twb-identity"><summary>事项信息</summary><code>{todo.id}</code>{todo.module && <code>{todo.module}</code>}</details></td>
-          <td><Badge tone="gray">{todo.sourceLabel || todo.source}</Badge></td>
-          <td><span>{todo.projectName || '未关联项目'}</span><details className="twb-identity"><summary>项目信息</summary><code>{todo.projectId}</code></details></td>
-          <td><Badge tone={statusTone(todo.status)}>{todoStatus(todo.status)}</Badge></td>
-          <td>{todo.priority ? <Priority value={todo.priority} /> : <span className="twb-muted">未填写优先级</span>}</td>
-          <td>{todo.at ? <span className="twb-source">{todo.atLabel ? `${todo.atLabel} ` : ''}{todo.at}</span> : <span className="twb-muted">暂无更新时间</span>}</td>
-          <td><div className="twb-inline-actions"><button aria-label={`打开记录：${todo.title || todo.id}`} disabled={!accessible(todo.projectId)} onClick={() => openTodo(todo)}>打开记录</button></div></td>
-        </tr>)}</tbody></table></div>}
-    </section>
-
-    <section className="twb-card" aria-label="Agent 执行概况">
-      <div className="twb-section-head">
-        <div><h2><Bot size={18} />Agent 执行概况</h2></div>
-        <div className="twb-flags">
-          <button disabled={taskLoading} aria-busy={taskLoading || undefined} onClick={() => { void store.loadTasks(true) }}><RefreshCw size={14} className={taskLoading ? 'twb-spin' : undefined} />{taskLoading ? '正在读取…' : '刷新任务'}</button>
-          <button onClick={() => navigate('agents')}>查看执行记录</button>
-        </div>
-      </div>
-      {tasks === undefined
-        ? <p className="twb-muted">{taskLoading ? '正在读取任务…' : '执行记录暂不可用，请重试。'}</p>
-        : !tasks.length
-          ? <Empty title="暂无 Agent 执行记录"><p>从「测试执行」启动任务后，可在这里查看进度。</p></Empty>
-          : <>
-            <div className="twb-overview twb-cockpit-agent-metrics">
-              <Metric label="运行中" value={running} note="进行中的任务" tone={metricTone(running, 'blue')} />
-              <Metric label="已完成" value={completed} note="结果以实际执行与产物为准" tone="green" />
-              <Metric label="失败或中断" value={failed} note="需人工确认" tone={metricTone(failed, 'red')} />
-            </div>
-            <div className="twb-table-scroll"><table><thead><tr><th>任务</th><th>项目</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>{recent.map(task => <tr key={task.taskId}>
-              <td><strong>{task.suite || 'Agent 任务'}</strong><small className="twb-muted">{task.env}</small><details className="twb-identity"><summary>任务信息</summary><code>{task.taskId}</code><code>{task.runId}</code></details></td>
-              <td>{state.workspace?.projects.find(project => project.id === task.projectId)?.name || projects.find(project => project.id === task.projectId)?.name || '未关联项目'}</td>
-              <td><Status value={task.status} />{task.effectivePass && <span className="twb-muted"> · 有效通过</span>}</td>
-              <td><span className="twb-source">{task.createdAt}</span></td>
-              <td><button aria-label={`查看执行记录：${task.suite || task.taskId}`} onClick={() => navigate('agents')}>查看执行记录</button></td>
-            </tr>)}</tbody></table></div>
-            <p className="twb-hint">最近 {recent.length} 条。完整记录见「Agent 执行记录」。</p>
-          </>}
     </section>
   </div>
 }
 
-/** 工作驾驶舱：跨项目汇总。单项目视图由「项目」域的三个页面承接，不再在这里切范围。 */
-export function Cockpit({ store, state, navigate }: ModuleProps) {
-  const projects = state.workspace?.projects || []
-  const accessible = (projectId: string): boolean => projects.some(project => project.id === projectId)
-  /** 进入项目：先切项目上下文，再落到产品生命线；项目不可访问时不切，避免上下文错位。 */
-  const enterProject = (projectId: string): void => {
-    if (!accessible(projectId)) { store.fail('该项目当前不可访问，可能已被移除或超出权限范围。'); return }
-    const enter = (): void => navigate('overview')
-    if (store.getSnapshot().filters.projectId === projectId) { enter(); return }
-    void store.selectProject(projectId).then(enter)
-  }
-  return <div className="twb-module twb-cockpit">
-    <section className="twb-project-overview" aria-label="工作驾驶舱">
-      <div className="twb-section-head">
-        <div>
-          <h2><Gauge size={18} />工作驾驶舱</h2>
-          <p className="twb-muted">跨项目总览；点「进入项目」查看该项目的产品生命线、共同资产与工作任务。</p>
-        </div>
-        <div className="twb-flags">
-          <button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />新建 / 接入项目</button>
-          <button onClick={() => navigate('config')}><Settings2 size={14} />项目设置</button>
-        </div>
-      </div>
-    </section>
-    <GlobalScope store={store} state={state} navigate={navigate} onEnter={enterProject} />
-  </div>
+/** 驾驶舱：先给「现在要做什么」，项目细节从项目总览下钻。 */
+export function Cockpit(props: ModuleProps) {
+  return <MyWork store={props.store} state={props.state} navigate={props.navigate} />
 }

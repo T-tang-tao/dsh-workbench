@@ -5,8 +5,8 @@ import {
 import type { DomainId, SectionId } from '../../src/client/navigation.js'
 
 const SECTIONS: Record<DomainId, SectionId[]> = {
-  cockpit: ['cockpit'],
-  project: ['overview', 'assets', 'work'],
+  // 驾驶舱：前两页是「我的工作」与「项目总览」，后三页是并入的项目档案，只从总览下钻。
+  cockpit: ['cockpit', 'projects', 'overview', 'assets', 'work'],
   requirements: ['requirements', 'docs', 'files', 'feedback'],
   plan: ['proposals', 'tasks'],
   testing: ['cases', 'analysis', 'automation', 'execution', 'defects'],
@@ -17,23 +17,23 @@ const SECTIONS: Record<DomainId, SectionId[]> = {
 
 describe('work domain navigation contract', () => {
   it('orders the domains along the delivery flow and keeps stable panel keys', () => {
-    expect(domains.map(domain => domain.id)).toEqual(['cockpit', 'project', 'requirements', 'plan', 'testing', 'delivery', 'agents', 'config'])
+    expect(domains.map(domain => domain.id)).toEqual(['cockpit', 'requirements', 'plan', 'testing', 'delivery', 'agents', 'config'])
     expect(domains.map(domain => domain.key)).toEqual([
-      'dev-workbench-cockpit', 'dev-workbench-project-space', 'dev-workbench-requirements', 'dev-workbench-plan',
+      'dev-workbench-cockpit', 'dev-workbench-requirements', 'dev-workbench-plan',
       'dev-workbench-testing', 'dev-workbench-delivery', 'dev-workbench-agents', 'dev-workbench-config',
     ])
-    expect(domains.map(domain => domain.label)).toEqual(['工作驾驶舱', '项目', '需求', '方案', '测试', '交付', 'Agent 执行记录', '项目配置'])
+    expect(domains.map(domain => domain.label)).toEqual(['驾驶舱', '需求', '方案', '测试', '交付', 'Agent 执行记录', '项目配置'])
     for (const domain of domains) expect(domain.icon).toBeTruthy()
   })
 
-  it('keeps six sidebar entries and moves config plus records out of the sidebar', () => {
-    expect(sidebarDomains.map(domain => domain.id)).toEqual(['cockpit', 'project', 'requirements', 'plan', 'testing', 'delivery'])
+  it('keeps five sidebar entries and moves config plus records out of the sidebar', () => {
+    expect(sidebarDomains.map(domain => domain.id)).toEqual(['cockpit', 'requirements', 'plan', 'testing', 'delivery'])
     expect(domains.filter(domain => !domain.sidebar).map(domain => domain.id)).toEqual(['agents', 'config'])
   })
 
   it('orders subsections by the work a tester does inside the domain', () => {
     for (const domain of domains) expect(domain.sections.map(section => section.id)).toEqual(SECTIONS[domain.id])
-    expect(domainDefinition('project').sections.map(section => section.label)).toEqual(['产品生命线', '共同资产', '工作任务'])
+    expect(domainDefinition('cockpit').sections.map(section => section.label)).toEqual(['我的工作', '项目总览', '产品生命线', '共同资产', '工作任务'])
     expect(domainDefinition('requirements').sections.map(section => section.label)).toEqual(['需求列表', '产品文档', '项目资料', 'Issues'])
     expect(domainDefinition('plan').sections.map(section => section.label)).toEqual(['技术方案', '开发任务'])
     expect(domainDefinition('testing').sections.map(section => section.label)).toEqual(['测试用例', '测试分析', '接口与场景', '测试执行', '缺陷管理'])
@@ -50,17 +50,19 @@ describe('work domain navigation contract', () => {
     expect(firstSection('testing')).toBe('cases')
     expect(firstSection('plan')).toBe('proposals')
     expect(firstSection('requirements')).toBe('requirements')
-    expect(firstSection('project')).toBe('overview')
     expect(firstSection('config')).toBe('config')
     expect(firstSection('cockpit')).toBe('cockpit')
   })
 
   it('keeps only workspace wide sections out of the project scoped navigation', () => {
-    expect(domainDefinition('cockpit').sections).toHaveLength(1)
-    for (const section of ['cockpit', 'config', 'agents'] as const) expect(isWorkspaceWide(section)).toBe(true)
+    expect(domainDefinition('cockpit').sections).toHaveLength(5)
+    for (const section of ['cockpit', 'projects', 'config', 'agents'] as const) expect(isWorkspaceWide(section)).toBe(true)
     for (const section of ['overview', 'assets', 'work', 'docs', 'requirements', 'feedback', 'files', 'cases', 'analysis', 'automation', 'execution', 'defects', 'proposals', 'tasks', 'changes'] as const) expect(isWorkspaceWide(section)).toBe(false)
-    for (const section of ['cockpit', 'config', 'agents'] as const) expect(needsProject(section)).toBe(false)
+    for (const section of ['cockpit', 'projects', 'config', 'agents'] as const) expect(needsProject(section)).toBe(false)
     for (const section of ['overview', 'assets', 'work', 'files', 'requirements', 'proposals', 'cases', 'changes'] as const) expect(needsProject(section)).toBe(true)
+    // 档案页只从「项目总览」下钻，不占页签位次。
+    for (const section of ['overview', 'assets', 'work'] as const) expect(sectionDefinition(section).hidden).toBe(true)
+    for (const section of ['cockpit', 'projects'] as const) expect(sectionDefinition(section).hidden).toBeUndefined()
   })
 
   it('falls back to the first section instead of returning undefined for unknown ids', () => {
@@ -69,13 +71,15 @@ describe('work domain navigation contract', () => {
 
   it('exposes an environment selector only for sections that read an environment', () => {
     for (const section of ['analysis', 'cases', 'automation', 'execution', 'defects'] as const) expect(needsEnvironment(section)).toBe(true)
-    for (const section of ['cockpit', 'overview', 'assets', 'work', 'docs', 'requirements', 'feedback', 'files', 'proposals', 'tasks', 'changes', 'agents', 'config'] as const) {
+    for (const section of ['cockpit', 'projects', 'overview', 'assets', 'work', 'docs', 'requirements', 'feedback', 'files', 'proposals', 'tasks', 'changes', 'agents', 'config'] as const) {
       expect(needsEnvironment(section)).toBe(false)
     }
   })
 
   it('keeps saved legacy panel keys resolvable and never shadows a live domain key', () => {
     expect(legacyTarget('dev-workbench')).toMatchObject({ domain: 'cockpit', section: 'cockpit' })
+    // 原「项目」域已并入驾驶舱，旧入口落到产品生命线。
+    expect(legacyTarget('dev-workbench-project-space')).toMatchObject({ domain: 'cockpit', section: 'overview' })
     expect(legacyTarget('dev-workbench-project')).toMatchObject({ domain: 'requirements', section: 'files' })
     expect(legacyTarget('dev-workbench-dev')).toMatchObject({ domain: 'plan', section: 'proposals' })
     expect(legacyTarget('dev-workbench-cases')).toMatchObject({ domain: 'testing', section: 'cases' })
@@ -95,9 +99,11 @@ describe('work domain navigation contract', () => {
 
   it('maps a navigation target to the panel key that hosts it', () => {
     expect(panelKey('files')).toBe('dev-workbench-requirements')
-    expect(panelKey('overview')).toBe('dev-workbench-project-space')
-    expect(panelKey('assets')).toBe('dev-workbench-project-space')
-    expect(panelKey('work')).toBe('dev-workbench-project-space')
+    expect(panelKey('cockpit')).toBe('dev-workbench-cockpit')
+    expect(panelKey('projects')).toBe('dev-workbench-cockpit')
+    expect(panelKey('overview')).toBe('dev-workbench-cockpit')
+    expect(panelKey('assets')).toBe('dev-workbench-cockpit')
+    expect(panelKey('work')).toBe('dev-workbench-cockpit')
     expect(panelKey('feedback')).toBe('dev-workbench-requirements')
     expect(panelKey('requirements')).toBe('dev-workbench-requirements')
     expect(panelKey('docs')).toBe('dev-workbench-requirements')

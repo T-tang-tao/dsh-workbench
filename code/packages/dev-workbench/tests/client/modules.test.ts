@@ -11,7 +11,7 @@ import { Defects } from '../../src/client/modules/Defects.js'
 import { Artifacts } from '../../src/client/modules/Artifacts.js'
 import { ExecutionScope } from '../../src/client/modules/ExecutionItems.js'
 import { ProjectLifecycle } from '../../src/client/modules/ProjectLifecycle.js'
-import { Cockpit, TODO_SECTION, TODO_VIEW } from '../../src/client/modules/Cockpit.js'
+import { Cockpit, ProjectOverview, TODO_SECTION, TODO_VIEW } from '../../src/client/modules/Cockpit.js'
 import { Automation } from '../../src/client/modules/Automation.js'
 import { Changes, planRunOutcome } from '../../src/client/modules/Changes.js'
 import { Workbench } from '../../src/client/Workbench.js'
@@ -84,7 +84,9 @@ describe('test engineer module content', () => {
     const { store, props } = await fixture()
     await store.loadCockpit(); await store.loadTasks()
     const html = renderToStaticMarkup(React.createElement(Cockpit, { ...props, state: store.getSnapshot() }))
-    for (const text of ['跨项目总览', '全局概览', '项目总数', '待处理事项数', '运行中 Agent 任务', '项目状态', '待处理事项', 'Agent 执行概况', '示例', '登录失败缺少业务提示', 'Issues', '2 个功能用例待评审', '用例评审', '进入项目', '打开记录']) expect(html).toContain(text)
+    // 2026-11-05：驾驶舱首屏回答「现在要做什么」，跨项目表格移到「项目总览」子页。
+    for (const text of ['我的工作', '等我决定', '正在跑', '我负责的', '全部', '产品', '研发', '测试', '交付', '示例', '登录失败缺少业务提示', '去处理', '新建 / 接入项目', '项目设置']) expect(html).toContain(text)
+    expect(html).not.toContain('全局概览')
     // 项目清单没有生命周期字段：恒为未知的「活跃项目数」已从驾驶舱删除，不再渲染占位指标。
     expect(html).not.toContain('活跃项目数')
     expect(html).not.toContain('项目清单未提供状态字段')
@@ -94,20 +96,29 @@ describe('test engineer module content', () => {
     const { store, props } = await fixture()
     await store.loadCockpit()
     const view = { ...cockpitView(), summary: { ...cockpitView().summary, highRiskUncovered: null, openDefects: 0, pending: null } }
-    const html = renderToStaticMarkup(React.createElement(Cockpit, { ...props, state: { ...store.getSnapshot(), cockpit: view, tasks: [] } }))
-    // 未知显示暂不可用并给出原因，真实零仍然渲染 0。
-    expect(html).not.toContain('存在项目读取失败，合计不可用')
-    expect(html).toContain('高风险需求未覆盖')
-    const metrics = html.match(/<div class="twb-metric[\s\S]*?<\/div>/g) || []
-    expect(metrics.some(block => block.includes('暂不可用'))).toBe(true)
-    expect(metrics.some(block => block.includes('未关闭缺陷') && block.includes('>0<'))).toBe(true)
-    expect(html).not.toContain('项目清单未提供状态字段')
+    // 「我负责的」口径由角色决定：注入上次选择的角色，不改组件接口也不依赖页面交互。
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => 'qa', setItem: () => {} } })
+    try {
+      const html = renderToStaticMarkup(React.createElement(Cockpit, { ...props, state: { ...store.getSnapshot(), cockpit: view, tasks: [] } }))
+      // 未知显示暂不可用并给出原因，真实零仍然渲染 0。
+      expect(html).not.toContain('存在项目读取失败，合计不可用')
+      expect(html).toContain('高风险未覆盖')
+      const metrics = html.match(/<div class="twb-metric[\s\S]*?<\/div>/g) || []
+      expect(metrics.some(block => block.includes('暂不可用'))).toBe(true)
+      expect(metrics.some(block => block.includes('未关闭缺陷') && block.includes('>0<'))).toBe(true)
+      expect(html).not.toContain('项目清单未提供状态字段')
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'localStorage', previous)
+      else delete (globalThis as { localStorage?: Storage }).localStorage
+    }
   })
   it('explains the cockpit when a project source cannot be read instead of showing zero', async () => {
     const { store, props } = await fixture()
     await store.loadCockpit()
     const broken = { ...cockpitView(), projects: [{ id: 'demo', name: '示例', path: 'C:/workspace/demo', summary: null, pending: null, risks: [], errors: ['docs/功能模块/requirements.yaml: 无法解析'], warnings: [] }], errors: ['demo: docs/功能模块/requirements.yaml: 无法解析'] }
-    const html = renderToStaticMarkup(React.createElement(Cockpit, { ...props, state: { ...store.getSnapshot(), cockpit: broken, tasks: [] } }))
+    // 读取失败的项目行属于「项目总览」：首屏「我的工作」只承载待办与运行中任务。
+    const html = renderToStaticMarkup(React.createElement(ProjectOverview, { ...props, state: { ...store.getSnapshot(), cockpit: broken, tasks: [] } }))
     expect(html).toContain('部分项目无法读取')
     expect(html).toContain('无法解析')
     expect(html).toContain('项目数据读取失败，进度未知')
@@ -141,15 +152,20 @@ describe('test engineer module content', () => {
     expect(html).toContain('tabindex="-1"')
     expect(html).toContain('class="twb-object-list"')
   })
-  it('renders the cockpit as a cross-project overview without a scope control', async () => {
+  it('renders the cockpit as my work first and keeps the project overview behind its own tab', async () => {
     const { store } = await fixture()
     await store.loadCockpit()
     const html = renderToStaticMarkup(React.createElement(Workbench, { store, domain: 'cockpit', navigate: () => {}, form: fakeForm(), agentServices: {} as AgentServices }))
-    expect(html).toContain('全局概览')
-    // 2026-11-05：单项目总览改由「项目 · 产品生命线」承接，驾驶舱只保留跨项目总览。
-    expect(html).toContain('跨项目总览')
+    // 2026-11-05：首屏给「现在要做什么」，跨项目表格收进「项目总览」，不再同屏铺两层汇总。
+    expect(html).toContain('我的工作')
+    expect(html).toContain('等我决定')
+    expect(html).not.toContain('全局概览')
     expect(html).not.toContain('aria-label="总览范围"')
     expect(html).not.toContain('准备 Agent 任务')
+    const overview = renderToStaticMarkup(React.createElement(Workbench, { store, domain: 'cockpit', section: 'projects', navigate: () => {}, form: fakeForm(), agentServices: {} as AgentServices }))
+    expect(overview).toContain('项目总览')
+    expect(overview).toContain('全局指标')
+    expect(overview).toContain('进入项目')
   })
   it('keeps the cockpit panel mounted when the overview scope switches the current project', () => {
     // COCKPIT-002：切换总览范围会调用 selectProject；若面板 ErrorBoundary 的 key 仍带 projectId 与
@@ -567,15 +583,15 @@ describe('domain navigation', () => {
     expect(positions.every(position => position >= 0)).toBe(true)
     expect(positions).toEqual([...positions].sort((left, right) => left - right))
   }
-  it('exposes the six sidebar entries along the delivery flow', () => {
-    expect(sidebarDomains.map(domain => domain.label)).toEqual(['工作驾驶舱', '项目', '需求', '方案', '测试', '交付'])
-    expect(sidebarDomains.map(domain => domain.key)).toEqual(['dev-workbench-cockpit', 'dev-workbench-project-space', 'dev-workbench-requirements', 'dev-workbench-plan', 'dev-workbench-testing', 'dev-workbench-delivery'])
-    expect(sidebarDomains[0].sections.map(section => section.label)).toEqual(['工作驾驶舱'])
-    expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['产品生命线', '共同资产', '工作任务'])
-    expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['需求列表', '产品文档', '项目资料', 'Issues'])
-    expect(sidebarDomains[3].sections.map(section => section.label)).toEqual(['技术方案', '开发任务'])
-    expect(sidebarDomains[4].sections.map(section => section.label)).toEqual(['测试用例', '测试分析', '接口与场景', '测试执行', '缺陷管理'])
-    expect(sidebarDomains[5].sections.map(section => section.label)).toEqual(['代码变更与评审'])
+  it('exposes the five sidebar entries along the delivery flow', () => {
+    expect(sidebarDomains.map(domain => domain.label)).toEqual(['驾驶舱', '需求', '方案', '测试', '交付'])
+    expect(sidebarDomains.map(domain => domain.key)).toEqual(['dev-workbench-cockpit', 'dev-workbench-requirements', 'dev-workbench-plan', 'dev-workbench-testing', 'dev-workbench-delivery'])
+    // 驾驶舱第一子页是「我的工作」，第二页才是跨项目总览；产品生命线等档案页从项目总览下钻，不占页签。
+    expect(sidebarDomains[0].sections.map(section => section.label)).toEqual(['我的工作', '项目总览', '产品生命线', '共同资产', '工作任务'])
+    expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['需求列表', '产品文档', '项目资料', 'Issues'])
+    expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['技术方案', '开发任务'])
+    expect(sidebarDomains[3].sections.map(section => section.label)).toEqual(['测试用例', '测试分析', '接口与场景', '测试执行', '缺陷管理'])
+    expect(sidebarDomains[4].sections.map(section => section.label)).toEqual(['代码变更与评审'])
   })
   it('keeps the requirement domain project-scoped after absorbing project files and feedback', async () => {
     const { store } = await fixture()
@@ -659,16 +675,16 @@ describe('domain navigation', () => {
   it('offers project creation and project settings from the cockpit header', async () => {
     const { store } = await fixture(); const html = render(store, 'cockpit')
     // 驾驶舱原先没有任何项目动作入口，用户只能记住侧栏「项目配置」。
-    expect(html).toContain('跨项目总览')
+    expect(html).toContain('我的工作')
     expect(html).toContain('新建 / 接入项目')
     expect(html).toContain('项目设置')
   })
   it('returns to the cockpit from the pages that have no sidebar entry', async () => {
     const { store } = await fixture()
     // 「Agent 执行记录」「项目配置」只由页头进入，没有侧栏位次，进页后必须能一键回到驾驶舱。
-    for (const page of ['agents', 'config'] as const) expect(render(store, page)).toContain('aria-label="返回工作驾驶舱"')
-    expect(render(store, 'cockpit')).not.toContain('aria-label="返回工作驾驶舱"')
-    expect(render(store, 'requirements')).not.toContain('aria-label="返回工作驾驶舱"')
+    for (const page of ['agents', 'config'] as const) expect(render(store, page)).toContain('aria-label="返回驾驶舱"')
+    expect(render(store, 'cockpit')).not.toContain('aria-label="返回驾驶舱"')
+    expect(render(store, 'requirements')).not.toContain('aria-label="返回驾驶舱"')
   })
   it('opens the project dialog from the pages that have no project context', async () => {
     // 驾驶舱与项目配置都没有项目上下文导航，弹层原先只挂在项目选择器里，点入口只会改状态、不出现弹窗。
@@ -694,14 +710,14 @@ describe('domain navigation', () => {
   })
   it('keeps the workspace back button inside the right-hand action cluster', async () => {
     const { store } = await fixture()
-    // 「返回工作驾驶舱」原先占页头最左，抢了标题的位置；它属于动作区，和它要回去的那两个入口同组。
+    // 「返回驾驶舱」原先占页头最左，抢了标题的位置；它属于动作区，和它要回去的那两个入口同组。
     for (const page of ['agents', 'config'] as const) {
       const html = header(render(store, page))
       const lead = html.slice(html.indexOf('twb-header-lead'), html.indexOf('twb-header-actions'))
       const actions = html.slice(html.indexOf('twb-header-actions'))
-      expect(lead).not.toContain('返回工作驾驶舱')
-      expect(actions).toContain('返回工作驾驶舱')
-      ordered(actions, ['返回工作驾驶舱', 'twb-header-divider', 'Agent 执行记录', '项目配置'])
+      expect(lead).not.toContain('返回驾驶舱')
+      expect(actions).toContain('返回驾驶舱')
+      ordered(actions, ['返回驾驶舱', 'twb-header-divider', 'Agent 执行记录', '项目配置'])
     }
   })
   it('drops the header refresh button on the pages that provide their own actions', async () => {

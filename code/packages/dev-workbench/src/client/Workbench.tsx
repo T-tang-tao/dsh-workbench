@@ -11,7 +11,7 @@ import { AgentRecords } from './modules/AgentRecords.js'
 import { Analysis } from './modules/Analysis.js'
 import { Automation } from './modules/Automation.js'
 import { Cases } from './modules/Cases.js'
-import { Cockpit } from './modules/Cockpit.js'
+import { Cockpit, ProjectOverview } from './modules/Cockpit.js'
 import { Changes } from './modules/Changes.js'
 import { Defects } from './modules/Defects.js'
 import { DevTasks } from './modules/DevTasks.js'
@@ -32,6 +32,7 @@ import { Empty, ErrorBoundary, Loading, Status, type ModuleProps } from './ui.js
 /** 子页内容组件。 */
 const sections: Record<Exclude<SectionId, 'config'>, (props: ModuleProps) => React.ReactElement> = {
   cockpit: props => <Cockpit {...props} />,
+  projects: props => <ProjectOverview {...props} />,
   overview: props => <ProjectLifecycle {...props} />,
   assets: props => <ProjectAssets {...props} />,
   work: props => <ProjectWork {...props} />,
@@ -92,12 +93,17 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const props: ModuleProps = { store, state, navigate, onAgent, services: agentServices }
   const Module = sections[activeSection as Exclude<SectionId, 'config'>]
   const connected = !!state.workspace?.configured
-  // 项目选择器跟随子页：驾驶舱、项目配置、Agent 执行记录没有单项目上下文。
+  // 项目选择器跟随子页：驾驶舱、项目总览、项目配置、Agent 执行记录没有单项目上下文。
   const showProject = needsProject(activeSection)
+  // 档案页不占页签：页签只列可直达的入口，档案页由项目总览下钻进入。
+  const domainTabs = activeDomain.sections.filter(item => !item.hidden)
+  const archive = !!activeDomain.sections.find(item => item.id === activeSection)?.hidden
+  // 停在档案页时页签仍高亮它所属的总览，否则整条页签会看起来没有选中项。
+  const activeTab = domainTabs.some(item => item.id === activeSection) ? activeSection : domainTabs[0].id
   // 单页域没有子导航时不渲染空导航条。
-  const showNavigation = showProject || activeDomain.sections.length > 1
-  // 项目配置与 Agent 执行记录只由页头进入、没有侧栏位次，进页后必须能一键回到驾驶舱。
-  const showBack = activeSection === 'agents' || activeSection === 'config'
+  const showNavigation = showProject || domainTabs.length > 1
+  // 档案页与没有侧栏位次的页面都必须能一键回到上一级。
+  const showBack = archive || activeSection === 'agents' || activeSection === 'config'
   // 「刷新」是页级动作：只有带资产快照的页面需要它，两个工作区级页面各自提供所需操作。
   const showRefresh = activeSection !== 'agents' && activeSection !== 'config'
   // 工作驾驶舱是工作区级页面，切换总览范围会改当前项目，但它自身的视图状态（范围）不能被重建，故 key 不带项目与上下文代次。
@@ -105,10 +111,9 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   // FB-20261031-044：页头刷新的加载态不能只靠 disabled——要有 aria-busy 与文案变化，读屏才能知道正在刷新。
   const refreshing = state.loading.includes('refresh') || state.loading.includes('workspace') || state.loading.includes('project-mutation')
   // FB-20261031-064：页签用 roving tabindex——当前页签 tabIndex=0、其余 -1，Tab 首个落点就是当前页签；方向键与 Home/End 在页签间移动并切换。
-  const domainTabs = activeDomain.sections
   const focusDomainTab = (id: SectionId): void => { window.requestAnimationFrame(() => { document.querySelector<HTMLElement>(`[data-twb-domain-tab="${id}"]`)?.focus() }) }
   const onDomainTabKey = (event: React.KeyboardEvent<HTMLButtonElement>): void => {
-    const index = domainTabs.findIndex(item => item.id === activeSection)
+    const index = domainTabs.findIndex(item => item.id === activeTab)
     const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
     const target = offset ? domainTabs[(index + offset + domainTabs.length) % domainTabs.length] : event.key === 'Home' ? domainTabs[0] : event.key === 'End' ? domainTabs[domainTabs.length - 1] : undefined
     if (!target) return
@@ -124,7 +129,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
       </div>
       <div className="twb-header-actions">
         {/* 动作区分两组：先就地动作（返回上一级、刷新当前页），再用分隔线接工作区级入口。返回按钮不占页头最左，否则与标题抢位、看着像第二个标题。 */}
-        {showBack && <button aria-label="返回工作驾驶舱" onClick={() => navigate('cockpit')}><ArrowLeft size={14} />返回工作驾驶舱</button>}
+        {showBack && <button aria-label={archive ? '返回项目总览' : '返回驾驶舱'} onClick={() => navigate(archive ? 'projects' : 'cockpit')}><ArrowLeft size={14} />{archive ? '返回项目总览' : '返回驾驶舱'}</button>}
         {showRefresh && <button aria-busy={refreshing || undefined} disabled={refreshing} onClick={() => { void store.refresh() }}><RefreshCw size={14} className={refreshing ? 'twb-spin' : ''} />{refreshing ? '正在刷新…' : '刷新'}</button>}
         {(showBack || showRefresh) && <span className="twb-header-divider" aria-hidden="true" />}
         <button aria-current={activeSection === 'agents' ? 'page' : undefined} onClick={() => navigate('agents')}><Bot size={14} />Agent 执行记录</button>
@@ -132,7 +137,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
       </div>
     </header>
     {showNavigation && <nav className="twb-content-nav" aria-label="项目与模块导航">
-      {activeDomain.sections.length > 1 && <div className="twb-domain-tabs" role="tablist" aria-label={`${activeDomain.label}页面`}>{activeDomain.sections.map(item => <button key={item.id} role="tab" data-twb-domain-tab={item.id} tabIndex={activeSection === item.id ? 0 : -1} aria-selected={activeSection === item.id} aria-current={activeSection === item.id ? 'page' : undefined} onKeyDown={onDomainTabKey} onClick={() => { if (activeSection === item.id) { pageScroll.current?.scrollTo({ top: 0 }); return } store.setSection(item.id) }}>{item.label}</button>)}</div>}
+      {domainTabs.length > 1 && <div className="twb-domain-tabs" role="tablist" aria-label={`${activeDomain.label}页面`}>{domainTabs.map(item => <button key={item.id} role="tab" data-twb-domain-tab={item.id} tabIndex={activeTab === item.id ? 0 : -1} aria-selected={activeTab === item.id} aria-current={activeTab === item.id ? 'page' : undefined} onKeyDown={onDomainTabKey} onClick={() => { if (activeTab === item.id) { pageScroll.current?.scrollTo({ top: 0 }); return } store.setSection(item.id) }}>{item.label}</button>)}</div>}
       {(showProject || needsEnvironment(activeSection)) && <div className="twb-nav-context">
         {showProject && <Projects store={store} state={state} services={agentServices} navigate={navigate} />}
         {needsEnvironment(activeSection) && <label className="twb-environment-select"><span>当前环境</span><select aria-label="当前测试环境" value={state.filters.env} disabled={!state.project || state.loading.includes('start')} onChange={event => store.updateFilters({ env: event.target.value })}>

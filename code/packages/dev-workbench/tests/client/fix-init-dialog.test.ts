@@ -1,7 +1,7 @@
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { Cockpit } from '../../src/client/modules/Cockpit.js'
+import { Cockpit, ProjectOverview } from '../../src/client/modules/Cockpit.js'
 import { ProjectLifecycle } from '../../src/client/modules/ProjectLifecycle.js'
 import { ProjectModal, Projects, joinWorkspacePath, mismatchedDirectoryName } from '../../src/client/Projects.js'
 import { WorkbenchStore } from '../../src/client/store.js'
@@ -164,7 +164,8 @@ async function cockpitFixture() {
 describe('cockpit readability of counts, buttons and loading state', () => {
   it('exposes each data warning instead of a dead count', async () => {
     const { store } = await cockpitFixture()
-    const html = renderToStaticMarkup(React.createElement(Cockpit, { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {} }))
+    // 数据提示与项目行同属「项目总览」；「我的工作」只承载等你决定的事与运行中任务。
+    const html = renderToStaticMarkup(React.createElement(ProjectOverview, { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {} }))
     // FB-20261031-042：只写「1 条数据提示」等于死数字，必须能展开、有 title 且能看到原文。
     expect(html).toContain('title="需求 REQ-2 缺少验收标准"')
     expect(html).toContain('1 条数据提示</summary><p>需求 REQ-2 缺少验收标准</p>')
@@ -172,17 +173,19 @@ describe('cockpit readability of counts, buttons and loading state', () => {
 
   it('gives the repeated buttons a context in their accessible name', async () => {
     const { store } = await cockpitFixture()
-    const html = renderToStaticMarkup(React.createElement(Cockpit, { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {} }))
+    const overview = renderToStaticMarkup(React.createElement(ProjectOverview, { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {} }))
     // FB-20261031-043：同名按钮在可访问树里必须能区分。
-    expect(html).toContain('aria-label="进入项目：示例"')
-    expect(html).toContain('aria-label="打开记录：登录失败缺少业务提示"')
-    // 2026-11-05：驾驶舱收敛为跨项目总览，单项目视图已由「项目 · 产品生命线」承接。
-    expect(html).not.toContain('总览范围')
+    expect(overview).toContain('aria-label="进入项目：示例"')
+    const mine = renderToStaticMarkup(React.createElement(Cockpit, { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {} }))
+    // 待办动作在「我的工作」，按钮名带上记录标题，避免一屏多个同名「去处理」。
+    expect(mine).toContain('aria-label="处理：登录失败缺少业务提示"')
+    // 2026-11-05：驾驶舱收敛为「我的工作 + 项目总览」，不再有同屏范围切换。
+    expect(mine).not.toContain('总览范围')
   })
 
   it('states the baseline rule next to the requirement count', async () => {
     const { store } = await cockpitFixture()
-    const html = renderToStaticMarkup(React.createElement(Cockpit, { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {} }))
+    const html = renderToStaticMarkup(React.createElement(ProjectOverview, { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {} }))
     // FB-20261031-041：草稿不进基线，行内要写清口径，避免被读成需求没有落盘。
     expect(html).toContain('（基线口径，草稿不计入）')
   })

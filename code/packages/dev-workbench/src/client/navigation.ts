@@ -1,11 +1,11 @@
-import { Bot, Boxes, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, FlaskConical, FolderOpen, GitBranch, GitCompareArrows, LayoutDashboard, ListChecks, ListTodo, MessageSquarePlus, PackageCheck, Route, ScanSearch, Settings2 } from 'lucide-react'
+import { Bot, Boxes, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, FlaskConical, FolderKanban, FolderOpen, GitBranch, GitCompareArrows, LayoutDashboard, ListChecks, ListTodo, MessageSquarePlus, PackageCheck, Route, ScanSearch, Settings2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
-/** 侧栏一级工作领域，按「整体 → 项目 → 专业流程」排序：驾驶舱 → 项目 → 需求 → 方案 → 测试 → 交付。 */
-export type DomainId = 'cockpit' | 'project' | 'requirements' | 'plan' | 'testing' | 'delivery' | 'config' | 'agents'
+/** 侧栏一级工作领域，按「整体 → 专业流程」排序：驾驶舱 → 需求 → 方案 → 测试 → 交付。 */
+export type DomainId = 'cockpit' | 'requirements' | 'plan' | 'testing' | 'delivery' | 'config' | 'agents'
 /** 域内子页。 */
 export type SectionId =
-  | 'cockpit'
+  | 'cockpit' | 'projects'
   | 'overview' | 'assets' | 'work'
   | 'docs' | 'requirements' | 'feedback' | 'files'
   | 'analysis' | 'cases' | 'automation' | 'execution' | 'defects'
@@ -13,7 +13,13 @@ export type SectionId =
   | 'agents'
   | 'config'
 
-export interface SectionDefinition { id: SectionId; label: string; description: string }
+export interface SectionDefinition {
+  id: SectionId
+  label: string
+  description: string
+  /** 档案页：只从上一级下钻进入，不占页签；页签始终停在它所属的总览视图。 */
+  hidden?: boolean
+}
 export interface DomainDefinition {
   id: DomainId
   /** main 面板 key；sidebar.panellist 的 id 必须与它一致。 */
@@ -29,29 +35,19 @@ export interface DomainDefinition {
 const cockpit: DomainDefinition = {
   id: 'cockpit',
   key: 'dev-workbench-cockpit',
-  label: '工作驾驶舱',
-  description: '跨项目总览：进入项目查看产品生命线、共同资产与工作任务。',
+  label: '驾驶舱',
+  description: '先看等你决定的事与正在跑的 Agent 任务；需要细节时从项目总览下钻。',
   icon: LayoutDashboard,
   sections: [
-    { id: 'cockpit', label: '工作驾驶舱', description: '跨项目总览：进入项目查看产品生命线、共同资产与工作任务。' },
-  ],
-  sidebar: true,
-}
-const project: DomainDefinition = {
-  id: 'project',
-  key: 'dev-workbench-project-space',
-  label: '项目',
-  description: '看产品生命线、共同资产与工作任务；专业编辑仍在各自领域完成。',
-  icon: Route,
-  sections: [
-    { id: 'overview', label: '产品生命线', description: '产品走到哪一步、卡在哪、下一步做什么。' },
-    { id: 'assets', label: '共同资产', description: '项目积累了什么、彼此怎么关联、关联哪里断了。' },
-    { id: 'work', label: '工作任务', description: '从任意工作入口发起任务，查看进行中的任务与最近执行记录。' },
+    { id: 'cockpit', label: '我的工作', description: '等你决定的事、正在跑的任务，以及按角色归属的待办。' },
+    { id: 'projects', label: '项目总览', description: '全部项目的关键进度、待处理与风险；进入项目看它的档案。' },
+    { id: 'overview', label: '产品生命线', description: '产品走到哪一步、卡在哪、下一步做什么。', hidden: true },
+    { id: 'assets', label: '共同资产', description: '项目积累了什么、彼此怎么关联、关联哪里断了。', hidden: true },
+    { id: 'work', label: '工作任务', description: '从任意工作入口发起任务，查看进行中的任务与最近执行记录。', hidden: true },
   ],
   sidebar: true,
 }
 const domainList: readonly DomainDefinition[] = [
-  project,
   {
     id: 'requirements',
     key: 'dev-workbench-requirements',
@@ -135,6 +131,7 @@ export const sidebarDomains: readonly DomainDefinition[] = domains.filter(domain
 /** 子页图标。 */
 export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = {
   cockpit: LayoutDashboard,
+  projects: FolderKanban,
   overview: Route,
   assets: Boxes,
   work: ListTodo,
@@ -160,8 +157,8 @@ export function sectionDefinition(section: SectionId): SectionDefinition {
 }
 /** 需要测试环境的子页。 */
 export function needsEnvironment(section: SectionId): boolean { return section === 'analysis' || section === 'cases' || section === 'automation' || section === 'execution' || section === 'defects' }
-/** 不绑定单项目上下文的页面：驾驶舱汇总全部项目，配置与执行记录只与宿主相关。 */
-export function isWorkspaceWide(section: SectionId): boolean { return section === 'cockpit' || section === 'config' || section === 'agents' }
+/** 不绑定单项目上下文的页面：驾驶舱总览、项目总览、配置与执行记录。 */
+export function isWorkspaceWide(section: SectionId): boolean { return section === 'cockpit' || section === 'projects' || section === 'config' || section === 'agents' }
 /** 需要项目上下文的子页（决定页头项目选择器是否出现）。 */
 export function needsProject(section: SectionId): boolean { return !isWorkspaceWide(section) }
 /** 域内第一个子页。 */
@@ -171,6 +168,8 @@ export interface LegacyPanel { key: string; domain: DomainId; section: SectionId
 /** 已保存的入口 key 映射到当前域名和子页；域 key 本身（如 dev-workbench-testing）不走这里，直接命中域。 */
 export const legacyPanels: readonly LegacyPanel[] = [
   { key: 'dev-workbench', domain: 'cockpit', section: 'cockpit' },
+  // 原「项目」域并入驾驶舱：旧入口落到产品生命线，保存的链接不失效。
+  { key: 'dev-workbench-project-space', domain: 'cockpit', section: 'overview' },
   { key: 'dev-workbench-project', domain: 'requirements', section: 'files' },
   { key: 'dev-workbench-dev', domain: 'plan', section: 'proposals' },
   { key: 'dev-workbench-cases', domain: 'testing', section: 'cases' },
