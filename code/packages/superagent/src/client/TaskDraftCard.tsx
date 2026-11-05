@@ -1,16 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import type { CreateTicketInput, StageName, TicketView } from '../shared/api.ts'
 import { draftRequestId, resultDraft, toolArg } from './draft.ts'
+import { TASK_KIND_LABEL } from './labels.ts'
 import type { SuperagentServices } from './session.ts'
 import type { SuperagentStore } from './store.ts'
 
 const DEFAULT_STAGES: StageName[] = ['analysis', 'requirements', 'design', 'development', 'testing', 'delivery']
-const TYPE_LABEL: Record<string, string> = {
-  requirement: '需求任务',
-  bug: '缺陷修复',
-  analysis: '问题分析',
-  development: '开发任务',
-}
 const DEFAULT_ACCEPTANCE = '完成标题描述的目标，并通过人工验收。'
 
 export interface TaskDraftCardProps {
@@ -183,7 +178,7 @@ export function TaskDraftCard({
       <section className="sa-draft-card inline" aria-label="任务草稿回执">
         <header className="sa-draft-head">
           <span className="sa-draft-kicker">任务草稿</span>
-          <span className="sa-draft-type">{TYPE_LABEL[kind] ?? kind}</span>
+          <span className="sa-draft-type">{TASK_KIND_LABEL[kind] ?? kind}</span>
         </header>
         <div className="sa-draft-inline-body">
           <strong>{title || '未命名需求'}</strong>
@@ -197,7 +192,7 @@ export function TaskDraftCard({
     <section className={`sa-draft-card${complete ? ' done' : ''}`} aria-label="任务草稿">
       <header className="sa-draft-head">
         <span className="sa-draft-kicker">需求任务卡</span>
-        <span className="sa-draft-type">{TYPE_LABEL[kind] ?? kind}</span>
+        <span className="sa-draft-type">{TASK_KIND_LABEL[kind] ?? kind}</span>
         {origin?.title && <span className="sa-draft-origin">来源：{origin.title}</span>}
         {origin?.id && <span className="sa-draft-ref">{origin.id}</span>}
       </header>

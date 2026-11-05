@@ -22,6 +22,26 @@ export const KIND_LABEL: Record<string, string> = {
   requirement: '需求', proposal: '方案', feedback: '反馈', defect: '缺陷', document: '文档', ticket: '任务', text: '文本', run: '运行',
 }
 
+/**
+ * 任务类型（kind）的词表：草稿卡、任务卡、类型选择共用。
+ * 入口卡新增 kind 时先在这里补词，避免界面出现英文原值。
+ */
+export const TASK_KIND_LABEL: Record<string, string> = {
+  requirement: '需求任务',
+  bug: '缺陷修复',
+  analysis: '问题分析',
+  development: '开发任务',
+  refactor: '重构',
+  document: '文档',
+  research: '调研',
+  config: '配置',
+  change: '变更分析',
+  'test-design': '测试设计',
+  'test-run': '测试执行',
+  automation: '自动化测试',
+  feature: '完整功能研发',
+}
+
 export const REPORT_LABEL: Record<string, string> = {
   progress: '进展', ready: '待验收', blocked: '受阻', failed: '失败', dropped: '放弃',
 }
@@ -146,6 +166,11 @@ export function taskTypeLabel(task: TaskWorkflow): string {
     if (stage === 'development') return '开发验收'
     return '分析验收'
   }
+  // 工作入口带来的轻量类型：名称直接说清这类工作，不再套「开发/测试」的泛称。
+  if (kind === 'change') return '变更分析'
+  if (kind === 'test-design') return '测试设计'
+  if (kind === 'test-run') return '测试执行'
+  if (kind === 'automation') return stage === 'testing' ? '自动化验证' : '自动化开发'
   if (stage === 'analysis') return kind === 'analysis' ? '问题转需求' : '需求分析'
   if (stage === 'requirements') return '需求编写'
   if (stage === 'design') return '方案设计'

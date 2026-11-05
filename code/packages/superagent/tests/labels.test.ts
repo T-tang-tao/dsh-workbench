@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  STAGE_LABEL, STAGE_ORDER, STATUS_LABEL, clock, duration, relativeTime, statusClass, statusPhrase, time,
+  STAGE_LABEL, STAGE_ORDER, STATUS_LABEL, TASK_KIND_LABEL, clock, duration, relativeTime, statusClass, statusPhrase, taskTypeLabel, time,
 } from '../src/client/labels.ts'
+import type { TaskWorkflow } from '../src/shared/api.ts'
 
 describe('stage wording', () => {
   it('calls the design stage 方案 in one place', () => {
@@ -100,5 +101,32 @@ describe('relativeTime', () => {
   it('缺值给短横线，非法值原样返回', () => {
     expect(relativeTime(undefined)).toBe('—')
     expect(relativeTime('not-a-date')).toBe('not-a-date')
+  })
+})
+
+describe('task type wording', () => {
+  const task = (kind: string, stage: string, status = 'IN_PROGRESS'): TaskWorkflow =>
+    ({ ticket: { kind, status, stage } }) as unknown as TaskWorkflow
+
+  it('names the light kinds from the work entry instead of a generic development label', () => {
+    expect(taskTypeLabel(task('test-design', 'testing'))).toBe('测试设计')
+    expect(taskTypeLabel(task('change', 'analysis'))).toBe('变更分析')
+    expect(taskTypeLabel(task('test-run', 'testing'))).toBe('测试执行')
+    expect(taskTypeLabel(task('automation', 'development'))).toBe('自动化开发')
+    expect(taskTypeLabel(task('automation', 'testing'))).toBe('自动化验证')
+  })
+
+  it('keeps review wording ahead of the light kind name', () => {
+    expect(taskTypeLabel(task('test-design', 'testing', 'REVIEW'))).toBe('测试验收')
+  })
+})
+
+describe('task kind wording', () => {
+  it('covers every kind a work entry can hand off, so the draft card never shows the raw value', () => {
+    for (const kind of ['requirement', 'test-design', 'change', 'automation', 'test-run', 'feature']) {
+      expect(TASK_KIND_LABEL[kind], kind).toBeTruthy()
+    }
+    expect(TASK_KIND_LABEL['test-design']).toBe('测试设计')
+    expect(TASK_KIND_LABEL.automation).toBe('自动化测试')
   })
 })

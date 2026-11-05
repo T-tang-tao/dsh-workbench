@@ -76,6 +76,10 @@ export interface AgentContext {
   title?: string
   /** 工作入口 ID（工作任务页的入口卡）；只作上下文，不改变主控的计划权。 */
   entryId?: string
+  /** 工作入口声明的任务类型；缺省按 analysis 建单。 */
+  taskKind?: string
+  /** 工作入口声明的阶段范围；缺省 analysis → requirements，主控可在计划里调整。 */
+  taskStages?: string[]
 }
 export type HandoffMode = 'consult' | 'task'
 /** One page-to-Agent handoff; the page picks consult or the orchestrated task path. */
@@ -334,8 +338,8 @@ export async function dispatchHandoff(
       : {}),
     ...(context.moduleId ? { moduleId: context.moduleId } : {}),
     ...(context.expected.length > 0 ? { acceptance: context.expected.join('\n') } : {}),
-    kind: 'analysis',
-    stages: ['analysis', 'requirements'],
+    kind: context.taskKind ?? 'analysis',
+    stages: context.taskStages?.length ? context.taskStages : ['analysis', 'requirements'],
   })
   return { sessionId: receipt.sessionId, accepted: true, mode: 'task' }
 }

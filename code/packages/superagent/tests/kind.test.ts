@@ -21,6 +21,14 @@ describe('任务类型决定阶段模板', () => {
     expect(stagesFor('config')).toEqual(['analysis', 'development', 'testing', 'delivery'])
   })
 
+  it('工作入口的轻量类型只走必要阶段', () => {
+    expect(stagesFor('change')).toEqual(['analysis'])
+    expect(stagesFor('test-design')).toEqual(['analysis', 'testing'])
+    expect(stagesFor('test-run')).toEqual(['analysis', 'testing'])
+    expect(stagesFor('automation')).toEqual(['analysis', 'development', 'testing'])
+    expect(stagesFor('feature')).toEqual(['analysis', 'requirements', 'design', 'development', 'testing', 'delivery'])
+  })
+
   it('未知类型退回完整流程，不静默跳过阶段', () => {
     expect(stagesFor('whatever')).toHaveLength(6)
   })

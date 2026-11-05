@@ -136,7 +136,14 @@ links[]             {kind:'requirement'|'proposal'|'run'|'document'|'feedback'|'
 | `document` | 分析→需求→交付 | 文档撰写，需求阶段产出需求/文档正文并可被需求审核 |
 | `refactor` | 方案→开发→测试→交付 | 结构重构，跳过需求与分析 |
 | `config` | 分析→开发→测试→交付 | 配置变更，走轻量开发验证 |
+| `change` | 分析 | 代码变更分析：只判断影响范围，不进入需求与开发阶段 |
+| `test-design` | 分析→测试 | 测试设计：基于需求与产品文档产出可评审用例 |
+| `test-run` | 分析→测试 | 测试执行与分析：执行、归因、给质量结论，不改需求与代码 |
+| `automation` | 分析→开发→测试 | 自动化测试开发：按现有框架写脚本并本地验证 |
+| `feature` | 分析→需求→方案→开发→测试→交付 | 完整功能研发，与默认六阶段一致 |
 | 其他 | 全流程 | 未知类型按默认六阶段处理 |
+
+工作入口（项目·工作任务）只声明 `kind` 与默认阶段范围，随交接一起传给主控；主控仍可在计划里增删阶段、调整顺序，入口不锁死路径。
 
 调研类任务只走分析阶段是硬约束：需求阶段默认附带 `step-requirements-review`（16.1），其审核对象是「本次交付的需求 artifactId」。若让只读调研进入需求阶段，执行方无法产出需求资产，审核必然判 `NEEDS_FIX`，返工计数耗尽后只能 `BLOCK`（SA-20261104-008 真实运行即为此路径）。
 
@@ -665,7 +672,7 @@ config()
 - 容器宽度小于 1100px 时左栏收窄到 240px、隐藏顶部任务下拉，任务列表继续可见；小于 980px 时左栏 220px；小于 620px 才隐藏左栏并改用顶部任务下拉。小于 760px 时头部改两行（第一行标识与标题，第二行工具条整条换行），任务下拉占满剩余宽度、项目下拉限宽 118px，两个下拉都不许截断到只剩租户前缀。窄容器下中栏保留状态句、下一步、上下文条、阶段轨道和完整工作流图。
 - 面板顶部（常驻，可关闭）有一条三步引导：说目标 → 主控建单 → 你验收，附三个目标模板；关闭状态记在 `localStorage`，关闭后收成一行「说目标 → 主控建单 → 你验收」，页头「?」按钮可重新展开。
 - 左栏底部是可切换的自主模式开关；下方「项目策略」打开策略面板（自主模式、9 个自动化开关、4 个上限，保存即写 `project-policy:<projectId>` 并同步未结束 Ticket）。策略面板与任务详情里的计划步骤、审核记录共同构成自主化的可见面。
-- 措辞、状态色与时间格式只有一份来源 `packages/superagent/src/client/labels.ts`：`STAGE_LABEL`（design 统一叫「方案」）、`STATUS_LABEL`、`NODE_STATUS_LABEL`、`KIND_LABEL`、`REPORT_LABEL`、`statusClass()`、`statusPhrase()`、`time()`/`clock()`/`duration()`。页面不得再各写一份词表。
+- 措辞、状态色与时间格式只有一份来源 `packages/superagent/src/client/labels.ts`：`STAGE_LABEL`（design 统一叫「方案」）、`STATUS_LABEL`、`NODE_STATUS_LABEL`、`KIND_LABEL`、`TASK_KIND_LABEL`（草稿卡/任务卡共用，缺词会露出英文原值）、`REPORT_LABEL`、`statusClass()`、`statusPhrase()`、`taskTypeLabel()`、`time()`/`clock()`/`duration()`。页面不得再各写一份词表。
 - 阶段轨道与「最近发生」的取数逻辑在 `packages/superagent/src/client/model.ts`（`buildStageRail()`、`recentItems()`），折叠常量在 `packages/superagent/src/client/fold.ts`（`FOLD_AT`、`PREVIEW_CHARS`、`RECENT_MAX`）。
 - 视觉使用 DSH `--dsw-alias-*` token；控件高 30px、圆角 8px，卡片圆角 10px 并带 3px 状态条，正文 13px、元信息 12px。不新造大色块或渐变。
 

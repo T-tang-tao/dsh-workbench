@@ -10,7 +10,14 @@ describe('work entry cards', () => {
       expect(card.expected.length).toBeGreaterThan(0)
       expect(card.objective).toContain('{project}')
       expect(card.description.length).toBeGreaterThan(0)
+      // 每个入口都要说清自己是什么工作、默认走哪些阶段，不能都退化成 analysis。
+      expect(card.kind.length).toBeGreaterThan(0)
+      expect(card.stages[0]).toBe('analysis')
+      expect(card.stages.length).toBeGreaterThan(0)
     }
+    expect(entryCard('test-design')?.kind).toBe('test-design')
+    expect(entryCard('test-design')?.stages).toEqual(['analysis', 'testing'])
+    expect(entryCard('change-analysis')?.stages).toEqual(['analysis'])
   })
 
   it('looks up a card by id and rejects unknown ids', () => {
@@ -27,6 +34,8 @@ describe('work entry cards', () => {
     expect(context.preset).toBe('dev-workbench')
     expect(context.title).toBe('测试执行与分析')
     expect(context.objective).toBe('在「示例项目」执行测试并分析结果')
+    expect(context.taskKind).toBe('test-run')
+    expect(context.taskStages).toEqual(['analysis', 'testing'])
     expect(context.expected).toEqual([...card!.expected])
     expect(context.intent).toBe('回归登录用例')
     expect(context.env).toBe('staging')

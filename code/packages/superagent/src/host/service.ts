@@ -32,12 +32,15 @@ const ACTIVE_STATUSES: TicketStatus[] = ['ASSIGNED', 'IN_PROGRESS']
 const MAX_EVIDENCE_NOTE = 400
 
 export function stagesFor(kind: string): StageName[] {
-  if (kind === 'analysis') return ['analysis']
+  if (kind === 'analysis' || kind === 'change') return ['analysis']
   if (kind === 'bug' || kind === 'defect') return ['analysis', 'development', 'testing', 'delivery']
   if (kind === 'research') return ['analysis']
   if (kind === 'document') return ['analysis', 'requirements', 'delivery']
   if (kind === 'refactor') return ['design', 'development', 'testing', 'delivery']
   if (kind === 'config') return ['analysis', 'development', 'testing', 'delivery']
+  // 工作入口声明的轻量类型：只走这类工作真正需要的阶段，不套全流程。
+  if (kind === 'test-design' || kind === 'test-run') return ['analysis', 'testing']
+  if (kind === 'automation') return ['analysis', 'development', 'testing']
   return FULL_STAGES
 }
 
