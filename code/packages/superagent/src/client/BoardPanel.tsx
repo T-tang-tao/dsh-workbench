@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useSyncExternalStore } from 'react'
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type {
   AttachContextInput, Autonomy, NextAction, ProjectPolicy, StageName, TaskWorkflow, TicketStatus,
   WorkflowNode, WorkbenchContextItem,
@@ -11,25 +11,8 @@ import {
   KIND_LABEL, NODE_STATUS_LABEL, STAGE_LABEL, STATUS_LABEL, advanceHint, clock, duration, statusClass,
   statusPhrase, taskTypeLabel, time,
 } from './labels.ts'
-import { activeNodes, buildStageRail, recentItems, type StageSegment } from './model.ts'
+import { activeNodes, buildStageRail, recentItems, taskCardView, visibleTaskGroups, type StageSegment } from './model.ts'
 import { clip } from './fold.ts'
-
-type TaskGroupKey = 'review' | 'running' | 'blocked' | 'done'
-
-/** 待办分组：先「等你动」再「跑着」再「卡住」最后「已结束」，已完成默认折叠。 */
-function taskGroup(status: TicketStatus): TaskGroupKey {
-  if (['REVIEW', 'PAUSED'].includes(status)) return 'review'
-  if (['BLOCKED', 'FAILED'].includes(status)) return 'blocked'
-  if (['COMPLETED', 'CANCELLED'].includes(status)) return 'done'
-  return 'running'
-}
-
-const GROUPS: { key: TaskGroupKey; label: string }[] = [
-  { key: 'review', label: '待处理' },
-  { key: 'running', label: '进行中' },
-  { key: 'blocked', label: '阻塞' },
-  { key: 'done', label: '已完成' },
-]
 
 /** Right-side SuperAgent workspace: task list, current workflow and live context. */
 export function SuperagentBoard({ store, services, sessionId }: {
@@ -64,6 +47,16 @@ export function SuperagentBoard({ store, services, sessionId }: {
   const project = workflow?.project ?? snap.board?.project
     ?? snap.workspace?.projects.find(item => item.id === snap.projectId)
   const recent = task ? recentItems(task) : []
+  const [traceOpen, setTraceOpen] = useState(true)
+  const [guideKey, setGuideKey] = useState(0)
+  const mainRef = useRef<HTMLElement | null>(null)
+  const activeTicketId = task?.ticket.ticketId
+
+  // 切任务后回到顶部：上一张任务的滚动位置对下一张任务没有意义。
+  // 协作图保持用户当前的开合选择，不在切任务时替他决定。
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 })
+  }, [activeTicketId])
 
   if (!project) {
     return (
@@ -129,11 +122,12 @@ export function SuperagentBoard({ store, services, sessionId }: {
               ))}
             </select>
           )}
-          <select className="sa-select" value={project.id} onChange={event => switchProject(event.target.value)} aria-label="切换项目">
+          <select className="sa-select" value={project.id} onChange={event => switchProject(event.target.value)} aria-label="切换项目" title={project.name}>
             {(snap.workspace?.projects ?? []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
           <button className="sa-btn sa-write-btn" onClick={() => setComposer(true)}>＋ 写需求</button>
           <button className="sa-icon-btn" onClick={() => void store.refresh()} title="刷新" aria-label="刷新任务">↻</button>
+          <button className="sa-icon-btn" onClick={() => { try { window.localStorage.removeItem(GUIDE_KEY) } catch { /* 隐私模式忽略 */ } setGuideKey(key => key + 1) }} title="查看使用引导" aria-label="查看使用引导">?</button>
           <button className="sa-icon-btn" onClick={() => openConversation()} title="打开主控会话" aria-label="打开主控会话" disabled={!task && !workflow?.orchestratorSessionId}>◫</button>
         </div>
       </header>
@@ -141,7 +135,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
       {snap.error && <p className="sa-app-error">{snap.error}</p>}
       {snap.notice && <p className="sa-app-notice">{snap.notice}</p>}
 
-      <BoardGuide onOpenSession={() => openConversation()} onCompose={() => setComposer(true)} />
+      <BoardGuide key={guideKey} onOpenSession={() => openConversation()} onCompose={() => setComposer(true)} />
 
       <div className="sa-app-body">
         <aside className="sa-side">
@@ -156,7 +150,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
           </div>
         </aside>
 
-        <main className="sa-main">
+        <main className="sa-main" ref={mainRef}>
           {!task && (
             <div className="sa-app-empty">
               <strong>这个项目还没有任务</strong>
@@ -175,9 +169,9 @@ export function SuperagentBoard({ store, services, sessionId }: {
                   <span className={`sa-pill ${statusClass(task.ticket.status)}`}>{STATUS_LABEL[task.ticket.status]}</span>
                   {task.pendingApprovals > 0 && <span className="sa-pill warn">{task.pendingApprovals} 项待审批</span>}
                 </div>
+                <h1>{task.ticket.title}</h1>
                 <p className="sa-task-phrase">{statusPhrase(task.ticket.status, task.currentStageLabel, task.ticket.attempt)}</p>
                 {task.ticket.blockedReason && <p className="sa-task-blocked">{task.ticket.blockedReason}</p>}
-                <h1>{task.ticket.title}</h1>
                 <p className="sa-task-goal">{task.ticket.goal}</p>
                 <div className="sa-task-meta">
                   <span>{task.flowLabel}</span>
@@ -223,21 +217,6 @@ export function SuperagentBoard({ store, services, sessionId }: {
 
               <ContextStrip task={task} onProvide={() => setDrawer(true)} onRefresh={() => void store.refreshContext(task.ticket.ticketId)} />
 
-              <section className="sa-trace">
-                <header className="sa-section-head">
-                  <h3>Agent 协作</h3>
-                  <span>并行分支 · 仅显示有执行记录</span>
-                </header>
-                <WorkflowTree
-                  task={task}
-                  onOpen={node => {
-                    if (!node.sessionId) return
-                    services.openConversation(node.sessionId!)
-                  }}
-                  onSelect={() => setModal(task.ticket.ticketId)}
-                />
-              </section>
-
               <section className="sa-recent">
                 <header className="sa-section-head">
                   <h3>最近发生</h3>
@@ -261,6 +240,30 @@ export function SuperagentBoard({ store, services, sessionId }: {
                   <button className="sa-text-btn" onClick={() => openConversation(task)}>打开会话</button>
                   <button className="sa-text-btn" onClick={() => setModal(task.ticket.ticketId)}>完整记录</button>
                 </div>
+              </section>
+
+              <section className="sa-trace">
+                <header className="sa-section-head">
+                  <button
+                    type="button"
+                    className="sa-section-toggle"
+                    onClick={() => setTraceOpen(open => !open)}
+                    aria-expanded={traceOpen}
+                  >
+                    <span className="sa-section-title">Agent 协作</span>
+                    <span className="sa-section-hint">{traceOpen ? '收起' : '展开执行图'}</span>
+                  </button>
+                </header>
+                {traceOpen && (
+                  <WorkflowTree
+                    task={task}
+                    onOpen={node => {
+                      if (!node.sessionId) return
+                      services.openConversation(node.sessionId!)
+                    }}
+                    onSelect={() => setModal(task.ticket.ticketId)}
+                  />
+                )}
               </section>
             </>
           )}
@@ -288,6 +291,32 @@ export function SuperagentBoard({ store, services, sessionId }: {
         />
       )}
     </div>
+  )
+}
+
+/**
+ * 段内证据正文默认只占三行：这块宽度下一行约 40 字，超过就折叠，
+ * 避免一段长文把「下一步」挤出首屏。展开后仍受 clip 的 600 字上限保护。
+ */
+const SUMMARY_CLAMP_CHARS = 120
+
+function NodeSummary({ text }: { text: string }) {
+  const [open, setOpen] = useState(false)
+  const foldable = text.length > SUMMARY_CLAMP_CHARS
+  return (
+    <>
+      <p
+        className={`sa-step-node-summary ${foldable && !open ? 'clamped' : ''}`}
+        title={open ? undefined : text}
+      >
+        {open ? text : clip(text)}
+      </p>
+      {foldable && (
+        <button className="sa-text-btn sa-step-more" onClick={() => setOpen(value => !value)} aria-expanded={open}>
+          {open ? '收起' : '展开全文'}
+        </button>
+      )}
+    </>
   )
 }
 
@@ -350,7 +379,7 @@ function StageRail({ segments, passed, total, onOpen, onSelect }: {
                 {node.attempt ? <span>第 {node.attempt} 次</span> : null}
                 {node.metrics ? <span>{node.metrics.messages} 消息 · {node.metrics.toolCalls} 工具 · {duration(node.metrics.durationMs)}</span> : null}
               </div>
-              {node.summary && <p className="sa-step-node-summary" title={node.summary}>{clip(node.summary)}</p>}
+              {node.summary && <NodeSummary text={node.summary} />}
               {node.artifacts.length > 0 && (
                 <div className="sa-step-chips">
                   {node.artifacts.map(artifact => (
@@ -380,7 +409,14 @@ function BoardGuide({ onOpenSession, onCompose }: { onOpenSession: () => void; o
     try { return window.localStorage.getItem(GUIDE_KEY) === 'hidden' } catch { return false }
   })
   const [copied, setCopied] = useState('')
-  if (hidden) return null
+  if (hidden) {
+    return (
+      <p className="sa-guide-line">
+        <span>说目标 → 主控建单 → 你验收</span>
+        <button className="sa-text-btn" onClick={() => setHidden(false)}>展开引导</button>
+      </p>
+    )
+  }
 
   const dismiss = (): void => {
     setHidden(true)
@@ -435,10 +471,8 @@ function TaskList({ tasks, selected, onSelect }: {
 }) {
   const [query, setQuery] = useState('')
   const [doneOpen, setDoneOpen] = useState(false)
-  const keyword = query.trim().toLowerCase()
-  const matched = keyword
-    ? tasks.filter(task => `${task.ticket.title} ${task.ticket.ticketId} ${task.ticket.goal} ${taskTypeLabel(task)}`.toLowerCase().includes(keyword))
-    : tasks
+  const groups = visibleTaskGroups(tasks, query)
+  const matchedCount = groups.reduce((sum, group) => sum + group.items.length, 0)
 
   return (
     <div className="sa-tasklist-wrap">
@@ -452,9 +486,8 @@ function TaskList({ tasks, selected, onSelect }: {
         />
       </label>
       <nav className="sa-tasklist" aria-label="任务列表">
-        {GROUPS.map(group => {
-          const items = matched.filter(task => taskGroup(task.ticket.status) === group.key)
-          if (items.length === 0) return null
+        {groups.map(group => {
+          if (group.items.length === 0) return null
           // 已完成默认折叠，避免历史任务把待办挤下去。
           const collapsed = group.key === 'done' && !doneOpen
           return (
@@ -463,37 +496,45 @@ function TaskList({ tasks, selected, onSelect }: {
                 {group.key === 'done' ? (
                   <button className="sa-group-toggle" onClick={() => setDoneOpen(open => !open)} aria-expanded={doneOpen}>
                     <h4>{group.label}</h4>
-                    <span>{items.length}</span>
+                    <span>{group.items.length}</span>
                     <em>{doneOpen ? '收起' : '展开'}</em>
                   </button>
                 ) : (
-                  <><h4>{group.label}</h4><span>{items.length}</span></>
+                  <><h4>{group.label}</h4><span>{group.items.length}</span></>
                 )}
               </header>
-              {!collapsed && items.map(task => (
-                <button
-                  key={task.ticket.ticketId}
-                  className={`sa-taskcard ${task.ticket.ticketId === selected ? 'selected' : ''}`}
-                  data-status={group.key}
-                  onClick={() => onSelect(task)}
-                  title={`${task.ticket.ticketId} · ${task.ticket.title}`}
-                >
-                  <span className={`sa-taskrail ${statusClass(task.ticket.status)}`} />
-                  <span className="sa-taskcard-main">
-                    <strong>{task.ticket.title}</strong>
-                    <span className="sa-taskcard-sub">
-                      <span className="sa-type-tag">{taskTypeLabel(task)}</span>
-                      <span>{task.nextAction.label}</span>
-                      <em>{STAGE_LABEL[task.currentStage]} · {task.ticket.ticketId}</em>
+              {!collapsed && group.items.map(task => {
+                const card = taskCardView(task)
+                return (
+                  <button
+                    key={card.ticketId}
+                    className={`sa-taskcard ${card.ticketId === selected ? 'selected' : ''}`}
+                    data-status={group.key}
+                    aria-current={card.ticketId === selected ? 'true' : undefined}
+                    onClick={() => onSelect(task)}
+                    title={`${card.ticketId} · ${card.title}`}
+                  >
+                    <span className={`sa-taskrail ${statusClass(task.ticket.status)}`} />
+                    <span className="sa-taskcard-main">
+                      <strong>{card.title}</strong>
+                      <span className="sa-taskcard-sub">
+                        <span className="sa-type-tag">{card.type}</span>
+                        <time>{card.updated}</time>
+                      </span>
+                      {(card.action || card.stage) && (
+                        <span className="sa-taskcard-next">
+                          {card.action && <span className="sa-taskcard-action">{card.action}</span>}
+                          {card.stage && <em>{card.stage}</em>}
+                        </span>
+                      )}
                     </span>
-                  </span>
-                  <span className={`sa-dot ${statusClass(task.ticket.status)}`} />
-                </button>
-              ))}
+                  </button>
+                )
+              })}
             </section>
           )
         })}
-        {matched.length === 0 && (
+        {matchedCount === 0 && (
           <p className="sa-muted sa-tasklist-empty">
             {tasks.length === 0 ? '还没有任务' : `没有匹配「${query.trim()}」的任务`}
           </p>

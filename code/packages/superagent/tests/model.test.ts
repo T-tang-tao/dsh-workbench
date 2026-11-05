@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TaskWorkflow, WorkflowNode } from '../src/shared/api.ts'
-import { activeNodes, buildStageRail, recentItems } from '../src/client/model.ts'
+import { activeNodes, buildStageRail, recentItems, taskCardView, taskGroup, visibleTaskGroups } from '../src/client/model.ts'
 import { clip, isLong, PREVIEW_CHARS } from '../src/client/fold.ts'
 
 function node(overrides: Partial<WorkflowNode> & { nodeId: string }): WorkflowNode {
@@ -172,5 +172,82 @@ describe('fold', () => {
     expect(clip('   ')).toBe('')
     expect(isLong('a'.repeat(PREVIEW_CHARS))).toBe(false)
     expect(isLong('a'.repeat(PREVIEW_CHARS + 1))).toBe(true)
+  })
+})
+
+describe('taskGroup', () => {
+  it('把状态收成四组：待处理、进行中、阻塞、已完成', () => {
+    expect(taskGroup('REVIEW')).toBe('review')
+    expect(taskGroup('PAUSED')).toBe('review')
+    expect(taskGroup('BLOCKED')).toBe('blocked')
+    expect(taskGroup('FAILED')).toBe('blocked')
+    expect(taskGroup('COMPLETED')).toBe('done')
+    expect(taskGroup('CANCELLED')).toBe('done')
+    expect(taskGroup('READY')).toBe('running')
+    expect(taskGroup('IN_PROGRESS')).toBe('running')
+  })
+})
+
+describe('taskCardView', () => {
+  it('固定三层：标题、类型 + 相对时间、阶段', () => {
+    const card = taskCardView(task())
+    expect(card.ticketId).toBe('T-1')
+    expect(card.title).toBe('标题')
+    expect(card.stage).toBe('方案')
+    expect(card.updated).toMatch(/^\d{2}\/\d{2}$/)
+    expect(card.type.length).toBeGreaterThan(0)
+  })
+
+  it('下一步与类型同义时不再重复同一句话', () => {
+    const card = taskCardView(task())
+    const same = taskCardView(task({ nextAction: { ...task().nextAction, label: card.type } as TaskWorkflow['nextAction'] }))
+    expect(same.action).toBeUndefined()
+    const distinct = taskCardView(task({ nextAction: { ...task().nextAction, label: '去验收' } as TaskWorkflow['nextAction'] }))
+    expect(distinct.action).toBe('去验收')
+  })
+
+  it('语序颠倒的同义措辞也只保留动作', () => {
+    const review = taskCardView(task({
+      currentStage: 'analysis',
+      ticket: { ...task().ticket, status: 'REVIEW' } as TaskWorkflow['ticket'],
+      nextAction: { kind: 'review', label: '验收分析', detail: '' } as TaskWorkflow['nextAction'],
+    }))
+    expect(review.action).toBe('验收分析')
+    expect(review.stage).toBeUndefined()
+  })
+
+  it('动作里已经带了阶段词时只留下动作', () => {
+    const card = taskCardView(task({
+      currentStage: 'requirements',
+      nextAction: { kind: 'retry', label: '重试需求', detail: '' } as TaskWorkflow['nextAction'],
+    }))
+    expect(card.stage).toBeUndefined()
+  })
+})
+
+describe('visibleTaskGroups', () => {
+  const withStatus = (status: string, ticketId: string, title: string): TaskWorkflow => {
+    const base = task()
+    return { ...base, ticket: { ...base.ticket, ticketId, title, status } as TaskWorkflow['ticket'] }
+  }
+
+  it('没有关键词时按四组固定顺序返回，空组也保留', () => {
+    const groups = visibleTaskGroups([
+      withStatus('IN_PROGRESS', 'T-2', '进行二'),
+      withStatus('REVIEW', 'T-1', '评审一'),
+    ], '')
+    expect(groups.map(group => group.key)).toEqual(['review', 'running', 'blocked', 'done'])
+    expect(groups[0].items.map(item => item.ticket.ticketId)).toEqual(['T-1'])
+    expect(groups[1].items.map(item => item.ticket.ticketId)).toEqual(['T-2'])
+    expect(groups[2].items).toHaveLength(0)
+  })
+
+  it('按标题、ID 与目标过滤，空白关键词等于不过滤', () => {
+    const tasks = [withStatus('REVIEW', 'T-1', '评审一'), withStatus('IN_PROGRESS', 'T-2', '进行二')]
+    const byTitle = visibleTaskGroups(tasks, '评审')
+    expect(byTitle[0].items).toHaveLength(1)
+    expect(byTitle[0].items[0].ticket.ticketId).toBe('T-1')
+    expect(visibleTaskGroups(tasks, 't-2')[1].items).toHaveLength(1)
+    expect(visibleTaskGroups(tasks, '   ')[0].items).toHaveLength(1)
   })
 })

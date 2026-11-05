@@ -1,5 +1,5 @@
-import type { StageName, TaskWorkflow, WorkflowNode } from '../shared/api.ts'
-import { STAGE_LABEL, STAGE_ORDER, duration, statusClass } from './labels.ts'
+import type { StageName, TaskWorkflow, TicketStatus, WorkflowNode } from '../shared/api.ts'
+import { STAGE_LABEL, STAGE_ORDER, duration, relativeTime, statusClass, taskTypeLabel } from './labels.ts'
 import { RECENT_MAX, clip } from './fold.ts'
 
 /** 阶段轨道一段的状态色；与 labels.statusClass 的返回值同一套。 */
@@ -119,4 +119,79 @@ export function recentItems(task: TaskWorkflow): RecentItem[] {
   if (task.lastEvent) push(statusClass(task.lastEvent.type) as RailState, task.lastEvent.message, task.lastEvent.at)
 
   return items.slice(0, RECENT_MAX)
+}
+
+export type TaskGroupKey = 'review' | 'running' | 'blocked' | 'done'
+
+/** 待办分组：先「等你动」再「跑着」再「卡住」最后「已结束」，已完成默认折叠。 */
+export function taskGroup(status: TicketStatus): TaskGroupKey {
+  if (['REVIEW', 'PAUSED'].includes(status)) return 'review'
+  if (['BLOCKED', 'FAILED'].includes(status)) return 'blocked'
+  if (['COMPLETED', 'CANCELLED'].includes(status)) return 'done'
+  return 'running'
+}
+
+export const TASK_GROUPS: { key: TaskGroupKey; label: string }[] = [
+  { key: 'review', label: '待处理' },
+  { key: 'running', label: '进行中' },
+  { key: 'blocked', label: '阻塞' },
+  { key: 'done', label: '已完成' },
+]
+
+/**
+ * 任务卡固定三层：标题 / 类型 + 相对时间 / 下一步 + 阶段。
+ * 类型与下一步是同一措辞时只出现一次，避免「分析验收 · 验收分析 · 分析」三连重复。
+ */
+export interface TaskCardView {
+  ticketId: string
+  title: string
+  type: string
+  /** 与 type 相同时省略，卡片不再重复同一句话。 */
+  action?: string
+  /** 动作已经带了阶段词（如「重试需求」）时省略，避免第三行出现两次「需求」。 */
+  stage?: string
+  updated: string
+}
+
+export function taskCardView(task: TaskWorkflow): TaskCardView {
+  const type = taskTypeLabel(task)
+  const raw = (task.nextAction.label ?? '').trim()
+  const action = raw && !sameWording(raw, type) ? raw : undefined
+  const stage = STAGE_LABEL[task.currentStage]
+  // 第三行只承接一条信息：动作已经提到阶段（如「重试需求」）时就不再重复阶段。
+  const lead = action ?? type
+  return {
+    ticketId: task.ticket.ticketId,
+    title: task.ticket.title,
+    type,
+    action,
+    stage: stage && !lead.includes(stage) ? stage : undefined,
+    updated: relativeTime(task.ticket.updatedAt),
+  }
+}
+
+/** 「分析验收」与「验收分析」是同一句话换了语序，卡片上不必出现两遍。 */
+function sameWording(a: string, b: string): boolean {
+  if (!a || !b) return false
+  if (a === b) return true
+  return a.length === b.length && [...a].sort().join('') === [...b].sort().join('')
+}
+
+export interface TaskGroupView {
+  key: TaskGroupKey
+  label: string
+  items: TaskWorkflow[]
+}
+
+/** 搜索与分组是纯投影：看板只负责画，不再在组件里复制一份过滤逻辑。 */
+export function visibleTaskGroups(tasks: TaskWorkflow[], query: string): TaskGroupView[] {
+  const keyword = query.trim().toLowerCase()
+  const matched = keyword
+    ? tasks.filter(task => `${task.ticket.title} ${task.ticket.ticketId} ${task.ticket.goal} ${taskTypeLabel(task)}`.toLowerCase().includes(keyword))
+    : tasks
+  return TASK_GROUPS.map(group => ({
+    key: group.key,
+    label: group.label,
+    items: matched.filter(task => taskGroup(task.ticket.status) === group.key),
+  }))
 }

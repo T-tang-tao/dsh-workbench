@@ -77,7 +77,6 @@ export function TaskDraftCard({
   const [goal, setGoal] = useState(initialGoal)
   const [acceptance, setAcceptance] = useState(initialAcceptance)
   const [touched, setTouched] = useState(false)
-  const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [ticketId, setTicketId] = useState(() => storedTicket(callId))
@@ -90,7 +89,7 @@ export function TaskDraftCard({
     setAcceptance(initialAcceptance)
   }, [initialTitle, initialGoal, initialAcceptance, touched])
 
-  useEffect(() => { onDirtyChange?.(callId, touched || editing) }, [callId, editing, onDirtyChange, touched])
+  useEffect(() => { onDirtyChange?.(callId, touched) }, [callId, onDirtyChange, touched])
 
   useEffect(() => {
     if (ticketId) rememberTicket(callId, ticketId)
@@ -102,7 +101,6 @@ export function TaskDraftCard({
 
   const edit = (update: () => void): void => {
     setTouched(true)
-    setEditing(true)
     setError('')
     update()
   }
@@ -112,7 +110,6 @@ export function TaskDraftCard({
     setGoal(initialGoal)
     setAcceptance(initialAcceptance)
     setTouched(false)
-    setEditing(false)
     setError('')
   }
 
@@ -163,7 +160,6 @@ export function TaskDraftCard({
         setStarted(true)
       }
       store.notify(`已创建 ${ticket.ticketId} 并交给 Agent 执行`)
-      setEditing(false)
       onComplete?.(ticket.ticketId)
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause)
@@ -207,12 +203,10 @@ export function TaskDraftCard({
       </header>
 
       {complete ? (
-        <div className="sa-draft-body sa-draft-summary">
-          <h3>{title || '未命名需求'}</h3>
-          <p>{goal || '主控 Agent 还没有给出目标。'}</p>
-          <span className="sa-draft-count">{acceptanceLines.length} 条验收标准 · 项目 {projectId || '未指定'}</span>
-        </div>
-      ) : editing ? (
+        <p className="sa-draft-receipt">
+          {started ? `已创建 ${ticketId} 并交给 Agent 执行。` : `已创建 ${ticketId}。`}
+        </p>
+      ) : (
         <div className="sa-draft-fields">
           <label className="sa-field">
             <span>标题</span>
@@ -227,33 +221,19 @@ export function TaskDraftCard({
             <textarea value={acceptance} onChange={event => edit(() => setAcceptance(event.target.value))} rows={3} />
           </label>
         </div>
-      ) : (
-        <div className="sa-draft-body sa-draft-summary">
-          <h3>{title || '未命名需求'}</h3>
-          <p>{goal || '主控 Agent 还没有给出目标。'}</p>
-          <span className="sa-draft-count">{acceptanceLines.length} 条验收标准 · 项目 {projectId || '未指定'}</span>
-        </div>
       )}
 
       <footer className="sa-draft-foot">
         {complete ? (
           <>
-            <span className="sa-draft-done">
-              {started ? `已创建 ${ticketId} 并交给 Agent 执行。` : `已创建 ${ticketId}。`}
-            </span>
             <span className="sa-draft-spacer" />
             <button className="sa-btn" onClick={() => onView?.(ticketId)}>查看任务</button>
             <button className="sa-btn ghost" onClick={() => onDismiss?.(callId)}>关闭</button>
           </>
         ) : (
           <>
-            <span className="sa-draft-hint">
-              {editing ? '改完可直接交给 Agent；修改只影响这张卡。' : '先看一眼，确认或修改后再交给 Agent。'}
-            </span>
+            <span className="sa-draft-hint">改动只影响这张卡；提交后按草稿生成任务。</span>
             <span className="sa-draft-spacer" />
-            {editing
-              ? <button className="sa-btn ghost" onClick={() => setEditing(false)} disabled={busy}>完成修改</button>
-              : <button className="sa-btn ghost" onClick={() => setEditing(true)} disabled={busy}>修改</button>}
             {touched && <button className="sa-btn ghost" onClick={reset} disabled={busy}>撤销</button>}
             <button className="sa-btn primary" onClick={() => void execute()} disabled={busy || !draftReady}>
               {busy ? '正在创建并启动…' : '保存并交给 Agent 执行'}

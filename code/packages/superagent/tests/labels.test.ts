@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  STAGE_LABEL, STAGE_ORDER, STATUS_LABEL, clock, duration, statusClass, statusPhrase, time,
+  STAGE_LABEL, STAGE_ORDER, STATUS_LABEL, clock, duration, relativeTime, statusClass, statusPhrase, time,
 } from '../src/client/labels.ts'
 
 describe('stage wording', () => {
@@ -81,5 +81,24 @@ describe('duration', () => {
     expect(duration(5_000)).toBe('5s')
     expect(duration(120_000)).toBe('2m')
     expect(duration(3_600_000)).toBe('1h')
+  })
+})
+
+describe('relativeTime', () => {
+  const ago = (ms: number): string => new Date(Date.now() - ms).toISOString()
+
+  it('刚发生说刚刚，一小时内说分钟', () => {
+    expect(relativeTime(ago(5_000))).toBe('刚刚')
+    expect(relativeTime(ago(12 * 60_000))).toBe('12 分钟前')
+  })
+
+  it('当天说小时，隔天回落到月-日', () => {
+    expect(relativeTime(ago(3 * 3_600_000))).toBe('3 小时前')
+    expect(relativeTime(ago(3 * 86_400_000))).toMatch(/^\d{2}\/\d{2}$/)
+  })
+
+  it('缺值给短横线，非法值原样返回', () => {
+    expect(relativeTime(undefined)).toBe('—')
+    expect(relativeTime('not-a-date')).toBe('not-a-date')
   })
 })

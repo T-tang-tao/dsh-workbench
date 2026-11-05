@@ -101,9 +101,8 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
               去验收
             </button>
           )}
-          {ticket.status === 'PAUSED' && <button className="sa-btn" onClick={() => act('resume')}>恢复</button>}
+          {ticket.status === 'PAUSED' && <button className="sa-btn primary" onClick={() => act('resume')}>恢复</button>}
           {['ASSIGNED', 'IN_PROGRESS'].includes(ticket.status) && <button className="sa-btn" onClick={() => act('pause')}>暂停</button>}
-          {!['COMPLETED', 'FAILED', 'CANCELLED'].includes(ticket.status) && <button className="sa-btn danger" onClick={() => act('cancel')}>取消</button>}
         </div>
       </header>
 
@@ -181,12 +180,26 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
       {ticket.status === 'REVIEW' && (
         <section className="sa-block sa-decide">
           <h3>验收决策</h3>
-          <input className="sa-input" value={decisionNote} onChange={event => setDecisionNote(event.target.value)} placeholder="验收备注（可选）" />
+          <input className="sa-input" value={decisionNote} onChange={event => setDecisionNote(event.target.value)} placeholder="验收备注（退回 / 不通过时必填）" />
           <div className="sa-row">
             <button className="sa-btn primary" onClick={() => void store.decide(ticket.ticketId, 'PASS', decisionNote)}>通过</button>
             <button className="sa-btn" onClick={() => void store.decide(ticket.ticketId, 'NEEDS_REVIEW', decisionNote)}>需要人工复核</button>
-            <button className="sa-btn" onClick={() => void store.decide(ticket.ticketId, 'INCOMPLETE', decisionNote)}>不完整，退回</button>
-            <button className="sa-btn danger" onClick={() => void store.decide(ticket.ticketId, 'FAIL', decisionNote)}>不通过</button>
+            <button
+              className="sa-btn"
+              disabled={!decisionNote.trim()}
+              title={decisionNote.trim() ? undefined : '退回前请写清缺什么，执行方才能按备注返工'}
+              onClick={() => void store.decide(ticket.ticketId, 'INCOMPLETE', decisionNote)}
+            >
+              不完整，退回
+            </button>
+            <button
+              className="sa-btn danger"
+              disabled={!decisionNote.trim()}
+              title={decisionNote.trim() ? undefined : '不通过前请写清原因，执行方才能按备注返工'}
+              onClick={() => void store.decide(ticket.ticketId, 'FAIL', decisionNote)}
+            >
+              不通过
+            </button>
           </div>
         </section>
       )}
@@ -213,6 +226,7 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
           <div className="sa-row">
             <input className="sa-input" value={failReason} onChange={event => setFailReason(event.target.value)} placeholder="失败原因（必填）" />
             <button className="sa-btn danger" disabled={!failReason.trim()} onClick={() => void store.fail(ticket.ticketId, failReason.trim())}>标记失败</button>
+            <button className="sa-btn" onClick={() => void store.action('cancel', ticket.ticketId)}>取消任务</button>
           </div>
         </section>
       )}
@@ -394,11 +408,12 @@ function Permissions({ policy, mandates, approvals }: { policy?: PolicyView; man
   )
 }
 
+/** 事件不变量：完整事件流，最新在上——排障时先看最后发生了什么。 */
 function Events({ events }: { events: EventView[] }) {
   return (
     <div className="sa-pane">
       <ul className="sa-events">
-        {events.map(event => <li key={event.eventId}><span>{time(event.at)}</span> <code>{event.type}</code> {event.message}</li>)}
+        {[...events].reverse().map(event => <li key={event.eventId}><span>{time(event.at)}</span> <code>{event.type}</code> {event.message}</li>)}
       </ul>
     </div>
   )

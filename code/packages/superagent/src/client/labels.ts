@@ -87,6 +87,24 @@ export function duration(value?: number): string {
   return minutes < 60 ? `${minutes}m` : `${Math.round(minutes / 60)}h`
 }
 
+/**
+ * 任务卡只给相对时间：列表里不需要精确到秒，用户只需要判断「这条是不是刚动过」。
+ * 超过一天回落到「MM-DD」，与看板其它时间格式保持同一粒度。
+ */
+export function relativeTime(value?: string): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const diff = Date.now() - date.getTime()
+  if (diff < 0) return format(value, { month: '2-digit', day: '2-digit' })
+  const minutes = Math.floor(diff / 60000)
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${minutes} 分钟前`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} 小时前`
+  return format(value, { month: '2-digit', day: '2-digit' })
+}
+
 const STATUS_PHRASE: Record<TicketStatus, (stage: string, attempt: number) => string> = {
   CREATED: () => '主控 Agent 已登记任务，等待拆解',
   PLANNING: stage => `主控 Agent 正在拆解目标，接下来是${stage}`,

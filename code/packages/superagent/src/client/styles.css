@@ -382,7 +382,7 @@
 .sa-app-tools { display: flex; align-items: center; gap: 6px; flex: none; }
 
 .sa-hub .sa-select {
-  max-width: 168px;
+  max-width: 200px;
   height: 30px;
   padding: 0 26px 0 9px;
   border: 1px solid var(--sa-line);
@@ -502,12 +502,12 @@
 .sa-taskcard {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
+  gap: 0;
   width: 100%;
   margin-bottom: 6px;
-  padding: 9px 10px 9px 13px;
+  padding: 8px 10px 8px 13px;
   border: 1px solid var(--sa-line);
   border-radius: 10px;
   background: var(--sa-bg);
@@ -556,6 +556,27 @@
 .sa-taskcard-sub { display: flex; align-items: center; gap: 6px; color: var(--sa-tert); font-size: 11px; line-height: 16px; }
 .sa-taskcard-sub > span { color: var(--sa-sub); }
 .sa-taskcard-sub em { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; }
+.sa-taskcard-sub time { color: var(--sa-tert); font-variant-numeric: tabular-nums; }
+/* 第三行只放「下一步该做什么 + 阶段」，同义信息不重复占行。 */
+.sa-taskcard-next {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--sa-sub);
+}
+.sa-taskcard-action {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--sa-accent);
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sa-taskcard-next > em { flex: none; margin-left: auto; color: var(--sa-tert); font-style: normal; }
+.sa-taskcard[aria-current='true'] .sa-taskrail { width: 4px; }
 
 .sa-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--sa-tert); }
 .sa-dot.ok { background: var(--sa-ok); }
@@ -864,6 +885,31 @@
 .sa-step-node-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; color: var(--sa-sub); font-size: 11px; line-height: 16px; }
 .sa-step-node-head strong { color: var(--sa-text); font-size: 12px; }
 .sa-step-node-summary { margin: 4px 0 0; color: var(--sa-sub); font-size: 11px; line-height: 16px; }
+/* 段内正文默认 3 行：这块宽度一行约 40 字，先给结论，长文让用户自己展开。 */
+.sa-step-node-summary.clamped {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.sa-step-more { margin-top: 2px; font-size: 11px; }
+/* 区块标题本身就是折叠开关：标题 + 一句提示，收起后不占执行图的高度。 */
+.sa-section-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sa-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sa-section-title { font-size: 12px; font-weight: 600; }
+.sa-section-hint { color: var(--sa-tert); font-size: 11px; font-weight: 450; }
 .sa-step-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .sa-step-actions { display: flex; gap: 12px; margin-top: 6px; }
 
@@ -896,13 +942,24 @@
 }
 .sa-template:hover { color: var(--sa-text); border-color: var(--sa-accent); }
 .sa-guide-copied { color: var(--sa-ok); font-size: 11px; }
+/* 引导收起后只留一行，避免常驻占据首屏；页头 ? 可重新展开。 */
+.sa-guide-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 2px 2px 0;
+  color: var(--sa-tert);
+  font-size: 11px;
+}
+.sa-guide-line .sa-text-btn { flex: none; font-size: 11px; }
 
 .sa-recent-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
 
 @container sa (max-width: 1100px) {
   .sa-app-body { grid-template-columns: 240px minmax(0, 1fr); }
   .sa-hub .sa-task-select { display: none; max-width: 200px; }
-  .sa-app-tools .sa-select { max-width: 132px; }
+  .sa-app-tools .sa-select { max-width: 140px; }
   .sa-app-tools { min-width: 0; }
   .sa-app-title p { display: none; }
   .sa-main { padding: 16px 20px 26px; }}
@@ -923,7 +980,7 @@
   .sa-app-head { padding: 8px 10px; min-height: 50px; flex-wrap: wrap; row-gap: 8px; }
   .sa-app-title { flex: 1 1 auto; }
   .sa-app-tools { flex: 1 1 100%; min-width: 0; }
-  .sa-hub .sa-app-tools > .sa-select:not(.sa-task-select) { flex: 0 0 auto; max-width: 118px; }
+  .sa-hub .sa-app-tools > .sa-select:not(.sa-task-select) { flex: 0 0 auto; max-width: 140px; }
   .sa-hub .sa-task-select { flex: 1 1 auto; min-width: 0; max-width: none; }}
 
 /* ---------- agent graph ---------- */
@@ -1205,6 +1262,7 @@
 .sa-draft-card.pending { padding: 10px 12px; color: var(--sa-tert); font-size: 12px; }
 .sa-draft-card.failed { border-left-color: var(--sa-bad); padding: 10px 12px; color: var(--sa-bad); font-size: 12px; }
 .sa-draft-card.done { border-left-color: var(--sa-ok, #2f9e6b); }
+.sa-draft-receipt { margin: 0; color: var(--sa-ok, #2f9e6b); font-size: 12px; line-height: 18px; }
 .sa-draft-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .sa-draft-kicker { color: var(--sa-accent); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
 .sa-draft-type { padding: 1px 6px; border: 1px solid var(--sa-line); border-radius: 4px; color: var(--sa-text); font-size: 10px; }
