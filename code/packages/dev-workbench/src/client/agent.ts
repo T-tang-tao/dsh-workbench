@@ -127,6 +127,8 @@ export type AgentServices = Pick<Context, 'workspaces' | 'sessions' | 'uiWorkspa
   superagentHandoff?: SuperagentTaskHandoff
   /** Read-only task cards for the project work page; absent means show a hint instead. */
   superagentProject?: SuperagentProjectService
+  /** Binds the feedback workflow board to the created session; absent means plain handoff. */
+  bindFeedbackWorkflow?: (context: AgentContext, sessionId: string) => Promise<void>
 }
 export interface AgentReceipt { sessionId: string; accepted: true; mode?: HandoffMode }
 
@@ -136,7 +138,8 @@ export function buildAgentPrompt(context: AgentContext): string {
       '开发工作台 · 交接给主控 Agent',
       `项目：${context.projectId}`,
       `标题：${context.title || context.objective}`,
-      context.entryId ? `工作入口：${context.entryId}` : '',      context.moduleId ? `目标模块：${context.moduleId}` : '目标模块：未指定，由你读模块索引后判断归属',
+      context.entryId ? `工作入口：${context.entryId}` : '',
+      context.moduleId ? `目标模块：${context.moduleId}` : '目标模块：未指定，由你读模块索引后判断归属',
       context.feedbackId ? `来源反馈：${context.feedbackId}` : '',
       context.intent ? `用户原话（不得改写）：\n${context.intent}` : '',
       `任务目标：${context.objective}`,
@@ -274,7 +277,7 @@ export function buildAgentPrompt(context: AgentContext): string {
       : '资产直接写回该外部工作区，保留来源和稳定 ID；运行使用共享 TestWorkbench 工具或参数化 CLI，不要求或生成 run.yaml。精确参数实例按完整 nodeid 执行。',
     context.preset === 'requirement-engineer'
       ? ''
-      : '允许静态检查和 pytest 用例收集。代码变更引起的脚本更新必须关联工程师已审阅的版本测试计划；普通需求追踪中新建或完善自动化资产，需基于已评审的功能用例，并交工程师审阅自动化实现。代码影响分析、计划生成和脚本修改都不能自动触发正式测试；正式测试由工程师在工作台手动启动。',
+      : '允许静态检查和 pytest 用例收集。验收点的单元测试由 Agent 自行编写并执行，无需用户审核，也不依赖人工功能用例。独立的人工功能用例按看板选项决定。代码变更引起的测试脚本更新遵循已审阅的版本测试计划；正式测试由工程师在工作台手动启动。',
     context.preset === 'requirement-engineer' && context.devTasks
       ? '遵循 DSH 原生权限与当前对话约束；信息不足不能凭推测写成任务，无法判定的写成待确认。完成后列出任务行、来源方案与仍待确认的问题，提醒刷新工作台资产。'
       : context.preset === 'requirement-engineer'
@@ -289,10 +292,14 @@ export async function dispatchAgentTask(services: AgentServices, context: AgentC
   // 会话工作目录 = 项目根目录：Agent 同时看到 code/ 与 workspace/，资产路径仍相对 workspace/。
   const workspace = await services.workspaces.create({ path: context.projectRoot || context.workspaceRoot })
   const sessionId = await services.sessions.create({ workspaceId: workspace.workspaceId, agentPreset: context.preset ?? DEFAULT_AGENT_PRESET })
+  if (services.bindFeedbackWorkflow) await services.bindFeedbackWorkflow(context, String(sessionId))
   type SessionTarget = Parameters<AgentServices['sessions']['using']>[0]
   const target = sessionId as SessionTarget
+  const workflowContext = services.bindFeedbackWorkflow
+    ? `\n\n推进看板会话 ID：${String(sessionId)}。先调用 dsh_dev_get_feedback_workflow，request 传入 workspaceRoot 和此 sessionId；更新时调用 dsh_dev_update_feedback_workflow，request 传入 workspaceRoot、projectId、workflowId、expectedRevision、stage、draft、summary，并在每次更新前读取最新版本。验收点单元测试由 Agent 自行编写执行，不要求用户审核；独立功能用例按看板选项决定。`
+    : ''
   await services.sessions.using(target, { source: 'testWorkbenchTask' }, async reference => {
-    const result = await reference.binding.session.prompt([{ type: 'text', text: prompt }], 'queue')
+    const result = await reference.binding.session.prompt([{ type: 'text', text: prompt + workflowContext }], 'queue')
     if (!result.ok) throw new Error(result.error.message)
     services.uiWorkspace.openSession(target)
   })

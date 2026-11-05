@@ -83,6 +83,11 @@ describe('requirement task payload', () => {
     expect(task.sources).toEqual(['用户 2026-10-23 口头确认'])
     expect(requirementTask({ ...base, mode: 'create' }).sources).toEqual([])
   })
+  it('preserves feedback identity and requires review before writing', () => {
+    const task = requirementTask({ ...base, mode: 'create', feedbackId: 'FB-001' })
+    expect(task.feedbackId).toBe('FB-001')
+    expect(task.expected.join(' ')).toContain('第一轮只提交草稿供审阅，不写需求资产')
+  })
   it('documents the minimum intent length used by the form', () => {
     expect(REQUIREMENT_INTENT_MIN).toBe(10)
   })

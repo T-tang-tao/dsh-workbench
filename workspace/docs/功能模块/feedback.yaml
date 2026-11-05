@@ -2454,3 +2454,22 @@ feedback:
   source: 用户反馈
   linked_requirement_id: ''
   created: '2026-11-03'
+- feedback_id: FB-20261102-002
+  title: 反馈交给 Agent 后在会话右栏持续推进需求到验证
+  description: 问题反馈交给 Agent 后，希望在原生对话右侧显示类似项目初始化草稿的流程看板，同步展示需求草稿、评审、方案、开发和验证状态，并支持通过、Agent 审阅、修改和继续推进。需求启用须由用户明确通过；独立功能用例可选，适用的验收点单元测试由
+    Agent 编写和执行，无需用户审核测试代码。
+  module: 项目管理/需求管理
+  severity: medium
+  status: open
+  source: 用户使用反馈
+  linked_requirement_id: ''
+  created: '2026-11-02'
+- feedback_id: FB-20261102-003
+  title: 一个测试问题
+  description: 一个测试问题  只是验证看板流程
+  module: ''
+  severity: medium
+  status: open
+  source: ''
+  linked_requirement_id: ''
+  created: '2026-11-02'

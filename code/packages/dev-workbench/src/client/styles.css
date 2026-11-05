@@ -1,3 +1,18 @@
+.twb-workflow { padding: 16px; overflow-y: auto; height: 100%; }
+.twb-workflow header h2 { margin: 0; font-size: 17px; }
+.twb-workflow header p { margin: 3px 0 12px; color: var(--twb-muted); }
+.twb-workflow-assets { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--twb-muted); }
+.twb-workflow-option { display: flex; align-items: center; gap: 7px; padding: 12px 0; }
+.twb-workflow-stage { border-top: 1px solid var(--twb-border); padding: 12px 0; }
+.twb-workflow-stage-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.twb-workflow-stage-head h3 { margin: 0; font-size: 14px; }
+.twb-workflow-stage-head span { color: var(--twb-muted); font-size: 12px; }
+.twb-workflow-stage p { margin: 6px 0; }
+.twb-workflow-draft { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
+.twb-workflow-actions, .twb-workflow-edit > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.twb-workflow button { display: inline-flex; align-items: center; gap: 4px; }
+.twb-workflow-edit textarea { width: 100%; min-height: 80px; box-sizing: border-box; margin-top: 8px; }
+
 .twb {
   --twb-bg: var(--dsw-alias-bg-base, #f7f8fb);
   --twb-panel: var(--dsw-alias-bg-layer-1, #fff);

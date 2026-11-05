@@ -110,6 +110,19 @@ export interface FeedbackWrite {
 export interface FeedbackUpdate {
   projectId: string; feedbackId: string; status: string; linkedRequirementId?: string
 }
+export type FeedbackWorkflowStage = 'requirement' | 'proposal' | 'development' | 'functionalCases' | 'verification'
+export interface FeedbackWorkflowStageView { draft: string; draftRevision: number; approvedRevision: number | null; summary: string }
+export interface FeedbackWorkflowBinding { workspaceRoot: string; projectId: string; feedbackId?: string; requirementId?: string; sessionId: string; workflowId?: string; expectedRevision?: number }
+export interface FeedbackWorkflowLookup { workspaceRoot: string; sessionId?: string; projectId?: string; workflowId?: string; feedbackId?: string; requirementId?: string }
+export interface FeedbackWorkflowUpdate { workspaceRoot: string; projectId: string; feedbackId?: string; workflowId?: string; expectedRevision: number; stage: FeedbackWorkflowStage; draft: string; summary: string }
+export interface FeedbackWorkflowApproval extends FeedbackWorkflowBinding { expectedRevision: number; stage: 'requirement' | 'proposal'; draftRevision: number }
+export interface FeedbackWorkflowOptions extends FeedbackWorkflowBinding { expectedRevision: number; functionalCases: boolean }
+export interface FeedbackWorkflowView extends FeedbackWorkflowBinding {
+  feedbackId: string; workflowId: string; sessionIds: string[]; requirementId: string
+  revision: number; functionalCases: boolean
+  stages: { requirement: FeedbackWorkflowStageView; proposal: FeedbackWorkflowStageView; development: FeedbackWorkflowStageView; functionalCases: FeedbackWorkflowStageView; verification: FeedbackWorkflowStageView }
+  assets: { available: boolean; error: string; feedback: FeedbackRow | null; requirement: RequirementRow | null; proposals: ProposalRow[] }
+}
 /** 方案审阅：agent 针对需求或反馈给出的实施方案（新增模块 / 迭代），不进入覆盖率分母。 */
 export interface ProposalRow {
   id: string; title: string; description: string; module: string; kind: string; status: string

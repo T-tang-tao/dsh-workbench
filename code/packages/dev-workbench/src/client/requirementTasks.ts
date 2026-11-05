@@ -147,14 +147,18 @@ export function requirementTask(input: RequirementTaskInput): Pick<AgentContext,
   }
   return {
     ...base,
-    objective: '把用户意图写成一条新需求，登记到 requirements.yaml 与对应模块 README',
+    objective: '把用户意图起草成一条新需求，供用户审阅后登记',
     expected: [
       '先读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID，再确认模块归属与是否重复',
       ...(input.moduleId ? [] : ['目标模块由页面留空：按模块索引与现有需求判断归属，不得要求用户先补模块；草稿写明归属依据，多个模块都成立时把候选交给用户确认']),
       `按用户意图写正文与 AC，不改写用户意图原意；${moduleHint}`,
-      '台账新增 status: draft 条目，并在 changes 追加一条 created 记录',
+      '第一轮只提交草稿供审阅，不写需求资产；用户确认后再新增 status: draft 条目，并在 changes 追加一条 created 记录',
       '信息不足时先问 3–5 个关键问题；不确定的内容写入待确认并标明责任方',
-      ...(input.feedbackId ? [`本需求来源于 Issue ${input.feedbackId}，需求背景需引用该 Issue，不得凭空捏造或简化问题内容`] : []),
+      ...(input.feedbackId ? [
+        `本需求来源于 Issue（使用反馈）${input.feedbackId}，需求背景需引用该 Issue，不得凭空捏造或简化问题内容`,
+        '这是绑定当前会话的持续推进看板：先调用 dsh_dev_get_feedback_workflow 读取当前状态；每次形成或修改需求、方案、开发、验证的草稿时，调用 dsh_dev_update_feedback_workflow 更新对应阶段的 draft 和 summary，使用最新 expectedRevision。冲突时重新读取再更新。',
+        '需求与方案草稿必须等待用户在看板通过当前版本后再落盘或推进；不得自行批准。根据看板 functionalCases 选项决定是否编写独立功能用例。验收点的单元测试由你编写和执行，无需用户审核。资产状态以工作台真实资产为准，不得伪称落库或完成。',
+      ] : []),
       '完成后运行审计与需求机检，errors 为空且无 FAIL 才报告完成',
     ],
   }

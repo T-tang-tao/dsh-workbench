@@ -16,6 +16,9 @@ import { domains, domainDefinition, domainOf, firstSection, legacyPanels, legacy
 import type { WorkbenchConfig } from './modules/ConnectionSettings.js'
 import { ProjectInitPanel } from './modules/ProjectInitPanel.js'
 import type { SuperagentProjectService, SuperagentTaskHandoff } from './agent.js'
+import { FeedbackWorkflowPanel } from './modules/FeedbackWorkflowPanel.js'
+import { value } from './api.js'
+import type { AgentContext } from './agent.js'
 import styles from './styles.css'
 
 /** The namespace is mounted before its own dependency scope can activate. */
@@ -44,6 +47,7 @@ export function apply(ctx: Context): void {
       store.setSection(section)
       scoped.layout.selectPanel(domain.key as PanelKey)
     }
+    let openFeedbackTab: ((sessionId: string) => void) | undefined
     const agentServices = {
       workspaces: scoped.workspaces,
       sessions: scoped.sessions,
@@ -66,6 +70,16 @@ export function apply(ctx: Context): void {
         } catch {
           return undefined
         }
+      },
+      bindFeedbackWorkflow: async (context: AgentContext, sessionId: string) => {
+        const requirementIds = [...new Set([...(context.requirementIds || []), ...(context.linkedRequirementIds || [])])]
+        const requirementId = requirementIds.length === 1 ? requirementIds[0] : undefined
+        const byFeedback = context.feedbackId ? await value(api.getFeedbackWorkflow({ workspaceRoot: context.workspaceRoot, projectId: context.projectId, feedbackId: context.feedbackId })) : null
+        const byRequirement = requirementId ? await value(api.getFeedbackWorkflow({ workspaceRoot: context.workspaceRoot, projectId: context.projectId, requirementId })) : null
+        if (byFeedback && byRequirement && byFeedback.workflowId !== byRequirement.workflowId) throw new Error('反馈与需求关联到不同流程，请先核对。')
+        const existing = byFeedback || byRequirement
+        await value(api.bindFeedbackWorkflow({ workspaceRoot: context.workspaceRoot, projectId: context.projectId, feedbackId: context.feedbackId, requirementId, sessionId, workflowId: existing?.workflowId, expectedRevision: existing?.revision }))
+        openFeedbackTab?.(sessionId)
       },
     }
     const projectInitTabId = '@dev-dsh/workbench/project-init'
@@ -92,6 +106,26 @@ export function apply(ctx: Context): void {
         }
         attempt(14)
       }
+      const feedbackTabId = '@dev-dsh/workbench/feedback-workflow'
+      const feedbackTabKind = 'dev-workbench-feedback-workflow'
+      openFeedbackTab = sessionId => {
+        const target = sessionId as SessionTarget
+        const attempt = (remaining: number) => {
+          try {
+            if (right.sidebarRight.mounted.getSnapshot() === target) {
+              right.sidebarRight.openTab(feedbackTabKind)
+              if (right.sidebarRight.tabsIn(target).some(tab => tab.kind === feedbackTabKind)) return
+            }
+          } catch (error) {
+            console.debug('dev-workbench: feedback tab not ready', { sessionId, error })
+          }
+          if (remaining > 0) window.setTimeout(() => attempt(remaining - 1), 200)
+        }
+        attempt(14)
+      }
+      right.effect(() => () => { openFeedbackTab = undefined })
+      right.effect(() => right.sidebarRightTabs.register({ id: feedbackTabId, kind: feedbackTabKind, priority: 'extension', title: () => '推进看板' }), 'dev-workbench: feedback workflow tab')
+      right.slots.inject('sidebar.right.pane.tab', () => right.slots.register({ name: 'sidebar.right.pane.tab', key: feedbackTabId, inject: sessionId => ({ sessionId: String(sessionId) }) }, ({ sessionId }) => React.createElement(FeedbackWorkflowPanel, { api, store, services: agentServices, sessionId })))
       store.setProjectInitOpener(openProjectInitTab)
       right.effect(() => right.sidebarRightTabs.register({
         id: projectInitTabId,

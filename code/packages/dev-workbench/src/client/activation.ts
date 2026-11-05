@@ -1,11 +1,11 @@
 import type { RequirementRow } from '../shared/api.js'
 import { requirementCoverage } from './projections.js'
 
-/** 质量门禁把 high / critical 风险且零覆盖的纳入分母记录视为失败（runtime/workbench/catalog.py 的 high_risk_zero_coverage）。 */
+/** 高风险需求零覆盖时要求用户确认风险，但不强制编写人工功能用例。 */
 const BLOCKING_RISKS = new Set(['high', 'critical'])
 
 export interface ActivationGate {
-  /** true 表示启用后质量门禁必然失败，必须工程师显式确认才能继续。 */
+  /** true 表示高风险零覆盖，需要工程师显式确认后继续。 */
   blocking: boolean
   message: string
 }
@@ -20,10 +20,10 @@ export function activationCoverageGate(requirement: RequirementRow): ActivationG
   if (requirementCoverage(requirement).linked) return null
   if (BLOCKING_RISKS.has(requirement.risk)) return {
     blocking: true,
-    message: '该需求没有任何关联用例：启用后它会进入覆盖率分母，高风险零覆盖会让项目质量门禁直接 FAIL。建议先写功能用例，再评审启用。',
+    message: '该需求没有任何关联用例：启用后它会进入覆盖率分母。高风险需求尚无关联功能用例，请确认风险；功能用例是可选的。',
   }
   return {
     blocking: false,
-    message: '该需求没有任何关联用例：启用后覆盖率为 0，风险级别不高，不会触发高风险零覆盖门禁。',
+    message: '该需求没有任何关联用例：启用后覆盖率为 0；功能用例是可选的。',
   }
 }

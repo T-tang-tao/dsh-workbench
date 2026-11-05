@@ -15,6 +15,10 @@ import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckVie
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.ts'
 import { command, collectArgs, runCommand } from './command.ts'
 import type { RuntimeConfig } from './command.ts'
+import { FeedbackWorkflows, feedbackWorkflowDomain, updateStage } from './feedback-workflow.ts'
+import type { WorkflowRecord } from './feedback-workflow.ts'
+import { callerSessionId } from './call-session.ts'
+import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowUpdate, FeedbackWorkflowApproval, FeedbackWorkflowOptions, FeedbackWorkflowView } from '../shared/api.ts'
 import { TaskManager } from './tasks.ts'
 import type { TaskStore } from './tasks.ts'
 import { archivedSessionIds } from './archived.ts'
@@ -42,6 +46,8 @@ export class TestWorkbench extends TypertRemoteService {
   private initialization?:Promise<void>
   private manager!:TaskManager
   private domain?:Domain<typeof tasksDomain>
+  private workflowDomain?:Domain<typeof feedbackWorkflowDomain>
+  private workflows!:FeedbackWorkflows
   private readonly queries=new Set<AbortController>()
   private readonly queryCompletions=new Set<Promise<QueryCleanupResult>>()
   private readonly cache=new QueryCache()
@@ -146,6 +152,9 @@ export class TestWorkbench extends TypertRemoteService {
   }
   private async initialize():Promise<void> {
     this.domain=await this.ctx.storageDomain.open(tasksDomain)
+    this.workflowDomain=await this.ctx.storageDomain.open(feedbackWorkflowDomain)
+    const workflowTable=this.workflowDomain.table('workflows')
+    this.workflows=new FeedbackWorkflows({entries:()=>workflowTable.entries(),put:(key,value)=>workflowTable.put(key,value)})
     const table=this.domain.table('tasks')
     const store:TaskStore={entries:()=>[...table.entries()].map(([,v])=>v),get:id=>table.get(id),put:task=>table.put(task.taskId,task)}
     this.manager=new TaskManager(store,spec=>this.ctx.subprocess.spawn(spec),()=>this.snapshot(),executable=>this.ctx.subprocess.resolveExecutable(executable))
@@ -183,6 +192,7 @@ export class TestWorkbench extends TypertRemoteService {
     const results=await Promise.allSettled(shutdowns)
     const errors=results.flatMap(result=>result.status==='rejected'?[result.reason]:[])
     if(errors.length)throw new AggregateError(errors,'Workbench shutdown incomplete')
+    await this.workflowDomain?.close()
     await this.domain?.close()
   }
   private async cachedQuery<T extends object>(action:string,args:string[],projectId:string,signal:AbortSignal,refresh=false):Promise<{value:T;cacheHit:boolean}> {
@@ -464,6 +474,94 @@ export class TestWorkbench extends TypertRemoteService {
     // 归档会话产生的记录不再展示：归档是收起对话的意图，记录不该指向不可达的会话。
     const archived=archivedSessionIds(this.ctx)
     return this.manager.list().filter(task=>!task.sessionId||!archived.has(task.sessionId))
+  }
+  private async workflowView(record:WorkflowRecord,signal:AbortSignal,assetSnapshot?:AssetView):Promise<FeedbackWorkflowView> {
+    let assets:FeedbackWorkflowView['assets']={available:false,error:'',feedback:null,requirement:null,proposals:[]}
+    try {
+      const config=this.validateWorkspace(record.workspaceRoot)
+      const data=assetSnapshot??await this.query<AssetView>('assets',['--project',record.projectId],signal,config)
+      if(data.errors?.length)throw new Error(data.errors.join('; '))
+      const feedback=data.feedback.find(item=>item.id===record.feedbackId)??null
+      if(record.requirementId&&feedback?.linkedRequirementId&&record.requirementId!==feedback.linkedRequirementId)throw new Error('Workflow asset bindings conflict')
+      const requirement=data.requirements.find(item=>item.id===(record.requirementId||feedback?.linkedRequirementId))??null
+      const proposals=data.proposals.filter(item=>(!!record.feedbackId&&item.linkedFeedbackIds.includes(record.feedbackId))||(requirement&&item.linkedRequirementIds.includes(requirement.id)))
+      assets={available:true,error:'',feedback,requirement,proposals}
+    } catch(error) {if(signal.aborted)throw error;assets.error=error instanceof Error?error.message:String(error)}
+    return {...record,assets}
+  }
+  @Remote('bindFeedbackWorkflow')
+  async bindFeedbackWorkflow(request:FeedbackWorkflowBinding,signal:AbortSignal):Promise<FeedbackWorkflowView> {
+    if(callerSessionId())throw new Error('Only a human can bind a workflow')
+    await this.ready();const config=this.validateWorkspace(request.workspaceRoot)
+    return this.projectOperation(config,request.projectId,async()=>{
+      const data=await this.query<AssetView>('assets',['--project',request.projectId],signal,config)
+      if(data.errors?.length)throw new Error(data.errors.join('; '))
+      const workspaceRoot=workspaceIdentity(config.workspaceRoot)
+      const current=request.workflowId?this.workflows.find({workspaceRoot,projectId:request.projectId,workflowId:request.workflowId}):this.workflows.get(workspaceRoot,request.sessionId)
+      const feedbackId=request.feedbackId||current?.feedbackId||''
+      const requirementId=request.requirementId||current?.requirementId||''
+      const feedback=feedbackId?data.feedback.find(item=>item.id===feedbackId):undefined
+      if(feedbackId&&!feedback)throw new Error('Feedback not found')
+      if(requirementId&&!data.requirements.some(item=>item.id===requirementId))throw new Error('Requirement not found')
+      if(requirementId&&feedback&&feedback.linkedRequirementId!==requirementId)throw new Error('Workflow asset bindings conflict')
+      const relatedRequirement=requirementId||feedback?.linkedRequirementId||''
+      const relatedFeedback=data.feedback.filter(item=>item.id===feedbackId||(relatedRequirement&&item.linkedRequirementId===relatedRequirement))
+      const candidates=[...(relatedRequirement?[this.workflows.find({workspaceRoot,projectId:request.projectId,requirementId:relatedRequirement})]:[]),...relatedFeedback.map(item=>this.workflows.find({workspaceRoot,projectId:request.projectId,feedbackId:item.id}))].filter((item):item is WorkflowRecord=>!!item)
+      if(candidates.some(item=>item.workflowId!==current?.workflowId))throw new Error('Existing workflow requires explicit selection')
+      const record=await this.workflows.bind({...request,workspaceRoot})
+      return this.workflowView(record,signal,data)
+    })
+  }
+  @Remote('getFeedbackWorkflow')
+  async getFeedbackWorkflow(request:FeedbackWorkflowLookup,signal:AbortSignal):Promise<FeedbackWorkflowView | null> {
+    await this.ready();const config=this.validateWorkspace(request.workspaceRoot)
+    const caller=callerSessionId();if(caller&&caller!==request.sessionId)throw new Error('Session mismatch')
+    const lookup={...request,workspaceRoot:workspaceIdentity(config.workspaceRoot)}
+    let record=this.workflows.find(lookup)
+    if(!caller&&request.requirementId&&request.projectId&&!request.sessionId&&!request.workflowId&&!request.feedbackId) {
+      const data=await this.query<AssetView>('assets',['--project',request.projectId],signal,config)
+      if(data.errors?.length)throw new Error(data.errors.join('; '))
+      if(!data.requirements.some(item=>item.id===request.requirementId))throw new Error('Requirement not found')
+      const matches=[record,...data.feedback.filter(item=>item.linkedRequirementId===request.requirementId).map(item=>this.workflows.find({workspaceRoot:lookup.workspaceRoot,projectId:request.projectId,feedbackId:item.id}))].filter((item):item is WorkflowRecord=>!!item)
+      const unique=new Map(matches.map(item=>[item.workflowId,item]))
+      if(unique.size>1)throw new Error('Ambiguous workflow binding')
+      record=[...unique.values()][0]
+    }
+    if(!record)return null
+    return this.projectOperation(config,record.projectId,()=>this.workflowView(record,signal))
+  }
+  @Remote('updateFeedbackWorkflow')
+  async updateFeedbackWorkflow(request:FeedbackWorkflowUpdate,signal:AbortSignal):Promise<FeedbackWorkflowView> {
+    const sessionId=callerSessionId();if(!sessionId)throw new Error('Agent session required')
+    await this.ready();const config=this.validateWorkspace(request.workspaceRoot)
+    return this.projectOperation(config,request.projectId,async()=>{
+      const record=await this.workflows.change({workspaceRoot:workspaceIdentity(config.workspaceRoot),projectId:request.projectId,feedbackId:request.feedbackId,workflowId:request.workflowId,sessionId},request.expectedRevision,item=>updateStage(item,request.stage,request.draft,request.summary))
+      return this.workflowView(record,signal)
+    })
+  }
+  @Remote('approveFeedbackWorkflow')
+  async approveFeedbackWorkflow(request:FeedbackWorkflowApproval,signal:AbortSignal):Promise<FeedbackWorkflowView> {
+    if(callerSessionId())throw new Error('Only a human can approve a workflow')
+    await this.ready();const config=this.validateWorkspace(request.workspaceRoot)
+    return this.projectOperation(config,request.projectId,async()=>{
+      const record=await this.workflows.change({...request,workspaceRoot:workspaceIdentity(config.workspaceRoot)},request.expectedRevision,item=>{
+        if(request.stage!=='requirement'&&request.stage!=='proposal')throw new Error('Invalid approval stage')
+        const stage=item.stages[request.stage]
+        if(!stage.draft.trim()||stage.draftRevision!==request.draftRevision)throw new Error('Draft revision conflict')
+        stage.approvedRevision=stage.draftRevision
+      })
+      return this.workflowView(record,signal)
+    })
+  }
+  @Remote('setFeedbackWorkflowOptions')
+  async setFeedbackWorkflowOptions(request:FeedbackWorkflowOptions,signal:AbortSignal):Promise<FeedbackWorkflowView> {
+    if(callerSessionId())throw new Error('Only a human can change workflow options')
+    if(typeof request.functionalCases!=='boolean')throw new Error('Invalid functional cases option')
+    await this.ready();const config=this.validateWorkspace(request.workspaceRoot)
+    return this.projectOperation(config,request.projectId,async()=>{
+      const record=await this.workflows.change({...request,workspaceRoot:workspaceIdentity(config.workspaceRoot)},request.expectedRevision,item=>{item.functionalCases=request.functionalCases})
+      return this.workflowView(record,signal)
+    })
   }
   @Remote('listFeedback')
   async listFeedback(projectId:string,signal:AbortSignal):Promise<{feedback:FeedbackRow[]}>{return (await this.cachedQuery<{feedback:FeedbackRow[]}>('feedback',['--project',projectId],projectId,signal)).value}
