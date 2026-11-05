@@ -1,0 +1,5 @@
+所属系统,所属模块,业务场景,case_id,前置条件,操作步骤,预期结果,级别,类型,阶段,实际状态,需求id
+DSH测试工作台,产品文档,按机检状态排序左树,DEV_WORKBENCH_product_docs_01,当前项目有 3 个模块且状态分别为待补 不合规 机检通过,打开侧栏「需求 → 产品文档」,左树顺序为待补 不合规 机检通过；每项显示对应状态徽标,P1,ui,首轮,未执行,DEV_WORKBENCH-DOC-001
+DSH测试工作台,产品文档,缺失文档触发按模板补写,DEV_WORKBENCH_product_docs_02,某模块产品文档缺失,在左树选中该模块并点击动作按钮,按钮文案为「按模板写产品文档」；点击后生成 requirement-engineer 预设的交接且任务含 moduleId 与 docPath,P1,ui,首轮,未执行,DEV_WORKBENCH-DOC-001
+DSH测试工作台,产品文档,机检通过时动作禁用,DEV_WORKBENCH_product_docs_03,某模块产品文档机检状态为 ok,在左树选中该模块观察动作按钮,按钮文案为「已同步」且为禁用态,P1,ui,首轮,未执行,DEV_WORKBENCH-DOC-001
+DSH测试工作台,产品文档,搜索无匹配与超长文档提示,DEV_WORKBENCH_product_docs_04,已打开产品文档页面,在搜索框输入不存在的关键字；再选中一份超过预览上限的文档,搜索后左树显示「没有匹配的文档」；超长文档 header 下显示「文档较大，当前显示部分内容。」,P2,ui,首轮,未执行,DEV_WORKBENCH-DOC-001

@@ -11,7 +11,7 @@ import type { SuperagentConfig } from './config.ts'
 import { AGENT_SEEDS, pickAgent, pickAgentForStep, reviewTargetFor, STAGE_AGENT } from './agents.ts'
 import { evaluate, type ReviewTarget } from './eval.ts'
 import { commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, repoStatus, reviewTask, taskBranch, type GitInput } from './git.ts'
-import { autoAction, decideNext, type DecisionKind } from './autonomy.ts'
+import { autoAction, decideNext, findingsFingerprint, type DecisionKind } from './autonomy.ts'
 import { promotionBlockers } from './promotion.ts'
 import { boardStats, stageProgress } from './board.ts'
 import { contextOf, importedStagesFor, mergeImportedStages, nextActionFor, originSummary, shortHash, stageAfterImported, stageLabel, STAGE_LABELS, STAGE_ROLES } from './context.ts'
@@ -964,6 +964,7 @@ export class SuperagentService {
       lastRole: step?.role,
       reviewOutcome: this.reviewOutcome(ticket, head),
       reviewRetries: this.reviewRetries(ticket, target),
+      repeatFindings: this.repeatedFindings(ticket, target),
       maxReviewRetries: policy.maxReviewRetries,
       testRetries: this.store.evals(ticketId).filter(item => item.stage === ticket.stage && item.gate !== 'PASS').length,
       maxTestRetries: policy.maxTestRetries,
@@ -1231,7 +1232,13 @@ export class SuperagentService {
       if (!head) throw new Error('无法读取仓库当前 Commit')
       if (input.commit !== head) throw new Error(`审核 Commit ${input.commit.slice(0, 8)} 不是当前 HEAD ${head.slice(0, 8)}，请审核最新提交`)
     }
-    if (target === 'requirement' && !input.artifactId) throw new Error('需求审核必须绑定被审需求资产')
+    if (target === 'requirement') {
+      if (!input.artifactId) throw new Error('需求审核必须绑定被审需求资产')
+      if (input.artifactKind && input.artifactKind !== 'requirement') throw new Error('需求审核只能绑定 requirement 类资产')
+      const delivered = this.store.deliverables(ticket.ticketId)
+        .some(item => item.assetKind === 'requirement' && item.assetId === input.artifactId)
+      if (!delivered) throw new Error(`需求 ${input.artifactId} 不是本 Ticket 交付的资产，不能作为审核对象`)
+    }
     const round = this.store.reviews(ticket.ticketId).filter(item => item.targetKind === target).length + 1
     const review: ReviewRecord = {
       reviewId: `review-${ticket.ticketId}-${target}-${Date.now().toString(36)}`,
@@ -1842,6 +1849,20 @@ export class SuperagentService {
     return this.store.reviews(ticket.ticketId)
       .filter(review => review.targetKind === target && review.stage === ticket.stage && review.result !== 'PASS')
       .length
+  }
+
+  /**
+   * 连续两轮 NEEDS_FIX 的阻断问题指纹完全相同：说明这一轮返工没有改动被指出的内容，
+   * 再派发一次执行只会重复劳动，直接停下等人工。
+   */
+  private repeatedFindings(ticket: TicketRecord, target: ReviewTarget): boolean {
+    const reviews = this.store.reviews(ticket.ticketId)
+      .filter(item => item.targetKind === target && item.stage === ticket.stage && item.result === 'NEEDS_FIX')
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    if (reviews.length < 2) return false
+    const [latest, previous] = reviews
+    const fingerprint = findingsFingerprint(latest.findings)
+    return fingerprint !== '' && fingerprint === findingsFingerprint(previous.findings)
   }
 
   private reviewOutcome(ticket: TicketRecord, head?: string): 'PASS' | 'NEEDS_FIX' | 'BLOCKED' | 'STALE' | 'MISSING' | undefined {

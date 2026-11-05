@@ -55,9 +55,33 @@ export interface DecideInput extends AutoDecisionInput {
   reviewOutcome?: 'PASS' | 'NEEDS_FIX' | 'BLOCKED' | 'STALE' | 'MISSING'
   reviewRetries?: number
   maxReviewRetries?: number
+  /** 连续两轮 NEEDS_FIX 的阻断问题指纹完全相同：返工没有改动被审内容。 */
+  repeatFindings?: boolean
   testRetries?: number
   maxTestRetries?: number
   autoRetry?: boolean
+}
+
+const BLOCKING = ['BLOCKER', 'CRITICAL', 'MAJOR']
+
+export interface FindingLike {
+  severity: string
+  category: string
+  file?: string
+  line?: number
+  problem: string
+}
+
+/**
+ * 阻断问题指纹：只取阻断级 findings，按 severity|category|file|line|problem
+ * 归一化后排序拼接。两轮指纹相同说明返工没有碰到被指出的问题。
+ */
+export function findingsFingerprint(findings: readonly FindingLike[]): string {
+  return findings
+    .filter(item => BLOCKING.includes(item.severity))
+    .map(item => [item.severity, item.category, (item.file ?? '').trim(), item.line ?? '', item.problem.trim().replace(/\s+/g, ' ')].join('|'))
+    .sort()
+    .join('\n')
 }
 
 function decideReview(input: DecideInput): Decision {
@@ -78,6 +102,9 @@ function decideReview(input: DecideInput): Decision {
 function decideBlocked(input: DecideInput): Decision {
   if (isHumanGate(input.blockedReason)) return { kind: 'WAIT_APPROVAL', reason: input.blockedReason ?? '等待审批或授权' }
   if (input.reviewOutcome === 'NEEDS_FIX') {
+    if (input.repeatFindings) {
+      return { kind: 'BLOCK', reason: '同一批阻断问题连续两轮未修复，停止自动返工，需要人工介入' }
+    }
     const retries = input.reviewRetries ?? 0
     const max = input.maxReviewRetries ?? 2
     if (retries < max) return { kind: 'REPAIR', reason: `审核要求修复（第 ${retries + 1}/${max} 次返工）` }

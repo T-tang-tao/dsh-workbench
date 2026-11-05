@@ -3,12 +3,12 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { decideNext, type DecideInput } from '../src/host/autonomy.ts'
+import { decideNext, findingsFingerprint, type DecideInput } from '../src/host/autonomy.ts'
 import { DEFAULT_CONFIG } from '../src/host/config.ts'
 import { evaluate } from '../src/host/eval.ts'
 import type { PolicyEngine } from '../src/host/policy.ts'
 import type { Runtime } from '../src/host/runtime.ts'
-import type { ReviewRecord, TicketRecord } from '../src/host/schema.ts'
+import type { DeliverableRecord, ReviewRecord, TicketRecord } from '../src/host/schema.ts'
 import { SuperagentService } from '../src/host/service.ts'
 import type { Store } from '../src/host/store.ts'
 import type { WorkbenchPort } from '../src/host/workbench.ts'
@@ -64,6 +64,16 @@ describe('autonomy decisions', () => {
   it('never decides for manual mode or pending approvals', () => {
     expect(decide({ autonomy: 'manual' }).kind).toBe('NONE')
     expect(decide({ pendingApprovals: 1 }).kind).toBe('WAIT_APPROVAL')
+  })
+
+  it('stops auto-repair when the same blocking findings come back twice', () => {
+    const finding = { severity: 'MAJOR', category: 'FUNCTIONAL', file: 'docs/a.md', line: 12, problem: '验收标准互相矛盾' }
+    const same = { ...finding, problem: '  验收标准互相矛盾  ' }
+    expect(findingsFingerprint([finding])).toBe(findingsFingerprint([same]))
+    expect(findingsFingerprint([finding])).not.toBe(findingsFingerprint([{ ...finding, problem: '另一处问题' }]))
+    expect(findingsFingerprint([{ ...finding, severity: 'MINOR' }])).toBe('')
+    expect(decide({ reviewOutcome: 'NEEDS_FIX', reviewRetries: 1, maxReviewRetries: 2, repeatFindings: true }).kind).toBe('BLOCK')
+    expect(decide({ reviewOutcome: 'NEEDS_FIX', reviewRetries: 1, maxReviewRetries: 2, repeatFindings: false }).kind).toBe('REPAIR')
   })
 })
 
@@ -123,6 +133,7 @@ describe('submitReview', () => {
   let reviews: ReviewRecord[]
   let events: { type: string; message: string }[]
   let assignmentRole: 'execute' | 'review'
+  let deliverables: DeliverableRecord[]
 
   function makeStore(): Store {
     return {
@@ -139,6 +150,7 @@ describe('submitReview', () => {
       }),
       putReview: async (value: ReviewRecord) => { reviews.push(value) },
       reviews: () => [...reviews],
+      deliverables: () => [...deliverables],
       appendEvent: async (_ticketId: string, type: string, message: string) => { events.push({ type, message }) },
     } as unknown as Store
   }
@@ -174,6 +186,7 @@ describe('submitReview', () => {
     ticket = makeTicket({ projectRoot: root })
     reviews = []
     events = []
+    deliverables = []
     assignmentRole = 'review'
   })
 
@@ -199,5 +212,29 @@ describe('submitReview', () => {
     assignmentRole = 'execute'
     await expect(makeService().submitReview(input() as never, SESSION))
       .rejects.toThrow(/不是审核步骤/)
+  })
+
+  it('rejects a requirement review whose artifact was not delivered by this ticket', async () => {
+    ticket = makeTicket({
+      projectRoot: root,
+      stage: 'requirements',
+      stages: [{ name: 'requirements', status: 'RUNNING' }],
+      plan: [
+        { id: 'step-req', title: '写需求', stage: 'requirements', agentId: 'agent-requirement-engineer', instruction: '写需求', role: 'execute', status: 'PASSED' },
+        { id: 'step-review', title: '需求审核', stage: 'requirements', agentId: 'agent-requirement-reviewer', instruction: '审需求', role: 'review', status: 'PENDING' },
+      ],
+    })
+    const foreign = input({ targetKind: 'requirement', artifactKind: 'requirement', artifactId: 'DEV_WORKBENCH-FAKE-999' })
+    await expect(makeService().submitReview(foreign as never, SESSION))
+      .rejects.toThrow(/不是本 Ticket 交付的资产/)
+
+    deliverables = [{
+      deliverableId: 'del-1', ticketId: 'SA-REV', assignmentId: 'asg-1', name: '需求正文', kind: 'requirement',
+      version: 1, createdAt: 'x', assetKind: 'requirement', assetId: 'DEV_WORKBENCH-REQ-900',
+    }]
+    const own = input({ targetKind: 'requirement', artifactKind: 'requirement', artifactId: 'DEV_WORKBENCH-REQ-900' })
+    const view = await makeService().submitReview(own as never, SESSION)
+    expect(view.artifactId).toBe('DEV_WORKBENCH-REQ-900')
+    expect(view.targetKind).toBe('requirement')
   })
 })

@@ -188,9 +188,9 @@ Storage domain 版本保持 1：新增 `reviews` 表与全部 optional 字段。
 
 | 验证面 | 命令 / 证据 | 结论 |
 |---|---|---|
-| 全量工程校验 | `cd code && pnpm verify` | 61 个测试文件、589 个用例全绿；typecheck、build、check-client 通过（含发布门禁、kind 模板修复、客户端入口归档/置顶修复后复跑） |
+| 全量工程校验 | `cd code && pnpm verify` | 65 个测试文件、613 个用例全绿；typecheck、build、check-client 通过（含发布门禁、kind 模板修复、客户端入口归档/置顶修复、审核对象来源校验与返工指纹早停后复跑） |
 | 审核闭环（真实 Store + Service + 临时 Git 仓库，假 Runtime） | `pnpm exec vitest run packages/superagent/tests/loop.test.ts` | 缺审核记录 → `INCOMPLETE` → `RE_REVIEW` 重派；补审核后 `PASS` → `CONTINUE` 进入 testing；`NEEDS_FIX` → `REPAIR` 退回 execute 步骤；过期 Commit 审核被拒 |
-| 审核门禁与决策表 | `tests/review.test.ts`（12 用例） | `decideNext` 各分支、`requiredReviews` 缺/stale 不放行、PASS 带阻断问题被拒、非审核步骤不能提交审核 |
+| 审核门禁与决策表 | `tests/review.test.ts`（14 用例） | `decideNext` 各分支、`requiredReviews` 缺/stale 不放行、PASS 带阻断问题被拒、非审核步骤不能提交审核；需求审核只接受本 Ticket 交付的资产（外部/伪造 ID 被拒）；同阶段连续两轮阻断问题指纹相同直接 `BLOCK`（不再消耗返工轮次），MINOR 级 findings 不参与指纹 |
 | 接线 | `tests/wiring.test.ts`（5 用例） | 两个审核 Agent 绑定只读 preset；审核步骤强制走审核 Agent；`cordis.patch.yml` 声明两个 preset 与 `dsh_superagent_review`；工具注册集合包含审核工具 |
 | 任务类型模板 | `tests/kind.test.ts`（8 用例） | 六类任务阶段裁剪、默认计划审核步骤、testing/delivery 步骤角色、关闭自动审核后不生成审核步骤 |
 | 发布门禁 | `tests/promotion.test.ts`（6 用例） | 无验收/非 PASS/旧 Commit/缺审核/`NEEDS_FIX`/阻断 findings/旧审核 Commit 全部拒绝 push·merge；交付阶段前序未通过时 `stage-sequence` 判 `INCOMPLETE` |
@@ -208,9 +208,9 @@ Storage domain 版本保持 1：新增 `reviews` 表与全部 optional 字段。
 | # | 发现 | 证据 | 处置 |
 |---|---|---|---|
 | D1 | `research` 模板含需求阶段，而只读调研无法产出需求资产，需求审核必然 `NEEDS_FIX`；返工 2 次后只能 `BLOCK`，形成“注定失败”的工单 | SA-20261104-008 两次 `NEEDS_FIX` → `BLOCK`；主控会话亦独立指出同一问题 | 已修：`stagesFor('research')` 改为 `['analysis']`，`docs/modules/superagent.md` 3.1 补全 8 类 kind 模板表与“调研不续接需求阶段”硬约束；`tests/kind.test.ts` 同步；真实建单 SA-20261105-001 验证 plan 仅 `step-analysis`（随即 `CANCELLED`） |
-| D2 | 需求审核结论不校验 `artifactId` 是否来自本次交付 | `eval` 的 `requirement-review` 只校验 PASS + 非空 artifactId | 待确认：需要在 `submitReview` 中比对 ticket 当前阶段 deliverables/sessions 的产物；会影响历史数据，先记风险不改 |
+| D2 | 需求审核结论不校验 `artifactId` 是否来自本次交付 | `eval` 的 `requirement-review` 只校验 PASS + 非空 artifactId；审核 Agent 可以用别的需求 ID 或凭空 ID 换一个 PASS | 已修：`submitReview` 在 `targetKind="requirement"` 时要求 `artifactId` 命中本 Ticket `deliverables` 中 `assetKind="requirement"` 的 `assetId`，并拒绝非 `requirement` 的 `artifactKind`；`tests/review.test.ts` 补“外部资产被拒 / 本单资产通过”用例；规格 16.2 补校验条款 |
 | D3 | 需求审核不绑 Commit（只有代码审核绑 HEAD） | `code-review-commit` 仅对 `targetKind='code'` 生效 | 已接受：需求阶段通常没有 Commit 可绑，用 artifactRevision 代替；文档已说明 |
-| D4 | 审核返工计数耗尽即 `BLOCK`，缺少“同一问题重复出现”的早停判据 | SA-20261104-008 两轮 findings 完全一致（F1 未变） | 待确认：可按 findings 指纹去重提前 `BLOCK`，需产品确认口径 |
+| D4 | 审核返工计数耗尽即 `BLOCK`，缺少“同一问题重复出现”的早停判据 | SA-20261104-008 两轮 findings 完全一致（F1 未变） | 已修：`autonomy.findingsFingerprint` 归一化阻断级 findings，`repeatedFindings` 比对同阶段最近两轮 `NEEDS_FIX`；指纹相同直接 `BLOCK`（“同一批阻断问题连续两轮未修复”），不再消耗返工轮次；规格 16.3 补该分支；`tests/review.test.ts` 补指纹与决策用例 |
 | D5 | 归档主控会话后再打开 SuperAgent，会话目录把该会话过滤掉，入口落到一个看不见的会话；主控会话也不在项目分组顶部 | 用户实测反馈；宿主 `workspaceRegistry.archivedSessionIds` 参与会话列表过滤，而客户端入口原来只 `sessions.create` + `openSession` | 已修：`client/session.ts` 的 `enterProject` 在归档时先 `unarchiveSession` 再建会话/打开，随后 `pinSession` 置顶（已置顶跳过）；`client/index.ts` 接线 `sessionState`/`unarchiveSession`/`pinSession`；规格 11.1 补两条；`tests/session.test.ts` 3 用例 + test Profile 真实回归通过 |
 
 UI 证据：`tmp/dev-workbench/artifacts/sa008-ticket-detail.png`（任务详情「证据」tab 渲染「审核检查」逐项结论、未解决项、通过项，以及「审核记录 2 次」与按 severity 分组的 findings）。

@@ -64,6 +64,26 @@ modules:
     name: 智能任务编排
     docs: docs/功能模块/智能任务编排
     status: draft
+  - module_id: 项目
+    name: 项目
+    docs: docs/功能模块/项目
+    status: draft
+  - module_id: 开发任务
+    name: 开发任务
+    docs: docs/功能模块/开发任务
+    status: draft
+  - module_id: 交付
+    name: 交付
+    docs: docs/功能模块/交付
+    status: draft
+  - module_id: 项目配置
+    name: 项目配置
+    docs: docs/功能模块/项目配置
+    status: draft
+  - module_id: 产品文档
+    name: 产品文档页
+    docs: docs/功能模块/产品文档
+    status: draft
 
 # 变更流水（changes）：每次写台账追加一条，不修改历史条目。
 # 与模块 README 的评审表分工：这里记录「谁在什么时候改了什么」这个事实，
@@ -471,6 +491,14 @@ changes:
     to: draft
     summary: 登记「取消项目域，项目资料与问题反馈并入需求域」，侧栏由六项改为五项，新增 AC-001..007
     source: 用户 2026-10-31 反馈「问题反馈和资料也可以放到需求里面吧？感觉项目这个没有必要存在了吧」；规格 code/docs/modules/workbench.md「项目域并入需求域（2026-10-31）」
+  - date: 2026-11-05
+    requirement_id: DEV_WORKBENCH-PM-009
+    actor: 产品负责人
+    action: updated
+    from: draft
+    to: deferred
+    summary: 裁决保留「项目」域（当前导航含项目域三视图，由 DEV_WORKBENCH-PROJ-001 承载），本需求不再推进，状态置 deferred（已废弃）；AC-001「侧栏五个入口、无项目域」与 AC-005 的旧面板 key 口径失效，需求域四页签与旧页签映射行为保留，归属记入项目管理产品文档第 12 章 Q-06
+    source: 用户 2026-11-05 选择「保留项目域」并授权处置 PM-009；代码事实 code/packages/dev-workbench/src/client/navigation.ts
   - date: 2026-10-31
     requirement_id: DEV_WORKBENCH-COCKPIT-002
     actor: 需求分析师
@@ -552,6 +580,46 @@ changes:
     to: draft
     summary: 登记「SuperAgent 智能任务编排」：独立伴生插件引入 Ticket/Assignment/Session/Eval/Policy，复用房生原生会话、消息、权限与存储，首期单 Agent 串行阶段、人工确认关键决策，新增 AC-001..015
     source: 用户 2026-11-03 指令；方案 PROP-20261103-002；规格 code/docs/modules/superagent.md 与 code/docs/modules/workbench.md「独立 SuperAgent 编排边界」
+  - date: 2026-11-05
+    requirement_id: DEV_WORKBENCH-PROJ-001
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 新增模块「项目」：侧栏「项目」域三视图（产品生命线、共同资产、工作任务）只读派生阶段与断点，发起任务收口为「选工作入口 + 一句话意图」，新增 AC-001..005
+    source: 用户 2026-11-05 指令「产品文档重构：现在功能模块混乱、组织不清晰、也缺少东西」；按方案 B 补导航域缺口；代码事实 code/packages/dev-workbench/src/client/navigation.ts 与 modules/ProjectLifecycle.tsx、ProjectAssets.tsx、ProjectWork.tsx
+  - date: 2026-11-05
+    requirement_id: DEV_WORKBENCH-TASK-001
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 新增模块「开发任务」：聚合已接受方案、待审阅影响计划与已完成影响分析，用户勾选范围后交给 Agent 拆解，未勾选按「全部」处理，新增 AC-001..005
+    source: 用户 2026-11-05 指令「产品文档重构」；代码事实 code/packages/dev-workbench/src/client/modules/DevTasks.tsx
+  - date: 2026-11-05
+    requirement_id: DEV_WORKBENCH-DELIVER-001
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 新增模块「交付」：远端仓库配置与令牌分离保存、影响映射 JSON 校验、提交差异与未映射文件展示、版本测试计划五态动作前置，新增 AC-001..007
+    source: 用户 2026-11-05 指令「产品文档重构」；代码事实 code/packages/dev-workbench/src/client/modules/Changes.tsx
+  - date: 2026-11-05
+    requirement_id: DEV_WORKBENCH-CONFIG-001
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 新增模块「项目配置」：约定文件检查、登记异常重试、研发模式二选一、默认项目与目录、目录迁移先预览后执行，新增 AC-001..007
+    source: 用户 2026-11-05 指令「产品文档重构」；代码事实 code/packages/dev-workbench/src/client/modules/ProjectConfig.tsx
+  - date: 2026-11-05
+    requirement_id: DEV_WORKBENCH-DOC-001
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 新增模块「产品文档」：模块树按机检状态排序、正文预览与截断提示、按状态映射补写入口、Agent 交接固定 requirement-engineer，新增 AC-001..007
+    source: 用户 2026-11-05 指令「产品文档重构」；代码事实 code/packages/dev-workbench/src/client/modules/ProductDocs.tsx
 
 requirements:
   - requirement_id: DEV_WORKBENCH-GATEWAY-001
@@ -1237,11 +1305,11 @@ requirements:
         status: draft
 
   - requirement_id: DEV_WORKBENCH-PM-009
-    title: 取消「项目」域，项目资料与问题反馈并入「需求」域
+    title: 已废弃｜取消「项目」域，项目资料与问题反馈并入「需求」域
     module_id: 项目管理
     priority: P0
     risk: high
-    status: draft
+    status: deferred
     source: 用户 2026-10-31 反馈「问题反馈和资料也可以放到需求里面吧？感觉项目这个没有必要存在了吧」；code/docs/modules/workbench.md「项目域并入需求域（2026-10-31）」
     description: |
       工作驾驶舱合并单项目总览之后，「项目」域只剩项目资料与问题反馈两页，而这两页都不是
@@ -1548,6 +1616,175 @@ requirements:
         status: draft
       - ac_id: DEV_WORKBENCH-SA-001-AC-016
         text: '给定 工作台插件未安装或被禁用，当 打开「智能任务」页，则 页面显示「未启用开发工作台」并禁用创建与派发，历史 Ticket 仍可只读查看，SuperAgent 进程不崩溃、不直接读取 YAML/CSV 兜底。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-PROJ-001
+    title: 项目空间三视图：产品生命线、共同资产与工作任务
+    module_id: 项目
+    priority: P1
+    risk: high
+    status: draft
+    source: 用户 2026-11-05 指令「产品文档重构：现在功能模块混乱、组织不清晰、也缺少东西」；按方案 B 补导航域缺口；代码事实 code/packages/dev-workbench/src/client/navigation.ts（project 域 main key dev-workbench-project-space，sections overview/assets/work）与 modules/ProjectLifecycle.tsx、ProjectAssets.tsx、ProjectWork.tsx
+    description: |
+      侧栏「项目」域需要一个固定总入口，回答三个问题：这个产品走到哪一步、项目积累了哪些资产且关联是否断链、
+      现在要做什么工作。三页分别是产品生命线（阶段、阶段条、质量门禁、风险、最近变更前 5 条）、
+      共同资产（关系锚点、节点分组、断点清单、文档状态徽标）、工作任务（六张工作入口卡片 + 一句话意图）。
+      三页都是只读投影：阶段与关系由资产快照派生，页面不落状态、不新增台账、不提供专业编辑入口。
+      与 DEV_WORKBENCH-PM-009「取消项目域」存在取舍冲突，评审前保持 draft，冲突登记在模块 README 与产品文档 Q-01。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-PROJ-001-AC-001
+        text: '给定 已选择项目，当 点击侧栏「项目」时，则 默认落在产品生命线，标题显示当前项目名与「· 产品生命线」。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PROJ-001-AC-002
+        text: '给定 当前未选择项目，当 依次打开三页时，则 三页都显示「尚未选择项目」，且不出现阶段条与统计数字。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PROJ-001-AC-003
+        text: '给定 资产快照读取失败，当 打开产品生命线时，则 显示「当前项目数据存在读取问题」与「重试读取」，统计区无任何数字。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PROJ-001-AC-004
+        text: '给定 未选中工作入口，当 查看「准备 Agent 任务」按钮时，则 为禁用态；选中入口并填写意图后按钮可点击。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-PROJ-001-AC-005
+        text: '给定 共同资产存在断点，当 点击该行「去处理」时，则 跳到对应页面且该页过滤条件为断点的模块与关键字。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-TASK-001
+    title: 开发任务来源聚合与 Agent 拆解
+    module_id: 开发任务
+    priority: P1
+    risk: high
+    status: draft
+    source: 用户 2026-11-05 指令「产品文档重构」；代码事实 code/packages/dev-workbench/src/client/modules/DevTasks.tsx
+    description: |
+      技术方案审阅通过后，把方案拆成开发任务靠人手工整理输入，存在漏取、说不清范围、输入格式不稳定三个问题。
+      本模块提供只读聚合页：汇总 accepted/implemented 方案、draft/reviewed 影响计划与 complete 影响分析，
+      由用户逐项勾选或按块全选，未勾选表示该块全部交给 Agent；提交前显示「共 N 个来源，已选 M 个」，
+      提交后生成带三类来源 ID 与标题的 Agent 交接。页面不修改来源状态、不创建任务台账、不做排期与工时。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-TASK-001-AC-001
+        text: '给定 项目存在 1 份 accepted 方案、1 份 reviewed 影响计划与 1 份 complete 影响分析，当 打开「开发任务」页面时，则 三类来源各显示 1 条，计数显示「共 3 个来源，已选 0 个」且主按钮可用。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-TASK-001-AC-002
+        text: '给定 三类来源全部未勾选，当 点击「交给 Agent 拆解开发任务」时，则 交接文本中三类都写「全部」，且包含这三条来源的 ID。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-TASK-001-AC-003
+        text: '给定 用户只勾选 1 条方案，当 点击提交时，则 计数显示「共 3 个来源，已选 1 个」，交接文本的方案段只包含该条 ID，其余两类写「全部」。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-TASK-001-AC-004
+        text: '给定 当前未选择项目，当 打开页面时，则 「交给 Agent 拆解开发任务」按钮为禁用态，页面显示空态标题「还没有可用来源」。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-TASK-001-AC-005
+        text: '给定 来源清单刷新失败，当 刷新结束时，则 页面保留上一次成功的来源列表与勾选状态，并给出读取失败提示。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-DELIVER-001
+    title: 代码变更配置、影响映射与版本测试计划
+    module_id: 交付
+    priority: P1
+    risk: high
+    status: draft
+    source: 用户 2026-11-05 指令「产品文档重构」；代码事实 code/packages/dev-workbench/src/client/modules/Changes.tsx
+    description: |
+      提交差异与测试资产之间缺少稳定连接点：改了几个文件、这次该跑哪些用例只能靠人凭印象挑，
+      漏跑与多跑同时存在；仓库地址、跟踪分支、令牌与影响映射又分散在不同位置。
+      本模块把仓库配置、影响映射、提交差异分析与版本测试计划收到一页：URL 与映射格式前置校验、
+      令牌与配置保存分离、未映射文件只列出不推断、计划按草稿→已审阅→归档推进且动作前置明确。
+      本模块不执行测试、不合并或推送分支。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-DELIVER-001-AC-001
+        text: '给定 仓库 URL 填 git@github.com:o/r.git，当 点击保存配置时，则 字段下显示「远端 Git URL 需要以 http:// 或 https:// 开头，且不能带空格。」且不发起保存请求。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-DELIVER-001-AC-002
+        text: '给定 未保存仓库配置，当 点击保存令牌时，则 提示「请先保存当前远端仓库配置，再保存该仓库的令牌。」且不发起令牌保存。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-DELIVER-001-AC-003
+        text: '给定 影响映射填 {"a":"b"}，当 点击保存配置时，则 提示「影响映射格式有误，应为 JSON 数组。」且配置不生效。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-DELIVER-001-AC-004
+        text: '给定 计划状态为 draft，当 查看动作区时，则 「确认完成审阅」「交给 Agent 更新脚本」「准备手动执行」中只有「确认完成审阅」可用。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-DELIVER-001-AC-005
+        text: '给定 计划已审阅但未选任何用例，当 查看动作区时，则 「准备手动执行」为禁用态。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-DELIVER-001-AC-006
+        text: '给定 计划已审阅且已选用例，当 点击「准备手动执行」时，则 跳转测试执行页并携带该计划与用例集合。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-DELIVER-001-AC-007
+        text: '给定 存在未保存修改，当 离开配置区时，则 页面提示「有未保存的配置修改」。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-DELIVER-001-AC-008
+        text: '给定 上次远端仓库更新检查未正常结束（超时、鉴权失败或关闭页面），当 再次打开交付页时，则 显示「上次更新检查未完成」告警并保留上一次成功结果，不把未完成的检查当作已通过，也不在打开页面时自动重试。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-CONFIG-001
+    title: 项目配置：约定检查、研发模式、目录迁移与默认设置
+    module_id: 项目配置
+    priority: P1
+    risk: high
+    status: draft
+    source: 用户 2026-11-05 指令「产品文档重构」；代码事实 code/packages/dev-workbench/src/client/modules/ProjectConfig.tsx
+    description: |
+      新项目接入时问题常在跑到一半才暴露：目录缺 README.md、AGENTS.md 或产品文档模板，Agent 拿不到约定；
+      解释器指向的项目数据不对；研发模式未设导致开发与用例设计是否并行无人负责；默认项目缺失导致每次手动切换。
+      本模块把约定检查、登记状态、项目数据与解释器、研发模式（required/none）、默认项目与目录、
+      目录迁移（先预览后执行、冲突行显式标记）与测试环境入口集中到一页，配置保存后立即对该项目生效。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-CONFIG-001-AC-001
+        text: '给定 项目目录缺 AGENTS.md，当 打开「项目配置」时，则 「项目约定未初始化」区块出现且列出 AGENTS.md。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-CONFIG-001-AC-002
+        text: '给定 未选择项目，当 查看研发模式区块时，则 提示「先在顶部选择一个项目，再设置这个项目是否需要开发。」且单选不可提交。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-CONFIG-001-AC-003
+        text: '给定 研发模式从 required 改为 none，当 点击保存时，则 按钮先显示保存中，成功后显示「已生效」。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-CONFIG-001-AC-004
+        text: '给定 默认项目与默认目录均未修改，当 查看保存按钮时，则 为禁用态且 title 为「没有需要保存的修改。」。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-CONFIG-001-AC-005
+        text: '给定 迁移预览存在冲突行，当 查看「执行迁移」按钮时，则 为禁用态，冲突行带 twb-migration-conflict 标记。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-CONFIG-001-AC-006
+        text: '给定 选择非当前项目，当 操作该项目行时，则 行内操作置灰并显示「暂不可用」。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-CONFIG-001-AC-007
+        text: '给定 项目登记读取失败，当 页面加载完成时，则 显示「项目登记异常」并可重试。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-DOC-001
+    title: 产品文档资产视图、机检状态与 Agent 交接
+    module_id: 产品文档
+    priority: P1
+    risk: high
+    status: draft
+    source: 用户 2026-11-05 指令「产品文档重构」；代码事实 code/packages/dev-workbench/src/client/modules/ProductDocs.tsx
+    description: |
+      产品文档按「一个模块一份」写在 docs/功能模块/<模块>/产品文档.md，但目录里有多少份、哪份缺、
+      哪份第 8 章三张权限表是空表、哪份需求变更后没同步，只能逐个打开看。
+      本模块按 requirements.yaml 的 modules 顺序展示模块树，显示机检状态并按待补→不合规→待同步→草稿→机检通过排序，
+      提供正文预览（面包屑、KiB、截断提示）、按状态映射的补写入口，以及「交给 Agent 梳理文档」与「评估影响」交接。
+      页面不编辑正文、不改需求状态、不自定义机检规则。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-DOC-001-AC-001
+        text: '给定 3 个模块状态分别为 missing、invalid、ok，当 打开页面时，则 左树顺序为 missing、invalid、ok。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-DOC-001-AC-002
+        text: '给定 某模块状态为 missing，当 查看动作按钮时，则 文案为「按模板写产品文档」且可点击。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-DOC-001-AC-003
+        text: '给定 某模块状态为 ok，当 查看动作按钮时，则 文案为「已同步」且为禁用态。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-DOC-001-AC-004
+        text: '给定 已选中某模块，当 点击「交给 Agent 梳理文档」时，则 交接预设为 requirement-engineer，任务文本包含 moduleId、docPath、readmePath、templatePath。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-DOC-001-AC-005
+        text: '给定 在搜索框输入不存在的关键字，当 输入结束时，则 左树显示「没有匹配的文档」。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-DOC-001-AC-006
+        text: '给定 正文超过预览上限，当 打开该文档时，则 header 下显示「文档较大，当前显示部分内容。」。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-DOC-001-AC-007
+        text: '给定 所有模块都缺产品文档，当 打开页面时，则 出现「按模板写第一份产品文档」按钮。'
         status: draft
 
 traceability:

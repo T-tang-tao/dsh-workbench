@@ -1,0 +1,4 @@
+所属系统,所属模块,业务场景,case_id,前置条件,操作步骤,预期结果,级别,类型,阶段,实际状态,需求id
+DSH测试工作台,交付,仓库 URL 格式校验,DEV_WORKBENCH_delivery_01,已选择项目并打开「交付 → 代码变更与评审」,在远端 Git URL 填 git@github.com:o/r.git 后点击保存配置,URL 字段下显示「远端 Git URL 需要以 http:// 或 https:// 开头，且不能带空格。」且不发起保存请求,P1,ui,首轮,未执行,DEV_WORKBENCH-DELIVER-001
+DSH测试工作台,交付,令牌保存需先保存配置,DEV_WORKBENCH_delivery_02,当前项目尚未保存远端仓库配置,在令牌区点击保存,提示「请先保存当前远端仓库配置，再保存该仓库的令牌。」且不发起令牌保存,P1,ui,首轮,未执行,DEV_WORKBENCH-DELIVER-001
+DSH测试工作台,交付,计划动作前置校验,DEV_WORKBENCH_delivery_03,已打开版本测试计划且计划状态为草稿,观察动作区；点击确认完成审阅后再观察,草稿态只有「确认完成审阅」可用；审阅后「交给 Agent 更新脚本」可用；未选用例时「准备手动执行」仍禁用,P1,ui,首轮,未执行,DEV_WORKBENCH-DELIVER-001

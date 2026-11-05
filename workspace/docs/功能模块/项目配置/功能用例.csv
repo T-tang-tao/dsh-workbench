@@ -1,0 +1,5 @@
+所属系统,所属模块,业务场景,case_id,前置条件,操作步骤,预期结果,级别,类型,阶段,实际状态,需求id
+DSH测试工作台,项目配置,项目约定缺失检查,DEV_WORKBENCH_project_config_01,某项目目录缺 AGENTS.md,打开侧栏「项目配置」,「项目约定未初始化」区块出现且清单里包含 AGENTS.md；补齐该文件并刷新后区块消失,P1,ui,首轮,未执行,DEV_WORKBENCH-CONFIG-001
+DSH测试工作台,项目配置,未选项目时研发模式不可设置,DEV_WORKBENCH_project_config_02,当前未选择任何项目,打开项目配置查看研发模式区块,区块提示「先在顶部选择一个项目，再设置这个项目是否需要开发。」且单选不可提交,P1,ui,首轮,未执行,DEV_WORKBENCH-CONFIG-001
+DSH测试工作台,项目配置,迁移预览冲突禁止执行,DEV_WORKBENCH_project_config_03,已保存配置且迁移预览返回冲突行,点击预览迁移计划后观察执行迁移按钮,预览列出冲突行且带 twb-migration-conflict 标记；「执行迁移」为禁用态,P1,ui,首轮,未执行,DEV_WORKBENCH-CONFIG-001
+DSH测试工作台,项目配置,默认设置无修改时禁用保存,DEV_WORKBENCH_project_config_04,已打开项目配置且默认项目与目录均未改动,观察默认设置区块的保存按钮,保存按钮为禁用态且 title 为「没有需要保存的修改。」,P2,ui,首轮,未执行,DEV_WORKBENCH-CONFIG-001

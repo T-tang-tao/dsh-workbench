@@ -74,7 +74,7 @@ status: draft
 | 需求 ID | 子模块 | 标题 | 风险 | 状态 |
 |---|---|---|---|---|
 | DEV_WORKBENCH-PM-001 | 模块总览 | 项目管理是需求、方案、反馈与资料的统一入口 | high | draft |
-| DEV_WORKBENCH-PM-009 | 模块总览 | 取消「项目」域，项目资料与问题反馈并入「需求」域 | high | draft |
+| DEV_WORKBENCH-PM-009 | 模块总览 | 已废弃｜取消「项目」域，项目资料与问题反馈并入「需求」域 | high | deferred |
 | DEV_WORKBENCH-PM-010 | 模块总览 | 项目管理入口收敛与工作区页面返回 | high | draft |
 | DEV_WORKBENCH-PM-008 | 模块总览 | 项目概览改为单项目工作台并移除多项目汇总（单项目总览已并入工作驾驶舱，见 DEV_WORKBENCH-COCKPIT-002） | medium | draft |
 | DEV_WORKBENCH-REQ-001 | 需求管理 | 需求台账是唯一真相源，稳定 ID 可追溯 | high | draft |
@@ -246,6 +246,9 @@ status: draft
 
 ## DEV_WORKBENCH-PM-009 取消「项目」域，项目资料与问题反馈并入「需求」域
 
+状态：`deferred`（已废弃）。2026-11-05 产品负责人裁决保留「项目」域，本需求不再推进，正文留档；
+「项目」域由 [DEV_WORKBENCH-PROJ-001](../项目/README.md) 承载，侧栏与页签口径以当前代码为准。
+
 ### 1. 背景与问题
 
 2026-10-31 把「项目概览」并入工作驾驶舱（见 [DEV_WORKBENCH-COCKPIT-002](../工作驾驶舱/README.md)）之后，
@@ -382,7 +385,7 @@ status: draft
 
 ### 8. 依赖、风险与待确认
 
-依赖：`DEV_WORKBENCH-PM-006` 的项目登记与移除接口（`removeProject` 支持任意 `projectId`）、`DEV_WORKBENCH-PM-009` 之后的五项侧栏、`Projects.tsx` 的弹出菜单与确认弹层。
+依赖：`DEV_WORKBENCH-PM-006` 的项目登记与移除接口（`removeProject` 支持任意 `projectId`）、当前六个主域侧栏（工作驾驶舱、项目、需求、方案、测试、交付）、`Projects.tsx` 的弹出菜单与确认弹层。
 风险：移除是破坏性操作，行内入口提高了误触概率；用同一确认弹窗与「同时删除本地项目目录」复选兜住，默认只移除登记。
 待确认：项目是否需要「编辑」（改名/改路径）——当前没有接口，若要做需先补服务端能力与审计。
 
