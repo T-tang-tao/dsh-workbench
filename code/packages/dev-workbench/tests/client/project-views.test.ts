@@ -1,0 +1,147 @@
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
+import type { ModuleProps } from '../../src/client/ui.js'
+import type { AssetView, AutomationView, DocumentList } from '../../src/shared/api.js'
+import { ProjectAssets } from '../../src/client/modules/ProjectAssets.js'
+import { ProjectLifecycle } from '../../src/client/modules/ProjectLifecycle.js'
+import { ProjectWork, WorkStart } from '../../src/client/modules/ProjectWork.js'
+
+function assets(): AssetView {
+  return {
+    projectId: 'demo', generatedAt: '2026-01-01T00:00:00Z',
+    modules: [{ id: '订单', name: '订单模块', requirements: 2, functionalCases: 1 }],
+    requirements: [
+      { id: 'R-1', title: '下单', module: '订单', status: 'active', risk: 'high' },
+      { id: 'R-2', title: '取消', module: '订单', status: 'draft', risk: 'low' },
+    ],
+    functionalCases: [{ caseId: 'C-1', title: '下单成功', module: '订单', priority: 'P0', reviewed: false, requirementIds: [] }],
+    defects: [{ id: 'D-1', title: '重复下单', module: '订单', severity: 'high', status: 'open', caseIds: ['C-1'], regressionCaseIds: [] }],
+    proposals: [{ id: 'PROP-1', title: '下单改造', module: '订单', kind: 'iterate', status: 'draft', linkedRequirementIds: ['R-1'] }],
+    feedback: [],
+    changes: [{ date: '2026-01-02', requirementId: 'R-1', actor: '张三', action: '创建', from: 'draft', to: 'active', summary: '', source: '' }],
+    productDocs: {
+      available: true, errors: [], warnings: [],
+      modules: [{ moduleId: '订单', name: '订单模块', state: 'ok', uncoveredRequirements: [] }],
+      summary: { modules: 1, ok: 1, draft: 0, stale: 0, missing: 0, invalid: 0 },
+    },
+    summary: {
+      requirements: 2, coveredRequirements: 1, acceptanceCriteria: 2, coveredAcceptanceCriteria: 1,
+      highRiskUncovered: 1, functionalCases: 1, automationCases: 0, implementedCases: 0, openDefects: 1,
+      pendingReviews: 1, apiDefinitions: 0, apiCases: 0, businessScenarios: 0, testPlans: 0,
+      defects: 1, openFeedback: 0, openProposals: 1,
+    },
+    errors: [], warnings: [],
+  } as unknown as AssetView
+}
+
+function documents(): DocumentList {
+  return {
+    projectId: 'demo', roots: ['docs'], errors: [], warnings: [],
+    documents: [{ path: 'docs/订单/README.md', title: '订单说明', module: '订单', bytes: 10, mtime: '2026-01-01' }],
+  } as unknown as DocumentList
+}
+
+function automation(): AutomationView {
+  return {
+    projectId: 'demo', revision: '1', errors: [], warnings: [],
+    apis: [{ id: 'API-1', method: 'POST', path: '/orders', module: '订单' }],
+    apiCases: [], scenarios: [],
+  } as unknown as AutomationView
+}
+
+function state(): ModuleProps['state'] {
+  return {
+    workspace: { configured: true, workspaceRoot: 'C:/ws', projects: [{ id: 'demo', name: '示例', path: 'C:/demo', projectRoot: 'C:/demo' }] } as ModuleProps['state']['workspace'],
+    project: {
+      project: { id: 'demo', name: '示例', path: 'C:/demo', projectRoot: 'C:/demo' },
+      environments: [], cases: [], defaultEnv: '', defaultSuite: '', defaultLevel: '', defaultReport: 'json',
+      development: 'required', conventions: { ok: true, present: [], missing: [], checked: [] },
+    } as ModuleProps['state']['project'],
+    filters: { projectId: 'demo', env: '' } as ModuleProps['state']['filters'],
+    assets: assets(), documents: documents(), automation: automation(),
+    tasks: [], loading: [], sections: {} as ModuleProps['state']['sections'],
+  } as unknown as ModuleProps['state']
+}
+
+function store(): ModuleProps['store'] {
+  const snapshot = state()
+  return {
+    getSnapshot: () => snapshot,
+    viewFilter: () => ({ query: '', module: '', status: '', priority: '' }),
+    setViewFilter: vi.fn(),
+    loadAssets: vi.fn(async () => undefined),
+    loadDocuments: vi.fn(async () => undefined),
+    loadAutomation: vi.fn(async () => undefined),
+    loadTasks: vi.fn(async () => undefined),
+    setCaseTab: vi.fn(),
+    setAutomationTab: vi.fn(),
+    selectProject: vi.fn(async () => undefined),
+    openProjectInit: vi.fn(),
+    fail: vi.fn(),
+    notify: vi.fn(),
+  } as unknown as ModuleProps['store']
+}
+
+const noop = (): void => undefined
+
+describe('project lifecycle view', () => {
+  it('shows the product history surface instead of a role-specific workbench', () => {
+    const html = renderToStaticMarkup(React.createElement(ProjectLifecycle, { store: store(), state: state(), navigate: noop }))
+    for (const text of ['产品生命线', '当前阶段与下一步', '阶段判定依据', '当前项目数据统计', '从这里开始工作', '风险与待处理', '最近变更', '项目内容']) expect(html).toContain(text)
+    expect(html).toContain('需求与产品设计')
+    expect(html).toContain('R-1')
+    // 「业务背景」是项目前提，不单列为阶段门。
+    expect(html).toContain('业务背景是项目的既定前提')
+  })
+
+  it('renders unknown metrics as unavailable instead of zero when the snapshot is missing', () => {
+    const empty = { ...state(), assets: undefined, documents: undefined } as ModuleProps['state']
+    const html = renderToStaticMarkup(React.createElement(ProjectLifecycle, { store: store(), state: empty, navigate: noop }))
+    expect(html).toContain('暂不可用')
+    expect(html).not.toContain('>0</')
+  })
+})
+
+describe('project assets view', () => {
+  it('shows the module matrix, relation anchor and relation gaps from existing fields', () => {
+    const html = renderToStaticMarkup(React.createElement(ProjectAssets, { store: store(), state: state(), navigate: noop }))
+    for (const text of ['资产概览', '模块矩阵', '关系视图', '关联缺口', '项目文档', '订单', 'R-2', '取消']) expect(html).toContain(text)
+    expect(html).toContain('aria-label="关系锚点"')
+    // 缺口来自既有字段：R-2 没有用例、C-1 没有来源需求。
+    expect(html).toContain('需求没有功能用例')
+    expect(html).toContain('功能用例未关联需求')
+  })
+
+  it('degrades to a load placeholder when no snapshot is available', () => {
+    const empty = { ...state(), assets: undefined, documents: undefined, automation: undefined } as ModuleProps['state']
+    const html = renderToStaticMarkup(React.createElement(ProjectAssets, { store: store(), state: empty, navigate: noop }))
+    // 未知不等于 0：没有快照时计数显示「待确认」，也不给关系锚点。
+    expect(html).toContain('待确认')
+    expect(html).toContain('资产快照暂不可用')
+    expect(html).not.toContain('关系锚点')
+  })
+})
+
+describe('project work view', () => {
+  it('asks what work the user wants instead of which role they are', () => {
+    const html = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services: {} }))
+    for (const text of ['开始一次工作', '进行中的任务', '最近执行记录', '结果去哪', '需求与产品设计', '测试设计', '代码变更分析', '自动化测试开发', '测试执行与分析', '完整功能研发']) expect(html).toContain(text)
+    expect(html).toContain('aria-label="用一句话描述你要完成的工作"')
+    expect(html).toContain('系统不问你是什么角色')
+  })
+
+  it('explains the missing task service instead of breaking the page', () => {
+    const html = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services: {} }))
+    expect(html).toContain('未安装智能任务编排插件')
+    expect(html).toContain('还没有执行记录')
+  })
+
+  it('renders the six entry radios with the first selected by default', () => {
+    const html = renderToStaticMarkup(React.createElement(WorkStart, { selected: 'requirement-design', onSelect: noop, intent: '', onIntent: noop, onSubmit: noop }))
+    expect(html.match(/role="radio"/g)?.length).toBe(6)
+    expect(html.match(/aria-checked="true"/g)?.length).toBe(1)
+    expect(html).toContain('需求与产品设计')
+    expect(html).toContain('准备 Agent 任务')
+  })
+})

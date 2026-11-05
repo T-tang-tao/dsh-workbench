@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Bot, FolderKanban, Gauge, LayoutDashboard, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
+import { Bot, FolderKanban, Gauge, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
 import type { AssetSummary, CockpitProjectRow, CockpitTodo, TaskView } from '../../shared/api.js'
 import type { SectionId } from '../navigation.js'
 import { Badge, Empty, Loading, Metric, Priority, Status, statusTone, type ModuleProps, type Tone } from '../ui.js'
-import { Dashboard } from './Dashboard.js'
 
 /** 运行中的任务状态。 */
 const ACTIVE = new Set(['queued', 'starting', 'running', 'cancelling'])
@@ -138,7 +137,7 @@ function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'sto
             <td>{progressCell(project.summary)}</td>
             <td>{project.pending === null ? <Unknown /> : project.pending}</td>
             <td>{riskCell(project)}</td>
-            <td><div className="twb-inline-actions"><button aria-label={`只看此项目：${project.name || project.id}`} disabled={!accessible(project.id)} onClick={() => onEnter(project.id)}>只看此项目</button></div></td>
+            <td><div className="twb-inline-actions"><button aria-label={`进入项目：${project.name || project.id}`} disabled={!accessible(project.id)} onClick={() => onEnter(project.id)}>进入项目</button></div></td>
           </tr>)}</tbody></table></div>}
     </section>
 
@@ -190,44 +189,30 @@ function GlobalScope({ store, state, navigate, onEnter }: Pick<ModuleProps, 'sto
   </div>
 }
 
-/** 工作驾驶舱：以「总览范围」在跨项目汇总与单项目总览之间切换。 */
+/** 工作驾驶舱：跨项目汇总。单项目视图由「项目」域的三个页面承接，不再在这里切范围。 */
 export function Cockpit({ store, state, navigate }: ModuleProps) {
   const projects = state.workspace?.projects || []
-  const [scope, setScope] = useState('all')
-  // 项目被移除或工作区切换后，失效的范围回到全部项目。
-  useEffect(() => {
-    if (scope === 'all') return
-    if (!projects.some(project => project.id === scope)) setScope('all')
-  }, [projects, scope])
-  const current = scope === 'all' || projects.some(project => project.id === scope) ? scope : 'all'
-  const active = projects.find(project => project.id === current)
-  /** 切换总览范围：选中项目时同步设置全局项目上下文。 */
-  const choose = (value: string): void => {
-    if (value === current) return
-    if (value === 'all') { setScope('all'); return }
-    if (!projects.some(project => project.id === value)) { store.fail('该项目当前不可访问，可能已被移除或超出权限范围。'); return }
-    setScope(value)
-    if (store.getSnapshot().filters.projectId !== value) void store.selectProject(value)
+  const accessible = (projectId: string): boolean => projects.some(project => project.id === projectId)
+  /** 进入项目：先切项目上下文，再落到产品生命线；项目不可访问时不切，避免上下文错位。 */
+  const enterProject = (projectId: string): void => {
+    if (!accessible(projectId)) { store.fail('该项目当前不可访问，可能已被移除或超出权限范围。'); return }
+    const enter = (): void => navigate('overview')
+    if (store.getSnapshot().filters.projectId === projectId) { enter(); return }
+    void store.selectProject(projectId).then(enter)
   }
   return <div className="twb-module twb-cockpit">
-    <section className="twb-project-overview twb-cockpit-scope" aria-label="总览范围">
+    <section className="twb-project-overview" aria-label="工作驾驶舱">
       <div className="twb-section-head">
         <div>
-          <h2><LayoutDashboard size={18} />总览范围</h2>
-          <p className="twb-muted">{current === 'all' ? `跨项目汇总 ${projects.length} 个可访问项目` : `只看 ${active?.name || active?.id}，其他页面同步切到该项目`}</p>
+          <h2><Gauge size={18} />工作驾驶舱</h2>
+          <p className="twb-muted">跨项目总览；点「进入项目」查看该项目的产品生命线、共同资产与工作任务。</p>
         </div>
         <div className="twb-flags">
           <button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />新建 / 接入项目</button>
           <button onClick={() => navigate('config')}><Settings2 size={14} />项目设置</button>
-          <label className="twb-project-select"><span>范围</span><select aria-label="总览范围" value={current} disabled={!projects.length} onChange={event => choose(event.target.value)}>
-            <option value="all">全部项目（{projects.length}）</option>
-            {projects.map(project => <option key={project.id} value={project.id}>{project.name || project.id}</option>)}
-          </select></label>
         </div>
       </div>
     </section>
-    {current === 'all'
-      ? <GlobalScope store={store} state={state} navigate={navigate} onEnter={choose} />
-      : <Dashboard store={store} state={state} navigate={navigate} />}
+    <GlobalScope store={store} state={state} navigate={navigate} onEnter={enterProject} />
   </div>
 }

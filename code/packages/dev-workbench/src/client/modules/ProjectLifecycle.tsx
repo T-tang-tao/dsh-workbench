@@ -1,41 +1,36 @@
 import React, { useEffect } from 'react'
-import { ArrowRight, Compass, FolderKanban, TriangleAlert } from 'lucide-react'
+import { ArrowRight, Compass, FolderKanban, GitBranch, TriangleAlert } from 'lucide-react'
 import { Card, Empty, Loading, Metric, type ModuleProps, type Tone } from '../ui.js'
 import type { SectionId } from '../navigation.js'
 import { lifecycleOf } from '../projections.js'
-import { gateSummary, stageProgress, type StageAction, type StageState } from '../stages.js'
+import { gateSummary, stageProgress, stageSignals, STAGE_TARGETS, type StageAction, type StageState } from '../stages.js'
+import { ENTRY_CARDS } from '../entryCards.js'
 
-/** 阶段卡里每个状态给一个短标签：只有「可跳过 / 待确认」需要文字说明，其余靠样式与顺序表达。 */
+/** 阶段条里只有「可跳过 / 待确认」需要文字说明，其余靠样式与顺序表达。 */
 const STAGE_STATE_LABELS: Partial<Record<StageState, string>> = { skipped: '可跳过', unknown: '待确认' }
 
-/** 来源缺失时显示「暂不可用」，避免把未知数据误认为 0。 */
 function Unknown({ title }: { title?: string }) { return <span className="twb-muted" title={title}>暂不可用</span> }
-
 function metricTone(value: number | null | undefined, tone: Tone): Tone { return value === null || value === undefined ? 'gray' : value > 0 ? tone : 'gray' }
-
-/** 指标取值：null/undefined 表示来源未提供或读取失败。 */
 function metricValue(value: number | null | undefined, title: string): React.ReactNode { return value === null || value === undefined ? <Unknown title={title} /> : value }
 
 interface MetricEntry { label: string; value: number | null | undefined; note: string; tone: Tone; page: SectionId; review?: boolean; automationTab?: 'api' | 'business' }
 
-/** 单项目总览区块：由工作驾驶舱在「总览范围 = 某个项目」时渲染。 */
-export function Dashboard({ store, state, navigate }: Pick<ModuleProps, 'store' | 'state' | 'navigate'>) {
+/**
+ * 产品生命线：项目主视图。
+ * 只回答「产品走到哪、卡在哪、下一步做什么」，阶段只由资产快照推导，页面不落状态、不新增台账。
+ */
+export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, 'store' | 'state' | 'navigate'>) {
   const projectId = state.filters.projectId
   const project = state.project?.project ?? state.workspace?.projects.find(row => row.id === projectId)
-  // 项目切换期间只使用当前项目的快照。
   const assets = state.assets?.projectId === projectId ? state.assets : undefined
   const documents = state.documents?.projectId === projectId ? state.documents : undefined
   const summary = assets?.summary
-  // 需求行用于区分基线（active）与待评审（draft）；summary 只有总数。
   const requirements = assets?.requirements || []
-  const baselines = requirements.filter(row => row.status === 'active').length
-  // 读取不完整时不展示容易误读的指标。
+  const baselines = requirements.filter(row => lifecycleOf(row.status) === 'active').length
   const degraded = !!assets?.errors.length
-  // 项目级研发模式来自项目清单快照：none 时整个项目跳过方案与开发阶段。
   const development = state.project?.development ?? 'required'
-  // 主流程阶段只由当前项目快照推导，不落状态；数据不可用时不给阶段结论。
   const stage = stageProgress(assets, development)
-  // 门禁与阶段分开：门禁答「基线是否达标」，阶段答「下一步做什么」，两者可以同时为真。
+  const signals = stageSignals(assets, development)
   const gates = gateSummary(assets)
   const loading = state.loading.includes('assets') || state.loading.includes('project')
   useEffect(() => {
@@ -45,7 +40,6 @@ export function Dashboard({ store, state, navigate }: Pick<ModuleProps, 'store' 
     if (snapshot.documents?.projectId !== projectId) void store.loadDocuments()
   }, [store, projectId])
 
-  /** 切到当前项目内的目标子页。 */
   const drill = (page: SectionId, review = false, automationTab?: 'api' | 'business'): void => {
     const enter = (): void => {
       if (review) { store.setCaseTab('functional'); store.setViewFilter('functional', { query: '', module: '', status: 'pending-review', priority: '' }) }
@@ -56,11 +50,20 @@ export function Dashboard({ store, state, navigate }: Pick<ModuleProps, 'store' 
     if (current.filters.projectId === projectId) { enter(); return }
     void store.selectProject(projectId).then(enter)
   }
-
-  /** 阶段主按钮：先把目标页的筛选按阶段结论收窄，再切页。 */
   const startStage = (action: StageAction): void => {
     if (action.lifecycle) store.setViewFilter('requirements', { query: '', module: '', status: '', priority: '', lifecycle: action.lifecycle })
     drill(action.page, !!action.review)
+  }
+  /** 阶段条点击：默认落到该阶段对应的专业页；需求阶段带上生命周期筛选取值。 */
+  const openStage = (stageId: string): void => {
+    const page = STAGE_TARGETS[stageId as keyof typeof STAGE_TARGETS]
+    if (stageId === 'requirements' && stage.current === 'requirements') { startStage(stage.action ?? { label: '', page: 'requirements' }); return }
+    if (stageId === 'baseline') { store.setViewFilter('requirements', { query: '', module: '', status: '', priority: '', lifecycle: 'draft' }); drill('requirements'); return }
+    drill(page)
+  }
+  const openEntry = (entryId: string): void => {
+    store.setViewFilter('work', { query: entryId })
+    drill('work')
   }
 
   const unknownTitle = degraded ? '项目数据读取失败，数字不可信' : '项目数据暂不可用'
@@ -77,7 +80,6 @@ export function Dashboard({ store, state, navigate }: Pick<ModuleProps, 'store' 
     { label: '版本测试计划', value: count(summary?.testPlans), note: '待执行', tone: 'amber', page: 'changes' },
     { label: '缺陷数', value: count(summary?.defects), note: openDefects === undefined || openDefects === null ? '未关闭数量未知' : `未关闭 ${openDefects} 项`, tone: 'red', page: 'defects' },
   ]
-
   const known = (value: number | null | undefined): boolean => typeof value === 'number'
   const risks: readonly { label: string; page: SectionId; review?: boolean }[] = summary && !degraded ? [
     ...(summary.highRiskUncovered > 0 ? [{ label: `${summary.highRiskUncovered} 条高风险需求未覆盖用例`, page: 'requirements' as SectionId }] : []),
@@ -94,13 +96,10 @@ export function Dashboard({ store, state, navigate }: Pick<ModuleProps, 'store' 
   </div>
 
   const documentCount = documents?.documents.length
-  // 需求口径：summary.requirements 只算基线（覆盖率分母），草稿不进基线但必须看得见——
-  // 否则阶段卡说「还有 N 条需求没有进入基线」时，同一页却写着「尚无需求 / 需求 0 条」。
   const requirementCount = count(summary?.requirements)
   const draftRequirements = degraded ? 0 : requirements.filter(row => lifecycleOf(row.status) === 'draft').length
   const requirementLedger = degraded ? undefined : Math.max(summary?.requirements ?? 0, requirements.length)
   const hasDrafts = !!draftRequirements && requirementLedger !== undefined
-  // 需求为空时直接引导到需求页。
   const requirementValue: React.ReactNode = hasDrafts
     ? metricValue(requirementLedger, '需求数量暂不可用')
     : requirementCount === 0 ? '尚无需求' : metricValue(requirementCount, '需求数量暂不可用')
@@ -109,16 +108,24 @@ export function Dashboard({ store, state, navigate }: Pick<ModuleProps, 'store' 
     : requirementCount === undefined || requirementCount === null || !assets?.summary
       ? '需求列表暂不可用'
       : `基线 ${baselines} · 待评审启用 ${Math.max(requirements.length - baselines, 0)}${hasDrafts ? '（草稿不计入基线）' : ''} · 验收标准覆盖 ${summary?.coveredAcceptanceCriteria}/${summary?.acceptanceCriteria}`
+  // 最近变更只取快照里已有的需求变更记录（append-only），按日期倒序取前 5 条。
+  const recentChanges = [...(assets?.changes ?? [])].sort((left, right) => right.date.localeCompare(left.date)).slice(0, 5)
+  const conventions = state.project?.conventions
 
   return <div className="twb-project-workbench">
-    <section className="twb-project-overview" aria-label="项目概览">
+    <section className="twb-project-overview" aria-label="产品生命线">
       <div className="twb-section-head">
         <div>
-          <h2><FolderKanban size={18} />{project.name || project.id}</h2>
-          <p className="twb-muted">当前总览范围只包含这个项目；切换请用上方的「总览范围」。</p>
+          <h2><FolderKanban size={18} />{project.name || project.id}<span className="twb-muted"> · 产品生命线</span></h2>
+          <p className="twb-muted">产品经历了什么：阶段、资产与最近变化。要改什么去对应的专业页，要做什么工作去「工作任务」。</p>
         </div>
       </div>
-      <details className="twb-identity"><summary>项目信息</summary><code>{project.id}</code><code>{project.path}</code></details>
+      <details className="twb-identity">
+        <summary>项目信息</summary>
+        <code>{project.id}</code>
+        <code>{project.path}</code>
+        <p className="twb-muted">环境 {state.project?.environments.length ?? 0} 个 · 研发模式 {development === 'none' ? '不需要研发' : '需要研发'} · 项目约定 {conventions ? (conventions.ok ? '检查通过' : `缺少 ${conventions.missing.length} 项`) : '待确认'}</p>
+      </details>
     </section>
 
     <section className="twb-card twb-stage-card" aria-label="当前阶段与下一步">
@@ -138,10 +145,18 @@ export function Dashboard({ store, state, navigate }: Pick<ModuleProps, 'store' 
             ? <p>质量门禁 PASS{!degraded && assets?.summary ? <span className="twb-muted"> · 只看已启用需求 {baselines} 条{hasDrafts ? `，草稿 ${draftRequirements} 条待评审` : ''}</span> : null}</p>
             : <details><summary>质量门禁 FAIL · {gates.failures.length} 项</summary>{gates.failures.map((message, index) => <p key={index}>{message}</p>)}</details>}
       </div>
-      <ol className="twb-stage-strip">{stage.steps.map(step => <li key={step.id} className={`twb-stage twb-stage-${step.state}`} aria-current={step.id === stage.current ? 'step' : undefined}>{step.label}{STAGE_STATE_LABELS[step.state] && <small className="twb-stage-note">{STAGE_STATE_LABELS[step.state]}</small>}</li>)}</ol>
+      <ol className="twb-stage-strip">{stage.steps.map(step => <li key={step.id} className={`twb-stage twb-stage-${step.state}`} aria-current={step.id === stage.current ? 'step' : undefined}><button className="twb-stage-link" onClick={() => openStage(step.id)}>{step.label}</button>{STAGE_STATE_LABELS[step.state] && <small className="twb-stage-note">{STAGE_STATE_LABELS[step.state]}</small>}</li>)}</ol>
+      <details className="twb-stage-basis">
+        <summary>阶段判定依据</summary>
+        <dl>
+          {signals.map(signal => <React.Fragment key={signal.id}><dt>{signal.label}</dt><dd>{signal.basis.join('；')}</dd></React.Fragment>)}
+        </dl>
+        <p className="twb-muted">依据只读当前资产快照；快照里没有的数据写「待确认」，不按 0 处理。</p>
+      </details>
+      <p className="twb-muted twb-stage-business">业务背景是项目的既定前提，不单列为阶段门：需要调整时去「需求 · 产品文档」补齐说明。</p>
     </section>
 
-    {!assets && loading ? <Loading label="正在读取当前项目数据…" /> : <>
+    {!assets && loading ? <Loading label="正在读取项目资产…" /> : <>
       {degraded && <div className="twb-alert" role="alert"><strong>当前项目数据存在读取问题</strong>{assets!.errors.map((message, index) => <p key={index}>{message}</p>)}<button onClick={() => { void store.loadAssets(true) }}>重试读取</button></div>}
       <section className="twb-overview twb-overview-projects" aria-label="当前项目数据统计">
         {metrics.map(metric => <Metric key={metric.label} label={metric.label} value={metricValue(metric.value, unknownTitle)} note={noteOf(metric.note)} tone={metricTone(metric.value, metric.tone)} onClick={known(metric.value) ? () => drill(metric.page, 'review' in metric && !!metric.review, 'automationTab' in metric ? metric.automationTab : undefined) : undefined} />)}
@@ -149,6 +164,13 @@ export function Dashboard({ store, state, navigate }: Pick<ModuleProps, 'store' 
       {!assets && <p className="twb-hint" role="status">部分项目数据尚未读取，暂不可用的指标不会按 0 计算。</p>}
       {!!assets?.warnings.length && <details className="twb-asset-warnings"><summary>数据读取提示 ({assets.warnings.length})</summary>{assets.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
     </>}
+
+    <Card label="从这里开始工作" title="从这里开始工作" icon={<GitBranch size={18} />}>
+      <p className="twb-muted">产品生命线只读；选一个工作入口，到「工作任务」用一句话说明你要完成什么，再决定是交给你自己、专业 Agent 还是交给主控。</p>
+      <div className="twb-entry-chips">
+        {ENTRY_CARDS.map(card => <button key={card.id} className="twb-chip" onClick={() => openEntry(card.id)}>{card.title}</button>)}
+      </div>
+    </Card>
 
     <Card label="风险与待处理" title="风险与待处理" icon={<TriangleAlert size={18} />}>
       {degraded
@@ -158,6 +180,13 @@ export function Dashboard({ store, state, navigate }: Pick<ModuleProps, 'store' 
           : !risks.length
             ? <p className="twb-muted">当前没有待处理风险。</p>
             : <ul className="twb-flags twb-risk-list">{risks.map(risk => <li key={risk.label}><button className="twb-link" onClick={() => drill(risk.page, !!risk.review)}>{risk.label}<ArrowRight size={13} /></button></li>)}</ul>}
+    </Card>
+
+    <Card label="最近变更" title="最近变更">
+      {!assets ? <p className="twb-muted">{loading ? '正在读取项目数据…' : '项目数据暂不可用。'}</p>
+        : !recentChanges.length ? <p className="twb-muted">快照里还没有需求变更记录。</p>
+          : <ul className="twb-change-list">{recentChanges.map(change => <li key={`${change.date}:${change.requirementId}:${change.action}`}><span className="twb-muted">{change.date}</span><button className="twb-link" onClick={() => { store.setViewFilter('requirements', { query: change.requirementId }); drill('requirements') }}>{change.requirementId}</button><span>{change.action} · {change.from} → {change.to}</span><span className="twb-muted">{change.actor}</span></li>)}</ul>}
+      <button className="twb-link" onClick={() => drill('requirements')}>查看需求台账<ArrowRight size={13} /></button>
     </Card>
 
     <Card label="项目内容" title="项目内容">

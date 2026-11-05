@@ -1,11 +1,12 @@
-import { Bot, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, FlaskConical, FolderOpen, GitBranch, GitCompareArrows, LayoutDashboard, ListChecks, MessageSquarePlus, PackageCheck, ScanSearch, Settings2 } from 'lucide-react'
+import { Bot, Boxes, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, FlaskConical, FolderOpen, GitBranch, GitCompareArrows, LayoutDashboard, ListChecks, ListTodo, MessageSquarePlus, PackageCheck, Route, ScanSearch, Settings2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
-/** 侧栏一级工作领域，按主流程排序：驾驶舱 → 需求 → 方案 → 测试 → 交付。 */
-export type DomainId = 'cockpit' | 'requirements' | 'plan' | 'testing' | 'delivery' | 'config' | 'agents'
+/** 侧栏一级工作领域，按「整体 → 项目 → 专业流程」排序：驾驶舱 → 项目 → 需求 → 方案 → 测试 → 交付。 */
+export type DomainId = 'cockpit' | 'project' | 'requirements' | 'plan' | 'testing' | 'delivery' | 'config' | 'agents'
 /** 域内子页。 */
 export type SectionId =
   | 'cockpit'
+  | 'overview' | 'assets' | 'work'
   | 'docs' | 'requirements' | 'feedback' | 'files'
   | 'analysis' | 'cases' | 'automation' | 'execution' | 'defects'
   | 'proposals' | 'tasks' | 'changes'
@@ -29,14 +30,28 @@ const cockpit: DomainDefinition = {
   id: 'cockpit',
   key: 'dev-workbench-cockpit',
   label: '工作驾驶舱',
-  description: '查看所有项目的进度、待办和 Agent 执行情况。',
+  description: '跨项目总览：进入项目查看产品生命线、共同资产与工作任务。',
   icon: LayoutDashboard,
   sections: [
-    { id: 'cockpit', label: '工作驾驶舱', description: '查看所有项目的进度、待办和 Agent 执行情况。' },
+    { id: 'cockpit', label: '工作驾驶舱', description: '跨项目总览：进入项目查看产品生命线、共同资产与工作任务。' },
+  ],
+  sidebar: true,
+}
+const project: DomainDefinition = {
+  id: 'project',
+  key: 'dev-workbench-project-space',
+  label: '项目',
+  description: '看产品生命线、共同资产与工作任务；专业编辑仍在各自领域完成。',
+  icon: Route,
+  sections: [
+    { id: 'overview', label: '产品生命线', description: '产品走到哪一步、卡在哪、下一步做什么。' },
+    { id: 'assets', label: '共同资产', description: '项目积累了什么、彼此怎么关联、关联哪里断了。' },
+    { id: 'work', label: '工作任务', description: '从任意工作入口发起任务，查看进行中的任务与最近执行记录。' },
   ],
   sidebar: true,
 }
 const domainList: readonly DomainDefinition[] = [
+  project,
   {
     id: 'requirements',
     key: 'dev-workbench-requirements',
@@ -120,6 +135,9 @@ export const sidebarDomains: readonly DomainDefinition[] = domains.filter(domain
 /** 子页图标。 */
 export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = {
   cockpit: LayoutDashboard,
+  overview: Route,
+  assets: Boxes,
+  work: ListTodo,
   docs: FileText,
   requirements: ClipboardList,
   feedback: MessageSquarePlus,

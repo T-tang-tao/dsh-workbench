@@ -2,7 +2,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { Cockpit } from '../../src/client/modules/Cockpit.js'
-import { Dashboard } from '../../src/client/modules/Dashboard.js'
+import { ProjectLifecycle } from '../../src/client/modules/ProjectLifecycle.js'
 import { ProjectModal, Projects, joinWorkspacePath, mismatchedDirectoryName } from '../../src/client/Projects.js'
 import { WorkbenchStore } from '../../src/client/store.js'
 import type { AgentServices } from '../../src/client/agent.js'
@@ -174,8 +174,10 @@ describe('cockpit readability of counts, buttons and loading state', () => {
     const { store } = await cockpitFixture()
     const html = renderToStaticMarkup(React.createElement(Cockpit, { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {} }))
     // FB-20261031-043：同名按钮在可访问树里必须能区分。
-    expect(html).toContain('aria-label="只看此项目：示例"')
+    expect(html).toContain('aria-label="进入项目：示例"')
     expect(html).toContain('aria-label="打开记录：登录失败缺少业务提示"')
+    // 2026-11-05：驾驶舱收敛为跨项目总览，单项目视图已由「项目 · 产品生命线」承接。
+    expect(html).not.toContain('总览范围')
   })
 
   it('states the baseline rule next to the requirement count', async () => {
@@ -198,7 +200,7 @@ describe('cockpit readability of counts, buttons and loading state', () => {
   })
 })
 
-async function dashboardFixture() {
+async function lifecycleFixture() {
   const store = new WorkbenchStore({
     workspace: () => ok({ configured: true, workspaceRoot: 'C:/workspace', pythonExecutable: 'python', runtimeRoot: 'runtime', message: '', projects: [{ id: 'demo', path: 'C:/workspace/demo', name: '示例' }] }),
     project: () => ok({ project: { id: 'demo', path: 'C:/workspace/demo', name: '示例' }, environments: [{ id: 'test', address: 'localhost' }], cases: [], defaultEnv: 'test', defaultSuite: 'all', defaultLevel: 'all', defaultReport: 'json' }),
@@ -209,17 +211,16 @@ async function dashboardFixture() {
   return { store, props }
 }
 
-describe('single project overview requirement scope', () => {
+describe('product lifecycle requirement scope', () => {
   it('counts draft requirements instead of claiming there are none', async () => {
-    const { store, props } = await dashboardFixture()
+    const { store, props } = await lifecycleFixture()
     const current = store.getSnapshot().assets!
     const first = current.requirements[0]
     const assets = { ...current, requirements: [{ ...first, status: 'active' }, { ...first, id: 'REQ-2', title: '会话超时', status: 'draft' }], summary: { ...current.summary, requirements: 1 } }
-    const html = renderToStaticMarkup(React.createElement(Dashboard, { ...props, state: { ...store.getSnapshot(), assets } }))
+    const html = renderToStaticMarkup(React.createElement(ProjectLifecycle, { ...props, state: { ...store.getSnapshot(), assets } }))
     // FB-20261031-051：同时保留基线和草稿数量，草稿不阻塞已启用需求的后续工作。
-    expect(html).toContain('草稿 1 条待评审')
+    expect(html).toContain('基线 1 · 待评审启用 1（草稿不计入基线）')
     expect(html).toContain('为基线需求设计功能用例')
     expect(html).not.toContain('尚无需求')
-    expect(html).toContain('基线 1 · 待评审启用 1（草稿不计入基线）')
   })
 })

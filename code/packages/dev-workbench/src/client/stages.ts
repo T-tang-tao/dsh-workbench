@@ -152,3 +152,61 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
     steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
   }
 }
+
+/** 六阶段各自的默认下钻页面：阶段条点击只跳既有专业页，不新增台账。 */
+export const STAGE_TARGETS: Record<StageId, SectionId> = {
+  requirements: 'requirements',
+  baseline: 'docs',
+  plan: 'proposals',
+  cases: 'cases',
+  execution: 'execution',
+  delivery: 'defects',
+}
+
+/** 阶段判定依据：给页面一个可解释的「为什么停在这里」；缺数据一律写待确认，不写 0。 */
+export interface StageSignal { id: StageId; label: string; basis: readonly string[] }
+
+export function stageSignals(assets: AssetView | undefined, development: ProjectDevelopment = 'required'): StageSignal[] {
+  if (!assets || assets.errors.length) {
+    return STAGES.map(step => ({ id: step.id, label: step.label, basis: ['项目资产快照不可用，无法判定'] }))
+  }
+  const rows = assets.requirements || []
+  const summary = assets.summary
+  const active = rows.filter(row => lifecycleOf(row.status) === 'active')
+  const draft = rows.filter(row => lifecycleOf(row.status) !== 'active')
+  const docs = assets.productDocs?.available ? assets.productDocs.modules : undefined
+  const blockedDocs = (docs || []).filter(row => row.state === 'missing' || row.state === 'stale' || row.state === 'invalid')
+  const draftDocs = (docs || []).filter(row => row.state === 'draft')
+  const functionalCases = summary?.functionalCases ?? (assets.functionalCases || []).length
+  const pendingReviews = summary?.pendingReviews ?? (assets.functionalCases || []).filter(row => !row.reviewed).length
+  const openDefects = summary?.openDefects
+  const needsDevelopment = active.filter(row => row.codeImpact !== 'none')
+  return STAGES.map(step => {
+    if (step.id === 'requirements') {
+      return { ...step, basis: rows.length ? [`需求 ${rows.length} 条（基线 ${active.length} · 草稿 ${draft.length}）`] : ['项目还没有需求'] }
+    }
+    if (step.id === 'baseline') {
+      const basis = [`基线需求 ${active.length} 条 · 待启用 ${draft.length} 条`]
+      if (!docs) basis.push('产品文档状态待确认：快照里没有可用状态')
+      else basis.push(`产品文档 ${docs.length} 个模块（通过 ${docs.filter(row => row.state === 'ok').length} · 草稿 ${draftDocs.length} · 缺失/过期/无效 ${blockedDocs.length}）`)
+      return { ...step, basis }
+    }
+    if (step.id === 'plan') {
+      return {
+        ...step,
+        basis: development === 'none'
+          ? ['项目研发模式为「不需要研发」']
+          : needsDevelopment.length
+            ? [`需要开发的需求 ${needsDevelopment.length} 条；开发完成与否不在资产快照里`]
+            : ['没有需要开发改动的基线需求'],
+      }
+    }
+    if (step.id === 'cases') {
+      return { ...step, basis: [`功能用例 ${functionalCases} 个 · 待评审 ${pendingReviews} 个 · 已实现 ${summary?.implementedCases ?? '待确认'}`] }
+    }
+    if (step.id === 'execution') {
+      return { ...step, basis: ['执行结果、版本测试计划与覆盖率不在资产快照里：以「测试 · 执行」页的记录为准'] }
+    }
+    return { ...step, basis: [typeof openDefects === 'number' ? `未关闭缺陷 ${openDefects} 个` : '缺陷口径待确认：快照缺 openDefects'] }
+  })
+}

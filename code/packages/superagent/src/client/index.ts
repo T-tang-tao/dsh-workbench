@@ -18,6 +18,7 @@ import { SuperagentBoard } from './BoardPanel.js'
 import { SuperagentHome } from './Home.js'
 import { SuperagentStore } from './store.js'
 import { sendToOrchestrator, type SuperagentServices } from './session.js'
+import { createProjectService, type SuperagentProjectService } from './project.js'
 import { taskHandoffMessage } from './draft.js'
 import { TaskDraftCard } from './TaskDraftCard.js'
 import { TaskDraftDock } from './TaskDraftDock.js'
@@ -153,6 +154,15 @@ export function apply(ctx: Context): void {
     scoped.effect(
       () => scoped.provide('superagent.handoff', handoff),
       'superagent: task handoff service',
+    )
+
+    // The workbench project page lists this project's tasks through a
+    // read-only service. It is optional from the workbench's side: the page
+    // falls back to an explanation when the plugin is not installed.
+    const project: SuperagentProjectService = createProjectService(scoped.remote.superagent, store, services)
+    scoped.effect(
+      () => scoped.provide('superagent.project', project),
+      'superagent: project task service',
     )
 
     // The right board is an optional enhancement: without it the orchestrator

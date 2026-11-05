@@ -15,7 +15,7 @@ import { WorkbenchStore } from './store.js'
 import { domains, domainDefinition, domainOf, firstSection, legacyPanels, legacyTarget, sidebarDomains, type DomainId, type SectionId } from './navigation.js'
 import type { WorkbenchConfig } from './modules/ConnectionSettings.js'
 import { ProjectInitPanel } from './modules/ProjectInitPanel.js'
-import type { SuperagentTaskHandoff } from './agent.js'
+import type { SuperagentProjectService, SuperagentTaskHandoff } from './agent.js'
 import styles from './styles.css'
 
 /** The namespace is mounted before its own dependency scope can activate. */
@@ -54,6 +54,15 @@ export function apply(ctx: Context): void {
         try {
           const registry = scoped as unknown as { get(name: string, strict?: boolean): unknown }
           return registry.get('superagent.handoff', false) as SuperagentTaskHandoff | undefined
+        } catch {
+          return undefined
+        }
+      },
+      // 项目·工作任务页只读列任务卡；服务缺失时页面显示降级提示，不阻塞工作入口。
+      get superagentProject(): SuperagentProjectService | undefined {
+        try {
+          const registry = scoped as unknown as { get(name: string, strict?: boolean): unknown }
+          return registry.get('superagent.project', false) as SuperagentProjectService | undefined
         } catch {
           return undefined
         }

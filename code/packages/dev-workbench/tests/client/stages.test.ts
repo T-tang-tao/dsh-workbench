@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { gateSummary, stageProgress } from '../../src/client/stages.js'
+import { STAGE_TARGETS, gateSummary, stageProgress, stageSignals } from '../../src/client/stages.js'
 import type { AssetSummary, AssetView, FunctionalCase, ProductDocsModule, ProductDocsState, ProductDocsView, ProposalRow, RequirementRow } from '../../src/shared/api.js'
 
 // 可选口径（pendingReviews / openProposals）默认不写进 summary，只有断言「回退到快照计数」的用例才不传。
@@ -203,5 +203,29 @@ describe('quality gates on the stage card', () => {
     expect(gateSummary(undefined)).toEqual({ state: 'unknown', failures: [] })
     // 资产读不通时字段可能是空的，但结论必须是待确认，不能写成 PASS。
     expect(gateSummary(view({ errors: ['requirements.yaml: 无法解析'], gateFailures: [] })).state).toBe('unknown')
+  })
+})
+
+describe('stage signals', () => {
+  it('maps every lifecycle stage to the page that owns its next action', () => {
+    expect(STAGE_TARGETS).toEqual({ requirements: 'requirements', baseline: 'docs', plan: 'proposals', cases: 'cases', execution: 'execution', delivery: 'defects' })
+  })
+
+  it('explains each verdict from the same snapshot the stage card uses', () => {
+    const signals = stageSignals(view({ requirements: [requirement('R-1', 'active'), requirement('R-2', 'draft')], functionalCases: [testCase('C-1', false)] }), 'required')
+    expect(signals.map(signal => signal.id)).toEqual(['requirements', 'baseline', 'plan', 'cases', 'execution', 'delivery'])
+    const basis = Object.fromEntries(signals.map(signal => [signal.id, signal.basis.join(' ')]))
+    expect(basis.requirements).toContain('需求 2 条（基线 1 · 草稿 1）')
+    expect(basis.baseline).toContain('基线需求 1 条 · 待启用 1 条')
+    expect(basis.plan).toContain('需要开发的需求 1 条')
+    expect(basis.cases).toContain('功能用例 1 个 · 待评审 1 个')
+    expect(basis.execution).toContain('不在资产快照里')
+    expect(basis.delivery).toContain('未关闭缺陷 0 个')
+  })
+
+  it('does not claim a verdict when the snapshot failed to load', () => {
+    const signals = stageSignals(view({ errors: ['无法解析 requirements.yaml'] }), 'required')
+    expect(signals).toHaveLength(6)
+    for (const signal of signals) expect(signal.basis[0]).toBe('项目资产快照不可用，无法判定')
   })
 })

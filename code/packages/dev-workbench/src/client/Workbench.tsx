@@ -19,8 +19,11 @@ import { EnvironmentManager } from './modules/EnvironmentManager.js'
 import { Execution } from './modules/Execution.js'
 import { Feedback } from './modules/Feedback.js'
 import { ProductDocs } from './modules/ProductDocs.js'
+import { ProjectAssets } from './modules/ProjectAssets.js'
 import { ProjectConfig } from './modules/ProjectConfig.js'
 import { ProjectFiles } from './modules/ProjectFiles.js'
+import { ProjectLifecycle } from './modules/ProjectLifecycle.js'
+import { ProjectWork } from './modules/ProjectWork.js'
 import { Proposals } from './modules/Proposals.js'
 import { Reports } from './modules/Reports.js'
 import { Requirements } from './modules/Requirements.js'
@@ -29,6 +32,9 @@ import { Empty, ErrorBoundary, Loading, Status, type ModuleProps } from './ui.js
 /** 子页内容组件。 */
 const sections: Record<Exclude<SectionId, 'config'>, (props: ModuleProps) => React.ReactElement> = {
   cockpit: props => <Cockpit {...props} />,
+  overview: props => <ProjectLifecycle {...props} />,
+  assets: props => <ProjectAssets {...props} />,
+  work: props => <ProjectWork {...props} />,
   docs: props => <ProductDocs {...props} />,
   requirements: props => <Requirements {...props} />,
   feedback: props => <Feedback {...props} />,

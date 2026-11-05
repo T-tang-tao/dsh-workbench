@@ -658,6 +658,7 @@ config()
 - 打开主控会话时自动打开并展开右侧「工作流」tab；来源包括左导航进入、原生侧栏点击主控会话、从其它会话切回主控会话。目标 Session 的右侧 seat 尚未 adopt 时 `openTabIn` 会静默失败，因此必须按 `sidebarRight.mounted` 判断并重试，不能调用一次后直接返回。Worker 会话不自动打开右侧 tab。
 - 从看板打开会话（任务卡、流程图节点、底部「打开会话/看执行会话」、头部「打开主控会话」）必须先关闭当前工作流 tab 并收起右栏，再切换会话；同时短暂抑制 `mounted` 触发的自动展开，防止看板在同一 tick 内被重新打开。统一走 `services.openConversation(sessionId)`，不要在各按钮里分别调用 `openSession` 和 `openBoardTab`。
 - 页面级任务交接通过可选客户端服务 `superagent.handoff.openTask({projectId,title,body,origin?,moduleId?,acceptance?,stages?,kind?})` 打开对应项目主控，不打开右栏看板；未安装 SuperAgent 的页面调用方必须回退专业会话。
+- 项目页的「工作任务」通过只读客户端服务 `superagent.project` 读取任务清单与打开任务（见 11.8）；该服务不建单、不改状态。
 - 右侧 tab 标题「工作流」，可直接关闭/重开；新开 tab 才应用注册标题。
 - 面板使用两栏自适应布局：左栏待办列表（搜索 + 分组，288px）、中栏当前任务与工作流（自适应）。原来独立的右栏已并入中栏，事实、上下文来源与最近事件在同一列纵向排列。
 - 容器宽度小于 1100px 时左栏收窄到 240px、隐藏顶部任务下拉，任务列表继续可见；小于 980px 时左栏 220px；小于 620px 才隐藏左栏并改用顶部任务下拉。小于 760px 时头部改两行（第一行标识与标题，第二行工具条整条换行），任务下拉占满剩余宽度、项目下拉限宽 118px，两个下拉都不许截断到只剩租户前缀。窄容器下中栏保留状态句、下一步、上下文条、阶段轨道和完整工作流图。
@@ -726,6 +727,24 @@ Tab：概览 / 执行 / 证据 / 权限 / 事件。
 
 所有状态、按钮、错误使用中文；空态说明当前情况和下一步。
 
+### 11.8 只读任务服务（superagent.project）
+
+工作台的「项目 · 工作任务」不自己维护任务台账，只读展示本项目已有的 Ticket。客户端注册只读服务 `superagent.project`：
+
+```text
+list(projectId) -> {
+  ticketId, title, status, stage, updatedAt, blockedReason?, open
+}[]
+open(projectId, ticketId) -> void
+```
+
+- `list` 只读该项目未归档的 Ticket，按 `updatedAt` 倒序，全部返回（由调用方截断展示）；字段直接取自 Ticket 快照，不二次聚合、不改写状态词（状态文案仍由 `labels.ts` 提供，调用方只做展示）。
+- `open` 表示「等你处理」：`REVIEW`、`BLOCKED`、以及已建单但尚未派发的 `READY`；`ASSIGNED` / `IN_PROGRESS` / `PAUSED` 属于执行中，不算等你处理；`COMPLETED` / `FAILED` / `CANCELLED` 不算。
+- `open(projectId, ticketId)` 复用既有入口：打开该项目主控会话、把该 Ticket 设为选中、打开右侧「工作流」tab；不新建会话、不派发任务。
+- 服务只读：不提供建单、submit、验收、改状态等写操作；调用方不得把它当成第二套任务状态机。
+- 失败语义：主控会话不可用或 Ticket 读取失败时 `list` 抛出，调用方必须 catch 并在页面上降级为一行说明；不得静默返回空数组冒充「没有任务」。
+- 未安装 SuperAgent 时服务不存在，调用方按「插件未启用」降级，不阻塞页面其余区块。
+
 ## 12. 构建与安装
 
 - `code/` 内两个包，各自 `tsconfig.host.json` / `tsconfig.client.json`；`.typert-protocol` 共用。
@@ -792,6 +811,7 @@ Tab：概览 / 执行 / 证据 / 权限 / 事件。
 - Eval 在当前阶段存在审核步骤、或本次汇报来自审核 Assignment 时启用 `requirement-review`、`code-review`、`code-review-commit` 检查；普通执行步骤不受影响（兼容存量 Ticket）。
 - 缺审核、审核未通过、审核 stale 一律 `INCOMPLETE`，不能 PASS。
 - PASS 条件：需求审核 `result=PASS` 且 `artifactId` 等于本阶段交付的需求资产；代码审核 `result=PASS`、无 `BLOCKER/CRITICAL/MAJOR` findings、`commit` 等于仓库 HEAD。
+- 审核对象必须来自本 Ticket：`submitReview` 在 `targetKind="requirement"` 时校验 `artifactId` 命中本 Ticket `deliverables` 里 `assetKind="requirement"` 的 `assetId`，对不上直接拒绝写入，避免审核 Agent 拿别的需求或凭空 ID 换一个 PASS。
 - 审核汇报可以不附验收证据（审核不是成果交付），但审核记录必须存在并绑定目标版本。
 - 审核记录只由审核 Agent 通过 `dsh_superagent_review` 写入；执行 Agent 不能调用该工具，也没有改判入口。
 
@@ -804,6 +824,7 @@ Tab：概览 / 执行 / 证据 / 权限 / 事件。
 | 待审批 >0 或命中人工门禁 | `WAIT_APPROVAL` | 保持 `BLOCKED`，写 `ticket.auto-decision` |
 | `REVIEW` + gate PASS + 有下一步 | `DISPATCH` | 同阶段派发下一步骤 |
 | `REVIEW` + gate PASS + 无下一步 | `CONTINUE` | `advanceTicket` |
+| 审核 `NEEDS_FIX` 且连续两轮阻断问题指纹相同 | `BLOCK` | 直接停下等人工，不再消耗返工轮次 |
 | 审核 `NEEDS_FIX` 且未超 `maxReviewRetries` | `REPAIR` | 重置本阶段步骤，重派执行修复 |
 | 审核 `MISSING/STALE` | `RE_REVIEW` | 重置审核步骤，重派审核 |
 | 测试失败且未超 `maxTestRetries` | `REPAIR` | 回退到方案里的 `development` 阶段重派执行修复，`testing` 阶段置 `PENDING`，修完复审后再重跑测试 |
@@ -811,6 +832,7 @@ Tab：概览 / 执行 / 证据 / 权限 / 事件。
 | 超过 `maxAttempts/maxReviewRetries` | `BLOCK` | 保持 `BLOCKED` 等人工 |
 | 其余保守场景 | `WAIT_USER` | 等人工决策 |
 
+- 阻断问题指纹：同一阶段连续两轮 `NEEDS_FIX` 的 `BLOCKER/CRITICAL/MAJOR` findings 按 `severity|category|file|line|problem` 归一化后排序拼接；两轮完全相同即判定返工没有改动被审内容，直接 `BLOCK`，不等 `maxReviewRetries` 用尽。
 - `autoAction` 保留原语义，供 `decideNext` 之外旧调用与测试使用。
 - `manual` / `confirm` 永不自动派发；`confirm` 只在用户验收通过后前进。
 

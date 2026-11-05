@@ -74,6 +74,8 @@ export interface AgentContext {
   handoffMode?: HandoffMode
   /** 任务卡标题；缺省时由页面从 objective 截取。 */
   title?: string
+  /** 工作入口 ID（工作任务页的入口卡）；只作上下文，不改变主控的计划权。 */
+  entryId?: string
 }
 export type HandoffMode = 'consult' | 'task'
 /** One page-to-Agent handoff; the page picks consult or the orchestrated task path. */
@@ -91,6 +93,22 @@ export interface HandoffRequest {
 export interface SuperagentTaskHandoff {
   openTask(input: HandoffRequest): Promise<{ sessionId: string }>
 }
+/** 项目·工作任务页只读展示的任务卡；由 SuperAgent 计算，不在工作台持久化。 */
+export interface SuperagentTaskCard {
+  ticketId: string
+  title: string
+  status: string
+  stage: string
+  updatedAt: string
+  blockedReason?: string
+  /** 需要人推进（待评审、阻塞、已就绪但未派发）。 */
+  open: boolean
+}
+/** Optional read-only task board exposed by SuperAgent; absent means the page degrades to a hint. */
+export interface SuperagentProjectService {
+  list(projectId: string): Promise<SuperagentTaskCard[]>
+  open(projectId: string, ticketId: string): Promise<void>
+}
 export const DEFAULT_AGENT_PRESET: AgentPreset = 'dev-workbench'
 const MODE_LABELS: Record<RequirementMode, string> = {
   create: '新建需求（只新增 status: draft 条目）',
@@ -107,6 +125,8 @@ const REVIEW_CONCLUSION_LABELS: Record<'passed' | 'conditional' | 'returned', st
 export type AgentServices = Pick<Context, 'workspaces' | 'sessions' | 'uiWorkspace'> & {
   /** Installed only when the SuperAgent plugin is present; callers must fall back to consult. */
   superagentHandoff?: SuperagentTaskHandoff
+  /** Read-only task cards for the project work page; absent means show a hint instead. */
+  superagentProject?: SuperagentProjectService
 }
 export interface AgentReceipt { sessionId: string; accepted: true; mode?: HandoffMode }
 
@@ -116,7 +136,7 @@ export function buildAgentPrompt(context: AgentContext): string {
       '开发工作台 · 交接给主控 Agent',
       `项目：${context.projectId}`,
       `标题：${context.title || context.objective}`,
-      context.moduleId ? `目标模块：${context.moduleId}` : '目标模块：未指定，由你读模块索引后判断归属',
+      context.entryId ? `工作入口：${context.entryId}` : '',      context.moduleId ? `目标模块：${context.moduleId}` : '目标模块：未指定，由你读模块索引后判断归属',
       context.feedbackId ? `来源反馈：${context.feedbackId}` : '',
       context.intent ? `用户原话（不得改写）：\n${context.intent}` : '',
       `任务目标：${context.objective}`,
