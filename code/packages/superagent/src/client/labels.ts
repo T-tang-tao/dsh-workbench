@@ -158,6 +158,12 @@ export function taskTypeLabel(task: TaskWorkflow): string {
   if (kind === 'document') return stage === 'requirements' ? '文档编写' : stage === 'delivery' ? '文档交付' : '文档修改'
   if (kind === 'research') return stage === 'requirements' ? '调研报告' : '技术调研'
   if (kind === 'config') return stage === 'development' ? '配置调整' : stage === 'testing' ? '配置验证' : '配置分析'
+  // 工作入口带来的轻量类型：名称直接说清这类工作，不再套「开发/测试」的泛称。
+  // 放在 REVIEW 之前：验收只是状态，不该把任务类型改写成「分析验收」。
+  if (kind === 'change') return '变更分析'
+  if (kind === 'test-design') return '测试设计'
+  if (kind === 'test-run') return '测试执行'
+  if (kind === 'automation') return stage === 'testing' ? '自动化验证' : '自动化开发'
   if (status === 'REVIEW') {
     if (stage === 'requirements') return '需求审核'
     if (stage === 'design') return '方案审核'
@@ -166,11 +172,6 @@ export function taskTypeLabel(task: TaskWorkflow): string {
     if (stage === 'development') return '开发验收'
     return '分析验收'
   }
-  // 工作入口带来的轻量类型：名称直接说清这类工作，不再套「开发/测试」的泛称。
-  if (kind === 'change') return '变更分析'
-  if (kind === 'test-design') return '测试设计'
-  if (kind === 'test-run') return '测试执行'
-  if (kind === 'automation') return stage === 'testing' ? '自动化验证' : '自动化开发'
   if (stage === 'analysis') return kind === 'analysis' ? '问题转需求' : '需求分析'
   if (stage === 'requirements') return '需求编写'
   if (stage === 'design') return '方案设计'

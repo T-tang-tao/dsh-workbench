@@ -158,14 +158,16 @@ export function taskCardView(task: TaskWorkflow): TaskCardView {
   const raw = (task.nextAction.label ?? '').trim()
   const action = raw && !sameWording(raw, type) ? raw : undefined
   const stage = STAGE_LABEL[task.currentStage]
-  // 第三行只承接一条信息：动作已经提到阶段（如「重试需求」）时就不再重复阶段。
+  // 第三行只承接一条信息：动作已经带上工作类型（「验收测试设计」）或阶段（「重试需求」）时，
+  // 就不再追加一个会被读成第二层类型的阶段名。
   const lead = action ?? type
+  const stageRedundant = !!action && (action.includes(type) || (!!stage && action.includes(stage)))
   return {
     ticketId: task.ticket.ticketId,
     title: task.ticket.title,
     type,
     action,
-    stage: stage && !lead.includes(stage) ? stage : undefined,
+    stage: stage && !stageRedundant && !lead.includes(stage) ? stage : undefined,
     updated: relativeTime(task.ticket.updatedAt),
   }
 }

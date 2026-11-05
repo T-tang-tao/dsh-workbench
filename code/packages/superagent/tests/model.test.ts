@@ -223,6 +223,17 @@ describe('taskCardView', () => {
     }))
     expect(card.stage).toBeUndefined()
   })
+
+  it('动作里已经带了工作类型时不再追加阶段', () => {
+    const card = taskCardView(task({
+      currentStage: 'analysis',
+      ticket: { ...task().ticket, kind: 'test-design' } as TaskWorkflow['ticket'],
+      nextAction: { kind: 'review', label: '验收测试设计', detail: '' } as TaskWorkflow['nextAction'],
+    }))
+    expect(card.type).toBe('测试设计')
+    expect(card.action).toBe('验收测试设计')
+    expect(card.stage).toBeUndefined()
+  })
 })
 
 describe('visibleTaskGroups', () => {

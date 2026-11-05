@@ -141,6 +141,17 @@ export function contextOf(ticket: TicketRecord, assets?: WorkbenchAsset): TaskCo
   }
 }
 
+/**
+ * 「验收分析」会把工作类型读成阶段名。入口已经声明了 kind 的任务，用类型名做主宾，
+ * 只有拿不到专属类型时才退回阶段名。requirement / bug 之类跨阶段的工作仍按阶段称呼。
+ */
+const KIND_SUBJECT: Record<string, string> = {
+  change: '变更分析',
+  'test-design': '测试设计',
+  'test-run': '测试执行',
+  automation: '自动化测试',
+}
+
 export function nextActionFor(
   ticket: TicketRecord,
   context: TaskContextView,
@@ -166,7 +177,9 @@ export function nextActionFor(
   }
   if (ticket.status === 'REVIEW') {
     if (pending > 0) return { kind: 'approve', label: `等待审批（${pending}）`, detail: flow }
-    if (options.gate === 'PASS') return { kind: 'review', label: `验收${stage}`, detail: '验收通过后进入下一阶段' }
+    if (options.gate === 'PASS') {
+      return { kind: 'review', label: `验收${KIND_SUBJECT[ticket.kind] ?? stage}`, detail: '验收通过后进入下一阶段' }
+    }
     return { kind: 'retry', label: `重试${stage}`, detail: '最近一次 Eval 未通过' }
   }
   if (ticket.status === 'READY') {

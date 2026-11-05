@@ -83,5 +83,15 @@ describe('context', () => {
     expect(nextActionFor(ticket(), complete).kind).toBe('start')
     expect(nextActionFor(ticket({ status: 'BLOCKED' }), complete, { pendingApprovals: 1 }).kind).toBe('approve')
     expect(nextActionFor(ticket({ status: 'REVIEW' }), complete, { gate: 'PASS' }).kind).toBe('review')
+    // 有专属工作类型的任务，验收动作以类型为主宾，不再读成「验收分析」。
+    expect(
+      nextActionFor(ticket({ status: 'REVIEW', kind: 'test-design', stage: 'testing' }), complete, { gate: 'PASS' })
+        .label,
+    ).toBe('验收测试设计')
+    // 跨阶段类型（需求）仍按当前阶段称呼。
+    expect(
+      nextActionFor(ticket({ status: 'REVIEW', kind: 'requirement', stage: 'design' }), complete, { gate: 'PASS' })
+        .label,
+    ).toBe('验收方案')
   })
 })

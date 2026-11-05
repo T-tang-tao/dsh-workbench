@@ -672,7 +672,7 @@ config()
 - 容器宽度小于 1100px 时左栏收窄到 240px、隐藏顶部任务下拉，任务列表继续可见；小于 980px 时左栏 220px；小于 620px 才隐藏左栏并改用顶部任务下拉。小于 760px 时头部改两行（第一行标识与标题，第二行工具条整条换行），任务下拉占满剩余宽度、项目下拉限宽 118px，两个下拉都不许截断到只剩租户前缀。窄容器下中栏保留状态句、下一步、上下文条、阶段轨道和完整工作流图。
 - 面板顶部（常驻，可关闭）有一条三步引导：说目标 → 主控建单 → 你验收，附三个目标模板；关闭状态记在 `localStorage`，关闭后收成一行「说目标 → 主控建单 → 你验收」，页头「?」按钮可重新展开。
 - 左栏底部是可切换的自主模式开关；下方「项目策略」打开策略面板（自主模式、9 个自动化开关、4 个上限，保存即写 `project-policy:<projectId>` 并同步未结束 Ticket）。策略面板与任务详情里的计划步骤、审核记录共同构成自主化的可见面。
-- 措辞、状态色与时间格式只有一份来源 `packages/superagent/src/client/labels.ts`：`STAGE_LABEL`（design 统一叫「方案」）、`STATUS_LABEL`、`NODE_STATUS_LABEL`、`KIND_LABEL`、`TASK_KIND_LABEL`（草稿卡/任务卡共用，缺词会露出英文原值）、`REPORT_LABEL`、`statusClass()`、`statusPhrase()`、`taskTypeLabel()`、`time()`/`clock()`/`duration()`。页面不得再各写一份词表。
+- 措辞、状态色与时间格式只有一份来源 `packages/superagent/src/client/labels.ts`：`STAGE_LABEL`（design 统一叫「方案」）、`STATUS_LABEL`、`NODE_STATUS_LABEL`、`KIND_LABEL`、`TASK_KIND_LABEL`（草稿卡/任务卡共用，缺词会露出英文原值）、`REPORT_LABEL`、`statusClass()`、`statusPhrase()`、`taskTypeLabel()`、`time()`/`clock()`/`duration()`。页面不得再各写一份词表。`taskTypeLabel()` 先认 kind 带来的工作类型（如「测试设计」「测试执行」「变更分析」），验收态只改状态句、不改类型名；只有无专属类型的工作才按阶段派生「分析验收」「需求审核」等。`nextAction.label` 与之同一称谓：有专属类型时写「验收测试设计」「重试测试执行」，不写「验收分析」；需求、缺陷这类跨阶段工作仍按当前阶段称呼。
 - 阶段轨道与「最近发生」的取数逻辑在 `packages/superagent/src/client/model.ts`（`buildStageRail()`、`recentItems()`），折叠常量在 `packages/superagent/src/client/fold.ts`（`FOLD_AT`、`PREVIEW_CHARS`、`RECENT_MAX`）。
 - 视觉使用 DSH `--dsw-alias-*` token；控件高 30px、圆角 8px，卡片圆角 10px 并带 3px 状态条，正文 13px、元信息 12px。不新造大色块或渐变。
 

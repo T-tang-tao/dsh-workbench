@@ -116,8 +116,10 @@ describe('task type wording', () => {
     expect(taskTypeLabel(task('automation', 'testing'))).toBe('自动化验证')
   })
 
-  it('keeps review wording ahead of the light kind name', () => {
-    expect(taskTypeLabel(task('test-design', 'testing', 'REVIEW'))).toBe('测试验收')
+  it('keeps the light kind name while under review', () => {
+    expect(taskTypeLabel(task('test-design', 'testing', 'REVIEW'))).toBe('测试设计')
+    expect(taskTypeLabel(task('test-design', 'analysis', 'REVIEW'))).toBe('测试设计')
+    expect(taskTypeLabel(task('analysis', 'analysis', 'REVIEW'))).toBe('分析验收')
   })
 })
 
