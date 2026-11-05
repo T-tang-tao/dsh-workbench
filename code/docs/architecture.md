@@ -33,4 +33,4 @@ status: active
 
 先读[工程规则](../AGENTS.md)及[功能规格](modules/workbench.md)，改行为先改规格。命令与打包说明以[工程说明](../README.md)和 `package.json` 为准；在 `code/` 内运行 `pnpm verify`。Python 环境按 `packages/dev-workbench/runtime/requirements.txt` 准备。离线检查不替代真实 Host、Agent 和页面验收；生成的 `lib/` 不手改。
 
-`docs/superpowers/plans/` 和实施进度保留历史方案与证据，不将历史计划当作当前业务规格或现行开发任务。
+`docs/archive/plans/`（一次性计划落地后的归档处，索引见 `docs/archive/README.md`）和[实施记录](implementation-progress.md)保留历史方案与证据，不将历史计划当作当前业务规格或现行开发任务。

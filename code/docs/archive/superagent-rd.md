@@ -49,6 +49,7 @@ Host 确定性控制（Ticket、Assignment、Session、Report、Eval、Approval�
 - **审核独立**。审核 Agent 使用独立 Session 与只读预设，只能提交结构化审核记录，不能修改开发分支。
 - **版本绑定**。代码审核记录必须携带 `commit`，Eval 把审核 Commit 与当前 `HEAD` 比对；需求审核记录必须绑定需求资产 ID 与 revision。
 - **策略复用**。自主化配置写入现有 `config` 表（key `project-policy:<projectId>`），不新建权限系统。
+- **扁平组织模型不新增层级**。唯一主控定位为「任务总控」：每项目一个确定性会话、只读、不占 Worker 槽；并发单位是 Ticket 而非会话或 Agent 层级，同一项目多张 Ticket 并列、各自独立 Assignment / Session，用户从主控进入是把目标拆成多张任务，不派生子主控。首期不做多 Worker 并发是全局执行槽位为 1 的范围决定，不是缺少下级主控；放开槽位属后续实现轮次。
 
 ## 3. 数据模型增量
 

@@ -525,7 +525,7 @@ _DEFAULT_GATES = {
     "min_acceptance_criteria_coverage": 0,
     "min_automation_coverage": 0,
     "warnings_as_errors": False,
-    # 规格（docs/modules/workbench.md:29）只把 active 计入覆盖率分母：项目未声明
+    # 规格（docs/modules/workbench.md「需求状态闭环与生命周期展示」）只把 active 计入覆盖率分母：项目未声明
     # traceability.coverage_statuses 时，draft/pending/blocked 都不进分母，
     # 否则未评审草稿会稀释覆盖率的真实口径。
     "coverage_statuses": ["active"],

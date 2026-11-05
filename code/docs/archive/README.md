@@ -1,0 +1,28 @@
+# 归档索引
+
+本目录存放已不再作为活文档维护的历史材料：一次性计划、已完成的设计草稿、被主规格吸收后的增补文档。
+
+## 归档规则
+
+1. 只有「已落地」或「已判定不实施」的文档才进本目录；仍在推进的计划留在原处，不提前归档。
+2. 归档一律用 `git mv` 移动，保留历史；移动后不再改写正文（只允许追加状态边界说明）。
+3. 每归档一份，在本表补一行：结论 + 吸收/落地提交（用 `git log --oneline` 核对，拿不准写「已落地，见 git log」，不预填未发生的提交号）。
+4. `code/docs/archive/` 不计入 `code/docs` 活文档总行数预算（单文件预算仍生效），但目录内不得再写「当前行为」；当前规则以 `code/docs/modules/*.md` 为准。
+5. 归档文档里对活文档的相对链接必须仍然可点；被引用方改名时同步修链接。
+
+## 清单
+
+| 文档 | 结论 | 吸收提交 |
+|---|---|---|
+| [design/managed-document-agent.md](design/managed-document-agent.md) | 受管文档 Agent 闭环设计草稿，从 Workbench 规格拆出归档；当前未实施 | 待实施（REQ-007..010 均为 draft） |
+| [plans/project-health-remediation.md](plans/project-health-remediation.md) | 仓库体检问题修复计划；建立计划时代码与资产均未修复 | 待实施 |
+| [plans/2026-10-21-engineer-workbench.md](plans/2026-10-21-engineer-workbench.md) | 工程师工作台首版实施计划；计划内 5 项已全部勾选落地 | 74c9971（初始版本随仓库入库） |
+| [plans/2026-10-22-navigation-files-environments.md](plans/2026-10-22-navigation-files-environments.md) | 项目导航、文件管理与环境管理实施清单；对应行为已在 `workbench.md` 固化 | 已落地，见 git log（74c9971 起） |
+| [plans/2026-10-22-project-automation-impact.md](plans/2026-10-22-project-automation-impact.md) | 项目追踪、自动化测试与代码影响分析实施清单；5 项已勾选 | 已落地，见 git log（74c9971 起） |
+| [plans/2026-10-22-project-lifecycle-colors.md](plans/2026-10-22-project-lifecycle-colors.md) | 项目生命周期与内容区颜色实施清单；5 项已勾选 | 已落地，见 git log（74c9971 起） |
+| [plans/2026-10-23-development-workflow-proposal-review.md](plans/2026-10-23-development-workflow-proposal-review.md) | 方案审阅与开发流程约束提案；规则已写进 `workbench.md`「方案审阅与开发流程约束」 | 已落地，见 git log（74c9971 起） |
+| [plans/2026-10-31-workflow-stage-gate.md](plans/2026-10-31-workflow-stage-gate.md) | 主流程 M1–M3 的阶段门方案（含「假如不需要开发」）；M1–M21 已按序交付 | 已落地，见 git log（0b89354、6fcab50、91d7586） |
+| [plans/2026-11-03-superagent-ui.md](plans/2026-11-03-superagent-ui.md) | SuperAgent 面板与工作流 UI 实施计划；页面契约已写进 `modules/superagent.md` §11 | 已落地，见 git log（2927cfc） |
+| [superagent-rd.md](superagent-rd.md) | 自主研发闭环（P0→P5）增补规格：审核 Agent、`reviews` 表、`decideNext`、Eval 审核门禁、项目策略均已实现；设计取舍并入 `modules/superagent.md` §16，兼容条款并入 §16.5 | 已落地，见 git log（2927cfc 起） |
+
+实施完成后，把对应条目的结论和吸收提交替换为实际结果；不预填未发生的提交号。

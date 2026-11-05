@@ -16,7 +16,7 @@ export function keepWhileLoading<T>(current: T | undefined, previous: T | undefi
   return busy ? previous : undefined
 }
 
-/** 交给 Agent 拆解开发任务：只读派生任务清单，不新建需求台账（规格 docs/modules/workbench.md:429）。 */
+/** 交给 Agent 拆解开发任务：只读派生任务清单，不新建需求台账（规格 docs/modules/workbench.md「侧栏与子导航结构通则」开发任务条目）。 */
 export function devTask(input: DevTaskInput): Pick<AgentContext, 'objective' | 'expected'> & Partial<AgentContext> {
   const scope = [
     input.proposals.length ? `已采纳方案 ${input.proposals.join('、')}` : '',

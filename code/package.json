@@ -9,7 +9,7 @@
     "typecheck": "node scripts/build.mjs --typecheck",
     "test": "vitest run",
     "pack:plugin": "node tools/pack-plugin.mjs",
-    "verify": "pnpm typecheck && pnpm test && pnpm build && node tools/check-client.mjs"
+    "verify": "pnpm typecheck && pnpm test && pnpm build && node tools/check-client.mjs && node tools/check-docs.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.0.5",

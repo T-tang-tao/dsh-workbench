@@ -25,3 +25,8 @@ code/output/
 workspace/test_data/*.lock
 workspace/reports/*
 !workspace/reports/*.md
+!workspace/reports/实施记录/
+!workspace/reports/实施记录/**/*.md
+# 报告目录里只入库人读报告（*.md）；实施记录/ 子目录的归档正文同样入库，运行产物、证据 JSON 与 latest 指针留在本机
+workspace/tmp/
+workspace/.doc-templates-reference/

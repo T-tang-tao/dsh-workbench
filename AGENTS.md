@@ -75,3 +75,13 @@ dsh-workbench/
 - [ ] `workspace/` 内没有绝对路径、没有指向仓库外的相对链接。
 
 外部 Agent 直接改仓库时工作台看不到改动：产品文档的 `version` / `updated` / 变更记录由改动人维护，需求状态仍只能在工作台页面里流转；交付说明里写明自检结论。
+
+## 六、文档预算与归档
+
+进入仓库先读 [docs/README.md](docs/README.md)（文档地图 + 唯一真相源矩阵）。规则本身只写在本文件与 `code/docs/modules/*.md`，其它文档引用而不复述。
+
+1. **三条禁止**：`code/docs` 不写实施流水（git log 是真相源，索引留在 `code/docs/implementation-progress.md`）；`workspace/` 不放机器产物、缓存、临时报告与模板副本；一次性计划落地即归档，`code/docs` 顶层不得出现日期型计划文档。
+2. **归档位置**：实施记录进 `workspace/reports/实施记录/<年-月>/*.md`；计划与设计稿进 `code/docs/archive/plans/`，并在 `code/docs/archive/README.md` 记一行结论（哪次提交吸收了它）；验收报告只入库 `workspace/reports/*.md`，运行产物与证据 JSON 留在本机（`.gitignore` 已覆盖）。
+3. **预算**（超过即先归档再加内容，不为达标删规则）：`code/docs` ≤ 2,400 行、`workspace/docs` ≤ 5,400 行、单份模块规格 ≤ 820 行、单模块需求正文 ≤ 420 行、单模块产品文档 ≤ 340 行、实施记录索引 ≤ 160 行。
+4. **机检**：`cd code && node tools/check-docs.mjs`（已并入 `pnpm verify`），检查预算、禁放位置与「模块需求正文 ↔ 产品文档成对」。机检不过不得提交。
+5. **删改顺序**：先移历史流水与一次性计划，再合并重复段落，最后才动措辞；需求正文的 AC / BR / PERM 编号与文案、README 八段、产品文档 12 章骨架属于机检口径，任何情况下不得删改。

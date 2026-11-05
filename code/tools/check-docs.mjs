@@ -1,0 +1,137 @@
+import { readdir, readFile, stat } from 'node:fs/promises'
+import { resolve, relative, extname, basename } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+/**
+ * 文档预算与归档检查（对应 AGENTS.md「六、文档预算与归档」）。
+ *
+ * 守护三件事：
+ * 1. 位置：不在 workspace/ 放临时目录与模板副本，code/docs 顶层不留一次性计划；
+ * 2. 体量：docs 总量与单文件不得超过预算，超了先归档再改；
+ * 3. 结构：模块需求正文与产品文档成对存在，避免只有一半。
+ *
+ * 只做只读检查；不修改任何文件。
+ */
+
+const codeRoot = fileURLToPath(new URL('../', import.meta.url))
+const repo = resolve(codeRoot, '..')
+
+const SKIP = new Set(['node_modules', '.git', '__pycache__', '.pytest_cache', '.venv', 'lib', 'dist', 'tmp', 'artifacts', 'output'])
+const errors = []
+const warnings = []
+
+async function exists(path) {
+  try {
+    await stat(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function* walk(dir) {
+  let entries
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const entry of entries) {
+    if (SKIP.has(entry.name)) continue
+    const full = resolve(dir, entry.name)
+    if (entry.isDirectory()) yield* walk(full)
+    else yield full
+  }
+}
+
+const lineCount = async file => (await readFile(file, 'utf8')).split('\n').length
+
+const FORBIDDEN_DIRS = [
+  ['workspace/tmp', '临时报告不进资产工作区，放 reports/ 或删掉'],
+  ['workspace/.doc-templates-reference', '模板副本已废弃：模板在 code/packages/dev-workbench/templates 与 workspace/docs/产品文档模板.md'],
+  ['code/docs/superpowers/plans', '一次性计划落地即归档到 code/docs/archive/plans/'],
+]
+for (const [dir, reason] of FORBIDDEN_DIRS) {
+  if (await exists(resolve(repo, dir))) errors.push(`禁止目录 ${dir}：${reason}`)
+}
+
+// ---- 体量预算 ----
+const TOTAL_BUDGETS = [
+  ['code/docs', 2400],
+  ['workspace/docs', 5400],
+]
+const FILE_BUDGETS = [
+  { dir: 'code/docs/modules', match: file => file.endsWith('.md'), max: 820, kind: '模块规格' },
+  { dir: 'code/docs', match: file => basename(file) === 'implementation-progress.md', max: 160, kind: '实施记录索引' },
+  { dir: 'workspace/docs/功能模块', match: file => file.endsWith('/README.md'), max: 420, kind: '模块需求正文' },
+  { dir: 'workspace/docs/功能模块', match: file => file.endsWith('/产品文档.md'), max: 340, kind: '模块产品文档' },
+]
+
+// 总量预算只统计「活文档」：code/docs/archive 是归档池，不参与总量预算
+// （单文件预算仍对归档文件生效）。否则任何归档都会把总量顶破，逼人删规则。
+const TOTAL_SKIP = ['code/docs/archive/']
+const isArchived = file => {
+  const rel = relative(repo, file).replaceAll('\\', '/')
+  return TOTAL_SKIP.some(prefix => rel.startsWith(prefix))
+}
+
+const totals = new Map(TOTAL_BUDGETS.map(([dir]) => [dir, { files: 0, lines: 0 }]))
+for (const [dir] of TOTAL_BUDGETS) {
+  for await (const file of walk(resolve(repo, dir))) {
+    if (extname(file) !== '.md') continue
+    if (isArchived(file)) continue
+    const bucket = totals.get(dir)
+    bucket.files += 1
+    bucket.lines += await lineCount(file)
+  }
+}
+
+for (const [dir, max] of TOTAL_BUDGETS) {
+  const { files, lines } = totals.get(dir)
+  if (lines > max) errors.push(`${dir} 共 ${lines} 行 / ${files} 个文件，超出预算 ${max} 行：先归档历史流水再新增`)
+}
+
+for (const rule of FILE_BUDGETS) {
+  const root = resolve(repo, rule.dir)
+  for await (const file of walk(root)) {
+    if (!rule.match(file.replaceAll('\\', '/'))) continue
+    const lines = await lineCount(file)
+    if (lines > rule.max) errors.push(`${relative(repo, file)} 共 ${lines} 行，${rule.kind}上限 ${rule.max} 行`)
+  }
+}
+
+// ---- 一次性计划不允许留在 code/docs 顶层 ----
+if (await exists(resolve(repo, 'code/docs'))) {
+  for (const entry of await readdir(resolve(repo, 'code/docs'), { withFileTypes: true })) {
+    if (entry.isFile() && /^\d{4}-\d{2}-\d{2}-.+\.md$/.test(entry.name)) {
+      errors.push(`code/docs/${entry.name}：日期型计划文档请归档到 code/docs/archive/plans/`)
+    }
+  }
+}
+
+// ---- 报告目录只收人读报告 ----
+if (await exists(resolve(repo, 'workspace/reports'))) {
+  for (const entry of await readdir(resolve(repo, 'workspace/reports'), { withFileTypes: true })) {
+    const name = entry.name
+    if (entry.isDirectory()) continue
+    const tracked = name.endsWith('.md') || name === 'latest.json'
+    if (!tracked) warnings.push(`workspace/reports/${name}：非人读报告，应留在本机（.gitignore 已覆盖）`)
+  }
+}
+
+// ---- 模块结构成对 ----
+if (await exists(resolve(repo, 'workspace/docs/功能模块'))) {
+  for (const entry of await readdir(resolve(repo, 'workspace/docs/功能模块'), { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const dir = `workspace/docs/功能模块/${entry.name}`
+    const hasReadme = await exists(resolve(repo, dir, 'README.md'))
+    const hasDoc = await exists(resolve(repo, dir, '产品文档.md'))
+    if (hasReadme !== hasDoc) errors.push(`${dir}：模块需求正文与产品文档必须成对存在`)
+  }
+}
+
+const summary = [...totals.entries()].map(([dir, v]) => `${dir} ${v.files} 文件/${v.lines} 行`).join('，')
+console.log(`docs（活文档，不含 archive）: ${summary}；${errors.length} errors，${warnings.length} warnings`)
+warnings.forEach(value => console.warn(`warn ${value}`))
+errors.forEach(value => console.error(`error ${value}`))
+process.exitCode = errors.length ? 1 : 0
