@@ -26,3 +26,99 @@ export function autoAction(input: AutoDecisionInput): AutoAction {
   if (isHumanGate(input.blockedReason)) return 'none'
   return 'retry'
 }
+
+/** 自主决策结果。服务层负责把决策映射为具体动作。 */
+export type DecisionKind =
+  | 'CONTINUE'
+  | 'DISPATCH'
+  | 'RETRY'
+  | 'REPAIR'
+  | 'RE_REVIEW'
+  | 'RE_TEST'
+  | 'REPLAN'
+  | 'WAIT_APPROVAL'
+  | 'WAIT_USER'
+  | 'COMPLETE'
+  | 'BLOCK'
+  | 'NONE'
+
+export interface Decision {
+  kind: DecisionKind
+  reason: string
+}
+
+export interface DecideInput extends AutoDecisionInput {
+  /** 本阶段下一个待执行步骤；为空表示本阶段步骤已全部通过。 */
+  nextStep?: { id: string; role: string }
+  /** 最近一次执行/审核步骤的角色，用于区分返工目标。 */
+  lastRole?: string
+  reviewOutcome?: 'PASS' | 'NEEDS_FIX' | 'BLOCKED' | 'STALE' | 'MISSING'
+  reviewRetries?: number
+  maxReviewRetries?: number
+  testRetries?: number
+  maxTestRetries?: number
+  autoRetry?: boolean
+}
+
+function decideReview(input: DecideInput): Decision {
+  if (input.gate === 'PASS') {
+    if (input.nextStep) return { kind: 'DISPATCH', reason: `下一步：${input.nextStep.role}（${input.nextStep.id}）` }
+    return { kind: 'CONTINUE', reason: '本阶段验收与审核均通过，进入下一阶段' }
+  }
+  if (input.reviewOutcome === 'STALE' || input.reviewOutcome === 'MISSING') {
+    const retries = input.reviewRetries ?? 0
+    const max = input.maxReviewRetries ?? 2
+    if (retries < max) return { kind: 'RE_REVIEW', reason: input.reviewOutcome === 'STALE' ? '审核未绑定最新提交' : '缺少审核记录' }
+    return { kind: 'WAIT_USER', reason: `已重新审核 ${retries} 次仍未通过，需要人工判断` }
+  }
+  if (input.gate === 'FAIL') return { kind: 'WAIT_USER', reason: '存在硬失败（未解决项或会话失败），需要人工处理' }
+  return { kind: 'WAIT_USER', reason: '验收证据不完整，需要人工补齐' }
+}
+
+function decideBlocked(input: DecideInput): Decision {
+  if (isHumanGate(input.blockedReason)) return { kind: 'WAIT_APPROVAL', reason: input.blockedReason ?? '等待审批或授权' }
+  if (input.reviewOutcome === 'NEEDS_FIX') {
+    const retries = input.reviewRetries ?? 0
+    const max = input.maxReviewRetries ?? 2
+    if (retries < max) return { kind: 'REPAIR', reason: `审核要求修复（第 ${retries + 1}/${max} 次返工）` }
+    return { kind: 'BLOCK', reason: `审核返工 ${retries} 次仍未通过，需要人工介入` }
+  }
+  if (input.attempt >= input.maxAttempts) {
+    return { kind: 'BLOCK', reason: `已执行 ${input.attempt} 次，达到上限 ${input.maxAttempts}` }
+  }
+  if (input.lastRole === 'review' && (input.reviewOutcome === 'MISSING' || input.reviewOutcome === 'STALE')) {
+    const retries = input.reviewRetries ?? 0
+    const max = input.maxReviewRetries ?? 2
+    if (retries < max) {
+      return {
+        kind: 'RE_REVIEW',
+        reason: input.reviewOutcome === 'STALE' ? '审核未绑定最新提交，重新审核' : '审核记录缺失，重新审核',
+      }
+    }
+    return { kind: 'BLOCK', reason: `已重新审核 ${retries} 次仍无有效审核记录，需要人工介入` }
+  }
+  if (input.lastRole === 'review') {
+    return { kind: 'WAIT_USER', reason: '审核已提交但验收证据不完整，需要人工补齐' }
+  }
+  if (input.lastRole === 'test') {
+    const retries = input.testRetries ?? 0
+    const max = input.maxTestRetries ?? 2
+    if (retries < max) return { kind: 'REPAIR', reason: `测试未通过（第 ${retries + 1}/${max} 次返工）` }
+    return { kind: 'BLOCK', reason: `测试返工 ${retries} 次仍未通过，需要人工介入` }
+  }
+  if (input.autoRetry === false) return { kind: 'WAIT_USER', reason: '项目策略禁止自动重试' }
+  return { kind: 'RETRY', reason: '执行失败，自动重试' }
+}
+
+/**
+ * 决策引擎：只给出「下一步做什么」，不执行任何动作。
+ * 非 auto 模式一律交给人；审批、授权、硬失败永远不自动越过。
+ */
+export function decideNext(input: DecideInput): Decision {
+  if (input.autonomy !== 'auto') return { kind: 'NONE', reason: '非自主模式，等待人工推进' }
+  if (input.status === 'COMPLETED') return { kind: 'COMPLETE', reason: '任务已完成' }
+  if (input.pendingApprovals > 0) return { kind: 'WAIT_APPROVAL', reason: '存在待审批事项' }
+  if (input.status === 'REVIEW') return decideReview(input)
+  if (input.status === 'BLOCKED') return decideBlocked(input)
+  return { kind: 'NONE', reason: '当前状态不需要自主决策' }
+}

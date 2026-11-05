@@ -5,7 +5,15 @@ export interface SuperagentServices {
     openSession(sessionId: string): void
     openWorkspace(workspaceId: string, options?: { agentPreset?: string }): Promise<void>
   }
-  workspaces: { create(input: { path: string }): Promise<{ workspaceId: string }> }
+  workspaces: {
+    create(input: { path: string }): Promise<{ workspaceId: string }>
+    /** Host registry-global archive and pin sets, read from the live Workspace snapshot. */
+    sessionState(): { archived: ReadonlySet<string>; pinned: ReadonlySet<string> }
+    /** Restores an archived Session to the Workspace grouping surfaces. */
+    unarchiveSession(sessionId: string): Promise<void>
+    /** Surfaces one unarchived Session ahead of the unpinned ones. */
+    pinSession(sessionId: string): Promise<void>
+  }
   sessions: {
     create(input: { workspaceId: string; agentPreset: string; sessionId?: string }): Promise<string>
     refresh(): Promise<void>
@@ -45,6 +53,13 @@ export async function enterProject(
   const expected = await store.orchestratorId()
   if (!expected) throw new Error('无法确定主控会话')
   const workspace = await services.workspaces.create({ path: project.projectRoot })
+  // 归档只影响宿主的会话目录，不动会话本身。主控会话是项目的固定入口：被归档后
+  // 目录里过滤掉它，openSession 就落到一个看不见的会话上。进入项目时先把它从归档
+  // 集合里摘出来，再走建会话与绑定，保证入口始终可见。
+  if (services.workspaces.sessionState().archived.has(expected)) {
+    await services.workspaces.unarchiveSession(expected).catch(() => undefined)
+    await services.sessions.refresh().catch(() => undefined)
+  }
   await services.sessions.create({
     workspaceId: workspace.workspaceId,
     agentPreset: 'workbench-orchestrator',
@@ -55,6 +70,11 @@ export async function enterProject(
   // The host-side rename does not reach the client catalogue; rename through the
   // retained binding so the workspace row shows a recognizable title.
   await services.sessions.rename(sessionId, '开发工作台主控 Agent').catch(() => undefined)
+  // 主控会话是项目的长期入口，置顶后不会随新会话沉到项目分组底部；已置顶时跳过，
+  // 避免每次进入项目都把「最近置顶」顺序刷成同一条。
+  if (!services.workspaces.sessionState().pinned.has(sessionId)) {
+    await services.workspaces.pinSession(sessionId).catch(() => undefined)
+  }
   await services.sessions.refresh().catch(() => undefined)
   // Select the project workspace first so the conversation appears inside its
   // workspace group, then open the bound session.

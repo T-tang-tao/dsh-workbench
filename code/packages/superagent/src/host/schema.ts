@@ -16,7 +16,18 @@ export const decisionSchema = z.enum(['PASS', 'FAIL', 'NEEDS_REVIEW', 'INCOMPLET
 export const approvalStatusSchema = z.enum(['pending', 'approved', 'rejected', 'expired'])
 
 const acceptanceSchema = z.object({ acId: z.string(), text: z.string(), status: z.enum(['pending', 'met', 'unmet']) })
-const planStepSchema = z.object({ id: z.string(), title: z.string(), stage: stageNameSchema, agentId: z.string(), instruction: z.string() })
+export const planRoleSchema = z.enum(['execute', 'review', 'test', 'deliver'])
+export const planStatusSchema = z.enum(['PENDING', 'RUNNING', 'PASSED', 'FAILED', 'SKIPPED'])
+const planStepSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  stage: stageNameSchema,
+  agentId: z.string(),
+  instruction: z.string(),
+  role: planRoleSchema.optional(),
+  status: planStatusSchema.optional(),
+  dependsOn: z.array(z.string()).optional(),
+})
 const stageStateSchema = z.object({ name: stageNameSchema, status: stageStatusSchema, assignmentId: z.string().optional() })
 const linkSchema = z.object({ kind: z.enum(['requirement', 'proposal', 'run', 'document', 'feedback', 'defect', 'ticket']), id: z.string(), title: z.string() })
 const originSchema = z.object({
@@ -65,6 +76,7 @@ export const ticketSchema = z.object({
   parentTicketId: z.string().optional(),
   dependsOn: z.array(z.string()),
   activeAssignmentId: z.string().optional(),
+  activeStepId: z.string().optional(),
   latestEvalId: z.string().optional(),
   latestDecision: decisionSchema.optional(),
   revision: z.number().int().nonnegative(),
@@ -88,6 +100,8 @@ export const assignmentSchema = z.object({
   instruction: z.string(),
   expectedOutput: z.string(),
   status: assignmentStatusSchema,
+  stepId: z.string().optional(),
+  role: planRoleSchema.optional(),
   sessionIds: z.array(z.string()),
   currentSessionId: z.string().optional(),
   attempt: z.number().int().positive(),
@@ -131,6 +145,58 @@ export const evalSchema = z.object({
   gate: evalGateSchema,
   checks: z.array(evalCheckSchema),
   summary: z.string(),
+  stage: stageNameSchema.optional(),
+  commit: z.string().optional(),
+  reviewIds: z.array(z.string()).optional(),
+  createdAt: z.string(),
+})
+
+export const reviewSeveritySchema = z.enum(['BLOCKER', 'CRITICAL', 'MAJOR', 'MINOR', 'INFO'])
+export const reviewCategorySchema = z.enum([
+  'FUNCTIONAL',
+  'ARCHITECTURE',
+  'QUALITY',
+  'SECURITY',
+  'TEST',
+  'MAINTAINABILITY',
+])
+export const reviewResultSchema = z.enum(['PASS', 'NEEDS_FIX', 'BLOCKED'])
+const reviewFindingSchema = z.object({
+  id: z.string(),
+  severity: reviewSeveritySchema,
+  category: reviewCategorySchema,
+  file: z.string().optional(),
+  line: z.number().int().positive().optional(),
+  problem: z.string(),
+  impact: z.string().optional(),
+  suggestion: z.string().optional(),
+})
+
+export const reviewSchema = z.object({
+  reviewId: z.string(),
+  ticketId: z.string(),
+  assignmentId: z.string(),
+  sessionId: z.string(),
+  stage: stageNameSchema,
+  reviewerAgentId: z.string(),
+  targetKind: z.enum(['requirement', 'code']),
+  result: reviewResultSchema,
+  summary: z.string(),
+  findings: z.array(reviewFindingSchema),
+  checks: z
+    .object({
+      requirement_match: z.enum(['PASS', 'FAIL', 'UNKNOWN']).optional(),
+      architecture_match: z.enum(['PASS', 'FAIL', 'UNKNOWN']).optional(),
+      security: z.enum(['PASS', 'FAIL', 'UNKNOWN']).optional(),
+      test_quality: z.enum(['PASS', 'FAIL', 'UNKNOWN']).optional(),
+    })
+    .optional(),
+  commit: z.string().optional(),
+  base: z.string().optional(),
+  artifactKind: z.string().optional(),
+  artifactId: z.string().optional(),
+  artifactRevision: z.string().optional(),
+  round: z.number().int().positive(),
   createdAt: z.string(),
 })
 
@@ -224,6 +290,11 @@ export type AssignmentRecord = z.infer<typeof assignmentSchema>
 export type SessionRecord = z.infer<typeof sessionSchema>
 export type ReportRecord = z.infer<typeof reportSchema>
 export type EvalRecord = z.infer<typeof evalSchema>
+export type ReviewRecord = z.infer<typeof reviewSchema>
+export type ReviewFinding = z.infer<typeof reviewFindingSchema>
+export type ReviewResult = z.infer<typeof reviewResultSchema>
+export type ReviewSeverity = z.infer<typeof reviewSeveritySchema>
+export type ReviewCategory = z.infer<typeof reviewCategorySchema>
 export type AgentRecord = z.infer<typeof agentSchema>
 export type PolicyRecord = z.infer<typeof policySchema>
 export type MandateRecord = z.infer<typeof mandateSchema>
@@ -249,6 +320,7 @@ export const superagentDomain = defineDomain({
     sessions: domainTable(sessionSchema),
     reports: domainTable(reportSchema),
     evals: domainTable(evalSchema),
+    reviews: domainTable(reviewSchema),
     agents: domainTable(agentSchema),
     policies: domainTable(policySchema),
     mandates: domainTable(mandateSchema),

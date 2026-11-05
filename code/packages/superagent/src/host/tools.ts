@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
-import type { CreateTicketInput, ReportInput } from '../shared/api.ts'
+import type { CreateTicketInput, ReportInput, ReviewInput } from '../shared/api.ts'
 import { callerSessionId, withCallerSession } from './call-session.ts'
 import type { SuperagentService } from './service.ts'
 
@@ -42,7 +42,7 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
           },
         },
         acceptance: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['text'], properties: { acId: { type: 'string' }, text: { type: 'string' } } } },
-        plan: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['stage', 'instruction'], properties: { id: { type: 'string' }, title: { type: 'string' }, stage: { type: 'string' }, agentId: { type: 'string' }, instruction: { type: 'string' } } } },
+        plan: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['stage', 'instruction'], properties: { id: { type: 'string' }, title: { type: 'string' }, stage: { type: 'string' }, agentId: { type: 'string' }, instruction: { type: 'string' }, role: { type: 'string', enum: ['execute', 'review', 'test', 'deliver'] }, dependsOn: { type: 'array', items: { type: 'string' } } } } },
         agentId: { type: 'string' },
         priority: { type: 'string', enum: ['P0', 'P1', 'P2'] },
         autonomy: { type: 'string', enum: ['manual', 'confirm', 'auto'] },
@@ -83,7 +83,7 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
           },
         },
         acceptance: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['text'], properties: { acId: { type: 'string' }, text: { type: 'string' } } } },
-        plan: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['stage', 'instruction'], properties: { id: { type: 'string' }, title: { type: 'string' }, stage: { type: 'string' }, agentId: { type: 'string' }, instruction: { type: 'string' } } } },
+        plan: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['stage', 'instruction'], properties: { id: { type: 'string' }, title: { type: 'string' }, stage: { type: 'string' }, agentId: { type: 'string' }, instruction: { type: 'string' }, role: { type: 'string', enum: ['execute', 'review', 'test', 'deliver'] }, dependsOn: { type: 'array', items: { type: 'string' } } } } },
         agentId: { type: 'string' },
         priority: { type: 'string', enum: ['P0', 'P1', 'P2'] },
         autonomy: { type: 'string', enum: ['manual', 'confirm', 'auto'] },
@@ -160,6 +160,61 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
       const sessionId = exec.agent?.id
       if (!sessionId) throw new Error('汇报必须来自 Agent Session')
       return withCallerSession(sessionId, async () => safe(await service.report(args as unknown as ReportInput, String(sessionId))))
+    },
+  }))
+
+  disposers.push(ctx.tools.register({
+    name: 'dsh_superagent_review',
+    description: '审核 Agent 专用：提交结构化审核记录。targetKind=requirement 时 artifactId 必须是本次交付的需求资产；targetKind=code 时必须提供 commit（当前 HEAD）与 base（对比基线）。result=PASS 才能放行；发现 BLOCKER/CRITICAL/MAJOR 问题必须给 NEEDS_FIX。审核 Agent 不能修改被审内容。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['ticketId', 'targetKind', 'result', 'summary'],
+      properties: {
+        ticketId: { type: 'string' },
+        targetKind: { type: 'string', enum: ['requirement', 'code'] },
+        result: { type: 'string', enum: ['PASS', 'NEEDS_FIX', 'BLOCKED'] },
+        summary: { type: 'string' },
+        findings: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['severity', 'category', 'problem'],
+            properties: {
+              id: { type: 'string' },
+              severity: { type: 'string', enum: ['BLOCKER', 'CRITICAL', 'MAJOR', 'MINOR', 'INFO'] },
+              category: { type: 'string', enum: ['FUNCTIONAL', 'ARCHITECTURE', 'QUALITY', 'SECURITY', 'TEST', 'MAINTAINABILITY'] },
+              file: { type: 'string' },
+              line: { type: 'number' },
+              problem: { type: 'string' },
+              impact: { type: 'string' },
+              suggestion: { type: 'string' },
+            },
+          },
+        },
+        checks: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            requirement_match: { type: 'string', enum: ['PASS', 'FAIL', 'UNKNOWN'] },
+            architecture_match: { type: 'string', enum: ['PASS', 'FAIL', 'UNKNOWN'] },
+            security: { type: 'string', enum: ['PASS', 'FAIL', 'UNKNOWN'] },
+            test_quality: { type: 'string', enum: ['PASS', 'FAIL', 'UNKNOWN'] },
+          },
+        },
+        commit: { type: 'string' },
+        base: { type: 'string' },
+        artifactKind: { type: 'string' },
+        artifactId: { type: 'string' },
+        artifactRevision: { type: 'string' },
+      },
+    },
+    output: textOutput,
+    async execute(args, exec) {
+      const sessionId = exec.agent?.id
+      if (!sessionId) throw new Error('审核必须来自 Agent Session')
+      return withCallerSession(sessionId, async () => safe(await service.submitReview(args as unknown as ReviewInput, String(sessionId))))
     },
   }))
 

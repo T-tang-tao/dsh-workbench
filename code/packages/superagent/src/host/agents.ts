@@ -56,7 +56,56 @@ export const AGENT_SEEDS: AgentRecord[] = [
     enabled: true,
     runtimeStatus: 'unknown',
   },
+  {
+    agentId: 'agent-requirement-reviewer',
+    name: '需求审核 Agent',
+    description: '独立审核需求文档与验收标准，输出结构化审核结论与问题清单',
+    domain: 'review',
+    tags: ['review', 'requirements'],
+    preset: 'requirement-reviewer',
+    assignable: true,
+    enabled: true,
+    runtimeStatus: 'unknown',
+  },
+  {
+    agentId: 'agent-code-reviewer',
+    name: '代码审核 Agent',
+    description: '独立审核代码差异，检查功能、架构、安全与测试质量，输出结构化审核结论',
+    domain: 'review',
+    tags: ['review', 'code', 'quality', 'security'],
+    preset: 'code-reviewer',
+    assignable: true,
+    enabled: true,
+    runtimeStatus: 'unknown',
+  },
 ]
+
+/** 审核目标由阶段决定：需求阶段审核需求，其余阶段审核代码。 */
+export function reviewTargetFor(stage: string): 'requirement' | 'code' {
+  return stage === 'requirements' ? 'requirement' : 'code'
+}
+
+export const REVIEWER_AGENT: Record<'requirement' | 'code', string> = {
+  requirement: 'agent-requirement-reviewer',
+  code: 'agent-code-reviewer',
+}
+
+/** 计划步骤优先使用步骤指定 Agent；审核步骤固定使用对应审核 Agent。 */
+export function pickAgentForStep(
+  agents: AgentRecord[],
+  step: { stage: string; role?: string; agentId?: string },
+): AgentRecord | undefined {
+  const enabled = agents.filter(agent => agent.enabled && agent.assignable)
+  if (step.role === 'review') {
+    const preferred = REVIEWER_AGENT[reviewTargetFor(step.stage)]
+    return enabled.find(agent => agent.agentId === preferred)
+  }
+  if (step.agentId) {
+    const explicit = enabled.find(agent => agent.agentId === step.agentId)
+    if (explicit) return explicit
+  }
+  return pickAgent(agents, step.stage)
+}
 
 export const STAGE_AGENT: Record<string, string> = {
   analysis: 'agent-product',

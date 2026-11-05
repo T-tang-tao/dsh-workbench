@@ -1305,3 +1305,20 @@
   .sa-draft-dock-meta { flex-basis: 100%; order: 3; }
   .sa-draft-dock .sa-draft-foot .sa-btn.primary { flex: 1; }
 }
+
+/* 项目策略面板 */
+.sa-policy-btn { width: 100%; margin-top: 8px; }
+.sa-modal.sa-policy { width: min(560px, 92vw); }
+.sa-policy h3 { margin: 0 0 6px; font-size: 17px; font-weight: 650; }
+.sa-policy h4 { margin: 0 0 8px; font-size: 12px; font-weight: 650; color: var(--sa-sec); }
+.sa-policy section { margin: 16px 0 0; }
+.sa-policy-options, .sa-policy-flags { display: grid; gap: 6px; }
+.sa-policy-option, .sa-policy-flag { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--sa-line); border-radius: 8px; background: var(--sa-panel); cursor: pointer; }
+.sa-policy-option.selected { border-color: var(--sa-accent, #2563eb); background: var(--sa-layer-strong); }
+.sa-policy-option input, .sa-policy-flag input { margin-top: 2px; flex: none; }
+.sa-policy-option span, .sa-policy-flag span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sa-policy-option strong, .sa-policy-flag strong { font-size: 12px; font-weight: 600; }
+.sa-policy-option em, .sa-policy-flag em { color: var(--sa-tert); font-size: 10.5px; font-style: normal; line-height: 15px; }
+.sa-policy-numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+.sa-policy-number { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--sa-sec); }
+.sa-policy .sa-modal-foot { justify-content: flex-end; }

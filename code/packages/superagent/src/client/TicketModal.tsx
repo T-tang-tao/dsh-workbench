@@ -1,10 +1,14 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import type {
-  ApprovalView, AssignmentView, DeliverableView, EvalView, EventView, MandateView, PolicyView, ReportView, TicketDetailView,
+  ApprovalView, AssignmentView, DeliverableView, EvalView, EventView, MandateView, PolicyView, ReportView, ReviewView,
+  TicketDetailView, TicketView,
 } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
 import type { SuperagentServices } from './session.ts'
-import { REPORT_LABEL, STAGE_LABEL, STATUS_LABEL, statusClass, time } from './labels.ts'
+import {
+  CATEGORY_LABEL, PLAN_ROLE_LABEL, PLAN_STATUS_LABEL, REPORT_LABEL, REVIEW_RESULT_LABEL, SEVERITY_LABEL, STAGE_LABEL,
+  STATUS_LABEL, statusClass, time,
+} from './labels.ts'
 
 function useSnapshot(store: SuperagentStore) {
   return useSyncExternalStore(store.subscribe, () => store.snapshot())
@@ -132,7 +136,7 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
 
       {tab === 'overview' && <Overview detail={detail} decisionNote={decisionNote} setDecisionNote={setDecisionNote} failReason={failReason} setFailReason={setFailReason} store={store} />}
       {tab === 'execution' && <Execution assignments={detail.assignments} openSession={openSession} />}
-      {tab === 'evidence' && <Evidence reports={detail.reports} evalView={detail.eval} deliverables={detail.deliverables} />}
+      {tab === 'evidence' && <Evidence reports={detail.reports} evalView={detail.eval} deliverables={detail.deliverables} reviews={detail.reviews} />}
       {tab === 'permissions' && <Permissions policy={detail.policy} mandates={detail.mandates} approvals={detail.approvals} />}
       {tab === 'events' && <Events events={detail.events} />}
     </>
@@ -166,6 +170,7 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
           ))}
         </ol>
       </section>
+      <PlanSteps ticket={ticket} />
       <section className="sa-block">
         <h3>验收标准</h3>
         {ticket.acceptance.length === 0 && <p className="sa-empty">未填写验收标准；缺少验收证据的任务无法通过验收。</p>}
@@ -215,6 +220,35 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
   )
 }
 
+/**
+ * 计划步骤：默认只列当前阶段的步骤——用户关心的是「这一步在干什么、谁在干、干完没」。
+ * 当前阶段还没排计划时退回全量计划，避免空块。
+ */
+function PlanSteps({ ticket }: { ticket: TicketView }) {
+  const scoped = ticket.plan.filter(step => step.stage === ticket.stage)
+  const steps = scoped.length > 0 ? scoped : ticket.plan
+  if (steps.length === 0) return null
+  return (
+    <section className="sa-block">
+      <h3>计划步骤 <span className="sa-meta">{scoped.length > 0 ? `${STAGE_LABEL[ticket.stage]}阶段` : '全量计划'}</span></h3>
+      <ol className="sa-plan">
+        {steps.map(step => {
+          const status = step.status ?? 'PENDING'
+          return (
+            <li key={step.id} className={`sa-stage ${statusClass(status)} ${step.id === ticket.activeStepId ? 'current' : ''}`}>
+              <strong>{step.title}</strong>
+              <span className="sa-meta">
+                {PLAN_ROLE_LABEL[step.role ?? 'execute']} · {PLAN_STATUS_LABEL[status] ?? status}
+                {step.id === ticket.activeStepId ? ' · 当前' : ''}
+              </span>
+            </li>
+          )
+        })}
+      </ol>
+    </section>
+  )
+}
+
 function Execution({ assignments, openSession }: { assignments: AssignmentView[]; openSession: (sessionId?: string) => void }) {
   if (assignments.length === 0) return <p className="sa-empty">尚未产生任务分配。</p>
   return (
@@ -222,7 +256,13 @@ function Execution({ assignments, openSession }: { assignments: AssignmentView[]
       {assignments.map(assignment => (
         <section className="sa-block" key={assignment.assignmentId}>
           <h3>{assignment.assignmentId} <em className={`sa-status ${statusClass(assignment.status)}`}>{assignment.status}</em></h3>
-          <p className="sa-meta"><span>Agent {assignment.agentId}</span><span>阶段 {STAGE_LABEL[assignment.stage]}</span><span>第 {assignment.attempt} 次</span></p>
+          <p className="sa-meta">
+            <span>Agent {assignment.agentId}</span>
+            <span>阶段 {STAGE_LABEL[assignment.stage]}</span>
+            {assignment.role && <span>角色 {PLAN_ROLE_LABEL[assignment.role] ?? assignment.role}</span>}
+            {assignment.stepId && <span>步骤 {assignment.stepId}</span>}
+            <span>第 {assignment.attempt} 次</span>
+          </p>
           <p className="sa-instruction">{assignment.instruction}</p>
           <ul className="sa-sessions">
             {assignment.sessionIds.map(sessionId => (
@@ -240,7 +280,12 @@ function Execution({ assignments, openSession }: { assignments: AssignmentView[]
   )
 }
 
-function Evidence({ reports, evalView, deliverables }: { reports: ReportView[]; evalView?: EvalView; deliverables: DeliverableView[] }) {
+function Evidence({ reports, evalView, deliverables, reviews }: {
+  reports: ReportView[]
+  evalView?: EvalView
+  deliverables: DeliverableView[]
+  reviews: ReviewView[]
+}) {
   return (
     <div className="sa-pane">
       {evalView && (
@@ -252,6 +297,7 @@ function Evidence({ reports, evalView, deliverables }: { reports: ReportView[]; 
           </ul>
         </section>
       )}
+      <ReviewList reviews={reviews} />
       {reports.length === 0 && <p className="sa-empty">还没有 Agent 汇报。Agent 必须调用 dsh_superagent_report 且附验收证据。</p>}
       {reports.map(report => (
         <section className="sa-block" key={report.reportId}>
@@ -273,6 +319,51 @@ function Evidence({ reports, evalView, deliverables }: { reports: ReportView[]; 
         </section>
       )}
     </div>
+  )
+}
+
+/**
+ * 审核记录：独立审核 Agent 给出的结论，绑定 commit 或需求资产版本。
+ * 这里只投影记录，不提供「改判」——审核不能由执行方自己覆盖。
+ */
+function ReviewList({ reviews }: { reviews: ReviewView[] }) {
+  if (reviews.length === 0) return null
+  return (
+    <section className="sa-block">
+      <h3>审核记录 <span className="sa-meta">{reviews.length} 次</span></h3>
+      {reviews.map(review => (
+        <section className="sa-review" key={review.reviewId}>
+          <p className="sa-meta">
+            <em className={`sa-status ${statusClass(review.result)}`}>{REVIEW_RESULT_LABEL[review.result] ?? review.result}</em>
+            <span>{review.targetKind === 'code' ? '代码审核' : '需求审核'}</span>
+            <span>第 {review.round} 轮</span>
+            <span>{review.reviewerAgentId}</span>
+          </p>
+          <p>{review.summary}</p>
+          {review.commit && <p className="sa-meta">Commit <code>{review.commit.slice(0, 12)}</code>{review.base ? ` · 基准 ${review.base.slice(0, 12)}` : ''}</p>}
+          {review.artifactId && <p className="sa-meta">对象 {review.artifactKind ?? 'asset'}:{review.artifactId}{review.artifactRevision ? ` · ${review.artifactRevision}` : ''}</p>}
+          {review.findings.length > 0 && (
+            <ul className="sa-findings">
+              {review.findings.map(finding => (
+                <li key={finding.id}>
+                  <strong className={`sa-status ${['BLOCKER', 'CRITICAL', 'MAJOR'].includes(finding.severity) ? 'bad' : 'warn'}`}>
+                    {SEVERITY_LABEL[finding.severity] ?? finding.severity}
+                  </strong>
+                  <span className="sa-meta">
+                    {CATEGORY_LABEL[finding.category] ?? finding.category}
+                    {finding.file ? ` · ${finding.file}${finding.line ? `:${finding.line}` : ''}` : ''}
+                  </span>
+                  <p>{finding.problem}</p>
+                  {finding.impact && <p className="sa-meta">影响：{finding.impact}</p>}
+                  {finding.suggestion && <p className="sa-meta">建议：{finding.suggestion}</p>}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="sa-meta">审核时间 {time(review.createdAt)}</p>
+        </section>
+      ))}
+    </section>
   )
 }
 

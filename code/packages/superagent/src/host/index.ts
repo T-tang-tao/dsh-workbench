@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '../shared/errors.ts'
 import type {
   AgentView, ApprovalView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView,
-  PlanStep, ProjectWorkflow, ReportInput, StageName, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
+  PlanStep, ProjectPolicy, ProjectWorkflow, ReportInput, StageName, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
 import { ChangeBus, hostHome, remoteEventSource } from './events.ts'
@@ -147,6 +147,17 @@ export class Superagent extends TypertRemoteService {
   async projectAutonomy(projectId: string): Promise<{ autonomy: Autonomy }> {
     await this.ready()
     return { autonomy: this.service!.projectAutonomy(projectId) }
+  }
+
+  @Remote('projectPolicy')
+  async projectPolicy(projectId: string): Promise<ProjectPolicy> {
+    await this.ready()
+    return this.service!.projectPolicy(projectId)
+  }
+
+  @Remote('setProjectPolicy')
+  async setProjectPolicy(projectId: string, patch: Partial<ProjectPolicy>): Promise<BoardView> {
+    return this.run(async () => this.service!.setProjectPolicy(projectId, patch))
   }
 
   @Remote('setProjectAutonomy')

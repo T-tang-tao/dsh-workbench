@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import type {
-  AttachContextInput, Autonomy, NextAction, StageName, TaskWorkflow, TicketStatus,
+  AttachContextInput, Autonomy, NextAction, ProjectPolicy, StageName, TaskWorkflow, TicketStatus,
   WorkflowNode, WorkbenchContextItem,
 } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
@@ -41,6 +41,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
   const [modal, setModal] = useState<string>()
   const [drawer, setDrawer] = useState(false)
   const [composer, setComposer] = useState(false)
+  const [policyOpen, setPolicyOpen] = useState(false)
 
   useEffect(() => {
     void (async () => {
@@ -151,6 +152,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
           <TaskList tasks={tasks} selected={task?.ticket.ticketId ?? ''} onSelect={openTask} />
           <div className="sa-side-foot">
             <AutonomySwitch autonomy={autonomy} onToggle={toggleAutonomy} />
+            <button className="sa-btn small sa-policy-btn" onClick={() => setPolicyOpen(true)}>项目策略</button>
           </div>
         </aside>
 
@@ -267,6 +269,13 @@ export function SuperagentBoard({ store, services, sessionId }: {
 
       {drawer && task && <ContextDrawer store={store} task={task} onClose={() => setDrawer(false)} />}
       {modal && <TicketModal store={store} services={services} ticketId={modal} onClose={() => setModal(undefined)} />}
+      {policyOpen && (
+        <PolicyDialog
+          policy={snap.policy}
+          onSave={patch => store.savePolicy(patch)}
+          onClose={() => setPolicyOpen(false)}
+        />
+      )}
       {composer && (
         <RequirementComposer
           store={store}
@@ -504,6 +513,129 @@ function AutonomySwitch({ autonomy, onToggle }: { autonomy: Autonomy; onToggle: 
         <em>{auto ? '验收通过自动推进，高风险仍停下' : '每个阶段完成后等待验收'}</em>
       </span>
     </button>
+  )
+}
+
+type PolicyFlag = {
+  [K in keyof ProjectPolicy]: ProjectPolicy[K] extends boolean ? K : never
+}[keyof ProjectPolicy]
+type PolicyNumber = {
+  [K in keyof ProjectPolicy]: ProjectPolicy[K] extends number ? K : never
+}[keyof ProjectPolicy]
+
+const POLICY_FLAGS: { key: PolicyFlag; label: string; hint: string }[] = [
+  { key: 'autoRequirementReview', label: '需求自动审核', hint: '需求阶段派给需求审核 Agent，不通过自动返工' },
+  { key: 'autoCodeReview', label: '代码自动审核', hint: '开发阶段完成后派给代码审核 Agent 审核当前 Commit' },
+  { key: 'autoTesting', label: '自动测试', hint: '开发与审核完成后自动进入测试阶段' },
+  { key: 'autoRetry', label: '失败自动重试', hint: '执行方失败时自动换会话重试，达到上限才停' },
+  { key: 'autoCommit', label: '自动提交', hint: '任务分支内自动提交，不推送' },
+  { key: 'autoPush', label: '自动推送', hint: '默认关闭；打开后自动推送任务分支' },
+  { key: 'autoMerge', label: '自动合并', hint: '默认关闭；合并仍需人工审批' },
+  { key: 'requireRequirementConfirmation', label: '需求需人工确认', hint: '需求审核通过后仍等待人工确认再开发' },
+  { key: 'requireFinalAcceptance', label: '交付需人工验收', hint: '所有阶段完成后等待人工最终验收' },
+]
+
+const POLICY_NUMBERS: { key: PolicyNumber; label: string; min: number; max: number }[] = [
+  { key: 'maxAttempts', label: '执行重试上限', min: 1, max: 20 },
+  { key: 'maxReviewRetries', label: '审核返工上限', min: 1, max: 20 },
+  { key: 'maxTestRetries', label: '测试重试上限', min: 1, max: 20 },
+  { key: 'timeoutMinutes', label: '会话超时（分钟）', min: 1, max: 20 },
+]
+
+const AUTONOMY_OPTIONS: { value: Autonomy; label: string; hint: string }[] = [
+  { value: 'manual', label: '手动', hint: '每一步都由你发起' },
+  { value: 'confirm', label: '确认', hint: 'Agent 自动推进，关键节点等你确认' },
+  { value: 'auto', label: '自动', hint: '验收通过自动进入下一步' },
+]
+
+function PolicyDialog({ policy, onSave, onClose }: {
+  policy?: ProjectPolicy
+  onSave: (patch: Partial<ProjectPolicy>) => Promise<boolean>
+  onClose: () => void
+}) {
+  const [draft, setDraft] = useState<Partial<ProjectPolicy>>(policy ?? {})
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string>()
+  useEffect(() => { setDraft(policy ?? {}) }, [policy])
+
+  const patchFlag = (key: PolicyFlag, value: boolean): void => { setDraft(prev => ({ ...prev, [key]: value })) }
+  const patchNumber = (key: PolicyNumber, value: number): void => { setDraft(prev => ({ ...prev, [key]: value })) }
+
+  const save = async (): Promise<void> => {
+    setSaving(true)
+    setError(undefined)
+    const ok = await onSave(draft)
+    setSaving(false)
+    if (ok) onClose()
+    else setError('保存失败，请检查策略取值后重试')
+  }
+
+  return (
+    <div className="sa-modal-backdrop" role="presentation" onMouseDown={onClose}>
+      <div className="sa-modal sa-policy" role="dialog" aria-modal="true" aria-label="项目策略" onMouseDown={event => event.stopPropagation()}>
+        <button className="sa-modal-close" onClick={onClose} aria-label="关闭">×</button>
+        <h3>项目策略</h3>
+        <p className="sa-muted">策略只影响这个项目的新任务；已在执行的任务会同步自主模式与重试上限。</p>
+        {!policy && <p className="sa-muted">还没有读取到项目策略，保存后会按默认值写入。</p>}
+
+        <section>
+          <h4>自主模式</h4>
+          <div className="sa-policy-options">
+            {AUTONOMY_OPTIONS.map(option => (
+              <label key={option.value} className={`sa-policy-option ${(draft.autonomy ?? policy?.autonomy) === option.value ? 'selected' : ''}`}>
+                <input
+                  type="radio"
+                  name="sa-policy-autonomy"
+                  checked={(draft.autonomy ?? policy?.autonomy) === option.value}
+                  onChange={() => setDraft(prev => ({ ...prev, autonomy: option.value }))}
+                />
+                <span><strong>{option.label}</strong><em>{option.hint}</em></span>
+              </label>
+            ))}
+          </div>
+        </section>
+
+        <section>
+          <h4>自动化开关</h4>
+          <div className="sa-policy-flags">
+            {POLICY_FLAGS.map(item => {
+              const value = draft[item.key] ?? policy?.[item.key] ?? false
+              return (
+                <label key={item.key} className="sa-policy-flag">
+                  <input type="checkbox" checked={value} onChange={event => patchFlag(item.key, event.target.checked)} />
+                  <span><strong>{item.label}</strong><em>{item.hint}</em></span>
+                </label>
+              )
+            })}
+          </div>
+        </section>
+
+        <section>
+          <h4>上限</h4>
+          <div className="sa-policy-numbers">
+            {POLICY_NUMBERS.map(item => (
+              <label key={item.key} className="sa-policy-number">
+                <span>{item.label}</span>
+                <input
+                  className="sa-input"
+                  type="number"
+                  min={item.min}
+                  max={item.max}
+                  value={draft[item.key] ?? policy?.[item.key] ?? item.min}
+                  onChange={event => patchNumber(item.key, Number(event.target.value))}
+                />
+              </label>
+            ))}
+          </div>
+        </section>
+
+        {error && <p className="sa-app-error">{error}</p>}
+        <div className="sa-modal-foot">
+          <button className="sa-btn" onClick={onClose} disabled={saving}>取消</button>
+          <button className="sa-btn primary" onClick={() => void save()} disabled={saving}>{saving ? '保存中…' : '保存策略'}</button>
+        </div>
+      </div>
+    </div>
   )
 }
 

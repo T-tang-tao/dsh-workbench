@@ -1,0 +1,203 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { decideNext, type DecideInput } from '../src/host/autonomy.ts'
+import { DEFAULT_CONFIG } from '../src/host/config.ts'
+import { evaluate } from '../src/host/eval.ts'
+import type { PolicyEngine } from '../src/host/policy.ts'
+import type { Runtime } from '../src/host/runtime.ts'
+import type { ReviewRecord, TicketRecord } from '../src/host/schema.ts'
+import { SuperagentService } from '../src/host/service.ts'
+import type { Store } from '../src/host/store.ts'
+import type { WorkbenchPort } from '../src/host/workbench.ts'
+
+vi.setConfig({ testTimeout: 30_000 })
+
+const SESSION = 'sa-worker-review-test'
+
+function git(cwd: string, args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+}
+
+function makeTicket(over: Partial<TicketRecord> = {}): TicketRecord {
+  return {
+    ticketId: 'SA-REV', projectId: 'demo', projectRoot: '/tmp/none', title: 'review', goal: 'ship it',
+    kind: 'requirement', sourceKind: 'chat', status: 'IN_PROGRESS', stage: 'development',
+    stages: [{ name: 'development', status: 'RUNNING' }],
+    acceptance: [{ acId: 'AC-1', text: 'done', status: 'pending' }],
+    plan: [
+      { id: 'step-exec', title: '实现', stage: 'development', agentId: 'agent-developer', instruction: '写代码', role: 'execute', status: 'PASSED' },
+      { id: 'step-review', title: '代码审核', stage: 'development', agentId: 'agent-code-reviewer', instruction: '审代码', role: 'review', status: 'PENDING', dependsOn: ['step-exec'] },
+    ],
+    autonomy: 'confirm', priority: 'P2', mode: 'async', attempt: 1, maxAttempts: 3,
+    dependsOn: [], revision: 1, createdBy: 'tester', createdAt: 'x', updatedAt: 'x', links: [],
+    ...over,
+  }
+}
+
+const decide = (over: Partial<DecideInput> = {}): ReturnType<typeof decideNext> => decideNext({
+  autonomy: 'auto', status: 'BLOCKED', pendingApprovals: 0, attempt: 1, maxAttempts: 3, ...over,
+})
+
+describe('autonomy decisions', () => {
+  it('dispatches the next review step after a passing execute step', () => {
+    expect(decide({ status: 'REVIEW', gate: 'PASS', nextStep: { id: 'step-review', role: 'review' } }).kind).toBe('DISPATCH')
+  })
+
+  it('continues to the next stage when no step is pending', () => {
+    expect(decide({ status: 'REVIEW', gate: 'PASS' }).kind).toBe('CONTINUE')
+  })
+
+  it('repairs after a NEEDS_FIX review and blocks when retries run out', () => {
+    expect(decide({ reviewOutcome: 'NEEDS_FIX', reviewRetries: 0, maxReviewRetries: 2 }).kind).toBe('REPAIR')
+    expect(decide({ reviewOutcome: 'NEEDS_FIX', reviewRetries: 2, maxReviewRetries: 2 }).kind).toBe('BLOCK')
+  })
+
+  it('re-reviews when the review is missing or stale, and blocks at the attempt cap', () => {
+    expect(decide({ lastRole: 'review', reviewOutcome: 'MISSING' }).kind).toBe('RE_REVIEW')
+    expect(decide({ lastRole: 'review', reviewOutcome: 'STALE' }).kind).toBe('RE_REVIEW')
+    expect(decide({ lastRole: 'review', reviewOutcome: 'MISSING', attempt: 3, maxAttempts: 3 }).kind).toBe('BLOCK')
+  })
+
+  it('never decides for manual mode or pending approvals', () => {
+    expect(decide({ autonomy: 'manual' }).kind).toBe('NONE')
+    expect(decide({ pendingApprovals: 1 }).kind).toBe('WAIT_APPROVAL')
+  })
+})
+
+describe('eval review gates', () => {
+  const assignment = {
+    assignmentId: 'asg-1', ticketId: 'SA-REV', agentId: 'agent-code-reviewer', stage: 'development' as const,
+    instruction: '审代码', expectedOutput: 'review', status: 'ENDED' as const, sessionIds: [SESSION],
+    currentSessionId: SESSION, attempt: 1, createdAt: 'x', role: 'review' as const, stepId: 'step-review',
+  }
+  const session = {
+    sessionId: SESSION, assignmentId: 'asg-1', ticketId: 'SA-REV', agentId: 'agent-code-reviewer',
+    preset: 'code-reviewer', status: 'SUCCEEDED' as const, startedAt: 'x', metrics: { messages: 1, toolCalls: 1 },
+  }
+  const report = {
+    reportId: 'r1', ticketId: 'SA-REV', assignmentId: 'asg-1', sessionId: SESSION, state: 'ready' as const,
+    summary: '审核通过', evidence: [], deliverables: [], unresolved: [], createdAt: 'x',
+  }
+  const review = (over: Partial<ReviewRecord> = {}): ReviewRecord => ({
+    reviewId: 'rv1', ticketId: 'SA-REV', assignmentId: 'asg-1', sessionId: SESSION, stage: 'development',
+    reviewerAgentId: 'agent-code-reviewer', targetKind: 'code', result: 'PASS', summary: '通过',
+    findings: [], round: 1, commit: 'abc123', createdAt: '2026-11-04T00:00:00.000Z', ...over,
+  })
+  const base = {
+    ticket: makeTicket(), assignment, report, session, pendingApproval: false,
+    policyVersion: 1, expectedPolicyVersion: 1, runs: [], requiredReviews: ['code' as const], headCommit: 'abc123',
+  }
+
+  it('passes only when the code review is PASS and bound to the current HEAD', () => {
+    const result = evaluate({ ...base, reviews: [review()] })
+    expect(result.gate).toBe('PASS')
+  })
+
+  it('is INCOMPLETE when the review is bound to an older commit', () => {
+    const result = evaluate({ ...base, headCommit: 'def456', reviews: [review()] })
+    expect(result.gate).toBe('INCOMPLETE')
+    expect(result.checks.find(item => item.name === 'code-review-commit')?.ok).toBe(false)
+  })
+
+  it('rejects a PASS review that still carries blocking findings', () => {
+    const result = evaluate({
+      ...base,
+      reviews: [review({ findings: [{ id: 'F1', severity: 'MAJOR', category: 'QUALITY', problem: '缺少错误处理' }] })],
+    })
+    expect(result.checks.find(item => item.name === 'code-review')?.ok).toBe(false)
+    expect(result.gate).toBe('INCOMPLETE')
+  })
+
+  it('is INCOMPLETE when the review is missing, and keeps legacy tickets unaffected', () => {
+    expect(evaluate({ ...base, reviews: [] }).gate).toBe('INCOMPLETE')
+    expect(evaluate({ ...base, reviews: [], requiredReviews: [] }).gate).toBe('PASS')
+  })
+})
+
+describe('submitReview', () => {
+  let root = ''
+  let ticket: TicketRecord
+  let reviews: ReviewRecord[]
+  let events: { type: string; message: string }[]
+  let assignmentRole: 'execute' | 'review'
+
+  function makeStore(): Store {
+    return {
+      ticket: () => ticket,
+      updateTicket: async (_id: string, fn: (value: TicketRecord) => TicketRecord) => {
+        ticket = fn(ticket)
+        return ticket
+      },
+      assignment: () => ({
+        assignmentId: 'asg-1', ticketId: ticket.ticketId, agentId: 'agent-code-reviewer', stage: ticket.stage,
+        instruction: '审代码', expectedOutput: 'review', status: 'RUNNING', sessionIds: [SESSION],
+        currentSessionId: SESSION, attempt: 1, createdAt: 'x', role: assignmentRole,
+        stepId: assignmentRole === 'review' ? 'step-review' : 'step-exec',
+      }),
+      putReview: async (value: ReviewRecord) => { reviews.push(value) },
+      reviews: () => [...reviews],
+      appendEvent: async (_ticketId: string, type: string, message: string) => { events.push({ type, message }) },
+    } as unknown as Store
+  }
+
+  function makeService(): SuperagentService {
+    return new SuperagentService({
+      store: makeStore(),
+      config: { ...DEFAULT_CONFIG, artifactsSubdir: '.dev-workbench/superagent' },
+      runtime: {} as Runtime,
+      workbench: {} as WorkbenchPort,
+      policy: {
+        identity: (sessionId: string) => sessionId === SESSION
+          ? { sessionId, ticketId: ticket.ticketId, assignmentId: 'asg-1', agentId: 'agent-code-reviewer', role: 'worker', preset: 'code-reviewer' }
+          : undefined,
+      } as unknown as PolicyEngine,
+    })
+  }
+
+  const input = (over: Record<string, unknown> = {}) => ({
+    ticketId: 'SA-REV', targetKind: 'code' as const, result: 'PASS' as const, summary: '通过',
+    commit: git(root, ['rev-parse', 'HEAD']), findings: [], ...over,
+  })
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'sa-review-'))
+    git(root, ['init', '-b', 'main'])
+    git(root, ['config', 'user.name', 'SuperAgent Test'])
+    git(root, ['config', 'user.email', 'sa-test@example.com'])
+    git(root, ['config', 'commit.gpgsign', 'false'])
+    await writeFile(join(root, 'README.md'), '# demo\n', 'utf8')
+    git(root, ['add', '-A'])
+    git(root, ['commit', '-m', 'initial'])
+    ticket = makeTicket({ projectRoot: root })
+    reviews = []
+    events = []
+    assignmentRole = 'review'
+  })
+
+  afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+
+  it('binds a passing code review to the current commit', async () => {
+    const view = await makeService().submitReview(input() as never, SESSION)
+    expect(view.result).toBe('PASS')
+    expect(view.round).toBe(1)
+    expect(view.commit).toBe(git(root, ['rev-parse', 'HEAD']))
+    expect(events.some(item => item.type === 'review.recorded')).toBe(true)
+  })
+
+  it('rejects a stale commit and a PASS with blocking findings', async () => {
+    await expect(makeService().submitReview(input({ commit: 'deadbeef' }) as never, SESSION))
+      .rejects.toThrow(/不是当前 HEAD/)
+    await expect(makeService().submitReview(input({
+      findings: [{ severity: 'BLOCKER', category: 'SECURITY', problem: '命令注入' }],
+    }) as never, SESSION)).rejects.toThrow(/不能给出 PASS/)
+  })
+
+  it('rejects reviews from an execute assignment', async () => {
+    assignmentRole = 'execute'
+    await expect(makeService().submitReview(input() as never, SESSION))
+      .rejects.toThrow(/不是审核步骤/)
+  })
+})

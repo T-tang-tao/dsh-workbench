@@ -26,6 +26,29 @@ export const REPORT_LABEL: Record<string, string> = {
   progress: '进展', ready: '待验收', blocked: '受阻', failed: '失败', dropped: '放弃',
 }
 
+/** 计划步骤状态：与 host planStatusSchema 一一对应。 */
+export const PLAN_STATUS_LABEL: Record<string, string> = {
+  PENDING: '未开始', RUNNING: '执行中', PASSED: '已通过', FAILED: '未通过', SKIPPED: '已跳过',
+}
+
+/** 计划步骤角色：执行步骤产出成果，审核步骤只读并给出结论。 */
+export const PLAN_ROLE_LABEL: Record<string, string> = {
+  execute: '执行', review: '审核', test: '测试', deliver: '交付',
+}
+
+/** 审核结果：三态与 host reviewResultSchema 一致，不改写业务含义。 */
+export const REVIEW_RESULT_LABEL: Record<string, string> = {
+  PASS: '通过', NEEDS_FIX: '需修复', BLOCKED: '阻塞',
+}
+
+export const SEVERITY_LABEL: Record<string, string> = {
+  BLOCKER: '阻断', CRITICAL: '严重', MAJOR: '主要', MINOR: '次要', INFO: '提示',
+}
+
+export const CATEGORY_LABEL: Record<string, string> = {
+  FUNCTIONAL: '功能', ARCHITECTURE: '架构', QUALITY: '质量', SECURITY: '安全', TEST: '测试', MAINTAINABILITY: '可维护',
+}
+
 const OK_STATUS = ['COMPLETED', 'PASS', 'PASSED', 'SUCCEEDED', 'approved', 'complete']
 const BAD_STATUS = ['FAILED', 'FAIL', 'CANCELLED', 'TIMED_OUT', 'rejected', 'expired', 'missing']
 const WARN_STATUS = ['BLOCKED', 'REVIEW', 'NEEDS_REVIEW', 'INCOMPLETE', 'pending', 'IMPORTED', 'stale']
@@ -93,6 +116,10 @@ export function statusPhrase(status: TicketStatus, stageLabel: string, attempt: 
 export function taskTypeLabel(task: TaskWorkflow): string {
   const { kind, status, stage } = task.ticket
   if (kind === 'bug') return '缺陷修复'
+  if (kind === 'refactor') return stage === 'design' ? '重构方案' : stage === 'testing' ? '重构回归' : '重构'
+  if (kind === 'document') return stage === 'requirements' ? '文档编写' : stage === 'delivery' ? '文档交付' : '文档修改'
+  if (kind === 'research') return stage === 'requirements' ? '调研报告' : '技术调研'
+  if (kind === 'config') return stage === 'development' ? '配置调整' : stage === 'testing' ? '配置验证' : '配置分析'
   if (status === 'REVIEW') {
     if (stage === 'requirements') return '需求审核'
     if (stage === 'design') return '方案审核'

@@ -1,10 +1,12 @@
-import type { AssignmentRecord, EvalRecord, ReportRecord, SessionRecord, TicketRecord } from './schema.ts'
+import type { AssignmentRecord, EvalRecord, ReportRecord, ReviewRecord, SessionRecord, TicketRecord } from './schema.ts'
 
 export interface RunEvidence {
   archiveComplete: boolean
   effectivePass: boolean
   taskId: string
 }
+
+export type ReviewTarget = 'requirement' | 'code'
 
 export interface EvalInput {
   ticket: TicketRecord
@@ -16,6 +18,11 @@ export interface EvalInput {
   expectedPolicyVersion: number
   runs: RunEvidence[]
   deliverableAssets?: { assetKind?: string; assetId?: string }[]
+  reviews?: ReviewRecord[]
+  /** 本阶段计划要求哪些审核；为空表示不做审核门禁（兼容旧任务）。 */
+  requiredReviews?: ReviewTarget[]
+  /** 当前仓库 HEAD，用于校验代码审核是否绑定最新提交。 */
+  headCommit?: string
 }
 
 export interface EvalResult {
@@ -40,6 +47,7 @@ export function evaluate(input: EvalInput): EvalResult {
   }
 
   const report = input.report
+  const isReview = input.assignment?.role === 'review'
   const ready = report?.state === 'ready'
   add('report-ready', Boolean(ready), report ? `汇报状态 ${report.state}` : '没有收到执行汇报')
 
@@ -47,11 +55,13 @@ export function evaluate(input: EvalInput): EvalResult {
   add('assignment-match', assignmentMatch, assignmentMatch ? '汇报与当前 Assignment 一致' : '汇报与当前 Assignment 不一致')
 
   const missingEvidence = input.ticket.acceptance.filter(item => !report?.evidence.some(evidence => evidence.acId === item.acId))
-  add('acceptance-evidence', missingEvidence.length === 0, missingEvidence.length === 0
-    ? '全部验收项都有证据'
-    : `缺少证据的验收项：${missingEvidence.map(item => item.acId).join(', ')}`)
+  add('acceptance-evidence', isReview || missingEvidence.length === 0, isReview
+    ? '审核步骤以审核结论为准，不要求逐条验收证据'
+    : missingEvidence.length === 0
+      ? '全部验收项都有证据'
+      : `缺少证据的验收项：${missingEvidence.map(item => item.acId).join(', ')}`)
 
-  const needsDeliverable = ['requirements', 'design', 'development', 'testing', 'delivery'].includes(input.ticket.stage)
+  const needsDeliverable = !isReview && ['requirements', 'design', 'development', 'testing', 'delivery'].includes(input.ticket.stage)
   const deliverables = report?.deliverables ?? []
   const assets = input.deliverableAssets ?? []
   const stageAsset = input.ticket.stage === 'requirements'
@@ -69,6 +79,13 @@ export function evaluate(input: EvalInput): EvalResult {
   const blocking = report?.unresolved ?? []
   add('unresolved', blocking.length === 0, blocking.length === 0 ? '没有未解决问题' : `未解决：${blocking.join('；')}`)
 
+  if (input.ticket.stage === 'delivery' && !isReview) {
+    const open = input.ticket.stages.filter(item => item.name !== 'delivery' && !['PASSED', 'SKIPPED'].includes(item.status))
+    add('stage-sequence', open.length === 0, open.length === 0
+      ? '前序阶段全部通过'
+      : `前序阶段未通过：${open.map(item => `${item.name}(${item.status})`).join('、')}`)
+  }
+
   add('approvals', !input.pendingApproval, input.pendingApproval ? '存在待审批事项' : '没有待审批事项')
 
   const sessionOk = !input.session || ['RUNNING', 'SUCCEEDED'].includes(input.session.status)
@@ -77,8 +94,8 @@ export function evaluate(input: EvalInput): EvalResult {
   const policyOk = input.policyVersion === input.expectedPolicyVersion
   add('policy-version', policyOk, policyOk ? `策略版本 ${input.policyVersion}` : `策略版本 ${input.policyVersion} 与预期 ${input.expectedPolicyVersion} 不一致`)
 
-  const testClaim = input.ticket.stage === 'testing'
-    || (report?.evidence ?? []).some(evidence => TEST_CLAIM.test(evidence.note) && evidence.kind === 'test')
+  const testClaim = !isReview && (input.ticket.stage === 'testing'
+    || (report?.evidence ?? []).some(evidence => TEST_CLAIM.test(evidence.note) && evidence.kind === 'test'))
   let testOk = true
   let testDetail = '没有正式测试通过声明'
   if (testClaim) {
@@ -90,6 +107,44 @@ export function evaluate(input: EvalInput): EvalResult {
     testDetail = passed ? '正式测试证据来自归档完整且 effectivePass 的运行' : '测试结论缺少 Workbench 正式运行证据'
   }
   add('formal-test', testOk, testDetail)
+
+  const requiredReviews = input.requiredReviews ?? []
+  const reviews = input.reviews ?? []
+  const latestReview = (target: ReviewTarget): ReviewRecord | undefined =>
+    reviews.filter(review => review.targetKind === target).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+
+  if (requiredReviews.includes('requirement')) {
+    const review = latestReview('requirement')
+    const asset = assets.find(item => item.assetKind === 'requirement')
+    const bound = Boolean(review?.artifactId && asset?.assetId) && review?.artifactId === asset?.assetId
+    const ok = review?.result === 'PASS' && bound
+    add('requirement-review', Boolean(ok), !review
+      ? '缺少需求审核记录'
+      : ok
+        ? (bound ? `需求审核通过，绑定需求 ${review.artifactId}` : '需求审核通过，但未绑定本次交付的需求资产')
+        : `需求审核结论 ${review.result}`)
+  }
+
+  if (requiredReviews.includes('code')) {
+    const review = latestReview('code')
+    const blocking = (review?.findings ?? []).filter(finding => ['BLOCKER', 'CRITICAL', 'MAJOR'].includes(finding.severity))
+    const ok = review?.result === 'PASS' && blocking.length === 0
+    add('code-review', Boolean(ok), !review
+      ? '缺少代码审核记录'
+      : ok
+        ? `代码审核通过（第 ${review.round} 轮）`
+        : review.result !== 'PASS'
+          ? `代码审核结论 ${review.result}`
+          : `代码审核存在 ${blocking.length} 个阻断问题：${blocking.map(item => item.id).join(', ')}`)
+    const commitOk = Boolean(review?.commit && input.headCommit) && review?.commit === input.headCommit
+    add('code-review-commit', commitOk, commitOk
+      ? `审核绑定提交 ${input.headCommit}`
+      : !review?.commit
+        ? '代码审核没有绑定 Commit'
+        : !input.headCommit
+          ? '无法读取当前仓库 HEAD，不能确认审核对应最新提交'
+          : `审核提交 ${review.commit} 与当前 HEAD ${input.headCommit} 不一致，需要重新审核`)
+  }
 
   const failed = checks.filter(check => !check.ok)
   const hardFail = failed.some(check => ['unresolved', 'session'].includes(check.name))

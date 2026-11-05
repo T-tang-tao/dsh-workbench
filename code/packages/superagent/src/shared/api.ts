@@ -148,7 +148,18 @@ export interface AttachContextInput {
 }
 
 export interface AcceptanceItem { acId: string; text: string; status: 'pending' | 'met' | 'unmet' }
-export interface PlanStep { id: string; title: string; stage: StageName; agentId: string; instruction: string }
+export type PlanRole = 'execute' | 'review' | 'test' | 'deliver'
+export type PlanStatus = 'PENDING' | 'RUNNING' | 'PASSED' | 'FAILED' | 'SKIPPED'
+export interface PlanStep {
+  id: string
+  title: string
+  stage: StageName
+  agentId: string
+  instruction: string
+  role?: PlanRole
+  status?: PlanStatus
+  dependsOn?: string[]
+}
 export interface StageState { name: StageName; status: StageStatus; assignmentId?: string }
 export interface TicketLink { kind: OriginKind | 'run'; id: string; title: string }
 
@@ -173,6 +184,7 @@ export interface TicketView {
   parentTicketId?: string
   dependsOn: string[]
   activeAssignmentId?: string
+  activeStepId?: string
   latestEvalId?: string
   latestDecision?: Decision
   revision: number
@@ -197,6 +209,8 @@ export interface AssignmentView {
   instruction: string
   expectedOutput: string
   status: AssignmentStatus
+  stepId?: string
+  role?: PlanRole
   sessionIds: string[]
   currentSessionId?: string
   attempt: number
@@ -234,7 +248,75 @@ export interface ReportView {
 }
 
 export interface EvalCheck { name: string; ok: boolean; detail: string }
-export interface EvalView { evalId: string; ticketId: string; assignmentId: string; gate: EvalGate; checks: EvalCheck[]; summary: string; createdAt: string }
+export interface EvalView { evalId: string; ticketId: string; assignmentId: string; gate: EvalGate; checks: EvalCheck[]; summary: string; commit?: string; reviewIds?: string[]; createdAt: string }
+
+export type ReviewTargetKind = 'requirement' | 'code'
+export type ReviewResult = 'PASS' | 'NEEDS_FIX' | 'BLOCKED'
+export type ReviewSeverity = 'BLOCKER' | 'CRITICAL' | 'MAJOR' | 'MINOR' | 'INFO'
+export type ReviewCategory = 'FUNCTIONAL' | 'ARCHITECTURE' | 'QUALITY' | 'SECURITY' | 'TEST' | 'MAINTAINABILITY'
+
+export interface ReviewFindingView {
+  id: string
+  severity: ReviewSeverity
+  category: ReviewCategory
+  file?: string
+  line?: number
+  problem: string
+  impact?: string
+  suggestion?: string
+}
+
+export interface ReviewView {
+  reviewId: string
+  ticketId: string
+  assignmentId: string
+  sessionId: string
+  stage: StageName
+  reviewerAgentId: string
+  targetKind: ReviewTargetKind
+  result: ReviewResult
+  summary: string
+  findings: ReviewFindingView[]
+  checks?: Partial<Record<'requirement_match' | 'architecture_match' | 'security' | 'test_quality', 'PASS' | 'FAIL' | 'UNKNOWN'>>
+  commit?: string
+  base?: string
+  artifactKind?: string
+  artifactId?: string
+  artifactRevision?: string
+  round: number
+  createdAt: string
+}
+
+export interface ReviewInput {
+  ticketId: string
+  targetKind: ReviewTargetKind
+  result: ReviewResult
+  summary: string
+  findings?: { id?: string; severity: ReviewSeverity; category: ReviewCategory; file?: string; line?: number; problem: string; impact?: string; suggestion?: string }[]
+  checks?: { requirement_match?: 'PASS' | 'FAIL' | 'UNKNOWN'; architecture_match?: 'PASS' | 'FAIL' | 'UNKNOWN'; security?: 'PASS' | 'FAIL' | 'UNKNOWN'; test_quality?: 'PASS' | 'FAIL' | 'UNKNOWN' }
+  commit?: string
+  base?: string
+  artifactKind?: string
+  artifactId?: string
+  artifactRevision?: string
+}
+
+export interface ProjectPolicy {
+  autonomy: Autonomy
+  autoRequirementReview: boolean
+  autoCodeReview: boolean
+  autoTesting: boolean
+  autoRetry: boolean
+  autoCommit: boolean
+  autoPush: boolean
+  autoMerge: boolean
+  requireRequirementConfirmation: boolean
+  requireFinalAcceptance: boolean
+  maxAttempts: number
+  maxReviewRetries: number
+  maxTestRetries: number
+  timeoutMinutes: number
+}
 
 export interface AgentView {
   agentId: string
@@ -312,6 +394,7 @@ export interface TicketDetailView {
   sessions: SessionView[]
   reports: ReportView[]
   eval?: EvalView
+  reviews: ReviewView[]
   policy?: PolicyView
   mandates: MandateView[]
   approvals: ApprovalView[]

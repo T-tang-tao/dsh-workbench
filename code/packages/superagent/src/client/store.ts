@@ -1,6 +1,6 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
-  ApprovalView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, ProjectWorkflow,
+  ApprovalView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, ProjectPolicy, ProjectWorkflow,
   SuperagentChange, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
 } from '../shared/api.ts'
 
@@ -11,6 +11,8 @@ export interface SuperagentApi {
   workbenchContext(projectId: string): Promise<RemoteResult<WorkbenchContextItem[]>>
   attachContext(input: AttachContextInput): Promise<RemoteResult<TicketDetailView>>
   refreshContext(ticketId: string): Promise<RemoteResult<TicketDetailView>>
+  projectPolicy(projectId: string): Promise<RemoteResult<ProjectPolicy>>
+  setProjectPolicy(projectId: string, patch: Partial<ProjectPolicy>): Promise<RemoteResult<BoardView>>
   projectAutonomy(projectId: string): Promise<RemoteResult<{ autonomy: Autonomy }>>
   setProjectAutonomy(projectId: string, autonomy: Autonomy): Promise<RemoteResult<BoardView>>
   setTicketAutonomy(ticketId: string, autonomy: Autonomy): Promise<RemoteResult<TicketView>>
@@ -45,6 +47,7 @@ export type RealtimeState = 'connecting' | 'live' | 'polling'
 export interface SuperagentSnapshot {
   workspace?: SuperagentWorkspaceView
   board?: BoardView
+  policy?: ProjectPolicy
   workflow?: ProjectWorkflow
   contextItems?: WorkbenchContextItem[]
   contextLoading?: boolean
@@ -121,7 +124,7 @@ export class SuperagentStore {
   async selectProject(projectId: string): Promise<void> {
     this.rememberProject(projectId)
     this.update({
-      projectId, detail: undefined, selectedTicketId: undefined, board: undefined,
+      projectId, detail: undefined, selectedTicketId: undefined, board: undefined, policy: undefined,
       workflow: undefined, tickets: [], contextItems: undefined,
     })
     await this.refresh()
@@ -133,14 +136,15 @@ export class SuperagentStore {
     this.refreshing = true
     try {
       const workspace = this.snapshotValue.workspace ?? await unwrap(this.api.workspace())
-      const [board, workflow] = await Promise.all([
+      const [board, workflow, policy] = await Promise.all([
         unwrap(this.api.board(projectId)),
         unwrap(this.api.workflow(projectId, undefined)).catch(() => undefined),
+        unwrap(this.api.projectPolicy(projectId)).catch(() => undefined),
       ])
       const tickets = board.tickets.map(item => item.ticket)
       const selected = this.snapshotValue.selectedTicketId
         ?? tickets.find(ticket => ['IN_PROGRESS', 'ASSIGNED', 'REVIEW', 'BLOCKED'].includes(ticket.status))?.ticketId
-      this.update({ workspace, board, workflow, tickets, error: undefined })
+      this.update({ workspace, board, workflow, policy, tickets, error: undefined })
       if (selected) await this.select(selected, false)
     } catch (error) {
       this.update({ error: errorText(error) })
@@ -236,6 +240,35 @@ export class SuperagentStore {
       this.update({ detail, selectedTicketId: ticketId })
     } catch (error) {
       this.update({ error: errorText(error) })
+    }
+  }
+
+  async loadPolicy(): Promise<ProjectPolicy | undefined> {
+    const projectId = this.snapshotValue.projectId
+    if (!projectId) return undefined
+    try {
+      const policy = await unwrap(this.api.projectPolicy(projectId))
+      this.update({ policy, error: undefined })
+      return policy
+    } catch (error) {
+      this.update({ error: errorText(error) })
+      return undefined
+    }
+  }
+
+  async savePolicy(patch: Partial<ProjectPolicy>): Promise<boolean> {
+    const projectId = this.snapshotValue.projectId
+    if (!projectId) return false
+    try {
+      const board = await unwrap(this.api.setProjectPolicy(projectId, patch))
+      const policy = await unwrap(this.api.projectPolicy(projectId)).catch(() => this.snapshotValue.policy)
+      this.update({ board, policy, tickets: board.tickets.map(item => item.ticket), error: undefined })
+      this.notify('项目策略已保存')
+      if (this.snapshotValue.selectedTicketId) await this.select(this.snapshotValue.selectedTicketId, false)
+      return true
+    } catch (error) {
+      this.update({ error: errorText(error) })
+      return false
     }
   }
 

@@ -9,7 +9,7 @@ import type { PolicyEngine } from '../src/host/policy.ts'
 import type { Runtime } from '../src/host/runtime.ts'
 import type { Store } from '../src/host/store.ts'
 import type { WorkbenchPort } from '../src/host/workbench.ts'
-import type { ApprovalRecord, DeliverableRecord, EventRecord, MandateRecord, TicketRecord } from '../src/host/schema.ts'
+import type { ApprovalRecord, DeliverableRecord, EvalRecord, EventRecord, MandateRecord, TicketRecord } from '../src/host/schema.ts'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 })
 
@@ -20,6 +20,7 @@ let approvals: ApprovalRecord[] = []
 let mandates: MandateRecord[] = []
 let deliverables: DeliverableRecord[] = []
 let events: EventRecord[] = []
+let evals: EvalRecord[] = []
 
 const SESSION = 'sa-worker-git-test'
 
@@ -33,6 +34,7 @@ function makeTicket(): TicketRecord {
     kind: 'requirement', sourceKind: 'chat', status: 'IN_PROGRESS', stage: 'development',
     stages: [{ name: 'development', status: 'RUNNING' }], acceptance: [{ acId: 'AC-1', text: 'done', status: 'pending' }],
     plan: [], autonomy: 'confirm', priority: 'P2', mode: 'async', attempt: 1, maxAttempts: 3,
+    latestEvalId: 'eval-git',
     dependsOn: [], revision: 1, createdBy: 'tester', createdAt: 'x', updatedAt: 'x', links: [],
   }
 }
@@ -66,6 +68,11 @@ function makeStore(): Store {
     },
     events: () => [...events],
     assignment: () => undefined,
+    eval: (id: string) => evals.find(item => item.evalId === id),
+    evals: () => [...evals],
+    reviews: () => [],
+    config: () => undefined,
+    putConfig: async () => undefined,
   } as unknown as Store
 }
 
@@ -110,6 +117,7 @@ beforeEach(async () => {
   git(root, ['push', '-u', 'origin', 'main'])
 
   ticket = makeTicket()
+  evals = [{ evalId: 'eval-git', ticketId: 'SA-GIT', gate: 'PASS', decision: 'PASS', checks: [], createdAt: 'x' } as unknown as EvalRecord]
   approvals = []
   mandates = []
   deliverables = []

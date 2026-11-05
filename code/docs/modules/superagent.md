@@ -85,6 +85,7 @@ Workbench 未安装、未启用或查询失败时：
 | Policy | 允许执行什么 | 版本化；Ticket 保存快照 |
 | Mandate | 特定范围内的授权 | 不可变；有项目/任务/策略版本/过期 |
 | Eval | 结果评估 | 每个 Report 产生一个 gate |
+| Review | 独立审核结论 | 绑定 commit 或资产版本；不替代 Eval |
 | Report | Worker 对一次执行的汇报 | 关联 Assignment |
 | Deliverable | 成果与证据 | 带版本、来源、locator |
 | Approval | 待人工批准的操作 | 绑定项目、Ticket 版本、Policy 版本 |
@@ -103,15 +104,16 @@ sourceKind          来源：chat|workbench|api|event|schedule
 status, stage      见状态机
 stages[]            本次要经过的阶段
 acceptance[]        {acId,text,status}
-plan[]              {id,title,stage,agentId,instruction}
+plan[]              {id,title,stage,agentId,instruction,role?,status?,dependsOn[]?}
 policyId            创建时快照
-autonomy            manual|confirm|auto（默认 confirm）
+autonomy            manual|confirm|auto（默认取项目策略）
 priority            P0|P1|P2
 mode                async（首期固定）
 parentTicketId?     拆分来源
 dependsOn[]         前置 Ticket
 attempt, maxAttempts
 activeAssignmentId?
+activeStepId?       当前计划步骤（阶段内执行/审核步骤）
 latestEvalId?, latestDecision?
 revision            CAS
 createdBy, createdAt, updatedAt, completedAt?
@@ -123,7 +125,20 @@ contextMissing[]    缺少的上下文项
 links[]             {kind:'requirement'|'proposal'|'run'|'document'|'feedback'|'defect'|'ticket', id, title, digest?}
 ```
 
-`kind` 决定阶段模板：`requirement` 走分析→需求→方案→开发→测试→交付；`bug` 走分析→开发→测试→交付；`analysis` 只走分析。
+`kind` 决定阶段模板：
+
+| kind | 阶段序列 | 说明 |
+|---|---|---|
+| `requirement` | 分析→需求→方案→开发→测试→交付 | 默认全流程；`requirement` 与 `document` 之外的类型不进入需求阶段 |
+| `bug` / `defect` | 分析→开发→测试→交付 | 缺陷修复，不重写需求 |
+| `analysis` | 分析 | 只做分析与结论，产出调研/分析报告 |
+| `research` | 分析 | 只读调研；调研不产出需求资产，因此不续接需求阶段，要落需求另建 `requirement` 单 |
+| `document` | 分析→需求→交付 | 文档撰写，需求阶段产出需求/文档正文并可被需求审核 |
+| `refactor` | 方案→开发→测试→交付 | 结构重构，跳过需求与分析 |
+| `config` | 分析→开发→测试→交付 | 配置变更，走轻量开发验证 |
+| 其他 | 全流程 | 未知类型按默认六阶段处理 |
+
+调研类任务只走分析阶段是硬约束：需求阶段默认附带 `step-requirements-review`（16.1），其审核对象是「本次交付的需求 artifactId」。若让只读调研进入需求阶段，执行方无法产出需求资产，审核必然判 `NEEDS_FIX`，返工计数耗尽后只能 `BLOCK`（SA-20261104-008 真实运行即为此路径）。
 
 ### 3.2 上下文续接与工作流投影
 
@@ -141,6 +156,8 @@ links[]             {kind:'requirement'|'proposal'|'run'|'document'|'feedback'|'
 
 ```text
 assignmentId, ticketId, agentId
+stepId?             计划步骤 ID（阶段内执行/审核）
+role?               execute|review|test|deliver
 instruction, context, expectedOutput, constraints
 status, endReason
 attempt
@@ -167,7 +184,7 @@ state               progress|ready|blocked|failed|dropped
 summary
 evidence[]          {acId, kind:'file'|'command'|'run'|'url'|'note', locator, note?}
 deliverables[]      {kind,title,locator,digest?,version,source}
-unresolved[]        {item, blocking}
+unresolved[]        string（仅阻塞交付的问题；非阻塞说明写 summary）
 humanAction?
 requestId
 createdAt
@@ -177,11 +194,40 @@ createdAt
 
 ```text
 evalId, ticketId, assignmentId
+stage
 gate                PASS|FAIL|INCOMPLETE
 checks[]            {code, ok, detail}
 policyVersion
+commit?             代码阶段评估时的 HEAD
+reviewIds?          本次评估采信的审核记录
 createdAt
 ```
+
+**Review**
+
+独立审核 Agent 的结论，与执行 Agent 的 Report 分离；执行方不能自审自过。
+
+```text
+reviewId, ticketId, assignmentId, sessionId
+stage
+reviewerAgentId
+targetKind          requirement|code
+result              PASS|NEEDS_FIX|BLOCKED
+summary
+findings[]          {id,severity,category,file?,line?,problem,impact?,suggestion?}
+                    severity: BLOCKER|CRITICAL|MAJOR|MINOR|INFO
+                    category: FUNCTIONAL|ARCHITECTURE|QUALITY|SECURITY|TEST|MAINTAINABILITY
+checks              {requirement_match?,architecture_match?,security?,test_quality?}
+commit?             代码审核绑定的 commit
+base?               对比基准
+artifactKind?, artifactId?, artifactRevision?   需求审核绑定的资产版本
+round               同一目标第几轮审核
+createdAt
+```
+
+- 代码审核的 `commit` 必须等于评估时的仓库 HEAD；HEAD 变化后旧审核记 `stale`，不能证明新代码已通过。
+- `result=PASS` 时不得包含 `BLOCKER/CRITICAL/MAJOR` find；含阻断问题时只能 `NEEDS_FIX`。
+- 需求审核必须绑定 `artifactId`；未绑定产物的审核不计入门禁。
 
 **Approval / Mandate**
 
@@ -288,14 +334,15 @@ Stage: PENDING → READY → RUNNING → REVIEW → PASSED
 
 ### 5.1 Storage domain
 
-`defineDomain({name:'dev_workbench_superagent', version:1, tables:{...}})`，18 张表：
+`defineDomain({name:'dev_workbench_superagent', version:1, tables:{...}})`，19 张表：
 
 ```text
 config, sources, triggers, threads, tickets, assignments, sessions,
-reports, evals, agents, policies, mandates, approvals, deliverables,
+reports, evals, reviews, agents, policies, mandates, approvals, deliverables,
 messages, events, notifications, idempotency
 ```
 
+- 版本保持 1：新增 `reviews` 表与可选字段不升版本。`ctx.storageDomain` 的存储后端在打开单元时严格比较已存版本号，不识别 `compatibleVersions`，升版本会让既有项目直接 `version-mismatch` 打不开；因此 schema 演进限制为“只加可选字段、只加表”，需要改已有字段时必须先提供手工迁移方案再升版本。
 - 所有写操作带 `revision` CAS；冲突返回 `conflict/revision`。
 - `submit`、`report`、`decide`、`approve` 带 `requestId`；命中 `idempotency` 直接返回上次结果。
 - `messages` 记录投递意图与去重键；`events` 只追加，每 Ticket 最多 1000 条，超出滚动截断。
@@ -319,7 +366,7 @@ messages, events, notifications, idempotency
 
 ### 5.3 迁移
 
-domain 版本 1。后续字段变更升版本并写迁移；不手改已有记录，不删除历史事件。
+domain 版本保持 1：新增 `reviews` 表、`tickets.activeStepId`、`assignments.stepId/role`、`evals.stage/commit/reviewIds`，全部为可选表/字段，旧记录在打开的 schema 校验里直接通过，不做数据重写。后续只允许“加可选字段、加表”的兼容演进；改字段或删字段必须先提供手工迁移方案，再升版本并同步本段。
 
 ## 6. 流程
 
@@ -378,17 +425,20 @@ state, summary, evidence[], deliverables[], artifacts[], unresolved[], humanActi
 
 ### 6.4 Eval
 
-确定性 gate 九项：
+确定性 gate 分基础项与阶段项：
 
 1. 存在 `ready` Report，且 Assignment 匹配；
-2. 每条 AC 至少一条证据；
+2. 每条 AC 至少一条证据（审核步骤以审核结论为准）；
 3. 必需交付物存在且 locator 可解析；
-4. 无阻塞性 `unresolved`；
+4. `unresolved` 为空（只有阻塞交付的问题才放入）；
 5. 无未处理策略拒绝/待审批；
 6. Session 未取消、未超时、未报错；
 7. Policy 版本与快照一致；
 8. 测试类声明必须关联 Workbench 运行且 `archiveComplete && effectivePass`；
-9. 不是“仅口头完成”。
+9. 不是“仅口头完成”；
+10. 计划含审核步骤时：需求审核必须通过并绑定本次交付的需求资产，代码审核必须通过、无 `BLOCKER/CRITICAL/MAJOR` 且 `commit` 等于当前 HEAD（`code-review-commit`）；
+11. 交付阶段：前序阶段必须全部 `PASSED/SKIPPED`，否则 `INCOMPLETE`（`stage-sequence`）；
+12. 推送/合并前由 `promotionBlockers` 复核“当前 Commit 验收 `PASS` + 代码审核绑定同一 Commit”，旧结论不放行（见 6.7）。
 
 结果：
 
@@ -430,9 +480,10 @@ Worker 通过唯一受控工具 `dsh_superagent_git` 执行标准 Git 流程，�
 | `commit` | 在任务分支提交 `paths`（省略则 `-A`），空改动报错；返回 commit/short/files | 否 |
 | `review` | 生成 `base...HEAD` 的 files/stat/patch，写 `.dev-workbench/superagent/<ticketId>/reviews/<base>-<head>.md`，登记 `kind:'review'` Deliverable 与 `git.reviewed` 事件 | 否 |
 | `rebase` | 把任务分支变基到基线；要求干净工作区；已推送到 remote 的分支拒绝（避免 force push）；冲突 `rebase --abort` | 否 |
-| `push` | 只推 `origin` 的当前任务分支；要求当前 HEAD 已有 review | 是 |
-| `merge` | `git switch <base>` 后 `git merge --no-ff <branch>`；要求干净工作区、当前 HEAD 已有 review、review 基线一致；失败 `merge --abort` 并切回任务分支 | 是 |
+| `push` | 只推 `origin` 的当前任务分支；要求当前 HEAD 已有 review、最近一次验收 `PASS` 且验收 Commit 与当前 HEAD 一致 | 是 |
+| `merge` | `git switch <base>` 后 `git merge --no-ff <branch>`；要求干净工作区、当前 HEAD 已有 review、review 基线一致，且通过 `promotionBlockers`（验收 `PASS`、代码审核绑定同一 Commit、无阻断问题）；失败 `merge --abort` 并切回任务分支 | 是 |
 
+- `push`/`merge` 共用发布门禁 `promotionBlockers`：没有验收结论、验收非 `PASS`、验收对应旧 Commit、缺代码审核、审核非 `PASS`、存在阻断问题、审核对应旧 Commit，任一命中即拒绝并写 `git.denied` 事件；历史任务没有代码审核步骤时不额外要求审核记录。
 - 仅本 Ticket 的 Worker Session、且 Ticket 处于 `development` 或 `delivery` 阶段可调用；主控与其他阶段硬拒绝。
 - `push`/`merge` 的审批操作分别为 `git:push:<branch>`、`git:merge:<branch>:<base>`；未授权时创建 once Approval、Ticket `BLOCKED`、事件 `git.approval-required`，Worker 必须 `report state=blocked`。批准后写 Mandate 并通知 Worker，重试同一操作即可执行；执行后 once Mandate 立即撤销。
 - `review` 写入前会把 `<artifactsSubdir>/` 追加到仓库 `.git/info/exclude`，避免 review 产物把工作区变脏而阻断后续 `merge` 或切分支。
@@ -532,11 +583,15 @@ MessageSourceMap['dsh-workbench-superagent'] = {
 | agentId | preset | 阶段 | 说明 |
 |---|---|---|---|
 | `agent-product` | `requirement-engineer` | requirements | 需求拆解与验收标准 |
+| `agent-requirement-reviewer` | `requirement-reviewer` | requirements（审核步骤） | 需求独立审核：完整性、可测性、边界与验收映射 |
 | `agent-architect` | `development-engineer` | design | 技术方案/影响分析 |
 | `agent-developer` | `development-engineer` | development | 编码与自测 |
+| `agent-code-reviewer` | `code-reviewer` | development（审核步骤） | 代码独立审核：对照 diff、需求与方案，输出分级问题 |
 | `agent-tester` | `dev-workbench` | testing | 测试设计与证据核对，不启动正式测试 |
 | `agent-orchestrator` | `workbench-orchestrator` | 全程 | 不可分配，只协调 |
 
+- 计划步骤 `role='review'` 时固定选用对应审核 Agent（`pickAgentForStep`），忽略步骤里手写的 `agentId`；审核 Agent 不能被分配去执行步骤。
+- 审核会话以 `read-only` 权限启动，只读文件、只读 Git（status/log/diff/fetch），不能写代码、提交、推送或合并。
 - `runtimeStatus` 由当前 active Assignment 派生；`enabled` 默认 true。
 - 能力匹配只看 `stage/domain/capabilities` 与 `allowedTools`，不做模型自选。
 - 预设由 Workbench 提供；SuperAgent 不复制 worker 预设，只新增 `workbench-orchestrator`。
@@ -550,6 +605,8 @@ namespace `superagent`：
 ```text
 workspace()
 board(projectId)
+projectPolicy(projectId)
+setProjectPolicy(projectId, patch)
 workflow(projectId, ticketId?)
 workbenchContext(projectId)
 assetDetail(projectId, kind, id)
@@ -583,7 +640,8 @@ config()
 ### 10.2 Agent 工具
 
 - 主控：`dsh_superagent_draft`、`dsh_superagent_submit`、`dsh_superagent_read`、`dsh_superagent_agents`、`dsh_superagent_decide`、`dsh_superagent_retry`。`draft` 只生成对话任务卡，`submit` 用于用户已确认立即建单。
-- Worker：`dsh_superagent_read`、`dsh_superagent_report`、`dsh_superagent_deliverable`、`dsh_superagent_git`。`dsh_superagent_git` 只在 `development`/`delivery` 阶段可用，push/merge 自动创建审批。
+- Worker：`dsh_superagent_read`、`dsh_superagent_report`、`dsh_superagent_review`、`dsh_superagent_deliverable`、`dsh_superagent_git`。`dsh_superagent_git` 只在 `development`/`delivery` 阶段可用，审核会话只允许 status/log/diff/fetch，push/merge 自动创建审批。
+- `dsh_superagent_review` 只对 `role='review'` 的 Assignment 开放，落 `Review` 记录：代码审核必须带当前 HEAD commit，需求审核必须带 `artifactId`；PASS 带阻断问题直接拒绝，不写入半成品记录。
 - 工具按会话注册到 `agent.ctx.tools`，不全局污染；guard 内二次校验角色、Ticket、Assignment。
 - 工具 schema 用 zod；输出同时提供 JSON schema 与文本渲染。
 
@@ -595,6 +653,8 @@ config()
 
 - 左导航「SuperAgent」，order -5；主面板 key `superagent`，与右侧 `sidebar.right.pane.tab` 布局（id `@dev-dsh/workbench/superagent-board`，kind `dev-workbench-superagent-board`）配合。
 - 进入后先选项目（记忆上次项目）；选中项目时打开该项目主控会话（`openWorkspace` 后 `openSession`），任务切换不新建会话。
+- 主控会话被归档时，进入项目必须先把它从宿主归档集合里摘出来（`unarchiveSession`）再建会话/打开，否则会话目录过滤掉它、入口落到一个看不见的会话上；恢复失败不阻断进入（保底继续）。
+- 进入项目后把主控会话置顶（`pinSession`），使其固定在项目分组顶部，不随新会话下沉；已置顶时跳过，避免每次进入都重排「最近置顶」顺序。置顶集合是宿主注册表全局的，按会话归组展示。
 - 打开主控会话时自动打开并展开右侧「工作流」tab；来源包括左导航进入、原生侧栏点击主控会话、从其它会话切回主控会话。目标 Session 的右侧 seat 尚未 adopt 时 `openTabIn` 会静默失败，因此必须按 `sidebarRight.mounted` 判断并重试，不能调用一次后直接返回。Worker 会话不自动打开右侧 tab。
 - 从看板打开会话（任务卡、流程图节点、底部「打开会话/看执行会话」、头部「打开主控会话」）必须先关闭当前工作流 tab 并收起右栏，再切换会话；同时短暂抑制 `mounted` 触发的自动展开，防止看板在同一 tick 内被重新打开。统一走 `services.openConversation(sessionId)`，不要在各按钮里分别调用 `openSession` 和 `openBoardTab`。
 - 页面级任务交接通过可选客户端服务 `superagent.handoff.openTask({projectId,title,body,origin?,moduleId?,acceptance?,stages?,kind?})` 打开对应项目主控，不打开右栏看板；未安装 SuperAgent 的页面调用方必须回退专业会话。
@@ -602,6 +662,7 @@ config()
 - 面板使用两栏自适应布局：左栏待办列表（搜索 + 分组，288px）、中栏当前任务与工作流（自适应）。原来独立的右栏已并入中栏，事实、上下文来源与最近事件在同一列纵向排列。
 - 容器宽度小于 1100px 时左栏收窄到 240px、隐藏顶部任务下拉，任务列表继续可见；小于 980px 时左栏 220px；小于 620px 才隐藏左栏并改用顶部任务下拉。小于 760px 时头部改两行（第一行标识与标题，第二行工具条整条换行），任务下拉占满剩余宽度、项目下拉限宽 118px，两个下拉都不许截断到只剩租户前缀。窄容器下中栏保留状态句、下一步、上下文条、阶段轨道和完整工作流图。
 - 面板顶部（常驻，可关闭）有一条三步引导：说目标 → 主控建单 → 你验收，附三个目标模板；关闭状态记在 `localStorage`。
+- 左栏底部是可切换的自主模式开关；下方「项目策略」打开策略面板（自主模式、9 个自动化开关、4 个上限，保存即写 `project-policy:<projectId>` 并同步未结束 Ticket）。策略面板与任务详情里的计划步骤、审核记录共同构成自主化的可见面。
 - 措辞、状态色与时间格式只有一份来源 `packages/superagent/src/client/labels.ts`：`STAGE_LABEL`（design 统一叫「方案」）、`STATUS_LABEL`、`NODE_STATUS_LABEL`、`KIND_LABEL`、`REPORT_LABEL`、`statusClass()`、`statusPhrase()`、`time()`/`clock()`/`duration()`。页面不得再各写一份词表。
 - 阶段轨道与「最近发生」的取数逻辑在 `packages/superagent/src/client/model.ts`（`buildStageRail()`、`recentItems()`），折叠常量在 `packages/superagent/src/client/fold.ts`（`FOLD_AT`、`PREVIEW_CHARS`、`RECENT_MAX`）。
 - 视觉使用 DSH `--dsw-alias-*` token；控件高 30px、圆角 8px，卡片圆角 10px 并带 3px 状态条，正文 13px、元信息 12px。不新造大色块或渐变。
@@ -657,9 +718,9 @@ config()
 
 Tab：概览 / 执行 / 证据 / 权限 / 事件。
 
-- 概览：目标、AC 与证据、计划、阶段进度、gate/decision、阻塞原因、上下文。
-- 执行：Assignment/Session 时间线（全部 Session）、打开原生会话、重试/暂停/取消。
-- 证据：Report、交付物（资产引用）、Workbench 运行链接；`archiveComplete/effectivePass` 醒目。
+- 概览：目标、AC 与证据、计划步骤（当前阶段，标出角色/状态/当前步骤）、阶段进度、gate/decision、阻塞原因、上下文。
+- 执行：Assignment/Session 时间线（全部 Session，标注 stepId 与角色）、打开原生会话、重试/暂停/取消。
+- 证据：Report、审核记录（结果/轮次/commit/findings 分级）、交付物（资产引用）、Workbench 运行链接；`archiveComplete/effectivePass` 醒目。
 - 权限：Policy、Mandate、Approval 列表与批准/拒绝。
 - 事件：完整事件流，倒序。
 
@@ -710,4 +771,72 @@ Tab：概览 / 执行 / 证据 / 权限 / 事件。
 | 按 AC 判断完成 | 6.4 |
 | Policy 控制高风险 | 7 |
 | 页面查看完整链路 | 11.3 |
+| 需求/代码独立审核 | 16.2、9 |
+| 自主决策与返工 | 16.3、4.3 |
+| 项目自主化配置 | 16.4、10.1 |
+
+## 16. 自主研发闭环
+
+### 16.1 计划步骤
+
+阶段内的执行、审核、测试、交付由 plan 步骤表达，**不新增阶段**，避免与既有六阶段状态机形成两套真相。
+
+- 建单未提供 plan 时，按 `defaultPlan(stages, policy)` 生成：每个阶段一个执行步骤，`requirements/design/analysis` 用 `role='execute'`、`testing` 用 `role='test'`、`delivery` 用 `role='deliver'`（测试失败因此走返工而不是普通重试）；`requirements` 额外追加 `step-requirements-review`、`development` 额外追加 `step-development-review`，均为 `role='review'`，`dependsOn` 指向同阶段执行步骤。
+- 步骤状态：`PENDING|RUNNING|PASSED|FAILED|SKIPPED`；`dependsOn` 用于展示与派发顺序，不能替代 Eval 门禁。
+- 派发取当前阶段第一个非 `PASSED/SKIPPED` 的步骤（`activeStepId` 优先），Assignment 写入 `stepId/role`，该步骤置 `RUNNING`。
+- 阶段验收要求本阶段已跟踪步骤全部 `PASSED/SKIPPED`，否则 Ticket 不前进。
+- 审核步骤的会话权限强制 `read-only`，Agent 由 `pickAgentForStep` 固定为对应审核 Agent，忽略步骤里手写的 `agentId`。
+
+### 16.2 审核门禁
+
+- Eval 在当前阶段存在审核步骤、或本次汇报来自审核 Assignment 时启用 `requirement-review`、`code-review`、`code-review-commit` 检查；普通执行步骤不受影响（兼容存量 Ticket）。
+- 缺审核、审核未通过、审核 stale 一律 `INCOMPLETE`，不能 PASS。
+- PASS 条件：需求审核 `result=PASS` 且 `artifactId` 等于本阶段交付的需求资产；代码审核 `result=PASS`、无 `BLOCKER/CRITICAL/MAJOR` findings、`commit` 等于仓库 HEAD。
+- 审核汇报可以不附验收证据（审核不是成果交付），但审核记录必须存在并绑定目标版本。
+- 审核记录只由审核 Agent 通过 `dsh_superagent_review` 写入；执行 Agent 不能调用该工具，也没有改判入口。
+
+### 16.3 决策引擎
+
+`decideNext` 在 `auto` 模式接管原来只有 advance/retry 的二分判断：
+
+| 输入 | 决策 | 动作 |
+|---|---|---|
+| 待审批 >0 或命中人工门禁 | `WAIT_APPROVAL` | 保持 `BLOCKED`，写 `ticket.auto-decision` |
+| `REVIEW` + gate PASS + 有下一步 | `DISPATCH` | 同阶段派发下一步骤 |
+| `REVIEW` + gate PASS + 无下一步 | `CONTINUE` | `advanceTicket` |
+| 审核 `NEEDS_FIX` 且未超 `maxReviewRetries` | `REPAIR` | 重置本阶段步骤，重派执行修复 |
+| 审核 `MISSING/STALE` | `RE_REVIEW` | 重置审核步骤，重派审核 |
+| 测试失败且未超 `maxTestRetries` | `REPAIR` | 回退到方案里的 `development` 阶段重派执行修复，`testing` 阶段置 `PENDING`，修完复审后再重跑测试 |
+| 可重试且 `autoRetry` | `RETRY` | 同 Assignment 新会话重试 |
+| 超过 `maxAttempts/maxReviewRetries` | `BLOCK` | 保持 `BLOCKED` 等人工 |
+| 其余保守场景 | `WAIT_USER` | 等人工决策 |
+
+- `autoAction` 保留原语义，供 `decideNext` 之外旧调用与测试使用。
+- `manual` / `confirm` 永不自动派发；`confirm` 只在用户验收通过后前进。
+
+### 16.4 项目策略
+
+config key `project-policy:<projectId>`，默认值：
+
+```text
+autonomy=confirm
+autoRequirementReview=true  autoCodeReview=true  autoTesting=true  autoRetry=true  autoCommit=true
+autoPush=false  autoMerge=false
+requireRequirementConfirmation=true  requireFinalAcceptance=true
+maxAttempts=3  maxReviewRetries=2  maxTestRetries=2  timeoutMinutes=120
+```
+
+- `setProjectPolicy` 校验整数 1–20、写回策略并同步未结束 Ticket 的 `autonomy/maxAttempts`；切到 `auto` 时对 `REVIEW` 立即评估并排空队列。
+- 旧 key `project:<id>:autonomy` 仍作为回退读取，升级不丢已有项目设置。
+- `autoCommit=true` 只表示允许自动提交任务分支；推送、合并仍走审批，不因策略放宽。
+- 策略是决策的最后一道闸（`policyGate`）：`requireFinalAcceptance=true` 时最后阶段通过后停在 `REVIEW` 等人工；`requireRequirementConfirmation=true` 时需求阶段通过后不自动进入下一阶段；`autoTesting=false` 时不自动启动测试阶段；`autoRequirementReview/autoCodeReview=false` 时审核步骤不自动派发（计划阶段也会跳过对应审核步骤）。
+- `autoCommit=false` 时 Worker 的 Git 提交被拒绝并把 Ticket 置为 `BLOCKED`，等待人工提交或重新开启策略；`autoPush/autoMerge` 打开也不绕过审批与正式测试门禁。
+- 被策略拦下只追加 `ticket.auto-gated` 事件说明原因，Ticket 状态与当前步骤保持不变，人工处理后可继续。
+
+### 16.5 不变量
+
+- 执行方不能审自己：审核 Agent 与执行 Agent 必须是不同 agentId、不同 preset，且审核会话只读。
+- 测试结论只认工作台正式运行证据（`run:` locator + `archiveComplete/effectivePass`），模型自述不算通过。
+- 审核记录绑定 commit 或资产版本；代码变更后旧审核失效，必须重新审核。
+- 决策与派发只由 Host 执行；Agent 只能通过工具写记录，不能直接改 Ticket 状态或 Eval。
 | 插件在 DSH 运行 | 12、13 |

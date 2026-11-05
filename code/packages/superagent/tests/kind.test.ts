@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest'
+import { DEFAULT_PROJECT_POLICY, defaultPlan, stagesFor } from '../src/host/service.ts'
+import type { ProjectPolicy } from '../src/shared/api.ts'
+
+const policy: ProjectPolicy = { ...DEFAULT_PROJECT_POLICY, autonomy: 'confirm', maxAttempts: 3 }
+
+describe('任务类型决定阶段模板', () => {
+  it('新功能走完整六阶段', () => {
+    expect(stagesFor('requirement')).toEqual(['analysis', 'requirements', 'design', 'development', 'testing', 'delivery'])
+  })
+
+  it('缺陷修复跳需求与方案，保留审核与回归', () => {
+    expect(stagesFor('bug')).toEqual(['analysis', 'development', 'testing', 'delivery'])
+    expect(stagesFor('defect')).toEqual(stagesFor('bug'))
+  })
+
+  it('文档、调研、重构、配置各自裁剪阶段', () => {
+    expect(stagesFor('research')).toEqual(['analysis'])
+    expect(stagesFor('document')).toEqual(['analysis', 'requirements', 'delivery'])
+    expect(stagesFor('refactor')).toEqual(['design', 'development', 'testing', 'delivery'])
+    expect(stagesFor('config')).toEqual(['analysis', 'development', 'testing', 'delivery'])
+  })
+
+  it('未知类型退回完整流程，不静默跳过阶段', () => {
+    expect(stagesFor('whatever')).toHaveLength(6)
+  })
+
+  it('默认计划在需求与开发阶段各带一个独立审核步骤', () => {
+    const plan = defaultPlan(stagesFor('requirement'), policy)
+    const reviews = plan.filter(step => step.role === 'review')
+    expect(reviews.map(step => step.stage)).toEqual(['requirements', 'development'])
+    expect(reviews.every(step => step.status === 'PENDING')).toBe(true)
+    expect(plan.every(step => step.status === 'PENDING')).toBe(true)
+  })
+
+  it('缺陷模板不生成需求审核步骤，但保留代码审核', () => {
+    const plan = defaultPlan(stagesFor('bug'), policy)
+    expect(plan.some(step => step.stage === 'requirements')).toBe(false)
+    expect(plan.some(step => step.stage === 'development' && step.role === 'review')).toBe(true)
+  })
+
+  it('项目策略关闭自动审核时不再生成审核步骤', () => {
+    const manual = { ...policy, autoRequirementReview: false, autoCodeReview: false }
+    const plan = defaultPlan(stagesFor('requirement'), manual)
+    expect(plan.some(step => step.role === 'review')).toBe(false)
+    expect(plan).toHaveLength(stagesFor('requirement').length)
+  })
+
+  it('测试与交付步骤带对应角色，失败时才能进入返工分支', () => {
+    const plan = defaultPlan(stagesFor('requirement'), policy)
+    expect(plan.find(step => step.stage === 'testing')?.role).toBe('test')
+    expect(plan.find(step => step.stage === 'delivery')?.role).toBe('deliver')
+    expect(plan.find(step => step.stage === 'development' && step.role !== 'review')?.role).toBe('execute')
+  })
+})

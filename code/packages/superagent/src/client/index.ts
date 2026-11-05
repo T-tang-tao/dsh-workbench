@@ -96,6 +96,19 @@ export function apply(ctx: Context): void {
           const workspace = await scoped.workspaces.create({ path: input.path })
           return { workspaceId: workspace.workspaceId }
         },
+        sessionState: (): { archived: ReadonlySet<string>; pinned: ReadonlySet<string> } => {
+          const snapshot = scoped.workspaces.list.getSnapshot()
+          return {
+            archived: new Set<string>(snapshot.archivedSessionIds as readonly string[]),
+            pinned: new Set<string>(snapshot.pinnedSessionIds as readonly string[]),
+          }
+        },
+        unarchiveSession: async (sessionId: string): Promise<void> => {
+          await scoped.workspaces.unarchiveSession(sessionId as never)
+        },
+        pinSession: async (sessionId: string): Promise<void> => {
+          await scoped.workspaces.pinSession(sessionId as never)
+        },
       },
       sessions: {
         create: async (input: { workspaceId: string; agentPreset: string; sessionId?: string }): Promise<string> =>

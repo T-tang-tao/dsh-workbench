@@ -2,7 +2,7 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import type {
   AgentRecord, ApprovalRecord, AssignmentRecord, DeliverableRecord, EvalRecord, EventRecord,
-  MandateRecord, MessageRecord, NotificationRecord, PolicyRecord, ReportRecord, SessionRecord,
+  MandateRecord, MessageRecord, NotificationRecord, PolicyRecord, ReportRecord, ReviewRecord, SessionRecord,
   SourceRecord, TicketRecord, TriggerRecord,
 } from './schema.ts'
 import { superagentDomain } from './schema.ts'
@@ -24,6 +24,7 @@ export class Store {
   private get sessionsTable(): KvTable<string, SessionRecord> { return this.domain.table('sessions') }
   private get reportsTable(): KvTable<string, ReportRecord> { return this.domain.table('reports') }
   private get evalsTable(): KvTable<string, EvalRecord> { return this.domain.table('evals') }
+  private get reviewsTable(): KvTable<string, ReviewRecord> { return this.domain.table('reviews') }
   private get agentsTable(): KvTable<string, AgentRecord> { return this.domain.table('agents') }
   private get policiesTable(): KvTable<string, PolicyRecord> { return this.domain.table('policies') }
   private get mandatesTable(): KvTable<string, MandateRecord> { return this.domain.table('mandates') }
@@ -60,6 +61,12 @@ export class Store {
 
   eval(id: string): EvalRecord | undefined { return this.evalsTable.get(id) }
   async putEval(value: EvalRecord): Promise<void> { await this.evalsTable.put(value.evalId, value); this.changed(value.ticketId) }
+  evals(ticketId: string): EvalRecord[] { return [...this.evalsTable.entries()].map(([, value]) => value).filter(value => value.ticketId === ticketId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) }
+
+  review(id: string): ReviewRecord | undefined { return this.reviewsTable.get(id) }
+  async putReview(value: ReviewRecord): Promise<void> { await this.reviewsTable.put(value.reviewId, value); this.changed(value.ticketId) }
+  reviews(ticketId: string): ReviewRecord[] { return [...this.reviewsTable.entries()].map(([, value]) => value).filter(value => value.ticketId === ticketId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) }
+  reviewsForAssignment(assignmentId: string): ReviewRecord[] { return [...this.reviewsTable.entries()].map(([, value]) => value).filter(value => value.assignmentId === assignmentId) }
 
   agent(id: string): AgentRecord | undefined { return this.agentsTable.get(id) }
   async putAgent(value: AgentRecord): Promise<void> { await this.agentsTable.put(value.agentId, value); this.changed() }

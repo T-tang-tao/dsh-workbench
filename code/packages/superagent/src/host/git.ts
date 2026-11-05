@@ -166,6 +166,16 @@ export async function repoStatus(cwd: string, baseHint?: string): Promise<GitSta
   return { repoRoot: root, branch, base, head, dirty: changed.length > 0, changed, remote, ahead, behind }
 }
 
+/** 当前 HEAD 的完整提交号；没有提交或不是仓库时返回 undefined。 */
+export async function headCommit(cwd: string): Promise<string | undefined> {
+  try {
+    const root = await repositoryRoot(cwd)
+    return await optional(root, ['rev-parse', 'HEAD'])
+  } catch {
+    return undefined
+  }
+}
+
 export async function logRepo(cwd: string, input: GitInput = {}): Promise<GitLog> {
   const repo = await repositoryRoot(cwd)
   const status = await repoStatus(repo, input.base)
