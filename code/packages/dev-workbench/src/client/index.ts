@@ -20,7 +20,6 @@ import { FeedbackWorkflowPanel } from './modules/FeedbackWorkflowPanel.js'
 import { value } from './api.js'
 import type { AgentContext } from './agent.js'
 import styles from './styles.css'
-import shellStyles from './shell.css'
 
 /** The namespace is mounted before its own dependency scope can activate. */
 export const inject = ['remote', 'slots', 'configForms']
@@ -29,14 +28,7 @@ export function apply(ctx: Context): void {
     const style = document.createElement('style')
     style.textContent = styles
     document.head.append(style)
-    // 宿主 shell 的样式修正单列一份，避免与业务样式互相覆盖（见 shell.css 顶部说明）。
-    const shellStyle = document.createElement('style')
-    shellStyle.textContent = shellStyles
-    document.head.append(shellStyle)
-    return () => {
-      style.remove()
-      shellStyle.remove()
-    }
+    return () => style.remove()
   })
   // $mount owns its asynchronous Cordis effect and disposer; apply stays synchronous.
   ctx.effect(() => ctx.remote.$mount(contribution), 'dev-workbench: generated Remote contribution')

@@ -29,10 +29,9 @@ for (const target of selectedPackages()) {
     inject: () => {},
     remote: { $mount: () => () => {} },
   })
-  // 业务样式与宿主外壳修正可以分成多个 <style>：至少挂一个、其中一个含业务 marker，并且全部可回收。
-  assert.ok(styles.length >= 1, `${target.name} activation must attach its stylesheet`)
-  assert.ok(styles.some(node => node.textContent.includes(target.marker)), `${target.name} stylesheet must contain ${target.marker}`)
+  assert.equal(styles.length, 1, `${target.name} activation must attach its stylesheet`)
+  assert.ok(styles[0].textContent.includes(target.marker), `${target.name} stylesheet must contain ${target.marker}`)
   for (const dispose of disposers.reverse()) dispose()
-  assert.equal(styles.length, 0, `${target.name} disposal must remove its stylesheets`)
+  assert.equal(styles.length, 0, `${target.name} disposal must remove its stylesheet`)
   console.log(`client delivery (${target.name}): ModuleLoader activation and stylesheet cleanup passed`)
 }
