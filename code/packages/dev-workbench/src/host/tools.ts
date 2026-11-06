@@ -66,9 +66,9 @@ const descriptors:Record<string,ToolDescriptor>={
   createProposal:{name:'dsh_dev_create_proposal',description:'输入projectId、title、description及可选module/kind/plan/impact/source/linkedRequirementIds/linkedFeedbackIds新建一条status: draft方案。只会新增草稿，不会修改active需求。'},
   updateProposal:{name:'dsh_dev_update_proposal',description:'输入projectId、proposalId、status（draft/accepted/implemented/rejected）及可选linkedRequirementIds回填关联需求；可选 expectedRevision 做行级乐观锁（与当前 revision 不符返回 CONFLICT）；不传会直接覆盖并返回告警。方案状态流转不通知覆盖率或质量门禁。'},
   reviseProposal:{name:'dsh_dev_revise_proposal',description:'输入projectId、proposalId及可选title/description/plan/impact修订方案正文，summary写修订说明；只在draft/accepted状态可用，implemented/rejected已冻结。module/kind/source与机器字段不可改，变化视为新方案。'},
-  requirementCreate:{name:'dsh_dev_requirement_create',description:'输入projectId、moduleId、title、priority、risk、description、acceptanceCriteria（字符串数组）新建一条draft需求并写入需求台账。台账写入的唯一入口是这些写工具，禁止用write/edit直接改requirements.yaml；新增条目一律status: draft，changes记录由写工具自动追加。返回新需求ID与revision；字段非法返回VALIDATION与detail.errors。'},
-  requirementUpdate:{name:'dsh_dev_requirement_update',description:'输入projectId、requirementId、expectedRevision及可选title/status/priority/risk/description或addAcceptanceCriteria（新增AC文案数组）按行级CAS改需求台账；可选idempotencyKey防重复写。必须带当前revision的expectedRevision：不一致返回CONFLICT，先调用dsh_dev_write_preview看最新内容再重试；FROZEN表示active需求的正文与AC正文不可改（只允许改status）；status不自行推进到active。禁止用write/edit直接改requirements.yaml。'},
-  entityPatch:{name:'dsh_dev_entity_patch',description:'输入projectId、entity（requirement/feedback/proposal/defect）、entityId、expectedRevision、changes（要改的字段对象，用JSON对象文本，例如{"title":"新标题","priority":"P1"}；键名与该实体字段一致）及可选idempotencyKey与force，按实体改台账字段。必须带expectedRevision做行级CAS；CONFLICT表示别人先改了，先调用dsh_dev_write_preview拿最新revision与差异再重试；FROZEN表示active需求正文不可改；相同idempotencyKey重试不会重复写。禁止用write/edit直接改台账文件。'},
+  requirementCreate:{name:'dsh_dev_requirement_create',description:'输入projectId、moduleId、title、priority、risk、description、acceptanceCriteria（字符串数组）新建一条draft需求并写入需求台账。可选requirementId显式指定ID（导入或回归用；ID已存在返回VALIDATION/duplicate），省略时由系统生成。台账写入的唯一入口是这些写工具，禁止用write/edit直接改requirements.yaml；新增条目一律status: draft，changes记录由写工具自动追加。返回新需求ID与revision；字段非法返回VALIDATION与detail.errors。'},
+  requirementUpdate:{name:'dsh_dev_requirement_update',description:'输入projectId、requirementId及可选expectedRevision/title/status/priority/risk/description或addAcceptanceCriteria（新增AC文案数组）按行级CAS改需求台账；可选idempotencyKey防重复写。expectedRevision可省略，但省略时业务层返回REVISION_REQUIRED（改status必须带）；与当前revision不一致返回CONFLICT，先调用dsh_dev_write_preview看最新内容再重试；FROZEN表示active需求的description与既有AC文本冻结（title/priority/risk/status仍可改）；status只允许draft/active/deferred之间的合法迁移。禁止用write/edit直接改requirements.yaml。'},
+  entityPatch:{name:'dsh_dev_entity_patch',description:'输入projectId、entity（requirement/feedback/proposal/defect）、entityId、changes（要改的字段对象，用JSON对象文本，例如{"title":"新标题","priority":"P1"}；键名与该实体字段一致）及可选expectedRevision/idempotencyKey/force，按实体改台账字段。expectedRevision可省略，但省略时业务层返回REVISION_REQUIRED；CONFLICT表示别人先改了，先调用dsh_dev_write_preview拿最新revision与差异再重试；FROZEN表示active需求正文不可改；相同idempotencyKey重试不会重复写。禁止用write/edit直接改台账文件。'},
   writePreview:{name:'dsh_dev_write_preview',description:'输入projectId、entity、entityId、changes（JSON对象文本，同entity_patch）及可选expectedRevision，只读预演一次台账写入：返回wouldConflict、currentRevision、before/after和字段级diff，不落盘。CONFLICT后先用它确认最新内容，再把currentRevision当作expectedRevision重试写工具；正式写入前也可用它检查会改哪些字段。'},
   validateEntity:{name:'dsh_dev_validate_entity',description:'输入projectId、entity及可选entityId与changes（JSON对象文本），只校验不落盘：返回ok与errors（每项含field/code/message）。新建实体或改字段前预检用；不通过时错误码VALIDATION，按errors里的字段路径修正后重试。'},
   artifact:{name:'dsh_dev_get_artifact',description:'输入projectId、runId及相对name读取单次运行证据，例如result.json、env-check.json或report.html。返回内容与类型；结合task/history核对归档完整性和失败原因。'},
@@ -84,8 +84,8 @@ export function toolDescriptor(key:string):ToolDescriptor {
 /** 写工具的错误码 → 固定下一步话术：模型只需要错误码、一句话原因和该做什么，不需要整段 CLI JSON。 */
 const nextStep:Record<string,string>={
   CONFLICT:'先调用 dsh_dev_write_preview 取最新 revision 与差异，再用新 revision 重试本次写入。',
-  FROZEN:'active 需求的正文与 AC 正文已冻结，只能改 status；改正文要走需求变更流程。',
-  VALIDATION:'按 detail.errors 里的 field/code/message 修正请求后重试。',
+  FROZEN:'active 需求的 description 与验收标准正文已冻结（title/priority/risk/status 仍可改）；改正文要走需求变更流程。',
+  VALIDATION:'按上面列出的字段与错误码修正请求后重试。',
   REVISION_REQUIRED:'缺少 expectedRevision：先读取当前 revision（dsh_dev_write_preview 也会返回），再带上它重试。',
   NOT_FOUND:'先用只读工具确认 projectId、entity 与 entityId 是否存在。',
   LOCKED:'台账正被其他写入占用：稍后重试同一请求，带相同 idempotencyKey 可安全重放。',
@@ -111,10 +111,13 @@ function fieldList(value:unknown,withCode=false):string {
       const row=objectOf(item)
       const field=textOf(row.field)
       const code=textOf(row.code)
-      return field&&withCode&&code?`${field}（${code}）`:field
+      const message=textOf(row.message)
+      if(!field)return ''
+      const label=withCode&&code?`${field}（${code}）`:field
+      return withCode&&message?`${label}：${message}`:label
     })
     .filter(Boolean)
-  return names.length===0?'':names.slice(0,8).join('、')+(names.length>8?' 等':'')
+  return names.length===0?'':names.slice(0,3).join('；')+(names.length>3?' 等':'')
 }
 function failureText(value:JsonObject):string {
   const code=textOf(value.errorCode)||'UNKNOWN'

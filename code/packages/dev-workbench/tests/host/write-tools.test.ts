@@ -118,7 +118,7 @@ describe('ledger write tool text', () => {
     const validation = renderToolResult('requirementCreate', { ok: false, errorCode: 'VALIDATION', errorMessage: '字段校验失败', errorDetailJson: JSON.stringify({ errors: [{ field: 'acceptance_criteria[0].text', code: 'required', message: '缺少判据' }] }) })
     expect(validation).toContain('VALIDATION')
     expect(validation).toContain('acceptance_criteria[0].text')
-    expect(validation).toContain('detail.errors')
+    expect(validation).toContain('按上面列出的字段与错误码修正')
   })
 
   it('renders the per-field error code so unknown_field and invalid_type are distinguishable', () => {

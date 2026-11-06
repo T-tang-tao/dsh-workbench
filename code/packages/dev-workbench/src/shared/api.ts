@@ -514,16 +514,22 @@ export type JsonPayload = string
 export interface RequirementCreate {
   projectId: string; moduleId: string; title: string; priority: string; risk: string
   description: string; acceptanceCriteria: string[]
+  /** 显式指定需求 ID（导入与回归用）；省略时由系统按「项目前缀-模块-序号」生成。重复 ID 返回 VALIDATION/duplicate。 */
+  requirementId?: string
 }
 /** 台账写工具：改需求。expectedRevision 用于行级 CAS；active 需求的正文与 AC 正文冻结，只允许改 status。 */
 export interface RequirementUpdate {
-  projectId: string; requirementId: string; expectedRevision: number
+  projectId: string; requirementId: string
+  /** 行级 CAS。省略时由业务层返回 REVISION_REQUIRED（改 status 必须带），而不是让 Schema 直接拒绝。 */
+  expectedRevision?: number
   title?: string; status?: string; priority?: string; risk?: string; description?: string
   addAcceptanceCriteria?: string[]; idempotencyKey?: string
 }
 /** 台账写工具：按实体改任意字段；changes 是 JSON 对象文本（如 `{"title":"新标题"}`），字段集随实体而定，由 Python 侧校验。 */
 export interface EntityPatch {
-  projectId: string; entity: string; entityId: string; expectedRevision: number
+  projectId: string; entity: string; entityId: string
+  /** 行级 CAS。省略时由业务层返回 REVISION_REQUIRED；force=true 走人工修复通道。 */
+  expectedRevision?: number
   changes: JsonPayload; idempotencyKey?: string; force?: boolean
 }
 /** 台账写工具：只读预演，用来在 CONFLICT 后拿最新内容与差异；不落盘。 */

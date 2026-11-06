@@ -168,6 +168,27 @@ def test_cli_requirement_create_appends_row_change_and_journal(project):
     assert journal_rows(project)[-1]["op"] == "create"
 
 
+def test_cli_requirement_create_rejects_duplicate_explicit_id(project):
+    """页面/工具链路显式传 requirementId 时，重复 ID 必须被业务层拒绝（F32）。"""
+    before = ledger(project)
+    result = call(project, "requirement-create", {
+        "requirementId": "DEMO-AUTH-001",
+        "moduleId": "auth",
+        "title": "重复需求",
+        "priority": "P1",
+        "risk": "medium",
+        "description": "用于验证重复 ID 被拒",
+        "acceptanceCriteria": ["给定账号已存在当重复创建则拒绝"],
+    })
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "VALIDATION"
+    errors = result["error"]["detail"]["errors"]
+    assert errors[0]["field"] == "requirement_id"
+    assert errors[0]["code"] == "duplicate"
+    assert ledger(project) == before
+
+
 def test_cli_requirement_create_rejects_ac_without_given_when_then(project):
     before = ledger(project)
     result = call(project, "requirement-create", {
