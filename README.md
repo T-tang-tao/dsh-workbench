@@ -63,7 +63,7 @@ dsh --profile test --port 3094 --no-open
 
 | 目录 | 内容 |
 |---|---|
-| `code/` | 插件工程：`packages/dev-workbench`（主插件，含 Python runtime、Agent 预设与 Skills）、`packages/superagent`（智能任务编排）、`docs/` 规格与架构、构建与校验脚本。 |
+| `code/` | 插件工程：`packages/dev-workbench`（主插件，含 Python runtime、Agent 预设与 Skills）、`packages/superagent`（智能任务编排）、`docs/` 工程文档、构建与校验脚本。 |
 | `workspace/` | 工作台自己的资产：需求、产品文档、功能用例、测试环境与报告。 |
 
 ## 开发
@@ -77,7 +77,8 @@ pnpm pack:plugin
 
 ## 文档
 
-- [功能规格](code/docs/modules/workbench.md)：产品行为的权威来源，改行为先改规格。
-- [工程架构](code/docs/architecture.md)：代码导航。
-- [工程说明](code/README.md)：命令、打包、安装与回滚。
-- [仓库规则](AGENTS.md)、[资产规则](workspace/AGENTS.md)：改动前的约束、自检命令与人工核对清单。
+- [文档地图](code/docs/README.md)：文档分层、唯一真相源与归档规则，从这里进入全部工程文档。
+- [Workbench 规格](code/docs/modules/workbench.md) · [SuperAgent 规格](code/docs/modules/superagent.md)：当前业务行为的权威来源。
+- [架构图](code/docs/images/dsh-superagent-architecture-zh.svg) · [工程架构](code/docs/architecture.md)：任务编排图与代码导航。
+- [工程说明](code/README.md)：开发、构建、打包、安装与回滚。
+- [仓库规则](AGENTS.md) · [工程规则](code/AGENTS.md) · [资产规则](workspace/AGENTS.md)：按作用域执行。
