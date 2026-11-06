@@ -2,7 +2,7 @@
 title: 开发工作台功能规格
 type: module-spec
 created: 2026-10-21
-updated: 2026-11-03
+updated: 2026-11-06
 status: active
 ---
 
