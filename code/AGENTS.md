@@ -48,7 +48,13 @@ audience: AI coding agents (维护开发工作台本工程时生效)
 
 ## 三、代码与资产约束
 
-- 业务规则单一真相源：`docs/modules/workbench.md`。改行为前先改规格，再改代码。
+- **规格按边界读取，不全量灌入上下文**：先读 [文档地图](docs/README.md)，根据改动所在包与功能定位权威规格，再用标题/关键词检索相关章节；只读取命中章节及必要上下文，不默认全文读取模块规格。
+  - `packages/dev-workbench/` 的业务行为、状态、校验与页面交互：查 `docs/modules/workbench.md` 对应章节。
+  - `packages/superagent/` 的 Ticket、阶段、Worker、Report/Eval、审批与投递：查 `docs/modules/superagent.md` 对应章节。
+  - 跨包调用、依赖边界、目录职责或整体架构调整：查 `docs/architecture.md` 相关部分。
+  - 构建、测试、运行时基础设施：优先查对应包内说明、测试和配置；只有影响已定义业务行为时才回查模块规格。
+  - 纯局部重构、类型修正、测试补充且不改变外部行为：无需为了流程而修改业务规格。
+- **改行为前先确认规格**：若行为发生变化，先定位并更新对应规格，再改代码；若规格已准确描述目标行为，则无需重复改写。发现规格与实现冲突时先报告差异、判断变更归属，不得直接把实现当成规格或反向覆盖。
 - `code/` 不纳入 dsh-base 根 pnpm workspace；在本目录执行 `pnpm install`、`pnpm verify`、`pnpm pack:plugin`。
 - 7 个包固定、Typert 0.2.1-rc.2、构建产物写入 `lib/`，不要手改 `lib/`。
 - 页面读取和写入的需求、缺陷、反馈、方案台账属于**资产工作区中各项目自己的 `docs/功能模块/`**，具体路径由该项目的 `TEST_PROJECT.yaml` 的 `assets` 配置决定；本仓库内开发工作台的 dogfood 资产位于本仓库的 `workspace/` 目录。这些文件是页面只读投影的权威数据源；有 Host 服务或 Typert 工具的操作使用对应业务逻辑，需求写作按 Agent 文件落盘流程执行，不要误写到本工程源码目录下的 `docs/`。
