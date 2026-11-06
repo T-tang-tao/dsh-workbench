@@ -500,3 +500,85 @@ proposals:
   linked_feedback_ids: []
   created: '2026-11-05'
   updated_at: '2026-11-05'
+- proposal_id: PROP-20261106-001
+  title: SA-003 澄清式需求交互：取消任务卡，改为提问 → 草稿 → 确认 → 落库
+  description: '## 现状与问题
+
+
+    1. 主控识别到可执行需求时用 `dsh_superagent_draft` 生成一张可编辑任务卡：dock 常驻 `conversation.input.dock`（`code/packages/superagent/src/client/index.ts:247`
+    注册，`TaskDraftDock.tsx:126` 的 `section.sa-draft-dock`、`aria-label="任务卡"`），工具调用位置另有 `tool.call.toolview` 内联只读回执（`index.ts:251`
+    + `TaskDraftCard.tsx:178-180`）。
+
+    2. 建单成功后卡片收为状态条「已交给 Agent」（`TaskDraftDock.tsx:133-141` 的 meta 文案优先判断 `activeTicket`，其次才是「等待确认/未生成」），此后整轮会话一直挂着这张效果卡，用户看不出「卡已失效」，只会觉得多了一个没用的面板。
+
+    3. 需求内容与需求的确认链路断了：用户在卡上改标题/目标/AC，改完点「交给 Agent 执行」，直接建 Ticket 并启动；而真正的需求台账（`requirements.yaml` + 模块 README + 产品文档 + 功能用例）在另一条路径上由需求写作流程写，两条路径对不上——卡上的内容不进台账，台账里的需求也没经过用户逐条确认。
+
+    4. 现状因此有三个洞：卡片形态与「已在对话里说清的需求」重复；常驻状态卡没有关闭语义；需求草稿的确认点落在「建单」而不是「落库」，导致用户无法在入台账前审稿。
+
+
+    ## 目标交互（本方案的实现目标）
+
+
+    1. **不再出任务卡**：删除 dock 卡与 `tool.call.toolview` 内联回执，主控对话里不出现「任务卡」标题、数量徽标与「已交给 Agent」常驻条。
+
+    2. **先问再写**：主控识别到需求先提问澄清，一轮最多 4 条，答完再出稿；没答完不长篇输出、不写任何资产。
+
+    3. **草稿在对话正文**：需求草稿以纯文本（标题、优先级、风险、AC、八段要点）直接写在对话里，用户可逐条要求修改。
+
+    4. **确认才落库**：用户明确回复「通过」后才一次写入 `requirements.yaml`（status: draft）、模块 README 八段、产品文档、功能用例 CSV，并当场跑 `product-docs` 与 `audit`
+    机检、回报结论；用户说「不通过/再改」则文件零改动。
+
+    5. **建单仍在，但换了入口**：需要真跑流程时走 `dsh_superagent_submit` 或页面级 handoff（`superagent.handoff.openTask`），不再由对话卡承担；`draft` 保留，只作为「需求草稿文本
+    + 幂等 requestId」的生成器，不再渲染卡片。
+
+
+    ## 范围边界
+
+
+    - 改：superagent 客户端卡片注册与组件、host 工具描述与主控提示词、dev-workbench 交接回执文案与注释、两份规格（`code/docs/modules/superagent.md`、`code/docs/modules/workbench.md`）。
+
+    - 不改：Ticket 状态机与看板（1.1–11.x 其余页面）、Worker 派发与阶段流程、页面级两条 handoff 通道、`dsh_superagent_submit` 直建单语义、SA-001 已登记的其余交互（F-22/F-27
+    的非卡片部分）。
+
+    - 需求侧：SA-003 为 draft，本方案只做设计，不改需求状态、不改 SA-001 正文。'
+  module: 智能任务编排
+  kind: iterate
+  status: accepted
+  plan: '1. 规格先行：改 `code/docs/modules/superagent.md` 第 6.1 节第 4/6 条（L368、L370「对话任务卡由 client 注册到 conversation.input.dock」）、10.2
+    节 L604（「`draft` 只生成对话任务卡」）、11.2 节 L629（草稿卡常驻 dock、「已交给 Agent · SA-xxx」状态条）与 L630（「只生成一张任务卡」），改为「提问澄清 → 对话正文草稿 → 用户确认 →
+    落库」；同步 `code/docs/modules/workbench.md` L35 的「生成任务卡并等用户确认」措辞。规格不改，代码不动。
+
+    2. 客户端下线卡片：删 `code/packages/superagent/src/client/index.ts:247` 的 `conversation.input.dock` 注册与 `:251` 的 `tool.call.toolview`
+    内联回执注册；删 `TaskDraftDock.tsx`、`TaskDraftCard.tsx`；清理 `styles.css` 的 `sa-draft-dock*` 规则。保留 `draft.ts` 的 `DRAFT_TOOL`/`draftFromResult`/`draftBadge`
+    解析（改为供对话回执文本与 `requestId = draft:<callId>` 幂等复用），不留死代码。
+
+    3. host 语义改造：`host/tools.ts:19` 的 `dsh_superagent_draft` description 改为「生成需求草稿文本，供主控在对话中输出；不建卡、不建单」；`host/prompts.ts:24`
+    主控提示词改为「识别到需求先提问（一轮最多 4 条）→ 答完在对话正文输出需求草稿全文 → 用户明确回复通过 → 才调用工作台写工具落 draft 资产并跑机检 → 回报结论」；`submit` 描述保持「用户已确认立即建单」。
+
+    4. 需求落库链路：把「提问 → 草稿 → 确认 → 四文件写入 → product-docs/audit 机检」写成主控可执行的指令块（复用 `requirement-writing` 技能的写入规则：`requirements.yaml`
+    只追加 draft + changes 记录、模块 README 八段、产品文档 12 章、CSV 三列口径、机检 errors 为空）。确认前必须零写入，这条写进提示词与规格。
+
+    5. dev-workbench 侧收尾：`client/Workbench.tsx:156` 的 `store.notify(''已交给 Agent。'')` 改为一次性 toast 回执（不常驻、不渲染卡片）；`client/requirementTasks.ts:177`
+    注释同步为「只生成需求草稿文本，确认后落库」。
+
+    6. 单测：新增 superagent client 注册断言（dock 不再注册 `superagent-draft`、`toolview` 不再注册 draft 卡）、`draft.ts` 解析单测、确认门禁单测（未确认时写工具不被调用）；更新
+    dev-workbench 交接回执断言。
+
+    7. 门禁：`code/` 内 `pnpm verify`（typecheck + test + build + check-client）全绿，`node tools/check-docs.mjs` 0 errors，留证到 `tmp/<task-id>/logs/`。
+
+    8. 交付验证：`pnpm pack:plugin` + `check-package` 后停旧实例、插件 remove 再 add，`dsh --profile test --port 3094` 实测一条完整链路：描述需求 → 被提问
+    → 答完出草稿 → 回复「不通过」文件零改动 → 回复「通过」四文件落 draft 且机检通过、对话里无任务卡。'
+  impact: 规格：`code/docs/modules/superagent.md` L368、L370、L604、L629、L630；`code/docs/modules/workbench.md` L35。代码（客户端）：`code/packages/superagent/src/client/index.ts`（删
+    :247、:251 两处注册）、删 `TaskDraftDock.tsx`/`TaskDraftCard.tsx`、`styles.css`（`sa-draft-dock*`）、`draft.ts`（保留解析、去掉卡片专用字段）、`labels.ts`（如「已交给
+    Agent」文案仅此处使用则删）。代码（host）：`code/packages/superagent/src/host/tools.ts:19`、`code/packages/superagent/src/host/prompts.ts:24`、必要时
+    `host/service.ts`/`host/tickets.ts` 的 draft 路径注释。代码（工作台）：`code/packages/dev-workbench/src/client/Workbench.tsx:156`、`code/packages/dev-workbench/src/client/requirementTasks.ts:177`。资产：SA-003
+    已落库（`workspace/docs/功能模块/requirements.yaml:1668`、`workspace/docs/功能模块/智能任务编排/README.md:73`、`产品文档.md:114/240/256`、`功能用例.csv:40-42`），实现完成后回填这些用例的执行状态与产品文档
+    §6/§9 措辞（F-30 从「本期不包含」转正）。测试：新增 superagent client 注册与 draft 解析单测、确认门禁单测，更新 dev-workbench 交接回执断言；`pnpm verify` 为门禁。不改：Ticket
+    状态机、Worker 派发与六阶段流程、页面级 handoff、`dsh_superagent_submit` 语义、其他模块资产与覆盖率分母。风险：`dsh_superagent_draft` 改名与否（Q-05）会牵动外部调用方与提示词；本次不改工具名，只改描述与渲染，降低回归面。
+  source: 需求 DEV_WORKBENCH-SA-003（draft）｜用户 2026-11-06 指令「取消任务卡 替换成问问题 输出一个文档 先看看是否通过 通过才入库」；澄清问答结论：卡片全删、对话内出草稿全文、确认后才写四项资产、新增
+    SA-003 取代 SA-001 的 F-24/F-26/F-27、一轮最多 4 个问题
+  linked_requirement_ids:
+  - DEV_WORKBENCH-SA-003
+  linked_feedback_ids: []
+  created: '2026-11-06'
+  updated_at: '2026-11-06'

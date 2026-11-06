@@ -365,11 +365,11 @@ domain 版本保持 1：新增 `reviews`、`effects` 表，`tickets.activeStepId
    - 无论新建或复用，host 重新执行 `permissionPresets.set(agent.session,'read-only')`、`rename('开发工作台主控 Agent')`、注入系统提示与主控工具，保证客户端创建的会话同样受宿主约束。
    - 客户端随后 `sessions.refresh()`，先 `uiWorkspace.openWorkspace(workspaceId)` 选中项目工作区，再 `uiWorkspace.openSession(sessionId)`；重复打开不创建第二个会话。
 3. 用户在主控会话描述目标。
-4. 主控判断：简单问答直接回答、不建 Ticket；识别为可执行需求先 `dsh_superagent_draft` 生成任务卡，用户在卡上改完并确认「交给 Agent 执行」后才建单并启动；用户明确说「直接建单 / 马上执行」才可直接 `dsh_superagent_submit`。
+4. 主控判断：简单问答直接回答、不建 Ticket；识别为可执行需求先提问澄清（一轮最多 4 条问题），答完把需求草稿全文输出到对话正文，用户明确回复通过后才写入 draft 需求资产并运行机检；对话里不显示任务卡。要建单走 `dsh_superagent_submit`，用户明确说「直接建单 / 马上执行」时可直接调用。
 5. `draft` 入参：`title, goal, projectId, kind, stages[], acceptance[], agentId?, priority?, autonomy?, origin?`。工具只返回 `{draft:true,...}`，不写库、不建 Ticket。
-6. 对话任务卡由 client 注册到 `conversation.input.dock`（`id:'superagent-draft'`, `order:30`），从 Chat 快照的 tool-result/running 节点读草稿：默认紧凑，可展开编辑标题/目标/验收标准；唯一执行入口「保存并交给 Agent 执行」走 `createFromDraft` → `startTicket`，成功后收为状态条并提供「查看任务/关闭」；`tool.call.toolview` 只保留内联只读回执。
+6. `draft` 只返回结构化草稿文本：客户端不再注册 `conversation.input.dock`（`superagent-draft`）与 `tool.call.toolview` 的任务卡，对话里不出现可编辑卡片或「已交给 Agent」状态条；草稿由主控写进回复正文，确认与落库由需求写作流程承担（见 11.2）。
 7. `submit` 入参：`goal, projectId, kind, stages[], acceptance[], plan[], agentId?, autonomy, sourceKind, requestId, parentTicketId?, dependsOn[], origin?`。`origin` 表示续接已有需求/方案/反馈/文档：host 自动生成 `importedStages`、把导入阶段标 PASSED 并从下一阶段开始。
-8. host 校验项目、阶段、AC、Agent、策略、依赖；创建 Ticket `CREATED`，有计划则 `READY`，需澄清则 `PLANNING` 并回问。建单不自动派发，对话任务卡确认、UI 或主控显式 `startTicket` 后才派发。
+8. host 校验项目、阶段、AC、Agent、策略、依赖；创建 Ticket `CREATED`，有计划则 `READY`，需澄清则 `PLANNING` 并回问。建单不自动派发，UI 或主控显式 `startTicket` 后才派发。
 9. 页面级交接走可选客户端服务 `superagent.handoff`：`consult` 由专业 preset 直接开会话；`task` 打开对应项目主控并通过 `sendToOrchestrator(...,{openBoard:false,openConversation:true})` 发送结构化任务说明，主控只生成一张 draft 卡、不直接 submit；服务缺失时调用方回退 consult。
 
 ### 6.2 派发
@@ -601,7 +601,7 @@ config()
 
 ### 10.2 Agent 工具
 
-- 主控：`dsh_superagent_draft`、`dsh_superagent_submit`、`dsh_superagent_read`、`dsh_superagent_agents`、`dsh_superagent_decide`、`dsh_superagent_retry`。`draft` 只生成对话任务卡，`submit` 用于用户已确认立即建单。
+- 主控：`dsh_superagent_draft`、`dsh_superagent_submit`、`dsh_superagent_read`、`dsh_superagent_agents`、`dsh_superagent_decide`、`dsh_superagent_retry`。`draft` 只返回需求草稿文本，不渲染卡片、不建单；`submit` 用于用户已确认立即建单。
 - Worker：`dsh_superagent_read`、`dsh_superagent_report`、`dsh_superagent_review`、`dsh_superagent_deliverable`、`dsh_superagent_git`。`dsh_superagent_git` 只在 `development`/`delivery` 阶段可用，审核会话只允许 status/log/diff/fetch，push/merge 自动创建审批。
 - `dsh_superagent_review` 只对 `role='review'` 的 Assignment 开放，落 `Review` 记录：代码审核必须带当前 HEAD commit，需求审核必须带 `artifactId`；PASS 带阻断问题直接拒绝，不写入半成品记录。
 - 工具按会话注册到 `agent.ctx.tools`，不全局污染；guard 内二次校验角色、Ticket、Assignment。
@@ -626,8 +626,8 @@ config()
 - 左栏是「待办」不是台账：搜索按标题/ID/目标过滤；分组固定「待处理 / 进行中 / 阻塞 / 已完成」，已完成默认折叠、可展开。
 - 任务卡三层：标题（≤2 行）/ 类型标签 + 相对更新时间 / `nextAction.label` + 所在阶段；类型与下一步同措辞时只出现一次；Ticket ID 只在卡片 `title` 与详情里；`aria-current` 标选中，切换任务后中栏回到顶部。
 - 未选任务时显示统一入口说明（问题、记录、需求都交给主控 Agent，默认不让人选阶段）；主控判断直接回答/建单/续接/多任务拆分，高级用户可从 Ticket 详情建单。
-- 主控识别到需求先用 `dsh_superagent_draft` 出草稿，不直接落库：草稿卡常驻 `conversation.input.dock`（`id:'superagent-draft'`、`order:30`），紧凑显示标题/目标摘要/验收数，展开可编辑标题/目标/验收标准，主按钮「保存并交给 Agent 执行」，成功后收为「已交给 Agent · SA-xxx」并给「查看任务/关闭」；多张按 callId 去重、最新在前；建单用 `requestId = draft:<callId>` 幂等，仅 Ticket 仍 `READY` 时启动；工具调用位置只留只读回执。
-- 页面级「交给 Agent」两条通道：只读分析/专业共创走专业会话；要落业务资产、跨阶段或验收的走任务通道（打开对应项目主控并发送带来源/模块/验收/阶段的说明，主控查重后只生成一张任务卡，用户确认才建单）。Issues「转为需求任务」是首个试点；SuperAgent 未启用回退专业会话。
+- 主控识别到需求先提问澄清（一轮最多 4 条问题），答完在对话正文输出需求草稿全文（标题、优先级、风险、AC 与八段要点），不直接落库：用户明确回复「通过」后才写入 `requirements.yaml`（status: draft）与模块 README 八段，同一批补齐产品文档与功能用例，并当场运行 product-docs 与 audit 机检、把结论回报用户；用户要求「不通过 / 再改」时四个文件零改动，改完重新出草稿但不新增重复 `requirement_id`。对话里不出现任务卡、草稿数量徽标、底部草稿回执区，也不出现「已交给 Agent」常驻状态条；`dsh_superagent_draft` 只作为草稿文本的出参通道，不建单。
+- 页面级「交给 Agent」两条通道：只读分析/专业共创走专业会话；要落业务资产、跨阶段或验收的走任务通道（打开对应项目主控并发送带来源/模块/验收/阶段的说明，主控查重后先提问澄清、再在对话正文给出需求草稿，用户确认后才落库或建单）。Issues「转为需求任务」是首个试点；SuperAgent 未启用回退专业会话。
 
 ### 11.3 当前步骤条与阶段轨道
 - 头部：Ticket ID、状态徽标、待审批数；一行第三人称状态句 `statusPhrase(status, 当前阶段, 尝试次数)`（`BLOCKED` 时其下给阻塞原因）；目标摘要；元信息 `flowLabel · 第 x/y 步 · 百分比`、上下文状态（完整/缺失/已过期）、尝试次数、「完整记录」入口；等待时追等待对象（排队显示「队列第 N 位 · 等 Worker 槽」，否则「等审批 / 等 Worker 执行 / 等你验收」）。健康摘要只在非零时出现（`N/M 个 Worker 在跑 · N 个排队 · N 条投递待重试 · N 条投递失败`），计数必须等于对应列表长度。

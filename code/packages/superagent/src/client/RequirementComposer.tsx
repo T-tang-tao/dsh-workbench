@@ -32,7 +32,7 @@ export function requirementMessage(input: {
   if (input.references.length > 0) lines.push(`引用上下文：\n${input.references.map(item => `- ${item}`).join('\n')}`)
   lines.push(
     '',
-    '请主控 Agent 处理：先判断信息是否足够；足够就只调用一次 dsh_superagent_draft 生成一张任务卡，等我在卡片上确认或修改后再创建任务并下发；不足就先向我澄清。',
+    '请主控 Agent 处理：先判断信息是否足够；足够就用一轮问题（最多 4 条）把范围与验收口径问清楚，答完把需求草稿全文写在对话正文里，等我回复「通过」后再写入 draft 需求资产并运行机检；不要在对话里生成任务卡。',
     '不要直接调用 dsh_superagent_submit，不要直接修改已 active 的需求正文。',
   )
   return lines.join('\n')

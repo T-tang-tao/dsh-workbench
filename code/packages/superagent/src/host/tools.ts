@@ -16,7 +16,7 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
 
   disposers.push(ctx.tools.register({
     name: 'dsh_superagent_draft',
-    description: '主控 Agent 专用：当用户表达了一个研发需求、但还没确认执行时，先用这个工具生成任务草稿。它不创建 Ticket、不写入存储；客户端会在对话中显示一张可编辑的任务卡，用户点「交给 Agent 执行」后才会建单并启动。只有用户明确说“直接建单/马上执行”时才改用 dsh_superagent_submit。',
+    description: '主控 Agent 专用：当用户表达了一个研发需求、但还没确认执行时，用这个工具把结构化需求草稿作为工具结果返回。它不创建 Ticket、不写入存储、不渲染卡片；客户端不会显示任务卡，你要把草稿全文写进对话正文，等用户回复「通过」后才按需求写作流程写入 draft 需求资产（requirements.yaml、模块 README、产品文档、功能用例）并运行机检。只有用户明确说“直接建单/马上执行”时才改用 dsh_superagent_submit。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -57,7 +57,7 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
 
   disposers.push(ctx.tools.register({
     name: 'dsh_superagent_submit',
-    description: '主控 Agent 专用：把已经确认执行的研发目标提交为 Ticket。必须显式提供 projectId；kind 默认 requirement（全链路 analysis→requirements→design→development→testing→delivery），bug 为分析→开发→测试→交付，analysis 只做分析。已有需求/方案可用 origin 续接，后端会导入历史阶段。只有用户明确要求立即建单/执行时才用；一般需求先用 dsh_superagent_draft 让用户确认。',
+    description: '主控 Agent 专用：把已经确认执行的研发目标提交为 Ticket。必须显式提供 projectId；kind 默认 requirement（全链路 analysis→requirements→design→development→testing→delivery），bug 为分析→开发→测试→交付，analysis 只做分析。已有需求/方案可用 origin 续接，后端会导入历史阶段。只有用户明确要求立即建单/执行时才用；一般需求先查重、提问澄清，把需求草稿写在对话正文里，等用户确认后再落库或建单。',
     parameters: {
       type: 'object',
       additionalProperties: false,

@@ -21,14 +21,14 @@ export interface RequirementTaskInput {
   reviewConclusion?: 'passed' | 'conditional' | 'returned'
   reviewer?: string
   reviewNotes?: string
-  /** 任务通道：先由主控生成任务卡；consult 保持现有专业会话。 */
+  /** 任务通道：先由主控提问澄清再出需求草稿；consult 保持现有专业会话。 */
   handoffMode?: HandoffMode
-  /** 任务卡标题；缺省从需求意图截取。 */
+  /** 任务标题；缺省从需求意图截取。 */
   title?: string
 }
 
 /**
- * 需求行「交给主控推进」：走任务通道交给主控 Agent，先读需求与流程状态再生成一张任务卡等用户确认。
+ * 需求行「交给主控推进」：走任务通道交给主控 Agent，先读需求与流程状态并提问澄清，再把需求草稿写在对话正文里等用户确认。
  * 不走专家会话：下一步是方案、开发、用例还是评审，由主控读现状后判断。
  */
 export function continueRequirementTask(requirement: { id: string; source: string }): Pick<AgentContext, 'handoffMode' | 'title' | 'objective' | 'requirementIds' | 'sources' | 'expected'> {
@@ -40,7 +40,8 @@ export function continueRequirementTask(requirement: { id: string; source: strin
     sources: [requirement.source],
     expected: [
       '先读该需求的正文、验收标准与当前流程状态，判断下一步属于方案设计、开发、用例设计还是评审推进',
-      '只生成一张任务卡并等待用户确认，不直接创建任务或下发',
+      '先查重并读现状，然后用一轮问题（最多 4 条）澄清范围、验收口径与边界；答完把需求草稿全文写在对话正文里，等用户明确回复「通过」后才写入 draft 需求资产并运行机检',
+      '不要在对话里生成任务卡或状态卡，不直接创建任务或下发',
       '恢复已有流程，保留人工评审和可选人工功能用例',
     ],
   }
@@ -150,8 +151,8 @@ export function requirementTask(input: RequirementTaskInput): Pick<AgentContext,
       '先读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID，再确认模块归属与是否重复',
       ...(input.moduleId ? [] : ['目标模块由页面留空：按模块索引与现有需求判断归属，不得要求用户先补模块；草稿写明归属依据，多个模块都成立时把候选交给用户确认']),
       `按用户意图写正文与 AC，不改写用户意图原意；${moduleHint}`,
-      '第一轮只提交草稿供审阅，不写需求资产；用户确认后再新增 status: draft 条目，并在 changes 追加一条 created 记录',
-      '信息不足时先问 3–5 个关键问题；不确定的内容写入待确认并标明责任方',
+      '先查重并用一轮问题（最多 4 条）澄清范围、验收口径与边界，答完把草稿全文写在对话正文里；用户明确回复「通过」后才新增 status: draft 条目并在 changes 追加 created 记录；不要生成任务卡',
+      '信息不足时先问关键问题（一轮最多 4 条）；不确定的内容写入待确认并标明责任方',
       ...(input.feedbackId ? [
         `本需求来源于 Issue（使用反馈）${input.feedbackId}，需求背景需引用该 Issue，不得凭空捏造或简化问题内容`,
         '这是绑定当前会话的持续推进看板：先调用 dsh_dev_get_feedback_workflow 读取当前状态；每次形成或修改需求、方案、开发、验证的草稿时，调用 dsh_dev_update_feedback_workflow 更新对应阶段的 draft 和 summary，使用最新 expectedRevision。冲突时重新读取再更新。',
@@ -174,7 +175,7 @@ export interface ModuleManageInput {
   order?: string[]
 }
 
-/** 模块维护交给 Agent 的载荷：只生成任务草稿，Agent 先给方案再落盘。 */
+/** 模块维护交给 Agent 的载荷：先提问澄清再给方案草稿，用户确认后才落盘。 */
 export function moduleManageTask(input: ModuleManageInput): Pick<AgentContext, 'objective' | 'expected'> & Partial<AgentContext> {
   const targetId = input.action === 'add-submodule'
     ? [input.parentId, input.name].filter(Boolean).join('/')

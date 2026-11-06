@@ -15,7 +15,7 @@ export interface EntryCard {
   stages: readonly string[]
   /** 该入口的工作需要测试环境；选中环境后才允许交接。 */
   needsEnv?: boolean
-  /** 交给主控时写入任务卡的期望产物。 */
+  /** 交给主控时写入任务交接载荷的期望产物。 */
   expected: readonly string[]
   /** 任务目标模板，`{project}` 会被替换成当前项目名。 */
   objective: string

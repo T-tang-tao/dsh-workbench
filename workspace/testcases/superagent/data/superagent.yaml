@@ -1,0 +1,71 @@
+meta:
+  module: 智能任务编排
+cases:
+- case_id: DEV_WORKBENCH_superagent_clarify_01
+  title: 主控先提问且一轮不超过 4 条，对话里不出现任务卡
+  priority: P1
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-SA-003
+  acceptance_criteria:
+  - DEV_WORKBENCH-SA-003-AC-001
+  - DEV_WORKBENCH-SA-003-AC-002
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-SA-003 的验收标准
+- case_id: DEV_WORKBENCH_superagent_clarify_02
+  title: 用户回复「通过」后才写入 draft 需求资产并跑机检
+  priority: P0
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-SA-003
+  acceptance_criteria:
+  - DEV_WORKBENCH-SA-003-AC-003
+  - DEV_WORKBENCH-SA-003-AC-004
+  - DEV_WORKBENCH-SA-003-AC-007
+  - DEV_WORKBENCH-SA-003-AC-008
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-SA-003 的验收标准
+- case_id: DEV_WORKBENCH_superagent_clarify_03
+  title: 交接建单后对话里不再常驻「已交给 Agent」状态卡
+  priority: P1
+  type: ui
+  requirement_ids:
+  - DEV_WORKBENCH-SA-003
+  acceptance_criteria:
+  - DEV_WORKBENCH-SA-003-AC-005
+  - DEV_WORKBENCH-SA-003-AC-006
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 符合需求 DEV_WORKBENCH-SA-003 的验收标准

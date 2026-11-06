@@ -20,8 +20,6 @@ import { SuperagentStore } from './store.js'
 import { sendToOrchestrator, type SuperagentServices } from './session.js'
 import { createProjectService, type SuperagentProjectService } from './project.js'
 import { taskHandoffMessage } from './draft.js'
-import { TaskDraftCard } from './TaskDraftCard.js'
-import { TaskDraftDock } from './TaskDraftDock.js'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
@@ -238,18 +236,6 @@ export function apply(ctx: Context): void {
         inject: sessionId => ({ sessionId: String(sessionId) }),
       }, ({ sessionId }) => React.createElement(SuperagentBoard, { store, services, sessionId })))
     })
-
-    // Draft cards live inside the conversation, so they must work even when the
-    // right-hand board is closed. The dock is the single execution entry; the
-    // tool-call position keeps a read-only receipt for history.
-    scoped.slots.inject('conversation.input.dock', () => scoped.slots.register(
-      { name: 'conversation.input.dock', id: 'superagent-draft', order: 30 },
-      props => React.createElement(TaskDraftDock, { ...props, store, services } as never),
-    ))
-    scoped.slots.inject('tool.call.toolview', () => scoped.slots.register(
-      { name: 'tool.call.toolview', key: 'dsh_superagent_draft' },
-      props => React.createElement(TaskDraftCard, { ...props, store, services, variant: 'inline' } as never),
-    ))
 
     scoped.slots.inject('main', () => scoped.slots.register(
       { name: 'main', key: 'superagent' },

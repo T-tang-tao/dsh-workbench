@@ -30,7 +30,7 @@ describe('requirement task payload', () => {
     const expected = (task.expected || []).join(' ')
     expect(expected).toContain('status: draft')
     expect(expected).toContain('changes')
-    expect(expected).toContain('3–5 个关键问题')
+    expect(expected).toContain('信息不足时先问关键问题（一轮最多 4 条）')
   })
   it('create mode without a module lets the agent decide the owning module', () => {
     const task = requirementTask({ mode: 'create', intent: '希望按模块统计评审通过率', moduleOptions: ['网关', '需求编写'], existingRequirementIds: [] })
@@ -73,7 +73,8 @@ describe('requirement task payload', () => {
     expect(task.sources).toEqual(['docs/功能模块/requirements.yaml'])
     const expected = task.expected.join(' ')
     expect(expected).toContain('当前流程状态')
-    expect(expected).toContain('只生成一张任务卡')
+    expect(expected).toContain('最多 4 条')
+    expect(expected).toContain('不要在对话里生成任务卡')
   })
   it('records the source anchor when the form supplies one', () => {
     const task = requirementTask({ ...base, mode: 'create', source: '用户 2026-10-23 口头确认' })
@@ -83,7 +84,7 @@ describe('requirement task payload', () => {
   it('preserves feedback identity and requires review before writing', () => {
     const task = requirementTask({ ...base, mode: 'create', feedbackId: 'FB-001' })
     expect(task.feedbackId).toBe('FB-001')
-    expect(task.expected.join(' ')).toContain('第一轮只提交草稿供审阅，不写需求资产')
+    expect(task.expected.join(' ')).toContain('用户明确回复「通过」后才新增 status: draft 条目')
   })
   it('documents the minimum intent length used by the form', () => {
     expect(REQUIREMENT_INTENT_MIN).toBe(10)

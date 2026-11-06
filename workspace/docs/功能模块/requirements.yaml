@@ -620,6 +620,38 @@ changes:
     to: draft
     summary: 新增模块「产品文档」：模块树按机检状态排序、正文预览与截断提示、按状态映射补写入口、Agent 交接固定 requirement-engineer，新增 AC-001..007
     source: 用户 2026-11-05 指令「产品文档重构」；代码事实 code/packages/dev-workbench/src/client/modules/ProductDocs.tsx
+  - date: 2026-11-05
+    requirement_id: DEV_WORKBENCH-SA-002
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「多任务组织模型与并发单位」：扁平单层一主控加多并行任务、主控定位任务总控不派生子主控、Ticket 为并发单位、首期全局单 Worker 槽排队，新增 AC-001..004；并发槽位放开属后续实现轮次
+    source: 用户 2026-11-05 指令「主控 Agent 多任务同时进行的组织模型澄清」；规格 code/docs/modules/superagent.md §2.6、code/docs/modules/workbench.md「独立 SuperAgent 编排边界」
+  - date: 2026-11-06
+    requirement_id: DEV_WORKBENCH-SA-003
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「澄清式需求交互」：取消对话内任务卡、底部常驻卡与交接后的「已交给 Agent」状态卡，改为主控先提问澄清、对话内输出需求草稿、用户确认通过后才写台账与三项资产，新增 AC-001..008；取代 SA-001 中 F-24 / F-26 / F-27 的任务卡部分
+    source: 用户 2026-11-06 指令「取消任务卡 替换成问问题 输出一个文档 先看看是否通过 通过才入库」；代码事实 code/packages/superagent/src/client/TaskDraftDock.tsx、TaskDraftCard.tsx、host/tools.ts 的 dsh_superagent_draft
+  - date: 2026-11-06
+    requirement_id: DEV_WORKBENCH-SA-003
+    actor: 用户
+    action: activated
+    from: draft
+    to: active
+    summary: SA-003 澄清式需求交互实现完成并启用为基线：删除对话内任务卡、底部常驻卡与「已交给 Agent」状态卡，改为主控先提问（一轮最多 4 条）→ 对话正文输出需求草稿 → 用户回复通过后才写四项资产；pnpm verify 全绿，test Profile 3094 端到端验证通过，产品文档同步 v1.3
+    source: 用户 2026-11-06 回复「通过」（需求草稿）与「全部做完」（启用并提交）；证据 tmp/task-code-sa003/logs/product-docs.json、audit.txt
+  - date: 2026-11-06
+    requirement_id: DEV_WORKBENCH-SA-004
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「插件界面跟随 DSH 宿主主题（零悬空令牌）」：画布、弹层、节点卡、状态胶囊、横幅与阶段条统一改由宿主 --dsw-* 令牌驱动，清除 --dsh-* 死令牌与悬空 --sa-* / --twb-*，语义色只用于底色与边框、正文对比度提到 4.5:1，新增 check-theme-tokens 机检并接入 pnpm verify，新增 AC-001..006；本轮构建装 test Profile，desktop 安装等书面口令
+    source: 用户 2026-11-06 指令「让工作台与 SuperAgent 插件界面完全跟随 DSH 宿主主题」；Ticket SA-20261106-001 分析汇报与 m00190、m00194 决策
 
 requirements:
   - requirement_id: DEV_WORKBENCH-GATEWAY-001
@@ -1616,6 +1648,114 @@ requirements:
         status: draft
       - ac_id: DEV_WORKBENCH-SA-001-AC-016
         text: '给定 工作台插件未安装或被禁用，当 打开「智能任务」页，则 页面显示「未启用开发工作台」并禁用创建与派发，历史 Ticket 仍可只读查看，SuperAgent 进程不崩溃、不直接读取 YAML/CSV 兜底。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-SA-002
+    title: 多任务组织模型与并发单位
+    module_id: 智能任务编排
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-11-05 指令「主控 Agent 多任务同时进行的组织模型澄清」；规格 code/docs/modules/superagent.md §2.6 与 code/docs/modules/workbench.md「独立 SuperAgent 编排边界」
+    description: |
+      用户以「管理所有对话」的预期打开主控 Agent，当两个研发目标同时推进时误以为主控只能跑一个对话，
+      进而怀疑是否需要「主控再分配一个主控 Agent」。实际混淆了会话与工作单元：主控会话按项目哈希确定性
+      生成、每项目一个、重复打开复用，定位为任务总控，是唯一对话入口与调度台，只读、不占用 Worker 槽、
+      不派生子主控，不新增 Agent 层级。并发单位是 Ticket 而非会话或 Agent 层级：同一项目可并列多张 Ticket，
+      各自拥有独立 Assignment、Session、Guard 与 Mandate，用户从主控进入是把目标拆成多张 Ticket 并交给各自
+      Worker 会话执行。两项目各有各的主控会话，但 Worker 执行槽是插件级全局计数、首期为 1，超出槽位的 READY
+      任务写 queuedAt 排队、按升序出队；这是首期范围决定（该值本就是可配置项），不是架构上限，也并不意味着
+      需要派生下级主控。本轮只固化组织模型、命名与并发单位作为可评审基线，把全局并发槽位由 1 放开到 N 的
+      代码实现属后续轮次，不改变项目隔离、审批与拒绝路径边界。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-SA-002-AC-001
+        text: '给定 已选中某工作台项目并打开主控会话，当 重复从导航或原生侧栏再次打开同一项目的主控会话，则 系统复用 sa-orchestrator-<projectHash> 对应的同一会话，不创建第二个主控会话，也不派生子主控或二级主控。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-002-AC-002
+        text: '给定 同一项目下存在多张目标不同的 Ticket，当 从主控会话查看或切换任务，则 各 Ticket 作为并列并发单元保留各自独立的 Assignment 与 Session，主控仍是唯一协调入口，多张任务不折叠成一条对话。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-002-AC-003
+        text: '给定 首期全局 Worker 槽为 1 且已有 Worker 运行，当 并发触发多个 READY Ticket 的派发，则 超出槽位的 READY 任务保持 READY 并写 queuedAt、按 queuedAt 升序出队，不产生第二个主控会话、不跨项目借用槽位，也不把排队任务判为完成。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-002-AC-004
+        text: '给定 规格文档、术语表与产品文档，当 查阅主控与并发单位的定义，则 主控被定位为「任务总控」、并发单位被定义为 Ticket，且三处均显式写明组织模型是扁平单层「一主控 + 多并行任务」、不设子主控或二级主控层级。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-SA-003
+    title: 澄清式需求交互
+    module_id: 智能任务编排
+    priority: P1
+    risk: medium
+    status: active
+    source: 用户 2026-11-06 指令「取消任务卡 替换成问问题 输出一个文档 先看看是否通过 通过才入库」；代码事实 code/packages/superagent/src/client/TaskDraftDock.tsx、TaskDraftCard.tsx 与 host/tools.ts 的 dsh_superagent_draft
+    description: |
+      主控识别到需求后目前先在对话内出一张可编辑任务卡，再在输入框上方常驻第二张；交接后卡片收为「已交给 Agent」
+      状态卡并一直挂在对话里。卡片改的是任务字段而不是需求正文，用户容易把它当成需求确认；缺少澄清环节也让理解
+      偏差在落库后才暴露。本条要求取消任务卡与常驻状态卡：主控先提问澄清（一轮不超过 4 条），再在对话正文输出
+      需求草稿全文，只有用户明确回复通过后才写 requirements.yaml、模块 README、产品文档与功能用例；交接建单后
+      对话不留卡片，任务状态只在智能任务列表与详情展示。本条取代 DEV_WORKBENCH-SA-001 中 F-24 对话内任务卡、
+      F-26 对话底部任务卡与 F-27「主控查重后只生成一张任务卡」部分，SA-001 正文与验收标准不改动。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-SA-003-AC-001
+        text: '给定 用户在主控会话描述一个信息不完整的研发需求，当 主控开始响应，则 对话中不存在 aria-label 为「任务卡」「任务草稿」「任务草稿回执」的卡片元素，也不存在固定在输入框上方的草稿区域；主控在对话正文输出不超过 4 条编号问题，且不创建 Ticket。'
+        status: active
+      - ac_id: DEV_WORKBENCH-SA-003-AC-002
+        text: '给定 主控已输出第 1 轮 4 条澄清问题，当 用户只回答其中 2 条并要求继续，则 主控本轮输出问题不超过 4 条，并且在用户明确回复通过之前，requirements.yaml、模块 README、产品文档与功能用例四个文件的内容哈希与修改时间均不变。'
+        status: active
+      - ac_id: DEV_WORKBENCH-SA-003-AC-003
+        text: '给定 用户已答齐澄清问题，当 主控输出需求草稿，则 草稿只以对话正文纯文本出现，不含可编辑输入框与「交给 Agent 执行」按钮；用户回复通过后，该需求以 status: draft 写入台账，并在同一次落库内补齐模块 README 八段、产品文档条目与功能用例行。'
+        status: active
+      - ac_id: DEV_WORKBENCH-SA-003-AC-004
+        text: '给定 主控已输出需求草稿，当 用户回复不通过或给出修改意见，则 四个资产文件内容不变，主控按意见重出草稿；同一轮内重出不产生第二条同 requirement_id 的记录。'
+        status: active
+      - ac_id: DEV_WORKBENCH-SA-003-AC-005
+        text: '给定 需求草稿已确认并创建 Ticket，当 交接完成，则 对话中不存在「已交给 Agent」常驻卡片与底部回执区，任务 ID 只在智能任务列表与详情可见，对话正文最多一条不可展开的纯文本回执。'
+        status: active
+      - ac_id: DEV_WORKBENCH-SA-003-AC-006
+        text: '给定 用户只问一个可直接回答的问题（如当前需求条数），当 主控回答，则 不输出澄清问题序列、不输出需求草稿、不写任何资产，直接返回答案。'
+        status: active
+      - ac_id: DEV_WORKBENCH-SA-003-AC-007
+        text: '给定 本条已实现，当 检查 dsh_superagent_draft 的工具描述与主控提示词，则 两者都不再出现「客户端会在对话中显示一张可编辑的任务卡」「点『交给 Agent 执行』」等表述，改为提问澄清、对话内输出草稿、用户确认后落库。'
+        status: active
+      - ac_id: DEV_WORKBENCH-SA-003-AC-008
+        text: '给定 用户在主控会话中要求直接落库（「别问了，直接写」），当 主控处理，则 需求仍以 status: draft 写入且不跳过八段与 AC 校验；机检 product-docs 与 audit 的 errors 为空，否则不提交落库结果并向用户报告具体错误码。'
+        status: active
+
+  - requirement_id: DEV_WORKBENCH-SA-004
+    title: 插件界面跟随 DSH 宿主主题（零悬空令牌）
+    module_id: 智能任务编排
+    priority: P2
+    risk: medium
+    status: draft
+    source: 用户 2026-11-06 指令「让工作台与 SuperAgent 插件界面完全跟随 DSH 宿主主题」；Ticket SA-20261106-001 分析汇报；代码事实 code/packages/superagent/src/client/styles.css:293 与 :1019、code/packages/dev-workbench/src/client/styles.css:250、:607、:272-273；宿主 app.asar 的 --dsw-* 定义集（416 个）
+    description: |
+      两套伴生插件的样式仍停留在宿主的旧令牌体系：superagent 样式有 33 处引用宿主未定义的 --dsh-*
+      （宿主 --dsh-* 定义数为 0）、36 处浅色硬编码，自身 .sa-hub 令牌块只定义 14 个变量却引用 17 个
+      （--sa-muted、--sa-panel、--sa-sec 悬空）；dev-workbench 的 .twb 令牌块同样留有 --twb-primary 与
+      --twb-tone-amber 两个未定义变量。宿主改用 body 与 body[data-ds-dark-theme] 两套 --dsw-* 令牌表达主题，
+      插件没有跟随：深色主题下协作画布（.sa-graph 底色硬编码 #f8fafc）、节点卡、状态胶囊、横幅、阶段条与
+      项目策略弹层仍是白底或近白底，浅色文字落在白底上不可读。本条要求把两套插件 CSS 的视觉属性统一改为
+      --sa-* / --twb-* 令牌驱动、令牌值只引用宿主 --dsw-*，语义状态改由底色、边框与圆点表达并把正文对比度
+      提到 4.5:1，同时新增令牌机检接入 pnpm verify 防止再次漂移；构建结果安装到 test Profile，desktop
+      安装等书面口令。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-SA-004-AC-001
+        text: '给定 桌面端从浅色主题切换到深色主题，当 打开 SuperAgent 协作画布，则 .sa-graph 的计算背景色等于宿主 --dsw-alias-bg-base 的当前值（浅色 #ffffff、深色 #151517），点阵颜色由 --sa-line 派生，styles.css 中 .sa-graph 规则块内的十六进制颜色计数为 0，且切换后未刷新页面即生效。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-004-AC-002
+        text: '给定 深色主题，当 打开「项目策略」弹层（.sa-modal.sa-policy）与任务详情弹层（.sa-modal），则 两者计算背景为 var(--sa-bg)、文字为 var(--sa-text)，深色下正文与背景对比度不低于 17:1，子元素不出现白色背景，且 .sa-modal 与 .sa-modal.sa-policy 规则内 --dsh- 出现次数为 0。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-004-AC-003
+        text: '给定 修复后的工作树，当 在 code 目录执行包含 check-theme-tokens 的 pnpm verify，则 检查脚本退出码 0 并输出「--dsh-*: 0」「悬空 --sa-*/--twb-*: 0」「未定义宿主令牌: 0」三行计数；给定 在临时副本中注入一条 var(--sa-nonexistent) 与一条 var(--dsh-surface)，当 再次执行该脚本，则 退出码非 0 并分别指出违规行号。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-004-AC-004
+        text: '给定 深色主题，当 渲染 .sa-node、.sa-node.archived、.sa-node.next、.sa-status（默认、ok、bad、warn、active、muted）、.sa-banner（普通、bad）、.sa-stage（ok、active、bad、warn）与 dev-workbench 的 .twb-report-frame iframe 元素，则 每个控件背景相对亮度低于 0.10、其正文与背景对比度不低于 4.5:1，并附浅色与深色两套截图路径作为证据；报表 iframe 内部 HTML 的白底不在本条判据内。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-004-AC-005
+        text: '给定 修复后的工作树，当 在 code 目录执行 pnpm verify、pnpm pack:plugin 与 node tools/check-package.mjs，并把构建产物安装到 test Profile，则 三条命令退出码均为 0，且 C:\Users\29009\.dsh\profiles\test\node_modules 下 dsh-dev-workbench 与 dsh-workbench-superagent 的 lib/client.css 的 SHA256 前 12 位分别等于 code/packages/dev-workbench/lib/client.css 与 code/packages/superagent/lib/client.css；desktop Profile 本轮不写入，仅记录只读哈希比对结果（dsh-dev-workbench 当前停在 01C4B2F7…、112107 字节，比源码少 11980 字节）。'
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-004-AC-006
+        text: '给定 交付汇报，当 人工核查，则 汇报含令牌对照表（旧值、替换令牌、styles.css 行号）、git diff --stat 摘要、四张截图路径（浅色与深色各含画布与弹层）以及两处 profile 哈希比对输出；git log 中不存在本次改动的提交，desktop Profile 下文件修改时间未变化。'
         status: draft
 
   - requirement_id: DEV_WORKBENCH-PROJ-001
