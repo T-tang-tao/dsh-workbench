@@ -11,7 +11,7 @@ apiCases:
   inputJson: '{}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_CONFIG_DRAFT
   title: 草稿版本保存执行修订冲突和不可变校验
   module: 文档 Agent 配置
@@ -25,7 +25,7 @@ apiCases:
     Draft"}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_CONFIG_STATUS
   title: 配置启用停用和指定版本原子切换
   module: 文档 Agent 配置
@@ -38,7 +38,7 @@ apiCases:
   inputJson: '{"_json":{"expectedRevision":1,"kind":"template","id":"product-doc","version":"1.0.1","status":"active"}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_CONFIG_COPY
   title: 配置复制生成独立稳定身份
   module: 文档 Agent 配置
@@ -51,7 +51,7 @@ apiCases:
   inputJson: '{"_json":{"expectedRevision":1,"kind":"template","id":"product-doc","targetScope":"project"}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_BINDING
   title: 绑定键缺项通配和失效引用被拒绝
   module: 文档 Agent 绑定
@@ -65,7 +65,7 @@ apiCases:
   inputJson: '{"_json":{"expectedRevision":1,"projectId":"dev-workbench","taskType":"requirement","role":"analyst","promptVersion":"1.0.0","templateVersion":"1.0.0"}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_PREVIEW
   title: 执行预览返回精确匹配来源和冻结版本
   module: 文档 Agent 任务
@@ -80,7 +80,7 @@ apiCases:
   inputJson: '{"_json":{"projectId":"dev-workbench","taskType":"requirement","role":"analyst","input":{"objective":"生成需求文档"}}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_TASK_CREATE
   title: 任务创建先持久化冻结输入
   module: 文档 Agent 任务
@@ -93,7 +93,7 @@ apiCases:
   inputJson: '{"_json":{"projectId":"dev-workbench","taskType":"requirement","role":"analyst","expectedRevision":1,"input":{"objective":"生成需求文档"},"sourcePaths":[]}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_TASK_GET
   title: 任务读取返回冻结配置和会话状态
   module: 文档 Agent 任务
@@ -107,7 +107,7 @@ apiCases:
   inputJson: '{"_path":{"taskId":"e2e-task"}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_TASK_DISPATCH
   title: 派发确认回写会话标识
   module: 文档 Agent 任务
@@ -120,7 +120,7 @@ apiCases:
   inputJson: '{"_path":{"taskId":"e2e-task"},"_json":{"expectedRevision":1,"sessionId":"session-e2e"}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_TASK_CANCEL
   title: 任务取消进入 cancelled 旁路状态
   module: 文档 Agent 任务
@@ -133,7 +133,7 @@ apiCases:
   inputJson: '{"_path":{"taskId":"e2e-task"},"_json":{"expectedRevision":1}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_TASK_RETRY
   title: 任务重试默认沿用冻结配置
   module: 文档 Agent 任务
@@ -146,7 +146,7 @@ apiCases:
   inputJson: '{"_path":{"taskId":"e2e-task"},"_json":{"expectedRevision":2,"useLatestConfig":false}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_FAIL
   title: 专用失败工具登记失败不伪造文档
   module: 文档 Agent 工具
@@ -160,7 +160,7 @@ apiCases:
     generation failed"}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_VALIDATE
   title: 章节校验忽略围栏和 frontmatter
   module: 文档 Agent 工具
@@ -174,7 +174,7 @@ apiCases:
     背景\n正文\n"}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_SAVE
   title: 专用保存工具幂等写盘并完成任务
   module: 文档 Agent 工具
@@ -189,7 +189,7 @@ apiCases:
     背景\n正文\n"}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_DOC_LIST
   title: 生成文档列表同时返回磁盘外部变化
   module: 生成文档
@@ -203,7 +203,7 @@ apiCases:
   inputJson: '{}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_DOC_EDIT
   title: 人工编辑生成新草稿版本
   module: 生成文档
@@ -217,7 +217,7 @@ apiCases:
     需求\n"}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_DOC_ADOPT
   title: 外部变更采纳为新版本后解除阻断
   module: 生成文档
@@ -230,7 +230,7 @@ apiCases:
   inputJson: '{"_path":{"documentId":"e2e-document"},"_json":{"expectedRevision":1}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_DOC_REVIEW
   title: 审查结论绑定具体文档版本
   module: 生成文档
@@ -243,7 +243,7 @@ apiCases:
   inputJson: '{"_path":{"documentId":"e2e-document"},"_json":{"expectedRevision":2,"version":2,"action":"approve","comment":"通过"}}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false
 - caseId: DEV_WORKBENCH_DOCUMENT_AGENT_API_COCKPIT
   title: 驾驶舱汇总待审查和失败中断任务
   module: 工作驾驶舱
@@ -256,4 +256,4 @@ apiCases:
   inputJson: '{}'
   assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
   reviewed: false
-  enabled: true
+  enabled: false

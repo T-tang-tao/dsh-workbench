@@ -169,6 +169,27 @@ cases:
     expr: requirement_behavior
     op: eq
     value: 符合需求 DEV_WORKBENCH-TEST-001-AC-008 的验收标准
+- case_id: DEV_WORKBENCH_automation_planned_18
+  title: 规划态需求的接口用例默认不启用，缺陷回归用例必须真实存在
+  priority: P1
+  type: api
+  requirement_ids:
+  - DEV_WORKBENCH-TEST-002
+  acceptance_criteria:
+  - DEV_WORKBENCH-TEST-002-AC-004
+  automation:
+    status: manual
+    type: manual
+    reviewed: false
+  auth: authenticated
+  steps:
+  - step_id: 1
+    action: page.verify
+  expected:
+  - layer: L3
+    expr: requirement_behavior
+    op: eq
+    value: 接口未落地的规划态需求只建人工功能用例，其自动化接口用例 enabled 为 false；缺陷关闭引用的回归用例必须在用例台账中真实存在，否则拒绝关闭
 - case_id: DEV_WORKBENCH_testmgmt_009_manual_01
   title: 回归用例边输边提交，输入后直接点保存即可关闭缺陷
   priority: P0

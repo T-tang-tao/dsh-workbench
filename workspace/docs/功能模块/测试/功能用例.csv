@@ -15,3 +15,4 @@ DSH测试工作台,测试,回归用例最近一次执行通过才可关闭,DEV_W
 DSH测试工作台,测试,回归执行结果回写到缺陷条目,DEV_WORKBENCH_defect_writeback_14,台账有 1 条 status 为 verified 的缺陷且刚完成一次回归执行,打开缺陷详情,显示该次回归的 runId、执行时间、通过数与失败数、报告入口；该次回归存在失败用例时条目不得显示为 closed,P1,ui,首轮,未执行,DEV_WORKBENCH-TEST-002
 DSH测试工作台,测试,Agent 分步汇报缺段或缺少证据判不通过,DEV_WORKBENCH_defect_agent_report_15,主控 Agent 汇报一条缺陷的修复与回归,提交只给结论的汇报；再提交含四段且每段带证据 locator 的汇报,第一次判为不通过并列出缺失段；第二次判为通过,P1,manual,首轮,未执行,DEV_WORKBENCH-TEST-002
 DSH测试工作台,测试,同一运行同一组用例重复生成命中已有缺陷,DEV_WORKBENCH_defect_dedupe_16,台账已有 discovered_in 为 run-01 且 case_ids 为 case-a、case-b 的缺陷,对同一运行与同一组用例再次提交生成,不新增记录并返回已有缺陷编号；提交结果中新建数为 0、命中数为 1,P1,api,首轮,未执行,DEV_WORKBENCH-TEST-002
+DSH测试工作台,测试,规划态需求的接口用例默认不启用,DEV_WORKBENCH_automation_planned_18,项目存在 draft 需求且其 REST 契约尚未在插件中实现（如文档 Agent 的 19 条接口用例）,打开自动化资产页与运行页读取这些接口用例；再发起一次仅包含这些用例的运行,用例 enabled=false 且 automation 状态为草稿、不出现在可执行用例列表；运行收集阶段跳过它们且不产生失败记录,P1,api,首轮,未执行,DEV_WORKBENCH-TEST-002
