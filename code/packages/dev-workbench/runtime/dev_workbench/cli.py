@@ -725,7 +725,15 @@ def dispatch_project(args, argv, workspace, payload, context):
     if args.operation == "history":
         return history(context), 0
     if args.operation == "history-page":
-        return history_page(context, args.offset, args.limit), 0
+        # 宿主经 stdin 传分页参数（与其它 operation 一致）；命令行 --offset/--limit 仅作兜底。
+        offset = payload.get("offset", args.offset)
+        limit = payload.get("limit", args.limit)
+        try:
+            offset = int(offset)
+            limit = int(limit)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("history-page 需要整数 offset 与 limit") from exc
+        return history_page(context, offset, limit), 0
     if args.operation == "artifact":
         return artifact(args, context), 0
     if args.operation == "check":
