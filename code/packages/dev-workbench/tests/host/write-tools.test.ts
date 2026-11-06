@@ -188,3 +188,33 @@ describe('ledger write tool output stays lossless JSON', () => {
     expect(preview).toMatchObject({ wouldConflict: true, currentRevision: 9 })
   })
 })
+
+/**
+ * 写协议的告警（首次回写会归一化整份台账、校验 warning）过去被 Host 丢弃，Agent 只看到
+ * 「已写入…」一行，等于把「这次写入代价很大」这条信息吃掉。
+ */
+describe('ledger write warnings reach the agent', () => {
+  const normalization = '台账 requirements.yaml 尚有 28 行注释：首次写入会把整份文件归一化，建议先运行 ledger-normalize 做一次性无逻辑变更提交'
+
+  it('passes CLI warnings across the remote boundary and into the tool text', async () => {
+    const { target } = service({ ok: true, entity: 'requirement', entityId: 'GW-REQ-012', revision: 2, warnings: [normalization] })
+    const patched = await target.entityPatch({ projectId: 'p', entity: 'requirement', entityId: 'GW-REQ-012', expectedRevision: 1, changes: '{"title":"新标题"}' })
+    expect(JSON.parse(patched.warningsJson!)).toEqual([normalization])
+    const text = renderToolResult('entityPatch', patched)
+    expect(text).toContain('revision 2')
+    expect(text).toContain('ledger-normalize')
+    expect(text).toContain('注意：')
+  })
+
+  it('reads object-shaped warnings by their message', () => {
+    const text = renderToolResult('writePreview', { ok: true, entity: 'requirement', entityId: 'GW-REQ-012', currentRevision: 2, warningsJson: JSON.stringify([{ field: 'description', code: 'empty', message: 'description 为空' }]) })
+    expect(text).toContain('description 为空')
+  })
+
+  it('stays lossless and warning-free when the CLI sends none', async () => {
+    const { target } = service({ ok: true, entity: 'requirement', entityId: 'GW-REQ-012', revision: 1 })
+    const patched = await target.entityPatch({ projectId: 'p', entity: 'requirement', entityId: 'GW-REQ-012', expectedRevision: 0, changes: '{"title":"新标题"}' })
+    expect(Object.prototype.hasOwnProperty.call(patched, 'warningsJson')).toBe(false)
+    expect(renderToolResult('entityPatch', patched)).not.toContain('注意：')
+  })
+})

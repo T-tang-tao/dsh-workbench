@@ -162,3 +162,96 @@ def test_journal_rotates_and_remains_readable(project, monkeypatch):
         idempotency_key="rotate-9",
     )
     assert replayed["replayed"] is True
+
+
+def _revision_of(project: Path) -> int:
+    data = yaml.safe_load((project / "docs/requirements.yaml").read_text(encoding="utf-8"))
+    return int(data["requirements"][0].get("revision") or 0)
+
+
+def test_unknown_fields_are_rejected_instead_of_silently_written(project):
+    with pytest.raises(wio.WriteError) as caught:
+        writes.patch_entity(
+            project,
+            entity="requirement",
+            entity_id="DEMO-AUTH-002",
+            changes={"not_a_field": 1},
+            expected_revision=0,
+        )
+    assert caught.value.code == "VALIDATION"
+    assert caught.value.detail["errors"][0]["code"] == "unknown_field"
+    assert "not_a_field" in caught.value.detail["errors"][0]["message"]
+
+    data = yaml.safe_load((project / "docs/requirements.yaml").read_text(encoding="utf-8"))
+    assert "not_a_field" not in data["requirements"][0]
+    assert journal_rows(project) == []
+
+
+def test_wrong_field_types_are_rejected(project):
+    for changes in ({"title": 123}, {"description": ["不是字符串"]}, {"priority": 1}):
+        with pytest.raises(wio.WriteError) as caught:
+            writes.patch_entity(
+                project,
+                entity="requirement",
+                entity_id="DEMO-AUTH-002",
+                changes=changes,
+                expected_revision=0,
+            )
+        assert caught.value.code == "VALIDATION", changes
+        assert caught.value.detail["errors"][0]["code"] == "invalid_type", changes
+
+    data = yaml.safe_load((project / "docs/requirements.yaml").read_text(encoding="utf-8"))
+    assert data["requirements"][0]["title"] == "登出"
+
+
+def test_list_fields_require_arrays(project):
+    with pytest.raises(wio.WriteError) as caught:
+        writes.patch_entity(
+            project,
+            entity="defect",
+            entity_id="DFT-001",
+            changes={"evidence": "单条字符串"},
+            expected_revision=0,
+        )
+    assert caught.value.code == "NOT_FOUND"  # 实体不存在先于字段类型报错
+
+    write_yaml(project / "docs/defects.yaml", {
+        "defects": [{"defect_id": "DFT-001", "title": "缺陷", "severity": "low", "status": "new"}]
+    })
+    with pytest.raises(wio.WriteError) as caught:
+        writes.patch_entity(
+            project,
+            entity="defect",
+            entity_id="DFT-001",
+            changes={"evidence": "单条字符串"},
+            expected_revision=0,
+        )
+    assert caught.value.code == "VALIDATION"
+    assert caught.value.detail["errors"][0]["field"] == "evidence"
+
+
+def test_preview_reports_unknown_fields_without_writing(project):
+    with pytest.raises(wio.WriteError) as caught:
+        writes.preview_patch(
+            project,
+            entity="requirement",
+            entity_id="DEMO-AUTH-002",
+            changes={"not_a_field": True},
+            expected_revision=0,
+        )
+    assert caught.value.code == "VALIDATION"
+    assert journal_rows(project) == []
+
+
+def test_requirement_revision_is_projected_for_readers(project):
+    from dev_workbench.assets import revision_of
+
+    assert revision_of({"revision": 3}) == 3
+    assert revision_of({}) == 0
+    assert revision_of({"revision": "4"}) == 4
+    assert revision_of({"revision": -1}) == 0
+    assert revision_of({"revision": True}) == 0
+
+    writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002", changes={"title": "改名"}, expected_revision=0)
+    data = yaml.safe_load((project / "docs/requirements.yaml").read_text(encoding="utf-8"))
+    assert revision_of(data["requirements"][0]) == 1

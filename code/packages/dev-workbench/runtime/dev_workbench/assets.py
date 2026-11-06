@@ -28,6 +28,20 @@ def strings(value: Any) -> list[str]:
     return [item.strip() for item in value if isinstance(item, str) and item.strip()] if isinstance(value, list) else []
 
 
+def revision_of(item: dict[str, Any]) -> int:
+    """台账行的乐观锁版本号；老台账没有该字段时按 0 处理。"""
+
+    raw = item.get("revision")
+    if isinstance(raw, bool):
+        return 0
+    if isinstance(raw, int):
+        return max(raw, 0)
+    try:
+        return max(int(str(raw).strip()), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def proposal_view(item: dict[str, Any], project: Path) -> dict[str, Any]:
     revisions = item.get("revisions")
     revisions = revisions if isinstance(revisions, list) else []
@@ -35,6 +49,7 @@ def proposal_view(item: dict[str, Any], project: Path) -> dict[str, Any]:
         "id": text(item.get("proposal_id")), "title": text(item.get("title")),
         "description": text(item.get("description")), "module": text(item.get("module")),
         "kind": text(item.get("kind")), "status": text(item.get("status")),
+        "revision": revision_of(item),
         "plan": text(item.get("plan")), "impact": text(item.get("impact")),
         "source": text(item.get("source")) or proposals_ledger_path(project).relative_to(project).as_posix(),
         "linkedRequirementIds": strings(item.get("linked_requirement_ids")),
@@ -241,6 +256,7 @@ def asset_view(context) -> dict[str, Any]:
             "id": identity, "title": text(requirement.get("title")), "description": text(requirement.get("description")),
             "updatedAt": max((row["date"] for row in requirement_changes), default=""),
             "module": text(requirement.get("module_id")), "risk": text(requirement.get("risk")), "status": text(requirement.get("status")),
+            "revision": revision_of(requirement),
             "codeImpact": project_code_impact,
             "source": text(requirement.get("source")) or requirements_path.relative_to(project).as_posix(),
             "caseIds": [canonical_case_id(value) for value in strings(coverage.get("case_ids"))],
@@ -285,6 +301,7 @@ def asset_view(context) -> dict[str, Any]:
         defects.append({
             "id": text(defect.get("defect_id")), "title": text(defect.get("title")), "module": module,
             "severity": text(defect.get("severity")), "status": text(defect.get("status")),
+            "revision": revision_of(defect),
             "expected": text(defect.get("expected")), "actual": text(defect.get("actual")),
             "caseIds": [canonical_case_id(value) for value in strings(defect.get("case_ids"))],
             "regressionCaseIds": [canonical_case_id(value) for value in strings(defect.get("regression_case_ids"))],
@@ -297,6 +314,7 @@ def asset_view(context) -> dict[str, Any]:
             "id": text(item.get("feedback_id")), "title": text(item.get("title")),
             "description": text(item.get("description")), "module": text(item.get("module")),
             "severity": text(item.get("severity")), "status": text(item.get("status")),
+            "revision": revision_of(item),
             "source": text(item.get("source")),
             "linkedRequirementId": text(item.get("linked_requirement_id")),
             "created": text(item.get("created")),

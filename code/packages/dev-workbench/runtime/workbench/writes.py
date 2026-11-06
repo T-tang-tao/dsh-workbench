@@ -73,6 +73,81 @@ _FIELD_ALIASES = {
 
 _SYSTEM_FIELDS = {"revision", "updated", "updated_by", "updatedAt"}
 
+# 可写字段白名单：字段名写错必须报错，不能「写成功但没写对」。
+_PATCH_FIELDS: dict[str, frozenset[str]] = {
+    "requirement": frozenset(
+        {"title", "module_id", "priority", "risk", "source", "description", "status", "acceptance_criteria"}
+    ),
+    "feedback": frozenset(
+        {"title", "description", "severity", "status", "module", "source", "linked_requirement_id"}
+    ),
+    "proposal": frozenset(
+        {
+            "title",
+            "description",
+            "kind",
+            "status",
+            "plan",
+            "impact",
+            "module",
+            "source",
+            "linked_requirement_ids",
+            "linked_feedback_ids",
+        }
+    ),
+    "defect": frozenset(
+        {
+            "title",
+            "severity",
+            "status",
+            "module_id",
+            "module",
+            "expected",
+            "actual",
+            "evidence",
+            "external_url",
+            "requirement_ids",
+            "case_ids",
+            "regression_case_ids",
+        }
+    ),
+}
+
+_STRING_FIELDS = frozenset(
+    {
+        "title",
+        "description",
+        "severity",
+        "status",
+        "module",
+        "module_id",
+        "linked_requirement_id",
+        "kind",
+        "plan",
+        "impact",
+        "expected",
+        "actual",
+        "external_url",
+        "source",
+        "priority",
+        "risk",
+    }
+)
+
+_LIST_FIELDS = frozenset(
+    {
+        "linked_requirement_ids",
+        "linked_feedback_ids",
+        "evidence",
+        "requirement_ids",
+        "case_ids",
+        "regression_case_ids",
+    }
+)
+
+# 需求 status 目前仍可由写工具推进（评审落盘流程依赖，见 src/client/agent.ts 的评审提示词）；
+# 状态机约束与「评审证据必填」尚未定义，记为待确认项，代码不擅自收紧。
+
 _LOCK_STATE = threading.local()
 
 
@@ -428,6 +503,29 @@ def _normalize_changes(changes: Any) -> dict[str, Any]:
         else:
             normalized[name] = value
     return normalized
+
+
+def _check_patch_shape(entity: str, changes: dict[str, Any]) -> None:
+    """拒绝未知字段与非法字段类型。"""
+
+    allowed = _PATCH_FIELDS.get(entity, frozenset())
+    errors: list[dict[str, str]] = []
+    for field, value in changes.items():
+        if field not in allowed:
+            errors.append(
+                {
+                    "field": field,
+                    "code": "unknown_field",
+                    "message": f"{entity} 不支持写入字段 {field}；可写字段：{', '.join(sorted(allowed))}",
+                }
+            )
+            continue
+        if field in _STRING_FIELDS and not isinstance(value, str):
+            errors.append({"field": field, "code": "invalid_type", "message": f"{field} 必须是字符串"})
+        if field in _LIST_FIELDS and not isinstance(value, list):
+            errors.append({"field": field, "code": "invalid_type", "message": f"{field} 必须是数组"})
+    if errors:
+        raise WriteError("VALIDATION", f"{entity} 写入字段不合法", {"entity": entity, "errors": errors})
 
 
 def _merge_acceptance_criteria(
@@ -852,6 +950,7 @@ def _patch_row(
                 "changes 不能为空",
                 {"errors": [{"field": "changes", "code": "required", "message": "至少提供一个字段"}]},
             )
+        _check_patch_shape(entity, normalized)
         _check_cas(
             expected_revision,
             current,
@@ -1004,6 +1103,8 @@ def preview_patch(
     current = _revision(target)
     expected = _expected_revision(expected_revision)
     normalized = _normalize_changes(changes)
+    if normalized:
+        _check_patch_shape(entity_name, normalized)
     candidate = copy.deepcopy(target)
     if normalized:
         _apply_changes(

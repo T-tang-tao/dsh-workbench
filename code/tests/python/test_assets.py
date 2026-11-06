@@ -168,6 +168,7 @@ def test_assets_exposes_real_requirements_design_steps_and_full_manifest_defects
     assert view["requirements"][0] == {
         "id": "DEMO-AUTH-001", "title": "登录", "description": "合法账号可以登录", "module": "auth", "risk": "high", "status": "active",
         "codeImpact": "module",
+        "revision": 0,
         "source": "https://example.test/req/1", "caseIds": ["demo_auth_login_01"], "updatedAt": "",
         "acceptanceCriteria": [{"id": "DEMO-AUTH-001-AC-001", "text": "进入工作台", "caseIds": ["demo_auth_login_01"]}],
     }
@@ -177,7 +178,7 @@ def test_assets_exposes_real_requirements_design_steps_and_full_manifest_defects
     assert first["steps"] == "输入账号\n点击登录" and first["expected"] == "进入工作台"
     assert first["source"].endswith("02-用例管理/功能用例.csv:2")
     assert first["implemented"] and not view["functionalCases"][1]["implemented"]
-    assert view["defects"] == [{"id": "DFT-001", "title": "导出空文件", "module": "data", "severity": "high", "status": "new", "expected": "包含记录", "actual": "空文件", "caseIds": [], "regressionCaseIds": [], "requirementIds": ["DEMO-DATA-001"], "evidence": ["reports/export-run/result.json"], "source": "docs/custom/issues.yaml"}]
+    assert view["defects"] == [{"id": "DFT-001", "title": "导出空文件", "module": "data", "severity": "high", "status": "new", "revision": 0, "expected": "包含记录", "actual": "空文件", "caseIds": [], "regressionCaseIds": [], "requirementIds": ["DEMO-DATA-001"], "evidence": ["reports/export-run/result.json"], "source": "docs/custom/issues.yaml"}]
 
 
 def test_assets_summary_respects_audit_denominators_and_does_not_count_csv_as_automation(asset_project):

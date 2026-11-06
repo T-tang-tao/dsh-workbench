@@ -65,10 +65,10 @@ function writeError(raw:Record<string,unknown>):{errorCode?:string;errorMessage?
   return compact({errorCode:typeof error.code==='string'?error.code:undefined,errorMessage:typeof error.message==='string'?error.message:undefined,errorDetailJson:jsonTextOf(error.detail)})
 }
 function entityWriteResult(raw:Record<string,unknown>):EntityWriteResult {
-  return compact({ok:raw.ok===true,entity:typeof raw.entity==='string'?raw.entity:undefined,entityId:typeof raw.entityId==='string'?raw.entityId:undefined,revision:typeof raw.revision==='number'?raw.revision:undefined,replayed:raw.replayed===true,rowJson:jsonTextOf(raw.row),errorsJson:jsonTextOf(raw.errors),...writeError(raw)})
+  return compact({ok:raw.ok===true,entity:typeof raw.entity==='string'?raw.entity:undefined,entityId:typeof raw.entityId==='string'?raw.entityId:undefined,revision:typeof raw.revision==='number'?raw.revision:undefined,replayed:raw.replayed===true,rowJson:jsonTextOf(raw.row),errorsJson:jsonTextOf(raw.errors),warningsJson:jsonTextOf(raw.warnings),...writeError(raw)})
 }
 function writePreviewResult(raw:Record<string,unknown>):WritePreviewResult {
-  return compact({ok:raw.ok===true,entity:typeof raw.entity==='string'?raw.entity:undefined,entityId:typeof raw.entityId==='string'?raw.entityId:undefined,wouldConflict:raw.wouldConflict===true,currentRevision:typeof raw.currentRevision==='number'?raw.currentRevision:undefined,beforeJson:jsonTextOf(raw.before),afterJson:jsonTextOf(raw.after),diffJson:jsonTextOf(raw.diff),...writeError(raw)})
+  return compact({ok:raw.ok===true,entity:typeof raw.entity==='string'?raw.entity:undefined,entityId:typeof raw.entityId==='string'?raw.entityId:undefined,wouldConflict:raw.wouldConflict===true,currentRevision:typeof raw.currentRevision==='number'?raw.currentRevision:undefined,beforeJson:jsonTextOf(raw.before),afterJson:jsonTextOf(raw.after),diffJson:jsonTextOf(raw.diff),warningsJson:jsonTextOf(raw.warnings),...writeError(raw)})
 }
 
 /** Shared business service for typed Remote and native Agent Tools. */

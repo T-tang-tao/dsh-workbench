@@ -120,12 +120,23 @@ function failureText(value:JsonObject):string {
   parts.push(nextStep[code]??'按 message 修正请求后重试。')
   return parts.join('')
 }
+function warningNotes(value:JsonObject):string[] {
+  const parsed=parsedOf(value.warningsJson)
+  if(!Array.isArray(parsed))return []
+  return parsed
+    .map(item=>typeof item==='string'?item:textOf(objectOf(item).message))
+    .map(item=>item.trim())
+    .filter(Boolean)
+    .slice(0,3)
+}
 /** 成功写入只回实体、revision 与是否重放；实体行可能很大，不回灌给模型。 */
 function writeText(value:JsonObject):string {
   if(value.ok!==true)return failureText(value)
   const revision=typeof value.revision==='number'?`revision ${value.revision}`:'已写入'
   const replay=value.replayed===true?'（幂等重放：本次没有重复写入）':''
-  return `已写入 ${entityLabel(value)}（${revision}）${replay}。继续改动时用这次返回的 revision 作为 expectedRevision。`
+  const base=`已写入 ${entityLabel(value)}（${revision}）${replay}。继续改动时用这次返回的 revision 作为 expectedRevision。`
+  const notes=warningNotes(value)
+  return notes.length===0?base:`${base}\n注意：${notes.join('；')}`
 }
 function validationText(value:JsonObject):string {
   if(value.ok!==true)return failureText(value)
@@ -140,8 +151,10 @@ function previewText(value:JsonObject):string {
   const current=typeof value.currentRevision==='number'?`revision ${value.currentRevision}`:'未知 revision'
   const fields=fieldList(parsedOf(value.diffJson))
   const changes=fields?`将改动字段：${fields}。`:''
-  if(value.wouldConflict===true)return `会冲突：当前 ${current}，与你给的 expectedRevision 不一致。${changes}下一步：核对 before/after 差异后，用 expectedRevision=${typeof value.currentRevision==='number'?value.currentRevision:'当前版本'} 重试写入。`
-  return `不会冲突：当前 ${current}。${changes}下一步：用 expectedRevision=${typeof value.currentRevision==='number'?value.currentRevision:'当前版本'} 调用写工具写入。`
+  const notes=warningNotes(value)
+  const hint=notes.length===0?'':`\n注意：${notes.join('；')}`
+  if(value.wouldConflict===true)return `会冲突：当前 ${current}，与你给的 expectedRevision 不一致。${changes}下一步：核对 before/after 差异后，用 expectedRevision=${typeof value.currentRevision==='number'?value.currentRevision:'当前版本'} 重试写入。${hint}`
+  return `不会冲突：当前 ${current}。${changes}下一步：用 expectedRevision=${typeof value.currentRevision==='number'?value.currentRevision:'当前版本'} 调用写工具写入。${hint}`
 }
 const renderers:Record<string,(value:JsonObject)=>string>={
   requirementCreate:writeText,requirementUpdate:writeText,entityPatch:writeText,validateEntity:validationText,writePreview:previewText,

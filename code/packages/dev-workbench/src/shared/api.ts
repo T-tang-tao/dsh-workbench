@@ -71,6 +71,8 @@ export interface RequirementRow {
   source: string; caseIds: string[]; acceptanceCriteria: AcceptanceCriterion[]
   /** 由 requirements.yaml 的 changes 按需求聚合出的最后变更日期；无记录时为空串。 */
   updatedAt?: string
+  /** 台账行级乐观锁版本号（写工具的 expectedRevision 就用它）；老台账未回写时为 0。 */
+  revision?: number
   /** 该需求是否需要研发改动：只跟随项目研发模式——development: none 时全部为 none，否则为 module；需求条目自带的值不参与。 */
   codeImpact?: 'module' | 'none'
 }
@@ -87,6 +89,8 @@ export interface FunctionalCase {
 export interface DefectRow {
   id: string; title: string; module: string; severity: string; status: string; expected: string; actual: string
   caseIds: string[]; regressionCaseIds: string[]; evidence: string[]; source: string
+  /** 台账行级乐观锁版本号，写工具用它做 expectedRevision。 */
+  revision?: number
   /** 缺陷转需求后回填的需求 ID；未关联时为空数组。 */
   requirementIds?: string[]
 }
@@ -103,6 +107,8 @@ export interface DefectUpdate {
 export interface FeedbackRow {
   id: string; title: string; description: string; module: string; severity: string; status: string
   source: string; linkedRequirementId: string; created: string
+  /** 台账行级乐观锁版本号，写工具用它做 expectedRevision。 */
+  revision?: number
 }
 export interface FeedbackWrite {
   projectId: string; title: string; description: string; module?: string; severity?: string; source?: string
@@ -150,6 +156,8 @@ export interface ProposalRow {
   id: string; title: string; description: string; module: string; kind: string; status: string
   plan: string; impact: string; source: string; linkedRequirementIds: string[]; linkedFeedbackIds: string[]
   created: string; updatedAt: string
+  /** 台账行级乐观锁版本号，写工具用它做 expectedRevision。 */
+  revision?: number
   /** 旧台账没有修订记录：缺省按空数组读取。 */
   revisions?: ProposalRevision[]
 }
@@ -533,6 +541,8 @@ export interface EntityWriteResult {
   rowJson?: string
   /** validate-entity 的校验错误列表（JSON 数组文本）。 */
   errorsJson?: string
+  /** 写入告警（JSON 数组文本），例如首次写入会归一化整份台账；非空时必须在工具文本里透出。 */
+  warningsJson?: string
   errorCode?: string
   errorMessage?: string
   errorDetailJson?: string
@@ -547,6 +557,8 @@ export interface WritePreviewResult {
   beforeJson?: string
   afterJson?: string
   diffJson?: string
+  /** 预览告警（JSON 数组文本）。 */
+  warningsJson?: string
   errorCode?: string
   errorMessage?: string
   errorDetailJson?: string
