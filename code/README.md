@@ -14,7 +14,7 @@ status: active
 
 独立的 DSH Web 插件：页面、Agent 和终端使用同一套参数化测试入口。Python runner/workbench 随包交付，测试资产与环境信息留在外部工作区。执行无需 run.yaml。
 
-本工程不属于脚手架根 pnpm workspace。发布单元为 packages/dev-workbench，工程根只负责独立构建。功能与行为的权威规格见 [功能规格](docs/modules/workbench.md)，实施与实测证据见 [实施记录](docs/implementation-progress.md)。本 README 负责上手、常用操作与维护命令；若功能说明与规格冲突，以功能规格为准，实施记录只证明其中明确记录的历史执行，不替代当前规格。
+本工程不属于脚手架根 pnpm workspace。发布单元为 packages/dev-workbench，工程根只负责独立构建。功能与行为的权威规格见 [功能规格](docs/modules/workbench.md)，实施与实测证据见 [实施记录](docs/implementation-progress.md)。本 README 负责上手、常用操作与维护命令；完整文档入口见[文档地图](docs/README.md)；若功能说明与规格冲突，以功能规格为准，实施记录只证明其中明确记录的历史执行，不替代当前规格。
 
 ## 本地开发
 
