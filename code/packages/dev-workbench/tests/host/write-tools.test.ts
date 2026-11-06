@@ -1,0 +1,190 @@
+import { describe, expect, it } from 'vitest'
+import { TestWorkbench } from '../../src/host/index.ts'
+import { renderToolResult, toolDescriptor } from '../../src/host/tools.ts'
+
+interface Call { operation: string; projectId: string; body: Record<string, unknown>; mode: unknown }
+
+/**
+ * 只替换 Host 的 IO 边界：payload 直接返回伪造的 CLI JSON，用来验证「工具入参 → CLI operation/body」与「CLI JSON → 工具结果」两段映射。
+ * 真实链路上 payload 负责项目登记校验、写锁与 stdin 传参，不在这里重复测。
+ */
+function service(reply: unknown) {
+  const calls: Call[] = []
+  const target = Object.assign(Object.create(TestWorkbench.prototype), {
+    initialization: Promise.resolve(),
+    config: { workspaceRoot: { get: () => 'C:\\workbench-writes' }, pythonExecutable: { get: () => 'python' } },
+    payload: async (operation: string, projectId: string, body: Record<string, unknown>, _signal?: AbortSignal, mode?: unknown) => {
+      calls.push({ operation, projectId, body, mode })
+      return reply
+    },
+  }) as unknown as TestWorkbench
+  return { target, calls }
+}
+
+const conflictDetail = { currentRevision: 4, changes: { title: { before: '旧标题', after: '新标题' } } }
+
+describe('ledger write tools', () => {
+  it('creates a requirement through the requirement-create operation', async () => {
+    const { target, calls } = service({ ok: true, entity: 'requirement', entityId: 'GW-REQ-001', revision: 1, replayed: false, row: { requirement_id: 'GW-REQ-001' } })
+    const request = { projectId: 'p', moduleId: '网关', title: '限流', priority: 'P1', risk: 'medium', description: '正文', acceptanceCriteria: ['给定超过阈值，当请求进入，则返回 429'] }
+    const result = await target.requirementCreate(request)
+    expect(calls[0]).toMatchObject({ operation: 'requirement-create', projectId: 'p' })
+    expect(calls[0]!.body).toEqual(request)
+    expect(result).toMatchObject({ ok: true, entity: 'requirement', entityId: 'GW-REQ-001', revision: 1, replayed: false })
+    expect(JSON.parse(result.rowJson!)).toEqual({ requirement_id: 'GW-REQ-001' })
+  })
+
+  it('passes expectedRevision and idempotencyKey through requirement-update', async () => {
+    const { target, calls } = service({ ok: true, entity: 'requirement', entityId: 'GW-REQ-001', revision: 3, replayed: true, row: {} })
+    const result = await target.requirementUpdate({ projectId: 'p', requirementId: 'GW-REQ-001', expectedRevision: 2, addAcceptanceCriteria: ['给定失败，当重试，则只写一次'], idempotencyKey: 'k-1' })
+    expect(calls[0]!.operation).toBe('requirement-update')
+    expect(calls[0]!.body).toMatchObject({ projectId: 'p', requirementId: 'GW-REQ-001', expectedRevision: 2, addAcceptanceCriteria: ['给定失败，当重试，则只写一次'], idempotencyKey: 'k-1' })
+    expect(result).toMatchObject({ ok: true, revision: 3, replayed: true })
+  })
+
+  it('sends changes as a JSON object and keeps ok:false out of the exception path', async () => {
+    const { target, calls } = service({ ok: false, error: { code: 'CONFLICT', message: 'revision 不匹配', detail: conflictDetail } })
+    const result = await target.entityPatch({ projectId: 'p', entity: 'requirement', entityId: 'GW-REQ-001', expectedRevision: 2, changes: '{"title":"新标题"}', idempotencyKey: 'k-2' })
+    expect(calls[0]).toMatchObject({ operation: 'entity-patch', projectId: 'p' })
+    expect(calls[0]!.body).toMatchObject({ entity: 'requirement', entityId: 'GW-REQ-001', expectedRevision: 2, changes: { title: '新标题' }, idempotencyKey: 'k-2' })
+    expect(result.ok).toBe(false)
+    expect(result.errorCode).toBe('CONFLICT')
+    expect(result.errorMessage).toBe('revision 不匹配')
+    // detail 原样透传：Host 不改写、不裁剪，渲染层按需解析。
+    expect(JSON.parse(result.errorDetailJson!)).toEqual(conflictDetail)
+  })
+
+  it('rejects changes that are not a JSON object before touching the ledger', async () => {
+    const { target, calls } = service({ ok: true })
+    await expect(target.entityPatch({ projectId: 'p', entity: 'requirement', entityId: 'GW-REQ-001', expectedRevision: 1, changes: 'not-json' }))
+      .rejects.toThrow(/changes 不是合法 JSON/)
+    await expect(target.entityPatch({ projectId: 'p', entity: 'requirement', entityId: 'GW-REQ-001', expectedRevision: 1, changes: '["title"]' }))
+      .rejects.toThrow(/changes 必须是 JSON 对象文本/)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('previews without taking the mutation lock', async () => {
+    const { target, calls } = service({ ok: true, wouldConflict: true, currentRevision: 5, before: { title: '旧标题' }, after: { title: '新标题' }, diff: [{ field: 'title', before: '旧标题', after: '新标题' }] })
+    const preview = await target.writePreview({ projectId: 'p', entity: 'requirement', entityId: 'GW-REQ-001', changes: '{"title":"新标题"}', expectedRevision: 2 })
+    expect(calls[0]).toMatchObject({ operation: 'write-preview', projectId: 'p' })
+    expect(calls[0]!.mode).toBe(false)
+    expect(calls[0]!.body).toMatchObject({ changes: { title: '新标题' }, expectedRevision: 2 })
+    expect(preview).toMatchObject({ ok: true, wouldConflict: true, currentRevision: 5 })
+    expect(JSON.parse(preview.beforeJson!)).toEqual({ title: '旧标题' })
+    expect(JSON.parse(preview.afterJson!)).toEqual({ title: '新标题' })
+    expect(JSON.parse(preview.diffJson!)).toEqual([{ field: 'title', before: '旧标题', after: '新标题' }])
+    expect(renderToolResult('writePreview', preview)).toContain('expectedRevision=5')
+  })
+
+  it('validates without writing and reports the field errors', async () => {
+    const { target, calls } = service({ ok: true, entity: 'requirement', errors: [] })
+    const result = await target.validateEntity({ projectId: 'p', entity: 'requirement', entityId: 'GW-REQ-001', changes: '{"title":"限流"}' })
+    expect(calls[0]).toMatchObject({ operation: 'validate-entity', projectId: 'p' })
+    expect(calls[0]!.mode).toBe(false)
+    expect(calls[0]!.body).toMatchObject({ changes: { title: '限流' } })
+    expect(result.ok).toBe(true)
+    expect(renderToolResult('validateEntity', result)).toContain('校验通过')
+  })
+
+  it('omits changes for a pure entity validation', async () => {
+    const { target, calls } = service({ ok: true, entity: 'requirement', errors: [] })
+    await target.validateEntity({ projectId: 'p', entity: 'requirement', entityId: 'GW-REQ-001' })
+    expect(calls[0]!.body.changes).toBeUndefined()
+  })
+})
+
+describe('ledger write tool text', () => {
+  it('tells the agent to preview first after CONFLICT', () => {
+    const text = renderToolResult('entityPatch', { ok: false, errorCode: 'CONFLICT', errorMessage: 'revision 不匹配', errorDetailJson: JSON.stringify(conflictDetail) })
+    expect(text).toContain('CONFLICT')
+    expect(text).toContain('revision 4')
+    expect(text).toContain('dsh_dev_write_preview')
+  })
+
+  it('explains FROZEN and VALIDATION with the next action', () => {
+    const frozen = renderToolResult('requirementUpdate', { ok: false, errorCode: 'FROZEN', errorMessage: 'active 需求正文已冻结', errorDetailJson: '{}' })
+    expect(frozen).toContain('FROZEN')
+    expect(frozen).toContain('status')
+    const validation = renderToolResult('requirementCreate', { ok: false, errorCode: 'VALIDATION', errorMessage: '字段校验失败', errorDetailJson: JSON.stringify({ errors: [{ field: 'acceptance_criteria[0].text', code: 'required', message: '缺少判据' }] }) })
+    expect(validation).toContain('VALIDATION')
+    expect(validation).toContain('acceptance_criteria[0].text')
+    expect(validation).toContain('detail.errors')
+  })
+
+  it('summarizes a successful write instead of dumping the CLI JSON', () => {
+    const text = renderToolResult('requirementCreate', { ok: true, entity: 'requirement', entityId: 'GW-REQ-001', revision: 1, replayed: false, rowJson: JSON.stringify({ requirement_id: 'GW-REQ-001', title: '很长的正文'.repeat(50) }) })
+    expect(text).toContain('GW-REQ-001')
+    expect(text).toContain('revision 1')
+    expect(text).not.toContain('{"')
+    expect(text).not.toContain('requirement_id')
+    expect(text.length).toBeLessThan(200)
+  })
+
+  it('notes idempotent replays without claiming a second write', () => {
+    const text = renderToolResult('requirementUpdate', { ok: true, entity: 'requirement', entityId: 'GW-REQ-001', revision: 3, replayed: true })
+    expect(text).toContain('幂等重放')
+    expect(text).toContain('GW-REQ-001')
+  })
+})
+
+describe('ledger write tool descriptors', () => {
+  it('exposes the five contract tool names', () => {
+    const expected: Record<string, string> = {
+      requirementCreate: 'dsh_dev_requirement_create',
+      requirementUpdate: 'dsh_dev_requirement_update',
+      entityPatch: 'dsh_dev_entity_patch',
+      writePreview: 'dsh_dev_write_preview',
+      validateEntity: 'dsh_dev_validate_entity',
+    }
+    for (const [key, name] of Object.entries(expected)) expect(toolDescriptor(key).name).toBe(name)
+  })
+
+  it('states the ledger write rules the agent must follow', () => {
+    const patch = toolDescriptor('entityPatch').description
+    expect(patch).toContain('expectedRevision')
+    expect(patch).toContain('CONFLICT')
+    expect(patch).toContain('dsh_dev_write_preview')
+    expect(patch).toContain('JSON对象文本')
+    expect(toolDescriptor('requirementUpdate').description).toContain('FROZEN')
+    expect(toolDescriptor('requirementCreate').description).toContain('requirements.yaml')
+    expect(toolDescriptor('writePreview').description).toContain('wouldConflict')
+  })
+})
+
+/**
+ * 工具输出必须能过 harness 的 lossless JSON 边界：带 undefined 键的对象会让 Agent 收到
+ * `"..." must be a lossless JSON value`，写入其实已成功，调用方却以为失败并重试。
+ */
+describe('ledger write tool output stays lossless JSON', () => {
+  const lossless = (value: unknown): string[] => {
+    const violations: string[] = []
+    const walk = (node: unknown, path: string) => {
+      if (node === undefined) violations.push(path)
+      else if (Array.isArray(node)) node.forEach((item, index) => walk(item, `${path}[${index}]`))
+      else if (node !== null && typeof node === 'object') for (const [key, item] of Object.entries(node)) walk(item, `${path}.${key}`)
+    }
+    walk(value, '$')
+    return violations
+  }
+
+  it('drops undefined keys when the CLI omits row and error fields', async () => {
+    const { target } = service({ ok: true, entity: 'requirement', entityId: 'GW-REQ-001', revision: 1 })
+    const created = await target.requirementCreate({ projectId: 'p', moduleId: '网关', title: '限流', priority: 'P1', risk: 'medium', description: '正文', acceptanceCriteria: ['给定超过阈值，当请求进入，则返回 429'] })
+    expect(lossless(created)).toEqual([])
+    expect(Object.prototype.hasOwnProperty.call(created, 'rowJson')).toBe(false)
+  })
+
+  it('drops undefined keys on the failure path as well', async () => {
+    const { target } = service({ ok: false, error: { code: 'CONFLICT', message: 'raced' } })
+    const patched = await target.entityPatch({ projectId: 'p', entity: 'feedback', entityId: 'FB-1', expectedRevision: 1, changes: '{"status":"closed"}' })
+    expect(lossless(patched)).toEqual([])
+    expect(patched.errorCode).toBe('CONFLICT')
+  })
+
+  it('keeps preview results lossless when the CLI reports no diff', async () => {
+    const { target } = service({ ok: true, entity: 'requirement', entityId: 'GW-REQ-001', wouldConflict: true, currentRevision: 9 })
+    const preview = await target.writePreview({ projectId: 'p', entity: 'requirement', entityId: 'GW-REQ-001', expectedRevision: 2, changes: '{"title":"新标题"}' })
+    expect(lossless(preview)).toEqual([])
+    expect(preview).toMatchObject({ wouldConflict: true, currentRevision: 9 })
+  })
+})

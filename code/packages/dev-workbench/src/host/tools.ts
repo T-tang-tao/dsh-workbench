@@ -66,6 +66,11 @@ const descriptors:Record<string,ToolDescriptor>={
   createProposal:{name:'dsh_dev_create_proposal',description:'输入projectId、title、description及可选module/kind/plan/impact/source/linkedRequirementIds/linkedFeedbackIds新建一条status: draft方案。只会新增草稿，不会修改active需求。'},
   updateProposal:{name:'dsh_dev_update_proposal',description:'输入projectId、proposalId、status（draft/accepted/implemented/rejected）及可选linkedRequirementIds回填关联需求；方案状态流转不通知覆盖率或质量门禁。'},
   reviseProposal:{name:'dsh_dev_revise_proposal',description:'输入projectId、proposalId及可选title/description/plan/impact修订方案正文，summary写修订说明；只在draft/accepted状态可用，implemented/rejected已冻结。module/kind/source与机器字段不可改，变化视为新方案。'},
+  requirementCreate:{name:'dsh_dev_requirement_create',description:'输入projectId、moduleId、title、priority、risk、description、acceptanceCriteria（字符串数组）新建一条draft需求并写入需求台账。台账写入的唯一入口是这些写工具，禁止用write/edit直接改requirements.yaml；新增条目一律status: draft，changes记录由写工具自动追加。返回新需求ID与revision；字段非法返回VALIDATION与detail.errors。'},
+  requirementUpdate:{name:'dsh_dev_requirement_update',description:'输入projectId、requirementId、expectedRevision及可选title/status/priority/risk/description或addAcceptanceCriteria（新增AC文案数组）按行级CAS改需求台账；可选idempotencyKey防重复写。必须带当前revision的expectedRevision：不一致返回CONFLICT，先调用dsh_dev_write_preview看最新内容再重试；FROZEN表示active需求的正文与AC正文不可改（只允许改status）；status不自行推进到active。禁止用write/edit直接改requirements.yaml。'},
+  entityPatch:{name:'dsh_dev_entity_patch',description:'输入projectId、entity（requirement/feedback/proposal/defect）、entityId、expectedRevision、changes（要改的字段对象，用JSON对象文本，例如{"title":"新标题","priority":"P1"}；键名与该实体字段一致）及可选idempotencyKey与force，按实体改台账字段。必须带expectedRevision做行级CAS；CONFLICT表示别人先改了，先调用dsh_dev_write_preview拿最新revision与差异再重试；FROZEN表示active需求正文不可改；相同idempotencyKey重试不会重复写。禁止用write/edit直接改台账文件。'},
+  writePreview:{name:'dsh_dev_write_preview',description:'输入projectId、entity、entityId、changes（JSON对象文本，同entity_patch）及可选expectedRevision，只读预演一次台账写入：返回wouldConflict、currentRevision、before/after和字段级diff，不落盘。CONFLICT后先用它确认最新内容，再把currentRevision当作expectedRevision重试写工具；正式写入前也可用它检查会改哪些字段。'},
+  validateEntity:{name:'dsh_dev_validate_entity',description:'输入projectId、entity及可选entityId与changes（JSON对象文本），只校验不落盘：返回ok与errors（每项含field/code/message）。新建实体或改字段前预检用；不通过时错误码VALIDATION，按errors里的字段路径修正后重试。'},
   artifact:{name:'dsh_dev_get_artifact',description:'输入projectId、runId及相对name读取单次运行证据，例如result.json、env-check.json或report.html。返回内容与类型；结合task/history核对归档完整性和失败原因。'},
 }
 /** 不暴露给 Agent 的端点：创建、登记、迁移与工作区清单写入必须走页面确认流程，令牌写入不得绕过确认；probeExecutable 只服务于页头「项目配置」保存前的解释器校验。每个远程端点要么有描述符，要么在此显式排除；漏掉任一项会让 registerTools 整体失败。 */
@@ -75,6 +80,76 @@ export function toolDescriptor(key:string):ToolDescriptor {
   if(AGENT_EXCLUDED.has(key))throw new Error(`Test workbench endpoint is not exposed as an Agent Tool: ${key}`)
   if(!descriptor)throw new Error(`Test workbench tool mapping is missing for endpoint: ${key}`)
   return descriptor
+}
+/** 写工具的错误码 → 固定下一步话术：模型只需要错误码、一句话原因和该做什么，不需要整段 CLI JSON。 */
+const nextStep:Record<string,string>={
+  CONFLICT:'先调用 dsh_dev_write_preview 取最新 revision 与差异，再用新 revision 重试本次写入。',
+  FROZEN:'active 需求的正文与 AC 正文已冻结，只能改 status；改正文要走需求变更流程。',
+  VALIDATION:'按 detail.errors 里的 field/code/message 修正请求后重试。',
+  REVISION_REQUIRED:'缺少 expectedRevision：先读取当前 revision（dsh_dev_write_preview 也会返回），再带上它重试。',
+  NOT_FOUND:'先用只读工具确认 projectId、entity 与 entityId 是否存在。',
+  LOCKED:'台账正被其他写入占用：稍后重试同一请求，带相同 idempotencyKey 可安全重放。',
+}
+type JsonObject=Record<string,unknown>
+const objectOf=(value:unknown):JsonObject=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as JsonObject:{}
+const textOf=(value:unknown):string=>typeof value==='string'?value.trim():''
+/** 结果里的自由结构（detail/errors/diff）是 JSON 文本，渲染前先解析；解析失败就当没有。 */
+function parsedOf(value:unknown):unknown {
+  if(typeof value!=='string'||value.trim()==='')return undefined
+  try { return JSON.parse(value) as unknown } catch { return undefined }
+}
+function entityLabel(value:JsonObject):string {
+  const id=textOf(value.entityId)
+  return `${textOf(value.entity)||'台账'}${id?` ${id}`:''}`
+}
+/** 从 detail.errors 或 diff 里取出字段名，最多 8 个，避免把整份差异倒给模型。 */
+function fieldList(value:unknown):string {
+  if(!Array.isArray(value))return ''
+  const names=value.map(item=>textOf(objectOf(item).field)).filter(Boolean)
+  return names.length===0?'':names.slice(0,8).join('、')+(names.length>8?' 等':'')
+}
+function failureText(value:JsonObject):string {
+  const code=textOf(value.errorCode)||'UNKNOWN'
+  const message=textOf(value.errorMessage)||'写入未成功'
+  const detail=objectOf(parsedOf(value.errorDetailJson))
+  const parts=[`${code}：${message}。`]
+  const current=typeof detail.currentRevision==='number'?String(detail.currentRevision):''
+  if(code==='CONFLICT'&&current)parts.push(`当前 revision ${current}，你手上的 expectedRevision 已过期。`)
+  const fields=code==='VALIDATION'?fieldList(detail.errors):''
+  if(fields)parts.push(`字段：${fields}。`)
+  parts.push(nextStep[code]??'按 message 修正请求后重试。')
+  return parts.join('')
+}
+/** 成功写入只回实体、revision 与是否重放；实体行可能很大，不回灌给模型。 */
+function writeText(value:JsonObject):string {
+  if(value.ok!==true)return failureText(value)
+  const revision=typeof value.revision==='number'?`revision ${value.revision}`:'已写入'
+  const replay=value.replayed===true?'（幂等重放：本次没有重复写入）':''
+  return `已写入 ${entityLabel(value)}（${revision}）${replay}。继续改动时用这次返回的 revision 作为 expectedRevision。`
+}
+function validationText(value:JsonObject):string {
+  if(value.ok!==true)return failureText(value)
+  const parsed=parsedOf(value.errorsJson)
+  const errors=Array.isArray(parsed)?parsed as unknown[]:[]
+  const fields=fieldList(errors)
+  if(errors.length===0)return `校验通过：${entityLabel(value)} 没有字段问题。`
+  return `校验发现 ${errors.length} 处问题${fields?`（${fields}）`:'（detail 见 errors）'}：按 field/code/message 修正后重试。`
+}
+function previewText(value:JsonObject):string {
+  if(value.ok!==true)return failureText(value)
+  const current=typeof value.currentRevision==='number'?`revision ${value.currentRevision}`:'未知 revision'
+  const fields=fieldList(parsedOf(value.diffJson))
+  const changes=fields?`将改动字段：${fields}。`:''
+  if(value.wouldConflict===true)return `会冲突：当前 ${current}，与你给的 expectedRevision 不一致。${changes}下一步：核对 before/after 差异后，用 expectedRevision=${typeof value.currentRevision==='number'?value.currentRevision:'当前版本'} 重试写入。`
+  return `不会冲突：当前 ${current}。${changes}下一步：用 expectedRevision=${typeof value.currentRevision==='number'?value.currentRevision:'当前版本'} 调用写工具写入。`
+}
+const renderers:Record<string,(value:JsonObject)=>string>={
+  requirementCreate:writeText,requirementUpdate:writeText,entityPatch:writeText,validateEntity:validationText,writePreview:previewText,
+}
+/** 工具结果文本：写工具给结构化摘要，其余端点仍回完整 JSON。 */
+export function renderToolResult(key:string,value:unknown):string {
+  const render=Object.hasOwn(renderers,key)?renderers[key]:undefined
+  return render?render(objectOf(value)):JSON.stringify(value,null,2)
 }
 /** Generated codecs are also the native Tools' argument and output contracts. */
 export async function registerTools(ctx:Context,service:TestWorkbench,packageRoot:string):Promise<()=>void> {
@@ -92,7 +167,7 @@ export async function registerTools(ctx:Context,service:TestWorkbench,packageRoo
     if(AGENT_EXCLUDED.has(key))continue
     const descriptor=toolDescriptor(key)
     const input=method.input({strict:true})
-    disposers.push(ctx.tools.register({...descriptor,parameters:input.jsonSchema as Record<string,unknown>,output:{schema:method.result.jsonSchema as JsonSchemaNode,render:(_args,value)=>[{type:'text',text:JSON.stringify(value,null,2)}]},async execute(args,exec){
+    disposers.push(ctx.tools.register({...descriptor,parameters:input.jsonSchema as Record<string,unknown>,output:{schema:method.result.jsonSchema as JsonSchemaNode,render:(_args,value)=>[{type:'text',text:renderToolResult(key,value)}]},async execute(args,exec){
       const parsed=input.create().parse(args) as Record<string,unknown>
       const values=method.parameters.map(p=>parsed[p.wire])
       if(method.cancellation)values.push(exec.signal)

@@ -251,21 +251,21 @@ export function buildAgentPrompt(context: AgentContext): string {
     // 方案审阅不写需求台账：这条「新增条目一律 status: draft」的写作规范只在真正写需求时出现，避免与只读审阅互相矛盾。
     // 开发任务拆解是只读派生：不注入「写 requirements.yaml」的写作规范，否则 Agent 会去建需求台账。
     context.preset === 'requirement-engineer' && !context.proposal && !context.devTasks
-      ? '先加载 requirement-writing Skill，再读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID。任务未指定目标模块时，由你按模块索引与需求意图判断归属并在草稿里说明依据，不要求用户先选模块。台账写 requirements.yaml，人读正文写目标模块 README.md，模块 ID 与目录用中文业务名，可用 / 分层（如 网关、项目管理/需求管理）；module_id 只用中文业务名与 /、不带数字前缀，目录为 docs/功能模块/<module_id 路径段> 且末段必须逐段等于 module_id；新增条目一律 status: draft，不得修改或删除 status: active 的需求，不得调整 traceability 阈值或伪造用例。每次写台账同步在 changes 追加一条记录，不改写历史记录。信息不足先问 3–5 个关键问题。完成后运行 dsh_dev_audit_project 与需求机检，errors 为空且无 FAIL 才报告完成，并列出新增/修改的 ID、状态与待确认项。评审结论只能由人给出。'
+      ? '先加载 requirement-writing Skill，再读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID。任务未指定目标模块时，由你按模块索引与需求意图判断归属并在草稿里说明依据，不要求用户先选模块。台账落盘一律调用 dsh_dev_requirement_create / dsh_dev_requirement_update（禁止用 write/edit 直接改 requirements.yaml），人读正文写目标模块 README.md，模块 ID 与目录用中文业务名，可用 / 分层（如 网关、项目管理/需求管理）；module_id 只用中文业务名与 /、不带数字前缀，目录为 docs/功能模块/<module_id 路径段> 且末段必须逐段等于 module_id；新增条目一律 status: draft，不得修改或删除 status: active 的需求，不得调整 traceability 阈值或伪造用例。改已有需求必须带 expectedRevision：返回 CONFLICT 说明别人先改了，先调用 dsh_dev_write_preview 取最新 revision 与差异再重试；返回 FROZEN 说明 active 需求正文与 AC 正文不可改（只能改 status）；每次写台账在 changes 追加一条记录由写工具自动完成，不改写历史记录。信息不足先问 3–5 个关键问题。完成后运行 dsh_dev_audit_project 与需求机检，errors 为空且无 FAIL 才报告完成，并列出新增/修改的 ID、状态与待确认项。评审结论只能由人给出。'
       : '',
     context.preset === 'requirement-engineer' && context.proposal
       ? '本轮只做方案审阅：先加载 requirement-writing Skill，再读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID；然后读目标模块 README、现有需求与关联反馈，判定新增模块还是迭代现有模块并给出依据；再产出实施计划（目标、非目标、步骤、依赖、风险、验收要点）和影响范围（受影响模块、需求、功能用例、自动化资产）。第一轮只把方案草稿输出到对话，用户确认后才调用 dsh_dev_create_proposal 落盘为 status: draft，并回填关联需求与反馈；不得修改 active 需求、不得伪造用例、不得调整阈值。'
       : context.preset === 'requirement-engineer' && !context.devTasks
-      ? '第一轮只把需求草稿（八段正文 + AC 草案 + 待确认问题）输出到对话，等用户确认后再写文件；用户已明确「直接落盘」时才可跳过等待。'
+      ? '第一轮只把需求草稿（八段正文 + AC 草案 + 待确认问题）输出到对话，等用户确认后再落盘：需求台账调用 dsh_dev_requirement_create / dsh_dev_requirement_update，禁止用 write/edit 直接改 requirements.yaml；用户已明确「直接落盘」时才可跳过等待。'
       : '',
     context.preset === 'requirement-engineer' && context.moduleAction
-      ? '本轮只做模块维护：先给模块结构/迁移方案，用户确认后再改文件；保留需求 ID 与 active 正文，新增需求一律 draft。'
+      ? '本轮只做模块维护：先给模块结构/迁移方案，用户确认后再改模块索引与目录；需求条目与台账落盘一律走 dsh_dev_requirement_create / dsh_dev_requirement_update，禁止用 write/edit 直接改 requirements.yaml；保留需求 ID 与 active 正文，新增需求一律 draft。'
       : '',
     context.preset === 'requirement-engineer' && context.mode === 'activate'
-      ? '本轮只做评审落盘与状态启用：把评审结论登记到目标模块 README 的评审表（需求 ID / 评审人 / 日期 / 结论 / 依据 / 遗留项），把 requirements.yaml 对应需求 status 改为 active 并在 changes 追加 activated；结论为退回时保持 draft 并追加 returned。不得修改需求正文与 AC，不得改动其他需求。完成后运行审计与需求机检，errors 为空且 0 FAIL 才能报告完成。'
+      ? '本轮只做评审落盘与状态启用：把评审结论登记到目标模块 README 的评审表（需求 ID / 评审人 / 日期 / 结论 / 依据 / 遗留项），把 requirements.yaml 对应需求 status 改为 active 必须调用 dsh_dev_requirement_update（带当前 expectedRevision）：返回 CONFLICT 先调用 dsh_dev_write_preview 取最新 revision 后重试，返回 FROZEN 说明不能改正文；changes 记录由写工具自动追加 activated 或 returned；结论为退回时只把 status 保持 draft，不写正文。不得修改需求正文与 AC，不得改动其他需求。完成后运行审计与需求机检，errors 为空且 0 FAIL 才能报告完成。'
       : '',
     context.preset === 'requirement-engineer' && context.batchRequirements?.length
-      ? '本轮批量起草需求：逐条保留用户原意，第一轮只输出草稿，确认后再落盘；不得合并条目或改写意图。'
+      ? '本轮批量起草需求：逐条保留用户原意，第一轮只输出草稿，确认后逐条调用 dsh_dev_requirement_create 落盘（禁止用 write/edit 直接改 requirements.yaml）；不得合并条目或改写意图。'
       : '',
     // 开发任务拆解是只读派生：收尾段不能要求它报告「需求 ID / 状态变更」，否则会诱导它去写需求台账。
     context.preset === 'requirement-engineer' && context.devTasks

@@ -488,6 +488,70 @@ export interface ProjectInitResult {
   registered: boolean
 }
 
+/**
+ * 台账自由字段：写工具的 changes、row 与 detail 形状随实体而定，无法用可渲染成 JSON Schema 的
+ * 静态类型表达（Remote 边界不接受递归 JSON 值），因此与 ProjectWrite.json 一样以 JSON 文本透传，
+ * 由 Host 解析后交给 Python 写协议；写协议只收对象，Host 会拒绝数组与标量。
+ */
+export type JsonPayload = string
+/** 台账写工具：新建需求。台账写入唯一入口是 Python runtime 的写协议，Host 只转发不直接写文件。 */
+export interface RequirementCreate {
+  projectId: string; moduleId: string; title: string; priority: string; risk: string
+  description: string; acceptanceCriteria: string[]
+}
+/** 台账写工具：改需求。expectedRevision 用于行级 CAS；active 需求的正文与 AC 正文冻结，只允许改 status。 */
+export interface RequirementUpdate {
+  projectId: string; requirementId: string; expectedRevision: number
+  title?: string; status?: string; priority?: string; risk?: string; description?: string
+  addAcceptanceCriteria?: string[]; idempotencyKey?: string
+}
+/** 台账写工具：按实体改任意字段；changes 是 JSON 对象文本（如 `{"title":"新标题"}`），字段集随实体而定，由 Python 侧校验。 */
+export interface EntityPatch {
+  projectId: string; entity: string; entityId: string; expectedRevision: number
+  changes: JsonPayload; idempotencyKey?: string; force?: boolean
+}
+/** 台账写工具：只读预演，用来在 CONFLICT 后拿最新内容与差异；不落盘。 */
+export interface WritePreviewRequest {
+  projectId: string; entity: string; entityId: string; changes: JsonPayload; expectedRevision?: number
+}
+/** 台账写工具：只校验不落盘。 */
+export interface EntityValidationRequest {
+  projectId: string; entity: string; entityId?: string; changes?: JsonPayload
+}
+/**
+ * 写工具的统一返回：CLI 以 exit 0 返回 `ok:false`，所以失败不是异常而是这个结构。
+ * errorCode/errorMessage/errorDetailJson 原样带出 CLI 的 error.code/message/detail。
+ * rowJson 与 errorsJson 是 CLI 的 row / errors（validate-entity）序列化后的 JSON 文本。
+ */
+export interface EntityWriteResult {
+  ok: boolean
+  entity?: string
+  entityId?: string
+  revision?: number
+  replayed?: boolean
+  /** 写入后的实体行（JSON 对象文本），字段随实体而定。 */
+  rowJson?: string
+  /** validate-entity 的校验错误列表（JSON 数组文本）。 */
+  errorsJson?: string
+  errorCode?: string
+  errorMessage?: string
+  errorDetailJson?: string
+}
+/** write-preview 的返回：wouldConflict 为真时先看 currentRevision 与 diff（JSON 文本），再决定是否重试。 */
+export interface WritePreviewResult {
+  ok: boolean
+  entity?: string
+  entityId?: string
+  wouldConflict?: boolean
+  currentRevision?: number
+  beforeJson?: string
+  afterJson?: string
+  diffJson?: string
+  errorCode?: string
+  errorMessage?: string
+  errorDetailJson?: string
+}
+
 export interface ProjectInitInspectRequest { workspaceRoot: string; sourcePath?: string; initId?: string }
 export interface ProjectInitPrepareRequest { workspaceRoot: string; initId?: string; expectedRevision?: string; draft: ProjectInitDraftPatch & { mode: ProjectInitMode } }
 export interface ProjectInitExecuteRequest { workspaceRoot: string; initId: string; planDigest: string; expectedRevision: string; idempotencyKey: string }
