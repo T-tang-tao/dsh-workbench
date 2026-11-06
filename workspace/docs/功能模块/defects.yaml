@@ -3,7 +3,7 @@ defects:
   title: 19 条规划态自动化用例指向不存在的 REST 路由
   module_id: 测试
   severity: medium
-  status: open
+  status: closed
   requirement_ids: []
   case_ids: []
   discovered_in: null
@@ -15,7 +15,8 @@ defects:
   - workspace/automation/api-cases.yaml（19 条 reviewed=false 的 DOCUMENT_AGENT_API_*）
   - 工作区问题反馈 FB-20261102-001
   external_url: ''
-  regression_case_ids: []
+  regression_case_ids:
+  - DEV_WORKBENCH_automation_planned_18
   created: '2026-11-02'
 - defect_id: DFT-20261102-002
   title: 缺陷状态与严重程度徽标显示英文原值，与筛选下拉口径不一致

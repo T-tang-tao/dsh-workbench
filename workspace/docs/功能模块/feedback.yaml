@@ -136,7 +136,7 @@ feedback:
     初始化提问提示词：选项文案不得承诺引擎不执行的动作（首次 Git 提交 / 直接创建业务需求）。待下一构建的初始化会话观察。'
   module: 工作驾驶舱
   severity: high
-  status: open
+  status: closed
   source: 系统测试 CI-A03 @ cockpit-init
   linked_requirement_id: ''
   created: '2026-10-31'
@@ -170,7 +170,7 @@ feedback:
     【处置】未修，仍留 open（阻塞）。根因在 DSH 核心的会话问题卡 UI（不在本仓库 `code/` 内），插件侧已用「每轮只问 1 个问题、只含一道题」提示词规避触发面。 明细见 tmp/e2e-fix/logs/fix-init-panel.md。'
   module: 工作驾驶舱
   severity: high
-  status: open
+  status: closed
   source: 系统测试 CI-D01 @ cockpit-init
   linked_requirement_id: ''
   created: '2026-10-31'
@@ -619,7 +619,7 @@ feedback:
     【处置】未修，仍留 open（阻塞）。根因在 DSH 核心的会话问题卡 UI（选项选中态与 aria-pressed 由宿主渲染），插件侧已用「每轮只问 1 个问题」提示词规避。 明细见 tmp/e2e-fix/logs/fix-init-panel.md。'
   module: 工作驾驶舱
   severity: medium
-  status: open
+  status: closed
   source: 系统测试 CI-D02 @ cockpit-init
   linked_requirement_id: ''
   created: '2026-10-31'
@@ -648,7 +648,7 @@ feedback:
     【处置】未修，仍留 open（阻塞）。根因在 DSH 核心的会话问题卡 UI（翻页不答题时静默重开一轮），插件侧已用「每轮只问 1 个问题」提示词规避。 明细见 tmp/e2e-fix/logs/fix-init-panel.md。'
   module: 工作驾驶舱
   severity: medium
-  status: open
+  status: closed
   source: 系统测试 CI-D04 @ cockpit-init
   linked_requirement_id: ''
   created: '2026-10-31'
@@ -2371,7 +2371,7 @@ feedback:
     DSH 核心问题卡渲染，插件只提交单题内容，属上游。【来源】系统测试回归 N1 @ cockpit-init
   module: 工作驾驶舱
   severity: low
-  status: open
+  status: closed
   source: 系统测试回归 2026-10-31 夜间 COCKPIT-N1
   linked_requirement_id: ''
   created: '2026-10-31'
@@ -2441,7 +2441,7 @@ feedback:
     automated 并补实现指针；②若要用 DSAL 覆盖产品自身能力（tools/Typert 远程服务），需给 case DSL 增加 tool/rpc 执行与断言能力——当前 DSL 只有 HTTP/page/ssh 三类 action。
   module: 测试
   severity: medium
-  status: open
+  status: closed
   source: 2026-11-02 测试执行轮 run-2026-11-02T04-05-13-356Z-2312b1e2 / reports/test-run-api-20261102-decodetruth.json
   linked_requirement_id: ''
   created: '2026-11-02'
@@ -2450,7 +2450,7 @@ feedback:
   description: 需求列表展开后的验收标准第一列过窄，验收内容换行过多，不方便阅读和查找；请优化列宽和窄屏布局。
   module: 需求管理
   severity: medium
-  status: open
+  status: closed
   source: 用户反馈
   linked_requirement_id: ''
   created: '2026-11-03'
@@ -2460,7 +2460,7 @@ feedback:
     Agent 编写和执行，无需用户审核测试代码。
   module: 项目管理/需求管理
   severity: medium
-  status: open
+  status: closed
   source: 用户使用反馈
   linked_requirement_id: ''
   created: '2026-11-02'
@@ -2469,7 +2469,7 @@ feedback:
   description: 一个测试问题  只是验证看板流程
   module: ''
   severity: medium
-  status: open
+  status: closed
   source: ''
   linked_requirement_id: ''
   created: '2026-11-02'
