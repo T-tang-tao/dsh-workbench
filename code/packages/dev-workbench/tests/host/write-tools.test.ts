@@ -111,6 +111,12 @@ describe('ledger write tool text', () => {
     expect(validation).toContain('detail.errors')
   })
 
+  it('renders the per-field error code so unknown_field and invalid_type are distinguishable', () => {
+    const text = renderToolResult('entityPatch', { ok: false, errorCode: 'VALIDATION', errorMessage: 'requirement 写入字段不合法', errorDetailJson: JSON.stringify({ errors: [{ field: 'not_a_field', code: 'unknown_field', message: '不支持写入字段' }, { field: 'title', code: 'invalid_type', message: '应为字符串' }] }) })
+    expect(text).toContain('not_a_field（unknown_field）')
+    expect(text).toContain('title（invalid_type）')
+  })
+
   it('summarizes a successful write instead of dumping the CLI JSON', () => {
     const text = renderToolResult('requirementCreate', { ok: true, entity: 'requirement', entityId: 'GW-REQ-001', revision: 1, replayed: false, rowJson: JSON.stringify({ requirement_id: 'GW-REQ-001', title: '很长的正文'.repeat(50) }) })
     expect(text).toContain('GW-REQ-001')

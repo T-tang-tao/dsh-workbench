@@ -819,12 +819,18 @@ def test_proposal_cli_returns_consistent_projected_rows(asset_project):
     assert created["plan"] == "Initial development plan"
     assert created["linkedFeedbackIds"] == [] and created["revisions"] == []
     assert created["source"] == "docs/功能模块/proposals.yaml"
-    assert call("proposals")["proposals"] == [created]
+    # 写操作返回带 ok 标记的统一信封，未传 expectedRevision 时另带 warnings；读取投影不带信封字段。
+    envelope = {"ok", "warnings"}
+
+    def row_of(value):
+        return {key: item for key, item in value.items() if key not in envelope}
+
+    assert call("proposals")["proposals"] == [row_of(created)]
     revised = call("revise-proposal", {"proposalId": created["id"], "plan": "Step one", "summary": "Expand plan"})
     assert revised["revisions"][0]["fields"] == ["plan"]
     updated = call("update-proposal", {"proposalId": created["id"], "status": "accepted"})
     assert updated["status"] == "accepted" and updated["plan"] == "Step one"
-    assert call("proposals")["proposals"] == [updated]
+    assert call("proposals")["proposals"] == [row_of(updated)]
     stored = yaml.safe_load((project / "docs/功能模块/proposals.yaml").read_text(encoding="utf-8"))["proposals"][0]
     assert stored["proposal_id"] == created["id"] and "id" not in stored
     assert stored["plan"] == "Step one" and stored["linked_requirement_ids"] == ["DEMO-AUTH-001"]

@@ -222,6 +222,7 @@ def revise_proposal(
     *,
     actor: str = "agent:dsh",
     tool: str = "dsh_dev_revise_proposal",
+    expected_revision: int | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """修订方案正文（title/description/plan/impact），追加字段级修订记录。
@@ -231,12 +232,22 @@ def revise_proposal(
     """
     path = proposals_ledger_path(project)
     with write_lock(project):
+        from .io import WriteError
+
         data = load_data(path, {"proposals": []}) or {"proposals": []}
         items = data.get("proposals") or []
         if not isinstance(items, list):
             raise KeyError(proposal_id)
         target = _find_proposal(items, proposal_id)
         status = str(target.get("status") or "")
+        if expected_revision is not None:
+            current_revision = _revision_of(target)
+            if int(expected_revision) != current_revision:
+                raise WriteError(
+                    "CONFLICT",
+                    f"revision 冲突：当前 {current_revision}，请求 {expected_revision}",
+                    {"currentRevision": current_revision, "expectedRevision": int(expected_revision), "entityId": proposal_id},
+                )
         if status not in EDITABLE_STATUSES:
             raise ValueError(f"状态 {status or '未填写'} 的方案不可修订正文：只有 draft/accepted 可改")
         changes: dict[str, str] = {}

@@ -360,6 +360,62 @@ def _retrying_lease(workspace, project_id):
         return
 
 
+def _ledger_actor(args, payload: dict) -> str:
+    """写者标识：``--actor`` → ``payload.actor`` → ``agent:dsh``。"""
+
+    return str(getattr(args, "actor", "") or payload.get("actor") or "agent:dsh").strip() or "agent:dsh"
+
+
+def _ledger_idempotency(payload: dict) -> str | None:
+    value = payload.get("idempotencyKey")
+    return str(value) if value else None
+
+
+def _ledger_revision(payload: dict):
+    """期望 revision：没传返回 None（不校验并发），传了必须是非负整数。"""
+
+    if "expectedRevision" not in payload:
+        return None
+    value = payload.get("expectedRevision")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        from workbench.io import WriteError
+
+        raise WriteError(
+            "VALIDATION",
+            f"expectedRevision 必须是非负整数，收到 {value!r}",
+            {"field": "expectedRevision", "value": value},
+        )
+    return value
+
+
+def _ledger_cas_warning(payload: dict) -> dict:
+    """没带 expectedRevision 的覆盖式更新要显式提示，避免静默覆盖。"""
+
+    if "expectedRevision" in payload:
+        return {}
+    return {"warnings": ["未提供 expectedRevision：本次覆盖没有并发校验，可能覆盖他人的改动"]}
+
+
+def _ledger_write(entity: str, call):
+    """旧台账写操作统一信封：成功补 ``ok``，ValueError/KeyError 转可分类错误码。
+
+    这些 operation（反馈/缺陷/方案）早于写协议，返回值是裸条目、错误是
+    ``{"errors": [...]}``；Agent 无法按错误码分支。这里统一成与写协议一致的
+    ``{"ok": true, **row}`` / ``WriteError`` 形态，不改变条目字段。
+    """
+    from workbench.io import WriteError
+
+    try:
+        row = call()
+    except WriteError:
+        raise
+    except KeyError as error:
+        raise WriteError("NOT_FOUND", f"{entity} 不存在：{error}", {"entity": entity}) from None
+    except ValueError as error:
+        raise WriteError("VALIDATION", str(error), {"entity": entity}) from None
+    return {**row, "ok": True} if isinstance(row, dict) else row
+
+
 def _write_protocol_result(operation: str, payload: dict, context, actor: str = "") -> dict:
     """执行写协议 operation；WriteError 统一转成 ``{"ok": false, ...}``。"""
     from workbench import writes
@@ -459,12 +515,8 @@ def dispatch(args, argv):
     writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)
     if not writes_or_executes:
         return dispatch_project(args, argv, workspace, payload, context)
-    from dev_workbench.projects import project_lease
-    if args.operation in WRITE_PROTOCOL_OPERATIONS:
-        with _retrying_lease(workspace, context.project_id):
-            context = resolve_project(project=args.project, workspace=workspace)
-            return dispatch_project(args, argv, workspace, payload, context)
-    with project_lease(workspace, context.project_id):
+    from dev_workbench.projects import project_lease  # noqa: F401  (保留导出给测试)
+    with _retrying_lease(workspace, context.project_id):
         # Removal can win the race between initial lookup and acquiring the
         # lease. Re-read registration before importing or running project code.
         context = resolve_project(project=args.project, workspace=workspace)
@@ -517,26 +569,83 @@ def dispatch_project(args, argv, workspace, payload, context):
         from workbench.feedback import list_feedback, create_feedback, update_feedback_status
         if args.operation == "feedback":
             return {"feedback": list_feedback(context.project_dir)}, 0
+        actor = _ledger_actor(args, payload)
         if args.operation == "create-feedback":
-            return create_feedback(context.project_dir, payload), 0
-        return update_feedback_status(context.project_dir, payload.get("feedbackId", ""), payload.get("status", ""), payload.get("linkedRequirementId")), 0
+            return _ledger_write("feedback", lambda: create_feedback(
+                context.project_dir,
+                payload,
+                actor=actor,
+                idempotency_key=_ledger_idempotency(payload),
+            )), 0
+        return {
+            **_ledger_write("feedback", lambda: update_feedback_status(
+                context.project_dir,
+                payload.get("feedbackId", ""),
+                payload.get("status", ""),
+                payload.get("linkedRequirementId"),
+                actor=actor,
+                expected_revision=_ledger_revision(payload),
+                idempotency_key=_ledger_idempotency(payload),
+            )),
+            **_ledger_cas_warning(payload),
+        }, 0
     if args.operation in {"proposals", "create-proposal", "update-proposal", "revise-proposal"}:
         from dev_workbench.assets import proposal_view
         from workbench.proposals import list_proposals, create_proposal, update_proposal_status, revise_proposal
         if args.operation == "proposals":
             return {"proposals": [proposal_view(item, context.project_dir) for item in list_proposals(context.project_dir)]}, 0
+        actor = _ledger_actor(args, payload)
         if args.operation == "create-proposal":
-            row = create_proposal(context.project_dir, payload)
-        elif args.operation == "revise-proposal":
-            row = revise_proposal(context.project_dir, payload.get("proposalId", ""), payload, payload.get("summary", ""))
+            row = _ledger_write("proposal", lambda: create_proposal(
+                context.project_dir,
+                payload,
+                actor=actor,
+                idempotency_key=_ledger_idempotency(payload),
+            ))
+            return {**proposal_view(row, context.project_dir), "ok": True}, 0
+        if args.operation == "revise-proposal":
+            row = _ledger_write("proposal", lambda: revise_proposal(
+                context.project_dir,
+                payload.get("proposalId", ""),
+                payload,
+                payload.get("summary", ""),
+                actor=actor,
+                expected_revision=_ledger_revision(payload),
+                idempotency_key=_ledger_idempotency(payload),
+            ))
         else:
-            row = update_proposal_status(context.project_dir, payload.get("proposalId", ""), payload.get("status", ""), payload.get("linkedRequirementIds"))
-        return proposal_view(row, context.project_dir), 0
+            row = _ledger_write("proposal", lambda: update_proposal_status(
+                context.project_dir,
+                payload.get("proposalId", ""),
+                payload.get("status", ""),
+                payload.get("linkedRequirementIds"),
+                actor=actor,
+                expected_revision=_ledger_revision(payload),
+                idempotency_key=_ledger_idempotency(payload),
+            ))
+        return {**proposal_view(row, context.project_dir), "ok": True, **_ledger_cas_warning(payload)}, 0
     if args.operation in {"create-defect", "update-defect"}:
         from workbench.defects import create_defect, update_defect_status
+        actor = _ledger_actor(args, payload)
         if args.operation == "create-defect":
-            return create_defect(context.project_dir, payload), 0
-        return update_defect_status(context.project_dir, payload.get("defectId", ""), payload.get("status", ""), payload.get("regressionCaseIds")), 0
+            return _ledger_write("defect", lambda: create_defect(
+                context.project_dir,
+                payload,
+                actor=actor,
+                idempotency_key=_ledger_idempotency(payload),
+            )), 0
+        return {
+            **_ledger_write("defect", lambda: update_defect_status(
+                context.project_dir,
+                payload.get("defectId", ""),
+                payload.get("status", ""),
+                payload.get("regressionCaseIds"),
+                actor=actor,
+                expected_revision=_ledger_revision(payload),
+                idempotency_key=_ledger_idempotency(payload),
+            )),
+            **_ledger_cas_warning(payload),
+        }, 0
     if args.operation == "functional-review":
         from dev_workbench.overview import review_functional
         return review_functional(context, payload.get("caseIds"), payload.get("reviewed")), 0

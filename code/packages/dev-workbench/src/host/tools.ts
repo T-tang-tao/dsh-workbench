@@ -102,10 +102,18 @@ function entityLabel(value:JsonObject):string {
   const id=textOf(value.entityId)
   return `${textOf(value.entity)||'台账'}${id?` ${id}`:''}`
 }
-/** 从 detail.errors 或 diff 里取出字段名，最多 8 个，避免把整份差异倒给模型。 */
-function fieldList(value:unknown):string {
+/** 从 detail.errors 或 diff 里取出字段名，最多 8 个，避免把整份差异倒给模型。
+ *  withCode=true 时渲染成「字段（错误码）」，让模型能区分 unknown_field / invalid_type。 */
+function fieldList(value:unknown,withCode=false):string {
   if(!Array.isArray(value))return ''
-  const names=value.map(item=>textOf(objectOf(item).field)).filter(Boolean)
+  const names=value
+    .map(item=>{
+      const row=objectOf(item)
+      const field=textOf(row.field)
+      const code=textOf(row.code)
+      return field&&withCode&&code?`${field}（${code}）`:field
+    })
+    .filter(Boolean)
   return names.length===0?'':names.slice(0,8).join('、')+(names.length>8?' 等':'')
 }
 function failureText(value:JsonObject):string {
@@ -115,7 +123,7 @@ function failureText(value:JsonObject):string {
   const parts=[`${code}：${message}。`]
   const current=typeof detail.currentRevision==='number'?String(detail.currentRevision):''
   if(code==='CONFLICT'&&current)parts.push(`当前 revision ${current}，你手上的 expectedRevision 已过期。`)
-  const fields=code==='VALIDATION'?fieldList(detail.errors):''
+  const fields=code==='VALIDATION'?fieldList(detail.errors,true):''
   if(fields)parts.push(`字段：${fields}。`)
   parts.push(nextStep[code]??'按 message 修正请求后重试。')
   return parts.join('')
