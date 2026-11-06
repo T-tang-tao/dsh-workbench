@@ -178,6 +178,17 @@ frontmatter 契约：`title / type: product-document / doc_id / module_id / stat
 
 原始输出存 `.json`（`workspace/reports/需求机检/<subject>-<YYYYMMDDTHHMMSSZ>.json`），同目录 `.md` 只写**结论摘要**（不超过 20 行），不把 JSON 整段粘进代码块。这是唯一必须从 md 拆出去的归档类型。
 
+已落地（P1b）：`code/tools/lint-requirements.py` 支持三种输出方式，退出码语义不变（有 FAIL 为 1）：
+
+```text
+python code/tools/lint-requirements.py <项目目录>                      # 人读文本（默认，保持原样）
+python code/tools/lint-requirements.py <项目目录> --json               # 机器读：schema_version/tool/generated_at/project/summary/failures/warnings
+python code/tools/lint-requirements.py <项目目录> --report-dir <目录> --subject <名称>
+                                                                      # 落 <目录>/<名称>-<ts>.json + <名称>-<ts>.md（摘要 ≤20 行）
+```
+
+约束：stdout 统一 UTF-8（调用 `sys.stdout.reconfigure`），不看终端代码页；摘要 md 不出现 ``` 代码块、不复制 JSON；文件名时间戳取 UTC `<YYYYMMDDTHHMMSSZ>`，与 run 目录口径一致。
+
 ### 5.9 任务编排（SuperAgent 20 表）
 
 按用途分四组，迁 SQLite 后同库不同前缀表：

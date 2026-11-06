@@ -6,11 +6,19 @@
 
 用法：
     python tools/lint-requirements.py <项目目录>
+    python tools/lint-requirements.py <项目目录> --json
+    python tools/lint-requirements.py <项目目录> --report-dir <报告目录> [--subject <名称>]
+
+--json 只输出机器可读结果；--report-dir 额外落两份文件：
+    <目录>/<subject>-<YYYYMMDDTHHMMSSZ>.json  机检原始结果（完整 FAIL/WARN）
+    <目录>/<subject>-<YYYYMMDDTHHMMSSZ>.md    结论摘要（不超过 20 行，不贴 JSON）
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
@@ -97,11 +105,94 @@ def _check_changes(data: dict, requirement_ids: set[str], report: "Report") -> N
             report.warn("R11", f"changes 第 {index} 条缺少 summary")
 
 
+def _parse_args(argv: list[str]) -> tuple[Path, bool, Path | None, str, int]:
+    """解析「项目目录 + 可选 --json / --report-dir / --subject」；不认识的位置参数返回错误码。"""
+    positional: list[str] = []
+    as_json = False
+    report_dir: Path | None = None
+    subject = "需求机检"
+    index = 1
+    while index < len(argv):
+        item = argv[index]
+        if item == "--json":
+            as_json = True
+        elif item == "--report-dir" and index + 1 < len(argv):
+            report_dir = Path(argv[index + 1])
+            index += 1
+        elif item == "--subject" and index + 1 < len(argv):
+            subject = argv[index + 1].strip() or subject
+            index += 1
+        elif item.startswith("-"):
+            return Path("."), as_json, report_dir, subject, 2
+        else:
+            positional.append(item)
+        index += 1
+    if len(positional) != 1:
+        return Path("."), as_json, report_dir, subject, 2
+    return Path(positional[0]).resolve(), as_json, report_dir, subject, 0
+
+
+def _payload(project: Path, manifest: dict, report: "Report", acceptance_count: int, modules_count: int) -> dict:
+    """机检结果的机器可读形状：结论、计数、逐条 FAIL/WARN，不含人读叙述。"""
+    identity = str(((manifest.get("project") or {}).get("id")) or "").strip()
+    return {
+        "schema_version": 1,
+        "tool": "lint-requirements",
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "project": {"id": identity, "path": project.as_posix()},
+        "summary": {
+            "requirements": report.checks,
+            "acceptance_criteria": acceptance_count,
+            "modules": modules_count,
+            "failures": len(report.failures),
+            "warnings": len(report.warnings),
+        },
+        "failures": list(report.failures),
+        "warnings": list(report.warnings),
+    }
+
+
+def _write_report(directory: Path, subject: str, payload: dict) -> tuple[Path, Path]:
+    """落原始 JSON + ≤20 行摘要 md；返回 (json, md)。"""
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    base = directory / f"{subject}-{stamp}"
+    json_path = base.with_name(base.name + ".json")
+    md_path = base.with_name(base.name + ".md")
+    json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=False) + "\n", encoding="utf-8")
+    summary = payload["summary"]
+    status = "PASS" if not summary["failures"] else "FAIL"
+    lines = [
+        f"# 需求机检摘要 · {status}",
+        "",
+        f"- 生成时间：{payload['generated_at']}",
+        f"- 项目：{payload['project']['id'] or '(未命名)'}",
+        f"- 需求 {summary['requirements']} 条 / AC {summary['acceptance_criteria']} 条 / 模块 {summary['modules']} 个",
+        f"- FAIL {summary['failures']} 条，WARN {summary['warnings']} 条",
+        f"- 原始结果：{json_path.name}",
+    ]
+    if payload["failures"]:
+        lines.append("")
+        lines.append("## FAIL（前 10 条）")
+        lines.extend(f"- {message}" for message in payload["failures"][:10])
+    if payload["warnings"]:
+        lines.append("")
+        lines.append("## WARN（前 5 条）")
+        lines.extend(f"- {message}" for message in payload["warnings"][:5])
+    md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return json_path, md_path
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
+    # 机器输出必须与终端代码页无关：中文 Windows 默认 cp936，管道里会直接崩。
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except (AttributeError, OSError):
+        pass
+    project, as_json, report_dir, subject, status = _parse_args(argv)
+    if status != 0:
         print(__doc__)
-        return 2
-    project = Path(argv[1]).resolve()
+        return status
     if not (project / "TEST_PROJECT.yaml").is_file():
         raise SystemExit(f"TEST_PROJECT.yaml not found in {project}")
     manifest = yaml.safe_load((project / "TEST_PROJECT.yaml").read_text(encoding="utf-8")) or {}
@@ -264,13 +355,23 @@ def main(argv: list[str]) -> int:
         if not isinstance(statuses, list) or any(item not in allowed for item in statuses):
             report.fail("R1", f"traceability.coverage_statuses 非法: {statuses!r}")
 
-    print(f"lint-requirements: {report.checks} requirements, "
-          f"{len(seen_ac)} ACs, {len(declared)} modules; "
-          f"{len(report.failures)} FAIL, {len(report.warnings)} WARN")
-    for message in report.failures:
-        print(f"FAIL {message}")
-    for message in report.warnings:
-        print(f"WARN {message}")
+    payload = _payload(project, manifest, report, len(seen_ac), len(declared))
+    if report_dir is not None:
+        json_path, md_path = _write_report(report_dir, subject, payload)
+        payload["report"] = {"json": json_path.as_posix(), "summary": md_path.as_posix()}
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f"lint-requirements: {report.checks} requirements, "
+              f"{len(seen_ac)} ACs, {len(declared)} modules; "
+              f"{len(report.failures)} FAIL, {len(report.warnings)} WARN")
+        for message in report.failures:
+            print(f"FAIL {message}")
+        for message in report.warnings:
+            print(f"WARN {message}")
+        if report_dir is not None:
+            print(f"report: {payload['report']['json']}")
+            print(f"summary: {payload['report']['summary']}")
     return 1 if report.failures else 0
 
 

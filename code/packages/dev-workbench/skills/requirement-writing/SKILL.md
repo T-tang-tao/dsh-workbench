@@ -157,7 +157,8 @@ description: Use when writing, reviewing or revising product requirements and ac
 1. 审计 `errors` 为空：优先调用 `dsh_dev_audit_project` 工具；在仓库检出环境下也可运行
    `python code/packages/dev-workbench/runtime/cli.py audit --workspace <工作区> --project <项目> --json`。
 2. 需求机检无 FAIL：`python code/tools/lint-requirements.py <项目目录>`
-   （该脚本在源码仓库里，不在 profile 安装包中；找不到时说明原因，不要伪造"机检通过"）。
+   需要留档时加 `--report-dir workspace/reports/需求机检 --subject <主题>`：脚本会落原始 `.json` 与 ≤20 行摘要 `.md`，不要把 JSON 整段粘进 md；
+   该脚本在源码仓库里，不在 profile 安装包中，找不到时说明原因，不要假装"机检通过"。
 3. 模块 README 已同步正文与评审表。
 4. `requirements.yaml` 的 `changes` 已追加本次记录。
 5. 向用户报告：新增/修改了哪些 ID、状态是什么、还有哪些待确认项。
