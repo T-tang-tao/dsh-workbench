@@ -6,7 +6,7 @@ status: active
 
 # 开发工作台工程架构
 
-本文是开发者和开发 Agent 的代码导航，不替代[功能规格](modules/workbench.md)。业务规则与实现不一致时按项目规则停止并报告；历史实施记录见[实施进度](implementation-progress.md)。
+本文是开发者和开发 Agent 的代码导航，不替代[功能规格](modules/workbench.md)。完整文档入口见[文档地图](README.md)。业务规则与实现不一致时按项目规则停止并报告；历史实施记录见[实施进度](implementation-progress.md)。
 
 ## 项目边界
 
