@@ -26,7 +26,7 @@ flowchart TD
 
 ## SuperAgent 架构
 
-SuperAgent 负责把主控会话中的目标转成可跟踪任务，由编排层调度 Worker 执行，并通过评估、决策与人工审批形成闭环。首期边界为单 Worker、阶段串行。
+SuperAgent 负责把主控会话中的目标转成可跟踪任务，由编排层调度 Worker 执行，并通过评估、决策与人工审批形成闭环。支持 Worker 槽位排队、执行重试和消息持久投递；首期边界为单 Worker、阶段串行。
 
 ![SuperAgent 架构与任务流转](code/docs/images/dsh-superagent-architecture-zh.svg)
 
