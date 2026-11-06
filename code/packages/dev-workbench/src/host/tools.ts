@@ -159,13 +159,17 @@ function writeText(value:JsonObject):string {
   const notes=warningNotes(value)
   return notes.length===0?base:`${base}\n注意：${notes.join('；')}`
 }
+/** 校验结果：errors 是顶层数组、没有 errorCode 信封，不能走 failureText，否则会渲染成 UNKNOWN。 */
 function validationText(value:JsonObject):string {
-  if(value.ok!==true)return failureText(value)
   const parsed=parsedOf(value.errorsJson)
   const errors=Array.isArray(parsed)?parsed as unknown[]:[]
-  const fields=fieldList(errors)
-  if(errors.length===0)return `校验通过：${entityLabel(value)} 没有字段问题。`
-  return `校验发现 ${errors.length} 处问题${fields?`（${fields}）`:'（detail 见 errors）'}：按 field/code/message 修正后重试。`
+  const notes=warningNotes(value)
+  const hint=notes.length===0?'':`\n注意：${notes.join('；')}`
+  if(value.ok!==true&&errors.length===0)return failureText(value)
+  if(errors.length===0)return `校验通过：${entityLabel(value)} 没有字段问题。${hint}`
+  const fields=fieldList(errors,true)
+  const head=value.ok!==true?`校验不通过：${entityLabel(value)} 有 ${errors.length} 处问题`:`校验发现 ${errors.length} 处问题`
+  return `${head}${fields?`（${fields}）`:'（detail 见 errors）'}：按 field/code/message 修正后重试。${hint}`
 }
 function previewText(value:JsonObject):string {
   if(value.ok!==true)return failureText(value)

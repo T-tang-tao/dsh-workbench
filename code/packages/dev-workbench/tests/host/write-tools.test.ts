@@ -86,6 +86,16 @@ describe('ledger write tools', () => {
     expect(renderToolResult('validateEntity', result)).toContain('校验通过')
   })
 
+  it('renders failed validation with its field codes instead of UNKNOWN', async () => {
+    const { target } = service({ ok: false, entity: 'feedback', entityId: '', errors: [{ field: 'title', code: 'invalid_type', message: 'title 必须是字符串' }] })
+    const result = await target.validateEntity({ projectId: 'p', entity: 'feedback', changes: '{"title":123}' })
+    expect(result.ok).toBe(false)
+    const text = renderToolResult('validateEntity', result)
+    expect(text).toContain('校验不通过')
+    expect(text).toContain('title（invalid_type）')
+    expect(text).not.toContain('UNKNOWN')
+  })
+
   it('omits changes for a pure entity validation', async () => {
     const { target, calls } = service({ ok: true, entity: 'requirement', errors: [] })
     await target.validateEntity({ projectId: 'p', entity: 'requirement', entityId: 'GW-REQ-001' })
