@@ -652,6 +652,14 @@ changes:
     to: draft
     summary: 登记「插件界面跟随 DSH 宿主主题（零悬空令牌）」：画布、弹层、节点卡、状态胶囊、横幅与阶段条统一改由宿主 --dsw-* 令牌驱动，清除 --dsh-* 死令牌与悬空 --sa-* / --twb-*，语义色只用于底色与边框、正文对比度提到 4.5:1，新增 check-theme-tokens 机检并接入 pnpm verify，新增 AC-001..006；本轮构建装 test Profile，desktop 安装等书面口令
     source: 用户 2026-11-06 指令「让工作台与 SuperAgent 插件界面完全跟随 DSH 宿主主题」；Ticket SA-20261106-001 分析汇报与 m00190、m00194 决策
+  - date: 2026-11-06
+    requirement_id: DEV_WORKBENCH-TEST-002
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「缺陷提交与修复管理闭环」：失败用例一键生成缺陷并自动带 case_ids、discovered_in、期望与实际、报告路径；缺陷保留来源用例与分步修复记录；关闭前校验回归用例最近一次执行通过并回写 runId 与结果，新增 AC-001..007；需求为 draft，不改 TEST-001 正文与 AC
+    source: 用户 2026-11-06 反馈「缺陷应该记录到测试里面的缺陷，缺陷到修复测试流程不完整」；Ticket SA-20261106-002，需求草稿已获用户回复「通过」；现状核实 code/packages/dev-workbench/src/client/modules/Defects.tsx:63-81、code/packages/dev-workbench/src/host/tools.ts:55
 
 requirements:
   - requirement_id: DEV_WORKBENCH-GATEWAY-001
@@ -1925,6 +1933,44 @@ requirements:
         status: draft
       - ac_id: DEV_WORKBENCH-DOC-001-AC-007
         text: '给定 所有模块都缺产品文档，当 打开页面时，则 出现「按模板写第一份产品文档」按钮。'
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-TEST-002
+    title: 缺陷提交与修复管理闭环：失败用例一键建缺陷、关联用例与运行、分步修复、回归通过才可关闭
+    module_id: 测试
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-06 反馈「缺陷应该记录到测试里面的缺陷，缺陷到修复测试流程不完整」；Ticket SA-20261106-002（需求草稿已获用户回复「通过」）；现状核实 code/packages/dev-workbench/src/client/modules/Defects.tsx:63-81 与 code/packages/dev-workbench/src/host/tools.ts:55
+    description: |
+      缺陷页已有登记入口（DEV_WORKBENCH-TEST-001），但闭环断在三处。执行失败结果进不了缺陷台账：
+      defects.yaml 现有 3 条记录的 requirement_ids 与 case_ids 为空、discovered_in 为 null，失败与缺陷之间
+      没有可核对的联系。登记弹窗只收标题、严重程度、期望结果、实际结果、所属模块与证据，不收来源用例与
+      所属运行，而 Host 工具 dsh_dev_create_defect 已接受 caseIds、requirementIds 与 runId。关闭缺陷只
+      校验 regression_case_ids 非空，不校验这些编号是否执行过，「准备精确回归」把用例送进执行页后也不把
+      结果回写。本需求把入口、关联与出口接成一条链：失败用例一键生成缺陷并自动带用例与运行，缺陷必须
+      保留来源用例与分步修复记录，关闭必须以回归用例最近一次执行通过的机器证据为前提，结果回写到缺陷条目。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-TEST-002-AC-001
+        text: 给定 某次运行的结果中有 2 条失败用例且结果页可勾选，当 测试工程师勾选这 2 条并提交「生成缺陷」时，则 defects.yaml 新增 2 条 status 为 new 的缺陷，每条 case_ids 含对应用例编号、discovered_in 等于该次运行 ID、expected 与 actual 取自失败断言、evidence 含该次运行的报告路径。
+        status: draft
+      - ac_id: DEV_WORKBENCH-TEST-002-AC-002
+        text: 给定 一条手工登记且 case_ids 为空的缺陷，当 提交把状态推进到 fixed 时，则 请求被拒绝、状态保持原值并提示补来源用例；补齐 case_ids 后再次提交进入 fixed 成功。
+        status: draft
+      - ac_id: DEV_WORKBENCH-TEST-002-AC-003
+        text: 给定 一条 status 为 open 的缺陷，当 只填修复说明就提交「标记已修复」时，则 请求被拒绝且状态仍为 open；依次补齐复现判定、原因定位、修复说明并给出回归范围后提交，状态进入 fixed。
+        status: draft
+      - ac_id: DEV_WORKBENCH-TEST-002-AC-004
+        text: 给定 一条 status 为 verified 的缺陷且 regression_case_ids 中的用例最近一次执行为失败或没有执行记录，当 提交关闭时，则 拒绝关闭、状态仍为 verified 并点名未通过的用例；换成最近一次执行通过且 runId 可查的用例后再提交，关闭成功。
+        status: draft
+      - ac_id: DEV_WORKBENCH-TEST-002-AC-005
+        text: 给定 一条 status 为 verified 的缺陷完成一次回归执行，当 打开缺陷详情时，则 显示该次回归的 runId、执行时间、通过数与失败数、报告入口；该次回归存在失败用例时，缺陷不得显示为 closed。
+        status: draft
+      - ac_id: DEV_WORKBENCH-TEST-002-AC-006
+        text: 给定 主控 Agent 汇报一条缺陷的修复与回归，当 汇报缺少复现结论、原因定位、修复说明、回归结果四段中的任一段或某段没有证据 locator 时，则 判为不通过并列出缺失段；四段齐全且每段 locator 可在运行归档中定位时判为通过。
+        status: draft
+      - ac_id: DEV_WORKBENCH-TEST-002-AC-007
+        text: 给定 台账已有 1 条 discovered_in 为 run-01 且 case_ids 为 case-a、case-b 的缺陷，当 对同一运行与同一组用例再次提交生成时，则 不新增记录并返回已有缺陷编号，提交结果中新建数为 0、命中数为 1。
         status: draft
 
 traceability:
