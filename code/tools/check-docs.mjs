@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
  * 文档预算与归档检查（对应 AGENTS.md「六、文档预算与归档」）。
  *
  * 守护三件事：
- * 1. 位置：不在 workspace/ 放临时目录与模板副本，code/docs 顶层不留一次性计划；
+ * 1. 位置：根目录不设 docs/；不在 workspace/ 放临时目录与模板副本，code/docs 顶层不留一次性计划；
  * 2. 体量：docs 总量与单文件不得超过预算，超了先归档再改；
  * 3. 结构：模块需求正文与产品文档成对存在，避免只有一半。
  *
@@ -19,6 +19,27 @@ const repo = resolve(codeRoot, '..')
 const SKIP = new Set(['node_modules', '.git', '__pycache__', '.pytest_cache', '.venv', 'lib', 'dist', 'tmp', 'artifacts', 'output'])
 const errors = []
 const warnings = []
+
+// ---- 仓库文档边界与文档地图链接 ----
+if (await exists(resolve(repo, 'docs'))) {
+  errors.push('仓库根目录 docs/ 已废弃：工程文档统一放 code/docs/，项目资产文档放 workspace/docs/')
+}
+const docMap = resolve(codeRoot, 'docs/README.md')
+if (!(await exists(docMap))) {
+  errors.push('缺少唯一文档地图 code/docs/README.md')
+} else {
+  const content = await readFile(docMap, 'utf8')
+  const linkPattern = /!?\[[^\]]*\]\(([^)]+)\)/g
+  for (const match of content.matchAll(linkPattern)) {
+    const target = match[1].trim().split(/\s+['\"]/)[0]
+    if (!target || /^(?:https?:|mailto:|#)/i.test(target)) continue
+    const pathname = decodeURIComponent(target.split('#')[0])
+    if (!pathname) continue
+    if (!(await exists(resolve(codeRoot, 'docs', pathname)))) {
+      errors.push(`文档地图链接失效：${target}`)
+    }
+  }
+}
 
 async function exists(path) {
   try {
