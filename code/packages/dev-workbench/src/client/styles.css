@@ -527,11 +527,13 @@
 .twb-more-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 12; display: flex; flex-direction: column; gap: 2px; min-width: 190px; padding: 8px; border: 1px solid var(--twb-border); border-radius: 8px; background: var(--twb-panel); box-shadow: 0 10px 24px color-mix(in srgb, var(--twb-ink) 14%, transparent); }
 .twb-more-menu button { display: flex; justify-content: flex-start; width: 100%; }
 .twb-more-reason { margin: 0 0 6px; color: var(--twb-muted); font-size: 12px; line-height: 1.5; }
+/* 验收标准正文独占整行，编号与关联用例另起一行：三列并排时正文列在窄容器里被挤成窄条（FB-20261103-001）。 */
 .twb-ac-list { border: 1px solid var(--twb-border); border-radius: 6px; background: var(--twb-panel); }
-.twb-ac-list > div { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(0, 1fr); gap: 14px; padding: 12px; border-bottom: 1px solid var(--twb-border); }
+.twb-ac-list > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "text text" "id cases"; row-gap: 6px; column-gap: 12px; padding: 12px; border-bottom: 1px solid var(--twb-border); }
 .twb-ac-list > div:last-child { border-bottom: 0; }
-.twb-ac-list span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
-.twb-ac-list code, .twb-ac-list small { min-width: 0; overflow-wrap: anywhere; }
+.twb-ac-list > div > span { grid-area: text; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.twb-ac-list > div > code { grid-area: id; justify-self: start; min-width: 0; overflow-wrap: anywhere; }
+.twb-ac-list > div > small { grid-area: cases; justify-self: end; min-width: 0; text-align: right; overflow-wrap: anywhere; }
 .twb-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
 .twb-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px var(--twb-card-pad-x); border-top: 1px solid var(--twb-border); font-size: 12px; color: var(--twb-muted); }
 .twb-pagination > div { display: flex; gap: 7px; }
@@ -643,7 +645,6 @@
   .twb-module-tabs { gap: 16px; overflow: auto; }
   .twb-module-tabs > button { font-size: 12px; }
   .twb-object > summary, .twb-object-body { padding-left: 16px; padding-right: 16px; }
-  .twb-ac-list > div { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .twb-execution-scope { padding: 16px; gap: 12px; }
   .twb-result-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .twb-result-metrics > div { padding: 12px 16px; }
