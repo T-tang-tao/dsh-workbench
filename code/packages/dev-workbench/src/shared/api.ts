@@ -102,6 +102,8 @@ export interface DefectWrite {
 /** 缺陷状态只能沿 new→open→fixed→verified→closed 前进一步；关闭时可回填回归用例。 */
 export interface DefectUpdate {
   projectId: string; defectId: string; status: string; regressionCaseIds?: string[]
+  /** 台账行级乐观锁版本号；传了就必须等于当前 revision，否则 CONFLICT。不传会直接覆盖并返回告警。 */
+  expectedRevision?: number
 }
 /** Issue：使用中遇到的问题与痛点，转成需求前不进入覆盖率分母。 */
 export interface FeedbackRow {
@@ -115,6 +117,8 @@ export interface FeedbackWrite {
 }
 export interface FeedbackUpdate {
   projectId: string; feedbackId: string; status: string; linkedRequirementId?: string
+  /** 台账行级乐观锁版本号；传了就必须等于当前 revision，否则 CONFLICT。不传会直接覆盖并返回告警。 */
+  expectedRevision?: number
 }
 /** GitHub Issues 同步模式：off 关闭、manual 只由页面按钮触发、auto 由宿主按间隔拉取。 */
 export type IssuesMode = 'off' | 'manual' | 'auto'
@@ -168,12 +172,16 @@ export interface ProposalWrite {
 }
 export interface ProposalUpdate {
   projectId: string; proposalId: string; status: string; linkedRequirementIds?: string[]
+  /** 台账行级乐观锁版本号；传了就必须等于当前 revision，否则 CONFLICT。不传会直接覆盖并返回告警。 */
+  expectedRevision?: number
 }
 /** 方案正文修订：只在 draft/accepted 状态可用；module/kind/source 与机器字段不可改。 */
 export interface ProposalRevision { at: string; fields: string[]; summary: string }
 export interface ProposalReviseRequest {
   projectId: string; proposalId: string
   title?: string; description?: string; plan?: string; impact?: string; summary?: string
+  /** 台账行级乐观锁版本号；传了就必须等于当前 revision，否则 CONFLICT。不传会直接覆盖并返回告警。 */
+  expectedRevision?: number
 }
 export interface ModuleRow {
   id: string; name: string; requirements: number; coveredRequirements: number
