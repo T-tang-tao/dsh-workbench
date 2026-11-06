@@ -17,6 +17,16 @@ export interface ApprovalDeps {
 }
 
 /**
+ * 审批依据会拼上原始操作文本（命令可能上千字符），而 MandateRecord.basis.reason 限 500。
+ * 超长会写出「读不回来」的记录：整个 superagent 域解析失败，页面卡在“正在连接工作台”。
+ * 写入前统一截断，保留前面可辨识的部分。
+ */
+export function clampReason(text: string, limit = 500): string {
+  if (text.length <= limit) return text
+  return `${text.slice(0, limit - 1)}…`
+}
+
+/**
  * 审批与授权域：把“谁能对哪个操作放行”从工单生命周期里拆出来。
  * 这里只写 Approval / Mandate 与相关事件；Ticket 状态变化仍由调用方决定。
  */
@@ -94,7 +104,7 @@ export class ApprovalDesk {
       operation: approval.operation,
       policyVersion: this.policy.policyVersion(ticket),
       issuedAt: now,
-      basis: { kind: 'approval', approvalId, reason: `审批通过 ${approval.operation}`, at: now },
+      basis: { kind: 'approval', approvalId, reason: clampReason(`审批通过 ${approval.operation}`), at: now },
       expiresAt: effectiveScope === 'once' ? new Date(Date.now() + 60 * 60_000).toISOString() : undefined,
     }
     await this.store.putMandate(mandate)
