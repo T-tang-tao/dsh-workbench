@@ -2,7 +2,7 @@
 title: SuperAgent 智能任务编排规格
 type: module-spec
 created: 2026-11-03
-updated: 2026-11-03
+updated: 2026-11-06
 status: active
 ---
 
