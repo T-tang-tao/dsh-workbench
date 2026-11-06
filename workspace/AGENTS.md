@@ -36,4 +36,6 @@ status: active
 6. 设计评审、自动化状态、执行状态分别记录；未执行就是未执行。
 7. 报告与证据只增不改，保留首次失败。
 8. 当前页面导航与模块入口以源码工程的 [开发工作台功能规格](../../code/docs/modules/workbench.md) 为准。若功能规格与现有 draft 需求的模块归属不一致，不要直接改写 `requirements.yaml` 或重命名稳定需求/用例 ID；先通过工作台走需求变更与评审，再同步模块索引、README、CSV 和自动化 `meta.module`。
-9. 产品文档按 `<模块目录>/产品文档.md` 的固定 12 章模板写（frontmatter 齐全、第 8 章 A/B/C 三张权限表都有数据行、功能/规则/权限逐条带来源需求、不写需求阶段的分析与台账统计即 PD11），骨架照抄 [产品文档模板.md](docs/产品文档模板.md)，通过产品文档页的 Agent 交接生成与更新，不手写随意的产品说明；需求进基线后必须同步该模块的产品文档。机检：`python -m dev_workbench.cli product-docs --workspace … --project … --json` 与 `python tools/lint-product-docs.py`（在 `code/` 内跑）。
+9. **按任务类型读取上下文**：写需求先读项目上下文、需求写作规范、模块索引、现有需求与反馈；方案审阅先读模块 README、需求和关联反馈，默认只读；产品文档先读 active 需求、现有产品文档、模板与功能用例；功能用例设计先读已确认需求、产品文档和既有 CSV。上述任务不得默认先走读源码。只有开发实现、代码分析或需要核实实现差异时，才按目标读取工程规格与相关源码；开发必须先完成计划确认，并等待用户明确开始指令后才能改代码。
+10. **工作台交接边界**：专业 Agent 会话按页面任务 prompt 和专业 Preset 执行；跨阶段或需要交付验收的任务走 SuperAgent 主控，默认先生成任务卡，用户确认后再建单启动。SuperAgent 的阶段上下文缺失或过期时先补充/重新导入；Worker 通过 Report 汇报，不能直接修改 Ticket 状态或验收结论。需求、方案、用例、报告等仍归 Workbench 资产流程管理。
+11. 产品文档按 `<模块目录>/产品文档.md` 的固定 12 章模板写（frontmatter 齐全、第 8 章 A/B/C 三张权限表都有数据行、功能/规则/权限逐条带来源需求、不写需求阶段的分析与台账统计即 PD11），骨架照抄 [产品文档模板.md](docs/产品文档模板.md)，通过产品文档页的 Agent 交接生成与更新，不手写随意的产品说明；需求进基线后必须同步该模块的产品文档。机检：`python -m dev_workbench.cli product-docs --workspace … --project … --json` 与 `python tools/lint-product-docs.py`（在 `code/` 内跑）。
