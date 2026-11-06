@@ -420,7 +420,8 @@ def test_real_requirements_ledger_round_trip_keeps_block_scalars_and_data(projec
     after_text = target.read_text(encoding="utf-8")
     after_data = yaml.safe_load(after_text)
     assert result["ok"] is True
-    assert after_data == before_data
+    # 读侧会把 YAML 隐式 date/datetime 还原成 ISO 字符串，比较前先统一（F26）。
+    assert wio._plain(after_data) == wio._plain(before_data)
     assert len(COMMENT_RE.findall(after_text)) <= before_comments
     assert len(BLOCK_SCALAR_RE.findall(after_text)) >= before_blocks
     assert before_blocks > 0

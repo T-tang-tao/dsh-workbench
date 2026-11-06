@@ -256,6 +256,9 @@ def execute(args, config, cli_argv):
 MAX_PAYLOAD_BYTES = 4 * 1024 * 1024
 # 载荷读完后的静默期：调用方不关 stdin 时用它判定「已经全写完了」。
 _PAYLOAD_IDLE_SECONDS = 0.35
+# 首字节等待上限：调用方可能先起进程、过一会儿才写载荷（脚本、慢管道、并发启动）。
+# 只等静默期会让「晚到的载荷」被当成空载荷，下游报出误导性的字段校验错误。
+_PAYLOAD_START_SECONDS = 3.0
 
 
 def _read_payload() -> dict:
@@ -301,12 +304,15 @@ def _read_payload() -> dict:
     # 若读线程仍存活，main() 走 os._exit 直接结束进程，跳过清理。
     worker = threading.Thread(target=drain, name="payload-reader", daemon=True)
     worker.start()
-    deadline = time.monotonic() + _PAYLOAD_IDLE_SECONDS
+    started = time.monotonic()
+    # 先给「首字节」一段宽限（_PAYLOAD_START_SECONDS），收到数据后再退回 0.35s 静默期。
+    deadline = started + _PAYLOAD_START_SECONDS
     while not state["eof"] and state["error"] is None:
+        if buffer:
+            deadline = max(deadline, state["last"] + _PAYLOAD_IDLE_SECONDS)
         if time.monotonic() >= deadline:
             break
         time.sleep(0.02)
-        deadline = max(deadline, state["last"] + _PAYLOAD_IDLE_SECONDS)
     _read_payload.lingering = worker.is_alive()  # type: ignore[attr-defined]
     if state["error"]:
         raise ValueError(state["error"])
@@ -479,6 +485,17 @@ def dispatch(args, argv):
             raise
     if not isinstance(payload, dict):
         raise ValueError("Operation payload must be an object")
+    if args.input and not payload and (args.operation in WRITE_PROTOCOL_OPERATIONS or args.operation == "ledger-normalize"):
+        # 空载荷不该伪装成字段校验错误（旧行为会报「entityId 不能为空」之类），
+        # 那样调用方会去补字段，而真正的问题是载荷没送达。
+        return {
+            "ok": False,
+            "error": {
+                "code": "VALIDATION",
+                "message": "未收到载荷：stdin 为空（或写入晚于 3 秒）",
+                "detail": {"reason": "empty_payload", "hint": "启动进程后立即把 JSON 写入 stdin；只有带 --input 时才读取 stdin"},
+            },
+        }, 0
     if args.operation == "workspace":
         return workspace_view(workspace), 0
     if args.operation in {"create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "update-workspace-config"}:

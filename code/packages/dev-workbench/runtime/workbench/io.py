@@ -4,7 +4,7 @@ import json
 import os
 import secrets
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -119,6 +119,25 @@ def atomic_write_text(path: Path, text: str) -> None:
                 pass
 
 
+def _plain(value: Any) -> Any:
+    """把 YAML 隐式类型（``date`` / ``datetime``）还原成 ISO 字符串。
+
+    台账里写成 ``date: 2026-10-30`` 的行会被 PyYAML 解析成 ``date`` 对象，
+    任何 ``json.dumps`` 都会抛 TypeError，也与 data-model 4.3「时间必须是字符串」
+    的契约冲突。读取侧统一转回字符串；写入侧由 ``dump_yaml`` 负责加引号。
+    """
+
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    return value
+
+
 def load_data(path: Path, default: Any = None) -> Any:
     if not path.exists():
         return default
@@ -132,7 +151,7 @@ def load_data(path: Path, default: Any = None) -> Any:
         except json.JSONDecodeError as error:
             raise ValueError(f"{path}:{error.lineno}:{error.colno} JSON 解析失败：{error.msg}") from None
     try:
-        return yaml.safe_load(text)
+        return _plain(yaml.safe_load(text))
     except yaml.YAMLError as error:
         mark = getattr(error, "problem_mark", None)
         where = f":{mark.line + 1}:{mark.column + 1}" if mark is not None else ""

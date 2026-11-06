@@ -30,6 +30,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+import yaml
+
 from .io import WriteError, atomic_write_text, dump_yaml, load_data, utc_now
 
 WRITE_OPERATIONS = (
@@ -322,6 +324,20 @@ def normalize_ledger(project: Path | str, entity: str, *, actor: str = "agent:ds
 
     project_path = Path(project).resolve()
     entity_name = str(entity or "").strip().lower() or "requirement"
+    if entity_name == "all":
+        # 四本台账一起归一化：真实工作区首次接入写协议时用它做一次性无逻辑变更提交，
+        # 之后每次写入才只改被编辑的那几行。
+        results = [normalize_ledger(project_path, name, actor=actor) for name in ("requirement", "feedback", "proposal", "defect")]
+        return {
+            "ok": True,
+            "entity": "all",
+            "entityId": "",
+            "revision": 0,
+            "replayed": False,
+            "changed": any(item.get("changed") for item in results),
+            "actor": actor,
+            "results": results,
+        }
     spec = _spec(entity_name)
     path = spec["path"](project_path)
     if not path.exists():
@@ -332,6 +348,22 @@ def normalize_ledger(project: Path | str, entity: str, *, actor: str = "agent:ds
     text_after = dump_yaml(data)
     changed = text_after != text_before
     if changed:
+        # 归一化只允许改文本形态，不允许改语义：先把产物重新 parse 一遍比对，
+        # 不等就拒绝写入（把"格式化"和"丢数据"彻底分开）。
+        try:
+            reparsed = yaml.safe_load(text_after)
+        except yaml.YAMLError as error:
+            raise WriteError(
+                "VALIDATION",
+                f"归一化产物不可解析，已拒绝写入：{error}",
+                {"entity": entity_name, "path": str(path)},
+            ) from None
+        if reparsed != data:
+            raise WriteError(
+                "VALIDATION",
+                "归一化会改变数据语义，已拒绝写入",
+                {"entity": entity_name, "path": str(path)},
+            )
         with write_lock(project_path):
             atomic_write_text(path, text_after)
             _verify_written(path, data)
@@ -645,15 +677,34 @@ def _apply_changes(
 # ---------------------------------------------------------------------------
 # 行级校验
 # ---------------------------------------------------------------------------
-def _validate_row(entity: str, row: dict[str, Any], project: Path) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+def _validate_row(
+    entity: str,
+    row: dict[str, Any],
+    project: Path,
+    provided: set[str] | None = None,
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """校验一行数据。
+
+    ``provided`` 非空时表示「只校验调用方真的写进来的字段」：用于没有既有行
+    的部分校验（例如 feedback 只想检查 title 类型），此时不把未提供的必填
+    字段判成错误——否则每次都要伪造一整行才能验证一个字段。
+    """
+
     errors: list[dict[str, str]] = []
     warnings: list[dict[str, str]] = []
 
+    def required_field(field: str) -> bool:
+        return provided is None or field in provided
+
     def require(field: str, message: str) -> None:
+        if not required_field(field):
+            return
         if not str(row.get(field) or "").strip():
             errors.append({"field": field, "code": "required", "message": message})
 
     def check_enum(field: str, valid: Any, *, allow_empty: bool = False) -> None:
+        if provided is not None and field not in provided:
+            return
         value = str(row.get(field) or "")
         if value in valid:
             return
@@ -1205,7 +1256,19 @@ def validate_entity(
             id_field=spec["id_field"],
             allow_new_acs=True,
         )
-    errors, warnings = _validate_row(entity_name, candidate, project_path)
+    # 没有既有行时只校验「真的写进来的字段」：否则 validate-entity 会要求调用方
+    # 伪造整个实体（status 等），把"检查我这几个字段"变成"先造一整行"。
+    provided = set(normalized) if (row is None and normalized) else None
+    shape_errors: list[dict[str, str]] = []
+    if normalized:
+        # 让 validate-entity 与真正写入用同一套形状校验：否则「校验通过」的入参
+        # 一到 entity-patch 就被拒，调用方会以为 validate 不可信。
+        try:
+            _check_patch_shape(entity_name, normalized)
+        except WriteError as error:
+            shape_errors = list((error.detail or {}).get("errors") or [])
+    errors, warnings = _validate_row(entity_name, candidate, project_path, provided)
+    errors = shape_errors + errors
     return {
         "ok": not errors,
         "entity": entity_name,
