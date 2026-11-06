@@ -262,7 +262,7 @@ export function buildAgentPrompt(context: AgentContext): string {
       ? '本轮只做模块维护：先给模块结构/迁移方案，用户确认后再改模块索引与目录；需求条目与台账落盘一律走 dsh_dev_requirement_create / dsh_dev_requirement_update，禁止用 write/edit 直接改 requirements.yaml；保留需求 ID 与 active 正文，新增需求一律 draft。'
       : '',
     context.preset === 'requirement-engineer' && context.mode === 'activate'
-      ? '本轮只做评审落盘与状态启用：把评审结论登记到目标模块 README 的评审表（需求 ID / 评审人 / 日期 / 结论 / 依据 / 遗留项），把 requirements.yaml 对应需求 status 改为 active 必须调用 dsh_dev_requirement_update（带当前 expectedRevision）：返回 CONFLICT 先调用 dsh_dev_write_preview 取最新 revision 后重试，返回 FROZEN 说明不能改正文；changes 记录由写工具自动追加 activated 或 returned；结论为退回时只把 status 保持 draft，不写正文。不得修改需求正文与 AC，不得改动其他需求。完成后运行审计与需求机检，errors 为空且 0 FAIL 才能报告完成。'
+      ? '本轮只做评审落盘与状态启用：把评审结论登记到目标模块 README 的评审表（需求 ID / 评审人 / 日期 / 结论 / 依据 / 遗留项），把 requirements.yaml 对应需求 status 改为 active 必须调用 dsh_dev_requirement_update（带当前 expectedRevision；写工具会强制要求，缺省返回 REVISION_REQUIRED，且只允许 draft→active / active→draft / deferred↔draft/active）：返回 CONFLICT 先调用 dsh_dev_write_preview 取最新 revision 后重试，返回 FROZEN 说明不能改正文；changes 记录由写工具自动追加 activated 或 returned；结论为退回时只把 status 保持 draft，不写正文。不得修改需求正文与 AC，不得改动其他需求。完成后运行审计与需求机检，errors 为空且 0 FAIL 才能报告完成。'
       : '',
     context.preset === 'requirement-engineer' && context.batchRequirements?.length
       ? '本轮批量起草需求：逐条保留用户原意，第一轮只输出草稿，确认后逐条调用 dsh_dev_requirement_create 落盘（禁止用 write/edit 直接改 requirements.yaml）；不得合并条目或改写意图。'

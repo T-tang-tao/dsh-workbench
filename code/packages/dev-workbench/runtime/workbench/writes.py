@@ -147,8 +147,13 @@ _LIST_FIELDS = frozenset(
     }
 )
 
-# 需求 status 目前仍可由写工具推进（评审落盘流程依赖，见 src/client/agent.ts 的评审提示词）；
-# 状态机约束与「评审证据必填」尚未定义，记为待确认项，代码不擅自收紧。
+# 需求状态推进规则（F11）：状态变更必须带 expectedRevision（代表人工确认过当前版本），
+# 且只允许下表中的迁移；写工具不再能用一次盲写把草稿直接标成 active。
+_REQUIREMENT_STATUS_TRANSITIONS: dict[str, frozenset[str]] = {
+    "draft": frozenset({"active", "deferred"}),
+    "active": frozenset({"draft", "deferred"}),
+    "deferred": frozenset({"draft", "active"}),
+}
 
 _LOCK_STATE = threading.local()
 
@@ -961,6 +966,27 @@ def write_ledger(
 # ---------------------------------------------------------------------------
 # 单实体 patch
 # ---------------------------------------------------------------------------
+def _status_transition_problem(
+    entity: str, target: dict[str, Any], changes: dict[str, Any]
+) -> tuple[str, str] | None:
+    """返回 (错误码, 消息) 或 None；只检查需求的 status 迁移。"""
+
+    if entity != "requirement" or "status" not in changes:
+        return None
+    before = str(target.get("status") or "draft")
+    after = str(changes.get("status") or "")
+    if after == before:
+        return None
+    allowed = _REQUIREMENT_STATUS_TRANSITIONS.get(before)
+    if allowed is None or after not in allowed:
+        allowed_text = "/".join(sorted(allowed or [])) or "（无）"
+        return (
+            "invalid_transition",
+            f"需求状态不允许 {before} → {after}；允许：{before} → {allowed_text}",
+        )
+    return None
+
+
 def _patch_row(
     project: Path,
     *,
@@ -1002,6 +1028,28 @@ def _patch_row(
                 {"errors": [{"field": "changes", "code": "required", "message": "至少提供一个字段"}]},
             )
         _check_patch_shape(entity, normalized)
+        problem = _status_transition_problem(entity, target, normalized)
+        if problem is not None:
+            raise WriteError(
+                "VALIDATION",
+                problem[1],
+                {
+                    "entity": entity,
+                    "entityId": entity_id,
+                    "errors": [{"field": "status", "code": problem[0], "message": problem[1]}],
+                },
+            )
+        if (
+            entity == "requirement"
+            and "status" in normalized
+            and expected_revision is None
+            and not force
+        ):
+            raise WriteError(
+                "REVISION_REQUIRED",
+                "需求状态变更必须带 expectedRevision：状态只能由人工确认后推进",
+                {"entity": entity, "entityId": entity_id, "currentRevision": current},
+            )
         _check_cas(
             expected_revision,
             current,
@@ -1167,6 +1215,11 @@ def preview_patch(
             allow_new_acs=True,
         )
     errors, warnings = _validate_row(entity_name, candidate, project_path)
+    problem = _status_transition_problem(entity_name, target, normalized)
+    if problem is not None:
+        errors.insert(0, {"field": "status", "code": problem[0], "message": problem[1]})
+    elif entity_name == "requirement" and "status" in normalized and expected is None:
+        warnings.append("需求状态变更需要带 expectedRevision（状态只能由人工确认后推进）")
     return {
         "ok": True,
         "entity": entity_name,
