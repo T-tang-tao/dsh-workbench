@@ -12,6 +12,8 @@ import yaml
 
 LOCK_RETRIES = 5
 LOCK_RETRY_DELAY = 0.05
+# 进程被强杀时同目录临时文件不会被 finally 清理；超过该年龄的 .tmp-* 由下一次写入顺手清掉。
+STALE_TMP_SECONDS = 3600
 
 
 def utc_now() -> str:
@@ -68,11 +70,29 @@ def dump_yaml(data: Any) -> str:
     )
 
 
+def _clean_stale_temps(directory: Path) -> None:
+    """清掉崩溃/强杀遗留的 ``.tmp-*``（只处理超过 STALE_TMP_SECONDS 的）。"""
+
+    try:
+        now = time.time()
+        candidates = list(directory.glob(".tmp-*"))
+    except OSError:
+        return
+    for candidate in candidates:
+        try:
+            if now - candidate.stat().st_mtime < STALE_TMP_SECONDS:
+                continue
+            candidate.unlink()
+        except OSError:
+            continue
+
+
 def atomic_write_text(path: Path, text: str) -> None:
     """同目录临时文件 + fsync + os.replace 的原子写；Windows 占用时重试 5×50ms。"""
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    _clean_stale_temps(path.parent)
     tmp = path.parent / f".tmp-{secrets.token_hex(4)}"
     try:
         with tmp.open("w", encoding="utf-8", newline="\n") as handle:

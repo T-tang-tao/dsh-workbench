@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "product-docs", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings", "requirement-create", "requirement-update", "entity-patch", "write-preview", "validate-entity"))
+    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "product-docs", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings", "requirement-create", "requirement-update", "entity-patch", "write-preview", "validate-entity", "ledger-normalize"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -325,7 +325,7 @@ PROJECT_INIT_OPERATIONS = {
 }
 
 # 数据治理 P0 写协议的 5 个 operation：与其他写操作共用项目租约，但需要排队重试。
-WRITE_PROTOCOL_OPERATIONS = frozenset({"requirement-create", "requirement-update", "entity-patch", "write-preview", "validate-entity"})
+WRITE_PROTOCOL_OPERATIONS = frozenset({"requirement-create", "requirement-update", "entity-patch", "write-preview", "validate-entity", "ledger-normalize"})
 WRITE_LEASE_SECONDS = 5.0
 WRITE_LEASE_POLL_SECONDS = 0.05
 
@@ -392,6 +392,9 @@ def _write_protocol_result(operation: str, payload: dict, context, actor: str = 
             changes=payload.get("changes") if isinstance(payload.get("changes"), dict) else {},
             expected_revision=payload.get("expectedRevision"),
         )
+    if operation == "ledger-normalize":
+        entity = str(payload.get("entity") or "requirement").strip().lower()
+        return writes.normalize_ledger(project, entity, actor=name)
     return writes.validate_entity(
         project,
         entity=str(payload.get("entity") or ""),
@@ -403,7 +406,21 @@ def _write_protocol_result(operation: str, payload: dict, context, actor: str = 
 def dispatch(args, argv):
     from runner.project import resolve_project
     workspace = Path(args.workspace).resolve()
-    payload = _read_payload() if args.input else {}
+    payload: dict = {}
+    if args.input:
+        try:
+            payload = _read_payload()
+        except (ValueError, UnicodeDecodeError) as error:
+            if args.operation in WRITE_PROTOCOL_OPERATIONS or args.operation == "ledger-normalize":
+                return {
+                    "ok": False,
+                    "error": {
+                        "code": "VALIDATION",
+                        "message": "载荷不是合法 JSON",
+                        "detail": {"reason": str(error)[:300]},
+                    },
+                }, 0
+            raise
     if not isinstance(payload, dict):
         raise ValueError("Operation payload must be an object")
     if args.operation == "workspace":
@@ -437,7 +454,7 @@ def dispatch(args, argv):
     writes_or_executes = args.operation in {"functional-review", "save-automation", "credential-set", "configure-source", "create-feedback", "update-feedback",
                                             "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect",
                                             "analyze-changes", "impact-suggestions", "version-plan", "collect", "run", "project-settings", "confirm-product-document",
-                                            "requirement-create", "requirement-update", "entity-patch"}
+                                            "requirement-create", "requirement-update", "entity-patch", "ledger-normalize"}
     writes_or_executes = writes_or_executes or args.operation == "check" and args.probe
     writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)
     if not writes_or_executes:

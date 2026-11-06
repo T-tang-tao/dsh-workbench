@@ -26,6 +26,7 @@ import os
 import threading
 import time
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -45,6 +46,8 @@ LOCK_POLL_SECONDS = 0.02
 
 LOCK_FILE_NAME = "write.lock"
 JOURNAL_FILE_NAME = "writes.jsonl"
+JOURNAL_MAX_BYTES = 1024 * 1024
+JOURNAL_KEEP_LINES = 500
 
 _ENTITY_BY_KEY = {
     "requirements": "requirement",
@@ -207,6 +210,75 @@ def _verify_written(path: Path, expected: dict[str, Any]) -> None:
         )
 
 
+def ledger_line_stats(path: Path) -> dict[str, int]:
+    """台账文本形态统计：行数、注释行数、块标量数。"""
+
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return {"lines": 0, "comments": 0, "blocks": 0}
+    lines = text.splitlines()
+    return {
+        "lines": len(lines),
+        "comments": sum(1 for line in lines if line.lstrip().startswith("#")),
+        "blocks": sum(1 for line in lines if line.rstrip().endswith((": |", ": |-"))),
+    }
+
+
+def _comment_lines(text: str | None) -> int:
+    return sum(1 for line in (text or "").splitlines() if line.lstrip().startswith("#"))
+
+
+def normalization_warnings(path: Path, text: str | None = None) -> list[str]:
+    """写前告警：台账若还有注释行，首次整份重写会把它们抹掉。"""
+
+    comments = _comment_lines(text) if text is not None else ledger_line_stats(path)["comments"]
+    stats = {"comments": comments}
+    if not stats["comments"]:
+        return []
+    return [
+        f"台账 {Path(path).name} 尚有 {stats['comments']} 行注释：首次写入会把整份文件归一化，"
+        "建议先运行 ledger-normalize 做一次性无逻辑变更提交"
+    ]
+
+
+def normalize_ledger(project: Path | str, entity: str, *, actor: str = "agent:dsh") -> dict[str, Any]:
+    """把一份台账按当前 Dumper 归一化写回（不改业务字段），返回前后统计。"""
+
+    project_path = Path(project).resolve()
+    entity_name = str(entity or "").strip().lower() or "requirement"
+    spec = _spec(entity_name)
+    path = spec["path"](project_path)
+    if not path.exists():
+        raise WriteError("NOT_FOUND", f"台账不存在：{path}", {"entity": entity_name, "path": str(path)})
+    before = ledger_line_stats(path)
+    text_before = path.read_text(encoding="utf-8")
+    data = _load_ledger(path, spec["key"])
+    text_after = dump_yaml(data)
+    changed = text_after != text_before
+    if changed:
+        with write_lock(project_path):
+            atomic_write_text(path, text_after)
+            _verify_written(path, data)
+    after = ledger_line_stats(path)
+    before_lines = text_before.splitlines()
+    after_lines = text_after.splitlines()
+    unchanged = len(set(before_lines) & set(after_lines)) / max(1, len(before_lines))
+    return {
+        "ok": True,
+        "entity": entity_name,
+        "entityId": "",
+        "revision": 0,
+        "replayed": False,
+        "changed": changed,
+        "actor": actor,
+        "path": str(path),
+        "before": before,
+        "after": after,
+        "unchangedRatio": round(unchanged, 4),
+    }
+
+
 def _load_ledger(path: Path, key: str) -> dict[str, Any]:
     data = load_data(path, None)
     if not isinstance(data, dict):
@@ -238,17 +310,13 @@ def _revision(row: dict[str, Any]) -> int:
 def _expected_revision(value: Any) -> int | None:
     if value is None or value == "":
         return None
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip())
-    raise WriteError(
-        "VALIDATION",
-        f"expectedRevision 必须是整数：{value!r}",
-        {"errors": [{"field": "expectedRevision", "code": "invalid_type", "message": "expectedRevision 必须是整数"}]},
-    )
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise WriteError(
+            "VALIDATION",
+            f"expectedRevision 必须是非负整数：{value!r}",
+            {"errors": [{"field": "expectedRevision", "code": "invalid_type", "message": "expectedRevision 必须是非负整数"}]},
+        )
+    return int(value)
 
 
 def _check_cas(
@@ -260,9 +328,10 @@ def _check_cas(
     entity_id: str,
     changes: dict[str, Any],
 ) -> None:
+    if force:
+        # 人工修复通道：显式跳过 CAS，由 journal 的 forced 字段留痕。
+        return
     if expected is None:
-        if force:
-            return
         raise WriteError(
             "REVISION_REQUIRED",
             "缺少 expectedRevision：请先 write-preview 读取当前 revision 后再写",
@@ -552,24 +621,36 @@ def _ledger_data_for_entity(project: Path, entity: str) -> tuple[Path, dict[str,
 # journal 与幂等
 # ---------------------------------------------------------------------------
 def _read_journal(project: Path) -> list[dict[str, Any]]:
+    """读主 journal 与最近两个轮转归档段（归档在前，时间顺序与写入一致）。"""
+
     path = journal_path(project)
-    if not path.exists():
-        return []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        archives = sorted(path.parent.glob("writes-archive-*.jsonl"))[-2:]
     except OSError:
-        return []
-    entries: list[dict[str, Any]] = []
-    for line in lines[-IDEMPOTENCY_WINDOW:]:
-        line = line.strip()
-        if not line:
-            continue
+        archives = []
+    texts: list[str] = []
+    for archive in archives:
         try:
-            entry = json.loads(line)
-        except json.JSONDecodeError:
+            texts.append(archive.read_text(encoding="utf-8"))
+        except OSError:
             continue
-        if isinstance(entry, dict):
-            entries.append(entry)
+    if path.exists():
+        try:
+            texts.append(path.read_text(encoding="utf-8"))
+        except OSError:
+            pass
+    entries: list[dict[str, Any]] = []
+    for text in texts:
+        for line in text.splitlines()[-IDEMPOTENCY_WINDOW:]:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(entry, dict):
+                entries.append(entry)
     return entries
 
 
@@ -583,8 +664,36 @@ def _append_journal(project: Path, entry: dict[str, Any]) -> None:
             existing = ""
     if existing and not existing.endswith("\n"):
         existing += "\n"
+    if len(existing.encode("utf-8")) > JOURNAL_MAX_BYTES:
+        existing = _rotate_journal(path, existing)
     line = json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
     atomic_write_text(path, f"{existing}{line}\n")
+
+
+def journal_archive_path(project: Path | str, stamp: str | None = None) -> Path:
+    """轮转后的归档段：``.index/writes-archive-<YYYYMM>.jsonl``。"""
+
+    base = journal_path(project).parent
+    month = stamp or datetime.now(timezone.utc).strftime("%Y%m")
+    return base / f"writes-archive-{month}.jsonl"
+
+
+def _rotate_journal(path: Path, existing: str) -> str:
+    """把超出上限的旧行搬进归档段，主文件只留最近 JOURNAL_KEEP_LINES 行。"""
+
+    lines = [line for line in existing.splitlines() if line.strip()]
+    if len(lines) <= JOURNAL_KEEP_LINES:
+        return existing
+    moved, keep = lines[:-JOURNAL_KEEP_LINES], lines[-JOURNAL_KEEP_LINES:]
+    archive = journal_archive_path(path.parent.parent)
+    try:
+        previous = archive.read_text(encoding="utf-8") if archive.exists() else ""
+    except OSError:
+        previous = ""
+    if previous and not previous.endswith("\n"):
+        previous += "\n"
+    atomic_write_text(archive, f"{previous}{chr(10).join(moved)}\n")
+    return chr(10).join(keep) + "\n"
 
 
 def _find_idempotent(
@@ -613,8 +722,8 @@ def _find_idempotent(
                 "entity": entity,
                 "entityId": str(entry.get("entityId") or ""),
                 "revision": int(entry.get("toRevision") or 0),
-                "row": {},
             }
+        payload.setdefault("row", {})
         replayed = copy.deepcopy(payload)
         replayed["replayed"] = True
         return replayed
@@ -677,6 +786,9 @@ def write_ledger(
         payload.setdefault("entityId", entity_id or "")
         payload.setdefault("revision", int(to_revision or 0))
         payload.setdefault("replayed", False)
+        notes = normalization_warnings(target, text_before)
+        if notes:
+            payload["warnings"] = list(payload.get("warnings") or []) + notes
         entry = {
             "ts": utc_now(),
             "actor": actor,
