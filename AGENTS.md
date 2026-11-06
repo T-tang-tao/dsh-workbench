@@ -2,7 +2,7 @@
 title: dsh-workbench 仓库说明
 type: agent-guide
 created: 2026-10-29
-updated: 2026-11-04
+updated: 2026-11-06
 status: active
 audience: AI coding agents (进入 dsh-workbench 仓库时生效)
 ---
@@ -17,13 +17,13 @@ audience: AI coding agents (进入 dsh-workbench 仓库时生效)
 dsh-workbench/
 ├── AGENTS.md          ← 本文件
 ├── README.md          ← 项目介绍（是什么、怎么装、去哪读）
-├── code/              ← 插件源码工程（DSH 插件 dsh-dev-workbench）
+├── code/              ← 插件源码工程与唯一工程文档区（code/docs/）
 └── workspace/         ← 资产工作区（需求 / 方案 / 用例 / 测试资产 / 报告）
 ```
 
 | 目录 | 放什么 |
 |---|---|
-| `code/` | 插件源码、构建配置、代码级单测、插件规格文档（`code/docs/modules/workbench.md`） |
+| `code/` | 插件源码、构建配置、代码级单测、唯一工程文档区 `code/docs/` |
 | `workspace/` | 需求、方案、功能用例、pytest 用例与数据、测试环境、报告与证据 |
 
 - **项目根目录** = 仓库根目录（本目录），即 `code` 与 `workspace` 的父目录。
@@ -78,7 +78,7 @@ dsh-workbench/
 
 ## 六、文档预算与归档
 
-进入仓库先读 [docs/README.md](docs/README.md)（文档地图 + 唯一真相源矩阵）。规则本身只写在本文件与 `code/docs/modules/*.md`，其它文档引用而不复述。
+进入仓库先读 [code/docs/README.md](code/docs/README.md)（唯一文档地图 + 真相源矩阵）。根目录不设 `docs/`；工程文档统一在 `code/docs/`，项目需求与产品资产统一在 `workspace/docs/`。规则本身按作用域维护在本文件、`code/AGENTS.md`、`workspace/AGENTS.md` 与 `code/docs/modules/*.md`，其它文档引用而不复述。
 
 1. **三条禁止**：`code/docs` 不写实施流水（git log 是真相源，索引留在 `code/docs/implementation-progress.md`）；`workspace/` 不放机器产物、缓存、临时报告与模板副本；一次性计划落地即归档，`code/docs` 顶层不得出现日期型计划文档。
 2. **归档位置**：实施记录进 `workspace/reports/实施记录/<年-月>/*.md`；计划与设计稿进 `code/docs/archive/plans/`，并在 `code/docs/archive/README.md` 记一行结论（哪次提交吸收了它）；验收报告只入库 `workspace/reports/*.md`，运行产物与证据 JSON 留在本机（`.gitignore` 已覆盖）。
