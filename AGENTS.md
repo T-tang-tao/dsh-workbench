@@ -34,7 +34,7 @@ dsh-workbench/
 
 | 我要做什么 | 先读 | 验证 |
 |---|---|---|
-| 改插件行为 / 源码 | [code/AGENTS.md](code/AGENTS.md)、[code/docs/modules/workbench.md](code/docs/modules/workbench.md) | `code/` 内 `pnpm verify` |
+| 改插件行为 / 源码 | [code/AGENTS.md](code/AGENTS.md)、[工程文档地图](code/docs/README.md)；再按改动范围定位对应模块规格 | `code/` 内 `pnpm verify` |
 | 改需求 / 方案 / 用例 / 资产 | [workspace/AGENTS.md](workspace/AGENTS.md) | 工作台业务逻辑 + `audit` |
 | 打包与安装插件 | [code/README.md](code/README.md) | `pnpm pack:plugin` + SHA256 核对 |
 
@@ -63,7 +63,7 @@ dsh-workbench/
 
 ## 三、硬约束
 
-1. 业务规则单一真相源是 `code/docs/modules/workbench.md`；改行为先改规格再改代码。
+1. 业务规则以对应模块规格为准：Workbench 查 `code/docs/modules/workbench.md`，SuperAgent 查 `code/docs/modules/superagent.md`；工程结构查 `code/docs/architecture.md`。先通过文档地图定位，再按需检索相关章节，禁止把整份模块规格设为所有源码任务的必读文件。
 2. 需求、方案、功能用例和测试资产可通过工作台页面，或直接执行页面调用的业务工具及落库流程，不要求操作前端；不得绕过已有校验和并发保护。没有专用落库接口时按对应 Agent 写作流程和第五节执行，不修改已 `active` 的需求正文或擅自推进状态。
 3. `code/` 不纳入 dsh-base 根 pnpm workspace；在 `code/` 内自行 `pnpm install` / `pnpm verify`。
 4. 临时产物写本仓库 `tmp/<task-id>/{artifacts,cache,logs,profiles,scratch}/`；收尾只清理自己的任务目录。
