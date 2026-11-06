@@ -186,6 +186,7 @@ def _functional_cases(context, declarations, automation, errors, warnings):
                 if not any(key in headers for key in aliases["caseId"]):
                     warnings.append(f"{path.relative_to(project).as_posix()}: CSV 缺少 case_id 列，未纳入功能设计")
                     continue
+                has_review_column = any(key in headers for key in aliases["reviewStatus"])
                 previous_line = reader.line_num
                 for raw in reader:
                     line = previous_line + 1
@@ -207,9 +208,10 @@ def _functional_cases(context, declarations, automation, errors, warnings):
                     if row["module"] not in module_ids and len(candidates) == 1:
                         row["module"] = next(iter(candidates))
                     row["source"] = source
+                    row["reviewedInCsv"] = has_review_column
                     binding = automation.get(row["caseId"])
                     row["implemented"] = bool(binding and implemented(binding, project))
-                    row["reviewed"] = row.pop("reviewStatus").lower() in {"true", "yes", "approved", "reviewed", "passed", "已评审", "已通过", "评审通过"}
+                    row["reviewed"] = row.pop("reviewStatus").lower() in {"true", "yes", "y", "1", "approved", "reviewed", "passed", "是", "已评审", "已通过", "评审通过"}
                     row["requirementIds"] = [value for value in re.split(r"[,;，；\s]+", row.pop("requirementsRaw")) if value]
                     row["automationCaseIds"] = [canonical_case_id(value) for value in re.split(r"[,;，；\s]+", row.pop("automationRaw")) if value]
                     rows.append(row)
@@ -316,8 +318,11 @@ def asset_view(context) -> dict[str, Any]:
     warnings.extend(automatic["warnings"])
     new_cases = [*automatic["apiCases"], *automatic["scenarios"]]
     review_states = reviews(context)
+    if review_states:
+        warnings.append("test_data/functional-reviews.json 已废弃：评审状态以功能用例 CSV 的「评审状态」列为准，sidecar 仅在 CSV 缺该列时兜底")
     for row in functional:
-        row["reviewed"] = review_states.get(row["caseId"], row["reviewed"])
+        if not row.get("reviewedInCsv"):
+            row["reviewed"] = review_states.get(row["caseId"], row["reviewed"])
         matches = [case for case in new_cases if row["caseId"] in case["functionalCaseIds"] or row["caseId"] == case["caseId"]]
         linked = row["automationCaseIds"] + ([row["caseId"]] if row["caseId"] in automation else []) + [case["caseId"] for case in matches]
         row["automationCaseIds"] = list(dict.fromkeys(linked))
