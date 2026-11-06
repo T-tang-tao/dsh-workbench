@@ -60,6 +60,49 @@ def proposal_view(item: dict[str, Any], project: Path) -> dict[str, Any]:
     }
 
 
+def defect_view(item: dict[str, Any], project: Path) -> dict[str, Any]:
+    """缺陷读取投影：字段名与 ``DefectRow`` 契约（camelCase）一致。
+
+    模块在这里取 ``module_id``/``module``；asset_view 会在此之上按需求或用例反推模块。
+    """
+    path = ensure_within(defect_ledger_path(project), project, label="assets.defects")
+    return {
+        "id": text(item.get("defect_id")),
+        "title": text(item.get("title")),
+        "module": text(item.get("module_id")) or text(item.get("module")),
+        "severity": text(item.get("severity")),
+        "status": text(item.get("status")),
+        "revision": revision_of(item),
+        "expected": text(item.get("expected")),
+        "actual": text(item.get("actual")),
+        "caseIds": [canonical_case_id(value) for value in strings(item.get("case_ids"))],
+        "regressionCaseIds": [canonical_case_id(value) for value in strings(item.get("regression_case_ids"))],
+        "requirementIds": strings(item.get("requirement_ids")),
+        "evidence": strings(item.get("evidence")),
+        "source": path.relative_to(project).as_posix(),
+    }
+
+
+def feedback_view(item: dict[str, Any]) -> dict[str, Any]:
+    """反馈读取投影：字段名与 ``FeedbackRow`` 契约（camelCase）一致。
+
+    CLI 的 ``feedback`` / ``create-feedback`` / ``update-feedback`` 必须返回这个形状，
+    否则 Remote 的返回类型校验会判「missing required property value.id」。
+    """
+    return {
+        "id": text(item.get("feedback_id")),
+        "title": text(item.get("title")),
+        "description": text(item.get("description")),
+        "module": text(item.get("module")),
+        "severity": text(item.get("severity")),
+        "status": text(item.get("status")),
+        "revision": revision_of(item),
+        "source": text(item.get("source")),
+        "linkedRequirementId": text(item.get("linked_requirement_id")),
+        "created": text(item.get("created")),
+    }
+
+
 def implemented(case: dict[str, Any], project: Path) -> bool:
     automation = case.get("automation")
     raw = text(automation.get("implementation")) if isinstance(automation, dict) else ""
@@ -293,32 +336,13 @@ def asset_view(context) -> dict[str, Any]:
     requirement_modules = {row["id"]: row["module"] for row in requirements}
     defects = []
     for defect in catalog.defects:
-        module = text(defect.get("module_id")) or text(defect.get("module"))
-        if not module:
-            module = next((requirement_modules.get(identity, "") for identity in strings(defect.get("requirement_ids")) if requirement_modules.get(identity)), "")
-        if not module:
-            module = next((text(automation[canonical_case_id(identity)].get("module")) for identity in strings(defect.get("case_ids")) if canonical_case_id(identity) in automation), "")
-        defects.append({
-            "id": text(defect.get("defect_id")), "title": text(defect.get("title")), "module": module,
-            "severity": text(defect.get("severity")), "status": text(defect.get("status")),
-            "revision": revision_of(defect),
-            "expected": text(defect.get("expected")), "actual": text(defect.get("actual")),
-            "caseIds": [canonical_case_id(value) for value in strings(defect.get("case_ids"))],
-            "regressionCaseIds": [canonical_case_id(value) for value in strings(defect.get("regression_case_ids"))],
-            "requirementIds": strings(defect.get("requirement_ids")),
-            "evidence": strings(defect.get("evidence")), "source": defects_path.relative_to(project).as_posix(),
-        })
-    feedback = []
-    for item in catalog.feedback:
-        feedback.append({
-            "id": text(item.get("feedback_id")), "title": text(item.get("title")),
-            "description": text(item.get("description")), "module": text(item.get("module")),
-            "severity": text(item.get("severity")), "status": text(item.get("status")),
-            "revision": revision_of(item),
-            "source": text(item.get("source")),
-            "linkedRequirementId": text(item.get("linked_requirement_id")),
-            "created": text(item.get("created")),
-        })
+        row = defect_view(defect, project)
+        if not row["module"]:
+            row["module"] = next((requirement_modules.get(identity, "") for identity in strings(defect.get("requirement_ids")) if requirement_modules.get(identity)), "")
+        if not row["module"]:
+            row["module"] = next((text(automation[canonical_case_id(identity)].get("module")) for identity in strings(defect.get("case_ids")) if canonical_case_id(identity) in automation), "")
+        defects.append(row)
+    feedback = [feedback_view(item) for item in catalog.feedback]
     proposals = [proposal_view(item, project) for item in catalog.proposals]
     modules = {text(item.get("module_id")): text(item.get("name")) or text(item.get("title")) for item in declarations if text(item.get("module_id"))}
     # 模块聚合口径是「已声明的模块 ∪ 需求/功能用例/自动化用例/缺陷引用的模块」：用例里的 module

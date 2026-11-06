@@ -566,29 +566,29 @@ def dispatch_project(args, argv, workspace, payload, context):
         payload_view = report if args.json else {**report, "text": render_product_docs(report)}
         return payload_view, 1 if report["errors"] or errors else 0
     if args.operation in {"feedback", "create-feedback", "update-feedback"}:
+        from dev_workbench.assets import feedback_view
         from workbench.feedback import list_feedback, create_feedback, update_feedback_status
         if args.operation == "feedback":
-            return {"feedback": list_feedback(context.project_dir)}, 0
+            return {"feedback": [feedback_view(item) for item in list_feedback(context.project_dir)]}, 0
         actor = _ledger_actor(args, payload)
         if args.operation == "create-feedback":
-            return _ledger_write("feedback", lambda: create_feedback(
+            row = _ledger_write("feedback", lambda: create_feedback(
                 context.project_dir,
                 payload,
                 actor=actor,
                 idempotency_key=_ledger_idempotency(payload),
-            )), 0
-        return {
-            **_ledger_write("feedback", lambda: update_feedback_status(
-                context.project_dir,
-                payload.get("feedbackId", ""),
-                payload.get("status", ""),
-                payload.get("linkedRequirementId"),
-                actor=actor,
-                expected_revision=_ledger_revision(payload),
-                idempotency_key=_ledger_idempotency(payload),
-            )),
-            **_ledger_cas_warning(payload),
-        }, 0
+            ))
+            return {**feedback_view(row), "ok": True}, 0
+        row = _ledger_write("feedback", lambda: update_feedback_status(
+            context.project_dir,
+            payload.get("feedbackId", ""),
+            payload.get("status", ""),
+            payload.get("linkedRequirementId"),
+            actor=actor,
+            expected_revision=_ledger_revision(payload),
+            idempotency_key=_ledger_idempotency(payload),
+        ))
+        return {**feedback_view(row), "ok": True, **_ledger_cas_warning(payload)}, 0
     if args.operation in {"proposals", "create-proposal", "update-proposal", "revise-proposal"}:
         from dev_workbench.assets import proposal_view
         from workbench.proposals import list_proposals, create_proposal, update_proposal_status, revise_proposal
@@ -625,27 +625,27 @@ def dispatch_project(args, argv, workspace, payload, context):
             ))
         return {**proposal_view(row, context.project_dir), "ok": True, **_ledger_cas_warning(payload)}, 0
     if args.operation in {"create-defect", "update-defect"}:
+        from dev_workbench.assets import defect_view
         from workbench.defects import create_defect, update_defect_status
         actor = _ledger_actor(args, payload)
         if args.operation == "create-defect":
-            return _ledger_write("defect", lambda: create_defect(
+            row = _ledger_write("defect", lambda: create_defect(
                 context.project_dir,
                 payload,
                 actor=actor,
                 idempotency_key=_ledger_idempotency(payload),
-            )), 0
-        return {
-            **_ledger_write("defect", lambda: update_defect_status(
-                context.project_dir,
-                payload.get("defectId", ""),
-                payload.get("status", ""),
-                payload.get("regressionCaseIds"),
-                actor=actor,
-                expected_revision=_ledger_revision(payload),
-                idempotency_key=_ledger_idempotency(payload),
-            )),
-            **_ledger_cas_warning(payload),
-        }, 0
+            ))
+            return {**defect_view(row, context.project_dir), "ok": True}, 0
+        row = _ledger_write("defect", lambda: update_defect_status(
+            context.project_dir,
+            payload.get("defectId", ""),
+            payload.get("status", ""),
+            payload.get("regressionCaseIds"),
+            actor=actor,
+            expected_revision=_ledger_revision(payload),
+            idempotency_key=_ledger_idempotency(payload),
+        ))
+        return {**defect_view(row, context.project_dir), "ok": True, **_ledger_cas_warning(payload)}, 0
     if args.operation == "functional-review":
         from dev_workbench.overview import review_functional
         return review_functional(context, payload.get("caseIds"), payload.get("reviewed")), 0

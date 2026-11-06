@@ -1,4 +1,4 @@
-"""批次 3 回归：旧台账写操作统一信封、legacy update 的 CAS、损坏台账可定位、并发写排队。"""
+﻿"""批次 3 回归：旧台账写操作统一信封、legacy update 的 CAS、损坏台账可定位、并发写排队。"""
 from __future__ import annotations
 
 import json
@@ -84,7 +84,28 @@ def test_create_feedback_returns_uniform_envelope(project):
     })
     assert result["ok"] is True
     assert result["revision"] == 1
-    assert result["feedback_id"].startswith("FB-")
+    # 返回形状必须与 api.ts 的 FeedbackRow 契约一致（camelCase）；缺失 id/linkedRequirementId
+    # 会让 Remote 返回类型校验判 invalid output（F19）。
+    assert result["id"].startswith("FB-")
+    assert result["linkedRequirementId"] == ""
+    assert "feedback_id" not in result
+
+
+def test_create_defect_returns_row_contract_shape(project):
+    result = call(project, "create-defect", {
+        "title": "新缺陷", "severity": "high", "expected": "期望", "actual": "实际",
+    })
+    assert result["ok"] is True
+    assert result["id"].startswith("DFT-")
+    assert result["caseIds"] == [] and result["regressionCaseIds"] == []
+    assert "defect_id" not in result
+
+
+def test_feedback_list_is_projected_for_remote_contract(project):
+    rows = call(project, "feedback", {})["feedback"]
+    assert rows
+    assert all(set(("id", "title", "linkedRequirementId", "revision")) <= set(row) for row in rows)
+    assert all("feedback_id" not in row for row in rows)
 
 
 def test_create_feedback_validation_failure_uses_error_code(project):
@@ -167,4 +188,4 @@ def test_concurrent_creates_queue_instead_of_busy(project):
     assert [item.get("ok") for item in results] == [True, True, True], results
     titles = [row["title"] for row in ledger(project, "feedback.yaml")["feedback"]]
     assert sum(1 for title in titles if title.startswith("并发反馈")) == 3
-    assert len({item["feedback_id"] for item in results}) == 3
+    assert len({item["id"] for item in results}) == 3
