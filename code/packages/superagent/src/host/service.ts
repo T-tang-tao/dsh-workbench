@@ -10,7 +10,8 @@ import type {
 import type { SuperagentConfig } from './config.ts'
 import { AGENT_SEEDS, pickAgent, pickAgentForStep, reviewTargetFor, STAGE_AGENT } from './agents.ts'
 import { evaluate, type ReviewTarget } from './eval.ts'
-import { commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, repoStatus, reviewTask, taskBranch, type GitInput } from './git.ts'
+import { commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
+import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, type GitHubRemote, type GhPort } from './gh.ts'
 import { autoAction, decideNext, findingsFingerprint, type DecisionKind } from './autonomy.ts'
 import { promotionBlockers } from './promotion.ts'
 import { boardStats, stageProgress } from './board.ts'
@@ -116,6 +117,8 @@ export interface ServiceDeps {
   runtime: Runtime
   workbench: WorkbenchPort
   policy: PolicyEngine
+  /** 测试注入点；生产默认用 gh CLI。 */
+  gh?: GhPort
 }
 
 export class SuperagentService {
@@ -123,10 +126,12 @@ export class SuperagentService {
   private readonly approvalDesk: ApprovalDesk
   private readonly dispatcher: Dispatcher
   private readonly promptBook: PromptBook
+  private readonly github: GhPort
 
   constructor(private readonly deps: ServiceDeps) {
     // Constructed in the body: parameter properties are assigned after field
     // initializers, so `this.store` is not readable in a field initializer.
+    this.github = this.deps.gh ?? new GhClient()
     this.monitor = new SessionMonitor({
       store: this.deps.store,
       policy: this.deps.policy,
@@ -1347,8 +1352,8 @@ export class SuperagentService {
     }
     if (ticket.status === 'COMPLETED' || ticket.status === 'CANCELLED') throw new Error(`Ticket 已${ticket.status === 'COMPLETED' ? '完成' : '取消'}，不能继续执行 Git 操作`)
     const assignment = identity.assignmentId ? this.store.assignment(identity.assignmentId) : undefined
-    if (assignment?.role === 'review' && !['status', 'log', 'diff', 'fetch'].includes(op)) {
-      throw new Error(`审核 Agent 只能只读查看 Git（status/log/diff/fetch），不能执行 ${op}`)
+    if (assignment?.role === 'review' && !['status', 'log', 'diff', 'fetch', 'pr-status'].includes(op)) {
+      throw new Error(`审核 Agent 只能只读查看 Git（status/log/diff/fetch/pr-status），不能执行 ${op}`)
     }
     if (op === 'commit' && !this.projectPolicy(ticket.projectId).autoCommit) {
       await this.policy.block(ticketId, '自动提交已关闭：等待人工提交或开启项目策略的自动提交')
@@ -1426,7 +1431,124 @@ export class SuperagentService {
         await this.store.appendEvent(ticketId, 'git.pushed', `${remote}/${branch} ${result.output}`.trim())
         return { ...result, status: 'pushed' }
       }
+      case 'pr': {
+        const status = await repoStatus(ticket.projectRoot, input.base)
+        const branch = taskBranch(ticketId)
+        if (status.branch !== branch) throw new Error(`请先切到任务分支 ${branch} 再创建 PR，当前是 ${status.branch}`)
+        const remote = input.remote ?? 'origin'
+        if (remote !== 'origin') throw new Error('当前只允许为 origin 创建 PR')
+        const review = this.requireReviewed(ticketId, branch, status.head)
+        this.requirePromotable(ticketId, status.head, '创建 PR')
+        const github = await this.githubRemote(ticket, remote)
+        if (!await branchPushed(ticket.projectRoot, branch, remote)) {
+          throw new Error(`任务分支 ${branch} 还没有推送到 ${remote}；请先执行 op="push"`)
+        }
+        const existing = ticket.pullRequest?.state === 'OPEN' && ticket.pullRequest.branch === branch
+          ? ticket.pullRequest
+          : undefined
+        if (existing) return { ...existing, status: 'pr-exists', repository: `${github.owner}/${github.repo}` }
+        const authorization = await this.authorizeGit(ticket, identity, `git:pr:${branch}`, `为 ${branch} 创建 PR（${github.owner}/${github.repo} → ${review.base}）`)
+        if ('approval' in authorization) return this.approvalReply(authorization.approval, `创建 ${branch} 的 PR`)
+        const diff = await diffTask(ticket.projectRoot, { base: review.base })
+        const codeReview = this.latestCodeReview(ticketId)
+        const evalRecord = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
+        const body = buildPrBody({ ticket, review: codeReview, evalRecord, head: status.head ?? '', base: review.base, files: diff.files })
+        const created = await this.github.createPr(ticket.projectRoot, {
+          title: `${ticket.ticketId} ${ticket.title}`,
+          body,
+          base: review.base,
+          head: branch,
+        })
+        await this.consumeGitMandate(authorization.mandate)
+        await this.store.updateTicket(ticketId, current => ({
+          ...current,
+          pullRequest: {
+            number: created.number,
+            url: created.url,
+            base: review.base,
+            branch,
+            state: 'OPEN',
+            createdAt: new Date().toISOString(),
+          },
+          revision: current.revision + 1,
+          updatedAt: new Date().toISOString(),
+        }))
+        await this.store.appendEvent(ticketId, 'git.pr-created', `PR #${created.number} ${created.url}（${branch} → ${review.base}）`)
+        return { status: 'created', number: created.number, url: created.url, base: review.base, branch, repository: `${github.owner}/${github.repo}` }
+      }
+      case 'pr-status': {
+        const branch = taskBranch(ticketId)
+        const github = await this.githubRemote(ticket, input.remote ?? 'origin')
+        const number = input.number ?? ticket.pullRequest?.number
+        const pr = number !== undefined
+          ? await this.github.viewPr(ticket.projectRoot, number)
+          : await this.github.findPr(ticket.projectRoot, branch)
+        if (!pr) throw new Error(`本 Ticket 还没有 PR；请先执行 op="pr"（任务分支 ${branch}）`)
+        const blockers = prBlockers(pr)
+        return { ...pr, taskBranch: branch, repository: `${github.owner}/${github.repo}`, blockers, ready: blockers.length === 0 }
+      }
+      case 'pr-merge': {
+        const status = await repoStatus(ticket.projectRoot, input.base)
+        const branch = taskBranch(ticketId)
+        const base = input.base ?? status.base
+        const review = this.requireReviewed(ticketId, branch, status.head)
+        if (review.base !== base) throw new Error(`最近一次 review 的基线是 ${review.base}，与本次 PR 合并基线 ${base} 不一致`)
+        this.requirePromotable(ticketId, status.head, '合并 PR')
+        const github = await this.githubRemote(ticket, input.remote ?? 'origin')
+        const number = input.number ?? ticket.pullRequest?.number
+        const found = number !== undefined
+          ? await this.github.viewPr(ticket.projectRoot, number)
+          : await this.github.findPr(ticket.projectRoot, branch)
+        if (!found) throw new Error(`本 Ticket 还没有 PR；请先执行 op="pr"（任务分支 ${branch}）`)
+        const pr = number === undefined ? found : await this.github.viewPr(ticket.projectRoot, found.number)
+        const blockers = prBlockers(pr)
+        if (blockers.length > 0) {
+          await this.store.appendEvent(ticketId, 'git.pr-denied', `PR #${pr.number} 拒绝合并：${blockers.join('；')}`)
+          throw new Error(`PR #${pr.number} 不能合并：${blockers.join('；')}`)
+        }
+        const authorization = await this.authorizeGit(ticket, identity, `git:pr-merge:${branch}:${base}`, `合并 PR #${pr.number}（${branch} → ${base}）`)
+        if ('approval' in authorization) return this.approvalReply(authorization.approval, `合并 PR #${pr.number}`)
+        await this.github.mergePr(ticket.projectRoot, pr.number)
+        await this.consumeGitMandate(authorization.mandate)
+        let mergeCommit: string | undefined
+        let syncWarning: string | undefined
+        try {
+          const synced = await syncBaseAfterMerge(ticket.projectRoot, base, input.remote ?? 'origin')
+          mergeCommit = synced.head
+        } catch (error) {
+          syncWarning = error instanceof Error ? error.message : String(error)
+        }
+        await this.store.updateTicket(ticketId, current => ({
+          ...current,
+          pullRequest: {
+            ...(current.pullRequest ?? { number: pr.number, url: pr.url, base, branch, createdAt: new Date().toISOString() }),
+            number: pr.number,
+            url: pr.url,
+            base,
+            branch,
+            state: 'MERGED',
+            mergedAt: new Date().toISOString(),
+            ...(mergeCommit ? { mergeCommit } : {}),
+          },
+          revision: current.revision + 1,
+          updatedAt: new Date().toISOString(),
+        }))
+        await this.store.appendEvent(ticketId, 'git.pr-merged', `PR #${pr.number} ${pr.url}（${branch} → ${base}）${mergeCommit ? `合并提交 ${mergeCommit}` : ''}`)
+        return {
+          status: 'pr-merged',
+          number: pr.number,
+          url: pr.url,
+          base,
+          branch,
+          repository: `${github.owner}/${github.repo}`,
+          ...(mergeCommit ? { head: mergeCommit } : {}),
+          ...(syncWarning ? { syncWarning: `PR 已合并，但本地 ${base} 未同步：${syncWarning}` } : {}),
+        }
+      }
       case 'merge': {
+        if (await this.isGitHubRepo(ticket, 'origin')) {
+          throw new Error('GitHub 仓库的合并必须走 PR：请依次执行 op="push"、op="pr"，检查通过后再执行 op="pr-merge"')
+        }
         const status = await repoStatus(ticket.projectRoot, input.base)
         const branch = taskBranch(ticketId)
         const base = input.base ?? status.base
@@ -1499,6 +1621,25 @@ export class SuperagentService {
 
   private consumeGitMandate(mandate: MandateRecord): Promise<void> {
     return this.approvalDesk.consumeGitMandate(mandate)
+  }
+
+  /** GitHub 远端解析；非 GitHub 远端直接拒绝，不猜也不降级成本地合并。 */
+  private async githubRemote(ticket: TicketRecord, remote: string): Promise<GitHubRemote> {
+    const url = await remoteUrl(ticket.projectRoot, remote)
+    if (!url) throw new Error(`仓库没有 ${remote} 远端；PR 环节需要 GitHub 远端`)
+    const parsed = parseGitHubRemote(url)
+    if (!parsed) throw new Error(`${remote} 远端 ${url} 不是 github.com；本期 PR 环节只支持 GitHub`)
+    return parsed
+  }
+
+  private async isGitHubRepo(ticket: TicketRecord, remote: string): Promise<boolean> {
+    const url = await remoteUrl(ticket.projectRoot, remote)
+    return url ? parseGitHubRemote(url) !== undefined : false
+  }
+
+  /** 最新一条代码审核记录；PR 正文用它展示评审结论与遗留问题。 */
+  private latestCodeReview(ticketId: string): ReviewRecord | undefined {
+    return [...this.store.reviews(ticketId)].reverse().find(item => item.targetKind === 'code')
   }
 
   decideApproval(approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket', decidedBy: string): Promise<TicketDetailView> {

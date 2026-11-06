@@ -55,6 +55,18 @@ const sessionMetricsSchema = z.object({
 const evidenceSchema = z.object({ acId: z.string(), kind: z.string(), locator: z.string(), note: z.string() })
 const evalCheckSchema = z.object({ name: z.string(), ok: z.boolean(), detail: z.string() })
 
+/** GitHub PR 引用：只在 GitHub 远端创建，随 Ticket 持久化以便重试与审计。 */
+const pullRequestSchema = z.object({
+  number: z.number().int().positive(),
+  url: z.string(),
+  base: z.string(),
+  branch: z.string(),
+  state: z.string().optional(),
+  createdAt: z.string(),
+  mergedAt: z.string().optional(),
+  mergeCommit: z.string().optional(),
+})
+
 export const ticketSchema = z.object({
   ticketId: z.string(),
   projectId: z.string(),
@@ -92,7 +104,11 @@ export const ticketSchema = z.object({
   importedStages: z.array(importedStageSchema).optional(),
   contextStatus: z.enum(['complete', 'missing', 'stale']).optional(),
   contextMissing: z.array(z.string()).optional(),
+  /** 最近一次 GitHub PR；缺失表示还没走 PR 环节。 */
+  pullRequest: pullRequestSchema.optional(),
 })
+
+export type PullRequestRecord = z.infer<typeof pullRequestSchema>
 
 export const assignmentSchema = z.object({
   assignmentId: z.string(),

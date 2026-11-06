@@ -70,6 +70,7 @@ export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | 
     contextStatus: context.status,
     contextMissing: context.missing,
     nextAction,
+    pullRequest: ticket.pullRequest,
   }
 }
 

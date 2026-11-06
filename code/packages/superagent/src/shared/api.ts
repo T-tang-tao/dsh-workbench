@@ -206,6 +206,19 @@ export interface TicketView {
   contextStatus: ContextStatus
   contextMissing: string[]
   nextAction?: NextAction
+  /** 最近一次 GitHub PR；没有 PR 环节时为 undefined。 */
+  pullRequest?: PullRequestView
+}
+
+export interface PullRequestView {
+  number: number
+  url: string
+  base: string
+  branch: string
+  state?: string
+  createdAt: string
+  mergedAt?: string
+  mergeCommit?: string
 }
 
 export interface AssignmentView {

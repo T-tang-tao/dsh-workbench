@@ -436,14 +436,20 @@ Worker 通过唯一受控工具 `dsh_superagent_git` 执行标准 Git 流程，�
 | `review` | 生成 `base...HEAD` 的 files/stat/patch，写 `.dev-workbench/superagent/<ticketId>/reviews/<base>-<head>.md`，登记 `kind:'review'` Deliverable 与 `git.reviewed` 事件 | 否 |
 | `rebase` | 把任务分支变基到基线；要求干净工作区；已推送到 remote 的分支拒绝（避免 force push）；冲突 `rebase --abort` | 否 |
 | `push` | 只推 `origin` 的当前任务分支；要求当前 HEAD 已有 review、最近一次验收 `PASS` 且验收 Commit 与当前 HEAD 一致 | 是 |
-| `merge` | `git switch <base>` 后 `git merge --no-ff <branch>`；要求干净工作区、当前 HEAD 已有 review、review 基线一致，且通过 `promotionBlockers`（验收 `PASS`、代码审核绑定同一 Commit、无阻断问题）；失败 `merge --abort` 并切回任务分支 | 是 |
+| `pr` | 在 GitHub 仓库为已推送的任务分支创建 PR（`gh pr create`）；要求当前 HEAD 已有 review、通过 `promotionBlockers`、分支已推送、`origin` 是 github.com 远端；PR 正文由数据生成（需求 / AC / 评审结论 / 测试证据 / 变更范围 / 风险与回退）；记录 `ticket.pullRequest` 与 `git.pr-created` | 是 |
+| `pr-status` | 读取 PR 状态、`mergeable` 与 `statusCheckRollup`，返回 `blockers` 与 `ready`；只读，不改远端 | 否 |
+| `pr-merge` | 门禁通过后 `gh pr merge --merge`，随后把本地基线 `--ff-only` 到远端；要求 PR `OPEN`、无冲突、检查全部通过 | 是 |
+| `merge` | `git switch <base>` 后 `git merge --no-ff <branch>`；要求干净工作区、当前 HEAD 已有 review、review 基线一致，且通过 `promotionBlockers`（验收 `PASS`、代码审核绑定同一 Commit、无阻断问题）；失败 `merge --abort` 并切回任务分支；**GitHub 远端仓库禁用，必须走 `push` → `pr` → `pr-merge`** | 是 |
 
-- `push`/`merge` 共用发布门禁 `promotionBlockers`：没有验收结论、验收非 `PASS`、验收对应旧 Commit、缺代码审核、审核非 `PASS`、存在阻断问题、审核对应旧 Commit，任一命中即拒绝并写 `git.denied` 事件；历史任务没有代码审核步骤时不额外要求审核记录。
+- 发布门禁 `promotionBlockers` 由 `push` / `merge` / `pr` / `pr-merge` 共用：没有验收结论、验收非 `PASS`、验收对应旧 Commit、缺代码审核、审核非 `PASS`、存在阻断问题、审核对应旧 Commit，任一命中即拒绝并写 `git.denied` 事件；历史任务没有代码审核步骤时不额外要求审核记录。
+- PR 环节只支持 `github.com`：读 `remote.origin.url` 的配置原文判断远端，其它远端拒绝 `pr` / `pr-status` / `pr-merge`；GitHub 仓库的 `merge` 直接拒绝并提示改走 PR。凭据沿用本机 `gh auth`，工作台不分发令牌；`gh` 未安装或未登录时报错并提示 `gh auth login`。
+- `pr-merge` 的前置判断：PR 必须 `OPEN`、`mergeable` 不为 `CONFLICTING`、`statusCheckRollup` 没有失败项、也没有未完成项；任一命中写 `git.pr-denied` 并拒绝，错误里带失败或未完成的检查名。
 - 仅本 Ticket 的 Worker Session、且 Ticket 处于 `development` 或 `delivery` 阶段可调用；主控与其他阶段硬拒绝。
-- `push`/`merge` 的审批操作分别为 `git:push:<branch>`、`git:merge:<branch>:<base>`；未授权时创建 once Approval、Ticket `BLOCKED`、事件 `git.approval-required`，Worker 必须 `report state=blocked`。批准后写 Mandate 并通知 Worker，重试同一操作即可执行；执行后 once Mandate 立即撤销。
+- `push`/`merge`/`pr`/`pr-merge` 的审批操作分别为 `git:push:<branch>`、`git:merge:<branch>:<base>`、`git:pr:<branch>`、`git:pr-merge:<branch>:<base>`；未授权时创建 once Approval、Ticket `BLOCKED`、事件 `git.approval-required`，Worker 必须 `report state=blocked`。批准后写 Mandate 并通知 Worker，重试同一操作即可执行；执行后 once Mandate 立即撤销。
 - `review` 写入前会把 `<artifactsSubdir>/` 追加到仓库 `.git/info/exclude`，避免 review 产物把工作区变脏而阻断后续 `merge` 或切分支。
-- 成功写事件：`git.fetched`、`git.pulled`、`git.rebased`、`git.branch`、`git.commit`、`git.reviewed`、`git.pushed`、`git.merged`。
-- 不做自动合并、自动部署、远程仓库托管或 PR 平台；review 是工作区内的 diff 记录，人工审批仍是合并的前置条件。
+- 成功写事件：`git.fetched`、`git.pulled`、`git.rebased`、`git.branch`、`git.commit`、`git.reviewed`、`git.pushed`、`git.merged`、`git.pr-created`、`git.pr-merged`。
+- PR 合并后本地基线同步失败（远端合并已生效但本地分叉）不掩盖成功：结果里返回 `syncWarning`，Ticket 的 `pullRequest` 仍标记 `MERGED` 并记录 `mergedAt`。
+- 不做自动部署、远程仓库托管、合并队列或 PR 平台页面；PR 只在 GitHub 上创建与合并，人工审批始终是推送、建 PR 与合并的前置条件。
 
 ### 6.8 团队提示词版本
 
@@ -525,7 +531,7 @@ MessageSourceMap['dsh-workbench-superagent'] = {
 - `agent/disposed`：标记中断。
 - `session/event`：只记录工具名、调用 ID、结果状态；`tool/call` 累加 `toolCalls`，消息事件累加 `messages`，500ms 节流写入 Session metrics，供工作流节点展示。
 - `agent/inbox/claimed`：记录人工接管。
-- `git.fetched`/`git.pulled`/`git.rebased`/`git.branch`/`git.commit`/`git.reviewed`/`git.pushed`/`git.merged`：记录 Git 流程节点；`git.approval-required` 标记 push/merge 等待审批。
+- `git.fetched`/`git.pulled`/`git.rebased`/`git.branch`/`git.commit`/`git.reviewed`/`git.pushed`/`git.merged`/`git.pr-created`/`git.pr-merged`/`git.pr-denied`：记录 Git 流程节点；`git.approval-required` 标记 push/merge/PR 等待审批。
 
 ### 8.3 Idle 判定
 
@@ -602,7 +608,7 @@ config()
 ### 10.2 Agent 工具
 
 - 主控：`dsh_superagent_draft`、`dsh_superagent_submit`、`dsh_superagent_read`、`dsh_superagent_agents`、`dsh_superagent_decide`、`dsh_superagent_retry`。`draft` 只返回需求草稿文本，不渲染卡片、不建单；`submit` 用于用户已确认立即建单。
-- Worker：`dsh_superagent_read`、`dsh_superagent_report`、`dsh_superagent_review`、`dsh_superagent_deliverable`、`dsh_superagent_git`。`dsh_superagent_git` 只在 `development`/`delivery` 阶段可用，审核会话只允许 status/log/diff/fetch，push/merge 自动创建审批。
+- Worker：`dsh_superagent_read`、`dsh_superagent_report`、`dsh_superagent_review`、`dsh_superagent_deliverable`、`dsh_superagent_git`。`dsh_superagent_git` 只在 `development`/`delivery` 阶段可用，审核会话只允许 status/log/diff/fetch/pr-status，push/merge/pr/pr-merge 自动创建审批。
 - `dsh_superagent_review` 只对 `role='review'` 的 Assignment 开放，落 `Review` 记录：代码审核必须带当前 HEAD commit，需求审核必须带 `artifactId`；PASS 带阻断问题直接拒绝，不写入半成品记录。
 - 工具按会话注册到 `agent.ctx.tools`，不全局污染；guard 内二次校验角色、Ticket、Assignment。
 - 工具 schema 用 zod；输出同时提供 JSON schema 与文本渲染。
@@ -782,7 +788,7 @@ maxAttempts=3  maxReviewRetries=2  maxTestRetries=2  timeoutMinutes=120
 ### 16.5 兼容与迁移
 - Storage domain 保持 `version: 1`：只新增表与 optional 字段，不升版本。`ctx.storageDomain` 打开单元时严格比较已存版本号、不识别 `compatibleVersions`，升版本会让既有项目 `version-mismatch` 打不开。
 - 旧 Ticket 的计划步骤缺 `role` / `status` 时按 `execute` / `PENDING` 解释；旧 Eval 记录保留，新门禁只对升级后的汇报生效。
-- 审核记录写入后不可被同一 Session 覆盖结论；新 Commit 必须产生新的审核记录。审核 Agent 不得调用 `dsh_superagent_git` 的 `commit/push/merge/rebase/branch`，不得写业务资产。
+- 审核记录写入后不可被同一 Session 覆盖结论；新 Commit 必须产生新的审核记录。审核 Agent 不得调用 `dsh_superagent_git` 的 `commit/push/merge/rebase/branch/pr/pr-merge`，不得写业务资产；只可只读查询 `pr-status`。
 - 不修改已 `active` 的需求正文；不自动 commit / push。
 
 ### 16.6 不变量

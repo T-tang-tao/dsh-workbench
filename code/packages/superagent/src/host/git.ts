@@ -9,10 +9,14 @@ import { dirname, isAbsolute, join, relative } from 'node:path'
  * `git commit/push/merge` in shell. This module is the only execution path and
  * exposes a reviewable workflow: read/sync (status/log/diff/fetch/pull),
  * local changes (branch/commit/review/rebase), and approved remote effects
- * (push/merge).
+ * (push/merge). GitHub PR 环节在 `gh.ts`：push → pr → pr-merge。
  */
 
-export type GitOp = 'status' | 'log' | 'diff' | 'fetch' | 'pull' | 'branch' | 'commit' | 'review' | 'push' | 'merge' | 'rebase'
+export type GitOp =
+  | 'status' | 'log' | 'diff' | 'fetch' | 'pull'
+  | 'branch' | 'commit' | 'review' | 'rebase'
+  | 'push' | 'pr' | 'pr-status' | 'pr-merge'
+  | 'merge'
 
 export interface GitInput {
   message?: string
@@ -20,6 +24,8 @@ export interface GitInput {
   base?: string
   remote?: string
   limit?: number
+  /** PR 编号；省略时按本 Ticket 记录或任务分支查找。 */
+  number?: number
 }
 
 export interface GitLogEntry {
@@ -379,6 +385,47 @@ export async function rebaseTask(cwd: string, ticketId: string, input: GitInput 
     head: await must(repo, ['rev-parse', '--short', 'HEAD']),
     output: (rebased.stdout || rebased.stderr).trim(),
   }
+}
+
+/** 远端地址；没有远端时返回 undefined，供 PR 环节判断是否 GitHub 仓库。 */
+export async function remoteUrl(cwd: string, remote = 'origin'): Promise<string | undefined> {
+  try {
+    const repo = await repositoryRoot(cwd)
+    const name = validateRef(remote, '远端名称')
+    // 读配置里的原始地址：`remote get-url` 会应用 url.<base>.insteadOf 改写，
+    // 那样会给「这个仓库到底是什么远端」一个假答案。
+    const url = await optional(repo, ['config', '--get', `remote.${name}.url`])
+    if (!url) return undefined
+    return url.trim() || undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** 任务分支是否已经推到远端；PR 只能建在远端分支上。 */
+export async function branchPushed(cwd: string, branch: string, remote = 'origin'): Promise<boolean> {
+  const repo = await repositoryRoot(cwd)
+  return refExists(repo, `refs/remotes/${remote}/${branch}`)
+}
+
+/**
+ * PR 合并后把本地基线快进到远端：先 fetch，再切回基线做 `--ff-only`，
+ * 避免本地基线停在合并前的提交上，后续 rebase/pull 才会看到 PR 的合并。
+ */
+export async function syncBaseAfterMerge(cwd: string, base: string, remote = 'origin'): Promise<{ base: string; head: string; output: string }> {
+  const repo = await repositoryRoot(cwd)
+  const name = validateRef(base, '基线分支')
+  const origin = validateRef(remote, '远端名称')
+  const status = await repoStatus(repo, name)
+  if (status.dirty) throw new Error('工作区有未提交改动，不能同步基线；请先提交或清理当前改动')
+  const fetched = await run(repo, ['fetch', origin, name])
+  if (fetched.code !== 0) throw new Error(`git fetch 失败：${(fetched.stderr || fetched.stdout).trim().slice(0, 1200)}`)
+  if (status.branch !== name) await must(repo, ['switch', name])
+  const merged = await run(repo, ['merge', '--ff-only', `refs/remotes/${origin}/${name}`])
+  if (merged.code !== 0) {
+    throw new Error(`本地 ${name} 与 ${origin}/${name} 已分叉，不能快进；请人工确认后处理`)
+  }
+  return { base: name, head: await must(repo, ['rev-parse', '--short', 'HEAD']), output: (merged.stdout || merged.stderr).trim() }
 }
 
 export async function pushTask(cwd: string, ticketId: string, input: GitInput = {}): Promise<{ branch: string; remote: string; output: string }> {

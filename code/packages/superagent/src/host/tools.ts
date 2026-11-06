@@ -245,23 +245,24 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
       required: ['ticketId', 'op'],
       properties: {
         ticketId: { type: 'string' },
-        op: { type: 'string', enum: ['status', 'log', 'diff', 'fetch', 'pull', 'branch', 'commit', 'review', 'rebase', 'push', 'merge'] },
+        op: { type: 'string', enum: ['status', 'log', 'diff', 'fetch', 'pull', 'branch', 'commit', 'review', 'rebase', 'push', 'pr', 'pr-status', 'pr-merge', 'merge'] },
         message: { type: 'string', description: 'commit 的提交信息' },
         paths: { type: 'array', items: { type: 'string' }, description: 'commit 时只提交这些路径；省略则提交全部改动' },
         base: { type: 'string', description: '基线分支；省略时自动探测 origin/HEAD、main 或 master' },
-        remote: { type: 'string', description: '远端名称，默认 origin；push 当前只允许 origin' },
+        remote: { type: 'string', description: '远端名称，默认 origin；push 与 PR 环节当前只允许 origin' },
         limit: { type: 'number', description: 'log 返回的提交条数，默认 10，最大 50' },
+        number: { type: 'number', description: 'pr-status / pr-merge 的 PR 编号；省略时用本 Ticket 记录的 PR' },
       },
     },
     output: textOutput,
     async execute(args, exec) {
-      const input = args as { ticketId: string; op: string; message?: string; paths?: string[]; base?: string; remote?: string; limit?: number }
+      const input = args as { ticketId: string; op: string; message?: string; paths?: string[]; base?: string; remote?: string; limit?: number; number?: number }
       const sessionId = String(exec.agent?.id ?? '')
       if (!sessionId) throw new Error('Git 操作必须来自 Worker Session')
       return withCallerSession(sessionId, async () => safe(await service.git(
         input.ticketId,
         input.op,
-        { message: input.message, paths: input.paths, base: input.base, remote: input.remote, limit: input.limit },
+        { message: input.message, paths: input.paths, base: input.base, remote: input.remote, limit: input.limit, number: input.number },
         sessionId,
       )))
     },

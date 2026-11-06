@@ -13,9 +13,9 @@ export const STAGE_INSTRUCTIONS: Record<StageName, string> = {
   analysis: '分析问题与现状，确认目标、范围、风险和建议阶段；本阶段不落盘需求或方案，结论写进汇报，供建单/续接使用。',
   requirements: '使用 requirement-writing 技能，把目标写成 draft 需求：先查重，再用一轮问题（最多 4 条）澄清范围、验收口径与边界；答完把需求草稿全文写在对话正文里，用户明确回复「通过」后才写入 workspace/docs/功能模块/requirements.yaml 与对应模块 README（同一批补齐产品文档与功能用例），status 必须是 draft，禁止把需求改成 active。写完运行 product-docs 与 dsh_dev_audit_project 机检，确保 errors 为空。汇报时 artifacts 必须带 kind="requirement"、真实需求 ID、moduleId。',
   design: '基于已确认需求写技术方案：用 dsh_dev_create_proposal 新建 draft 方案（或修订 draft），关联需求，写清实施计划与影响范围；禁止修改 active 需求。写完运行 dsh_dev_audit_project。汇报时 artifacts 必须带 kind="proposal"、真实方案 ID。',
-  development: '按已确认方案实现代码与文档，保持工作台资产同步；可运行只读检查与本地单元测试，但不能启动工作台正式 run。代码改完后走 Git 流程：dsh_superagent_git op="status" 查看仓库，op="branch" 切到任务分支，op="commit" 提交，op="review" 生成 diff 记录，op="push" 推送（需人工审批）。汇报时给出可核查的文件/命令证据与交付物路径。',
+  development: '按已确认方案实现代码与文档，保持工作台资产同步；可运行只读检查与本地单元测试，但不能启动工作台正式 run。代码改完后走 Git 流程：dsh_superagent_git op="status" 查看仓库，op="branch" 切到任务分支，op="commit" 提交，op="review" 生成 diff 记录，op="push" 推送；GitHub 仓库再走 op="pr" 创建 PR、检查通过后 op="pr-merge" 合并（推送、建 PR、合并都需人工审批）。汇报时给出可核查的文件/命令证据与交付物路径。',
   testing: '编写或更新测试设计与功能用例，核对验收项；正式测试必须由工程师在工作台手动启动，只有 archiveComplete && effectivePass 的 run 才能作为通过证据，evidence.locator 用 run:<taskId>。',
-  delivery: '汇总交付物、文档与验收记录，确认可交付；需要合并且已通过 review 时，用 dsh_superagent_git op="merge" 合并回基线分支（需人工审批）；不做部署，不修改已 active 的需求。',
+  delivery: '汇总交付物、文档与验收记录，确认可交付；需要合并且已通过 review 时：GitHub 仓库用 dsh_superagent_git op="pr-merge" 合并 PR，非 GitHub 远端用 op="merge" 合并回基线分支（都需人工审批）；不做部署，不修改已 active 的需求。',
 }
 
 export const ORCHESTRATOR_PROMPT = [
@@ -35,7 +35,7 @@ export function rolePrompt(ticket: TicketRecord, permission: string): string {
     `Ticket ${ticket.ticketId}，项目 ${ticket.projectRoot}，当前阶段 ${stageLabel(ticket.stage)}。`,
     `宿主授予的权限预设：${permission}。`,
     STAGE_INSTRUCTIONS[ticket.stage] ?? '按本阶段指令完成工作。',
-    '只做本 Ticket 范围的工作；不启动正式测试；Git 操作必须使用 dsh_superagent_git（status/branch/commit/review/push/merge），禁止用 shell 直接执行 git；push/merge 必须等待人工审批；不做部署。',
+    '只做本 Ticket 范围的工作；不启动正式测试；Git 操作必须使用 dsh_superagent_git（status/branch/commit/review/push/pr/pr-merge/merge），禁止用 shell 直接执行 git；push、建 PR 与合并必须等待人工审批；不做部署。',
     '完成或阻塞时必须调用 dsh_superagent_report，需求/方案阶段用 artifacts 指向真实资产。',
   ].join('\n')
 }
@@ -81,7 +81,7 @@ export function buildWorkerPrompt(facts: WorkerPromptFacts): string {
     reviewBlock,
     repairBlock,
     `工作目录：${ticket.projectRoot}`,
-    '全局规则：只处理本 Ticket 范围；不启动正式测试（正式 run 必须由工程师在工作台手动启动）；Git 操作必须使用 dsh_superagent_git，禁止用 shell 直接执行 git；开发阶段按 status→branch→commit→review→push→merge 推进，push/merge 必须先获得人工审批；不做部署；高风险操作等待人工审批。',
+    '全局规则：只处理本 Ticket 范围；不启动正式测试（正式 run 必须由工程师在工作台手动启动）；Git 操作必须使用 dsh_superagent_git，禁止用 shell 直接执行 git；开发阶段按 status→branch→commit→review→push→pr→pr-merge 推进（非 GitHub 远端用 merge），push、建 PR 与合并必须先获得人工审批；不做部署；高风险操作等待人工审批。',
     '完成或无法继续时，必须调用工具 dsh_superagent_report，参数包括：',
     `ticketId=${ticket.ticketId}, state="ready"|"blocked"|"failed", summary, evidence=[\n${evidence}\n], deliverables=[...], artifacts=[{"kind":"requirement|proposal|run|document|feedback|defect|ticket|text","id":"...","title":"...","moduleId":"...","path":"..."}], unresolved=[...], requestId="<唯一字符串>"。`,
     'unresolved 只填写会阻塞本次交付的问题；环境限制、范围外事项、测试留待正式 run 等非阻塞说明写进 summary，不要放进 unresolved。',
