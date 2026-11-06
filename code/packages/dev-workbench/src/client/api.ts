@@ -3,6 +3,7 @@ import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChu
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
 import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.js'
+import type { LedgerWriteResult } from '../shared/api.js'
 import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowApproval, FeedbackWorkflowOptions, FeedbackWorkflowView, IssuesSettingsWrite, IssuesSyncView } from '../shared/api.js'
 import type {} from '../shared/errors.js'
 import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, CockpitView } from '../shared/api.js'
@@ -56,17 +57,17 @@ export interface WorkbenchRemote {
   confirmProductDocument(request: ConfirmProductDocumentRequest): Promise<RemoteResult<ReviewStatus>>
   reviewFunctionalCases(request: FunctionalReviewRequest): Promise<RemoteResult<AssetView>>
   listFeedback(projectId: string): Promise<RemoteResult<{feedback:FeedbackRow[]}>>
-  createFeedback(request: FeedbackWrite): Promise<RemoteResult<FeedbackRow>>
-  updateFeedback(request: FeedbackUpdate): Promise<RemoteResult<FeedbackRow>>
+  createFeedback(request: FeedbackWrite): Promise<RemoteResult<LedgerWriteResult>>
+  updateFeedback(request: FeedbackUpdate): Promise<RemoteResult<LedgerWriteResult>>
   issuesSettings(projectId: string): Promise<RemoteResult<IssuesSyncView>>
   setIssuesSettings(request: IssuesSettingsWrite): Promise<RemoteResult<IssuesSyncView>>
   syncIssues(projectId: string): Promise<RemoteResult<IssuesSyncView>>
-  createDefect(request: DefectWrite): Promise<RemoteResult<DefectRow>>
-  updateDefect(request: DefectUpdate): Promise<RemoteResult<DefectRow>>
+  createDefect(request: DefectWrite): Promise<RemoteResult<LedgerWriteResult>>
+  updateDefect(request: DefectUpdate): Promise<RemoteResult<LedgerWriteResult>>
   listProposals(projectId: string): Promise<RemoteResult<{proposals:ProposalRow[]}>>
-  createProposal(request: ProposalWrite): Promise<RemoteResult<ProposalRow>>
-  updateProposal(request: ProposalUpdate): Promise<RemoteResult<ProposalRow>>
-  reviseProposal(request: ProposalReviseRequest): Promise<RemoteResult<ProposalRow>>
+  createProposal(request: ProposalWrite): Promise<RemoteResult<LedgerWriteResult>>
+  updateProposal(request: ProposalUpdate): Promise<RemoteResult<LedgerWriteResult>>
+  reviseProposal(request: ProposalReviseRequest): Promise<RemoteResult<LedgerWriteResult>>
   historyPage(request: HistoryRequest): Promise<RemoteResult<HistoryPage>>
   refresh(projectId: string): Promise<RemoteResult<RefreshView>>
   check(projectId: string, env: string, probe: boolean): Promise<RemoteResult<CheckView>>

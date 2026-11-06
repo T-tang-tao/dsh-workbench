@@ -128,6 +128,19 @@ function failureText(value:JsonObject):string {
   parts.push(nextStep[code]??'按 message 修正请求后重试。')
   return parts.join('')
 }
+/** 旧台账写操作结果：错误码必须可见；成功给一行摘要与告警。 */
+function ledgerWriteText(value:JsonObject):string{
+  if(value.ok!==true){
+    const detail=typeof value.errorDetailJson==='string'&&value.errorDetailJson?` ${value.errorDetailJson}`:''
+    return `错误码：${textOf(value.errorCode)||'ERROR'}。${textOf(value.errorMessage)||'写操作失败'}${detail}`
+  }
+  const row=objectOf(parsedOf(value.rowJson))
+  const id=textOf(row.id)
+  const revision=typeof row.revision==='number'?`（revision ${row.revision}）`:''
+  const notes=warningNotes(value)
+  const head=`已写入 ${id||'台账记录'}${revision}。继续改动时用这次返回的 revision 作为 expectedRevision。`
+  return notes.length?`${head}\n注意：${notes.join('；')}`:head
+}
 function warningNotes(value:JsonObject):string[] {
   const parsed=parsedOf(value.warningsJson)
   if(!Array.isArray(parsed))return []
@@ -166,6 +179,8 @@ function previewText(value:JsonObject):string {
 }
 const renderers:Record<string,(value:JsonObject)=>string>={
   requirementCreate:writeText,requirementUpdate:writeText,entityPatch:writeText,validateEntity:validationText,writePreview:previewText,
+  createFeedback:ledgerWriteText,updateFeedback:ledgerWriteText,createDefect:ledgerWriteText,updateDefect:ledgerWriteText,
+  createProposal:ledgerWriteText,updateProposal:ledgerWriteText,reviseProposal:ledgerWriteText,
 }
 /** 工具结果文本：写工具给结构化摘要，其余端点仍回完整 JSON。 */
 export function renderToolResult(key:string,value:unknown):string {

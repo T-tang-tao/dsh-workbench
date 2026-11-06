@@ -224,3 +224,39 @@ describe('ledger write warnings reach the agent', () => {
     expect(renderToolResult('entityPatch', patched)).not.toContain('注意：')
   })
 })
+
+/**
+ * 旧台账写操作（反馈 / 缺陷 / 方案）过去把 CLI 的错误信封当行返回，Remote 的行契约校验
+ * 直接判 invalid output —— 调用方既看不到 CONFLICT 也拿不到当前 revision（findings F22）。
+ * 现在统一映射成 LedgerWriteResult：成功带 rowJson，失败带 errorCode / errorDetailJson。
+ */
+describe('legacy ledger writes keep an envelope both branches satisfy', () => {
+  it('maps a successful row into rowJson', async () => {
+    const { target, calls } = service({ ok: true, id: 'FB-1', title: '问题', revision: 2 })
+    const result = await target.updateFeedback({ projectId: 'p', feedbackId: 'FB-1', status: 'closed' })
+    expect(result).toEqual({ ok: true, rowJson: JSON.stringify({ id: 'FB-1', title: '问题', revision: 2 }) })
+    expect(calls[0]!.operation).toBe('update-feedback')
+  })
+
+  it('turns a CONFLICT envelope into errorCode instead of an invalid output', async () => {
+    const { target } = service({ ok: false, error: { code: 'CONFLICT', message: 'revision 冲突：当前 4，请求 3', detail: { currentRevision: 4 } } })
+    const result = await target.updateDefect({ projectId: 'p', defectId: 'D-1', status: 'closed' })
+    expect(result.ok).toBe(false)
+    expect(result.errorCode).toBe('CONFLICT')
+    expect(JSON.parse(result.errorDetailJson!)).toEqual({ currentRevision: 4 })
+    const text = renderToolResult('updateDefect', result)
+    expect(text).toContain('错误码：CONFLICT')
+    expect(text).toContain('currentRevision')
+  })
+
+  it('keeps CAS warnings on the success branch', async () => {
+    const warning = '未提供 expectedRevision：本次覆盖没有并发校验，可能覆盖他人的改动'
+    const { target } = service({ ok: true, id: 'PR-1', revision: 2, warnings: [warning] })
+    const result = await target.updateProposal({ projectId: 'p', proposalId: 'PR-1', status: 'implemented' })
+    expect(JSON.parse(result.warningsJson!)).toEqual([warning])
+    const text = renderToolResult('updateProposal', result)
+    expect(text).toContain('未提供 expectedRevision')
+    expect(text).toContain('（revision 2）')
+    expect(text).toContain('继续改动时用这次返回的 revision 作为 expectedRevision')
+  })
+})

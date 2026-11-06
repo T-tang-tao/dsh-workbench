@@ -555,6 +555,19 @@ export interface EntityWriteResult {
   errorMessage?: string
   errorDetailJson?: string
 }
+/**
+ * 旧台账写操作（反馈 / 缺陷 / 方案）的返回：Python 侧统一信封由 Host 映射成扁平结果。
+ * 成功带 rowJson（行 JSON 文本），失败带 errorCode/errorMessage/errorDetailJson；
+ * 两个分支都满足本契约。错误信封若被当作行返回，过不了 Remote 输出校验（findings F22）。
+ */
+export interface LedgerWriteResult {
+  ok: boolean
+  rowJson?: string
+  warningsJson?: string
+  errorCode?: string
+  errorMessage?: string
+  errorDetailJson?: string
+}
 /** write-preview 的返回：wouldConflict 为真时先看 currentRevision 与 diff（JSON 文本），再决定是否重试。 */
 export interface WritePreviewResult {
   ok: boolean

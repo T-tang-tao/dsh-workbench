@@ -11,6 +11,7 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
+import type { LedgerWriteResult } from '../shared/api.js'
 import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, IssuesSettingsWrite, IssuesSyncView, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.ts'
 import type { RequirementCreate, RequirementUpdate, EntityPatch, WritePreviewRequest, EntityValidationRequest, EntityWriteResult, WritePreviewResult } from '../shared/api.ts'
@@ -614,10 +615,25 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('listFeedback')
   async listFeedback(projectId:string,signal:AbortSignal):Promise<{feedback:FeedbackRow[]}>{return (await this.cachedQuery<{feedback:FeedbackRow[]}>('feedback',['--project',projectId],projectId,signal)).value}
+  /**
+   * 旧台账写工具：Python 侧返回统一信封（成功带行、失败带错误码），这里映射成 LedgerWriteResult。
+   * 不能把行直接声明成 Remote 返回——失败分支是错误信封，行契约校验会判 invalid output（findings F22）。
+   */
+  private async ledgerWrite(operation:string,projectId:string,payload:Record<string,unknown>):Promise<LedgerWriteResult>{
+    const raw=await this.payload<Record<string,unknown>>(operation,projectId,payload)
+    const warnings=Array.isArray(raw.warnings)?raw.warnings.filter((item):item is string=>typeof item==='string'):[]
+    const warningField=warnings.length?{warningsJson:JSON.stringify(warnings)}:{}
+    if(raw.ok===false){
+      const error=(raw.error??{}) as {code?:unknown;message?:unknown;detail?:unknown}
+      return {ok:false,errorCode:String(error.code??'ERROR'),errorMessage:String(error.message??'写操作失败'),...(error.detail===undefined?{}:{errorDetailJson:JSON.stringify(error.detail)}),...warningField}
+    }
+    const {ok:_ok,warnings:_warnings,error:_error,...row}=raw
+    return {ok:true,rowJson:JSON.stringify(row),...warningField}
+  }
   @Remote('createFeedback')
-  async createFeedback(request:FeedbackWrite):Promise<FeedbackRow>{return this.payload('create-feedback',request.projectId,request as unknown as Record<string,unknown>)}
+  async createFeedback(request:FeedbackWrite):Promise<LedgerWriteResult>{return this.ledgerWrite('create-feedback',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('updateFeedback')
-  async updateFeedback(request:FeedbackUpdate):Promise<FeedbackRow>{return this.payload('update-feedback',request.projectId,request as unknown as Record<string,unknown>)}
+  async updateFeedback(request:FeedbackUpdate):Promise<LedgerWriteResult>{return this.ledgerWrite('update-feedback',request.projectId,request as unknown as Record<string,unknown>)}
   /**
    * 台账写工具：唯一写入口是 Python 写协议（CAS + 幂等 + journal），Host 只转发、不直接读写台账文件。
    * write-preview 与 validate-entity 不落盘，用 mode=false 跳过项目写锁，但仍校验项目登记。
@@ -677,7 +693,8 @@ export class TestWorkbench extends TypertRemoteService {
       const key=issueExternalKey(repository,issue.number)
       if(manager.hasImported(workspaceRoot,projectId,key)){skipped++;continue}
       try {
-        await this.payload<FeedbackRow>('create-feedback',projectId,{projectId,title:issueTitle(issue),description:issueDescription(issue),severity:'medium',source:issueSource(repository,issue.number)})
+        const created=await this.ledgerWrite('create-feedback',projectId,{projectId,title:issueTitle(issue),description:issueDescription(issue),severity:'medium',source:issueSource(repository,issue.number)})
+        if(created.ok!==true)throw new Error(`${created.errorCode??'ERROR'}：${created.errorMessage??'Issue 导入失败'}`)
         keys.push(key);imported++
       } catch(error) {
         // 已导入的保留；剩余不再尝试，错误如实返回，不把失败计成成功。
@@ -730,17 +747,17 @@ export class TestWorkbench extends TypertRemoteService {
     catch(error){throw errorOf(error)}
   }
   @Remote('createDefect')
-  async createDefect(request:DefectWrite):Promise<DefectRow>{return this.payload('create-defect',request.projectId,request as unknown as Record<string,unknown>)}
+  async createDefect(request:DefectWrite):Promise<LedgerWriteResult>{return this.ledgerWrite('create-defect',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('updateDefect')
-  async updateDefect(request:DefectUpdate):Promise<DefectRow>{return this.payload('update-defect',request.projectId,request as unknown as Record<string,unknown>)}
+  async updateDefect(request:DefectUpdate):Promise<LedgerWriteResult>{return this.ledgerWrite('update-defect',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('listProposals')
   async listProposals(projectId:string,signal:AbortSignal):Promise<{proposals:ProposalRow[]}>{return (await this.cachedQuery<{proposals:ProposalRow[]}>('proposals',['--project',projectId],projectId,signal)).value}
   @Remote('createProposal')
-  async createProposal(request:ProposalWrite):Promise<ProposalRow>{return this.payload('create-proposal',request.projectId,request as unknown as Record<string,unknown>)}
+  async createProposal(request:ProposalWrite):Promise<LedgerWriteResult>{return this.ledgerWrite('create-proposal',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('updateProposal')
-  async updateProposal(request:ProposalUpdate):Promise<ProposalRow>{return this.payload('update-proposal',request.projectId,request as unknown as Record<string,unknown>)}
+  async updateProposal(request:ProposalUpdate):Promise<LedgerWriteResult>{return this.ledgerWrite('update-proposal',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('reviseProposal')
-  async reviseProposal(request:ProposalReviseRequest):Promise<ProposalRow>{return this.payload('revise-proposal',request.projectId,request as unknown as Record<string,unknown>)}
+  async reviseProposal(request:ProposalReviseRequest):Promise<LedgerWriteResult>{return this.ledgerWrite('revise-proposal',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('refresh')
   async refresh(projectId:string):Promise<RefreshView>{
     if(!projectId.trim())throw errorOf(new Error('projectId is required'))

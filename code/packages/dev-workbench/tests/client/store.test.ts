@@ -175,7 +175,7 @@ describe('shared workbench read model', () => {
     try {
       const updateProposal = vi.fn()
         .mockResolvedValueOnce({ ok: false, error: { code: 'dev-workbench/busy', message: '项目 a 正忙（busy）：分析、保存、收集、探活或移除尚未完成，请稍后重试。' } })
-        .mockImplementation(() => ok(assets('a')))
+        .mockImplementation(() => ok({ ok: true, rowJson: JSON.stringify({ id: 'PROP-1', status: 'accepted' }) }))
       const { store } = fixture({ updateProposal } as Partial<WorkbenchRemote>)
       await store.loadWorkspace()
       await store.selectProject('a')
@@ -771,7 +771,7 @@ describe('shared workbench read model', () => {
     expect(store.getSnapshot().notice).toContain('已标记完成评审')
   })
   it('creates a proposal draft then drops the cached asset snapshot', async () => {
-    const request = vi.fn(() => ok({ proposalId: 'PROP-1' }))
+    const request = vi.fn(() => ok({ ok: true, rowJson: JSON.stringify({ id: 'PROP-1' }) }))
     const { store, calls } = fixture({ createProposal: request as unknown as WorkbenchRemote['createProposal'] })
     await store.loadWorkspace(); await store.loadAssets()
     expect(calls.assets).toBe(1)
@@ -783,14 +783,14 @@ describe('shared workbench read model', () => {
     expect(store.getSnapshot().assets?.projectId).toBe('a')
   })
   it('updates proposal status with backfilled requirement ids', async () => {
-    const request = vi.fn(() => ok({ proposalId: 'PROP-1', status: 'accepted' }))
+    const request = vi.fn(() => ok({ ok: true, rowJson: JSON.stringify({ id: 'PROP-1', status: 'accepted' }) }))
     const { store } = fixture({ updateProposal: request as unknown as WorkbenchRemote['updateProposal'], assets: id => ok(assets(id)) })
     await store.loadWorkspace()
     expect(await store.updateProposalStatus('PROP-1', 'accepted', ['R-1'])).toBe(true)
     expect(request).toHaveBeenCalledWith({ projectId: 'a', proposalId: 'PROP-1', status: 'accepted', linkedRequirementIds: ['R-1'] })
   })
   it('revises a proposal body then drops the cached asset snapshot', async () => {
-    const request = vi.fn(() => ok({ proposalId: 'PROP-1' }))
+    const request = vi.fn(() => ok({ ok: true, rowJson: JSON.stringify({ id: 'PROP-1' }) }))
     const { store, calls } = fixture({ reviseProposal: request as unknown as WorkbenchRemote['reviseProposal'] })
     await store.loadWorkspace(); await store.loadAssets()
     expect(calls.assets).toBe(1)
@@ -802,7 +802,7 @@ describe('shared workbench read model', () => {
     expect(calls.assets).toBeGreaterThan(1)
   })
   it('creates a defect then drops the cached asset snapshot', async () => {
-    const request = vi.fn(() => ok({ id: 'DFT-1' }))
+    const request = vi.fn(() => ok({ ok: true, rowJson: JSON.stringify({ id: 'DFT-1' }) }))
     const { store, calls } = fixture({ createDefect: request as unknown as WorkbenchRemote['createDefect'] })
     await store.loadWorkspace(); await store.loadAssets()
     expect(calls.assets).toBe(1)
@@ -813,7 +813,7 @@ describe('shared workbench read model', () => {
     expect(calls.assets).toBeGreaterThan(1)
   })
   it('advances defect status and only sends regression ids when supplied', async () => {
-    const request = vi.fn(() => ok({ id: 'BUG-1', status: 'verified' }))
+    const request = vi.fn(() => ok({ ok: true, rowJson: JSON.stringify({ id: 'BUG-1', status: 'verified' }) }))
     const { store } = fixture({ updateDefect: request as unknown as WorkbenchRemote['updateDefect'], assets: id => ok(assets(id)) })
     await store.loadWorkspace()
     expect(await store.updateDefectStatus('BUG-1', 'verified')).toBe(true)
