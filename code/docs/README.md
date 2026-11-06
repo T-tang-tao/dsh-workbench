@@ -1,0 +1,63 @@
+---
+title: dsh-workbench 文档地图
+type: doc-map
+created: 2026-11-06
+updated: 2026-11-06
+status: active
+audience: 维护者与 AI coding agents
+---
+
+# 文档地图
+
+本页是仓库唯一文档索引。先判断内容属于工程、产品资产还是仓库规则，再到对应位置维护；不要另建平行文档目录。
+
+## 目录边界
+
+| 位置 | 负责内容 | 不放什么 |
+|---|---|---|
+| 仓库根目录 | [项目入口](../../README.md)、[仓库规则](../../AGENTS.md) | 详细规格、实施流水、项目资产 |
+| `code/` | 插件源码、构建、测试、[工程说明](../README.md)、[工程规则](../AGENTS.md) | 需求正文、产品文档、项目测试证据 |
+| `code/docs/` | 文档地图、业务规格、工程架构、实施索引、历史归档、架构图 | 项目需求、产品文档、测试报告 |
+| `workspace/` | 当前仓库的 dogfood 资产：需求、方案、用例、环境、报告 | 插件源码、构建产物、缓存、运行日志 |
+| `code/packages/dev-workbench/templates/` | 新项目初始化时复制或渲染的模板源文件 | 当前项目的真实需求与产品文档 |
+
+**仓库根目录不再设置 `docs/`。** 工程文档统一放在 `code/docs/`；`workspace/docs/` 是项目资产目录，不是第二套工程文档。
+
+## 唯一真相源
+
+| 内容 | 权威位置 | 维护约定 |
+|---|---|---|
+| Workbench 业务规则、状态机、校验与页面行为 | [Workbench 规格](modules/workbench.md) | 改行为先改规格，再改代码；其他文档只引用 |
+| SuperAgent 任务编排、Ticket 状态、Worker、评估与治理 | [SuperAgent 规格](modules/superagent.md) | 独立插件行为以本规格为准 |
+| 代码结构与依赖边界 | [工程架构](architecture.md) | 只做代码导航，不复制业务规则 |
+| 当前实现证据与历史索引 | [实施记录索引](implementation-progress.md) | 细节归档到 `workspace/reports/实施记录/`；提交历史以 Git 为准 |
+| 一次性计划与已吸收设计 | [归档索引](archive/README.md) | 当前规则不在归档文档中维护 |
+| 需求与验收标准 | `workspace/docs/功能模块/requirements.yaml` + 对应模块 `README.md` | 台账记录状态与 AC；模块正文记录需求与评审 |
+| 产品行为说明 | `workspace/docs/功能模块/<模块>/产品文档.md` | 固定 12 章；来源需求必须可追溯 |
+| 功能设计与自动化 | `workspace/docs/功能模块/<模块>/功能用例.csv`、`workspace/testcases/`、`workspace/automation/` | CSV 是人工用例；pytest 是可执行用例 |
+| 项目上下文与术语 | [项目上下文](../../workspace/docs/PROJECT.md)、[术语表](../../workspace/docs/GLOSSARY.md) | 只保留项目级事实和统一术语 |
+| 产品文档模板 | [产品文档模板](../../workspace/docs/产品文档模板.md)；新项目模板源在 `code/packages/dev-workbench/templates/` | 模板源与当前项目资产不要混写 |
+| 需求写作、产品文档及资产操作规则 | [仓库规则](../../AGENTS.md)、[工程规则](../AGENTS.md)、[资产规则](../../workspace/AGENTS.md) | 按作用域维护，不在其他文档复制整套规则 |
+
+## 架构图
+
+![SuperAgent 架构与任务流转](images/dsh-superagent-architecture-zh.svg)
+
+图示仅解释当前规格中的角色与控制流；行为边界以 [SuperAgent 规格](modules/superagent.md) 为准。
+
+## 归档与实施记录
+
+- **已落地或已决定不实施的计划**：移入 `code/docs/archive/`，并更新归档索引。
+- **有复盘价值的实施记录**：写入 `workspace/reports/实施记录/<年-月>/`，再更新 [实施记录索引](implementation-progress.md)。
+- **Git 提交历史**：用于追溯代码变更，不把完整流水复制到规格文档。
+- **运行产物**：JSON、截图、缓存和临时日志留在本机，不入库。
+
+## 文档检查
+
+```bash
+cd code
+node tools/check-docs.mjs
+pnpm verify
+```
+
+检查预算、归档位置、模块文档成对关系、根目录文档边界，以及本页本地链接。预算是上限，不是要求写满；不能为了通过检查删除规则或验收口径。
