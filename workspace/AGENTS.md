@@ -2,6 +2,7 @@
 title: 开发工作台项目规则
 type: agent-guide
 created: 2026-10-23
+updated: 2026-11-06
 status: active
 ---
 
