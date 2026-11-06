@@ -462,12 +462,14 @@ Agent 只问必须读项目才知道的问题（判定标准、边界、非功�
 - 「产品文档」只读展示项目 `docs/` 与各模块 `docs` 声明目录下的 Markdown（`.md`/`.markdown`）。根集合与功能设计扫描一致（模块 `docs` 声明、`assets.designs` 覆盖），额外拒绝符号链接，跳过 `.git`、`node_modules`、各类缓存与独立归档目录。列表返回相对 POSIX 路径、标题、所属模块、字节数与修改时间；标题取 frontmatter `title`，缺失时取首个一级标题，再缺失取文件名。单篇读取上限 512 KiB，超出截断并标记 `truncated`；单项目列表上限 500 篇，超出给出提示。页面用轻量渲染（标题、列表、管道表格、代码块、行内代码、加粗、链接），正文首个标题与页面标题重复时去重；不引入 Markdown 依赖，也不执行 HTML。
 - 「开发任务」不新建台账：把已采纳/实施中的方案、版本测试计划与提交影响分析投影成只读任务视图，选中后交给 `requirement-engineer` 预设拆解；任务状态仍以方案与计划自身状态为准，不出现第二套状态机。
 
-## 侧栏位次与 main key（2026-10-31 定序，2026-11-05 起六项）
+## 侧栏位次与 main key（以当前 navigation.ts 为准，2026-11-06 核对）
 
-- 位次即流程位次：工作驾驶舱 → 项目 → 需求 → 方案 → 测试 → 交付（2026-11-05 恢复「项目」域，见「驾驶舱信息架构」；此前 2026-10-31 为五项、无项目域）。第 2 位「项目」之后的「需求」是主链起点，「方案」可整体跳过（不需要开发的项目直接从需求基线进入测试），「测试」与「交付」承载验收与交付。
-- 位次由 `domains` 数组顺序决定，侧栏 `order` 仍从 `-10` 起按位次递增；`sidebarDomains` 是 `domains` 的子集（`sidebar: false` 的域只注册 `main`）。
-- `main` key：`dev-workbench-cockpit`、`dev-workbench-requirements`、`dev-workbench-plan`、`dev-workbench-testing`、`dev-workbench-delivery`、`dev-workbench-project-space`、`dev-workbench-agents`、`dev-workbench-config`。旧 key 保留为别名：`dev-workbench` → 驾驶舱，`dev-workbench-project` / `dev-workbench-project-space` → 项目档案页，`dev-workbench-dev` → 方案，`dev-workbench-cases` / `-automation` / `-execution` / `-reports` / `-defects` / `-environments` → 对应测试子页（`environments` 额外打开环境抽屉），`dev-workbench-changes` → 交付。**旧别名不得占用仍在使用的域 key**（`dev-workbench-requirements` 已升为需求域 key，必须从别名表移除），否则同一个 `main` key 会被注册两次。
-- 「是否显示项目选择器」由子页决定（`needsProject(section)`），不按域判断：驾驶舱「全部项目」视图、项目配置、Agent 执行记录不显示。单页域不渲染页签条。
+- Workbench 侧栏只有五个业务域，顺序为：驾驶舱 → 需求 → 方案 → 测试 → 交付。对应 `sidebarDomains`，不把工作区级入口或 SuperAgent 算入这五项。
+- 驾驶舱域内有「我的工作」（`cockpit`）和「项目总览」（`projects`）两个可见视图；「产品生命线」（`overview`）、「共同资产」（`assets`）、「工作任务」（`work`）是从项目总览下钻进入的隐藏档案子页，不占侧栏位次或可见页签。
+- 「Agent 执行记录」（`agents`）和「项目配置」（`config`）仍注册为 Workbench 面板，但 `sidebar: false`，入口位于页头动作区。SuperAgent「智能任务」是独立插件入口，不属于 Workbench 的 `domains`。
+- 当前 Workbench 域 main key：`dev-workbench-cockpit`、`dev-workbench-requirements`、`dev-workbench-plan`、`dev-workbench-testing`、`dev-workbench-delivery`、`dev-workbench-agents`、`dev-workbench-config`。旧 key 映射见 `navigation.ts` 的 `legacyPanels`，不要把历史 key 误写成当前域。
+- 「是否显示项目选择器」由子页决定（`needsProject(section)`），不按域判断；驾驶舱、项目总览、项目配置、Agent 执行记录不要求项目上下文。测试环境显示范围由 `needsEnvironment(section)` 决定。
+- 改导航时以 `code/packages/dev-workbench/src/client/navigation.ts` 为实现对照，同步更新本节与导航测试；历史方案只保留在归档或变更记录中。
 
 ## 工作驾驶舱数据规则（2026-10-27 起）
 
@@ -565,7 +567,7 @@ Agent 只问必须读项目才知道的问题（判定标准、边界、非功�
 
 ## 项目域并入需求域（2026-10-31，已被 2026-11-05 结构取代）
 
-2026-10-31 曾取消「项目」域并把「项目资料」「问题反馈」并入需求域（资料与反馈都是需求的上游）；2026-11-05 起项目相关视图回归驾驶舱。仍有效的约定：Issue 与项目资料都是需求上游，Issue 不是需求、不进覆盖率分母；旧「项目」域页签恢复时落到需求域的对应子页，不报错、不空白。
+2026-10-31 曾取消「项目」域并把「项目资料」「问题反馈」并入需求域（资料与反馈都是需求的上游）；2026-11-05 起项目相关视图收敛到驾驶舱域：项目总览作为驾驶舱第二个可见视图，项目档案作为隐藏子页下钻进入。旧 `dev-workbench-project` 面板别名映射到需求域的项目资料页；旧 `dev-workbench-project-space` 映射到驾驶舱的产品生命线档案页。Issue 与项目资料仍是需求上游，Issue 不是需求、不进覆盖率分母。
 
 ## 项目管理入口与工作区页面返回（2026-10-31）
 
