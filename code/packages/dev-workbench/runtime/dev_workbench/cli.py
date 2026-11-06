@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from dataclasses import replace
 import json
 import os
@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "product-docs", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings"))
+    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "product-docs", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings", "requirement-create", "requirement-update", "entity-patch", "write-preview", "validate-entity"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -47,6 +47,7 @@ def parser():
     result.add_argument("--probe", action="store_true")
     result.add_argument("--json", action="store_true")
     result.add_argument("--input", action="store_true", help="Read the operation payload as JSON from stdin; never place credentials on argv")
+    result.add_argument("--actor", default="agent:dsh", help="写入者身份，落到实体 updated_by 与 journal（默认 agent:dsh）")
     return result
 
 
@@ -323,6 +324,81 @@ PROJECT_INIT_OPERATIONS = {
     "project-init-cancel": "cancel_project_init",
 }
 
+# 数据治理 P0 写协议的 5 个 operation：与其他写操作共用项目租约，但需要排队重试。
+WRITE_PROTOCOL_OPERATIONS = frozenset({"requirement-create", "requirement-update", "entity-patch", "write-preview", "validate-entity"})
+WRITE_LEASE_SECONDS = 5.0
+WRITE_LEASE_POLL_SECONDS = 0.05
+
+
+@contextmanager
+def _retrying_lease(workspace, project_id):
+    """有界重试项目租约：并发写排队而不是立刻返回 busy，超时抛 LOCKED。"""
+    from dev_workbench.projects import project_lease
+    from workbench.io import WriteError
+
+    deadline = time.monotonic() + WRITE_LEASE_SECONDS
+    while True:
+        lease = project_lease(workspace, project_id)
+        try:
+            lease.__enter__()
+        except ValueError as error:
+            busy = "正忙" in str(error) or "busy" in str(error)
+            if not busy:
+                raise
+            if time.monotonic() >= deadline:
+                raise WriteError(
+                    "LOCKED",
+                    f"项目 {project_id} 正忙，写租约等待超时",
+                    {"projectId": project_id},
+                ) from error
+            time.sleep(WRITE_LEASE_POLL_SECONDS)
+            continue
+        try:
+            yield
+        finally:
+            lease.__exit__(None, None, None)
+        return
+
+
+def _write_protocol_result(operation: str, payload: dict, context, actor: str = "") -> dict:
+    """执行写协议 operation；WriteError 统一转成 ``{"ok": false, ...}``。"""
+    from workbench import writes
+
+    name = (actor or payload.get("actor") or "agent:dsh")
+    name = str(name).strip() or "agent:dsh"
+    tool = operation.replace("-", "_")
+    project = context.project_dir
+    if operation == "requirement-create":
+        return writes.create_requirement(project, payload, actor=name, tool=tool)
+    if operation == "requirement-update":
+        return writes.update_requirement(project, payload, actor=name, tool=tool)
+    if operation == "entity-patch":
+        return writes.patch_entity(
+            project,
+            entity=str(payload.get("entity") or ""),
+            entity_id=str(payload.get("entityId") or ""),
+            changes=payload.get("changes") if isinstance(payload.get("changes"), dict) else {},
+            expected_revision=payload.get("expectedRevision"),
+            actor=name,
+            tool=tool,
+            idempotency_key=payload.get("idempotencyKey"),
+            force=bool(payload.get("force", False)),
+        )
+    if operation == "write-preview":
+        return writes.preview_patch(
+            project,
+            entity=str(payload.get("entity") or ""),
+            entity_id=str(payload.get("entityId") or ""),
+            changes=payload.get("changes") if isinstance(payload.get("changes"), dict) else {},
+            expected_revision=payload.get("expectedRevision"),
+        )
+    return writes.validate_entity(
+        project,
+        entity=str(payload.get("entity") or ""),
+        entity_id=str(payload.get("entityId") or "") or None,
+        changes=payload.get("changes") if isinstance(payload.get("changes"), dict) else None,
+    )
+
 
 def dispatch(args, argv):
     from runner.project import resolve_project
@@ -360,12 +436,17 @@ def dispatch(args, argv):
     context = resolve_project(project=args.project, workspace=workspace)
     writes_or_executes = args.operation in {"functional-review", "save-automation", "credential-set", "configure-source", "create-feedback", "update-feedback",
                                             "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect",
-                                            "analyze-changes", "impact-suggestions", "version-plan", "collect", "run", "project-settings", "confirm-product-document"}
+                                            "analyze-changes", "impact-suggestions", "version-plan", "collect", "run", "project-settings", "confirm-product-document",
+                                            "requirement-create", "requirement-update", "entity-patch"}
     writes_or_executes = writes_or_executes or args.operation == "check" and args.probe
     writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)
     if not writes_or_executes:
         return dispatch_project(args, argv, workspace, payload, context)
     from dev_workbench.projects import project_lease
+    if args.operation in WRITE_PROTOCOL_OPERATIONS:
+        with _retrying_lease(workspace, context.project_id):
+            context = resolve_project(project=args.project, workspace=workspace)
+            return dispatch_project(args, argv, workspace, payload, context)
     with project_lease(workspace, context.project_id):
         # Removal can win the race between initial lookup and acquiring the
         # lease. Re-read registration before importing or running project code.
@@ -374,6 +455,13 @@ def dispatch(args, argv):
 
 
 def dispatch_project(args, argv, workspace, payload, context):
+    if args.operation in WRITE_PROTOCOL_OPERATIONS:
+        from workbench.io import WriteError
+        try:
+            result = _write_protocol_result(args.operation, payload, context, getattr(args, "actor", ""))
+        except WriteError as error:
+            return {"ok": False, "error": {"code": error.code, "message": error.message, "detail": error.detail}}, 0
+        return result, 0
     if args.operation in {"environments", "environment-document"}:
         from dev_workbench.environments import environment_view, environment_document
         return (environment_view(context) if args.operation == "environments" else environment_document(context, payload.get("id", ""))), 0
@@ -530,10 +618,18 @@ def main(argv=None):
         if name.startswith("TEST_"):
             del os.environ[name]
     operation = argv[0] if argv else ""
+    from workbench.io import WriteError
+
     try:
         args = parser().parse_args(argv)
         with redirect_stdout(sys.stderr):
             payload, rc = dispatch(args, argv)
+    except WriteError as exc:
+        # 写协议失败一律走结构化 JSON，且 exit 0：宿主按 error.code 分类，
+        # 不把可预期的冲突/冻结/校验失败当成进程崩溃。
+        message = exc.message or exc.code
+        print(message, file=sys.stderr)
+        payload, rc = {"ok": False, "error": {"code": exc.code, "message": exc.message, "detail": exc.detail}}, 0
     except (ValueError, OSError, TypeError, KeyError, yaml.YAMLError) as exc:
         message = "YAML document is invalid" if isinstance(exc, yaml.YAMLError) else str(exc)
         print(message, file=sys.stderr)

@@ -1,10 +1,102 @@
 from __future__ import annotations
 
 import json
+import os
+import secrets
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+LOCK_RETRIES = 5
+LOCK_RETRY_DELAY = 0.05
+
+
+def utc_now() -> str:
+    """UTC 秒精度时间戳（``...Z``），写协议统一的时间格式。"""
+
+    return datetime.now(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class WriteError(Exception):
+    """结构化写失败：携带机器可读 code 与结构化 detail。
+
+    code ∈ CONFLICT | FROZEN | VALIDATION | REVISION_REQUIRED | NOT_FOUND | LOCKED
+    """
+
+    def __init__(self, code: str, message: str = "", detail: dict[str, Any] | None = None) -> None:
+        self.code = code
+        self.message = message or code
+        self.detail: dict[str, Any] = dict(detail or {})
+        super().__init__(f"{self.code}: {self.message}")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"code": self.code, "message": self.message, "detail": self.detail}
+
+
+class FidelityDumper(yaml.SafeDumper):
+    """SafeDumper 变体：含换行的字符串按块标量（|）输出，序列缩进 2 空格。
+
+    PyYAML 默认把块序列渲染成「与父键同列」的无缩进形式（``key:\\n- item``），
+    而仓库台账统一用 ``  - item``。强制缩进后回写 diff 只落在真正变化的行上。
+    """
+
+    def increase_indent(self, flow: bool = False, indentless: bool = False) -> Any:
+        return super().increase_indent(flow, False)
+
+
+def _represent_str(dumper: yaml.SafeDumper, data: str) -> yaml.Node:
+    style = "|" if "\n" in data else None
+    return dumper.represent_scalar("tag:yaml.org,2002:str", data, style=style)
+
+
+FidelityDumper.add_representer(str, _represent_str)
+
+
+def dump_yaml(data: Any) -> str:
+    """把数据 dump 成 UTF-8 友好的 YAML 文本（LF 结尾，块标量保真）。"""
+
+    return yaml.dump(
+        data,
+        Dumper=FidelityDumper,
+        allow_unicode=True,
+        sort_keys=False,
+        width=120,
+        default_flow_style=False,
+    )
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """同目录临时文件 + fsync + os.replace 的原子写；Windows 占用时重试 5×50ms。"""
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".tmp-{secrets.token_hex(4)}"
+    try:
+        with tmp.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        for attempt in range(LOCK_RETRIES):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt + 1 >= LOCK_RETRIES:
+                    raise WriteError(
+                        "LOCKED",
+                        f"目标文件被占用，替换失败：{path}",
+                        {"path": str(path)},
+                    ) from None
+                time.sleep(LOCK_RETRY_DELAY)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 
 def load_data(path: Path, default: Any = None) -> Any:
@@ -17,13 +109,8 @@ def load_data(path: Path, default: Any = None) -> Any:
 
 
 def write_json(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2))
 
 
 def write_yaml(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=120),
-        encoding="utf-8",
-    )
+    atomic_write_text(path, dump_yaml(data))

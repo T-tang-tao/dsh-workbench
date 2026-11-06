@@ -6,7 +6,8 @@ from typing import Any
 
 from security.paths import ensure_within
 
-from .io import load_data, write_yaml
+from .io import WriteError, load_data, utc_now
+from .writes import write_ledger, write_lock
 
 
 # 反馈台账是项目级资产，默认落在 docs/功能模块/；其余是历史项目的兼容回退。
@@ -63,8 +64,15 @@ def _next_feedback_id(existing: list[dict[str, Any]]) -> str:
     return f"{prefix}{sequence:03d}"
 
 
-def create_feedback(project: Path, fields: dict[str, Any]) -> dict[str, Any]:
-    """新建一条反馈，返回写入后的完整条目。"""
+def create_feedback(
+    project: Path,
+    fields: dict[str, Any],
+    *,
+    actor: str = "agent:dsh",
+    tool: str = "dsh_dev_create_feedback",
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
+    """新建一条反馈，返回写入后的完整条目（原子写 + revision + journal）。"""
     title = (fields.get("title") or "").strip()
     if not title:
         raise ValueError("Issue 标题不能为空")
@@ -75,24 +83,49 @@ def create_feedback(project: Path, fields: dict[str, Any]) -> dict[str, Any]:
     if severity not in VALID_SEVERITIES:
         raise ValueError(f"severity 必须是 low/medium/high，收到 {severity}")
     path = feedback_ledger_path(project)
-    data = load_data(path, {"feedback": []}) or {"feedback": []}
-    items = data.setdefault("feedback", [])
-    if not isinstance(items, list):
-        items = []
-        data["feedback"] = items
-    feedback = {
-        "feedback_id": _next_feedback_id(items),
-        "title": title,
-        "description": description,
-        "module": (fields.get("module") or "").strip(),
-        "severity": severity,
-        "status": "open",
-        "source": (fields.get("source") or "").strip(),
-        "linked_requirement_id": "",
-        "created": date.today().isoformat(),
-    }
-    items.append(feedback)
-    write_yaml(path, data)
+    with write_lock(project):
+        data = load_data(path, {"feedback": []}) or {"feedback": []}
+        items = data.setdefault("feedback", [])
+        if not isinstance(items, list):
+            items = []
+            data["feedback"] = items
+        feedback = {
+            "feedback_id": _next_feedback_id(items),
+            "title": title,
+            "description": description,
+            "module": (fields.get("module") or "").strip(),
+            "severity": severity,
+            "status": "open",
+            "source": (fields.get("source") or "").strip(),
+            "linked_requirement_id": "",
+            "created": date.today().isoformat(),
+            "revision": 1,
+            "updated": utc_now(),
+            "updated_by": actor,
+        }
+        items.append(feedback)
+        write_ledger(
+            path,
+            key="feedback",
+            rows=items,
+            actor=actor,
+            tool=tool,
+            idempotency_key=idempotency_key,
+            summary=f"新建反馈 {feedback['feedback_id']}",
+            project=project,
+            entity="feedback",
+            entity_id=str(feedback["feedback_id"]),
+            op="create",
+            from_revision=0,
+            to_revision=1,
+            result={
+                "ok": True,
+                "entity": "feedback",
+                "entityId": str(feedback["feedback_id"]),
+                "revision": 1,
+                "row": feedback,
+            },
+        )
     return feedback
 
 
@@ -101,24 +134,64 @@ def update_feedback_status(
     feedback_id: str,
     status: str,
     linked_requirement_id: str | None = None,
+    *,
+    actor: str = "agent:dsh",
+    tool: str = "dsh_dev_update_feedback",
+    expected_revision: int | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """更新反馈状态，可选回填关联需求 ID；找不到时抛 KeyError。"""
     if status not in VALID_STATUSES:
         raise ValueError(f"status 必须是 open/converted/closed，收到 {status}")
     path = feedback_ledger_path(project)
-    data = load_data(path, {"feedback": []}) or {"feedback": []}
-    items = data.get("feedback") or []
-    if not isinstance(items, list):
-        raise KeyError(feedback_id)
-    target = None
-    for item in items:
-        if isinstance(item, dict) and str(item.get("feedback_id")) == feedback_id:
-            target = item
-            break
-    if target is None:
-        raise KeyError(feedback_id)
-    target["status"] = status
-    if linked_requirement_id is not None:
-        target["linked_requirement_id"] = linked_requirement_id
-    write_yaml(path, data)
+    with write_lock(project):
+        data = load_data(path, {"feedback": []}) or {"feedback": []}
+        items = data.get("feedback") or []
+        if not isinstance(items, list):
+            raise KeyError(feedback_id)
+        target = None
+        for item in items:
+            if isinstance(item, dict) and str(item.get("feedback_id")) == feedback_id:
+                target = item
+                break
+        if target is None:
+            raise KeyError(feedback_id)
+        try:
+            current = int(target.get("revision") or 0)
+        except (TypeError, ValueError):
+            current = 0
+        if expected_revision is not None and int(expected_revision) != current:
+            raise WriteError(
+                "CONFLICT",
+                f"revision 冲突：当前 {current}，请求 {expected_revision}",
+                {"currentRevision": current, "expectedRevision": int(expected_revision), "entityId": feedback_id},
+            )
+        target["status"] = status
+        if linked_requirement_id is not None:
+            target["linked_requirement_id"] = linked_requirement_id
+        target["revision"] = current + 1
+        target["updated"] = utc_now()
+        target["updated_by"] = actor
+        write_ledger(
+            path,
+            key="feedback",
+            rows=items,
+            actor=actor,
+            tool=tool,
+            idempotency_key=idempotency_key,
+            summary=f"反馈 {feedback_id} 状态改为 {status}",
+            project=project,
+            entity="feedback",
+            entity_id=str(feedback_id),
+            op="status",
+            from_revision=current,
+            to_revision=current + 1,
+            result={
+                "ok": True,
+                "entity": "feedback",
+                "entityId": str(feedback_id),
+                "revision": current + 1,
+                "row": target,
+            },
+        )
     return target
