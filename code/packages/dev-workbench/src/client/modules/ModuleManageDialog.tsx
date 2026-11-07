@@ -33,7 +33,13 @@ export function ModuleManageDialog({ modules, requirements, onAgent, onClose }: 
     if (trimmed.startsWith('.')) return '模块名不能以点开头。'
     return ''
   }
-  const nameProblem = moduleNameProblem(name)
+  const moduleExists = (value: string): boolean => {
+    const target = value.trim()
+    if (!target) return false
+    return modules.some(row => (row.name || '').trim() === target || row.id.split('/').filter(Boolean).pop() === target)
+  }
+  const addProblem = action === 'add-submodule' && moduleExists(name) ? '已存在同名模块，请换一个名称。' : moduleNameProblem(name)
+  const nameProblem = addProblem
   const renameProblem = moduleNameProblem(renameTo)
   const ready = action === 'add-submodule' ? !nameProblem : action === 'rename' ? !!moduleId && !renameProblem : orderValid
   const submit = () => {
