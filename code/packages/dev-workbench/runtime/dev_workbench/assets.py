@@ -356,11 +356,23 @@ def asset_view(context) -> dict[str, Any]:
     # 但导航口径只认 requirements.yaml 的 modules 声明（workbench.md「模块 ID 与模块目录」），
     # 所以模块行额外带 declared 标记，客户端据此把只出现在用例 module 字段里的模块挡在模块树与
     # 模块筛选之外，计数仍保留在投影上供审计与执行页使用。
-    for row in [*requirements, *functional, *automation.values(), *new_cases, *defects]:
+    declared_ids = {text(item.get("module_id")) for item in declarations if text(item.get("module_id"))}
+    declared_names = {text(item.get("name")): text(item.get("module_id")) for item in declarations
+                      if text(item.get("module_id")) and text(item.get("name"))}
+
+    def canonical_module(value: str) -> str:
+        # 资产里可能存的是模块显示名（如「订单」）而不是模块 ID（如 orders）。模块树、模块筛选与
+        # 模块下拉都以 ID 为唯一标识，这里统一收敛，避免同一模块在页面上出现两项、写回时又落成显示名。
+        value = text(value)
+        if not value or value in declared_ids:
+            return value
+        return declared_names.get(value, value)
+
+    for row in [*requirements, *functional, *automation.values(), *new_cases, *defects, *feedback, *proposals]:
+        row["module"] = canonical_module(row.get("module"))
         identity = text(row.get("module"))
         if identity:
             modules.setdefault(identity, identity)
-    declared_ids = {text(item.get("module_id")) for item in declarations if text(item.get("module_id"))}
     module_rows = []
     for identity, name in modules.items():
         included = [row for row in requirements if row["module"] == identity and matrix.get(row["id"], {}).get("included", True)]
