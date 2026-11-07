@@ -176,7 +176,15 @@ def pytest_sessionfinish(session, exitstatus):
     payload = session.config._workbench_collection
     payload["errors"].extend(_COLLECTION_ERRORS)
     if exitstatus and not payload["errors"]:
-        payload["errors"].append(f"pytest collection exited with code {int(exitstatus)}")
+        if int(exitstatus) == 5:
+            searched = "、".join(str(path) for path in session.config.args) or "（未指定路径）"
+            payload["errors"].append(
+                "没有收集到任何用例：请确认 testcases/<模块>/{api,workflow,ui,perf}/ 下存在 test_*.py，"
+                "且 @pytest.mark.case_data 指向同模块的 testcases/<模块>/data/*.yaml；"
+                f"本次搜索路径：{searched}"
+            )
+        else:
+            payload["errors"].append(f"pytest collection exited with code {int(exitstatus)}")
     output = os.environ.get("dev_workbench_COLLECTION")
     if output:
         Path(output).write_text(json.dumps(redact(payload), ensure_ascii=False), encoding="utf-8")
