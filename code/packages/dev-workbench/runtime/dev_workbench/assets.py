@@ -75,6 +75,8 @@ def defect_view(item: dict[str, Any], project: Path) -> dict[str, Any]:
         "revision": revision_of(item),
         "expected": text(item.get("expected")),
         "actual": text(item.get("actual")),
+        # 缺陷登记时选的「关联运行」落在 discovered_in；页面要能回读，否则永远显示未关联。
+        "runId": text(item.get("discovered_in")),
         "caseIds": [canonical_case_id(value) for value in strings(item.get("case_ids"))],
         "regressionCaseIds": [canonical_case_id(value) for value in strings(item.get("regression_case_ids"))],
         "requirementIds": strings(item.get("requirement_ids")),
@@ -264,6 +266,17 @@ def _requirement_changes(data: Mapping[str, Any], known_ids: set[str], errors: l
     return rows
 
 
+def _requirement_covered(row: dict[str, Any]) -> bool:
+    """需求覆盖必须落到验收标准：仅有需求级用例、AC 全空时不算覆盖。
+
+    没有验收标准的历史需求退回「需求级用例」判断，避免老台账永远无法覆盖。
+    """
+    criteria = row.get("acceptanceCriteria") or []
+    if criteria:
+        return any(ac.get("caseIds") for ac in criteria)
+    return bool(row.get("caseIds"))
+
+
 def asset_view(context) -> dict[str, Any]:
     project = context.project_dir
     requirements_path = ensure_within(_catalog_requirements_path(project), project, label="assets.requirements")
@@ -379,11 +392,16 @@ def asset_view(context) -> dict[str, Any]:
         bindings = [row for row in automation.values() if text(row.get("module")) == identity]
         additions = [row for row in new_cases if row["module"] == identity and row["caseId"] not in automation]
         module_rows.append({"id": identity, "name": name or identity, "declared": identity in declared_ids, "requirements": len(included),
-                            "coveredRequirements": sum(bool(row["caseIds"]) for row in included),
+                            "coveredRequirements": sum(_requirement_covered(row) for row in included),
                             "functionalCases": sum(row["module"] == identity for row in functional), "automationCases": len(bindings) + len(additions),
                             "implementedCases": sum(implemented(row, project) for row in bindings) + (len(additions) if not automatic["errors"] else 0)})
     summary = report["summary"]
     included_requirements = {row["requirement_id"] for row in report["matrix"] if row.get("included", True)}
+    included_rows = [row for row in requirements if row["id"] in included_requirements]
+    # 覆盖率分母取 included 需求声明的 AC 总数（不按 AC status 过滤）：否则 AC 全是 draft 时
+    # audit 分母为 0，页面出现「验收标准覆盖 0/0」却仍显示 100% 需求覆盖（F610）。
+    acceptance_total = sum(len(row["acceptanceCriteria"]) for row in included_rows)
+    covered_criteria = sum(1 for row in included_rows for ac in row["acceptanceCriteria"] if ac["caseIds"])
     # Requirement-level additions are merged above after the catalog audit;
     # derive this KPI from the final projection so its coverage basis matches.
     high_risk_uncovered = sum(
@@ -409,9 +427,9 @@ def asset_view(context) -> dict[str, Any]:
         "requirements": requirements, "functionalCases": functional, "defects": defects, "feedback": feedback, "proposals": proposals, "modules": module_rows,
         "changes": product_changes, "qualityGates": {"failures": gate_failures}, "productDocs": product_docs,
         "summary": {"requirements": summary.get("requirement_denominator", summary["requirements"]),
-                    "coveredRequirements": sum(bool(row["caseIds"]) for row in requirements if row["id"] in included_requirements),
-                    "acceptanceCriteria": summary.get("acceptance_criteria_denominator", summary["acceptance_criteria"]),
-                    "coveredAcceptanceCriteria": summary["acceptance_criteria_covered"],
+                    "coveredRequirements": sum(_requirement_covered(row) for row in included_rows),
+                    "acceptanceCriteria": acceptance_total,
+                    "coveredAcceptanceCriteria": covered_criteria,
                     "highRiskUncovered": high_risk_uncovered,
                     "functionalCases": len(functional), "automationCases": len(set(automation) | {row["caseId"] for row in new_cases}),
                     "implementedCases": sum(implemented(case, project) for case in automation.values()) + (sum(row["caseId"] not in automation for row in new_cases) if not automatic["errors"] else 0),

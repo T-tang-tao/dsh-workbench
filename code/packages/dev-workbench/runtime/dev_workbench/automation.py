@@ -71,19 +71,19 @@ def _label(field):
     return _FIELD_LABELS.get(field, field)
 
 
-def _string(value, field, *, required=False):
+def _string(value, field, *, required=False, label=None):
     if not isinstance(value, str) or (required and not value.strip()):
-        label = _label(field)
+        name = label or _label(field)
         if required:
-            raise ValueError(f"{label}不能为空")
-        raise ValueError(f"{label}必须是字符串")
+            raise ValueError(f"{name}不能为空")
+        raise ValueError(f"{name}必须是字符串")
     return value.strip()
 
 
-def _identity(value, field):
-    identity = _string(value, field, required=True)
+def _identity(value, field, *, label=None):
+    identity = _string(value, field, required=True, label=label)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}", identity):
-        raise ValueError(f"{_label(field)}只能使用字母、数字、点、下划线、冒号或连字符，且不能以符号开头")
+        raise ValueError(f"{label or _label(field)}只能使用字母、数字、点、下划线、冒号或连字符，且不能以符号开头")
     return identity
 
 
@@ -146,9 +146,20 @@ def _ensure_local_schema_refs(value):
             _ensure_local_schema_refs(item)
 
 
-def _case(row):
+def _require_scenario_steps(row):
+    """业务场景的最小完整性：先判步骤再判编号，避免把缺步骤报成「用例编号不能为空」。"""
+    steps = row.get("steps")
+    if not isinstance(steps, list) or not steps:
+        raise ValueError("业务场景至少需要一个步骤（引用已登记接口）")
+
+
+def _case(row, *, scenario=False):
     row = deepcopy(row)
-    row["caseId"] = _identity(row.get("caseId"), "caseId")
+    if scenario:
+        _require_scenario_steps(row)
+        row["caseId"] = _identity(row.get("caseId"), "caseId", label="场景编号")
+    else:
+        row["caseId"] = _identity(row.get("caseId"), "caseId")
     _string(row.get("title"), "title", required=True)
     row.setdefault("module", "")
     row["priority"] = str(row.get("priority", "P2")).upper()
@@ -203,7 +214,7 @@ def _step(row, apis, ordinal):
 
 def compile_case(row, apis, *, scenario=False):
     """Resolve references before collection, retaining definitions in the evidence digest."""
-    row = _case(row)
+    row = _case(row, scenario=scenario)
     raw_steps = row.get("steps", []) if scenario else [{**row, "id": "request"}]
     cleanup = row.get("cleanupSteps", []) if scenario else []
     if not isinstance(raw_steps, list) or not raw_steps or not isinstance(cleanup, list):
@@ -277,7 +288,7 @@ def _validated(rows):
     for field, target in (("apiCases", cases), ("scenarios", scenarios)):
         for raw in rows[field]:
             try:
-                row = _case(raw)
+                row = _case(raw, scenario=field == "scenarios")
                 if row["caseId"] in case_ids:
                     raise ValueError(f"duplicate automation case ID: {row['caseId']}")
                 compile_case(row, index, scenario=field == "scenarios")
@@ -350,7 +361,7 @@ def save_asset(context, kind, payload, expected_revision=""):
             raise ValueError("资产已被他人修改，请刷新后重试（版本冲突）")
         _, field, _ = _KINDS[kind]
         identity_field = "id" if kind == "api" else "caseId"
-        row = _api(payload) if kind == "api" else _case(payload)
+        row = _api(payload) if kind == "api" else _case(payload, scenario=kind == "scenario")
         matched = [index for index, item in enumerate(rows[field]) if item.get(identity_field) == row[identity_field]]
         if len(matched) > 1:
             raise ValueError("存在重复编号，请先修复外部资产再保存")

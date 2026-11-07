@@ -138,6 +138,13 @@ export function buildAgentPrompt(context: AgentContext): string {
     return [
       '开发工作台 · 交接给主控 Agent',
       `项目：${context.projectId}`,
+      // F603：交接会话的工作目录是外部资产工作区，而资产实际在项目目录下。只给「工作区」
+      // 会让 Agent 在工作区根反复 glob 找不到 docs/ 与 AGENTS.md，因此显式给出资产根与
+      // 项目根的绝对路径，并声明下方所有相对路径都以资产根解析。
+      `外部资产工作区：${context.workspaceRoot}`,
+      `项目目录：${context.projectPath}`,
+      context.projectRoot ? `项目根目录：${context.projectRoot}` : '',
+      `资产根目录：${context.projectPath || context.projectRoot || context.workspaceRoot}（下方 docs/、testcases/、automation/、reports/ 等相对路径都以它解析；工作目录不是它时直接用绝对路径，不要在工作区根逐层 glob 试探）`,
       `标题：${context.title || context.objective}`,
       context.entryId ? `工作入口：${context.entryId}` : '',
       context.moduleId ? `目标模块：${context.moduleId}` : '目标模块：未指定，由你读模块索引后判断归属',

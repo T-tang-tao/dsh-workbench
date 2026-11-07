@@ -313,10 +313,16 @@ def doctor(manifest_path: Path, *, env: str | None = None, probe: bool = False) 
     for check in readiness["checks"]:
         if not check["passed"]:
             errors.append(f"环境 {check['category']}: {check['name']}: {check['detail']}")
-    if readiness["status"] == "unverified":
-        warnings.append("环境配置静态检查通过，尚未执行 --probe 验证服务可达性")
+    if probe and readiness.get("probe_executed"):
+        # 探活已经执行：状态由探活结果决定，不能被 source.repo 等静态提醒拉回「待确认」。
+        # 可达 → PASS（除非静态检查本身有错误）；不可达 → FAIL，service 检查的 detail 已在 errors 里。
+        status = "FAIL" if errors or readiness.get("status") != "ready" else "PASS"
+    else:
+        if readiness["status"] == "unverified":
+            warnings.append("环境配置静态检查通过，尚未执行 --probe 验证服务可达性")
+        status = "FAIL" if errors else ("WARN" if warnings else "PASS")
     return {
-        "status": "FAIL" if errors else ("WARN" if warnings else "PASS"),
+        "status": status,
         "environment": readiness,
         "project": context.project_id,
         "manifest": str(context.manifest_path),

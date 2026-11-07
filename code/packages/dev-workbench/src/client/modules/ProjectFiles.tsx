@@ -105,7 +105,7 @@ export function ProjectFiles({ store, state, onAgent }: ModuleProps) {
   const remove = async () => {
     if (!deleting) return
     setBusy(true); setError('')
-    try { const view = await value(store.api.deleteFile({ projectId, workspaceRoot, name: deleting.name, expectedRevision: deleting.revision })); if (valid()) { setDeleting(undefined); setPreview(undefined); applyView(view) } }
+    try { const name = deleting.name; const view = await value(store.api.deleteFile({ projectId, workspaceRoot, name, expectedRevision: deleting.revision })); if (valid()) { setDeleting(undefined); setPreview(undefined); applyView(view); store.notify(`已删除资料：${name}。`) } }
     catch (e) { if (valid()) setError(errorText(e)) } finally { if (valid()) setBusy(false) }
   }
   const cleanups = state.pendingFileCleanups.filter(item => item.workspaceRoot === workspaceRoot && item.projectId === projectId)

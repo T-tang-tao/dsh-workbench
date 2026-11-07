@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -12,7 +13,7 @@ from .defects import defect_ledger_path
 from .feedback import feedback_ledger_path, normalize_feedback_status
 from .proposals import proposals_ledger_path
 from .io import load_data, write_json
-from utils.case_schema import automation_status, validate_case
+from utils.case_schema import automation_status, canonical_case_id, validate_case
 from utils.project_cases import case_files
 
 
@@ -252,6 +253,55 @@ def _duplicates(items: list[dict[str, Any]], key: str) -> set[str]:
     return dup
 
 
+def _functional_case_ids(project: Path) -> set[str]:
+    """功能用例 CSV 里的 case_id 集合（归一化后）。
+
+    功能用例（``docs/功能模块/<module>/功能用例.csv``）与自动化执行项（``testcases/*.yaml``）
+    是两类真实存在的用例：前者能评审、能派执行、能被缺陷引用，后者才参与执行。缺陷台账的
+    「关联用例 / 回归用例」两种都允许，所以校验集合必须合并；否则页面能从功能用例里选到
+    某个 ID，保存后 audit 却报「用例不存在」。
+
+    文件发现口径与 :mod:`dev_workbench.assets` 的功能设计扫描保持一致：默认扫 ``docs/``；
+    清单声明了 ``assets.designs`` / ``assets.functional_cases`` 时只扫声明目录。
+    """
+    try:
+        manifest = load_data(project / "TEST_PROJECT.yaml", {}) or {}
+    except (OSError, YAMLError, ValueError):
+        manifest = {}
+    assets = manifest.get("assets") if isinstance(manifest, dict) else None
+    declared = (assets or {}).get("designs", (assets or {}).get("functional_cases"))
+    roots: list[Path] = []
+    if declared is not None:
+        values = declared if isinstance(declared, list) else [declared]
+        for item in values:
+            if not isinstance(item, str) or not item.strip():
+                continue
+            path = (project / item).resolve()
+            roots.append(path if path.is_dir() else path.parent)
+    else:
+        roots = [project / "docs"]
+    identities: set[str] = set()
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*.csv"):
+            relative = path.relative_to(project)
+            conventional = path.name == "功能用例.csv" or any(
+                "用例管理" in part or part == "测试用例" for part in relative.parts
+            )
+            if declared is None and not conventional:
+                continue
+            try:
+                with path.open(encoding="utf-8-sig", newline="") as handle:
+                    for row in csv.DictReader(handle):
+                        value = str(row.get("case_id") or row.get("用例编号") or "").strip()
+                        if value:
+                            identities.add(canonical_case_id(value))
+            except (OSError, csv.Error):
+                continue
+    return identities
+
+
 def audit(project: Path) -> dict[str, Any]:
     catalog = load_catalog(project)
     # `index` 用于 case 端引用存在性校验 + 提供 prefix。
@@ -376,7 +426,9 @@ def audit(project: Path) -> dict[str, Any]:
 
     for identity in sorted(catalog.visual_case_ids & case_by_id.keys()):
         catalog.errors.append(f"重复用例 ID: {identity}")
-    known_case_ids = case_by_id.keys() | catalog.visual_case_ids
+    known_case_ids = {canonical_case_id(value) for value in case_by_id} | {
+        canonical_case_id(value) for value in catalog.visual_case_ids
+    } | _functional_case_ids(project)
     defect_rows = []
     for defect in catalog.defects:
         defect_id = str(defect.get("defect_id", "")).strip()
@@ -384,13 +436,13 @@ def audit(project: Path) -> dict[str, Any]:
             catalog.errors.append("存在缺少 defect_id 的缺陷")
             continue
         bad_reqs = [x for x in defect.get("requirement_ids", []) if x not in req_by_id]
-        bad_cases = [x for x in defect.get("case_ids", []) if x not in known_case_ids]
+        bad_cases = [x for x in defect.get("case_ids", []) if canonical_case_id(x) not in known_case_ids]
         if bad_reqs:
             catalog.errors.append(f"缺陷 {defect_id} 关联不存在的需求: {', '.join(bad_reqs)}")
         if bad_cases:
             catalog.errors.append(f"缺陷 {defect_id} 关联不存在的用例: {', '.join(bad_cases)}")
         regression = defect.get("regression_case_ids") or []
-        bad_regression = [x for x in regression if x not in known_case_ids]
+        bad_regression = [x for x in regression if canonical_case_id(x) not in known_case_ids]
         if bad_regression:
             catalog.errors.append(f"缺陷 {defect_id} 回归用例不存在: {', '.join(bad_regression)}")
         if defect.get("status") in {"resolved", "closed"} and not regression:

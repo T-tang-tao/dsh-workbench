@@ -178,7 +178,7 @@ def test_assets_exposes_real_requirements_design_steps_and_full_manifest_defects
     assert first["steps"] == "输入账号\n点击登录" and first["expected"] == "进入工作台"
     assert first["source"].endswith("02-用例管理/功能用例.csv:2")
     assert first["implemented"] and not view["functionalCases"][1]["implemented"]
-    assert view["defects"] == [{"id": "DFT-001", "title": "导出空文件", "module": "data", "severity": "high", "status": "new", "revision": 0, "expected": "包含记录", "actual": "空文件", "caseIds": [], "regressionCaseIds": [], "requirementIds": ["DEMO-DATA-001"], "evidence": ["reports/export-run/result.json"], "source": "docs/custom/issues.yaml"}]
+    assert view["defects"] == [{"id": "DFT-001", "title": "导出空文件", "module": "data", "severity": "high", "status": "new", "revision": 0, "expected": "包含记录", "actual": "空文件", "runId": "export-run", "caseIds": [], "regressionCaseIds": [], "requirementIds": ["DEMO-DATA-001"], "evidence": ["reports/export-run/result.json"], "source": "docs/custom/issues.yaml"}]
 
 
 def test_assets_summary_respects_audit_denominators_and_does_not_count_csv_as_automation(asset_project):
@@ -282,11 +282,12 @@ def test_api_only_requirement_coverage_matches_project_and_module_without_coveri
     auth = next(row for row in view["modules"] if row["id"] == "auth")
     assert requirement["caseIds"] == ["demo_api_export_01"]
     assert requirement["acceptanceCriteria"][0]["caseIds"] == []
-    assert view["summary"]["coveredRequirements"] == 2
+    # F610：只有需求级关联、AC 全空时，需求不算覆盖（需求覆盖不再独立于验收标准覆盖）。
+    assert view["summary"]["coveredRequirements"] == 1
     assert view["summary"]["highRiskUncovered"] == 1
     assert view["summary"]["acceptanceCriteria"] == 2
     assert view["summary"]["coveredAcceptanceCriteria"] == 1
-    assert data["coveredRequirements"] == 1
+    assert data["coveredRequirements"] == 0
     assert data["automationCases"] == 1
     assert auth["coveredRequirements"] == 1
 
@@ -356,11 +357,34 @@ def test_functional_design_links_cover_requirements_without_counting_as_automati
     requirement = next(row for row in view["requirements"] if row["id"] == "DEMO-DATA-001")
 
     assert "demo_auth_lock_02" in requirement["caseIds"]
-    assert view["summary"]["coveredRequirements"] == 2
+    # F610：功能用例只关联需求、未关联 AC 时，需求级覆盖也不能记满。
+    assert view["summary"]["coveredRequirements"] == 1
     assert view["summary"]["highRiskUncovered"] == 1
     assert view["summary"]["automationCases"] == 1
-    assert data["coveredRequirements"] == 1
+    assert data["coveredRequirements"] == 0
     assert data["automationCases"] == 0
+
+
+def test_acceptance_criteria_denominator_counts_declared_ac_without_status_filter(asset_project):
+    """F610：AC 全为 draft（不在 coverage_statuses）时分母仍是台账声明的 2，不能退化成 0/0。"""
+    from runner.project import project_context
+    from dev_workbench.assets import asset_view
+
+    project = asset_project[1]
+    path = project / "docs/requirements.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for requirement in data["requirements"]:
+        for criterion in requirement.get("acceptance_criteria", []):
+            criterion["status"] = "draft"
+    write_yaml(path, data)
+
+    view = asset_view(project_context(project))
+    summary = view["summary"]
+
+    assert summary["acceptanceCriteria"] == 2
+    assert summary["coveredAcceptanceCriteria"] == 1
+    assert summary["coveredRequirements"] == 1
+    assert summary["coveredAcceptanceCriteria"] < summary["acceptanceCriteria"]
 
 
 @pytest.mark.parametrize(("case_module", "file_module", "expected"), [

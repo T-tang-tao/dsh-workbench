@@ -59,6 +59,32 @@ def list_proposals(project: Path) -> list[dict[str, Any]]:
     return rows
 
 
+# 方案状态机：已实施/已否决是终态；撤销结论必须新建方案，避免「正文冻结但状态可解冻」。
+_PROPOSAL_TRANSITIONS: dict[str, set[str]] = {
+    "draft": {"accepted", "rejected", "implemented"},
+    "accepted": {"implemented", "rejected"},
+    # 已实施可以更正为已否决（历史结论纠错），但已否决/已实施都不能再「解冻」回已采纳。
+    "implemented": {"rejected"},
+    "rejected": set(),
+}
+
+
+def _known_requirement_ids(project: Path) -> set[str]:
+    from .requirements import list_requirements
+
+    return {str(row.get("requirement_id") or "").strip() for row in list_requirements(project)}
+
+
+def _check_requirement_ids(project: Path, ids: list[str]) -> None:
+    known = _known_requirement_ids(project)
+    # 台账还没有任何需求时无法判存（新建项目/测试骨架）：跳过存在性校验，不阻断方案草稿。
+    if not known:
+        return
+    unknown = [item for item in ids if item not in known]
+    if unknown:
+        raise ValueError(f"关联需求编号不存在：{'、'.join(unknown)}")
+
+
 def _next_proposal_id(existing: list[dict[str, Any]]) -> str:
     prefix = f"PROP-{date.today().strftime('%Y%m%d')}-"
     sequence = 1
@@ -86,6 +112,8 @@ def create_proposal(
     kind = fields.get("kind") or "iterate"
     if kind not in VALID_KINDS:
         raise ValueError(f"kind 必须是 new-module/iterate，收到 {kind}")
+    linked_requirements = _strings(fields.get("linkedRequirementIds"))
+    _check_requirement_ids(project, linked_requirements)
     path = proposals_ledger_path(project)
     today = date.today().isoformat()
     with write_lock(project):
@@ -104,7 +132,7 @@ def create_proposal(
             "plan": (fields.get("plan") or "").strip(),
             "impact": (fields.get("impact") or "").strip(),
             "source": (fields.get("source") or "").strip(),
-            "linked_requirement_ids": _strings(fields.get("linkedRequirementIds")),
+            "linked_requirement_ids": linked_requirements,
             "linked_feedback_ids": _strings(fields.get("linkedFeedbackIds")),
             "created": today,
             "updated_at": today,
@@ -161,6 +189,11 @@ def update_proposal_status(
         if not isinstance(items, list):
             raise KeyError(proposal_id)
         target = _find_proposal(items, proposal_id)
+        current_status = str(target.get("status") or "draft")
+        if status != current_status and status not in _PROPOSAL_TRANSITIONS.get(current_status, set()):
+            raise ValueError(f"方案状态不能从「{current_status}」改为「{status}」；已实施/已否决是终态，如需继续请新建方案")
+        if linked_requirement_ids is not None:
+            _check_requirement_ids(project, _strings(linked_requirement_ids))
         current = _revision_of(target)
         if expected_revision is not None and int(expected_revision) != current:
             raise WriteError(

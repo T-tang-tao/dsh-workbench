@@ -93,6 +93,8 @@ export interface DefectRow {
   revision?: number
   /** 缺陷转需求后回填的需求 ID；未关联时为空数组。 */
   requirementIds?: string[]
+  /** 缺陷登记时关联的运行编号；未关联时为空字符串。 */
+  runId?: string
 }
 /** 新建缺陷：页面要求标题、严重程度、期望与实际；模块、证据与关联 ID 可选。 */
 export interface DefectWrite {

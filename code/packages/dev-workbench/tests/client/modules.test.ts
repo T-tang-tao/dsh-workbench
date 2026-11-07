@@ -315,7 +315,7 @@ describe('test engineer module content', () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(Proposals, props))
     for (const text of ['方案审阅', 'PROP-1', '拆分结算模块', '新增模块', '草稿', '实施计划', '拆出独立模块', '影响范围', 'REQ-1', 'FB-1']) expect(html).toContain(text)
     // 页头已经交代页面用途，页内只报事实计数，不再复述一遍要做什么。
-    expect(html).toContain('1 条方案 · 1 条待处理')
+    expect(html).toContain('1 条方案 · 1 条待评审')
     expect(html).not.toContain('审阅需求或反馈')
     expect(html).not.toContain('不进入覆盖率分母')
   })

@@ -178,3 +178,32 @@ def test_revise_tolerates_legacy_entries_without_revisions(tmp_path):
     assert list_proposals(project)[0].get("revisions") is None
     revised = revise_proposal(project, "PROP-20260101-001", {"plan": "补实施步骤"})
     assert revised["revisions"][0]["fields"] == ["plan"]
+
+def test_create_rejects_unknown_linked_requirement(tmp_path):
+    """F607：关联需求必须存在于台账，非法编号不能落库。"""
+
+    project = project_of(tmp_path)
+    (project / "docs" / "功能模块" / "requirements.yaml").write_text(
+        "requirements:\n"
+        "  - requirement_id: DEMO-REQ-001\n"
+        "    title: 库存不足不写订单\n"
+        "    module_id: orders\n"
+        "    status: draft\n"
+        "    revision: 1\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="关联需求编号不存在"):
+        create_proposal(project, {"title": "拆分结算模块", "description": "订单与结算耦合过深", "linkedRequirementIds": ["不存在的需求ID"]})
+    created = create_proposal(project, {"title": "拆分结算模块", "description": "订单与结算耦合过深", "linkedRequirementIds": ["DEMO-REQ-001"]})
+    assert created["linked_requirement_ids"] == ["DEMO-REQ-001"]
+
+
+def test_rejected_proposal_cannot_be_reopened(tmp_path):
+    """F609：已否决是终态，不能再改回已采纳；错误文案给出下一步。"""
+
+    project = project_of(tmp_path)
+    created = create_proposal(project, {"title": "边界方案", "description": "边界条件缺少处理"})
+    update_proposal_status(project, created["proposal_id"], "rejected")
+    with pytest.raises(ValueError, match="已实施/已否决是终态"):
+        update_proposal_status(project, created["proposal_id"], "accepted")
+    assert list_proposals(project)[0]["status"] == "rejected"

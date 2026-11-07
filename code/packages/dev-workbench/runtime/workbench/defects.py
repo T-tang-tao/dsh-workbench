@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,69 @@ def _strings(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(item).strip() for item in value if str(item).strip()]
+
+
+_CASE_ID_COLUMNS = ("case_id", "caseid", "用例id", "用例编号")
+
+
+def _canonical_case_id(value: str) -> str:
+    from utils.case_schema import canonical_case_id
+
+    return canonical_case_id(value)
+
+
+def _case_csv_ids(path: Path) -> set[str]:
+    """读取一份设计用例 CSV 里的用例编号；没有编号列时不是功能用例资产。"""
+    found: set[str] = set()
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream)
+            header = reader.fieldnames or []
+            column = next((name for name in header if str(name).strip().lower() in _CASE_ID_COLUMNS), None)
+            if column is None:
+                return found
+            for row in reader:
+                identity = str(row.get(column) or "").strip()
+                if identity:
+                    found.add(identity)
+                    found.add(_canonical_case_id(identity))
+    except (OSError, UnicodeDecodeError, csv.Error):
+        return found
+    return found
+
+
+def known_regression_case_ids(project: Path) -> set[str]:
+    """关闭缺陷时允许引用的回归用例：功能用例台账 + 自动化 api-case / scenario。"""
+    project = project.resolve()
+    found: set[str] = set()
+    docs = project / "docs"
+    if docs.is_dir():
+        for path in sorted(docs.rglob("*.csv")):
+            found.update(_case_csv_ids(path))
+    try:
+        from dev_workbench.automation import automation_case_paths
+
+        for path in automation_case_paths(project):
+            if not path.is_file():
+                continue
+            data = load_data(path, {}) or {}
+            if not isinstance(data, dict):
+                continue
+            for field in ("apiCases", "scenarios"):
+                rows = data.get(field)
+                if not isinstance(rows, list):
+                    continue
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    identity = str(row.get("caseId") or "").strip()
+                    if identity:
+                        found.add(identity)
+                        found.add(_canonical_case_id(identity))
+    except (ValueError, OSError, TypeError):
+        # 自动化资产损坏不应让缺陷写入崩溃；缺失的引用会在 catalog 审计里暴露。
+        pass
+    return found
 
 
 def defect_ledger_path(project: Path) -> Path:
@@ -152,8 +216,13 @@ def update_defect_status(
         if requested != next_status:
             raise ValueError(f"缺陷 {defect_id} 只能从 {current} 推进到 {next_status}，不能改为 {requested}")
         regression = _strings(regression_case_ids) if regression_case_ids is not None else _strings(target.get("regression_case_ids"))
-        if requested == "closed" and not regression:
-            raise ValueError("关闭缺陷前必须沉淀回归用例（regression_case_ids 非空）")
+        if requested == "closed":
+            if not regression:
+                raise ValueError("关闭缺陷前必须沉淀回归用例（regression_case_ids 非空）")
+            known = known_regression_case_ids(Path(project))
+            missing = [item for item in regression if item not in known and _canonical_case_id(item) not in known]
+            if missing:
+                raise ValueError("回归用例不存在：" + "、".join(missing))
         try:
             revision = int(target.get("revision") or 0)
         except (TypeError, ValueError):

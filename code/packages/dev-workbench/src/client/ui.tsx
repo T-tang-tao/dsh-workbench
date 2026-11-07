@@ -6,7 +6,7 @@ import type { ViewFilter, WorkbenchState, WorkbenchStore } from './store.js'
 
 // 页面提供任务目标与页面专属字段；工作台补齐工作区、项目和路径上下文。
 export interface ModuleProps { store: WorkbenchStore; state: WorkbenchState; navigate: (section: SectionId) => void; onAgent: (context: Pick<AgentContext, 'objective' | 'expected'> & Partial<AgentContext>) => void; services?: AgentServices }
-const names: Record<string, string> = { queued: '排队中', starting: '启动中', running: '运行中', stopping: '正在停止', cancelling: '正在取消', 'cleanup-failed': '清理失败 · 可重试停止', cancelled: '已取消', succeeded: '已完成', completed: '已完成', complete: '分析完成', incomplete: '未完成', 'pending-agent': '待 Agent 分析', draft: '草稿', reviewed: '已审阅', accepted: '已采纳', implemented: '已实施', rejected: '已否决', archived: '已保存', passed: '通过', failed: '失败', error: '错误', interrupted: '已中断', orphaned: '已中断', pass: '通过', warn: '待确认', fail: '未通过', success: '通过', skipped: '跳过' }
+const names: Record<string, string> = { queued: '排队中', starting: '启动中', running: '运行中', stopping: '正在停止', cancelling: '正在取消', 'cleanup-failed': '清理失败 · 可重试停止', cancelled: '已取消', succeeded: '已完成', completed: '已完成', complete: '分析完成', incomplete: '未完成', 'pending-agent': '待 Agent 分析', draft: '草稿', reviewed: '已审阅', accepted: '已采纳', implemented: '已实施', rejected: '已否决', archived: '已归档', passed: '通过', failed: '失败', error: '错误', interrupted: '已中断', orphaned: '已中断', pass: '通过', warn: '待确认', fail: '未通过', success: '通过', skipped: '跳过' }
 export type Tone = 'blue' | 'purple' | 'amber' | 'red' | 'green' | 'gray'
 /** 隔离模块渲染错误，并通过上下文变化时的重新挂载恢复。 */
 export class ErrorBoundary extends Component<{ title: string; children: React.ReactNode; onClose?: () => void }, { error?: Error }> {

@@ -11,6 +11,12 @@ const apiDefault = (): ApiDefinition => ({ id: '', name: '', module: '', method:
 const caseDefault = (): ApiCase => ({ caseId: '', title: '', module: '', apiId: '', priority: 'P1', requirementIds: [], functionalCaseIds: [], inputJson: '{}', assertionsJson: '[]', reviewed: false, enabled: true })
 const scenarioDefault = (): BusinessScenario => ({ caseId: '', title: '', module: '', priority: 'P1', requirementIds: [], functionalCaseIds: [], steps: [], cleanupSteps: [], variablesJson: '{}', reviewed: false, enabled: true })
 const stepDefault = (sequence: number): ScenarioStep => ({ id: `step-${sequence}`, apiId: '', inputJson: '{}', extractsJson: '{}', assertionsJson: '[]' })
+/** 新建接口时编号不能与现有接口重复：重复编号会让台账静默覆盖旧定义。返回空串表示可用。 */
+export function apiIdConflict(apis: readonly ApiDefinition[], editor: Editor): string {
+  if (editor.kind !== 'api' || editor.existingId) return ''
+  const id = editor.asset.id.trim()
+  return id && apis.some(api => api.id === id) ? `接口编号 ${id} 已存在；请改用其他编号，或从列表里编辑已有接口。` : ''
+}
 
 export function Automation(props: ModuleProps) {
   const { store, state, onAgent, navigate } = props
@@ -19,6 +25,8 @@ export function Automation(props: ModuleProps) {
   const partitions = [{ id: 'api', label: '接口测试' }, { id: 'scenario', label: '业务测试' }] as const
   const [editor, setEditor] = useState<Editor | undefined>(() => store.editorDraft<Editor | undefined>('automation-editor', undefined))
   const [importing, setImporting] = useState(false)
+  // 编号冲突要显示在编号输入框旁：只弹全局提示的话，用户不知道是哪个字段让保存没生效。
+  const [idError, setIdError] = useState('')
   const [content, setContent] = useState(() => store.editorDraft('openapi-content', ''))
   useEffect(() => { void store.loadAutomation() }, [store, state.filters.projectId])
   const data = state.automation; const filter = store.viewFilter(`automation-${tab}`)
@@ -30,10 +38,13 @@ export function Automation(props: ModuleProps) {
   const apiRows = (data?.apis || []).filter(api => matchesQuery([api.name, api.id, api.path, api.module], apiQuery) && (!apiModule || matchesModule(api.module, apiModule)))
   const savedAsset = editor?.kind === 'api' ? data?.apis.find(asset => asset.id === editor.existingId) : editor?.kind === 'api-case' ? data?.apiCases.find(asset => asset.caseId === editor.existingId) : editor ? data?.scenarios.find(asset => asset.caseId === editor.existingId) : undefined
   const editorSaved = !!savedAsset && JSON.stringify(savedAsset) === JSON.stringify(editor?.asset)
-  const edit = (next?: Editor) => { setEditor(next); next ? store.saveEditorDraft('automation-editor', next) : store.clearEditorDraft('automation-editor') }
+  const edit = (next?: Editor) => { setIdError(''); setEditor(next); next ? store.saveEditorDraft('automation-editor', next) : store.clearEditorDraft('automation-editor') }
   const rows = (tab === 'api' ? data?.apiCases || [] : data?.scenarios || []).filter(item => matchesQuery([item.caseId, item.title, item.module], filter.query) && (!filter.module || matchesModule(item.module, filter.module)) && (!filter.status || (filter.status === 'reviewed' ? item.reviewed : !item.reviewed)) && (!enabledFilter || (enabledFilter === 'enabled' ? item.enabled : !item.enabled)))
   const save = async () => {
     if (!editor) return
+    // 编号冲突在写盘前拦下：静默覆盖已有接口定义比报错更糟（F611）。
+    const conflict = apiIdConflict(data?.apis || [], editor)
+    if (conflict) { setIdError(conflict); return }
     try {
       const fields = editor.kind === 'api' ? ['requestSchemaJson', 'responseSchemaJson'] : editor.kind === 'api-case' ? ['inputJson', 'assertionsJson'] : ['variablesJson']
       for (const field of fields) JSON.parse((editor.asset as unknown as Record<string, string>)[field])
@@ -60,15 +71,15 @@ export function Automation(props: ModuleProps) {
     </div>
     {!!data?.errors.length && <div className="twb-alert" role="alert"><strong>自动化用例检查问题</strong>{data.errors.map((message, index) => <p key={index}>{message}</p>)}</div>}
     {!!data?.warnings.length && <details className="twb-asset-warnings"><summary>数据提示 ({data.warnings.length})</summary>{data.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
-    {editor && <section className="twb-editor-panel"><div className="twb-section-head"><h2>{editor.kind === 'api' ? '接口定义' : editor.kind === 'api-case' ? '单接口用例' : '业务场景编排'}</h2><button title="关闭编辑" aria-label="关闭编辑" onClick={() => edit(undefined)}><X size={15} /></button></div><AutomationEditor editor={editor} apis={data?.apis || []} onChange={edit} /><div className="twb-editor-footer"><button disabled={!editorSaved} title={editorSaved ? undefined : '保存后可交给 Agent 评审。'} onClick={() => onAgent({ objective: `评审${editor.kind === 'api' ? '接口定义' : '自动化用例'} ${'caseId' in editor.asset ? editor.asset.caseId : editor.asset.id}`, caseIds: 'caseId' in editor.asset ? [editor.asset.caseId] : [], expected: ['先读取已保存的接口与用例，保留编号和需求关联', '检查请求、步骤、数据提取、断言和清理流程，提出具体修改', '完成用例更新后报告证据，正式测试由工程师手动启动'] })}><Bot size={14} />准备 Agent 评审</button><button className="twb-primary" disabled={state.loading.includes('save-automation')} onClick={() => { void save() }}><Save size={14} />保存</button></div></section>}
+    {editor && <section className="twb-editor-panel"><div className="twb-section-head"><h2>{editor.kind === 'api' ? '接口定义' : editor.kind === 'api-case' ? '单接口用例' : '业务场景编排'}</h2><button title="关闭编辑" aria-label="关闭编辑" onClick={() => edit(undefined)}><X size={15} /></button></div><AutomationEditor editor={editor} apis={data?.apis || []} onChange={edit} idError={idError} onClearIdError={() => setIdError('')} /><div className="twb-editor-footer"><button disabled={!editorSaved} title={editorSaved ? undefined : '保存后可交给 Agent 评审。'} onClick={() => onAgent({ objective: `评审${editor.kind === 'api' ? '接口定义' : '自动化用例'} ${'caseId' in editor.asset ? editor.asset.caseId : editor.asset.id}`, caseIds: 'caseId' in editor.asset ? [editor.asset.caseId] : [], expected: ['先读取已保存的接口与用例，保留编号和需求关联', '检查请求、步骤、数据提取、断言和清理流程，提出具体修改', '完成用例更新后报告证据，正式测试由工程师手动启动'] })}><Bot size={14} />准备 Agent 评审</button><button className="twb-primary" disabled={state.loading.includes('save-automation')} onClick={() => { void save() }}><Save size={14} />保存</button></div></section>}
   </div>
 }
 
-function AutomationEditor({ editor, apis, onChange }: { editor: Editor; apis: ApiDefinition[]; onChange: (next: Editor) => void }) {
+export function AutomationEditor({ editor, apis, onChange, idError, onClearIdError }: { editor: Editor; apis: ApiDefinition[]; onChange: (next: Editor) => void; idError: string; onClearIdError: () => void }) {
   const asset = editor.asset
   const update = (patch: Record<string, unknown>) => onChange({ ...editor, asset: { ...asset, ...patch } } as Editor)
   return <div className="twb-editor"><div className="twb-form-grid">
-    <Field title="唯一编号"><input value={'id' in asset ? asset.id : asset.caseId} disabled={!!editor.existingId} onChange={event => update({ ['id' in asset ? 'id' : 'caseId']: event.target.value })} required /></Field>
+    <Field title="唯一编号"><input value={'id' in asset ? asset.id : asset.caseId} aria-invalid={!!idError || undefined} aria-describedby={idError ? 'automation-id-error' : undefined} disabled={!!editor.existingId} onChange={event => { onClearIdError(); update({ ['id' in asset ? 'id' : 'caseId']: event.target.value }) }} required />{!!idError && <span className="twb-field-error" role="alert" id="automation-id-error">{idError}</span>}</Field>
     <Field title="名称"><input value={'name' in asset ? asset.name : asset.title} onChange={event => update({ ['name' in asset ? 'name' : 'title']: event.target.value })} required /></Field>
     <Field title="功能模块"><input value={asset.module} onChange={event => update({ module: event.target.value })} /></Field>
     {editor.kind === 'api' ? <><Field title="请求方法"><select value={editor.asset.method} onChange={event => update({ method: event.target.value })}>{['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map(method => <option key={method}>{method}</option>)}</select></Field><Field title="接口路径"><input value={editor.asset.path} onChange={event => update({ path: event.target.value })} placeholder="/api/resource/{id}" /></Field><label className="twb-check"><input type="checkbox" checked={editor.asset.deprecated} onChange={event => update({ deprecated: event.target.checked })} />停用此接口</label></> : <><Field title="优先级"><select value={editor.asset.priority} onChange={event => update({ priority: event.target.value })}>{['P0', 'P1', 'P2'].map(priority => <option key={priority}>{priority}</option>)}</select></Field><IdListField title="需求编号" values={editor.asset.requirementIds} onChange={requirementIds => update({ requirementIds })} /><IdListField title="功能用例编号" values={editor.asset.functionalCaseIds} onChange={functionalCaseIds => update({ functionalCaseIds })} /><label className="twb-check"><input type="checkbox" checked={editor.asset.reviewed} onChange={event => update({ reviewed: event.target.checked })} />完成评审</label><label className="twb-check"><input type="checkbox" checked={editor.asset.enabled} onChange={event => update({ enabled: event.target.checked })} />启用</label></>}
