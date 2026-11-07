@@ -72,7 +72,7 @@ def test_create_copy_change_default_delete_are_revision_checked(workspace):
 def test_unsafe_ids_reject_without_environment_write(workspace, identity):
     root = context(workspace).project_dir
     before = {path.name: path.read_bytes() for path in (root / "test_data").glob("env-*.yaml")}
-    with pytest.raises(ValueError, match="ID"):
+    with pytest.raises(ValueError, match="环境标识"):
         mutate(workspace, "create", identity, raw="{}")
     assert {path.name: path.read_bytes() for path in (root / "test_data").glob("env-*.yaml")} == before
 
@@ -80,7 +80,7 @@ def test_unsafe_ids_reject_without_environment_write(workspace, identity):
 def test_last_environment_default_and_duplicate_ids_are_protected(workspace):
     with pytest.raises(ValueError, match="default"):
         mutate(workspace, "delete", "mock")
-    with pytest.raises(ValueError, match="exists"):
+    with pytest.raises(ValueError, match="环境已存在"):
         mutate(workspace, "create", "Mock", raw="{}")
     mutate(workspace, "delete", "alternate")
     with pytest.raises(ValueError, match="one|default"):
