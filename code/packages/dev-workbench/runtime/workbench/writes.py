@@ -431,6 +431,35 @@ def _expected_revision(value: Any) -> int | None:
     return int(value)
 
 
+def canonical_module_value(project: Path | str, value: Any) -> Any:
+    """把模块显示名收敛成模块 ID（orders），未声明模块原样保留。
+
+    assets 投影（dev_workbench/assets.py）已做同样的归一；这里再兜一层，
+    避免页面下拉里同时存在「订单」与「orders」时，写入落成显示名并让模块树
+    冒出幽灵模块。
+    """
+    if not isinstance(value, str):
+        return value
+    text_value = value.strip()
+    if not text_value:
+        return value
+    from .requirements import load_requirements_ledger
+
+    try:
+        _, data = load_requirements_ledger(project)
+    except Exception:
+        return value
+    declared: dict[str, str] = {}
+    for item in data.get("modules") or []:
+        if not isinstance(item, dict):
+            continue
+        module_id = str(item.get("module_id") or "").strip()
+        name = str(item.get("name") or "").strip()
+        if module_id and name:
+            declared[name] = module_id
+    return declared.get(text_value, value)
+
+
 def _check_cas(
     expected: int | None,
     current: int,
@@ -921,6 +950,11 @@ def write_ledger(
         text_before = target.read_text(encoding="utf-8") if target.exists() else None
         data = _load_ledger(target, key)
         data[key] = list(rows)
+        for row in data[key]:
+            if isinstance(row, dict):
+                for field in ("module", "module_id"):
+                    if field in row:
+                        row[field] = canonical_module_value(project_path, row[field])
         for other_key, value in (updates or {}).items():
             data[other_key] = value
         try:
@@ -1028,6 +1062,9 @@ def _patch_row(
                 {"errors": [{"field": "changes", "code": "required", "message": "至少提供一个字段"}]},
             )
         _check_patch_shape(entity, normalized)
+        for key in ("module", "module_id"):
+            if key in normalized:
+                normalized[key] = canonical_module_value(project, normalized[key])
         problem = _status_transition_problem(entity, target, normalized)
         if problem is not None:
             raise WriteError(

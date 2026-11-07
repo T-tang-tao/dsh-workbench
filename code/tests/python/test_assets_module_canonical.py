@@ -85,3 +85,26 @@ def test_unknown_module_is_kept_as_undeclared_row(project):
     view = assets(project)
     modules = {row["id"]: row for row in view["modules"]}
     assert modules["custom-x"]["declared"] is False
+
+
+def test_entity_patch_writes_module_id_when_display_name_is_given(project):
+    payload = {
+        "projectId": "demo",
+        "entity": "feedback",
+        "entityId": "FB-20260101-001",
+        "expectedRevision": 0,
+        "changes": {"module": "订单"},
+    }
+    result = subprocess.run(
+        [sys.executable, "-m", "dev_workbench.cli", "entity-patch",
+         "--workspace", str(project), "--project", "demo", "--input", "--json"],
+        input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8",
+    )
+    body = json.loads(result.stdout)
+    assert body["ok"] is True, body
+    ledger = yaml.safe_load(
+        (project / "project/demo/docs/功能模块/feedback.yaml").read_text(encoding="utf-8")
+    )
+    modules = {row["feedback_id"]: row["module"] for row in ledger["feedback"]}
+    assert modules["FB-20260101-001"] == "orders"
+
