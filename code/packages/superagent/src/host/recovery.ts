@@ -22,8 +22,29 @@ export interface RecoveryStore {
  * worker that does not exist. Reconciling assignments must therefore ignore the
  * ticket status — it is the assignment, not the ticket, that holds a slot.
  */
-export async function endStaleAssignments(store: RecoveryStore, now: string, ticketIds?: string[]): Promise<string[]> {
-  const interrupted: string[] = []
+/**
+ * Count the Worker slots that are actually in use.
+ *
+ * A live session can outlive its Ticket: when a Ticket is parked in `BLOCKED`
+ * (for example waiting for an approval) the runner keeps a `RUNNING` assignment
+ * until its own report lands — and the report guard rejects that report because
+ * the Ticket is no longer `IN_PROGRESS`. Counting such an assignment towards
+ * `maxConcurrentWorkers` starves the queue forever, so only assignments whose
+ * Ticket is still active are allowed to hold a slot.
+ */
+export function countActiveWorkers(
+  tickets: { ticketId: string; status: string }[],
+  assignments: { ticketId: string; status: string }[],
+): number {
+  const holding = new Set(
+    tickets
+      .filter(ticket => ticket.status === 'ASSIGNED' || ticket.status === 'IN_PROGRESS' || ticket.status === 'REVIEW')
+      .map(ticket => ticket.ticketId),
+  )
+  return assignments.filter(item => (item.status === 'RUNNING' || item.status === 'DISPATCHING') && holding.has(item.ticketId)).length
+}
+
+export async function endStaleAssignments(store: RecoveryStore, now: string, ticketIds?: string[]): Promise<string[]> {  const interrupted: string[] = []
   const only = ticketIds ? new Set(ticketIds) : undefined
   for (const ticket of store.tickets()) {
     // A targeted release is used when a live Ticket gets blocked (approval gate):

@@ -64,3 +64,42 @@ describe('policy', () => {
     expect(engine.check('sa-orch-git', 'dsh_superagent_git', { op: 'status' })?.hard).toBe(true)
   })
 })
+
+describe('blocking a ticket releases its worker', () => {
+  it('ends the RUNNING assignment so the slot is not held while approval is pending', async () => {
+    const target = { ...ticket }
+    const assignments = [{
+      assignmentId: 'asg-1', ticketId: 'SA-1', agentId: 'agent-product', stepId: 'step-1',
+      status: 'RUNNING', currentSessionId: 'sess-1',
+    }] as unknown as Record<string, unknown>[]
+    const sessions = [{ sessionId: 'sess-1', ticketId: 'SA-1', status: 'RUNNING' }] as unknown as Record<string, unknown>[]
+    const events: string[] = []
+    const blockingStore = {
+      ticket: (id: string) => (id === 'SA-1' ? target : undefined),
+      policy: () => policy,
+      mandates: () => [],
+      tickets: () => [target],
+      assignments: (ticketId: string) => assignments.filter(item => item.ticketId === ticketId),
+      updateAssignment: async (id: string, update: (current: any) => any) => {
+        const index = assignments.findIndex(item => item.assignmentId === id)
+        assignments[index] = update(assignments[index])
+      },
+      updateSession: async (id: string, update: (current: any) => any) => {
+        const index = sessions.findIndex(item => item.sessionId === id)
+        sessions[index] = update(sessions[index])
+      },
+      updateTicket: async (_id: string, update: (current: any) => any) => {
+        Object.assign(target, update(target))
+      },
+      appendEvent: async (_id: string, type: string) => { events.push(type) },
+    } as unknown as Store
+    const blocking = new PolicyEngine(blockingStore, { ...DEFAULT_CONFIG })
+    await blocking.block('SA-1', '等待审批：命令被策略拒绝')
+
+    expect(target.status).toBe('BLOCKED')
+    expect(events).toContain('ticket.blocked')
+    expect(assignments[0].status).toBe('ENDED')
+    expect(assignments[0].endReason).toBe('INTERRUPTED')
+    expect(sessions[0].status).toBe('INTERRUPTED')
+  })
+})

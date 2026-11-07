@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { endStaleAssignments, type RecoveryStore } from '../src/host/recovery.ts'
+import { countActiveWorkers, endStaleAssignments, type RecoveryStore } from '../src/host/recovery.ts'
 import type { AssignmentRecord, SessionRecord, TicketRecord } from '../src/host/schema.ts'
 
 const NOW = '2026-11-07T06:00:00.000Z'
@@ -82,5 +82,33 @@ describe('assignment recovery frees worker slots', () => {
     expect(await endStaleAssignments(store, NOW, ['SA-1'])).toEqual(['asg-1'])
     expect(first.assignments[0].status).toBe('ENDED')
     expect(second.assignments[0].status).toBe('RUNNING')
+  })
+})
+
+describe('worker slot accounting', () => {
+  it('does not count an assignment whose ticket is already blocked', () => {
+    const tickets = [{ ticketId: 'SA-1', status: 'BLOCKED' }]
+    const assignments = [{ ticketId: 'SA-1', status: 'RUNNING' }]
+    expect(countActiveWorkers(tickets, assignments)).toBe(0)
+  })
+
+  it('counts a live worker of an in-progress ticket', () => {
+    expect(countActiveWorkers(
+      [{ ticketId: 'SA-1', status: 'IN_PROGRESS' }],
+      [{ ticketId: 'SA-1', status: 'RUNNING' }],
+    )).toBe(1)
+  })
+
+  it('counts dispatching and review work but never finished assignments', () => {
+    const tickets = [
+      { ticketId: 'SA-1', status: 'REVIEW' },
+      { ticketId: 'SA-2', status: 'COMPLETED' },
+    ]
+    const assignments = [
+      { ticketId: 'SA-1', status: 'DISPATCHING' },
+      { ticketId: 'SA-2', status: 'RUNNING' },
+      { ticketId: 'SA-2', status: 'ENDED' },
+    ]
+    expect(countActiveWorkers(tickets, assignments)).toBe(1)
   })
 })

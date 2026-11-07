@@ -19,7 +19,7 @@ import { contextOf, importedStagesFor, mergeImportedStages, nextActionFor, origi
 import { buildTaskWorkflow } from './workflow.ts'
 import { EffectQueue } from './effects.ts'
 import { buildWorkerPrompt, ORCHESTRATOR_PROMPT, rolePrompt } from './prompts.ts'
-import { endStaleAssignments } from './recovery.ts'
+import { countActiveWorkers, endStaleAssignments } from './recovery.ts'
 import {
   currentStep, nextPendingStep, normalizePlan, reviewFindingsBrief, reviewOutcome, reviewRetries, repeatedFindings, REVIEW_INSTRUCTION, stageSteps,
 } from './plan.ts'
@@ -1775,8 +1775,8 @@ export class SuperagentService {
   }
 
   private activeWorkers(): number {
-    return [...this.store.tickets().flatMap(ticket => this.store.assignments(ticket.ticketId))]
-      .filter(assignment => assignment.status === 'RUNNING' || assignment.status === 'DISPATCHING').length
+    const tickets = this.store.tickets()
+    return countActiveWorkers(tickets, tickets.flatMap(ticket => this.store.assignments(ticket.ticketId)))
   }
 
   private async runsFor(ticket: TicketRecord) {
