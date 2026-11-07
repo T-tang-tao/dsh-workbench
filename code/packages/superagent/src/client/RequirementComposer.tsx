@@ -32,7 +32,7 @@ export function requirementMessage(input: {
   if (input.references.length > 0) lines.push(`引用上下文：\n${input.references.map(item => `- ${item}`).join('\n')}`)
   lines.push(
     '',
-    '请主控 Agent 处理：先判断信息是否足够；足够就用一轮问题（最多 4 条）把范围与验收口径问清楚，答完把需求草稿全文写在对话正文里，等我回复「通过」后再写入 draft 需求资产并运行机检；不要在对话里生成任务卡。',
+    '请主控 Agent 处理：先判断信息是否足够；足够就用一轮问题（最多 4 条）把范围与验收口径问清楚，答完把需求草稿全文写在对话正文里，并在末尾写明「落库方式」（主控会话是只读的，不能调用 dsh_dev_requirement_create 等写工具，所以不要承诺通过后由你直接落库；可选：输出四份文件全文由我落盘，或建议我建 Ticket 交 Worker 写）；不要在对话里生成任务卡。',
     '不要直接调用 dsh_superagent_submit，不要直接修改已 active 的需求正文。',
   )
   return lines.join('\n')
