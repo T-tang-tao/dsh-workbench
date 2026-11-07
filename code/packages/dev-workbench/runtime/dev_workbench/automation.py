@@ -27,10 +27,10 @@ def _path(context, kind):
     field, _, default = _KINDS[kind]
     raw = (context.manifest.get("assets") or {}).get(field, default)
     if not isinstance(raw, str) or not raw.strip() or Path(raw).is_absolute():
-        raise ValueError(f"assets.{field} must be a relative project YAML path")
+        raise ValueError(f"assets.{field} 必须是项目内的相对 YAML 路径")
     path = ensure_within(context.project_dir / raw, context.project_dir, label=f"assets.{field}")
     if path.suffix.lower() not in {".yaml", ".yml", ".json"}:
-        raise ValueError(f"assets.{field} must be YAML or JSON")
+        raise ValueError(f"assets.{field} 必须是 YAML 或 JSON 文件")
     return path
 
 
@@ -46,7 +46,7 @@ def _read(context):
     rows, hashes = {}, []
     paths = [_path(context, kind) for kind in _KINDS]
     if len(set(paths)) != len(paths):
-        raise ValueError("automation assets must use separate files")
+        raise ValueError("接口、用例与场景必须分别存放在独立文件中")
     for kind, path in zip(_KINDS, paths):
         _, field, _ = _KINDS[kind]
         data = path.read_bytes() if path.exists() else b""
@@ -54,21 +54,36 @@ def _read(context):
         parsed = yaml.safe_load(data.decode("utf-8-sig")) if data else {}
         entries = parsed.get(field, []) if isinstance(parsed, dict) else parsed
         if not isinstance(entries, list) or any(not isinstance(row, dict) for row in entries):
-            raise ValueError(f"{path.name}: {field} must be an array of objects")
+            raise ValueError(f"{path.name}：{field} 必须是对象数组")
         rows[field] = entries
     return rows, hashlib.sha256(json.dumps(hashes).encode()).hexdigest()
 
 
+_FIELD_LABELS = {
+    "id": "唯一编号", "name": "名称", "method": "请求方法", "path": "接口路径",
+    "caseId": "用例编号", "title": "名称", "module": "功能模块", "priority": "优先级",
+    "apiId": "引用接口", "step_id": "步骤编号", "step.id": "步骤编号",
+    "api.id": "唯一编号", "cleanupSteps": "清理步骤",
+}
+
+
+def _label(field):
+    return _FIELD_LABELS.get(field, field)
+
+
 def _string(value, field, *, required=False):
     if not isinstance(value, str) or (required and not value.strip()):
-        raise ValueError(f"{field} must be {'a nonempty' if required else 'a'} string")
+        label = _label(field)
+        if required:
+            raise ValueError(f"{label}不能为空")
+        raise ValueError(f"{label}必须是字符串")
     return value.strip()
 
 
 def _identity(value, field):
     identity = _string(value, field, required=True)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}", identity):
-        raise ValueError(f"{field} must be a stable ID using letters, digits, dot, underscore, colon or hyphen")
+        raise ValueError(f"{_label(field)}只能使用字母、数字、点、下划线、冒号或连字符，且不能以符号开头")
     return identity
 
 
@@ -76,15 +91,15 @@ def _json(value, field, expected):
     try:
         parsed = json.loads(value) if isinstance(value, str) else value
     except (ValueError, TypeError) as exc:
-        raise ValueError(f"{field} must contain valid JSON") from exc
+        raise ValueError(f"{_label(field)}不是合法的 JSON") from exc
     if not isinstance(parsed, expected):
-        raise ValueError(f"{field} must contain a JSON {expected.__name__}")
+        raise ValueError(f"{_label(field)}必须是 JSON {expected.__name__}")
     return parsed
 
 
 def _ids(value, field):
     if not isinstance(value, list) or any(not isinstance(item, str) or not item.strip() for item in value):
-        raise ValueError(f"{field} must be an array of IDs")
+        raise ValueError(f"{_label(field)}必须是编号数组")
     return list(dict.fromkeys(item.strip() for item in value))
 
 
@@ -95,9 +110,9 @@ def _api(row):
     row["id"] = _identity(row["id"], "api.id")
     row["method"] = row["method"].upper()
     if row["method"] not in HTTP_METHODS:
-        raise ValueError("API method is unsupported")
+        raise ValueError("请求方法不受支持：只支持 GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS")
     if not row["path"].startswith("/") or any(char.isspace() for char in row["path"]):
-        raise ValueError("API path must start with / and contain no whitespace")
+        raise ValueError("接口路径必须以 / 开头，且不能包含空格")
     for field in ("requestSchemaJson", "responseSchemaJson"):
         parsed = _json(row.get(field, "{}"), field, dict)
         # Response schemas may be keyed by HTTP status, while a request is one schema.
@@ -107,12 +122,12 @@ def _api(row):
                 Draft202012Validator.check_schema(schema)
                 _ensure_local_schema_refs(schema)
             except Exception as exc:
-                raise ValueError(f"{field}: invalid JSON schema") from exc
+                raise ValueError(f"{_label(field)}不是合法的 JSON Schema") from exc
         row[field] = json.dumps(parsed, ensure_ascii=False)
     row.setdefault("module", "")
     row.setdefault("source", "manual")
     if not isinstance(row.get("deprecated", False), bool):
-        raise ValueError("api.deprecated must be boolean")
+        raise ValueError("停用标记必须是布尔值")
     row.setdefault("deprecated", False)
     return row
 
@@ -123,7 +138,7 @@ def _ensure_local_schema_refs(value):
         for keyword in ("$ref", "$dynamicRef", "$recursiveRef"):
             reference = value.get(keyword)
             if reference is not None and (not isinstance(reference, str) or not reference.startswith("#")):
-                raise ValueError("JSON schema only supports local references")
+                raise ValueError("JSON Schema 只支持文档内的本地引用")
         for item in value.values():
             _ensure_local_schema_refs(item)
     elif isinstance(value, list):
@@ -138,10 +153,10 @@ def _case(row):
     row.setdefault("module", "")
     row["priority"] = str(row.get("priority", "P2")).upper()
     if row["priority"] not in {"P0", "P1", "P2", "P3"}:
-        raise ValueError("priority must be P0, P1, P2 or P3")
+        raise ValueError("优先级只能是 P0、P1、P2 或 P3")
     for field in ("reviewed", "enabled"):
         if not isinstance(row.get(field, False if field == "reviewed" else True), bool):
-            raise ValueError(f"{field} must be boolean")
+            raise ValueError(f"{_label(field)}必须是布尔值")
         row.setdefault(field, False if field == "reviewed" else True)
     for field in ("requirementIds", "functionalCaseIds"):
         row[field] = _ids(row.get(field, []), field)
@@ -150,28 +165,28 @@ def _case(row):
 
 def _step(row, apis, ordinal):
     if not isinstance(row, dict):
-        raise ValueError("scenario steps must be objects")
+        raise ValueError("场景步骤必须是对象")
     identity = _identity(row.get("id", f"step-{ordinal}"), "step.id")
     api_id = _string(row.get("apiId"), "apiId", required=True)
     if api_id not in apis:
-        raise ValueError(f"API does not exist (missing): {api_id}")
+        raise ValueError(f"引用的接口不存在：{api_id}")
     api = apis[api_id]
     request = _json(row.get("inputJson", "{}"), f"{identity}.inputJson", dict)
     invalid = set(request) - {"_path", "_query", "_headers", "_json", "auth"}
     if invalid:
-        raise ValueError(f"{identity}.inputJson supports _path, _query, _headers, _json and auth; unknown: {sorted(invalid)}")
+        raise ValueError(f"步骤 {identity} 的请求覆盖只支持 _path、_query、_headers、_json，未知字段：{sorted(invalid)}")
     for field in ("_path", "_query", "_headers"):
         if field in request and not isinstance(request[field], dict):
-            raise ValueError(f"{identity}.inputJson.{field} must be an object")
+            raise ValueError(f"步骤 {identity} 的请求覆盖 {field} 必须是对象")
     # Auth belongs to the case, never to requests sent over the wire.
     request.pop("auth", None)
     required_paths = set(re.findall(r"\{([^{}]+)\}", api["path"]))
     if not required_paths.issubset(request.get("_path", {})):
-        raise ValueError(f"{identity}.inputJson._path must supply path parameters: {sorted(required_paths)}")
+        raise ValueError(f"步骤 {identity} 的 _path 必须补齐路径参数：{sorted(required_paths)}")
     extracts = _json(row.get("extractsJson", "{}"), f"{identity}.extractsJson", dict)
     for name, expression in list(extracts.items()):
         if not isinstance(expression, str) or not re.fullmatch(r"(?:\$\.)?[A-Za-z0-9_-]+(?:\[\d+\]|\.[A-Za-z0-9_-]+)*", expression):
-            raise ValueError(f"{identity}.extractsJson supports dot paths and numeric array indexes")
+            raise ValueError(f"步骤 {identity} 的响应提取只支持点路径与数字下标")
         extracts[name] = expression[2:] if expression.startswith("$.") else expression
     assertions = _json(row.get("assertionsJson", "[]"), f"{identity}.assertionsJson", list)
     step = {"step_id": identity, "api_id": api["id"], "action": f"{api['method']} {api['path']}",
@@ -179,9 +194,9 @@ def _step(row, apis, ordinal):
     expected = []
     for assertion in assertions:
         if not isinstance(assertion, dict):
-            raise ValueError(f"{identity}.assertionsJson entries must be objects")
+            raise ValueError(f"步骤 {identity} 的断言必须是对象")
         if assertion.get("op", "eq") not in {"exists", "not_exists"} and "value" not in assertion:
-            raise ValueError(f"{identity}.assertionsJson entries require value (the executor assertion contract)")
+            raise ValueError(f"步骤 {identity} 的断言缺少 value（执行器断言契约要求）")
         expected.append({**assertion, "step": identity})
     return step, expected
 
@@ -192,7 +207,7 @@ def compile_case(row, apis, *, scenario=False):
     raw_steps = row.get("steps", []) if scenario else [{**row, "id": "request"}]
     cleanup = row.get("cleanupSteps", []) if scenario else []
     if not isinstance(raw_steps, list) or not raw_steps or not isinstance(cleanup, list):
-        raise ValueError(f"{row['caseId']}: scenario must contain steps and cleanupSteps arrays")
+        raise ValueError(f"{row['caseId']}：业务场景必须包含 steps 与 cleanupSteps 两个数组")
     variables = _json(row.get("variablesJson", "{}"), "variablesJson", dict)
     available_variables = set(variables)
     steps, expected = [], []
@@ -210,9 +225,9 @@ def compile_case(row, apis, *, scenario=False):
         step, assertions = _step(raw, apis, index)
         _validate_variables(step["request_data"], available_variables)
         if assertions:
-            raise ValueError("cleanupSteps do not support assertions; add a verification step instead")
+            raise ValueError("清理步骤不支持断言；需要验证时请新增业务步骤")
         if step["extract"]:
-            raise ValueError("cleanupSteps do not support response extraction; extract values in a scenario step first")
+            raise ValueError("清理步骤不支持响应提取；请先在业务步骤中提取变量")
         cleanups.append(step)
         used[raw["apiId"]] = apis[raw["apiId"]]
     case = {"case_id": row["caseId"], "title": row["title"], "module": row["module"], "priority": row["priority"],
@@ -243,7 +258,7 @@ def _validate_variables(value, available):
                 continue
             if name.startswith("param.") and name[6:] in available:
                 continue
-            raise ValueError(f"Undefined or forward variable reference: {name}")
+            raise ValueError(f"变量未定义或被前向引用：{name}")
 
 
 def _validated(rows):
@@ -328,17 +343,17 @@ def _write_rows(context, kind, rows, revision):
 
 def save_asset(context, kind, payload, expected_revision=""):
     if kind not in _KINDS or not isinstance(payload, dict):
-        raise ValueError("kind must be api, api-case or scenario and payload must be an object")
+        raise ValueError("类型只能是 api、api-case 或 scenario，且内容必须是对象")
     with _write_lock(context):
         rows, revision = _read(context)
         if expected_revision and expected_revision != revision:
-            raise ValueError("Asset revision changed; refresh before saving (revision conflict)")
+            raise ValueError("资产已被他人修改，请刷新后重试（版本冲突）")
         _, field, _ = _KINDS[kind]
         identity_field = "id" if kind == "api" else "caseId"
         row = _api(payload) if kind == "api" else _case(payload)
         matched = [index for index, item in enumerate(rows[field]) if item.get(identity_field) == row[identity_field]]
         if len(matched) > 1:
-            raise ValueError("Cannot update duplicate identities; repair the external asset first")
+            raise ValueError("存在重复编号，请先修复外部资产再保存")
         if matched:
             rows[field][matched[0]] = row
         else:
@@ -352,7 +367,7 @@ def save_asset(context, kind, payload, expected_revision=""):
 
 def delete_asset(context, kind, identity, expected_revision=""):
     if kind not in _KINDS:
-        raise ValueError("kind must be api, api-case or scenario")
+        raise ValueError("类型只能是 api、api-case 或 scenario")
     with _write_lock(context):
         rows, revision = _read(context)
         if expected_revision and expected_revision != revision:
@@ -365,7 +380,7 @@ def delete_asset(context, kind, identity, expected_revision=""):
                 raise ValueError(f"API {identity} is referenced by: {', '.join(referenced)}")
         key = "id" if kind == "api" else "caseId"
         if not any(row.get(key) == identity for row in rows[field]):
-            raise ValueError(f"Asset does not exist: {identity}")
+            raise ValueError(f"资产不存在：{identity}")
         rows[field] = [row for row in rows[field] if row.get(key) != identity]
         _, errors = _validated(rows)
         if errors:
@@ -382,18 +397,18 @@ def _resolve_refs(value, document, trail=()):
     if "$ref" in value:
         ref = value["$ref"]
         if not isinstance(ref, str) or not ref.startswith("#/"):
-            raise ValueError("OpenAPI only supports local $ref references")
+            raise ValueError("OpenAPI 只支持文档内的本地 $ref 引用")
         if ref in trail:
-            raise ValueError(f"OpenAPI recursive schema is unsupported: {ref}")
+            raise ValueError(f"OpenAPI 不支持递归引用：{ref}")
         target = document
         try:
             for part in ref[2:].split("/"):
                 target = target[part.replace("~1", "/").replace("~0", "~")]
         except (KeyError, TypeError) as exc:
-            raise ValueError(f"OpenAPI reference does not exist: {ref}") from exc
+            raise ValueError(f"OpenAPI 引用的对象不存在：{ref}") from exc
         resolved = _resolve_refs(target, document, (*trail, ref))
         if not isinstance(resolved, dict):
-            raise ValueError(f"OpenAPI reference must resolve to an object: {ref}")
+            raise ValueError(f"OpenAPI 引用必须指向对象：{ref}")
         return {**resolved, **{key: _resolve_refs(item, document, trail) for key, item in value.items() if key != "$ref"}}
     return {key: _resolve_refs(item, document, trail) for key, item in value.items()}
 
@@ -402,12 +417,12 @@ def _content_schema(content):
     if not content:
         return {}
     if not isinstance(content, dict):
-        raise ValueError("OpenAPI content must be an object")
+        raise ValueError("OpenAPI 内容必须是对象")
     media = next((item for key, item in content.items() if key == "application/json" or key.endswith("+json")), None)
     if media is None:
-        raise ValueError("OpenAPI non-JSON content is unsupported by the API executor")
+        raise ValueError("接口执行器不支持 OpenAPI 里的非 JSON 请求体")
     if not isinstance(media, dict):
-        raise ValueError("OpenAPI media type must be an object")
+        raise ValueError("OpenAPI 的 media type 必须是对象")
     return media.get("schema", {})
 
 
@@ -417,7 +432,7 @@ def _openapi_rows(content):
         raise ValueError("OpenAPI 3.x document is required")
     paths = document.get("paths")
     if not isinstance(paths, dict):
-        raise ValueError("OpenAPI paths must be an object")
+        raise ValueError("OpenAPI 的 paths 必须是对象")
     rows, seen = [], set()
     for path, raw in paths.items():
         item = _resolve_refs(raw, document)
@@ -425,15 +440,15 @@ def _openapi_rows(content):
             raise ValueError(f"OpenAPI path item is invalid: {path}")
         for method, operation in item.items():
             if not isinstance(method, str):
-                raise ValueError("OpenAPI path item keys must be strings")
+                raise ValueError("OpenAPI 的 path item 键必须是字符串")
             if method.upper() not in HTTP_METHODS:
                 if method in {"parameters", "summary", "description", "servers"} or method.startswith("x-"):
                     continue
                 raise ValueError(f"Unsupported OpenAPI path operation: {method}")
             if not isinstance(operation, dict):
-                raise ValueError(f"OpenAPI operation must be an object: {method} {path}")
+                raise ValueError(f"OpenAPI 操作必须是对象：{method} {path}")
             if operation.get("callbacks"):
-                raise ValueError("OpenAPI callbacks are unsupported")
+                raise ValueError("暂不支持 OpenAPI 的 callbacks")
             identity = operation.get("operationId") or "api-" + hashlib.sha256(f"{method.upper()} {path}".encode()).hexdigest()[:16]
             if identity in seen:
                 raise ValueError(f"duplicate OpenAPI operationId: {identity}")
@@ -442,11 +457,11 @@ def _openapi_rows(content):
             required_groups = []
             path_parameters, operation_parameters = item.get("parameters", []), operation.get("parameters", [])
             if not isinstance(path_parameters, list) or not isinstance(operation_parameters, list):
-                raise ValueError("OpenAPI path and operation parameters must be arrays")
+                raise ValueError("OpenAPI 的路径与操作参数必须是数组")
             parameters = [*path_parameters, *operation_parameters]
             for parameter in parameters:
                 if not isinstance(parameter, dict) or parameter.get("in") not in {"path", "query", "header"}:
-                    raise ValueError("OpenAPI parameter must be a path, query or header parameter")
+                    raise ValueError("OpenAPI 参数只能是 path、query 或 header 三类")
                 if not isinstance(parameter.get("name"), str) or not parameter["name"].strip() or "content" in parameter:
                     raise ValueError("OpenAPI parameter requires name and schema")
                 field = {"path": "_path", "query": "_query", "header": "_headers"}[parameter["in"]]
@@ -459,7 +474,7 @@ def _openapi_rows(content):
             body = operation.get("requestBody")
             if body:
                 if not isinstance(body, dict):
-                    raise ValueError("OpenAPI requestBody must be an object")
+                    raise ValueError("OpenAPI 的 requestBody 必须是对象")
                 properties["_json"] = _content_schema(body.get("content"))
                 if body.get("required") is True:
                     required_groups.append("_json")
@@ -468,7 +483,7 @@ def _openapi_rows(content):
                 raise ValueError(f"OpenAPI operation requires responses: {identity}")
             response_schemas = {str(status): _content_schema(response.get("content")) for status, response in responses.items() if isinstance(response, dict)}
             if len(response_schemas) != len(responses):
-                raise ValueError(f"OpenAPI response must be an object: {identity}")
+                raise ValueError(f"OpenAPI 的响应必须是对象：{identity}")
             rows.append(_api({"id": identity, "name": operation.get("summary") or identity, "module": (operation.get("tags") or [""])[0],
                 "method": method.upper(), "path": path, "requestSchemaJson": json.dumps({
                     "type": "object", "properties": properties,

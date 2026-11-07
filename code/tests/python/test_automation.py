@@ -183,7 +183,7 @@ def test_asset_delete_respects_api_references_and_stale_revision(assets):
     with pytest.raises(ValueError, match="referenced|引用"):
         module.delete_asset(context, "api", "health", current["revision"])
     fresh = module.delete_asset(context, "api-case", "demo_api_01", current["revision"])
-    with pytest.raises(ValueError, match="revision"):
+    with pytest.raises(ValueError, match="revision|刷新后重试"):
         module.delete_asset(context, "api", "health", current["revision"])
     assert module.delete_asset(context, "api", "health", fresh["revision"])["apis"] == []
 
@@ -192,12 +192,12 @@ def test_scenario_rejects_forward_variables_missing_path_and_unknown_assertion_v
     module = automation()
     context = project_context(assets[1])
     module.save_asset(context, "api", api("read", "/items/{id}"))
-    with pytest.raises(ValueError, match="_path|path"):
+    with pytest.raises(ValueError, match="_path|路径参数"):
         module.save_asset(context, "api-case", api_case(apiId="read"))
     module.save_asset(context, "api", api())
     with pytest.raises(ValueError, match="value"):
         module.save_asset(context, "api-case", api_case(assertionsJson='[{"expr":"http_status","expected":200}]'))
-    with pytest.raises(ValueError, match="variable"):
+    with pytest.raises(ValueError, match="variable|变量"):
         module.save_asset(context, "api-case", api_case(apiId="read", inputJson='{"_path":{"id":"{later}"}}'))
 
 
@@ -272,7 +272,7 @@ def test_cleanup_rejects_extractions_that_existing_executor_cannot_evaluate(asse
     module.save_asset(context, "api", api())
     scenario = {**api_case("demo_business_01"), "steps": [{"id": "request", "apiId": "health"}],
                 "cleanupSteps": [{"id": "cleanup", "apiId": "health", "extractsJson": '{"ignored":"id"}'}]}
-    with pytest.raises(ValueError, match="cleanupSteps.*response extraction"):
+    with pytest.raises(ValueError, match="cleanupSteps|清理步骤"):
         module.save_asset(context, "scenario", scenario)
 
 

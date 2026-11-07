@@ -1,9 +1,20 @@
 import json
+import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 import yaml
+
+RUNTIME = Path(__file__).resolve().parents[2] / "packages" / "dev-workbench" / "runtime"
+
+
+def cli_env():
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(RUNTIME) + os.pathsep + str(RUNTIME / "core")
+    env["PYTHONUTF8"] = "1"
+    return env
 
 
 def dump(path, value):
@@ -57,7 +68,7 @@ def assets(project_root):
     result = subprocess.run(
         [sys.executable, "-m", "dev_workbench.cli", "assets",
          "--workspace", str(project_root), "--project", "demo", "--json"],
-        capture_output=True, text=True, encoding="utf-8",
+        capture_output=True, text=True, encoding="utf-8", env=cli_env(),
     )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
@@ -99,6 +110,7 @@ def test_entity_patch_writes_module_id_when_display_name_is_given(project):
         [sys.executable, "-m", "dev_workbench.cli", "entity-patch",
          "--workspace", str(project), "--project", "demo", "--input", "--json"],
         input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8",
+        env=cli_env(),
     )
     body = json.loads(result.stdout)
     assert body["ok"] is True, body
