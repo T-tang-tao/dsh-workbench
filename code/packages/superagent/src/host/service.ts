@@ -19,6 +19,7 @@ import { contextOf, importedStagesFor, mergeImportedStages, nextActionFor, origi
 import { buildTaskWorkflow } from './workflow.ts'
 import { EffectQueue } from './effects.ts'
 import { buildWorkerPrompt, ORCHESTRATOR_PROMPT, rolePrompt } from './prompts.ts'
+import { endStaleAssignments } from './recovery.ts'
 import {
   currentStep, nextPendingStep, normalizePlan, reviewFindingsBrief, reviewOutcome, reviewRetries, repeatedFindings, REVIEW_INSTRUCTION, stageSteps,
 } from './plan.ts'
@@ -1752,17 +1753,14 @@ export class SuperagentService {
 
   private async recover(): Promise<void> {
     const now = new Date().toISOString()
+    // Slots are held by assignments, not tickets: reconcile them before touching
+    // ticket status, otherwise a ticket that is already BLOCKED keeps its worker.
+    const interruptedAssignments = await endStaleAssignments(this.store, now)
     for (const ticket of this.store.tickets()) {
       if (ACTIVE_STATUSES.includes(ticket.status)) {
         let reason = '执行中断（宿主重启）'
-        for (const assignment of this.store.assignments(ticket.ticketId)) {
-          if (assignment.status === 'RUNNING' || assignment.status === 'DISPATCHING') {
-            await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED', endReason: 'INTERRUPTED', endedAt: now })).catch(() => undefined)
-            if (assignment.currentSessionId) {
-              await this.store.updateSession(assignment.currentSessionId, current => ({ ...current, status: 'INTERRUPTED', endedAt: now })).catch(() => undefined)
-            }
-            reason = `执行中断（宿主重启，Assignment ${assignment.assignmentId}）`
-          }
+        if (interruptedAssignments.length > 0) {
+          reason = `执行中断（宿主重启，Assignment ${interruptedAssignments[0]}）`
         }
         await this.store.updateTicket(ticket.ticketId, current => ({ ...current, status: 'BLOCKED', blockedReason: reason, revision: current.revision + 1, updatedAt: now })).catch(() => undefined)
         await this.store.appendEvent(ticket.ticketId, 'ticket.interrupted', reason)

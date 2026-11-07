@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest'
+import { endStaleAssignments, type RecoveryStore } from '../src/host/recovery.ts'
+import type { AssignmentRecord, SessionRecord, TicketRecord } from '../src/host/schema.ts'
+
+const NOW = '2026-11-07T06:00:00.000Z'
+
+type FakeStores = {
+  store: RecoveryStore
+  assignments: AssignmentRecord[]
+  sessions: SessionRecord[]
+}
+
+function fake(ticketStatus: string, assignmentStatus: string): FakeStores {
+  const assignments = [{
+    assignmentId: 'asg-1', ticketId: 'SA-1', agentId: 'agent-product', stepId: 'step-1',
+    status: assignmentStatus, currentSessionId: 'sess-1',
+  }] as unknown as AssignmentRecord[]
+  const sessions = [{ sessionId: 'sess-1', ticketId: 'SA-1', status: 'RUNNING' }] as unknown as SessionRecord[]
+  const tickets = [{ ticketId: 'SA-1', status: ticketStatus, plan: [], stages: [], links: [], acceptance: [], attempts: 0 }] as unknown as TicketRecord[]
+  const store: RecoveryStore = {
+    tickets: () => tickets,
+    assignments: () => assignments,
+    updateAssignment: async (id, update) => {
+      const index = assignments.findIndex(item => item.assignmentId === id)
+      assignments[index] = update(assignments[index])
+    },
+    updateSession: async (id, update) => {
+      const index = sessions.findIndex(item => item.sessionId === id)
+      sessions[index] = update(sessions[index])
+    },
+  }
+  return { store, assignments, sessions }
+}
+
+describe('assignment recovery frees worker slots', () => {
+  it('ends a RUNNING assignment even when its ticket is already BLOCKED', async () => {
+    const { store, assignments, sessions } = fake('BLOCKED', 'RUNNING')
+    const interrupted = await endStaleAssignments(store, NOW)
+    expect(interrupted).toEqual(['asg-1'])
+    expect(assignments[0].status).toBe('ENDED')
+    expect(assignments[0].endReason).toBe('INTERRUPTED')
+    expect(sessions[0].status).toBe('INTERRUPTED')
+  })
+
+  it('ends a DISPATCHING assignment of an active ticket', async () => {
+    const { store, assignments } = fake('IN_PROGRESS', 'DISPATCHING')
+    expect(await endStaleAssignments(store, NOW)).toEqual(['asg-1'])
+    expect(assignments[0].status).toBe('ENDED')
+  })
+
+  it('leaves finished assignments alone', async () => {
+    const { store, assignments } = fake('READY', 'ENDED')
+    expect(await endStaleAssignments(store, NOW)).toEqual([])
+    expect(assignments[0].status).toBe('ENDED')
+    expect(assignments[0].endReason).toBeUndefined()
+  })
+})
