@@ -22,9 +22,13 @@ export interface RecoveryStore {
  * worker that does not exist. Reconciling assignments must therefore ignore the
  * ticket status — it is the assignment, not the ticket, that holds a slot.
  */
-export async function endStaleAssignments(store: RecoveryStore, now: string): Promise<string[]> {
+export async function endStaleAssignments(store: RecoveryStore, now: string, ticketIds?: string[]): Promise<string[]> {
   const interrupted: string[] = []
+  const only = ticketIds ? new Set(ticketIds) : undefined
   for (const ticket of store.tickets()) {
+    // A targeted release is used when a live Ticket gets blocked (approval gate):
+    // the worker must stop counting towards the slot immediately, not on next boot.
+    if (only && !only.has(ticket.ticketId)) continue
     for (const assignment of store.assignments(ticket.ticketId)) {
       if (assignment.status !== 'RUNNING' && assignment.status !== 'DISPATCHING') continue
       await store

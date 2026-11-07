@@ -54,4 +54,33 @@ describe('assignment recovery frees worker slots', () => {
     expect(assignments[0].status).toBe('ENDED')
     expect(assignments[0].endReason).toBeUndefined()
   })
+
+  it('releases only the blocked ticket when a ticket filter is given', async () => {
+    const first = fake('IN_PROGRESS', 'RUNNING')
+    const second = fake('IN_PROGRESS', 'RUNNING')
+    const other = second.assignments[0]
+    other.assignmentId = 'asg-2'
+    other.ticketId = 'SA-2'
+    ;(second.assignments[0] as unknown as { ticketId: string }).ticketId = 'SA-2'
+    // Both tickets share the same fake shape, so rebuild the ticket list to hold two.
+    const tickets = [
+      { ticketId: 'SA-1', status: 'BLOCKED' },
+      { ticketId: 'SA-2', status: 'IN_PROGRESS' },
+    ] as unknown as TicketRecord[]
+    const assignmentsById = new Map<string, AssignmentRecord[]>([['SA-1', first.assignments], ['SA-2', second.assignments]])
+    const store: RecoveryStore = {
+      tickets: () => tickets,
+      assignments: ticketId => assignmentsById.get(ticketId) ?? [],
+      updateAssignment: async (id, update) => {
+        for (const list of assignmentsById.values()) {
+          const index = list.findIndex(item => item.assignmentId === id)
+          if (index >= 0) list[index] = update(list[index])
+        }
+      },
+      updateSession: async () => undefined,
+    }
+    expect(await endStaleAssignments(store, NOW, ['SA-1'])).toEqual(['asg-1'])
+    expect(first.assignments[0].status).toBe('ENDED')
+    expect(second.assignments[0].status).toBe('RUNNING')
+  })
 })
