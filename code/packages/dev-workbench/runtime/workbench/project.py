@@ -207,11 +207,14 @@ def init_project(template: Path | None, target: Path, project_id: str, name: str
             write_yaml(target / manifest["assets"][field], value)
         write_yaml(target / "test_data/env-test.yaml", {"http": {"base_url": "${TEST_API_BASE_URL}", "timeout": 10}})
         (target / "conftest.py").write_text(
-            '"""The managed CLI supplies the bundled pytest support."""\n'
+            '"""The managed CLI supplies the bundled pytest support.\n\n'
+            '``utils.project_cases`` binds ``@pytest.mark.case_data(<yaml>)`` modules to\n'
+            '``business_case`` parameters. Without it the marker is inert: every YAML case\n'
+            'collapses into one pytest item and ``business_case`` is an unknown fixture.\n"""\n'
             'import os\nimport sys\nrunner_root = os.environ.get("TEST_RUNNER_ROOT")\n'
             'if not runner_root:\n    raise RuntimeError("Use dev-workbench managed collect/run")\n'
             'if runner_root not in sys.path:\n    sys.path.insert(0, runner_root)\n'
-            'pytest_plugins = ["core.conftest"]\n', encoding="utf-8")
+            'pytest_plugins = ["core.conftest", "utils.project_cases"]\n', encoding="utf-8")
     write_yaml(target / MANIFEST_NAME, manifest)
     return target / MANIFEST_NAME
 

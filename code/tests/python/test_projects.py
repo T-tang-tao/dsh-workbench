@@ -75,6 +75,11 @@ def test_empty_create_builds_code_workspace_skeleton_and_project_root(workspace)
     assert rc == 0 and not assets["errors"], assets
     assert (workspace_dir / "test_data/env-test.yaml").is_file()
     assert (workspace_dir / "conftest.py").is_file()
+    scaffold_conftest = (workspace_dir / "conftest.py").read_text(encoding="utf-8")
+    assert "utils.project_cases" in scaffold_conftest, (
+        "新建项目的 conftest 必须注册 utils.project_cases，否则 @pytest.mark.case_data 失效、"
+        "business_case 成为未知 fixture"
+    )
     assert not list(workspace_dir.rglob("test_*.py"))
     manifest = yaml.safe_load((workspace_dir / "TEST_PROJECT.yaml").read_text(encoding="utf-8"))
     assert manifest["project"]["root"] == ".."
