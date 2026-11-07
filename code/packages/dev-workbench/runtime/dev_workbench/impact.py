@@ -375,11 +375,21 @@ def _environment(token: str = "", url: str = "", username: str = "x-access-token
     return environment
 
 
+def _git_secrets(environment: dict[str, str]) -> tuple[str, ...]:
+    """Authorization headers configured for this one git call, so they can be redacted."""
+    values = [value for key, value in environment.items() if key.startswith("GIT_CONFIG_VALUE_")]
+    return tuple(dict.fromkeys(value for value in values if value))
+
+
 def _git(cache: Path, arguments: list[str], environment: dict[str, str], allow_failure: bool = False) -> subprocess.CompletedProcess:
     process = subprocess.run(["git", "--git-dir", str(cache), *arguments], env=environment, capture_output=True, timeout=120)
     if process.returncode and not allow_failure:
-        # Git errors may contain URLs/headers from remote servers; never persist them.
-        raise ValueError(f"拉取远端仓库失败（git {arguments[0]} 退出码 {process.returncode}）：请检查仓库地址、凭据与跟踪分支")
+        # Git errors may echo URLs/headers from remote servers: redact, then keep only the last line
+        # so "远端没有 main 分支" and "TLS 握手失败" do not collapse into the same message.
+        detail = _redact_remote(process.stderr.decode("utf-8", errors="replace").strip(), _git_secrets(environment))
+        detail = " ".join(str(detail).split())[-200:]
+        suffix = f"：{detail}" if detail else "：请检查仓库地址、凭据与跟踪分支"
+        raise ValueError(f"拉取远端仓库失败（git {arguments[0]} 退出码 {process.returncode}）{suffix}")
     return process
 
 
@@ -503,11 +513,15 @@ def analyze(context, cache_root: str | Path, token: str = "", base: str = "", de
                 state.update(lastAttemptAt=attempted, lastSuccessAt=attempted, lastError="", warnings=["上次成功分析之后没有新提交。"])
                 _persist(context, state)
                 return impact_view(context)
-            existing = next((row for row in state["analyses"] if row["base"] == baseline and row["head"] == head and row["branch"] == source["branch"]), None)
-            if existing:
+            fingerprint = hashlib.sha256(json.dumps(mappings, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+            same_range = next((row for row in state["analyses"]
+                               if row["base"] == baseline and row["head"] == head and row["branch"] == source["branch"]), None)
+            if same_range and same_range.get("mappingFingerprint") == fingerprint:
                 state.update(cursor=head, lastAttemptAt=attempted, lastSuccessAt=attempted, lastError="", warnings=[])
                 _persist(context, state)
                 return impact_view(context)
+            if same_range:
+                warnings.append("影响映射已更新，已按最新映射重新分析同一提交范围。")
             changed = _git(cache, ["diff", "--name-status", "-z", "--no-renames", baseline, head, "--"], environment).stdout.decode("utf-8", errors="replace").split("\0")
             files = [{"path": changed[index + 1], "status": changed[index]} for index in range(0, len(changed) - 1, 2)]
             commit_data = _git(cache, ["log", "--format=%H%x00%s%x00", f"{baseline}..{head}", "--"], environment).stdout.decode("utf-8", errors="replace").split("\0")
@@ -523,6 +537,7 @@ def analyze(context, cache_root: str | Path, token: str = "", base: str = "", de
                 else:
                     unmapped.append(path)
             analysis = {"id": "impact-" + uuid.uuid4().hex[:16], "base": baseline, "head": head, "branch": source["branch"], "createdAt": attempted,
+                        "mappingFingerprint": fingerprint,
                         "delayed": bool(delayed), "commits": commits, "files": files, "matches": matches, "unmapped": unmapped, "suggestions": [],
                         "diffPreview": diff_preview, "diffTruncated": diff_truncated,
                         "summary": f"{len(commits)} 个提交、{len(files)} 个变更文件、{len(unmapped)} 个文件待 Agent 分析",
@@ -600,8 +615,10 @@ def save_plan(context, payload: dict[str, Any], expected_revision: str = "") -> 
         if set(refs["caseIds"]) - set(assets["automatic"]):
             raise ValueError("计划里的自动化用例必须来自可执行的自动化资产")
         name, notes = payload.get("name", plan["name"]), payload.get("notes", plan["notes"])
-        if not isinstance(name, str) or not name.strip() or not isinstance(notes, str):
-            raise ValueError("版本测试计划名称与备注必须包含文本")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("版本测试计划名称不能为空")
+        if not isinstance(notes, str):
+            raise ValueError("版本测试计划备注必须是文本，可以留空")
         version = payload.get("version", plan["version"])
         if not isinstance(version, str) or not version.strip() or len(version.strip()) > 200:
             raise ValueError("版本号 version 必须为 1 至 200 个字符")

@@ -154,6 +154,28 @@ def test_remote_analysis_creates_mapped_draft_and_advances_cursor_once(project, 
     assert all(not path.name == "auth.py" for path in remote.cache.rglob("*"))
 
 
+def test_mapping_edit_reanalyses_the_same_range(project, remote):
+    """补录映射后重新分析同一提交范围必须重算（页面验收 F504）。"""
+    from dev_workbench.impact import analyze, configure_source
+    configure(project, remote)
+    first = analyze(project, remote.cache, base=remote.base)
+    assert not first["errors"]
+    assert len(first["analyses"]) == 1
+    assert first["analyses"][0]["mappingFingerprint"]
+    # 只补一条映射，仓库与提交范围都没变：旧分析不能继续复用。
+    configure_source(project, {"mappings": [
+        {"pattern": "src/*", "moduleIds": ["auth"], "requirementIds": ["DEMO-AUTH-001"],
+         "caseIds": ["demo_auth_login_01"], "apiIds": []},
+        {"pattern": "README", "moduleIds": ["auth"]},
+    ]})
+    second = analyze(project, remote.cache, base=remote.base)
+    assert not second["errors"]
+    assert len(second["analyses"]) == 2
+    assert second["analyses"][0]["id"] != first["analyses"][0]["id"]
+    assert second["analyses"][0]["mappingFingerprint"] != first["analyses"][0]["mappingFingerprint"]
+    assert any("影响映射已更新" in item for item in second["warnings"])
+
+
 def test_plan_version_label_persists_and_changes_require_fresh_review(project, remote):
     from dev_workbench.impact import analyze, impact_view, save_plan
     configure(project, remote)
