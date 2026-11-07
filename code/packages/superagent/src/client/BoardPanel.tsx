@@ -4,7 +4,7 @@ import type {
   WorkflowNode, WorkbenchContextItem,
 } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
-import type { SuperagentServices } from './session.ts'
+import { switchProject, type SuperagentServices } from './session.ts'
 import { RequirementComposer } from './RequirementComposer.tsx'
 import { TicketModal } from './TicketModal.tsx'
 import {
@@ -13,6 +13,13 @@ import {
 } from './labels.ts'
 import { activeNodes, buildStageRail, recentItems, taskCardView, visibleTaskGroups, type StageSegment } from './model.ts'
 import { clip } from './fold.ts'
+import { buildFleetForest } from './fleet/fleetForest.ts'
+import { AgentGraph } from './fleet/AgentGraph.tsx'
+import { AgentTeam } from './fleet/AgentTeam.tsx'
+import { PulseEvents } from './fleet/PulseEvents.tsx'
+import { PulseHeader } from './fleet/PulseHeader.tsx'
+import { PulseTasks } from './fleet/PulseTasks.tsx'
+import { PulseTimeline } from './fleet/PulseTimeline.tsx'
 
 /** Right-side SuperAgent workspace: task list, current workflow and live context. */
 export function SuperagentBoard({ store, services, sessionId }: {
@@ -25,6 +32,13 @@ export function SuperagentBoard({ store, services, sessionId }: {
   const [drawer, setDrawer] = useState(false)
   const [composer, setComposer] = useState(false)
   const [policyOpen, setPolicyOpen] = useState(false)
+  // §11 共享选中态：单一紧凑看板，一处选中收窄协作图 / 团队 / 通讯 / 任务四块。
+  // 会话内内存态，不建 Context/Provider/总线，也不做双视图切换。
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  // 通讯记录里的协作泳道默认折叠，展开才渲染，保持看板紧凑。
+  const [timelineOpen, setTimelineOpen] = useState(false)
+  // 切换项目要重开主控会话，期间禁用选择器，避免连点切换互相打断。
+  const [switching, setSwitching] = useState(false)
 
   useEffect(() => {
     void (async () => {
@@ -83,6 +97,19 @@ export function SuperagentBoard({ store, services, sessionId }: {
   }
   const autonomy = workflow?.autonomy ?? snap.board?.autonomy ?? 'confirm'
   const health = snap.board?.health
+  // 切换项目只列工作区已登记项目；当前项目不在列表里时也补进去，否则受控 select 的
+  // value 会落到别的选项上。
+  const projects = snap.workspace?.projects ?? []
+  const projectOptions = projects.some(item => item.id === project.id) ? projects : [project, ...projects]
+  const switchToProject = (nextProjectId: string): void => {
+    if (nextProjectId === project.id || switching) return
+    setSwitching(true)
+    void switchProject(store, services, nextProjectId)
+      .catch((reason: unknown) => {
+        store.notify(`切换项目失败：${reason instanceof Error ? reason.message : String(reason)}`)
+      })
+      .finally(() => setSwitching(false))
+  }
   const toggleAutonomy = (): void => {
     void store.setAutonomy(autonomy === 'auto' ? 'confirm' : 'auto')
   }
@@ -93,6 +120,16 @@ export function SuperagentBoard({ store, services, sessionId }: {
     if (action === 'start' || action === 'continue') { void store.action(action, task.ticket.ticketId); return }
     if (action === 'retry') void store.retry(task.ticket.ticketId, 'new-session')
   }
+
+  // 单一紧凑看板公共数据：谱系森林（按血缘分层），全部只读派生。
+  const forest = task ? buildFleetForest(task) : undefined
+  const fleetProps = task ? {
+    task, store, services,
+    selectedNodeId, onFocus: setSelectedNodeId,
+    onOpenConversation: (id: string) => services.openConversation(id),
+    onOpenRecord: () => setModal(task.ticket.ticketId),
+    onProvide: () => setDrawer(true),
+  } : undefined
 
   return (
     <div className="sa-hub">
@@ -120,7 +157,18 @@ export function SuperagentBoard({ store, services, sessionId }: {
               ))}
             </select>
           )}
-          <span className="sa-project" title={project.name}>{project.name}</span>
+          <select
+            className="sa-select sa-project-select"
+            value={project.id}
+            onChange={event => switchToProject(event.target.value)}
+            aria-label="切换项目"
+            title={switching ? '正在切换项目…' : `当前项目：${project.name}`}
+            disabled={switching}
+          >
+            {projectOptions.map(item => (
+              <option key={item.id} value={item.id}>{item.name}</option>
+            ))}
+          </select>
           <button className="sa-btn sa-write-btn" onClick={() => setComposer(true)}>＋ 写需求</button>
           <button className="sa-icon-btn" onClick={() => void store.refresh()} title="刷新" aria-label="刷新任务">↻</button>
           <button className="sa-icon-btn" onClick={() => { try { window.localStorage.removeItem(GUIDE_KEY) } catch { /* 隐私模式忽略 */ } setGuideKey(key => key + 1) }} title="查看使用引导" aria-label="查看使用引导">?</button>
@@ -203,6 +251,9 @@ export function SuperagentBoard({ store, services, sessionId }: {
                 />
               </section>
 
+              {/* 单一紧凑看板：一行摘要条，无双视图切换。 */}
+              {forest && fleetProps && <PulseHeader {...fleetProps} forest={forest} />}
+
               <section className="sa-trace">
                 <header className="sa-section-head">
                   <button
@@ -211,13 +262,15 @@ export function SuperagentBoard({ store, services, sessionId }: {
                     onClick={() => setTraceOpen(open => !open)}
                     aria-expanded={traceOpen}
                   >
-                    <span className="sa-section-title">Agent 协作</span>
+                    <span className="sa-section-title">Agent 协作图</span>
                     <span className="sa-section-hint">{traceOpen ? '收起' : '展开执行图'}</span>
                   </button>
                 </header>
-                {traceOpen && (
-                  <WorkflowTree
-                    task={task}
+                {traceOpen && forest && fleetProps && (
+                  /* 谱系网络紧凑化：保留 .sa-node.next / .sa-node-cta button 让 onLocate 照常定位。 */
+                  <AgentGraph
+                    {...fleetProps}
+                    forest={forest}
                     onOpen={node => {
                       if (!node.sessionId) return
                       services.openConversation(node.sessionId!)
@@ -243,14 +296,38 @@ export function SuperagentBoard({ store, services, sessionId }: {
                 />
               </section>
 
+              {/* Agent 团队：成员卡 + 就地展开检视（收编原独立抽屉）。 */}
+              {forest && fleetProps && <AgentTeam {...fleetProps} forest={forest} />}
+
+              {/* 任务看板：协作任务 Kanban，紧凑化保留。 */}
+              {fleetProps && <PulseTasks {...fleetProps} />}
+
 <ContextStrip task={task} onProvide={() => setDrawer(true)} onRefresh={() => void store.refreshContext(task.ticket.ticketId)} />
 
               <section className="sa-recent">
                 <header className="sa-section-head">
-                  <h3>最近发生</h3>
-                  <span>{recent.length > 0 ? `最近 ${recent.length} 条` : '暂无事件'}</span>
+                  <h3>通讯记录</h3>
+                  <span>消息 · 汇报 · 委派</span>
                 </header>
-                {recent.length > 0 ? (
+                {/* 跨 Agent 协作泳道默认折叠，展开才渲染，保持看板紧凑。 */}
+                {forest && fleetProps && (
+                  <div className="fleet-timeline-fold">
+                    <button
+                      type="button"
+                      className="sa-section-toggle"
+                      onClick={() => setTimelineOpen(open => !open)}
+                      aria-expanded={timelineOpen}
+                    >
+                      <span className="sa-section-title">跨 Agent 协作泳道</span>
+                      <span className="sa-section-hint">{timelineOpen ? '收起' : '展开'}</span>
+                    </button>
+                    {timelineOpen && <PulseTimeline {...fleetProps} forest={forest} />}
+                  </div>
+                )}
+                {fleetProps ? (
+                  /* 事件检查：合并消息 / 汇报 / 委派 / 审批；sa-recent-actions 三按钮仍由下方原样渲染。 */
+                  <PulseEvents {...fleetProps} />
+                ) : recent.length > 0 ? (
                   <ul className="sa-recent-list">
                     {recent.map(item => (
                       <li key={`${item.tone}:${item.text}`} className="sa-event">

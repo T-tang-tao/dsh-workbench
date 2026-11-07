@@ -622,7 +622,8 @@ config()
 - 打开主控会话时自动展开右侧「工作流」tab（左导航进入、原生侧栏点击、切回主控三条来源都算）；右侧 seat 未 adopt 时 `openTabIn` 会静默失败，必须按 `sidebarRight.mounted` 判断并重试。Worker 会话不自动打开右侧 tab。
 - 从看板打开会话（任务卡、流程节点、底部/头部按钮）先关工作流 tab 并收起右栏再切会话，同时短暂抑制 `mounted` 触发的自动展开；统一走 `services.openConversation(sessionId)`，不在各按钮里分别调用 `openSession` 与 `openBoardTab`。
 - 页面级交接走客户端服务 `superagent.handoff.openTask({projectId,title,body,origin?,moduleId?,acceptance?,stages?,kind?})`，只打开主控不打开看板；未安装 SuperAgent 的调用方回退专业会话。项目页「工作任务」用只读服务 `superagent.project`（11.8），不建单、不改状态。
-- 两栏自适应：左栏待办（搜索 + 固定分组，288px）、中栏当前任务与工作流（自适应，事实/上下文/最近事件同列）。项目跟随工作台：面板不提供第二个项目选择器，来源优先级「工作台当前项目」（`localStorage` 键 `dsh.workbench.project:<workspaceRoot>`）> 工作区默认项目 > 项目列表首个；面板内进入项目也写回同一键；空项目或读取失败给重试，不回退到任意项目。
+- 两栏自适应：左栏待办（搜索 + 固定分组，288px）、中栏当前任务与工作流（自适应，事实/上下文/最近事件同列）。
+- 项目选择器在页头工具条（`select.sa-project-select`，选项为工作区已登记项目，当前项目不在列表时补进选项以保证受控 `value` 命中）：切换走 `switchProject(store, services, projectId)`，即完整「进入项目」路径（换主控会话、重新挂看板、写回记忆键），不是只改看板 `projectId`；切到当前项目或空 id 返回 `false` 不动作。切换期间选择器 `disabled` 并给「正在切换项目…」，失败走 `store.notify('切换项目失败：…')` 且停留原项目。项目来源优先级「工作台当前项目」（`localStorage` 键 `dsh.workbench.project:<workspaceRoot>`）> 工作区默认项目 > 项目列表首个；工作台侧切换后面板在下一轮刷新跟随；空项目或读取失败给重试，不回退到任意项目。
 - 宽度 <1100px 左栏 240px 并隐藏顶部任务下拉，<980px 左栏 220px，<620px 隐藏左栏改用顶部下拉；<760px 头部两行。窄容器仍保留状态句、下一步、上下文条、阶段轨道与完整工作流图。
 - 顶部常驻三步引导「说目标 → 主控建单 → 你验收」+ 三个目标模板，关闭状态记 `localStorage`，页头「?」重新展开。左栏底部是自主模式开关与「项目策略」面板（自主模式、9 个自动化开关、4 个上限，保存即写 `project-policy:<projectId>` 并同步未结束 Ticket）。
 - 措辞/状态色/时间格式唯一来源 `packages/superagent/src/client/labels.ts`（`STAGE_LABEL`（design 统一叫「方案」）、`STATUS_LABEL`、`NODE_STATUS_LABEL`、`KIND_LABEL`、`TASK_KIND_LABEL`、`REPORT_LABEL`、`statusClass()`、`statusPhrase()`、`taskTypeLabel()`、`time()/clock()/duration()`），页面不得各写词表；`taskTypeLabel()` 先认 kind 带来的工作类型，验收态只改状态句不改类型名；`nextAction.label` 与卡片类型同称谓（有专属类型时写「验收测试设计」，不写「验收分析」）。轨道与「最近发生」取数在 `client/model.ts`（`buildStageRail()`、`recentItems()`），折叠常量在 `client/fold.ts`（`FOLD_AT`、`PREVIEW_CHARS`、`RECENT_MAX`）。
@@ -645,13 +646,16 @@ config()
 - 完整：绿色「上下文完整」+ origin 与已导入阶段（悬停显示来源标题），「调整」打开抽屉；缺失：红色「缺少上下文，无法继续」+「补充上下文」；陈旧：黄色「重新导入并继续」。
 - 抽屉两 tab：已有资产（需求/方案/运行，来自 `workbenchContext`）、粘贴文本（生成 `kind:'text'` origin），并显示已导入历史步骤；提交走 `attachContext`，`BLOCKED→READY`，auto 时继续；底部按状态给「补充并继续」/「保存上下文」，不把缺失做成死路。
 
-### 11.5 Agent 协作图与右侧信息
-- 中栏「Agent 协作」默认展开，可收起为一行「Agent 协作 · N 条执行记录」，切换任务保留开合选择。主控卡片置顶居中，执行过的成员卡片下一行横向居中对称排布（两侧留白相等、连线成对称扇形）；白色点阵画布随容器自适应，成员超出横向滚动并提示。
-- 图与动作条同一张卡：画布在上、动作条在下、1px 分隔线；画布收起或图内无下一步卡片时动作条给主操作，否则只给补充上下文（`BLOCKED/FAILED`）、看执行会话、完整记录与一行推进说明。
-- 只渲染有执行记录的节点（`imported`、有 `sessionId`、状态为 `IN_PROGRESS/RUNNING/REVIEW/BLOCKED/FAILED/PASSED/COMPLETED`、`attempt>0` 或 `metrics.messages>0`）；除下一步卡片外未执行阶段不渲染，底部提示「已隐藏 N 个后续阶段」。
-- 连线为三次贝塞尔虚线带箭头与标签：蓝=正常分派、灰=历史导入/已关闭、橙=重试；标签写「分派给 <角色>」「第 N 次重试」「汇报」「导入」。主控卡片显示「主代理」、调度与管理、标题、`flowLabel · 当前阶段 · passed/total 步` 与状态条；成员卡显示角色标签、序号/「导」徽标、阶段标题、两行摘要与状态条。
-- 卡片状态：运行中（蓝）、待执行（灰）、已完成（绿）、阻塞/失败（橙/红）、历史导入（灰虚线）、已关闭（灰）；当前卡片蓝描边，下一步卡片虚线描边并内置主按钮（点击后到状态或 `nextAction.kind` 变化前显示「处理中…」并禁用）。点成员卡头部（或 `▾/▴`）展开第 N 次执行、消息/工具/耗时、产物 chip、打开会话/详情；无记录且无下一步时显示空态「还没有 Agent 执行记录」，不渲染空卡片。
-- 中栏底部「最近发生」：`recentItems()` 合并阻塞原因、待审批、上下文缺失/过期、等待态与最后一条事件，最多 3 条，按「先卡住的、再等你动手的、最后事件」排序；入口为补充/调整上下文、打开会话、完整记录。实时通道不可用时 2s 轮询兜底；事件文案最多 3 行。
+### 11.5 单一紧凑看板的四块
+- 中栏是**一个**看板，不做视图切换：依次为摘要条 `PulseHeader`、Agent 协作图 `AgentGraph`、Agent 团队 `AgentTeam`、协作任务 `PulseTasks`、通讯记录 `PulseEvents`（其中「跨 Agent 协作泳道」`PulseTimeline` 默认折叠，点「展开」才渲染）；上下文条与「最近发生/通讯记录」动作条原样保留在最后。
+- 摘要条：Agent 数（有执行记录节点数）、运行中（`statusClass==='active'`）、工作项（Ticket + `plan[]` 条数）、消息（`detail.messages.length`）四项；有选中节点时右侧显示可清除的「已聚焦：<角色>·<阶段>」pill。
+- 协作图用 CSS flex 自动布局，不再绝对定位：主控卡居中置顶，其余成员按容器宽度自动折行居中（`justify-content:center`），卡片高度由内容撑开；画布容器 `max-height:440px`、横向 `overflow-x:hidden`、纵向滚动，**不产生横向滚动条**。连线由 `useLayoutEffect` 实测卡片 `getBoundingClientRect()` 后绘制三次贝塞尔（`M x1 y1 C x1 mid, x2 mid, x2 y2`），`ResizeObserver` 观察画布/主控/各卡重算；连线颜色取 `familyHue`（`--sa-accent/--sa-ok/--sa-warn/--sa-line-strong`），运行中入边加流动动画。卡片必须在 CSS 层覆盖基础 `.sa-node{position:absolute;min-height:150px}`，否则会重叠。
+- 卡面不展开即可见：状态点、角色、序号/「导」徽标/重试徽标、标题、两行摘要、`messages · toolCalls · duration`、进度条（当前为 `progress.passed/total` 占位，后续接真实计量不改布局）、`sa-wf-bar`、「打开会话」「任务详情」只读入口；下一步卡片保持 `.sa-node.next` + `.sa-node-cta > button.sa-btn.primary`，让动作条的「定位」(`TaskActions.onLocate` 用 `querySelector('.sa-node.next')`) 与键盘可达性继续成立。
+- 悬停/聚焦点亮「自身 + 父 + 子」整条链路（`neighborhoodOf`，`fleet-in-chain`），其余降透明；点节点=`onFocus(nodeId)`，再次点击同节点或 `Escape` 清除；`tabindex=0`、`role=button`、`aria-pressed`、Enter/Space 可操作；窄容器折成整齐行、`aria-label="Agent 协作关系图"`。
+- Agent 团队：成员卡网格（`auto-fill minmax(132px,1fr)`），卡上角色、阶段、状态、重试/导入徽标；选中成员在其下方就地展开 `AgentInspector`（角色/状态/阶段/第 N 次、消息·工具·耗时、负责的计划步骤、最近消息≤6、最终回报、配置与初始提示词占位为「—」、只读「打开会话」「任务详情」），不另开抽屉、不放任何写状态按钮。
+- 协作任务：卡模型 `{id,subject,description,status,owner,blockedBy,writeScopes,warnings,ready}` 由 Ticket 与 `plan[]` 派生（`ticketId`/`plan[].id`、`title`/`plan[].title`、`goal`/`instruction`、`plan[].status`→`PLAN_STATUS_LABEL`→全部/进行中/待处理/已完成、`dependsOn` 合 `blockedBy`）；按 owner 分组（未认领置底）、状态筛选带计数、搜索；聚焦时对 `blockedBy` 做 BFS 点亮整条依赖链；点卡就地展开原文/渲染切换、归属跳转与最终回报；每组最多 10 条「更多」。
+- 通讯记录：合并 `events`/`messages`/`reports`/`reviews`/`approvals` 与分派/导入边，按时间倒序成单流；类型筛选（全部/消息/汇报/委派）带计数 + 文本搜索；行展开看全文、序号与时间、参与者卡（只读「打开会话」）；≥60 行截断并提示已隐藏条数。泳道视图：每 Agent 一条泳道（`LANE_HEIGHT=68`）、记录间距 `POINT_PITCH=32`、任务轨 `TASK_LANE_HEIGHT=40` 放任务编号 chip（同号=同一任务、跨泳道可点定位），支持泳道搜索、安静泳道折叠（>8 条时）、最早/最新跳转、任务过滤 chip。
+- 共享选中态：`selectedNodeId` 放在 `SuperagentBoard` 的 `useState`（不建 Context/Provider/总线，也不新增 store 字段），同一份值传给摘要条 pill、协作图高亮、团队收窄、任务分组收窄、通讯记录行收窄。
 
 ### 11.6 空态与首屏
 - 无任务时中栏空态说明「说清目标 → 主控建单」并给「打开主控会话」按钮，不留白板。首屏不滚动即可看到任务标题、一行状态句与阶段轨道，以及协作区（画布 + 动作条）与下一步主按钮；上下文条与最近发生排在协作区之后，首屏不得被展开的证据正文占满。

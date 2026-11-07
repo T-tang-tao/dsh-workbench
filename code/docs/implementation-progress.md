@@ -16,7 +16,8 @@ status: active
 | --- | --- | --- |
 | Python | 内置通用内核、CLI、collect/run、JSON 查询及测试 | 已实现；测试数量与通过情况以对应日期归档与 `git log` 为准，不代表当前 HEAD |
 | Host | 独立构建工作区、Typert、共享服务、缓存及执行管理 | 已实现；同上 |
-| Client/资源 | Workbench 五个业务域、页头项目配置/Agent 执行记录、Preset/Skills、原生 Agent 交接 | 源码与测试已覆盖；当前 test Profile 在线状态未在本次核验 |\n| SuperAgent | 独立伴生插件：Ticket 队列、Assignment/Session、Worker 派发、Report/Eval、审批授权、持久投递重试与任务看板 | 规格与代码模块存在；本次未运行构建、单测或在线验收 |
+| Client/资源 | Workbench 五个业务域、页头项目配置/Agent 执行记录、Preset/Skills、原生 Agent 交接 | 源码与测试已覆盖；当前 test Profile 在线状态未在本次核验 |
+| SuperAgent | 独立伴生插件：Ticket 队列、Assignment/Session、Worker 派发、Report/Eval、审批授权、持久投递重试、单一紧凑看板（协作图/团队/协作任务/通讯记录）与页头项目切换 | 源码、`pnpm verify` 与 test Profile（3094）在线验收均已过；全量测试里 `packages/dev-workbench/` 2 条为本次改动前既有的基线失败 |
 | 受管文档 Agent 闭环 | 模板/提示词版本化、任务配置冻结、文档生成/审查状态机、驾驶舱待办 | **未实现/待评审**：REQ-007..010 均为 draft；当前源码只有只读产品文档与普通 Agent 会话交接，不含该闭环 |
 | 集成验收 | 动态原型、打包、根检查、真实执行、Web 验收证据 | 页面与只读 Agent 已验；完整 Agent 闭环 runtime-unverified |
 
