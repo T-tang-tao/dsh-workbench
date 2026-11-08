@@ -202,6 +202,8 @@ python code/tools/lint-requirements.py <项目目录> --report-dir <目录> --su
 
 迁移要求：`PRAGMA journal_mode=WAL`、`PRAGMA foreign_keys=ON`、`tickets` 增加 `revision` 列并在 `updateTicket` 强制比对、跨表写放进同一事务（现状跨表写失败不回滚）。
 
+`ProjectPolicy` 存于 config `project-policy:<projectId>`，带 `revision` CAS；Assignment 带可选 `deadlineAt` 与 `endReason`。Workspace 投影带 `maxConcurrentWorkers` 与 `WorkspaceCapabilities`，UI 只能按实际能力与健康数据展示模型、推送、合并和项目并发，不能从策略布尔值推断能力已接入。
+
 ### 5.10 会话产物
 
 `.dev-workbench/superagent/<ticketId>/` 增加 `manifest.json`（列出该 ticket 目录下的文件与角色：task/context/prompt/review/snapshot），使「表里有行但磁盘无目录」这类不一致可被机检发现。
@@ -277,11 +279,12 @@ workspace/
 
 ### 7.8 写工具集（唯一写入口）
 
-原则：**保护只能加在收口处**。Agent 用 `write` 直接改文件时，CAS、幂等、事务全部失效；因此把写收敛成工具，是 P0 的前置条件，而不是可选项。首批 8 个：
+原则：**保护只能加在收口处**。Agent 用 `write` 直接改文件时，CAS、幂等、事务全部失效；因此把写收敛成工具，是 P0 的前置条件，而不是可选项。首批 9 个：
 
 | 工具 | 用途 | 关键校验与失败行为 |
 |---|---|---|
 | `requirement_create` / `requirement_update` | 补上唯一缺失的写入口（现状只能手改 163KB YAML） | ID 正则、模块存在、AC 至少 1 条且 `给定…当…则…`、`active` 正文冻结 → `403 FROZEN` |
+| `module_create` | 在 `requirements.yaml` 的 `modules` 段声明功能模块（新项目建第一条需求的前置） | 模块 ID 非空且不以 `/` 开头或结尾、状态限 `draft/active/deferred`、同 ID 重复 → `VALIDATION/duplicate`；模块没有 revision，写锁与 journal 照常记录 |
 | `entity_patch` | 按字段改一条实体（反馈/方案/缺陷/用例/需求） | 必带 `expected_revision`；不匹配 → `409` 并回传当前值与字段级 diff |
 | `doc_section_write` | 按章节标题替换 md 段落（模块 README 八段、产品文档 12 章、实施记录） | 章节必须已存在；`active` 需求正文禁改；多余章节拒绝 |
 | `batch_update` | 批量小改（如给 174 行用例补列），先 `dry_run` | 全成或全不成；返回逐行 diff；超过 500 行强制分批 |

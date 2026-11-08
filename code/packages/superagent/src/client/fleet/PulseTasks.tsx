@@ -10,6 +10,8 @@ import {
   WORK_SEGMENT_MAX, buildFleetWorkItems, fleetDetail, pulseDependencyChainOf, pulseWorkGroupsOf,
   stableTaskNo,
 } from './fleetForest.ts'
+import type { FleetFocus } from './focus.ts'
+import { buildFleetFocus, focusMatchesWorkItem, focusSummary } from './focus.ts'
 import { clip, isLong } from '../fold.ts'
 
 const STATUS_FILTERS: { key: 'all' | WorkStatus; label: string }[] = [
@@ -19,9 +21,13 @@ const STATUS_FILTERS: { key: 'all' | WorkStatus; label: string }[] = [
   { key: 'completed', label: '已完成' },
 ]
 
-export function PulseTasks({ task, store, selectedNodeId, onFocus }: FleetProps) {
+export function PulseTasks({ task, store, selectedNodeId, focus: focusProp, onFocus }: FleetProps) {
   const detail = fleetDetail(store)
   const items = useMemo(() => buildFleetWorkItems(task, detail), [task, detail])
+  const focus = useMemo(
+    () => focusProp ?? buildFleetFocus(task, detail, selectedNodeId),
+    [focusProp, task, detail, selectedNodeId],
+  )
   const [statusFilter, setStatusFilter] = useState<'all' | WorkStatus>('all')
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -29,14 +35,15 @@ export function PulseTasks({ task, store, selectedNodeId, onFocus }: FleetProps)
 
   const filtered = useMemo(() => items.filter(item => {
     if (statusFilter !== 'all' && item.status !== statusFilter) return false
-    if (selectedNodeId && item.ownerId !== selectedNodeId) return false
+    // 聚焦走显式映射（阶段 / Assignment / Agent），不再拿图形节点 ID 直接比 ownerId。
+    if (!focusMatchesWorkItem(focus, item)) return false
     if (query.trim()) {
       const needle = query.trim().toLowerCase()
       const hay = `${item.subject} ${item.description} ${item.ownerName ?? ''}`.toLowerCase()
       if (!hay.includes(needle)) return false
     }
     return true
-  }), [items, statusFilter, selectedNodeId, query])
+  }), [items, statusFilter, focus, query])
 
   const groups = useMemo(() => pulseWorkGroupsOf(filtered), [filtered])
   const chain = useMemo(() => pulseDependencyChainOf(items, expanded), [items, expanded])
@@ -74,8 +81,10 @@ export function PulseTasks({ task, store, selectedNodeId, onFocus }: FleetProps)
           aria-label="搜索任务"
         />
       </div>
-      {selectedNodeId && (
-        <button className="sa-text-btn" onClick={() => onFocus(null)}>清除聚焦，看全部任务</button>
+      {focus && (
+        <button className="sa-text-btn" onClick={() => onFocus(null)}>
+          聚焦：{focusSummary(focus)} · 清除聚焦，看全部任务
+        </button>
       )}
       <div className="fleet-task-groups">
         {groups.length === 0 && <p className="sa-muted">没有匹配的任务。</p>}

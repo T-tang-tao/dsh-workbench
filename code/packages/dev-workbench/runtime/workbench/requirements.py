@@ -17,7 +17,8 @@ from .catalog import (
     _extract_prefix,
     _validate_id_format,
 )
-from .io import load_data
+from .entity_registry import EntitySpec, register
+from .io import WriteError, load_data
 
 VALID_PRIORITIES = ("P0", "P1", "P2")
 VALID_RISKS = ("low", "medium", "high")
@@ -310,3 +311,186 @@ def requirement_by_id(rows: Iterable[dict[str, Any]], requirement_id: str) -> di
         if str(row.get("requirement_id") or "") == requirement_id:
             return row
     return None
+
+
+# ---------------------------------------------------------------------------
+# 实体契约：写协议经注册中心调用这里，而不是在协议里判 ``entity == "requirement"``
+# ---------------------------------------------------------------------------
+
+REQUIREMENT_STATUS_TRANSITIONS: dict[str, frozenset[str]] = {
+    "draft": frozenset({"active", "deferred"}),
+    "active": frozenset({"draft", "deferred"}),
+    "deferred": frozenset({"draft", "active"}),
+}
+
+
+def merge_acceptance_criteria(
+    target: dict[str, Any],
+    incoming: list[dict[str, Any]],
+    *,
+    allow_new: bool,
+    requirement_id: str,
+) -> None:
+    """按 ``ac_id`` 合并验收标准：改既有条目、可选追加新条目。"""
+
+    existing = target.get("acceptance_criteria")
+    if not isinstance(existing, list):
+        existing = []
+    index: dict[str, dict[str, Any]] = {
+        str(item.get("ac_id") or ""): item for item in existing if isinstance(item, dict)
+    }
+    for item in incoming:
+        ac_id = str(item.get("ac_id") or "").strip()
+        if not ac_id:
+            if not allow_new:
+                raise WriteError(
+                    "VALIDATION",
+                    "AC 缺少 ac_id",
+                    {
+                        "errors": [
+                            {
+                                "field": "acceptance_criteria.ac_id",
+                                "code": "required",
+                                "message": "AC 缺少 ac_id",
+                            }
+                        ]
+                    },
+                )
+            ac_id = next_ac_id(requirement_id, index.keys())
+        if ac_id in index:
+            current = index[ac_id]
+            for field, value in item.items():
+                if field == "ac_id":
+                    continue
+                if field == "text":
+                    value = str(value or "").strip()
+                current[field] = value
+            continue
+        if not allow_new:
+            raise WriteError(
+                "NOT_FOUND",
+                f"验收标准不存在：{ac_id}",
+                {"ac_id": ac_id, "entityId": requirement_id},
+            )
+        created = {
+            "ac_id": ac_id,
+            "text": str(item.get("text") or "").strip(),
+            "status": str(item.get("status") or "draft"),
+        }
+        existing.append(created)
+        index[ac_id] = created
+    target["acceptance_criteria"] = existing
+
+
+class _RequirementEntity(EntitySpec):
+    """需求台账实体：AC 合并、正文冻结与状态机都归这里。"""
+
+    entity_name = "requirement"
+    yaml_key = "requirements"
+    id_field = "requirement_id"
+    supports_acceptance_criteria = True
+    patch_fields = frozenset(
+        {
+            "title",
+            "module_id",
+            "priority",
+            "risk",
+            "source",
+            "description",
+            "status",
+            "acceptance_criteria",
+        }
+    )
+
+    def ledger_path(self, project: Path) -> Path:
+        return requirements_ledger_path(project)
+
+    def validate_row(
+        self,
+        row: dict[str, Any],
+        project: Path,
+        provided: set[str] | None = None,
+    ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+        _, data = load_requirements_ledger(project)
+        return validate_requirement_row(
+            row,
+            modules=module_ids(data),
+            prefix=project_prefix(project),
+            strict_ac_text=False,
+        )
+
+    def status_transition_problem(
+        self, target: dict[str, Any], changes: dict[str, Any]
+    ) -> tuple[str, str] | None:
+        if "status" not in changes:
+            return None
+        before = str(target.get("status") or "draft")
+        after = str(changes.get("status") or "")
+        if after == before:
+            return None
+        allowed = REQUIREMENT_STATUS_TRANSITIONS.get(before)
+        if allowed is None or after not in allowed:
+            allowed_text = "/".join(sorted(allowed or [])) or "（无）"
+            return (
+                "invalid_transition",
+                f"需求状态不允许 {before} → {after}；允许：{before} → {allowed_text}",
+            )
+        return None
+
+    def frozen_violation(
+        self, target: dict[str, Any], changes: dict[str, Any], entity_id: str
+    ) -> dict[str, str] | None:
+        """active 需求正文冻结：改 description 或既有 AC 的 text 都拒绝。"""
+
+        if str(target.get("status") or "") != "active":
+            return None
+        if "description" in changes:
+            before = str(target.get("description") or "").strip()
+            after = str(changes.get("description") or "").strip()
+            if before != after:
+                return {
+                    "field": "description",
+                    "message": f"需求 {entity_id} 已 active，正文冻结，不能修改 description",
+                }
+        incoming = changes.get("acceptance_criteria")
+        if isinstance(incoming, list):
+            existing = {
+                str(item.get("ac_id") or ""): item
+                for item in target.get("acceptance_criteria") or []
+                if isinstance(item, dict)
+            }
+            for item in incoming:
+                ac_id = str(item.get("ac_id") or "").strip()
+                current = existing.get(ac_id)
+                if current is None:
+                    continue
+                before = str(current.get("text") or "").strip()
+                after = str(item.get("text", before) or "").strip()
+                if before != after:
+                    return {
+                        "field": f"acceptance_criteria[{ac_id}].text",
+                        "message": f"需求 {entity_id} 已 active，验收标准正文冻结，不能修改 {ac_id} 的 text",
+                    }
+        return None
+
+    def assign(
+        self,
+        target: dict[str, Any],
+        field: str,
+        value: Any,
+        *,
+        entity_id: str,
+        allow_new_acs: bool = True,
+    ) -> None:
+        if field == "acceptance_criteria":
+            merge_acceptance_criteria(
+                target,
+                value,
+                allow_new=allow_new_acs,
+                requirement_id=str(target.get("requirement_id") or entity_id),
+            )
+            return
+        super().assign(target, field, value, entity_id=entity_id, allow_new_acs=allow_new_acs)
+
+
+REQUIREMENT_ENTITY = register(_RequirementEntity())

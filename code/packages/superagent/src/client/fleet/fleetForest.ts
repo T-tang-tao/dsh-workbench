@@ -10,6 +10,7 @@ import type {
 } from '../../shared/api.ts'
 import type { SuperagentStore } from '../store.ts'
 import type { SuperagentServices } from '../session.ts'
+import type { FleetFocus } from './focus.ts'
 import { PLAN_STATUS_LABEL, STAGE_ORDER, statusClass } from '../labels.ts'
 import { clip } from '../fold.ts'
 
@@ -35,6 +36,8 @@ export interface FleetProps {
   store: SuperagentStore
   services: SuperagentServices
   selectedNodeId: string | null
+  /** 选中节点的显式聚焦映射（见 focus.ts）；由看板统一换算，各面板共用同一份。 */
+  focus?: FleetFocus
   onFocus: (id: string | null) => void
   onOpenConversation?: (sessionId: string) => void
   onOpenRecord?: () => void
@@ -55,6 +58,17 @@ export function nodeHasRecord(node: WorkflowNode): boolean {
     || (node.metrics?.messages ?? 0) > 0
 }
 
+/**
+ * 只有阶段仍处于 RUNNING / REVIEW 时才把最近一次异角色 Assignment 标成「当前」。
+ * 终态节点可以保留历史审核记录，但不能继续显示「当前：审核」。
+ */
+export function currentActorLabel(node: WorkflowNode): string | undefined {
+  const last = node.attempts?.at(-1)
+  if (!last || (node.status !== 'RUNNING' && node.status !== 'REVIEW')) return undefined
+  if (last.roleLabel === node.roleLabel) return undefined
+  return `${last.roleLabel} · ${last.agentName ?? last.agentId}`
+}
+
 /* ---------- §7 Agent 谱系森林 ---------- */
 
 /** 血缘连线只用现有 --sa-* 色值，不新造颜色。 */
@@ -69,7 +83,8 @@ export interface FleetNode {
   familyHue: string
   edgeKind?: WorkflowEdge['kind']
   edgeLabel?: string
-  retryOf?: string
+  /** 该节点的重试记录文案；重试不生成第二张卡，只在原卡上标记。 */
+  retryLabels: string[]
   hasReport: boolean
   live: boolean
   imported: boolean
@@ -96,7 +111,7 @@ function nextStageNodeId(task: TaskWorkflow): string | undefined {
 /**
  * 把 buildTaskWorkflow() 的边重排成谱系树：
  * - dispatch / import 边定父子（真实数据是 orchestrator → stage → stage 链）；
- * - retry 自环拆成同一父级下的兄弟卡；
+ * - retry 自环不生成新卡，只作为原节点的重试标记，避免同一阶段出现两张「执行中」；
  * - report 只作标记，不改层级；
  * - 按 STAGE_ORDER 排兄弟顺序，levels 供窄面板折成整齐行。
  */
@@ -125,6 +140,7 @@ export function buildFleetForest(task: TaskWorkflow): FleetForest {
     familyHue: FAMILY_HUES[0],
     edgeKind: edge?.kind,
     edgeLabel: edge?.label,
+    retryLabels: [],
     hasReport: reportSources.has(node.nodeId),
     live: statusClass(node.status) === 'active',
     imported: Boolean(node.imported),
@@ -146,27 +162,7 @@ export function buildFleetForest(task: TaskWorkflow): FleetForest {
   for (const edge of retryEdges) {
     const source = byId.get(edge.from)
     if (!source) continue
-    const clone: FleetNode = {
-      ...source,
-      nodeId: `${source.nodeId}#retry`,
-      node: {
-        ...source.node,
-        nodeId: `${source.nodeId}#retry`,
-        roleLabel: `${source.node.roleLabel} · 重试`,
-        summary: clip(edge.label ?? '重试', 120),
-      },
-      children: [],
-      retryOf: source.nodeId,
-      edgeKind: 'retry',
-      edgeLabel: edge.label,
-      hasReport: false,
-      next: false,
-    }
-    all.push(clone)
-    byId.set(clone.nodeId, clone)
-  }
-  for (const item of all) {
-    if (reportSources.has(item.retryOf ?? item.nodeId)) item.hasReport = true
+    source.retryLabels.push(clip(edge.label ?? '重试', 60))
   }
 
   const depthCache = new Map<string, number>()
@@ -395,7 +391,7 @@ export function buildFleetTimeline(task: TaskWorkflow, detail?: TicketDetailView
 
   const assignmentLane = new Map<string, string>()
   for (const assignment of detail?.assignments ?? []) {
-    const target = safeForest.flat.find(item => item.node.stage === assignment.stage && !item.retryOf)
+    const target = safeForest.flat.find(item => item.node.stage === assignment.stage)
     assignmentLane.set(assignment.assignmentId, target?.nodeId ?? 'orchestrator')
   }
   const laneOf = (assignmentId?: string): string =>
@@ -452,6 +448,14 @@ export function buildFleetTimeline(task: TaskWorkflow, detail?: TicketDetailView
 
 export type FleetEventKind = 'message' | 'report' | 'delegation'
 
+/** 事件行的结构化归属：供聚焦匹配用，不再靠正文包含 ID 猜关联（报告 F1）。 */
+export interface FleetEventRefs {
+  assignmentIds?: string[]
+  sessionIds?: string[]
+  agentIds?: string[]
+  stage?: StageName
+}
+
 export interface FleetEventItem {
   id: string
   seq: number
@@ -462,6 +466,15 @@ export interface FleetEventItem {
   full: string
   actor?: string
   sessionId?: string
+  refs?: FleetEventRefs
+}
+
+function compactRefs(refs: FleetEventRefs): FleetEventRefs | undefined {
+  const entries = Object.entries(refs).filter(([, value]) => {
+    if (value === undefined) return false
+    return Array.isArray(value) ? value.length > 0 : true
+  })
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined
 }
 
 /** 把会话家族里产生的消息 / 汇报 / 委派汇到同一条可筛选流，按时间倒序。 */
@@ -474,26 +487,45 @@ export function buildFleetEvents(task: TaskWorkflow, detail?: TicketDetailView):
   for (const message of detail?.messages ?? []) rows.push({
     id: `m-${message.messageId}`, at: message.createdAt, kind: 'message', typeLabel: message.form,
     text: clip(message.summary, 160), full: message.summary,
+    refs: compactRefs({ assignmentIds: message.assignmentId ? [message.assignmentId] : undefined }),
   })
   for (const report of detail?.reports ?? []) rows.push({
     id: `r-${report.reportId}`, at: report.createdAt, kind: 'report', typeLabel: `汇报 · ${report.state}`,
     text: clip(report.summary, 160), full: report.summary, sessionId: report.sessionId,
+    refs: compactRefs({
+      assignmentIds: report.assignmentId ? [report.assignmentId] : undefined,
+      sessionIds: report.sessionId ? [report.sessionId] : undefined,
+    }),
   })
   for (const review of detail?.reviews ?? []) rows.push({
     id: `v-${review.reviewId}`, at: review.createdAt, kind: 'report', typeLabel: `审核 · ${review.result}`,
     text: clip(review.summary, 160), full: review.summary, actor: review.reviewerAgentId,
+    refs: compactRefs({
+      assignmentIds: review.assignmentId ? [review.assignmentId] : undefined,
+      sessionIds: review.sessionId ? [review.sessionId] : undefined,
+      agentIds: review.reviewerAgentId ? [review.reviewerAgentId] : undefined,
+      stage: review.stage,
+    }),
   })
   for (const approval of detail?.approvals ?? []) rows.push({
     id: `a-${approval.approvalId}`, at: approval.createdAt, kind: 'delegation', typeLabel: `审批 · ${approval.status}`,
     text: clip(`${approval.tool} · ${approval.reason}`, 160), full: `${approval.tool} · ${approval.reason}`,
     sessionId: approval.sessionId,
+    refs: compactRefs({
+      assignmentIds: approval.assignmentId ? [approval.assignmentId] : undefined,
+      sessionIds: approval.sessionId ? [approval.sessionId] : undefined,
+    }),
   })
+  const nodeById = new Map(task.nodes.map(node => [node.nodeId, node] as [string, WorkflowNode]))
   for (const edge of task.edges) {
     if (edge.kind === 'dispatch' || edge.kind === 'import' || edge.kind === 'retry') {
+      // 委派 / 导入 / 重试记录归属到目标节点所在阶段。
+      const target = nodeById.get(edge.to.replace(/#retry$/, ''))
       rows.push({
         id: `d-${edge.from}-${edge.to}-${edge.kind}`, at: task.updatedAt, kind: 'delegation',
         typeLabel: edge.label ?? edge.kind, text: clip(`${edge.from} → ${edge.to}`, 160),
         full: `${edge.from} → ${edge.to} · ${edge.label ?? edge.kind}`,
+        refs: compactRefs({ stage: target?.stage }),
       })
     }
   }

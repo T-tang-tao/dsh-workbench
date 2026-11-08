@@ -94,4 +94,56 @@ describe('context', () => {
         .label,
     ).toBe('验收方案')
   })
+
+  it('asks the user to start a manual review instead of dispatching it automatically', () => {
+    const pendingReview = ticket({
+      status: 'READY',
+      stage: 'development',
+      stages: ticket().stages.map(item => item.name === 'development' ? { ...item, status: 'READY' as const } : item),
+      plan: [
+        { id: 'dev', title: '开发', stage: 'development', agentId: 'agent-developer', instruction: '实现', role: 'execute', status: 'PASSED' },
+        { id: 'review', title: '代码审核', stage: 'development', agentId: 'agent-code-reviewer', instruction: '审核', role: 'review', status: 'PENDING' },
+      ],
+    })
+    const complete = contextOf(ticket({ origin: { kind: 'requirement', id: 'REQ-1', title: '需求' } }), assets())
+
+    expect(nextActionFor(pendingReview, complete, { reviewMode: 'manual' })).toMatchObject({
+      kind: 'start-review',
+      targetKind: 'code',
+      label: '启动代码独立审核',
+    })
+  })
+
+  it('shows a queued independent review as waiting for a worker instead of actionable acceptance', () => {
+    const queuedReview = ticket({
+      status: 'REVIEW',
+      stage: 'development',
+      queuedAt: '2026-11-03T00:05:00.000Z',
+      reviewDispatchRequestedAt: '2026-11-03T00:05:00.000Z',
+      stages: ticket().stages.map(item => item.name === 'development'
+        ? { ...item, status: 'REVIEW' as const }
+        : item),
+      plan: [
+        { id: 'dev', title: '开发', stage: 'development', agentId: 'agent-developer', instruction: '实现', role: 'execute', status: 'PASSED' },
+        { id: 'review', title: '代码审核', stage: 'development', agentId: 'agent-code-reviewer', instruction: '审核', role: 'review', status: 'PENDING' },
+      ],
+    })
+    const complete = contextOf(ticket({ origin: { kind: 'requirement', id: 'REQ-1', title: '需求' } }), assets())
+
+    expect(nextActionFor(queuedReview, complete, {
+      gate: 'PASS',
+      reviewMode: 'automatic',
+    })).toMatchObject({
+      kind: 'wait',
+      targetKind: 'code',
+      label: '代码独立审核已排队',
+    })
+  })
+
+  it('maps a paused ticket to the resume action, not the continue action', () => {
+    const complete = contextOf(ticket({ origin: { kind: 'requirement', id: 'REQ-1', title: '需求' } }), assets())
+    const action = nextActionFor(ticket({ status: 'PAUSED' }), complete)
+    // 恢复必须走 resumeTicket；continue 只接受 READY，会把「恢复任务」变成必然失败的按钮。
+    expect(action).toMatchObject({ kind: 'resume', label: '恢复任务' })
+  })
 })

@@ -4,7 +4,7 @@
  * They used to live inside SuperagentService; keeping them here makes the
  * state machine readable and lets tests exercise the rules without a service.
  */
-import type { PlanRole, PlanStep } from '../shared/api.ts'
+import type { PlanRole, PlanStep, ProjectPolicy } from '../shared/api.ts'
 import { STAGE_AGENT } from './agents.ts'
 import { findingsFingerprint } from './autonomy.ts'
 import { reviewTargetFor } from './agents.ts'
@@ -39,6 +39,61 @@ export function normalizePlan(steps: PlanStep[], goal: string, fallbackAgentId?:
       dependsOn: step.dependsOn,
     }
   })
+}
+
+const STARTED_PLAN_STATUSES = new Set(['RUNNING', 'PASSED', 'FAILED'])
+
+/**
+ * Independent review nodes are permanent. Project policy only chooses when
+ * the Host dispatches them, never whether the plan contains them.
+ */
+export function applyReviewPolicy(
+  plan: PlanStep[],
+  _policy: ProjectPolicy,
+  onlyUnstarted = false,
+): { plan: PlanStep[]; changed: boolean } {
+  const result = [...plan]
+  let changed = false
+
+  for (const stage of ['requirements', 'development'] as const) {
+    const stagePlan = result.filter(step => step.stage === stage)
+    if (stagePlan.some(step => step.role === 'review')) continue
+    if (onlyUnstarted && stagePlan.some(step => STARTED_PLAN_STATUSES.has(step.status ?? 'PENDING'))) continue
+
+    const lastStageIndex = result.reduce((index, step, current) => step.stage === stage ? current : index, -1)
+    if (lastStageIndex < 0) continue
+    const dependency = stagePlan.at(-1)?.id
+    const target = stage === 'requirements' ? 'requirement' : 'code'
+    const baseId = `step-${stage}-review`
+    let id = baseId
+    for (let suffix = 2; result.some(step => step.id === id); suffix += 1) id = `${baseId}-${suffix}`
+
+    result.splice(lastStageIndex + 1, 0, {
+      id,
+      title: stage === 'requirements' ? '需求审核' : '代码审核',
+      stage,
+      agentId: stage === 'requirements' ? 'agent-requirement-reviewer' : 'agent-code-reviewer',
+      instruction: REVIEW_INSTRUCTION[target],
+      role: 'review',
+      status: 'PENDING',
+      ...(dependency ? { dependsOn: [dependency] } : {}),
+    })
+    changed = true
+  }
+
+  return { plan: result, changed }
+}
+
+/** Check the step that is about to be dispatched, not whichever step happens to be active. */
+export function reviewDispatchGate(step: PlanStep | undefined, policy: ProjectPolicy): string | undefined {
+  if (step?.role !== 'review') return undefined
+  if (step.stage === 'requirements') {
+    return policy.requirementReviewMode === 'manual' ? '需求独立审核：请人工启动独立审核' : undefined
+  }
+  if (step.stage === 'development') {
+    return policy.codeReviewMode === 'manual' ? '代码独立审核：请人工启动独立审核' : undefined
+  }
+  return undefined
 }
 
 export function stageSteps(ticket: TicketRecord): PlanStep[] {

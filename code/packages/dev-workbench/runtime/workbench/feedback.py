@@ -6,8 +6,11 @@ from typing import Any
 
 from security.paths import ensure_within
 
+from .entity_registry import EntitySpec, check_enum, register, require_field
 from .io import WriteError, load_data, utc_now
-from .writes import write_ledger, write_lock
+# 直连实现模块而非 writes 门面：彻底断掉 writes→write_protocol→entity_registry→实体→writes 回边。
+from .lock import write_lock
+from .write_protocol import write_ledger
 
 
 # 反馈台账是项目级资产，默认落在 docs/功能模块/；其余是历史项目的兼容回退。
@@ -195,3 +198,37 @@ def update_feedback_status(
             },
         )
     return target
+
+
+class _FeedbackEntity(EntitySpec):
+    """feedback 台账实体：字段白名单与行级校验。"""
+
+    entity_name = "feedback"
+    yaml_key = "feedback"
+    id_field = "feedback_id"
+    patch_fields = frozenset(
+        {"title", "description", "severity", "status", "module", "source", "linked_requirement_id"}
+    )
+
+    def ledger_path(self, project: Path) -> Path:
+        return feedback_ledger_path(project)
+
+    def validate_row(
+        self,
+        row: dict[str, Any],
+        project: Path,
+        provided: set[str] | None = None,
+    ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+        errors: list[dict[str, str]] = []
+        warnings: list[dict[str, str]] = []
+        require_field(row, errors, "title", "title 不能为空", provided=provided)
+        if not str(row.get("description") or "").strip():
+            warnings.append({"field": "description", "code": "empty", "message": "description 为空"})
+        check_enum(
+            row, errors, warnings, "severity", VALID_SEVERITIES, provided=provided, allow_empty=True
+        )
+        check_enum(row, errors, warnings, "status", VALID_STATUSES, provided=provided)
+        return errors, warnings
+
+
+FEEDBACK_ENTITY = register(_FeedbackEntity())

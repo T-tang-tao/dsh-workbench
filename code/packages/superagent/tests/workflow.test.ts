@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildTaskWorkflow, type WorkflowInput } from '../src/host/workflow.ts'
 import { contextOf, importedStagesFor, nextActionFor } from '../src/host/context.ts'
 import type { TicketView } from '../src/shared/api.ts'
-import type { AssignmentRecord, SessionRecord, TicketRecord } from '../src/host/schema.ts'
+import type { AgentRecord, AssignmentRecord, SessionRecord, TicketRecord } from '../src/host/schema.ts'
 
 const ticket = (over: Partial<TicketRecord> = {}): TicketRecord => ({
   ticketId: 'SA-1', projectId: 'p', projectRoot: '/p', title: 't', goal: 'g', kind: 'requirement',
@@ -34,6 +34,11 @@ const session: SessionRecord = {
   sessionId: 's1', assignmentId: 'asg-1', ticketId: 'SA-1', agentId: 'agent-product', preset: 'x',
   status: 'RUNNING', startedAt: '2026-11-03T00:00:00.000Z', metrics: { messages: 12, toolCalls: 7 },
 }
+
+const agent = (over: Partial<AgentRecord> = {}): AgentRecord => ({
+  agentId: 'agent-product', name: '产品', description: '', domain: 'product', tags: [], preset: 'x',
+  assignable: true, enabled: true, runtimeStatus: 'available', ...over,
+})
 
 function input(source: TicketRecord, over: Partial<WorkflowInput> = {}): WorkflowInput {
   const context = contextOf(source)
@@ -93,5 +98,53 @@ describe('workflow projection', () => {
     const flow = buildTaskWorkflow(input(bare))
     expect(flow.context.status).toBe('missing')
     expect(flow.nextAction.kind).toBe('provide-context')
+  })
+
+  it('does not copy the ticket status onto the orchestrator node', () => {
+    const running = ticket({ status: 'IN_PROGRESS', stage: 'development' })
+    const idle = buildTaskWorkflow(input(running, { assignments: [{ ...assignment, stage: 'development' }] }))
+    expect(idle.nodes[0]).toMatchObject({ nodeId: 'orchestrator', status: 'IDLE' })
+    const live = buildTaskWorkflow(input(running, {
+      sessions: [{ ...session, assignmentId: 'asg-orchestrator', agentId: 'agent-orchestrator', status: 'RUNNING' }],
+    }))
+    expect(live.nodes[0]).toMatchObject({ nodeId: 'orchestrator', status: 'RUNNING' })
+  })
+
+  it('lists execution, review and retry assignments separately inside one stage', () => {
+    const reviewing = ticket({ status: 'REVIEW', stage: 'development' })
+    const flow = buildTaskWorkflow(input(reviewing, {
+      assignments: [
+        { ...assignment, assignmentId: 'asg-dev', stage: 'development', agentId: 'agent-developer', role: 'execute', status: 'PASSED', sessionIds: ['s-dev'], currentSessionId: 's-dev' },
+        { ...assignment, assignmentId: 'asg-review', stage: 'development', agentId: 'agent-reviewer', role: 'review', status: 'RUNNING', sessionIds: ['s-review'], currentSessionId: 's-review' },
+      ],
+      sessions: [
+        { ...session, sessionId: 's-dev', assignmentId: 'asg-dev', agentId: 'agent-developer', status: 'SUCCEEDED' },
+        { ...session, sessionId: 's-review', assignmentId: 'asg-review', agentId: 'agent-reviewer' },
+      ],
+      agents: [
+        agent({ agentId: 'agent-developer', name: '开发者', domain: 'development' }),
+        agent({ agentId: 'agent-reviewer', name: '代码审核员', domain: 'development' }),
+      ],
+    }))
+    const development = flow.nodes.find(node => node.stage === 'development')
+    // 阶段角色仍是开发，主执行 Agent 是开发者；审核只体现在 attempts 与「当前角色」上。
+    expect(development).toMatchObject({ roleLabel: '开发', agentName: '开发者', activeRoleLabel: '审核' })
+    expect(development?.attempts?.map(item => [item.assignmentId, item.roleLabel, item.agentName])).toEqual([
+      ['asg-dev', '执行', '开发者'],
+      ['asg-review', '审核', '代码审核员'],
+    ])
+    expect(development?.sessionId).toBe('s-review')
+  })
+
+  it('counts participants and running workers from assignments, not graph nodes', () => {
+    const flow = buildTaskWorkflow(input(ticket({ status: 'IN_PROGRESS', stage: 'development' }), {
+      assignments: [
+        { ...assignment, assignmentId: 'asg-dev', stage: 'development', agentId: 'agent-developer', status: 'PENDING' },
+        { ...assignment, assignmentId: 'asg-review', stage: 'development', agentId: 'agent-reviewer', status: 'RUNNING' },
+      ],
+    }))
+    // 未开始的 Assignment 不算参与；重试克隆节点不额外计入；运行 Worker 只数真正在跑的。
+    expect(flow.stats).toEqual({ stagesPassed: 2, stagesTotal: 6, participantAgents: 1, runningWorkers: 1 })
+    expect(flow.nodes.filter(node => node.nodeId !== 'orchestrator')).toHaveLength(6)
   })
 })

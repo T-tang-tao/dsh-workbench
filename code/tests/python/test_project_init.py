@@ -786,3 +786,53 @@ def test_missing_templates_degrade_to_minimal_text(workspace: Path, tmp_path: Pa
     assert any("缺少项目约定模板" in item for item in result["warnings"])
     assert any("产品文档模板" in item for item in result["warnings"])
     assert not (Path(result["assetsDir"]) / "docs" / "产品文档模板.md").exists()
+
+def test_publish_repairs_project_permissions(workspace: Path, monkeypatch):
+    calls: list[Path] = []
+    original = project_init._restore_project_permissions
+
+    def spy(path: Path) -> bool:
+        calls.append(path)
+        return original(path)
+
+    monkeypatch.setattr(project_init, "_restore_project_permissions", spy)
+    prepared = prepare(
+        workspace,
+        "permission-1",
+        mode="unified",
+        acquisition="empty",
+        projectGit="skip",
+        workspaceGit="skip",
+    )
+    result = execute(workspace, prepared)
+
+    assert result["state"] == "completed"
+    assert calls == [Path(result["projectRoot"])]
+    assert not any("目录权限修复失败" in item for item in result["warnings"])
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ACL only")
+def test_permission_helper_reenables_protected_dacl(tmp_path: Path):
+    target = tmp_path / "protected"
+    target.mkdir()
+    subprocess.run(["icacls", str(target), "/inheritance:r"], check=True, capture_output=True)
+
+    def acl_lines(path: Path) -> str:
+        completed = subprocess.run(
+            ["icacls", str(path)], check=True, capture_output=True,
+            text=True, encoding="utf-8", errors="replace",
+        )
+        return completed.stdout
+
+    account = os.environ.get("USERNAME", "")
+    assert "(I)" not in acl_lines(target)
+    assert project_init._restore_project_permissions(target) is True
+    after = acl_lines(target)
+    assert "(I)" in after
+    if account:
+        # icacls 把完全控制显示为 (F)；显式条目不带 (I) 前缀。
+        explicit = [
+            line for line in after.splitlines()
+            if account.casefold() in line.casefold() and "(I)" not in line
+        ]
+        assert any("(F)" in line for line in explicit), after

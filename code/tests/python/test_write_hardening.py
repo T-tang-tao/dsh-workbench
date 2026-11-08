@@ -255,3 +255,119 @@ def test_requirement_revision_is_projected_for_readers(project):
     writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002", changes={"title": "改名"}, expected_revision=0)
     data = yaml.safe_load((project / "docs/requirements.yaml").read_text(encoding="utf-8"))
     assert revision_of(data["requirements"][0]) == 1
+
+
+def test_journal_read_cache_hits_and_invalidates_on_append(project, monkeypatch):
+    from workbench import journal as wjournal
+
+    wjournal._append_journal(project, {"ts": "t1", "entity": "requirement", "op": "update"})
+    assert len(writes._read_journal(project)) == 1
+
+    calls = {"n": 0}
+    real_loads = json.loads
+
+    def counting_loads(*args, **kwargs):
+        calls["n"] += 1
+        return real_loads(*args, **kwargs)
+
+    monkeypatch.setattr(wjournal.json, "loads", counting_loads)
+    first = writes._read_journal(project)
+    second = writes._read_journal(project)
+    assert first == second
+    assert len(second) == 1
+    # 文件未变：两次读都应命中缓存，不重新解析 journal 行
+    assert calls["n"] == 0
+
+    # 追加后必须失效，下一次读重新解析并看到新条目
+    wjournal._append_journal(project, {"ts": "t2", "entity": "requirement", "op": "update"})
+    third = writes._read_journal(project)
+    assert len(third) == 2
+    assert calls["n"] > 0
+
+
+def test_entity_registry_accepts_new_spec_without_protocol_changes(monkeypatch):
+    """新增实体只需实现 EntitySpec 并「真实注册」：协议层与 patch 算子一行都不用改。
+
+    回归 M3：旧用例用 ``monkeypatch.setitem(_REGISTRY, ...)`` 直接注入注册表，
+    根本没走 ``register()``，测试名与所测行为不符。这里改走真实注册入口，
+    并用 monkeypatch 替换注册表字典做隔离，避免污染其它用例。
+    """
+
+    from workbench import entity_registry as registry
+    from workbench import patch_ops
+
+    registry.ensure_loaded()  # 保证真实 4 实体已注册、加载标志就位，再隔离注册表
+    monkeypatch.setattr(registry, "_REGISTRY", dict(registry._REGISTRY))
+
+    class DummyEntity(registry.EntitySpec):
+        entity_name = "dummy"
+        yaml_key = "dummies"
+        id_field = "dummy_id"
+        patch_fields = {"title"}
+        string_fields = {"title"}
+        list_fields = set()
+        supports_acceptance_criteria = False
+
+        def ledger_path(self, project):
+            return Path(project) / "docs/dummies.yaml"
+
+        def validate_row(self, row, project, provided=None):
+            return [], []
+
+    spec = registry.register(DummyEntity())  # 真实注册入口，而非 setitem 注入
+
+    assert registry.get_entity("dummy") is spec
+    assert "dummy" in [item.entity_name for item in registry.registered_entities()]
+    patch_ops._check_patch_shape(spec, {"title": "x"})
+    with pytest.raises(wio.WriteError) as caught:
+        patch_ops._check_patch_shape(spec, {"not_a_field": True})
+    assert caught.value.code == "VALIDATION"
+
+
+def test_ensure_loaded_discovers_new_entity_module(monkeypatch):
+    """包内新增第 5 个实体模块后，ensure_loaded() 自动发现并注册（0 协议改动）。
+
+    回归 M3：旧实现把 4 个模块名硬编码进 ensure_loaded()，新增实体不改这行
+    就不会被导入。这里模拟一个新模块，验证动态发现路径确实会触发自注册。
+    """
+
+    import types
+
+    from workbench import entity_registry as registry
+
+    registry.ensure_loaded()
+    monkeypatch.setattr(registry, "_REGISTRY", dict(registry._REGISTRY))
+
+    class DummyEntity(registry.EntitySpec):
+        entity_name = "dummy_discovered"
+        yaml_key = "dummies"
+        id_field = "dummy_id"
+        patch_fields = {"title"}
+        string_fields = {"title"}
+        list_fields = set()
+        supports_acceptance_criteria = False
+
+        def ledger_path(self, project):
+            return Path(project) / "docs/dummies.yaml"
+
+        def validate_row(self, row, project, provided=None):
+            return [], []
+
+    def fake_import(name):
+        registry.register(DummyEntity())  # 模拟「模块导入时自注册」
+        return types.ModuleType(name)
+
+    monkeypatch.setattr(
+        registry, "iter_modules",
+        lambda path: [types.SimpleNamespace(name="dummy_discovered")],
+    )
+    monkeypatch.setattr(
+        registry, "importlib",
+        types.SimpleNamespace(import_module=fake_import),
+    )
+    monkeypatch.setattr(registry, "_LOADED", False)  # 触发重新发现；teardown 恢复 True
+    monkeypatch.setattr(registry, "_LOADING", False)
+
+    registry.ensure_loaded()
+
+    assert registry.get_entity("dummy_discovered").entity_name == "dummy_discovered"

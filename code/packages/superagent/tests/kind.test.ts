@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_PROJECT_POLICY, defaultPlan, stagesFor } from '../src/host/service.ts'
 import type { ProjectPolicy } from '../src/shared/api.ts'
 
-const policy: ProjectPolicy = { ...DEFAULT_PROJECT_POLICY, autonomy: 'confirm', maxAttempts: 3 }
+const policy: ProjectPolicy = { ...DEFAULT_PROJECT_POLICY, autonomy: 'confirm', maxAttempts: 3, revision: 0 }
 
 describe('任务类型决定阶段模板', () => {
   it('新功能走完整六阶段', () => {
@@ -47,11 +47,11 @@ describe('任务类型决定阶段模板', () => {
     expect(plan.some(step => step.stage === 'development' && step.role === 'review')).toBe(true)
   })
 
-  it('项目策略关闭自动审核时不再生成审核步骤', () => {
-    const manual = { ...policy, autoRequirementReview: false, autoCodeReview: false }
+  it('项目策略只决定审核派发时机，不删除独立审核步骤', () => {
+    const manual = { ...policy, requirementReviewMode: 'manual' as const, codeReviewMode: 'manual' as const }
     const plan = defaultPlan(stagesFor('requirement'), manual)
-    expect(plan.some(step => step.role === 'review')).toBe(false)
-    expect(plan).toHaveLength(stagesFor('requirement').length)
+    expect(plan.filter(step => step.role === 'review').map(step => step.stage)).toEqual(['requirements', 'development'])
+    expect(plan).toHaveLength(stagesFor('requirement').length + 2)
   })
 
   it('测试与交付步骤带对应角色，失败时才能进入返工分支', () => {

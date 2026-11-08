@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -67,7 +68,7 @@ function ticketFor(root: string): TicketRecord {
     acceptance: [{ acId: 'AC-1', text: '审核通过后自动进入测试', status: 'pending' }],
     plan: [
       { id: 'step-dev', title: '实现', stage: 'development', agentId: 'agent-developer', instruction: '写代码', role: 'execute', status: 'PASSED' },
-      { id: 'step-dev-review', title: '代码审核', stage: 'development', agentId: 'agent-code-reviewer', instruction: '审代码', role: 'review', status: 'PENDING', dependsOn: ['step-dev'] },
+      { id: 'step-dev-review', title: '代码审核', stage: 'development', agentId: 'agent-code-reviewer', instruction: '审代码', role: 'review', status: 'RUNNING', dependsOn: ['step-dev'] },
     ],
     autonomy: 'auto',
     priority: 'P2',
@@ -204,6 +205,16 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
       role: 'worker',
       preset: 'code-reviewer',
     })
+    // 主控会话必须已注册，否则 relay 会按设计跳过；这里让通知路径真实跑通。
+    const orchestratorId = `sa-orchestrator-${createHash('sha1').update(`demo\n${root}`).digest('hex').slice(0, 10)}`
+    identities.set(orchestratorId, {
+      sessionId: orchestratorId,
+      ticketId: base.ticketId,
+      assignmentId: 'asg-orchestrator',
+      agentId: 'agent-orchestrator',
+      role: 'worker',
+      preset: 'orchestrator',
+    })
   })
 
   afterEach(async () => { await rm(root, { recursive: true, force: true }) })
@@ -286,5 +297,21 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
       commit: git(root, ['rev-parse', 'HEAD']), findings: [],
     }, 'sa-worker-legacy')
     expect(accepted.commit).toBe(git(root, ['rev-parse', 'HEAD']))
+  })
+
+  it('汇报转给主控时带判定事实、人工下一步与状态版本', async () => {
+    await service.report({
+      ticketId: 'SA-LOOP', state: 'ready', summary: '只汇报，没提交审核记录', requestId: 'report-relay',
+    }, 'sa-worker-legacy')
+
+    const relay = prompts.map(item => item.text).find(text => text.includes('阶段执行汇报'))
+    expect(relay).toBeTruthy()
+    // 主控要能区分「已汇报」与「已通过」：Eval 结论、门禁原因、下一步缺一不可。
+    expect(relay).toContain('[Ticket SA-LOOP]')
+    expect(relay).toContain('Eval：INCOMPLETE')
+    expect(relay).toContain('Assignment：asg-legacy（审核 · 第 1 次）')
+    expect(relay).toContain('需要你处理：')
+    expect(relay).toContain('状态版本：revision')
+    expect(relay).toContain('汇报摘要：只汇报，没提交审核记录')
   })
 })

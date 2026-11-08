@@ -29,8 +29,9 @@ function makeTicket(over: Partial<TicketRecord> = {}): TicketRecord {
     acceptance: [{ acId: 'AC-1', text: 'done', status: 'pending' }],
     plan: [
       { id: 'step-exec', title: '实现', stage: 'development', agentId: 'agent-developer', instruction: '写代码', role: 'execute', status: 'PASSED' },
-      { id: 'step-review', title: '代码审核', stage: 'development', agentId: 'agent-code-reviewer', instruction: '审代码', role: 'review', status: 'PENDING', dependsOn: ['step-exec'] },
+      { id: 'step-review', title: '代码审核', stage: 'development', agentId: 'agent-code-reviewer', instruction: '审代码', role: 'review', status: 'RUNNING', dependsOn: ['step-exec'] },
     ],
+    activeAssignmentId: 'asg-1', activeStepId: 'step-review',
     autonomy: 'confirm', priority: 'P2', mode: 'async', attempt: 1, maxAttempts: 3,
     dependsOn: [], revision: 1, createdBy: 'tester', createdAt: 'x', updatedAt: 'x', links: [],
     ...over,
@@ -133,6 +134,12 @@ describe('submitReview', () => {
   let reviews: ReviewRecord[]
   let events: { type: string; message: string }[]
   let assignmentRole: 'execute' | 'review'
+  let assignmentStatus: 'RUNNING' | 'ENDED'
+  let assignmentAgentId: string
+  let assignmentStage: TicketRecord['stage']
+  let sessionStatus: 'RUNNING' | 'ENDED'
+  let sessionAssignmentId: string
+  let reviewerPreset: string
   let deliverables: DeliverableRecord[]
 
   function makeStore(): Store {
@@ -143,10 +150,14 @@ describe('submitReview', () => {
         return ticket
       },
       assignment: () => ({
-        assignmentId: 'asg-1', ticketId: ticket.ticketId, agentId: 'agent-code-reviewer', stage: ticket.stage,
-        instruction: '审代码', expectedOutput: 'review', status: 'RUNNING', sessionIds: [SESSION],
+        assignmentId: 'asg-1', ticketId: ticket.ticketId, agentId: assignmentAgentId, stage: assignmentStage,
+        instruction: '审代码', expectedOutput: 'review', status: assignmentStatus, sessionIds: [SESSION],
         currentSessionId: SESSION, attempt: 1, createdAt: 'x', role: assignmentRole,
         stepId: assignmentRole === 'review' ? 'step-review' : 'step-exec',
+      }),
+      session: () => ({
+        sessionId: SESSION, assignmentId: sessionAssignmentId, ticketId: ticket.ticketId,
+        agentId: assignmentAgentId, preset: reviewerPreset, status: sessionStatus,
       }),
       putReview: async (value: ReviewRecord) => { reviews.push(value) },
       reviews: () => [...reviews],
@@ -163,7 +174,7 @@ describe('submitReview', () => {
       workbench: {} as WorkbenchPort,
       policy: {
         identity: (sessionId: string) => sessionId === SESSION
-          ? { sessionId, ticketId: ticket.ticketId, assignmentId: 'asg-1', agentId: 'agent-code-reviewer', role: 'worker', preset: 'code-reviewer' }
+          ? { sessionId, ticketId: ticket.ticketId, assignmentId: 'asg-1', agentId: assignmentAgentId, role: 'worker', preset: reviewerPreset }
           : undefined,
       } as unknown as PolicyEngine,
     })
@@ -188,6 +199,12 @@ describe('submitReview', () => {
     events = []
     deliverables = []
     assignmentRole = 'review'
+    assignmentStatus = 'RUNNING'
+    assignmentAgentId = 'agent-code-reviewer'
+    assignmentStage = 'development'
+    sessionStatus = 'RUNNING'
+    sessionAssignmentId = 'asg-1'
+    reviewerPreset = 'code-reviewer'
   })
 
   afterEach(async () => { await rm(root, { recursive: true, force: true }) })
@@ -214,6 +231,48 @@ describe('submitReview', () => {
       .rejects.toThrow(/不是审核步骤/)
   })
 
+  it('rejects a session that did not use the fixed requirement or code reviewer agent', async () => {
+    assignmentAgentId = 'agent-developer'
+    await expect(makeService().submitReview(input() as never, SESSION))
+      .rejects.toThrow(/错误的 Reviewer Agent/)
+  })
+
+  it('rejects a reviewer session with the wrong preset', async () => {
+    reviewerPreset = 'development-engineer'
+    await expect(makeService().submitReview(input() as never, SESSION))
+      .rejects.toThrow(/错误的审核 Preset/)
+  })
+
+  it('rejects a session that is no longer running', async () => {
+    sessionStatus = 'ENDED'
+    await expect(makeService().submitReview(input() as never, SESSION))
+      .rejects.toThrow(/审核 Session 已过期或不是当前活动会话/)
+  })
+
+  it('rejects a session that belongs to another assignment', async () => {
+    sessionAssignmentId = 'asg-other'
+    await expect(makeService().submitReview(input() as never, SESSION))
+      .rejects.toThrow(/审核 Session 已过期或不是当前活动会话/)
+  })
+
+  it('rejects a review assignment that is no longer current', async () => {
+    ticket = { ...ticket, activeAssignmentId: 'asg-newer' }
+    await expect(makeService().submitReview(input() as never, SESSION))
+      .rejects.toThrow(/不是当前活动 Assignment/)
+  })
+
+  it('rejects a review step that is no longer current', async () => {
+    ticket = { ...ticket, activeStepId: 'step-newer' }
+    await expect(makeService().submitReview(input() as never, SESSION))
+      .rejects.toThrow(/不是当前活动步骤/)
+  })
+
+  it('rejects a review whose assignment, step and ticket stages disagree', async () => {
+    assignmentStage = 'analysis'
+    await expect(makeService().submitReview(input() as never, SESSION))
+      .rejects.toThrow(/阶段不一致/)
+  })
+
   it('rejects a requirement review whose artifact was not delivered by this ticket', async () => {
     ticket = makeTicket({
       projectRoot: root,
@@ -221,9 +280,12 @@ describe('submitReview', () => {
       stages: [{ name: 'requirements', status: 'RUNNING' }],
       plan: [
         { id: 'step-req', title: '写需求', stage: 'requirements', agentId: 'agent-requirement-engineer', instruction: '写需求', role: 'execute', status: 'PASSED' },
-        { id: 'step-review', title: '需求审核', stage: 'requirements', agentId: 'agent-requirement-reviewer', instruction: '审需求', role: 'review', status: 'PENDING' },
+        { id: 'step-review', title: '需求审核', stage: 'requirements', agentId: 'agent-requirement-reviewer', instruction: '审需求', role: 'review', status: 'RUNNING' },
       ],
     })
+    assignmentStage = 'requirements'
+    assignmentAgentId = 'agent-requirement-reviewer'
+    reviewerPreset = 'requirement-reviewer'
     const foreign = input({ targetKind: 'requirement', artifactKind: 'requirement', artifactId: 'DEV_WORKBENCH-FAKE-999' })
     await expect(makeService().submitReview(foreign as never, SESSION))
       .rejects.toThrow(/不是本 Ticket 交付的资产/)

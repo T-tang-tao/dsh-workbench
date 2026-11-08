@@ -442,3 +442,157 @@ def test_write_lock_file_lives_under_index_directory(project):
     assert (project / ".index" / "writes.jsonl").exists()
     assert journal_rows(project)[0]["sha256After"]
     assert not [name for name in os.listdir(project) if name.startswith(".tmp-")]
+
+
+def test_create_requirement_canonicalizes_module_display_name(project):
+    """页面下拉可能提交模块显示名，创建路径要和补丁路径一样收敛成模块 ID。"""
+    result = writes.create_requirement(project, {
+        "title": "显示名模块",
+        "moduleId": "账号认证",
+        "description": "模块下拉提交显示名",
+        "acceptanceCriteria": ["给定显示名当创建需求则落模块 ID"],
+    })
+
+    row = next(item for item in ledger(project)["requirements"]
+               if item["requirement_id"] == result["entityId"])
+    assert row["module_id"] == "auth"
+
+
+def test_corrupt_ledger_raises_structured_validation_error(project):
+    """损坏的台账必须按写协议错误码返回，而不是漏成裸 ValueError。"""
+    (project / "docs/requirements.yaml").write_text("requirements: [\n", encoding="utf-8")
+
+    with pytest.raises(writes.WriteError) as caught:
+        writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
+                            changes={"title": "损坏"}, expected_revision=1)
+
+    assert caught.value.code == "VALIDATION"
+    assert "台账无法解析" in caught.value.message
+    assert caught.value.detail["path"].endswith("requirements.yaml")
+
+def test_create_module_declares_row_and_journal(project):
+    """新建模块：modules 段落一行 + journal 留痕，需求段一字不动。"""
+    before = ledger(project)["requirements"]
+
+    result = writes.create_module(project, {"moduleId": "网关", "name": "网关与鉴权"})
+
+    assert result["ok"] is True
+    assert result["entity"] == "module"
+    assert result["entityId"] == "网关"
+    data = ledger(project)
+    module = next(item for item in data["modules"] if item["module_id"] == "网关")
+    assert module["name"] == "网关与鉴权"
+    assert module["docs"] == "docs/功能模块/网关"
+    assert module["status"] == "draft"
+    assert data["requirements"] == before
+    entry = journal_rows(project)[-1]
+    assert entry["entity"] == "module"
+    assert entry["op"] == "create"
+    assert entry["summary"] == "声明模块 网关"
+
+
+def test_create_module_rejects_duplicate_and_bad_status(project):
+    """模块 ID 唯一；状态只允许 draft/active/deferred。"""
+    with pytest.raises(writes.WriteError) as duplicate:
+        writes.create_module(project, {"moduleId": "auth"})
+    assert duplicate.value.code == "VALIDATION"
+    assert duplicate.value.detail["errors"][0]["code"] == "duplicate"
+
+    with pytest.raises(writes.WriteError) as bad_status:
+        writes.create_module(project, {"moduleId": "orders", "status": "archived"})
+    assert bad_status.value.code == "VALIDATION"
+    assert bad_status.value.detail["errors"][0]["field"] == "status"
+
+    with pytest.raises(writes.WriteError) as empty:
+        writes.create_module(project, {"name": "没有 ID"})
+    assert empty.value.code == "VALIDATION"
+    assert empty.value.detail["errors"][0]["field"] == "moduleId"
+
+
+def test_create_module_then_requirement_lands_on_declared_module(project):
+    """新项目的第一条需求：先声明模块，再用它建需求，ID 域随模块变化。"""
+    writes.create_module(project, {"moduleId": "orders", "name": "订单"})
+
+    created = writes.create_requirement(project, {
+        "moduleId": "订单",
+        "title": "下单",
+        "description": "用户可以下单",
+        "acceptanceCriteria": ["给定有效商品当提交订单则创建订单"],
+    })
+
+    assert created["entityId"] == "DEMO-ORDERS-001"
+    row = next(item for item in ledger(project)["requirements"] if item["requirement_id"] == created["entityId"])
+    assert row["module_id"] == "orders"
+
+
+def test_create_module_replays_with_same_idempotency_key(project):
+    """同 idempotencyKey 重放不再追加行，也不重复写 journal。"""
+    first = writes.create_module(project, {"moduleId": "billing", "idempotencyKey": "m-1"})
+    count = len(ledger(project)["modules"])
+    entries = len(journal_rows(project))
+
+    again = writes.create_module(project, {"moduleId": "billing", "idempotencyKey": "m-1"})
+
+    assert again["replayed"] is True
+    assert again["entityId"] == first["entityId"]
+    assert len(ledger(project)["modules"]) == count
+    assert len(journal_rows(project)) == entries
+
+
+def test_create_module_allows_chinese_and_hierarchical_id(project):
+    """M1 回归：中文与 / 分层模块 ID 是既有合法形态，不能被误拦。"""
+    result = writes.create_module(project, {"moduleId": "项目管理/需求管理", "name": "需求管理"})
+    assert result["entityId"] == "项目管理/需求管理"
+    module = next(item for item in ledger(project)["modules"] if item["module_id"] == "项目管理/需求管理")
+    assert module["docs"] == "docs/功能模块/项目管理/需求管理"
+
+
+def test_create_module_rejects_path_traversal_in_id_and_docs(project):
+    """M1：危险路径成分必须在写侧拦住，不落到台账里污染文档/资产扫描。"""
+    for bad_id in ("../escape", "..\\escape", "a/b/../../escape", "C:/windows", "/absolute", "safe\x00id"):
+        with pytest.raises(writes.WriteError) as caught:
+            writes.create_module(project, {"moduleId": bad_id})
+        assert caught.value.code == "VALIDATION"
+
+    with pytest.raises(writes.WriteError) as caught_docs:
+        writes.create_module(project, {"moduleId": "ok", "docs": "../../etc"})
+    assert caught_docs.value.code == "VALIDATION"
+    assert caught_docs.value.detail["errors"][0]["field"] == "docs"
+
+    # 危险值一行都没写进 modules
+    assert all(
+        item["module_id"] not in {"../escape", "ok"}
+        for item in ledger(project)["modules"]
+    )
+
+def test_create_requirement_seeds_changes_when_ledger_has_no_history(project):
+    """新项目初始化出来的台账只有 modules / requirements：首次写入必须补齐 changes。"""
+    path = project / "docs/requirements.yaml"
+    data = ledger(project)
+    data.pop("changes", None)
+    write_yaml(path, data)
+    assert "changes" not in ledger(project)
+
+    created = writes.create_requirement(
+        project,
+        {
+            "title": "空 changes 段",
+            "moduleId": "auth",
+            "description": "台账没有 changes 段时也不能丢变更历史",
+            "acceptanceCriteria": ["给定空台账当创建需求则 changes 出现 created 记录"],
+        },
+    )
+    history = ledger(project)["changes"]
+    assert [item["action"] for item in history] == ["created"]
+    assert history[0]["requirement_id"] == created["entityId"]
+
+    writes.patch_entity(
+        project,
+        entity="requirement",
+        entity_id=created["entityId"],
+        changes={"title": "空 changes 段（改名）"},
+        expected_revision=1,
+    )
+    history = ledger(project)["changes"]
+    assert [item["action"] for item in history] == ["created", "updated"]
+    assert history[-1]["requirement_id"] == created["entityId"]

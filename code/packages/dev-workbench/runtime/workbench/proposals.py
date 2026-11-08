@@ -11,8 +11,11 @@ from typing import Any
 
 from security.paths import ensure_within
 
+from .entity_registry import EntitySpec, check_enum, register, require_field
 from .io import load_data, utc_now
-from .writes import write_ledger, write_lock
+# 直连实现模块而非 writes 门面：彻底断掉 writes→write_protocol→entity_registry→实体→writes 回边。
+from .lock import write_lock
+from .write_protocol import write_ledger
 
 
 # 方案台账默认落在 docs/功能模块/；其余目录是为历史项目保留的兼容回退。
@@ -85,6 +88,22 @@ def _check_requirement_ids(project: Path, ids: list[str]) -> None:
         raise ValueError(f"关联需求编号不存在：{'、'.join(unknown)}")
 
 
+def _known_feedback_ids(project: Path) -> set[str]:
+    from .feedback import list_feedback
+
+    return {str(row.get("feedback_id") or "").strip() for row in list_feedback(project)}
+
+
+def _check_feedback_ids(project: Path, ids: list[str]) -> None:
+    known = _known_feedback_ids(project)
+    # 反馈台账为空时无法判存（新建项目常见）：跳过存在性校验，不阻断方案草稿。
+    if not known:
+        return
+    unknown = [item for item in ids if item not in known]
+    if unknown:
+        raise ValueError(f"关联反馈编号不存在：{'、'.join(unknown)}")
+
+
 def _next_proposal_id(existing: list[dict[str, Any]]) -> str:
     prefix = f"PROP-{date.today().strftime('%Y%m%d')}-"
     sequence = 1
@@ -114,6 +133,8 @@ def create_proposal(
         raise ValueError(f"kind 必须是 new-module/iterate，收到 {kind}")
     linked_requirements = _strings(fields.get("linkedRequirementIds"))
     _check_requirement_ids(project, linked_requirements)
+    linked_feedback = _strings(fields.get("linkedFeedbackIds"))
+    _check_feedback_ids(project, linked_feedback)
     path = proposals_ledger_path(project)
     today = date.today().isoformat()
     with write_lock(project):
@@ -133,7 +154,7 @@ def create_proposal(
             "impact": (fields.get("impact") or "").strip(),
             "source": (fields.get("source") or "").strip(),
             "linked_requirement_ids": linked_requirements,
-            "linked_feedback_ids": _strings(fields.get("linkedFeedbackIds")),
+            "linked_feedback_ids": linked_feedback,
             "created": today,
             "updated_at": today,
             "revision": 1,
@@ -339,3 +360,46 @@ def revise_proposal(
             },
         )
     return target
+
+
+class _ProposalEntity(EntitySpec):
+    """proposal 台账实体：字段白名单与行级校验。"""
+
+    entity_name = "proposal"
+    yaml_key = "proposals"
+    id_field = "proposal_id"
+    patch_fields = frozenset(
+        {
+            "title",
+            "description",
+            "kind",
+            "status",
+            "plan",
+            "impact",
+            "module",
+            "source",
+            "linked_requirement_ids",
+            "linked_feedback_ids",
+        }
+    )
+
+    def ledger_path(self, project: Path) -> Path:
+        return proposals_ledger_path(project)
+
+    def validate_row(
+        self,
+        row: dict[str, Any],
+        project: Path,
+        provided: set[str] | None = None,
+    ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+        errors: list[dict[str, str]] = []
+        warnings: list[dict[str, str]] = []
+        require_field(row, errors, "title", "title 不能为空", provided=provided)
+        if not str(row.get("description") or "").strip():
+            warnings.append({"field": "description", "code": "empty", "message": "description 为空"})
+        check_enum(row, errors, warnings, "kind", VALID_KINDS, provided=provided, allow_empty=True)
+        check_enum(row, errors, warnings, "status", VALID_STATUSES, provided=provided)
+        return errors, warnings
+
+
+PROPOSAL_ENTITY = register(_ProposalEntity())

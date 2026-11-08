@@ -93,6 +93,17 @@ describe('buildStageRail', () => {
     expect(design.summary).toBe('第 2 次尝试 · 2 个产物 · 12m')
   })
 
+  it('已取消任务不再把残留的当前阶段投影成执行中', () => {
+    const rail = buildStageRail(task({
+      ticket: { ...task().ticket, status: 'CANCELLED', stage: 'design' },
+      currentStage: 'design',
+      nodes: [node({ nodeId: 'n1', stage: 'design', status: 'CANCELLED' })],
+    }))
+    expect(rail[2].state).toBe('bad')
+    expect(rail[2].stateLabel).toBe('已取消')
+    expect(rail[2].current).toBe(false)
+  })
+
   it('没有节点时摘要留空，状态词只由 stateLabel 显示', () => {
     const rail = buildStageRail(task())
     expect(rail[3].summary).toBe('')

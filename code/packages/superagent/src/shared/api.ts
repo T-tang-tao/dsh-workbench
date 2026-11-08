@@ -6,7 +6,7 @@ export type TicketStatus =
 export type WaitingOn = 'start' | 'queue' | 'worker' | 'approval' | 'review' | 'human' | 'none'
 
 export type StageName = 'analysis' | 'requirements' | 'design' | 'development' | 'testing' | 'delivery'
-export type StageStatus = 'PENDING' | 'READY' | 'RUNNING' | 'REVIEW' | 'PASSED' | 'FAILED' | 'SKIPPED'
+export type StageStatus = 'PENDING' | 'READY' | 'RUNNING' | 'REVIEW' | 'PASSED' | 'FAILED' | 'SKIPPED' | 'CANCELLED'
 export type AssignmentStatus = 'PENDING' | 'DISPATCHING' | 'RUNNING' | 'ENDED'
 export type AssignmentEnd = 'COMPLETED' | 'FAILED' | 'INTERRUPTED' | 'CANCELLED' | 'TIMEOUT'
 export type SessionStatus = 'STARTING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED' | 'CANCELLED' | 'TIMED_OUT'
@@ -56,12 +56,13 @@ export interface TaskContextView {
   canContinue: boolean
 }
 
-export type NextActionKind = 'start' | 'retry' | 'review' | 'approve' | 'provide-context' | 'continue' | 'wait' | 'none'
+export type NextActionKind = 'start' | 'start-review' | 'retry' | 'review' | 'approve' | 'provide-context' | 'continue' | 'resume' | 'wait' | 'none'
 
 export interface NextAction {
   kind: NextActionKind
   label: string
   detail?: string
+  targetKind?: ReviewTargetKind
 }
 
 export interface WorkflowMetrics {
@@ -69,6 +70,23 @@ export interface WorkflowMetrics {
   toolCalls: number
   durationMs: number
   lastActivityAt?: string
+}
+
+/**
+ * 一个阶段里真实发生的一次执行 / 审核 / 返工。阶段节点只表达「推进到哪一阶段」，
+ * 具体是谁做的、第几次、结论如何由 attempts 承载，避免把审核角色拼到阶段角色上。
+ */
+export interface WorkflowAttempt {
+  assignmentId: string
+  role?: PlanRole
+  roleLabel: string
+  agentId: string
+  agentName?: string
+  sessionId?: string
+  status: string
+  attempt: number
+  startedAt?: string
+  endedAt?: string
 }
 
 export interface WorkflowNode {
@@ -80,14 +98,33 @@ export interface WorkflowNode {
   status: string
   title: string
   summary: string
+  /** 主执行 Agent（阶段默认角色的最近一次 Assignment）；审核 / 返工不覆盖它。 */
   agentId?: string
   agentName?: string
+  /** 当前活动会话（最近一次 Assignment 的会话），供「打开会话」使用。 */
   sessionId?: string
+  /** 该阶段全部 Assignment，按时间正序；执行、审核、返工各自一行。 */
+  attempts?: WorkflowAttempt[]
+  /** 最近一次 Assignment 的角色，用于区分「开发阶段」与「当前正在审核」。 */
+  activeRoleLabel?: string
   attempt?: number
   imported?: boolean
   metrics?: WorkflowMetrics
   artifacts: TicketLink[]
   canOpenSession: boolean
+}
+
+/**
+ * 看板统计口径（与图形节点数无关）：
+ * - 阶段进度按 Ticket 阶段计算；
+ * - 参与 Agent 按实际跑过的 Assignment 去重，重试不派生额外节点与成员；
+ * - 运行 Worker 只数正持有槽位的 Assignment，主控节点与阶段节点不重复计入。
+ */
+export interface WorkflowStats {
+  stagesPassed: number
+  stagesTotal: number
+  participantAgents: number
+  runningWorkers: number
 }
 
 export interface WorkflowEdge {
@@ -107,6 +144,8 @@ export interface TaskWorkflow {
   nextAction: NextAction
   context: TaskContextView
   progress: { passed: number; total: number; percent: number }
+  /** 与节点数解耦的统计口径，供摘要条直接展示。 */
+  stats: WorkflowStats
   pendingApprovals: number
   /** 仅在 READY 且等待 Worker 槽时存在；队列位次由看板写入。 */
   queuePosition?: number
@@ -154,7 +193,7 @@ export interface AttachContextInput {
 
 export interface AcceptanceItem { acId: string; text: string; status: 'pending' | 'met' | 'unmet' }
 export type PlanRole = 'execute' | 'review' | 'test' | 'deliver'
-export type PlanStatus = 'PENDING' | 'RUNNING' | 'PASSED' | 'FAILED' | 'SKIPPED'
+export type PlanStatus = 'PENDING' | 'RUNNING' | 'PASSED' | 'FAILED' | 'SKIPPED' | 'CANCELLED'
 export interface PlanStep {
   id: string
   title: string
@@ -191,6 +230,7 @@ export interface TicketView {
   activeAssignmentId?: string
   activeStepId?: string
   queuedAt?: string
+  reviewDispatchRequestedAt?: string
   waitingOn?: WaitingOn
   latestEvalId?: string
   latestDecision?: Decision
@@ -236,6 +276,8 @@ export interface AssignmentView {
   attempt: number
   createdAt: string
   startedAt?: string
+  /** 运行截止时间；只对本次 Assignment/Session 生效。 */
+  deadlineAt?: string
   endedAt?: string
   endReason?: AssignmentEnd
 }
@@ -321,10 +363,12 @@ export interface ReviewInput {
   artifactRevision?: string
 }
 
+export type ReviewDispatchMode = 'automatic' | 'manual'
+
 export interface ProjectPolicy {
   autonomy: Autonomy
-  autoRequirementReview: boolean
-  autoCodeReview: boolean
+  requirementReviewMode: ReviewDispatchMode
+  codeReviewMode: ReviewDispatchMode
   autoTesting: boolean
   autoRetry: boolean
   autoCommit: boolean
@@ -336,6 +380,8 @@ export interface ProjectPolicy {
   maxReviewRetries: number
   maxTestRetries: number
   timeoutMinutes: number
+  /** 项目策略乐观并发版本；旧配置按 0 读取。 */
+  revision: number
 }
 
 export interface AgentView {
@@ -448,6 +494,15 @@ export interface TicketDetailView {
 }
 
 export interface ProjectOption { id: string; name: string; projectRoot: string }
+/** Host-reported abilities that the settings UI may safely present as available. */
+export interface WorkspaceCapabilities {
+  roleModelOverride: boolean
+  orchestratorModelInheritance: boolean
+  autoPush: boolean
+  autoMerge: boolean
+  projectWorkerLimit: boolean
+}
+
 export interface SuperagentWorkspaceView {
   workbenchAvailable: boolean
   /** 工作区根目录：客户端用它读取工作台记住的当前项目，面板不再单独维护一份项目记忆。 */
@@ -456,6 +511,10 @@ export interface SuperagentWorkspaceView {
   selectedProjectId?: string
   maxConcurrentWorkers: number
   activeTicketId?: string
+  /** Actual runtime abilities; settings must not infer them from policy toggles. */
+  capabilities: WorkspaceCapabilities
+  /** Runtime team catalog, including each Agent's fixed Preset. */
+  agents: AgentView[]
 }
 
 export interface CreateTicketInput {

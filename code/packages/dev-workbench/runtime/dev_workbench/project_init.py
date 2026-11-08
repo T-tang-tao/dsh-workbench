@@ -333,6 +333,34 @@ def _git_state(path: Path) -> dict:
     return result
 
 
+def _restore_project_permissions(root: Path, *, recursive: bool = True) -> bool:
+    """让新项目重新继承父目录权限，并给当前用户完全控制。
+
+    工作台宿主进程落盘的文件带保护型 DACL，且只有「认证用户：修改」而非所有者完全控制；
+    发布后桌面端沙箱无法给会话补写权限（``SetNamedSecurityInfoW failed (Win32 5): grantWrite``），
+    Agent 每一步命令都失败。这里只做加法：恢复继承关系，并为本机当前用户补一条完全控制条目
+    （沙箱 provisioning 需要 WRITE_OWNER，仅继承来的「修改」不够）；不改文件内容、所有者与
+    已有显式条目，失败时返回 False 由调用方记录告警。
+    """
+    if os.name != "nt" or not root.exists():
+        return True
+    command = ["icacls", str(root), "/inheritance:e", "/C", "/Q"]
+    if recursive:
+        command.append("/T")
+    account = os.environ.get("USERNAME")
+    if account:
+        command += ["/grant", f"{account}:(OI)(CI)F"]
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=180, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return completed.returncode == 0
+
+
 def _candidate_manifest(path: Path) -> Path | None:
     if path.is_file() and path.name.casefold() == MANIFEST_NAME.casefold():
         return path
@@ -1401,6 +1429,9 @@ def _execute_project_init_locked(workspace, payload):
                     continue
                 shutil.copy2(source, destination)
                 created.append(relative)
+            # 补齐已有项目：目录由用户预先创建，只修根目录本身，不递归改动既有子文件权限。
+            if not _restore_project_permissions(published_root, recursive=False):
+                warnings.append(f"目录权限修复失败：{published_root}；Agent 会话可能无法写入该目录")
             validations.append({"name": "发布", "ok": True, "detail": f"只补齐缺失文件：{published_root}"})
         else:
             target_existed = published_root.exists()
@@ -1418,6 +1449,8 @@ def _execute_project_init_locked(workspace, payload):
                 raise
             stage = None
             published_new = True
+            if not _restore_project_permissions(published_root):
+                warnings.append(f"目录权限修复失败：{published_root}；Agent 会话可能无法写入该目录")
             validations.append({"name": "发布", "ok": True, "detail": str(published_root)})
 
         advance("registering")

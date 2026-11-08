@@ -8,6 +8,7 @@
 import React, { useMemo, useState } from 'react'
 import type { FleetEventKind, FleetEventItem, FleetProps } from './fleetForest.ts'
 import { EVENT_VIRTUALIZE_AT, buildFleetEvents, fleetDetail } from './fleetForest.ts'
+import { buildFleetFocus, focusMatchesEvent, focusSummary } from './focus.ts'
 import { clock, statusClass } from '../labels.ts'
 import { clip } from '../fold.ts'
 
@@ -18,9 +19,13 @@ const KIND_FILTERS: { key: 'all' | FleetEventKind; label: string }[] = [
   { key: 'delegation', label: '委派' },
 ]
 
-export function PulseEvents({ task, store, services, selectedNodeId, onFocus }: FleetProps) {
+export function PulseEvents({ task, store, services, selectedNodeId, focus: focusProp, onFocus }: FleetProps) {
   const detail = fleetDetail(store)
   const rows = useMemo(() => buildFleetEvents(task, detail), [task, detail])
+  const focus = useMemo(
+    () => focusProp ?? buildFleetFocus(task, detail, selectedNodeId),
+    [focusProp, task, detail, selectedNodeId],
+  )
   const [kindFilter, setKindFilter] = useState<'all' | FleetEventKind>('all')
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -38,15 +43,11 @@ export function PulseEvents({ task, store, services, selectedNodeId, onFocus }: 
       const needle = query.trim().toLowerCase()
       if (!`${row.typeLabel} ${row.full} ${row.actor ?? ''}`.toLowerCase().includes(needle)) return false
     }
-    if (selectedNodeId) {
-      // 一处选中收窄事件流：只留与聚焦节点相关（会话 / 角色）或本委派链的记录。
-      const related = row.sessionId === selectedNodeId
-        || row.actor === selectedNodeId
-        || row.full.includes(selectedNodeId)
-      if (!related) return false
-    }
+    // 一处选中收窄事件流：按结构化归属（Assignment / Session / Agent / 阶段）匹配，
+    // 不再用「正文包含节点 ID」这种会误伤又漏判的启发式。
+    if (!focusMatchesEvent(focus, row)) return false
     return true
-  }), [rows, kindFilter, query, selectedNodeId])
+  }), [rows, kindFilter, query, focus])
 
   const shown = filtered.slice(0, EVENT_VIRTUALIZE_AT)
   const hidden = filtered.length - shown.length
@@ -79,8 +80,10 @@ export function PulseEvents({ task, store, services, selectedNodeId, onFocus }: 
           aria-label="搜索记录"
         />
       </div>
-      {selectedNodeId && (
-        <button className="sa-text-btn" onClick={() => onFocus(null)}>清除聚焦，看全部事件</button>
+      {focus && (
+        <button className="sa-text-btn" onClick={() => onFocus(null)}>
+          聚焦：{focusSummary(focus)} · 清除聚焦，看全部事件
+        </button>
       )}
       <ul className="fleet-event-list">
         {shown.length === 0 && <li className="sa-muted">没有匹配的记录。</li>}

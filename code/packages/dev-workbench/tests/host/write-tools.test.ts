@@ -34,6 +34,19 @@ describe('ledger write tools', () => {
     expect(JSON.parse(result.rowJson!)).toEqual({ requirement_id: 'GW-REQ-001' })
   })
 
+  it('declares a module through the module-create operation', async () => {
+    const { target, calls } = service({ ok: true, entity: 'module', entityId: '权限继承', revision: 0, replayed: false, row: { module_id: '权限继承', docs: 'docs/功能模块/权限继承' } })
+    const request = { projectId: 'p', moduleId: '权限继承', name: '权限继承' }
+    const result = await target.moduleCreate(request)
+    expect(calls[0]).toMatchObject({ operation: 'module-create', projectId: 'p' })
+    expect(calls[0]!.body).toEqual(request)
+    expect(result).toMatchObject({ ok: true, entity: 'module', entityId: '权限继承' })
+    const text = renderToolResult('moduleCreate', result)
+    expect(text).toContain('权限继承')
+    expect(text).toContain('docs/功能模块/权限继承')
+    expect(text).toContain('新建需求')
+  })
+
   it('passes expectedRevision and idempotencyKey through requirement-update', async () => {
     const { target, calls } = service({ ok: true, entity: 'requirement', entityId: 'GW-REQ-001', revision: 3, replayed: true, row: {} })
     const result = await target.requirementUpdate({ projectId: 'p', requirementId: 'GW-REQ-001', expectedRevision: 2, addAcceptanceCriteria: ['给定失败，当重试，则只写一次'], idempotencyKey: 'k-1' })
@@ -144,8 +157,9 @@ describe('ledger write tool text', () => {
 })
 
 describe('ledger write tool descriptors', () => {
-  it('exposes the five contract tool names', () => {
+  it('exposes the six contract tool names', () => {
     const expected: Record<string, string> = {
+      moduleCreate: 'dsh_dev_module_create',
       requirementCreate: 'dsh_dev_requirement_create',
       requirementUpdate: 'dsh_dev_requirement_update',
       entityPatch: 'dsh_dev_entity_patch',
@@ -163,6 +177,11 @@ describe('ledger write tool descriptors', () => {
     expect(patch).toContain('JSON对象文本')
     expect(toolDescriptor('requirementUpdate').description).toContain('FROZEN')
     expect(toolDescriptor('requirementCreate').description).toContain('requirements.yaml')
+    // 新项目第一条需求必须先声明模块：工具描述要写清这一步，否则 Agent 会去原生 edit 台账。
+    const module = toolDescriptor('moduleCreate').description
+    expect(module).toContain('modules')
+    expect(module).toContain('requirements.yaml')
+    expect(module).toContain('duplicate')
     expect(toolDescriptor('writePreview').description).toContain('wouldConflict')
   })
 })

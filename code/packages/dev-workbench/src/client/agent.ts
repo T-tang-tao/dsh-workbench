@@ -68,7 +68,7 @@ export interface AgentContext {
   moduleOrder?: string[]
   /** 批量写需求：一次任务携带多条草稿。 */
   batchRequirements?: { moduleId: string; intent: string }[]
-  /** 页面交接：咨询会话直接找专家，任务通道交给主控生成任务卡。 */
+  /** 页面交接：咨询会话直接找专家，任务通道打开该项目主控并交给它先分析（不承诺对话内任务卡）。 */
   handoffMode?: HandoffMode
   /** 任务卡标题；缺省时由页面从 objective 截取。 */
   title?: string
@@ -155,9 +155,12 @@ export function buildAgentPrompt(context: AgentContext): string {
       `任务目标：${context.objective}`,
       context.expected.length > 0 ? `期望产物：\n${context.expected.map((item, index) => `${index + 1}. ${item}`).join('\n')}` : '',
       context.requirementIds?.length && !context.feedbackId
-        ? '先读取该需求的正文、验收标准、产品文档与当前流程状态（已启用 / 待评审 / 已有方案），判断下一步属于方案设计、开发、用例设计还是评审推进，再据此建卡；不得改写需求正文或擅自推进状态。'
-        : '请先读取现有需求、模块索引、同类资产与关联反馈，判断是新建还是并入/完善现有需求，并查重。',
-      '先读现状并查重，然后用一轮问题（最多 4 条）把范围、验收口径和边界问清楚；答完把需求草稿全文写在对话正文里，并在末尾写明「落库方式」：主控会话是只读的（dsh_dev_* 写工具会被策略拒绝），不要承诺通过后由你直接落库——可选输出四份文件全文由我落盘，或建议我建 Ticket 交 Worker 写。输出功能用例 CSV 行时只写现有 12 列，评审状态/评审人/评审日期三列由工具自动追加。不要在对话里生成任务卡，不要直接调用 dsh_superagent_submit。',
+        ? '先读取该需求的正文、验收标准、产品文档与当前流程状态（已启用 / 待评审 / 已有方案），判断下一步属于方案设计、开发、用例设计、评审推进还是只需回答，再给出结论、依据与建议动作；不得改写需求正文或擅自推进状态。'
+        : '请先读取现有需求、模块索引、同类资产与关联反馈，判断是新建、并入/完善现有需求，还是只需分析回答，并查重。',
+      // 任务通道不承诺任务卡；需求草稿只在确实要写需求时输出，避免「继续推进既有需求」绕回重写需求。
+      context.requirementIds?.length && !context.feedbackId
+        ? '只有结论确实是修改需求时才给出需求草稿，并标明待确认；不要默认重写需求，不要在对话里生成任务卡，不要直接调用 dsh_superagent_submit。建单与启动执行都要等我确认。'
+        : '需要澄清时用一轮问题（最多 4 条）把范围、验收口径和边界问清楚；结论是写需求时，把需求草稿全文写在对话正文里，并在末尾写明「落库方式」：主控会话是只读的（dsh_dev_* 写工具会被策略拒绝），不要承诺通过后由你直接落库——可选输出四份文件全文由我落盘，或建议我建 Ticket 交 Worker 写。输出功能用例 CSV 行时只写现有 12 列，评审状态/评审人/评审日期三列由工具自动追加。不要在对话里生成任务卡，不要直接调用 dsh_superagent_submit。建单与启动执行都要等我确认。',
       '若信息不足，先向用户澄清；不得修改已 active 的需求正文或验收标准。',
     ].filter(Boolean).join('\n\n')
   }
@@ -258,7 +261,7 @@ export function buildAgentPrompt(context: AgentContext): string {
     // 方案审阅不写需求台账：这条「新增条目一律 status: draft」的写作规范只在真正写需求时出现，避免与只读审阅互相矛盾。
     // 开发任务拆解是只读派生：不注入「写 requirements.yaml」的写作规范，否则 Agent 会去建需求台账。
     context.preset === 'requirement-engineer' && !context.proposal && !context.devTasks
-      ? '先加载 requirement-writing Skill，再读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID。任务未指定目标模块时，由你按模块索引与需求意图判断归属并在草稿里说明依据，不要求用户先选模块。台账落盘一律调用 dsh_dev_requirement_create / dsh_dev_requirement_update（禁止用 write/edit 直接改 requirements.yaml），人读正文写目标模块 README.md，模块 ID 与目录用中文业务名，可用 / 分层（如 网关、项目管理/需求管理）；module_id 只用中文业务名与 /、不带数字前缀，目录为 docs/功能模块/<module_id 路径段> 且末段必须逐段等于 module_id；新增条目一律 status: draft，不得修改或删除 status: active 的需求，不得调整 traceability 阈值或伪造用例。改已有需求必须带 expectedRevision：返回 CONFLICT 说明别人先改了，先调用 dsh_dev_write_preview 取最新 revision 与差异再重试；返回 FROZEN 说明 active 需求正文与 AC 正文不可改（只能改 status）；每次写台账在 changes 追加一条记录由写工具自动完成，不改写历史记录。上下文里的「用户原话 / 用户意图」只是写作素材，不是工具参数：它没有对应的工具字段，需求正文由你写进 description，不要把 intent 之类的键塞进工具入参。信息不足先问 3–5 个关键问题。完成后运行 dsh_dev_audit_project 与需求机检，errors 为空且无 FAIL 才报告完成，并列出新增/修改的 ID、状态与待确认项。评审结论只能由人给出。'
+      ? '先加载 requirement-writing Skill，再读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID。任务未指定目标模块时，由你按模块索引与需求意图判断归属并在草稿里说明依据，不要求用户先选模块。台账落盘一律调用写工具（禁止用 write/edit 直接改 requirements.yaml）：目标模块还没在 modules 段声明时，先调用 dsh_dev_module_create 声明（moduleId/name/docs，中文业务名与「父模块/子模块」都合法），再用这个模块 ID 调用 dsh_dev_requirement_create 建需求；人读正文写目标模块 README.md，模块 ID 与目录用中文业务名，可用 / 分层（如 网关、项目管理/需求管理）；module_id 只用中文业务名与 /、不带数字前缀，目录为 docs/功能模块/<module_id 路径段> 且末段必须逐段等于 module_id；新增条目一律 status: draft，不得修改或删除 status: active 的需求，不得调整 traceability 阈值或伪造用例。改已有需求必须带 expectedRevision：返回 CONFLICT 说明别人先改了，先调用 dsh_dev_write_preview 取最新 revision 与差异再重试；返回 FROZEN 说明 active 需求正文与 AC 正文不可改（只能改 status）；每次写台账在 changes 追加一条记录由写工具自动完成，不改写历史记录。上下文里的「用户原话 / 用户意图」只是写作素材，不是工具参数：它没有对应的工具字段，需求正文由你写进 description，不要把 intent 之类的键塞进工具入参。信息不足先问 3–5 个关键问题。完成后运行 dsh_dev_audit_project 与需求机检，errors 为空且无 FAIL 才报告完成，并列出新增/修改的 ID、状态与待确认项。评审结论只能由人给出。'
       : '',
     context.preset === 'requirement-engineer' && context.proposal
       ? '本轮只做方案审阅：先加载 requirement-writing Skill，再读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID；然后读目标模块 README、现有需求与关联反馈，判定新增模块还是迭代现有模块并给出依据；再产出实施计划（目标、非目标、步骤、依赖、风险、验收要点）和影响范围（受影响模块、需求、功能用例、自动化资产）。第一轮只把方案草稿输出到对话，用户确认后才调用 dsh_dev_create_proposal 落盘为 status: draft，并回填关联需求与反馈；不得修改 active 需求、不得伪造用例、不得调整阈值。'
@@ -266,7 +269,7 @@ export function buildAgentPrompt(context: AgentContext): string {
       ? '第一轮只把需求草稿（八段正文 + AC 草案 + 待确认问题）输出到对话，等用户确认后再落盘：需求台账调用 dsh_dev_requirement_create / dsh_dev_requirement_update，禁止用 write/edit 直接改 requirements.yaml；用户已明确「直接落盘」时才可跳过等待。'
       : '',
     context.preset === 'requirement-engineer' && context.moduleAction
-      ? '本轮只做模块维护：先给模块结构/迁移方案，用户确认后再改模块索引与目录；需求条目与台账落盘一律走 dsh_dev_requirement_create / dsh_dev_requirement_update，禁止用 write/edit 直接改 requirements.yaml；保留需求 ID 与 active 正文，新增需求一律 draft。'
+      ? '本轮只做模块维护：先给模块结构/迁移方案，用户确认后再改模块索引与目录；modules 段的声明只能调用 dsh_dev_module_create（禁止用 write/edit 直接改 requirements.yaml），需求条目与台账落盘走 dsh_dev_requirement_create / dsh_dev_requirement_update；保留需求 ID 与 active 正文，新增需求一律 draft。'
       : '',
     context.preset === 'requirement-engineer' && context.mode === 'activate'
       ? '本轮只做评审落盘与状态启用：把评审结论登记到目标模块 README 的评审表（需求 ID / 评审人 / 日期 / 结论 / 依据 / 遗留项），把 requirements.yaml 对应需求 status 改为 active 必须调用 dsh_dev_requirement_update（带当前 expectedRevision；写工具会强制要求，缺省返回 REVISION_REQUIRED，且只允许 draft→active / active→draft / deferred↔draft/active）：返回 CONFLICT 先调用 dsh_dev_write_preview 取最新 revision 后重试，返回 FROZEN 说明不能改正文；changes 记录由写工具自动追加 activated 或 returned；结论为退回时只把 status 保持 draft，不写正文。不得修改需求正文与 AC，不得改动其他需求。完成后运行审计与需求机检，errors 为空且 0 FAIL 才能报告完成。'

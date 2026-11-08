@@ -4,19 +4,22 @@ import { buildAgentPrompt, dispatchHandoff, type AgentContext, type AgentReceipt
 import { errorText } from '../api.js'
 
 /** 弹窗可见文案：按任务意图映射，不能只按 preset 分支，否则方案审阅/产品文档/影响标记都会套用需求文案。 */
-function taskLabels(context: AgentContext): { title: string; subtitle: string; chip: string | null } {
+export function taskLabels(context: AgentContext): { title: string; subtitle: string; chip: string | null } {
   if (context.handoffMode === 'task') {
     // 需求行「交给主控推进」与 Issue「交给主控转需求」都走任务通道，但交给主控的前提不同：前者是接着已有需求往下推。
+    // 两类都不承诺「生成任务卡」：任务卡只出现在 SuperAgent 看板，对话里由主控先给分析结论，建单与启动都要用户确认。
     const continuing = !!context.requirementIds?.length && !context.feedbackId
     return {
       title: context.feedbackId ? '问题转需求' : continuing ? '继续推进需求' : '交给主控 Agent',
       subtitle: continuing
-        ? '主控先读该需求的正文、验收标准与当前流程状态，再生成一张任务卡；你确认或修改后才会创建任务并下发。'
-        : '主控先读现有需求、模块和同类资产并查重，再生成一张任务卡；你确认或修改后才会创建任务并下发。',
-      chip: context.feedbackId ? '问题转需求' : continuing ? '需求任务卡' : '任务卡',
+        ? '主控先读该需求的正文、验收标准与当前流程状态，判断下一步是方案、开发、用例还是评审推进，给出结论与建议动作；不会自动建单，也不默认重写需求。'
+        : '主控先读现有需求、模块和同类资产并查重，判断该新建、并入现有需求还是只做分析，再给结论；建单与启动执行都要你确认。',
+      chip: context.feedbackId ? '问题转需求' : continuing ? '继续推进需求' : '主控分析',
     }
   }
   if (context.devTasks) return { title: '拆解开发任务', subtitle: '基于已采纳方案、版本测试计划与影响分析拆解开发任务；不新增需求与方案。', chip: '拆解开发任务' }
+  // 版本测试计划的「交给 Agent 更新脚本」走的是测试任务，但入参没有 preset；不单列会落到最后的测试默认文案，标题与意图不符。
+  if (context.planId) return { title: '更新测试脚本', subtitle: '基于已审阅的版本测试计划与提交差异更新自动化脚本；正式执行仍由工程师手动启动。', chip: '更新测试脚本' }
   if (context.proposal) return { title: '方案审阅', subtitle: '只读审阅方案：判定新增模块还是迭代现有模块，产出实施计划与影响范围；用户确认后才落盘为草稿方案。', chip: '方案审阅' }
   if (context.productDoc) return { title: '交给需求 Agent', subtitle: '梳理或撰写产品文档：遵守 12 章固定骨架与 A/B/C 权限三表，第一轮只给草稿与缺口清单。', chip: null }
   if (context.moduleAction) {
@@ -50,7 +53,7 @@ export function AgentTask({ context, services, onClose, onAccepted }: { context:
     <div className="twb-agent-dialog-heading"><div><h2><Bot size={19} />{labels.title}</h2><p>{labels.subtitle}</p></div><button aria-label="关闭 Agent 任务" disabled={busy} onClick={onClose}><X size={17} /></button></div>
     <div className="twb-agent-context"><span>当前项目</span><code>{context.projectId || '未选择'}</code>{context.moduleId ? <span>模块 {context.moduleId}</span> : null}{labels.chip ? <span>{labels.chip}</span> : null}{context.preset !== 'requirement-engineer' ? <span>环境 · {context.env || '未选环境'}</span> : null}{context.intent ? <span title={context.intent}>{context.proposal ? '方案依据' : '意图'} · {context.intent.slice(0, 40)}{context.intent.length > 40 ? '…' : ''}</span> : null}{context.duplicateCandidates?.length ? <span className="twb-tone-amber">疑似重复 {context.duplicateCandidates.length} 条</span> : null}</div>
     <details className="twb-agent-prompt"><summary>任务说明（高级）</summary><textarea aria-label="任务说明" value={prompt} disabled={busy} onChange={event => setPrompt(event.target.value)} rows={15} /></details>
-    <p className="twb-muted">{taskMode ? '提交后会打开主控并生成任务卡；你确认或修改后才创建任务。' : '提交后会打开对话。任务是否完成，以实际执行和产物为准。'}</p>
+    <p className="twb-muted">{taskMode ? '提交后会打开该项目的主控会话并进入分析；对话里不出现任务卡，建单与启动执行都要你确认。' : '提交后会打开对话。任务是否完成，以实际执行和产物为准。'}</p>
     {error && <div className="twb-alert" role="alert"><strong>未能创建对话</strong><span>{error}</span></div>}
     {notice && <p role="status">{notice}</p>}
     <div className="twb-agent-dialog-actions"><button disabled={busy} onClick={() => { void navigator.clipboard.writeText(prompt).then(() => setNotice('任务说明已复制。'), () => setNotice('剪贴板不可用，请展开任务说明后手动复制。')) }}><Copy size={14} />复制任务说明</button><div><button disabled={busy} onClick={onClose}>返回工作台</button><button className="twb-primary" disabled={busy || !prompt.trim()} onClick={() => { void send() }}><Send size={15} />{busy ? (taskMode ? '正在打开主控…' : '正在创建对话…') : (taskMode ? '交给主控' : '交给 Agent')}</button></div></div>

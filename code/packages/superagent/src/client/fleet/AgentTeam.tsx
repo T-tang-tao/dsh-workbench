@@ -70,7 +70,9 @@ function TeamCard({ item, selected, onFocus }: {
       <span className="fleet-team-role">{node.roleLabel}</span>
       <span className="fleet-team-stage">{stage}</span>
       <span className="fleet-team-status">{status}</span>
-      {item.retryOf && <span className="fleet-team-badge">重试</span>}
+      {item.retryLabels.length > 0 && (
+        <span className="fleet-team-badge" title={item.retryLabels.join(' / ')}>重试 ×{item.retryLabels.length}</span>
+      )}
       {item.imported && <span className="fleet-team-badge">导入</span>}
     </button>
   )

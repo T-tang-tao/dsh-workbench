@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "product-docs", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings", "requirement-create", "requirement-update", "entity-patch", "write-preview", "validate-entity", "ledger-normalize"))
+    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "product-docs", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings", "requirement-create", "requirement-update", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -330,8 +330,8 @@ PROJECT_INIT_OPERATIONS = {
     "project-init-cancel": "cancel_project_init",
 }
 
-# 数据治理 P0 写协议的 5 个 operation：与其他写操作共用项目租约，但需要排队重试。
-WRITE_PROTOCOL_OPERATIONS = frozenset({"requirement-create", "requirement-update", "entity-patch", "write-preview", "validate-entity", "ledger-normalize"})
+# 数据治理 P0 写协议的 7 个 operation：与其他写操作共用项目租约，但需要排队重试。
+WRITE_PROTOCOL_OPERATIONS = frozenset({"requirement-create", "requirement-update", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize"})
 WRITE_LEASE_SECONDS = 5.0
 WRITE_LEASE_POLL_SECONDS = 0.05
 
@@ -432,6 +432,8 @@ def _write_protocol_result(operation: str, payload: dict, context, actor: str = 
     project = context.project_dir
     if operation == "requirement-create":
         return writes.create_requirement(project, payload, actor=name, tool=tool)
+    if operation == "module-create":
+        return writes.create_module(project, payload, actor=name, tool=tool)
     if operation == "requirement-update":
         return writes.update_requirement(project, payload, actor=name, tool=tool)
     if operation == "entity-patch":
@@ -527,7 +529,7 @@ def dispatch(args, argv):
     writes_or_executes = args.operation in {"functional-review", "save-automation", "credential-set", "configure-source", "create-feedback", "update-feedback",
                                             "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect",
                                             "analyze-changes", "impact-suggestions", "version-plan", "collect", "run", "project-settings", "confirm-product-document",
-                                            "requirement-create", "requirement-update", "entity-patch", "ledger-normalize"}
+                                            "requirement-create", "requirement-update", "module-create", "entity-patch", "ledger-normalize"}
     writes_or_executes = writes_or_executes or args.operation == "check" and args.probe
     writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)
     if not writes_or_executes:

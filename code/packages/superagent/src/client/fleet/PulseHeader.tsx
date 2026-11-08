@@ -1,25 +1,31 @@
-/** §6 摘要条：一处回答「几个 Agent / 几个在跑 / 几个工作项 / 几条消息」。 */
-import React from 'react'
+/** §6 摘要条：回答「阶段推进到哪 / 几个参与 Agent / 几个在跑 / 几个工作项 / 几条消息」。 */
+import React, { useMemo } from 'react'
 import type { FleetForest, FleetProps } from './fleetForest.ts'
-import { buildFleetWorkItems, fleetDetail, nodeHasRecord } from './fleetForest.ts'
-import { STAGE_LABEL, statusClass } from '../labels.ts'
+import { buildFleetWorkItems, fleetDetail } from './fleetForest.ts'
+import { buildFleetFocus, focusSummary } from './focus.ts'
 
-export function PulseHeader({ task, store, selectedNodeId, onFocus, forest }: FleetProps & { forest: FleetForest }) {
+export function PulseHeader({ task, store, selectedNodeId, focus: focusProp, onFocus }: FleetProps & { forest: FleetForest }) {
   const detail = fleetDetail(store)
-  const recorded = task.nodes.filter(nodeHasRecord).length
-  const running = task.nodes.filter(node => statusClass(node.status) === 'active').length
   const workItems = buildFleetWorkItems(task, detail).length
   const messages = detail?.messages.length ?? 0
-  const focus = selectedNodeId ? forest.byId.get(selectedNodeId) : undefined
-  const focusLabel = focus
-    ? `${focus.node.roleLabel}${focus.node.stage ? ` · ${STAGE_LABEL[focus.node.stage]}` : ''}`
-    : ''
+  // 统计全部取自 host 的 stats 口径：阶段按 Ticket 阶段、参与 Agent 与运行 Worker 按 Assignment，
+  // 不再用图形节点数冒充成员数（重试克隆节点、未开始阶段都不会虚增）。
+  const stats = task.stats
+  const focus = useMemo(
+    () => focusProp ?? buildFleetFocus(task, detail, selectedNodeId),
+    [focusProp, task, detail, selectedNodeId],
+  )
+  const focusLabel = focus ? focusSummary(focus) : ''
 
   return (
     <section className="fleet-pulse-header" aria-label="编队摘要">
       <dl className="fleet-pulse-stats">
-        <div className="fleet-pulse-stat"><dt>Agent 数</dt><dd>{recorded}</dd></div>
-        <div className="fleet-pulse-stat"><dt>运行中</dt><dd className="fleet-pulse-running">{running}</dd></div>
+        <div className="fleet-pulse-stat">
+          <dt>阶段</dt>
+          <dd>{stats.stagesPassed}/{stats.stagesTotal}</dd>
+        </div>
+        <div className="fleet-pulse-stat"><dt>参与 Agent</dt><dd>{stats.participantAgents}</dd></div>
+        <div className="fleet-pulse-stat"><dt>运行 Worker</dt><dd className="fleet-pulse-running">{stats.runningWorkers}</dd></div>
         <div className="fleet-pulse-stat"><dt>工作项</dt><dd>{workItems}</dd></div>
         <div className="fleet-pulse-stat"><dt>消息</dt><dd>{messages}</dd></div>
       </dl>

@@ -519,6 +519,19 @@ export interface RequirementCreate {
   /** 显式指定需求 ID（导入与回归用）；省略时由系统按「项目前缀-模块-序号」生成。重复 ID 返回 VALIDATION/duplicate。 */
   requirementId?: string
 }
+/** 台账写工具：声明功能模块。新建项目的第一条需求必须先声明模块，否则需求只能挂到未声明的模块上。 */
+export interface ModuleCreate {
+  projectId: string
+  /** 模块 ID；中文业务名与 `父模块/子模块` 形式都合法（与台账既有模块一致）。 */
+  moduleId: string
+  /** 人读名称；省略时等于 moduleId。 */
+  name?: string
+  /** 模块文档目录；省略时为 `docs/功能模块/<moduleId>`。 */
+  docs?: string
+  /** 模块状态：draft/active/deferred；省略时 draft。 */
+  status?: string
+  idempotencyKey?: string
+}
 /** 台账写工具：改需求。expectedRevision 用于行级 CAS；active 需求的正文与 AC 正文冻结，只允许改 status。 */
 export interface RequirementUpdate {
   projectId: string; requirementId: string

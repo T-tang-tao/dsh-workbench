@@ -10,13 +10,16 @@ const PAUSED: TicketStatus[] = ['PAUSED']
  * completion percentage because stages are not comparable across tickets.
  */
 export function boardStats(tickets: readonly TicketView[]): BoardStats {
-  const review = tickets.filter(ticket => ticket.status === 'REVIEW').length
+  const queued = tickets.filter(ticket => (
+    (ticket.status === 'READY' || ticket.status === 'REVIEW') && Boolean(ticket.queuedAt)
+  )).length
+  const review = tickets.filter(ticket => ticket.status === 'REVIEW' && !ticket.queuedAt).length
   const blocked = tickets.filter(ticket => BLOCKED.includes(ticket.status)).length
   const paused = tickets.filter(ticket => PAUSED.includes(ticket.status)).length
   return {
     total: tickets.length,
     running: tickets.filter(ticket => ACTIVE.includes(ticket.status)).length,
-    queued: tickets.filter(ticket => ticket.status === 'READY' && Boolean(ticket.queuedAt)).length,
+    queued,
     review,
     blocked,
     paused,

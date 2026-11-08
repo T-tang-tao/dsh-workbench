@@ -1,19 +1,20 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type {
-  AttachContextInput, Autonomy, NextAction, ProjectPolicy, StageName, TaskWorkflow, TicketStatus,
-  WorkflowNode, WorkbenchContextItem,
+  AgentView, AttachContextInput, Autonomy, BoardView, NextAction, ProjectPolicy, StageName, TaskWorkflow,
+  TicketStatus, WorkflowNode, WorkbenchContextItem, WorkspaceCapabilities,
 } from '../shared/api.ts'
-import type { SuperagentStore } from './store.ts'
+import type { PolicySaveResult, SuperagentStore } from './store.ts'
 import { switchProject, type SuperagentServices } from './session.ts'
 import { RequirementComposer } from './RequirementComposer.tsx'
 import { TicketModal } from './TicketModal.tsx'
 import {
   KIND_LABEL, NODE_STATUS_LABEL, STAGE_LABEL, STATUS_LABEL, WAITING_ON_LABEL, advanceHint, clock, duration,
-  statusClass, statusPhrase, taskTypeLabel, time,
+  ctaLabelForKind, statusClass, statusPhrase, taskTypeLabel, time,
 } from './labels.ts'
-import { activeNodes, buildStageRail, recentItems, taskCardView, visibleTaskGroups, type StageSegment } from './model.ts'
+import { activeNodes, buildStageRail, isTerminalTaskStatus, recentItems, taskCardView, visibleTaskGroups, type StageSegment } from './model.ts'
 import { clip } from './fold.ts'
 import { buildFleetForest } from './fleet/fleetForest.ts'
+import { buildFleetFocus } from './fleet/focus.ts'
 import { AgentGraph } from './fleet/AgentGraph.tsx'
 import { AgentTeam } from './fleet/AgentTeam.tsx'
 import { PulseEvents } from './fleet/PulseEvents.tsx'
@@ -72,6 +73,12 @@ export function SuperagentBoard({ store, services, sessionId }: {
     mainRef.current?.scrollTo({ top: 0 })
   }, [activeTicketId])
 
+  // 切任务或切项目后，上一张卡/上一个项目的节点 ID 已经失效：清空聚焦，
+  // 否则协作任务与通讯记录会带着一个永远匹配不上的旧焦点显示空列表。
+  useEffect(() => {
+    setSelectedNodeId(null)
+  }, [activeTicketId, snap.projectId])
+
   if (!project) {
     return (
       <div className="sa-hub">
@@ -88,10 +95,18 @@ export function SuperagentBoard({ store, services, sessionId }: {
   }
 
   const openTask = (item: TaskWorkflow): void => { void store.select(item.ticket.ticketId) }
-  const openConversation = (item?: TaskWorkflow): void => {
+  /**
+   * 两类会话入口不能混：主控会话回答「谁在安排」，执行会话回答「谁在干活」。
+   * 之前「打开主控会话」按钮实际优先跳到运行中的 Worker 会话，标签与行为不一致。
+   */
+  const orchestratorSession = workflow?.orchestratorSessionId
+  const openOrchestrator = (): void => {
+    if (orchestratorSession) services.openConversation(orchestratorSession)
+  }
+  const openExecution = (item?: TaskWorkflow): void => {
     const targetTask = item ?? task ?? tasks[0]
     const active = targetTask?.nodes.find(node => node.sessionId && ['RUNNING', 'STARTING'].includes(node.status))
-    const target = active?.sessionId ?? targetTask?.nodes.find(node => node.sessionId)?.sessionId ?? workflow?.orchestratorSessionId
+    const target = active?.sessionId ?? targetTask?.nodes.find(node => node.sessionId)?.sessionId
     if (!target) return
     services.openConversation(target)
   }
@@ -111,21 +126,45 @@ export function SuperagentBoard({ store, services, sessionId }: {
       .finally(() => setSwitching(false))
   }
   const toggleAutonomy = (): void => {
-    void store.setAutonomy(autonomy === 'auto' ? 'confirm' : 'auto')
+    const next = nextQuickAutonomy(autonomy)
+    if (!next) {
+      store.notify('当前是手动模式；请打开“团队运行设置”选择自动或确认推进。')
+      return
+    }
+    void store.setAutonomy(next)
   }
-  const act = (action: NextAction['kind']): void => {
-    if (!task) return
-    if (action === 'provide-context') { setDrawer(true); return }
-    if (action === 'review' || action === 'approve') { setModal(task.ticket.ticketId); return }
-    if (action === 'start' || action === 'continue') { void store.action(action, task.ticket.ticketId); return }
-    if (action === 'retry') void store.retry(task.ticket.ticketId, 'new-session')
+  const openPolicy = (): void => {
+    setPolicyOpen(true)
+    void store.loadPolicy()
+  }
+  /**
+   * 执行一个下一步动作。返回失败文案时按钮附近要显示原因并退出处理中，
+   * 成功或纯看动作返回 undefined。PAUSED 的「恢复任务」必须走恢复接口，不能走继续。
+   */
+  const act = (action: NextAction['kind']): Promise<string | undefined> => {
+    if (!task) return Promise.resolve(undefined)
+    if (action === 'provide-context') { setDrawer(true); return Promise.resolve(undefined) }
+    if (action === 'review' || action === 'approve') { setModal(task.ticket.ticketId); return Promise.resolve(undefined) }
+    if (action === 'start-review') {
+      const targetKind = task.nextAction.targetKind
+      return targetKind
+        ? store.startReview(task.ticket.ticketId, targetKind)
+        : Promise.resolve('缺少审核目标类型，无法启动独立审核')
+    }
+    if (action === 'retry') return store.retry(task.ticket.ticketId, 'new-session')
+    if (action === 'start' || action === 'continue' || action === 'resume') {
+      return store.action(action, task.ticket.ticketId)
+    }
+    return Promise.resolve(undefined)
   }
 
   // 单一紧凑看板公共数据：谱系森林（按血缘分层），全部只读派生。
   const forest = task ? buildFleetForest(task) : undefined
+  // 聚焦只换算一次，图形 / 协作任务 / 事件流共用同一份显式映射（报告 F1）。
+  const focus = task ? buildFleetFocus(task, snap.detail, selectedNodeId) : undefined
   const fleetProps = task ? {
     task, store, services,
-    selectedNodeId, onFocus: setSelectedNodeId,
+    selectedNodeId, focus, onFocus: setSelectedNodeId,
     onOpenConversation: (id: string) => services.openConversation(id),
     onOpenRecord: () => setModal(task.ticket.ticketId),
     onProvide: () => setDrawer(true),
@@ -169,10 +208,19 @@ export function SuperagentBoard({ store, services, sessionId }: {
               <option key={item.id} value={item.id}>{item.name}</option>
             ))}
           </select>
+          <button
+            className="sa-btn sa-policy-head-btn"
+            onClick={openPolicy}
+            title="配置推进、审核、并发与团队限制"
+            aria-label="打开团队运行设置"
+          >
+            <span aria-hidden="true">⚙</span>
+            <span>运行设置</span>
+          </button>
           <button className="sa-btn sa-write-btn" onClick={() => setComposer(true)}>＋ 写需求</button>
           <button className="sa-icon-btn" onClick={() => void store.refresh()} title="刷新" aria-label="刷新任务">↻</button>
           <button className="sa-icon-btn" onClick={() => { try { window.localStorage.removeItem(GUIDE_KEY) } catch { /* 隐私模式忽略 */ } setGuideKey(key => key + 1) }} title="查看使用引导" aria-label="查看使用引导">?</button>
-          <button className="sa-icon-btn" onClick={() => openConversation()} title="打开主控会话" aria-label="打开主控会话" disabled={!task && !workflow?.orchestratorSessionId}>◫</button>
+          <button className="sa-icon-btn" onClick={openOrchestrator} title="回到主控会话" aria-label="回到主控会话" disabled={!orchestratorSession}>◫</button>
         </div>
       </header>
 
@@ -187,7 +235,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
         </p>
       )}
 
-      <BoardGuide key={guideKey} onOpenSession={() => openConversation()} onCompose={() => setComposer(true)} />
+      <BoardGuide key={guideKey} onOpenSession={openOrchestrator} onCompose={() => setComposer(true)} />
 
       <div className="sa-app-body">
         <aside className="sa-side">
@@ -198,7 +246,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
           <TaskList tasks={tasks} selected={task?.ticket.ticketId ?? ''} onSelect={openTask} />
           <div className="sa-side-foot">
             <AutonomySwitch autonomy={autonomy} onToggle={toggleAutonomy} />
-            <button className="sa-btn small sa-policy-btn" onClick={() => setPolicyOpen(true)}>项目策略</button>
+            <button className="sa-btn small sa-policy-btn" onClick={openPolicy} aria-label="打开团队运行设置">团队运行设置</button>
           </div>
         </aside>
 
@@ -208,24 +256,26 @@ export function SuperagentBoard({ store, services, sessionId }: {
               <strong>这个项目还没有任务</strong>
               <p>在左侧主控会话里说清目标，SuperAgent 会判断是直接回答、建单，还是拆成多个任务。</p>
               <p className="sa-muted">建单后，这里会显示当前状态、下一步和阶段轨道。</p>
-              <button className="sa-btn" onClick={() => openConversation()}>打开主控会话</button>
+              <button className="sa-btn" onClick={openOrchestrator} disabled={!orchestratorSession}>回到主控会话</button>
             </div>
           )}
 
           {task && (
             <>
+              {/* 任务头：标题 → 状态句及阻塞原因 → 目标摘要 → 辅助信息 → 阶段轨道。
+                  Ticket ID、类型/状态徽标、重试次数并入辅助信息行，降低视觉权重。 */}
               <section className="sa-task-head">
-                <div className="sa-task-head-top">
-                  <span className="sa-ticket-id">{task.ticket.ticketId}</span>
-                  <span className={`sa-pill type`}>{taskTypeLabel(task)}</span>
-                  <span className={`sa-pill ${statusClass(task.ticket.status)}`}>{STATUS_LABEL[task.ticket.status]}</span>
-                  {task.pendingApprovals > 0 && <span className="sa-pill warn">{task.pendingApprovals} 项待审批</span>}
-                </div>
                 <h1>{task.ticket.title}</h1>
                 <p className="sa-task-phrase">{statusPhrase(task.ticket.status, task.currentStageLabel, task.ticket.attempt)}</p>
                 {task.ticket.blockedReason && <p className="sa-task-blocked">{task.ticket.blockedReason}</p>}
                 <p className="sa-task-goal">{task.ticket.goal}</p>
                 <div className="sa-task-meta">
+                  <span className="sa-task-badges">
+                    <span className={`sa-pill ${statusClass(task.ticket.status)}`}>{STATUS_LABEL[task.ticket.status]}</span>
+                    <span className="sa-pill type">{taskTypeLabel(task)}</span>
+                    {task.pendingApprovals > 0 && <span className="sa-pill warn">{task.pendingApprovals} 项待审批</span>}
+                  </span>
+                  <span className="sa-ticket-id">{task.ticket.ticketId}</span>
                   <span>{task.flowLabel}</span>
                   {task.ticket.waitingOn && task.ticket.waitingOn !== 'none' && (
                     <span>
@@ -287,11 +337,13 @@ export function SuperagentBoard({ store, services, sessionId }: {
                   hidePrimary={traceOpen && Boolean(nextStageNode(task))}
                   onLocate={() => {
                     const card = mainRef.current?.querySelector<HTMLElement>('.sa-node.next')
-                    card?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+                    // 减少动态效果模式下退回瞬时滚动，不强行播放平滑动画。
+                    const smooth = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+                    card?.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' })
                     card?.querySelector<HTMLElement>('.sa-node-cta button')?.focus()
                   }}
                   onProvide={() => setDrawer(true)}
-                  onOpenConversation={() => openConversation(task)}
+                  onOpenConversation={() => openExecution(task)}
                   onOpenRecord={() => setModal(task.ticket.ticketId)}
                 />
               </section>
@@ -342,7 +394,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
                 )}
                 <div className="sa-recent-actions">
                   <button className="sa-text-btn" onClick={() => setDrawer(true)}>补充或调整上下文</button>
-                  <button className="sa-text-btn" onClick={() => openConversation(task)}>打开会话</button>
+                  <button className="sa-text-btn" onClick={() => openExecution(task)}>查看执行会话</button>
                   <button className="sa-text-btn" onClick={() => setModal(task.ticket.ticketId)}>完整记录</button>
                 </div>
               </section>
@@ -358,7 +410,16 @@ export function SuperagentBoard({ store, services, sessionId }: {
       {policyOpen && (
         <PolicyDialog
           policy={snap.policy}
-          onSave={patch => store.savePolicy(patch)}
+          loading={Boolean(snap.policyLoading)}
+          loadError={snap.policyError}
+          capabilities={snap.workspace?.capabilities ?? {
+            roleModelOverride: false, orchestratorModelInheritance: false, autoPush: false, autoMerge: false, projectWorkerLimit: false,
+          }}
+          maxConcurrentWorkers={snap.workspace?.maxConcurrentWorkers ?? snap.board?.health?.maxWorkers ?? 1}
+          health={snap.board?.health}
+          agents={snap.workspace?.agents ?? []}
+          onReload={() => void store.loadPolicy()}
+          onSave={(patch, expectedRevision) => store.savePolicy(patch, expectedRevision)}
           onClose={() => setPolicyOpen(false)}
         />
       )}
@@ -629,12 +690,20 @@ function TaskList({ tasks, selected, onSelect }: {
 
 function AutonomySwitch({ autonomy, onToggle }: { autonomy: Autonomy; onToggle: () => void }) {
   const auto = autonomy === 'auto'
+  const manual = autonomy === 'manual'
   return (
-    <button className={`sa-autonomy ${auto ? 'auto' : ''}`} onClick={onToggle} aria-pressed={auto} title={auto ? '关闭后每步等待你验收' : '打开后 Agent 自动验收并推进'}>
+    <button
+      className={`sa-autonomy ${auto ? 'auto' : ''} ${manual ? 'manual' : ''}`}
+      onClick={onToggle}
+      aria-pressed={auto}
+      title={manual
+        ? '手动模式下每一步由你发起；请在团队运行设置中切换推进方式'
+        : auto ? '切回确认模式，关键动作仍由你发起' : '切换到自动模式，验收通过后自动推进'}
+    >
       <span className="sa-switch"><span className="sa-knob" /></span>
       <span>
-        <strong>{auto ? '自动执行' : '需要我审核'}</strong>
-        <em>{auto ? '验收通过自动推进，高风险仍停下' : '每个阶段完成后等待验收'}</em>
+        <strong>{auto ? '自动执行' : manual ? '手动执行' : '需要我审核'}</strong>
+        <em>{auto ? '验收通过自动推进，高风险仍停下' : manual ? '每一步由你发起' : '等待人工推进，关键动作由你发起'}</em>
       </span>
     </button>
   )
@@ -646,118 +715,428 @@ type PolicyFlag = {
 type PolicyNumber = {
   [K in keyof ProjectPolicy]: ProjectPolicy[K] extends number ? K : never
 }[keyof ProjectPolicy]
+type PolicyReviewModeKey = 'requirementReviewMode' | 'codeReviewMode'
 
-const POLICY_FLAGS: { key: PolicyFlag; label: string; hint: string }[] = [
-  { key: 'autoRequirementReview', label: '需求自动审核', hint: '需求阶段派给需求审核 Agent，不通过自动返工' },
-  { key: 'autoCodeReview', label: '代码自动审核', hint: '开发阶段完成后派给代码审核 Agent 审核当前 Commit' },
-  { key: 'autoTesting', label: '自动测试', hint: '开发与审核完成后自动进入测试阶段' },
-  { key: 'autoRetry', label: '失败自动重试', hint: '执行方失败时自动换会话重试，达到上限才停' },
-  { key: 'autoCommit', label: '自动提交', hint: '任务分支内自动提交，不推送' },
-  { key: 'autoPush', label: '自动推送', hint: '默认关闭；打开后自动推送任务分支' },
-  { key: 'autoMerge', label: '自动合并', hint: '默认关闭；合并仍需人工审批' },
-  { key: 'requireRequirementConfirmation', label: '需求需人工确认', hint: '需求审核通过后仍等待人工确认再开发' },
-  { key: 'requireFinalAcceptance', label: '交付需人工验收', hint: '所有阶段完成后等待人工最终验收' },
+export function nextQuickAutonomy(autonomy: Autonomy): Autonomy | undefined {
+  if (autonomy === 'auto') return 'confirm'
+  if (autonomy === 'confirm') return 'auto'
+  return undefined
+}
+
+const POLICY_FIELDS = [
+  'autonomy', 'requirementReviewMode', 'codeReviewMode', 'autoTesting', 'autoRetry', 'autoCommit',
+  'autoPush', 'autoMerge', 'requireRequirementConfirmation', 'requireFinalAcceptance',
+  'maxAttempts', 'maxReviewRetries', 'maxTestRetries', 'timeoutMinutes',
+] as const satisfies readonly Exclude<keyof ProjectPolicy, 'revision'>[]
+
+export function policySavePayload(
+  draft: ProjectPolicy | Partial<ProjectPolicy>,
+  loaded: ProjectPolicy,
+): { patch: Partial<ProjectPolicy>; expectedRevision: number } {
+  const patch: Partial<ProjectPolicy> = {}
+  for (const key of POLICY_FIELDS) {
+    if (draft[key] !== undefined && draft[key] !== loaded[key]) {
+      Object.assign(patch, { [key]: draft[key] })
+    }
+  }
+  return { patch, expectedRevision: loaded.revision }
+}
+
+export function isPolicyDirty(
+  draft: ProjectPolicy | Partial<ProjectPolicy> | undefined,
+  loaded: ProjectPolicy | undefined,
+): boolean {
+  if (!draft || !loaded) return false
+  return Object.keys(policySavePayload(draft, loaded).patch).length > 0
+}
+
+export function shouldClosePolicy(dirty: boolean, confirm: () => boolean): boolean {
+  return !dirty || confirm()
+}
+
+export function policySaveNotice(result: { revision?: number }): string {
+  const revision = result.revision === undefined ? '策略已保存' : `已保存 revision ${result.revision}`
+  return `${revision}；后续派发与自动推进读取新策略，运行中的 Session 不会中途切换模型或权限。`
+}
+
+export function nextPolicyDraft(
+  currentDraft: ProjectPolicy | Partial<ProjectPolicy> | undefined,
+  previousPolicy: ProjectPolicy | undefined,
+  nextPolicy: ProjectPolicy | undefined,
+): ProjectPolicy | Partial<ProjectPolicy> | undefined {
+  if (!currentDraft || !previousPolicy) return nextPolicy
+  return isPolicyDirty(currentDraft, previousPolicy) ? currentDraft : nextPolicy
+}
+
+const POLICY_REVIEW_MODES: { key: PolicyReviewModeKey; label: string; agentId: string; preset: string }[] = [
+  { key: 'requirementReviewMode', label: '需求独立审核', agentId: 'agent-requirement-reviewer', preset: 'requirement-reviewer' },
+  { key: 'codeReviewMode', label: '代码独立审核', agentId: 'agent-code-reviewer', preset: 'code-reviewer' },
 ]
 
-const POLICY_NUMBERS: { key: PolicyNumber; label: string; min: number; max: number }[] = [
-  { key: 'maxAttempts', label: '执行重试上限', min: 1, max: 20 },
-  { key: 'maxReviewRetries', label: '审核返工上限', min: 1, max: 20 },
-  { key: 'maxTestRetries', label: '测试重试上限', min: 1, max: 20 },
-  { key: 'timeoutMinutes', label: '会话超时（分钟）', min: 1, max: 20 },
+const REVIEW_MODE_OPTIONS: { value: ProjectPolicy['requirementReviewMode']; label: string; hint: string }[] = [
+  { value: 'automatic', label: '自动派发', hint: '执行完成后立即派发给固定 Reviewer' },
+  { value: 'manual', label: '人工启动', hint: '停在审核节点，等你点「启动独立审核」' },
+]
+
+function reviewAgent(
+  item: (typeof POLICY_REVIEW_MODES)[number],
+  agents: AgentView[],
+): AgentView | undefined {
+  return agents.find(agent => (
+    agent.agentId === item.agentId && agent.preset === item.preset && agent.enabled && agent.assignable
+  ))
+}
+
+const POLICY_FLAGS: { key: PolicyFlag; label: string; hint: string }[] = [
+  { key: 'autoTesting', label: '自动进入测试', hint: '开发和审核完成后自动切换到测试阶段，不代替正式测试运行' },
+  { key: 'autoRetry', label: '失败自动重试', hint: '执行方失败时换会话重试，达到上限才停下' },
+  { key: 'requireRequirementConfirmation', label: '需求需人工确认', hint: '需求审核通过后仍等待你确认再进入开发' },
+  { key: 'requireFinalAcceptance', label: '交付需人工验收', hint: '全部阶段完成后等待你最终验收' },
+]
+
+const POLICY_DELIVERY_FLAGS: { key: PolicyFlag; label: string; hint: string }[] = [
+  { key: 'autoCommit', label: '允许任务分支内提交', hint: '只在任务分支内提交，不推送、不合并；实际命令仍受权限与审批约束' },
+]
+
+const POLICY_NUMBERS: { key: PolicyNumber; label: string; min: number; max: number; hint: string }[] = [
+  { key: 'maxAttempts', label: '执行尝试上限', min: 1, max: 20, hint: '包含首次执行' },
+  { key: 'maxReviewRetries', label: '审核返工上限', min: 1, max: 20, hint: '审核退回后最多返工次数' },
+  { key: 'maxTestRetries', label: '测试重试上限', min: 1, max: 20, hint: '测试失败后最多重试次数' },
+  { key: 'timeoutMinutes', label: '会话超时（分钟）', min: 1, max: 1440, hint: '到期终止会话并释放 Worker 槽位' },
 ]
 
 const AUTONOMY_OPTIONS: { value: Autonomy; label: string; hint: string }[] = [
-  { value: 'manual', label: '手动', hint: '每一步都由你发起' },
-  { value: 'confirm', label: '确认', hint: 'Agent 自动推进，关键节点等你确认' },
-  { value: 'auto', label: '自动', hint: '验收通过自动进入下一步' },
+  { value: 'manual', label: '手动', hint: '每一步都由你在会话或看板中发起' },
+  { value: 'confirm', label: '确认', hint: '等待人工推进，关键动作由你发起' },
+  { value: 'auto', label: '自动', hint: '验收通过后自动推进；人工门禁仍优先' },
 ]
 
-function PolicyDialog({ policy, onSave, onClose }: {
+const RUNTIME_STATUS_LABEL: Record<AgentView['runtimeStatus'], string> = {
+  unknown: '状态未知', available: '空闲', busy: '执行中',
+}
+
+export function TeamRuntimeSummary({
+  capabilities, maxConcurrentWorkers, health, agents, autonomy,
+  requirementReviewMode, codeReviewMode,
+}: {
+  capabilities: WorkspaceCapabilities
+  maxConcurrentWorkers: number
+  health?: BoardView['health']
+  agents: AgentView[]
+  autonomy?: Autonomy
+  requirementReviewMode?: ProjectPolicy['requirementReviewMode']
+  codeReviewMode?: ProjectPolicy['codeReviewMode']
+}) {
+  const enabledAgents = agents.filter(agent => agent.enabled)
+  const modeLabel = (mode: ProjectPolicy['requirementReviewMode'] | undefined, item: (typeof POLICY_REVIEW_MODES)[number]): string => {
+    if (mode === 'manual') return '人工启动'
+    if (mode !== 'automatic') return '未加载'
+    return reviewAgent(item, agents) ? '自动派发' : '自动派发（不可用）'
+  }
+  return (
+    <section className="sa-team-runtime" aria-label="团队运行摘要">
+      <header>
+        <div>
+          <p className="sa-kicker">运行边界</p>
+          <h4>团队运行摘要</h4>
+        </div>
+        <span className="sa-chip">{autonomy ? AUTONOMY_OPTIONS.find(item => item.value === autonomy)?.label : '当前配置'}</span>
+      </header>
+      <div className="sa-team-metrics">
+        <div><strong>{health?.workers ?? 0} / {maxConcurrentWorkers} Worker</strong><span>实际运行 / 全局上限</span></div>
+        <div><strong>队列 {health?.queue ?? 0}</strong><span>等待 Worker 槽位</span></div>
+        <div><strong>需求审核：{modeLabel(requirementReviewMode, POLICY_REVIEW_MODES[0])}</strong><span>固定只读 Reviewer</span></div>
+        <div><strong>代码审核：{modeLabel(codeReviewMode, POLICY_REVIEW_MODES[1])}</strong><span>固定只读 Reviewer</span></div>
+        <div><strong>同项目写入未隔离</strong><span>并发时可能修改同一目录</span></div>
+        <div><strong>worktree 隔离未启用</strong><span>当前不能安全隔离并行写入</span></div>
+      </div>
+      <div className="sa-team-members">
+        <div className="sa-team-members-head">
+          <strong>{enabledAgents.length} 名成员</strong>
+          <span>固定 Preset · Host 匹配</span>
+        </div>
+        <ul>
+          {enabledAgents.map(agent => (
+            <li key={agent.agentId}>
+              <span className={`sa-dot ${agent.runtimeStatus === 'busy' ? 'active' : agent.runtimeStatus === 'available' ? 'ok' : ''}`} />
+              <span><strong>{agent.name}</strong><code>{agent.preset}</code></span>
+              <em>{RUNTIME_STATUS_LABEL[agent.runtimeStatus]}</em>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <p className="sa-team-capability-line">
+        当前仅全局 maxConcurrentWorkers={maxConcurrentWorkers} 生效；项目级并发限制未接入。{' · '}
+        {capabilities.orchestratorModelInheritance ? '主控模型继承已接入' : '主控模型继承未接入'}
+        {' · '}
+        {capabilities.roleModelOverride ? '角色模型覆盖已接入' : '角色模型覆盖未接入'}
+        {' · '}
+        {capabilities.projectWorkerLimit ? '项目级并发限制已接入' : '项目级并发限制未接入'}
+      </p>
+    </section>
+  )
+}
+
+export function PolicyDialog({
+  policy, loading, loadError, capabilities, maxConcurrentWorkers, health, agents, onReload, onSave, onClose,
+}: {
   policy?: ProjectPolicy
-  onSave: (patch: Partial<ProjectPolicy>) => Promise<boolean>
+  loading: boolean
+  loadError?: string
+  capabilities: WorkspaceCapabilities
+  maxConcurrentWorkers: number
+  health?: BoardView['health']
+  agents: AgentView[]
+  onReload: () => void
+  onSave: (patch: Partial<ProjectPolicy>, expectedRevision: number) => Promise<PolicySaveResult>
   onClose: () => void
 }) {
-  const [draft, setDraft] = useState<Partial<ProjectPolicy>>(policy ?? {})
+  const [draft, setDraft] = useState<ProjectPolicy | Partial<ProjectPolicy> | undefined>(policy)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string>()
-  useEffect(() => { setDraft(policy ?? {}) }, [policy])
+  const [saved, setSaved] = useState<{ revision?: number }>()
+  const baselineRef = useRef(policy)
 
-  const patchFlag = (key: PolicyFlag, value: boolean): void => { setDraft(prev => ({ ...prev, [key]: value })) }
-  const patchNumber = (key: PolicyNumber, value: number): void => { setDraft(prev => ({ ...prev, [key]: value })) }
+  useEffect(() => {
+    const previous = baselineRef.current
+    setDraft(current => nextPolicyDraft(current, previous, policy))
+    baselineRef.current = policy
+  }, [policy])
+
+  const dirty = isPolicyDirty(draft, policy)
+  const unavailableReviews = draft
+    ? POLICY_REVIEW_MODES.filter(item => draft[item.key] === 'automatic' && !reviewAgent(item, agents))
+    : []
+  const blocked = loading || Boolean(loadError) || !policy || !draft || unavailableReviews.length > 0
+  const markEdited = (): void => { setSaved(undefined) }
+  const patchFlag = (key: PolicyFlag, value: boolean): void => {
+    markEdited()
+    setDraft(prev => prev ? ({ ...prev, [key]: value }) : prev)
+  }
+  const patchReviewMode = (key: PolicyReviewModeKey, value: ProjectPolicy['requirementReviewMode']): void => {
+    markEdited()
+    setDraft(prev => prev ? ({ ...prev, [key]: value }) : prev)
+  }
+  const patchNumber = (key: PolicyNumber, value: number): void => {
+    markEdited()
+    setDraft(prev => prev ? ({ ...prev, [key]: value }) : prev)
+  }
+  const requestClose = (): void => {
+    if (shouldClosePolicy(dirty, () => window.confirm('团队运行设置还有未保存修改，确定关闭？'))) onClose()
+  }
 
   const save = async (): Promise<void> => {
+    if (!policy || !draft || blocked) return
+    const { patch, expectedRevision } = policySavePayload(draft, policy)
+    if (Object.keys(patch).length === 0) return
     setSaving(true)
     setError(undefined)
-    const ok = await onSave(draft)
-    setSaving(false)
-    if (ok) onClose()
-    else setError('保存失败，请检查策略取值后重试')
+    try {
+      const result = await onSave(patch, expectedRevision)
+      if (result.ok) {
+        setSaved({ revision: result.revision })
+        setError(undefined)
+      } else setError(result.error || '保存失败，请检查策略取值后重试')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
-    <div className="sa-modal-backdrop" role="presentation" onMouseDown={onClose}>
-      <div className="sa-modal sa-policy" role="dialog" aria-modal="true" aria-label="项目策略" onMouseDown={event => event.stopPropagation()}>
-        <button className="sa-modal-close" onClick={onClose} aria-label="关闭">×</button>
-        <h3>项目策略</h3>
-        <p className="sa-muted">策略只影响这个项目的新任务；已在执行的任务会同步自主模式与重试上限。</p>
-        {!policy && <p className="sa-muted">还没有读取到项目策略，保存后会按默认值写入。</p>}
+    <div className="sa-modal-backdrop" role="presentation" onMouseDown={requestClose}>
+      <div className="sa-modal sa-policy" role="dialog" aria-modal="true" aria-label="团队运行设置" onMouseDown={event => event.stopPropagation()}>
+        <button className="sa-modal-close" onClick={requestClose} aria-label="关闭" disabled={saving}>×</button>
+        <header className="sa-policy-head">
+          <p className="sa-kicker">项目级运行边界</p>
+          <h3>团队运行设置</h3>
+          <p>控制本项目的推进、审核、重试与交付权限。审核节点始终保留，策略只决定何时派发固定只读 Reviewer。</p>
+        </header>
 
-        <section>
-          <h4>自主模式</h4>
-          <div className="sa-policy-options">
-            {AUTONOMY_OPTIONS.map(option => (
-              <label key={option.value} className={`sa-policy-option ${(draft.autonomy ?? policy?.autonomy) === option.value ? 'selected' : ''}`}>
-                <input
-                  type="radio"
-                  name="sa-policy-autonomy"
-                  checked={(draft.autonomy ?? policy?.autonomy) === option.value}
-                  onChange={() => setDraft(prev => ({ ...prev, autonomy: option.value }))}
-                />
-                <span><strong>{option.label}</strong><em>{option.hint}</em></span>
-              </label>
-            ))}
+        <TeamRuntimeSummary
+          capabilities={capabilities}
+          maxConcurrentWorkers={maxConcurrentWorkers}
+          health={health}
+          agents={agents}
+          autonomy={draft?.autonomy}
+          requirementReviewMode={draft?.requirementReviewMode}
+          codeReviewMode={draft?.codeReviewMode}
+        />
+
+        {loading && <div className="sa-policy-state"><strong>正在读取项目策略</strong><span>读取完成前不能保存，避免用默认值覆盖项目配置。</span></div>}
+        {!loading && loadError && (
+          <div className="sa-policy-state error" role="alert">
+            <strong>{loadError}</strong>
+            <span>当前策略版本未知，已禁止保存。</span>
+            <button className="sa-btn small" onClick={onReload}>重新读取</button>
           </div>
-        </section>
+        )}
 
-        <section>
-          <h4>自动化开关</h4>
-          <div className="sa-policy-flags">
-            {POLICY_FLAGS.map(item => {
-              const value = draft[item.key] ?? policy?.[item.key] ?? false
-              return (
-                <label key={item.key} className="sa-policy-flag">
-                  <input type="checkbox" checked={value} onChange={event => patchFlag(item.key, event.target.checked)} />
-                  <span><strong>{item.label}</strong><em>{item.hint}</em></span>
-                </label>
-              )
-            })}
+        {policy && draft ? (
+          <div className="sa-policy-grid">
+            <section className="sa-policy-group sa-policy-review-group">
+              <header><h4>推进与审核</h4><span>决定谁推进、谁独立审核</span></header>
+              <div className="sa-policy-options">
+                {AUTONOMY_OPTIONS.map(option => (
+                  <label key={option.value} className={`sa-policy-option ${draft.autonomy === option.value ? 'selected' : ''}`}>
+                    <input
+                      type="radio"
+                      name="sa-policy-autonomy"
+                      checked={draft.autonomy === option.value}
+                      onChange={() => {
+                        markEdited()
+                        setDraft(prev => prev ? ({ ...prev, autonomy: option.value }) : prev)
+                      }}
+                    />
+                    <span><strong>{option.label}</strong><em>{option.hint}</em></span>
+                  </label>
+                ))}
+              </div>
+              <div className="sa-policy-review-modes">
+                {POLICY_REVIEW_MODES.map(item => {
+                  // 审核节点只派发 Host 固定 Reviewer；这里必须按 Host 实际上报的
+                  // agentId + preset + assignable 状态判断，不能把静态常量当成已绑定。
+                  const reviewer = reviewAgent(item, agents)
+                  return (
+                  <fieldset key={item.key} className="sa-policy-review-mode">
+                    <legend>
+                      <strong>{item.label}</strong>
+                      <code>{item.agentId} · {item.preset} · read-only</code>
+                      <span className={`sa-policy-reviewer-binding ${reviewer ? 'bound' : 'unbound'}`}>
+                        {reviewer ? `已绑定 · ${reviewer.name}` : '未绑定 · 请启用固定 Reviewer'}
+                      </span>
+                    </legend>
+                    <div role="radiogroup" aria-label={`${item.label}派发方式`}>
+                      {REVIEW_MODE_OPTIONS.map(option => (
+                        <label key={option.value} className={draft[item.key] === option.value ? 'selected' : ''}>
+                          <input
+                            type="radio"
+                            name={`sa-policy-${item.key}`}
+                            checked={draft[item.key] === option.value}
+                            onChange={() => patchReviewMode(item.key, option.value)}
+                          />
+                          <span><strong>{option.label}</strong><em>{option.hint}</em></span>
+                        </label>
+                      ))}
+                    </div>
+                    {draft[item.key] === 'automatic' && !reviewer && (
+                      <p className="sa-policy-review-invalid" role="alert">
+                        <strong>{item.label}自动派发当前不可生效</strong>
+                        <span>请先启用固定 Reviewer 或改为人工启动，再保存设置。</span>
+                      </p>
+                    )}
+                  </fieldset>
+                  )
+                })}
+              </div>
+              <p className="sa-policy-review-note">
+                审核节点始终保留；人工启动只决定何时派发 Reviewer，不代表审核通过或最终验收。
+              </p>
+              <div className="sa-policy-flags">
+                {POLICY_FLAGS.map(item => {
+                  const value = Boolean(draft[item.key])
+                  return (
+                    <label key={item.key} className="sa-policy-flag">
+                      <input type="checkbox" checked={value} onChange={event => patchFlag(item.key, event.target.checked)} />
+                      <span><strong>{item.label}</strong><em>{item.hint}</em></span>
+                    </label>
+                  )
+                })}
+              </div>
+            </section>
+
+            <section className="sa-policy-group">
+              <header><h4>模型路由</h4><span>当前只展示真实接入能力</span></header>
+              <div className="sa-policy-route">
+                <div className="sa-policy-route-target">
+                  <strong>模型路由尚未接入</strong>
+                  <span>目标顺序为 Agent 显式覆盖 → 跟随主控实际模型 → 团队固定模型。当前 Session 创建接口没有模型参数，不能提供可编辑下拉框。</span>
+                </div>
+                <div className="sa-policy-capabilities model">
+                  <div><strong>{capabilities.orchestratorModelInheritance ? '主控模型继承已接入' : '主控模型继承未接入'}</strong><span>当前 Worker 不会隐式继承或切换主控会话模型。</span></div>
+                  <div><strong>{capabilities.roleModelOverride ? '角色模型覆盖已接入' : '角色模型覆盖未接入'}</strong><span>没有会话级模型快照前，不提供按 Agent 选择模型的假开关。</span></div>
+                </div>
+              </div>
+              <div className="sa-policy-agent-list">
+                <div className="sa-policy-agent-list-head"><strong>运行成员</strong><span>{agents.filter(agent => agent.enabled).length} 名启用</span></div>
+                {agents.length === 0 && <p className="sa-muted">Host 尚未上报运行成员。</p>}
+                {agents.map(agent => (
+                  <div key={agent.agentId} className="sa-policy-agent">
+                    <span className={`sa-dot ${agent.runtimeStatus === 'busy' ? 'active' : agent.runtimeStatus === 'available' ? 'ok' : ''}`} />
+                    <span><strong>{agent.name}</strong><code>{agent.preset}</code></span>
+                    <em>{agent.enabled ? RUNTIME_STATUS_LABEL[agent.runtimeStatus] : '已停用'}</em>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="sa-policy-group">
+              <header><h4>运行上限</h4><span>限制失败成本、返工与会话时长</span></header>
+              <div className="sa-policy-numbers">
+                {POLICY_NUMBERS.map(item => (
+                  <label key={item.key} className="sa-policy-number">
+                    <span>{item.label}<em>{item.hint}</em></span>
+                    <input
+                      className="sa-input"
+                      type="number"
+                      min={item.min}
+                      max={item.max}
+                      value={Number(draft[item.key] ?? item.min)}
+                      onChange={event => patchNumber(item.key, Number(event.target.value))}
+                    />
+                  </label>
+                ))}
+              </div>
+            </section>
+
+            <section className="sa-policy-group">
+              <header><h4>并发与写入隔离</h4><span>只读展示 Host 当前强制边界</span></header>
+              <div className="sa-policy-runtime-facts">
+                <div><strong>{health?.workers ?? 0} / {maxConcurrentWorkers} Worker</strong><span>实际运行 / 全局上限</span></div>
+                <div><strong>队列 {health?.queue ?? 0}</strong><span>等待 Worker 槽位</span></div>
+                <div><strong>同项目写入未隔离</strong><span>并发时可能修改同一目录</span></div>
+                <div><strong>worktree 隔离未启用</strong><span>不能把任务分支当成独立工作目录</span></div>
+              </div>
+              <div className="sa-policy-concurrency-note">
+                <strong>当前唯一硬限制是 Host 全局 maxConcurrentWorkers={maxConcurrentWorkers}</strong>
+                <span>项目级 Worker 配额、同项目写锁与 worktree 隔离均未接入；写入隔离落地前不开放项目级多 Writer。</span>
+              </div>
+            </section>
+
+            <section className="sa-policy-group">
+              <header><h4>代码交付权限</h4><span>提交、推送与合并分开授权</span></header>
+              <div className="sa-policy-flags">
+                {POLICY_DELIVERY_FLAGS.map(item => (
+                  <label key={item.key} className="sa-policy-flag">
+                    <input type="checkbox" checked={Boolean(draft[item.key])} onChange={event => patchFlag(item.key, event.target.checked)} />
+                    <span><strong>{item.label}</strong><em>{item.hint}</em></span>
+                  </label>
+                ))}
+              </div>
+              <div className="sa-policy-capabilities">
+                <div><strong>{capabilities.autoPush ? '自动推送已接入' : '自动推送未接入'}</strong><span>保存策略不会触发推送；仍需明确权限与人工操作。</span></div>
+                <div><strong>{capabilities.autoMerge ? '自动合并已接入' : '自动合并未接入'}</strong><span>合并仍应由人工审批，不能由界面开关绕过。</span></div>
+              </div>
+            </section>
           </div>
-        </section>
+        ) : (!loading && !loadError && (
+          <div className="sa-policy-state"><strong>尚未读取到项目策略</strong><span>请重新读取后再修改，不能用空草稿覆盖项目设置。</span><button className="sa-btn small" onClick={onReload}>重新读取</button></div>
+        ))}
 
-        <section>
-          <h4>上限</h4>
-          <div className="sa-policy-numbers">
-            {POLICY_NUMBERS.map(item => (
-              <label key={item.key} className="sa-policy-number">
-                <span>{item.label}</span>
-                <input
-                  className="sa-input"
-                  type="number"
-                  min={item.min}
-                  max={item.max}
-                  value={draft[item.key] ?? policy?.[item.key] ?? item.min}
-                  onChange={event => patchNumber(item.key, Number(event.target.value))}
-                />
-              </label>
-            ))}
-          </div>
-        </section>
-
-        {error && <p className="sa-app-error">{error}</p>}
-        <div className="sa-modal-foot">
-          <button className="sa-btn" onClick={onClose} disabled={saving}>取消</button>
-          <button className="sa-btn primary" onClick={() => void save()} disabled={saving}>{saving ? '保存中…' : '保存策略'}</button>
-        </div>
+        {error && <p className="sa-policy-error" role="alert">{error}</p>}
+        {saved && <p className="sa-policy-saved" role="status">{policySaveNotice(saved)}</p>}
+        <footer className="sa-modal-foot sa-policy-foot">
+          <span className={dirty || unavailableReviews.length > 0 ? 'dirty' : ''}>
+            {unavailableReviews.length > 0
+              ? '存在不可生效配置，保存已阻止'
+              : saved ? '已保存，可继续调整' : dirty ? '有未保存修改' : '策略已同步'}
+          </span>
+          <button className="sa-btn" onClick={requestClose} disabled={saving}>取消</button>
+          <button className="sa-btn primary" onClick={() => void save()} disabled={saving || blocked || !dirty}>
+            {saving ? '保存中…' : '保存设置'}
+          </button>
+        </footer>
       </div>
     </div>
   )
@@ -770,7 +1149,7 @@ function PolicyDialog({ policy, onSave, onClose }: {
  */
 export function TaskActions({ task, act, hidePrimary, onLocate, onProvide, onOpenConversation, onOpenRecord }: {
   task: TaskWorkflow
-  act: (action: NextAction['kind']) => void
+  act: (action: NextAction['kind']) => Promise<string | undefined>
   hidePrimary?: boolean
   onLocate?: () => void
   onProvide: () => void
@@ -778,6 +1157,24 @@ export function TaskActions({ task, act, hidePrimary, onLocate, onProvide, onOpe
   onOpenRecord: () => void
 }) {
   const waiting = task.nextAction.kind === 'none' || task.nextAction.kind === 'wait'
+  // 主推进按钮要自己管住 pending 与失败原因：只靠任务状态变化复位，接口报错或超时会让按钮永远「处理中」。
+  const [pending, setPending] = useState(false)
+  const [failed, setFailed] = useState<string>()
+  const run = async (action: NextAction['kind']): Promise<void> => {
+    if (pending) return
+    setFailed(undefined)
+    setPending(true)
+    try {
+      const reason = await act(action)
+      if (reason) setFailed(reason)
+    } catch (error) {
+      setFailed(error instanceof Error ? error.message : String(error))
+    } finally {
+      setPending(false)
+    }
+  }
+  // 任务被推进后旧失败提示不再成立。
+  useEffect(() => { setFailed(undefined) }, [task.ticket.status, task.ticket.updatedAt, task.nextAction.kind])
   return (
     <div className="sa-trace-actions">
       <div className="sa-next-main">
@@ -791,10 +1188,10 @@ export function TaskActions({ task, act, hidePrimary, onLocate, onProvide, onOpe
         {!hidePrimary && (
           <button
             className={`sa-btn ${waiting ? '' : 'primary'}`}
-            disabled={waiting}
-            onClick={() => act(task.nextAction.kind)}
+            disabled={waiting || pending}
+            onClick={() => void run(task.nextAction.kind)}
           >
-            {task.nextAction.label}
+            {pending ? '处理中…' : ctaLabelForKind(task.nextAction.kind, task.nextAction.label)}
           </button>
         )}
         {['BLOCKED', 'FAILED'].includes(task.ticket.status) && (
@@ -803,6 +1200,12 @@ export function TaskActions({ task, act, hidePrimary, onLocate, onProvide, onOpe
         <button className="sa-btn" onClick={onOpenConversation}>看执行会话</button>
         <button className="sa-text-btn" onClick={onOpenRecord}>完整记录</button>
       </div>
+      {failed && (
+        <p className="sa-next-error" role="alert">
+          {failed}
+          <button className="sa-text-btn" onClick={() => void run(task.nextAction.kind)}>重试</button>
+        </p>
+      )}
       <p className="sa-next-hint">{task.nextAction.detail ?? advanceHint(task)}</p>
     </div>
   )
@@ -861,22 +1264,11 @@ export function nextStageNode(task: TaskWorkflow): WorkflowNode | undefined {
     && !['PASSED', 'CANCELLED'].includes(node.status))
 }
 
-/** 卡片主按钮写动作而不是状态词：点之前就知道会发生什么。 */
-function ctaLabel(task: TaskWorkflow): string {
-  switch (task.nextAction.kind) {
-    case 'review':
-    case 'approve': return '去验收'
-    case 'retry': return '重试'
-    case 'provide-context': return '补充上下文'
-    default: return task.nextAction.label
-  }
-}
-
 export function WorkflowTree({ task, onOpen, onSelect, onAct, onProvide }: {
   task: TaskWorkflow
   onOpen: (node: WorkflowNode) => void
   onSelect: () => void
-  onAct: (action: NextAction['kind']) => void
+  onAct: (action: NextAction['kind']) => Promise<string | undefined> | void
   onProvide: () => void
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -896,14 +1288,15 @@ export function WorkflowTree({ task, onOpen, onSelect, onAct, onProvide }: {
     ? members.filter(node => executed.includes(node) || node === next)
     : executed
   const hiddenCount = members.length - visible.length
-  const runNext = (): void => {
+  const runNext = async (): Promise<void> => {
     if (acting) return
     const kind = task.nextAction.kind
     // 只看不写的动作（验收、补充上下文）只是打开面板，不必进 pending。
     if (kind === 'provide-context') { onProvide(); return }
     if (kind === 'review' || kind === 'approve') { onAct(kind); return }
     setActing(true)
-    onAct(kind)
+    // 动作自己会返回失败文案；不管成败都在这里退出处理中，不能只等 task.updatedAt 变化。
+    try { await onAct(kind) } finally { setActing(false) }
   }
   useEffect(() => { setActing(false) }, [task.ticket.status, task.ticket.updatedAt, task.nextAction.kind])
   const [containerWidth, setContainerWidth] = useState(0)
@@ -992,7 +1385,7 @@ export function WorkflowTree({ task, onOpen, onSelect, onAct, onProvide }: {
         {visible.map((node, index) => {
           const status = statusClass(node.status)
           const pendingNext = next === node
-          const current = !pendingNext && !node.imported && node.stage === task.currentStage && node.status !== 'PASSED'
+          const current = !isTerminalTaskStatus(task.ticket.status) && !pendingNext && !node.imported && node.stage === task.currentStage && node.status !== 'PASSED'
           const stateText = node.imported ? '历史导入' : NODE_STATUS_LABEL[node.status] ?? node.status
           const activity = node.metrics
             ? `${node.metrics.messages} 消息 · ${node.metrics.toolCalls} 工具`
@@ -1042,8 +1435,8 @@ export function WorkflowTree({ task, onOpen, onSelect, onAct, onProvide }: {
                 <p className="sa-node-sub">{node.summary || (node.imported ? '已导入历史上下文。' : pendingNext ? '这一步还没开始。' : '执行中。')}</p>
                 {pendingNext && (
                   <div className="sa-node-cta">
-                    <button className="sa-btn primary" onClick={runNext} disabled={acting} title={task.nextAction.detail ?? undefined}>
-                      {acting ? '处理中…' : ctaLabel(task)}
+                    <button className="sa-btn primary" onClick={() => void runNext()} disabled={acting} title={task.nextAction.detail ?? undefined}>
+                      {acting ? '处理中…' : ctaLabelForKind(task.nextAction.kind, task.nextAction.label)}
                     </button>
                   </div>
                 )}

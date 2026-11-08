@@ -746,7 +746,8 @@ describe('domain navigation', () => {
     expect(on).toContain('<option value="required" selected="">需要开发</option>')
     expect(on).toContain('<option value="none">不需要开发</option>')
     // 选项收敛为短标签，两个选项的后果合并进一条说明行，不再把整句塞进下拉框。
-    expect(on).toContain('需要开发：需求启用后可并行进行开发和功能用例设计；不需要开发：只设计功能用例。')
+    // 文案以 docs/modules/workbench.md「研发模式选项标签收敛」为准：需求基线后先落技术方案，再进入功能用例。
+    expect(on).toContain('需要开发：需求基线后先落技术方案，再进入功能用例；不需要开发：直接做功能用例。')
     // 值没变就说明已经生效，避免同值重复提交。
     expect(on).toContain('已生效')
     // 关掉之后页面反映当前状态，仍可切回需要开发。

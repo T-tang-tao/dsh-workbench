@@ -14,7 +14,7 @@ import { z } from 'zod'
 import type { LedgerWriteResult } from '../shared/api.js'
 import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, IssuesSettingsWrite, IssuesSyncView, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.ts'
-import type { RequirementCreate, RequirementUpdate, EntityPatch, WritePreviewRequest, EntityValidationRequest, EntityWriteResult, WritePreviewResult } from '../shared/api.ts'
+import type { ModuleCreate, RequirementCreate, RequirementUpdate, EntityPatch, WritePreviewRequest, EntityValidationRequest, EntityWriteResult, WritePreviewResult } from '../shared/api.ts'
 import { command, collectArgs, runCommand } from './command.ts'
 import type { RuntimeConfig } from './command.ts'
 import { FeedbackWorkflows, feedbackWorkflowDomain, updateStage } from './feedback-workflow.ts'
@@ -638,6 +638,8 @@ export class TestWorkbench extends TypertRemoteService {
    * 台账写工具：唯一写入口是 Python 写协议（CAS + 幂等 + journal），Host 只转发、不直接读写台账文件。
    * write-preview 与 validate-entity 不落盘，用 mode=false 跳过项目写锁，但仍校验项目登记。
    */
+  @Remote('moduleCreate')
+  async moduleCreate(request:ModuleCreate):Promise<EntityWriteResult>{return entityWriteResult(await this.payload<Record<string,unknown>>('module-create',request.projectId,request as unknown as Record<string,unknown>))}
   @Remote('requirementCreate')
   async requirementCreate(request:RequirementCreate):Promise<EntityWriteResult>{return entityWriteResult(await this.payload<Record<string,unknown>>('requirement-create',request.projectId,request as unknown as Record<string,unknown>))}
   @Remote('requirementUpdate')

@@ -11,34 +11,27 @@
  *
  * 关键：仍然渲染 `.sa-node.next` 与 `.sa-node-cta button`，让 TaskActions.onLocate
  * 照常定位、聚焦主按钮；CTA 沿用 WorkflowTree 的 runNext 语义。
+ * 节点宽度 220px 且不超过容器可用宽度，高度随内容增长；整体进度只由阶段轨道表达，
+ * 卡片内不再放任务总体进度条，避免被误读为单个 Agent 的独立完成度。
  */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { NextActionKind, WorkflowNode } from '../../shared/api.ts'
 import type { FleetForest, FleetNode, FleetProps } from './fleetForest.ts'
-import { neighborhoodOf } from './fleetForest.ts'
-import { NODE_STATUS_LABEL, STAGE_LABEL, clock, duration, statusClass } from '../labels.ts'
+import { currentActorLabel, neighborhoodOf } from './fleetForest.ts'
+import { NODE_STATUS_LABEL, STAGE_LABEL, clock, ctaLabelForKind, duration, statusClass } from '../labels.ts'
 import { clip } from '../fold.ts'
 
 interface GraphProps extends FleetProps {
   forest: FleetForest
   onOpen: (node: WorkflowNode) => void
   onSelect: () => void
-  onAct: (action: NextActionKind) => void
+  /** 返回失败文案时在卡片内就地展示，成功或无需结果时返回 undefined。 */
+  onAct: (action: NextActionKind) => Promise<string | undefined> | void
   onProvide: () => void
 }
 
-const CARD_W = 172
-const CARD_H = 128
+const CARD_W = 220
 const HUES = ['var(--sa-accent)', 'var(--sa-ok)', 'var(--sa-warn)', 'var(--sa-line-strong)']
-
-/** 与 BoardPanel.tsx 私有 ctaLabel 同语义（那边不导出，这里就地复刻文案）。 */
-function ctaLabel(task: GraphProps['task']): string {
-  const kind = task.nextAction.kind
-  if (kind === 'review' || kind === 'approve') return '去验收'
-  if (kind === 'retry') return '重试'
-  if (kind === 'provide-context') return '补充上下文'
-  return task.nextAction.label
-}
 
 interface Member extends FleetNode { hue: string }
 interface Link {
@@ -48,13 +41,13 @@ interface Link {
   hue: string
   live: boolean
   imported: boolean
-  retry: boolean
 }
 
 export function AgentGraph(props: GraphProps) {
   const { task, forest, selectedNodeId, onFocus, onOpen, onSelect, onAct, onProvide } = props
   const [hovered, setHovered] = useState<string | null>(null)
   const [acting, setActing] = useState(false)
+  const [failed, setFailed] = useState<string | undefined>()
   const canvasRef = useRef<HTMLDivElement>(null)
   const rootRef = useRef<HTMLElement | null>(null)
   const cardRefs = useRef<Map<string, HTMLElement>>(new Map())
@@ -94,7 +87,6 @@ export function AgentGraph(props: GraphProps) {
           hue: m.hue,
           live: m.live,
           imported: m.imported || m.edgeKind === 'import',
-          retry: Boolean(m.retryOf),
         })
       }
       setLinks(prev => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next))
@@ -117,18 +109,23 @@ export function AgentGraph(props: GraphProps) {
     return total
   }, [focusId, chain, forest])
 
-  const runNext = (): void => {
+  const runNext = async (): Promise<void> => {
     const kind = task.nextAction.kind
     if (kind === 'provide-context') { onProvide(); return }
-    if (kind === 'review' || kind === 'approve') { onAct(kind); return }
+    setFailed(undefined)
+    if (kind === 'review' || kind === 'approve') { await onAct(kind); return }
     setActing(true)
-    onAct(kind)
+    try {
+      const error = await onAct(kind)
+      if (error) setFailed(error)
+    } catch (error) {
+      setFailed(error instanceof Error ? error.message : String(error))
+    } finally {
+      setActing(false)
+    }
   }
-  useEffect(() => { setActing(false) }, [task.updatedAt])
-
-  const pct = task.progress.total > 0
-    ? Math.round((task.progress.passed / task.progress.total) * 100)
-    : 0
+  // 任务状态变化（Host 推进或失败）时复位按钮态；只依赖 updatedAt 会让失败后按钮永远「处理中」。
+  useEffect(() => { setActing(false); setFailed(undefined) }, [task.updatedAt, task.nextAction.kind])
 
   const renderCard = (item: FleetNode, isRoot: boolean): React.ReactNode => {
     const tone = statusClass(item.node.status)
@@ -143,6 +140,11 @@ export function AgentGraph(props: GraphProps) {
     if (inChain) classes.push('fleet-in-chain')
     if (dimmed) classes.push('fleet-dimmed')
     const metrics = item.node.metrics
+    const statusText = NODE_STATUS_LABEL[item.node.status] ?? item.node.status
+    // 阶段卡只承担「阶段进度」；真实执行 / 审核 / 返工记录逐条列出（V08），
+    // 当前角色与阶段固定角色不一致时明确写「当前：审核」而不是改写阶段角色。
+    const attempts = item.node.attempts ?? []
+    const currentActor = currentActorLabel(item.node)
     return (
       <article
         key={item.nodeId}
@@ -152,11 +154,11 @@ export function AgentGraph(props: GraphProps) {
           else cardRefs.current.delete(item.nodeId)
         }}
         className={classes.join(' ')}
-        style={{ width: CARD_W, minHeight: CARD_H }}
+        style={{ width: CARD_W, maxWidth: '100%' }}
         role="button"
         tabIndex={0}
         aria-pressed={selected}
-        aria-label={`${item.node.roleLabel}${item.node.stage ? ` · ${STAGE_LABEL[item.node.stage]}` : ''}`}
+        aria-label={`${item.node.roleLabel}${item.node.stage ? ` · ${STAGE_LABEL[item.node.stage]}` : ''} · ${statusText}`}
         onMouseEnter={() => setHovered(item.nodeId)}
         onMouseLeave={() => setHovered(null)}
         onFocus={() => setHovered(item.nodeId)}
@@ -167,28 +169,43 @@ export function AgentGraph(props: GraphProps) {
           if (event.key === 'Escape') onFocus(null)
         }}
       >
-        <span className={`fleet-state-dot ${tone}`} aria-hidden="true" />
         <div className="fleet-node-top">
+          <span className={`fleet-state-dot ${tone}`} aria-hidden="true" />
           <span className="fleet-node-role">{item.node.roleLabel}</span>
+          <span className={`fleet-node-status ${tone}`}>{statusText}</span>
           {item.node.attempt ? <span className="fleet-node-attempt">第 {item.node.attempt} 次</span> : null}
           {item.imported ? <span className="fleet-node-badge">导</span> : null}
-          {item.retryOf ? <span className="fleet-node-badge">重试</span> : null}
+          {item.retryLabels.length > 0
+            ? <span className="fleet-node-badge" title={item.retryLabels.join(' / ')}>重试 ×{item.retryLabels.length}</span>
+            : null}
         </div>
-        <div className="sa-node-title">{clip(item.node.title, 36)}</div>
-        <div className="sa-node-sub">{clip(item.node.summary, 48) || (NODE_STATUS_LABEL[item.node.status] ?? item.node.status)}</div>
+        <div className="sa-node-title">{clip(item.node.title, 80) || item.node.roleLabel}</div>
+        <div className="sa-node-sub">{clip(item.node.summary, 120) || statusText}</div>
+        {currentActor ? (
+          <div className="fleet-node-actor">
+            当前：{currentActor}
+          </div>
+        ) : null}
+        {attempts.length > 1 ? (
+          <div className="fleet-node-attempts" title={attempts.map(item => `${item.roleLabel} ${item.agentName ?? item.agentId} ${NODE_STATUS_LABEL[item.status] ?? item.status}`).join(' / ')}>
+            记录：{clip(attempts.map(item => `${item.roleLabel} ${item.agentName ?? item.agentId}`).join(' · '), 120)}
+          </div>
+        ) : null}
         <div className="fleet-node-metrics">
-          <span>{metrics?.messages ?? 0} 消息</span>
-          <span>{metrics?.toolCalls ?? 0} 工具</span>
-          <span>{duration(metrics?.durationMs)}</span>
-        </div>
-        <div className="fleet-progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-          <span style={{ width: `${pct}%` }} />
+          {metrics ? (
+            <>
+              <span>{metrics.messages ?? 0} 消息</span>
+              <span>{metrics.toolCalls ?? 0} 工具</span>
+              <span>{duration(metrics.durationMs)}</span>
+            </>
+          ) : <span>暂无执行数据</span>}
         </div>
         {isNext && (
           <div className="sa-node-cta">
-            <button className="sa-btn primary" onClick={event => { event.stopPropagation(); runNext() }} disabled={acting}>
-              {acting ? '处理中…' : ctaLabel(task)}
+            <button className="sa-btn primary" onClick={event => { event.stopPropagation(); void runNext() }} disabled={acting}>
+              {acting ? '处理中…' : ctaLabelForKind(task.nextAction.kind, task.nextAction.label)}
             </button>
+            {failed && <p className="sa-node-error" role="alert">{failed}</p>}
           </div>
         )}
         <div className="fleet-node-actions">
@@ -212,7 +229,6 @@ export function AgentGraph(props: GraphProps) {
             const classes = ['fleet-edge']
             if (link.live) classes.push('fleet-edge-live')
             if (link.imported) classes.push('fleet-edge-imported')
-            if (link.retry) classes.push('fleet-edge-retry')
             if (chain.has(link.id)) classes.push('fleet-edge-in-chain')
             return (
               <path

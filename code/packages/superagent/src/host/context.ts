@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
 import type {
-  ContextRequirement, ContextStatus, EvalGate, ImportedStage, NextAction, StageName,
+  ContextRequirement, ContextStatus, EvalGate, ImportedStage, NextAction, ReviewDispatchMode, StageName,
   TaskContextView, TaskOrigin, TicketLink,
 } from '../shared/api.ts'
+import { reviewTargetFor } from './agents.ts'
+import { nextPendingStep } from './plan.ts'
 import type { TicketRecord } from './schema.ts'
 import type { WorkbenchAsset } from './workbench.ts'
 
@@ -155,15 +157,17 @@ const KIND_SUBJECT: Record<string, string> = {
 export function nextActionFor(
   ticket: TicketRecord,
   context: TaskContextView,
-  options: { pendingApprovals?: number; gate?: EvalGate } = {},
+  options: { pendingApprovals?: number; gate?: EvalGate; reviewMode?: ReviewDispatchMode } = {},
 ): NextAction {
   const stage = stageLabel(ticket.stage)
   const flow = `${ticket.kind === 'requirement' ? '研发流程' : ticket.kind === 'bug' ? '缺陷修复流程' : '分析流程'} · 当前阶段 ${stage}`
   const pending = options.pendingApprovals ?? 0
-  if (ticket.status === 'COMPLETED') return { kind: 'none', label: '已完成', detail: flow }
-  if (ticket.status === 'FAILED') return { kind: 'none', label: '已失败，需新建任务', detail: flow }
-  if (ticket.status === 'CANCELLED') return { kind: 'none', label: '已取消', detail: flow }
-  if (ticket.status === 'PAUSED') return { kind: 'continue', label: '恢复任务', detail: flow }
+  if (ticket.status === 'COMPLETED') return { kind: 'none', label: '已完成', detail: '任务已完成，阶段执行记录已保留' }
+  if (ticket.status === 'FAILED') return { kind: 'none', label: '已失败，需新建任务', detail: '任务已失败，需新建任务后继续' }
+  if (ticket.status === 'CANCELLED') return { kind: 'none', label: '已取消', detail: '任务已取消，已停止阶段不会再派发新执行' }
+  // PAUSED 只有一个合法动作：resumeTicket 把状态改回 READY。用 continue 会把看板
+  // 送进 continueTicket，而它只接受 READY，用户看到的是「不能继续」。
+  if (ticket.status === 'PAUSED') return { kind: 'resume', label: '恢复任务', detail: flow }
   if (ticket.status === 'BLOCKED') {
     if (!context.canContinue) {
       return {
@@ -177,12 +181,42 @@ export function nextActionFor(
   }
   if (ticket.status === 'REVIEW') {
     if (pending > 0) return { kind: 'approve', label: `等待审批（${pending}）`, detail: flow }
+    const nextStep = nextPendingStep(ticket)
+    if (nextStep?.role === 'review' && (ticket.queuedAt || ticket.reviewDispatchRequestedAt)) {
+      const targetKind = reviewTargetFor(nextStep.stage)
+      const subject = targetKind === 'code' ? '代码' : '需求'
+      return {
+        kind: 'wait',
+        label: `${subject}独立审核已排队`,
+        detail: '等待 Worker 槽位；启动审核不代表审核通过或最终验收',
+        targetKind,
+      }
+    }
     if (options.gate === 'PASS') {
       return { kind: 'review', label: `验收${KIND_SUBJECT[ticket.kind] ?? stage}`, detail: '验收通过后进入下一阶段' }
     }
     return { kind: 'retry', label: `重试${stage}`, detail: '最近一次 Eval 未通过' }
   }
   if (ticket.status === 'READY') {
+    const nextStep = nextPendingStep(ticket)
+    if (nextStep?.role === 'review' && options.reviewMode === 'manual') {
+      const targetKind = reviewTargetFor(nextStep.stage)
+      const subject = targetKind === 'code' ? '代码' : '需求'
+      if (ticket.queuedAt || ticket.reviewDispatchRequestedAt) {
+        return {
+          kind: 'wait',
+          label: `${subject}独立审核已排队`,
+          detail: '等待 Worker 槽位；启动审核不代表审核通过或最终验收',
+          targetKind,
+        }
+      }
+      return {
+        kind: 'start-review',
+        label: `启动${subject}独立审核`,
+        detail: '审核节点始终保留；启动只负责派发 Reviewer，不代表审核通过或最终验收',
+        targetKind,
+      }
+    }
     if (!context.canContinue) {
       return {
         kind: 'provide-context',

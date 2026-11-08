@@ -130,6 +130,12 @@ describe('O618 duplicate mapping patterns are refused instead of silently saved'
     expect(mappingPatternWarning([{ pattern: 'src/auth/**' }, { pattern: 'src/billing/**' }])).toBe('')
   })
 
+  it('refuses an entry whose pattern is blank', () => {
+    // 空白 pattern 不命中任何路径，却会把未映射文件清零，看起来像「都关联好了」。
+    expect(mappingPatternWarning([{ pattern: 'src/auth/**' }, { pattern: '  ' }])).toContain('影响映射第 2 条缺少 pattern')
+    expect(mappingPatternWarning([{ pattern: '' }])).toContain('影响映射第 1 条缺少 pattern')
+  })
+
   it('keeps the duplicate warning inside the mappings field of sourceDraftErrors', () => {
     const errors = sourceDraftErrors({
       source: { url: 'https://git.example.com/team/project.git', branch: 'main', credentialId: '', scheduleEnabled: false, scheduleTime: '09:00' },

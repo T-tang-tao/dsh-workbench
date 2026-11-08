@@ -207,3 +207,27 @@ def test_rejected_proposal_cannot_be_reopened(tmp_path):
     with pytest.raises(ValueError, match="已实施/已否决是终态"):
         update_proposal_status(project, created["proposal_id"], "accepted")
     assert list_proposals(project)[0]["status"] == "rejected"
+
+
+def test_create_rejects_unknown_linked_feedback(tmp_path):
+    """F09：关联反馈必须存在于台账，自由文本不能落库冒充反馈编号。"""
+
+    project = project_of(tmp_path)
+    (project / "docs" / "功能模块" / "feedback.yaml").write_text(
+        "feedback:\n"
+        "  - feedback_id: FB-001\n"
+        "    title: 导出太慢\n"
+        "    status: open\n"
+        "    revision: 1\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="关联反馈编号不存在"):
+        create_proposal(
+            project,
+            {"title": "拆分结算模块", "description": "订单与结算耦合过深", "linkedFeedbackIds": ["并发写入冲突时"]},
+        )
+    created = create_proposal(
+        project,
+        {"title": "拆分结算模块", "description": "订单与结算耦合过深", "linkedFeedbackIds": ["FB-001"]},
+    )
+    assert created["linked_feedback_ids"] == ["FB-001"]

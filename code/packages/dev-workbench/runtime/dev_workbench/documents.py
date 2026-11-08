@@ -46,7 +46,13 @@ def document_roots(context, errors: list[str]) -> list[Path]:
         raw = _text(module.get("docs"))
         if not raw:
             continue
-        path = ensure_within(project / raw, project, label="module.docs")
+        # 与 _module_index 一致：台账里历史遗留的越界 docs 不该让整页扫描报错。
+        # 写入口（create_module / write_ledger）已拦住新的越界值，这里只做容错兜底。
+        try:
+            path = ensure_within(project / raw, project, label="module.docs")
+        except ValueError:
+            errors.append(f"模块 docs 越界，已跳过: {raw}")
+            continue
         roots.add(path if path.is_dir() else path.parent)
     assets = context.manifest.get("assets") or {}
     declared = assets.get("designs", assets.get("functional_cases"))

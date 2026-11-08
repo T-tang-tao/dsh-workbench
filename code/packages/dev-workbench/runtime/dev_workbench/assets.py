@@ -117,7 +117,13 @@ def _design_files(context, declarations: list[dict[str, Any]], errors: list[str]
     for module in declarations:
         raw = text(module.get("docs"))
         if raw:
-            path = ensure_within(project / raw, project, label="module.docs")
+            # 写入口已拦住新的越界 docs；这里对台账历史遗留值容错，避免
+            # 单个模块声明越界就让资产扫描整体抛 ValueError。
+            try:
+                path = ensure_within(project / raw, project, label="module.docs")
+            except ValueError:
+                errors.append(f"模块 docs 越界，已跳过: {raw}")
+                continue
             roots.add(path if path.is_dir() else path.parent)
     assets = context.manifest.get("assets") or {}
     declared = assets.get("designs", assets.get("functional_cases"))

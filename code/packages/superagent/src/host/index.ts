@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '../shared/errors.ts'
 import type {
   AgentView, ApprovalView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView,
-  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, SavePromptsInput, StageName, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
+  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
 import { ChangeBus, hostHome, remoteEventSource } from './events.ts'
@@ -156,13 +156,13 @@ export class Superagent extends TypertRemoteService {
   }
 
   @Remote('setProjectPolicy')
-  async setProjectPolicy(projectId: string, patch: Partial<ProjectPolicy>): Promise<BoardView> {
-    return this.run(async () => this.service!.setProjectPolicy(projectId, patch))
+  async setProjectPolicy(projectId: string, patch: Partial<ProjectPolicy>, expectedRevision?: number): Promise<BoardView> {
+    return this.run(async () => this.service!.setProjectPolicy(projectId, patch, expectedRevision))
   }
 
   @Remote('setProjectAutonomy')
-  async setProjectAutonomy(projectId: string, autonomy: Autonomy): Promise<BoardView> {
-    return this.run(async () => this.service!.setProjectAutonomy(projectId, autonomy))
+  async setProjectAutonomy(projectId: string, autonomy: Autonomy, expectedRevision?: number): Promise<BoardView> {
+    return this.run(async () => this.service!.setProjectAutonomy(projectId, autonomy, expectedRevision))
   }
 
   @Remote('setTicketAutonomy')
@@ -243,6 +243,11 @@ export class Superagent extends TypertRemoteService {
   @Remote('retryTicket')
   async retryTicket(ticketId: string, mode: 'new-session' | 'reassign' | 'resume'): Promise<TicketView> {
     return this.run(async () => this.service!.retryTicket(ticketId, mode))
+  }
+
+  @Remote('startReview')
+  async startReview(ticketId: string, targetKind: ReviewTargetKind): Promise<TicketDetailView> {
+    return this.run(async () => this.service!.startReview(ticketId, targetKind))
   }
 
   @Remote('pauseTicket')

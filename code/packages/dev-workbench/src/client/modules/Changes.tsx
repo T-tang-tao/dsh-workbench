@@ -31,7 +31,11 @@ export function planRunOutcome(run?: PlanRun | null): { label: string; tone: Ton
 }
 /** 影响映射 pattern 必须唯一：重复条目会在保存时相互覆盖（O618）。返回空串表示通过。 */
 export function mappingPatternWarning(mappings: readonly { pattern?: string }[]): string {
-  const patterns = mappings.map(entry => (entry.pattern || '').trim()).filter(Boolean)
+  const trimmed = mappings.map(entry => (entry.pattern || '').trim())
+  const blankIndex = trimmed.findIndex(pattern => !pattern)
+  // 空白 pattern 不会命中任何路径，却会让「未映射文件」清零、掩盖真实影响范围，必须拒绝。
+  if (blankIndex >= 0) return `影响映射第 ${blankIndex + 1} 条缺少 pattern；每条映射都要写文件路径 pattern，例如 src/auth/**。`
+  const patterns = trimmed.filter(Boolean)
   const duplicate = patterns.find((pattern, index) => patterns.indexOf(pattern) !== index)
   return duplicate ? `影响映射存在重复 pattern：${duplicate}；请合并成一条后再保存。` : ''
 }

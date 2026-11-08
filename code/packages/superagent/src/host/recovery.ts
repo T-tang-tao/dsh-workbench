@@ -44,7 +44,8 @@ export function countActiveWorkers(
   return assignments.filter(item => (item.status === 'RUNNING' || item.status === 'DISPATCHING') && holding.has(item.ticketId)).length
 }
 
-export async function endStaleAssignments(store: RecoveryStore, now: string, ticketIds?: string[]): Promise<string[]> {  const interrupted: string[] = []
+export async function endStaleAssignments(store: RecoveryStore, now: string, ticketIds?: string[]): Promise<string[]> {
+  const interrupted: string[] = []
   const only = ticketIds ? new Set(ticketIds) : undefined
   for (const ticket of store.tickets()) {
     // A targeted release is used when a live Ticket gets blocked (approval gate):

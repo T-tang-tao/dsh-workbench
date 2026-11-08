@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Bot, FilePlus2, FilterX, ListChecks, Pencil, X } from 'lucide-react'
 import type { ModuleRow, ProposalRow } from '../../shared/api.js'
 import { keepWhileLoading } from '../devTasks.js'
-import { proposalTask, type ProposalKind } from '../proposalTasks.js'
+import { proposalTask, splitIds, unknownIds, type ProposalKind } from '../proposalTasks.js'
 import { matchesModule } from '../projections.js'
 import { ModuleSelect } from './ModuleSelect.js'
 import { Badge, Empty, Field, Filters, Loading, Pagination, Source, distinct, useAnchorReveal, type ModuleProps, type Tone } from '../ui.js'
@@ -74,7 +74,7 @@ export function Proposals({ store, state, onAgent }: ModuleProps) {
     <Filters filter={filter} onChange={patch => store.setViewFilter('proposals', patch)} modules={modules.map(row => row.id)} statuses={STATUS_OPTIONS.map(item => ({ value: item.value, label: item.label }))} placeholder="搜索方案标题、描述或实施计划" extra={<select aria-label="按方案类型筛选" value={filter.priority} onChange={event => store.setViewFilter('proposals', { priority: event.target.value })}><option value="">全部类型</option><option value="new-module">新增模块</option><option value="iterate">迭代现有模块</option></select>} />
     {!assets && busy ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配方案' : '暂无技术方案'} action={items.length ? <button onClick={() => store.setViewFilter('proposals', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写第一条方案</button>}>{items.length ? <p className="twb-muted">共 {items.length} 条方案，清空筛选条件可看到全部。</p> : undefined}</Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <ProposalItem key={item.id} item={item} onAgent={onAgent} onNotify={text => store.notify(text)} onUpdateStatus={(status) => store.updateProposalStatus(item.id, status)} onRevise={draft => store.reviseProposal(item.id, draft)} />)}</div>}
     <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />
-    {formOpen && <ProposalForm modules={modules} requirements={(assets?.requirements || []).map(row => row.id)} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createProposal(draft); if (saved) setFormOpen(false) }} onAgentSubmit={task => { onAgent(task); setFormOpen(false) }} />}
+    {formOpen && <ProposalForm modules={modules} requirements={(assets?.requirements || []).map(row => row.id)} feedback={(assets?.feedback || []).map(row => row.id)} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createProposal(draft); if (saved) setFormOpen(false) }} onAgentSubmit={task => { onAgent(task); setFormOpen(false) }} />}
   </section>
 }
 
@@ -207,9 +207,10 @@ function ProposalEditor({ item, onClose, onSubmit }: {
   </div></div>
 }
 
-function ProposalForm({ modules, requirements, onClose, onSubmit, onAgentSubmit }: {
+function ProposalForm({ modules, requirements, feedback, onClose, onSubmit, onAgentSubmit }: {
   modules: readonly ModuleRow[]
   requirements: readonly string[]
+  feedback: readonly string[]
   onClose: () => void
   onSubmit: (draft: { title: string; description: string; module?: string; kind?: string; linkedRequirementIds?: string[]; linkedFeedbackIds?: string[] }) => Promise<void>
   onAgentSubmit: (task: ReturnType<typeof proposalTask>) => void
@@ -225,11 +226,12 @@ function ProposalForm({ modules, requirements, onClose, onSubmit, onAgentSubmit 
   const element = useRef<HTMLDivElement>(null)
   const returnTo = useRef<HTMLElement | null>(typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null))
   useEffect(() => () => { returnTo.current?.focus() }, [])
-  const split = (value: string) => value.split(/[,，\s]+/).map(item => item.trim()).filter(Boolean)
-  // 关联需求必须真实存在：自由文本落库会破坏按需求聚合的可追溯性。
-  const knownRequirements = new Set(requirements)
-  const unknownRequirements = split(requirementIds).filter(id => !knownRequirements.has(id))
-  const ready = title.trim().length >= 4 && description.trim().length >= 10 && !unknownRequirements.length
+  const split = splitIds
+  // 关联需求/反馈必须真实存在：自由文本落库会破坏可追溯性，也会让方案依据出现凭空的「反馈 X」。
+  // 台账为空时 unknownIds 会跳过判存（与后端一致）：新建项目/可选反馈台账缺失仍可保存草稿。
+  const unknownRequirements = unknownIds(requirementIds, requirements)
+  const unknownFeedback = unknownIds(feedbackIds, feedback)
+  const ready = title.trim().length >= 4 && description.trim().length >= 10 && !unknownRequirements.length && !unknownFeedback.length
   const draft = () => ({ title: title.trim(), description: description.trim(), module: moduleId || undefined, kind, linkedRequirementIds: split(requirementIds), linkedFeedbackIds: split(feedbackIds) })
   const save = async () => { if (!ready || busy) return; setBusy(true); try { await onSubmit(draft()) } finally { setBusy(false) } }
   return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><div ref={element} className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label="写方案" onKeyDown={event => {
@@ -251,9 +253,9 @@ function ProposalForm({ modules, requirements, onClose, onSubmit, onAgentSubmit 
       </div>
       <div className="twb-form-grid">
         <Field title="关联需求编号（可选，逗号分隔，必须是台账里已有的需求）"><input aria-label="关联需求编号" aria-invalid={!!unknownRequirements.length || undefined} value={requirementIds} placeholder="DEV_WORKBENCH-REQ-001" onChange={event => setRequirementIds(event.target.value)} />{!!unknownRequirements.length && <small className="twb-tone-amber" role="alert">{`关联需求不存在：${unknownRequirements.join('、')}`}</small>}</Field>
-        <Field title="关联反馈编号（可选，逗号分隔）"><input aria-label="关联反馈编号" value={feedbackIds} placeholder="FB-20261023-001" onChange={event => setFeedbackIds(event.target.value)} /></Field>
+        <Field title="关联反馈编号（可选，逗号分隔，必须是台账里已有的反馈）"><input aria-label="关联反馈编号" aria-invalid={!!unknownFeedback.length || undefined} value={feedbackIds} placeholder="FB-20261023-001" onChange={event => setFeedbackIds(event.target.value)} />{!!unknownFeedback.length && <small className="twb-tone-amber" role="alert">{`关联反馈不存在：${unknownFeedback.join('、')}`}</small>}</Field>
       </div>
     </div>
-    <div className="twb-project-actions">{!ready && <span className="twb-muted" role="status">{title.trim().length < 4 ? '还差方案标题：至少 4 个字。' : '还差方案描述：至少 10 个字。'}</span>}<button onClick={onClose}>取消</button><button disabled={!ready || busy} onClick={save}>{busy ? '正在保存…' : '保存草稿'}</button><button className="twb-primary" disabled={!ready || busy} onClick={() => onAgentSubmit(proposalTask(draft()))}><Bot size={15} />交给 Agent 审阅</button></div>
+    <div className="twb-project-actions">{!ready && <span className="twb-muted" role="status">{title.trim().length < 4 ? '还差方案标题：至少 4 个字。' : description.trim().length < 10 ? '还差方案描述：至少 10 个字。' : unknownRequirements.length ? '请先修正关联需求编号。' : '请先修正关联反馈编号。'}</span>}<button onClick={onClose}>取消</button><button disabled={!ready || busy} onClick={save}>{busy ? '正在保存…' : '保存草稿'}</button><button className="twb-primary" disabled={!ready || busy} onClick={() => onAgentSubmit(proposalTask(draft()))}><Bot size={15} />交给 Agent 审阅</button></div>
   </div></div>
 }
