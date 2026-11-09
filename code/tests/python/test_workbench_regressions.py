@@ -29,6 +29,7 @@ sys.path[:0] = [str(RUNTIME), str(RUNTIME / "core")]
 
 from utils.result_builder import RunResult  # noqa: E402
 from workbench.catalog import _validate_id_format  # noqa: E402
+from workbench.ledger_io import DEFAULT_LEDGER_HEADER  # noqa: E402
 from workbench.project import PREFIX_RE, derive_prefix  # noqa: E402
 
 
@@ -142,6 +143,7 @@ def _workspace_with_requirement(tmp_path: Path, prefix: str) -> Path:
         encoding="utf-8",
     )
     (project / "docs" / "功能模块" / "requirements.yaml").write_text(
+        DEFAULT_LEDGER_HEADER + "\n"
         "requirements:\n"
         "  - requirement_id: XJ_OAMS-AUTH-001\n"
         "    title: SSO login\n"

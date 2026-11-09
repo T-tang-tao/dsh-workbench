@@ -13,6 +13,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from ledger_fixture import write_requirements
+
 RUNTIME = Path(__file__).resolve().parents[2] / "packages/dev-workbench/runtime"
 
 
@@ -40,7 +42,7 @@ def asset_project(tmp_path):
         "execution": {"test_entry": "testcases"}, "output": {"directory": "reports"},
         "assets": {"requirements": "docs/requirements.yaml", "cases": "testcases", "defects": "docs/custom/issues.yaml"},
     })
-    write_yaml(project / "docs/requirements.yaml", {
+    write_requirements(project / "docs/requirements.yaml", {
         "modules": [{"module_id": "auth", "name": "账号认证", "docs": "docs/功能模块/auth", "status": "active"}],
         "requirements": [
             {"requirement_id": "DEMO-AUTH-001", "title": "登录", "module_id": "auth", "risk": "high", "status": "active", "description": "合法账号可以登录", "source": "https://example.test/req/1", "acceptance_criteria": [{"ac_id": "DEMO-AUTH-001-AC-001", "text": "进入工作台", "status": "active"}]},
@@ -81,7 +83,7 @@ def _append_changes(asset_project, changes):
     path = asset_project[1] / "docs/requirements.yaml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     data["changes"] = changes
-    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    write_requirements(path, data)
 
 
 def test_assets_keeps_zero_coverage_warnings_inside_the_coverage_denominator(asset_project):
@@ -137,7 +139,7 @@ def _set_requirement_code_impact(asset_project, requirement_id, value):
     for row in data["requirements"]:
         if row["requirement_id"] == requirement_id:
             row["code_impact"] = value
-    write_yaml(path, data)
+    write_requirements(path, data)
 
 
 def test_assets_ignores_legacy_requirement_code_impact(asset_project):
@@ -320,7 +322,7 @@ def test_audit_without_declared_traceability_keeps_draft_out_of_the_denominator(
         "requirement_id": "DEMO-AUTH-003", "title": "未评审草稿", "module_id": "auth", "risk": "low",
         "status": "draft", "acceptance_criteria": [{"ac_id": "DEMO-AUTH-003-AC-001", "text": "待评审确认", "status": "draft"}],
     })
-    write_yaml(path, data)
+    write_requirements(path, data)
 
     report = audit(project)
 
@@ -376,7 +378,7 @@ def test_acceptance_criteria_denominator_counts_declared_ac_without_status_filte
     for requirement in data["requirements"]:
         for criterion in requirement.get("acceptance_criteria", []):
             criterion["status"] = "draft"
-    write_yaml(path, data)
+    write_requirements(path, data)
 
     view = asset_view(project_context(project))
     summary = view["summary"]

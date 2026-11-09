@@ -451,3 +451,121 @@ def test_ensure_loaded_discovers_new_entity_module(monkeypatch):
     registry.ensure_loaded()
 
     assert registry.get_entity("dummy_discovered").entity_name == "dummy_discovered"
+
+
+def test_write_rolls_back_when_header_comment_block_would_be_lost(project, monkeypatch):
+    """写后不变量：渲染结果丢了头部注释块就整次失败并回滚，绝不让它静默落盘。
+
+    事故原型：某个走 ``_dump_yaml`` 的旧写入副本把 requirements.yaml 的 29 行头注释
+    整块删掉，而 verify / audit / check-docs 全绿。这里把 dump 换成「不带头部」的实现，
+    验证 :func:`workbench.write_protocol.write_ledger` 的不变量会拦住它并恢复原文。
+    """
+
+    path = project / "docs/requirements.yaml"
+    header = "# 头注释：写工具必须原样保留本块\n#\n# 第二行也要在。\n"
+    path.write_text(header + "\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+
+    from workbench import write_protocol
+
+    real = write_protocol.dump_ledger_text
+    monkeypatch.setattr(write_protocol, "dump_ledger_text", lambda data, original=None: real(data, None))
+
+    with pytest.raises(wio.WriteError) as caught:
+        writes.create_requirement(project, {
+            "moduleId": "auth",
+            "title": "找回密码",
+            "priority": "P0",
+            "risk": "medium",
+            "description": "用户可以通过邮箱重置密码",
+            "acceptanceCriteria": ["给定已注册邮箱当提交重置申请则发送重置邮件"],
+        })
+
+    assert caught.value.code == "VALIDATION"
+    assert "头部注释块" in str(caught.value)
+    assert path.read_text(encoding="utf-8") == before
+    assert journal_rows(project) == []
+
+
+def test_every_registered_write_entry_blocks_header_loss(project, monkeypatch):
+    """反向用例：旧版 dump（不带 original）在除 requirement-create 外的入口同样被拦。
+
+    名单取自 ``dev_workbench.cli.WRITE_PROTOCOL_OPERATIONS``（真正注册的写入口），
+    这里覆盖其中会重写台账的三个：requirement-create / entity-patch / ledger-normalize。
+    每个入口都必须：抛 WriteError、原文逐字节不变、不写 journal。
+    """
+
+    from dev_workbench import cli as cli_module
+    from workbench import ledger_normalize, write_protocol
+
+    entries = ("requirement-create", "entity-patch", "ledger-normalize")
+    assert set(entries) <= cli_module.WRITE_PROTOCOL_OPERATIONS
+
+    for entry in entries:
+        path = project / "docs/requirements.yaml"
+        header = "# 头注释：写工具必须原样保留本块\n#\n# 第二行也要在。\n"
+        if not path.read_text(encoding="utf-8").startswith("# "):
+            path.write_text(header + "\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+        before = path.read_text(encoding="utf-8")
+
+        from workbench.ledger_io import _dump_yaml as unheaded_dump
+
+        old_dump = lambda data, original=None: unheaded_dump(data)  # noqa: E731
+        monkeypatch.setattr(write_protocol, "dump_ledger_text", old_dump)
+        monkeypatch.setattr(ledger_normalize, "dump_ledger_text", old_dump)
+        try:
+            with pytest.raises(wio.WriteError) as caught:
+                if entry == "requirement-create":
+                    writes.create_requirement(project, {
+                        "moduleId": "auth",
+                        "title": "找回密码",
+                        "priority": "P0",
+                        "risk": "medium",
+                        "description": "用户可以通过邮箱重置密码",
+                        "acceptanceCriteria": ["给定已注册邮箱当提交重置申请则发送重置邮件"],
+                    })
+                elif entry == "entity-patch":
+                    writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
+                                        changes={"title": "登出（改）"}, expected_revision=0)
+                else:
+                    writes.normalize_file(path, write=True)
+        finally:
+            monkeypatch.undo()
+
+        assert "注释块" in str(caught.value), entry
+        assert path.read_text(encoding="utf-8") == before, entry
+        assert journal_rows(project) == [], entry
+
+
+def test_audit_reports_a_missing_or_misshaped_ledger_header(project):
+    """只读审计：头注释块缺失/多一个空行/不以「# 」开头都报 error，合规时不报。"""
+
+    from workbench.catalog import audit
+
+    path = project / "docs/requirements.yaml"
+    body = path.read_text(encoding="utf-8")
+    assert any("文件头注释块" in message for message in audit(project)["errors"])
+
+    path.write_text("# 需求台账头\n# 第二行\n\n" + body, encoding="utf-8")
+    assert not any("文件头注释块" in message for message in audit(project)["errors"])
+
+    # 注释块与正文之间必须是恰好一个空行。
+    path.write_text("# 需求台账头\n# 第二行\n\n\n" + body, encoding="utf-8")
+    problem = [message for message in audit(project)["errors"] if "文件头注释块" in message]
+    assert problem and "空行" in problem[0]
+
+    # 首行裸「#」不算契约头块（块中间才允许裸 #）。
+    path.write_text("#\n# 第二行\n\n" + body, encoding="utf-8")
+    assert any("首行必须是" in message for message in audit(project)["errors"])
+
+
+def test_product_docs_entry_sees_the_missing_ledger_header(project):
+    """product-docs 入口同样可见这条错误（页面投影读的就是它）。"""
+
+    from dev_workbench.product_docs import product_doc_report
+    from runner.project import project_context
+
+    report = product_doc_report(project_context(project))
+
+    assert report["available"] is True
+    assert any("文件头注释块" in message for message in report["errors"])

@@ -13,7 +13,7 @@ import yaml
 
 from .entity_registry import get_entity
 from .io import WriteError, atomic_write_text, load_data
-from .ledger_io import _verify_written, _load_ledger, dump_ledger_text, header_comment_block
+from .ledger_io import _verify_written, _load_ledger, dump_ledger_text, header_comment_block, header_comment_block_kept
 from .lock import _project_for, write_lock
 
 
@@ -78,6 +78,12 @@ def normalize_ledger(project: Path | str, entity: str, *, actor: str = "agent:ds
     text_after = dump_ledger_text(data, text_before)
     changed = text_after != text_before
     if changed:
+        if not header_comment_block_kept(text_before, text_after):
+            raise WriteError(
+                "VALIDATION",
+                "归一化会丢掉文件头注释块，已拒绝写入",
+                {"entity": entity_name, "path": str(path)},
+            )
         # 归一化只允许改文本形态，不允许改语义：先把产物重新 parse 一遍比对，
         # 不等就拒绝写入（把"格式化"和"丢数据"彻底分开）。
         try:
@@ -155,6 +161,8 @@ def normalize_file(path: Path | str, *, write: bool = False) -> dict[str, Any]:
     comments_after = sum(1 for line in after_lines if line.lstrip().startswith("#"))
     written = False
     if write and changed:
+        if not header_comment_block_kept(text_before, text_after):
+            raise WriteError("VALIDATION", "归一化会丢掉文件头注释块，已拒绝写入", {"path": str(target)})
         # 只允许改文本形态：先重新 parse 产物，语义变了就拒绝写入。
         try:
             reparsed = yaml.safe_load(text_after)

@@ -446,3 +446,127 @@ def test_concurrent_cli_patches_only_one_succeeds(project):
     assert len(failures) == 1
     assert failures[0]["error"]["code"] in {"CONFLICT", "LOCKED"}
     assert len(journal_rows(project)) == 1
+
+
+# ---------------------------------------------------------------------------
+# 头部注释块（数据完整性回归：写入口丢头注释时，verify/audit 全绿也发现不了）
+# ---------------------------------------------------------------------------
+HEADER = (
+    "# 被测系统 = 工作台（本文件由写工具维护，勿手改）\n"
+    "#\n"
+    "# 结构：modules → changes → requirements → traceability\n"
+    "# 字段约定：status 取 draft / active / deferred。\n"
+)
+
+
+def with_header(project):
+    path = project / "docs/requirements.yaml"
+    text = path.read_text(encoding="utf-8")
+    assert not text.startswith("#")
+    path.write_text(HEADER + "\n" + text, encoding="utf-8")
+    return HEADER
+
+
+def assert_header_kept(text, header=HEADER):
+    """头部注释块逐字节保留，且仍是「头部 + 恰好一个空行 + 正文」。"""
+    assert text.startswith(header), text[:200]
+    rest = text[len(header):]
+    assert rest.startswith("\n"), repr(rest[:20])
+    assert not rest[1:].startswith("\n"), "头部与正文之间出现了多个空行"
+
+
+def test_cli_requirement_create_keeps_header_comment_block(project):
+    """dsh_dev_requirement_create 的 CLI 落盘入口：建 draft 后头注释块逐字节保留。"""
+    header = with_header(project)
+
+    result = call(project, "requirement-create", {
+        "moduleId": "auth",
+        "title": "找回密码",
+        "priority": "P0",
+        "risk": "medium",
+        "description": "用户可以通过邮箱重置密码",
+        "acceptanceCriteria": ["给定已注册邮箱当提交重置申请则发送重置邮件"],
+    })
+
+    assert result["ok"] is True
+    assert result["entityId"] == "DEMO-AUTH-003"
+    text = (project / "docs/requirements.yaml").read_text(encoding="utf-8")
+    assert_header_kept(text)
+    assert text.splitlines()[: len(header.splitlines())] == header.splitlines()
+    data = ledger(project)
+    assert [row["requirement_id"] for row in data["requirements"]][-1] == "DEMO-AUTH-003"
+    assert data["modules"][0]["module_id"] == "auth"
+
+
+def _write_operations():
+    """入口清单取自实际注册的写协议 operation 表，不手写一份会漂的清单。"""
+    if str(RUNTIME) not in sys.path:
+        sys.path.insert(0, str(RUNTIME))
+    from dev_workbench.cli import WRITE_PROTOCOL_OPERATIONS
+
+    return sorted(WRITE_PROTOCOL_OPERATIONS)
+
+
+WRITE_ENTRY_PAYLOADS = {
+    "entity-patch": {
+        "entity": "feedback",
+        "entityId": "FB-20260101-001",
+        "expectedRevision": 0,
+        "idempotencyKey": "header-keep-entity-patch",
+        "changes": {"status": "closed"},
+    },
+    "module-create": {"moduleId": "billing", "name": "计费", "docs": "docs/功能模块/billing"},
+    "requirement-create": {
+        "moduleId": "auth",
+        "title": "找回密码",
+        "priority": "P0",
+        "risk": "medium",
+        "description": "用户可以通过邮箱重置密码",
+        "acceptanceCriteria": ["给定已注册邮箱当提交重置申请则发送重置邮件"],
+    },
+    "requirement-update": {
+        "requirementId": "DEMO-AUTH-002",
+        "expectedRevision": 0,
+        "title": "登出（改）",
+        "addAcceptanceCriteria": ["给定未登录当点击登出则停留在登录页"],
+    },
+    "validate-entity": {"entity": "requirement", "entityId": "DEMO-AUTH-002"},
+    "write-preview": {"entity": "feedback", "entityId": "FB-20260101-001", "changes": {"status": "closed"}},
+}
+
+
+@pytest.mark.parametrize("operation", _write_operations())
+def test_registered_write_entries_keep_header_comment_block(project, operation):
+    """每个注册的写协议入口跑一遍：只要它重写台账，头部注释块必须原样还在。"""
+    header = with_header(project)
+    path = project / "docs/requirements.yaml"
+
+    if operation == "ledger-normalize":
+        base = [sys.executable, str(RUNTIME / "cli.py"), operation, "--workspace", str(project.parent.parent),
+                "--project", "demo", "--json", "--path", str(path)]
+        dry = subprocess.run(base, input="", text=True, encoding="utf-8", capture_output=True,
+                             env={**os.environ, "PYTHONUTF8": "1"}, timeout=120)
+        assert dry.returncode == 0, dry.stderr
+        assert_header_kept(path.read_text(encoding="utf-8"), header)
+        written = subprocess.run(base + ["--write"], input="", text=True, encoding="utf-8", capture_output=True,
+                                 env={**os.environ, "PYTHONUTF8": "1"}, timeout=120)
+        assert written.returncode == 0, written.stderr
+    else:
+        payload = WRITE_ENTRY_PAYLOADS[operation]
+        process = cli(project, operation, payload)
+        assert process.returncode == 0, process.stderr
+        assert process.stdout.strip(), process.stderr
+
+    assert_header_kept(path.read_text(encoding="utf-8"), header)
+
+
+def test_header_block_detection_survives_blank_line_and_hash_only_line():
+    """「头部注释 + 空行 + modules:」形态要稳：裸 ``#``、缩进注释、尾部空行都不打散。"""
+    from workbench.ledger_io import header_comment_block, header_comment_block_kept
+
+    text = "# a\n#\n#  缩进注释\n\nmodules: []\n"
+    assert header_comment_block(text) == "# a\n#\n#  缩进注释"
+    assert header_comment_block(text + "\n\n") == "# a\n#\n#  缩进注释"
+    assert header_comment_block_kept(text, "# a\n#\n#  缩进注释\n\nmodules: []\n") is True
+    assert header_comment_block_kept(text, "modules: []\n") is False
+    assert header_comment_block_kept(text, "# a\n\nmodules: []\n") is False

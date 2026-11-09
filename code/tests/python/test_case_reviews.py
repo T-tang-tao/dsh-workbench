@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from workbench import case_reviews
+from ledger_fixture import write_requirements
 
 RUNTIME = Path(__file__).resolve().parents[2] / "packages/dev-workbench/runtime"
 CLI = RUNTIME / "cli.py"
@@ -93,7 +94,7 @@ def project(tmp_path):
         "assets": {"requirements": "docs/requirements.yaml", "feedback": "docs/feedback.yaml",
                    "proposals": "docs/proposals.yaml", "defects": "docs/defects.yaml"},
     })
-    write_yaml(project / "docs/requirements.yaml", {
+    write_requirements(project / "docs/requirements.yaml", {
         "modules": [{"module_id": "auth", "name": "账号认证", "docs": "docs/功能模块/auth", "status": "active"}],
         "changes": [],
         "requirements": [{"requirement_id": "DEMO-AUTH-001", "title": "登录", "module_id": "auth",

@@ -20,6 +20,8 @@ from .entity_registry import entity_for_key, get_entity
 
 from .ledger_io import (
     dump_ledger_text,
+    header_comment_block,
+    header_comment_block_kept,
     _load_ledger,
     _match_row,
     _restore,
@@ -190,6 +192,12 @@ def write_ledger(
             text = dump_ledger_text(data, text_before)
             atomic_write_text(target, text)
             _verify_written(target, data)
+            if not header_comment_block_kept(text_before, text):
+                raise WriteError(
+                    "VALIDATION",
+                    "写入丢掉了台账头部注释块，已回滚",
+                    {"path": str(target), "header": header_comment_block(text_before)},
+                )
         except WriteError:
             _restore(target, text_before)
             raise

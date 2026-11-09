@@ -13,6 +13,7 @@ from .defects import defect_ledger_path
 from .feedback import feedback_ledger_path, normalize_feedback_status
 from .proposals import proposals_ledger_path
 from .io import load_data, write_json
+from .ledger_io import check_ledger_header
 from utils.case_schema import automation_status, canonical_case_id, validate_case
 from utils.project_cases import case_files
 
@@ -304,6 +305,14 @@ def _functional_case_ids(project: Path) -> set[str]:
 
 def audit(project: Path) -> dict[str, Any]:
     catalog = load_catalog(project)
+    # 文件头注释块是台账的书面契约（code/docs/data-model.md 5.5）：写协议的写后不变量
+    # 只管得到走写协议的写入；旧版运行时副本或协议外直接改文件会把整块注释丢掉，
+    # 只有这条只读审计能在机检里发现。
+    ledger_path = _catalog_requirements_path(catalog.project)
+    if ledger_path.is_file():
+        header_problem = check_ledger_header(ledger_path)
+        if header_problem:
+            catalog.errors.append(f"requirements.yaml 文件头注释块不合约定：{header_problem}")
     # `index` 用于 case 端引用存在性校验 + 提供 prefix。
     # `audit()` 的循环里仍要自己重建 req_by_id / ac_by_id,因为它要做
     # 格式校验、重复 ID、ac_id 配对等增量判断;不能复用 index.load() 的

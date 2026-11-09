@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .io import load_data, write_yaml
+from .ledger_io import DEFAULT_LEDGER_HEADER, dump_ledger_text
 
 # 本模块可被直接导入（不经 dev_workbench 包），因此自带运行时路径引导，
 # 与 dev_workbench/__init__.py 保持一致。
@@ -204,7 +205,13 @@ def init_project(template: Path | None, target: Path, project_id: str, name: str
         for field, value in (("requirements", {"modules": [], "requirements": []}), ("defects", {"defects": []}),
                              ("quality_gates", {}), ("pretest", {}), ("apis", {"apis": []}),
                              ("api_cases", {"apiCases": []}), ("scenarios", {"scenarios": []})):
-            write_yaml(target / manifest["assets"][field], value)
+            path = target / manifest["assets"][field]
+            if field == "requirements":
+                # 新台账必须带头注释块：audit 与 product-docs 都按这个契约定 FAIL 口径。
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(dump_ledger_text(value, DEFAULT_LEDGER_HEADER), encoding="utf-8")
+            else:
+                write_yaml(path, value)
         write_yaml(target / "test_data/env-test.yaml", {"http": {"base_url": "${TEST_API_BASE_URL}", "timeout": 10}})
         (target / "conftest.py").write_text(
             '"""The managed CLI supplies the bundled pytest support.\n\n'

@@ -22,6 +22,7 @@ import pytest
 import yaml
 
 from test_assets import asset_project, write_design, write_yaml  # noqa: F401  (fixtures/helpers reused)
+from ledger_fixture import write_requirements
 
 RUNTIME = Path(__file__).resolve().parents[2] / "packages/dev-workbench/runtime"
 
@@ -64,7 +65,7 @@ def cockpit_workspace(asset_project):
         "schema_version": 2, "project": {"id": "beta", "name": "Beta", "prefix": "BETA"},
         "execution": {"test_entry": "testcases"}, "output": {"directory": "reports"},
     })
-    write_yaml(beta / "docs/功能模块/requirements.yaml", {
+    write_requirements(beta / "docs/功能模块/requirements.yaml", {
         "modules": [{"module_id": "auth", "name": "账号认证", "docs": "docs/功能模块/auth", "status": "active"}],
         "requirements": [{
             "requirement_id": "BETA-AUTH-001", "title": "登录", "module_id": "auth", "risk": "high",

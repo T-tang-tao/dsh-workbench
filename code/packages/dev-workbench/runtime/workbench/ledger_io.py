@@ -68,6 +68,79 @@ def dump_ledger_text(data: Any, original: str | None = None) -> str:
     return f"{header}\n\n{rendered}" if header else rendered
 
 
+def header_comment_block_kept(original: str | None, rendered: str) -> bool:
+    """渲染结果是否原样以原文件头部注释块开头。
+
+    写入路径用它做「写后不变量」：原文有头部块而结果没有（或变了）就该整次失败，
+    而不是把注释悄悄丢掉。
+    """
+
+    expected = header_comment_block(original)
+    if not expected:
+        return True
+    return header_comment_block(rendered) == expected
+
+
+LEDGER_HEADER_BODY_KEYS = ("modules", "requirements")
+
+#: 新建台账写入的文件头注释块（写协议会原样保留；audit 会检查它没被丢掉）。
+DEFAULT_LEDGER_HEADER = (
+    "# 需求台账：由开发工作台维护，不要手工删除本注释块。\n"
+    "# 写协议（含旧版运行时副本）会把它原样保留；缺头注释块会被审计判为错误。\n"
+)
+
+
+def ledger_header_problem(
+    text: str | None, *, body_keys: tuple[str, ...] = LEDGER_HEADER_BODY_KEYS
+) -> str | None:
+    """检查「文件头注释块约定」，返回问题描述；合规返回 ``None``。
+
+    约定（requirements.yaml 必须满足，见 code/docs/data-model.md 5.5）：
+
+    * 第一行就是注释，且以 ``"# "`` 开头（裸 ``#`` 只允许出现在块中间做分隔）；
+    * 注释块之后恰好一个空行；
+    * 空行之后紧接台账正文（``modules:`` 或早期只有 ``requirements:`` 的形态）。
+
+    这条是只读审计：它既拦「协议外直接改文件」，也拦「旧版写入副本把整块注释丢掉」
+    这种部署漂移——两种情况写协议的写后不变量都看不到。
+    """
+
+    if text is None:
+        return "台账不存在，无法确认文件头注释块"
+    lines = text.splitlines()
+    if not lines:
+        return "台账为空，缺少文件头注释块"
+    if not lines[0].startswith("# "):
+        return "缺少文件头注释块（首行必须是「# …」注释）"
+    index = 0
+    while index < len(lines) and lines[index].lstrip().startswith("#"):
+        index += 1
+    if index >= len(lines) or lines[index].strip():
+        return "文件头注释块之后缺少一个空行"
+    expected = " 或 ".join(f"{key}:" for key in body_keys)
+    if index + 1 >= len(lines):
+        return f"文件头注释块之后缺少正文，期望 {expected}"
+    body = lines[index + 1]
+    if not body.strip():
+        return "文件头注释块与正文之间只能有一个空行（当前多了一个空行）"
+    if not body.strip().startswith(tuple(f"{key}:" for key in body_keys)):
+        return f"文件头注释块之后应紧接 {expected}，实际是「{body.strip()[:40]}」"
+    return None
+
+
+def check_ledger_header(
+    path: Path | str, *, body_keys: tuple[str, ...] = LEDGER_HEADER_BODY_KEYS
+) -> str | None:
+    """按路径读台账并检查文件头注释块约定；读不到文件也返回问题描述。"""
+
+    target = Path(path)
+    try:
+        text = target.read_text(encoding="utf-8")
+    except OSError as error:
+        return f"台账无法读取：{error}"
+    return ledger_header_problem(text, body_keys=body_keys)
+
+
 def _restore(path: Path, text_before: str | None) -> None:
     try:
         if text_before is None:

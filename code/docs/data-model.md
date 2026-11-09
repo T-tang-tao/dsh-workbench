@@ -273,7 +273,8 @@ workspace/
 
 1. 注册自定义 representer：含换行的字符串一律输出 `style='|'`；
 2. 首次启用新写入路径时，单独做一次「无逻辑变更的归一化提交」，与后续真实改动分开，避免 diff 噪声混进业务变更；
-3. 台账不再新增行内注释（需要说明的写进 `description` 或文档）。
+3. 台账不再新增行内注释（需要说明的写进 `description` 或文档）；
+4. 文件头注释块属于台账契约：首行必须是 `# ` 注释，注释块后恰好一个空行，空行后紧接 `modules:`（或早期只有 `requirements:` 的台账）。所有写入口经 `dump_ledger_text(data, original)` 保留原头块，写后不变量发现丢失即回滚；`audit` 与 `product-docs` 对缺失或畸形头块报 error，新建项目用 `DEFAULT_LEDGER_HEADER` 播种。
 
 ### 7.7 写后自检
 

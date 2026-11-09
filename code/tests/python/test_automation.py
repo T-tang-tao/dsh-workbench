@@ -113,10 +113,13 @@ def test_visual_assets_collect_execute_extract_and_keep_exact_evidence(assets, s
         "extractsJson": "{}", "assertionsJson": '[{"expr":"body.ok","op":"eq","value":true}]'}], "cleanupSteps": []})
     from workbench.catalog import audit
     from workbench.defects import defect_ledger_path
+    from workbench.ledger_io import DEFAULT_LEDGER_HEADER
     from dev_workbench.assets import asset_view
     requirement_path = assets[1] / "governance/requirements.yaml"
     requirement_path.parent.mkdir()
-    requirement_path.write_text(yaml.safe_dump({"requirements": []}), encoding="utf-8")
+    requirement_path.write_text(
+        DEFAULT_LEDGER_HEADER + "\n" + yaml.safe_dump({"requirements": []}), encoding="utf-8"
+    )
     defect_path = defect_ledger_path(assets[1])
     defect_path.parent.mkdir(parents=True)
     defect_path.write_text(yaml.safe_dump({"defects": [{

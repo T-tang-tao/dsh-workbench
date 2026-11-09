@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+from ledger_fixture import write_requirements
+
 
 def build_workspace(root: Path, base_url: str = "http://127.0.0.1:18764") -> Path:
     root = root.resolve()
@@ -25,7 +27,7 @@ def build_workspace(root: Path, base_url: str = "http://127.0.0.1:18764") -> Pat
           "assets": {"requirements": "docs/requirements.yaml", "cases": "testcases", "defects": "test_data/defects.yaml", "quality_gates": "test_data/quality-gates.yaml", "pretest": "test_data/pretest.yaml"}})
     for name in ("mock", "alternate"):
         write(project / f"test_data/env-{name}.yaml", {"http": {"base_url": base_url, "probe": {"path": "/health", "method": "GET", "expected_status": [200]}}, "label": name})
-    write(project / "docs/requirements.yaml", {"requirements": []})
+    write_requirements(project / "docs/requirements.yaml", {"requirements": []})
     write(project / "test_data/defects.yaml", {"defects": []})
     write(project / "test_data/quality-gates.yaml", {})
     write(project / "test_data/pretest.yaml", {})

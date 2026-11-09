@@ -17,6 +17,7 @@ import yaml
 from dev_workbench.assets import asset_view
 from dev_workbench.product_docs import product_doc_report
 from fixture_workspace import build_workspace
+from ledger_fixture import write_requirements
 from runner.project import resolve_project
 
 RUNTIME = Path(__file__).resolve().parents[2] / "packages/dev-workbench/runtime"
@@ -104,7 +105,7 @@ def workspace(tmp_path: Path) -> Path:
 
 def configure(workspace: Path, modules: list[dict], requirements: list[dict]) -> None:
     project = Path(workspace) / "project/demo"
-    write_yaml(project / "docs/requirements.yaml", {"modules": modules, "requirements": requirements, "changes": []})
+    write_requirements(project / "docs/requirements.yaml", {"modules": modules, "requirements": requirements, "changes": []})
 
 
 def write_doc(workspace: Path, text: str, directory: str = MODULE_DIR) -> Path:

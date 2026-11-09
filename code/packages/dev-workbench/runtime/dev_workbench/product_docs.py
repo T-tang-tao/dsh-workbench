@@ -47,6 +47,7 @@ import yaml
 from security.paths import ensure_within
 from workbench.catalog import _catalog_requirements_path
 from workbench.io import load_data
+from workbench.ledger_io import check_ledger_header
 
 REQUIRED_SECTIONS: tuple[str, ...] = (
     "背景与问题",
@@ -712,6 +713,11 @@ def product_doc_report(context: Any) -> dict[str, Any]:
     try:
         project = Path(context.project_dir).resolve()
         ledger = _ledger(context)
+        # 台账头注释块约定：写协议的写后不变量看不到「旧版运行时/协议外改文件」，
+        # 这条只读检查让 product-docs 入口也能看见（audit 里同一检查会让门禁 FAIL）。
+        header_problem = check_ledger_header(_catalog_requirements_path(project))
+        if header_problem:
+            report["errors"].append(f"requirements.yaml 文件头注释块不合约定：{header_problem}")
         declarations = [item for item in (ledger.get("modules") or []) if isinstance(item, Mapping)]
         rows = [item for item in (ledger.get("requirements") or [])
                 if isinstance(item, Mapping) and _text(item.get("requirement_id"))]
