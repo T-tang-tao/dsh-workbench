@@ -23,6 +23,8 @@
 | [plans/2026-10-23-development-workflow-proposal-review.md](plans/2026-10-23-development-workflow-proposal-review.md) | 方案审阅与开发流程约束提案；规则已写进 `workbench.md`「方案审阅与开发流程约束」 | 已落地，见 git log（74c9971 起） |
 | [plans/2026-10-31-workflow-stage-gate.md](plans/2026-10-31-workflow-stage-gate.md) | 主流程 M1–M3 的阶段门方案（含「假如不需要开发」）；M1–M21 已按序交付 | 已落地，见 git log（0b89354、6fcab50、91d7586） |
 | [plans/2026-11-03-superagent-ui.md](plans/2026-11-03-superagent-ui.md) | SuperAgent 面板与工作流 UI 实施计划；页面契约已写进 `modules/superagent.md` §11 | 已落地，见 git log（2927cfc） |
+| [plans/2026-11-08-datagov-write-protocol-refactor.md](plans/2026-11-08-datagov-write-protocol-refactor.md) | 写协议结构化重构方案（writes.py 拆成 lock/journal/ledger_io/entity_registry/patch_ops/write_protocol/write_tools/patch_api + 门面）；§5 Phase A–E 已按序落地，异常与偏差见正文 §9 | 已实施，待人工提交后补 commit |
+| [plans/2026-11-08-superagent-team-runtime-config.md](plans/2026-11-08-superagent-team-runtime-config.md) | 团队运行设置实施计划：审核节点永久保留，仅允许自动派发或人工启动；固定只读 Reviewer；模型覆盖、项目并发、写隔离等未接入项不伪装成可用配置。静态验证、最新包安装与设置 UI 在线验收通过；取消终态投影已在线复验，固定审核派发/排队由历史 Ticket 验证，最新事件与异常链路待新 Ticket 闭环 | 已实施，待人工提交后补 commit |
 | [superagent-rd.md](superagent-rd.md) | 自主研发闭环（P0→P5）增补规格：审核 Agent、`reviews` 表、`decideNext`、Eval 审核门禁、项目策略均已实现；设计取舍并入 `modules/superagent.md` §16，兼容条款并入 §16.5 | 已落地，见 git log（2927cfc 起） |
 
 实施完成后，把对应条目的结论和吸收提交替换为实际结果；不预填未发生的提交号。

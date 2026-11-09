@@ -46,6 +46,8 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
   let service: SuperagentService
   let prompts: { sessionId: string; text: string }[]
   let identities: Map<string, { sessionId: string; ticketId: string; assignmentId: string; agentId: string; role: 'worker'; preset: string }>
+  let cancelled: string[]
+  let cancelFailure: Error | undefined
 
   function ticketOf(ticketId: string, overrides: Partial<TicketRecord> = {}): TicketRecord {
     const stages: StageRecord[] = STAGES.map((name, index) => ({
@@ -115,6 +117,8 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     store = new Store(memoryDomain() as never)
     identities = new Map()
     prompts = []
+    cancelled = []
+    cancelFailure = undefined
     for (const agent of AGENT_SEEDS) await store.putAgent(agent)
     policy = new PolicyEngine(store, { ...DEFAULT_CONFIG })
 
@@ -122,7 +126,10 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
       attachExisting: async () => false,
       ensureSession: async (options: { sessionId: string }) => ({ id: options.sessionId }),
       prompt: async (sessionId: string, text: string) => { prompts.push({ sessionId, text }) },
-      cancel: async () => undefined,
+      cancel: async (sessionId: string) => {
+        cancelled.push(sessionId)
+        if (cancelFailure) throw cancelFailure
+      },
     } as unknown as Runtime
 
     const project = { id: 'demo', name: 'Demo', projectRoot: root }
@@ -187,6 +194,167 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     expect(['ASSIGNED', 'IN_PROGRESS']).toContain(started.status)
     expect(prompts.some(item => item.sessionId.startsWith('sa-worker-SA-Q1'))).toBe(true)
     expect(store.events('SA-Q1').some(item => item.type === 'assignment.started')).toBe(true)
+  })
+
+  it('执行超时后结束记录、阻塞 Ticket、取消 Session 并让队列补位', async () => {
+    await store.putTicket(ticketOf('SA-TIMEOUT', {
+      status: 'IN_PROGRESS', activeAssignmentId: 'asg-timeout', attempt: 1,
+    }))
+    await store.putAssignment({
+      ...assignmentOf('SA-TIMEOUT', 'asg-timeout', 'sa-worker-timeout'),
+      startedAt: '2026-11-05T00:00:00.000Z',
+      deadlineAt: '2026-11-05T00:15:00.000Z',
+    })
+    await store.putSession(sessionOf('SA-TIMEOUT', 'asg-timeout', 'sa-worker-timeout'))
+    await store.putTicket(ticketOf('SA-NEXT'))
+    const queued = await service.startTicket('SA-NEXT')
+    expect(queued.queuedAt).toBeTruthy()
+
+    await (service as unknown as { expireAssignments(now: Date): Promise<void> })
+      .expireAssignments(new Date('2026-11-05T00:16:00.000Z'))
+
+    expect(store.assignment('asg-timeout')).toMatchObject({ status: 'ENDED', endReason: 'TIMEOUT' })
+    expect(store.session('sa-worker-timeout')).toMatchObject({ status: 'TIMED_OUT' })
+    expect(store.ticket('SA-TIMEOUT')).toMatchObject({ status: 'BLOCKED' })
+    expect(store.ticket('SA-TIMEOUT')?.blockedReason).toContain('执行超时')
+    expect(store.events('SA-TIMEOUT').some(item => item.type === 'assignment.timed-out')).toBe(true)
+    expect(cancelled).toContain('sa-worker-timeout')
+    expect(store.ticket('SA-NEXT')?.queuedAt).toBeUndefined()
+    expect(['ASSIGNED', 'IN_PROGRESS']).toContain(store.ticket('SA-NEXT')?.status)
+  })
+  it('未到期 Assignment 保持运行', async () => {
+    await store.putTicket(ticketOf('SA-NOT-DUE', {
+      status: 'IN_PROGRESS', activeAssignmentId: 'asg-not-due', attempt: 1,
+    }))
+    await store.putAssignment({
+      ...assignmentOf('SA-NOT-DUE', 'asg-not-due', 'sa-worker-not-due'),
+      deadlineAt: '2026-11-05T00:30:00.000Z',
+    })
+    await store.putSession(sessionOf('SA-NOT-DUE', 'asg-not-due', 'sa-worker-not-due'))
+
+    await (service as unknown as { expireAssignments(now: Date, drain?: boolean): Promise<void> })
+      .expireAssignments(new Date('2026-11-05T00:16:00.000Z'))
+
+    expect(store.assignment('asg-not-due')?.status).toBe('RUNNING')
+    expect(store.ticket('SA-NOT-DUE')?.status).toBe('IN_PROGRESS')
+  })
+
+  it('首次派发持久化按项目策略计算的 deadlineAt', async () => {
+    await service.setProjectPolicy('demo', { timeoutMinutes: 7 })
+    await store.putTicket(ticketOf('SA-DEADLINE'))
+
+    const before = Date.now()
+    await service.startTicket('SA-DEADLINE')
+    const assignment = store.assignments('SA-DEADLINE').at(-1)!
+    const deadline = Date.parse(assignment.deadlineAt ?? '')
+
+    expect(assignment.status).toBe('RUNNING')
+    expect(deadline).toBeGreaterThanOrEqual(before + 6 * 60_000)
+    expect(deadline).toBeLessThan(Date.now() + 8 * 60_000)
+  })
+
+  it('重启恢复时先识别超时，不把到期 Assignment 标成普通中断', async () => {
+    await store.putTicket(ticketOf('SA-EXPIRED-BOOT', {
+      status: 'IN_PROGRESS', activeAssignmentId: 'asg-expired-boot', attempt: 1,
+    }))
+    await store.putAssignment({
+      ...assignmentOf('SA-EXPIRED-BOOT', 'asg-expired-boot', 'sa-worker-expired-boot'),
+      deadlineAt: '2026-11-04T23:59:00.000Z',
+    })
+    await store.putSession(sessionOf('SA-EXPIRED-BOOT', 'asg-expired-boot', 'sa-worker-expired-boot'))
+
+    await (service as unknown as { recover(): Promise<void> }).recover()
+
+    expect(store.assignment('asg-expired-boot')).toMatchObject({ status: 'ENDED', endReason: 'TIMEOUT' })
+    expect(store.session('sa-worker-expired-boot')?.status).toBe('TIMED_OUT')
+    expect(store.ticket('SA-EXPIRED-BOOT')?.blockedReason).toContain('执行超时')
+  })
+
+  it('重试生成新的 deadlineAt 并清除旧终态', async () => {
+    await service.setProjectPolicy('demo', { timeoutMinutes: 7 })
+    await store.putTicket(ticketOf('SA-RETRY', { status: 'BLOCKED', attempt: 1, activeAssignmentId: 'asg-retry' }))
+    await store.putAssignment({
+      ...assignmentOf('SA-RETRY', 'asg-retry', 'sa-worker-retry'),
+      status: 'ENDED',
+      endReason: 'FAILED',
+      endedAt: '2026-11-05T00:10:00.000Z',
+      deadlineAt: '2026-11-05T00:10:00.000Z',
+    })
+
+    const before = Date.now()
+    await service.retryTicket('SA-RETRY', 'new-session')
+    const assignment = store.assignment('asg-retry')!
+    const deadline = Date.parse(assignment.deadlineAt ?? '')
+
+    expect(assignment).toMatchObject({ status: 'RUNNING' })
+    expect(assignment.endedAt).toBeUndefined()
+    expect(assignment.endReason).toBeUndefined()
+    expect(deadline).toBeGreaterThanOrEqual(before + 6 * 60_000)
+    expect(deadline).toBeLessThan(Date.now() + 8 * 60_000)
+  })
+
+  it('取消 Session 失败不阻塞超时终态', async () => {
+    cancelFailure = new Error('cancel unavailable')
+    await store.putTicket(ticketOf('SA-CANCEL-FAIL', {
+      status: 'IN_PROGRESS', activeAssignmentId: 'asg-cancel-fail', attempt: 1,
+    }))
+    await store.putAssignment({
+      ...assignmentOf('SA-CANCEL-FAIL', 'asg-cancel-fail', 'sa-worker-cancel-fail'),
+      deadlineAt: '2026-11-05T00:15:00.000Z',
+    })
+    await store.putSession(sessionOf('SA-CANCEL-FAIL', 'asg-cancel-fail', 'sa-worker-cancel-fail'))
+
+    await (service as unknown as { expireAssignments(now: Date): Promise<void> })
+      .expireAssignments(new Date('2026-11-05T00:16:00.000Z'))
+
+    expect(store.assignment('asg-cancel-fail')).toMatchObject({ status: 'ENDED', endReason: 'TIMEOUT' })
+    expect(store.ticket('SA-CANCEL-FAIL')?.status).toBe('BLOCKED')
+    expect(cancelled).toContain('sa-worker-cancel-fail')
+  })
+
+  it('重复扫描不会重复写超时事件', async () => {
+    await store.putTicket(ticketOf('SA-TWICE', {
+      status: 'IN_PROGRESS', activeAssignmentId: 'asg-twice', attempt: 1,
+    }))
+    await store.putAssignment({
+      ...assignmentOf('SA-TWICE', 'asg-twice', 'sa-worker-twice'),
+      deadlineAt: '2026-11-05T00:15:00.000Z',
+    })
+    await store.putSession(sessionOf('SA-TWICE', 'asg-twice', 'sa-worker-twice'))
+    const expire = (service as unknown as { expireAssignments(now: Date): Promise<void> }).expireAssignments.bind(service)
+    const now = new Date('2026-11-05T00:16:00.000Z')
+
+    await expire(now)
+    await expire(now)
+
+    expect(store.events('SA-TWICE').filter(item => item.type === 'assignment.timed-out')).toHaveLength(1)
+  })
+  it('Ticket 超时状态写失败时不派发下一排队任务', async () => {
+    await store.putTicket(ticketOf('SA-CLEANUP', {
+      status: 'IN_PROGRESS', activeAssignmentId: 'asg-cleanup', attempt: 1,
+    }))
+    await store.putAssignment({
+      ...assignmentOf('SA-CLEANUP', 'asg-cleanup', 'sa-worker-cleanup'),
+      startedAt: '2026-11-05T00:00:00.000Z',
+      deadlineAt: '2026-11-05T00:15:00.000Z',
+    })
+    await store.putSession(sessionOf('SA-CLEANUP', 'asg-cleanup', 'sa-worker-cleanup'))
+    await store.putTicket(ticketOf('SA-NEXT-FAIL'))
+    const queued = await service.startTicket('SA-NEXT-FAIL')
+    expect(queued.queuedAt).toBeTruthy()
+
+    const drain = vi.spyOn(service as unknown as { drainWorkerQueue(): Promise<void> }, 'drainWorkerQueue')
+    vi.spyOn(store, 'updateTicket').mockRejectedValueOnce(new Error('ticket write failed'))
+
+    await (service as unknown as { expireAssignments(now: Date): Promise<void> })
+      .expireAssignments(new Date('2026-11-05T00:16:00.000Z'))
+
+    expect(store.assignment('asg-cleanup')).toMatchObject({ status: 'ENDED', endReason: 'TIMEOUT' })
+    expect(store.session('sa-worker-cleanup')).toMatchObject({ status: 'TIMED_OUT' })
+    expect(store.events('SA-CLEANUP').some(item => item.type === 'ticket.timeout-cleanup-failed')).toBe(true)
+    expect(drain).not.toHaveBeenCalled()
+    expect(store.ticket('SA-NEXT-FAIL')?.queuedAt).toBeTruthy()
+    expect(store.assignments('SA-NEXT-FAIL')).toHaveLength(0)
   })
 
   it('重复 requestId 只产生一条 Report；状态失效后拒绝并留事件', async () => {

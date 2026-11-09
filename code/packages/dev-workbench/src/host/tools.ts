@@ -46,14 +46,14 @@ const descriptors:Record<string,ToolDescriptor>={
   audit:{name:'dsh_dev_audit_project',description:'输入projectId，审计需求、用例、缺陷引用及质量门禁。返回错误、警告和追踪诊断，定位覆盖缺口与无效引用。'},
   listFeedback:{name:'dsh_dev_get_feedback',description:'输入projectId读取项目 Issues 台账，含 Issue ID、标题、描述、模块、严重程度、状态、关联需求ID与创建日期。Issue 不是需求，不进入覆盖率分母。'},
   createFeedback:{name:'dsh_dev_create_feedback',description:'输入projectId、title、description及可选module、severity、source新建一条 Issue；标题与描述必填，严重程度默认medium，初始状态为open。'},
-  updateFeedback:{name:'dsh_dev_update_feedback',description:'输入projectId、feedbackId、status及可选linkedRequirementId更新 Issue 状态；status只取open/converted/closed，转成需求后置converted并回填关联需求ID。'},
+  updateFeedback:{name:'dsh_dev_update_feedback',description:'输入projectId、feedbackId、status及可选linkedRequirementId更新 Issue 状态；status只取open/converted/closed，转成需求后置converted并回填关联需求ID；可选 expectedRevision 做行级乐观锁（与当前 revision 不符返回 CONFLICT）；不传会直接覆盖并返回告警。'},
   issuesSettings:{name:'dsh_dev_issues_settings',description:'输入projectId读取项目级 GitHub Issues 同步设置（mode/intervalMinutes/labels/repository）与最近一次同步结果；仓库缺省由项目仓库信息推导，推不出时 repositorySource 为 missing。'},
   setIssuesSettings:{name:'dsh_dev_set_issues_settings',description:'输入projectId与可选mode(off/manual/auto)、intervalMinutes(5-1440)、labels、repository修改 Issues 同步设置；只保存配置，不触发同步、不建单、不改需求状态。'},
   syncIssues:{name:'dsh_dev_sync_issues',description:'输入projectId立即同步一次 GitHub Issues：用本机 gh 拉取 open Issues，以 github:<owner/repo>#<number> 去重后导入为 open 状态的 Issue 记录，已导入计入 skipped。失败原因原样返回；不自动转需求、不改需求状态。'},
   getFeedbackWorkflow:{name:'dsh_dev_get_feedback_workflow',description:'读取绑定当前 Agent 会话的工作流。request 包含 workspaceRoot 和当前 sessionId；不能读取其他会话。真实资产投影为权威。'},
   updateFeedbackWorkflow:{name:'dsh_dev_update_feedback_workflow',description:'更新当前 Agent 会话绑定的工作流。request 包含 workspaceRoot、projectId、expectedRevision、stage、draft、summary，可传 workflowId 或 feedbackId 校验身份；functionalCases 是独立人工用例阶段，不得代替人工审批。'},
   createDefect:{name:'dsh_dev_create_defect',description:'输入projectId、title、severity（low/medium/high）、expected、actual及可选moduleId、evidence、caseIds、requirementIds、runId新建缺陷；初始status为new，回归用例如留空不能关闭。'},
-  updateDefect:{name:'dsh_dev_update_defect_status',description:'输入projectId、defectId、status推进缺陷状态；只能沿new→open→fixed→verified→closed前进一步，resolved按fixed处理，closed为终态；关闭时可传regressionCaseIds，回归用例仍为空则拒绝。'},
+  updateDefect:{name:'dsh_dev_update_defect_status',description:'输入projectId、defectId、status推进缺陷状态；只能沿new→open→fixed→verified→closed前进一步，resolved按fixed处理，closed为终态；关闭时可传regressionCaseIds，回归用例仍为空则拒绝；可选 expectedRevision 做行级乐观锁（与当前 revision 不符返回 CONFLICT）；不传会直接覆盖并返回告警。'},
   collect:{name:'dsh_dev_collect_cases',description:'输入request，按projectId、env、suite、level和可选pytest关键词发现真实执行项。返回精确nodeid、参数化实例、caseId、跳过状态、收集时间与缓存命中；request.refresh=true强制重新收集，不执行测试或创建运行归档。'},
   preview:{name:'dsh_dev_preview_run',description:'输入完整RunRequest，预览实际Python解释器、入口及参数化命令，供终端复现。本工具不启动测试。'},
   start:{name:'dsh_dev_start_run',description:'使用RunRequest执行测试：selection为all、selected或rerun-failed；selected必须提供准确caseIds/nodeids，report选择json/html/allure。返回taskId与参数快照；启动不代表通过，随后读取task、logs和归档证据。每Host同时最多一个正式任务。'},
@@ -64,8 +64,14 @@ const descriptors:Record<string,ToolDescriptor>={
   logs:{name:'dsh_dev_get_logs',description:'输入taskId和字节cursor增量读取运行日志，返回text、nextCursor和done。后续请求沿用nextCursor，避免反复下载全部日志。'},
   listProposals:{name:'dsh_dev_get_proposals',description:'输入projectId读取方案审阅台账：标题、类型（新增模块/迭代）、状态、关联需求与反馈、实施计划与影响范围。方案不进入覆盖率分母。'},
   createProposal:{name:'dsh_dev_create_proposal',description:'输入projectId、title、description及可选module/kind/plan/impact/source/linkedRequirementIds/linkedFeedbackIds新建一条status: draft方案。只会新增草稿，不会修改active需求。'},
-  updateProposal:{name:'dsh_dev_update_proposal',description:'输入projectId、proposalId、status（draft/accepted/implemented/rejected）及可选linkedRequirementIds回填关联需求；方案状态流转不通知覆盖率或质量门禁。'},
+  updateProposal:{name:'dsh_dev_update_proposal',description:'输入projectId、proposalId、status（draft/accepted/implemented/rejected）及可选linkedRequirementIds回填关联需求；可选 expectedRevision 做行级乐观锁（与当前 revision 不符返回 CONFLICT）；不传会直接覆盖并返回告警。方案状态流转不通知覆盖率或质量门禁。'},
   reviseProposal:{name:'dsh_dev_revise_proposal',description:'输入projectId、proposalId及可选title/description/plan/impact修订方案正文，summary写修订说明；只在draft/accepted状态可用，implemented/rejected已冻结。module/kind/source与机器字段不可改，变化视为新方案。'},
+  moduleCreate:{name:'dsh_dev_module_create',description:'输入projectId、moduleId及可选name/docs/status声明一个功能模块，写入需求台账的modules段。新建项目或新模块的第一条需求必须先声明模块：没有声明时需求只能挂到未声明模块上，资产树与产品文档会缺节点。台账写入的唯一入口是这些写工具，禁止用write/edit直接改requirements.yaml。模块ID允许中文业务名与「父模块/子模块」形式；重复声明返回VALIDATION/duplicate。'},
+  requirementCreate:{name:'dsh_dev_requirement_create',description:'输入projectId、moduleId、title、priority、risk、description、acceptanceCriteria（字符串数组）新建一条draft需求并写入需求台账。可选requirementId显式指定ID（导入或回归用；ID已存在返回VALIDATION/duplicate），省略时由系统生成。台账写入的唯一入口是这些写工具，禁止用write/edit直接改requirements.yaml；新增条目一律status: draft，changes记录由写工具自动追加。返回新需求ID与revision；字段非法返回VALIDATION与detail.errors。'},
+  requirementUpdate:{name:'dsh_dev_requirement_update',description:'输入projectId、requirementId及可选expectedRevision/title/status/priority/risk/description或addAcceptanceCriteria（新增AC文案数组）按行级CAS改需求台账；可选idempotencyKey防重复写。expectedRevision可省略，但省略时业务层返回REVISION_REQUIRED（改status必须带）；与当前revision不一致返回CONFLICT，先调用dsh_dev_write_preview看最新内容再重试；FROZEN表示active需求的description与既有AC文本冻结（title/priority/risk/status仍可改）；status只允许draft/active/deferred之间的合法迁移。禁止用write/edit直接改requirements.yaml。'},
+  entityPatch:{name:'dsh_dev_entity_patch',description:'输入projectId、entity（requirement/feedback/proposal/defect）、entityId、changes（要改的字段对象，用JSON对象文本，例如{"title":"新标题","priority":"P1"}；键名与该实体字段一致）及可选expectedRevision/idempotencyKey/force，按实体改台账字段。expectedRevision可省略，但省略时业务层返回REVISION_REQUIRED；CONFLICT表示别人先改了，先调用dsh_dev_write_preview拿最新revision与差异再重试；FROZEN表示active需求正文不可改；相同idempotencyKey重试不会重复写。禁止用write/edit直接改台账文件。'},
+  writePreview:{name:'dsh_dev_write_preview',description:'输入projectId、entity、entityId、changes（JSON对象文本，同entity_patch）及可选expectedRevision，只读预演一次台账写入：返回wouldConflict、currentRevision、before/after和字段级diff，不落盘。CONFLICT后先用它确认最新内容，再把currentRevision当作expectedRevision重试写工具；正式写入前也可用它检查会改哪些字段。'},
+  validateEntity:{name:'dsh_dev_validate_entity',description:'输入projectId、entity及可选entityId与changes（JSON对象文本），只校验不落盘：返回ok与errors（每项含field/code/message）。新建实体或改字段前预检用；不通过时错误码VALIDATION，按errors里的字段路径修正后重试。'},
   artifact:{name:'dsh_dev_get_artifact',description:'输入projectId、runId及相对name读取单次运行证据，例如result.json、env-check.json或report.html。返回内容与类型；结合task/history核对归档完整性和失败原因。'},
 }
 /** 不暴露给 Agent 的端点：创建、登记、迁移与工作区清单写入必须走页面确认流程，令牌写入不得绕过确认；probeExecutable 只服务于页头「项目配置」保存前的解释器校验。每个远程端点要么有描述符，要么在此显式排除；漏掉任一项会让 registerTools 整体失败。 */
@@ -76,6 +82,8 @@ export function toolDescriptor(key:string):ToolDescriptor {
   if(!descriptor)throw new Error(`Test workbench tool mapping is missing for endpoint: ${key}`)
   return descriptor
 }
+import { renderToolResult } from './write-renderers.ts'
+export { renderToolResult }
 /** Generated codecs are also the native Tools' argument and output contracts. */
 export async function registerTools(ctx:Context,service:TestWorkbench,packageRoot:string):Promise<()=>void> {
   const generated=await import(pathToFileURL(join(packageRoot,'lib/typert.remote-client.js')).href) as {default:TypertRemoteInfo}
@@ -92,7 +100,7 @@ export async function registerTools(ctx:Context,service:TestWorkbench,packageRoo
     if(AGENT_EXCLUDED.has(key))continue
     const descriptor=toolDescriptor(key)
     const input=method.input({strict:true})
-    disposers.push(ctx.tools.register({...descriptor,parameters:input.jsonSchema as Record<string,unknown>,output:{schema:method.result.jsonSchema as JsonSchemaNode,render:(_args,value)=>[{type:'text',text:JSON.stringify(value,null,2)}]},async execute(args,exec){
+    disposers.push(ctx.tools.register({...descriptor,parameters:input.jsonSchema as Record<string,unknown>,output:{schema:method.result.jsonSchema as JsonSchemaNode,render:(_args,value)=>[{type:'text',text:renderToolResult(key,value)}]},async execute(args,exec){
       const parsed=input.create().parse(args) as Record<string,unknown>
       const values=method.parameters.map(p=>parsed[p.wire])
       if(method.cancellation)values.push(exec.signal)

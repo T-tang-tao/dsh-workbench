@@ -11,7 +11,11 @@ from typing import Any
 
 from security.paths import ensure_within
 
-from .io import load_data, write_yaml
+from .entity_registry import EntitySpec, check_enum, register, require_field
+from .io import load_data, utc_now
+# 直连实现模块而非 writes 门面：彻底断掉 writes→write_protocol→entity_registry→实体→writes 回边。
+from .lock import write_lock
+from .write_protocol import write_ledger
 
 
 # 方案台账默认落在 docs/功能模块/；其余目录是为历史项目保留的兼容回退。
@@ -58,6 +62,48 @@ def list_proposals(project: Path) -> list[dict[str, Any]]:
     return rows
 
 
+# 方案状态机：已实施/已否决是终态；撤销结论必须新建方案，避免「正文冻结但状态可解冻」。
+_PROPOSAL_TRANSITIONS: dict[str, set[str]] = {
+    "draft": {"accepted", "rejected", "implemented"},
+    "accepted": {"implemented", "rejected"},
+    # 已实施可以更正为已否决（历史结论纠错），但已否决/已实施都不能再「解冻」回已采纳。
+    "implemented": {"rejected"},
+    "rejected": set(),
+}
+
+
+def _known_requirement_ids(project: Path) -> set[str]:
+    from .requirements import list_requirements
+
+    return {str(row.get("requirement_id") or "").strip() for row in list_requirements(project)}
+
+
+def _check_requirement_ids(project: Path, ids: list[str]) -> None:
+    known = _known_requirement_ids(project)
+    # 台账还没有任何需求时无法判存（新建项目/测试骨架）：跳过存在性校验，不阻断方案草稿。
+    if not known:
+        return
+    unknown = [item for item in ids if item not in known]
+    if unknown:
+        raise ValueError(f"关联需求编号不存在：{'、'.join(unknown)}")
+
+
+def _known_feedback_ids(project: Path) -> set[str]:
+    from .feedback import list_feedback
+
+    return {str(row.get("feedback_id") or "").strip() for row in list_feedback(project)}
+
+
+def _check_feedback_ids(project: Path, ids: list[str]) -> None:
+    known = _known_feedback_ids(project)
+    # 反馈台账为空时无法判存（新建项目常见）：跳过存在性校验，不阻断方案草稿。
+    if not known:
+        return
+    unknown = [item for item in ids if item not in known]
+    if unknown:
+        raise ValueError(f"关联反馈编号不存在：{'、'.join(unknown)}")
+
+
 def _next_proposal_id(existing: list[dict[str, Any]]) -> str:
     prefix = f"PROP-{date.today().strftime('%Y%m%d')}-"
     sequence = 1
@@ -67,8 +113,15 @@ def _next_proposal_id(existing: list[dict[str, Any]]) -> str:
     return f"{prefix}{sequence:03d}"
 
 
-def create_proposal(project: Path, fields: dict[str, Any]) -> dict[str, Any]:
-    """新建一条方案，返回写入后的完整条目。"""
+def create_proposal(
+    project: Path,
+    fields: dict[str, Any],
+    *,
+    actor: str = "agent:dsh",
+    tool: str = "dsh_dev_create_proposal",
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
+    """新建一条方案，返回写入后的完整条目（原子写 + journal）。"""
     title = (fields.get("title") or "").strip()
     if not title:
         raise ValueError("方案标题不能为空")
@@ -78,30 +131,59 @@ def create_proposal(project: Path, fields: dict[str, Any]) -> dict[str, Any]:
     kind = fields.get("kind") or "iterate"
     if kind not in VALID_KINDS:
         raise ValueError(f"kind 必须是 new-module/iterate，收到 {kind}")
+    linked_requirements = _strings(fields.get("linkedRequirementIds"))
+    _check_requirement_ids(project, linked_requirements)
+    linked_feedback = _strings(fields.get("linkedFeedbackIds"))
+    _check_feedback_ids(project, linked_feedback)
     path = proposals_ledger_path(project)
-    data = load_data(path, {"proposals": []}) or {"proposals": []}
-    items = data.setdefault("proposals", [])
-    if not isinstance(items, list):
-        items = []
-        data["proposals"] = items
     today = date.today().isoformat()
-    proposal = {
-        "proposal_id": _next_proposal_id(items),
-        "title": title,
-        "description": description,
-        "module": (fields.get("module") or "").strip(),
-        "kind": kind,
-        "status": "draft",
-        "plan": (fields.get("plan") or "").strip(),
-        "impact": (fields.get("impact") or "").strip(),
-        "source": (fields.get("source") or "").strip(),
-        "linked_requirement_ids": _strings(fields.get("linkedRequirementIds")),
-        "linked_feedback_ids": _strings(fields.get("linkedFeedbackIds")),
-        "created": today,
-        "updated_at": today,
-    }
-    items.append(proposal)
-    write_yaml(path, data)
+    with write_lock(project):
+        data = load_data(path, {"proposals": []}) or {"proposals": []}
+        items = data.setdefault("proposals", [])
+        if not isinstance(items, list):
+            items = []
+            data["proposals"] = items
+        proposal = {
+            "proposal_id": _next_proposal_id(items),
+            "title": title,
+            "description": description,
+            "module": (fields.get("module") or "").strip(),
+            "kind": kind,
+            "status": "draft",
+            "plan": (fields.get("plan") or "").strip(),
+            "impact": (fields.get("impact") or "").strip(),
+            "source": (fields.get("source") or "").strip(),
+            "linked_requirement_ids": linked_requirements,
+            "linked_feedback_ids": linked_feedback,
+            "created": today,
+            "updated_at": today,
+            "revision": 1,
+            "updated": utc_now(),
+            "updated_by": actor,
+        }
+        items.append(proposal)
+        write_ledger(
+            path,
+            key="proposals",
+            rows=items,
+            actor=actor,
+            tool=tool,
+            idempotency_key=idempotency_key,
+            summary=f"新建方案 {proposal['proposal_id']}",
+            project=project,
+            entity="proposal",
+            entity_id=str(proposal["proposal_id"]),
+            op="create",
+            from_revision=0,
+            to_revision=1,
+            result={
+                "ok": True,
+                "entity": "proposal",
+                "entityId": str(proposal["proposal_id"]),
+                "revision": 1,
+                "row": proposal,
+            },
+        )
     return proposal
 
 
@@ -110,27 +192,65 @@ def update_proposal_status(
     proposal_id: str,
     status: str,
     linked_requirement_ids: list[str] | None = None,
+    *,
+    actor: str = "agent:dsh",
+    tool: str = "dsh_dev_update_proposal",
+    expected_revision: int | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """更新方案状态，可选回填关联需求 ID 列表；找不到时抛 KeyError。"""
+    from .io import WriteError
+
     if status not in VALID_STATUSES:
         raise ValueError(f"status 必须是 draft/accepted/implemented/rejected，收到 {status}")
     path = proposals_ledger_path(project)
-    data = load_data(path, {"proposals": []}) or {"proposals": []}
-    items = data.get("proposals") or []
-    if not isinstance(items, list):
-        raise KeyError(proposal_id)
-    target = None
-    for item in items:
-        if isinstance(item, dict) and str(item.get("proposal_id")) == proposal_id:
-            target = item
-            break
-    if target is None:
-        raise KeyError(proposal_id)
-    target["status"] = status
-    if linked_requirement_ids is not None:
-        target["linked_requirement_ids"] = _strings(linked_requirement_ids)
-    target["updated_at"] = datetime.now().astimezone().date().isoformat()
-    write_yaml(path, data)
+    with write_lock(project):
+        data = load_data(path, {"proposals": []}) or {"proposals": []}
+        items = data.get("proposals") or []
+        if not isinstance(items, list):
+            raise KeyError(proposal_id)
+        target = _find_proposal(items, proposal_id)
+        current_status = str(target.get("status") or "draft")
+        if status != current_status and status not in _PROPOSAL_TRANSITIONS.get(current_status, set()):
+            raise ValueError(f"方案状态不能从「{current_status}」改为「{status}」；已实施/已否决是终态，如需继续请新建方案")
+        if linked_requirement_ids is not None:
+            _check_requirement_ids(project, _strings(linked_requirement_ids))
+        current = _revision_of(target)
+        if expected_revision is not None and int(expected_revision) != current:
+            raise WriteError(
+                "CONFLICT",
+                f"revision 冲突：当前 {current}，请求 {expected_revision}",
+                {"currentRevision": current, "expectedRevision": int(expected_revision), "entityId": proposal_id},
+            )
+        target["status"] = status
+        if linked_requirement_ids is not None:
+            target["linked_requirement_ids"] = _strings(linked_requirement_ids)
+        target["updated_at"] = datetime.now().astimezone().date().isoformat()
+        target["revision"] = current + 1
+        target["updated"] = utc_now()
+        target["updated_by"] = actor
+        write_ledger(
+            path,
+            key="proposals",
+            rows=items,
+            actor=actor,
+            tool=tool,
+            idempotency_key=idempotency_key,
+            summary=f"方案 {proposal_id} 状态改为 {status}",
+            project=project,
+            entity="proposal",
+            entity_id=str(proposal_id),
+            op="status",
+            from_revision=current,
+            to_revision=current + 1,
+            result={
+                "ok": True,
+                "entity": "proposal",
+                "entityId": str(proposal_id),
+                "revision": current + 1,
+                "row": target,
+            },
+        )
     return target
 
 
@@ -141,11 +261,23 @@ def _find_proposal(items: list[Any], proposal_id: str) -> dict[str, Any]:
     raise KeyError(proposal_id)
 
 
+def _revision_of(row: dict[str, Any]) -> int:
+    try:
+        return int(row.get("revision") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def revise_proposal(
     project: Path,
     proposal_id: str,
     fields: dict[str, Any],
     summary: str = "",
+    *,
+    actor: str = "agent:dsh",
+    tool: str = "dsh_dev_revise_proposal",
+    expected_revision: int | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """修订方案正文（title/description/plan/impact），追加字段级修订记录。
 
@@ -153,40 +285,121 @@ def revise_proposal(
     拒绝写入，不制造空修订记录；title/description 修订后不能为空。
     """
     path = proposals_ledger_path(project)
-    data = load_data(path, {"proposals": []}) or {"proposals": []}
-    items = data.get("proposals") or []
-    if not isinstance(items, list):
-        raise KeyError(proposal_id)
-    target = _find_proposal(items, proposal_id)
-    status = str(target.get("status") or "")
-    if status not in EDITABLE_STATUSES:
-        raise ValueError(f"状态 {status or '未填写'} 的方案不可修订正文：只有 draft/accepted 可改")
-    changes: dict[str, str] = {}
-    for field in REVISABLE_FIELDS:
-        if field not in fields:
-            continue
-        raw = fields.get(field)
-        if not isinstance(raw, str):
-            raise ValueError(f"{field} 必须是字符串")
-        value = raw.strip()
-        if field in {"title", "description"} and not value:
-            raise ValueError(f"{field} 修订后不能为空")
-        if value != str(target.get(field) or "").strip():
-            changes[field] = value
-    if not changes:
-        raise ValueError("没有实际变化的可修订字段")
-    target.update(changes)
-    changed_fields = [field for field in REVISABLE_FIELDS if field in changes]
-    today = date.today().isoformat()
-    revisions = target.get("revisions")
-    if not isinstance(revisions, list):
-        revisions = []
-    revisions.append({
-        "at": today,
-        "fields": changed_fields,
-        "summary": summary.strip() or f"已更新 {'、'.join(changed_fields)}",
-    })
-    target["revisions"] = revisions
-    target["updated_at"] = today
-    write_yaml(path, data)
+    with write_lock(project):
+        from .io import WriteError
+
+        data = load_data(path, {"proposals": []}) or {"proposals": []}
+        items = data.get("proposals") or []
+        if not isinstance(items, list):
+            raise KeyError(proposal_id)
+        target = _find_proposal(items, proposal_id)
+        status = str(target.get("status") or "")
+        if expected_revision is not None:
+            current_revision = _revision_of(target)
+            if int(expected_revision) != current_revision:
+                raise WriteError(
+                    "CONFLICT",
+                    f"revision 冲突：当前 {current_revision}，请求 {expected_revision}",
+                    {"currentRevision": current_revision, "expectedRevision": int(expected_revision), "entityId": proposal_id},
+                )
+        if status not in EDITABLE_STATUSES:
+            raise ValueError(f"状态 {status or '未填写'} 的方案不可修订正文：只有 draft/accepted 可改")
+        changes: dict[str, str] = {}
+        for field in REVISABLE_FIELDS:
+            if field not in fields:
+                continue
+            raw = fields.get(field)
+            if not isinstance(raw, str):
+                raise ValueError(f"{field} 必须是字符串")
+            value = raw.strip()
+            if field in {"title", "description"} and not value:
+                raise ValueError(f"{field} 修订后不能为空")
+            if value != str(target.get(field) or "").strip():
+                changes[field] = value
+        if not changes:
+            raise ValueError("没有实际变化的可修订字段")
+        target.update(changes)
+        changed_fields = [field for field in REVISABLE_FIELDS if field in changes]
+        today = date.today().isoformat()
+        revisions = target.get("revisions")
+        if not isinstance(revisions, list):
+            revisions = []
+        revisions.append(
+            {
+                "at": today,
+                "fields": changed_fields,
+                "summary": summary.strip() or f"已更新 {'、'.join(changed_fields)}",
+            }
+        )
+        target["revisions"] = revisions
+        target["updated_at"] = today
+        current = _revision_of(target)
+        target["revision"] = current + 1
+        target["updated"] = utc_now()
+        target["updated_by"] = actor
+        write_ledger(
+            path,
+            key="proposals",
+            rows=items,
+            actor=actor,
+            tool=tool,
+            idempotency_key=idempotency_key,
+            summary=f"修订方案 {proposal_id}：{'、'.join(changed_fields)}",
+            project=project,
+            entity="proposal",
+            entity_id=str(proposal_id),
+            op="revise",
+            from_revision=current,
+            to_revision=current + 1,
+            result={
+                "ok": True,
+                "entity": "proposal",
+                "entityId": str(proposal_id),
+                "revision": current + 1,
+                "row": target,
+            },
+        )
     return target
+
+
+class _ProposalEntity(EntitySpec):
+    """proposal 台账实体：字段白名单与行级校验。"""
+
+    entity_name = "proposal"
+    yaml_key = "proposals"
+    id_field = "proposal_id"
+    patch_fields = frozenset(
+        {
+            "title",
+            "description",
+            "kind",
+            "status",
+            "plan",
+            "impact",
+            "module",
+            "source",
+            "linked_requirement_ids",
+            "linked_feedback_ids",
+        }
+    )
+
+    def ledger_path(self, project: Path) -> Path:
+        return proposals_ledger_path(project)
+
+    def validate_row(
+        self,
+        row: dict[str, Any],
+        project: Path,
+        provided: set[str] | None = None,
+    ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+        errors: list[dict[str, str]] = []
+        warnings: list[dict[str, str]] = []
+        require_field(row, errors, "title", "title 不能为空", provided=provided)
+        if not str(row.get("description") or "").strip():
+            warnings.append({"field": "description", "code": "empty", "message": "description 为空"})
+        check_enum(row, errors, warnings, "kind", VALID_KINDS, provided=provided, allow_empty=True)
+        check_enum(row, errors, warnings, "status", VALID_STATUSES, provided=provided)
+        return errors, warnings
+
+
+PROPOSAL_ENTITY = register(_ProposalEntity())

@@ -1,7 +1,7 @@
 """Multi-project projections and explicit functional-case review sidecars."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from runner.artifacts import atomic_json
@@ -27,17 +27,34 @@ def reviews(context):
     return value
 
 
-def review_functional(context, case_ids, reviewed):
+def review_functional(context, case_ids, reviewed, actor="human:review"):
+    """把评审结论写回功能用例 CSV 的「评审状态」列（P1：CSV 是唯一真相源）。
+
+    历史 sidecar（`test_data/functional-reviews.json`）只作为缺列时的兜底，
+    不再由本函数写入；`assets` 会在 sidecar 仍存在时给出废弃告警。
+    """
     from dev_workbench.assets import asset_view
+    from workbench.case_reviews import apply_reviews
+    from workbench.io import atomic_write_text
+
     if not isinstance(reviewed, bool) or not isinstance(case_ids, list) or not case_ids or any(not isinstance(value, str) for value in case_ids):
         raise ValueError("caseIds and reviewed are required")
     view = asset_view(context)
-    known = {row["caseId"] for row in view["functionalCases"]}
-    if set(case_ids) - known:
+    known = {row["caseId"]: row["source"].rsplit(":", 1)[0] for row in view["functionalCases"]}
+    missing = set(case_ids) - set(known)
+    if missing:
         raise ValueError("Functional case IDs do not exist in this project")
-    value = reviews(context)
-    value.update({key: reviewed for key in case_ids})
-    atomic_json(review_path(context), value)
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    grouped: dict[str, dict[str, bool]] = {}
+    for case_id in case_ids:
+        grouped.setdefault(known[case_id], {})[case_id] = reviewed
+    for source, updates in grouped.items():
+        path = ensure_within(context.project_dir / source, context.project_dir, label="function cases")
+        with path.open(encoding="utf-8", newline="") as stream:
+            text = stream.read()
+        new_text, changed = apply_reviews(text, updates, actor=actor, date=today)
+        if changed:
+            atomic_write_text(path, new_text)
     return asset_view(context)
 
 

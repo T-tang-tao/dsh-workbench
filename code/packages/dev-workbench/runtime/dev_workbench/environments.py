@@ -17,11 +17,11 @@ from dev_workbench.projects import _id as project_id, project_lease
 
 def _id(value):
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", value):
-        raise ValueError("Environment ID must use letters, digits, underscore or hyphen")
+        raise ValueError("环境标识只能使用字母、数字、下划线或连字符，并以字母或数字开头（最长 80）")
     try:
         project_id(value)
     except ValueError as exc:
-        raise ValueError("Environment ID must avoid Windows reserved names") from exc
+        raise ValueError("环境标识不能使用 Windows 保留设备名（如 CON、NUL、AUX）") from exc
     return value
 
 
@@ -159,7 +159,7 @@ def mutate_environment(workspace, identity, payload):
         exists = environment in snapshot["files"]
         if operation in {"create", "copy"}:
             if any(key.casefold() == environment.casefold() for key in snapshot["files"]):
-                raise ValueError(f"Environment already exists: {environment}")
+                raise ValueError(f"环境已存在：{environment}")
         elif not exists:
             raise ValueError(f"Environment does not exist: {environment}")
 

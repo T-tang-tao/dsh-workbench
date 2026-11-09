@@ -55,7 +55,7 @@ export function Feedback({ store, state, onAgent }: ModuleProps) {
     <GitHubIssues projectId={state.filters.projectId} store={store} />
     <Filters filter={filter} onChange={patch => store.setViewFilter('feedback', patch)} modules={modules.map(row => row.id)} priorities={distinct(items.map(item => item.severity))} statuses={STATUS_OPTIONS.map(item => ({ value: item.value, label: item.label }))} />
     {/* 空态分两种：真没有 Issue 才给「记录第一条 Issue」；筛选后为空给出清空筛选的动作，与提示文案一致。 */}
-    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配 Issue' : '尚无 Issues'} action={items.length ? <button onClick={() => store.setViewFilter('feedback', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录第一条 Issue</button>}><p>{items.length ? '清空筛选条件查看全部 Issue。' : '记录问题、痛点或改进建议。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <FeedbackItem key={item.id} item={item} modules={state.assets?.modules || []} onAgent={onAgent} onUpdateStatus={(status, linkedRequirementId) => store.updateFeedbackStatus(item.id, status, linkedRequirementId)} />)}</div>}
+    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配 Issue' : '尚无 Issues'} action={items.length ? <button onClick={() => store.setViewFilter('feedback', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录第一条 Issue</button>}><p>{items.length ? '清空筛选条件查看全部 Issue。' : '记录问题、痛点或改进建议。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <FeedbackItem key={item.id} item={item} modules={state.assets?.modules || []} onAgent={onAgent} onUpdateStatus={(status, linkedRequirementId) => store.updateFeedbackStatus(item.id, status, linkedRequirementId)} onNotify={text => store.notify(text)} />)}</div>}
     {!!filtered.length && <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />}
     {formOpen && <FeedbackForm modules={modules} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createFeedback(draft); if (saved) setFormOpen(false) }} />}
   </section>
@@ -86,6 +86,8 @@ function GitHubIssues({ projectId, store }: { projectId: string; store: ModulePr
   const [busy, setBusy] = useState<'' | 'load' | 'save' | 'sync'>('')
   const [loadError, setLoadError] = useState('')
   const [actionError, setActionError] = useState('')
+  // 保存设置与立即同步共用同一个错误块：标题按最近一次动作区分，避免把校验失败说成同步失败。
+  const [lastAction, setLastAction] = useState<'save' | 'sync'>('sync')
   const [notice, setNotice] = useState('')
   useEffect(() => {
     if (!projectId) { setView(undefined); return }
@@ -103,7 +105,7 @@ function GitHubIssues({ projectId, store }: { projectId: string; store: ModulePr
   const save = async () => {
     if (busy) return
     if (!validInterval) { setActionError('自动同步间隔必须是 5–1440 之间的整数分钟。'); return }
-    setBusy('save'); setActionError(''); setNotice('')
+    setBusy('save'); setLastAction('save'); setActionError(''); setNotice('')
     try {
       const next = await value(store.api.setIssuesSettings({ projectId, mode, intervalMinutes: minutes, labels: labels.split(',').map(item => item.trim()).filter(Boolean), repository }))
       setView(next); setMode(next.settings.mode); setInterval(String(next.settings.intervalMinutes))
@@ -112,7 +114,7 @@ function GitHubIssues({ projectId, store }: { projectId: string; store: ModulePr
   }
   const sync = async () => {
     if (busy) return
-    setBusy('sync'); setActionError(''); setNotice('')
+    setBusy('sync'); setLastAction('sync'); setActionError(''); setNotice('')
     try {
       const next = await value(store.api.syncIssues(projectId))
       setView(next)
@@ -144,21 +146,24 @@ function GitHubIssues({ projectId, store }: { projectId: string; store: ModulePr
       {mode === 'auto' && <p className="twb-issues-github-meta">自动模式：每 {validInterval ? minutes : '?'} 分钟检查一次，失败记录原因并在下个间隔重试。</p>}
       {view?.lastError && <div className="twb-alert" role="alert"><strong>上次同步失败</strong><p>{view.lastError}</p></div>}
       {loadError && <p className="twb-tone-amber" role="alert">{loadError}</p>}
-      {actionError && <div className="twb-alert" role="alert"><strong>同步未完成</strong><p>{actionError}</p></div>}
+      {actionError && <div className="twb-alert" role="alert"><strong>{lastAction === 'save' ? '设置未保存' : '同步未完成'}</strong><p>{actionError}</p></div>}
       {notice && <p className="twb-tone-green" role="status">{notice}</p>}
     </>}
   </div>
 }
 
-function FeedbackItem({ item, modules, onAgent, onUpdateStatus }: { item: FeedbackRow; modules: readonly ModuleRow[]; onAgent: ModuleProps['onAgent']; onUpdateStatus: (status: string, linkedRequirementId?: string) => Promise<boolean> }) {
+function FeedbackItem({ item, modules, onAgent, onUpdateStatus, onNotify }: { item: FeedbackRow; modules: readonly ModuleRow[]; onAgent: ModuleProps['onAgent']; onUpdateStatus: (status: string, linkedRequirementId?: string) => Promise<boolean>; onNotify: (notice: string) => void }) {
   const status = normalizeStatus(item.status)
   const converted = status === 'converted'
   const canConvert = status === 'open' && !item.linkedRequirementId
   const [updating, setUpdating] = useState(false)
   // 状态不是勾选即生效：下拉只表达意向，点「保存状态」才写库，写库期间仍可取消。
   const [pendingStatus, setPendingStatus] = useState('')
+  // 转需求必须落到一条可追溯的需求：没有关联需求编号时不允许保存成 converted。
+  const [linked, setLinked] = useState(item.linkedRequirementId || '')
   const pending = pendingStatus && pendingStatus !== status ? pendingStatus : ''
-  const update = async (next: string) => { if (updating) return; setUpdating(true); try { const saved = await onUpdateStatus(next); if (saved) setPendingStatus('') } finally { setUpdating(false) } }
+  const missingRequirement = pending === 'converted' && !linked.trim()
+  const update = async (next: string) => { if (updating) return; setUpdating(true); try { const saved = await onUpdateStatus(next, next === 'converted' ? linked.trim() : undefined); if (saved) { setPendingStatus(''); onNotify(`Issue ${item.id} 状态已改为「${statusLabel(next)}」。`) } } finally { setUpdating(false) } }
   return <details className="twb-object" data-anchor-id={item.id} tabIndex={-1}><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}{item.created ? ` · ${item.created}` : ''}</small></div>
     <div className="twb-flags"><Priority value={item.severity} fallback="未标严重度" /><Badge tone={converted ? 'blue' : status === 'closed' ? 'gray' : 'red'}>{statusLabel(item.status)}</Badge></div>
   </summary>
@@ -167,7 +172,7 @@ function FeedbackItem({ item, modules, onAgent, onUpdateStatus }: { item: Feedba
       <Source value={item.source} />
       {item.linkedRequirementId && <p className="twb-tone-blue">已转需求：<code>{item.linkedRequirementId}</code></p>}
       <div className="twb-object-actions">
-        <select aria-label={`选择 Issue ${item.id} 的新状态`} disabled={updating} value={pending || status} onChange={event => setPendingStatus(event.target.value)}>{STATUS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{pending && <><button className="twb-primary" disabled={updating} aria-label={`保存 Issue ${item.id} 状态`} onClick={() => { void update(pending) }}>保存状态</button><button disabled={updating} aria-label={`取消 Issue ${item.id} 状态修改`} onClick={() => setPendingStatus('')}>取消</button></>}{updating && <span role="status">正在保存…</span>}
+        <select aria-label={`选择 Issue ${item.id} 的新状态`} disabled={updating} value={pending || status} onChange={event => setPendingStatus(event.target.value)}>{STATUS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{pending === 'converted' && <input aria-label={`Issue ${item.id} 关联需求编号`} aria-invalid={missingRequirement || undefined} value={linked} placeholder="关联需求编号，例如 DEMO_SHOP-ORDERS-001" onChange={event => setLinked(event.target.value)} />}{pending && <><button className="twb-primary" disabled={updating || missingRequirement} aria-label={`保存 Issue ${item.id} 状态`} onClick={() => { void update(pending) }}>保存状态</button><button disabled={updating} aria-label={`取消 Issue ${item.id} 状态修改`} onClick={() => setPendingStatus('')}>取消</button></>}{missingRequirement && <span className="twb-tone-amber" role="alert">标记「已转需求」前请填写关联需求编号。</span>}{updating && <span role="status">正在保存…</span>}
         {canConvert && <button className="twb-primary" onClick={() => onAgent(requirementTask({
           mode: 'create',
           // 未分组 Issue 不猜模块：交给需求 Agent 时明确「模块未指定，先读模块索引并与用户确认归属」。

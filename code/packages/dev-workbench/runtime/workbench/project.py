@@ -207,11 +207,14 @@ def init_project(template: Path | None, target: Path, project_id: str, name: str
             write_yaml(target / manifest["assets"][field], value)
         write_yaml(target / "test_data/env-test.yaml", {"http": {"base_url": "${TEST_API_BASE_URL}", "timeout": 10}})
         (target / "conftest.py").write_text(
-            '"""The managed CLI supplies the bundled pytest support."""\n'
+            '"""The managed CLI supplies the bundled pytest support.\n\n'
+            '``utils.project_cases`` binds ``@pytest.mark.case_data(<yaml>)`` modules to\n'
+            '``business_case`` parameters. Without it the marker is inert: every YAML case\n'
+            'collapses into one pytest item and ``business_case`` is an unknown fixture.\n"""\n'
             'import os\nimport sys\nrunner_root = os.environ.get("TEST_RUNNER_ROOT")\n'
             'if not runner_root:\n    raise RuntimeError("Use dev-workbench managed collect/run")\n'
             'if runner_root not in sys.path:\n    sys.path.insert(0, runner_root)\n'
-            'pytest_plugins = ["core.conftest"]\n', encoding="utf-8")
+            'pytest_plugins = ["core.conftest", "utils.project_cases"]\n', encoding="utf-8")
     write_yaml(target / MANIFEST_NAME, manifest)
     return target / MANIFEST_NAME
 
@@ -310,10 +313,16 @@ def doctor(manifest_path: Path, *, env: str | None = None, probe: bool = False) 
     for check in readiness["checks"]:
         if not check["passed"]:
             errors.append(f"环境 {check['category']}: {check['name']}: {check['detail']}")
-    if readiness["status"] == "unverified":
-        warnings.append("环境配置静态检查通过，尚未执行 --probe 验证服务可达性")
+    if probe and readiness.get("probe_executed"):
+        # 探活已经执行：状态由探活结果决定，不能被 source.repo 等静态提醒拉回「待确认」。
+        # 可达 → PASS（除非静态检查本身有错误）；不可达 → FAIL，service 检查的 detail 已在 errors 里。
+        status = "FAIL" if errors or readiness.get("status") != "ready" else "PASS"
+    else:
+        if readiness["status"] == "unverified":
+            warnings.append("环境配置静态检查通过，尚未执行 --probe 验证服务可达性")
+        status = "FAIL" if errors else ("WARN" if warnings else "PASS")
     return {
-        "status": "FAIL" if errors else ("WARN" if warnings else "PASS"),
+        "status": status,
         "environment": readiness,
         "project": context.project_id,
         "manifest": str(context.manifest_path),

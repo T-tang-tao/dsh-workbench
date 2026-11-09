@@ -1,11 +1,25 @@
 import type {
-  EvalGate, NextAction, StageName, TaskContextView, TaskWorkflow, TicketLink, TicketView, WorkflowEdge,
-  WorkflowMetrics, WorkflowNode,
+  EvalGate, NextAction, StageName, TaskContextView, TaskWorkflow, TicketLink, TicketView, WorkflowAttempt,
+  WorkflowEdge, WorkflowMetrics, WorkflowNode, WorkflowStats,
 } from '../shared/api.ts'
 import type {
   AgentRecord, AssignmentRecord, DeliverableRecord, EventRecord, ReportRecord, SessionRecord, TicketRecord,
 } from './schema.ts'
 import { STAGE_ROLES, stageLabel } from './context.ts'
+
+/** Assignment 角色 → 中文名；与客户端 PLAN_ROLE_LABEL 同义，host 侧不复用客户端词表。 */
+const ASSIGNMENT_ROLE_LABEL: Record<string, string> = { execute: '执行', review: '审核', test: '测试', deliver: '交付' }
+
+/** 阶段节点摘要必须跟阶段终态一致，终态之后不能再显示「待开始」。 */
+export function workflowStageSummary(status: string): string {
+  if (status === 'RUNNING') return '执行中'
+  if (status === 'REVIEW') return '等待验收'
+  if (status === 'PASSED') return '已通过'
+  if (status === 'FAILED') return '执行失败'
+  if (status === 'CANCELLED') return '已取消'
+  if (status === 'SKIPPED') return '已跳过'
+  return '待开始'
+}
 
 export interface WorkflowInput {
   ticket: TicketRecord
@@ -80,15 +94,19 @@ export function buildTaskWorkflow(input: WorkflowInput): TaskWorkflow {
   const edges: WorkflowEdge[] = []
   const lastEvent = input.events.at(-1)
 
+  // 主控节点表达主控会话本身是否在跑，不复制 Ticket 状态：Ticket 的 ASSIGNED / IN_PROGRESS
+  // 说的是 Worker 正在执行，写在主控卡上会让同一份执行出现两个「运行中」。
+  const orchestratorSessions = sessions.filter(session => session.agentId === 'agent-orchestrator')
+  const orchestratorLive = orchestratorSessions.some(session => session.status === 'STARTING' || session.status === 'RUNNING')
   const orchestrator: WorkflowNode = {
     nodeId: 'orchestrator',
     kind: 'orchestrator',
     role: 'orchestrator',
     roleLabel: '主代理',
-    status: ticket.status,
+    status: orchestratorLive ? 'RUNNING' : 'IDLE',
     title: '主控 Agent',
     summary: lastEvent?.message ?? '负责理解目标、拆解与分派',
-    metrics: metricsOf(sessions.filter(session => session.agentId === 'agent-orchestrator')),
+    metrics: metricsOf(orchestratorSessions),
     artifacts: [],
     canOpenSession: Boolean(input.ticket.projectId),
   }
@@ -107,6 +125,22 @@ export function buildTaskWorkflow(input: WorkflowInput): TaskWorkflow {
     const snapshot = imported.get(stage.name)
     const agent = assignment ? agents.get(assignment.agentId) : undefined
     const role = STAGE_ROLES[stage.name]
+    // 阶段节点只回答「推进到哪一阶段」；谁执行、谁审核、第几次尝试由 attempts 承载，
+    // 不再把最近一次 Assignment 的角色拼到阶段固定角色上（否则开发阶段会显示审核员）。
+    const attempts: WorkflowAttempt[] = stageAssignments.map(item => ({
+      assignmentId: item.assignmentId,
+      role: item.role,
+      roleLabel: item.role ? (ASSIGNMENT_ROLE_LABEL[item.role] ?? role.label) : role.label,
+      agentId: item.agentId,
+      agentName: agents.get(item.agentId)?.name,
+      sessionId: item.currentSessionId ?? item.sessionIds.at(-1),
+      status: item.status,
+      attempt: item.attempt,
+      startedAt: item.startedAt,
+      endedAt: item.endedAt,
+    }))
+    const executor = [...stageAssignments].reverse().find(item => !item.role || item.role === 'execute')
+    const executorAgent = executor ? agents.get(executor.agentId) : undefined
     const stageDeliverables = deliverables.filter(item =>
       assignments.some(candidate => candidate.assignmentId === item.assignmentId && candidate.stage === stage.name))
     const node: WorkflowNode = {
@@ -119,10 +153,12 @@ export function buildTaskWorkflow(input: WorkflowInput): TaskWorkflow {
       title: stageLabel(stage.name),
       summary: snapshot?.summary
         ?? latestReport?.summary
-        ?? (stage.status === 'RUNNING' ? '执行中' : stage.status === 'REVIEW' ? '等待验收' : '待开始'),
-      agentId: assignment?.agentId,
-      agentName: agent?.name,
+        ?? workflowStageSummary(stage.status),
+      agentId: executor?.agentId ?? assignment?.agentId,
+      agentName: executorAgent?.name ?? agent?.name,
       sessionId: assignment?.currentSessionId ?? assignmentSessions.at(-1)?.sessionId,
+      attempts: attempts.length > 0 ? attempts : undefined,
+      activeRoleLabel: attempts.at(-1)?.roleLabel,
       attempt: assignment?.attempt ?? (stage.name === ticket.stage ? ticket.attempt : undefined),
       imported: Boolean(snapshot),
       metrics: metricsOf(assignmentSessions),
@@ -156,6 +192,18 @@ export function buildTaskWorkflow(input: WorkflowInput): TaskWorkflow {
 
   const passed = ticket.stages.filter(item => item.status === 'PASSED').length
   const total = ticket.stages.length || 1
+  // 统计口径与节点数解耦：参与 Agent 看实际跑过的 Assignment（重试是同一节点再执行，不新增成员），
+  // 运行 Worker 只数真正占用槽位的 Assignment，主控会话不重复计入。
+  const stats: WorkflowStats = {
+    stagesPassed: passed,
+    stagesTotal: ticket.stages.length,
+    participantAgents: new Set(assignments.filter(item => item.status !== 'PENDING').map(item => item.agentId)).size,
+    // 历史 Ticket 可能在取消 / 失败后留下 RUNNING Assignment；终态以 Ticket 为准，
+    // 摘要条不能再把这些记录算成仍占槽位的 Worker。
+    runningWorkers: ['COMPLETED', 'FAILED', 'CANCELLED'].includes(ticket.status)
+      ? 0
+      : assignments.filter(item => item.status === 'RUNNING' || item.status === 'DISPATCHING').length,
+  }
   return {
     ticket: input.view,
     nodes,
@@ -166,6 +214,7 @@ export function buildTaskWorkflow(input: WorkflowInput): TaskWorkflow {
     nextAction,
     context,
     progress: { passed, total, percent: Math.round((passed / total) * 100) },
+    stats,
     pendingApprovals: input.pendingApprovals,
     lastEvent: lastEvent ? { at: lastEvent.at, type: lastEvent.type, message: lastEvent.message } : undefined,
     updatedAt: ticket.updatedAt,

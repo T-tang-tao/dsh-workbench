@@ -125,7 +125,8 @@ def test_cockpit_groups_every_open_ledger_row_into_todos(cockpit_workspace):
 
     feedback, defect, proposal, cases = beta_todos
     assert feedback["id"] == "FB-20261023-001"
-    assert (feedback["sourceLabel"], feedback["section"]) == ("问题反馈", "feedback")
+    # 页面在 2927cfc 由「问题反馈」改名为「Issues」，驾驶舱来源标签跟随页面名称。
+    assert (feedback["sourceLabel"], feedback["section"]) == ("Issues", "feedback")
     assert (feedback["priority"], feedback["at"], feedback["atLabel"]) == ("high", "2026-10-23", "创建")
 
     assert defect["id"] == "DFT-20261023-001"

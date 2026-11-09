@@ -1,4 +1,4 @@
-import type { StageName, TaskWorkflow, TicketStatus, WaitingOn } from '../shared/api.ts'
+import type { NextActionKind, StageName, TaskWorkflow, TicketStatus, WaitingOn } from '../shared/api.ts'
 
 /** 六阶段固定顺序：新建任务、阶段轨道与详情页共用同一份。 */
 export const STAGE_ORDER: StageName[] = ['analysis', 'requirements', 'design', 'development', 'testing', 'delivery']
@@ -22,6 +22,7 @@ export const WAITING_ON_LABEL: Record<WaitingOn, string> = {
 export const NODE_STATUS_LABEL: Record<string, string> = {
   PASSED: '已完成', IN_PROGRESS: '执行中', RUNNING: '执行中', READY: '待执行', BLOCKED: '阻塞',
   FAILED: '失败', PENDING: '未开始', IMPORTED: '历史导入', REVIEW: '待验收', CANCELLED: '已取消',
+  IDLE: '待命',
 }
 
 export const KIND_LABEL: Record<string, string> = {
@@ -54,7 +55,7 @@ export const REPORT_LABEL: Record<string, string> = {
 
 /** 计划步骤状态：与 host planStatusSchema 一一对应。 */
 export const PLAN_STATUS_LABEL: Record<string, string> = {
-  PENDING: '未开始', RUNNING: '执行中', PASSED: '已通过', FAILED: '未通过', SKIPPED: '已跳过',
+  PENDING: '未开始', RUNNING: '执行中', PASSED: '已通过', FAILED: '未通过', SKIPPED: '已跳过', CANCELLED: '已取消',
 }
 
 /** 计划步骤角色：执行步骤产出成果，审核步骤只读并给出结论。 */
@@ -65,6 +66,18 @@ export const PLAN_ROLE_LABEL: Record<string, string> = {
 /** 审核结果：三态与 host reviewResultSchema 一致，不改写业务含义。 */
 export const REVIEW_RESULT_LABEL: Record<string, string> = {
   PASS: '通过', NEEDS_FIX: '需修复', BLOCKED: '阻塞',
+}
+
+/** 主按钮先说清动作结果：启动审核、阶段验收与最终验收不是同一件事。 */
+export function ctaLabelForKind(kind: NextActionKind, fallback = '继续'): string {
+  switch (kind) {
+    case 'start-review': return '启动独立审核'
+    case 'review': return '查看阶段验收'
+    case 'approve': return '最终验收'
+    case 'retry': return '重试'
+    case 'provide-context': return '补充上下文'
+    default: return fallback
+  }
 }
 
 export const SEVERITY_LABEL: Record<string, string> = {

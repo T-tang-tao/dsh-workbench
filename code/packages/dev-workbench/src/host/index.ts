@@ -11,8 +11,10 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
+import type { LedgerWriteResult } from '../shared/api.js'
 import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, IssuesSettingsWrite, IssuesSyncView, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.ts'
+import type { ModuleCreate, RequirementCreate, RequirementUpdate, EntityPatch, WritePreviewRequest, EntityValidationRequest, EntityWriteResult, WritePreviewResult } from '../shared/api.ts'
 import { command, collectArgs, runCommand } from './command.ts'
 import type { RuntimeConfig } from './command.ts'
 import { FeedbackWorkflows, feedbackWorkflowDomain, updateStage } from './feedback-workflow.ts'
@@ -42,6 +44,33 @@ const tasksDomain=defineDomain({name:'dev_workbench',version:1,tables:{tasks:dom
 function errorOf(error:unknown):RemoteError<'dev-workbench/runtime'> {const message=error instanceof Error?error.message:String(error);return new RemoteError('dev-workbench/runtime',message,{message},{cause:error})}
 const messageOf=(error:unknown):string=>error instanceof Error?error.message:String(error)
 type QueryCleanupResult={ok:true}|{ok:false;error:unknown}
+/** 写工具的 CLI 以 exit 0 返回 `{"ok":false,"error":{...}}`：映射成结构化结果，失败不抛异常，error.code/message/detail 原样带出。 */
+function jsonTextOf(value:unknown):string|undefined {
+  return value===undefined?undefined:JSON.stringify(value)
+}
+/** changes 在 Remote 边界是 JSON 对象文本（递归 JSON 值无法渲染成 tool schema）；写协议只收对象。 */
+function changesOf(changes:string,label='changes'):Record<string,unknown> {
+  let parsed:unknown
+  try { parsed=JSON.parse(changes) } catch { throw new Error(`${label} 不是合法 JSON，请传 JSON 对象文本，例如 {"title":"新标题"}`) }
+  if (parsed===null||typeof parsed!=='object'||Array.isArray(parsed)) throw new Error(`${label} 必须是 JSON 对象文本，不能是数组、字符串或数字`)
+  return parsed as Record<string,unknown>
+}
+/** 工具输出必须是 lossless JSON：显式删除 undefined 键，否则 harness 报 `"..." must be a lossless JSON value`。 */
+function compact<T extends Record<string,unknown>>(value:T):T {
+  const out:Record<string,unknown>={}
+  for(const [key,item] of Object.entries(value)) if(item!==undefined) out[key]=item
+  return out as T
+}
+function writeError(raw:Record<string,unknown>):{errorCode?:string;errorMessage?:string;errorDetailJson?:string} {
+  const error=(raw.error??{}) as Record<string,unknown>
+  return compact({errorCode:typeof error.code==='string'?error.code:undefined,errorMessage:typeof error.message==='string'?error.message:undefined,errorDetailJson:jsonTextOf(error.detail)})
+}
+function entityWriteResult(raw:Record<string,unknown>):EntityWriteResult {
+  return compact({ok:raw.ok===true,entity:typeof raw.entity==='string'?raw.entity:undefined,entityId:typeof raw.entityId==='string'?raw.entityId:undefined,revision:typeof raw.revision==='number'?raw.revision:undefined,replayed:raw.replayed===true,rowJson:jsonTextOf(raw.row),errorsJson:jsonTextOf(raw.errors),warningsJson:jsonTextOf(raw.warnings),...writeError(raw)})
+}
+function writePreviewResult(raw:Record<string,unknown>):WritePreviewResult {
+  return compact({ok:raw.ok===true,entity:typeof raw.entity==='string'?raw.entity:undefined,entityId:typeof raw.entityId==='string'?raw.entityId:undefined,wouldConflict:raw.wouldConflict===true,currentRevision:typeof raw.currentRevision==='number'?raw.currentRevision:undefined,beforeJson:jsonTextOf(raw.before),afterJson:jsonTextOf(raw.after),diffJson:jsonTextOf(raw.diff),warningsJson:jsonTextOf(raw.warnings),...writeError(raw)})
+}
 
 /** Shared business service for typed Remote and native Agent Tools. */
 export class TestWorkbench extends TypertRemoteService {
@@ -305,7 +334,7 @@ export class TestWorkbench extends TypertRemoteService {
     }catch{/* Keep the next timer tick available for retry; status is persisted by the Python runtime. */}
     finally{this.scheduleRunning=false;this.scheduleNextWake()}
   }
-  private async payload<T>(operation:string,projectId:string,payload:Record<string,unknown>,signal?:AbortSignal,mode:'mutation'|'environment'='mutation',config=this.snapshot(),origin=false,cleanup=false):Promise<T>{
+  private async payload<T>(operation:string,projectId:string,payload:Record<string,unknown>,signal?:AbortSignal,mode:'mutation'|'environment'|false='mutation',config=this.snapshot(),origin=false,cleanup=false):Promise<T>{
     await this.ready()
     try{return await this.projectOperation(config,projectId,async()=>{
       const result=await this.query<T>(operation,['--project',projectId,'--input'],signal??new AbortController().signal,config,payload)
@@ -586,10 +615,41 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('listFeedback')
   async listFeedback(projectId:string,signal:AbortSignal):Promise<{feedback:FeedbackRow[]}>{return (await this.cachedQuery<{feedback:FeedbackRow[]}>('feedback',['--project',projectId],projectId,signal)).value}
+  /**
+   * 旧台账写工具：Python 侧返回统一信封（成功带行、失败带错误码），这里映射成 LedgerWriteResult。
+   * 不能把行直接声明成 Remote 返回——失败分支是错误信封，行契约校验会判 invalid output（findings F22）。
+   */
+  private async ledgerWrite(operation:string,projectId:string,payload:Record<string,unknown>):Promise<LedgerWriteResult>{
+    const raw=await this.payload<Record<string,unknown>>(operation,projectId,payload)
+    const warnings=Array.isArray(raw.warnings)?raw.warnings.filter((item):item is string=>typeof item==='string'):[]
+    const warningField=warnings.length?{warningsJson:JSON.stringify(warnings)}:{}
+    if(raw.ok===false){
+      const error=(raw.error??{}) as {code?:unknown;message?:unknown;detail?:unknown}
+      return {ok:false,errorCode:String(error.code??'ERROR'),errorMessage:String(error.message??'写操作失败'),...(error.detail===undefined?{}:{errorDetailJson:JSON.stringify(error.detail)}),...warningField}
+    }
+    const {ok:_ok,warnings:_warnings,error:_error,...row}=raw
+    return {ok:true,rowJson:JSON.stringify(row),...warningField}
+  }
   @Remote('createFeedback')
-  async createFeedback(request:FeedbackWrite):Promise<FeedbackRow>{return this.payload('create-feedback',request.projectId,request as unknown as Record<string,unknown>)}
+  async createFeedback(request:FeedbackWrite):Promise<LedgerWriteResult>{return this.ledgerWrite('create-feedback',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('updateFeedback')
-  async updateFeedback(request:FeedbackUpdate):Promise<FeedbackRow>{return this.payload('update-feedback',request.projectId,request as unknown as Record<string,unknown>)}
+  async updateFeedback(request:FeedbackUpdate):Promise<LedgerWriteResult>{return this.ledgerWrite('update-feedback',request.projectId,request as unknown as Record<string,unknown>)}
+  /**
+   * 台账写工具：唯一写入口是 Python 写协议（CAS + 幂等 + journal），Host 只转发、不直接读写台账文件。
+   * write-preview 与 validate-entity 不落盘，用 mode=false 跳过项目写锁，但仍校验项目登记。
+   */
+  @Remote('moduleCreate')
+  async moduleCreate(request:ModuleCreate):Promise<EntityWriteResult>{return entityWriteResult(await this.payload<Record<string,unknown>>('module-create',request.projectId,request as unknown as Record<string,unknown>))}
+  @Remote('requirementCreate')
+  async requirementCreate(request:RequirementCreate):Promise<EntityWriteResult>{return entityWriteResult(await this.payload<Record<string,unknown>>('requirement-create',request.projectId,request as unknown as Record<string,unknown>))}
+  @Remote('requirementUpdate')
+  async requirementUpdate(request:RequirementUpdate):Promise<EntityWriteResult>{return entityWriteResult(await this.payload<Record<string,unknown>>('requirement-update',request.projectId,request as unknown as Record<string,unknown>))}
+  @Remote('entityPatch')
+  async entityPatch(request:EntityPatch):Promise<EntityWriteResult>{return entityWriteResult(await this.payload<Record<string,unknown>>('entity-patch',request.projectId,{...request,changes:changesOf(request.changes)}))}
+  @Remote('writePreview')
+  async writePreview(request:WritePreviewRequest):Promise<WritePreviewResult>{return writePreviewResult(await this.payload<Record<string,unknown>>('write-preview',request.projectId,{...request,changes:changesOf(request.changes)},undefined,false))}
+  @Remote('validateEntity')
+  async validateEntity(request:EntityValidationRequest):Promise<EntityWriteResult>{return entityWriteResult(await this.payload<Record<string,unknown>>('validate-entity',request.projectId,request.changes===undefined?{...request}:{...request,changes:changesOf(request.changes)},undefined,false))}
   private issueStore():IssuesSettingsManager {
     if(!this.issues)throw new Error('Issues 同步设置尚未初始化，请稍后重试。')
     return this.issues
@@ -635,7 +695,8 @@ export class TestWorkbench extends TypertRemoteService {
       const key=issueExternalKey(repository,issue.number)
       if(manager.hasImported(workspaceRoot,projectId,key)){skipped++;continue}
       try {
-        await this.payload<FeedbackRow>('create-feedback',projectId,{projectId,title:issueTitle(issue),description:issueDescription(issue),severity:'medium',source:issueSource(repository,issue.number)})
+        const created=await this.ledgerWrite('create-feedback',projectId,{projectId,title:issueTitle(issue),description:issueDescription(issue),severity:'medium',source:issueSource(repository,issue.number)})
+        if(created.ok!==true)throw new Error(`${created.errorCode??'ERROR'}：${created.errorMessage??'Issue 导入失败'}`)
         keys.push(key);imported++
       } catch(error) {
         // 已导入的保留；剩余不再尝试，错误如实返回，不把失败计成成功。
@@ -688,17 +749,17 @@ export class TestWorkbench extends TypertRemoteService {
     catch(error){throw errorOf(error)}
   }
   @Remote('createDefect')
-  async createDefect(request:DefectWrite):Promise<DefectRow>{return this.payload('create-defect',request.projectId,request as unknown as Record<string,unknown>)}
+  async createDefect(request:DefectWrite):Promise<LedgerWriteResult>{return this.ledgerWrite('create-defect',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('updateDefect')
-  async updateDefect(request:DefectUpdate):Promise<DefectRow>{return this.payload('update-defect',request.projectId,request as unknown as Record<string,unknown>)}
+  async updateDefect(request:DefectUpdate):Promise<LedgerWriteResult>{return this.ledgerWrite('update-defect',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('listProposals')
   async listProposals(projectId:string,signal:AbortSignal):Promise<{proposals:ProposalRow[]}>{return (await this.cachedQuery<{proposals:ProposalRow[]}>('proposals',['--project',projectId],projectId,signal)).value}
   @Remote('createProposal')
-  async createProposal(request:ProposalWrite):Promise<ProposalRow>{return this.payload('create-proposal',request.projectId,request as unknown as Record<string,unknown>)}
+  async createProposal(request:ProposalWrite):Promise<LedgerWriteResult>{return this.ledgerWrite('create-proposal',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('updateProposal')
-  async updateProposal(request:ProposalUpdate):Promise<ProposalRow>{return this.payload('update-proposal',request.projectId,request as unknown as Record<string,unknown>)}
+  async updateProposal(request:ProposalUpdate):Promise<LedgerWriteResult>{return this.ledgerWrite('update-proposal',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('reviseProposal')
-  async reviseProposal(request:ProposalReviseRequest):Promise<ProposalRow>{return this.payload('revise-proposal',request.projectId,request as unknown as Record<string,unknown>)}
+  async reviseProposal(request:ProposalReviseRequest):Promise<LedgerWriteResult>{return this.ledgerWrite('revise-proposal',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('refresh')
   async refresh(projectId:string):Promise<RefreshView>{
     if(!projectId.trim())throw errorOf(new Error('projectId is required'))

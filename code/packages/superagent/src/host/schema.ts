@@ -6,7 +6,7 @@ export const ticketStatusSchema = z.enum([
   'BLOCKED', 'PAUSED', 'REVIEW', 'COMPLETED', 'FAILED', 'CANCELLED',
 ])
 export const stageNameSchema = z.enum(['analysis', 'requirements', 'design', 'development', 'testing', 'delivery'])
-export const stageStatusSchema = z.enum(['PENDING', 'READY', 'RUNNING', 'REVIEW', 'PASSED', 'FAILED', 'SKIPPED'])
+export const stageStatusSchema = z.enum(['PENDING', 'READY', 'RUNNING', 'REVIEW', 'PASSED', 'FAILED', 'SKIPPED', 'CANCELLED'])
 export const assignmentStatusSchema = z.enum(['PENDING', 'DISPATCHING', 'RUNNING', 'ENDED'])
 export const assignmentEndSchema = z.enum(['COMPLETED', 'FAILED', 'INTERRUPTED', 'CANCELLED', 'TIMEOUT'])
 export const sessionStatusSchema = z.enum(['STARTING', 'RUNNING', 'SUCCEEDED', 'FAILED', 'INTERRUPTED', 'CANCELLED', 'TIMED_OUT'])
@@ -17,7 +17,7 @@ export const approvalStatusSchema = z.enum(['pending', 'approved', 'rejected', '
 
 const acceptanceSchema = z.object({ acId: z.string(), text: z.string(), status: z.enum(['pending', 'met', 'unmet']) })
 export const planRoleSchema = z.enum(['execute', 'review', 'test', 'deliver'])
-export const planStatusSchema = z.enum(['PENDING', 'RUNNING', 'PASSED', 'FAILED', 'SKIPPED'])
+export const planStatusSchema = z.enum(['PENDING', 'RUNNING', 'PASSED', 'FAILED', 'SKIPPED', 'CANCELLED'])
 const planStepSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -91,6 +91,8 @@ export const ticketSchema = z.object({
   activeStepId: z.string().optional(),
   /** Present while a start/retry waits for a worker slot; the scheduler drains it in order. */
   queuedAt: z.string().optional(),
+  /** Set only when the user explicitly requests a manual independent review. */
+  reviewDispatchRequestedAt: z.string().optional(),
   latestEvalId: z.string().optional(),
   latestDecision: decisionSchema.optional(),
   revision: z.number().int().nonnegative(),
@@ -125,6 +127,7 @@ export const assignmentSchema = z.object({
   attempt: z.number().int().positive(),
   createdAt: z.string(),
   startedAt: z.string().optional(),
+  deadlineAt: z.string().optional(),
   endedAt: z.string().optional(),
   endReason: assignmentEndSchema.optional(),
 })

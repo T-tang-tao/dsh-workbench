@@ -7,7 +7,7 @@ import type { SuperagentStore } from './store.ts'
 import type { SuperagentServices } from './session.ts'
 import {
   CATEGORY_LABEL, PLAN_ROLE_LABEL, PLAN_STATUS_LABEL, REPORT_LABEL, REVIEW_RESULT_LABEL, SEVERITY_LABEL, STAGE_LABEL,
-  STATUS_LABEL, statusClass, time,
+  STATUS_LABEL, ctaLabelForKind, statusClass, time,
 } from './labels.ts'
 
 function useSnapshot(store: SuperagentStore) {
@@ -108,7 +108,7 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
                 window.setTimeout(() => document.querySelector('.sa-decide')?.scrollIntoView({ block: 'center' }), 0)
               }}
             >
-              去验收
+              {ticket.nextAction ? ctaLabelForKind(ticket.nextAction.kind, '查看验收') : '查看验收'}
             </button>
           )}
           {ticket.status === 'PAUSED' && (

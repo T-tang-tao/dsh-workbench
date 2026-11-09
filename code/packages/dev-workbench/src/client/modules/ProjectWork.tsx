@@ -29,7 +29,7 @@ export function WorkStart({ cards = ENTRY_CARDS, selected, onSelect, intent, onI
       <textarea aria-label="用一句话描述你要完成的工作" rows={2} value={intent} placeholder="例如：把这次登录改造涉及的用例补齐，并分析回归范围" onChange={event => onIntent(event.target.value)} />
     </label>
     <div className="twb-entry-actions">
-      <p className="twb-muted">提交后先打开任务卡让你确认或修改，不会直接开始执行。</p>
+      <p className="twb-muted">提交后打开该项目主控会话，先给分析结论；建单与执行都要你确认，不会直接开始。</p>
       <button className="twb-primary" disabled={disabled || !card} onClick={onSubmit}><Send size={14} />准备 Agent 任务</button>
     </div>
   </>

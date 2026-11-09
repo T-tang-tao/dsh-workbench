@@ -30,3 +30,5 @@ workspace/reports/*
 # 报告目录里只入库人读报告（*.md）；实施记录/ 子目录的归档正文同样入库，运行产物、证据 JSON 与 latest 指针留在本机
 workspace/tmp/
 workspace/.doc-templates-reference/
+# 写协议的状态目录：writes.jsonl 日志与读模型缓存，可重建，不入库
+workspace/.index/

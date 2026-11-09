@@ -385,6 +385,7 @@
 .twb-editor-panel > .twb-editor { padding: 16px; }
 .twb-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; }
 .twb-form-grid > * { min-width: 0; }
+.twb-plan-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
 .twb-editor textarea { width: 100%; min-width: 0; resize: vertical; border: 1px solid var(--twb-border); border-radius: 5px; padding: 10px; background: var(--twb-bg); color: var(--twb-ink); font: 12px/1.7 Consolas, 'Microsoft YaHei', monospace; }
 .twb-editor .twb-check { min-height: 39px; font-size: 12px; }
 .twb-editor .twb-field { min-width: 0; }

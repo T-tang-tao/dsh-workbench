@@ -151,7 +151,23 @@ describe('取消任务', () => {
   afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
   it('会话中止挂住时仍然立即返回 CANCELLED，并结束分配', async () => {
-    await store.putTicket(ticketOf('SA-C1', { status: 'IN_PROGRESS', activeAssignmentId: 'asg-c1' }))
+    await store.putTicket(ticketOf('SA-C1', {
+      status: 'IN_PROGRESS',
+      activeAssignmentId: 'asg-c1',
+      activeStepId: 'step-analysis',
+      queuedAt: NOW,
+      reviewDispatchRequestedAt: NOW,
+      stages: STAGES.map((name, index) => ({ name, status: index === 0 ? 'RUNNING' : 'PENDING' })),
+      plan: [{
+        id: 'step-analysis',
+        title: '分析任务',
+        stage: 'analysis',
+        agentId: 'agent-analyst',
+        instruction: '分析',
+        role: 'execute',
+        status: 'RUNNING',
+      }],
+    }))
     await store.putAssignment(assignmentOf('SA-C1', 'asg-c1', 'sa-worker-c1'))
     await store.putSession(sessionOf('SA-C1', 'asg-c1', 'sa-worker-c1'))
     // 运行中的回合不会立刻让出控制权：模拟一个永远不 resolve 的中止调用。
@@ -160,7 +176,15 @@ describe('取消任务', () => {
     const view = await within(service.cancelTicket('SA-C1'), 1_000)
 
     expect(view.status).toBe('CANCELLED')
-    expect(store.ticket('SA-C1')).toMatchObject({ status: 'CANCELLED' })
+    expect(store.ticket('SA-C1')).toMatchObject({
+      status: 'CANCELLED',
+      activeAssignmentId: undefined,
+      activeStepId: undefined,
+      queuedAt: undefined,
+      reviewDispatchRequestedAt: undefined,
+    })
+    expect(store.ticket('SA-C1')?.stages[0]?.status).toBe('CANCELLED')
+    expect(store.ticket('SA-C1')?.plan[0]?.status).toBe('CANCELLED')
     expect(store.assignment('asg-c1')).toMatchObject({ status: 'ENDED', endReason: 'CANCELLED' })
     expect(store.events('SA-C1').some(item => item.type === 'ticket.cancelled')).toBe(true)
     expect(cancelCalls).toEqual(['sa-worker-c1'])

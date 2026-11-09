@@ -90,6 +90,11 @@ export const REVIEWER_AGENT: Record<'requirement' | 'code', string> = {
   code: 'agent-code-reviewer',
 }
 
+export const REVIEWER_PRESET: Record<'requirement' | 'code', string> = {
+  requirement: 'requirement-reviewer',
+  code: 'code-reviewer',
+}
+
 /** 计划步骤优先使用步骤指定 Agent；审核步骤固定使用对应审核 Agent。 */
 export function pickAgentForStep(
   agents: AgentRecord[],
@@ -97,8 +102,10 @@ export function pickAgentForStep(
 ): AgentRecord | undefined {
   const enabled = agents.filter(agent => agent.enabled && agent.assignable)
   if (step.role === 'review') {
-    const preferred = REVIEWER_AGENT[reviewTargetFor(step.stage)]
-    return enabled.find(agent => agent.agentId === preferred)
+    const target = reviewTargetFor(step.stage)
+    const preferred = REVIEWER_AGENT[target]
+    const preset = REVIEWER_PRESET[target]
+    return enabled.find(agent => agent.agentId === preferred && agent.preset === preset)
   }
   if (step.agentId) {
     const explicit = enabled.find(agent => agent.agentId === step.agentId)

@@ -36,6 +36,22 @@ describe('board metrics', () => {
     expect(boardStats(tickets)).toMatchObject({ queued: 1, blocked: 0, paused: 1, attention: 1 })
   })
 
+  it('counts a queued independent review as queue, not actionable review', () => {
+    const tickets = [
+      {
+        ...ticket('queued', 'REVIEW', []),
+        queuedAt: '2026-01-01T00:00:00Z',
+        reviewDispatchRequestedAt: '2026-01-01T00:00:00Z',
+      },
+      ticket('actionable', 'REVIEW', []),
+    ]
+    expect(boardStats(tickets)).toMatchObject({
+      queued: 1,
+      review: 1,
+      attention: 1,
+    })
+  })
+
   it('reports per-ticket progress and never divides by zero', () => {
     expect(stageProgress(ticket('a', 'READY', [{ name: 'analysis', status: 'PASSED' }, { name: 'design', status: 'READY' }])))
       .toEqual({ passed: 1, total: 2, percent: 50 })
@@ -58,6 +74,18 @@ function workflow(status: TicketView['status'], next: NextAction): TaskWorkflow 
     updatedAt: '2026-01-01T00:00:00Z',
   }
 }
+
+describe('board header entry points', () => {
+  it('keeps team runtime settings reachable when the task sidebar collapses', () => {
+    const source = readFileSync(new URL('../src/client/BoardPanel.tsx', import.meta.url), 'utf8')
+    const headerStart = source.indexOf('<header className="sa-app-head">')
+    const headerEnd = source.indexOf('</header>', headerStart)
+    const header = source.slice(headerStart, headerEnd)
+
+    expect(header).toContain('aria-label="打开团队运行设置"')
+    expect(header).toContain('onClick={openPolicy}')
+  })
+})
 
 describe('task actions bar', () => {
   it('renders the next step, buttons and detail inside one bar', () => {

@@ -28,6 +28,20 @@ def strings(value: Any) -> list[str]:
     return [item.strip() for item in value if isinstance(item, str) and item.strip()] if isinstance(value, list) else []
 
 
+def revision_of(item: dict[str, Any]) -> int:
+    """台账行的乐观锁版本号；老台账没有该字段时按 0 处理。"""
+
+    raw = item.get("revision")
+    if isinstance(raw, bool):
+        return 0
+    if isinstance(raw, int):
+        return max(raw, 0)
+    try:
+        return max(int(str(raw).strip()), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def proposal_view(item: dict[str, Any], project: Path) -> dict[str, Any]:
     revisions = item.get("revisions")
     revisions = revisions if isinstance(revisions, list) else []
@@ -35,6 +49,7 @@ def proposal_view(item: dict[str, Any], project: Path) -> dict[str, Any]:
         "id": text(item.get("proposal_id")), "title": text(item.get("title")),
         "description": text(item.get("description")), "module": text(item.get("module")),
         "kind": text(item.get("kind")), "status": text(item.get("status")),
+        "revision": revision_of(item),
         "plan": text(item.get("plan")), "impact": text(item.get("impact")),
         "source": text(item.get("source")) or proposals_ledger_path(project).relative_to(project).as_posix(),
         "linkedRequirementIds": strings(item.get("linked_requirement_ids")),
@@ -42,6 +57,51 @@ def proposal_view(item: dict[str, Any], project: Path) -> dict[str, Any]:
         "created": text(item.get("created")), "updatedAt": text(item.get("updated_at")),
         "revisions": [{"at": text(entry.get("at")), "fields": strings(entry.get("fields")),
                        "summary": text(entry.get("summary"))} for entry in revisions if isinstance(entry, dict)],
+    }
+
+
+def defect_view(item: dict[str, Any], project: Path) -> dict[str, Any]:
+    """缺陷读取投影：字段名与 ``DefectRow`` 契约（camelCase）一致。
+
+    模块在这里取 ``module_id``/``module``；asset_view 会在此之上按需求或用例反推模块。
+    """
+    path = ensure_within(defect_ledger_path(project), project, label="assets.defects")
+    return {
+        "id": text(item.get("defect_id")),
+        "title": text(item.get("title")),
+        "module": text(item.get("module_id")) or text(item.get("module")),
+        "severity": text(item.get("severity")),
+        "status": text(item.get("status")),
+        "revision": revision_of(item),
+        "expected": text(item.get("expected")),
+        "actual": text(item.get("actual")),
+        # 缺陷登记时选的「关联运行」落在 discovered_in；页面要能回读，否则永远显示未关联。
+        "runId": text(item.get("discovered_in")),
+        "caseIds": [canonical_case_id(value) for value in strings(item.get("case_ids"))],
+        "regressionCaseIds": [canonical_case_id(value) for value in strings(item.get("regression_case_ids"))],
+        "requirementIds": strings(item.get("requirement_ids")),
+        "evidence": strings(item.get("evidence")),
+        "source": path.relative_to(project).as_posix(),
+    }
+
+
+def feedback_view(item: dict[str, Any]) -> dict[str, Any]:
+    """反馈读取投影：字段名与 ``FeedbackRow`` 契约（camelCase）一致。
+
+    CLI 的 ``feedback`` / ``create-feedback`` / ``update-feedback`` 必须返回这个形状，
+    否则 Remote 的返回类型校验会判「missing required property value.id」。
+    """
+    return {
+        "id": text(item.get("feedback_id")),
+        "title": text(item.get("title")),
+        "description": text(item.get("description")),
+        "module": text(item.get("module")),
+        "severity": text(item.get("severity")),
+        "status": text(item.get("status")),
+        "revision": revision_of(item),
+        "source": text(item.get("source")),
+        "linkedRequirementId": text(item.get("linked_requirement_id")),
+        "created": text(item.get("created")),
     }
 
 
@@ -57,7 +117,13 @@ def _design_files(context, declarations: list[dict[str, Any]], errors: list[str]
     for module in declarations:
         raw = text(module.get("docs"))
         if raw:
-            path = ensure_within(project / raw, project, label="module.docs")
+            # 写入口已拦住新的越界 docs；这里对台账历史遗留值容错，避免
+            # 单个模块声明越界就让资产扫描整体抛 ValueError。
+            try:
+                path = ensure_within(project / raw, project, label="module.docs")
+            except ValueError:
+                errors.append(f"模块 docs 越界，已跳过: {raw}")
+                continue
             roots.add(path if path.is_dir() else path.parent)
     assets = context.manifest.get("assets") or {}
     declared = assets.get("designs", assets.get("functional_cases"))
@@ -128,6 +194,7 @@ def _functional_cases(context, declarations, automation, errors, warnings):
                 if not any(key in headers for key in aliases["caseId"]):
                     warnings.append(f"{path.relative_to(project).as_posix()}: CSV 缺少 case_id 列，未纳入功能设计")
                     continue
+                has_review_column = any(key in headers for key in aliases["reviewStatus"])
                 previous_line = reader.line_num
                 for raw in reader:
                     line = previous_line + 1
@@ -149,9 +216,10 @@ def _functional_cases(context, declarations, automation, errors, warnings):
                     if row["module"] not in module_ids and len(candidates) == 1:
                         row["module"] = next(iter(candidates))
                     row["source"] = source
+                    row["reviewedInCsv"] = has_review_column
                     binding = automation.get(row["caseId"])
                     row["implemented"] = bool(binding and implemented(binding, project))
-                    row["reviewed"] = row.pop("reviewStatus").lower() in {"true", "yes", "approved", "reviewed", "passed", "已评审", "已通过", "评审通过"}
+                    row["reviewed"] = row.pop("reviewStatus").lower() in {"true", "yes", "y", "1", "approved", "reviewed", "passed", "是", "已评审", "已通过", "评审通过"}
                     row["requirementIds"] = [value for value in re.split(r"[,;，；\s]+", row.pop("requirementsRaw")) if value]
                     row["automationCaseIds"] = [canonical_case_id(value) for value in re.split(r"[,;，；\s]+", row.pop("automationRaw")) if value]
                     rows.append(row)
@@ -204,6 +272,17 @@ def _requirement_changes(data: Mapping[str, Any], known_ids: set[str], errors: l
     return rows
 
 
+def _requirement_covered(row: dict[str, Any]) -> bool:
+    """需求覆盖必须落到验收标准：仅有需求级用例、AC 全空时不算覆盖。
+
+    没有验收标准的历史需求退回「需求级用例」判断，避免老台账永远无法覆盖。
+    """
+    criteria = row.get("acceptanceCriteria") or []
+    if criteria:
+        return any(ac.get("caseIds") for ac in criteria)
+    return bool(row.get("caseIds"))
+
+
 def asset_view(context) -> dict[str, Any]:
     project = context.project_dir
     requirements_path = ensure_within(_catalog_requirements_path(project), project, label="assets.requirements")
@@ -241,6 +320,7 @@ def asset_view(context) -> dict[str, Any]:
             "id": identity, "title": text(requirement.get("title")), "description": text(requirement.get("description")),
             "updatedAt": max((row["date"] for row in requirement_changes), default=""),
             "module": text(requirement.get("module_id")), "risk": text(requirement.get("risk")), "status": text(requirement.get("status")),
+            "revision": revision_of(requirement),
             "codeImpact": project_code_impact,
             "source": text(requirement.get("source")) or requirements_path.relative_to(project).as_posix(),
             "caseIds": [canonical_case_id(value) for value in strings(coverage.get("case_ids"))],
@@ -257,8 +337,11 @@ def asset_view(context) -> dict[str, Any]:
     warnings.extend(automatic["warnings"])
     new_cases = [*automatic["apiCases"], *automatic["scenarios"]]
     review_states = reviews(context)
+    if review_states:
+        warnings.append("test_data/functional-reviews.json 已废弃：评审状态以功能用例 CSV 的「评审状态」列为准，sidecar 仅在 CSV 缺该列时兜底")
     for row in functional:
-        row["reviewed"] = review_states.get(row["caseId"], row["reviewed"])
+        if not row.get("reviewedInCsv"):
+            row["reviewed"] = review_states.get(row["caseId"], row["reviewed"])
         matches = [case for case in new_cases if row["caseId"] in case["functionalCaseIds"] or row["caseId"] == case["caseId"]]
         linked = row["automationCaseIds"] + ([row["caseId"]] if row["caseId"] in automation else []) + [case["caseId"] for case in matches]
         row["automationCaseIds"] = list(dict.fromkeys(linked))
@@ -277,30 +360,13 @@ def asset_view(context) -> dict[str, Any]:
     requirement_modules = {row["id"]: row["module"] for row in requirements}
     defects = []
     for defect in catalog.defects:
-        module = text(defect.get("module_id")) or text(defect.get("module"))
-        if not module:
-            module = next((requirement_modules.get(identity, "") for identity in strings(defect.get("requirement_ids")) if requirement_modules.get(identity)), "")
-        if not module:
-            module = next((text(automation[canonical_case_id(identity)].get("module")) for identity in strings(defect.get("case_ids")) if canonical_case_id(identity) in automation), "")
-        defects.append({
-            "id": text(defect.get("defect_id")), "title": text(defect.get("title")), "module": module,
-            "severity": text(defect.get("severity")), "status": text(defect.get("status")),
-            "expected": text(defect.get("expected")), "actual": text(defect.get("actual")),
-            "caseIds": [canonical_case_id(value) for value in strings(defect.get("case_ids"))],
-            "regressionCaseIds": [canonical_case_id(value) for value in strings(defect.get("regression_case_ids"))],
-            "requirementIds": strings(defect.get("requirement_ids")),
-            "evidence": strings(defect.get("evidence")), "source": defects_path.relative_to(project).as_posix(),
-        })
-    feedback = []
-    for item in catalog.feedback:
-        feedback.append({
-            "id": text(item.get("feedback_id")), "title": text(item.get("title")),
-            "description": text(item.get("description")), "module": text(item.get("module")),
-            "severity": text(item.get("severity")), "status": text(item.get("status")),
-            "source": text(item.get("source")),
-            "linkedRequirementId": text(item.get("linked_requirement_id")),
-            "created": text(item.get("created")),
-        })
+        row = defect_view(defect, project)
+        if not row["module"]:
+            row["module"] = next((requirement_modules.get(identity, "") for identity in strings(defect.get("requirement_ids")) if requirement_modules.get(identity)), "")
+        if not row["module"]:
+            row["module"] = next((text(automation[canonical_case_id(identity)].get("module")) for identity in strings(defect.get("case_ids")) if canonical_case_id(identity) in automation), "")
+        defects.append(row)
+    feedback = [feedback_view(item) for item in catalog.feedback]
     proposals = [proposal_view(item, project) for item in catalog.proposals]
     modules = {text(item.get("module_id")): text(item.get("name")) or text(item.get("title")) for item in declarations if text(item.get("module_id"))}
     # 模块聚合口径是「已声明的模块 ∪ 需求/功能用例/自动化用例/缺陷引用的模块」：用例里的 module
@@ -309,22 +375,39 @@ def asset_view(context) -> dict[str, Any]:
     # 但导航口径只认 requirements.yaml 的 modules 声明（workbench.md「模块 ID 与模块目录」），
     # 所以模块行额外带 declared 标记，客户端据此把只出现在用例 module 字段里的模块挡在模块树与
     # 模块筛选之外，计数仍保留在投影上供审计与执行页使用。
-    for row in [*requirements, *functional, *automation.values(), *new_cases, *defects]:
+    declared_ids = {text(item.get("module_id")) for item in declarations if text(item.get("module_id"))}
+    declared_names = {text(item.get("name")): text(item.get("module_id")) for item in declarations
+                      if text(item.get("module_id")) and text(item.get("name"))}
+
+    def canonical_module(value: str) -> str:
+        # 资产里可能存的是模块显示名（如「订单」）而不是模块 ID（如 orders）。模块树、模块筛选与
+        # 模块下拉都以 ID 为唯一标识，这里统一收敛，避免同一模块在页面上出现两项、写回时又落成显示名。
+        value = text(value)
+        if not value or value in declared_ids:
+            return value
+        return declared_names.get(value, value)
+
+    for row in [*requirements, *functional, *automation.values(), *new_cases, *defects, *feedback, *proposals]:
+        row["module"] = canonical_module(row.get("module"))
         identity = text(row.get("module"))
         if identity:
             modules.setdefault(identity, identity)
-    declared_ids = {text(item.get("module_id")) for item in declarations if text(item.get("module_id"))}
     module_rows = []
     for identity, name in modules.items():
         included = [row for row in requirements if row["module"] == identity and matrix.get(row["id"], {}).get("included", True)]
         bindings = [row for row in automation.values() if text(row.get("module")) == identity]
         additions = [row for row in new_cases if row["module"] == identity and row["caseId"] not in automation]
         module_rows.append({"id": identity, "name": name or identity, "declared": identity in declared_ids, "requirements": len(included),
-                            "coveredRequirements": sum(bool(row["caseIds"]) for row in included),
+                            "coveredRequirements": sum(_requirement_covered(row) for row in included),
                             "functionalCases": sum(row["module"] == identity for row in functional), "automationCases": len(bindings) + len(additions),
                             "implementedCases": sum(implemented(row, project) for row in bindings) + (len(additions) if not automatic["errors"] else 0)})
     summary = report["summary"]
     included_requirements = {row["requirement_id"] for row in report["matrix"] if row.get("included", True)}
+    included_rows = [row for row in requirements if row["id"] in included_requirements]
+    # 覆盖率分母取 included 需求声明的 AC 总数（不按 AC status 过滤）：否则 AC 全是 draft 时
+    # audit 分母为 0，页面出现「验收标准覆盖 0/0」却仍显示 100% 需求覆盖（F610）。
+    acceptance_total = sum(len(row["acceptanceCriteria"]) for row in included_rows)
+    covered_criteria = sum(1 for row in included_rows for ac in row["acceptanceCriteria"] if ac["caseIds"])
     # Requirement-level additions are merged above after the catalog audit;
     # derive this KPI from the final projection so its coverage basis matches.
     high_risk_uncovered = sum(
@@ -350,9 +433,9 @@ def asset_view(context) -> dict[str, Any]:
         "requirements": requirements, "functionalCases": functional, "defects": defects, "feedback": feedback, "proposals": proposals, "modules": module_rows,
         "changes": product_changes, "qualityGates": {"failures": gate_failures}, "productDocs": product_docs,
         "summary": {"requirements": summary.get("requirement_denominator", summary["requirements"]),
-                    "coveredRequirements": sum(bool(row["caseIds"]) for row in requirements if row["id"] in included_requirements),
-                    "acceptanceCriteria": summary.get("acceptance_criteria_denominator", summary["acceptance_criteria"]),
-                    "coveredAcceptanceCriteria": summary["acceptance_criteria_covered"],
+                    "coveredRequirements": sum(_requirement_covered(row) for row in included_rows),
+                    "acceptanceCriteria": acceptance_total,
+                    "coveredAcceptanceCriteria": covered_criteria,
                     "highRiskUncovered": high_risk_uncovered,
                     "functionalCases": len(functional), "automationCases": len(set(automation) | {row["caseId"] for row in new_cases}),
                     "implementedCases": sum(implemented(case, project) for case in automation.values()) + (sum(row["caseId"] not in automation for row in new_cases) if not automatic["errors"] else 0),

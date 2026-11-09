@@ -45,4 +45,23 @@ describe('澄清式需求交互：取消对话任务卡', () => {
     expect(ORCHESTRATOR_PROMPT).toContain('回复「通过」')
     expect(ORCHESTRATOR_PROMPT).toContain('不要在对话里渲染卡片或状态条')
   })
+
+  // F301：主控会话是只读的（policy.ts 拒绝 dsh_dev_* 写工具），提示词不能承诺
+  // 「通过后由主控写入 requirements.yaml」，否则用户确认后必然失败。
+  it('主控提示词不再承诺自己写台账，并写明落库由 Worker 或用户完成', () => {
+    expect(ORCHESTRATOR_PROMPT).toContain('你是只读会话')
+    expect(ORCHESTRATOR_PROMPT).toContain('dsh_dev_requirement_create')
+    expect(ORCHESTRATOR_PROMPT).not.toMatch(/用户明确回复「通过」后，才写入 requirements\.yaml/)
+    expect(ORCHESTRATOR_PROMPT).toContain('草稿末尾必须写明采用哪种方式')
+  })
+
+  it('两处需求录入提示词都不再让主控直接落库', async () => {
+    const composer = await readFile(join(packageRoot, 'src/client/RequirementComposer.tsx'), 'utf8')
+    const draft = await readFile(join(packageRoot, 'src/client/draft.ts'), 'utf8')
+    for (const source of [composer, draft]) {
+      expect(source).toContain('落库方式')
+      expect(source).toContain('只读')
+      expect(source).not.toContain('等我回复「通过」后再写入 draft 需求资产并运行机检')
+    }
+  })
 })

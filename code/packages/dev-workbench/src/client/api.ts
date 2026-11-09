@@ -3,6 +3,7 @@ import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChu
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
 import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.js'
+import type { LedgerWriteResult } from '../shared/api.js'
 import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowApproval, FeedbackWorkflowOptions, FeedbackWorkflowView, IssuesSettingsWrite, IssuesSyncView } from '../shared/api.js'
 import type {} from '../shared/errors.js'
 import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, CockpitView } from '../shared/api.js'
@@ -56,17 +57,17 @@ export interface WorkbenchRemote {
   confirmProductDocument(request: ConfirmProductDocumentRequest): Promise<RemoteResult<ReviewStatus>>
   reviewFunctionalCases(request: FunctionalReviewRequest): Promise<RemoteResult<AssetView>>
   listFeedback(projectId: string): Promise<RemoteResult<{feedback:FeedbackRow[]}>>
-  createFeedback(request: FeedbackWrite): Promise<RemoteResult<FeedbackRow>>
-  updateFeedback(request: FeedbackUpdate): Promise<RemoteResult<FeedbackRow>>
+  createFeedback(request: FeedbackWrite): Promise<RemoteResult<LedgerWriteResult>>
+  updateFeedback(request: FeedbackUpdate): Promise<RemoteResult<LedgerWriteResult>>
   issuesSettings(projectId: string): Promise<RemoteResult<IssuesSyncView>>
   setIssuesSettings(request: IssuesSettingsWrite): Promise<RemoteResult<IssuesSyncView>>
   syncIssues(projectId: string): Promise<RemoteResult<IssuesSyncView>>
-  createDefect(request: DefectWrite): Promise<RemoteResult<DefectRow>>
-  updateDefect(request: DefectUpdate): Promise<RemoteResult<DefectRow>>
+  createDefect(request: DefectWrite): Promise<RemoteResult<LedgerWriteResult>>
+  updateDefect(request: DefectUpdate): Promise<RemoteResult<LedgerWriteResult>>
   listProposals(projectId: string): Promise<RemoteResult<{proposals:ProposalRow[]}>>
-  createProposal(request: ProposalWrite): Promise<RemoteResult<ProposalRow>>
-  updateProposal(request: ProposalUpdate): Promise<RemoteResult<ProposalRow>>
-  reviseProposal(request: ProposalReviseRequest): Promise<RemoteResult<ProposalRow>>
+  createProposal(request: ProposalWrite): Promise<RemoteResult<LedgerWriteResult>>
+  updateProposal(request: ProposalUpdate): Promise<RemoteResult<LedgerWriteResult>>
+  reviseProposal(request: ProposalReviseRequest): Promise<RemoteResult<LedgerWriteResult>>
   historyPage(request: HistoryRequest): Promise<RemoteResult<HistoryPage>>
   refresh(projectId: string): Promise<RemoteResult<RefreshView>>
   check(projectId: string, env: string, probe: boolean): Promise<RemoteResult<CheckView>>
@@ -93,7 +94,7 @@ export async function value<T>(request: Promise<RemoteResult<T>>): Promise<T> {
 const errorPatterns: { pattern: RegExp; text: (match: RegExpMatchArray) => string }[] = [
   { pattern: /domain '([^']+)' is already open/i, text: () => '工作台状态存储已被占用，部分写操作可能失败；刷新页面可恢复。' },
   { pattern: /Impact revision conflict[^\n]*/i, text: () => '影响分析版本已过期（后台刚刚更新过扫描结果），请稍后重试保存。' },
-  { pattern: /Git fetch failed \(exit (\d+)\)[^\n]*/i, text: match => `拉取远端仓库失败（git 退出码 ${match[1]}）：请检查仓库地址、凭据与跟踪分支。` },
+  { pattern: /Git fetch failed \(exit (\d+)\)[^\n]*/i, text: match => { const detail = match[0].replace(/^Git fetch failed \(exit \d+\):?\s*/i, '').trim(); return `拉取远端仓库失败（git 退出码 ${match[1]}）：${detail || '请检查仓库地址、凭据与跟踪分支'}` } },
   { pattern: /Run did not pass execution and quality gates \(exit (\d+)\)/i, text: match => `运行未通过执行与质量门禁（退出码 ${match[1]}）。` },
   { pattern: /Please match the requested format\.?/i, text: () => '填写格式不符合要求。' },
   { pattern: /Initialization status does not exist[^\n]*/i, text: () => '初始化会话状态不存在，可能已被取消或从未创建；请重新发起新建项目。' },

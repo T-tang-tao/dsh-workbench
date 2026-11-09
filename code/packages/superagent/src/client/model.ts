@@ -25,12 +25,19 @@ const ACTIVE = ['IN_PROGRESS', 'RUNNING', 'STARTING']
 const BLOCKED = ['BLOCKED', 'FAILED']
 const REVIEW = ['REVIEW', 'NEEDS_REVIEW']
 const DONE = ['PASSED', 'COMPLETED', 'IMPORTED']
+const TERMINAL_TICKET = ['COMPLETED', 'FAILED', 'CANCELLED']
+
+export function isTerminalTaskStatus(status: TicketStatus): boolean {
+  return TERMINAL_TICKET.includes(status)
+}
 
 function stageNodes(task: TaskWorkflow, stage: StageName): WorkflowNode[] {
   return task.nodes.filter(node => node.kind !== 'orchestrator' && node.stage === stage)
 }
 
 function stageState(task: TaskWorkflow, stage: StageName, index: number, nodes: WorkflowNode[]): RailState {
+  if (nodes.some(node => node.status === 'CANCELLED')) return 'bad'
+  if (task.ticket.status === 'CANCELLED' && stage === task.currentStage) return 'bad'
   if (nodes.some(node => BLOCKED.includes(node.status))) return 'bad'
   if (nodes.some(node => ACTIVE.includes(node.status))) return 'active'
   if (nodes.some(node => REVIEW.includes(node.status))) return 'warn'
@@ -51,6 +58,8 @@ export function buildStageRail(task: TaskWorkflow): StageSegment[] {
   return STAGE_ORDER.map((stage, index) => {
     const nodes = stageNodes(task, stage)
     const state = stageState(task, stage, index, nodes)
+    const cancelled = task.ticket.status === 'CANCELLED' && stage === task.currentStage
+      || nodes.some(node => node.status === 'CANCELLED')
     const attempt = nodes.reduce((max, node) => Math.max(max, node.attempt ?? 0), 0)
     const artifacts = nodes.reduce((sum, node) => sum + node.artifacts.length, 0)
     const durationMs = nodes.reduce((sum, node) => sum + (node.metrics?.durationMs ?? 0), 0)
@@ -62,9 +71,9 @@ export function buildStageRail(task: TaskWorkflow): StageSegment[] {
     return {
       stage,
       label: STAGE_LABEL[stage],
-      current: stage === task.currentStage,
+      current: !isTerminalTaskStatus(task.ticket.status) && stage === task.currentStage,
       state,
-      stateLabel: STATE_LABEL[state],
+      stateLabel: cancelled ? '已取消' : STATE_LABEL[state],
       attempt,
       artifacts,
       durationMs: durationMs > 0 ? durationMs : undefined,

@@ -10,12 +10,15 @@ function runtimeWith(options: {
   resolve?: (sessionId: string) => AgentHandle | undefined
   attach?: (sessionId: string) => Promise<void>
   created?: string[]
+  requests?: Record<string, unknown>[]
 } = {}) {
-  const sent: string[] = []
+  const created = options.created ?? []
+  const requests = options.requests ?? []
   const createdSessions = new Set<string>()
   const controller: SessionControllerPort = {
     create: async request => {
-      (options.created ?? sent).push(String(request.workspaceId))
+      requests.push(request)
+      created.push(String(request.workspaceId))
       createdSessions.add(String(request.sessionId))
       return { sessionId: String(request.sessionId) }
     },
@@ -35,7 +38,7 @@ function runtimeWith(options: {
     workspaceRegistry: registry,
     permissionPresets: { set: () => undefined },
   })
-  return { runtime, attach, created: options.created ?? sent }
+  return { runtime, attach, created, requests }
 }
 
 describe('Runtime workspace membership', () => {
@@ -49,6 +52,15 @@ describe('Runtime workspace membership', () => {
     expect(await runtime.workspaceId('F:/repo')).toBe('ws-1')
   })
 
+  it('uses the fixed Agent Preset without inventing an unsupported Session model override', async () => {
+    const { runtime, requests } = runtimeWith()
+    await runtime.ensureSession({ sessionId: 's1', projectRoot: 'F:/repo', preset: 'code-reviewer', permission: 'read-only', title: 't' })
+
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toEqual({ sessionId: 's1', workspaceId: 'ws-1', agentPreset: 'code-reviewer' })
+    expect(requests[0]).not.toHaveProperty('modelId')
+    expect(requests[0]).not.toHaveProperty('model')
+  })
   it('re-attaches an existing session so old sessions are repaired', async () => {
     const { runtime, attach } = runtimeWith({ resolve: () => agent('s2') })
     await runtime.ensureSession({ sessionId: 's2', projectRoot: 'F:/repo', preset: 'p', permission: 'read-only', title: 't' })

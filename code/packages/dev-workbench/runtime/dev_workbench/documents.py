@@ -46,7 +46,13 @@ def document_roots(context, errors: list[str]) -> list[Path]:
         raw = _text(module.get("docs"))
         if not raw:
             continue
-        path = ensure_within(project / raw, project, label="module.docs")
+        # 与 _module_index 一致：台账里历史遗留的越界 docs 不该让整页扫描报错。
+        # 写入口（create_module / write_ledger）已拦住新的越界值，这里只做容错兜底。
+        try:
+            path = ensure_within(project / raw, project, label="module.docs")
+        except ValueError:
+            errors.append(f"模块 docs 越界，已跳过: {raw}")
+            continue
         roots.add(path if path.is_dir() else path.parent)
     assets = context.manifest.get("assets") or {}
     declared = assets.get("designs", assets.get("functional_cases"))
@@ -170,7 +176,10 @@ def list_documents(context) -> dict[str, Any]:
         warnings.append(f"项目文档超过 {MAX_DOCUMENTS} 篇，只列出前 {MAX_DOCUMENTS} 篇")
         found = found[:MAX_DOCUMENTS]
     if not found and not errors:
-        warnings.append("项目内没有可读取的 Markdown 文档（docs/ 或模块 docs 目录）")
+        # F604：只说「没有 Markdown」会让用户误以为项目里什么都没有——项目往往已有
+        # 需求台账、缺陷台账等 yaml 资产。这里把扫描过的目录一并列出，并说明文档格式要求。
+        scanned = "、".join(root.relative_to(project).as_posix() for root in roots) or "项目根"
+        warnings.append(f"项目内没有可浏览的 Markdown 文档（已扫描：{scanned}）；产品文档需要 .md 文件，需求台账与缺陷台账等 yaml 资产不计入文档列表")
     return {"projectId": context.project_id, "roots": [root.relative_to(project).as_posix() for root in roots],
             "documents": found, "errors": list(dict.fromkeys(errors)), "warnings": list(dict.fromkeys(warnings))}
 

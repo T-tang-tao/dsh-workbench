@@ -59,7 +59,11 @@ def pytest_generate_tests(metafunc):
             raise ValueError("business_case requires @pytest.mark.case_data(relative_yaml)")
         data = (Path(metafunc.module.__file__).parent / marker.args[0]).resolve()
         if data not in catalog:
-            raise ValueError("case_data must reference manifest-owned module data")
+            expected = root / "testcases" / "<模块>" / "data" / "*.yaml"
+            raise ValueError(
+                f"case_data 指向的 YAML 不属于本项目清单：{data}；"
+                f"期望位置 {expected}，实现放在 testcases/<模块>/<套件>/test_*.py，marker 用 \"../data/<文件>.yaml\""
+            )
         implementation_file = Path(metafunc.module.__file__).resolve()
         module = implementation_file.relative_to(root / "testcases").parts[0]
         if data.parent != root / "testcases" / module / "data":

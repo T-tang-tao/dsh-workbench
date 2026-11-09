@@ -2,6 +2,7 @@ import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { SuperagentConfig } from './config.ts'
 import type { Store } from './store.ts'
 import type { ApprovalRecord, MandateRecord, PolicyRecord, TicketRecord } from './schema.ts'
+import { endStaleAssignments } from './recovery.ts'
 
 export interface SessionIdentity {
   sessionId: string
@@ -168,15 +169,23 @@ export class PolicyEngine {
 
   async block(ticketId: string, reason: string): Promise<void> {
     const ticket = this.store.ticket(ticketId)
-    if (!ticket || ticket.status === 'BLOCKED' || ticket.status === 'COMPLETED' || ticket.status === 'CANCELLED' || ticket.status === 'FAILED') return
-    await this.store.updateTicket(ticketId, current => ({
-      ...current,
-      status: 'BLOCKED',
-      blockedReason: reason,
-      revision: current.revision + 1,
-      updatedAt: new Date().toISOString(),
-    }))
-    await this.store.appendEvent(ticketId, 'ticket.blocked', reason)
+    if (ticket && ticket.status !== 'BLOCKED' && ticket.status !== 'COMPLETED' && ticket.status !== 'CANCELLED' && ticket.status !== 'FAILED') {
+      await this.store.updateTicket(ticketId, current => ({
+        ...current,
+        status: 'BLOCKED',
+        blockedReason: reason,
+        revision: current.revision + 1,
+        updatedAt: new Date().toISOString(),
+      }))
+      await this.store.appendEvent(ticketId, 'ticket.blocked', reason)
+    }
+    // Blocking must also release the Worker. `activeWorkers()` counts RUNNING /
+    // DISPATCHING assignments, so a Ticket parked in BLOCKED while approval is
+    // pending would keep the only slot busy: every new start queues behind a
+    // worker that will never finish, and nothing on the page can clear it.
+    // Release runs even when the Ticket was already BLOCKED, because a second
+    // denial can arrive after the first block.
+    await endStaleAssignments(this.store, new Date().toISOString(), [ticketId]).catch(() => [])
   }
 
   /** Version of the policy snapshot the ticket currently runs under. */

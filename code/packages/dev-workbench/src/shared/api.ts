@@ -71,6 +71,8 @@ export interface RequirementRow {
   source: string; caseIds: string[]; acceptanceCriteria: AcceptanceCriterion[]
   /** 由 requirements.yaml 的 changes 按需求聚合出的最后变更日期；无记录时为空串。 */
   updatedAt?: string
+  /** 台账行级乐观锁版本号（写工具的 expectedRevision 就用它）；老台账未回写时为 0。 */
+  revision?: number
   /** 该需求是否需要研发改动：只跟随项目研发模式——development: none 时全部为 none，否则为 module；需求条目自带的值不参与。 */
   codeImpact?: 'module' | 'none'
 }
@@ -87,8 +89,12 @@ export interface FunctionalCase {
 export interface DefectRow {
   id: string; title: string; module: string; severity: string; status: string; expected: string; actual: string
   caseIds: string[]; regressionCaseIds: string[]; evidence: string[]; source: string
+  /** 台账行级乐观锁版本号，写工具用它做 expectedRevision。 */
+  revision?: number
   /** 缺陷转需求后回填的需求 ID；未关联时为空数组。 */
   requirementIds?: string[]
+  /** 缺陷登记时关联的运行编号；未关联时为空字符串。 */
+  runId?: string
 }
 /** 新建缺陷：页面要求标题、严重程度、期望与实际；模块、证据与关联 ID 可选。 */
 export interface DefectWrite {
@@ -98,17 +104,23 @@ export interface DefectWrite {
 /** 缺陷状态只能沿 new→open→fixed→verified→closed 前进一步；关闭时可回填回归用例。 */
 export interface DefectUpdate {
   projectId: string; defectId: string; status: string; regressionCaseIds?: string[]
+  /** 台账行级乐观锁版本号；传了就必须等于当前 revision，否则 CONFLICT。不传会直接覆盖并返回告警。 */
+  expectedRevision?: number
 }
 /** Issue：使用中遇到的问题与痛点，转成需求前不进入覆盖率分母。 */
 export interface FeedbackRow {
   id: string; title: string; description: string; module: string; severity: string; status: string
   source: string; linkedRequirementId: string; created: string
+  /** 台账行级乐观锁版本号，写工具用它做 expectedRevision。 */
+  revision?: number
 }
 export interface FeedbackWrite {
   projectId: string; title: string; description: string; module?: string; severity?: string; source?: string
 }
 export interface FeedbackUpdate {
   projectId: string; feedbackId: string; status: string; linkedRequirementId?: string
+  /** 台账行级乐观锁版本号；传了就必须等于当前 revision，否则 CONFLICT。不传会直接覆盖并返回告警。 */
+  expectedRevision?: number
 }
 /** GitHub Issues 同步模式：off 关闭、manual 只由页面按钮触发、auto 由宿主按间隔拉取。 */
 export type IssuesMode = 'off' | 'manual' | 'auto'
@@ -150,6 +162,8 @@ export interface ProposalRow {
   id: string; title: string; description: string; module: string; kind: string; status: string
   plan: string; impact: string; source: string; linkedRequirementIds: string[]; linkedFeedbackIds: string[]
   created: string; updatedAt: string
+  /** 台账行级乐观锁版本号，写工具用它做 expectedRevision。 */
+  revision?: number
   /** 旧台账没有修订记录：缺省按空数组读取。 */
   revisions?: ProposalRevision[]
 }
@@ -160,12 +174,16 @@ export interface ProposalWrite {
 }
 export interface ProposalUpdate {
   projectId: string; proposalId: string; status: string; linkedRequirementIds?: string[]
+  /** 台账行级乐观锁版本号；传了就必须等于当前 revision，否则 CONFLICT。不传会直接覆盖并返回告警。 */
+  expectedRevision?: number
 }
 /** 方案正文修订：只在 draft/accepted 状态可用；module/kind/source 与机器字段不可改。 */
 export interface ProposalRevision { at: string; fields: string[]; summary: string }
 export interface ProposalReviseRequest {
   projectId: string; proposalId: string
   title?: string; description?: string; plan?: string; impact?: string; summary?: string
+  /** 台账行级乐观锁版本号；传了就必须等于当前 revision，否则 CONFLICT。不传会直接覆盖并返回告警。 */
+  expectedRevision?: number
 }
 export interface ModuleRow {
   id: string; name: string; requirements: number; coveredRequirements: number
@@ -486,6 +504,106 @@ export interface ProjectInitResult {
   revision?: string
   idempotencyKey?: string
   registered: boolean
+}
+
+/**
+ * 台账自由字段：写工具的 changes、row 与 detail 形状随实体而定，无法用可渲染成 JSON Schema 的
+ * 静态类型表达（Remote 边界不接受递归 JSON 值），因此与 ProjectWrite.json 一样以 JSON 文本透传，
+ * 由 Host 解析后交给 Python 写协议；写协议只收对象，Host 会拒绝数组与标量。
+ */
+export type JsonPayload = string
+/** 台账写工具：新建需求。台账写入唯一入口是 Python runtime 的写协议，Host 只转发不直接写文件。 */
+export interface RequirementCreate {
+  projectId: string; moduleId: string; title: string; priority: string; risk: string
+  description: string; acceptanceCriteria: string[]
+  /** 显式指定需求 ID（导入与回归用）；省略时由系统按「项目前缀-模块-序号」生成。重复 ID 返回 VALIDATION/duplicate。 */
+  requirementId?: string
+}
+/** 台账写工具：声明功能模块。新建项目的第一条需求必须先声明模块，否则需求只能挂到未声明的模块上。 */
+export interface ModuleCreate {
+  projectId: string
+  /** 模块 ID；中文业务名与 `父模块/子模块` 形式都合法（与台账既有模块一致）。 */
+  moduleId: string
+  /** 人读名称；省略时等于 moduleId。 */
+  name?: string
+  /** 模块文档目录；省略时为 `docs/功能模块/<moduleId>`。 */
+  docs?: string
+  /** 模块状态：draft/active/deferred；省略时 draft。 */
+  status?: string
+  idempotencyKey?: string
+}
+/** 台账写工具：改需求。expectedRevision 用于行级 CAS；active 需求的正文与 AC 正文冻结，只允许改 status。 */
+export interface RequirementUpdate {
+  projectId: string; requirementId: string
+  /** 行级 CAS。省略时由业务层返回 REVISION_REQUIRED（改 status 必须带），而不是让 Schema 直接拒绝。 */
+  expectedRevision?: number
+  title?: string; status?: string; priority?: string; risk?: string; description?: string
+  addAcceptanceCriteria?: string[]; idempotencyKey?: string
+}
+/** 台账写工具：按实体改任意字段；changes 是 JSON 对象文本（如 `{"title":"新标题"}`），字段集随实体而定，由 Python 侧校验。 */
+export interface EntityPatch {
+  projectId: string; entity: string; entityId: string
+  /** 行级 CAS。省略时由业务层返回 REVISION_REQUIRED；force=true 走人工修复通道。 */
+  expectedRevision?: number
+  changes: JsonPayload; idempotencyKey?: string; force?: boolean
+}
+/** 台账写工具：只读预演，用来在 CONFLICT 后拿最新内容与差异；不落盘。 */
+export interface WritePreviewRequest {
+  projectId: string; entity: string; entityId: string; changes: JsonPayload; expectedRevision?: number
+}
+/** 台账写工具：只校验不落盘。 */
+export interface EntityValidationRequest {
+  projectId: string; entity: string; entityId?: string; changes?: JsonPayload
+}
+/**
+ * 写工具的统一返回：CLI 以 exit 0 返回 `ok:false`，所以失败不是异常而是这个结构。
+ * errorCode/errorMessage/errorDetailJson 原样带出 CLI 的 error.code/message/detail。
+ * rowJson 与 errorsJson 是 CLI 的 row / errors（validate-entity）序列化后的 JSON 文本。
+ */
+export interface EntityWriteResult {
+  ok: boolean
+  entity?: string
+  entityId?: string
+  revision?: number
+  replayed?: boolean
+  /** 写入后的实体行（JSON 对象文本），字段随实体而定。 */
+  rowJson?: string
+  /** validate-entity 的校验错误列表（JSON 数组文本）。 */
+  errorsJson?: string
+  /** 写入告警（JSON 数组文本），例如首次写入会归一化整份台账；非空时必须在工具文本里透出。 */
+  warningsJson?: string
+  errorCode?: string
+  errorMessage?: string
+  errorDetailJson?: string
+}
+/**
+ * 旧台账写操作（反馈 / 缺陷 / 方案）的返回：Python 侧统一信封由 Host 映射成扁平结果。
+ * 成功带 rowJson（行 JSON 文本），失败带 errorCode/errorMessage/errorDetailJson；
+ * 两个分支都满足本契约。错误信封若被当作行返回，过不了 Remote 输出校验（findings F22）。
+ */
+export interface LedgerWriteResult {
+  ok: boolean
+  rowJson?: string
+  warningsJson?: string
+  errorCode?: string
+  errorMessage?: string
+  errorDetailJson?: string
+}
+/** write-preview 的返回：wouldConflict 为真时先看 currentRevision 与 diff（JSON 文本），再决定是否重试。 */
+export interface WritePreviewResult {
+  ok: boolean
+  entity?: string
+  entityId?: string
+  wouldConflict?: boolean
+  currentRevision?: number
+  beforeJson?: string
+  afterJson?: string
+  diffJson?: string
+  /** 预览告警（JSON 数组文本）。 */
+  warningsJson?: string
+  errorCode?: string
+  errorMessage?: string
+  errorDetailJson?: string
 }
 
 export interface ProjectInitInspectRequest { workspaceRoot: string; sourcePath?: string; initId?: string }

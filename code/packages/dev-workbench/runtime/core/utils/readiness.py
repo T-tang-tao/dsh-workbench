@@ -33,7 +33,14 @@ def check_environment(env: Any, *, probe: bool = False, env_name: str = "test",
     http = env.get("http") if isinstance(env.get("http"), dict) else {}
     base = http.get("base_url")
     parsed = urlparse(base) if isinstance(base, str) else None
-    add("http.base_url", "configuration", bool(parsed and parsed.scheme in {"http", "https"} and parsed.netloc), "有效 HTTP 地址" if parsed and parsed.netloc else "缺少有效 http.base_url")
+    base_url_ok = bool(parsed and parsed.scheme in {"http", "https"} and parsed.netloc)
+    if base_url_ok:
+        base_url_detail = "有效 HTTP 地址"
+    elif not (isinstance(base, str) and base.strip()):
+        base_url_detail = "缺少有效 http.base_url"
+    else:
+        base_url_detail = f"http.base_url 不是有效的 HTTP 地址：{base.strip()}（需要 http:// 或 https:// 开头并包含主机名）"
+    add("http.base_url", "configuration", base_url_ok, base_url_detail)
     if http and base:
         try:
             resolve_probe_spec(env)

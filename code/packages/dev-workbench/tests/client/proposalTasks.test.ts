@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { proposalTask } from '../../src/client/proposalTasks.js'
+import { proposalTask, splitIds, unknownIds } from '../../src/client/proposalTasks.js'
 
 const base = { title: '拆分结算模块', description: '订单与结算耦合过深，需要独立模块承载' }
 
@@ -34,5 +34,27 @@ describe('proposal review task payload', () => {
   it('states the scope when nothing is linked', () => {
     expect(proposalTask(base).objective).toContain('未指定')
     expect(proposalTask(base).sources).toEqual([])
+  })
+})
+
+describe('proposal form id parsing', () => {
+  it('splits comma and whitespace separated ids', () => {
+    expect(splitIds('FB-1，FB-2, FB-3  FB-4')).toEqual(['FB-1', 'FB-2', 'FB-3', 'FB-4'])
+    expect(splitIds('  ')).toEqual([])
+  })
+
+  it('flags free text that is not in the ledger', () => {
+    expect(unknownIds('FB-1，并发写入冲突时', ['FB-1'])).toEqual(['并发写入冲突时'])
+    expect(unknownIds('FB-1,FB-2', ['FB-1', 'FB-2'])).toEqual([])
+  })
+
+  it('skips existence checks when the ledger is empty (optional feedback / new project)', () => {
+    expect(unknownIds('FB-20261023-001', [])).toEqual([])
+    expect(unknownIds('DEV_WORKBENCH-REQ-001', [])).toEqual([])
+    expect(unknownIds('', [])).toEqual([])
+  })
+
+  it('still checks existence once the ledger has any entries', () => {
+    expect(unknownIds('FB-1,FB-999', ['FB-1'])).toEqual(['FB-999'])
   })
 })

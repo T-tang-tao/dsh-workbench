@@ -64,7 +64,7 @@ describe('refresh keeps the last snapshot instead of a fake zero (FB-20261031-05
 
   it('labels the refresh instead of printing 0 条方案 during it', () => {
     const html = renderToStaticMarkup(React.createElement(Proposals, props({ ...assetsState([proposal()]), loading: ['refresh'] })))
-    expect(html).toContain('1 条方案 · 1 条待处理')
+    expect(html).toContain('1 条方案 · 1 条待评审')
     expect(html).toContain('正在刷新…')
     expect(proposalsSource).toContain("keepWhileLoading(state.assets, lastAssets.current, busy)")
   })

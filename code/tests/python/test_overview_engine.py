@@ -57,7 +57,8 @@ def assets_revision(context):
     return automation_view(context)["revision"]
 
 
-def test_functional_review_is_persisted_in_project_sidecar(asset_project):
+def test_functional_review_is_persisted_in_csv(asset_project):
+    "P1：评审状态写回功能用例 CSV（唯一真相源），不再落 sidecar。"
     from dev_workbench.assets import asset_view
     from dev_workbench.overview import review_functional
 
@@ -66,8 +67,10 @@ def test_functional_review_is_persisted_in_project_sidecar(asset_project):
     reviewed = next(row for row in view["functionalCases"] if row["caseId"] == "demo_auth_lock_02")
     assert reviewed["reviewed"] is True
     assert view["summary"]["pendingReviews"] == 1
-    sidecar = asset_project[1] / "test_data/functional-reviews.json"
-    assert json.loads(sidecar.read_text(encoding="utf-8")) == {"demo_auth_lock_02": True}
+    source = reviewed["source"].rsplit(":", 1)[0]
+    csv_text = (asset_project[1] / source).read_text(encoding="utf-8")
+    assert "评审状态" in csv_text and "评审人" in csv_text and "评审日期" in csv_text
+    assert not (asset_project[1] / "test_data/functional-reviews.json").exists()
 
     reloaded = asset_view(context)
     assert next(row for row in reloaded["functionalCases"] if row["caseId"] == "demo_auth_lock_02")["reviewed"] is True

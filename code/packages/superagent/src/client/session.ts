@@ -84,6 +84,21 @@ export async function enterProject(
 }
 
 /**
+ * 看板头部切换项目：换项目等于换主控会话，必须走「进入项目」整条路径，
+ * 只改 store 里的 projectId 会让面板停在没有主控会话的半截状态。
+ * 切到当前项目或空 id 视为无操作。
+ */
+export async function switchProject(
+  store: SuperagentStore,
+  services: SuperagentServices,
+  projectId: string,
+): Promise<boolean> {
+  if (!projectId || projectId === store.snapshot().projectId) return false
+  await enterProject(store, services, projectId)
+  return true
+}
+
+/**
  * Opens the project's orchestrator and sends one user message through the same
  * session binding the composer uses. The host keeps ownership of the agent
  * loop; the board only supplies the structured request.

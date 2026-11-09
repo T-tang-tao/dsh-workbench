@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildAgentPrompt, buildProjectInitPrompt, dispatchAgentTask, dispatchProjectInitSession, type AgentContext, type AgentServices, type ProjectInitAgentContext } from '../../src/client/agent.js'
+import { taskLabels } from '../../src/client/modules/AgentTask.js'
 
 const context: AgentContext = { workspaceRoot: 'C:/测试 workspace', projectId: 'oams', projectPath: 'C:/测试 workspace/oams', projectRoot: 'C:/测试 workspace/oams', env: 'test', objective: '补齐登录需求的功能设计与自动化', expected: ['更新需求关联与 CSV 步骤', '保留执行证据'], requirementIds: ['REQ-1'], caseIds: ['login'], nodeids: ['tests.py::test_login[second]'], runId: 'run-1', sources: ['requirements/login.yaml'] }
 describe('Agent handoff', () => {
@@ -175,5 +176,14 @@ describe('Agent handoff', () => {
     await dispatchProjectInitSession(services, initContext, '只读初始化提示词')
     expect(events[0]).toEqual({ workspaceId: 'w-init', agentPreset: 'project-init' })
     expect(events[0]).not.toEqual({ workspaceId: 'w-init', agentPreset: 'dev-workbench' })
+  })
+})
+
+describe('version plan handoff labels', () => {
+  it('labels a reviewed plan handoff as updating test scripts instead of the generic test agent', () => {
+    const labels = taskLabels({ ...context, planId: 'plan-1' } as AgentContext)
+    expect(labels.title).toBe('更新测试脚本')
+    expect(labels.chip).toBe('更新测试脚本')
+    expect(labels.subtitle).toContain('已审阅的版本测试计划')
   })
 })
