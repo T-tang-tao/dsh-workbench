@@ -128,3 +128,59 @@ def test_functional_review_writes_csv_instead_of_sidecar(project):
     assert "评审状态" in text and "评审人" in text and "评审日期" in text
     assert "是" in text and "human:review" in text
     assert not (project / "test_data/functional-reviews.json").exists()
+
+
+@pytest.mark.parametrize("eol", ["\r\n", "\n"])
+def test_round_trip_keeps_source_line_endings(eol):
+    "同一份内容分别以 LF、CRLF 写出，回写后必须逐字节保持原行尾。"
+    text = eol.join([
+        "case_id,业务场景,评审状态,评审人,评审日期",
+        "demo_auth_login_right_01,登录,否,,",
+        "demo_auth_logout_right_01,登出,否,,",
+        "",
+    ])
+    assert case_reviews._render(case_reviews._parse(text)) == text
+
+    updated, changed = case_reviews.apply_reviews(
+        text, {"demo_auth_logout_right_01": True}, actor="human:review", date="2026-11-07"
+    )
+
+    assert changed is True
+    lines = updated.splitlines(keepends=True)
+    assert lines[0] == "case_id,业务场景,评审状态,评审人,评审日期" + eol
+    assert lines[1] == "demo_auth_login_right_01,登录,否,," + eol
+    assert lines[2] == "demo_auth_logout_right_01,登出,是,human:review,2026-11-07" + eol
+    if eol == "\r\n":
+        assert "\n" not in updated.replace("\r\n", "")
+    else:
+        assert "\r" not in updated
+
+
+def test_mixed_line_endings_normalize_to_the_majority_terminator():
+    "混合行尾只在有实际改动时归一到多数派；没有改动就不回写、不产生整份 diff。"
+    crlf_majority = "case_id,评审状态,评审人,评审日期\r\na,否,,\r\nb,否,,\nc,否,,\r\n"
+    unchanged, changed = case_reviews.apply_reviews(
+        crlf_majority, {"demo_missing_01": True}, actor="human:review", date="2026-11-07"
+    )
+    assert changed is False
+    assert unchanged == crlf_majority
+
+    updated, changed = case_reviews.apply_reviews(
+        crlf_majority, {"b": True}, actor="human:review", date="2026-11-07"
+    )
+    assert changed is True
+    assert "\n" not in updated.replace("\r\n", "")
+    assert updated.count("\r\n") == 4
+
+    lf_majority = "case_id,评审状态,评审人,评审日期\na,否,,\nb,否,,\r\nc,否,,\n"
+    updated, changed = case_reviews.apply_reviews(
+        lf_majority, {"b": True}, actor="human:review", date="2026-11-07"
+    )
+    assert changed is True
+    assert "\r" not in updated
+    assert updated.count("\n") == 4
+
+
+def test_even_split_of_mixed_line_endings_prefers_crlf():
+    "混合行尾 1:1 时取 CRLF，与 *.csv text eol=crlf 的设计意图一致。"
+    assert case_reviews._detect_eol("a,b\r\nc,d\n") == "\r\n"

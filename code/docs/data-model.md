@@ -158,6 +158,8 @@ AC、changes、revisions 等子结构随父实体一起递增父级 `revision`�
 
 **消除两套真相**：评审状态现在同时存在 CSV 的 `评审状态` 列与 `workspace/test_data/functional-reviews.json` sidecar（`packages/dev-workbench/runtime/dev_workbench/overview.py:40`）。以 CSV 列为准，新增 `评审人` / `评审日期` 两列，sidecar 一次性迁移后废弃。
 
+**回写口径**：`reviewFunctionalCases` 只改目标行的三列，其余字节保持原样——行尾沿用源文件（CRLF 或 LF；混合行尾按多数派归一，1:1 与无换行取 CRLF），编码 UTF-8 无 BOM，引号策略 `QUOTE_MINIMAL`。`.gitattributes` 的 `*.csv text eol=crlf` 保证 clone 出来的工作区是 CRLF，仓库内 blob 仍为 LF。
+
 ### 5.6 产品文档
 
 frontmatter 契约：`title / type: product-document / doc_id / module_id / status / version / updated / owner / requirements[]`；正文 12 章标题文字与顺序固定。评审确认记录继续用 `review_confirmations` 指纹机制（`packages/dev-workbench/runtime/dev_workbench/review_confirmations.py:120`），不另建真相源。

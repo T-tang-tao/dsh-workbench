@@ -2,8 +2,10 @@
 
 设计约束
 --------
-* 只改目标单元格，其余字节保持原样：现有 15 份 CSV 都是 UTF-8 无 BOM、CRLF、
-  零引号；因此回写固定 `lineterminator="\\r\\n"`、`QUOTE_MINIMAL`、`utf-8`。
+* 只改目标单元格，其余字节保持原样：回写沿用源文件自身的行尾（CRLF 或 LF），
+  不把整份文件判成 diff。混合行尾按多数派归一，1:1 或无换行时取 CRLF——与
+  `.gitattributes` 的 `*.csv text eol=crlf` 设计意图一致。编码固定 utf-8，引号
+  策略固定 `QUOTE_MINIMAL`（当前 15 份 CSV 均无 BOM、零引号）。
 * 评审结论不只写「状态」，同时写「评审人」「评审日期」，避免出现「谁在什么时候
   评的」只存在于对话记录里。缺列时在表尾追加，历史行补空串。
 * 写入走 `workbench.io.atomic_write_text`，中途崩溃不会留下半个 CSV。
@@ -12,13 +14,24 @@ from __future__ import annotations
 
 import csv
 import io
+from collections.abc import Iterable, Sequence
 
 CASE_COLUMNS = ("case_id", "caseid", "用例id", "用例编号")
 REVIEW_HEADER = "评审状态"
 REVIEWER_HEADER = "评审人"
 REVIEWED_AT_HEADER = "评审日期"
 REVIEW_VALUES = ("是", "否")
-LINETERMINATOR = "\r\n"
+LINE_TERMINATOR_CRLF = "\r\n"
+LINE_TERMINATOR_LF = "\n"
+DEFAULT_LINE_TERMINATOR = LINE_TERMINATOR_CRLF
+
+
+class ParsedRows(list):
+    """解析出的 CSV 行；附带源文本的行尾，回写时原样沿用。"""
+
+    def __init__(self, rows: Iterable[Sequence[str]], eol: str) -> None:
+        super().__init__(rows)
+        self.eol = eol
 
 
 def _cell(value: str) -> str:
@@ -49,13 +62,24 @@ def _ensure_column(header: list[str], rows: list[list[str]], name: str) -> int:
     return len(header) - 1
 
 
-def _parse(text: str) -> list[list[str]]:
-    return list(csv.reader(io.StringIO(text, newline="")))
+def _detect_eol(text: str) -> str:
+    """取源文本的主导行尾；混合行尾归一到多数派，1:1 或无换行时取 CRLF。"""
+
+    crlf = text.count(LINE_TERMINATOR_CRLF)
+    lf = text.count("\n") - crlf
+    return LINE_TERMINATOR_CRLF if crlf >= lf else LINE_TERMINATOR_LF
 
 
-def _render(rows: list[list[str]]) -> str:
+def _parse(text: str) -> ParsedRows:
+    return ParsedRows(csv.reader(io.StringIO(text, newline="")), _detect_eol(text))
+
+
+def _render(rows: Sequence[Sequence[str]], eol: str | None = None) -> str:
+    """按 ``eol`` 渲染；未指定时沿用 ``rows`` 携带的源文件行尾。"""
+
     buffer = io.StringIO(newline="")
-    writer = csv.writer(buffer, lineterminator=LINETERMINATOR, quoting=csv.QUOTE_MINIMAL)
+    terminator = eol or getattr(rows, "eol", DEFAULT_LINE_TERMINATOR)
+    writer = csv.writer(buffer, lineterminator=terminator, quoting=csv.QUOTE_MINIMAL)
     writer.writerows(rows)
     return buffer.getvalue()
 

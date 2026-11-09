@@ -64,10 +64,11 @@ audience: AI coding agents (维护开发工作台本工程时生效)
 
 - 构建包输出到仓库根 `tmp/<task-id>/artifacts/dsh-dev-workbench.tgz`（默认 `tmp/dev-workbench/artifacts/`），安装到专用 `test` Profile（端口 3094），不部署 desktop。
 - 安装命令见 [README.md](README.md) 的「安装与回滚」段。
-- **推进方式：启新停旧，不再逐次确认。** 改到本工程后依次执行 `pnpm verify` → `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧实例（含其 `cmd.exe` 父进程）→ `dsh plugin --profile test remove` 再 `add <tgz>` → `dsh --profile test --port 3094 --no-open`，并核对安装包与源码构建的 SHA256。同版本包直接 `add` 会提示 Already up to date，必须先 `remove`。
+- **推进方式：启新停旧，不再逐次确认。** 改到本工程后依次执行 `pnpm verify:full`（`pnpm verify` + Python runtime pytest）→ `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧实例（含其 `cmd.exe` 父进程）→ `dsh plugin --profile test remove` 再 `add <tgz>` → `dsh --profile test --port 3094 --no-open`，并核对安装包与源码构建的 SHA256。同版本包直接 `add` 会提示 Already up to date，必须先 `remove`。
 - 构建缓存、日志、截图、隔离 Profile 和中间副本同样写入根部 `tmp/<task-id>/{cache,logs,profiles,scratch}/`，不得写在 `artifacts/`、源码目录或全局 Profile 根部。收尾执行 `pnpm temp:clean -- <task-id> --apply`，只删除自己的精确目录；复用的 `test`、`desktop`、`web` Profile 和其它任务目录必须保留。
 
 ## 五、验证
 
-- 改动后跑本目录 `pnpm verify`（typecheck + test + build + check-client），全绿才算完成。
+- 改动后跑本目录 `pnpm verify`（typecheck + test + build + check-client + check-theme-tokens + check-docs），全绿才算完成。
+- 交付前跑本目录 `pnpm verify:full`（= `pnpm verify` + `python -m pytest tests/python -q`）；需要 Python 3.12+ 与 `runtime/pyproject.toml` 声明的依赖（pytest、pyyaml、responses 等，`pip install -e "packages/dev-workbench/runtime[test]"` 可一次装齐）。Python runtime 用例红同样算未交付。
 - UI 与 Agent 真实场景需在 test Profile 验收，离线验证不等于在线通过。

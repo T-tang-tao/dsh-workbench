@@ -10,6 +10,7 @@
     "test": "vitest run",
     "pack:plugin": "node tools/pack-plugin.mjs",
     "verify": "pnpm typecheck && pnpm test && pnpm build && node tools/check-client.mjs && node tools/check-theme-tokens.mjs && node tools/check-docs.mjs",
+    "verify:full": "pnpm verify && python -m pytest tests/python -q",
     "check:theme": "node tools/check-theme-tokens.mjs"
   },
   "devDependencies": {
