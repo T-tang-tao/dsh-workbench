@@ -110,6 +110,121 @@ def _check_changes(data: dict, requirement_ids: set[str], report: "Report") -> N
             report.warn("R11", f"changes 第 {index} 条缺少 summary")
 
 
+def _readme_text(project: Path, docs: str | None) -> str | None:
+    """读模块 README 正文；没声明目录或文件不存在时返回 ``None``（交给 R6/R7 报）。"""
+    if not isinstance(docs, str) or not docs.strip():
+        return None
+    base = project / docs
+    readme = base / "README.md" if base.is_dir() else base
+    if not readme.is_file():
+        return None
+    try:
+        return readme.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+SECTION_NUMBER_RE = re.compile(r"^(\d+)\.\s+(.+)$")
+SECTION_MIN_CHARS = 20
+
+
+def _section_normalise(raw: str) -> tuple[str, int | None]:
+    """把 ``8. 依赖、风险与待确认`` 拆成 ("依赖、风险与待确认", 8)；没有 ``N. `` 前缀时序号为 None。"""
+    match = SECTION_NUMBER_RE.match(raw.strip())
+    if not match:
+        return raw.strip(), None
+    return match.group(2).strip(), int(match.group(1))
+
+
+def _requirement_sections(text: str, requirement_id: str) -> list[tuple[str, str]] | None:
+    """取 ``## <需求ID>`` 章节里的 ``###`` 段：返回 [(段标题原文, 段正文)]，找不到该章节返回 None。
+
+    只认二级标题行首词等于需求 ID 的章节；章节内部遇到下一个 ``## `` 即结束。这样
+    ``需求索引``、评审表等其它二级章节不会混进来。
+    """
+    lines = text.splitlines()
+    start: int | None = None
+    for index, line in enumerate(lines):
+        if not line.startswith("## "):
+            continue
+        heading = line[3:].strip()
+        if heading and heading.split(maxsplit=1)[0] == requirement_id:
+            start = index + 1
+            break
+    if start is None:
+        return None
+    collected: list[tuple[str, list[str]]] = []
+    for line in lines[start:]:
+        if line.startswith("## "):
+            break
+        if line.startswith("### "):
+            collected.append((line[4:].strip(), []))
+        elif collected:
+            collected[-1][1].append(line)
+    return [(raw, "\n".join(body)) for raw, body in collected]
+
+
+def _check_section_structure(requirement_id: str, text: str | None, report: "Report") -> None:
+    """R12：模块 README 的八段结构与顺序（段名清单复用 SECTION_TITLES，不另建一份）。"""
+    if text is None:
+        return
+    sections = _requirement_sections(text, requirement_id)
+    if sections is None:
+        # README 里没有 ## <需求ID> 章节：R12 只管章节内部，缺整章不由这条规则判。
+        return
+    known = set(SECTION_TITLES)
+    titles = [_section_normalise(raw)[0] for raw, _body in sections]
+
+    # 1) 缺段：按「段名是否存在」判，避免缺一段后把后续每一段都报成顺序错。
+    for position, expected in enumerate(SECTION_TITLES, start=1):
+        if expected not in titles:
+            report.fail("R12", f"{requirement_id} 缺少第 {position} 段「{expected}」")
+
+    # 2) 顺序：只在「出现过的段」之间比序列，缺段已在上面单独报过。
+    present_actual = [title for title in titles if title in known]
+    present_expected = [title for title in SECTION_TITLES if title in set(titles)]
+    if present_actual != present_expected:
+        for expected, actual in zip(present_expected, present_actual):
+            if expected != actual:
+                position = SECTION_TITLES.index(expected) + 1
+                report.fail(
+                    "R12",
+                    f"{requirement_id} 八段顺序错误：第 {position} 段应为「{expected}」，实际「{actual}」",
+                )
+                break
+
+    # 3) 逐位检查标题写法（序号）与正文；顺序错的位置不再重复报标题不规范。
+    for position, expected in enumerate(SECTION_TITLES, start=1):
+        if position > len(sections):
+            break
+        raw, body = sections[position - 1]
+        title, number = _section_normalise(raw)
+        if title != expected:
+            if title in known:
+                continue
+            report.fail(
+                "R12",
+                f"{requirement_id} 第 {position} 段标题不规范「{raw}」，应为「{position}. {expected}」",
+            )
+            continue
+        if number != position:
+            report.fail(
+                "R12",
+                f"{requirement_id} 第 {position} 段标题不规范「{raw}」，应为「{position}. {expected}」",
+            )
+            continue
+        chars = len(re.sub(r"\s+", "", body))
+        if chars == 0:
+            report.fail("R12", f"{requirement_id} 第 {position} 段「{expected}」正文为空")
+        elif chars < SECTION_MIN_CHARS:
+            report.warn(
+                "R12",
+                f"{requirement_id} 第 {position} 段「{expected}」正文不足 {SECTION_MIN_CHARS} 字（{chars} 字）",
+            )
+    for position, (raw, _body) in enumerate(sections[len(SECTION_TITLES):], start=len(SECTION_TITLES) + 1):
+        report.fail("R12", f"{requirement_id} 第 {position} 段标题不规范「{raw}」，应为「（无，八段已结束）」")
+
+
 def _parse_args(argv: list[str]) -> tuple[Path, bool, Path | None, str, Path | None, int]:
     """解析「项目目录 + 可选 --json / --report-dir / --subject / --allow」；不认识的位置参数返回错误码。"""
     positional: list[str] = []
@@ -391,6 +506,9 @@ def main(argv: list[str]) -> int:
                 missing = [field for field in ("评审人", "日期", "结论", "依据") if not review.get(field)]
                 if missing:
                     report.fail("R6", f"{identity} 评审记录缺少字段: {', '.join(missing)}")
+
+        # ---- R12：模块 README 八段结构（deferred 也检查，不因状态豁免） ----
+        _check_section_structure(identity, _readme_text(project, declared.get(module_id)), report)
 
     # ---- R7：每个声明模块至少一条需求，或至少一个有需求的子模块 ----
     used = {str(item.get("module_id") or "").strip() for item in requirements if isinstance(item, dict)}
