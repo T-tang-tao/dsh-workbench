@@ -671,7 +671,7 @@ changes:
   - date: 2026-11-06
     requirement_id: DEV_WORKBENCH-SA-007
     actor: 需求分析师
-    action: revised
+    action: updated
     from: draft
     to: draft
     summary: 按需求审核 NEEDS_FIX 修正红线口径：AC-004 拆成两条判据（命令通道的 git push/merge/rebase/tag 硬拒且不建审批；经 dsh_superagent_git 的 push/merge 每次生成一条 pending 审批、批准后仅本次有效），AC-007 限定为经 dsh_superagent_git 的 push/merge 逐次审批，新增 AC-008 覆盖「审批策略为不询问时仍需审批的操作返回可操作错误」；description 声明红线只覆盖命令通道并取代 SA-001 AC-009 的逐命令审批粒度；模块 README 的 R5/R7 与产品文档 F-37、功能用例 perm_04/perm_08 同步；需求仍为 draft，未改任何 active 需求正文与 AC
