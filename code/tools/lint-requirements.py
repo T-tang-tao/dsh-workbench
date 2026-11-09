@@ -7,7 +7,12 @@
 用法：
     python tools/lint-requirements.py <项目目录>
     python tools/lint-requirements.py <项目目录> --json
+    python tools/lint-requirements.py <项目目录> --allow tools/lint-baseline.json
     python tools/lint-requirements.py <项目目录> --report-dir <报告目录> [--subject <名称>]
+
+--allow 指向「已知待修」清单：只有清单里按 rule + match 显式登记、且写了 reason 的
+历史失败会被打印成 BASELINE 并放行；其余失败仍然 FAIL、仍然退出码 1。清单不是垃圾桶，
+修掉一条就删一条，防止新违规混进白名单。
 
 --json 只输出机器可读结果；--report-dir 额外落两份文件：
     <目录>/<subject>-<YYYYMMDDTHHMMSSZ>.json  机检原始结果（完整 FAIL/WARN）
@@ -105,12 +110,13 @@ def _check_changes(data: dict, requirement_ids: set[str], report: "Report") -> N
             report.warn("R11", f"changes 第 {index} 条缺少 summary")
 
 
-def _parse_args(argv: list[str]) -> tuple[Path, bool, Path | None, str, int]:
-    """解析「项目目录 + 可选 --json / --report-dir / --subject」；不认识的位置参数返回错误码。"""
+def _parse_args(argv: list[str]) -> tuple[Path, bool, Path | None, str, Path | None, int]:
+    """解析「项目目录 + 可选 --json / --report-dir / --subject / --allow」；不认识的位置参数返回错误码。"""
     positional: list[str] = []
     as_json = False
     report_dir: Path | None = None
     subject = "需求机检"
+    allow: Path | None = None
     index = 1
     while index < len(argv):
         item = argv[index]
@@ -122,14 +128,63 @@ def _parse_args(argv: list[str]) -> tuple[Path, bool, Path | None, str, int]:
         elif item == "--subject" and index + 1 < len(argv):
             subject = argv[index + 1].strip() or subject
             index += 1
+        elif item == "--allow" and index + 1 < len(argv):
+            allow = Path(argv[index + 1])
+            index += 1
         elif item.startswith("-"):
-            return Path("."), as_json, report_dir, subject, 2
+            return Path("."), as_json, report_dir, subject, None, 2
         else:
             positional.append(item)
         index += 1
     if len(positional) != 1:
-        return Path("."), as_json, report_dir, subject, 2
-    return Path(positional[0]).resolve(), as_json, report_dir, subject, 0
+        return Path("."), as_json, report_dir, subject, None, 2
+    return Path(positional[0]).resolve(), as_json, report_dir, subject, allow, 0
+
+
+def _load_allowlist(path: Path) -> list[dict]:
+    """读「已知待修」清单（baseline）。
+
+    设计：默认零容忍；只有显式登记过的历史违规可以被放过，新违规一律仍然 FAIL。
+    清单条目 = ``{"rule": "R4", "match": "<失败消息里的唯一片段>", "reason": "为什么还没修"}``，
+    ``reason`` 必填，避免把清单当垃圾桶。
+    """
+    if not path.is_file():
+        raise SystemExit(f"--allow 文件不存在: {path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"--allow 文件无法解析: {path}: {exc}") from exc
+    rows = data.get("known") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise SystemExit(f"--allow 文件缺少 known 数组: {path}")
+    entries: list[dict] = []
+    for index, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            raise SystemExit(f"--allow 第 {index} 条不是对象")
+        rule = str(row.get("rule") or "").strip()
+        match = str(row.get("match") or "").strip()
+        reason = str(row.get("reason") or "").strip()
+        if not (rule and match and reason):
+            raise SystemExit(f"--allow 第 {index} 条必须同时有 rule / match / reason")
+        entries.append({"rule": rule, "match": match, "reason": reason})
+    return entries
+
+
+def _apply_allowlist(failures: list[str], entries: list[dict]) -> tuple[list[str], list[str]]:
+    """把清单命中的失败挪进「已知待修」，返回 (仍阻塞, 已放行)。"""
+    kept: list[str] = []
+    allowed: list[str] = []
+    for message in failures:
+        hit = None
+        for entry in entries:
+            if message.startswith(f"[{entry['rule']}] ") and entry["match"] in message:
+                hit = entry
+                break
+        if hit is None:
+            kept.append(message)
+        else:
+            allowed.append(f"{message}  ← 已知待修：{hit['reason']}")
+    return kept, allowed
 
 
 def _payload(project: Path, manifest: dict, report: "Report", acceptance_count: int, modules_count: int) -> dict:
@@ -189,10 +244,11 @@ def main(argv: list[str]) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, OSError):
         pass
-    project, as_json, report_dir, subject, status = _parse_args(argv)
+    project, as_json, report_dir, subject, allow, status = _parse_args(argv)
     if status != 0:
         print(__doc__)
         return status
+    allowed_entries = _load_allowlist(allow) if allow is not None else []
     if not (project / "TEST_PROJECT.yaml").is_file():
         raise SystemExit(f"TEST_PROJECT.yaml not found in {project}")
     manifest = yaml.safe_load((project / "TEST_PROJECT.yaml").read_text(encoding="utf-8")) or {}
@@ -355,7 +411,11 @@ def main(argv: list[str]) -> int:
         if not isinstance(statuses, list) or any(item not in allowed for item in statuses):
             report.fail("R1", f"traceability.coverage_statuses 非法: {statuses!r}")
 
+    known = report.failures
+    if allowed_entries:
+        report.failures, known = _apply_allowlist(known, allowed_entries)
     payload = _payload(project, manifest, report, len(seen_ac), len(declared))
+    payload["known_failures"] = known
     if report_dir is not None:
         json_path, md_path = _write_report(report_dir, subject, payload)
         payload["report"] = {"json": json_path.as_posix(), "summary": md_path.as_posix()}
@@ -367,6 +427,8 @@ def main(argv: list[str]) -> int:
               f"{len(report.failures)} FAIL, {len(report.warnings)} WARN")
         for message in report.failures:
             print(f"FAIL {message}")
+        for message in known:
+            print(f"BASELINE {message}")
         for message in report.warnings:
             print(f"WARN {message}")
         if report_dir is not None:

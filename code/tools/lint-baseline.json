@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "known": [
+    {
+      "rule": "R4",
+      "match": "DEV_WORKBENCH-REQ-012 缺少 source",
+      "reason": "该需求由 requirement_create 建单：工具契约（shared/api.ts RequirementCreate）没有 source 字段，写入端只能落空串。属工具契约缺口而非资产漏填，修法是给工具加 source，需另立任务；在那之前保留这条真实失败为已知待修，新需求再犯仍会 FAIL。"
+    }
+  ]
+}
