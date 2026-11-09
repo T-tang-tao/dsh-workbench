@@ -177,7 +177,7 @@ export class SuperagentService {
       revalidate: ticket => this.approvalDesk.revalidate(ticket),
       instruction: ticket => this.instruction(ticket),
       timeoutMinutes: ticket => effectiveTimeoutMinutes(this.projectPolicy(ticket.projectId).timeoutMinutes, this.config.defaultTimeoutMinutes),
-      workerPrompt: (ticket, assignmentId, agentName, mode) => this.workerPrompt(ticket, assignmentId, agentName, mode),
+      workerPrompt: (ticket, assignmentId, agentName, mode, permission) => this.workerPrompt(ticket, assignmentId, agentName, mode, permission),
       writeArtifacts: (ticket, assignmentId, prompt) => this.writeArtifacts(ticket, assignmentId, prompt),
       deliver: (ticketId, sessionId, text, meta) => this.deliver(ticketId, sessionId, text, meta),
     })
@@ -2280,7 +2280,7 @@ export class SuperagentService {
     return step?.instruction || ticket.goal
   }
 
-  private workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode?: string): string {
+  private workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode?: string, permission = 'workspace-write'): string {
     const stagePlan = stageSteps(ticket)
       .map(item => `- [${item.status ?? 'PENDING'}] ${item.title}（${item.role ?? 'execute'}，${item.agentId}）`)
       .join('\n') || '- 无'
@@ -2324,6 +2324,7 @@ export class SuperagentService {
     return buildWorkerPrompt({
       ticket,
       agentName,
+      permission,
       instruction: this.instruction(ticket),
       stagePlan,
       origin,

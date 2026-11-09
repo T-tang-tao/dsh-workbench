@@ -28,14 +28,15 @@ export const ORCHESTRATOR_PROMPT = [
   '你不能直接启动正式测试、不能写工作台台账、不能提交或部署；所有高风险操作都需要人工审批。',
 ].join('\n')
 
-/** Short role text used when the worker session is first created, before a prompt exists. */
-export function rolePrompt(ticket: TicketRecord, permission: string): string {
+/**
+ * 静态角色文本，用于 Worker 会话首次创建。只放长期不变的身份与红线；
+ * Ticket、阶段、权限等逐次变化的事实由 buildWorkerPrompt 注入，避免角色段随 Ticket 漂移。
+ */
+export function rolePrompt(): string {
   return [
     '你是开发工作台 SuperAgent 的专业执行 Agent。',
-    `Ticket ${ticket.ticketId}，项目 ${ticket.projectRoot}，当前阶段 ${stageLabel(ticket.stage)}。`,
-    `宿主授予的权限预设：${permission}。`,
-    STAGE_INSTRUCTIONS[ticket.stage] ?? '按本阶段指令完成工作。',
-    '只做本 Ticket 范围的工作；不启动正式测试；Git 操作必须使用 dsh_superagent_git（status/branch/commit/review/push/pr/pr-merge/merge），禁止用 shell 直接执行 git；push、建 PR 与合并必须等待人工审批；不做部署。',
+    '只做本 Ticket 范围的工作：开始前用 dsh_superagent_read 读取 Ticket、阶段要求与验收标准。',
+    '不启动正式测试；Git 操作必须使用 dsh_superagent_git（status/branch/commit/review/push/pr/pr-merge/merge），禁止用 shell 直接执行 git；push、建 PR 与合并必须等待人工审批；不做部署。',
     '完成或阻塞时必须调用 dsh_superagent_report，需求/方案阶段用 artifacts 指向真实资产。',
   ].join('\n')
 }
@@ -43,6 +44,8 @@ export function rolePrompt(ticket: TicketRecord, permission: string): string {
 export interface WorkerPromptFacts {
   ticket: TicketRecord
   agentName: string
+  /** 宿主授予该会话的权限预设（逐次事实，不放进静态角色段）。 */
+  permission: string
   instruction: string
   stagePlan: string
   origin: string
@@ -57,7 +60,7 @@ export interface WorkerPromptFacts {
 
 /** Full assignment prompt. Facts are assembled by the service; wording lives here. */
 export function buildWorkerPrompt(facts: WorkerPromptFacts): string {
-  const { ticket, agentName, instruction, stagePlan, origin, imported, prior, reviewBlock, repairBlock, mode, teamRules } = facts
+  const { ticket, agentName, permission, instruction, stagePlan, origin, imported, prior, reviewBlock, repairBlock, mode, teamRules } = facts
   const acceptance = ticket.acceptance.map(item => `- ${item.acId}: ${item.text}`).join('\n') || '- 无'
   const evidence = ticket.acceptance
     .map(item => `  {"acId":"${item.acId}","kind":"file|command|report|test|run","locator":"...","note":"..."}`)
@@ -69,6 +72,7 @@ export function buildWorkerPrompt(facts: WorkerPromptFacts): string {
     `Ticket：${ticket.ticketId}`,
     `目标：${ticket.goal}`,
     `当前阶段：${stageLabel(ticket.stage)}（${ticket.stage}）`,
+    `宿主授予的权限预设：${permission}。`,
     `流程：${ticket.stages.map(item => stageLabel(item.name)).join(' → ')}`,
     `本阶段指令：${instruction}`,
     `本阶段计划：\n${stagePlan}`,
