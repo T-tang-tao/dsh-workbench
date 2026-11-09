@@ -2,7 +2,7 @@
 title: 智能任务编排
 type: module-spec
 created: 2026-11-03
-updated: 2026-11-06
+updated: 2026-11-09
 status: draft
 ---
 
@@ -11,7 +11,7 @@ status: draft
 本模块负责把 SuperAgent 的任务编排机制引入开发工作台：主控 Agent 理解目标，Ticket 管理任务，Assignment 管理分配，Session 管理执行，Eval 管理验收，Policy/Mandate 管理边界。它是开发工作台的伴生插件 `dsh-workbench-superagent`，项目、需求、方案、测试和证据仍以开发工作台为权威。当前产品行为见 [产品文档](产品文档.md)。
 ## 需求索引
 
-本模块登记 7 条需求：`DEV_WORKBENCH-SA-001`、`DEV_WORKBENCH-SA-002`、`DEV_WORKBENCH-SA-003`、`DEV_WORKBENCH-SA-004`、`DEV_WORKBENCH-SA-007`、`DEV_WORKBENCH-SA-008`、`DEV_WORKBENCH-SA-009`；标题、风险、状态与优先级以 [requirements.yaml](../requirements.yaml) 为准，本页不复述台账字段值。
+本模块登记 8 条需求：`DEV_WORKBENCH-SA-001`、`DEV_WORKBENCH-SA-002`、`DEV_WORKBENCH-SA-003`、`DEV_WORKBENCH-SA-004`、`DEV_WORKBENCH-SA-007`、`DEV_WORKBENCH-SA-008`、`DEV_WORKBENCH-SA-009`、`DEV_WORKBENCH-REQ-012`（本模块历史条目用 SA-xxx，本条起按全局序号生成）；标题、风险、状态与优先级以 [requirements.yaml](../requirements.yaml) 为准，本页不复述台账字段值。
 
 ## 功能用例索引
 
@@ -202,6 +202,33 @@ AC-001..AC-006 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-
 ### 8. 依赖、风险与待确认
 依赖 SuperAgent 可创建 Ticket；依赖主控具备写台账能力（当前受 `policy.ts:36-49` 限制，需随 SA-007 的权限改造一起放开）。风险：把「建单」误当「开工」，所以建单后仍停在待启动态。待确认：建单后是否停在待开始（建议是）；新建单阶段是否从方案开始（建议是）；历史已落库需求是否补建单（建议否）。
 已建单：`SA-20261106-004`（阶段从方案起，停在待启动）。
+## DEV_WORKBENCH-REQ-012 打通任务主线：SuperAgent Ticket 与工作台各域共享同一条任务线
+### 1. 背景与问题
+现在依赖是单向的：`code/packages/superagent/src/host/context.ts:9` 引入 `WorkbenchAsset`，`:75-81` 按 `origin.id` 在 requirements/proposals 里找行；但工作台宿主 84 个 `@Remote` 里没有任何 Ticket 相关端点（`tasks`/`task` 是测试运行任务）。Ticket 只存了单向 `origin`（`code/packages/superagent/src/shared/api.ts` 的 `TaskOrigin`：kind/id/title/moduleId/revision/updatedAt/summary），资产侧没有可查询的反向字段——`requirements.yaml` 里 7 处「Ticket SA-...」全在 `changes` 的 summary/source 自由文本里。驾驶舱 `_todos`（`code/packages/dev-workbench/runtime/dev_workbench/cockpit.py:70-110`）只遍历 feedback/defects/proposals/functionalCases 四张台账，`SOURCE_LABELS`（`:39`）也只有 4 个来源，Ticket 不在其中。Ticket 的 6 个阶段（`shared/api.ts:8`）与工作台 4 个域（需求/方案/测试/交付）之间也没有映射表。受影响的人：产品负责人（看不到任务是否在跑）、研发与测试（在 SuperAgent 和处理页面各记一遍状态）、项目负责人（阻塞原因只在一个系统里可见）。
+### 2. 目标与非目标
+目标：让一个 Ticket 从建单到交付在各处是同一条线——驾驶舱能看到它、需求/方案/测试/交付页面能处理它、处理完能回写 Ticket 的阶段与状态，不需要人在两套系统里各记一遍。
+非目标：不新建第二套任务台账（Ticket 仍是唯一任务权威）；不在资产 YAML 里双写 Ticket 状态（台账只留可查询的引用，状态以 Ticket 为准）。
+### 3. 用户与场景
+角色：产品负责人（在需求详情看到关联 Ticket 与阶段）、研发工程师（从域页面直接打开对应任务，不再回 SuperAgent 找）、测试工程师（用例清零后测试阶段自动留证据）、项目负责人（驾驶舱一处看到所有未结束 Ticket 与阻塞原因）。场景 A：需求详情展开「关联任务」。场景 B：驾驶舱「我的工作」出现来源「SuperAgent」条目。场景 C：人工把需求推进为 active，Ticket 的 requirements 阶段自动 passed。场景 D：SuperAgent 未安装，页面显示「不可用」，其余操作照常。
+### 4. 行为规则
+- **R1** 每条 Ticket 的 `origin` 是唯一关联键；工作台侧只按 `origin.kind`/`origin.id` 反查，不按标题或时间模糊匹配。
+- **R2** 需求/方案详情页必须有「关联任务」区，至少显示 Ticket ID、当前阶段、状态、负责人，并提供打开 SuperAgent 面板该任务的入口。
+- **R3** 驾驶舱「我的工作」把未结束 Ticket 作为独立来源「SuperAgent」列出，条目显示阶段与阻塞原因；Ticket 结束后条目消失。
+- **R4** 阶段回写只由工作台侧的确定事件触发（需求 draft→active、功能用例待评审清零等），evidence 行含操作人、时间与资产 revision；不得由 Agent 自述触发。
+- **R5** 同一 Ticket 的阶段与状态文案在驾驶舱、域页面与 SuperAgent 面板必须逐字一致，三处指向同一 Ticket ID。
+- **R6** SuperAgent 未安装或 Ticket 服务不可用时，关联任务区显示「不可用」，页面其余功能不报错、不阻塞需求/方案/测试操作。
+- **R7** 不写第二套任务台账：工作台侧不新增 Ticket 状态字段，反向索引只存 `origin` 到资产的映射，可从 Ticket 侧重建。
+- **R8** 与 `DEV_WORKBENCH-SA-009` 分工：SA-009 管建单时把 `ticketId` 回写台账，本条管反向查询与阶段联动；两处都不得让资产成为 Ticket 状态的第二真相源。
+### 5. 验收标准
+AC-001..AC-006 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-REQ-012`；本条为草稿，AC 文案以台账为准，本节不复述。
+### 6. 边界与异常
+Ticket 已删除或源资产已删：关联任务区显示关联失效，不隐藏历史；Ticket 服务超时：显示「不可用」并保留重试入口，不写占位状态；同一资产被多张 Ticket 引用：全部列出并按未结束优先排序；人工手改阶段：以 Ticket 为准并在下一次读取时纠正显示；反向索引缺失：从 Ticket 侧重建，不报错。
+### 7. 非功能
+读取关联任务不得阻塞页面首屏（超时即降级为「不可用」）；阶段回写幂等，重复事件不产生重复 evidence 行；Ticket 不可用时驾驶舱其余待办照常渲染；不引入新的运行时依赖，不改变现有 4 个来源的行为。
+### 8. 依赖、风险与待确认
+依赖：SuperAgent 提供可查询的 Ticket 列表与单条详情（当前工作台宿主无此 `@Remote`，需先补接口）；工作台驾驶舱 `_todos` 增加第 5 个来源；资产侧可写 evidence 的通道。
+风险：反向索引若入库会与 Ticket 状态双写，需明确只存映射；阶段回写可能被误当成「自动推进需求状态」，因此只回写 Ticket 阶段、不改需求 status；三处文案一致依赖统一标签来源（与 P0-1 标签注册表同源）。
+待确认：A 阶段回写是自动还是需人工确认（AC-003 当前按自动写，需确认）；B 反向索引放 `workspace/.index/ticket-links.json`（gitignore）还是入库；C 六阶段与四域的映射表——建议 analysis+requirements→需求、design→方案、development→交付的代码变更、testing→测试、delivery→交付的发布。
 
 ## 评审表
 

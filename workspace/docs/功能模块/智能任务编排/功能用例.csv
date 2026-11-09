@@ -68,3 +68,9 @@ DSH测试工作台,智能任务编排,建单失败不回滚资产,DEV_WORKBENCH_
 DSH测试工作台,智能任务编排,未建单显示为未建单,DEV_WORKBENCH_superagent_sa009_04,一条需求只落库未建单,在需求清单查看该条,状态显示 draft 未建单 不出现在已完成视图,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-009
 DSH测试工作台,智能任务编排,重复通过不重复建单,DEV_WORKBENCH_superagent_sa009_05,该需求已建单,ticket_id 已在 changes 中,再次回复通过 不创建第二张 Ticket,P1,api,首轮,未执行,DEV_WORKBENCH-SA-009
 DSH测试工作台,智能任务编排,不通过不产生改动,DEV_WORKBENCH_superagent_sa009_06,一份已输出草稿的需求,用户回复不通过或再改,四个文件零改动 且不创建 Ticket,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-009
+DSH测试工作台,智能任务编排,打开需求详情显示关联任务,DEV_WORKBENCH_superagent_link_01,存在 origin 指向需求 R-1 的 Ticket,打开该需求详情页,出现「关联任务」区，显示 Ticket ID、当前阶段、状态与负责人，点击可打开 SuperAgent 面板中该任务,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-012
+DSH测试工作台,智能任务编排,驾驶舱列出 SuperAgent 来源待办,DEV_WORKBENCH_superagent_link_02,项目存在未结束 Ticket,打开驾驶舱「我的工作」；随后在 SuperAgent 结束该 Ticket 并刷新,待办出现来源「SuperAgent」的条目，显示阶段与阻塞原因并指向该 Ticket ID；Ticket 结束后条目消失,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-012
+DSH测试工作台,智能任务编排,需求推进为 active 回写阶段,DEV_WORKBENCH_superagent_link_03,Ticket 停在 requirements 阶段,人工把该需求由 draft 推进为 active,Ticket 的 requirements 阶段自动标记 passed，evidence 含操作人、时间与需求 revision，无需回 SuperAgent 再点一次,P1,api,首轮,未执行,DEV_WORKBENCH-REQ-012
+DSH测试工作台,智能任务编排,用例清零回写 testing 阶段,DEV_WORKBENCH_superagent_link_04,Ticket 停在 testing，项目仍有待评审用例,把该项目功能用例评审清零,Ticket 的 testing 阶段记录对应 evidence 行；清零前页面显示剩余条数,P1,api,首轮,未执行,DEV_WORKBENCH-REQ-012
+DSH测试工作台,智能任务编排,三处阶段与状态文案一致,DEV_WORKBENCH_superagent_link_05,同一 Ticket 在驾驶舱、域页面与 SuperAgent 面板可见,分别查看三处,阶段与状态文案完全一致，且都指向同一个 Ticket ID,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-012
+DSH测试工作台,智能任务编排,SuperAgent 不可用时降级,DEV_WORKBENCH_superagent_link_06,SuperAgent 未安装或 Ticket 服务不可用,打开任一域页面,「关联任务」区显示「不可用」，页面其余功能保留，不报错、不阻塞需求/方案/测试操作,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-012

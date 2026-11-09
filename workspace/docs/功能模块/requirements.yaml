@@ -716,6 +716,14 @@ changes:
     to: draft
     summary: 已建单 SA-20261106-004（origin 指向本需求，阶段从方案起，停在待启动）；模块 README 对应章节追加「已建单：SA-20261106-004」
     source: Ticket SA-20261106-004，requestId req-20261106-1954-sa009-approve-creates-ticket
+  - date: '2026-11-09'
+    requirement_id: DEV_WORKBENCH-REQ-012
+    actor: agent:dsh
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-012
+    source: ''
 requirements:
   - requirement_id: DEV_WORKBENCH-GATEWAY-001
     title: 未认证访问被拒绝并返回 401
@@ -2170,6 +2178,39 @@ requirements:
       - ac_id: DEV_WORKBENCH-SA-009-AC-006
         text: 给定 用户回复「不通过」或要求修改，当 动作结束时，则 四个文件零改动且不创建 Ticket。
         status: draft
+  - requirement_id: DEV_WORKBENCH-REQ-012
+    title: 打通任务主线：SuperAgent Ticket 与工作台各域共享同一条任务线
+    module_id: 智能任务编排
+    priority: P1
+    risk: medium
+    status: draft
+    source: ''
+    description: |-
+      现状是单向依赖：SuperAgent 认识工作台资产（code/packages/superagent/src/host/context.ts:9 引入 WorkbenchAsset，:75-81 按 origin.id 在 requirements/proposals 里找行），但工作台宿主 84 个 @Remote 里没有任何 Ticket 相关端点（tasks/task 是测试运行任务）。Ticket 只有单向 origin（code/packages/superagent/src/shared/api.ts 的 TaskOrigin：kind/id/title/moduleId/revision/updatedAt/summary），资产侧没有可查询的反向字段——requirements.yaml 里 7 处「Ticket SA-...」全在 changes 的 summary/source 自由文本里。驾驶舱 _todos（code/packages/dev-workbench/runtime/dev_workbench/cockpit.py:70-110）只遍历 feedback/defects/proposals/functionalCases 四张台账，SOURCE_LABELS（:39）也只有 4 个来源，Ticket 不在其中。另外 Ticket 是 6 个阶段（code/packages/superagent/src/shared/api.ts:8 analysis/requirements/design/development/testing/delivery），工作台是 4 个域（需求/方案/测试/交付），中间没有映射表。
+      目标：让一个 Ticket 从建单到交付在各处是同一条线——驾驶舱能看到它、需求/方案/测试/交付页面能处理它、处理完能回写 Ticket 的阶段与状态，不需要人在两套系统里各记一遍。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-012-AC-001
+        text: 给定一个 origin 指向需求 R-1 的 Ticket，当打开该需求详情，则详情页出现「关联任务」区，显示 Ticket ID、当前阶段、状态与负责人，并可一键打开 SuperAgent 面板中该任务。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-012-AC-002
+        text: 给定项目存在未结束的 Ticket，当打开驾驶舱「我的工作」，则待办中出现来源为「SuperAgent」的条目，显示阶段与阻塞原因；该 Ticket 结束后条目消失。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-012-AC-003
+        text: 给定 Ticket 停在 requirements 阶段，当该需求由 draft 推进为 active（人工操作），则 Ticket 的 requirements 阶段自动标记为 passed 并写入证据（操作人、时间、需求
+          revision），无需人工回到 SuperAgent 再点一次。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-012-AC-004
+        text: 给定 Ticket 停在 testing 阶段，当该项目的功能用例评审从待评审变为 0 条，则 Ticket 的 testing 阶段记录对应证据行；未清零前显示剩余条数。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-012-AC-005
+        text: 给定同一任务，当分别查看驾驶舱、域页面与 SuperAgent 面板，则三处显示的阶段与状态文案完全一致，且都指向同一个 Ticket ID。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-012-AC-006
+        text: 给定 SuperAgent 未安装或 Ticket 服务不可用，当打开任一域页面，则「关联任务」区显示「不可用」并保留页面其余功能，不报错、不阻塞需求/方案/测试操作。
+        status: draft
+    revision: 1
+    updated: '2026-11-09T08:17:01Z'
+    updated_by: agent:dsh
 traceability:
   coverage_statuses:
     - active
