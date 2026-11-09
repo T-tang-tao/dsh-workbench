@@ -73,15 +73,15 @@ python packages/dev-workbench/runtime/cli.py history-page --workspace D:\valut\t
 
 ## 安装与回滚
 
-构建并完成打包检查后，安装到专用 `test` Profile（基于内置 Web 模板），不再安装到通用 `web` Profile。首次创建时执行以下命令；`--from-default-profile` 会重建 Profile，只能在首次创建时使用，不可用于日常启动或更新。
+安装到专用 `test` Profile（基于内置 Web 模板），不再安装到通用 `web` Profile。安装包有两种来源：GitHub Release 的已构建附件（推荐，当前 v0.1.2：`dsh-dev-workbench-<版本>.tgz` 必需、`dsh-workbench-superagent-<版本>.tgz` 可选、`SHA256SUMS.txt` 校验清单，下载后用 `Get-FileHash -Algorithm SHA256` 核对），或本地 `pnpm verify` + `pnpm pack:plugin` 构建并 `node tools/check-package.mjs` 检查通过。首次创建时执行以下命令；`--from-default-profile` 会重建 Profile，只能在首次创建时使用，不可用于日常启动或更新。
 
 ```powershell
 # 仅首次创建，启动后退出，再安装插件
 dsh --profile test --from-default-profile web --port 3094 --no-open
 
 # 安装或更新：先退出旧 test 实例，避免 Windows 文件占用
-# 替换为已检查的 tgz 包绝对路径
-dsh plugin --profile test add <插件包绝对路径>
+# 替换为已检查的 tgz 包绝对路径；伴生插件可选，装了智能任务编排才可用
+dsh plugin --profile test add <插件包绝对路径> [<dsh-workbench-superagent.tgz 绝对路径>]
 
 # 日常启动；更新插件后重新执行此命令
 dsh --profile test --port 3094 --no-open

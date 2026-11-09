@@ -43,27 +43,44 @@ SuperAgent 负责把主控会话中的目标转成可跟踪任务，由编排层
 
 ## 安装
 
-前置：DSH 0.2.1-rc.2、pnpm 10.18.3、Python 3.12+。示例为 Windows PowerShell。
+前置：DSH 0.2.1-rc.2、Python 3.12+；从源码构建另需 pnpm 10.18.3。示例为 Windows PowerShell。
+
+### 从 Release 安装（推荐）
+
+当前版本 [v0.1.2](https://github.com/T-tang-tao/dsh-workbench/releases/tag/v0.1.2)，Release 附件含两个插件包与校验清单：
+
+| 附件 | 内容 |
+|---|---|
+| `dsh-dev-workbench-0.1.2.tgz` | 工作台本体，必需 |
+| `dsh-workbench-superagent-0.1.2.tgz` | 智能任务编排伴生插件，可选 |
+| `SHA256SUMS.txt` | 两个包的 SHA256 |
 
 ```powershell
-# 1. 构建安装包（在 code/ 下）
-cd code
-pnpm install --frozen-lockfile
-python -m pip install -r packages/dev-workbench/runtime/requirements.txt
-pnpm verify
-pnpm pack:plugin                     # 产物在仓库根 tmp/<task-id>/artifacts/
+# 1. 下载三个附件到同一目录，并核对 SHA256 与 SHA256SUMS.txt 一致
+Get-FileHash .\dsh-dev-workbench-0.1.2.tgz -Algorithm SHA256
+Get-FileHash .\dsh-workbench-superagent-0.1.2.tgz -Algorithm SHA256
 
 # 2. 首次准备 test Profile，只需一次（--from-default-profile 会重建该 Profile）
 dsh --profile test --from-default-profile web --port 3094 --no-open
 
-# 3. 安装并启动
-dsh plugin --profile test add "<dsh-dev-workbench.tgz 的绝对路径>"
+# 3. 安装并启动；伴生插件可选，不装则页面上没有智能任务编排
+dsh plugin --profile test add .\dsh-dev-workbench-0.1.2.tgz .\dsh-workbench-superagent-0.1.2.tgz
 dsh --profile test --port 3094 --no-open
 ```
 
-- `pnpm pack:plugin` 产出两个包：`dsh-dev-workbench.tgz`（工作台本体，必需）与 `dsh-workbench-superagent.tgz`（智能任务编排伴生插件，可选），默认落在仓库根 `tmp/dev-workbench/artifacts/`。
+### 从源码构建
+
+```powershell
+cd code
+pnpm install --frozen-lockfile
+python -m pip install -r packages/dev-workbench/runtime/requirements.txt
+pnpm verify
+pnpm pack:plugin                     # 产物在仓库根 tmp/dev-workbench/artifacts/
+```
+
+- `pnpm pack:plugin` 产出两个包：`dsh-dev-workbench.tgz`（工作台本体，必需）与 `dsh-workbench-superagent.tgz`（智能任务编排伴生插件，可选），默认落在仓库根 `tmp/dev-workbench/artifacts/`；安装步骤同上。
 - 打开 `http://127.0.0.1:3094/`，首次认证用启动日志第一行的完整地址；进入后先到「项目配置」选择资产目录与 Python 解释器。
-- 更新时先停掉 test 实例，`dsh plugin --profile test remove dsh-dev-workbench` 再重新 `add`；首次建 Profile、迁移与卸载的完整说明见 [code/README.md 安装与回滚](code/README.md#安装与回滚)。
+- 更新时先停掉 test 实例，`dsh plugin --profile test remove dsh-dev-workbench`（装了伴生插件则一并 remove）再重新 `add`；首次建 Profile、迁移与卸载的完整说明见 [code/README.md 安装与回滚](code/README.md#安装与回滚)。
 
 ## 仓库结构
 
