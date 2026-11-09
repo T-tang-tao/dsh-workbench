@@ -153,7 +153,8 @@ def test_missing_document_reports_pd1(workspace):
     assert row["readmePath"] == "docs/功能模块/网关/README.md"
     assert row["docPath"] == "docs/功能模块/网关/产品文档.md"
     assert row["exists"] is False and row["state"] == "missing"
-    assert codes(row) == ["PD1"] and row["issues"][0]["level"] == "warning"
+    # 缺产品文档已从 warning 升为 error：它是唯一能堵住「新模块不写文档就上线」的口子。
+    assert codes(row) == ["PD1"] and row["issues"][0]["level"] == "error"
     assert data["summary"] == {"modules": 1, "ok": 0, "draft": 0, "stale": 0, "missing": 1, "invalid": 0}
 
 
@@ -904,7 +905,8 @@ def test_cli_exits_one_on_error_and_zero_otherwise(workspace):
     configure(workspace, [module()], [requirement("DEMO-GATE-001")])
 
     code, payload, _ = product_docs_cli(workspace)
-    assert code == 0 and payload["modules"][0]["state"] == "missing"  # PD1 只是 warning
+    # 缺产品文档已从 warning 升为 error：没写文档的模块直接判失败。
+    assert code == 1 and payload["modules"][0]["state"] == "missing"
     assert payload["summary"]["missing"] == 1
 
     write_doc(workspace, document(sections=without_section("业务流程")))
@@ -940,6 +942,7 @@ def run_lint(workspace: Path, *arguments: str) -> subprocess.CompletedProcess:
 
 def test_lint_script_exit_codes(workspace):
     configure(workspace, [module()], [requirement("DEMO-GATE-001")])
+    write_doc(workspace, document())  # 缺文档现在是 FAIL，干净基线必须先写文档
 
     clean = run_lint(workspace)
     assert clean.returncode == 0, clean.stdout + clean.stderr
@@ -951,13 +954,13 @@ def test_lint_script_exit_codes(workspace):
     assert "PD3" in broken.stdout and "缺失第 5 章" in broken.stdout
 
 
-def test_lint_script_warns_without_failing_on_missing_document(workspace):
+def test_lint_script_fails_on_missing_document(workspace):
     configure(workspace, [module()], [requirement("DEMO-GATE-001")])
 
     result = run_lint(workspace)
 
-    assert result.returncode == 0
-    assert "WARN" in result.stdout and "PD1" in result.stdout
+    assert result.returncode == 1
+    assert "FAIL" in result.stdout and "PD1" in result.stdout
 
 
 def test_lint_script_rejects_unknown_project(workspace):

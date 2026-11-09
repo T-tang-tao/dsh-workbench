@@ -121,6 +121,23 @@ for (const rule of FILE_BUDGETS) {
   }
 }
 
+// ---- 引用代码不写行号（行号会腐烂）：只写到文件 + 符号 ----
+// 规则出处：code/docs/README.md 末尾「引用代码只写到文件 + 符号」。
+// archive/ 是历史归档，按当时的写法保留，不参与本检查。
+const CODE_EXTENSIONS = 'py|ts|tsx|mjs|js|json|yaml|yml'
+const LINE_POINTER = new RegExp(`[\\w./-]+\\.(?:${CODE_EXTENSIONS}):\\d+`, 'g')
+for await (const file of walk(resolve(codeRoot, 'docs'))) {
+  if (extname(file) !== '.md' || isArchived(file)) continue
+  const text = await readFile(file, 'utf8')
+  text.split('\n').forEach((line, index) => {
+    for (const match of line.matchAll(LINE_POINTER)) {
+      errors.push(
+        `文档引用带行号：${relative(repo, file).replaceAll('\\', '/')}:${index + 1} 命中「${match[0]}」——引用代码只写文件 + 符号，行号会腐烂`,
+      )
+    }
+  })
+}
+
 // ---- 一次性计划不允许留在 code/docs 顶层 ----
 if (await exists(resolve(repo, 'code/docs'))) {
   for (const entry of await readdir(resolve(repo, 'code/docs'), { withFileTypes: true })) {

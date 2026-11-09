@@ -660,7 +660,9 @@ def _module(project: Path, declaration: Mapping[str, Any], rows: list[Mapping[st
         issues.append(_issue("warning", "PD1", f"模块 {module_id} 的产品文档不得是符号链接，已跳过：{row['docPath']}"))
         doc = None
     elif not doc.is_file():
-        issues.append(_issue("warning", "PD1", f"模块 {module_id} 缺少产品文档：{row['docPath']}"))
+        # 缺产品文档升为 FAIL：这是唯一能堵住「新模块不写文档就上线」的口子。
+        # 只升这一条 PD1；符号链接与目录越界两条保持原级别。
+        issues.append(_issue("error", "PD1", f"模块 {module_id} 缺少产品文档：{row['docPath']}"))
         doc = None
     if doc is None:
         _coverage_issues(module_id, [], rows, row, issues, report_issues=False)
