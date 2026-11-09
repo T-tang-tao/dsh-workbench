@@ -201,6 +201,8 @@ export interface PlanStep {
   agentId: string
   instruction: string
   role?: PlanRole
+  /** 审核步骤的审核对象；缺省按阶段推导（requirements→requirement，其余→code）。 */
+  reviewTarget?: ReviewTargetKind
   status?: PlanStatus
   dependsOn?: string[]
 }
@@ -312,10 +314,18 @@ export interface ReportView {
 export interface EvalCheck { name: string; ok: boolean; detail: string }
 export interface EvalView { evalId: string; ticketId: string; assignmentId: string; gate: EvalGate; checks: EvalCheck[]; summary: string; commit?: string; reviewIds?: string[]; createdAt: string }
 
-export type ReviewTargetKind = 'requirement' | 'code'
+export type ReviewTargetKind = 'requirement' | 'code' | 'integration'
 export type ReviewResult = 'PASS' | 'NEEDS_FIX' | 'BLOCKED'
 export type ReviewSeverity = 'BLOCKER' | 'CRITICAL' | 'MAJOR' | 'MINOR' | 'INFO'
 export type ReviewCategory = 'FUNCTIONAL' | 'ARCHITECTURE' | 'QUALITY' | 'SECURITY' | 'TEST' | 'MAINTAINABILITY'
+/** AC 覆盖矩阵的一格：本条 AC 在交付里是否被证据覆盖。 */
+export type ReviewCoverageStatus = 'covered' | 'partial' | 'uncovered'
+
+export interface ReviewCoverageItem {
+  acId: string
+  status: ReviewCoverageStatus
+  note?: string
+}
 
 export interface ReviewFindingView {
   id: string
@@ -339,6 +349,8 @@ export interface ReviewView {
   result: ReviewResult
   summary: string
   findings: ReviewFindingView[]
+  /** 汇总审核（integration）才有的 AC 覆盖矩阵。 */
+  coverage?: ReviewCoverageItem[]
   checks?: Partial<Record<'requirement_match' | 'architecture_match' | 'security' | 'test_quality', 'PASS' | 'FAIL' | 'UNKNOWN'>>
   commit?: string
   base?: string
@@ -356,6 +368,8 @@ export interface ReviewInput {
   summary: string
   findings?: { id?: string; severity: ReviewSeverity; category: ReviewCategory; file?: string; line?: number; problem: string; impact?: string; suggestion?: string }[]
   checks?: { requirement_match?: 'PASS' | 'FAIL' | 'UNKNOWN'; architecture_match?: 'PASS' | 'FAIL' | 'UNKNOWN'; security?: 'PASS' | 'FAIL' | 'UNKNOWN'; test_quality?: 'PASS' | 'FAIL' | 'UNKNOWN' }
+  /** 汇总审核必填：必须覆盖本 Ticket 全部 AC。 */
+  coverage?: ReviewCoverageItem[]
   commit?: string
   base?: string
   artifactKind?: string

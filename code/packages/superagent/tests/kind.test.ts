@@ -33,12 +33,19 @@ describe('任务类型决定阶段模板', () => {
     expect(stagesFor('whatever')).toHaveLength(6)
   })
 
-  it('默认计划在需求与开发阶段各带一个独立审核步骤', () => {
+  it('默认计划在需求、开发与交付阶段各带一个独立审核步骤', () => {
     const plan = defaultPlan(stagesFor('requirement'), policy)
     const reviews = plan.filter(step => step.role === 'review')
-    expect(reviews.map(step => step.stage)).toEqual(['requirements', 'development'])
+    expect(reviews.map(step => step.stage)).toEqual(['requirements', 'development', 'delivery'])
     expect(reviews.every(step => step.status === 'PENDING')).toBe(true)
     expect(plan.every(step => step.status === 'PENDING')).toBe(true)
+  })
+
+  it('交付阶段的汇总审核固定审 integration，并依赖交付执行步骤', () => {
+    const plan = defaultPlan(stagesFor('requirement'), policy)
+    const review = plan.find(step => step.stage === 'delivery' && step.role === 'review')
+    expect(review?.reviewTarget).toBe('integration')
+    expect(review?.dependsOn).toEqual(['step-delivery'])
   })
 
   it('缺陷模板不生成需求审核步骤，但保留代码审核', () => {
@@ -50,8 +57,8 @@ describe('任务类型决定阶段模板', () => {
   it('项目策略只决定审核派发时机，不删除独立审核步骤', () => {
     const manual = { ...policy, requirementReviewMode: 'manual' as const, codeReviewMode: 'manual' as const }
     const plan = defaultPlan(stagesFor('requirement'), manual)
-    expect(plan.filter(step => step.role === 'review').map(step => step.stage)).toEqual(['requirements', 'development'])
-    expect(plan).toHaveLength(stagesFor('requirement').length + 2)
+    expect(plan.filter(step => step.role === 'review').map(step => step.stage)).toEqual(['requirements', 'development', 'delivery'])
+    expect(plan).toHaveLength(stagesFor('requirement').length + 3)
   })
 
   it('测试与交付步骤带对应角色，失败时才能进入返工分支', () => {

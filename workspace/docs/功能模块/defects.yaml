@@ -52,3 +52,27 @@ defects:
   regression_case_ids:
   - DEV_WORKBENCH_testmgmt_009_manual_01
   created: '2026-11-02'
+- defect_id: DFT-20261106-001
+  title: 产品文档状态与驾驶舱来源文案同规格/测试不一致，pnpm verify 在 HEAD 上即红 3 条
+  module_id: 产品文档
+  severity: medium
+  status: new
+  requirement_ids: []
+  case_ids: []
+  discovered_in: null
+  expected: productDocStateLabel('draft') 返回「待确认」、('ok') 返回「已确认」（src/shared/api.ts:176 规格注释）；驾驶舱 SOURCE_LABELS 的 feedback
+    返回「问题反馈」；pnpm verify 在 HEAD 5b28244 上应为绿。
+  actual: 'ProductDocs.tsx:20 的 PRODUCT_DOC_STATE_LABELS 为 { draft: ''草稿'', ok: ''机检通过'' }；cockpit.py 的 SOURCE_LABELS feedback
+    为 ''Issues''；因此在 5b28244 上 tests/client/productDocs.test.ts:68、tests/client/modules.test.ts:749、tests/python/test_cockpit.py::test_cockpit_groups_every_open_ledger_row_into_todos
+    三条失败，pnpm verify 的 test 阶段无法通过。'
+  evidence:
+  - code/packages/dev-workbench/src/client/modules/ProductDocs.tsx:20
+  - code/packages/dev-workbench/runtime/dev_workbench/cockpit.py SOURCE_LABELS
+  - code/packages/dev-workbench/src/shared/api.ts:176
+  - code/packages/dev-workbench/tests/client/productDocs.test.ts:68
+  - code/packages/dev-workbench/tests/client/modules.test.ts:749
+  - code/tests/python/test_cockpit.py:128
+  - 复现：git worktree feat/datagov-p0 @ 5b28244 + P0 改动，pnpm test 702 passed / 2 failed，pytest tests/python 692 passed / 1 failed
+  external_url: ''
+  regression_case_ids: []
+  created: '2026-11-06'

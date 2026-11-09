@@ -80,6 +80,16 @@ export function ctaLabelForKind(kind: NextActionKind, fallback = '继续'): stri
   }
 }
 
+/** 审核对象：需求审核、代码审核与交付前汇总审核（AC 覆盖矩阵）。 */
+export const REVIEW_TARGET_LABEL: Record<string, string> = {
+  requirement: '需求审核', code: '代码审核', integration: '集成审核',
+}
+
+/** AC 覆盖矩阵的单条状态。 */
+export const COVERAGE_LABEL: Record<string, string> = {
+  covered: '已覆盖', partial: '部分覆盖', uncovered: '未覆盖',
+}
+
 export const SEVERITY_LABEL: Record<string, string> = {
   BLOCKER: '阻断', CRITICAL: '严重', MAJOR: '主要', MINOR: '次要', INFO: '提示',
 }

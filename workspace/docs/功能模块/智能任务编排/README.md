@@ -11,7 +11,7 @@ status: draft
 本模块负责把 SuperAgent 的任务编排机制引入开发工作台：主控 Agent 理解目标，Ticket 管理任务，Assignment 管理分配，Session 管理执行，Eval 管理验收，Policy/Mandate 管理边界。它是开发工作台的伴生插件 `dsh-workbench-superagent`，项目、需求、方案、测试和证据仍以开发工作台为权威。当前产品行为见 [产品文档](产品文档.md)。
 ## 需求索引
 
-本模块登记 4 条需求：`DEV_WORKBENCH-SA-001`、`DEV_WORKBENCH-SA-002`、`DEV_WORKBENCH-SA-003`、`DEV_WORKBENCH-SA-004`；标题、风险、状态与优先级以 [requirements.yaml](../requirements.yaml) 为准，本页不复述台账字段值。
+本模块登记 7 条需求：`DEV_WORKBENCH-SA-001`、`DEV_WORKBENCH-SA-002`、`DEV_WORKBENCH-SA-003`、`DEV_WORKBENCH-SA-004`、`DEV_WORKBENCH-SA-007`、`DEV_WORKBENCH-SA-008`、`DEV_WORKBENCH-SA-009`；标题、风险、状态与优先级以 [requirements.yaml](../requirements.yaml) 为准，本页不复述台账字段值。
 
 ## 功能用例索引
 
@@ -125,6 +125,84 @@ AC-001..AC-006 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-
 性能：纯 CSS 自定义属性继承，无运行时监听与 `MutationObserver`，切换主题只触发样式重算。兼容：只覆盖宿主浅色与深色两套，不跟随系统偏好（宿主主题由用户偏好决定，可能与系统不一致）。可维护：令牌在令牌块内单点定义，新增控件只允许引用令牌。可验证：`check-theme-tokens` 机检、双主题截图与两处 profile 哈希构成可复核证据。
 ### 8. 依赖、风险与待确认
 依赖：本机宿主 `app.asar` 的 `--dsw-*` 定义集（2026-11-06 版本，416 个）；`code/package.json` 的 verify 链路；test Profile（3094）。范围跨包：本条同时覆盖 `code/packages/dev-workbench/src/client/styles.css` 的 `.twb` 令牌块与 iframe 元素底色，与 superagent 样式同属一条主题链路，用例与实现一并回归。风险：4.5:1 门槛已量化排除「状态色当正文」（浅色下 `state-*-primary` 落在 `state-*-tertiary` 上仅 2.09、2.58、3.68、3.60），语义只能靠底色、边框与圆点，视觉变化需评审接受；一次替换覆盖 1450 行与 1205 行 CSS 且无视觉回归测试，回归面广；desktop 落后不修，桌面端重启前仍是旧样式。待确认：宿主令牌清单的校验来源（内联白名单加版本注释，还是运行时读 asar）由方案评审与架构决定；报表 iframe 内部白底是否另立需求由用户决定；语义色退出正文的视觉变化是否接受由用户与产品决定；desktop 安装口令由用户下达。
+
+## DEV_WORKBENCH-SA-007 SuperAgent 会话默认完全权限与单张降级
+### 1. 背景与问题
+默认档位为 workspace-write（`config.ts:16`），并且每条命令各生成一张审批单：审批 operation 用完整命令串做键（`policy.ts:130`），命令一多，人工点击次数与命令数同阶。用户把审批策略改为不询问后，需要审批的操作被自动拒绝，Worker 只看到「策略拒绝」，任务静默停住，页面显示仍在执行。danger-full-access 档同时被宿主开关 `allowDangerFullAccess: false`（`config.ts:17`）挡住，选了也用不上。受影响的人：开自动执行的产品负责人（每步都要点，一改策略就卡）、研发工程师（不知道被拒还是没跑）、插件维护者（同一类拒绝没有统一出口）。不做会怎样：要么每条命令点一次，要么关掉审批后任务无声阻塞。
+### 2. 目标与非目标
+目标：新单默认完全权限、单张可降级、项目级默认值可配、四条红线恒定硬拒且错误可见、非红线命令不再逐条审批。非目标：不做命令白名单编辑器；不放开红线；不改 Worker 阶段写策略（另见权限需求）；不做按命令前缀的细粒度规则引擎。
+### 3. 用户与场景
+角色：开自动执行的产品负责人（新单直接跑完整单）、审慎的研发工程师（对高风险任务把单张降到 workspace-write）、切项目的项目负责人（沿用该项目默认档）。场景 A：新建单 → 直接执行，普通命令不再弹审批。场景 B：把一张单降级后重试，写盘已生效但仓库外写入被拒。场景 C：项目开关关闭时新建单，页面提示档位回退原因。场景 D：执行中命中 git push，命令被硬拒并写明原因，不进入等待审批。
+### 4. 行为规则
+- **R1** 项目配置新增 `defaultPermission`（read-only / workspace-write / danger-full-access），dsh-workbench 取 danger-full-access。
+- **R2** 新建 Ticket 时把项目默认值写入 `policy.permissionCeiling`，Worker 会话沿用同一值。
+- **R3** 单张 Ticket 可在详情页降级，立即写入策略并记 `policy.changed` 事件；已在运行的会话不热改档，需重试后生效。
+- **R4** `allowDangerFullAccess` 由全局常量改为项目级开关；关闭时 full 自动回退 workspace-write，并在页面与事件里写明原因。
+- **R5** 四条红线恒定硬拒：git push/merge/rebase/tag、start_run/stop_run、部署或 publish、删除盘根与 `rm -rf /`；命中即返回明确错误，不排队、不建审批单、不把 Ticket 置为等待审批。红线只覆盖命令通道（shell 与 command 工具）；经 `dsh_superagent_git` 的 push/merge 不按红线处理，改为每次人工审批。
+- **R6** 非红线命令按规则键聚合审批：同一命令族在一张 Ticket 内只需批准一次（见 R9）；`allowedCommands` 非空时视为白名单，命中即直接放行并记事件；策略为不询问且未获授权时按 R7 返回可操作错误，不静默挂起。
+- **R7** 审批策略为不询问时，仍需审批的操作（未授权命令族的普通命令、经 `dsh_superagent_git` 的 push/merge、网络访问）必须返回可操作错误、写明操作类型，并把 Ticket 置为 BLOCKED 带原因，不得静默挂起。
+- **R8** 策略变更、降级、回退与放行写入审计事件，页面可查。
+- **R9** 审批授权按规则键匹配：授权键由完整命令串改为命令族键（如 `command:python`、`command:git-read`、`command:pnpm`），批准一次后同族命令不再逐条弹审批；经 `dsh_superagent_git` 的 push/merge 不适用规则键，仍逐次授权（命令通道的 push/merge 按 R5 直接硬拒）。
+### 5. 验收标准
+AC-001..AC-009 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-SA-007`；本节不复述 AC 文案。
+### 6. 边界与异常
+项目默认值变更不影响存量 Ticket；已在运行的会话保留启动时快照，降级或回退在下次派发生效；红线命中不产生 pending 审批，避免「等一个永远不会被点的确认」；项目开关关闭时新建单不报错而是回退并在页面提示；存储重置或宿主重启后策略按项目配置重建。
+### 7. 非功能
+权限判定不引入可感知延迟；不新增依赖；事件写入不阻塞主流程；档位与开关的取值集合固定，不随命令文本变化。
+### 8. 依赖、风险与待确认
+依赖宿主把 `allowDangerFullAccess` 暴露为项目级配置并允许写盘；依赖既有 ApprovalDesk 与 mandate 机制继续承担 push/merge 的逐次审批。风险：默认全权放大误操作影响面，靠四条红线与单张降级收口；红线若漏项会让不可逆操作直接执行。待确认：红线清单是否随项目扩展；存量 Ticket 是否迁移默认档（本轮不迁移）。本需求取代 `DEV_WORKBENCH-SA-001` AC-009 中「每条命令一次审批」的粒度约定（含其 BLOCKED 与待审批分支），其余人工闸门不变。
+
+## DEV_WORKBENCH-SA-008 每 Ticket 独立 worktree，测试通过后合并回基线
+### 1. 背景与问题
+所有 Ticket 共用主工作树：`git.ts:206-226` 的 `ensureTaskBranch` 在主树里切分支，`:211-214` 遇到工作树脏或已处于别的 `sa/` 分支直接抛错，`sa/*` 互斥。后果是无法并行、开发半成品留在主仓、失败只能人工 `git checkout` 收拾，也无法对单张 Ticket 做原子回退。受影响的人：需要并行推进多个任务的产品负责人、在开发中被打断的工程师、负责合并与回退的维护者。
+### 2. 目标与非目标
+目标：每张 Ticket 一个独立 worktree 与分支，方案、开发、测试在隔离区完成；测试通过且人工确认才合并；失败可一键收尾、已合并可回退。非目标：不做远端 CI；不做 PR 自动化；不改测试执行引擎；不处理 submodule。
+### 3. 用户与场景
+角色：看板上的产品负责人（看得到分支与 diff，决定要不要合）、Worker（所有阶段只读写自己 Ticket 的 worktree）、维护者（合并是一条 `--no-ff` 提交，回退是一条 `revert`）。场景 A：需求通过 → 自动建 worktree，开发照常进行。场景 B：测试 PASSED → 停在待合并，master 不动。场景 C：合并冲突超过阈值 → 停下并列出文件。场景 D：开发失败 → 删 worktree 与分支，主仓无残留。
+### 4. 行为规则
+- **R1** Ticket 的需求阶段转 PASSED 时，在仓库父目录 `.worktrees/<ticketId>` 创建 worktree，从基线切出 `sa/<ticketId>` 分支，记录 `worktree.created` 事件。
+- **R2** 方案、开发、测试三个阶段都在该 worktree 内执行；需求、方案、用例等文档资产与代码同分支，回退才能原子。
+- **R3** 每个阶段结束时把本阶段改动提交到 `sa/<ticketId>`，提交信息为 `<stage>: <ticketId> <摘要>`。
+- **R4** 测试阶段 PASSED 且人工在页面点「合并」后才允许合并；合并前先 rebase 到基线，冲突文件超过 3 个即停止；合入使用 `--no-ff`。
+- **R5** 合并后删除 worktree 与本地分支，保留 merge 提交；未合并的失败或取消，同样删除 worktree 与本地分支。
+- **R6** 已合并的缺陷用 `revert -m 1` 生成回退提交，不改写历史。
+- **R7** 一张 Ticket 一个 worktree、互不共享；合并动作串行执行，同一时刻只有一个合并。
+- **R8** 任务详情展示 worktree 路径、分支名、相对基线的 diff 统计与合并状态（未合并 / 冲突 / 已合并 / 已回退）。
+- **R9** 基线不干净、路径被占用或磁盘不足时，Ticket 置 BLOCKED 并写明原因，不允许静默退回主仓直接开发。
+### 5. 验收标准
+AC-001..AC-007 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-SA-008`；本节不复述 AC 文案。
+### 6. 边界与异常
+基线有未提交改动时拒绝建 worktree；路径超 Windows 260 字符时改用仓库外短路径；worktree 目录已存在时复用而非重建；首次在该 worktree 内需单独安装依赖，复用包管理器缓存；多个分支同时修改同一份需求台账会产生文本冲突，靠 rebase、冲突阈值 3 与合并串行缓解。
+### 7. 非功能
+建 worktree、合并与收尾全部写事件可审计；worktree 与分支状态可在页面查询；不引入新的运行时依赖；隔离区不随仓库备份，清理后可重建。
+### 8. 依赖、风险与待确认
+依赖 `DEV_WORKBENCH-SA-007` 的权限改造（合并与 push 按规则审批，不被逐条命令审批卡住）；依赖受管 Git 工具从主工作树扩展到指定 worktree。风险：多分支改同一份 `requirements.yaml` 冲突频发；每 worktree 一份依赖占用磁盘。待确认：本期 Worker 并发是否保持 1；每个 worktree 独立安装依赖还是复用主仓 `node_modules`；「合并」是否列为恒定红线只有人能点。
+
+## DEV_WORKBENCH-SA-009 需求草稿通过即建单，并把 Ticket 回写台账
+### 1. 背景与问题
+用户对需求草稿回复「通过」后，主控只写入四份需求资产，不创建 Ticket；要等用户再说一句「开」才会建单。这段间隙里台账已有条目，但右侧工作流看板没有任何节点，用户会误以为「没创建好」。同时 `changes` 记录只有一句文字来源，没有可查询的 `ticket_id`，需求与 Ticket 的对应关系只能人肉追溯；存储重置出现撞号后（`SA-20261106-001` 复用）对应关系直接断开。
+### 2. 目标与非目标
+目标：把「落库」与「建单」合并成同一动作；建单成功后把 `ticketId` 回写到需求台账与模块 README；未建单的需求在页面上不显示为已完成。非目标：不自动开始执行（建单不等于开工）；不改需求正文的评审与 `active` 推进规则；不为历史已落库需求补建 Ticket。
+### 3. 用户与场景
+角色：产品负责人（一句「通过」即得到可跟踪任务）、研发工程师（打开需求就能看到对应 Ticket 与阶段）、维护者（排查「需求为什么没执行」时先看 `ticket_id` 是否存在）。场景 A：通过后立即建单，看板出现节点。场景 B：建单失败，资产保留并在回复里给出重试方式。场景 C：重复回复「通过」，不重复建单。
+### 4. 行为规则
+- **R1** 用户回复「通过」时，同一动作内依次完成：写入四份需求资产 → 创建 Ticket（`kind=requirement`，`origin` 指向该需求，阶段从方案起）→ 回写 `ticketId`。
+- **R2** 回写位置：`requirements.yaml` 的 `changes` 追加一条 `action=linked`、`ticket_id=<id>` 的记录；模块 README 对应需求章节末尾追加一行「已建单：`<ticketId>`」。
+- **R3** 建单失败不回滚已写入的需求资产，但回复中必须写明失败原因与重试方式，不得静默当作成功。
+- **R4** 需求清单显示三种状态：`draft·未建单`、`draft·已建单（ticketId）`、`active`。
+- **R5** 未建单的需求不得出现在「已完成 / 已交付」视图。
+- **R6** 用户回复「不通过 / 再改」时四个文件零改动，也不建单。
+- **R7** 幂等：重复「通过」时以 `changes` 里的 `ticket_id` 判断，已建单就不再建第二张。
+### 5. 验收标准
+AC-001..AC-006 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-SA-009`；本节不复述 AC 文案。
+### 6. 边界与异常
+资产写入成功但建单失败（SuperAgent 未启用、槽位满、存储异常）；重复「通过」；人工手改 `ticket_id`；建单后又要求大改时走新需求还是续接原单，另行约定。
+### 7. 非功能
+落库到建单完成在 5 秒内；建单与回写都写事件可审计；不引入新的运行时依赖。
+### 8. 依赖、风险与待确认
+依赖 SuperAgent 可创建 Ticket；依赖主控具备写台账能力（当前受 `policy.ts:36-49` 限制，需随 SA-007 的权限改造一起放开）。风险：把「建单」误当「开工」，所以建单后仍停在待启动态。待确认：建单后是否停在待开始（建议是）；新建单阶段是否从方案开始（建议是）；历史已落库需求是否补建单（建议否）。
+已建单：`SA-20261106-004`（阶段从方案起，停在待启动）。
+
 ## 评审表
 
 | 需求 ID | 评审人 | 日期 | 结论 | 依据 | 遗留项 |

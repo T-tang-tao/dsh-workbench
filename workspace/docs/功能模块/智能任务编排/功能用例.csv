@@ -45,3 +45,26 @@ DSH测试工作台,智能任务编排,项目策略弹层跟随宿主主题,DEV_W
 DSH测试工作台,智能任务编排,令牌机检零悬空,DEV_WORKBENCH_superagent_theme_03,check-theme-tokens 已接入 verify 且依赖已安装,执行 pnpm verify 后在临时副本注入 var(--sa-nonexistent) 与 var(--dsh-surface) 重跑,首次退出码 0 且输出 --dsh-*: 0 与 悬空 --sa-*/--twb-*: 0 与 未定义宿主令牌: 0 三行；注入副本退出码非 0 并指出文件与行号,P0,api,首轮,未执行,DEV_WORKBENCH-SA-004
 DSH测试工作台,智能任务编排,深色下协作元素不出现白底,DEV_WORKBENCH_superagent_theme_04,宿主深色主题下存在含执行节点的协作图与任务详情,检查节点卡 归档节点 下一步节点 状态胶囊各状态 横幅 阶段条并截图,上述元素背景相对亮度均小于 0.10；正文与背景对比度不低于 4.5:1；附浅色与深色双主题截图路径,P0,ui,首轮,未执行,DEV_WORKBENCH-SA-004
 DSH测试工作台,智能任务编排,构建与 Profile 哈希一致,DEV_WORKBENCH_superagent_theme_05,样式改动已落盘且 test Profile 可用,执行 pnpm verify 与 pnpm pack:plugin 与 check-package 后比对两包 client.css 哈希,三条命令退出码均为 0；test Profile 两包 lib/client.css SHA256 前 12 位与源码一致；desktop Profile 只记录只读哈希不写入,P0,api,首轮,未执行,DEV_WORKBENCH-SA-004
+DSH测试工作台,智能任务编排,默认档位为完全权限,DEV_WORKBENCH_superagent_perm_01,已选择工作台项目且项目默认档为完全权限,新建一张 Ticket 并打开任务详情,详情显示 permissionCeiling 为 danger-full-access 且随后创建的 Worker 会话沿用该档,P0,api,首轮,未执行,DEV_WORKBENCH-SA-007
+DSH测试工作台,智能任务编排,单张降级后按降级档执行,DEV_WORKBENCH_superagent_perm_02,一张 Ticket 已按默认 full 建单且未启动,在详情页降为 workspace-write 后点重试开发,新会话按 workspace-write 执行 仓库外写盘命令被拒并返回错误 仓库内写盘命令正常,P0,api,首轮,未执行,DEV_WORKBENCH-SA-007
+DSH测试工作台,智能任务编排,项目开关关闭时档位回退,DEV_WORKBENCH_superagent_perm_03,项目开关 allowDangerFullAccess 为关闭状态,新建一张 Ticket 并查看详情,档位回退为 workspace-write 页面显示未放开完全权限的原因 且不产生 full 档会话,P1,api,首轮,未执行,DEV_WORKBENCH-SA-007
+DSH测试工作台,智能任务编排,红线命令硬拒且不建审批,DEV_WORKBENCH_superagent_perm_04,一张 full 档 Ticket 正在执行,Worker 在命令通道依次直接执行 git push start_run 与部署命令；随后经 dsh_superagent_git 发起一次 push,三条命令通道命令均被硬拒并返回明确错误 不产生 pending 审批 Ticket 不进入等待审批；dsh_superagent_git 的 push 生成一条 pending 审批 批准后仅本次有效 不按红线拒绝,P0,api,首轮,未执行,DEV_WORKBENCH-SA-007
+DSH测试工作台,智能任务编排,已授权命令族免除逐条审批,DEV_WORKBENCH_superagent_perm_05,Ticket 内某命令族已授权或命令命中 allowedCommands 白名单,Worker 再执行该族命令,直接放行并记一条自动放行事件 不产生新审批单 不出现等待审批,P1,api,首轮,未执行,DEV_WORKBENCH-SA-007
+DSH测试工作台,智能任务编排,单测覆盖四类权限分支,DEV_WORKBENCH_superagent_perm_06,实现已完成且依赖安装就绪,在 code 目录执行 pnpm verify,单测覆盖默认档取值 单张降级 开关回退 红线硬拒 四类分支且全部通过,P1,api,首轮,未执行,DEV_WORKBENCH-SA-007
+DSH测试工作台,智能任务编排,同族命令不再逐条审批,DEV_WORKBENCH_superagent_perm_07,Ticket 已对一条 python 命令点批准本任务,同一 Ticket 内再执行另一条 python 命令,新命令直接放行 不生成新审批单 事件记录一次规则键命中,P1,api,首轮,未执行,DEV_WORKBENCH-SA-007
+DSH测试工作台,智能任务编排,不询问策略下需审批操作返回可操作错误,DEV_WORKBENCH_superagent_perm_08,审批策略为不询问,Ticket 内 Worker 经 dsh_superagent_git 发起 push,返回明确错误并写明需要人工审批 不静默挂起 Ticket 不进入等待审批死锁,P1,api,首轮,未执行,DEV_WORKBENCH-SA-007
+DSH测试工作台,智能任务编排,需求通过即建 worktree,DEV_WORKBENCH_superagent_sa008_01,一张 Ticket 需求阶段评审通过,推进到方案阶段,仓库父目录 .worktrees/<ticketId> 出现 worktree 与 sa/<ticketId> 分支 主仓 git status 无变化 记录 worktree.created,P0,ui,首轮,未执行,DEV_WORKBENCH-SA-008
+DSH测试工作台,智能任务编排,开发改动落在任务分支,DEV_WORKBENCH_superagent_sa008_02,worktree 已创建,开发阶段结束并提交,改动提交到 sa/<ticketId> 提交信息含阶段与 ticketId 基线 HEAD 不变,P0,api,首轮,未执行,DEV_WORKBENCH-SA-008
+DSH测试工作台,智能任务编排,测试通过未点合并不改基线,DEV_WORKBENCH_superagent_sa008_03,测试阶段 PASSED,未点击合并,任务停在待合并 基线分支不被修改,P0,ui,首轮,未执行,DEV_WORKBENCH-SA-008
+DSH测试工作台,智能任务编排,合并冲突超阈值停止,DEV_WORKBENCH_superagent_sa008_04,分支与基线存在超过 3 个冲突文件,点击合并,合并没有发生 页面列出冲突文件清单 基线不变,P0,api,首轮,未执行,DEV_WORKBENCH-SA-008
+DSH测试工作台,智能任务编排,合并成功清理隔离区,DEV_WORKBENCH_superagent_sa008_05,分支 rebase 后冲突不超过 3 个,点击合并,生成 --no-ff 合并提交 worktree 与本地分支被清理,P0,api,首轮,未执行,DEV_WORKBENCH-SA-008
+DSH测试工作台,智能任务编排,未合并失败删除隔离区,DEV_WORKBENCH_superagent_sa008_06,一张未合并的 Ticket 失败或被取消,执行收尾,worktree 与本地分支被删除 主仓无残留,P1,api,首轮,未执行,DEV_WORKBENCH-SA-008
+DSH测试工作台,智能任务编排,已合并回退保留历史,DEV_WORKBENCH_superagent_sa008_07,改动已合并到基线,执行回退,产生 revert -m 1 提交 原提交历史保留未被改写,P1,api,首轮,未执行,DEV_WORKBENCH-SA-008
+DSH测试工作台,智能任务编排,基线不干净拒绝建 worktree,DEV_WORKBENCH_superagent_sa008_08,基线工作树有未提交改动,尝试创建 worktree,Ticket 置 BLOCKED 并写明原因 不回退为主仓开发,P1,api,首轮,未执行,DEV_WORKBENCH-SA-008
+DSH测试工作台,智能任务编排,权限事件可审计,DEV_WORKBENCH_superagent_perm_09,Ticket 依次发生档位降级 项目开关回退与一次自动放行,查看事件列表,三类操作各有一条带 ticketId 的事件 policy.changed policy.fallback policy.auto-approved 字段一致,P2,api,首轮,未执行,DEV_WORKBENCH-SA-007
+DSH测试工作台,智能任务编排,通过后同一动作完成落库与建单,DEV_WORKBENCH_superagent_sa009_01,一份已输出草稿的需求,用户回复通过,四处需求资产已写入 且同一动作内出现 origin 指向该需求的 Ticket,P0,ui,首轮,未执行,DEV_WORKBENCH-SA-009
+DSH测试工作台,智能任务编排,建单后回写 ticketId,DEV_WORKBENCH_superagent_sa009_02,上述 Ticket 创建成功,查看需求变更记录,changes 出现带 ticket_id 的 linked 记录 README 显示已建单及编号,P0,api,首轮,未执行,DEV_WORKBENCH-SA-009
+DSH测试工作台,智能任务编排,建单失败不回滚资产,DEV_WORKBENCH_superagent_sa009_03,SuperAgent 不可用或建单异常,用户回复通过,需求资产保留已写入 回复写明失败原因与重试方式 不报告成功,P1,api,首轮,未执行,DEV_WORKBENCH-SA-009
+DSH测试工作台,智能任务编排,未建单显示为未建单,DEV_WORKBENCH_superagent_sa009_04,一条需求只落库未建单,在需求清单查看该条,状态显示 draft 未建单 不出现在已完成视图,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-009
+DSH测试工作台,智能任务编排,重复通过不重复建单,DEV_WORKBENCH_superagent_sa009_05,该需求已建单,ticket_id 已在 changes 中,再次回复通过 不创建第二张 Ticket,P1,api,首轮,未执行,DEV_WORKBENCH-SA-009
+DSH测试工作台,智能任务编排,不通过不产生改动,DEV_WORKBENCH_superagent_sa009_06,一份已输出草稿的需求,用户回复不通过或再改,四个文件零改动 且不创建 Ticket,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-009

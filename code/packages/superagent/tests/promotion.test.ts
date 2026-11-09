@@ -72,6 +72,42 @@ describe('推送与合并门禁', () => {
   })
 })
 
+describe('交付汇总审核门禁', () => {
+  const withIntegration = (): TicketRecord => ticket({
+    stage: 'delivery',
+    plan: [
+      { id: 'step-dev', title: '实现', stage: 'development', agentId: 'agent-developer', instruction: 'x', role: 'execute', status: 'PASSED' },
+      { id: 'step-dev-review', title: '代码审核', stage: 'development', agentId: 'agent-code-reviewer', instruction: 'x', role: 'review', status: 'PASSED' },
+      { id: 'step-delivery', title: '交付', stage: 'delivery', agentId: 'agent-developer', instruction: 'x', role: 'deliver', status: 'PASSED' },
+      { id: 'step-delivery-review', title: '交付汇总审核', stage: 'delivery', agentId: 'agent-code-reviewer', instruction: 'x', role: 'review', reviewTarget: 'integration', status: 'PENDING' },
+    ],
+  })
+  const integration = (over: Partial<ReviewRecord> = {}): ReviewRecord => review({
+    reviewId: 'rv-int', stage: 'delivery', targetKind: 'integration',
+    coverage: [{ acId: 'AC-1', status: 'covered' }], ...over,
+  })
+
+  it('缺汇总审核、结论非 PASS、AC 未覆盖或绑定旧提交时拒绝', () => {
+    expect(blockers({ ticket: withIntegration(), reviews: [review()] })[0]).toMatch(/缺少交付汇总审核记录/)
+    expect(blockers({ ticket: withIntegration(), reviews: [review(), integration({ result: 'NEEDS_FIX' })] })[0]).toMatch(/交付汇总审核结论/)
+    const partial = blockers({
+      ticket: withIntegration(),
+      reviews: [review(), integration({ coverage: [{ acId: 'AC-1', status: 'partial' }] })],
+    })
+    expect(partial.join('')).toMatch(/没有覆盖证据/)
+    const stale = blockers({ ticket: withIntegration(), reviews: [review(), integration({ commit: 'old999' })] })
+    expect(stale.join('')).toMatch(/不一致/)
+  })
+
+  it('汇总审核 PASS 且全部 AC 覆盖时放行', () => {
+    expect(blockers({ ticket: withIntegration(), reviews: [review(), integration()] })).toEqual([])
+  })
+
+  it('没有汇总审核步骤的历史任务不额外要求汇总审核', () => {
+    expect(blockers({ reviews: [review()] })).toEqual([])
+  })
+})
+
 describe('交付阶段顺序门禁', () => {
   const assignment = {
     assignmentId: 'asg-3', ticketId: 'SA-PROMO', agentId: 'agent-developer', stage: 'delivery' as const,

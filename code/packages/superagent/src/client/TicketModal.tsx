@@ -6,8 +6,8 @@ import type {
 import type { SuperagentStore } from './store.ts'
 import type { SuperagentServices } from './session.ts'
 import {
-  CATEGORY_LABEL, PLAN_ROLE_LABEL, PLAN_STATUS_LABEL, REPORT_LABEL, REVIEW_RESULT_LABEL, SEVERITY_LABEL, STAGE_LABEL,
-  STATUS_LABEL, ctaLabelForKind, statusClass, time,
+  CATEGORY_LABEL, COVERAGE_LABEL, PLAN_ROLE_LABEL, PLAN_STATUS_LABEL, REPORT_LABEL, REVIEW_RESULT_LABEL, REVIEW_TARGET_LABEL,
+  SEVERITY_LABEL, STAGE_LABEL, STATUS_LABEL, ctaLabelForKind, statusClass, time,
 } from './labels.ts'
 
 function useSnapshot(store: SuperagentStore) {
@@ -406,13 +406,30 @@ function ReviewList({ reviews }: { reviews: ReviewView[] }) {
         <section className="sa-review" key={review.reviewId}>
           <p className="sa-meta">
             <em className={`sa-status ${statusClass(review.result)}`}>{REVIEW_RESULT_LABEL[review.result] ?? review.result}</em>
-            <span>{review.targetKind === 'code' ? '代码审核' : '需求审核'}</span>
+            <span>{REVIEW_TARGET_LABEL[review.targetKind] ?? review.targetKind}</span>
             <span>第 {review.round} 轮</span>
             <span>{review.reviewerAgentId}</span>
           </p>
           <p>{review.summary}</p>
           {review.commit && <p className="sa-meta">Commit <code>{review.commit.slice(0, 12)}</code>{review.base ? ` · 基准 ${review.base.slice(0, 12)}` : ''}</p>}
           {review.artifactId && <p className="sa-meta">对象 {review.artifactKind ?? 'asset'}:{review.artifactId}{review.artifactRevision ? ` · ${review.artifactRevision}` : ''}</p>}
+          {review.coverage && review.coverage.length > 0 && (
+            <div className="sa-coverage">
+              <p className="sa-meta">
+                AC 覆盖矩阵
+                <span>{review.coverage.filter(item => item.status === 'covered').length} / {review.coverage.length} 已覆盖</span>
+              </p>
+              <ul>
+                {review.coverage.map(item => (
+                  <li key={item.acId}>
+                    <em className={`sa-status ${statusClass(item.status)}`}>{COVERAGE_LABEL[item.status] ?? item.status}</em>
+                    <code>{item.acId}</code>
+                    {item.note && <span className="sa-meta">{item.note}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {review.findings.length > 0 && (
             <ul className="sa-findings">
               {review.findings.map(finding => (

@@ -30,25 +30,51 @@ export function promotionBlockers(input: PromotionInput): string[] {
   }
 
   const reviewStep = ticket.plan.some(step => step.stage === 'development' && step.role === 'review' && step.status !== 'SKIPPED')
-  if (!reviewStep) return blockers
+  if (reviewStep) {
+    const review = [...reviews]
+      .filter(item => item.targetKind === 'code')
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0]
+    if (!review) {
+      blockers.push('缺少代码审核记录，不能合并')
+    } else if (review.result !== 'PASS') {
+      blockers.push(`代码审核结论是 ${review.result}，不能合并`)
+    } else {
+      const blocking = review.findings.filter(item => (BLOCKING_SEVERITIES as readonly string[]).includes(item.severity))
+      if (blocking.length > 0) {
+        blockers.push(`代码审核仍有 ${blocking.length} 个阻断问题：${blocking.map(item => item.id).join(', ')}`)
+      }
+      if (head && review.commit !== head) {
+        blockers.push(`代码审核绑定提交 ${review.commit ?? '（空）'}，与当前 HEAD ${head} 不一致，需要重新审核`)
+      }
+    }
+  }
 
-  const review = [...reviews]
-    .filter(item => item.targetKind === 'code')
+  // 交付汇总审核：必须 PASS、绑定同一 Commit，且 AC 覆盖矩阵覆盖全部验收标准，才允许推送/合并。
+  const integrationStep = ticket.plan.some(step => step.role === 'review' && step.reviewTarget === 'integration' && step.status !== 'SKIPPED')
+  if (!integrationStep) return blockers
+
+  const integration = [...reviews]
+    .filter(item => item.targetKind === 'integration')
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0]
-  if (!review) {
-    blockers.push('缺少代码审核记录，不能合并')
+  if (!integration) {
+    blockers.push(`缺少交付汇总审核记录，不能${action}`)
     return blockers
   }
-  if (review.result !== 'PASS') {
-    blockers.push(`代码审核结论是 ${review.result}，不能合并`)
+  if (integration.result !== 'PASS') {
+    blockers.push(`交付汇总审核结论是 ${integration.result}，不能${action}`)
     return blockers
   }
-  const blocking = review.findings.filter(item => (BLOCKING_SEVERITIES as readonly string[]).includes(item.severity))
+  const blocking = integration.findings.filter(item => (BLOCKING_SEVERITIES as readonly string[]).includes(item.severity))
   if (blocking.length > 0) {
-    blockers.push(`代码审核仍有 ${blocking.length} 个阻断问题：${blocking.map(item => item.id).join(', ')}`)
+    blockers.push(`交付汇总审核仍有 ${blocking.length} 个阻断问题：${blocking.map(item => item.id).join(', ')}`)
   }
-  if (head && review.commit !== head) {
-    blockers.push(`代码审核绑定提交 ${review.commit ?? '（空）'}，与当前 HEAD ${head} 不一致，需要重新审核`)
+  if (head && integration.commit !== head) {
+    blockers.push(`交付汇总审核绑定提交 ${integration.commit ?? '（空）'}，与当前 HEAD ${head} 不一致，需要重新审核`)
+  }
+  const covered = new Set((integration.coverage ?? []).filter(item => item.status === 'covered').map(item => item.acId))
+  const uncovered = ticket.acceptance.filter(item => !covered.has(item.acId))
+  if (uncovered.length > 0) {
+    blockers.push(`交付汇总审核还有 ${uncovered.length} 条验收标准没有覆盖证据：${uncovered.map(item => item.acId).join(', ')}`)
   }
   return blockers
 }

@@ -299,4 +299,40 @@ describe('submitReview', () => {
     expect(view.artifactId).toBe('DEV_WORKBENCH-REQ-900')
     expect(view.targetKind).toBe('requirement')
   })
+
+  it('accepts an integration review only with a full AC coverage matrix', async () => {
+    assignmentStage = 'delivery'
+    ticket = makeTicket({
+      projectRoot: root,
+      stage: 'delivery',
+      stages: [{ name: 'delivery', status: 'RUNNING' }],
+      acceptance: [{ acId: 'AC-1', text: 'a', status: 'pending' }, { acId: 'AC-2', text: 'b', status: 'pending' }],
+      plan: [
+        { id: 'step-deliver', title: '交付', stage: 'delivery', agentId: 'agent-developer', instruction: '交付', role: 'deliver', status: 'PASSED' },
+        { id: 'step-review', title: '交付汇总审核', stage: 'delivery', agentId: 'agent-code-reviewer', instruction: '汇总审核', role: 'review', reviewTarget: 'integration', status: 'RUNNING' },
+      ],
+    })
+    const base = {
+      targetKind: 'integration' as const,
+      coverage: [{ acId: 'AC-1', status: 'covered' as const }, { acId: 'AC-2', status: 'covered' as const }],
+    }
+    const view = await makeService().submitReview(input(base) as never, SESSION)
+    expect(view.targetKind).toBe('integration')
+    expect(view.coverage).toHaveLength(2)
+    expect(view.commit).toBe(git(root, ['rev-parse', 'HEAD']))
+
+    await expect(makeService().submitReview(input({ ...base, coverage: [{ acId: 'AC-1', status: 'covered' }] }) as never, SESSION))
+      .rejects.toThrow(/缺少以下验收标准/)
+    await expect(makeService().submitReview(input({
+      ...base,
+      coverage: [{ acId: 'AC-1', status: 'covered' }, { acId: 'AC-2', status: 'uncovered' }],
+    }) as never, SESSION)).rejects.toThrow(/不能给出 PASS/)
+    await expect(makeService().submitReview(input({ ...base, commit: 'deadbeef' }) as never, SESSION))
+      .rejects.toThrow(/不是当前 HEAD/)
+  })
+
+  it('rejects an integration review on a stage without an integration step', async () => {
+    await expect(makeService().submitReview(input({ targetKind: 'integration' }) as never, SESSION))
+      .rejects.toThrow(/只能提交 code 审核/)
+  })
 })

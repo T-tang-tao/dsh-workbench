@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import type { CreateTicketInput, ReportInput, ReviewInput } from '../shared/api.ts'
 import { callerSessionId, withCallerSession } from './call-session.ts'
-import type { SuperagentService } from './service.ts'
+import type { SuperagentService, TicketControlOp } from './service.ts'
 
 const safe = <T>(value: T): unknown => JSON.parse(JSON.stringify(value ?? null))
 
@@ -165,14 +165,14 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
 
   disposers.push(ctx.tools.register({
     name: 'dsh_superagent_review',
-    description: '审核 Agent 专用：提交结构化审核记录。targetKind=requirement 时 artifactId 必须是本次交付的需求资产；targetKind=code 时必须提供 commit（当前 HEAD）与 base（对比基线）。result=PASS 才能放行；发现 BLOCKER/CRITICAL/MAJOR 问题必须给 NEEDS_FIX。审核 Agent 不能修改被审内容。',
+    description: '审核 Agent 专用：提交结构化审核记录。targetKind=requirement 时 artifactId 必须是本次交付的需求资产；targetKind=code 时必须提供 commit（当前 HEAD）与 base（对比基线）；targetKind=integration 是交付前汇总审核，必须提供 commit 与覆盖全部 AC 的 coverage。result=PASS 才能放行；发现 BLOCKER/CRITICAL/MAJOR 问题必须给 NEEDS_FIX。审核 Agent 不能修改被审内容。',
     parameters: {
       type: 'object',
       additionalProperties: false,
       required: ['ticketId', 'targetKind', 'result', 'summary'],
       properties: {
         ticketId: { type: 'string' },
-        targetKind: { type: 'string', enum: ['requirement', 'code'] },
+        targetKind: { type: 'string', enum: ['requirement', 'code', 'integration'] },
         result: { type: 'string', enum: ['PASS', 'NEEDS_FIX', 'BLOCKED'] },
         summary: { type: 'string' },
         findings: {
@@ -208,6 +208,19 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
         artifactKind: { type: 'string' },
         artifactId: { type: 'string' },
         artifactRevision: { type: 'string' },
+        coverage: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['acId', 'status'],
+            properties: {
+              acId: { type: 'string' },
+              status: { type: 'string', enum: ['covered', 'partial', 'uncovered'] },
+              note: { type: 'string' },
+            },
+          },
+        },
       },
     },
     output: textOutput,
@@ -281,6 +294,29 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
     async execute(args) {
       const input = args as { ticketId: string; note?: string }
       return safe(await service.advise(input.ticketId))
+    },
+  }))
+
+  disposers.push(ctx.tools.register({
+    name: 'dsh_superagent_ticket',
+    description: '主控 Agent 专用：改变 Ticket 状态。op=start 启动 READY 任务（派发 Worker，槽位满则排队）；pause 暂停执行中的任务并中断当前会话；resume 把 PAUSED 回 READY（还需 start 才会执行）；retry 重试 BLOCKED/REVIEW；cancel 取消任意未结束任务并落终态；fail 标记失败。cancel/fail 必须在 reason 里说明理由，两者都不可恢复。验收通过不在此工具：仍由人在页面确认。每次操作追加一条 ticket.control 事件。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['ticketId', 'op'],
+      properties: {
+        ticketId: { type: 'string' },
+        op: { type: 'string', enum: ['start', 'pause', 'resume', 'retry', 'cancel', 'fail'] },
+        reason: { type: 'string', description: '操作理由；op=cancel/fail 必填，写进事件与阻塞原因' },
+        mode: { type: 'string', enum: ['new-session', 'reassign', 'resume'], description: 'op=retry 的重试方式，默认 new-session' },
+      },
+    },
+    output: textOutput,
+    async execute(args, exec) {
+      const input = args as { ticketId: string; op: TicketControlOp; reason?: string; mode?: 'new-session' | 'reassign' | 'resume' }
+      const sessionId = String(exec.agent?.id ?? '')
+      if (!sessionId) throw new Error('Ticket 状态操作必须来自 Agent Session')
+      return withCallerSession(sessionId, async () => safe(await service.controlTicket(input.ticketId, input.op, { reason: input.reason, mode: input.mode }, sessionId)))
     },
   }))
 

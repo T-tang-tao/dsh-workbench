@@ -50,7 +50,7 @@ const STAGE_WRITES = new Set([
 ])
 
 const GIT_TOOL = 'dsh_superagent_git'
-const WORKER_EXTRA_DENY = new Set(['dsh_superagent_submit', 'dsh_superagent_decide', 'dsh_superagent_agents'])
+const WORKER_EXTRA_DENY = new Set(['dsh_superagent_submit', 'dsh_superagent_decide', 'dsh_superagent_agents', 'dsh_superagent_ticket'])
 const ORCHESTRATOR_EXTRA_DENY = new Set(['dsh_superagent_report', 'dsh_superagent_deliverable', GIT_TOOL])
 
 export class PolicyEngine {

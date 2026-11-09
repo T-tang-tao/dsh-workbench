@@ -1,3 +1,4 @@
+import type { ReviewTargetKind } from '../shared/api.ts'
 import type { AgentRecord } from './schema.ts'
 
 export const AGENT_SEEDS: AgentRecord[] = [
@@ -85,9 +86,20 @@ export function reviewTargetFor(stage: string): 'requirement' | 'code' {
   return stage === 'requirements' ? 'requirement' : 'code'
 }
 
-export const REVIEWER_AGENT: Record<'requirement' | 'code', string> = {
+/**
+ * 步骤级审核目标：步骤显式指定时以步骤为准（delivery 的汇总审核是 integration），
+ * 旧计划没有该字段时退回阶段推导，行为不变。
+ */
+export function stepReviewTarget(step: { stage: string; reviewTarget?: string }): ReviewTargetKind {
+  const explicit = step.reviewTarget
+  if (explicit === 'requirement' || explicit === 'code' || explicit === 'integration') return explicit
+  return reviewTargetFor(step.stage)
+}
+
+export const REVIEWER_AGENT: Record<ReviewTargetKind, string> = {
   requirement: 'agent-requirement-reviewer',
   code: 'agent-code-reviewer',
+  integration: 'agent-code-reviewer',
 }
 
 export const REVIEWER_PRESET: Record<'requirement' | 'code', string> = {
@@ -95,16 +107,16 @@ export const REVIEWER_PRESET: Record<'requirement' | 'code', string> = {
   code: 'code-reviewer',
 }
 
-/** 计划步骤优先使用步骤指定 Agent；审核步骤固定使用对应审核 Agent。 */
+/** 计划步骤优先使用步骤指定 Agent；审核步骤固定使用对应审核 Agent 与 Preset。 */
 export function pickAgentForStep(
   agents: AgentRecord[],
-  step: { stage: string; role?: string; agentId?: string },
+  step: { stage: string; role?: string; agentId?: string; reviewTarget?: string },
 ): AgentRecord | undefined {
   const enabled = agents.filter(agent => agent.enabled && agent.assignable)
   if (step.role === 'review') {
-    const target = reviewTargetFor(step.stage)
+    const target = stepReviewTarget(step)
     const preferred = REVIEWER_AGENT[target]
-    const preset = REVIEWER_PRESET[target]
+    const preset = REVIEWER_PRESET[target === 'requirement' ? 'requirement' : 'code']
     return enabled.find(agent => agent.agentId === preferred && agent.preset === preset)
   }
   if (step.agentId) {
