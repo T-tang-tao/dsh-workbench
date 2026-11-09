@@ -8,9 +8,12 @@ import type { AssetView } from '../../src/shared/api.ts'
 /** 只填工具层摘要会读到的字段；页面 Remote 的完整契约不在这里重复。 */
 function assetView(requirementCount: number): AssetView {
   const requirements = Array.from({ length: requirementCount }, (_, index) => ({
-    requirementId: `REQ-${String(index).padStart(4, '0')}`,
+    id: `REQ-${String(index).padStart(4, '0')}`,
     title: `需求标题 ${index}：`.padEnd(120, '说'),
     description: '需求正文'.repeat(60),
+    module: index % 2 === 0 ? '网关' : '产品文档',
+    risk: 'medium',
+    status: index % 3 === 0 ? 'active' : 'draft',
     acceptanceCriteria: [{ acId: 'AC-1', text: '验收标准'.repeat(20) }],
   }))
   return {
@@ -44,10 +47,19 @@ describe('get assets digest', () => {
 
     expect(spill).toBeUndefined()
     expect(existsSync(join(root, '.index', 'tmp'))).toBe(false)
-    const digest = JSON.parse(text) as { totals: Record<string, number>; modules: { id: string; cases: number }[]; errors: { count: number; sample: string[] } }
+    const digest = JSON.parse(text) as {
+      totals: Record<string, number>
+      modules: { id: string; cases: number }[]
+      requirements: Array<{ id: string; title: string; module: string; risk: string; status: string }>
+      errors: { count: number; sample: string[] }
+    }
     expect(digest.totals).toEqual({ requirements: 3, acceptance: 6, cases: 7, pendingReviews: 4, automation: 3, defects: 6, feedback: 2, proposals: 1 })
     expect(digest.modules.map(module => module.id)).toEqual(['网关', '产品文档'])
     expect(digest.modules[0]!.cases).toBe(3)
+    expect(digest.requirements).toHaveLength(3)
+    expect(digest.requirements[0]).toEqual({ id: 'REQ-0000', title: '需求标题 0：'.padEnd(120, '说'), module: '网关', risk: 'medium', status: 'active' })
+    expect(Object.keys(digest.requirements[0]!)).not.toContain('description')
+    expect(Object.keys(digest.requirements[0]!)).not.toContain('acceptanceCriteria')
     expect(digest.errors).toEqual({ count: 2, sample: ['errors[0]', 'errors[1]'] })
     expect(Buffer.byteLength(text, 'utf8')).toBeLessThan(ASSET_DIGEST_LIMIT_BYTES)
   })
@@ -67,8 +79,10 @@ describe('get assets digest', () => {
     expect(readFileSync(spill!.path, 'utf8')).toBe(full)
     expect(JSON.parse(readFileSync(spill!.path, 'utf8'))).toEqual(JSON.parse(full))
     expect(Buffer.byteLength(text, 'utf8')).toBeLessThan(ASSET_DIGEST_LIMIT_BYTES)
-    const digest = JSON.parse(text) as { spill?: { path: string; bytes: number; truncated: true } }
+    const digest = JSON.parse(text) as { spill?: { path: string; bytes: number; truncated: true }; requirements: unknown[]; requirementsTruncated?: true }
     expect(digest.spill).toEqual(spill)
+    expect(digest.requirementsTruncated).toBe(true)
+    expect(digest.requirements.length).toBeLessThanOrEqual(300)
   })
 
   it('does not write a spill file when the workspace root is not configured', () => {

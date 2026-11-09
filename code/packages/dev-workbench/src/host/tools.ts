@@ -37,7 +37,7 @@ const descriptors:Record<string,ToolDescriptor>={
   engines:{name:'dsh_dev_list_test_engines',description:'查看当前可用测试 Engine Provider。pytest 是默认执行引擎，其他 Provider 不可用时不得假报支持。'},
   workspace:{name:'dsh_dev_get_workspace',description:'查看当前测试资产工作区及已注册项目。返回配置状态和项目ID，选择项目后再查询需求、用例或执行测试。'},
   project:{name:'dsh_dev_get_project',description:'输入projectId，查看环境服务地址、默认执行参数和自动化用例摘要。返回静态设计资产，不表示pytest已收集或测试已通过。'},
-  assets:{name:'dsh_dev_get_assets',description:'输入projectId，查看需求与验收标准、功能用例、自动化实现、缺陷及覆盖关系。返回模块统计和资产诊断，用于评估测试范围与设计缺口。'},
+  assets:{name:'dsh_dev_get_assets',description:'输入projectId，查看资产规模与诊断：需求计数与需求索引（编号/标题/模块/风险/状态）、模块规模、功能用例/自动化/缺陷/反馈/方案计数、覆盖缺口与无效引用样本。不含需求正文与验收标准，需要时读 requirements.yaml 或模块文档；完整快照超过 64KB 时落盘并返回 spill 路径。'},
   documents:{name:'dsh_dev_list_documents',description:'输入projectId，只读列出项目 docs/ 与模块 docs 声明目录下的 Markdown 文档（路径、标题、模块归属、大小、时间）。跳过符号链接与缓存目录，超过 500 篇只列前 500 篇；不修改任何文件。'},
   document:{name:'dsh_dev_read_document',description:'输入projectId与项目内相对路径读取单篇 Markdown 正文，用于整理需求、方案与接口说明。拒绝绝对路径、越界路径与非 Markdown 文件，单篇最多 512 KiB（超出截断并标记 truncated）。'},
   tasks:{name:'dsh_dev_list_tasks',description:'列出当前工作区任务账中最近的受管任务（创建时间倒序，上限 100 条），用于查看 Agent 提交的执行记录。任务状态与有效通过结论以归档证据为准，取消与中断不能视为通过。'},
