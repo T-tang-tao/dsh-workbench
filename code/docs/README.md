@@ -31,6 +31,7 @@ audience: 维护者与 AI coding agents
 | SuperAgent 任务编排、Ticket 状态、Worker、评估与治理 | [SuperAgent 规格](modules/superagent.md) | 独立插件行为以本规格为准 |
 | 代码结构与依赖边界 | [工程架构](architecture.md) | 只做代码导航，不复制业务规则 |
 | 数据载体、字段契约与读写协议 | [数据模型](data-model.md) | 只定义存储分层与接口契约；业务规则、状态机与校验口径仍引用模块规格 |
+| Agent 提示词的分层、验收契约与长度预算 | [提示词契约](prompt-contract.md) | 只定义提示词结构与可测性；业务规则引用模块规格，判定口径以 `eval.ts` 为准 |
 | 当前实现证据与历史索引 | [实施记录索引](implementation-progress.md) | 细节归档到 `workspace/reports/实施记录/`；提交历史以 Git 为准 |
 | 一次性计划与已吸收设计 | [归档索引](archive/README.md) | 当前规则不在归档文档中维护 |
 | 需求与验收标准 | `workspace/docs/功能模块/requirements.yaml` + 对应模块 `README.md` | 台账记录状态与 AC；模块正文记录需求与评审 |

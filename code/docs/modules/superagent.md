@@ -457,7 +457,7 @@ Worker 通过唯一受控工具 `dsh_superagent_git` 执行标准 Git 流程，�
 - 团队可编辑三段提示词：沟通方式、Ticket 范围、交付要求；允许段落为空，单段上限 4000 字符。
 - 保存生成不可变版本（`revision` 递增，记录来源 panel/tool）；保存必须声明 `baseRevision`，过期直接拒绝并保留调用方草稿，不覆盖他人版本。
 - 派发时读取当前版本，把非空段落拼成「团队规则」插入 Worker 提示词；保存不重启、不打断运行中的 Session，下一次派发生效。
-- 首次保存记录内置默认文本（`prompt:builtin`）；默认文本变化时 `promptVersions.defaultChanged` 返回 `changed` 与旧默认，面板可提示「默认已更新」。历史最多保留 20 个版本，旧版本只读；版本内容随项目级存储持久化，不写入 Ticket 产物目录。
+- 首次保存记录内置默认文本（`prompt:builtin`）；默认文本变化时 `promptVersions.defaultChanged` 返回 `changed` 与旧默认，面板可提示「默认已更新」。历史最多保留 20 个版本，旧版本只读；版本内容随项目级存储持久化，不写入 Ticket 产物目录。Worker 提示词的分层、验收契约、去重与长度预算见 [Agent 提示词契约](../prompt-contract.md)；本节只管团队可编辑段落的版本化。
 
 ## 7. 权限与审批
 
