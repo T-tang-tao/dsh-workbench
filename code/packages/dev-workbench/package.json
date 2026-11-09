@@ -1,6 +1,6 @@
 {
   "name": "dsh-dev-workbench",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "type": "module",
   "description": "DSH test workbench with a shared Python runtime, typed Remote API and test skills",
   "main": "lib/host.js",
