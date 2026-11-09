@@ -99,14 +99,16 @@ defects:
       }；前端 registerRealtime() catch 后只 console.debug 并返回空 dispose，页面没有 EventSource 或流式端点；面板靠 board/workflow/projectPolicy/ticket
       四个 RPC 每 2 秒轮询、/api/testWorkbench/task 每 10 秒拉取，读数与后端一致但不是推送；Ticket 处于 ticket.interrupted + ticket.queued（Worker 槽满）时无法观测阶段自动推进。'
     evidence:
-      - tmp/page-test/20261109/report.md（页面测试报告，2026-11-09）
+      - workspace/reports/2026-11-09-页面验收报告.md（页面测试报告，2026-11-09，入库）
       - '启动日志：superagent: realtime channel unavailable { typert gateway: forwarded Remote event source is already registered
         }'
-      - tmp/page-test/20261109/ 截图 01-15
+      - 截图 01-15 存于本机 tmp/page-test/20261109/（tmp/ 不入库，报告末尾列文件名）
       - 页面测试实测：24 秒内四个 RPC 严格每 2 秒一次，全部 /api 资源中无 EventSource 或流式端点
+      - 根因取证：DSH app.asar 的 typertGateway.registerRemoteEvents 为单例，api-remotes 插件已注册唯一 source，转发白名单 API_REMOTE_FORWARDED_EVENTS
+        不含 superagent/changed
     external_url: ''
     regression_case_ids: []
     created: '2026-11-09'
-    revision: 1
-    updated: '2026-11-09T07:30:07Z'
+    revision: 2
+    updated: '2026-11-09T07:46:18Z'
     updated_by: agent:dsh
