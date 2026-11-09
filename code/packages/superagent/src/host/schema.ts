@@ -25,6 +25,8 @@ const planStepSchema = z.object({
   agentId: z.string(),
   instruction: z.string(),
   role: planRoleSchema.optional(),
+  /** 审核步骤的审核对象；缺省按阶段推导，旧计划没有该字段时行为不变。 */
+  reviewTarget: z.enum(['requirement', 'code', 'integration']).optional(),
   status: planStatusSchema.optional(),
   dependsOn: z.array(z.string()).optional(),
 })
@@ -193,6 +195,12 @@ const reviewFindingSchema = z.object({
   suggestion: z.string().optional(),
 })
 
+export const reviewCoverageSchema = z.object({
+  acId: z.string(),
+  status: z.enum(['covered', 'partial', 'uncovered']),
+  note: z.string().optional(),
+})
+
 export const reviewSchema = z.object({
   reviewId: z.string(),
   ticketId: z.string(),
@@ -200,10 +208,12 @@ export const reviewSchema = z.object({
   sessionId: z.string(),
   stage: stageNameSchema,
   reviewerAgentId: z.string(),
-  targetKind: z.enum(['requirement', 'code']),
+  targetKind: z.enum(['requirement', 'code', 'integration']),
   result: reviewResultSchema,
   summary: z.string(),
   findings: z.array(reviewFindingSchema),
+  /** 汇总审核的 AC 覆盖矩阵；其余审核类型不带。 */
+  coverage: z.array(reviewCoverageSchema).optional(),
   checks: z
     .object({
       requirement_match: z.enum(['PASS', 'FAIL', 'UNKNOWN']).optional(),

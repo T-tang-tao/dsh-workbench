@@ -59,5 +59,6 @@ describe('审核 Agent 与会话接线', () => {
     expect(names).toContain('dsh_superagent_review')
     expect(names).toContain('dsh_superagent_report')
     expect(names).toContain('dsh_superagent_git')
+    expect(names).toContain('dsh_superagent_ticket')
   })
 })

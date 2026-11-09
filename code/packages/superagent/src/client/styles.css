@@ -32,10 +32,6 @@
   min-width: 240px;
 }
 
-.sa-project span {
-  white-space: nowrap;
-}
-
 .sa-btn {
   padding: 7px 12px;
   border: 1px solid var(--sa-line);
@@ -136,6 +132,17 @@
 .sa-status.warn { border-color: color-mix(in srgb, var(--sa-warn) 35%, var(--sa-line)); background: var(--sa-warn-soft); color: var(--sa-text); }
 .sa-status.active { border-color: color-mix(in srgb, var(--sa-accent) 35%, var(--sa-line)); background: var(--sa-accent-soft); color: var(--sa-text); }
 .sa-status.muted { border-color: var(--sa-line); background: var(--sa-layer); color: var(--sa-sub); }
+
+/* AC 覆盖矩阵：交付汇总审核逐条验收标准的覆盖状态，与审核记录同处一块。 */
+.sa-coverage {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--sa-line);
+  border-radius: 8px;
+  background: var(--sa-layer);
+}
+.sa-coverage ul { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.sa-coverage li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 12px; }
 
 .sa-approval {
   margin: 10px 0;

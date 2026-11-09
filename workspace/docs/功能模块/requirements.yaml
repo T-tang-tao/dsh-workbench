@@ -660,7 +660,39 @@ changes:
     to: draft
     summary: 登记「缺陷提交与修复管理闭环」：失败用例一键生成缺陷并自动带 case_ids、discovered_in、期望与实际、报告路径；缺陷保留来源用例与分步修复记录；关闭前校验回归用例最近一次执行通过并回写 runId 与结果，新增 AC-001..007；需求为 draft，不改 TEST-001 正文与 AC
     source: 用户 2026-11-06 反馈「缺陷应该记录到测试里面的缺陷，缺陷到修复测试流程不完整」；Ticket SA-20261106-002，需求草稿已获用户回复「通过」；现状核实 code/packages/dev-workbench/src/client/modules/Defects.tsx:63-81、code/packages/dev-workbench/src/host/tools.ts:55
+  - date: 2026-11-06
+    requirement_id: DEV_WORKBENCH-SA-007
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「SuperAgent 会话默认完全权限与单张降级」：新单默认 danger-full-access、单张可降级、项目级 allowDangerFullAccess 关闭时回退 workspace-write、四条红线恒定硬拒、非红线命令不再逐条审批并记事件；新增 AC-001..AC-006；需求为 draft，不改 SA-001..SA-004 正文
+    source: 用户 2026-11-06 在工作台提交「SuperAgent会话的权限 默认完全权限」并回答四项口径；Ticket SA-20261106-001 因存储重置改为主控直接落库；现状核实 code/packages/superagent/src/host/config.ts:16-17、src/host/policy.ts:21-34 与 :130
+  - date: 2026-11-06
+    requirement_id: DEV_WORKBENCH-SA-007
+    actor: 需求分析师
+    action: revised
+    from: draft
+    to: draft
+    summary: 按需求审核 NEEDS_FIX 修正红线口径：AC-004 拆成两条判据（命令通道的 git push/merge/rebase/tag 硬拒且不建审批；经 dsh_superagent_git 的 push/merge 每次生成一条 pending 审批、批准后仅本次有效），AC-007 限定为经 dsh_superagent_git 的 push/merge 逐次审批，新增 AC-008 覆盖「审批策略为不询问时仍需审批的操作返回可操作错误」；description 声明红线只覆盖命令通道并取代 SA-001 AC-009 的逐命令审批粒度；模块 README 的 R5/R7 与产品文档 F-37、功能用例 perm_04/perm_08 同步；需求仍为 draft，未改任何 active 需求正文与 AC
+    source: 需求审核 review-SA-20261106-001-requirement-mw4v506j 判 NEEDS_FIX（R5 与 R9 对 git push/merge 给出相反判据、未区分命令通道与 dsh_superagent_git 工具通道，且与产品文档 F-28、BR-09 的人工审批流程冲突）；Ticket SA-20261106-001 复审修复轮
 
+  - date: 2026-11-06
+    requirement_id: DEV_WORKBENCH-SA-009
+    actor: 需求分析师
+    action: created
+    from: ''
+    to: draft
+    summary: 登记「需求草稿通过即建单，并把 Ticket 回写台账」：通过动作内写四份资产、创建 Ticket、回写 ticketId；changes 追加带 ticket_id 的关联记录；需求清单区分未建单/已建单/active 三态；重复通过幂等；新增 AC-001..AC-006
+    source: 用户 2026-11-06 指出「通过后就要创建」的问题并要求落成需求；主控直接落库（需求阶段无 Ticket）
+  - date: 2026-11-06
+    requirement_id: DEV_WORKBENCH-SA-009
+    actor: 需求分析师
+    action: updated
+    from: draft
+    to: draft
+    summary: 已建单 SA-20261106-004（origin 指向本需求，阶段从方案起，停在待启动）；模块 README 对应章节追加「已建单：SA-20261106-004」
+    source: Ticket SA-20261106-004，requestId req-20261106-1954-sa009-approve-creates-ticket
 requirements:
   - requirement_id: DEV_WORKBENCH-GATEWAY-001
     title: 未认证访问被拒绝并返回 401
@@ -1971,6 +2003,121 @@ requirements:
         status: draft
       - ac_id: DEV_WORKBENCH-TEST-002-AC-007
         text: 给定 台账已有 1 条 discovered_in 为 run-01 且 case_ids 为 case-a、case-b 的缺陷，当 对同一运行与同一组用例再次提交生成时，则 不新增记录并返回已有缺陷编号，提交结果中新建数为 0、命中数为 1。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-SA-007
+    title: SuperAgent 会话默认完全权限与单张降级
+    module_id: 智能任务编排
+    priority: P1
+    risk: high
+    status: draft
+    source: 用户 2026-11-06 在工作台提交「SuperAgent会话的权限 默认完全权限」，并在对话中确认四项口径（范围、与既有需求关系、红线、宿主开关）；现状核实 code/packages/superagent/src/host/config.ts:16-17、src/host/policy.ts:21-34 与 :130、src/host/service.ts:746-748
+    description: |
+      默认档位是 workspace-write，且每条命令各生成一张审批单（operation 用完整命令串做键）。用户把审批策略改为
+      不询问后，需要审批的操作被自动拒绝，Worker 只看到「策略拒绝」，任务静默停住。同时 danger-full-access 被宿主
+      开关 allowDangerFullAccess=false 挡住，即使需求与页面给出 full 档也用不上。本需求把默认档改为完全权限、
+      保留单张降级与项目级开关，并把红线收成四条恒定硬拒：git push/merge/rebase/tag、start_run/stop_run、
+      部署或 publish、删除盘根与 rm -rf /。红线只覆盖命令通道（shell 与 command 工具）；经 dsh_superagent_git 的
+      push/merge 不按红线处理，改为每次人工审批。非红线命令不再逐条审批，只写事件。
+      本需求取代 DEV_WORKBENCH-SA-001 AC-009 中「每条命令一次审批」的粒度约定（含其 BLOCKED 与待审批分支），
+      SA-001 的审批流程、一次性 Mandate 与人工闸门其余部分不变。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-SA-007-AC-001
+        text: 给定 dsh-workbench 项目未单独修改默认档，当 新建一张 Ticket 并打开详情时，则 policy.permissionCeiling 取值为 danger-full-access，且随后创建的 Worker 会话沿用该档位。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-007-AC-002
+        text: 给定 一张按默认 full 建单的 Ticket，当 在详情页把档位降为 workspace-write 并重试开发时，则 新会话按 workspace-write 执行，仓库外写盘命令被拒并返回错误文本，仓库内写盘命令正常执行。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-007-AC-003
+        text: 给定 项目开关 allowDangerFullAccess 处于关闭状态，当 新建 Ticket 时，则 档位回退为 workspace-write，详情页显示「项目未放开完全权限」的原因，且不产生 full 档会话。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-007-AC-004
+        text: 给定 一张 full 档 Ticket 正在执行，当 Worker 在命令通道直接执行 git push/merge/rebase/tag、start_run/stop_run、部署命令，或删除盘根与 rm -rf / 时，则 命令被硬拒并返回明确错误，不生成 pending 审批；当 Worker 经 dsh_superagent_git 调用 push 或 merge 时，则 每次生成一条 pending 审批，批准后仅本次有效。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-007-AC-005
+        text: 给定 一张 Ticket 内某命令族已获授权（或命令命中 allowedCommands 白名单），当 Worker 再执行该族命令时，则 直接放行并记一条自动放行事件，不产生新审批单，Ticket 不出现等待审批。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-007-AC-006
+        text: 给定 上述四类场景已实现，当 在 code/ 下运行 pnpm verify 时，则 单测覆盖默认档取值、单张降级、项目开关回退与红线硬拒四处分支并全绿。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-007-AC-007
+        text: 给定 审批策略为询问且尚未对 python 命令族授权，当 Worker 执行一条 python 命令并点「批准本任务」后，再执行另一条 python 命令时，则 第二条命令直接放行、不生成审批单；授权按规则键匹配而非完整命令串，经 dsh_superagent_git 的 push/merge 另走逐次审批（见 AC-004）。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-007-AC-008
+        text: 给定 审批策略为不询问，当 Worker 执行仍需人工审批的操作（未授权命令族的普通命令、经 dsh_superagent_git 的 push/merge、网络访问）时，则 立即返回可操作错误并写明「需要人工审批：<操作>」，Ticket 置 BLOCKED 并记录原因，不进入等待审批死锁、不静默挂起。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-007-AC-009
+        text: 给定 一张 Ticket 依次发生档位降级、项目开关回退与一次自动放行，当 查看事件时，则 三类操作各写一条带 ticketId 的事件（policy.changed、policy.fallback、policy.auto-approved），页面可查且字段一致。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-SA-008
+    title: 每 Ticket 独立 worktree，测试通过后合并回基线
+    module_id: 智能任务编排
+    priority: P1
+    risk: high
+    status: draft
+    source: 用户 2026-11-06 在工作台提交「从需求通过后就需要创建一个新的 worktree 然后开始开发 开发完成后需要测试通过后才合并到主文档」，并在对话中确认四项口径（worktree 位置、合并触发、文档随分支、失败收尾）
+    description: |
+      当前所有 Ticket 共用主工作树：ensureTaskBranch 在主树里切换分支，sa/* 分支互斥，工作树脏或已处于别的
+      sa 分支时直接抛错。结果是无法并行、开发半成品直接躺在主仓、失败只能靠人手工清理。本需求让每张 Ticket
+      在需求阶段评审通过后于仓库外 .worktrees/<ticketId> 建独立 worktree 与 sa/<ticketId> 分支，方案、开发、
+      测试都在隔离区完成；测试阶段 PASSED 且人工在页面点「合并」后才允许合回基线，合并前先 rebase、冲突超过
+      阈值即停止；未合并失败删除 worktree 与分支，已合并失败用 revert 生成回退提交。本期 Worker 并发仍为 1，
+      结构先立起来。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-SA-008-AC-001
+        text: 给定 一张 Ticket 的需求阶段评审通过，当 推进到方案阶段时，则在仓库父目录 .worktrees/<ticketId> 建出 worktree 与 sa/<ticketId> 分支，主仓 git status 不受影响，且记录 worktree.created 事件。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-008-AC-002
+        text: 给定 worktree 已创建，当 开发阶段结束并提交时，则 改动落在 sa/<ticketId> 分支，提交信息包含阶段与 ticketId，基线分支 HEAD 不变。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-008-AC-003
+        text: 给定 测试阶段 PASSED，当 尚未在页面点「合并」时，则 Ticket 停在待合并状态，基线分支不被修改。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-008-AC-004
+        text: 给定 用户点「合并」，当 分支 rebase 后冲突文件不超过 3 个，则 生成 --no-ff 合并提交并清理 worktree 与本地分支；当 冲突文件超过 3 个，则 停止合并、列出冲突文件清单，基线分支不变。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-008-AC-005
+        text: 给定 一张未合并的 Ticket 失败或被取消，当 执行收尾时，则 worktree 与本地分支被删除，主仓无残留目录与分支。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-008-AC-006
+        text: 给定 已合并的改动需要回退，当 执行回退时，则在基线分支产生 revert -m 1 提交，原提交历史保留、不改写。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-008-AC-007
+        text: 给定 基线工作树有未提交改动或 worktree 路径被占用，当 尝试创建 worktree 时，则 Ticket 置 BLOCKED 并给出具体原因，不回退为主仓直接开发。
+        status: draft
+
+  - requirement_id: DEV_WORKBENCH-SA-009
+    title: 需求草稿通过即建单，并把 Ticket 回写台账
+    module_id: 智能任务编排
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-06 在对话中指出「通过后就要创建」的问题并要求落成需求；现状核实 code/packages/superagent/src/host/service.ts:652 createTicket、src/host/policy.ts:36-49 工作台写工具白名单
+    description: |
+      对需求草稿回复「通过」后，主控只写四份需求资产、不创建 Ticket，需要用户再说一句「开」；这段间隙里台账
+      已有一条需求但右侧工作流看板没有任何节点，用户会误以为「没创建好」。同时 changes 记录只有一句文字来源，
+      没有可查询的 ticket_id，需求与 Ticket 的对应关系只能人肉追溯，存储重置撞号后直接断链。本需求把「落库」与
+      「建单」合并成同一动作：写资产、建 Ticket、回写 ticketId 一次完成；页面区分「draft·未建单」「draft·已建单」
+      与「active」三态；建单不等于开工，Ticket 仍停在待启动。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-SA-009-AC-001
+        text: 给定 用户对一份需求草稿回复「通过」，当 该动作完成时，则 requirements.yaml、模块 README、产品文档与功能用例四处资产已写入，且同一动作内已创建一张 origin 指向该需求的 Ticket，无需用户再次下指令。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-009-AC-002
+        text: 给定 建单成功，当 打开该需求的变更记录时，则 changes 中出现一条带 ticket_id 的关联记录，模块 README 对应章节显示「已建单：<ticketId>」。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-009-AC-003
+        text: 给定 建单失败（SuperAgent 不可用、槽位或存储异常），当 动作结束时，则 需求资产保持已写入且不回滚，回复中明确写出失败原因与重试方式，不静默当作成功。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-009-AC-004
+        text: 给定 需求只落库未建单，当 在需求清单查看该条时，则 状态显示为「draft·未建单」，不得显示为已完成或已交付。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-009-AC-005
+        text: 给定 用户对同一需求重复回复「通过」，当 再次执行时，则以变更记录里的 ticket_id 判断已建单，不重复创建第二张 Ticket。
+        status: draft
+      - ac_id: DEV_WORKBENCH-SA-009-AC-006
+        text: 给定 用户回复「不通过」或要求修改，当 动作结束时，则 四个文件零改动且不创建 Ticket。
         status: draft
 
 traceability:

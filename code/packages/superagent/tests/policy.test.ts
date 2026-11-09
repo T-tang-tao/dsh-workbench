@@ -32,12 +32,14 @@ describe('policy', () => {
     expect(engine.check('sa-orch', 'dsh_dev_audit_project', {})).toBeUndefined()
     expect(engine.check('sa-orch', 'dsh_dev_create_defect', {})?.hard).toBe(true)
     expect(engine.check('sa-orch', 'dsh_dev_start_run', {})?.hard).toBe(true)
+    expect(engine.check('sa-orch', 'dsh_superagent_ticket', { op: 'cancel' })).toBeUndefined()
   })
 
   it('denies interactive and workbench-writing tools to workers', () => {
     engine.register({ sessionId: 'sa-worker', ticketId: 'SA-1', assignmentId: 'asg-1', agentId: 'agent-product', role: 'worker', preset: 'requirement-engineer' })
     expect(engine.check('sa-worker', 'ask_user', {})?.hard).toBe(true)
     expect(engine.check('sa-worker', 'dsh_superagent_submit', {})?.hard).toBe(true)
+    expect(engine.check('sa-worker', 'dsh_superagent_ticket', { op: 'cancel' })?.hard).toBe(true)
     expect(engine.check('sa-worker', 'dsh_dev_create_defect', {})?.hard).toBe(true)
     expect(engine.check('sa-worker', 'dsh_dev_audit_project', {})).toBeUndefined()
     expect(engine.check('sa-worker', 'read_file', {})).toBeUndefined()

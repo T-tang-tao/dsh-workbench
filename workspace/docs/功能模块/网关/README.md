@@ -2,7 +2,7 @@
 title: 网关与鉴权
 type: module-spec
 created: 2026-10-23
-updated: 2026-11-05
+updated: 2026-11-06
 status: active
 ---
 
@@ -41,7 +41,7 @@ status: active
 安全：401 响应不泄露内部路径或堆栈。兼容：不改变浏览器首次访问的 303 跳转行为（合法 token 仍应可进入）。
 
 ### 8. 依赖、风险与待确认
-依赖：`@deepseek-ai/dsh-web` 鉴权门禁。风险：token 出现在 URL 中可能被历史记录留存。待确认：是否需要支持 header 形式的 token。
+依赖：宿主运行时 client-connection 的 BrowserAuth 承担 401 门禁——index 请求由 `@deepseek-ai/dsh-host-frontend-static` 在返回 index.html 前调用 `authorizeIndex()`/`writeUnauthorized()`，`/api` 由宿主 api 网关 `admit()` 判定；`@deepseek-ai/dsh-web` 只是搜索/抓取能力的 seam，不含 HTTP 服务器与鉴权逻辑。工作台插件不注册 HTTP 路由，也不复制鉴权判定（口径见 [workbench.md](../../../../code/docs/modules/workbench.md)「Web 入口鉴权门禁归属与回归口径」）。风险：token 出现在 URL 中可能被历史记录留存。待确认：是否需要支持 header 形式的 token。
 
 ## DEV_WORKBENCH-GATEWAY-002 未知路由返回 404 而非 401 或 5xx
 ### 1. 背景与问题
@@ -145,5 +145,6 @@ status: active
 | DEV_WORKBENCH-GATEWAY-002 | 实测验收 | 2026-10-22 | 通过 | 未知路径 404 | — |
 | DEV_WORKBENCH-GATEWAY-003 | 实测验收 | 2026-10-22 | 通过 | `/api` 无 token 401 | — |
 | DEV_WORKBENCH-GATEWAY-004 | 实测验收 | 2026-10-22 | 通过 | 401 含 no-store | — |
+| DEV_WORKBENCH-GATEWAY-001 | 方案实施 | 2026-11-03 | 记录 | 依赖归属更正：门禁由宿主运行时 BrowserAuth 提供；改动范围仅依赖描述，不改需求正文与 AC | — |
 
 评审清单（逐项打勾）：目标单一 ☑　非目标明确 ☑　规则无冲突 ☑　术语一致 ☑　可测 ☑　风险已评 ☑　依赖已列 ☑　开放问题有负责人 ☑

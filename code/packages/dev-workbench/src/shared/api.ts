@@ -191,7 +191,7 @@ export interface ModuleRow {
   /** 是否在 requirements.yaml 的 modules 里声明；只有声明的模块进模块树与模块筛选。 */
   declared: boolean
 }
-/** 产品文档机检状态：missing 待补；invalid 不合规；draft 待确认；stale 待同步；ok 已确认。 */
+/** 产品文档机检状态：missing 待补；invalid 不合规；draft 草稿；stale 待同步；ok 机检通过。 */
 export type ProductDocsState = 'missing' | 'invalid' | 'draft' | 'stale' | 'ok'
 /** 单条机检问题：level=error 计入不合规（invalid），level=warning 计入待同步（stale）。 */
 export interface ProductDocsIssue { level: 'error' | 'warning'; code: string; message: string }

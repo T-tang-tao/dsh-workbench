@@ -6,7 +6,7 @@ export interface RunEvidence {
   taskId: string
 }
 
-export type ReviewTarget = 'requirement' | 'code'
+export type ReviewTarget = 'requirement' | 'code' | 'integration'
 
 export interface EvalInput {
   ticket: TicketRecord
@@ -144,6 +144,34 @@ export function evaluate(input: EvalInput): EvalResult {
         : !input.headCommit
           ? '无法读取当前仓库 HEAD，不能确认审核对应最新提交'
           : `审核提交 ${review.commit} 与当前 HEAD ${input.headCommit} 不一致，需要重新审核`)
+  }
+
+  if (requiredReviews.includes('integration')) {
+    const review = latestReview('integration')
+    const blocking = (review?.findings ?? []).filter(finding => ['BLOCKER', 'CRITICAL', 'MAJOR'].includes(finding.severity))
+    const ok = review?.result === 'PASS' && blocking.length === 0
+    add('integration-review', Boolean(ok), !review
+      ? '缺少交付汇总审核记录'
+      : ok
+        ? `交付汇总审核通过（第 ${review.round} 轮）`
+        : review.result !== 'PASS'
+          ? `交付汇总审核结论 ${review.result}`
+          : `交付汇总审核存在 ${blocking.length} 个阻断问题：${blocking.map(item => item.id).join(', ')}`)
+    const covered = new Map((review?.coverage ?? []).map(item => [item.acId, item.status]))
+    const uncovered = input.ticket.acceptance.filter(item => covered.get(item.acId) !== 'covered')
+    add('integration-coverage', Boolean(review) && uncovered.length === 0, !review
+      ? '缺少交付汇总审核记录，无法确认 AC 覆盖'
+      : uncovered.length === 0
+        ? `全部 ${input.ticket.acceptance.length} 条验收标准都有覆盖证据`
+        : `未覆盖或覆盖不足的验收标准：${uncovered.map(item => item.acId).join(', ')}`)
+    const commitOk = Boolean(review?.commit && input.headCommit) && review?.commit === input.headCommit
+    add('integration-commit', commitOk, commitOk
+      ? `汇总审核绑定提交 ${input.headCommit}`
+      : !review?.commit
+        ? '交付汇总审核没有绑定 Commit'
+        : !input.headCommit
+          ? '无法读取当前仓库 HEAD，不能确认汇总审核对应最新提交'
+          : `汇总审核提交 ${review.commit} 与当前 HEAD ${input.headCommit} 不一致，需要重新审核`)
   }
 
   const failed = checks.filter(check => !check.ok)

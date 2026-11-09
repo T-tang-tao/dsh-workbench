@@ -4,7 +4,7 @@ proposals:
   description: 新增左侧一级导航「工作驾驶舱」与工作区级只读聚合操作 cockpit，把当前用户可访问的全部已登记项目的进度指标、跨项目待处理事项与 Agent 执行概况汇总到一页，每条信息都能跳到具体记录。本期只做汇总与导航，不做业务写入、不新建待办模型、不虚构未知指标。
   module: 工作驾驶舱
   kind: new-module
-  status: draft
+  status: implemented
   plan: '1. 后端：新增 runtime/DEV_WORKBENCH/cockpit.py，提供 cockpit(workspace) 工作区级只读聚合；复用 asset_view 的指标与待办谓词，指标缺键或项目读取失败一律返回 null。
 
     2. 接线：cli.py 的 operation 增加 cockpit，dispatch 在项目级边界之前分支；Host 增加 @Remote(''cockpit'') 与 dsh_dev_get_cockpit 工具描述。
@@ -30,14 +30,14 @@ proposals:
   - DEV_WORKBENCH-COCKPIT-001
   linked_feedback_ids: []
   created: '2026-10-27'
-  updated_at: '2026-10-31'
+  updated_at: '2026-11-06'
 - proposal_id: PROP-20261027-002
   title: 项目概览改为单项目工作台并移除多项目汇总
   description: 把项目概览从跨项目多选汇总改造为单项目工作台：页面只围绕内容顶部「当前项目」下拉选中的项目展示头部信息、关键指标、项目风险与资产入口；删除「已选 N 个项目」「全部」多选汇总与多项目明细表格；未知口径一律显示「暂不可用」而不是
     0；指标只在数据来源明确且能按当前项目定位时才可点击。跨项目汇总保留在工作驾驶舱。
   module: 项目管理
   kind: iterate
-  status: draft
+  status: implemented
   plan: '1. 前端：重写 src/client/modules/Dashboard.tsx 为单项目工作台，删除多选项目汇总与多项目明细表格，改为项目头部（名称、项目 ID、工作目录、状态说明、切换项目、项目配置）+ 关键指标 + 风险与待处理
     + 项目资产三块。
 
@@ -63,13 +63,13 @@ proposals:
   - DEV_WORKBENCH-PM-008
   linked_feedback_ids: []
   created: '2026-10-27'
-  updated_at: '2026-10-27'
+  updated_at: '2026-11-06'
 - proposal_id: PROP-20261027-003
   title: 工作台文档模板与 Agent 生成闭环
   description: 实现模板、提示词、绑定、真实 Agent 文档任务、Markdown 校验、文档版本保存与审查、历史追溯及驾驶舱汇总。
   module: 项目管理/需求管理
   kind: iterate
-  status: accepted
+  status: implemented
   plan: 按用户 2026-10-27 批准的实施计划执行；先更新权威规格，再实现运行时存储、校验、工具、Remote、页面和测试。
   impact: 新增文档 Agent 配置、任务、生成文档、审查、审计与驾驶舱口径，保留既有普通 Agent 入口；涉及 runtime/DEV_WORKBENCH、shared API、Host、Client、文档规格与测试。
   source: 用户 2026-10-27 批准的「工作台文档模板与 Agent 生成闭环」实施计划
@@ -80,7 +80,7 @@ proposals:
   - DEV_WORKBENCH-REQ-010
   linked_feedback_ids: []
   created: '2026-10-27'
-  updated_at: '2026-10-27'
+  updated_at: '2026-11-06'
 - proposal_id: PROP-20261030-001
   title: Agent 执行记录收敛为「项目初始化 + 工作台 Agent 任务」，初始化不再生成业务需求
   description: 把「Agent 执行记录」从「工作台任务账 + 宿主最近会话」收敛为只记录工作台 Agent 的核心操作：项目初始化与工作台 Agent 任务。普通对话与宿主最近会话不进入本记录，会话本身仍通过会话入口查看。项目初始化作为工程生命周期记录并入同一任务账，包含项目名称与
@@ -216,7 +216,7 @@ proposals:
     active 槽，不影响 isBusy。读取失败显示错误和重试，不显示数字。
   module: Agent 执行记录
   kind: iterate
-  status: draft
+  status: implemented
   plan: '1. 规格口径：保留 code/docs/modules/workbench.md 已确认的产品边界——项目初始化是工程生命周期记录，不是业务需求；初始化只完成 code/、workspace/、Git、工作区清单登记等工程事务，初始化后需求台账为空骨架，不生成
     *-INIT-* 需求。Agent 执行记录只展示项目初始化与工作台 Agent 任务，普通宿主会话不进入记录，但记录有 sessionId 时保留会话跳转。
 
@@ -266,13 +266,13 @@ proposals:
   linked_feedback_ids:
   - FB-20261030-003
   created: '2026-10-30'
-  updated_at: '2026-10-30'
+  updated_at: '2026-11-06'
 - proposal_id: PROP-20261031-001
   title: 项目概览并入工作驾驶舱，用「总览范围」在全部项目与单个项目之间切换
   description: 工作驾驶舱（跨项目汇总）与「项目 · 项目概览」（单项目工作台）表达同一套进度与风险口径，分成两页导致同一数字维护两处、项目之间还要靠页头下拉切换、下钻时要换页。本方案把驾驶舱升级为带范围的总览页：顶部「总览范围」控件取值为「全部项目」与各个可访问项目，范围为全部项目时保留既有五区块，范围为某个项目时只渲染原项目概览的区块；项目域删除「项目概览」子页，只剩「项目资料」「问题反馈」。范围选到某个项目时同步设置全局项目上下文，其他页面随之切换；范围切回全部项目不回滚其他域当前项目。恒为未知的「活跃项目数」指标一并删除。
   module: 工作驾驶舱
   kind: iterate
-  status: draft
+  status: implemented
   plan: 1. 规格先行：docs/modules/workbench.md 新增「工作驾驶舱合并项目概览（2026-10-31）」节，并就地更新导航位次表、模块职责表、多项目汇总口径、项目范围切换与跳转规则、查询与性能、能力矩阵。 2.
     导航：src/client/navigation.ts 的 SectionId 去掉 overview，project 域 sections 改为「项目资料」「问题反馈」，sectionIcons 去掉 overview，legacyPanels
     的 dev-workbench 别名改指向工作驾驶舱。 3. 驾驶舱：src/client/modules/Cockpit.tsx 拆成外层 Cockpit（总览范围控件、范围失效回退、choose 切换并 selectProject）与内层
@@ -292,13 +292,13 @@ proposals:
   - DEV_WORKBENCH-PM-008
   linked_feedback_ids: []
   created: '2026-10-31'
-  updated_at: '2026-10-31'
+  updated_at: '2026-11-06'
 - proposal_id: PROP-20261031-002
   title: 取消「项目」域，项目资料与问题反馈并入「需求」域
   description: 把当轮用户诉求落成可追溯的 iterate 方案：取消「项目」域，项目资料与问题反馈并入「需求」域
   module: 项目管理
   kind: iterate
-  status: draft
+  status: implemented
   plan: 1. 规格先行：docs/modules/workbench.md 新增「项目域并入需求域（2026-10-31）」节，并就地更新侧栏位次表（五项）、main key 与别名表、模块职责表、能力矩阵；历史快照节不重写。 2. 导航：src/client/navigation.ts
     删除 project 域与 DomainId 成员，requirements 域 sections 追加项目资料与问题反馈，legacyPanels 增加 dev-workbench-project 到需求 · 项目资料的别名；src/client/index.ts
     的侧栏入口注释由六项改为五项。 3. 测试：同步 tests/client/navigation.test.ts（domains 顺序、main key、sidebarDomains、panelKey、firstSection）与 tests/client/modules.test.ts（sidebarDomains
@@ -317,13 +317,13 @@ proposals:
   - DEV_WORKBENCH-PM-001
   linked_feedback_ids: []
   created: '2026-10-31'
-  updated_at: '2026-10-31'
+  updated_at: '2026-11-06'
 - proposal_id: PROP-20261031-003
   title: 项目管理入口收敛：驾驶舱可直接新建项目，工作区页面可返回驾驶舱
   description: 把当轮用户诉求落成可追溯的 iterate 方案：项目管理入口收敛与工作区页面返回。
   module: 项目管理
   kind: iterate
-  status: draft
+  status: implemented
   plan: 1. 规格先行：docs/modules/workbench.md 新增「项目管理入口与工作区页面返回（2026-10-31）」节，就地更新配置入口收敛段、项目导航段、能力矩阵 UI 行与页面不提供入口的说明。 2. 代码：store.ts
     让项目弹层携带目标 projectId（openProjectDialog(mode, projectId?)），removeProject 用弹层目标而不是当前项目；Workbench.tsx 在项目配置与 Agent 执行记录页头加「返回工作驾驶舱」；Cockpit.tsx
     的「总览范围」卡片加「新建 / 接入项目」与「项目设置」；ProjectConfig.tsx 的项目列表加操作列（切换 / 移除…）与卡头新建按钮；Projects.tsx 菜单加「项目设置」，移除项传当前项目 id，弹层显示目标项目名并把
@@ -340,13 +340,13 @@ proposals:
   - DEV_WORKBENCH-PM-001
   linked_feedback_ids: []
   created: '2026-10-31'
-  updated_at: '2026-10-31'
+  updated_at: '2026-11-06'
 - proposal_id: PROP-20261103-001
   title: 单需求工作流与产品文档确认门禁
   description: 以单条需求为主线，落实需求评审、产品文档人工确认、并行开发与功能用例设计，以及后续测试和变更复核。状态必须绑定可核验的版本和证据，不以文档存在或机检通过替代人工确认。
   module: 项目管理/需求管理
   kind: iterate
-  status: draft
+  status: implemented
   plan: 先建立可追溯的需求与产品文档版本确认及失效规则，再实现需求级流程投影与详情审阅；确认后开放开发和功能用例并行，开发与功能用例评审具备证据后进入测试；补充变更失效、旧数据、并发与端到端测试。分阶段实施，真实证据不足时显示待确认。
   impact: 需求列表与详情、产品文档审阅、开发与测试入口、工作流状态及历史记录；兼容现有资产，不改变既有需求状态和覆盖率口径。
   source: 用户工作流优化需求
@@ -355,14 +355,14 @@ proposals:
   - DEV_WORKBENCH-PM-011
   linked_feedback_ids: []
   created: '2026-11-03'
-  updated_at: '2026-11-03'
+  updated_at: '2026-11-06'
 - proposal_id: PROP-20261103-002
   title: SuperAgent 智能任务编排插件
   description: 引入独立伴生插件 dsh-workbench-superagent，把 SuperAgent 的 Ticket、Assignment、Session、Eval、Policy 机制落到开发工作台；任务生命周期独立于宿主会话，失败重试保持同一
     Ticket，执行与验收有证据，高风险操作由宿主机制约束。
   module: 智能任务编排
   kind: new-module
-  status: draft
+  status: implemented
   plan: 先落规格与需求资产，再建独立插件包与存储、服务、Remote 工具和页面；复用宿主原生 Session、消息、权限预设、工具 guard 与 storage domain，不新建运行时；完成单 Worker 串行闭环与失败重试，再接审批、恢复、项目隔离和双插件安装验收。
   impact: 新增左侧「智能任务」入口与独立存储域，不修改工作台现有导航、页面、资产结构和测试执行；通过可选查询接口读取项目与资产，工作台不可用时只读降级。
   source: 用户 2026-11-03 指令与 REQ-001；规格 code/docs/modules/superagent.md
@@ -370,7 +370,7 @@ proposals:
   - DEV_WORKBENCH-SA-001
   linked_feedback_ids: []
   created: '2026-11-03'
-  updated_at: '2026-11-03'
+  updated_at: '2026-11-06'
 - proposal_id: PROP-20261103-003
   title: 401 鉴权门禁缺口收口：门禁归属澄清与回归口径固化
   description: '判定：iterate。迭代现有「网关」模块，不新增模块、不新增需求、不改任何 active 需求正文与 AC。
@@ -416,7 +416,7 @@ proposals:
     - 不修改任何 active 需求正文、AC 编号与覆盖率分母。'
   module: 网关
   kind: iterate
-  status: draft
+  status: implemented
   plan: '1. 规格先行（唯一真相源）：在 code/docs/modules/workbench.md 新增「Web 入口鉴权门禁归属与回归口径（2026-11-03）」小节，写四部分：①归属表——宿主 client-connection
     BrowserAuth 负责判定、dsh-host-frontend-static 在返回 index.html 前调用、工作台插件不注册路由不复制判定；②判断顺序与三态——Host 信任 → token/Cookie → 303（合法
     token）/403（Host 不可信）/401（其余，含无 token 与无效 token）；③可观测契约——401 必带 cache-control 含 no-store、content-type text/plain、正文文案，/api
@@ -468,14 +468,14 @@ proposals:
   - DEV_WORKBENCH-GATEWAY-004
   linked_feedback_ids: []
   created: '2026-11-03'
-  updated_at: '2026-11-03'
+  updated_at: '2026-11-06'
 - proposal_id: PROP-20261105-001
   title: 项目空间与三视图：产品生命线 / 共同资产 / 工作任务
   description: 在不推翻现有五个专业域导航的前提下，新增「项目」组织域，用三张页承载产品生命线、项目共同资产与工作任务：生命线只从资产快照推导阶段并列出判定依据与最近变更；共同资产用模块矩阵 + 锚点关系清单 + 关联缺口，把需求、产品文档、用例、接口/自动化、缺陷、方案与反馈的现有字段连成只读关系网；工作任务提供
     6 个目标入口卡片与一句话发起，并分别展示 SuperAgent 任务卡（可选只读服务）与工作台 Agent 执行记录。工作驾驶舱收敛为跨项目视图，单项目总览由项目域承接。不新增数据模型、不改写已 active 需求、不改智能任务编排需求与产品文档。
   module: 项目管理
   kind: iterate
-  status: draft
+  status: implemented
   plan: '1. 新建本 draft 方案并同步 workbench.md / superagent.md 规格。
 
     2. navigation.ts 增加 project 域与 overview/assets/work 三个 section，侧栏顺序为驾驶舱→项目→需求→方案→测试→交付，旧 panel key 保留。
@@ -499,7 +499,7 @@ proposals:
   linked_requirement_ids: []
   linked_feedback_ids: []
   created: '2026-11-05'
-  updated_at: '2026-11-05'
+  updated_at: '2026-11-06'
 - proposal_id: PROP-20261106-001
   title: SA-003 澄清式需求交互：取消任务卡，改为提问 → 草稿 → 确认 → 落库
   description: '## 现状与问题
@@ -543,7 +543,7 @@ proposals:
     - 需求侧：SA-003 为 draft，本方案只做设计，不改需求状态、不改 SA-001 正文。'
   module: 智能任务编排
   kind: iterate
-  status: accepted
+  status: implemented
   plan: '1. 规格先行：改 `code/docs/modules/superagent.md` 第 6.1 节第 4/6 条（L368、L370「对话任务卡由 client 注册到 conversation.input.dock」）、10.2
     节 L604（「`draft` 只生成对话任务卡」）、11.2 节 L629（草稿卡常驻 dock、「已交给 Agent · SA-xxx」状态条）与 L630（「只生成一张任务卡」），改为「提问澄清 → 对话正文草稿 → 用户确认 →
     落库」；同步 `code/docs/modules/workbench.md` L35 的「生成任务卡并等用户确认」措辞。规格不改，代码不动。
@@ -624,7 +624,7 @@ proposals:
     一致；desktop/dev-workbench 停在 01C4B2F738F5 112107B（2026-11-02），比源码小 11980B，与 AC-05 描述吻合。'
   module: 智能任务编排
   kind: iterate
-  status: draft
+  status: implemented
   plan: '1. 令牌层（superagent/src/client/styles.css 296-311，唯一新增/修改点）：① 306-308 改用真实宿主名 --dsw-alias-state-success-primary / --dsw-alias-state-warn-label
     / --dsw-alias-state-error-primary；② 补齐悬空变量：--sa-panel: color-mix(in srgb, var(--sa-line) 55%, var(--sa-bg))（与 --sa-bg、--sa-layer
     都可见区分），--sa-sec: var(--sa-sub)，--sa-muted: var(--sa-sub)；③ 新增状态底 token：--sa-ok-soft: var(--dsw-alias-state-success-tertiary,#e5f5ea)、--sa-warn-soft:
@@ -759,7 +759,7 @@ proposals:
     - 不改 push/merge 的人工审批机制。'
   module: 智能任务编排
   kind: iterate
-  status: draft
+  status: implemented
   plan: '1. 规格先行：更新 code/docs/modules/superagent.md 的「审核与门禁」「默认计划」「Eval 检查」「Git 流程」四处描述。
 
     2. 类型与 schema：`ReviewTarget` 增 `integration`；`PlanStep.reviewTarget?`；`ReviewRecord.coverage?`；`ReviewInput` 增 `coverage`。
@@ -785,6 +785,235 @@ proposals:
     不影响：Ticket 状态机、Assignment/Session 模型、Git 分支模型、push/merge 人工审批机制、已有 F-28 Git 开发流程。'
   source: 用户设计讨论 + code/docs/modules/superagent.md 现状核对
   linked_requirement_ids: []
+  linked_feedback_ids: []
+  created: '2026-11-06'
+  updated_at: '2026-11-06'
+- proposal_id: PROP-20261106-004
+  title: SA-007 实现方案：会话默认完全权限、单张降级与命令族授权键
+  description: '## 一、背景与现状核对
+
+
+    需求 DEV_WORKBENCH-SA-007（draft，risk high）要求：新 Ticket 默认完全权限、单张可降级、项目级默认可配、四条红线恒定硬拒、非红线命令不再逐条审批。当前实现与需求的差距（逐处核对源码）：
+
+
+    1. **默认档写死**：`code/packages/superagent/src/host/config.ts:16-17` 的 `DEFAULT_CONFIG.permissionCeiling = ''workspace-write''`、`allowDangerFullAccess
+    = false`，宿主常量决定一切；`policy.ts:67-82 defaultTicketPolicy()` 直接取 `this.config.permissionCeiling` 写入 Ticket policy，项目层无任何覆盖点。
+
+    2. **回退只有一层**：`policy.ts:85-89 effectiveCeiling()` 在 requested=full 且 `!config.allowDangerFullAccess` 时退回 `config.permissionCeiling`，既无项目级开关，也不产生任何审计事件或页面原因文案。
+
+    3. **审批键是完整命令串**：`policy.ts:130/132/133-135` 的 operation 一律为 `command:**完整命令**`，`policy.ts:228 activeMandate()` 按完整命令串比对，`approvals.ts:88`
+    的 `effectiveScope = operation.startsWith(''git:'') ? ''once'' : scope` 只区分 git，导致同一命令族每换一条命令就重新弹一张审批单（AC-007 的失败点）。
+
+    4. **普通命令根本没有 Ticket 审批闸门**：`policy.ts:91-141 check()` 的命令层只覆盖 HARD_DENY、COMMAND_DENY（`dev_workbench.cli`、pytest 归档）、网络与白名单，其余命令直接
+    `return undefined`，既不建审批也不写 `policy.auto-approved`；因此 R6/R7/AC-005/AC-007/AC-008 所需的「按族授权 / 不询问时返回可操作错误」在插件侧完全没有落点。
+
+    5. **无降级入口**：全仓无 `setTicketPermission` / `setTicketPolicy`，`client/TicketModal.tsx:458-483` 的 Permissions 面板只读；`policy.changed
+    / policy.fallback / policy.auto-approved` 三类事件全仓 0 处；`service.ts:378-382 setTicketAutonomy()` 是单张修改的现成范式。
+
+    6. **项目策略无权限字段**：`service.ts:58-71 DEFAULT_PROJECT_POLICY`、`service.ts:268-283 projectPolicy()`、`service.ts:336-372 setProjectPolicy()`
+    管的是 flags/autonomy/重试次数，`shared/api.ts:338-353 ProjectPolicy` 与 `:367-380 PolicyView` 都没有权限字段；`permissionChanged` 只覆盖
+    autoCommit/autoPush 等。
+
+    7. **建单落点已明确**：`service.ts:772-777` 是 `defaultTicketPolicy(ticket) -> store.putPolicy(policy) -> putTicket -> appendEvent(''ticket.created'')`
+    的唯一路径，T-1 的「建单写入档位 + 事件记录档位」就在这里。
+
+    8. **红线现状已满足 R5 的命令通道部分**：`policy.ts:21-29 HARD_DENY` 已覆盖 `git push/merge/rebase/tag`（还含 commit、reset --hard、git -c）、`pnpm/npm/yarn
+    publish|deploy`、deploy/kubectl/terraform、scp/rsync、`Remove-Item -Recurse -Force` 盘根、`rm -rf /`；`check()` 里 start_run/stop_run
+    为无条件 hard，且 hard 判定发生在 allowedCommands 之前（白名单不能放行红线）。本次改造只允许「加严」，不得删除任何一条正则。
+
+
+    ## 二、方案目标
+
+
+    - T-1 新 Ticket 档位来自项目级 `defaultPermission`，dsh-workbench 取 `danger-full-access`，建单事件记录档位。
+
+    - T-2 三类/四条红线保持硬拒：命中即明确错误、不建审批单、不置等待审批；`dsh_superagent_git` 的 push/merge 仍逐次一条 pending 审批。
+
+    - T-3 非 git 命令改为命令族规则键（`command:python` / `command:git-read` / `command:pnpm` 等），批准一次按 session/ticket 范围覆盖同族；git 写操作永远
+    once。
+
+    - T-4 单测覆盖五类分支（默认档取值、单张降级、项目开关回退、红线硬拒、同族复用授权），`pnpm verify` 全绿，不改 `workspace/` 资产。
+
+
+    ## 三、关键设计决策
+
+
+    **D1 配置键拆成「宿主缺省 + 项目覆盖」两层**
+
+    `SuperagentConfig` 用 `defaultPermission: PermissionTier`（默认 `danger-full-access`）取代 `permissionCeiling`；保留 `allowDangerFullAccess`
+    但语义收窄为「宿主是否允许任何项目使用完全权限」，默认改为 `true`（原 `false` 正是需求要消除的卡点）。项目层在 `ProjectPolicy` 新增 `defaultPermission?: PermissionTier`（缺省继承宿主）与
+    `allowDangerFullAccess: boolean`（项目开关，默认 `true`，R4）。生效档 = `project.defaultPermission ?? config.defaultPermission`；`allowFull
+    = project.allowDangerFullAccess && config.allowDangerFullAccess`。旧键 `permissionCeiling` 在 schema 中保留一版（标注 deprecated、只读兼容），保证老配置文件不被误读。
+
+    理由：R1 要求「项目配置可配、dsh-workbench 取 full」，R4 要求「开关项目级、关闭回退」，两层缺一不可；默认 full 满足「新单默认完全权限」，安全由红线 + 评审步 read-only（`dispatch.ts:47
+    reviewStep ? ''read-only''`）承担。
+
+
+    **D2 唯一解析入口，避免两处口径分叉**
+
+    新增 `code/packages/superagent/src/host/permission.ts`：`PERMISSION_RANK`、`resolveDefaultPermission(config, projectPolicy)`、`effectivePermission(requested,
+    gate)`（返回 `{ permission, fallbackReason? }`）。`service.projectPolicy()` 与 `PolicyEngine` 共用同一解析函数；PolicyEngine 通过 `store.config(''project-policy:<projectId>'')`
+    读取（容错：缺键/坏 JSON 视为默认值），因此 `effectiveCeiling(policy)` 签名不变，`dispatch.ts:47/:161/:163` 与 `relaunch()` 无需调整即可「重试后按新档位生效」。
+
+
+    **D3 建单写档 + 事件**
+
+    `service.createTicket()`：`:705` 取 projectPolicy 后调用 `resolveDefaultPermission`，`defaultTicketPolicy(ticket, permission)`
+    写入 `policy.permissionCeiling = 请求档`；`store.putPolicy` 之后追加事件 `policy.created`（message 带 `权限档位=<tier>` 与来源 project/host）；若请求
+    full 而 gate 关闭，再写 `policy.fallback`（字段 requested/effective/reason=`项目未放开完全权限` 或 `宿主未放开完全权限`）。`ticket.created` 的 message
+    同步带上档位，满足 T-1 的「建单事件记录所用档位」。
+
+
+    **D4 单张降级（只降不升）**
+
+    新增 `SuperagentService.setTicketPermission(ticketId, tier, actor?)`，照 `setTicketAutonomy()` 范式：校验 `rank(tier) < rank(当前
+    policy.permissionCeiling)`（否则拒绝，不得自行提档）、`putPolicy({ ...policy, permissionCeiling: tier, version: version + 1 })`、`appendEvent(''policy.changed'',
+    ...)`（from/to/actor/at）。**不热改运行中会话**：`dispatch()` 每次基于当前 policy 重算 ceiling，下一次 dispatch/relaunch 自然生效；版本 +1 会让 `approvals.revalidate()`
+    撤销旧 mandate（同族授权需在新档位下重新批准），这一点显式声明为预期行为。
+
+
+    **D5 命令族规则键（R9）**
+
+    新增 `code/packages/superagent/src/host/command-family.ts`，`commandFamily(tool, args): string`，规则表：
+
+
+    | 命令形态 | 规则键 | 备注 |
+
+    |---|---|---|
+
+    | python / python3 / py | command:python | 含 -c、-m（pytest 除外） |
+
+    | pytest / python -m pytest | command:pytest | 与 command:python 分开，避免脚本授权覆盖测试 |
+
+    | node / tsx / ts-node | command:node | |
+
+    | pnpm / npm / yarn / bun | command:pnpm | publish/deploy 已被 HARD_DENY 拦 |
+
+    | pip / pip3 / uv | command:pip | |
+
+    | tsc / vitest / eslint / prettier | command:tsc 等 | 裸可执行名 |
+
+    | git 只读子命令（status/diff/log/show/branch -l/rev-parse/remote -v/describe/ls-files） | command:git-read | 只读，可按族复用 |
+
+    | git 写子命令（add/commit/checkout/switch/restore/reset/clean/stash/apply/cherry-pick/revert） | command:git-write | 仍需授权，可按族复用
+    |
+
+    | git push/merge/rebase/tag、git -c … | 不产生键 | HARD_DENY 先行硬拒 |
+
+    | curl / wget / Invoke-WebRequest / Invoke-RestMethod | command:network | 单独族，与 policy.network=false 联动 |
+
+    | 其它已知可执行文件 | command:<basename> | 同名工具归并，去 .exe、小写 |
+
+    | 含管道/&&/||/;/换行/重定向/$() 的复合命令 | command:raw:<sha1 前 8 位> | **不可归并**：每次单独授权 |
+
+    | pwsh/powershell/cmd/bash/sh -c <inner> | 解析 inner 后按 inner 归类 | 解析失败退 command:raw:<hash>；红线扫描始终对整串执行 |
+
+    | 空命令 / 无法解析 | command:unknown | 每次单独授权 |
+
+
+    不可归并清单（永远 once 授权）：复合命令、动态求值包装（Invoke-Expression/iex/eval）、空或解析失败、以及任何命中 HARD_DENY 的串（直接硬拒，不入队）。额外约束：`allowedCommands`
+    白名单只做「命中即放行」与「非空未命中即拒」两种语义，**不能**豁免红线（hard 判定在白名单之前，保持现状）。
+
+
+    **D6 命令审批闸门（R6/R7）**
+
+    `PolicyEngine.check()` 命令层在 HARD_DENY / 白名单 / 网络判定之后插入族闸门：
+
+    1. 计算 `family = commandFamily(...)`；命中有效 mandate（`activeMandate` 改为按 family 比对）→ 放行并写 `policy.auto-approved`（ticketId/assignmentId/operation/source=mandate；同一
+    assignment 同一 family 只写首条，避免事件洪泛）。
+
+    2. `allowedCommands` 命中 → 放行并写 `policy.auto-approved`（source=whitelist）。
+
+    3. 项目 `approvalMode === ''never''`（新增 `ProjectPolicy.approvalMode: ''ask'' | ''never''`，默认 ask）→ 返回 `{ reason: 需要人工审批：<family>,
+    hard: false, operation: family, actionable: true }`；`record()` 对 actionable 只写 `policy.denied`、把 Ticket 置 BLOCKED 记原因，**不建
+    ApprovalRecord**，满足 AC-008「不进入等待审批死锁」。
+
+    4. 其余（ask 策略下未授权）→ 返回 soft denial（operation=family），`record()` 建一张 pending Approval + BLOCKED，满足 AC-007「批准本任务」链路。
+
+    设计取舍：`approvalMode` 是需求 R6/R7 引用但当前代码里并不存在的开关，本次落在 `ProjectPolicy`（默认 ask），需要在评审时确认口径。
+
+
+    **D7 git 保持 once（approvals.ts）**
+
+    `approvals.ts:88` 改为 `const effectiveScope = isOnceOnly(approval.operation) ? ''once'' : scope`，`isOnceOnly()` = operation
+    以 `git:` 开头，或为 `command:raw:*` / `command:unknown`；`grantMandate()` 的 once 守卫同步从「git 前缀」扩到该集合（报错文案改为「该操作只能使用一次性授权」）。`authorizeGit()`、`consumeGitMandate()`、`revalidate()`
+    一行不改，保证 `git:push:<branch>` 每次都要一条新的 pending 审批、批准只对本次有效。`command:network` 允许 session/ticket 范围（属族），显式声明。
+
+
+    **D8 回退与审计事件（R8/AC-009）**
+
+    新增 4 类事件：`policy.created`（建单记录档位）、`policy.changed`（降级，from/to/actor）、`policy.fallback`（requested/effective/reason）、`policy.auto-approved`（operation/source/assignmentId）。`schema.ts:311`
+    的 event type 是 `z.string()`，无需改 schema；字段一律带 ticketId，页面在 `TicketModal` Permissions 面板展示。
+
+
+    ## 四、待人工确认的设计选择（不阻塞本方案落库）
+
+
+    1. `ProjectPolicy.approvalMode`（ask/never）是本方案为落地 R6/R7 新增的键，需求正文未点名，需在开发前确认默认值与页面入口。
+
+    2. 命令闸门生效后，ask 策略下每个新命令族的第一条命令都会 BLOCKED 等人批准（这是 R6 的直接后果），需确认是否对存量 Ticket 放宽（本方案不做批量迁移，存量 Ticket policy 保持 workspace-write）。
+
+    3. `policy.auto-approved` 按 assignment+family 去重（只记首条），如需逐条留痕需另行确认。'
+  module: 智能任务编排
+  kind: iterate
+  status: draft
+  plan: "1. 配置与解析层：新增 `code/packages/superagent/src/host/permission.ts`（PERMISSION_RANK / resolveDefaultPermission / effectivePermission）；`config.ts`\
+    \ 用 `defaultPermission='danger-full-access'` 取代 `permissionCeiling`，`allowDangerFullAccess` 语义收窄为宿主总开关并默认 true；`index.ts:26-34`\
+    \ schema 同步（旧键标 deprecated 兼容读取）。\n\n2. 项目策略：`service.ts:58-71 DEFAULT_PROJECT_POLICY` 增加 `defaultPermission: 'danger-full-access'`、`allowDangerFullAccess:\
+    \ true`、`approvalMode: 'ask'`；`:268-283 projectPolicy()` 走 `permission.ts` 解析；`:336-372 setProjectPolicy()` 增加权限三键校验（枚举值非法即拒），权限字段变化时对未结束\
+    \ Ticket `bumpPolicy()` 并写 `policy.changed`；`shared/api.ts` 补 `ProjectPolicy` / `PolicyView` 字段。\n\n3. 建单落点：`service.ts:772-777\
+    \ createTicket()` 用 `resolveDefaultPermission()` 结果构造 policy；`defaultTicketPolicy(ticket, permission)` 签名扩参；写 `policy.created`，回退时补\
+    \ `policy.fallback`，`ticket.created` message 带档位（T-1）。\n\n4. 单张降级：新增 `setTicketPermission(ticketId, tier, actor?)`（只降不升、version+1、写\
+    \ `policy.changed`）；`index.ts` 暴露 typert 方法；`client/store.ts` 加 action；`client/TicketModal.tsx:458-483` Permissions 面板加降级选择器与「请求档\
+    \ / 生效档 / 回退原因」展示（AC-003 文案「项目未放开完全权限」）；`client/BoardPanel.tsx:603-707 PolicyDialog` 增加 defaultPermission / allowDangerFullAccess\
+    \ / approvalMode 三项。\n\n5. 命令族：新增 `code/packages/superagent/src/host/command-family.ts` 与 `tests/command-family.test.ts`，按\
+    \ D5 规则表实现 compound/raw 不可归并、pwsh -Command 内层递归解析（带深度上限）、git-read / git-write 子命令分组、network 族。\n\n6. 策略闸门：`policy.ts`\
+    \ 的 `defaultTicketPolicy` 扩参、`effectiveCeiling` 改走 `effectivePermission`、`check()` 命令层插入族闸门（D6）、`activeMandate()` 改按 family\
+    \ 比对、`record()` 支持 actionable（不建审批只 BLOCKED）、放行时写 `policy.auto-approved`；HARD_DENY 正则一条不删，start_run/stop_run 与命令层 hard\
+    \ 判定顺序保持不变（红线在白名单之前）。\n\n7. 审批键：`approvals.ts:88` 改 `isOnceOnly(operation)`；`grantMandate()` 守卫扩到 git:* / command:raw:*\
+    \ / command:unknown；`authorizeGit()` / `consumeGitMandate()` / `revalidate()` 不改，保证 git push/merge 逐次审批（T-3 后半段）。\n\n\
+    8. 单测（T-4，五类分支 + 反例）：\n   - `tests/permission.test.ts`：宿主/项目默认档取值、项目覆盖、开关关闭回退 workspace-write 且带原因、rank 只降不升。\n   - `tests/policy.test.ts`（扩）：默认档写入\
+    \ Ticket policy；红线硬拒（git push/merge/rebase/tag、start_run/stop_run、pnpm publish、rm -rf /、Remove-Item 盘根）在 mandate/白名单存在时仍\
+    \ hard 且不建 pending；approvalMode='never' 返回可操作错误、Ticket BLOCKED、无 pending 审批；同族 python 第二条命令经 mandate 放行且无新审批单；不同族（node）仍被拦。\n\
+    \   - `tests/approvals.test.ts`（新）：command:python 批准 session/ticket 后 mandate 生效；git:push:* 批准即便请求 ticket 范围也只落 once，第二条\
+    \ push 需新审批。\n   - `tests/command-family.test.ts`（新）：规则表逐行断言 + 复合命令不可归并。\n\n9. 规格与验证：更新 `code/docs/modules/superagent.md`\
+    \ §7.1（默认档与项目开关、回退口径）、§7.3（命令层拒绝与族授权顺序）、§6.7（git 逐次审批不变），保持单模块规格 ≤820 行；`code/` 内跑 `pnpm verify`（typecheck + vitest +\
+    \ build + check-client + check-docs）全绿；不启动正式 run，不改 `workspace/` 资产。\n\n10. 交付边界：开发阶段只改 `code/`；git 操作全部走 `dsh_superagent_git`，push/PR/merge\
+    \ 等人工审批；不做部署、不装插件（在线验收另行确认）。"
+  impact: '**受影响模块**：智能任务编排（SuperAgent 权限与审批）。
+
+
+    **受影响源码（全部在 code/packages/superagent/）**：
+
+    - 新增：src/host/permission.ts、src/host/command-family.ts、tests/permission.test.ts、tests/command-family.test.ts、tests/approvals.test.ts
+
+    - 修改：src/host/config.ts、src/host/index.ts（schema + typert 方法）、src/host/policy.ts（闸门/档位/mandate 键/事件）、src/host/approvals.ts:88、src/host/service.ts（项目策略、建单、降级）、src/host/schema.ts（项目策略校验）、src/shared/api.ts（ProjectPolicy/PolicyView）、src/client/TicketModal.tsx、src/client/BoardPanel.tsx、src/client/store.ts、tests/policy.test.ts、code/docs/modules/superagent.md
+
+
+    **行为变化**：
+
+    - 新 Ticket 默认 danger-full-access（由项目开关放行），存量 Ticket 仍为 workspace-write，不做批量迁移。
+
+    - ask 策略下未授权命令族的第一条命令会生成一张 pending 审批并 BLOCKED（同族后续凭 mandate 放行）；never 策略下直接返回「需要人工审批：<操作>」并 BLOCKED，不建审批单。
+
+    - 单张降级会 bump policy version，旧 mandate 被 revalidate 撤销（同族授权需在新档位下重新批准）。
+
+    - dsh_superagent_git 的 push/merge/pr 审批粒度不变（逐次 once）。
+
+
+    **不受影响**：HARD_DENY 正则一条不删不减（红线只加严）；评审步仍强制 read-only（dispatch.ts:47）；Worker 阶段写策略、allowedTools/deniedTools 判定顺序、Report/Eval/验收流程不变；workspace/
+    下需求、产品文档、功能用例与测试资产全部不改（需求正文与评审状态保持原样）。
+
+
+    **兼容与风险**：旧配置文件中的 permissionCeiling / allowDangerFullAccess 需兼容读取（一个版本内保留 schema 键，标注 deprecated）；permission.ts 与 service.projectPolicy()
+    若解析口径分叉会导致建单档与运行档不一致，必须共用同一函数（单测覆盖）；命令闸门是本次唯一可能引发「Worker 停住」的新行为，approvalMode 与事件去重口径需人工确认（见 description 第四节）。
+
+
+    **验证口径**：code/ 内 pnpm verify 全绿；单测覆盖 T-1..T-3 五类分支；正式测试 run 不在本阶段，由工程师在工作台手动启动。'
+  source: 需求 DEV_WORKBENCH-SA-007（R1-R9 / AC-001-AC-009）；现状核对：code/packages/superagent/src/host/{config.ts,policy.ts,approvals.ts,service.ts,dispatch.ts,runtime.ts,schema.ts}、client/{TicketModal.tsx,BoardPanel.tsx,store.ts}、code/docs/modules/superagent.md
+    §6.7/§7.1/§7.3
+  linked_requirement_ids:
+  - DEV_WORKBENCH-SA-007
   linked_feedback_ids: []
   created: '2026-11-06'
   updated_at: '2026-11-06'

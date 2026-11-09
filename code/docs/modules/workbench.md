@@ -19,6 +19,14 @@ SuperAgent 是独立插件，在宿主左侧提供入口；开发工作台仍是
 插件实现和验证须覆盖项目隔离、恢复、审批与拒绝路径、并发和幂等；线下单测或插件安装不等于真实 UI、权限和测试链路验收通过。交付不要求安装到 desktop。
 组织模型采用扁平单层「一主控 + 多并行任务」：主控会话每项目一个、由确定性 ID 复用，定位为「任务总控」，是唯一对话与调度入口，不派生子主控、不新增 Agent 层级、不占用 Worker 槽；并发单位是 Ticket，同一项目多张 Ticket 可并列，各自独立 Assignment / Session，主控负责拆分、跟踪与汇总。两个项目各有各的主控会话，但 Worker 执行槽是插件级全局计数，首期为 1，超出全局槽位的 READY 任务按 `queuedAt` 排队；把并发槽位由 1 放开到 N 属后续实现轮次，不改变项目隔离、审批与拒绝路径边界。命名上「任务总控」是主控的角色定位，既有主控 Agent、主代理、Ticket、Worker 等稳定术语与界面文案保持原样。
 
+## Web 入口鉴权门禁归属与回归口径（2026-11-03）
+
+工作台页面与 `/api` 的 401 门禁由 DSH 宿主运行时提供，本插件不注册 HTTP 路由、不复制鉴权判定。**归属**：宿主 client-connection 的 BrowserAuth 用 `authorizeIndex()`/`writeUnauthorized()` 判定 index 请求，`@deepseek-ai/dsh-host-frontend-static` 在返回 index.html 前调用它，`/api` 由宿主 api 网关 `admit()` 判定；`@deepseek-ai/dsh-web` 只提供搜索/抓取 `WebRuntime` seam，不含 HTTP 服务器与鉴权逻辑。
+
+**判断顺序与三态**：Host/authority 可信 → `token` 与本进程启动 token 一致则 303 + Set-Cookie（HttpOnly、SameSite=Strict，`dsh-auth-<authority 哈希>`）；已持有效签名 Cookie 则 303 或放行；其余一律 401；Host 不可信返回 403；`/api` 未认证同为 401。**可观测契约**：401 必带 `cache-control: no-store` 与 `content-type: text/plain`，正文 `dsh web authentication required; reopen the URL printed by dsh web.`，不返回内部路径或堆栈。**token 生命周期**：token 是进程级启动秘密，宿主重启后旧链接一律 401，必须用启动日志打印的新地址；不得写入数据文件、用例、文档或提交记录。
+
+**回归口径**：AC-01（未携带 token 访问 `/` 返回 401）固定为三段证据——`workspace/test_data/env-selftest.yaml` 的 `http.probe`（path=`/`、expected_status=[401]）、用例 `DEV_WORKBENCH_gateway_root_01` 与 `DEV_WORKBENCH_gateway_badtoken_02`。实例不可达或探活失败记为 error 或 env-check FAIL，不得记成「门禁返回 200」；只有实测非 401 才算缺口。`DEV_WORKBENCH_gateway_authed_06` 需要运行期真 token，固定为 manual 层，不建自动化也不计为缺口。**硬约束**：本仓库不得自建或复制鉴权中间件；新增 HTTP 路由、改写 401 状态码或文案属于越过插件边界，必须先改本节并写明宿主侧依据。
+
 ## UI 文案与信息层级（2026-10-30）
 
 工作台面向完成研发任务的用户，不展示实现过程、迁移历史、内部数据口径或兼容说明。页面统一按「页面标题 → 一句用户目的 → 当前上下文与操作 → 内容」组织：页头只保留必要主操作，域内导航只保留项目、环境和真实需要的入口；卡片标题下最多一句短说明，字段名足以表达的字段不再重复解释。
