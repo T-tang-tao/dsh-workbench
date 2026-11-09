@@ -65,10 +65,10 @@ async function fixture(productDocs?: ProductDocsView, documents = [authDoc]) {
 describe('product document status wording', () => {
   it('uses the spec words for every machine-check state', () => {
     expect(productDocStateLabel('missing')).toBe('待补')
-    expect(productDocStateLabel('draft')).toBe('待确认')
+    expect(productDocStateLabel('draft')).toBe('草稿')
     expect(productDocStateLabel('stale')).toBe('待同步')
     expect(productDocStateLabel('invalid')).toBe('不合规')
-    expect(productDocStateLabel('ok')).toBe('已确认')
+    expect(productDocStateLabel('ok')).toBe('机检通过')
   })
 
   it('renders the documents themselves instead of a status summary', async () => {
