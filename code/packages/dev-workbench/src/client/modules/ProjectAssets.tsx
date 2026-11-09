@@ -3,8 +3,8 @@ import { Boxes, FileText, Link2, Network, TriangleAlert } from 'lucide-react'
 import { Card, Loading, Status, type ModuleProps } from '../ui.js'
 import type { SectionId } from '../navigation.js'
 import { ASSET_KIND_LABEL, buildAssetIndex, countAssets, neighbours, versionLabel, type AssetKind, type AssetNode } from '../relations.js'
+import { productDocStateLabel } from './ProductDocs.js'
 
-const DOC_STATE_LABEL: Record<string, string> = { ok: '已确认', draft: '草稿', stale: '待同步', missing: '待补', invalid: '不合规' }
 /** 矩阵与清单的上限：超出的行只保留计数，避免一个大项目把页面撑成不可读的长表。 */
 const MATRIX_LIMIT = 40
 const GAP_LIMIT = 50
@@ -85,7 +85,7 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
             const fileCount = (documents?.documents ?? []).filter(row => row.module === module.id).length
             return <tr key={module.id}>
               <th scope="row">{module.name || module.id}</th>
-              <td>{doc ? moduleCell(module.id, 'docs', DOC_STATE_LABEL[doc.state] ?? doc.state, doc.version ? versionLabel(doc.version) : undefined) : <span className="twb-muted">待确认</span>}</td>
+              <td>{doc ? moduleCell(module.id, 'docs', productDocStateLabel(doc.state), doc.version ? versionLabel(doc.version) : undefined) : <span className="twb-muted">待确认</span>}</td>
               <td>{moduleCell(module.id, 'requirements', String(module.requirements), `覆盖 ${module.coveredRequirements}`)}</td>
               <td>{moduleCell(module.id, 'cases', String(module.functionalCases), `待评审 ${pendingCases} · 已实现 ${module.implementedCases}`)}</td>
               <td>{moduleCell(module.id, 'automation', `${apis} / ${apiCases + scenarios}`, apiCases + scenarios ? `单接口 ${apiCases} · 场景 ${scenarios}` : '暂无自动化资产')}</td>
@@ -141,7 +141,7 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
         : !documents.documents.length ? <p className="twb-muted">项目里还没有文档。</p>
           : <><ul className="twb-doc-list">{documents.documents.slice(0, DOCUMENT_LIMIT).map(document => {
             const doc = docOf(document.module)
-            return <li key={document.path}><button className="twb-link" onClick={() => open('files', { query: document.path.split('/').pop() ?? document.path })}>{document.title || document.path}</button><span className="twb-muted">{document.module} · {document.path}</span>{doc && <span className="twb-badge">{DOC_STATE_LABEL[doc.state] ?? doc.state}</span>}</li>
+            return <li key={document.path}><button className="twb-link" onClick={() => open('files', { query: document.path.split('/').pop() ?? document.path })}>{document.title || document.path}</button><span className="twb-muted">{document.module} · {document.path}</span>{doc && <span className="twb-badge">{productDocStateLabel(doc.state)}</span>}</li>
           })}</ul>
           {documents.documents.length > DOCUMENT_LIMIT && <p className="twb-muted">共 {documents.documents.length} 篇，仅显示前 {DOCUMENT_LIMIT} 篇；完整清单在「需求 · 项目资料」。</p>}
           <button className="twb-link" onClick={() => navigate('files')}>打开项目资料<FileText size={13} /></button></>}

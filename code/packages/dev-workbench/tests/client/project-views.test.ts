@@ -111,6 +111,11 @@ describe('project assets view', () => {
     // 缺口来自既有字段：R-2 没有用例、C-1 没有来源需求。
     expect(html).toContain('需求没有功能用例')
     expect(html).toContain('功能用例未关联需求')
+    // 产品文档状态与产品文档页同一套口径（api.ts:194）：ok 是「机检通过」，不是「已确认」。
+    expect(html).toContain('机检通过')
+    expect(html).not.toContain('已确认')
+    // 矩阵单元格与「项目文档」徽标都走同一个标签函数。
+    expect((html.match(/机检通过/g) ?? []).length).toBeGreaterThanOrEqual(2)
   })
 
   it('degrades to a load placeholder when no snapshot is available', () => {
