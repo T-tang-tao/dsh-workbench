@@ -128,7 +128,7 @@ AC-001..AC-006 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-
 
 ## DEV_WORKBENCH-SA-007 SuperAgent 会话默认完全权限与单张降级
 ### 1. 背景与问题
-默认档位为 workspace-write（`config.ts:16`），并且每条命令各生成一张审批单：审批 operation 用完整命令串做键（`policy.ts:130`），命令一多，人工点击次数与命令数同阶。用户把审批策略改为不询问后，需要审批的操作被自动拒绝，Worker 只看到「策略拒绝」，任务静默停住，页面显示仍在执行。danger-full-access 档同时被宿主开关 `allowDangerFullAccess: false`（`config.ts:17`）挡住，选了也用不上。受影响的人：开自动执行的产品负责人（每步都要点，一改策略就卡）、研发工程师（不知道被拒还是没跑）、插件维护者（同一类拒绝没有统一出口）。不做会怎样：要么每条命令点一次，要么关掉审批后任务无声阻塞。
+默认档位为 workspace-write（`code/packages/superagent/src/host/config.ts` 的 `permissionCeiling`），并且每条命令各生成一张审批单：审批 operation 用完整命令串做键（`code/packages/superagent/src/host/policy.ts` 里拼接 operation 的那处），命令一多，人工点击次数与命令数同阶。用户把审批策略改为不询问后，需要审批的操作被自动拒绝，Worker 只看到「策略拒绝」，任务静默停住，页面显示仍在执行。danger-full-access 档同时被宿主开关 `allowDangerFullAccess: false`（同一份 `config.ts` 的 `allowDangerFullAccess` 默认值）挡住，选了也用不上。受影响的人：开自动执行的产品负责人（每步都要点，一改策略就卡）、研发工程师（不知道被拒还是没跑）、插件维护者（同一类拒绝没有统一出口）。不做会怎样：要么每条命令点一次，要么关掉审批后任务无声阻塞。
 ### 2. 目标与非目标
 目标：新单默认完全权限、单张可降级、项目级默认值可配、四条红线恒定硬拒且错误可见、非红线命令不再逐条审批。非目标：不做命令白名单编辑器；不放开红线；不改 Worker 阶段写策略（另见权限需求）；不做按命令前缀的细粒度规则引擎。
 ### 3. 用户与场景
@@ -154,7 +154,7 @@ AC-001..AC-009 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-
 
 ## DEV_WORKBENCH-SA-008 每 Ticket 独立 worktree，测试通过后合并回基线
 ### 1. 背景与问题
-所有 Ticket 共用主工作树：`git.ts:206-226` 的 `ensureTaskBranch` 在主树里切分支，`:211-214` 遇到工作树脏或已处于别的 `sa/` 分支直接抛错，`sa/*` 互斥。后果是无法并行、开发半成品留在主仓、失败只能人工 `git checkout` 收拾，也无法对单张 Ticket 做原子回退。受影响的人：需要并行推进多个任务的产品负责人、在开发中被打断的工程师、负责合并与回退的维护者。
+所有 Ticket 共用主工作树：`code/packages/superagent/src/host/git.ts` 的 `ensureTaskBranch` 在主树里切分支，遇到工作树脏或已处于别的 `sa/` 分支直接抛错，`sa/*` 互斥。后果是无法并行、开发半成品留在主仓、失败只能人工 `git checkout` 收拾，也无法对单张 Ticket 做原子回退。受影响的人：需要并行推进多个任务的产品负责人、在开发中被打断的工程师、负责合并与回退的维护者。
 ### 2. 目标与非目标
 目标：每张 Ticket 一个独立 worktree 与分支，方案、开发、测试在隔离区完成；测试通过且人工确认才合并；失败可一键收尾、已合并可回退。非目标：不做远端 CI；不做 PR 自动化；不改测试执行引擎；不处理 submodule。
 ### 3. 用户与场景
@@ -200,11 +200,11 @@ AC-001..AC-006 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-
 ### 7. 非功能
 落库到建单完成在 5 秒内；建单与回写都写事件可审计；不引入新的运行时依赖。
 ### 8. 依赖、风险与待确认
-依赖 SuperAgent 可创建 Ticket；依赖主控具备写台账能力（当前受 `policy.ts:36-49` 限制，需随 SA-007 的权限改造一起放开）。风险：把「建单」误当「开工」，所以建单后仍停在待启动态。待确认：建单后是否停在待开始（建议是）；新建单阶段是否从方案开始（建议是）；历史已落库需求是否补建单（建议否）。
+依赖 SuperAgent 可创建 Ticket；依赖主控具备写台账能力（当前受 `code/packages/superagent/src/host/policy.ts` 的默认权限档限制，需随 SA-007 的权限改造一起放开）。风险：把「建单」误当「开工」，所以建单后仍停在待启动态。待确认：建单后是否停在待开始（建议是）；新建单阶段是否从方案开始（建议是）；历史已落库需求是否补建单（建议否）。
 已建单：`SA-20261106-004`（阶段从方案起，停在待启动）。
 ## DEV_WORKBENCH-REQ-012 打通任务主线：SuperAgent Ticket 与工作台各域共享同一条任务线
 ### 1. 背景与问题
-现在依赖是单向的：`code/packages/superagent/src/host/context.ts:9` 引入 `WorkbenchAsset`，`:75-81` 按 `origin.id` 在 requirements/proposals 里找行；但工作台宿主 84 个 `@Remote` 里没有任何 Ticket 相关端点（`tasks`/`task` 是测试运行任务）。Ticket 只存了单向 `origin`（`code/packages/superagent/src/shared/api.ts` 的 `TaskOrigin`：kind/id/title/moduleId/revision/updatedAt/summary），资产侧没有可查询的反向字段——`requirements.yaml` 里 7 处「Ticket SA-...」全在 `changes` 的 summary/source 自由文本里。驾驶舱 `_todos`（`code/packages/dev-workbench/runtime/dev_workbench/cockpit.py:70-110`）只遍历 feedback/defects/proposals/functionalCases 四张台账，`SOURCE_LABELS`（`:39`）也只有 4 个来源，Ticket 不在其中。Ticket 的 6 个阶段（`shared/api.ts:8`）与工作台 4 个域（需求/方案/测试/交付）之间也没有映射表。受影响的人：产品负责人（看不到任务是否在跑）、研发与测试（在 SuperAgent 和处理页面各记一遍状态）、项目负责人（阻塞原因只在一个系统里可见）。
+现在依赖是单向的：`code/packages/superagent/src/host/context.ts` 引入 `WorkbenchAsset`，并按 `origin.id` 在 requirements/proposals 里找行；但工作台宿主 84 个 `@Remote` 里没有任何 Ticket 相关端点（`tasks`/`task` 是测试运行任务）。Ticket 只存了单向 `origin`（`code/packages/superagent/src/shared/api.ts` 的 `TaskOrigin`：kind/id/title/moduleId/revision/updatedAt/summary），资产侧没有可查询的反向字段——`requirements.yaml` 里 7 处「Ticket SA-...」全在 `changes` 的 summary/source 自由文本里。驾驶舱 `_todos`（`code/packages/dev-workbench/runtime/dev_workbench/cockpit.py`）只遍历 feedback/defects/proposals/functionalCases 四张台账，同文件的 `SOURCE_LABELS` 也只有 4 个来源，Ticket 不在其中。Ticket 的 6 个阶段（`code/packages/superagent/src/shared/api.ts` 的 `StageName`）与工作台 4 个域（需求/方案/测试/交付）之间也没有映射表。受影响的人：产品负责人（看不到任务是否在跑）、研发与测试（在 SuperAgent 和处理页面各记一遍状态）、项目负责人（阻塞原因只在一个系统里可见）。
 ### 2. 目标与非目标
 目标：让一个 Ticket 从建单到交付在各处是同一条线——驾驶舱能看到它、需求/方案/测试/交付页面能处理它、处理完能回写 Ticket 的阶段与状态，不需要人在两套系统里各记一遍。
 非目标：不新建第二套任务台账（Ticket 仍是唯一任务权威）；不在资产 YAML 里双写 Ticket 状态（台账只留可查询的引用，状态以 Ticket 为准）。

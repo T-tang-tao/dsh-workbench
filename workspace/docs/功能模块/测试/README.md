@@ -64,7 +64,7 @@ AC-001..AC-008 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-
 
 ## DEV_WORKBENCH-TEST-002 缺陷提交与修复管理闭环
 ### 1. 背景与问题
-缺陷页已有登记入口（`DEV_WORKBENCH-TEST-001`），但闭环断在三处。第一，执行失败结果进不了缺陷台账：`defects.yaml` 现有 3 条记录（`DFT-20261102-001` 为 open，`002`、`003` 为 closed）的 `requirement_ids`、`case_ids` 全为空，`discovered_in` 全为 null，失败与缺陷之间没有可核对的联系。第二，`Defects.tsx:81` 的登记弹窗只收标题、严重程度、期望结果、实际结果、所属模块与证据，不收来源用例与所属运行，而 `host/tools.ts:55` 的 `dsh_dev_create_defect` 已经接受 `caseIds`、`requirementIds` 与 `runId`，能力存在但页面没有用。第三，`verified → closed` 只校验 `regression_case_ids` 非空（AC-004），编号是手填字符串，不校验是否执行过；`Defects.tsx:63` 的「准备精确回归」只把用例送进执行页，执行完不回写缺陷条目。
+缺陷页已有登记入口（`DEV_WORKBENCH-TEST-001`），但闭环断在三处。第一，执行失败结果进不了缺陷台账：`defects.yaml` 现有 3 条记录（`DFT-20261102-001` 为 open，`002`、`003` 为 closed）的 `requirement_ids`、`case_ids` 全为空，`discovered_in` 全为 null，失败与缺陷之间没有可核对的联系。第二，`Defects.tsx` 的登记弹窗只收标题、严重程度、期望结果、实际结果、所属模块与证据，不收来源用例与所属运行，而 `host/tools.ts` 的 `dsh_dev_create_defect` 已经接受 `caseIds`、`requirementIds` 与 `runId`，能力存在但页面没有用。第三，`verified → closed` 只校验 `regression_case_ids` 非空（AC-004），编号是手填字符串，不校验是否执行过；`Defects.tsx` 的「准备精确回归」只把用例送进执行页，执行完不回写缺陷条目。
 受影响的人：测试工程师（失败结果要手工抄成缺陷）、研发（拿不到与失败断言对应的期望与实际）、项目负责人（驾驶舱里的「未关闭缺陷」没有回归证据支撑）。
 不做会怎样：缺陷台账继续与执行结果脱节，关闭动作只证明填过编号，阶段门 S6 读到的是没有机器证据的闭环。
 ### 2. 目标与非目标

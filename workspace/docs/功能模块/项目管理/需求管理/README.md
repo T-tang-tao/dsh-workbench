@@ -50,7 +50,7 @@ AC-001..AC-003 见 [requirements.yaml](../../requirements.yaml) 的 `DEV_WORKBEN
 ### 6. 边界与异常
 只改错别字时按「变更不改变行为则允许最小改动，但仍保留八段标题」处理；是否需要机检八段结构待确认（当前只做人工评审）。
 ### 7. 非功能
-不适用：纯文档结构规范，无运行时行为。
+结构检查由 R12 随 `pnpm lint:requirements` 全量执行：现有 15 个模块 README、45 条需求单次约 0.9 秒，离线只读文件；段名清单单一来源 `code/tools/lint-requirements.py` 的 `SECTION_TITLES`，改段名只需改一处；八段标题固定为 `### ` 三级标题，可生成锚点，键盘与读屏都能按标题跳转。
 ### 8. 依赖、风险与待确认
 依赖：本节规范由 [功能模块 README](../../README.md) 与 `code/tools/lint-requirements.py` 共同约束。风险：结构要求增加写作成本，可能诱导写空话，用「每段至少一句实质内容」的评审清单约束。待确认：八段是否需要机检。
 
@@ -71,7 +71,7 @@ AC-001..AC-003 见 [requirements.yaml](../../requirements.yaml) 的 `DEV_WORKBEN
 ### 6. 边界与异常
 纯探索性需求暂无判定标准时标 `draft` 并写清待确认判据，不允许以 active 状态登记。
 ### 7. 非功能
-不适用：属需求质量规则。
+判据检查（R5/R9）随同一条 `pnpm lint:requirements` 运行，覆盖现有 257 条 AC，耗时与 REQ-002 记录的是同一次、不单独计时，离线只读文件；R9 先剔除引号包裹的片段再扫模糊词（见 `code/tools/lint-requirements.py` 里 R9 的模糊词扫描），把「在讨论模糊词」和「使用了模糊词」分开，避免把反例引用判成违规。
 ### 8. 依赖、风险与待确认
 依赖：机检 R5/R9 实现。风险：判据过多导致写作负担，用模板与范例缓解。待确认：机检是否纳入 audit 的 FAIL 级（当前只在独立脚本中）。
 
@@ -92,7 +92,7 @@ AC-001..AC-003 见 [requirements.yaml](../../requirements.yaml) 的 `DEV_WORKBEN
 ### 6. 边界与异常
 批量退回、撤回评审、评审后才发现的笔误：笔误允许改错别字但必须在评审表记一条变更记录。
 ### 7. 非功能
-不适用：流程规则。
+并发与一致性：需求写入在 `runtime/workbench/lock.py` 的项目级排他锁内执行（Windows msvcrt / POSIX fcntl，等待上限 2 秒），两人同时改同一项目时后到者等待、不互相覆盖；重放由 `runtime/workbench/write_tools.py` 里按 `idempotencyKey` 的去重拦住；写入后以 `runtime/workbench/ledger_io.py` 的回读校验确认，不一致按备份恢复。
 ### 8. 依赖、风险与待确认
 依赖：模块 README 评审表格式、`traceability.coverage_statuses`。风险：评审记录与状态可能不同步，用 R6 机检兜底。待确认：评审人是否必须是具体人名（当前允许写角色 + 日期）。
 
