@@ -83,11 +83,15 @@ export function toolDescriptor(key:string):ToolDescriptor {
   return descriptor
 }
 import { renderToolResult } from './write-renderers.ts'
+import { renderAssetDigest } from './asset-digest.ts'
+import type { AssetView } from '../shared/api.ts'
 export { renderToolResult }
 /** Generated codecs are also the native Tools' argument and output contracts. */
-export async function registerTools(ctx:Context,service:TestWorkbench,packageRoot:string):Promise<()=>void> {
+export async function registerTools(ctx:Context,service:TestWorkbench,packageRoot:string,workspaceRoot:()=>string=()=>''):Promise<()=>void> {
   const generated=await import(pathToFileURL(join(packageRoot,'lib/typert.remote-client.js')).href) as {default:TypertRemoteInfo}
   const disposers:Array<()=>void>=[]
+  /** get_assets 的模型侧只回摘要（超限落盘给 spill）；页面 Remote 仍拿完整 AssetView。 */
+  const resultText=(key:string,value:unknown):string=>key==='assets'?renderAssetDigest(value as AssetView,{workspaceRoot:workspaceRoot()}).text:renderToolResult(key,value)
   const methods=Object.entries(generated.default.methods)
   for(const [endpoint] of methods) {
     const key=endpoint.split('/')[1]!
@@ -100,7 +104,7 @@ export async function registerTools(ctx:Context,service:TestWorkbench,packageRoo
     if(AGENT_EXCLUDED.has(key))continue
     const descriptor=toolDescriptor(key)
     const input=method.input({strict:true})
-    disposers.push(ctx.tools.register({...descriptor,parameters:input.jsonSchema as Record<string,unknown>,output:{schema:method.result.jsonSchema as JsonSchemaNode,render:(_args,value)=>[{type:'text',text:renderToolResult(key,value)}]},async execute(args,exec){
+    disposers.push(ctx.tools.register({...descriptor,parameters:input.jsonSchema as Record<string,unknown>,output:{schema:method.result.jsonSchema as JsonSchemaNode,render:(_args,value)=>[{type:'text',text:resultText(key,value)}]},async execute(args,exec){
       const parsed=input.create().parse(args) as Record<string,unknown>
       const values=method.parameters.map(p=>parsed[p.wire])
       if(method.cancellation)values.push(exec.signal)

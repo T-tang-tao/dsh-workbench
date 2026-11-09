@@ -105,7 +105,7 @@ export class TestWorkbench extends TypertRemoteService {
     // 首次初始化在后台启动；失败时丢弃缓存的 Promise，等下一次请求重新初始化（见 ready()）。
     void this.ready().catch(()=>{})
     ctx.effect(()=>()=>this.close())
-    ctx.effect(async()=>{await this.ready();return registerTools(ctx,this,packageRoot)})
+    ctx.effect(async()=>{await this.ready();return registerTools(ctx,this,packageRoot,()=>this.snapshot().workspaceRoot)})
     this.scheduler=setTimeout(()=>{void this.scheduleTick()},1000)
   }
   private snapshot():RuntimeConfig{
