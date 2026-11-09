@@ -60,8 +60,8 @@ defects:
     requirement_ids: []
     case_ids: []
     discovered_in: null
-    expected: productDocStateLabel('draft') 返回「待确认」、('ok') 返回「已确认」（src/shared/api.ts:176 规格注释）；驾驶舱 SOURCE_LABELS 的 feedback
-      返回「问题反馈」；pnpm verify 在 HEAD 5b28244 上应为绿。
+    expected: productDocStateLabel('draft') 返回「草稿」、('ok') 返回「机检通过」（src/shared/api.ts:194 五状态口径：missing 待补 / invalid 不合规 /
+      draft 草稿 / stale 待同步 / ok 机检通过）；驾驶舱 SOURCE_LABELS 的 feedback 返回「问题反馈」；pnpm verify 在 HEAD 5b28244 上应为绿。
     actual: 'ProductDocs.tsx:20 的 PRODUCT_DOC_STATE_LABELS 为 { draft: ''草稿'', ok: ''机检通过'' }；cockpit.py 的 SOURCE_LABELS feedback
       为 ''Issues''；因此在 5b28244 上 tests/client/productDocs.test.ts:68、tests/client/modules.test.ts:749、tests/python/test_cockpit.py::test_cockpit_groups_every_open_ledger_row_into_todos
       三条失败，pnpm verify 的 test 阶段无法通过。'
@@ -82,6 +82,31 @@ defects:
     regression_case_ids:
       - DEV_WORKBENCH_product_docs_05
     created: '2026-11-06'
-    revision: 5
-    updated: '2026-11-09T06:32:30Z'
+    revision: 6
+    updated: '2026-11-09T07:32:54Z'
+    updated_by: agent:dsh
+  - defect_id: DFT-20261109-001
+    title: SuperAgent 实时通道注册失败，任务面板退化为 2 秒轮询
+    module_id: 智能任务编排
+    severity: medium
+    status: new
+    requirement_ids: []
+    case_ids: []
+    discovered_in: null
+    expected: 进入 test Profile 打开 SuperAgent 任务面板时，实时通道应注册成功（forwarded Remote event source），任务阶段状态由事件推送更新；启动日志不应出现 realtime
+      channel unavailable 告警。
+    actual: '启动日志报 superagent: realtime channel unavailable { typert gateway: forwarded Remote event source is already registered
+      }；前端 registerRealtime() catch 后只 console.debug 并返回空 dispose，页面没有 EventSource 或流式端点；面板靠 board/workflow/projectPolicy/ticket
+      四个 RPC 每 2 秒轮询、/api/testWorkbench/task 每 10 秒拉取，读数与后端一致但不是推送；Ticket 处于 ticket.interrupted + ticket.queued（Worker 槽满）时无法观测阶段自动推进。'
+    evidence:
+      - tmp/page-test/20261109/report.md（页面测试报告，2026-11-09）
+      - '启动日志：superagent: realtime channel unavailable { typert gateway: forwarded Remote event source is already registered
+        }'
+      - tmp/page-test/20261109/ 截图 01-15
+      - 页面测试实测：24 秒内四个 RPC 严格每 2 秒一次，全部 /api 资源中无 EventSource 或流式端点
+    external_url: ''
+    regression_case_ids: []
+    created: '2026-11-09'
+    revision: 1
+    updated: '2026-11-09T07:30:07Z'
     updated_by: agent:dsh
