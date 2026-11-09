@@ -128,14 +128,7 @@ status: active
 依赖：Web 服务响应头配置。待确认：是否需要同时设置 `Pragma: no-cache`（当前只依赖 `Cache-Control`）。
 
 ## 质量门遗留（不阻塞，按现状记录）
-机检对已 active 的存量需求不判 FAIL，但以下缺口必须公开，不能因为「已上线」就当作合格：
-
-| 需求 ID | 缺口 | 处理建议 |
-|---|---|---|
-| DEV_WORKBENCH-GATEWAY-001 | high 风险但只有 1 条 AC | 补一条异常路径 AC（例如超长 token 或 URL 编码 token 同样返回 401）后再改 active |
-| DEV_WORKBENCH-GATEWAY-003 | high 风险但只有 1 条 AC | 补一条子路径或非 GET 方法的 AC |
-
-补齐方式：新开 draft 需求或在评审表记录变更后把原需求退回 draft，改完重新评审；不允许为了让机检变绿而降低 `risk` 或删规则。
+遗留明细已归档：`workspace/reports/实施记录/2026-11/网关质量门遗留.md`（GATEWAY-001 / GATEWAY-003 的 AC 缺口与补齐方式）。
 
 ## 评审表
 
