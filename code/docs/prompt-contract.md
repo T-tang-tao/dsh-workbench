@@ -27,7 +27,7 @@ audience: 维护者与 AI coding agents
 
 ## 2. 验收契约必须出现在 Worker 提示词里
 
-判定门实现是 `code/packages/superagent/src/host/eval.ts`，共 16 个 check：`report-ready`、`assignment-match`、`acceptance-evidence`、`deliverables`、`unresolved`、`stage-sequence`、`approvals`、`session`、`policy-version`、`formal-test`、`requirement-review`、`code-review`、`code-review-commit`、`integration-review`、`integration-coverage`、`integration-commit`。
+判定门实现是 `code/packages/superagent/src/host/eval.ts`，其 check 名集合是本契约的枚举源（下列清单与它同源，数量随实现变化，不是口径）：`report-ready`、`assignment-match`、`acceptance-evidence`、`deliverables`、`unresolved`、`stage-sequence`、`approvals`、`session`、`policy-version`、`formal-test`、`requirement-review`、`code-review`、`code-review-commit`、`integration-review`、`integration-coverage`、`integration-commit`。
 
 - 提示词里的验收契约必须**逐条列出同名 check 及它的可执行口径**（例：`formal-test` → 测试类声明必须给出 `run:<taskId>`，且该 run 的 `archiveComplete && effectivePass` 为真；`code-review-commit` → 审核结论的 `commit` 必须等于当前 HEAD）。
 - **两侧集合必须一一对应**：新增、删除、改名 check 必须同批改提示词；提示词里出现 `eval.ts` 不存在的 check 名，或 `eval.ts` 有提示词未声明的 check，均视为缺陷。
@@ -35,18 +35,18 @@ audience: 维护者与 AI coding agents
 
 ## 3. 去重
 
-同一段正文在一条派发提示里只允许出现一次。续接已有需求/方案时，动态段只放**摘要**（≤ 300 字符），完整正文留在台账与 `prompt.md`；当前实现在「目标」与「本阶段指令」两处各注入一份正文，实测重复 2,229 字符、占一条 11,827 字符提示的 18.8%，属缺陷。
+同一段正文在一条派发提示里只允许出现一次，出现两次即为缺陷（由第 6 节的去重检查判定）。续接已有需求/方案时，动态段只放**摘要**（≤ 300 字符），完整正文留在台账与 `prompt.md`。2026-11-09 对四份真实派发样本的实测：一条 11,827 字符的提示里，「目标」与「本阶段指令」两处重复需求正文 2,229 字符（18.8%）。
 
 ## 4. 长度预算
 
 | 对象 | 上限 | 依据 |
 |---|---|---|
-| 单份派发提示 | ≤ 12,000 字符 | 现网最大实测样本 11,827 字符（另有三份 10,551 / 10,984 / 3,448），取整留余量 |
-| 最近汇报块 | ≤ 1,500 字符（只保留最后 1 条 + 各 AC 结论） | 单条 ready 汇报实测 2,444 字符、两条累计 37.4%；汇报随 AC 数线性膨胀，与「本阶段该干什么」无关，完整报告已在 Ticket 与 `prompt.md` 可查 |
-| 阶段规则单段 | ≤ 400 字符 | 现状 requirements 段 559 字符，已超；阶段规则的目的是给方向，不是写手册 |
-| 主控提示词 | ≤ 1,200 字符 | 现状约 900 字符，留余量；主控靠工具与图形界面承担流程，不靠长文 |
+| 单份派发提示 | ≤ 12,000 字符 | 2026-11-09 四份真实派发样本实测最大 11,827 字符（其余 10,551 / 10,984 / 3,448），取整留余量 |
+| 最近汇报块 | ≤ 1,500 字符（只保留最后 1 条 + 各 AC 结论） | 2026-11-09 实测单条 ready 汇报 2,444 字符、两条累计占提示 37.4%；汇报随 AC 数线性膨胀，与「本阶段该干什么」无关，完整报告已在 Ticket 与 `prompt.md` 可查 |
+| 阶段规则单段 | ≤ 400 字符 | 阶段规则给方向，不写手册；2026-11-09 实测 requirements 段 559 字符，超出本上限 |
+| 主控提示词 | ≤ 1,200 字符 | 主控靠工具与图形界面承担流程，不靠长文；2026-11-09 实测约 900 字符 |
 | 团队规则单段 | ≤ 4,000 字符 | 既有实现 `promptBook.MAX_SECTION_CHARS`，运行时拒绝超限 |
-| 单个技能正文 | ≤ 8,000 字符 | 现状最大 8,143 字符（`product-doc-writing`），正文按需加载，超限只警告不阻塞 |
+| 单个技能正文 | ≤ 8,000 字符 | 2026-11-09 实测最大 8,143 字符（`product-doc-writing`）；正文按需加载，超限只警告不阻塞 |
 
 预算是上限不是指标：**不能为了通过预算删除规则或验收口径**；超额时先做去重与压缩，压缩不掉才拆层或请求预算调整。
 

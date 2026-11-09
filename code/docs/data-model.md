@@ -17,8 +17,8 @@ audience: 维护者与 AI coding agents
 
 | 目标 | 现状问题 | 设计要达成的验收口径 |
 |---|---|---|
-| **可写** | 四本台账经 `packages/dev-workbench/runtime/workbench/io.py:24 write_yaml` → `:26 path.write_text` 整份重写，无锁、无 revision、非原子 | 按实体写一行；并发写不丢数据（冲突返回 409 并带当前 revision） |
-| **可查** | `packages/dev-workbench/runtime/dev_workbench/assets.py:207 asset_view()` 全量投影，单次解析 4 本台账，实测 1.86–2.09s；`requirements.yaml` 单次调用被解析 7 次 | 按条件 + 字段 + 分页取数；单实体查询 p95 < 200ms |
+| **可写** | 四本台账经 `packages/dev-workbench/runtime/workbench/io.py` 的 `write_yaml` → `path.write_text` 整份重写，无锁、无 revision、非原子 | 按实体写一行；并发写不丢数据（冲突返回 409 并带当前 revision） |
+| **可查** | `packages/dev-workbench/runtime/dev_workbench/assets.py` 的 `asset_view()` 全量投影，单次解析 4 本台账，实测 1.86–2.09s；`requirements.yaml` 单次调用被解析 7 次 | 按条件 + 字段 + 分页取数；单实体查询 p95 < 200ms |
 | **稳定** | 归档只增不改靠约定；崩溃/半写无保护；冷数据与活数据同文件 | 归档不可变、索引可重建、逐行可对账 |
 
 ### 1.2 五条不可谈判的约束
@@ -70,16 +70,16 @@ audience: 维护者与 AI coding agents
 |---|---|---|---|---|---|
 | 1 | `write` / `edit` 工具直接改文件 | Agent | 台账 YAML、模块 README、产品文档、用例 CSV、`code/docs`、源码 | **无**（最常走的通道） | L0 |
 | 2 | `dsh_dev_create/update_*` 工具 | Agent | 反馈、方案、缺陷、自动化资产、环境、设置、上传 | 工具侧有 revision，落盘不一定原子 | L0 |
-| 3 | `runtime/workbench/io.py:21/26` | Python runtime | 四本台账 | **非原子、无 revision** | L0 |
-| 4 | `automation.py:305 _atomic_write` + `:326 save_asset` | Python runtime | `workspace/automation/*.yaml` | 原子 + `expected_revision` ✓ | L0 |
-| 5 | `review_confirmations.py:120` | Python runtime | `docs/功能模块/product-doc-confirmations.json` | 原子 + 文件锁 + 指纹 ✓ | L1 |
-| 6 | `overview.py:40`、`impact.py:82` | Python runtime | `test_data/functional-reviews.json`、`test_data/impact.json` | 原子，无 revision | L1 |
-| 7 | `files.py:108` | Python runtime | `documents/uploads/*`、`.dev-workbench/file-transfers/*` | 原子记录 ✓ | L4 |
-| 8 | `artifacts.py:60-74`、`core/runner/artifacts.py:66-221` | Python runtime | run 归档、`report-manifest.json`、`latest.json` | manifest + sha256 ✓ | L3 |
-| 9 | `cli.py:230`、`result_builder.py:439-489` | Python runtime | `metadata.json`、`result.json`、`env-check.json` | 原子 ✓ | L3 |
-| 10 | `projects.py:187`、`environments.py:129`、`project_settings.py:55` | Python runtime | `DEV_WORKSPACE.yaml`、环境 YAML、`TEST_PROJECT.yaml` | 原子 + revision ✓ | L0 |
-| 11 | `tasks.ts:81` | Host | `.dev-workbench/logs/<taskId>.log` | 追加写 | L4 |
-| 12 | `service.ts:621,1944-1946`、`git.ts:319` | SuperAgent | `.dev-workbench/superagent/**`（`task.md`、`context.json`、`prompt.md`、来源快照、`reviews/*.md`） | 直接 `writeFile`，**无 manifest** | L1 |
+| 3 | `runtime/workbench/io.py` | Python runtime | 四本台账 | **非原子、无 revision** | L0 |
+| 4 | `automation.py` 的 `_atomic_write` 与 `save_asset` | Python runtime | `workspace/automation/*.yaml` | 原子 + `expected_revision` ✓ | L0 |
+| 5 | `review_confirmations.py` | Python runtime | `docs/功能模块/product-doc-confirmations.json` | 原子 + 文件锁 + 指纹 ✓ | L1 |
+| 6 | `overview.py`、`impact.py` | Python runtime | `test_data/functional-reviews.json`、`test_data/impact.json` | 原子，无 revision | L1 |
+| 7 | `files.py` | Python runtime | `documents/uploads/*`、`.dev-workbench/file-transfers/*` | 原子记录 ✓ | L4 |
+| 8 | `artifacts.py`、`core/runner/artifacts.py` | Python runtime | run 归档、`report-manifest.json`、`latest.json` | manifest + sha256 ✓ | L3 |
+| 9 | `cli.py`、`result_builder.py` | Python runtime | `metadata.json`、`result.json`、`env-check.json` | 原子 ✓ | L3 |
+| 10 | `projects.py`、`environments.py`、`project_settings.py` | Python runtime | `DEV_WORKSPACE.yaml`、环境 YAML、`TEST_PROJECT.yaml` | 原子 + revision ✓ | L0 |
+| 11 | `tasks.ts` | Host | `.dev-workbench/logs/<taskId>.log` | 追加写 | L4 |
+| 12 | `service.ts`、`git.ts` | SuperAgent | `.dev-workbench/superagent/**`（`task.md`、`context.json`、`prompt.md`、来源快照、`reviews/*.md`） | 直接 `writeFile`，**无 manifest** | L1 |
 | 13 | `store.ts` 单文件 KV | SuperAgent | `~/.dsh/storages/dev_workbench_superagent.json`（20 表） | **无事务、无 revision** | L0（在项目外） |
 | 14 | 外部插件 | dsh-connect-workbuddy | `.workbuddy/memory/*.md` | 不受本仓库控制 | 视为 L4 |
 
@@ -89,7 +89,7 @@ audience: 维护者与 AI coding agents
 
 ### 4.1 标识
 
-- 需求：`^[A-Z][A-Z0-9_]{1,15}-[A-Z][A-Z0-9-]*-\d+$`（`packages/dev-workbench/runtime/dev_workbench/catalog.py:149`）。
+- 需求：`^[A-Z][A-Z0-9_]{1,15}-[A-Z][A-Z0-9-]*-\d+$`（`packages/dev-workbench/runtime/dev_workbench/catalog.py`）。
 - 验收标准：`<requirement_id>-AC-<三位序号>`，序号在需求内连续、不复用。
 - 其余实体：`<前缀>-YYYYMMDD-NNN`（如 `DFT-20261106-001`），序号在当日单调递增。
 - 目录与文件名用 slug：**不带 `.md` / `.json` 等技术后缀**。现有 4 个形如 `test-run-api-20261102.json/` 的目录是反例，迁移时改名。
@@ -156,13 +156,13 @@ AC、changes、revisions 等子结构随父实体一起递增父级 `revision`�
 
 12 列固定表头（见[资产规则](../../workspace/AGENTS.md)）。
 
-**消除两套真相**：评审状态现在同时存在 CSV 的 `评审状态` 列与 `workspace/test_data/functional-reviews.json` sidecar（`packages/dev-workbench/runtime/dev_workbench/overview.py:40`）。以 CSV 列为准，新增 `评审人` / `评审日期` 两列，sidecar 一次性迁移后废弃。
+**消除两套真相**：评审状态现在同时存在 CSV 的 `评审状态` 列与 `workspace/test_data/functional-reviews.json` sidecar（`packages/dev-workbench/runtime/dev_workbench/overview.py`）。以 CSV 列为准，新增 `评审人` / `评审日期` 两列，sidecar 一次性迁移后废弃。
 
 **回写口径**：`reviewFunctionalCases` 只改目标行的三列，其余字节保持原样——行尾沿用源文件（CRLF 或 LF；混合行尾按多数派归一，1:1 与无换行取 CRLF），编码 UTF-8 无 BOM，引号策略 `QUOTE_MINIMAL`。`.gitattributes` 的 `*.csv text eol=crlf` 保证 clone 出来的工作区是 CRLF，仓库内 blob 仍为 LF。
 
 ### 5.6 产品文档
 
-frontmatter 契约：`title / type: product-document / doc_id / module_id / status / version / updated / owner / requirements[]`；正文 12 章标题文字与顺序固定。评审确认记录继续用 `review_confirmations` 指纹机制（`packages/dev-workbench/runtime/dev_workbench/review_confirmations.py:120`），不另建真相源。
+frontmatter 契约：`title / type: product-document / doc_id / module_id / status / version / updated / owner / requirements[]`；正文 12 章标题文字与顺序固定。评审确认记录继续用 `review_confirmations` 指纹机制（`packages/dev-workbench/runtime/dev_workbench/review_confirmations.py`），不另建真相源。
 
 ### 5.7 执行运行（L3 证据层）
 
@@ -327,11 +327,11 @@ keyset 游标（`order` 键 + 主键复合），不用 offset；默认 50，上�
 
 ### 8.3 反向索引
 
-`requirement_id → { feedback[], proposals[], cases[], defects[], tickets[], runs[] }` 由 L2 维护，替代现在每次 `filter` 全扫 4 台账 + 15 CSV 的现算（`packages/dev-workbench/src/host/index.ts:508`）。
+`requirement_id → { feedback[], proposals[], cases[], defects[], tickets[], runs[] }` 由 L2 维护，替代现在每次 `filter` 全扫 4 台账 + 15 CSV 的现算（`packages/dev-workbench/src/host/index.ts`）。
 
 ### 8.4 缓存
 
-缓存键从「整项目指纹」改为「文件 sha256 + 实体表名」。`packages/dev-workbench/src/host/fingerprint.ts:19-66` 现在的整树 stat 只在项目级操作（建项、审计全量）使用；行级读不进这条路径。
+缓存键从「整项目指纹」改为「文件 sha256 + 实体表名」。`packages/dev-workbench/src/host/fingerprint.ts` 的整树 stat 只在项目级操作（建项、审计全量）使用；行级读不进这条路径。
 
 ### 8.5 全文检索
 
