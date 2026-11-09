@@ -11,7 +11,7 @@ import type {
   PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
-import { ChangeBus, hostHome, remoteEventSource } from './events.ts'
+import { ChangeBus } from './events.ts'
 import { callerSessionId } from './call-session.ts'
 import { PolicyEngine, toolGuard } from './policy.ts'
 import { Runtime } from './runtime.ts'
@@ -106,22 +106,8 @@ export class Superagent extends TypertRemoteService {
     this.service.setChangeBus(this.changeBus)
     await this.service.initialize()
     this.guardDispose = this.ctx.tools.guard(toolGuard(this.policy))
-    this.registerRealtime()
-  }
-
-  private registerRealtime(): void {
-    this.ctx.inject(['typertGateway'], scoped => {
-      scoped.effect(() => {
-        try {
-          const dispose = scoped.typertGateway.registerRemoteEvents(remoteEventSource(this.ctx), { home: hostHome() })
-          return async () => { await dispose() }
-        } catch (error) {
-          // Another plugin already owns the sole forwarded-event source; polling keeps the board live.
-          console.debug('superagent: realtime channel unavailable', { error: String(error) })
-          return async () => {}
-        }
-      }, 'superagent: realtime change channel')
-    })
+    // 不注册 forwarded Remote event source：DSH 只允许一个，且白名单由宿主固定（API_REMOTE_FORWARDED_EVENTS），
+    // 插件注册必然抛「already registered」。看板改为页面可见时轮询，见 code/docs/modules/superagent.md 11.1。
   }
 
   private async run<T>(action: () => Promise<T>): Promise<T> {

@@ -1,10 +1,14 @@
-import { homedir } from 'node:os'
-import type { Context } from '@deepseek-ai/cordis'
-import type { TypertRemoteEventDispatch, TypertRemoteEventSource } from '@deepseek-ai/dsh-api-gateway'
 import type { SuperagentChange } from '../shared/api.ts'
 import type {} from '../shared/events.ts'
 
-/** Coalesces ledger writes into one change notification per project/ticket. */
+/**
+ * Coalesces ledger writes into one change notification per project/ticket.
+ *
+ * DSH forwards only its fixed allowlist (`API_REMOTE_FORWARDED_EVENTS`) over the single
+ * forwarded Remote event source, and a plugin cannot register a second one, so the board
+ * never receives these notifications and polls instead. The bus stays because the ledger
+ * writers already emit through it and it keeps the debounce in one place.
+ */
 export class ChangeBus {
   private readonly pending = new Map<string, SuperagentChange>()
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -31,58 +35,4 @@ export class ChangeBus {
     this.timer = undefined
     this.pending.clear()
   }
-}
-
-class EventQueue {
-  private readonly items: TypertRemoteEventDispatch[] = []
-  private wake: (() => void) | undefined
-
-  push(item: TypertRemoteEventDispatch): void {
-    this.items.push(item)
-    this.wake?.()
-    this.wake = undefined
-  }
-
-  async *drain(signal: AbortSignal): AsyncGenerator<TypertRemoteEventDispatch> {
-    while (!signal.aborted) {
-      if (this.items.length === 0) {
-        await new Promise<void>(resolve => {
-          this.wake = resolve
-          signal.addEventListener('abort', () => resolve(), { once: true })
-        })
-      }
-      while (this.items.length > 0) {
-        const next = this.items.shift()
-        if (next) yield next
-      }
-    }
-  }
-}
-
-/**
- * Bridges the host change event to the native Remote Event channel. It is registered as the
- * sole forwarded-event source; when another plugin already owns that channel the caller keeps
- * polling, so this function never takes over or fails the plugin.
- */
-export function remoteEventSource(ctx: Context): TypertRemoteEventSource {
-  return signal => {
-    const queue = new EventQueue()
-    const off = ctx.on('superagent/changed', change => {
-      queue.push({ event: 'superagent/changed', args: [change] })
-    })
-    const stream = queue.drain(signal)
-    return {
-      async *[Symbol.asyncIterator]() {
-        try {
-          yield* stream
-        } finally {
-          off()
-        }
-      },
-    }
-  }
-}
-
-export function hostHome(): string {
-  return homedir()
 }

@@ -13,7 +13,6 @@ import type {} from '@deepseek-ai/dsh-client-ui-tool/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { Bot } from 'lucide-react'
 import contribution from 'dsh-workbench-superagent/remote'
-import type { SuperagentChange } from '../shared/events.js'
 import { SuperagentBoard } from './BoardPanel.js'
 import { SuperagentHome } from './Home.js'
 import { SuperagentStore } from './store.js'
@@ -44,19 +43,10 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.remote.$mount(contribution), 'superagent: generated Remote contribution')
   ctx.inject(['remote', 'remote.superagent', 'slots', 'configForms', 'layout', 'workspaces', 'sessions', 'uiWorkspace'], scoped => {
     const store = new SuperagentStore(scoped.remote.superagent)
-    // The generated `$on` forwards host events over the Remote event stream; if the
-    // channel is unavailable the board keeps a 2s polling fallback.
-    scoped.effect(() => {
-      try {
-        const off = scoped.remote.$on('superagent/changed', (change: SuperagentChange) => store.applyChange(change))
-        store.setRealtime('live')
-        return off
-      } catch (error) {
-        console.debug('superagent: realtime subscription unavailable', { error: String(error) })
-        store.setRealtime('polling')
-        return () => undefined
-      }
-    }, 'superagent: realtime change subscription')
+    // DSH 的 forwarded Remote event 只转发宿主固定白名单（API_REMOTE_FORWARDED_EVENTS），
+    // 插件声明的事件不会被转发，`$on` 收不到任何东西。不建立订阅：状态点直接标 polling，
+    // 看板按页面可见性 2 秒轮询（code/docs/modules/superagent.md 11.1）。
+    store.setRealtime('polling')
 
     let boardOpener: ((sessionId: string) => void) | undefined
     let closeBoardFor: ((sessionId: string) => boolean) | undefined
