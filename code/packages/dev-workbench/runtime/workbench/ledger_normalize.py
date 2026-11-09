@@ -5,15 +5,16 @@
 """
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from .entity_registry import get_entity
-from .io import WriteError, atomic_write_text
-from .ledger_io import _dump_yaml, _load_ledger, _verify_written
-from .lock import write_lock
+from .io import WriteError, atomic_write_text, load_data
+from .ledger_io import _verify_written, _load_ledger, dump_ledger_text, header_comment_block
+from .lock import _project_for, write_lock
 
 
 def ledger_line_stats(path: Path) -> dict[str, int]:
@@ -74,7 +75,7 @@ def normalize_ledger(project: Path | str, entity: str, *, actor: str = "agent:ds
     before = ledger_line_stats(path)
     text_before = path.read_text(encoding="utf-8")
     data = _load_ledger(path, spec.yaml_key)
-    text_after = _dump_yaml(data)
+    text_after = dump_ledger_text(data, text_before)
     changed = text_after != text_before
     if changed:
         # 归一化只允许改文本形态，不允许改语义：先把产物重新 parse 一遍比对，
@@ -112,4 +113,75 @@ def normalize_ledger(project: Path | str, entity: str, *, actor: str = "agent:ds
         "before": before,
         "after": after,
         "unchangedRatio": round(unchanged, 4),
+    }
+
+
+def _line_delta(before: list[str], after: list[str]) -> tuple[int, int]:
+    """行级差异（重复行按出现次数计）：返回 (+added, -removed)。"""
+
+    before_counts, after_counts = Counter(before), Counter(after)
+    return sum((after_counts - before_counts).values()), sum((before_counts - after_counts).values())
+
+
+def normalize_file(path: Path | str, *, write: bool = False) -> dict[str, Any]:
+    """按文件路径归一化台账，默认 dry-run（不落盘、不追加 changes、不改 revision）。
+
+    只做 YAML 文本重排：保留文件头注释块，中间注释会被丢弃（``dump_ledger_text``）。
+    ``--write`` 时先校验产物语义不变再原子写入；写前若找到 TEST_PROJECT.yaml 就复用项目写锁。
+    """
+
+    target = Path(path).resolve()
+    if not target.is_file():
+        raise WriteError("NOT_FOUND", f"台账不存在：{target}", {"path": str(target)})
+    if target.suffix.lower() not in {".yaml", ".yml"}:
+        raise WriteError("VALIDATION", "只允许归一化 .yaml/.yml 台账", {"path": str(target)})
+    try:
+        text_before = target.read_text(encoding="utf-8")
+    except OSError as error:
+        raise WriteError("VALIDATION", f"台账无法读取：{error}", {"path": str(target)}) from error
+    try:
+        data = load_data(target, None)
+    except ValueError as error:
+        raise WriteError("VALIDATION", f"台账无法解析：{target}", {"path": str(target), "reason": str(error)}) from None
+    if not isinstance(data, dict):
+        raise WriteError("VALIDATION", "台账顶层必须是映射", {"path": str(target)})
+    text_after = dump_ledger_text(data, text_before)
+    changed = text_after != text_before
+    before_lines = text_before.splitlines()
+    after_lines = text_after.splitlines()
+    added, removed = _line_delta(before_lines, after_lines)
+    header_comments = sum(1 for line in header_comment_block(text_before).splitlines() if line.lstrip().startswith("#"))
+    comments_before = sum(1 for line in before_lines if line.lstrip().startswith("#"))
+    comments_after = sum(1 for line in after_lines if line.lstrip().startswith("#"))
+    written = False
+    if write and changed:
+        # 只允许改文本形态：先重新 parse 产物，语义变了就拒绝写入。
+        try:
+            reparsed = yaml.safe_load(text_after)
+        except yaml.YAMLError as error:
+            raise WriteError("VALIDATION", f"归一化产物不可解析，已拒绝写入：{error}", {"path": str(target)}) from None
+        if reparsed != data:
+            raise WriteError("VALIDATION", "归一化会改变数据语义，已拒绝写入", {"path": str(target)})
+        project_path = _project_for(target)
+        if project_path is not None:
+            with write_lock(project_path):
+                atomic_write_text(target, text_after)
+                _verify_written(target, data)
+        else:
+            atomic_write_text(target, text_after)
+            _verify_written(target, data)
+        written = True
+    return {
+        "ok": True,
+        "path": str(target),
+        "write": bool(write),
+        "written": written,
+        "changed": changed,
+        "before": {"lines": len(before_lines), "comments": comments_before},
+        "after": {"lines": len(after_lines), "comments": comments_after},
+        "added": added,
+        "removed": removed,
+        "keptCommentLines": header_comments,
+        # 按实际产物算：没变化时一行都没丢；块标量里以 # 开头的正文行不算注释丢失。
+        "droppedCommentLines": max(0, comments_before - comments_after),
     }

@@ -28,6 +28,46 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def header_comment_block(text: str | None) -> str:
+    """取文件开头连续的 ``#`` 注释块（中间的 ``#`` 行不打散，末尾空行去掉）。
+
+    只认「第一行就是注释」的块；一旦遇到第一条非注释、非空行就停止。因此台账
+    中间节的注释（例如 requirements.yaml 里 ``changes:`` 之前那段）不在保留范围，
+    这是有意的：给中间注释找锚点等于重写整份文件，收益不够。
+    """
+
+    if not text:
+        return ""
+    lines = text.splitlines()
+    if not lines or not lines[0].lstrip().startswith("#"):
+        return ""
+    block: list[str] = []
+    for line in lines:
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            block.append(line.rstrip())
+            continue
+        if not stripped:
+            block.append("")
+            continue
+        break
+    while block and not block[-1].strip():
+        block.pop()
+    return "\n".join(block)
+
+
+def dump_ledger_text(data: Any, original: str | None = None) -> str:
+    """dump 台账并把原文的文件头注释块原样回贴最前面。
+
+    非头部注释不保留（``_dump_yaml`` 是整个 dict 重排），调用方不要把它当成
+    「保留全部注释」。``original`` 为空时行为与 ``_dump_yaml`` 一致。
+    """
+
+    rendered = _dump_yaml(data)
+    header = header_comment_block(original)
+    return f"{header}\n\n{rendered}" if header else rendered
+
+
 def _restore(path: Path, text_before: str | None) -> None:
     try:
         if text_before is None:

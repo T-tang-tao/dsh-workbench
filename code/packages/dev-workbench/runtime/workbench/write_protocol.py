@@ -1,8 +1,9 @@
 """写入协议主管线：写台账、CAS、幂等重放与 journal 编排。
 
 对外契约不变，``workbench.writes`` 仍是唯一门面（见 :mod:`workbench.writes`）。
-``dump_yaml`` 刻意经 :func:`workbench.ledger_io._dump_yaml` 回读门面属性，保证既有
-测试对 ``monkeypatch.setattr(writes, "dump_yaml", ...)`` 的打桩仍然生效。
+台账文本经 :func:`workbench.ledger_io.dump_ledger_text` 生成；它内部的 ``_dump_yaml``
+仍回读 ``writes`` 门面属性，保证既有测试对 ``monkeypatch.setattr(writes, "dump_yaml", ...)``
+的打桩仍然生效。
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from .lock import _project_for, write_lock
 from .entity_registry import entity_for_key, get_entity
 
 from .ledger_io import (
-    _dump_yaml,
+    dump_ledger_text,
     _load_ledger,
     _match_row,
     _restore,
@@ -186,7 +187,7 @@ def write_ledger(
         for other_key, value in (updates or {}).items():
             data[other_key] = value
         try:
-            text = _dump_yaml(data)
+            text = dump_ledger_text(data, text_before)
             atomic_write_text(target, text)
             _verify_written(target, data)
         except WriteError:

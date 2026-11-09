@@ -48,6 +48,8 @@ def parser():
     result.add_argument("--json", action="store_true")
     result.add_argument("--input", action="store_true", help="Read the operation payload as JSON from stdin; never place credentials on argv")
     result.add_argument("--actor", default="agent:dsh", help="写入者身份，落到实体 updated_by 与 journal（默认 agent:dsh）")
+    result.add_argument("--path", help="ledger-normalize 的文件路径；给了就按文件归一化，不读台账实体载荷")
+    result.add_argument("--write", action="store_true", help="ledger-normalize 的 --path 模式默认 dry-run，加 --write 才落盘")
     return result
 
 
@@ -500,6 +502,11 @@ def dispatch(args, argv):
         }, 0
     if args.operation == "workspace":
         return workspace_view(workspace), 0
+    if args.operation == "ledger-normalize" and args.path:
+        # 按文件归一化：dry-run 只报 diff 与保留注释数，--write 才落盘；不追加 changes、不改 revision。
+        from workbench.ledger_normalize import normalize_file
+
+        return normalize_file(args.path, write=bool(args.write)), 0
     if args.operation in {"create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "update-workspace-config"}:
         from dev_workbench import projects
         return getattr(projects, args.operation.replace("-", "_"))(workspace, payload), 0

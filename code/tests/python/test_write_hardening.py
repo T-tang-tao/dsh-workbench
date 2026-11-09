@@ -109,20 +109,100 @@ def test_stale_temp_files_are_cleaned_on_next_write(project):
     assert fresh.exists(), "新鲜临时文件可能是并发写入，不能误删"
 
 
-def test_normalize_ledger_drops_comments_and_is_idempotent(project):
+def test_normalize_ledger_keeps_header_comments_and_is_idempotent(project):
     path = project / "docs/requirements.yaml"
     text = path.read_text(encoding="utf-8")
-    path.write_text("# 台账说明：本文件由工作台维护\n# 第二条注释\n" + text, encoding="utf-8")
+    header = "# 台账说明：本文件由工作台维护\n# 第二条注释\n"
+    path.write_text(header + text, encoding="utf-8")
 
     first = writes.normalize_ledger(project, "requirement")
     assert first["ok"] is True
     assert first["changed"] is True
     assert first["before"]["comments"] == 2
-    assert first["after"]["comments"] == 0
+    # 文件头注释块按契约保留；归一化只改文本形态，不改语义。
+    assert first["after"]["comments"] == 2
+    normalized = path.read_text(encoding="utf-8")
+    assert normalized.startswith(header)
+    assert yaml.safe_load(normalized) == yaml.safe_load(text)
 
     second = writes.normalize_ledger(project, "requirement")
     assert second["changed"] is False
     assert yaml.safe_load(path.read_text(encoding="utf-8")) == yaml.safe_load(text)
+
+
+def test_entity_patch_keeps_header_comment_block(project):
+    path = project / "docs/requirements.yaml"
+    header = "# 文件头说明：本文件由工作台维护\n# 第二行：不要丢\n"
+    path.write_text(header + path.read_text(encoding="utf-8"), encoding="utf-8")
+
+    result = writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002", changes={"title": "登出（改）"}, expected_revision=0)
+
+    assert result["ok"] is True
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith(header)
+    data = yaml.safe_load(text)
+    assert data["requirements"][0]["title"] == "登出（改）"
+    # 写工具只改目标行；changes 按既有协议追加一条审计记录。
+    assert len(data["changes"]) == 1
+    assert data["changes"][0]["action"] == "updated"
+
+
+def test_normalize_file_dry_run_then_write(tmp_path):
+    from workbench.ledger_normalize import normalize_file
+
+    target = tmp_path / "ledger.yaml"
+    text = (
+        "# 头一\n"
+        "# 头二\n"
+        "\n"
+        "requirements:\n"
+        "  - requirement_id: A\n"
+        '    title: "标题"\n'
+        "    status: draft\n"
+        "\n"
+        "# 中间注释：归一化会丢弃\n"
+        "changes: []\n"
+    )
+    target.write_text(text, encoding="utf-8")
+
+    dry = normalize_file(target)
+    assert dry["ok"] is True
+    assert dry["write"] is False
+    assert dry["written"] is False
+    assert dry["changed"] is True
+    assert dry["keptCommentLines"] == 2
+    assert dry["droppedCommentLines"] == 1
+    assert dry["added"] > 0 and dry["removed"] > 0
+    assert target.read_text(encoding="utf-8") == text, "dry-run 不得落盘"
+
+    done = normalize_file(target, write=True)
+    assert done["written"] is True
+    after = target.read_text(encoding="utf-8")
+    assert after.startswith("# 头一\n# 头二\n")
+    assert "# 中间注释" not in after
+    assert yaml.safe_load(after) == yaml.safe_load(text), "归一化不得改变数据语义"
+
+    again = normalize_file(target)
+    assert again["changed"] is False
+
+
+def test_normalize_file_reports_no_dropped_comments_when_unchanged(tmp_path):
+    from workbench.ledger_normalize import normalize_file
+
+    target = tmp_path / "ledger.yaml"
+    # 已归一化的文件：块标量正文里以 # 开头的行会被统计成「注释行」，但它不是注释。
+    text = wio.dump_yaml({
+        "proposals": [{"proposal_id": "P-1", "title": "提案", "description": "# 正文里的井号\n第二行\n"}],
+    })
+    target.write_text(text, encoding="utf-8")
+
+    dry = normalize_file(target)
+
+    assert dry["changed"] is False
+    assert dry["written"] is False
+    assert dry["before"]["comments"] > 0
+    assert dry["droppedCommentLines"] == 0
+    assert target.read_text(encoding="utf-8") == text
 
 
 def test_journal_rotates_and_remains_readable(project, monkeypatch):

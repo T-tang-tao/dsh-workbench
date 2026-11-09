@@ -75,6 +75,7 @@ from .ledger_normalize import (  # noqa: F401
     _comment_lines,
     ledger_line_stats,
     normalization_warnings,
+    normalize_file,
     normalize_ledger,
 )
 from .write_protocol import (  # noqa: F401
