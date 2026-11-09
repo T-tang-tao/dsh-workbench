@@ -256,6 +256,16 @@ describe('test engineer module content', () => {
     expect(assetSection).toContain('需求文档、表格与截图')
     expect(store.getSnapshot().filters.projectId).toBe('demo')
   })
+  it('gives the shared-asset archive page an entry from the overview', async () => {
+    const { props } = await fixture()
+    const html = renderToStaticMarkup(React.createElement(ProjectLifecycle, props))
+    // 共同资产（`assets`）是 hidden 档案页：全项目只有产品生命线这一处能进入，
+    // 缺了它页面就永远打不开，87db6bb 修的状态标签也只能靠单测覆盖。
+    const blocks = html.match(/<(?:div|button) class="twb-metric[^"]*"[^>]*>[\s\S]*?<\/p><\/(?:div|button)>/g) || []
+    const block = blocks.find(item => item.includes('<span>共同资产</span>')) || ''
+    expect(block).toContain('twb-metric-button')
+    expect(block).toContain('模块矩阵与关联断链')
+  })
   it('guides an empty requirement ledger instead of printing a zero on the entry', async () => {
     const { store, props } = await fixture()
     const current = store.getSnapshot().assets!

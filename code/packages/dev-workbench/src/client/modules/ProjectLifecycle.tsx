@@ -194,6 +194,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
         <Metric label="产品文档" value={documentCount === undefined ? <Unknown title="项目文档暂不可用" /> : documentCount} note={documentCount === undefined ? '暂不可用' : `${documentCount} 篇文档`} tone={metricTone(documentCount, 'blue')} onClick={() => navigate('docs')} />
         <Metric label="需求列表" value={requirementValue} note={requirementNote} tone={metricTone(hasDrafts ? requirementLedger : requirementCount, 'purple')} onClick={() => navigate('requirements')} />
         <Metric label="项目资料" value="查看" note="需求文档、表格与截图" tone="gray" onClick={() => navigate('files')} />
+        <Metric label="共同资产" value="查看" note="模块矩阵与关联断链" tone="gray" onClick={() => navigate('assets')} />
       </div>
     </Card>
   </div>
