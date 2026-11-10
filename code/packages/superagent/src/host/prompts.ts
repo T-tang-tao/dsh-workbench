@@ -4,10 +4,27 @@
  * Keeping the wording in one module makes the contract auditable: the service
  * only assembles facts (plan, prior reports, review findings) and this module
  * decides how those facts are presented to the model.
+ *
+ * 分层与预算的真相源是 `code/docs/prompt-contract.md`；验收契约段的 check 名与
+ * 口径来自 `eval.ts` 的 `CHECK_CONTRACTS`，本文件只负责「哪些阶段列哪几条」，
+ * 不另抄一份中文清单（`tests/promptContract.test.ts` 会检查）。
  */
 import type { StageName } from '../shared/api.ts'
 import { stageLabel } from './context.ts'
-import type { TicketRecord } from './schema.ts'
+import { CHECK_CONTRACTS, CHECK_NAMES, type CheckContract, type CheckName } from './eval.ts'
+import type { ReportRecord, TicketRecord } from './schema.ts'
+
+/** 提示词长度上限（字符），与 `code/docs/prompt-contract.md` 第 4 节一致。 */
+export const PROMPT_BUDGETS = {
+  /** 单份派发提示 */
+  dispatch: 12000,
+  /** 最近汇报块 */
+  priorReport: 1500,
+  /** 阶段规则单段 */
+  stageRule: 400,
+  /** 主控提示词 */
+  orchestrator: 1200,
+} as const
 
 export const STAGE_INSTRUCTIONS: Record<StageName, string> = {
   analysis: '分析问题与现状，确认目标、范围、风险和建议阶段；本阶段不落盘需求或方案，结论写进汇报，供建单/续接使用。',
@@ -41,6 +58,183 @@ export function rolePrompt(): string {
   ].join('\n')
 }
 
+/**
+ * 阶段 → 会被该阶段判定的 check（`eval.ts` 的 check 名）。这是全仓唯一一张映射表：
+ * 并集必须等于 `CHECK_CONTRACTS`，每个阶段至少一条，由单测断言。
+ */
+export const STAGE_CHECKS: Record<StageName, readonly CheckName[]> = {
+  analysis: [
+    CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.unresolved,
+    CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
+  ],
+  requirements: [
+    CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
+    CHECK_NAMES.unresolved, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
+    CHECK_NAMES.requirementReview,
+  ],
+  design: [
+    CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
+    CHECK_NAMES.unresolved, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
+  ],
+  development: [
+    CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
+    CHECK_NAMES.unresolved, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
+    CHECK_NAMES.formalTest, CHECK_NAMES.codeReview, CHECK_NAMES.codeReviewCommit,
+  ],
+  testing: [
+    CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
+    CHECK_NAMES.unresolved, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
+    CHECK_NAMES.formalTest, CHECK_NAMES.codeReview, CHECK_NAMES.codeReviewCommit,
+  ],
+  delivery: [
+    CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
+    CHECK_NAMES.unresolved, CHECK_NAMES.stageSequence, CHECK_NAMES.approvals, CHECK_NAMES.session,
+    CHECK_NAMES.policyVersion, CHECK_NAMES.integrationReview, CHECK_NAMES.integrationCoverage,
+    CHECK_NAMES.integrationCommit,
+  ],
+}
+
+/** 全部 check 名，来自 `eval.ts` 的契约表。 */
+export function allCheckNames(): string[] {
+  return CHECK_CONTRACTS.map(item => item.name)
+}
+
+/** 某阶段会被判定的 check 契约，按 `STAGE_CHECKS` 顺序。 */
+export function stageCheckContracts(stage: StageName): CheckContract[] {
+  const byName = new Map(CHECK_CONTRACTS.map(item => [item.name, item]))
+  return STAGE_CHECKS[stage].map(name => byName.get(name)).filter((item): item is CheckContract => Boolean(item))
+}
+
+/** 验收契约段：只列本阶段会被判定的 check，口径由 `eval.ts` 定义。 */
+export function acceptanceContractBlock(stage: StageName): string {
+  const contracts = stageCheckContracts(stage)
+  if (contracts.length === 0) return ''
+  return [
+    '验收契约（本阶段会被判定的机检项，名字即 Eval check 名；每条都要在 evidence 里留可核查证据）：',
+    ...contracts.map(item => `- ${item.name}：${item.rule}`),
+  ].join('\n')
+}
+
+const normalize = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * 原文定位器：归一化串只用来**比较**，比较完还要回到原文摘除。
+ * 直接把归一化串用于输出，多行指令会被压成一行——排版也是提示词的内容。
+ * 把正文里的空白折叠成 `\s+`，就能在空白布局不同的原文里匹配到同一段。
+ */
+const loosePattern = (text: string): RegExp | undefined => {
+  const parts = normalize(text).split(' ')
+  if (parts.length === 0 || !parts[0]) return undefined
+  return new RegExp(parts.map(escapeRegExp).join('\\s+'), 'g')
+}
+
+/** 从原文里摘掉与给定正文相同的那一段；其余行的缩进保留，行尾空白与三个以上连续空行会被规整。 */
+const stripBody = (text: string, body: string): string => {
+  const pattern = loosePattern(body)
+  if (!pattern) return text
+  return text.replace(pattern, '').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+const clip = (text: string, limit: number): string => (text.length <= limit ? text : `${text.slice(0, Math.max(0, limit - 1))}…`)
+
+/** 单测报表用：块名 + 实际字符 + 上限，三者一起出现。 */
+export function describePromptBudget(name: string, actual: number, limit: number): string {
+  return `${name}：${actual}/${limit} 字符${actual > limit ? '（超限）' : '（上限内）'}`
+}
+
+/** 动态段（来源、已导入历史）只放摘要：正文留在台账与 `prompt.md`，这里最多 300 字符。 */
+export const DYNAMIC_SUMMARY_LIMIT = 300
+
+const SUMMARY_MARKER = '…（完整内容见台账与 prompt.md）'
+
+/**
+ * 动态段摘要：先摘掉与「目标」重复的正文，再按上限截断。
+ * 「目标」「本阶段指令」「已导入历史」三处各贴一遍正文是本次要根治的问题。
+ */
+export function summarizeDynamic(text: string, goal: string): string {
+  const value = (text ?? '').trim()
+  if (!value) return value
+  const target = normalize(goal)
+  const stripped = target.length >= 200 && normalize(value).includes(target) ? stripBody(value, goal) : value
+  if (stripped.length <= DYNAMIC_SUMMARY_LIMIT) return stripped
+  return `${stripped.slice(0, Math.max(0, DYNAMIC_SUMMARY_LIMIT - SUMMARY_MARKER.length))}${SUMMARY_MARKER}`
+}
+
+/**
+ * 最近汇报块：只保留最后 1 条非 progress 汇报 + 各验收标准的最新结论，超预算时截断。
+ * 完整汇报在 Ticket 与 `prompt.md` 里查，不必在每次派发时重贴。
+ */
+export function formatPriorBlock(
+  reports: readonly ReportRecord[],
+  acceptance: readonly { acId: string }[],
+): string {
+  const usable = reports.filter(item => item.state !== 'progress')
+  if (usable.length === 0) return '- 无'
+  const latest = usable[usable.length - 1]
+  const lines = [`- ${latest.createdAt} ${latest.state}：${clip(latest.summary, 900)}`]
+  const conclusions: string[] = []
+  for (const item of acceptance) {
+    for (let index = usable.length - 1; index >= 0; index -= 1) {
+      const evidence = usable[index].evidence.find(entry => entry.acId === item.acId)
+      if (!evidence) continue
+      conclusions.push(`  - ${item.acId}：${evidence.kind} ${clip(evidence.locator, 120)}${evidence.note ? `（${clip(evidence.note, 120)}）` : ''}`)
+      break
+    }
+  }
+  if (conclusions.length > 0) lines.push('  各验收标准的最新证据：', ...conclusions)
+  const text = lines.join('\n')
+  return text.length <= PROMPT_BUDGETS.priorReport
+    ? text
+    : `${text.slice(0, PROMPT_BUDGETS.priorReport - 40)}…（已截断，完整汇报见 Ticket 与 prompt.md）`
+}
+
+/**
+ * 「目标」与「本阶段指令」重复时只留一份：指令等于目标时置空，目标整段出现在指令里时摘掉。
+ * 判定用归一化串，摘除与返回都基于原文，保留多行排版。
+ */
+export function dedupeInstruction(goal: string, instruction: string): string {
+  const current = (instruction ?? '').trim()
+  if (!current) return ''
+  const target = normalize(goal)
+  if (!target) return current
+  const candidate = normalize(current)
+  if (candidate === target) return ''
+  if (target.length >= 200 && candidate.includes(target)) {
+    const rest = stripBody(current, goal)
+    return rest.length > 0 ? rest : ''
+  }
+  if (candidate.length >= 200 && target.includes(candidate)) return ''
+  return current
+}
+
+/**
+ * 去重检查：提示里不允许出现两段完全相同且总长 ≥ minLength 的文本。
+ * 按 40 字符探针索引后再向前扩展到实际匹配长度，能抓到跨行拼起来的重复块
+ * （「目标 vs 本阶段指令」曾重复 2,229 字符），也不会漏掉单行内的长重复。
+ */
+export function assertNoDuplicateBlocks(text: string, minLength = 200): void {
+  const probe = Math.min(40, minLength)
+  const seen = new Map<string, number>()
+  for (let index = 0; index + probe <= text.length; index += 1) {
+    const key = text.slice(index, index + probe)
+    const first = seen.get(key)
+    if (first === undefined) {
+      seen.set(key, index)
+      continue
+    }
+    if (index - first < probe) continue
+    let size = probe
+    while (index + size < text.length && text[first + size] === text[index + size]) size += 1
+    // 越过段落里周期性的重复短语（同一段把同一句话写很多遍）只在长度过关时才报。
+    if (size >= minLength) {
+      const excerpt = clip(text.slice(index, index + Math.min(size, 80)), 160)
+      throw new Error(`提示词出现重复段落（${size} 字符，偏移 ${first} 与 ${index}）：${excerpt}`)
+    }
+  }
+}
+
 export interface WorkerPromptFacts {
   ticket: TicketRecord
   agentName: string
@@ -58,6 +252,18 @@ export interface WorkerPromptFacts {
   teamRules?: string
 }
 
+/** 「标题 + 正文」块：正文为空时整段不出现，绝不留一个空壳标题。 */
+const titledBlock = (title: string, body: string | undefined): string => {
+  const value = (body ?? '').trim()
+  return value ? `${title}：\n${value}` : ''
+}
+
+/** 单行「标题：值」：值为空时给一句兜底，不留半截标题。 */
+const titledLine = (title: string, value: string | undefined, fallback: string): string => {
+  const text = (value ?? '').trim()
+  return `${title}：${text || fallback}`
+}
+
 /** Full assignment prompt. Facts are assembled by the service; wording lives here. */
 export function buildWorkerPrompt(facts: WorkerPromptFacts): string {
   const { ticket, agentName, permission, instruction, stagePlan, origin, imported, prior, reviewBlock, repairBlock, mode, teamRules } = facts
@@ -66,21 +272,26 @@ export function buildWorkerPrompt(facts: WorkerPromptFacts): string {
     .map(item => `  {"acId":"${item.acId}","kind":"file|command|report|test|run","locator":"...","note":"..."}`)
     .join(',\n')
   const stageRule = STAGE_INSTRUCTIONS[ticket.stage] ?? '按本阶段指令完成工作。'
+  const current = dedupeInstruction(ticket.goal, instruction)
+  // 摘空后只剩标题会留下一个空壳段落，宁可整段不出现。
+  const importedSummary = summarizeDynamic(imported, ticket.goal)
+  const contract = acceptanceContractBlock(ticket.stage)
   const retry = mode ? `\n这是同一 Ticket 的重试（${mode}），Ticket、Assignment 与阶段都不变，请接着未完成的部分继续。` : ''
   return [
     `你是开发工作台的专业执行 Agent「${agentName}」。`,
     `Ticket：${ticket.ticketId}`,
-    `目标：${ticket.goal}`,
+    titledLine('目标', ticket.goal, '未填写（按 Ticket 与阶段规则推进）'),
     `当前阶段：${stageLabel(ticket.stage)}（${ticket.stage}）`,
-    `宿主授予的权限预设：${permission}。`,
-    `流程：${ticket.stages.map(item => stageLabel(item.name)).join(' → ')}`,
-    `本阶段指令：${instruction}`,
-    `本阶段计划：\n${stagePlan}`,
-    origin,
-    `已导入的历史上下文：\n${imported}`,
-    `最近汇报：\n${prior}`,
-    `验收标准：\n${acceptance}`,
-    stageRule,
+    titledLine('宿主授予的权限预设', permission && `${permission}。`, '未指定。'),
+    titledLine('流程', ticket.stages.map(item => stageLabel(item.name)).join(' → '), '未排期'),
+    current ? `本阶段指令：${current}` : '本阶段指令：未单独给出，按「目标」执行本阶段标准动作。',
+    titledBlock('本阶段计划', stagePlan),
+    summarizeDynamic(origin, ticket.goal),
+    importedSummary ? `已导入的历史上下文：\n${importedSummary}` : '',
+    titledBlock('最近汇报', prior),
+    titledBlock('验收标准', acceptance),
+    `本阶段规则：${stageRule}`,
+    contract,
     teamRules || '',
     reviewBlock,
     repairBlock,
@@ -91,5 +302,5 @@ export function buildWorkerPrompt(facts: WorkerPromptFacts): string {
     'unresolved 只填写会阻塞本次交付的问题；环境限制、范围外事项、测试留待正式 run 等非阻塞说明写进 summary，不要放进 unresolved。',
     '只有真正完成、且每个验收项都有可核查证据时才能用 state="ready"；需求/方案阶段必须用 artifacts 指向真实落盘资产。',
     retry,
-  ].join('\n')
+  ].filter(line => line !== '').join('\n')
 }

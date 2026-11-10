@@ -18,7 +18,7 @@ import { boardStats, stageProgress } from './board.ts'
 import { contextOf, importedStagesFor, mergeImportedStages, nextActionFor, originSummary, shortHash, stageAfterImported, stageLabel, STAGE_LABELS, STAGE_ROLES } from './context.ts'
 import { buildTaskWorkflow } from './workflow.ts'
 import { EffectQueue } from './effects.ts'
-import { buildWorkerPrompt, ORCHESTRATOR_PROMPT, rolePrompt } from './prompts.ts'
+import { buildWorkerPrompt, formatPriorBlock, ORCHESTRATOR_PROMPT, rolePrompt } from './prompts.ts'
 import { countActiveWorkers, endStaleAssignments } from './recovery.ts'
 import {
   activeReviewTarget, applyReviewPolicy, currentStep, nextPendingStep, normalizePlan, reviewDispatchGate, reviewFindingsBrief, reviewOutcome, reviewRetries, repeatedFindings, REVIEW_INSTRUCTION, stageSteps,
@@ -2313,11 +2313,7 @@ export class SuperagentService {
     const imported = (ticket.importedStages ?? []).length > 0
       ? (ticket.importedStages ?? []).map(item => `- ${stageLabel(item.stage)}：${item.source.kind} ${item.source.id}（${item.source.title}）${item.summary ? `｜${item.summary}` : ''}`).join('\n')
       : '- 无（从当前任务开始）'
-    const prior = this.store.reports(ticket.ticketId)
-      .filter(item => item.state !== 'progress')
-      .slice(-2)
-      .map(item => `- ${item.createdAt} ${item.state}：${item.summary}`)
-      .join('\n') || '- 无'
+    const prior = formatPriorBlock(this.store.reports(ticket.ticketId), ticket.acceptance)
     const origin = ticket.origin
       ? `来源：${ticket.origin.kind} ${ticket.origin.id}｜${ticket.origin.title}\n来源摘要：${ticket.origin.summary ?? '无'}`
       : '来源：用户对话'

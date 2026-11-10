@@ -35,6 +35,58 @@ const TEST_CLAIM = /测试|用例|回归|正式运行|test/i
 const RUN_LOCATOR = /^run:([A-Za-z0-9._-]+)$/
 
 /**
+ * 一条机检的对外契约：名字必须与 `evaluate()` 里 `add()` 的名字逐字相同，
+ * 口径写成可判形式（谁等于谁、哪个字段必须为真），供 Worker 提示词派生。
+ * 这里是 check 清单的唯一来源：新增/改名 check 必须同批改这张表，否则
+ * `tests/promptContract.test.ts` 会红。
+ */
+export interface CheckContract {
+  name: string
+  rule: string
+}
+
+/** check 名的常量表：其他模块（如 `prompts.ts` 的阶段映射）只引用这里，不重写字符串。 */
+export const CHECK_NAMES = {
+  reportReady: 'report-ready',
+  assignmentMatch: 'assignment-match',
+  acceptanceEvidence: 'acceptance-evidence',
+  deliverables: 'deliverables',
+  unresolved: 'unresolved',
+  stageSequence: 'stage-sequence',
+  approvals: 'approvals',
+  session: 'session',
+  policyVersion: 'policy-version',
+  formalTest: 'formal-test',
+  requirementReview: 'requirement-review',
+  codeReview: 'code-review',
+  codeReviewCommit: 'code-review-commit',
+  integrationReview: 'integration-review',
+  integrationCoverage: 'integration-coverage',
+  integrationCommit: 'integration-commit',
+} as const
+
+export type CheckName = (typeof CHECK_NAMES)[keyof typeof CHECK_NAMES]
+
+export const CHECK_CONTRACTS: readonly CheckContract[] = [
+  { name: CHECK_NAMES.reportReady, rule: '汇报的 state 必须是 ready。' },
+  { name: CHECK_NAMES.assignmentMatch, rule: '汇报的 assignmentId 必须等于当前 Assignment 的 assignmentId。' },
+  { name: CHECK_NAMES.acceptanceEvidence, rule: '每条验收标准都要在 evidence 里有同 acId 的条目；审核步骤改看审核结论。' },
+  { name: CHECK_NAMES.deliverables, rule: 'requirements/design/development/testing/delivery 阶段 deliverables 不得为空；requirements 阶段还要有 kind="requirement"、design 阶段还要有 kind="proposal" 的 artifact。' },
+  { name: CHECK_NAMES.unresolved, rule: 'unresolved 必须是空数组；非阻塞说明写进 summary。' },
+  { name: CHECK_NAMES.stageSequence, rule: 'delivery 阶段除 delivery 外所有阶段的 status 必须是 PASSED 或 SKIPPED。' },
+  { name: CHECK_NAMES.approvals, rule: '不得存在待审批事项。' },
+  { name: CHECK_NAMES.session, rule: 'Session 记录缺失时不判失败；存在时 status 必须是 RUNNING 或 SUCCEEDED。' },
+  { name: CHECK_NAMES.policyVersion, rule: 'Eval 记录的 policyVersion 必须等于当前预期策略版本。' },
+  { name: CHECK_NAMES.formalTest, rule: 'testing 阶段或声明 test 类证据时，证据 locator 必须是 run:<taskId>，且该 run 的 archiveComplete 与 effectivePass 都为真。' },
+  { name: CHECK_NAMES.requirementReview, rule: '仅当策略要求需求审核（requiredReviews 含 requirement）时判定：最近一次 requirement 审核的 result 必须是 PASS，且 artifactId 等于本次交付的需求资产 ID。' },
+  { name: CHECK_NAMES.codeReview, rule: '仅当策略要求代码审核（requiredReviews 含 code）时判定：最近一次 code 审核的 result 必须是 PASS，且 findings 里没有 BLOCKER/CRITICAL/MAJOR。' },
+  { name: CHECK_NAMES.codeReviewCommit, rule: '仅当策略要求代码审核时判定：代码审核的 commit 必须等于当前仓库 HEAD。' },
+  { name: CHECK_NAMES.integrationReview, rule: '仅当策略要求交付汇总审核（requiredReviews 含 integration）时判定：最近一次 integration 审核的 result 必须是 PASS，且 findings 里没有 BLOCKER/CRITICAL/MAJOR。' },
+  { name: CHECK_NAMES.integrationCoverage, rule: '仅当策略要求交付汇总审核时判定：汇总审核 coverage 里每条验收标准的 status 必须是 covered。' },
+  { name: CHECK_NAMES.integrationCommit, rule: '仅当策略要求交付汇总审核时判定：汇总审核的 commit 必须等于当前仓库 HEAD。' },
+]
+
+/**
  * Deterministic acceptance gate. It never trusts the worker's own claim: every
  * acceptance item needs evidence, deliverables are required for build stages,
  * and a formal-test claim needs a real workbench run that passed.
