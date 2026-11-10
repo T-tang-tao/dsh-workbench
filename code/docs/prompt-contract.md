@@ -11,7 +11,7 @@ audience: 维护者与 AI coding agents
 
 ## 定位
 
-本文件是**提示词的结构、预算与可测性**的唯一真相源：一个 Agent 会话里能看到的每一句话，属于哪一层、由谁生成、能不能随 Ticket 变化、超长怎么办、由什么检查保证它和机检一致。业务规则、状态机与校验口径仍以 [Workbench 规格](modules/workbench.md) 与 [SuperAgent 规格](modules/superagent.md) 为准；数据载体与字段契约以 [数据模型](data-model.md) 为准。三者不一致时停下报告，不自行择一覆盖。
+本文件是**提示词的结构、预算与可测性**的唯一真相源：一个 Agent 会话里能看到的每一句话，属于哪一层、由谁生成、能不能随 Ticket 变化、超长怎么办、由什么检查保证它和机检一致。它同时是 Workbench 与 SuperAgent **共用的跨模块规格**：两个模块的提示词都受它约束，但它不定义任何业务规则。业务规则、状态机与校验口径仍以 [Workbench 规格](modules/workbench.md) 与 [SuperAgent 规格](modules/superagent.md) 为准；数据载体与字段契约以 [数据模型](data-model.md) 为准。三者不一致时停下报告，不自行择一覆盖。
 
 ## 1. 分层
 
@@ -27,11 +27,13 @@ audience: 维护者与 AI coding agents
 
 ## 2. 验收契约必须出现在 Worker 提示词里
 
-判定门实现是 `code/packages/superagent/src/host/eval.ts`，其 check 名集合是本契约的枚举源（下列清单与它同源，数量随实现变化，不是口径）：`report-ready`、`assignment-match`、`acceptance-evidence`、`deliverables`、`unresolved`、`stage-sequence`、`approvals`、`session`、`policy-version`、`formal-test`、`requirement-review`、`code-review`、`code-review-commit`、`integration-review`、`integration-coverage`、`integration-commit`。
+判定门实现是 `code/packages/superagent/src/host/eval.ts`，其 `CHECK_NAMES` 是 check 名的唯一枚举源。**本文件不列举这批名字**：列一遍就多一份会漂的清单，而文档里的清单没有机检把守——只有 `promptContract.test.ts` 比对源码与常量表，它读不到本文。名字与条数以 `CHECK_NAMES` / `CHECK_CONTRACTS` 为准。
 
-- 提示词里的验收契约必须**逐条列出同名 check 及它的可执行口径**（例：`formal-test` → 测试类声明必须给出 `run:<taskId>`，且该 run 的 `archiveComplete && effectivePass` 为真；`code-review-commit` → 审核结论的 `commit` 必须等于当前 HEAD）。
-- **两侧集合必须一一对应**：新增、删除、改名 check 必须同批改提示词；提示词里出现 `eval.ts` 不存在的 check 名，或 `eval.ts` 有提示词未声明的 check，均视为缺陷。
-- 契约的内容只在 `eval.ts` 定义一处，提示词由它派生；不允许多人手工维护两份清单。
+- 提示词里的验收契约**按阶段裁剪**：只列本阶段会被判的 check，逐条写出可执行口径（例：`formal-test` → 测试类声明必须给出 `run:<taskId>`，且该 run 的 `archiveComplete && effectivePass` 为真；`code-review-commit` → 审核结论的 `commit` 必须等于当前 HEAD）。
+- 裁剪的硬判据：**各阶段映射的并集必须等于 `eval.ts` 的 check 名集合，且每个阶段映射非空**。新增、删除、改名 check 必须同批更新映射；并集多出或少于 `eval.ts` 都视为缺陷。
+- 裁剪的代价是要维护一张阶段→check 映射表，漏掉一个阶段的后果是该阶段 Worker 看不到这条判据。这个代价由上面两条断言兜住，不靠人记；没有这两条断言就不许裁剪。
+- 不做全量常驻：2026-11-09 的 11,827 字符样本里阶段指令只占 4.7%（559 字符），篇幅不是契约段撑起来的，常驻换不来信息量；而在 requirements 阶段出现「代码审核绑定 HEAD」，只会稀释注意力。
+- 映射表只在实现里维护一处（`code/packages/superagent/src/host/prompts.ts` 的 `STAGE_CHECKS`）；契约文本由 `eval.ts` 的 `CHECK_CONTRACTS` 派生。本文件不抄第二份清单，也不允许多人手工维护两份。
 
 ## 3. 去重
 
@@ -64,8 +66,8 @@ audience: 维护者与 AI coding agents
 
 | 规则 | 现状检查 | 目标检查 |
 |---|---|---|
-| 分层归属、静态段不含 Ticket 事实 | 暂无机检 | `prompts.spec.ts` 断言静态段不含动态字段名 |
-| 验收契约与 `eval.ts` 集合一致 | 暂无机检 | `prompts.spec.ts` 断言两侧 check 名集合相等 |
+| 分层归属、静态段不含 Ticket 事实 | 暂无机检 | `promptContract.test.ts` 断言静态段不含动态字段名 |
+| 验收契约按阶段裁剪且不漏 check | 暂无机检 | `promptContract.test.ts` 断言各阶段映射的并集等于 `eval.ts` 集合、每阶段非空 |
 | 派发提示无重复正文 | 暂无机检 | `assertNoDuplicateBlocks`：提示内不存在两段 ≥ 200 字符的相同文本 |
 | 四类长度预算 | 暂无机检（团队规则除外，运行时拒绝） | 单测报「块名 + 实际字符 + 上限」 |
 | 规则三选一 | 人工规格评审 | 人工项，规格变更时逐条核对 |
@@ -76,8 +78,3 @@ audience: 维护者与 AI coding agents
 - 不把规则从提示词搬到「另一个约定文件」再指望模型自己找；文件只允许减少重复，不新增第二真相源。
 - 不靠提示词拦截动作：需要在任何决策下都成立的拦截（正式测试启动、Git 写操作、越界路径）由工具层与 guard 拒绝，不由措辞劝阻。
 - 不以「模型读起来更清楚」作为改动理由；没有检查或指标的一律不改。
-
-## 8. 待确认
-
-1. 验收契约是全量常驻六个阶段，还是按阶段裁剪（推荐按阶段裁剪：requirements 阶段出现 code review 绑 HEAD 只会稀释注意力；代价是要维护一张阶段→check 映射表）。
-2. 本文件是否上升为 Workbench 与 SuperAgent 共用的跨模块规格（现挂在 `code/docs/` 顶层，两个模块都引用它）。
