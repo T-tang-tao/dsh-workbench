@@ -107,7 +107,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
     ? '尚无需求，可前往需求页创建或导入'
     : requirementCount === undefined || requirementCount === null || !assets?.summary
       ? '需求暂不可用'
-      : `基线 ${baselines} · 待评审启用 ${Math.max(requirements.length - baselines, 0)}${hasDrafts ? '（草稿不计入基线）' : ''} · 条目覆盖 ${summary?.coveredRequirementEntries ?? 0}/${summary?.requirementEntries ?? 0}`
+      : `基线 ${baselines} · 待评审启用 ${Math.max(requirements.length - baselines, 0)}${hasDrafts ? '（草稿不计入基线）' : ''} · 需求归属条目覆盖 ${summary?.coveredRequirementEntries ?? 0}/${summary?.requirementEntries ?? 0}`
   // 最近变更只取快照里已有的需求变更记录（append-only），按日期倒序取前 5 条。
   const recentChanges = [...(assets?.changes ?? [])].sort((left, right) => right.date.localeCompare(left.date)).slice(0, 5)
   const conventions = state.project?.conventions

@@ -19,6 +19,8 @@ export interface RequirementTaskInput {
   feedbackId?: string
   /** 启用模式的评审结论与依据；页面必填结论，其余可空。 */
   reviewConclusion?: 'passed' | 'conditional' | 'returned'
+  /** 需求当前状态：active 表示这是一次重新评审，不是首次启用。 */
+  requirementStatus?: string
   reviewer?: string
   reviewNotes?: string
   /** 任务通道：先由主控提问澄清再出需求草稿；consult 保持现有专业会话。 */
@@ -102,23 +104,31 @@ export function requirementTask(input: RequirementTaskInput): Pick<AgentContext,
     feedbackId: input.feedbackId,
     reviewConclusion: input.reviewConclusion,
     reviewer: input.reviewer,
+    requirementStatus: input.requirementStatus,
     reviewNotes: input.reviewNotes,
     sources: [...(input.source ? [input.source] : []), ...(input.feedbackId ? [`反馈 ${input.feedbackId}`] : [])],
   }
   if (input.mode === 'activate') {
     const conclusion = input.reviewConclusion || 'passed'
     const returned = conclusion === 'returned'
+    // 已在基线的需求点进来是重新评审：不重新启用，只保持基线或退回草稿，避免报「已 active 又去启用」。
+    const active = input.requirementStatus === 'active'
+    const conclusionLabel = conclusion === 'passed' ? '通过' : conclusion === 'conditional' ? '有条件通过' : '退回草稿'
     return {
       ...base,
       objective: returned
-        ? `记录需求 ${scope} 的评审退回结论，保持 draft 并列出补齐要求`
-        : `按工程师确认的评审结论，把需求 ${scope} 启用为基线（status: active）`,
+        ? (active ? `记录需求 ${scope} 的评审退回结论，把状态退回 draft 并列出补齐要求` : `记录需求 ${scope} 的评审退回结论，保持 draft 并列出补齐要求`)
+        : (active ? `按工程师确认的评审结论重新评审需求 ${scope}，保持 active 基线不变` : `按工程师确认的评审结论，把需求 ${scope} 启用为基线（status: active）`),
       expected: [
-        `评审结论为「${conclusion === 'passed' ? '通过' : conclusion === 'conditional' ? '有条件通过' : '退回草稿'}」，以工程师确认的结论为准，不得改写成其他结论`,
+        `评审结论为「${conclusionLabel}」，以工程师确认的结论为准，不得改写成其他结论`,
         '在目标模块 README 的评审表登记：需求 ID、评审人、日期、结论、依据、遗留项；评审人未填写时写「待确认」并提示工程师补充',
         returned
-          ? '保持 status: draft，不改正文；在 changes 追加一条 returned 记录，并把补齐要求写成待确认项与责任方'
-          : '把该需求 status 改为 active，并在 changes 追加一条 activated 记录（含结论摘要与 actor）；有条件通过时把遗留项写入待确认并标明责任方',
+          ? (active
+            ? '把该需求 status 退回 draft，不改正文；在 changes 追加一条 returned 记录，并把补齐要求写成待确认项与责任方；报告里说明覆盖率分母随之减一'
+            : '保持 status: draft，不改正文；在 changes 追加一条 returned 记录，并把补齐要求写成待确认项与责任方')
+          : (active
+            ? '保持 status: active，不改正文；在 changes 追加一条 reviewed 记录（含结论摘要与 actor）；有条件通过时把遗留项写入待确认并标明责任方'
+            : '把该需求 status 改为 active，并在 changes 追加一条 activated 记录（含结论摘要与 actor）；有条件通过时把遗留项写入待确认并标明责任方'),
         '不得修改需求正文与 AC，不得新增或删除需求，不得调整 traceability 阈值',
         `完成后运行审计与需求机检，errors 为空且 0 FAIL 才报告完成；报告修改的文件、状态变化与校验结果，提醒工程师刷新工作台资产`,
       ],

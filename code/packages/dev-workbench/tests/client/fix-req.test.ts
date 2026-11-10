@@ -8,6 +8,7 @@ import { documentDisplayTitle } from '../../src/client/modules/ProductDocs.js'
 import { RequirementForm } from '../../src/client/modules/RequirementForm.js'
 import { Feedback } from '../../src/client/modules/Feedback.js'
 import { Requirements } from '../../src/client/modules/Requirements.js'
+import { RequirementActivateDialog, submitBlockers } from '../../src/client/modules/RequirementActivateDialog.js'
 import type { ModuleProps } from '../../src/client/ui.js'
 import type { ViewFilter } from '../../src/client/store.js'
 import type { FeedbackRow, ModuleRow, RequirementRow } from '../../src/shared/api.js'
@@ -217,6 +218,53 @@ describe('需求列表页（FB-026 / FB-028 / FB-063 / FB-069）', () => {
     const source = readFileSync(new URL('../../src/client/modules/Requirements.tsx', import.meta.url), 'utf8')
     expect(source).not.toContain('管理需求、验收标准与测试追踪。')
     expect(source).toContain('待评审草稿')
+  })
+  it('筛选后卡头计数跟着筛选结果走，草稿数也只数筛选后的', () => {
+    const text = renderRequirements([requirementRow({ id: 'REQ-1' }), requirementRow({ id: 'REQ-2', status: 'active' })], [], { ...blankFilter, lifecycle: 'draft' })
+    expect(text).toContain('当前筛选 1 / 全部 2 条需求')
+    expect(text).toContain('待评审草稿 1 条')
+  })
+  it('未筛选时卡头只写全集条数，不加「当前筛选」前缀', () => {
+    const text = renderRequirements([requirementRow({ id: 'REQ-1' })], [])
+    expect(text).toContain('1 条需求 ·')
+    expect(text).not.toContain('当前筛选')
+  })
+  it('「待补齐」徽标带说明：差几条、以及把条目写进已评审用例', () => {
+    const text = renderRequirements([requirementRow({ id: 'REQ-1', entryTotal: 2, entryCovered: 1 })], [])
+    expect(text).toContain('待补齐')
+    expect(text).toContain('title="归属产品文档条目 2 条中还有 1 条没有已评审功能用例锚中')
+  })
+  it('归属条目为 0 时说明分母为 0，而不是只说没补齐', () => {
+    const text = renderRequirements([requirementRow({ id: 'REQ-1', entryTotal: 0, entryCovered: 0 })], [])
+    expect(text).toContain('覆盖率分母为 0')
+  })
+})
+
+describe('需求评审对话框：重新评审与提交门禁说明', () => {
+  const renderDialog = (requirement: RequirementRow) => renderToStaticMarkup(React.createElement(RequirementActivateDialog, {
+    requirement, onAgent: () => {}, onClose: () => {},
+  } as unknown as ModuleProps & { requirement: RequirementRow; onClose: () => void }))
+  it('active 需求点进来是「重新评审」：不说启用为基线，退回要提示分母减一', () => {
+    const html = renderDialog(requirementRow({ id: 'REQ-2', status: 'active' }))
+    expect(html).toContain('重新评审')
+    expect(html).toContain('aria-label="重新评审 REQ-2"')
+    expect(html).toContain('移出基线，覆盖率分母减一')
+    expect(html).toContain('重新评审只更新评审表与变更记录；需求继续留在基线')
+    expect(html).toContain('交给 Agent 记录评审')
+    expect(html).not.toContain('启用为基线需求')
+  })
+  it('draft 需求仍是「评审并启用」', () => {
+    const html = renderDialog(requirementRow({ id: 'REQ-3' }))
+    expect(html).toContain('评审并启用')
+    expect(html).toContain('启用为基线需求')
+    expect(html).toContain('交给 Agent 启用')
+  })
+  it('按钮禁用时必须说明缺什么，不只把按钮变灰', () => {
+    expect(submitBlockers({ conclusion: 'conditional', notes: '   ', gate: null, acknowledged: false })).toEqual(['有条件通过：先填写评审依据与遗留项。'])
+    expect(submitBlockers({ conclusion: 'returned', notes: '', gate: null, acknowledged: false })).toEqual(['退回：先填写退回依据与需补齐项。'])
+    expect(submitBlockers({ conclusion: 'passed', notes: '', gate: null, acknowledged: false })).toEqual([])
+    expect(submitBlockers({ conclusion: 'passed', notes: '', gate: { blocking: true }, acknowledged: false })).toEqual(['高风险零覆盖门禁：先勾选「我已确认该风险」。'])
+    expect(submitBlockers({ conclusion: 'passed', notes: '', gate: { blocking: true }, acknowledged: true })).toEqual([])
   })
 })
 

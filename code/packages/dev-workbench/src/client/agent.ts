@@ -30,6 +30,8 @@ export interface AgentContext {
   reviewConclusion?: 'passed' | 'conditional' | 'returned'
   reviewer?: string
   reviewNotes?: string
+  /** 需求当前状态：active 表示这次是重新评审，不是首次启用。 */
+  requirementStatus?: string
   /** 用户原话。需求模式下原样传给 Agent，禁止改写后再当作需求正文。 */
   intent?: string
   risk?: string
@@ -198,9 +200,12 @@ export function buildAgentPrompt(context: AgentContext): string {
     // 就与「审阅方案、判定新增模块还是迭代现有模块」的目标互相矛盾，Agent 会去造需求草稿。这里改出明确的工作模式行。
     context.devTasks ? '写作模式：拆解开发任务（只读派生，不新增需求、不新增方案、不写 requirements.yaml 或 proposals.yaml）'
       : context.proposal ? '工作模式：只读方案审阅（先读模块 README、现有需求与关联反馈，不新增需求、不改 requirements.yaml；方案草稿经用户确认后才落盘为 status: draft 的方案）'
-      : context.mode ? `写作模式：${MODE_LABELS[context.mode]}` : '',
+      : context.mode ? `写作模式：${context.mode === 'activate' && context.requirementStatus === 'active' ? '重新评审已启用需求（只更新评审表与变更记录；按结论保持 active 或退回 draft，正文与 AC 不改）' : MODE_LABELS[context.mode]}` : '',
     context.mode === 'activate' && context.reviewConclusion
       ? `评审结论：${REVIEW_CONCLUSION_LABELS[context.reviewConclusion]}${context.reviewer ? `；评审人：${context.reviewer}` : '；评审人未填写，按待确认处理'}`
+      : '',
+    context.mode === 'activate' && context.requirementStatus === 'active'
+      ? '需求当前状态：active（基线）。这次是重新评审：不要再次启用，也不要说「启用为基线」；按评审结论保持 active 或退回 draft，退回时说明覆盖率分母减一。'
       : '',
     context.reviewNotes ? `评审依据与遗留项：\n${context.reviewNotes}` : '',
     context.risk ? `风险级别：${context.risk}` : '',
