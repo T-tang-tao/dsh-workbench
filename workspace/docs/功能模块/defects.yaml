@@ -117,3 +117,27 @@ defects:
     revision: 7
     updated: '2026-11-10T01:56:00Z'
     updated_by: agent:dsh
+  - defect_id: DFT-20261110-001
+    title: 功能用例评审记录的操作人写死为 human:review，无法追溯是谁评审的
+    module_id: 测试
+    severity: medium
+    status: new
+    requirement_ids: []
+    case_ids:
+      - DEV_WORKBENCH_superagent_create_01
+    discovered_in: null
+    expected: 在页面上评审功能用例时，评审记录应能回答「谁在什么时候评审了哪条用例」：除评审状态与日期外还记录真实操作人，人与 Agent 的评审可区分，事后可核对。
+    actual: 2026-11-10 10:13 用户在工作台页面点 DEV_WORKBENCH_superagent_create_01 的「评审通过」，落盘只有评审状态=是、评审人=human:review、评审日期=2026-11-10；其中评审人是
+      overview.py 的默认 actor 常量（评审 RPC 不接收 actor 参数），日期只到天，状态只有「是」一个取值，记录里没有任何能标识操作人的字段。case_reviews.py 走 atomic_write_text
+      直写、不写 journal，工具侧查不到这次评审。该行归属最终靠询问用户本人才能确定。
+    evidence:
+      - workspace/docs/功能模块/智能任务编排/功能用例.csv 的 DEV_WORKBENCH_superagent_create_01 行：评审状态=是、评审人=human:review、评审日期=2026-11-10，由用户在页面点击产生
+      - code/packages/dev-workbench/runtime/dev_workbench/overview.py 的默认 actor 常量 human:review；评审 RPC 不接收 actor 参数，任何调用方写入的都是这四个字
+      - case_reviews.py 用 atomic_write_text 直写、不写 journal；workspace/.index/writes.jsonl 中查不到本次评审操作
+      - 该行来源在四个 Agent 各自否认后，最终由用户本人确认，工具侧无法自证
+    external_url: ''
+    regression_case_ids: []
+    created: '2026-11-10'
+    revision: 1
+    updated: '2026-11-10T03:29:23Z'
+    updated_by: agent:superagent
