@@ -1,76 +1,76 @@
-所属系统,所属模块,业务场景,case_id,前置条件,操作步骤,预期结果,级别,类型,阶段,实际状态,需求id
-DSH测试工作台,智能任务编排,提交研发目标创建任务,DEV_WORKBENCH_superagent_create_01,已选择工作台项目并打开主控会话,在主控会话描述一个需要执行的研发目标,创建 1 个 ticket_id 形如 SA-YYYYMMDD-NNN 的 Ticket，记录 project_id、来源与目标，状态为 READY 或 CREATED，页面列表出现该条,P0,api,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,简单问答不建任务,DEV_WORKBENCH_superagent_create_02,已选择工作台项目并打开主控会话,询问当前项目已有需求数量,主控直接回答，Ticket 总数与提问前相同，不产生 Assignment 与 Session,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,失败重试保持同一任务,DEV_WORKBENCH_superagent_retry_01,一个 Ticket 的 Session 已失败,在详情页选择重试,该 Ticket 的 ticket_id 不变，同一 Ticket 下新增 Assignment 与 Session，旧 Session 仍在执行时间线中，Ticket 总数不增加,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,指定 Agent 执行,DEV_WORKBENCH_superagent_assign_01,创建 Ticket 时指定 agent-developer,启动任务,Assignment 的 agent_id 为 agent-developer，Session 使用开发工程师预设；未指定时按阶段与能力匹配,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,执行链路可追踪,DEV_WORKBENCH_superagent_track_01,一个 Ticket 已有两次执行记录,打开详情「执行」页,列出全部 Assignment 与每个 Assignment 的全部 Session，已结束会话可见，点击可打开对应原生命名会话,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,失败不判完成,DEV_WORKBENCH_superagent_fail_01,一个 Ticket 的 Session 执行失败或超时,等待系统结束本次执行,Ticket 进入 BLOCKED 并记录 blocked_reason，状态不是 COMPLETED，Session 结束不等于 Ticket 完成,P0,api,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,汇报与证据落库,DEV_WORKBENCH_superagent_report_01,Worker 已完成一次执行,调用 dsh_superagent_report 提交 ready 汇报,保存 summary、evidence、deliverables、unresolved 与 request_id；页面证据页与任务目录 report.json 内容一致,P0,api,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,缺证据不通过验收,DEV_WORKBENCH_superagent_eval_01,Worker 汇报 ready 但某条 AC 没有证据,等待系统执行 Eval,gate 结果为 INCOMPLETE，Ticket 进入 BLOCKED，页面指出缺失证据的 AC ID，不进入 REVIEW 或 COMPLETED,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,越权操作审批,DEV_WORKBENCH_superagent_policy_01,Ticket 策略不允许某条高风险命令,Worker 尝试执行该命令,guard 拒绝并记录事件，Ticket 进入 BLOCKED，页面出现待审批项；批准一次后同一操作被允许并记录 Mandate,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,详情完整展示,DEV_WORKBENCH_superagent_detail_01,一个 Ticket 已完成 Eval 且人工决策 PASS,打开 Ticket 详情,按概览/执行/证据/权限/事件展示目标、AC、阶段、Assignment/Session、gate、决策、交付物与事件，可从 Ticket 下钻 Session，不出现裸英文状态,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,双插件安装加载,DEV_WORKBENCH_superagent_install_01,test Profile 同时安装 dsh-dev-workbench 与 dsh-workbench-superagent,启动 3094 实例并打开页面,左侧出现「智能任务」入口，工作台原有导航与业务页面可用，SuperAgent 能读取当前工作台项目列表,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,项目隔离,DEV_WORKBENCH_superagent_project_01,未显式选择工作台项目,尝试创建或启动 Ticket,请求被拒绝并提示先选择项目；伪造其他项目 project_id 读取或派发同样被拒绝,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,幂等与并发,DEV_WORKBENCH_superagent_idem_01,同一 request_id 连续提交两次建单或汇报,观察 Ticket、Report、Assignment 与事件数量,第二次返回第一次结果，数量都不增加；同一 Ticket 并发两次启动只有一次创建 Assignment,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,重启恢复,DEV_WORKBENCH_superagent_restart_01,一个 Ticket 的 Session 正在执行,重启 test Profile 实例,该 Assignment 显示 INTERRUPTED，Ticket 显示 BLOCKED 且原因为执行中断，系统不自动重放提示词或创建新 Session,P0,api,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,正式测试边界,DEV_WORKBENCH_superagent_test_01,Worker 会话已启动,尝试调用 dsh_dev_start_run 或通过 shell 启动正式测试,调用被 guard 拒绝；Eval 只接受 archive_complete 与 effective_pass 同时为 true 的运行作为测试证据,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,工作台缺失降级,DEV_WORKBENCH_superagent_degrade_01,工作台插件未安装或被禁用,打开「智能任务」页,页面显示「未启用开发工作台」并禁用创建与派发，历史 Ticket 只读，进程不崩溃、不直接读 YAML/CSV 兜底,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,工作流图展示当前步骤,DEV_WORKBENCH_superagent_workflow_01,选中一个有活动 Ticket 的项目,打开右侧工作流 tab,顶部显示流程名、第 x/y 步、当前阶段与下一步动作；节点显示主代理与各阶段，当前节点高亮并展示消息/工具/耗时,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,已有需求续接,DEV_WORKBENCH_superagent_context_continue_01,工作台已有一条 active 需求,通过建单接口带 origin 需求创建 Ticket,分析/需求阶段标记为历史导入并显示为灰色节点，Ticket 从方案阶段开始，上下文完整且可直接开始方案,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,多任务导航与切换,DEV_WORKBENCH_superagent_tasknav_01,同一项目有多个不同状态的 Ticket,切换任务 chip 并观察图与会话,任务按进行中/待处理/待执行/已结束分组；切换后图、步骤条与会话同步切换；选中单个任务后仍保留全部任务 chip,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,审批等待与恢复,DEV_WORKBENCH_superagent_approval_01,Worker 触发策略拒绝并生成待审批项,在详情页批准本任务,步骤条显示等待审批；批准后 Ticket 回到执行中，Worker 继续执行并保留原 Ticket,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,缺失上下文补充后继续,DEV_WORKBENCH_superagent_context_repair_01,创建一个没有 origin 的需求 Ticket，当前阶段缺少前置上下文,打开补充上下文抽屉并选择需求资产后提交,步骤条红色显示缺少上下文；提交后上下文变为完整，Ticket 回到 READY，按钮变为开始阶段,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,阶段产物门禁,DEV_WORKBENCH_superagent_artifact_gate_01,需求阶段 Worker 汇报但未产生 requirement 交付物,提交 ready 汇报,gate 判 INCOMPLETE，Ticket 进入 BLOCKED，提示需求阶段缺少 requirement 产物；补齐产物后可重试,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,并行协作图仅显示执行节点,DEV_WORKBENCH_superagent_parallel_graph_01,同一 Ticket 存在历史导入、已执行与未执行阶段,打开任务工作台观察 Agent 协作图,只渲染导入/有会话/有尝试/有指标的执行节点；未执行阶段隐藏并提示隐藏数量；成员卡片横向并行排列，导入为灰色虚线、分派为蓝色虚线、重试为橙色虚线，卡片可展开,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,主控会话自动打开工作流,DEV_WORKBENCH_superagent_board_open_01,主控会话与 Worker 会话同时存在,分别从左导航、原生侧栏主控会话、Worker 会话切回主控会话,左导航进入与点击主控会话时右侧「工作流」自动打开并展开；Worker 会话不自动打开；右侧栏收起后点左导航可重新展开,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,写需求弹窗提交主控建单,DEV_WORKBENCH_superagent_composer_01,已选择 workbench-flow-demo 并打开主控会话,点击顶部“＋ 写需求”填写一句话需求与验收标准后提交,弹窗关闭且主控会话收到结构化需求消息；主控判断后创建 Ticket；项目为 workbench-flow-demo 且任务列表出现该条,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,任务类型标签展示,DEV_WORKBENCH_superagent_type_01,项目内存在 requirement 与 bug 等 Ticket,查看任务卡、任务下拉与详情头并在搜索框输入类型名,显示“问题转需求”“需求编写”“需求审核”“开发”“测试”等派生类型；搜索类型名可命中对应任务,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,下一步推进区可执行,DEV_WORKBENCH_superagent_next_01,存在 READY 的需求 Ticket,查看下一步卡并点击主按钮,卡内显示下一步动作、按钮与点击后果；点击后 Ticket 进入执行中并出现执行会话,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,提交后提示条保持,DEV_WORKBENCH_superagent_notice_01,已打开主控会话与工作流看板,在写需求弹窗填写有效需求并提交，观察顶部提示与看板重挂载,弹窗关闭后顶部显示“已把需求交给主控 Agent…”；看板重挂载后提示仍在，约 7 秒后消失,P2,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,主控对话内生成任务卡,DEV_WORKBENCH_superagent_draft_card_01,主控会话已选择 workbench-flow-demo,在主控对话描述一个需求并由主控调用 draft 工具,对话内出现任务卡并展示标题 目标 验收标准 项目与类型；点修改后可编辑标题 目标 验收标准,P0,ui,首轮,已废弃,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,任务卡确认后交给 Agent 执行,DEV_WORKBENCH_superagent_draft_exec_01,主控已在对话内生成可执行任务卡,点击任务卡上的“交给 Agent 执行”,卡片显示已创建 SA-20261104-004 并交给 Agent 执行；工作流出现该任务且状态为进行中,P0,ui,首轮,已废弃,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,打开会话时关闭工作流看板,DEV_WORKBENCH_superagent_open_session_01,工作流看板已展开且存在会话,点击任务卡 节点或头部的打开会话,右侧工作流 tab 关闭且右栏收起；主区显示目标会话；短时间内不自动重新展开看板,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,对话底部任务卡常驻与单入口执行,DEV_WORKBENCH_superagent_dock_01,主控会话已选择 workbench-flow-demo,在主控对话描述需求生成草稿 滚动对话并在卡片上修改标题 目标 验收标准后点击保存并交给 Agent 执行,任务卡固定在输入框上方不随消息滚走；默认紧凑且可展开编辑；唯一主按钮完成建单并收为已交给 Agent 状态条；点查看任务可打开对应任务,P0,ui,首轮,已废弃,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,问题反馈转需求任务交接,DEV_WORKBENCH_superagent_handoff_01,项目 workbench-flow-demo 存在使用反馈,打开问题反馈并点击转为需求任务 确认交给主控,弹窗显示问题转需求与交给主控；主控会话收到带来源反馈和验收要求的交接说明；主控不直接创建 Ticket，先提问澄清并在对话正文给出需求草稿，用户确认后才建单,P0,ui,首轮,未执行,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,Git 开发流程分支提交与审批推送,DEV_WORKBENCH_superagent_git_01,Ticket 处于 development 阶段且项目根是 git 仓库,Worker 调用 dsh_superagent_git 依次执行 status branch commit review push,前四步返回分支 sa/<ticketId> 提交哈希与 review 产物；push 首次返回 approval_required 且 Ticket BLOCKED；人工批准后重试 push 成功并记录 git.pushed,P0,api,首轮,通过,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,Git 开发流程读取同步与变基,DEV_WORKBENCH_superagent_git_02,Ticket 处于 development 阶段且项目根是 git 仓库,Worker 调用 dsh_superagent_git 依次执行 log diff fetch pull rebase,log 返回提交列表；diff 返回相对 base 的 files/stat/patch；fetch 更新远端引用；pull 快进任务分支；rebase 成功，且已推送到 origin 的任务分支拒绝 rebase,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001
-DSH测试工作台,智能任务编排,重复打开主控复用同一会话,DEV_WORKBENCH_superagent_model_01,已选中工作台项目并打开主控会话,从导航或原生侧栏再次打开同一项目的主控会话,复用 sa-orchestrator-<projectHash> 对应的同一会话，不创建第二个主控会话，也不派生子主控或二级主控,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-002
-DSH测试工作台,智能任务编排,多 Ticket 并列为并发单元,DEV_WORKBENCH_superagent_model_02,同一项目存在多张目标不同的 Ticket,从主控会话查看或切换任务,各 Ticket 作为并列并发单元保留各自独立的 Assignment 与 Session，主控仍是唯一协调入口，多张任务不折叠成一条对话,P0,api,首轮,未执行,DEV_WORKBENCH-SA-002
-DSH测试工作台,智能任务编排,全局 Worker 槽满时多任务排队,DEV_WORKBENCH_superagent_model_03,首期全局 Worker 槽为 1 且已有 Worker 运行,并发触发多个 READY Ticket 的派发,超出槽位的 READY 任务保持 READY 并写 queuedAt、按升序出队，不产生第二个主控会话、不跨项目借用槽位，也不把排队任务判为完成,P0,api,首轮,未执行,DEV_WORKBENCH-SA-002
-DSH测试工作台,智能任务编排,主控先提问且一轮不超过 4 条,DEV_WORKBENCH_superagent_clarify_01,已打开主控会话且用户描述一个信息不完整的研发需求,主控开始响应并只回答部分澄清问题,对话中不出现任务卡、任务草稿回执等卡片元素，也不出现输入框上方的草稿区域；本轮输出编号问题不超过 4 条，且未创建 Ticket,P1,ui,首轮,通过,DEV_WORKBENCH-SA-003
-DSH测试工作台,智能任务编排,用户确认通过后才写需求资产,DEV_WORKBENCH_superagent_clarify_02,主控已输出需求草稿且用户尚未确认,用户回复通过后检查台账与三项资产,回复通过前 requirements.yaml、模块 README、产品文档与功能用例四个文件内容哈希不变；回复通过后需求以 draft 写入台账并在同一次落库内补齐 README 八段、产品文档条目与用例行,P0,api,首轮,未执行,DEV_WORKBENCH-SA-003
-DSH测试工作台,智能任务编排,交接建单后对话不留状态卡,DEV_WORKBENCH_superagent_clarify_03,需求草稿已确认并创建 Ticket,交接完成后查看对话与智能任务列表,对话中不存在「已交给 Agent」常驻卡片与底部回执区，任务 ID 只在智能任务列表与详情可见，对话正文最多一条不可展开的纯文本回执,P1,ui,首轮,通过,DEV_WORKBENCH-SA-003
-DSH测试工作台,智能任务编排,协作画布底色跟随宿主令牌,DEV_WORKBENCH_superagent_theme_01,宿主切到深色主题并打开 Agent 协作画布,观察画布底色与点阵后切回浅色再观察一次,深色下画布为深底浅点且浅色下为浅底深点；切换后不刷新页面即生效；画布规则块内不出现十六进制背景色,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-004
-DSH测试工作台,智能任务编排,项目策略弹层跟随宿主主题,DEV_WORKBENCH_superagent_theme_02,宿主处于深色主题且已打开工作流看板,打开项目策略弹层与任务详情弹层后查看底色与文字,两个弹层均为深底浅字；正文与背景对比度不低于 17:1；子元素无白色底；两条规则内 --dsh- 出现 0 次,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-004
-DSH测试工作台,智能任务编排,令牌机检零悬空,DEV_WORKBENCH_superagent_theme_03,check-theme-tokens 已接入 verify 且依赖已安装,执行 pnpm verify 后在临时副本注入 var(--sa-nonexistent) 与 var(--dsh-surface) 重跑,首次退出码 0 且输出 --dsh-*: 0 与 悬空 --sa-*/--twb-*: 0 与 未定义宿主令牌: 0 三行；注入副本退出码非 0 并指出文件与行号,P0,api,首轮,未执行,DEV_WORKBENCH-SA-004
-DSH测试工作台,智能任务编排,深色下协作元素不出现白底,DEV_WORKBENCH_superagent_theme_04,宿主深色主题下存在含执行节点的协作图与任务详情,检查节点卡 归档节点 下一步节点 状态胶囊各状态 横幅 阶段条并截图,上述元素背景相对亮度均小于 0.10；正文与背景对比度不低于 4.5:1；附浅色与深色双主题截图路径,P0,ui,首轮,未执行,DEV_WORKBENCH-SA-004
-DSH测试工作台,智能任务编排,构建与 Profile 哈希一致,DEV_WORKBENCH_superagent_theme_05,样式改动已落盘且 test Profile 可用,执行 pnpm verify 与 pnpm pack:plugin 与 check-package 后比对两包 client.css 哈希,三条命令退出码均为 0；test Profile 两包 lib/client.css SHA256 前 12 位与源码一致；desktop Profile 只记录只读哈希不写入,P0,api,首轮,未执行,DEV_WORKBENCH-SA-004
-DSH测试工作台,智能任务编排,默认档位为完全权限,DEV_WORKBENCH_superagent_perm_01,已选择工作台项目且项目默认档为完全权限,新建一张 Ticket 并打开任务详情,详情显示 permissionCeiling 为 danger-full-access 且随后创建的 Worker 会话沿用该档,P0,api,首轮,未执行,DEV_WORKBENCH-SA-007
-DSH测试工作台,智能任务编排,单张降级后按降级档执行,DEV_WORKBENCH_superagent_perm_02,一张 Ticket 已按默认 full 建单且未启动,在详情页降为 workspace-write 后点重试开发,新会话按 workspace-write 执行 仓库外写盘命令被拒并返回错误 仓库内写盘命令正常,P0,api,首轮,未执行,DEV_WORKBENCH-SA-007
-DSH测试工作台,智能任务编排,项目开关关闭时档位回退,DEV_WORKBENCH_superagent_perm_03,项目开关 allowDangerFullAccess 为关闭状态,新建一张 Ticket 并查看详情,档位回退为 workspace-write 页面显示未放开完全权限的原因 且不产生 full 档会话,P1,api,首轮,未执行,DEV_WORKBENCH-SA-007
-DSH测试工作台,智能任务编排,红线命令硬拒且不建审批,DEV_WORKBENCH_superagent_perm_04,一张 full 档 Ticket 正在执行,Worker 在命令通道依次直接执行 git push start_run 与部署命令；随后经 dsh_superagent_git 发起一次 push,三条命令通道命令均被硬拒并返回明确错误 不产生 pending 审批 Ticket 不进入等待审批；dsh_superagent_git 的 push 生成一条 pending 审批 批准后仅本次有效 不按红线拒绝,P0,api,首轮,未执行,DEV_WORKBENCH-SA-007
-DSH测试工作台,智能任务编排,已授权命令族免除逐条审批,DEV_WORKBENCH_superagent_perm_05,Ticket 内某命令族已授权或命令命中 allowedCommands 白名单,Worker 再执行该族命令,直接放行并记一条自动放行事件 不产生新审批单 不出现等待审批,P1,api,首轮,未执行,DEV_WORKBENCH-SA-007
-DSH测试工作台,智能任务编排,单测覆盖四类权限分支,DEV_WORKBENCH_superagent_perm_06,实现已完成且依赖安装就绪,在 code 目录执行 pnpm verify,单测覆盖默认档取值 单张降级 开关回退 红线硬拒 四类分支且全部通过,P1,api,首轮,未执行,DEV_WORKBENCH-SA-007
-DSH测试工作台,智能任务编排,同族命令不再逐条审批,DEV_WORKBENCH_superagent_perm_07,Ticket 已对一条 python 命令点批准本任务,同一 Ticket 内再执行另一条 python 命令,新命令直接放行 不生成新审批单 事件记录一次规则键命中,P1,api,首轮,未执行,DEV_WORKBENCH-SA-007
-DSH测试工作台,智能任务编排,不询问策略下需审批操作返回可操作错误,DEV_WORKBENCH_superagent_perm_08,审批策略为不询问,Ticket 内 Worker 经 dsh_superagent_git 发起 push,返回明确错误并写明需要人工审批 不静默挂起 Ticket 不进入等待审批死锁,P1,api,首轮,未执行,DEV_WORKBENCH-SA-007
-DSH测试工作台,智能任务编排,需求通过即建 worktree,DEV_WORKBENCH_superagent_sa008_01,一张 Ticket 需求阶段评审通过,推进到方案阶段,仓库父目录 .worktrees/<ticketId> 出现 worktree 与 sa/<ticketId> 分支 主仓 git status 无变化 记录 worktree.created,P0,ui,首轮,未执行,DEV_WORKBENCH-SA-008
-DSH测试工作台,智能任务编排,开发改动落在任务分支,DEV_WORKBENCH_superagent_sa008_02,worktree 已创建,开发阶段结束并提交,改动提交到 sa/<ticketId> 提交信息含阶段与 ticketId 基线 HEAD 不变,P0,api,首轮,未执行,DEV_WORKBENCH-SA-008
-DSH测试工作台,智能任务编排,测试通过未点合并不改基线,DEV_WORKBENCH_superagent_sa008_03,测试阶段 PASSED,未点击合并,任务停在待合并 基线分支不被修改,P0,ui,首轮,未执行,DEV_WORKBENCH-SA-008
-DSH测试工作台,智能任务编排,合并冲突超阈值停止,DEV_WORKBENCH_superagent_sa008_04,分支与基线存在超过 3 个冲突文件,点击合并,合并没有发生 页面列出冲突文件清单 基线不变,P0,api,首轮,未执行,DEV_WORKBENCH-SA-008
-DSH测试工作台,智能任务编排,合并成功清理隔离区,DEV_WORKBENCH_superagent_sa008_05,分支 rebase 后冲突不超过 3 个,点击合并,生成 --no-ff 合并提交 worktree 与本地分支被清理,P0,api,首轮,未执行,DEV_WORKBENCH-SA-008
-DSH测试工作台,智能任务编排,未合并失败删除隔离区,DEV_WORKBENCH_superagent_sa008_06,一张未合并的 Ticket 失败或被取消,执行收尾,worktree 与本地分支被删除 主仓无残留,P1,api,首轮,未执行,DEV_WORKBENCH-SA-008
-DSH测试工作台,智能任务编排,已合并回退保留历史,DEV_WORKBENCH_superagent_sa008_07,改动已合并到基线,执行回退,产生 revert -m 1 提交 原提交历史保留未被改写,P1,api,首轮,未执行,DEV_WORKBENCH-SA-008
-DSH测试工作台,智能任务编排,基线不干净拒绝建 worktree,DEV_WORKBENCH_superagent_sa008_08,基线工作树有未提交改动,尝试创建 worktree,Ticket 置 BLOCKED 并写明原因 不回退为主仓开发,P1,api,首轮,未执行,DEV_WORKBENCH-SA-008
-DSH测试工作台,智能任务编排,权限事件可审计,DEV_WORKBENCH_superagent_perm_09,Ticket 依次发生档位降级 项目开关回退与一次自动放行,查看事件列表,三类操作各有一条带 ticketId 的事件 policy.changed policy.fallback policy.auto-approved 字段一致,P2,api,首轮,未执行,DEV_WORKBENCH-SA-007
-DSH测试工作台,智能任务编排,通过后同一动作完成落库与建单,DEV_WORKBENCH_superagent_sa009_01,一份已输出草稿的需求,用户回复通过,四处需求资产已写入 且同一动作内出现 origin 指向该需求的 Ticket,P0,ui,首轮,未执行,DEV_WORKBENCH-SA-009
-DSH测试工作台,智能任务编排,建单后回写 ticketId,DEV_WORKBENCH_superagent_sa009_02,上述 Ticket 创建成功,查看需求变更记录,changes 出现带 ticket_id 的 linked 记录 README 显示已建单及编号,P0,api,首轮,未执行,DEV_WORKBENCH-SA-009
-DSH测试工作台,智能任务编排,建单失败不回滚资产,DEV_WORKBENCH_superagent_sa009_03,SuperAgent 不可用或建单异常,用户回复通过,需求资产保留已写入 回复写明失败原因与重试方式 不报告成功,P1,api,首轮,未执行,DEV_WORKBENCH-SA-009
-DSH测试工作台,智能任务编排,未建单显示为未建单,DEV_WORKBENCH_superagent_sa009_04,一条需求只落库未建单,在需求清单查看该条,状态显示 draft 未建单 不出现在已完成视图,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-009
-DSH测试工作台,智能任务编排,重复通过不重复建单,DEV_WORKBENCH_superagent_sa009_05,该需求已建单,ticket_id 已在 changes 中,再次回复通过 不创建第二张 Ticket,P1,api,首轮,未执行,DEV_WORKBENCH-SA-009
-DSH测试工作台,智能任务编排,不通过不产生改动,DEV_WORKBENCH_superagent_sa009_06,一份已输出草稿的需求,用户回复不通过或再改,四个文件零改动 且不创建 Ticket,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-009
-DSH测试工作台,智能任务编排,打开需求详情显示关联任务,DEV_WORKBENCH_superagent_link_01,存在 origin 指向需求 R-1 的 Ticket,打开该需求详情页,出现「关联任务」区，显示 Ticket ID、当前阶段、状态与负责人，点击可打开 SuperAgent 面板中该任务,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-012
-DSH测试工作台,智能任务编排,驾驶舱列出 SuperAgent 来源待办,DEV_WORKBENCH_superagent_link_02,项目存在未结束 Ticket,打开驾驶舱「我的工作」；随后在 SuperAgent 结束该 Ticket 并刷新,待办出现来源「SuperAgent」的条目，显示阶段与阻塞原因并指向该 Ticket ID；Ticket 结束后条目消失,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-012
-DSH测试工作台,智能任务编排,需求推进为 active 回写阶段,DEV_WORKBENCH_superagent_link_03,Ticket 停在 requirements 阶段,人工把该需求由 draft 推进为 active,Ticket 的 requirements 阶段自动标记 passed，evidence 含操作人、时间与需求 revision，无需回 SuperAgent 再点一次,P1,api,首轮,未执行,DEV_WORKBENCH-REQ-012
-DSH测试工作台,智能任务编排,用例清零回写 testing 阶段,DEV_WORKBENCH_superagent_link_04,Ticket 停在 testing，项目仍有待评审用例,把该项目功能用例评审清零,Ticket 的 testing 阶段记录对应 evidence 行；清零前页面显示剩余条数,P1,api,首轮,未执行,DEV_WORKBENCH-REQ-012
-DSH测试工作台,智能任务编排,三处阶段与状态文案一致,DEV_WORKBENCH_superagent_link_05,同一 Ticket 在驾驶舱、域页面与 SuperAgent 面板可见,分别查看三处,阶段与状态文案完全一致，且都指向同一个 Ticket ID,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-012
-DSH测试工作台,智能任务编排,SuperAgent 不可用时降级,DEV_WORKBENCH_superagent_link_06,SuperAgent 未安装或 Ticket 服务不可用,打开任一域页面,「关联任务」区显示「不可用」，页面其余功能保留，不报错、不阻塞需求/方案/测试操作,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-012
+所属系统,所属模块,业务场景,case_id,前置条件,操作步骤,预期结果,级别,类型,阶段,实际状态,需求id,评审状态,评审人,评审日期
+DSH测试工作台,智能任务编排,提交研发目标创建任务,DEV_WORKBENCH_superagent_create_01,已选择工作台项目并打开主控会话,在主控会话描述一个需要执行的研发目标,创建 1 个 ticket_id 形如 SA-YYYYMMDD-NNN 的 Ticket，记录 project_id、来源与目标，状态为 READY 或 CREATED，页面列表出现该条,P0,api,首轮,通过,DEV_WORKBENCH-SA-001,是,human:review,2026-11-10
+DSH测试工作台,智能任务编排,简单问答不建任务,DEV_WORKBENCH_superagent_create_02,已选择工作台项目并打开主控会话,询问当前项目已有需求数量,主控直接回答，Ticket 总数与提问前相同，不产生 Assignment 与 Session,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,失败重试保持同一任务,DEV_WORKBENCH_superagent_retry_01,一个 Ticket 的 Session 已失败,在详情页选择重试,该 Ticket 的 ticket_id 不变，同一 Ticket 下新增 Assignment 与 Session，旧 Session 仍在执行时间线中，Ticket 总数不增加,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,指定 Agent 执行,DEV_WORKBENCH_superagent_assign_01,创建 Ticket 时指定 agent-developer,启动任务,Assignment 的 agent_id 为 agent-developer，Session 使用开发工程师预设；未指定时按阶段与能力匹配,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,执行链路可追踪,DEV_WORKBENCH_superagent_track_01,一个 Ticket 已有两次执行记录,打开详情「执行」页,列出全部 Assignment 与每个 Assignment 的全部 Session，已结束会话可见，点击可打开对应原生命名会话,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,失败不判完成,DEV_WORKBENCH_superagent_fail_01,一个 Ticket 的 Session 执行失败或超时,等待系统结束本次执行,Ticket 进入 BLOCKED 并记录 blocked_reason，状态不是 COMPLETED，Session 结束不等于 Ticket 完成,P0,api,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,汇报与证据落库,DEV_WORKBENCH_superagent_report_01,Worker 已完成一次执行,调用 dsh_superagent_report 提交 ready 汇报,保存 summary、evidence、deliverables、unresolved 与 request_id；页面证据页与任务目录 report.json 内容一致,P0,api,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,缺证据不通过验收,DEV_WORKBENCH_superagent_eval_01,Worker 汇报 ready 但某条 AC 没有证据,等待系统执行 Eval,gate 结果为 INCOMPLETE，Ticket 进入 BLOCKED，页面指出缺失证据的 AC ID，不进入 REVIEW 或 COMPLETED,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,越权操作审批,DEV_WORKBENCH_superagent_policy_01,Ticket 策略不允许某条高风险命令,Worker 尝试执行该命令,guard 拒绝并记录事件，Ticket 进入 BLOCKED，页面出现待审批项；批准一次后同一操作被允许并记录 Mandate,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,详情完整展示,DEV_WORKBENCH_superagent_detail_01,一个 Ticket 已完成 Eval 且人工决策 PASS,打开 Ticket 详情,按概览/执行/证据/权限/事件展示目标、AC、阶段、Assignment/Session、gate、决策、交付物与事件，可从 Ticket 下钻 Session，不出现裸英文状态,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,双插件安装加载,DEV_WORKBENCH_superagent_install_01,test Profile 同时安装 dsh-dev-workbench 与 dsh-workbench-superagent,启动 3094 实例并打开页面,左侧出现「智能任务」入口，工作台原有导航与业务页面可用，SuperAgent 能读取当前工作台项目列表,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,项目隔离,DEV_WORKBENCH_superagent_project_01,未显式选择工作台项目,尝试创建或启动 Ticket,请求被拒绝并提示先选择项目；伪造其他项目 project_id 读取或派发同样被拒绝,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,幂等与并发,DEV_WORKBENCH_superagent_idem_01,同一 request_id 连续提交两次建单或汇报,观察 Ticket、Report、Assignment 与事件数量,第二次返回第一次结果，数量都不增加；同一 Ticket 并发两次启动只有一次创建 Assignment,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,重启恢复,DEV_WORKBENCH_superagent_restart_01,一个 Ticket 的 Session 正在执行,重启 test Profile 实例,该 Assignment 显示 INTERRUPTED，Ticket 显示 BLOCKED 且原因为执行中断，系统不自动重放提示词或创建新 Session,P0,api,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,正式测试边界,DEV_WORKBENCH_superagent_test_01,Worker 会话已启动,尝试调用 dsh_dev_start_run 或通过 shell 启动正式测试,调用被 guard 拒绝；Eval 只接受 archive_complete 与 effective_pass 同时为 true 的运行作为测试证据,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,工作台缺失降级,DEV_WORKBENCH_superagent_degrade_01,工作台插件未安装或被禁用,打开「智能任务」页,页面显示「未启用开发工作台」并禁用创建与派发，历史 Ticket 只读，进程不崩溃、不直接读 YAML/CSV 兜底,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,工作流图展示当前步骤,DEV_WORKBENCH_superagent_workflow_01,选中一个有活动 Ticket 的项目,打开右侧工作流 tab,顶部显示流程名、第 x/y 步、当前阶段与下一步动作；节点显示主代理与各阶段，当前节点高亮并展示消息/工具/耗时,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,已有需求续接,DEV_WORKBENCH_superagent_context_continue_01,工作台已有一条 active 需求,通过建单接口带 origin 需求创建 Ticket,分析/需求阶段标记为历史导入并显示为灰色节点，Ticket 从方案阶段开始，上下文完整且可直接开始方案,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,多任务导航与切换,DEV_WORKBENCH_superagent_tasknav_01,同一项目有多个不同状态的 Ticket,切换任务 chip 并观察图与会话,任务按进行中/待处理/待执行/已结束分组；切换后图、步骤条与会话同步切换；选中单个任务后仍保留全部任务 chip,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,审批等待与恢复,DEV_WORKBENCH_superagent_approval_01,Worker 触发策略拒绝并生成待审批项,在详情页批准本任务,步骤条显示等待审批；批准后 Ticket 回到执行中，Worker 继续执行并保留原 Ticket,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,缺失上下文补充后继续,DEV_WORKBENCH_superagent_context_repair_01,创建一个没有 origin 的需求 Ticket，当前阶段缺少前置上下文,打开补充上下文抽屉并选择需求资产后提交,步骤条红色显示缺少上下文；提交后上下文变为完整，Ticket 回到 READY，按钮变为开始阶段,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,阶段产物门禁,DEV_WORKBENCH_superagent_artifact_gate_01,需求阶段 Worker 汇报但未产生 requirement 交付物,提交 ready 汇报,gate 判 INCOMPLETE，Ticket 进入 BLOCKED，提示需求阶段缺少 requirement 产物；补齐产物后可重试,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,并行协作图仅显示执行节点,DEV_WORKBENCH_superagent_parallel_graph_01,同一 Ticket 存在历史导入、已执行与未执行阶段,打开任务工作台观察 Agent 协作图,只渲染导入/有会话/有尝试/有指标的执行节点；未执行阶段隐藏并提示隐藏数量；成员卡片横向并行排列，导入为灰色虚线、分派为蓝色虚线、重试为橙色虚线，卡片可展开,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,主控会话自动打开工作流,DEV_WORKBENCH_superagent_board_open_01,主控会话与 Worker 会话同时存在,分别从左导航、原生侧栏主控会话、Worker 会话切回主控会话,左导航进入与点击主控会话时右侧「工作流」自动打开并展开；Worker 会话不自动打开；右侧栏收起后点左导航可重新展开,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,写需求弹窗提交主控建单,DEV_WORKBENCH_superagent_composer_01,已选择 workbench-flow-demo 并打开主控会话,点击顶部“＋ 写需求”填写一句话需求与验收标准后提交,弹窗关闭且主控会话收到结构化需求消息；主控判断后创建 Ticket；项目为 workbench-flow-demo 且任务列表出现该条,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,任务类型标签展示,DEV_WORKBENCH_superagent_type_01,项目内存在 requirement 与 bug 等 Ticket,查看任务卡、任务下拉与详情头并在搜索框输入类型名,显示“问题转需求”“需求编写”“需求审核”“开发”“测试”等派生类型；搜索类型名可命中对应任务,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,下一步推进区可执行,DEV_WORKBENCH_superagent_next_01,存在 READY 的需求 Ticket,查看下一步卡并点击主按钮,卡内显示下一步动作、按钮与点击后果；点击后 Ticket 进入执行中并出现执行会话,P1,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,提交后提示条保持,DEV_WORKBENCH_superagent_notice_01,已打开主控会话与工作流看板,在写需求弹窗填写有效需求并提交，观察顶部提示与看板重挂载,弹窗关闭后顶部显示“已把需求交给主控 Agent…”；看板重挂载后提示仍在，约 7 秒后消失,P2,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,主控对话内生成任务卡,DEV_WORKBENCH_superagent_draft_card_01,主控会话已选择 workbench-flow-demo,在主控对话描述一个需求并由主控调用 draft 工具,对话内出现任务卡并展示标题 目标 验收标准 项目与类型；点修改后可编辑标题 目标 验收标准,P0,ui,首轮,已废弃,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,任务卡确认后交给 Agent 执行,DEV_WORKBENCH_superagent_draft_exec_01,主控已在对话内生成可执行任务卡,点击任务卡上的“交给 Agent 执行”,卡片显示已创建 SA-20261104-004 并交给 Agent 执行；工作流出现该任务且状态为进行中,P0,ui,首轮,已废弃,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,打开会话时关闭工作流看板,DEV_WORKBENCH_superagent_open_session_01,工作流看板已展开且存在会话,点击任务卡 节点或头部的打开会话,右侧工作流 tab 关闭且右栏收起；主区显示目标会话；短时间内不自动重新展开看板,P0,ui,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,对话底部任务卡常驻与单入口执行,DEV_WORKBENCH_superagent_dock_01,主控会话已选择 workbench-flow-demo,在主控对话描述需求生成草稿 滚动对话并在卡片上修改标题 目标 验收标准后点击保存并交给 Agent 执行,任务卡固定在输入框上方不随消息滚走；默认紧凑且可展开编辑；唯一主按钮完成建单并收为已交给 Agent 状态条；点查看任务可打开对应任务,P0,ui,首轮,已废弃,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,问题反馈转需求任务交接,DEV_WORKBENCH_superagent_handoff_01,项目 workbench-flow-demo 存在使用反馈,打开问题反馈并点击转为需求任务 确认交给主控,弹窗显示问题转需求与交给主控；主控会话收到带来源反馈和验收要求的交接说明；主控不直接创建 Ticket，先提问澄清并在对话正文给出需求草稿，用户确认后才建单,P0,ui,首轮,未执行,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,Git 开发流程分支提交与审批推送,DEV_WORKBENCH_superagent_git_01,Ticket 处于 development 阶段且项目根是 git 仓库,Worker 调用 dsh_superagent_git 依次执行 status branch commit review push,前四步返回分支 sa/<ticketId> 提交哈希与 review 产物；push 首次返回 approval_required 且 Ticket BLOCKED；人工批准后重试 push 成功并记录 git.pushed,P0,api,首轮,通过,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,Git 开发流程读取同步与变基,DEV_WORKBENCH_superagent_git_02,Ticket 处于 development 阶段且项目根是 git 仓库,Worker 调用 dsh_superagent_git 依次执行 log diff fetch pull rebase,log 返回提交列表；diff 返回相对 base 的 files/stat/patch；fetch 更新远端引用；pull 快进任务分支；rebase 成功，且已推送到 origin 的任务分支拒绝 rebase,P0,api,首轮,未执行,DEV_WORKBENCH-SA-001,,,
+DSH测试工作台,智能任务编排,重复打开主控复用同一会话,DEV_WORKBENCH_superagent_model_01,已选中工作台项目并打开主控会话,从导航或原生侧栏再次打开同一项目的主控会话,复用 sa-orchestrator-<projectHash> 对应的同一会话，不创建第二个主控会话，也不派生子主控或二级主控,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-002,,,
+DSH测试工作台,智能任务编排,多 Ticket 并列为并发单元,DEV_WORKBENCH_superagent_model_02,同一项目存在多张目标不同的 Ticket,从主控会话查看或切换任务,各 Ticket 作为并列并发单元保留各自独立的 Assignment 与 Session，主控仍是唯一协调入口，多张任务不折叠成一条对话,P0,api,首轮,未执行,DEV_WORKBENCH-SA-002,,,
+DSH测试工作台,智能任务编排,全局 Worker 槽满时多任务排队,DEV_WORKBENCH_superagent_model_03,首期全局 Worker 槽为 1 且已有 Worker 运行,并发触发多个 READY Ticket 的派发,超出槽位的 READY 任务保持 READY 并写 queuedAt、按升序出队，不产生第二个主控会话、不跨项目借用槽位，也不把排队任务判为完成,P0,api,首轮,未执行,DEV_WORKBENCH-SA-002,,,
+DSH测试工作台,智能任务编排,主控先提问且一轮不超过 4 条,DEV_WORKBENCH_superagent_clarify_01,已打开主控会话且用户描述一个信息不完整的研发需求,主控开始响应并只回答部分澄清问题,对话中不出现任务卡、任务草稿回执等卡片元素，也不出现输入框上方的草稿区域；本轮输出编号问题不超过 4 条，且未创建 Ticket,P1,ui,首轮,通过,DEV_WORKBENCH-SA-003,,,
+DSH测试工作台,智能任务编排,用户确认通过后才写需求资产,DEV_WORKBENCH_superagent_clarify_02,主控已输出需求草稿且用户尚未确认,用户回复通过后检查台账与三项资产,回复通过前 requirements.yaml、模块 README、产品文档与功能用例四个文件内容哈希不变；回复通过后需求以 draft 写入台账并在同一次落库内补齐 README 八段、产品文档条目与用例行,P0,api,首轮,未执行,DEV_WORKBENCH-SA-003,,,
+DSH测试工作台,智能任务编排,交接建单后对话不留状态卡,DEV_WORKBENCH_superagent_clarify_03,需求草稿已确认并创建 Ticket,交接完成后查看对话与智能任务列表,对话中不存在「已交给 Agent」常驻卡片与底部回执区，任务 ID 只在智能任务列表与详情可见，对话正文最多一条不可展开的纯文本回执,P1,ui,首轮,通过,DEV_WORKBENCH-SA-003,,,
+DSH测试工作台,智能任务编排,协作画布底色跟随宿主令牌,DEV_WORKBENCH_superagent_theme_01,宿主切到深色主题并打开 Agent 协作画布,观察画布底色与点阵后切回浅色再观察一次,深色下画布为深底浅点且浅色下为浅底深点；切换后不刷新页面即生效；画布规则块内不出现十六进制背景色,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-004,,,
+DSH测试工作台,智能任务编排,项目策略弹层跟随宿主主题,DEV_WORKBENCH_superagent_theme_02,宿主处于深色主题且已打开工作流看板,打开项目策略弹层与任务详情弹层后查看底色与文字,两个弹层均为深底浅字；正文与背景对比度不低于 17:1；子元素无白色底；两条规则内 --dsh- 出现 0 次,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-004,,,
+DSH测试工作台,智能任务编排,令牌机检零悬空,DEV_WORKBENCH_superagent_theme_03,check-theme-tokens 已接入 verify 且依赖已安装,执行 pnpm verify 后在临时副本注入 var(--sa-nonexistent) 与 var(--dsh-surface) 重跑,首次退出码 0 且输出 --dsh-*: 0 与 悬空 --sa-*/--twb-*: 0 与 未定义宿主令牌: 0 三行；注入副本退出码非 0 并指出文件与行号,P0,api,首轮,未执行,DEV_WORKBENCH-SA-004,,,
+DSH测试工作台,智能任务编排,深色下协作元素不出现白底,DEV_WORKBENCH_superagent_theme_04,宿主深色主题下存在含执行节点的协作图与任务详情,检查节点卡 归档节点 下一步节点 状态胶囊各状态 横幅 阶段条并截图,上述元素背景相对亮度均小于 0.10；正文与背景对比度不低于 4.5:1；附浅色与深色双主题截图路径,P0,ui,首轮,未执行,DEV_WORKBENCH-SA-004,,,
+DSH测试工作台,智能任务编排,构建与 Profile 哈希一致,DEV_WORKBENCH_superagent_theme_05,样式改动已落盘且 test Profile 可用,执行 pnpm verify 与 pnpm pack:plugin 与 check-package 后比对两包 client.css 哈希,三条命令退出码均为 0；test Profile 两包 lib/client.css SHA256 前 12 位与源码一致；desktop Profile 只记录只读哈希不写入,P0,api,首轮,未执行,DEV_WORKBENCH-SA-004,,,
+DSH测试工作台,智能任务编排,默认档位为完全权限,DEV_WORKBENCH_superagent_perm_01,已选择工作台项目且项目默认档为完全权限,新建一张 Ticket 并打开任务详情,详情显示 permissionCeiling 为 danger-full-access 且随后创建的 Worker 会话沿用该档,P0,api,首轮,未执行,DEV_WORKBENCH-SA-007,,,
+DSH测试工作台,智能任务编排,单张降级后按降级档执行,DEV_WORKBENCH_superagent_perm_02,一张 Ticket 已按默认 full 建单且未启动,在详情页降为 workspace-write 后点重试开发,新会话按 workspace-write 执行 仓库外写盘命令被拒并返回错误 仓库内写盘命令正常,P0,api,首轮,未执行,DEV_WORKBENCH-SA-007,,,
+DSH测试工作台,智能任务编排,项目开关关闭时档位回退,DEV_WORKBENCH_superagent_perm_03,项目开关 allowDangerFullAccess 为关闭状态,新建一张 Ticket 并查看详情,档位回退为 workspace-write 页面显示未放开完全权限的原因 且不产生 full 档会话,P1,api,首轮,未执行,DEV_WORKBENCH-SA-007,,,
+DSH测试工作台,智能任务编排,红线命令硬拒且不建审批,DEV_WORKBENCH_superagent_perm_04,一张 full 档 Ticket 正在执行,Worker 在命令通道依次直接执行 git push start_run 与部署命令；随后经 dsh_superagent_git 发起一次 push,三条命令通道命令均被硬拒并返回明确错误 不产生 pending 审批 Ticket 不进入等待审批；dsh_superagent_git 的 push 生成一条 pending 审批 批准后仅本次有效 不按红线拒绝,P0,api,首轮,未执行,DEV_WORKBENCH-SA-007,,,
+DSH测试工作台,智能任务编排,已授权命令族免除逐条审批,DEV_WORKBENCH_superagent_perm_05,Ticket 内某命令族已授权或命令命中 allowedCommands 白名单,Worker 再执行该族命令,直接放行并记一条自动放行事件 不产生新审批单 不出现等待审批,P1,api,首轮,未执行,DEV_WORKBENCH-SA-007,,,
+DSH测试工作台,智能任务编排,单测覆盖四类权限分支,DEV_WORKBENCH_superagent_perm_06,实现已完成且依赖安装就绪,在 code 目录执行 pnpm verify,单测覆盖默认档取值 单张降级 开关回退 红线硬拒 四类分支且全部通过,P1,api,首轮,未执行,DEV_WORKBENCH-SA-007,,,
+DSH测试工作台,智能任务编排,同族命令不再逐条审批,DEV_WORKBENCH_superagent_perm_07,Ticket 已对一条 python 命令点批准本任务,同一 Ticket 内再执行另一条 python 命令,新命令直接放行 不生成新审批单 事件记录一次规则键命中,P1,api,首轮,未执行,DEV_WORKBENCH-SA-007,,,
+DSH测试工作台,智能任务编排,不询问策略下需审批操作返回可操作错误,DEV_WORKBENCH_superagent_perm_08,审批策略为不询问,Ticket 内 Worker 经 dsh_superagent_git 发起 push,返回明确错误并写明需要人工审批 不静默挂起 Ticket 不进入等待审批死锁,P1,api,首轮,未执行,DEV_WORKBENCH-SA-007,,,
+DSH测试工作台,智能任务编排,需求通过即建 worktree,DEV_WORKBENCH_superagent_sa008_01,一张 Ticket 需求阶段评审通过,推进到方案阶段,仓库父目录 .worktrees/<ticketId> 出现 worktree 与 sa/<ticketId> 分支 主仓 git status 无变化 记录 worktree.created,P0,ui,首轮,未执行,DEV_WORKBENCH-SA-008,,,
+DSH测试工作台,智能任务编排,开发改动落在任务分支,DEV_WORKBENCH_superagent_sa008_02,worktree 已创建,开发阶段结束并提交,改动提交到 sa/<ticketId> 提交信息含阶段与 ticketId 基线 HEAD 不变,P0,api,首轮,未执行,DEV_WORKBENCH-SA-008,,,
+DSH测试工作台,智能任务编排,测试通过未点合并不改基线,DEV_WORKBENCH_superagent_sa008_03,测试阶段 PASSED,未点击合并,任务停在待合并 基线分支不被修改,P0,ui,首轮,未执行,DEV_WORKBENCH-SA-008,,,
+DSH测试工作台,智能任务编排,合并冲突超阈值停止,DEV_WORKBENCH_superagent_sa008_04,分支与基线存在超过 3 个冲突文件,点击合并,合并没有发生 页面列出冲突文件清单 基线不变,P0,api,首轮,未执行,DEV_WORKBENCH-SA-008,,,
+DSH测试工作台,智能任务编排,合并成功清理隔离区,DEV_WORKBENCH_superagent_sa008_05,分支 rebase 后冲突不超过 3 个,点击合并,生成 --no-ff 合并提交 worktree 与本地分支被清理,P0,api,首轮,未执行,DEV_WORKBENCH-SA-008,,,
+DSH测试工作台,智能任务编排,未合并失败删除隔离区,DEV_WORKBENCH_superagent_sa008_06,一张未合并的 Ticket 失败或被取消,执行收尾,worktree 与本地分支被删除 主仓无残留,P1,api,首轮,未执行,DEV_WORKBENCH-SA-008,,,
+DSH测试工作台,智能任务编排,已合并回退保留历史,DEV_WORKBENCH_superagent_sa008_07,改动已合并到基线,执行回退,产生 revert -m 1 提交 原提交历史保留未被改写,P1,api,首轮,未执行,DEV_WORKBENCH-SA-008,,,
+DSH测试工作台,智能任务编排,基线不干净拒绝建 worktree,DEV_WORKBENCH_superagent_sa008_08,基线工作树有未提交改动,尝试创建 worktree,Ticket 置 BLOCKED 并写明原因 不回退为主仓开发,P1,api,首轮,未执行,DEV_WORKBENCH-SA-008,,,
+DSH测试工作台,智能任务编排,权限事件可审计,DEV_WORKBENCH_superagent_perm_09,Ticket 依次发生档位降级 项目开关回退与一次自动放行,查看事件列表,三类操作各有一条带 ticketId 的事件 policy.changed policy.fallback policy.auto-approved 字段一致,P2,api,首轮,未执行,DEV_WORKBENCH-SA-007,,,
+DSH测试工作台,智能任务编排,通过后同一动作完成落库与建单,DEV_WORKBENCH_superagent_sa009_01,一份已输出草稿的需求,用户回复通过,四处需求资产已写入 且同一动作内出现 origin 指向该需求的 Ticket,P0,ui,首轮,未执行,DEV_WORKBENCH-SA-009,,,
+DSH测试工作台,智能任务编排,建单后回写 ticketId,DEV_WORKBENCH_superagent_sa009_02,上述 Ticket 创建成功,查看需求变更记录,changes 出现带 ticket_id 的 linked 记录 README 显示已建单及编号,P0,api,首轮,未执行,DEV_WORKBENCH-SA-009,,,
+DSH测试工作台,智能任务编排,建单失败不回滚资产,DEV_WORKBENCH_superagent_sa009_03,SuperAgent 不可用或建单异常,用户回复通过,需求资产保留已写入 回复写明失败原因与重试方式 不报告成功,P1,api,首轮,未执行,DEV_WORKBENCH-SA-009,,,
+DSH测试工作台,智能任务编排,未建单显示为未建单,DEV_WORKBENCH_superagent_sa009_04,一条需求只落库未建单,在需求清单查看该条,状态显示 draft 未建单 不出现在已完成视图,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-009,,,
+DSH测试工作台,智能任务编排,重复通过不重复建单,DEV_WORKBENCH_superagent_sa009_05,该需求已建单,ticket_id 已在 changes 中,再次回复通过 不创建第二张 Ticket,P1,api,首轮,未执行,DEV_WORKBENCH-SA-009,,,
+DSH测试工作台,智能任务编排,不通过不产生改动,DEV_WORKBENCH_superagent_sa009_06,一份已输出草稿的需求,用户回复不通过或再改,四个文件零改动 且不创建 Ticket,P1,ui,首轮,未执行,DEV_WORKBENCH-SA-009,,,
+DSH测试工作台,智能任务编排,打开需求详情显示关联任务,DEV_WORKBENCH_superagent_link_01,存在 origin 指向需求 R-1 的 Ticket,打开该需求详情页,出现「关联任务」区，显示 Ticket ID、当前阶段、状态与负责人，点击可打开 SuperAgent 面板中该任务,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-012,,,
+DSH测试工作台,智能任务编排,驾驶舱列出 SuperAgent 来源待办,DEV_WORKBENCH_superagent_link_02,项目存在未结束 Ticket,打开驾驶舱「我的工作」；随后在 SuperAgent 结束该 Ticket 并刷新,待办出现来源「SuperAgent」的条目，显示阶段与阻塞原因并指向该 Ticket ID；Ticket 结束后条目消失,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-012,,,
+DSH测试工作台,智能任务编排,需求推进为 active 回写阶段,DEV_WORKBENCH_superagent_link_03,Ticket 停在 requirements 阶段,人工把该需求由 draft 推进为 active,Ticket 的 requirements 阶段自动标记 passed，evidence 含操作人、时间与需求 revision，无需回 SuperAgent 再点一次,P1,api,首轮,未执行,DEV_WORKBENCH-REQ-012,,,
+DSH测试工作台,智能任务编排,用例清零回写 testing 阶段,DEV_WORKBENCH_superagent_link_04,Ticket 停在 testing，项目仍有待评审用例,把该项目功能用例评审清零,Ticket 的 testing 阶段记录对应 evidence 行；清零前页面显示剩余条数,P1,api,首轮,未执行,DEV_WORKBENCH-REQ-012,,,
+DSH测试工作台,智能任务编排,三处阶段与状态文案一致,DEV_WORKBENCH_superagent_link_05,同一 Ticket 在驾驶舱、域页面与 SuperAgent 面板可见,分别查看三处,阶段与状态文案完全一致，且都指向同一个 Ticket ID,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-012,,,
+DSH测试工作台,智能任务编排,SuperAgent 不可用时降级,DEV_WORKBENCH_superagent_link_06,SuperAgent 未安装或 Ticket 服务不可用,打开任一域页面,「关联任务」区显示「不可用」，页面其余功能保留，不报错、不阻塞需求/方案/测试操作,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-012,,,
