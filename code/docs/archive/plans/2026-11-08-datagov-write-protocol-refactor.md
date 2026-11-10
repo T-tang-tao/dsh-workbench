@@ -1,3 +1,9 @@
+---
+title: `feat/datagov-p0` 代码结构设计优化方案
+type: archive
+status: archived
+---
+
 # `feat/datagov-p0` 代码结构设计优化方案
 
 > **文档性质**：设计咨询交付物（方案 / 方案说明书），不是已执行的代码改动。

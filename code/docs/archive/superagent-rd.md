@@ -1,3 +1,9 @@
+---
+title: SuperAgent 自主研发闭环设计（P0 → P5）
+type: archive
+status: archived
+---
+
 # SuperAgent 自主研发闭环设计（P0 → P5）
 
 > 本文是 `superagent.md` 的增补规格，回答「如何把任务分发器升级为 AI 软件研发控制系统」。

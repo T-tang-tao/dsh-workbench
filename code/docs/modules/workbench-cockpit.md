@@ -1,4 +1,10 @@
-# 开发工作台：驾驶舱域与项目档案页
+---
+title: 开发工作台：驾驶舱域与项目档案页
+type: module-spec
+created: 2026-11-10
+updated: 2026-11-10
+status: active
+---
 
 本文件是 [`workbench.md`](workbench.md) 的驾驶舱域与项目档案页部分，规则与效力与主规格等同，两者一起读。
 

@@ -1,3 +1,9 @@
+---
+title: 工作台设计文档：以 SuperAgent Ticket 为工作载体
+type: archive
+status: archived
+---
+
 # 工作台设计文档：以 SuperAgent Ticket 为工作载体
 
 > 状态：**草案 · 待评审 · v2** —— 本文只描述「为达到目的，最合适的设计是什么」；未实现、未纳入现行基线、不代表任何既有文档的结论。
