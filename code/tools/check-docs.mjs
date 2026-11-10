@@ -83,13 +83,29 @@ for (const [dir, reason] of FORBIDDEN_DIRS) {
 }
 
 // ---- 体量预算 ----
+// 两层预算分工不同，不要混成一条线：
+// · 单文件上限是硬约束——它的语义是「这一份文档要能一次读完」，超了就是结构该拆。
+// · 总量是趋势指标——它防的是「整体在无感膨胀」，不是内容质量；越过它该做的是归档或合并，
+//   而不是删规则。
+// 旧版把总量也当成硬上限，且设成 2400：这个数连三份模块规格各自允许的上限都放不下
+// （3 × 820 = 2460），所以三份规格都写满时必然撞线，加三行规则就得先删三行，压力会落在
+// 正在改的那个文件上，而不是最没价值的内容上。
+// 现在按当前实测基线取约 +10% 告警、+25% 拦截（取整到百位，故 code/docs 的 2600 实际是
+// +8.6%、3000 是 +25.3%）。
+// 注意拦截线（3000）仍低于 code/docs 全部单文件上限之和（3330），这是刻意的：总量拦的是
+// 「整体规模」，不是「某个文件是否超标」；所有文件都贴着各自上限写，本身就说明该归档或
+// 合并了。它不再造成「必然撞线」，只会在文档真的集体变胖时才响。
 const TOTAL_BUDGETS = [
-  ['code/docs', 2400],
-  ['workspace/docs', 5400],
+  { dir: 'code/docs', warn: 2600, fail: 3000 },
+  { dir: 'workspace/docs', warn: 5800, fail: 6600 },
 ]
 const FILE_BUDGETS = [
   { dir: 'code/docs/modules', match: file => file.endsWith('.md'), max: 820, kind: '模块规格' },
   { dir: 'code/docs', match: file => basename(file) === 'implementation-progress.md', max: 160, kind: '实施记录索引' },
+  { dir: 'code/docs', match: file => basename(file) === 'data-model.md', max: 450, kind: '数据模型' },
+  { dir: 'code/docs', match: file => basename(file) === 'prompt-contract.md', max: 120, kind: '提示词契约' },
+  { dir: 'code/docs', match: file => basename(file) === 'README.md', max: 80, kind: '文档地图' },
+  { dir: 'code/docs', match: file => basename(file) === 'architecture.md', max: 60, kind: '架构总览' },
   { dir: 'workspace/docs/功能模块', match: file => file.endsWith('/README.md'), max: 420, kind: '模块需求正文' },
   { dir: 'workspace/docs/功能模块', match: file => file.endsWith('/产品文档.md'), max: 340, kind: '模块产品文档' },
 ]
@@ -102,8 +118,8 @@ const isArchived = file => {
   return TOTAL_SKIP.some(prefix => rel.startsWith(prefix))
 }
 
-const totals = new Map(TOTAL_BUDGETS.map(([dir]) => [dir, { files: 0, lines: 0 }]))
-for (const [dir] of TOTAL_BUDGETS) {
+const totals = new Map(TOTAL_BUDGETS.map(({ dir }) => [dir, { files: 0, lines: 0 }]))
+for (const { dir } of TOTAL_BUDGETS) {
   for await (const file of walk(resolve(repo, dir))) {
     if (extname(file) !== '.md') continue
     if (isArchived(file)) continue
@@ -113,9 +129,13 @@ for (const [dir] of TOTAL_BUDGETS) {
   }
 }
 
-for (const [dir, max] of TOTAL_BUDGETS) {
+for (const { dir, warn, fail } of TOTAL_BUDGETS) {
   const { files, lines } = totals.get(dir)
-  if (lines > max) errors.push(`${dir} 共 ${lines} 行 / ${files} 个文件，超出预算 ${max} 行：先归档历史流水再新增`)
+  if (lines > fail) {
+    errors.push(`${dir} 共 ${lines} 行 / ${files} 个文件，越过结构膨胀拦截线 ${fail} 行：先归档历史流水或合并重复段落，不要为达标删规则`)
+  } else if (lines > warn) {
+    warnings.push(`${dir} 共 ${lines} 行 / ${files} 个文件，越过告警线 ${warn} 行（拦截线 ${fail}）：新增内容前先确认没有与新段落重复的旧表述`)
+  }
 }
 
 for (const rule of FILE_BUDGETS) {

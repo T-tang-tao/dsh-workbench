@@ -212,7 +212,7 @@ python code/tools/lint-requirements.py <项目目录> --report-dir <目录> --su
 
 ### 5.11 工程文档、源码与工程配置
 
-- `code/**` 与 `code/docs/**` 由 Agent 直接写，进 git，由代码评审与 `check-docs.mjs` 兜底；**不进 L2 读模型**，只在检索索引里存标题与摘要（可选能力），避免把 2,400 行预算的规则再复制一份。
+- `code/**` 与 `code/docs/**` 由 Agent 直接写，进 git，由代码评审与 `check-docs.mjs` 兜底；**不进 L2 读模型**，只在检索索引里存标题与摘要（可选能力），避免把受预算约束的规则再复制一份。
 - 实施流水归档（`code/docs/implementation-progress.md` → `workspace/reports/实施记录/<年-月>/`）必须走 7.8 的归档工具，禁止 Agent 手拼 frontmatter 与命名；索引行留在 `implementation-progress.md`（≤160 行）。
 - 归档文件的 `git_commit` 由工具从 `git rev-parse HEAD` 取，不由 Agent 自报。
 
