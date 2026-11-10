@@ -32,5 +32,6 @@ status: archived
 | [plans/2026-11-08-datagov-write-protocol-refactor.md](plans/2026-11-08-datagov-write-protocol-refactor.md) | 写协议结构化重构方案（writes.py 拆成 lock/journal/ledger_io/entity_registry/patch_ops/write_protocol/write_tools/patch_api + 门面）；§5 Phase A–E 已按序落地，异常与偏差见正文 §9 | 已实施，待人工提交后补 commit |
 | [plans/2026-11-08-superagent-team-runtime-config.md](plans/2026-11-08-superagent-team-runtime-config.md) | 团队运行设置实施计划：审核节点永久保留，仅允许自动派发或人工启动；固定只读 Reviewer；模型覆盖、项目并发、写隔离等未接入项不伪装成可用配置。静态验证、最新包安装与设置 UI 在线验收通过；取消终态投影已在线复验，固定审核派发/排队由历史 Ticket 验证，最新事件与异常链路待新 Ticket 闭环 | 已实施，待人工提交后补 commit |
 | [superagent-rd.md](superagent-rd.md) | 自主研发闭环（P0→P5）增补规格：审核 Agent、`reviews` 表、`decideNext`、Eval 审核门禁、项目策略均已实现；设计取舍并入 `modules/superagent.md` §16，兼容条款并入 §16.5 | 已落地，见 git log（2927cfc 起） |
+| [plans/2026-11-10-requirement-versioning-design.md](plans/2026-11-10-requirement-versioning-design.md) | 用户确认的拟实施架构，设计已冻结；尚未实现，也尚未被任何提交吸收；P0 开始前须完成差异与迁移方案人工审阅 | 未实施 |
 
 实施完成后，把对应条目的结论和吸收提交替换为实际结果；不预填未发生的提交号。
