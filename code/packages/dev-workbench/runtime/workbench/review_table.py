@@ -22,6 +22,10 @@ README_FILENAME = "README.md"
 DEFAULT_DOCS_DIRECTORY = "docs/功能模块"
 # 产品文档 BR-02 用词；评审表没有该需求的行时用它兜底。
 UNDECIDED = "未给出结论"
+# 还没评审时，评审表里常见的占位写法。它们不是结论：`REQ-001` 的 AC-002 要求
+# 「未评审时结论显示待评审，且不出现评审人与评审日期」——把占位值当结论会让
+# decided 为真，卡片就会把「待定」「—」当成评审人与日期渲染出去。
+PLACEHOLDER_CONCLUSIONS = frozenset({UNDECIDED, "待评审", "待定", "待评", "—", "-", "–"})
 
 _COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
     "requirement_id": ("需求 ID", "需求ID", "需求编号", "requirement_id"),
@@ -118,7 +122,7 @@ def parse_review_table(body: str) -> dict[str, Any]:
             "conclusion": conclusion,
             "basis": value(cells, "basis"),
             "leftover": value(cells, "leftover"),
-            "decided": bool(conclusion) and conclusion != UNDECIDED,
+            "decided": bool(conclusion) and conclusion not in PLACEHOLDER_CONCLUSIONS,
             "line": index + 1,
         }
         if requirement_id in result["rows"]:
@@ -215,9 +219,11 @@ def review_view(row: Mapping[str, Any] | None) -> dict[str, Any]:
 
     current = row if isinstance(row, Mapping) else {}
     conclusion = _text(current.get("conclusion"))
-    if not conclusion or conclusion == UNDECIDED:
+    if not conclusion or conclusion in PLACEHOLDER_CONCLUSIONS:
         return {
-            "conclusion": UNDECIDED,
+            # 占位词原样保留（AC-002 要求未评审时显示「待评审」），但评审人与日期一律留空：
+            # 那些位置写的是「待定」「—」，不是谁评的、哪天评的。
+            "conclusion": conclusion if conclusion and conclusion != UNDECIDED else UNDECIDED,
             "reviewer": "",
             "date": "",
             "basis": _text(current.get("basis")),

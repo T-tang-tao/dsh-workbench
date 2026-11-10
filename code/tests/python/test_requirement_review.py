@@ -153,3 +153,21 @@ def test_review_table_unknown_requirement_id_is_invalid_ref(tmp_path: Path) -> N
     assert any(item["reference_type"] == "review_table" and item["reference_id"] == "DEMO-UNKNOWN"
                for item in report["diagnostics"]["invalid_reference"])
     assert main(["audit", "--workspace", str(workspace), "--project", "demo"]) == 2
+
+
+PLACEHOLDER_ROW = "| DEMO-A-001 | 待定 | — | 待评审 | — | — |\n"
+
+
+def test_placeholder_conclusion_is_not_decided_and_hides_reviewer(tmp_path: Path) -> None:
+    """占位行「待评审 / 待定 / —」不是评审结论。
+
+    REQ-001 的 AC-002 要求「未评审时结论显示待评审，且不出现评审人与评审日期」：
+    把占位值当结论会让 decided 为真，卡片就会把「待定」当评审人、「—」当日期渲染出去。
+    """
+
+    readme = "## 评审表\n\n" + REVIEW_HEADER + PLACEHOLDER_ROW
+    review = _requirement(build(tmp_path / "ws", readme)[1])["review"]
+    assert review["decided"] is False
+    assert review["conclusion"] == "待评审"
+    assert review["reviewer"] == ""
+    assert review["date"] == ""
