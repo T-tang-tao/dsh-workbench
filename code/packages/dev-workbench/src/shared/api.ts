@@ -66,6 +66,8 @@ export interface ArtifactView { name: string; content: string; contentType: stri
 
 /** Read-only projections of external project assets; execution evidence stays separate. */
 export interface AcceptanceCriterion { id: string; text: string; caseIds: string[] }
+/** 需求的归属条目：产品文档里「来源需求」写着本需求 ID 的条目，以及它是否被已评审用例锚中。 */
+export interface RequirementEntry { entryId: string; covered: boolean; caseIds: string[] }
 export interface RequirementRow {
   id: string; title: string; description: string; module: string; risk: string; status: string
   source: string; caseIds: string[]; acceptanceCriteria: AcceptanceCriterion[]
@@ -75,6 +77,23 @@ export interface RequirementRow {
   revision?: number
   /** 该需求是否需要研发改动：只跟随项目研发模式——development: none 时全部为 none，否则为 module；需求条目自带的值不参与。 */
   codeImpact?: 'module' | 'none'
+  /** 反向引用：改这条需求要回头改哪些功能用例（台账 impact_case_ids，可空）。 */
+  impactCaseIds?: string[]
+  /** 需求侧覆盖口径：归属条目数 / 其中被已评审用例锚中的条数 / 百分比（与 audit.matrix 同源）。 */
+  entryTotal?: number
+  entryCovered?: number
+  entryCoverage?: number
+  /** 归属条目明细：条目 ID、是否被锚中、锚中它的用例。 */
+  productEntries?: RequirementEntry[]
+  /** 评审结论 / 评审人 / 评审日期 / 依据 / 遗留项：取自模块 README 的评审表同一行（产品文档 BR-01/BR-02）。 */
+  review?: RequirementReview
+}
+/** 模块 README 评审表里的一条结论；decided=false 时页面显示「未给出结论」，评审人与日期为空。 */
+export interface RequirementReview {
+  conclusion: string; reviewer: string; date: string; basis: string; leftover: string
+  decided: boolean
+  /** 出处：「docs/…/README.md:行号」，复核时可直接指过去。 */
+  source: string
 }
 /** 需求变更流水的一条事实记录；评审结论仍以模块 README 的评审表为准。 */
 export interface RequirementChange {
@@ -85,6 +104,8 @@ export interface FunctionalCase {
   caseId: string; title: string; module: string; suite: string; priority: string
   preconditions: string; steps: string; expected: string; stage: string; status: string
   source: string; implemented: boolean; reviewed?: boolean; requirementIds?: string[]; automationCaseIds?: string[]
+  /** 用例锚点：产品文档条目 ID（F-/BR-/PERM- 前缀）。覆盖率按它算，不按需求 AC 算。 */
+  productDocEntries?: string[]
 }
 export interface DefectRow {
   id: string; title: string; module: string; severity: string; status: string; expected: string; actual: string
@@ -211,9 +232,20 @@ export interface ProductDocsView {
 }
 export interface AssetSummary {
   requirements: number; coveredRequirements: number; acceptanceCriteria: number; coveredAcceptanceCriteria: number
+  /** 需求侧条目覆盖（分母内需求的归属条目里，被已评审用例锚中的条数）；老数据可能缺失。 */
+  requirementEntries?: number; coveredRequirementEntries?: number
   highRiskUncovered: number; functionalCases: number; automationCases: number; implementedCases: number; openDefects: number
   pendingReviews?: number; apiDefinitions?: number; apiCases?: number; businessScenarios?: number; testPlans?: number; defects?: number
   openFeedback?: number; openProposals?: number
+  /** 功能用例里已评审的条数（覆盖率分子只认它）。 */
+  reviewedFunctionalCases?: number
+  /** 产品文档条目覆盖（唯一覆盖率口径）：分母 = active 文档条目数，分子 = 被已评审用例引用的条目数。 */
+  productEntries?: number; coveredProductEntries?: number; productEntryCoverage?: number
+}
+/** 产品文档条目行：功能用例的锚点，也是覆盖率的分母单位。 */
+export interface ProductEntryRow {
+  entryId: string; moduleId: string; docPath: string; docStatus: string
+  caseIds: string[]; covered: boolean
 }
 /** 质量门禁结果：由 Python 侧 catalog.apply_gates 计算，页面只展示，不复算阈值。 */
 export interface QualityGateView { failures: string[] }
@@ -224,6 +256,8 @@ export interface AssetView {
   qualityGates?: QualityGateView
   /** 旧快照没有该字段：页面按「产品文档状态待确认」处理，不得当成合规。 */
   productDocs?: ProductDocsView
+  /** 条目级覆盖率明细：分母里的每条产品文档条目与引用它的用例。旧快照没有该字段。 */
+  productEntries?: ProductEntryRow[]
 }
 export interface HistoryRequest { projectId: string; offset: number; limit: number }
 export interface HistoryPage { items: RunView[]; offset: number; limit: number; total: number }
@@ -544,6 +578,8 @@ export interface RequirementUpdate {
   addAcceptanceCriteria?: string[]
   /** 按 acId 删除 AC；有一个 ID 查不到就整笔拒绝，删到空也拒绝。 */
   removeAcceptanceCriteria?: string[]
+  /** 该需求影响哪些功能用例（case_id 数组，整表替换）。写入口只校验「非空字符串」，用例是否存在由 audit 判（[INVALID_REF]）。 */
+  impactCaseIds?: string[]
   idempotencyKey?: string
 }
 /** 台账写工具：按实体改任意字段；changes 是 JSON 对象文本（如 `{"title":"新标题"}`），字段集随实体而定，由 Python 侧校验。 */

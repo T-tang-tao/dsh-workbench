@@ -51,6 +51,7 @@ LIST_FIELDS = frozenset(
         "requirement_ids",
         "case_ids",
         "regression_case_ids",
+        "impact_case_ids",
     }
 )
 

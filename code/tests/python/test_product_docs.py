@@ -765,7 +765,7 @@ def test_projection_shape_matches_the_spec(workspace):
     assert set(data) == {"available", "errors", "warnings", "modules", "summary"}
     assert set(row) == {"moduleId", "name", "readmePath", "docPath", "exists", "state", "status", "docId",
                         "version", "updated", "activeRequirements", "coveredRequirements", "missingSections",
-                        "uncoveredRequirements", "unknownRequirements", "issues"}
+                        "uncoveredRequirements", "unknownRequirements", "entries", "issues"}
     assert set(data["summary"]) == {"modules", "ok", "draft", "stale", "missing", "invalid"}
     assert data["summary"]["modules"] == len(data["modules"])
     counts = sum(data["summary"][key] for key in ("ok", "draft", "stale", "missing", "invalid"))

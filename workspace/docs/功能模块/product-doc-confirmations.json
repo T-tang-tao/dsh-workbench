@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "id": "77cc8483-5a72-4912-a10f-4e054ba376ba",
+      "requirementId": "DEV_WORKBENCH-REQ-001",
+      "requirementFingerprint": "4da478b0f65d5669ff453db05967ff1acf3b6b6b9be8559d8f44793d5a5622aa",
+      "productDocumentFingerprint": "2eb779f1f8542d5c696ec2aaef574e1f6d3e8859ed1e9a8f1da295e519113e77",
+      "productDocumentPath": "docs/功能模块/项目管理/产品文档.md",
+      "confirmedAt": "2026-11-10T12:16:57+00:00",
+      "confirmedBy": "用户"
+    }
+  ]
+}

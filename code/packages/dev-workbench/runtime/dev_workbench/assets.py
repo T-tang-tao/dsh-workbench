@@ -5,15 +5,19 @@ import csv
 from datetime import date, datetime
 import os
 from pathlib import Path
-import re
 from typing import Any, Mapping
 
 from security.paths import ensure_within
 from utils.case_schema import canonical_case_id
+from workbench.case_csv import (
+    CASE_ALIASES, header_has_review_column, normalize_row, reviewed_flag, split_multi,
+)
 from workbench.catalog import _catalog_requirements_path, _validate_id_format, apply_gates, audit, load_catalog
 from workbench.defects import defect_ledger_path
 from workbench.feedback import feedback_ledger_path
 from workbench.io import load_data
+from workbench.product_entries import parse_entry_refs
+from workbench.review_table import review_rows, review_view
 from workbench.proposals import proposals_ledger_path
 
 
@@ -171,21 +175,7 @@ def _functional_cases(context, declarations, automation, errors, warnings):
                 label = text(module.get(field))
                 if label:
                     module_names.setdefault(label, set()).add(identity)
-    aliases = {
-        "caseId": ("case_id", "caseid", "用例id", "用例编号"),
-        "title": ("用例标题", "用例名称", "业务场景", "title", "scenario"),
-        "module": ("所属模块", "模块", "module", "module_id"),
-        "suite": ("类型", "测试类型", "type", "suite"),
-        "priority": ("级别", "优先级", "priority"),
-        "preconditions": ("前置条件", "preconditions"),
-        "steps": ("操作步骤", "测试步骤", "steps"),
-        "expected": ("预期结果", "期望结果", "expected"),
-        "stage": ("阶段", "stage"),
-        "status": ("实际状态", "用例状态", "状态", "status"),
-        "reviewStatus": ("评审状态", "审阅状态", "review_status", "reviewed"),
-        "requirementsRaw": ("需求id", "需求编号", "requirement_ids", "requirementids"),
-        "automationRaw": ("自动化用例", "自动化用例id", "automation_case_ids"),
-    }
+    aliases = CASE_ALIASES
     for path in _design_files(context, declarations, errors):
         try:
             with path.open(encoding="utf-8-sig", newline="") as stream:
@@ -194,7 +184,7 @@ def _functional_cases(context, declarations, automation, errors, warnings):
                 if not any(key in headers for key in aliases["caseId"]):
                     warnings.append(f"{path.relative_to(project).as_posix()}: CSV 缺少 case_id 列，未纳入功能设计")
                     continue
-                has_review_column = any(key in headers for key in aliases["reviewStatus"])
+                has_review_column = header_has_review_column(headers)
                 previous_line = reader.line_num
                 for raw in reader:
                     line = previous_line + 1
@@ -202,8 +192,7 @@ def _functional_cases(context, declarations, automation, errors, warnings):
                     if not any(text(value) for key, value in raw.items() if key is not None):
                         continue
                     source = f"{path.relative_to(project).as_posix()}:{line}"
-                    normalized = {text(key).lower(): value for key, value in raw.items() if key is not None}
-                    row = {field: next((text(normalized[key]) for key in keys if text(normalized.get(key))), "") for field, keys in aliases.items()}
+                    row = normalize_row(raw)
                     original_id = row["caseId"]
                     issue = _validate_id_format(original_id, "case", prefix)
                     if issue:
@@ -219,9 +208,11 @@ def _functional_cases(context, declarations, automation, errors, warnings):
                     row["reviewedInCsv"] = has_review_column
                     binding = automation.get(row["caseId"])
                     row["implemented"] = bool(binding and implemented(binding, project))
-                    row["reviewed"] = row.pop("reviewStatus").lower() in {"true", "yes", "y", "1", "approved", "reviewed", "passed", "是", "已评审", "已通过", "评审通过"}
-                    row["requirementIds"] = [value for value in re.split(r"[,;，；\s]+", row.pop("requirementsRaw")) if value]
-                    row["automationCaseIds"] = [canonical_case_id(value) for value in re.split(r"[,;，；\s]+", row.pop("automationRaw")) if value]
+                    row["reviewed"] = reviewed_flag(row.pop("reviewStatus"))
+                    # 锚点：产品文档条目（分号分隔，必填）；关联需求只记来源，不参与覆盖率。
+                    row["productDocEntries"] = parse_entry_refs(row.pop("productDocEntriesRaw", ""))
+                    row["requirementIds"] = split_multi(row.pop("requirementsRaw"))
+                    row["automationCaseIds"] = [canonical_case_id(value) for value in split_multi(row.pop("automationRaw"))]
                     rows.append(row)
         except (OSError, UnicodeError, csv.Error) as exc:
             errors.append(f"{path.relative_to(project).as_posix()}: 无法读取功能设计 CSV: {exc}")
@@ -273,14 +264,13 @@ def _requirement_changes(data: Mapping[str, Any], known_ids: set[str], errors: l
 
 
 def _requirement_covered(row: dict[str, Any]) -> bool:
-    """需求覆盖必须落到验收标准：仅有需求级用例、AC 全空时不算覆盖。
+    """需求覆盖按产品文档条目算：该需求的归属条目里至少一条被已评审功能用例锚中。
 
-    没有验收标准的历史需求退回「需求级用例」判断，避免老台账永远无法覆盖。
+    用例锚的是产品文档条目、不再锚验收标准，「每条 AC 都有用例」在新模型下恒不成立，
+    用它判覆盖会让所有需求恒为未覆盖。没有归属条目就是没有覆盖路径（0/0），与 audit
+    的 zero_coverage 诊断同口径——这里不再退回需求级用例，避免页面说覆盖、audit 说零覆盖。
     """
-    criteria = row.get("acceptanceCriteria") or []
-    if criteria:
-        return any(ac.get("caseIds") for ac in criteria)
-    return bool(row.get("caseIds"))
+    return any(entry.get("covered") for entry in (row.get("productEntries") or []))
 
 
 def asset_view(context) -> dict[str, Any]:
@@ -301,6 +291,8 @@ def asset_view(context) -> dict[str, Any]:
     declarations = requirement_data.get("modules", []) if isinstance(requirement_data, dict) else []
     declarations = [module for module in declarations if isinstance(module, dict)] if isinstance(declarations, list) else []
     product_changes = _requirement_changes(requirement_data, {text(row.get("requirement_id")) for row in catalog.requirements}, errors, warnings)
+    # 评审三字段来自模块 README 的评审表（产品文档 BR-01/BR-02）；审计的 BR-03 引用检查用的是同一份解析。
+    review_table = review_rows(project, declarations)
     matrix = {row["requirement_id"]: row for row in report["matrix"]}
     # This projection carries inherited display metadata; raw catalog cases remain
     # untouched because they also feed execution digests and evidence validation.
@@ -324,9 +316,23 @@ def asset_view(context) -> dict[str, Any]:
             "codeImpact": project_code_impact,
             "source": text(requirement.get("source")) or requirements_path.relative_to(project).as_posix(),
             "caseIds": [canonical_case_id(value) for value in strings(coverage.get("case_ids"))],
+            # 反向引用：改这条需求要回头改哪些功能用例（台账 impact_case_ids）。
+            "impactCaseIds": [canonical_case_id(value)
+                              for value in strings(requirement.get("impact_case_ids"))],
+            # 需求侧覆盖口径（与 audit.matrix 同源）：归属条目数 / 其中被已评审用例锚中的条数。
+            "entryTotal": int(coverage.get("entry_total") or 0),
+            "entryCovered": int(coverage.get("entry_covered") or 0),
+            "entryCoverage": float(coverage.get("entry_coverage") or 0),
+            "productEntries": [{"entryId": text(item.get("entry_id")),
+                                "covered": bool(item.get("covered")),
+                                "caseIds": [canonical_case_id(value) for value in strings(item.get("case_ids"))]}
+                               for item in (coverage.get("product_entries") or []) if isinstance(item, dict)],
             "acceptanceCriteria": [{"id": text(ac.get("ac_id")), "text": text(ac.get("text")),
                                     "caseIds": [canonical_case_id(value) for value in strings(linked.get(text(ac.get("ac_id"))))]}
                                    for ac in requirement.get("acceptance_criteria", []) if isinstance(ac, dict)],
+            # 评审结论 / 评审人 / 评审日期 / 依据 / 遗留项：取自模块 README 评审表同一行，
+            # 没有行或结论为空时按 BR-02 显示「未给出结论」，评审人与日期留空。
+            "review": review_view(review_table["rows"].get(identity)),
         })
     functional = _functional_cases(context, declarations, automation, errors, warnings)
     from dev_workbench.automation import automation_view
@@ -410,15 +416,12 @@ def asset_view(context) -> dict[str, Any]:
     covered_criteria = sum(1 for row in included_rows for ac in row["acceptanceCriteria"] if ac["caseIds"])
     # Requirement-level additions are merged above after the catalog audit;
     # derive this KPI from the final projection so its coverage basis matches.
+    # 只认需求：AC 不再是覆盖单位，按 AC 累加会在新模型下恒报满（条目锚定后 AC 无引用）。
     high_risk_uncovered = sum(
         requirement["risk"] in {"high", "critical"}
         and requirement["id"] in included_requirements
-        and not requirement["caseIds"]
+        and not _requirement_covered(requirement)
         for requirement in requirements
-    ) + sum(
-        row.get("included", True)
-        for row in report["diagnostics"]["high_risk_zero_coverage"]
-        if row["reference_type"] == "acceptance_criteria"
     )
     # 产品文档投影（PD1..PD10）是只读附加键：任何失败都降级成 available:false，
     # 绝不改变其它键（既有 summary/modules 精确断言依赖它们原样输出）。
@@ -432,14 +435,28 @@ def asset_view(context) -> dict[str, Any]:
         "projectId": context.project_id, "generatedAt": datetime.now().astimezone().isoformat(timespec="seconds"),
         "requirements": requirements, "functionalCases": functional, "defects": defects, "feedback": feedback, "proposals": proposals, "modules": module_rows,
         "changes": product_changes, "qualityGates": {"failures": gate_failures}, "productDocs": product_docs,
+        "productEntries": [
+            {"entryId": row.get("entry_id", ""), "moduleId": row.get("module_id", ""),
+             "docPath": row.get("doc_path", ""), "docStatus": row.get("doc_status", ""),
+             "caseIds": list(row.get("case_ids") or []), "covered": bool(row.get("covered"))}
+            for row in (report.get("product_entries") or [])
+        ],
         "summary": {"requirements": summary.get("requirement_denominator", summary["requirements"]),
                     "coveredRequirements": sum(_requirement_covered(row) for row in included_rows),
                     "acceptanceCriteria": acceptance_total,
                     "coveredAcceptanceCriteria": covered_criteria,
+                    # 需求侧条目覆盖（与 audit 同源）：分母内需求的归属条目里被已评审用例锚中的条数。
+                    "requirementEntries": summary.get("requirement_entry_total", 0),
+                    "coveredRequirementEntries": summary.get("requirement_entry_covered", 0),
                     "highRiskUncovered": high_risk_uncovered,
                     "functionalCases": len(functional), "automationCases": len(set(automation) | {row["caseId"] for row in new_cases}),
                     "implementedCases": sum(implemented(case, project) for case in automation.values()) + (sum(row["caseId"] not in automation for row in new_cases) if not automatic["errors"] else 0),
                     "pendingReviews": sum(not row["reviewed"] for row in functional),
+                    "reviewedFunctionalCases": sum(1 for row in functional if row["reviewed"]),
+                    # 覆盖率唯一口径：产品文档条目（分母=active 文档里的条目，分子=被已评审用例引用）。
+                    "productEntries": summary.get("product_entries_denominator", 0),
+                    "coveredProductEntries": summary.get("product_entries_covered", 0),
+                    "productEntryCoverage": summary.get("product_entry_coverage", 0),
                     "apiDefinitions": len(automatic["apis"]), "apiCases": len(automatic["apiCases"]),
                     "businessScenarios": len(automatic["scenarios"]), "testPlans": sum(row["status"] != "archived" for row in plan_view["plans"]),
                     "defects": len(defects),

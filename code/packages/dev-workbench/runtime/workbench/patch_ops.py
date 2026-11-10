@@ -21,6 +21,7 @@ _FIELD_ALIASES = {
     "linkedFeedbackIds": "linked_feedback_ids",
     "regressionCaseIds": "regression_case_ids",
     "caseIds": "case_ids",
+    "impactCaseIds": "impact_case_ids",
     "requirementIds": "requirement_ids",
     "acId": "ac_id",
     "externalUrl": "external_url",

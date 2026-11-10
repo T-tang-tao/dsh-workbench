@@ -172,7 +172,14 @@ def test_assets_exposes_real_requirements_design_steps_and_full_manifest_defects
         "codeImpact": "module",
         "revision": 0,
         "source": "https://example.test/req/1", "caseIds": ["demo_auth_login_01"], "updatedAt": "",
+        # 反向引用字段：台账没写 impact_case_ids 时是空数组（不是缺键），页面可直接 join。
+        "impactCaseIds": [],
+        # 需求侧覆盖口径（条目）：这份夹具没有产品文档，归属条目 0 条 → 0/0。
+        "entryTotal": 0, "entryCovered": 0, "entryCoverage": 0.0, "productEntries": [],
         "acceptanceCriteria": [{"id": "DEMO-AUTH-001-AC-001", "text": "进入工作台", "caseIds": ["demo_auth_login_01"]}],
+        # 评审三字段：这份夹具没有模块 README，评审表找不到该需求的行 → BR-02 的「未给出结论」，评审人与日期为空。
+        "review": {"conclusion": "未给出结论", "reviewer": "", "date": "", "basis": "", "leftover": "",
+                   "decided": False, "source": ""},
     }
     assert len(view["functionalCases"]) == 2
     first = view["functionalCases"][0]
@@ -187,12 +194,18 @@ def test_assets_summary_respects_audit_denominators_and_does_not_count_csv_as_au
     process = call_assets(asset_project)
     assert process.returncode == 0, process.stderr
     view = json.loads(process.stdout)
-    assert view["summary"] == {"requirements": 2, "coveredRequirements": 1, "acceptanceCriteria": 2, "coveredAcceptanceCriteria": 1,
+    assert view["summary"] == {"requirements": 2,
+                               # 条目口径：这份夹具没有产品文档，两条需求都没有归属条目，都不算覆盖
+                               # （与 audit 的 zero_coverage 同口径）；AC 明细照旧统计。
+                               "coveredRequirements": 0, "requirementEntries": 0, "coveredRequirementEntries": 0,
+                               "acceptanceCriteria": 2, "coveredAcceptanceCriteria": 1,
                                "highRiskUncovered": 2, "functionalCases": 2, "automationCases": 1, "implementedCases": 1, "openDefects": 1,
                                "pendingReviews": 2, "apiDefinitions": 0, "apiCases": 0, "businessScenarios": 0, "testPlans": 0, "defects": 1,
-                               "openFeedback": 0, "openProposals": 0}
+                               "openFeedback": 0, "openProposals": 0,
+                               # 用例锚产品文档条目后新增的四个字段：这份夹具没有产品文档，条目数与分子分母都是 0。
+                               "reviewedFunctionalCases": 0, "productEntries": 0, "coveredProductEntries": 0, "productEntryCoverage": 0}
     auth = next(module for module in view["modules"] if module["id"] == "auth")
-    assert auth == {"id": "auth", "name": "账号认证", "requirements": 1, "coveredRequirements": 1, "functionalCases": 2, "automationCases": 1, "implementedCases": 1, "declared": True}
+    assert auth == {"id": "auth", "name": "账号认证", "requirements": 1, "coveredRequirements": 0, "functionalCases": 2, "automationCases": 1, "implementedCases": 1, "declared": True}
 
 
 def test_module_rows_mark_declared_modules(asset_project):
@@ -233,9 +246,10 @@ def test_assets_projects_proposals_ledger_without_touching_coverage(asset_projec
     assert second["source"].endswith("docs/功能模块/proposals.yaml")
     assert second["revisions"] == []
     assert view["summary"]["openProposals"] == 1
-    # 方案是独立资产：不改写需求覆盖率口径。
+    # 方案是独立资产：不改写需求覆盖率口径。覆盖按条目口径算，这份夹具没有产品文档，
+    # 两条需求归属条目都是 0 条，所以分子是 0（不是「方案占了覆盖」）。
     assert view["summary"]["requirements"] == 2
-    assert view["summary"]["coveredRequirements"] == 1
+    assert view["summary"]["coveredRequirements"] == 0
 
 
 def test_assets_without_proposals_ledger_stays_quiet(asset_project):
@@ -284,14 +298,17 @@ def test_api_only_requirement_coverage_matches_project_and_module_without_coveri
     auth = next(row for row in view["modules"] if row["id"] == "auth")
     assert requirement["caseIds"] == ["demo_api_export_01"]
     assert requirement["acceptanceCriteria"][0]["caseIds"] == []
-    # F610：只有需求级关联、AC 全空时，需求不算覆盖（需求覆盖不再独立于验收标准覆盖）。
-    assert view["summary"]["coveredRequirements"] == 1
-    assert view["summary"]["highRiskUncovered"] == 1
+    assert requirement["entryTotal"] == 0
+    # 口径变更（条目口径）：需求覆盖 = 归属条目被已评审功能用例锚中。API 用例只按
+    # requirementIds 挂在需求上，既不锚条目也不锚 AC，所以它既不算需求覆盖也不算 AC 覆盖；
+    # 旧断言「API 用例能覆盖需求、但不覆盖 AC」属于已被取消的 AC 口径。
+    assert view["summary"]["coveredRequirements"] == 0
+    assert view["summary"]["highRiskUncovered"] == 2
     assert view["summary"]["acceptanceCriteria"] == 2
     assert view["summary"]["coveredAcceptanceCriteria"] == 1
     assert data["coveredRequirements"] == 0
     assert data["automationCases"] == 1
-    assert auth["coveredRequirements"] == 1
+    assert auth["coveredRequirements"] == 0
 
 
 def test_project_coverage_retains_active_deferred_audit_denominator(asset_project):
@@ -303,11 +320,12 @@ def test_project_coverage_retains_active_deferred_audit_denominator(asset_projec
     auth = next(row for row in view["modules"] if row["id"] == "auth")
 
     assert view["summary"]["requirements"] == 2
-    assert view["summary"]["coveredRequirements"] == 1
+    # 覆盖按条目口径：这份夹具没有产品文档，两条 active 需求都没有归属条目 → 0。
+    assert view["summary"]["coveredRequirements"] == 0
     assert view["requirements"][-1]["id"] == "DEMO-AUTH-002"
     assert view["requirements"][-1]["caseIds"] == []
     assert auth["requirements"] == 1
-    assert auth["coveredRequirements"] == 1
+    assert auth["coveredRequirements"] == 0
 
 
 def test_audit_without_declared_traceability_keeps_draft_out_of_the_denominator(asset_project):
@@ -359,9 +377,11 @@ def test_functional_design_links_cover_requirements_without_counting_as_automati
     requirement = next(row for row in view["requirements"] if row["id"] == "DEMO-DATA-001")
 
     assert "demo_auth_lock_02" in requirement["caseIds"]
-    # F610：功能用例只关联需求、未关联 AC 时，需求级覆盖也不能记满。
-    assert view["summary"]["coveredRequirements"] == 1
-    assert view["summary"]["highRiskUncovered"] == 1
+    # 口径变更（条目口径）：CSV 用例只写「需求id」、没有锚任何产品文档条目，所以它不构成
+    # 需求覆盖——覆盖只由「已评审用例锚中条目 + 条目来源需求指向本需求」产生。设计阶段
+    # 未锚条目不再记满（旧断言按 AC 覆盖率判，已取消）。这份夹具没有产品文档，全为 0/0。
+    assert view["summary"]["coveredRequirements"] == 0
+    assert view["summary"]["highRiskUncovered"] == 2
     assert view["summary"]["automationCases"] == 1
     assert data["coveredRequirements"] == 0
     assert data["automationCases"] == 0
@@ -385,7 +405,9 @@ def test_acceptance_criteria_denominator_counts_declared_ac_without_status_filte
 
     assert summary["acceptanceCriteria"] == 2
     assert summary["coveredAcceptanceCriteria"] == 1
-    assert summary["coveredRequirements"] == 1
+    # 需求覆盖与 AC 覆盖现在是两条独立的数：AC 被用例点中照旧计入 AC 口径，
+    # 需求侧只认「归属条目被已评审用例锚中」，这份夹具没有产品文档 → 0。
+    assert summary["coveredRequirements"] == 0
     assert summary["coveredAcceptanceCriteria"] < summary["acceptanceCriteria"]
 
 

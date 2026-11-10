@@ -1,9 +1,0 @@
-所属系统,所属模块,业务场景,case_id,前置条件,操作步骤,预期结果,级别,类型,阶段,实际状态,需求id
-DSH测试工作台,项目管理/需求管理,需求台账唯一真相源,DEV_WORKBENCH_req_ledger_01,开发工作台项目已连接,在需求列表读取需求总数与模块分布；再打开 requirements.yaml 核对 ID 与数量,页面展示的 30 条需求与台账一致；需求 ID 与台账完全一致且无第二套数据,P0,ui,首轮,未执行,DEV_WORKBENCH-REQ-001
-DSH测试工作台,项目管理/需求管理,需求正文固定八段结构,DEV_WORKBENCH_req_eightsect_01,存在已登记需求,打开某需求详情并对照模块 README 检查章节结构,正文按背景与问题、目标与非目标、用户与场景、行为规则、验收标准、边界与异常、非功能、依赖风险与待确认八段呈现,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-002
-DSH测试工作台,项目管理/需求管理,验收标准可观测,DEV_WORKBENCH_req_acobs_01,存在已登记需求及其验收标准,逐条阅读验收标准并判断是否可判定通过或失败,每条验收标准均含给定、当、则要素且可通过状态码或字段值或阈值判定,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-003
-DSH测试工作台,项目管理/需求管理,active 需求禁止直接修改,DEV_WORKBENCH_req_reviewlog_01,存在 active 需求且已登录,尝试编辑 active 需求正文并查看变更记录,active 需求正文不可直接修改；变更必须走发起变更并留痕,P0,ui,首轮,未执行,DEV_WORKBENCH-REQ-004
-DSH测试工作台,项目管理/需求管理,需求页唤起需求 Agent,DEV_WORKBENCH_req_agent_01,需求列表有需求记录,点击某需求的交给 Agent 入口并查看交接弹窗标题与上下文,弹窗标题为「交给需求 Agent」且任务说明不含测试域语义与测试环境行,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-005
-DSH测试工作台,项目管理/需求管理,需求质量门可执行,DEV_WORKBENCH_req_gate_01,需求资产存在且质量门配置就绪,运行 audit 并查看机检与人评清单,机检 errors 为空；人评清单逐条可勾选且不通过时无法声称已评审通过,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-006
-DSH测试工作台,项目管理/需求管理,产品文档 Agent 交接归需求域,DEV_WORKBENCH_req_docagent_01,产品文档页存在可操作入口,点击「交给 Agent 梳理文档」并查看交接弹窗,弹窗标题为「交给需求 Agent」且副标题按整理产品文档表述；不出现交给测试 Agent 与测试环境行,P1,ui,首轮,未执行,DEV_WORKBENCH-REQ-011
-DSH测试工作台,项目管理/需求管理,产品文档固定 12 章模板,DEV_WORKBENCH_req_pd12_01,存在产品文档,打开某模块产品文档并检查章节与第 8 章三表,正文按 12 章固定骨架；第 8 章 A、B、C 三张权限表均有数据行；机检无 PD3 或 PD4 报错,P1,ui,首轮,未执行,DEV_WORKBENCH-PM-011

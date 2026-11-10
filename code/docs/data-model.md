@@ -55,7 +55,7 @@ audience: 维护者与 AI coding agents
 | 反馈 | `feedback.yaml` | `feedback_id` | title/description/module/severity/status/source/linked_requirement_id/created | 87 条 | `createFeedback` / `updateFeedback` | L0 |
 | 方案 | `proposals.yaml` | `proposal_id` | kind/plan/impact/linked_requirement_ids[]/linked_feedback_ids[]/revisions[] | 17 条 | `createProposal` / `updateProposal` / `reviseProposal` | L0 |
 | 缺陷 | `defects.yaml` | `defect_id` | module_id/severity/requirement_ids[]/case_ids[]/expected/actual/evidence[] | 3 条 | `createDefect` / `updateDefect` | L0 |
-| 功能用例 | 各模块 `功能用例.csv` | `case_id` | 12 列固定表头，含所属模块/需求 ID/评审状态 | 15 文件 / 174 行 | `reviewFunctionalCases` | L0 |
+| 功能用例 | 各模块 `功能用例.csv` | `case_id` | 12 列固定表头，第 9 列产品文档条目是锚、第 10 列关联需求仅回溯 | 基线重置后 0 文件 | `reviewFunctionalCases` | L0 |
 | 产品文档 | 各模块 `产品文档.md` | `doc_id`（`PD-<module_id>`-001） | frontmatter + 固定 12 章 | 15 篇 | Agent 写正文，确认记录走 `review_confirmations` | L0 |
 | 执行运行 | `workspace/reports/run-*/` | `run_id` | identity/state/archive_complete/artifacts/pytest_exit_code | 6 个 run 归档 / 17 个子目录 | `startRun` / `stopRun` | L3 |
 | 机器记录 | `workspace/reports/需求机检/` | 观测 ID + 时间戳 | 机检原始结果 | 2 篇 | CLI 生成 | L0/L3 |
@@ -138,7 +138,7 @@ AC、changes、revisions 等子结构随父实体一起递增父级 `revision`�
 | `changes[]` | `date / requirement_id / actor / action / from / to / summary / source` | **冷数据，迁出到独立文件** |
 | `traceability` | 覆盖率阈值与门禁开关 | 只由人改 |
 
-需求条目字段：`requirement_id / title / module_id / priority / risk / status / source / description / acceptance_criteria[]{ac_id,text,status} / revision / updated / updated_by`。
+需求条目字段：`requirement_id / title / module_id / priority / risk / status / source / description / acceptance_criteria[]{ac_id,text,status} / impact_case_ids[] / revision / updated / updated_by`。`impact_case_ids` 表示该需求影响到哪些功能用例，`audit` 校验其中的 case 必须存在（缺失报 `[INVALID_REF]`），不参与覆盖率计算；用例侧不需要反向记录需求，第 10 列 `关联需求` 只是自由文本回溯。
 
 **changes 拆分**：`changes[]` 现占 588 行、约 35% 体积，且只追加不改。拆为 `workspace/docs/功能模块/changes/changes-<YYYY>.yaml`，`requirements.yaml` 仅保留 `changes_index` 引用（年份 → 文件路径）。读取侧合并视图，机检口径不变。
 
@@ -154,7 +154,7 @@ AC、changes、revisions 等子结构随父实体一起递增父级 `revision`�
 
 ### 5.5 功能用例（CSV）
 
-12 列固定表头（见[资产规则](../../workspace/AGENTS.md)）。
+12 列固定表头，唯一模板是 `packages/dev-workbench/runtime/workbench/case_csv.py` 的 `CASE_HEADER`（列序：所属系统、所属模块、业务场景、case_id、前置条件、操作步骤、预期结果、级别、产品文档条目、关联需求、实际状态、需求id），列名别名表 `CASE_ALIASES` 让旧表头仍可读。第 9 列 `产品文档条目` 是用例的锚（分号分隔的 `F-` / `BR-` / `PERM-` 条目 ID，必填），第 10 列 `关联需求` 只做回溯、不进覆盖率；条目 ID 的正则只在 `packages/dev-workbench/runtime/workbench/product_entries.py` 定义一处，`product_docs.py` 与 `catalog.py` 都从那里 import。
 
 **消除两套真相**：评审状态现在同时存在 CSV 的 `评审状态` 列与 `workspace/test_data/functional-reviews.json` sidecar（`packages/dev-workbench/runtime/dev_workbench/overview.py`）。以 CSV 列为准，新增 `评审人` / `评审日期` 两列，sidecar 一次性迁移后废弃。
 

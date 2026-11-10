@@ -315,6 +315,11 @@ def update_requirement(
     for field in ("title", "status", "priority", "risk", "description", "source"):
         if field in payload:
             changes[field] = payload[field]
+    impact = payload.get("impactCaseIds")
+    if impact is None:
+        impact = payload.get("impact_case_ids")
+    if impact is not None:
+        changes["impact_case_ids"] = impact
     criteria = payload.get("acceptanceCriteria")
     if criteria is None:
         criteria = payload.get("acceptance_criteria")

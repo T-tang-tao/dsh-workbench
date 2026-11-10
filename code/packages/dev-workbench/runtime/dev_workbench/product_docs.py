@@ -45,6 +45,7 @@ from typing import Any
 import yaml
 
 from security.paths import ensure_within
+from workbench import product_entries
 from workbench.catalog import _catalog_requirements_path
 from workbench.io import load_data
 from workbench.ledger_io import check_ledger_header
@@ -78,10 +79,10 @@ MAX_DOC_BYTES = 512 * 1024
 DOC_TYPE = "product-document"
 DOC_STATUSES: tuple[str, ...] = ("draft", "reviewing", "active", "deprecated")
 REQUIRED_FRONTMATTER: tuple[str, ...] = ("title", "doc_id", "module_id", "status", "version", "updated", "requirements")
-#: 合法条目 ID：F-01 / BR-001 / PERM-02 / Q-03。
-ENTRY_ID = re.compile(r"^(?:F|BR|PERM|Q)-\d{2,3}$")
-#: 看起来像条目 ID 但格式不合法的定义单元格（F-1 / BR-0012 / Q-xx）。
-LOOSE_ENTRY_ID = re.compile(r"^(?:F|BR|PERM|Q)-\S*$")
+#: 条目 ID 的正则、定义位置扫描、引用解析都只有一份实现，见
+#: :mod:`workbench.product_entries`；这里只重导出，方便既有调用点与测试。
+ENTRY_ID = product_entries.ENTRY_ID
+LOOSE_ENTRY_ID = product_entries.LOOSE_ENTRY_ID
 #: 第 8 章表格数据行里必须出现的权限条目 ID。
 PERM_ROW = re.compile(r"\bPERM-\d{2,3}\b")
 BANNED_WORDS: tuple[str, ...] = ("友好", "合理", "尽量", "等等", "若干", "尽快")
@@ -116,11 +117,11 @@ HEADING = re.compile(r"^##\s+(?P<title>.*?)\s*#*\s*$")
 #: `## 8. 信息与权限` 的序号前缀；缺序号时整段都是标题文字。
 HEADING_NUMBER = re.compile(r"^(?P<number>\d+)\s*[.、)．]\s*(?P<text>.+)$")
 #: 第一章开头的序号前缀（无 `## ` 时用于剥离，避免把旧写法误判成文字不符）。
-BOLD_SUBHEADING = re.compile(r"^\s*\*\*(?P<title>[^*]+?)\*\*")
+BOLD_SUBHEADING = product_entries.BOLD_SUBHEADING
 BLOCK_LETTER = re.compile(r"^(?P<letter>[ABC])\s*[.．、)）]\s*")
 TABLE_RULE = re.compile(r"^\|[\s:|-]*\|$")
 #: 加粗小标题里条目 ID 与说明之间的分隔符。
-TITLE_SEPARATOR = re.compile(r"[\s：:（(、,，]")
+TITLE_SEPARATOR = product_entries.TITLE_SEPARATOR
 SUMMARY_KEYS: tuple[str, ...] = ("modules", "ok", "draft", "stale", "missing", "invalid")
 
 
@@ -293,26 +294,11 @@ def _definition_cells(body: str) -> tuple[list[str], list[str]]:
     Definition positions are table first-column cells and the leading ID of a bold
     sub heading. Free-text references (正文引用、变更记录里的引用) are ignored so a
     referenced ``BR-04`` never counts as a duplicate definition.
+
+    实现只有一份：:func:`workbench.product_entries.entry_definitions`；用例 CSV 的
+    「产品文档条目」列与 audit 的存在性校验比对的是同一个 ID 词表。
     """
-    known: list[str] = []
-    malformed: list[str] = []
-    for line in body.splitlines():
-        stripped = line.strip()
-        candidate = ""
-        if stripped.startswith("|"):
-            cells = [cell.strip().strip("`*～~ ") for cell in stripped.strip("|").split("|")]
-            candidate = cells[0] if cells else ""
-        else:
-            sub = BOLD_SUBHEADING.match(stripped)
-            if sub:
-                candidate = TITLE_SEPARATOR.split(sub.group("title").strip(), maxsplit=1)[0].strip("`* ")
-        if not candidate:
-            continue
-        if ENTRY_ID.match(candidate):
-            known.append(candidate)
-        elif LOOSE_ENTRY_ID.match(candidate):
-            malformed.append(candidate)
-    return known, malformed
+    return product_entries.entry_definitions(body)
 
 
 def _entry_issues(body: str, issues: list[dict[str, str]]) -> None:
@@ -422,14 +408,14 @@ def _module_requirement_text(directory: Path | None) -> str:
     return "\n".join(parts)
 
 
-def _source_requirement_issues(body: str, offset: int, ledger_ids: set[str],
-                               requirement_text: str, issues: list[dict[str, str]]) -> None:
-    """PD12: 带「来源需求」列的表格逐行要求编号可追溯到台账或同目录需求档。
+def _source_rows(body: str) -> list[tuple[int, int, str, str]]:
+    """带「来源需求」列的表格逐行读取：``(章节号, 行下标, 首列单元格, 来源需求单元格)``。
 
-    表格 = 连续的 ``|`` 行，第一行非分隔行是列头；列头单元格含「来源需求」才检查该列
-    （第 8 章三张权限表没有该列，自然跳过）。单元格按 ``、`` ``,`` ``/`` 与空格切分，
-    剥掉反引号与 ``（）`` 说明文字后逐个编号核对；显式占位 ``—`` / ``-`` / ``无`` 放行。
+    表格 = 连续的 ``|`` 行，第一行非分隔行是列头；列头单元格含「来源需求」才收录该表
+    （第 8 章三张权限表没有该列，自然跳过）。扫描逻辑只有这一份：PD12 的可追溯判定与
+    ``entry_source_requirements`` 的条目归属都从这里取行。
     """
+    rows: list[tuple[int, int, str, str]] = []
     chapter = 0
     in_table = False
     column: int | None = None
@@ -453,9 +439,53 @@ def _source_requirement_issues(body: str, offset: int, ledger_ids: set[str],
             continue
         if column is None:
             continue
+        rows.append((chapter, index, cells[0] if cells else "",
+                     cells[column] if column < len(cells) else ""))
+    return rows
+
+
+def _source_value(raw: str) -> str:
+    """来源需求单元格的正文：剥掉反引号 / 加粗 / 说明性括号。"""
+    return SOURCE_NOTE.sub("", raw).strip().strip("`*_ ")
+
+
+def _source_tokens(raw: str) -> list[str]:
+    """来源需求单元格切出的需求编号（显式占位 ``—`` / ``-`` / ``无`` 返回空）。"""
+    value = _source_value(raw)
+    if value in SOURCE_PLACEHOLDERS:
+        return []
+    return [token for token in (piece.strip("`*_ ") for piece in SOURCE_SEPARATOR.split(value)) if token]
+
+
+def entry_source_requirements(body: str) -> dict[str, list[str]]:
+    """条目 ID → 该条目所在行「来源需求」列里的需求编号（去占位、按出现顺序去重）。
+
+    这是「某条目属于某需求」的唯一实现：只有表格首列是合法条目 ID、且「来源需求」列写着
+    需求编号的行才有归属；加粗小标题定义的条目（第 8 章权限块）不在带该列的表格里，因此
+    不属于任何需求，也不进任何需求的分母。一条条目可以属于多条需求。
+    """
+    result: dict[str, list[str]] = {}
+    for _chapter, _index, first, raw in _source_rows(body):
+        identity = first.strip().strip("`*～~ ")
+        if not product_entries.ENTRY_ID.match(identity):
+            continue
+        bucket = result.setdefault(identity, [])
+        for token in _source_tokens(raw):
+            if token not in bucket:
+                bucket.append(token)
+    return result
+
+
+def _source_requirement_issues(body: str, offset: int, ledger_ids: set[str],
+                               requirement_text: str, issues: list[dict[str, str]]) -> None:
+    """PD12: 带「来源需求」列的表格逐行要求编号可追溯到台账或同目录需求档。
+
+    单元格按 ``、`` ``,`` ``/`` 与空格切分，剥掉反引号与 ``（）`` 说明文字后逐个编号核对；
+    显式占位 ``—`` / ``-`` / ``无`` 放行。行来源见 :func:`_source_rows`。
+    """
+    for chapter, index, _first, raw in _source_rows(body):
         location = f"（第 {chapter} 章第 {offset + index + 1} 行）"
-        raw = cells[column] if column < len(cells) else ""
-        value = SOURCE_NOTE.sub("", raw).strip().strip("`*_ ")
+        value = _source_value(raw)
         if value in SOURCE_PLACEHOLDERS:
             continue
         tokens = [token.strip("`*_ ") for token in SOURCE_SEPARATOR.split(value)]
@@ -649,6 +679,8 @@ def _module(project: Path, declaration: Mapping[str, Any], rows: list[Mapping[st
         "missingSections": [],
         "uncoveredRequirements": [],
         "unknownRequirements": [],
+        # 本模块文档里定义过的条目 ID（按出现顺序）。功能用例的锚点与覆盖率分母都用它。
+        "entries": [],
         "issues": issues,
     }
     if directory is None:
@@ -686,6 +718,7 @@ def _module(project: Path, declaration: Mapping[str, Any], rows: list[Mapping[st
     row["missingSections"] = _section_issues(sections, issues)
     _matrix_issues(sections, issues)
     _entry_issues(body, issues)
+    row["entries"] = product_entries.entry_ids(body)
     _language_issues(body, issues)
     _requirement_stage_issues(body, offset, issues)
     _source_requirement_issues(
@@ -737,6 +770,58 @@ def product_doc_report(context: Any) -> dict[str, Any]:
         report["summary"][row["state"]] += 1
     report["summary"]["modules"] = len(report["modules"])
     return report
+
+
+def product_entry_index(context: Any) -> dict[str, Any]:
+    """条目索引：产品文档里定义过的条目 ID → 归属模块、文档状态与来源需求。
+
+    只读、不判 PD 规则（那是 :func:`product_doc_report` 的事），供 audit 做
+    「用例锚点存在性」校验与覆盖率分母。分母只取 ``status == "active"`` 的文档；
+    索引本身收录全部模块，这样引用了草稿里的条目仍算「存在」，不会被误判成
+    ``[INVALID_REF]``——判断「该不该被引用」是评审的事，不是存在性的事。
+
+    ``sources`` 是该条目「来源需求」列里的需求编号，是需求侧覆盖率的归属依据
+    （见 :func:`entry_source_requirements`）。
+    """
+    result: dict[str, Any] = {
+        "available": True, "entries": {}, "modules": [], "active_entries": [], "errors": [],
+    }
+    try:
+        project = Path(context.project_dir).resolve()
+        ledger = _ledger(context)
+    except Exception as exc:  # noqa: BLE001 - 索引失败只降级，不阻断 audit
+        result["available"] = False
+        result["errors"].append(str(exc))
+        return result
+    declarations = [item for item in (ledger.get("modules") or []) if isinstance(item, Mapping)]
+    for declaration in declarations:
+        try:
+            module_id = _text(declaration.get("module_id")) or _text(declaration.get("id"))
+            directory, raw_directory = _directory(project, declaration, module_id)
+            if directory is None:
+                continue
+            doc = directory / DOC_FILENAME
+            if doc.is_symlink() or not doc.is_file():
+                continue
+            content, _truncated = _read(doc)
+            meta, body, _error, _offset = _frontmatter(content)
+            status = _text((meta or {}).get("status"))
+            identities = product_entries.entry_ids(body)
+            sources = entry_source_requirements(body)
+            display = _display(project, directory, raw_directory, DOC_FILENAME)
+            for identity in identities:
+                result["entries"].setdefault(
+                    identity, {"moduleId": module_id, "docPath": display, "status": status,
+                               "sources": sources.get(identity, [])})
+            result["modules"].append(
+                {"moduleId": module_id, "status": status, "docPath": display, "entries": identities})
+            if status == "active":
+                result["active_entries"].extend(identities)
+        except Exception as exc:  # noqa: BLE001 - 单个模块异常不影响其它模块
+            result["errors"].append(
+                f"模块 {_text(declaration.get('module_id')) or '?'} 条目索引失败：{exc}")
+    result["active_entries"] = list(dict.fromkeys(result["active_entries"]))
+    return result
 
 
 def render_product_docs(report: Mapping[str, Any]) -> str:

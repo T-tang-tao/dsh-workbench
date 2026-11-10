@@ -1,6 +1,0 @@
-所属系统,所属模块,业务场景,case_id,前置条件,操作步骤,预期结果,级别,类型,阶段,实际状态,需求id
-DSH测试工作台,项目管理/问题反馈,Issues 登记分级与筛选,DEV_WORKBENCH_feedback_register_01,Issues 页已打开,登记一条 Issue 并填写分级后保存；再按状态与严重度筛选,Issue 登记成功且带编号；列表展示标题、模块、严重度、状态与创建日期；筛选结果只含命中项,P1,ui,首轮,未执行,DEV_WORKBENCH-PM-004
-DSH测试工作台,项目管理/问题反馈,Issues 三状态与入口收敛,DEV_WORKBENCH_feedback_status_01,已登记一条待处理 Issue,把状态改为已转需求或已关闭后观察转需求入口,状态只提供待处理、已转需求、已关闭三项；已转需求与已关闭条目不显示转为需求任务入口,P1,ui,首轮,通过,DEV_WORKBENCH-PM-004
-DSH测试工作台,项目管理/问题反馈,Issue 转为需求任务,DEV_WORKBENCH_feedback_convert_01,已登记一条待处理且未关联需求的 Issue,点击转为需求任务并观察 Issue 状态与主控会话,打开主控会话并生成可编辑任务卡；Issue 状态保持待处理；不自动写入需求台账,P1,ui,首轮,通过,DEV_WORKBENCH-PM-005
-DSH测试工作台,项目管理/问题反馈,Issue 转需求后留痕,DEV_WORKBENCH_feedback_link_01,Issue 已转出需求且需求以 draft 落盘,查看 Issue 展开区并手动把状态改为已转需求,状态可选择已转需求；有关联需求 ID 时展开区显示已转需求与该 ID；页面不自动回填,P2,ui,首轮,未执行,DEV_WORKBENCH-PM-005
-DSH测试工作台,项目管理/问题反馈,GitHub Issues 占位,DEV_WORKBENCH_feedback_github_01,Issues 页已打开,查看页面顶部 GitHub Issues 占位条并点击连接按钮,显示未连接与未来能力说明；按钮禁用；不发网络请求；不写台账,P2,ui,首轮,通过,DEV_WORKBENCH-PM-004

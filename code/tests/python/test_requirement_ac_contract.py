@@ -279,6 +279,68 @@ def test_update_cannot_remove_criteria_from_an_active_requirement(project):
 
 
 # ---------------------------------------------------------------------------
+# 影响用例：需求侧反向挂功能用例（存在性由 audit 判，写入口只校验元素形状）
+# ---------------------------------------------------------------------------
+def test_update_writes_impact_case_ids_with_either_key(project):
+    writes.update_requirement(project, {
+        "requirementId": "DEMO-AUTH-002",
+        "impactCaseIds": ["DEMO-TC-001", "DEMO-TC-002"],
+        "expectedRevision": 0,
+    })
+    assert ledger_row(project, "DEMO-AUTH-002")["impact_case_ids"] == ["DEMO-TC-001", "DEMO-TC-002"]
+
+    writes.update_requirement(project, {
+        "requirementId": "DEMO-AUTH-002",
+        "impact_case_ids": ["DEMO-TC-003"],
+        "expectedRevision": 1,
+    })
+    assert ledger_row(project, "DEMO-AUTH-002")["impact_case_ids"] == ["DEMO-TC-003"]
+
+
+def test_update_rejects_non_string_impact_case_id(project):
+    before = ledger_text(project)
+    with pytest.raises(wio.WriteError) as caught:
+        writes.update_requirement(project, {
+            "requirementId": "DEMO-AUTH-002",
+            "impactCaseIds": ["DEMO-TC-001", 42],
+            "expectedRevision": 0,
+        })
+
+    assert caught.value.code == "VALIDATION"
+    errors = caught.value.detail["errors"]
+    assert errors[0]["field"] == "impact_case_ids[1]"
+    assert "第 2 项" in errors[0]["message"]
+    assert ledger_text(project) == before
+    assert journal_rows(project) == []
+
+
+def test_update_rejects_empty_impact_case_id(project):
+    before = ledger_text(project)
+    with pytest.raises(wio.WriteError) as caught:
+        writes.update_requirement(project, {
+            "requirementId": "DEMO-AUTH-002",
+            "impact_case_ids": ["DEMO-TC-001", "   "],
+            "expectedRevision": 0,
+        })
+
+    assert caught.value.code == "VALIDATION"
+    assert caught.value.detail["errors"][0]["field"] == "impact_case_ids[1]"
+    assert "第 2 项" in caught.value.detail["errors"][0]["message"]
+    assert ledger_text(project) == before
+
+
+def test_entity_patch_writes_impact_case_ids(project):
+    writes.patch_entity(
+        project,
+        entity="requirement",
+        entity_id="DEMO-AUTH-002",
+        changes={"impact_case_ids": ["DEMO-TC-001"]},
+        expected_revision=0,
+    )
+    assert ledger_row(project, "DEMO-AUTH-002")["impact_case_ids"] == ["DEMO-TC-001"]
+
+
+# ---------------------------------------------------------------------------
 # CLI 通道
 # ---------------------------------------------------------------------------
 def test_cli_requirement_update_removes_a_criterion(project):
