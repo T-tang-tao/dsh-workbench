@@ -1,0 +1,3 @@
+所属系统,所属模块,业务场景,case_id,前置条件,操作步骤,预期结果,级别,产品文档条目,关联需求,实际状态,需求id
+开发工作台,需求管理,已 active 需求正文直接修改被拒,DEV_WORKBENCH_reqm_change_01,需求清单内有一条 status 为 active 的需求,打开该需求正文并提交一处修改；读取返回结果与该需求 revision,写入被拒绝并返回 CONFLICT；该需求正文与 revision 保持原值,P0,F-01;BR-01,DEV_WORKBENCH-REQ-002,待执行,
+开发工作台,需求管理,发起正文变更并重新评审,DEV_WORKBENCH_reqm_change_02,已有一条状态为 active 的需求,发起正文变更并提交新正文；评审人对新正文给出通过结论,变更记录含变更前文本、变更后文本、操作人与时间；需求由 active 退回 draft 后再恢复 active，正文为新文本,P1,BR-02;PERM-01,DEV_WORKBENCH-REQ-002,待执行,

@@ -27,6 +27,10 @@ modules:
     name: 项目管理
     docs: docs/功能模块/项目管理
     status: draft
+  - module_id: 需求管理
+    name: 需求管理
+    docs: docs/功能模块/需求管理
+    status: draft
 changes:
   - date: '2026-11-10'
     requirement_id: DEV_WORKBENCH-REQ-001
@@ -52,6 +56,14 @@ changes:
     to: active
     summary: update 需求 DEV_WORKBENCH-REQ-001
     source: ''
+  - date: '2026-11-10'
+    requirement_id: DEV_WORKBENCH-REQ-002
+    actor: agent:product
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-002（需求管理模块）
+    source: 用户 2026-11-10 确认：基线重置后用第二个模块证明「用例锚产品文档条目」这套模型不只在项目管理适用，本条主题由用户定死——已 active 需求正文不允许直接改，改要先发起变更并留下新旧文本与操作人。
 requirements:
   - requirement_id: DEV_WORKBENCH-REQ-001
     title: 需求评审结论与评审人可追溯
@@ -77,6 +89,29 @@ requirements:
     impact_case_ids:
       - DEV_WORKBENCH_pm_review_01
       - DEV_WORKBENCH_pm_impact_02
+  - requirement_id: DEV_WORKBENCH-REQ-002
+    title: 需求正文变更留痕
+    module_id: 需求管理
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-10 确认：基线重置后用第二个模块证明「用例锚产品文档条目」这套模型不只在项目管理适用，本条主题由用户定死——已 active 需求正文不允许直接改，改要先发起变更并留下新旧文本与操作人。
+    description: 需求进入基线后，正文同时被模块 README、需求详情页与锚在它上面的功能用例消费。现在改正文没有门槛：改一处文案，三处依据同时失效，改动本身不留变更前文本与操作人，事后无法回答「上一版写的是什么、谁改的」。本需求要求：已
+      active 需求正文只读，直接修改一律拒绝并返回冲突；正式发起变更时生成一条含变更前文本、变更后文本、操作人与时间的待确认记录，需求退回 draft；变更后正文重新评审通过才恢复 active，退回则保持旧文本。非目标：不做版本号体系与多版本并存浏览。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-002-AC-001
+        text: 给定一条已 active 需求，当其正文被直接提交修改时，则写入被拒绝并返回冲突错误码，该需求的正文与 revision 保持原值不变。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-002-AC-002
+        text: 给定一条已 active 需求，当人发起正文变更并提交新正文时，则生成一条待确认的变更记录，含变更前文本、变更后文本、操作人与时间，且该需求状态由 active 退回 draft。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-002-AC-003
+        text: 给定存在一条待确认的正文变更记录，当评审人对变更后的正文给出通过结论时，则正文替换为新文本、状态由 draft 恢复为 active，并把评审人、评审时间与结论写进同一条记录；给出退回结论时正文保持旧文本、状态仍为
+          draft。
+        status: draft
+    revision: 1
+    updated: '2026-11-10T13:43:38Z'
+    updated_by: agent:product
 traceability:
   coverage_statuses:
     - active
