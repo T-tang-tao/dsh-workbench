@@ -240,10 +240,13 @@ workspace/
 ├── test_data/                     ← 测试数据与锁文件
 └── .index/                        ← L2 派生层，不入库
     ├── workbench.db
-    └── run-index.jsonl
+    ├── run-index.jsonl
+    └── ticket-links.json          ← Ticket → 资产反向索引（只存映射，可从 Ticket 侧重建）
 ```
 
 三条命名禁令：目录名不带技术后缀；`reports/` 根层散落 md 不超过 4 个（超出按主题建子目录）；同一内容不得同时存在 md 与 json 两份正文。
+
+`ticket-links.json` 只存 Ticket 的 `origin` 与 `links` 到资产的映射，不存 Ticket 状态（状态恒以 Ticket 为准）；缺失或损坏时由 Ticket 侧一次本地存储读取重建——不经主控会话、不需网络，工作台侧只读该文件、不自行拼装。
 
 ## 7. 写协议（稳定性核心）
 
