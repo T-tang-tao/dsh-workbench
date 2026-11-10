@@ -143,3 +143,14 @@ describe('check-docs: 文件以换行结尾', () => {
     expect(status).toBe(0)
   })
 })
+
+describe('check-docs: 行数口径', () => {
+  it('文件末尾的换行不额外算一行', () => {
+    const root = fakeRepo({ code: { 'README.md': 'a\nb\nc\n' } })
+
+    const { status, stdout } = run(root)
+
+    expect(status).toBe(0)
+    expect(stdout).toContain('code/docs 1 文件/3 行')
+  })
+})

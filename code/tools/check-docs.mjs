@@ -65,7 +65,13 @@ async function* walk(dir) {
   }
 }
 
-const lineCount = async file => (await readFile(file, 'utf8')).split('\n').length
+// 行数按内容行计：文件末尾的换行不额外算一行。否则每个以换行结尾的文件都白付 1 行预算，
+// 与编辑器行号、`wc -l` 的口径也对不上（8 个文件就凭空多出 8 行）。
+const lineCount = async file => {
+  const text = await readFile(file, 'utf8')
+  if (!text) return 0
+  return text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
+}
 
 const FORBIDDEN_DIRS = [
   ['workspace/tmp', '临时报告不进资产工作区，放 reports/ 或删掉'],
