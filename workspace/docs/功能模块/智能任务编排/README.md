@@ -214,8 +214,8 @@ AC-001..AC-006 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-
 - **R1** 每条 Ticket 的 `origin` 是唯一关联键；工作台侧只按 `origin.kind`/`origin.id` 反查，不按标题或时间模糊匹配。
 - **R2** 需求/方案详情页必须有「关联任务」区，至少显示 Ticket ID、当前阶段、状态、负责人，并提供打开 SuperAgent 面板该任务的入口。
 - **R3** 驾驶舱「我的工作」把未结束 Ticket 作为独立来源「SuperAgent」列出，条目显示阶段与阻塞原因；Ticket 结束后条目消失。
-- **R4** 阶段回写只由工作台侧的确定事件触发（需求 draft→active、功能用例待评审清零等），evidence 行含操作人、时间与资产 revision；不得由 Agent 自述触发。
-- **R5** 同一 Ticket 的阶段与状态文案在驾驶舱、域页面与 SuperAgent 面板必须逐字一致，三处指向同一 Ticket ID。
+- **R4** 阶段回写只由工作台侧的确定事件触发（需求 draft→active、功能用例待评审清零、验收人在页面确认后推进 `delivery` 等），evidence 行含操作人、时间与资产 revision；同一事件重复触发不产生第二次写入；不得由 Agent 自述触发。验收判定必须人工：未在页面点确认前阶段不推进，自动回写不得代替确认。
+- **R5** 同一词表只有一处定义，其余消费：来源词表以驾驶舱的 `SOURCE_LABELS` 为唯一定义，阶段与状态词表以 `code/packages/superagent/src/client/labels.ts` 的 `STAGE_LABEL`、`STATUS_LABEL` 为唯一定义，Python 侧不复制中文标签；跨语言只校验接口返回的键集合与枚举一致，不比对字面量。为什么不逐字比对：跨语言的字面一致只能靠人肉核对，改一次文案就必漂；把定义收到一处，漂移在结构上不可能发生。
 - **R6** SuperAgent 未安装或 Ticket 服务不可用时，关联任务区显示「不可用」，页面其余功能不报错、不阻塞需求/方案/测试操作。
 - **R7** 不写第二套任务台账：工作台侧不新增 Ticket 状态字段，反向索引只存 `origin` 到资产的映射，可从 Ticket 侧重建。
 - **R8** 与 `DEV_WORKBENCH-SA-009` 分工：SA-009 管建单时把 `ticketId` 回写台账，本条管反向查询与阶段联动；两处都不得让资产成为 Ticket 状态的第二真相源。
@@ -226,9 +226,11 @@ Ticket 已删除或源资产已删：关联任务区显示关联失效，不隐�
 ### 7. 非功能
 读取关联任务不得阻塞页面首屏（超时即降级为「不可用」）；阶段回写幂等，重复事件不产生重复 evidence 行；Ticket 不可用时驾驶舱其余待办照常渲染；不引入新的运行时依赖，不改变现有 4 个来源的行为。
 ### 8. 依赖、风险与待确认
-依赖：SuperAgent 提供可查询的 Ticket 列表与单条详情（当前工作台宿主无此 `@Remote`，需先补接口）；工作台驾驶舱 `_todos` 增加第 5 个来源；资产侧可写 evidence 的通道。
-风险：反向索引若入库会与 Ticket 状态双写，需明确只存映射；阶段回写可能被误当成「自动推进需求状态」，因此只回写 Ticket 阶段、不改需求 status；三处文案一致依赖统一标签来源（与 P0-1 标签注册表同源）。
-待确认：A 阶段回写是自动还是需人工确认（AC-003 当前按自动写，需确认）；B 反向索引放 `workspace/.index/ticket-links.json`（gitignore）还是入库；C 六阶段与四域的映射表——建议 analysis+requirements→需求、design→方案、development→交付的代码变更、testing→测试、delivery→交付的发布。
+依赖：SuperAgent 提供可查询的 Ticket 列表与单条详情（当前工作台宿主无此 `@Remote`，需先补接口）；工作台驾驶舱 `_todos` 增加第 5 个来源；资产侧可写 evidence 的通道；Ticket 数据不在 Python 侧台账里，须由宿主注入，工作台侧不自取。
+口径（已定）：阶段推进自动、验收判定人工；自动回写只由确定事件触发，证据含操作人、时间与资产 revision，重复事件不产生第二次写入。反向索引不入库，落 `workspace/.index/ticket-links.json`，由 Ticket 侧在同一次本地存储读取中落盘，工作台侧只读、不自行拼装；索引缺失或损坏从 Ticket 侧重建；插件未安装时显示「不可用」，不是「重建失败」。阶段与域的归属以 `code/docs/modules/workbench.md` 的「阶段与域归属」为唯一出处，本页不复述；`development` 与 `delivery` 同属交付域时靠阶段徽章区分，不得拿阶段名当域标题。
+落地前置（写后果）：新增第 5 个来源必须与来源枚举、排序键同一批改，否则驾驶舱整页报错；Ticket 数据须由宿主注入，工作台侧自取只能读到空列表；Ticket 是否结束一律用 `ProjectTaskCard.open` 判定，不新建谓词，否则三处对「结束」的口径会分叉。
+风险：反向索引若入库会与 Ticket 状态双写，因此只存映射；阶段回写只改 Ticket 阶段与资产 revision，不改需求 status；三处一致依赖上面的唯一词表，标签若再复制一份则约束失效。
+待确认：无。
 
 ## 评审表
 

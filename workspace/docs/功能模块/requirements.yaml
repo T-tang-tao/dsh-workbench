@@ -724,6 +724,54 @@ changes:
     to: draft
     summary: 新建需求 DEV_WORKBENCH-REQ-012
     source: ''
+  - date: '2026-11-10'
+    requirement_id: DEV_WORKBENCH-REQ-012
+    actor: agent:product
+    action: updated
+    from: draft
+    to: draft
+    summary: AC-003 换判据为 testing 通过+人工验收后推进 delivery；description 清理行号并压缩；补 source
+    source: ''
+  - date: '2026-11-10'
+    requirement_id: DEV_WORKBENCH-REQ-012
+    actor: agent:product
+    action: updated
+    from: draft
+    to: draft
+    summary: AC-003 文本换判据（按 ac_id 就地更新）
+    source: ''
+  - date: '2026-11-10'
+    requirement_id: DEV_WORKBENCH-REQ-012
+    actor: agent:product
+    action: updated
+    from: draft
+    to: draft
+    summary: 删除 2026-11-10 误用 id 键追加的 6 条重复 AC（AC-001..AC-006 的逐字副本）
+    source: ''
+  - date: '2026-11-10'
+    requirement_id: DEV_WORKBENCH-REQ-012
+    actor: agent:product
+    action: updated
+    from: draft
+    to: draft
+    summary: AC-003 恢复建单原文（requirements 阶段自动 passed）
+    source: ''
+  - date: '2026-11-10'
+    requirement_id: DEV_WORKBENCH-REQ-012
+    actor: agent:product
+    action: updated
+    from: draft
+    to: draft
+    summary: AC-005 改为唯一词表口径：不再要求三处文案逐字一致
+    source: ''
+  - date: '2026-11-10'
+    requirement_id: DEV_WORKBENCH-REQ-012
+    actor: agent:product
+    action: updated
+    from: draft
+    to: draft
+    summary: 新增人工验收判据：testing 通过后不自动进入 delivery
+    source: ''
 requirements:
   - requirement_id: DEV_WORKBENCH-GATEWAY-001
     title: 未认证访问被拒绝并返回 401
@@ -2184,9 +2232,9 @@ requirements:
     priority: P1
     risk: medium
     status: draft
-    source: ''
+    source: 用户 2026-11-09 确认后由 SuperAgent 转述建单（草稿）
     description: |-
-      现状是单向依赖：SuperAgent 认识工作台资产（code/packages/superagent/src/host/context.ts:9 引入 WorkbenchAsset，:75-81 按 origin.id 在 requirements/proposals 里找行），但工作台宿主 84 个 @Remote 里没有任何 Ticket 相关端点（tasks/task 是测试运行任务）。Ticket 只有单向 origin（code/packages/superagent/src/shared/api.ts 的 TaskOrigin：kind/id/title/moduleId/revision/updatedAt/summary），资产侧没有可查询的反向字段——requirements.yaml 里 7 处「Ticket SA-...」全在 changes 的 summary/source 自由文本里。驾驶舱 _todos（code/packages/dev-workbench/runtime/dev_workbench/cockpit.py:70-110）只遍历 feedback/defects/proposals/functionalCases 四张台账，SOURCE_LABELS（:39）也只有 4 个来源，Ticket 不在其中。另外 Ticket 是 6 个阶段（code/packages/superagent/src/shared/api.ts:8 analysis/requirements/design/development/testing/delivery），工作台是 4 个域（需求/方案/测试/交付），中间没有映射表。
+      现状是单向依赖：SuperAgent 认识工作台资产（context.ts 的 WorkbenchAsset 按 origin.id 在 requirements/proposals 里找行），但工作台宿主没有任何 Ticket 相关端点（tasks/task 是测试运行任务）。Ticket 只存单向 origin（shared/api.ts 的 TaskOrigin：kind/id/title/moduleId/revision/updatedAt/summary），资产侧没有可查询的反向字段，历史上 Ticket 引用都散在 changes 的自由文本里。驾驶舱 _todos 只遍历 feedback/defects/proposals/functionalCases 四张台账，SOURCE_LABELS 也只有 4 个来源，Ticket 不在其中。Ticket 的 6 个阶段与工作台 4 个域之间没有映射表。
       目标：让一个 Ticket 从建单到交付在各处是同一条线——驾驶舱能看到它、需求/方案/测试/交付页面能处理它、处理完能回写 Ticket 的阶段与状态，不需要人在两套系统里各记一遍。
     acceptance_criteria:
       - ac_id: DEV_WORKBENCH-REQ-012-AC-001
@@ -2203,14 +2251,17 @@ requirements:
         text: 给定 Ticket 停在 testing 阶段，当该项目的功能用例评审从待评审变为 0 条，则 Ticket 的 testing 阶段记录对应证据行；未清零前显示剩余条数。
         status: draft
       - ac_id: DEV_WORKBENCH-REQ-012-AC-005
-        text: 给定同一任务，当分别查看驾驶舱、域页面与 SuperAgent 面板，则三处显示的阶段与状态文案完全一致，且都指向同一个 Ticket ID。
+        text: 给定同一需求在驾驶舱、需求详情页与 Ticket 详情页三处出现，则三处显示的 Ticket ID 相同，且阶段与状态取自同一词表、不在各处各写一份中文标签。
         status: draft
       - ac_id: DEV_WORKBENCH-REQ-012-AC-006
         text: 给定 SuperAgent 未安装或 Ticket 服务不可用，当打开任一域页面，则「关联任务」区显示「不可用」并保留页面其余功能，不报错、不阻塞需求/方案/测试操作。
         status: draft
-    revision: 1
-    updated: '2026-11-09T08:17:01Z'
-    updated_by: agent:dsh
+      - ac_id: DEV_WORKBENCH-REQ-012-AC-007
+        text: 给定任务处于 testing 且测试已通过，则阶段不自动进入 delivery，需人工在页面确认验收后才推进，且回写记录包含操作人、时间与资产 revision。
+        status: draft
+    revision: 7
+    updated: '2026-11-10T03:08:52Z'
+    updated_by: agent:product
 traceability:
   coverage_statuses:
     - active
