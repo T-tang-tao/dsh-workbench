@@ -8,4 +8,4 @@ for directory in (RUNTIME_ROOT, CORE_ROOT):
     if str(directory) not in sys.path:
         sys.path.insert(0, str(directory))
 
-__version__ = "0.1.3"
+__version__ = "0.1.4"
