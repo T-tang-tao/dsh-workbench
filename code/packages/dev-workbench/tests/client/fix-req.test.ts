@@ -121,11 +121,11 @@ describe('Issues 页（FB-059 / FB-060 / FB-069）', () => {
     expect(text).not.toContain('保存状态')
     expect(text).not.toContain('取消 Issue FB-1 状态修改')
   })
-  it('空态分「尚无 Issues」与「筛选无匹配」两种，只有前者给新建入口', () => {
+  it('空态分「尚无问题」与「筛选无匹配」两种，只有前者给新建入口', () => {
     const empty = renderToStaticMarkup(React.createElement(Feedback, {
       store: fakeStore(blankFilter), state: fakeState({ feedback: [], modules: [] }), navigate: () => {}, onAgent: () => {},
     } as unknown as ModuleProps))
-    expect(empty).toContain('尚无 Issues')
+    expect(empty).toContain('尚无问题')
     expect(empty).toContain('记录第一条 Issue')
     const noMatch = renderToStaticMarkup(React.createElement(Feedback, {
       store: fakeStore({ ...blankFilter, query: 'zzz' }), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1' })], modules: [] }), navigate: () => {}, onAgent: () => {},

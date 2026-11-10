@@ -5,8 +5,17 @@ import type { RequirementRow, DefectRow } from '../../src/shared/api.js'
 const requirement: RequirementRow = { id: 'REQ-login', title: '登录', description: '', module: 'auth', risk: 'high', status: 'approved', source: 'req.yaml', caseIds: ['login'], acceptanceCriteria: [{ id: 'AC-1', text: '登录成功', caseIds: ['login'] }, { id: 'AC-2', text: '错误密码', caseIds: [] }] }
 describe('engineering projections', () => {
   it('keeps requirement and acceptance-criterion coverage separate', () => {
-    expect(requirementCoverage(requirement)).toEqual({ linked: true, criteria: 2, coveredCriteria: 1, complete: false })
+    // 老快照没有 entryTotal：退回旧规则，AC 明细只用来展示。
+    expect(requirementCoverage(requirement)).toEqual({ linked: true, entries: 0, coveredEntries: 0, criteria: 2, coveredCriteria: 1, complete: false })
     expect(filterRequirements([requirement], { query: '', module: '', status: 'gap', priority: '' })).toEqual([requirement])
+  })
+  it('counts requirement coverage by product doc entries anchored by reviewed cases', () => {
+    const anchored = { ...requirement, entryTotal: 2, entryCovered: 1, productEntries: [{ entryId: 'F-01', covered: true, caseIds: ['login'] }, { entryId: 'BR-01', covered: false, caseIds: [] }] }
+    expect(requirementCoverage(anchored)).toEqual({ linked: true, entries: 2, coveredEntries: 1, criteria: 2, coveredCriteria: 1, complete: false })
+    expect(requirementCoverage({ ...anchored, entryCovered: 2 })).toMatchObject({ linked: true, complete: true })
+    // 没有归属条目就是 0/0：既不进分母也无覆盖，与 audit 的 zero_coverage 同口径。
+    expect(requirementCoverage({ ...anchored, entryTotal: 0, entryCovered: 0, productEntries: [] })).toMatchObject({ linked: false, complete: false, entries: 0 })
+    expect(filterRequirements([{ ...anchored, entryTotal: 0, entryCovered: 0, productEntries: [] }], { query: '', module: '', status: 'gap', priority: '' })).toHaveLength(1)
   })
   it('filters real defects by their declared status and module without inventing failures as defects', () => {
     const defect = { id: 'BUG-1', title: '缺陷', module: 'auth', severity: 'high', status: 'open', expected: '', actual: '', caseIds: [], regressionCaseIds: [], evidence: [], source: '' } satisfies DefectRow

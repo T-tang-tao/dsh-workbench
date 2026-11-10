@@ -104,10 +104,10 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
     ? metricValue(requirementLedger, '需求数量暂不可用')
     : requirementCount === 0 ? '尚无需求' : metricValue(requirementCount, '需求数量暂不可用')
   const requirementNote = !hasDrafts && requirementCount === 0
-    ? '尚无需求，可前往需求列表创建或导入'
+    ? '尚无需求，可前往需求页创建或导入'
     : requirementCount === undefined || requirementCount === null || !assets?.summary
-      ? '需求列表暂不可用'
-      : `基线 ${baselines} · 待评审启用 ${Math.max(requirements.length - baselines, 0)}${hasDrafts ? '（草稿不计入基线）' : ''} · 验收标准覆盖 ${summary?.coveredAcceptanceCriteria}/${summary?.acceptanceCriteria}`
+      ? '需求暂不可用'
+      : `基线 ${baselines} · 待评审启用 ${Math.max(requirements.length - baselines, 0)}${hasDrafts ? '（草稿不计入基线）' : ''} · 条目覆盖 ${summary?.coveredRequirementEntries ?? 0}/${summary?.requirementEntries ?? 0}`
   // 最近变更只取快照里已有的需求变更记录（append-only），按日期倒序取前 5 条。
   const recentChanges = [...(assets?.changes ?? [])].sort((left, right) => right.date.localeCompare(left.date)).slice(0, 5)
   const conventions = state.project?.conventions
@@ -192,7 +192,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
     <Card label="项目内容" title="项目内容">
       <div className="twb-overview">
         <Metric label="产品文档" value={documentCount === undefined ? <Unknown title="项目文档暂不可用" /> : documentCount} note={documentCount === undefined ? '暂不可用' : `${documentCount} 篇文档`} tone={metricTone(documentCount, 'blue')} onClick={() => navigate('docs')} />
-        <Metric label="需求列表" value={requirementValue} note={requirementNote} tone={metricTone(hasDrafts ? requirementLedger : requirementCount, 'purple')} onClick={() => navigate('requirements')} />
+        <Metric label="需求" value={requirementValue} note={requirementNote} tone={metricTone(hasDrafts ? requirementLedger : requirementCount, 'purple')} onClick={() => navigate('requirements')} />
         <Metric label="项目资料" value="查看" note="需求文档、表格与截图" tone="gray" onClick={() => navigate('files')} />
         <Metric label="共同资产" value="查看" note="模块矩阵与关联断链" tone="gray" onClick={() => navigate('assets')} />
       </div>

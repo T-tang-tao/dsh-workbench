@@ -74,7 +74,7 @@ function roleMetrics(summary: CockpitSummary | undefined, role: Role): { label: 
   const value = (key: keyof CockpitSummary): number | null | undefined => summary?.[key] as number | null | undefined
   if (role === 'product') return [
     { label: '基线需求', value: value('requirements'), note: '草稿不计入', tone: 'blue' },
-    { label: '待处理 Issues', value: value('openFeedback'), note: '等你判断或排期', tone: 'amber' },
+    { label: '待处理问题', value: value('openFeedback'), note: '等你判断或排期', tone: 'amber' },
     { label: '高风险未覆盖', value: value('highRiskUncovered'), note: '需要补需求或用例', tone: 'red' },
   ]
   if (role === 'dev') return [

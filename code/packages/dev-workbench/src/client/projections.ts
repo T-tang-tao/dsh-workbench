@@ -6,10 +6,19 @@ export function matchesQuery(values: readonly unknown[], query: string): boolean
 export function matchesModule(module: string, filter: string): boolean {
   return module === filter || module.startsWith(filter + '/')
 }
-export function requirementCoverage(requirement: RequirementRow): { linked: boolean; criteria: number; coveredCriteria: number; complete: boolean } {
+/** 需求覆盖口径：该需求的归属条目里有几条被已评审用例锚中（与 audit.matrix 同源）。
+ *  用例锚的是产品文档条目、不再锚验收标准，所以 «AC 有没有用例» 在新模型下恒为假，
+ *  不能再当覆盖依据；`criteria/coveredCriteria` 只为展示 AC 行数保留。
+ *  缺少 entryTotal 的老快照退回旧规则，避免历史数据在页面上全部变成未覆盖。 */
+export function requirementCoverage(requirement: RequirementRow): { linked: boolean; entries: number; coveredEntries: number; criteria: number; coveredCriteria: number; complete: boolean } {
   const criteria = requirement.acceptanceCriteria.length
   const coveredCriteria = requirement.acceptanceCriteria.filter(item => item.caseIds.length > 0).length
-  return { linked: requirement.caseIds.length > 0, criteria, coveredCriteria, complete: requirement.caseIds.length > 0 && (!criteria || coveredCriteria === criteria) }
+  if (requirement.entryTotal === undefined) {
+    return { linked: requirement.caseIds.length > 0, entries: 0, coveredEntries: 0, criteria, coveredCriteria, complete: requirement.caseIds.length > 0 && (!criteria || coveredCriteria === criteria) }
+  }
+  const entries = requirement.entryTotal
+  const coveredEntries = requirement.entryCovered ?? 0
+  return { linked: coveredEntries > 0, entries, coveredEntries, criteria, coveredCriteria, complete: entries > 0 && coveredEntries === entries }
 }
 /** 生命周期分桶：只有草稿与基线是本工作台动作产生的两个状态，其余归到「其他状态」。 */
 export function lifecycleOf(status: string): string { const value = (status || 'draft').toLowerCase(); return value === 'active' || value === 'draft' ? value : 'other' }

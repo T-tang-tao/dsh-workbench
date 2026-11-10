@@ -27,8 +27,9 @@ export function Analysis({ store, state, navigate, onAgent }: ModuleProps) {
     </section>
     <section className="twb-card"><div className="twb-section-head"><div><h2><ScanSearch size={18} />需求覆盖与风险</h2><p className="twb-muted">需求与验收标准的覆盖情况，以及当前风险。</p></div><div className="twb-flags"><button className="twb-primary" onClick={() => onAgent({ objective: '分析本项目需求覆盖与测试建设风险，给出下一轮测试重点', expected: ['读取真实需求、功能用例与自动化用例，说明数据来源', '指出高风险未覆盖需求、验收标准缺口与自动化缺口', '按优先级给出可执行的补测建议，不修改已评审需求、不调整覆盖率阈值'] })}><Bot size={15} />交给 Agent 做覆盖风险分析</button></div></div>
       <div className="twb-metrics">
-        <Metric label="需求覆盖" value={ratio(summary?.coveredRequirements, summary?.requirements)} note={`${fmt(summary?.coveredRequirements)} / ${fmt(summary?.requirements)} 条需求`} tone="blue" onClick={() => navigate('requirements')} />
-        <Metric label="验收标准覆盖" value={ratio(summary?.coveredAcceptanceCriteria, summary?.acceptanceCriteria)} note={`${fmt(summary?.coveredAcceptanceCriteria)} / ${fmt(summary?.acceptanceCriteria)} 条标准`} tone="purple" onClick={() => navigate('requirements')} />
+        <Metric label="产品文档条目覆盖" value={ratio(summary?.coveredProductEntries, summary?.productEntries)} note={`${fmt(summary?.coveredProductEntries)} / ${fmt(summary?.productEntries)} 条条目（只计已评审用例）`} tone="green" onClick={() => navigate('docs')} />
+<Metric label="需求覆盖" value={ratio(summary?.coveredRequirements, summary?.requirements)} note={`${fmt(summary?.coveredRequirements)} / ${fmt(summary?.requirements)} 条需求`} tone="blue" onClick={() => navigate('requirements')} />
+        <Metric label="条目覆盖" value={ratio(summary?.coveredRequirementEntries, summary?.requirementEntries)} note={`${fmt(summary?.coveredRequirementEntries)} / ${fmt(summary?.requirementEntries)} 个条目`} tone="purple" onClick={() => navigate('requirements')} />
         <Metric label="高风险未覆盖" value={fmt(summary?.highRiskUncovered)} note="需要优先补测的需求数" tone={summary?.highRiskUncovered ? 'red' : 'green'} onClick={() => navigate('requirements')} />
         <Metric label="待评审功能用例" value={fmt(summary?.pendingReviews)} note="等待工程师评审" tone={summary?.pendingReviews ? 'amber' : 'green'} onClick={() => navigate('cases')} />
         <Metric label="自动化用例" value={fmt(summary?.automationCases)} note={`已实现 ${fmt(summary?.implementedCases)} 项`} tone="gray" onClick={() => navigate('automation')} />
