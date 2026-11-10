@@ -324,6 +324,7 @@ def asset_view(context) -> dict[str, Any]:
             "entryCovered": int(coverage.get("entry_covered") or 0),
             "entryCoverage": float(coverage.get("entry_coverage") or 0),
             "productEntries": [{"entryId": text(item.get("entry_id")),
+                                "moduleId": text(item.get("module_id")),
                                 "covered": bool(item.get("covered")),
                                 "caseIds": [canonical_case_id(value) for value in strings(item.get("case_ids"))]}
                                for item in (coverage.get("product_entries") or []) if isinstance(item, dict)],

@@ -320,6 +320,9 @@ def _functional_case_rows(project: Path) -> tuple[list[dict[str, Any]], list[str
                 "requirementIds": split_multi(raw["requirementsRaw"]),
                 "reviewed": reviewed_flag(raw["reviewStatus"]),
                 "module": raw["module"],
+                # 用例所属模块取 CSV 所在目录（docs/功能模块/<module_id>/功能用例.csv）：
+                # 条目编号只在本模块内唯一，第 9 列必须按这个作用域解析。
+                "moduleId": path.parent.name,
                 "hasAnchorColumn": table.has_product_entries_column,
                 "source": f"{path.relative_to(project).as_posix()}:{raw['_line']}",
             })
@@ -524,30 +527,52 @@ def audit(project: Path) -> dict[str, Any]:
     entry_meta: dict[str, dict[str, Any]] = entry_index.get("entries") or {}
     for message in entry_index.get("errors") or []:
         catalog.warnings.append(message)
+    # 「来源需求」写成认不出的编号 → 条目静默掉出归属，只能靠这里报出来（warning，不改判据）。
+    for message in entry_index.get("warnings") or []:
+        catalog.warnings.append(message)
     active_entries: list[str] = list(entry_index.get("active_entries") or [])
     entry_to_cases: dict[str, list[str]] = {identity: [] for identity in entry_meta}
     reviewed_functional = {row["caseId"] for row in functional_rows if row["reviewed"]}
+    from dev_workbench.product_docs import entry_key
+
     for row in functional_rows:
         functional_id = row["caseId"]
+        row_module = str(row.get("moduleId") or "")
         # 功能用例的「关联需求」只记来源、不进条目覆盖率，但它确实是需求侧的覆盖证据：
         # 一个需求被功能用例引用过就不该再报 [ZERO_COV]。
         for req_ref in row["requirementIds"]:
-            if req_ref in req_to_cases:
+            if req_ref in req_to_cases and functional_id not in req_to_cases[req_ref]:
                 req_to_cases[req_ref].append(functional_id)
         for identity in row["productDocEntries"]:
-            if identity not in entry_meta:
-                catalog.errors.append(
-                    f"{INVALID_REF_TAG} 功能用例 {functional_id} 引用不存在的产品文档条目 {identity}"
-                    f"（{row['source']}）"
-                )
-                diagnostics_invalid_ref.append({
-                    "case_id": functional_id,
-                    "reference_type": "product_entry",
-                    "reference_id": identity,
-                })
+            # 条目编号只在用例所属模块里解析：两个模块各写 F-01 是正常的，
+            # 不能靠「全局先声明者」决定这条用例锚到了谁。
+            key = entry_key(row_module, identity)
+            if key in entry_meta:
+                # 同一用例重复写同一编号（或同一需求被同一条用例多次引用）只计一次，
+                # 否则 case_ids 里出现重复项，任何「按用例数」的读数都会被这条噪音放大。
+                if functional_id not in entry_to_cases[key]:
+                    entry_to_cases[key].append(functional_id)
                 continue
-            if identity in entry_to_cases:
-                entry_to_cases[identity].append(functional_id)
+            # A 模块的用例写 B 模块的条目：名字确实存在，但跨模块引用本期一律不成立，
+            # 报 warning 而不是静默命中别人家的同名条目。
+            owners = sorted({str(meta.get("moduleId") or "")
+                             for meta in entry_meta.values() if meta.get("entryId") == identity})
+            if owners:
+                catalog.warnings.append(
+                    f"功能用例 {functional_id} 属于模块 {row_module or '?'}，却锚了模块 "
+                    f"{'、'.join(item or '?' for item in owners)} 的产品文档条目 {identity}："
+                    f"跨模块引用本期不计入覆盖（{row['source']}）")
+                continue
+            catalog.errors.append(
+                f"{INVALID_REF_TAG} 功能用例 {functional_id} 引用不存在的产品文档条目 {identity}"
+                f"（用例模块 {row_module or '?'}，{row['source']}）"
+            )
+            diagnostics_invalid_ref.append({
+                "case_id": functional_id,
+                "reference_type": "product_entry",
+                "reference_id": identity,
+                "module_id": row_module,
+            })
         if row["hasAnchorColumn"] and not row["productDocEntries"]:
             catalog.errors.append(
                 f"功能用例 {functional_id} 未填写「产品文档条目」（第 9 列必填，{row['source']}）")
@@ -709,9 +734,12 @@ def audit(project: Path) -> dict[str, Any]:
             "entry_covered": covered_in_row,
             "entry_coverage": round(covered_in_row / len(entries) * 100, 2) if entries else 0,
             "product_entries": [
-                {"entry_id": identity, "covered": identity in covered_entry_ids,
-                 "case_ids": sorted(entry_to_cases.get(identity, []))}
-                for identity in entries
+                {"entry_id": str((entry_meta.get(key) or {}).get("entryId") or key),
+                 "entry_key": key,
+                 "module_id": str((entry_meta.get(key) or {}).get("moduleId") or ""),
+                 "covered": key in covered_entry_ids,
+                 "case_ids": sorted(entry_to_cases.get(key, []))}
+                for key in entries
             ],
             "acceptance_criteria": [
                 {"ac_id": ac.get("ac_id"), "covered_by": sorted(ac_to_cases.get(str(ac.get("ac_id")), [])),
@@ -754,16 +782,20 @@ def audit(project: Path) -> dict[str, Any]:
         "coverage_by_status": by_status,
         "matrix": matrix,
         # 条目级覆盖率明细：分母里的条目逐条列出，谁被哪几条已评审用例引用一目了然。
+        # 条目明细：列出索引里的全部条目（含 draft 文档），逐条带模块与文档状态；
+        # 覆盖率分母另算，只数 active 文档（summary.product_entries_denominator）。
         "product_entries": [
             {
-                "entry_id": identity,
-                "module_id": (entry_meta.get(identity) or {}).get("moduleId", ""),
-                "doc_path": (entry_meta.get(identity) or {}).get("docPath", ""),
-                "doc_status": (entry_meta.get(identity) or {}).get("status", ""),
-                "case_ids": sorted(entry_to_cases.get(identity, [])),
-                "covered": identity in covered_entries,
+                "entry_id": str((entry_meta.get(key) or {}).get("entryId") or key),
+                # 作用域身份（<module>/<entry>）：同名条目在不同模块各算一条。
+                "entry_key": key,
+                "module_id": (entry_meta.get(key) or {}).get("moduleId", ""),
+                "doc_path": (entry_meta.get(key) or {}).get("docPath", ""),
+                "doc_status": (entry_meta.get(key) or {}).get("status", ""),
+                "case_ids": sorted(entry_to_cases.get(key, [])),
+                "covered": key in covered_entry_ids,
             }
-            for identity in active_entries
+            for key in entry_meta
         ],
         "defects": defect_rows,
         "errors": catalog.errors,
@@ -935,24 +967,23 @@ def render_markdown(report: dict[str, Any], gate_failures: list[str]) -> str:
         "## 结论", "",
         f"质量门禁：{'FAIL' if gate_failures else 'PASS'}", "",
         "| 指标 | 数值 |", "|---|---:|",
-        f"| 需求 | {s['requirements']} |", f"| 验收标准 | {s['acceptance_criteria']} |",
+        f"| 需求 | {s['requirements']} |",
+        # 验收标准不再参与覆盖判定：只报总数，否则基线重置后会是一整排恒 0，看不出是没跑还是没覆盖。
+        f"| 验收标准 | {s['acceptance_criteria']}（不计入任何分母） |",
         f"| 需求覆盖分母 | {s['requirement_denominator']} |",
         f"| 已覆盖需求（分母内） | {s['requirements_covered']} |",
-        f"| 验收标准覆盖分母 | {s['acceptance_criteria_denominator']} |",
-        f"| 已覆盖验收标准（分母内） | {s['acceptance_criteria_covered']} |",
         f"| 用例 | {s['cases']} |", f"| 自动化用例 | {s['automated_cases']} |",
         f"| 需求覆盖率 | {s['requirement_coverage']}% |",
-        f"| 验收标准覆盖率 | {s['acceptance_criteria_coverage']}% |",
         f"| 自动化覆盖率 | {s['automation_coverage']}% |", "",
         "## 覆盖口径", "",
         f"- coverage_statuses（纳入分母）：{', '.join(policy.get('coverage_statuses', [])) or '无'}",
         f"- 缺少 status：按 {policy.get('missing_status', 'draft')} 处理。未知状态报错并保守纳入分母。",
         f"- 分母内高风险零覆盖门禁：{str(policy.get('fail_high_risk_zero_coverage', True)).lower()}。排除项仍列出风险。", "",
-        "| 状态 | 需求总数 | 需求分母 | 需求已覆盖 | 验收标准总数 | 验收标准分母 | 验收标准已覆盖 |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "| 状态 | 需求总数 | 需求分母 | 需求已覆盖 |",
+        "|---|---:|---:|---:|",
     ]
     for state, counts in (report.get("coverage_by_status") or {}).items():
-        lines.append(f"| {state} | {counts['requirements']} | {counts['requirements_included']} | {counts['requirements_covered']} | {counts['acceptance_criteria']} | {counts['acceptance_criteria_included']} | {counts['acceptance_criteria_covered']} |")
+        lines.append(f"| {state} | {counts['requirements']} | {counts['requirements_included']} | {counts['requirements_covered']} |")
     lines += ["", "## 高风险零覆盖", "", "| 类型 | ID | 风险 | 状态 | 分母处理 |", "|---|---|---|---|---|"]
     high_risks = diagnostics.get("high_risk_zero_coverage") or []
     for row in high_risks:
@@ -964,12 +995,14 @@ def render_markdown(report: dict[str, Any], gate_failures: list[str]) -> str:
         f"- [INVALID_REF] case 引用不存在的需求/验收标准: {len(invalid_refs)} 条",
         f"- [ZERO_COV] 索引中存在但零覆盖: {len(zero_covs)} 条", "",
         "## 需求到用例", "",
-        "| 需求 | 风险 | 状态 | 分母处理 | 关联用例 | 验收标准覆盖（状态/分母处理） |", "|---|---|---|---|---|---|",
+        "| 需求 | 风险 | 状态 | 分母处理 | 关联用例 | 产品文档条目覆盖 |", "|---|---|---|---|---|---|",
     ]
     for row in report["matrix"]:
-        ac = ", ".join(f"{x['ac_id']}:{len(x['covered_by'])} ({x['status']}/{'纳入' if x['included'] else '排除: ' + x['exclusion_reason']})" for x in row["acceptance_criteria"])
         disposition = "纳入" if row["included"] else f"排除: {row['exclusion_reason']}"
-        lines.append(f"| {row['requirement_id']} {row['title']} | {row['risk']} | {row['status']} | {disposition} | {', '.join(row['case_ids']) or '-'} | {ac or '-'} |")
+        # 覆盖率的单位是产品文档条目（需求侧口径与页面一致）；条目为 0 时写「—」，
+        # 0/0 的百分比没有意义。AC 明细仍留在 JSON 的 acceptance_criteria 里，不进这张表。
+        entries = f"{row['entry_covered']}/{row['entry_total']}" if row["entry_total"] else "—"
+        lines.append(f"| {row['requirement_id']} {row['title']} | {row['risk']} | {row['status']} | {disposition} | {', '.join(row['case_ids']) or '-'} | {entries} |")
     lines += ["", "## 门禁失败", ""] + ([f"- {x}" for x in gate_failures] or ["- 无"])
     lines += ["", "## 错误（按 [TAG] 分类）", ""] + (
         [f"- {x}" for x in report["errors"]] or ["- 无"]

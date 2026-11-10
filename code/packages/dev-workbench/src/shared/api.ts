@@ -67,7 +67,8 @@ export interface ArtifactView { name: string; content: string; contentType: stri
 /** Read-only projections of external project assets; execution evidence stays separate. */
 export interface AcceptanceCriterion { id: string; text: string; caseIds: string[] }
 /** 需求的归属条目：产品文档里「来源需求」写着本需求 ID 的条目，以及它是否被已评审用例锚中。 */
-export interface RequirementEntry { entryId: string; covered: boolean; caseIds: string[] }
+// 条目编号只在本模块内唯一（两个模块各写 F-01 是正常的），所以展示时带上 moduleId。
+export interface RequirementEntry { entryId: string; moduleId?: string; covered: boolean; caseIds: string[] }
 export interface RequirementRow {
   id: string; title: string; description: string; module: string; risk: string; status: string
   source: string; caseIds: string[]; acceptanceCriteria: AcceptanceCriterion[]

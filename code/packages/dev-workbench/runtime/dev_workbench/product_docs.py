@@ -98,6 +98,8 @@ REQUIREMENT_STAGE_WORDS: tuple[str, ...] = (
 SOURCE_COLUMN = "来源需求"
 #: 允许的占位：表示该条目暂无对应需求，需在第 12 章 Q 行说明什么时候补。
 SOURCE_PLACEHOLDERS: tuple[str, ...] = ("—", "–", "-", "无")
+# 「待确认」占位写法：Q-01 / Q-13，指向第 12 章待确认问题，不是需求 ID，也不算写错。
+PENDING_REQUIREMENT = re.compile(r"^Q-\d+$")
 #: 多编号分隔符（规格允许 `、` `,` `/` 与空格）。
 SOURCE_SEPARATOR = re.compile(r"[、,，/／\s]+")
 #: 单元格里跟着编号的说明文字，如 `A3-M4-F02（待迁移）`。
@@ -476,6 +478,26 @@ def entry_source_requirements(body: str) -> dict[str, list[str]]:
     return result
 
 
+def unrecognised_source_requirements(body: str, ledger_ids: set[str]) -> list[dict[str, Any]]:
+    """「来源需求」列里既不是台账需求 ID、也不是 ``Q-<数字>`` 待确认的 token。
+
+    返回 ``[{"entry_id", "token", "raw", "line"}]``，``line`` 是正文行下标（调用方加上
+    frontmatter 的行数才是文件行号）。这些 token 不改写、也不进归属：:func:`entry_source_requirements`
+    原样收录，于是把 ``DEV-WORKBENCH-REQ-001`` 写成 ``DEV-WORKBENCH-REQ-01`` 时条目会静默掉出
+    需求侧覆盖率——所以由调用方按 warning 报出来，而不是让人从变小的数字里猜。
+    """
+    problems: list[dict[str, Any]] = []
+    for _chapter, index, first, raw in _source_rows(body):
+        identity = first.strip().strip("`*～~ ")
+        if not product_entries.ENTRY_ID.match(identity):
+            continue
+        for token in _source_tokens(raw):
+            if token in ledger_ids or PENDING_REQUIREMENT.match(token):
+                continue
+            problems.append({"entry_id": identity, "token": token, "raw": raw.strip(), "line": index})
+    return problems
+
+
 def _source_requirement_issues(body: str, offset: int, ledger_ids: set[str],
                                requirement_text: str, issues: list[dict[str, str]]) -> None:
     """PD12: 带「来源需求」列的表格逐行要求编号可追溯到台账或同目录需求档。
@@ -772,6 +794,16 @@ def product_doc_report(context: Any) -> dict[str, Any]:
     return report
 
 
+def entry_key(module_id: str, entry_id: str) -> str:
+    """条目在索引里的完整身份：``<module_id>/<entry_id>``。
+
+    条目编号（``F-01``/``BR-01``）只是在**本模块的产品文档里**唯一——两个模块各自写
+    ``F-01`` 是正常的，不该互相遮蔽。所以索引键带模块作用域，记录里另留原始
+    ``entryId`` 与 ``moduleId`` 供展示。展示层仍写 ``F-01``，不给编号加前缀。
+    """
+    return f"{module_id}/{entry_id}"
+
+
 def product_entry_index(context: Any) -> dict[str, Any]:
     """条目索引：产品文档里定义过的条目 ID → 归属模块、文档状态与来源需求。
 
@@ -780,11 +812,14 @@ def product_entry_index(context: Any) -> dict[str, Any]:
     索引本身收录全部模块，这样引用了草稿里的条目仍算「存在」，不会被误判成
     ``[INVALID_REF]``——判断「该不该被引用」是评审的事，不是存在性的事。
 
+    ``entries`` 的键是 :func:`entry_key` 的模块作用域身份（``<module>/<entry>``）：
+    条目编号只在本模块内唯一，第二个模块写 ``F-01`` 不再被第一个模块遮蔽。
+
     ``sources`` 是该条目「来源需求」列里的需求编号，是需求侧覆盖率的归属依据
     （见 :func:`entry_source_requirements`）。
     """
     result: dict[str, Any] = {
-        "available": True, "entries": {}, "modules": [], "active_entries": [], "errors": [],
+        "available": True, "entries": {}, "modules": [], "active_entries": [], "errors": [], "warnings": [],
     }
     try:
         project = Path(context.project_dir).resolve()
@@ -794,6 +829,12 @@ def product_entry_index(context: Any) -> dict[str, Any]:
         result["errors"].append(str(exc))
         return result
     declarations = [item for item in (ledger.get("modules") or []) if isinstance(item, Mapping)]
+    # 需求 ID 集合取自同一份台账（不另扫文件）：台账里出现过的 ID 都算合法写法，
+    # 但只有存在 active 需求时才报「无法识别」——基线刚重置时全是草稿，报出来只是噪音。
+    ledger_ids = {_text(item.get("requirement_id")) for item in (ledger.get("requirements") or [])
+                  if isinstance(item, Mapping) and _text(item.get("requirement_id"))}
+    active_ids = {_text(item.get("requirement_id")) for item in (ledger.get("requirements") or [])
+                  if isinstance(item, Mapping) and _text(item.get("status")) == "active"}
     for declaration in declarations:
         try:
             module_id = _text(declaration.get("module_id")) or _text(declaration.get("id"))
@@ -809,14 +850,21 @@ def product_entry_index(context: Any) -> dict[str, Any]:
             identities = product_entries.entry_ids(body)
             sources = entry_source_requirements(body)
             display = _display(project, directory, raw_directory, DOC_FILENAME)
+            if active_ids:
+                for problem in unrecognised_source_requirements(body, ledger_ids):
+                    result["warnings"].append(
+                        f"条目 {problem['entry_id']} 的来源需求「{problem['token']}」无法识别"
+                        f"（既不是台账需求 ID，也不是 Q-xx 待确认），该条目不计入任何需求的归属"
+                        f"（{display}:{_offset + problem['line'] + 1}）")
             for identity in identities:
+                key = entry_key(module_id, identity)
                 result["entries"].setdefault(
-                    identity, {"moduleId": module_id, "docPath": display, "status": status,
-                               "sources": sources.get(identity, [])})
+                    key, {"entryId": identity, "moduleId": module_id, "docPath": display,
+                          "status": status, "sources": sources.get(identity, [])})
             result["modules"].append(
                 {"moduleId": module_id, "status": status, "docPath": display, "entries": identities})
             if status == "active":
-                result["active_entries"].extend(identities)
+                result["active_entries"].extend(entry_key(module_id, identity) for identity in identities)
         except Exception as exc:  # noqa: BLE001 - 单个模块异常不影响其它模块
             result["errors"].append(
                 f"模块 {_text(declaration.get('module_id')) or '?'} 条目索引失败：{exc}")
