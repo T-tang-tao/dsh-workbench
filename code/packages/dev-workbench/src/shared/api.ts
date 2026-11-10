@@ -532,13 +532,19 @@ export interface ModuleCreate {
   status?: string
   idempotencyKey?: string
 }
-/** 台账写工具：改需求。expectedRevision 用于行级 CAS；active 需求的正文与 AC 正文冻结，只允许改 status。 */
+/** 台账写工具：改需求。expectedRevision 用于行级 CAS；active 需求的正文与 AC 正文冻结，只允许改 status。验收标准三入口：acceptanceCriteria 只更新（每项必须带 acId）、addAcceptanceCriteria 只追加、removeAcceptanceCriteria 按 acId 删除且不许删空。 */
 export interface RequirementUpdate {
   projectId: string; requirementId: string
   /** 行级 CAS。省略时由业务层返回 REVISION_REQUIRED（改 status 必须带），而不是让 Schema 直接拒绝。 */
   expectedRevision?: number
   title?: string; status?: string; priority?: string; risk?: string; description?: string
-  addAcceptanceCriteria?: string[]; idempotencyKey?: string
+  /** 只更新已有条目：每项必须带 acId，缺了返回 VALIDATION（不会静默追加）。 */
+  acceptanceCriteria?: { acId: string; text?: string; status?: string }[]
+  /** 唯一的新增 AC 通道：不带 acId 时自动生成。 */
+  addAcceptanceCriteria?: string[]
+  /** 按 acId 删除 AC；有一个 ID 查不到就整笔拒绝，删到空也拒绝。 */
+  removeAcceptanceCriteria?: string[]
+  idempotencyKey?: string
 }
 /** 台账写工具：按实体改任意字段；changes 是 JSON 对象文本（如 `{"title":"新标题"}`），字段集随实体而定，由 Python 侧校验。 */
 export interface EntityPatch {

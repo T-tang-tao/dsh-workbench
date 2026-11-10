@@ -293,7 +293,14 @@ def update_requirement(
     actor: str = "agent:dsh",
     tool: str = "requirement_update",
 ) -> dict[str, Any]:
-    """更新需求：可选字段 + 追加 AC，走 revision CAS / 冻结校验 / journal。"""
+    """更新需求：可选字段 + 更新/追加/删除 AC，走 revision CAS / 冻结校验 / journal。
+
+    AC 三个入口语义严格分开，避免「更新」被当成「追加」：
+
+    * ``acceptanceCriteria``：只更新已有条目，缺 ``ac_id`` 一律拒绝；
+    * ``addAcceptanceCriteria``：唯一允许生成的追加通道；
+    * ``removeAcceptanceCriteria``：按 ``ac_id`` 删除，错一个 id 整笔拒绝。
+    """
 
     project_path = Path(project).resolve()
     payload = payload if isinstance(payload, dict) else {}
@@ -314,14 +321,17 @@ def update_requirement(
     if isinstance(criteria, list) and criteria:
         changes["acceptance_criteria"] = criteria
     additions = payload.get("addAcceptanceCriteria")
+    if additions is None:
+        additions = payload.get("add_acceptance_criteria")
     if isinstance(additions, list) and additions:
-        merged = list(changes.get("acceptance_criteria") or [])
-        for item in additions:
-            if isinstance(item, str):
-                merged.append({"text": item})
-            elif isinstance(item, dict):
-                merged.append(item)
-        changes["acceptance_criteria"] = merged
+        changes["add_acceptance_criteria"] = [
+            {"text": item} if isinstance(item, str) else item for item in additions
+        ]
+    removals = payload.get("removeAcceptanceCriteria")
+    if removals is None:
+        removals = payload.get("remove_acceptance_criteria")
+    if isinstance(removals, list) and removals:
+        changes["remove_acceptance_criteria"] = [str(item).strip() for item in removals if str(item).strip()]
     idempotency_key = str(payload.get("idempotencyKey") or "").strip()
     spec = get_entity("requirement")
     return _patch_row(
@@ -336,6 +346,5 @@ def update_requirement(
         idempotency_key=idempotency_key or None,
         force=bool(payload.get("force")),
         op="update",
-        allow_new_acs=True,
         summary=str(payload.get("summary") or ""),
     )

@@ -140,7 +140,6 @@ class EntitySpec(ABC):
         changes: dict[str, Any],
         *,
         entity_id: str,
-        allow_new_acs: bool = True,
     ) -> None:
         """把已归一化的 changes 落到既有行上。"""
 
@@ -161,7 +160,7 @@ class EntitySpec(ABC):
                         },
                     )
                 continue
-            self.assign(target, field, value, entity_id=entity_id, allow_new_acs=allow_new_acs)
+            self.assign(target, field, value, entity_id=entity_id)
 
     def assign(
         self,
@@ -170,7 +169,6 @@ class EntitySpec(ABC):
         value: Any,
         *,
         entity_id: str,
-        allow_new_acs: bool = True,
     ) -> None:
         """单个字段落盘；子类可覆写以处理复合字段（如验收标准）。"""
 

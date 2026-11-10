@@ -252,7 +252,6 @@ def _patch_row(
     idempotency_key: str | None,
     force: bool,
     op: str,
-    allow_new_acs: bool,
     summary: str = "",
 ) -> dict[str, Any]:
     path = spec.ledger_path(project)
@@ -326,13 +325,7 @@ def _patch_row(
                 },
             )
         before_status = str(target.get("status") or "")
-        _apply_changes(
-            spec,
-            target,
-            normalized,
-            entity_id=entity_id,
-            allow_new_acs=allow_new_acs,
-        )
+        _apply_changes(spec, target, normalized, entity_id=entity_id)
         new_revision = current + 1
         target["revision"] = new_revision
         target["updated"] = utc_now()

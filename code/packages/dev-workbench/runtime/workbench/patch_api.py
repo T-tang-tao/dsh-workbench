@@ -23,6 +23,16 @@ from .patch_ops import (
 from .write_protocol import _patch_row
 
 
+def _error_entries(error: WriteError) -> list[dict[str, Any]]:
+    """把 ``WriteError`` 摊平成预览/校验的 ``errors`` 条目（形状与其它校验错误一致）。"""
+
+    detail = error.detail or {}
+    entries = detail.get("errors")
+    if isinstance(entries, list) and entries:
+        return [dict(item) for item in entries if isinstance(item, dict)]
+    return [{"field": "", "code": error.code, "message": error.message}]
+
+
 def patch_entity(
     project: Path | str,
     *,
@@ -59,7 +69,6 @@ def patch_entity(
         idempotency_key=idempotency_key,
         force=force,
         op="patch",
-        allow_new_acs=True,
     )
 
 
@@ -94,16 +103,16 @@ def preview_patch(
     if normalized:
         _check_patch_shape(spec, normalized)
     candidate = copy.deepcopy(target)
+    apply_error: WriteError | None = None
     if normalized:
-        _apply_changes(
-            spec,
-            candidate,
-            normalized,
-            entity_id=entity_id,
-            allow_new_acs=True,
-        )
+        try:
+            _apply_changes(spec, candidate, normalized, entity_id=entity_id)
+        except WriteError as error:
+            apply_error = error
     errors, warnings = spec.validate_row(candidate, project_path)
     problem = _status_transition_problem(spec, target, normalized)
+    if apply_error is not None:
+        errors = _error_entries(apply_error) + errors
     if problem is not None:
         errors.insert(0, {"field": "status", "code": problem[0], "message": problem[1]})
     elif entity_name == "requirement" and "status" in normalized and expected is None:
@@ -146,14 +155,12 @@ def validate_entity(
         )
     candidate = copy.deepcopy(row) if row is not None else {}
     normalized = _normalize_changes(changes)
+    apply_error: WriteError | None = None
     if normalized:
-        _apply_changes(
-            spec,
-            candidate,
-            normalized,
-            entity_id=entity_id,
-            allow_new_acs=True,
-        )
+        try:
+            _apply_changes(spec, candidate, normalized, entity_id=entity_id)
+        except WriteError as error:
+            apply_error = error
     # 没有既有行时只校验「真的写进来的字段」：否则 validate-entity 会要求调用方
     # 伪造整个实体（status 等），把"检查我这几个字段"变成"先造一整行"。
     provided = set(normalized) if (row is None and normalized) else None
@@ -167,6 +174,8 @@ def validate_entity(
             shape_errors = list((error.detail or {}).get("errors") or [])
     errors, warnings = spec.validate_row(candidate, project_path, provided)
     errors = shape_errors + errors
+    if apply_error is not None:
+        errors = _error_entries(apply_error) + errors
     return {
         "ok": not errors,
         "entity": entity_name,

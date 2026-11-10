@@ -328,10 +328,16 @@ def merge_acceptance_criteria(
     target: dict[str, Any],
     incoming: list[dict[str, Any]],
     *,
-    allow_new: bool,
     requirement_id: str,
 ) -> None:
-    """按 ``ac_id`` 合并验收标准：改既有条目、可选追加新条目。"""
+    """更新既有验收标准（只更新，绝不追加）。
+
+    每个条目都必须带 ``ac_id``：缺了就是 ``VALIDATION``，指向第几条；出现 ``id``
+    而没有 ``ac_id`` 时额外点名「疑似把 id 当成 ac_id」。``ac_id`` 在台账里查不到是
+    ``NOT_FOUND``。历史上这里对无 ``ac_id`` 的条目静默生成新 id，于是「更新这些
+    AC」被当成「追加 6 条 AC」写进台账还不报错——2026-11-10 事故的直接机制。
+    要新增只能走 :func:`append_acceptance_criteria`（``addAcceptanceCriteria``）。
+    """
 
     existing = target.get("acceptance_criteria")
     if not isinstance(existing, list):
@@ -339,26 +345,69 @@ def merge_acceptance_criteria(
     index: dict[str, dict[str, Any]] = {
         str(item.get("ac_id") or ""): item for item in existing if isinstance(item, dict)
     }
-    for item in incoming:
+    for position, item in enumerate(incoming, start=1):
         ac_id = str(item.get("ac_id") or "").strip()
         if not ac_id:
-            if not allow_new:
-                raise WriteError(
-                    "VALIDATION",
-                    "AC 缺少 ac_id",
-                    {
-                        "errors": [
-                            {
-                                "field": "acceptance_criteria.ac_id",
-                                "code": "required",
-                                "message": "AC 缺少 ac_id",
-                            }
-                        ]
-                    },
-                )
+            hint = "（发现了 id 字段：疑似把 id 当成 ac_id）" if "id" in item else ""
+            message = (
+                f"第 {position} 条验收标准缺少 ac_id{hint}；"
+                "acceptanceCriteria 只更新已有条目，新增请用 addAcceptanceCriteria"
+            )
+            raise WriteError(
+                "VALIDATION",
+                message,
+                {
+                    "entityId": requirement_id,
+                    "errors": [
+                        {
+                            "field": "acceptance_criteria.ac_id",
+                            "code": "required",
+                            "message": message,
+                            "index": position,
+                        }
+                    ],
+                },
+            )
+        current = index.get(ac_id)
+        if current is None:
+            raise WriteError(
+                "NOT_FOUND",
+                f"验收标准不存在：{ac_id}；新增请用 addAcceptanceCriteria",
+                {"ac_id": ac_id, "entityId": requirement_id, "index": position},
+            )
+        for field, value in item.items():
+            if field == "ac_id":
+                continue
+            if field == "text":
+                value = str(value or "").strip()
+            current[field] = value
+    target["acceptance_criteria"] = existing
+
+
+def append_acceptance_criteria(
+    target: dict[str, Any],
+    incoming: list[dict[str, Any]],
+    *,
+    requirement_id: str,
+) -> None:
+    """追加验收标准：唯一允许「没有 ``ac_id`` 就生成新 id」的通道。
+
+    带 ``ac_id`` 且已存在的条目按更新处理（幂等重放同一份 payload 不会翻倍）；
+    其余追加到列表尾部，``status`` 缺省 ``draft``。
+    """
+
+    existing = target.get("acceptance_criteria")
+    if not isinstance(existing, list):
+        existing = []
+    index: dict[str, dict[str, Any]] = {
+        str(item.get("ac_id") or ""): item for item in existing if isinstance(item, dict)
+    }
+    for position, item in enumerate(incoming, start=1):
+        ac_id = str(item.get("ac_id") or "").strip()
+        if not ac_id:
             ac_id = next_ac_id(requirement_id, index.keys())
-        if ac_id in index:
-            current = index[ac_id]
+        current = index.get(ac_id)
+        if current is not None:
             for field, value in item.items():
                 if field == "ac_id":
                     continue
@@ -366,20 +415,80 @@ def merge_acceptance_criteria(
                     value = str(value or "").strip()
                 current[field] = value
             continue
-        if not allow_new:
+        text = str(item.get("text") or "").strip()
+        if not text:
+            message = f"第 {position} 条追加的验收标准缺少 text"
             raise WriteError(
-                "NOT_FOUND",
-                f"验收标准不存在：{ac_id}",
-                {"ac_id": ac_id, "entityId": requirement_id},
+                "VALIDATION",
+                message,
+                {
+                    "entityId": requirement_id,
+                    "errors": [
+                        {
+                            "field": "add_acceptance_criteria.text",
+                            "code": "required",
+                            "message": message,
+                            "index": position,
+                        }
+                    ],
+                },
             )
         created = {
             "ac_id": ac_id,
-            "text": str(item.get("text") or "").strip(),
+            "text": text,
             "status": str(item.get("status") or "draft"),
         }
         existing.append(created)
         index[ac_id] = created
     target["acceptance_criteria"] = existing
+
+
+def remove_acceptance_criteria(
+    target: dict[str, Any],
+    remove: list[str],
+    *,
+    requirement_id: str,
+) -> None:
+    """按 ``ac_id`` 删除验收标准：整笔原子，错一个 id 就一条都不删。
+
+    两条护栏（2026-11-10 需求）：
+
+    * 未命中的 id 一律 ``NOT_FOUND`` 并列出全部缺失 id —— 「删一半」比「没删」更难排查；
+    * 删后为空一律 ``VALIDATION`` —— AC 列表为空的需求在 R8、用例追溯与覆盖率里都是坏数据。
+    """
+
+    existing = target.get("acceptance_criteria")
+    existing = existing if isinstance(existing, list) else []
+    wanted = [str(item).strip() for item in remove if str(item).strip()]
+    if not wanted:
+        return
+    present = {str(item.get("ac_id") or "") for item in existing if isinstance(item, dict)}
+    missing = [ac_id for ac_id in wanted if ac_id not in present]
+    if missing:
+        raise WriteError(
+            "NOT_FOUND",
+            f"验收标准不存在：{'、'.join(missing)}",
+            {"entityId": requirement_id, "acIds": missing, "missing": missing},
+        )
+    doomed = set(wanted)
+    keep = [item for item in existing if str(item.get("ac_id") or "") not in doomed]
+    if not keep:
+        raise WriteError(
+            "VALIDATION",
+            "不能删除全部验收标准：AC 列表为空的需求会破坏 R8、用例追溯与覆盖率",
+            {
+                "entityId": requirement_id,
+                "acIds": wanted,
+                "errors": [
+                    {
+                        "field": "acceptance_criteria",
+                        "code": "empty_after_removal",
+                        "message": "删除后验收标准为空，整笔拒绝",
+                    }
+                ],
+            },
+        )
+    target["acceptance_criteria"] = keep
 
 
 class _RequirementEntity(EntitySpec):
@@ -399,6 +508,8 @@ class _RequirementEntity(EntitySpec):
             "description",
             "status",
             "acceptance_criteria",
+            "add_acceptance_criteria",
+            "remove_acceptance_criteria",
         }
     )
 
@@ -471,6 +582,12 @@ class _RequirementEntity(EntitySpec):
                         "field": f"acceptance_criteria[{ac_id}].text",
                         "message": f"需求 {entity_id} 已 active，验收标准正文冻结，不能修改 {ac_id} 的 text",
                     }
+        removals = changes.get("remove_acceptance_criteria")
+        if isinstance(removals, list) and removals:
+            return {
+                "field": "acceptance_criteria",
+                "message": f"需求 {entity_id} 已 active，验收标准冻结，不能删除 AC",
+            }
         return None
 
     def assign(
@@ -480,17 +597,32 @@ class _RequirementEntity(EntitySpec):
         value: Any,
         *,
         entity_id: str,
-        allow_new_acs: bool = True,
     ) -> None:
+        requirement_id = str(target.get("requirement_id") or entity_id)
         if field == "acceptance_criteria":
+            # 更新通道：只改有 ac_id 的既有条目，绝不静默追加。
             merge_acceptance_criteria(
                 target,
-                value,
-                allow_new=allow_new_acs,
-                requirement_id=str(target.get("requirement_id") or entity_id),
+                value if isinstance(value, list) else [],
+                requirement_id=requirement_id,
             )
             return
-        super().assign(target, field, value, entity_id=entity_id, allow_new_acs=allow_new_acs)
+        if field == "add_acceptance_criteria":
+            # 追加通道：全局唯一允许生成新 ac_id 的入口。
+            append_acceptance_criteria(
+                target,
+                value if isinstance(value, list) else [],
+                requirement_id=requirement_id,
+            )
+            return
+        if field == "remove_acceptance_criteria":
+            remove_acceptance_criteria(
+                target,
+                value if isinstance(value, list) else [],
+                requirement_id=requirement_id,
+            )
+            return
+        super().assign(target, field, value, entity_id=entity_id)
 
 
 REQUIREMENT_ENTITY = register(_RequirementEntity())

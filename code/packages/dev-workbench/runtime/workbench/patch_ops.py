@@ -15,6 +15,8 @@ _FIELD_ALIASES = {
     "requirementId": "requirement_id",
     "moduleId": "module_id",
     "acceptanceCriteria": "acceptance_criteria",
+    "addAcceptanceCriteria": "add_acceptance_criteria",
+    "removeAcceptanceCriteria": "remove_acceptance_criteria",
     "linkedRequirementIds": "linked_requirement_ids",
     "linkedFeedbackIds": "linked_feedback_ids",
     "regressionCaseIds": "regression_case_ids",
@@ -27,6 +29,11 @@ _FIELD_ALIASES = {
 }
 
 _SYSTEM_FIELDS = {"revision", "updated", "updated_by", "updatedAt"}
+
+# 三个 AC 入口写入同一张列表，只共享一套 diff 口径。
+_AC_FIELDS = frozenset(
+    {"acceptance_criteria", "add_acceptance_criteria", "remove_acceptance_criteria"}
+)
 
 
 def _jsonable(value: Any) -> Any:
@@ -74,12 +81,12 @@ def _check_cas(
         )
 
 
-def _normalize_ac_entries(value: Any) -> list[dict[str, Any]]:
+def _normalize_ac_entries(value: Any, *, field: str = "acceptance_criteria") -> list[dict[str, Any]]:
     if not isinstance(value, list):
         raise WriteError(
             "VALIDATION",
-            "acceptance_criteria 必须是数组",
-            {"errors": [{"field": "acceptance_criteria", "code": "invalid_type", "message": "必须是数组"}]},
+            f"{field} 必须是数组",
+            {"errors": [{"field": field, "code": "invalid_type", "message": "必须是数组"}]},
         )
     entries: list[dict[str, Any]] = []
     for item in value:
@@ -89,8 +96,8 @@ def _normalize_ac_entries(value: Any) -> list[dict[str, Any]]:
         if not isinstance(item, dict):
             raise WriteError(
                 "VALIDATION",
-                "acceptance_criteria 条目必须是对象或字符串",
-                {"errors": [{"field": "acceptance_criteria", "code": "invalid_type", "message": "条目必须是对象"}]},
+                f"{field} 条目必须是对象或字符串",
+                {"errors": [{"field": field, "code": "invalid_type", "message": "条目必须是对象"}]},
             )
         entries.append({_FIELD_ALIASES.get(str(key), str(key)): item_value for key, item_value in item.items()})
     return entries
@@ -110,8 +117,24 @@ def _normalize_changes(changes: Any) -> dict[str, Any]:
         name = _FIELD_ALIASES.get(str(field), str(field))
         if name in _SYSTEM_FIELDS:
             continue
-        if name == "acceptance_criteria":
-            normalized[name] = _normalize_ac_entries(value)
+        if name in ("acceptance_criteria", "add_acceptance_criteria"):
+            normalized[name] = _normalize_ac_entries(value, field=name)
+        elif name == "remove_acceptance_criteria":
+            if not isinstance(value, list):
+                raise WriteError(
+                    "VALIDATION",
+                    "remove_acceptance_criteria 必须是数组",
+                    {
+                        "errors": [
+                            {
+                                "field": "remove_acceptance_criteria",
+                                "code": "invalid_type",
+                                "message": "必须是 ac_id 字符串数组",
+                            }
+                        ]
+                    },
+                )
+            normalized[name] = [str(item).strip() for item in value if str(item).strip()]
         else:
             normalized[name] = value
     return normalized
@@ -153,11 +176,10 @@ def _apply_changes(
     changes: dict[str, Any],
     *,
     entity_id: str,
-    allow_new_acs: bool = True,
 ) -> None:
     """把变更落到既有行；实体差异（AC 合并等）由 ``spec.apply_changes`` 处理。"""
 
-    spec.apply_changes(target, changes, entity_id=entity_id, allow_new_acs=allow_new_acs)
+    spec.apply_changes(target, changes, entity_id=entity_id)
 
 
 def _frozen_violation(
@@ -177,8 +199,13 @@ def _status_transition_problem(
 
 def _diff_rows(before: dict[str, Any], after: dict[str, Any], changes: dict[str, Any]) -> list[dict[str, Any]]:
     diff: list[dict[str, Any]] = []
+    ac_diffed = False
     for field in changes:
-        if field == "acceptance_criteria":
+        if field in _AC_FIELDS:
+            # 三个 AC 入口改的是同一张列表，diff 只按 ac_id 算一次。
+            if ac_diffed:
+                continue
+            ac_diffed = True
             old_items = {
                 str(item.get("ac_id") or ""): item
                 for item in before.get("acceptance_criteria") or []

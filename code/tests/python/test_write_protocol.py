@@ -303,17 +303,70 @@ def test_patch_entity_not_found_and_unknown_entity(project):
     assert caught.value.code == "VALIDATION"
 
 
-def test_patch_entity_appends_new_acceptance_criterion_with_generated_id(project):
+def _ledger_text(project) -> str:
+    return (Path(project) / "docs" / "requirements.yaml").read_text(encoding="utf-8")
+
+
+def test_patch_entity_rejects_acceptance_criteria_without_ac_id(project):
+    """entity-patch 与 requirement-update 同口径：``acceptanceCriteria`` 只更新，不追加。"""
+
+    before = _ledger_text(project)
+    with pytest.raises(wio.WriteError) as caught:
+        writes.patch_entity(
+            project,
+            entity="requirement",
+            entity_id="DEMO-AUTH-002",
+            changes={"acceptanceCriteria": ["给定未登录当访问工作台则跳转登录页"]},
+            expected_revision=0,
+        )
+    assert caught.value.code == "VALIDATION"
+    assert "缺少 ac_id" in caught.value.message
+    assert "addAcceptanceCriteria" in caught.value.message
+    assert _ledger_text(project) == before
+    assert journal_rows(project) == []
+
+    # 近似键名 id：不静默忽略，点名提示改名。
+    with pytest.raises(wio.WriteError) as caught:
+        writes.patch_entity(
+            project,
+            entity="requirement",
+            entity_id="DEMO-AUTH-002",
+            changes={"acceptanceCriteria": [{"id": "DEMO-AUTH-002-AC-001", "text": "改正文"}]},
+            expected_revision=0,
+        )
+    assert caught.value.code == "VALIDATION"
+    assert "疑似把 id 当成 ac_id" in caught.value.message
+    assert _ledger_text(project) == before
+    assert journal_rows(project) == []
+
+
+def test_patch_entity_updates_existing_acceptance_criterion_by_ac_id(project):
     result = writes.patch_entity(
         project,
         entity="requirement",
         entity_id="DEMO-AUTH-002",
-        changes={"acceptanceCriteria": ["给定未登录当访问工作台则跳转登录页"]},
+        changes={"acceptanceCriteria": [{"acId": "DEMO-AUTH-002-AC-001", "text": "改过的正文"}]},
+        expected_revision=0,
+    )
+
+    criteria = result["row"]["acceptance_criteria"]
+    assert [item["ac_id"] for item in criteria] == ["DEMO-AUTH-002-AC-001"]
+    assert criteria[0]["text"] == "改过的正文"
+    assert result["revision"] == 1
+
+
+def test_patch_entity_add_acceptance_criteria_is_the_only_appending_path(project):
+    result = writes.patch_entity(
+        project,
+        entity="requirement",
+        entity_id="DEMO-AUTH-002",
+        changes={"addAcceptanceCriteria": ["给定未登录当访问工作台则跳转登录页"]},
         expected_revision=0,
     )
 
     criteria = result["row"]["acceptance_criteria"]
     assert [item["ac_id"] for item in criteria] == ["DEMO-AUTH-002-AC-001", "DEMO-AUTH-002-AC-002"]
+    assert criteria[1]["text"] == "给定未登录当访问工作台则跳转登录页"
     assert criteria[1]["status"] == "draft"
     assert result["revision"] == 1
 
