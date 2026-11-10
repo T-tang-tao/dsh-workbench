@@ -90,7 +90,7 @@ const FILE_BUDGETS = [
 
 // 总量预算只统计「活文档」：code/docs/archive 是归档池，不参与总量预算
 // （单文件预算仍对归档文件生效）。否则任何归档都会把总量顶破，逼人删规则。
-const TOTAL_SKIP = ['code/docs/archive/']
+const TOTAL_SKIP = ['code/docs/archive/', 'workspace/docs/archive/']
 const isArchived = file => {
   const rel = relative(repo, file).replaceAll('\\', '/')
   return TOTAL_SKIP.some(prefix => rel.startsWith(prefix))
@@ -121,21 +121,27 @@ for (const rule of FILE_BUDGETS) {
   }
 }
 
-// ---- 引用代码不写行号（行号会腐烂）：只写到文件 + 符号 ----
-// 规则出处：code/docs/README.md 末尾「引用代码只写到文件 + 符号」。
-// archive/ 是历史归档，按当时的写法保留，不参与本检查。
+// ---- 文档规则的公共口径：两处活文档都查，archive/ 一律豁免 ----
+// 规则出处：code/docs/README.md 末尾「引用代码只写到文件 + 符号」与 workspace/AGENTS.md 第 12 条。
+// code/docs 与 workspace/docs 是同一条规矩的两头；archive/ 是历史归档，按当时的写法保留，
+// 所以 isArchived() 的路径前缀同时登记两处，将来谁建了 workspace/docs/archive/ 自动生效。
+const DOC_ROOTS = ['code/docs', 'workspace/docs']
 const CODE_EXTENSIONS = 'py|ts|tsx|mjs|js|json|yaml|yml'
 const LINE_POINTER = new RegExp(`[\\w./-]+\\.(?:${CODE_EXTENSIONS}):\\d+`, 'g')
-for await (const file of walk(resolve(codeRoot, 'docs'))) {
-  if (extname(file) !== '.md' || isArchived(file)) continue
-  const text = await readFile(file, 'utf8')
-  text.split('\n').forEach((line, index) => {
-    for (const match of line.matchAll(LINE_POINTER)) {
-      errors.push(
-        `文档引用带行号：${relative(repo, file).replaceAll('\\', '/')}:${index + 1} 命中「${match[0]}」——引用代码只写文件 + 符号，行号会腐烂`,
-      )
+for (const root of DOC_ROOTS) {
+  for await (const file of walk(resolve(repo, root))) {
+    if (extname(file) !== '.md' || isArchived(file)) continue
+    const shown = relative(repo, file).replaceAll('\\', '/')
+    const text = await readFile(file, 'utf8')
+    text.split('\n').forEach((line, index) => {
+      for (const match of line.matchAll(LINE_POINTER)) {
+        errors.push(`文档引用带行号：${shown}:${index + 1} 命中「${match[0]}」——引用代码只写文件 + 符号，行号会腐烂`)
+      }
+    })
+    if (text.length > 0 && !text.endsWith('\n')) {
+      errors.push(`文件末尾缺少换行：${shown}——文本文件统一以换行结尾，否则下次规范化会带出一整行 diff`)
     }
-  })
+  }
 }
 
 // ---- 一次性计划不允许留在 code/docs 顶层 ----
