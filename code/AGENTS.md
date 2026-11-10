@@ -69,6 +69,6 @@ audience: AI coding agents (维护开发工作台本工程时生效)
 
 ## 五、验证
 
-- 改动后跑本目录 `pnpm verify`（typecheck + test + build + check-client + check-theme-tokens + check-docs），全绿才算完成。
+- 改动后跑本目录 `pnpm verify`（typecheck + test + build + check-client + check-theme-tokens + check-docs + check-content + lint:content），全绿才算完成。
 - 交付前跑本目录 `pnpm verify:full`（= `pnpm verify` + `python -m pytest tests/python -q`）；需要 Python 3.12+ 与 `runtime/pyproject.toml` 声明的依赖（pytest、pyyaml、responses 等，`pip install -e "packages/dev-workbench/runtime[test]"` 可一次装齐）。Python runtime 用例红同样算未交付。
 - UI 与 Agent 真实场景需在 test Profile 验收，离线验证不等于在线通过。

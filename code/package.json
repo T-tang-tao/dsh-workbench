@@ -9,7 +9,7 @@
     "typecheck": "node scripts/build.mjs --typecheck",
     "test": "vitest run",
     "pack:plugin": "node tools/pack-plugin.mjs",
-    "verify": "pnpm typecheck && pnpm test && pnpm build && node tools/check-client.mjs && node tools/check-theme-tokens.mjs && node tools/check-docs.mjs && pnpm lint:content",
+    "verify": "pnpm typecheck && pnpm test && pnpm build && node tools/check-client.mjs && node tools/check-theme-tokens.mjs && node tools/check-docs.mjs && node tools/check-content.mjs && pnpm lint:content",
     "verify:full": "pnpm verify && python -m pytest tests/python -q",
     "lint:content": "pnpm lint:requirements && pnpm lint:product-docs",
     "lint:requirements": "python tools/lint-requirements.py ../workspace --allow tools/lint-baseline.json",
