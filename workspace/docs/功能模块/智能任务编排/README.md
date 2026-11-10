@@ -220,7 +220,7 @@ AC-001..AC-006 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-
 - **R7** 不写第二套任务台账：工作台侧不新增 Ticket 状态字段，反向索引只存 `origin` 到资产的映射，可从 Ticket 侧重建。
 - **R8** 与 `DEV_WORKBENCH-SA-009` 分工：SA-009 管建单时把 `ticketId` 回写台账，本条管反向查询与阶段联动；两处都不得让资产成为 Ticket 状态的第二真相源。
 ### 5. 验收标准
-AC-001..AC-006 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-REQ-012`；本条为草稿，AC 文案以台账为准，本节不复述。
+AC-001..AC-007 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-REQ-012`；本条为草稿，AC 文案以台账为准，本节不复述。
 ### 6. 边界与异常
 Ticket 已删除或源资产已删：关联任务区显示关联失效，不隐藏历史；Ticket 服务超时：显示「不可用」并保留重试入口，不写占位状态；同一资产被多张 Ticket 引用：全部列出并按未结束优先排序；人工手改阶段：以 Ticket 为准并在下一次读取时纠正显示；反向索引缺失：从 Ticket 侧重建，不报错。
 ### 7. 非功能
