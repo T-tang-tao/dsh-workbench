@@ -89,7 +89,7 @@ defects:
     title: SuperAgent 实时通道注册失败，任务面板退化为 2 秒轮询
     module_id: 智能任务编排
     severity: medium
-    status: new
+    status: closed
     requirement_ids: []
     case_ids: []
     discovered_in: null
@@ -106,9 +106,14 @@ defects:
       - 页面测试实测：24 秒内四个 RPC 严格每 2 秒一次，全部 /api 资源中无 EventSource 或流式端点
       - 根因取证：DSH app.asar 的 typertGateway.registerRemoteEvents 为单例，api-remotes 插件已注册唯一 source，转发白名单 API_REMOTE_FORWARDED_EVENTS
         不含 superagent/changed
+      - v0.1.3 复验对照①：0.1.2 每次启动必现 realtime channel unavailable；0.1.3 启动日志 tmp/page-test/20261110/server-3094-v013.err 中该告警
+        0 次（仅 3 条 workspace repair failed，属历史会话）
+      - v0.1.3 复验对照②：面板打开后 10 秒内 /api/superagent/ 请求 delta=0（0.1.2 为 board/workflow/projectPolicy/ticket 四端点每 2 秒各一次）；见 workspace/reports/2026-11-10-v0.1.3-页面复验.md
+        §6
     external_url: ''
-    regression_case_ids: []
+    regression_case_ids:
+      - DEV_WORKBENCH_superagent_workflow_01
     created: '2026-11-09'
-    revision: 2
-    updated: '2026-11-09T07:46:18Z'
+    revision: 7
+    updated: '2026-11-10T01:56:00Z'
     updated_by: agent:dsh
