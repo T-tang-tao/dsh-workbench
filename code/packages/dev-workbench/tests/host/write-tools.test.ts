@@ -175,14 +175,14 @@ describe('ledger write tool descriptors', () => {
     expect(patch).toContain('CONFLICT')
     expect(patch).toContain('dsh_dev_write_preview')
     expect(patch).toContain('JSON对象文本')
-    expect(toolDescriptor('requirementUpdate').description).toContain('FROZEN')
-    expect(toolDescriptor('requirementCreate').description).toContain('requirements.yaml')
+    expect(toolDescriptor('requirementUpdate').description).toContain('dsh_dev_create_requirement_draft')
+    expect(toolDescriptor('requirementCreate').description).toContain('REQUIREMENT_VERSION_REQUIRED')
     // 新项目第一条需求必须先声明模块：工具描述要写清这一步，否则 Agent 会去原生 edit 台账。
     const module = toolDescriptor('moduleCreate').description
     expect(module).toContain('modules')
     expect(module).toContain('requirements.yaml')
     expect(module).toContain('duplicate')
-    expect(toolDescriptor('writePreview').description).toContain('wouldConflict')
+    expect(toolDescriptor('writePreview').description).toContain('dsh_dev_compare_requirement_versions')
   })
 })
 

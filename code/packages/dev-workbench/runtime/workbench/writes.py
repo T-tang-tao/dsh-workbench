@@ -84,6 +84,7 @@ from .write_protocol import (  # noqa: F401
     _ledger_data_for_entity,
     write_ledger,
 )
+from . import requirement_versions  # noqa: F401
 from .patch_api import (  # noqa: F401
     patch_entity,
     preview_patch,

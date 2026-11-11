@@ -512,6 +512,213 @@ export interface ProjectInitResult {
  * 由 Host 解析后交给 Python 写协议；写协议只收对象，Host 会拒绝数组与标量。
  */
 export type JsonPayload = string
+/** 需求版本是完整、不可变的业务内容快照；revision 只用于需求级并发控制。 */
+export type RequirementVersionStatus = 'draft' | 'review' | 'active' | 'superseded'
+export interface RequirementVersionCriterion {
+  acId: string
+  text: string
+}
+export interface RequirementVersionContent {
+  title: string
+  moduleId: string
+  priority: string
+  risk: string
+  source: string
+  description: string
+  acceptanceCriteria: RequirementVersionCriterion[]
+}
+export interface RequirementVersionApproval {
+  approvalId: string
+  decision: 'approved'
+  requirementId: string
+  requirementVersionId: string
+  contentHash: string
+  requirementRevision: number
+  reviewer: string
+  reason: string
+  approvedAt: string
+}
+export interface RequirementVersionActivationEvidence {
+  complete: boolean
+  checkedAt: string
+  validUntil: string
+  requirementRevision: number
+  contentHash: string
+  productAssetRevision: string
+  testCaseRevision: string
+}
+export interface RequirementVersionActivation {
+  activatedAt: string
+  activatedBy: string
+  approvalId: string | null
+  evidence: RequirementVersionActivationEvidence | null
+}
+export interface RequirementVersion {
+  requirementVersionId: string
+  requirementId: string
+  content: RequirementVersionContent
+  contentHash: string
+  contentHashFormat: 'requirement-content-v1'
+  status: RequirementVersionStatus
+  createdAt: string
+  createdBy: string
+  sourceVersionId: string | null
+  legacyMigrationConfirmed: boolean
+  approvals: RequirementVersionApproval[]
+  activation: RequirementVersionActivation | null
+  supersededByVersionId?: string
+  supersededAt?: string
+}
+export interface RequirementVersionLedgerRow {
+  requirement_id: string
+  title: string
+  module_id: string
+  priority: string
+  risk: string
+  source: string
+  description: string
+  acceptance_criteria: { ac_id: string; text: string }[]
+  status: 'draft'
+  revision: number
+  updated_at: string
+  updated_by: string
+}
+export interface RequirementDraftChanges {
+  title?: string
+  moduleId?: string
+  priority?: string
+  risk?: string
+  source?: string
+  description?: string
+  acceptanceCriteria?: { acId: string; text?: string }[]
+  addAcceptanceCriteria?: string[]
+  removeAcceptanceCriteria?: string[]
+}
+export interface RequirementVersionGetRequest {
+  projectId: string
+  requirementId: string
+  requirementVersionId: string
+}
+export interface RequirementVersionListRequest {
+  projectId: string
+  requirementId: string
+  limit?: number
+  cursor?: string
+}
+export interface RequirementVersionCompareRequest {
+  projectId: string
+  fromVersionId: string
+  toVersionId: string
+}
+/** 一次成功业务保存只生成一个完整 Draft；新建与更新都必须带 expectedRevision 和 idempotencyKey。 */
+export interface RequirementVersionCreateDraftRequest {
+  projectId: string
+  requirementId?: string
+  expectedRevision: number
+  idempotencyKey: string
+  moduleId?: string
+  title?: string
+  priority?: string
+  risk?: string
+  source?: string
+  description?: string
+  acceptanceCriteria?: string[]
+  changes?: RequirementDraftChanges
+}
+export interface RequirementVersionRestoreAsDraftRequest {
+  projectId: string
+  requirementVersionId: string
+  expectedRevision: number
+  idempotencyKey: string
+  reason?: string
+}
+export interface RequirementVersionApproveRequest {
+  projectId: string
+  requirementVersionId: string
+  request: {
+    decision: 'approved'
+    reviewer: string
+    reason: string
+    expectedRevision: number
+    idempotencyKey: string
+    contentHash?: string
+  }
+}
+export interface RequirementVersionActivationPreflightRequest {
+  projectId: string
+  requirementVersionId: string
+}
+export interface RequirementVersionActivateRequest {
+  projectId: string
+  requirementVersionId: string
+  request: {
+    expectedRevision: number
+    idempotencyKey: string
+    evidence: RequirementVersionActivationEvidence
+  }
+}
+export type RequirementVersionAction = 'get' | 'list' | 'create-draft' | 'compare' | 'restore-as-draft' | 'approve' | 'activation-preflight' | 'activate'
+/** 版本写失败统一展开为稳定错误信封；成功结果保留后端完整对象与 null 值。 */
+export interface RequirementVersionResultBase {
+  ok: boolean
+  action: RequirementVersionAction
+  errorCode?: string
+  errorMessage?: string
+  errorDetailJson?: string
+}
+export interface RequirementVersionGetResult extends RequirementVersionResultBase {
+  requirementId?: string
+  requirementVersionId?: string
+  version?: RequirementVersion
+  warnings?: string[]
+}
+export interface RequirementVersionListResult extends RequirementVersionResultBase {
+  requirementId?: string
+  revision?: number
+  activeVersionId?: string | null
+  latestVersionId?: string | null
+  legacyUnversioned?: boolean
+  versionUnconfirmed?: boolean
+  versions?: RequirementVersion[]
+  nextCursor?: string | null
+}
+export interface RequirementVersionCompareResult extends RequirementVersionResultBase {
+  requirementId?: string
+  fromVersionId?: string
+  toVersionId?: string
+  changedFields?: string[]
+  before?: RequirementVersionContent
+  after?: RequirementVersionContent
+  sameContent?: boolean
+}
+export interface RequirementVersionCreateDraftResult extends RequirementVersionResultBase {
+  entity?: string
+  entityId?: string
+  requirementId?: string
+  requirementVersionId?: string
+  revision?: number
+  replayed?: boolean
+  version?: RequirementVersion
+  row?: RequirementVersionLedgerRow
+  warnings?: string[]
+}
+export interface RequirementVersionRestoreAsDraftResult extends RequirementVersionCreateDraftResult {}
+export interface RequirementVersionApproveResult extends RequirementVersionCreateDraftResult {
+  approval?: RequirementVersionApproval
+}
+export interface RequirementVersionActivationPreflightResult extends RequirementVersionResultBase {
+  requirementId?: string
+  requirementVersionId?: string
+  revision?: number
+  contentHash?: string
+  approvalId?: string | null
+  missingFields?: string[]
+}
+export interface RequirementVersionActivateResult extends RequirementVersionCreateDraftResult {
+  previousVersionId?: string | null
+  eventDeliveryPending?: boolean
+}
+
 /** 台账写工具：新建需求。台账写入唯一入口是 Python runtime 的写协议，Host 只转发不直接写文件。 */
 export interface RequirementCreate {
   projectId: string; moduleId: string; title: string; priority: string; risk: string

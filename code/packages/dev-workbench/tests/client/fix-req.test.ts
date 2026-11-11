@@ -182,13 +182,13 @@ describe('Issues 页（FB-059 / FB-060 / FB-069）', () => {
 })
 
 describe('需求列表页（FB-026 / FB-028 / FB-063 / FB-069）', () => {
-  it('active 需求的行按钮可访问名是「重新评审」而不是「评审并启用」', () => {
+  it('草稿与基线需求都通过同一个版本记录入口查看人工审批和启用状态', () => {
     const text = renderRequirements([
       requirementRow({ id: 'REQ-1', status: 'draft' }),
       requirementRow({ id: 'REQ-2', status: 'active' }),
     ], [moduleRow({ id: 'auth', requirements: 2, coveredRequirements: 2 })])
-    expect(text).toContain('aria-label="重新评审 REQ-2"')
-    expect(text).toContain('aria-label="评审并启用 REQ-1"')
+    expect(text).toContain('aria-label="版本记录 REQ-2"')
+    expect(text).toContain('aria-label="版本记录 REQ-1"')
   })
   it('只出现在用例 module 字段里的模块不进模块树与筛选下拉', () => {
     const text = renderRequirements([requirementRow({ id: 'REQ-1' })], [

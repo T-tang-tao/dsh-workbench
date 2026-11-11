@@ -80,8 +80,8 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
       current: 'baseline',
       headline: '需求待评审进入基线',
       detail: `还有 ${pending.length} 条需求没有进入基线：只有评审通过并启用的需求才计入覆盖率分母。`,
-      // 待启用需求全是草稿时带上生命周期筛选，点进去就能逐条评审。
-      action: { label: `评审并启用 ${pending.length} 条需求`, page: 'requirements', lifecycle: pending.every(row => lifecycleOf(row.status) === 'draft') ? 'draft' : undefined },
+      // 待批准需求全是草稿时带上生命周期筛选，点进去查看每条的版本、人工审批与启用证据。
+      action: { label: `查看版本记录 ${pending.length} 条需求`, page: 'requirements', lifecycle: pending.every(row => lifecycleOf(row.status) === 'draft') ? 'draft' : undefined },
       steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
     }
   }

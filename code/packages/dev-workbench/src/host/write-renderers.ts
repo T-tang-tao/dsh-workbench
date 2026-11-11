@@ -115,8 +115,79 @@ function previewText(value:JsonObject):string {
   if(value.wouldConflict===true)return `会冲突：当前 ${current}，与你给的 expectedRevision 不一致。${changes}下一步：核对 before/after 差异后，用 expectedRevision=${typeof value.currentRevision==='number'?value.currentRevision:'当前版本'} 重试写入。${hint}`
   return `不会冲突：当前 ${current}。${changes}下一步：用 expectedRevision=${typeof value.currentRevision==='number'?value.currentRevision:'当前版本'} 调用写工具写入。${hint}`
 }
-const renderers:Record<string,(value:JsonObject)=>string>={
+function versionFailureText(value:JsonObject):string {
+  const code=textOf(value.errorCode)||'UNKNOWN'
+  const message=textOf(value.errorMessage)||'需求版本操作未成功'
+  const detail=objectOf(parsedOf(value.errorDetailJson))
+  const parts=[`${code}：${message}。`]
+  if(code==='CAS_CONFLICT') {
+    const current=typeof detail.currentRevision==='number'?`当前 revision ${detail.currentRevision}。`:''
+    parts.push(`${current}先重新读取需求版本，再用最新 revision 和同一 idempotencyKey 重试。`)
+  } else if(code==='REVISION_REQUIRED'||code==='IDEMPOTENCY_KEY_REQUIRED') {
+    parts.push('先读取当前 revision，并补齐本次业务保存的幂等键后重试。')
+  } else if(code==='EXECUTION_REFERENCE_UNKNOWN'||code==='EXECUTION_REFERENCE_PRESENT') {
+    parts.push('当前采用 fail-closed：暂停启用，由人工核对执行引用与影响分析后再处理。')
+  } else if(code==='REQUIREMENT_VERSION_REQUIRED') {
+    parts.push('本次写入必须改走需求版本创建、比较或回退工具。')
+  } else if(code==='VALIDATION') {
+    const fields=fieldList(detail.errors,true)
+    parts.push(`${fields?`字段：${fields}。`:''}按错误详情修正完整快照后，沿用同一 idempotencyKey 重试。`)
+  } else {
+    parts.push('按错误详情核对版本、revision 与人工决定状态后重试。')
+  }
+  return parts.join('')
+}
+function versionCreateText(value:JsonObject):string {
+  if(value.ok!==true)return versionFailureText(value)
+  const versionId=textOf(value.requirementVersionId)
+  const revision=typeof value.revision==='number'?`revision ${value.revision}`:'revision 未知'
+  const replay=value.replayed===true?'（幂等重放：未重复生成版本）':''
+  return `已创建完整 Draft 快照 ${versionId||'（版本 ID 未返回）'}（${revision}）${replay}。下一步：提交人工审批；重试本次请求必须复用同一 idempotencyKey。`
+}
+function versionRestoreText(value:JsonObject):string {
+  if(value.ok!==true)return versionFailureText(value)
+  const versionId=textOf(value.requirementVersionId)
+  const source=textOf(objectOf(value.version).sourceVersionId)
+  const revision=typeof value.revision==='number'?`revision ${value.revision}`:'revision 未知'
+  return `已从来源版本 ${source||'（未返回）'}恢复为新的 Draft ${versionId||'（版本 ID 未返回）'}（${revision}）。必须重新影响分析、人工审批和人工启用。`
+}
+function versionCompareText(value:JsonObject):string {
+  if(value.ok!==true)return versionFailureText(value)
+  const fields=Array.isArray(value.changedFields)?value.changedFields.map(textOf).filter(Boolean):[]
+  if(value.sameContent===true||fields.length===0)return '两个需求版本内容相同；比较结果未改变 Active 指针。'
+  return `版本比较变化字段：${fields.join('、')}。比较结果只说明内容差异，未改变 Active 指针或证据资格。`
+}
+function versionPreflightText(value:JsonObject):string {
+  if(value.ok!==true)return versionFailureText(value)
+  const revision=typeof value.revision==='number'?`revision ${value.revision}`:'revision 未知'
+  return `启用预检通过：${textOf(value.requirementVersionId)||'目标版本'}（${revision}）。仍需由人工确认启用。`
+}
+function versionActivateText(value:JsonObject):string {
+  if(value.ok!==true)return versionFailureText(value)
+  const pending=value.eventDeliveryPending===true?'；启用事件待投递，须由后续可靠投递阶段处理':''
+  return `已由人工启用需求版本 ${textOf(value.requirementVersionId)||'（版本 ID 未返回）'}${pending}。`
+}
+function versionApproveText(value:JsonObject):string {
+  if(value.ok!==true)return versionFailureText(value)
+  return `人工审批已记录：${textOf(value.requirementVersionId)||'目标版本'}。启用前仍需单独执行影响分析与人工启用决定。`
+}
+function versionGetText(value:JsonObject):string {
+  if(value.ok!==true)return versionFailureText(value)
+  const version=objectOf(value.version)
+  const status=textOf(version.status)
+  const hash=textOf(version.contentHash)
+  return `需求版本 ${textOf(value.requirementVersionId)||textOf(version.requirementVersionId)}：${status||'状态未知'}${hash?`，内容哈希 ${hash}`:''}。历史可读不等于具有执行资格。`
+}
+function versionListText(value:JsonObject):string {
+  if(value.ok!==true)return versionFailureText(value)
+  const versions=Array.isArray(value.versions)?value.versions.length:0
+  const active=textOf(value.activeVersionId)||'无'
+  const latest=textOf(value.latestVersionId)||'无'
+  const unconfirmed=value.versionUnconfirmed===true?'；存在版本来历未确认':''
+  return `共返回 ${versions} 个需求版本，Active=${active}，Latest=${latest}${unconfirmed}。revision 用于后续 CAS。`
+}const renderers:Record<string,(value:JsonObject)=>string>={
   moduleCreate:moduleText,requirementCreate:writeText,requirementUpdate:writeText,entityPatch:writeText,validateEntity:validationText,writePreview:previewText,
+  requirementVersionGet:versionGetText,requirementVersionList:versionListText,requirementVersionCreateDraft:versionCreateText,requirementVersionCompare:versionCompareText,requirementVersionRestoreAsDraft:versionRestoreText,requirementVersionApprove:versionApproveText,requirementVersionActivationPreflight:versionPreflightText,requirementVersionActivate:versionActivateText,
   createFeedback:ledgerWriteText,updateFeedback:ledgerWriteText,createDefect:ledgerWriteText,updateDefect:ledgerWriteText,
   createProposal:ledgerWriteText,updateProposal:ledgerWriteText,reviseProposal:ledgerWriteText,
 }

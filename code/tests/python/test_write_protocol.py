@@ -76,7 +76,17 @@ def project(tmp_path):
         ],
         "traceability": {"coverage_statuses": ["active"]},
     })
-    write_yaml(project / "docs/feedback.yaml", {"feedback": []})
+    write_yaml(project / "docs/feedback.yaml", {"feedback": [{
+        "feedback_id": "FB-20260101-001",
+        "title": "登录页文案",
+        "description": "文案不一致",
+        "module": "auth",
+        "severity": "medium",
+        "status": "open",
+        "source": "",
+        "linked_requirement_id": "",
+        "created": "2026-01-01",
+    }]})
     write_yaml(project / "docs/proposals.yaml", {"proposals": []})
     write_yaml(project / "docs/defects.yaml", {"defects": []})
     return project
@@ -84,6 +94,10 @@ def project(tmp_path):
 
 def ledger(project):
     return yaml.safe_load((project / "docs/requirements.yaml").read_text(encoding="utf-8"))
+
+
+def feedback_ledger(project):
+    return yaml.safe_load((project / "docs/feedback.yaml").read_text(encoding="utf-8"))
 
 
 def journal_rows(project):
@@ -218,13 +232,13 @@ def test_write_ledger_restores_backup_when_written_content_does_not_reload(proje
 # ---------------------------------------------------------------------------
 def test_patch_entity_requires_revision_and_bumps_it(project):
     with pytest.raises(wio.WriteError) as caught:
-        writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002", changes={"title": "新标题"})
+        writes.patch_entity(project, entity="feedback", entity_id="FB-20260101-001", changes={"title": "新标题"})
     assert caught.value.code == "REVISION_REQUIRED"
 
     result = writes.patch_entity(
         project,
-        entity="requirement",
-        entity_id="DEMO-AUTH-002",
+        entity="feedback",
+        entity_id="FB-20260101-001",
         changes={"title": "新标题"},
         expected_revision=0,
         actor="agent:dsh",
@@ -237,64 +251,65 @@ def test_patch_entity_requires_revision_and_bumps_it(project):
     assert row["revision"] == 1
     assert row["updated_by"] == "agent:dsh"
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", row["updated"])
-
-    # revision/updated 追加在实体末尾，既有业务字段顺序不变。
     keys = list(row.keys())
     assert keys[-3:] == ["revision", "updated", "updated_by"]
-    assert ledger(project)["requirements"][1] == row
+    assert feedback_ledger(project)["feedback"][0] == row
 
 
 def test_patch_entity_conflict_reports_current_revision(project):
-    writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
+    writes.patch_entity(project, entity="feedback", entity_id="FB-20260101-001",
                         changes={"title": "第一次"}, expected_revision=0)
 
     with pytest.raises(wio.WriteError) as caught:
-        writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
+        writes.patch_entity(project, entity="feedback", entity_id="FB-20260101-001",
                             changes={"title": "第二次"}, expected_revision=0)
 
     error = caught.value
     assert error.code == "CONFLICT"
     assert error.detail["currentRevision"] == 1
-    assert ledger(project)["requirements"][1]["title"] == "第一次"
+    assert feedback_ledger(project)["feedback"][0]["title"] == "第一次"
 
 
 def test_patch_entity_force_writes_and_journal_records_it(project):
-    writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
+    writes.patch_entity(project, entity="feedback", entity_id="FB-20260101-001",
                         changes={"title": "第一次"}, expected_revision=0)
 
-    result = writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
+    result = writes.patch_entity(project, entity="feedback", entity_id="FB-20260101-001",
                                  changes={"title": "强制改"}, force=True)
 
     assert result["revision"] == 2
-    assert ledger(project)["requirements"][1]["title"] == "强制改"
+    assert feedback_ledger(project)["feedback"][0]["title"] == "强制改"
     assert journal_rows(project)[-1]["forced"] is True
 
 
-def test_patch_entity_rejects_active_requirement_body(project):
-    with pytest.raises(wio.WriteError) as caught:
-        writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-001",
-                            changes={"description": "改写正文"}, expected_revision=0)
-    assert caught.value.code == "FROZEN"
-
-    with pytest.raises(wio.WriteError) as caught:
-        writes.patch_entity(
-            project,
-            entity="requirement",
-            entity_id="DEMO-AUTH-001",
-            changes={"acceptance_criteria": [{"acId": "DEMO-AUTH-001-AC-001", "text": "换一个验收标准"}]},
-            expected_revision=0,
-        )
-    assert caught.value.code == "FROZEN"
-
-    # status/title 等非正文修改仍然允许。
-    result = writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-001",
-                                 changes={"title": "登录（新标题）"}, expected_revision=0)
-    assert result["row"]["title"] == "登录（新标题）"
+def test_requirement_patch_preview_and_validate_are_closed_by_version_authority(project):
+    before = _ledger_text(project)
+    calls = (
+        lambda: writes.patch_entity(
+            project, entity="requirement", entity_id="DEMO-AUTH-001",
+            changes={"description": "改写正文"}, expected_revision=0,
+        ),
+        lambda: writes.preview_patch(
+            project, entity="requirement", entity_id="DEMO-AUTH-001",
+            changes={"description": "改写正文"}, expected_revision=0,
+        ),
+        lambda: writes.validate_entity(
+            project, entity="requirement", entity_id="DEMO-AUTH-001",
+            changes={"description": "改写正文"},
+        ),
+    )
+    for operation in calls:
+        with pytest.raises(wio.WriteError) as caught:
+            operation()
+        assert caught.value.code == "REQUIREMENT_VERSION_REQUIRED"
+        assert caught.value.detail["recommendedOperation"] == "requirement-versions"
+    assert _ledger_text(project) == before
+    assert journal_rows(project) == []
 
 
 def test_patch_entity_not_found_and_unknown_entity(project):
     with pytest.raises(wio.WriteError) as caught:
-        writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-999",
+        writes.patch_entity(project, entity="feedback", entity_id="FB-20260101-999",
                             changes={"title": "x"}, expected_revision=0)
     assert caught.value.code == "NOT_FOUND"
 
@@ -307,17 +322,17 @@ def _ledger_text(project) -> str:
     return (Path(project) / "docs" / "requirements.yaml").read_text(encoding="utf-8")
 
 
-def test_patch_entity_rejects_acceptance_criteria_without_ac_id(project):
-    """entity-patch 与 requirement-update 同口径：``acceptanceCriteria`` 只更新，不追加。"""
-
+def test_requirement_version_rejects_acceptance_criteria_without_ac_id(project):
     before = _ledger_text(project)
     with pytest.raises(wio.WriteError) as caught:
-        writes.patch_entity(
+        writes.requirement_versions.create_draft(
             project,
-            entity="requirement",
-            entity_id="DEMO-AUTH-002",
-            changes={"acceptanceCriteria": ["给定未登录当访问工作台则跳转登录页"]},
-            expected_revision=0,
+            {
+                "requirementId": "DEMO-AUTH-002",
+                "changes": {"acceptanceCriteria": ["给定未登录当访问工作台则跳转登录页"]},
+                "expectedRevision": 0,
+                "idempotencyKey": "version-ac-missing-id",
+            },
         )
     assert caught.value.code == "VALIDATION"
     assert "缺少 ac_id" in caught.value.message
@@ -325,28 +340,16 @@ def test_patch_entity_rejects_acceptance_criteria_without_ac_id(project):
     assert _ledger_text(project) == before
     assert journal_rows(project) == []
 
-    # 近似键名 id：不静默忽略，点名提示改名。
-    with pytest.raises(wio.WriteError) as caught:
-        writes.patch_entity(
-            project,
-            entity="requirement",
-            entity_id="DEMO-AUTH-002",
-            changes={"acceptanceCriteria": [{"id": "DEMO-AUTH-002-AC-001", "text": "改正文"}]},
-            expected_revision=0,
-        )
-    assert caught.value.code == "VALIDATION"
-    assert "疑似把 id 当成 ac_id" in caught.value.message
-    assert _ledger_text(project) == before
-    assert journal_rows(project) == []
 
-
-def test_patch_entity_updates_existing_acceptance_criterion_by_ac_id(project):
-    result = writes.patch_entity(
+def test_requirement_version_updates_existing_acceptance_criterion_by_ac_id(project):
+    result = writes.requirement_versions.create_draft(
         project,
-        entity="requirement",
-        entity_id="DEMO-AUTH-002",
-        changes={"acceptanceCriteria": [{"acId": "DEMO-AUTH-002-AC-001", "text": "改过的正文"}]},
-        expected_revision=0,
+        {
+            "requirementId": "DEMO-AUTH-002",
+            "changes": {"acceptanceCriteria": [{"acId": "DEMO-AUTH-002-AC-001", "text": "改过的正文"}]},
+            "expectedRevision": 0,
+            "idempotencyKey": "version-ac-update",
+        },
     )
 
     criteria = result["row"]["acceptance_criteria"]
@@ -355,13 +358,15 @@ def test_patch_entity_updates_existing_acceptance_criterion_by_ac_id(project):
     assert result["revision"] == 1
 
 
-def test_patch_entity_add_acceptance_criteria_is_the_only_appending_path(project):
-    result = writes.patch_entity(
+def test_requirement_version_add_acceptance_criteria_is_the_only_appending_path(project):
+    result = writes.requirement_versions.create_draft(
         project,
-        entity="requirement",
-        entity_id="DEMO-AUTH-002",
-        changes={"addAcceptanceCriteria": ["给定未登录当访问工作台则跳转登录页"]},
-        expected_revision=0,
+        {
+            "requirementId": "DEMO-AUTH-002",
+            "changes": {"addAcceptanceCriteria": ["给定未登录当访问工作台则跳转登录页"]},
+            "expectedRevision": 0,
+            "idempotencyKey": "version-ac-append",
+        },
     )
 
     criteria = result["row"]["acceptance_criteria"]
@@ -375,21 +380,20 @@ def test_patch_entity_add_acceptance_criteria_is_the_only_appending_path(project
 # 幂等
 # ---------------------------------------------------------------------------
 def test_same_idempotency_key_replays_without_second_write(project):
-    first = writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
+    first = writes.patch_entity(project, entity="feedback", entity_id="FB-20260101-001",
                                 changes={"title": "幂等标题"}, expected_revision=0,
                                 idempotency_key="key-1")
-    second = writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
+    second = writes.patch_entity(project, entity="feedback", entity_id="FB-20260101-001",
                                  changes={"title": "幂等标题"}, expected_revision=0,
                                  idempotency_key="key-1")
 
     assert first["replayed"] is False
     assert second["replayed"] is True
     assert second["row"]["title"] == "幂等标题"
-    assert ledger(project)["requirements"][1]["revision"] == 1
+    assert feedback_ledger(project)["feedback"][0]["revision"] == 1
     assert len(journal_rows(project)) == 1
 
-    # 不同 key 的相同内容仍是一次新写：revision 递增。
-    third = writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
+    third = writes.patch_entity(project, entity="feedback", entity_id="FB-20260101-001",
                                 changes={"title": "幂等标题"}, expected_revision=1,
                                 idempotency_key="key-2")
     assert third["replayed"] is False
@@ -407,10 +411,10 @@ def test_concurrent_patches_with_same_revision_only_one_wins(project):
         barrier.wait()
         try:
             outcomes.append(writes.patch_entity(
-                project, entity="requirement", entity_id="DEMO-AUTH-002",
+                project, entity="feedback", entity_id="FB-20260101-001",
                 changes={"title": title}, expected_revision=0,
             ))
-        except wio.WriteError as error:  # noqa: PERF203  (并发结果需要逐个记录)
+        except wio.WriteError as error:
             outcomes.append(error)
 
     threads = [threading.Thread(target=worker, args=(f"标题-{index}",)) for index in range(2)]
@@ -425,19 +429,19 @@ def test_concurrent_patches_with_same_revision_only_one_wins(project):
     assert len(successes) == 1
     assert len(failures) == 1
     assert failures[0].code == "CONFLICT"
-    assert ledger(project)["requirements"][1]["revision"] == 1
+    assert feedback_ledger(project)["feedback"][0]["revision"] == 1
     assert len(journal_rows(project)) == 1
 
 
 def test_journal_rows_match_successful_write_count(project):
-    writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
+    writes.patch_entity(project, entity="feedback", entity_id="FB-20260101-001",
                         changes={"title": "一"}, expected_revision=0)
-    writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
+    writes.patch_entity(project, entity="feedback", entity_id="FB-20260101-001",
                         changes={"title": "二"}, expected_revision=1)
     with pytest.raises(wio.WriteError):
-        writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
+        writes.patch_entity(project, entity="feedback", entity_id="FB-20260101-001",
                             changes={"title": "三"}, expected_revision=0)
-    writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
+    writes.patch_entity(project, entity="feedback", entity_id="FB-20260101-001",
                         changes={"title": "三"}, expected_revision=2)
 
     rows = journal_rows(project)
@@ -488,7 +492,7 @@ def test_real_requirements_ledger_round_trip_keeps_block_scalars_and_data(projec
 
 
 def test_write_lock_file_lives_under_index_directory(project):
-    writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
+    writes.patch_entity(project, entity="feedback", entity_id="FB-20260101-001",
                         changes={"title": "锁"}, expected_revision=0)
 
     assert (project / ".index" / "write.lock").exists()
@@ -504,6 +508,8 @@ def test_create_requirement_canonicalizes_module_display_name(project):
         "moduleId": "账号认证",
         "description": "模块下拉提交显示名",
         "acceptanceCriteria": ["给定显示名当创建需求则落模块 ID"],
+        "expectedRevision": 0,
+        "idempotencyKey": "create-display-module",
     })
 
     row = next(item for item in ledger(project)["requirements"]
@@ -513,15 +519,15 @@ def test_create_requirement_canonicalizes_module_display_name(project):
 
 def test_corrupt_ledger_raises_structured_validation_error(project):
     """损坏的台账必须按写协议错误码返回，而不是漏成裸 ValueError。"""
-    (project / "docs/requirements.yaml").write_text("requirements: [\n", encoding="utf-8")
+    (project / "docs/feedback.yaml").write_text("feedback: [\n", encoding="utf-8")
 
     with pytest.raises(writes.WriteError) as caught:
-        writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
+        writes.patch_entity(project, entity="feedback", entity_id="FB-20260101-001",
                             changes={"title": "损坏"}, expected_revision=1)
 
     assert caught.value.code == "VALIDATION"
     assert "台账无法解析" in caught.value.message
-    assert caught.value.detail["path"].endswith("requirements.yaml")
+    assert caught.value.detail["path"].endswith("feedback.yaml")
 
 def test_create_module_declares_row_and_journal(project):
     """新建模块：modules 段落一行 + journal 留痕，需求段一字不动。"""
@@ -571,6 +577,8 @@ def test_create_module_then_requirement_lands_on_declared_module(project):
         "title": "下单",
         "description": "用户可以下单",
         "acceptanceCriteria": ["给定有效商品当提交订单则创建订单"],
+        "expectedRevision": 0,
+        "idempotencyKey": "create-orders-requirement",
     })
 
     assert created["entityId"] == "DEMO-ORDERS-001"
@@ -633,18 +641,22 @@ def test_create_requirement_seeds_changes_when_ledger_has_no_history(project):
             "moduleId": "auth",
             "description": "台账没有 changes 段时也不能丢变更历史",
             "acceptanceCriteria": ["给定空台账当创建需求则 changes 出现 created 记录"],
+            "expectedRevision": 0,
+            "idempotencyKey": "create-seed-changes",
         },
     )
     history = ledger(project)["changes"]
     assert [item["action"] for item in history] == ["created"]
     assert history[0]["requirement_id"] == created["entityId"]
 
-    writes.patch_entity(
+    writes.requirement_versions.create_draft(
         project,
-        entity="requirement",
-        entity_id=created["entityId"],
-        changes={"title": "空 changes 段（改名）"},
-        expected_revision=1,
+        {
+            "requirementId": created["entityId"],
+            "changes": {"title": "空 changes 段（改名）"},
+            "expectedRevision": 1,
+            "idempotencyKey": "update-seed-changes",
+        },
     )
     history = ledger(project)["changes"]
     assert [item["action"] for item in history] == ["created", "updated"]

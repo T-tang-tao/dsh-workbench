@@ -1077,12 +1077,26 @@
   .twb-init-actions > button:not(.twb-init-execute) { flex: 1 1 calc(50% - 8px); }
 }
 
-/* å¯ç”¨å‰çš„è¦†ç›–é¢„æ£€ï¼šé«˜é£Žé™©é›¶è¦†ç›–ä¼šè®©è´¨é‡é—¨ç¦ FAILï¼Œå¿…é¡»æ˜¾å¼ç¡®è®¤ */
-.twb-activate-gate { margin: 12px 0 0; padding: 11px 13px; border: 1px solid var(--twb-border); border-left: 3px solid var(--twb-warning); border-radius: 7px; background: color-mix(in srgb, var(--twb-warning) 8%, var(--twb-panel)); font-size: 12px; line-height: 1.6; }
-.twb-activate-gate.twb-blocking { border-left-color: var(--twb-danger); background: color-mix(in srgb, var(--twb-danger) 8%, var(--twb-panel)); }
-.twb-activate-gate p { margin: 0; }
-.twb-activate-gate label { display: flex; align-items: flex-start; gap: 8px; margin-top: 9px; cursor: pointer; }
-.twb-activate-gate input { flex: 0 0 auto; margin-top: 2px; accent-color: var(--twb-danger); }
+/* 需求版本记录：快照列表、人工审批和比较操作共享同一只读记录视图。 */
+.twb-req-version-dialog { max-width: 960px; }
+.twb-req-version-list { display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px; }
+.twb-req-version { padding: 14px; border: 1px solid var(--twb-border); border-radius: 9px; background: var(--twb-bg); }
+.twb-req-version-active { border-left: 3px solid var(--twb-accent); }
+.twb-req-version-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.twb-req-version-head > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.twb-req-version-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; margin: 12px 0; font-size: 12px; }
+.twb-req-version-meta div { min-width: 0; }
+.twb-req-version-meta dt { color: var(--twb-muted); }
+.twb-req-version-meta dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.twb-req-version details + details { margin-top: 8px; }
+.twb-req-version details li p { margin: 3px 0; }
+.twb-req-version-tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); gap: 20px; }
+.twb-req-version-tools h3 { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; }
+.twb-req-version-tools > div { min-width: 0; }
+.twb-req-version-compare { margin-top: 12px; padding: 11px 13px; border-radius: 7px; background: var(--twb-soft); }
+@container workbench (max-width: 760px) {
+  .twb-req-version-tools, .twb-req-version-meta { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* äº§å“æ–‡æ¡£å›ºå®šåŒæ ï¼šé¡µé¢è‡ªèº«ä¸æ»šåŠ¨ï¼Œç›®å½•ä¸Žæ­£æ–‡å„è‡ªæ»šåŠ¨ï¼Œæ»šåŠ¨æ­£æ–‡æ—¶ç›®å½•ä¸Žé¡µå¤´ä¸åŠ¨ã€‚
    æ”¾åœ¨æ–‡ä»¶æœ«å°¾ï¼Œç”¨æ¥ç›–ä½ä¸Šé¢ .twb-doc-layout çš„ align-items: start ä¸Ž max-height é™åˆ¶ã€‚ */

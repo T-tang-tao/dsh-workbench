@@ -2,7 +2,7 @@
 title: 开发工作台数据模型与存储设计
 type: data-model
 created: 2026-11-06
-updated: 2026-11-06
+updated: 2026-11-10
 status: draft
 audience: 维护者与 AI coding agents
 ---
@@ -24,7 +24,7 @@ audience: 维护者与 AI coding agents
 ### 1.2 五条不可谈判的约束
 
 1. **零新依赖**：Python 侧只用 `sqlite3`（3.12 自带 3.49.1）；TS 侧不引入 SQLite 第三方包，跨端共享的是**文件**而不是数据库。
-2. **真相源仍是文本文件**：现有 6 处 locator 以路径字符串引用报告；`requirements.yaml` 是需求与 AC 唯一真相源；git review 依赖文本 diff。
+2. **真相源仍是可审阅文件**：现有 6 处 locator 以路径字符串引用报告；需求及 AC 的版本事实以 `.state/requirement-versions.json` 为唯一权威，`requirements.yaml` 是兼容读投影；git review 同时审阅状态 JSON 与投影 diff。
 3. **二进制不进 git**：SQLite 库、日志、截图、大证据一律不入库。
 4. **双端可读**：Python runtime 与 TS host 都能读写台账；不允许出现只有一端能解析的格式。
 5. **重建确定性**：同一份输入两次重建，输出必须逐字节一致（可断言 sha256）。
@@ -51,7 +51,7 @@ audience: 维护者与 AI coding agents
 
 | 域 | 载体 | 主键 | 关键字段 | 量级 | 写入口 | 目标层 |
 |---|---|---|---|---|---|---|
-| 需求 | `workspace/docs/功能模块/requirements.yaml` + 各模块 `README.md` | `requirement_id` | title/module_id/priority/risk/status/source/description/acceptance_criteria[] | 44 需求 / 251 AC / 75 changes / 15 模块 | **无专用写工具**（Agent 直改文件） | L0 |
+| 需求 | `.state/requirement-versions.json` 权威状态 + `requirements.yaml` 兼容投影 + 各模块 `README.md` | `requirement_id` / `requirement_version_id` | 不可变内容快照、生命周期事件、审批、启用、执行资格事实、幂等与需求级 CAS | 44 需求 / 251 AC / 75 changes / 15 模块 | `requirementVersions.*`；`requirement-create` / `requirement-update` 经服务转发，通用 patch 拒绝 | L0 |
 | 反馈 | `feedback.yaml` | `feedback_id` | title/description/module/severity/status/source/linked_requirement_id/created | 87 条 | `createFeedback` / `updateFeedback` | L0 |
 | 方案 | `proposals.yaml` | `proposal_id` | kind/plan/impact/linked_requirement_ids[]/linked_feedback_ids[]/revisions[] | 17 条 | `createProposal` / `updateProposal` / `reviseProposal` | L0 |
 | 缺陷 | `defects.yaml` | `defect_id` | module_id/severity/requirement_ids[]/case_ids[]/expected/actual/evidence[] | 3 条 | `createDefect` / `updateDefect` | L0 |
@@ -127,9 +127,9 @@ AC、changes、revisions 等子结构随父实体一起递增父级 `revision`�
 
 ## 5. 各域契约
 
-### 5.1 需求（`requirements.yaml`）
+### 5.1 需求（版本状态与兼容投影）
 
-保留现有四个顶层键：`modules` / `changes` / `requirements` / `traceability`。
+`.state/requirement-versions.json` 保存不可变快照、生命周期事件、审批、启用、幂等与需求级 CAS，是需求版本事实的唯一权威。`requirements.yaml` 保留 `modules` / `changes` / `requirements` / `traceability` 四个顶层键，其中 `requirements` 和 `changes` 是可从权威状态重建的兼容投影。
 
 | 键 | 内容 | 变更要求 |
 |---|---|---|
@@ -138,7 +138,7 @@ AC、changes、revisions 等子结构随父实体一起递增父级 `revision`�
 | `changes[]` | `date / requirement_id / actor / action / from / to / summary / source` | **冷数据，迁出到独立文件** |
 | `traceability` | 覆盖率阈值与门禁开关 | 只由人改 |
 
-需求条目字段：`requirement_id / title / module_id / priority / risk / status / source / description / acceptance_criteria[]{ac_id,text,status} / revision / updated / updated_by`。
+需求条目投影字段：`requirement_id / title / module_id / priority / risk / status / source / description / acceptance_criteria[]{ac_id,text,status} / revision / updated / updated_by`。`revision` 是并发控制号；版本内容由独立 `requirement_version_id` 标识。快照内容只含标题、模块、优先级、风险、来源、正文和 AC 的 `ac_id`、`text`，排除需求 ID、版本 ID、时间和生命周期字段。
 
 **changes 拆分**：`changes[]` 现占 588 行、约 35% 体积，且只追加不改。拆为 `workspace/docs/功能模块/changes/changes-<YYYY>.yaml`，`requirements.yaml` 仅保留 `changes_index` 引用（年份 → 文件路径）。读取侧合并视图，机检口径不变。
 
@@ -228,8 +228,9 @@ python code/tools/lint-requirements.py <项目目录> --report-dir <目录> --su
 ```text
 workspace/
 ├── docs/功能模块/
-│   ├── requirements.yaml          ← 需求与 AC 唯一真相源
+│   ├── requirements.yaml          ← 需求兼容读投影（由版本状态重建）
 │   ├── changes/changes-2026.yaml  ← 冷数据（新增）
+│   ├── .state/requirement-versions.json ← 需求版本、事件、审批、幂等与 CAS 唯一事实源
 │   ├── feedback.yaml proposals.yaml defects.yaml
 │   └── <模块>/{README.md,产品文档.md,功能用例.csv}
 ├── reports/
@@ -262,13 +263,15 @@ workspace/
 
 写请求带 `idempotency_key`（实体 ID + 操作 + 请求摘要 sha256）。相同 key 的重复请求返回首次结果，不产生第二次变更。解决 Agent 重试导致的重复建单。
 
+需求版本保存另用 `.state/requirement-versions.json` 保存幂等索引，索引必须包含操作、规范化请求摘要和首次成功结果。同 Key、同摘要返回原 Version；同 Key、不同摘要返回 `IDEMPOTENCY_CONFLICT`。需求版本事实与幂等记录在同一状态提交中可见，兼容 journal 不能替代该索引。
+
 ### 7.4 单写者
 
 台账写者唯一：Python runtime。Host 只转发，不直接写文件。跨进程互斥用锁文件（`workspace/test_data/*.lock` 已有约定），拿到锁超时返回 `423 LOCKED`。
 
 ### 7.5 事务边界
 
-一次业务操作涉及多文件时（如需求正文 + 模块 README + changes 追加）：先写临时副本，全部成功后逐个 `os.replace`；任一失败则丢弃临时副本，不落盘任何部分。禁止「先改一个文件再去改另一个」。
+单文件内的业务事实必须在同一原子替换中提交。需求版本操作先提交 `.state/requirement-versions.json` 中的快照、事件、审批、幂等和 CAS，再更新兼容投影；投影失败只把该需求标记为待重建，不能反向覆盖权威状态。跨插件写请求使用持久化事件、幂等消费和补偿，不宣称跨账本原子事务。
 
 ### 7.6 YAML 往返保真
 
@@ -289,9 +292,9 @@ workspace/
 
 | 工具 | 用途 | 关键校验与失败行为 |
 |---|---|---|
-| `requirement_create` / `requirement_update` | 补上唯一缺失的写入口（现状只能手改 163KB YAML） | ID 正则、模块存在、AC 至少 1 条且 `给定…当…则…`、`active` 正文冻结 → `403 FROZEN` |
+| `requirement_create` / `requirement_update` | 创建需求或一个完整 Draft 版本，并更新兼容投影 | ID 正则、模块存在、AC 至少 1 条；必须带 expected revision，旧值 → `CONFLICT`；内容修改不改写 Active，生命周期必须走审批与启用服务 |
 | `module_create` | 在 `requirements.yaml` 的 `modules` 段声明功能模块（新项目建第一条需求的前置） | 模块 ID 非空且不以 `/` 开头或结尾、状态限 `draft/active/deferred`、同 ID 重复 → `VALIDATION/duplicate`；模块没有 revision，写锁与 journal 照常记录 |
-| `entity_patch` | 按字段改一条实体（反馈/方案/缺陷/用例/需求） | 必带 `expected_revision`；不匹配 → `409` 并回传当前值与字段级 diff |
+| `entity_patch` | 按字段改一条非需求实体（反馈/方案/缺陷/用例） | 必带 `expected_revision`；需求域由版本服务接管，旁路命中 → `REQUIREMENT_VERSION_REQUIRED` |
 | `doc_section_write` | 按章节标题替换 md 段落（模块 README 八段、产品文档 12 章、实施记录） | 章节必须已存在；`active` 需求正文禁改；多余章节拒绝 |
 | `batch_update` | 批量小改（如给 174 行用例补列），先 `dry_run` | 全成或全不成；返回逐行 diff；超过 500 行强制分批 |
 | `write_preview` | 写前把「将要变成什么」给 Agent 看 | 只读；输出统一 diff（含 YAML 往返后的真实结果） |

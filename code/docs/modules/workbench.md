@@ -76,6 +76,19 @@ SuperAgent 是独立插件，在宿主左侧提供入口；开发工作台仍是
 **启用前覆盖预检（2026-10-31）**：真实链路补验时发现，一个完全没有关联用例的高风险需求照样能一键进基线，进门后审计质量门禁立刻 FAIL（「高风险 requirement X 零覆盖」）——用户拿到的是「启用成功 + 门禁红」这种自相矛盾的反馈。因此「评审并启用」弹窗在提交前做覆盖预检：判据只看审计矩阵口径的需求用例关联（需求行的 caseIds，来自 matrix.case_ids，即用例声明的 requirement_ids），只关联验收标准、没有用例引用需求的同样算零覆盖，与门禁 high_risk_zero_coverage 的 requirement 行同口径。分流三条：结论为「退回草稿」不预检（不改状态，门禁不受影响）；风险为 high 或 critical 且零覆盖时给出阻塞式警示（role=alert），必须勾选「我已确认该风险，仍然交给 Agent 启用」才能提交；其余风险零覆盖只提示不阻塞。判据是纯函数 activationCoverageGate(requirement)（src/client/activation.ts），不发起请求、不改 Agent 载荷、不新增 Host 工具。不做两件事：不禁止提交（先启用后补用例是工程师的真实决策，页面只负责把后果说清），不校验验收标准级零覆盖（页面资产里没有 AC 状态字段，AC 未进基线时本来就不进分母）。
 **不在本节范围**：阶段门行动卡（项目概览上的「当前阶段 + 下一步」，见下一节）、导航按流程重排（已落地）、项目级「不需要开发」开关；本节的验收只覆盖需求状态闭环与生命周期展示。
 
+## 需求版本底座（P0，2026-11-10）
+
+需求正文与验收标准的版本事实以需求台账同目录的 `.state/requirement-versions.json` 为唯一权威；`requirements.yaml` 是该状态的兼容读投影。版本状态文档必须由项目写锁保护并以单文件原子替换提交，保存业务事实、不可变快照、生命周期事件、审批、启用事实、幂等索引和需求级 CAS。投影失败只标记待重建，不能反向覆盖版本状态。
+
+`requirementId` 标识稳定需求，`requirementVersionId` 标识不可变内容，`revision` 只承担并发控制。一次成功的正式保存把标题、模块、优先级、风险、正文、来源和全部 AC 合并成一个完整 Draft，标题、正文和 AC 同时修改仍只产生一个版本；输入过程、本地草稿缓存和隐式自动保存不产生版本。新 Draft 不替换 Active，Active 只能由 `activate` 对人工指定的 Version ID 切换。
+
+`contentHashFormat` 固定为 `requirement-content-v1`。规范化对象只含需求业务字段和 AC 的 `acId`、`text`：对象键递归排序，数组保留业务顺序，文本换行统一 LF，UTF-8 无 BOM，空格与 Unicode 原样保留，可选字段统一为空值；排除 Requirement ID、Version ID、revision、时间、生命周期、审批与证据。Hash 是完整 SHA-256，不替代 Version ID。格式改变必须提升格式号，旧 Hash 不得重算冒充历史依据。
+
+生命周期事件投影只允许 `draft → review → active → superseded` 以及 `draft|review → rejected`。审批记录必须绑定目标 Version ID、Content Hash、决定人、原因和时间；修改内容后旧审批不能延伸。回退复制历史内容生成新的 Draft，记录 `sourceVersionId` 和原因，不复制审批或移动 Active 指针。
+
+P0 调用服务至少提供 `get`、`list`、`createDraft`、`compare`、`restoreAsDraft`、`approve`、`activate` 与 `activationPreflight`。启用前必须同时具有有效人工审批、完整的本次影响依据和权威来源明确返回的空执行引用集；依据过期、来源未知、核验失败或旧数据版本未确认时一律拒绝。P0 尚未接入 SuperAgent 引用来源，生产项目默认 fail-closed，仅隔离测试状态可注入明确来源验证启用记录机制。
+
+旧 `requirements.yaml` 中已有、但版本状态中不存在的需求只读标记为 `legacyUnversioned` 与 `versionUnconfirmed`，不得在读取时计算历史 Hash、推断审批或执行资格；首次显式保存才创建来源为 legacy 迁移确认的新 Draft。`requirement-update` 必须经过版本服务；`entity-patch` 与内部通用 `_patch_row` 对需求域返回 `REQUIREMENT_VERSION_REQUIRED`，禁止绕过版本协议。
 ## 项目主流程与阶段门（2026-10-31）
 
 用户反馈：需求确认后「要做产品文档，又要产品测试验收，还要开发；不需要开发的时候呢」，加上「需求到产品需求状态怎么处理」「导航顺序」，说明缺的不是更多页面，而是一条能看懂的主链和每一步的唯一出口。本节定义这条主链与页面上的阶段门。

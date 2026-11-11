@@ -105,7 +105,7 @@ describe('Agent handoff', () => {
   })
   it('routes requirement handoffs to the requirement preset and carries mode plus existing IDs', () => {
     const prompt = buildAgentPrompt({ ...context, preset: 'requirement-engineer', moduleId: 'requirement', mode: 'create', existingRequirementIds: ['DEV_WORKBENCH-GATEWAY-001', 'DEV_WORKBENCH-REQ-006'] })
-    for (const expected of ['开发工作台 · 需求任务', 'requirement', '新建需求', 'DEV_WORKBENCH-REQ-006', 'requirement-writing', 'status: active', '待确认']) expect(prompt).toContain(expected)
+    for (const expected of ['开发工作台 · 需求任务', 'requirement', '新建需求', 'DEV_WORKBENCH-REQ-006', 'requirement-writing', 'Draft', '人工审批', '待确认']) expect(prompt).toContain(expected)
     expect(prompt).not.toContain('test-workflow')
     expect(prompt).not.toContain('正式测试由工程师在工作台手动启动')
   })
@@ -124,7 +124,8 @@ describe('Agent handoff', () => {
     expect(prompt).toContain('疑似重复')
     expect(prompt).toContain('DEV_WORKBENCH-REQ-003')
     expect(prompt).toContain('风险级别：high')
-    expect(prompt).toContain('changes 追加一条记录')
+    expect(prompt).toContain('dsh_dev_create_requirement_draft')
+    expect(prompt).toContain('完整快照')
     expect(prompt).toContain('第一轮只把需求草稿')
     expect(prompt).not.toContain('测试环境：')
   })

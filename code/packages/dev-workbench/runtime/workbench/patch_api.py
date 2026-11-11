@@ -23,6 +23,22 @@ from .patch_ops import (
 from .write_protocol import _patch_row
 
 
+def _reject_requirement_patch(entity: str, entity_id: str | None = None) -> None:
+    """Keep requirement writes behind the immutable-version service."""
+
+    if entity != "requirement":
+        return
+    raise WriteError(
+        "REQUIREMENT_VERSION_REQUIRED",
+        "需求写入必须使用 requirement-versions 不可变版本入口",
+        {
+            "entity": "requirement",
+            "entityId": str(entity_id or ""),
+            "recommendedOperation": "requirement-versions",
+        },
+    )
+
+
 def _error_entries(error: WriteError) -> list[dict[str, Any]]:
     """把 ``WriteError`` 摊平成预览/校验的 ``errors`` 条目（形状与其它校验错误一致）。"""
 
@@ -50,6 +66,7 @@ def patch_entity(
     project_path = Path(project).resolve()
     entity_name = str(entity or "").strip().lower()
     entity_id = str(entity_id or "").strip()
+    _reject_requirement_patch(entity_name, entity_id)
     if not entity_id:
         raise WriteError(
             "VALIDATION",
@@ -85,6 +102,7 @@ def preview_patch(
     project_path = Path(project).resolve()
     entity_name = str(entity or "").strip().lower()
     entity_id = str(entity_id or "").strip()
+    _reject_requirement_patch(entity_name, entity_id)
     if not entity_id:
         raise WriteError(
             "VALIDATION",
@@ -142,6 +160,7 @@ def validate_entity(
 
     project_path = Path(project).resolve()
     entity_name = str(entity or "").strip().lower()
+    _reject_requirement_patch(entity_name, entity_id)
     spec = get_entity(entity_name)
     entity_id = str(entity_id or "").strip()
     path = spec.ledger_path(project_path)

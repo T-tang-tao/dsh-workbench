@@ -131,6 +131,7 @@ def test_update_rejects_criteria_without_ac_id(project):
             "requirementId": "DEMO-AUTH-002",
             "acceptanceCriteria": ["新的验收标准"],
             "expectedRevision": 0,
+            "idempotencyKey": "ac-contract",
         })
 
     assert caught.value.code == "VALIDATION"
@@ -147,6 +148,7 @@ def test_update_names_the_id_for_ac_id_mistake(project):
             "requirementId": "DEMO-AUTH-002",
             "acceptanceCriteria": [{"id": "DEMO-AUTH-002-AC-001", "text": "改正文"}],
             "expectedRevision": 0,
+            "idempotencyKey": "ac-contract",
         })
 
     assert caught.value.code == "VALIDATION"
@@ -161,6 +163,7 @@ def test_update_rejects_unknown_ac_id(project):
             "requirementId": "DEMO-AUTH-002",
             "acceptanceCriteria": [{"acId": "DEMO-AUTH-002-AC-999", "text": "改正文"}],
             "expectedRevision": 0,
+            "idempotencyKey": "ac-contract",
         })
 
     assert caught.value.code == "NOT_FOUND"
@@ -172,6 +175,7 @@ def test_update_edits_existing_criterion(project):
         "requirementId": "DEMO-AUTH-002",
         "acceptanceCriteria": [{"acId": "DEMO-AUTH-002-AC-001", "text": "改过的正文"}],
         "expectedRevision": 0,
+            "idempotencyKey": "ac-contract",
     })
 
     row = ledger_row(project, "DEMO-AUTH-002")
@@ -190,6 +194,7 @@ def test_update_appends_only_through_add_acceptance_criteria(project):
         "requirementId": "DEMO-AUTH-002",
         "addAcceptanceCriteria": ["给定网络断开当点击登出则提示稍后重试"],
         "expectedRevision": 0,
+            "idempotencyKey": "ac-contract",
     })
 
     row = ledger_row(project, "DEMO-AUTH-002")
@@ -210,6 +215,7 @@ def test_update_removes_one_criterion(project):
         "requirementId": "DEMO-AUTH-002",
         "removeAcceptanceCriteria": ["DEMO-AUTH-002-AC-002"],
         "expectedRevision": 0,
+            "idempotencyKey": "ac-contract",
     })
 
     row = ledger_row(project, "DEMO-AUTH-002")
@@ -224,6 +230,7 @@ def test_update_remove_with_unknown_id_rejects_the_whole_write(project):
             "requirementId": "DEMO-AUTH-002",
             "removeAcceptanceCriteria": ["DEMO-AUTH-002-AC-001", "DEMO-AUTH-002-AC-999"],
             "expectedRevision": 0,
+            "idempotencyKey": "ac-contract",
         })
 
     assert caught.value.code == "NOT_FOUND"
@@ -240,6 +247,7 @@ def test_update_refuses_to_remove_every_criterion(project):
             "requirementId": "DEMO-AUTH-002",
             "removeAcceptanceCriteria": ["DEMO-AUTH-002-AC-001", "DEMO-AUTH-002-AC-002"],
             "expectedRevision": 0,
+            "idempotencyKey": "ac-contract",
         })
 
     assert caught.value.code == "VALIDATION"
@@ -258,24 +266,29 @@ def test_update_still_honours_expected_revision(project):
             "requirementId": "DEMO-AUTH-002",
             "removeAcceptanceCriteria": ["DEMO-AUTH-002-AC-002"],
             "expectedRevision": 7,
+            "idempotencyKey": "ac-contract",
         })
 
-    assert caught.value.code == "CONFLICT"
+    assert caught.value.code == "CAS_CONFLICT"
+    assert caught.value.detail["currentRevision"] == 0
     assert ledger_text(project) == before
     assert journal_rows(project) == []
 
 
-def test_update_cannot_remove_criteria_from_an_active_requirement(project):
+def test_update_cannot_remove_all_criteria_from_an_active_requirement(project):
     before = ledger_text(project)
     with pytest.raises(wio.WriteError) as caught:
         writes.update_requirement(project, {
             "requirementId": "DEMO-AUTH-001",
             "removeAcceptanceCriteria": ["DEMO-AUTH-001-AC-001"],
             "expectedRevision": 0,
+            "idempotencyKey": "ac-contract",
         })
 
-    assert caught.value.code == "FROZEN"
+    assert caught.value.code == "VALIDATION"
+    assert "不能删除全部验收标准" in caught.value.message
     assert ledger_text(project) == before
+    assert journal_rows(project) == []
 
 
 # ---------------------------------------------------------------------------
@@ -286,6 +299,7 @@ def test_cli_requirement_update_removes_a_criterion(project):
         "requirementId": "DEMO-AUTH-002",
         "removeAcceptanceCriteria": ["DEMO-AUTH-002-AC-002"],
         "expectedRevision": 0,
+            "idempotencyKey": "ac-contract",
     })
     assert process.returncode == 0, process.stderr
     payload = json.loads(process.stdout)
@@ -299,6 +313,7 @@ def test_cli_requirement_update_reports_missing_ac_id(project):
         "requirementId": "DEMO-AUTH-002",
         "acceptanceCriteria": ["新的验收标准"],
         "expectedRevision": 0,
+            "idempotencyKey": "ac-contract",
     })
     # 写协议的可预期拒绝走 {"ok": false, "error": …} + exit 0，不当成进程崩溃。
     assert process.returncode == 0, process.stderr
