@@ -43,7 +43,7 @@ SuperAgent 负责把主控会话中的目标转成可跟踪任务，由编排层
 
 ## 安装
 
-前置：DSH 0.2.1-rc.2、Python 3.12+；从源码构建另需 pnpm 10.18.3。示例为 Windows PowerShell。
+前置：DSH 0.2.2-rc.3、Python 3.12+；从源码构建另需 pnpm 10.18.3。示例为 Windows PowerShell。
 
 ### 从 Release 安装（推荐）
 
