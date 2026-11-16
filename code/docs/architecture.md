@@ -17,9 +17,9 @@ status: active
 | 位置 | 职责 |
 | --- | --- |
 | `packages/dev-workbench/src/client/` | React 页面、导航、客户端状态、Agent 任务载荷和原生会话交接。 |
-| `packages/superagent/` | 伴生插件 `dsh-workbench-superagent`：Ticket/Assignment/Session/Eval/Policy 账本、主控与 Worker 原生会话编排、智能任务页面。 |
-| `packages/dev-workbench/src/host/` | Cordis Host 服务、Remote 接口、工具注册、任务管理与 Python runtime 调用。 |
-| `packages/dev-workbench/src/shared/` | Host 与客户端共用的 API 契约及错误类型。 |
+| `packages/dev-workbench/src/superagent/` | DSH Workbench 单插件内的 SuperAgent 业务模块：Ticket/Assignment/Session/Eval/Policy 账本、主控与 Worker 原生会话编排、智能任务页面；对外 Remote namespace 仍为 `superagent`。 |
+| `packages/dev-workbench/src/host/` | Cordis Host 服务、Remote 接口、工具注册、任务管理与 Python runtime 调用；唯一的 host `apply` 中 TestWorkbench 先于 SuperAgent 注册。 |
+| `packages/dev-workbench/src/shared/` | Host 与客户端共用的 API 契约、错误类型、内部服务端口与 InternalRegistry；TestWorkbench 与 SuperAgent 通过内部接口协作，不经 `ctx.get('testWorkbench')`。 |
 | `packages/dev-workbench/runtime/` | Python 项目资产、环境、测试收集与执行、报告和审计；`core/` 为执行核心。 |
 | `packages/dev-workbench/cordis.patch.yml`、`skills/` | 插件注册的 Agent 预设及随包技能。 |
 | `packages/dev-workbench/templates/` | 初始化项目和文档所用模板；渲染规则以功能规格与初始化代码为准。 |
@@ -27,7 +27,7 @@ status: active
 
 页面经共享 API 调用 Host；Host 负责受管任务及调用 Python runtime；runtime 读取项目清单指定的外部资产。Agent 交接使用原生会话，任务被接受不代表执行或验收完成。正式测试结果需结合任务状态、归档完整性与实际结论判断。
 
-`packages/superagent` 是独立构建、独立打包、独立启停的伴生插件，只在运行期通过 `ctx.get('testWorkbench')` 与工作台公开的只读查询交互；工作台不 import 它。两个包各有 storage domain、Remote namespace、客户端入口和 `cordis.patch.yml`，共享仓库级构建/打包脚本。SuperAgent 的行为与边界见[规格](modules/superagent.md)。
+TestWorkbench 与 SuperAgent 同属唯一发布包 `dsh-dev-workbench`（一个 tgz、一个产品入口、一份 `cordis.patch.yml`），共享仓库级构建/打包脚本。两者保留各自的 storage domain 与 Remote namespace（`testWorkbench`、`superagent`），页面、导航与入口 order/图标零改动；模块间通过 shared ports 与 InternalRegistry 注入协作，TestWorkbench 在唯一 host apply 中先注册，SuperAgent 经 `registry.require('workbench')` 取内部只读接口，不再使用 `ctx.get('testWorkbench')`。`ctx.get` 只用于 DSH 平台服务（storageDomain/tools/sessionController 等）。Context Center、Quality 本期只保留目录与 ports 占位。SuperAgent 的行为与边界见[规格](modules/superagent.md)。
 
 ## 开发与验证
 

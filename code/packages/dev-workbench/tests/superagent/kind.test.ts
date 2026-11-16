@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest'
+import { DEFAULT_PROJECT_POLICY, defaultPlan, stagesFor } from '../../src/superagent/host/service.ts'
+import type { ProjectPolicy } from '../../src/superagent/shared/api.ts'
+
+const policy: ProjectPolicy = { ...DEFAULT_PROJECT_POLICY, autonomy: 'confirm', maxAttempts: 3, revision: 0 }
+
+describe('任务类型决定阶段模板', () => {
+  it('新功能走完整六阶段', () => {
+    expect(stagesFor('requirement')).toEqual(['analysis', 'requirements', 'design', 'development', 'testing', 'delivery'])
+  })
+
+  it('缺陷修复跳需求与方案，保留审核与回归', () => {
+    expect(stagesFor('bug')).toEqual(['analysis', 'development', 'testing', 'delivery'])
+    expect(stagesFor('defect')).toEqual(stagesFor('bug'))
+  })
+
+  it('文档、调研、重构、配置各自裁剪阶段', () => {
+    expect(stagesFor('research')).toEqual(['analysis'])
+    expect(stagesFor('document')).toEqual(['analysis', 'requirements', 'delivery'])
+    expect(stagesFor('refactor')).toEqual(['design', 'development', 'testing', 'delivery'])
+    expect(stagesFor('config')).toEqual(['analysis', 'development', 'testing', 'delivery'])
+  })
+
+  it('工作入口的轻量类型只走必要阶段', () => {
+    expect(stagesFor('change')).toEqual(['analysis'])
+    expect(stagesFor('test-design')).toEqual(['analysis', 'testing'])
+    expect(stagesFor('test-run')).toEqual(['analysis', 'testing'])
+    expect(stagesFor('automation')).toEqual(['analysis', 'development', 'testing'])
+    expect(stagesFor('feature')).toEqual(['analysis', 'requirements', 'design', 'development', 'testing', 'delivery'])
+  })
+
+  it('未知类型退回完整流程，不静默跳过阶段', () => {
+    expect(stagesFor('whatever')).toHaveLength(6)
+  })
+
+  it('默认计划在需求、开发与交付阶段各带一个独立审核步骤', () => {
+    const plan = defaultPlan(stagesFor('requirement'), policy)
+    const reviews = plan.filter(step => step.role === 'review')
+    expect(reviews.map(step => step.stage)).toEqual(['requirements', 'development', 'delivery'])
+    expect(reviews.every(step => step.status === 'PENDING')).toBe(true)
+    expect(plan.every(step => step.status === 'PENDING')).toBe(true)
+  })
+
+  it('交付阶段的汇总审核固定审 integration，并依赖交付执行步骤', () => {
+    const plan = defaultPlan(stagesFor('requirement'), policy)
+    const review = plan.find(step => step.stage === 'delivery' && step.role === 'review')
+    expect(review?.reviewTarget).toBe('integration')
+    expect(review?.dependsOn).toEqual(['step-delivery'])
+  })
+
+  it('缺陷模板不生成需求审核步骤，但保留代码审核', () => {
+    const plan = defaultPlan(stagesFor('bug'), policy)
+    expect(plan.some(step => step.stage === 'requirements')).toBe(false)
+    expect(plan.some(step => step.stage === 'development' && step.role === 'review')).toBe(true)
+  })
+
+  it('项目策略只决定审核派发时机，不删除独立审核步骤', () => {
+    const manual = { ...policy, requirementReviewMode: 'manual' as const, codeReviewMode: 'manual' as const }
+    const plan = defaultPlan(stagesFor('requirement'), manual)
+    expect(plan.filter(step => step.role === 'review').map(step => step.stage)).toEqual(['requirements', 'development', 'delivery'])
+    expect(plan).toHaveLength(stagesFor('requirement').length + 3)
+  })
+
+  it('测试与交付步骤带对应角色，失败时才能进入返工分支', () => {
+    const plan = defaultPlan(stagesFor('requirement'), policy)
+    expect(plan.find(step => step.stage === 'testing')?.role).toBe('test')
+    expect(plan.find(step => step.stage === 'delivery')?.role).toBe('deliver')
+    expect(plan.find(step => step.stage === 'development' && step.role !== 'review')?.role).toBe('execute')
+  })
+})

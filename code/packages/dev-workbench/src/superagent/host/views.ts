@@ -1,0 +1,134 @@
+/**
+ * Read models for the board and ticket detail.
+ *
+ * These are pure projections over the ledger: no writes, no side effects, so
+ * the service only has to decide *which* record to project.
+ */
+import type { DeliverableView, EvalGate, EvalView, ProjectPolicy, ReviewDispatchMode, ReviewView, TicketDetailView, TicketView, WaitingOn } from '../shared/api.ts'
+import { reviewTargetFor } from './agents.ts'
+import { contextOf, nextActionFor } from './context.ts'
+import { nextPendingStep } from './plan.ts'
+import type { TicketRecord } from './schema.ts'
+import type { Store } from './store.ts'
+
+/** Derives what the ticket is waiting on; the stored status is never duplicated. */
+export function waitingOn(ticket: TicketRecord, pendingApproval: boolean): WaitingOn {
+  switch (ticket.status) {
+    case 'READY':
+      return pendingApproval ? 'approval' : ticket.queuedAt ? 'queue' : 'start'
+    case 'ASSIGNED':
+    case 'IN_PROGRESS':
+      return 'worker'
+    case 'REVIEW':
+      return pendingApproval ? 'approval' : ticket.queuedAt ? 'queue' : 'review'
+    case 'BLOCKED':
+    case 'PAUSED':
+    case 'FAILED':
+      return 'human'
+    default:
+      return 'none'
+  }
+}
+
+/**
+ * Legacy records can be terminal while a stage, plan step or active pointer is
+ * still RUNNING. A read model must let the terminal Ticket status win: otherwise
+ * the board shows “cancelled” and “executing” at the same time. This projection
+ * fixes presentation only; it never invents approval evidence or rewrites the ledger.
+ */
+export function projectExecutionState(ticket: TicketRecord): TicketRecord {
+  if (ticket.status !== 'COMPLETED' && ticket.status !== 'FAILED' && ticket.status !== 'CANCELLED') return ticket
+  const stageStatus = ticket.status === 'COMPLETED' ? 'PASSED' : ticket.status
+  const planStatus = ticket.status === 'COMPLETED' ? 'PASSED' : ticket.status
+  return {
+    ...ticket,
+    activeAssignmentId: undefined,
+    activeStepId: undefined,
+    queuedAt: undefined,
+    reviewDispatchRequestedAt: undefined,
+    stages: ticket.stages.map(stage => stage.status === 'RUNNING' || stage.status === 'REVIEW'
+      ? { ...stage, status: stageStatus, assignmentId: undefined }
+      : stage),
+    plan: ticket.plan.map(step => step.status === 'RUNNING'
+      ? { ...step, status: planStatus }
+      : step),
+  }
+}
+
+export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | undefined, policy?: ProjectPolicy): TicketView {
+  const projected = projectExecutionState(ticket)
+  const context = contextOf(projected)
+  const pending = store.approvals(projected.ticketId).filter(item => item.status === 'pending').length
+  const nextStep = nextPendingStep(projected)
+  const reviewMode: ReviewDispatchMode | undefined = !policy || nextStep?.role !== 'review'
+    ? undefined
+    : reviewTargetFor(nextStep.stage) === 'requirement'
+      ? policy.requirementReviewMode
+      : policy.codeReviewMode
+  const nextAction = nextActionFor(projected, context, { pendingApprovals: pending, gate, reviewMode })
+  return {
+    ticketId: projected.ticketId,
+    projectId: projected.projectId,
+    projectRoot: projected.projectRoot,
+    title: projected.title,
+    goal: projected.goal,
+    kind: projected.kind,
+    sourceKind: projected.sourceKind,
+    status: projected.status,
+    stage: projected.stage,
+    stages: projected.stages,
+    acceptance: projected.acceptance,
+    plan: projected.plan,
+    autonomy: projected.autonomy,
+    priority: projected.priority,
+    mode: 'async',
+    attempt: projected.attempt,
+    maxAttempts: projected.maxAttempts,
+    parentTicketId: projected.parentTicketId,
+    dependsOn: projected.dependsOn,
+    activeAssignmentId: projected.activeAssignmentId,
+    activeStepId: projected.activeStepId,
+    queuedAt: projected.queuedAt,
+    reviewDispatchRequestedAt: projected.reviewDispatchRequestedAt,
+    waitingOn: waitingOn(projected, pending > 0),
+    latestEvalId: projected.latestEvalId,
+    latestDecision: projected.latestDecision,
+    revision: projected.revision,
+    createdBy: projected.createdBy,
+    createdAt: projected.createdAt,
+    updatedAt: projected.updatedAt,
+    completedAt: projected.completedAt,
+    blockedReason: projected.blockedReason,
+    links: projected.links,
+    origin: projected.origin,
+    importedStages: projected.importedStages ?? [],
+    contextStatus: context.status,
+    contextMissing: context.missing,
+    nextAction,
+    pullRequest: projected.pullRequest,
+  }
+}
+
+export function ticketDetail(store: Store, ticket: TicketRecord, view: TicketView): TicketDetailView {
+  const assignments = store.assignments(ticket.ticketId).map(item => ({ ...item }))
+  const sessions = store.sessions(ticket.ticketId).map(item => ({ ...item }))
+  const reports = store.reports(ticket.ticketId).map(item => ({ ...item }))
+  const evalRecord = ticket.latestEvalId ? store.eval(ticket.latestEvalId) : undefined
+  const policy = store.policy(`policy-${ticket.ticketId}-1`)
+  return {
+    ticket: view,
+    assignments,
+    sessions,
+    reports,
+    eval: evalRecord ? { ...evalRecord } as EvalView : undefined,
+    policy: policy ? { ...policy } : undefined,
+    mandates: store.mandates(ticket.ticketId).map(item => ({ ...item })),
+    approvals: store.approvals(ticket.ticketId).map(item => ({ ...item })),
+    deliverables: store.deliverables(ticket.ticketId).map(item => ({ ...item })) as DeliverableView[],
+    reviews: store.reviews(ticket.ticketId).map(item => ({ ...item })) as ReviewView[],
+    events: store.events(ticket.ticketId).map(item => ({ ...item })),
+    messages: store.messages(ticket.ticketId).map(item => ({ ...item })),
+    notifications: store.notifications(ticket.ticketId).map(item => ({ ...item })),
+    context: contextOf(ticket),
+  }
+}

@@ -1,0 +1,942 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
+import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
+import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
+import type { Runtime } from '../../src/superagent/host/runtime.ts'
+import type { AssignmentRecord, PolicyRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
+import { SuperagentService } from '../../src/superagent/host/service.ts'
+import { Store } from '../../src/superagent/host/store.ts'
+import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
+import type { CreateTicketInput, PlanStep, ProjectPolicy } from '../../src/superagent/shared/api.ts'
+
+const NOW = '2026-11-08T00:00:00.000Z'
+
+function memoryDomain() {
+  const tables = new Map<string, Map<string, unknown>>()
+  const table = (name: string) => {
+    if (!tables.has(name)) tables.set(name, new Map())
+    const rows = tables.get(name)!
+    return {
+      get: (key: string) => rows.get(key),
+      entries: () => rows.entries(),
+      keys: () => rows.keys(),
+      get size() { return rows.size },
+      put: async (key: string, value: unknown) => { rows.set(key, value) },
+      delete: async (key: string) => rows.delete(key),
+      update: async (key: string, mutate: (current: unknown) => unknown) => {
+        if (!rows.has(key)) throw new Error(`missing-key:${key}`)
+        const next = mutate(rows.get(key))
+        rows.set(key, next)
+        return next
+      },
+    }
+  }
+  return { name: 'dev_workbench_superagent', table, close: async () => undefined }
+}
+
+function baseTicket(over: Partial<TicketRecord> = {}): TicketRecord {
+  return {
+    ticketId: 'SA-POLICY',
+    projectId: 'demo',
+    projectRoot: 'F:/demo',
+    title: '策略测试',
+    goal: '确保自定义计划不能绕过独立审核',
+    kind: 'requirement',
+    sourceKind: 'chat',
+    status: 'CREATED',
+    stage: 'development',
+    stages: [{ name: 'requirements', status: 'PASSED' }, { name: 'design', status: 'PASSED' }, { name: 'development', status: 'READY' }],
+    acceptance: [{ acId: 'AC-1', text: '完成', status: 'pending' }],
+    plan: [{ id: 'dev', title: '开发', stage: 'development', agentId: 'agent-developer', instruction: '实现', role: 'execute', status: 'PENDING' }],
+    autonomy: 'confirm',
+    priority: 'P1',
+    mode: 'async',
+    attempt: 0,
+    maxAttempts: 3,
+    dependsOn: [],
+    revision: 0,
+    createdBy: 'tester',
+    createdAt: NOW,
+    updatedAt: NOW,
+    links: [],
+    origin: { kind: 'proposal', id: 'P-1', title: '技术方案' },
+    contextStatus: 'complete',
+    ...over,
+  }
+}
+
+interface RunningReviewFixture {
+  assignment: AssignmentRecord
+  sessionId: string
+}
+
+function makeService(
+  store: Store,
+  maxConcurrentWorkers = DEFAULT_CONFIG.maxConcurrentWorkers,
+  identities = new Map<string, {
+    sessionId: string
+    ticketId: string
+    assignmentId: string
+    agentId: string
+    role: 'worker'
+    preset: string
+  }>(),
+): SuperagentService {
+  const ensured: Array<{ sessionId: string; permission: string; preset: string }> = []
+  const runtime = {
+    attachExisting: async () => false,
+    ensureSession: async (options: { sessionId: string; permission: string; preset: string }) => {
+      ensured.push(options)
+      return { id: options.sessionId }
+    },
+    prompt: async () => undefined,
+    cancel: async () => undefined,
+  } as unknown as Runtime
+  const workbench = {
+    available: () => true,
+    projects: async () => [{ id: 'demo', name: 'Demo', projectRoot: 'F:/demo' }],
+    project: async () => ({ id: 'demo', name: 'Demo', projectRoot: 'F:/demo' }),
+    assets: async () => ({}),
+    run: async () => undefined,
+  } as unknown as WorkbenchPort
+  const policy = {
+    identity: (sessionId: string) => identities.get(sessionId),
+    register: (identity: {
+      sessionId: string
+      ticketId: string
+      assignmentId: string
+      agentId: string
+      role: 'worker'
+      preset: string
+    }) => identities.set(identity.sessionId, identity),
+    block: async () => undefined,
+    policyVersion: () => 1,
+    effectiveCeiling: () => 'workspace-write',
+    bumpPolicy: async () => 2,
+    defaultTicketPolicy: (ticket: TicketRecord): PolicyRecord => ({
+      policyId: `policy-${ticket.ticketId}-1`,
+      ticketId: ticket.ticketId,
+      projectId: ticket.projectId,
+      permissionCeiling: 'workspace-write',
+      allowedTools: [],
+      deniedTools: [],
+      allowedCommands: [],
+      deniedCommands: [],
+      writes: [ticket.projectRoot],
+      network: false,
+      version: 1,
+      createdAt: NOW,
+    }),
+  } as unknown as PolicyEngine
+  const service = new SuperagentService({ store, config: { ...DEFAULT_CONFIG, maxConcurrentWorkers }, runtime, workbench, policy })
+  Object.defineProperty(service, 'testEnsuredSessions', { value: ensured })
+  return service
+}
+
+const customPlan: PlanStep[] = [
+  { id: 'dev', title: '开发', stage: 'development', agentId: 'agent-developer', instruction: '实现', role: 'execute', status: 'PENDING' },
+]
+
+describe('review policy wiring', () => {
+  const stores: Store[] = []
+  let projectRoot = ''
+
+  beforeEach(async () => {
+    projectRoot = await mkdtemp(join(tmpdir(), 'sa-policy-review-'))
+  })
+
+  afterEach(async () => {
+    stores.length = 0
+    await rm(projectRoot, { recursive: true, force: true })
+  })
+
+  function store(): Store {
+    const value = new Store(memoryDomain() as never)
+    stores.push(value)
+    return value
+  }
+
+  async function seedAgents(repo: Store): Promise<void> {
+    for (const agent of AGENT_SEEDS) await repo.putAgent(agent)
+  }
+
+  function readyReviewTicket(over: Partial<TicketRecord> = {}): TicketRecord {
+    return baseTicket({
+      projectRoot,
+      status: 'READY',
+      plan: [
+        { id: 'dev', title: '开发', stage: 'development', agentId: 'agent-developer', instruction: '实现', role: 'execute', status: 'PASSED' },
+        { id: 'review', title: '代码审核', stage: 'development', agentId: 'agent-code-reviewer', instruction: '审核', role: 'review', status: 'PENDING', dependsOn: ['dev'] },
+      ],
+      ...over,
+    })
+  }
+
+  async function manualPolicy(repo: Store): Promise<void> {
+    await repo.putConfig('project-policy:demo', JSON.stringify({ autonomy: 'confirm', codeReviewMode: 'manual' }))
+  }
+
+  async function runningDevelopment(repo: Store, over: Partial<TicketRecord> = {}): Promise<RunningReviewFixture> {
+    const sessionId = 'sa-worker-exec'
+    const ticket = baseTicket({
+      projectRoot,
+      status: 'IN_PROGRESS',
+      activeAssignmentId: 'asg-exec',
+      activeStepId: 'dev',
+      attempt: 1,
+      stages: [{ name: 'requirements', status: 'PASSED' }, { name: 'design', status: 'PASSED' }, { name: 'development', status: 'RUNNING' }],
+      plan: [
+        { id: 'dev', title: '开发', stage: 'development', agentId: 'agent-developer', instruction: '实现', role: 'execute', status: 'RUNNING' },
+        { id: 'review', title: '代码审核', stage: 'development', agentId: 'agent-code-reviewer', instruction: '审核', role: 'review', status: 'PENDING', dependsOn: ['dev'] },
+      ],
+      ...over,
+    })
+    const assignment: AssignmentRecord = {
+      assignmentId: 'asg-exec',
+      ticketId: ticket.ticketId,
+      agentId: 'agent-developer',
+      stage: 'development',
+      stepId: 'dev',
+      role: 'execute',
+      instruction: '实现',
+      expectedOutput: 'report',
+      status: 'RUNNING',
+      sessionIds: [sessionId],
+      currentSessionId: sessionId,
+      attempt: 1,
+      createdAt: NOW,
+      startedAt: NOW,
+      deadlineAt: '2026-11-08T02:00:00.000Z',
+    }
+    await repo.putTicket(ticket)
+    await repo.putAssignment(assignment)
+    await repo.putSession({
+      sessionId,
+      assignmentId: assignment.assignmentId,
+      ticketId: ticket.ticketId,
+      agentId: 'agent-developer',
+      preset: 'development-engineer',
+      status: 'RUNNING',
+      startedAt: NOW,
+      metrics: { messages: 0, toolCalls: 0 },
+    })
+    return { assignment, sessionId }
+  }
+
+  it('adds the independent review to createTicket custom plans', async () => {
+    const repo = store()
+    const service = makeService(repo)
+    const input: CreateTicketInput = {
+      projectId: 'demo', title: '自定义计划', goal: '不能绕过审核', stages: ['development'],
+      acceptance: [{ text: '完成' }], plan: customPlan, requestId: 'create-custom',
+    }
+
+    const view = await service.createTicket(input, 'sa-orchestrator-demo')
+
+    expect(view.plan.some(step => step.stage === 'development' && step.role === 'review')).toBe(true)
+  })
+
+  it('adds the independent review when planTicket replaces an unstarted plan', async () => {
+    const repo = store()
+    await repo.putConfig('project-policy:demo', JSON.stringify({ autonomy: 'confirm', autoCodeReview: true }))
+    await repo.putTicket(baseTicket())
+    const service = makeService(repo)
+
+    const view = await service.planTicket('SA-POLICY', customPlan)
+
+    expect(view.plan.at(-1)).toMatchObject({ stage: 'development', role: 'review', dependsOn: ['dev'] })
+  })
+
+  it('migrates legacy review booleans to dispatch modes', async () => {
+    const repo = store()
+    await repo.putConfig('project-policy:demo', JSON.stringify({
+      autonomy: 'confirm',
+      autoRequirementReview: false,
+      autoCodeReview: true,
+    }))
+
+    expect(makeService(repo).projectPolicy('demo')).toMatchObject({
+      requirementReviewMode: 'manual',
+      codeReviewMode: 'automatic',
+    })
+  })
+
+  it('rejects legacy review keys on new policy saves', async () => {
+    const service = makeService(store())
+
+    await expect(service.setProjectPolicy('demo', { autoCodeReview: false } as never))
+      .rejects.toThrow('未知策略字段')
+  })
+
+  it('rejects unknown, invalid, unsupported and stale policy patches', async () => {
+    const service = makeService(store())
+
+    await expect(service.setProjectPolicy('demo', { autoReview: true } as never)).rejects.toThrow('未知策略字段')
+    await expect(service.setProjectPolicy('demo', { timeoutMinutes: 0 })).rejects.toThrow('timeoutMinutes')
+    await expect(service.setProjectPolicy('demo', { autoPush: true })).rejects.toThrow('自动推送尚未接入')
+    await expect(service.setProjectPolicy('demo', { autoCommit: false }, 999)).rejects.toThrow('策略版本冲突')
+  })
+
+  it('reports only capabilities the host can actually enforce', async () => {
+    const service = makeService(store())
+
+    const workspace = await service.workspace()
+
+    expect(workspace.capabilities).toEqual({
+      roleModelOverride: false,
+      orchestratorModelInheritance: false,
+      autoPush: false,
+      autoMerge: false,
+      projectWorkerLimit: false,
+    })
+    expect(workspace.maxConcurrentWorkers).toBeGreaterThan(0)
+  })
+  it('increments the policy revision after a valid save', async () => {
+    const service = makeService(store())
+
+    await service.setProjectPolicy('demo', { codeReviewMode: 'manual' }, 0)
+
+    expect(service.projectPolicy('demo')).toMatchObject({ codeReviewMode: 'manual', revision: 1 })
+  })
+
+  it('automatically dispatches a readonly reviewer after a real execution report in confirm mode', async () => {
+    const repo = store()
+    await repo.putConfig('project-policy:demo', JSON.stringify({ autonomy: 'confirm', codeReviewMode: 'automatic' }))
+    await seedAgents(repo)
+    const running = await runningDevelopment(repo)
+    const identities = new Map<string, {
+      sessionId: string
+      ticketId: string
+      assignmentId: string
+      agentId: string
+      role: 'worker'
+      preset: string
+    }>()
+    identities.set(running.sessionId, {
+      sessionId: running.sessionId,
+      ticketId: 'SA-POLICY',
+      assignmentId: running.assignment.assignmentId,
+      agentId: 'agent-developer',
+      role: 'worker',
+      preset: 'development-engineer',
+    })
+    const service = makeService(repo, 1, identities)
+
+    const detail = await service.report({
+      ticketId: 'SA-POLICY',
+      state: 'ready',
+      summary: '开发完成',
+      requestId: 'report-exec-ready',
+      evidence: [{ acId: 'AC-1', kind: 'file', locator: 'README.md', note: '实现证据' }],
+      deliverables: ['README.md'],
+      unresolved: [],
+    }, running.sessionId)
+
+    const review = detail.assignments.find(item => item.role === 'review')
+    expect(review).toMatchObject({
+      agentId: 'agent-code-reviewer',
+      stepId: 'review',
+      role: 'review',
+      status: 'RUNNING',
+    })
+    expect(detail.sessions.find(item => item.sessionId === review?.currentSessionId)).toMatchObject({
+      preset: 'code-reviewer',
+      status: 'RUNNING',
+    })
+    expect(detail.ticket).toMatchObject({
+      status: 'IN_PROGRESS',
+      activeStepId: 'review',
+      activeAssignmentId: review?.assignmentId,
+    })
+    expect(detail.ticket.status).not.toBe('COMPLETED')
+    const ensured = ((service as unknown as { testEnsuredSessions: Array<{ sessionId: string; permission: string; preset: string }> }).testEnsuredSessions)
+    expect(ensured.find(item => item.sessionId === review?.currentSessionId)).toMatchObject({
+      permission: 'read-only',
+      preset: 'code-reviewer',
+    })
+  })
+
+  it('records review dispatch when startTicket directly launches an automatic review', async () => {
+    const repo = store()
+    await repo.putConfig('project-policy:demo', JSON.stringify({ autonomy: 'confirm', codeReviewMode: 'automatic' }))
+    await seedAgents(repo)
+    await repo.putTicket(readyReviewTicket())
+    const service = makeService(repo)
+
+    await service.startTicket('SA-POLICY')
+
+    expect(repo.assignments('SA-POLICY').find(item => item.role === 'review')).toMatchObject({
+      agentId: 'agent-code-reviewer',
+      status: 'RUNNING',
+    })
+    expect(repo.events('SA-POLICY').some(item => item.type === 'review.dispatch-started')).toBe(true)
+  })
+
+  it('records queued review dispatch when startTicket queued the review step before a slot opened', async () => {
+    const repo = store()
+    await repo.putConfig('project-policy:demo', JSON.stringify({ autonomy: 'confirm', codeReviewMode: 'automatic' }))
+    await seedAgents(repo)
+    await repo.putTicket(baseTicket({
+      projectRoot,
+      ticketId: 'SA-OCCUPIED',
+      status: 'IN_PROGRESS',
+      activeAssignmentId: 'asg-occupied',
+    }))
+    await repo.putAssignment({
+      assignmentId: 'asg-occupied',
+      ticketId: 'SA-OCCUPIED',
+      agentId: 'agent-developer',
+      stage: 'development',
+      instruction: 'occupy worker slot',
+      expectedOutput: 'report',
+      status: 'RUNNING',
+      sessionIds: ['sa-worker-occupied'],
+      currentSessionId: 'sa-worker-occupied',
+      attempt: 1,
+      createdAt: NOW,
+      startedAt: NOW,
+    })
+    await repo.putTicket(readyReviewTicket())
+    const service = makeService(repo, 1)
+
+    const queued = await service.startTicket('SA-POLICY')
+    expect(queued.queuedAt).toBeTruthy()
+    expect(queued.reviewDispatchRequestedAt).toBeTruthy()
+
+    await repo.updateAssignment('asg-occupied', current => ({
+      ...current,
+      status: 'ENDED',
+      endReason: 'COMPLETED',
+      endedAt: NOW,
+    }))
+    await repo.updateTicket('SA-OCCUPIED', current => ({
+      ...current,
+      status: 'COMPLETED',
+      activeAssignmentId: undefined,
+    }))
+    await (service as unknown as { drainWorkerQueue(): Promise<void> }).drainWorkerQueue()
+
+    const dispatched = repo.events('SA-POLICY').find(item => item.type === 'review.dispatch-started')
+    expect(dispatched?.message).toContain('队列补派')
+  })
+
+  it('queues an automatic review after a real report and drains it as a review when a slot opens', async () => {
+    const repo = store()
+    await repo.putConfig('project-policy:demo', JSON.stringify({ autonomy: 'confirm', codeReviewMode: 'automatic' }))
+    await seedAgents(repo)
+    await repo.putTicket(baseTicket({
+      projectRoot,
+      ticketId: 'SA-OCCUPIED',
+      status: 'IN_PROGRESS',
+      activeAssignmentId: 'asg-occupied',
+    }))
+    await repo.putAssignment({
+      assignmentId: 'asg-occupied',
+      ticketId: 'SA-OCCUPIED',
+      agentId: 'agent-developer',
+      stage: 'development',
+      instruction: '占用槽位',
+      expectedOutput: 'report',
+      status: 'RUNNING',
+      sessionIds: ['sa-worker-occupied'],
+      currentSessionId: 'sa-worker-occupied',
+      attempt: 1,
+      createdAt: NOW,
+      startedAt: NOW,
+    })
+    const running = await runningDevelopment(repo)
+    const identities = new Map<string, {
+      sessionId: string
+      ticketId: string
+      assignmentId: string
+      agentId: string
+      role: 'worker'
+      preset: string
+    }>()
+    identities.set(running.sessionId, {
+      sessionId: running.sessionId,
+      ticketId: 'SA-POLICY',
+      assignmentId: running.assignment.assignmentId,
+      agentId: 'agent-developer',
+      role: 'worker',
+      preset: 'development-engineer',
+    })
+    const service = makeService(repo, 1, identities)
+
+    const reported = await service.report({
+      ticketId: 'SA-POLICY',
+      state: 'ready',
+      summary: '开发完成',
+      requestId: 'report-exec-queued-review',
+      evidence: [{ acId: 'AC-1', kind: 'file', locator: 'README.md', note: '实现证据' }],
+      deliverables: ['README.md'],
+      unresolved: [],
+    }, running.sessionId)
+
+    expect(reported.ticket).toMatchObject({
+      status: 'REVIEW',
+      waitingOn: 'queue',
+    })
+    expect(reported.ticket.queuedAt).toBeTruthy()
+    expect(reported.ticket.reviewDispatchRequestedAt).toBeTruthy()
+    expect(reported.assignments.filter(item => item.role === 'review')).toHaveLength(0)
+    const board = await service.board('demo')
+    const policyTicket = board.tickets.find(item => item.ticket.ticketId === 'SA-POLICY')
+    expect(policyTicket?.queuePosition).toBe(1)
+    expect(policyTicket?.ticket.nextAction).toMatchObject({ kind: 'wait', label: '代码独立审核已排队' })
+    expect(board.stats).toMatchObject({ queued: 1, review: 0 })
+
+    await repo.updateAssignment('asg-occupied', current => ({
+      ...current,
+      status: 'ENDED',
+      endReason: 'COMPLETED',
+      endedAt: NOW,
+    }))
+    await repo.updateTicket('SA-OCCUPIED', current => ({
+      ...current,
+      status: 'COMPLETED',
+      activeAssignmentId: undefined,
+    }))
+    await (service as unknown as { drainWorkerQueue(): Promise<void> }).drainWorkerQueue()
+
+    const assignment = repo.assignments('SA-POLICY').find(item => item.role === 'review')
+    expect(assignment).toMatchObject({
+      agentId: 'agent-code-reviewer',
+      status: 'RUNNING',
+    })
+    expect(repo.ticket('SA-POLICY')).toMatchObject({
+      status: 'IN_PROGRESS',
+      activeStepId: 'review',
+      activeAssignmentId: assignment?.assignmentId,
+      queuedAt: undefined,
+      reviewDispatchRequestedAt: undefined,
+    })
+    expect(repo.events('SA-POLICY').map(item => item.type)).toEqual(expect.arrayContaining([
+      'review.dispatch-queued',
+      'review.dispatch-started',
+    ]))
+  })
+
+  it('keeps manual review pending after a real report and starts it from the resulting REVIEW state', async () => {
+    const repo = store()
+    await manualPolicy(repo)
+    await seedAgents(repo)
+    const running = await runningDevelopment(repo)
+    const identities = new Map<string, {
+      sessionId: string
+      ticketId: string
+      assignmentId: string
+      agentId: string
+      role: 'worker'
+      preset: string
+    }>()
+    identities.set(running.sessionId, {
+      sessionId: running.sessionId,
+      ticketId: 'SA-POLICY',
+      assignmentId: running.assignment.assignmentId,
+      agentId: 'agent-developer',
+      role: 'worker',
+      preset: 'development-engineer',
+    })
+    const service = makeService(repo, 1, identities)
+
+    const reported = await service.report({
+      ticketId: 'SA-POLICY',
+      state: 'ready',
+      summary: '开发完成',
+      requestId: 'report-exec-manual',
+      evidence: [{ acId: 'AC-1', kind: 'file', locator: 'README.md', note: '实现证据' }],
+      deliverables: ['README.md'],
+      unresolved: [],
+    }, running.sessionId)
+
+    expect(reported.ticket.status).toBe('REVIEW')
+    expect(reported.assignments.filter(item => item.role === 'review')).toHaveLength(0)
+
+    const dispatched = await service.startReview('SA-POLICY', 'code')
+    expect(dispatched.ticket).toMatchObject({ status: 'IN_PROGRESS', activeStepId: 'review' })
+    expect(dispatched.assignments.find(item => item.role === 'review')).toMatchObject({
+      agentId: 'agent-code-reviewer',
+      status: 'RUNNING',
+    })
+  })
+
+  it('dispatches an existing pending review immediately when its policy changes to automatic', async () => {
+    const repo = store()
+    await manualPolicy(repo)
+    await seedAgents(repo)
+    await repo.putTicket({
+      ...readyReviewTicket(),
+      status: 'REVIEW',
+      attempt: 1,
+    })
+    const service = makeService(repo, 1)
+
+    await service.setProjectPolicy('demo', { codeReviewMode: 'automatic' })
+
+    const review = repo.assignments('SA-POLICY').find(item => item.role === 'review')
+    expect(review).toMatchObject({
+      agentId: 'agent-code-reviewer',
+      status: 'RUNNING',
+    })
+    expect(repo.ticket('SA-POLICY')).toMatchObject({
+      status: 'IN_PROGRESS',
+      activeAssignmentId: review?.assignmentId,
+      activeStepId: 'review',
+    })
+  })
+
+  it('keeps the review node and blocks automatic dispatch in manual mode', async () => {
+    const repo = store()
+    const manual = { autonomy: 'confirm', codeReviewMode: 'manual' } as Partial<ProjectPolicy>
+    await repo.putConfig('project-policy:demo', JSON.stringify(manual))
+    await repo.putTicket(baseTicket({
+      status: 'READY',
+      plan: [
+        { id: 'dev', title: '开发', stage: 'development', agentId: 'agent-developer', instruction: '实现', role: 'execute', status: 'PASSED' },
+        { id: 'review', title: '代码审核', stage: 'development', agentId: 'agent-code-reviewer', instruction: '审核', role: 'review', status: 'PENDING', dependsOn: ['dev'] },
+      ],
+    }))
+    const service = makeService(repo)
+
+    await expect(service.startTicket('SA-POLICY')).rejects.toThrow('请人工启动独立审核')
+    expect(repo.ticket('SA-POLICY')?.plan.find(step => step.role === 'review')).toMatchObject({ status: 'PENDING' })
+  })
+  it('does not relaunch a pending review in manual mode', async () => {
+    const repo = store()
+    await repo.putConfig('project-policy:demo', JSON.stringify({ autonomy: 'confirm', codeReviewMode: 'manual' }))
+    await repo.putTicket(baseTicket({
+      status: 'REVIEW',
+      attempt: 1,
+      activeAssignmentId: 'asg-review',
+      plan: [
+        { id: 'dev', title: '开发', stage: 'development', agentId: 'agent-developer', instruction: '实现', role: 'execute', status: 'PASSED' },
+        { id: 'review', title: '代码审核', stage: 'development', agentId: 'agent-code-reviewer', instruction: '审核', role: 'review', status: 'FAILED', dependsOn: ['dev'] },
+      ],
+    }))
+    const assignment: AssignmentRecord = {
+      assignmentId: 'asg-review',
+      ticketId: 'SA-POLICY',
+      agentId: 'agent-code-reviewer',
+      stage: 'development',
+      stepId: 'review',
+      role: 'review',
+      instruction: '审核',
+      expectedOutput: '审核结论',
+      status: 'ENDED',
+      sessionIds: [],
+      attempt: 1,
+      createdAt: NOW,
+      endedAt: NOW,
+      endReason: 'FAILED',
+    }
+    await repo.putAssignment(assignment)
+    const service = makeService(repo)
+
+    await expect(service.retryTicket('SA-POLICY', 'new-session')).rejects.toThrow('请人工启动独立审核')
+
+    expect(repo.sessions('SA-POLICY')).toHaveLength(0)
+  })
+
+  it('dispatches the fixed code reviewer for a manual review request', async () => {
+    const repo = store()
+    await manualPolicy(repo)
+    await seedAgents(repo)
+    await repo.putTicket(readyReviewTicket())
+    const service = makeService(repo)
+
+    const detail = await service.startReview('SA-POLICY', 'code')
+
+    const assignment = detail.assignments.find(item => item.role === 'review')
+    expect(assignment).toMatchObject({
+      agentId: 'agent-code-reviewer',
+      stepId: 'review',
+      role: 'review',
+      status: 'RUNNING',
+    })
+    expect(detail.sessions.find(item => item.sessionId === assignment?.currentSessionId)).toMatchObject({
+      preset: 'code-reviewer',
+      status: 'RUNNING',
+    })
+    expect(detail.ticket).toMatchObject({
+      status: 'IN_PROGRESS',
+      activeAssignmentId: assignment?.assignmentId,
+      activeStepId: 'review',
+    })
+    expect(detail.ticket.reviewDispatchRequestedAt).toBeUndefined()
+    expect(repo.events('SA-POLICY').some(item => item.type === 'review.dispatch-started')).toBe(true)
+  })
+
+  it('makes repeated manual review requests idempotent', async () => {
+    const repo = store()
+    await manualPolicy(repo)
+    await seedAgents(repo)
+    await repo.putTicket(readyReviewTicket())
+    const service = makeService(repo)
+
+    await service.startReview('SA-POLICY', 'code')
+    await service.startReview('SA-POLICY', 'code')
+
+    expect(repo.assignments('SA-POLICY').filter(item => item.role === 'review')).toHaveLength(1)
+    expect(repo.sessions('SA-POLICY')).toHaveLength(1)
+  })
+
+  it('queues a manual review when every worker slot is occupied and drains it as a review', async () => {
+    const repo = store()
+    await manualPolicy(repo)
+    await seedAgents(repo)
+    await repo.putTicket(baseTicket({
+      projectRoot,
+      ticketId: 'SA-OCCUPIED',
+      status: 'IN_PROGRESS',
+      activeAssignmentId: 'asg-occupied',
+    }))
+    await repo.putAssignment({
+      assignmentId: 'asg-occupied',
+      ticketId: 'SA-OCCUPIED',
+      agentId: 'agent-developer',
+      stage: 'development',
+      instruction: '占用槽位',
+      expectedOutput: 'report',
+      status: 'RUNNING',
+      sessionIds: [],
+      attempt: 1,
+      createdAt: NOW,
+    })
+    await repo.putTicket(readyReviewTicket())
+    const service = makeService(repo, 1)
+
+    const queued = await service.startReview('SA-POLICY', 'code')
+    expect(queued.ticket).toMatchObject({ status: 'READY', waitingOn: 'queue' })
+    expect(queued.ticket.reviewDispatchRequestedAt).toBeTruthy()
+    expect(queued.assignments).toHaveLength(0)
+
+    await repo.updateAssignment('asg-occupied', current => ({ ...current, status: 'ENDED', endReason: 'COMPLETED', endedAt: NOW }))
+    await (service as unknown as { drainWorkerQueue(): Promise<void> }).drainWorkerQueue()
+
+    const assignment = repo.assignments('SA-POLICY').find(item => item.role === 'review')
+    expect(assignment).toMatchObject({ agentId: 'agent-code-reviewer', status: 'RUNNING' })
+    expect(repo.ticket('SA-POLICY')).toMatchObject({
+      status: 'IN_PROGRESS',
+      activeAssignmentId: assignment?.assignmentId,
+      activeStepId: 'review',
+      queuedAt: undefined,
+      reviewDispatchRequestedAt: undefined,
+    })
+  })
+
+  it('automatically dispatches the fixed reviewer in automatic mode', async () => {
+    const repo = store()
+    await seedAgents(repo)
+    await repo.putTicket(readyReviewTicket())
+    const service = makeService(repo)
+
+    const view = await service.startTicket('SA-POLICY')
+
+    const assignment = repo.assignments('SA-POLICY').find(item => item.role === 'review')
+    expect(view).toMatchObject({ status: 'IN_PROGRESS', activeStepId: 'review' })
+    expect(assignment).toMatchObject({
+      agentId: 'agent-code-reviewer',
+      stepId: 'review',
+      role: 'review',
+      status: 'RUNNING',
+    })
+    expect(repo.sessions('SA-POLICY').find(item => item.sessionId === assignment?.currentSessionId)).toMatchObject({
+      preset: 'code-reviewer',
+      status: 'RUNNING',
+    })
+  })
+
+  it('blocks instead of showing a retryable review when automatic reviewer dispatch fails', async () => {
+    const repo = store()
+    for (const agent of AGENT_SEEDS.filter(item => item.agentId !== 'agent-code-reviewer')) await repo.putAgent(agent)
+    const running = await runningDevelopment(repo)
+    const identities = new Map<string, {
+      sessionId: string
+      ticketId: string
+      assignmentId: string
+      agentId: string
+      role: 'worker'
+      preset: string
+    }>()
+    identities.set(running.sessionId, {
+      sessionId: running.sessionId,
+      ticketId: 'SA-POLICY',
+      assignmentId: running.assignment.assignmentId,
+      agentId: 'agent-developer',
+      role: 'worker',
+      preset: 'development-engineer',
+    })
+    const service = makeService(repo, 1, identities)
+
+    const detail = await service.report({
+      ticketId: 'SA-POLICY',
+      state: 'ready',
+      summary: '开发完成',
+      requestId: 'report-reviewer-missing',
+      evidence: [{ acId: 'AC-1', kind: 'file', locator: 'README.md', note: '实现证据' }],
+      deliverables: ['README.md'],
+      unresolved: [],
+    }, running.sessionId)
+
+    expect(detail.ticket).toMatchObject({
+      status: 'BLOCKED',
+      activeAssignmentId: undefined,
+      activeStepId: undefined,
+      queuedAt: undefined,
+      reviewDispatchRequestedAt: undefined,
+    })
+    expect(detail.ticket.blockedReason).toContain('固定代码 Reviewer 未绑定')
+    expect(detail.assignments.some(item => item.role === 'review')).toBe(false)
+    expect(detail.sessions.some(item => item.preset === 'code-reviewer')).toBe(false)
+    expect(detail.events.some(item => item.type === 'review.dispatch-failed')).toBe(true)
+    expect(detail.events.some(item => item.type === 'ticket.auto-advance-failed')).toBe(true)
+  })
+
+  it('rejects a queued manual review when the fixed reviewer is disabled', async () => {
+    const repo = store()
+    await manualPolicy(repo)
+    await seedAgents(repo)
+    const reviewer = AGENT_SEEDS.find(item => item.agentId === 'agent-code-reviewer')!
+    await repo.putAgent({ ...reviewer, enabled: false })
+    await repo.putTicket(readyReviewTicket())
+
+    await expect(makeService(repo).startReview('SA-POLICY', 'code'))
+      .rejects.toThrow('固定代码 Reviewer 未绑定：需要 agent-code-reviewer / code-reviewer，且 enabled、assignable')
+    expect(repo.assignments('SA-POLICY')).toHaveLength(0)
+    expect(repo.sessions('SA-POLICY')).toHaveLength(0)
+  })
+
+  it('rejects a queued manual review when the fixed reviewer is not assignable', async () => {
+    const repo = store()
+    await manualPolicy(repo)
+    await seedAgents(repo)
+    const reviewer = AGENT_SEEDS.find(item => item.agentId === 'agent-code-reviewer')!
+    await repo.putAgent({ ...reviewer, assignable: false })
+    await repo.putTicket(readyReviewTicket())
+
+    await expect(makeService(repo).startReview('SA-POLICY', 'code'))
+      .rejects.toThrow('固定代码 Reviewer 未绑定：需要 agent-code-reviewer / code-reviewer，且 enabled、assignable')
+    expect(repo.assignments('SA-POLICY')).toHaveLength(0)
+    expect(repo.sessions('SA-POLICY')).toHaveLength(0)
+  })
+
+  it('rejects a queued manual review when the fixed reviewer is missing', async () => {
+    const repo = store()
+    await manualPolicy(repo)
+    for (const agent of AGENT_SEEDS.filter(item => item.agentId !== 'agent-code-reviewer')) await repo.putAgent(agent)
+    await repo.putTicket(readyReviewTicket())
+
+    await expect(makeService(repo).startReview('SA-POLICY', 'code'))
+      .rejects.toThrow('固定代码 Reviewer 未绑定：需要 agent-code-reviewer / code-reviewer，且 enabled、assignable')
+    expect(repo.assignments('SA-POLICY')).toHaveLength(0)
+    expect(repo.sessions('SA-POLICY')).toHaveLength(0)
+  })
+
+  it('drains a queued manual review when the active assignment times out', async () => {
+    const repo = store()
+    await manualPolicy(repo)
+    await seedAgents(repo)
+    await repo.putTicket(baseTicket({
+      projectRoot,
+      ticketId: 'SA-OCCUPIED',
+      status: 'IN_PROGRESS',
+      activeAssignmentId: 'asg-occupied',
+    }))
+    await repo.putAssignment({
+      assignmentId: 'asg-occupied',
+      ticketId: 'SA-OCCUPIED',
+      agentId: 'agent-developer',
+      stage: 'development',
+      instruction: '占用槽位',
+      expectedOutput: 'report',
+      status: 'RUNNING',
+      sessionIds: ['sa-worker-occupied'],
+      currentSessionId: 'sa-worker-occupied',
+      attempt: 1,
+      createdAt: NOW,
+      startedAt: NOW,
+      deadlineAt: '2026-11-08T00:05:00.000Z',
+    })
+    await repo.putSession({
+      sessionId: 'sa-worker-occupied',
+      assignmentId: 'asg-occupied',
+      ticketId: 'SA-OCCUPIED',
+      agentId: 'agent-developer',
+      preset: 'development-engineer',
+      status: 'RUNNING',
+      startedAt: NOW,
+      metrics: { messages: 0, toolCalls: 0 },
+    })
+    await repo.putTicket(readyReviewTicket())
+    const service = makeService(repo, 1)
+
+    const queued = await service.startReview('SA-POLICY', 'code')
+    expect(queued.ticket).toMatchObject({ status: 'READY', waitingOn: 'queue' })
+    expect(queued.ticket.reviewDispatchRequestedAt).toBeTruthy()
+
+    await (service as unknown as { expireAssignments(now: Date): Promise<void> })
+      .expireAssignments(new Date('2026-11-08T00:16:00.000Z'))
+
+    const assignment = repo.assignments('SA-POLICY').find(item => item.role === 'review')
+    expect(assignment).toMatchObject({ agentId: 'agent-code-reviewer', status: 'RUNNING' })
+    expect(repo.ticket('SA-POLICY')).toMatchObject({
+      status: 'IN_PROGRESS',
+      activeAssignmentId: assignment?.assignmentId,
+      activeStepId: 'review',
+      queuedAt: undefined,
+      reviewDispatchRequestedAt: undefined,
+    })
+    expect(repo.session('sa-worker-occupied')?.status).toBe('TIMED_OUT')
+  })
+
+  it('rejects a fixed reviewer with the wrong preset before creating an assignment', async () => {
+    const repo = store()
+    await manualPolicy(repo)
+    await seedAgents(repo)
+    const reviewer = AGENT_SEEDS.find(item => item.agentId === 'agent-code-reviewer')!
+    await repo.putAgent({ ...reviewer, preset: 'development-engineer' })
+    await repo.putTicket(readyReviewTicket())
+    const service = makeService(repo)
+
+    await expect(service.startReview('SA-POLICY', 'code'))
+      .rejects.toThrow('固定代码 Reviewer 未绑定：需要 agent-code-reviewer / code-reviewer，且 enabled、assignable')
+
+    expect(repo.assignments('SA-POLICY')).toHaveLength(0)
+    expect(repo.sessions('SA-POLICY')).toHaveLength(0)
+  })
+  it('rejects a mismatched review target and records why dispatch was rejected', async () => {
+    const repo = store()
+    await manualPolicy(repo)
+    await seedAgents(repo)
+    await repo.putTicket(readyReviewTicket())
+    const service = makeService(repo)
+
+    await expect(service.startReview('SA-POLICY', 'requirement')).rejects.toThrow('代码步骤只能启动代码独立审核')
+    expect(repo.events('SA-POLICY').some(item => item.type === 'review.dispatch-rejected')).toBe(true)
+    expect(repo.assignments('SA-POLICY')).toHaveLength(0)
+  })
+
+  it('rejects manual review dispatch outside a manual READY review gate', async () => {
+    const automatic = store()
+    await seedAgents(automatic)
+    await automatic.putTicket(readyReviewTicket())
+    await expect(makeService(automatic).startReview('SA-POLICY', 'code'))
+      .rejects.toThrow('当前审核策略不是人工启动')
+
+    const manual = store()
+    await manualPolicy(manual)
+    await seedAgents(manual)
+    await manual.putTicket(readyReviewTicket({ status: 'IN_PROGRESS', activeAssignmentId: 'asg-running' }))
+    await manual.putAssignment({
+      assignmentId: 'asg-running', ticketId: 'SA-POLICY', agentId: 'agent-developer', stage: 'development',
+      instruction: '执行', expectedOutput: 'report', status: 'RUNNING', sessionIds: [], attempt: 1, createdAt: NOW,
+    })
+    await expect(makeService(manual).startReview('SA-POLICY', 'code'))
+      .rejects.toThrow('Ticket 已有正在执行的 Assignment')
+  })
+
+})

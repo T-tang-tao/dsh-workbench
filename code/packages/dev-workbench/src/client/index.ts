@@ -10,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import contribution from 'dsh-dev-workbench/remote'
+import { apply as applySuperagent } from '../superagent/client/index.js'
 import { Workbench } from './Workbench.js'
 import { WorkbenchStore } from './store.js'
 import { domains, domainDefinition, domainOf, firstSection, legacyPanels, legacyTarget, sidebarDomains, type DomainId, type SectionId } from './navigation.js'
@@ -158,4 +159,6 @@ export function apply(ctx: Context): void {
       scoped.slots.inject('main', () => scoped.slots.register({ name: 'main', key: legacy.key }, () => React.createElement(Workbench, { store, domain: legacy.domain, section: legacy.section, navigate, form, agentServices })))
     })
   })
+  // 单插件内顺序执行两个客户端 apply：SuperAgent 的样式、Remote 挂载与侧栏注册全部保留。
+  applySuperagent(ctx)
 }

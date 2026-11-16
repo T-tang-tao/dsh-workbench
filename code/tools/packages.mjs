@@ -1,32 +1,28 @@
 /**
- * 本仓库同时构建两个 DSH 插件包：开发工作台与伴生 SuperAgent 编排插件。
- * 构建、打包与校验脚本共用此清单，避免在脚本里写死单个包。
+ * 单插件合并后只发布一个 DSH 插件包：dsh-dev-workbench。
+ * TestWorkbench 与 SuperAgent 是同一包内的内部业务模块。
  */
 export const packages = [
   {
     dir: 'dev-workbench',
     name: 'dsh-dev-workbench',
     marker: '.twb-page',
+    markers: ['.twb-page', '.sa-hub'],
     presets: [
       'preset-dev-workbench',
       'preset-requirement-engineer',
       'preset-project-init',
       'preset-development-engineer',
+      'preset-workbench-orchestrator',
+      'preset-requirement-reviewer',
+      'preset-code-reviewer',
     ],
     skills: 11,
     runtime: true,
   },
-  {
-    dir: 'superagent',
-    name: 'dsh-workbench-superagent',
-    marker: '.sa-hub',
-    presets: ['preset-workbench-orchestrator'],
-    skills: 0,
-    runtime: false,
-  },
 ]
 
-/** `--package=<dir>` 只处理一个包；缺省处理全部。 */
+/** 保留 --package=<dir> 兼容；仅接受单包目录。 */
 export function selectedPackages(argv = process.argv.slice(2)) {
   const option = argv.find(value => value.startsWith('--package='))
   if (!option) return packages

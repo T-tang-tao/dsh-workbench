@@ -14,7 +14,7 @@ status: active
 
 独立的 DSH Web 插件：页面、Agent 和终端使用同一套参数化测试入口。Python runner/workbench 随包交付，测试资产与环境信息留在外部工作区。执行无需 run.yaml。
 
-本工程不属于脚手架根 pnpm workspace。工程包含两个独立插件包：`packages/dev-workbench`（开发工作台本体，必需）与 `packages/superagent`（智能任务编排伴生插件，可选）；两者独立构建、打包与启停，共享仓库级构建脚本。功能与行为的权威规格见 [功能规格](docs/modules/workbench.md)，实施与实测证据见 [实施记录](docs/implementation-progress.md)。本 README 负责上手、常用操作与维护命令；完整文档入口见[文档地图](docs/README.md)；若功能说明与规格冲突，以功能规格为准，实施记录只证明其中明确记录的历史执行，不替代当前规格。
+本工程不属于脚手架根 pnpm workspace。工程只发布一个插件包 `dsh-dev-workbench`：TestWorkbench（工作台本体）与 SuperAgent（智能任务编排业务模块）在同一包内构建、打包与启停，对外只有一个 tgz、一个产品入口；内部按模块组织，通过 shared ports + InternalRegistry 协作，两个 Remote namespace（`testWorkbench`、`superagent`）保持不变。功能与行为的权威规格见 [功能规格](docs/modules/workbench.md)，实施与实测证据见 [实施记录](docs/implementation-progress.md)。本 README 负责上手、常用操作与维护命令；完整文档入口见[文档地图](docs/README.md)；若功能说明与规格冲突，以功能规格为准，实施记录只证明其中明确记录的历史执行，不替代当前规格。
 
 ## 本地开发
 
@@ -32,7 +32,7 @@ Typert 生成器固定为 0.2.2-rc.3。构建时从已安装的同版本协议�
 
 ## 使用
 
-在侧栏「项目配置」页指定 Python 解释器和包含 `DEV_WORKSPACE.yaml` 的资产工作区（工作区根支持相对路径 `project`，相对 DSH 进程启动目录解析，页面回显解析后的绝对路径），同一页维护默认项目、默认项目目录与存量项目迁移；插件不再单设 DSH 设置分区。Workbench 侧栏固定为五个业务域：工作驾驶舱、需求、方案、测试、交付；「项目配置」与「Agent 执行记录」是页头入口，不占业务域位次。SuperAgent 是独立伴生插件，提供「智能任务」入口，不计入 Workbench 五个业务域。工作驾驶舱支持全部项目与单项目范围；其余业务页按当前项目工作。项目菜单提供新建、接入和移除；切换项目后恢复该项目的页签与筛选，并清除旧执行选择和响应。详细导航、数据口径与交互约束以 [功能规格](docs/modules/workbench.md) 为准。
+在侧栏「项目配置」页指定 Python 解释器和包含 `DEV_WORKSPACE.yaml` 的资产工作区（工作区根支持相对路径 `project`，相对 DSH 进程启动目录解析，页面回显解析后的绝对路径），同一页维护默认项目、默认项目目录与存量项目迁移；插件不再单设 DSH 设置分区。Workbench 侧栏固定为五个业务域：工作驾驶舱、需求、方案、测试、交付；「项目配置」与「Agent 执行记录」是页头入口，不占业务域位次。SuperAgent 是单插件内的业务模块，提供「智能任务」入口，不计入 Workbench 五个业务域。工作驾驶舱支持全部项目与单项目范围；其余业务页按当前项目工作。项目菜单提供新建、接入和移除；切换项目后恢复该项目的页签与筛选，并清除旧执行选择和响应。详细导航、数据口径与交互约束以 [功能规格](docs/modules/workbench.md) 为准。
 
 驾驶舱展示跨项目概览、风险、项目状态、待处理事项与 Agent 执行概况；切换「总览范围」可查看全部项目或单个项目。需求域包含需求列表、产品文档、项目资料与 Issues；方案域包含技术方案与开发任务；测试域包含测试用例、测试分析、接口与场景、测试执行和缺陷管理；交付域包含代码变更与评审。功能模块支持 `/` 分层（如 `项目管理/需求管理`）：方案审阅让 Agent 针对需求或反馈判定「新增模块」还是「迭代现有模块」，先给方案草稿，用户确认后落盘到 `docs/功能模块/proposals.yaml`（`status: draft`），方案不进入覆盖率分母。用例中心分别显示 CSV 功能设计、YAML 自动化资产和真实 pytest 执行项，不把设计完成当成已执行。缺陷管理读取项目台账并关联回归用例。
 
@@ -73,21 +73,21 @@ python packages/dev-workbench/runtime/cli.py history-page --workspace D:\valut\t
 
 ## 安装与回滚
 
-安装到专用 `test` Profile（基于内置 Web 模板），不再安装到通用 `web` Profile。安装包有两种来源：GitHub Release 的已构建附件（推荐，当前 v0.1.2：`dsh-dev-workbench-<版本>.tgz` 必需、`dsh-workbench-superagent-<版本>.tgz` 可选、`SHA256SUMS.txt` 校验清单，下载后用 `Get-FileHash -Algorithm SHA256` 核对），或本地 `pnpm verify` + `pnpm pack:plugin` 构建并 `node tools/check-package.mjs` 检查通过。首次创建时执行以下命令；`--from-default-profile` 会重建 Profile，只能在首次创建时使用，不可用于日常启动或更新。
+安装到专用 `test` Profile（基于内置 Web 模板），不再安装到通用 `web` Profile。安装包有两种来源：GitHub Release 的已构建附件（推荐，当前 v0.1.2：唯一的 `dsh-dev-workbench-<版本>.tgz` 与 `SHA256SUMS.txt` 校验清单，下载后用 `Get-FileHash -Algorithm SHA256` 核对），或本地 `pnpm verify` + `pnpm pack:plugin` 构建并 `node tools/check-package.mjs` 检查通过。首次创建时执行以下命令；`--from-default-profile` 会重建 Profile，只能在首次创建时使用，不可用于日常启动或更新。
 
 ```powershell
 # 仅首次创建，启动后退出，再安装插件
 dsh --profile test --from-default-profile web --port 3094 --no-open
 
 # 安装或更新：先退出旧 test 实例，避免 Windows 文件占用
-# 替换为已检查的 tgz 包绝对路径；伴生插件可选，装了智能任务编排才可用
-dsh plugin --profile test add <插件包绝对路径> [<dsh-workbench-superagent.tgz 绝对路径>]
+# 替换为已检查的唯一 tgz 包绝对路径；TestWorkbench 与 SuperAgent 都在同一个包内
+dsh plugin --profile test add <插件包绝对路径>
 
 # 日常启动；更新插件后重新执行此命令
 dsh --profile test --port 3094 --no-open
 ```
 
-Profile 目录为 `%USERPROFILE%\.dsh\profiles\test`，页面地址为 `http://127.0.0.1:3094/`；首次认证使用启动日志打印的完整地址。首次在侧栏「项目配置」页选择资产目录与 Python 解释器（插件不单设 DSH 设置分区）。外部工作区和历史报告保持原路径。Python CLI 也支持独立使用，执行 runtime/cli.py --help 查看参数。
+Profile 目录为 `%USERPROFILE%\.dsh\profiles\test`，页面地址为 `http://127.0.0.1:3094/`；首次认证使用启动日志打印的完整地址。首次打开且未配置项目数据目录时会直接弹出设置窗口，默认路径为当前用户目录下的 `.dsh/dsh-workbench/project`，确认后继续；也可在侧栏「项目配置」页修改资产目录与 Python 解释器（插件不单设 DSH 设置分区）。外部工作区和历史报告保持原路径。Python CLI 也支持独立使用，执行 runtime/cli.py --help 查看参数。
 
 日常推进采用「启新停旧」，不再逐次确认：`pnpm verify` → `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧实例 → `dsh plugin --profile test remove` 再 `add <tgz>` → 重启；安装后核对 `lib/host.js`、`lib/client.js`、`lib/client.css` 与源码构建 SHA256 一致。默认包路径为仓库根 `tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz`；需要区分任务时先设置 `DSH_TASK_ID`，build、pack 和 check 会共用同一任务目录。构建缓存写入 `tmp/<task-id>/cache/`，日志、截图、隔离 Profile 和中间副本也放在 `tmp/<task-id>/`，收尾用 `pnpm temp:clean -- <task-id> --apply` 删除自己的精确目录。
 

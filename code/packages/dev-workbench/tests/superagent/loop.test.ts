@@ -1,0 +1,317 @@
+import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
+import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
+import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
+import type { Runtime } from '../../src/superagent/host/runtime.ts'
+import type { AssignmentRecord, PolicyRecord, SessionRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
+import { SuperagentService } from '../../src/superagent/host/service.ts'
+import { Store } from '../../src/superagent/host/store.ts'
+import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
+
+vi.setConfig({ testTimeout: 30_000 })
+
+const NOW = '2026-11-05T00:00:00.000Z'
+
+function git(cwd: string, args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+}
+
+/** 内存版 domain：让真实 Store 与真实 Service 跑同一套读写路径，避免用假 Store 掩盖字段遗漏。 */
+function memoryDomain() {
+  const tables = new Map<string, Map<string, unknown>>()
+  const table = (name: string) => {
+    if (!tables.has(name)) tables.set(name, new Map())
+    const rows = tables.get(name)!
+    return {
+      get: (key: string) => rows.get(key),
+      entries: () => rows.entries(),
+      keys: () => rows.keys(),
+      get size() { return rows.size },
+      put: async (key: string, value: unknown) => { rows.set(key, value) },
+      delete: async (key: string) => rows.delete(key),
+      update: async (key: string, mutate: (current: unknown) => unknown) => {
+        if (!rows.has(key)) throw new Error(`missing-key:${key}`)
+        const next = mutate(rows.get(key))
+        rows.set(key, next)
+        return next
+      },
+    }
+  }
+  return { name: 'dev_workbench_superagent', table, close: async () => undefined }
+}
+
+function ticketFor(root: string): TicketRecord {
+  return {
+    ticketId: 'SA-LOOP',
+    projectId: 'demo',
+    projectRoot: root,
+    title: '审核门禁闭环',
+    goal: '验证审核步骤、审核记录与自动派发串成一条闭环',
+    kind: 'requirement',
+    sourceKind: 'chat',
+    status: 'IN_PROGRESS',
+    stage: 'development',
+    origin: { kind: 'proposal', id: 'P-1', title: '审核闭环方案' },
+    stages: [
+      { name: 'analysis', status: 'PASSED' },
+      { name: 'requirements', status: 'PASSED' },
+      { name: 'design', status: 'PASSED' },
+      { name: 'development', status: 'RUNNING', assignmentId: 'asg-legacy' },
+      { name: 'testing', status: 'PENDING' },
+      { name: 'delivery', status: 'PENDING' },
+    ],
+    acceptance: [{ acId: 'AC-1', text: '审核通过后自动进入测试', status: 'pending' }],
+    plan: [
+      { id: 'step-dev', title: '实现', stage: 'development', agentId: 'agent-developer', instruction: '写代码', role: 'execute', status: 'PASSED' },
+      { id: 'step-dev-review', title: '代码审核', stage: 'development', agentId: 'agent-code-reviewer', instruction: '审代码', role: 'review', status: 'RUNNING', dependsOn: ['step-dev'] },
+    ],
+    autonomy: 'auto',
+    priority: 'P2',
+    mode: 'async',
+    attempt: 1,
+    maxAttempts: 3,
+    dependsOn: [],
+    activeAssignmentId: 'asg-legacy',
+    activeStepId: 'step-dev-review',
+    revision: 1,
+    createdBy: 'tester',
+    createdAt: NOW,
+    updatedAt: NOW,
+    links: [],
+  }
+}
+
+function assignmentFor(ticket: TicketRecord, sessionId: string): AssignmentRecord {
+  return {
+    assignmentId: 'asg-legacy',
+    ticketId: ticket.ticketId,
+    agentId: 'agent-code-reviewer',
+    stage: 'development',
+    stepId: 'step-dev-review',
+    role: 'review',
+    instruction: '审代码',
+    expectedOutput: 'review',
+    status: 'RUNNING',
+    sessionIds: [sessionId],
+    currentSessionId: sessionId,
+    attempt: 1,
+    createdAt: NOW,
+  }
+}
+
+function sessionFor(ticket: TicketRecord, sessionId: string): SessionRecord {
+  return {
+    sessionId,
+    assignmentId: 'asg-legacy',
+    ticketId: ticket.ticketId,
+    agentId: 'agent-code-reviewer',
+    preset: 'code-reviewer',
+    status: 'RUNNING',
+    startedAt: NOW,
+    metrics: { messages: 0, toolCalls: 0 },
+  }
+}
+
+describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
+  let root = ''
+  let store: Store
+  let service: SuperagentService
+  let identities: Map<string, { sessionId: string; ticketId: string; assignmentId: string; agentId: string; role: 'worker'; preset: string }>
+  let prompts: { sessionId: string; text: string }[]
+  let blocks: string[]
+
+  const ticket = () => store.ticket('SA-LOOP')!
+  const activeAssignment = () => store.assignment(ticket().activeAssignmentId ?? '')!
+  const events = () => store.events('SA-LOOP')
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'sa-loop-'))
+    git(root, ['init', '-b', 'main'])
+    git(root, ['config', 'user.name', 'SuperAgent Test'])
+    git(root, ['config', 'user.email', 'sa-test@example.com'])
+    git(root, ['config', 'commit.gpgsign', 'false'])
+    await writeFile(join(root, 'README.md'), '# demo\n', 'utf8')
+    git(root, ['add', '-A'])
+    git(root, ['commit', '-m', 'initial'])
+
+    store = new Store(memoryDomain() as never)
+    identities = new Map()
+    prompts = []
+    blocks = []
+    for (const agent of AGENT_SEEDS) await store.putAgent(agent)
+
+    const runtime = {
+      attachExisting: async () => false,
+      ensureSession: async (options: { sessionId: string }) => ({ id: options.sessionId }),
+      prompt: async (sessionId: string, text: string) => { prompts.push({ sessionId, text }) },
+      cancel: async () => undefined,
+    } as unknown as Runtime
+
+    const workbench = {
+      available: () => true,
+      projects: async () => [],
+      project: async () => undefined,
+      assets: async () => ({}),
+      run: async () => undefined,
+    } as unknown as WorkbenchPort
+
+    const policy = {
+      identity: (sessionId: string) => identities.get(sessionId),
+      register: (identity: { sessionId: string; ticketId: string; assignmentId: string; agentId: string; role: 'worker'; preset: string }) => {
+        identities.set(identity.sessionId, identity)
+      },
+      block: async (ticketId: string, reason: string) => { blocks.push(`${ticketId}:${reason}`) },
+      policyVersion: () => 1,
+      effectiveCeiling: () => 'workspace-write',
+      defaultTicketPolicy: (value: TicketRecord): PolicyRecord => ({
+        policyId: `policy-${value.ticketId}-1`,
+        ticketId: value.ticketId,
+        projectId: value.projectId,
+        permissionCeiling: 'workspace-write',
+        allowedTools: [],
+        deniedTools: [],
+        allowedCommands: [],
+        deniedCommands: [],
+        writes: [value.projectRoot],
+        network: false,
+        version: 1,
+        createdAt: NOW,
+      }),
+    } as unknown as PolicyEngine
+
+    service = new SuperagentService({
+      store,
+      config: { ...DEFAULT_CONFIG, artifactsSubdir: '.dev-workbench/superagent' },
+      runtime,
+      workbench,
+      policy,
+    })
+
+    const base = ticketFor(root)
+    await store.putTicket(base)
+    const assignment = assignmentFor(base, 'sa-worker-legacy')
+    await store.putAssignment(assignment)
+    await store.putSession(sessionFor(base, 'sa-worker-legacy'))
+    identities.set('sa-worker-legacy', {
+      sessionId: 'sa-worker-legacy',
+      ticketId: base.ticketId,
+      assignmentId: assignment.assignmentId,
+      agentId: 'agent-code-reviewer',
+      role: 'worker',
+      preset: 'code-reviewer',
+    })
+    // 主控会话必须已注册，否则 relay 会按设计跳过；这里让通知路径真实跑通。
+    const orchestratorId = `sa-orchestrator-${createHash('sha1').update(`demo\n${root}`).digest('hex').slice(0, 10)}`
+    identities.set(orchestratorId, {
+      sessionId: orchestratorId,
+      ticketId: base.ticketId,
+      assignmentId: 'asg-orchestrator',
+      agentId: 'agent-orchestrator',
+      role: 'worker',
+      preset: 'orchestrator',
+    })
+  })
+
+  afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+
+  it('审核步骤缺审核记录时打回重审，补交审核记录后才自动进入下一阶段', async () => {
+    const first = await service.report({
+      ticketId: 'SA-LOOP', state: 'ready', summary: '只汇报，没提交审核记录', requestId: 'report-1',
+    }, 'sa-worker-legacy')
+
+    expect(first.eval?.gate).toBe('INCOMPLETE')
+    expect(first.eval?.checks.find(item => item.name === 'code-review')?.ok).toBe(false)
+    expect(events().some(item => item.message.startsWith('RE_REVIEW'))).toBe(true)
+
+    // 决策引擎重新派发同阶段的审核步骤：Ticket 回到执行中，新 Assignment 仍是 review。
+    const reloaded = ticket()
+    expect(reloaded.status).toBe('IN_PROGRESS')
+    expect(reloaded.stage).toBe('development')
+    const retryAssignment = activeAssignment()
+    expect(retryAssignment.role).toBe('review')
+    expect(retryAssignment.assignmentId).not.toBe('asg-legacy')
+    expect(reloaded.plan.find(item => item.id === 'step-dev-review')?.status).toBe('RUNNING')
+
+    const retrySession = retryAssignment.currentSessionId!
+    const head = git(root, ['rev-parse', 'HEAD'])
+    const review = await service.submitReview({
+      ticketId: 'SA-LOOP', targetKind: 'code', result: 'PASS', summary: '实现与测试符合方案',
+      commit: head, findings: [],
+    }, retrySession)
+    expect(review.result).toBe('PASS')
+    expect(review.commit).toBe(head)
+    expect(review.round).toBe(1)
+
+    const second = await service.report({
+      ticketId: 'SA-LOOP', state: 'ready', summary: '审核通过并已提交审核记录', requestId: 'report-2',
+    }, retrySession)
+
+    expect(second.eval?.gate).toBe('PASS')
+    expect(events().some(item => /CONTINUE/.test(item.message))).toBe(true)
+    const advanced = ticket()
+    expect(advanced.stages.find(item => item.name === 'development')?.status).toBe('PASSED')
+    expect(advanced.plan.find(item => item.id === 'step-dev-review')?.status).toBe('PASSED')
+    expect(advanced.stage).toBe('testing')
+    expect(prompts.length).toBeGreaterThan(0)
+  })
+
+  it('审核判 NEEDS_FIX 时退回开发步骤返工，而不是放行或卡死', async () => {
+    const head = git(root, ['rev-parse', 'HEAD'])
+    await service.submitReview({
+      ticketId: 'SA-LOOP', targetKind: 'code', result: 'NEEDS_FIX', summary: '缺错误处理',
+      commit: head,
+      findings: [{ severity: 'MAJOR', category: 'QUALITY', file: 'src/main.ts', line: 12, problem: '未处理异常分支' }],
+    }, 'sa-worker-legacy')
+
+    const reported = await service.report({
+      ticketId: 'SA-LOOP', state: 'ready', summary: '审核发现主要问题', requestId: 'report-3',
+    }, 'sa-worker-legacy')
+
+    expect(reported.eval?.gate).not.toBe('PASS')
+    expect(events().some(item => item.message.startsWith('REPAIR'))).toBe(true)
+    const reloaded = ticket()
+    expect(reloaded.status).toBe('IN_PROGRESS')
+    expect(reloaded.plan.find(item => item.id === 'step-dev')?.status).toBe('RUNNING')
+    expect(reloaded.plan.find(item => item.id === 'step-dev-review')?.status).toBe('PENDING')
+    expect(activeAssignment().role).toBe('execute')
+  })
+
+  it('过期 Commit 的审核记录不能通过门禁', async () => {
+    const head = git(root, ['rev-parse', 'HEAD'])
+    await writeFile(join(root, 'README.md'), '# demo v2\n', 'utf8')
+    git(root, ['add', '-A'])
+    git(root, ['commit', '-m', 'second'])
+
+    await expect(service.submitReview({
+      ticketId: 'SA-LOOP', targetKind: 'code', result: 'PASS', summary: '审过旧版本',
+      commit: head, findings: [],
+    }, 'sa-worker-legacy')).rejects.toThrow(/不是当前 HEAD/)
+
+    const accepted = await service.submitReview({
+      ticketId: 'SA-LOOP', targetKind: 'code', result: 'PASS', summary: '审过新版本',
+      commit: git(root, ['rev-parse', 'HEAD']), findings: [],
+    }, 'sa-worker-legacy')
+    expect(accepted.commit).toBe(git(root, ['rev-parse', 'HEAD']))
+  })
+
+  it('汇报转给主控时带判定事实、人工下一步与状态版本', async () => {
+    await service.report({
+      ticketId: 'SA-LOOP', state: 'ready', summary: '只汇报，没提交审核记录', requestId: 'report-relay',
+    }, 'sa-worker-legacy')
+
+    const relay = prompts.map(item => item.text).find(text => text.includes('阶段执行汇报'))
+    expect(relay).toBeTruthy()
+    // 主控要能区分「已汇报」与「已通过」：Eval 结论、门禁原因、下一步缺一不可。
+    expect(relay).toContain('[Ticket SA-LOOP]')
+    expect(relay).toContain('Eval：INCOMPLETE')
+    expect(relay).toContain('Assignment：asg-legacy（审核 · 第 1 次）')
+    expect(relay).toContain('需要你处理：')
+    expect(relay).toContain('状态版本：revision')
+    expect(relay).toContain('汇报摘要：只汇报，没提交审核记录')
+  })
+})

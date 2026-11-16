@@ -1,0 +1,65 @@
+/** Internal port types shared by TestWorkbench and SuperAgent inside one plugin. */
+import type { ProjectOption } from '../superagent/shared/api.ts'
+
+export interface WorkbenchProject {
+  id: string
+  name: string
+  projectRoot: string
+}
+
+export interface WorkbenchRun {
+  taskId: string
+  archiveComplete: boolean
+  effectivePass: boolean
+}
+
+export interface WorkbenchAsset {
+  requirements?: {
+    requirementId: string
+    title: string
+    moduleId?: string
+    description?: string
+    acceptanceCriteria?: { id: string; text: string }[]
+    status?: string
+    updatedAt?: string
+  }[]
+  proposals?: {
+    proposalId: string
+    title: string
+    status?: string
+    description?: string
+    plan?: string
+    impact?: string
+    updatedAt?: string
+    moduleId?: string
+  }[]
+  runs?: WorkbenchRun[]
+}
+
+/** Narrow read-only port from SuperAgent to the TestWorkbench module. */
+export interface WorkbenchPort {
+  available(): boolean
+  projects(): Promise<ProjectOption[]>
+  state?(): Promise<{ workspaceRoot?: string; defaultProjectId?: string }>
+  project(projectId: string): Promise<WorkbenchProject | undefined>
+  assets(projectId: string): Promise<WorkbenchAsset | undefined>
+  run(taskId: string): Promise<WorkbenchRun | undefined>
+}
+
+/** Raw read-only TestWorkbench surface consumed by WorkbenchAdapter. */
+export interface RawWorkbench {
+  workspace(signal?: AbortSignal): Promise<{ workspaceRoot?: string; defaultProjectId?: string; projects?: { id?: string; name?: string; path?: string; projectRoot?: string }[] }>
+  project(projectId: string, signal?: AbortSignal): Promise<{ project?: { id?: string; name?: string; projectRoot?: string; path?: string } } | undefined>
+  assets(projectId: string, signal?: AbortSignal): Promise<{ requirements?: Record<string, unknown>[]; proposals?: Record<string, unknown>[]; runs?: Record<string, unknown>[] } | undefined>
+  task?(taskId: string, signal?: AbortSignal): Promise<Record<string, unknown> | undefined>
+  history?(projectId?: string, signal?: AbortSignal): Promise<Record<string, unknown>[] | undefined>
+}
+
+/** Placeholder ports for modules planned after this merge (Context Center, Quality). */
+export interface ContextCenterPort {
+  context(projectId: string): Promise<unknown>
+}
+
+export interface QualityPort {
+  quality(projectId: string): Promise<unknown>
+}

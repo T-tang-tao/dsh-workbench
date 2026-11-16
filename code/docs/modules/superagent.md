@@ -8,11 +8,11 @@ status: active
 
 # SuperAgent 智能任务编排
 
-> 本文是 `dsh-workbench-superagent` 插件的行为与边界规格。项目、需求、方案、测试和证据的权威来源仍是[开发工作台](workbench.md)；两者关系以本文第 2 节和 `workbench.md` 的「独立 SuperAgent 编排边界」为准。实现状态以[实施进度](../implementation-progress.md)中的证据为准，不能从规格文本推断功能已验收。
+> 本文是 DSH Workbench 单插件内 SuperAgent 业务模块的行为与边界规格。项目、需求、方案、测试和证据的权威来源仍是[开发工作台](workbench.md)；两者关系以本文第 2 节和 `workbench.md` 的「独立 SuperAgent 编排边界」为准。实现状态以[实施进度](../implementation-progress.md)中的证据为准，不能从规格文本推断功能已验收。
 
 ## 1. 定位
 
-SuperAgent 是开发工作台的伴生插件，提供任务编排与执行机制，不是普通专业 Agent，也不替代主控 Agent：
+SuperAgent 是 DSH Workbench 单插件内的主控编排业务模块，提供任务编排与执行机制，不是普通专业 Agent，也不替代主控 Agent：
 
 - 主控 Agent 理解用户目标、判断是否建单、制定计划、选择 Agent、跟踪与汇总。Ticket 管理「要完成的工作」，Assignment 管理「一次分配」，Session 管理「一次 Agent 执行」，Eval 管理「结果是否被接受」，Policy/Mandate 管理「允许做什么」。
 - Ticket 生命周期独立于 DSH Session；Session 结束不代表 Ticket 完成；重试在同一 Ticket 下追加 Assignment/Session。
@@ -20,21 +20,21 @@ SuperAgent 是开发工作台的伴生插件，提供任务编排与执行机制
 首期只做单 Worker、串行阶段、人工确认关键决策的闭环；并行多 Agent、动态 Agent、定时/外部事件触发不在首期。
 
 ## 2. 与开发工作台的组织关系
-### 2.1 一个产品模块，两个插件包
-- 产品上智能任务编排是开发工作台的一个模块；工程上是独立插件包（`code/packages/superagent` → `dsh-workbench-superagent`），单独构建、单独打包、单独启停。
-- 与 `dev-workbench` 共享仓库、pnpm workspace 与同一套构建/打包脚本，不共享 storage domain 与 React 组件；不声明硬 peer 依赖，运行期用 `ctx.get('testWorkbench')` 探测。
+### 2.1 一个插件包，多个内部业务模块
+- 产品上智能任务编排是开发工作台的一个模块；工程上不再发布独立 `dsh-workbench-superagent` 插件，源码迁入 `code/packages/dev-workbench/src/superagent/`，与 TestWorkbench 同属唯一发布包 `dsh-dev-workbench`（一个 tgz、一个产品入口、一份 `cordis.patch.yml`），单独启停不再存在。
+- 两者共享 TypeScript 工程、Remote namespace 注册与同一套构建/打包脚本；各自保留独立 storage domain 与页面组件。模块间通过 shared ports 与 InternalRegistry 注入协作，唯一 host `apply` 中 TestWorkbench 先注册、SuperAgent 后注册，SuperAgent 用 `registry.require('workbench')` 取内部只读接口，不再以 `ctx.get('testWorkbench')` 探测。Context Center/Quality 本期只保留目录与 ports 占位。
 
 ### 2.2 依赖方向
 
 ```text
-superagent client ──remote.superagent──► superagent host
-superagent host   ──WorkbenchPort──────► workbench host 公开方法
-workbench host    ──✗──► superagent
-workbench client  ──✗──► superagent
+superagent client ──remote.superagent──► superagent host（同包不同 namespace）
+superagent host   ──WorkbenchPort──────► InternalRegistry.require('workbench') ──► TestWorkbench 内部只读接口
+TestWorkbench      ──✗──► SuperAgent 业务模块
+Workbench client   ──✗──► SuperAgent 业务模块
 ```
 
-- 只调用 Workbench 公开只读查询 `workspace`/`project`/`assets`/`history`/`task`；不直接读 `requirements.yaml`、`proposals.yaml` 或测试归档，避免绕过缓存、版本与口径。
-- Workbench 不 import SuperAgent、不在页面里硬编码智能任务入口；P2 若加「创建智能任务」按钮，走可选 `remote.superagent` 桥接，不产生编译期依赖。
+- 只调用 Workbench 内部只读查询 `workspace`/`project`/`assets`/`history`/`task`；不直接读 `requirements.yaml`、`proposals.yaml` 或测试归档，避免绕过缓存、版本与口径。
+- Workbench 页面不 import SuperAgent 内部实现、不硬编码智能任务入口；P2 若加「创建智能任务」按钮，走同包 `remote.superagent` 桥接。两个 Remote namespace（`testWorkbench`、`superagent`）对外保持不变，页面、导航与入口 order/图标零改动。
 
 ### 2.3 数据边界
 - Workbench 是项目、需求、方案、测试运行与证据的权威；SuperAgent 账本只存 `projectId`、来源资产 ID、快照摘要与本插件自己的任务/执行/审批数据，不复制资产正文作为权威数据。
@@ -44,8 +44,9 @@ workbench client  ──✗──► superagent
 - 独立左导航入口「智能任务」（id `superagent`，order `-5`），位于工作台五个业务域之后、平台入口之前；不注册 Workbench domain 列表、不改其导航与 `开发任务` 只读派生视图。
 - 跳转用宿主 `layout.selectPanel`，执行会话用 `uiWorkspace.openSession`。
 
-### 2.5 降级
-- Workbench 未安装/未启用/查询失败：页面显示「未启用开发工作台」，禁用创建、派发、导入资产，历史 Ticket 只读；不读文件系统兜底、不伪造项目列表、不把默认项目当用户选择。
+### 2.5 内部依赖缺失
+- 单插件内 TestWorkbench 与 SuperAgent 同步注册，不再有「Workbench 未安装/未启用」的运行态；InternalRegistry 缺失 `workbench` 端口时 `require` 直接抛错，不静默降级。
+- 内部只读查询失败：创建、派发、导入资产按原失败路径报错并记录原因，历史 Ticket 仍只读；不读文件系统兜底、不伪造项目列表、不把默认项目当用户选择。
 - 已建 Ticket 保持原状态；派发前重新校验项目，失败则 `BLOCKED` 并记录原因。
 
 ### 2.6 组织模型与并发单位
@@ -624,13 +625,13 @@ config()
 - 打开主控会话时自动展开右侧「工作流」tab（左导航进入、原生侧栏点击、切回主控三条来源都算）；右侧 seat 未 adopt 时 `openTabIn` 会静默失败，必须按 `sidebarRight.mounted` 判断并重试。Worker 会话不自动打开右侧 tab。
 - 从看板打开会话（任务卡、流程节点、底部/头部按钮）先关工作流 tab 并收起右栏再切会话，同时短暂抑制 `mounted` 触发的自动展开；统一走 `services.openConversation(sessionId)`，不在各按钮里分别调用 `openSession` 与 `openBoardTab`。
 - 会话入口按语义拆成两个：**回到主控会话**只用 `workflow.orchestratorSessionId`（页头按钮、空态与引导），**查看执行会话**优先取 `RUNNING`/`STARTING` 节点的 sessionId、其次任一有 sessionId 的节点，不向主控回退；两者文案不得互换，按钮标题必须与真实打开的会话一致。
-- 页面级交接走客户端服务 `superagent.handoff.openTask({projectId,title,body,origin?,moduleId?,acceptance?,stages?,kind?})`，只打开主控不打开看板；未安装 SuperAgent 的调用方回退专业会话。项目页「工作任务」用只读服务 `superagent.project`（11.8），不建单、不改状态。
+- 页面级交接走客户端服务 `superagent.handoff.openTask({projectId,title,body,origin?,moduleId?,acceptance?,stages?,kind?})`，只打开主控不打开看板；客户端服务不可用时调用方回退专业会话。项目页「工作任务」用只读服务 `superagent.project`（11.8），不建单、不改状态。
 - 项目选择器在页头工具条（`select.sa-project-select`，选项为工作区已登记项目，当前项目不在列表时补进选项以保证受控 `value` 命中）：切换走 `switchProject(store, services, projectId)`，即完整「进入项目」路径（换主控会话、重新挂看板、写回记忆键），不是只改看板 `projectId`；切到当前项目或空 id 返回 `false` 不动作。切换期间选择器 `disabled` 并给「正在切换项目…」，失败走 `store.notify('切换项目失败：…')` 且停留原项目。项目来源优先级「工作台当前项目」（`localStorage` 键 `dsh.workbench.project:<workspaceRoot>`）> 工作区默认项目 > 项目列表首个；工作台侧切换后面板在下一轮刷新跟随；空项目或读取失败给重试，不回退到任意项目。
 - 客户端所有异步读取都按「请求代次 + 所属上下文」落地，不允许用全局 `refreshing` 布尔闸门：`store` 维护项目代次（切项目递增）与任务选择代次（每次 `select` 递增），`board`/`workflow`/`detail`/上下文响应回来时校验 `epoch` 与 `projectId` 仍匹配才提交，不匹配直接丢弃；新项目的首个刷新不能被上一项目的在途刷新吞掉；失败必须显式报错或给重试，不保留上一项目的旧数据冒充当前项目。
 - 两栏自适应：左栏待办（搜索 + 固定分组，288px）、中栏当前任务与工作流（自适应，事实/上下文/最近事件同列）；按看板容器宽度（`@container sa`）适配：<1100px 左栏 240px、<980px 左栏 220px，二者均保持双栏并隐藏顶部任务下拉；<760px 仅把页头工具条换到第二行，不改栏数；<620px 才隐藏左栏、改顶部任务下拉、主区域切单列。窄容器仍保留状态句、下一步、上下文条、阶段轨道与完整工作流图。
 - 刷新策略：DSH 的 forwarded Remote event 通道只转发宿主固定白名单（`API_REMOTE_FORWARDED_EVENTS`），插件既不能注册第二个 source，`superagent/changed` 也不在白名单内，因此看板**不建立实时订阅**，统一走「页面可见时 2 秒轮询、隐藏时暂停」；状态点只显示 polling，不显示 live；宿主启动日志不得出现 `realtime channel unavailable`。新事件类型要走实时推送，必须先让宿主扩展白名单，不能靠插件再注册一个 source。
 - 顶部常驻三步引导「说目标 → 主控建单 → 你验收」+ 三个目标模板，关闭状态记 `localStorage`，页头「?」重新展开。页头常驻「⚙ 运行设置」按钮，左栏底部同名入口在宽屏保留；抽屉分团队运行摘要与五组设置，共六组：团队运行摘要、推进与审核、模型路由、运行上限、并发与写入隔离、代码交付权限。顶部摘要显示执行方式、需求/代码审核派发方式、全局 `workers/maxWorkers`、队列、同项目写入与 worktree 隔离状态。模型路由只展示成员、Preset、主控继承与角色覆盖能力；未接入时不得渲染可选模型的假控件。并发区只读展示 Host 实际 Worker 数、全局上限和队列；项目级 Worker 配额、同项目写锁与 worktree 隔离未接入时，不得提供 `projectMaxWorkers` 一类假开关。读取中/失败禁止保存并可重读，未保存草稿不被轮询覆盖，关闭前确认，保存带 `expectedRevision`；保存成功后编辑框保持打开并显示新 revision，明确「后续派发与自动推进读取新策略，运行中的 Session 不会中途切换模型或权限」，不得把“已保存”显示成“已生效”或“已验收”。冲突保留草稿。模型覆盖、主控继承、自动推送、自动合并、项目级并发仅在 `WorkspaceCapabilities` 为 true 时显示可用。
-- 措辞/状态色/时间格式唯一来源 `packages/superagent/src/client/labels.ts`（`STAGE_LABEL`（design 统一叫「方案」）、`STATUS_LABEL`、`NODE_STATUS_LABEL`、`KIND_LABEL`、`TASK_KIND_LABEL`、`REPORT_LABEL`、`statusClass()`、`statusPhrase()`、`taskTypeLabel()`、`time()/clock()/duration()`），页面不得各写词表；`taskTypeLabel()` 先认 kind 带来的工作类型，验收态只改状态句不改类型名；`nextAction.label` 与卡片类型同称谓（有专属类型时写「验收测试设计」，不写「验收分析」）。轨道与「最近发生」取数在 `client/model.ts`（`buildStageRail()`、`recentItems()`），折叠常量在 `client/fold.ts`（`FOLD_AT`、`PREVIEW_CHARS`、`RECENT_MAX`）。
+- 措辞/状态色/时间格式唯一来源 `packages/dev-workbench/src/superagent/client/labels.ts`（`STAGE_LABEL`（design 统一叫「方案」）、`STATUS_LABEL`、`NODE_STATUS_LABEL`、`KIND_LABEL`、`TASK_KIND_LABEL`、`REPORT_LABEL`、`statusClass()`、`statusPhrase()`、`taskTypeLabel()`、`time()/clock()/duration()`），页面不得各写词表；`taskTypeLabel()` 先认 kind 带来的工作类型，验收态只改状态句不改类型名；`nextAction.label` 与卡片类型同称谓（有专属类型时写「验收测试设计」，不写「验收分析」）。轨道与「最近发生」取数在 `client/model.ts`（`buildStageRail()`、`recentItems()`），折叠常量在 `client/fold.ts`（`FOLD_AT`、`PREVIEW_CHARS`、`RECENT_MAX`）。
 - 视觉只用 DSH `--dsw-alias-*` token；控件高 30px、圆角 8px，卡片圆角 10px 带 3px 状态条；不新造大色块或渐变。三级字号：区块标题 14px、正文 13px、标签/时间/指标统一 12px（替换协作区 9.5–11px 小字），任务标题 18px；间距统一 4/8/12/16/24px，区块之间留足、区块内部紧凑。团队、任务、通讯记录减少重复外框，以标题与分隔线组织；协作图保留独立画布。状态沿用语义令牌，颜色同时给中文状态文字。
 
 ### 11.2 任务导航与统一入口
@@ -638,7 +639,7 @@ config()
 - 任务卡三层：标题（≤2 行）/ 类型标签 + 相对更新时间 / `nextAction.label` + 所在阶段；类型与下一步同措辞时只出现一次；Ticket ID 只在卡片 `title` 与详情里；`aria-current` 标选中，切换任务后中栏回到顶部。
 - 未选任务时显示统一入口说明（问题、记录、需求都交给主控 Agent，默认不让人选阶段）；主控判断直接回答/建单/续接/多任务拆分，高级用户可从 Ticket 详情建单。
 - 主控识别到需求先提问澄清（一轮最多 4 条问题），答完在对话正文输出需求草稿全文（标题、优先级、风险、AC 与八段要点），不直接落库：用户明确回复「通过」后才写入 `requirements.yaml`（status: draft）与模块 README 八段，同一批补齐产品文档与功能用例，并当场运行 product-docs 与 audit 机检、把结论回报用户；用户要求「不通过 / 再改」时四个文件零改动，改完重新出草稿但不新增重复 `requirement_id`。对话里不出现任务卡、草稿数量徽标、底部草稿回执区，也不出现「已交给 Agent」常驻状态条；`dsh_superagent_draft` 只作为草稿文本的出参通道，不建单。
-- 页面级「交给 Agent」两条通道：只读分析/专业共创走专业会话；要落业务资产、跨阶段或验收的走任务通道（打开对应项目主控并发送带来源/模块/验收/阶段的说明，主控查重后先提问澄清、再在对话正文给出需求草稿，用户确认后才落库或建单）。Issues「转为需求任务」是首个试点；SuperAgent 未启用回退专业会话。
+- 页面级「交给 Agent」两条通道：只读分析/专业共创走专业会话；要落业务资产、跨阶段或验收的走任务通道（打开对应项目主控并发送带来源/模块/验收/阶段的说明，主控查重后先提问澄清、再在对话正文给出需求草稿，用户确认后才落库或建单）。Issues「转为需求任务」是首个试点；客户端服务暂未注册时回退专业会话。
 
 ### 11.3 当前步骤条与阶段轨道
 - 任务头按「标题 → 状态句及阻塞原因 → 目标摘要 → 辅助信息 → 阶段轨道」排列：先 18px 标题，再一行第三人称状态句 `statusPhrase(status, 当前阶段, 尝试次数)`（`BLOCKED` 时其下给阻塞原因）、两行目标摘要，最后一条辅助信息行把状态徽标/类型/待审批数、Ticket ID、重试次数、`flowLabel · 第 x/y 步 · 百分比`、上下文状态（完整/缺失/已过期）、「完整记录」入口低权重并列；等待时追等待对象（排队显示「队列第 N 位 · 等 Worker 槽」，否则「等审批 / 等 Worker 执行 / 等你验收」）。健康摘要只在非零时出现（`N/M 个 Worker 在跑 · N 个排队 · N 条投递待重试 · N 条投递失败`），计数必须等于对应列表长度。
@@ -661,7 +662,7 @@ config()
 - 协作任务：卡模型 `{id,subject,description,status,owner,blockedBy,writeScopes,warnings,ready}` 由 Ticket 与 `plan[]` 派生（`ticketId`/`plan[].id`、`title`/`plan[].title`、`goal`/`instruction`、`plan[].status`→`PLAN_STATUS_LABEL`→全部/进行中/待处理/已完成、`dependsOn` 合 `blockedBy`）；按 owner 分组（未认领置底）、状态筛选带计数、搜索；聚焦时对 `blockedBy` 做 BFS 点亮整条依赖链；点卡就地展开原文/渲染切换、归属跳转与最终回报；每组最多 10 条「更多」。选中阶段节点时按阶段（`plan[].stage`）收窄，显示该阶段的计划项与执行人，不再拿 `stage-development` 去比 `ownerId=agent-developer`。
 - 通讯记录：合并 `events`/`messages`/`reports`/`reviews`/`approvals` 与分派/导入边，按时间倒序成单流；类型筛选（全部/消息/汇报/委派）带计数 + 文本搜索；行展开看全文、序号与时间、参与者卡（只读「打开会话」）；≥60 行截断并提示已隐藏条数。每行带结构化归属 `refs: {assignmentIds, sessionIds, agentIds, stage}`（消息取 `assignmentId`、汇报取 `assignmentId+sessionId`、审核取 `assignmentId+sessionId+reviewerAgentId+stage`、审批取 `assignmentId+sessionId`、委派边取目标阶段）；聚焦只按 `refs` 匹配，**不得用「正文包含节点 ID」判断关联**。泳道视图：每 Agent 一条泳道（`LANE_HEIGHT=68`）、记录间距 `POINT_PITCH=32`、任务轨 `TASK_LANE_HEIGHT=40` 放任务编号 chip（同号=同一任务、跨泳道可点定位），支持泳道搜索、安静泳道折叠（>8 条时）、最早/最新跳转、任务过滤 chip。
 - 共享选中态：`selectedNodeId` 放在 `SuperagentBoard` 的 `useState`（不建 Context/Provider/总线，也不新增 store 字段），同一份值传给摘要条 pill、协作图高亮、团队收窄、任务分组收窄、通讯记录行收窄。
-- 聚焦统一经 `packages/superagent/src/client/fleet/focus.ts` 换算成显式模型 `{nodeId, baseNodeId, ticketId, ticketLevel, stage, assignmentIds, agentIds, sessionIds}`（`buildFleetFocus()`）后再分发给各面板，面板只调 `focusMatchesWorkItem()` / `focusMatchesEvent()`：主控节点=Ticket 级（全部工作项与记录）；阶段节点=阶段级（该阶段全部 Assignment，含执行、审核、返工，及其 Agent / Session）；重试记录挂在原节点的 `retryLabels` 上，不生成派生卡；传入 `xxx#retry` 旧焦点时仍归到基准节点，不产生第二个身份；协作任务卡的「归属：<agent>」按 Agent 身份匹配。换算不出归属时返回 `undefined`＝不筛选，不允许悄悄清空列表。切换任务或切换项目后清空 `selectedNodeId`，面板抬头显示「聚焦：<阶段/成员> · 清除聚焦」。
+- 聚焦统一经 `packages/dev-workbench/src/superagent/client/fleet/focus.ts` 换算成显式模型 `{nodeId, baseNodeId, ticketId, ticketLevel, stage, assignmentIds, agentIds, sessionIds}`（`buildFleetFocus()`）后再分发给各面板，面板只调 `focusMatchesWorkItem()` / `focusMatchesEvent()`：主控节点=Ticket 级（全部工作项与记录）；阶段节点=阶段级（该阶段全部 Assignment，含执行、审核、返工，及其 Agent / Session）；重试记录挂在原节点的 `retryLabels` 上，不生成派生卡；传入 `xxx#retry` 旧焦点时仍归到基准节点，不产生第二个身份；协作任务卡的「归属：<agent>」按 Agent 身份匹配。换算不出归属时返回 `undefined`＝不筛选，不允许悄悄清空列表。切换任务或切换项目后清空 `selectedNodeId`，面板抬头显示「聚焦：<阶段/成员> · 清除聚焦」。
 
 ### 11.6 空态与首屏
 - 无任务时中栏空态说明「说清目标 → 主控建单」并给「打开主控会话」按钮，不留白板。首屏不滚动即可看到任务标题、一行状态句与阶段轨道，以及协作区（画布 + 动作条）与下一步主按钮；上下文条与最近发生排在协作区之后，首屏不得被展开的证据正文占满。
@@ -685,22 +686,22 @@ open(projectId, ticketId) -> void
 - `list` 只读该项目未归档 Ticket，按 `updatedAt` 倒序全部返回（调用方截断展示）；字段取自 Ticket 快照，不二次聚合、不改写状态词（文案仍由 `labels.ts` 提供）。
 - `open` 表示「等你处理」：`REVIEW`、`BLOCKED`、已建单但未派发且未排队的 `READY`；`READY` 已写 `queuedAt` 属等槽位，不算；`ASSIGNED`/`IN_PROGRESS`/`PAUSED` 属执行中；`COMPLETED`/`FAILED`/`CANCELLED` 不算。`waitingOn` 直接透传 Ticket 派生值。
 - `open(projectId, ticketId)` 复用既有入口：打开该项目主控会话、把该 Ticket 设为选中、打开右侧「工作流」tab；不新建会话、不派发任务。服务只读，不提供建单/submit/验收/改状态，调用方不得当成第二套任务状态机。
-- 失败语义：主控会话不可用或 Ticket 读取失败时 `list` 抛出，调用方 catch 并在页面降级为一行说明，不得静默返回空数组；未安装 SuperAgent 时服务不存在，按「插件未启用」降级。
+- 失败语义：主控会话不可用或 Ticket 读取失败时 `list` 抛出，调用方 catch 并在页面降级为一行说明，不得静默返回空数组；客户端服务暂未注册时按「模块未就绪」降级。
 
 ## 12. 构建与安装
 
-- `code/` 内两个包，各自 `tsconfig.host.json` / `tsconfig.client.json`；`.typert-protocol` 共用。
-- `scripts/build.mjs`、`tools/pack-plugin.mjs`、`tools/check-client.mjs`、`tools/check-package.mjs`、`vitest.config.ts` 参数化，循环处理两个包。
-- `check-package.mjs`：Workbench 保留 11 skills/runtime/四预设；SuperAgent 校验 `lib/host.js`、`lib/client.js`、`lib/typert.remote-client.js`、`cordis.patch.yml`、`preset-workbench-orchestrator`、无 skills/runtime、exports 完整。
-- 产出两个 tgz；test Profile 同时安装；安装/升级顺序 Workbench → SuperAgent。
-- 安装前移除旧 `dsh-workbench-superagent` 包，避免旧面板/旧账本残留。
+- `code/` 内只有一个包 `packages/dev-workbench`，一套 `tsconfig.host.json` / `tsconfig.client.json`；`.typert-protocol` 共用。SuperAgent 源码是该包内的 `src/superagent/` 业务模块。
+- `scripts/build.mjs`、`tools/pack-plugin.mjs`、`tools/check-client.mjs`、`tools/check-package.mjs`、`vitest.config.ts` 均为单 target 单链，不再循环处理两个包；同一条 `cordis.patch.yml` 同时承载插件配置和全部 preset。
+- `check-package.mjs` 只有一套规则：单包校验 7 个 agent preset（4 个 Workbench + 3 个 SuperAgent）及 1 个插件配置条目、11 skills、runtime 齐全，并校验合入后的 `lib/host.js`、`lib/client.js`、`lib/typert.remote-client.js`、`cordis.patch.yml` 与 exports 完整。
+- 只产出一个 `dsh-dev-workbench.tgz`；test Profile 只安装这一个包，无安装/升级顺序。
+- 升级时安装前移除旧 `dsh-workbench-superagent` 包，避免旧面板/旧账本残留；单插件安装只需这一个 `dsh-dev-workbench` 包。
 - 不安装 desktop。
 
 ## 13. 失败与降级
 
 | 场景 | 行为 |
 |---|---|
-| Workbench 未启用 | 页面禁用创建/派发；历史只读；不崩溃 |
+| 内部 `workbench` 端口缺失 | 单插件内不会发生：TestWorkbench 先注册并 `provide`，SuperAgent `registry.require` 为 fail-fast；若启动顺序被破坏则直接抛错，不静默降级 |
 | 项目被移除/根变化 | 派发前拒绝；Ticket `BLOCKED` |
 | 资产被删除 | 关联失效提示；历史仍可查看 |
 | Session 创建失败 | Assignment `FAILED`；Ticket `BLOCKED`；可重试 |

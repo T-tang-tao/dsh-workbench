@@ -1,0 +1,130 @@
+import type { ProjectOption } from '../shared/api.ts'
+import type { RawWorkbench, WorkbenchAsset, WorkbenchPort, WorkbenchProject, WorkbenchRun } from '../../shared/ports.ts'
+
+export type { WorkbenchAsset, WorkbenchPort, WorkbenchProject, WorkbenchRun } from '../../shared/ports.ts'
+
+/**
+ * Narrow adapter onto the TestWorkbench module. It consumes the internal
+ * registry port rather than resolving `ctx.get('testWorkbench')`; a missing
+ * port now throws at registration time instead of silently degrading.
+ */
+
+export class WorkbenchAdapter implements WorkbenchPort {
+  private readonly reported = new Set<string>()
+
+  constructor(private readonly service: RawWorkbench | undefined) {}
+
+  available(): boolean { return Boolean(this.service) }
+
+  private signal(): AbortSignal { return new AbortController().signal }
+
+  private report(scope: string, error: unknown): void {
+    if (this.reported.has(scope)) return
+    this.reported.add(scope)
+    console.warn(`[superagent] workbench ${scope} failed:`, error)
+  }
+
+  async state(): Promise<{ workspaceRoot?: string; defaultProjectId?: string }> {
+    if (!this.service) return {}
+    try {
+      const view = await this.service.workspace(this.signal())
+      return {
+        ...(typeof view.workspaceRoot === 'string' && view.workspaceRoot ? { workspaceRoot: view.workspaceRoot } : {}),
+        ...(typeof view.defaultProjectId === 'string' && view.defaultProjectId ? { defaultProjectId: view.defaultProjectId } : {}),
+      }
+    } catch (error) {
+      this.report('state', error)
+      return {}
+    }
+  }
+
+  async projects(): Promise<ProjectOption[]> {
+    if (!this.service) return []
+    try {
+      const view = await this.service.workspace(this.signal())
+      return (view.projects ?? [])
+        .filter((item): item is { id: string; name?: string; projectRoot?: string; path?: string } => typeof item.id === 'string')
+        .map(item => ({
+          id: item.id,
+          name: item.name ?? item.id,
+          projectRoot: item.projectRoot ?? item.path ?? '',
+        }))
+    } catch (error) {
+      this.report('projects', error)
+      return []
+    }
+  }
+
+  async project(projectId: string): Promise<WorkbenchProject | undefined> {
+    if (!this.service) return undefined
+    try {
+      const raw = await this.service.project(projectId, this.signal())
+      const view = raw?.project
+      if (!view || typeof view.id !== 'string') return undefined
+      return { id: view.id, name: view.name ?? view.id, projectRoot: view.projectRoot ?? view.path ?? '' }
+    } catch (error) {
+      this.report('project', error)
+      return undefined
+    }
+  }
+
+  async assets(projectId: string): Promise<WorkbenchAsset | undefined> {
+    if (!this.service) return undefined
+    try {
+      const view = await this.service.assets(projectId, this.signal())
+      if (!view) return undefined
+      return {
+        requirements: arrayOf<Record<string, unknown>>(view.requirements).map(row => ({
+          requirementId: String(row.id ?? row.requirementId ?? ''),
+          title: String(row.title ?? ''),
+          moduleId: typeof row.module === 'string' ? row.module : undefined,
+          description: typeof row.description === 'string' ? row.description : undefined,
+          acceptanceCriteria: arrayOf<Record<string, unknown>>(row.acceptanceCriteria).map(item => ({
+            id: String(item.id ?? ''),
+            text: String(item.text ?? ''),
+          })),
+          status: typeof row.status === 'string' ? row.status : undefined,
+          updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : undefined,
+        })).filter(row => row.requirementId),
+        proposals: arrayOf<Record<string, unknown>>(view.proposals).map(row => ({
+          proposalId: String(row.id ?? row.proposalId ?? ''),
+          title: String(row.title ?? ''),
+          status: typeof row.status === 'string' ? row.status : undefined,
+          description: typeof row.description === 'string' ? row.description : undefined,
+          plan: typeof row.plan === 'string' ? row.plan : undefined,
+          impact: typeof row.impact === 'string' ? row.impact : undefined,
+          updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : undefined,
+          moduleId: typeof row.module === 'string' ? row.module : undefined,
+        })).filter(row => row.proposalId),
+        runs: arrayOf<Record<string, unknown>>(view.runs).map(run => ({
+          taskId: String(run.taskId ?? run.id ?? ''),
+          archiveComplete: Boolean(run.archiveComplete),
+          effectivePass: Boolean(run.effectivePass),
+        })).filter(run => run.taskId),
+      }
+    } catch (error) {
+      this.report('assets', error)
+      return undefined
+    }
+  }
+
+  async run(taskId: string): Promise<WorkbenchRun | undefined> {
+    if (!this.service?.task) return undefined
+    try {
+      const view = await this.service.task(taskId, this.signal())
+      if (!view) return undefined
+      return {
+        taskId: String(view.taskId ?? taskId),
+        archiveComplete: Boolean(view.archiveComplete),
+        effectivePass: Boolean(view.effectivePass),
+      }
+    } catch (error) {
+      this.report('run', error)
+      return undefined
+    }
+  }
+}
+
+function arrayOf<T>(value: unknown): T[] {
+  return Array.isArray(value) ? value as T[] : []
+}

@@ -1,1 +1,0 @@
-{"extends":"../../tsconfig.base.json","compilerOptions":{"rootDir":"src","outDir":"lib/types-client","tsBuildInfoFile":"lib/client.tsbuildinfo","lib":["ES2023","DOM","DOM.Iterable"],"allowArbitraryExtensions":true,"jsx":"react-jsx"},"include":["src/client/**/*.ts","src/client/**/*.tsx","src/shared/**/*.ts"]}

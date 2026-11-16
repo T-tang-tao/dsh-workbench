@@ -29,8 +29,11 @@ for (const target of selectedPackages()) {
     inject: () => {},
     remote: { $mount: () => () => {} },
   })
-  assert.equal(styles.length, 1, `${target.name} activation must attach its stylesheet`)
-  assert.ok(styles[0].textContent.includes(target.marker), `${target.name} stylesheet must contain ${target.marker}`)
+  const markers = target.markers ?? [target.marker]
+  assert.equal(styles.length, markers.length, `${target.name} activation must attach one stylesheet per internal module`)
+  for (const marker of markers) {
+    assert.ok(styles.some(style => style.textContent.includes(marker)), `${target.name} stylesheet must contain ${marker}`)
+  }
   for (const dispose of disposers.reverse()) dispose()
   assert.equal(styles.length, 0, `${target.name} disposal must remove its stylesheet`)
   console.log(`client delivery (${target.name}): ModuleLoader activation and stylesheet cleanup passed`)

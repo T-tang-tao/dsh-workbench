@@ -27,13 +27,13 @@ audience: 维护者与 AI coding agents
 
 ## 2. 验收契约必须出现在 Worker 提示词里
 
-判定门实现是 `code/packages/superagent/src/host/eval.ts`，其 `CHECK_NAMES` 是 check 名的唯一枚举源。**本文件不列举这批名字**：列一遍就多一份会漂的清单，而文档里的清单没有机检把守——只有 `promptContract.test.ts` 比对源码与常量表，它读不到本文。名字与条数以 `CHECK_NAMES` / `CHECK_CONTRACTS` 为准。
+判定门实现是 `code/packages/dev-workbench/src/superagent/host/eval.ts`，其 `CHECK_NAMES` 是 check 名的唯一枚举源。**本文件不列举这批名字**：列一遍就多一份会漂的清单，而文档里的清单没有机检把守——只有 `promptContract.test.ts` 比对源码与常量表，它读不到本文。名字与条数以 `CHECK_NAMES` / `CHECK_CONTRACTS` 为准。
 
 - 提示词里的验收契约**按阶段裁剪**：只列本阶段会被判的 check，逐条写出可执行口径（例：`formal-test` → 测试类声明必须给出 `run:<taskId>`，且该 run 的 `archiveComplete && effectivePass` 为真；`code-review-commit` → 审核结论的 `commit` 必须等于当前 HEAD）。
 - 裁剪的硬判据：**各阶段映射的并集必须等于 `eval.ts` 的 check 名集合，且每个阶段映射非空**。新增、删除、改名 check 必须同批更新映射；并集多出或少于 `eval.ts` 都视为缺陷。
 - 裁剪的代价是要维护一张阶段→check 映射表，漏掉一个阶段的后果是该阶段 Worker 看不到这条判据。这个代价由上面两条断言兜住，不靠人记；没有这两条断言就不许裁剪。
 - 不做全量常驻：2026-11-09 的 11,827 字符样本里阶段指令只占 4.7%（559 字符），篇幅不是契约段撑起来的，常驻换不来信息量；而在 requirements 阶段出现「代码审核绑定 HEAD」，只会稀释注意力。
-- 映射表只在实现里维护一处（`code/packages/superagent/src/host/prompts.ts` 的 `STAGE_CHECKS`）；契约文本由 `eval.ts` 的 `CHECK_CONTRACTS` 派生。本文件不抄第二份清单，也不允许多人手工维护两份。
+- 映射表只在实现里维护一处（`code/packages/dev-workbench/src/superagent/host/prompts.ts` 的 `STAGE_CHECKS`）；契约文本由 `eval.ts` 的 `CHECK_CONTRACTS` 派生。本文件不抄第二份清单，也不允许多人手工维护两份。
 
 ## 3. 去重
 

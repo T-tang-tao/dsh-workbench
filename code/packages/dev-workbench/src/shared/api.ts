@@ -1,5 +1,6 @@
 export type * from './files.js'
 export type * from './environments.js'
+export type * from '../superagent/shared/api.js'
 
 export interface RunRequest {
   projectId: string

@@ -34,11 +34,23 @@ import { projectFingerprint } from './fingerprint.ts'
 import { ProjectOperations, workspaceIdentity } from './project-operations.ts'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.ts'
 export type * from '../shared/api.ts'
+import { apply as applySuperagent } from '../superagent/host/index.ts'
+import type { SuperagentConfig } from '../superagent/host/config.ts'
+import { DEFAULT_CONFIG as SA_DEFAULT_CONFIG } from '../superagent/host/config.ts'
+import { internalRegistry } from '../shared/registry.ts'
+import type { RawWorkbench } from '../shared/ports.ts'
 
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
-export interface Config { workspaceRoot:Volatile<string>; pythonExecutable:Volatile<string> }
-export const Config=schema.object({workspaceRoot:schema.string().default('project').description('Asset workspace root containing DEV_WORKSPACE.yaml; a relative path resolves against the DSH process cwd').volatile(),pythonExecutable:schema.string().default('python').description('Python executable (absolute path or PATH name)').volatile()})
+
+/** 默认资产目录跟随当前用户（Windows 读 USERPROFILE），不再依赖 DSH 进程的启动目录。 */
+export function defaultWorkspaceRoot(): string {
+  return join(homedir(), '.dsh', 'dsh-workbench', 'project')
+}
+
+export interface Config extends SuperagentConfig { workspaceRoot:Volatile<string>; pythonExecutable:Volatile<string> }
+export const Config=schema.object({workspaceRoot:schema.string().default(defaultWorkspaceRoot()).description('Asset workspace root containing DEV_WORKSPACE.yaml; defaults to <user home>/.dsh/dsh-workbench/project').volatile(),pythonExecutable:schema.string().default('python').description('Python executable (absolute path or PATH name)').volatile(),artifactsSubdir:schema.string().default(SA_DEFAULT_CONFIG.artifactsSubdir).description('Ticket 产物目录，相对项目根目录'),maxConcurrentWorkers:schema.number().default(SA_DEFAULT_CONFIG.maxConcurrentWorkers).description('同时执行的 Worker 数量，首期固定为 1'),defaultTimeoutMinutes:schema.number().default(SA_DEFAULT_CONFIG.defaultTimeoutMinutes).description('执行超时时间（分钟）'),maxAttempts:schema.number().default(SA_DEFAULT_CONFIG.maxAttempts).description('同一 Ticket 的最大执行次数'),permissionCeiling:schema.string().default(SA_DEFAULT_CONFIG.permissionCeiling).description('宿主允许的最高权限预设'),allowDangerFullAccess:schema.boolean().default(SA_DEFAULT_CONFIG.allowDangerFullAccess).description('是否允许 danger-full-access（仍需人工逐次批准）'),promptMaxBytes:schema.number().default(SA_DEFAULT_CONFIG.promptMaxBytes).description('派发提示词上限')})
+export { Superagent } from '../superagent/host/index.ts'
 const packageRoot=dirname(createRequire(import.meta.url).resolve('dsh-dev-workbench/package.json'))
 const commandSchema=z.object({executable:z.string(),argv:z.array(z.string()),cwd:z.string(),display:z.string()})
 const taskSchema=z.object({taskId:z.string(),runId:z.string(),projectId:z.string(),env:z.string(),suite:z.string(),status:z.string(),createdAt:z.string(),finishedAt:z.string(),outputDir:z.string(),workspaceRoot:z.string(),archiveComplete:z.boolean(),effectivePass:z.boolean(),message:z.string(),exitCode:z.number().nullable(),command:commandSchema,config:z.object({workspaceRoot:z.string(),pythonExecutable:z.string(),runtimeRoot:z.string()}),logPath:z.string(),cancelRequested:z.boolean()})
@@ -104,6 +116,16 @@ export class TestWorkbench extends TypertRemoteService {
   private uploadOrigins?:Map<string,{config:RuntimeConfig;projectId:string}>
   constructor(ctx:Context,private readonly config:Config) {
     super(ctx,'testWorkbench',{namespace:'testWorkbench'})
+    // TestWorkbench 先注册：把自身只读查询适配成内部端口，供后续 SuperAgent 通过 registry.require 获取。
+    const signal = (): AbortSignal => new AbortController().signal
+    const rawWorkbench: RawWorkbench = {
+      workspace: (s = signal()) => this.workspace(s),
+      project: (projectId, s = signal()) => this.project(projectId, s),
+      assets: (projectId, s = signal()) => this.assets(projectId, s) as unknown as ReturnType<RawWorkbench['assets']>,
+      task: (taskId) => this.task(taskId) as unknown as Promise<Record<string, unknown> | undefined>,
+      history: (projectId, s = signal()) => this.history(projectId ?? '', s) as unknown as Promise<Record<string, unknown>[] | undefined>,
+    }
+    internalRegistry.provide<RawWorkbench>('workbench', rawWorkbench)
     // 首次初始化在后台启动；失败时丢弃缓存的 Promise，等下一次请求重新初始化（见 ready()）。
     void this.ready().catch(()=>{})
     ctx.effect(()=>()=>this.close())
@@ -843,4 +865,8 @@ export class TestWorkbench extends TypertRemoteService {
 }
 export const name='dev-workbench'
 export const inject=['subprocess','storageDomain','tools']
-export function apply(ctx:Context,config:Config):void {ctx.plugin(TestWorkbench,config)}
+export function apply(ctx:Context,config:Config):void {
+  // 单一 host 入口：TestWorkbench 先注册（构造函数内 provide 内部端口），再注册 SuperAgent。
+  ctx.plugin(TestWorkbench,config)
+  applySuperagent(ctx,config)
+}

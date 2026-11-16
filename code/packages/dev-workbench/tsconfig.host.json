@@ -15,7 +15,9 @@
   },
   "include": [
     "src/host/**/*.ts",
-    "src/shared/**/*.ts"
+    "src/shared/**/*.ts",
+    "src/superagent/host/**/*.ts",
+    "src/superagent/shared/**/*.ts"
   ],
   "references": [
     {
