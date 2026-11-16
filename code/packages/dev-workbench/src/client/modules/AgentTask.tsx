@@ -30,7 +30,6 @@ export function taskLabels(context: AgentContext): { title: string; subtitle: st
     const chip = context.mode === 'create' ? '新建需求'
       : context.mode === 'refine' ? '完善需求草稿'
       : context.mode === 'review' ? '发起评审'
-      : context.mode === 'activate' ? '评审落盘并启用'
       : null
     return { title: '交给需求 Agent', subtitle: '整理并保存需求，结果以实际执行和审计状态为准。', chip: chip ? chip + (context.moduleIsNew ? ' · 新建模块' : '') : null }
   }

@@ -95,7 +95,7 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
             </tr>
           })}</tbody>
         </table></div>}
-      {(assets?.modules.length ?? 0) > MATRIX_LIMIT && <p className="twb-muted">模块较多，仅显示前 {MATRIX_LIMIT} 个；完整清单在「需求 · 需求列表」的模块筛选里。</p>}
+      {(assets?.modules.length ?? 0) > MATRIX_LIMIT && <p className="twb-muted">模块较多，仅显示前 {MATRIX_LIMIT} 个；完整清单在「需求 · 需求」的模块筛选里。</p>}
     </Card>
 
     <Card label="关系视图" title="关系视图" icon={<Link2 size={18} />}>

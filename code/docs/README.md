@@ -33,6 +33,7 @@ audience: 维护者与 AI coding agents
 | 数据载体、字段契约与读写协议 | [数据模型](data-model.md) | 只定义存储分层与接口契约；业务规则、状态机与校验口径仍引用模块规格 |
 | Agent 提示词的分层、验收契约与长度预算（跨模块：Workbench 与 SuperAgent 共用） | [提示词契约](prompt-contract.md) | 只定义提示词结构与可测性；业务规则引用模块规格，判定口径以 `eval.ts` 为准 |
 | 当前实现证据与历史索引 | [实施记录索引](implementation-progress.md) | 细节归档到 `workspace/reports/实施记录/`；提交历史以 Git 为准 |
+| 界面上一级导航、页签、页面标题与实体名怎么对齐 | [界面命名规范](naming.md) | 只定命名；页面行为与权限看模块规格 |
 | 一次性计划与已吸收设计 | [归档索引](archive/README.md) | 当前规则不在归档文档中维护 |
 | 需求与验收标准 | `workspace/docs/功能模块/requirements.yaml` + 对应模块 `README.md` | 台账记录状态与 AC；模块正文记录需求与评审 |
 | 产品行为说明 | `workspace/docs/功能模块/<模块>/产品文档.md` | 固定 12 章；来源需求必须可追溯 |

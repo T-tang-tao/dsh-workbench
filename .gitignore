@@ -32,3 +32,5 @@ workspace/tmp/
 workspace/.doc-templates-reference/
 # 写协议的状态目录：writes.jsonl 日志与读模型缓存，可重建，不入库
 workspace/.index/
+# 写协议与评审确认持有的临时锁文件，进程退出即失效，不入库
+workspace/**/*.lock

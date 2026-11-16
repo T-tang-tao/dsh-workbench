@@ -131,7 +131,16 @@ def main(argv: list[str]) -> int:
     if not modules:
         errors = payload.get("errors")
         detail = "；".join(str(item) for item in errors) if isinstance(errors, list) else ""
-        return _fail(f"没有读到任何模块的产品文档判定结果（{context.project_dir}）{('：' + detail) if detail else ''}")
+        if detail:
+            return _fail(f"没有读到任何模块的产品文档判定结果（{context.project_dir}）：{detail}")
+        # 台账还没声明模块（例如刚做完基线重置的空骨架）不是缺陷：没有模块就没有 PD 规则可判，
+        # 报 0/0 并退出 0；只有「读不到」才算环境问题。
+        print(
+            f"lint-product-docs: modules=0 ok=0 draft=0 stale=0 missing=0 invalid=0"
+            f"（{context.project_dir} 尚未声明模块）",
+            file=sys.stderr,
+        )
+        return 0
 
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))

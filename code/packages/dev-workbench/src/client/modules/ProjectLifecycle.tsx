@@ -104,7 +104,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
     ? metricValue(requirementLedger, '需求数量暂不可用')
     : requirementCount === 0 ? '尚无需求' : metricValue(requirementCount, '需求数量暂不可用')
   const requirementNote = !hasDrafts && requirementCount === 0
-    ? '尚无需求，可前往需求列表创建或导入'
+    ? '尚无需求，可前往需求页创建或导入'
     : requirementCount === undefined || requirementCount === null || !assets?.summary
       ? '需求列表暂不可用'
       : `基线 ${baselines} · 待评审启用 ${Math.max(requirements.length - baselines, 0)}${hasDrafts ? '（草稿不计入基线）' : ''} · 验收标准覆盖 ${summary?.coveredAcceptanceCriteria}/${summary?.acceptanceCriteria}`

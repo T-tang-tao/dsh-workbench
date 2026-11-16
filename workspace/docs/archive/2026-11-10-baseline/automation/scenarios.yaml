@@ -1,0 +1,175 @@
+scenarios:
+- caseId: DEV_WORKBENCH_DOCUMENT_AGENT_SCENARIO_HAPPY_PATH
+  title: 配置匹配到文档审查完整闭环
+  module: 文档 Agent
+  priority: P0
+  requirementIds:
+  - DEV_WORKBENCH-REQ-007
+  - DEV_WORKBENCH-REQ-008
+  - DEV_WORKBENCH-REQ-009
+  functionalCaseIds:
+  - DEV_WORKBENCH_document_agent_resolve_01
+  - DEV_WORKBENCH_document_agent_task_01
+  - DEV_WORKBENCH_document_agent_task_03
+  - DEV_WORKBENCH_document_agent_review_02
+  steps:
+  - id: preview
+    apiId: previewDocumentAgentTask
+    inputJson: '{"_json":{"projectId":"{project_id}","taskType":"{task_type}","role":"{role}","input":{"objective":"生成需求文档"}}}'
+    extractsJson: '{"prompt_version":"$.resolved.prompt.version","template_version":"$.resolved.template.version"}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.resolved.source","op":"eq","value":"project"}]'
+  - id: create-task
+    apiId: createDocumentAgentTask
+    inputJson: '{"_json":{"projectId":"{project_id}","taskType":"{task_type}","role":"{role}","expectedRevision":1,"input":{"objective":"生成需求文档"},"sourcePaths":[]}}'
+    extractsJson: '{"task_id":"$.task.taskId"}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.task.status","op":"eq","value":"preparing"}]'
+  - id: read-frozen-task
+    apiId: getAgentDocumentTask
+    inputJson: '{"_path":{"taskId":"{task_id}"}}'
+    extractsJson: '{}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.task.promptVersion","op":"eq","value":"{prompt_version}"}]'
+  - id: validate
+    apiId: validateAgentDocument
+    inputJson: '{"_json":{"taskId":"{task_id}","content":"# 需求\n## 背景\n正文\n"}}'
+    extractsJson: '{}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.valid","op":"eq","value":true}]'
+  - id: save
+    apiId: saveAgentDocument
+    inputJson: '{"_json":{"taskId":"{task_id}","expectedRevision":1,"content":"# 需求\n##
+      背景\n正文\n"}}'
+    extractsJson: '{"document_id":"$.document.documentId"}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.task.status","op":"eq","value":"succeeded"}]'
+  - id: open-generated-document
+    apiId: listGeneratedDocuments
+    inputJson: '{"_query":{"projectId":"{project_id}"}}'
+    extractsJson: '{}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.documents[0].documentId","op":"eq","value":"{document_id}"}]'
+  - id: review
+    apiId: reviewGeneratedDocument
+    inputJson: '{"_path":{"documentId":"{document_id}"},"_json":{"expectedRevision":1,"version":1,"action":"approve","comment":"通过"}}'
+    extractsJson: '{}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.document.status","op":"eq","value":"approved"}]'
+  cleanupSteps: []
+  variablesJson: '{"project_id":"dev-workbench","task_type":"requirement","role":"analyst"}'
+  reviewed: true
+  enabled: true
+- caseId: DEV_WORKBENCH_DOCUMENT_AGENT_SCENARIO_HISTORY
+  title: 配置更新与停用后历史任务保留冻结版本
+  module: 文档 Agent
+  priority: P0
+  requirementIds:
+  - DEV_WORKBENCH-REQ-007
+  - DEV_WORKBENCH-REQ-009
+  functionalCaseIds:
+  - DEV_WORKBENCH_document_agent_config_01
+  - DEV_WORKBENCH_document_agent_config_02
+  - DEV_WORKBENCH_document_agent_resolve_06
+  steps:
+  - id: load-config
+    apiId: getDocumentAgentConfig
+    inputJson: '{"_query":{"projectId":"{project_id}"}}'
+    extractsJson: '{"revision":"$.revision"}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200}]'
+  - id: save-new-draft-version
+    apiId: saveDocumentAgentDraftVersion
+    inputJson: '{"_json":{"expectedRevision":"{revision}","kind":"template","id":"{config_id}","content":"#
+      产品文档\n## 背景\n新版本\n"}}'
+    extractsJson: '{}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.config.currentVersion","op":"eq","value":"1.0.0"}]'
+  - id: activate-new-version
+    apiId: setDocumentAgentConfigStatus
+    inputJson: '{"_json":{"expectedRevision":2,"kind":"template","id":"{config_id}","version":"1.0.1","status":"active"}}'
+    extractsJson: '{}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.config.currentVersion","op":"eq","value":"1.0.1"}]'
+  - id: read-historical-task
+    apiId: getAgentDocumentTask
+    inputJson: '{"_path":{"taskId":"historical-task"}}'
+    extractsJson: '{}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.task.templateVersion","op":"eq","value":"1.0.0"}]'
+  - id: disable-for-new-tasks
+    apiId: setDocumentAgentConfigStatus
+    inputJson: '{"_json":{"expectedRevision":3,"kind":"template","id":"{config_id}","version":"1.0.1","status":"disabled"}}'
+    extractsJson: '{}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.config.status","op":"eq","value":"disabled"}]'
+  - id: historical-document-remains-openable
+    apiId: listGeneratedDocuments
+    inputJson: '{"_query":{"projectId":"{project_id}"}}'
+    extractsJson: '{}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.documents[0].version","op":"eq","value":1}]'
+  cleanupSteps: []
+  variablesJson: '{"project_id":"dev-workbench","config_id":"product-doc"}'
+  reviewed: true
+  enabled: true
+- caseId: DEV_WORKBENCH_DOCUMENT_AGENT_SCENARIO_EXTERNAL
+  title: 外部修改检测采纳后继续审查
+  module: 生成文档
+  priority: P0
+  requirementIds:
+  - DEV_WORKBENCH-REQ-008
+  - DEV_WORKBENCH-REQ-009
+  functionalCaseIds:
+  - DEV_WORKBENCH_document_agent_external_01
+  - DEV_WORKBENCH_document_agent_review_01
+  - DEV_WORKBENCH_document_agent_review_02
+  steps:
+  - id: detect-external-change
+    apiId: listGeneratedDocuments
+    inputJson: '{"_query":{"projectId":"{project_id}"}}'
+    extractsJson: '{}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.documents[0].externalChanged","op":"eq","value":true}]'
+  - id: block-review-before-adoption
+    apiId: reviewGeneratedDocument
+    inputJson: '{"_path":{"documentId":"{document_id}"},"_json":{"expectedRevision":1,"version":1,"action":"submit","comment":"尝试提交"}}'
+    extractsJson: '{}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":409},{"layer":"L2","expr":"body.error.code","op":"eq","value":"external_change_unadopted"}]'
+  - id: adopt-external-change
+    apiId: adoptExternalDocumentChange
+    inputJson: '{"_path":{"documentId":"{document_id}"},"_json":{"expectedRevision":1}}'
+    extractsJson: '{"adopted_version":"$.document.version"}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.document.externalChanged","op":"eq","value":false}]'
+  - id: submit-adopted-version
+    apiId: reviewGeneratedDocument
+    inputJson: '{"_path":{"documentId":"{document_id}"},"_json":{"expectedRevision":2,"version":"{adopted_version}","action":"submit","comment":"外部修订已采纳"}}'
+    extractsJson: '{}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.document.status","op":"eq","value":"pending_review"}]'
+  cleanupSteps: []
+  variablesJson: '{"project_id":"dev-workbench","document_id":"external-document"}'
+  reviewed: true
+  enabled: true
+- caseId: DEV_WORKBENCH_DOCUMENT_AGENT_SCENARIO_FAILURE
+  title: 失败与中断任务不伪造文档成功
+  module: Agent 执行记录
+  priority: P0
+  requirementIds:
+  - DEV_WORKBENCH-REQ-008
+  - DEV_WORKBENCH-REQ-010
+  functionalCaseIds:
+  - DEV_WORKBENCH_document_agent_task_02
+  - DEV_WORKBENCH_document_agent_resolve_04
+  - DEV_WORKBENCH_document_agent_cockpit_01
+  steps:
+  - id: read-interrupted-task
+    apiId: getAgentDocumentTask
+    inputJson: '{"_path":{"taskId":"{task_id}"}}'
+    extractsJson: '{"interrupted_revision":"$.task.revision"}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.task.status","op":"eq","value":"interrupted"}]'
+  - id: retry-with-frozen-config
+    apiId: retryAgentDocumentTask
+    inputJson: '{"_path":{"taskId":"{task_id}"},"_json":{"expectedRevision":"{interrupted_revision}","useLatestConfig":false}}'
+    extractsJson: '{"retry_revision":"$.task.revision"}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.task.status","op":"eq","value":"queued"}]'
+  - id: report-agent-failure
+    apiId: failAgentDocumentTask
+    inputJson: '{"_path":{"taskId":"{task_id}"},"_json":{"expectedRevision":"{retry_revision}","message":"Agent
+      generation failed"}}'
+    extractsJson: '{}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.task.status","op":"eq","value":"failed"}]'
+  - id: cockpit-shows-actionable-failure
+    apiId: getDocumentAgentCockpit
+    inputJson: '{"_query":{"projectId":"{project_id}"}}'
+    extractsJson: '{}'
+    assertionsJson: '[{"layer":"L1","expr":"http_status","op":"eq","value":200},{"layer":"L2","expr":"body.failedAgentTasks","op":"ge","value":1}]'
+  cleanupSteps: []
+  variablesJson: '{"project_id":"dev-workbench","task_id":"failed-task"}'
+  reviewed: true
+  enabled: true
