@@ -17,7 +17,56 @@ const KIND_FILTERS: { key: 'all' | FleetEventKind; label: string }[] = [
   { key: 'message', label: '消息' },
   { key: 'report', label: '汇报' },
   { key: 'delegation', label: '委派' },
+  { key: 'approval', label: '审批' },
 ]
+
+export type FleetEventCounts = Record<'all' | FleetEventKind, number>
+
+/** 渲染级契约：筛选条显示审批计数，0 条时不可选。 */
+export function EventFilterChips({ counts, active, onSelect }: {
+  counts: FleetEventCounts
+  active: 'all' | FleetEventKind
+  onSelect: (key: 'all' | FleetEventKind) => void
+}) {
+  return <div className="fleet-status-chips" role="group" aria-label="事件类型筛选">
+    {KIND_FILTERS.map(filter => (
+      <button
+        key={filter.key}
+        className={`fleet-filter-chip ${active === filter.key ? 'active' : ''}`}
+        aria-pressed={active === filter.key}
+        disabled={filter.key === 'approval' && counts.approval === 0}
+        onClick={() => onSelect(filter.key)}
+      >
+        {filter.label} {counts[filter.key]}
+      </button>
+    ))}
+  </div>
+}
+
+/** 纯筛选：类型、搜索与聚焦取交集。 */
+export function filterEventRows(rows: readonly FleetEventItem[], kind: 'all' | FleetEventKind, query: string, matchesFocus: (row: FleetEventItem) => boolean): FleetEventItem[] {
+  const needle = query.trim().toLowerCase()
+  return rows.filter(row => {
+    if (kind !== 'all' && row.kind !== kind) return false
+    if (needle && !`${row.typeLabel} ${row.full} ${row.actor ?? ''}`.toLowerCase().includes(needle)) return false
+    return matchesFocus(row)
+  })
+}
+
+/** 渲染级契约：筛选后页脚给出「已筛选 n/total」。 */
+export function EventFooter({ filtered, total, hidden, clipped, isFiltered }: {
+  filtered: number
+  total: number
+  hidden: number
+  clipped: boolean
+  isFiltered: boolean
+}) {
+  return <footer className="fleet-events-foot">
+    {hidden > 0 && <span>还有 {hidden} 条未显示</span>}
+    {clipped && <span>记录上限 200 条</span>}
+    {isFiltered ? <span>已筛选 {filtered}/{total}</span> : null}
+  </footer>
+}
 
 export function PulseEvents({ task, store, services, selectedNodeId, focus: focusProp, onFocus }: FleetProps) {
   const detail = fleetDetail(store)
@@ -35,19 +84,13 @@ export function PulseEvents({ task, store, services, selectedNodeId, focus: focu
     message: rows.filter(row => row.kind === 'message').length,
     report: rows.filter(row => row.kind === 'report').length,
     delegation: rows.filter(row => row.kind === 'delegation').length,
+    approval: rows.filter(row => row.kind === 'approval').length,
   }), [rows])
 
-  const filtered = useMemo(() => rows.filter(row => {
-    if (kindFilter !== 'all' && row.kind !== kindFilter) return false
-    if (query.trim()) {
-      const needle = query.trim().toLowerCase()
-      if (!`${row.typeLabel} ${row.full} ${row.actor ?? ''}`.toLowerCase().includes(needle)) return false
-    }
-    // 一处选中收窄事件流：按结构化归属（Assignment / Session / Agent / 阶段）匹配，
-    // 不再用「正文包含节点 ID」这种会误伤又漏判的启发式。
-    if (!focusMatchesEvent(focus, row)) return false
-    return true
-  }), [rows, kindFilter, query, focus])
+  const filtered = useMemo(
+    () => filterEventRows(rows, kindFilter, query, row => focusMatchesEvent(focus, row)),
+    [rows, kindFilter, query, focus],
+  )
 
   const shown = filtered.slice(0, EVENT_VIRTUALIZE_AT)
   const hidden = filtered.length - shown.length
@@ -60,18 +103,7 @@ export function PulseEvents({ task, store, services, selectedNodeId, focus: focu
         <span>{filtered.length} 条记录</span>
       </header>
       <div className="fleet-events-controls">
-        <div className="fleet-status-chips" role="group" aria-label="事件类型筛选">
-          {KIND_FILTERS.map(filter => (
-            <button
-              key={filter.key}
-              className={`fleet-filter-chip ${kindFilter === filter.key ? 'active' : ''}`}
-              aria-pressed={kindFilter === filter.key}
-              onClick={() => setKindFilter(filter.key)}
-            >
-              {filter.label} {counts[filter.key]}
-            </button>
-          ))}
-        </div>
+        <EventFilterChips counts={counts} active={kindFilter} onSelect={setKindFilter} />
         <input
           className="sa-select fleet-events-search"
           placeholder="搜索记录"
@@ -97,11 +129,7 @@ export function PulseEvents({ task, store, services, selectedNodeId, focus: focu
           />
         ))}
       </ul>
-      <footer className="fleet-events-foot">
-        {hidden > 0 && <span>还有 {hidden} 条未显示</span>}
-        {clipped && <span>记录上限 200 条</span>}
-        {kindFilter !== 'all' || query.trim() ? <span>已筛选 {filtered.length}/{rows.length}</span> : null}
-      </footer>
+      <EventFooter filtered={filtered.length} total={rows.length} hidden={hidden} clipped={clipped} isFiltered={kindFilter !== 'all' || !!query.trim()} />
     </div>
   )
 }
@@ -112,7 +140,7 @@ function EventRow({ row, expanded, onToggle, onOpenConversation }: {
   onToggle: () => void
   onOpenConversation: (sessionId: string) => void
 }) {
-  const tone = statusClass(row.kind === 'report' ? 'REVIEW' : row.kind === 'delegation' ? 'RUNNING' : 'muted')
+  const tone = row.kind === 'approval' ? statusClass('BLOCKED') : statusClass(row.kind === 'report' ? 'REVIEW' : row.kind === 'delegation' ? 'RUNNING' : 'muted')
   return (
     <li className={`fleet-event-row ${expanded ? 'expanded' : ''}`}>
       <button className="fleet-event-line" onClick={onToggle} aria-expanded={expanded}>

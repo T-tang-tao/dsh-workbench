@@ -8,6 +8,16 @@ import type { FleetForest, FleetLane, FleetProps, FleetTimelineItem } from './fl
 import { LANE_HEIGHT, POINT_PITCH, TASK_LANE_HEIGHT, buildFleetTimeline, fleetDetail, stableTaskNo } from './fleetForest.ts'
 import { clock } from '../labels.ts'
 import { clip } from '../fold.ts'
+import { timelinePointOf, timelineRange } from '../collab.ts'
+
+/** 渲染级契约：浮层显示未截断全文。 */
+export function TimelinePointPopover({ at, label, text }: { at: string; label: string; text: string }) {
+  return <span className="fleet-point-popover" role="status">
+    <strong>{Number.isFinite(Date.parse(at)) ? clock(at) : '时间缺失'}</strong>
+    <span>{label}</span>
+    <span>{text}</span>
+  </span>
+}
 
 interface TimelineProps extends FleetProps {
   forest?: FleetForest
@@ -20,6 +30,7 @@ export function PulseTimeline({ task, store, selectedNodeId, onFocus, forest }: 
   const [laneQuery, setLaneQuery] = useState('')
   const [taskFilter, setTaskFilter] = useState<string | null>(null)
   const [order, setOrder] = useState<'latest' | 'earliest'>('latest')
+  const [openPoint, setOpenPoint] = useState<string | null>(null)
 
   const focusedLane = selectedNodeId
     ? lanes.find(lane => lane.laneId === selectedNodeId || lane.laneId.startsWith(`${selectedNodeId}#`))
@@ -34,7 +45,9 @@ export function PulseTimeline({ task, store, selectedNodeId, onFocus, forest }: 
     return [...set]
   }, [lanes])
 
-  const pointOf = (item: FleetTimelineItem, index: number): React.CSSProperties => ({ left: index * POINT_PITCH })
+  const allItems = visible.flatMap(lane => lane.items)
+  const range = timelineRange(allItems)
+  const trackWidth = Math.max(allItems.length * 24, 600)
 
   return (
     <section className="fleet-section fleet-timeline" aria-label="跨 Agent 协作时间线">
@@ -86,7 +99,10 @@ export function PulseTimeline({ task, store, selectedNodeId, onFocus, forest }: 
             taskFilter={taskFilter}
             selected={selectedNodeId === lane.laneId}
             onFocus={onFocus}
-            pointOf={pointOf}
+            range={range}
+            trackWidth={trackWidth}
+            openPoint={openPoint}
+            onTogglePoint={id => setOpenPoint(current => current === id ? null : id)}
           />
         ))}
       </div>
@@ -97,13 +113,16 @@ export function PulseTimeline({ task, store, selectedNodeId, onFocus, forest }: 
   )
 }
 
-function Lane({ lane, order, taskFilter, selected, onFocus, pointOf }: {
+function Lane({ lane, order, taskFilter, selected, onFocus, range, trackWidth, openPoint, onTogglePoint }: {
   lane: FleetLane
   order: 'latest' | 'earliest'
   taskFilter: string | null
   selected: boolean
   onFocus: (id: string | null) => void
-  pointOf: (item: FleetTimelineItem, index: number) => React.CSSProperties
+  range: ReturnType<typeof timelineRange>
+  trackWidth: number
+  openPoint: string | null
+  onTogglePoint: (id: string) => void
 }) {
   const items = useMemo(() => {
     const list = taskFilter ? lane.items.filter(item => item.taskId === taskFilter) : lane.items
@@ -116,17 +135,24 @@ function Lane({ lane, order, taskFilter, selected, onFocus, pointOf }: {
         <span className="fleet-lane-meta">{lane.model || '—'} · {lane.items.length} 条</span>
       </button>
       <div className="fleet-lane-track">
-        <div className="fleet-lane-track-inner" style={{ width: Math.max(items.length * POINT_PITCH, POINT_PITCH) }}>
-          {items.map((item, index) => (
-            <span
-              key={item.id}
-              className={`fleet-point fleet-point-${item.kind} fleet-point-${item.tone}`}
-              style={pointOf(item, index)}
-              title={`${clock(item.at)} · ${item.label} · ${item.text}`}
-            >
-              {GLYPH[item.kind]}
+        <div className="fleet-lane-track-inner" style={{ width: Math.max(trackWidth, items.length * POINT_PITCH) }}>
+          {(() => { let previousLeft: number | undefined; return items.map((item, index) => {
+            const width = Math.max(trackWidth, items.length * POINT_PITCH)
+            const style = timelinePointOf(item, range, width, index, 4, previousLeft)
+            previousLeft = Number(style.left)
+            return <span key={item.id} className="fleet-point-wrap" style={style}>
+              <button
+                type="button"
+                className={`fleet-point fleet-point-${item.kind} fleet-point-${item.tone}`}
+                title={`${Number.isFinite(Date.parse(item.at)) ? clock(item.at) : '时间缺失'} · ${item.label} · ${item.text}`}
+                aria-expanded={openPoint === item.id}
+                onClick={() => onTogglePoint(item.id)}
+              >
+                {GLYPH[item.kind]}
+              </button>
+              {openPoint === item.id && <TimelinePointPopover at={item.at} label={item.label} text={item.full ?? item.text} />}
             </span>
-          ))}
+          }); })()}
           {items.length === 0 && <span className="sa-muted fleet-lane-empty">安静泳道</span>}
         </div>
       </div>

@@ -29,6 +29,7 @@ audience: 维护者与 AI coding agents
 |---|---|---|
 | Workbench 业务规则、状态机、校验与页面行为 | [Workbench 规格](modules/workbench.md) 与 [驾驶舱域规格](modules/workbench-cockpit.md) | 改行为先改规格，再改代码；其他文档只引用 |
 | SuperAgent 任务编排、Ticket 状态、Worker、评估与治理 | [SuperAgent 规格](modules/superagent.md) | 单插件内业务模块行为以本规格为准 |
+| 协作可视化 REQ-003~008 的客户端投影契约 | [协作可视化工程规格](modules/collab-visualization.md) | 只写投影函数/组件/数据源；行为与 AC 引用需求正文 |
 | 代码结构与依赖边界 | [工程架构](architecture.md) | 只做代码导航，不复制业务规则 |
 | 数据载体、字段契约与读写协议 | [数据模型](data-model.md) | 只定义存储分层与接口契约；业务规则、状态机与校验口径仍引用模块规格 |
 | Agent 提示词的分层、验收契约与长度预算（跨模块：Workbench 与 SuperAgent 共用） | [提示词契约](prompt-contract.md) | 只定义提示词结构与可测性；业务规则引用模块规格，判定口径以 `eval.ts` 为准 |
