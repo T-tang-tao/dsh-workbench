@@ -8,7 +8,7 @@ status: active
 
 # SuperAgent 智能任务编排
 
-> 本文是 DSH Workbench 单插件内 SuperAgent 业务模块的行为与边界规格。项目、需求、方案、测试和证据的权威来源仍是[开发工作台](workbench.md)；两者关系以本文第 2 节和 `workbench.md` 的「独立 SuperAgent 编排边界」为准。实现状态以[实施进度](../implementation-progress.md)中的证据为准，不能从规格文本推断功能已验收。
+> 本文是 DSH Workbench 单插件内 SuperAgent 业务模块的行为与边界规格。项目、需求、方案、测试和证据的权威来源仍是[开发工作台](workbench.md)；两者关系以本文第 2 节和 `workbench.md` 的「独立 SuperAgent 编排边界」为准。看板与驾驶舱的协作可视化客户端投影另见[协作可视化工程规格](collab-visualization.md)。实现状态以[实施进度](../implementation-progress.md)中的证据为准，不能从规格文本推断功能已验收。
 
 ## 1. 定位
 

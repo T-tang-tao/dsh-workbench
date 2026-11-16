@@ -106,6 +106,15 @@ export interface SuperagentTaskCard {
 export interface SuperagentProjectService {
   list(projectId: string): Promise<SuperagentTaskCard[]>
   open(projectId: string, ticketId: string): Promise<void>
+  /** REQ-006：只读等待态投影；驾驶舱同周期拉取，失败时由调用方显示失败态。 */
+  workflow?(projectId: string): Promise<{
+    ticketId: string
+    projectId: string
+    title: string
+    waitingOn?: string
+    pendingApprovals: number
+    updatedAt: string
+  }[]>
 }
 export const DEFAULT_AGENT_PRESET: AgentPreset = 'dev-workbench'
 const MODE_LABELS: Record<RequirementMode, string> = {

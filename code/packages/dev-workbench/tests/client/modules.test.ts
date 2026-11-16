@@ -136,7 +136,9 @@ describe('test engineer module content', () => {
     expect(TODO_SECTION.defect).toBe('defects')
     expect(TODO_VIEW.defect).toBe('defects')
     expect(TODO_VIEW.cases).toBe('functional')
-    expect(Object.keys(TODO_SECTION).sort()).toEqual(['cases', 'defect', 'feedback', 'proposal'])
+    expect(TODO_SECTION.ticket).toBe('cockpit')
+    expect(TODO_VIEW.ticket).toBe('cockpit')
+    expect(Object.keys(TODO_SECTION).sort()).toEqual(['cases', 'defect', 'feedback', 'proposal', 'ticket'])
   })
   it('reveals the exact cockpit todo record through the existing search filter', async () => {
     // 驾驶舱下钻把稳定 ID 写进来源页已有的 query；列表只在「搜索词 === 记录 ID」时定位目标行，

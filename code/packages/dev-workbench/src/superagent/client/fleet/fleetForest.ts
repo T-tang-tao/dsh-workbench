@@ -362,6 +362,8 @@ export interface FleetTimelineItem {
   kind: TimelineKind
   label: string
   text: string
+  /** 未截断正文，供触屏浮层显示全文。 */
+  full?: string
   tone: string
   taskId: string
 }
@@ -402,27 +404,27 @@ export function buildFleetTimeline(task: TaskWorkflow, detail?: TicketDetailView
     if (!lane) return
     lane.items.push({
       id: item.id, laneId: lane.laneId, at: item.at, kind: item.kind, label: item.label,
-      text: item.text, tone: item.tone, taskId: item.taskId,
+      text: item.text, full: item.full ?? item.text, tone: item.tone, taskId: item.taskId,
     })
   }
 
   for (const event of detail?.events ?? []) {
     push({ id: `e-${event.eventId}`, at: event.at, kind: 'event', label: event.type,
-      text: clip(event.message, 160), tone: 'muted', taskId: task.ticket.ticketId })
+      text: clip(event.message, 160), full: event.message, tone: 'muted', taskId: task.ticket.ticketId })
   }
   for (const message of detail?.messages ?? []) {
     push({ id: `m-${message.messageId}`, at: message.createdAt, kind: 'message', label: message.form,
-      text: clip(message.summary, 160), tone: 'active', taskId: task.ticket.ticketId, assignmentId: message.assignmentId })
+      text: clip(message.summary, 160), full: message.summary, tone: 'active', taskId: task.ticket.ticketId, assignmentId: message.assignmentId })
   }
   for (const report of detail?.reports ?? []) {
     push({ id: `r-${report.reportId}`, at: report.createdAt, kind: 'report', label: report.state,
-      text: clip(report.summary, 160),
+      text: clip(report.summary, 160), full: report.summary,
       tone: statusClass(report.state === 'ready' ? 'REVIEW' : report.state === 'failed' ? 'FAILED' : 'PASSED'),
       taskId: task.ticket.ticketId, assignmentId: report.assignmentId })
   }
   for (const approval of detail?.approvals ?? []) {
     push({ id: `a-${approval.approvalId}`, at: approval.createdAt, kind: 'approval', label: approval.operation,
-      text: clip(`${approval.tool} · ${approval.reason}`, 160), tone: statusClass(approval.status),
+      text: clip(`${approval.tool} · ${approval.reason}`, 160), full: `${approval.tool} · ${approval.reason}`, tone: statusClass(approval.status),
       taskId: task.ticket.ticketId, assignmentId: approval.assignmentId })
   }
   for (const edge of task.edges) {
@@ -446,7 +448,7 @@ export function buildFleetTimeline(task: TaskWorkflow, detail?: TicketDetailView
 
 /* ---------- §10 事件检查流 ---------- */
 
-export type FleetEventKind = 'message' | 'report' | 'delegation'
+export type FleetEventKind = 'message' | 'report' | 'delegation' | 'approval'
 
 /** 事件行的结构化归属：供聚焦匹配用，不再靠正文包含 ID 猜关联（报告 F1）。 */
 export interface FleetEventRefs {
@@ -508,7 +510,7 @@ export function buildFleetEvents(task: TaskWorkflow, detail?: TicketDetailView):
     }),
   })
   for (const approval of detail?.approvals ?? []) rows.push({
-    id: `a-${approval.approvalId}`, at: approval.createdAt, kind: 'delegation', typeLabel: `审批 · ${approval.status}`,
+    id: `a-${approval.approvalId}`, at: approval.createdAt, kind: 'approval', typeLabel: `审批 · ${approval.status}`,
     text: clip(`${approval.tool} · ${approval.reason}`, 160), full: `${approval.tool} · ${approval.reason}`,
     sessionId: approval.sessionId,
     refs: compactRefs({

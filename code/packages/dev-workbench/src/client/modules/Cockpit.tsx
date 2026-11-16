@@ -3,16 +3,37 @@ import { Bot, Gauge, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'l
 import type { AssetSummary, CockpitProjectRow, CockpitSummary, CockpitTodo, TaskView } from '../../shared/api.js'
 import type { SectionId } from '../navigation.js'
 import { Badge, Empty, Loading, Metric, Priority, Status, statusTone, type ModuleProps, type Tone } from '../ui.js'
+import { pendingTodos, TICKET_TODO_SOURCE } from './collab.js'
 
 /** 运行中的任务状态。 */
 const ACTIVE = new Set(['queued', 'starting', 'running', 'cancelling'])
 /** 待办来源对应的子页。 */
-export const TODO_SECTION: Record<string, SectionId> = { feedback: 'feedback', defect: 'defects', proposal: 'proposals', cases: 'cases' }
+export const TODO_SECTION: Record<string, SectionId> = { feedback: 'feedback', defect: 'defects', proposal: 'proposals', cases: 'cases', ticket: 'cockpit' }
 /** 待办来源对应的列表视图。 */
-export const TODO_VIEW: Record<string, string> = { feedback: 'feedback', defect: 'defects', proposal: 'proposals', cases: 'functional' }
+export const TODO_VIEW: Record<string, string> = { feedback: 'feedback', defect: 'defects', proposal: 'proposals', cases: 'functional', ticket: 'cockpit' }
 const TODO_STATUS: Record<string, string> = { pending: '待处理', open: '待处理', new: '新建', reopened: '重新打开', draft: '草稿', accepted: '已采纳', 'in-progress': '处理中', confirmed: '已确认' }
 
 function todoStatus(value: string): string { return TODO_STATUS[value.trim().toLowerCase()] || value || '未知状态' }
+
+/** REQ-006：去处理的可测交互与禁用态渲染契约。 */
+export async function openTicketTodo(todo: CockpitTodo, deps: {
+  accessible: (projectId: string) => boolean
+  selectProject: (projectId: string) => Promise<unknown>
+  open: (projectId: string, ticketId: string) => Promise<void>
+  fail: (message: string) => void
+}): Promise<void> {
+  if (!deps.accessible(todo.projectId)) { deps.fail('该任务所属项目当前不可访问，可能已被移除或超出权限范围。'); return }
+  await deps.selectProject(todo.projectId)
+  await deps.open(todo.projectId, todo.id)
+}
+
+export function TicketTodoButton({ todo, accessible, onOpen }: {
+  todo: CockpitTodo
+  accessible: boolean
+  onOpen: () => void
+}) {
+  return <button disabled={!accessible} aria-label={`处理：${todo.title || todo.id}`} onClick={onOpen}>去处理</button>
+}
 
 /** 来源缺失时显示「暂不可用」。 */
 function Unknown({ title }: { title?: string }) { return <span className="twb-muted" title={title}>暂不可用</span> }
@@ -65,8 +86,7 @@ export function writeRole(role: Role): void {
 export function todosForRole(todos: readonly CockpitTodo[], role: Role): readonly CockpitTodo[] {
   if (role === 'all') return todos
   const sources = ROLE_SOURCES[role]
-  if (!sources.length) return []
-  return todos.filter(todo => sources.includes(todo.source))
+  return todos.filter(todo => String(todo.source) === TICKET_TODO_SOURCE || sources.includes(todo.source))
 }
 
 /** 「我负责的」三张卡的取值口径：没有独立台账的指标不回退到别的角色数据。 */
@@ -100,7 +120,7 @@ function roleMetrics(summary: CockpitSummary | undefined, role: Role): { label: 
 }
 
 /** 我的工作：先回答「现在要做什么」，再给正在跑的任务与角色指标。 */
-function MyWork({ store, state, navigate }: Pick<ModuleProps, 'store' | 'state' | 'navigate'>) {
+function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' | 'state' | 'navigate' | 'services'>) {
   const [role, setRole] = useState<Role>(readRole)
   useEffect(() => { if (!store.getSnapshot().cockpit) void store.loadCockpit() }, [store])
   useEffect(() => { if (!store.getSnapshot().tasks) void store.loadTasks() }, [store])
@@ -110,8 +130,29 @@ function MyWork({ store, state, navigate }: Pick<ModuleProps, 'store' | 'state' 
   const tasks = state.tasks
   const loading = state.loading.includes('cockpit')
   const taskLoading = state.loading.includes('tasks')
+  const [ticketInputs, setTicketInputs] = useState<import('./collab.js').PendingTicketInput[]>([])
+  const [ticketError, setTicketError] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
   const accessible = (projectId: string): boolean => !!state.workspace?.projects.some(project => project.id === projectId)
-  const mine = useMemo(() => todosForRole(cockpit?.todos || [], role), [cockpit, role])
+  const superagentProjects = services?.superagentProject
+  useEffect(() => {
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') setNow(Date.now()) }, 60000)
+    return () => window.clearInterval(timer)
+  }, [])
+  useEffect(() => {
+    if (!superagentProjects?.workflow || !cockpit) return
+    let cancelled = false
+    void Promise.all(projects.map(project => superagentProjects.workflow!(project.id)))
+      .then(groups => {
+        if (cancelled) return
+        setTicketInputs(groups.flat())
+        setTicketError(false)
+      })
+      .catch(() => { if (!cancelled) { setTicketError(true); setTicketInputs([]) } })
+    return () => { cancelled = true }
+  }, [cockpit?.generatedAt, projects.map(project => project.id).join('|'), superagentProjects])
+  const ticketTodos = useMemo(() => pendingTodos(ticketInputs, now, id => projects.find(project => project.id === id)?.name || id), [ticketInputs, now, projects])
+  const mine = useMemo(() => [...todosForRole(cockpit?.todos || [], role), ...ticketTodos], [cockpit, role, ticketTodos])
   // 首页只给最靠前的五条：再多就变成第二张台账表，用户又要在列表里找重点。
   const waiting = mine.slice(0, 5)
   const running = (tasks || []).filter(task => ACTIVE.has(task.status)).slice(0, 5)
@@ -119,6 +160,16 @@ function MyWork({ store, state, navigate }: Pick<ModuleProps, 'store' | 'state' 
 
   /** 打开待办对应的来源记录：先切项目，再用来源页已有的搜索/筛选定位到这一条。 */
   const openTodo = (todo: CockpitTodo): void => {
+    if (String(todo.source) === TICKET_TODO_SOURCE) {
+      if (!superagentProjects) { store.fail('任务服务暂不可用，无法打开看板。'); return }
+      void openTicketTodo(todo, {
+        accessible,
+        selectProject: id => store.selectProject(id),
+        open: (projectId, ticketId) => superagentProjects.open(projectId, ticketId),
+        fail: message => store.fail(message),
+      })
+      return
+    }
     const section = TODO_SECTION[todo.source]
     const view = TODO_VIEW[todo.source]
     if (!section || !view) { store.fail(`暂不支持从驾驶舱打开来源为「${todo.sourceLabel || todo.source}」的事项。`); return }
@@ -154,6 +205,7 @@ function MyWork({ store, state, navigate }: Pick<ModuleProps, 'store' | 'state' 
       ? <section className="twb-card">{loading ? <Loading label="正在汇总可访问项目…" /> : <Empty title="未能读取全局概览" action={<button onClick={() => { void store.loadCockpit() }}>重试汇总</button>}><p>{state.error ? '读取失败，请重试。' : '请先在项目配置中选择项目数据目录。'}</p></Empty>}</section>
       : <>
         {!!cockpit.errors.length && <div className="twb-alert" role="alert"><strong>部分项目无法读取</strong><span>{cockpit.errors.join('；')}</span><button aria-label="重新汇总" onClick={reload}>重试</button></div>}
+        {ticketError && <div className="twb-alert" role="alert"><strong>任务快照读取失败，待决区暂不可信</strong><button aria-label="重试任务快照" onClick={reload}>重试</button></div>}
         {!!cockpit.warnings.length && <details className="twb-asset-warnings"><summary>概览提示 ({cockpit.warnings.length})</summary>{cockpit.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
         {!!cockpit.ignoredProjectIds.length && <details className="twb-asset-warnings"><summary>已跳过部分无法访问的项目</summary><code>{cockpit.ignoredProjectIds.join('、')}</code></details>}
 
@@ -162,7 +214,7 @@ function MyWork({ store, state, navigate }: Pick<ModuleProps, 'store' | 'state' 
             <div><h2><TriangleAlert size={18} />等我决定 ({mine.length})</h2></div>
             <div className="twb-flags"><span className="twb-muted">数据更新 {cockpit.generatedAt}</span><button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button></div>
           </div>
-          {role === 'delivery'
+          {role === 'delivery' && !ticketTodos.length
             ? <Empty title="交付角色没有独立待办来源" action={<button onClick={() => navigate('projects')}>看项目总览的风险</button>}><p>上线前要看的未关闭缺陷与高风险未覆盖在「项目总览」的风险列；代码变更在「交付」域。</p></Empty>
             : !mine.length
               ? <Empty title={role === 'all' ? '目前没有待处理事项' : `没有属于「${ROLE_LABELS[role]}」的待处理事项`}><p>当前没有需要处理的 Issues、缺陷、方案或待评审用例。</p></Empty>
@@ -172,7 +224,9 @@ function MyWork({ store, state, navigate }: Pick<ModuleProps, 'store' | 'state' 
                     <div className="twb-action-title"><button className="twb-link" onClick={() => openTodo(todo)}>{todo.title || '未命名事项'}</button><Badge tone="gray">{todo.sourceLabel || todo.source}</Badge>{todo.priority ? <Priority value={todo.priority} /> : null}</div>
                     <div className="twb-action-meta"><span>{projectName(todo.projectId)}</span>{todo.module && <span>{todo.module}</span>}<span><Badge tone={statusTone(todo.status)}>{todoStatus(todo.status)}</Badge></span>{todo.at && <span className="twb-source">{todo.atLabel ? `${todo.atLabel} ` : ''}{todo.at}</span>}</div>
                   </div>
-                  <button disabled={!accessible(todo.projectId)} aria-label={`处理：${todo.title || todo.id}`} onClick={() => openTodo(todo)}>去处理</button>
+                  {String(todo.source) === TICKET_TODO_SOURCE
+                    ? <TicketTodoButton todo={todo} accessible={accessible(todo.projectId)} onOpen={() => openTodo(todo)} />
+                    : <button disabled={!accessible(todo.projectId)} aria-label={`处理：${todo.title || todo.id}`} onClick={() => openTodo(todo)}>去处理</button>}
                 </li>)}</ul>
                 {mine.length > waiting.length && <p className="twb-hint">{role === 'all' ? `还有 ${mine.length - waiting.length} 条。按来源到对应工作域查看全部。` : `还有 ${mine.length - waiting.length} 条。切到「${ROLE_LABELS[role]}」对应的工作域查看全部。`}</p>}
               </>}

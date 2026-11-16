@@ -1,5 +1,5 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { TicketView } from '../shared/api.ts'
+import type { ProjectWorkflow, TicketView } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
 import { enterProject, type SuperagentServices } from './session.ts'
 
@@ -25,11 +25,23 @@ const OPEN_STATUSES = new Set(['READY', 'ASSIGNED', 'IN_PROGRESS', 'REVIEW', 'BL
 
 export interface SuperagentProjectApi {
   tickets(projectId: string): Promise<RemoteResult<TicketView[]>>
+  workflow(projectId: string): Promise<RemoteResult<ProjectWorkflow>>
+}
+
+/** REQ-006：驾驶舱同周期只取等待态投影，不把整张工作流快照搬过去。 */
+export interface PendingTicketCard {
+  ticketId: string
+  projectId: string
+  title: string
+  waitingOn?: string
+  pendingApprovals: number
+  updatedAt: string
 }
 
 export interface SuperagentProjectService {
   list(projectId: string): Promise<ProjectTaskCard[]>
   open(projectId: string, ticketId: string): Promise<void>
+  workflow(projectId: string): Promise<PendingTicketCard[]>
 }
 
 export function isTaskOpen(ticket: Pick<TicketView, 'status'>): boolean {
@@ -72,6 +84,18 @@ export function createProjectService(
       // project's orchestrator conversation plus the right-hand workflow board.
       await enterProject(store, services, projectId)
       await store.select(ticketId)
+    },
+    async workflow(projectId: string): Promise<PendingTicketCard[]> {
+      const result = await api.workflow(projectId)
+      if (!result.ok) throw new Error(result.error.message)
+      return result.value.tasks.map(task => ({
+        ticketId: task.ticket.ticketId,
+        projectId: task.ticket.projectId,
+        title: task.ticket.title,
+        waitingOn: task.ticket.waitingOn,
+        pendingApprovals: task.pendingApprovals,
+        updatedAt: task.ticket.updatedAt,
+      }))
     },
   }
 }

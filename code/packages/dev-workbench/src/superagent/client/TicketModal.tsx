@@ -1,10 +1,11 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import type {
   ApprovalView, AssignmentView, DeliverableView, EvalView, EventView, MandateView, PolicyView, ReportView, ReviewView,
-  TicketDetailView, TicketView,
+  StageName, TicketDetailView, TicketView,
 } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
 import type { SuperagentServices } from './session.ts'
+import { isStepBlocked, planRoleOf, stageIndex, topologicalPlan } from './collab.ts'
 import {
   CATEGORY_LABEL, COVERAGE_LABEL, PLAN_ROLE_LABEL, PLAN_STATUS_LABEL, REPORT_LABEL, REVIEW_RESULT_LABEL, REVIEW_TARGET_LABEL,
   SEVERITY_LABEL, STAGE_LABEL, STATUS_LABEL, ctaLabelForKind, statusClass, time,
@@ -291,27 +292,45 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
   )
 }
 
-/**
- * 计划步骤：默认只列当前阶段的步骤——用户关心的是「这一步在干什么、谁在干、干完没」。
- * 当前阶段还没排计划时退回全量计划，避免空块。
- */
-function PlanSteps({ ticket }: { ticket: TicketView }) {
-  const scoped = ticket.plan.filter(step => step.stage === ticket.stage)
-  const steps = scoped.length > 0 ? scoped : ticket.plan
-  if (steps.length === 0) return null
+/** REQ-004：全量计划按拓扑序展示，未来阶段未开始、过去阶段保留真实状态。 */
+export function PlanSteps({ ticket }: { ticket: TicketView }) {
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const steps = topologicalPlan(ticket.plan)
+  if (steps.length === 0) return (
+    <section className="sa-block">
+      <h3>计划步骤 <span className="sa-meta">全量计划 · 拓扑序</span></h3>
+      <ol className="sa-plan">
+        {(Object.keys(STAGE_LABEL) as StageName[]).map(stage => (
+          <li key={stage} className="sa-stage" data-stage={stage}>{STAGE_LABEL[stage]}：本阶段无计划步骤</li>
+        ))}
+      </ol>
+    </section>
+  )
+  const byId = new Map(ticket.plan.map(step => [step.id, step]))
+  const current = stageIndex(ticket.stage)
   return (
     <section className="sa-block">
-      <h3>计划步骤 <span className="sa-meta">{scoped.length > 0 ? `${STAGE_LABEL[ticket.stage]}阶段` : '全量计划'}</span></h3>
+      <h3>计划步骤 <span className="sa-meta">全量计划 · 拓扑序</span></h3>
       <ol className="sa-plan">
         {steps.map(step => {
-          const status = step.status ?? 'PENDING'
+          const status = stageIndex(step.stage) > current ? 'PENDING' : step.status ?? 'PENDING'
+          const blocked = isStepBlocked(step, byId)
+          const role = planRoleOf(step)
           return (
             <li key={step.id} className={`sa-stage ${statusClass(status)} ${step.id === ticket.activeStepId ? 'current' : ''}`}>
-              <strong>{step.title}</strong>
+              <button className="sa-link" onClick={() => setExpanded(expanded === step.id ? null : step.id)} aria-expanded={expanded === step.id}>
+                <strong data-plan-shape={role}>{step.title}</strong>
+              </button>
               <span className="sa-meta">
-                {PLAN_ROLE_LABEL[step.role ?? 'execute']} · {PLAN_STATUS_LABEL[status] ?? status}
-                {step.id === ticket.activeStepId ? ' · 当前' : ''}
+                {PLAN_ROLE_LABEL[role]} · {PLAN_STATUS_LABEL[status] ?? status}
+                {blocked ? ' · 阻塞' : ''}{step.id === ticket.activeStepId ? ' · 当前' : ''}
               </span>
+              {expanded === step.id && (
+                <div className="sa-plan-detail">
+                  <p>{step.instruction}</p>
+                  <p className="sa-meta">审核对象：{step.reviewTarget ?? (step.stage === 'requirements' ? 'requirement' : 'code')}</p>
+                </div>
+              )}
             </li>
           )
         })}

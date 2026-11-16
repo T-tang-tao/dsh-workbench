@@ -13,7 +13,7 @@ import {
 } from './labels.ts'
 import { activeNodes, buildStageRail, isTerminalTaskStatus, recentItems, taskCardView, visibleTaskGroups, type StageSegment } from './model.ts'
 import { clip } from './fold.ts'
-import { buildFleetForest } from './fleet/fleetForest.ts'
+import { buildFleetForest, fleetDetail } from './fleet/fleetForest.ts'
 import { buildFleetFocus } from './fleet/focus.ts'
 import { AgentGraph } from './fleet/AgentGraph.tsx'
 import { AgentTeam } from './fleet/AgentTeam.tsx'
@@ -21,6 +21,8 @@ import { PulseEvents } from './fleet/PulseEvents.tsx'
 import { PulseHeader } from './fleet/PulseHeader.tsx'
 import { PulseTasks } from './fleet/PulseTasks.tsx'
 import { PulseTimeline } from './fleet/PulseTimeline.tsx'
+import { timelineDefaultOpen } from './collab.ts'
+import { DeliveryCards, NarrativeBar } from './collabView.tsx'
 
 /** Right-side SuperAgent workspace: task list, current workflow and live context. */
 export function SuperagentBoard({ store, services, sessionId }: {
@@ -78,6 +80,11 @@ export function SuperagentBoard({ store, services, sessionId }: {
   useEffect(() => {
     setSelectedNodeId(null)
   }, [activeTicketId, snap.projectId])
+
+  // REQ-008：泳道默认开合由任务规模决定，切任务时重置；之后由用户手动控制。
+  useEffect(() => {
+    setTimelineOpen(task ? timelineDefaultOpen(task.stats) : false)
+  }, [activeTicketId])
 
   if (!project) {
     return (
@@ -301,8 +308,19 @@ export function SuperagentBoard({ store, services, sessionId }: {
                 />
               </section>
 
+              {/* REQ-003：三时态叙事条，点行落到对应取证视图。 */}
+              <NarrativeBar
+                task={task}
+                onOpenPlan={() => setModal(task.ticket.ticketId)}
+                onOpenSession={() => openExecution(task)}
+                onOpenDelivery={() => setModal(task.ticket.ticketId)}
+              />
+
               {/* 单一紧凑看板：一行摘要条，无双视图切换。 */}
               {forest && fleetProps && <PulseHeader {...fleetProps} forest={forest} />}
+
+              {/* REQ-005：PASSED 阶段交付卡，Ticket 级验收覆盖与阶段审核结论分列。 */}
+              <DeliveryCards task={task} detail={fleetDetail(store)} />
 
               <section className="sa-trace">
                 <header className="sa-section-head">
