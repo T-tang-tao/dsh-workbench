@@ -1,5 +1,7 @@
 import React from 'react'
 import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { WorkbenchStore } from '../../src/client/store.js'
@@ -19,7 +21,7 @@ import { ProjectInitPanel } from '../../src/client/modules/ProjectInitPanel.js'
 import { ProjectConfig } from '../../src/client/modules/ProjectConfig.js'
 import { domains, domainDefinition, legacyPanels, legacyTarget, needsEnvironment, needsProject, sectionDefinition, sidebarDomains } from '../../src/client/navigation.js'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { WorkbenchConfig } from '../../src/client/modules/ConnectionSettings.js'
+import { firstRunSetupSeen, markFirstRunSetupSeen, type WorkbenchConfig } from '../../src/client/modules/ConnectionSettings.js'
 import type { AgentServices } from '../../src/client/agent.js'
 import type { DomainId } from '../../src/client/navigation.js'
 import { ANCHOR_HIGHLIGHT_MS, isAnchorTarget, type ModuleProps } from '../../src/client/ui.js'
@@ -166,6 +168,30 @@ describe('test engineer module content', () => {
     expect(overview).toContain('项目总览')
     expect(overview).toContain('全局指标')
     expect(overview).toContain('进入项目')
+  })
+  it('prompts for the project data root on first open and stops prompting once acknowledged', async () => {
+    const values = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, String(value)) },
+      removeItem: (key: string) => { values.delete(key) },
+    })
+    try {
+      const root = join(homedir(), '.dsh', 'dsh-workbench', 'project')
+      const store = new WorkbenchStore({
+        workspace: () => ok({ configured: false, workspaceRoot: root, pythonExecutable: 'python', runtimeRoot: 'runtime', message: '', projects: [] }),
+      } as unknown as WorkbenchRemote)
+      await store.loadWorkspace()
+      const render = () => renderToStaticMarkup(React.createElement(Workbench, { store, domain: 'cockpit', navigate: () => {}, form: fakeForm({ workspaceRoot: root, pythonExecutable: 'python' }), agentServices: {} as AgentServices }))
+      const first = render()
+      expect(first).toContain('首次使用：设置项目数据与 Python 解释器')
+      expect(first).toContain('项目数据目录')
+      expect(first).toContain('Python 解释器')
+      expect(first).toContain(root)
+      expect(firstRunSetupSeen()).toBe(false)
+      markFirstRunSetupSeen()
+      expect(render()).not.toContain('首次使用：设置项目数据与 Python 解释器')
+    } finally { vi.unstubAllGlobals() }
   })
   it('keeps the cockpit panel mounted when the overview scope switches the current project', () => {
     // COCKPIT-002：切换总览范围会调用 selectProject；若面板 ErrorBoundary 的 key 仍带 projectId 与

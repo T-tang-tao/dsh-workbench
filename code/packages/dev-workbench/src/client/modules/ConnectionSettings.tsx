@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useState, useSyncExternalStore } from 'react'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
+import { Settings2 } from 'lucide-react'
 import { errorText } from '../api.js'
+import { useDialogFocus } from '../ui.js'
 
 /** 宿主级插件配置：资产工作区与 Python 解释器。 */
 export interface WorkbenchConfig { workspaceRoot: string; pythonExecutable: string }
@@ -26,8 +28,8 @@ export function ConnectionSettings({ form, resolvedRoot, onSaved, probe }: {
   // 服务端渲染也使用同一份配置快照。
   const state = useSyncExternalStore(listener => form.subscribe(listener), () => form.getSnapshot(), () => form.getSnapshot())
   const fieldId = useId()
-  const [workspaceRoot, setRoot] = useState('')
-  const [pythonExecutable, setPython] = useState('python')
+  const [workspaceRoot, setRoot] = useState(state.value?.workspaceRoot ?? '')
+  const [pythonExecutable, setPython] = useState(state.value?.pythonExecutable ?? 'python')
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error' | 'warning'; message: string }>()
   const [saving, setSaving] = useState(false)
   useEffect(() => {
@@ -73,4 +75,32 @@ export function ConnectionSettings({ form, resolvedRoot, onSaved, probe }: {
     </footer>
     {feedback && <p className={`twb-settings-feedback twb-${feedback.kind}`} role={feedback.kind === 'error' ? 'alert' : 'status'}>{feedback.message}</p>}
   </form>
+}
+
+/** 首次打开只问一次：用户确认或选择稍后配置后不再自动弹出。 */
+const FIRST_RUN_KEY = 'dsh.workbench.connection-setup.v1'
+
+export function firstRunSetupSeen(): boolean {
+  try { return globalThis.localStorage?.getItem(FIRST_RUN_KEY) === '1' } catch { return false }
+}
+
+export function markFirstRunSetupSeen(): void {
+  try { globalThis.localStorage?.setItem(FIRST_RUN_KEY, '1') } catch { /* 隐私模式或不提供 localStorage 时退化为本次会话内不弹 */ }
+}
+
+/** 首次打开时的工作区配置弹窗：复用项目配置页的同一份表单与保存校验。 */
+export function FirstRunSetup({ form, resolvedRoot, probe, onDone }: {
+  form: ConfigForm<WorkbenchConfig>
+  resolvedRoot?: string
+  probe?: (command: string) => Promise<string>
+  onDone: () => void
+}) {
+  const element = useDialogFocus<HTMLDivElement>()
+  return <div className="twb-project-backdrop">
+    <div ref={element} tabIndex={-1} className="twb-project-dialog twb-first-run-dialog" role="dialog" aria-modal="true" aria-label="首次设置项目数据与 Python 解释器">
+      <div className="twb-project-heading"><div><h2><Settings2 size={18} />首次使用：设置项目数据与 Python 解释器</h2><p>请输入项目数据目录并确认 Python 解释器。默认值取自当前用户目录下的 <code>.dsh/dsh-workbench/project</code>，保存后工作台即可读取项目资料。</p></div></div>
+      <ConnectionSettings form={form} resolvedRoot={resolvedRoot} probe={probe} onSaved={() => { markFirstRunSetupSeen(); onDone() }} />
+      <footer className="twb-agent-dialog-actions"><span className="twb-muted">之后可在页头「项目配置」里随时修改。</span><button type="button" onClick={() => { markFirstRunSetupSeen(); onDone() }}>稍后配置</button></footer>
+    </div>
+  </div>
 }

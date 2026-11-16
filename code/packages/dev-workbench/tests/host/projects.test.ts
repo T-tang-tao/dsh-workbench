@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { TestWorkbench } from '../../src/host/index.ts'
+import { defaultWorkspaceRoot, TestWorkbench } from '../../src/host/index.ts'
 import { QueryCache } from '../../src/host/query-cache.ts'
 import { ProjectOperations } from '../../src/host/project-operations.ts'
 
@@ -22,6 +23,10 @@ function fixture() {
   return {target,query,manager,config,setRegistered:(value:boolean)=>{registered=value}}
 }
 const removal={workspaceRoot:'C:/workspace',expectedRevision:'one',projectId:'demo'}
+
+it('defaults the workspace root under the current user home instead of the host cwd',()=>{
+  expect(defaultWorkspaceRoot()).toBe(join(homedir(), '.dsh', 'dsh-workbench', 'project'))
+})
 
 it('resolves a relative workspace root against the host process cwd before querying',async()=>{
   const f=fixture()
