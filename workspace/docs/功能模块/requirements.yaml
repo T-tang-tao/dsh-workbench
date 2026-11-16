@@ -31,6 +31,10 @@ modules:
     name: 需求管理
     docs: docs/功能模块/需求管理
     status: draft
+  - module_id: 协作可视化
+    name: 协作可视化
+    docs: docs/功能模块/协作可视化
+    status: draft
 changes:
   - date: '2026-11-10'
     requirement_id: DEV_WORKBENCH-REQ-001
@@ -64,6 +68,54 @@ changes:
     to: draft
     summary: 新建需求 DEV_WORKBENCH-REQ-002（需求管理模块）
     source: 用户 2026-11-10 确认：基线重置后用第二个模块证明「用例锚产品文档条目」这套模型不只在项目管理适用，本条主题由用户定死——已 active 需求正文不允许直接改，改要先发起变更并留下新旧文本与操作人。
+  - date: '2026-11-16'
+    requirement_id: DEV_WORKBENCH-REQ-003
+    actor: agent:dev-workbench
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-003（协作可视化模块，审核修订后登记）
+    source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
+  - date: '2026-11-16'
+    requirement_id: DEV_WORKBENCH-REQ-004
+    actor: agent:dev-workbench
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-004（协作可视化模块，审核修订后登记）
+    source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
+  - date: '2026-11-16'
+    requirement_id: DEV_WORKBENCH-REQ-005
+    actor: agent:dev-workbench
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-005（协作可视化模块，审核修订后登记）
+    source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
+  - date: '2026-11-16'
+    requirement_id: DEV_WORKBENCH-REQ-006
+    actor: agent:dev-workbench
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-006（协作可视化模块，审核修订后登记）
+    source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
+  - date: '2026-11-16'
+    requirement_id: DEV_WORKBENCH-REQ-007
+    actor: agent:dev-workbench
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-007（协作可视化模块，审核修订后登记）
+    source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
+  - date: '2026-11-16'
+    requirement_id: DEV_WORKBENCH-REQ-008
+    actor: agent:dev-workbench
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-008（协作可视化模块，审核修订后登记）
+    source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
 requirements:
   - requirement_id: DEV_WORKBENCH-REQ-001
     title: 需求评审结论与评审人可追溯
@@ -112,6 +164,164 @@ requirements:
     revision: 1
     updated: '2026-11-10T13:43:38Z'
     updated_by: agent:product
+  - requirement_id: DEV_WORKBENCH-REQ-003
+    title: 任务三时态叙事条
+    module_id: 协作可视化
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
+    description: 看板中栏顶部提供常驻叙事条，用「将做/在做/已做」三行回答任务三个时态，每行可点进对应取证视图。将做取 ticket.plan 中 PENDING 步骤按拓扑序前三条；在做取当前执行者、最近事件与每秒走字的已耗时（800 毫秒文案节流）；已做取最近 PASSED 阶段名、Ticket
+      级验收覆盖与 Ticket 级决策结论并显式标注口径。纯客户端投影，不新增后端接口与持久化数据，不改 nextAction 语义，不替换现有九个区块。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-003-AC-001
+        text: 给定一个 plan 含五条步骤、其中两条 status 为 PASSED、三条为 PENDING 的 Ticket，当打开看板中栏时，则叙事条将做行按拓扑序显示三条 PENDING 步骤的标题与执行角色。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-003-AC-002
+        text: 给定一个 plan 为空数组的 Ticket，当打开看板中栏时，则将做行显示「主控尚未排出计划」且步骤条目数为 0。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-003-AC-003
+        text: 给定一个 stages 中不存在 PASSED 阶段的 Ticket，当打开看板时，则已做行显示「尚无已完成阶段」。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-003-AC-004
+        text: 给定在做行的状态文案在 400 毫秒内连续变化两次，当渲染时，则第一条文案显示满 800 毫秒后才被替换。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-003-AC-005
+        text: 给定存在 PASSED 阶段且 Ticket 级 acceptance 有五条、其中 met 三条，当打开看板时，则已做行显示最近 PASSED 阶段名、覆盖比「3/5」与 Ticket 级决策结论，并显式标注覆盖为 Ticket 级口径。
+        status: draft
+    revision: 1
+    updated: '2026-11-16T13:50:00Z'
+    updated_by: agent:dev-workbench
+  - requirement_id: DEV_WORKBENCH-REQ-004
+    title: 计划前瞻可见与阶段意图轨道
+    module_id: 协作可视化
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
+    description: 阶段轨道每个格子内嵌该阶段全部计划步骤，按 dependsOn 拓扑序排列；role 用四种形状区分、status 用填充区分、未满足依赖显示阻塞标记。PlanSteps 移除按当前阶段过滤：未来阶段步骤以未开始态渲染，过去阶段步骤保留真实状态。role 缺失时客户端按阶段做展示推导（testing→test、delivery→deliver、其余
+      execute），仅渲染不回写，与 host 缺省一律 execute 不同。不改 PlanStep 数据结构与 host 归一化逻辑，不允许在轨道上编辑计划。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-004-AC-001
+        text: 给定一个六阶段 Ticket 当前 stage 为 requirements、plan 含 12 条步骤分布于四个阶段，当展开阶段轨道时，则 12 条步骤全部可见，其中未来阶段的步骤为未开始态、过去阶段已 PASSED 的步骤保留实心填充。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-004-AC-002
+        text: 给定一条步骤的 dependsOn 含一个 status 为 FAILED 的前置步骤，当渲染轨道时，则该步骤带阻塞标记。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-004-AC-003
+        text: 给定一条 role 为 review 的步骤，当渲染时，则其形状为菱形且与 role 为 execute 的圆形步骤可区分。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-004-AC-004
+        text: 给定 plan 为空数组，当展开阶段轨道时，则六个阶段格显示「本阶段无计划步骤」且不报错。
+        status: draft
+    revision: 1
+    updated: '2026-11-16T13:50:00Z'
+    updated_by: agent:dev-workbench
+  - requirement_id: DEV_WORKBENCH-REQ-005
+    title: 阶段交付卡
+    module_id: 协作可视化
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
+    description: 每个 PASSED 阶段一张交付卡，聚合阶段节点的执行者/审核者/耗时/轮次/消息与工具调用数/产出条目，该阶段最近审核结论取 ReviewView.result（NEEDS_FIX 显示「需修复」），汇总审核存在时显示其 coverage 覆盖比。验收覆盖取 Ticket 级 acceptance 三态计数并显式标注「Ticket
+      级」，不伪造阶段级归属。卡片默认折叠一行（阶段名、覆盖比、结论），展开显示全部字段，产出条目可点跳资产详情。取数全部来自已加载 TaskWorkflow 与 TicketDetailView，不新增请求。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-005-AC-001
+        text: 给定一个含两个 PASSED 阶段的 Ticket，当打开看板时，则渲染两张交付卡且按阶段顺序排列。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-005-AC-002
+        text: 给定 Ticket 级 acceptance 有五条、其中 met 三条、unmet 一条、pending 一条，当渲染交付卡时，则覆盖比显示「3/5」、三态计数分别为 3、1、1，且标注为 Ticket 级口径。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-005-AC-003
+        text: 给定一个阶段最近一条审核结论为 NEEDS_FIX，当渲染交付卡时，则卡头结论显示「需修复」并展开显示摘要原文。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-005-AC-004
+        text: 给定折叠态的交付卡，当点击卡头时，则展开显示 artifacts 与 acceptance 全部条目。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-005-AC-005
+        text: 给定 acceptance 为空数组，当渲染交付卡时，则覆盖比显示「0/0」且卡身给出「未填写验收标准」提示。
+        status: draft
+    revision: 1
+    updated: '2026-11-16T13:50:00Z'
+    updated_by: agent:dev-workbench
+  - requirement_id: DEV_WORKBENCH-REQ-006
+    title: 待决事项跨页汇聚与超时提示
+    module_id: 协作可视化
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
+    description: 驾驶舱「等我决定」在台账四类来源外增加 ticket 一类，纳入条件为 waitingOn 属于 start/approval/review/human 或 pendingApprovals 大于 0；worker/queue/none 不纳入。数据通道为驾驶舱每次刷新同步拉取一次任务快照，与汇总同周期；常驻提示条读同一份快照不单独轮询。已等待时长按当前时间减 updatedAt
+      近似计算并标注「按最近更新时间」，超过 24 小时加超时标记。「去处理」先切项目再打开该 Ticket 看板；项目不可访问时禁用并提示。不改 WaitingOn 枚举与审批权限口径，不做批量处理与自动升级。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-006-AC-001
+        text: 给定一个 waitingOn 为 review 的 Ticket，当打开驾驶舱时，则「等我决定」列出该 Ticket 且来源标签为「任务」，点「去处理」后当前项目切到该 Ticket 所属项目并打开其看板视图。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-006-AC-002
+        text: 给定一个 waitingOn 为 worker 的 Ticket，当打开驾驶舱时，则「等我决定」不包含该 Ticket。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-006-AC-003
+        text: 给定一个 updatedAt 距当前时间 30 小时的待决 Ticket，当渲染条目时，则显示已等待「30 小时」（按最近更新时间计）并带超时标记。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-006-AC-004
+        text: 给定一个所属项目已被移除的待决 Ticket，当渲染条目时，则「去处理」按钮为禁用态且给出项目不可访问的原因文案。
+        status: draft
+    revision: 1
+    updated: '2026-11-16T13:50:00Z'
+    updated_by: agent:dev-workbench
+  - requirement_id: DEV_WORKBENCH-REQ-007
+    title: 审批事件在事件流中可筛可辨
+    module_id: 协作可视化
+    priority: P2
+    risk: medium
+    status: draft
+    source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
+    description: 扩展 FleetEventKind 增加 approval，buildFleetEvents 把审批行从 delegation 改归 approval；KIND_FILTERS 在委派后增加「审批」项，计数等于 approval 行数，为 0 时置不可选。approval 行状态色为 warn，与 WARN_STATUS 口径一致。选中审批筛选只显示审批行，页脚计数与行数一致；200 条上限口径不变，委派计数相应减少。不改审批业务流程，不在事件流提供审批动作入口，不改泳道点枚举。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-001
+        text: 给定一个事件流含 3 条 approval 行与 20 条其他行，当渲染筛选条时，则出现「审批 3」筛选项且计数为 3。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-002
+        text: 给定选中「审批」筛选项，当事件流渲染时，则只显示 3 条 approval 行且页脚显示「已筛选 3/23」。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-003
+        text: 给定一条 approval 行，当渲染状态点时，则其色类为 warn 而不是 muted。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-007-AC-004
+        text: 给定一个不含任何 approval 行的事件流，当渲染筛选条时，则「审批」项计数为 0 且为不可选状态。
+        status: draft
+    revision: 1
+    updated: '2026-11-16T13:50:00Z'
+    updated_by: agent:dev-workbench
+  - requirement_id: DEV_WORKBENCH-REQ-008
+    title: 协作泳道时间轴定位与触屏可读
+    module_id: 协作可视化
+    priority: P2
+    risk: medium
+    status: draft
+    source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
+    description: 泳道点横向位置按事件时间在全部可见泳道时间范围内比例定位，不再按序号等距；全部时间相同退化为等距，最小间距 4 像素，超宽启用横向滚动。点击点在点下方展开浮层显示时间、类型与正文全文，title 保留供桌面悬浮，可点区域不小于 24×24 像素。泳道区默认展开条件为 participantAgents 大于 1 或 stagesTotal 大于
+      2；quiet 泳道沿用可见泳道数大于 8 时过滤的现有口径。不改泳道数据来源，不做跨 Ticket 合并与横向缩放。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-008-AC-001
+        text: 给定一条泳道含两个事件、时间相差 1 秒，另一条泳道含两个事件、时间相差 1 小时，当渲染泳道时，则后者的两点横向间距大于前者的两点间距且比值与时间比值一致。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-008-AC-002
+        text: 给定全部可见事件时间戳相同，当渲染时，则点按等距排列且不报错。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-008-AC-003
+        text: 给定在触屏环境（hover:none）点击一个点，当渲染时，则点下方展开浮层并显示时间、类型与正文全文。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-008-AC-004
+        text: 给定一个 stats.participantAgents 为 3 的 Ticket，当首次打开看板时，则泳道区为展开态。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-008-AC-005
+        text: 给定一个 stats.participantAgents 为 1 且 stats.stagesTotal 为 2 的 Ticket，当首次打开看板时，则泳道区为折叠态。
+        status: draft
+    revision: 1
+    updated: '2026-11-16T13:50:00Z'
+    updated_by: agent:dev-workbench
 traceability:
   coverage_statuses:
     - active
