@@ -254,6 +254,12 @@ def _patch_row(
     op: str,
     summary: str = "",
 ) -> dict[str, Any]:
+    if entity == "requirement":
+        raise WriteError(
+            "REQUIREMENT_VERSION_REQUIRED",
+            "需求写入必须使用不可变版本入口，禁止通过通用 patch 修改需求",
+            {"entity": entity, "entityId": entity_id},
+        )
     path = spec.ledger_path(project)
     with write_lock(project):
         replayed = _find_idempotent(

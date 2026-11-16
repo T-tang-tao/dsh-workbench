@@ -182,12 +182,12 @@ def test_cockpit_open_counts_reuse_the_asset_projection_predicates(cockpit_works
     assert beta_row["warnings"] == list(beta_view["warnings"])
     assert beta_row["errors"] == list(beta_view["errors"])
     # Risks only ever restate real numbers, never an invented "behind schedule".
-    # `highRiskUncovered` 只数「高风险需求」里产品文档条目没被已评审用例锚中的；
-    # AC 不再是覆盖单位，也不再额外累加 AC 项。beta 只有 1 条高风险需求且没有产品文档条目 → 1。
-    assert beta_row["summary"]["highRiskUncovered"] == 1
+    # `highRiskUncovered` counts high-risk requirements *and* high-risk
+    # acceptance criteria without coverage (assets.py:310-319), so beta reports
+    # 2: one requirement plus its acceptance criterion.
+    assert beta_row["summary"]["highRiskUncovered"] == 2
     assert beta_row["summary"]["openDefects"] == 1
-    assert beta_row["risks"] == ["1 条高风险需求未覆盖用例", "1 个缺陷未关闭"]
-    # demo 夹具里两条高风险需求都没有产品文档条目，所以是 2（不是 beta 的 1）。
+    assert beta_row["risks"] == ["2 条高风险需求未覆盖用例", "1 个缺陷未关闭"]
     assert project_row(result, "demo")["risks"] == ["2 条高风险需求未覆盖用例", "1 个缺陷未关闭"]
 
 

@@ -181,7 +181,7 @@ describe('product document sync on the baseline stage', () => {
     // 需求没进基线时产品文档不参与判定：先评审需求，再谈文档同步。
     const stage = stageProgress(view({ requirements: [requirement('REQ-1', 'draft')], productDocs: docsView([docModule('auth', 'missing')]) }))
     expect(stage.headline).toBe('需求待评审进入基线')
-    expect(stage.action).toEqual({ label: '评审并启用 1 条需求', page: 'requirements', lifecycle: 'draft' })
+    expect(stage.action).toEqual({ label: '查看版本记录 1 条需求', page: 'requirements', lifecycle: 'draft' })
   })
 })
 

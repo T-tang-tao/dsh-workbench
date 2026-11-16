@@ -21,15 +21,19 @@ describe('requirement duplicate hint', () => {
 })
 describe('requirement task payload', () => {
   const base = { moduleId: '需求编写', intent: '希望按模块统计评审通过率', moduleOptions: ['网关', '需求编写'], existingRequirementIds: ['dev-workbench-REQ-001'] }
-  it('keeps create mode additive and requires a draft plus change record', () => {
+  it('requires a complete immutable draft snapshot with CAS and idempotency', () => {
     const task = requirementTask({ ...base, mode: 'create' })
     expect(task.preset).toBe('requirement-engineer')
     expect(task.mode).toBe('create')
     expect(task.moduleId).toBe('需求编写')
     expect(task.intent).toBe(base.intent)
     const expected = (task.expected || []).join(' ')
-    expect(expected).toContain('status: draft')
-    expect(expected).toContain('changes')
+    expect(expected).toContain('dsh_dev_create_requirement_draft')
+    expect(expected).toContain('完整快照')
+    expect(expected).toContain('expectedRevision')
+    expect(expected).toContain('idempotencyKey')
+    expect(expected).toContain('人工审批')
+    expect(expected).not.toContain('changes 追加一条记录')
     expect(expected).toContain('信息不足时先问关键问题（一轮最多 4 条）')
   })
   it('create mode without a module lets the agent decide the owning module', () => {
@@ -84,7 +88,7 @@ describe('requirement task payload', () => {
   it('preserves feedback identity and requires review before writing', () => {
     const task = requirementTask({ ...base, mode: 'create', feedbackId: 'FB-001' })
     expect(task.feedbackId).toBe('FB-001')
-    expect(task.expected.join(' ')).toContain('用户明确回复「通过」后才新增 status: draft 条目')
+    expect(task.expected.join(' ')).toContain('用户明确回复「通过」后才调用 dsh_dev_create_requirement_draft')
   })
   it('documents the minimum intent length used by the form', () => {
     expect(REQUIREMENT_INTENT_MIN).toBe(10)

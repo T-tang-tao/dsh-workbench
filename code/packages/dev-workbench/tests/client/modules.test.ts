@@ -206,7 +206,7 @@ describe('test engineer module content', () => {
     // 用户反馈「流程不流畅」：概览必须先说清现在停在哪一步、下一步点哪里，而不是只给一堆指标。
     expect(html).toContain('aria-label="当前阶段与下一步"')
     expect(html).toContain('需求待评审进入基线')
-    expect(html).toContain('aria-label="当前阶段下一步：评审并启用 1 条需求"')
+    expect(html).toContain('aria-label="当前阶段下一步：查看版本记录 1 条需求"')
     // 执行之后的阶段在资产快照里没有可信来源，只能标待确认。
     expect(html).toContain('待确认')
     expect(html.split('当前阶段下一步').length - 1).toBe(1)
@@ -309,7 +309,7 @@ describe('test engineer module content', () => {
   })
   it('shows requirement AC gaps, exact links and source without declaring tests passed', async () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(Requirements, props))
-    for (const text of ['REQ-1', 'AC-2', '密码错误时拒绝访问', '用例按产品文档条目锚定', '条目覆盖 0/0', 'requirements/login.yaml', 'login']) expect(html).toContain(text)
+    for (const text of ['REQ-1', 'AC-2', '密码错误时拒绝访问', '尚无关联用例', 'requirements/login.yaml', 'login']) expect(html).toContain(text)
     expect(html).not.toContain('测试通过')
     expect(html).toContain('功能用例 · 自动化用例')
     expect(html).toContain('未映射功能用例')
@@ -477,8 +477,8 @@ describe('requirement handoff', () => {
     expect(task.moduleOptions).toEqual(['网关', '需求编写'])
     expect(task.existingRequirementIds).toEqual(['TEST-REQ-001'])
     expect(task.duplicateCandidates).toEqual([{ id: 'TEST-REQ-001', title: '台账唯一真相源' }])
-    expect(task.expected.join(' ')).toContain('status: draft')
-    expect(task.expected.join(' ')).toContain('changes')
+    expect(task.expected.join(' ')).toContain('dsh_dev_create_requirement_draft')
+    expect(task.expected.join(' ')).toContain('完整快照')
   })
   it('freezes active requirements: review mode asks for material only and never for body edits', () => {
     const task = requirementTask({ mode: 'review', moduleId: '网关', intent: '为 GATEWAY-001 准备评审材料', requirementIds: ['DEV_WORKBENCH-GATEWAY-001'] })
@@ -487,31 +487,17 @@ describe('requirement handoff', () => {
     expect(task.expected.join(' ')).toContain('不修改 active 需求')
     expect(task.objective).toContain('评审材料')
   })
-  it('hands the confirmed review conclusion to the agent as an activation task', () => {
-    const task = requirementTask({ mode: 'activate', moduleId: '网关', requirementIds: ['DEV_WORKBENCH-GATEWAY-001'], reviewConclusion: 'conditional', reviewer: '张工', reviewNotes: '遗留：异常路径 AC 待补' })
-    // 评审结论由工程师在页面上确认，Agent 只负责落盘：写评审表、改状态、追加变更记录。
-    expect(task.mode).toBe('activate')
-    expect(task.objective).toContain('启用为基线')
-    expect(task.reviewConclusion).toBe('conditional')
-    expect(task.reviewer).toBe('张工')
-    expect(task.reviewNotes).toBe('遗留：异常路径 AC 待补')
-    const text = task.expected.join(' ')
-    expect(text).toContain('评审表')
-    expect(text).toContain('activated')
-    expect(text).toContain('不得修改需求正文与 AC')
-    expect(text).toContain('0 FAIL')
-  })
-  it('keeps a returned requirement in draft and records the returned change', () => {
-    const task = requirementTask({ mode: 'activate', moduleId: '网关', requirementIds: ['GW-001'], reviewConclusion: 'returned', reviewNotes: '正文缺非目标与边界' })
-    expect(task.objective).toContain('退回')
-    expect(task.expected.join(' ')).toContain('returned')
-    expect(task.expected.join(' ')).toContain('status: draft')
+  it('does not expose the retired activation mode to the agent', () => {
+    const task = requirementTask({ mode: 'review', moduleId: '网关', requirementIds: ['DEV_WORKBENCH-GATEWAY-001'] })
+    expect(task.mode).not.toBe('activate')
+    expect(task.reviewConclusion).toBeUndefined()
+    expect(task.expected.join(' ')).toContain('人工确认')
   })
   it('shows each requirement lifecycle and keeps it apart from the coverage filter', async () => {
     const { html } = await render('requirements')
-    // draft 需求徽章标草稿，入口是「评审并启用」；覆盖情况筛选改名为「覆盖情况」以免与生命周期混淆。
+    // draft 需求徽章标草稿，版本记录入口承载人工审批与启用证据。
     expect(html).toContain('>草稿</span>')
-    expect(html).toContain('评审并启用')
+    expect(html).toContain('版本记录')
     // 基线行才是「发起变更」，草稿行是「完善此需求」：两种状态各走各的出口。
     expect(html).toContain('发起变更')
     expect(html).toContain('完善此需求')
@@ -553,14 +539,14 @@ describe('requirement handoff', () => {
     // 行内只留主操作、次操作与交给主控推进。
     expect(html).toContain('aria-label="交给主控推进 TEST-REQ-001"')
     expect(html).toContain('aria-label="完善此需求 TEST-REQ-001"')
-    expect(html).toContain('aria-label="评审并启用 TEST-REQ-001"')
-    expect(html).toContain('aria-label="重新评审 TEST-REQ-002"')
+    expect(html).toContain('aria-label="版本记录 TEST-REQ-001"')
+    expect(html).toContain('aria-label="版本记录 TEST-REQ-002"')
     // 其余三项收进「更多」，默认收起且键盘可展开。
     expect(html).toContain('aria-label="更多操作 TEST-REQ-001"')
     expect(html).toContain('aria-expanded="false"')
     expect(html).toContain('aria-label="Agent 评审需求 TEST-REQ-001"')
     // 禁用原因在菜单顶部用 role="status" 说一次，不逐项重复。
-    expect(html).toContain('需求未启用：评审并启用后才能开发或设计功能用例。')
+    expect(html).toContain('需求未激活：目标版本完成人工审批且通过启用预检后才能开发或设计功能用例。')
     expect(html).toContain('请先审阅并确认当前需求的产品文档。')
   })
   it('lists declared modules with zero requirements in the navigation', async () => {
@@ -579,9 +565,7 @@ describe('requirement handoff', () => {
     const { html } = await render('requirements')
     expect(html).toContain('TEST-REQ-001')
     expect(html).toContain('TEST-REQ-001-AC-001')
-    // 用例锚的是产品文档条目：AC 行不再声称「无关联用例」，而是指向条目覆盖。
-    expect(html).toContain('用例按产品文档条目锚定')
-    expect(html).toContain('条目覆盖')
+    expect(html).toContain('尚无关联用例')
   })
 })
 

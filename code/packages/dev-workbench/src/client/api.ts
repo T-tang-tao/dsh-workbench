@@ -7,6 +7,7 @@ import type { LedgerWriteResult } from '../shared/api.js'
 import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowApproval, FeedbackWorkflowOptions, FeedbackWorkflowView, IssuesSettingsWrite, IssuesSyncView } from '../shared/api.js'
 import type {} from '../shared/errors.js'
 import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, CockpitView } from '../shared/api.js'
+import type { RequirementVersionGetRequest, RequirementVersionGetResult, RequirementVersionListRequest, RequirementVersionListResult, RequirementVersionCreateDraftRequest, RequirementVersionCreateDraftResult, RequirementVersionCompareRequest, RequirementVersionCompareResult, RequirementVersionRestoreAsDraftRequest, RequirementVersionRestoreAsDraftResult, RequirementVersionApproveRequest, RequirementVersionApproveResult, RequirementVersionActivationPreflightRequest, RequirementVersionActivationPreflightResult, RequirementVersionActivateRequest, RequirementVersionActivateResult } from '../shared/api.js'
 
 /** Structural face checked against the generated Remote namespace at the composition boundary. */
 export interface WorkbenchRemote {
@@ -40,6 +41,14 @@ export interface WorkbenchRemote {
   project(projectId: string): Promise<RemoteResult<ProjectView>>
   saveProjectSettings(request: ProjectSettingsWrite): Promise<RemoteResult<ProjectView>>
   assets(projectId: string): Promise<RemoteResult<AssetView>>
+  requirementVersionGet(request: RequirementVersionGetRequest): Promise<RemoteResult<RequirementVersionGetResult>>
+  requirementVersionList(request: RequirementVersionListRequest): Promise<RemoteResult<RequirementVersionListResult>>
+  requirementVersionCreateDraft(request: RequirementVersionCreateDraftRequest): Promise<RemoteResult<RequirementVersionCreateDraftResult>>
+  requirementVersionCompare(request: RequirementVersionCompareRequest): Promise<RemoteResult<RequirementVersionCompareResult>>
+  requirementVersionRestoreAsDraft(request: RequirementVersionRestoreAsDraftRequest): Promise<RemoteResult<RequirementVersionRestoreAsDraftResult>>
+  requirementVersionApprove(request: RequirementVersionApproveRequest): Promise<RemoteResult<RequirementVersionApproveResult>>
+  requirementVersionActivationPreflight(request: RequirementVersionActivationPreflightRequest): Promise<RemoteResult<RequirementVersionActivationPreflightResult>>
+  requirementVersionActivate(request: RequirementVersionActivateRequest): Promise<RemoteResult<RequirementVersionActivateResult>>
   overview(request: { projectIds: string[] }): Promise<RemoteResult<OverviewView>>
   cockpit(): Promise<RemoteResult<CockpitView>>
   automation(projectId: string): Promise<RemoteResult<AutomationView>>

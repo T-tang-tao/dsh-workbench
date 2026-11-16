@@ -141,6 +141,8 @@ def test_cli_requirement_create_appends_row_change_and_journal(project):
         "risk": "medium",
         "description": "用户可以通过邮箱重置密码",
         "acceptanceCriteria": ["给定已注册邮箱当提交重置申请则发送重置邮件"],
+        "expectedRevision": 0,
+        "idempotencyKey": "cli-create-reset-password",
     })
 
     assert result["ok"] is True
@@ -179,6 +181,8 @@ def test_cli_requirement_create_rejects_duplicate_explicit_id(project):
         "risk": "medium",
         "description": "用于验证重复 ID 被拒",
         "acceptanceCriteria": ["给定账号已存在当重复创建则拒绝"],
+        "expectedRevision": 0,
+        "idempotencyKey": "cli-create-duplicate",
     })
 
     assert result["ok"] is False
@@ -198,6 +202,8 @@ def test_cli_requirement_create_rejects_ac_without_given_when_then(project):
         "risk": "medium",
         "description": "描述",
         "acceptanceCriteria": ["登录成功"],
+        "expectedRevision": 0,
+        "idempotencyKey": "cli-create-invalid-ac",
     })
 
     assert result["ok"] is False
@@ -215,6 +221,8 @@ def test_cli_requirement_create_rejects_unknown_module(project):
         "risk": "low",
         "description": "描述",
         "acceptanceCriteria": ["给定条件当操作则结果"],
+        "expectedRevision": 0,
+        "idempotencyKey": "cli-create-unknown-module",
     })
 
     assert result["ok"] is False
@@ -230,6 +238,7 @@ def test_cli_requirement_update_uses_revision_cas(project):
     result = call(project, "requirement-update", {
         "requirementId": "DEMO-AUTH-002",
         "expectedRevision": 0,
+        "idempotencyKey": "cli-update-logout",
         "title": "登出（改）",
         "addAcceptanceCriteria": ["给定未登录当点击登出则停留在登录页"],
     })
@@ -243,55 +252,68 @@ def test_cli_requirement_update_uses_revision_cas(project):
         "DEMO-AUTH-002-AC-002",
     ]
 
-    missing = call(project, "requirement-update", {"requirementId": "DEMO-AUTH-002", "title": "无 revision"})
+    missing = call(project, "requirement-update", {
+        "requirementId": "DEMO-AUTH-002",
+        "title": "无 revision",
+        "idempotencyKey": "cli-update-missing-revision",
+    })
     assert missing["ok"] is False
     assert missing["error"]["code"] == "REVISION_REQUIRED"
 
     stale = call(project, "requirement-update", {
         "requirementId": "DEMO-AUTH-002",
         "expectedRevision": 0,
+        "idempotencyKey": "cli-update-stale",
         "title": "过期 revision",
     })
     assert stale["ok"] is False
-    assert stale["error"]["code"] == "CONFLICT"
+    assert stale["error"]["code"] == "CAS_CONFLICT"
     assert stale["error"]["detail"]["currentRevision"] == 1
 
 
-def test_cli_requirement_update_rejects_active_body(project):
+
+def test_cli_requirement_update_creates_draft_without_replacing_active(project):
     result = call(project, "requirement-update", {
         "requirementId": "DEMO-AUTH-001",
         "expectedRevision": 0,
-        "description": "改写 active 正文",
-    })
-
-    assert result["ok"] is False
-    assert result["error"]["code"] == "FROZEN"
-    assert ledger(project)["requirements"][0]["description"] == "合法账号可以登录"
-
-
-def test_cli_requirement_update_conflict_precedes_frozen(project):
-    """过期 revision 优先报 CONFLICT：调用方应先 write-preview 再决定，FROZEN 只解释「为什么改不动」。"""
-    result = call(project, "requirement-update", {
-        "requirementId": "DEMO-AUTH-001",
-        "expectedRevision": 7,
-        "description": "改写 active 正文",
-    })
-
-    assert result["ok"] is False
-    assert result["error"]["code"] == "CONFLICT"
-    assert result["error"]["detail"]["currentRevision"] == 0
-
-
-def test_cli_requirement_update_force_overrides_missing_revision(project):
-    result = call(project, "requirement-update", {
-        "requirementId": "DEMO-AUTH-002",
-        "title": "强制写",
-        "force": True,
+        "idempotencyKey": "cli-update-active-draft",
+        "description": "新版本草案正文",
     })
 
     assert result["ok"] is True
     assert result["revision"] == 1
-    assert journal_rows(project)[-1]["forced"] is True
+    assert result["version"]["status"] == "draft"
+    active = ledger(project)["requirements"][0]
+    assert active["status"] == "active"
+    assert active["description"] == "合法账号可以登录"
+
+
+
+def test_cli_requirement_update_conflict_precedes_version_save(project):
+    """过期 revision 优先报 CAS_CONFLICT，不允许基于旧内容创建新 Draft。"""
+    result = call(project, "requirement-update", {
+        "requirementId": "DEMO-AUTH-001",
+        "expectedRevision": 7,
+        "idempotencyKey": "cli-update-conflict",
+        "description": "改写 active 正文",
+    })
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "CAS_CONFLICT"
+    assert result["error"]["detail"]["currentRevision"] == 0
+
+
+def test_cli_requirement_update_force_cannot_bypass_revision(project):
+    result = call(project, "requirement-update", {
+        "requirementId": "DEMO-AUTH-002",
+        "title": "强制写",
+        "idempotencyKey": "cli-update-force",
+        "force": True,
+    })
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "REVISION_REQUIRED"
+    assert not journal_rows(project)
 
 
 # ---------------------------------------------------------------------------
@@ -370,11 +392,11 @@ def test_cli_write_tools_replay_same_idempotency_key(project):
 # write-preview / validate-entity
 # ---------------------------------------------------------------------------
 def test_cli_write_preview_reports_diff_and_conflict_without_writing(project):
-    before_text = (project / "docs/requirements.yaml").read_text(encoding="utf-8")
+    before_text = (project / "docs/feedback.yaml").read_text(encoding="utf-8")
 
     result = call(project, "write-preview", {
-        "entity": "requirement",
-        "entityId": "DEMO-AUTH-002",
+        "entity": "feedback",
+        "entityId": "FB-20260101-001",
         "expectedRevision": 0,
         "changes": {"title": "预览标题"},
     })
@@ -382,15 +404,15 @@ def test_cli_write_preview_reports_diff_and_conflict_without_writing(project):
     assert result["ok"] is True
     assert result["wouldConflict"] is False
     assert result["currentRevision"] == 0
-    assert result["before"]["title"] == "登出"
+    assert result["before"]["title"] == "登录页文案"
     assert result["after"]["title"] == "预览标题"
-    assert {"field": "title", "before": "登出", "after": "预览标题"} in result["diff"]
-    assert (project / "docs/requirements.yaml").read_text(encoding="utf-8") == before_text
+    assert {"field": "title", "before": "登录页文案", "after": "预览标题"} in result["diff"]
+    assert (project / "docs/feedback.yaml").read_text(encoding="utf-8") == before_text
     assert journal_rows(project) == []
 
     stale = call(project, "write-preview", {
-        "entity": "requirement",
-        "entityId": "DEMO-AUTH-002",
+        "entity": "feedback",
+        "entityId": "FB-20260101-001",
         "expectedRevision": 3,
         "changes": {"title": "预览标题"},
     })
@@ -399,21 +421,39 @@ def test_cli_write_preview_reports_diff_and_conflict_without_writing(project):
 
 
 def test_cli_validate_entity_returns_errors_without_writing(project):
-    before = ledger(project)
+    before = yaml.safe_load((project / "docs/feedback.yaml").read_text(encoding="utf-8"))
 
     result = call(project, "validate-entity", {
-        "entity": "requirement",
-        "entityId": "DEMO-AUTH-002",
+        "entity": "feedback",
+        "entityId": "FB-20260101-001",
         "changes": {"title": "  "},
     })
 
     assert result["ok"] is False
     assert any(item["field"] == "title" for item in result["errors"])
-    assert ledger(project) == before
+    assert yaml.safe_load((project / "docs/feedback.yaml").read_text(encoding="utf-8")) == before
 
-    ok = call(project, "validate-entity", {"entity": "requirement", "entityId": "DEMO-AUTH-002"})
+    ok = call(project, "validate-entity", {"entity": "feedback", "entityId": "FB-20260101-001"})
     assert ok["ok"] is True
     assert ok["errors"] == []
+
+
+def test_cli_requirement_generic_preview_and_validation_are_closed(project):
+    for operation, payload in (
+        ("write-preview", {
+            "entity": "requirement",
+            "entityId": "DEMO-AUTH-002",
+            "changes": {"title": "预览标题"},
+        }),
+        ("validate-entity", {
+            "entity": "requirement",
+            "entityId": "DEMO-AUTH-002",
+        }),
+    ):
+        result = call(project, operation, payload)
+        assert result["ok"] is False
+        assert result["error"]["code"] == "REQUIREMENT_VERSION_REQUIRED"
+        assert result["error"]["detail"]["recommendedOperation"] == "requirement-versions"
 
 
 # ---------------------------------------------------------------------------
@@ -486,6 +526,8 @@ def test_cli_requirement_create_keeps_header_comment_block(project):
         "risk": "medium",
         "description": "用户可以通过邮箱重置密码",
         "acceptanceCriteria": ["给定已注册邮箱当提交重置申请则发送重置邮件"],
+        "expectedRevision": 0,
+        "idempotencyKey": "header-create-reset-password",
     })
 
     assert result["ok"] is True
@@ -523,14 +565,30 @@ WRITE_ENTRY_PAYLOADS = {
         "risk": "medium",
         "description": "用户可以通过邮箱重置密码",
         "acceptanceCriteria": ["给定已注册邮箱当提交重置申请则发送重置邮件"],
+        "expectedRevision": 0,
+        "idempotencyKey": "header-keep-requirement-create",
+    },
+    "requirement-versions": {
+        "action": "create-draft",
+        "request": {
+            "moduleId": "auth",
+            "title": "找回密码",
+            "priority": "P0",
+            "risk": "medium",
+            "description": "用户可以通过邮箱重置密码",
+            "acceptanceCriteria": ["给定已注册邮箱当提交重置申请则发送重置邮件"],
+            "expectedRevision": 0,
+            "idempotencyKey": "header-keep-version-create",
+        },
     },
     "requirement-update": {
         "requirementId": "DEMO-AUTH-002",
         "expectedRevision": 0,
+        "idempotencyKey": "header-keep-requirement-update",
         "title": "登出（改）",
         "addAcceptanceCriteria": ["给定未登录当点击登出则停留在登录页"],
     },
-    "validate-entity": {"entity": "requirement", "entityId": "DEMO-AUTH-002"},
+    "validate-entity": {"entity": "feedback", "entityId": "FB-20260101-001"},
     "write-preview": {"entity": "feedback", "entityId": "FB-20260101-001", "changes": {"status": "closed"}},
 }
 

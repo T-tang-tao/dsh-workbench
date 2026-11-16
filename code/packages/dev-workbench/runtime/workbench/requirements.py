@@ -260,7 +260,7 @@ def new_requirement_row(
     if entries is None:
         entries = payload.get("acceptance_criteria")
     criteria = build_acceptance_criteria(requirement_id, entries or [])
-    row: dict[str, Any] = {
+    return {
         "requirement_id": requirement_id,
         "title": str(payload.get("title") or "").strip(),
         "module_id": str(payload.get("moduleId") or payload.get("module_id") or "").strip(),
@@ -274,12 +274,6 @@ def new_requirement_row(
         "updated": updated,
         "updated_by": actor,
     }
-    impact = payload.get("impactCaseIds")
-    if impact is None:
-        impact = payload.get("impact_case_ids")
-    if impact is not None:
-        row["impact_case_ids"] = normalize_impact_case_ids(impact)
-    return row
 
 
 def append_change(
@@ -497,50 +491,6 @@ def remove_acceptance_criteria(
     target["acceptance_criteria"] = keep
 
 
-def normalize_impact_case_ids(value: Any, *, field: str = "impact_case_ids") -> list[str]:
-    """需求影响用例列表：逐项校验「非空字符串」，报错指出第几项。
-
-    这里只判形状，不查用例是否存在——存在性归 ``audit``（写入口放行、审计出
-    ``[INVALID_REF]``），否则新建需求时无法引用尚未落盘的用例。
-    """
-
-    if not isinstance(value, list):
-        raise WriteError(
-            "VALIDATION",
-            f"{field} 必须是数组",
-            {
-                "errors": [
-                    {
-                        "field": field,
-                        "code": "invalid_type",
-                        "message": "必须是 case_id 字符串数组",
-                    }
-                ]
-            },
-        )
-    entries: list[str] = []
-    errors: list[dict[str, str]] = []
-    for index, item in enumerate(value):
-        slot = f"{field}[{index}]"
-        if not isinstance(item, str):
-            errors.append(
-                {
-                    "field": slot,
-                    "code": "invalid_type",
-                    "message": f"第 {index + 1} 项必须是 case_id 字符串",
-                }
-            )
-            continue
-        text = item.strip()
-        if not text:
-            errors.append({"field": slot, "code": "empty", "message": f"第 {index + 1} 项为空"})
-            continue
-        entries.append(text)
-    if errors:
-        raise WriteError("VALIDATION", f"{field} 元素不合法", {"errors": errors})
-    return entries
-
-
 class _RequirementEntity(EntitySpec):
     """需求台账实体：AC 合并、正文冻结与状态机都归这里。"""
 
@@ -560,7 +510,6 @@ class _RequirementEntity(EntitySpec):
             "acceptance_criteria",
             "add_acceptance_criteria",
             "remove_acceptance_criteria",
-            "impact_case_ids",
         }
     )
 
@@ -672,9 +621,6 @@ class _RequirementEntity(EntitySpec):
                 value if isinstance(value, list) else [],
                 requirement_id=requirement_id,
             )
-            return
-        if field == "impact_case_ids":
-            target[field] = normalize_impact_case_ids(value)
             return
         super().assign(target, field, value, entity_id=entity_id)
 

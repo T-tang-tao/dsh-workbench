@@ -1,9 +1,9 @@
 import React from 'react'
+import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { activationCoverageGate } from '../../src/client/activation.js'
-import { RequirementActivateDialog } from '../../src/client/modules/RequirementActivateDialog.js'
-import type { RequirementRow } from '../../src/shared/api.js'
+import { RequirementVersionDialogView } from '../../src/client/modules/RequirementVersionDialog.js'
+import type { RequirementRow, RequirementVersion, RequirementVersionListResult } from '../../src/shared/api.js'
 
 function requirement(overrides: Partial<RequirementRow> = {}): RequirementRow {
   return {
@@ -11,40 +11,115 @@ function requirement(overrides: Partial<RequirementRow> = {}): RequirementRow {
     source: 'docs/功能模块/requirements.yaml', caseIds: [], acceptanceCriteria: [], ...overrides,
   }
 }
-function render(row: RequirementRow): string {
-  return renderToStaticMarkup(React.createElement(RequirementActivateDialog, { requirement: row, onAgent: () => {}, onClose: () => {} }))
+
+function version(
+  requirementVersionId: string,
+  status: RequirementVersion['status'],
+  overrides: Partial<RequirementVersion> = {},
+): RequirementVersion {
+  return {
+    requirementVersionId,
+    requirementId: 'REQ-1',
+    content: {
+      title: `标题 ${requirementVersionId}`,
+      moduleId: '项目管理/需求管理',
+      priority: 'P1',
+      risk: 'high',
+      source: 'docs/功能模块/requirements.yaml',
+      description: `正文 ${requirementVersionId}`,
+      acceptanceCriteria: [{ acId: `${requirementVersionId}-AC-1`, text: '可观测' }],
+    },
+    contentHash: `sha256:${requirementVersionId.toLowerCase()}`,
+    contentHashFormat: 'requirement-content-v1',
+    status,
+    createdAt: '2026-11-10T00:00:00Z',
+    createdBy: 'human:tester',
+    sourceVersionId: null,
+    legacyMigrationConfirmed: true,
+    approvals: [],
+    activation: null,
+    ...overrides,
+  }
 }
 
-describe('启用前的覆盖预检', () => {
-  it('高风险需求零覆盖时要求确认风险', () => {
-    const gate = activationCoverageGate(requirement())
-    expect(gate?.blocking).toBe(true)
-    expect(gate?.message).toContain('功能用例是可选的')
+function list(overrides: Partial<RequirementVersionListResult> = {}): RequirementVersionListResult {
+  return {
+    ok: true,
+    action: 'list',
+    requirementId: 'REQ-1',
+    revision: 7,
+    activeVersionId: 'RV-1',
+    latestVersionId: 'RV-2',
+    legacyUnversioned: false,
+    versionUnconfirmed: false,
+    versions: [version('RV-1', 'active'), version('RV-2', 'draft')],
+    nextCursor: null,
+    ...overrides,
+  }
+}
+
+function render(overrides: Partial<React.ComponentProps<typeof RequirementVersionDialogView>> = {}): string {
+  return renderToStaticMarkup(React.createElement(RequirementVersionDialogView, {
+    requirementId: 'REQ-1',
+    requirementTitle: '需求台账是真相源',
+    list: list(),
+    ...overrides,
+  }))
+}
+
+describe('需求版本记录', () => {
+  it('同时标出 Active、Latest、Draft 与 Superseded', () => {
+    const html = render({
+      list: list({ versions: [
+        version('RV-0', 'superseded'),
+        version('RV-1', 'active'),
+        version('RV-2', 'draft'),
+      ] }),
+    })
+    expect(html).toContain('Active（当前基线）')
+    expect(html).toContain('Latest（最新）')
+    expect(html).toContain('Draft（待审批）')
+    expect(html).toContain('Superseded（已被替代）')
+    expect(html).toContain('RV-1')
+    expect(html).toContain('RV-2')
   })
-  it('critical 风险与 high 同样阻塞', () => {
-    expect(activationCoverageGate(requirement({ risk: 'critical' }))?.blocking).toBe(true)
+
+  it('历史缺失版本依据时明确显示版本未确认', () => {
+    const html = render({
+      list: list({ activeVersionId: null, latestVersionId: null, legacyUnversioned: true, versionUnconfirmed: true, versions: [] }),
+    })
+    expect(html).toContain('历史需求 · 版本未确认')
+    expect(html).toContain('不得据此反推或伪造历史版本')
   })
-  it('风险不高时只提示不阻塞', () => {
-    const gate = activationCoverageGate(requirement({ risk: 'medium' }))
-    expect(gate?.blocking).toBe(false)
-    expect(gate?.message).toContain('功能用例是可选的')
+
+  it('transport 成功但业务结果 ok=false 时显示错误码与消息', () => {
+    const html = render({ list: { ok: false, action: 'list', errorCode: 'CAS_CONFLICT', errorMessage: 'revision 冲突：当前 8，请求 7' } })
+    expect(html).toContain('CAS_CONFLICT')
+    expect(html).toContain('revision 冲突：当前 8，请求 7')
+    expect(html).not.toContain('版本记录加载中')
   })
-  it('需求被用例引用后不再提示', () => {
-    expect(activationCoverageGate(requirement({ caseIds: ['FUNC-1'] }))).toBeNull()
+
+  it('执行引用未知时 fail-closed，并展示阻断原因', () => {
+    const html = render({
+      preflight: {
+        ok: false,
+        action: 'activation-preflight',
+        errorCode: 'EXECUTION_REFERENCE_UNKNOWN',
+        errorMessage: '外部执行引用未知或仍然存在，拒绝启用',
+      },
+    })
+    expect(html).toContain('EXECUTION_REFERENCE_UNKNOWN')
+    expect(html).toContain('外部执行引用未知或仍然存在，拒绝启用')
+    expect(html).toContain('实际启用保持禁用，人工审批仍可独立记录')
   })
-  it('只关联验收标准、没有用例引用需求的，仍算零覆盖（与审计矩阵 req_to_cases 同口径）', () => {
-    const row = requirement({ acceptanceCriteria: [{ id: 'REQ-1-AC-1', text: '可观测', caseIds: ['FUNC-1'] }] })
-    expect(activationCoverageGate(row)?.blocking).toBe(true)
-  })
-  it('弹窗把阻塞风险渲染成警示并要求勾选确认，主按钮默认不可提交', () => {
-    const html = render(requirement())
-    expect(html).toContain('twb-activate-gate twb-blocking')
-    expect(html).toContain('已知晓高风险零覆盖门禁风险')
-    expect(html).toContain('disabled')
-  })
-  it('有覆盖弹窗不渲染警示', () => {
-    const html = render(requirement({ caseIds: ['FUNC-1'] }))
-    expect(html).not.toContain('twb-activate-gate')
-    expect(html).not.toContain('已知晓高风险零覆盖门禁风险')
+
+  it('P0 不提供实际启用，也不把审批交给 Agent', () => {
+    const html = render()
+    const source = readFileSync(new URL('../../src/client/modules/RequirementVersionDialog.tsx', import.meta.url), 'utf8')
+    expect(html).not.toContain('提交启用')
+    expect(html).not.toContain('交给 Agent 启用')
+    expect(html).toContain('P1 SuperAgent 执行资格强校验尚未接入')
+    expect(source).not.toContain('requirementVersionActivate(')
+    expect(source).not.toContain('onAgent')
   })
 })

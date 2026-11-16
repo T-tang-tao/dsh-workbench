@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "product-docs", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings", "requirement-create", "requirement-update", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize"))
+    result.add_argument("operation", choices=("workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "product-docs", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-settings", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -333,7 +333,8 @@ PROJECT_INIT_OPERATIONS = {
 }
 
 # 数据治理 P0 写协议的 7 个 operation：与其他写操作共用项目租约，但需要排队重试。
-WRITE_PROTOCOL_OPERATIONS = frozenset({"requirement-create", "requirement-update", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize"})
+WRITE_PROTOCOL_OPERATIONS = frozenset({"requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize"})
+REQUIREMENT_VERSION_WRITE_ACTIONS = frozenset({"create-draft", "restore-as-draft", "approve", "activate"})
 WRITE_LEASE_SECONDS = 5.0
 WRITE_LEASE_POLL_SECONDS = 0.05
 
@@ -438,6 +439,71 @@ def _write_protocol_result(operation: str, payload: dict, context, actor: str = 
         return writes.create_module(project, payload, actor=name, tool=tool)
     if operation == "requirement-update":
         return writes.update_requirement(project, payload, actor=name, tool=tool)
+    if operation == "requirement-versions":
+        versions = writes.requirement_versions
+        action = str(payload.get("action") or "").strip()
+        request = payload.get("request") if isinstance(payload.get("request"), dict) else {}
+        if action == "get":
+            return versions.get_version(
+                project,
+                str(payload.get("requirementId") or ""),
+                str(payload.get("requirementVersionId") or ""),
+            )
+        if action == "list":
+            limit = payload.get("limit", 50)
+            return versions.list_versions(
+                project,
+                str(payload.get("requirementId") or ""),
+                cursor=payload.get("cursor") if isinstance(payload.get("cursor"), str) else None,
+                limit=limit if isinstance(limit, int) and not isinstance(limit, bool) else 50,
+            )
+        if action == "create-draft":
+            body = dict(request) if request else {key: value for key, value in payload.items() if key != "action"}
+            return versions.create_draft(project, body, actor=name, tool=tool)
+        if action == "compare":
+            return versions.compare(
+                project,
+                str(payload.get("fromVersionId") or ""),
+                str(payload.get("toVersionId") or ""),
+            )
+        if action == "restore-as-draft":
+            body = dict(request) if request else {key: value for key, value in payload.items() if key != "action"}
+            return versions.restore_as_draft(
+                project,
+                str(payload.get("requirementVersionId") or ""),
+                body,
+                actor=name,
+                tool=tool,
+            )
+        if action == "approve":
+            body = dict(request) if request else {key: value for key, value in payload.items() if key != "action"}
+            return versions.approve(
+                project,
+                str(payload.get("requirementVersionId") or ""),
+                body,
+                actor=name,
+                tool=tool,
+            )
+        if action == "activation-preflight":
+            return versions.activation_preflight(
+                project,
+                str(payload.get("requirementVersionId") or ""),
+            )
+        if action == "activate":
+            body = dict(request) if request else {key: value for key, value in payload.items() if key != "action"}
+            return versions.activate(
+                project,
+                str(payload.get("requirementVersionId") or ""),
+                body,
+                actor=name,
+                tool=tool,
+            )
+        from workbench.io import WriteError
+        raise WriteError(
+            "VALIDATION",
+            "未知需求版本 action",
+            {"action": action, "allowed": ["get", "list", "create-draft", "compare", "restore-as-draft", "approve", "activation-preflight", "activate"]},
+        )
     if operation == "entity-patch":
         return writes.patch_entity(
             project,
@@ -537,6 +603,7 @@ def dispatch(args, argv):
                                             "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect",
                                             "analyze-changes", "impact-suggestions", "version-plan", "collect", "run", "project-settings", "confirm-product-document",
                                             "requirement-create", "requirement-update", "module-create", "entity-patch", "ledger-normalize"}
+    writes_or_executes = writes_or_executes or args.operation == "requirement-versions" and str(payload.get("action") or "") in REQUIREMENT_VERSION_WRITE_ACTIONS
     writes_or_executes = writes_or_executes or args.operation == "check" and args.probe
     writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)
     if not writes_or_executes:

@@ -53,7 +53,17 @@ def project(tmp_path):
         ],
         "traceability": {"coverage_statuses": ["active"]},
     })
-    write_yaml(project / "docs/feedback.yaml", {"feedback": []})
+    write_yaml(project / "docs/feedback.yaml", {"feedback": [{
+        "feedback_id": "FB-20260101-001",
+        "title": "登录页文案",
+        "description": "文案不一致",
+        "module": "auth",
+        "severity": "medium",
+        "status": "open",
+        "source": "",
+        "linked_requirement_id": "",
+        "created": "2026-01-01",
+    }]})
     write_yaml(project / "docs/proposals.yaml", {"proposals": []})
     write_yaml(project / "docs/defects.yaml", {"defects": []})
     return project
@@ -69,19 +79,30 @@ def journal_rows(project: Path) -> list[dict]:
 def test_expected_revision_rejects_non_int_types(project):
     for bad in ("2", -1, 2.5, True, [1]):
         with pytest.raises(wio.WriteError) as caught:
-            writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002", changes={"title": "x"}, expected_revision=bad)
+            writes.patch_entity(
+                project,
+                entity="feedback",
+                entity_id="FB-20260101-001",
+                changes={"title": "x"},
+                expected_revision=bad,
+            )
         assert caught.value.code == "VALIDATION", bad
 
     with pytest.raises(wio.WriteError) as caught:
-        writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002", changes={"title": "x"})
+        writes.patch_entity(
+            project,
+            entity="feedback",
+            entity_id="FB-20260101-001",
+            changes={"title": "x"},
+        )
     assert caught.value.code == "REVISION_REQUIRED"
 
 
 def test_force_bypasses_revision_mismatch_and_journal_records_it(project):
     result = writes.patch_entity(
         project,
-        entity="requirement",
-        entity_id="DEMO-AUTH-002",
+        entity="feedback",
+        entity_id="FB-20260101-001",
         changes={"title": "人工修复"},
         expected_revision=99,
         force=True,
@@ -92,7 +113,6 @@ def test_force_bypasses_revision_mismatch_and_journal_records_it(project):
     entry = journal_rows(project)[-1]
     assert entry["forced"] is True
     assert entry["actor"] == "agent:repair"
-
 
 def test_stale_temp_files_are_cleaned_on_next_write(project):
     docs = project / "docs"
@@ -130,22 +150,31 @@ def test_normalize_ledger_keeps_header_comments_and_is_idempotent(project):
     assert yaml.safe_load(path.read_text(encoding="utf-8")) == yaml.safe_load(text)
 
 
-def test_entity_patch_keeps_header_comment_block(project):
+def test_requirement_version_projection_keeps_header_comment_block(project):
+    from workbench import requirement_versions as versions
+
     path = project / "docs/requirements.yaml"
     header = "# 文件头说明：本文件由工作台维护\n# 第二行：不要丢\n"
     path.write_text(header + path.read_text(encoding="utf-8"), encoding="utf-8")
 
-    result = writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002", changes={"title": "登出（改）"}, expected_revision=0)
+    result = versions.create_draft(
+        project,
+        {
+            "requirementId": "DEMO-AUTH-002",
+            "expectedRevision": 0,
+            "idempotencyKey": "header-version",
+            "changes": {"title": "登出（改）"},
+        },
+        actor="agent:dsh",
+    )
 
     assert result["ok"] is True
     text = path.read_text(encoding="utf-8")
     assert text.startswith(header)
     data = yaml.safe_load(text)
     assert data["requirements"][0]["title"] == "登出（改）"
-    # 写工具只改目标行；changes 按既有协议追加一条审计记录。
     assert len(data["changes"]) == 1
     assert data["changes"][0]["action"] == "updated"
-
 
 def test_normalize_file_dry_run_then_write(tmp_path):
     from workbench.ledger_normalize import normalize_file
@@ -212,8 +241,8 @@ def test_journal_rotates_and_remains_readable(project, monkeypatch):
     for index in range(10):
         writes.patch_entity(
             project,
-            entity="requirement",
-            entity_id="DEMO-AUTH-002",
+            entity="feedback",
+            entity_id="FB-20260101-001",
             changes={"title": f"标题 {index}"},
             expected_revision=index,
             idempotency_key=f"rotate-{index}",
@@ -230,31 +259,24 @@ def test_journal_rotates_and_remains_readable(project, monkeypatch):
     assert len(main_lines) + archived >= 10, "轮转不能丢行"
     assert len(writes._read_journal(project)) >= 9, "读日志应覆盖归档段"
 
-    path = project / "docs/requirements.yaml"
-    current = yaml.safe_load(path.read_text(encoding="utf-8"))
-    revision = current["requirements"][0]["revision"]
+    current = yaml.safe_load((project / "docs/feedback.yaml").read_text(encoding="utf-8"))
+    revision = current["feedback"][0]["revision"]
     replayed = writes.patch_entity(
         project,
-        entity="requirement",
-        entity_id="DEMO-AUTH-002",
+        entity="feedback",
+        entity_id="FB-20260101-001",
         changes={"title": "标题 9"},
         expected_revision=revision,
         idempotency_key="rotate-9",
     )
     assert replayed["replayed"] is True
 
-
-def _revision_of(project: Path) -> int:
-    data = yaml.safe_load((project / "docs/requirements.yaml").read_text(encoding="utf-8"))
-    return int(data["requirements"][0].get("revision") or 0)
-
-
 def test_unknown_fields_are_rejected_instead_of_silently_written(project):
     with pytest.raises(wio.WriteError) as caught:
         writes.patch_entity(
             project,
-            entity="requirement",
-            entity_id="DEMO-AUTH-002",
+            entity="feedback",
+            entity_id="FB-20260101-001",
             changes={"not_a_field": 1},
             expected_revision=0,
         )
@@ -262,26 +284,26 @@ def test_unknown_fields_are_rejected_instead_of_silently_written(project):
     assert caught.value.detail["errors"][0]["code"] == "unknown_field"
     assert "not_a_field" in caught.value.detail["errors"][0]["message"]
 
-    data = yaml.safe_load((project / "docs/requirements.yaml").read_text(encoding="utf-8"))
-    assert "not_a_field" not in data["requirements"][0]
+    data = yaml.safe_load((project / "docs/feedback.yaml").read_text(encoding="utf-8"))
+    assert "not_a_field" not in data["feedback"][0]
     assert journal_rows(project) == []
 
 
 def test_wrong_field_types_are_rejected(project):
-    for changes in ({"title": 123}, {"description": ["不是字符串"]}, {"priority": 1}):
+    for changes in ({"title": 123}, {"description": ["不是字符串"]}, {"severity": 1}):
         with pytest.raises(wio.WriteError) as caught:
             writes.patch_entity(
                 project,
-                entity="requirement",
-                entity_id="DEMO-AUTH-002",
+                entity="feedback",
+                entity_id="FB-20260101-001",
                 changes=changes,
                 expected_revision=0,
             )
         assert caught.value.code == "VALIDATION", changes
         assert caught.value.detail["errors"][0]["code"] == "invalid_type", changes
 
-    data = yaml.safe_load((project / "docs/requirements.yaml").read_text(encoding="utf-8"))
-    assert data["requirements"][0]["title"] == "登出"
+    data = yaml.safe_load((project / "docs/feedback.yaml").read_text(encoding="utf-8"))
+    assert data["feedback"][0]["title"] == "登录页文案"
 
 
 def test_list_fields_require_arrays(project):
@@ -314,8 +336,8 @@ def test_preview_reports_unknown_fields_without_writing(project):
     with pytest.raises(wio.WriteError) as caught:
         writes.preview_patch(
             project,
-            entity="requirement",
-            entity_id="DEMO-AUTH-002",
+            entity="feedback",
+            entity_id="FB-20260101-001",
             changes={"not_a_field": True},
             expected_revision=0,
         )
@@ -323,8 +345,9 @@ def test_preview_reports_unknown_fields_without_writing(project):
     assert journal_rows(project) == []
 
 
-def test_requirement_revision_is_projected_for_readers(project):
+def test_requirement_version_revision_is_projected_for_readers(project):
     from dev_workbench.assets import revision_of
+    from workbench import requirement_versions as versions
 
     assert revision_of({"revision": 3}) == 3
     assert revision_of({}) == 0
@@ -332,10 +355,17 @@ def test_requirement_revision_is_projected_for_readers(project):
     assert revision_of({"revision": -1}) == 0
     assert revision_of({"revision": True}) == 0
 
-    writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002", changes={"title": "改名"}, expected_revision=0)
+    versions.create_draft(
+        project,
+        {
+            "requirementId": "DEMO-AUTH-002",
+            "expectedRevision": 0,
+            "idempotencyKey": "revision-projection",
+            "changes": {"title": "改名"},
+        },
+    )
     data = yaml.safe_load((project / "docs/requirements.yaml").read_text(encoding="utf-8"))
     assert revision_of(data["requirements"][0]) == 1
-
 
 def test_journal_read_cache_hits_and_invalidates_on_append(project, monkeypatch):
     from workbench import journal as wjournal
@@ -466,10 +496,10 @@ def test_write_rolls_back_when_header_comment_block_would_be_lost(project, monke
     path.write_text(header + "\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
     before = path.read_text(encoding="utf-8")
 
-    from workbench import write_protocol
+    from workbench import requirement_versions
 
-    real = write_protocol.dump_ledger_text
-    monkeypatch.setattr(write_protocol, "dump_ledger_text", lambda data, original=None: real(data, None))
+    real = requirement_versions.dump_ledger_text
+    monkeypatch.setattr(requirement_versions, "dump_ledger_text", lambda data, original=None: real(data, None))
 
     with pytest.raises(wio.WriteError) as caught:
         writes.create_requirement(project, {
@@ -479,6 +509,8 @@ def test_write_rolls_back_when_header_comment_block_would_be_lost(project, monke
             "risk": "medium",
             "description": "用户可以通过邮箱重置密码",
             "acceptanceCriteria": ["给定已注册邮箱当提交重置申请则发送重置邮件"],
+            "expectedRevision": 0,
+            "idempotencyKey": "header-version-create",
         })
 
     assert caught.value.code == "VALIDATION"
@@ -488,17 +520,17 @@ def test_write_rolls_back_when_header_comment_block_would_be_lost(project, monke
 
 
 def test_every_registered_write_entry_blocks_header_loss(project, monkeypatch):
-    """反向用例：旧版 dump（不带 original）在除 requirement-create 外的入口同样被拦。
+    """会重写台账的旧入口同样受头部注释块不变量保护。
 
-    名单取自 ``dev_workbench.cli.WRITE_PROTOCOL_OPERATIONS``（真正注册的写入口），
-    这里覆盖其中会重写台账的三个：requirement-create / entity-patch / ledger-normalize。
-    每个入口都必须：抛 WriteError、原文逐字节不变、不写 journal。
+    requirement-create 已切到需求版本服务，ledger-normalize 仍走写协议；
+    通用 requirement patch 另由 REQUIREMENT_VERSION_REQUIRED 拒绝，不属于本用例。
+    两个入口都必须：抛 WriteError、原文逐字节不变、不写 journal。
     """
 
     from dev_workbench import cli as cli_module
-    from workbench import ledger_normalize, write_protocol
+    from workbench import ledger_normalize, requirement_versions, write_protocol
 
-    entries = ("requirement-create", "entity-patch", "ledger-normalize")
+    entries = ("requirement-create", "ledger-normalize")
     assert set(entries) <= cli_module.WRITE_PROTOCOL_OPERATIONS
 
     for entry in entries:
@@ -511,6 +543,7 @@ def test_every_registered_write_entry_blocks_header_loss(project, monkeypatch):
         from workbench.ledger_io import _dump_yaml as unheaded_dump
 
         old_dump = lambda data, original=None: unheaded_dump(data)  # noqa: E731
+        monkeypatch.setattr(requirement_versions, "dump_ledger_text", old_dump)
         monkeypatch.setattr(write_protocol, "dump_ledger_text", old_dump)
         monkeypatch.setattr(ledger_normalize, "dump_ledger_text", old_dump)
         try:
@@ -523,10 +556,9 @@ def test_every_registered_write_entry_blocks_header_loss(project, monkeypatch):
                         "risk": "medium",
                         "description": "用户可以通过邮箱重置密码",
                         "acceptanceCriteria": ["给定已注册邮箱当提交重置申请则发送重置邮件"],
+                        "expectedRevision": 0,
+                        "idempotencyKey": "header-version-create",
                     })
-                elif entry == "entity-patch":
-                    writes.patch_entity(project, entity="requirement", entity_id="DEMO-AUTH-002",
-                                        changes={"title": "登出（改）"}, expected_revision=0)
                 else:
                     writes.normalize_file(path, write=True)
         finally:
