@@ -15,8 +15,34 @@ export async function interpreterProblem(next: string, saved: string, probe?: (c
   return probe(command)
 }
 
+/** 保存动作的可测内核：组件按钮与首次弹窗共用同一份逻辑。 */
+export async function commitConnection(args: {
+  form: ConfigForm<WorkbenchConfig>
+  revision: number
+  workspaceRoot: string
+  pythonExecutable: string
+  probe?: (command: string) => Promise<string>
+  onSaved?: (workspaceRoot: string) => void
+}): Promise<{ kind: 'success' | 'error' | 'warning'; message: string }> {
+  try {
+    const problem = await interpreterProblem(args.pythonExecutable, args.form.getSnapshot().value?.pythonExecutable || '', args.probe)
+    if (problem) return { kind: 'error', message: problem }
+    const accepted = await args.form.mutate([
+      { op: 'set', path: ['workspaceRoot'], value: args.workspaceRoot.trim() },
+      { op: 'set', path: ['pythonExecutable'], value: args.pythonExecutable.trim() },
+    ], args.revision)
+    if (accepted) {
+      args.onSaved?.(args.workspaceRoot.trim())
+      return { kind: 'success', message: '连接设置已保存。' }
+    }
+    return { kind: 'warning', message: '保存未生效，设置已刷新，请重新确认后保存。' }
+  } catch (error) {
+    return { kind: 'error', message: errorText(error) }
+  }
+}
+
 /** 连接设置表单。 */
-export function ConnectionSettings({ form, resolvedRoot, onSaved, probe }: {
+export function ConnectionSettings({ form, resolvedRoot, onSaved, probe, confirmMode = false }: {
   form: ConfigForm<WorkbenchConfig>
   /** 宿主解析后的工作区绝对路径。 */
   resolvedRoot?: string
@@ -24,6 +50,8 @@ export function ConnectionSettings({ form, resolvedRoot, onSaved, probe }: {
   onSaved?: (workspaceRoot: string) => void
   /** 保存前探测 Python 解释器：返回空串表示可用，否则返回中文原因。 */
   probe?: (command: string) => Promise<string>
+  /** 首次弹窗语义为「接受默认值」：字段有效即可保存，不要求相对快照有改动。 */
+  confirmMode?: boolean
 }) {
   // 服务端渲染也使用同一份配置快照。
   const state = useSyncExternalStore(listener => form.subscribe(listener), () => form.getSnapshot(), () => form.getSnapshot())
@@ -37,7 +65,7 @@ export function ConnectionSettings({ form, resolvedRoot, onSaved, probe }: {
   }, [state.value])
   const dirty = !!state.value && (workspaceRoot.trim() !== state.value.workspaceRoot || pythonExecutable.trim() !== state.value.pythonExecutable)
   const editable = state.status === 'ready' && state.writable && !saving
-  const canSave = editable && dirty && !!workspaceRoot.trim() && !!pythonExecutable.trim()
+  const canSave = editable && (dirty || confirmMode) && !!workspaceRoot.trim() && !!pythonExecutable.trim()
   function reset(): void {
     if (!state.value) return
     setRoot(state.value.workspaceRoot); setPython(state.value.pythonExecutable); setFeedback(undefined)
@@ -47,13 +75,10 @@ export function ConnectionSettings({ form, resolvedRoot, onSaved, probe }: {
     setSaving(true); setFeedback(undefined)
     try {
       // 不存在的解释器一旦写进宿主配置，之后每次读数据都会以内部错误失败：保存前先挡住。
-      const problem = await interpreterProblem(pythonExecutable, state.value?.pythonExecutable || '', probe)
-      if (problem) { setFeedback({ kind: 'error', message: problem }); return }
-      const accepted = await form.mutate([{ op: 'set', path: ['workspaceRoot'], value: workspaceRoot.trim() }, { op: 'set', path: ['pythonExecutable'], value: pythonExecutable.trim() }], state.revision)
-      if (accepted) { setFeedback({ kind: 'success', message: '连接设置已保存。' }); onSaved?.(workspaceRoot.trim()) }
-      else setFeedback({ kind: 'warning', message: '保存未生效，设置已刷新，请重新确认后保存。' })
-    } catch (error) { setFeedback({ kind: 'error', message: errorText(error) }) }
-    finally { setSaving(false) }
+      setFeedback(await commitConnection({
+        form, revision: state.revision ?? 0, workspaceRoot, pythonExecutable, probe, onSaved,
+      }))
+    } finally { setSaving(false) }
   }
   return <form className="twb-settings-form" onSubmit={event => { event.preventDefault(); void save() }}>
     <div className="twb-settings-fields">
@@ -71,7 +96,7 @@ export function ConnectionSettings({ form, resolvedRoot, onSaved, probe }: {
     </div>
     <footer className="twb-settings-footer">
       <span className={`twb-save-state ${dirty ? 'twb-dirty' : ''}`} role="status">{state.status === 'loading' ? '正在读取设置…' : state.status === 'unavailable' ? '连接设置暂不可用' : saving ? '正在保存…' : dirty ? '有未保存的修改' : !state.writable ? '当前设置不可修改' : '设置已同步'}</span>
-      <div><button type="button" disabled={!editable || !dirty} title={!editable ? '当前设置不可修改或正在保存。' : !dirty ? '没有需要还原的修改。' : undefined} onClick={reset}>还原修改</button><button type="submit" className="twb-primary" disabled={!canSave} title={!editable ? (state.writable ? '正在读取或保存设置，稍后再试。' : '当前设置不可修改。') : !dirty ? '没有需要保存的修改。' : !workspaceRoot.trim() ? '先填写项目数据目录。' : !pythonExecutable.trim() ? '先填写 Python 解释器。' : undefined}>{saving ? '保存中…' : '保存设置'}</button></div>
+      <div><button type="button" disabled={!editable || !dirty} title={!editable ? '当前设置不可修改或正在保存。' : !dirty ? '没有需要还原的修改。' : undefined} onClick={reset}>还原修改</button><button type="submit" className="twb-primary" disabled={!canSave} title={!editable ? (state.writable ? '正在读取或保存设置，稍后再试。' : '当前设置不可修改。') : !dirty && !confirmMode ? '没有需要保存的修改。' : !workspaceRoot.trim() ? '先填写项目数据目录。' : !pythonExecutable.trim() ? '先填写 Python 解释器。' : undefined}>{saving ? '保存中…' : '保存设置'}</button></div>
     </footer>
     {feedback && <p className={`twb-settings-feedback twb-${feedback.kind}`} role={feedback.kind === 'error' ? 'alert' : 'status'}>{feedback.message}</p>}
   </form>
@@ -99,7 +124,7 @@ export function FirstRunSetup({ form, resolvedRoot, probe, onDone }: {
   return <div className="twb-project-backdrop">
     <div ref={element} tabIndex={-1} className="twb-project-dialog twb-first-run-dialog" role="dialog" aria-modal="true" aria-label="首次设置项目数据与 Python 解释器">
       <div className="twb-project-heading"><div><h2><Settings2 size={18} />首次使用：设置项目数据与 Python 解释器</h2><p>请输入项目数据目录并确认 Python 解释器。默认值取自当前用户目录下的 <code>.dsh/dsh-workbench/project</code>，保存后工作台即可读取项目资料。</p></div></div>
-      <ConnectionSettings form={form} resolvedRoot={resolvedRoot} probe={probe} onSaved={() => { markFirstRunSetupSeen(); onDone() }} />
+      <ConnectionSettings form={form} resolvedRoot={resolvedRoot} probe={probe} confirmMode onSaved={() => { markFirstRunSetupSeen(); onDone() }} />
       <footer className="twb-agent-dialog-actions"><span className="twb-muted">之后可在页头「项目配置」里随时修改。</span><button type="button" onClick={() => { markFirstRunSetupSeen(); onDone() }}>稍后配置</button></footer>
     </div>
   </div>
