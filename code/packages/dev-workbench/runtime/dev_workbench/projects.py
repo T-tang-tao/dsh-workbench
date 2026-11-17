@@ -618,3 +618,30 @@ def migrate_projects(workspace, payload):
         result["ok"] = False
         result["errors"].append(str(exc))
         raise
+
+
+def initialize_workspace(workspace):
+    """用户主动开户时创建空清单；纯读取路径仍由 load_workspace 报缺失错误。
+
+    只在清单不存在时写入 schema_version:1 / projects:{}，已存在则原样返回视图，
+    不覆盖用户已有配置。创建采用同目录临时文件 + os.replace，避免半写清单。
+    """
+    root = Path(workspace)
+    path = root / WORKSPACE_NAME
+    if not path.exists():
+        root.mkdir(parents=True, exist_ok=True)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=root,
+                                             prefix=".workspace-", suffix=".tmp", delete=False) as stream:
+                temporary = Path(stream.name)
+                yaml.safe_dump({"schema_version": 1, "projects": {}}, stream,
+                               allow_unicode=True, sort_keys=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if not path.exists():
+                os.replace(temporary, path)
+        finally:
+            if temporary and temporary.exists():
+                temporary.unlink()
+    return workspace_view(root)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  contextOf, importedStagesFor, mergeImportedStages, nextActionFor, stageAfterImported,
+  attachNeedsRefresh, contextOf, importedStagesFor, mergeImportedStages, nextActionFor, stageAfterImported,
 } from '../../src/superagent/host/context.ts'
 import type { WorkbenchAsset } from '../../src/superagent/host/workbench.ts'
 import type { TicketRecord } from '../../src/superagent/host/schema.ts'
@@ -145,5 +145,19 @@ describe('context', () => {
     const action = nextActionFor(ticket({ status: 'PAUSED' }), complete)
     // 恢复必须走 resumeTicket；continue 只接受 READY，会把「恢复任务」变成必然失败的按钮。
     expect(action).toMatchObject({ kind: 'resume', label: '恢复任务' })
+  })
+  it('imports an explicit development delivery stage for text context (F15)', () => {
+    const stages = importedStagesFor({ kind: 'text', id: 't1', title: '开发交付说明' }, '2026-11-17T00:00:00.000Z', 'development')
+    expect(stages.map(item => item.stage)).toContain('development')
+    const view = contextOf(ticket({ stage: 'testing', importedStages: stages }))
+    expect(view.requirements.find(item => item.stage === 'development')?.provided).toBe(true)
+  })
+  it('asks for a snapshot refresh when attach resolved missing but the origin is stale (F16)', () => {
+    const stages = [...importedStagesFor({ kind: 'proposal', id: 'P-1', title: '方案' }, '2026-11-17T00:00:00.000Z'), ...importedStagesFor({ kind: 'text', id: 't1', title: '开发交付说明' }, '2026-11-17T00:00:00.000Z', 'development')]
+    const origin = { kind: 'requirement' as const, id: 'REQ-1', title: '需求', updatedAt: '2026-11-03T00:00:00.000Z' }
+    const view = contextOf(ticket({ stage: 'testing', origin, importedStages: stages }), assets('2026-11-17T00:00:00.000Z'))
+    expect(view.missing).toEqual([])
+    expect(view.stale.length).toBeGreaterThan(0)
+    expect(attachNeedsRefresh(view)).toBe(true)
   })
 })

@@ -50,7 +50,7 @@ status: draft
 | DEV_WORKBENCH-REQ-005 | 阶段交付卡 | draft |
 | DEV_WORKBENCH-REQ-006 | 待决事项跨页汇聚与超时提示 | draft |
 | DEV_WORKBENCH-REQ-007 | 审批事件在事件流中可筛可辨 | draft |
-| DEV_WORKBENCH-REQ-008 | 协作泳道时间轴定位与触屏可读 | draft |
+| DEV_WORKBENCH-REQ-008 | 协作泳道时间轴定位与触屏可读 | draft（已废弃 2026-11-17，待人工推进） |
 
 ## DEV_WORKBENCH-REQ-003 任务三时态叙事条
 
@@ -239,7 +239,9 @@ SuperAgent 看板中栏自上而下排列九个区块：任务头、阶段轨道
 
 依赖 `buildFleetEvents` 的审批来源记录（`TicketDetailView.approvals`）如实提供；来源缺失时审批计数为 0 属正常。依赖 `statusClass` 的 `WARN_STATUS` 词表不被改动。口径决策（2026-11-16 审核修订）：原非目标「不改 FleetEventKind 枚举」与筛选目标互斥，已删除；枚举扩展与投影改归为本需求行为规则的一部分。风险：审批行改警示色后，若一个 Ticket 审批频繁，事件流会显得整体偏警示。待确认项见产品文档第 12 章 Q-07，责任人：项目 owner。
 
-## DEV_WORKBENCH-REQ-008 协作泳道时间轴定位与触屏可读
+## DEV_WORKBENCH-REQ-008 协作泳道时间轴定位与触屏可读（已废弃 2026-11-17）
+
+> **已废弃**：用户 2026-11-17 决定移除「跨 Agent 协作泳道」，本节保留历史，不再实施，AC 不再作为验收依据；需求状态仍由人推进。
 
 ### 1. 背景与问题
 

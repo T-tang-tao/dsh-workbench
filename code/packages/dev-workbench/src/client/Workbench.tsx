@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ArrowLeft, Bot, Check, Plus, RefreshCw, Settings2, TriangleAlert, X } from 'lucide-react'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { AgentContext, AgentServices } from './agent.js'
@@ -98,6 +98,17 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const showFirstRun = !!state.workspace && !state.workspace.configured && !firstRunDone
   // 项目选择器跟随子页：驾驶舱、项目总览、项目配置、Agent 执行记录没有单项目上下文。
   const showProject = needsProject(activeSection)
+  // Agent 在独立会话里写资产，页面收不到事件；可见时定期重读，避免落盘成功后仍显示 0 条。
+  const projectId = state.project?.project.id
+  useEffect(() => {
+    if (!connected || !projectId) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      if (store.getSnapshot().loading.includes('assets')) return
+      void store.loadAssets(true)
+    }, 5000)
+    return () => window.clearInterval(timer)
+  }, [store, connected, projectId])
   // 档案页不占页签：页签只列可直达的入口，档案页由项目总览下钻进入。
   const domainTabs = activeDomain.sections.filter(item => !item.hidden)
   const archive = !!activeDomain.sections.find(item => item.id === activeSection)?.hidden
@@ -151,7 +162,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     </nav>}
     {state.error && <div className="twb-alert" role="alert"><strong>操作未完成</strong><span>{state.error}</span><button aria-label="关闭错误" onClick={() => store.clearError()}><X size={14} /></button></div>}
     {state.notice && <div className={state.noticeTone === 'warning' ? 'twb-notice twb-notice-warning' : 'twb-notice'} role="status">{state.noticeTone === 'warning' ? <TriangleAlert size={15} /> : <Check size={15} />}<span>{state.notice}</span></div>}    {state.hostTask && (state.hostTask.projectId !== state.filters.projectId || state.hostTask.workspaceRoot !== state.workspace?.workspaceRoot) && <div className="twb-notice twb-host-task"><span>另一个项目正在运行：{state.workspace?.projects.find(item => item.id === state.hostTask?.projectId)?.name || state.hostTask.projectId} · <Status value={state.hostTask.status} /></span><div><button disabled={state.hostTask.workspaceRoot !== state.workspace?.workspaceRoot || !state.workspace?.projects.some(item => item.id === state.hostTask?.projectId)} onClick={() => { void store.selectProject(state.hostTask!.projectId).then(() => navigate('execution')) }}>查看运行</button><button className="twb-danger" disabled={state.loading.includes('stop')} onClick={() => { void store.stop(state.hostTask!.taskId) }}>停止运行</button></div></div>}
-    <ErrorBoundary key={panelKey} title={definition.label}>{!state.workspace && state.loading.includes('workspace') ? <Loading label="正在读取项目数据…" /> : activeSection === 'config' ? <ProjectConfig {...props} form={form} /> : !connected ? <section className="twb-card"><Empty title="尚未配置项目数据"><p>请先选择项目数据目录并检查 Python 解释器。</p><p>{state.workspace?.message}</p></Empty><div className="twb-empty-actions"><button className="twb-primary" onClick={() => navigate('config')}><Settings2 size={14} />去配置</button></div></section> : activeSection === 'cockpit' ? <Cockpit {...props} /> : state.loading.includes('project') ? <Loading label="正在读取项目…" /> : state.project ? <Module key={`${activeSection}:${state.workspace?.workspaceRoot}:${state.filters.projectId}`} {...props} /> : <section className="twb-card"><Empty title="当前还没有项目" action={<button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button>}><p>新建或接入项目后，即可开始管理文档、需求、测试和开发任务。</p></Empty></section>}</ErrorBoundary>
+    <ErrorBoundary key={panelKey} title={definition.label}>{!state.workspace && state.loading.includes('workspace') ? <Loading label="正在读取项目数据…" /> : activeSection === 'config' ? <ProjectConfig {...props} form={form} /> : !connected ? <section className="twb-card"><Empty title="尚未配置项目数据"><p>请先选择项目数据目录并检查 Python 解释器。</p><p>{state.workspace?.message}</p></Empty><div className="twb-empty-actions"><button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button><button onClick={() => navigate('config')}><Settings2 size={14} />去配置</button></div></section> : activeSection === 'cockpit' ? <Cockpit {...props} /> : state.loading.includes('project') ? <Loading label="正在读取项目…" /> : state.project ? <Module key={`${activeSection}:${state.workspace?.workspaceRoot}:${state.filters.projectId}`} {...props} /> : <section className="twb-card"><Empty title="当前还没有项目" action={<button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button>}><p>新建或接入项目后，即可开始管理文档、需求、测试和开发任务。</p></Empty></section>}</ErrorBoundary>
     {state.projectDialog && <ProjectModal key={`project-dialog:${state.projectDialog.mode}`} store={store} state={state} services={agentServices} dialog={state.projectDialog} busy={state.loading.includes('project-mutation')} />}
     {showFirstRun && <FirstRunSetup form={form} resolvedRoot={state.workspace?.workspaceRoot} probe={command => store.probeExecutable(command)} onDone={() => { setFirstRunDone(true); void store.loadWorkspace(true) }} />}
     {environmentOpen && state.project && <ErrorBoundary key={`environment:${state.workspace?.workspaceRoot}:${state.filters.projectId}`} title="环境管理" onClose={() => setEnvironmentOpen(false)}><EnvironmentManager {...props} onClose={() => setEnvironmentOpen(false)} /></ErrorBoundary>}

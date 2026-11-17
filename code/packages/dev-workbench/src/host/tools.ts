@@ -83,7 +83,7 @@ const descriptors:Record<string,ToolDescriptor>={
   artifact:{name:'dsh_dev_get_artifact',description:'输入projectId、runId及相对name读取单次运行证据，例如result.json、env-check.json或report.html。返回内容与类型；结合task/history核对归档完整性和失败原因。'},
 }
 /** 不暴露给 Agent 的端点：创建、登记、迁移与工作区清单写入必须走页面确认流程，令牌写入不得绕过确认；probeExecutable 只服务于页头「项目配置」保存前的解释器校验。每个远程端点要么有描述符，要么在此显式排除；漏掉任一项会让 registerTools 整体失败。 */
-const AGENT_EXCLUDED=new Set(['setRepositoryCredential','createProject','registerProject','migrateProjects','updateWorkspaceConfig','executeProjectInit','getProjectInitStatus','cancelProjectInit','probeExecutable','reviewSnapshot','reviewStatus','confirmProductDocument','bindFeedbackWorkflow','approveFeedbackWorkflow','setFeedbackWorkflowOptions'])
+const AGENT_EXCLUDED=new Set(['initializeWorkspace','setRepositoryCredential','createProject','registerProject','migrateProjects','updateWorkspaceConfig','executeProjectInit','getProjectInitStatus','cancelProjectInit','probeExecutable','reviewSnapshot','reviewStatus','confirmProductDocument','bindFeedbackWorkflow','approveFeedbackWorkflow','setFeedbackWorkflowOptions'])
 export function toolDescriptor(key:string):ToolDescriptor {
   const descriptor=Object.hasOwn(descriptors,key)?descriptors[key]:undefined
   if(AGENT_EXCLUDED.has(key))throw new Error(`Test workbench endpoint is not exposed as an Agent Tool: ${key}`)
@@ -94,13 +94,33 @@ import { renderToolResult } from './write-renderers.ts'
 import { renderAssetDigest } from './asset-digest.ts'
 import type { AssetView } from '../shared/api.ts'
 export { renderToolResult }
+
+/**
+ * 生成物同时含 testWorkbench 与 superagent 两个 namespace；Workbench 工具只处理前者。
+ * 不过滤会把 superagent/* 的方法当 Workbench 端点，缺描述符时直接让插件加载失败。
+ */
+export function workbenchEndpointKeys(endpoints: Iterable<string>): string[] {
+  return [...endpoints].filter(endpoint => endpoint.startsWith('testWorkbench/'))
+}
+
+export function workbenchMethods<T>(entries: readonly (readonly [string, T])[]): (readonly [string, T])[] {
+  return entries.filter(([endpoint]) => endpoint.startsWith('testWorkbench/'))
+}
+
+/**
+ * 预设作用域只挂工具、不重复注册 host 服务：工具调用仍落到宿主已注册的 TestWorkbench。
+ * 预设是独立插件作用域，全局工具不会自动可见，因此每个需要 dsh_dev_* 的预设都要显式挂本入口。
+ */
+export async function registerPresetTools(ctx: Context, service: TestWorkbench, packageRoot: string): Promise<() => void> {
+  return registerTools(ctx, service, packageRoot)
+}
 /** Generated codecs are also the native Tools' argument and output contracts. */
 export async function registerTools(ctx:Context,service:TestWorkbench,packageRoot:string,workspaceRoot:()=>string=()=>''):Promise<()=>void> {
   const generated=await import(pathToFileURL(join(packageRoot,'lib/typert.remote-client.js')).href) as {default:TypertRemoteInfo}
   const disposers:Array<()=>void>=[]
   /** get_assets 的模型侧只回摘要（超限落盘给 spill）；页面 Remote 仍拿完整 AssetView。 */
   const resultText=(key:string,value:unknown):string=>key==='assets'?renderAssetDigest(value as AssetView,{workspaceRoot:workspaceRoot()}).text:renderToolResult(key,value)
-  const methods=Object.entries(generated.default.methods)
+  const methods=workbenchMethods(Object.entries(generated.default.methods) as (readonly [string, TypertRemoteInfo['methods'][string]])[])
   for(const [endpoint] of methods) {
     const key=endpoint.split('/')[1]!
     if(AGENT_EXCLUDED.has(key))continue

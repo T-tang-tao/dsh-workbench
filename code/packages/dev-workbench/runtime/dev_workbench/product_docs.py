@@ -85,7 +85,11 @@ LOOSE_ENTRY_ID = re.compile(r"^(?:F|BR|PERM|Q)-\S*$")
 #: 第 8 章表格数据行里必须出现的权限条目 ID。
 PERM_ROW = re.compile(r"\bPERM-\d{2,3}\b")
 BANNED_WORDS: tuple[str, ...] = ("友好", "合理", "尽量", "等等", "若干", "尽快")
-PLACEHOLDERS: tuple[str, ...] = ("TODO", "待补")
+#: 占位判定按整词：TODO 作为独立词才算，合法稳定 ID（如 TODO_CLI-REQ-001）里的子串不算。
+PLACEHOLDER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("TODO", re.compile(r"(?<![A-Za-z0-9_])TODO(?![A-Za-z0-9_])")),
+    ("待补", re.compile(r"待补(?!充)")),
+)
 #: PD11：第 12 章以前的正文不得出现需求阶段的分析与台账统计（「优先级」不在词表里，
 #: 页面功能描述里合法；「计划」也不在——它是产品行为描述的一部分）。
 REQUIREMENT_STAGE_WORDS: tuple[str, ...] = (
@@ -325,11 +329,13 @@ def _entry_issues(body: str, issues: list[dict[str, str]]) -> None:
 
 
 def _language_issues(body: str, issues: list[dict[str, str]]) -> None:
+    # 行内代码（反引号）里的标识、命令与错误码属于引用而非正文措辞，不参与禁用词/占位扫描。
+    searchable = re.sub(r"`[^`]*`", "", body)
     for word in BANNED_WORDS:
-        if word in body:
+        if word in searchable:
             issues.append(_issue("error", "PD8", f"正文含禁用词「{word}」，请改成可观测描述"))
-    for token in PLACEHOLDERS:
-        if token in body:
+    for token, pattern in PLACEHOLDER_PATTERNS:
+        if pattern.search(searchable):
             issues.append(_issue("error", "PD8", f"正文残留占位「{token}」"))
 
 

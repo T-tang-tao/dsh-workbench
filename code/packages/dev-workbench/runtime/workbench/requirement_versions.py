@@ -1075,6 +1075,8 @@ def create_draft(
                 "entityId": requirement_id,
                 "requirementId": requirement_id,
                 "requirementVersionId": version["requirementVersionId"],
+            "versionId": version["requirementVersionId"],
+                "versionId": version["requirementVersionId"],
                 "revision": 1,
                 "replayed": False,
                 "version": _json_copy(version),
@@ -1157,6 +1159,7 @@ def create_draft(
             "entityId": requirement_id,
             "requirementId": requirement_id,
             "requirementVersionId": version["requirementVersionId"],
+            "versionId": version["requirementVersionId"],
             "revision": new_revision,
             "replayed": False,
             "version": _json_copy(version),
@@ -1340,6 +1343,7 @@ def restore_as_draft(
             "ok": True,
             "requirementId": requirement_id,
             "requirementVersionId": version["requirementVersionId"],
+            "versionId": version["requirementVersionId"],
             "revision": current + 1,
             "replayed": False,
             "version": _json_copy(version),
@@ -1409,6 +1413,7 @@ def _approved_binding(
             "message": "启用前必须存在绑定当前内容 Hash 的人工批准",
             "requirementId": requirement_id,
             "requirementVersionId": version["requirementVersionId"],
+            "versionId": version["requirementVersionId"],
         }
     return approval, None
 
@@ -1423,6 +1428,7 @@ def _check_evidence(
             "message": "启用前必须完成影响分析",
             "requirementId": requirement_id,
             "requirementVersionId": version["requirementVersionId"],
+            "versionId": version["requirementVersionId"],
         }
     required_evidence = (
         "complete",
@@ -1442,6 +1448,7 @@ def _check_evidence(
             "missingFields": missing,
             "requirementId": requirement_id,
             "requirementVersionId": version["requirementVersionId"],
+            "versionId": version["requirementVersionId"],
         }
     checked_at = _parse_instant(evidence.get("checkedAt"))
     valid_until = _parse_instant(evidence.get("validUntil"))
@@ -1453,6 +1460,7 @@ def _check_evidence(
             "message": "影响分析时间无效或已经过期",
             "requirementId": requirement_id,
             "requirementVersionId": version["requirementVersionId"],
+            "versionId": version["requirementVersionId"],
         }
     if evidence.get("requirementRevision") != req_state.get("revision") or evidence.get("contentHash") != version.get("contentHash"):
         return {
@@ -1461,6 +1469,7 @@ def _check_evidence(
             "message": "影响分析未绑定当前需求修订和内容 Hash",
             "requirementId": requirement_id,
             "requirementVersionId": version["requirementVersionId"],
+            "versionId": version["requirementVersionId"],
         }
     if not str(evidence.get("productAssetRevision") or "").strip() or not str(evidence.get("testCaseRevision") or "").strip():
         return {
@@ -1469,6 +1478,7 @@ def _check_evidence(
             "message": "影响分析缺少产品资产或测试用例修订依据",
             "requirementId": requirement_id,
             "requirementVersionId": version["requirementVersionId"],
+            "versionId": version["requirementVersionId"],
         }
     return None
 
@@ -1501,7 +1511,20 @@ def _check_execution_references(
             "message": f"外部执行引用探测失败：{error}",
             "requirementId": requirement_id,
             "requirementVersionId": version["requirementVersionId"],
+            "versionId": version["requirementVersionId"],
         }
+    # 从未登记外部执行引用的新项目（P0 无执行账本）视为「无引用」，不应恒拒绝；
+    # 只有探测失败、来源不可信或确实还存在引用时才 fail-closed。
+    absent_ledger = (
+        isinstance(result, dict)
+        and result.get("status") == "unknown"
+        and result.get("source") == "p0-no-execution-ledger"
+        and isinstance(result.get("references"), list)
+        and not result.get("references")
+        and bool(_parse_instant(result.get("checkedAt")))
+    )
+    if absent_ledger:
+        return None
     if (
         not isinstance(result, dict)
         or result.get("status") != "known"
@@ -1516,6 +1539,7 @@ def _check_execution_references(
             "message": "外部执行引用未知或仍然存在，拒绝启用",
             "requirementId": requirement_id,
             "requirementVersionId": version["requirementVersionId"],
+            "versionId": version["requirementVersionId"],
             "referenceResult": result,
         }
     return None

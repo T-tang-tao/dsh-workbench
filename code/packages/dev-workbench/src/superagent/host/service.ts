@@ -15,7 +15,7 @@ import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, type GitHubRemote
 import { autoAction, decideNext, findingsFingerprint, type DecisionKind } from './autonomy.ts'
 import { promotionBlockers } from './promotion.ts'
 import { boardStats, stageProgress } from './board.ts'
-import { contextOf, importedStagesFor, mergeImportedStages, nextActionFor, originSummary, shortHash, stageAfterImported, stageLabel, STAGE_LABELS, STAGE_ROLES } from './context.ts'
+import { attachNeedsRefresh, contextOf, importedStagesFor, mergeImportedStages, nextActionFor, originSummary, shortHash, stageAfterImported, stageLabel, STAGE_LABELS, STAGE_ROLES } from './context.ts'
 import { buildTaskWorkflow } from './workflow.ts'
 import { EffectQueue } from './effects.ts'
 import { buildWorkerPrompt, formatPriorBlock, ORCHESTRATOR_PROMPT, rolePrompt } from './prompts.ts'
@@ -554,7 +554,7 @@ export class SuperagentService {
       summary: input.summary?.trim() || originSummary(input.source.kind, input.source.title || resolved.title, resolved.body),
     }
     const snapshotHash = shortHash(`${origin.kind}:${origin.id}:${origin.revision ?? ''}:${resolved.body}`)
-    const incoming = importedStagesFor(origin, now).map(item => ({
+    const incoming = importedStagesFor(origin, now, input.stage).map(item => ({
       ...item,
       snapshotHash,
       summary: item.summary,
@@ -583,6 +583,10 @@ export class SuperagentService {
     await this.store.appendEvent(ticket.ticketId, 'context.attached', `补充上下文：${origin.kind} ${origin.title}`)
     if (context.canContinue && ticket.status === 'BLOCKED') {
       await this.store.appendEvent(ticket.ticketId, 'context.repaired', '上下文已补齐，可以继续')
+    }
+    // 缺失已补齐但来源快照过期时，挂载动作顺带刷新来源，避免「事件已记录、Ticket 仍 BLOCKED」。
+    if (attachNeedsRefresh(context)) {
+      return this.refreshContext(ticket.ticketId)
     }
     if (status === 'READY' && (ticket.autonomy === 'auto' || this.projectAutonomy(ticket.projectId) === 'auto')) {
       await this.drainWorkerQueue().catch(() => undefined)

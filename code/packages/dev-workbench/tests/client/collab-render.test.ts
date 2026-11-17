@@ -1,13 +1,12 @@
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import type { ApprovalView, EventView, PlanStep, TaskWorkflow, TicketDetailView, TicketView, WorkflowStats } from '../../src/superagent/shared/api.ts'
+import type { PlanStep, TaskWorkflow, TicketDetailView, TicketView, WorkflowStats } from '../../src/superagent/shared/api.ts'
 import type { CockpitTodo } from '../../src/shared/api.js'
 import { NarrativeBar, DeliveryCards } from '../../src/superagent/client/collabView.tsx'
 import { PlanSteps } from '../../src/superagent/client/TicketModal.tsx'
 import { EventFilterChips, EventFooter, filterEventRows } from '../../src/superagent/client/fleet/PulseEvents.tsx'
-import { TimelinePointPopover } from '../../src/superagent/client/fleet/PulseTimeline.tsx'
-import { buildFleetTimeline, type FleetEventItem } from '../../src/superagent/client/fleet/fleetForest.ts'
+import type { FleetEventItem } from '../../src/superagent/client/fleet/fleetForest.ts'
 import { openTicketTodo, TicketTodoButton } from '../../src/client/modules/Cockpit.tsx'
 
 function ticket(extra: Partial<TicketView> = {}): TicketView {
@@ -118,23 +117,5 @@ describe('REQ-007 渲染/交互级审批筛选', () => {
     expect(selected).toHaveLength(3)
     const foot = renderToStaticMarkup(React.createElement(EventFooter, { filtered: 3, total: 23, hidden: 0, clipped: false, isFiltered: true }))
     expect(foot).toContain('已筛选 3/23')
-  })
-})
-
-describe('REQ-008 渲染级全文浮层', () => {
-  it('AC-003 浮层显示未截断全文', () => {
-    const text = `长文${'字'.repeat(300)}`
-    const task = workflow({
-      nodes: [{ nodeId: 'n1', kind: 'stage', stage: 'development', role: 'execute', roleLabel: '开发', status: 'RUNNING', title: '', summary: '', artifacts: [], canOpenSession: false }] as TaskWorkflow['nodes'],
-    })
-    const detail = {
-      approvals: [{ approvalId: 'a1', ticketId: 't1', tool: 'shell', operation: 'run', reason: text, status: 'pending', scope: 'once', createdAt: '2026-01-01T00:00:00Z' }] as ApprovalView[],
-      events: [] as EventView[], messages: [], reports: [], reviews: [], mandates: [], deliverables: [], assignments: [], sessions: [], notifications: [],
-    } as TicketDetailView
-    const lane = buildFleetTimeline(task, detail)[0]
-    const item = lane.items.find(row => row.kind === 'approval')!
-    expect(item.full).toBe(`shell · ${text}`)
-    const html = renderToStaticMarkup(React.createElement(TimelinePointPopover, { at: item.at, label: item.label, text: item.full ?? item.text }))
-    expect(html).toContain(text)
   })
 })

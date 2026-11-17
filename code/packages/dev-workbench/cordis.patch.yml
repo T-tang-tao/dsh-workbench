@@ -12,6 +12,10 @@
         description: 只读检查项目环境，通过问题卡沟通并冻结初始化方案
         order: 20
         plugins:
+          - id: workbench-tools
+            name: dsh-dev-workbench
+            config:
+              toolsOnly: true
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
@@ -42,6 +46,10 @@
         description: 需求编写、验收标准设计、评审与变更留痕
         order: 25
         plugins:
+          - id: workbench-tools
+            name: dsh-dev-workbench
+            config:
+              toolsOnly: true
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
@@ -100,6 +108,10 @@
         description: 制定并归档开发计划，经确认后实现与验证
         order: 28
         plugins:
+          - id: workbench-tools
+            name: dsh-dev-workbench
+            config:
+              toolsOnly: true
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
@@ -148,6 +160,10 @@
         description: 需求分析、用例设计、自动化、执行与证据交付
         order: 30
         plugins:
+          - id: workbench-tools
+            name: dsh-dev-workbench
+            config:
+              toolsOnly: true
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:

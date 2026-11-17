@@ -43,24 +43,20 @@ status: active
 - `waitingInfo(ticket, now, timeoutMs = 24 * 3600_000)`：`minutes = floor((now - updatedAt)/60000)`，`overdue` 为超过阈值；`updatedAt` 缺失或未来时间返回 `minutes: null, overdue: false`。常量集中一处。
 - `TODO_SECTION.ticket` 指向驾驶舱；「去处理」先切项目再打开 Ticket 看板，项目不可访问禁用。提示条计数与驾驶舱同一份快照。
 
-### 2.5 审批事件与泳道（REQ-007/008）
+### 2.5 审批事件（REQ-007）
 - `FleetEventKind` 扩为 `'message' | 'report' | 'delegation' | 'approval'`；`buildFleetEvents` 把审批行从 `delegation` 改归 `approval`，委派计数相应减少；事件流上限 200 不变。
 - `KIND_FILTERS` 增「审批」项，`approval` 行色类为 `warn`（沿用现有 token，不新增色值）；筛选与聚焦取交集。
-- `timelineRange(events)`：取全部可见泳道可解析 `at` 的最早/最晚值；全相同或无有效时间时退化为等距。
-- `timelinePointOf(item, range, trackWidth, index, minGap = 4, previousLeft?)`：`(at - min)/(max - min) * width`，与上一个点距离小于 `minGap` 时钳到 `prev + minGap`；缺时间按等距回落。时间比例按全部可见泳道归一；`PulseTimeline` 必须把上一点位置作为 `previousLeft` 传入，保证最小间距生效。泳道点必须携带全文，浮层显示全文，不使用 160 字截断文本。
-- `timelineDefaultOpen(stats)`：`participantAgents > 1 || stagesTotal > 2`；quiet 过滤沿用「可见泳道数 > 8」，不新增占位文本。
 
 ## 3. 组件挂载点
 
 | 组件 | 挂载与职责 |
 |---|---|
-| `BoardPanel.tsx` 中栏顶部 | 叙事条三行，可点落到完整计划/执行会话/交付明细；`timelineOpen` 初值改由 `timelineDefaultOpen(task.stats)` 决定 |
+| `BoardPanel.tsx` 中栏顶部 | 叙事条三行，可点落到完整计划/执行会话/交付明细 |
 | `BoardPanel.tsx` 交付区 | `PASSED` 阶段交付卡列表，卡头折叠/展开，产出条目复用现有资产路由 |
 | `TicketModal.tsx` 的 `PlanSteps` | 移除阶段过滤，展示全量计划，角色形状与状态填充复用 `labels.ts` |
 | `PulseEvents.tsx` | 审批筛选、计数与 `warn` 色；页脚保留 200 上限提示 |
-| `PulseTimeline.tsx` | 时间比例定位、最小间距、点击浮层（时间/类型/全文）与键盘可达 |
 | `Cockpit.tsx` | 待决来源扩 `ticket`，同周期 workflow 查询、提示条、超时标记与「去处理」 |
 
 ## 4. 验证口径
 
-投影函数单测必须覆盖：拓扑序（含缺失依赖/环）、800ms 节流、时间比例与最小时距、待决纳入判定、审批计数与委派计数消长。弱证据 AC 必须用 `react-dom/server` 渲染或交互级测试验证：六阶段空态、覆盖三态与 acceptance 条目、去处理跳转与项目不可访问禁用态、审批筛选行集与页脚、浮层全文。AC 逐条映射见需求台账；机检 `node tools/check-docs.mjs`；全量 `pnpm verify`。
+投影函数单测必须覆盖：拓扑序（含缺失依赖/环）、800ms 节流、待决纳入判定、审批计数与委派计数消长。弱证据 AC 必须用 `react-dom/server` 渲染或交互级测试验证：六阶段空态、覆盖三态与 acceptance 条目、去处理跳转与项目不可访问禁用态、审批筛选行集与页脚。AC 逐条映射见需求台账；机检 `node tools/check-docs.mjs`；全量 `pnpm verify`。

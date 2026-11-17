@@ -141,6 +141,8 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
       <div className={`twb-stage-gates twb-gate-${gates.state}`} aria-label="质量门禁">
         {gates.state === 'unknown'
           ? <p>质量门禁：待确认</p>
+          : gates.state === 'uncomputed'
+            ? <p>质量门禁：未计算（分母为 0）</p>
           : gates.state === 'pass'
             ? <p>质量门禁 PASS{!degraded && assets?.summary ? <span className="twb-muted"> · 只看已启用需求 {baselines} 条{hasDrafts ? `，草稿 ${draftRequirements} 条待评审` : ''}</span> : null}</p>
             : <details><summary>质量门禁 FAIL · {gates.failures.length} 项</summary>{gates.failures.map((message, index) => <p key={index}>{message}</p>)}</details>}

@@ -35,10 +35,5 @@ describe('REQ-003~008 客户端接线', () => {
     expect(source).toContain('disabled={filter.key === \'approval\' && counts.approval === 0}')
   })
 
-  it('AC-008-003 泳道点点击浮层显示时间/类型/正文', async () => {
-    const source = await readFile(join(packageRoot, 'src/superagent/client/fleet/PulseTimeline.tsx'), 'utf8')
-    expect(source).toContain('fleet-point-popover')
-    expect(source).toContain('item.label')
-    expect(source).toContain('item.text')
-  })
+
 })

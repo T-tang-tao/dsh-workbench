@@ -16,7 +16,7 @@ describe('workflow host security and projections',()=>{
     const {service}=setup();const workspaceRoot=workspaceIdentity('workspace')
     const asset={errors:[],feedback:[{id:'f',linkedRequirementId:'r'}],requirements:[{id:'r'},{id:'other'}],proposals:[]}
     let reads=0
-    const target=Object.assign(Object.create(TestWorkbench.prototype),{initialization:Promise.resolve(),workflows:service,validateWorkspace:()=>({workspaceRoot}),projectOperation:async(_config:unknown,_id:unknown,operation:()=>Promise<unknown>)=>operation(),query:async()=>{reads++;return asset}}) as TestWorkbench
+    const target=Object.assign(Object.create(TestWorkbench.prototype),{initialization:Promise.resolve(),workflows:service,snapshot:()=>({workspaceRoot}),validateWorkspace:()=>({workspaceRoot}),projectOperation:async(_config:unknown,_id:unknown,operation:()=>Promise<unknown>)=>operation(),query:async()=>{reads++;return asset}}) as TestWorkbench
     const signal=new AbortController().signal
     const first=await target.bindFeedbackWorkflow({workspaceRoot,projectId:'p',sessionId:'a',feedbackId:'f'},signal)
     expect(reads).toBe(1)
@@ -29,6 +29,43 @@ describe('workflow host security and projections',()=>{
     await expect(withCallerSession('other',()=>target.getFeedbackWorkflow({workspaceRoot,projectId:'p',workflowId:first.workflowId},signal))).rejects.toThrow('Session mismatch')
     await expect(withCallerSession('other',()=>target.updateFeedbackWorkflow({workspaceRoot,projectId:'p',workflowId:first.workflowId,expectedRevision:attached.revision,stage:'functionalCases',draft:'x',summary:''},signal))).rejects.toThrow('not found')
   })
+  it('projects current assets for identity-keyed workflow records', async () => {
+    const {service}=setup()
+    const real='/real/workspace'
+    const identity=workspaceIdentity(real)
+    await service.bind({...binding,workspaceRoot:identity})
+    const asset={errors:[],feedback:[{id:'feedback',linkedRequirementId:'r1'}],requirements:[{id:'r1',status:'draft'}],proposals:[{id:'p1',linkedRequirementIds:['r1'],linkedFeedbackIds:[]}]}
+    const target=Object.assign(Object.create(TestWorkbench.prototype),{
+      initialization:Promise.resolve(),workflows:service,
+      snapshot:()=>({workspaceRoot:real}),
+      validateWorkspace:(path:string)=>{if(path!==real)throw new Error('workflow record path must not be validated as a workspace path');return {workspaceRoot:real}},
+      projectOperation:async(_config:unknown,_id:unknown,operation:()=>Promise<unknown>)=>operation(),
+      query:async()=>asset,
+    }) as TestWorkbench
+    const signal=new AbortController().signal
+    const view=await target.getFeedbackWorkflow({workspaceRoot:real,sessionId:'session'},signal)
+    expect(view?.assets.available).toBe(true)
+    expect(view?.assets.requirement?.id).toBe('r1')
+    expect(view?.assets.proposals.map(item=>item.id)).toEqual(['p1'])
+  })
+  it('projects the single project requirement when the workflow has no explicit binding', async () => {
+    const {service}=setup()
+    const real='/real/workspace'
+    const identity=workspaceIdentity(real)
+    await service.bind({...binding,feedbackId:'',workspaceRoot:identity})
+    const asset={errors:[],feedback:[],requirements:[{id:'r1',status:'draft'}],proposals:[{id:'p1',linkedRequirementIds:['r1'],linkedFeedbackIds:[]}]}
+    const target=Object.assign(Object.create(TestWorkbench.prototype),{
+      initialization:Promise.resolve(),workflows:service,
+      snapshot:()=>({workspaceRoot:real}),
+      validateWorkspace:()=>({workspaceRoot:real}),
+      projectOperation:async(_config:unknown,_id:unknown,operation:()=>Promise<unknown>)=>operation(),
+      query:async()=>asset,
+    }) as TestWorkbench
+    const signal=new AbortController().signal
+    const view=await target.getFeedbackWorkflow({workspaceRoot:real,sessionId:'session'},signal)
+    expect(view?.assets.requirement?.id).toBe('r1')
+    expect(view?.assets.proposals.map(item=>item.id)).toEqual(['p1'])
+  })
   it('uses trusted session identity, rejects Agent approvals, and projects current assets',async()=>{
     const {service}=setup();const workspaceRoot=workspaceIdentity('workspace')
     const bound={...binding,workspaceRoot}
@@ -36,7 +73,7 @@ describe('workflow host security and projections',()=>{
     let fail=false
     const asset={errors:[],feedback:[{id:'feedback',linkedRequirementId:'r1'}],requirements:[{id:'r1',status:'draft'}],proposals:[]}
     const target=Object.assign(Object.create(TestWorkbench.prototype),{
-      initialization:Promise.resolve(),workflows:service,
+      initialization:Promise.resolve(),workflows:service,snapshot:()=>({workspaceRoot}),
       validateWorkspace:()=>({workspaceRoot}),
       projectOperation:async(_config:unknown,_id:unknown,operation:()=>Promise<unknown>)=>operation(),
       query:async()=>{if(fail)throw new Error('asset read failed');return asset},

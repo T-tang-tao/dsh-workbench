@@ -28,7 +28,7 @@ import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowU
 import { TaskManager } from './tasks.ts'
 import type { TaskStore } from './tasks.ts'
 import { archivedSessionIds } from './archived.ts'
-import { registerTools } from './tools.ts'
+import { registerPresetTools, registerTools } from './tools.ts'
 import { QueryCache } from './query-cache.ts'
 import { projectFingerprint } from './fingerprint.ts'
 import { ProjectOperations, workspaceIdentity } from './project-operations.ts'
@@ -48,8 +48,8 @@ export function defaultWorkspaceRoot(): string {
   return join(homedir(), '.dsh', 'dsh-workbench', 'project')
 }
 
-export interface Config extends SuperagentConfig { workspaceRoot:Volatile<string>; pythonExecutable:Volatile<string> }
-export const Config=schema.object({workspaceRoot:schema.string().default(defaultWorkspaceRoot()).description('Asset workspace root containing DEV_WORKSPACE.yaml; defaults to <user home>/.dsh/dsh-workbench/project').volatile(),pythonExecutable:schema.string().default('python').description('Python executable (absolute path or PATH name)').volatile(),artifactsSubdir:schema.string().default(SA_DEFAULT_CONFIG.artifactsSubdir).description('Ticket 产物目录，相对项目根目录'),maxConcurrentWorkers:schema.number().default(SA_DEFAULT_CONFIG.maxConcurrentWorkers).description('同时执行的 Worker 数量，首期固定为 1'),defaultTimeoutMinutes:schema.number().default(SA_DEFAULT_CONFIG.defaultTimeoutMinutes).description('执行超时时间（分钟）'),maxAttempts:schema.number().default(SA_DEFAULT_CONFIG.maxAttempts).description('同一 Ticket 的最大执行次数'),permissionCeiling:schema.string().default(SA_DEFAULT_CONFIG.permissionCeiling).description('宿主允许的最高权限预设'),allowDangerFullAccess:schema.boolean().default(SA_DEFAULT_CONFIG.allowDangerFullAccess).description('是否允许 danger-full-access（仍需人工逐次批准）'),promptMaxBytes:schema.number().default(SA_DEFAULT_CONFIG.promptMaxBytes).description('派发提示词上限')})
+export interface Config extends SuperagentConfig { workspaceRoot:Volatile<string>; pythonExecutable:Volatile<string>; toolsOnly:boolean }
+export const Config=schema.object({workspaceRoot:schema.string().default(defaultWorkspaceRoot()).description('Asset workspace root containing DEV_WORKSPACE.yaml; defaults to <user home>/.dsh/dsh-workbench/project').volatile(),pythonExecutable:schema.string().default('python').description('Python executable (absolute path or PATH name)').volatile(),toolsOnly:schema.boolean().default(false).description('预设作用域专用：只注册 dsh_dev_* 工具，不重复注册 host 服务'),artifactsSubdir:schema.string().default(SA_DEFAULT_CONFIG.artifactsSubdir).description('Ticket 产物目录，相对项目根目录'),maxConcurrentWorkers:schema.number().default(SA_DEFAULT_CONFIG.maxConcurrentWorkers).description('同时执行的 Worker 数量，首期固定为 1'),defaultTimeoutMinutes:schema.number().default(SA_DEFAULT_CONFIG.defaultTimeoutMinutes).description('执行超时时间（分钟）'),maxAttempts:schema.number().default(SA_DEFAULT_CONFIG.maxAttempts).description('同一 Ticket 的最大执行次数'),permissionCeiling:schema.string().default(SA_DEFAULT_CONFIG.permissionCeiling).description('宿主允许的最高权限预设'),allowDangerFullAccess:schema.boolean().default(SA_DEFAULT_CONFIG.allowDangerFullAccess).description('是否允许 danger-full-access（仍需人工逐次批准）'),promptMaxBytes:schema.number().default(SA_DEFAULT_CONFIG.promptMaxBytes).description('派发提示词上限')})
 export { Superagent } from '../superagent/host/index.ts'
 const packageRoot=dirname(createRequire(import.meta.url).resolve('dsh-dev-workbench/package.json'))
 const commandSchema=z.object({executable:z.string(),argv:z.array(z.string()),cwd:z.string(),display:z.string()})
@@ -126,6 +126,8 @@ export class TestWorkbench extends TypertRemoteService {
       history: (projectId, s = signal()) => this.history(projectId ?? '', s) as unknown as Promise<Record<string, unknown>[] | undefined>,
     }
     internalRegistry.provide<RawWorkbench>('workbench', rawWorkbench)
+    // 预设作用域挂工具时复用宿主同一份服务，不新建 storage domain。
+    internalRegistry.provide<TestWorkbench>('testWorkbench-service', this)
     // 首次初始化在后台启动；失败时丢弃缓存的 Promise，等下一次请求重新初始化（见 ready()）。
     void this.ready().catch(()=>{})
     ctx.effect(()=>()=>this.close())
@@ -518,6 +520,9 @@ export class TestWorkbench extends TypertRemoteService {
   async reviewFunctionalCases(request:FunctionalReviewRequest):Promise<AssetView>{return this.payload('functional-review',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('engines')
   async engines(signal:AbortSignal):Promise<EngineCapability[]>{return this.query('engines',[],signal)}
+  /** 用户主动开户：清单缺失时创建空清单；纯读取（workspace）仍按原口径报缺失。 */
+  @Remote('initializeWorkspace')
+  async initializeWorkspace(signal:AbortSignal):Promise<WorkspaceView>{return this.query('init-workspace',[],signal)}
   @Remote('workspace')
   async workspace(signal:AbortSignal):Promise<WorkspaceView> {
     const config=this.snapshot()
@@ -552,12 +557,17 @@ export class TestWorkbench extends TypertRemoteService {
   private async workflowView(record:WorkflowRecord,signal:AbortSignal,assetSnapshot?:AssetView):Promise<FeedbackWorkflowView> {
     let assets:FeedbackWorkflowView['assets']={available:false,error:'',feedback:null,requirement:null,proposals:[]}
     try {
-      const config=this.validateWorkspace(record.workspaceRoot)
+      // record.workspaceRoot 存的是 workspaceIdentity 哈希，不是路径；投影必须用当前配置，否则会被误判为工作区已切换。
+      const config=this.snapshot()
+      if(workspaceIdentity(config.workspaceRoot)!==record.workspaceRoot)throw new Error('工作区已切换，请刷新项目列表后重试（workspace changed）。')
       const data=assetSnapshot??await this.query<AssetView>('assets',['--project',record.projectId],signal,config)
       if(data.errors?.length)throw new Error(data.errors.join('; '))
       const feedback=data.feedback.find(item=>item.id===record.feedbackId)??null
       if(record.requirementId&&feedback?.linkedRequirementId&&record.requirementId!==feedback.linkedRequirementId)throw new Error('Workflow asset bindings conflict')
-      const requirement=data.requirements.find(item=>item.id===(record.requirementId||feedback?.linkedRequirementId))??null
+      const boundRequirementId=record.requirementId||feedback?.linkedRequirementId||''
+      // 会话可能在需求落库前就绑定了工作流；没有显式绑定时，单需求项目按项目当前需求投影，避免显示「未落库」。
+      const requirement=data.requirements.find(item=>item.id===boundRequirementId)
+        ??(!boundRequirementId&&data.requirements.length===1?data.requirements[0]:null)??null
       const proposals=data.proposals.filter(item=>(!!record.feedbackId&&item.linkedFeedbackIds.includes(record.feedbackId))||(requirement&&item.linkedRequirementIds.includes(requirement.id)))
       assets={available:true,error:'',feedback,requirement,proposals}
     } catch(error) {if(signal.aborted)throw error;assets.error=error instanceof Error?error.message:String(error)}
@@ -866,6 +876,20 @@ export class TestWorkbench extends TypertRemoteService {
 export const name='dev-workbench'
 export const inject=['subprocess','storageDomain','tools']
 export function apply(ctx:Context,config:Config):void {
+  // 预设作用域只挂工具：Agent 预设是独立插件作用域，全局工具不可见，但服务仍用宿主已注册的那一份。
+  if (config.toolsOnly) {
+    const service=internalRegistry.has('testWorkbench-service')
+      ? internalRegistry.require<TestWorkbench>('testWorkbench-service')
+      : ctx.get('testWorkbench') as unknown as TestWorkbench | undefined
+    if(!service)throw new Error('dsh-dev-workbench toolsOnly 预设需要宿主先注册 testWorkbench 服务')
+    ctx.effect(()=>{
+      let dispose:(()=>void)|undefined
+      let cancelled=false
+      void registerPresetTools(ctx,service,packageRoot).then(result=>{if(cancelled)result();else dispose=result})
+      return ()=>{cancelled=true;dispose?.()}
+    },'dev-workbench: preset tools')
+    return
+  }
   // 单一 host 入口：TestWorkbench 先注册（构造函数内 provide 内部端口），再注册 SuperAgent。
   ctx.plugin(TestWorkbench,config)
   applySuperagent(ctx,config)

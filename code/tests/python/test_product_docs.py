@@ -970,3 +970,18 @@ def test_lint_script_rejects_unknown_project(workspace):
 
     assert completed.returncode == 2
     assert "lint-product-docs" in completed.stderr
+
+
+def test_pd8_placeholder_matches_whole_words_not_stable_ids(workspace):
+    """合法稳定 ID 里的 TODO 子串不是占位符；独立 TODO 仍然报错。"""
+    configure(workspace, [module()], [requirement("TODO_CLI-REQ-001")])
+    write_doc(workspace, document(sections=with_section(
+        "核心概念与术语",
+        "来源需求：TODO_CLI-REQ-001；这里的标识必须完整保留，不能被当成占位符。",
+    )))
+    row = report(workspace)["modules"][0]
+    assert not any(issue["code"] == "PD8" for issue in row["issues"]), row["issues"]
+
+    write_doc(workspace, document(sections=with_section("核心概念与术语", "网关：TODO 校验入口服务。")))
+    row = report(workspace)["modules"][0]
+    assert any(issue["code"] == "PD8" and "TODO" in issue["message"] for issue in row["issues"])
