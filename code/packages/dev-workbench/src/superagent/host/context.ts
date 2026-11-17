@@ -34,12 +34,13 @@ export function shortHash(input: string): string {
   return createHash('sha256').update(input).digest('hex').slice(0, 16)
 }
 
-export function importedStagesFor(origin: TaskOrigin, snapshotAt = new Date().toISOString()): ImportedStage[] {
+export function importedStagesFor(origin: TaskOrigin, snapshotAt = new Date().toISOString(), extraStage?: StageName): ImportedStage[] {
   const stages: StageName[] = origin.kind === 'proposal'
     ? ['analysis', 'requirements', 'design']
     : origin.kind === 'requirement'
       ? ['analysis', 'requirements']
       : ['analysis']
+  if (extraStage && !stages.includes(extraStage)) stages.push(extraStage)
   return stages.map(stage => ({
     stage,
     source: origin,
@@ -47,6 +48,11 @@ export function importedStagesFor(origin: TaskOrigin, snapshotAt = new Date().to
     snapshotAt,
     summary: `已导入${stageLabel(stage)}上下文：${origin.title}`,
   }))
+}
+
+/** 挂载后只缺刷新来源快照时，应自动刷新而不是继续 BLOCKED。 */
+export function attachNeedsRefresh(context: TaskContextView): boolean {
+  return !context.canContinue && context.missing.length === 0 && context.stale.length > 0
 }
 
 export function mergeImportedStages(existing: ImportedStage[] | undefined, incoming: ImportedStage[]): ImportedStage[] {

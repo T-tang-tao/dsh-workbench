@@ -15,9 +15,6 @@ import { PLAN_STATUS_LABEL, STAGE_ORDER, statusClass } from '../labels.ts'
 import { clip } from '../fold.ts'
 
 /* ---------- §13 渐进加载与布局常量（集中一处，组件不各自拍数字） ---------- */
-export const LANE_HEIGHT = 68
-export const TASK_LANE_HEIGHT = 40
-export const POINT_PITCH = 32
 export const GRAPH_OVERSCAN = 320
 export const WORK_SEGMENT_MAX = 10
 export const EVENT_VIRTUALIZE_AT = 60
@@ -349,101 +346,6 @@ export function stableTaskNo(key: string): number {
     hash = Math.imul(hash, 16777619)
   }
   return (Math.abs(hash) % 90) + 10
-}
-
-/* ---------- §8 协作泳道 ---------- */
-
-export type TimelineKind = 'message' | 'delegation' | 'report' | 'event' | 'approval'
-
-export interface FleetTimelineItem {
-  id: string
-  laneId: string
-  at: string
-  kind: TimelineKind
-  label: string
-  text: string
-  /** 未截断正文，供触屏浮层显示全文。 */
-  full?: string
-  tone: string
-  taskId: string
-}
-
-export interface FleetLane {
-  laneId: string
-  name: string
-  roleLabel: string
-  model: string
-  items: FleetTimelineItem[]
-  quiet: boolean
-}
-
-/** 合并 events / messages / reports / approvals / 分派边，按时间排序，只读不改状态。 */
-export function buildFleetTimeline(task: TaskWorkflow, detail?: TicketDetailView, forest?: FleetForest): FleetLane[] {
-  const safeForest = forest ?? buildFleetForest(task)
-  const lanes: FleetLane[] = safeForest.flat.map(item => ({
-    laneId: item.nodeId,
-    name: item.node.roleLabel,
-    roleLabel: item.node.roleLabel,
-    model: item.node.stage ?? '',
-    items: [],
-    quiet: false,
-  }))
-  const laneById = new Map(lanes.map(lane => [lane.laneId, lane]))
-  const orchestratorLane = laneById.get('orchestrator') ?? lanes[0]
-
-  const assignmentLane = new Map<string, string>()
-  for (const assignment of detail?.assignments ?? []) {
-    const target = safeForest.flat.find(item => item.node.stage === assignment.stage)
-    assignmentLane.set(assignment.assignmentId, target?.nodeId ?? 'orchestrator')
-  }
-  const laneOf = (assignmentId?: string): string =>
-    (assignmentId ? assignmentLane.get(assignmentId) : undefined) ?? orchestratorLane?.laneId ?? 'orchestrator'
-
-  const push = (item: Omit<FleetTimelineItem, 'laneId'> & { assignmentId?: string }): void => {
-    const lane = laneById.get(laneOf(item.assignmentId)) ?? orchestratorLane
-    if (!lane) return
-    lane.items.push({
-      id: item.id, laneId: lane.laneId, at: item.at, kind: item.kind, label: item.label,
-      text: item.text, full: item.full ?? item.text, tone: item.tone, taskId: item.taskId,
-    })
-  }
-
-  for (const event of detail?.events ?? []) {
-    push({ id: `e-${event.eventId}`, at: event.at, kind: 'event', label: event.type,
-      text: clip(event.message, 160), full: event.message, tone: 'muted', taskId: task.ticket.ticketId })
-  }
-  for (const message of detail?.messages ?? []) {
-    push({ id: `m-${message.messageId}`, at: message.createdAt, kind: 'message', label: message.form,
-      text: clip(message.summary, 160), full: message.summary, tone: 'active', taskId: task.ticket.ticketId, assignmentId: message.assignmentId })
-  }
-  for (const report of detail?.reports ?? []) {
-    push({ id: `r-${report.reportId}`, at: report.createdAt, kind: 'report', label: report.state,
-      text: clip(report.summary, 160), full: report.summary,
-      tone: statusClass(report.state === 'ready' ? 'REVIEW' : report.state === 'failed' ? 'FAILED' : 'PASSED'),
-      taskId: task.ticket.ticketId, assignmentId: report.assignmentId })
-  }
-  for (const approval of detail?.approvals ?? []) {
-    push({ id: `a-${approval.approvalId}`, at: approval.createdAt, kind: 'approval', label: approval.operation,
-      text: clip(`${approval.tool} · ${approval.reason}`, 160), full: `${approval.tool} · ${approval.reason}`, tone: statusClass(approval.status),
-      taskId: task.ticket.ticketId, assignmentId: approval.assignmentId })
-  }
-  for (const edge of task.edges) {
-    if (edge.kind !== 'dispatch' && edge.kind !== 'import') continue
-    const lane = laneById.get(edge.to) ?? orchestratorLane
-    if (!lane) continue
-    lane.items.push({
-      id: `d-${edge.from}-${edge.to}`, laneId: lane.laneId, at: task.updatedAt,
-      kind: 'delegation', label: edge.label ?? '分派', text: clip(edge.label ?? '分派', 160),
-      tone: edge.kind === 'import' ? 'muted' : 'active', taskId: task.ticket.ticketId,
-    })
-  }
-
-  for (const lane of lanes) {
-    lane.items.sort((a, b) => a.at.localeCompare(b.at))
-    lane.items = lane.items.slice(0, MESSAGES_MAX)
-    lane.quiet = lane.items.length === 0
-  }
-  return lanes
 }
 
 /* ---------- §10 事件检查流 ---------- */

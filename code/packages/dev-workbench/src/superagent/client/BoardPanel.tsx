@@ -20,8 +20,6 @@ import { AgentTeam } from './fleet/AgentTeam.tsx'
 import { PulseEvents } from './fleet/PulseEvents.tsx'
 import { PulseHeader } from './fleet/PulseHeader.tsx'
 import { PulseTasks } from './fleet/PulseTasks.tsx'
-import { PulseTimeline } from './fleet/PulseTimeline.tsx'
-import { timelineDefaultOpen } from './collab.ts'
 import { DeliveryCards, NarrativeBar } from './collabView.tsx'
 
 /** Right-side SuperAgent workspace: task list, current workflow and live context. */
@@ -38,8 +36,6 @@ export function SuperagentBoard({ store, services, sessionId }: {
   // §11 共享选中态：单一紧凑看板，一处选中收窄协作图 / 团队 / 通讯 / 任务四块。
   // 会话内内存态，不建 Context/Provider/总线，也不做双视图切换。
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
-  // 通讯记录里的协作泳道默认折叠，展开才渲染，保持看板紧凑。
-  const [timelineOpen, setTimelineOpen] = useState(false)
   // 切换项目要重开主控会话，期间禁用选择器，避免连点切换互相打断。
   const [switching, setSwitching] = useState(false)
 
@@ -81,10 +77,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
     setSelectedNodeId(null)
   }, [activeTicketId, snap.projectId])
 
-  // REQ-008：泳道默认开合由任务规模决定，切任务时重置；之后由用户手动控制。
-  useEffect(() => {
-    setTimelineOpen(task ? timelineDefaultOpen(task.stats) : false)
-  }, [activeTicketId])
+  
 
   if (!project) {
     return (
@@ -379,21 +372,6 @@ export function SuperagentBoard({ store, services, sessionId }: {
                   <h3>通讯记录</h3>
                   <span>消息 · 汇报 · 委派</span>
                 </header>
-                {/* 跨 Agent 协作泳道默认折叠，展开才渲染，保持看板紧凑。 */}
-                {forest && fleetProps && (
-                  <div className="fleet-timeline-fold">
-                    <button
-                      type="button"
-                      className="sa-section-toggle"
-                      onClick={() => setTimelineOpen(open => !open)}
-                      aria-expanded={timelineOpen}
-                    >
-                      <span className="sa-section-title">跨 Agent 协作泳道</span>
-                      <span className="sa-section-hint">{timelineOpen ? '收起' : '展开'}</span>
-                    </button>
-                    {timelineOpen && <PulseTimeline {...fleetProps} forest={forest} />}
-                  </div>
-                )}
                 {fleetProps ? (
                   /* 事件检查：合并消息 / 汇报 / 委派 / 审批；sa-recent-actions 三按钮仍由下方原样渲染。 */
                   <PulseEvents {...fleetProps} />
@@ -1508,6 +1486,8 @@ function ContextDrawer({ store, task, onClose }: {
   const [picked, setPicked] = useState<WorkbenchContextItem>()
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
+  // 开发交付说明：当前缺「开发交付」时默认勾选，避免用户挂了文本却因未勾选而 missing 不变。
+  const [asDevelopment, setAsDevelopment] = useState(() => task.context.missing.includes('开发交付'))
   const [busy, setBusy] = useState(false)
 
   useEffect(() => { void store.loadContext(true) }, [store])
@@ -1528,6 +1508,7 @@ function ContextDrawer({ store, task, onClose }: {
         source: { kind: 'text', id: `text-${Date.now().toString(36)}`, title: title.trim() || '粘贴的上下文' },
         text: body.trim(),
         summary: body.trim().slice(0, 480),
+        ...(asDevelopment ? { stage: 'development' as const } : {}),
       }
     } else if (picked) {
       input = {
@@ -1588,8 +1569,9 @@ function ContextDrawer({ store, task, onClose }: {
 
         {tab === 'text' && (
           <div className="sa-drawer-text">
-            <label className="sa-field"><span>标题</span><input value={title} onChange={event => setTitle(event.target.value)} placeholder="例如：需求补充说明" /></label>
-            <label className="sa-field"><span>正文</span><textarea rows={7} value={body} onChange={event => setBody(event.target.value)} placeholder="粘贴需求、方案、会议记录或约束条件" /></label>
+            <label className="sa-field"><span>标题</span><input value={title} onChange={event => setTitle(event.target.value)} placeholder={asDevelopment ? '例如：开发交付说明' : '例如：需求补充说明'} /></label>
+            <label className="sa-field"><span>正文</span><textarea rows={7} value={body} onChange={event => setBody(event.target.value)} placeholder={asDevelopment ? '粘贴代码变更摘要、交付范围、验证结果或 diff 说明' : '粘贴需求、方案、会议记录或约束条件'} /></label>
+            <label className="sa-check"><input type="checkbox" checked={asDevelopment} onChange={event => setAsDevelopment(event.target.checked)} />作为「开发交付」上下文挂入（解除开发交付恒缺）</label>
           </div>
         )}
 
@@ -1606,6 +1588,12 @@ function ContextDrawer({ store, task, onClose }: {
 
         <footer>
           <button className="sa-btn" onClick={onClose}>取消</button>
+          {(task.context.stale.length > 0 || (task.context.status === 'complete' && task.ticket.status === 'BLOCKED')) && (
+            <button className="sa-btn" disabled={busy} onClick={() => {
+              setBusy(true)
+              void store.refreshContext(task.ticket.ticketId).then(ok => { setBusy(false); if (ok) onClose() })
+            }}>重新导入并继续</button>
+          )}
           <button className="sa-btn primary" disabled={busy || (tab === 'asset' ? !picked : !body.trim())} onClick={() => void submit()}>
             {busy ? '补充中…' : task.context.status === 'complete' ? '保存上下文' : '补充并继续'}
           </button>

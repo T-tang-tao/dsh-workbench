@@ -78,7 +78,7 @@ export function FeedbackWorkflowPanel({ api, store, services, sessionId }: { api
     <header><h2>推进看板</h2><p>{[workflow.projectId, workflow.feedbackId, workflow.requirementId].filter(Boolean).join(' · ')}</p></header>
     {error && <div className="twb-alert" role="alert"><strong>操作未完成</strong><span>{error}</span></div>}
     {!workflow.assets.available && <div className="twb-alert" role="alert">资产读取失败：{workflow.assets.error}</div>}
-    <div className="twb-workflow-assets"><span>反馈：{workflow.assets.feedback?.status || '未读取'}</span><span>需求：{workflow.assets.requirement ? workflow.assets.requirement.id + ' · ' + workflow.assets.requirement.status : '未落库'}</span><span>方案：{workflow.assets.proposals.length} 项</span></div>
+    <div className="twb-workflow-assets"><span>反馈：{workflow.assets.feedback?.status || (workflow.assets.available ? '暂无反馈' : '未读取')}</span><span>需求：{workflow.assets.requirement ? workflow.assets.requirement.id + ' · ' + workflow.assets.requirement.status : workflow.assets.available ? '暂无需求' : '未读取'}</span><span>方案：{workflow.assets.proposals.length} 项</span></div>
     {!workflow.requirementId && <div className="twb-workflow-actions"><input aria-label="关联需求编号" placeholder="已落库的需求编号" value={requirementId} onChange={event => setRequirementId(event.target.value)} /><button disabled={busy || !requirementId.trim()} onClick={() => { void bindRequirement() }}>关联需求</button></div>}
     <label className="twb-workflow-option"><input type="checkbox" checked={workflow.functionalCases} disabled={busy} onChange={event => { void setCases(event.target.checked) }} />编写独立功能用例</label>
     {stages.map(({ id, label }) => {

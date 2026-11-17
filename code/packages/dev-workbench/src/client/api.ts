@@ -26,6 +26,7 @@ export interface WorkbenchRemote {
   environmentDocument(projectId: string, id: string, workspaceRoot?: string): Promise<RemoteResult<EnvironmentDocument>>
   environmentOperation(request: EnvironmentWrite): Promise<RemoteResult<EnvironmentView>>
   workspace(): Promise<RemoteResult<WorkspaceView>>
+  initializeWorkspace(): Promise<RemoteResult<WorkspaceView>>
   probeExecutable(command: string): Promise<RemoteResult<ExecutableProbe>>
   createProject(request: ProjectCreateRequest): Promise<RemoteResult<WorkspaceView>>
   previewProject(request: ProjectPreviewRequest): Promise<RemoteResult<ProjectPreview>>

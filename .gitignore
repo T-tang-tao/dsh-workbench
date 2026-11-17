@@ -34,3 +34,7 @@ workspace/.doc-templates-reference/
 workspace/.index/
 # 写协议与评审确认持有的临时锁文件，进程退出即失效，不入库
 workspace/**/*.lock
+# dogfood 演示项目：测试数据，本地保留作证据，成果见综合汇总报告
+workspace/dogfood/
+# Bot 运行时产物
+.workbuddy/

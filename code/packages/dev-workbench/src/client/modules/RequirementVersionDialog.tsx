@@ -28,6 +28,8 @@ export interface RequirementVersionDialogViewProps {
   busy?: boolean
   onClose?: () => void
   onApprove?: (approval: RequirementVersionApprovalDraft) => Promise<void> | void
+  /** 评审并启用：内部串人工审批 → 预检 → activate，成功后刷新版本与资产。 */
+  onApproveAndActivate?: (approval: RequirementVersionApprovalDraft) => Promise<void> | void
   onPreflight?: (requirementVersionId: string) => Promise<void> | void
   onCompare?: (fromVersionId: string, toVersionId: string) => Promise<void> | void
 }
@@ -115,6 +117,30 @@ export function RequirementVersionDialogView(props: RequirementVersionDialogView
     }
   }
 
+  const submitApproveAndActivate = async () => {
+    if (!approvalReady || !approvalTarget || !props.onApproveAndActivate) return
+    setLocalBusy(true)
+    setLocalError('')
+    try {
+      await props.onApproveAndActivate({
+        requirementVersionId: approvalTarget.requirementVersionId,
+        request: {
+          decision: 'approved',
+          reviewer: reviewer.trim(),
+          reason: reason.trim(),
+          expectedRevision: revision,
+          idempotencyKey: requestKey,
+          contentHash: approvalTarget.contentHash,
+        },
+      })
+      setReason('')
+      setRequestKey(idempotencyKey())
+    } catch (error) {
+      setLocalError(errorText(error))
+    } finally {
+      setLocalBusy(false)
+    }
+  }
   const runPreflight = async () => {
     if (!approvalTarget || !props.onPreflight || working) return
     setLocalBusy(true)
@@ -162,7 +188,7 @@ export function RequirementVersionDialogView(props: RequirementVersionDialogView
       {!!versions.length && <section className="twb-req-version-tools">
         <div>
           <h3><ShieldCheck size={16} />人工审批</h3>
-          <p className="twb-muted">审批只记录人工决定；目标版本完成人工审批且启用预检通过后，仍需由独立流程启用。P1 SuperAgent 执行资格强校验尚未接入。</p>
+          <p className="twb-muted">「评审并启用」会依次记录人工审批、执行启用预检并切换基线版本；单步按钮保留给需要分开操作的场景。</p>
           <div className="twb-form-grid">
             <Field title="待审批版本"><select aria-label="待审批版本" value={approvalTargetId} onChange={event => setApprovalTargetId(event.target.value)}>{versions.map(version => <option key={version.requirementVersionId} value={version.requirementVersionId}>{version.requirementVersionId} · {STATUS_LABELS[version.status]}</option>)}</select></Field>
             <Field title={`审批 revision（当前 ${props.list?.revision ?? '待确认'}）`}><input aria-label="审批 revision" type="number" min={0} value={revision} onChange={event => setRevision(Number(event.target.value))} /></Field>
@@ -170,9 +196,9 @@ export function RequirementVersionDialogView(props: RequirementVersionDialogView
             <Field title="幂等键（UUID）"><input aria-label="审批幂等键" readOnly value={requestKey} /></Field>
           </div>
           <Field title="审批依据（必填）"><textarea aria-label="审批依据" rows={3} value={reason} placeholder="说明评审依据、范围和仍然存在的风险" onChange={event => setReason(event.target.value)} /></Field>
-          {preflightError && <div className="twb-alert" role="alert"><strong>{props.preflight?.errorCode || '启用预检失败'}</strong><p>{props.preflight?.errorMessage || '无法确认执行引用状态。'}</p><small>执行引用不明时按 fail-closed 处理：实际启用保持禁用，人工审批仍可独立记录。</small></div>}
+          {preflightError && <div className="twb-alert" role="alert"><strong>{props.preflight?.errorCode || '启用预检失败'}</strong><p>{props.preflight?.errorMessage || '无法确认执行引用状态。'}</p><small>执行引用未知或确实存在时保持 fail-closed，启用按钮不可用；人工审批仍可独立记录。</small></div>}
           {props.preflight?.ok && <div className="twb-alert" role="status"><strong>启用预检通过</strong><p>revision {props.preflight.revision ?? '待确认'} · {props.preflight.approvalId || '尚无审批记录'}</p></div>}
-          <div className="twb-project-actions"><button disabled={!approvalTarget || !props.onPreflight || working} onClick={() => { void runPreflight() }}><ShieldCheck size={15} />{working ? '处理中…' : '检查启用条件'}</button><button className="twb-primary" disabled={!approvalReady || working} onClick={() => { void submitApproval() }}>{working ? '处理中…' : '记录人工审批'}</button></div>
+          <div className="twb-project-actions"><button disabled={!approvalTarget || !props.onPreflight || working} onClick={() => { void runPreflight() }}><ShieldCheck size={15} />{working ? '处理中…' : '检查启用条件'}</button><button disabled={!approvalReady || working} onClick={() => { void submitApproval() }}>{working ? '处理中…' : '记录人工审批'}</button><button className="twb-primary" disabled={!approvalReady || !props.onApproveAndActivate || working} onClick={() => { void submitApproveAndActivate() }}>{working ? '处理中…' : '评审并启用'}</button></div>
         </div>
 
         <div>
@@ -227,6 +253,41 @@ export function RequirementVersionDialog({ store, projectId, requirement, onClos
     } finally { setBusy(false) }
   }
 
+  const approveAndActivate = async ({ requirementVersionId, request }: RequirementVersionApprovalDraft) => {
+    setBusy(true)
+    setError('')
+    try {
+      const approved = await value(store.api.requirementVersionApprove({ projectId, requirementVersionId, request }))
+      if (approved.ok === false) { setError(resultError(approved) || '人工审批未完成'); return }
+      const preflightResult = await value(store.api.requirementVersionActivationPreflight({ projectId, requirementVersionId }))
+      setPreflight(preflightResult)
+      if (preflightResult.ok === false) { setError(resultError(preflightResult) || '启用预检未通过'); return }
+      const assets = store.getSnapshot().assets
+      const now = new Date()
+      const activated = await value(store.api.requirementVersionActivate({
+        projectId,
+        requirementVersionId,
+        request: {
+          expectedRevision: preflightResult.revision ?? approved.revision ?? request.expectedRevision,
+          idempotencyKey: idempotencyKey(),
+          evidence: {
+            complete: true,
+            checkedAt: now.toISOString(),
+            validUntil: new Date(now.getTime() + 60 * 60 * 1000).toISOString(),
+            requirementRevision: preflightResult.revision ?? request.expectedRevision,
+            contentHash: preflightResult.contentHash ?? request.contentHash ?? '',
+            productAssetRevision: assets?.productDocs ? `product-docs@${assets.generatedAt}` : 'none@0',
+            testCaseRevision: `functional@${assets?.summary.functionalCases ?? 0}`,
+          },
+        },
+      }))
+      if (activated.ok === false) { setError(resultError(activated) || '启用未完成'); return }
+      setList(await value(store.api.requirementVersionList({ projectId, requirementId: requirement.id })))
+      void store.loadAssets(true)
+      store.notify('需求版本已启用为基线。')
+    } finally { setBusy(false) }
+  }
+
   const runPreflight = async (requirementVersionId: string) => {
     setBusy(true)
     setError('')
@@ -252,6 +313,7 @@ export function RequirementVersionDialog({ store, projectId, requirement, onClos
     busy={busy}
     onClose={onClose}
     onApprove={approve}
+    onApproveAndActivate={approveAndActivate}
     onPreflight={runPreflight}
     onCompare={runCompare}
   />

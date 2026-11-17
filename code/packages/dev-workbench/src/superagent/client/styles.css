@@ -2363,12 +2363,6 @@
   box-shadow: 0 2px 8px color-mix(in srgb, var(--sa-accent) 30%, transparent);
 }
 
-/* 协作泳道时间轴：点按可读浮层（REQ-008） */
-.sa-hub .fleet-point-wrap { position: absolute; top: 0; min-width: 24px; min-height: 24px; display: inline-flex; align-items: center; justify-content: center; }
-.sa-hub .fleet-point { min-width: 24px; min-height: 24px; display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; color: inherit; cursor: pointer; padding: 0; }
-.sa-hub .fleet-point-popover { position: absolute; bottom: 28px; left: 0; z-index: 5; display: flex; flex-direction: column; gap: 2px; min-width: 180px; max-width: 320px; padding: 8px; background: var(--sa-panel); border: 1px solid var(--sa-line-strong); border-radius: 8px; color: inherit; font-size: 12px; white-space: normal; box-shadow: 0 4px 16px color-mix(in srgb, var(--sa-line-strong) 40%, transparent); }
-@media (prefers-reduced-motion: reduce) { .sa-hub .fleet-point-popover { box-shadow: none; } }
-
 /* REQ-003/004/005 协作可视化投影块，只用既有色变量 */
 .sa-hub .sa-narrative { display: grid; gap: 4px; padding: 8px 12px; margin: 8px 0; border: 1px solid var(--sa-line); border-radius: 10px; }
 .sa-hub .sa-narrative-row { display: flex; gap: 8px; align-items: baseline; width: 100%; padding: 2px 0; background: none; border: 0; color: inherit; text-align: left; cursor: pointer; font-size: 13px; }

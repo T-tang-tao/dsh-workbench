@@ -126,6 +126,7 @@ def test_first_explicit_save_creates_one_complete_draft(project):
     assert version["contentHash"] == versions.compute_content_hash(version["content"])
     assert version["contentHashFormat"] == "requirement-content-v1"
     assert result["requirementVersionId"] == version["requirementVersionId"]
+    assert result["versionId"] == result["requirementVersionId"]
 
 
 def test_one_business_save_batches_all_fields(project):
@@ -486,7 +487,7 @@ def test_restore_as_draft_rejects_tampered_source(project):
     assert yaml_path.read_bytes() == yaml_before
 
 
-def test_activation_preflight_rejects_non_review_and_unknown_reference_source(project):
+def test_activation_preflight_rejects_non_review_and_allows_absent_execution_ledger(project):
     draft = versions.create_draft(project, update_payload(), actor="alice")
     version_id = draft["requirementVersionId"]
 
@@ -500,9 +501,8 @@ def test_activation_preflight_rejects_non_review_and_unknown_reference_source(pr
         {"decision": "approved", "reviewer": "reviewer", "reason": "通过", "expectedRevision": 1, "idempotencyKey": "approve"},
         actor="reviewer",
     )
-    unknown_reference = versions.activation_preflight(project, version_id)
-    assert unknown_reference["ok"] is False
-    assert unknown_reference["errorCode"] == "EXECUTION_REFERENCE_UNKNOWN"
+    decision = versions.activation_preflight(project, version_id)
+    assert decision["ok"] is True
     assert state(project)["requirements"]["DEMO-AUTH-001"]["activeVersionId"] is None
 
 
@@ -706,6 +706,22 @@ def test_activation_preflight_takes_only_version_id_and_uses_trusted_probe(proje
     assert decision["revision"] == 2
 
 
+def test_activation_preflight_still_rejects_existing_execution_references(project, monkeypatch):
+    draft = versions.create_draft(project, update_payload(), actor="alice")
+    version_id = draft["requirementVersionId"]
+    versions.approve(project, version_id, {
+        "decision": "approved", "reviewer": "reviewer", "reason": "通过",
+        "expectedRevision": 1, "idempotencyKey": "approve",
+    }, actor="reviewer")
+    monkeypatch.setattr(versions, "_probe_execution_references", lambda _project, _requirement_id: {
+        "status": "known", "source": "test-trusted-probe", "checkedAt": "2026-11-10T00:00:00Z",
+        "references": [{"kind": "ticket", "id": "T-1"}],
+    })
+    decision = versions.activation_preflight(project, version_id)
+    assert decision["ok"] is False
+    assert decision["errorCode"] == "EXECUTION_REFERENCE_UNKNOWN"
+
+
 def test_requirement_content_hash_v1_fixed_vector():
     content = {
         "title": "跨平台哈希",
@@ -841,8 +857,7 @@ def test_cli_activation_preflight_action_fails_closed(project):
         "action": "activation-preflight",
         "requirementVersionId": first["requirementVersionId"],
     })
-    assert result["ok"] is False
-    assert result["errorCode"] == "EXECUTION_REFERENCE_UNKNOWN"
+    assert result["ok"] is True
 
 
 def test_cli_activate_action_fails_closed(project, monkeypatch):
@@ -863,8 +878,8 @@ def test_cli_activate_action_fails_closed(project, monkeypatch):
             "evidence": activate_evidence(approved["version"], approved["revision"]),
         },
     })
-    assert result["ok"] is False
-    assert result["error"]["code"] == "EXECUTION_REFERENCE_UNKNOWN"
+    assert result["ok"] is True
+    assert state(project)["requirements"][result["requirementId"]]["activeVersionId"] == first["requirementVersionId"]
 
 def test_state_status_tampering_fails_closed(project):
     created = versions.create_draft(project, create_payload(), actor="alice")

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildAgentPrompt, buildProjectInitPrompt, dispatchAgentTask, dispatchProjectInitSession, type AgentContext, type AgentServices, type ProjectInitAgentContext } from '../../src/client/agent.js'
-import { taskLabels } from '../../src/client/modules/AgentTask.js'
+import { showsEnvironment, taskLabels } from '../../src/client/modules/AgentTask.js'
 
 const context: AgentContext = { workspaceRoot: 'C:/测试 workspace', projectId: 'oams', projectPath: 'C:/测试 workspace/oams', projectRoot: 'C:/测试 workspace/oams', env: 'test', objective: '补齐登录需求的功能设计与自动化', expected: ['更新需求关联与 CSV 步骤', '保留执行证据'], requirementIds: ['REQ-1'], caseIds: ['login'], nodeids: ['tests.py::test_login[second]'], runId: 'run-1', sources: ['requirements/login.yaml'] }
 describe('Agent handoff', () => {
@@ -177,6 +177,19 @@ describe('Agent handoff', () => {
     await dispatchProjectInitSession(services, initContext, '只读初始化提示词')
     expect(events[0]).toEqual({ workspaceId: 'w-init', agentPreset: 'project-init' })
     expect(events[0]).not.toEqual({ workspaceId: 'w-init', agentPreset: 'dev-workbench' })
+  })
+})
+
+describe('development handoff labels (F14)', () => {
+  it('labels development work as 交给开发 Agent and hides the environment field', () => {
+    const dev = { ...context, preset: 'development-engineer', requirementIds: ['REQ-1'], env: '' } as AgentContext
+    expect(taskLabels(dev).title).toBe('交给开发 Agent')
+    expect(taskLabels(dev).chip).toBe('需求开发')
+    expect(showsEnvironment(dev)).toBe(false)
+  })
+  it('keeps the environment field for test/execution handoffs', () => {
+    expect(showsEnvironment({ ...context, preset: 'dev-workbench', env: 'test' } as AgentContext)).toBe(true)
+    expect(showsEnvironment({ ...context, productDoc: {} as never } as AgentContext)).toBe(false)
   })
 })
 

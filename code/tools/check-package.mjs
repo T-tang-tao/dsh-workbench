@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { relative, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveTaskTemp } from './task-temp.mjs'
 import { packages, selectedPackages } from './packages.mjs'
@@ -70,6 +72,25 @@ function inspect(archive, target) {
   checkExport(metadata.exports)
   for (const name of metadata.dsh?.client?.inject ?? []) {
     if (!metadata.peerDependencies?.[name]) errors.push(`Client inject entry has no peer dependency: ${name}`)
+  }
+  // 内容一致性：文件清单正确不代表装的是当前工作树；逐文件比 SHA256，拦住“打包早于源码改动”。
+  const packageRoot = resolve(root, 'packages', target.dir)
+  const staging = mkdtempSync(join(tmpdir(), 'dsh-pack-check-'))
+  try {
+    const extracted = spawnSync('tar', ['-xf', local, '-C', staging], { cwd: root })
+    if (extracted.status !== 0) throw new Error(extracted.stderr?.toString() || 'Cannot extract plugin archive')
+    const packedRoot = join(staging, 'package')
+    for (const file of readdirSync(packedRoot, { recursive: true })) {
+      if (statSync(join(packedRoot, file)).isDirectory()) continue
+      // pnpm pack 会重写 package.json 的结尾换行；其身份/导出已在上方单独校验。
+      if (file === 'package.json') continue
+      const source = join(packageRoot, file)
+      if (!existsSync(source)) { errors.push(`Packaged file missing from working tree: ${file}`); continue }
+      const digest = path => createHash('sha256').update(readFileSync(path)).digest('hex')
+      if (digest(join(packedRoot, file)) !== digest(source)) errors.push(`Packaged content differs from working tree: ${file}`)
+    }
+  } finally {
+    rmSync(staging, { recursive: true, force: true })
   }
   console.log(`package ${target.name}: ${files.length} files; ${errors.length} errors`)
   return errors

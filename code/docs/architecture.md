@@ -31,6 +31,6 @@ TestWorkbench 与 SuperAgent 同属唯一发布包 `dsh-dev-workbench`（一个 
 
 ## 开发与验证
 
-先读[工程规则](../AGENTS.md)及[功能规格](modules/workbench.md)，改行为先改规格。命令与打包说明以[工程说明](../README.md)和 `package.json` 为准；在 `code/` 内运行 `pnpm verify`。Python 环境按 `packages/dev-workbench/runtime/requirements.txt` 准备。离线检查不替代真实 Host、Agent 和页面验收；生成的 `lib/` 不手改。
+先读[工程规则](../AGENTS.md)及[功能规格](modules/workbench.md)，改行为先改规格。命令与打包说明以[工程说明](../README.md)和 `package.json` 为准；在 `code/` 内运行 `pnpm verify`。Python 环境按 `packages/dev-workbench/runtime/requirements.txt` 准备。离线检查不替代真实 Host、Agent 和页面验收；生成的 `lib/` 不手改。构建每次先清理 `lib/types` 与 `lib/types-client` 再编译，并在编译后校验输出都能对应到现存 `src/` 源文件：删除源文件后不得残留旧声明或旧 JS；陈旧产物视为构建失败而不是可忽略噪声。`node tools/check-package.mjs` 除文件清单外还逐文件比对 tgz 内容与工作树 SHA256：打包早于源码改动（机检全绿但装旧逻辑）属于打包失败。
 
 `docs/archive/plans/`（一次性计划落地后的归档处，索引见 `docs/archive/README.md`）和[实施记录](implementation-progress.md)保留历史方案与证据，不将历史计划当作当前业务规格或现行开发任务。

@@ -1,6 +1,5 @@
-/** REQ-003~008 客户端纯投影，不发起请求、不改状态。 */
-import type { CSSProperties } from 'react'
-import type { AcceptanceItem, PlanRole, PlanStep, ReviewResult, StageName, TaskWorkflow, TicketDetailView, TicketView, WorkflowStats } from '../shared/api.ts'
+/** REQ-003~007 客户端纯投影，不发起请求、不改状态。 */
+import type { AcceptanceItem, PlanRole, PlanStep, ReviewResult, StageName, TaskWorkflow, TicketDetailView, TicketView } from '../shared/api.ts'
 
 export const PLAN_ROLE_SHAPE: Record<PlanRole, string> = { execute: 'circle', review: 'diamond', test: 'triangle', deliver: 'square' }
 
@@ -158,25 +157,4 @@ export function waitingInfo(ticket: TicketView, now: number, timeoutMs = TIMEOUT
   const minutes = Math.floor((now - at) / 60000)
   const overdue = now - at > timeoutMs
   return { minutes, overdue, ...(overdue ? { hours: Math.floor((now - at) / 3600000) } : {}) }
-}
-
-/** REQ-008：时间范围与按比例定位，missing 时间退化为等距。 */
-export interface TimeRange { min: number; max: number }
-export function timelineRange(items: readonly { at: string }[]): TimeRange | undefined {
-  const times = items.map(item => Date.parse(item.at)).filter(Number.isFinite)
-  if (!times.length) return undefined
-  return { min: Math.min(...times), max: Math.max(...times) }
-}
-
-export function timelinePointOf<T extends { at: string }>(item: T, range: TimeRange | undefined, trackWidth: number, index: number, minGap = 4, previousLeft?: number): CSSProperties {
-  const at = Date.parse(item.at)
-  const left = range && range.max > range.min && Number.isFinite(at)
-    ? ((at - range.min) / (range.max - range.min)) * trackWidth
-    : previousLeft === undefined ? index * (minGap + 12) : previousLeft + minGap
-  const clamped = previousLeft === undefined ? left : Math.max(left, previousLeft + minGap)
-  return { left: Math.max(0, clamped) }
-}
-
-export function timelineDefaultOpen(stats: WorkflowStats): boolean {
-  return stats.participantAgents > 1 || stats.stagesTotal > 2
 }

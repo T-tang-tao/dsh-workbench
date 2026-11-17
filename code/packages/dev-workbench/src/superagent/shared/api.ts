@@ -189,6 +189,8 @@ export interface AttachContextInput {
   text?: string
   artifactIds?: string[]
   summary?: string
+  /** 显式声明本次导入覆盖的阶段；开发交付说明用 development 解除该阶段恒缺。 */
+  stage?: StageName
 }
 
 export interface AcceptanceItem { acId: string; text: string; status: 'pending' | 'met' | 'unmet' }

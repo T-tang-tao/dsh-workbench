@@ -139,14 +139,14 @@ function versionFailureText(value:JsonObject):string {
 }
 function versionCreateText(value:JsonObject):string {
   if(value.ok!==true)return versionFailureText(value)
-  const versionId=textOf(value.requirementVersionId)
+  const versionId=textOf(value.versionId)||textOf(value.requirementVersionId)
   const revision=typeof value.revision==='number'?`revision ${value.revision}`:'revision 未知'
   const replay=value.replayed===true?'（幂等重放：未重复生成版本）':''
   return `已创建完整 Draft 快照 ${versionId||'（版本 ID 未返回）'}（${revision}）${replay}。下一步：提交人工审批；重试本次请求必须复用同一 idempotencyKey。`
 }
 function versionRestoreText(value:JsonObject):string {
   if(value.ok!==true)return versionFailureText(value)
-  const versionId=textOf(value.requirementVersionId)
+  const versionId=textOf(value.versionId)||textOf(value.requirementVersionId)
   const source=textOf(objectOf(value.version).sourceVersionId)
   const revision=typeof value.revision==='number'?`revision ${value.revision}`:'revision 未知'
   return `已从来源版本 ${source||'（未返回）'}恢复为新的 Draft ${versionId||'（版本 ID 未返回）'}（${revision}）。必须重新影响分析、人工审批和人工启用。`

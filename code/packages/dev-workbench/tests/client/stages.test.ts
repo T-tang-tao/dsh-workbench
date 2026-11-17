@@ -191,11 +191,14 @@ describe('quality gates on the stage card', () => {
     expect(gates.state).toBe('fail')
     expect(gates.failures).toHaveLength(2)
   })
-  it('passes when the snapshot reports no failure', () => {
-    expect(gateSummary(view())).toEqual({ state: 'pass', failures: [] })
+  it('passes when the snapshot reports no failure and the denominator is non-zero', () => {
+    expect(gateSummary(view({ summary: { requirements: 1 } }))).toEqual({ state: 'pass', failures: [] })
+  })
+  it('reports an uncomputed gate when the coverage denominator is zero', () => {
+    expect(gateSummary(view())).toEqual({ state: 'uncomputed', failures: [] })
   })
   it('treats an older snapshot without the gate field as passing, not unknown', () => {
-    const legacy = view()
+    const legacy = view({ summary: { requirements: 1 } })
     delete legacy.qualityGates
     expect(gateSummary(legacy).state).toBe('pass')
   })

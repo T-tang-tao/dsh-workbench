@@ -110,16 +110,15 @@ describe('需求版本记录', () => {
     })
     expect(html).toContain('EXECUTION_REFERENCE_UNKNOWN')
     expect(html).toContain('外部执行引用未知或仍然存在，拒绝启用')
-    expect(html).toContain('实际启用保持禁用，人工审批仍可独立记录')
+    expect(html).toContain('启用按钮不可用')
   })
 
-  it('P0 不提供实际启用，也不把审批交给 Agent', () => {
-    const html = render()
+  it('提供「评审并启用」入口，但不把审批交给 Agent', () => {
+    const html = render({ onApprove: async () => {}, onApproveAndActivate: async () => {} })
     const source = readFileSync(new URL('../../src/client/modules/RequirementVersionDialog.tsx', import.meta.url), 'utf8')
-    expect(html).not.toContain('提交启用')
+    expect(html).toContain('评审并启用')
     expect(html).not.toContain('交给 Agent 启用')
-    expect(html).toContain('P1 SuperAgent 执行资格强校验尚未接入')
-    expect(source).not.toContain('requirementVersionActivate(')
+    expect(source).toContain('requirementVersionActivate(')
     expect(source).not.toContain('onAgent')
   })
 })

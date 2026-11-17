@@ -531,6 +531,8 @@ describe('requirement handoff', () => {
     expect(html).toContain('完善此需求')
     expect(html).toContain('aria-label="按生命周期筛选"')
     expect(html).toContain('aria-label="按覆盖情况筛选"')
+    // F13：需求卡改显示功能用例条数，不再显示按 AC 编号的 0/15 覆盖比。
+    expect(html).not.toContain('用例覆盖 0/')
   })
   it('keeps development and case design closed until product document confirmation is loaded', async () => {
     const { store, props } = await fixture()
@@ -565,6 +567,7 @@ describe('requirement handoff', () => {
     // 恒不可用的死入口连同说明句一起删除。
     expect(html).not.toContain('准备关联用例执行')
     // 行内只留主操作、次操作与交给主控推进。
+    expect(html).toContain('aria-label="评审并启用 TEST-REQ-001"')
     expect(html).toContain('aria-label="交给主控推进 TEST-REQ-001"')
     expect(html).toContain('aria-label="完善此需求 TEST-REQ-001"')
     expect(html).toContain('aria-label="版本记录 TEST-REQ-001"')
@@ -886,6 +889,6 @@ describe('domain navigation', () => {
     expect(nav(html)).toContain('去配置')
     expect(html).toContain('尚未配置项目数据')
     expect(html).toContain('请先选择项目数据目录并检查 Python 解释器')
-    expect(html).not.toContain('初始化第一个项目')
+    expect(html).toContain('初始化第一个项目')
   })
 })

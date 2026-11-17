@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PlanStep, ReviewView, StageName, TaskWorkflow, TicketDetailView, TicketView, WorkflowStats } from '../../src/superagent/shared/api.ts'
 import {
-  acceptanceCount, deliveryCardsOf, isStepBlocked, narrativeOf, planRoleOf, throttleStatusText,
-  timelineDefaultOpen, timelinePointOf, timelineRange, topologicalPending, topologicalPlan,
+  acceptanceCount, deliveryCardsOf, isStepBlocked, narrativeOf, planRoleOf, throttleStatusText, topologicalPending, topologicalPlan,
 } from '../../src/superagent/client/collab.ts'
 import { buildFleetEvents } from '../../src/superagent/client/fleet/fleetForest.ts'
 import { pendingTodos } from '../../src/client/modules/collab.ts'
@@ -157,31 +156,5 @@ describe('REQ-007 审批事件计数', () => {
   })
   it('AC-004 无审批时计数为 0', () => {
     expect(buildFleetEvents(workflow(), undefined).filter(row => row.kind === 'approval')).toHaveLength(0)
-  })
-})
-
-describe('REQ-008 时间比例定位', () => {
-  it('AC-001 1 小时间距大于 1 秒间距且比值与时间比值一致', () => {
-    const range = { min: Date.parse('2026-01-01T00:00:00Z'), max: Date.parse('2026-01-01T01:00:01Z') }
-    const a = timelinePointOf({ at: '2026-01-01T00:00:01Z' }, range, 600, 1) as { left: number }
-    const b = timelinePointOf({ at: '2026-01-01T01:00:00Z' }, range, 600, 2) as { left: number }
-    const ratio = Number(b.left) / Number(a.left)
-    expect(Number(b.left)).toBeGreaterThan(Number(a.left))
-    expect(ratio).toBeCloseTo(3600 / 1, 0)
-  })
-  it('AC-002 全部时间相同退化为等距', () => {
-    const at = '2026-01-01T00:00:00Z'
-    const range = timelineRange([{ at }, { at }])
-    expect(range?.min).toBe(range?.max)
-    expect(Number((timelinePointOf({ at }, range, 600, 2) as { left: number }).left)).toBe(2 * 16)
-  })
-  it('AC-004/005 默认开合按参与 Agent 与阶段数', () => {
-    expect(timelineDefaultOpen({ stagesPassed: 0, stagesTotal: 6, participantAgents: 3, runningWorkers: 0 })).toBe(true)
-    expect(timelineDefaultOpen({ stagesPassed: 0, stagesTotal: 2, participantAgents: 1, runningWorkers: 0 })).toBe(false)
-  })
-  it('边界：最小时距钳制与缺失时间不参与范围', () => {
-    const range = timelineRange([{ at: 'bad' }, { at: '2026-01-01T00:00:00Z' }])!
-    expect(range.min).toBe(range.max)
-    expect(Number((timelinePointOf({ at: 'bad' }, range, 600, 5, 4, 10) as { left: number }).left)).toBe(14)
   })
 })

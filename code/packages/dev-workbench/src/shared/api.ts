@@ -697,6 +697,8 @@ export interface RequirementVersionCreateDraftResult extends RequirementVersionR
   entityId?: string
   requirementId?: string
   requirementVersionId?: string
+  /** 与 requirementVersionId 同值的稳定别名；Agent 工具契约直接暴露 versionId。 */
+  versionId?: string
   revision?: number
   replayed?: boolean
   version?: RequirementVersion

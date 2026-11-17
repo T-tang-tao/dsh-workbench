@@ -22,7 +22,7 @@ export interface StageProgress {
 export type ProjectDevelopment = 'required' | 'none'
 
 /** pass 门禁全过；fail 有失败项；unknown 快照不可信，不给结论。 */
-export type GateState = 'pass' | 'fail' | 'unknown'
+export type GateState = 'pass' | 'fail' | 'unknown' | 'uncomputed'
 export interface GateSummary { state: GateState; failures: readonly string[] }
 
 /**
@@ -32,7 +32,10 @@ export interface GateSummary { state: GateState; failures: readonly string[] }
 export function gateSummary(assets: AssetView | undefined): GateSummary {
   if (!assets || assets.errors.length) return { state: 'unknown', failures: [] }
   const failures = assets.qualityGates?.failures ?? []
-  return { state: failures.length ? 'fail' : 'pass', failures }
+  if (failures.length) return { state: 'fail', failures }
+  // 分母为 0（例如只有 draft 需求）时覆盖率没有可计算对象，不能显示 PASS。
+  if (assets.summary.requirements === 0 && assets.summary.acceptanceCriteria === 0) return { state: 'uncomputed', failures: [] }
+  return { state: 'pass', failures: [] }
 }
 
 const STAGES: readonly { id: StageId; label: string }[] = [

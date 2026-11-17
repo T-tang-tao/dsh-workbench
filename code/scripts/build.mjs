@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { mkdir, writeFile, readdir, readFile, rm, unlink } from 'node:fs/promises'
@@ -25,6 +26,38 @@ function compile(config, buildInfo) {
   if (r.status) process.exit(r.status)
 }
 
+/** 生成文件必须能对应到现存 src/ 源文件；不对应的就是删源后的陈旧产物。 */
+async function staleOutputs(pkg) {
+  const stale = []
+  for (const dir of ['lib/types', 'lib/types-client']) {
+    const base = join(pkg, dir)
+    if (!existsSync(base)) continue
+    for (const file of await readdir(base, { recursive: true })) {
+      if (!file.endsWith('.js') && !file.endsWith('.d.ts')) continue
+      const stem = file.replace(/\.d\.ts$/, '').replace(/\.js$/, '')
+      const candidates = [`${stem}.ts`, `${stem}.tsx`, `${stem}.d.ts`, `${stem}.js`]
+      if (!candidates.some(candidate => existsSync(join(pkg, 'src', candidate)))) stale.push(join(dir, file))
+    }
+  }
+  return stale
+}
+
+/** 构建前删除陈旧产物；产物目录缺失时同时作废 tsc 缓存，强制重新生成。 */
+async function prepareOutputs(pkg, target) {
+  for (const file of await staleOutputs(pkg)) await rm(join(pkg, file), { force: true })
+  if (!existsSync(join(pkg, 'lib/types/host/index.d.ts'))) {
+    for (const info of [`${target.dir}-host.tsbuildinfo`, `${target.dir}-client.tsbuildinfo`]) {
+      await rm(join(buildCache, info), { force: true })
+    }
+  }
+}
+
+/** 编译后兜底校验：仍有陈旧产物就失败，不静默放过。 */
+async function assertNoStaleOutputs(pkg, target) {
+  const stale = await staleOutputs(pkg)
+  if (stale.length) throw new Error(`Stale build outputs for ${target.name}: ${stale.join(', ')}`)
+}
+
 const protocol = join(root, 'packages/.typert-protocol')
 await mkdir(join(protocol, 'src'), { recursive: true })
 const declarations = join(root, 'packages/dev-workbench/node_modules/@deepseek-ai/dsh-typert-protocol/lib/types')
@@ -42,6 +75,7 @@ compile(join(protocol, 'tsconfig.host.json'), 'protocol-host.tsbuildinfo')
 let generated = 0
 for (const target of targets) {
   const pkg = join(root, 'packages', target.dir)
+  await prepareOutputs(pkg, target)
   for (const file of [
     join(pkg, 'lib/host.tsbuildinfo'),
     join(pkg, 'lib/client.tsbuildinfo'),
@@ -82,5 +116,6 @@ for (const target of targets) {
       await writeFile(join(pkg, 'lib/client.css'), css)
     }
   }
+  await assertNoStaleOutputs(pkg, target)
 }
 console.log(`Built ${generated} generated Typert contribution(s) for ${targets.length} package(s).`)

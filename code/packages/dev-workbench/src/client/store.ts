@@ -157,16 +157,30 @@ export class WorkbenchStore {
   editorDraft<T>(key: string, fallback: T): T { return this.editorDrafts.get(`${this.state.filters.projectId}:${key}`) as T ?? fallback }
   saveEditorDraft<T>(key: string, draft: T): void { this.editorDrafts.set(`${this.state.filters.projectId}:${key}`, draft) }
   clearEditorDraft(key: string): void { this.editorDrafts.delete(`${this.state.filters.projectId}:${key}`) }
-  openProjectDialog(mode: ProjectDialog["mode"], projectId?: string): void {
-    if (!this.state.workspace?.configured || this.state.loading.includes("project-mutation")) return
+  /** 用户主动开户：清单缺失时先创建空清单；纯读取路径不调用本方法。 */
+  async initializeWorkspace(): Promise<boolean> {
+    if (this.state.loading.includes("project-mutation")) return false
+    try {
+      await value(this.api.initializeWorkspace())
+      await this.loadWorkspace(true)
+      return true
+    } catch (error) { this.fail(error); return false }
+  }
+  async openProjectDialog(mode: ProjectDialog["mode"], projectId?: string): Promise<void> {
+    if (this.state.loading.includes("project-mutation")) return
+    if (!this.state.workspace?.configured) {
+      if (mode !== "init") return
+      const ready = await this.initializeWorkspace()
+      if (!ready) return
+    }
     // 移除目标由弹窗携带，行内移除任意项目都不必先切换当前项目。
     const target = projectId ?? this.state.filters.projectId
-    if (mode === "remove" && !this.state.workspace.projects.some(project => project.id === target)) return
+    if (mode === "remove" && !(this.state.workspace?.projects.some(project => project.id === target) ?? false)) return
     this.projectPreviewGeneration++
     this.patch({ projectDialog: { mode, source: "unified", brief: "", name: "", id: "", path: "", remoteUrl: "", branch: "", assetsDir: "", error: "", deleteFiles: false, projectId: mode === "remove" ? target : undefined }, error: "" })
   }
   /** 打开引导式建项入口；第一屏只选来源，技术栈在原生 Agent 会话中沟通。 */
-  openProjectInit(): void { this.openProjectDialog("init") }
+  openProjectInit(): void { void this.openProjectDialog("init") }
   /** 注册原生会话右栏打开器；右栏能力不可用时主工作台继续工作。 */
   setProjectInitOpener(opener: (sessionId: string) => void): void { this.projectInitOpener = opener }
   /** 重新打开当前建项会话，不创建第二个初始化编号。 */
