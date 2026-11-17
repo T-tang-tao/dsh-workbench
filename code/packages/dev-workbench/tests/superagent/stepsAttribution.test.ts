@@ -1,0 +1,232 @@
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
+import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
+import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
+import type { Runtime } from '../../src/superagent/host/runtime.ts'
+import type { AssignmentRecord, PolicyRecord, SessionRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
+import { SuperagentService } from '../../src/superagent/host/service.ts'
+import { Store } from '../../src/superagent/host/store.ts'
+import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
+
+vi.setConfig({ testTimeout: 30_000 })
+
+const NOW = '2026-11-05T00:00:00.000Z'
+const SESSION = 'sa-worker-attribution'
+
+function git(cwd: string, args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+}
+
+function memoryDomain() {
+  const tables = new Map<string, Map<string, unknown>>()
+  const table = (name: string) => {
+    if (!tables.has(name)) tables.set(name, new Map())
+    const rows = tables.get(name)!
+    return {
+      get: (key: string) => rows.get(key),
+      entries: () => rows.entries(),
+      keys: () => rows.keys(),
+      get size() { return rows.size },
+      put: async (key: string, value: unknown) => { rows.set(key, value) },
+      delete: async (key: string) => rows.delete(key),
+      update: async (key: string, mutate: (current: unknown) => unknown) => {
+        if (!rows.has(key)) throw new Error(`missing-key:${key}`)
+        const next = mutate(rows.get(key))
+        rows.set(key, next)
+        return next
+      },
+    }
+  }
+  return { name: 'dev_workbench_superagent', table, close: async () => undefined }
+}
+
+/** 一个 Assignment 干完整阶段：计划里三条执行步骤，只有第一条真正派发过。 */
+function ticketFor(root: string, plan: TicketRecord['plan']): TicketRecord {
+  return {
+    ticketId: 'SA-ATTR',
+    projectId: 'demo',
+    projectRoot: root,
+    title: '验收决策不被未派发的步骤挡住',
+    goal: '一次汇报覆盖整阶段时，验收决策必须能落地',
+    kind: 'requirement',
+    sourceKind: 'chat',
+    status: 'IN_PROGRESS',
+    stage: 'testing',
+    stages: [
+      { name: 'analysis', status: 'PASSED' },
+      { name: 'testing', status: 'RUNNING', assignmentId: 'asg-attr' },
+      { name: 'delivery', status: 'PENDING' },
+    ],
+    acceptance: [{ acId: 'AC-1', text: '测试证据可解析', status: 'pending' }],
+    plan,
+    autonomy: 'confirm',
+    priority: 'P2',
+    mode: 'async',
+    attempt: 1,
+    maxAttempts: 3,
+    dependsOn: [],
+    activeAssignmentId: 'asg-attr',
+    activeStepId: 'step-run',
+    revision: 1,
+    createdBy: 'tester',
+    createdAt: NOW,
+    updatedAt: NOW,
+    links: [],
+  }
+}
+
+const assignmentFor = (ticket: TicketRecord): AssignmentRecord => ({
+  assignmentId: 'asg-attr', ticketId: ticket.ticketId, agentId: 'agent-tester', stage: 'testing', stepId: 'step-run',
+  role: 'test', instruction: '跑测试', expectedOutput: 'report', status: 'RUNNING',
+  sessionIds: [SESSION], currentSessionId: SESSION, attempt: 1, createdAt: NOW,
+})
+
+const sessionFor = (ticket: TicketRecord): SessionRecord => ({
+  sessionId: SESSION, assignmentId: 'asg-attr', ticketId: ticket.ticketId, agentId: 'agent-tester',
+  preset: 'tester', status: 'RUNNING', startedAt: NOW, metrics: { messages: 0, toolCalls: 0 },
+})
+
+describe('阶段步骤归集与验收决策（F19）', () => {
+  let root = ''
+  let store: Store
+  let service: SuperagentService
+  const identities = new Map<string, { sessionId: string; ticketId: string; assignmentId: string; agentId: string; role: 'worker'; preset: string }>()
+
+  const boot = async (plan: TicketRecord['plan']) => {
+    store = new Store(memoryDomain() as never)
+    identities.clear()
+    for (const agent of AGENT_SEEDS) await store.putAgent(agent)
+    const runtime = {
+      attachExisting: async () => false,
+      ensureSession: async (options: { sessionId: string }) => ({ id: options.sessionId }),
+      prompt: async () => undefined,
+      cancel: async () => undefined,
+    } as unknown as Runtime
+    const workbench = {
+      available: () => true, projects: async () => [], project: async () => undefined,
+      assets: async () => ({}), run: async () => undefined,
+    } as unknown as WorkbenchPort
+    const policy = {
+      identity: (sessionId: string) => identities.get(sessionId),
+      register: (identity: { sessionId: string; ticketId: string; assignmentId: string; agentId: string; role: 'worker'; preset: string }) => {
+        identities.set(identity.sessionId, identity)
+      },
+      block: async () => undefined,
+      policyVersion: () => 1,
+      effectiveCeiling: () => 'workspace-write',
+      defaultTicketPolicy: (value: TicketRecord): PolicyRecord => ({
+        policyId: `policy-${value.ticketId}-1`, ticketId: value.ticketId, projectId: value.projectId,
+        permissionCeiling: 'workspace-write', allowedTools: [], deniedTools: [], allowedCommands: [], deniedCommands: [],
+        writes: [value.projectRoot], network: false, version: 1, createdAt: NOW,
+      }),
+    } as unknown as PolicyEngine
+    service = new SuperagentService({ store, config: { ...DEFAULT_CONFIG, artifactsSubdir: '.dev-workbench/superagent' }, runtime, workbench, policy })
+
+    const ticket = ticketFor(root, plan)
+    await store.putTicket(ticket)
+    await store.putAssignment(assignmentFor(ticket))
+    await store.putSession(sessionFor(ticket))
+    identities.set(SESSION, { sessionId: SESSION, ticketId: ticket.ticketId, assignmentId: 'asg-attr', agentId: 'agent-tester', role: 'worker', preset: 'tester' })
+    return ticket
+  }
+
+  /** workspace 内落一份可解析的开发侧证据：junit 摘要 + 带退出码的运行清单。 */
+  const seedEvidence = async () => {
+    const dir = join(root, 'workspace', 'reports', 'reg')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'pytest-stdout.log'), '163 passed in 9.93s', 'utf8')
+    await writeFile(join(dir, 'run-meta.txt'), 'R1|python -m pytest|exit=0|wall_s=12.6', 'utf8')
+  }
+
+  const report = (ticketId: string) => service.report({
+    ticketId,
+    requestId: 'req-1',
+    state: 'ready',
+    summary: '跑完测试并出报告',
+    evidence: [
+      { acId: 'AC-1', kind: 'file', locator: 'reports/reg/pytest-stdout.log', note: 'pytest 原始输出' },
+      { acId: 'AC-1', kind: 'file', locator: 'reports/reg/run-meta.txt', note: '退出码 0' },
+    ],
+    deliverables: ['workspace/reports/reg/回归验收报告.md'],
+    unresolved: [],
+  }, SESSION)
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'sa-attribution-'))
+    git(root, ['init', '-b', 'main'])
+    git(root, ['config', 'user.name', 'SuperAgent Test'])
+    git(root, ['config', 'user.email', 'sa-test@example.com'])
+    git(root, ['config', 'commit.gpgsign', 'false'])
+    await writeFile(join(root, 'README.md'), '# demo\n', 'utf8')
+    git(root, ['add', '-A'])
+    git(root, ['commit', '-m', 'initial'])
+    await seedEvidence()
+  })
+  afterEach(async () => { if (root) await rm(root, { recursive: true, force: true }) })
+
+  it('一次汇报通过 Eval 后，同阶段未派发的执行步骤一并记为完成，验收可以落地', async () => {
+    await boot([
+      { id: 'step-run', title: '跑 pytest', stage: 'testing', agentId: 'agent-tester', instruction: '跑测试', role: 'test', status: 'RUNNING' },
+      { id: 'step-report', title: '出验收报告', stage: 'testing', agentId: 'agent-tester', instruction: '写报告', role: 'test' },
+      { id: 'step-defects', title: '建缺陷', stage: 'testing', agentId: 'agent-tester', instruction: '建缺陷', role: 'test' },
+      { id: 'step-review', title: '交付汇总审核', stage: 'delivery', agentId: 'agent-code-reviewer', instruction: '审交付', role: 'review' },
+    ])
+
+    await report('SA-ATTR')
+
+    const afterReport = store.ticket('SA-ATTR')!
+    expect(afterReport.status).toBe('REVIEW')
+    const statusOf = (id: string) => afterReport.plan.find(step => step.id === id)?.status ?? 'PENDING'
+    expect(statusOf('step-run')).toBe('PASSED')
+    expect(statusOf('step-report')).toBe('PASSED')
+    expect(statusOf('step-defects')).toBe('PASSED')
+    // 交付阶段的审核步骤不在本阶段，也不参与归集
+    expect(statusOf('step-review')).toBe('PENDING')
+    const attributed = store.events('SA-ATTR').filter(event => event.type === 'ticket.steps-attributed')
+    expect(attributed).toHaveLength(1)
+    expect(attributed[0].message).toContain('出验收报告')
+    expect(attributed[0].message).toContain('建缺陷')
+
+    const decided = await service.decideTicket('SA-ATTR', 'PASS', 'dogfood 演练')
+    expect(decided.stage).toBe('delivery')
+    const afterDecision = store.ticket('SA-ATTR')!
+    expect(afterDecision.stages.find(stage => stage.name === 'testing')?.status).toBe('PASSED')
+    expect(afterDecision.status).toBe('READY')
+  })
+
+  it('审核步骤不参与归集：它没跑过时验收仍然被挡住并给出原因', async () => {
+    await boot([
+      { id: 'step-run', title: '跑 pytest', stage: 'testing', agentId: 'agent-tester', instruction: '跑测试', role: 'test', status: 'RUNNING' },
+      { id: 'step-test-review', title: '测试阶段评审', stage: 'testing', agentId: 'agent-code-reviewer', instruction: '看测试结论', role: 'review', status: 'PENDING' },
+    ])
+
+    await report('SA-ATTR')
+
+    const afterReport = store.ticket('SA-ATTR')!
+    expect(afterReport.plan.find(step => step.id === 'step-test-review')?.status).toBe('PENDING')
+    expect(store.events('SA-ATTR').filter(event => event.type === 'ticket.steps-attributed')).toHaveLength(0)
+    await expect(service.decideTicket('SA-ATTR', 'PASS', '')).rejects.toThrow('本阶段还有未完成的计划步骤：测试阶段评审')
+  })
+
+  it('历史记录里遗留的未派发执行步骤不再挡住验收（F19 里 SA-002 的实际形态）', async () => {
+    await boot([
+      { id: 'step-run', title: '跑 pytest', stage: 'testing', agentId: 'agent-tester', instruction: '跑测试', role: 'test', status: 'PASSED' },
+      { id: 'step-report', title: '出验收报告', stage: 'testing', agentId: 'agent-tester', instruction: '写报告', role: 'test', status: 'PENDING' },
+      { id: 'step-defects', title: '建缺陷', stage: 'testing', agentId: 'agent-tester', instruction: '建缺陷', role: 'test', status: 'PENDING' },
+    ])
+
+    await report('SA-ATTR')
+    // 汇报归集会补齐；这里把它改回旧记录的样子，验证门禁本身也不再被它们挡住
+    await store.updateTicket('SA-ATTR', current => ({
+      ...current,
+      plan: current.plan.map(step => ['step-report', 'step-defects'].includes(step.id) ? { ...step, status: 'PENDING' as const } : step),
+    }))
+
+    const decided = await service.decideTicket('SA-ATTR', 'PASS', 'dogfood 演练')
+    expect(decided.stage).toBe('delivery')
+  })
+})

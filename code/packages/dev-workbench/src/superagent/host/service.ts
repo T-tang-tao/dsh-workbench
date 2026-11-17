@@ -10,6 +10,7 @@ import type {
 import { effectiveTimeoutMinutes, type SuperagentConfig } from './config.ts'
 import { AGENT_SEEDS, REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, stepReviewTarget, STAGE_AGENT } from './agents.ts'
 import { evaluate, type ReviewTarget } from './eval.ts'
+import { collectDevSideTestEvidence } from './devEvidence.ts'
 import { commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
 import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, type GitHubRemote, type GhPort } from './gh.ts'
 import { autoAction, decideNext, findingsFingerprint, type DecisionKind } from './autonomy.ts'
@@ -168,6 +169,7 @@ export class SuperagentService {
       mustTicket: ticketId => this.mustTicket(ticketId),
       detail: ticket => this.detail(ticket),
       deliver: (ticketId, sessionId, text, meta) => this.deliver(ticketId, sessionId, text, meta),
+      resume: ticketId => this.startTicket(ticketId),
     })
     this.promptBook = new PromptBook(this.deps.store)
     this.dispatcher = new Dispatcher({
@@ -1240,7 +1242,10 @@ export class SuperagentService {
     const evalRecord = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
     if (evalRecord?.gate !== 'PASS') throw new Error('最近一次 Eval 未通过，不能直接验收通过')
     const open = stageSteps(ticket)
-      .filter(step => step.status !== undefined && step.status !== 'PASSED' && step.status !== 'SKIPPED')
+      .filter(step => (step.status ?? 'PENDING') !== 'PASSED' && (step.status ?? 'PENDING') !== 'SKIPPED')
+      // 执行步骤的成果已由本次 Eval 校验（证据/交付物/测试），未单独派发是计划粒度问题，
+      // 不该再挡住人工验收；真正需要跑完的是审核步骤与已经判失败的步骤（F19）。
+      .filter(step => step.role === 'review' || step.status === 'FAILED')
     if (open.length > 0) throw new Error(`本阶段还有未完成的计划步骤：${open.map(step => step.title).join('、')}`)
     const now = new Date().toISOString()
     const stages = ticket.stages.map(item => item.name === ticket.stage ? { ...item, status: 'PASSED' as const } : item)
@@ -1532,6 +1537,11 @@ export class SuperagentService {
     const reviews = this.store.reviews(input.ticketId)
     const requiredReviews: ReviewTarget[] = step?.role === 'review' ? [activeReviewTarget(ticketBefore)] : []
     const runs = await this.runsFor(ticketBefore)
+    // 开发侧等效证据：项目没有 testcases/ 自动化用例时，从 workspace/ 内的
+    // pytest/junit 产物重新解析结果；解析不出就不放行，不采信 note 自述。
+    const devTestEvidence = ['development', 'testing'].includes(ticketBefore.stage)
+      ? await collectDevSideTestEvidence(join(ticketBefore.projectRoot, 'workspace'), report.evidence).catch(() => undefined)
+      : undefined
     const evalResult = evaluate({
       ticket: ticketBefore,
       assignment,
@@ -1545,6 +1555,7 @@ export class SuperagentService {
       requiredReviews,
       headCommit: head,
       deliverableAssets: reportDeliverables.map(item => ({ assetKind: item.assetKind, assetId: item.assetId })),
+      ...(devTestEvidence ? { devTestEvidence } : {}),
     })
     const evalId = `eval-${input.ticketId}-${Date.now().toString(36)}`
     const evalRecord: EvalRecord = {
@@ -1578,6 +1589,12 @@ export class SuperagentService {
     await this.store.appendEvent(input.ticketId, 'eval.recorded', `${evalRecord.gate}：${evalRecord.summary}`)
     if (step) {
       await this.markStep(input.ticketId, step.id, succeeded && evalRecord.gate === 'PASS' ? 'PASSED' : 'FAILED')
+    }
+    // 一个 Assignment 干完整个阶段时，同阶段的其余执行步骤不会单独派发；
+    // 它们若一直 PENDING，人工验收会被「本阶段还有未完成的计划步骤」挡住（F19）。
+    // 审核步骤不在此列：它有自己的派发与结论门禁。
+    if (succeeded && evalRecord.gate === 'PASS' && assignment.role !== 'review') {
+      await this.attributeStageSteps(input.ticketId, ticketBefore.stage, step?.id)
     }
     await this.relay(ticket, report, evalRecord, assignment)
     await this.maybeAutoAdvance(input.ticketId).catch(async error => {
@@ -2251,6 +2268,29 @@ export class SuperagentService {
     if (!this.workbench.available() || runLinks.length === 0) return []
     const runs = await Promise.all(runLinks.map(link => this.workbench.run(link.id)))
     return runs.filter((run): run is NonNullable<typeof run> => Boolean(run))
+  }
+
+  /**
+   * 本次汇报已通过 Eval 时，把同阶段仍停在 PENDING 的执行步骤归到这次汇报上。
+   * 只归 PENDING：RUNNING/FAILED/SKIPPED/CANCELLED 保持原状，审核步骤不参与归集，
+   * 这样「一次 Assignment 覆盖整阶段」不会让验收被永远不会派发的步骤卡住。
+   */
+  private async attributeStageSteps(ticketId: string, stage: StageName, stepId?: string): Promise<string[]> {
+    const ticket = this.mustTicket(ticketId)
+    const rest = ticket.plan.filter(item => item.stage === stage
+      && item.id !== stepId
+      && item.role !== 'review'
+      && (item.status ?? 'PENDING') === 'PENDING')
+    if (rest.length === 0) return []
+    await this.store.updateTicket(ticketId, current => ({
+      ...current,
+      plan: current.plan.map(item => rest.some(done => done.id === item.id) ? { ...item, status: 'PASSED' as const } : item),
+      revision: current.revision + 1,
+      updatedAt: new Date().toISOString(),
+    }))
+    const titles = rest.map(item => item.title)
+    await this.store.appendEvent(ticketId, 'ticket.steps-attributed', `本次汇报已通过 Eval，同阶段执行步骤一并记为完成：${titles.join('、')}`)
+    return titles
   }
 
   private async markStep(ticketId: string, stepId: string | undefined, status: PlanStep['status']): Promise<void> {

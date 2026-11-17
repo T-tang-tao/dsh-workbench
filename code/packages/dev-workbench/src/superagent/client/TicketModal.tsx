@@ -52,6 +52,7 @@ export function TicketModal({ store, services, ticketId, onClose }: {
             setFailReason={setFailReason}
             store={store}
             services={services}
+            error={snap.error}
           />
         )}
       </div>
@@ -59,7 +60,7 @@ export function TicketModal({ store, services, ticketId, onClose }: {
   )
 }
 
-function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, failReason, setFailReason, store, services }: {
+function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, failReason, setFailReason, store, services, error }: {
   detail: TicketDetailView
   tab: 'overview' | 'execution' | 'evidence' | 'permissions' | 'events'
   setTab: (tab: 'overview' | 'execution' | 'evidence' | 'permissions' | 'events') => void
@@ -69,6 +70,7 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
   setFailReason: (value: string) => void
   store: SuperagentStore
   services: SuperagentServices
+  error?: string
 }) {
   const { ticket } = detail
   const [pending, setPending] = useState<'start' | 'continue' | 'pause' | 'resume' | 'cancel'>()
@@ -152,7 +154,7 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
         ))}
       </nav>
 
-      {tab === 'overview' && <Overview detail={detail} decisionNote={decisionNote} setDecisionNote={setDecisionNote} failReason={failReason} setFailReason={setFailReason} store={store} />}
+      {tab === 'overview' && <Overview detail={detail} decisionNote={decisionNote} setDecisionNote={setDecisionNote} failReason={failReason} setFailReason={setFailReason} store={store} error={error} />}
       {tab === 'execution' && <Execution assignments={detail.assignments} openSession={openSession} />}
       {tab === 'evidence' && <Evidence reports={detail.reports} evalView={detail.eval} deliverables={detail.deliverables} reviews={detail.reviews} />}
       {tab === 'permissions' && <Permissions policy={detail.policy} mandates={detail.mandates} approvals={detail.approvals} />}
@@ -161,15 +163,23 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
   )
 }
 
-function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailReason, store }: {
+function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailReason, store, error }: {
   detail: TicketDetailView
   decisionNote: string
   setDecisionNote: (value: string) => void
   failReason: string
   setFailReason: (value: string) => void
   store: SuperagentStore
+  error?: string
 }) {
   const { ticket } = detail
+  const [deciding, setDeciding] = useState<string>()
+  // 验收决策必须自成一条反馈：host 侧拒绝（如「本阶段还有未完成的计划步骤」）
+  // 以前只写进 store.error，被抽屉盖住，用户看到的就是点了没反应（F19）。
+  const decide = async (decision: 'PASS' | 'NEEDS_REVIEW' | 'INCOMPLETE' | 'FAIL'): Promise<void> => {
+    setDeciding(decision)
+    try { await store.decide(ticket.ticketId, decision, decisionNote) } finally { setDeciding(undefined) }
+  }
   const [cancelling, setCancelling] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [cancelError, setCancelError] = useState<string>()
@@ -220,24 +230,25 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
         <section className="sa-block sa-decide">
           <h3>验收决策</h3>
           <input className="sa-input" value={decisionNote} onChange={event => setDecisionNote(event.target.value)} placeholder="验收备注（退回 / 不通过时必填）" />
+          {error && <p className="sa-next-error" role="alert">{error}</p>}
           <div className="sa-row">
-            <button className="sa-btn primary" onClick={() => void store.decide(ticket.ticketId, 'PASS', decisionNote)}>通过</button>
-            <button className="sa-btn" onClick={() => void store.decide(ticket.ticketId, 'NEEDS_REVIEW', decisionNote)}>需要人工复核</button>
+            <button className="sa-btn primary" disabled={Boolean(deciding)} onClick={() => void decide('PASS')}>{deciding === 'PASS' ? '验收中…' : '通过'}</button>
+            <button className="sa-btn" disabled={Boolean(deciding)} onClick={() => void decide('NEEDS_REVIEW')}>需要人工复核</button>
             <button
               className="sa-btn"
-              disabled={!decisionNote.trim()}
+              disabled={Boolean(deciding) || !decisionNote.trim()}
               title={decisionNote.trim() ? undefined : '退回前请写清缺什么，执行方才能按备注返工'}
-              onClick={() => void store.decide(ticket.ticketId, 'INCOMPLETE', decisionNote)}
+              onClick={() => void decide('INCOMPLETE')}
             >
-              不完整，退回
+              {deciding === 'INCOMPLETE' ? '退回中…' : '不完整，退回'}
             </button>
             <button
               className="sa-btn danger"
-              disabled={!decisionNote.trim()}
+              disabled={Boolean(deciding) || !decisionNote.trim()}
               title={decisionNote.trim() ? undefined : '不通过前请写清原因，执行方才能按备注返工'}
-              onClick={() => void store.decide(ticket.ticketId, 'FAIL', decisionNote)}
+              onClick={() => void decide('FAIL')}
             >
-              不通过
+              {deciding === 'FAIL' ? '提交中…' : '不通过'}
             </button>
           </div>
         </section>

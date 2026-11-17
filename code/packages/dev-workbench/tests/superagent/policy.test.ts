@@ -104,4 +104,22 @@ describe('blocking a ticket releases its worker', () => {
     expect(assignments[0].endReason).toBe('INTERRUPTED')
     expect(sessions[0].status).toBe('INTERRUPTED')
   })
+
+describe('approval scopes for commands', () => {
+  const mandate = {
+    mandateId: 'm-1', ticketId: 'SA-1', projectId: 'p', scope: 'ticket',
+    operation: 'command:old command text', policyVersion: 1, issuedAt: 'x',
+    basis: { kind: 'approval', approvalId: 'a-1', reason: '批准', at: 'x' },
+  } as const
+  const scopedStore = { ticket: () => ticket, policy: () => policy, mandates: () => [mandate] } as unknown as Store
+  const scoped = new PolicyEngine(scopedStore, { ...DEFAULT_CONFIG })
+  scoped.register({ sessionId: 'sa-worker-scope', ticketId: 'SA-1', assignmentId: 'asg-1', agentId: 'agent', role: 'worker', preset: 'dev-workbench' })
+
+  it('lets a ticket-scoped approval cover later command text changes', () => {
+    expect(scoped.check('sa-worker-scope', 'pwsh', { command: 'Set-Location x; python -m pytest -q' })).toBeUndefined()
+  })
+  it('allows pytest evidence commands without per-command approval', () => {
+    expect(scoped.check('sa-worker-scope', 'pwsh', { command: 'python -m pytest --junitxml=workspace/reports/x.xml' })).toBeUndefined()
+  })
+})
 })

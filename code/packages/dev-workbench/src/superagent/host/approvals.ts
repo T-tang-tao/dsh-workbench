@@ -14,6 +14,8 @@ export interface ApprovalDeps {
     text: string,
     meta: { ticketId: string; assignmentId?: string; form: 'assignment' | 'relay' | 'notice'; id: string },
   ): Promise<unknown>
+  /** 批准后自动续跑：没有可续接的 RUNNING 会话时，重新启动该 Ticket 的执行。 */
+  resume?(ticketId: string): Promise<unknown>
 }
 
 /**
@@ -126,6 +128,9 @@ export class ApprovalDesk {
         form: 'notice',
         id: `sa:notice:${approvalId}`,
       })
+    } else if (this.deps.resume) {
+      // 会话已中断时不能再续接：批准即自动重新派发，用户不用再点一次「开始执行」。
+      await this.deps.resume(approval.ticketId).catch(() => undefined)
     }
     return this.deps.detail(this.deps.mustTicket(approval.ticketId))
   }
