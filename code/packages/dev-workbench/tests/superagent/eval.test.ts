@@ -61,6 +61,57 @@ describe('evaluate', () => {
     expect(missing.checks.find(c => c.name === 'formal-test')?.ok).toBe(false)
     const passed = evaluate(input({ ticket: testTicket, report: testReport, runs: [{ taskId: 'run-1', archiveComplete: true, effectivePass: true }] }))
     expect(passed.gate).toBe('PASS')
+    expect(passed.checks.find(c => c.name === 'formal-test')?.detail).toContain('来源：正式运行')
+  })
+})
+
+describe('测试证据双轨：开发侧等效证据（F18）', () => {
+  const devTicket = ticket({ stage: 'testing', acceptance: [{ acId: 'AC-1', text: 'a', status: 'pending' }] })
+  const devReport = report({
+    evidence: [
+      { acId: 'AC-1', kind: 'file', locator: 'reports/reg/pytest-full-stdout.log', note: 'pytest 原始输出' },
+      { acId: 'AC-1', kind: 'file', locator: 'reports/reg/run-meta.txt', note: '退出码 0' },
+    ],
+    deliverables: ['docs/功能模块/回归验收报告.md'],
+  })
+  const devEvidence = (over: Record<string, unknown> = {}) => ({
+    tests: 163, failures: 0, errors: 0, exitCode: 0,
+    artifacts: ['reports/reg/pytest-full-stdout.log', 'reports/reg/run-meta.txt'],
+    summaryFile: 'reports/reg/pytest-full-stdout.log', command: 'python -m pytest', ...over,
+  })
+
+  it('证据充分时通过并标注来源为开发侧', () => {
+    const result = evaluate(input({ ticket: devTicket, report: devReport, devTestEvidence: devEvidence() }))
+    const check = result.checks.find(c => c.name === 'formal-test')
+    expect(check?.ok).toBe(true)
+    expect(check?.detail).toContain('来源：开发侧')
+    expect(check?.detail).toContain('163')
+    expect(result.gate).toBe('PASS')
+  })
+
+  it('有失败或错误时拒绝放行', () => {
+    const failed = evaluate(input({ ticket: devTicket, report: devReport, devTestEvidence: devEvidence({ failures: 2 }) }))
+    expect(failed.checks.find(c => c.name === 'formal-test')?.ok).toBe(false)
+    expect(failed.gate).toBe('INCOMPLETE')
+  })
+
+  it('缺退出码或证据不足两份时拒绝，并写明缺哪一项', () => {
+    const noExit = evaluate(input({ ticket: devTicket, report: devReport, devTestEvidence: devEvidence({ exitCode: undefined }) }))
+    expect(noExit.checks.find(c => c.name === 'formal-test')?.ok).toBe(false)
+    expect(noExit.checks.find(c => c.name === 'formal-test')?.detail).toContain('没有退出码')
+
+    const oneFile = evaluate(input({
+      ticket: devTicket, report: devReport,
+      devTestEvidence: devEvidence({ artifacts: ['reports/reg/pytest-full-stdout.log'] }),
+    }))
+    expect(oneFile.checks.find(c => c.name === 'formal-test')?.ok).toBe(false)
+    expect(oneFile.checks.find(c => c.name === 'formal-test')?.detail).toContain('证据文件只有 1 份')
+  })
+
+  it('没有正式运行也没有开发侧证据时仍然拒绝', () => {
+    const result = evaluate(input({ ticket: devTicket, report: devReport, runs: [] }))
+    expect(result.checks.find(c => c.name === 'formal-test')?.ok).toBe(false)
+    expect(result.checks.find(c => c.name === 'formal-test')?.detail).toContain('没有可解析的开发侧证据')
   })
 })
 

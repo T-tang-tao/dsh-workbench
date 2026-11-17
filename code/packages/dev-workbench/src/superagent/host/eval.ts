@@ -1,4 +1,5 @@
 import type { AssignmentRecord, EvalRecord, ReportRecord, ReviewRecord, SessionRecord, TicketRecord } from './schema.ts'
+import type { DevSideTestEvidence } from './devEvidence.ts'
 
 export interface RunEvidence {
   archiveComplete: boolean
@@ -23,6 +24,8 @@ export interface EvalInput {
   requiredReviews?: ReviewTarget[]
   /** 当前仓库 HEAD，用于校验代码审核是否绑定最新提交。 */
   headCommit?: string
+  /** 开发侧等效测试证据（从 workspace/ 内 pytest/junit 产物解析，见 devEvidence.ts）。 */
+  devTestEvidence?: DevSideTestEvidence
 }
 
 export interface EvalResult {
@@ -77,7 +80,7 @@ export const CHECK_CONTRACTS: readonly CheckContract[] = [
   { name: CHECK_NAMES.approvals, rule: '不得存在待审批事项。' },
   { name: CHECK_NAMES.session, rule: 'Session 记录缺失时不判失败；存在时 status 必须是 RUNNING 或 SUCCEEDED。' },
   { name: CHECK_NAMES.policyVersion, rule: 'Eval 记录的 policyVersion 必须等于当前预期策略版本。' },
-  { name: CHECK_NAMES.formalTest, rule: 'testing 阶段或声明 test 类证据时，证据 locator 必须是 run:<taskId>，且该 run 的 archiveComplete 与 effectivePass 都为真。' },
+  { name: CHECK_NAMES.formalTest, rule: 'testing 阶段或声明 test 证据时，locator 为 run:<taskId> 且 archiveComplete 与 effectivePass 都为真（正式运行），或 workspace/ 内开发侧 junit/pytest 产物带通过数与 exit=0、至少两份文件（开发侧）；都不满足即不通过。' },
   { name: CHECK_NAMES.requirementReview, rule: '仅当策略要求需求审核（requiredReviews 含 requirement）时判定：最近一次 requirement 审核的 result 必须是 PASS，且 artifactId 等于本次交付的需求资产 ID。' },
   { name: CHECK_NAMES.codeReview, rule: '仅当策略要求代码审核（requiredReviews 含 code）时判定：最近一次 code 审核的 result 必须是 PASS，且 findings 里没有 BLOCKER/CRITICAL/MAJOR。' },
   { name: CHECK_NAMES.codeReviewCommit, rule: '仅当策略要求代码审核时判定：代码审核的 commit 必须等于当前仓库 HEAD。' },
@@ -89,7 +92,8 @@ export const CHECK_CONTRACTS: readonly CheckContract[] = [
 /**
  * Deterministic acceptance gate. It never trusts the worker's own claim: every
  * acceptance item needs evidence, deliverables are required for build stages,
- * and a formal-test claim needs a real workbench run that passed.
+ * and a test claim needs either a real workbench run that passed or a parsable
+ * development-side pytest/junit bundle (labelled by source).
  */
 export function evaluate(input: EvalInput): EvalResult {
   const checks: EvalRecord['checks'] = []
@@ -155,8 +159,25 @@ export function evaluate(input: EvalInput): EvalResult {
       .map(evidence => RUN_LOCATOR.exec(evidence.locator))
       .filter((match): match is RegExpExecArray => Boolean(match))
     const passed = runEvidence.some(match => input.runs.some(run => run.taskId === match[1] && run.archiveComplete && run.effectivePass))
-    testOk = passed
-    testDetail = passed ? '正式测试证据来自归档完整且 effectivePass 的运行' : '测试结论缺少 Workbench 正式运行证据'
+    const dev = input.devTestEvidence
+    const devOk = Boolean(dev && dev.tests > 0 && dev.failures === 0 && dev.errors === 0 && dev.exitCode === 0 && dev.artifacts.length >= 2)
+    testOk = passed || devOk
+    if (passed) {
+      testDetail = '正式测试证据来自归档完整且 effectivePass 的运行（来源：正式运行）'
+    } else if (devOk && dev) {
+      testDetail = `开发侧等效证据：${dev.command ? `${dev.command} · ` : ''}用例 ${dev.tests} 条、失败 ${dev.failures}、错误 ${dev.errors}、退出码 ${dev.exitCode}，证据 ${dev.artifacts.length} 份（${dev.artifacts.slice(0, 3).join('、')}${dev.artifacts.length > 3 ? '…' : ''}）（来源：开发侧）`
+    } else if (dev) {
+      const gaps = [
+        dev.tests > 0 ? '' : '未解析出用例数',
+        dev.failures > 0 ? `失败 ${dev.failures}` : '',
+        dev.errors > 0 ? `错误 ${dev.errors}` : '',
+        dev.exitCode === undefined ? '证据里没有退出码' : dev.exitCode === 0 ? '' : `退出码 ${dev.exitCode}`,
+        dev.artifacts.length >= 2 ? '' : `证据文件只有 ${dev.artifacts.length} 份`,
+      ].filter(Boolean)
+      testDetail = `测试结论缺少 Workbench 正式运行证据，开发侧证据也不完整：${gaps.join('；')}`
+    } else {
+      testDetail = '测试结论缺少 Workbench 正式运行证据，也没有可解析的开发侧证据（junit 或 pytest 摘要 + 含 exit=0 的运行清单）'
+    }
   }
   add('formal-test', testOk, testDetail)
 

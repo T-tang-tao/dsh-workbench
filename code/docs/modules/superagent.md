@@ -294,7 +294,7 @@ Stage: PENDING → READY → RUNNING → REVIEW → PASSED
 
 ### 4.3 决策表
 
-`decideTicket` 只在 `REVIEW` 可用：
+`decideTicket` 只在 `REVIEW` 可用；一次 Assignment 覆盖整阶段时，汇报通过 Eval 后同阶段仍为 `PENDING` 的执行步骤一并记为完成（事件 `ticket.steps-attributed`），审核步骤不参与归集，验收因此不会被从未派发的执行步骤挡住：
 
 | 决策 | stage | Ticket |
 |---|---|---|
@@ -402,7 +402,7 @@ state, summary, evidence[], deliverables[], artifacts[], unresolved[], humanActi
 
 ### 6.4 Eval
 
-确定性 gate 分基础项与阶段项：存在匹配的 `ready` Report；每条 AC 至少一条证据（审核步骤以审核结论为准）；必需交付物存在且 locator 可解析；`unresolved` 为空（只有阻塞交付的问题才放入）；无未处理策略拒绝/待审批；Session 未取消、未超时、未报错；Policy 版本与快照一致；测试类声明必须关联 Workbench 运行且 `archiveComplete && effectivePass`；不是「仅口头完成」；计划含审核步骤时需求审核必须通过并绑定本次交付的需求资产、代码审核必须通过且无 `BLOCKER/CRITICAL/MAJOR`、`commit` 等于当前 HEAD（`code-review-commit`），交付阶段还要求汇总审核通过、`commit` 等于 HEAD 且 AC 覆盖矩阵全为 `covered`（`integration-review` / `integration-coverage` / `integration-commit`）；交付阶段前序阶段必须全部 `PASSED/SKIPPED`（`stage-sequence`）；推送/合并前由 `promotionBlockers` 复核「当前 Commit 验收 PASS + 代码审核绑定同一 Commit」，旧结论不放行（见 6.7）。
+确定性 gate 分基础项与阶段项：存在匹配的 `ready` Report；每条 AC 至少一条证据（审核步骤以审核结论为准）；必需交付物存在且 locator 可解析；`unresolved` 为空（只有阻塞交付的问题才放入）；无未处理策略拒绝/待审批；Session 未取消、未超时、未报错；Policy 版本与快照一致；测试类声明走双轨——`run:<taskId>` 且 `archiveComplete && effectivePass`（来源「正式运行」），或 `workspace/` 内开发侧 pytest/junit 产物能解析出用例数、失败/错误数与 `exit=0` 且至少两份证据文件（来源「开发侧」），两者都不满足即不放行、`detail` 写明缺哪一项（`formal-test`）；不是「仅口头完成」；计划含审核步骤时需求审核必须通过并绑定本次交付的需求资产、代码审核必须通过且无 `BLOCKER/CRITICAL/MAJOR`、`commit` 等于当前 HEAD（`code-review-commit`），交付阶段还要求汇总审核通过、`commit` 等于 HEAD 且 AC 覆盖矩阵全为 `covered`（`integration-review` / `integration-coverage` / `integration-commit`）；交付阶段前序阶段必须全部 `PASSED/SKIPPED`（`stage-sequence`）；推送/合并前由 `promotionBlockers` 复核「当前 Commit 验收 PASS + 代码审核绑定同一 Commit」，旧结论不放行（见 6.7）。
 
 结果：全部通过 → `PASS` → Ticket `REVIEW`；关键项失败 → `FAIL` → `BLOCKED`；证据不足/未完成 → `INCOMPLETE` → `BLOCKED`。
 
@@ -416,7 +416,7 @@ state, summary, evidence[], deliverables[], artifacts[], unresolved[], humanActi
 
 - Guard 拒绝 → 写事件；可审批操作生成 Approval `PENDING`，Ticket `BLOCKED`。
 - Worker 可主动 `dsh_superagent_request_approval`，说明操作与理由。
-- 人工批准（once/session/ticket）→ 写 Mandate（绑定 `projectId`、`ticketRevision`、`policyVersion`、操作、路径、过期）→ 通知 Worker → `IN_PROGRESS`。Mandate 同时记录 `basis`：审批产生的写 `{kind:'approval', approvalId, reason}`，人工直接授予的写 `{kind:'manual', reason}`；依据只用于审计与复核，不扩大权限。
+- 人工批准（once/session/ticket）→ 写 Mandate（绑定 `projectId`、`ticketRevision`、`policyVersion`、操作、路径、过期）→ 通知 Worker → `IN_PROGRESS`。`ticket` 作用域的命令授权覆盖该 Ticket 后续命令，不按命令全文精确匹配（重试时命令文本会变）；批准后若原会话已中断，自动重新派发执行而不是退回「待执行」让用户再点，只有真实执行失败才消耗尝试次数。只读测试取证命令（`pytest`，含 `--junitxml`）与 `dev_workbench.cli --help` 不需要逐条审批。Mandate 同时记录 `basis`：审批产生的写 `{kind:'approval', approvalId, reason}`，人工直接授予的写 `{kind:'manual', reason}`；依据只用于审计与复核，不扩大权限。
 - 项目策略变更（`autoCommit`/`autoPush`/`autoMerge`/需求确认/终验开关）递增 Policy 版本；活动 Mandate 因此失效，下一次派发或恢复前重新校验并撤销，需重新审批。
 - 拒绝保持 `BLOCKED`。
 - 硬拒绝操作不提供审批：shell 中的 `git commit/push/merge/rebase/reset --hard`、部署/上传、`rm -rf`、读写 `.git`、越界路径、正式测试启动。Git 写操作只能走 6.7 的受控工具，不回退到 shell。
@@ -505,8 +505,8 @@ artifactsSubdir: .dev-workbench/superagent
 ### 7.4 正式测试边界
 
 - Worker 不能创建 Workbench 正式运行。
-- 即使直接执行本地 pytest，也不能产生 `TaskView` 的 `archiveComplete/effectivePass`。
-- Eval 只接受 Workbench 运行记录作为正式测试证据。
+- 即使直接执行本地 pytest，也不能产生 `TaskView` 的 `archiveComplete/effectivePass`；开发侧结论只能以「开发侧等效证据」身份进入 Eval。
+- 项目 `test_entry` 没有自动化用例（`collect` 为 0）时，Eval 接受开发侧 pytest/junit 产物作为等效证据：用例数、失败/错误数与退出码由 Host 从证据文件重新解析，至少两份文件，`detail` 标注来源为「开发侧」；解析不出或证据不全仍判不通过，模型自述不算。
 - Guard 覆盖已知工具与 CLI 入口；无法覆盖的入口在验收中记录为限制。
 
 ## 8. 消息与事件
@@ -672,7 +672,7 @@ Tab：概览 / 执行 / 证据 / 权限 / 事件。
 
 - 概览：目标、AC 与证据、计划步骤（当前阶段，标角色/状态/当前步骤）、阶段进度、gate/decision、阻塞原因、上下文。执行：Assignment/Session 时间线（全部 Session，标 `stepId` 与角色）、打开原生会话、重试/暂停/取消。证据：Report、审核记录（结果/轮次/commit/findings 分级）、交付物（资产引用）、Workbench 运行链接（`archiveComplete/effectivePass` 醒目）。权限：Policy/Mandate/Approval 列表与批准拒绝。事件：完整事件流倒序。
 - 头部动作只保留当前状态唯一主操作（`READY` 按 `nextAction.kind` 开始或启动独立审核、`REVIEW` 查看阶段验收或最终验收、`PAUSED` 恢复、`ASSIGNED`/`IN_PROGRESS` 暂停），文案统一由 `ctaLabelForKind()` 生成，不得把阶段验收写成最终验收；取消与终止只在概览底部危险区；请求未返回时按钮禁用并显示「启动中…」「恢复中…」「暂停中…」；取消必须二次确认（「取消任务」→「确认取消任务」，可用「保留任务」退出），请求期间禁用。
-- 验收决策四态：通过 / 需要人工复核 / 不完整退回 / 不通过；后两者必须填备注，备注为空时按钮禁用并说明原因。所有状态、按钮、错误用中文；空态说明当前情况与下一步。
+- 验收决策四态：通过 / 需要人工复核 / 不完整退回 / 不通过；后两者必须填备注，备注为空时按钮禁用并说明原因。点下必须真的提交：请求期间按钮禁用并显示「验收中…」，host 拒绝（如「本阶段还有未完成的计划步骤」）在决策区内就地显示错误条，不得点了没反应。所有状态、按钮、错误用中文；空态说明当前情况与下一步。
 
 ### 11.8 只读任务服务（superagent.project）
 
@@ -814,7 +814,7 @@ maxAttempts=3  maxReviewRetries=2  maxTestRetries=2  timeoutMinutes=120
 ### 16.6 不变量
 
 - 执行方不能审自己：审核 Agent 与执行 Agent 必须是不同 agentId、不同 preset，且审核会话只读。
-- 测试结论只认工作台正式运行证据（`run:` locator + `archiveComplete/effectivePass`），模型自述不算通过。
+- 测试结论只认真实产物（`run:` locator + `archiveComplete/effectivePass`，或可解析的开发侧 pytest/junit 证据 + `exit=0`），模型自述不算通过。
 - 审核记录绑定 commit 或资产版本；代码变更后旧审核失效，必须重新审核。
 - 人工启动审核只创建或恢复 Reviewer 派发，不写审核结论、不改变验收决定；审核结论仍只能由固定 Reviewer 通过 `dsh_superagent_review` 提交。
 - 决策与派发只由 Host 执行；Agent 只能通过工具写记录，不能直接改 Ticket 状态或 Eval。
