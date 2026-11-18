@@ -539,7 +539,7 @@ export const testRunStartSchema = z.object({
     caseIds: z.array(z.string().trim().min(1).max(256)),
     nodeids: z.array(z.string().trim().min(1).max(2000)),
     keyword: z.string().max(512).optional(),
-    report: z.enum(['json', 'html', 'allure', 'all']),
+    report: z.enum(['json', 'html', 'allure']),
     output: z.string().max(2000).optional(),
     rerunFailed: z.string().max(256).optional(),
     planId: z.string().max(256).optional(),
