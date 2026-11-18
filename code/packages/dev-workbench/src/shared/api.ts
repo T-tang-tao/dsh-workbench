@@ -9,8 +9,6 @@ export interface RunRequest {
   suite: string
   level: string
   selection: 'all' | 'selected' | 'rerun-failed'
-  /** Internal correlation with the owning Work Run; TaskManager uses it for idempotent hand-off. */
-  workRunId?: string
   caseIds: string[]
   nodeids: string[]
   keyword?: string
