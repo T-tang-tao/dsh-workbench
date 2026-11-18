@@ -29,14 +29,13 @@ export function ProjectWorks({ api, projectId }: { api: WorkbenchRemote; project
     try {
       const result = await value(api.listProjectWorks({ projectId, limit: 100 }))
       setWorks(result)
-      if (selected) setSelected(result.find(work => work.workId === selected.workId) ?? null)
     } catch (cause) {
       setError(errorText(cause))
     } finally {
       setLoading(false)
       setRefreshing(false)
     }
-  }, [api, projectId, selected])
+  }, [api, projectId])
 
   useEffect(() => { void load(); }, [load])
 
