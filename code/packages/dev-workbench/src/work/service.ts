@@ -73,7 +73,7 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
       }
     }
   }
-  if (work.status !== 'in_progress') add('WORK_COMPLETION_STATUS_INVALID', 'Work must be in_progress before it can be completed')
+  if (!['in_progress', 'completed'].includes(work.status)) add('WORK_COMPLETION_STATUS_INVALID', 'Work must be in_progress before it can be completed')
   return workCompletionGateSchema.parse({
     workId: work.workId, workRevision: work.revision, canComplete: blockers.length === 0, blockers, evaluatedAt,
   })
