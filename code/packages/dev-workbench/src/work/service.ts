@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { assertWorkTransition, projectWorksListSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
-import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkUpdateRequest } from './model.ts'
+import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
 import type { WorkRepositoryPort } from './repository.ts'
+import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
+import type { LegacyTicketSnapshot } from '../shared/ports.ts'
 
 export class WorkServiceError extends Error {
   constructor(readonly code: string, message: string) {
@@ -22,7 +24,7 @@ function publicWork(record: WorkRecord): Work {
 export class WorkService {
   private queue: Promise<unknown> = Promise.resolve()
 
-  constructor(private readonly repository: WorkRepositoryPort, private readonly now: () => string = () => new Date().toISOString(), private readonly projectExists: (projectId: string) => Promise<boolean> = async () => true) {}
+  constructor(private readonly repository: WorkRepositoryPort, private readonly now: () => string = () => new Date().toISOString(), private readonly projectExists: (projectId: string) => Promise<boolean> = async () => true, private readonly legacyTickets: () => Promise<LegacyTicketSnapshot[]> = async () => []) {}
 
   private serial<T>(action: () => Promise<T>): Promise<T> {
     const result = this.queue.then(action)
@@ -180,6 +182,13 @@ export class WorkService {
       .slice(0, request.limit ?? 50)
       .map(publicWork)
   }
+  /** Read-only projection over legacy Ticket records; this method never writes to either domain. */
+  async listTicketLinks(workId: string): Promise<WorkTicketLink[]> {
+    const work = await this.get(workId)
+    if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
+    return projectLegacyTicketLinks(work, await this.legacyTickets())
+  }
+
   /** Transition Work business state with mandatory rationale and an atomic append-only history entry. */
   async transition(input: WorkTransitionRequest, changedBy = 'user', completionGateSatisfied = false): Promise<Work> {
     return this.serial(async () => {
