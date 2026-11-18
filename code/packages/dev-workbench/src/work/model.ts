@@ -1,5 +1,6 @@
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
+import { contextManifestSchema, stepContextPolicySchema } from '../context/manifest.js'
 
 export const workStatusSchema = z.enum([
   'draft',
@@ -262,6 +263,7 @@ export const stepSchema = z.object({
   retryPolicy: stepRetryPolicySchema.default({ maxAttempts: 1, retryOn: [] }),
   timeoutSeconds: z.number().int().min(1).max(604800).default(3600),
   authorizationProfile: z.string().trim().min(1).max(128),
+  contextPolicy: stepContextPolicySchema.optional(),
   revision: z.number().int().positive(),
 }).strict().superRefine((step, context) => {
   if (step.status === 'succeeded' && (!step.acceptedRunId || !step.acceptedAt || !step.acceptedBy || !step.acceptanceReason)) {
@@ -315,7 +317,8 @@ export const stepUpdateSchema = z.object({
   retryPolicy: stepRetryPolicySchema.optional(),
   timeoutSeconds: z.number().int().min(1).max(604800).optional(),
   authorizationProfile: z.string().trim().min(1).max(128).optional(),
-}).strict().refine(value => ['title', 'objective', 'description', 'order', 'dependsOn', 'capabilityRequirements', 'preferredCapabilityId', 'inputRefs', 'expectedArtifacts', 'acceptanceCriteria', 'retryPolicy', 'timeoutSeconds', 'authorizationProfile'].some(key => Object.hasOwn(value, key)), 'at least one Step field must be changed')
+  contextPolicy: stepContextPolicySchema.optional(),
+}).strict().refine(value => ['title', 'objective', 'description', 'order', 'dependsOn', 'capabilityRequirements', 'preferredCapabilityId', 'inputRefs', 'expectedArtifacts', 'acceptanceCriteria', 'retryPolicy', 'timeoutSeconds', 'authorizationProfile', 'contextPolicy'].some(key => Object.hasOwn(value, key)), 'at least one Step field must be changed')
 
 export const stepTransitionSchema = z.object({
   workId: z.string().uuid(),
@@ -485,6 +488,7 @@ export const runSchema = z.object({
   idempotencyKey: z.string().trim().min(8).max(200),
   idempotencyPayloadHash: z.string().length(64),
   executionRequestHash: z.string().length(64).optional(),
+  contextManifest: contextManifestSchema.optional(),
   statusHistory: z.array(runStatusHistoryEntrySchema).default([]),
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1),
@@ -616,8 +620,9 @@ export const runUpdateSchema = z.object({
   codeRevision: z.string().trim().max(256).nullable().optional(),
   archiveComplete: z.boolean().optional(),
   effectivePass: z.boolean().nullable().optional(),
+  contextManifest: contextManifestSchema.optional(),
   reason: z.string().trim().min(1).max(1000),
-}).strict().refine(value => ['status', 'ticketId', 'assignmentId', 'sessionId', 'taskId', 'pythonRunId', 'startedAt', 'endedAt', 'exitCode', 'errorSummary', 'logRefs', 'metrics', 'environmentFingerprint', 'codeRevision', 'archiveComplete', 'effectivePass'].some(key => Object.hasOwn(value, key)), 'at least one Run field must be changed')
+}).strict().refine(value => ['status', 'ticketId', 'assignmentId', 'sessionId', 'taskId', 'pythonRunId', 'startedAt', 'endedAt', 'exitCode', 'errorSummary', 'logRefs', 'metrics', 'environmentFingerprint', 'codeRevision', 'archiveComplete', 'effectivePass', 'contextManifest'].some(key => Object.hasOwn(value, key)), 'at least one Run field must be changed')
 
 export const runEvidenceAppendSchema = z.object({
   workId: z.string().uuid(),
