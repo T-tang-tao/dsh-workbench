@@ -798,8 +798,8 @@ export type ArtifactStatus = z.infer<typeof artifactStatusSchema>
 export type ArtifactSourceRef = z.infer<typeof artifactSourceRefSchema>
 export type ArtifactVersion = z.infer<typeof artifactVersionSchema>
 export type Artifact = z.infer<typeof artifactSchema>
-export type ArtifactCreateRequest = z.infer<typeof artifactCreateSchema>
-export type ArtifactVersionAppendRequest = z.infer<typeof artifactVersionAppendSchema>
+export type ArtifactCreateRequest = z.input<typeof artifactCreateSchema>
+export type ArtifactVersionAppendRequest = z.input<typeof artifactVersionAppendSchema>
 
 export const workSchema = z.object({
   workId: z.string().uuid(),
