@@ -111,24 +111,36 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
   const selected = selectedInputRefs(step)
   const candidates: Candidate[] = []
   const unavailableSelectedSources: string[] = []
-  candidates.push(item('work', work.workId, `work://${work.workId}`, String(work.revision), {
-    workId: work.workId, title: work.title, goal: work.goal, description: work.description,
-    status: work.status, priority: work.priority, origin: work.origin, projectLinks: work.projectLinks,
-    revision: work.revision,
-  }, 'Work execution scope'), selected: true })
-  candidates.push(item('plan', plan.planId, `work://${work.workId}/plans/${plan.planId}`, String(plan.revision), {
-    planId: plan.planId, version: plan.version, status: plan.status, goalSnapshot: plan.goalSnapshot,
-    nonGoals: plan.nonGoals, acceptanceCriteria: plan.acceptanceCriteria, revision: plan.revision,
-  }, 'Active Plan execution intent'), selected: true })
-  candidates.push(item('step', step.stepId, `work://${work.workId}/steps/${step.stepId}`, String(step.revision), {
-    stepId: step.stepId, title: step.title, objective: step.objective, description: step.description,
-    inputRefs: step.inputRefs, acceptanceCriteria: step.acceptanceCriteria,
-    authorizationProfile: step.authorizationProfile, contextPolicy: step.contextPolicy, revision: step.revision,
-  }, 'Current Step instructions and acceptance criteria'), selected: true })
+  candidates.push({
+    ...item('work', work.workId, `work://${work.workId}`, String(work.revision), {
+      workId: work.workId, title: work.title, goal: work.goal, description: work.description,
+      status: work.status, priority: work.priority, origin: work.origin, projectLinks: work.projectLinks,
+      revision: work.revision,
+    }, 'Work execution scope'),
+    selected: true,
+  })
+  candidates.push({
+    ...item('plan', plan.planId, `work://${work.workId}/plans/${plan.planId}`, String(plan.revision), {
+      planId: plan.planId, version: plan.version, status: plan.status, goalSnapshot: plan.goalSnapshot,
+      nonGoals: plan.nonGoals, acceptanceCriteria: plan.acceptanceCriteria, revision: plan.revision,
+    }, 'Active Plan execution intent'),
+    selected: true,
+  })
+  candidates.push({
+    ...item('step', step.stepId, `work://${work.workId}/steps/${step.stepId}`, String(step.revision), {
+      stepId: step.stepId, title: step.title, objective: step.objective, description: step.description,
+      inputRefs: step.inputRefs, acceptanceCriteria: step.acceptanceCriteria,
+      authorizationProfile: step.authorizationProfile, contextPolicy: step.contextPolicy, revision: step.revision,
+    }, 'Current Step instructions and acceptance criteria'),
+    selected: true,
+  })
 
   if (projectContext?.project) {
-    candidates.push(item('project', projectContext.projectId, `project://${projectContext.projectId}`,
-      projectContext.project.revision, projectContext.project, 'Registered Project metadata'))
+    candidates.push({
+      ...item('project', projectContext.projectId, `project://${projectContext.projectId}`,
+        projectContext.project.revision, projectContext.project, 'Registered Project metadata'),
+      selected: true,
+    })
   } else if (input.projectAccessError) {
     candidates.push({
       itemType: 'project', sourceId: input.projectId ?? run.workId,
@@ -183,10 +195,13 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
         : undefined
       if (!row) { unavailableSelectedSources.push(`${ref.type}:${ref.id}`.slice(0, 512)); continue }
       const sourceRevision = row.updatedAt ?? row.revision ?? projectContext.assets?.generatedAt
-      candidates.push(item(ref.type as ContextManifestItemType, ref.id,
-        `project://${projectContext.projectId}/assets/${ref.type}/${ref.id}`,
-        sourceRevision === undefined || sourceRevision === null ? undefined : String(sourceRevision),
-        row, work.origin.sourceRef?.assetId === ref.id ? 'Work source asset' : 'Explicitly selected in Step inputRefs'))
+      candidates.push({
+        ...item(ref.type as ContextManifestItemType, ref.id,
+          `project://${projectContext.projectId}/assets/${ref.type}/${ref.id}`,
+          sourceRevision === undefined || sourceRevision === null ? undefined : String(sourceRevision),
+          row, work.origin.sourceRef?.assetId === ref.id ? 'Work source asset' : 'Explicitly selected in Step inputRefs'),
+        selected: true,
+      })
     }
   }
 
@@ -200,19 +215,25 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
     })
   }
   if (ticketSnapshot) {
-    candidates.push(item('ticket_context', ticketSnapshot.ticket.ticketId,
-      `superagent://tickets/${ticketSnapshot.ticket.ticketId}`,
-      String(ticketSnapshot.ticket.revision), ticketSnapshot.ticket,
-      'SuperAgent Ticket bound to this Work Run', {
-        status: ticketSnapshot.ticket.status,
-        activeAssignmentId: ticketSnapshot.ticket.activeAssignmentId ?? '',
-      }), selected: true })
+    candidates.push({
+      ...item('ticket_context', ticketSnapshot.ticket.ticketId,
+        `superagent://tickets/${ticketSnapshot.ticket.ticketId}`,
+        String(ticketSnapshot.ticket.revision), ticketSnapshot.ticket,
+        'SuperAgent Ticket bound to this Work Run', {
+          status: ticketSnapshot.ticket.status,
+          activeAssignmentId: ticketSnapshot.ticket.activeAssignmentId ?? '',
+        }),
+      selected: true,
+    })
   }
   if (testRequest) {
-    candidates.push(item('test_request', run.runId, `work-run://${run.runId}/test-request`,
-      run.executionRequestHash, testRequest, 'Test request accepted for this execution', {
-        projectId: testRequest.projectId, suite: testRequest.suite, selection: testRequest.selection,
-      }))
+    candidates.push({
+      ...item('test_request', run.runId, `work-run://${run.runId}/test-request`,
+        run.executionRequestHash, testRequest, 'Test request accepted for this execution', {
+          projectId: testRequest.projectId, suite: testRequest.suite, selection: testRequest.selection,
+        }),
+      selected: true,
+    })
     for (const caseId of testRequest.caseIds) {
       const caseRow = projectContext?.assets?.functionalCases.find(row => row.caseId === caseId)
       candidates.push({
@@ -224,23 +245,30 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
     }
   }
   if (environment) {
-    candidates.push(item('environment', environment.id,
-      `project://${projectContext?.projectId ?? 'unknown'}/environments/${environment.id}`,
-      environment.revision, { id: environment.id, name: environment.name ?? '' },
-      'Validated TestWorkbench execution environment'), selected: true })
+    candidates.push({
+      ...item('environment', environment.id,
+        `project://${projectContext?.projectId ?? 'unknown'}/environments/${environment.id}`,
+        environment.revision, { id: environment.id, name: environment.name ?? '' },
+        'Validated TestWorkbench execution environment'),
+      selected: true,
+    })
   }
   if (run.codeRevision) {
-    candidates.push(item('code_revision', run.codeRevision, `git://revision/${run.codeRevision}`,
-      run.codeRevision, { codeRevision: run.codeRevision }, 'Code revision bound to Run'),
-      selected: selected.get('code_revision')?.includes(run.codeRevision) ?? false })
+    candidates.push({
+      ...item('code_revision', run.codeRevision, `git://revision/${run.codeRevision}`,
+        run.codeRevision, { codeRevision: run.codeRevision }, 'Code revision bound to Run'),
+      selected: selected.get('code_revision')?.includes(run.codeRevision) ?? false,
+    })
   }
   for (const evidence of run.evidenceRefs) {
-    candidates.push(item('run_evidence', evidence.evidenceId, evidence.locator,
-      evidence.checksum ?? evidence.createdAt, {
-        kind: evidence.kind, sourceSystem: evidence.sourceSystem, sourceId: evidence.sourceId,
-        locator: evidence.locator, checksum: evidence.checksum,
-      }, 'Evidence already attached to this Run'),
-      selected: selected.get('run_evidence')?.includes(evidence.evidenceId) ?? false })
+    candidates.push({
+      ...item('run_evidence', evidence.evidenceId, evidence.locator,
+        evidence.checksum ?? evidence.createdAt, {
+          kind: evidence.kind, sourceSystem: evidence.sourceSystem, sourceId: evidence.sourceId,
+          locator: evidence.locator, checksum: evidence.checksum,
+        }, 'Evidence already attached to this Run'),
+      selected: selected.get('run_evidence')?.includes(evidence.evidenceId) ?? false,
+    })
   }
 
   const rules = new Map((step.contextPolicy?.rules ?? []).map(rule => [rule.itemType, rule]))
