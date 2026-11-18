@@ -49,7 +49,7 @@ function filterProposals(items: readonly ProposalRow[], filter: { query: string;
   })
 }
 
-export function Proposals({ store, state, onAgent }: ModuleProps) {
+export function Proposals({ store, state, onAgent, navigate }: ModuleProps) {
   useEffect(() => { void store.loadAssets() }, [store, state.filters.projectId])
   const filter = store.viewFilter('proposals')
   const busy = state.loading.includes('assets') || state.loading.includes('refresh')
