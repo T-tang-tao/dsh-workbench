@@ -17,14 +17,16 @@ audience: AI coding agents (进入 dsh-workbench 仓库时生效)
 dsh-workbench/
 ├── AGENTS.md          ← 本文件
 ├── README.md          ← 项目介绍（是什么、怎么装、去哪读）
-├── code/              ← 插件源码工程与唯一工程文档区（code/docs/）
+├── TODO/              ← 方向 C 重构的活跃设计与开发计划（唯一计划入口）
+├── code/              ← 插件源码工程与工程文档区（code/docs/）
 └── workspace/         ← 资产工作区（需求 / 方案 / 用例 / 测试资产 / 报告）
 ```
 
 | 目录 | 放什么 |
 |---|---|
 | `code/` | 插件源码、构建配置、代码级单测、唯一工程文档区 `code/docs/` |
-| `TODO/` | 方向 C 重构的活跃产品设计、架构设计、开发计划、术语、状态和 Agent 派单模板 |\n| `workspace/` | 需求、方案、功能用例、pytest 用例与数据、测试环境、报告与证据 |
+| `TODO/` | 方向 C 重构的活跃产品设计、架构设计、开发计划、术语、状态和 Agent 派单模板 |
+| `workspace/` | 需求、方案、功能用例、pytest 用例与数据、测试环境、报告与证据 |
 
 - **项目根目录** = 仓库根目录（本目录），即 `code` 与 `workspace` 的父目录。
 - **资产工作区** = `workspace/`；`workspace/TEST_PROJECT.yaml` 的 `project.root` 为 `".."`，即仓库根。
