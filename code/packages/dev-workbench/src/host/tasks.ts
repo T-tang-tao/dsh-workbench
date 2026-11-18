@@ -66,13 +66,13 @@ export class TaskManager {
   isBusy(workspaceRoot:string,projectId:string):boolean {
     return !!this.active&&workspaceIdentity(this.active.workspaceRoot)===workspaceIdentity(workspaceRoot)&&this.active.projectId===projectId
   }
-  async start(request:RunRequest,configOverride?:RuntimeConfig):Promise<TaskView> {
+  async start(request:RunRequest,configOverride?:RuntimeConfig,workRunId?:string):Promise<TaskView> {
     // 会话归属在入口同步读取：调用方会话只在这一层可见，落盘后才能判断该记录是否还该展示。
     const sessionId=callerSessionId()
     await this.ready
     if(this.closing)throw new Error('Workbench is stopping')
-    if(request.workRunId) {
-      const existing=this.store.entries().find(task=>task.workRunId===request.workRunId)
+    if(workRunId) {
+      const existing=this.store.entries().find(task=>task.workRunId===workRunId)
       if(existing)return view(existing)
     }
     if(this.active)throw new Error(`busy: task ${this.active.taskId} is still active`)
@@ -87,7 +87,7 @@ export class TaskManager {
     this.active=slot
     const command=runCommand(config,request,runId)
     const logPath=join(config.workspaceRoot,'.dev-workbench','logs',`${taskId}.log`)
-    const task:StoredTask={taskId,runId,projectId:request.projectId,env:request.env,suite:request.suite,status:'starting',createdAt:new Date().toISOString(),finishedAt:'',outputDir:request.output??'',workspaceRoot:config.workspaceRoot,archiveComplete:false,effectivePass:false,message:'Starting',exitCode:null,command,config,logPath,cancelRequested:false,...(sessionId?{sessionId}:{}),...(request.workRunId?{workRunId:request.workRunId}:{})}
+    const task:StoredTask={taskId,runId,projectId:request.projectId,env:request.env,suite:request.suite,status:'starting',createdAt:new Date().toISOString(),finishedAt:'',outputDir:request.output??'',workspaceRoot:config.workspaceRoot,archiveComplete:false,effectivePass:false,message:'Starting',exitCode:null,command,config,logPath,cancelRequested:false,...(sessionId?{sessionId}:{}),...(workRunId?{workRunId}:{})}
     slot.completion=this.launch(task,request,slot)
     // Completion errors are recorded; this observer prevents an abandoned rejection.
     void slot.completion.catch(()=>{})
