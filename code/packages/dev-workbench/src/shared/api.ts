@@ -314,6 +314,24 @@ export interface DocumentContent {
 }
 export interface DocumentRequest { projectId: string; path: string }
 
+/** Read-only project context request. Document bodies are returned only for explicitly selected catalog paths. */
+export interface ProjectContextRequest {
+  projectId: string
+  includeProject?: boolean
+  includeAssets?: boolean
+  documentPaths?: string[]
+}
+/** Access is scoped to the project registration in the currently configured workspace; this is not a multi-tenant ACL. */
+export interface ProjectContextView {
+  projectId: string
+  access: { decision: 'allowed'; scope: 'workspace_registered_project' }
+  assembledAt: string
+  project?: ProjectView
+  assets?: AssetView
+  documentIndex: DocumentList
+  documents: DocumentContent[]
+}
+
 /** 驾驶舱项目行：summary 为 null 表示该项目资产读取失败，指标未知而非零。 */
 export interface CockpitProjectRow {
   id: string; name: string; path: string; summary: AssetSummary | null; pending: number | null
