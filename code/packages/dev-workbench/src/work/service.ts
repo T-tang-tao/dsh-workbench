@@ -242,12 +242,18 @@ export class WorkService {
       if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (work.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
       const existing = this.plans().all().filter(item => item.plan.workId === request.workId)
+      const latest = existing.slice().sort((a, b) => b.plan.version - a.plan.version)[0]
+      if (existing.some(item => ['draft', 'proposed', 'accepted', 'active'].includes(item.plan.status))) {
+        throw new WorkServiceError('PLAN_ALREADY_OPEN', 'This Work already has a non-terminal Plan; finish or reject it before creating another version')
+      }
       const at = this.now()
       const plan = planSchema.parse({
         planId: randomUUID(), workId: request.workId,
         version: existing.reduce((max, item) => Math.max(max, item.plan.version), 0) + 1,
         status: 'draft', goalSnapshot: request.goalSnapshot, nonGoals: request.nonGoals ?? [],
-        acceptanceCriteria: request.acceptanceCriteria, createdBy, createdAt: at, revision: 1, changeHistory: [],
+        acceptanceCriteria: request.acceptanceCriteria, createdBy, createdAt: at, revision: 1,
+        ...(latest ? { supersedesPlanId: latest.plan.planId } : {}),
+        changeHistory: [],
       })
       const aggregate = planAggregateSchema.parse({ plan, steps: [], decisions: [] })
       await this.plans().put(aggregate)
@@ -288,6 +294,7 @@ export class WorkService {
       } catch (error) {
         throw new WorkServiceError('PLAN_CHANGE_BLOCKED', error instanceof Error ? error.message : 'Plan cannot be changed')
       }
+      if (current.steps.some(item => item.order === step.order)) throw new WorkServiceError('STEP_ORDER_CONFLICT', 'Step order must be unique within a Plan')
       const steps = [...current.steps, step]
       try { assertValidStepDag(steps) } catch (error) {
         throw new WorkServiceError('STEP_DAG_INVALID', error instanceof Error ? error.message : 'Invalid Step dependency graph')
@@ -309,11 +316,11 @@ export class WorkService {
       if (aggregate.plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
       const step = aggregate.steps.find(item => item.stepId === request.stepId)!
       if (step.revision !== request.expectedRevision) throw new WorkServiceError('STEP_REVISION_CONFLICT', 'Step revision conflict')
-      try { assertStepTransition(step.status, request.to) } catch {
-        throw new WorkServiceError('STEP_INVALID_TRANSITION', 'Invalid Step state transition: ' + step.status + ' -> ' + request.to)
-      }
       if (['assigned', 'running', 'waiting_human', 'reviewing', 'succeeded', 'failed'].includes(request.to)) {
         throw new WorkServiceError('STEP_EXECUTION_ADAPTER_REQUIRED', 'Execution-related Step states are owned by the Run adapter and are not manually writable yet')
+      }
+      try { assertStepTransition(step.status, request.to) } catch {
+        throw new WorkServiceError('STEP_INVALID_TRANSITION', 'Invalid Step state transition: ' + step.status + ' -> ' + request.to)
       }
       if (request.to === 'ready' && !areStepDependenciesSatisfied(step, aggregate.steps)) {
         throw new WorkServiceError('STEP_DEPENDENCIES_UNSATISFIED', 'Step dependencies must succeed or be skipped before this Step can become ready')

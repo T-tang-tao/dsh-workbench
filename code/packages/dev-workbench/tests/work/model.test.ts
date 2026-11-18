@@ -168,7 +168,7 @@ describe('Step model and dependency DAG', () => {
     expect(canTransitionStep('running', 'reviewing')).toBe(true)
     expect(canTransitionStep('succeeded', 'ready')).toBe(false)
     expect(() => assertStepTransition('canceled', 'running')).toThrow('Invalid Step state transition')
-    const request = { stepId: stepAId, expectedRevision: 1, to: 'ready', reason: 'Dependencies are satisfied' }
+    const request = { stepId: stepAId, expectedPlanRevision: 1, expectedRevision: 1, to: 'ready', reason: 'Dependencies are satisfied' }
     expect(stepTransitionSchema.safeParse(request).success).toBe(true)
     expect(stepTransitionSchema.safeParse({ ...request, reason: ' ' }).success).toBe(false)
   })

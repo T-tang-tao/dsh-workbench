@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Clock3, Plus, RefreshCw, Search, X } from 'lucide-react'
 import type { PlanAggregate, Work, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
+import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { Badge, Empty, Loading, formatTime, type Tone } from './ui.js'
 
@@ -291,6 +292,8 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
   const [ticketLinks, setTicketLinks] = useState<WorkTicketLink[]>([])
   const [ticketLinksLoading, setTicketLinksLoading] = useState(false)
   const [ticketLinksError, setTicketLinksError] = useState('')
+  const [legacyPlans, setLegacyPlans] = useState<LegacyPlanProjection[]>([])
+  const [legacyPlansError, setLegacyPlansError] = useState('')
   const [planAggregates, setPlanAggregates] = useState<PlanAggregate[]>([])
   const [plansLoading, setPlansLoading] = useState(false)
   const [plansError, setPlansError] = useState('')
@@ -315,6 +318,16 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
   })
   useEffect(() => {
     let current = true
+    setLegacyPlansError('')
+    void value(api.listWorkLegacyPlans(work.workId)).then(result => {
+      if (current) setLegacyPlans(result)
+    }).catch(error => {
+      if (current) setLegacyPlansError(errorText(error))
+    })
+    return () => { current = false }
+  }, [api, work.workId])
+  useEffect(() => {
+    let current = true
     setPlansLoading(true)
     setPlansError('')
     void value(api.listWorkPlans(work.workId)).then(result => {
@@ -328,7 +341,7 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
   }, [api, work.workId])
   const createPlan = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const acceptanceCriteria = planAcceptance.split(/\\r?\\n/).map(item => item.trim()).filter(Boolean)
+    const acceptanceCriteria = planAcceptance.split("\n").map(item => item.trim()).filter(Boolean)
     if (!planGoal.trim() || !acceptanceCriteria.length || planCreating) return
     setPlanCreating(true)
     setPlanError('')
@@ -351,7 +364,7 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
         title: draft.title.trim(),
         objective: draft.objective.trim(),
         order: aggregate.steps.length + 1,
-        acceptanceCriteria: draft.acceptance.split(/\\r?\\n/).map(item => item.trim()).filter(Boolean),
+        acceptanceCriteria: draft.acceptance.split("\n").map(item => item.trim()).filter(Boolean),
         authorizationProfile: 'workspace-write',
         reason: '补充 Plan Step',
       }))
@@ -371,7 +384,7 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
         expectedRevision: aggregate.plan.revision,
         to,
         reason: to === 'proposed' ? '提交计划审核' : to === 'accepted' ? '审核通过并接受计划' : to === 'active' ? '启动已接受的计划' : '所有步骤已满足完成条件',
-        ...(decision ? { decisionId: decision.decisionId, policyRevision } : {}),
+        ...(decision && policyRevision ? { decisionId: decision.decisionId, policyRevision } : {}),
       }))
       updateAggregate(result)
     } catch (error) { setPlanError(errorText(error)) }
@@ -479,6 +492,15 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
           <p className="twb-muted">Ticket 修订 {link.ticketRevision} · {link.matchKind === 'ticket_source' ? '直接 Ticket 来源' : '共享来源资产匹配'} · 最近更新 {formatTime(link.updatedAt)}</p>
         </div>)}</div>
         : <p className="twb-muted">当前没有可确认的旧 Ticket 关联。仅按 Ticket ID 或相同来源资产精确匹配，不按标题或项目相同推断。</p>}
+    </section>
+    <section className="twb-work-detail-description">
+      <div className="twb-work-history-heading"><h3>旧 Ticket 计划（只读兼容）</h3><span>{legacyPlans.length} 个</span></div>
+      {legacyPlansError ? <p className="twb-tone-amber" role="status">旧 Ticket 计划暂不可读取：{legacyPlansError}</p>
+        : legacyPlans.length ? legacyPlans.map(item => <article className="twb-object" key={item.legacyPlanId}>
+          <div className="twb-object-heading"><strong>{item.title}</strong><div className="twb-flags"><Badge tone="gray">只读</Badge><Badge tone="gray">{item.ticketStatus}</Badge></div></div>
+          <p>{item.currentStage} · Ticket {item.ticketId} · 修订 {item.ticketRevision}</p>
+          {item.steps.map(step => <div key={step.legacyStepId} className="twb-object"><strong>{step.order}. {step.title}</strong><p>{step.instruction}</p><small>{step.stage} · {step.status ?? '未提供状态'} · Agent {step.agentId}</small></div>)}
+        </article>) : <p className="twb-muted">当前没有可关联的旧 Ticket 计划。</p>}
     </section>
     <section className="twb-work-detail-description">
       <div className="twb-work-history-heading"><h3>计划与步骤（Plan / Step）</h3><span>{planAggregates.length} 个版本</span></div>
