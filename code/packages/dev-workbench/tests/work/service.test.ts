@@ -49,6 +49,32 @@ describe('WorkService', () => {
     expect(await service.list()).toEqual([created.work])
   })
 
+  it('creates a source-linked Work with its Project association in the same record', async () => {
+    const { service } = setup()
+    const created = await service.create(input({
+      origin: {
+        kind: 'project_asset',
+        entry: 'requirement',
+        sourceType: 'requirement',
+        sourceId: 'REQ-001',
+        sourceRef: { projectId: 'project-alpha', assetType: 'requirement', assetId: 'REQ-001' },
+        sourceRevision: '4',
+      },
+    }))
+    expect(created.work.origin).toMatchObject({
+      sourceRef: { projectId: 'project-alpha', assetType: 'requirement', assetId: 'REQ-001' },
+      sourceRevision: '4',
+    })
+    expect(created.work.projectLinks).toHaveLength(1)
+    expect(created.work.projectLinks[0]).toMatchObject({
+      projectId: 'project-alpha',
+      relationType: 'source',
+      isPrimary: false,
+      revision: 1,
+    })
+    expect((await service.listProjectWorks({ projectId: 'project-alpha' })).map(work => work.workId)).toEqual([created.work.workId])
+  })
+
   it('replays the same idempotency key after service reconstruction', async () => {
     const { records, service } = setup()
     const first = await service.create(input())
