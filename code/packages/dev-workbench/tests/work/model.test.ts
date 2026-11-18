@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, areStepDependenciesSatisfied, canTransitionPlan, canTransitionRun, canTransitionStep, canTransitionWork, planSchema, planTransitionSchema, canTransitionRun, runSchema, stepSchema, stepTransitionSchema, workOriginSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workSchema, workTransitionSchema } from '../../src/work/model.ts'
+import { assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, areStepDependenciesSatisfied, canTransitionPlan, canTransitionRun, canTransitionStep, canTransitionWork, planSchema, planTransitionSchema, runCreateSchema, runSchema, stepSchema, stepTransitionSchema, workOriginSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workSchema, workTransitionSchema } from '../../src/work/model.ts'
 
 describe('Work state rules', () => {
   it('allows the documented forward and recovery transitions', () => {
