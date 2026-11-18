@@ -185,7 +185,9 @@ export const planCreateSchema = z.object({
 }).strict()
 
 export const planTransitionSchema = z.object({
+  workId: z.string().uuid(),
   planId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
   expectedRevision: z.number().int().positive(),
   to: planStatusSchema,
   reason: z.string().trim().min(1).max(1000),
@@ -197,6 +199,8 @@ export type PlanChangeHistoryEntry = z.infer<typeof planChangeHistoryEntrySchema
 export type Plan = z.infer<typeof planSchema>
 export type PlanCreateRequest = z.infer<typeof planCreateSchema>
 export type PlanTransitionRequest = z.infer<typeof planTransitionSchema>
+export type StepCreateRequest = z.infer<typeof stepCreateSchema>
+export type StepUpdateRequest = z.infer<typeof stepUpdateSchema>
 
 const planTransitions: Record<PlanStatus, readonly PlanStatus[]> = {
   draft: ['proposed', 'rejected'],
@@ -239,6 +243,7 @@ export const stepSchema = z.object({
   expectedArtifacts: z.array(z.string().trim().min(1).max(200)).default([]),
   acceptanceCriteria: z.array(z.string().trim().min(1).max(1000)).min(1),
   status: stepStatusSchema.default('pending'),
+  statusHistory: z.array(stepStatusHistoryEntrySchema).default([]),
   retryPolicy: stepRetryPolicySchema.default({}),
   timeoutSeconds: z.number().int().min(1).max(604800).default(3600),
   authorizationProfile: z.string().trim().min(1).max(128),
@@ -252,8 +257,64 @@ export const stepSchema = z.object({
   }
 })
 
-export const stepTransitionSchema = z.object({
+export const stepStatusHistoryEntrySchema = z.object({
+  eventId: z.string().uuid(),
+  from: stepStatusSchema.nullable(),
+  to: stepStatusSchema,
+  reason: z.string().trim().min(1).max(1000),
+  changedBy: z.string().trim().min(1).max(256),
+  changedAt: z.string().min(1),
+  revision: z.number().int().positive(),
+}).strict()
+
+export const stepCreateSchema = z.object({
+  workId: z.string().uuid(),
+  planId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  expectedPlanRevision: z.number().int().positive(),
+  title: z.string().trim().min(1).max(200),
+  objective: z.string().trim().min(1).max(3000),
+  description: z.string().max(10000).optional(),
+  order: z.number().int().positive(),
+  dependsOn: z.array(z.string().uuid()).max(100).default([]),
+  capabilityRequirements: z.array(z.string().trim().min(1).max(128)).max(50).default([]),
+  preferredCapabilityId: z.string().trim().min(1).max(256).optional(),
+  inputRefs: z.array(z.string().trim().min(1).max(2000)).max(100).default([]),
+  expectedArtifacts: z.array(z.string().trim().min(1).max(200)).max(100).default([]),
+  acceptanceCriteria: z.array(z.string().trim().min(1).max(1000)).min(1).max(50),
+  retryPolicy: stepRetryPolicySchema.optional(),
+  timeoutSeconds: z.number().int().min(1).max(604800).optional(),
+  authorizationProfile: z.string().trim().min(1).max(128),
+}).strict()
+
+export const stepUpdateSchema = z.object({
+  workId: z.string().uuid(),
+  planId: z.string().uuid(),
   stepId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  expectedPlanRevision: z.number().int().positive(),
+  expectedRevision: z.number().int().positive(),
+  title: z.string().trim().min(1).max(200).optional(),
+  objective: z.string().trim().min(1).max(3000).optional(),
+  description: z.string().max(10000).optional(),
+  order: z.number().int().positive().optional(),
+  dependsOn: z.array(z.string().uuid()).max(100).optional(),
+  capabilityRequirements: z.array(z.string().trim().min(1).max(128)).max(50).optional(),
+  preferredCapabilityId: z.string().trim().min(1).max(256).nullable().optional(),
+  inputRefs: z.array(z.string().trim().min(1).max(2000)).max(100).optional(),
+  expectedArtifacts: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
+  acceptanceCriteria: z.array(z.string().trim().min(1).max(1000)).min(1).max(50).optional(),
+  retryPolicy: stepRetryPolicySchema.optional(),
+  timeoutSeconds: z.number().int().min(1).max(604800).optional(),
+  authorizationProfile: z.string().trim().min(1).max(128).optional(),
+}).strict().refine(value => ['title', 'objective', 'description', 'order', 'dependsOn', 'capabilityRequirements', 'preferredCapabilityId', 'inputRefs', 'expectedArtifacts', 'acceptanceCriteria', 'retryPolicy', 'timeoutSeconds', 'authorizationProfile'].some(key => Object.hasOwn(value, key)), 'at least one Step field must be changed')
+
+export const stepTransitionSchema = z.object({
+  workId: z.string().uuid(),
+  planId: z.string().uuid(),
+  stepId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  expectedPlanRevision: z.number().int().positive(),
   expectedRevision: z.number().int().positive(),
   to: stepStatusSchema,
   reason: z.string().trim().min(1).max(1000),
@@ -341,6 +402,10 @@ export const workSchema = z.object({
   priority: workPrioritySchema,
   origin: workOriginSchema,
   projectLinks: z.array(workProjectLinkSchema).default([]),
+  /** Plans, Steps and plan Decisions are stored atomically with their owning Work row. */
+  plans: z.array(planSchema).default([]),
+  steps: z.array(stepSchema).default([]),
+  planDecisions: z.array(planDecisionSchema).default([]),
   activePlanId: z.string().optional(),
   createdBy: z.string().min(1).max(256),
   createdAt: z.string(),
