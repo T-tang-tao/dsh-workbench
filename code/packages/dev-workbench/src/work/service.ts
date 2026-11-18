@@ -51,18 +51,19 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
       const acceptedRun = step.acceptedRunId
         ? (work.runs ?? []).find(run => run.runId === step.acceptedRunId && run.stepId === step.stepId)
         : undefined
-      if (!acceptedRun || acceptedRun.status !== 'succeeded') {
-        add('WORK_COMPLETION_STEP_RUN_REQUIRED', 'Succeeded Step must reference its accepted successful Run', step.stepId)
+      const latestRun = (work.runs ?? []).filter(run => run.stepId === step.stepId).sort((left, right) => left.attempt - right.attempt).at(-1)
+      if (!acceptedRun || acceptedRun.status !== 'succeeded' || latestRun?.runId !== acceptedRun.runId) {
+        add('WORK_COMPLETION_STEP_RUN_REQUIRED', 'Succeeded Step must reference its latest accepted successful Run', step.stepId)
         continue
       }
       if (acceptedRun.executorType === 'test_engine' && (acceptedRun.effectivePass !== true || acceptedRun.archiveComplete !== true)) {
         add('WORK_COMPLETION_TEST_EVIDENCE_REQUIRED', 'Test Step requires a complete Python Runtime report with effectivePass=true', step.stepId)
       }
       const evidenceKinds = new Set(acceptedRun.evidenceRefs.map(item => item.kind))
-      if (step.expectedArtifacts.length > 0 && !['output', 'test_result', 'report', 'review'].some(kind => evidenceKinds.has(kind as never))) {
+      if (step.expectedArtifacts.length > 0 && acceptedRun.evidenceRefs.filter(item => ['output', 'test_result', 'report', 'review'].includes(item.kind)).length < step.expectedArtifacts.length) {
         add('WORK_COMPLETION_ARTIFACT_EVIDENCE_REQUIRED', 'Step declares expected artifacts but its accepted Run has no output/report evidence', step.stepId)
       }
-      if (acceptedRun.executorType === 'agent' && !['report', 'eval', 'review'].some(kind => evidenceKinds.has(kind as never))) {
+      if (acceptedRun.executorType === 'agent' && !(['report', 'eval', 'review'] as const).some(kind => evidenceKinds.has(kind))) {
         add('WORK_COMPLETION_AGENT_REVIEW_REQUIRED', 'Agent success requires report, eval or review evidence before Step acceptance', step.stepId)
       }
       if (acceptedRun.executorType !== 'agent' && acceptedRun.executorType !== 'test_engine' && acceptedRun.evidenceRefs.length === 0) {
@@ -821,7 +822,7 @@ export class WorkService {
         throw new WorkServiceError('WORK_STEP_ACCEPTANCE_TEST_NOT_PASSED', 'Test acceptance requires a complete archived Python Runtime report with effectivePass=true')
       }
       const kinds = new Set(run.evidenceRefs.map(item => item.kind))
-      if (step.expectedArtifacts.length > 0 && !(['output', 'test_result', 'report', 'review'] as const).some(kind => kinds.has(kind))) {
+      if (step.expectedArtifacts.length > 0 && run.evidenceRefs.filter(item => ['output', 'test_result', 'report', 'review'].includes(item.kind)).length < step.expectedArtifacts.length) {
         throw new WorkServiceError('WORK_STEP_ACCEPTANCE_ARTIFACT_EVIDENCE_REQUIRED', 'Expected artifacts require at least one output, test result, report or review EvidenceRef')
       }
       if (run.executorType === 'agent' && !(['report', 'eval', 'review'] as const).some(kind => kinds.has(kind))) {
