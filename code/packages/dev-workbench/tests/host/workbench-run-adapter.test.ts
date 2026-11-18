@@ -94,8 +94,8 @@ describe('TestWorkbench Work Run adapter', () => {
     }
     Object.assign(host, {
       manager,
-      start: async (request: { workRunId?: string }) => {
-        currentTask = task({ workRunId: request.workRunId, status: 'running' })
+      startTask: async (_request: unknown, workRunId?: string) => {
+        currentTask = task({ workRunId, status: 'running' })
         return currentTask
       },
       history: async () => history,
