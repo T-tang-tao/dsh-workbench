@@ -92,9 +92,11 @@ describe('TestWorkbench Work Run adapter', () => {
         return currentTask
       },
     }
+    let launches = 0
     Object.assign(host, {
       manager,
       startTask: async (_request: unknown, workRunId?: string) => {
+        launches++
         currentTask = task({ workRunId, status: 'running' })
         return currentTask
       },
@@ -116,6 +118,9 @@ describe('TestWorkbench Work Run adapter', () => {
     })
     expect(started.evidenceRefs.map(item => item.kind)).toEqual(['log', 'test_result', 'output'])
     expect(started.effectivePass).toBeUndefined()
+    const replayed = await host.startWorkTestRun(startRequest)
+    expect(replayed.runId).toBe(started.runId)
+    expect(launches).toBe(1)
 
     currentTask = task({
       status: 'completed', finishedAt: '2026-11-18T10:03:00.000Z',
