@@ -46,6 +46,10 @@ export class TaskManager {
       await this.store.put({...old,status:old.cancelRequested?'cancelled':'interrupted',finishedAt:new Date().toISOString(),effectivePass:false,message:'Host restarted; execution was interrupted. Existing evidence remains available in history.'})
     }
   }
+  taskForWorkRun(workRunId:string):TaskView|undefined {
+    const task=this.store.entries().find(item=>item.workRunId===workRunId)
+    return task?view(task):undefined
+  }
   task(id:string):TaskView {
     if(!id) {
       const latest=this.active ? this.store.get(this.active.taskId) : this.store.entries().filter(task=>task.workspaceRoot===this.config().workspaceRoot).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0]
