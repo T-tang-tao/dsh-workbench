@@ -312,6 +312,9 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
   const [planBusy, setPlanBusy] = useState('')
   const [planError, setPlanError] = useState('')
   const [stepDrafts, setStepDrafts] = useState<Record<string, { title: string; objective: string; acceptance: string; dependsOn: string[] }>>({})
+  const [planEdits, setPlanEdits] = useState<Record<string, { goal: string; acceptance: string }>>({})
+  const [stepEdits, setStepEdits] = useState<Record<string, { title: string; objective: string; acceptance: string; dependsOn: string[] }>>({})
+  const [editingSteps, setEditingSteps] = useState<Record<string, boolean>>({})
   const [policyRevisions, setPolicyRevisions] = useState<Record<string, string>>({})
   const [runtimeDispositions, setRuntimeDispositions] = useState<Record<string, 'continue_active_runs' | 'stop_and_replan'>>({})
   const refreshPlans = async () => {
@@ -437,6 +440,42 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
     } catch (error) { setPlanError(errorText(error)) }
     finally { setPlanBusy('') }
   }
+  const savePlanEdit = async (aggregate: PlanAggregate) => {
+    const draft = planEdits[aggregate.plan.planId]
+    if (!draft?.goal.trim() || !draft.acceptance.trim()) return
+    setPlanBusy(aggregate.plan.planId)
+    setPlanError('')
+    try {
+      updateAggregate(await value(api.updateWorkPlan({
+        planId: aggregate.plan.planId,
+        expectedRevision: aggregate.plan.revision,
+        goalSnapshot: draft.goal.trim(),
+        acceptanceCriteria: draft.acceptance.split("\n").map(item => item.trim()).filter(Boolean),
+        reason: '更新 Plan 目标与验收条件',
+      })))
+    } catch (error) { setPlanError(errorText(error)) }
+    finally { setPlanBusy('') }
+  }
+  const saveStepEdit = async (aggregate: PlanAggregate, stepId: string, expectedRevision: number) => {
+    const draft = stepEdits[stepId]
+    if (!draft?.title.trim() || !draft.objective.trim() || !draft.acceptance.trim()) return
+    setPlanBusy(aggregate.plan.planId)
+    setPlanError('')
+    try {
+      updateAggregate(await value(api.updatePlanStep({
+        stepId,
+        expectedPlanRevision: aggregate.plan.revision,
+        expectedRevision,
+        title: draft.title.trim(),
+        objective: draft.objective.trim(),
+        acceptanceCriteria: draft.acceptance.split("\n").map(item => item.trim()).filter(Boolean),
+        dependsOn: draft.dependsOn,
+        reason: '更新 Step 内容与依赖',
+      })))
+      setEditingSteps(current => ({ ...current, [stepId]: false }))
+    } catch (error) { setPlanError(errorText(error)) }
+    finally { setPlanBusy('') }
+  }
   const transitionStep = async (aggregate: PlanAggregate, stepId: string, expectedRevision: number) => {
     setPlanBusy(aggregate.plan.planId)
     setPlanError('')
@@ -535,9 +574,16 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
         const approvedChangeDecision = aggregate.decisions.find(item => item.status === 'approved' && item.decisionType === 'plan_change' && item.planVersion === plan.version && item.targetRevision === plan.revision)
         const rejectedDecision = aggregate.decisions.find(item => item.status === 'rejected' && item.decisionType === 'plan_acceptance' && item.planVersion === plan.version && item.targetRevision === plan.revision)
         const draft = stepDrafts[plan.planId] ?? { title: '', objective: '', acceptance: '', dependsOn: [] }
+        const planEdit = planEdits[plan.planId] ?? { goal: plan.goalSnapshot, acceptance: plan.acceptanceCriteria.join("\n") }
         return <article className="twb-object" key={plan.planId}>
           <div className="twb-object-heading"><strong>Plan v{plan.version}</strong><div className="twb-flags"><Badge tone={plan.status === 'active' ? 'blue' : plan.status === 'completed' ? 'green' : 'gray'}>{planStatusLabels[plan.status]}</Badge><Badge tone="gray">修订 {plan.revision}</Badge></div></div>
           <p>{plan.goalSnapshot}</p>
+          {['draft', 'proposed'].includes(plan.status) && <form className="twb-work-form" onSubmit={event => { event.preventDefault(); void savePlanEdit(aggregate) }}>
+            <strong>编辑计划</strong>
+            <label className="twb-work-form-field"><span>计划目标</span><textarea rows={2} value={planEdit.goal} onChange={event => setPlanEdits(current => ({ ...current, [plan.planId]: { ...planEdit, goal: event.target.value } }))} required /></label>
+            <label className="twb-work-form-field"><span>验收条件（每行一条）</span><textarea rows={2} value={planEdit.acceptance} onChange={event => setPlanEdits(current => ({ ...current, [plan.planId]: { ...planEdit, acceptance: event.target.value } }))} required /></label>
+            <button type="submit" disabled={busy || !planEdit.goal.trim() || !planEdit.acceptance.trim()}>{busy ? '保存中…' : '保存计划修改'}</button>
+          </form>}
           <div className="twb-work-transition-actions">
             {plan.status === 'draft' && <><button disabled={busy} onClick={() => { void transitionPlan(aggregate, 'proposed') }}>提交审核</button><button disabled={busy} onClick={() => { void transitionPlan(aggregate, 'rejected') }}>废弃草案</button></>}
             {plan.status === 'proposed' && !pendingDecision && !approvedDecision && <button disabled={busy} onClick={() => { void requestPlanDecision(aggregate, 'plan_acceptance') }}>申请接受审核</button>}
@@ -558,10 +604,25 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
             const depsReady = step.dependsOn.every(id => aggregate.steps.some(item => item.stepId === id && ['succeeded', 'skipped'].includes(item.status)))
             return <div className="twb-object" key={step.stepId}>
               <div className="twb-object-heading"><strong>{step.order}. {step.title}</strong><div className="twb-flags"><Badge tone={step.status === 'succeeded' ? 'green' : step.status === 'blocked' ? 'red' : 'gray'}>{stepStatusLabels[step.status]}</Badge><Badge tone="gray">r{step.revision}</Badge></div></div>
-              <p>{step.objective}</p>
-              {step.dependsOn.length > 0 && <p className="twb-muted">依赖：{step.dependsOn.map(id => aggregate.steps.find(item => item.stepId === id)?.title ?? id).join('、')}</p>}
-              <p className="twb-muted">验收：{step.acceptanceCriteria.join('；')} · 权限：{step.authorizationProfile}</p>
-              {step.status === 'pending' && <button disabled={busy || !depsReady} title={!depsReady ? '依赖步骤尚未成功或跳过' : ''} onClick={() => { void transitionStep(aggregate, step.stepId, step.revision) }}>标记为可开始</button>}
+              {editingSteps[step.stepId] ? <form className="twb-work-form" onSubmit={event => { event.preventDefault(); void saveStepEdit(aggregate, step.stepId, step.revision) }}>
+                {(() => {
+                  const edit = stepEdits[step.stepId] ?? { title: step.title, objective: step.objective, acceptance: step.acceptanceCriteria.join("\n"), dependsOn: step.dependsOn }
+                  return <>
+                    <label className="twb-work-form-field"><span>步骤名称</span><input value={edit.title} onChange={event => setStepEdits(current => ({ ...current, [step.stepId]: { ...edit, title: event.target.value } }))} required /></label>
+                    <label className="twb-work-form-field"><span>步骤目标</span><textarea rows={2} value={edit.objective} onChange={event => setStepEdits(current => ({ ...current, [step.stepId]: { ...edit, objective: event.target.value } }))} required /></label>
+                    <label className="twb-work-form-field"><span>验收条件（每行一条）</span><textarea rows={2} value={edit.acceptance} onChange={event => setStepEdits(current => ({ ...current, [step.stepId]: { ...edit, acceptance: event.target.value } }))} required /></label>
+                    <label className="twb-work-form-field"><span>前置依赖</span><select multiple value={edit.dependsOn} onChange={event => setStepEdits(current => ({ ...current, [step.stepId]: { ...edit, dependsOn: Array.from(event.target.selectedOptions, option => option.value) } }))}>{aggregate.steps.filter(item => item.stepId !== step.stepId).map(item => <option key={item.stepId} value={item.stepId}>{item.order}. {item.title}</option>)}</select></label>
+                    <button type="submit" disabled={busy || !edit.title.trim() || !edit.objective.trim() || !edit.acceptance.trim()}>保存步骤修改</button>
+                    <button type="button" disabled={busy} onClick={() => setEditingSteps(current => ({ ...current, [step.stepId]: false }))}>取消</button>
+                  </>
+                })()}
+              </form> : <>
+                <p>{step.objective}</p>
+                {step.dependsOn.length > 0 && <p className="twb-muted">依赖：{step.dependsOn.map(id => aggregate.steps.find(item => item.stepId === id)?.title ?? id).join('、')}</p>}
+                <p className="twb-muted">验收：{step.acceptanceCriteria.join('；')} · 权限：{step.authorizationProfile}</p>
+                {['draft', 'proposed'].includes(plan.status) && ['pending', 'ready'].includes(step.status) && <button disabled={busy} onClick={() => setEditingSteps(current => ({ ...current, [step.stepId]: true }))}>编辑步骤</button>}
+                {step.status === 'pending' && <button disabled={busy || !depsReady} title={!depsReady ? '依赖步骤尚未成功或跳过' : ''} onClick={() => { void transitionStep(aggregate, step.stepId, step.revision) }}>标记为可开始</button>}
+              </>}
             </div>
           })}</div> : <p className="twb-muted">尚未添加步骤。</p>}
           {['draft', 'proposed'].includes(plan.status) && <form className="twb-work-form" onSubmit={event => { event.preventDefault(); void createStep(aggregate) }}>
