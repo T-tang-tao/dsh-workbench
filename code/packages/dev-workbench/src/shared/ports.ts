@@ -57,11 +57,12 @@ export interface RawWorkbench {
   history?(projectId?: string, signal?: AbortSignal): Promise<Record<string, unknown>[] | undefined>
 }
 
-/** Placeholder ports for modules planned after this merge (Context Center, Quality). */
+/** Read-only project context port shared by TestWorkbench and SuperAgent. */
 export interface ContextCenterPort {
   context(request: ProjectContextRequest): Promise<ProjectContextView>
 }
 
+/** Placeholder read-only quality port for the later Quality phase. */
 export interface QualityPort {
   quality(projectId: string): Promise<unknown>
 }
