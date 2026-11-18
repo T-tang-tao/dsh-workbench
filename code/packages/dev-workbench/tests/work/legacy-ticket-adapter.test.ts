@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { projectLegacyTicketLinks } from '../../src/work/legacy-ticket-adapter.ts'
+import { projectLegacyPlans } from '../../src/work/legacy-plan-adapter.ts'
 import { workSchema } from '../../src/work/model.ts'
 import type { LegacyTicketSnapshot } from '../../src/shared/ports.ts'
 
@@ -40,6 +41,9 @@ const ticket = (overrides: Partial<LegacyTicketSnapshot> = {}): LegacyTicketSnap
   updatedAt: '2026-11-18T01:00:00.000Z',
   origin: { kind: 'requirement', id: 'REQ-001', revision: '4' },
   links: [],
+  plan: [],
+  stages: [],
+  acceptance: [],
   ...overrides,
 })
 
@@ -77,5 +81,61 @@ describe('legacy Ticket read-only projection', () => {
   it('does not infer a Ticket from Project membership alone', () => {
     const unrelated = ticket({ origin: { kind: 'defect', id: 'BUG-9' } })
     expect(projectLegacyTicketLinks(work, [unrelated])).toEqual([])
+  })
+})
+
+
+describe('legacy Ticket Plan / Step projection', () => {
+  it('maps legacy plan steps, stage state and acceptance as an immutable versioned snapshot', () => {
+    const legacy = ticket({
+      plan: [{
+        id: 'step-build',
+        title: 'Implement feature',
+        stage: 'development',
+        agentId: 'developer',
+        instruction: 'Implement the approved design',
+        role: 'execute',
+        reviewTarget: 'code',
+        status: 'RUNNING',
+        dependsOn: ['step-design'],
+      }],
+      stages: [
+        { name: 'design', status: 'PASSED', assignmentId: 'assignment-design' },
+        { name: 'development', status: 'RUNNING', assignmentId: 'assignment-build' },
+      ],
+      acceptance: [{ acId: 'AC-1', text: 'Feature works', status: 'pending' }],
+      activeStepId: 'step-build',
+      activeAssignmentId: 'assignment-build',
+    })
+    const projection = projectLegacyPlans(work, [legacy])
+    expect(projection).toHaveLength(1)
+    expect(projection[0]).toMatchObject({
+      legacyPlanId: 'legacy-plan:ticket-001',
+      ticketId: 'ticket-001',
+      ticketRevision: 7,
+      readOnly: true,
+      steps: [{
+        legacyStepId: 'step-build',
+        order: 1,
+        title: 'Implement feature',
+        stage: 'development',
+        role: 'execute',
+        reviewTarget: 'code',
+        status: 'RUNNING',
+        dependsOn: ['step-design'],
+      }],
+      stages: [
+        { name: 'design', status: 'PASSED', assignmentId: 'assignment-design' },
+        { name: 'development', status: 'RUNNING', assignmentId: 'assignment-build' },
+      ],
+      acceptance: [{ acId: 'AC-1', text: 'Feature works', status: 'pending' }],
+      activeStepId: 'step-build',
+      activeAssignmentId: 'assignment-build',
+    })
+    expect(legacy.plan[0].dependsOn).toEqual(['step-design'])
+  })
+
+  it('does not project plans from unrelated Tickets in the same Project', () => {
+    expect(projectLegacyPlans(work, [ticket({ origin: { kind: 'defect', id: 'BUG-9' } })])).toEqual([])
   })
 })

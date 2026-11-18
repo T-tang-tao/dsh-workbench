@@ -187,6 +187,11 @@ describe('WorkService', () => {
       updatedAt: '2026-11-18T01:00:00.000Z',
       origin: { kind: 'requirement', id: 'REQ-001', revision: '4' },
       links: [],
+      plan: [{ id: 'step-1', title: 'Implement', stage: 'development', agentId: 'dev-agent', instruction: 'Build it', role: 'execute', status: 'RUNNING', dependsOn: [] }],
+      stages: [{ name: 'development', status: 'RUNNING', assignmentId: 'assignment-1' }],
+      acceptance: [{ acId: 'AC-1', text: 'Feature works', status: 'pending' }],
+      activeStepId: 'step-1',
+      activeAssignmentId: 'assignment-1',
     }])
     const created = await service.create(input({
       origin: { kind: 'project_asset', sourceType: 'requirement', sourceId: 'REQ-001', sourceRevision: '4' },
@@ -208,6 +213,18 @@ describe('WorkService', () => {
       readOnly: true,
     }])
     expect((await service.get(created.work.workId))?.revision).toBe(2)
+    const plans = await service.listLegacyPlans(created.work.workId)
+    expect(plans).toMatchObject([{
+      ticketId: 'ticket-001',
+      ticketRevision: 7,
+      readOnly: true,
+      steps: [{ legacyStepId: 'step-1', stage: 'development', status: 'RUNNING', dependsOn: [] }],
+      stages: [{ name: 'development', status: 'RUNNING', assignmentId: 'assignment-1' }],
+      acceptance: [{ acId: 'AC-1', status: 'pending' }],
+      activeStepId: 'step-1',
+      activeAssignmentId: 'assignment-1',
+    }])
+
   })
 
 describe('WorkProjectLink service operations', () => {

@@ -44,6 +44,7 @@ declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWo
 import type {} from '../shared/errors.ts'
 import { workDomain } from '../work/model.ts'
 import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
+import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
 
@@ -566,6 +567,12 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('listWorkTicketLinks')
   async listWorkTicketLinks(workId:string):Promise<WorkTicketLink[]>{
     try{await this.ready();return await this.workService!.listTicketLinks(workId)}catch(error){throw errorOf(error)}
+  }
+
+  /** Read-only projection of legacy Ticket.plan / stages into the Work Plan view. */
+  @Remote('listWorkLegacyPlans')
+  async listWorkLegacyPlans(workId:string):Promise<LegacyPlanProjection[]>{
+    try{await this.ready();return await this.workService!.listLegacyPlans(workId)}catch(error){throw errorOf(error)}
   }
 
   /** 用户主动开户：清单缺失时创建空清单；纯读取（workspace）仍按原口径报缺失。 */
