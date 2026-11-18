@@ -471,3 +471,110 @@ describe('WorkService Step editing', () => {
     })).rejects.toMatchObject({ code: 'WORK_REVISION_CONFLICT' })
   })
 })
+
+
+describe('WorkService Run and evidence contract', () => {
+  it('creates idempotent Run attempts, appends evidence and records terminal facts', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    const request = {
+      workId: created.work.workId,
+      expectedWorkRevision: 1,
+      idempotencyKey: 'run-attempt-001',
+      executorType: 'test_engine' as const,
+      ticketId: 'ticket-legacy-1',
+      assignmentId: 'assignment-1',
+      sessionId: 'session-1',
+      taskId: 'task-1',
+      pythonRunId: 'python-run-1',
+      environmentFingerprint: 'env-sha256:abc',
+      codeRevision: 'commit-123',
+    }
+    const first = await service.createRun(request)
+    expect(first.replayed).toBe(false)
+    expect(first.run).toMatchObject({
+      status: 'queued',
+      attempt: 1,
+      ticketId: 'ticket-legacy-1',
+      assignmentId: 'assignment-1',
+      sessionId: 'session-1',
+      taskId: 'task-1',
+      pythonRunId: 'python-run-1',
+      revision: 1,
+    })
+    const replay = await service.createRun(request)
+    expect(replay.replayed).toBe(true)
+    expect(replay.run.runId).toBe(first.run.runId)
+
+    let run = await service.updateRun({
+      workId: created.work.workId, runId: first.run.runId,
+      expectedWorkRevision: 2, expectedRevision: 1,
+      status: 'starting', reason: 'Dispatch accepted',
+    })
+    run = await service.updateRun({
+      workId: created.work.workId, runId: first.run.runId,
+      expectedWorkRevision: 3, expectedRevision: 2,
+      status: 'running', reason: 'Execution started',
+    })
+    expect(run.startedAt).toBeTruthy()
+    run = await service.appendRunEvidence({
+      workId: created.work.workId, runId: first.run.runId,
+      expectedWorkRevision: 4, expectedRevision: 3,
+      evidence: [{
+        evidenceId: randomUUID(),
+        kind: 'test_result',
+        sourceSystem: 'python_runtime',
+        sourceId: 'python-run-1',
+        locator: 'artifacts/results.json',
+        title: 'Automated test result',
+        mediaType: 'application/json',
+        createdAt: '2026-11-18T10:00:00.000Z',
+      }],
+    })
+    expect(run.evidenceRefs).toHaveLength(1)
+    run = await service.updateRun({
+      workId: created.work.workId, runId: first.run.runId,
+      expectedWorkRevision: 5, expectedRevision: 4,
+      status: 'succeeded', archiveComplete: true, effectivePass: true,
+      reason: 'All test results archived',
+    })
+    expect(run).toMatchObject({ status: 'succeeded', archiveComplete: true, effectivePass: true })
+    expect((await service.listRuns(created.work.workId))).toHaveLength(1)
+    expect(await service.getRun(created.work.workId, first.run.runId)).toMatchObject({ runId: first.run.runId })
+    await expect(service.updateRun({
+      workId: created.work.workId, runId: first.run.runId,
+      expectedWorkRevision: 6, expectedRevision: 5,
+      effectivePass: false, reason: 'Attempt to downgrade result',
+    })).rejects.toMatchObject({ code: 'WORK_RUN_RESULT_IMMUTABLE' })
+  })
+
+  it('requires retry lineage and creates a separate Run for each attempt', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    const first = await service.createRun({
+      workId: created.work.workId, expectedWorkRevision: 1,
+      idempotencyKey: 'run-attempt-failed', executorType: 'agent',
+    })
+    let run = await service.updateRun({
+      workId: created.work.workId, runId: first.run.runId,
+      expectedWorkRevision: 2, expectedRevision: 1,
+      status: 'starting', reason: 'Start',
+    })
+    run = await service.updateRun({
+      workId: created.work.workId, runId: first.run.runId,
+      expectedWorkRevision: 3, expectedRevision: 2,
+      status: 'failed', reason: 'Execution failed',
+    })
+    await expect(service.createRun({
+      workId: created.work.workId, expectedWorkRevision: 4,
+      idempotencyKey: 'run-attempt-without-link', executorType: 'agent',
+    })).rejects.toMatchObject({ code: 'WORK_RUN_RETRY_LINK_REQUIRED' })
+    const retry = await service.createRun({
+      workId: created.work.workId, expectedWorkRevision: 4,
+      idempotencyKey: 'run-attempt-retry', executorType: 'agent',
+      retryOfRunId: run.runId,
+    })
+    expect(retry.run).toMatchObject({ attempt: 2, retryOfRunId: first.run.runId, status: 'queued' })
+    expect(await service.listRuns(created.work.workId)).toHaveLength(2)
+  })
+})

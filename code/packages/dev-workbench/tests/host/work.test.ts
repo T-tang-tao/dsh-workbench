@@ -81,5 +81,14 @@ describe('TestWorkbench Work Remote methods', () => {
     expect(stepWork.steps[0].title).toBe('Host step')
     expect(await host.listWorkPlans(stepWork.workId)).toMatchObject([{ planId: planWork.plans[0].planId, version: 1 }])
     expect(await host.listWorkSteps(stepWork.workId, planWork.plans[0].planId)).toMatchObject([{ stepId: stepWork.steps[0].stepId, title: 'Host step' }])
+    const run = await host.createWorkRun({
+      workId: stepWork.workId,
+      expectedWorkRevision: stepWork.revision,
+      idempotencyKey: 'host-run-create-001',
+      executorType: 'workbench_task',
+      taskId: 'task-host-1',
+    })
+    expect(run.run).toMatchObject({ status: 'queued', taskId: 'task-host-1' })
+    expect(await host.listWorkRuns(stepWork.workId)).toHaveLength(1)
   })
 })
