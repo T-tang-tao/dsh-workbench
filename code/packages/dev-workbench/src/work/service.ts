@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { workCreateSchema, workListSchema, workRecordSchema, workUpdateSchema } from './model.ts'
-import type { Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkRecord, WorkUpdateRequest } from './model.ts'
+import { assertWorkTransition, workCreateSchema, workListSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
+import type { Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkRecord, WorkTransitionRequest, WorkUpdateRequest } from './model.ts'
 import type { WorkRepositoryPort } from './repository.ts'
 
 export class WorkServiceError extends Error {
@@ -14,7 +14,8 @@ const hash = (value: string): string => createHash('sha256').update(value).diges
 
 function publicWork(record: WorkRecord): Work {
   const { creationKeyHash: _key, creationPayloadHash: _payload, ...work } = record
-  return structuredClone(work)
+  // Older Work rows predate statusHistory; schema defaults them to an empty audit trail.
+  return structuredClone(workSchema.parse({ ...work, statusHistory: work.statusHistory ?? [] }))
 }
 
 /** Work application services serialize writes and use storage CAS for revision-checked updates. */
@@ -62,6 +63,15 @@ export class WorkService {
         createdAt: at,
         updatedAt: at,
         revision: 1,
+        statusHistory: [{
+          eventId: randomUUID(),
+          from: null,
+          to: 'draft',
+          reason: '创建 Work',
+          changedBy: data.createdBy,
+          changedAt: at,
+          revision: 1,
+        }],
         creationKeyHash,
         creationPayloadHash,
       })
@@ -120,4 +130,59 @@ export class WorkService {
       return publicWork(updated)
     })
   }
+  /** Transition Work business state with mandatory rationale and an atomic append-only history entry. */
+  async transition(input: WorkTransitionRequest, changedBy = 'user', completionGateSatisfied = false): Promise<Work> {
+    return this.serial(async () => {
+      const request = workTransitionSchema.parse(input)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      if (current.revision !== request.expectedRevision) {
+        throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedRevision + ', current ' + current.revision)
+      }
+      if (request.to === 'completed' && !completionGateSatisfied) {
+        throw new WorkServiceError('WORK_COMPLETION_GATE_REQUIRED', 'Work cannot be completed until the Plan/Step/Artifact/Decision completion gate is satisfied')
+      }
+      try {
+        assertWorkTransition(current.status, request.to, completionGateSatisfied)
+      } catch {
+        throw new WorkServiceError('WORK_INVALID_TRANSITION', 'Invalid Work state transition: ' + current.status + ' -> ' + request.to)
+      }
+
+      const updated = await this.repository.update(request.workId, stored => {
+        if (stored.revision !== request.expectedRevision) {
+          throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedRevision + ', current ' + stored.revision)
+        }
+        if (request.to === 'completed' && !completionGateSatisfied) {
+          throw new WorkServiceError('WORK_COMPLETION_GATE_REQUIRED', 'Work cannot be completed until the completion gate is satisfied')
+        }
+        try {
+          assertWorkTransition(stored.status, request.to, completionGateSatisfied)
+        } catch {
+          throw new WorkServiceError('WORK_INVALID_TRANSITION', 'Invalid Work state transition: ' + stored.status + ' -> ' + request.to)
+        }
+        const at = this.now()
+        const revision = stored.revision + 1
+        return workRecordSchema.parse({
+          ...stored,
+          status: request.to,
+          statusHistory: [
+            ...(stored.statusHistory ?? []),
+            {
+              eventId: randomUUID(),
+              from: stored.status,
+              to: request.to,
+              reason: request.reason,
+              changedBy,
+              changedAt: at,
+              revision,
+            },
+          ],
+          updatedAt: at,
+          revision,
+        })
+      })
+      return publicWork(updated)
+    })
+  }
+
 }

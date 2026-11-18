@@ -43,7 +43,7 @@ import type { RawWorkbench } from '../shared/ports.ts'
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
 import { workDomain } from '../work/model.ts'
-import type { Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkUpdateRequest } from '../shared/api.ts'
+import type { Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
 
@@ -544,6 +544,10 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('updateWork')
   async updateWork(request:WorkUpdateRequest):Promise<Work>{
     try{await this.ready();return await this.workService!.update(request)}catch(error){throw errorOf(error)}
+  }
+  @Remote('transitionWork')
+  async transitionWork(request:WorkTransitionRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.transition(request, 'user', false)}catch(error){throw errorOf(error)}
   }
 
   /** 用户主动开户：清单缺失时创建空清单；纯读取（workspace）仍按原口径报缺失。 */

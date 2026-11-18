@@ -1299,3 +1299,25 @@
   .twb-work-dialog-backdrop { padding: 8px; }
   .twb-work-dialog { max-height: 94vh; padding: 16px; }
 }
+
+/* DC-P1-003 · Work lifecycle */
+.twb-work-lifecycle, .twb-work-history { padding: 18px 22px; border-top: 1px solid var(--twb-border); }
+.twb-work-lifecycle-heading, .twb-work-history-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.twb-work-lifecycle-heading h3, .twb-work-history-heading h3 { font-size: 13px; }
+.twb-work-lifecycle-heading p { margin-top: 4px; color: var(--twb-muted); font-size: 11px; }
+.twb-work-transition-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.twb-work-transition-actions button { min-height: 32px; font-size: 11px; }
+.twb-work-no-actions, .twb-work-gate-note { margin-top: 11px; color: var(--twb-muted); font-size: 11px; line-height: 1.65; }
+.twb-work-gate-note { padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--twb-warning) 28%, var(--twb-border)); border-radius: 6px; background: color-mix(in srgb, var(--twb-warning) 6%, var(--twb-panel)); }
+.twb-work-transition-change { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-soft); font-size: 12px; }
+.twb-work-history-heading > span { color: var(--twb-muted); font-size: 11px; }
+.twb-work-history ol { display: flex; flex-direction: column; gap: 0; margin: 13px 0 0; padding: 0; list-style: none; }
+.twb-work-history li { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 0 0 16px 18px; border-left: 1px solid var(--twb-border); }
+.twb-work-history li:last-child { padding-bottom: 0; border-left-color: transparent; }
+.twb-work-history li::before { position: absolute; top: 3px; left: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--twb-accent); content: ""; }
+.twb-work-history-route { display: flex; align-items: center; gap: 7px; color: var(--twb-muted); font-size: 11px; }
+.twb-work-history li p { color: var(--twb-ink); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.twb-work-history li small { color: var(--twb-muted); font-size: 10px; }
+@media (max-width: 480px) {
+  .twb-work-lifecycle, .twb-work-history { padding: 16px 17px; }
+}
