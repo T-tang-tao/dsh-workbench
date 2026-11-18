@@ -39,6 +39,7 @@ export const contextManifestItemSchema = z.object({
   freshness: z.enum(['fresh', 'stale', 'unknown']),
   detailLevel: contextDetailLevelSchema.default('full'),
   includedReason: z.string().trim().min(1).max(1000),
+  metadata: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
 }).strict()
 
 export const contextManifestSchema = z.object({
@@ -69,6 +70,16 @@ export const contextManifestSchema = z.object({
   }
   if (manifest.staleConfirmedBy && !manifest.staleConfirmedAt) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['staleConfirmedAt'], message: 'Stale context confirmation requires a timestamp' })
+  }
+  const staleItems = manifest.items.some(item => item.freshness === 'stale')
+  if (manifest.state === 'requires_confirmation' && (manifest.staleBehavior !== 'confirm' || !staleItems || manifest.blockedReasons.length > 0 || manifest.missingRequired.length > 0)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['state'], message: 'Confirmation is only valid for otherwise usable stale context' })
+  }
+  if (manifest.staleBehavior === 'confirm' && staleItems && manifest.state === 'ready' && (!manifest.staleConfirmedAt || !manifest.staleConfirmedBy)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['staleConfirmedAt'], message: 'Stale context must be explicitly confirmed before becoming ready' })
+  }
+  if (manifest.staleBehavior === 'block' && staleItems && manifest.state !== 'blocked') {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['state'], message: 'Stale context must block execution under the block policy' })
   }
 })
 
