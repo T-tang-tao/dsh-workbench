@@ -133,3 +133,131 @@ describe('TestWorkbench Work Run adapter', () => {
     expect(completed.evidenceRefs).toHaveLength(3)
   })
 })
+
+it('cancels a queued Work Run before Task hand-off and treats repeated cancellation as idempotent', async () => {
+  const host = setupHost()
+  const created = await host.createWork({
+    idempotencyKey: 'cancel-queued-work-01', title: 'Cancel queued Work', goal: 'Exercise queued cancellation',
+  })
+  const createdRun = await host.createWorkRun({
+    workId: created.work.workId, expectedWorkRevision: created.work.revision,
+    idempotencyKey: 'cancel-queued-run-01', executorType: 'test_engine',
+  })
+  Object.assign(host, { manager: { taskForWorkRun: () => undefined } })
+  const canceled = await host.cancelWorkRun(created.work.workId, createdRun.run.runId, 'User canceled before dispatch')
+  expect(canceled).toMatchObject({ status: 'canceled', effectivePass: false })
+  const replay = await host.cancelWorkRun(created.work.workId, createdRun.run.runId, 'Repeat cancel')
+  expect(replay.runId).toBe(canceled.runId)
+  expect(replay.status).toBe('canceled')
+})
+
+it('projects a TaskManager timeout into a terminal Work Run without a passing result', async () => {
+  const host = setupHost()
+  const created = await host.createWork({ idempotencyKey: 'timeout-work-01', title: 'Timed Work', goal: 'Exercise timeout projection' })
+  const createdRun = await host.createWorkRun({
+    workId: created.work.workId, expectedWorkRevision: created.work.revision,
+    idempotencyKey: 'timeout-run-01', executorType: 'test_engine',
+  })
+  const timedOutTask = task({
+    workRunId: createdRun.run.runId, status: 'timed_out', timedOut: true, timeoutMs: 60000,
+    finishedAt: '2026-11-18T10:02:00.000Z', archiveComplete: false, effectivePass: false,
+    message: 'Timed out after 60000ms', exitCode: null,
+  })
+  Object.assign(host, {
+    manager: { taskForWorkRun: () => timedOutTask },
+    history: async () => [],
+  })
+  const refreshed = await host.refreshWorkTestRun(created.work.workId, createdRun.run.runId)
+  expect(refreshed).toMatchObject({ status: 'timed_out', effectivePass: false, archiveComplete: false, metrics: { timedOut: true, timeoutMs: 60000 } })
+  expect(refreshed.endedAt).toBeTruthy()
+})
+
+it('reconciles a persisted active Work Run to interrupted when TaskManager recovered its Task', async () => {
+  const host = setupHost()
+  const created = await host.createWork({ idempotencyKey: 'recover-work-01', title: 'Recover Work', goal: 'Reconcile interrupted execution' })
+  const createdRun = await host.createWorkRun({
+    workId: created.work.workId, expectedWorkRevision: created.work.revision,
+    idempotencyKey: 'recover-run-01', executorType: 'test_engine',
+  })
+  let work = await host.getWork(created.work.workId)
+  let run = await host.updateWorkRun({
+    workId: created.work.workId, runId: createdRun.run.runId,
+    expectedWorkRevision: work!.revision, expectedRevision: createdRun.run.revision,
+    status: 'starting', reason: 'Starting before Host restart',
+  })
+  work = await host.getWork(created.work.workId)
+  run = await host.updateWorkRun({
+    workId: created.work.workId, runId: createdRun.run.runId,
+    expectedWorkRevision: work!.revision, expectedRevision: run.revision,
+    status: 'running', reason: 'Running before Host restart',
+  })
+  const recoveredTask = task({
+    workRunId: createdRun.run.runId, status: 'interrupted',
+    finishedAt: '2026-11-18T10:05:00.000Z', message: 'Host restarted; execution was interrupted',
+  })
+  Object.assign(host, { manager: { taskForWorkRun: () => recoveredTask } })
+  const reconcile = (host as unknown as { reconcileActiveWorkRuns: () => Promise<void> }).reconcileActiveWorkRuns.bind(host)
+  await reconcile()
+  const refreshed = await host.getWorkRun(created.work.workId, createdRun.run.runId)
+  expect(refreshed).toMatchObject({ status: 'interrupted', effectivePass: false })
+})
+
+it('does not mark a Work Run canceled while TaskManager cleanup is still incomplete', async () => {
+  const host = setupHost()
+  const created = await host.createWork({ idempotencyKey: 'cancel-cleanup-work-01', title: 'Cleanup Work', goal: 'Preserve cancellation truth' })
+  const createdRun = await host.createWorkRun({
+    workId: created.work.workId, expectedWorkRevision: created.work.revision,
+    idempotencyKey: 'cancel-cleanup-run-01', executorType: 'test_engine',
+  })
+  let work = await host.getWork(created.work.workId)
+  let run = await host.updateWorkRun({
+    workId: created.work.workId, runId: createdRun.run.runId,
+    expectedWorkRevision: work!.revision, expectedRevision: createdRun.run.revision,
+    status: 'starting', reason: 'Task hand-off started',
+  })
+  work = await host.getWork(created.work.workId)
+  run = await host.updateWorkRun({
+    workId: created.work.workId, runId: createdRun.run.runId,
+    expectedWorkRevision: work!.revision, expectedRevision: run.revision,
+    status: 'running', reason: 'Task is running',
+  })
+  const cleanupFailed = task({
+    workRunId: run.runId, status: 'cleanup-failed',
+    finishedAt: '', archiveComplete: false, effectivePass: false,
+    message: 'Managed process range cleanup is still incomplete',
+  })
+  Object.assign(host, {
+    manager: {
+      taskForWorkRun: () => cleanupFailed,
+      stop: async () => cleanupFailed,
+    },
+    history: async () => [],
+  })
+  const canceled = await host.cancelWorkRun(work.workId, run.runId, 'Stop this execution')
+  expect(canceled.status).toBe('running')
+  expect(canceled.effectivePass).toBe(false)
+  expect(canceled.endedAt).toBeUndefined()
+})
+
+it('interrupts a starting Work Run when Host recovery cannot find its Task hand-off', async () => {
+  const host = setupHost()
+  const created = await host.createWork({ idempotencyKey: 'recover-missing-work-01', title: 'Missing Task', goal: 'Close an orphaned Work Run' })
+  const createdRun = await host.createWorkRun({
+    workId: created.work.workId, expectedWorkRevision: created.work.revision,
+    idempotencyKey: 'recover-missing-run-01', executorType: 'test_engine',
+  })
+  const work = await host.getWork(created.work.workId)
+  await host.updateWorkRun({
+    workId: created.work.workId, runId: createdRun.run.runId,
+    expectedWorkRevision: work!.revision, expectedRevision: createdRun.run.revision,
+    status: 'starting', reason: 'Host stopped during Task hand-off',
+  })
+  Object.assign(host, { manager: { taskForWorkRun: () => undefined } })
+  const reconcile = (host as unknown as { reconcileActiveWorkRuns: () => Promise<void> }).reconcileActiveWorkRuns.bind(host)
+  await reconcile()
+  const recovered = await host.getWorkRun(created.work.workId, createdRun.run.runId)
+  expect(recovered).toMatchObject({
+    status: 'interrupted', effectivePass: false,
+    errorSummary: 'Persisted Workbench Task is missing after Host recovery',
+  })
+})

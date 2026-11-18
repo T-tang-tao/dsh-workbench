@@ -43,7 +43,7 @@ import type { RawSuperagent, RawWorkbench, SuperagentExecutionPort, LegacySupera
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
 import { agentRunStartSchema, testRunStartSchema, workDomain } from '../work/model.ts'
-import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest } from '../shared/api.ts'
+import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
@@ -107,6 +107,8 @@ export class TestWorkbench extends TypertRemoteService {
   private issues?:IssuesSettingsManager
   /** 同一项目的同步互斥：并发请求共享同一个 Promise，不重复调用 gh、不重复写台账。 */
   private readonly issueSyncs=new Map<string,Promise<IssuesSyncView>>()
+  /** Work Run hand-offs stay observable so cancellation can wait for a just-starting Task. */
+  private readonly workRunStartTasks=new Map<string,Promise<TaskView>>()
   private readonly queries=new Set<AbortController>()
   private readonly queryCompletions=new Set<Promise<QueryCleanupResult>>()
   private readonly cache=new QueryCache()
@@ -243,7 +245,41 @@ export class TestWorkbench extends TypertRemoteService {
     const store:TaskStore={entries:()=>[...table.entries()].map(([,v])=>v),get:id=>table.get(id),put:task=>table.put(task.taskId,task)}
     this.manager=new TaskManager(store,spec=>this.ctx.subprocess.spawn(spec),()=>this.snapshot(),executable=>this.ctx.subprocess.resolveExecutable(executable))
     await this.manager.ready
+    await this.reconcileActiveWorkRuns()
   }
+  private async reconcileActiveWorkRuns():Promise<void>{
+    const works=await this.workService!.listForRunRecovery()
+    for(const work of works){
+      for(const run of work.runs??[]){
+        if(!['queued','starting','running'].includes(run.status))continue
+        try{
+          if(run.executorType==='test_engine'){
+            const task=this.manager!.taskForWorkRun(run.runId)
+            if(task){
+              let pythonRun:RunView|undefined
+              try{pythonRun=await this.pythonRunForTask(task)}catch{/* Task recovery remains authoritative if report lookup is temporarily unavailable. */}
+              await this.syncWorkbenchRun(run,task,pythonRun)
+            }else if(['starting','running'].includes(run.status)){
+              const latest=await this.workService!.get(run.workId)
+              const current=await this.workService!.getRun(run.workId,run.runId)
+              if(latest&&current&&['starting','running'].includes(current.status))await this.workService!.updateRun({
+                workId:run.workId,runId:run.runId,expectedWorkRevision:latest.revision,expectedRevision:current.revision,
+                status:'interrupted',endedAt:new Date().toISOString(),effectivePass:false,
+                errorSummary:'Persisted Workbench Task is missing after Host recovery',
+                reason:'Host recovery could not find the Task referenced by this Run',
+              },'system')
+            }
+          }else if(run.executorType==='agent'&&run.ticketId&&internalRegistry.has('superagent-execution')){
+            const port=internalRegistry.require<SuperagentExecutionPort>('superagent-execution')
+            await port.ready()
+            const snapshot=port.ticketDetail(run.ticketId)
+            if(snapshot)await this.syncSuperagentRun(run,snapshot)
+          }
+        }catch{/* Keep one failed recovery from blocking Host initialization or other Runs. */}
+      }
+    }
+  }
+
   /** 宿主 storage domain 的 open() 会以 "domain ... is already open" 拒绝（并发激活/重载后的瞬时状态）。
    * 初始化失败不能把服务永久锁死：清掉缓存的 Promise，下一次请求重新初始化；对 already open 再就地重试一次。 */
   private ready():Promise<void>{
@@ -550,7 +586,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('transitionWork')
   async transitionWork(request:WorkTransitionRequest):Promise<Work>{
-    try{await this.ready();return await this.workService!.transition(request, 'user', false)}catch(error){throw errorOf(error)}
+    try{await this.ready();return await this.workService!.transition(request, 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('linkWorkProject')
   async linkWorkProject(request:WorkProjectLinkCreateRequest):Promise<Work>{
@@ -637,14 +673,18 @@ export class TestWorkbench extends TypertRemoteService {
       const created = await this.workService!.createRun({
         workId: input.workId, stepId: input.stepId, expectedWorkRevision: input.expectedWorkRevision,
         idempotencyKey: input.idempotencyKey, executorType: 'agent', ticketId: input.ticketId,
+        ...(input.retryOfRunId ? { retryOfRunId: input.retryOfRunId, retryReason: input.retryReason, executionRequestHash: createHash('sha256').update(input.retryMode ?? 'resume').digest('hex') } : {}),
       }, callerSessionId() ?? 'user')
       if (created.replayed && created.run.status !== 'queued') {
         return await this.syncSuperagentRun(created.run, before)
       }
-      if (created.replayed && before.ticket.status !== 'READY') {
+      if (created.replayed && input.retryOfRunId && !['BLOCKED', 'REVIEW'].includes(before.ticket.status)) {
         return await this.syncSuperagentRun(created.run, before)
       }
-      if (!created.replayed && before.ticket.status !== 'READY') {
+      if (created.replayed && !input.retryOfRunId && before.ticket.status !== 'READY') {
+        return await this.syncSuperagentRun(created.run, before)
+      }
+      if (!created.replayed && !input.retryOfRunId && before.ticket.status !== 'READY') {
         const work = await this.workService!.get(input.workId)
         if (work) {
           await this.workService!.updateRun({
@@ -657,7 +697,7 @@ export class TestWorkbench extends TypertRemoteService {
         throw new Error('SuperAgent Ticket must be READY before Work starts an Agent Run')
       }
       try {
-        const snapshot = await port.startTicket(input.ticketId)
+        const snapshot = input.retryOfRunId ? await port.retryTicket(input.ticketId, input.retryMode ?? 'resume') : await port.startTicket(input.ticketId)
         return await this.syncSuperagentRun(created.run, snapshot)
       } catch (error) {
         const snapshotAfterFailure = port.ticketDetail(input.ticketId)
@@ -699,21 +739,22 @@ export class TestWorkbench extends TypertRemoteService {
   }
 
   private async pythonRunForTask(task: TaskView): Promise<RunView | undefined> {
-    try {
-      const history = await this.history(task.projectId, new AbortController().signal)
-      return history.find(item => item.runId === task.runId)
-    } catch { return undefined }
+    if (!task.archiveComplete) return undefined
+    const history = await this.history(task.projectId, new AbortController().signal)
+    return history.find(item => item.runId === task.runId)
   }
 
   private async syncWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunView): Promise<Run> {
     const projection = projectWorkbenchRun(run, task, pythonRun)
     let current = run
+    const metrics = { ...current.metrics, ...projection.metrics }
     const patch = {
       ...(projection.taskId !== current.taskId ? { taskId: projection.taskId } : {}),
       ...(projection.pythonRunId !== current.pythonRunId ? { pythonRunId: projection.pythonRunId } : {}),
       ...(!current.startedAt && projection.startedAt ? { startedAt: projection.startedAt } : {}),
       ...(projection.exitCode !== undefined && projection.exitCode !== current.exitCode ? { exitCode: projection.exitCode } : {}),
       ...(projection.errorSummary && projection.errorSummary !== current.errorSummary ? { errorSummary: projection.errorSummary } : {}),
+      ...(JSON.stringify(metrics) !== JSON.stringify(current.metrics) ? { metrics } : {}),
     }
     const target = projection.targetStatus
     const statuses: Run['status'][] = []
@@ -798,17 +839,31 @@ export class TestWorkbench extends TypertRemoteService {
         workId: input.workId, stepId: input.stepId,
         expectedWorkRevision: input.expectedWorkRevision, idempotencyKey: input.idempotencyKey,
         executorType: 'test_engine', executionRequestHash,
+        ...(input.retryOfRunId ? { retryOfRunId: input.retryOfRunId, retryReason: input.retryReason } : {}),
       }, callerSessionId() ?? 'user')
       const existingTask = this.manager!.taskForWorkRun(created.run.runId)
       if (created.run.taskId && !existingTask) throw new Error('Persisted Work Run references a missing Task: ' + created.run.taskId)
       if (existingTask) return await this.syncWorkbenchRun(created.run, existingTask, await this.pythonRunForTask(existingTask))
       if (created.replayed && created.run.status !== 'queued') return created.run
       try {
-        const task = await this.startTask(input.testRequest, created.run.runId)
+        const beforeDispatch = await this.workService!.getRun(input.workId, created.run.runId)
+        if (beforeDispatch && beforeDispatch.status !== 'queued') return beforeDispatch
+        const step = work.steps.find(item => item.stepId === input.stepId)
+        if (!step) throw new Error('Work Step not found: ' + input.stepId)
+        const startPromise = this.startTask(input.testRequest, created.run.runId, step.timeoutSeconds * 1000)
+        this.workRunStartTasks.set(created.run.runId, startPromise)
+        let task:TaskView
+        try { task = await startPromise }
+        finally { if (this.workRunStartTasks.get(created.run.runId) === startPromise) this.workRunStartTasks.delete(created.run.runId) }
+        const afterDispatch = await this.workService!.getRun(input.workId, created.run.runId)
+        if (afterDispatch?.status === 'canceled') {
+          const stopped = await this.manager!.stop(task.taskId)
+          return await this.syncWorkbenchRun(afterDispatch, stopped)
+        }
         return await this.syncWorkbenchRun(created.run, task, await this.pythonRunForTask(task))
       } catch (error) {
         const recovered = this.manager!.taskForWorkRun(created.run.runId)
-        if (recovered) return await this.syncWorkbenchRun(created.run, recovered, await this.pythonRunForTask(recovered))
+        if (recovered) return await this.syncWorkbenchRun(created.run, recovered)
         const current = await this.workService!.getRun(input.workId, created.run.runId)
         const latestWork = await this.workService!.get(input.workId)
         if (current && latestWork && current.status === 'queued') {
@@ -835,6 +890,61 @@ export class TestWorkbench extends TypertRemoteService {
       if (!task) throw new Error('Workbench Task not found for Run: ' + runId)
       return await this.syncWorkbenchRun(run, task, await this.pythonRunForTask(task))
     } catch (error) { throw errorOf(error) }
+  }
+
+  @Remote('cancelWorkRun')
+  async cancelWorkRun(workId:string,runId:string,reason='User requested cancellation'):Promise<Run>{
+    try{
+      await this.ready()
+      const run=await this.workService!.getRun(workId,runId)
+      if(!run)throw new Error('Run not found: '+runId)
+      if(['succeeded','failed','timed_out','canceled','interrupted','rejected'].includes(run.status))return run
+      if(run.executorType==='test_engine'){
+        let task=run.taskId?this.manager!.task(run.taskId):this.manager!.taskForWorkRun(run.runId)
+        if(!task){
+          const pendingStart=this.workRunStartTasks.get(run.runId)
+          if(pendingStart){
+            try{await pendingStart}catch{/* TaskManager may persist a failed hand-off before rejecting. */}
+            task=this.manager!.taskForWorkRun(run.runId)
+          }
+        }
+        if(!task){
+          if(run.status==='queued'){
+            const work=await this.workService!.get(workId)
+            if(!work)throw new Error('Work not found: '+workId)
+            return await this.workService!.updateRun({
+              workId,runId,expectedWorkRevision:work.revision,expectedRevision:run.revision,
+              status:'canceled',endedAt:new Date().toISOString(),effectivePass:false,
+              errorSummary:reason,reason:'在 Task hand-off 前取消 Work Run',
+            },callerSessionId()??'user')
+          }
+          throw new Error('Workbench Task not found for active Run: '+runId)
+        }
+        const stopped=await this.manager!.stop(task.taskId)
+        let pythonRun:RunView|undefined
+        try{pythonRun=await this.pythonRunForTask(stopped)}catch{/* Preserve cancellation state; report lookup can be retried separately. */}
+        return await this.syncWorkbenchRun(run,stopped,pythonRun)
+      }
+      if(run.executorType==='agent'&&run.ticketId){
+        const port=internalRegistry.require<SuperagentExecutionPort>('superagent-execution')
+        await port.ready()
+        let snapshot
+        try{snapshot=await port.cancelTicket(run.ticketId,reason)}
+        catch(error){snapshot=port.ticketDetail(run.ticketId);if(!snapshot)throw error}
+        return await this.syncSuperagentRun(run,snapshot)
+      }
+      throw new Error('Cancellation is not supported for executor type: '+run.executorType)
+    }catch(error){throw errorOf(error)}
+  }
+
+  @Remote('refreshWorkRun')
+  async refreshWorkRun(workId:string,runId:string):Promise<Run>{
+    await this.ready()
+    const run=await this.workService!.getRun(workId,runId)
+    if(!run)throw errorOf(new Error('Run not found: '+runId))
+    if(run.executorType==='agent')return this.refreshWorkAgentRun(workId,runId)
+    if(run.executorType==='test_engine')return this.refreshWorkTestRun(workId,runId)
+    throw errorOf(new Error('Refresh is not supported for executor type: '+run.executorType))
   }
 
   @Remote('listWorkRuns')
@@ -884,6 +994,15 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('transitionWorkStep')
   async transitionWorkStep(request:StepTransitionRequest):Promise<Work>{
     try{await this.ready();return await this.workService!.transitionStep(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+
+  @Remote('acceptWorkStep')
+  async acceptWorkStep(request:StepAcceptRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.acceptStep(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('getWorkCompletionGate')
+  async getWorkCompletionGate(workId:string):Promise<WorkCompletionGate>{
+    try{await this.ready();return await this.workService!.getCompletionGate(workId)}catch(error){throw errorOf(error)}
   }
 
   /** Read-only legacy Ticket association projection; never mutates SuperAgent records. */
@@ -1210,7 +1329,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('preview')
   async preview(request:RunRequest):Promise<CommandView>{try{const config=this.snapshot();config.pythonExecutable=await this.ctx.subprocess.resolveExecutable(config.pythonExecutable);return runCommand(config,request,`run-${randomUUID()}`)}catch(error){throw errorOf(error)}}
-  private async startTask(request: RunRequest, workRunId?: string): Promise<TaskView> {
+  private async startTask(request: RunRequest, workRunId?: string, timeoutMs?: number): Promise<TaskView> {
     await this.ready()
     try {
       if(this.closing)throw new Error('Workbench is stopping')
@@ -1226,7 +1345,7 @@ export class TestWorkbench extends TypertRemoteService {
           if(originalEnv!==request.env)throw new Error(`失败重跑必须使用原环境 ${originalEnv}，请重新准备重跑。`)
         }
         if(!project.environments.some(env=>env.id===originalEnv))throw new Error(`原环境已不存在：${originalEnv}。请重新创建环境或选择新的测试范围。`)
-        return this.manager.start(request,config,workRunId)
+        return this.manager.start(request,config,workRunId,timeoutMs)
       },'execution')
       this.invalidate(this.cacheScope({...this.snapshot(),workspaceRoot:task.workspaceRoot},task.projectId))
       void this.manager.wait(task.taskId).then(()=>this.observeTerminal(this.manager.task(task.taskId))).catch(()=>{})

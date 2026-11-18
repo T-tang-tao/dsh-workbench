@@ -156,6 +156,8 @@ export interface SuperagentExecutionPort {
   ready(): Promise<void>
   ticketDetail(ticketId: string): LegacySuperagentExecutionSnapshot | undefined
   startTicket(ticketId: string): Promise<LegacySuperagentExecutionSnapshot>
+  retryTicket(ticketId: string, mode: 'new-session' | 'reassign' | 'resume'): Promise<LegacySuperagentExecutionSnapshot>
+  cancelTicket(ticketId: string, reason?: string): Promise<LegacySuperagentExecutionSnapshot>
 }
 
 /** Read-only SuperAgent surface; consumers cannot mutate Ticket, Assignment or Session state. */
