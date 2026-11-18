@@ -32,6 +32,16 @@ export const workProjectLinkSchema = z.object({
   revision: z.number().int().positive(),
 }).strict()
 
+export const workStatusHistoryEntrySchema = z.object({
+  eventId: z.string().uuid(),
+  from: workStatusSchema.nullable(),
+  to: workStatusSchema,
+  reason: z.string().trim().min(1).max(1000),
+  changedBy: z.string().trim().min(1).max(256),
+  changedAt: z.string().min(1),
+  revision: z.number().int().positive(),
+}).strict()
+
 export const workSchema = z.object({
   workId: z.string().uuid(),
   title: z.string().min(1).max(200),
@@ -46,6 +56,8 @@ export const workSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   revision: z.number().int().positive(),
+  /** Append-only state history stored on the Work row for atomic state + audit updates. */
+  statusHistory: z.array(workStatusHistoryEntrySchema).default([]),
   labels: z.array(z.string().min(1).max(50)),
   dueAt: z.string().optional(),
   owner: z.string().min(1).max(256).optional(),
@@ -88,6 +100,13 @@ export const workUpdateSchema = z.object({
   'at least one Work field must be changed',
 )
 
+export const workTransitionSchema = z.object({
+  workId: z.string().uuid(),
+  expectedRevision: z.number().int().positive(),
+  to: workStatusSchema,
+  reason: z.string().trim().min(1).max(1000),
+}).strict()
+
 export const workListSchema = z.object({
   status: workStatusSchema.optional(),
   limit: z.number().int().min(1).max(100).optional(),
@@ -101,6 +120,8 @@ export type WorkRecord = z.infer<typeof workRecordSchema>
 export type WorkCreateRequest = z.infer<typeof workCreateSchema>
 export type WorkUpdateRequest = z.infer<typeof workUpdateSchema>
 export type WorkListRequest = z.infer<typeof workListSchema>
+export type WorkStatusHistoryEntry = z.infer<typeof workStatusHistoryEntrySchema>
+export type WorkTransitionRequest = z.infer<typeof workTransitionSchema>
 export interface WorkCreateResult { work: Work; replayed: boolean }
 
 const transitions: Record<WorkStatus, readonly WorkStatus[]> = {

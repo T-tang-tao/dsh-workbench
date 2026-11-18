@@ -38,6 +38,34 @@ const priorityTones: Record<WorkPriority, Tone> = {
 }
 const statusOptions: WorkStatus[] = ['draft', 'ready', 'in_progress', 'waiting_human', 'blocked', 'completed', 'canceled', 'failed']
 const priorityOptions: WorkPriority[] = ['urgent', 'high', 'normal', 'low']
+const transitionTargets: Record<WorkStatus, readonly WorkStatus[]> = {
+  draft: ['ready', 'canceled'],
+  ready: ['in_progress', 'canceled'],
+  in_progress: ['waiting_human', 'blocked', 'canceled', 'failed'],
+  waiting_human: ['in_progress', 'blocked', 'canceled'],
+  blocked: ['in_progress', 'canceled'],
+  completed: [],
+  canceled: [],
+  failed: ['ready'],
+}
+const transitionLabels: Record<WorkStatus, string> = {
+  draft: '草稿',
+  ready: '待开始',
+  in_progress: '进行中',
+  waiting_human: '待我处理',
+  blocked: '已阻塞',
+  completed: '已完成',
+  canceled: '已取消',
+  failed: '执行失败',
+}
+const transitionActionLabels: Partial<Record<WorkStatus, string>> = {
+  ready: '确认目标并准备',
+  in_progress: '开始 / 恢复推进',
+  waiting_human: '转为待我处理',
+  blocked: '标记阻塞',
+  canceled: '取消 Work',
+  failed: '标记不可恢复失败',
+}
 
 function idempotencyKey(): string {
   const random = globalThis.crypto?.randomUUID?.()
@@ -176,7 +204,20 @@ export function WorkCenter({ api }: { api: WorkbenchRemote }) {
       {detailLoading && !detail && <section className="twb-card"><Loading label="正在读取 Work 详情…" /></section>}
       {detailError && <div className="twb-alert" role="alert"><strong>详情读取失败</strong><span>{detailError}</span><button onClick={() => setDetailReload(value => value + 1)}>重试</button></div>}
       {!detailLoading && !detailError && detail === null && <section className="twb-card"><Empty title="没有找到这个 Work"><p>它可能已被移除，或当前账号无权查看。</p></Empty></section>}
-      {detail && <WorkDetail work={detail} />}
+      {detail && <WorkDetail
+        work={detail}
+        onTransition={async (to, reason) => {
+          const updated = await value(api.transitionWork({
+            workId: detail.workId,
+            expectedRevision: detail.revision,
+            to,
+            reason,
+          }))
+          setDetail(updated)
+          setWorks(current => current.map(work => work.workId === updated.workId ? updated : work))
+          setNotice(`Work 状态已更新为「${statusLabels[updated.status]}」。`)
+        }}
+      />}
     </div>
   }
 
@@ -241,7 +282,27 @@ export function WorkCenter({ api }: { api: WorkbenchRemote }) {
   </div>
 }
 
-function WorkDetail({ work }: { work: Work }) {
+function WorkDetail({ work, onTransition }: { work: Work; onTransition: (to: WorkStatus, reason: string) => Promise<void> }) {
+  const [target, setTarget] = useState<WorkStatus | ''>('')
+  const [reason, setReason] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [transitionError, setTransitionError] = useState('')
+  const actions = transitionTargets[work.status]
+  const submitTransition = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!target || !reason.trim() || saving) return
+    setSaving(true)
+    setTransitionError('')
+    try {
+      await onTransition(target, reason.trim())
+      setTarget('')
+      setReason('')
+    } catch (error) {
+      setTransitionError(errorText(error))
+    } finally {
+      setSaving(false)
+    }
+  }
   return <section className="twb-card twb-work-detail">
     <div className="twb-work-detail-heading">
       <div><div className="twb-work-row-heading"><WorkStatusBadge status={work.status} /><WorkPriorityBadge priority={work.priority} /></div><h2>{work.title}</h2><p>{work.goal}</p></div>
@@ -259,6 +320,30 @@ function WorkDetail({ work }: { work: Work }) {
       {work.dueAt && <div><dt>期望完成</dt><dd>{formatTime(work.dueAt)}</dd></div>}
     </dl>
     {!!work.labels.length && <div className="twb-work-detail-labels"><strong>标签</strong>{work.labels.map(label => <Badge key={label} tone="gray">{label}</Badge>)}</div>}
-    <div className="twb-work-detail-footnote">当前版本只展示 Work 自身数据。计划步骤、执行记录、成果和项目关联将在后续 Backlog 增量中接入。</div>
+    <section className="twb-work-lifecycle">
+      <div className="twb-work-lifecycle-heading"><div><h3>状态操作</h3><p>所有状态变更都必须填写原因，并保留版本记录。</p></div><Badge tone={statusTones[work.status]}>{statusLabels[work.status]}</Badge></div>
+      {actions.length
+        ? <div className="twb-work-transition-actions">{actions.map(next => <button key={next} className={next === 'canceled' || next === 'failed' ? 'twb-danger' : next === 'ready' || next === 'in_progress' ? 'twb-primary' : ''} onClick={() => { setTarget(next); setReason(''); setTransitionError('') }}>{transitionActionLabels[next] || `转为${transitionLabels[next]}`}</button>)}</div>
+        : <p className="twb-work-no-actions">{work.status === 'completed' ? '此 Work 已完成，状态不可再次修改。' : work.status === 'canceled' ? '此 Work 已取消，状态不可再次修改。' : '当前状态没有可执行的状态动作。'}</p>}
+      {work.status === 'in_progress' && <p className="twb-work-gate-note">「标记完成」暂不可用：当前尚未接入 Plan / Step / Artifact / Decision 完成门禁，不能仅凭人工点击或 Agent 回复确认完成。</p>}
+      {target && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !saving) setTarget('') }}>
+        <form className="twb-work-dialog twb-work-transition-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-work-transition-title" onSubmit={submitTransition} onKeyDown={event => { if (event.key === 'Escape' && !saving) setTarget('') }}>
+          <header><div><h2 id="twb-work-transition-title">{transitionActionLabels[target] || `转为${transitionLabels[target]}`}</h2><p>状态变更会写入 Work 历史，不能通过覆盖记录撤销。</p></div><button type="button" aria-label="关闭状态操作" disabled={saving} onClick={() => setTarget('')}><X size={17} /></button></header>
+          <div className="twb-work-transition-change"><span>{statusLabels[work.status]}</span><ArrowRight size={15} /><WorkStatusBadge status={target} /></div>
+          <label className="twb-work-form-field"><span>变更原因 <i>必填</i></span><textarea required minLength={1} maxLength={1000} rows={4} autoFocus value={reason} disabled={saving} placeholder={target === 'blocked' ? '说明阻塞原因，以及需要什么条件才能解除。' : target === 'waiting_human' ? '说明需要你补充的信息或作出的决定。' : target === 'canceled' ? '说明取消原因。' : '说明为什么可以进行这次状态变更。'} onChange={event => setReason(event.target.value)} /></label>
+          {transitionError && <div className="twb-alert" role="alert"><strong>状态变更失败</strong><span>{transitionError}</span><button type="button" onClick={() => setTransitionError('')}>关闭</button></div>}
+          <footer><button type="button" disabled={saving} onClick={() => setTarget('')}>取消</button><button type="submit" className="twb-primary" disabled={saving || !reason.trim()}>{saving ? '正在保存…' : '确认变更'}</button></footer>
+        </form>
+      </div>}
+    </section>
+    <section className="twb-work-history">
+      <div className="twb-work-history-heading"><h3>状态历史</h3><span>{work.statusHistory.length} 条记录</span></div>
+      <ol>{[...work.statusHistory].reverse().map(entry => <li key={entry.eventId}>
+        <div className="twb-work-history-route">{entry.from ? statusLabels[entry.from] : '创建'}<ArrowRight size={13} /><WorkStatusBadge status={entry.to} /></div>
+        <p>{entry.reason}</p>
+        <small>{formatTime(entry.changedAt)} · {entry.changedBy} · v{entry.revision}</small>
+      </li>)}</ol>
+    </section>
+    <div className="twb-work-detail-footnote">Work 状态只由本身生命周期管理，不镜像 Ticket、Session 或测试 Run。完成状态必须通过后续计划与成果门禁。</div>
   </section>
 }
