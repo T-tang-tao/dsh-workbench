@@ -330,6 +330,7 @@ describe('Work Plan / Step persistence and CAS', () => {
       decisionId: approved.decisions[0].decisionId, policyRevision: 4,
     })
     expect(accepted.plan).toMatchObject({ status: 'accepted', revision: 3, version: 1 })
+    expect(accepted.plan.changeHistory.at(-1)).toMatchObject({ changedFields: ['status'], reason: 'Approved', toRevision: 3 })
   })
 
   it('does not allow the UI/Remote caller to mark a Step succeeded without the Run adapter', async () => {

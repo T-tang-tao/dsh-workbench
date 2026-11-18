@@ -87,10 +87,12 @@ describe('TestWorkbench Work Remote methods', () => {
     expect(withStep.steps).toHaveLength(1)
     const editedStep = await host.updatePlanStep({ stepId: withStep.steps[0].stepId, expectedPlanRevision: 3, expectedRevision: 1, title: 'Remote Step edited', reason: 'Clarify remotely' })
     expect(editedStep.steps[0].title).toBe('Remote Step edited')
-    expect((await host.transitionPlanStep({
+    const readyStep = await host.transitionPlanStep({
       stepId: withStep.steps[0].stepId, expectedPlanRevision: 4, expectedRevision: 2,
       to: 'ready', reason: 'Dependencies are clear',
-    })).steps[0].status).toBe('ready')
+    })
+    expect(readyStep.steps[0].status).toBe('ready')
+    expect(readyStep.steps[0].statusHistory.at(-1)).toMatchObject({ from: 'pending', to: 'ready', reason: 'Dependencies are clear', revision: 3 })
     const unlinked = await host.unlinkWorkProject({ workId: created.work.workId, projectId: 'project-alpha', expectedWorkRevision: 4 })
     expect(unlinked.projectLinks).toEqual([])
   })
