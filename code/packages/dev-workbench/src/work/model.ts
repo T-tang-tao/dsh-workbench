@@ -196,14 +196,14 @@ export const planTransitionSchema = z.object({
   runtimeDisposition: z.enum(['continue_active_runs', 'stop_and_replan']).optional(),
 }).strict()
 
-export type PlanStatus = z.infer<typeof planStatusSchema>
+export type WorkPlanStatus = z.infer<typeof planStatusSchema>
 export type PlanDecision = z.infer<typeof planDecisionSchema>
 export type PlanChangeHistoryEntry = z.infer<typeof planChangeHistoryEntrySchema>
 export type Plan = z.infer<typeof planSchema>
 export type PlanCreateRequest = z.infer<typeof planCreateSchema>
 export type PlanTransitionRequest = z.infer<typeof planTransitionSchema>
 
-const planTransitions: Record<PlanStatus, readonly PlanStatus[]> = {
+const planTransitions: Record<WorkPlanStatus, readonly WorkPlanStatus[]> = {
   draft: ['proposed', 'rejected'],
   proposed: ['draft', 'accepted', 'rejected'],
   accepted: ['active', 'superseded'],
@@ -213,11 +213,11 @@ const planTransitions: Record<PlanStatus, readonly PlanStatus[]> = {
   rejected: [],
 }
 
-export function canTransitionPlan(from: PlanStatus, to: PlanStatus): boolean {
+export function canTransitionPlan(from: WorkPlanStatus, to: WorkPlanStatus): boolean {
   return planTransitions[from].includes(to)
 }
 
-export function assertPlanTransition(from: PlanStatus, to: PlanStatus): void {
+export function assertPlanTransition(from: WorkPlanStatus, to: WorkPlanStatus): void {
   if (!canTransitionPlan(from, to)) throw new Error('Invalid Plan state transition: ' + from + ' -> ' + to)
 }
 
@@ -255,7 +255,7 @@ export const stepSchema = z.object({
   acceptanceCriteria: z.array(z.string().trim().min(1).max(1000)).min(1),
   status: stepStatusSchema.default('pending'),
   statusHistory: z.array(stepStatusHistoryEntrySchema).default([]),
-  retryPolicy: stepRetryPolicySchema.default({}),
+  retryPolicy: stepRetryPolicySchema.default({ maxAttempts: 1, retryOn: [] }),
   timeoutSeconds: z.number().int().min(1).max(604800).default(3600),
   authorizationProfile: z.string().trim().min(1).max(128),
   revision: z.number().int().positive(),
