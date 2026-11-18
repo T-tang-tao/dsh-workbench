@@ -206,3 +206,17 @@ it('recovers a timed-out cleanup-failed Task as interrupted while preserving tim
   expect(recovered.task(first.taskId)).toMatchObject({status:'interrupted',timedOut:true})
   await recovered.close()
 })
+
+it('keeps cancellation unconfirmed after Host restart instead of manufacturing cancelled',async()=>{
+  const f=await fixture()
+  const first=await f.tasks.start(request)
+  f.finish({exitCode:0,signal:null});f.release();await f.tasks.wait(first.taskId)
+  const saved=f.store.get(first.taskId)!
+  await f.store.put({...saved,status:'cancelling',cancelRequested:true,finishedAt:''})
+  const recovered=new TaskManager(f.store,()=>f.spawn(),()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}))
+  await recovered.ready
+  expect(recovered.task(first.taskId).status).toBe('interrupted')
+  expect(f.store.get(first.taskId)?.cancelRequested).toBe(true)
+  expect(recovered.task(first.taskId).effectivePass).toBe(false)
+  await recovered.close()
+})
