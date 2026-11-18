@@ -62,6 +62,9 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
       if (['test_engine', 'python_runtime'].includes(acceptedRun.executorType) && (acceptedRun.effectivePass !== true || acceptedRun.archiveComplete !== true)) {
         add('WORK_COMPLETION_TEST_EVIDENCE_REQUIRED', 'Test Step requires a complete Python Runtime report with effectivePass=true', step.stepId)
       }
+      if (['test_engine', 'python_runtime'].includes(acceptedRun.executorType) && !acceptedRun.evidenceRefs.some(item => item.kind === 'test_result')) {
+        add('WORK_COMPLETION_TEST_REPORT_REQUIRED', 'Test Step requires a retained Python Runtime test_result EvidenceRef', step.stepId)
+      }
       if (step.expectedArtifacts.length > 0 && acceptedRun.evidenceRefs.filter(item => artifactEvidenceKinds.has(item.kind)).length < step.expectedArtifacts.length) {
         add('WORK_COMPLETION_ARTIFACT_EVIDENCE_REQUIRED', 'Step declares expected artifacts but its accepted Run has no output/report evidence', step.stepId)
       }
@@ -824,6 +827,9 @@ export class WorkService {
       if (run.status !== 'succeeded') throw new WorkServiceError('WORK_STEP_ACCEPTANCE_RUN_NOT_SUCCEEDED', 'Only a succeeded Run can be accepted')
       if (['test_engine', 'python_runtime'].includes(run.executorType) && (run.archiveComplete !== true || run.effectivePass !== true)) {
         throw new WorkServiceError('WORK_STEP_ACCEPTANCE_TEST_NOT_PASSED', 'Test acceptance requires a complete archived Python Runtime report with effectivePass=true')
+      }
+      if (['test_engine', 'python_runtime'].includes(run.executorType) && !run.evidenceRefs.some(item => item.kind === 'test_result')) {
+        throw new WorkServiceError('WORK_STEP_ACCEPTANCE_TEST_REPORT_REQUIRED', 'Test acceptance requires a retained Python Runtime test_result EvidenceRef')
       }
       if (step.expectedArtifacts.length > 0 && run.evidenceRefs.filter(item => artifactEvidenceKinds.has(item.kind)).length < step.expectedArtifacts.length) {
         throw new WorkServiceError('WORK_STEP_ACCEPTANCE_ARTIFACT_EVIDENCE_REQUIRED', 'Expected artifacts require at least one output, test result, report or review EvidenceRef')
