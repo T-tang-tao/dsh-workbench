@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { TestWorkbench } from '../../src/host/index.ts'
 import { WorkService } from '../../src/work/service.ts'
 import type { WorkRepositoryPort } from '../../src/work/repository.ts'
-import type { WorkRecord, Run } from '../../src/work/model.ts'
+import type { WorkRecord } from '../../src/work/model.ts'
 import type { RunView, TaskView } from '../../src/shared/api.ts'
 
 function setupHost() {
