@@ -68,17 +68,17 @@ describe('Plan version-bound decisions', () => {
   it('accepts only an approved decision for the exact Plan version and revision', () => {
     const plan = makePlan()
     const decision = makeDecision(plan)
-    expect(isPlanDecisionCurrent(plan, decision, 'plan_change')).toBe(true)
-    expect(isPlanDecisionCurrent({ ...plan, revision: 4 }, decision, 'plan_change')).toBe(false)
-    expect(isPlanDecisionCurrent(plan, decision, 'plan_acceptance')).toBe(false)
+    expect(isPlanDecisionCurrent(plan, decision, 'plan_change', 1)).toBe(true)
+    expect(isPlanDecisionCurrent({ ...plan, revision: 4 }, decision, 'plan_change', 1)).toBe(false)
+    expect(isPlanDecisionCurrent(plan, decision, 'plan_acceptance', 1)).toBe(false)
   })
 
   it('rejects expired approvals and requires a separate acceptance decision', () => {
     const plan = makePlan({ status: 'proposed', acceptedAt: undefined, activatedAt: undefined })
     const expired = makeDecision(plan, 'plan_acceptance', { expiresAt: '2026-11-17T00:00:00.000Z' })
-    expect(isPlanDecisionCurrent(plan, expired, 'plan_acceptance', new Date('2026-11-18T00:00:00.000Z'))).toBe(false)
-    expect(() => assertPlanAcceptanceAllowed(plan, makeDecision(plan))).toThrow('PLAN_DECISION_STALE')
-    expect(() => assertPlanAcceptanceAllowed(plan, makeDecision(plan, 'plan_acceptance'))).not.toThrow()
+    expect(isPlanDecisionCurrent(plan, expired, 'plan_acceptance', 1, new Date('2026-11-18T00:00:00.000Z'))).toBe(false)
+    expect(() => assertPlanAcceptanceAllowed(plan, makeDecision(plan), 1)).toThrow('PLAN_DECISION_STALE')
+    expect(() => assertPlanAcceptanceAllowed(plan, makeDecision(plan, 'plan_acceptance'), 1)).not.toThrow()
   })
 })
 
@@ -104,7 +104,7 @@ describe('Plan change and runtime protection', () => {
       reason: 'Change acceptance', changedFields: ['acceptanceCriteria'],
     })).toThrow('PLAN_NEW_VERSION_REQUIRED')
     expect(() => assertPlanChangeAllowed(plan, steps, {
-      planId: plan.planId, expectedRevision: plan.revision, mode: 'new_version',
+      planId: plan.planId, expectedRevision: plan.revision, mode: 'new_version', policyRevision: 1,
       reason: 'Change acceptance', changedFields: ['acceptanceCriteria'],
     })).toThrow('PLAN_DECISION_STALE')
     expect(assertPlanChangeAllowed(plan, steps, {
@@ -120,6 +120,7 @@ describe('Plan change and runtime protection', () => {
       planId: plan.planId,
       expectedRevision: plan.revision,
       mode: 'new_version' as const,
+      policyRevision: 1,
       reason: 'Replan around the new constraint',
       changedFields: ['goalSnapshot'],
     }
