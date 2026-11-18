@@ -31,7 +31,7 @@ const input = (overrides: Partial<WorkCreateRequest> = {}): WorkCreateRequest =>
 })
 
 
-async function setupReadyStep(service: WorkService, retryPolicy?: { maxAttempts: number; retryOn: ('transient_error' | 'timeout' | 'invalid_output' | 'environment_error')[] }) {
+async function setupReadyStep(service: WorkService, retryPolicy?: { maxAttempts: number; retryOn: ('transient_error' | 'timeout' | 'invalid_output' | 'environment_error')[] }, expectedArtifacts: string[] = []) {
   const created = await service.create(input())
   let work = await service.createPlan({
     workId: created.work.workId, expectedWorkRevision: created.work.revision,
@@ -42,7 +42,7 @@ async function setupReadyStep(service: WorkService, retryPolicy?: { maxAttempts:
     workId: work.workId, planId, expectedWorkRevision: work.revision,
     expectedPlanRevision: work.plans[0].revision, title: 'Execute',
     objective: 'Run the assigned execution attempt', order: 1,
-    acceptanceCriteria: ['An execution record exists'], authorizationProfile: 'standard',
+    acceptanceCriteria: ['An execution record exists'], authorizationProfile: 'standard', expectedArtifacts,
     ...(retryPolicy ? { retryPolicy } : {}),
   })
   work = await service.transitionPlan({
@@ -856,4 +856,143 @@ it('returns every Work with active Runs for startup recovery, not only the newes
     { workId: older.work.workId, runs: [{ runId: active.run.runId, status: 'starting' }] },
   ])
   expect((await service.listForRunRecovery()).some(work => work.workId === newer.work.workId)).toBe(false)
+})
+
+describe('WorkService Step acceptance and completion gate', () => {
+  it('accepts a Step against the latest passing Test Run and completes Work only after Plan completion', async () => {
+    const { service } = setup()
+    const ready = await setupReadyStep(service, undefined, ['release-package'])
+    let work = await service.get(ready.work.workId)
+    work = await service.transition({ workId: work!.workId, expectedRevision: work!.revision, to: 'ready', reason: 'Scope confirmed' })
+    work = await service.transition({ workId: work.workId, expectedRevision: work.revision, to: 'in_progress', reason: 'Execution started' })
+    const created = await service.createRun({
+      workId: work.workId, stepId: ready.stepId, expectedWorkRevision: work.revision,
+      idempotencyKey: 'completion-test-run-01', executorType: 'test_engine',
+    })
+    let current = await service.get(work.workId)
+    let run = await service.updateRun({
+      workId: work.workId, runId: created.run.runId, expectedWorkRevision: current!.revision,
+      expectedRevision: created.run.revision, status: 'starting', reason: 'Start test run',
+    })
+    current = await service.get(work.workId)
+    run = await service.updateRun({
+      workId: work.workId, runId: run.runId, expectedWorkRevision: current!.revision,
+      expectedRevision: run.revision, status: 'running', startedAt: '2026-11-18T10:00:00.000Z',
+      reason: 'Test process running',
+    })
+    current = await service.get(work.workId)
+    run = await service.updateRun({
+      workId: work.workId, runId: run.runId, expectedWorkRevision: current!.revision,
+      expectedRevision: run.revision, status: 'succeeded', endedAt: '2026-11-18T10:01:00.000Z',
+      archiveComplete: true, effectivePass: true, exitCode: 0, reason: 'Python report passed',
+    })
+    current = await service.get(work.workId)
+    run = await service.appendRunEvidence({
+      workId: work.workId, runId: run.runId, expectedWorkRevision: current!.revision,
+      expectedRevision: run.revision, evidence: [{
+        evidenceId: '00000000-0000-4000-8000-000000000901',
+        kind: 'output', sourceSystem: 'python_runtime', sourceId: 'python-run-completion-01',
+        locator: 'reports/release-package.zip', title: 'Release package', createdAt: '2026-11-18T10:01:00.000Z',
+      }],
+    })
+    current = await service.get(work.workId)
+    const accepted = await service.acceptStep({
+      workId: work.workId, planId: ready.planId, stepId: ready.stepId, runId: run.runId,
+      expectedWorkRevision: current!.revision, expectedPlanRevision: current!.plans[0].revision,
+      expectedRevision: current!.steps[0].revision, reason: 'Reviewed output and verified acceptance criteria',
+    }, 'reviewer')
+    expect(accepted.steps[0]).toMatchObject({
+      status: 'succeeded', acceptedRunId: run.runId, acceptedBy: 'reviewer',
+      acceptanceReason: 'Reviewed output and verified acceptance criteria',
+    })
+    let plan = await service.transitionPlan({
+      workId: accepted.workId, planId: ready.planId, expectedWorkRevision: accepted.revision,
+      expectedRevision: accepted.plans[0].revision, to: 'completed', reason: 'All Steps accepted',
+    })
+    const gate = await service.getCompletionGate(work.workId)
+    expect(gate).toMatchObject({ canComplete: true, blockers: [] })
+    const completed = await service.transition({
+      workId: plan.workId, expectedRevision: plan.revision, to: 'completed',
+      reason: 'All required work and evidence accepted',
+    })
+    expect(completed.status).toBe('completed')
+  })
+
+  it('rejects Agent success without report/eval/review evidence and does not trust Session success alone', async () => {
+    const { service } = setup()
+    const ready = await setupReadyStep(service)
+    let work = await service.get(ready.work.workId)
+    const created = await service.createRun({
+      workId: work!.workId, stepId: ready.stepId, expectedWorkRevision: work!.revision,
+      idempotencyKey: 'completion-agent-run-01', executorType: 'agent',
+    })
+    let run = await service.updateRun({
+      workId: work!.workId, runId: created.run.runId, expectedWorkRevision: work!.revision,
+      expectedRevision: created.run.revision, status: 'starting', reason: 'Agent started',
+    })
+    work = await service.get(ready.work.workId)
+    run = await service.updateRun({
+      workId: work!.workId, runId: run.runId, expectedWorkRevision: work!.revision,
+      expectedRevision: run.revision, status: 'running', startedAt: '2026-11-18T11:00:00.000Z',
+      reason: 'Agent running',
+    })
+    work = await service.get(ready.work.workId)
+    run = await service.updateRun({
+      workId: work!.workId, runId: run.runId, expectedWorkRevision: work!.revision,
+      expectedRevision: run.revision, status: 'succeeded', endedAt: '2026-11-18T11:01:00.000Z',
+      reason: 'Session completed',
+    })
+    work = await service.get(ready.work.workId)
+    await expect(service.acceptStep({
+      workId: work!.workId, planId: ready.planId, stepId: ready.stepId, runId: run.runId,
+      expectedWorkRevision: work!.revision, expectedPlanRevision: work!.plans[0].revision,
+      expectedRevision: work!.steps[0].revision, reason: 'Attempt to accept without evidence',
+    }, 'reviewer')).rejects.toMatchObject({ code: 'WORK_STEP_ACCEPTANCE_AGENT_EVIDENCE_REQUIRED' })
+  })
+
+  it('does not allow a failed Test Run to be accepted even when the process exited successfully', async () => {
+    const { service } = setup()
+    const ready = await setupReadyStep(service)
+    let work = await service.get(ready.work.workId)
+    const created = await service.createRun({
+      workId: work!.workId, stepId: ready.stepId, expectedWorkRevision: work!.revision,
+      idempotencyKey: 'completion-failed-test-run-01', executorType: 'test_engine',
+    })
+    let run = await service.updateRun({
+      workId: work!.workId, runId: created.run.runId, expectedWorkRevision: work!.revision,
+      expectedRevision: created.run.revision, status: 'starting', reason: 'Start',
+    })
+    work = await service.get(ready.work.workId)
+    run = await service.updateRun({
+      workId: work!.workId, runId: run.runId, expectedWorkRevision: work!.revision,
+      expectedRevision: run.revision, status: 'running', startedAt: '2026-11-18T12:00:00.000Z',
+      reason: 'Running',
+    })
+    work = await service.get(ready.work.workId)
+    run = await service.updateRun({
+      workId: work!.workId, runId: run.runId, expectedWorkRevision: work!.revision,
+      expectedRevision: run.revision, status: 'succeeded', endedAt: '2026-11-18T12:01:00.000Z',
+      archiveComplete: true, effectivePass: false, exitCode: 0, reason: 'Python report failed',
+    })
+    work = await service.get(ready.work.workId)
+    await expect(service.acceptStep({
+      workId: work!.workId, planId: ready.planId, stepId: ready.stepId, runId: run.runId,
+      expectedWorkRevision: work!.revision, expectedPlanRevision: work!.plans[0].revision,
+      expectedRevision: work!.steps[0].revision, reason: 'Attempt to accept failed test',
+    }, 'reviewer')).rejects.toMatchObject({ code: 'WORK_STEP_ACCEPTANCE_TEST_NOT_PASSED' })
+  })
+
+  it('reports blockers instead of allowing Work completion with an unfinished Step', async () => {
+    const { service } = setup()
+    const ready = await setupReadyStep(service)
+    let work = await service.get(ready.work.workId)
+    work = await service.transition({ workId: work!.workId, expectedRevision: work!.revision, to: 'ready', reason: 'Scope confirmed' })
+    work = await service.transition({ workId: work.workId, expectedRevision: work.revision, to: 'in_progress', reason: 'Execution started' })
+    const gate = await service.getCompletionGate(work.workId)
+    expect(gate.canComplete).toBe(false)
+    expect(gate.blockers.map(item => item.code)).toContain('WORK_COMPLETION_PLAN_INCOMPLETE')
+    await expect(service.transition({
+      workId: work.workId, expectedRevision: work.revision, to: 'completed', reason: 'Try to bypass gate',
+    })).rejects.toMatchObject({ code: 'WORK_COMPLETION_GATE_REQUIRED' })
+  })
 })
