@@ -407,12 +407,15 @@ describe('WorkService Plan runtime change governance', () => {
     work = await service.transitionPlan({ workId: work.workId, planId, expectedWorkRevision: work.revision, expectedRevision: 3, to: 'accepted', reason: 'Accept' })
     work = await service.transitionPlan({ workId: work.workId, planId, expectedWorkRevision: work.revision, expectedRevision: 4, to: 'active', reason: 'Activate' })
     const activeStep = { ...work.steps[0], status: 'running' as const, revision: 2 }
+    const activePlan = { ...work.plans[0], revision: work.plans[0].revision + 1 }
+    const stored = records.get(work.workId)!
     work = {
       ...work,
+      plans: [activePlan],
       steps: [activeStep],
       revision: work.revision + 1,
     }
-    records.set(work.workId, structuredClone(work as WorkRecord))
+    records.set(work.workId, structuredClone({ ...stored, plans: [activePlan], steps: [activeStep], revision: work.revision }))
     await expect(service.transitionPlan({
       workId: work.workId, planId, expectedWorkRevision: work.revision,
       expectedRevision: work.plans[0].revision, to: 'superseded', reason: 'Replace active plan',
