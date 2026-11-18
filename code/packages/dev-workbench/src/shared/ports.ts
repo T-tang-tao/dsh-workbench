@@ -1,5 +1,6 @@
 /** Internal port types shared by TestWorkbench and SuperAgent inside one plugin. */
 import type { ProjectOption } from '../superagent/shared/api.ts'
+import type { ProjectContextRequest, ProjectContextView } from './api.ts'
 
 export interface WorkbenchProject {
   id: string
@@ -43,6 +44,7 @@ export interface WorkbenchPort {
   state?(): Promise<{ workspaceRoot?: string; defaultProjectId?: string }>
   project(projectId: string): Promise<WorkbenchProject | undefined>
   assets(projectId: string): Promise<WorkbenchAsset | undefined>
+  context?(request: ProjectContextRequest): Promise<ProjectContextView | undefined>
   run(taskId: string): Promise<WorkbenchRun | undefined>
 }
 
@@ -55,11 +57,12 @@ export interface RawWorkbench {
   history?(projectId?: string, signal?: AbortSignal): Promise<Record<string, unknown>[] | undefined>
 }
 
-/** Placeholder ports for modules planned after this merge (Context Center, Quality). */
+/** Read-only project context port shared by TestWorkbench and SuperAgent. */
 export interface ContextCenterPort {
-  context(projectId: string): Promise<unknown>
+  context(request: ProjectContextRequest): Promise<ProjectContextView>
 }
 
+/** Placeholder read-only quality port for the later Quality phase. */
 export interface QualityPort {
   quality(projectId: string): Promise<unknown>
 }

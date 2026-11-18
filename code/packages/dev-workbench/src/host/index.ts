@@ -11,7 +11,7 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import type { LedgerWriteResult } from '../shared/api.js'
+import type { LedgerWriteResult, ProjectContextRequest, ProjectContextView } from '../shared/api.js'
 import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, IssuesSettingsWrite, IssuesSyncView, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.ts'
 import type { ModuleCreate, RequirementCreate, RequirementUpdate, EntityPatch, WritePreviewRequest, EntityValidationRequest, EntityWriteResult, WritePreviewResult } from '../shared/api.ts'
@@ -32,13 +32,14 @@ import { registerPresetTools, registerTools } from './tools.ts'
 import { QueryCache } from './query-cache.ts'
 import { projectFingerprint } from './fingerprint.ts'
 import { ProjectOperations, workspaceIdentity } from './project-operations.ts'
+import { ProjectContextService } from '../context/project-context-service.ts'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.ts'
 export type * from '../shared/api.ts'
 import { apply as applySuperagent } from '../superagent/host/index.ts'
 import type { SuperagentConfig } from '../superagent/host/config.ts'
 import { DEFAULT_CONFIG as SA_DEFAULT_CONFIG } from '../superagent/host/config.ts'
 import { internalRegistry } from '../shared/registry.ts'
-import type { RawSuperagent, RawWorkbench, SuperagentExecutionPort, LegacySuperagentExecutionSnapshot } from '../shared/ports.ts'
+import type { ContextCenterPort, RawSuperagent, RawWorkbench, SuperagentExecutionPort, LegacySuperagentExecutionSnapshot } from '../shared/ports.ts'
 
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
@@ -137,6 +138,7 @@ export class TestWorkbench extends TypertRemoteService {
       history: (projectId, s = signal()) => this.history(projectId ?? '', s) as unknown as Promise<Record<string, unknown>[] | undefined>,
     }
     internalRegistry.provide<RawWorkbench>('workbench', rawWorkbench)
+    internalRegistry.provide<ContextCenterPort>('context-center', { context: request => this.projectContext(request, signal()) })
     // 预设作用域挂工具时复用宿主同一份服务，不新建 storage domain。
     internalRegistry.provide<TestWorkbench>('testWorkbench-service', this)
     // 首次初始化在后台启动；失败时丢弃缓存的 Promise，等下一次请求重新初始化（见 ready()）。
@@ -1035,6 +1037,20 @@ export class TestWorkbench extends TypertRemoteService {
     if(!target)return {command:target,ok:false,resolved:'',error:'Python 解释器不能为空：请填写已安装的解释器（例如 python）或它的完整路径。'}
     try{return {command:target,ok:true,resolved:await this.ctx.subprocess.resolveExecutable(target),error:''}}
     catch{return {command:target,ok:false,resolved:'',error:`Python 解释器不可用：找不到可执行命令「${target}」；请填写已安装的解释器（例如 python）或它的完整路径。`}}
+  }
+  @Remote('projectContext')
+  async projectContext(request:ProjectContextRequest,signal:AbortSignal):Promise<ProjectContextView>{
+    const config=this.snapshot()
+    const assertCurrent=()=>{if(config.workspaceRoot.trim())this.validateWorkspace(config.workspaceRoot);else if(this.snapshot().workspaceRoot.trim())throw new Error('工作区已切换，请刷新项目列表后重试（workspace changed）。')}
+    const service=new ProjectContextService({
+      workspace:async childSignal=>{assertCurrent();const result=await this.workspace(childSignal);assertCurrent();return result},
+      project:async(projectId,childSignal)=>{assertCurrent();const result=await this.query<ProjectView>('project',['--project',projectId],childSignal,config);assertCurrent();return result},
+      assets:async(projectId,childSignal)=>{assertCurrent();const result=await this.query<AssetView>('assets',['--project',projectId],childSignal,config);assertCurrent();return result},
+      documents:async(projectId,childSignal)=>{assertCurrent();const result=await this.query<DocumentList>('documents',['--project',projectId],childSignal,config);assertCurrent();return result},
+      document:async(projectId,path,childSignal)=>{assertCurrent();const result=await this.query<DocumentContent>('document',['--project',projectId,'--input'],childSignal,config,{projectId,path});assertCurrent();return result},
+      assertCurrent,
+    })
+    return service.read(request,signal)
   }
   @Remote('project')
   async project(projectId:string,signal:AbortSignal):Promise<ProjectView>{return (await this.cachedQuery<ProjectView>('project',['--project',projectId],projectId,signal)).value}
