@@ -42,6 +42,10 @@ import type { RawWorkbench } from '../shared/ports.ts'
 
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
+import { workDomain } from '../work/model.ts'
+import type { Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkUpdateRequest } from '../shared/api.ts'
+import { WorkRepository } from '../work/repository.ts'
+import { WorkService } from '../work/service.ts'
 
 /** 默认资产目录跟随当前用户（Windows 读 USERPROFILE），不再依赖 DSH 进程的启动目录。 */
 export function defaultWorkspaceRoot(): string {
@@ -95,6 +99,8 @@ export class TestWorkbench extends TypertRemoteService {
   private workflowDomain?:Domain<typeof feedbackWorkflowDomain>
   private workflows!:FeedbackWorkflows
   private issuesDomain?:Domain<typeof issuesSettingsDomain>
+  private workStorageDomain?:Domain<typeof workDomain>
+  private workService?:WorkService
   private issues?:IssuesSettingsManager
   /** 同一项目的同步互斥：并发请求共享同一个 Promise，不重复调用 gh、不重复写台账。 */
   private readonly issueSyncs=new Map<string,Promise<IssuesSyncView>>()
@@ -226,6 +232,8 @@ export class TestWorkbench extends TypertRemoteService {
     const workflowTable=this.workflowDomain.table('workflows')
     this.workflows=new FeedbackWorkflows({entries:()=>workflowTable.entries(),put:(key,value)=>workflowTable.put(key,value)})
     this.issuesDomain=await this.ctx.storageDomain.open(issuesSettingsDomain)
+    this.workStorageDomain=await this.ctx.storageDomain.open(workDomain)
+    this.workService=new WorkService(new WorkRepository(this.workStorageDomain))
     const issueTable=this.issuesDomain.table('settings')
     this.issues=new IssuesSettingsManager({entries:()=>issueTable.entries(),put:(key,value)=>issueTable.put(key,value)})
     const table=this.domain.table('tasks')
@@ -265,6 +273,7 @@ export class TestWorkbench extends TypertRemoteService {
     const results=await Promise.allSettled(shutdowns)
     const errors=results.flatMap(result=>result.status==='rejected'?[result.reason]:[])
     if(errors.length)throw new AggregateError(errors,'Workbench shutdown incomplete')
+    await this.workStorageDomain?.close()
     await this.workflowDomain?.close()
     await this.issuesDomain?.close()
     await this.domain?.close()
@@ -520,6 +529,23 @@ export class TestWorkbench extends TypertRemoteService {
   async reviewFunctionalCases(request:FunctionalReviewRequest):Promise<AssetView>{return this.payload('functional-review',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('engines')
   async engines(signal:AbortSignal):Promise<EngineCapability[]>{return this.query('engines',[],signal)}
+  @Remote('createWork')
+  async createWork(request:WorkCreateRequest):Promise<WorkCreateResult>{
+    try{await this.ready();return await this.workService!.create(request)}catch(error){throw errorOf(error)}
+  }
+  @Remote('getWork')
+  async getWork(workId:string):Promise<Work|null>{
+    try{await this.ready();return await this.workService!.get(workId)}catch(error){throw errorOf(error)}
+  }
+  @Remote('listWorks')
+  async listWorks(request:WorkListRequest):Promise<Work[]>{
+    try{await this.ready();return await this.workService!.list(request)}catch(error){throw errorOf(error)}
+  }
+  @Remote('updateWork')
+  async updateWork(request:WorkUpdateRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.update(request)}catch(error){throw errorOf(error)}
+  }
+
   /** 用户主动开户：清单缺失时创建空清单；纯读取（workspace）仍按原口径报缺失。 */
   @Remote('initializeWorkspace')
   async initializeWorkspace(signal:AbortSignal):Promise<WorkspaceView>{return this.query('init-workspace',[],signal)}
