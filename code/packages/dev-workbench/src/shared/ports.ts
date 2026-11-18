@@ -153,6 +153,7 @@ export interface LegacySuperagentExecutionSnapshot {
 
 /** Narrow command/query boundary for Work's explicit SuperAgent execution hand-off. */
 export interface SuperagentExecutionPort {
+  ready(): Promise<void>
   ticketDetail(ticketId: string): LegacySuperagentExecutionSnapshot | undefined
   startTicket(ticketId: string): Promise<LegacySuperagentExecutionSnapshot>
 }
