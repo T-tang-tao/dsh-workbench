@@ -211,7 +211,7 @@ export function WorkCenter({ api }: { api: WorkbenchRemote }) {
             {hasFilters && <button onClick={() => { setQuery(''); setStatusFilter(''); setPriorityFilter('') }}>清除筛选条件</button>}
           </Empty>
         : <div className="twb-work-list" role="list" aria-label="Work 列表">
-            {visibleWorks.map(work => <button key={work.workId} className="twb-work-row" role="listitem" onClick={() => setSelectedId(work.workId)} aria-label={`打开 Work：${work.title}`}>
+            {visibleWorks.map(work => <div key={work.workId} role="listitem"><button className="twb-work-row" onClick={() => setSelectedId(work.workId)} aria-label={`打开 Work：${work.title}`}>
               <span className="twb-work-row-main">
                 <span className="twb-work-row-heading"><strong>{work.title}</strong><WorkStatusBadge status={work.status} /><WorkPriorityBadge priority={work.priority} /></span>
                 <span className="twb-work-row-goal">{work.goal}</span>
@@ -222,7 +222,7 @@ export function WorkCenter({ api }: { api: WorkbenchRemote }) {
                 </span>
               </span>
               <span className="twb-work-row-end"><small>{work.workId.slice(0, 8)}</small><ArrowRight size={16} /></span>
-            </button>)}
+            </button></div>)}
           </div>}
       {loaded && <div className="twb-work-list-footer">显示 {visibleWorks.length} / {works.length} 项（最多读取最近 100 项）</div>}
     </section>
