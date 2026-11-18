@@ -345,6 +345,12 @@ describe('WorkService Plan / Step persistence', () => {
     })
     expect(next.plans).toHaveLength(2)
     expect(next.plans[1]).toMatchObject({ version: 2, supersedesPlanId: work.plans[0].planId, status: 'draft' })
+    expect(next.plans[1].changeHistory).toMatchObject([{
+      mode: 'new_version',
+      fromPlanId: work.plans[0].planId,
+      toVersion: 2,
+      decisionId: work.planDecisions[work.planDecisions.length - 1].decisionId,
+    }])
   })
 
   it('rejects stale Work revisions and Steps whose dependencies are not complete', async () => {
@@ -377,5 +383,52 @@ describe('WorkService Plan / Step persistence', () => {
       expectedWorkRevision: work.revision, expectedPlanRevision: work.plans[0].revision,
       expectedRevision: work.steps[1].revision, to: 'ready', reason: 'Try to start too early',
     })).rejects.toMatchObject({ code: 'WORK_STEP_DEPENDENCIES_UNMET' })
+  })
+})
+
+
+describe('WorkService Plan runtime change governance', () => {
+  it('requires runtime disposition for active Steps and carries it into successor history', async () => {
+    const { service, records } = setup()
+    const created = await service.create(input())
+    let work = await service.createPlan({
+      workId: created.work.workId,
+      expectedWorkRevision: 1,
+      goalSnapshot: 'A plan with an active run',
+      acceptanceCriteria: ['The work is delivered'],
+    })
+    const planId = work.plans[0].planId
+    work = await service.createStep({
+      workId: work.workId, planId, expectedWorkRevision: work.revision, expectedPlanRevision: 1,
+      title: 'Running step', objective: 'Execute work', order: 1,
+      acceptanceCriteria: ['Execution is recorded'], authorizationProfile: 'standard',
+    })
+    work = await service.transitionPlan({ workId: work.workId, planId, expectedWorkRevision: work.revision, expectedRevision: 2, to: 'proposed', reason: 'Review' })
+    work = await service.transitionPlan({ workId: work.workId, planId, expectedWorkRevision: work.revision, expectedRevision: 3, to: 'accepted', reason: 'Accept' })
+    work = await service.transitionPlan({ workId: work.workId, planId, expectedWorkRevision: work.revision, expectedRevision: 4, to: 'active', reason: 'Activate' })
+    const activeStep = { ...work.steps[0], status: 'running' as const, revision: 2 }
+    work = {
+      ...work,
+      steps: [activeStep],
+      revision: work.revision + 1,
+    }
+    records.set(work.workId, structuredClone(work as WorkRecord))
+    await expect(service.transitionPlan({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision, to: 'superseded', reason: 'Replace active plan',
+    })).rejects.toMatchObject({ code: 'WORK_PLAN_RUNTIME_DISPOSITION_REQUIRED' })
+    work = await service.transitionPlan({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision, to: 'superseded', reason: 'Replace active plan',
+      runtimeDisposition: 'continue_active_runs',
+    })
+    const next = await service.createPlan({
+      workId: work.workId, expectedWorkRevision: work.revision,
+      goalSnapshot: 'Successor plan', acceptanceCriteria: ['New version delivered'],
+    })
+    expect(next.plans[1].changeHistory[0]).toMatchObject({
+      affectedStepIds: [activeStep.stepId],
+      runtimeDisposition: 'continue_active_runs',
+    })
   })
 })
