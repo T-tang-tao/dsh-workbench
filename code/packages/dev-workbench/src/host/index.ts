@@ -788,7 +788,7 @@ export class TestWorkbench extends TypertRemoteService {
       if (existingTask) return await this.syncWorkbenchRun(created.run, existingTask, await this.pythonRunForTask(existingTask))
       if (created.replayed && created.run.status !== 'queued') return created.run
       try {
-        const task = await this.start({ ...input.testRequest, workRunId: created.run.runId })
+        const task = await this.startTask(input.testRequest, created.run.runId)
         return await this.syncWorkbenchRun(created.run, task, await this.pythonRunForTask(task))
       } catch (error) {
         const recovered = this.manager!.taskForWorkRun(created.run.runId)
@@ -1194,8 +1194,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('preview')
   async preview(request:RunRequest):Promise<CommandView>{try{const config=this.snapshot();config.pythonExecutable=await this.ctx.subprocess.resolveExecutable(config.pythonExecutable);return runCommand(config,request,`run-${randomUUID()}`)}catch(error){throw errorOf(error)}}
-  @Remote('start')
-  async start(request:RunRequest):Promise<TaskView>{
+  private async startTask(request: RunRequest, workRunId?: string): Promise<TaskView> {
     await this.ready()
     try {
       if(this.closing)throw new Error('Workbench is stopping')
@@ -1211,12 +1210,17 @@ export class TestWorkbench extends TypertRemoteService {
           if(originalEnv!==request.env)throw new Error(`失败重跑必须使用原环境 ${originalEnv}，请重新准备重跑。`)
         }
         if(!project.environments.some(env=>env.id===originalEnv))throw new Error(`原环境已不存在：${originalEnv}。请重新创建环境或选择新的测试范围。`)
-        return this.manager.start(request,config)
+        return this.manager.start(request,config,workRunId)
       },'execution')
       this.invalidate(this.cacheScope({...this.snapshot(),workspaceRoot:task.workspaceRoot},task.projectId))
       void this.manager.wait(task.taskId).then(()=>this.observeTerminal(this.manager.task(task.taskId))).catch(()=>{})
       return task
     }catch(error){throw errorOf(error)}
+  }
+
+  @Remote('start')
+  async start(request:RunRequest):Promise<TaskView>{
+    return this.startTask(request)
   }
   @Remote('stop')
   async stop(taskId:string):Promise<TaskView>{await this.ready();try{return this.observeTerminal(await this.manager.stop(taskId))}catch(error){throw errorOf(error)}}
