@@ -39,6 +39,15 @@ const priorityTones: Record<WorkPriority, Tone> = {
 }
 const statusOptions: WorkStatus[] = ['draft', 'ready', 'in_progress', 'waiting_human', 'blocked', 'completed', 'canceled', 'failed']
 const priorityOptions: WorkPriority[] = ['urgent', 'high', 'normal', 'low']
+const planStatusLabels: Record<PlanAggregate['plan']['status'], string> = {
+  draft: '草稿', proposed: '待审核', accepted: '已接受', active: '进行中',
+  completed: '已完成', superseded: '已被新版本替代', rejected: '已拒绝',
+}
+const stepStatusLabels: Record<PlanAggregate['steps'][number]['status'], string> = {
+  pending: '待处理', ready: '可开始', assigned: '已分配', running: '执行中',
+  waiting_human: '待人工处理', reviewing: '审核中', succeeded: '已成功',
+  failed: '失败', blocked: '已阻塞', canceled: '已取消', skipped: '已跳过',
+}
 const transitionTargets: Record<WorkStatus, readonly WorkStatus[]> = {
   draft: ['ready', 'canceled'],
   ready: ['in_progress', 'canceled'],
@@ -302,7 +311,7 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
   const [planCreating, setPlanCreating] = useState(false)
   const [planBusy, setPlanBusy] = useState('')
   const [planError, setPlanError] = useState('')
-  const [stepDrafts, setStepDrafts] = useState<Record<string, { title: string; objective: string; acceptance: string }>>({})
+  const [stepDrafts, setStepDrafts] = useState<Record<string, { title: string; objective: string; acceptance: string; dependsOn: string[] }>>({})
   const [policyRevisions, setPolicyRevisions] = useState<Record<string, string>>({})
   const refreshPlans = async () => {
     setPlansLoading(true)
@@ -364,12 +373,13 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
         title: draft.title.trim(),
         objective: draft.objective.trim(),
         order: aggregate.steps.length + 1,
+        dependsOn: draft.dependsOn,
         acceptanceCriteria: draft.acceptance.split("\n").map(item => item.trim()).filter(Boolean),
         authorizationProfile: 'workspace-write',
         reason: '补充 Plan Step',
       }))
       updateAggregate(result)
-      setStepDrafts(current => ({ ...current, [aggregate.plan.planId]: { title: '', objective: '', acceptance: '' } }))
+      setStepDrafts(current => ({ ...current, [aggregate.plan.planId]: { title: '', objective: '', acceptance: '', dependsOn: [] } }))
     } catch (error) { setPlanError(errorText(error)) }
     finally { setPlanBusy('') }
   }
@@ -520,9 +530,9 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
         const approvedDecision = aggregate.decisions.find(item => item.status === 'approved' && item.decisionType === 'plan_acceptance' && item.planVersion === plan.version && item.targetRevision === plan.revision)
         const pendingDecision = aggregate.decisions.find(item => item.status === 'pending' && ['plan_acceptance', 'plan_change'].includes(item.decisionType) && item.planVersion === plan.version && item.targetRevision === plan.revision)
         const approvedChangeDecision = aggregate.decisions.find(item => item.status === 'approved' && item.decisionType === 'plan_change' && item.planVersion === plan.version && item.targetRevision === plan.revision)
-        const draft = stepDrafts[plan.planId] ?? { title: '', objective: '', acceptance: '' }
+        const draft = stepDrafts[plan.planId] ?? { title: '', objective: '', acceptance: '', dependsOn: [] }
         return <article className="twb-object" key={plan.planId}>
-          <div className="twb-object-heading"><strong>Plan v{plan.version}</strong><div className="twb-flags"><Badge tone={plan.status === 'active' ? 'blue' : plan.status === 'completed' ? 'green' : 'gray'}>{plan.status}</Badge><Badge tone="gray">修订 {plan.revision}</Badge></div></div>
+          <div className="twb-object-heading"><strong>Plan v{plan.version}</strong><div className="twb-flags"><Badge tone={plan.status === 'active' ? 'blue' : plan.status === 'completed' ? 'green' : 'gray'}>{planStatusLabels[plan.status]}</Badge><Badge tone="gray">修订 {plan.revision}</Badge></div></div>
           <p>{plan.goalSnapshot}</p>
           <div className="twb-work-transition-actions">
             {plan.status === 'draft' && <button disabled={busy} onClick={() => { void transitionPlan(aggregate, 'proposed') }}>提交审核</button>}
@@ -541,7 +551,7 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
           {aggregate.steps.length ? <div className="twb-object-list">{aggregate.steps.slice().sort((a, b) => a.order - b.order).map(step => {
             const depsReady = step.dependsOn.every(id => aggregate.steps.some(item => item.stepId === id && ['succeeded', 'skipped'].includes(item.status)))
             return <div className="twb-object" key={step.stepId}>
-              <div className="twb-object-heading"><strong>{step.order}. {step.title}</strong><div className="twb-flags"><Badge tone={step.status === 'succeeded' ? 'green' : step.status === 'blocked' ? 'red' : 'gray'}>{step.status}</Badge><Badge tone="gray">r{step.revision}</Badge></div></div>
+              <div className="twb-object-heading"><strong>{step.order}. {step.title}</strong><div className="twb-flags"><Badge tone={step.status === 'succeeded' ? 'green' : step.status === 'blocked' ? 'red' : 'gray'}>{stepStatusLabels[step.status]}</Badge><Badge tone="gray">r{step.revision}</Badge></div></div>
               <p>{step.objective}</p>
               {step.dependsOn.length > 0 && <p className="twb-muted">依赖：{step.dependsOn.map(id => aggregate.steps.find(item => item.stepId === id)?.title ?? id).join('、')}</p>}
               <p className="twb-muted">验收：{step.acceptanceCriteria.join('；')} · 权限：{step.authorizationProfile}</p>
@@ -553,6 +563,7 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
             <label className="twb-work-form-field"><span>步骤名称</span><input value={draft.title} onChange={event => setStepDrafts(current => ({ ...current, [plan.planId]: { ...draft, title: event.target.value } }))} required /></label>
             <label className="twb-work-form-field"><span>步骤目标</span><textarea rows={2} value={draft.objective} onChange={event => setStepDrafts(current => ({ ...current, [plan.planId]: { ...draft, objective: event.target.value } }))} required /></label>
             <label className="twb-work-form-field"><span>步骤验收条件（每行一条）</span><textarea rows={2} value={draft.acceptance} onChange={event => setStepDrafts(current => ({ ...current, [plan.planId]: { ...draft, acceptance: event.target.value } }))} required /></label>
+            {aggregate.steps.length > 0 && <label className="twb-work-form-field"><span>前置依赖（可多选）</span><select multiple value={draft.dependsOn} onChange={event => setStepDrafts(current => ({ ...current, [plan.planId]: { ...draft, dependsOn: Array.from(event.target.selectedOptions, option => option.value) } }))}>{aggregate.steps.map(item => <option key={item.stepId} value={item.stepId}>{item.order}. {item.title}</option>)}</select></label>}
             <button type="submit" disabled={busy || !draft.title.trim() || !draft.objective.trim() || !draft.acceptance.trim()}>{busy ? '保存中…' : '添加步骤'}</button>
           </form>}
         </article>
