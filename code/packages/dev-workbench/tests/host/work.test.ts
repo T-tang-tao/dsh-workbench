@@ -100,26 +100,27 @@ describe('TestWorkbench Work Remote methods', () => {
       expectedWorkRevision: runWork.revision, expectedPlanRevision: runWork.plans[0].revision,
       expectedRevision: runWork.steps[0].revision, to: 'ready', reason: 'Ready for execution',
     })
-    const run = await host.createWorkRun({
+    const agentRun = await host.createWorkRun({
       workId: runWork.workId, expectedWorkRevision: runWork.revision,
       idempotencyKey: 'host-run-0001', stepId: runWork.steps[0].stepId,
       executorType: 'agent', ticketId: 'ticket-host', assignmentId: 'assignment-host',
       sessionId: 'session-host',
     })
-    expect(run.run).toMatchObject({ ticketId: 'ticket-host', assignmentId: 'assignment-host', sessionId: 'session-host' })
+    expect(agentRun.run).toMatchObject({ ticketId: 'ticket-host', assignmentId: 'assignment-host', sessionId: 'session-host' })
     expect(await host.listWorkRuns(runWork.workId, runWork.steps[0].stepId)).toHaveLength(1)
-    expect(await host.getWorkRun(runWork.workId, run.run.runId)).toMatchObject({ runId: run.run.runId })
+    expect(await host.getWorkRun(runWork.workId, agentRun.run.runId)).toMatchObject({ runId: agentRun.run.runId })
 
     expect(await host.listWorkPlans(stepWork.workId)).toMatchObject([{ planId: planWork.plans[0].planId, version: 1 }])
     expect(await host.listWorkSteps(stepWork.workId, planWork.plans[0].planId)).toMatchObject([{ stepId: stepWork.steps[0].stepId, title: 'Host step' }])
-    const run = await host.createWorkRun({
+    const latestWork = await host.getWork(stepWork.workId)
+    const taskRun = await host.createWorkRun({
       workId: stepWork.workId,
-      expectedWorkRevision: stepWork.revision,
+      expectedWorkRevision: latestWork!.revision,
       idempotencyKey: 'host-run-create-001',
       executorType: 'workbench_task',
       taskId: 'task-host-1',
     })
-    expect(run.run).toMatchObject({ status: 'queued', taskId: 'task-host-1' })
-    expect(await host.listWorkRuns(stepWork.workId)).toHaveLength(1)
+    expect(taskRun.run).toMatchObject({ status: 'queued', taskId: 'task-host-1' })
+    expect(await host.listWorkRuns(stepWork.workId)).toHaveLength(2)
   })
 })
