@@ -183,7 +183,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
                     {(() => {
                       const query = (logQueries[run.runId] ?? '').trim().toLocaleLowerCase()
                       const errorOnly = logErrorOnly.includes(run.runId)
-                      const lines = logViews[run.runId].text.split(/\\r?\\n/)
+                      const lines = logViews[run.runId].text.split(/\r?\n/)
                       const matches = lines.map((line, index) => ({ line, index })).filter(item =>
                         (!query || item.line.toLocaleLowerCase().includes(query)) &&
                         (!errorOnly || /error|fail|exception|traceback|fatal|错误|失败|异常/i.test(item.line)))
