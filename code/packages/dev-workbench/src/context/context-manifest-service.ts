@@ -342,9 +342,10 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
   const state = missingRequired.length || blockedReasons.length ? 'blocked'
     : staleFound && staleBehavior === 'confirm' ? 'requires_confirmation'
     : 'ready'
+  const ticketId = ticketSnapshot?.ticket.ticketId ?? run.ticketId
   return contextManifestSchema.parse({
     contextId: randomUUID(), workId: work.workId, stepId: step.stepId, runId: run.runId,
-    ...((ticketSnapshot?.ticket.ticketId ?? run.ticketId) ? { ticketId: ticketSnapshot?.ticket.ticketId ?? run.ticketId } : {}),
+    ...(ticketId ? { ticketId } : {}),
     assembledAt: input.assembledAt ?? new Date().toISOString(),
     policyRevision: step.revision, staleBehavior, state,
     items: included, missingRequired, warnings, blockedReasons,
