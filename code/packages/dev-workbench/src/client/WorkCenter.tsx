@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Clock3, Plus, RefreshCw, Search, X } from 'lucide-react'
-import type { Work, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
+import type { PlanAggregate, Work, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { Badge, Empty, Loading, formatTime, type Tone } from './ui.js'
 
@@ -291,6 +291,139 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
   const [ticketLinks, setTicketLinks] = useState<WorkTicketLink[]>([])
   const [ticketLinksLoading, setTicketLinksLoading] = useState(false)
   const [ticketLinksError, setTicketLinksError] = useState('')
+  const [planAggregates, setPlanAggregates] = useState<PlanAggregate[]>([])
+  const [plansLoading, setPlansLoading] = useState(false)
+  const [plansError, setPlansError] = useState('')
+  const [planGoal, setPlanGoal] = useState(work.goal)
+  const [planAcceptance, setPlanAcceptance] = useState('')
+  const [planCreating, setPlanCreating] = useState(false)
+  const [planBusy, setPlanBusy] = useState('')
+  const [planError, setPlanError] = useState('')
+  const [stepDrafts, setStepDrafts] = useState<Record<string, { title: string; objective: string; acceptance: string }>>({})
+  const [policyRevisions, setPolicyRevisions] = useState<Record<string, string>>({})
+  const refreshPlans = async () => {
+    setPlansLoading(true)
+    setPlansError('')
+    try { setPlanAggregates(await value(api.listWorkPlans(work.workId))) }
+    catch (error) { setPlansError(errorText(error)) }
+    finally { setPlansLoading(false) }
+  }
+  const updateAggregate = (aggregate: PlanAggregate) => setPlanAggregates(current => {
+    const next = current.filter(item => item.plan.planId !== aggregate.plan.planId)
+    next.push(aggregate)
+    return next.sort((a, b) => b.plan.version - a.plan.version)
+  })
+  useEffect(() => {
+    let current = true
+    setPlansLoading(true)
+    setPlansError('')
+    void value(api.listWorkPlans(work.workId)).then(result => {
+      if (current) setPlanAggregates(result)
+    }).catch(error => {
+      if (current) setPlansError(errorText(error))
+    }).finally(() => {
+      if (current) setPlansLoading(false)
+    })
+    return () => { current = false }
+  }, [api, work.workId])
+  const createPlan = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const acceptanceCriteria = planAcceptance.split(/\\r?\\n/).map(item => item.trim()).filter(Boolean)
+    if (!planGoal.trim() || !acceptanceCriteria.length || planCreating) return
+    setPlanCreating(true)
+    setPlanError('')
+    try {
+      const aggregate = await value(api.createWorkPlan({ workId: work.workId, expectedWorkRevision: work.revision, goalSnapshot: planGoal.trim(), acceptanceCriteria }))
+      updateAggregate(aggregate)
+      setPlanAcceptance('')
+    } catch (error) { setPlanError(errorText(error)) }
+    finally { setPlanCreating(false) }
+  }
+  const createStep = async (aggregate: PlanAggregate) => {
+    const draft = stepDrafts[aggregate.plan.planId]
+    if (!draft?.title.trim() || !draft.objective.trim() || !draft.acceptance.trim()) return
+    setPlanBusy(aggregate.plan.planId)
+    setPlanError('')
+    try {
+      const result = await value(api.createPlanStep({
+        planId: aggregate.plan.planId,
+        expectedPlanRevision: aggregate.plan.revision,
+        title: draft.title.trim(),
+        objective: draft.objective.trim(),
+        order: aggregate.steps.length + 1,
+        acceptanceCriteria: draft.acceptance.split(/\\r?\\n/).map(item => item.trim()).filter(Boolean),
+        authorizationProfile: 'workspace-write',
+        reason: '补充 Plan Step',
+      }))
+      updateAggregate(result)
+      setStepDrafts(current => ({ ...current, [aggregate.plan.planId]: { title: '', objective: '', acceptance: '' } }))
+    } catch (error) { setPlanError(errorText(error)) }
+    finally { setPlanBusy('') }
+  }
+  const transitionPlan = async (aggregate: PlanAggregate, to: 'proposed' | 'accepted' | 'active' | 'completed') => {
+    setPlanBusy(aggregate.plan.planId)
+    setPlanError('')
+    try {
+      const decision = to === 'accepted' ? aggregate.decisions.find(item => item.status === 'approved' && item.decisionType === 'plan_acceptance' && item.planVersion === aggregate.plan.version && item.targetRevision === aggregate.plan.revision) : undefined
+      const policyRevision = to === 'accepted' ? Number(policyRevisions[aggregate.plan.planId]) : undefined
+      const result = await value(api.transitionWorkPlan({
+        planId: aggregate.plan.planId,
+        expectedRevision: aggregate.plan.revision,
+        to,
+        reason: to === 'proposed' ? '提交计划审核' : to === 'accepted' ? '审核通过并接受计划' : to === 'active' ? '启动已接受的计划' : '所有步骤已满足完成条件',
+        ...(decision ? { decisionId: decision.decisionId, policyRevision } : {}),
+      }))
+      updateAggregate(result)
+    } catch (error) { setPlanError(errorText(error)) }
+    finally { setPlanBusy('') }
+  }
+  const requestPlanDecision = async (aggregate: PlanAggregate) => {
+    const policyRevision = Number(policyRevisions[aggregate.plan.planId])
+    if (!Number.isInteger(policyRevision) || policyRevision < 1) {
+      setPlanError('请先填写当前策略版本号。')
+      return
+    }
+    setPlanBusy(aggregate.plan.planId)
+    setPlanError('')
+    try {
+      updateAggregate(await value(api.createPlanDecision({
+        planId: aggregate.plan.planId,
+        expectedPlanRevision: aggregate.plan.revision,
+        decisionType: 'plan_acceptance',
+        rationale: '请求人工审核并接受此计划',
+        policyRevision,
+      })))
+    } catch (error) { setPlanError(errorText(error)) }
+    finally { setPlanBusy('') }
+  }
+  const resolveDecision = async (aggregate: PlanAggregate, decisionId: string, outcome: 'approved' | 'rejected') => {
+    setPlanBusy(aggregate.plan.planId)
+    setPlanError('')
+    try {
+      updateAggregate(await value(api.resolvePlanDecision({
+        planId: aggregate.plan.planId,
+        expectedPlanRevision: aggregate.plan.revision,
+        decisionId,
+        outcome,
+        decidedBy: 'user',
+      })))
+    } catch (error) { setPlanError(errorText(error)) }
+    finally { setPlanBusy('') }
+  }
+  const transitionStep = async (aggregate: PlanAggregate, stepId: string, expectedRevision: number) => {
+    setPlanBusy(aggregate.plan.planId)
+    setPlanError('')
+    try {
+      updateAggregate(await value(api.transitionPlanStep({
+        stepId,
+        expectedPlanRevision: aggregate.plan.revision,
+        expectedRevision,
+        to: 'ready',
+        reason: '依赖已满足，标记为可开始',
+      })))
+    } catch (error) { setPlanError(errorText(error)) }
+    finally { setPlanBusy('') }
+  }
   useEffect(() => {
     let current = true
     setTicketLinksLoading(true)
@@ -346,6 +479,58 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
           <p className="twb-muted">Ticket 修订 {link.ticketRevision} · {link.matchKind === 'ticket_source' ? '直接 Ticket 来源' : '共享来源资产匹配'} · 最近更新 {formatTime(link.updatedAt)}</p>
         </div>)}</div>
         : <p className="twb-muted">当前没有可确认的旧 Ticket 关联。仅按 Ticket ID 或相同来源资产精确匹配，不按标题或项目相同推断。</p>}
+    </section>
+    <section className="twb-work-detail-description">
+      <div className="twb-work-history-heading"><h3>计划与步骤（Plan / Step）</h3><span>{planAggregates.length} 个版本</span></div>
+      <p className="twb-muted">这是 Work 自有的版本化计划；旧 Ticket 计划仅作为只读兼容视图，不会覆盖这里的数据。</p>
+      {plansLoading ? <p className="twb-muted">正在读取计划…</p> : plansError ? <div className="twb-alert" role="alert"><span>{plansError}</span><button type="button" onClick={() => { void refreshPlans() }}>重试</button></div> : null}
+      {planError && <div className="twb-alert" role="alert"><span>{planError}</span><button type="button" onClick={() => setPlanError('')}>关闭</button></div>}
+      <form className="twb-work-form" onSubmit={createPlan}>
+        <label className="twb-work-form-field"><span>新计划目标</span><textarea rows={2} value={planGoal} onChange={event => setPlanGoal(event.target.value)} maxLength={5000} required /></label>
+        <label className="twb-work-form-field"><span>验收条件（每行一条）</span><textarea rows={3} value={planAcceptance} onChange={event => setPlanAcceptance(event.target.value)} placeholder="例如：实现完成并通过本机验证" required /></label>
+        <button type="submit" className="twb-primary" disabled={planCreating || !planGoal.trim() || !planAcceptance.trim()}>{planCreating ? '正在创建…' : '创建 Plan'}</button>
+      </form>
+      {planAggregates.map(aggregate => {
+        const plan = aggregate.plan
+        const busy = planBusy === plan.planId
+        const approvedDecision = aggregate.decisions.find(item => item.status === 'approved' && item.decisionType === 'plan_acceptance' && item.planVersion === plan.version && item.targetRevision === plan.revision)
+        const pendingDecision = aggregate.decisions.find(item => item.status === 'pending' && item.decisionType === 'plan_acceptance' && item.planVersion === plan.version && item.targetRevision === plan.revision)
+        const draft = stepDrafts[plan.planId] ?? { title: '', objective: '', acceptance: '' }
+        return <article className="twb-object" key={plan.planId}>
+          <div className="twb-object-heading"><strong>Plan v{plan.version}</strong><div className="twb-flags"><Badge tone={plan.status === 'active' ? 'blue' : plan.status === 'completed' ? 'green' : 'gray'}>{plan.status}</Badge><Badge tone="gray">修订 {plan.revision}</Badge></div></div>
+          <p>{plan.goalSnapshot}</p>
+          <div className="twb-work-transition-actions">
+            {plan.status === 'draft' && <button disabled={busy} onClick={() => { void transitionPlan(aggregate, 'proposed') }}>提交审核</button>}
+            {plan.status === 'proposed' && !pendingDecision && !approvedDecision && <button disabled={busy} onClick={() => { void requestPlanDecision(aggregate) }}>申请接受审核</button>}
+            {pendingDecision && <><span className="twb-muted">待审核：{pendingDecision.rationale}</span><button disabled={busy} onClick={() => { void resolveDecision(aggregate, pendingDecision.decisionId, 'approved') }}>批准</button><button disabled={busy} onClick={() => { void resolveDecision(aggregate, pendingDecision.decisionId, 'rejected') }}>拒绝</button></>}
+            {plan.status === 'proposed' && <label className="twb-work-filter"><span>策略版本</span><input type="number" min={1} value={policyRevisions[plan.planId] ?? ''} placeholder="必填" onChange={event => setPolicyRevisions(current => ({ ...current, [plan.planId]: event.target.value }))} /></label>}
+            {plan.status === 'proposed' && approvedDecision && <button className="twb-primary" disabled={busy || !policyRevisions[plan.planId]} onClick={() => { void transitionPlan(aggregate, 'accepted') }}>接受已批准计划</button>}
+            {plan.status === 'accepted' && <button className="twb-primary" disabled={busy} onClick={() => { void transitionPlan(aggregate, 'active') }}>激活计划</button>}
+            {plan.status === 'active' && aggregate.steps.length > 0 && aggregate.steps.every(step => ['succeeded', 'skipped'].includes(step.status)) && <button disabled={busy} onClick={() => { void transitionPlan(aggregate, 'completed') }}>完成计划</button>}
+          </div>
+          <div className="twb-work-history-heading"><strong>验收条件</strong><span>{plan.acceptanceCriteria.length} 条</span></div>
+          <ul>{plan.acceptanceCriteria.map((item, index) => <li key={index}>{item}</li>)}</ul>
+          <div className="twb-work-history-heading"><strong>Steps</strong><span>{aggregate.steps.length} 个</span></div>
+          {aggregate.steps.length ? <div className="twb-object-list">{aggregate.steps.slice().sort((a, b) => a.order - b.order).map(step => {
+            const depsReady = step.dependsOn.every(id => aggregate.steps.some(item => item.stepId === id && ['succeeded', 'skipped'].includes(item.status)))
+            return <div className="twb-object" key={step.stepId}>
+              <div className="twb-object-heading"><strong>{step.order}. {step.title}</strong><div className="twb-flags"><Badge tone={step.status === 'succeeded' ? 'green' : step.status === 'blocked' ? 'red' : 'gray'}>{step.status}</Badge><Badge tone="gray">r{step.revision}</Badge></div></div>
+              <p>{step.objective}</p>
+              {step.dependsOn.length > 0 && <p className="twb-muted">依赖：{step.dependsOn.map(id => aggregate.steps.find(item => item.stepId === id)?.title ?? id).join('、')}</p>}
+              <p className="twb-muted">验收：{step.acceptanceCriteria.join('；')} · 权限：{step.authorizationProfile}</p>
+              {step.status === 'pending' && <button disabled={busy || !depsReady} title={!depsReady ? '依赖步骤尚未成功或跳过' : ''} onClick={() => { void transitionStep(aggregate, step.stepId, step.revision) }}>标记为可开始</button>}
+            </div>
+          })}</div> : <p className="twb-muted">尚未添加步骤。</p>}
+          {['draft', 'proposed'].includes(plan.status) && <form className="twb-work-form" onSubmit={event => { event.preventDefault(); void createStep(aggregate) }}>
+            <strong>添加 Step</strong>
+            <label className="twb-work-form-field"><span>步骤名称</span><input value={draft.title} onChange={event => setStepDrafts(current => ({ ...current, [plan.planId]: { ...draft, title: event.target.value } }))} required /></label>
+            <label className="twb-work-form-field"><span>步骤目标</span><textarea rows={2} value={draft.objective} onChange={event => setStepDrafts(current => ({ ...current, [plan.planId]: { ...draft, objective: event.target.value } }))} required /></label>
+            <label className="twb-work-form-field"><span>步骤验收条件（每行一条）</span><textarea rows={2} value={draft.acceptance} onChange={event => setStepDrafts(current => ({ ...current, [plan.planId]: { ...draft, acceptance: event.target.value } }))} required /></label>
+            <button type="submit" disabled={busy || !draft.title.trim() || !draft.objective.trim() || !draft.acceptance.trim()}>{busy ? '保存中…' : '添加步骤'}</button>
+          </form>}
+        </article>
+      })}
+      {!plansLoading && !plansError && planAggregates.length === 0 && <p className="twb-muted">还没有正式 Plan。可以从当前 Work 目标创建第一个计划。</p>}
     </section>
     {!!work.labels.length && <div className="twb-work-detail-labels"><strong>标签</strong>{work.labels.map(label => <Badge key={label} tone="gray">{label}</Badge>)}</div>}
     <section className="twb-work-lifecycle">
