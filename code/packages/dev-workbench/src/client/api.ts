@@ -5,7 +5,7 @@ import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChu
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
 import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.js'
-import type { LedgerWriteResult } from '../shared/api.js'
+import type { LedgerWriteResult, ProjectContextRequest, ProjectContextView } from '../shared/api.js'
 import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowApproval, FeedbackWorkflowOptions, FeedbackWorkflowView, IssuesSettingsWrite, IssuesSyncView } from '../shared/api.js'
 import type {} from '../shared/errors.js'
 import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, CockpitView } from '../shared/api.js'
@@ -71,6 +71,7 @@ export interface WorkbenchRemote {
   cancelProjectInit(request: ProjectInitCancelRequest): Promise<RemoteResult<ProjectInitProgress>>
   migrateProjects(request: ProjectMigrateRequest): Promise<RemoteResult<ProjectMigrateResult>>
   updateWorkspaceConfig(request: WorkspaceConfigWrite): Promise<RemoteResult<WorkspaceView>>
+  projectContext(request: ProjectContextRequest): Promise<RemoteResult<ProjectContextView>>
   project(projectId: string): Promise<RemoteResult<ProjectView>>
   saveProjectSettings(request: ProjectSettingsWrite): Promise<RemoteResult<ProjectView>>
   assets(projectId: string): Promise<RemoteResult<AssetView>>
