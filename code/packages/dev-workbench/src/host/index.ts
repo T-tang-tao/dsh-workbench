@@ -1040,7 +1040,7 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('projectContext')
   async projectContext(request:ProjectContextRequest,signal:AbortSignal):Promise<ProjectContextView>{
     const config=this.snapshot()
-    const assertCurrent=()=>this.validateWorkspace(config.workspaceRoot)
+    const assertCurrent=()=>{if(config.workspaceRoot.trim())this.validateWorkspace(config.workspaceRoot);else if(this.snapshot().workspaceRoot.trim())throw new Error('工作区已切换，请刷新项目列表后重试（workspace changed）。')}
     const service=new ProjectContextService({
       workspace:async childSignal=>{assertCurrent();const result=await this.workspace(childSignal);assertCurrent();return result},
       project:async(projectId,childSignal)=>{assertCurrent();const result=await this.query<ProjectView>('project',['--project',projectId],childSignal,config);assertCurrent();return result},
