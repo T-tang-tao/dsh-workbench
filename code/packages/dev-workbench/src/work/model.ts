@@ -103,6 +103,7 @@ export const planChangeHistoryEntrySchema = z.object({
   reason: z.string().trim().min(1).max(1000),
   changedFields: z.array(z.string().trim().min(1).max(128)).min(1).max(100).refine(fields => new Set(fields).size === fields.length, 'changedFields must be unique'),
   affectedStepIds: z.array(z.string().uuid()).default([]),
+  runtimeDisposition: z.enum(['continue_active_runs', 'stop_and_replan']).optional(),
   decisionId: z.string().uuid().optional(),
   changedBy: z.string().trim().min(1).max(256),
   changedAt: z.string().min(1),
@@ -115,6 +116,9 @@ export const planChangeHistoryEntrySchema = z.object({
   }
   if (entry.mode === 'new_version' && !entry.decisionId) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['decisionId'], message: 'New Plan versions require a version-bound change decision' })
+  }
+  if (entry.affectedStepIds.length > 0 && !entry.runtimeDisposition) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['runtimeDisposition'], message: 'Affected active Steps require an explicit runtime disposition' })
   }
 })
 
