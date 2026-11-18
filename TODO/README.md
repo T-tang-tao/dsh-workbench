@@ -57,7 +57,7 @@
 
 ## 当前开发主线
 
-当前状态：DC-P0-001 源码静态审计已完成；DC-P1-001..003、DC-P2-001..003、DC-P3-001..002 共 8 个增量已通过 PR #4..#11 按依赖顺序合并到 dev，尚未执行用户本机验证。集成代码基线：`412eff6ffc9b9b790e87770e689fc919eb24adcb`（PR #11 merge commit）；后续提交用于同步 TODO 交接记录。DC-P2-004 已由 [PR #12](https://github.com/T-tang-tao/dsh-workbench/pull/12) 合并到 `dev`；DC-P2-005 已实现并由 [PR #13](https://github.com/T-tang-tao/dsh-workbench/pull/13) 提交合并，等待用户本机验证。下一项依赖 P2-005 合并的 DC-P3-003。
+当前状态：DC-P1-001..003、DC-P2-001..005、DC-P3-001..002、DC-P3-004 已通过 PR #4..#14（其中 #12、#13、#14 为本轮合并）合并到 `dev`。当前 `dev` 集成 HEAD：`e87bf2de622c334e2015dac1d1bd4eefd62ce1b0`。所有新增测试源码均未执行，等待用户本机统一验证。下一项按依赖推进 DC-P3-003（Ticket.plan / stages 只读兼容映射），之后推进 DC-P3-005。
 
 ## 状态维护要求
 
