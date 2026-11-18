@@ -25,6 +25,13 @@ function setupHost(legacyTickets: LegacyTicketSnapshot[] = []) {
   return Object.assign(Object.create(TestWorkbench.prototype), {
     initialization: Promise.resolve(),
     workService: service,
+    projectContext: async ({ projectId }: { projectId: string }) => ({
+      projectId, access: { decision: 'allowed', scope: 'workspace_registered_project' },
+      assembledAt: '2026-11-18T10:00:00.000Z',
+      project: { project: { id: projectId, name: 'Host Test Project' }, cases: [], revision: 'project-rev-1' },
+      documentIndex: { projectId, roots: [], documents: [], errors: [], warnings: [] },
+      documents: [],
+    }),
   }) as TestWorkbench
 }
 
