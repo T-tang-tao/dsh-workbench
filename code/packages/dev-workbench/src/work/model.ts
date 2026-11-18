@@ -23,13 +23,38 @@ export const workOriginSchema = z.object({
   sessionId: z.string().trim().max(256).optional(),
 }).strict()
 
+/** A durable association between one Work and one registered Project. */
 export const workProjectLinkSchema = z.object({
+  linkId: z.string().uuid(),
+  workId: z.string().uuid(),
   projectId: z.string().trim().min(1).max(256),
   relationType: workRelationTypeSchema,
   isPrimary: z.boolean(),
-  linkedAt: z.string(),
-  linkedBy: z.string(),
+  linkedAt: z.string().min(1),
+  linkedBy: z.string().trim().min(1).max(256),
   revision: z.number().int().positive(),
+}).strict().superRefine((link, context) => {
+  if (link.isPrimary !== (link.relationType === 'primary')) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['isPrimary'], message: 'The primary flag must match the primary relation type' })
+  }
+})
+
+export const workProjectLinkCreateSchema = z.object({
+  workId: z.string().uuid(),
+  projectId: z.string().trim().min(1).max(256),
+  relationType: workRelationTypeSchema,
+  isPrimary: z.boolean().default(false),
+  expectedWorkRevision: z.number().int().positive(),
+}).strict().superRefine((link, context) => {
+  if (link.isPrimary !== (link.relationType === 'primary')) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['isPrimary'], message: 'The primary flag must match the primary relation type' })
+  }
+})
+
+export const workProjectUnlinkSchema = z.object({
+  workId: z.string().uuid(),
+  projectId: z.string().trim().min(1).max(256),
+  expectedWorkRevision: z.number().int().positive(),
 }).strict()
 
 export const workStatusHistoryEntrySchema = z.object({
@@ -50,7 +75,7 @@ export const workSchema = z.object({
   status: workStatusSchema,
   priority: workPrioritySchema,
   origin: workOriginSchema,
-  projectLinks: z.array(workProjectLinkSchema),
+  projectLinks: z.array(workProjectLinkSchema).default([]),
   activePlanId: z.string().optional(),
   createdBy: z.string().min(1).max(256),
   createdAt: z.string(),
@@ -61,7 +86,17 @@ export const workSchema = z.object({
   labels: z.array(z.string().min(1).max(50)),
   dueAt: z.string().optional(),
   owner: z.string().min(1).max(256).optional(),
-}).strict()
+}).strict().superRefine((work, context) => {
+  const projectIds = new Set<string>()
+  let primaryCount = 0
+  for (const [index, link] of work.projectLinks.entries()) {
+    if (link.workId !== work.workId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['projectLinks', index, 'workId'], message: 'Project link must belong to its containing Work' })
+    if (projectIds.has(link.projectId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['projectLinks', index, 'projectId'], message: 'A Work cannot link the same Project more than once' })
+    projectIds.add(link.projectId)
+    if (link.isPrimary) primaryCount += 1
+  }
+  if (primaryCount > 1) context.addIssue({ code: z.ZodIssueCode.custom, path: ['projectLinks'], message: 'A Work can have at most one primary Project' })
+})
 
 // Idempotency metadata is stored with the Work row so a create is one durable write.
 export const workRecordSchema = workSchema.extend({
@@ -115,6 +150,9 @@ export const workListSchema = z.object({
 export type WorkStatus = z.infer<typeof workStatusSchema>
 export type WorkPriority = z.infer<typeof workPrioritySchema>
 export type WorkOrigin = z.infer<typeof workOriginSchema>
+export type WorkProjectLink = z.infer<typeof workProjectLinkSchema>
+export type WorkProjectLinkCreateRequest = z.infer<typeof workProjectLinkCreateSchema>
+export type WorkProjectUnlinkRequest = z.infer<typeof workProjectUnlinkSchema>
 export type Work = z.infer<typeof workSchema>
 export type WorkRecord = z.infer<typeof workRecordSchema>
 export type WorkCreateRequest = z.infer<typeof workCreateSchema>
