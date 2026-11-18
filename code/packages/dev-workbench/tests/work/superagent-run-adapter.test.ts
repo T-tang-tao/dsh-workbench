@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest'
+import type { LegacySuperagentExecutionSnapshot } from '../../src/shared/ports.ts'
+import type { Run } from '../../src/work/model.ts'
+import { projectSuperagentRun } from '../../src/work/superagent-run-adapter.ts'
+
+const run = (overrides: Partial<Run> = {}): Run => ({
+  runId: '00000000-0000-4000-8000-000000000101',
+  workId: '00000000-0000-4000-8000-000000000102',
+  stepId: '00000000-0000-4000-8000-000000000103',
+  executorType: 'agent',
+  status: 'queued',
+  attempt: 1,
+  ticketId: 'ticket-1',
+  logRefs: [],
+  evidenceRefs: [],
+  metrics: {},
+  archiveComplete: false,
+  idempotencyKey: 'agent-run-test-001',
+  idempotencyPayloadHash: 'a'.repeat(64),
+  statusHistory: [],
+  createdAt: '2026-11-18T10:00:00.000Z',
+  updatedAt: '2026-11-18T10:00:00.000Z',
+  revision: 1,
+  ...overrides,
+})
+
+const snapshot = (overrides: Partial<LegacySuperagentExecutionSnapshot> = {}): LegacySuperagentExecutionSnapshot => ({
+  ticket: { ticketId: 'ticket-1', status: 'IN_PROGRESS', revision: 4, activeAssignmentId: 'assignment-1' },
+  assignments: [{
+    assignmentId: 'assignment-1', status: 'RUNNING', currentSessionId: 'session-1',
+    startedAt: '2026-11-18T10:01:00.000Z',
+  }],
+  sessions: [{
+    sessionId: 'session-1', assignmentId: 'assignment-1', status: 'RUNNING',
+    startedAt: '2026-11-18T10:01:00.000Z',
+  }],
+  reports: [],
+  reviews: [],
+  ...overrides,
+})
+
+describe('SuperAgent Run adapter', () => {
+  it('maps the active Assignment and Session to a running Work Run', () => {
+    const projected = projectSuperagentRun(run(), snapshot())
+    expect(projected).toMatchObject({
+      targetStatus: 'running',
+      assignmentId: 'assignment-1',
+      sessionId: 'session-1',
+      startedAt: '2026-11-18T10:01:00.000Z',
+      evidence: [],
+    })
+  })
+
+  it('maps terminal Assignment outcomes without treating Ticket status alone as execution evidence', () => {
+    const completed = projectSuperagentRun(run(), snapshot({
+      ticket: { ticketId: 'ticket-1', status: 'COMPLETED', revision: 8 },
+      assignments: [{
+        assignmentId: 'assignment-1', status: 'ENDED', endReason: 'COMPLETED',
+        currentSessionId: 'session-1', endedAt: '2026-11-18T10:03:00.000Z',
+      }],
+      sessions: [{
+        sessionId: 'session-1', assignmentId: 'assignment-1', status: 'SUCCEEDED',
+        startedAt: '2026-11-18T10:01:00.000Z', endedAt: '2026-11-18T10:03:00.000Z',
+      }],
+    }))
+    expect(completed.targetStatus).toBe('succeeded')
+    expect(completed.endedAt).toBe('2026-11-18T10:03:00.000Z')
+
+    const blocked = projectSuperagentRun(run(), snapshot({
+      ticket: { ticketId: 'ticket-1', status: 'BLOCKED', revision: 5 },
+      assignments: [],
+      sessions: [],
+    }))
+    expect(blocked.targetStatus).toBe('rejected')
+  })
+
+  it('uses a terminal Session result when Assignment persistence is still catching up', () => {
+    const projected = projectSuperagentRun(run(), snapshot({
+      assignments: [{
+        assignmentId: 'assignment-1', status: 'RUNNING', currentSessionId: 'session-1',
+      }],
+      sessions: [{
+        sessionId: 'session-1', assignmentId: 'assignment-1', status: 'FAILED',
+        startedAt: '2026-11-18T10:01:00.000Z', endedAt: '2026-11-18T10:02:00.000Z',
+        error: 'Agent process exited',
+      }],
+    }))
+    expect(projected.targetStatus).toBe('failed')
+    expect(projected.errorSummary).toBe('Agent process exited')
+  })
+
+  it('does not attach evidence belonging to an earlier Assignment', () => {
+    const projected = projectSuperagentRun(run(), snapshot({
+      assignments: [
+        { assignmentId: 'assignment-old', status: 'ENDED', endReason: 'FAILED' },
+        { assignmentId: 'assignment-1', status: 'RUNNING', currentSessionId: 'session-1' },
+      ],
+      reports: [
+        { reportId: 'report-old', assignmentId: 'assignment-old', sessionId: 'session-old', state: 'failed', createdAt: '2026-11-18T09:00:00.000Z' },
+        { reportId: 'report-current', assignmentId: 'assignment-1', sessionId: 'session-1', state: 'progress', createdAt: '2026-11-18T10:01:00.000Z' },
+      ],
+    }))
+    expect(projected.evidence.map(item => item.sourceId)).toEqual(['report-current'])
+  })
+
+  it('projects Report, Eval and Review references without copying their content', () => {
+    const projected = projectSuperagentRun(run(), snapshot({
+      reports: [{ reportId: 'report-1', assignmentId: 'assignment-1', sessionId: 'session-1', state: 'ready', createdAt: '2026-11-18T10:03:00.000Z' }],
+      eval: { evalId: 'eval-1', assignmentId: 'assignment-1', createdAt: '2026-11-18T10:04:00.000Z' },
+      reviews: [{ reviewId: 'review-1', assignmentId: 'assignment-1', sessionId: 'session-1', result: 'PASS', createdAt: '2026-11-18T10:05:00.000Z' }],
+    }))
+    expect(projected.evidence.map(item => [item.kind, item.sourceId])).toEqual([
+      ['report', 'report-1'], ['eval', 'eval-1'], ['review', 'review-1'],
+    ])
+    expect(projected.evidence.every(item => item.sourceSystem === 'superagent' && item.locator.startsWith('superagent://'))).toBe(true)
+    expect(projected.evidence[0]).not.toHaveProperty('summary')
+  })
+
+  it('does not emit duplicate evidence references on subsequent refreshes', () => {
+    const initial = run({
+      evidenceRefs: [{
+        evidenceId: '00000000-0000-4000-8000-000000000201',
+        kind: 'report', sourceSystem: 'superagent', sourceId: 'report-1',
+        locator: 'superagent://tickets/ticket-1/reports/report-1',
+        createdAt: '2026-11-18T10:03:00.000Z', metadata: {},
+      }],
+    })
+    const projected = projectSuperagentRun(initial, snapshot({
+      reports: [{ reportId: 'report-1', assignmentId: 'assignment-1', sessionId: 'session-1', state: 'ready', createdAt: '2026-11-18T10:03:00.000Z' }],
+    }))
+    expect(projected.evidence).toEqual([])
+  })
+})

@@ -109,6 +109,55 @@ export interface LegacyTicketSnapshot {
   activeAssignmentId?: string
 }
 
+/** Minimal execution snapshot from the SuperAgent ledger; all source records remain owned by SuperAgent. */
+export interface LegacySuperagentExecutionSnapshot {
+  ticket: {
+    ticketId: string
+    status: string
+    revision: number
+    activeAssignmentId?: string
+    activeStepId?: string
+  }
+  assignments: {
+    assignmentId: string
+    status: string
+    endReason?: string
+    currentSessionId?: string
+    startedAt?: string
+    endedAt?: string
+  }[]
+  sessions: {
+    sessionId: string
+    assignmentId: string
+    status: string
+    startedAt: string
+    endedAt?: string
+    error?: string
+  }[]
+  reports: {
+    reportId: string
+    assignmentId: string
+    sessionId: string
+    state: string
+    createdAt: string
+  }[]
+  eval?: { evalId: string; assignmentId: string; createdAt: string }
+  reviews: {
+    reviewId: string
+    assignmentId: string
+    sessionId: string
+    result: string
+    createdAt: string
+  }[]
+}
+
+/** Narrow command/query boundary for Work's explicit SuperAgent execution hand-off. */
+export interface SuperagentExecutionPort {
+  ready(): Promise<void>
+  ticketDetail(ticketId: string): LegacySuperagentExecutionSnapshot | undefined
+  startTicket(ticketId: string): Promise<LegacySuperagentExecutionSnapshot>
+}
+
 /** Read-only SuperAgent surface; consumers cannot mutate Ticket, Assignment or Session state. */
 export interface RawSuperagent {
   tickets(): LegacyTicketSnapshot[]

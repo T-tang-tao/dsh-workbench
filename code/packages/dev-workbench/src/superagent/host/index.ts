@@ -22,7 +22,7 @@ import { Store } from './store.ts'
 import { WorkbenchAdapter } from './workbench.ts'
 import { registerTools } from './tools.ts'
 import { internalRegistry } from '../../shared/registry.ts'
-import type { RawSuperagent, RawWorkbench } from '../../shared/ports.ts'
+import type { LegacySuperagentExecutionSnapshot, RawSuperagent, RawWorkbench, SuperagentExecutionPort } from '../../shared/ports.ts'
 
 export interface Config extends SuperagentConfig {}
 export const Config = schema.object({
@@ -70,6 +70,17 @@ export class Superagent extends TypertRemoteService {
   constructor(ctx: Context, config: Config) {
     super(ctx, 'superagent', { namespace: 'superagent' })
     this.config = { ...DEFAULT_CONFIG, ...config }
+    internalRegistry.set<SuperagentExecutionPort>('superagent-execution', {
+      ready: () => this.ready(),
+      ticketDetail: ticketId => this.ticketExecutionSnapshot(ticketId),
+      startTicket: async ticketId => {
+        await this.ready()
+        await this.service!.startTicket(ticketId)
+        const snapshot = this.ticketExecutionSnapshot(ticketId)
+        if (!snapshot) throw new Error('SuperAgent Ticket not found after start: ' + ticketId)
+        return snapshot
+      },
+    })
     void this.ready().catch(() => {})
     ctx.effect(() => () => this.close())
     ctx.effect(() => () => this.changeBus.dispose())
@@ -91,6 +102,51 @@ export class Superagent extends TypertRemoteService {
     this.initialization = attempt
     attempt.catch(() => { if (this.initialization === attempt) this.initialization = undefined })
     return attempt
+  }
+
+  private ticketExecutionSnapshot(ticketId: string): LegacySuperagentExecutionSnapshot | undefined {
+    if (!this.service || !this.store?.ticket(ticketId)) return undefined
+    const detail = this.service.ticket(ticketId)
+    return {
+      ticket: {
+        ticketId: detail.ticket.ticketId,
+        status: detail.ticket.status,
+        revision: detail.ticket.revision,
+        ...(detail.ticket.activeAssignmentId ? { activeAssignmentId: detail.ticket.activeAssignmentId } : {}),
+        ...(detail.ticket.activeStepId ? { activeStepId: detail.ticket.activeStepId } : {}),
+      },
+      assignments: detail.assignments.map(item => ({
+        assignmentId: item.assignmentId,
+        status: item.status,
+        ...(item.endReason ? { endReason: item.endReason } : {}),
+        ...(item.currentSessionId ? { currentSessionId: item.currentSessionId } : {}),
+        ...(item.startedAt ? { startedAt: item.startedAt } : {}),
+        ...(item.endedAt ? { endedAt: item.endedAt } : {}),
+      })),
+      sessions: detail.sessions.map(item => ({
+        sessionId: item.sessionId,
+        assignmentId: item.assignmentId,
+        status: item.status,
+        startedAt: item.startedAt,
+        ...(item.endedAt ? { endedAt: item.endedAt } : {}),
+        ...(item.error ? { error: item.error } : {}),
+      })),
+      reports: detail.reports.map(item => ({
+        reportId: item.reportId,
+        assignmentId: item.assignmentId,
+        sessionId: item.sessionId,
+        state: item.state,
+        createdAt: item.createdAt,
+      })),
+      ...(detail.eval ? { eval: { evalId: detail.eval.evalId, assignmentId: detail.eval.assignmentId, createdAt: detail.eval.createdAt } } : {}),
+      reviews: detail.reviews.map(item => ({
+        reviewId: item.reviewId,
+        assignmentId: item.assignmentId,
+        sessionId: item.sessionId,
+        result: item.result,
+        createdAt: item.createdAt,
+      })),
+    }
   }
 
   private async initialize(): Promise<void> {
