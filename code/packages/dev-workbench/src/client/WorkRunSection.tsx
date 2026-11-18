@@ -29,6 +29,13 @@ export function runStatusLabel(status: RunStatus): string { return statusLabels[
 export function runExecutorLabel(executor: Run['executorType']): string { return executorLabels[executor] }
 export function isRunActive(status: RunStatus): boolean { return activeStatuses.includes(status) }
 
+export function filterLogLines(text: string, query = '', errorOnly = false): { line: string; index: number }[] {
+  const normalized = query.trim().toLocaleLowerCase()
+  return text.split(/\r?\n/).map((line, index) => ({ line, index })).filter(item =>
+    (!normalized || item.line.toLocaleLowerCase().includes(normalized)) &&
+    (!errorOnly || /error|fail|exception|traceback|fatal|错误|失败|异常/i.test(item.line)))
+}
+
 export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work }) {
   const [runs, setRuns] = useState<Run[]>(work.runs ?? [])
   const [loading, setLoading] = useState(!(work.runs?.length))
@@ -181,12 +188,9 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
                       <label><input type="checkbox" checked={logErrorOnly.includes(run.runId)} onChange={event => setLogErrorOnly(current => event.target.checked ? [...current, run.runId] : current.filter(id => id !== run.runId))} />只看错误行</label>
                     </div>
                     {(() => {
-                      const query = (logQueries[run.runId] ?? '').trim().toLocaleLowerCase()
-                      const errorOnly = logErrorOnly.includes(run.runId)
-                      const lines = logViews[run.runId].text.split(/\r?\n/)
-                      const matches = lines.map((line, index) => ({ line, index })).filter(item =>
-                        (!query || item.line.toLocaleLowerCase().includes(query)) &&
-                        (!errorOnly || /error|fail|exception|traceback|fatal|错误|失败|异常/i.test(item.line)))
+                      const rawLog = logViews[run.runId].text
+                      const lines = rawLog.split(/\r?\n/)
+                      const matches = filterLogLines(rawLog, logQueries[run.runId] ?? '', logErrorOnly.includes(run.runId))
                       return <>
                         <p className="twb-work-run-log-count">显示 {matches.length} / {lines.length} 行</p>
                         <pre className="twb-work-run-log-content">{matches.length ? matches.map(item => <span key={item.index} className="twb-work-run-log-line"><i>{item.index + 1}</i>{item.line || ' '}{'\\n'}</span>) : '没有符合条件的日志行。'}</pre>
