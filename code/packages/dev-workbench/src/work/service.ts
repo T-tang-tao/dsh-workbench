@@ -344,6 +344,20 @@ export class WorkService {
       }
       const at = this.now()
       const next: Record<string, unknown> = { ...run, updatedAt: at, revision: run.revision + 1 }
+      if (request.contextManifest) {
+        const manifest = request.contextManifest
+        if (manifest.workId !== run.workId || manifest.runId !== run.runId || manifest.stepId !== run.stepId) {
+          throw new WorkServiceError('WORK_RUN_CONTEXT_MANIFEST_SCOPE', 'Context Manifest must match its Work, Step and Run')
+        }
+        if (run.contextManifest) {
+          if (run.contextManifest.contextId !== manifest.contextId || JSON.stringify(run.contextManifest) !== JSON.stringify(manifest)) {
+            throw new WorkServiceError('WORK_RUN_CONTEXT_MANIFEST_IMMUTABLE', 'Run Context Manifest is immutable once attached')
+          }
+        } else {
+          if (run.status !== 'queued') throw new WorkServiceError('WORK_RUN_CONTEXT_MANIFEST_LATE', 'Context Manifest must be attached before Run execution starts')
+          next.contextManifest = manifest
+        }
+      }
       for (const key of ['ticketId', 'assignmentId', 'sessionId', 'taskId', 'pythonRunId', 'startedAt', 'endedAt', 'environmentFingerprint', 'codeRevision'] as const) {
         if (Object.hasOwn(request, key)) {
           const incoming = request[key]
