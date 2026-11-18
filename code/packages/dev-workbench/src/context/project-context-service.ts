@@ -17,7 +17,6 @@ export interface ProjectContextReader {
   document(projectId: string, path: string, signal: AbortSignal): Promise<DocumentContent>
   /** Throws when the configured workspace changes while the read is in flight. */
   assertCurrent?(): void
-  /** Re-checks that this project is still registered and accessible before/after each source read. */
 }
 
 const MAX_DOCUMENTS_PER_REQUEST = 20
