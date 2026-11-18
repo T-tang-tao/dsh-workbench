@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, ChevronDown, ChevronRight, ExternalLink, RefreshCw, XCircle } from 'lucide-react'
-import type { Run, RunStatus, Work } from '../shared/api.js'
+import type { LogView, Run, RunStatus, Work } from '../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { Badge, Empty, Loading, formatTime, type Tone } from './ui.js'
 
@@ -92,6 +92,22 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
   const toggleExpanded = (runId: string) => setExpandedRunIds(current =>
     current.includes(runId) ? current.filter(id => id !== runId) : [...current, runId])
 
+  const loadLogs = async (run: Run, reset = false) => {
+    if (!run.taskId || logLoadingRunId) return
+    const cursor = reset ? 0 : logViews[run.runId]?.nextCursor ?? 0
+    setLogLoadingRunId(run.runId)
+    setLogErrors(current => ({ ...current, [run.runId]: '' }))
+    try {
+      const page = await value(api.logs(run.taskId, cursor))
+      setLogViews(current => {
+        const previous = reset ? '' : current[run.runId]?.text ?? ''
+        return { ...current, [run.runId]: { ...page, text: previous + page.text } }
+      })
+    } catch (error) {
+      setLogErrors(current => ({ ...current, [run.runId]: errorText(error) }))
+    } finally { setLogLoadingRunId('') }
+  }
+
   return <section className="twb-work-runs" aria-label="Work 执行历史">
     <div className="twb-work-runs-heading">
       <div><h3>执行历史</h3><p>每次尝试独立留档；执行器完成不等于 Step 已验收。</p></div>
@@ -152,7 +168,16 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
               {Object.keys(run.metrics).length > 0 && <div className="twb-work-run-metrics"><strong>执行指标</strong>{Object.entries(run.metrics).map(([key, metric]) => <span key={key}>{key}：{String(metric)}</span>)}</div>}
               <section className="twb-work-run-evidence">
                 <h4>日志引用 <span>{run.logRefs.length}</span></h4>
-                {run.logRefs.length ? <ul>{run.logRefs.map((ref, index) => <li key={ref}><code>{ref}</code><small>日志正文由对应执行器保管；此处展示可追溯引用。</small></li>)}</ul> : <p className="twb-muted">当前 Run 未提供独立日志引用。</p>}
+                {run.logRefs.length ? <ul>{run.logRefs.map(ref => <li key={ref}><code>{ref}</code><small>来源日志引用</small></li>)}</ul> : <p className="twb-muted">当前 Run 未提供独立日志引用。</p>}
+                {run.executorType === 'test_engine' && run.taskId && <>
+                  <div className="twb-work-run-log-toolbar">
+                    <button type="button" disabled={logLoadingRunId === run.runId} onClick={() => void loadLogs(run, true)}><RefreshCw size={12} className={logLoadingRunId === run.runId ? 'twb-spin' : ''} />{logViews[run.runId] ? '重新读取日志' : '加载 Task 日志'}</button>
+                    {logViews[run.runId] && <small>{logViews[run.runId].done ? '日志已读取完毕' : '日志仍可能追加'}</small>}
+                  </div>
+                  {logErrors[run.runId] && <p className="twb-tone-amber" role="alert">日志读取失败：{logErrors[run.runId]}</p>}
+                  {logViews[run.runId] && <pre className="twb-work-run-log-content">{logViews[run.runId].text || '当前没有日志内容。'}</pre>}
+                  {logViews[run.runId] && !logViews[run.runId].done && <button type="button" className="twb-work-run-log-more" disabled={logLoadingRunId === run.runId} onClick={() => void loadLogs(run)}>{logLoadingRunId === run.runId ? '正在读取…' : '继续读取后续日志'}</button>}
+                </>}
               </section>
               <section className="twb-work-run-evidence">
                 <h4>执行证据 <span>{run.evidenceRefs.length}</span></h4>
