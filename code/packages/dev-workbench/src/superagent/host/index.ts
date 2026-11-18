@@ -97,7 +97,7 @@ export class Superagent extends TypertRemoteService {
     if (this.closing) throw new Error('SuperAgent is stopping')
     this.domain = await this.ctx.storageDomain.open(superagentDomain)
     this.store = new Store(this.domain, ticketId => this.service?.noteChange(ticketId))
-    internalRegistry.provide<RawSuperagent>('superagent-read', {
+    internalRegistry.set<RawSuperagent>('superagent-read', {
       tickets: () => (this.store?.tickets() ?? []).map(ticket => ({
         ticketId: ticket.ticketId,
         projectId: ticket.projectId,
