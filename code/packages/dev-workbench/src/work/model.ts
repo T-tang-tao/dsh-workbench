@@ -568,7 +568,7 @@ export interface RunCreateResult { run: Run; replayed: boolean }
 
 const runTransitions: Record<RunStatus, readonly RunStatus[]> = {
   queued: ['starting', 'canceled', 'rejected'],
-  starting: ['running', 'failed', 'timed_out', 'canceled', 'rejected'],
+  starting: ['running', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'],
   running: ['succeeded', 'failed', 'timed_out', 'canceled', 'interrupted'],
   succeeded: [],
   failed: [],
