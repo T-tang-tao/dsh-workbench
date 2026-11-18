@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { assertPlanTransition, assertStepTransition, assertValidStepDag, areStepDependenciesSatisfied, planAggregateSchema, planCreateSchema, planDecisionCreateSchema, planDecisionResolveSchema, planSchema, planTransitionSchema, stepCreateSchema, stepSchema, stepTransitionSchema, assertWorkTransition, projectWorksListSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
+import { assertPlanTransition, assertStepTransition, assertValidStepDag, areStepDependenciesSatisfied, planAggregateSchema, planCreateSchema, planDecisionCreateSchema, planDecisionResolveSchema, planSchema, planTransitionSchema, planUpdateSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, assertWorkTransition, projectWorksListSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import { projectLegacyPlans } from './legacy-plan-adapter.ts'
 import type { LegacyPlanProjection } from './legacy-plan-adapter.ts'
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
-import type { PlanAggregate, PlanCreateRequest, PlanDecision, PlanDecisionCreateRequest, PlanDecisionResolveRequest, PlanTransitionRequest, StepCreateRequest, StepTransitionRequest, ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
+import type { PlanAggregate, PlanCreateRequest, PlanDecision, PlanDecisionCreateRequest, PlanDecisionResolveRequest, PlanTransitionRequest, PlanUpdateRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
 import type { PlanRepositoryPort } from './plan-repository.ts'
 import type { WorkRepositoryPort } from './repository.ts'
 import { assertPlanAcceptanceAllowed, assertPlanChangeAllowed, createPlanChangeHistoryEntry } from './plan-governance.ts'
@@ -271,6 +271,96 @@ export class WorkService {
       const aggregate = planAggregateSchema.parse({ plan: { ...plan, changeHistory }, steps: [], decisions: [] })
       await this.plans().put(aggregate)
       return aggregate
+    })
+  }
+
+
+  async updatePlan(input: PlanUpdateRequest, changedBy = 'user'): Promise<PlanAggregate> {
+    return this.serial(async () => {
+      const request = planUpdateSchema.parse(input)
+      const current = this.plans().get(request.planId)
+      if (!current) throw new WorkServiceError('PLAN_NOT_FOUND', 'Plan not found')
+      if (current.plan.revision !== request.expectedRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+      const changedFields = ['goalSnapshot', 'nonGoals', 'acceptanceCriteria'].filter(key => Object.hasOwn(request, key))
+      try {
+        assertPlanChangeAllowed(current.plan, current.steps, {
+          planId: current.plan.planId, expectedRevision: request.expectedRevision, mode: 'in_place',
+          reason: request.reason, changedFields,
+        })
+      } catch (error) {
+        throw new WorkServiceError('PLAN_CHANGE_BLOCKED', error instanceof Error ? error.message : 'Plan cannot be changed in place')
+      }
+      const nextPlan = planSchema.parse({
+        ...current.plan,
+        ...(request.goalSnapshot !== undefined ? { goalSnapshot: request.goalSnapshot } : {}),
+        ...(request.nonGoals !== undefined ? { nonGoals: request.nonGoals } : {}),
+        ...(request.acceptanceCriteria !== undefined ? { acceptanceCriteria: request.acceptanceCriteria } : {}),
+        revision: current.plan.revision + 1,
+      })
+      const history = createPlanChangeHistoryEntry({
+        fromPlan: current.plan, toPlan: nextPlan, reason: request.reason, changedFields,
+        changedBy, changedAt: this.now(),
+      })
+      return this.plans().update(request.planId, stored => {
+        if (stored.plan.revision !== request.expectedRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+        return planAggregateSchema.parse({ ...stored, plan: { ...nextPlan, changeHistory: [...stored.plan.changeHistory, history] } })
+      })
+    })
+  }
+
+  async updateStep(input: StepUpdateRequest, changedBy = 'user'): Promise<PlanAggregate> {
+    return this.serial(async () => {
+      const request = stepUpdateSchema.parse(input)
+      const aggregate = this.plans().all().find(item => item.steps.some(step => step.stepId === request.stepId))
+      if (!aggregate) throw new WorkServiceError('STEP_NOT_FOUND', 'Step not found')
+      if (aggregate.plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+      const currentStep = aggregate.steps.find(step => step.stepId === request.stepId)!
+      if (currentStep.revision !== request.expectedRevision) throw new WorkServiceError('STEP_REVISION_CONFLICT', 'Step revision conflict')
+      try {
+        assertPlanChangeAllowed(aggregate.plan, aggregate.steps, {
+          planId: aggregate.plan.planId, expectedRevision: request.expectedPlanRevision, mode: 'in_place',
+          reason: request.reason, changedFields: ['steps'],
+        })
+      } catch (error) {
+        throw new WorkServiceError('PLAN_CHANGE_BLOCKED', error instanceof Error ? error.message : 'Plan Steps cannot be changed in place')
+      }
+      const nextStep = stepSchema.parse({
+        ...currentStep,
+        ...(request.title !== undefined ? { title: request.title } : {}),
+        ...(request.objective !== undefined ? { objective: request.objective } : {}),
+        ...(request.description !== undefined ? { description: request.description } : {}),
+        ...(request.order !== undefined ? { order: request.order } : {}),
+        ...(request.dependsOn !== undefined ? { dependsOn: request.dependsOn } : {}),
+        ...(request.capabilityRequirements !== undefined ? { capabilityRequirements: request.capabilityRequirements } : {}),
+        ...(Object.hasOwn(request, 'preferredCapabilityId') ? (request.preferredCapabilityId === null ? { preferredCapabilityId: undefined } : { preferredCapabilityId: request.preferredCapabilityId }) : {}),
+        ...(request.inputRefs !== undefined ? { inputRefs: request.inputRefs } : {}),
+        ...(request.expectedArtifacts !== undefined ? { expectedArtifacts: request.expectedArtifacts } : {}),
+        ...(request.acceptanceCriteria !== undefined ? { acceptanceCriteria: request.acceptanceCriteria } : {}),
+        ...(request.retryPolicy !== undefined ? { retryPolicy: request.retryPolicy } : {}),
+        ...(request.timeoutSeconds !== undefined ? { timeoutSeconds: request.timeoutSeconds } : {}),
+        ...(request.authorizationProfile !== undefined ? { authorizationProfile: request.authorizationProfile } : {}),
+        revision: currentStep.revision + 1,
+      })
+      const steps = aggregate.steps.map(step => step.stepId === request.stepId ? nextStep : step)
+      if (steps.some(step => steps.some(other => other.stepId !== step.stepId && other.order === step.order))) {
+        throw new WorkServiceError('STEP_ORDER_CONFLICT', 'Step order must be unique within a Plan')
+      }
+      try { assertValidStepDag(steps) } catch (error) {
+        throw new WorkServiceError('STEP_DAG_INVALID', error instanceof Error ? error.message : 'Invalid Step dependency graph')
+      }
+      const nextPlan = planSchema.parse({ ...aggregate.plan, revision: aggregate.plan.revision + 1 })
+      const history = createPlanChangeHistoryEntry({
+        fromPlan: aggregate.plan, toPlan: nextPlan, reason: request.reason,
+        changedFields: ['steps'], changedBy, changedAt: this.now(),
+      })
+      return this.plans().update(aggregate.plan.planId, stored => {
+        if (stored.plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+        const storedStep = stored.steps.find(step => step.stepId === request.stepId)
+        if (!storedStep || storedStep.revision !== request.expectedRevision) throw new WorkServiceError('STEP_REVISION_CONFLICT', 'Step revision conflict')
+        return planAggregateSchema.parse({
+          ...stored, plan: { ...nextPlan, changeHistory: [...stored.plan.changeHistory, history] }, steps,
+        })
+      })
     })
   }
 

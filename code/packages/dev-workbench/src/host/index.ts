@@ -45,7 +45,7 @@ import type {} from '../shared/errors.ts'
 import { planDomain, workDomain } from '../work/model.ts'
 import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
-import type { PlanAggregate, PlanCreateRequest, PlanDecisionCreateRequest, PlanDecisionResolveRequest, PlanTransitionRequest, StepCreateRequest, StepTransitionRequest } from '../work/model.ts'
+import type { PlanAggregate, PlanCreateRequest, PlanDecisionCreateRequest, PlanDecisionResolveRequest, PlanTransitionRequest, PlanUpdateRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest } from '../work/model.ts'
 import { PlanRepository } from '../work/plan-repository.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
@@ -582,8 +582,12 @@ export class TestWorkbench extends TypertRemoteService {
   async listWorkPlans(workId:string):Promise<PlanAggregate[]>{try{await this.ready();return await this.workService!.listPlans(workId)}catch(error){throw errorOf(error)}}
   @Remote('createWorkPlan')
   async createWorkPlan(request:PlanCreateRequest):Promise<PlanAggregate>{try{await this.ready();return await this.workService!.createPlan(request)}catch(error){throw errorOf(error)}}
+  @Remote('updateWorkPlan')
+  async updateWorkPlan(request:PlanUpdateRequest):Promise<PlanAggregate>{try{await this.ready();return await this.workService!.updatePlan(request)}catch(error){throw errorOf(error)}}
   @Remote('createPlanStep')
   async createPlanStep(request:StepCreateRequest):Promise<PlanAggregate>{try{await this.ready();return await this.workService!.createStep(request)}catch(error){throw errorOf(error)}}
+  @Remote('updatePlanStep')
+  async updatePlanStep(request:StepUpdateRequest):Promise<PlanAggregate>{try{await this.ready();return await this.workService!.updateStep(request)}catch(error){throw errorOf(error)}}
   @Remote('transitionPlanStep')
   async transitionPlanStep(request:StepTransitionRequest):Promise<PlanAggregate>{try{await this.ready();return await this.workService!.transitionStep(request)}catch(error){throw errorOf(error)}}
   @Remote('createPlanDecision')

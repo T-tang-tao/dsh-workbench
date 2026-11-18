@@ -184,6 +184,15 @@ export const planCreateSchema = z.object({
   acceptanceCriteria: z.array(z.string().trim().min(1).max(1000)).min(1).max(100).refine(items => new Set(items).size === items.length, 'acceptanceCriteria must be unique'),
 }).strict()
 
+export const planUpdateSchema = z.object({
+  planId: z.string().uuid(),
+  expectedRevision: z.number().int().positive(),
+  goalSnapshot: z.string().trim().min(1).max(5000).optional(),
+  nonGoals: z.array(z.string().trim().min(1).max(1000)).max(50).optional(),
+  acceptanceCriteria: z.array(z.string().trim().min(1).max(1000)).min(1).max(100).refine(items => new Set(items).size === items.length, 'acceptanceCriteria must be unique').optional(),
+  reason: z.string().trim().min(1).max(1000),
+}).strict().refine(value => ['goalSnapshot', 'nonGoals', 'acceptanceCriteria'].some(key => Object.hasOwn(value, key)), 'at least one Plan field must be changed')
+
 export const planTransitionSchema = z.object({
   planId: z.string().uuid(),
   expectedRevision: z.number().int().positive(),
@@ -217,6 +226,7 @@ export type PlanDecision = z.infer<typeof planDecisionSchema>
 export type PlanChangeHistoryEntry = z.infer<typeof planChangeHistoryEntrySchema>
 export type Plan = z.infer<typeof planSchema>
 export type PlanCreateRequest = z.infer<typeof planCreateSchema>
+export type PlanUpdateRequest = z.infer<typeof planUpdateSchema>
 export type PlanTransitionRequest = z.infer<typeof planTransitionSchema>
 export type PlanDecisionCreateRequest = z.infer<typeof planDecisionCreateSchema>
 export type PlanDecisionResolveRequest = z.infer<typeof planDecisionResolveSchema>
@@ -294,6 +304,26 @@ export const stepCreateSchema = z.object({
   reason: z.string().trim().min(1).max(1000),
 }).strict()
 
+export const stepUpdateSchema = z.object({
+  stepId: z.string().uuid(),
+  expectedPlanRevision: z.number().int().positive(),
+  expectedRevision: z.number().int().positive(),
+  title: z.string().trim().min(1).max(200).optional(),
+  objective: z.string().trim().min(1).max(3000).optional(),
+  description: z.string().max(10000).optional(),
+  order: z.number().int().positive().optional(),
+  dependsOn: z.array(z.string().uuid()).optional(),
+  capabilityRequirements: z.array(z.string().trim().min(1).max(128)).optional(),
+  preferredCapabilityId: z.string().trim().min(1).max(256).nullable().optional(),
+  inputRefs: z.array(z.string().trim().min(1).max(2000)).optional(),
+  expectedArtifacts: z.array(z.string().trim().min(1).max(200)).optional(),
+  acceptanceCriteria: z.array(z.string().trim().min(1).max(1000)).min(1).optional(),
+  retryPolicy: stepRetryPolicySchema.optional(),
+  timeoutSeconds: z.number().int().min(1).max(604800).optional(),
+  authorizationProfile: z.string().trim().min(1).max(128).optional(),
+  reason: z.string().trim().min(1).max(1000),
+}).strict().refine(value => ['title', 'objective', 'description', 'order', 'dependsOn', 'capabilityRequirements', 'preferredCapabilityId', 'inputRefs', 'expectedArtifacts', 'acceptanceCriteria', 'retryPolicy', 'timeoutSeconds', 'authorizationProfile'].some(key => Object.hasOwn(value, key)), 'at least one Step field must be changed')
+
 export const stepTransitionSchema = z.object({
   stepId: z.string().uuid(),
   expectedPlanRevision: z.number().int().positive(),
@@ -307,6 +337,7 @@ export type StepRetryPolicy = z.infer<typeof stepRetryPolicySchema>
 export type Step = z.infer<typeof stepSchema>
 export type StepTransitionRequest = z.infer<typeof stepTransitionSchema>
 export type StepCreateRequest = z.infer<typeof stepCreateSchema>
+export type StepUpdateRequest = z.infer<typeof stepUpdateSchema>
 
 const stepTransitions: Record<StepStatus, readonly StepStatus[]> = {
   pending: ['ready', 'blocked', 'canceled', 'skipped'],

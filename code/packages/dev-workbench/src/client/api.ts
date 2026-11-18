@@ -1,6 +1,6 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.js'
-import type { PlanAggregate, PlanCreateRequest, PlanDecisionCreateRequest, PlanDecisionResolveRequest, PlanTransitionRequest, StepCreateRequest, StepTransitionRequest } from '../shared/api.js'
+import type { PlanAggregate, PlanCreateRequest, PlanDecisionCreateRequest, PlanDecisionResolveRequest, PlanTransitionRequest, PlanUpdateRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest } from '../shared/api.js'
 import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
@@ -26,7 +26,9 @@ export interface WorkbenchRemote {
   listWorkLegacyPlans(workId: string): Promise<RemoteResult<LegacyPlanProjection[]>>
   listWorkPlans(workId: string): Promise<RemoteResult<PlanAggregate[]>>
   createWorkPlan(request: PlanCreateRequest): Promise<RemoteResult<PlanAggregate>>
+  updateWorkPlan(request: PlanUpdateRequest): Promise<RemoteResult<PlanAggregate>>
   createPlanStep(request: StepCreateRequest): Promise<RemoteResult<PlanAggregate>>
+  updatePlanStep(request: StepUpdateRequest): Promise<RemoteResult<PlanAggregate>>
   transitionPlanStep(request: StepTransitionRequest): Promise<RemoteResult<PlanAggregate>>
   createPlanDecision(request: PlanDecisionCreateRequest): Promise<RemoteResult<PlanAggregate>>
   resolvePlanDecision(request: PlanDecisionResolveRequest): Promise<RemoteResult<PlanAggregate>>

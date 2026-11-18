@@ -396,3 +396,37 @@ describe('Plan successor version governance', () => {
     expect(next.plan.changeHistory[0]).toMatchObject({ mode: 'new_version', decisionId: changeApproved.decisions[0].decisionId })
   })
 })
+
+
+describe('Plan and Step editable drafts', () => {
+  it('updates a draft Plan and Step using both Plan and Step revision CAS', async () => {
+    const { service } = setup()
+    const work = await service.create(input())
+    const plan = await service.createPlan({
+      workId: work.work.workId, expectedWorkRevision: 1, goalSnapshot: 'Initial goal',
+      acceptanceCriteria: ['Initial acceptance'],
+    })
+    const updatedPlan = await service.updatePlan({
+      planId: plan.plan.planId, expectedRevision: 1,
+      goalSnapshot: 'Revised goal', acceptanceCriteria: ['Revised acceptance'],
+      reason: 'Clarify the intended outcome',
+    })
+    expect(updatedPlan.plan).toMatchObject({ goalSnapshot: 'Revised goal', revision: 2 })
+    const withStep = await service.createStep({
+      planId: plan.plan.planId, expectedPlanRevision: 2, title: 'Initial step',
+      objective: 'Initial objective', order: 1, acceptanceCriteria: ['Initial step acceptance'],
+      authorizationProfile: 'workspace-write', reason: 'Add the initial step',
+    })
+    const updatedStep = await service.updateStep({
+      stepId: withStep.steps[0].stepId, expectedPlanRevision: 3, expectedRevision: 1,
+      title: 'Updated step', objective: 'Updated objective',
+      acceptanceCriteria: ['Updated step acceptance'], reason: 'Clarify the step',
+    })
+    expect(updatedStep.plan.revision).toBe(4)
+    expect(updatedStep.steps[0]).toMatchObject({ title: 'Updated step', revision: 2 })
+    await expect(service.updateStep({
+      stepId: withStep.steps[0].stepId, expectedPlanRevision: 3, expectedRevision: 1,
+      title: 'Stale update', reason: 'Stale request',
+    })).rejects.toMatchObject({ code: 'PLAN_REVISION_CONFLICT' })
+  })
+})
