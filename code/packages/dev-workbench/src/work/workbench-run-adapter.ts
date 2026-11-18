@@ -43,8 +43,9 @@ export function projectWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunVie
     && pythonRun?.archiveComplete === true
     && pythonRun.effectivePass === true
   const errors = pythonRun?.errors ?? []
-  const errorSummary = errors.length > 0 ? errors.join('\n')
+  const rawErrorSummary = errors.length > 0 ? errors.join('\n')
     : ['failed', 'interrupted', 'orphaned', 'cleanup-failed'].includes(task.status) ? task.message : undefined
+  const errorSummary = rawErrorSummary?.slice(0, 5000)
   const createdAt = task.finishedAt || task.createdAt
   const existing = new Set(run.evidenceRefs.map(item => item.kind + ':' + item.sourceId))
   const evidence: WorkbenchRunProjection['evidence'] = []
@@ -81,7 +82,7 @@ export function projectWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunVie
     ...(targetStatus ? { targetStatus } : {}),
     taskId: task.taskId,
     pythonRunId: task.runId,
-    ...(task.startedAt || (['completed'].includes(task.status) ? task.createdAt : undefined)
+    ...(task.startedAt || (['running', 'cancelling', 'cleanup-failed', 'completed'].includes(task.status) ? task.createdAt : undefined)
       ? { startedAt: task.startedAt ?? task.createdAt } : {}),
     ...(task.finishedAt && ['completed', 'failed', 'cancelled', 'interrupted', 'orphaned'].includes(task.status)
       ? { endedAt: task.finishedAt } : {}),
