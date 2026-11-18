@@ -303,7 +303,7 @@ describe('WorkService Plan / Step persistence', () => {
       status: 'approved',
       planId: work.plans[0].planId,
       planVersion: 1,
-      targetRevision: 3,
+      targetRevision: 4,
     }])
     work = await service.transitionPlan({
       workId: work.workId,

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { areStepDependenciesSatisfied, assertPlanTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import { projectLegacyPlans } from './legacy-plan-adapter.ts'
+import { isPlanDecisionCurrent } from './plan-governance.ts'
 import type { LegacyPlanProjection } from './legacy-plan-adapter.ts'
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
 import type { Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
@@ -161,7 +162,7 @@ export class WorkService {
       if (latest && ['draft', 'proposed', 'accepted', 'active'].includes(latest.status)) {
         throw new WorkServiceError('WORK_PLAN_ALREADY_OPEN', 'The latest Plan must be rejected, completed or explicitly superseded before creating another version')
       }
-      if (latest?.status === 'superseded' && !current.planDecisions.some(decision => decision.planId === latest.planId && decision.decisionType === 'plan_change' && decision.status === 'approved')) {
+      if (latest?.status === 'superseded' && !current.planDecisions.some(decision => isPlanDecisionCurrent(latest, decision, 'plan_change', 1))) {
         throw new WorkServiceError('WORK_PLAN_CHANGE_DECISION_REQUIRED', 'A superseded Plan requires an approved version-bound change Decision before a successor can be created')
       }
       const at = this.now()
@@ -198,6 +199,9 @@ export class WorkService {
       if (!plan) throw new WorkServiceError('WORK_PLAN_NOT_FOUND', 'Plan not found: ' + request.planId)
       if (plan.revision !== request.expectedRevision) throw new WorkServiceError('WORK_PLAN_REVISION_CONFLICT', 'Plan revision conflict: expected ' + request.expectedRevision + ', current ' + plan.revision)
       try { assertPlanTransition(plan.status, request.to) } catch { throw new WorkServiceError('WORK_PLAN_INVALID_TRANSITION', 'Invalid Plan state transition: ' + plan.status + ' -> ' + request.to) }
+      if (request.to === 'proposed' && !(current.steps ?? []).some(step => step.planId === plan.planId)) {
+        throw new WorkServiceError('WORK_PLAN_STEPS_REQUIRED', 'A Plan must contain at least one Step before it can be proposed')
+      }
       if (request.to === 'active' && (current.plans ?? []).some(item => item.planId !== plan.planId && item.status === 'active')) {
         throw new WorkServiceError('WORK_ACTIVE_PLAN_EXISTS', 'Another Plan is already active for this Work')
       }
@@ -210,7 +214,7 @@ export class WorkService {
           workId: request.workId,
           planId: plan.planId,
           planVersion: plan.version,
-          targetRevision: plan.revision,
+          targetRevision: plan.revision + 1,
           decisionType,
           status: request.to === 'rejected' ? 'rejected' : 'approved',
           requestedBy: changedBy,
