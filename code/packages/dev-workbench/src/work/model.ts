@@ -62,6 +62,21 @@ export const projectWorksListSchema = z.object({
   limit: z.number().int().min(1).max(100).optional(),
 }).strict()
 
+/** Read-only projection of a legacy SuperAgent Ticket; never persisted in the Work domain. */
+export const workTicketLinkSchema = z.object({
+  workId: z.string().uuid(),
+  ticketId: z.string().trim().min(1).max(256),
+  projectId: z.string().trim().min(1).max(256),
+  title: z.string().max(1000),
+  status: z.string().trim().min(1).max(64),
+  stage: z.string().trim().min(1).max(64),
+  ticketRevision: z.number().int().nonnegative(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  matchKind: z.enum(['ticket_source', 'shared_origin']),
+  readOnly: z.literal(true),
+}).strict()
+
 
 export const planStatusSchema = z.enum(['draft', 'proposed', 'accepted', 'active', 'completed', 'superseded', 'rejected'])
 
@@ -330,6 +345,7 @@ export type WorkProjectLink = z.infer<typeof workProjectLinkSchema>
 export type WorkProjectLinkCreateRequest = z.infer<typeof workProjectLinkCreateSchema>
 export type WorkProjectUnlinkRequest = z.infer<typeof workProjectUnlinkSchema>
 export type ProjectWorksListRequest = z.infer<typeof projectWorksListSchema>
+export type WorkTicketLink = z.infer<typeof workTicketLinkSchema>
 export type Work = z.infer<typeof workSchema>
 export type WorkRecord = z.infer<typeof workRecordSchema>
 export type WorkCreateRequest = z.infer<typeof workCreateSchema>
