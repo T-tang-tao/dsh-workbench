@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assertPlanTransition, assertWorkTransition, canTransitionPlan, canTransitionWork, planSchema, planTransitionSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workSchema, workTransitionSchema } from '../../src/work/model.ts'
+import { assertPlanTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, areStepDependenciesSatisfied, canTransitionPlan, canTransitionStep, canTransitionWork, planSchema, planTransitionSchema, stepSchema, stepTransitionSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workSchema, workTransitionSchema } from '../../src/work/model.ts'
 
 describe('Work state rules', () => {
   it('allows the documented forward and recovery transitions', () => {
@@ -107,5 +107,47 @@ describe('Plan version and lifecycle rules', () => {
     expect(planTransitionSchema.safeParse(request).success).toBe(true)
     expect(planTransitionSchema.safeParse({ ...request, expectedRevision: 0 }).success).toBe(false)
     expect(planTransitionSchema.safeParse({ ...request, reason: ' ' }).success).toBe(false)
+  })
+})
+
+describe('Step model and dependency DAG', () => {
+  const planId = '00000000-0000-4000-8000-000000000021'
+  const stepAId = '00000000-0000-4000-8000-000000000022'
+  const stepBId = '00000000-0000-4000-8000-000000000023'
+  const makeStep = (stepId: string, dependsOn: string[] = []) => stepSchema.parse({
+    stepId, planId, title: 'Step ' + stepId.slice(-1), objective: 'Complete a discrete outcome',
+    order: stepId === stepAId ? 1 : 2, dependsOn, acceptanceCriteria: ['Output is verified'],
+    authorizationProfile: 'read-only', revision: 1,
+  })
+
+  it('defines an independently versioned Step with explicit acceptance and authorization', () => {
+    const step = makeStep(stepAId)
+    expect(step).toMatchObject({ status: 'pending', timeoutSeconds: 3600, retryPolicy: { maxAttempts: 1, retryOn: [] } })
+    expect(stepSchema.safeParse({ ...step, authorizationProfile: '' }).success).toBe(false)
+    expect(stepSchema.safeParse({ ...step, dependsOn: [stepAId] }).success).toBe(false)
+  })
+
+  it('rejects missing dependencies and cycles in the Plan DAG', () => {
+    expect(() => assertValidStepDag([makeStep(stepAId), makeStep(stepBId, [stepAId])])).not.toThrow()
+    expect(() => assertValidStepDag([makeStep(stepAId, [stepBId]), makeStep(stepBId, [stepAId])])).toThrow('cycle')
+    expect(() => assertValidStepDag([makeStep(stepAId, ['00000000-0000-4000-8000-000000000099'])])).toThrow('Unknown Step dependency')
+  })
+
+  it('only marks a Step dependency satisfied after succeeded or approved skipped', () => {
+    const first = makeStep(stepAId)
+    const second = makeStep(stepBId, [stepAId])
+    expect(areStepDependenciesSatisfied(second, [first])).toBe(false)
+    expect(areStepDependenciesSatisfied(second, [{ ...first, status: 'succeeded' }])).toBe(true)
+    expect(areStepDependenciesSatisfied(second, [{ ...first, status: 'skipped' }])).toBe(true)
+  })
+
+  it('enforces Step state transitions and revision-bound reason commands', () => {
+    expect(canTransitionStep('pending', 'ready')).toBe(true)
+    expect(canTransitionStep('running', 'reviewing')).toBe(true)
+    expect(canTransitionStep('succeeded', 'ready')).toBe(false)
+    expect(() => assertStepTransition('canceled', 'running')).toThrow('Invalid Step state transition')
+    const request = { stepId: stepAId, expectedRevision: 1, to: 'ready', reason: 'Dependencies are satisfied' }
+    expect(stepTransitionSchema.safeParse(request).success).toBe(true)
+    expect(stepTransitionSchema.safeParse({ ...request, reason: ' ' }).success).toBe(false)
   })
 })
