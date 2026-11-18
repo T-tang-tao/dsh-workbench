@@ -350,3 +350,48 @@ describe('Work Plan / Step persistence and CAS', () => {
     })).rejects.toMatchObject({ code: 'STEP_EXECUTION_ADAPTER_REQUIRED' })
   })
 })
+
+
+describe('Plan successor version governance', () => {
+  it('requires a current plan_change approval to supersede and link a successor version', async () => {
+    const { service } = setup()
+    const work = await service.create(input())
+    const first = await service.createPlan({
+      workId: work.work.workId, expectedWorkRevision: 1, goalSnapshot: 'First version',
+      acceptanceCriteria: ['First outcome'],
+    })
+    const proposed = await service.transitionPlan({ planId: first.plan.planId, expectedRevision: 1, to: 'proposed', reason: 'Submit' })
+    const acceptanceRequest = await service.createPlanDecision({
+      planId: proposed.plan.planId, expectedPlanRevision: 2, decisionType: 'plan_acceptance',
+      rationale: 'Approve first version', policyRevision: 2,
+    })
+    const acceptanceApproved = await service.resolvePlanDecision({
+      planId: proposed.plan.planId, expectedPlanRevision: 2, decisionId: acceptanceRequest.decisions[0].decisionId,
+      outcome: 'approved', decidedBy: 'reviewer',
+    })
+    const accepted = await service.transitionPlan({
+      planId: proposed.plan.planId, expectedRevision: 2, to: 'accepted', reason: 'Accept',
+      decisionId: acceptanceApproved.decisions[0].decisionId, policyRevision: 2,
+    })
+    const active = await service.transitionPlan({ planId: first.plan.planId, expectedRevision: 3, to: 'active', reason: 'Activate' })
+    const changeRequest = await service.createPlanDecision({
+      planId: active.plan.planId, expectedPlanRevision: 4, decisionType: 'plan_change',
+      rationale: 'The scope must change', policyRevision: 2,
+    })
+    const changeApproved = await service.resolvePlanDecision({
+      planId: active.plan.planId, expectedPlanRevision: 4, decisionId: changeRequest.decisions[0].decisionId,
+      outcome: 'approved', decidedBy: 'reviewer',
+    })
+    const superseded = await service.transitionPlan({
+      planId: active.plan.planId, expectedRevision: 4, to: 'superseded', reason: 'Approved scope change',
+      decisionId: changeApproved.decisions[0].decisionId, policyRevision: 2,
+    })
+    expect(superseded.plan).toMatchObject({ status: 'superseded', revision: 5 })
+    const next = await service.createPlan({
+      workId: work.work.workId, expectedWorkRevision: 1, goalSnapshot: 'Second version',
+      acceptanceCriteria: ['Updated outcome'],
+    })
+    expect(next.plan).toMatchObject({ version: 2, supersedesPlanId: first.plan.planId })
+    expect(next.plan.changeHistory[0]).toMatchObject({ mode: 'new_version', decisionId: changeApproved.decisions[0].decisionId })
+  })
+})

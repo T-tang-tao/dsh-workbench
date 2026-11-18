@@ -244,7 +244,14 @@ export class WorkService {
       const existing = this.plans().all().filter(item => item.plan.workId === request.workId)
       const latest = existing.slice().sort((a, b) => b.plan.version - a.plan.version)[0]
       if (existing.some(item => ['draft', 'proposed', 'accepted', 'active'].includes(item.plan.status))) {
-        throw new WorkServiceError('PLAN_ALREADY_OPEN', 'This Work already has a non-terminal Plan; finish or reject it before creating another version')
+        throw new WorkServiceError('PLAN_ALREADY_OPEN', 'This Work already has a non-terminal Plan; finish or supersede it before creating another version')
+      }
+      const successorDecisionId = latest?.plan.status === 'superseded'
+        ? [...latest.plan.changeHistory].reverse().find(entry => entry.changedFields.includes('status') && entry.decisionId)?.decisionId
+        : undefined
+      const successorDecision = successorDecisionId ? latest?.decisions.find(item => item.decisionId === successorDecisionId) : undefined
+      if (latest?.plan.status === 'superseded' && (!successorDecision || successorDecision.status !== 'approved' || successorDecision.planVersion !== latest.plan.version || successorDecision.targetRevision + 1 !== latest.plan.revision)) {
+        throw new WorkServiceError('PLAN_DECISION_STALE', 'A successor Plan requires the approved change Decision that superseded the previous Plan')
       }
       const at = this.now()
       const plan = planSchema.parse({
@@ -252,10 +259,15 @@ export class WorkService {
         version: existing.reduce((max, item) => Math.max(max, item.plan.version), 0) + 1,
         status: 'draft', goalSnapshot: request.goalSnapshot, nonGoals: request.nonGoals ?? [],
         acceptanceCriteria: request.acceptanceCriteria, createdBy, createdAt: at, revision: 1,
-        ...(latest ? { supersedesPlanId: latest.plan.planId } : {}),
+        ...(successorDecision && latest ? { supersedesPlanId: latest.plan.planId } : {}),
         changeHistory: [],
       })
-      const aggregate = planAggregateSchema.parse({ plan, steps: [], decisions: [] })
+      const changeHistory = successorDecision && latest ? [createPlanChangeHistoryEntry({
+        fromPlan: latest.plan, toPlan: plan, reason: successorDecision.rationale,
+        changedFields: ['goalSnapshot', 'acceptanceCriteria', 'steps'], changedBy, changedAt: at,
+        decisionId: successorDecision.decisionId,
+      })] : []
+      const aggregate = planAggregateSchema.parse({ plan: { ...plan, changeHistory }, steps: [], decisions: [] })
       await this.plans().put(aggregate)
       return aggregate
     })
@@ -389,6 +401,19 @@ export class WorkService {
           throw new WorkServiceError('PLAN_DECISION_STALE', error instanceof Error ? error.message : 'Current approval required')
         }
       }
+      if (request.to === 'superseded') {
+        const decision = current.decisions.find(item => item.decisionId === request.decisionId)
+        if (!request.policyRevision) throw new WorkServiceError('PLAN_POLICY_REVISION_REQUIRED', 'Policy revision is required')
+        try {
+          assertPlanChangeAllowed(current.plan, current.steps, {
+            planId: current.plan.planId, expectedRevision: request.expectedRevision, mode: 'new_version',
+            reason: request.reason, changedFields: ['status'],
+            policyRevision: request.policyRevision, runtimeDisposition: request.runtimeDisposition,
+          }, decision, new Date(this.now()))
+        } catch (error) {
+          throw new WorkServiceError('PLAN_CHANGE_BLOCKED', error instanceof Error ? error.message : 'Plan change approval required')
+        }
+      }
       if (request.to === 'completed' && (current.steps.length === 0 || current.steps.some(step => !['succeeded', 'skipped'].includes(step.status)))) {
         throw new WorkServiceError('PLAN_COMPLETION_GATE_REQUIRED', 'All Steps must be succeeded or skipped before completing the Plan')
       }
@@ -398,9 +423,16 @@ export class WorkService {
         ...(request.to === 'accepted' ? { acceptedAt: at } : {}),
         ...(request.to === 'active' ? { activatedAt: at } : {}),
       })
+      const history = request.to === 'superseded' ? createPlanChangeHistoryEntry({
+        fromPlan: current.plan, toPlan: plan, reason: request.reason, changedFields: ['status'],
+        changedBy: 'user', changedAt: at,
+        ...(request.decisionId ? { decisionId: request.decisionId } : {}),
+        ...(request.runtimeDisposition ? { runtimeDisposition: request.runtimeDisposition } : {}),
+        affectedStepIds: current.steps.filter(step => ['assigned', 'running', 'waiting_human', 'reviewing'].includes(step.status)).map(step => step.stepId),
+      }) : undefined
       return this.plans().update(request.planId, stored => {
         if (stored.plan.revision !== request.expectedRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
-        return planAggregateSchema.parse({ ...stored, plan })
+        return planAggregateSchema.parse({ ...stored, plan: history ? { ...plan, changeHistory: [...stored.plan.changeHistory, history] } : plan })
       })
     })
   }

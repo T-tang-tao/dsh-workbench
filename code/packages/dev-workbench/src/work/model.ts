@@ -191,6 +191,7 @@ export const planTransitionSchema = z.object({
   reason: z.string().trim().min(1).max(1000),
   decisionId: z.string().uuid().optional(),
   policyRevision: z.number().int().positive().optional(),
+  runtimeDisposition: z.enum(['continue_active_runs', 'stop_and_replan']).optional(),
 }).strict()
 
 export const planDecisionCreateSchema = z.object({
@@ -340,11 +341,14 @@ export function areStepDependenciesSatisfied(step: Pick<Step, 'dependsOn'>, step
 /** Validate that every dependency exists in the same Plan and that the graph is acyclic. */
 export function assertValidStepDag(steps: readonly Step[]): void {
   const ids = new Set<string>()
+  const orders = new Set<number>()
   const planId = steps[0]?.planId
   for (const step of steps) {
     if (step.planId !== planId) throw new Error('All Steps in a DAG must belong to the same Plan')
     if (ids.has(step.stepId)) throw new Error('Duplicate Step ID: ' + step.stepId)
+    if (orders.has(step.order)) throw new Error('Duplicate Step order: ' + step.order)
     ids.add(step.stepId)
+    orders.add(step.order)
   }
   const byId = new Map(steps.map(step => [step.stepId, step]))
   const visiting = new Set<string>()
