@@ -43,7 +43,7 @@ import type { RawSuperagent, RawWorkbench } from '../shared/ports.ts'
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
 import { workDomain } from '../work/model.ts'
-import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
+import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
@@ -563,6 +563,26 @@ export class TestWorkbench extends TypertRemoteService {
     try{await this.ready();return await this.workService!.listProjectWorks(request)}catch(error){throw errorOf(error)}
   }
 
+  @Remote('listWorkRuns')
+  async listWorkRuns(workId:string,stepId?:string):Promise<Run[]>{
+    try{await this.ready();return await this.workService!.listRuns(workId,stepId)}catch(error){throw errorOf(error)}
+  }
+  @Remote('getWorkRun')
+  async getWorkRun(workId:string,runId:string):Promise<Run|null>{
+    try{await this.ready();return await this.workService!.getRun(workId,runId)}catch(error){throw errorOf(error)}
+  }
+  @Remote('createWorkRun')
+  async createWorkRun(request:RunCreateRequest):Promise<RunCreateResult>{
+    try{await this.ready();return await this.workService!.createRun(request,callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('updateWorkRun')
+  async updateWorkRun(request:RunUpdateRequest):Promise<Run>{
+    try{await this.ready();return await this.workService!.updateRun(request,callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('appendWorkRunEvidence')
+  async appendWorkRunEvidence(request:RunEvidenceAppendRequest):Promise<Run>{
+    try{await this.ready();return await this.workService!.appendRunEvidence(request)}catch(error){throw errorOf(error)}
+  }
   @Remote('listWorkPlans')
   async listWorkPlans(workId:string):Promise<Plan[]>{
     try{await this.ready();return await this.workService!.listPlans(workId)}catch(error){throw errorOf(error)}

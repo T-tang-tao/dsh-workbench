@@ -396,6 +396,186 @@ export const workStatusHistoryEntrySchema = z.object({
   revision: z.number().int().positive(),
 }).strict()
 
+export const runStatusSchema = z.enum(['queued', 'starting', 'running', 'succeeded', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'])
+export const runExecutorTypeSchema = z.enum(['agent', 'tool', 'test_engine', 'workbench_task', 'python_runtime', 'command_executor', 'external'])
+
+export const runEvidenceRefSchema = z.object({
+  evidenceId: z.string().uuid(),
+  kind: z.enum(['log', 'report', 'eval', 'review', 'commit', 'test_result', 'output', 'external_link']),
+  sourceSystem: z.enum(['superagent', 'workbench', 'python_runtime', 'git', 'external']),
+  sourceId: z.string().trim().min(1).max(512),
+  locator: z.string().trim().min(1).max(4000),
+  title: z.string().trim().min(1).max(256).optional(),
+  mediaType: z.string().trim().min(1).max(128).optional(),
+  checksum: z.string().trim().min(1).max(256).optional(),
+  createdAt: z.string().min(1),
+  metadata: z.record(z.unknown()).default({}),
+}).strict()
+
+export const runStatusHistoryEntrySchema = z.object({
+  eventId: z.string().uuid(),
+  from: runStatusSchema.nullable(),
+  to: runStatusSchema,
+  reason: z.string().trim().min(1).max(1000),
+  changedBy: z.string().trim().min(1).max(256),
+  changedAt: z.string().min(1),
+  revision: z.number().int().positive(),
+}).strict()
+
+/** One immutable execution attempt; source-system IDs are retained, never substituted for runId. */
+export const runSchema = z.object({
+  runId: z.string().uuid(),
+  workId: z.string().uuid(),
+  stepId: z.string().uuid().optional(),
+  executorType: runExecutorTypeSchema,
+  status: runStatusSchema,
+  attempt: z.number().int().positive(),
+  retryOfRunId: z.string().uuid().optional(),
+  retryReason: z.string().trim().min(1).max(1000).optional(),
+  ticketId: z.string().trim().min(1).max(256).optional(),
+  assignmentId: z.string().trim().min(1).max(256).optional(),
+  sessionId: z.string().trim().min(1).max(256).optional(),
+  taskId: z.string().trim().min(1).max(256).optional(),
+  pythonRunId: z.string().trim().min(1).max(256).optional(),
+  startedAt: z.string().min(1).optional(),
+  endedAt: z.string().min(1).optional(),
+  exitCode: z.number().int().optional(),
+  errorSummary: z.string().max(5000).optional(),
+  logRefs: z.array(z.string().trim().min(1).max(4000)).default([]),
+  evidenceRefs: z.array(runEvidenceRefSchema).default([]),
+  metrics: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
+  environmentFingerprint: z.string().trim().max(512).optional(),
+  codeRevision: z.string().trim().max(256).optional(),
+  archiveComplete: z.boolean().default(false),
+  effectivePass: z.boolean().optional(),
+  idempotencyKey: z.string().trim().min(8).max(200),
+  idempotencyPayloadHash: z.string().length(64),
+  statusHistory: z.array(runStatusHistoryEntrySchema).default([]),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+  revision: z.number().int().positive(),
+}).strict().superRefine((run, context) => {
+  const terminal = ['succeeded', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'].includes(run.status)
+  if (terminal && !run.endedAt) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['endedAt'], message: 'Terminal Runs require endedAt' })
+  }
+  if (run.archiveComplete && !terminal) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['archiveComplete'], message: 'Run archive can only be complete after a terminal status' })
+  }
+  if (run.endedAt && !terminal) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['endedAt'], message: 'Only terminal Runs can have endedAt' })
+  }
+  if (run.statusHistory.length > 0 && run.statusHistory[run.statusHistory.length - 1].to !== run.status) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['statusHistory'], message: 'Latest Run status history must match the current status' })
+  }
+  if (new Set(run.logRefs).size !== run.logRefs.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['logRefs'], message: 'Run log references must be unique' })
+  }
+  if (run.status === 'running' && !run.startedAt) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['startedAt'], message: 'Running Runs require startedAt' })
+  }
+  if (run.startedAt && run.endedAt && Date.parse(run.endedAt) < Date.parse(run.startedAt)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['endedAt'], message: 'Run cannot end before it starts' })
+  }
+  if (run.retryOfRunId && !run.retryReason) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['retryReason'], message: 'Retry Runs require an explicit retry reason' })
+  }
+  if (!run.retryOfRunId && run.retryReason) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['retryReason'], message: 'retryReason is only valid when retryOfRunId is present' })
+  }
+  if (run.effectivePass === true && (run.status !== 'succeeded' || !run.archiveComplete || !['test_engine', 'python_runtime'].includes(run.executorType))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['effectivePass'], message: 'Effective test pass requires a successful test run with a complete archive' })
+  }
+  if (new Set(run.evidenceRefs.map(item => item.evidenceId)).size !== run.evidenceRefs.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['evidenceRefs'], message: 'Evidence IDs must be unique within a Run' })
+  }
+})
+
+export const runCreateSchema = z.object({
+  workId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  idempotencyKey: z.string().trim().min(8).max(200),
+  stepId: z.string().uuid().optional(),
+  executorType: runExecutorTypeSchema,
+  retryOfRunId: z.string().uuid().optional(),
+  retryReason: z.string().trim().min(1).max(1000).optional(),
+  ticketId: z.string().trim().min(1).max(256).optional(),
+  assignmentId: z.string().trim().min(1).max(256).optional(),
+  sessionId: z.string().trim().min(1).max(256).optional(),
+  taskId: z.string().trim().min(1).max(256).optional(),
+  pythonRunId: z.string().trim().min(1).max(256).optional(),
+  environmentFingerprint: z.string().trim().max(512).optional(),
+  codeRevision: z.string().trim().max(256).optional(),
+}).strict().superRefine((request, context) => {
+  if (request.retryOfRunId && !request.retryReason) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['retryReason'], message: 'Retry Runs require an explicit retry reason' })
+  }
+  if (!request.retryOfRunId && request.retryReason) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['retryReason'], message: 'retryReason is only valid when retryOfRunId is present' })
+  }
+})
+
+export const runUpdateSchema = z.object({
+  workId: z.string().uuid(),
+  runId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  expectedRevision: z.number().int().positive(),
+  status: runStatusSchema.optional(),
+  ticketId: z.string().trim().min(1).max(256).nullable().optional(),
+  assignmentId: z.string().trim().min(1).max(256).nullable().optional(),
+  sessionId: z.string().trim().min(1).max(256).nullable().optional(),
+  taskId: z.string().trim().min(1).max(256).nullable().optional(),
+  pythonRunId: z.string().trim().min(1).max(256).nullable().optional(),
+  startedAt: z.string().min(1).nullable().optional(),
+  endedAt: z.string().min(1).nullable().optional(),
+  exitCode: z.number().int().nullable().optional(),
+  errorSummary: z.string().max(5000).nullable().optional(),
+  logRefs: z.array(z.string().trim().min(1).max(4000)).optional(),
+  metrics: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
+  environmentFingerprint: z.string().trim().max(512).nullable().optional(),
+  codeRevision: z.string().trim().max(256).nullable().optional(),
+  archiveComplete: z.boolean().optional(),
+  effectivePass: z.boolean().nullable().optional(),
+  reason: z.string().trim().min(1).max(1000),
+}).strict().refine(value => ['status', 'ticketId', 'assignmentId', 'sessionId', 'taskId', 'pythonRunId', 'startedAt', 'endedAt', 'exitCode', 'errorSummary', 'logRefs', 'metrics', 'environmentFingerprint', 'codeRevision', 'archiveComplete', 'effectivePass'].some(key => Object.hasOwn(value, key)), 'at least one Run field must be changed')
+
+export const runEvidenceAppendSchema = z.object({
+  workId: z.string().uuid(),
+  runId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  expectedRevision: z.number().int().positive(),
+  evidence: z.array(runEvidenceRefSchema).min(1).max(100),
+}).strict()
+
+export type RunStatus = z.infer<typeof runStatusSchema>
+export type RunExecutorType = z.infer<typeof runExecutorTypeSchema>
+export type RunEvidenceRef = z.infer<typeof runEvidenceRefSchema>
+export type Run = z.infer<typeof runSchema>
+export type RunCreateRequest = z.infer<typeof runCreateSchema>
+export type RunUpdateRequest = z.infer<typeof runUpdateSchema>
+export type RunEvidenceAppendRequest = z.infer<typeof runEvidenceAppendSchema>
+export interface RunCreateResult { run: Run; replayed: boolean }
+
+const runTransitions: Record<RunStatus, readonly RunStatus[]> = {
+  queued: ['starting', 'canceled', 'rejected'],
+  starting: ['running', 'failed', 'timed_out', 'canceled', 'rejected'],
+  running: ['succeeded', 'failed', 'timed_out', 'canceled', 'interrupted'],
+  succeeded: [],
+  failed: [],
+  timed_out: [],
+  canceled: [],
+  interrupted: [],
+  rejected: [],
+}
+
+export function canTransitionRun(from: RunStatus, to: RunStatus): boolean {
+  return runTransitions[from].includes(to)
+}
+
+export function assertRunTransition(from: RunStatus, to: RunStatus): void {
+  if (!canTransitionRun(from, to)) throw new Error('Invalid Run state transition: ' + from + ' -> ' + to)
+}
+
 export const workSchema = z.object({
   workId: z.string().uuid(),
   title: z.string().min(1).max(200),
@@ -409,6 +589,7 @@ export const workSchema = z.object({
   plans: z.array(planSchema).default([]),
   steps: z.array(stepSchema).default([]),
   planDecisions: z.array(planDecisionSchema).default([]),
+  runs: z.array(runSchema).default([]),
   activePlanId: z.string().optional(),
   createdBy: z.string().min(1).max(256),
   createdAt: z.string(),
@@ -463,6 +644,28 @@ export const workSchema = z.object({
     if (decision.workId !== work.workId || !decisionPlan || decision.planVersion !== decisionPlan.version) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['planDecisions', index], message: 'Plan Decision must reference the exact Plan version in the same Work' })
     }
+  }
+  const runIds = new Set<string>()
+  const runKeys = new Set<string>()
+  const evidenceIds = new Set<string>()
+  for (const [index, run] of work.runs.entries()) {
+    if (run.workId !== work.workId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['runs', index, 'workId'], message: 'Run must belong to its containing Work' })
+    if (runIds.has(run.runId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['runs', index, 'runId'], message: 'Duplicate Run ID' })
+    if (runKeys.has(run.idempotencyKey)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['runs', index, 'idempotencyKey'], message: 'Run idempotency keys must be unique within Work' })
+    if (run.stepId && !work.steps.some(step => step.stepId === run.stepId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['runs', index, 'stepId'], message: 'Run Step must belong to the same Work' })
+    if (run.retryOfRunId && !work.runs.some(previous => previous.runId === run.retryOfRunId && previous.workId === work.workId && previous.stepId === run.stepId && previous.attempt + 1 === run.attempt)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['runs', index, 'retryOfRunId'], message: 'Retry must reference the previous attempt for the same Step' })
+    }
+    for (const evidence of run.evidenceRefs) {
+      if (evidenceIds.has(evidence.evidenceId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['runs', index, 'evidenceRefs'], message: 'Evidence IDs must be unique within a Work' })
+      evidenceIds.add(evidence.evidenceId)
+    }
+    runIds.add(run.runId)
+    runKeys.add(run.idempotencyKey)
+  }
+  for (const field of ['sessionId', 'taskId', 'pythonRunId'] as const) {
+    const ids = work.runs.map(run => run[field]).filter((id): id is string => !!id)
+    if (new Set(ids).size !== ids.length) context.addIssue({ code: z.ZodIssueCode.custom, path: ['runs'], message: field + ' must identify at most one Run within a Work' })
   }
 })
 
