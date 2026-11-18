@@ -166,6 +166,14 @@ export class WorkService {
     return (work.runs ?? []).find(run => run.runId === runId) ?? null
   }
 
+  /** Return every Work containing a non-terminal Run for Host startup reconciliation. */
+  async listForRunRecovery(): Promise<Work[]> {
+    const active = new Set(['queued', 'starting', 'running'])
+    return this.repository.all()
+      .filter(record => (record.runs ?? []).some(run => active.has(run.status)))
+      .map(publicWork)
+  }
+
   /** Create one durable execution attempt. A retry always points at the previous attempt. */
   async createRun(input: RunCreateRequest, createdBy = 'user'): Promise<RunCreateResult> {
     return this.serial(async () => {
