@@ -677,11 +677,12 @@ export const artifactTypeSchema = z.enum(['document', 'code_change', 'test_repor
 export const artifactStatusSchema = z.enum(['generated', 'submitted', 'under_review', 'accepted', 'rejected', 'archived', 'superseded'])
 
 const artifactLocatorSchema = z.string().trim().min(1).max(4000).refine(locator => {
-  if (/^https:\/\/[^\s]+$/i.test(locator)) return true
+  if (/[\u0000-\u001f]/.test(locator) || locator.split(/[\\/]/).includes('..')) return false
+  if (/^https:\/\/(?![^/]*@)[^\s]+$/i.test(locator)) return true
   if (/^(work|project|python_runtime|python-runtime|superagent|git):\/\/[^\s]+$/i.test(locator)) return true
   if (/^[a-z][a-z0-9+.-]*:/i.test(locator)) return false
   if (locator.startsWith('/') || locator.startsWith('\\\\') || /^[a-z]:/i.test(locator)) return false
-  return !locator.split(/[\\/]/).includes('..') && !/[\u0000-\u001f]/.test(locator)
+  return true
 }, 'Artifact locator must be a safe URI or relative path')
 
 export const artifactSourceRefSchema = z.object({
@@ -716,7 +717,7 @@ export const artifactVersionSchema = z.object({
   }
   const refs = new Set<string>()
   for (const [index, source] of version.sourceRefs.entries()) {
-    const key = [source.sourceType, source.sourceId, source.sourceRevision ?? ''].join(':')
+    const key = [source.sourceType, source.sourceId].join(':')
     if (refs.has(key)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['sourceRefs', index], message: 'Artifact source references must be unique' })
     refs.add(key)
   }
