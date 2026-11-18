@@ -26,6 +26,8 @@ interface ActiveTask {
   resolvePrepared:()=>void
   rejectPrepared:(error:unknown)=>void
   cancelRequested:boolean
+  timeoutMs?:number
+  timedOut?:boolean
 }
 const activeStates=new Set(['starting','running','cancelling','cleanup-failed'])
 const messageOf=(error:unknown)=>error instanceof Error?error.message:String(error)
@@ -66,11 +68,12 @@ export class TaskManager {
   isBusy(workspaceRoot:string,projectId:string):boolean {
     return !!this.active&&workspaceIdentity(this.active.workspaceRoot)===workspaceIdentity(workspaceRoot)&&this.active.projectId===projectId
   }
-  async start(request:RunRequest,configOverride?:RuntimeConfig,workRunId?:string):Promise<TaskView> {
+  async start(request:RunRequest,configOverride?:RuntimeConfig,workRunId?:string,timeoutMs?:number):Promise<TaskView> {
     // 会话归属在入口同步读取：调用方会话只在这一层可见，落盘后才能判断该记录是否还该展示。
     const sessionId=callerSessionId()
     await this.ready
     if(this.closing)throw new Error('Workbench is stopping')
+    if(timeoutMs!==undefined&&(!Number.isSafeInteger(timeoutMs)||timeoutMs<1))throw new Error('timeoutMs must be a positive safe integer')
     if(workRunId) {
       const existing=this.store.entries().find(task=>task.workRunId===workRunId)
       if(existing)return view(existing)
@@ -123,7 +126,7 @@ export class TaskManager {
   }
   private async execute(initial:StoredTask,slot:ActiveTask):Promise<void> {
     let handle:SubprocessHandle|undefined;let log:ReturnType<typeof createWriteStream>|undefined
-    let stdout='';let overflow=false;let cleanupComplete=false
+    let stdout='';let overflow=false;let cleanupComplete=false;let timeoutTimer:ReturnType<typeof setTimeout>|undefined
     try {
       await mkdir(join(initial.config.workspaceRoot,'.dev-workbench','logs'),{recursive:true})
       log=createWriteStream(initial.logPath,{flags:'a'})
@@ -145,7 +148,27 @@ export class TaskManager {
       const running=this.record(initial.taskId)
       await this.store.put({...running,status:running.cancelRequested?'cancelling':'running',startedAt:running.startedAt??new Date().toISOString(),message:'Running'})
       if(this.record(initial.taskId).cancelRequested)handle.terminate()
-      const outcome=await handle.done
+      const outcomeResult=slot.timeoutMs
+        ? await Promise.race([
+          handle.done.then(value=>({kind:'completed' as const,value})),
+          new Promise<{kind:'timeout'}>(resolve=>{timeoutTimer=setTimeout(()=>resolve({kind:'timeout'}),slot.timeoutMs)}),
+        ])
+        : {kind:'completed' as const,value:await handle.done}
+      if(outcomeResult.kind==='timeout') {
+        slot.timedOut=true
+        const beforeTimeout=this.record(initial.taskId)
+        await this.store.put({...beforeTimeout,timedOut:true,message:`Timed out after ${slot.timeoutMs}ms; waiting for managed process cleanup`})
+        handle.terminate()
+        cleanupComplete=await handle.waitForExit()
+        await handle.done.catch(()=>{})
+        await Promise.all(drains)
+        log.end();await logFinished
+        if(!cleanupComplete)throw new Error('Timed out; managed process range cleanup is incomplete')
+        const timedOut=this.record(initial.taskId)
+        await this.store.put({...timedOut,status:'timed_out',timedOut:true,finishedAt:new Date().toISOString(),effectivePass:false,exitCode:null,message:`Timed out after ${slot.timeoutMs}ms`})
+        return
+      }
+      const outcome=outcomeResult.value
       // A completed parent can leave descendants. Always finish the managed range.
       handle.terminate()
       cleanupComplete=await handle.waitForExit()
@@ -166,8 +189,10 @@ export class TaskManager {
       } else if(!handle)cleanupComplete=true
       if(log && !log.closed){log.end();await finished(log).catch(()=>{})}
       const current=this.record(initial.taskId)
-      await this.store.put({...current,status:cleanupComplete?(current.cancelRequested?'cancelled':'failed'):'cleanup-failed',effectivePass:false,finishedAt:cleanupComplete?new Date().toISOString():'',message:messageOf(error)})
+      const timedOut=current.timedOut===true||slot.timedOut===true
+      await this.store.put({...current,status:cleanupComplete?(timedOut?'timed_out':current.cancelRequested?'cancelled':'failed'):'cleanup-failed',timedOut:timedOut||undefined,effectivePass:false,finishedAt:cleanupComplete?new Date().toISOString():'',message:messageOf(error)})
     } finally {
+      if(timeoutTimer)clearTimeout(timeoutTimer)
       if(cleanupComplete && this.active===slot)this.active=undefined
     }
   }
@@ -184,7 +209,7 @@ export class TaskManager {
       try {
         if(await slot.handle.waitForExit()) {
           await slot.handle.done.catch(()=>{})
-          await this.store.put({...this.record(id),status:'cancelled',finishedAt:new Date().toISOString(),effectivePass:false,message:'Cancelled; managed process range cleanup confirmed'})
+          await this.store.put({...this.record(id),status:this.record(id).timedOut?'timed_out':'cancelled',finishedAt:new Date().toISOString(),effectivePass:false,message:this.record(id).timedOut?'Timed out; managed process range cleanup confirmed':'Cancelled; managed process range cleanup confirmed'})
           if(this.active===slot)this.active=undefined
           return this.task(id)
         }
@@ -197,7 +222,7 @@ export class TaskManager {
     // A cancellation write can queue behind the terminal write. Only a released
     // slot confirms cleanup, so never finalize a retained cleanup-failed range.
     if(this.active!==slot&&settled.status==='cancelling') {
-      await this.store.put({...settled,status:'cancelled',cancelRequested:true,finishedAt:new Date().toISOString(),effectivePass:false,message:'Cancelled; managed process range cleanup confirmed'})
+      await this.store.put({...settled,status:settled.timedOut?'timed_out':'cancelled',cancelRequested:true,finishedAt:new Date().toISOString(),effectivePass:false,message:settled.timedOut?'Timed out; managed process range cleanup confirmed':'Cancelled; managed process range cleanup confirmed'})
     }
     return this.task(id)
   }
