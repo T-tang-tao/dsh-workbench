@@ -39,7 +39,7 @@ import { apply as applySuperagent } from '../superagent/host/index.ts'
 import type { SuperagentConfig } from '../superagent/host/config.ts'
 import { DEFAULT_CONFIG as SA_DEFAULT_CONFIG } from '../superagent/host/config.ts'
 import { internalRegistry } from '../shared/registry.ts'
-import type { RawSuperagent, RawWorkbench, SuperagentExecutionPort, LegacySuperagentExecutionSnapshot } from '../shared/ports.ts'
+import type { ContextCenterPort, RawSuperagent, RawWorkbench, SuperagentExecutionPort, LegacySuperagentExecutionSnapshot } from '../shared/ports.ts'
 
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
@@ -138,6 +138,7 @@ export class TestWorkbench extends TypertRemoteService {
       history: (projectId, s = signal()) => this.history(projectId ?? '', s) as unknown as Promise<Record<string, unknown>[] | undefined>,
     }
     internalRegistry.provide<RawWorkbench>('workbench', rawWorkbench)
+    internalRegistry.provide<ContextCenterPort>('context-center', { context: projectId => this.projectContext({ projectId }, signal()) })
     // 预设作用域挂工具时复用宿主同一份服务，不新建 storage domain。
     internalRegistry.provide<TestWorkbench>('testWorkbench-service', this)
     // 首次初始化在后台启动；失败时丢弃缓存的 Promise，等下一次请求重新初始化（见 ready()）。
