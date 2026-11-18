@@ -19,7 +19,7 @@ function splitEvidence(value: string): string[] {
   return value.split(/[\n,，]+/).map(item => item.trim()).filter(Boolean)
 }
 
-export function Defects({ store, state, onAgent }: ModuleProps) {
+export function Defects({ store, state, onAgent, navigate }: ModuleProps) {
   useEffect(() => { void store.loadAssets() }, [store, state.filters.projectId])
   const filter = store.viewFilter('defects'); const items = state.assets?.defects || []
   // 驾驶舱按稳定 ID 收敛后，列表把目标行滚到视口中央并短暂高亮；搜索框就是锚点，不新增状态。
