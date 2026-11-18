@@ -2,6 +2,7 @@ import type {
   AssetView,
   DocumentContent,
   DocumentList,
+  ProjectContextProject,
   ProjectContextRequest,
   ProjectContextView,
   ProjectView,
@@ -60,10 +61,17 @@ export class ProjectContextService {
     }
 
     if (request.includeProject !== false) await this.reader.assertAccess?.(projectId, signal)
-    const project = request.includeProject === false ? undefined : await this.reader.project(projectId, signal)
+    const projectView = request.includeProject === false ? undefined : await this.reader.project(projectId, signal)
     signal.throwIfAborted()
     this.reader.assertCurrent?.()
     if (request.includeProject !== false) await this.reader.assertAccess?.(projectId, signal)
+    const project: ProjectContextProject | undefined = projectView ? {
+      project: projectView.project,
+      cases: projectView.cases,
+      ...(projectView.development ? { development: projectView.development } : {}),
+      ...(projectView.revision ? { revision: projectView.revision } : {}),
+      ...(projectView.conventions ? { conventions: projectView.conventions } : {}),
+    } : undefined
 
     if (request.includeAssets !== false) await this.reader.assertAccess?.(projectId, signal)
     const assets = request.includeAssets === false ? undefined : await this.reader.assets(projectId, signal)
