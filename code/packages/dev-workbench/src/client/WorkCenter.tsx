@@ -313,6 +313,7 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
   const [planError, setPlanError] = useState('')
   const [stepDrafts, setStepDrafts] = useState<Record<string, { title: string; objective: string; acceptance: string; dependsOn: string[] }>>({})
   const [policyRevisions, setPolicyRevisions] = useState<Record<string, string>>({})
+  const [runtimeDispositions, setRuntimeDispositions] = useState<Record<string, 'continue_active_runs' | 'stop_and_replan'>>({})
   const refreshPlans = async () => {
     setPlansLoading(true)
     setPlansError('')
@@ -389,13 +390,14 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
     try {
       const decisionType = to === 'superseded' ? 'plan_change' : 'plan_acceptance'
       const decision = ['accepted', 'superseded'].includes(to) ? aggregate.decisions.find(item => item.status === 'approved' && item.decisionType === decisionType && item.planVersion === aggregate.plan.version && item.targetRevision === aggregate.plan.revision) : undefined
-      const policyRevision = to === 'accepted' ? Number(policyRevisions[aggregate.plan.planId]) : undefined
+      const policyRevision = ['accepted', 'superseded'].includes(to) ? Number(policyRevisions[aggregate.plan.planId]) : undefined
       const result = await value(api.transitionWorkPlan({
         planId: aggregate.plan.planId,
         expectedRevision: aggregate.plan.revision,
         to,
         reason: to === 'proposed' ? '提交计划审核' : to === 'accepted' ? '审核通过并接受计划' : to === 'active' ? '启动已接受的计划' : to === 'superseded' ? '依据批准的变更决策废弃旧版本' : '所有步骤已满足完成条件',
         ...(decision && policyRevision ? { decisionId: decision.decisionId, policyRevision } : {}),
+        ...(to === 'superseded' && runtimeDispositions[aggregate.plan.planId] ? { runtimeDisposition: runtimeDispositions[aggregate.plan.planId] } : {}),
       }))
       updateAggregate(result)
     } catch (error) { setPlanError(errorText(error)) }
@@ -540,6 +542,7 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
             {(plan.status === 'accepted' || plan.status === 'active') && !pendingDecision && !approvedChangeDecision && <button disabled={busy} onClick={() => { void requestPlanDecision(aggregate, 'plan_change') }}>申请变更审核</button>}
             {pendingDecision && <><span className="twb-muted">待审核：{pendingDecision.rationale}</span><button disabled={busy} onClick={() => { void resolveDecision(aggregate, pendingDecision.decisionId, 'approved') }}>批准</button><button disabled={busy} onClick={() => { void resolveDecision(aggregate, pendingDecision.decisionId, 'rejected') }}>拒绝</button></>}
             {(plan.status === 'proposed' || plan.status === 'accepted' || plan.status === 'active') && <label className="twb-work-filter"><span>策略版本</span><input type="number" min={1} value={policyRevisions[plan.planId] ?? ''} placeholder="必填" onChange={event => setPolicyRevisions(current => ({ ...current, [plan.planId]: event.target.value }))} /></label>}
+            {(plan.status === 'accepted' || plan.status === 'active') && aggregate.steps.some(step => ['assigned', 'running', 'waiting_human', 'reviewing'].includes(step.status)) && <label className="twb-work-filter"><span>运行中步骤处置</span><select value={runtimeDispositions[plan.planId] ?? 'continue_active_runs'} onChange={event => setRuntimeDispositions(current => ({ ...current, [plan.planId]: event.target.value as 'continue_active_runs' | 'stop_and_replan' }))}><option value="continue_active_runs">允许现有执行继续</option><option value="stop_and_replan">停止并重新规划</option></select></label>}
             {plan.status === 'proposed' && approvedDecision && <button className="twb-primary" disabled={busy || !policyRevisions[plan.planId]} onClick={() => { void transitionPlan(aggregate, 'accepted') }}>接受已批准计划</button>}
             {(plan.status === 'accepted' || plan.status === 'active') && approvedChangeDecision && <button className="twb-danger" disabled={busy || !policyRevisions[plan.planId]} onClick={() => { void transitionPlan(aggregate, 'superseded') }}>批准变更并废弃此版本</button>}
             {plan.status === 'accepted' && <button className="twb-primary" disabled={busy} onClick={() => { void transitionPlan(aggregate, 'active') }}>激活计划</button>}

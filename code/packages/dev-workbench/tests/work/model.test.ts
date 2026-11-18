@@ -153,6 +153,7 @@ describe('Step model and dependency DAG', () => {
     expect(() => assertValidStepDag([makeStep(stepAId, [stepBId]), makeStep(stepBId, [stepAId])])).toThrow('cycle')
     expect(() => assertValidStepDag([makeStep(stepAId, ['00000000-0000-4000-8000-000000000099'])])).toThrow('Unknown Step dependency')
     expect(() => assertValidStepDag([makeStep(stepAId), stepSchema.parse({ ...makeStep(stepBId), planId: '00000000-0000-4000-8000-000000000099' })])).toThrow('same Plan')
+    expect(() => assertValidStepDag([makeStep(stepAId), makeStep(stepBId)])).toThrow('Duplicate Step order')
   })
 
   it('only marks a Step dependency satisfied after succeeded or approved skipped', () => {

@@ -328,7 +328,7 @@ export class WorkService {
       if (aggregate.plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
       const step = aggregate.steps.find(item => item.stepId === request.stepId)!
       if (step.revision !== request.expectedRevision) throw new WorkServiceError('STEP_REVISION_CONFLICT', 'Step revision conflict')
-      if (['assigned', 'running', 'waiting_human', 'reviewing', 'succeeded', 'failed'].includes(request.to)) {
+      if (['assigned', 'running', 'waiting_human', 'reviewing', 'succeeded', 'failed', 'skipped'].includes(request.to)) {
         throw new WorkServiceError('STEP_EXECUTION_ADAPTER_REQUIRED', 'Execution-related Step states are owned by the Run adapter and are not manually writable yet')
       }
       try { assertStepTransition(step.status, request.to) } catch {
