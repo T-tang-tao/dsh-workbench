@@ -31,7 +31,7 @@ const input = (overrides: Partial<WorkCreateRequest> = {}): WorkCreateRequest =>
 })
 
 
-async function setupReadyStep(service: WorkService) {
+async function setupReadyStep(service: WorkService, retryPolicy?: { maxAttempts: number; retryOn: ('transient_error' | 'timeout' | 'invalid_output' | 'environment_error')[] }) {
   const created = await service.create(input())
   let work = await service.createPlan({
     workId: created.work.workId, expectedWorkRevision: created.work.revision,
@@ -43,6 +43,7 @@ async function setupReadyStep(service: WorkService) {
     expectedPlanRevision: work.plans[0].revision, title: 'Execute',
     objective: 'Run the assigned execution attempt', order: 1,
     acceptanceCriteria: ['An execution record exists'], authorizationProfile: 'standard',
+    ...(retryPolicy ? { retryPolicy } : {}),
   })
   work = await service.transitionPlan({
     workId: work.workId, planId, expectedWorkRevision: work.revision,
@@ -622,7 +623,7 @@ describe('WorkService Run and evidence contract', () => {
 describe('WorkService Run records and evidence contract', () => {
   it('preserves external execution IDs, idempotency, retries and append-only evidence', async () => {
     const { service } = setup()
-    const ready = await setupReadyStep(service)
+    const ready = await setupReadyStep(service, { maxAttempts: 2, retryOn: ['transient_error'] })
     const request = {
       workId: ready.work.workId, expectedWorkRevision: ready.work.revision,
       idempotencyKey: 'run-agent-attempt-1', stepId: ready.stepId,
