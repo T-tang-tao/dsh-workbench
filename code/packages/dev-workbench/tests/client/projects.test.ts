@@ -180,4 +180,14 @@ describe('project lifecycle controls', () => {
     expect(suggestProjectId('项目名称', ['project', 'project-2'])).toBe('project-3')
     expect(suggestProjectId('../../ unsafe <name>', [])).toBe('unsafe-name')
   })
+
+  it('opens the same dialog preset to the existing-project source from the empty state', async () => {
+    // O4：空态并列「接入已有项目」，点它进的是同一个建项弹窗，只是来源预设为 existing。
+    const store = await fixture(true)
+    const html = render(store)
+    expect(html).toContain('接入已有项目')
+    store.openProjectAttach()
+    expect(store.getSnapshot().projectDialog?.source).toBe('existing')
+    expect(store.getSnapshot().projectDialog?.mode).toBe('init')
+  })
 })

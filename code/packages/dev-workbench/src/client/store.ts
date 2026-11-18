@@ -166,7 +166,7 @@ export class WorkbenchStore {
       return true
     } catch (error) { this.fail(error); return false }
   }
-  async openProjectDialog(mode: ProjectDialog["mode"], projectId?: string): Promise<void> {
+  async openProjectDialog(mode: ProjectDialog["mode"], projectId?: string, source: ProjectInitSource = "unified"): Promise<void> {
     if (this.state.loading.includes("project-mutation")) return
     if (!this.state.workspace?.configured) {
       if (mode !== "init") return
@@ -177,10 +177,12 @@ export class WorkbenchStore {
     const target = projectId ?? this.state.filters.projectId
     if (mode === "remove" && !(this.state.workspace?.projects.some(project => project.id === target) ?? false)) return
     this.projectPreviewGeneration++
-    this.patch({ projectDialog: { mode, source: "unified", brief: "", name: "", id: "", path: "", remoteUrl: "", branch: "", assetsDir: "", error: "", deleteFiles: false, projectId: mode === "remove" ? target : undefined }, error: "" })
+    this.patch({ projectDialog: { mode, source, brief: "", name: "", id: "", path: "", remoteUrl: "", branch: "", assetsDir: "", error: "", deleteFiles: false, projectId: mode === "remove" ? target : undefined }, error: "" })
   }
   /** 打开引导式建项入口；第一屏只选来源，技术栈在原生 Agent 会话中沟通。 */
   openProjectInit(): void { void this.openProjectDialog("init") }
+  /** 空态并列入口：直接把来源预设为「接入已有项目」，仍然进同一个建项弹窗与同一套校验。 */
+  openProjectAttach(): void { void this.openProjectDialog("init", undefined, "existing") }
   /** 注册原生会话右栏打开器；右栏能力不可用时主工作台继续工作。 */
   setProjectInitOpener(opener: (sessionId: string) => void): void { this.projectInitOpener = opener }
   /** 重新打开当前建项会话，不创建第二个初始化编号。 */

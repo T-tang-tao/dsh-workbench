@@ -126,7 +126,7 @@ describe('取消任务', () => {
     cancelCalls = []
     runtimeCancel = async (sessionId: string) => { cancelCalls.push(sessionId) }
     const runtime = {
-      attachExisting: async () => false,
+      attachExisting: async () => ({ ok: true, reason: '' }),
       ensureSession: async (options: { sessionId: string }) => ({ id: options.sessionId }),
       prompt: async () => undefined,
       cancel: (sessionId: string) => runtimeCancel(sessionId),

@@ -18,6 +18,30 @@ describe('error localisation patterns', () => {
     expect(text).not.toContain('identity mismatch: expected')
   })
 
+  it('turns the workspace containment rejection into an actionable Chinese hint', () => {
+    const text = errorText('sourcePath must stay within the configured workspace: D:\\Code\\repo (workspace: D:\\Code\\repo\\workspace)')
+    expect(text).toContain('所选目录必须位于项目数据目录内')
+    expect(text).toContain('D:\\Code\\repo')
+    expect(text).toContain('项目数据目录：D:\\Code\\repo\\workspace')
+    expect(text).toContain('TEST_PROJECT.yaml')
+    expect(text).not.toContain('must stay within')
+  })
+
+  it('keeps a non-path field name readable when the same rule fires elsewhere', () => {
+    const text = errorText('assetsDir must stay within the configured workspace: D:\\other\\docs')
+    expect(text).toContain('资产目录必须位于项目数据目录内')
+    expect(text).toContain('项目配置 → 连接设置')
+    expect(text).not.toContain('must stay within')
+  })
+
+  it('turns a workspace-root sourcePath rejection into an actionable Chinese hint', () => {
+    const text = errorText('sourcePath cannot be the workspace root: D:\\Code\\repo\\workspace')
+    expect(text).toContain('所选目录就是项目数据目录本身')
+    expect(text).toContain('TEST_PROJECT.yaml')
+    expect(text).toContain('项目配置 → 连接设置')
+    expect(text).not.toContain('cannot be the workspace root')
+  })
+
   it('strips an internal prefix when no rule matches', () => {
     expect(errorText('engine: 引擎已停止')).toBe('引擎已停止')
     expect(errorText('普通失败原因')).toBe('普通失败原因')

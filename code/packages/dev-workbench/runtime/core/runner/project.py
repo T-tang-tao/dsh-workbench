@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from security.paths import ensure_within
+from security.paths import PathViolation, ensure_within
 
 from .io import load_data
 
@@ -86,7 +86,12 @@ def workspace_projects(path: Path) -> dict[str, Path]:
     return result
 
 
-def _project_root(manifest_path: Path, data: dict[str, Any], workspace_root: Path | None) -> Path:
+def resolve_project_root(manifest_path: Path, data: dict[str, Any]) -> Path:
+    """清单声明的项目根；只做语法与层级校验，不做包含性判定。
+
+    目录预检要先把清单里写明的相对路径解析出来再说「有没有代码/文档」，
+    而包含性判定属于接入校验，两者分开才能既如实披露又拦住越界。
+    """
     raw = (data.get("project") or {}).get("root", ".")
     if not isinstance(raw, str) or not raw.strip():
         raise ValueError(f"{manifest_path} 的 project.root 必须是非空相对路径")
@@ -96,12 +101,72 @@ def _project_root(manifest_path: Path, data: dict[str, Any], workspace_root: Pat
     parts = [part for part in relative.parts if part not in {"", "."}]
     if parts.count("..") > 1 or (".." in parts and parts[0] != ".."):
         raise ValueError(f"{manifest_path} 的 project.root 只允许一层前导 ..")
-    resolved = (manifest_path.parent / relative).resolve()
-    if workspace_root is not None and resolved != manifest_path.parent.resolve():
-        # 项目根只能落在工作区根内。工作区外显式登记的项目，其项目根就是资产
-        # 目录本身（默认 "."），因此这里跳过包含性校验；其余情况一律拦截。
-        ensure_within(resolved, workspace_root, label="project.root")
-    return resolved
+    return (manifest_path.parent / relative).resolve()
+
+
+def self_hosted_layout(manifest_dir: Path, project_root: Path, workspace_root: Path) -> bool:
+    """自托管布局：清单就在工作区根本身，项目根恰为其父目录。
+
+    资产工作区根就是项目根下的 ``workspace/``（清单 ``project.root: ".."``），
+    仓库自测项目即此形态。只有「清单位于工作区根」且「项目根是工作区根的父目录」
+    同时成立才算放行；清单在子目录或项目根更上层一律不算。
+    """
+    try:
+        workspace = workspace_root.resolve()
+        return manifest_dir.resolve() == workspace and Path(project_root).resolve() == workspace.parent
+    except OSError:
+        return False
+
+
+def boundary_for(workspace_root: Path, project_root: Path) -> Path:
+    """项目内相对路径（``source.repo`` 等）的包含性边界。
+
+    默认是工作区根；自托管布局下项目根就是工作区根的父目录，边界随之抬到项目根，
+    否则 ``source.repo: code`` 会被「必须在工作区根内」误杀。
+    """
+    try:
+        workspace = workspace_root.resolve()
+        return workspace.parent if Path(project_root).resolve() == workspace.parent else workspace
+    except OSError:
+        return Path(workspace_root)
+
+
+def project_root_problem(manifest_path: Path, data: dict[str, Any], workspace_root: Path | None) -> str:
+    """项目根不满足接入口径时的中文原因；通过返回空串。
+
+    预检与接入共用这一份判定，避免「预检放行、真正接入被拒」。放行只有三种：
+    项目根就是资产目录本身；清单在工作区根且项目根恰为其父目录（自托管布局）；
+    其余情况项目根必须严格落在工作区根的子目录里——清单在子目录时，项目根解析成
+    工作区根本身（或越界）一律拒绝，不再由「界内」兜底放行。
+    """
+    if workspace_root is None:
+        return ""
+    try:
+        resolved = resolve_project_root(manifest_path, data)
+    except ValueError as error:
+        return str(error)
+    manifest_dir = manifest_path.parent.resolve()
+    workspace = workspace_root.resolve()
+    if resolved == manifest_dir or self_hosted_layout(manifest_dir, resolved, workspace):
+        return ""
+    if resolved == workspace:
+        return (
+            f"{manifest_path} 的 project.root 解析到工作区根本身（{workspace}）：只有清单就位于工作区根、"
+            f"且 project.root 恰为其父目录（\"..\"）的自托管布局允许这样解析。请把清单移到工作区根，"
+            f"或把项目根改到工作区根的子目录。"
+        )
+    try:
+        resolved.relative_to(workspace)
+    except ValueError:
+        return f"project.root 必须位于允许目录 {workspace} 内: {resolved}"
+    return ""
+
+
+def _project_root(manifest_path: Path, data: dict[str, Any], workspace_root: Path | None) -> Path:
+    problem = project_root_problem(manifest_path, data, workspace_root)
+    if problem:
+        raise PathViolation(problem)
+    return resolve_project_root(manifest_path, data)
 
 
 def project_context(manifest_path: Path, *, workspace_root: Path | None = None) -> ProjectContext:

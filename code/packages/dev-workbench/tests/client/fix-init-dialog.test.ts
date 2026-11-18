@@ -96,6 +96,43 @@ describe('project init dialog validation and directory access', () => {
     expect(mismatchedDirectoryName('demo', '')).toBe('')
   })
 
+  it('compares against the discovered project id instead of the directory name', async () => {
+    // O7：自托管布局里目录名是资产目录名（workspace），已发现配置的标识是 dsh-workbench。
+    const store = await modalFixture('C:/repo/workspace')
+    store.openProjectInit()
+    store.updateProjectDialog({ source: 'existing', id: 'legacy-service', path: 'C:/repo/workspace' })
+    await store.scanProjectSource()
+    const html = renderModal(store)
+    expect(html).not.toContain('与项目目录名「workspace」不一致')
+    expect(button(html, '继续')).not.toContain('disabled')
+  })
+
+  it('offers the discovered id when the typed id contradicts the config', async () => {
+    const store = await modalFixture('C:/repo/workspace')
+    store.openProjectInit()
+    store.updateProjectDialog({ source: 'existing', id: 'repo', path: 'C:/repo/workspace' })
+    await store.scanProjectSource()
+    const html = renderModal(store)
+    expect(html).toContain('目录里已有项目配置，项目标识是「legacy-service」')
+    expect(html).toContain('改用配置标识 legacy-service')
+    expect(button(html, '继续')).toContain('disabled')
+    store.updateProjectDialog({ id: 'legacy-service' })
+    expect(button(renderModal(store), '继续')).not.toContain('disabled')
+  })
+
+  it('renders the parsed project root and only-true facts from the manifest', async () => {
+    const store = await modalFixture('C:/repo/workspace')
+    store.openProjectInit()
+    store.updateProjectDialog({ source: 'existing', id: 'legacy-service', path: 'C:/repo/workspace' })
+    await store.scanProjectSource()
+    const html = renderModal(store)
+    // O6：清单里的 project.root/source.repo/assets 解析出的才是事实，不再按 <目录>/code 猜。
+    expect(html).toContain('项目根')
+    expect(html).toContain('C:/assets/legacy-service')
+    expect(html).toContain('有代码（C:/assets/legacy-service/code）')
+    expect(html).toContain('有项目文档目录')
+  })
+
   it('explains an illegal project id inline instead of leaving the native bubble', async () => {
     const store = await modalFixture()
     store.openProjectInit()

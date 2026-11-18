@@ -1,1 +1,127 @@
-feedback: []
+feedback:
+  - feedback_id: FB-20261118-001
+    title: O1 启动期历史会话工作区修复噪音
+    description: test 实例启动时对已删除 demo 项目的 4 个历史 worker 会话反复报 workspace repair failed ENOENT。修复：sessions 加 workspaceRepair 标记，失败写一次标记+事件+日志，二次启动跳过；会话详情显示「工作区不可用」。证据：instance2/3/4.log
+      0 条 repair failed；workspaceRepair.test.ts 3 条。 详见 workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md。状态：已修复并 QA 复验（O8
+      终验通过，统一提交待入库）。
+    module: ''
+    severity: medium
+    status: closed
+    source: dogfood 测试体系第1轮（workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md）
+    linked_requirement_id: ''
+    created: '2026-11-18'
+    revision: 2
+    updated: '2026-11-17T17:14:33Z'
+    updated_by: agent:dev-workbench
+  - feedback_id: FB-20261118-002
+    title: O3 设置对话框路径双重反斜杠回显
+    description: 项目数据目录回显与落盘出现 D:\\Code\\… 双重反斜杠（历史过度转义值）。修复：normalizeWorkspaceRoot 读侧写侧同一归一化（重复分隔符收敛、UNC 保留），dirty 判定比较归一化值。证据：shots/10
+      回显与 cordis.patch.yml 落盘均单反斜杠；connection-confirm.test.ts。写入源头未定位，如实标为加固。 详见 workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md。状态：已修复并
+      QA 复验（O8 终验通过，统一提交待入库）。
+    module: ''
+    severity: low
+    status: closed
+    source: dogfood 测试体系第1轮（workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md）
+    linked_requirement_id: ''
+    created: '2026-11-18'
+    revision: 2
+    updated: '2026-11-17T17:14:33Z'
+    updated_by: agent:dev-workbench
+  - feedback_id: FB-20261118-003
+    title: O4 空态缺「接入已有项目」引导
+    description: 驾驶舱/内容区/项目选择器旁空态只有初始化入口，接入路径藏在项目配置页。修复：三处空态并列「接入已有项目」（store.openProjectAttach 预设 existing）。证据：shots/14 需求域空态双入口；modules.test.ts
+      三处断言（QA 首轮指出仅 1/3 覆盖，已补齐）。 详见 workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md。状态：已修复并 QA 复验（O8 终验通过，统一提交待入库）。
+    module: ''
+    severity: medium
+    status: closed
+    source: dogfood 测试体系第1轮（workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md）
+    linked_requirement_id: ''
+    created: '2026-11-18'
+    revision: 2
+    updated: '2026-11-17T17:14:33Z'
+    updated_by: agent:dev-workbench
+  - feedback_id: FB-20261118-004
+    title: O5a 自托管布局接入被包含性校验拦死（含 D1 prepare 缺口）
+    description: 仓库自托管布局（TEST_PROJECT.yaml 在工作区根、project.root=..）按根接入被拒；首轮修复只通预检，prepare 仍拒（D1：_inspect_source 与 _normalize_draft
+      口径不一致）。修复：self_hosted_layout 唯一判定（清单在工作区根+恰好一层 ..），预检/prepare/execute 同一口径，source.repo 边界改项目根，_revalidate_execution_draft/localCodePath/_stored_relative
+      三处漏点同堵。证据：QA fixture 18/18；真实路径 prepare→execute completed（d1_real_path.py/d1_execute.py）；shots/11-12、15。 详见 workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md。状态：已修复并
+      QA 复验（O8 终验通过，统一提交待入库）。
+    module: ''
+    severity: high
+    status: closed
+    source: dogfood 测试体系第1轮（workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md）
+    linked_requirement_id: ''
+    created: '2026-11-18'
+    revision: 2
+    updated: '2026-11-17T17:14:33Z'
+    updated_by: agent:dev-workbench
+  - feedback_id: FB-20261118-005
+    title: O5b 包含性拒绝错误未本地化
+    description: 'sourcePath 越界报英文内部串 sourcePath must stay within the configured workspace。修复：api.ts 本地化表补中文可操作提示（含项目数据目录路径与改选指引），Python
+      侧补 (workspace: …) 上下文。证据：shots/12 中文提示；fix-round3.test.ts。 详见 workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md。状态：已修复并
+      QA 复验（O8 终验通过，统一提交待入库）。'
+    module: ''
+    severity: low
+    status: closed
+    source: dogfood 测试体系第1轮（workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md）
+    linked_requirement_id: ''
+    created: '2026-11-18'
+    revision: 2
+    updated: '2026-11-17T17:14:33Z'
+    updated_by: agent:dev-workbench
+  - feedback_id: FB-20261118-006
+    title: O6 接入预检不解析已发现清单
+    description: 预检报「项目配置已发现」却显示无代码/无文档/Git 未初始化：不解析 TEST_PROJECT.yaml 的 project.root/source.repo 相对路径。修复：预检复用项目根判定，按清单解析代码目录/文档/Git，越界以
+      warnings 披露。证据：shots/11 有代码（code）·有文档·Git feat/test-system。 详见 workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md。状态：已修复并
+      QA 复验（O8 终验通过，统一提交待入库）。
+    module: ''
+    severity: medium
+    status: closed
+    source: dogfood 测试体系第1轮（workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md）
+    linked_requirement_id: ''
+    created: '2026-11-18'
+    revision: 2
+    updated: '2026-11-17T17:14:34Z'
+    updated_by: agent:dev-workbench
+  - feedback_id: FB-20261118-007
+    title: O7 标识一致性提示与已发现配置矛盾
+    description: 预检从清单读出标识 dsh-workbench 却提示改用目录名 workspace。修复：identityHint 命中清单且带 project.id 时以清单标识为比较对象，一键改用配置标识。证据：shots/11
+      无矛盾提示；fix-init-dialog.test.ts 3 条。 详见 workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md。状态：已修复并 QA 复验（O8 终验通过，统一提交待入库）。
+    module: ''
+    severity: low
+    status: closed
+    source: dogfood 测试体系第1轮（workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md）
+    linked_requirement_id: ''
+    created: '2026-11-18'
+    revision: 2
+    updated: '2026-11-17T17:14:34Z'
+    updated_by: agent:dev-workbench
+  - feedback_id: FB-20261118-008
+    title: O8 登记 path 裸 . 跨语言 YAML 解析断裂
+    description: 'projects.py 写 path: .（无引号），Host fingerprint.ts 用 yaml@2.8.1 version:1.1 读成 NaN（number，JSON.stringify 掩盖为
+      null）→ 抛 Workspace does not register project，登记看得见取不到。修复：写入侧 _stored_project_path 自托管写 ./；读侧兼容 null/NaN（键缺失/空串仍拒）；data-model.md
+      §5.13 契约；跨语言回归 3 条+历史清单读取用例。证据：shots/21-23 基线/裸 . 兼容/重登记；o8_writer_check.py PASS；QA 终验四项独立重跑。 详见 workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md。状态：已修复并
+      QA 复验（O8 终验通过，统一提交待入库）。'
+    module: ''
+    severity: high
+    status: closed
+    source: dogfood 测试体系第1轮（workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md）
+    linked_requirement_id: ''
+    created: '2026-11-18'
+    revision: 2
+    updated: '2026-11-17T17:14:34Z'
+    updated_by: agent:dev-workbench
+  - feedback_id: FB-20261118-009
+    title: D2 清单在子目录拒绝规则未生效
+    description: <ws>/sub/TEST_PROJECT.yaml + project.root=.. 时 self_hosted_layout=False 但 ensure_within 因项目根==工作区根兜底放行，与规格「清单在子目录一律拒绝」矛盾。修复：project_root_problem
+      唯一判定，放行仅三种形态，子目录清单解析到工作区根或更外一律拒（中文原因），预检同一判定写 warnings。证据：QA o5a_subdir fixture 4/4；定向 pytest 118。 详见 workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md。状态：已修复并
+      QA 复验（O8 终验通过，统一提交待入库）。
+    module: ''
+    severity: medium
+    status: closed
+    source: dogfood 测试体系第1轮（workspace/reports/dogfood观察记录-测试体系第1轮-2026-11-17.md）
+    linked_requirement_id: ''
+    created: '2026-11-18'
+    revision: 2
+    updated: '2026-11-17T17:14:34Z'
+    updated_by: agent:dev-workbench

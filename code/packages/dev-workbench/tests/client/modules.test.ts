@@ -195,6 +195,27 @@ describe('test engineer module content', () => {
       expect(render()).not.toContain('首次使用：设置项目数据与 Python 解释器')
     } finally { vi.unstubAllGlobals() }
   })
+  it('offers both new and attach entries on the cockpit and workbench empty states', async () => {
+    // O4：空态并列「接入已有项目」，不只是项目选择器旁那一处。
+    const emptyCockpit = { ...cockpitView(), generatedAt: '', projectIds: [], projects: [], todos: [], errors: [] as string[], warnings: [] as string[], summary: cockpitSummary({ projects: 0 }) }
+    const store = new WorkbenchStore({
+      workspace: () => ok({ configured: true, workspaceRoot: 'C:/workspace', pythonExecutable: 'python', runtimeRoot: '', message: '', revision: 'workspace-1', projects: [], defaultProjectId: '' }),
+      cockpit: () => ok(emptyCockpit),
+      tasks: () => ok([]),
+    } as unknown as WorkbenchRemote)
+    await store.loadWorkspace()
+    await store.loadCockpit()
+    await store.loadTasks(true)
+    const props: ModuleProps = { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {} }
+    const overview = renderToStaticMarkup(React.createElement(ProjectOverview, props))
+    expect(overview).toContain('没有可展示的项目')
+    expect(overview).toContain('新建项目')
+    expect(overview).toContain('接入已有项目')
+    const workbench = renderToStaticMarkup(React.createElement(Workbench, { store, domain: 'requirements', section: 'requirements', navigate: () => {}, form: fakeForm(), agentServices: {} as AgentServices }))
+    expect(workbench).toContain('当前还没有项目')
+    expect(workbench).toContain('初始化第一个项目')
+    expect(workbench).toContain('接入已有项目')
+  })
   it('keeps the cockpit panel mounted when the overview scope switches the current project', () => {
     // COCKPIT-002：切换总览范围会调用 selectProject；若面板 ErrorBoundary 的 key 仍带 projectId 与
     // 上下文代次，驾驶舱会被整体重建，范围立刻退回「全部项目」。驾驶舱是工作区级页面，key 只随工作区变化。

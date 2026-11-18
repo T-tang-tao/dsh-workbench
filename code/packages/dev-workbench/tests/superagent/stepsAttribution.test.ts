@@ -101,7 +101,7 @@ describe('阶段步骤归集与验收决策（F19）', () => {
     identities.clear()
     for (const agent of AGENT_SEEDS) await store.putAgent(agent)
     const runtime = {
-      attachExisting: async () => false,
+      attachExisting: async () => ({ ok: true, reason: '' }),
       ensureSession: async (options: { sessionId: string }) => ({ id: options.sessionId }),
       prompt: async () => undefined,
       cancel: async () => undefined,

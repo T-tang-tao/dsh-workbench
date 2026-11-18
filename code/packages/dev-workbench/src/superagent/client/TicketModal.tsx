@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import type {
   ApprovalView, AssignmentView, DeliverableView, EvalView, EventView, MandateView, PolicyView, ReportView, ReviewView,
-  StageName, TicketDetailView, TicketView,
+  SessionView, StageName, TicketDetailView, TicketView,
 } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
 import type { SuperagentServices } from './session.ts'
@@ -155,7 +155,7 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
       </nav>
 
       {tab === 'overview' && <Overview detail={detail} decisionNote={decisionNote} setDecisionNote={setDecisionNote} failReason={failReason} setFailReason={setFailReason} store={store} error={error} />}
-      {tab === 'execution' && <Execution assignments={detail.assignments} openSession={openSession} />}
+      {tab === 'execution' && <Execution assignments={detail.assignments} sessions={detail.sessions} openSession={openSession} />}
       {tab === 'evidence' && <Evidence reports={detail.reports} evalView={detail.eval} deliverables={detail.deliverables} reviews={detail.reviews} />}
       {tab === 'permissions' && <Permissions policy={detail.policy} mandates={detail.mandates} approvals={detail.approvals} />}
       {tab === 'events' && <Events events={detail.events} />}
@@ -350,8 +350,9 @@ export function PlanSteps({ ticket }: { ticket: TicketView }) {
   )
 }
 
-function Execution({ assignments, openSession }: { assignments: AssignmentView[]; openSession: (sessionId?: string) => void }) {
+function Execution({ assignments, sessions, openSession }: { assignments: AssignmentView[]; sessions: SessionView[]; openSession: (sessionId?: string) => void }) {
   if (assignments.length === 0) return <p className="sa-empty">尚未产生任务分配。</p>
+  const repair = new Map(sessions.filter(item => item.workspaceRepair).map(item => [item.sessionId, item.workspaceRepair!]))
   return (
     <div className="sa-pane">
       {assignments.map(assignment => (
@@ -370,6 +371,8 @@ function Execution({ assignments, openSession }: { assignments: AssignmentView[]
               <li key={sessionId}>
                 <code>{sessionId}</code>
                 {sessionId === assignment.currentSessionId && <em>当前</em>}
+                {/* 工作区修复失败的历史会话不再重试：明确标出，避免被当成还能接管。 */}
+                {repair.has(sessionId) && <em className="sa-session-broken" title={`工作区不可用：${repair.get(sessionId)!.reason}（${repair.get(sessionId)!.at}）`}>工作区不可用</em>}
                 <button className="sa-link" onClick={() => openSession(sessionId)}>打开会话</button>
               </li>
             ))}

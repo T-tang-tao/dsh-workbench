@@ -43,6 +43,12 @@ export interface PermissionPresetsPort {
   set(session: unknown, name: string): void
 }
 
+/** 可读的失败原因：只留一行消息，不带堆栈，界面与事件都能直接展示。 */
+function reasonOf(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error)
+  return text.split('\n')[0]?.trim() || '未知原因'
+}
+
 export interface RuntimeServices {
   sessionController?: SessionControllerPort
   agents?: AgentsPort
@@ -84,13 +90,14 @@ export class Runtime {
     return (await this.workspace(projectRoot)).id
   }
 
-  /** Repair membership for a session that already exists (for example after a restart). */
-  async attachExisting(projectRoot: string, sessionId: string): Promise<boolean> {
+  /** Repair membership for a session that already exists (for example after a restart).
+   *  失败原因交回调用方：是否记录、是否再试由启动修复统一决定，日志也不在这里重复刷。 */
+  async attachExisting(projectRoot: string, sessionId: string): Promise<{ ok: boolean; reason: string }> {
     try {
-      return await this.attach(await this.workspace(projectRoot), sessionId)
+      const workspace = await this.workspace(projectRoot)
+      return { ok: await this.attach(workspace, sessionId), reason: '' }
     } catch (error) {
-      console.warn('superagent: workspace repair failed', { sessionId, error: String(error) })
-      return false
+      return { ok: false, reason: reasonOf(error) }
     }
   }
 

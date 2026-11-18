@@ -146,7 +146,7 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
     for (const agent of AGENT_SEEDS) await store.putAgent(agent)
 
     const runtime = {
-      attachExisting: async () => false,
+      attachExisting: async () => ({ ok: true, reason: '' }),
       ensureSession: async (options: { sessionId: string }) => ({ id: options.sessionId }),
       prompt: async (sessionId: string, text: string) => { prompts.push({ sessionId, text }) },
       cancel: async () => undefined,

@@ -145,6 +145,8 @@ export const sessionSchema = z.object({
   endedAt: z.string().optional(),
   error: z.string().optional(),
   metrics: sessionMetricsSchema.optional(),
+  /** 启动期工作区修复失败的一次性结论；一旦写入就不再每次启动重试。 */
+  workspaceRepair: z.object({ at: z.string(), reason: z.string() }).optional(),
 })
 
 export const reportSchema = z.object({

@@ -123,7 +123,7 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     policy = new PolicyEngine(store, { ...DEFAULT_CONFIG })
 
     const runtime = {
-      attachExisting: async () => false,
+      attachExisting: async () => ({ ok: true, reason: '' }),
       ensureSession: async (options: { sessionId: string }) => ({ id: options.sessionId }),
       prompt: async (sessionId: string, text: string) => { prompts.push({ sessionId, text }) },
       cancel: async (sessionId: string) => {
