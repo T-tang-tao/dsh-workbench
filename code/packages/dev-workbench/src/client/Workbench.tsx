@@ -24,6 +24,7 @@ import { ProjectConfig } from './modules/ProjectConfig.js'
 import { ProjectFiles } from './modules/ProjectFiles.js'
 import { ProjectLifecycle } from './modules/ProjectLifecycle.js'
 import { ProjectWork } from './modules/ProjectWork.js'
+import { ProjectWorks } from './modules/ProjectWorks.js'
 import { WorkCenter } from './WorkCenter.js'
 import { Proposals } from './modules/Proposals.js'
 import { Reports } from './modules/Reports.js'
@@ -38,6 +39,7 @@ const sections: Record<Exclude<SectionId, 'config'>, (props: ModuleProps) => Rea
   overview: props => <ProjectLifecycle {...props} />,
   assets: props => <ProjectAssets {...props} />,
   work: props => <ProjectWork {...props} />,
+  'project-works': props => <ProjectWorks api={props.store.api} projectId={props.state.filters.projectId} />,
   docs: props => <ProductDocs {...props} />,
   requirements: props => <Requirements {...props} />,
   feedback: props => <Feedback {...props} />,
