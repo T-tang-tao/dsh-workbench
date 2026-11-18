@@ -156,6 +156,27 @@ describe('Context Manifest assembly', () => {
     })
   })
 
+  it('records missing explicitly selected assets instead of silently omitting them', () => {
+    const manifest = buildContextManifest({
+      work: work(), plan: plan(), step: step({ inputRefs: ['requirement:REQ-MISSING'] }),
+      run: run(), projectId: 'demo', projectContext: projectContext(),
+    })
+    expect(manifest.state).toBe('blocked')
+    expect(manifest.missingRequired).toContain('requirement:REQ-MISSING')
+  })
+
+  it('keeps permission unknown when a requested test case is absent from the Project asset snapshot', () => {
+    const manifest = buildContextManifest({
+      work: work(), plan: plan(), step: step(), run: run('test_engine'),
+      projectId: 'demo', projectContext: projectContext({ assets: undefined }),
+      testRequest: testRequest(),
+    })
+    expect(manifest.state).toBe('blocked')
+    expect(manifest.items.find(item => item.itemType === 'test_case')).toMatchObject({
+      permissionDecision: 'unknown', freshness: 'unknown',
+    })
+  })
+
   it('requires exact Work / Plan / Step / Run scope', () => {
     expect(() => buildContextManifest({
       work: work(), plan: plan(), step: step(), run: { ...run(), workId: '00000000-0000-4000-8000-000000000099' },
