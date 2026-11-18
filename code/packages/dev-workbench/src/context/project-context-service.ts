@@ -17,6 +17,8 @@ export interface ProjectContextReader {
   document(projectId: string, path: string, signal: AbortSignal): Promise<DocumentContent>
   /** Throws when the configured workspace changes while the read is in flight. */
   assertCurrent?(): void
+  /** Re-checks that this project is still registered and accessible before/after each source read. */
+  assertAccess?(projectId: string, signal: AbortSignal): Promise<void>
 }
 
 const MAX_DOCUMENTS_PER_REQUEST = 20
@@ -63,6 +65,7 @@ export class ProjectContextService {
     signal.throwIfAborted()
     this.reader.assertCurrent?.()
     if (request.includeProject !== false) await this.reader.assertAccess?.(projectId, signal)
+    if (projectView && projectView.project.id !== projectId) throw new Error('项目概况返回了不匹配的 projectId。')
     const project: ProjectContextProject | undefined = projectView ? {
       project: projectView.project,
       cases: projectView.cases,
@@ -74,7 +77,10 @@ export class ProjectContextService {
     const assets = request.includeAssets === false ? undefined : await this.reader.assets(projectId, signal)
     signal.throwIfAborted()
     this.reader.assertCurrent?.()
-    if (request.includeAssets !== false) await this.reader.assertAccess?.(projectId, signal)
+    if (request.includeAssets !== false) {
+      await this.reader.assertAccess?.(projectId, signal)
+      if (assets && assets.projectId !== projectId) throw new Error('项目资产返回了不匹配的 projectId。')
+    }
 
     const documentIndex = await this.reader.documents(projectId, signal)
     signal.throwIfAborted()
