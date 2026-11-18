@@ -1,0 +1,250 @@
+import { createHash, randomUUID } from 'node:crypto'
+import type { AssetView, ProjectContextView } from '../shared/api.js'
+import type { LegacySuperagentExecutionSnapshot } from '../shared/ports.js'
+import type { Plan, Run, Step, TestRunStartRequest, Work } from '../work/model.js'
+import { contextManifestSchema, type ContextManifest, type ContextManifestItem, type ContextManifestItemType, type ContextInclusion } from './manifest.js'
+
+type TestRequest = TestRunStartRequest['testRequest']
+type Candidate = Omit<ContextManifestItem, 'itemId' | 'detailLevel' | 'includedReason'> & {
+  includedReason: string
+  selected?: boolean
+}
+
+export interface ContextManifestBuildInput {
+  work: Work
+  plan: Plan
+  step: Step
+  run: Run
+  projectContext?: ProjectContextView
+  projectAccessError?: string
+  ticketSnapshot?: LegacySuperagentExecutionSnapshot
+  testRequest?: TestRequest
+  environment?: { id: string; name?: string; revision?: string }
+  assembledAt?: string
+}
+
+function checksum(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex')
+}
+
+function item(
+  itemType: ContextManifestItemType,
+  sourceId: string,
+  sourceLocator: string,
+  sourceRevision: string | undefined,
+  value: unknown,
+  includedReason: string,
+  metadata?: Record<string, string | number | boolean>,
+): Candidate {
+  return {
+    itemType, sourceId, sourceLocator, ...(sourceRevision ? { sourceRevision } : {}),
+    checksum: checksum(value), permissionDecision: 'allowed',
+    freshness: sourceRevision ? 'fresh' : 'unknown', includedReason,
+    ...(metadata ? { metadata } : {}),
+  }
+}
+
+function selectedInputRefs(step: Step): Map<string, string[]> {
+  const selected = new Map<string, string[]>()
+  for (const raw of step.inputRefs ?? []) {
+    const separator = raw.indexOf(':')
+    if (separator <= 0 || separator === raw.length - 1) continue
+    const type = raw.slice(0, separator).trim()
+    const id = raw.slice(separator + 1).trim()
+    if (!['document', 'requirement', 'proposal', 'feedback', 'defect', 'test_case'].includes(type) || !id) continue
+    const values = selected.get(type) ?? []
+    values.push(id)
+    selected.set(type, values)
+  }
+  return selected
+}
+
+function assetRows(assets: AssetView, type: string): Record<string, unknown>[] {
+  if (type === 'requirement') return assets.requirements as unknown as Record<string, unknown>[]
+  if (type === 'proposal') return assets.proposals as unknown as Record<string, unknown>[]
+  if (type === 'feedback') return assets.feedback as unknown as Record<string, unknown>[]
+  if (type === 'defect') return assets.defects as unknown as Record<string, unknown>[]
+  if (type === 'test_case') return assets.functionalCases as unknown as Record<string, unknown>[]
+  return []
+}
+
+function assetId(type: string, row: Record<string, unknown>): string {
+  if (type === 'requirement') return String(row.id ?? row.requirementId ?? '')
+  if (type === 'proposal') return String(row.id ?? row.proposalId ?? '')
+  if (type === 'feedback' || type === 'defect') return String(row.id ?? '')
+  return String(row.caseId ?? '')
+}
+
+function defaultInclusion(type: ContextManifestItemType, run: Run, hasProject: boolean): ContextInclusion {
+  if (['work', 'plan', 'step'].includes(type)) return 'required'
+  if (type === 'project') return hasProject ? 'required' : 'recommended'
+  if (type === 'ticket_context') return run.executorType === 'agent' ? 'required' : 'recommended'
+  if (type === 'test_request') return run.executorType === 'test_engine' ? 'required' : 'recommended'
+  if (type === 'environment') return run.executorType === 'test_engine' ? 'required' : 'recommended'
+  if (type === 'test_case') return run.executorType === 'test_engine' ? 'user_selected' : 'recommended'
+  if (['document', 'requirement', 'proposal', 'feedback', 'defect'].includes(type)) return 'user_selected'
+  return 'recommended'
+}
+
+/**
+ * Builds metadata-only provenance for the exact Work / Plan / Step / Run inputs.
+ * Source bodies stay in their owning Project, Ticket or execution systems.
+ */
+export function buildContextManifest(input: ContextManifestBuildInput): ContextManifest {
+  const { work, plan, step, run, projectContext, ticketSnapshot, testRequest, environment } = input
+  if (run.workId !== work.workId || run.stepId !== step.stepId || step.planId !== plan.planId || plan.workId !== work.workId) {
+    throw new Error('Context Manifest Work / Plan / Step / Run scope mismatch')
+  }
+  const selected = selectedInputRefs(step)
+  const candidates: Candidate[] = []
+  candidates.push(item('work', work.workId, `work://${work.workId}`, String(work.revision), {
+    workId: work.workId, title: work.title, goal: work.goal, description: work.description,
+    status: work.status, priority: work.priority, origin: work.origin, projectLinks: work.projectLinks,
+    revision: work.revision,
+  }, 'Work execution scope'))
+  candidates.push(item('plan', plan.planId, `work://${work.workId}/plans/${plan.planId}`, String(plan.revision), {
+    planId: plan.planId, version: plan.version, status: plan.status, goalSnapshot: plan.goalSnapshot,
+    nonGoals: plan.nonGoals, acceptanceCriteria: plan.acceptanceCriteria, revision: plan.revision,
+  }, 'Active Plan execution intent'))
+  candidates.push(item('step', step.stepId, `work://${work.workId}/steps/${step.stepId}`, String(step.revision), {
+    stepId: step.stepId, title: step.title, objective: step.objective, description: step.description,
+    inputRefs: step.inputRefs, acceptanceCriteria: step.acceptanceCriteria,
+    authorizationProfile: step.authorizationProfile, contextPolicy: step.contextPolicy, revision: step.revision,
+  }, 'Current Step instructions and acceptance criteria'))
+
+  if (projectContext?.project) {
+    candidates.push(item('project', projectContext.projectId, `project://${projectContext.projectId}`,
+      projectContext.project.revision, projectContext.project, 'Registered Project metadata'))
+  } else if (input.projectAccessError) {
+    candidates.push({
+      itemType: 'project', sourceId: projectContext?.projectId ?? run.workId,
+      sourceLocator: `project://${projectContext?.projectId ?? 'unavailable'}`,
+      permissionDecision: 'denied', freshness: 'unknown',
+      includedReason: 'Project Context access check failed',
+    })
+  }
+
+  if (projectContext) {
+    const indexSnapshot = projectContext.documentIndex.documents.map(document => ({
+      path: document.path, module: document.module, bytes: document.bytes, mtime: document.mtime,
+    }))
+    candidates.push(item('document', '__document_index__', `project://${projectContext.projectId}/documents`,
+      undefined, indexSnapshot, 'Document catalog used to constrain context selection', {
+        documentCount: indexSnapshot.length,
+      }))
+    for (const document of projectContext.documents) {
+      const indexed = projectContext.documentIndex.documents.find(entry => entry.path === document.path)
+      const current = !!indexed && indexed.bytes === document.bytes && indexed.mtime === document.mtime
+      candidates.push({
+        ...item('document', document.path, `project://${projectContext.projectId}/${document.path}`,
+          `${document.mtime}:${document.bytes}`, document.content,
+          selected.get('document')?.includes(document.path) ? 'Explicitly selected in Step inputRefs' : 'Explicitly selected for this execution', {
+            bytes: document.bytes, truncated: document.truncated,
+          }),
+        freshness: current ? (document.mtime > 0 ? 'fresh' : 'unknown') : 'stale',
+        selected: true,
+      })
+    }
+    if (projectContext.assets) {
+      const requestedAssets = [
+        ...['requirement', 'proposal', 'feedback', 'defect', 'test_case'].flatMap(type =>
+          (selected.get(type) ?? []).map(id => ({ type, id }))),
+        ...(work.origin.sourceRef ? [{ type: work.origin.sourceRef.assetType, id: work.origin.sourceRef.assetId }] : []),
+      ]
+      for (const ref of requestedAssets) {
+        const row = assetRows(projectContext.assets, ref.type).find(candidate => assetId(ref.type, candidate) === ref.id)
+        if (!row) continue
+        candidates.push(item(ref.type as ContextManifestItemType, ref.id,
+          `project://${projectContext.projectId}/assets/${ref.type}/${ref.id}`,
+          String(row.updatedAt ?? row.revision ?? projectContext.assets.generatedAt),
+          row, work.origin.sourceRef?.assetId === ref.id ? 'Work source asset' : 'Explicitly selected in Step inputRefs'))
+      }
+    }
+  }
+
+  if (ticketSnapshot) {
+    candidates.push(item('ticket_context', ticketSnapshot.ticket.ticketId,
+      `superagent://tickets/${ticketSnapshot.ticket.ticketId}`,
+      String(ticketSnapshot.ticket.revision), ticketSnapshot.ticket,
+      'SuperAgent Ticket bound to this Work Run', {
+        status: ticketSnapshot.ticket.status,
+        activeAssignmentId: ticketSnapshot.ticket.activeAssignmentId ?? '',
+      }))
+  }
+  if (testRequest) {
+    candidates.push(item('test_request', run.runId, `work-run://${run.runId}/test-request`,
+      run.executionRequestHash, testRequest, 'Test request accepted for this execution', {
+        projectId: testRequest.projectId, suite: testRequest.suite, selection: testRequest.selection,
+      }))
+    for (const caseId of testRequest.caseIds) {
+      const caseRow = projectContext?.assets?.functionalCases.find(row => row.caseId === caseId)
+      candidates.push(item('test_case', caseId, `project://${testRequest.projectId}/test-cases/${caseId}`,
+        projectContext?.assets?.generatedAt, caseRow ?? { caseId }, 'Selected by testRequest.caseIds'))
+    }
+  }
+  if (environment) {
+    candidates.push(item('environment', environment.id,
+      `project://${projectContext?.projectId ?? 'unknown'}/environments/${environment.id}`,
+      environment.revision, { id: environment.id, name: environment.name ?? '' },
+      'Validated TestWorkbench execution environment'))
+  }
+  if (run.codeRevision) {
+    candidates.push(item('code_revision', run.codeRevision, `git://revision/${run.codeRevision}`,
+      run.codeRevision, { codeRevision: run.codeRevision }, 'Code revision bound to Run'))
+  }
+  for (const evidence of run.evidenceRefs) {
+    candidates.push(item('run_evidence', evidence.evidenceId, evidence.locator,
+      evidence.checksum ?? evidence.createdAt, {
+        kind: evidence.kind, sourceSystem: evidence.sourceSystem, sourceId: evidence.sourceId,
+        locator: evidence.locator, checksum: evidence.checksum,
+      }, 'Evidence already attached to this Run'))
+  }
+
+  const rules = new Map((step.contextPolicy?.rules ?? []).map(rule => [rule.itemType, rule]))
+  const allTypes: ContextManifestItemType[] = [
+    'work', 'plan', 'step', 'project', 'requirement', 'proposal', 'feedback', 'defect',
+    'document', 'ticket_context', 'test_request', 'test_case', 'environment', 'code_revision', 'run_evidence',
+  ]
+  const included: ContextManifestItem[] = []
+  const missingRequired: string[] = []
+  const warnings: string[] = []
+  const blockedReasons: string[] = []
+  let staleFound = false
+
+  for (const type of allTypes) {
+    const rule = rules.get(type)
+    const inclusion = rule?.inclusion ?? defaultInclusion(type, run, !!projectContext?.project)
+    const available = candidates.filter(candidate => candidate.itemType === type)
+    if (inclusion === 'forbidden') {
+      if (available.length > 0) blockedReasons.push(`上下文策略禁止读取：${type}`)
+      continue
+    }
+    if (inclusion === 'required' && available.length === 0) missingRequired.push(type)
+    if (inclusion === 'recommended' && available.length === 0) warnings.push(`推荐上下文不可用：${type}`)
+    for (const candidate of available) {
+      if (candidate.selected === false) continue
+      if (candidate.freshness === 'stale') {
+        staleFound = true
+        if (step.contextPolicy?.staleBehavior === 'block') blockedReasons.push(`上下文来源已变化：${candidate.sourceId}`)
+      }
+      included.push({
+        ...candidate,
+        itemId: randomUUID(),
+        detailLevel: rule?.detailLevel ?? 'full',
+      })
+    }
+  }
+
+  if (input.projectAccessError) blockedReasons.push(`项目上下文不可访问：${input.projectAccessError}`)
+  const staleBehavior = step.contextPolicy?.staleBehavior ?? 'block'
+  const state = missingRequired.length || blockedReasons.length ? 'blocked'
+    : staleFound && staleBehavior === 'confirm' ? 'requires_confirmation'
+    : 'ready'
+  return contextManifestSchema.parse({
+    contextId: randomUUID(), workId: work.workId, stepId: step.stepId, runId: run.runId,
+    ...(run.ticketId ? { ticketId: run.ticketId } : {}),
+    assembledAt: input.assembledAt ?? new Date().toISOString(),
+    policyRevision: step.revision, staleBehavior, state,
+    items: included, missingRequired, warnings, blockedReasons,
+  })
+}
