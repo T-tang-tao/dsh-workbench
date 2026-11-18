@@ -22,7 +22,7 @@ import { Store } from './store.ts'
 import { WorkbenchAdapter } from './workbench.ts'
 import { registerTools } from './tools.ts'
 import { internalRegistry } from '../../shared/registry.ts'
-import type { LegacySuperagentExecutionSnapshot, RawSuperagent, RawWorkbench, SuperagentExecutionPort } from '../../shared/ports.ts'
+import type { ContextCenterPort, LegacySuperagentExecutionSnapshot, RawSuperagent, RawWorkbench, SuperagentExecutionPort } from '../../shared/ports.ts'
 
 export interface Config extends SuperagentConfig {}
 export const Config = schema.object({
@@ -202,7 +202,7 @@ export class Superagent extends TypertRemoteService {
     const permissionPresets = this.ctx.get('permissionPresets') as unknown as PermissionPresetsPort | undefined
     this.runtime = new Runtime(this.ctx, { sessionController, agents, workspaceRegistry, permissionPresets })
     this.policy = new PolicyEngine(this.store, this.config)
-    const workbench = new WorkbenchAdapter(internalRegistry.require<RawWorkbench>('workbench'))
+    const workbench = new WorkbenchAdapter(internalRegistry.require<RawWorkbench>('workbench'), internalRegistry.require<ContextCenterPort>('context-center'))
     this.service = new SuperagentService({ store: this.store, config: this.config, runtime: this.runtime, workbench, policy: this.policy })
     this.service.setChangeBus(this.changeBus)
     await this.service.initialize()
