@@ -703,6 +703,12 @@ export const workSchema = z.object({
   for (const [index, step] of work.steps.entries()) {
     if (!planIds.has(step.planId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['steps', index, 'planId'], message: 'Step must reference a Plan in the same Work' })
     if (stepIds.has(step.stepId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['steps', index, 'stepId'], message: 'Duplicate Step ID' })
+    if (step.acceptedRunId) {
+      const acceptedRun = work.runs.find(run => run.runId === step.acceptedRunId && run.stepId === step.stepId)
+      if (!acceptedRun || acceptedRun.status !== 'succeeded') {
+        context.addIssue({ code: z.ZodIssueCode.custom, path: ['steps', index, 'acceptedRunId'], message: 'Step acceptance must reference a succeeded Run for the same Step' })
+      }
+    }
     stepIds.add(step.stepId)
   }
   for (const plan of work.plans) {
