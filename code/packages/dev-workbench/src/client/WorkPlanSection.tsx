@@ -78,6 +78,10 @@ export function WorkPlanSection({ api, work, onWorkUpdated }: { api: WorkbenchRe
   const transitionPlan = async (planId: string, planRevision: number, to: PlanStatus) => {
     const reason = window.prompt(to === 'accepted' ? '请填写计划批准理由' : to === 'superseded' ? '请说明替代当前计划的原因' : '请填写本次计划状态变更原因')
     if (!reason?.trim() || saving) return
+    const hasActiveSteps = (work.steps ?? []).some(step => step.planId === planId && ['assigned', 'running', 'waiting_human', 'reviewing'].includes(step.status))
+    const runtimeDisposition = to === 'superseded' && hasActiveSteps
+      ? (window.confirm('当前计划存在运行中的步骤。选择“确定”继续当前运行，选择“取消”停止并重新规划。') ? 'continue_active_runs' : 'stop_and_replan')
+      : undefined
     setSaving(true)
     setPlanError('')
     try {
@@ -88,6 +92,7 @@ export function WorkPlanSection({ api, work, onWorkUpdated }: { api: WorkbenchRe
         expectedRevision: planRevision,
         to,
         reason: reason.trim(),
+        ...(runtimeDisposition ? { runtimeDisposition } : {}),
       }))
       onWorkUpdated(updated)
     } catch (error) {
