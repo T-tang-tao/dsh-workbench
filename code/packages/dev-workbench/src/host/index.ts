@@ -33,6 +33,7 @@ import { QueryCache } from './query-cache.ts'
 import { projectFingerprint } from './fingerprint.ts'
 import { ProjectOperations, workspaceIdentity } from './project-operations.ts'
 import { ProjectContextService } from '../context/project-context-service.ts'
+import { buildContextManifest } from '../context/context-manifest-service.ts'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.ts'
 export type * from '../shared/api.ts'
 import { apply as applySuperagent } from '../superagent/host/index.ts'
@@ -44,7 +45,7 @@ import type { ContextCenterPort, RawSuperagent, RawWorkbench, SuperagentExecutio
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
 import { agentRunStartSchema, testRunStartSchema, workDomain } from '../work/model.ts'
-import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest } from '../shared/api.ts'
+import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest, RunContextConfirmRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
@@ -658,6 +659,161 @@ export class TestWorkbench extends TypertRemoteService {
     return current
   }
 
+  private async rejectQueuedContextRun(workId: string, runId: string, reason: string): Promise<void> {
+    const work = await this.workService!.get(workId)
+    const run = await this.workService!.getRun(workId, runId)
+    if (!work || !run || run.status !== 'queued') return
+    await this.workService!.updateRun({
+      workId, runId, expectedWorkRevision: work.revision, expectedRevision: run.revision,
+      status: 'rejected', errorSummary: reason.slice(0, 5000),
+      reason: 'Context Manifest 装配失败，拒绝执行',
+    }, callerSessionId() ?? 'user')
+  }
+
+  /** Recheck the authority boundary before a confirmed or replayed Run is dispatched. */
+  private async assertRunContextAccess(work: Work, run: Run): Promise<void> {
+    const manifest = run.contextManifest
+    if (!manifest) throw new Error('Run has no Context Manifest')
+    if (manifest.workId !== work.workId || manifest.runId !== run.runId || manifest.stepId !== run.stepId) {
+      throw new Error('Context Manifest scope no longer matches the Work Run')
+    }
+    if (manifest.items.some(item => item.permissionDecision !== 'allowed')) {
+      throw new Error('Context Manifest contains a source without confirmed access')
+    }
+    const step = work.steps.find(item => item.stepId === run.stepId)
+    const plan = step ? work.plans.find(item => item.planId === step.planId) : undefined
+    if (!step || !plan || plan.status !== 'active' || work.activePlanId !== plan.planId) {
+      throw new Error('Context Manifest Step no longer belongs to the active Plan')
+    }
+    const planSource = manifest.items.find(item => item.itemType === 'plan')
+    const stepSource = manifest.items.find(item => item.itemType === 'step')
+    if (!planSource || planSource.sourceRevision !== String(plan.revision) ||
+      !stepSource || stepSource.sourceRevision !== String(step.revision)) {
+      throw new Error('Plan or Step changed after the Context Manifest was assembled; create a new Run')
+    }
+    const projectSource = manifest.items.find(item => item.itemType === 'project')
+    const projectLocators = manifest.items.filter(item => item.sourceLocator.startsWith('project://'))
+    if (projectLocators.length > 0 && !projectSource) {
+      throw new Error('Project Context source has no matching Project access record')
+    }
+    if (projectSource) {
+      const projectId = projectSource.sourceId
+      if (!work.projectLinks.some(link => link.projectId === projectId)) {
+        throw new Error('Project is no longer linked to this Work')
+      }
+      if (projectLocators.some(item =>
+        item.sourceLocator !== `project://${projectId}` && !item.sourceLocator.startsWith(`project://${projectId}/`))) {
+        throw new Error('Context Manifest contains a source from a different Project')
+      }
+      // This read rechecks current workspace registration and access after stale confirmation.
+      await this.projectContext({
+        projectId, includeProject: true, includeAssets: false, documentPaths: [],
+      }, new AbortController().signal)
+    }
+  }
+
+  private async attachRunContextManifest(input: {
+    workId: string
+    runId: string
+    projectId?: string
+    ticketSnapshot?: LegacySuperagentExecutionSnapshot
+    testRequest?: TestRunStartRequest['testRequest']
+    environment?: { id: string; name?: string; revision?: string }
+  }): Promise<Run> {
+    const work = await this.workService!.get(input.workId)
+    if (!work) throw new Error('Work not found while assembling Context Manifest: ' + input.workId)
+    let run = await this.workService!.getRun(input.workId, input.runId)
+    if (!run) throw new Error('Run not found while assembling Context Manifest: ' + input.runId)
+    const initialWorkRevision = work.revision
+    const initialRunRevision = run.revision
+    if (run.contextManifest) {
+      if (run.contextManifest.state === 'blocked' && run.status === 'queued') {
+        const currentWork = await this.workService!.get(input.workId)
+        if (currentWork) return await this.workService!.updateRun({
+          workId: input.workId, runId: input.runId,
+          expectedWorkRevision: currentWork.revision, expectedRevision: run.revision,
+          status: 'rejected', errorSummary: [...run.contextManifest.blockedReasons, ...run.contextManifest.missingRequired].join('；').slice(0, 5000),
+          reason: '恢复 Context Manifest 阻断的 Run，拒绝执行',
+        }, callerSessionId() ?? 'user')
+      }
+      await this.assertRunContextAccess(work, run)
+      return run
+    }
+    if (!run.stepId) {
+      await this.rejectQueuedContextRun(input.workId, input.runId, 'Context Manifest requires a Step-bound Run')
+      throw new Error('Context Manifest requires a Step-bound Run')
+    }
+    const step = work.steps.find(item => item.stepId === run!.stepId)
+    const plan = step ? work.plans.find(item => item.planId === step.planId) : undefined
+    if (!step || !plan || plan.status !== 'active' || work.activePlanId !== plan.planId) {
+      await this.rejectQueuedContextRun(input.workId, input.runId, 'Context Manifest requires the Run Step to belong to the active Plan')
+      throw new Error('Context Manifest requires the Run Step to belong to the active Plan')
+    }
+    const linkedProjectIds = work.projectLinks.map(link => link.projectId)
+    const preferredProjectId = input.projectId ?? work.origin.sourceRef?.projectId
+    const projectId = preferredProjectId && linkedProjectIds.includes(preferredProjectId)
+      ? preferredProjectId
+      : work.projectLinks.find(link => link.isPrimary)?.projectId ?? linkedProjectIds[0]
+    const documentPaths = [...new Set((step.inputRefs ?? []).flatMap(ref => {
+      const separator = ref.indexOf(':')
+      if (separator <= 0 || ref.slice(0, separator).trim() !== 'document') return []
+      const path = ref.slice(separator + 1).trim()
+      return path ? [path] : []
+    }))]
+    let projectContext: ProjectContextView | undefined
+    let projectAccessError: string | undefined
+    if (projectId) {
+      try {
+        projectContext = await this.projectContext({
+          projectId, includeProject: true, includeAssets: true, documentPaths,
+        }, new AbortController().signal)
+      } catch (error) {
+        projectAccessError = messageOf(error)
+      }
+    }
+    let manifest: ReturnType<typeof buildContextManifest>
+    try {
+      manifest = buildContextManifest({
+        work, plan, step, run, projectId, projectContext, projectAccessError,
+        ticketSnapshot: input.ticketSnapshot, testRequest: input.testRequest,
+        environment: input.environment,
+      })
+    } catch (error) {
+      await this.rejectQueuedContextRun(input.workId, input.runId, 'Context Manifest 装配失败：' + messageOf(error))
+      throw error
+    }
+    const latestWork = await this.workService!.get(input.workId)
+    run = await this.workService!.getRun(input.workId, input.runId)
+    if (!latestWork || !run) throw new Error('Work Run disappeared while attaching Context Manifest')
+    if (run.contextManifest) {
+      await this.assertRunContextAccess(latestWork, run)
+      return run
+    }
+    if (latestWork.revision !== initialWorkRevision || run.revision !== initialRunRevision) {
+      throw new Error('Work or Run changed while assembling Context Manifest; retry the execution request')
+    }
+    const attached = await this.workService!.updateRun({
+      workId: input.workId, runId: input.runId,
+      expectedWorkRevision: latestWork.revision, expectedRevision: run.revision,
+      contextManifest: manifest, reason: '在执行派发前固定 Context Manifest 来源与权限快照',
+    }, callerSessionId() ?? 'user')
+    if (manifest.state === 'blocked') {
+      const currentWork = await this.workService!.get(input.workId)
+      const currentRun = await this.workService!.getRun(input.workId, input.runId)
+      if (currentWork && currentRun?.status === 'queued') {
+        await this.workService!.updateRun({
+          workId: input.workId, runId: input.runId,
+          expectedWorkRevision: currentWork.revision, expectedRevision: currentRun.revision,
+          status: 'rejected',
+          errorSummary: [...manifest.blockedReasons, ...manifest.missingRequired.map(item => '缺少必需上下文：' + item)].join('；').slice(0, 5000),
+          reason: 'Context Manifest 存在未授权或缺失来源，拒绝执行',
+        }, callerSessionId() ?? 'user')
+      }
+      throw new Error('Context Manifest 阻止执行：' + [...manifest.blockedReasons, ...manifest.missingRequired].join('；'))
+    }
+    return attached
+  }
+
   @Remote('startWorkAgentRun')
   async startWorkAgentRun(request: AgentRunStartRequest): Promise<Run> {
     try {
@@ -698,6 +854,10 @@ export class TestWorkbench extends TypertRemoteService {
         }
         throw new Error('SuperAgent Ticket must be READY before Work starts an Agent Run')
       }
+      const contextualRun = await this.attachRunContextManifest({
+        workId: input.workId, runId: created.run.runId, ticketSnapshot: before,
+      })
+      if (contextualRun.contextManifest?.state !== 'ready') return contextualRun
       try {
         const snapshot = input.retryOfRunId ? await port.retryTicket(input.ticketId, input.retryMode ?? 'resume') : await port.startTicket(input.ticketId)
         return await this.syncSuperagentRun(created.run, snapshot)
@@ -847,6 +1007,16 @@ export class TestWorkbench extends TypertRemoteService {
       if (created.run.taskId && !existingTask) throw new Error('Persisted Work Run references a missing Task: ' + created.run.taskId)
       if (existingTask) return await this.syncWorkbenchRun(created.run, existingTask, await this.pythonRunForTask(existingTask))
       if (created.replayed && created.run.status !== 'queued') return created.run
+      const contextualRun = await this.attachRunContextManifest({
+        workId: input.workId, runId: created.run.runId, projectId: input.testRequest.projectId,
+        testRequest: input.testRequest,
+        environment: {
+          id: originalEnv,
+          name: project.environments.find(env => env.id === originalEnv)?.name,
+          revision: project.environments.find(env => env.id === originalEnv)?.revision,
+        },
+      })
+      if (contextualRun.contextManifest?.state !== 'ready') return contextualRun
       try {
         const beforeDispatch = await this.workService!.getRun(input.workId, created.run.runId)
         if (beforeDispatch && beforeDispatch.status !== 'queued') return beforeDispatch
@@ -964,6 +1134,18 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('updateWorkRun')
   async updateWorkRun(request:RunUpdateRequest):Promise<Run>{
     try{await this.ready();return await this.workService!.updateRun(request,callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('confirmWorkRunContext')
+  async confirmWorkRunContext(request:RunContextConfirmRequest):Promise<Run>{
+    try {
+      await this.ready()
+      const work = await this.workService!.get(request.workId)
+      const run = await this.workService!.getRun(request.workId, request.runId)
+      if (!work || !run) throw new Error('Work Run not found while confirming Context Manifest')
+      if (run.contextManifest?.contextId !== request.contextId) throw new Error('Context Manifest no longer matches this Run')
+      await this.assertRunContextAccess(work, run)
+      return await this.workService!.confirmRunContext(request, callerSessionId() ?? 'user')
+    } catch(error) { throw errorOf(error) }
   }
   @Remote('appendWorkRunEvidence')
   async appendWorkRunEvidence(request:RunEvidenceAppendRequest):Promise<Run>{

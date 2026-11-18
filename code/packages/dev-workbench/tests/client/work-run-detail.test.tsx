@@ -118,6 +118,32 @@ describe('Work Run detail UI', () => {
     expect(safe).not.toContain('xyz')
   })
 
+  it('renders Context Manifest provenance, source freshness and permission decisions', () => {
+    const withManifest = run({
+      contextManifest: {
+        contextId: '00000000-0000-4000-8000-000000000401',
+        workId: '00000000-0000-4000-8000-000000000001',
+        stepId: '00000000-0000-4000-8000-000000000002',
+        runId: '00000000-0000-4000-8000-000000000101',
+        assembledAt: '2026-11-18T10:00:00.000Z',
+        policyRevision: 4, staleBehavior: 'confirm', state: 'requires_confirmation',
+        items: [{
+          itemId: '00000000-0000-4000-8000-000000000402',
+          itemType: 'document', sourceId: 'docs/README.md',
+          sourceLocator: 'project://demo/docs/README.md', sourceRevision: '101:13',
+          checksum: 'b'.repeat(64), permissionDecision: 'allowed', freshness: 'stale',
+          detailLevel: 'full', includedReason: 'Explicitly selected in Step inputRefs',
+          metadata: { bytes: 13, truncated: false },
+        }],
+        missingRequired: [], warnings: ['上下文来源版本未知：source-1'], blockedReasons: [],
+      },
+    })
+    const html = render(work([withManifest]))
+    for (const label of ['执行上下文清单', '需要确认过期来源', '过期策略 人工确认', 'docs/README.md', '权限 allowed', '版本 stale', 'Locator: project://demo/docs/README.md', 'Revision: 101:13', 'SHA256:', 'bytes=13']) {
+      expect(html).toContain(label)
+    }
+  })
+
   it('keeps empty Work execution history distinct from a failed history query', () => {
     const html = render(work([]))
     expect(html).toContain('尚无执行记录')

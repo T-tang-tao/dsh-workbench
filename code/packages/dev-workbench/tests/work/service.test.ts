@@ -509,6 +509,106 @@ describe('WorkService Step editing', () => {
 })
 
 
+describe('WorkService Context Manifest contract', () => {
+  const manifestFor = (workId: string, stepId: string, runId: string, contextId = '00000000-0000-4000-8000-000000000901') => ({
+    contextId, workId, stepId, runId, assembledAt: '2026-11-18T10:00:00.000Z',
+    policyRevision: 1, staleBehavior: 'block' as const, state: 'ready' as const,
+    items: [{
+      itemId: '00000000-0000-4000-8000-000000000902',
+      itemType: 'step' as const, sourceId: stepId, sourceLocator: `work://${workId}/steps/${stepId}`,
+      sourceRevision: '1', checksum: 'a'.repeat(64), permissionDecision: 'allowed' as const,
+      freshness: 'fresh' as const, detailLevel: 'full' as const, includedReason: '当前执行 Step',
+    }],
+    missingRequired: [], warnings: [], blockedReasons: [],
+  })
+
+  it('attaches one immutable manifest to a queued Run and verifies Work/Step/Run scope', async () => {
+    const { service } = setup()
+    const { work, stepId } = await setupReadyStep(service)
+    const created = await service.createRun({
+      workId: work.workId, stepId, expectedWorkRevision: work.revision,
+      idempotencyKey: 'context-run-001', executorType: 'agent',
+    })
+    const manifest = manifestFor(work.workId, stepId, created.run.runId)
+    const attached = await service.updateRun({
+      workId: work.workId, runId: created.run.runId,
+      expectedWorkRevision: work.revision + 1, expectedRevision: 1,
+      contextManifest: manifest, reason: 'Attach execution context manifest',
+    })
+    expect(attached.contextManifest).toEqual(manifest)
+    await expect(service.updateRun({
+      workId: work.workId, runId: created.run.runId,
+      expectedWorkRevision: work.revision + 2, expectedRevision: 2,
+      contextManifest: manifestFor(work.workId, stepId, created.run.runId, '00000000-0000-4000-8000-000000000903'),
+      reason: 'Replace immutable context manifest',
+    })).rejects.toMatchObject({ code: 'WORK_RUN_CONTEXT_MANIFEST_IMMUTABLE' })
+    await expect(service.updateRun({
+      workId: work.workId, runId: created.run.runId,
+      expectedWorkRevision: work.revision + 2, expectedRevision: 2,
+      contextManifest: manifestFor(work.workId, '00000000-0000-4000-8000-000000000999', created.run.runId),
+      reason: 'Attach wrong Step context manifest',
+    })).rejects.toMatchObject({ code: 'WORK_RUN_CONTEXT_MANIFEST_SCOPE' })
+  })
+
+  it('requires explicit actor confirmation before a stale manifest can become ready', async () => {
+    const { service } = setup()
+    const { work, stepId } = await setupReadyStep(service)
+    const created = await service.createRun({
+      workId: work.workId, stepId, expectedWorkRevision: work.revision,
+      idempotencyKey: 'context-run-confirm-01', executorType: 'agent',
+    })
+    const base = manifestFor(work.workId, stepId, created.run.runId)
+    const staleManifest = {
+      ...base, staleBehavior: 'confirm' as const, state: 'requires_confirmation' as const,
+      items: [{ ...base.items[0], freshness: 'stale' as const }],
+    }
+    const attached = await service.updateRun({
+      workId: work.workId, runId: created.run.runId,
+      expectedWorkRevision: work.revision + 1, expectedRevision: 1,
+      contextManifest: staleManifest, reason: 'Attach stale context snapshot',
+    })
+    await expect(service.updateRun({
+      workId: work.workId, runId: created.run.runId,
+      expectedWorkRevision: work.revision + 2, expectedRevision: attached.revision,
+      status: 'starting', reason: 'Attempt to bypass stale context confirmation',
+    })).rejects.toMatchObject({ code: 'WORK_RUN_CONTEXT_NOT_READY' })
+    const confirmed = await service.confirmRunContext({
+      workId: work.workId, runId: created.run.runId, contextId: staleManifest.contextId,
+      expectedWorkRevision: work.revision + 2, expectedRevision: attached.revision,
+      reason: 'User confirms stale context',
+    }, 'user-123')
+    expect(confirmed.contextManifest).toMatchObject({
+      contextId: staleManifest.contextId, state: 'ready',
+      staleConfirmedBy: 'user-123', staleConfirmedAt: expect.any(String), staleConfirmationReason: 'User confirms stale context',
+    })
+    await expect(service.confirmRunContext({
+      workId: work.workId, runId: created.run.runId, contextId: staleManifest.contextId,
+      expectedWorkRevision: work.revision + 3, expectedRevision: confirmed.revision,
+      reason: 'Duplicate confirmation',
+    })).rejects.toMatchObject({ code: 'WORK_RUN_CONTEXT_NOT_CONFIRMABLE' })
+  })
+
+  it('rejects attaching a Context Manifest after execution has started', async () => {
+    const { service } = setup()
+    const { work, stepId } = await setupReadyStep(service)
+    const created = await service.createRun({
+      workId: work.workId, stepId, expectedWorkRevision: work.revision,
+      idempotencyKey: 'context-run-002', executorType: 'agent',
+    })
+    await service.updateRun({
+      workId: work.workId, runId: created.run.runId,
+      expectedWorkRevision: work.revision + 1, expectedRevision: 1,
+      status: 'starting', reason: 'Dispatch accepted',
+    })
+    await expect(service.updateRun({
+      workId: work.workId, runId: created.run.runId,
+      expectedWorkRevision: work.revision + 2, expectedRevision: 2,
+      contextManifest: manifestFor(work.workId, stepId, created.run.runId),
+      reason: 'Attach context after start',
+    })).rejects.toMatchObject({ code: 'WORK_RUN_CONTEXT_MANIFEST_LATE' })
+  })
+})
+
 describe('WorkService Run and evidence contract', () => {
   it('creates idempotent Run attempts, appends evidence and records terminal facts', async () => {
     const { service } = setup()

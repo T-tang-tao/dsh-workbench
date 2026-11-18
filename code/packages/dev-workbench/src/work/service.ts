@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runSchema, runUpdateSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCompletionGateSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
+import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCompletionGateSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import { projectLegacyPlans } from './legacy-plan-adapter.ts'
 import { appendPlanChangeHistory, createPlanChangeHistoryEntry, isPlanDecisionCurrent } from './plan-governance.ts'
 import type { LegacyPlanProjection } from './legacy-plan-adapter.ts'
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
-import type { Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
+import type { Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
 import type { WorkRepositoryPort } from './repository.ts'
 
 export class WorkServiceError extends Error {
@@ -342,8 +342,25 @@ export class WorkService {
       if (request.status && request.status !== run.status) {
         try { assertRunTransition(run.status, request.status) } catch { throw new WorkServiceError('WORK_RUN_INVALID_TRANSITION', 'Invalid Run state transition: ' + run.status + ' -> ' + request.status) }
       }
+      if (request.status && ['starting', 'running'].includes(request.status) && run.contextManifest && run.contextManifest.state !== 'ready') {
+        throw new WorkServiceError('WORK_RUN_CONTEXT_NOT_READY', 'Run cannot start until its Context Manifest is ready')
+      }
       const at = this.now()
       const next: Record<string, unknown> = { ...run, updatedAt: at, revision: run.revision + 1 }
+      if (request.contextManifest) {
+        const manifest = request.contextManifest
+        if (manifest.workId !== run.workId || manifest.runId !== run.runId || manifest.stepId !== run.stepId) {
+          throw new WorkServiceError('WORK_RUN_CONTEXT_MANIFEST_SCOPE', 'Context Manifest must match its Work, Step and Run')
+        }
+        if (run.contextManifest) {
+          if (run.contextManifest.contextId !== manifest.contextId || JSON.stringify(run.contextManifest) !== JSON.stringify(manifest)) {
+            throw new WorkServiceError('WORK_RUN_CONTEXT_MANIFEST_IMMUTABLE', 'Run Context Manifest is immutable once attached')
+          }
+        } else {
+          if (run.status !== 'queued') throw new WorkServiceError('WORK_RUN_CONTEXT_MANIFEST_LATE', 'Context Manifest must be attached before Run execution starts')
+          next.contextManifest = manifest
+        }
+      }
       for (const key of ['ticketId', 'assignmentId', 'sessionId', 'taskId', 'pythonRunId', 'startedAt', 'endedAt', 'environmentFingerprint', 'codeRevision'] as const) {
         if (Object.hasOwn(request, key)) {
           const incoming = request[key]
@@ -391,6 +408,51 @@ export class WorkService {
           runs: (stored.runs ?? []).map(item => item.runId === run.runId ? nextRun : item),
           updatedAt: at,
           revision: stored.revision + 1,
+        })
+      })
+      return (updated.runs ?? []).find(item => item.runId === run.runId)!
+    })
+  }
+
+  /** Explicitly confirm stale-but-authorized context; the original source snapshot remains immutable. */
+  async confirmRunContext(input: RunContextConfirmRequest, confirmedBy = 'user'): Promise<Run> {
+    return this.serial(async () => {
+      const request = runContextConfirmSchema.parse(input)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+      const run = (current.runs ?? []).find(item => item.runId === request.runId)
+      if (!run) throw new WorkServiceError('WORK_RUN_NOT_FOUND', 'Run not found: ' + request.runId)
+      if (run.revision !== request.expectedRevision) throw new WorkServiceError('WORK_RUN_REVISION_CONFLICT', 'Work Run revision conflict')
+      if (run.status !== 'queued') throw new WorkServiceError('WORK_RUN_CONTEXT_CONFIRM_LATE', 'Context can only be confirmed before execution starts')
+      const manifest = run.contextManifest
+      if (!manifest || manifest.contextId !== request.contextId) throw new WorkServiceError('WORK_RUN_CONTEXT_NOT_FOUND', 'Context Manifest does not match this Run')
+      if (manifest.state !== 'requires_confirmation' || manifest.staleBehavior !== 'confirm') {
+        throw new WorkServiceError('WORK_RUN_CONTEXT_NOT_CONFIRMABLE', 'This Context Manifest does not require stale-context confirmation')
+      }
+      if (manifest.blockedReasons.length || manifest.missingRequired.length || manifest.items.some(item => item.permissionDecision !== 'allowed')) {
+        throw new WorkServiceError('WORK_RUN_CONTEXT_BLOCKED', 'Context contains missing or unauthorized sources and cannot be confirmed')
+      }
+      if (!manifest.items.some(item => item.freshness === 'stale')) {
+        throw new WorkServiceError('WORK_RUN_CONTEXT_NOT_STALE', 'Context Manifest has no stale source to confirm')
+      }
+      const at = this.now()
+      const confirmedManifest = {
+        ...manifest, state: 'ready' as const, staleConfirmedAt: at, staleConfirmedBy: confirmedBy, staleConfirmationReason: request.reason,
+      }
+      const nextRun = runSchema.parse({
+        ...run, contextManifest: confirmedManifest, updatedAt: at, revision: run.revision + 1,
+      })
+      const updated = await this.repository.update(request.workId, stored => {
+        if (stored.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+        const latest = (stored.runs ?? []).find(item => item.runId === request.runId)
+        if (!latest || latest.revision !== request.expectedRevision || latest.status !== 'queued') {
+          throw new WorkServiceError('WORK_RUN_REVISION_CONFLICT', 'Work Run changed while confirming context')
+        }
+        return workRecordSchema.parse({
+          ...stored,
+          runs: (stored.runs ?? []).map(item => item.runId === run.runId ? nextRun : item),
+          updatedAt: at, revision: stored.revision + 1,
         })
       })
       return (updated.runs ?? []).find(item => item.runId === run.runId)!
