@@ -189,12 +189,12 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
         selected: true,
       })
     }
-    const requestedAssets = [
+    const requestedAssets = [...new Map([
       ...['requirement', 'proposal', 'feedback', 'defect', 'test_case'].flatMap(type =>
         (selected.get(type) ?? []).map(id => ({ type, id }))),
       ...(work.origin.sourceRef && work.origin.sourceRef.assetType !== 'test_report'
         ? [{ type: work.origin.sourceRef.assetType, id: work.origin.sourceRef.assetId }] : []),
-    ]
+    ].map(ref => [`${ref.type}:${ref.id}`, ref] as const)).values()]
     for (const ref of requestedAssets) {
       const row = projectContext.assets
         ? assetRows(projectContext.assets, ref.type).find(candidate => assetId(ref.type, candidate) === ref.id)
@@ -242,7 +242,7 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
         }),
       selected: true,
     })
-    for (const caseId of testRequest.caseIds) {
+    for (const caseId of new Set(testRequest.caseIds)) {
       const caseRow = projectContext?.assets?.functionalCases.find(row => row.caseId === caseId)
       candidates.push({
         ...item('test_case', caseId, `project://${testRequest.projectId}/test-cases/${caseId}`,
