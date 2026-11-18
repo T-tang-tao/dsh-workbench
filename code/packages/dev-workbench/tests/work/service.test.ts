@@ -670,6 +670,41 @@ it('blocks timeout retries unless retryOn allows them and maxAttempts remains', 
 })
 
 
+it('allows retry of a completed Test Task whose Python report did not pass', async () => {
+  const { service } = setup()
+  const ready = await setupReadyStep(service, { maxAttempts: 2, retryOn: ['transient_error'] })
+  let work = await service.get(ready.work.workId)
+  const first = await service.createRun({
+    workId: ready.work.workId, stepId: ready.stepId, expectedWorkRevision: work!.revision,
+    idempotencyKey: 'run-test-failed-report-01', executorType: 'test_engine',
+  })
+  let run = await service.updateRun({
+    workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
+    expectedRevision: first.run.revision, status: 'starting', reason: 'Start',
+  })
+  work = await service.get(ready.work.workId)
+  run = await service.updateRun({
+    workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
+    expectedRevision: run.revision, status: 'running', reason: 'Task running',
+  })
+  work = await service.get(ready.work.workId)
+  run = await service.updateRun({
+    workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
+    expectedRevision: run.revision, status: 'succeeded', exitCode: 0,
+    archiveComplete: true, effectivePass: false,
+    metrics: { pythonState: 'failed' }, errorSummary: 'assertion failed',
+    reason: 'Task completed but test report failed',
+  })
+  work = await service.get(ready.work.workId)
+  const retry = await service.createRun({
+    workId: work!.workId, stepId: ready.stepId, expectedWorkRevision: work!.revision,
+    idempotencyKey: 'run-test-failed-report-retry-01', executorType: 'test_engine',
+    retryOfRunId: run.runId, retryReason: 'Fix failing assertion and retry',
+  })
+  expect(retry.run).toMatchObject({ attempt: 2, retryOfRunId: run.runId, status: 'queued' })
+})
+
+
 describe('WorkService Run records and evidence contract', () => {
   it('preserves external execution IDs, idempotency, retries and append-only evidence', async () => {
     const { service } = setup()
