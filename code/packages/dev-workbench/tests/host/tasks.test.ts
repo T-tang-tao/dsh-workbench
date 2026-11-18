@@ -172,3 +172,11 @@ it('records the calling session and leaves page-launched runs unowned',async()=>
   expect(f.store.get(plain.taskId)?.sessionId).toBeUndefined()
 })
 
+
+it('times out a managed Work Run only after its process range is cleaned up',async()=>{
+  const f=await fixture()
+  const task=await f.tasks.start(request,undefined,'00000000-0000-4000-8000-000000000777',5)
+  await f.tasks.wait(task.taskId)
+  expect(f.tasks.task(task.taskId)).toMatchObject({status:'timed_out',timedOut:true,effectivePass:false})
+  await f.tasks.close()
+})
