@@ -259,7 +259,7 @@ export class TestWorkbench extends TypertRemoteService {
               let pythonRun:RunView|undefined
               try{pythonRun=await this.pythonRunForTask(task)}catch{/* Task recovery remains authoritative if report lookup is temporarily unavailable. */}
               await this.syncWorkbenchRun(run,task,pythonRun)
-            }else if(run.taskId&&['starting','running'].includes(run.status)){
+            }else if(['starting','running'].includes(run.status)){
               const latest=await this.workService!.get(run.workId)
               const current=await this.workService!.getRun(run.workId,run.runId)
               if(latest&&current&&['starting','running'].includes(current.status))await this.workService!.updateRun({
