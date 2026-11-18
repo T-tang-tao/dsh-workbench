@@ -29,6 +29,10 @@ export interface WorkbenchRemote {
   cancelWorkRun(workId: string, runId: string, reason?: string): Promise<RemoteResult<Run>>
   refreshWorkRun(workId: string, runId: string): Promise<RemoteResult<Run>>
   refreshWorkAgentRun(workId: string, runId: string): Promise<RemoteResult<Run>>
+  listWorkArtifacts(workId: string, stepId?: string, runId?: string): Promise<RemoteResult<Artifact[]>>
+  getWorkArtifact(workId: string, artifactId: string): Promise<RemoteResult<Artifact | null>>
+  createWorkArtifact(request: ArtifactCreateRequest): Promise<RemoteResult<Artifact>>
+  appendWorkArtifactVersion(request: ArtifactVersionAppendRequest): Promise<RemoteResult<Artifact>>
   listWorkRuns(workId: string, stepId?: string): Promise<RemoteResult<Run[]>>
   getWorkRun(workId: string, runId: string): Promise<RemoteResult<Run | null>>
   createWorkRun(request: RunCreateRequest): Promise<RemoteResult<RunCreateResult>>
