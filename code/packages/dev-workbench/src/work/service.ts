@@ -812,7 +812,9 @@ export class WorkService {
       const step = (current.steps ?? []).find(item => item.stepId === request.stepId && item.planId === plan.planId)
       if (!step) throw new WorkServiceError('WORK_STEP_NOT_FOUND', 'Step not found: ' + request.stepId)
       if (step.revision !== request.expectedRevision) throw new WorkServiceError('WORK_STEP_REVISION_CONFLICT', 'Step revision conflict')
-      if (['succeeded', 'skipped', 'canceled'].includes(step.status)) throw new WorkServiceError('WORK_STEP_ALREADY_TERMINAL', 'This Step can no longer be accepted')
+      if (!['ready', 'assigned', 'running', 'reviewing'].includes(step.status)) {
+        throw new WorkServiceError('WORK_STEP_ACCEPTANCE_STATE_INVALID', 'Only a ready, assigned, running or reviewing Step can be accepted')
+      }
       if (!areStepDependenciesSatisfied(step, (current.steps ?? []).filter(item => item.planId === plan.planId))) {
         throw new WorkServiceError('WORK_STEP_DEPENDENCIES_UNMET', 'Step dependencies must succeed or be skipped before acceptance')
       }
