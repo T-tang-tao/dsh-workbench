@@ -1101,3 +1101,115 @@ describe('WorkService Step acceptance and completion gate', () => {
     })).rejects.toMatchObject({ code: 'WORK_COMPLETION_GATE_REQUIRED' })
   })
 })
+
+
+describe('Work Artifact metadata and immutable versions', () => {
+  it('creates an idempotent Run-bound Artifact with automatic Work, Step and Run source references', async () => {
+    const { service } = setup()
+    const { work, stepId } = await setupReadyStep(service)
+    const createdRun = await service.createRun({
+      workId: work.workId, stepId, expectedWorkRevision: work.revision,
+      idempotencyKey: 'artifact-source-run-01', executorType: 'test_engine',
+    })
+    const request = {
+      workId: work.workId, expectedWorkRevision: work.revision + 1,
+      idempotencyKey: 'artifact-create-report-01', stepId, runId: createdRun.run.runId,
+      type: 'test_report' as const, title: 'Smoke test report',
+      locator: 'python_runtime://runs/python-run-01/report.json',
+      mediaType: 'application/json', checksum: 'a'.repeat(64),
+      metadata: { suite: 'smoke', passed: 8, failed: 0 },
+    }
+    const artifact = await service.createArtifact(request, 'tester')
+    expect(artifact).toMatchObject({
+      workId: work.workId, stepId, type: 'test_report', status: 'generated',
+      latestVersion: 1, revision: 1, createdBy: 'tester',
+      versions: [{
+        version: 1, locator: request.locator, checksum: 'a'.repeat(64),
+        runId: createdRun.run.runId, status: 'generated',
+      }],
+    })
+    expect(artifact.versions[0].sourceRefs.map(source => source.sourceType)).toEqual(expect.arrayContaining(['work', 'step', 'run']))
+    const replay = await service.createArtifact(request, 'tester')
+    expect(replay.artifactId).toBe(artifact.artifactId)
+    expect(await service.getArtifact(work.workId, artifact.artifactId)).toEqual(artifact)
+    expect(await service.listArtifacts(work.workId, stepId, createdRun.run.runId)).toEqual([artifact])
+    await expect(service.createArtifact({ ...request, title: 'Different payload' }, 'tester'))
+      .rejects.toMatchObject({ code: 'WORK_ARTIFACT_IDEMPOTENCY_CONFLICT' })
+  })
+
+  it('appends a new immutable version without overwriting the prior locator, checksum or source provenance', async () => {
+    const { service } = setup()
+    const { work, stepId } = await setupReadyStep(service)
+    const first = await service.createArtifact({
+      workId: work.workId, expectedWorkRevision: work.revision,
+      idempotencyKey: 'artifact-version-create-01', stepId,
+      type: 'document', title: 'Design draft',
+      locator: 'work://artifacts/design-v1.md', mediaType: 'text/markdown',
+      checksum: 'b'.repeat(64),
+    })
+    const afterCreate = await service.get(work.workId)
+    const next = await service.appendArtifactVersion({
+      workId: work.workId, artifactId: first.artifactId,
+      expectedWorkRevision: afterCreate!.revision, expectedArtifactRevision: first.revision,
+      idempotencyKey: 'artifact-version-append-02',
+      locator: 'work://artifacts/design-v2.md', mediaType: 'text/markdown',
+      checksum: 'c'.repeat(64), metadata: { change: 'incorporated review feedback' },
+    }, 'designer')
+    expect(next).toMatchObject({ latestVersion: 2, status: 'generated', revision: 2 })
+    expect(next.versions).toHaveLength(2)
+    expect(next.versions[0]).toMatchObject({ version: 1, locator: 'work://artifacts/design-v1.md', checksum: 'b'.repeat(64) })
+    expect(next.versions[1]).toMatchObject({ version: 2, locator: 'work://artifacts/design-v2.md', checksum: 'c'.repeat(64), idempotencyKey: 'artifact-version-append-02', createdBy: 'designer' })
+    const replay = await service.appendArtifactVersion({
+      workId: work.workId, artifactId: first.artifactId,
+      expectedWorkRevision: afterCreate!.revision, expectedArtifactRevision: first.revision,
+      idempotencyKey: 'artifact-version-append-02',
+      locator: 'work://artifacts/design-v2.md', mediaType: 'text/markdown',
+      checksum: 'c'.repeat(64), metadata: { change: 'incorporated review feedback' },
+    }, 'designer')
+    expect(replay.revision).toBe(2)
+    await expect(service.appendArtifactVersion({
+      workId: work.workId, artifactId: first.artifactId,
+      expectedWorkRevision: (await service.get(work.workId))!.revision, expectedArtifactRevision: 2,
+      idempotencyKey: 'artifact-version-append-02',
+      locator: 'work://artifacts/different.md', mediaType: 'text/markdown',
+      checksum: 'd'.repeat(64),
+    })).rejects.toMatchObject({ code: 'WORK_ARTIFACT_VERSION_IDEMPOTENCY_CONFLICT' })
+  })
+
+  it('rejects unsafe locators, missing checksums and cross-Work Run associations', async () => {
+    const { service } = setup()
+    const { work, stepId } = await setupReadyStep(service)
+    await expect(service.createArtifact({
+      workId: work.workId, expectedWorkRevision: work.revision,
+      idempotencyKey: 'artifact-unsafe-path-01', stepId,
+      type: 'document', title: 'Unsafe path', locator: '../outside.md', checksum: 'e'.repeat(64),
+    })).rejects.toThrow()
+    await expect(service.createArtifact({
+      workId: work.workId, expectedWorkRevision: work.revision,
+      idempotencyKey: 'artifact-no-checksum-01', stepId,
+      type: 'document', title: 'Missing checksum', locator: 'work://artifacts/no-checksum.md',
+    })).rejects.toThrow()
+    await expect(service.createArtifact({
+      workId: work.workId, expectedWorkRevision: work.revision,
+      idempotencyKey: 'artifact-wrong-step-01',
+      stepId: '00000000-0000-4000-8000-000000000099',
+      type: 'document', title: 'Wrong Step', locator: 'work://artifacts/wrong.md', checksum: 'f'.repeat(64),
+    })).rejects.toMatchObject({ code: 'WORK_ARTIFACT_STEP_NOT_FOUND' })
+  })
+
+  it('keeps link Artifacts HTTPS-only and does not require a payload checksum', async () => {
+    const { service } = setup()
+    const { work } = await setupReadyStep(service)
+    const link = await service.createArtifact({
+      workId: work.workId, expectedWorkRevision: work.revision,
+      idempotencyKey: 'artifact-link-create-01',
+      type: 'link', title: 'External reference', locator: 'https://example.com/spec',
+    })
+    expect(link.versions[0].checksum).toBeUndefined()
+    await expect(service.createArtifact({
+      workId: work.workId, expectedWorkRevision: (await service.get(work.workId))!.revision,
+      idempotencyKey: 'artifact-link-http-01',
+      type: 'link', title: 'Insecure link', locator: 'http://example.com/spec',
+    })).rejects.toThrow()
+  })
+})
