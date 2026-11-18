@@ -20,6 +20,7 @@ export interface WorkbenchRemote {
   linkWorkProject(request: WorkProjectLinkCreateRequest): Promise<RemoteResult<Work>>
   unlinkWorkProject(request: WorkProjectUnlinkRequest): Promise<RemoteResult<Work>>
   listProjectWorks(request: ProjectWorksListRequest): Promise<RemoteResult<Work[]>>
+  listWorkTicketLinks(workId: string): Promise<RemoteResult<WorkTicketLink[]>>
   bindFeedbackWorkflow(request: FeedbackWorkflowBinding): Promise<RemoteResult<FeedbackWorkflowView>>
   getFeedbackWorkflow(request: FeedbackWorkflowLookup): Promise<RemoteResult<FeedbackWorkflowView | null>>
   approveFeedbackWorkflow(request: FeedbackWorkflowApproval): Promise<RemoteResult<FeedbackWorkflowView>>
