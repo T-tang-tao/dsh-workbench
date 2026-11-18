@@ -450,6 +450,7 @@ export const runSchema = z.object({
   effectivePass: z.boolean().optional(),
   idempotencyKey: z.string().trim().min(8).max(200),
   idempotencyPayloadHash: z.string().length(64),
+  executionRequestHash: z.string().length(64).optional(),
   statusHistory: z.array(runStatusHistoryEntrySchema).default([]),
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1),
@@ -506,6 +507,7 @@ export const runCreateSchema = z.object({
   pythonRunId: z.string().trim().min(1).max(256).optional(),
   environmentFingerprint: z.string().trim().max(512).optional(),
   codeRevision: z.string().trim().max(256).optional(),
+  executionRequestHash: z.string().length(64).optional(),
 }).strict().superRefine((request, context) => {
   if (request.retryOfRunId && !request.retryReason) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['retryReason'], message: 'Retry Runs require an explicit retry reason' })
@@ -524,6 +526,29 @@ export const agentRunStartSchema = z.object({
 }).strict()
 
 export type AgentRunStartRequest = z.infer<typeof agentRunStartSchema>
+
+export const testRunStartSchema = z.object({
+  workId: z.string().uuid(),
+  stepId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  idempotencyKey: z.string().trim().min(8).max(200),
+  testRequest: z.object({
+    projectId: z.string().trim().min(1).max(256),
+    env: z.string().trim().min(1).max(256),
+    suite: z.string().trim().min(1).max(256),
+    level: z.string().trim().min(1).max(128),
+    selection: z.enum(['all', 'selected', 'rerun-failed']),
+    caseIds: z.array(z.string().trim().min(1).max(256)),
+    nodeids: z.array(z.string().trim().min(1).max(2000)),
+    keyword: z.string().max(512).optional(),
+    report: z.enum(['json', 'html', 'allure']),
+    output: z.string().max(2000).optional(),
+    rerunFailed: z.string().max(256).optional(),
+    planId: z.string().max(256).optional(),
+  }).strict(),
+}).strict()
+
+export type TestRunStartRequest = z.infer<typeof testRunStartSchema>
 
 export const runUpdateSchema = z.object({
   workId: z.string().uuid(),

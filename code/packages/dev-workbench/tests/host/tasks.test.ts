@@ -35,6 +35,19 @@ it('reserves one slot before asynchronous launch and persists cancellation befor
   expect(result.status).toBe('cancelled');expect(result.effectivePass).toBe(false)
   expect((await f.tasks.logs(first.taskId,0)).text).toContain('live log')
 })
+it('replays a Work Run hand-off to the same Task without a second spawn',async()=>{
+  const f=await fixture();let launches=0
+  const tasks=new TaskManager(f.store,()=>{launches++;return f.spawn()},()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}))
+  const first=await tasks.start(request,undefined,'00000000-0000-4000-8000-000000000301')
+  await vi.waitFor(()=>expect(f.store.get(first.taskId)?.status).toBe('running'))
+  const replay=await tasks.start(request,undefined,'00000000-0000-4000-8000-000000000301')
+  expect(replay.taskId).toBe(first.taskId)
+  expect(replay.startedAt).toBeTruthy()
+  expect(launches).toBe(1)
+  const stopping=tasks.stop(first.taskId)
+  await vi.waitFor(()=>expect(f.terminated).toBe(true))
+  f.release();await stopping
+})
 it('marks stale running records interrupted without spawning or manufacturing success',async()=>{
   const f=await fixture();const first=await f.tasks.start(request); const saved=structuredClone(f.store.get(first.taskId)!)
   f.finish({exitCode:0,signal:null}); f.release();await f.tasks.wait(first.taskId)

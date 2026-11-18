@@ -524,6 +524,7 @@ describe('WorkService Run and evidence contract', () => {
       pythonRunId: 'python-run-1',
       environmentFingerprint: 'env-sha256:abc',
       codeRevision: 'commit-123',
+      executionRequestHash: 'c'.repeat(64),
     }
     const first = await service.createRun(request)
     expect(first.replayed).toBe(false)
@@ -540,6 +541,9 @@ describe('WorkService Run and evidence contract', () => {
     const replay = await service.createRun(request)
     expect(replay.replayed).toBe(true)
     expect(replay.run.runId).toBe(first.run.runId)
+    await expect(service.createRun({
+      ...request, expectedWorkRevision: 999, executionRequestHash: 'd'.repeat(64),
+    })).rejects.toMatchObject({ code: 'WORK_RUN_IDEMPOTENCY_CONFLICT' })
 
     let run = await service.updateRun({
       workId: created.work.workId, runId: first.run.runId,
