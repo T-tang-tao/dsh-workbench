@@ -838,3 +838,22 @@ describe('WorkService Run records and evidence contract', () => {
     })).rejects.toThrow()
   })
 })
+
+it('returns every Work with active Runs for startup recovery, not only the newest list page', async () => {
+  const { service } = setup()
+  const older = await service.create(input())
+  const newer = await service.create(input())
+  const active = await service.createRun({
+    workId: older.work.workId, expectedWorkRevision: older.work.revision,
+    idempotencyKey: 'recovery-active-run-01', executorType: 'agent',
+  })
+  await service.updateRun({
+    workId: older.work.workId, runId: active.run.runId,
+    expectedWorkRevision: 2, expectedRevision: 1,
+    status: 'starting', reason: 'Persisted before Host restart',
+  })
+  expect(await service.listForRunRecovery()).toMatchObject([
+    { workId: older.work.workId, runs: [{ runId: active.run.runId, status: 'starting' }] },
+  ])
+  expect((await service.listForRunRecovery()).some(work => work.workId === newer.work.workId)).toBe(false)
+})
