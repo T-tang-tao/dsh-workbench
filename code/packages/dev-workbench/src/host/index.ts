@@ -671,7 +671,7 @@ export class TestWorkbench extends TypertRemoteService {
       const created = await this.workService!.createRun({
         workId: input.workId, stepId: input.stepId, expectedWorkRevision: input.expectedWorkRevision,
         idempotencyKey: input.idempotencyKey, executorType: 'agent', ticketId: input.ticketId,
-        ...(input.retryOfRunId ? { retryOfRunId: input.retryOfRunId, retryReason: input.retryReason } : {}),
+        ...(input.retryOfRunId ? { retryOfRunId: input.retryOfRunId, retryReason: input.retryReason, executionRequestHash: createHash('sha256').update(input.retryMode ?? 'resume').digest('hex') } : {}),
       }, callerSessionId() ?? 'user')
       if (created.replayed && created.run.status !== 'queued') {
         return await this.syncSuperagentRun(created.run, before)
