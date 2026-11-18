@@ -24,6 +24,9 @@ export const stepContextPolicySchema = z.object({
     if (seen.has(rule.itemType)) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['rules', index, 'itemType'], message: 'Context policy can define only one rule per itemType' })
     }
+    if (['work', 'plan', 'step'].includes(rule.itemType) && rule.inclusion !== 'required') {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['rules', index, 'inclusion'], message: 'Work, Plan and Step context must remain required' })
+    }
     seen.add(rule.itemType)
   }
 })
