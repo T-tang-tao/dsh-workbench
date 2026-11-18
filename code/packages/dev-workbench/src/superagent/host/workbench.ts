@@ -110,7 +110,7 @@ export class WorkbenchAdapter implements WorkbenchPort {
     }
   }
 
-  async context(request: ProjectContextRequest): Promise<ProjectContextView> {
+  async context(request: ProjectContextRequest): Promise<ProjectContextView | undefined> {
     if (!this.contextCenter) return undefined
     return this.contextCenter.context(request)
   }
