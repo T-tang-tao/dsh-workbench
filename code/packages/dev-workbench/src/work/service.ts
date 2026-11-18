@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { areStepDependenciesSatisfied, assertPlanTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
+import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runSchema, runUpdateSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import { projectLegacyPlans } from './legacy-plan-adapter.ts'
 import { appendPlanChangeHistory, createPlanChangeHistoryEntry, isPlanDecisionCurrent } from './plan-governance.ts'
 import type { LegacyPlanProjection } from './legacy-plan-adapter.ts'
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
-import type { Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
+import type { Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
 import type { WorkRepositoryPort } from './repository.ts'
 
 export class WorkServiceError extends Error {
@@ -150,6 +150,174 @@ export class WorkService {
       return publicWork(updated)
     })
   }
+  /** Query immutable execution attempts for a Work, optionally scoped to a Step. */
+  async listRuns(workId: string, stepId?: string): Promise<Run[]> {
+    const work = await this.get(workId)
+    if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
+    if (stepId && !(work.steps ?? []).some(step => step.stepId === stepId)) throw new WorkServiceError('WORK_STEP_NOT_FOUND', 'Step not found: ' + stepId)
+    return (work.runs ?? [])
+      .filter(run => !stepId || run.stepId === stepId)
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.attempt - right.attempt)
+  }
+
+  async getRun(workId: string, runId: string): Promise<Run | null> {
+    const work = await this.get(workId)
+    if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
+    return (work.runs ?? []).find(run => run.runId === runId) ?? null
+  }
+
+  /** Create one durable execution attempt. A retry always points at the previous attempt. */
+  async createRun(input: RunCreateRequest, createdBy = 'user'): Promise<RunCreateResult> {
+    return this.serial(async () => {
+      const request = runCreateSchema.parse(input)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      const { expectedWorkRevision: _expectedWorkRevision, idempotencyKey: _idempotencyKey, ...payload } = request
+      const payloadHash = hash(JSON.stringify(payload))
+      const existing = (current.runs ?? []).find(run => run.idempotencyKey === request.idempotencyKey)
+      if (existing) {
+        if (existing.idempotencyPayloadHash !== payloadHash) throw new WorkServiceError('WORK_RUN_IDEMPOTENCY_CONFLICT', 'Run idempotency key was reused with a different payload')
+        return { run: existing, replayed: true }
+      }
+      if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + current.revision)
+      if (request.stepId) {
+        const step = (current.steps ?? []).find(item => item.stepId === request.stepId)
+        if (!step) throw new WorkServiceError('WORK_STEP_NOT_FOUND', 'Step not found: ' + request.stepId)
+        const plan = (current.plans ?? []).find(item => item.planId === step.planId)
+        if (!plan || plan.status !== 'active' || current.activePlanId !== plan.planId) throw new WorkServiceError('WORK_PLAN_NOT_ACTIVE', 'Runs can only be created for Steps in the active Plan')
+        if (!['ready', 'assigned'].includes(step.status)) throw new WorkServiceError('WORK_STEP_NOT_READY', 'Step must be ready or assigned before creating a Run')
+      }
+      const priorRuns = (current.runs ?? []).filter(run => run.stepId === request.stepId).sort((left, right) => left.attempt - right.attempt)
+      let attempt = 1
+      if (request.retryOfRunId) {
+        const previous = priorRuns.find(run => run.runId === request.retryOfRunId)
+        if (!previous || priorRuns[priorRuns.length - 1]?.runId !== previous.runId) throw new WorkServiceError('WORK_RUN_RETRY_SOURCE_INVALID', 'Retry must reference the latest Run for the same Step')
+        if (!['failed', 'timed_out', 'interrupted'].includes(previous.status)) throw new WorkServiceError('WORK_RUN_NOT_RETRYABLE', 'Only failed, timed out or interrupted Runs can be retried')
+        attempt = previous.attempt + 1
+      } else if (priorRuns.length > 0) {
+        throw new WorkServiceError('WORK_RUN_RETRY_LINK_REQUIRED', 'A subsequent attempt must reference retryOfRunId')
+      }
+      const at = this.now()
+      const run = runSchema.parse({
+        runId: randomUUID(),
+        workId: request.workId,
+        ...(request.stepId ? { stepId: request.stepId } : {}),
+        executorType: request.executorType,
+        status: 'queued',
+        attempt,
+        ...(request.retryOfRunId ? { retryOfRunId: request.retryOfRunId } : {}),
+        ...(request.ticketId ? { ticketId: request.ticketId } : {}),
+        ...(request.assignmentId ? { assignmentId: request.assignmentId } : {}),
+        ...(request.sessionId ? { sessionId: request.sessionId } : {}),
+        ...(request.taskId ? { taskId: request.taskId } : {}),
+        ...(request.pythonRunId ? { pythonRunId: request.pythonRunId } : {}),
+        ...(request.environmentFingerprint ? { environmentFingerprint: request.environmentFingerprint } : {}),
+        ...(request.codeRevision ? { codeRevision: request.codeRevision } : {}),
+        logRefs: [],
+        evidenceRefs: [],
+        metrics: {},
+        archiveComplete: false,
+        idempotencyKey: request.idempotencyKey,
+        idempotencyPayloadHash: payloadHash,
+        statusHistory: [{ eventId: randomUUID(), from: null, to: 'queued', reason: '创建 Run', changedBy, changedAt: at, revision: 1 }],
+        createdAt: at,
+        updatedAt: at,
+        revision: 1,
+      })
+      const updated = await this.repository.update(request.workId, stored => {
+        if (stored.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + stored.revision)
+        return workRecordSchema.parse({ ...stored, runs: [...(stored.runs ?? []), run], updatedAt: at, revision: stored.revision + 1 })
+      })
+      const persisted = (updated.runs ?? []).find(item => item.runId === run.runId)!
+      return { run: persisted, replayed: false }
+    })
+  }
+
+  /** Update source-system IDs and lifecycle facts without overwriting prior Run evidence. */
+  async updateRun(input: RunUpdateRequest, changedBy = 'user'): Promise<Run> {
+    return this.serial(async () => {
+      const request = runUpdateSchema.parse(input)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+      const run = (current.runs ?? []).find(item => item.runId === request.runId)
+      if (!run) throw new WorkServiceError('WORK_RUN_NOT_FOUND', 'Run not found: ' + request.runId)
+      if (run.revision !== request.expectedRevision) throw new WorkServiceError('WORK_RUN_REVISION_CONFLICT', 'Run revision conflict')
+      if (request.status && request.status !== run.status) {
+        try { assertRunTransition(run.status, request.status) } catch { throw new WorkServiceError('WORK_RUN_INVALID_TRANSITION', 'Invalid Run state transition: ' + run.status + ' -> ' + request.status) }
+      }
+      const at = this.now()
+      const next: Record<string, unknown> = { ...run, updatedAt: at, revision: run.revision + 1 }
+      for (const key of ['ticketId', 'assignmentId', 'sessionId', 'taskId', 'pythonRunId', 'startedAt', 'endedAt', 'exitCode', 'errorSummary', 'environmentFingerprint', 'codeRevision'] as const) {
+        if (Object.hasOwn(request, key)) {
+          if (request[key] === null) delete next[key]
+          else next[key] = request[key]
+        }
+      }
+      for (const key of ['logRefs', 'metrics', 'archiveComplete'] as const) if (request[key] !== undefined) next[key] = request[key]
+      if (Object.hasOwn(request, 'effectivePass')) {
+        if (request.effectivePass === null) delete next.effectivePass
+        else next.effectivePass = request.effectivePass
+      }
+      if (request.status && request.status !== run.status) {
+        next.status = request.status
+        if (request.status === 'running' && !request.startedAt && !run.startedAt) next.startedAt = at
+        if (['succeeded', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'].includes(request.status) && !request.endedAt && !run.endedAt) next.endedAt = at
+        next.statusHistory = [...(run.statusHistory ?? []), {
+          eventId: randomUUID(), from: run.status, to: request.status, reason: request.reason,
+          changedBy, changedAt: at, revision: run.revision + 1,
+        }]
+      }
+      const nextRun = runSchema.parse(next)
+      const updated = await this.repository.update(request.workId, stored => {
+        if (stored.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+        const currentRun = (stored.runs ?? []).find(item => item.runId === request.runId)
+        if (!currentRun || currentRun.revision !== request.expectedRevision) throw new WorkServiceError('WORK_RUN_REVISION_CONFLICT', 'Run changed while saving')
+        return workRecordSchema.parse({
+          ...stored,
+          runs: (stored.runs ?? []).map(item => item.runId === run.runId ? nextRun : item),
+          updatedAt: at,
+          revision: stored.revision + 1,
+        })
+      })
+      return (updated.runs ?? []).find(item => item.runId === run.runId)!
+    })
+  }
+
+  /** Evidence references are append-only; content remains owned by the source system. */
+  async appendRunEvidence(input: RunEvidenceAppendRequest): Promise<Run> {
+    return this.serial(async () => {
+      const request = runEvidenceAppendSchema.parse(input)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+      const run = (current.runs ?? []).find(item => item.runId === request.runId)
+      if (!run) throw new WorkServiceError('WORK_RUN_NOT_FOUND', 'Run not found: ' + request.runId)
+      if (run.revision !== request.expectedRevision) throw new WorkServiceError('WORK_RUN_REVISION_CONFLICT', 'Run revision conflict')
+      const ids = new Set(run.evidenceRefs.map(item => item.evidenceId))
+      if (request.evidence.some(item => ids.has(item.evidenceId))) throw new WorkServiceError('WORK_RUN_EVIDENCE_DUPLICATE', 'Evidence IDs are append-only and cannot be repeated')
+      const at = this.now()
+      const nextRun = runSchema.parse({
+        ...run,
+        evidenceRefs: [...run.evidenceRefs, ...request.evidence],
+        updatedAt: at,
+        revision: run.revision + 1,
+      })
+      const updated = await this.repository.update(request.workId, stored => {
+        if (stored.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+        const currentRun = (stored.runs ?? []).find(item => item.runId === request.runId)
+        if (!currentRun || currentRun.revision !== request.expectedRevision) throw new WorkServiceError('WORK_RUN_REVISION_CONFLICT', 'Run changed while appending evidence')
+        return workRecordSchema.parse({
+          ...stored,
+          runs: (stored.runs ?? []).map(item => item.runId === run.runId ? nextRun : item),
+          updatedAt: at,
+          revision: stored.revision + 1,
+        })
+      })
+      return (updated.runs ?? []).find(item => item.runId === run.runId)!
+    })
+  }
+
   /** Independently queryable Plan collection for a Work; no side effects. */
   async listPlans(workId: string): Promise<Plan[]> {
     const work = await this.get(workId)
