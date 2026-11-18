@@ -34,7 +34,7 @@ export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourc
     }
     try {
       const result = await value(api.createWork({
-        idempotencyKey: `continue-work:${projectId}:${sourceType}:${sourceId}:${globalThis.crypto?.randomUUID?.() || Date.now()}`,
+        idempotencyKey: `continue-work:${projectId}:${sourceType}:${sourceId}:${sourceRevision || 'unversioned'}`,
         title: title.trim().slice(0, 200) || `继续处理${sourceType}`,
         goal: goal.trim().slice(0, 5000) || `基于来源资产 ${sourceId} 继续推进工作`,
         description: description.slice(0, 10000),
