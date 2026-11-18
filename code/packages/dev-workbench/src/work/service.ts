@@ -33,7 +33,8 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
     if (steps.length === 0) add('WORK_COMPLETION_STEPS_REQUIRED', 'The latest Plan must contain at least one Step')
     const approval = (work.planDecisions ?? []).find(decision =>
       decision.planId === plan.planId && decision.planVersion === plan.version
-      && decision.decisionType === 'plan_acceptance' && decision.status === 'approved')
+      && decision.decisionType === 'plan_acceptance' && decision.status === 'approved'
+      && (!decision.expiresAt || Date.parse(decision.expiresAt) > Date.parse(evaluatedAt)))
     if (!approval) add('WORK_COMPLETION_PLAN_NOT_APPROVED', 'The latest Plan must have an approved version-bound acceptance Decision')
     if ((work.planDecisions ?? []).some(decision => decision.planId === plan.planId && decision.status === 'pending')) {
       add('WORK_COMPLETION_DECISION_PENDING', 'The latest Plan has a pending Decision')
