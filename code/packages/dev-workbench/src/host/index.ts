@@ -42,12 +42,13 @@ import type { RawSuperagent, RawWorkbench, SuperagentExecutionPort, LegacySupera
 
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
-import { agentRunStartSchema, workDomain } from '../work/model.ts'
-import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
+import { agentRunStartSchema, testRunStartSchema, workDomain } from '../work/model.ts'
+import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
 import { projectSuperagentRun } from '../work/superagent-run-adapter.ts'
+import { projectWorkbenchRun } from '../work/workbench-run-adapter.ts'
 
 /** 默认资产目录跟随当前用户（Windows 读 USERPROFILE），不再依赖 DSH 进程的启动目录。 */
 export function defaultWorkspaceRoot(): string {
@@ -694,6 +695,129 @@ export class TestWorkbench extends TypertRemoteService {
       const snapshot = port.ticketDetail(run.ticketId)
       if (!snapshot) throw new Error('SuperAgent Ticket not found: ' + run.ticketId)
       return await this.syncSuperagentRun(run, snapshot)
+    } catch (error) { throw errorOf(error) }
+  }
+
+  private async pythonRunForTask(task: TaskView): Promise<RunView | undefined> {
+    try {
+      const history = await this.history(task.projectId, new AbortController().signal)
+      return history.find(item => item.runId === task.runId)
+    } catch { return undefined }
+  }
+
+  private async syncWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunView): Promise<Run> {
+    const projection = projectWorkbenchRun(run, task, pythonRun)
+    let current = run
+    const patch = {
+      ...(projection.taskId !== current.taskId ? { taskId: projection.taskId } : {}),
+      ...(projection.pythonRunId !== current.pythonRunId ? { pythonRunId: projection.pythonRunId } : {}),
+      ...(!current.startedAt && projection.startedAt ? { startedAt: projection.startedAt } : {}),
+      ...(projection.exitCode !== undefined && projection.exitCode !== current.exitCode ? { exitCode: projection.exitCode } : {}),
+      ...(projection.errorSummary && projection.errorSummary !== current.errorSummary ? { errorSummary: projection.errorSummary } : {}),
+    }
+    const target = projection.targetStatus
+    const statuses: Run['status'][] = []
+    if (target && target !== current.status) {
+      if (current.status === 'queued' && ['running', 'succeeded', 'failed', 'timed_out', 'interrupted'].includes(target)) statuses.push('starting')
+      if ((current.status === 'queued' || current.status === 'starting') && target === 'succeeded') statuses.push('running')
+      statuses.push(target)
+    }
+    let patchPending = Object.keys(patch).length > 0
+    for (const status of statuses) {
+      const work = await this.workService!.get(current.workId)
+      if (!work) throw new Error('Work not found while syncing Workbench Task')
+      const terminal = ['succeeded', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'].includes(status)
+      const finalPatch = terminal ? {
+        ...(projection.endedAt && !current.endedAt ? { endedAt: projection.endedAt } : {}),
+        ...(projection.archiveComplete && !current.archiveComplete ? { archiveComplete: true } : {}),
+        ...(projection.effectivePass === true && current.effectivePass !== true ? { effectivePass: true } : {}),
+        ...(projection.effectivePass === false && current.effectivePass === undefined ? { effectivePass: false } : {}),
+      } : {}
+      const updated = await this.workService!.updateRun({
+        workId: current.workId, runId: current.runId,
+        expectedWorkRevision: work.revision, expectedRevision: current.revision,
+        ...(patchPending ? patch : {}),
+        ...finalPatch,
+        status,
+        reason: '同步 Workbench Task / Python Runtime 状态：' + status,
+      }, callerSessionId() ?? 'user')
+      current = updated
+      patchPending = false
+    }
+    if (patchPending || (projection.archiveComplete && !current.archiveComplete) || (projection.effectivePass === true && current.effectivePass !== true)) {
+      const work = await this.workService!.get(current.workId)
+      if (!work) throw new Error('Work not found while updating Workbench Run facts')
+      current = await this.workService!.updateRun({
+        workId: current.workId, runId: current.runId,
+        expectedWorkRevision: work.revision, expectedRevision: current.revision,
+        ...(patchPending ? patch : {}),
+        ...(projection.archiveComplete && !current.archiveComplete ? { archiveComplete: true } : {}),
+        ...(projection.effectivePass === true && current.effectivePass !== true ? { effectivePass: true } : {}),
+        reason: '补充 Workbench Task / Python Runtime 来源字段',
+      }, callerSessionId() ?? 'user')
+    }
+    if (projection.evidence.length > 0) {
+      const work = await this.workService!.get(current.workId)
+      if (!work) throw new Error('Work not found while appending Python Runtime evidence')
+      current = await this.workService!.appendRunEvidence({
+        workId: current.workId, runId: current.runId,
+        expectedWorkRevision: work.revision, expectedRevision: current.revision,
+        evidence: projection.evidence,
+      })
+    }
+    return current
+  }
+
+  @Remote('startWorkTestRun')
+  async startWorkTestRun(request: TestRunStartRequest): Promise<Run> {
+    try {
+      await this.ready()
+      const input = testRunStartSchema.parse(request)
+      const work = await this.workService!.get(input.workId)
+      if (!work) throw new Error('Work not found: ' + input.workId)
+      if (!work.projectLinks.some(link => link.projectId === input.testRequest.projectId)) {
+        throw new Error('Test project must be linked to this Work before starting a test Run')
+      }
+      const executionRequestHash = createHash('sha256').update(JSON.stringify(input.testRequest)).digest('hex')
+      const created = await this.workService!.createRun({
+        workId: input.workId, stepId: input.stepId,
+        expectedWorkRevision: input.expectedWorkRevision, idempotencyKey: input.idempotencyKey,
+        executorType: 'test_engine', executionRequestHash,
+      }, callerSessionId() ?? 'user')
+      const existingTask = this.manager!.taskForWorkRun(created.run.runId)
+      if (existingTask) return await this.syncWorkbenchRun(created.run, existingTask, await this.pythonRunForTask(existingTask))
+      if (created.replayed && created.run.status !== 'queued') return created.run
+      try {
+        const task = await this.start({ ...input.testRequest, workRunId: created.run.runId })
+        return await this.syncWorkbenchRun(created.run, task, await this.pythonRunForTask(task))
+      } catch (error) {
+        const recovered = this.manager!.taskForWorkRun(created.run.runId)
+        if (recovered) return await this.syncWorkbenchRun(created.run, recovered, await this.pythonRunForTask(recovered))
+        const current = await this.workService!.getRun(input.workId, created.run.runId)
+        const latestWork = await this.workService!.get(input.workId)
+        if (current && latestWork && current.status === 'queued') {
+          await this.workService!.updateRun({
+            workId: input.workId, runId: current.runId,
+            expectedWorkRevision: latestWork.revision, expectedRevision: current.revision,
+            errorSummary: String(error).slice(0, 5000),
+            reason: 'Workbench Task 启动失败，保留 queued Run 供幂等重试',
+          }, callerSessionId() ?? 'user')
+        }
+        throw error
+      }
+    } catch (error) { throw errorOf(error) }
+  }
+
+  @Remote('refreshWorkTestRun')
+  async refreshWorkTestRun(workId: string, runId: string): Promise<Run> {
+    try {
+      await this.ready()
+      const run = await this.workService!.getRun(workId, runId)
+      if (!run) throw new Error('Run not found: ' + runId)
+      if (run.executorType !== 'test_engine') throw new Error('Run is not a TestWorkbench test execution')
+      const task = run.taskId ? this.manager!.task(run.taskId) : this.manager!.taskForWorkRun(run.runId)
+      if (!task) throw new Error('Workbench Task not found for Run: ' + runId)
+      return await this.syncWorkbenchRun(run, task, await this.pythonRunForTask(task))
     } catch (error) { throw errorOf(error) }
   }
 
