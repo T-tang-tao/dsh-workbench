@@ -567,6 +567,11 @@ describe('WorkService Context Manifest contract', () => {
       expectedWorkRevision: work.revision + 1, expectedRevision: 1,
       contextManifest: staleManifest, reason: 'Attach stale context snapshot',
     })
+    await expect(service.updateRun({
+      workId: work.workId, runId: created.run.runId,
+      expectedWorkRevision: work.revision + 2, expectedRevision: attached.revision,
+      status: 'starting', reason: 'Attempt to bypass stale context confirmation',
+    })).rejects.toMatchObject({ code: 'WORK_RUN_CONTEXT_NOT_READY' })
     const confirmed = await service.confirmRunContext({
       workId: work.workId, runId: created.run.runId, contextId: staleManifest.contextId,
       expectedWorkRevision: work.revision + 2, expectedRevision: attached.revision,
@@ -574,7 +579,7 @@ describe('WorkService Context Manifest contract', () => {
     }, 'user-123')
     expect(confirmed.contextManifest).toMatchObject({
       contextId: staleManifest.contextId, state: 'ready',
-      staleConfirmedBy: 'user-123', staleConfirmedAt: expect.any(String),
+      staleConfirmedBy: 'user-123', staleConfirmedAt: expect.any(String), staleConfirmationReason: 'User confirms stale context',
     })
     await expect(service.confirmRunContext({
       workId: work.workId, runId: created.run.runId, contextId: staleManifest.contextId,
