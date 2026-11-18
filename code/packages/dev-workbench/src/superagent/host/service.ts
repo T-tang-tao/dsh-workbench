@@ -683,8 +683,6 @@ export class SuperagentService {
     id: string,
     text?: string,
   ): Promise<{ title: string; body: string; updatedAt?: string; moduleId?: string; revision?: string; detail: AssetDetailView }> {
-    const assets = await this.workbench.assets(projectId)
-    const blank = (title: string): AssetDetailView => ({ kind, id, title, body: text ?? '', fields: [] })
     if (kind === 'text') {
       const body = (text ?? '').trim()
       if (!body) throw new Error('补充文本不能为空')
