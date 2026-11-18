@@ -1,5 +1,6 @@
 /** Internal port types shared by TestWorkbench and SuperAgent inside one plugin. */
 import type { ProjectOption } from '../superagent/shared/api.ts'
+import type { ProjectContextView } from './api.ts'
 
 export interface WorkbenchProject {
   id: string
@@ -57,7 +58,7 @@ export interface RawWorkbench {
 
 /** Placeholder ports for modules planned after this merge (Context Center, Quality). */
 export interface ContextCenterPort {
-  context(projectId: string): Promise<unknown>
+  context(projectId: string): Promise<ProjectContextView>
 }
 
 export interface QualityPort {
