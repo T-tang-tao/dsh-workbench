@@ -2,7 +2,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { Run, Work } from '../../src/shared/api.js'
-import { WorkRunSection, isRunActive, runExecutorLabel, runStatusLabel } from '../../src/client/WorkRunSection.js'
+import { WorkRunSection, filterLogLines, isRunActive, runExecutorLabel, runStatusLabel } from '../../src/client/WorkRunSection.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
 
 const run = (patch: Partial<Run> = {}): Run => ({
@@ -98,6 +98,13 @@ describe('Work Run detail UI', () => {
     expect(html).toContain('执行成功')
     expect(html).toContain('有效测试未通过')
     expect(html).not.toContain('测试有效通过')
+  })
+
+  it('searches loaded log lines without changing source order and filters common error markers', () => {
+    const text = 'suite started\\r\\n订单已创建\\r\\nERROR payment assertion failed\\r\\nTraceback: timeout\\r\\nall done'
+    expect(filterLogLines(text, '订单')).toEqual([{ line: '订单已创建', index: 1 }])
+    expect(filterLogLines(text, '', true).map(item => item.index)).toEqual([2, 3])
+    expect(filterLogLines(text, 'timeout', true)).toEqual([{ line: 'Traceback: timeout', index: 3 }])
   })
 
   it('keeps empty Work execution history distinct from a failed history query', () => {
