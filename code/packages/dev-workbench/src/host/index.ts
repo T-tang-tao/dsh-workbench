@@ -43,7 +43,7 @@ import type { RawSuperagent, RawWorkbench } from '../shared/ports.ts'
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
 import { workDomain } from '../work/model.ts'
-import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
+import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
 
@@ -560,6 +560,12 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('listProjectWorks')
   async listProjectWorks(request:ProjectWorksListRequest):Promise<Work[]>{
     try{await this.ready();return await this.workService!.listProjectWorks(request)}catch(error){throw errorOf(error)}
+  }
+
+  /** Read-only legacy Ticket association projection; never mutates SuperAgent records. */
+  @Remote('listWorkTicketLinks')
+  async listWorkTicketLinks(workId:string):Promise<WorkTicketLink[]>{
+    try{await this.ready();return await this.workService!.listTicketLinks(workId)}catch(error){throw errorOf(error)}
   }
 
   /** 用户主动开户：清单缺失时创建空清单；纯读取（workspace）仍按原口径报缺失。 */
