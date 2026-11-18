@@ -204,7 +204,7 @@ export class WorkService {
           }
           const summary = (previous.errorSummary ?? '').toLowerCase()
           const pythonState = String(previous.metrics.pythonState ?? '')
-          const failureKind = previous.status === 'timed_out' ? 'timeout'
+          const failureKind = previous.status === 'timed_out' || previous.metrics.timedOut === true ? 'timeout'
             : /environment|python executable|interpreter|environment.*missing|环境|解释器/.test(summary) ? 'environment_error'
             : /invalid runtime result|invalid.*json|schema validation|malformed report/.test(summary) ? 'invalid_output'
             : failedTestOutcome && (!previous.archiveComplete || !pythonState || pythonState === 'passed') ? 'invalid_output'
