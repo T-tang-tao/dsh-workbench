@@ -9,6 +9,8 @@ export interface RunRequest {
   suite: string
   level: string
   selection: 'all' | 'selected' | 'rerun-failed'
+  /** Internal correlation with the owning Work Run; TaskManager uses it for idempotent hand-off. */
+  workRunId?: string
   caseIds: string[]
   nodeids: string[]
   keyword?: string
@@ -56,7 +58,9 @@ export interface CollectionView { items: CollectedItem[]; errors: string[]; coll
 export interface CommandView { executable: string; argv: string[]; cwd: string; display: string }
 export interface TaskView {
   taskId: string; runId: string; projectId: string; env: string; suite: string
-  status: string; createdAt: string; finishedAt: string; outputDir: string
+  status: string; createdAt: string; startedAt?: string; finishedAt: string; outputDir: string
+  /** Work Run that owns this Task, when launched through the Work execution adapter. */
+  workRunId?: string
   workspaceRoot: string; archiveComplete: boolean; effectivePass: boolean
   message: string; exitCode: number | null; command: CommandView
   /** 发起该任务的 DSH 会话；页面手动发起的运行没有归属，缺省即无入口。 */
