@@ -75,6 +75,15 @@ describe('Plan version-bound decisions', () => {
     expect(isPlanDecisionCurrent({ ...plan, workId: '00000000-0000-4000-8000-000000000099' }, decision, 'plan_change', 1)).toBe(false)
   })
 
+  it('requires reviewer identity and timestamp for final decisions', () => {
+    const plan = makePlan()
+    expect(planDecisionSchema.safeParse({
+      ...makeDecision(plan),
+      decidedBy: undefined,
+      decidedAt: undefined,
+    }).success).toBe(false)
+  })
+
   it('rejects expired approvals and requires a separate acceptance decision', () => {
     const plan = makePlan({ status: 'proposed', acceptedAt: undefined, activatedAt: undefined })
     const expired = makeDecision(plan, 'plan_acceptance', { expiresAt: '2026-11-17T00:00:00.000Z' })
@@ -162,8 +171,10 @@ describe('Plan change history', () => {
     expect(createPlanChangeHistoryEntry({
       fromPlan, toPlan, reason: 'Replan after a new constraint', changedFields: ['goalSnapshot'],
       changedBy: 'owner', changedAt: '2026-11-18T00:06:00.000Z',
+      affectedStepIds: [stepId],
+      runtimeDisposition: 'continue_active_runs',
       decisionId: '00000000-0000-4000-8000-000000000031',
-    })).toMatchObject({ mode: 'new_version', fromVersion: 1, toVersion: 2, toRevision: 1 })
+    })).toMatchObject({ mode: 'new_version', fromVersion: 1, toVersion: 2, toRevision: 1, runtimeDisposition: 'continue_active_runs' })
     expect(() => createPlanChangeHistoryEntry({
       fromPlan, toPlan: { ...toPlan, supersedesPlanId: undefined }, reason: 'Invalid successor',
       changedFields: ['goalSnapshot'], changedBy: 'owner', changedAt: '2026-11-18T00:06:00.000Z',
