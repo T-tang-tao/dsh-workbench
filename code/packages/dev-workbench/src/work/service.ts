@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runSchema, runUpdateSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
+import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runSchema, runUpdateSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCompletionGateSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import { projectLegacyPlans } from './legacy-plan-adapter.ts'
 import { appendPlanChangeHistory, createPlanChangeHistoryEntry, isPlanDecisionCurrent } from './plan-governance.ts'
@@ -16,6 +16,66 @@ export class WorkServiceError extends Error {
 }
 
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex')
+
+function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletionGate {
+  const blockers: WorkCompletionGate['blockers'] = []
+  const plans = [...(work.plans ?? [])].sort((left, right) => right.version - left.version)
+  const plan = plans[0]
+  const add = (code: string, message: string, stepId?: string) => blockers.push({
+    code, message, ...(plan ? { planId: plan.planId } : {}), ...(stepId ? { stepId } : {}),
+  })
+  if (!plan) add('WORK_COMPLETION_PLAN_REQUIRED', 'Work has no Plan to complete')
+  else {
+    if (plan.status !== 'completed') add('WORK_COMPLETION_PLAN_INCOMPLETE', 'The latest Plan must be completed before Work can be completed')
+    const steps = (work.steps ?? []).filter(step => step.planId === plan.planId)
+    if (steps.length === 0) add('WORK_COMPLETION_STEPS_REQUIRED', 'The latest Plan must contain at least one Step')
+    const approval = (work.planDecisions ?? []).find(decision =>
+      decision.planId === plan.planId && decision.planVersion === plan.version
+      && decision.decisionType === 'plan_acceptance' && decision.status === 'approved')
+    if (!approval) add('WORK_COMPLETION_PLAN_NOT_APPROVED', 'The latest Plan must have an approved version-bound acceptance Decision')
+    if ((work.planDecisions ?? []).some(decision => decision.planId === plan.planId && decision.status === 'pending')) {
+      add('WORK_COMPLETION_DECISION_PENDING', 'The latest Plan has a pending Decision')
+    }
+    for (const step of steps) {
+      if (step.status === 'skipped') {
+        const last = step.statusHistory.at(-1)
+        if (!last || last.to !== 'skipped' || last.changedBy === 'system') {
+          add('WORK_COMPLETION_SKIP_NOT_AUTHORIZED', 'Skipped Step must have an explicit non-system reason', step.stepId)
+        }
+        continue
+      }
+      if (step.status !== 'succeeded') {
+        add('WORK_COMPLETION_STEP_INCOMPLETE', 'Every required Step must be succeeded or explicitly skipped', step.stepId)
+        continue
+      }
+      const acceptedRun = step.acceptedRunId
+        ? (work.runs ?? []).find(run => run.runId === step.acceptedRunId && run.stepId === step.stepId)
+        : undefined
+      if (!acceptedRun || acceptedRun.status !== 'succeeded') {
+        add('WORK_COMPLETION_STEP_RUN_REQUIRED', 'Succeeded Step must reference its accepted successful Run', step.stepId)
+        continue
+      }
+      if (acceptedRun.executorType === 'test_engine' && (acceptedRun.effectivePass !== true || acceptedRun.archiveComplete !== true)) {
+        add('WORK_COMPLETION_TEST_EVIDENCE_REQUIRED', 'Test Step requires a complete Python Runtime report with effectivePass=true', step.stepId)
+      }
+      const evidenceKinds = new Set(acceptedRun.evidenceRefs.map(item => item.kind))
+      if (step.expectedArtifacts.length > 0 && !['output', 'test_result', 'report', 'review'].some(kind => evidenceKinds.has(kind as never))) {
+        add('WORK_COMPLETION_ARTIFACT_EVIDENCE_REQUIRED', 'Step declares expected artifacts but its accepted Run has no output/report evidence', step.stepId)
+      }
+      if (acceptedRun.executorType === 'agent' && !['report', 'eval', 'review'].some(kind => evidenceKinds.has(kind as never))) {
+        add('WORK_COMPLETION_AGENT_REVIEW_REQUIRED', 'Agent success requires report, eval or review evidence before Step acceptance', step.stepId)
+      }
+      if (acceptedRun.executorType !== 'agent' && acceptedRun.executorType !== 'test_engine' && acceptedRun.evidenceRefs.length === 0) {
+        add('WORK_COMPLETION_EVIDENCE_REQUIRED', 'Accepted Step Run must retain at least one EvidenceRef', step.stepId)
+      }
+    }
+  }
+  if (work.status !== 'in_progress') add('WORK_COMPLETION_STATUS_INVALID', 'Work must be in_progress before it can be completed')
+  return workCompletionGateSchema.parse({
+    workId: work.workId, workRevision: work.revision, canComplete: blockers.length === 0, blockers, evaluatedAt,
+  })
+}
+
 
 function publicWork(record: WorkRecord): Work {
   const { creationKeyHash: _key, creationPayloadHash: _payload, ...work } = record
