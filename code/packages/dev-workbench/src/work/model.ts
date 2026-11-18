@@ -109,6 +109,8 @@ export const planDecisionSchema = z.object({
   rationale: z.string().trim().min(1).max(2000),
   conditions: z.array(z.string().trim().min(1).max(1000)).max(50).default([]),
   policyRevision: z.number().int().positive(),
+  affectedStepIds: z.array(z.string().uuid()).default([]),
+  runtimeDisposition: z.enum(['continue_active_runs', 'stop_and_replan']).optional(),
   createdAt: z.string().min(1),
   decidedAt: z.string().min(1).optional(),
   expiresAt: z.string().min(1).optional(),
@@ -191,6 +193,7 @@ export const planTransitionSchema = z.object({
   expectedRevision: z.number().int().positive(),
   to: planStatusSchema,
   reason: z.string().trim().min(1).max(1000),
+  runtimeDisposition: z.enum(['continue_active_runs', 'stop_and_replan']).optional(),
 }).strict()
 
 export type PlanStatus = z.infer<typeof planStatusSchema>
