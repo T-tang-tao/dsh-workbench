@@ -525,6 +525,29 @@ export const agentRunStartSchema = z.object({
 
 export type AgentRunStartRequest = z.infer<typeof agentRunStartSchema>
 
+export const testRunStartSchema = z.object({
+  workId: z.string().uuid(),
+  stepId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  idempotencyKey: z.string().trim().min(8).max(200),
+  testRequest: z.object({
+    projectId: z.string().trim().min(1).max(256),
+    env: z.string().trim().min(1).max(256),
+    suite: z.string().trim().min(1).max(256),
+    level: z.string().trim().min(1).max(128),
+    selection: z.enum(['all', 'selected', 'rerun-failed']),
+    caseIds: z.array(z.string().trim().min(1).max(256)),
+    nodeids: z.array(z.string().trim().min(1).max(2000)),
+    keyword: z.string().max(512).optional(),
+    report: z.enum(['json', 'html', 'allure', 'all']),
+    output: z.string().max(2000).optional(),
+    rerunFailed: z.string().max(256).optional(),
+    planId: z.string().max(256).optional(),
+  }).strict(),
+}).strict()
+
+export type TestRunStartRequest = z.infer<typeof testRunStartSchema>
+
 export const runUpdateSchema = z.object({
   workId: z.string().uuid(),
   runId: z.string().uuid(),
