@@ -435,3 +435,37 @@ describe('WorkService Plan runtime change governance', () => {
     })
   })
 })
+
+
+describe('WorkService Step editing', () => {
+  it('updates draft Step content with Work, Plan and Step revision checks', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    let work = await service.createPlan({
+      workId: created.work.workId, expectedWorkRevision: 1,
+      goalSnapshot: 'Editable draft', acceptanceCriteria: ['Final output is correct'],
+    })
+    const planId = work.plans[0].planId
+    work = await service.createStep({
+      workId: work.workId, planId, expectedWorkRevision: work.revision, expectedPlanRevision: 1,
+      title: 'Initial title', objective: 'Initial objective', order: 1,
+      acceptanceCriteria: ['Initial acceptance'], authorizationProfile: 'standard',
+    })
+    const step = work.steps[0]
+    const updated = await service.updateStep({
+      workId: work.workId, planId, stepId: step.stepId,
+      expectedWorkRevision: work.revision, expectedPlanRevision: work.plans[0].revision,
+      expectedRevision: step.revision,
+      title: 'Updated title',
+      acceptanceCriteria: ['Updated acceptance'],
+    })
+    expect(updated.revision).toBe(work.revision + 1)
+    expect(updated.plans[0].revision).toBe(work.plans[0].revision + 1)
+    expect(updated.steps[0]).toMatchObject({ title: 'Updated title', acceptanceCriteria: ['Updated acceptance'], revision: 2 })
+    await expect(service.updateStep({
+      workId: work.workId, planId, stepId: step.stepId,
+      expectedWorkRevision: work.revision, expectedPlanRevision: work.plans[0].revision,
+      expectedRevision: step.revision, title: 'Stale update',
+    })).rejects.toMatchObject({ code: 'WORK_REVISION_CONFLICT' })
+  })
+})
