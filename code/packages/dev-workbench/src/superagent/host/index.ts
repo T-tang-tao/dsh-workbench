@@ -109,6 +109,21 @@ export class Superagent extends TypertRemoteService {
         updatedAt: ticket.updatedAt,
         ...(ticket.origin ? { origin: { kind: ticket.origin.kind, id: ticket.origin.id, revision: ticket.origin.revision } } : {}),
         links: ticket.links.map(link => ({ kind: link.kind, id: link.id, title: link.title })),
+        plan: ticket.plan.map(step => ({
+          id: step.id,
+          title: step.title,
+          stage: step.stage,
+          agentId: step.agentId,
+          instruction: step.instruction,
+          ...(step.role ? { role: step.role } : {}),
+          ...(step.reviewTarget ? { reviewTarget: step.reviewTarget } : {}),
+          ...(step.status ? { status: step.status } : {}),
+          ...(step.dependsOn ? { dependsOn: [...step.dependsOn] } : {}),
+        })),
+        stages: ticket.stages.map(stage => ({ ...stage })),
+        acceptance: ticket.acceptance.map(item => ({ ...item })),
+        ...(ticket.activeStepId ? { activeStepId: ticket.activeStepId } : {}),
+        ...(ticket.activeAssignmentId ? { activeAssignmentId: ticket.activeAssignmentId } : {}),
       })),
     })
     const sessionController = this.ctx.get('sessionController') as unknown as SessionControllerPort | undefined

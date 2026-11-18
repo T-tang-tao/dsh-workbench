@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { assertWorkTransition, projectWorksListSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
+import { projectLegacyPlans } from './legacy-plan-adapter.ts'
+import type { LegacyPlanProjection } from './legacy-plan-adapter.ts'
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
 import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
 import type { WorkRepositoryPort } from './repository.ts'
@@ -206,6 +208,17 @@ export class WorkService {
       if (await this.projectExists(link.projectId)) accessibleProjectLinks.push(link)
     }
     return projectLegacyTicketLinks({ ...work, projectLinks: accessibleProjectLinks }, await this.legacyTickets())
+  }
+
+  /** Read-only legacy Plan/Step projection. It reuses the exact Ticket association rules and never persists or mutates either domain. */
+  async listLegacyPlans(workId: string): Promise<LegacyPlanProjection[]> {
+    const work = await this.get(workId)
+    if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
+    const accessibleProjectLinks: Work['projectLinks'] = []
+    for (const link of work.projectLinks) {
+      if (await this.projectExists(link.projectId)) accessibleProjectLinks.push(link)
+    }
+    return projectLegacyPlans({ ...work, projectLinks: accessibleProjectLinks }, await this.legacyTickets())
   }
 
   /** Transition Work business state with mandatory rationale and an atomic append-only history entry. */

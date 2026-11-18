@@ -66,6 +66,31 @@ export interface QualityPort {
 
 
 /** Minimal immutable snapshot exposed by SuperAgent for Work's legacy read projection. */
+export interface LegacyTicketPlanStepSnapshot {
+  id: string
+  title: string
+  stage: string
+  agentId: string
+  instruction: string
+  role?: string
+  reviewTarget?: string
+  status?: string
+  dependsOn?: string[]
+}
+
+export interface LegacyTicketStageSnapshot {
+  name: string
+  status: string
+  assignmentId?: string
+}
+
+export interface LegacyTicketAcceptanceSnapshot {
+  acId: string
+  text: string
+  status: string
+}
+
+/** Immutable read snapshot of the legacy Ticket plan/stages; never a write port. */
 export interface LegacyTicketSnapshot {
   ticketId: string
   projectId: string
@@ -77,6 +102,11 @@ export interface LegacyTicketSnapshot {
   updatedAt: string
   origin?: { kind: string; id: string; revision?: string }
   links: { kind: string; id: string; title: string }[]
+  plan: LegacyTicketPlanStepSnapshot[]
+  stages: LegacyTicketStageSnapshot[]
+  acceptance: LegacyTicketAcceptanceSnapshot[]
+  activeStepId?: string
+  activeAssignmentId?: string
 }
 
 /** Read-only SuperAgent surface; consumers cannot mutate Ticket, Assignment or Session state. */
