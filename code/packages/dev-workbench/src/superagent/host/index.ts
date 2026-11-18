@@ -70,6 +70,17 @@ export class Superagent extends TypertRemoteService {
   constructor(ctx: Context, config: Config) {
     super(ctx, 'superagent', { namespace: 'superagent' })
     this.config = { ...DEFAULT_CONFIG, ...config }
+    internalRegistry.set<SuperagentExecutionPort>('superagent-execution', {
+      ready: () => this.ready(),
+      ticketDetail: ticketId => this.ticketExecutionSnapshot(ticketId),
+      startTicket: async ticketId => {
+        await this.ready()
+        await this.service!.startTicket(ticketId)
+        const snapshot = this.ticketExecutionSnapshot(ticketId)
+        if (!snapshot) throw new Error('SuperAgent Ticket not found after start: ' + ticketId)
+        return snapshot
+      },
+    })
     void this.ready().catch(() => {})
     ctx.effect(() => () => this.close())
     ctx.effect(() => () => this.changeBus.dispose())
