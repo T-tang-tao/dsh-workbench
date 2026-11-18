@@ -79,5 +79,7 @@ describe('TestWorkbench Work Remote methods', () => {
     })
     expect(stepWork.steps).toHaveLength(1)
     expect(stepWork.steps[0].title).toBe('Host step')
+    expect(await host.listWorkPlans(stepWork.workId)).toMatchObject([{ planId: planWork.plans[0].planId, version: 1 }])
+    expect(await host.listWorkSteps(stepWork.workId, planWork.plans[0].planId)).toMatchObject([{ stepId: stepWork.steps[0].stepId, title: 'Host step' }])
   })
 })

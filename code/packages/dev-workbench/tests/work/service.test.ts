@@ -265,6 +265,8 @@ describe('WorkService Plan / Step persistence', () => {
     })
     expect(work.revision).toBe(2)
     expect(work.plans).toMatchObject([{ version: 1, status: 'draft', revision: 1 }])
+    expect(await service.listPlans(work.workId)).toMatchObject([{ planId: work.plans[0].planId, version: 1 }])
+    expect(await service.listSteps(work.workId, work.plans[0].planId)).toEqual([])
 
     work = await service.createStep({
       workId: work.workId,
