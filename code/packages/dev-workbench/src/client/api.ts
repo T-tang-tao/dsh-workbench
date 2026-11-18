@@ -1,6 +1,6 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.js'
-import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.js'
+import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
 import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
@@ -23,6 +23,13 @@ export interface WorkbenchRemote {
   listProjectWorks(request: ProjectWorksListRequest): Promise<RemoteResult<Work[]>>
   listWorkTicketLinks(workId: string): Promise<RemoteResult<WorkTicketLink[]>>
   listWorkLegacyPlans(workId: string): Promise<RemoteResult<LegacyPlanProjection[]>>
+  listWorkPlans(workId: string): Promise<RemoteResult<Plan[]>>
+  listWorkSteps(workId: string, planId: string): Promise<RemoteResult<Step[]>>
+  createWorkPlan(request: PlanCreateRequest): Promise<RemoteResult<Work>>
+  transitionWorkPlan(request: PlanTransitionRequest): Promise<RemoteResult<Work>>
+  createWorkStep(request: StepCreateRequest): Promise<RemoteResult<Work>>
+  updateWorkStep(request: StepUpdateRequest): Promise<RemoteResult<Work>>
+  transitionWorkStep(request: StepTransitionRequest): Promise<RemoteResult<Work>>
   bindFeedbackWorkflow(request: FeedbackWorkflowBinding): Promise<RemoteResult<FeedbackWorkflowView>>
   getFeedbackWorkflow(request: FeedbackWorkflowLookup): Promise<RemoteResult<FeedbackWorkflowView | null>>
   approveFeedbackWorkflow(request: FeedbackWorkflowApproval): Promise<RemoteResult<FeedbackWorkflowView>>

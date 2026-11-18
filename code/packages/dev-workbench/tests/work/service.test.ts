@@ -251,3 +251,223 @@ describe('WorkProjectLink service operations', () => {
     expect(second.projectLinks.find(link => link.projectId === 'project-beta')).toMatchObject({ relationType: 'primary', isPrimary: true })
   })
 })
+
+
+describe('WorkService Plan / Step persistence', () => {
+  it('persists Plan, Step and version-bound Decision atomically with Work CAS', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    let work = await service.createPlan({
+      workId: created.work.workId,
+      expectedWorkRevision: 1,
+      goalSnapshot: 'Deliver a versioned plan',
+      acceptanceCriteria: ['All required steps are complete'],
+    })
+    expect(work.revision).toBe(2)
+    expect(work.plans).toMatchObject([{ version: 1, status: 'draft', revision: 1 }])
+    expect(await service.listPlans(work.workId)).toMatchObject([{ planId: work.plans[0].planId, version: 1 }])
+    expect(await service.listSteps(work.workId, work.plans[0].planId)).toEqual([])
+
+    work = await service.createStep({
+      workId: work.workId,
+      planId: work.plans[0].planId,
+      expectedWorkRevision: work.revision,
+      expectedPlanRevision: work.plans[0].revision,
+      title: 'Implement',
+      objective: 'Implement the feature',
+      order: 1,
+      dependsOn: [],
+      acceptanceCriteria: ['Implementation is complete'],
+      authorizationProfile: 'standard',
+    })
+    expect(work.revision).toBe(3)
+    expect(work.plans[0].revision).toBe(2)
+    expect(work.steps[0]).toMatchObject({ order: 1, status: 'pending', revision: 1, statusHistory: [{ from: null, to: 'pending' }] })
+
+    work = await service.transitionPlan({
+      workId: work.workId,
+      planId: work.plans[0].planId,
+      expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision,
+      to: 'proposed',
+      reason: 'Ready for review',
+    })
+    work = await service.transitionPlan({
+      workId: work.workId,
+      planId: work.plans[0].planId,
+      expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision,
+      to: 'accepted',
+      reason: 'Plan reviewed and accepted',
+    })
+    expect(work.planDecisions).toMatchObject([{
+      decisionType: 'plan_acceptance',
+      status: 'approved',
+      planId: work.plans[0].planId,
+      planVersion: 1,
+      targetRevision: 4,
+    }])
+    work = await service.transitionPlan({
+      workId: work.workId,
+      planId: work.plans[0].planId,
+      expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision,
+      to: 'active',
+      reason: 'Start the accepted Plan',
+    })
+    expect(work.activePlanId).toBe(work.plans[0].planId)
+    work = await service.transitionStep({
+      workId: work.workId,
+      planId: work.plans[0].planId,
+      stepId: work.steps[0].stepId,
+      expectedWorkRevision: work.revision,
+      expectedPlanRevision: work.plans[0].revision,
+      expectedRevision: work.steps[0].revision,
+      to: 'ready',
+      reason: 'Dependencies are satisfied',
+    })
+    expect(work.steps[0]).toMatchObject({ status: 'ready', revision: 2 })
+    expect(work.steps[0].statusHistory.at(-1)).toMatchObject({ from: 'pending', to: 'ready', reason: 'Dependencies are satisfied' })
+
+    work = await service.transitionPlan({
+      workId: work.workId,
+      planId: work.plans[0].planId,
+      expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision,
+      to: 'superseded',
+      reason: 'Replacing the plan with a revised version',
+    })
+    expect(work.activePlanId).toBeUndefined()
+    expect(work.planDecisions.at(-1)).toMatchObject({ decisionType: 'plan_change', status: 'approved' })
+    const next = await service.createPlan({
+      workId: work.workId,
+      expectedWorkRevision: work.revision,
+      goalSnapshot: 'Deliver revised plan',
+      acceptanceCriteria: ['Revised outcome is complete'],
+    })
+    expect(next.plans).toHaveLength(2)
+    expect(next.plans[1]).toMatchObject({ version: 2, supersedesPlanId: work.plans[0].planId, status: 'draft' })
+    expect(next.plans[1].changeHistory).toMatchObject([{
+      mode: 'new_version',
+      fromPlanId: work.plans[0].planId,
+      toVersion: 2,
+      decisionId: work.planDecisions[work.planDecisions.length - 1].decisionId,
+    }])
+  })
+
+  it('rejects stale Work revisions and Steps whose dependencies are not complete', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    let work = await service.createPlan({
+      workId: created.work.workId,
+      expectedWorkRevision: 1,
+      goalSnapshot: 'Plan with dependencies',
+      acceptanceCriteria: ['Both steps complete'],
+    })
+    const planId = work.plans[0].planId
+    work = await service.createStep({
+      workId: work.workId, planId, expectedWorkRevision: work.revision, expectedPlanRevision: 1,
+      title: 'First', objective: 'First step', order: 1, acceptanceCriteria: ['First done'], authorizationProfile: 'standard',
+    })
+    const firstId = work.steps[0].stepId
+    work = await service.createStep({
+      workId: work.workId, planId, expectedWorkRevision: work.revision, expectedPlanRevision: 2,
+      title: 'Second', objective: 'Second step', order: 2, dependsOn: [firstId], acceptanceCriteria: ['Second done'], authorizationProfile: 'standard',
+    })
+    await expect(service.createPlan({
+      workId: work.workId, expectedWorkRevision: 1, goalSnapshot: 'Stale', acceptanceCriteria: ['No'],
+    })).rejects.toMatchObject({ code: 'WORK_REVISION_CONFLICT' })
+    work = await service.transitionPlan({ workId: work.workId, planId, expectedWorkRevision: work.revision, expectedRevision: 3, to: 'proposed', reason: 'Review' })
+    work = await service.transitionPlan({ workId: work.workId, planId, expectedWorkRevision: work.revision, expectedRevision: 4, to: 'accepted', reason: 'Accept' })
+    work = await service.transitionPlan({ workId: work.workId, planId, expectedWorkRevision: work.revision, expectedRevision: 5, to: 'active', reason: 'Activate' })
+    await expect(service.transitionStep({
+      workId: work.workId, planId, stepId: work.steps[1].stepId,
+      expectedWorkRevision: work.revision, expectedPlanRevision: work.plans[0].revision,
+      expectedRevision: work.steps[1].revision, to: 'ready', reason: 'Try to start too early',
+    })).rejects.toMatchObject({ code: 'WORK_STEP_DEPENDENCIES_UNMET' })
+  })
+})
+
+
+describe('WorkService Plan runtime change governance', () => {
+  it('requires runtime disposition for active Steps and carries it into successor history', async () => {
+    const { service, records } = setup()
+    const created = await service.create(input())
+    let work = await service.createPlan({
+      workId: created.work.workId,
+      expectedWorkRevision: 1,
+      goalSnapshot: 'A plan with an active run',
+      acceptanceCriteria: ['The work is delivered'],
+    })
+    const planId = work.plans[0].planId
+    work = await service.createStep({
+      workId: work.workId, planId, expectedWorkRevision: work.revision, expectedPlanRevision: 1,
+      title: 'Running step', objective: 'Execute work', order: 1,
+      acceptanceCriteria: ['Execution is recorded'], authorizationProfile: 'standard',
+    })
+    work = await service.transitionPlan({ workId: work.workId, planId, expectedWorkRevision: work.revision, expectedRevision: 2, to: 'proposed', reason: 'Review' })
+    work = await service.transitionPlan({ workId: work.workId, planId, expectedWorkRevision: work.revision, expectedRevision: 3, to: 'accepted', reason: 'Accept' })
+    work = await service.transitionPlan({ workId: work.workId, planId, expectedWorkRevision: work.revision, expectedRevision: 4, to: 'active', reason: 'Activate' })
+    const activeStep = { ...work.steps[0], status: 'running' as const, revision: 2 }
+    const activePlan = { ...work.plans[0], revision: work.plans[0].revision + 1 }
+    const stored = records.get(work.workId)!
+    work = {
+      ...work,
+      plans: [activePlan],
+      steps: [activeStep],
+      revision: work.revision + 1,
+    }
+    records.set(work.workId, structuredClone({ ...stored, plans: [activePlan], steps: [activeStep], revision: work.revision }))
+    await expect(service.transitionPlan({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision, to: 'superseded', reason: 'Replace active plan',
+    })).rejects.toMatchObject({ code: 'WORK_PLAN_RUNTIME_DISPOSITION_REQUIRED' })
+    work = await service.transitionPlan({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision, to: 'superseded', reason: 'Replace active plan',
+      runtimeDisposition: 'continue_active_runs',
+    })
+    const next = await service.createPlan({
+      workId: work.workId, expectedWorkRevision: work.revision,
+      goalSnapshot: 'Successor plan', acceptanceCriteria: ['New version delivered'],
+    })
+    expect(next.plans[1].changeHistory[0]).toMatchObject({
+      affectedStepIds: [activeStep.stepId],
+      runtimeDisposition: 'continue_active_runs',
+    })
+  })
+})
+
+
+describe('WorkService Step editing', () => {
+  it('updates draft Step content with Work, Plan and Step revision checks', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    let work = await service.createPlan({
+      workId: created.work.workId, expectedWorkRevision: 1,
+      goalSnapshot: 'Editable draft', acceptanceCriteria: ['Final output is correct'],
+    })
+    const planId = work.plans[0].planId
+    work = await service.createStep({
+      workId: work.workId, planId, expectedWorkRevision: work.revision, expectedPlanRevision: 1,
+      title: 'Initial title', objective: 'Initial objective', order: 1,
+      acceptanceCriteria: ['Initial acceptance'], authorizationProfile: 'standard',
+    })
+    const step = work.steps[0]
+    const updated = await service.updateStep({
+      workId: work.workId, planId, stepId: step.stepId,
+      expectedWorkRevision: work.revision, expectedPlanRevision: work.plans[0].revision,
+      expectedRevision: step.revision,
+      title: 'Updated title',
+      acceptanceCriteria: ['Updated acceptance'],
+    })
+    expect(updated.revision).toBe(work.revision + 1)
+    expect(updated.plans[0].revision).toBe(work.plans[0].revision + 1)
+    expect(updated.steps[0]).toMatchObject({ title: 'Updated title', acceptanceCriteria: ['Updated acceptance'], revision: 2 })
+    await expect(service.updateStep({
+      workId: work.workId, planId, stepId: step.stepId,
+      expectedWorkRevision: work.revision, expectedPlanRevision: work.plans[0].revision,
+      expectedRevision: step.revision, title: 'Stale update',
+    })).rejects.toMatchObject({ code: 'WORK_REVISION_CONFLICT' })
+  })
+})

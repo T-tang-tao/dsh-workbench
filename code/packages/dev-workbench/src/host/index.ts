@@ -43,7 +43,7 @@ import type { RawSuperagent, RawWorkbench } from '../shared/ports.ts'
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
 import { workDomain } from '../work/model.ts'
-import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
+import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
@@ -561,6 +561,35 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('listProjectWorks')
   async listProjectWorks(request:ProjectWorksListRequest):Promise<Work[]>{
     try{await this.ready();return await this.workService!.listProjectWorks(request)}catch(error){throw errorOf(error)}
+  }
+
+  @Remote('listWorkPlans')
+  async listWorkPlans(workId:string):Promise<Plan[]>{
+    try{await this.ready();return await this.workService!.listPlans(workId)}catch(error){throw errorOf(error)}
+  }
+  @Remote('listWorkSteps')
+  async listWorkSteps(workId:string,planId:string):Promise<Step[]>{
+    try{await this.ready();return await this.workService!.listSteps(workId,planId)}catch(error){throw errorOf(error)}
+  }
+  @Remote('createWorkPlan')
+  async createWorkPlan(request:PlanCreateRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.createPlan(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('transitionWorkPlan')
+  async transitionWorkPlan(request:PlanTransitionRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.transitionPlan(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('createWorkStep')
+  async createWorkStep(request:StepCreateRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.createStep(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('updateWorkStep')
+  async updateWorkStep(request:StepUpdateRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.updateStep(request)}catch(error){throw errorOf(error)}
+  }
+  @Remote('transitionWorkStep')
+  async transitionWorkStep(request:StepTransitionRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.transitionStep(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
 
   /** Read-only legacy Ticket association projection; never mutates SuperAgent records. */

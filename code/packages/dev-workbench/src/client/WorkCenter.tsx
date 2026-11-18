@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Clock3, Plus, RefreshCw, Search, X } from 'lucide-react'
 import type { Work, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
+import { WorkPlanSection } from './WorkPlanSection.js'
 import { Badge, Empty, Loading, formatTime, type Tone } from './ui.js'
 
 const statusLabels: Record<WorkStatus, string> = {
@@ -207,6 +208,10 @@ export function WorkCenter({ api }: { api: WorkbenchRemote }) {
       {detail && <WorkDetail
         api={api}
         work={detail}
+        onWorkUpdated={updated => {
+          setDetail(updated)
+          setWorks(current => current.map(item => item.workId === updated.workId ? updated : item))
+        }}
         onTransition={async (to, reason) => {
           const updated = await value(api.transitionWork({
             workId: detail.workId,
@@ -283,7 +288,7 @@ export function WorkCenter({ api }: { api: WorkbenchRemote }) {
   </div>
 }
 
-function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: Work; onTransition: (to: WorkStatus, reason: string) => Promise<void> }) {
+function WorkDetail({ api, work, onTransition, onWorkUpdated }: { api: WorkbenchRemote; work: Work; onTransition: (to: WorkStatus, reason: string) => Promise<void>; onWorkUpdated: (work: Work) => void }) {
   const [target, setTarget] = useState<WorkStatus | ''>('')
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
@@ -348,6 +353,7 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
         : <p className="twb-muted">当前没有可确认的旧 Ticket 关联。仅按 Ticket ID 或相同来源资产精确匹配，不按标题或项目相同推断。</p>}
     </section>
     {!!work.labels.length && <div className="twb-work-detail-labels"><strong>标签</strong>{work.labels.map(label => <Badge key={label} tone="gray">{label}</Badge>)}</div>}
+    <WorkPlanSection api={api} work={work} onWorkUpdated={onWorkUpdated} />
     <section className="twb-work-lifecycle">
       <div className="twb-work-lifecycle-heading"><div><h3>状态操作</h3><p>所有状态变更都必须填写原因，并保留版本记录。</p></div><Badge tone={statusTones[work.status]}>{statusLabels[work.status]}</Badge></div>
       {actions.length

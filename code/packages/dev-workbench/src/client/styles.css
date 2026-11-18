@@ -1321,3 +1321,40 @@
 @media (max-width: 480px) {
   .twb-work-lifecycle, .twb-work-history { padding: 16px 17px; }
 }
+
+
+.twb-work-plans { padding: 18px 22px; border-top: 1px solid var(--twb-border); }
+.twb-work-plans-heading, .twb-work-plan-card-heading, .twb-work-steps-heading, .twb-work-step-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.twb-work-plans-heading h3 { font-size: 13px; }
+.twb-work-plans-heading p { margin-top: 5px; color: var(--twb-muted); font-size: 11px; line-height: 1.6; }
+.twb-work-plans-heading button, .twb-work-plan-actions button, .twb-work-steps-heading button, .twb-work-form-actions button { display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-panel); color: var(--twb-ink); font-size: 11px; }
+.twb-work-plan-list { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
+.twb-work-plan-card { padding: 14px; border: 1px solid var(--twb-border); border-radius: 10px; background: var(--twb-panel); }
+.twb-work-plan-card-heading > div, .twb-work-step-heading > div { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.twb-work-plan-card-heading small, .twb-work-step-heading small { color: var(--twb-muted); font-size: 10px; overflow-wrap: anywhere; }
+.twb-work-plan-goal { margin: 12px 0; font-size: 12px; line-height: 1.7; white-space: pre-wrap; }
+.twb-work-plan-criteria { padding: 10px 12px; border-radius: 7px; background: var(--twb-soft); font-size: 11px; }
+.twb-work-plan-criteria ul, .twb-work-step-criteria { margin: 6px 0 0; padding-left: 18px; color: var(--twb-muted); line-height: 1.65; }
+.twb-work-plan-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+.twb-work-steps-heading { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--twb-border); font-size: 11px; }
+.twb-work-steps-heading span { margin-right: auto; color: var(--twb-muted); font-weight: 400; }
+.twb-work-step-list { display: flex; flex-direction: column; gap: 9px; margin: 10px 0 0; padding: 0; list-style: none; }
+.twb-work-step-list > li { padding: 12px; border: 1px solid var(--twb-border); border-radius: 8px; }
+.twb-work-step-order { display: grid; width: 24px; height: 24px; flex: 0 0 auto; place-items: center; border-radius: 50%; background: var(--twb-soft); font-size: 11px; }
+.twb-work-step-heading { justify-content: flex-start; }
+.twb-work-step-heading > span:last-child { margin-left: auto; }
+.twb-work-step-list p { margin-top: 8px; font-size: 11px; line-height: 1.6; white-space: pre-wrap; }
+.twb-work-step-list > li > small { display: block; margin-top: 7px; }
+.twb-work-plan-form { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; padding: 13px; border: 1px solid var(--twb-border); border-radius: 8px; }
+.twb-work-plan-form label { display: flex; flex-direction: column; gap: 5px; color: var(--twb-muted); font-size: 11px; }
+.twb-work-plan-form input, .twb-work-plan-form textarea, .twb-work-plan-form select { width: 100%; min-width: 0; padding: 8px 9px; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-panel); color: var(--twb-ink); font: inherit; font-size: 12px; }
+.twb-work-plan-form select[multiple] { min-height: 76px; }
+.twb-work-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.twb-work-plan-decisions { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--twb-border); font-size: 11px; }
+.twb-work-plan-decisions p { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.twb-work-plan-decisions small { color: var(--twb-muted); }
+.twb-work-legacy-plans { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--twb-border); font-size: 11px; }
+.twb-work-legacy-plans article { padding: 10px; border: 1px dashed var(--twb-border); border-radius: 7px; }
+.twb-work-legacy-plans article > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.twb-work-legacy-plans ol { margin: 8px 0 0; padding-left: 18px; color: var(--twb-muted); line-height: 1.7; }
+@media (max-width: 720px) { .twb-work-plans { padding: 16px 17px; } .twb-work-plan-card { padding: 11px; } .twb-work-plans-heading { align-items: flex-start; } }

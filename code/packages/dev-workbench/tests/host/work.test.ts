@@ -59,5 +59,27 @@ describe('TestWorkbench Work Remote methods', () => {
     expect(await host.listWorkLegacyPlans(created.work.workId)).toEqual([])
     const unlinked = await host.unlinkWorkProject({ workId: created.work.workId, projectId: 'project-alpha', expectedWorkRevision: 4 })
     expect(unlinked.projectLinks).toEqual([])
+    const planWork = await host.createWorkPlan({
+      workId: created.work.workId,
+      expectedWorkRevision: unlinked.revision,
+      goalSnapshot: 'Plan created through Host',
+      acceptanceCriteria: ['Host API persists the plan'],
+    })
+    expect(planWork.plans).toHaveLength(1)
+    const stepWork = await host.createWorkStep({
+      workId: planWork.workId,
+      planId: planWork.plans[0].planId,
+      expectedWorkRevision: planWork.revision,
+      expectedPlanRevision: planWork.plans[0].revision,
+      title: 'Host step',
+      objective: 'Persist a step through Host',
+      order: 1,
+      acceptanceCriteria: ['Step exists'],
+      authorizationProfile: 'standard',
+    })
+    expect(stepWork.steps).toHaveLength(1)
+    expect(stepWork.steps[0].title).toBe('Host step')
+    expect(await host.listWorkPlans(stepWork.workId)).toMatchObject([{ planId: planWork.plans[0].planId, version: 1 }])
+    expect(await host.listWorkSteps(stepWork.workId, planWork.plans[0].planId)).toMatchObject([{ stepId: stepWork.steps[0].stepId, title: 'Host step' }])
   })
 })
