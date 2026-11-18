@@ -30,7 +30,7 @@ it('exposes Project Context through Host after checking the active workspace reg
   const f = fixture()
   const result = await f.target.projectContext({ projectId: 'demo', documentPaths: ['docs/README.md'] }, new AbortController().signal)
   expect(result.access).toEqual({ decision: 'allowed', scope: 'workspace_registered_project' })
-  expect(result.project.project.name).toBe('Demo')
+  expect(result.project?.project.name).toBe('Demo')
   expect(result.assets?.projectId).toBe('demo')
   expect(result.documents[0].content).toBe('# Demo')
   const actions = f.query.mock.calls.map(([action]) => action)
