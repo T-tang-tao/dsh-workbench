@@ -56,7 +56,7 @@ export function projectLegacyPlan(ticket: LegacyTicketSnapshot): LegacyPlanProje
     title: ticket.title,
     ticketStatus: ticket.status,
     currentStage: ticket.stage,
-    steps: ticket.plan.map((step, index) => ({
+    steps: (ticket.plan ?? []).map((step, index) => ({
       legacyStepId: step.id,
       order: index + 1,
       title: step.title,
@@ -69,13 +69,13 @@ export function projectLegacyPlan(ticket: LegacyTicketSnapshot): LegacyPlanProje
       dependsOn: [...(step.dependsOn ?? [])],
       readOnly: true,
     })),
-    stages: ticket.stages.map(stage => ({
+    stages: (ticket.stages ?? []).map(stage => ({
       name: stage.name,
       status: stage.status,
       ...(stage.assignmentId ? { assignmentId: stage.assignmentId } : {}),
       readOnly: true,
     })),
-    acceptance: ticket.acceptance.map(item => ({
+    acceptance: (ticket.acceptance ?? []).map(item => ({
       acId: item.acId,
       text: item.text,
       status: item.status,

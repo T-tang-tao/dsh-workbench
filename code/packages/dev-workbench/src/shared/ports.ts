@@ -102,9 +102,9 @@ export interface LegacyTicketSnapshot {
   updatedAt: string
   origin?: { kind: string; id: string; revision?: string }
   links: { kind: string; id: string; title: string }[]
-  plan: LegacyTicketPlanStepSnapshot[]
-  stages: LegacyTicketStageSnapshot[]
-  acceptance: LegacyTicketAcceptanceSnapshot[]
+  plan?: LegacyTicketPlanStepSnapshot[]
+  stages?: LegacyTicketStageSnapshot[]
+  acceptance?: LegacyTicketAcceptanceSnapshot[]
   activeStepId?: string
   activeAssignmentId?: string
 }
