@@ -57,7 +57,7 @@
 
 ## 当前开发主线
 
-当前状态：DC-P1-001..003、DC-P2-001..005、DC-P3-001..005 已通过 PR #4..#16 合并到 `dev`。本轮 DC-P4-001 由 [PR #18](https://github.com/T-tang-tao/dsh-workbench/pull/18) 合并，Merge Commit：`97dfc7a218b33b594327a9b409ee880fcbd2071e`。所有新增测试源码均未执行，等待用户本机统一验证。下一项按 Backlog 顺序推进 DC-P4-002（SuperAgent Ticket / Assignment / Session Adapter）。
+当前状态：DC-P1-001..003、DC-P2-001..005、DC-P3-001..005 已通过 PR #4..#16 合并到 `dev`。本轮 DC-P4-001 由 [PR #18](https://github.com/T-tang-tao/dsh-workbench/pull/18) 合并，Merge Commit：`97dfc7a218b33b594327a9b409ee880fcbd2071e`。所有新增测试源码均未执行，等待用户本机统一验证。当前推进 DC-P4-002（SuperAgent Ticket / Assignment / Session Adapter），开发分支为 work/DC-P4-002-superagent-run-adapter。
 
 ## 状态维护要求
 
