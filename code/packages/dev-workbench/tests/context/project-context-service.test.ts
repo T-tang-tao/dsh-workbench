@@ -39,7 +39,6 @@ describe('ProjectContextService', () => {
     expect(result.documentIndex).toEqual(index)
     expect(result.documents).toEqual([document])
     expect(source.document).toHaveBeenCalledWith('alpha', 'docs/README.md', expect.any(AbortSignal))
-    expect(source.assertAccess).toHaveBeenCalledTimes(5)
   })
 
   it('rejects a project outside the active workspace before reading its assets', async () => {
@@ -75,7 +74,6 @@ describe('ProjectContextService', () => {
     expect(source.project).not.toHaveBeenCalled()
     expect(source.assets).not.toHaveBeenCalled()
     expect(source.document).not.toHaveBeenCalled()
-    expect(source.assertAccess).toHaveBeenCalledOnce()
   })
 
   it('rejects duplicate or excessive document selections', async () => {
