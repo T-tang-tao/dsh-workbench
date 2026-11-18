@@ -57,7 +57,7 @@
 
 ## 当前开发主线
 
-当前状态：DC-P1-001..003、DC-P2-001..005、DC-P3-001..005 已通过 PR #4..#16 合并到 `dev`。本轮 DC-P3-005 由 [PR #16](https://github.com/T-tang-tao/dsh-workbench/pull/16) 合并，Merge Commit：`e9fc9a0dad7edc2177ed7007258a3b607ce0d507`。所有新增测试源码均未执行，等待用户本机统一验证。当前推进 DC-P4-001（Run 关联记录与证据契约），开发分支为 `work/DC-P4-001-run-evidence-contract`；完成后再进入 P4-002 / P4-003 执行引擎适配。
+当前状态：DC-P1-001..003、DC-P2-001..005、DC-P3-001..005 已通过 PR #4..#16 合并到 `dev`。本轮 DC-P4-001 由 [PR #18](https://github.com/T-tang-tao/dsh-workbench/pull/18) 合并，Merge Commit：`97dfc7a218b33b594327a9b409ee880fcbd2071e`。所有新增测试源码均未执行，等待用户本机统一验证。下一项按 Backlog 顺序推进 DC-P4-002（SuperAgent Ticket / Assignment / Session Adapter）。
 
 ## 状态维护要求
 
