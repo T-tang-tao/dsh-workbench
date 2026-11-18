@@ -71,6 +71,8 @@ describe('Plan version-bound decisions', () => {
     expect(isPlanDecisionCurrent(plan, decision, 'plan_change', 1)).toBe(true)
     expect(isPlanDecisionCurrent({ ...plan, revision: 4 }, decision, 'plan_change', 1)).toBe(false)
     expect(isPlanDecisionCurrent(plan, decision, 'plan_acceptance', 1)).toBe(false)
+    expect(isPlanDecisionCurrent(plan, decision, 'plan_change', 2)).toBe(false)
+    expect(isPlanDecisionCurrent({ ...plan, workId: '00000000-0000-4000-8000-000000000099' }, decision, 'plan_change', 1)).toBe(false)
   })
 
   it('rejects expired approvals and requires a separate acceptance decision', () => {
@@ -108,7 +110,7 @@ describe('Plan change and runtime protection', () => {
       reason: 'Change acceptance', changedFields: ['acceptanceCriteria'],
     })).toThrow('PLAN_DECISION_STALE')
     expect(assertPlanChangeAllowed(plan, steps, {
-      planId: plan.planId, expectedRevision: plan.revision, mode: 'new_version',
+      planId: plan.planId, expectedRevision: plan.revision, mode: 'new_version', policyRevision: 1,
       reason: 'Change acceptance', changedFields: ['acceptanceCriteria'],
     }, makeDecision(plan)).mode).toBe('new_version')
   })
