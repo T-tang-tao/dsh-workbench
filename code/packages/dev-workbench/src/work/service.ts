@@ -54,12 +54,27 @@ export class WorkService {
         return { work: publicWork(existing), replayed: true }
       }
 
+      const sourceRef = request.origin?.sourceRef
+      if (sourceRef && !await this.projectExists(sourceRef.projectId)) {
+        throw new WorkServiceError('WORK_PROJECT_NOT_FOUND', 'Source Project is not registered or accessible: ' + sourceRef.projectId)
+      }
       const at = this.now()
+      const workId = randomUUID()
+      const projectLinks = sourceRef ? [workProjectLinkSchema.parse({
+        linkId: randomUUID(),
+        workId,
+        projectId: sourceRef.projectId,
+        relationType: 'source',
+        isPrimary: false,
+        linkedAt: at,
+        linkedBy: data.createdBy,
+        revision: 1,
+      })] : []
       const record = workRecordSchema.parse({
-        workId: randomUUID(),
+        workId,
         ...data,
         status: 'draft',
-        projectLinks: [],
+        projectLinks,
         createdAt: at,
         updatedAt: at,
         revision: 1,
