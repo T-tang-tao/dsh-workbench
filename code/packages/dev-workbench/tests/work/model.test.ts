@@ -148,6 +148,11 @@ describe('Step model and dependency DAG', () => {
     expect(step).toMatchObject({ status: 'pending', timeoutSeconds: 3600, retryPolicy: { maxAttempts: 1, retryOn: [] } })
     expect(stepSchema.safeParse({ ...step, authorizationProfile: '' }).success).toBe(false)
     expect(stepSchema.safeParse({ ...step, dependsOn: [stepAId] }).success).toBe(false)
+    expect(stepSchema.safeParse({ ...step, status: 'succeeded' }).success).toBe(false)
+    expect(stepSchema.safeParse({
+      ...step, status: 'succeeded', acceptedRunId: '00000000-0000-4000-8000-000000000201',
+      acceptedAt: '2026-11-18T10:00:00.000Z', acceptedBy: 'reviewer', acceptanceReason: 'Verified output',
+    }).success).toBe(true)
   })
 
   it('rejects missing dependencies and cycles in the Plan DAG', () => {
