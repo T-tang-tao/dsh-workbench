@@ -80,6 +80,20 @@ export class Superagent extends TypertRemoteService {
         if (!snapshot) throw new Error('SuperAgent Ticket not found after start: ' + ticketId)
         return snapshot
       },
+      retryTicket: async (ticketId, mode) => {
+        await this.ready()
+        await this.service!.retryTicket(ticketId, mode)
+        const snapshot = this.ticketExecutionSnapshot(ticketId)
+        if (!snapshot) throw new Error('SuperAgent Ticket not found after retry: ' + ticketId)
+        return snapshot
+      },
+      cancelTicket: async (ticketId, reason) => {
+        await this.ready()
+        await this.service!.cancelTicket(ticketId, reason)
+        const snapshot = this.ticketExecutionSnapshot(ticketId)
+        if (!snapshot) throw new Error('SuperAgent Ticket not found after cancellation: ' + ticketId)
+        return snapshot
+      },
     })
     void this.ready().catch(() => {})
     ctx.effect(() => () => this.close())
