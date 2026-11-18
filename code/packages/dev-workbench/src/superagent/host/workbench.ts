@@ -1,4 +1,6 @@
 import type { ProjectOption } from '../shared/api.ts'
+import type { ProjectContextRequest, ProjectContextView } from '../../shared/api.ts'
+import type { ContextCenterPort } from '../../shared/ports.ts'
 import type { RawWorkbench, WorkbenchAsset, WorkbenchPort, WorkbenchProject, WorkbenchRun } from '../../shared/ports.ts'
 
 export type { WorkbenchAsset, WorkbenchPort, WorkbenchProject, WorkbenchRun } from '../../shared/ports.ts'
@@ -12,7 +14,7 @@ export type { WorkbenchAsset, WorkbenchPort, WorkbenchProject, WorkbenchRun } fr
 export class WorkbenchAdapter implements WorkbenchPort {
   private readonly reported = new Set<string>()
 
-  constructor(private readonly service: RawWorkbench | undefined) {}
+  constructor(private readonly service: RawWorkbench | undefined, private readonly contextCenter?: ContextCenterPort) {}
 
   available(): boolean { return Boolean(this.service) }
 
@@ -106,6 +108,11 @@ export class WorkbenchAdapter implements WorkbenchPort {
       this.report('assets', error)
       return undefined
     }
+  }
+
+  async context(request: ProjectContextRequest): Promise<ProjectContextView> {
+    if (!this.contextCenter) throw new Error('Project Context Service is unavailable')
+    return this.contextCenter.context(request)
   }
 
   async run(taskId: string): Promise<WorkbenchRun | undefined> {
