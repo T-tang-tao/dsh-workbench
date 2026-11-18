@@ -313,7 +313,7 @@ export class WorkService {
         status: 'generated', createdAt: at, createdBy, metadata: request.metadata,
       })
       const artifact = artifactSchema.parse({
-        artifactId: randomUUID(), workId: request.workId,
+        artifactId: randomUUID(), workId: request.workId, workRevision: current.revision + 1,
         ...(stepId ? { stepId } : {}),
         type: request.type, title: request.title, status: 'generated',
         latestVersion: 1, versions: [version],
@@ -372,7 +372,7 @@ export class WorkService {
         metadata: request.metadata,
       })
       const nextArtifact = artifactSchema.parse({
-        ...artifact, status: 'generated', latestVersion: version.version,
+        ...artifact, workRevision: current.revision + 1, status: 'generated', latestVersion: version.version,
         versions: [...artifact.versions, version], updatedAt: at, revision: artifact.revision + 1,
       })
       let replayed: Artifact | undefined
