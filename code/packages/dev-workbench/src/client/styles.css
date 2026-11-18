@@ -1414,3 +1414,10 @@
   .twb-work-run-summary { flex-wrap: wrap; }
   .twb-work-run-main { flex-basis: calc(100% - 36px); }
 }
+
+.twb-work-run-log-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+.twb-work-run-log-toolbar button, .twb-work-run-log-more { display: inline-flex; align-items: center; gap: 5px; padding: 6px 9px; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-panel); color: var(--twb-ink); font-size: 11px; }
+.twb-work-run-log-toolbar small { color: var(--twb-muted); font-size: 10px; }
+.twb-work-run-log-content { max-height: 360px; overflow: auto; margin: 8px 0; padding: 10px; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-soft); color: var(--twb-ink); font: 11px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.twb-work-run-log-more { margin-top: 7px; }
+.twb-work-run-log-more:disabled, .twb-work-run-log-toolbar button:disabled { opacity: .55; cursor: not-allowed; }
