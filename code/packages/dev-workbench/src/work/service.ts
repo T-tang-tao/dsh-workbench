@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { assertWorkTransition, projectWorksListSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
-import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
-import type { WorkRepositoryPort } from './repository.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
+import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
+import type { WorkRepositoryPort } from './repository.ts'
 
 export class WorkServiceError extends Error {
   constructor(readonly code: string, message: string) {
@@ -56,12 +56,27 @@ export class WorkService {
         return { work: publicWork(existing), replayed: true }
       }
 
+      const sourceRef = request.origin?.sourceRef
+      if (sourceRef && !await this.projectExists(sourceRef.projectId)) {
+        throw new WorkServiceError('WORK_PROJECT_NOT_FOUND', 'Source Project is not registered or accessible: ' + sourceRef.projectId)
+      }
       const at = this.now()
+      const workId = randomUUID()
+      const projectLinks = sourceRef ? [workProjectLinkSchema.parse({
+        linkId: randomUUID(),
+        workId,
+        projectId: sourceRef.projectId,
+        relationType: 'source',
+        isPrimary: false,
+        linkedAt: at,
+        linkedBy: data.createdBy,
+        revision: 1,
+      })] : []
       const record = workRecordSchema.parse({
-        workId: randomUUID(),
+        workId,
         ...data,
         status: 'draft',
-        projectLinks: [],
+        projectLinks,
         createdAt: at,
         updatedAt: at,
         revision: 1,

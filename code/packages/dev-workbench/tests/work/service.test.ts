@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { WorkService, WorkServiceError } from '../../src/work/service.ts'
 import type { WorkRepositoryPort } from '../../src/work/repository.ts'
-import type { WorkCreateRequest, WorkRecord } from '../../src/work/model.ts'
 import type { LegacyTicketSnapshot } from '../../src/shared/ports.ts'
+import type { WorkCreateRequest, WorkRecord } from '../../src/work/model.ts'
 
 function setup(legacyTickets: LegacyTicketSnapshot[] = []) {
   const records = new Map<string, WorkRecord>()
@@ -50,39 +50,30 @@ describe('WorkService', () => {
     expect(await service.list()).toEqual([created.work])
   })
 
-  it('returns legacy Ticket associations as a read-only source projection', async () => {
-    const { service } = setup([{
-      ticketId: 'ticket-001',
-      projectId: 'project-alpha',
-      title: 'Legacy requirement execution',
-      status: 'IN_PROGRESS',
-      stage: 'development',
-      revision: 7,
-      createdAt: '2026-11-17T00:00:00.000Z',
-      updatedAt: '2026-11-18T01:00:00.000Z',
-      origin: { kind: 'requirement', id: 'REQ-001', revision: '4' },
-      links: [],
-    }])
+  it('creates a source-linked Work with its Project association in the same record', async () => {
+    const { service } = setup()
     const created = await service.create(input({
-      origin: { kind: 'project_asset', sourceType: 'requirement', sourceId: 'REQ-001', sourceRevision: '4' },
+      origin: {
+        kind: 'project_asset',
+        entry: 'requirement',
+        sourceType: 'requirement',
+        sourceId: 'REQ-001',
+        sourceRef: { projectId: 'project-alpha', assetType: 'requirement', assetId: 'REQ-001' },
+        sourceRevision: '4',
+      },
     }))
-    await service.linkProject({
-      workId: created.work.workId,
+    expect(created.work.origin).toMatchObject({
+      sourceRef: { projectId: 'project-alpha', assetType: 'requirement', assetId: 'REQ-001' },
+      sourceRevision: '4',
+    })
+    expect(created.work.projectLinks).toHaveLength(1)
+    expect(created.work.projectLinks[0]).toMatchObject({
       projectId: 'project-alpha',
       relationType: 'source',
       isPrimary: false,
-      expectedWorkRevision: 1,
+      revision: 1,
     })
-    const links = await service.listTicketLinks(created.work.workId)
-    expect(links).toMatchObject([{
-      workId: created.work.workId,
-      ticketId: 'ticket-001',
-      projectId: 'project-alpha',
-      ticketRevision: 7,
-      matchKind: 'shared_origin',
-      readOnly: true,
-    }])
-    expect((await service.get(created.work.workId))?.revision).toBe(2)
+    expect((await service.listProjectWorks({ projectId: 'project-alpha' })).map(work => work.workId)).toEqual([created.work.workId])
   })
 
   it('replays the same idempotency key after service reconstruction', async () => {
@@ -183,6 +174,41 @@ describe('WorkService', () => {
   })
 })
 
+
+  it('returns legacy Ticket associations as a read-only source projection', async () => {
+    const { service } = setup([{
+      ticketId: 'ticket-001',
+      projectId: 'project-alpha',
+      title: 'Legacy requirement execution',
+      status: 'IN_PROGRESS',
+      stage: 'development',
+      revision: 7,
+      createdAt: '2026-11-17T00:00:00.000Z',
+      updatedAt: '2026-11-18T01:00:00.000Z',
+      origin: { kind: 'requirement', id: 'REQ-001', revision: '4' },
+      links: [],
+    }])
+    const created = await service.create(input({
+      origin: { kind: 'project_asset', sourceType: 'requirement', sourceId: 'REQ-001', sourceRevision: '4' },
+    }))
+    await service.linkProject({
+      workId: created.work.workId,
+      projectId: 'project-alpha',
+      relationType: 'source',
+      isPrimary: false,
+      expectedWorkRevision: 1,
+    })
+    const links = await service.listTicketLinks(created.work.workId)
+    expect(links).toMatchObject([{
+      workId: created.work.workId,
+      ticketId: 'ticket-001',
+      projectId: 'project-alpha',
+      ticketRevision: 7,
+      matchKind: 'shared_origin',
+      readOnly: true,
+    }])
+    expect((await service.get(created.work.workId))?.revision).toBe(2)
+  })
 
 describe('WorkProjectLink service operations', () => {
   it('links, queries and unlinks a Project using Work revision CAS', async () => {

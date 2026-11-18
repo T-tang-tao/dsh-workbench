@@ -14,14 +14,28 @@ export const workStatusSchema = z.enum([
 export const workPrioritySchema = z.enum(['low', 'normal', 'high', 'urgent'])
 export const workRelationTypeSchema = z.enum(['primary', 'context', 'affected', 'source', 'delivery'])
 
+export const workSourceRefSchema = z.object({
+  projectId: z.string().trim().min(1).max(256),
+  assetType: z.enum(['requirement', 'defect', 'proposal', 'test_report']),
+  assetId: z.string().trim().min(1).max(256),
+}).strict()
+
 export const workOriginSchema = z.object({
   kind: z.string().trim().min(1).max(64),
   entry: z.string().trim().max(128).optional(),
   sourceType: z.string().trim().max(64).optional(),
   sourceId: z.string().trim().max(256).optional(),
+  sourceRef: workSourceRefSchema.optional(),
   sourceRevision: z.string().trim().max(128).optional(),
   sessionId: z.string().trim().max(256).optional(),
-}).strict()
+}).strict().superRefine((origin, context) => {
+  if (origin.sourceRef && origin.sourceType && origin.sourceType !== origin.sourceRef.assetType) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['sourceType'], message: 'sourceType must match sourceRef.assetType' })
+  }
+  if (origin.sourceRef && origin.sourceId && origin.sourceId !== origin.sourceRef.assetId) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['sourceId'], message: 'sourceId must match sourceRef.assetId' })
+  }
+})
 
 /** A durable association between one Work and one registered Project. */
 export const workProjectLinkSchema = z.object({
@@ -62,6 +76,7 @@ export const projectWorksListSchema = z.object({
   limit: z.number().int().min(1).max(100).optional(),
 }).strict()
 
+
 /** Read-only projection of a legacy SuperAgent Ticket; never persisted in the Work domain. */
 export const workTicketLinkSchema = z.object({
   workId: z.string().uuid(),
@@ -76,7 +91,6 @@ export const workTicketLinkSchema = z.object({
   matchKind: z.enum(['ticket_source', 'shared_origin']),
   readOnly: z.literal(true),
 }).strict()
-
 
 export const planStatusSchema = z.enum(['draft', 'proposed', 'accepted', 'active', 'completed', 'superseded', 'rejected'])
 
