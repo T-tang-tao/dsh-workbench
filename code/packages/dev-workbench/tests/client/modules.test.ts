@@ -631,15 +631,16 @@ describe('domain navigation', () => {
     expect(positions.every(position => position >= 0)).toBe(true)
     expect(positions).toEqual([...positions].sort((left, right) => left - right))
   }
-  it('exposes the five sidebar entries along the delivery flow', () => {
-    expect(sidebarDomains.map(domain => domain.label)).toEqual(['驾驶舱', '需求', '方案', '测试', '交付'])
-    expect(sidebarDomains.map(domain => domain.key)).toEqual(['dev-workbench-cockpit', 'dev-workbench-requirements', 'dev-workbench-plan', 'dev-workbench-testing', 'dev-workbench-delivery'])
+  it('exposes the six sidebar entries along the delivery flow', () => {
+    expect(sidebarDomains.map(domain => domain.label)).toEqual(['驾驶舱', '工作中心', '需求', '方案', '测试', '交付'])
+    expect(sidebarDomains.map(domain => domain.key)).toEqual(['dev-workbench-cockpit', 'dev-workbench-work-center', 'dev-workbench-requirements', 'dev-workbench-plan', 'dev-workbench-testing', 'dev-workbench-delivery'])
     // 驾驶舱第一子页是「我的工作」，第二页才是跨项目总览；产品生命线等档案页从项目总览下钻，不占页签。
-    expect(sidebarDomains[0].sections.map(section => section.label)).toEqual(['我的工作', '项目总览', '产品生命线', '共同资产', '工作任务'])
-    expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['需求', '产品文档', '项目资料', '问题'])
-    expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['方案', '开发任务'])
-    expect(sidebarDomains[3].sections.map(section => section.label)).toEqual(['测试用例', '测试分析', '接口与场景', '测试执行', '缺陷'])
-    expect(sidebarDomains[4].sections.map(section => section.label)).toEqual(['代码变更与评审'])
+    expect(sidebarDomains[0].sections.map(section => section.label)).toEqual(['我的工作', '项目总览', '产品生命线', '共同资产', '工作任务', '关联工作'])
+    expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['全部工作'])
+    expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['需求', '产品文档', '项目资料', '问题'])
+    expect(sidebarDomains[3].sections.map(section => section.label)).toEqual(['方案', '开发任务'])
+    expect(sidebarDomains[4].sections.map(section => section.label)).toEqual(['测试用例', '测试分析', '接口与场景', '测试执行', '缺陷'])
+    expect(sidebarDomains[5].sections.map(section => section.label)).toEqual(['代码变更与评审'])
   })
   it('keeps the requirement domain project-scoped after absorbing project files and feedback', async () => {
     const { store } = await fixture()
