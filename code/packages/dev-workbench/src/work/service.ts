@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { areStepDependenciesSatisfied, assertPlanTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import { projectLegacyPlans } from './legacy-plan-adapter.ts'
-import { isPlanDecisionCurrent } from './plan-governance.ts'
+import { appendPlanChangeHistory, createPlanChangeHistoryEntry, isPlanDecisionCurrent } from './plan-governance.ts'
 import type { LegacyPlanProjection } from './legacy-plan-adapter.ts'
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
 import type { Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
@@ -162,11 +162,14 @@ export class WorkService {
       if (latest && ['draft', 'proposed', 'accepted', 'active'].includes(latest.status)) {
         throw new WorkServiceError('WORK_PLAN_ALREADY_OPEN', 'The latest Plan must be rejected, completed or explicitly superseded before creating another version')
       }
-      if (latest?.status === 'superseded' && !current.planDecisions.some(decision => isPlanDecisionCurrent(latest, decision, 'plan_change', 1))) {
+      const changeDecision = latest?.status === 'superseded'
+        ? (current.planDecisions ?? []).find(decision => isPlanDecisionCurrent(latest, decision, 'plan_change', 1))
+        : undefined
+      if (latest?.status === 'superseded' && !changeDecision) {
         throw new WorkServiceError('WORK_PLAN_CHANGE_DECISION_REQUIRED', 'A superseded Plan requires an approved version-bound change Decision before a successor can be created')
       }
       const at = this.now()
-      const plan = planSchema.parse({
+      let plan = planSchema.parse({
         planId: randomUUID(),
         workId: request.workId,
         version: (latest?.version ?? 0) + 1,
@@ -180,6 +183,20 @@ export class WorkService {
         revision: 1,
         changeHistory: [],
       })
+      if (latest?.status === 'superseded' && changeDecision) {
+        const history = createPlanChangeHistoryEntry({
+          fromPlan: latest,
+          toPlan: plan,
+          reason: changeDecision.rationale,
+          changedFields: ['goalSnapshot', 'nonGoals', 'acceptanceCriteria'],
+          changedBy,
+          changedAt: at,
+          affectedStepIds: changeDecision.affectedStepIds,
+          ...(changeDecision.runtimeDisposition ? { runtimeDisposition: changeDecision.runtimeDisposition } : {}),
+          decisionId: changeDecision.decisionId,
+        })
+        plan = appendPlanChangeHistory(plan, history)
+      }
       const updated = await this.repository.update(request.workId, stored => {
         if (stored.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + stored.revision)
         return workRecordSchema.parse({ ...stored, plans: [...(stored.plans ?? []), plan], updatedAt: at, revision: stored.revision + 1 })
@@ -206,6 +223,11 @@ export class WorkService {
         throw new WorkServiceError('WORK_ACTIVE_PLAN_EXISTS', 'Another Plan is already active for this Work')
       }
       const at = this.now()
+      const planSteps = (current.steps ?? []).filter(step => step.planId === plan.planId)
+      const affectedStepIds = planSteps.filter(step => ['assigned', 'running', 'waiting_human', 'reviewing'].includes(step.status)).map(step => step.stepId)
+      if (request.to === 'superseded' && affectedStepIds.length > 0 && !request.runtimeDisposition) {
+        throw new WorkServiceError('WORK_PLAN_RUNTIME_DISPOSITION_REQUIRED', 'Active Steps require an explicit runtime disposition before superseding the Plan')
+      }
       let decision: PlanDecision | undefined
       if (request.to === 'accepted' || request.to === 'rejected' || request.to === 'superseded') {
         const decisionType = request.to === 'superseded' ? 'plan_change' : 'plan_acceptance'
@@ -222,6 +244,8 @@ export class WorkService {
           rationale: request.reason,
           conditions: [],
           policyRevision: 1,
+          affectedStepIds: request.to === 'superseded' ? affectedStepIds : [],
+          ...(request.to === 'superseded' && request.runtimeDisposition ? { runtimeDisposition: request.runtimeDisposition } : {}),
           createdAt: at,
           decidedAt: at,
         })
