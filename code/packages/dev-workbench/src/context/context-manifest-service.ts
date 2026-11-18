@@ -210,7 +210,9 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
       itemType: 'test_report', sourceId: work.origin.sourceRef.assetId,
       sourceLocator: `project://${work.origin.sourceRef.projectId}/test-reports/${work.origin.sourceRef.assetId}`,
       ...(work.origin.sourceRevision ? { sourceRevision: work.origin.sourceRevision } : {}),
-      checksum: checksum(work.origin.sourceRef), permissionDecision: 'unknown', freshness: 'unknown',
+      checksum: checksum(work.origin.sourceRef),
+      permissionDecision: projectContext?.projectId === work.origin.sourceRef.projectId ? 'allowed' : 'unknown',
+      freshness: work.origin.sourceRevision ? 'fresh' : 'unknown',
       includedReason: 'Work origin references a prior Project test report', selected: true,
     })
   }
