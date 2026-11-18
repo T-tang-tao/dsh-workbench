@@ -5,7 +5,7 @@ import type { LucideIcon } from 'lucide-react'
 export type DomainId = 'cockpit' | 'work-center' | 'requirements' | 'plan' | 'testing' | 'delivery' | 'config' | 'agents'
 /** 域内子页。 */
 export type SectionId =
-  | 'cockpit' | 'work-center' | 'projects'
+  | 'cockpit' | 'work-center' | 'projects' | 'project-works'
   | 'overview' | 'assets' | 'work'
   | 'docs' | 'requirements' | 'feedback' | 'files'
   | 'analysis' | 'cases' | 'automation' | 'execution' | 'defects'
@@ -44,6 +44,7 @@ const cockpit: DomainDefinition = {
     { id: 'overview', label: '产品生命线', description: '产品走到哪一步、卡在哪、下一步做什么。', hidden: true },
     { id: 'assets', label: '共同资产', description: '项目积累了什么、彼此怎么关联、关联哪里断了。', hidden: true },
     { id: 'work', label: '工作任务', description: '从任意工作入口发起任务，查看进行中的任务与最近执行记录。', hidden: true },
+    { id: 'project-works', label: '关联工作', description: '查看当前项目关联的统一 Work 记录。', hidden: true },
   ],
   sidebar: true,
 }
@@ -144,6 +145,7 @@ export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = {
   cockpit: LayoutDashboard,
   'work-center': ListTodo,
   projects: FolderKanban,
+  'project-works': ListTodo,
   overview: Route,
   assets: Boxes,
   work: ListTodo,

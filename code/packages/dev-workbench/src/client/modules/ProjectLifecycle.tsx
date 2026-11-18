@@ -192,6 +192,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
     </Card>
 
     <Card label="项目内容" title="项目内容">
+      <div className="twb-inline-actions"><button onClick={() => navigate('project-works')}>查看关联工作<ArrowRight size={13} /></button></div>
       <div className="twb-overview">
         <Metric label="产品文档" value={documentCount === undefined ? <Unknown title="项目文档暂不可用" /> : documentCount} note={documentCount === undefined ? '暂不可用' : `${documentCount} 篇文档`} tone={metricTone(documentCount, 'blue')} onClick={() => navigate('docs')} />
         <Metric label="需求列表" value={requirementValue} note={requirementNote} tone={metricTone(hasDrafts ? requirementLedger : requirementCount, 'purple')} onClick={() => navigate('requirements')} />
