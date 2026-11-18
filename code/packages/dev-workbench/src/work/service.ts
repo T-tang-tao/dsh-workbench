@@ -263,7 +263,7 @@ export class WorkService {
       }
       if (request.logRefs !== undefined) {
         const existing = new Set(run.logRefs)
-        if (request.logRefs.some(ref => existing.has(ref))) throw new WorkServiceError('WORK_RUN_LOG_DUPLICATE', 'Run log references are append-only')
+        if (new Set(request.logRefs).size !== request.logRefs.length || request.logRefs.some(ref => existing.has(ref))) throw new WorkServiceError('WORK_RUN_LOG_DUPLICATE', 'Run log references are append-only and unique')
         next.logRefs = [...run.logRefs, ...request.logRefs]
       }
       if (request.metrics !== undefined) next.metrics = { ...run.metrics, ...request.metrics }
@@ -311,8 +311,9 @@ export class WorkService {
       const run = (current.runs ?? []).find(item => item.runId === request.runId)
       if (!run) throw new WorkServiceError('WORK_RUN_NOT_FOUND', 'Run not found: ' + request.runId)
       if (run.revision !== request.expectedRevision) throw new WorkServiceError('WORK_RUN_REVISION_CONFLICT', 'Run revision conflict')
-      const ids = new Set(run.evidenceRefs.map(item => item.evidenceId))
-      if (request.evidence.some(item => ids.has(item.evidenceId))) throw new WorkServiceError('WORK_RUN_EVIDENCE_DUPLICATE', 'Evidence IDs are append-only and cannot be repeated')
+      const ids = new Set((current.runs ?? []).flatMap(item => item.evidenceRefs.map(evidence => evidence.evidenceId)))
+      const incomingIds = request.evidence.map(item => item.evidenceId)
+      if (new Set(incomingIds).size !== incomingIds.length || incomingIds.some(id => ids.has(id))) throw new WorkServiceError('WORK_RUN_EVIDENCE_DUPLICATE', 'Evidence IDs are append-only and unique within the Work')
       const at = this.now()
       const nextRun = runSchema.parse({
         ...run,

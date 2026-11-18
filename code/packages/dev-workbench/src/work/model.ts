@@ -461,6 +461,15 @@ export const runSchema = z.object({
   if (run.archiveComplete && !terminal) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['archiveComplete'], message: 'Run archive can only be complete after a terminal status' })
   }
+  if (run.endedAt && !terminal) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['endedAt'], message: 'Only terminal Runs can have endedAt' })
+  }
+  if (run.statusHistory.length > 0 && run.statusHistory[run.statusHistory.length - 1].to !== run.status) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['statusHistory'], message: 'Latest Run status history must match the current status' })
+  }
+  if (new Set(run.logRefs).size !== run.logRefs.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['logRefs'], message: 'Run log references must be unique' })
+  }
   if (run.status === 'running' && !run.startedAt) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['startedAt'], message: 'Running Runs require startedAt' })
   }
@@ -623,6 +632,7 @@ export const workSchema = z.object({
   }
   const runIds = new Set<string>()
   const runKeys = new Set<string>()
+  const evidenceIds = new Set<string>()
   for (const [index, run] of work.runs.entries()) {
     if (run.workId !== work.workId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['runs', index, 'workId'], message: 'Run must belong to its containing Work' })
     if (runIds.has(run.runId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['runs', index, 'runId'], message: 'Duplicate Run ID' })
@@ -630,6 +640,10 @@ export const workSchema = z.object({
     if (run.stepId && !work.steps.some(step => step.stepId === run.stepId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['runs', index, 'stepId'], message: 'Run Step must belong to the same Work' })
     if (run.retryOfRunId && !work.runs.some(previous => previous.runId === run.retryOfRunId && previous.workId === work.workId && previous.stepId === run.stepId && previous.attempt + 1 === run.attempt)) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['runs', index, 'retryOfRunId'], message: 'Retry must reference the previous attempt for the same Step' })
+    }
+    for (const evidence of run.evidenceRefs) {
+      if (evidenceIds.has(evidence.evidenceId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['runs', index, 'evidenceRefs'], message: 'Evidence IDs must be unique within a Work' })
+      evidenceIds.add(evidence.evidenceId)
     }
     runIds.add(run.runId)
     runKeys.add(run.idempotencyKey)
