@@ -80,15 +80,15 @@ describe('TestWorkbench Work Remote methods', () => {
     const editedPlan = await host.updateWorkPlan({ planId: plan.plan.planId, expectedRevision: 1, goalSnapshot: 'Remote Plan edited', reason: 'Clarify remotely' })
     expect(editedPlan.plan.goalSnapshot).toBe('Remote Plan edited')
     const withStep = await host.createPlanStep({
-      planId: plan.plan.planId, expectedPlanRevision: 1, title: 'Remote Step',
+      planId: plan.plan.planId, expectedPlanRevision: 2, title: 'Remote Step',
       objective: 'Remote objective', order: 1, acceptanceCriteria: ['Remote step acceptance'],
       authorizationProfile: 'workspace-write', reason: 'Add through Remote',
     })
     expect(withStep.steps).toHaveLength(1)
-    const editedStep = await host.updatePlanStep({ stepId: withStep.steps[0].stepId, expectedPlanRevision: 2, expectedRevision: 1, title: 'Remote Step edited', reason: 'Clarify remotely' })
+    const editedStep = await host.updatePlanStep({ stepId: withStep.steps[0].stepId, expectedPlanRevision: 3, expectedRevision: 1, title: 'Remote Step edited', reason: 'Clarify remotely' })
     expect(editedStep.steps[0].title).toBe('Remote Step edited')
     expect((await host.transitionPlanStep({
-      stepId: withStep.steps[0].stepId, expectedPlanRevision: 3, expectedRevision: 2,
+      stepId: withStep.steps[0].stepId, expectedPlanRevision: 4, expectedRevision: 2,
       to: 'ready', reason: 'Dependencies are clear',
     })).steps[0].status).toBe('ready')
     const unlinked = await host.unlinkWorkProject({ workId: created.work.workId, projectId: 'project-alpha', expectedWorkRevision: 4 })
