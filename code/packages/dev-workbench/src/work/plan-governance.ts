@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { planChangeHistoryEntrySchema } from './model.ts'
+import { planChangeHistoryEntrySchema, planSchema } from './model.ts'
 import type { Plan, PlanChangeHistoryEntry, PlanDecision, PlanStatus, Step } from './model.ts'
 
 export type PlanChangeMode = 'in_place' | 'new_version'
@@ -163,6 +163,17 @@ export function createPlanChangeHistoryEntry(input: {
     changedBy: input.changedBy,
     changedAt: input.changedAt,
   })
+}
+
+/** Append a validated event to its owning Plan without replacing earlier history. */
+export function appendPlanChangeHistory(plan: Plan, entry: PlanChangeHistoryEntry): Plan {
+  if (entry.planId !== plan.planId || entry.toVersion !== plan.version || entry.toRevision !== plan.revision) {
+    throw new Error('PLAN_HISTORY_TARGET_MISMATCH: history entry must target the current Plan version and revision')
+  }
+  if (plan.changeHistory.some(existing => existing.eventId === entry.eventId)) {
+    throw new Error('PLAN_HISTORY_DUPLICATE: change history events are append-only and event IDs cannot repeat')
+  }
+  return planSchema.parse({ ...plan, changeHistory: [...plan.changeHistory, entry] })
 }
 
 export function isPlanTerminal(status: PlanStatus): boolean {
