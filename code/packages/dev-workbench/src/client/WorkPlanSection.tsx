@@ -46,7 +46,7 @@ export function WorkPlanSection({ api, work, onWorkUpdated }: { api: WorkbenchRe
       if (current) setLegacyLoading(false)
     })
     return () => { current = false }
-  }, [api, work.workId])
+  }, [api, work.workId, work.revision])
 
   const plans = work.plans ?? []
   const steps = work.steps ?? []
@@ -192,7 +192,7 @@ export function WorkPlanSection({ api, work, onWorkUpdated }: { api: WorkbenchRe
             {plan.status === 'accepted' && <><button className="twb-primary" disabled={saving} onClick={() => void transitionPlan(plan.planId, plan.revision, 'active')}>激活计划</button><button disabled={saving} onClick={() => void transitionPlan(plan.planId, plan.revision, 'superseded')}>废弃并替代</button></>}
             {plan.status === 'active' && <><button disabled={saving || !planSteps.every(step => ['succeeded', 'skipped'].includes(step.status))} title="所有步骤成功或跳过后才能完成计划" onClick={() => void transitionPlan(plan.planId, plan.revision, 'completed')}>完成计划</button><button disabled={saving} onClick={() => void transitionPlan(plan.planId, plan.revision, 'superseded')}>废弃并替代</button></>}
           </div>
-          <div className="twb-work-steps-heading"><strong>步骤</strong><span>{planSteps.length} 项 · 修订 v{plan.revision}</span>{canEditSteps && <button disabled={saving} onClick={() => { setStepFormPlanId(stepFormPlanId === plan.planId ? '' : plan.planId); setStepError('') }}><Plus size={13} />添加步骤</button>}</div>
+          <div className="twb-work-steps-heading"><strong>步骤</strong><span>{planSteps.length} 项 · 修订 v{plan.revision}</span>{canEditSteps && <button disabled={saving} onClick={() => { setStepFormPlanId(stepFormPlanId === plan.planId ? '' : plan.planId); setStepDependencies([]); setStepError('') }}><Plus size={13} />添加步骤</button>}</div>
           {stepError && <div className="twb-alert" role="alert"><strong>步骤操作失败</strong><span>{stepError}</span></div>}
           {stepFormPlanId === plan.planId && canEditSteps && <form className="twb-work-plan-form" onSubmit={event => void createStep(event, plan.planId, plan.revision)}>
             <label><span>步骤标题</span><input required maxLength={200} value={stepTitle} onChange={event => setStepTitle(event.target.value)} /></label>

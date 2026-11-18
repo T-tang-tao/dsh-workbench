@@ -199,11 +199,16 @@ export class WorkService {
         changeHistory: [],
       })
       if (latest?.status === 'superseded' && changeDecision) {
+        const changedFields = [
+          ...(latest.goalSnapshot !== plan.goalSnapshot ? ['goalSnapshot'] : []),
+          ...(JSON.stringify(latest.nonGoals) !== JSON.stringify(plan.nonGoals) ? ['nonGoals'] : []),
+          ...(JSON.stringify(latest.acceptanceCriteria) !== JSON.stringify(plan.acceptanceCriteria) ? ['acceptanceCriteria'] : []),
+        ]
         const history = createPlanChangeHistoryEntry({
           fromPlan: latest,
           toPlan: plan,
           reason: changeDecision.rationale,
-          changedFields: ['goalSnapshot', 'nonGoals', 'acceptanceCriteria'],
+          changedFields: changedFields.length ? changedFields : ['version'],
           changedBy,
           changedAt: at,
           affectedStepIds: changeDecision.affectedStepIds,
