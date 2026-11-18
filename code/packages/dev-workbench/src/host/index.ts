@@ -248,7 +248,7 @@ export class TestWorkbench extends TypertRemoteService {
     await this.reconcileActiveWorkRuns()
   }
   private async reconcileActiveWorkRuns():Promise<void>{
-    const works=await this.workService!.list({limit:100})
+    const works=await this.workService!.listForRunRecovery()
     for(const work of works){
       for(const run of work.runs??[]){
         if(!['queued','starting','running'].includes(run.status))continue
