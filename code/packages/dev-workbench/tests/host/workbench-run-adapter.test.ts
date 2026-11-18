@@ -238,3 +238,26 @@ it('does not mark a Work Run canceled while TaskManager cleanup is still incompl
   expect(canceled.effectivePass).toBe(false)
   expect(canceled.endedAt).toBeUndefined()
 })
+
+it('interrupts a starting Work Run when Host recovery cannot find its Task hand-off', async () => {
+  const host = setupHost()
+  const created = await host.createWork({ idempotencyKey: 'recover-missing-work-01', title: 'Missing Task', goal: 'Close an orphaned Work Run' })
+  const createdRun = await host.createWorkRun({
+    workId: created.work.workId, expectedWorkRevision: created.work.revision,
+    idempotencyKey: 'recover-missing-run-01', executorType: 'test_engine',
+  })
+  const work = await host.getWork(created.work.workId)
+  await host.updateWorkRun({
+    workId: created.work.workId, runId: createdRun.run.runId,
+    expectedWorkRevision: work!.revision, expectedRevision: createdRun.run.revision,
+    status: 'starting', reason: 'Host stopped during Task hand-off',
+  })
+  Object.assign(host, { manager: { taskForWorkRun: () => undefined } })
+  const reconcile = (host as unknown as { reconcileActiveWorkRuns: () => Promise<void> }).reconcileActiveWorkRuns.bind(host)
+  await reconcile()
+  const recovered = await host.getWorkRun(created.work.workId, createdRun.run.runId)
+  expect(recovered).toMatchObject({
+    status: 'interrupted', effectivePass: false,
+    errorSummary: 'Persisted Workbench Task is missing after Host recovery',
+  })
+})
