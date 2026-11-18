@@ -265,12 +265,23 @@ export class WorkService {
       if (steps.some(item => item.order === request.order)) throw new WorkServiceError('WORK_STEP_ORDER_CONFLICT', 'Step order is already used in this Plan')
       const at = this.now()
       const step = stepSchema.parse({
-        ...request,
         stepId: randomUUID(),
+        planId: request.planId,
+        title: request.title,
+        objective: request.objective,
+        description: request.description ?? '',
+        order: request.order,
+        dependsOn: request.dependsOn,
+        capabilityRequirements: request.capabilityRequirements,
+        ...(request.preferredCapabilityId ? { preferredCapabilityId: request.preferredCapabilityId } : {}),
+        inputRefs: request.inputRefs,
+        expectedArtifacts: request.expectedArtifacts,
+        acceptanceCriteria: request.acceptanceCriteria,
         status: 'pending',
         statusHistory: [{ eventId: randomUUID(), from: null, to: 'pending', reason: '创建 Step', changedBy, changedAt: at, revision: 1 }],
         retryPolicy: request.retryPolicy ?? {},
         timeoutSeconds: request.timeoutSeconds ?? 3600,
+        authorizationProfile: request.authorizationProfile,
         revision: 1,
       })
       const nextSteps = [...(current.steps ?? []), step]

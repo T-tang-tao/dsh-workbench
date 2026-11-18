@@ -120,7 +120,9 @@ describe('Plan version and lifecycle rules', () => {
 
   it('requires a reason and expected revision for a Plan transition command', () => {
     const request = {
+      workId: plan.workId,
       planId: plan.planId,
+      expectedWorkRevision: 3,
       expectedRevision: 2,
       to: 'proposed',
       reason: 'Ready for user review',
