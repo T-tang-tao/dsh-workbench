@@ -450,6 +450,7 @@ export const runSchema = z.object({
   effectivePass: z.boolean().optional(),
   idempotencyKey: z.string().trim().min(8).max(200),
   idempotencyPayloadHash: z.string().length(64),
+  executionRequestHash: z.string().length(64).optional(),
   statusHistory: z.array(runStatusHistoryEntrySchema).default([]),
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1),
@@ -506,6 +507,7 @@ export const runCreateSchema = z.object({
   pythonRunId: z.string().trim().min(1).max(256).optional(),
   environmentFingerprint: z.string().trim().max(512).optional(),
   codeRevision: z.string().trim().max(256).optional(),
+  executionRequestHash: z.string().length(64).optional(),
 }).strict().superRefine((request, context) => {
   if (request.retryOfRunId && !request.retryReason) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['retryReason'], message: 'Retry Runs require an explicit retry reason' })
