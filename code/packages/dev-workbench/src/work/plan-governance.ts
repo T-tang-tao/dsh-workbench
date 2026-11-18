@@ -21,17 +21,21 @@ export interface PlanChangeCommand {
   reason: string
   changedFields: string[]
   runtimeDisposition?: RuntimeStepDisposition
+  policyRevision?: number
 }
 
 /** A decision is reusable only for the exact Plan identity, version and revision it reviewed. */
 export function isPlanDecisionCurrent(
-  plan: Pick<Plan, 'planId' | 'version' | 'revision'>,
+  plan: Pick<Plan, 'workId' | 'planId' | 'version' | 'revision'>,
   decision: PlanDecision,
   decisionType: PlanDecision['decisionType'],
+  expectedPolicyRevision: number,
   now = new Date(),
 ): boolean {
   if (
     decision.status !== 'approved' ||
+    decision.workId !== plan.workId ||
+    decision.policyRevision !== expectedPolicyRevision ||
     decision.decisionType !== decisionType ||
     decision.planId !== plan.planId ||
     decision.planVersion !== plan.version ||
@@ -46,9 +50,10 @@ export function assertPlanDecisionCurrent(
   plan: Pick<Plan, 'planId' | 'version' | 'revision'>,
   decision: PlanDecision | undefined,
   decisionType: PlanDecision['decisionType'],
+  expectedPolicyRevision: number,
   now = new Date(),
 ): asserts decision is PlanDecision {
-  if (!decision || !isPlanDecisionCurrent(plan, decision, decisionType, now)) {
+  if (!decision || !isPlanDecisionCurrent(plan, decision, decisionType, expectedPolicyRevision, now)) {
     throw new Error('PLAN_DECISION_STALE: an approved decision for the exact Plan version and revision is required')
   }
 }
@@ -106,14 +111,17 @@ export function assertPlanChangeAllowed(
   if (assessment.requiresRuntimeDisposition && !command.runtimeDisposition) {
     throw new Error('PLAN_RUNTIME_DISPOSITION_REQUIRED: choose whether active runs continue or stop before replanning')
   }
-  if (assessment.requiresDecision) assertPlanDecisionCurrent(plan, decision, 'plan_change', now)
+  if (assessment.requiresDecision) {
+    if (!command.policyRevision || !Number.isInteger(command.policyRevision)) throw new Error('PLAN_POLICY_REVISION_REQUIRED: current policy revision is required')
+    assertPlanDecisionCurrent(plan, decision, 'plan_change', command.policyRevision, now)
+  }
   return assessment
 }
 
 /** Activation requires a separate acceptance decision; a plan-change approval is not interchangeable. */
-export function assertPlanAcceptanceAllowed(plan: Plan, decision: PlanDecision | undefined, now = new Date()): void {
+export function assertPlanAcceptanceAllowed(plan: Plan, decision: PlanDecision | undefined, policyRevision: number, now = new Date()): void {
   if (plan.status !== 'proposed') throw new Error('PLAN_NOT_PROPOSED: only a proposed Plan can be accepted')
-  assertPlanDecisionCurrent(plan, decision, 'plan_acceptance', now)
+  assertPlanDecisionCurrent(plan, decision, 'plan_acceptance', policyRevision, now)
 }
 
 /** Build the append-only event after the caller has successfully applied a revision/version change. */
