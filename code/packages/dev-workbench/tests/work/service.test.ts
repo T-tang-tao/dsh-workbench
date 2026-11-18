@@ -620,6 +620,56 @@ describe('WorkService Run and evidence contract', () => {
 })
 
 
+it('blocks timeout retries unless retryOn allows them and maxAttempts remains', async () => {
+  const { service } = setup()
+  const ready = await setupReadyStep(service, { maxAttempts: 2, retryOn: ['transient_error'] })
+  let work = await service.get(ready.work.workId)
+  const first = await service.createRun({
+    workId: ready.work.workId, stepId: ready.stepId, expectedWorkRevision: work!.revision,
+    idempotencyKey: 'run-timeout-policy-01', executorType: 'test_engine',
+  })
+  let run = await service.updateRun({
+    workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
+    expectedRevision: first.run.revision, status: 'starting', reason: 'Start timed test',
+  })
+  work = await service.get(ready.work.workId)
+  run = await service.updateRun({
+    workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
+    expectedRevision: run.revision, status: 'timed_out', endedAt: '2026-11-18T00:01:00.000Z',
+    errorSummary: 'Step deadline exceeded', reason: 'Timeout',
+  })
+  work = await service.get(ready.work.workId)
+  await expect(service.createRun({
+    workId: work!.workId, stepId: ready.stepId, expectedWorkRevision: work!.revision,
+    idempotencyKey: 'run-timeout-policy-retry-01', executorType: 'test_engine',
+    retryOfRunId: run.runId, retryReason: 'Retry after investigating timeout',
+  })).rejects.toMatchObject({ code: 'WORK_RUN_RETRY_POLICY_BLOCKED' })
+
+  const second = await setupReadyStep(service, { maxAttempts: 1, retryOn: ['timeout'] })
+  let secondWork = await service.get(second.work.workId)
+  const original = await service.createRun({
+    workId: second.work.workId, stepId: second.stepId, expectedWorkRevision: secondWork!.revision,
+    idempotencyKey: 'run-timeout-policy-max-01', executorType: 'test_engine',
+  })
+  let originalRun = await service.updateRun({
+    workId: second.work.workId, runId: original.run.runId, expectedWorkRevision: secondWork!.revision,
+    expectedRevision: original.run.revision, status: 'starting', reason: 'Start',
+  })
+  secondWork = await service.get(second.work.workId)
+  originalRun = await service.updateRun({
+    workId: second.work.workId, runId: original.run.runId, expectedWorkRevision: secondWork!.revision,
+    expectedRevision: originalRun.revision, status: 'timed_out', endedAt: '2026-11-18T00:02:00.000Z',
+    errorSummary: 'Step deadline exceeded', reason: 'Timeout',
+  })
+  secondWork = await service.get(second.work.workId)
+  await expect(service.createRun({
+    workId: second.work.workId, stepId: second.stepId, expectedWorkRevision: secondWork!.revision,
+    idempotencyKey: 'run-timeout-policy-max-retry-01', executorType: 'test_engine',
+    retryOfRunId: originalRun.runId, retryReason: 'Retry after timeout',
+  })).rejects.toMatchObject({ code: 'WORK_RUN_MAX_ATTEMPTS_EXCEEDED' })
+})
+
+
 describe('WorkService Run records and evidence contract', () => {
   it('preserves external execution IDs, idempotency, retries and append-only evidence', async () => {
     const { service } = setup()
