@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Clock3, Plus, RefreshCw, Search, X } from 'lucide-react'
 import type { Work, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
+import { WorkPlanSection } from './WorkPlanSection.js'
 import { Badge, Empty, Loading, formatTime, type Tone } from './ui.js'
 
 const statusLabels: Record<WorkStatus, string> = {
@@ -348,6 +349,10 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
         : <p className="twb-muted">当前没有可确认的旧 Ticket 关联。仅按 Ticket ID 或相同来源资产精确匹配，不按标题或项目相同推断。</p>}
     </section>
     {!!work.labels.length && <div className="twb-work-detail-labels"><strong>标签</strong>{work.labels.map(label => <Badge key={label} tone="gray">{label}</Badge>)}</div>}
+    <WorkPlanSection api={api} work={work} onWorkUpdated={updated => {
+      // Plan and Step writes advance the Work revision atomically with their nested aggregate records.
+      window.dispatchEvent(new CustomEvent('twb-work-updated', { detail: updated.workId }))
+    }} />
     <section className="twb-work-lifecycle">
       <div className="twb-work-lifecycle-heading"><div><h3>状态操作</h3><p>所有状态变更都必须填写原因，并保留版本记录。</p></div><Badge tone={statusTones[work.status]}>{statusLabels[work.status]}</Badge></div>
       {actions.length
