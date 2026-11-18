@@ -57,7 +57,7 @@
 
 ## 当前开发主线
 
-当前状态：DC-P0-001 源码静态审计已完成；DC-P1-001..003、DC-P2-001..003、DC-P3-001..002 共 8 个增量已通过 PR #4..#11 按依赖顺序合并到 dev，尚未执行用户本机验证。集成代码基线：`412eff6ffc9b9b790e87770e689fc919eb24adcb`（PR #11 merge commit）；后续提交用于同步 TODO 交接记录。DC-P2-004（从需求/缺陷/方案/测试报告续接 Work）已实现并提交 Draft PR，等待用户本机验证和 PR 审查；下一项按 Backlog 顺序为 DC-P2-005（旧 Ticket 只读关联投影）。
+当前状态：DC-P0-001 源码静态审计已完成；DC-P1-001..003、DC-P2-001..003、DC-P3-001..002 共 8 个增量已通过 PR #4..#11 按依赖顺序合并到 dev，尚未执行用户本机验证。集成代码基线：`412eff6ffc9b9b790e87770e689fc919eb24adcb`（PR #11 merge commit）；后续提交用于同步 TODO 交接记录。DC-P2-004（从需求/缺陷/方案/测试报告续接 Work）已实现并提交 [Draft PR #12](https://github.com/T-tang-tao/dsh-workbench/pull/12)，等待用户本机验证和 PR 审查；下一项按 Backlog 顺序为 DC-P2-005（旧 Ticket 只读关联投影）。
 
 ## 状态维护要求
 
