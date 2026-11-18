@@ -2,7 +2,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { Run, Work } from '../../src/shared/api.js'
-import { WorkRunSection, filterLogLines, isRunActive, runExecutorLabel, runStatusLabel } from '../../src/client/WorkRunSection.js'
+import { WorkRunSection, filterLogLines, redactLogText, isRunActive, runExecutorLabel, runStatusLabel } from '../../src/client/WorkRunSection.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
 
 const run = (patch: Partial<Run> = {}): Run => ({
@@ -105,6 +105,17 @@ describe('Work Run detail UI', () => {
     expect(filterLogLines(text, '订单')).toEqual([{ line: '订单已创建', index: 1 }])
     expect(filterLogLines(text, '', true).map(item => item.index)).toEqual([2, 3])
     expect(filterLogLines(text, 'timeout', true)).toEqual([{ line: 'Traceback: timeout', index: 3 }])
+  })
+
+  it('redacts common credential patterns before rendering raw Task logs', () => {
+    const safe = redactLogText('Authorization: Bearer abc123 password=hunter2 api_key: sk-test access_token=xyz')
+    expect(safe).toContain('Authorization: Bearer [REDACTED]')
+    expect(safe).toContain('password=[REDACTED]')
+    expect(safe).toContain('api_key: [REDACTED]')
+    expect(safe).toContain('access_token=[REDACTED]')
+    expect(safe).not.toContain('hunter2')
+    expect(safe).not.toContain('sk-test')
+    expect(safe).not.toContain('xyz')
   })
 
   it('keeps empty Work execution history distinct from a failed history query', () => {
