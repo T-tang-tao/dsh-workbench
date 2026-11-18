@@ -408,6 +408,16 @@ export class WorkService {
           throw new WorkServiceError('PLAN_DECISION_STALE', error instanceof Error ? error.message : 'Current approval required')
         }
       }
+      if (request.to === 'rejected' && current.plan.status === 'proposed') {
+        const decision = current.decisions.find(item => item.decisionId === request.decisionId)
+        const expiresAt = decision?.expiresAt ? Date.parse(decision.expiresAt) : Number.POSITIVE_INFINITY
+        if (!decision || decision.status !== 'rejected' || decision.decisionType !== 'plan_acceptance' ||
+          decision.workId !== current.plan.workId || decision.planId !== current.plan.planId ||
+          decision.planVersion !== current.plan.version || decision.targetRevision !== current.plan.revision ||
+          decision.policyRevision !== request.policyRevision || expiresAt <= Date.parse(this.now())) {
+          throw new WorkServiceError('PLAN_DECISION_STALE', 'A current rejection Decision for this exact Plan revision is required')
+        }
+      }
       if (request.to === 'superseded') {
         const decision = current.decisions.find(item => item.decisionId === request.decisionId)
         if (!request.policyRevision) throw new WorkServiceError('PLAN_POLICY_REVISION_REQUIRED', 'Policy revision is required')

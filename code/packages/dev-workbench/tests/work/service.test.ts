@@ -373,6 +373,7 @@ describe('Plan successor version governance', () => {
       planId: proposed.plan.planId, expectedRevision: 2, to: 'accepted', reason: 'Accept',
       decisionId: acceptanceApproved.decisions[0].decisionId, policyRevision: 2,
     })
+    expect(accepted.plan.status).toBe('accepted')
     const active = await service.transitionPlan({ planId: first.plan.planId, expectedRevision: 3, to: 'active', reason: 'Activate' })
     const changeRequest = await service.createPlanDecision({
       planId: active.plan.planId, expectedPlanRevision: 4, decisionType: 'plan_change',
