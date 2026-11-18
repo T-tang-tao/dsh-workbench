@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { planChangeHistoryEntrySchema } from './model.ts'
 import type { Plan, PlanChangeHistoryEntry, PlanDecision, PlanStatus, Step } from './model.ts'
 
@@ -136,7 +137,7 @@ export function createPlanChangeHistoryEntry(input: {
     throw new Error('PLAN_HISTORY_INVALID: successor Plan must increase version, start at revision 1 and supersede its predecessor')
   }
   return planChangeHistoryEntrySchema.parse({
-    eventId: crypto.randomUUID(),
+    eventId: randomUUID(),
     planId: toPlan.planId,
     fromPlanId: fromPlan.planId,
     fromVersion: fromPlan.version,
