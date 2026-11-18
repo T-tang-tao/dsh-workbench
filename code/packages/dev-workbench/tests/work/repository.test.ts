@@ -42,6 +42,7 @@ const record = (workId: string, creationKeyHash: string): WorkRecord => ({
   steps: [],
   planDecisions: [],
   runs: [],
+  artifacts: [],
   statusHistory: [],
 })
 
