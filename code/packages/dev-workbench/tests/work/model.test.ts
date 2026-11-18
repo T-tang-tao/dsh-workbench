@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assertPlanTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, areStepDependenciesSatisfied, canTransitionPlan, canTransitionStep, canTransitionWork, planSchema, planTransitionSchema, stepSchema, stepTransitionSchema, workOriginSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workSchema, workTransitionSchema } from '../../src/work/model.ts'
+import { assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, areStepDependenciesSatisfied, canTransitionPlan, canTransitionRun, canTransitionStep, canTransitionWork, planSchema, planTransitionSchema, runSchema, stepSchema, stepTransitionSchema, workOriginSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workSchema, workTransitionSchema } from '../../src/work/model.ts'
 
 describe('Work state rules', () => {
   it('allows the documented forward and recovery transitions', () => {
@@ -173,5 +173,48 @@ describe('Step model and dependency DAG', () => {
     const request = { stepId: stepAId, expectedRevision: 1, to: 'ready', reason: 'Dependencies are satisfied' }
     expect(stepTransitionSchema.safeParse(request).success).toBe(true)
     expect(stepTransitionSchema.safeParse({ ...request, reason: ' ' }).success).toBe(false)
+  })
+})
+
+
+describe('Run contract', () => {
+  const baseRun = {
+    runId: '00000000-0000-4000-8000-000000000101',
+    workId: '00000000-0000-4000-8000-000000000102',
+    executorType: 'test_engine' as const,
+    status: 'queued' as const,
+    attempt: 1,
+    idempotencyKey: 'run-contract-0001',
+    idempotencyPayloadHash: 'a'.repeat(64),
+    createdAt: '2026-11-18T10:00:00.000Z',
+    updatedAt: '2026-11-18T10:00:00.000Z',
+    revision: 1,
+  }
+
+  it('preserves a distinct Run identity and validates terminal test evidence', () => {
+    expect(runSchema.parse(baseRun)).toMatchObject({ status: 'queued', attempt: 1, archiveComplete: false })
+    expect(runSchema.safeParse({ ...baseRun, status: 'running' }).success).toBe(false)
+    expect(runSchema.safeParse({
+      ...baseRun,
+      status: 'succeeded',
+      startedAt: '2026-11-18T10:01:00.000Z',
+      endedAt: '2026-11-18T10:02:00.000Z',
+      archiveComplete: true,
+      effectivePass: true,
+    }).success).toBe(true)
+    expect(runSchema.safeParse({
+      ...baseRun,
+      status: 'succeeded',
+      endedAt: '2026-11-18T10:02:00.000Z',
+      archiveComplete: false,
+      effectivePass: true,
+    }).success).toBe(false)
+  })
+
+  it('allows forward execution transitions but never reuses a terminal Run for retry', () => {
+    expect(canTransitionRun('queued', 'starting')).toBe(true)
+    expect(canTransitionRun('running', 'failed')).toBe(true)
+    expect(canTransitionRun('succeeded', 'running')).toBe(false)
+    expect(() => assertRunTransition('failed', 'starting')).toThrow()
   })
 })
