@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { planDecisionSchema, planSchema, stepSchema } from '../../src/work/model.ts'
 import {
+  appendPlanChangeHistory,
   assertPlanAcceptanceAllowed,
   assertPlanChangeAllowed,
   assessPlanChange,
@@ -160,6 +161,18 @@ describe('Plan change history', () => {
       fromPlan, toPlan, reason: 'Clarify scope', changedFields: ['goalSnapshot'],
       changedBy: 'owner', changedAt: '2026-11-18T00:05:00.000Z',
     })).toMatchObject({ mode: 'in_place', fromVersion: 1, toVersion: 1, fromRevision: 1, toRevision: 2 })
+  })
+
+  it('appends history without replacing earlier events and rejects foreign targets', () => {
+    const fromPlan = makePlan({ status: 'draft', acceptedAt: undefined, activatedAt: undefined, version: 1, revision: 1 })
+    const toPlan = makePlan({ status: 'draft', acceptedAt: undefined, activatedAt: undefined, version: 1, revision: 2 })
+    const entry = createPlanChangeHistoryEntry({
+      fromPlan, toPlan, reason: 'Clarify scope', changedFields: ['goalSnapshot'],
+      changedBy: 'owner', changedAt: '2026-11-18T00:05:00.000Z',
+    })
+    const withHistory = appendPlanChangeHistory(toPlan, entry)
+    expect(withHistory.changeHistory).toHaveLength(1)
+    expect(() => appendPlanChangeHistory({ ...withHistory, changeHistory: [] }, { ...entry, planId: successorId })).toThrow('PLAN_HISTORY_TARGET_MISMATCH')
   })
 
   it('records a successor version and its required decision reference', () => {
