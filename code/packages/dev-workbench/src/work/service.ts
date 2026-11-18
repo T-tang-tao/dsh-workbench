@@ -186,7 +186,7 @@ export class WorkService {
   async listTicketLinks(workId: string): Promise<WorkTicketLink[]> {
     const work = await this.get(workId)
     if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
-    const accessibleProjectLinks = []
+    const accessibleProjectLinks: Work['projectLinks'] = []
     for (const link of work.projectLinks) {
       if (await this.projectExists(link.projectId)) accessibleProjectLinks.push(link)
     }
