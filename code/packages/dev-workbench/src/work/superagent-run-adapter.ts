@@ -27,7 +27,7 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
     ? snapshot.assignments.find(item => item.assignmentId === run.assignmentId)
     : undefined) ?? (snapshot.ticket.activeAssignmentId
       ? snapshot.assignments.find(item => item.assignmentId === snapshot.ticket.activeAssignmentId)
-      : undefined)
+      : undefined) ?? snapshot.assignments.at(-1)
   const sessionId = assignment?.currentSessionId ?? run.sessionId
   const session = sessionId ? snapshot.sessions.find(item => item.sessionId === sessionId) : undefined
   let targetStatus: RunStatus | undefined
@@ -39,14 +39,15 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
           : endReason === 'CANCELLED' ? 'canceled'
             : endReason === 'TIMEOUT' ? 'timed_out'
               : undefined
-  } else if (assignment?.status === 'RUNNING' || session?.status === 'RUNNING') {
+  }
+  if (!targetStatus && assignment?.status === 'RUNNING' || (!targetStatus && session?.status === 'RUNNING')) {
     targetStatus = 'running'
-  } else if (assignment?.status === 'DISPATCHING' || session?.status === 'STARTING') {
+  } else if (!targetStatus && (assignment?.status === 'DISPATCHING' || session?.status === 'STARTING')) {
     targetStatus = 'starting'
-  } else if (!assignment && ['FAILED', 'CANCELLED', 'BLOCKED'].includes(snapshot.ticket.status)) {
+  } else if (!targetStatus && !assignment && ['FAILED', 'CANCELLED', 'BLOCKED'].includes(snapshot.ticket.status)) {
     targetStatus = snapshot.ticket.status === 'CANCELLED' ? 'canceled'
       : snapshot.ticket.status === 'FAILED' ? 'failed' : 'rejected'
-  } else if (session?.status === 'FAILED' || session?.status === 'TIMED_OUT' || session?.status === 'INTERRUPTED' || session?.status === 'CANCELLED') {
+  } else if (!targetStatus && (session?.status === 'FAILED' || session?.status === 'TIMED_OUT' || session?.status === 'INTERRUPTED' || session?.status === 'CANCELLED')) {
     targetStatus = session.status === 'FAILED' ? 'failed'
       : session.status === 'TIMED_OUT' ? 'timed_out'
         : session.status === 'INTERRUPTED' ? 'interrupted' : 'canceled'
@@ -88,8 +89,8 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
     ...(targetStatus ? { targetStatus } : {}),
     ...(assignment?.assignmentId ? { assignmentId: assignment.assignmentId } : {}),
     ...(sessionId ? { sessionId } : {}),
-    ...(session?.startedAt ? { startedAt: session.startedAt } : {}),
-    ...(session?.endedAt ? { endedAt: session.endedAt } : {}),
+    ...(!run.startedAt && (session?.startedAt || assignment?.startedAt) ? { startedAt: session?.startedAt ?? assignment?.startedAt } : {}),
+    ...(!run.endedAt && (session?.endedAt || assignment?.endedAt) ? { endedAt: session?.endedAt ?? assignment?.endedAt } : {}),
     ...(session?.error ? { errorSummary: session.error } : {}),
     evidence,
   }
