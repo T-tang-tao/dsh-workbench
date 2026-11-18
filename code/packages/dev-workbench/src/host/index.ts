@@ -658,8 +658,15 @@ export class TestWorkbench extends TypertRemoteService {
         const snapshot = await port.startTicket(input.ticketId)
         return await this.syncSuperagentRun(created.run, snapshot)
       } catch (error) {
-        const work = await this.workService!.get(input.workId)
+        const snapshotAfterFailure = port.ticketDetail(input.ticketId)
         const current = await this.workService!.getRun(input.workId, created.run.runId)
+        if (snapshotAfterFailure && current && (
+          !!snapshotAfterFailure.ticket.activeAssignmentId ||
+          ['ASSIGNED', 'IN_PROGRESS', 'REVIEW'].includes(snapshotAfterFailure.ticket.status)
+        )) {
+          return await this.syncSuperagentRun(current, snapshotAfterFailure)
+        }
+        const work = await this.workService!.get(input.workId)
         if (work && current && current.status === 'queued') {
           await this.workService!.updateRun({
             workId: input.workId, runId: current.runId,
