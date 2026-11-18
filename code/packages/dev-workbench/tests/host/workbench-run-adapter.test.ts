@@ -87,6 +87,8 @@ describe('TestWorkbench Work Run adapter', () => {
 
     let currentTask = task({ workRunId: '' })
     let launches = 0
+    let projectContextReads = 0
+    let projectAccessAllowed = true
     Object.assign(host, {
       manager: {
         taskForWorkRun: (workRunId: string) => currentTask.workRunId === workRunId ? currentTask : undefined,
@@ -97,7 +99,10 @@ describe('TestWorkbench Work Run adapter', () => {
       },
       snapshot: () => ({ workspaceRoot: '/workspace', pythonExecutable: 'python', runtimeRoot: '/runtime' }),
       query: async (action: string) => action === 'project' ? { environments: [{ id: 'test', revision: 'env-rev-1' }] } : [report()],
-      projectContext: async ({ projectId }: { projectId: string }) => ({
+      projectContext: async ({ projectId }: { projectId: string }) => {
+        projectContextReads++
+        if (!projectAccessAllowed) throw new Error('project removed from workspace')
+        return {
         projectId, access: { decision: 'allowed', scope: 'workspace_registered_project' },
         assembledAt: '2026-11-18T10:00:00.000Z',
         project: { project: { id: projectId, name: 'Stale Project' }, cases: [], revision: 'project-rev-1' },
@@ -106,7 +111,8 @@ describe('TestWorkbench Work Run adapter', () => {
           errors: [], warnings: [],
         },
         documents: [{ path: 'docs/plan.md', title: 'Plan', content: 'changed document', truncated: false, bytes: 50, mtime: 2 }],
-      }),
+      }
+      },
       startTask: async (_request: unknown, workRunId?: string) => {
         launches++
         currentTask = task({ workRunId, status: 'running' })
@@ -128,15 +134,27 @@ describe('TestWorkbench Work Run adapter', () => {
     expect(launches).toBe(0)
 
     const latestWork = await host.getWork(work.workId)
+    projectAccessAllowed = false
+    await expect(host.confirmWorkRunContext({
+      workId: work.workId, runId: waiting.runId, contextId: waiting.contextManifest!.contextId,
+      expectedWorkRevision: latestWork!.revision, expectedRevision: waiting.revision,
+      reason: '用户确认继续使用该版本文档',
+    })).rejects.toThrow('project removed from workspace')
+    projectAccessAllowed = true
     const confirmed = await host.confirmWorkRunContext({
       workId: work.workId, runId: waiting.runId, contextId: waiting.contextManifest!.contextId,
       expectedWorkRevision: latestWork!.revision, expectedRevision: waiting.revision,
       reason: '用户确认继续使用该版本文档',
     })
     expect(confirmed.contextManifest).toMatchObject({ state: 'ready', staleConfirmationReason: '用户确认继续使用该版本文档' })
+    projectAccessAllowed = false
+    await expect(host.startWorkTestRun(startRequest)).rejects.toThrow('project removed from workspace')
+    expect(launches).toBe(0)
+    projectAccessAllowed = true
     const started = await host.startWorkTestRun(startRequest)
     expect(started).toMatchObject({ status: 'running', taskId: 'task-python-1' })
     expect(launches).toBe(1)
+    expect(projectContextReads).toBeGreaterThanOrEqual(5)
   })
 
   it('creates an idempotent Work Run, binds Task/Python IDs, and requires the Python report for effective pass', async () => {
