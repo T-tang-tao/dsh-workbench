@@ -49,11 +49,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run unit tests
-        run: pnpm test
-
       - name: Typecheck host and client
         run: pnpm typecheck
+
+      - name: Run unit tests
+        run: pnpm test
 
       - name: Build host and client
         run: pnpm build
