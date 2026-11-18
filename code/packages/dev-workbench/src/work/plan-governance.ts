@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { planChangeHistoryEntrySchema, planSchema } from './model.ts'
-import type { Plan, PlanChangeHistoryEntry, PlanDecision, PlanStatus, Step } from './model.ts'
+import type { Plan, PlanChangeHistoryEntry, PlanDecision, WorkPlanStatus, Step } from './model.ts'
 
 export type PlanChangeMode = 'in_place' | 'new_version'
 export type RuntimeStepDisposition = 'continue_active_runs' | 'stop_and_replan'
@@ -176,6 +176,6 @@ export function appendPlanChangeHistory(plan: Plan, entry: PlanChangeHistoryEntr
   return planSchema.parse({ ...plan, changeHistory: [...plan.changeHistory, entry] })
 }
 
-export function isPlanTerminal(status: PlanStatus): boolean {
+export function isPlanTerminal(status: WorkPlanStatus): boolean {
   return ['completed', 'superseded', 'rejected'].includes(status)
 }
