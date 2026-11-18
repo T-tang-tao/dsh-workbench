@@ -3,8 +3,10 @@ import { TestWorkbench } from '../../src/host/index.ts'
 import { WorkService } from '../../src/work/service.ts'
 import type { WorkRepositoryPort } from '../../src/work/repository.ts'
 import type { WorkRecord } from '../../src/work/model.ts'
+import { internalRegistry } from '../../src/shared/registry.ts'
+import type { LegacyTicketSnapshot, LegacySuperagentExecutionSnapshot, SuperagentExecutionPort } from '../../src/shared/ports.ts'
 
-function setupHost() {
+function setupHost(legacyTickets: LegacyTicketSnapshot[] = []) {
   const records = new Map<string, WorkRecord>()
   const repository: WorkRepositoryPort = {
     get: id => records.get(id),
@@ -19,7 +21,7 @@ function setupHost() {
       return next
     },
   }
-  const service = new WorkService(repository, undefined, async () => true)
+  const service = new WorkService(repository, undefined, async () => true, async () => legacyTickets)
   return Object.assign(Object.create(TestWorkbench.prototype), {
     initialization: Promise.resolve(),
     workService: service,
@@ -123,4 +125,97 @@ describe('TestWorkbench Work Remote methods', () => {
     expect(taskRun.run).toMatchObject({ status: 'queued', taskId: 'task-host-1' })
     expect(await host.listWorkRuns(stepWork.workId)).toHaveLength(2)
   })
+  it('starts a linked SuperAgent Ticket and syncs Assignment, Session and evidence references', async () => {
+    const legacyTicket: LegacyTicketSnapshot = {
+      ticketId: 'ticket-agent-1', projectId: 'project-agent', title: 'Agent execution',
+      status: 'READY', stage: 'development', revision: 1,
+      createdAt: '2026-11-18T10:00:00.000Z', updatedAt: '2026-11-18T10:00:00.000Z',
+      links: [],
+    }
+    const host = setupHost([legacyTicket])
+    const created = await host.createWork({
+      idempotencyKey: 'agent-work-create-001', title: 'Agent Work', goal: 'Run linked SuperAgent Ticket',
+      origin: { kind: 'manual', entry: 'global', sourceType: 'ticket', sourceId: legacyTicket.ticketId },
+    })
+    const linked = await host.linkWorkProject({
+      workId: created.work.workId, projectId: legacyTicket.projectId,
+      relationType: 'primary', isPrimary: true, expectedWorkRevision: created.work.revision,
+    })
+    let work = await host.createWorkPlan({
+      workId: linked.workId, expectedWorkRevision: linked.revision,
+      goalSnapshot: 'Execute the linked Agent task', acceptanceCriteria: ['Run is linked to Assignment evidence'],
+    })
+    const planId = work.plans[0].planId
+    work = await host.createWorkStep({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedPlanRevision: work.plans[0].revision, title: 'Agent step',
+      objective: 'Execute through SuperAgent', order: 1,
+      acceptanceCriteria: ['Assignment and Session are linked'], authorizationProfile: 'standard',
+    })
+    work = await host.transitionWorkPlan({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision, to: 'proposed', reason: 'Submit',
+    })
+    work = await host.transitionWorkPlan({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision, to: 'accepted', reason: 'Accept',
+    })
+    work = await host.transitionWorkPlan({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision, to: 'active', reason: 'Activate',
+    })
+    const step = work.steps[0]
+    work = await host.transitionWorkStep({
+      workId: work.workId, planId, stepId: step.stepId,
+      expectedWorkRevision: work.revision, expectedPlanRevision: work.plans[0].revision,
+      expectedRevision: step.revision, to: 'ready', reason: 'Ready',
+    })
+
+    let current: LegacySuperagentExecutionSnapshot = {
+      ticket: { ticketId: legacyTicket.ticketId, status: 'READY', revision: 1 },
+      assignments: [], sessions: [], reports: [], reviews: [],
+    }
+    const running: LegacySuperagentExecutionSnapshot = {
+      ticket: { ticketId: legacyTicket.ticketId, status: 'IN_PROGRESS', revision: 2, activeAssignmentId: 'assignment-agent-1' },
+      assignments: [{
+        assignmentId: 'assignment-agent-1', status: 'RUNNING',
+        currentSessionId: 'session-agent-1', startedAt: '2026-11-18T10:01:00.000Z',
+      }],
+      sessions: [{
+        sessionId: 'session-agent-1', assignmentId: 'assignment-agent-1', status: 'RUNNING',
+        startedAt: '2026-11-18T10:01:00.000Z',
+      }],
+      reports: [], reviews: [],
+    }
+    const port: SuperagentExecutionPort = {
+      ticketDetail: () => current,
+      startTicket: async () => { current = running; return current },
+    }
+    internalRegistry.set<SuperagentExecutionPort>('superagent-execution', port)
+
+    const run = await host.startWorkAgentRun({
+      workId: work.workId, stepId: step.stepId, ticketId: legacyTicket.ticketId,
+      expectedWorkRevision: work.revision, idempotencyKey: 'agent-run-start-001',
+    })
+    expect(run).toMatchObject({
+      executorType: 'agent', status: 'running',
+      ticketId: legacyTicket.ticketId, assignmentId: 'assignment-agent-1', sessionId: 'session-agent-1',
+    })
+
+    current = {
+      ...running,
+      reports: [{
+        reportId: 'report-agent-1', assignmentId: 'assignment-agent-1',
+        sessionId: 'session-agent-1', state: 'ready', createdAt: '2026-11-18T10:03:00.000Z',
+      }],
+      eval: { evalId: 'eval-agent-1', assignmentId: 'assignment-agent-1', createdAt: '2026-11-18T10:04:00.000Z' },
+      reviews: [{
+        reviewId: 'review-agent-1', assignmentId: 'assignment-agent-1',
+        sessionId: 'session-agent-1', result: 'PASS', createdAt: '2026-11-18T10:05:00.000Z',
+      }],
+    }
+    const refreshed = await host.refreshWorkAgentRun(work.workId, run.runId)
+    expect(refreshed.evidenceRefs.map(item => item.kind)).toEqual(['report', 'eval', 'review'])
+  })
+
 })
