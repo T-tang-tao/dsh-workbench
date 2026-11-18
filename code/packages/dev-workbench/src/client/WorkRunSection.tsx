@@ -259,7 +259,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
                   <Badge tone={run.contextManifest.state === 'ready' ? 'green' : run.contextManifest.state === 'requires_confirmation' ? 'amber' : 'red'}>
                     {run.contextManifest.state === 'ready' ? '上下文就绪' : run.contextManifest.state === 'requires_confirmation' ? '需要确认过期来源' : '上下文阻断'}
                   </Badge>
-                  <small>策略版本 {run.contextManifest.policyRevision} · 组装于 {formatTime(run.contextManifest.assembledAt)}</small>
+                  <small>策略版本 {run.contextManifest.policyRevision} · 过期策略 {run.contextManifest.staleBehavior === 'block' ? '阻断' : '人工确认'} · 组装于 {formatTime(run.contextManifest.assembledAt)}</small>
                 </div>
                 {run.contextManifest.missingRequired.length > 0 && <p className="twb-tone-red">缺少必需来源：{run.contextManifest.missingRequired.join('、')}</p>}
                 {run.contextManifest.blockedReasons.map((reason, index) => <p className="twb-tone-red" key={index}>{reason}</p>)}
@@ -272,8 +272,10 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
                     <Badge tone={item.freshness === 'fresh' ? 'green' : item.freshness === 'stale' ? 'amber' : 'gray'}>版本 {item.freshness}</Badge>
                     <small>{item.detailLevel === 'summary_only' ? '仅摘要' : '完整上下文'}</small>
                   </div>
+                  <code>Locator: {item.sourceLocator}</code>
                   {item.sourceRevision && <code>Revision: {item.sourceRevision}</code>}
                   {item.checksum && <code>SHA256: {item.checksum}</code>}
+                  {item.metadata && <small>Metadata: {Object.entries(item.metadata).map(([key, value]) => `${key}=${String(value)}`).join(' · ')}</small>}
                 </li>)}</ul>
                 {run.contextManifest.state === 'requires_confirmation' && run.status === 'queued' && <button type="button" disabled={!!busyRunId} onClick={() => void confirmContext(run)}>
                   {busyRunId === run.runId ? '正在确认…' : '确认使用此上下文快照'}
