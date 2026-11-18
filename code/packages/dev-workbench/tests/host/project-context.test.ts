@@ -60,3 +60,15 @@ it('does not return document bodies unless paths are selected and catalogued', a
   await expect(f.target.projectContext({ projectId: 'demo', documentPaths: ['docs/unknown.md'] }, new AbortController().signal)).rejects.toThrow('不在当前项目文档目录中')
   expect(f.query.mock.calls.some(([action]) => action === 'document')).toBe(false)
 })
+
+it('revalidates project registration during the read and stops before loading assets when access is revoked', async () => {
+  const f = fixture()
+  f.target.workspace = vi.fn()
+    .mockResolvedValueOnce(f.workspace)
+    .mockResolvedValueOnce({ ...f.workspace, projects: [] })
+  await expect(f.target.projectContext({ projectId: 'demo' }, new AbortController().signal)).rejects.toThrow('not registered')
+  const actions = f.query.mock.calls.map(([action]) => action)
+  expect(actions).toContain('project')
+  expect(actions).not.toContain('assets')
+  expect(actions).not.toContain('documents')
+})
