@@ -630,6 +630,7 @@ export class TestWorkbench extends TypertRemoteService {
         throw new Error('Ticket is not linked to this Work through the approved source association')
       }
       const port = internalRegistry.require<SuperagentExecutionPort>('superagent-execution')
+      await port.ready()
       const before = port.ticketDetail(input.ticketId)
       if (!before) throw new Error('SuperAgent Ticket not found: ' + input.ticketId)
       const created = await this.workService!.createRun({
@@ -688,7 +689,9 @@ export class TestWorkbench extends TypertRemoteService {
       const run = await this.workService!.getRun(workId, runId)
       if (!run) throw new Error('Run not found: ' + runId)
       if (run.executorType !== 'agent' || !run.ticketId) throw new Error('Run is not associated with a SuperAgent Ticket')
-      const snapshot = internalRegistry.require<SuperagentExecutionPort>('superagent-execution').ticketDetail(run.ticketId)
+      const port = internalRegistry.require<SuperagentExecutionPort>('superagent-execution')
+      await port.ready()
+      const snapshot = port.ticketDetail(run.ticketId)
       if (!snapshot) throw new Error('SuperAgent Ticket not found: ' + run.ticketId)
       return await this.syncSuperagentRun(run, snapshot)
     } catch (error) { throw errorOf(error) }
