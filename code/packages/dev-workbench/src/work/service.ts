@@ -240,6 +240,7 @@ export class WorkService {
       const request = planCreateSchema.parse(input)
       const work = this.repository.get(request.workId)
       if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      if (['completed', 'canceled'].includes(work.status)) throw new WorkServiceError('WORK_TERMINAL', 'A completed or canceled Work cannot receive a new Plan')
       if (work.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
       const existing = this.plans().all().filter(item => item.plan.workId === request.workId)
       const latest = existing.slice().sort((a, b) => b.plan.version - a.plan.version)[0]
@@ -353,6 +354,12 @@ export class WorkService {
       const aggregate = this.plans().get(request.planId)
       if (!aggregate) throw new WorkServiceError('PLAN_NOT_FOUND', 'Plan not found')
       if (aggregate.plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+      if (request.decisionType === 'plan_acceptance' && aggregate.plan.status !== 'proposed') {
+        throw new WorkServiceError('PLAN_DECISION_INVALID', 'Acceptance decisions can only be requested for a proposed Plan')
+      }
+      if (request.decisionType === 'plan_change' && !['accepted', 'active'].includes(aggregate.plan.status)) {
+        throw new WorkServiceError('PLAN_DECISION_INVALID', 'Change decisions require an accepted or active Plan')
+      }
       const decision: PlanDecision = {
         decisionId: randomUUID(), workId: aggregate.plan.workId, planId: aggregate.plan.planId,
         planVersion: aggregate.plan.version, targetRevision: aggregate.plan.revision,

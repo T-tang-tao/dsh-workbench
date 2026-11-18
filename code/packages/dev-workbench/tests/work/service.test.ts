@@ -325,7 +325,7 @@ describe('Work Plan / Step persistence and CAS', () => {
       planId: pending.plan.planId, expectedPlanRevision: 2,
       decisionId: pending.decisions[0].decisionId, outcome: 'approved', decidedBy: 'reviewer',
     })
-    await service.transitionPlan({
+    const accepted = await service.transitionPlan({
       planId: approved.plan.planId, expectedRevision: 2, to: 'accepted', reason: 'Approved',
       decisionId: approved.decisions[0].decisionId, policyRevision: 4,
     })
