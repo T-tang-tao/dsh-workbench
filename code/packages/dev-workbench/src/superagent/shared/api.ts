@@ -296,6 +296,8 @@ export interface SessionView {
   startedAt: string
   endedAt?: string
   error?: string
+  /** 启动期工作区修复失败：界面标「工作区不可用」，不再每次启动重试。 */
+  workspaceRepair?: { at: string; reason: string }
 }
 
 export interface EvidenceView { acId: string; kind: string; locator: string; note: string }

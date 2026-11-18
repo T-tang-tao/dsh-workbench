@@ -20,6 +20,9 @@ from dev_workbench.project_init import (
     get_project_init_status,
     prepare_project_init,
 )
+from dev_workbench.projects import preview_project
+from runner.project import project_context
+from security.paths import PathViolation
 from workbench.project import init_project
 
 
@@ -188,6 +191,246 @@ def test_existing_manifest_is_read_only_registration(workspace: Path):
     assert result["requirementPath"] == ""
     assert snapshot(project_root) == before
     assert "已有清单项目未改写任何文件" in result["notExecuted"]
+
+
+def test_directory_check_reads_the_discovered_manifest_layout(tmp_path: Path):
+    """O6：预检命中清单后按清单解析项目根/源码目录/资产目录，不按 <目录>/code 猜。"""
+    project_root = tmp_path / "repo"
+    assets = project_root / "workspace"
+    init_project(None, assets, "self", "Self", "SELF", None, empty=True, project_root="..")
+    # 自托管布局里资产工作区根就是这个资产目录：清单与 DEV_WORKSPACE.yaml 同处一层。
+    (assets / "DEV_WORKSPACE.yaml").write_text("schema_version: 1\nprojects: {}\n", encoding="utf-8")
+    (project_root / "code").mkdir()
+    (project_root / "code" / "app.py").write_text("print('keep')\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(project_root)], check=True, capture_output=True)
+
+    source = project_init.inspect_project_init(assets, {"sourcePath": str(assets)})["source"]
+
+    assert source["projectId"] == "self"
+    assert Path(source["projectRoot"]) == project_root.resolve()
+    assert Path(source["codeDir"]) == (project_root / "code").resolve()
+    assert source["hasCode"] is True
+    assert source["hasWorkspace"] is True
+    assert Path(source["docsPath"]).is_file()
+    # Git 取项目根：仓库根在资产目录的上一级，不是「未初始化」。
+    assert source["git"]["isRepository"] is True
+    # 自托管布局已放行（O5a）：项目根在工作区根之外属于预期，不再告警。
+    assert source["warnings"] == []
+
+
+def test_directory_check_keeps_the_unified_layout_facts(tmp_path: Path):
+    """统一仓库形态（工作区根是项目根的父目录）仍然全部可解析，且不产生包含性告警。"""
+    root = tmp_path / "assets"
+    root.mkdir()
+    (root / "DEV_WORKSPACE.yaml").write_text("schema_version: 2\nprojects: {}\n", encoding="utf-8")
+    project_root = make_existing_manifest_project(root)
+
+    source = project_init.inspect_project_init(root, {"sourcePath": str(project_root)})["source"]
+
+    assert Path(source["projectRoot"]) == project_root.resolve()
+    assert Path(source["assetsDir"]) == (project_root / "workspace").resolve()
+    assert Path(source["codeDir"]) == (project_root / "code").resolve()
+    assert source["hasCode"] is True and source["hasWorkspace"] is True
+    assert source["warnings"] == []
+
+
+def test_directory_check_reports_an_unparseable_project_root(tmp_path: Path):
+    """清单写坏的 project.root 不假装「没有代码」：给出解析失败原因。"""
+    project_root = tmp_path / "broken"
+    assets = project_root / "workspace"
+    init_project(None, assets, "broken", "Broken", "BROKEN", None, empty=True)
+    (assets / "DEV_WORKSPACE.yaml").write_text("schema_version: 1\nprojects: {}\n", encoding="utf-8")
+    manifest = assets / "TEST_PROJECT.yaml"
+    document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    document["project"]["root"] = "../../escape"
+    manifest.write_text(yaml.safe_dump(document, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+    source = project_init.inspect_project_init(assets, {"sourcePath": str(assets)})["source"]
+
+    assert source["projectId"] == "broken"
+    assert source["projectRoot"] == ""
+    assert source["hasCode"] is False
+    assert any("项目根无法解析" in item for item in source["warnings"])
+
+
+def make_self_hosted_project(base: Path, project_id: str = "self") -> tuple[Path, Path]:
+    """自托管布局：资产工作区根就是 <项目根>/workspace，清单 project.root=".."。"""
+    project_root = base / "repo"
+    assets = project_root / "workspace"
+    init_project(None, assets, project_id, "Self", project_id.upper()[:15], None, empty=True, project_root="..")
+    (assets / "DEV_WORKSPACE.yaml").write_text("schema_version: 1\nprojects: {}\n", encoding="utf-8")
+    (project_root / "code").mkdir()
+    (project_root / "code" / "app.py").write_text("print('keep')\n", encoding="utf-8")
+    return project_root, assets
+
+
+def test_self_hosted_layout_registers_under_the_workspace_root_parent(tmp_path: Path):
+    """清单就在工作区根、project.root=".." 时放行：项目根是工作区根的父目录。"""
+    project_root, assets = make_self_hosted_project(tmp_path)
+
+    context = project_context(assets / "TEST_PROJECT.yaml", workspace_root=assets)
+
+    assert context.project_root == project_root.resolve()
+    # 预检不再报「项目根不在项目数据目录内」，且能直接预览（即可以登记）
+    source = project_init.inspect_project_init(assets, {"sourcePath": str(assets)})["source"]
+    assert source["warnings"] == []
+    assert Path(source["projectRoot"]) == project_root.resolve()
+    preview = preview_project(assets, {"path": "."})
+    assert Path(preview["project"]["projectRoot"]) == project_root.resolve()
+    assert preview["project"]["id"] == "self"
+
+
+def test_self_hosted_relaxation_requires_the_manifest_at_the_workspace_root(tmp_path: Path):
+    """清单在子目录时同样的 ".." 不放行：项目根不是工作区根的父目录。"""
+    base = tmp_path / "base"
+    workspace = base / "workspace"
+    nested = workspace / "nested"
+    init_project(None, nested, "nested", "Nested", "NESTED", None, empty=True, project_root="..")
+
+    with pytest.raises(PathViolation):
+        project_context(nested / "TEST_PROJECT.yaml", workspace_root=nested / "inner")
+
+
+def test_project_root_rejects_two_levels(tmp_path: Path):
+    project_root, assets = make_self_hosted_project(tmp_path)
+    manifest = assets / "TEST_PROJECT.yaml"
+    document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    document["project"]["root"] = "../.."
+    manifest.write_text(yaml.safe_dump(document, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="只允许一层前导 \\.\\."):
+        project_context(manifest, workspace_root=assets)
+
+
+def test_source_repo_is_bounded_by_the_project_root_in_self_hosted_layout(tmp_path: Path):
+    project_root, assets = make_self_hosted_project(tmp_path)
+
+    # 自托管形态：source.repo=code 在项目根内，不因「不在工作区根内」被误杀。
+    project_init._validate_source_repo(assets, project_root, "code")
+    with pytest.raises(PathViolation):
+        project_init._validate_source_repo(assets, project_root, "../outside")
+
+    # 其他形态仍按工作区根判定：<ws>/proj 的 source.repo 不能指到 workspace 之外。
+    workspace = tmp_path / "ws"
+    project = workspace / "proj"
+    project.mkdir(parents=True)
+    project_init._validate_source_repo(workspace, project, "code")
+    with pytest.raises(PathViolation):
+        project_init._validate_source_repo(workspace, project, "../../outside")
+    # 「相对项目根」语义：相对值爬出项目根即拒绝，哪怕仍在工作区内。
+    with pytest.raises(PathViolation):
+        project_init._validate_source_repo(workspace, project, "../escape")
+
+
+def test_source_path_outside_the_workspace_names_the_workspace_root(tmp_path: Path):
+    """sourcePath 保持严格；消息带标签、路径与工作区根，供页面本地化成可操作中文。"""
+    project_root, assets = make_self_hosted_project(tmp_path)
+
+    with pytest.raises(ValueError) as error:
+        project_init.inspect_project_init(assets, {"sourcePath": str(project_root)})
+
+    message = str(error.value)
+    assert message.startswith("sourcePath must stay within the configured workspace")
+    assert str(project_root) in message
+    assert f"(workspace: {assets})" in message
+
+
+def test_self_hosted_prepare_chain_freezes_and_registers(tmp_path: Path):
+    """D1：预检放行 → prepare 冻结 → execute 登记，全链在自托管形态下走通。"""
+    project_root, assets = make_self_hosted_project(tmp_path)
+    manifest = assets / "TEST_PROJECT.yaml"
+    document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    document.setdefault("source", {})["repo"] = "code"
+    manifest.write_text(yaml.safe_dump(document, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+    inspection = project_init.inspect_project_init(assets, {"sourcePath": str(assets)})["source"]
+    assert inspection["warnings"] == []
+
+    prepared = project_init.prepare_project_init(assets, {
+        "initId": "self-1",
+        "expectedRevision": revision(assets),
+        "draft": {
+            "projectId": "self", "name": "Self", "mode": "existing",
+            "acquisition": "local-existing", "sourcePath": str(assets),
+        },
+    })
+
+    assert Path(prepared["draft"]["projectRoot"]) == project_root.resolve()
+    assert Path(prepared["draft"]["assetsDir"]) == assets.resolve()
+    assert prepared["draft"]["publishStrategy"] == "register-only"
+    assert prepared["draft"]["sourceRepo"] == "code"
+    assert prepared["blockingIssues"] == []
+
+    result = execute(assets, prepared)
+    assert result["state"] == "completed"
+    assert result["registered"] is True
+    assert registered_ids(assets) == ["self"]
+    # 登记写入的是「工作区根」（自托管布局的资产目录），且写成 `./`：
+    # 裸 `.` 在 YAML 1.1（Host fingerprint.ts 的读法）里是 null，会变成「看得见、取不到」。
+    registry = (assets / "DEV_WORKSPACE.yaml").read_text(encoding="utf-8")
+    assert "path: ./" in registry
+    assert "path: .\n" not in registry
+    stored = yaml.safe_load(registry)["projects"]
+    assert stored["self"]["path"] == "./"
+
+
+def test_legacy_bare_dot_registration_still_reads(tmp_path: Path):
+    """历史清单把自托管登记写成裸 `.`：Python 侧读取与视图不能因此拒绝该项目。"""
+    project_root, assets = make_self_hosted_project(tmp_path)
+    (assets / "DEV_WORKSPACE.yaml").write_text(
+        "schema_version: 2\nprojects:\n  self:\n    path: .\n    enabled: true\n", encoding="utf-8",
+    )
+
+    from dev_workbench.projects import workspace_view
+
+    view = workspace_view(assets)
+    assert [item["id"] for item in view["projects"]] == ["self"]
+    assert Path(view["projects"][0]["path"]) == assets.resolve()
+    assert Path(view["projects"][0]["projectRoot"]) == project_root.resolve()
+
+
+def test_prepare_rejects_the_workspace_root_when_it_is_not_self_hosted(tmp_path: Path):
+    """D1 负向：非自托管目录传工作区根仍拒（prepare 与 inspect 同一判定）。"""
+    assets = tmp_path / "plain"
+    assets.mkdir()
+    (assets / "DEV_WORKSPACE.yaml").write_text("schema_version: 1\nprojects: {}\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="sourcePath cannot be the workspace root"):
+        project_init.prepare_project_init(assets, {
+            "initId": "plain-1",
+            "expectedRevision": revision(assets),
+            "draft": {
+                "projectId": "plain", "name": "Plain", "mode": "existing",
+                "acquisition": "local-existing", "sourcePath": str(assets),
+            },
+        })
+    # 预检只读放行到目录本身，但必须当场说明「这里不能直接接入」，不能等用户点「继续」。
+    inspection = project_init.inspect_project_init(assets, {"sourcePath": str(assets)})["source"]
+    assert any("所选目录就是项目数据目录本身" in item for item in inspection["warnings"])
+
+
+def test_manifest_in_subdirectory_is_rejected_at_context_and_prepare(tmp_path: Path):
+    """D2：清单在子目录、project.root 解析到工作区根本身 → project_context 与 prepare 都拒。"""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "DEV_WORKSPACE.yaml").write_text("schema_version: 1\nprojects: {}\n", encoding="utf-8")
+    sub = workspace / "sub"
+    init_project(None, sub, "sub", "Sub", "SUB", None, empty=True, project_root="..")
+
+    with pytest.raises(PathViolation, match="解析到工作区根本身"):
+        project_context(sub / "TEST_PROJECT.yaml", workspace_root=workspace)
+    with pytest.raises(ValueError, match="解析到工作区根本身"):
+        project_init.prepare_project_init(workspace, {
+            "initId": "sub-1",
+            "expectedRevision": revision(workspace),
+            "draft": {
+                "projectId": "sub", "name": "Sub", "mode": "existing",
+                "acquisition": "local-existing", "sourcePath": str(sub),
+            },
+        })
+    # 预检不拦截，但要把同一份原因说清楚，别让用户点完「继续」才撞墙。
+    warning = project_init.inspect_project_init(workspace, {"sourcePath": str(sub)})["source"]["warnings"]
+    assert any("解析到工作区根本身" in item for item in warning)
 
 
 def test_existing_project_without_manifest_only_adds_missing_skeleton(workspace: Path):

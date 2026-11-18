@@ -209,33 +209,96 @@ def _validate_portable_relative_or_absolute(value: str, label: str) -> None:
         raise ValueError(f"{label} contains an unsafe path segment")
 
 
-def _resolve_path(workspace_root: Path, value, label: str, *, allow_workspace=False) -> Path:
+def _resolve_path(workspace_root: Path, value, label: str, *, allow_workspace=False, boundary: Path | None = None) -> Path:
+    """解析并校验用户输入的路径。
+
+    ``boundary`` 只用于已经确认形态的场景（自托管布局的 ``source.repo``/代码目录），
+    默认为工作区根本身；错误消息里的 ``workspace`` 始终是配置的工作区根。
+    """
     from dev_workbench import projects
 
+    root = Path(boundary or workspace_root).resolve()
     text = _text(value, label, maximum=4096, required=True)
     _validate_portable_relative_or_absolute(text, label)
-    path = projects._path(workspace_root, text)
+    path = projects._path(root, text)
     try:
-        path.relative_to(workspace_root)
+        path.relative_to(root)
     except ValueError as exc:
-        raise ValueError(f"{label} must stay within the configured workspace: {path}") from exc
-    if path == workspace_root and not allow_workspace:
-        raise ValueError(f"{label} cannot be the workspace root")
+        raise ValueError(
+            f"{label} must stay within the configured workspace: {path} (workspace: {workspace_root})"
+        ) from exc
+    if path == root and not allow_workspace:
+        raise ValueError(f"{label} cannot be the workspace root: {path}")
+    return path
+
+
+def _self_hosted_project_root(path: Path) -> Path | None:
+    """自托管项目目录声明的项目根（= 该目录的父目录）；不是该形态返回 None。
+
+    与 ``runner.project.self_hosted_layout`` 同一判据：目录自身含 ``TEST_PROJECT.yaml``，
+    且 ``project.root`` 解析为其父目录（只允许一层前导 ``..``）。
+    """
+    from runner.project import resolve_project_root
+
+    manifest = path / MANIFEST_NAME
+    if not manifest.is_file():
+        return None
+    try:
+        raw = yaml.safe_load(manifest.read_bytes())
+        if not isinstance(raw, dict):
+            return None
+        project_root = resolve_project_root(manifest, raw)
+    except (ValueError, OSError):
+        return None
+    return project_root if project_root == path.resolve().parent else None
+
+
+def _is_self_hosted_dir(path: Path) -> bool:
+    """该目录自身是否是自托管项目目录。"""
+    return _self_hosted_project_root(path) is not None
+
+
+def _resolve_source_path(workspace_root: Path, value, *, label: str = "sourcePath", strict: bool = True) -> Path:
+    """接入来源目录：默认必须落在工作区根内。
+
+    仅当该目录本身就是自托管项目目录（自身含 ``TEST_PROJECT.yaml`` 且 ``project.root``
+    指向上一级）时允许等于工作区根——资产工作区根就是自托管项目的 ``workspace/``。
+    预检与 prepare 共用这一条判定，避免「预检放行、点继续才被拒」；``strict=False``
+    只用于只读预检：仍然放行到目录本身，由调用方把「这里不能直接接入」写成提示，
+    好让用户看到清单到底哪里不合规。
+    """
+    path = _resolve_path(workspace_root, value, label, allow_workspace=True)
+    if strict and path == workspace_root.resolve() and not _is_self_hosted_dir(path):
+        raise ValueError(f"{label} cannot be the workspace root: {path}")
     return path
 
 
 def _validate_source_repo(workspace_root: Path, project_root: Path, value: str) -> None:
-    """Keep a manifest source.repo write from pointing outside the workspace."""
+    """Keep a manifest source.repo write from pointing outside the project.
+
+    ``source.repo`` 是「相对项目根」的语义：相对值不许爬出项目根（``../x`` 一律拒绝），
+    绝对值按形态边界判定。边界默认是工作区根；自托管布局（资产工作区根 = <项目根>/workspace）
+    下边界是项目根，否则 ``source.repo: code`` 会被「必须在工作区根内」误杀。
+    """
+    from runner.project import boundary_for
+
     if not value or (value.startswith("<") and value.endswith(">")):
         return
     candidate = Path(value)
-    if not candidate.is_absolute():
-        candidate = project_root / candidate
-    ensure_within(candidate, workspace_root, label="sourceRepo")
+    if candidate.is_absolute():
+        ensure_within(candidate, boundary_for(workspace_root, project_root), label="sourceRepo")
+        return
+    ensure_within((project_root / candidate).resolve(), project_root, label="sourceRepo")
 
 
 def _stored_relative(workspace_root: Path, path: Path) -> str:
-    return path.resolve().relative_to(workspace_root.resolve()).as_posix()
+    root = workspace_root.resolve()
+    resolved = path.resolve()
+    try:
+        return resolved.relative_to(root).as_posix()
+    except ValueError:
+        # 自托管布局：项目根是工作区根的父目录，相对路径按 ".." 表达（只用于展示与计划文本）。
+        return Path(os.path.relpath(resolved, root)).as_posix()
 
 
 def _project_init_base(workspace_root: Path) -> Path:
@@ -373,14 +436,16 @@ def _candidate_manifest(path: Path) -> Path | None:
 
 
 def _inspect_source(workspace_root: Path, value) -> dict:
-    path = _resolve_path(workspace_root, value, "sourcePath", allow_workspace=True)
+    path = _resolve_source_path(workspace_root, value, strict=False)
+    is_workspace_root = path == workspace_root.resolve()
     result = {
         "path": str(path), "exists": path.exists(),
         "isDirectory": path.is_dir(), "manifestPath": "",
-        "projectId": "", "projectRoot": "", "assetsDir": "",
+        "projectId": "", "projectRoot": "", "projectDir": "",
+        "assetsDir": "", "docsPath": "",
         "codeDir": str(path / "code"), "workspaceDir": str(path / "workspace"),
         "hasCode": (path / "code").is_dir(), "hasWorkspace": (path / "workspace").is_dir(),
-        "git": _git_state(path),
+        "git": _git_state(path), "warnings": [],
     }
     manifest = _candidate_manifest(path)
     if manifest is not None:
@@ -390,14 +455,74 @@ def _inspect_source(workspace_root: Path, value) -> dict:
         project = raw.get("project") if isinstance(raw.get("project"), dict) else {}
         result["manifestPath"] = str(manifest)
         result["projectId"] = str(project.get("id") or "")
-        try:
-            context = project_context(manifest, workspace_root=workspace_root)
-            result["projectRoot"] = str(context.project_root)
-            result["assetsDir"] = str(context.project_dir)
-        except ValueError:
-            result["assetsDir"] = str(manifest.parent)
-        result["git"] = _git_state(manifest.parent)
+        _apply_manifest_layout(result, manifest, raw, workspace_root)
+    if is_workspace_root and not _is_self_hosted_dir(path):
+        # 预检放行到目录本身是为了把「为什么不能直接接入」说清楚；准入仍由 prepare 把关。
+        result["warnings"].append(
+            "所选目录就是项目数据目录本身：只有当它是自托管项目（目录里有 TEST_PROJECT.yaml，"
+            "且 project.root 指向上一级）时才能直接接入。请改选含 TEST_PROJECT.yaml 的项目目录。"
+        )
     return result
+
+
+def _apply_manifest_layout(result: dict, manifest: Path, raw: dict, workspace_root: Path) -> None:
+    """按已发现清单解析项目根、代码目录与文档目录后再判定。
+
+    预检只读：清单没写或写坏时如实披露原因，不把「解析不了」当成「没有代码」。
+    """
+    from runner.project import project_root_problem, resolve_project_root
+
+    project_dir = manifest.parent.resolve()
+    result["projectDir"] = str(project_dir)
+    result["assetsDir"] = str(project_dir)
+    try:
+        project_root = resolve_project_root(manifest, raw)
+    except ValueError as error:
+        result["warnings"].append(f"项目配置里的项目根无法解析：{error}")
+        result["codeDir"] = ""
+        result["hasCode"] = False
+        result["docsPath"] = ""
+        result["hasWorkspace"] = False
+        return
+    result["projectRoot"] = str(project_root)
+    result["git"] = _git_state(project_root)
+    # 与真正接入同一份判定：预检就说清「这份清单按接入口径过不了」，
+    # 不让用户点完「继续」才在 prepare 撞同一堵墙。
+    problem = project_root_problem(manifest, raw, workspace_root)
+    if problem:
+        result["warnings"].append(f"按当前接入口径该清单无法直接登记：{problem}")
+    source = raw.get("source") if isinstance(raw.get("source"), dict) else {}
+    raw_repo = source.get("repo")
+    code_dir: Path | None = None
+    if isinstance(raw_repo, str) and raw_repo.strip() and not raw_repo.strip().startswith("<"):
+        candidate = Path(raw_repo.strip())
+        code_dir = (project_root / candidate).resolve() if not candidate.is_absolute() else candidate.resolve()
+    else:
+        default_code = project_root / "code"
+        if default_code.is_dir():
+            code_dir = default_code
+    if code_dir is not None:
+        result["codeDir"] = str(code_dir)
+        result["hasCode"] = code_dir.is_dir()
+    else:
+        result["codeDir"] = ""
+        result["hasCode"] = False
+    docs = _manifest_docs(project_dir, raw)
+    result["docsPath"] = str(docs[0]) if docs else ""
+    result["hasWorkspace"] = bool(docs)
+
+
+def _manifest_docs(project_dir: Path, raw: dict) -> list[Path]:
+    """清单 assets 里存在的资产路径；用来判定「有没有项目文档目录」。"""
+    assets = raw.get("assets") if isinstance(raw.get("assets"), dict) else {}
+    found: list[Path] = []
+    for value in assets.values():
+        if not isinstance(value, str) or not value.strip() or value.strip().startswith("<"):
+            continue
+        candidate = (project_dir / value.strip()).resolve()
+        if candidate.exists():
+            found.append(candidate)
+    return found
 
 
 def inspect_project_init(workspace, payload):
@@ -534,7 +659,7 @@ def _normalize_draft(workspace_root: Path, source: dict, revision: str, data: di
     if mode == "existing":
         if source_path_value is None:
             raise ValueError("existing mode requires sourcePath or projectRoot")
-        source_path = _resolve_path(workspace_root, source_path_value, "sourcePath", allow_workspace=False)
+        source_path = _resolve_source_path(workspace_root, source_path_value)
         manifest = _candidate_manifest(source_path)
         if manifest is not None:
             manifest_data = yaml.safe_load(manifest.read_bytes())
@@ -559,10 +684,14 @@ def _normalize_draft(workspace_root: Path, source: dict, revision: str, data: di
         if source.get("projectRoot"):
             project_root = _resolve_path(workspace_root, source["projectRoot"], "projectRoot")
         elif manifest is not None:
-            try:
-                project_root = project_context(manifest, workspace_root=workspace_root).project_root
-            except ValueError:
-                project_root = manifest.parent.parent if manifest.parent.name.casefold() == "workspace" else manifest.parent
+            # 项目根只看清单声明：口径不通过就直接报这条原因，不退回「猜父目录」，
+            # 否则真实的越界原因会被后面的 localCodePath/环境检查掩盖。
+            from runner.project import project_root_problem, resolve_project_root
+
+            problem = project_root_problem(manifest, manifest_data, workspace_root)
+            if problem:
+                raise ValueError(problem)
+            project_root = resolve_project_root(manifest, manifest_data)
         else:
             project_root = source_path
         if source.get("assetsDir"):
@@ -609,7 +738,11 @@ def _normalize_draft(workspace_root: Path, source: dict, revision: str, data: di
     if acquisition == "local-existing" and (local_code is None or not local_code.is_dir()):
         raise ValueError("localCodePath must reference an existing directory for local-existing acquisition")
     if local_code is not None:
-        ensure_within(local_code, workspace_root, label="localCodePath")
+        # 边界与 source.repo 同一口径：自托管形态是项目根（代码就在 <项目根>/code），
+        # 其余形态仍是工作区根。
+        from runner.project import boundary_for
+
+        ensure_within(local_code, boundary_for(workspace_root, project_root), label="localCodePath")
 
     remote_url = _validate_remote(source["remoteUrl"]) if source.get("remoteUrl") else ""
     branch = _validate_branch(source.get("branch"))
@@ -678,17 +811,29 @@ def _normalize_draft(workspace_root: Path, source: dict, revision: str, data: di
 def _revalidate_execution_draft(workspace_root: Path, draft: dict) -> dict:
     """Resolve frozen paths again after prepare to close junction/TOCTOU gaps."""
     result = dict(draft)
-    project_root = _resolve_path(workspace_root, draft["projectRoot"], "projectRoot")
-    assets_dir = _resolve_path(workspace_root, draft["assetsDir"], "assetsDir")
-    if draft["mode"] != "existing" and assets_dir.parent != project_root:
-        raise ValueError("assetsDir must remain a direct child of projectRoot")
+    from runner.project import boundary_for
+
+    declared = _self_hosted_project_root(workspace_root.resolve())
+    if declared is not None and Path(draft["projectRoot"]).resolve() == declared:
+        # 自托管布局：项目根以清单声明为准，资产目录就是工作区根本身；不接受草稿里的其他组合。
+        if draft["mode"] != "existing":
+            raise ValueError("自托管布局只能用「接入已有项目」登记")
+        project_root = declared
+        assets_dir = workspace_root.resolve()
+        if Path(draft["assetsDir"]).resolve() != assets_dir:
+            raise ValueError("自托管布局的资产目录必须是工作区根；请重新准备计划")
+    else:
+        project_root = _resolve_path(workspace_root, draft["projectRoot"], "projectRoot")
+        assets_dir = _resolve_path(workspace_root, draft["assetsDir"], "assetsDir")
+        if draft["mode"] != "existing" and assets_dir.parent != project_root:
+            raise ValueError("assetsDir must remain a direct child of projectRoot")
     result["projectRoot"] = str(project_root)
     result["assetsDir"] = str(assets_dir)
     result["projectRootRelative"] = _stored_relative(workspace_root, project_root)
     result["assetsDirRelative"] = _stored_relative(workspace_root, assets_dir)
 
     if draft.get("sourcePath"):
-        source_path = _resolve_path(workspace_root, draft["sourcePath"], "sourcePath")
+        source_path = _resolve_source_path(workspace_root, draft["sourcePath"])
         if draft.get("existingManifest"):
             candidate = _candidate_manifest(source_path)
             if candidate is None or candidate.resolve() != Path(draft["manifestPath"]).resolve():
@@ -702,7 +847,10 @@ def _revalidate_execution_draft(workspace_root: Path, draft: dict) -> dict:
         result["manifestPath"] = str(manifest_path)
 
     if draft.get("localCodePath"):
-        local_code = _resolve_path(workspace_root, draft["localCodePath"], "localCodePath")
+        local_code = _resolve_path(
+            workspace_root, draft["localCodePath"], "localCodePath",
+            boundary=boundary_for(workspace_root, project_root), allow_workspace=True,
+        )
         if not local_code.is_dir():
             raise ValueError("localCodePath must still reference an existing directory")
         result["localCodePath"] = str(local_code)

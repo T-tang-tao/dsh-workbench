@@ -223,6 +223,12 @@ python code/tools/lint-requirements.py <项目目录> --report-dir <目录> --su
 - **锁文件**：`.dev-workbench/project-locks/`、`.dev-workbench-automation.lock`、`test_data/*.lock`、`impact.json.lock` 是协议产物，不是数据；`.gitignore` 已覆盖，读模型不索引、不校验。
 - **状态目录** `TSTWB_STATE_DIR`（git 缓存、impact 扫描游标）：可随时删除、不影响真相源；`projectFingerprint` 已排除 `.dev-workbench` 与 `reports`，**状态目录的写入不得触发缓存失效**，这是契约而非巧合。
 
+### 5.13 工作区清单 `DEV_WORKSPACE.yaml`
+
+- `projects.<id>` 是对象 `{path, enabled}`（历史清单允许写成裸字符串路径）；`path` 相对工作区清单所在目录，缺 `enabled` 视为启用。
+- `path` 必须是**字符串**：自托管布局（资产工作区根就是 `<项目根>/workspace`）登记的是工作区根本身，写入固定为 `./`，**不得写裸 `.`**——YAML 1.1 把裸 `.` 解析成非字符串（本仓库 yaml@2.8.1 为 `NaN`，部分解析器为 `null`；Host `fingerprint.ts` 用 `parse(text,{version:'1.1'})` 读同一份文件），Python 与 Node 会得到不同类型的值，登记在页面上「看得见、取不到」。
+- 读取侧只做兼容不做归一：`path` 键存在但值为 `null` 或 `NaN`（历史清单里的裸 `.`）按 `.`（工作区根）处理；键缺失或为空串仍判「未登记该项目」。写入侧永远归一化为 `./`，因此下次登记/保存即把历史形态收敛掉。
+
 ## 6. 存储布局
 
 ```text

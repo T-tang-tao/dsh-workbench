@@ -962,6 +962,8 @@
 .twb-init-scan dt { color: var(--twb-muted); font-size: 11.5px; }
 .twb-init-scan dd { min-width: 0; margin: 0; font-size: 11.5px; overflow-wrap: anywhere; }
 .twb-init-scan > small { display: block; margin-top: 10px; color: var(--twb-muted); }
+.twb-init-scan-warnings { margin: 9px 0 0; padding-left: 16px; color: var(--twb-warning); font-size: 11.5px; overflow-wrap: anywhere; }
+.twb-init-scan-warnings li + li { margin-top: 4px; }
 .twb-init-panel { display: flex; flex-direction: column; gap: 16px; width: 100%; min-width: 0; height: 100%; overflow: auto; padding: 18px; background: var(--twb-bg); }
 .twb-init-panel-empty { align-items: center; justify-content: center; text-align: center; }
 .twb-init-panel-empty-icon { display: grid; place-items: center; width: 52px; height: 52px; border: 1px solid color-mix(in srgb, var(--twb-accent) 24%, var(--twb-border)); border-radius: 15px; color: var(--twb-accent); background: color-mix(in srgb, var(--twb-accent) 8%, var(--twb-panel)); }

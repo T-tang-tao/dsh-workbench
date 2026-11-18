@@ -87,7 +87,7 @@ function makeService(
 ): SuperagentService {
   const ensured: Array<{ sessionId: string; permission: string; preset: string }> = []
   const runtime = {
-    attachExisting: async () => false,
+    attachExisting: async () => ({ ok: true, reason: '' }),
     ensureSession: async (options: { sessionId: string; permission: string; preset: string }) => {
       ensured.push(options)
       return { id: options.sessionId }

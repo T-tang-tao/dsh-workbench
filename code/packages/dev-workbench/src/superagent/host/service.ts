@@ -254,13 +254,28 @@ export class SuperagentService {
     this.monitor.close()
   }
 
-  /** Historical Worker sessions created before the host passed a workspace id need a one-time repair. */
+  /** Historical Worker sessions created before the host passed a workspace id need a one-time repair.
+   *  结论落回 sessions 表：失败一次就标记「工作区不可用」，之后启动直接跳过，
+   *  项目目录被删也不会每次启动刷同一批失败日志。 */
   private async reconcileWorkspaces(): Promise<void> {
     for (const session of this.store.allSessions()) {
+      if (session.workspaceRepair) continue
       const ticket = this.store.ticket(session.ticketId)
       if (!ticket) continue
-      await this.runtime.attachExisting(ticket.projectRoot, session.sessionId).catch(() => false)
+      const outcome = await this.runtime.attachExisting(ticket.projectRoot, session.sessionId)
+        .catch(error => ({ ok: false, reason: error instanceof Error ? error.message : String(error) }))
+      if (outcome.ok) continue
+      await this.markWorkspaceUnavailable(session.sessionId, session.ticketId, outcome.reason || '工作区修复失败')
     }
+  }
+
+  private async markWorkspaceUnavailable(sessionId: string, ticketId: string, reason: string): Promise<void> {
+    const at = new Date().toISOString()
+    try {
+      await this.store.updateSession(sessionId, current => ({ ...current, workspaceRepair: { at, reason } }))
+      await this.store.appendEvent(ticketId, 'session.workspace-unavailable', `会话 ${sessionId} 的工作区不可用，已停止重试：${reason}`)
+    } catch { return }
+    console.warn('superagent: workspace unavailable, repair stopped', { sessionId, ticketId, reason })
   }
 
   async workspace(): Promise<SuperagentWorkspaceView> {

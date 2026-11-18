@@ -326,15 +326,25 @@ def preview_project(workspace, payload):
     return _preview(_directory(_path(path.parent, payload.get("path"))), path.parent)
 
 
+def _stored_project_path(path: Path, directory: Path) -> str:
+    """登记到 DEV_WORKSPACE.yaml 的 path 值。
+
+    自托管布局登记的资产目录就是工作区根，相对路径算出来是 ``.``；裸 ``.`` 在 YAML 1.1
+    里会被解析成 ``null``（Host 的 ``fingerprint.ts`` 就用 1.1 读这份文件），Python 与 Node
+    得到不同类型，登记会「看得见、取不到」。因此统一写成 ``./``。
+    """
+    try:
+        stored = directory.relative_to(path.parent).as_posix()
+    except ValueError:
+        return str(directory)
+    return "./" if stored in {"", "."} else stored
+
+
 def _add(path, data, preview, expected):
     row = preview["project"]
     directory = Path(row["path"])
     _available(path, data, row["id"], directory)
-    try:
-        stored = directory.relative_to(path.parent).as_posix()
-    except ValueError:
-        stored = str(directory)
-    data.setdefault("projects", {})[row["id"]] = {"path": stored, "enabled": True}
+    data.setdefault("projects", {})[row["id"]] = {"path": _stored_project_path(path, directory), "enabled": True}
     value = _view(path, data)
     value["revision"] = _atomic_write(path, data, expected)
     return value

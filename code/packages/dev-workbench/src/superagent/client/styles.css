@@ -221,6 +221,7 @@
 
 .sa-sessions li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sa-sessions li em { font-size: 12px; color: var(--sa-accent); font-style: normal; }
+.sa-session-broken { color: var(--sa-warn) !important; }
 
 .sa-warn { color: var(--sa-warn); }
 .sa-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

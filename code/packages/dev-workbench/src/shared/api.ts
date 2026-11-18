@@ -440,12 +440,18 @@ export interface ProjectInitSourceScan {
   manifestPath: string
   projectId: string
   projectRoot: string
+  /** 清单所在目录（资产目录）；未命中清单时为空串。 */
+  projectDir?: string
   assetsDir: string
+  /** 清单 assets 里第一个存在的资产路径（文件或目录），用于「有项目文档目录」判定。 */
+  docsPath?: string
   codeDir: string
   workspaceDir: string
   hasCode: boolean
   hasWorkspace: boolean
   git: ProjectInitGitState
+  /** 只读预检发现但不足以拦截接入的问题（项目根无法解析、项目根不在工作区内等）。 */
+  warnings?: string[]
 }
 
 export interface ProjectInitInspection {

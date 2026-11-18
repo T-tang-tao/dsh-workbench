@@ -7,6 +7,19 @@ import { useDialogFocus } from '../ui.js'
 /** 宿主级插件配置：资产工作区与 Python 解释器。 */
 export interface WorkbenchConfig { workspaceRoot: string; pythonExecutable: string }
 
+/** 路径回显与写入前归一化：去首尾空白，把重复分隔符收敛成单个；UNC 前缀原样保留。
+ *  只动分隔符，不改盘符、大小写与目录层级，也不做存在性校验（存在性由工作区读取报出）。
+ *  理由：历史手工编辑或外部写入会在配置里留下 `D:\\Code\\...`，解析虽然可用，
+ *  回显与再次保存时会把转义形态带下去。 */
+export function normalizeWorkspaceRoot(value: string): string {
+  const text = value.trim()
+  if (!text) return ''
+  const collapse = (segment: string) => segment.replace(/[\\/]{2,}/g, run => (run.includes('\\') ? '\\' : '/'))
+  const unc = text.startsWith('\\\\') || text.startsWith('//')
+  if (unc) return `${text.slice(0, 2)}${collapse(text.slice(2).replace(/^[\\/]+/, ''))}`
+  return collapse(text)
+}
+
 /** FB-20261031-034：解释器改动后先探测可执行性，返回空串表示可以保存。
  *  值没改动时不重复探测，避免每次保存都多跑一次宿主解析。 */
 export async function interpreterProblem(next: string, saved: string, probe?: (command: string) => Promise<string>): Promise<string> {
@@ -27,12 +40,13 @@ export async function commitConnection(args: {
   try {
     const problem = await interpreterProblem(args.pythonExecutable, args.form.getSnapshot().value?.pythonExecutable || '', args.probe)
     if (problem) return { kind: 'error', message: problem }
+    const workspaceRoot = normalizeWorkspaceRoot(args.workspaceRoot)
     const accepted = await args.form.mutate([
-      { op: 'set', path: ['workspaceRoot'], value: args.workspaceRoot.trim() },
+      { op: 'set', path: ['workspaceRoot'], value: workspaceRoot },
       { op: 'set', path: ['pythonExecutable'], value: args.pythonExecutable.trim() },
     ], args.revision)
     if (accepted) {
-      args.onSaved?.(args.workspaceRoot.trim())
+      args.onSaved?.(workspaceRoot)
       return { kind: 'success', message: '连接设置已保存。' }
     }
     return { kind: 'warning', message: '保存未生效，设置已刷新，请重新确认后保存。' }
@@ -56,19 +70,21 @@ export function ConnectionSettings({ form, resolvedRoot, onSaved, probe, confirm
   // 服务端渲染也使用同一份配置快照。
   const state = useSyncExternalStore(listener => form.subscribe(listener), () => form.getSnapshot(), () => form.getSnapshot())
   const fieldId = useId()
-  const [workspaceRoot, setRoot] = useState(state.value?.workspaceRoot ?? '')
+  const [workspaceRoot, setRoot] = useState(() => normalizeWorkspaceRoot(state.value?.workspaceRoot ?? ''))
   const [pythonExecutable, setPython] = useState(state.value?.pythonExecutable ?? 'python')
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error' | 'warning'; message: string }>()
   const [saving, setSaving] = useState(false)
   useEffect(() => {
-    if (state.value) { setRoot(state.value.workspaceRoot); setPython(state.value.pythonExecutable) }
+    if (state.value) { setRoot(normalizeWorkspaceRoot(state.value.workspaceRoot)); setPython(state.value.pythonExecutable) }
   }, [state.value])
-  const dirty = !!state.value && (workspaceRoot.trim() !== state.value.workspaceRoot || pythonExecutable.trim() !== state.value.pythonExecutable)
+  const currentRoot = normalizeWorkspaceRoot(workspaceRoot)
+  const savedRoot = normalizeWorkspaceRoot(state.value?.workspaceRoot ?? '')
+  const dirty = !!state.value && (currentRoot !== savedRoot || pythonExecutable.trim() !== state.value.pythonExecutable)
   const editable = state.status === 'ready' && state.writable && !saving
-  const canSave = editable && (dirty || confirmMode) && !!workspaceRoot.trim() && !!pythonExecutable.trim()
+  const canSave = editable && (dirty || confirmMode) && !!currentRoot && !!pythonExecutable.trim()
   function reset(): void {
     if (!state.value) return
-    setRoot(state.value.workspaceRoot); setPython(state.value.pythonExecutable); setFeedback(undefined)
+    setRoot(normalizeWorkspaceRoot(state.value.workspaceRoot)); setPython(state.value.pythonExecutable); setFeedback(undefined)
   }
   async function save(): Promise<void> {
     if (!canSave) return
@@ -96,7 +112,7 @@ export function ConnectionSettings({ form, resolvedRoot, onSaved, probe, confirm
     </div>
     <footer className="twb-settings-footer">
       <span className={`twb-save-state ${dirty ? 'twb-dirty' : ''}`} role="status">{state.status === 'loading' ? '正在读取设置…' : state.status === 'unavailable' ? '连接设置暂不可用' : saving ? '正在保存…' : dirty ? '有未保存的修改' : !state.writable ? '当前设置不可修改' : '设置已同步'}</span>
-      <div><button type="button" disabled={!editable || !dirty} title={!editable ? '当前设置不可修改或正在保存。' : !dirty ? '没有需要还原的修改。' : undefined} onClick={reset}>还原修改</button><button type="submit" className="twb-primary" disabled={!canSave} title={!editable ? (state.writable ? '正在读取或保存设置，稍后再试。' : '当前设置不可修改。') : !dirty && !confirmMode ? '没有需要保存的修改。' : !workspaceRoot.trim() ? '先填写项目数据目录。' : !pythonExecutable.trim() ? '先填写 Python 解释器。' : undefined}>{saving ? '保存中…' : '保存设置'}</button></div>
+      <div><button type="button" disabled={!editable || !dirty} title={!editable ? '当前设置不可修改或正在保存。' : !dirty ? '没有需要还原的修改。' : undefined} onClick={reset}>还原修改</button><button type="submit" className="twb-primary" disabled={!canSave} title={!editable ? (state.writable ? '正在读取或保存设置，稍后再试。' : '当前设置不可修改。') : !dirty && !confirmMode ? '没有需要保存的修改。' : !currentRoot ? '先填写项目数据目录。' : !pythonExecutable.trim() ? '先填写 Python 解释器。' : undefined}>{saving ? '保存中…' : '保存设置'}</button></div>
     </footer>
     {feedback && <p className={`twb-settings-feedback twb-${feedback.kind}`} role={feedback.kind === 'error' ? 'alert' : 'status'}>{feedback.message}</p>}
   </form>

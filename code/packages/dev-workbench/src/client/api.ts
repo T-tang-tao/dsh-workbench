@@ -110,6 +110,20 @@ const errorPatterns: { pattern: RegExp; text: (match: RegExpMatchArray) => strin
   { pattern: /Initialization status does not exist[^\n]*/i, text: () => '初始化会话状态不存在，可能已被取消或从未创建；请重新发起新建项目。' },
   { pattern: /is already open[^\n]*/i, text: () => '工作台状态存储已被占用；刷新页面可恢复。' },
   { pattern: /command "([^"]+)" was not found on PATH/i, text: match => `找不到可执行命令「${match[1]}」：请到页头「项目配置」把 Python 解释器改成已安装的解释器（例如 python，或解释器的完整路径）后重试。` },
+  { pattern: /(\w+) cannot be the workspace root: (.+)$/i, text: match => {
+    const labels: Record<string, string> = { sourcePath: '所选目录', path: '所选目录', localCodePath: '本地代码目录' }
+    const where = labels[match[1]] || `「${match[1]}」`
+    return `${where}就是项目数据目录本身：只有当它是自托管项目（目录里有 TEST_PROJECT.yaml，且 project.root 指向上一级）时才能直接接入。请改选含 TEST_PROJECT.yaml 的项目目录，或到「项目配置 → 连接设置」换一个项目数据目录。`
+  } },
+  { pattern: /(\w+) must stay within the configured workspace: ([^()\n]+?)(?:\s*\(workspace: ([^)]*)\))?$/i, text: match => {
+    const labels: Record<string, string> = { sourcePath: '所选目录', path: '所选目录', localCodePath: '本地代码目录', projectRoot: '项目根', assetsDir: '资产目录' }
+    const where = labels[match[1]] || `「${match[1]}」`
+    const root = match[3]?.trim()
+    const hint = match[1] === 'sourcePath' || match[1] === 'path' || match[1] === 'localCodePath'
+      ? '请改选项目数据目录里含 TEST_PROJECT.yaml 的项目目录，或到「项目配置 → 连接设置」调整项目数据目录。'
+      : '请在「项目配置 → 连接设置」调整项目数据目录，或把路径改到它里面。'
+    return `${where}必须位于项目数据目录内：${match[2].trim()}${root ? `（项目数据目录：${root}）` : ''}。${hint}`
+  } },
   { pattern: /(manifest|archive) identity mismatch[^\n]*/i, text: () => '运行记录与产物清单不一致（identity mismatch），本次证据无法核对；请重新运行该用例，并确认环境在运行期间未被改动。' },
 ]
 /** Runtime 会在错误前置内部域前缀（如 `subprocess-local:`），对用户没有意义。 */

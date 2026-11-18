@@ -20,8 +20,13 @@ export async function projectFingerprint(config: RuntimeConfig, projectId: strin
   const workspace = resolve(config.workspaceRoot)
   const registry = await document(join(workspace, 'DEV_WORKSPACE.yaml'))
   const registered = object(registry.data.projects)[projectId]
-  const mapping = typeof registered === 'string' ? registered : object(registered).path
-  if (typeof mapping !== 'string' || !mapping.trim() || object(registered).enabled === false) throw new Error(`Workspace does not register project ${projectId}`)
+  const entry = typeof registered === 'string' ? { path: registered } : object(registered)
+  // 历史清单把自托管项目的登记写成裸 `.`：YAML 1.1（本文件就用 1.1 读）把它解析成数字 NaN，
+  // YAML 1.2 解析成 null，两种都不是字符串。这里按工作区根兼容读取，写入侧早已归一化成 `./`。
+  // 键缺失或空串仍判「未登记」。
+  const legacyBareDot = entry.path === null || (typeof entry.path === 'number' && Number.isNaN(entry.path))
+  const mapping = typeof entry.path === 'string' ? entry.path : legacyBareDot ? '.' : ''
+  if (!mapping.trim() || object(registered).enabled === false) throw new Error(`Workspace does not register project ${projectId}`)
   const registeredPath = resolve(workspace, mapping)
   const project = await realpath(registeredPath.endsWith('TEST_PROJECT.yaml') ? dirname(registeredPath) : registeredPath)
   const manifest = await document(join(project, 'TEST_PROJECT.yaml'))

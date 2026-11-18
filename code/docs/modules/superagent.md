@@ -383,6 +383,8 @@ domain 版本保持 1：新增 `reviews`、`effects` 表，`tickets.activeStepId
 5. 通过 `AgentDelivery` 发送冻结消息：`messageId = MessageId('sa:assignment:' + assignmentId)`，`source = {kind:'dsh-workbench-superagent', form:'assignment', ticketId, assignmentId}`，`sessionPersistence` 去重（重复派发不产生第二条消息）。
 6. Ticket `ASSIGNED → IN_PROGRESS`，Assignment `RUNNING`；用户可直接在 Worker 会话发消息接管，记 `agent/inbox/claimed`、状态不变，最终仍需 Report。
 
+**启动期历史会话工作区修复（2026-11-17）**：历史 Worker 会话可能早于「Host 传 workspaceId」的版本创建，启动时补一次工作区成员关系；修复失败必须收敛，不在每次启动重复尝试。`sessions` 表记录可选字段 `workspaceRepair`（`{at, reason}`，domain 版本不变）：写入后启动修复直接跳过该会话，不再调 `workspaceRegistry.create`/`attachSession`；失败（如项目目录已删除、`realpath` 报 `ENOENT`）时写该标记（`reason` 为不含堆栈的可读原因）并给该 Ticket 记一条 `session.workspace-unavailable` 事件，同一 Session 不重复记录事件与日志。`SessionView` 透出 `workspaceRepair`，任务详情的会话列表在会话号后显示「工作区不可用」并以 `title` 给出原因；不把失效会话伪装成可用，也不因此阻断该 Ticket 的其它操作。修复成功不改写既有字段，不新建 Session、不改 Assignment 状态。
+
 ### 6.3 Worker 汇报
 
 Worker 必须调用 `dsh_superagent_report`：
@@ -690,11 +692,9 @@ open(projectId, ticketId) -> void
 
 ## 12. 构建与安装
 
-- `code/` 内只有一个包 `packages/dev-workbench`，一套 `tsconfig.host.json` / `tsconfig.client.json`；`.typert-protocol` 共用。SuperAgent 源码是该包内的 `src/superagent/` 业务模块。
-- `scripts/build.mjs`、`tools/pack-plugin.mjs`、`tools/check-client.mjs`、`tools/check-package.mjs`、`vitest.config.ts` 均为单 target 单链，不再循环处理两个包；同一条 `cordis.patch.yml` 同时承载插件配置和全部 preset。
+- `code/` 内只有一个包 `packages/dev-workbench`，一套 `tsconfig.host.json` / `tsconfig.client.json`；`.typert-protocol` 共用，SuperAgent 源码是该包内的 `src/superagent/` 业务模块；`scripts/build.mjs`、`tools/pack-plugin.mjs`、`tools/check-client.mjs`、`tools/check-package.mjs`、`vitest.config.ts` 均为单 target 单链，不再循环处理两个包；同一条 `cordis.patch.yml` 同时承载插件配置和全部 preset。
 - `check-package.mjs` 只有一套规则：单包校验 7 个 agent preset（4 个 Workbench + 3 个 SuperAgent）及 1 个插件配置条目、11 skills、runtime 齐全，并校验合入后的 `lib/host.js`、`lib/client.js`、`lib/typert.remote-client.js`、`cordis.patch.yml` 与 exports 完整。
-- 只产出一个 `dsh-dev-workbench.tgz`；test Profile 只安装这一个包，无安装/升级顺序。
-- 升级时安装前移除旧 `dsh-workbench-superagent` 包，避免旧面板/旧账本残留；单插件安装只需这一个 `dsh-dev-workbench` 包。
+- 只产出一个 `dsh-dev-workbench.tgz`；test Profile 只安装这一个包，无安装/升级顺序；升级时安装前移除旧 `dsh-workbench-superagent` 包，避免旧面板/旧账本残留。
 - 不安装 desktop。
 
 ## 13. 失败与降级

@@ -79,7 +79,7 @@ describe('Agent 控制 Ticket 状态', () => {
     for (const agent of AGENT_SEEDS) await store.putAgent(agent)
     cancelCalls = []
     const runtime = {
-      attachExisting: async () => false,
+      attachExisting: async () => ({ ok: true, reason: '' }),
       ensureSession: async (options: { sessionId: string }) => ({ id: options.sessionId }),
       prompt: async () => undefined,
       cancel: async (sessionId: string) => { cancelCalls.push(sessionId) },
