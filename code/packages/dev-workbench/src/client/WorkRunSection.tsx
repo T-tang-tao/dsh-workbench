@@ -175,7 +175,24 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
                     {logViews[run.runId] && <small>{logViews[run.runId].done ? '日志已读取完毕' : '日志仍可能追加'}</small>}
                   </div>
                   {logErrors[run.runId] && <p className="twb-tone-amber" role="alert">日志读取失败：{logErrors[run.runId]}</p>}
-                  {logViews[run.runId] && <pre className="twb-work-run-log-content">{logViews[run.runId].text || '当前没有日志内容。'}</pre>}
+                  {logViews[run.runId] && <>
+                    <div className="twb-work-run-log-filters">
+                      <input aria-label="搜索日志内容" placeholder="搜索日志关键字…" value={logQueries[run.runId] ?? ''} onChange={event => setLogQueries(current => ({ ...current, [run.runId]: event.target.value }))} />
+                      <label><input type="checkbox" checked={logErrorOnly.includes(run.runId)} onChange={event => setLogErrorOnly(current => event.target.checked ? [...current, run.runId] : current.filter(id => id !== run.runId))} />只看错误行</label>
+                    </div>
+                    {(() => {
+                      const query = (logQueries[run.runId] ?? '').trim().toLocaleLowerCase()
+                      const errorOnly = logErrorOnly.includes(run.runId)
+                      const lines = logViews[run.runId].text.split(/\\r?\\n/)
+                      const matches = lines.map((line, index) => ({ line, index })).filter(item =>
+                        (!query || item.line.toLocaleLowerCase().includes(query)) &&
+                        (!errorOnly || /error|fail|exception|traceback|fatal|错误|失败|异常/i.test(item.line)))
+                      return <>
+                        <p className="twb-work-run-log-count">显示 {matches.length} / {lines.length} 行</p>
+                        <pre className="twb-work-run-log-content">{matches.length ? matches.map(item => <span key={item.index} className="twb-work-run-log-line"><i>{item.index + 1}</i>{item.line || ' '}{'\\n'}</span>) : '没有符合条件的日志行。'}</pre>
+                      </>
+                    })()}
+                  </>}
                   {logViews[run.runId] && !logViews[run.runId].done && <button type="button" className="twb-work-run-log-more" disabled={logLoadingRunId === run.runId} onClick={() => void loadLogs(run)}>{logLoadingRunId === run.runId ? '正在读取…' : '继续读取后续日志'}</button>}
                 </>}
               </section>
