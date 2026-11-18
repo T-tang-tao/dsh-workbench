@@ -57,7 +57,7 @@
 
 ## 当前开发主线
 
-当前状态：DC-P1-001..003、DC-P2-001..005、DC-P3-001..004 已通过 PR #4..#15 合并到 `dev`。本轮 DC-P3-003 由 [PR #15](https://github.com/T-tang-tao/dsh-workbench/pull/15) 合并，Merge Commit：`235b1973578e674082894b4bde9e116151ad4b47`。所有新增测试源码均未执行，等待用户本机统一验证。当前推进 DC-P3-005（Plan / Step 持久化、CAS Remote API 与 Work 详情 UI），开发分支为 `work/DC-P3-005-plan-step-persistence-ui`；完成后再进入 P4 执行接入。
+当前状态：DC-P1-001..003、DC-P2-001..005、DC-P3-001..004 已通过 PR #4..#15 合并到 `dev`。本轮 DC-P3-003 由 [PR #15](https://github.com/T-tang-tao/dsh-workbench/pull/15) 合并，Merge Commit：`235b1973578e674082894b4bde9e116151ad4b47`。所有新增测试源码均未执行，等待用户本机统一验证。当前推进 DC-P3-005（Plan / Step 持久化、CAS Remote API 与 Work 详情 UI），[Draft PR #16](https://github.com/T-tang-tao/dsh-workbench/pull/16) 已创建；完成后再进入 P4 执行接入。
 
 ## 状态维护要求
 
