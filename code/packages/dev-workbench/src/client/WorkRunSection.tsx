@@ -55,6 +55,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
   const [refreshing, setRefreshing] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [actionErrors, setActionErrors] = useState<Record<string, string>>({})
+  const [contextNotices, setContextNotices] = useState<Record<string, string>>({})
   const [busyRunId, setBusyRunId] = useState('')
   const [cancelTarget, setCancelTarget] = useState<Run | null>(null)
   const [cancelReason, setCancelReason] = useState('用户从 Work 执行详情发起取消')
@@ -100,7 +101,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
         reason: '用户确认继续使用清单中标记为 stale 的上下文快照',
       }))
       setRuns(current => current.map(item => item.runId === updated.runId ? updated : item))
-      setActionErrors(current => ({ ...current, [run.runId]: '上下文快照已确认。为避免自动重放未知执行请求，请从原执行入口使用相同幂等键重新提交该 Run。' }))
+      setContextNotices(current => ({ ...current, [run.runId]: '上下文快照已确认。请从原执行入口使用相同幂等键重新提交该 Run；系统不会自动重放执行请求。' }))
     } catch (error) {
       setActionErrors(current => ({ ...current, [run.runId]: errorText(error) }))
     } finally { setBusyRunId('') }
@@ -196,6 +197,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
                 {run.effectivePass !== undefined && <Badge tone={run.effectivePass ? 'green' : 'red'}>有效测试{run.effectivePass ? '通过' : '未通过'}</Badge>}
               </div>
               {actionErrors[run.runId] && <div className="twb-alert" role="alert"><strong>操作未完成</strong><span>{actionErrors[run.runId]}</span></div>}
+              {contextNotices[run.runId] && <p className="twb-work-run-context-notice" role="status">{contextNotices[run.runId]}</p>}
               {run.errorSummary && <div className="twb-work-run-error"><AlertCircle size={15} /><div><strong>错误摘要</strong><p>{redactLogText(run.errorSummary)}</p></div></div>}
               <dl className="twb-work-run-meta">
                 <div><dt>Run ID</dt><dd><code>{run.runId}</code></dd></div>
