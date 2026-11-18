@@ -47,7 +47,7 @@ export function isPlanDecisionCurrent(
 }
 
 export function assertPlanDecisionCurrent(
-  plan: Pick<Plan, 'planId' | 'version' | 'revision'>,
+  plan: Pick<Plan, 'workId' | 'planId' | 'version' | 'revision'>,
   decision: PlanDecision | undefined,
   decisionType: PlanDecision['decisionType'],
   expectedPolicyRevision: number,
