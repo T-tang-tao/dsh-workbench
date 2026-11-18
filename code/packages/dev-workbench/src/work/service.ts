@@ -204,7 +204,7 @@ export class WorkService {
           const summary = (previous.errorSummary ?? '').toLowerCase()
           const failureKind = previous.status === 'timed_out' ? 'timeout'
             : /invalid runtime result|invalid.*json|schema validation|malformed report/.test(summary) ? 'invalid_output'
-            : /environment|python executable|interpreter|environment.*missing/.test(summary) ? 'environment_error'
+            : /environment|python executable|interpreter|environment.*missing|环境|解释器/.test(summary) ? 'environment_error'
             : 'transient_error'
           if (!retryStep.retryPolicy.retryOn.includes(failureKind)) {
             throw new WorkServiceError('WORK_RUN_RETRY_POLICY_BLOCKED', 'Step retry policy does not allow retry for failure kind: ' + failureKind)
