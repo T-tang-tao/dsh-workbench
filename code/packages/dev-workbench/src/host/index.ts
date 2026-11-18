@@ -632,12 +632,28 @@ export class TestWorkbench extends TypertRemoteService {
       const port = internalRegistry.require<SuperagentExecutionPort>('superagent-execution')
       const before = port.ticketDetail(input.ticketId)
       if (!before) throw new Error('SuperAgent Ticket not found: ' + input.ticketId)
-      if (before.ticket.status !== 'READY') throw new Error('SuperAgent Ticket must be READY before Work starts an Agent Run')
       const created = await this.workService!.createRun({
         workId: input.workId, stepId: input.stepId, expectedWorkRevision: input.expectedWorkRevision,
         idempotencyKey: input.idempotencyKey, executorType: 'agent', ticketId: input.ticketId,
       }, callerSessionId() ?? 'user')
-      if (created.replayed && created.run.status !== 'queued') return created.run
+      if (created.replayed && created.run.status !== 'queued') {
+        return await this.syncSuperagentRun(created.run, before)
+      }
+      if (created.replayed && before.ticket.status !== 'READY') {
+        return await this.syncSuperagentRun(created.run, before)
+      }
+      if (!created.replayed && before.ticket.status !== 'READY') {
+        const work = await this.workService!.get(input.workId)
+        if (work) {
+          await this.workService!.updateRun({
+            workId: input.workId, runId: created.run.runId,
+            expectedWorkRevision: work.revision, expectedRevision: created.run.revision,
+            status: 'rejected', errorSummary: 'Ticket 当前状态为 ' + before.ticket.status,
+            reason: 'SuperAgent Ticket 未处于 READY，拒绝启动 Agent Run',
+          }, callerSessionId() ?? 'user')
+        }
+        throw new Error('SuperAgent Ticket must be READY before Work starts an Agent Run')
+      }
       try {
         const snapshot = await port.startTicket(input.ticketId)
         return await this.syncSuperagentRun(created.run, snapshot)
