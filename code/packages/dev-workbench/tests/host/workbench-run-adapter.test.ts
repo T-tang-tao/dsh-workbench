@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest'
+import { TestWorkbench } from '../../src/host/index.ts'
+import { WorkService } from '../../src/work/service.ts'
+import type { WorkRepositoryPort } from '../../src/work/repository.ts'
+import type { WorkRecord, Run } from '../../src/work/model.ts'
+import type { RunView, TaskView } from '../../src/shared/api.ts'
+
+function setupHost() {
+  const records = new Map<string, WorkRecord>()
+  const repository: WorkRepositoryPort = {
+    get: id => records.get(id),
+    all: () => [...records.values()],
+    findByCreationKeyHash: hash => [...records.values()].find(record => record.creationKeyHash === hash),
+    put: async record => { records.set(record.workId, structuredClone(record)) },
+    update: async (id, updater) => {
+      const current = records.get(id)
+      if (!current) throw new Error('missing row')
+      const next = updater(structuredClone(current))
+      records.set(id, structuredClone(next))
+      return next
+    },
+  }
+  const service = new WorkService(repository, undefined, async () => true)
+  return Object.assign(Object.create(TestWorkbench.prototype), {
+    initialization: Promise.resolve(),
+    workService: service,
+  }) as TestWorkbench
+}
+
+const task = (overrides: Partial<TaskView> = {}): TaskView => ({
+  taskId: 'task-python-1', runId: 'python-run-1', workRunId: '00000000-0000-4000-8000-000000000501',
+  projectId: 'project-python', env: 'test', suite: 'smoke', status: 'running',
+  createdAt: '2026-11-18T10:00:00.000Z', startedAt: '2026-11-18T10:01:00.000Z',
+  finishedAt: '', outputDir: 'reports/python-run-1', workspaceRoot: '/workspace',
+  archiveComplete: false, effectivePass: false, message: 'Running', exitCode: null,
+  command: { executable: 'python', argv: [], cwd: '/workspace', display: 'python' },
+  ...overrides,
+})
+
+const report = (overrides: Partial<RunView> = {}): RunView => ({
+  runId: 'python-run-1', projectId: 'project-python', env: 'test', suite: 'smoke',
+  outputDir: 'reports/python-run-1', state: 'passed', archiveComplete: true,
+  effectivePass: true, errors: [], ...overrides,
+})
+
+describe('TestWorkbench Work Run adapter', () => {
+  it('creates an idempotent Work Run, binds Task/Python IDs, and requires the Python report for effective pass', async () => {
+    const host = setupHost()
+    const created = await host.createWork({
+      idempotencyKey: 'python-work-create-01', title: 'Python Test Work', goal: 'Execute a test suite',
+    })
+    const linked = await host.linkWorkProject({
+      workId: created.work.workId, projectId: 'project-python',
+      relationType: 'primary', isPrimary: true, expectedWorkRevision: created.work.revision,
+    })
+    let work = await host.createWorkPlan({
+      workId: linked.workId, expectedWorkRevision: linked.revision,
+      goalSnapshot: 'Run Python test suite', acceptanceCriteria: ['A complete report is archived'],
+    })
+    const planId = work.plans[0].planId
+    work = await host.createWorkStep({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedPlanRevision: work.plans[0].revision, title: 'Run tests',
+      objective: 'Execute smoke suite', order: 1,
+      acceptanceCriteria: ['Python Runtime report is attached'], authorizationProfile: 'standard',
+    })
+    work = await host.transitionWorkPlan({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision, to: 'proposed', reason: 'Submit',
+    })
+    work = await host.transitionWorkPlan({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision, to: 'accepted', reason: 'Accept',
+    })
+    work = await host.transitionWorkPlan({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision, to: 'active', reason: 'Activate',
+    })
+    const step = work.steps[0]
+    work = await host.transitionWorkStep({
+      workId: work.workId, planId, stepId: step.stepId,
+      expectedWorkRevision: work.revision, expectedPlanRevision: work.plans[0].revision,
+      expectedRevision: step.revision, to: 'ready', reason: 'Ready',
+    })
+
+    let currentTask = task({ workRunId: '' })
+    const history = [report()]
+    const manager = {
+      taskForWorkRun: (workRunId: string) => currentTask.workRunId === workRunId ? currentTask : undefined,
+      task: (taskId: string) => {
+        if (taskId !== currentTask.taskId) throw new Error('Task not found')
+        return currentTask
+      },
+    }
+    Object.assign(host, {
+      manager,
+      start: async (request: { workRunId?: string }) => {
+        currentTask = task({ workRunId: request.workRunId, status: 'running' })
+        return currentTask
+      },
+      history: async () => history,
+    })
+
+    const startRequest = {
+      workId: work.workId, stepId: step.stepId, expectedWorkRevision: work.revision,
+      idempotencyKey: 'python-run-start-001',
+      testRequest: {
+        projectId: 'project-python', env: 'test', suite: 'smoke', level: 'smoke',
+        selection: 'all' as const, caseIds: [], nodeids: [], report: 'json' as const,
+      },
+    }
+    const started = await host.startWorkTestRun(startRequest)
+    expect(started).toMatchObject({
+      executorType: 'test_engine', status: 'running',
+      taskId: 'task-python-1', pythonRunId: 'python-run-1',
+    })
+    expect(started.evidenceRefs.map(item => item.kind)).toEqual(['log', 'test_result', 'output'])
+    expect(started.effectivePass).toBeUndefined()
+
+    currentTask = task({
+      status: 'completed', finishedAt: '2026-11-18T10:03:00.000Z',
+      archiveComplete: true, effectivePass: true, exitCode: 0, message: 'Completed',
+    })
+    const completed = await host.refreshWorkTestRun(work.workId, started.runId)
+    expect(completed).toMatchObject({ status: 'succeeded', archiveComplete: true, effectivePass: true })
+    expect(completed.evidenceRefs).toHaveLength(3)
+  })
+})
