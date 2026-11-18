@@ -290,14 +290,16 @@ export class WorkService {
         return existing
       }
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + current.revision)
-      this.validateArtifactAssociations(current, request.stepId, request.runId, request.sourceRefs)
+      const associatedRun = request.runId ? current.runs.find(item => item.runId === request.runId) : undefined
+      const stepId = request.stepId ?? associatedRun?.stepId
+      this.validateArtifactAssociations(current, stepId, request.runId, request.sourceRefs)
       if (request.supersedesArtifactId) {
         const previous = current.artifacts.find(item => item.artifactId === request.supersedesArtifactId)
         if (!previous) throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_NOT_FOUND', 'Artifact to supersede was not found')
         if (previous.type !== request.type) throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_TYPE', 'A superseding Artifact must retain the previous Artifact type')
       }
       const at = this.now()
-      const refs = this.artifactSources(current, request.stepId, request.runId, request.sourceRefs)
+      const refs = this.artifactSources(current, stepId, request.runId, request.sourceRefs)
       const version = artifactVersionSchema.parse({
         version: 1, locator: request.locator,
         ...(request.mediaType ? { mediaType: request.mediaType } : {}),
@@ -307,7 +309,7 @@ export class WorkService {
       })
       const artifact = artifactSchema.parse({
         artifactId: randomUUID(), workId: request.workId,
-        ...(request.stepId ? { stepId: request.stepId } : {}),
+        ...(stepId ? { stepId } : {}),
         type: request.type, title: request.title, status: 'generated',
         latestVersion: 1, versions: [version],
         ...(request.supersedesArtifactId ? { supersedesArtifactId: request.supersedesArtifactId } : {}),
