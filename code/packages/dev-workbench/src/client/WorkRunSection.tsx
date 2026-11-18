@@ -264,7 +264,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
                 {run.contextManifest.missingRequired.length > 0 && <p className="twb-tone-red">缺少必需来源：{run.contextManifest.missingRequired.join('、')}</p>}
                 {run.contextManifest.blockedReasons.map((reason, index) => <p className="twb-tone-red" key={index}>{reason}</p>)}
                 {run.contextManifest.warnings.map((warning, index) => <p className="twb-tone-amber" key={index}>{warning}</p>)}
-                {run.contextManifest.staleConfirmedAt && <p className="twb-muted">已由 {run.contextManifest.staleConfirmedBy} 于 {formatTime(run.contextManifest.staleConfirmedAt)} 确认使用此快照。</p>}
+                {run.contextManifest.staleConfirmedAt && <p className="twb-muted">已由 {run.contextManifest.staleConfirmedBy} 于 {formatTime(run.contextManifest.staleConfirmedAt)} 确认使用此快照：{run.contextManifest.staleConfirmationReason}</p>}
                 <ul>{run.contextManifest.items.map(item => <li key={item.itemId}>
                   <div><Badge tone="gray">{item.itemType}</Badge><strong>{item.sourceId}</strong><small>{item.includedReason}</small></div>
                   <div className="twb-work-run-context-meta">
