@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Clock3, Plus, RefreshCw, Search, X } from 'lucid
 import type { Work, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { WorkPlanSection } from './WorkPlanSection.js'
+import { WorkRunSection } from './WorkRunSection.js'
 import { Badge, Empty, Loading, formatTime, type Tone } from './ui.js'
 
 const statusLabels: Record<WorkStatus, string> = {
@@ -354,12 +355,13 @@ function WorkDetail({ api, work, onTransition, onWorkUpdated }: { api: Workbench
     </section>
     {!!work.labels.length && <div className="twb-work-detail-labels"><strong>标签</strong>{work.labels.map(label => <Badge key={label} tone="gray">{label}</Badge>)}</div>}
     <WorkPlanSection api={api} work={work} onWorkUpdated={onWorkUpdated} />
+    <WorkRunSection api={api} work={work} />
     <section className="twb-work-lifecycle">
       <div className="twb-work-lifecycle-heading"><div><h3>状态操作</h3><p>所有状态变更都必须填写原因，并保留版本记录。</p></div><Badge tone={statusTones[work.status]}>{statusLabels[work.status]}</Badge></div>
       {actions.length
         ? <div className="twb-work-transition-actions">{actions.map(next => <button key={next} className={next === 'canceled' || next === 'failed' ? 'twb-danger' : next === 'ready' || next === 'in_progress' ? 'twb-primary' : ''} onClick={() => { setTarget(next); setReason(''); setTransitionError('') }}>{transitionActionLabels[next] || `转为${transitionLabels[next]}`}</button>)}</div>
         : <p className="twb-work-no-actions">{work.status === 'completed' ? '此 Work 已完成，状态不可再次修改。' : work.status === 'canceled' ? '此 Work 已取消，状态不可再次修改。' : '当前状态没有可执行的状态动作。'}</p>}
-      {work.status === 'in_progress' && <p className="twb-work-gate-note">「标记完成」暂不可用：当前尚未接入 Plan / Step / Artifact / Decision 完成门禁，不能仅凭人工点击或 Agent 回复确认完成。</p>}
+      {work.status === 'in_progress' && <p className="twb-work-gate-note">Work 完成状态由服务端根据最新 Plan、Step 验收、Run 证据与 Plan Decision 重新计算；执行成功不代表 Work 已完成。</p>}
       {target && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !saving) setTarget('') }}>
         <form className="twb-work-dialog twb-work-transition-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-work-transition-title" onSubmit={submitTransition} onKeyDown={event => { if (event.key === 'Escape' && !saving) setTarget('') }}>
           <header><div><h2 id="twb-work-transition-title">{transitionActionLabels[target] || `转为${transitionLabels[target]}`}</h2><p>状态变更会写入 Work 历史，不能通过覆盖记录撤销。</p></div><button type="button" aria-label="关闭状态操作" disabled={saving} onClick={() => setTarget('')}><X size={17} /></button></header>
@@ -378,6 +380,6 @@ function WorkDetail({ api, work, onTransition, onWorkUpdated }: { api: Workbench
         <small>{formatTime(entry.changedAt)} · {entry.changedBy} · v{entry.revision}</small>
       </li>)}</ol>
     </section>
-    <div className="twb-work-detail-footnote">Work 状态只由本身生命周期管理，不镜像 Ticket、Session 或测试 Run。完成状态必须通过后续计划与成果门禁。</div>
+    <div className="twb-work-detail-footnote">Work 状态只由本身生命周期管理，不镜像 Ticket、Session 或测试 Run。完成状态由服务端依据 Plan、Step 验收、Run 证据与 Decision 门禁核验。</div>
   </section>
 }

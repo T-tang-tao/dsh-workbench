@@ -1,0 +1,252 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AlertCircle, ChevronDown, ChevronRight, ExternalLink, RefreshCw, XCircle } from 'lucide-react'
+import type { LogView, Run, RunStatus, Work } from '../shared/api.js'
+import { errorText, value, type WorkbenchRemote } from './api.js'
+import { Badge, Empty, Loading, formatTime, type Tone } from './ui.js'
+
+const statusLabels: Record<RunStatus, string> = {
+  queued: '排队中', starting: '准备启动', running: '执行中', succeeded: '执行成功',
+  failed: '执行失败', timed_out: '执行超时', canceled: '已取消', interrupted: '已中断', rejected: '已拒绝',
+}
+const statusTones: Record<RunStatus, Tone> = {
+  queued: 'gray', starting: 'blue', running: 'blue', succeeded: 'green',
+  failed: 'red', timed_out: 'red', canceled: 'gray', interrupted: 'amber', rejected: 'red',
+}
+const executorLabels: Record<Run['executorType'], string> = {
+  agent: 'Agent', tool: 'Tool', test_engine: '自动化测试', workbench_task: 'Workbench Task',
+  python_runtime: 'Python Runtime', command_executor: '命令执行器', external: '外部执行器',
+}
+const evidenceLabels: Record<Run['evidenceRefs'][number]['kind'], string> = {
+  log: '日志', report: '报告', eval: '评估', review: '评审', commit: '代码提交',
+  test_result: '测试结果', output: '输出成果', external_link: '外部链接',
+}
+const sourceLabels: Record<Run['evidenceRefs'][number]['sourceSystem'], string> = {
+  superagent: 'SuperAgent', workbench: 'Workbench', python_runtime: 'Python Runtime', git: 'Git', external: '外部来源',
+}
+const activeStatuses: RunStatus[] = ['queued', 'starting', 'running']
+
+export function runStatusLabel(status: RunStatus): string { return statusLabels[status] }
+export function runExecutorLabel(executor: Run['executorType']): string { return executorLabels[executor] }
+export function isRunActive(status: RunStatus): boolean { return activeStatuses.includes(status) }
+
+export function filterLogLines(text: string, query = '', errorOnly = false): { line: string; index: number }[] {
+  const normalized = query.trim().toLocaleLowerCase()
+  return text.split(/\r?\n/).map((line, index) => ({ line, index })).filter(item =>
+    (!normalized || item.line.toLocaleLowerCase().includes(normalized)) &&
+    (!errorOnly || /error|fail|exception|traceback|fatal|错误|失败|异常/i.test(item.line)))
+}
+
+export function redactLogText(text: string): string {
+  return text
+    .replace(/(authorization\s*[:=]\s*bearer\s+)[^\s,;]+/gi, '$1[REDACTED]')
+    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret)\s*[:=]\s*)["']?[^"'\s,;]+/gi, '$1[REDACTED]')
+    .replace(/\beyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\b/g, '[REDACTED_JWT]')
+}
+
+export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work }) {
+  const [runs, setRuns] = useState<Run[]>(work.runs ?? [])
+  const hasSnapshot = useRef(work.runs !== undefined)
+  const [logViews, setLogViews] = useState<Record<string, LogView>>({})
+  const [logLoadingRunId, setLogLoadingRunId] = useState('')
+  const [logErrors, setLogErrors] = useState<Record<string, string>>({})
+  const [logQueries, setLogQueries] = useState<Record<string, string>>({})
+  const [logErrorOnly, setLogErrorOnly] = useState<string[]>([])
+  const [loading, setLoading] = useState(work.runs === undefined)
+  const [refreshing, setRefreshing] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [actionErrors, setActionErrors] = useState<Record<string, string>>({})
+  const [busyRunId, setBusyRunId] = useState('')
+  const [cancelTarget, setCancelTarget] = useState<Run | null>(null)
+  const [cancelReason, setCancelReason] = useState('用户从 Work 执行详情发起取消')
+  const [cancelError, setCancelError] = useState('')
+  const [selectedStepId, setSelectedStepId] = useState('')
+  const [expandedRunIds, setExpandedRunIds] = useState<string[]>(() => work.runs?.[0] ? [work.runs[0].runId] : [])
+
+  const loadRuns = useCallback(async (silent = false) => {
+    if (silent) setRefreshing(true)
+    else if (!hasSnapshot.current) setLoading(true)
+    setLoadError('')
+    try {
+      const result = await value(api.listWorkRuns(work.workId))
+      setRuns(result)
+      hasSnapshot.current = true
+      setExpandedRunIds(current => current.length ? current : result[0] ? [result[0].runId] : [])
+    } catch (error) {
+      setLoadError(errorText(error))
+    } finally {
+      setLoading(false)
+      setRefreshing(false)
+    }
+  }, [api, work.workId])
+
+  useEffect(() => { void loadRuns() }, [loadRuns, work.revision])
+
+  const visibleRuns = useMemo(() => runs
+    .filter(run => !selectedStepId || run.stepId === selectedStepId)
+    .slice()
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), [runs, selectedStepId])
+
+  const refreshRun = async (run: Run) => {
+    if (busyRunId) return
+    setBusyRunId(run.runId)
+    setActionErrors(current => ({ ...current, [run.runId]: '' }))
+    try {
+      const updated = await value(api.refreshWorkRun(work.workId, run.runId))
+      setRuns(current => current.map(item => item.runId === updated.runId ? updated : item))
+    } catch (error) {
+      setActionErrors(current => ({ ...current, [run.runId]: errorText(error) }))
+    } finally { setBusyRunId('') }
+  }
+
+  const cancelRun = async () => {
+    if (!cancelTarget || busyRunId || !cancelReason.trim()) return
+    const run = cancelTarget
+    setBusyRunId(run.runId)
+    setCancelError('')
+    setActionErrors(current => ({ ...current, [run.runId]: '' }))
+    try {
+      const updated = await value(api.cancelWorkRun(work.workId, run.runId, cancelReason.trim()))
+      setRuns(current => current.map(item => item.runId === updated.runId ? updated : item))
+      setCancelTarget(null)
+    } catch (error) {
+      setCancelError(errorText(error))
+    } finally { setBusyRunId('') }
+  }
+
+  const toggleExpanded = (runId: string) => setExpandedRunIds(current =>
+    current.includes(runId) ? current.filter(id => id !== runId) : [...current, runId])
+
+  const loadLogs = async (run: Run, reset = false) => {
+    if (!run.taskId || logLoadingRunId) return
+    const cursor = reset ? 0 : logViews[run.runId]?.nextCursor ?? 0
+    setLogLoadingRunId(run.runId)
+    setLogErrors(current => ({ ...current, [run.runId]: '' }))
+    try {
+      const page = await value(api.logs(run.taskId, cursor))
+      setLogViews(current => {
+        const previous = reset ? '' : current[run.runId]?.text ?? ''
+        return { ...current, [run.runId]: { ...page, text: previous + page.text } }
+      })
+    } catch (error) {
+      setLogErrors(current => ({ ...current, [run.runId]: errorText(error) }))
+    } finally { setLogLoadingRunId('') }
+  }
+
+  return <section className="twb-work-runs" aria-label="Work 执行历史">
+    <div className="twb-work-runs-heading">
+      <div><h3>执行历史</h3><p>每次尝试独立留档；执行器完成不等于 Step 已验收。</p></div>
+      <div className="twb-work-runs-toolbar">
+        <label>按步骤筛选
+          <select aria-label="按步骤筛选执行记录" value={selectedStepId} onChange={event => setSelectedStepId(event.target.value)}>
+            <option value="">全部步骤</option>
+            {(work.steps ?? []).map(step => <option key={step.stepId} value={step.stepId}>{step.order}. {step.title}</option>)}
+          </select>
+        </label>
+        <button type="button" disabled={refreshing} onClick={() => void loadRuns(true)}><RefreshCw size={13} className={refreshing ? 'twb-spin' : ''} />刷新</button>
+      </div>
+    </div>
+    {loadError && <div className="twb-alert" role="status"><strong>执行历史刷新失败</strong><span>{loadError}</span><button type="button" onClick={() => void loadRuns(true)}>重试</button></div>}
+    {loading ? <Loading label="正在读取执行历史…" /> : !visibleRuns.length
+      ? loadError && !hasSnapshot.current ? null
+        : <Empty title={selectedStepId ? '此步骤暂无执行记录' : '尚无执行记录'}><p>{selectedStepId ? '清除步骤筛选以查看 Work 的其他执行记录。' : 'Agent 或测试引擎启动后，每次执行尝试都会出现在这里。'}</p></Empty>
+      : <ol className="twb-work-run-list">
+        {visibleRuns.map(run => {
+          const expanded = expandedRunIds.includes(run.runId)
+          const canRefresh = run.executorType === 'agent' || run.executorType === 'test_engine'
+          const canCancel = isRunActive(run.status) && canRefresh
+          const busy = busyRunId === run.runId
+          const step = (work.steps ?? []).find(item => item.stepId === run.stepId)
+          return <li key={run.runId} className={run.status === 'failed' || run.status === 'timed_out' ? 'is-failed' : ''}>
+            <button type="button" className="twb-work-run-summary" aria-expanded={expanded} onClick={() => toggleExpanded(run.runId)}>
+              <span className="twb-work-run-chevron">{expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</span>
+              <span className="twb-work-run-main">
+                <strong>{step ? step.title : 'Work 级执行'} · 第 {run.attempt} 次尝试</strong>
+                <small>{executorLabels[run.executorType]} · {formatTime(run.startedAt || run.createdAt)}{run.endedAt ? ` — ${formatTime(run.endedAt)}` : ''}</small>
+              </span>
+              <Badge tone={statusTones[run.status]}>{statusLabels[run.status]}</Badge>
+              {run.executorType === 'test_engine' && run.status === 'succeeded' && <Badge tone={run.archiveComplete && run.effectivePass === true ? 'green' : 'amber'}>{run.archiveComplete && run.effectivePass === true ? '测试有效通过' : '测试未确认通过'}</Badge>}
+            </button>
+            {expanded && <div className="twb-work-run-detail">
+              <div className="twb-work-run-actions">
+                {canRefresh && <button type="button" disabled={!!busyRunId} onClick={() => void refreshRun(run)}><RefreshCw size={13} className={busy ? 'twb-spin' : ''} />{busy ? '处理中…' : '同步执行状态'}</button>}
+                {canCancel && <button type="button" className="twb-danger" disabled={!!busyRunId} onClick={() => { setCancelTarget(run); setCancelReason('用户从 Work 执行详情发起取消'); setCancelError('') }}><XCircle size={13} />取消执行</button>}
+                <Badge tone={run.archiveComplete ? 'green' : 'amber'}>归档{run.archiveComplete ? '完整' : '未完整'}</Badge>
+                {run.effectivePass !== undefined && <Badge tone={run.effectivePass ? 'green' : 'red'}>有效测试{run.effectivePass ? '通过' : '未通过'}</Badge>}
+              </div>
+              {actionErrors[run.runId] && <div className="twb-alert" role="alert"><strong>操作未完成</strong><span>{actionErrors[run.runId]}</span></div>}
+              {run.errorSummary && <div className="twb-work-run-error"><AlertCircle size={15} /><div><strong>错误摘要</strong><p>{redactLogText(run.errorSummary)}</p></div></div>}
+              <dl className="twb-work-run-meta">
+                <div><dt>Run ID</dt><dd><code>{run.runId}</code></dd></div>
+                {run.stepId && <div><dt>Step ID</dt><dd><code>{run.stepId}</code></dd></div>}
+                {run.ticketId && <div><dt>Ticket</dt><dd><code>{run.ticketId}</code></dd></div>}
+                {run.assignmentId && <div><dt>Assignment</dt><dd><code>{run.assignmentId}</code></dd></div>}
+                {run.sessionId && <div><dt>Session</dt><dd><code>{run.sessionId}</code></dd></div>}
+                {run.taskId && <div><dt>TaskManager Task</dt><dd><code>{run.taskId}</code></dd></div>}
+                {run.pythonRunId && <div><dt>Python Run</dt><dd><code>{run.pythonRunId}</code></dd></div>}
+                {run.exitCode !== undefined && <div><dt>退出码</dt><dd>{run.exitCode}</dd></div>}
+                {run.codeRevision && <div><dt>代码版本</dt><dd><code>{run.codeRevision}</code></dd></div>}
+                {run.environmentFingerprint && <div><dt>环境指纹</dt><dd><code>{run.environmentFingerprint}</code></dd></div>}
+                <div><dt>创建时间</dt><dd>{formatTime(run.createdAt)}</dd></div>
+                <div><dt>更新时间</dt><dd>{formatTime(run.updatedAt)}</dd></div>
+              </dl>
+              {run.retryOfRunId && <p className="twb-work-run-retry">重试来源：<code>{run.retryOfRunId}</code> · {run.retryReason}</p>}
+              {Object.keys(run.metrics).length > 0 && <div className="twb-work-run-metrics"><strong>执行指标</strong>{Object.entries(run.metrics).map(([key, metric]) => <span key={key}>{key}：{String(metric)}</span>)}</div>}
+              <section className="twb-work-run-evidence">
+                <h4>日志引用 <span>{run.logRefs.length}</span></h4>
+                {run.logRefs.length ? <ul>{run.logRefs.map(ref => <li key={ref}><code>{ref}</code><small>来源日志引用</small></li>)}</ul> : <p className="twb-muted">当前 Run 未提供独立日志引用。</p>}
+                {run.executorType === 'test_engine' && run.taskId && <>
+                  <div className="twb-work-run-log-toolbar">
+                    <button type="button" disabled={!!logLoadingRunId} onClick={() => void loadLogs(run, true)}><RefreshCw size={12} className={logLoadingRunId === run.runId ? 'twb-spin' : ''} />{logViews[run.runId] ? '重新读取日志' : '加载 Task 日志'}</button>
+                    {logViews[run.runId] && <small>{logViews[run.runId].done ? '日志已读取完毕' : '日志仍可能追加'}</small>}
+                  </div>
+                  {logErrors[run.runId] && <p className="twb-tone-amber" role="alert">日志读取失败：{logErrors[run.runId]}</p>}
+                  {logViews[run.runId] && <>
+                    <div className="twb-work-run-log-filters">
+                      <input aria-label="搜索日志内容" placeholder="搜索日志关键字…" value={logQueries[run.runId] ?? ''} onChange={event => setLogQueries(current => ({ ...current, [run.runId]: event.target.value }))} />
+                      <label><input type="checkbox" checked={logErrorOnly.includes(run.runId)} onChange={event => setLogErrorOnly(current => event.target.checked ? [...current, run.runId] : current.filter(id => id !== run.runId))} />只看错误行</label>
+                    </div>
+                    {(() => {
+                      const rawLog = redactLogText(logViews[run.runId].text)
+                      const lines = rawLog.split(/\r?\n/)
+                      const matches = filterLogLines(rawLog, logQueries[run.runId] ?? '', logErrorOnly.includes(run.runId))
+                      return <>
+                        <p className="twb-work-run-log-count">显示 {matches.length} / {lines.length} 行</p>
+                        <pre className="twb-work-run-log-content">{matches.length ? matches.map(item => <span key={item.index} className="twb-work-run-log-line"><i>{item.index + 1}</i>{item.line || ' '}{'\n'}</span>) : '没有符合条件的日志行。'}</pre>
+                      </>
+                    })()}
+                  </>}
+                  {logViews[run.runId] && !logViews[run.runId].done && <button type="button" className="twb-work-run-log-more" disabled={!!logLoadingRunId} onClick={() => void loadLogs(run)}>{logLoadingRunId === run.runId ? '正在读取…' : '继续读取后续日志'}</button>}
+                </>}
+              </section>
+              <section className="twb-work-run-evidence">
+                <h4>执行证据 <span>{run.evidenceRefs.length}</span></h4>
+                {run.evidenceRefs.length ? <ul>{run.evidenceRefs.map(item => {
+                  const href = item.kind === 'external_link' && /^https:\/\//i.test(item.locator) ? item.locator : ''
+                  return <li key={item.evidenceId}>
+                    <div><Badge tone="gray">{evidenceLabels[item.kind]}</Badge><strong>{item.title || item.locator}</strong><small>{sourceLabels[item.sourceSystem]} · {formatTime(item.createdAt)}</small></div>
+                    {href ? <a href={href} target="_blank" rel="noreferrer"><ExternalLink size={12} />打开来源</a> : <code>{item.locator}</code>}
+                    {item.checksum && <small>Checksum：{item.checksum}</small>}
+                  </li>
+                })}</ul> : <p className="twb-muted">当前 Run 尚未追加 EvidenceRef。</p>}
+              </section>
+              <section className="twb-work-run-timeline">
+                <h4>状态时间线 <span>{run.statusHistory.length}</span></h4>
+                {run.statusHistory.length ? <ol>{[...run.statusHistory].reverse().map(event => <li key={event.eventId}>
+                  <div><Badge tone={statusTones[event.to]}>{statusLabels[event.to]}</Badge><small>{formatTime(event.changedAt)} · {event.changedBy}</small></div>
+                  <p>{event.reason}</p>
+                </li>)}</ol> : <p className="twb-muted">尚无状态变更事件。</p>}
+              </section>
+            </div>}
+          </li>
+        })}
+      </ol>}
+    {cancelTarget && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busyRunId) setCancelTarget(null) }}>
+      <form className="twb-work-dialog twb-work-transition-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-work-run-cancel-title" onSubmit={event => { event.preventDefault(); void cancelRun() }}>
+        <header><div><h2 id="twb-work-run-cancel-title">取消执行</h2><p>Run {cancelTarget.runId} · 取消请求会提交给执行器，最终状态以刷新后的记录为准。</p></div><button type="button" disabled={!!busyRunId} onClick={() => setCancelTarget(null)}>关闭</button></header>
+        <label className="twb-work-form-field"><span>取消原因 <i>必填</i></span><textarea required minLength={1} maxLength={1000} rows={4} autoFocus value={cancelReason} disabled={!!busyRunId} onChange={event => setCancelReason(event.target.value)} /></label>
+        {cancelError && <div className="twb-alert" role="alert"><strong>取消请求失败</strong><span>{cancelError}</span></div>}
+        <footer><button type="button" disabled={!!busyRunId} onClick={() => setCancelTarget(null)}>返回</button><button type="submit" className="twb-primary" disabled={!!busyRunId || !cancelReason.trim()}>{busyRunId ? '正在提交…' : '确认取消执行'}</button></footer>
+      </form>
+    </div>}
+  </section>
+}
