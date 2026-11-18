@@ -150,3 +150,24 @@ it('cancels a queued Work Run before Task hand-off and treats repeated cancellat
   expect(replay.runId).toBe(canceled.runId)
   expect(replay.status).toBe('canceled')
 })
+
+it('projects a TaskManager timeout into a terminal Work Run without a passing result', async () => {
+  const host = setupHost()
+  const created = await host.createWork({ idempotencyKey: 'timeout-work-01', title: 'Timed Work', goal: 'Exercise timeout projection' })
+  const createdRun = await host.createWorkRun({
+    workId: created.work.workId, expectedWorkRevision: created.work.revision,
+    idempotencyKey: 'timeout-run-01', executorType: 'test_engine',
+  })
+  const timedOutTask = task({
+    workRunId: createdRun.run.runId, status: 'timed_out', timedOut: true, timeoutMs: 60000,
+    finishedAt: '2026-11-18T10:02:00.000Z', archiveComplete: false, effectivePass: false,
+    message: 'Timed out after 60000ms', exitCode: null,
+  })
+  Object.assign(host, {
+    manager: { taskForWorkRun: () => timedOutTask },
+    history: async () => [],
+  })
+  const refreshed = await host.refreshWorkTestRun(created.work.workId, createdRun.run.runId)
+  expect(refreshed).toMatchObject({ status: 'timed_out', effectivePass: false, archiveComplete: false })
+  expect(refreshed.endedAt).toBeTruthy()
+})
