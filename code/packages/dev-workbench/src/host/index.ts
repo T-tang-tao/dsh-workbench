@@ -107,6 +107,8 @@ export class TestWorkbench extends TypertRemoteService {
   private issues?:IssuesSettingsManager
   /** 同一项目的同步互斥：并发请求共享同一个 Promise，不重复调用 gh、不重复写台账。 */
   private readonly issueSyncs=new Map<string,Promise<IssuesSyncView>>()
+  /** Work Run hand-offs stay observable so cancellation can wait for a just-starting Task. */
+  private readonly workRunStartTasks=new Map<string,Promise<TaskView>>()
   private readonly queries=new Set<AbortController>()
   private readonly queryCompletions=new Set<Promise<QueryCleanupResult>>()
   private readonly cache=new QueryCache()
@@ -846,7 +848,11 @@ export class TestWorkbench extends TypertRemoteService {
         if (beforeDispatch && beforeDispatch.status !== 'queued') return beforeDispatch
         const step = work.steps.find(item => item.stepId === input.stepId)
         if (!step) throw new Error('Work Step not found: ' + input.stepId)
-        const task = await this.startTask(input.testRequest, created.run.runId, step.timeoutSeconds * 1000)
+        const startPromise = this.startTask(input.testRequest, created.run.runId, step.timeoutSeconds * 1000)
+        this.workRunStartTasks.set(created.run.runId, startPromise)
+        let task:TaskView
+        try { task = await startPromise }
+        finally { if (this.workRunStartTasks.get(created.run.runId) === startPromise) this.workRunStartTasks.delete(created.run.runId) }
         const afterDispatch = await this.workService!.getRun(input.workId, created.run.runId)
         if (afterDispatch?.status === 'canceled') {
           const stopped = await this.manager!.stop(task.taskId)
@@ -892,7 +898,14 @@ export class TestWorkbench extends TypertRemoteService {
       if(!run)throw new Error('Run not found: '+runId)
       if(['succeeded','failed','timed_out','canceled','interrupted','rejected'].includes(run.status))return run
       if(run.executorType==='test_engine'){
-        const task=run.taskId?this.manager!.task(run.taskId):this.manager!.taskForWorkRun(run.runId)
+        let task=run.taskId?this.manager!.task(run.taskId):this.manager!.taskForWorkRun(run.runId)
+        if(!task){
+          const pendingStart=this.workRunStartTasks.get(run.runId)
+          if(pendingStart){
+            try{await pendingStart}catch{/* TaskManager may persist a failed hand-off before rejecting. */}
+            task=this.manager!.taskForWorkRun(run.runId)
+          }
+        }
         if(!task){
           if(run.status==='queued'){
             const work=await this.workService!.get(workId)
