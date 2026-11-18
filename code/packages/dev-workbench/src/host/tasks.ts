@@ -45,7 +45,7 @@ export class TaskManager {
   }
   private async recover():Promise<void> {
     for(const old of this.store.entries()) if(activeStates.has(old.status)) {
-      await this.store.put({...old,status:old.timedOut?'interrupted':old.cancelRequested?'cancelled':'interrupted',finishedAt:new Date().toISOString(),effectivePass:false,message:old.timedOut?'Host restarted while cleaning up a timed-out process; execution was interrupted. Existing evidence remains available in history.':'Host restarted; execution was interrupted. Existing evidence remains available in history.'})
+      await this.store.put({...old,status:'interrupted',finishedAt:new Date().toISOString(),effectivePass:false,message:old.timedOut?'Host restarted before timed-out process cleanup could be confirmed; execution was interrupted. Existing evidence remains available in history.':old.cancelRequested?'Host restarted before cancellation cleanup could be confirmed; execution was interrupted. Existing evidence remains available in history.':'Host restarted; execution was interrupted. Existing evidence remains available in history.'})
     }
   }
   taskForWorkRun(workRunId:string):TaskView|undefined {
