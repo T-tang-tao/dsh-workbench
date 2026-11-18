@@ -97,6 +97,13 @@ describe('TestWorkbench Work Run adapter', () => {
       manager,
       snapshot: () => ({ workspaceRoot: '/workspace', pythonExecutable: 'python', runtimeRoot: '/runtime' }),
       query: async (action: string) => action === 'project' ? { environments: [{ id: 'test' }] } : history,
+      projectContext: async ({ projectId }: { projectId: string }) => ({
+        projectId, access: { decision: 'allowed', scope: 'workspace_registered_project' },
+        assembledAt: '2026-11-18T10:00:00.000Z',
+        project: { project: { id: projectId, name: 'Python Project' }, cases: [], revision: 'project-rev-1' },
+        documentIndex: { projectId, roots: [], documents: [], errors: [], warnings: [] },
+        documents: [],
+      }),
       startTask: async (_request: unknown, workRunId?: string) => {
         launches++
         currentTask = task({ workRunId, status: 'running' })
@@ -119,6 +126,7 @@ describe('TestWorkbench Work Run adapter', () => {
       taskId: 'task-python-1', pythonRunId: 'python-run-1',
     })
     expect(started.evidenceRefs.map(item => item.kind)).toEqual(['log', 'test_result', 'output'])
+    expect(started.contextManifest).toMatchObject({ state: 'ready', workId: work.workId, stepId: step.stepId, runId: started.runId })
     expect(started.effectivePass).toBeUndefined()
     const replayed = await host.startWorkTestRun(startRequest)
     expect(replayed.runId).toBe(started.runId)
