@@ -74,6 +74,35 @@ describe('SuperAgent Run adapter', () => {
     expect(blocked.targetStatus).toBe('rejected')
   })
 
+  it('uses a terminal Session result when Assignment persistence is still catching up', () => {
+    const projected = projectSuperagentRun(run(), snapshot({
+      assignments: [{
+        assignmentId: 'assignment-1', status: 'RUNNING', currentSessionId: 'session-1',
+      }],
+      sessions: [{
+        sessionId: 'session-1', assignmentId: 'assignment-1', status: 'FAILED',
+        startedAt: '2026-11-18T10:01:00.000Z', endedAt: '2026-11-18T10:02:00.000Z',
+        error: 'Agent process exited',
+      }],
+    }))
+    expect(projected.targetStatus).toBe('failed')
+    expect(projected.errorSummary).toBe('Agent process exited')
+  })
+
+  it('does not attach evidence belonging to an earlier Assignment', () => {
+    const projected = projectSuperagentRun(run(), snapshot({
+      assignments: [
+        { assignmentId: 'assignment-old', status: 'ENDED', endReason: 'FAILED' },
+        { assignmentId: 'assignment-1', status: 'RUNNING', currentSessionId: 'session-1' },
+      ],
+      reports: [
+        { reportId: 'report-old', assignmentId: 'assignment-old', sessionId: 'session-old', state: 'failed', createdAt: '2026-11-18T09:00:00.000Z' },
+        { reportId: 'report-current', assignmentId: 'assignment-1', sessionId: 'session-1', state: 'progress', createdAt: '2026-11-18T10:01:00.000Z' },
+      ],
+    }))
+    expect(projected.evidence.map(item => item.sourceId)).toEqual(['report-current'])
+  })
+
   it('projects Report, Eval and Review references without copying their content', () => {
     const projected = projectSuperagentRun(run(), snapshot({
       reports: [{ reportId: 'report-1', assignmentId: 'assignment-1', sessionId: 'session-1', state: 'ready', createdAt: '2026-11-18T10:03:00.000Z' }],
