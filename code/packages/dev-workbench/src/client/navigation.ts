@@ -2,10 +2,10 @@ import { Bot, Boxes, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, Flas
 import type { LucideIcon } from 'lucide-react'
 
 /** 侧栏一级工作领域，按「整体 → 专业流程」排序：驾驶舱 → 需求 → 方案 → 测试 → 交付。 */
-export type DomainId = 'cockpit' | 'requirements' | 'plan' | 'testing' | 'delivery' | 'config' | 'agents'
+export type DomainId = 'cockpit' | 'work-center' | 'requirements' | 'plan' | 'testing' | 'delivery' | 'config' | 'agents'
 /** 域内子页。 */
 export type SectionId =
-  | 'cockpit' | 'projects'
+  | 'cockpit' | 'work-center' | 'projects'
   | 'overview' | 'assets' | 'work'
   | 'docs' | 'requirements' | 'feedback' | 'files'
   | 'analysis' | 'cases' | 'automation' | 'execution' | 'defects'
@@ -44,6 +44,17 @@ const cockpit: DomainDefinition = {
     { id: 'overview', label: '产品生命线', description: '产品走到哪一步、卡在哪、下一步做什么。', hidden: true },
     { id: 'assets', label: '共同资产', description: '项目积累了什么、彼此怎么关联、关联哪里断了。', hidden: true },
     { id: 'work', label: '工作任务', description: '从任意工作入口发起任务，查看进行中的任务与最近执行记录。', hidden: true },
+  ],
+  sidebar: true,
+}
+const workCenter: DomainDefinition = {
+  id: 'work-center',
+  key: 'dev-workbench-work-center',
+  label: '工作中心',
+  description: '跨项目创建、查找和管理 Work；工作不要求先关联项目。',
+  icon: ListTodo,
+  sections: [
+    { id: 'work-center', label: '全部工作', description: '查看和创建独立 Work，进入详情了解目标与当前状态。' },
   ],
   sidebar: true,
 }
@@ -124,13 +135,14 @@ const domainList: readonly DomainDefinition[] = [
   },
 ]
 /** 域顺序：同时是侧栏位次与面板注册顺序。 */
-export const domains: readonly DomainDefinition[] = [cockpit, ...domainList]
+export const domains: readonly DomainDefinition[] = [cockpit, workCenter, ...domainList]
 /** 侧栏入口（项目配置与 Agent 执行记录不占位次，入口在页头动作区）。 */
 export const sidebarDomains: readonly DomainDefinition[] = domains.filter(domain => domain.sidebar)
 
 /** 子页图标。 */
 export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = {
   cockpit: LayoutDashboard,
+  'work-center': ListTodo,
   projects: FolderKanban,
   overview: Route,
   assets: Boxes,
@@ -158,7 +170,7 @@ export function sectionDefinition(section: SectionId): SectionDefinition {
 /** 需要测试环境的子页。 */
 export function needsEnvironment(section: SectionId): boolean { return section === 'analysis' || section === 'cases' || section === 'automation' || section === 'execution' || section === 'defects' }
 /** 不绑定单项目上下文的页面：驾驶舱总览、项目总览、配置与执行记录。 */
-export function isWorkspaceWide(section: SectionId): boolean { return section === 'cockpit' || section === 'projects' || section === 'config' || section === 'agents' }
+export function isWorkspaceWide(section: SectionId): boolean { return section === 'cockpit' || section === 'work-center' || section === 'projects' || section === 'config' || section === 'agents' }
 /** 需要项目上下文的子页（决定页头项目选择器是否出现）。 */
 export function needsProject(section: SectionId): boolean { return !isWorkspaceWide(section) }
 /** 域内第一个子页。 */
