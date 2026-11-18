@@ -458,6 +458,9 @@ export const runSchema = z.object({
   if (terminal && !run.endedAt) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['endedAt'], message: 'Terminal Runs require endedAt' })
   }
+  if (run.archiveComplete && !terminal) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['archiveComplete'], message: 'Run archive can only be complete after a terminal status' })
+  }
   if (run.status === 'running' && !run.startedAt) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['startedAt'], message: 'Running Runs require startedAt' })
   }
@@ -537,7 +540,7 @@ const runTransitions: Record<RunStatus, readonly RunStatus[]> = {
   failed: [],
   timed_out: [],
   canceled: [],
-  interrupted: ['starting', 'canceled'],
+  interrupted: [],
   rejected: [],
 }
 

@@ -261,8 +261,8 @@ export class WorkService {
       }
       if (request.status && request.status !== run.status) {
         next.status = request.status
-        if (request.status === 'running' && !request.startedAt && !run.startedAt) next.startedAt = at
-        if (['succeeded', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'].includes(request.status) && !request.endedAt && !run.endedAt) next.endedAt = at
+        if (request.status === 'running' && !next.startedAt) next.startedAt = at
+        if (['succeeded', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'].includes(request.status) && !next.endedAt) next.endedAt = at
         next.statusHistory = [...(run.statusHistory ?? []), {
           eventId: randomUUID(), from: run.status, to: request.status, reason: request.reason,
           changedBy, changedAt: at, revision: run.revision + 1,
