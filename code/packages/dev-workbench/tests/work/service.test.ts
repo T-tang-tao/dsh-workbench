@@ -550,6 +550,39 @@ describe('WorkService Context Manifest contract', () => {
     })).rejects.toMatchObject({ code: 'WORK_RUN_CONTEXT_MANIFEST_SCOPE' })
   })
 
+  it('requires explicit actor confirmation before a stale manifest can become ready', async () => {
+    const { service } = setup()
+    const { work, stepId } = await setupReadyStep(service)
+    const created = await service.createRun({
+      workId: work.workId, stepId, expectedWorkRevision: work.revision,
+      idempotencyKey: 'context-run-confirm-01', executorType: 'agent',
+    })
+    const base = manifestFor(work.workId, stepId, created.run.runId)
+    const staleManifest = {
+      ...base, staleBehavior: 'confirm' as const, state: 'requires_confirmation' as const,
+      items: [{ ...base.items[0], freshness: 'stale' as const }],
+    }
+    const attached = await service.updateRun({
+      workId: work.workId, runId: created.run.runId,
+      expectedWorkRevision: work.revision + 1, expectedRevision: 1,
+      contextManifest: staleManifest, reason: 'Attach stale context snapshot',
+    })
+    const confirmed = await service.confirmRunContext({
+      workId: work.workId, runId: created.run.runId, contextId: staleManifest.contextId,
+      expectedWorkRevision: work.revision + 2, expectedRevision: attached.revision,
+      reason: 'User confirms stale context',
+    }, 'user-123')
+    expect(confirmed.contextManifest).toMatchObject({
+      contextId: staleManifest.contextId, state: 'ready',
+      staleConfirmedBy: 'user-123', staleConfirmedAt: expect.any(String),
+    })
+    await expect(service.confirmRunContext({
+      workId: work.workId, runId: created.run.runId, contextId: staleManifest.contextId,
+      expectedWorkRevision: work.revision + 3, expectedRevision: confirmed.revision,
+      reason: 'Duplicate confirmation',
+    })).rejects.toMatchObject({ code: 'WORK_RUN_CONTEXT_NOT_CONFIRMABLE' })
+  })
+
   it('rejects attaching a Context Manifest after execution has started', async () => {
     const { service } = setup()
     const { work, stepId } = await setupReadyStep(service)
