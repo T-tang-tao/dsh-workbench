@@ -133,3 +133,20 @@ describe('TestWorkbench Work Run adapter', () => {
     expect(completed.evidenceRefs).toHaveLength(3)
   })
 })
+
+it('cancels a queued Work Run before Task hand-off and treats repeated cancellation as idempotent', async () => {
+  const host = setupHost()
+  const created = await host.createWork({
+    idempotencyKey: 'cancel-queued-work-01', title: 'Cancel queued Work', goal: 'Exercise queued cancellation',
+  })
+  const createdRun = await host.createWorkRun({
+    workId: created.work.workId, expectedWorkRevision: created.work.revision,
+    idempotencyKey: 'cancel-queued-run-01', executorType: 'test_engine',
+  })
+  Object.assign(host, { manager: { taskForWorkRun: () => undefined } })
+  const canceled = await host.cancelWorkRun(created.work.workId, createdRun.run.runId, 'User canceled before dispatch')
+  expect(canceled).toMatchObject({ status: 'canceled', effectivePass: false })
+  const replay = await host.cancelWorkRun(created.work.workId, createdRun.run.runId, 'Repeat cancel')
+  expect(replay.runId).toBe(canceled.runId)
+  expect(replay.status).toBe('canceled')
+})
