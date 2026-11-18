@@ -59,7 +59,7 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
         add('WORK_COMPLETION_STEP_RUN_REQUIRED', 'Succeeded Step must reference its latest accepted successful Run', step.stepId)
         continue
       }
-      if (acceptedRun.executorType === 'test_engine' && (acceptedRun.effectivePass !== true || acceptedRun.archiveComplete !== true)) {
+      if (['test_engine', 'python_runtime'].includes(acceptedRun.executorType) && (acceptedRun.effectivePass !== true || acceptedRun.archiveComplete !== true)) {
         add('WORK_COMPLETION_TEST_EVIDENCE_REQUIRED', 'Test Step requires a complete Python Runtime report with effectivePass=true', step.stepId)
       }
       if (step.expectedArtifacts.length > 0 && acceptedRun.evidenceRefs.filter(item => artifactEvidenceKinds.has(item.kind)).length < step.expectedArtifacts.length) {
@@ -820,7 +820,7 @@ export class WorkService {
       const run = attempts.at(-1)
       if (!run || run.runId !== request.runId) throw new WorkServiceError('WORK_STEP_ACCEPTANCE_STALE_RUN', 'Acceptance must reference the latest Run attempt for this Step')
       if (run.status !== 'succeeded') throw new WorkServiceError('WORK_STEP_ACCEPTANCE_RUN_NOT_SUCCEEDED', 'Only a succeeded Run can be accepted')
-      if (run.executorType === 'test_engine' && (run.archiveComplete !== true || run.effectivePass !== true)) {
+      if (['test_engine', 'python_runtime'].includes(run.executorType) && (run.archiveComplete !== true || run.effectivePass !== true)) {
         throw new WorkServiceError('WORK_STEP_ACCEPTANCE_TEST_NOT_PASSED', 'Test acceptance requires a complete archived Python Runtime report with effectivePass=true')
       }
       if (step.expectedArtifacts.length > 0 && run.evidenceRefs.filter(item => artifactEvidenceKinds.has(item.kind)).length < step.expectedArtifacts.length) {
