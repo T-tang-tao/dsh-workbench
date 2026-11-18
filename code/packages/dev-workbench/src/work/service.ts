@@ -248,14 +248,31 @@ export class WorkService {
       }
       const at = this.now()
       const next: Record<string, unknown> = { ...run, updatedAt: at, revision: run.revision + 1 }
-      for (const key of ['ticketId', 'assignmentId', 'sessionId', 'taskId', 'pythonRunId', 'startedAt', 'endedAt', 'exitCode', 'errorSummary', 'environmentFingerprint', 'codeRevision'] as const) {
+      for (const key of ['ticketId', 'assignmentId', 'sessionId', 'taskId', 'pythonRunId', 'startedAt', 'endedAt', 'environmentFingerprint', 'codeRevision'] as const) {
         if (Object.hasOwn(request, key)) {
-          if (request[key] === null) delete next[key]
-          else next[key] = request[key]
+          const incoming = request[key]
+          const existing = run[key]
+          if (existing && incoming !== existing) throw new WorkServiceError('WORK_RUN_SOURCE_ID_IMMUTABLE', key + ' is immutable once attached to a Run')
+          if (incoming === null) delete next[key]
+          else next[key] = incoming
         }
       }
-      for (const key of ['logRefs', 'metrics', 'archiveComplete'] as const) if (request[key] !== undefined) next[key] = request[key]
+      for (const key of ['exitCode', 'errorSummary'] as const) if (Object.hasOwn(request, key)) {
+        if (request[key] === null) delete next[key]
+        else next[key] = request[key]
+      }
+      if (request.logRefs !== undefined) {
+        const existing = new Set(run.logRefs)
+        if (request.logRefs.some(ref => existing.has(ref))) throw new WorkServiceError('WORK_RUN_LOG_DUPLICATE', 'Run log references are append-only')
+        next.logRefs = [...run.logRefs, ...request.logRefs]
+      }
+      if (request.metrics !== undefined) next.metrics = { ...run.metrics, ...request.metrics }
+      if (request.archiveComplete !== undefined) {
+        if (run.archiveComplete && !request.archiveComplete) throw new WorkServiceError('WORK_RUN_ARCHIVE_IMMUTABLE', 'A completed Run archive cannot be reopened')
+        next.archiveComplete = request.archiveComplete
+      }
       if (Object.hasOwn(request, 'effectivePass')) {
+        if (run.effectivePass === true && request.effectivePass !== true) throw new WorkServiceError('WORK_RUN_RESULT_IMMUTABLE', 'An effective pass cannot be downgraded')
         if (request.effectivePass === null) delete next.effectivePass
         else next.effectivePass = request.effectivePass
       }
