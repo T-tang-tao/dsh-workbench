@@ -794,6 +794,81 @@ export class WorkService {
     return projectLegacyTicketLinks({ ...work, projectLinks: accessibleProjectLinks }, await this.legacyTickets())
   }
 
+  /** Accept a Step only against its latest successful Run and retained evidence. */
+  async acceptStep(input: StepAcceptRequest, changedBy = 'user'): Promise<Work> {
+    return this.serial(async () => {
+      const request = stepAcceptSchema.parse(input)
+      if (changedBy === 'system') throw new WorkServiceError('WORK_STEP_ACCEPTANCE_FORBIDDEN', 'Step acceptance requires an explicit human or trusted reviewer')
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+      const plan = (current.plans ?? []).find(item => item.planId === request.planId)
+      if (!plan) throw new WorkServiceError('WORK_PLAN_NOT_FOUND', 'Plan not found: ' + request.planId)
+      if (plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('WORK_PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+      if (plan.status !== 'active' || current.activePlanId !== plan.planId) throw new WorkServiceError('WORK_PLAN_NOT_ACTIVE', 'Only Steps in the active Plan can be accepted')
+      const step = (current.steps ?? []).find(item => item.stepId === request.stepId && item.planId === plan.planId)
+      if (!step) throw new WorkServiceError('WORK_STEP_NOT_FOUND', 'Step not found: ' + request.stepId)
+      if (step.revision !== request.expectedRevision) throw new WorkServiceError('WORK_STEP_REVISION_CONFLICT', 'Step revision conflict')
+      if (['succeeded', 'skipped', 'canceled'].includes(step.status)) throw new WorkServiceError('WORK_STEP_ALREADY_TERMINAL', 'This Step can no longer be accepted')
+      if (!areStepDependenciesSatisfied(step, (current.steps ?? []).filter(item => item.planId === plan.planId))) {
+        throw new WorkServiceError('WORK_STEP_DEPENDENCIES_UNMET', 'Step dependencies must succeed or be skipped before acceptance')
+      }
+      const attempts = (current.runs ?? []).filter(run => run.stepId === step.stepId).sort((left, right) => left.attempt - right.attempt)
+      const run = attempts.at(-1)
+      if (!run || run.runId !== request.runId) throw new WorkServiceError('WORK_STEP_ACCEPTANCE_STALE_RUN', 'Acceptance must reference the latest Run attempt for this Step')
+      if (run.status !== 'succeeded') throw new WorkServiceError('WORK_STEP_ACCEPTANCE_RUN_NOT_SUCCEEDED', 'Only a succeeded Run can be accepted')
+      if (run.executorType === 'test_engine' && (run.archiveComplete !== true || run.effectivePass !== true)) {
+        throw new WorkServiceError('WORK_STEP_ACCEPTANCE_TEST_NOT_PASSED', 'Test acceptance requires a complete archived Python Runtime report with effectivePass=true')
+      }
+      const kinds = new Set(run.evidenceRefs.map(item => item.kind))
+      if (step.expectedArtifacts.length > 0 && !(['output', 'test_result', 'report', 'review'] as const).some(kind => kinds.has(kind))) {
+        throw new WorkServiceError('WORK_STEP_ACCEPTANCE_ARTIFACT_EVIDENCE_REQUIRED', 'Expected artifacts require at least one output, test result, report or review EvidenceRef')
+      }
+      if (run.executorType === 'agent' && !(['report', 'eval', 'review'] as const).some(kind => kinds.has(kind))) {
+        throw new WorkServiceError('WORK_STEP_ACCEPTANCE_AGENT_EVIDENCE_REQUIRED', 'Agent Run success alone is insufficient; attach report, eval or review evidence')
+      }
+      if (!['agent', 'test_engine'].includes(run.executorType) && run.evidenceRefs.length === 0) {
+        throw new WorkServiceError('WORK_STEP_ACCEPTANCE_EVIDENCE_REQUIRED', 'Step acceptance requires at least one EvidenceRef')
+      }
+      const at = this.now()
+      const accepted = stepSchema.parse({
+        ...step, status: 'succeeded', acceptedRunId: run.runId, acceptedAt: at,
+        acceptedBy: changedBy, acceptanceReason: request.reason,
+        revision: step.revision + 1,
+        statusHistory: [...(step.statusHistory ?? []), {
+          eventId: randomUUID(), from: step.status, to: 'succeeded', reason: request.reason,
+          changedBy, changedAt: at, revision: step.revision + 1,
+        }],
+      })
+      const nextPlan = planSchema.parse({ ...plan, revision: plan.revision + 1 })
+      const updated = await this.repository.update(request.workId, stored => {
+        if (stored.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+        const currentPlan = (stored.plans ?? []).find(item => item.planId === request.planId)
+        if (!currentPlan || currentPlan.revision !== request.expectedPlanRevision) throw new WorkServiceError('WORK_PLAN_REVISION_CONFLICT', 'Work Plan revision conflict')
+        const currentStep = (stored.steps ?? []).find(item => item.stepId === request.stepId)
+        if (!currentStep || currentStep.revision !== request.expectedRevision) throw new WorkServiceError('WORK_STEP_REVISION_CONFLICT', 'Work Step revision conflict')
+        const latestRun = (stored.runs ?? []).filter(item => item.stepId === request.stepId).sort((left, right) => left.attempt - right.attempt).at(-1)
+        if (!latestRun || latestRun.runId !== request.runId || latestRun.status !== 'succeeded') {
+          throw new WorkServiceError('WORK_STEP_ACCEPTANCE_STALE_RUN', 'The accepted Run changed before the Step could be committed')
+        }
+        return workRecordSchema.parse({
+          ...stored,
+          plans: (stored.plans ?? []).map(item => item.planId === plan.planId ? nextPlan : item),
+          steps: (stored.steps ?? []).map(item => item.stepId === step.stepId ? accepted : item),
+          updatedAt: at,
+          revision: stored.revision + 1,
+        })
+      })
+      return publicWork(updated)
+    })
+  }
+
+  async getCompletionGate(workId: string): Promise<WorkCompletionGate> {
+    const work = await this.get(workId)
+    if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
+    return evaluateCompletionGate(work, this.now())
+  }
+
   /** Read-only legacy Plan/Step projection. It reuses the exact Ticket association rules and never persists or mutates either domain. */
   async listLegacyPlans(workId: string): Promise<LegacyPlanProjection[]> {
     const work = await this.get(workId)
@@ -806,7 +881,7 @@ export class WorkService {
   }
 
   /** Transition Work business state with mandatory rationale and an atomic append-only history entry. */
-  async transition(input: WorkTransitionRequest, changedBy = 'user', completionGateSatisfied = false): Promise<Work> {
+  async transition(input: WorkTransitionRequest, changedBy = 'user'): Promise<Work> {
     return this.serial(async () => {
       const request = workTransitionSchema.parse(input)
       const current = this.repository.get(request.workId)
@@ -814,11 +889,14 @@ export class WorkService {
       if (current.revision !== request.expectedRevision) {
         throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedRevision + ', current ' + current.revision)
       }
-      if (request.to === 'completed' && !completionGateSatisfied) {
-        throw new WorkServiceError('WORK_COMPLETION_GATE_REQUIRED', 'Work cannot be completed until the Plan/Step/Artifact/Decision completion gate is satisfied')
+      const currentPublic = publicWork(current)
+      const gate = request.to === 'completed' ? evaluateCompletionGate(currentPublic, this.now()) : undefined
+      if (request.to === 'completed' && !gate?.canComplete) {
+        const detail = gate?.blockers.map(item => item.code + ': ' + item.message).join('; ') ?? 'Completion gate unavailable'
+        throw new WorkServiceError('WORK_COMPLETION_GATE_REQUIRED', detail)
       }
       try {
-        assertWorkTransition(current.status, request.to, completionGateSatisfied)
+        assertWorkTransition(current.status, request.to, gate?.canComplete === true)
       } catch {
         throw new WorkServiceError('WORK_INVALID_TRANSITION', 'Invalid Work state transition: ' + current.status + ' -> ' + request.to)
       }
@@ -827,11 +905,12 @@ export class WorkService {
         if (stored.revision !== request.expectedRevision) {
           throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedRevision + ', current ' + stored.revision)
         }
-        if (request.to === 'completed' && !completionGateSatisfied) {
-          throw new WorkServiceError('WORK_COMPLETION_GATE_REQUIRED', 'Work cannot be completed until the completion gate is satisfied')
+        const storedGate = request.to === 'completed' ? evaluateCompletionGate(publicWork(stored), this.now()) : undefined
+        if (request.to === 'completed' && !storedGate?.canComplete) {
+          throw new WorkServiceError('WORK_COMPLETION_GATE_REQUIRED', storedGate?.blockers.map(item => item.code + ': ' + item.message).join('; ') ?? 'Completion gate unavailable')
         }
         try {
-          assertWorkTransition(stored.status, request.to, completionGateSatisfied)
+          assertWorkTransition(stored.status, request.to, storedGate?.canComplete === true)
         } catch {
           throw new WorkServiceError('WORK_INVALID_TRANSITION', 'Invalid Work state transition: ' + stored.status + ' -> ' + request.to)
         }
