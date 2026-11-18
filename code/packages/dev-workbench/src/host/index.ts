@@ -1137,7 +1137,15 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('confirmWorkRunContext')
   async confirmWorkRunContext(request:RunContextConfirmRequest):Promise<Run>{
-    try{await this.ready();return await this.workService!.confirmRunContext(request,callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+    try {
+      await this.ready()
+      const work = await this.workService!.get(request.workId)
+      const run = await this.workService!.getRun(request.workId, request.runId)
+      if (!work || !run) throw new Error('Work Run not found while confirming Context Manifest')
+      if (run.contextManifest?.contextId !== request.contextId) throw new Error('Context Manifest no longer matches this Run')
+      await this.assertRunContextAccess(work, run)
+      return await this.workService!.confirmRunContext(request, callerSessionId() ?? 'user')
+    } catch(error) { throw errorOf(error) }
   }
   @Remote('appendWorkRunEvidence')
   async appendWorkRunEvidence(request:RunEvidenceAppendRequest):Promise<Run>{
