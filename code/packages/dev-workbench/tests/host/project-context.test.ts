@@ -18,7 +18,6 @@ function fixture(registered = true) {
   })
   const target = Object.assign(Object.create(TestWorkbench.prototype), {
     snapshot: () => ({ ...config }),
-    validateWorkspace: undefined,
     closing: false,
     query,
     workspace: vi.fn(async () => workspace),
