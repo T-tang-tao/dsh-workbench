@@ -726,6 +726,7 @@ export const artifactVersionSchema = z.object({
 export const artifactSchema = z.object({
   artifactId: z.string().uuid(),
   workId: z.string().uuid(),
+  workRevision: z.number().int().positive(),
   stepId: z.string().uuid().optional(),
   type: artifactTypeSchema,
   title: z.string().trim().min(1).max(256),
@@ -904,6 +905,7 @@ export const workSchema = z.object({
   const artifactKeys = new Set<string>()
   for (const [index, artifact] of work.artifacts.entries()) {
     if (artifact.workId !== work.workId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'workId'], message: 'Artifact must belong to its containing Work' })
+    if (artifact.workRevision > work.revision) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'workRevision'], message: 'Artifact Work revision cannot exceed its containing Work revision' })
     if (artifactIds.has(artifact.artifactId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'artifactId'], message: 'Duplicate Artifact ID' })
     if (artifactKeys.has(artifact.idempotencyKey)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'idempotencyKey'], message: 'Artifact idempotency keys must be unique within Work' })
     if (artifact.stepId && !stepIds.has(artifact.stepId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'stepId'], message: 'Artifact Step must belong to the same Work' })
