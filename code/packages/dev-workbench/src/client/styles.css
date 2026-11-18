@@ -1428,3 +1428,19 @@
 .twb-work-run-log-count { margin-top: 7px; color: var(--twb-muted); font-size: 10px; }
 .twb-work-run-log-content .twb-work-run-log-line { display: block; min-height: 1.55em; }
 .twb-work-run-log-content .twb-work-run-log-line i { display: inline-block; width: 38px; margin-right: 9px; color: var(--twb-muted); font-style: normal; text-align: right; user-select: none; }
+
+.twb-work-run-context { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--twb-border); }
+.twb-work-run-context h4 { display: flex; align-items: center; gap: 7px; font-size: 11px; }
+.twb-work-run-context h4 span { color: var(--twb-muted); font-weight: 400; }
+.twb-work-run-context-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.twb-work-run-context-summary small, .twb-work-run-context li small { color: var(--twb-muted); font-size: 10px; }
+.twb-work-run-context > p { margin: 6px 0; font-size: 11px; overflow-wrap: anywhere; }
+.twb-work-run-context ul { display: flex; flex-direction: column; gap: 7px; margin: 8px 0; padding: 0; list-style: none; }
+.twb-work-run-context li { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px 9px; border-radius: 7px; background: var(--twb-soft); font-size: 11px; }
+.twb-work-run-context li > div:first-child { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.twb-work-run-context li strong { overflow-wrap: anywhere; }
+.twb-work-run-context-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.twb-work-run-context li code { overflow-wrap: anywhere; white-space: pre-wrap; color: var(--twb-muted); font-size: 10px; }
+.twb-work-run-context > button { display: inline-flex; align-items: center; gap: 5px; margin-top: 5px; padding: 7px 10px; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-panel); color: var(--twb-ink); font-size: 11px; }
+.twb-work-run-context > button:disabled { opacity: .55; cursor: not-allowed; }
+.twb-work-run-context-notice { margin: 7px 0; padding: 8px 10px; border-radius: 7px; background: var(--twb-soft); color: var(--twb-ink); font-size: 11px; line-height: 1.5; }
