@@ -195,17 +195,20 @@ export class WorkService {
         if (!['failed', 'timed_out', 'interrupted'].includes(previous.status)) throw new WorkServiceError('WORK_RUN_NOT_RETRYABLE', 'Only failed, timed out or interrupted Runs can be retried')
         attempt = previous.attempt + 1
         const retryStep = request.stepId ? (current.steps ?? []).find(item => item.stepId === request.stepId) : undefined
-        if (!retryStep) throw new WorkServiceError('WORK_RUN_RETRY_STEP_REQUIRED', 'Retry requires a Step with an explicit retry policy')
-        if (attempt > retryStep.retryPolicy.maxAttempts) {
-          throw new WorkServiceError('WORK_RUN_MAX_ATTEMPTS_EXCEEDED', 'Step retry policy maxAttempts has been reached')
-        }
-        const summary = (previous.errorSummary ?? '').toLowerCase()
-        const failureKind = previous.status === 'timed_out' ? 'timeout'
-          : /invalid runtime result|invalid.*json|schema validation|malformed report/.test(summary) ? 'invalid_output'
-          : /environment|python executable|interpreter|environment.*missing/.test(summary) ? 'environment_error'
-          : 'transient_error'
-        if (!retryStep.retryPolicy.retryOn.includes(failureKind)) {
-          throw new WorkServiceError('WORK_RUN_RETRY_POLICY_BLOCKED', 'Step retry policy does not allow retry for failure kind: ' + failureKind)
+        // Step-bound Runs obey the Step policy; legacy/unscoped Runs retain the P4-001 retry contract.
+        if (request.stepId && !retryStep) throw new WorkServiceError('WORK_RUN_RETRY_STEP_REQUIRED', 'Retry Step was not found')
+        if (retryStep) {
+          if (attempt > retryStep.retryPolicy.maxAttempts) {
+            throw new WorkServiceError('WORK_RUN_MAX_ATTEMPTS_EXCEEDED', 'Step retry policy maxAttempts has been reached')
+          }
+          const summary = (previous.errorSummary ?? '').toLowerCase()
+          const failureKind = previous.status === 'timed_out' ? 'timeout'
+            : /invalid runtime result|invalid.*json|schema validation|malformed report/.test(summary) ? 'invalid_output'
+            : /environment|python executable|interpreter|environment.*missing/.test(summary) ? 'environment_error'
+            : 'transient_error'
+          if (!retryStep.retryPolicy.retryOn.includes(failureKind)) {
+            throw new WorkServiceError('WORK_RUN_RETRY_POLICY_BLOCKED', 'Step retry policy does not allow retry for failure kind: ' + failureKind)
+          }
         }
       } else if (priorRuns.length > 0) {
         throw new WorkServiceError('WORK_RUN_RETRY_LINK_REQUIRED', 'A subsequent attempt must reference retryOfRunId')
