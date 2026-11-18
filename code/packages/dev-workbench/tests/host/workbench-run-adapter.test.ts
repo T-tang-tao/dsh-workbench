@@ -95,6 +95,8 @@ describe('TestWorkbench Work Run adapter', () => {
     let launches = 0
     Object.assign(host, {
       manager,
+      snapshot: () => ({ workspaceRoot: '/workspace', pythonExecutable: 'python', runtimeRoot: '/runtime' }),
+      query: async (action: string) => action === 'project' ? { environments: [{ id: 'test' }] } : history,
       startTask: async (_request: unknown, workRunId?: string) => {
         launches++
         currentTask = task({ workRunId, status: 'running' })
