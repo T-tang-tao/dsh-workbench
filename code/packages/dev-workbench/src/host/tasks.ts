@@ -74,23 +74,29 @@ export class TaskManager {
     await this.ready
     if(this.closing)throw new Error('Workbench is stopping')
     if(timeoutMs!==undefined&&(!Number.isSafeInteger(timeoutMs)||timeoutMs<1))throw new Error('timeoutMs must be a positive safe integer')
+    const config=structuredClone(configOverride??this.config())
     if(workRunId) {
       const existing=this.store.entries().find(task=>task.workRunId===workRunId)
-      if(existing)return view(existing)
+      if(existing) {
+        const candidate=runCommand(config,request,existing.runId)
+        const sameRequest=existing.projectId===request.projectId&&existing.env===request.env&&existing.suite===request.suite&&existing.workspaceRoot===config.workspaceRoot&&existing.timeoutMs===timeoutMs&&JSON.stringify(existing.command.argv)===JSON.stringify(candidate.argv)&&existing.command.cwd===candidate.cwd
+        if(!sameRequest)throw new Error(`Work Run idempotency conflict: ${workRunId} already belongs to a different Workbench request`)
+        return view(existing)
+      }
     }
     if(this.active)throw new Error(`busy: task ${this.active.taskId} is still active`)
     const taskId=randomUUID();const runId=`run-${new Date().toISOString().replace(/[:.]/g,'-')}-${taskId.slice(0,8)}`
-    const config=structuredClone(configOverride??this.config());runCommand(config,request,runId)
+    runCommand(config,request,runId)
     let resolveStarted!:()=>void;let rejectStarted!:(error:unknown)=>void
     const started=new Promise<void>((resolve,reject)=>{resolveStarted=resolve;rejectStarted=reject})
     let resolvePrepared!:()=>void;let rejectPrepared!:(error:unknown)=>void
     const prepared=new Promise<void>((resolve,reject)=>{resolvePrepared=resolve;rejectPrepared=reject})
     void started.catch(()=>{})
-    const slot:ActiveTask={taskId,workspaceRoot:config.workspaceRoot,projectId:request.projectId,completion:Promise.resolve(),started,resolveStarted,rejectStarted,prepared,resolvePrepared,rejectPrepared,cancelRequested:false}
+    const slot:ActiveTask={taskId,workspaceRoot:config.workspaceRoot,projectId:request.projectId,completion:Promise.resolve(),started,resolveStarted,rejectStarted,prepared,resolvePrepared,rejectPrepared,cancelRequested:false,...(timeoutMs?{timeoutMs}:{})}
     this.active=slot
     const command=runCommand(config,request,runId)
     const logPath=join(config.workspaceRoot,'.dev-workbench','logs',`${taskId}.log`)
-    const task:StoredTask={taskId,runId,projectId:request.projectId,env:request.env,suite:request.suite,status:'starting',createdAt:new Date().toISOString(),finishedAt:'',outputDir:request.output??'',workspaceRoot:config.workspaceRoot,archiveComplete:false,effectivePass:false,message:'Starting',exitCode:null,command,config,logPath,cancelRequested:false,...(sessionId?{sessionId}:{}),...(workRunId?{workRunId}:{})}
+    const task:StoredTask={taskId,runId,projectId:request.projectId,env:request.env,suite:request.suite,status:'starting',createdAt:new Date().toISOString(),finishedAt:'',outputDir:request.output??'',workspaceRoot:config.workspaceRoot,archiveComplete:false,effectivePass:false,message:'Starting',exitCode:null,command,config,logPath,cancelRequested:false,...(sessionId?{sessionId}:{}),...(workRunId?{workRunId}:{}),...(timeoutMs?{timeoutMs}:{})}
     slot.completion=this.launch(task,request,slot)
     // Completion errors are recorded; this observer prevents an abandoned rejection.
     void slot.completion.catch(()=>{})
