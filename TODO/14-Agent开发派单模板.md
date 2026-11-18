@@ -113,3 +113,15 @@ flowchart TD
 > 代码、测试、必要文档和 TODO 状态更新同一个 PR，目标分支 dev。
 > 运行适用的测试与验收，禁止虚报通过。
 > 验证通过后提交 PR；合并后才标记“已合并到 dev”。master 不参与日常集成。
+
+
+---
+
+## 8. DSH-Workbench 方向 C 特别约束
+
+- Work 不等同 SuperAgent Ticket；Ticket 是兼容执行聚合。
+- 不合并 Workbench taskId、Python runId、Assignment 和 DSH Session。
+- 项目资产继续由原有 Python Runtime / 专业领域服务维护权威数据。
+- 单元测试、服务/Host 集成、产品自动化、浏览器 E2E 分开记录结果。
+- 不把 Agent Report、Session SUCCEEDED 或 Task completed 当作 Work completed / test passed。
+- 未完成 P0-002/003 并确认 ADR 前，不做破坏性存储迁移、不开放多 Worker 并发。
