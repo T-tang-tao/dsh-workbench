@@ -779,6 +779,20 @@ export class TestWorkbench extends TypertRemoteService {
       if (!work.projectLinks.some(link => link.projectId === input.testRequest.projectId)) {
         throw new Error('Test project must be linked to this Work before starting a test Run')
       }
+      const config = this.snapshot()
+      runCommand(config, input.testRequest, 'work-run-preflight')
+      const project = await this.query<ProjectView>('project', ['--project', input.testRequest.projectId], new AbortController().signal, config)
+      let originalEnv = input.testRequest.env
+      if (input.testRequest.selection === 'rerun-failed') {
+        const history = await this.query<RunView[]>('history', ['--project', input.testRequest.projectId], new AbortController().signal, config)
+        const previous = history.find(item => item.runId === input.testRequest.rerunFailed)
+        if (!previous) throw new Error('原运行不存在：' + input.testRequest.rerunFailed)
+        originalEnv = previous.env
+        if (originalEnv !== input.testRequest.env) throw new Error('失败重跑必须使用原环境 ' + originalEnv + '，请重新准备重跑。')
+      }
+      if (!project.environments.some(env => env.id === originalEnv)) {
+        throw new Error('原环境已不存在：' + originalEnv + '。请重新创建环境或选择新的测试范围。')
+      }
       const executionRequestHash = createHash('sha256').update(JSON.stringify(input.testRequest)).digest('hex')
       const created = await this.workService!.createRun({
         workId: input.workId, stepId: input.stepId,
