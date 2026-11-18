@@ -44,6 +44,101 @@ const report = (overrides: Partial<RunView> = {}): RunView => ({
 })
 
 describe('TestWorkbench Work Run adapter', () => {
+  it('holds a Run for stale-context confirmation and dispatches only after the same idempotent request is replayed', async () => {
+    const host = setupHost()
+    const created = await host.createWork({
+      idempotencyKey: 'stale-context-work-01', title: 'Stale Context Work', goal: 'Confirm stale context before dispatch',
+    })
+    const linked = await host.linkWorkProject({
+      workId: created.work.workId, projectId: 'project-stale',
+      relationType: 'primary', isPrimary: true, expectedWorkRevision: created.work.revision,
+    })
+    let work = await host.createWorkPlan({
+      workId: linked.workId, expectedWorkRevision: linked.revision,
+      goalSnapshot: 'Use a selected project document', acceptanceCriteria: ['Context is confirmed before execution'],
+    })
+    const planId = work.plans[0].planId
+    work = await host.createWorkStep({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedPlanRevision: work.plans[0].revision, title: 'Run with selected document',
+      objective: 'Verify stale document confirmation', order: 1,
+      acceptanceCriteria: ['Stale source is explicitly confirmed'], authorizationProfile: 'standard',
+      inputRefs: ['document:docs/plan.md'],
+      contextPolicy: { rules: [], staleBehavior: 'confirm' },
+    })
+    work = await host.transitionWorkPlan({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision, to: 'proposed', reason: 'Submit',
+    })
+    work = await host.transitionWorkPlan({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision, to: 'accepted', reason: 'Accept',
+    })
+    work = await host.transitionWorkPlan({
+      workId: work.workId, planId, expectedWorkRevision: work.revision,
+      expectedRevision: work.plans[0].revision, to: 'active', reason: 'Activate',
+    })
+    const step = work.steps[0]
+    work = await host.transitionWorkStep({
+      workId: work.workId, planId, stepId: step.stepId,
+      expectedWorkRevision: work.revision, expectedPlanRevision: work.plans[0].revision,
+      expectedRevision: step.revision, to: 'ready', reason: 'Ready',
+    })
+
+    let currentTask = task({ workRunId: '' })
+    let launches = 0
+    Object.assign(host, {
+      manager: {
+        taskForWorkRun: (workRunId: string) => currentTask.workRunId === workRunId ? currentTask : undefined,
+        task: (taskId: string) => {
+          if (taskId !== currentTask.taskId) throw new Error('Task not found')
+          return currentTask
+        },
+      },
+      snapshot: () => ({ workspaceRoot: '/workspace', pythonExecutable: 'python', runtimeRoot: '/runtime' }),
+      query: async (action: string) => action === 'project' ? { environments: [{ id: 'test', revision: 'env-rev-1' }] } : [report()],
+      projectContext: async ({ projectId }: { projectId: string }) => ({
+        projectId, access: { decision: 'allowed', scope: 'workspace_registered_project' },
+        assembledAt: '2026-11-18T10:00:00.000Z',
+        project: { project: { id: projectId, name: 'Stale Project' }, cases: [], revision: 'project-rev-1' },
+        documentIndex: {
+          projectId, roots: ['docs'], documents: [{ path: 'docs/plan.md', module: 'docs', bytes: 100, mtime: 1 }],
+          errors: [], warnings: [],
+        },
+        documents: [{ path: 'docs/plan.md', title: 'Plan', content: 'changed document', truncated: false, bytes: 50, mtime: 2 }],
+      }),
+      startTask: async (_request: unknown, workRunId?: string) => {
+        launches++
+        currentTask = task({ workRunId, status: 'running' })
+        return currentTask
+      },
+      history: async () => [report()],
+    })
+
+    const startRequest = {
+      workId: work.workId, stepId: step.stepId, expectedWorkRevision: work.revision,
+      idempotencyKey: 'stale-context-test-run-01',
+      testRequest: {
+        projectId: 'project-stale', env: 'test', suite: 'smoke', level: 'smoke',
+        selection: 'all' as const, caseIds: [], nodeids: [], report: 'json' as const,
+      },
+    }
+    const waiting = await host.startWorkTestRun(startRequest)
+    expect(waiting).toMatchObject({ status: 'queued', contextManifest: { state: 'requires_confirmation' } })
+    expect(launches).toBe(0)
+
+    const latestWork = await host.getWork(work.workId)
+    const confirmed = await host.confirmWorkRunContext({
+      workId: work.workId, runId: waiting.runId, contextId: waiting.contextManifest!.contextId,
+      expectedWorkRevision: latestWork!.revision, expectedRevision: waiting.revision,
+      reason: '用户确认继续使用该版本文档',
+    })
+    expect(confirmed.contextManifest).toMatchObject({ state: 'ready', staleConfirmationReason: '用户确认继续使用该版本文档' })
+    const started = await host.startWorkTestRun(startRequest)
+    expect(started).toMatchObject({ status: 'running', taskId: 'task-python-1' })
+    expect(launches).toBe(1)
+  })
+
   it('creates an idempotent Work Run, binds Task/Python IDs, and requires the Python report for effective pass', async () => {
     const host = setupHost()
     const created = await host.createWork({
