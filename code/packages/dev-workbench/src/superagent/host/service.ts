@@ -523,27 +523,36 @@ export class SuperagentService {
 
   async workbenchContext(projectId: string): Promise<WorkbenchContextItem[]> {
     const project = await this.requireProject(projectId)
-    const assets = await this.workbench.assets(project.id)
-    if (!assets) return []
+    const [assets, context] = await Promise.all([
+      this.workbench.assets(project.id),
+      this.workbench.context?.({ projectId: project.id, includeProject: false, includeAssets: false }),
+    ])
+    if (!assets && !context) return []
     const items: WorkbenchContextItem[] = []
-    for (const row of assets.requirements ?? []) {
+    for (const row of assets?.requirements ?? []) {
       items.push({
         kind: 'requirement', id: row.requirementId, title: row.title, moduleId: row.moduleId,
         revision: row.updatedAt, updatedAt: row.updatedAt,
         summary: originSummary('requirement', row.title, row.description ?? ''),
       })
     }
-    for (const row of assets.proposals ?? []) {
+    for (const row of assets?.proposals ?? []) {
       items.push({
         kind: 'proposal', id: row.proposalId, title: row.title, moduleId: row.moduleId,
         revision: row.updatedAt, updatedAt: row.updatedAt,
         summary: originSummary('proposal', row.title, row.description ?? row.plan ?? ''),
       })
     }
-    for (const run of assets.runs ?? []) {
+    for (const document of context?.documentIndex.documents ?? []) {
+      const updatedAt = document.mtime ? new Date(document.mtime * 1000).toISOString() : undefined
       items.push({
-        kind: 'document', id: run.taskId, title: `正式运行 ${run.taskId}`,
-        summary: `archiveComplete=${run.archiveComplete} effectivePass=${run.effectivePass}`,
+        kind: 'document',
+        id: document.path,
+        title: document.title,
+        moduleId: document.module,
+        revision: `${document.mtime}:${document.bytes}`,
+        ...(updatedAt ? { updatedAt } : {}),
+        summary: `项目文档 · ${document.module} · ${document.bytes} bytes`,
       })
     }
     return items
@@ -682,6 +691,23 @@ export class SuperagentService {
       const title = body.split('\n')[0]?.slice(0, 40) || '补充上下文'
       return { title, body, revision: shortHash(body), detail: { kind, id, title, body, fields: [] } }
     }
+    if (kind === 'document') {
+      const context = await this.workbench.context?.({ projectId, includeProject: false, includeAssets: false, documentPaths: [id] })
+      const document = context?.documents.find(item => item.path === id)
+      if (!document) throw new Error(`项目文档 ${id} 不存在或当前不可读取`)
+      const updatedAt = document.mtime ? new Date(document.mtime * 1000).toISOString() : undefined
+      const revision = `${document.mtime}:${document.bytes}`
+      const fields = [
+        { label: '路径', value: document.path },
+        { label: '大小', value: `${document.bytes} bytes` },
+        { label: '内容截断', value: document.truncated ? '是' : '否' },
+      ]
+      return {
+        title: document.title, body: document.content, updatedAt, revision,
+        detail: { kind, id, title: document.title, updatedAt, body: document.content, fields },
+      }
+    }
+    const assets = await this.workbench.assets(projectId)
     if (kind === 'requirement') {
       const row = assets?.requirements?.find(item => item.requirementId === id)
       if (!row) throw new Error(`需求 ${id} 不存在，无法导入`)
