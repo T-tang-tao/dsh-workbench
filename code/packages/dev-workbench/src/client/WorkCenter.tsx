@@ -458,7 +458,7 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
   }
   const saveStepEdit = async (aggregate: PlanAggregate, stepId: string, expectedRevision: number) => {
     const draft = stepEdits[stepId]
-    if (!draft?.title.trim() || !draft.objective.trim() || !draft.acceptance.trim()) return
+    if (!draft?.title.trim() || !draft.objective.trim() || !draft.acceptance.trim() || !draft.authorizationProfile.trim()) return
     setPlanBusy(aggregate.plan.planId)
     setPlanError('')
     try {
@@ -574,7 +574,7 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
         const pendingDecision = aggregate.decisions.find(item => item.status === 'pending' && ['plan_acceptance', 'plan_change'].includes(item.decisionType) && item.planVersion === plan.version && item.targetRevision === plan.revision)
         const approvedChangeDecision = aggregate.decisions.find(item => item.status === 'approved' && item.decisionType === 'plan_change' && item.planVersion === plan.version && item.targetRevision === plan.revision)
         const rejectedDecision = aggregate.decisions.find(item => item.status === 'rejected' && item.decisionType === 'plan_acceptance' && item.planVersion === plan.version && item.targetRevision === plan.revision)
-        const draft = stepDrafts[plan.planId] ?? { title: '', objective: '', acceptance: '', dependsOn: [] }
+        const draft = stepDrafts[plan.planId] ?? { title: '', objective: '', acceptance: '', dependsOn: [], authorizationProfile: '' }
         const planEdit = planEdits[plan.planId] ?? { goal: plan.goalSnapshot, acceptance: plan.acceptanceCriteria.join("\n") }
         return <article className="twb-object" key={plan.planId}>
           <div className="twb-object-heading"><strong>Plan v{plan.version}</strong><div className="twb-flags"><Badge tone={plan.status === 'active' ? 'blue' : plan.status === 'completed' ? 'green' : 'gray'}>{planStatusLabels[plan.status]}</Badge><Badge tone="gray">修订 {plan.revision}</Badge></div></div>
