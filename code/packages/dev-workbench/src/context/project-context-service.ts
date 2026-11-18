@@ -18,7 +18,6 @@ export interface ProjectContextReader {
   /** Throws when the configured workspace changes while the read is in flight. */
   assertCurrent?(): void
   /** Re-checks that this project is still registered and accessible before/after each source read. */
-  assertAccess?(projectId: string, signal: AbortSignal): Promise<void>
 }
 
 const MAX_DOCUMENTS_PER_REQUEST = 20
@@ -64,7 +63,6 @@ export class ProjectContextService {
     const projectView = request.includeProject === false ? undefined : await this.reader.project(projectId, signal)
     signal.throwIfAborted()
     this.reader.assertCurrent?.()
-    if (request.includeProject !== false) await this.reader.assertAccess?.(projectId, signal)
     if (projectView && projectView.project.id !== projectId) throw new Error('项目概况返回了不匹配的 projectId。')
     const project: ProjectContextProject | undefined = projectView ? {
       project: projectView.project,
@@ -77,15 +75,11 @@ export class ProjectContextService {
     const assets = request.includeAssets === false ? undefined : await this.reader.assets(projectId, signal)
     signal.throwIfAborted()
     this.reader.assertCurrent?.()
-    if (request.includeAssets !== false) {
-      await this.reader.assertAccess?.(projectId, signal)
-      if (assets && assets.projectId !== projectId) throw new Error('项目资产返回了不匹配的 projectId。')
-    }
+    if (assets && assets.projectId !== projectId) throw new Error('项目资产返回了不匹配的 projectId。')
 
     const documentIndex = await this.reader.documents(projectId, signal)
     signal.throwIfAborted()
     this.reader.assertCurrent?.()
-    await this.reader.assertAccess?.(projectId, signal)
     if (documentIndex.projectId !== projectId) throw new Error('项目文档索引返回了不匹配的 projectId。')
 
     const availablePaths = new Set(documentIndex.documents.map(item => item.path))
@@ -96,7 +90,6 @@ export class ProjectContextService {
     for (const path of documentPaths) {
       signal.throwIfAborted()
       this.reader.assertCurrent?.()
-      await this.reader.assertAccess?.(projectId, signal)
       const document = await this.reader.document(projectId, path, signal)
       signal.throwIfAborted()
       this.reader.assertCurrent?.()
