@@ -111,7 +111,7 @@ export class WorkbenchAdapter implements WorkbenchPort {
   }
 
   async context(request: ProjectContextRequest): Promise<ProjectContextView> {
-    if (!this.contextCenter) throw new Error('Project Context Service is unavailable')
+    if (!this.contextCenter) return undefined
     return this.contextCenter.context(request)
   }
 
