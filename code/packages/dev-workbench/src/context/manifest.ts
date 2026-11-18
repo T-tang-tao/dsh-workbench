@@ -54,6 +54,7 @@ export const contextManifestSchema = z.object({
   state: z.enum(['ready', 'blocked', 'requires_confirmation']),
   staleConfirmedAt: z.string().min(1).optional(),
   staleConfirmedBy: z.string().trim().min(1).max(256).optional(),
+  staleConfirmationReason: z.string().trim().min(1).max(1000).optional(),
   items: z.array(contextManifestItemSchema).max(500).default([]),
   missingRequired: z.array(z.string().trim().min(1).max(512)).default([]),
   warnings: z.array(z.string().trim().min(1).max(1000)).default([]),
@@ -70,6 +71,9 @@ export const contextManifestSchema = z.object({
   }
   if (manifest.staleConfirmedBy && !manifest.staleConfirmedAt) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['staleConfirmedAt'], message: 'Stale context confirmation requires a timestamp' })
+  }
+  if (manifest.staleConfirmedAt && (!manifest.staleConfirmedBy || !manifest.staleConfirmationReason)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['staleConfirmationReason'], message: 'Stale context confirmation requires an actor and reason' })
   }
   const staleItems = manifest.items.some(item => item.freshness === 'stale')
   if (manifest.state === 'requires_confirmation' && (manifest.staleBehavior !== 'confirm' || !staleItems || manifest.blockedReasons.length > 0 || manifest.missingRequired.length > 0)) {
