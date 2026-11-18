@@ -220,3 +220,13 @@ describe('TestWorkbench Work Remote methods', () => {
   })
 
 })
+
+it('exposes structured completion gate blockers through the Host Remote boundary', async () => {
+  const host = setupHost()
+  const created = await host.createWork({
+    idempotencyKey: 'completion-gate-remote-01', title: 'Gate Remote', goal: 'Expose completion blockers',
+  })
+  const gate = await host.getWorkCompletionGate(created.work.workId)
+  expect(gate.canComplete).toBe(false)
+  expect(gate.blockers.map(item => item.code)).toContain('WORK_COMPLETION_PLAN_REQUIRED')
+})
