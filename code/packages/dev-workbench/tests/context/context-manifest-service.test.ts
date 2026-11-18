@@ -3,6 +3,7 @@ import type { ProjectContextView } from '../../src/shared/api.js'
 import type { LegacySuperagentExecutionSnapshot } from '../../src/shared/ports.js'
 import type { Plan, Run, Step, TestRunStartRequest, Work } from '../../src/work/model.js'
 import { buildContextManifest } from '../../src/context/context-manifest-service.js'
+import { stepContextPolicySchema } from '../../src/context/manifest.js'
 
 const workId = '00000000-0000-4000-8000-000000000001'
 const planId = '00000000-0000-4000-8000-000000000002'
@@ -181,6 +182,46 @@ describe('Context Manifest assembly', () => {
     expect(() => buildContextManifest({
       work: work(), plan: plan(), step: step(), run: { ...run(), workId: '00000000-0000-4000-8000-000000000099' },
     })).toThrow('scope mismatch')
+  })
+
+  it('honors user-selected inclusion for Run evidence and retains metadata in the manifest', () => {
+    const evidenceRun = {
+      ...run(), codeRevision: 'abc123',
+      evidenceRefs: [{
+        evidenceId: '00000000-0000-4000-8000-000000000099',
+        kind: 'report' as const, sourceSystem: 'superagent' as const, sourceId: 'report-1',
+        locator: 'superagent://reports/report-1', createdAt: '2026-11-18T10:00:00.000Z', metadata: {},
+      }],
+    } as Run
+    const recommended = buildContextManifest({
+      work: work(), plan: plan(), step: step(), run: evidenceRun,
+      projectId: 'demo', projectContext: projectContext(), ticketSnapshot: ticketSnapshot(),
+    })
+    expect(recommended.items.find(item => item.itemType === 'document_index')?.metadata).toMatchObject({ documentCount: 1 })
+    expect(recommended.items.some(item => item.itemType === 'run_evidence')).toBe(true)
+
+    const selectedOnly = buildContextManifest({
+      work: work(), plan: plan(),
+      step: step({ contextPolicy: { rules: [{ itemType: 'run_evidence', inclusion: 'user_selected' }], staleBehavior: 'block' } }),
+      run: evidenceRun, projectId: 'demo', projectContext: projectContext(), ticketSnapshot: ticketSnapshot(),
+    })
+    expect(selectedOnly.items.some(item => item.itemType === 'run_evidence')).toBe(false)
+
+    const explicitlySelected = buildContextManifest({
+      work: work(), plan: plan(),
+      step: step({
+        inputRefs: ['document:docs/README.md', 'run_evidence:00000000-0000-4000-8000-000000000099'],
+        contextPolicy: { rules: [{ itemType: 'run_evidence', inclusion: 'user_selected' }], staleBehavior: 'block' },
+      }),
+      run: evidenceRun, projectId: 'demo', projectContext: projectContext(), ticketSnapshot: ticketSnapshot(),
+    })
+    expect(explicitlySelected.items.some(item => item.itemType === 'run_evidence')).toBe(true)
+  })
+
+  it('does not allow context policies to omit mandatory Work, Plan or Step context', () => {
+    expect(stepContextPolicySchema.safeParse({
+      rules: [{ itemType: 'work', inclusion: 'forbidden' }], staleBehavior: 'block',
+    }).success).toBe(false)
   })
 
   it('records test request, selected test cases and environment as Run context sources', () => {
