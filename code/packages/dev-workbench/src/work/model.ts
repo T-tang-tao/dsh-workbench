@@ -202,8 +202,6 @@ export type PlanChangeHistoryEntry = z.infer<typeof planChangeHistoryEntrySchema
 export type Plan = z.infer<typeof planSchema>
 export type PlanCreateRequest = z.infer<typeof planCreateSchema>
 export type PlanTransitionRequest = z.infer<typeof planTransitionSchema>
-export type StepCreateRequest = z.infer<typeof stepCreateSchema>
-export type StepUpdateRequest = z.infer<typeof stepUpdateSchema>
 
 const planTransitions: Record<PlanStatus, readonly PlanStatus[]> = {
   draft: ['proposed', 'rejected'],
@@ -326,6 +324,8 @@ export const stepTransitionSchema = z.object({
 export type StepStatus = z.infer<typeof stepStatusSchema>
 export type StepRetryPolicy = z.infer<typeof stepRetryPolicySchema>
 export type Step = z.infer<typeof stepSchema>
+export type StepCreateRequest = z.infer<typeof stepCreateSchema>
+export type StepUpdateRequest = z.infer<typeof stepUpdateSchema>
 export type StepTransitionRequest = z.infer<typeof stepTransitionSchema>
 
 const stepTransitions: Record<StepStatus, readonly StepStatus[]> = {
