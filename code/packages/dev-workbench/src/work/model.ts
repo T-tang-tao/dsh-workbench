@@ -295,6 +295,7 @@ export const stepCreateSchema = z.object({
   retryPolicy: stepRetryPolicySchema.optional(),
   timeoutSeconds: z.number().int().min(1).max(604800).optional(),
   authorizationProfile: z.string().trim().min(1).max(128),
+  contextPolicy: stepContextPolicySchema.optional(),
 }).strict()
 
 export const stepUpdateSchema = z.object({
