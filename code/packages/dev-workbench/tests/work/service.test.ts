@@ -635,9 +635,14 @@ describe('WorkService Run records and evidence contract', () => {
     expect((await service.createRun(request)).replayed).toBe(true)
 
     let work = await service.get(ready.work.workId)
+    const starting = await service.updateRun({
+      workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
+      expectedRevision: 1, status: 'starting', reason: 'Assignment dispatched',
+    }, 'agent:orchestrator')
+    work = await service.get(ready.work.workId)
     const running = await service.updateRun({
       workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
-      expectedRevision: 1, status: 'running', reason: 'Assignment session started',
+      expectedRevision: starting.revision, status: 'running', reason: 'Assignment session started',
     }, 'agent:orchestrator')
     expect(running.startedAt).toBeTruthy()
     work = await service.get(ready.work.workId)
@@ -647,7 +652,7 @@ describe('WorkService Run records and evidence contract', () => {
       reason: 'Worker failed',
     }, 'agent:orchestrator')
     expect(failed.endedAt).toBeTruthy()
-    expect(failed.statusHistory.map(item => item.to)).toEqual(['queued', 'running', 'failed'])
+    expect(failed.statusHistory.map(item => item.to)).toEqual(['queued', 'starting', 'running', 'failed'])
 
     work = await service.get(ready.work.workId)
     const retry = await service.createRun({
@@ -662,9 +667,14 @@ describe('WorkService Run records and evidence contract', () => {
       pythonRunId: 'python-run-001', executorType: 'python_runtime',
     })
     work = await service.get(ready.work.workId)
+    const retryStarting = await service.updateRun({
+      workId: work!.workId, runId: retry.run.runId, expectedWorkRevision: work!.revision,
+      expectedRevision: 1, status: 'starting', reason: 'Python task created',
+    })
+    work = await service.get(ready.work.workId)
     const retryStarted = await service.updateRun({
       workId: work!.workId, runId: retry.run.runId, expectedWorkRevision: work!.revision,
-      expectedRevision: 1, status: 'running', reason: 'Python runtime started',
+      expectedRevision: retryStarting.revision, status: 'running', reason: 'Python runtime started',
     })
     work = await service.get(ready.work.workId)
     const succeeded = await service.updateRun({
@@ -710,9 +720,21 @@ describe('WorkService Run records and evidence contract', () => {
       taskId: 'task-002', pythonRunId: 'python-run-002',
     })
     const current = await service.get(work.work.workId)
-    const completed = await service.updateRun({
+    const starting = await service.updateRun({
       workId: work.work.workId, runId: created.run.runId,
       expectedWorkRevision: current!.revision, expectedRevision: 1,
+      status: 'starting', reason: 'Workbench Task started',
+    })
+    const runningWork = await service.get(work.work.workId)
+    const running = await service.updateRun({
+      workId: work.work.workId, runId: created.run.runId,
+      expectedWorkRevision: runningWork!.revision, expectedRevision: starting.revision,
+      status: 'running', reason: 'Workbench Task is running',
+    })
+    const completedWork = await service.get(work.work.workId)
+    const completed = await service.updateRun({
+      workId: work.work.workId, runId: created.run.runId,
+      expectedWorkRevision: completedWork!.revision, expectedRevision: running.revision,
       status: 'succeeded', archiveComplete: true, reason: 'Task process exited',
     })
     expect(completed.status).toBe('succeeded')
