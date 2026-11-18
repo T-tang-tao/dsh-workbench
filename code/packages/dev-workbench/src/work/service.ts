@@ -299,7 +299,8 @@ export class WorkService {
         if (previous.type !== request.type) throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_TYPE', 'A superseding Artifact must retain the previous Artifact type')
       }
       const at = this.now()
-      const refs = this.artifactSources(current, stepId, request.runId, request.sourceRefs)
+      const supersededSource: ArtifactSourceRef[] = request.supersedesArtifactId ? [{ sourceType: 'artifact', sourceId: request.supersedesArtifactId, sourceRevision: String(current.artifacts.find(item => item.artifactId === request.supersedesArtifactId)!.revision), locator: `work://${request.workId}/artifacts/${request.supersedesArtifactId}` }] : []
+      const refs = this.artifactSources(current, stepId, request.runId, [...supersededSource, ...request.sourceRefs])
       const version = artifactVersionSchema.parse({
         version: 1, locator: request.locator,
         ...(request.mediaType ? { mediaType: request.mediaType } : {}),
