@@ -93,7 +93,7 @@ describe('Work Run detail UI', () => {
   })
 
   it('does not present a successful process exit as an effective test pass', () => {
-    const passedProcess = run({ status: 'succeeded', endedAt: '2026-11-18T10:01:00.000Z', exitCode: 0, effectivePass: false })
+    const passedProcess = run({ status: 'succeeded', endedAt: '2026-11-18T10:01:00.000Z', exitCode: 0, effectivePass: false, statusHistory: [{ eventId: '00000000-0000-4000-8000-000000000302', from: 'running', to: 'succeeded', reason: '执行器返回成功', changedBy: 'python_runtime', changedAt: '2026-11-18T10:01:00.000Z', revision: 3 }] })
     const html = render(work([passedProcess]))
     expect(html).toContain('执行成功')
     expect(html).toContain('有效测试未通过')
