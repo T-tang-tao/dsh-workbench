@@ -521,7 +521,7 @@ describe('WorkService Run and evidence contract', () => {
       workId: created.work.workId, runId: first.run.runId,
       expectedWorkRevision: 4, expectedRevision: 3,
       evidence: [{
-        evidenceId: randomUUID(),
+        evidenceId: '00000000-0000-4000-8000-000000000001',
         kind: 'test_result',
         sourceSystem: 'python_runtime',
         sourceId: 'python-run-1',
