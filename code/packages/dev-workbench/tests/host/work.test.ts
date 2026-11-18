@@ -202,6 +202,10 @@ describe('TestWorkbench Work Remote methods', () => {
       executorType: 'agent', status: 'running',
       ticketId: legacyTicket.ticketId, assignmentId: 'assignment-agent-1', sessionId: 'session-agent-1',
     })
+    expect(run.contextManifest).toMatchObject({
+      state: 'ready', workId: work.workId, stepId: step.stepId,
+      runId: run.runId, ticketId: legacyTicket.ticketId,
+    })
 
     current = {
       ...running,
