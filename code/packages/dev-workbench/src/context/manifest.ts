@@ -55,7 +55,7 @@ export const contextManifestSchema = z.object({
   staleConfirmedAt: z.string().min(1).optional(),
   staleConfirmedBy: z.string().trim().min(1).max(256).optional(),
   items: z.array(contextManifestItemSchema).max(500).default([]),
-  missingRequired: z.array(z.string().trim().min(1).max(128)).default([]),
+  missingRequired: z.array(z.string().trim().min(1).max(512)).default([]),
   warnings: z.array(z.string().trim().min(1).max(1000)).default([]),
   blockedReasons: z.array(z.string().trim().min(1).max(1000)).default([]),
 }).strict().superRefine((manifest, context) => {
