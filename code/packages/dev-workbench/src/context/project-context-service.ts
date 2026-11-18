@@ -31,7 +31,7 @@ function validateRequest(request: ProjectContextRequest): { projectId: string; d
     if (typeof path !== 'string' || !path.trim()) throw new Error('文档路径不能为空。')
     const value = path.trim()
     if (value.startsWith('/') || value.startsWith('\\') || /^[a-z]:/i.test(value) || value.split(/[\\/]/).includes('..')) {
-      throw new Error(\`不允许读取项目目录之外的文档：\${value}\`)
+      throw new Error('不允许读取项目目录之外的文档：' + value)
     }
     return value
   })
