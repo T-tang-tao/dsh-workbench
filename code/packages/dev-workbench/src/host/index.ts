@@ -744,7 +744,7 @@ export class TestWorkbench extends TypertRemoteService {
       current = updated
       patchPending = false
     }
-    if (patchPending || (projection.archiveComplete && !current.archiveComplete) || (projection.effectivePass === true && current.effectivePass !== true)) {
+    if (patchPending || (projection.archiveComplete && !current.archiveComplete) || (projection.effectivePass === true && current.effectivePass !== true) || (projection.effectivePass === false && current.effectivePass === undefined && ['succeeded', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'].includes(current.status))) {
       const work = await this.workService!.get(current.workId)
       if (!work) throw new Error('Work not found while updating Workbench Run facts')
       current = await this.workService!.updateRun({
@@ -753,6 +753,7 @@ export class TestWorkbench extends TypertRemoteService {
         ...(patchPending ? patch : {}),
         ...(projection.archiveComplete && !current.archiveComplete ? { archiveComplete: true } : {}),
         ...(projection.effectivePass === true && current.effectivePass !== true ? { effectivePass: true } : {}),
+        ...(projection.effectivePass === false && current.effectivePass === undefined && ['succeeded', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'].includes(current.status) ? { effectivePass: false } : {}),
         reason: '补充 Workbench Task / Python Runtime 来源字段',
       }, callerSessionId() ?? 'user')
     }
