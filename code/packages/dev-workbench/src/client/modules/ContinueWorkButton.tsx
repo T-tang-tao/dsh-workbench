@@ -6,6 +6,17 @@ import type { SectionId } from '../navigation.js'
 
 type SourceType = 'requirement' | 'defect' | 'proposal' | 'test_report'
 
+function stableIdempotencyKey(value: string): string {
+  let left = 2166136261
+  let right = 2246822519
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+    left = Math.imul(left ^ code, 16777619)
+    right = Math.imul(right ^ code, 3266489917)
+  }
+  return `continue-work:${(left >>> 0).toString(36)}${(right >>> 0).toString(36)}`
+}
+
 export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourceRevision, title, description, goal, navigate, notify }: {
   api: WorkbenchRemote
   projectId: string
@@ -34,7 +45,7 @@ export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourc
     }
     try {
       const result = await value(api.createWork({
-        idempotencyKey: `continue-work:${projectId}:${sourceType}:${sourceId}:${sourceRevision || 'unversioned'}`,
+        idempotencyKey: stableIdempotencyKey(`${projectId}:${sourceType}:${sourceId}:${sourceRevision || 'unversioned'}`),
         title: title.trim().slice(0, 200) || `继续处理${sourceType}`,
         goal: goal.trim().slice(0, 5000) || `基于来源资产 ${sourceId} 继续推进工作`,
         description: description.slice(0, 10000),
