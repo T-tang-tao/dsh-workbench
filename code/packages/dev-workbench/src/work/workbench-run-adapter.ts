@@ -12,6 +12,7 @@ export interface WorkbenchRunProjection {
   errorSummary?: string
   archiveComplete: boolean
   effectivePass?: boolean
+  metrics: Record<string, string | number | boolean>
   evidence: {
     evidenceId: string
     kind: 'log' | 'test_result' | 'output'
@@ -31,6 +32,7 @@ export function projectWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunVie
   else if (['running', 'cancelling', 'cleanup-failed'].includes(task.status)) targetStatus = 'running'
   else if (task.status === 'completed') targetStatus = 'succeeded'
   else if (task.status === 'failed') targetStatus = 'failed'
+  else if (task.status === 'timed_out') targetStatus = 'timed_out'
   else if (task.status === 'cancelled') targetStatus = 'canceled'
   else if (task.status === 'interrupted' || task.status === 'orphaned') targetStatus = 'interrupted'
 
@@ -44,7 +46,8 @@ export function projectWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunVie
     && pythonRun.effectivePass === true
   const errors = pythonRun?.errors ?? []
   const rawErrorSummary = errors.length > 0 ? errors.join('\n')
-    : ['failed', 'interrupted', 'orphaned', 'cleanup-failed'].includes(task.status) ? task.message : undefined
+    : pythonRun && pythonRun.state !== 'passed' ? 'Python Runtime state: ' + pythonRun.state
+    : ['failed', 'timed_out', 'interrupted', 'orphaned', 'cleanup-failed'].includes(task.status) ? task.message : undefined
   const errorSummary = rawErrorSummary?.slice(0, 5000)
   const createdAt = task.finishedAt || task.createdAt
   const existing = new Set(run.evidenceRefs.map(item => item.kind + ':' + item.sourceId))
@@ -84,12 +87,18 @@ export function projectWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunVie
     pythonRunId: task.runId,
     ...(task.startedAt || (['running', 'cancelling', 'cleanup-failed', 'completed'].includes(task.status) ? task.createdAt : undefined)
       ? { startedAt: task.startedAt ?? task.createdAt } : {}),
-    ...(task.finishedAt && ['completed', 'failed', 'cancelled', 'interrupted', 'orphaned'].includes(task.status)
+    ...(task.finishedAt && ['completed', 'failed', 'timed_out', 'cancelled', 'interrupted', 'orphaned'].includes(task.status)
       ? { endedAt: task.finishedAt } : {}),
     ...(task.exitCode !== null ? { exitCode: task.exitCode } : {}),
     ...(errorSummary ? { errorSummary } : {}),
     archiveComplete,
     ...(effectivePass ? { effectivePass: true } : task.status === 'completed' ? { effectivePass: false } : {}),
+    metrics: {
+      projectId: task.projectId, environment: task.env, suite: task.suite, taskStatus: task.status,
+      ...(task.timeoutMs ? { timeoutMs: task.timeoutMs } : {}),
+      ...(task.timedOut ? { timedOut: true } : {}),
+      ...(pythonRun ? { pythonState: pythonRun.state } : {}),
+    },
     evidence,
   }
 }

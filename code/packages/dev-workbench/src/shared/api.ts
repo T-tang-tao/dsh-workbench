@@ -60,6 +60,9 @@ export interface TaskView {
   status: string; createdAt: string; startedAt?: string; finishedAt: string; outputDir: string
   /** Work Run that owns this Task, when launched through the Work execution adapter. */
   workRunId?: string
+  /** Host-enforced deadline outcome; remains durable through cleanup/recovery. */
+  timedOut?: boolean
+  timeoutMs?: number
   workspaceRoot: string; archiveComplete: boolean; effectivePass: boolean
   message: string; exitCode: number | null; command: CommandView
   /** 发起该任务的 DSH 会话；页面手动发起的运行没有归属，缺省即无入口。 */

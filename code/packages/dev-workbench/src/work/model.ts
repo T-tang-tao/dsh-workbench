@@ -523,7 +523,13 @@ export const agentRunStartSchema = z.object({
   ticketId: z.string().trim().min(1).max(256),
   expectedWorkRevision: z.number().int().positive(),
   idempotencyKey: z.string().trim().min(8).max(200),
-}).strict()
+  retryOfRunId: z.string().uuid().optional(),
+  retryReason: z.string().trim().min(1).max(1000).optional(),
+  retryMode: z.enum(['new-session', 'reassign', 'resume']).optional(),
+}).strict().superRefine((request, context) => {
+  if (request.retryOfRunId && !request.retryReason) context.addIssue({ code: z.ZodIssueCode.custom, path: ['retryReason'], message: 'Retry requires an explicit reason' })
+  if (!request.retryOfRunId && (request.retryReason || request.retryMode)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['retryMode'], message: 'Retry options require retryOfRunId' })
+})
 
 export type AgentRunStartRequest = z.infer<typeof agentRunStartSchema>
 
@@ -532,6 +538,8 @@ export const testRunStartSchema = z.object({
   stepId: z.string().uuid(),
   expectedWorkRevision: z.number().int().positive(),
   idempotencyKey: z.string().trim().min(8).max(200),
+  retryOfRunId: z.string().uuid().optional(),
+  retryReason: z.string().trim().min(1).max(1000).optional(),
   testRequest: z.object({
     projectId: z.string().trim().min(1).max(256),
     env: z.string().trim().min(1).max(256),
@@ -546,7 +554,10 @@ export const testRunStartSchema = z.object({
     rerunFailed: z.string().max(256).optional(),
     planId: z.string().max(256).optional(),
   }).strict(),
-}).strict()
+}).strict().superRefine((request, context) => {
+  if (request.retryOfRunId && !request.retryReason) context.addIssue({ code: z.ZodIssueCode.custom, path: ['retryReason'], message: 'Retry requires an explicit reason' })
+  if (!request.retryOfRunId && request.retryReason) context.addIssue({ code: z.ZodIssueCode.custom, path: ['retryReason'], message: 'retryReason requires retryOfRunId' })
+})
 
 export type TestRunStartRequest = z.infer<typeof testRunStartSchema>
 

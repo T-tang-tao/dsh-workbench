@@ -31,7 +31,7 @@ const input = (overrides: Partial<WorkCreateRequest> = {}): WorkCreateRequest =>
 })
 
 
-async function setupReadyStep(service: WorkService) {
+async function setupReadyStep(service: WorkService, retryPolicy?: { maxAttempts: number; retryOn: ('transient_error' | 'timeout' | 'invalid_output' | 'environment_error')[] }) {
   const created = await service.create(input())
   let work = await service.createPlan({
     workId: created.work.workId, expectedWorkRevision: created.work.revision,
@@ -43,6 +43,7 @@ async function setupReadyStep(service: WorkService) {
     expectedPlanRevision: work.plans[0].revision, title: 'Execute',
     objective: 'Run the assigned execution attempt', order: 1,
     acceptanceCriteria: ['An execution record exists'], authorizationProfile: 'standard',
+    ...(retryPolicy ? { retryPolicy } : {}),
   })
   work = await service.transitionPlan({
     workId: work.workId, planId, expectedWorkRevision: work.revision,
@@ -619,10 +620,95 @@ describe('WorkService Run and evidence contract', () => {
 })
 
 
+it('blocks timeout retries unless retryOn allows them and maxAttempts remains', async () => {
+  const { service } = setup()
+  const ready = await setupReadyStep(service, { maxAttempts: 2, retryOn: ['transient_error'] })
+  let work = await service.get(ready.work.workId)
+  const first = await service.createRun({
+    workId: ready.work.workId, stepId: ready.stepId, expectedWorkRevision: work!.revision,
+    idempotencyKey: 'run-timeout-policy-01', executorType: 'test_engine',
+  })
+  let run = await service.updateRun({
+    workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
+    expectedRevision: first.run.revision, status: 'starting', reason: 'Start timed test',
+  })
+  work = await service.get(ready.work.workId)
+  run = await service.updateRun({
+    workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
+    expectedRevision: run.revision, status: 'timed_out', endedAt: '2026-11-18T00:01:00.000Z',
+    errorSummary: 'Step deadline exceeded', reason: 'Timeout',
+  })
+  work = await service.get(ready.work.workId)
+  await expect(service.createRun({
+    workId: work!.workId, stepId: ready.stepId, expectedWorkRevision: work!.revision,
+    idempotencyKey: 'run-timeout-policy-retry-01', executorType: 'test_engine',
+    retryOfRunId: run.runId, retryReason: 'Retry after investigating timeout',
+  })).rejects.toMatchObject({ code: 'WORK_RUN_RETRY_POLICY_BLOCKED' })
+
+  const second = await setupReadyStep(service, { maxAttempts: 1, retryOn: ['timeout'] })
+  let secondWork = await service.get(second.work.workId)
+  const original = await service.createRun({
+    workId: second.work.workId, stepId: second.stepId, expectedWorkRevision: secondWork!.revision,
+    idempotencyKey: 'run-timeout-policy-max-01', executorType: 'test_engine',
+  })
+  let originalRun = await service.updateRun({
+    workId: second.work.workId, runId: original.run.runId, expectedWorkRevision: secondWork!.revision,
+    expectedRevision: original.run.revision, status: 'starting', reason: 'Start',
+  })
+  secondWork = await service.get(second.work.workId)
+  originalRun = await service.updateRun({
+    workId: second.work.workId, runId: original.run.runId, expectedWorkRevision: secondWork!.revision,
+    expectedRevision: originalRun.revision, status: 'timed_out', endedAt: '2026-11-18T00:02:00.000Z',
+    errorSummary: 'Step deadline exceeded', reason: 'Timeout',
+  })
+  secondWork = await service.get(second.work.workId)
+  await expect(service.createRun({
+    workId: second.work.workId, stepId: second.stepId, expectedWorkRevision: secondWork!.revision,
+    idempotencyKey: 'run-timeout-policy-max-retry-01', executorType: 'test_engine',
+    retryOfRunId: originalRun.runId, retryReason: 'Retry after timeout',
+  })).rejects.toMatchObject({ code: 'WORK_RUN_MAX_ATTEMPTS_EXCEEDED' })
+})
+
+
+it('allows retry of a completed Test Task whose Python report did not pass', async () => {
+  const { service } = setup()
+  const ready = await setupReadyStep(service, { maxAttempts: 2, retryOn: ['transient_error'] })
+  let work = await service.get(ready.work.workId)
+  const first = await service.createRun({
+    workId: ready.work.workId, stepId: ready.stepId, expectedWorkRevision: work!.revision,
+    idempotencyKey: 'run-test-failed-report-01', executorType: 'test_engine',
+  })
+  let run = await service.updateRun({
+    workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
+    expectedRevision: first.run.revision, status: 'starting', reason: 'Start',
+  })
+  work = await service.get(ready.work.workId)
+  run = await service.updateRun({
+    workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
+    expectedRevision: run.revision, status: 'running', reason: 'Task running',
+  })
+  work = await service.get(ready.work.workId)
+  run = await service.updateRun({
+    workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
+    expectedRevision: run.revision, status: 'succeeded', exitCode: 0,
+    archiveComplete: true, effectivePass: false,
+    metrics: { pythonState: 'failed' }, errorSummary: 'assertion failed',
+    reason: 'Task completed but test report failed',
+  })
+  work = await service.get(ready.work.workId)
+  const retry = await service.createRun({
+    workId: work!.workId, stepId: ready.stepId, expectedWorkRevision: work!.revision,
+    idempotencyKey: 'run-test-failed-report-retry-01', executorType: 'test_engine',
+    retryOfRunId: run.runId, retryReason: 'Fix failing assertion and retry',
+  })
+  expect(retry.run).toMatchObject({ attempt: 2, retryOfRunId: run.runId, status: 'queued' })
+})
+
+
 describe('WorkService Run records and evidence contract', () => {
   it('preserves external execution IDs, idempotency, retries and append-only evidence', async () => {
     const { service } = setup()
-    const ready = await setupReadyStep(service)
+    const ready = await setupReadyStep(service, { maxAttempts: 2, retryOn: ['transient_error'] })
     const request = {
       workId: ready.work.workId, expectedWorkRevision: ready.work.revision,
       idempotencyKey: 'run-agent-attempt-1', stepId: ready.stepId,
@@ -751,4 +837,23 @@ describe('WorkService Run records and evidence contract', () => {
       effectivePass: true, reason: 'Invalidly claim task as test pass',
     })).rejects.toThrow()
   })
+})
+
+it('returns every Work with active Runs for startup recovery, not only the newest list page', async () => {
+  const { service } = setup()
+  const older = await service.create(input({ idempotencyKey: 'recovery-older-work-01' }))
+  const newer = await service.create(input({ idempotencyKey: 'recovery-newer-work-01' }))
+  const active = await service.createRun({
+    workId: older.work.workId, expectedWorkRevision: older.work.revision,
+    idempotencyKey: 'recovery-active-run-01', executorType: 'agent',
+  })
+  await service.updateRun({
+    workId: older.work.workId, runId: active.run.runId,
+    expectedWorkRevision: 2, expectedRevision: 1,
+    status: 'starting', reason: 'Persisted before Host restart',
+  })
+  expect(await service.listForRunRecovery()).toMatchObject([
+    { workId: older.work.workId, runs: [{ runId: active.run.runId, status: 'starting' }] },
+  ])
+  expect((await service.listForRunRecovery()).some(work => work.workId === newer.work.workId)).toBe(false)
 })

@@ -166,6 +166,14 @@ export class WorkService {
     return (work.runs ?? []).find(run => run.runId === runId) ?? null
   }
 
+  /** Return every Work containing a non-terminal Run for Host startup reconciliation. */
+  async listForRunRecovery(): Promise<Work[]> {
+    const active = new Set(['queued', 'starting', 'running'])
+    return this.repository.all()
+      .filter(record => (record.runs ?? []).some(run => active.has(run.status)))
+      .map(publicWork)
+  }
+
   /** Create one durable execution attempt. A retry always points at the previous attempt. */
   async createRun(input: RunCreateRequest, createdBy = 'user'): Promise<RunCreateResult> {
     return this.serial(async () => {
@@ -192,8 +200,27 @@ export class WorkService {
       if (request.retryOfRunId) {
         const previous = priorRuns.find(run => run.runId === request.retryOfRunId)
         if (!previous || priorRuns[priorRuns.length - 1]?.runId !== previous.runId) throw new WorkServiceError('WORK_RUN_RETRY_SOURCE_INVALID', 'Retry must reference the latest Run for the same Step')
-        if (!['failed', 'timed_out', 'interrupted'].includes(previous.status)) throw new WorkServiceError('WORK_RUN_NOT_RETRYABLE', 'Only failed, timed out or interrupted Runs can be retried')
+        const failedTestOutcome = previous.status === 'succeeded' && ['test_engine', 'python_runtime'].includes(previous.executorType) && previous.effectivePass !== true
+        if (!['failed', 'timed_out', 'interrupted'].includes(previous.status) && !failedTestOutcome) throw new WorkServiceError('WORK_RUN_NOT_RETRYABLE', 'Only failed, timed out, interrupted or unsuccessful test Runs can be retried')
         attempt = previous.attempt + 1
+        const retryStep = request.stepId ? (current.steps ?? []).find(item => item.stepId === request.stepId) : undefined
+        // Step-bound Runs obey the Step policy; legacy/unscoped Runs retain the P4-001 retry contract.
+        if (request.stepId && !retryStep) throw new WorkServiceError('WORK_RUN_RETRY_STEP_REQUIRED', 'Retry Step was not found')
+        if (retryStep) {
+          if (attempt > retryStep.retryPolicy.maxAttempts) {
+            throw new WorkServiceError('WORK_RUN_MAX_ATTEMPTS_EXCEEDED', 'Step retry policy maxAttempts has been reached')
+          }
+          const summary = (previous.errorSummary ?? '').toLowerCase()
+          const pythonState = String(previous.metrics.pythonState ?? '')
+          const failureKind = previous.status === 'timed_out' || previous.metrics.timedOut === true ? 'timeout'
+            : /environment|python executable|interpreter|environment.*missing|环境|解释器/.test(summary) ? 'environment_error'
+            : /invalid runtime result|invalid.*json|schema validation|malformed report/.test(summary) ? 'invalid_output'
+            : failedTestOutcome && (!previous.archiveComplete || !pythonState || pythonState === 'passed') ? 'invalid_output'
+            : 'transient_error'
+          if (!retryStep.retryPolicy.retryOn.includes(failureKind)) {
+            throw new WorkServiceError('WORK_RUN_RETRY_POLICY_BLOCKED', 'Step retry policy does not allow retry for failure kind: ' + failureKind)
+          }
+        }
       } else if (priorRuns.length > 0) {
         throw new WorkServiceError('WORK_RUN_RETRY_LINK_REQUIRED', 'A subsequent attempt must reference retryOfRunId')
       }
