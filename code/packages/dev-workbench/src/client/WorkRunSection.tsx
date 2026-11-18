@@ -45,6 +45,12 @@ export function redactLogText(text: string): string {
 
 export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work }) {
   const [runs, setRuns] = useState<Run[]>(work.runs ?? [])
+  const hasSnapshot = useRef((work.runs ?? []).length > 0)
+  const [logViews, setLogViews] = useState<Record<string, LogView>>({})
+  const [logLoadingRunId, setLogLoadingRunId] = useState('')
+  const [logErrors, setLogErrors] = useState<Record<string, string>>({})
+  const [logQueries, setLogQueries] = useState<Record<string, string>>({})
+  const [logErrorOnly, setLogErrorOnly] = useState<string[]>([])
   const [loading, setLoading] = useState(!(work.runs?.length))
   const [refreshing, setRefreshing] = useState(false)
   const [loadError, setLoadError] = useState('')
@@ -201,7 +207,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
                       const matches = filterLogLines(rawLog, logQueries[run.runId] ?? '', logErrorOnly.includes(run.runId))
                       return <>
                         <p className="twb-work-run-log-count">显示 {matches.length} / {lines.length} 行</p>
-                        <pre className="twb-work-run-log-content">{matches.length ? matches.map(item => <span key={item.index} className="twb-work-run-log-line"><i>{item.index + 1}</i>{item.line || ' '}{'\\n'}</span>) : '没有符合条件的日志行。'}</pre>
+                        <pre className="twb-work-run-log-content">{matches.length ? matches.map(item => <span key={item.index} className="twb-work-run-log-line"><i>{item.index + 1}</i>{item.line || ' '}{'\n'}</span>) : '没有符合条件的日志行。'}</pre>
                       </>
                     })()}
                   </>}
