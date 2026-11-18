@@ -920,6 +920,7 @@ describe('WorkService Step acceptance and completion gate', () => {
       reason: 'All required work and evidence accepted',
     })
     expect(completed.status).toBe('completed')
+    expect((await service.getCompletionGate(completed.workId)).canComplete).toBe(true)
   })
 
   it('rejects Agent success without report/eval/review evidence and does not trust Session success alone', async () => {
