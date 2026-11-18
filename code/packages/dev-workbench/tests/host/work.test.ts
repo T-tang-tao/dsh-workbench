@@ -255,7 +255,7 @@ it('exposes idempotent Work Artifact creation and immutable version append throu
     locator: 'https://example.com/specification',
   }
   const artifact = await host.createWorkArtifact(request)
-  expect(artifact).toMatchObject({ workId: created.work.workId, type: 'link', latestVersion: 1, status: 'generated' })
+  expect(artifact).toMatchObject({ workId: created.work.workId, workRevision: 2, type: 'link', latestVersion: 1, status: 'generated' })
   expect((await host.getWorkArtifact(created.work.workId, artifact.artifactId))?.artifactId).toBe(artifact.artifactId)
   expect(await host.listWorkArtifacts(created.work.workId)).toMatchObject([{ artifactId: artifact.artifactId }])
   const appended = await host.appendWorkArtifactVersion({
@@ -264,7 +264,7 @@ it('exposes idempotent Work Artifact creation and immutable version append throu
     idempotencyKey: 'host-artifact-version-02',
     locator: 'https://example.com/specification-v2',
   })
-  expect(appended).toMatchObject({ latestVersion: 2, revision: 2 })
+  expect(appended).toMatchObject({ workRevision: 3, latestVersion: 2, revision: 2 })
   expect(appended.versions.map(version => version.locator)).toEqual([
     'https://example.com/specification', 'https://example.com/specification-v2',
   ])
