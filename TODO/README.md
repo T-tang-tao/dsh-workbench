@@ -90,7 +90,7 @@ TODO/
 
 - 方向：Work / Project 双中心（方向 C）。
 - 已完成：DC-P0-001 对象、状态、页面入口和主要 API 调用链的源码静态审计；结论已成为 TODO/13 的现状基线。
-- **当前增量：DC-P1-001——Work 后端最小闭环**，代码已实现于 `work/DC-P1-001-work-backend`，待用户本机验证后合入 dev。
+- **已实现增量：DC-P1-002——全局 Work Center 最小 UI**，代码位于 `work/DC-P1-002-work-center`，[Draft PR #5](https://github.com/T-tang-tao/dsh-workbench/pull/5)。其父依赖 DC-P1-001（[Draft PR #4](https://github.com/T-tang-tao/dsh-workbench/pull/4)）仍等待用户本机验证；两者完成验证和集成后启动 DC-P1-003。
 - 按需调查：开发触及 Host、存储、并发、恢复或权限时，只审计和验证本次改动涉及的路径。
 - 架构决策：在 TODO/12 记录影响当前增量的 ADR，不要求预先冻结所有未来细节。
 - 持续约束：不替换 Ticket 存储、不新增竞争性任务真相源、不合并 Task / Run / Session 状态机；这些边界在相关增量中逐项验证。
