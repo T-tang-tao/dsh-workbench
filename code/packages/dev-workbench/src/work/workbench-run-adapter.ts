@@ -12,6 +12,7 @@ export interface WorkbenchRunProjection {
   errorSummary?: string
   archiveComplete: boolean
   effectivePass?: boolean
+  metrics: Record<string, string | number | boolean>
   evidence: {
     evidenceId: string
     kind: 'log' | 'test_result' | 'output'
@@ -92,6 +93,12 @@ export function projectWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunVie
     ...(errorSummary ? { errorSummary } : {}),
     archiveComplete,
     ...(effectivePass ? { effectivePass: true } : task.status === 'completed' ? { effectivePass: false } : {}),
+    metrics: {
+      projectId: task.projectId, environment: task.env, suite: task.suite, taskStatus: task.status,
+      ...(task.timeoutMs ? { timeoutMs: task.timeoutMs } : {}),
+      ...(task.timedOut ? { timedOut: true } : {}),
+      ...(pythonRun ? { pythonState: pythonRun.state } : {}),
+    },
     evidence,
   }
 }
