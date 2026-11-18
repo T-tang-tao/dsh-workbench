@@ -62,6 +62,71 @@ export const projectWorksListSchema = z.object({
   limit: z.number().int().min(1).max(100).optional(),
 }).strict()
 
+
+export const planStatusSchema = z.enum(['draft', 'proposed', 'accepted', 'active', 'completed', 'superseded', 'rejected'])
+
+/** Versioned execution intent owned by Work; legacy Ticket.plan remains a separate compatibility source. */
+export const planSchema = z.object({
+  planId: z.string().uuid(),
+  workId: z.string().uuid(),
+  version: z.number().int().positive(),
+  status: planStatusSchema,
+  goalSnapshot: z.string().trim().min(1).max(5000),
+  nonGoals: z.array(z.string().trim().min(1).max(1000)).default([]),
+  acceptanceCriteria: z.array(z.string().trim().min(1).max(1000)).min(1).max(100).refine(items => new Set(items).size === items.length, 'acceptanceCriteria must be unique'),
+  createdBy: z.string().trim().min(1).max(256),
+  createdAt: z.string().min(1),
+  acceptedAt: z.string().min(1).optional(),
+  activatedAt: z.string().min(1).optional(),
+  supersedesPlanId: z.string().uuid().optional(),
+  revision: z.number().int().positive(),
+}).strict().superRefine((plan, context) => {
+  if (['accepted', 'active', 'completed', 'superseded'].includes(plan.status) && !plan.acceptedAt) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['acceptedAt'], message: 'Accepted and later Plans require acceptedAt' })
+  }
+  if (['active', 'completed', 'superseded'].includes(plan.status) && !plan.activatedAt) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['activatedAt'], message: 'Active and later Plans require activatedAt' })
+  }
+})
+
+export const planCreateSchema = z.object({
+  workId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  goalSnapshot: z.string().trim().min(1).max(5000),
+  nonGoals: z.array(z.string().trim().min(1).max(1000)).max(50).optional(),
+  acceptanceCriteria: z.array(z.string().trim().min(1).max(1000)).min(1).max(100).refine(items => new Set(items).size === items.length, 'acceptanceCriteria must be unique'),
+}).strict()
+
+export const planTransitionSchema = z.object({
+  planId: z.string().uuid(),
+  expectedRevision: z.number().int().positive(),
+  to: planStatusSchema,
+  reason: z.string().trim().min(1).max(1000),
+}).strict()
+
+export type PlanStatus = z.infer<typeof planStatusSchema>
+export type Plan = z.infer<typeof planSchema>
+export type PlanCreateRequest = z.infer<typeof planCreateSchema>
+export type PlanTransitionRequest = z.infer<typeof planTransitionSchema>
+
+const planTransitions: Record<PlanStatus, readonly PlanStatus[]> = {
+  draft: ['proposed', 'rejected'],
+  proposed: ['draft', 'accepted', 'rejected'],
+  accepted: ['active', 'superseded'],
+  active: ['completed', 'superseded'],
+  completed: [],
+  superseded: [],
+  rejected: [],
+}
+
+export function canTransitionPlan(from: PlanStatus, to: PlanStatus): boolean {
+  return planTransitions[from].includes(to)
+}
+
+export function assertPlanTransition(from: PlanStatus, to: PlanStatus): void {
+  if (!canTransitionPlan(from, to)) throw new Error('Invalid Plan state transition: ' + from + ' -> ' + to)
+}
+
 export const workStatusHistoryEntrySchema = z.object({
   eventId: z.string().uuid(),
   from: workStatusSchema.nullable(),
@@ -151,6 +216,11 @@ export const workListSchema = z.object({
   status: workStatusSchema.optional(),
   limit: z.number().int().min(1).max(100).optional(),
 }).strict()
+
+export type PlanStatus = z.infer<typeof planStatusSchema>
+export type Plan = z.infer<typeof planSchema>
+export type PlanCreateRequest = z.infer<typeof planCreateSchema>
+export type PlanTransitionRequest = z.infer<typeof planTransitionSchema>
 
 export type WorkStatus = z.infer<typeof workStatusSchema>
 export type WorkPriority = z.infer<typeof workPrioritySchema>

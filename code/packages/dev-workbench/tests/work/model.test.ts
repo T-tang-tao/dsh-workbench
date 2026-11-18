@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assertWorkTransition, canTransitionWork, workProjectLinkCreateSchema, workProjectLinkSchema, workSchema, workTransitionSchema } from '../../src/work/model.ts'
+import { assertPlanTransition, assertWorkTransition, canTransitionPlan, canTransitionWork, planSchema, planTransitionSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workSchema, workTransitionSchema } from '../../src/work/model.ts'
 
 describe('Work state rules', () => {
   it('allows the documented forward and recovery transitions', () => {
@@ -57,5 +57,55 @@ describe('WorkProjectLink domain rules', () => {
     const second = { ...link, linkId: '00000000-0000-4000-8000-000000000003', projectId: 'project-beta' }
     expect(workSchema.safeParse({ ...base, projectLinks: [link, second] }).success).toBe(false)
     expect(workSchema.safeParse({ ...base, projectLinks: [link, { ...second, relationType: 'context', isPrimary: false }] }).success).toBe(true)
+  })
+})
+
+describe('Plan version and lifecycle rules', () => {
+  const plan = {
+    planId: '00000000-0000-4000-8000-000000000011',
+    workId: '00000000-0000-4000-8000-000000000001',
+    version: 1,
+    status: 'draft' as const,
+    goalSnapshot: 'Deliver the requested outcome',
+    nonGoals: ['Do not change unrelated systems'],
+    acceptanceCriteria: ['Required output exists'],
+    createdBy: 'user',
+    createdAt: '2026-11-18T00:00:00.000Z',
+    revision: 1,
+  }
+
+  it('models an independent, versioned Plan owned by Work', () => {
+    expect(planSchema.safeParse(plan).success).toBe(true)
+    expect(planSchema.safeParse({ ...plan, version: 0 }).success).toBe(false)
+    expect(planSchema.safeParse({ ...plan, acceptanceCriteria: [] }).success).toBe(false)
+  })
+
+  it('requires accepted and activated timestamps after their lifecycle milestones', () => {
+    expect(planSchema.safeParse({ ...plan, status: 'accepted' }).success).toBe(false)
+    expect(planSchema.safeParse({ ...plan, status: 'accepted', acceptedAt: '2026-11-18T01:00:00.000Z' }).success).toBe(true)
+    expect(planSchema.safeParse({ ...plan, status: 'active', acceptedAt: '2026-11-18T01:00:00.000Z' }).success).toBe(false)
+    expect(planSchema.safeParse({ ...plan, status: 'active', acceptedAt: '2026-11-18T01:00:00.000Z', activatedAt: '2026-11-18T01:01:00.000Z' }).success).toBe(true)
+  })
+
+  it('allows proposal, acceptance, activation and supersession but protects terminal states', () => {
+    expect(canTransitionPlan('draft', 'proposed')).toBe(true)
+    expect(canTransitionPlan('proposed', 'accepted')).toBe(true)
+    expect(canTransitionPlan('accepted', 'active')).toBe(true)
+    expect(canTransitionPlan('active', 'superseded')).toBe(true)
+    expect(canTransitionPlan('superseded', 'active')).toBe(false)
+    expect(canTransitionPlan('rejected', 'draft')).toBe(false)
+    expect(() => assertPlanTransition('completed', 'active')).toThrow('Invalid Plan state transition')
+  })
+
+  it('requires a reason and expected revision for a Plan transition command', () => {
+    const request = {
+      planId: plan.planId,
+      expectedRevision: 2,
+      to: 'proposed',
+      reason: 'Ready for user review',
+    }
+    expect(planTransitionSchema.safeParse(request).success).toBe(true)
+    expect(planTransitionSchema.safeParse({ ...request, expectedRevision: 0 }).success).toBe(false)
+    expect(planTransitionSchema.safeParse({ ...request, reason: ' ' }).success).toBe(false)
   })
 })
