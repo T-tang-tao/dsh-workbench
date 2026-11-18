@@ -18,7 +18,7 @@ status: active
 
 ## 本地开发
 
-在本工程目录安装依赖并执行 pnpm verify；Python 测试使用已安装 pytest、requests、PyYAML、jsonschema 的解释器，HTML/Allure 和数据库能力按 [Python 依赖](packages/dev-workbench/runtime/requirements.txt) 准备。基础验证不连接业务服务。
+在本工程目录安装依赖并执行 `pnpm verify`（typecheck + test + build + check-client + check-theme-tokens + check-docs + check-content + lint:content，不含 Python 测试）；Python runtime 测试由 `pnpm verify:full` 追加执行（`python -m pytest tests/python -q`），使用已安装 pytest、requests、PyYAML、jsonschema 的解释器，HTML/Allure 和数据库能力按 [Python 依赖](packages/dev-workbench/runtime/requirements.txt) 准备。基础验证不连接业务服务。
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -28,13 +28,13 @@ pnpm pack:plugin
 node tools/check-package.mjs
 ```
 
-Typert 生成器固定为 0.2.2-rc.3。构建时从已安装的同版本协议声明生成仅供编译使用的镜像，运行时仍引用官方协议；镜像不进入发布包。
+Typert 生成器版本固定为 `package.json` 中 `@deepseek-ai/dsh-typert-generator` 的版本。构建时从已安装的同版本协议声明生成仅供编译使用的镜像，运行时仍引用官方协议；镜像不进入发布包。
 
 ## 使用
 
 在侧栏「项目配置」页指定 Python 解释器和包含 `DEV_WORKSPACE.yaml` 的资产工作区（工作区根支持相对路径 `project`，相对 DSH 进程启动目录解析，页面回显解析后的绝对路径），同一页维护默认项目、默认项目目录与存量项目迁移；插件不再单设 DSH 设置分区。Workbench 侧栏固定为五个业务域：工作驾驶舱、需求、方案、测试、交付；「项目配置」与「Agent 执行记录」是页头入口，不占业务域位次。SuperAgent 是单插件内的业务模块，提供「智能任务」入口，不计入 Workbench 五个业务域。工作驾驶舱支持全部项目与单项目范围；其余业务页按当前项目工作。项目菜单提供新建、接入和移除；切换项目后恢复该项目的页签与筛选，并清除旧执行选择和响应。详细导航、数据口径与交互约束以 [功能规格](docs/modules/workbench.md) 为准。
 
-驾驶舱展示跨项目概览、风险、项目状态、待处理事项与 Agent 执行概况；切换「总览范围」可查看全部项目或单个项目。需求域包含需求列表、产品文档、项目资料与 Issues；方案域包含技术方案与开发任务；测试域包含测试用例、测试分析、接口与场景、测试执行和缺陷管理；交付域包含代码变更与评审。功能模块支持 `/` 分层（如 `项目管理/需求管理`）：方案审阅让 Agent 针对需求或反馈判定「新增模块」还是「迭代现有模块」，先给方案草稿，用户确认后落盘到 `docs/功能模块/proposals.yaml`（`status: draft`），方案不进入覆盖率分母。用例中心分别显示 CSV 功能设计、YAML 自动化资产和真实 pytest 执行项，不把设计完成当成已执行。缺陷管理读取项目台账并关联回归用例。
+驾驶舱展示跨项目概览、风险、项目状态、待处理事项与 Agent 执行概况；切换「总览范围」可查看全部项目或单个项目。需求域包含需求列表、产品文档、项目资料与问题；方案域包含技术方案与开发任务；测试域包含测试用例、测试分析、接口与场景、测试执行和缺陷管理；交付域包含代码变更与评审。功能模块支持 `/` 分层（如 `项目管理/需求管理`）：方案审阅让 Agent 针对需求或反馈判定「新增模块」还是「迭代现有模块」，先给方案草稿，用户确认后落盘到 `docs/功能模块/proposals.yaml`（`status: draft`），方案不进入覆盖率分母。用例中心分别显示 CSV 功能设计、YAML 自动化资产和真实 pytest 执行项，不把设计完成当成已执行。缺陷管理读取项目台账并关联回归用例。
 
 需求、方案、测试与交付页面按当前项目工作；环境选择只在需要环境的测试操作中出现。文件保存在项目 documents/uploads/，支持多文件上传、上传前修改待传文件名、搜索、文本预览、下载和确认删除；单文件上限 20 MiB，分块校验完整性，同名拒绝覆盖。选定资料后可交给 Agent 生成带来源的需求草稿，再由工程师审阅。上传资料不参与用例扫描；移除项目仅取消登记，原文件继续保留。
 
@@ -67,13 +67,13 @@ python packages/dev-workbench/runtime/cli.py assets --workspace D:\valut\test\te
 python packages/dev-workbench/runtime/cli.py history-page --workspace D:\valut\test\test-workflow --project oams-xj --offset 0 --limit 20 --json
 ```
 
-也可以用 `python -m pip install ./packages/dev-workbench/runtime` 安装独立 Python 包，再执行 `python -m DEV_WORKBENCH collect ...` 或 `python -m DEV_WORKBENCH run ...`。Python 版本至少 3.12。`check --probe` 才会探活；`collect` 只收集，不建立运行归档。
+也可以用 `python -m pip install ./packages/dev-workbench/runtime` 安装独立 Python 包，再执行 `python -m dev_workbench collect ...` 或 `python -m dev_workbench run ...`。Python 版本要求见 `packages/dev-workbench/runtime/pyproject.toml` 的 `requires-python`。`check --probe` 才会探活；`collect` 只收集，不建立运行归档。
 
 默认输出为项目 `reports/<runId>`。指定 `--output` 时应使用项目报告根目录下尚不存在的目录；同名目录拒绝覆盖。`--rerun-failed <runId>` 从完整历史证据提取失败项，与显式 `--case/--nodeid` 互斥。环境失败、零执行、P0 跳过、证据不完整均不能当作通过。
 
 ## 安装与回滚
 
-安装到专用 `test` Profile（基于内置 Web 模板），不再安装到通用 `web` Profile。安装包有两种来源：GitHub Release 的已构建附件（推荐，当前 v0.1.2：唯一的 `dsh-dev-workbench-<版本>.tgz` 与 `SHA256SUMS.txt` 校验清单，下载后用 `Get-FileHash -Algorithm SHA256` 核对），或本地 `pnpm verify` + `pnpm pack:plugin` 构建并 `node tools/check-package.mjs` 检查通过。首次创建时执行以下命令；`--from-default-profile` 会重建 Profile，只能在首次创建时使用，不可用于日常启动或更新。
+安装到专用 `test` Profile（基于内置 Web 模板），不再安装到通用 `web` Profile。安装包有两种来源：GitHub Release 的已构建附件（推荐，插件版本以 `packages/dev-workbench/package.json` 为准；附件为唯一的 `dsh-dev-workbench-*.tgz` 与 `SHA256SUMS.txt` 校验清单，下载后用 `Get-FileHash -Algorithm SHA256` 核对），或本地 `pnpm verify` + `pnpm pack:plugin` 构建并 `node tools/check-package.mjs` 检查通过。首次创建时执行以下命令；`--from-default-profile` 会重建 Profile，只能在首次创建时使用，不可用于日常启动或更新。
 
 ```powershell
 # 仅首次创建，启动后退出，再安装插件
@@ -87,9 +87,9 @@ dsh plugin --profile test add <插件包绝对路径>
 dsh --profile test --port 3094 --no-open
 ```
 
-Profile 目录为 `%USERPROFILE%\.dsh\profiles\test`，页面地址为 `http://127.0.0.1:3094/`；首次认证使用启动日志打印的完整地址。首次打开且未配置项目数据目录时会直接弹出设置窗口，默认路径为当前用户目录下的 `.dsh/dsh-workbench/project`，确认后继续；也可在侧栏「项目配置」页修改资产目录与 Python 解释器（插件不单设 DSH 设置分区）。外部工作区和历史报告保持原路径。Python CLI 也支持独立使用，执行 runtime/cli.py --help 查看参数。
+Profile 目录为 `%USERPROFILE%\.dsh\profiles\test`，页面地址为 `http://127.0.0.1:3094/`；首次认证使用启动日志打印的完整地址。首次打开且未配置项目数据目录时会直接弹出设置窗口，默认路径为当前用户目录下的 `.dsh/dsh-workbench/project`，确认后继续；也可在侧栏「项目配置」页修改资产目录与 Python 解释器（插件不单设 DSH 设置分区）。外部工作区和历史报告保持原路径。Python CLI 也支持独立使用，执行 `python packages/dev-workbench/runtime/cli.py --help` 查看参数。
 
-日常推进采用「启新停旧」，不再逐次确认：`pnpm verify` → `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧实例 → `dsh plugin --profile test remove` 再 `add <tgz>` → 重启；安装后核对 `lib/host.js`、`lib/client.js`、`lib/client.css` 与源码构建 SHA256 一致。默认包路径为仓库根 `tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz`；需要区分任务时先设置 `DSH_TASK_ID`，build、pack 和 check 会共用同一任务目录。构建缓存写入 `tmp/<task-id>/cache/`，日志、截图、隔离 Profile 和中间副本也放在 `tmp/<task-id>/`，收尾用 `pnpm temp:clean -- <task-id> --apply` 删除自己的精确目录。
+日常推进采用「启新停旧」，不再逐次确认：`pnpm verify` → `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧实例 → `dsh plugin --profile test remove` 再 `add <tgz>` → 重启；安装后核对 `lib/host.js`、`lib/client.js`、`lib/client.css` 与源码构建 SHA256 一致。默认包路径为仓库根 `tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz`；需要区分任务时先设置 `DSH_TASK_ID`，build、pack 和 check 会共用同一任务目录。构建缓存写入 `tmp/<task-id>/cache/`，日志、截图、隔离 Profile 和中间副本也放在 `tmp/<task-id>/`，收尾只删除自己的 `tmp/<task-id>/` 精确目录，其它任务目录必须保留。
 
 安装后启动 Web 实例，检查插件、测试 Preset 和工具，再验收页面与真实测试。安装成功不代表 Agent 和 UI 已通过验收，具体层次以 [实现进度](docs/implementation-progress.md) 中的实测记录为准。
 

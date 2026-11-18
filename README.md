@@ -43,30 +43,31 @@ SuperAgent 负责把主控会话中的目标转成可跟踪任务，由编排层
 
 ## 安装
 
-前置：DSH 0.2.2-rc.3、Python 3.12+；从源码构建另需 pnpm 10.18.3。示例为 Windows PowerShell。
+前置：DSH 版本以 `code/packages/dev-workbench/package.json` 的 `peerDependencies` 为准，Python 版本以 `code/packages/dev-workbench/runtime/pyproject.toml` 的 `requires-python` 为准；从源码构建另需 pnpm（版本见 `code/package.json` 的 `packageManager`）。示例为 Windows PowerShell。
 
 ### 从 Release 安装（推荐）
 
-当前版本 [v0.1.2](https://github.com/T-tang-tao/dsh-workbench/releases/tag/v0.1.2)，Release 附件含两个插件包与校验清单：
+插件版本以 `code/packages/dev-workbench/package.json` 为准。Release 附件只有一个插件包与校验清单：TestWorkbench 与 SuperAgent 同在这一个包里。
 
 | 附件 | 内容 |
 |---|---|
-| `dsh-dev-workbench-0.1.2.tgz` | 工作台本体，必需 |
-| `dsh-workbench-superagent-0.1.2.tgz` | 智能任务编排伴生插件，可选 |
-| `SHA256SUMS.txt` | 两个包的 SHA256 |
+| `dsh-dev-workbench-*.tgz` | 工作台（含智能任务编排），必需 |
+| `SHA256SUMS.txt` | 插件包的 SHA256 |
 
 ```powershell
-# 1. 下载三个附件到同一目录，并核对 SHA256 与 SHA256SUMS.txt 一致
-Get-FileHash .\dsh-dev-workbench-0.1.2.tgz -Algorithm SHA256
-Get-FileHash .\dsh-workbench-superagent-0.1.2.tgz -Algorithm SHA256
+# 1. 下载附件到同一目录；用通配符定位插件包，并核对 SHA256 与 SHA256SUMS.txt 一致
+$tgz = (Get-Item .\dsh-dev-workbench-*.tgz).FullName
+Get-FileHash $tgz -Algorithm SHA256
 
 # 2. 首次准备 test Profile，只需一次（--from-default-profile 会重建该 Profile）
 dsh --profile test --from-default-profile web --port 3094 --no-open
 
-# 3. 安装并启动；伴生插件可选，不装则页面上没有智能任务编排
-dsh plugin --profile test add .\dsh-dev-workbench-0.1.2.tgz .\dsh-workbench-superagent-0.1.2.tgz
+# 3. 安装并启动
+dsh plugin --profile test add $tgz
 dsh --profile test --port 3094 --no-open
 ```
+
+Release 列表见 <https://github.com/T-tang-tao/dsh-workbench/releases>。
 
 ### 从源码构建
 
@@ -78,15 +79,15 @@ pnpm verify
 pnpm pack:plugin                     # 产物在仓库根 tmp/dev-workbench/artifacts/
 ```
 
-- `pnpm pack:plugin` 产出两个包：`dsh-dev-workbench.tgz`（工作台本体，必需）与 `dsh-workbench-superagent.tgz`（智能任务编排伴生插件，可选），默认落在仓库根 `tmp/dev-workbench/artifacts/`；安装步骤同上。
+- `pnpm pack:plugin` 只产出一个包 `dsh-dev-workbench.tgz`（TestWorkbench 与 SuperAgent 在同一包内），默认落在仓库根 `tmp/dev-workbench/artifacts/`；安装步骤同上。
 - 打开 `http://127.0.0.1:3094/`，首次认证用启动日志第一行的完整地址；进入后先到「项目配置」选择资产目录与 Python 解释器。
-- 更新时先停掉 test 实例，`dsh plugin --profile test remove dsh-dev-workbench`（装了伴生插件则一并 remove）再重新 `add`；首次建 Profile、迁移与卸载的完整说明见 [code/README.md 安装与回滚](code/README.md#安装与回滚)。
+- 更新时先停掉 test 实例，`dsh plugin --profile test remove dsh-dev-workbench` 再重新 `add`；首次建 Profile、迁移与卸载的完整说明见 [code/README.md 安装与回滚](code/README.md#安装与回滚)。
 
 ## 仓库结构
 
 | 目录 | 内容 |
 |---|---|
-| `code/` | 插件工程：`packages/dev-workbench`（主插件，含 Python runtime、Agent 预设与 Skills）、`packages/superagent`（智能任务编排）、`docs/` 工程文档、构建与校验脚本。 |
+| `code/` | 插件工程：`packages/dev-workbench`（唯一插件包，含 TestWorkbench 页面、SuperAgent 业务模块、Python runtime、Agent 预设与 Skills）、`docs/` 工程文档、构建与校验脚本。 |
 | `workspace/` | 工作台自己的资产：需求、产品文档、功能用例、测试环境与报告。 |
 
 ## 开发
@@ -94,7 +95,7 @@ pnpm pack:plugin                     # 产物在仓库根 tmp/dev-workbench/arti
 ```powershell
 cd code
 pnpm install
-pnpm verify          # typecheck + test + build + check-client
+pnpm verify          # typecheck + test + build + check-client / check-theme-tokens / check-docs / check-content / lint:content
 pnpm pack:plugin
 ```
 

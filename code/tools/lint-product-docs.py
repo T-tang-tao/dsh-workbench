@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""产品文档机检（PD1-PD10）的薄封装。
+"""产品文档机检（PD1-PD15）的薄封装。
 
 判定只有一份实现：`packages/dev-workbench/runtime/dev_workbench/product_docs.py`。
 本脚本 import 同一实现、把结果打印成「每模块一行 + 末尾汇总」，不重写任何规则。

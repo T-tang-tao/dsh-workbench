@@ -11,7 +11,7 @@ status: active
 ## 系统与版本
 
 - 被测系统：开发工作台（原「DSH 测试工作台」）Web 实例，运行在 DSH `test` Profile。
-- 版本标识：插件包 `dsh-dev-workbench@0.1.0`；显示名与包名、preset id、项目 id 不同，详见术语表。
+- 版本标识：插件包 `dsh-dev-workbench`，版本以 `code/packages/dev-workbench/package.json` 为准；显示名与包名、preset id、项目 id 不同，详见术语表。
 - 访问地址：`http://127.0.0.1:3094`，启动日志第一行给出带 token 的完整地址。
 
 ## 模块范围
