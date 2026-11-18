@@ -243,7 +243,7 @@ export class WorkService {
     return [...refs.values()]
   }
 
-  private validateArtifactAssociations(work: WorkRecord, stepId: string | undefined, runId: string | undefined, sourceRefs: ArtifactSourceRef[]): void {
+  private async validateArtifactAssociations(work: WorkRecord, stepId: string | undefined, runId: string | undefined, sourceRefs: ArtifactSourceRef[]): Promise<void> {
     const step = stepId ? work.steps.find(item => item.stepId === stepId) : undefined
     if (stepId && !step) throw new WorkServiceError('WORK_ARTIFACT_STEP_NOT_FOUND', 'Artifact Step not found: ' + stepId)
     const run = runId ? work.runs.find(item => item.runId === runId) : undefined
@@ -254,7 +254,10 @@ export class WorkService {
       if (source.sourceType === 'run' && !work.runs.some(item => item.runId === source.sourceId)) throw new WorkServiceError('WORK_ARTIFACT_SOURCE_NOT_FOUND', 'Artifact Run source not found: ' + source.sourceId)
       if (source.sourceType === 'context_manifest' && !work.runs.some(item => item.contextManifest?.contextId === source.sourceId)) throw new WorkServiceError('WORK_ARTIFACT_SOURCE_NOT_FOUND', 'Artifact Context Manifest source not found: ' + source.sourceId)
       if (source.sourceType === 'artifact' && !work.artifacts.some(item => item.artifactId === source.sourceId)) throw new WorkServiceError('WORK_ARTIFACT_SOURCE_NOT_FOUND', 'Artifact source not found: ' + source.sourceId)
-      if (source.sourceType === 'project_asset' && !work.projectLinks.some(link => link.projectId === source.projectId)) throw new WorkServiceError('WORK_ARTIFACT_PROJECT_NOT_LINKED', 'Artifact Project Asset source must belong to a Project linked to this Work')
+      if (source.sourceType === 'project_asset') {
+        if (!work.projectLinks.some(link => link.projectId === source.projectId)) throw new WorkServiceError('WORK_ARTIFACT_PROJECT_NOT_LINKED', 'Artifact Project Asset source must belong to a Project linked to this Work')
+        if (!await this.projectExists(source.projectId!)) throw new WorkServiceError('WORK_ARTIFACT_PROJECT_ACCESS_DENIED', 'Artifact Project Asset source is not registered in the current workspace')
+      }
       if (source.sourceType === 'work' && source.sourceId !== work.workId) throw new WorkServiceError('WORK_ARTIFACT_SOURCE_SCOPE', 'Artifact Work source must match the owning Work')
     }
   }
@@ -292,7 +295,8 @@ export class WorkService {
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + current.revision)
       const associatedRun = request.runId ? current.runs.find(item => item.runId === request.runId) : undefined
       const stepId = request.stepId ?? associatedRun?.stepId
-      this.validateArtifactAssociations(current, stepId, request.runId, request.sourceRefs)
+      if (['completed', 'canceled'].includes(current.status)) throw new WorkServiceError('WORK_ARTIFACT_WORK_TERMINAL', 'Cannot create an Artifact for a completed or canceled Work')
+      await this.validateArtifactAssociations(current, stepId, request.runId, request.sourceRefs)
       if (request.supersedesArtifactId) {
         const previous = current.artifacts.find(item => item.artifactId === request.supersedesArtifactId)
         if (!previous) throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_NOT_FOUND', 'Artifact to supersede was not found')
@@ -353,7 +357,8 @@ export class WorkService {
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + current.revision)
       if (artifact.revision !== request.expectedArtifactRevision) throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Artifact revision conflict: expected ' + request.expectedArtifactRevision + ', current ' + artifact.revision)
       if (['archived', 'superseded', 'under_review', 'submitted'].includes(artifact.status)) throw new WorkServiceError('WORK_ARTIFACT_VERSION_LOCKED', 'Artifact cannot be versioned while submitted, under review, archived or superseded')
-      this.validateArtifactAssociations(current, artifact.stepId, request.runId, request.sourceRefs)
+      if (['completed', 'canceled'].includes(current.status)) throw new WorkServiceError('WORK_ARTIFACT_WORK_TERMINAL', 'Cannot append an Artifact version for a completed or canceled Work')
+      await this.validateArtifactAssociations(current, artifact.stepId, request.runId, request.sourceRefs)
       const at = this.now()
       const refs = this.artifactSources(current, artifact.stepId, request.runId, request.sourceRefs)
       const version = artifactVersionSchema.parse({
