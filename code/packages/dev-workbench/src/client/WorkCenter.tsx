@@ -311,9 +311,9 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
   const [planCreating, setPlanCreating] = useState(false)
   const [planBusy, setPlanBusy] = useState('')
   const [planError, setPlanError] = useState('')
-  const [stepDrafts, setStepDrafts] = useState<Record<string, { title: string; objective: string; acceptance: string; dependsOn: string[] }>>({})
+  const [stepDrafts, setStepDrafts] = useState<Record<string, { title: string; objective: string; acceptance: string; dependsOn: string[]; authorizationProfile: string }>>({})
   const [planEdits, setPlanEdits] = useState<Record<string, { goal: string; acceptance: string }>>({})
-  const [stepEdits, setStepEdits] = useState<Record<string, { title: string; objective: string; acceptance: string; dependsOn: string[] }>>({})
+  const [stepEdits, setStepEdits] = useState<Record<string, { title: string; objective: string; acceptance: string; dependsOn: string[]; authorizationProfile: string }>>({})
   const [editingSteps, setEditingSteps] = useState<Record<string, boolean>>({})
   const [policyRevisions, setPolicyRevisions] = useState<Record<string, string>>({})
   const [runtimeDispositions, setRuntimeDispositions] = useState<Record<string, 'continue_active_runs' | 'stop_and_replan'>>({})
@@ -367,7 +367,7 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
   }
   const createStep = async (aggregate: PlanAggregate) => {
     const draft = stepDrafts[aggregate.plan.planId]
-    if (!draft?.title.trim() || !draft.objective.trim() || !draft.acceptance.trim()) return
+    if (!draft?.title.trim() || !draft.objective.trim() || !draft.acceptance.trim() || !draft.authorizationProfile.trim()) return
     setPlanBusy(aggregate.plan.planId)
     setPlanError('')
     try {
@@ -379,11 +379,11 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
         order: aggregate.steps.length + 1,
         dependsOn: draft.dependsOn,
         acceptanceCriteria: draft.acceptance.split("\n").map(item => item.trim()).filter(Boolean),
-        authorizationProfile: 'workspace-write',
+        authorizationProfile: draft.authorizationProfile.trim(),
         reason: '补充 Plan Step',
       }))
       updateAggregate(result)
-      setStepDrafts(current => ({ ...current, [aggregate.plan.planId]: { title: '', objective: '', acceptance: '', dependsOn: [] } }))
+      setStepDrafts(current => ({ ...current, [aggregate.plan.planId]: { title: '', objective: '', acceptance: '', dependsOn: [], authorizationProfile: '' } }))
     } catch (error) { setPlanError(errorText(error)) }
     finally { setPlanBusy('') }
   }
@@ -470,6 +470,7 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
         objective: draft.objective.trim(),
         acceptanceCriteria: draft.acceptance.split("\n").map(item => item.trim()).filter(Boolean),
         dependsOn: draft.dependsOn,
+        authorizationProfile: draft.authorizationProfile.trim(),
         reason: '更新 Step 内容与依赖',
       })))
       setEditingSteps(current => ({ ...current, [stepId]: false }))
@@ -606,13 +607,14 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
               <div className="twb-object-heading"><strong>{step.order}. {step.title}</strong><div className="twb-flags"><Badge tone={step.status === 'succeeded' ? 'green' : step.status === 'blocked' ? 'red' : 'gray'}>{stepStatusLabels[step.status]}</Badge><Badge tone="gray">r{step.revision}</Badge></div></div>
               {editingSteps[step.stepId] ? <form className="twb-work-form" onSubmit={event => { event.preventDefault(); void saveStepEdit(aggregate, step.stepId, step.revision) }}>
                 {(() => {
-                  const edit = stepEdits[step.stepId] ?? { title: step.title, objective: step.objective, acceptance: step.acceptanceCriteria.join("\n"), dependsOn: step.dependsOn }
+                  const edit = stepEdits[step.stepId] ?? { title: step.title, objective: step.objective, acceptance: step.acceptanceCriteria.join("\n"), dependsOn: step.dependsOn, authorizationProfile: step.authorizationProfile }
                   return <>
                     <label className="twb-work-form-field"><span>步骤名称</span><input value={edit.title} onChange={event => setStepEdits(current => ({ ...current, [step.stepId]: { ...edit, title: event.target.value } }))} required /></label>
                     <label className="twb-work-form-field"><span>步骤目标</span><textarea rows={2} value={edit.objective} onChange={event => setStepEdits(current => ({ ...current, [step.stepId]: { ...edit, objective: event.target.value } }))} required /></label>
                     <label className="twb-work-form-field"><span>验收条件（每行一条）</span><textarea rows={2} value={edit.acceptance} onChange={event => setStepEdits(current => ({ ...current, [step.stepId]: { ...edit, acceptance: event.target.value } }))} required /></label>
+                    <label className="twb-work-form-field"><span>授权 Profile ID</span><input value={edit.authorizationProfile} onChange={event => setStepEdits(current => ({ ...current, [step.stepId]: { ...edit, authorizationProfile: event.target.value } }))} placeholder="填写已配置的授权 Profile ID" required /></label>
                     <label className="twb-work-form-field"><span>前置依赖</span><select multiple value={edit.dependsOn} onChange={event => setStepEdits(current => ({ ...current, [step.stepId]: { ...edit, dependsOn: Array.from(event.target.selectedOptions, option => option.value) } }))}>{aggregate.steps.filter(item => item.stepId !== step.stepId).map(item => <option key={item.stepId} value={item.stepId}>{item.order}. {item.title}</option>)}</select></label>
-                    <button type="submit" disabled={busy || !edit.title.trim() || !edit.objective.trim() || !edit.acceptance.trim()}>保存步骤修改</button>
+                    <button type="submit" disabled={busy || !edit.title.trim() || !edit.objective.trim() || !edit.acceptance.trim() || !edit.authorizationProfile.trim()}>保存步骤修改</button>
                     <button type="button" disabled={busy} onClick={() => setEditingSteps(current => ({ ...current, [step.stepId]: false }))}>取消</button>
                   </>
                 })()}
@@ -630,9 +632,10 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
             <strong>添加 Step</strong>
             <label className="twb-work-form-field"><span>步骤名称</span><input value={draft.title} onChange={event => setStepDrafts(current => ({ ...current, [plan.planId]: { ...draft, title: event.target.value } }))} required /></label>
             <label className="twb-work-form-field"><span>步骤目标</span><textarea rows={2} value={draft.objective} onChange={event => setStepDrafts(current => ({ ...current, [plan.planId]: { ...draft, objective: event.target.value } }))} required /></label>
+            <label className="twb-work-form-field"><span>授权 Profile ID</span><input value={draft.authorizationProfile} onChange={event => setStepDrafts(current => ({ ...current, [plan.planId]: { ...draft, authorizationProfile: event.target.value } }))} placeholder="填写已配置的授权 Profile ID" required /></label>
             <label className="twb-work-form-field"><span>步骤验收条件（每行一条）</span><textarea rows={2} value={draft.acceptance} onChange={event => setStepDrafts(current => ({ ...current, [plan.planId]: { ...draft, acceptance: event.target.value } }))} required /></label>
             {aggregate.steps.length > 0 && <label className="twb-work-form-field"><span>前置依赖（可多选）</span><select multiple value={draft.dependsOn} onChange={event => setStepDrafts(current => ({ ...current, [plan.planId]: { ...draft, dependsOn: Array.from(event.target.selectedOptions, option => option.value) } }))}>{aggregate.steps.map(item => <option key={item.stepId} value={item.stepId}>{item.order}. {item.title}</option>)}</select></label>}
-            <button type="submit" disabled={busy || !draft.title.trim() || !draft.objective.trim() || !draft.acceptance.trim()}>{busy ? '保存中…' : '添加步骤'}</button>
+            <button type="submit" disabled={busy || !draft.title.trim() || !draft.objective.trim() || !draft.acceptance.trim() || !draft.authorizationProfile.trim()}>{busy ? '保存中…' : '添加步骤'}</button>
           </form>}
         </article>
       })}
