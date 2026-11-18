@@ -175,8 +175,11 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
       : <ol className="twb-work-run-list">
         {visibleRuns.map(run => {
           const expanded = expandedRunIds.includes(run.runId)
-          const canRefresh = run.executorType === 'agent' || run.executorType === 'test_engine'
-          const canCancel = isRunActive(run.status) && canRefresh
+          const awaitingContextConfirmation = run.contextManifest?.state === 'requires_confirmation'
+          const canRefresh = !awaitingContextConfirmation && (
+            run.executorType === 'agent' || (run.executorType === 'test_engine' && run.status !== 'queued')
+          )
+          const canCancel = isRunActive(run.status) && (run.executorType === 'agent' || run.executorType === 'test_engine')
           const busy = busyRunId === run.runId
           const step = (work.steps ?? []).find(item => item.stepId === run.stepId)
           return <li key={run.runId} className={run.status === 'failed' || run.status === 'timed_out' ? 'is-failed' : ''}>
