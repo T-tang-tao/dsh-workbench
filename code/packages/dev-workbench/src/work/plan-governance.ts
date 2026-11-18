@@ -63,6 +63,7 @@ export function assertPlanDecisionCurrent(
  * Running steps require an explicit disposition before a successor can be proposed.
  */
 export function assessPlanChange(plan: Plan, steps: readonly Step[]): PlanChangeAssessment {
+  if (steps.some(step => step.planId !== plan.planId)) throw new Error('PLAN_STEP_MISMATCH: every Step must belong to the target Plan')
   if (['completed', 'superseded', 'rejected'].includes(plan.status)) {
     return {
       blocked: true,
@@ -133,6 +134,7 @@ export function createPlanChangeHistoryEntry(input: {
   changedBy: string
   changedAt: string
   affectedStepIds?: string[]
+  runtimeDisposition?: RuntimeStepDisposition
   decisionId?: string
 }): PlanChangeHistoryEntry {
   const { fromPlan, toPlan } = input
@@ -156,6 +158,7 @@ export function createPlanChangeHistoryEntry(input: {
     reason: input.reason,
     changedFields: input.changedFields,
     affectedStepIds: input.affectedStepIds ?? [],
+    ...(input.runtimeDisposition ? { runtimeDisposition: input.runtimeDisposition } : {}),
     ...(input.decisionId ? { decisionId: input.decisionId } : {}),
     changedBy: input.changedBy,
     changedAt: input.changedAt,
