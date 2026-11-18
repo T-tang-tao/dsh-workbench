@@ -165,6 +165,8 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
     candidates.push({ ...item('document_index', '__document_index__', `project://${projectContext.projectId}/documents`,
       indexRevision, indexSnapshot, 'Document catalog used to constrain context selection', {
         documentCount: indexSnapshot.length,
+        errorCount: projectContext.documentIndex.errors.length,
+        warningCount: projectContext.documentIndex.warnings.length,
       }), selected: true })
     const selectedDocuments = selected.get('document') ?? []
     for (const path of selectedDocuments) {
@@ -318,6 +320,21 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
     }
   }
 
+  if (projectContext?.documentIndex.errors.length) {
+    blockedReasons.push(...projectContext.documentIndex.errors.map(error => `项目文档索引错误：${error}`))
+  }
+  if (projectContext?.documentIndex.warnings.length) {
+    warnings.push(...projectContext.documentIndex.warnings.map(warning => `项目文档索引警告：${warning}`))
+  }
+  if (projectContext?.assets?.errors.length) {
+    const hasSelectedAssets = unavailableSelectedSources.some(source => /^(requirement|proposal|feedback|defect|test_case):/.test(source)) ||
+      !!work.origin.sourceRef
+    if (hasSelectedAssets) blockedReasons.push(...projectContext.assets.errors.map(error => `项目资产读取错误：${error}`))
+    else warnings.push(...projectContext.assets.errors.map(error => `项目资产读取警告：${error}`))
+  }
+  if (projectContext?.assets?.warnings.length) {
+    warnings.push(...projectContext.assets.warnings.map(warning => `项目资产警告：${warning}`))
+  }
   if (input.projectAccessError) blockedReasons.push(`项目上下文不可访问：${input.projectAccessError}`)
   const state = missingRequired.length || blockedReasons.length ? 'blocked'
     : staleFound && staleBehavior === 'confirm' ? 'requires_confirmation'
