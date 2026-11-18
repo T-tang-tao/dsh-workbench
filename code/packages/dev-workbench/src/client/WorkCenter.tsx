@@ -77,16 +77,18 @@ export function WorkCenter({ api }: { api: WorkbenchRemote }) {
   const [notice, setNotice] = useState('')
   const listRequest = useRef(0)
   const detailRequest = useRef(0)
+  const loadedRef = useRef(false)
 
   const loadWorks = useCallback(async (silent = false) => {
     const request = ++listRequest.current
-    if (silent && loaded) setRefreshing(true)
+    if (silent && loadedRef.current) setRefreshing(true)
     else setLoading(true)
     setListError('')
     try {
       const result = await value(api.listWorks({ limit: 100 }))
       if (request !== listRequest.current) return
       setWorks(result)
+      loadedRef.current = true
       setLoaded(true)
     } catch (error) {
       if (request === listRequest.current) setListError(errorText(error))
@@ -96,7 +98,7 @@ export function WorkCenter({ api }: { api: WorkbenchRemote }) {
         setRefreshing(false)
       }
     }
-  }, [api, loaded])
+  }, [api])
 
   useEffect(() => {
     void loadWorks()
@@ -200,7 +202,9 @@ export function WorkCenter({ api }: { api: WorkbenchRemote }) {
         <label className="twb-work-filter"><span>优先级</span><select aria-label="按优先级筛选" value={priorityFilter} onChange={event => setPriorityFilter(event.target.value as WorkPriority | '')}><option value="">全部优先级</option>{priorityOptions.map(priority => <option key={priority} value={priority}>{priorityLabels[priority]}</option>)}</select></label>
         {hasFilters && <button className="twb-work-clear" onClick={() => { setQuery(''); setStatusFilter(''); setPriorityFilter('') }}>清除筛选</button>}
       </div>
-      {loading && !loaded ? <Loading label="正在加载工作列表…" /> : visibleWorks.length === 0
+      {loading && !loaded ? <Loading label="正在加载工作列表…" /> : !loaded && listError
+        ? <Empty title="工作列表暂不可用"><p>连接工作服务失败。可以重试读取，不会清除已有输入或筛选条件。</p><button onClick={() => { void loadWorks(true) }}>重试</button></Empty>
+        : visibleWorks.length === 0
         ? <Empty title={hasFilters ? '没有匹配的工作' : '还没有 Work'}>
             <p>{hasFilters ? '试着调整关键词或筛选条件。' : '从一个清晰的目标开始。新建后，Work 会保存在独立工作域中，不依赖某个项目。'}</p>
             {!hasFilters && <button className="twb-primary" onClick={() => { resetCreate(); setCreateOpen(true) }}><Plus size={14} />创建第一个 Work</button>}
