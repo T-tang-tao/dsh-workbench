@@ -208,7 +208,9 @@ export function areStepDependenciesSatisfied(step: Pick<Step, 'dependsOn'>, step
 /** Validate that every dependency exists in the same Plan and that the graph is acyclic. */
 export function assertValidStepDag(steps: readonly Step[]): void {
   const ids = new Set<string>()
+  const planId = steps[0]?.planId
   for (const step of steps) {
+    if (step.planId !== planId) throw new Error('All Steps in a DAG must belong to the same Plan')
     if (ids.has(step.stepId)) throw new Error('Duplicate Step ID: ' + step.stepId)
     ids.add(step.stepId)
   }
@@ -320,11 +322,6 @@ export const workListSchema = z.object({
   status: workStatusSchema.optional(),
   limit: z.number().int().min(1).max(100).optional(),
 }).strict()
-
-export type PlanStatus = z.infer<typeof planStatusSchema>
-export type Plan = z.infer<typeof planSchema>
-export type PlanCreateRequest = z.infer<typeof planCreateSchema>
-export type PlanTransitionRequest = z.infer<typeof planTransitionSchema>
 
 export type WorkStatus = z.infer<typeof workStatusSchema>
 export type WorkPriority = z.infer<typeof workPrioritySchema>
