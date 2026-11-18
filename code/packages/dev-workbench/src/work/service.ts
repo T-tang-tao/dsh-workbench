@@ -258,7 +258,7 @@ export class WorkService {
         status: request.to,
         ...(request.to === 'accepted' ? { acceptedAt: at } : {}),
         ...(request.to === 'active' ? { acceptedAt: plan.acceptedAt ?? at, activatedAt: at } : {}),
-        ...(request.to === 'superseded' ? { acceptedAt: plan.acceptedAt ?? at, activatedAt: plan.activatedAt ?? at } : {}),
+        ...(request.to === 'superseded' ? { acceptedAt: plan.acceptedAt ?? at, ...(plan.activatedAt ? { activatedAt: plan.activatedAt } : {}) } : {}),
         ...(request.to === 'completed' ? { activatedAt: plan.activatedAt ?? at } : {}),
         revision: plan.revision + 1,
       })

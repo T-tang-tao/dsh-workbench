@@ -173,7 +173,7 @@ export const planSchema = z.object({
   if (['accepted', 'active', 'completed', 'superseded'].includes(plan.status) && !plan.acceptedAt) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['acceptedAt'], message: 'Accepted and later Plans require acceptedAt' })
   }
-  if (['active', 'completed', 'superseded'].includes(plan.status) && !plan.activatedAt) {
+  if (['active', 'completed'].includes(plan.status) && !plan.activatedAt) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['activatedAt'], message: 'Active and later Plans require activatedAt' })
   }
 })
