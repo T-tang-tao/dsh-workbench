@@ -342,6 +342,9 @@ export class WorkService {
       if (request.status && request.status !== run.status) {
         try { assertRunTransition(run.status, request.status) } catch { throw new WorkServiceError('WORK_RUN_INVALID_TRANSITION', 'Invalid Run state transition: ' + run.status + ' -> ' + request.status) }
       }
+      if (request.status && ['starting', 'running'].includes(request.status) && run.contextManifest && run.contextManifest.state !== 'ready') {
+        throw new WorkServiceError('WORK_RUN_CONTEXT_NOT_READY', 'Run cannot start until its Context Manifest is ready')
+      }
       const at = this.now()
       const next: Record<string, unknown> = { ...run, updatedAt: at, revision: run.revision + 1 }
       if (request.contextManifest) {
@@ -435,7 +438,7 @@ export class WorkService {
       }
       const at = this.now()
       const confirmedManifest = {
-        ...manifest, state: 'ready' as const, staleConfirmedAt: at, staleConfirmedBy: confirmedBy,
+        ...manifest, state: 'ready' as const, staleConfirmedAt: at, staleConfirmedBy: confirmedBy, staleConfirmationReason: request.reason,
       }
       const nextRun = runSchema.parse({
         ...run, contextManifest: confirmedManifest, updatedAt: at, revision: run.revision + 1,
