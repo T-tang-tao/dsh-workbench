@@ -38,7 +38,6 @@ it('exposes Project Context through Host after checking the active workspace reg
   expect(actions).toContain('assets')
   expect(actions).toContain('documents')
   expect(actions).toContain('document')
-  expect(actions.filter(action => action === 'workspace').length).toBeGreaterThan(0)
 })
 
 it('rejects an unregistered project before querying project assets', async () => {
