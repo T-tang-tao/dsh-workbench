@@ -1052,6 +1052,10 @@ export class TestWorkbench extends TypertRemoteService {
   async updateWorkRun(request:RunUpdateRequest):Promise<Run>{
     try{await this.ready();return await this.workService!.updateRun(request,callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
+  @Remote('confirmWorkRunContext')
+  async confirmWorkRunContext(request:RunContextConfirmRequest):Promise<Run>{
+    try{await this.ready();return await this.workService!.confirmRunContext(request,callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
   @Remote('appendWorkRunEvidence')
   async appendWorkRunEvidence(request:RunEvidenceAppendRequest):Promise<Run>{
     try{await this.ready();return await this.workService!.appendRunEvidence(request)}catch(error){throw errorOf(error)}
