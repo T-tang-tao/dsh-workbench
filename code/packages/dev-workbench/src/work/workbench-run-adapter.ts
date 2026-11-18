@@ -45,6 +45,7 @@ export function projectWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunVie
     && pythonRun.effectivePass === true
   const errors = pythonRun?.errors ?? []
   const rawErrorSummary = errors.length > 0 ? errors.join('\n')
+    : pythonRun && pythonRun.state !== 'passed' ? 'Python Runtime state: ' + pythonRun.state
     : ['failed', 'timed_out', 'interrupted', 'orphaned', 'cleanup-failed'].includes(task.status) ? task.message : undefined
   const errorSummary = rawErrorSummary?.slice(0, 5000)
   const createdAt = task.finishedAt || task.createdAt
