@@ -229,6 +229,16 @@ export const stepRetryPolicySchema = z.object({
 }).strict()
 
 /** A schedulable, independently observable unit inside a versioned Plan. */
+export const stepStatusHistoryEntrySchema = z.object({
+  eventId: z.string().uuid(),
+  from: stepStatusSchema.nullable(),
+  to: stepStatusSchema,
+  reason: z.string().trim().min(1).max(1000),
+  changedBy: z.string().trim().min(1).max(256),
+  changedAt: z.string().min(1),
+  revision: z.number().int().positive(),
+}).strict()
+
 export const stepSchema = z.object({
   stepId: z.string().uuid(),
   planId: z.string().uuid(),
@@ -256,16 +266,6 @@ export const stepSchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['dependsOn'], message: 'Step dependencies must be unique' })
   }
 })
-
-export const stepStatusHistoryEntrySchema = z.object({
-  eventId: z.string().uuid(),
-  from: stepStatusSchema.nullable(),
-  to: stepStatusSchema,
-  reason: z.string().trim().min(1).max(1000),
-  changedBy: z.string().trim().min(1).max(256),
-  changedAt: z.string().min(1),
-  revision: z.number().int().positive(),
-}).strict()
 
 export const stepCreateSchema = z.object({
   workId: z.string().uuid(),
