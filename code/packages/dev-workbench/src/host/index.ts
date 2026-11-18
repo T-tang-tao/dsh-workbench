@@ -38,15 +38,16 @@ import { apply as applySuperagent } from '../superagent/host/index.ts'
 import type { SuperagentConfig } from '../superagent/host/config.ts'
 import { DEFAULT_CONFIG as SA_DEFAULT_CONFIG } from '../superagent/host/config.ts'
 import { internalRegistry } from '../shared/registry.ts'
-import type { RawSuperagent, RawWorkbench } from '../shared/ports.ts'
+import type { RawSuperagent, RawWorkbench, SuperagentExecutionPort, LegacySuperagentExecutionSnapshot } from '../shared/ports.ts'
 
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
 import { workDomain } from '../work/model.ts'
-import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
+import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
+import { projectSuperagentRun } from '../work/superagent-run-adapter.ts'
 
 /** 默认资产目录跟随当前用户（Windows 读 USERPROFILE），不再依赖 DSH 进程的启动目录。 */
 export function defaultWorkspaceRoot(): string {
@@ -561,6 +562,113 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('listProjectWorks')
   async listProjectWorks(request:ProjectWorksListRequest):Promise<Work[]>{
     try{await this.ready();return await this.workService!.listProjectWorks(request)}catch(error){throw errorOf(error)}
+  }
+
+  private async syncSuperagentRun(run: Run, snapshot: LegacySuperagentExecutionSnapshot): Promise<Run> {
+    const projection = projectSuperagentRun(run, snapshot)
+    let current = run
+    const basePatch = {
+      ...(projection.assignmentId && projection.assignmentId !== current.assignmentId ? { assignmentId: projection.assignmentId } : {}),
+      ...(projection.sessionId && projection.sessionId !== current.sessionId ? { sessionId: projection.sessionId } : {}),
+      ...(!current.startedAt && projection.startedAt ? { startedAt: projection.startedAt } : {}),
+      ...(projection.errorSummary && projection.errorSummary !== current.errorSummary ? { errorSummary: projection.errorSummary } : {}),
+    }
+    const target = projection.targetStatus
+    const statuses: Run['status'][] = []
+    if (target && target !== current.status) {
+      if (current.status === 'queued' && ['running', 'succeeded', 'failed', 'timed_out', 'interrupted'].includes(target)) statuses.push('starting')
+      if ((current.status === 'queued' || current.status === 'starting') && target === 'succeeded') statuses.push('running')
+      statuses.push(target)
+    }
+    let patchPending = Object.keys(basePatch).length > 0
+    for (const status of statuses) {
+      const work = await this.workService!.get(current.workId)
+      if (!work) throw new Error('Work not found while syncing SuperAgent Run')
+      const terminal = ['succeeded', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'].includes(status)
+      const updated = await this.workService!.updateRun({
+        workId: current.workId,
+        runId: current.runId,
+        expectedWorkRevision: work.revision,
+        expectedRevision: current.revision,
+        ...(patchPending ? basePatch : {}),
+        status,
+        ...(terminal && !current.endedAt && projection.endedAt ? { endedAt: projection.endedAt } : {}),
+        reason: '同步 SuperAgent Assignment / Session 状态：' + status,
+      }, callerSessionId() ?? 'user')
+      current = updated
+      patchPending = false
+    }
+    if (patchPending) {
+      const work = await this.workService!.get(current.workId)
+      if (!work) throw new Error('Work not found while syncing SuperAgent Run')
+      current = await this.workService!.updateRun({
+        workId: current.workId, runId: current.runId,
+        expectedWorkRevision: work.revision, expectedRevision: current.revision,
+        ...basePatch, reason: '补充 SuperAgent Assignment / Session 来源引用',
+      }, callerSessionId() ?? 'user')
+    }
+    if (projection.evidence.length > 0) {
+      const work = await this.workService!.get(current.workId)
+      if (!work) throw new Error('Work not found while appending SuperAgent evidence')
+      current = await this.workService!.appendRunEvidence({
+        workId: current.workId, runId: current.runId,
+        expectedWorkRevision: work.revision, expectedRevision: current.revision,
+        evidence: projection.evidence,
+      })
+    }
+    return current
+  }
+
+  @Remote('startWorkAgentRun')
+  async startWorkAgentRun(request: AgentRunStartRequest): Promise<Run> {
+    try {
+      await this.ready()
+      if (!internalRegistry.has('superagent-execution')) throw new Error('SuperAgent execution adapter is unavailable')
+      const input = (await import('../work/model.ts')).agentRunStartSchema.parse(request)
+      const links = await this.workService!.listTicketLinks(input.workId)
+      if (!links.some(link => link.ticketId === input.ticketId)) {
+        throw new Error('Ticket is not linked to this Work through the approved source association')
+      }
+      const port = internalRegistry.require<SuperagentExecutionPort>('superagent-execution')
+      const before = port.ticketDetail(input.ticketId)
+      if (!before) throw new Error('SuperAgent Ticket not found: ' + input.ticketId)
+      if (before.ticket.status !== 'READY') throw new Error('SuperAgent Ticket must be READY before Work starts an Agent Run')
+      const created = await this.workService!.createRun({
+        workId: input.workId, stepId: input.stepId, expectedWorkRevision: input.expectedWorkRevision,
+        idempotencyKey: input.idempotencyKey, executorType: 'agent', ticketId: input.ticketId,
+      }, callerSessionId() ?? 'user')
+      if (created.replayed && created.run.status !== 'queued') return created.run
+      try {
+        const snapshot = await port.startTicket(input.ticketId)
+        return await this.syncSuperagentRun(created.run, snapshot)
+      } catch (error) {
+        const work = await this.workService!.get(input.workId)
+        const current = await this.workService!.getRun(input.workId, created.run.runId)
+        if (work && current && current.status === 'queued') {
+          await this.workService!.updateRun({
+            workId: input.workId, runId: current.runId,
+            expectedWorkRevision: work.revision, expectedRevision: current.revision,
+            status: 'rejected', errorSummary: String(error),
+            reason: 'SuperAgent 启动 Ticket 失败',
+          }, callerSessionId() ?? 'user')
+        }
+        throw error
+      }
+    } catch (error) { throw errorOf(error) }
+  }
+
+  @Remote('refreshWorkAgentRun')
+  async refreshWorkAgentRun(workId: string, runId: string): Promise<Run> {
+    try {
+      await this.ready()
+      if (!internalRegistry.has('superagent-execution')) throw new Error('SuperAgent execution adapter is unavailable')
+      const run = await this.workService!.getRun(workId, runId)
+      if (!run) throw new Error('Run not found: ' + runId)
+      if (run.executorType !== 'agent' || !run.ticketId) throw new Error('Run is not associated with a SuperAgent Ticket')
+      const snapshot = internalRegistry.require<SuperagentExecutionPort>('superagent-execution').ticketDetail(run.ticketId)
+      if (!snapshot) throw new Error('SuperAgent Ticket not found: ' + run.ticketId)
+      return await this.syncSuperagentRun(run, snapshot)
+    } catch (error) { throw errorOf(error) }
   }
 
   @Remote('listWorkRuns')
