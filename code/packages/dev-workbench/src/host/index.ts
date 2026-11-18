@@ -671,7 +671,18 @@ export class TestWorkbench extends TypertRemoteService {
     if (!work) throw new Error('Work not found while assembling Context Manifest: ' + input.workId)
     let run = await this.workService!.getRun(input.workId, input.runId)
     if (!run) throw new Error('Run not found while assembling Context Manifest: ' + input.runId)
-    if (run.contextManifest) return run
+    if (run.contextManifest) {
+      if (run.contextManifest.state === 'blocked' && run.status === 'queued') {
+        const currentWork = await this.workService!.get(input.workId)
+        if (currentWork) return await this.workService!.updateRun({
+          workId: input.workId, runId: input.runId,
+          expectedWorkRevision: currentWork.revision, expectedRevision: run.revision,
+          status: 'rejected', errorSummary: [...run.contextManifest.blockedReasons, ...run.contextManifest.missingRequired].join('；').slice(0, 5000),
+          reason: '恢复 Context Manifest 阻断的 Run，拒绝执行',
+        }, callerSessionId() ?? 'user')
+      }
+      return run
+    }
     if (!run.stepId) throw new Error('Context Manifest requires a Step-bound Run')
     const step = work.steps.find(item => item.stepId === run!.stepId)
     const plan = step ? work.plans.find(item => item.planId === step.planId) : undefined
