@@ -42,7 +42,7 @@ import type { RawSuperagent, RawWorkbench, SuperagentExecutionPort, LegacySupera
 
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
-import { workDomain } from '../work/model.ts'
+import { agentRunStartSchema, workDomain } from '../work/model.ts'
 import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
 import { WorkRepository } from '../work/repository.ts'
@@ -624,7 +624,7 @@ export class TestWorkbench extends TypertRemoteService {
     try {
       await this.ready()
       if (!internalRegistry.has('superagent-execution')) throw new Error('SuperAgent execution adapter is unavailable')
-      const input = (await import('../work/model.ts')).agentRunStartSchema.parse(request)
+      const input = agentRunStartSchema.parse(request)
       const links = await this.workService!.listTicketLinks(input.workId)
       if (!links.some(link => link.ticketId === input.ticketId)) {
         throw new Error('Ticket is not linked to this Work through the approved source association')
