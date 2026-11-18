@@ -171,9 +171,10 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
         ? assetRows(projectContext.assets, ref.type).find(candidate => assetId(ref.type, candidate) === ref.id)
         : undefined
       if (!row) { unavailableSelectedSources.push(`${ref.type}:${ref.id}`.slice(0, 512)); continue }
+      const sourceRevision = row.updatedAt ?? row.revision ?? projectContext.assets?.generatedAt
       candidates.push(item(ref.type as ContextManifestItemType, ref.id,
         `project://${projectContext.projectId}/assets/${ref.type}/${ref.id}`,
-        String(row.updatedAt ?? row.revision ?? projectContext.assets?.generatedAt),
+        sourceRevision === undefined || sourceRevision === null ? undefined : String(sourceRevision),
         row, work.origin.sourceRef?.assetId === ref.id ? 'Work source asset' : 'Explicitly selected in Step inputRefs'))
     }
   }
