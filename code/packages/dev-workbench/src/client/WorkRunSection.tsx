@@ -36,6 +36,13 @@ export function filterLogLines(text: string, query = '', errorOnly = false): { l
     (!errorOnly || /error|fail|exception|traceback|fatal|错误|失败|异常/i.test(item.line)))
 }
 
+export function redactLogText(text: string): string {
+  return text
+    .replace(/(authorization\\s*[:=]\\s*bearer\\s+)[^\\s,;]+/gi, '$1[REDACTED]')
+    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret)\\s*[:=]\\s*)["']?[^"'\\s,;]+/gi, '$1[REDACTED]')
+    .replace(/\\beyJ[a-zA-Z0-9_-]{10,}\\.[a-zA-Z0-9_-]{10,}\\.[a-zA-Z0-9_-]{10,}\\b/g, '[REDACTED_JWT]')
+}
+
 export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work }) {
   const [runs, setRuns] = useState<Run[]>(work.runs ?? [])
   const [loading, setLoading] = useState(!(work.runs?.length))
@@ -189,7 +196,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
                       <label><input type="checkbox" checked={logErrorOnly.includes(run.runId)} onChange={event => setLogErrorOnly(current => event.target.checked ? [...current, run.runId] : current.filter(id => id !== run.runId))} />只看错误行</label>
                     </div>
                     {(() => {
-                      const rawLog = logViews[run.runId].text
+                      const rawLog = redactLogText(logViews[run.runId].text)
                       const lines = rawLog.split(/\r?\n/)
                       const matches = filterLogLines(rawLog, logQueries[run.runId] ?? '', logErrorOnly.includes(run.runId))
                       return <>
