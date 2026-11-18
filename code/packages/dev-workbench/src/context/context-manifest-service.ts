@@ -99,6 +99,7 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
   }
   const selected = selectedInputRefs(step)
   const candidates: Candidate[] = []
+  const unavailableSelectedSources: string[] = []
   candidates.push(item('work', work.workId, `work://${work.workId}`, String(work.revision), {
     workId: work.workId, title: work.title, goal: work.goal, description: work.description,
     status: work.status, priority: work.priority, origin: work.origin, projectLinks: work.projectLinks,
@@ -135,6 +136,10 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
       indexRevision, indexSnapshot, 'Document catalog used to constrain context selection', {
         documentCount: indexSnapshot.length,
       }), selected: true })
+    const selectedDocuments = selected.get('document') ?? []
+    for (const path of selectedDocuments) {
+      if (!projectContext.documents.some(document => document.path === path)) unavailableSelectedSources.push(`document:${path}`.slice(0, 512))
+    }
     for (const document of projectContext.documents) {
       const indexed = projectContext.documentIndex.documents.find(entry => entry.path === document.path)
       const current = !!indexed && indexed.bytes === document.bytes && indexed.mtime === document.mtime
@@ -157,7 +162,7 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
       ]
       for (const ref of requestedAssets) {
         const row = assetRows(projectContext.assets, ref.type).find(candidate => assetId(ref.type, candidate) === ref.id)
-        if (!row) continue
+        if (!row) { unavailableSelectedSources.push(`${ref.type}:${ref.id}`.slice(0, 512)); continue }
         candidates.push(item(ref.type as ContextManifestItemType, ref.id,
           `project://${projectContext.projectId}/assets/${ref.type}/${ref.id}`,
           String(row.updatedAt ?? row.revision ?? projectContext.assets.generatedAt),
@@ -191,8 +196,11 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
       }))
     for (const caseId of testRequest.caseIds) {
       const caseRow = projectContext?.assets?.functionalCases.find(row => row.caseId === caseId)
-      candidates.push(item('test_case', caseId, `project://${testRequest.projectId}/test-cases/${caseId}`,
-        projectContext?.assets?.generatedAt, caseRow ?? { caseId }, 'Selected by testRequest.caseIds'))
+      candidates.push({
+        ...item('test_case', caseId, `project://${testRequest.projectId}/test-cases/${caseId}`,
+          caseRow ? projectContext?.assets?.generatedAt : undefined, caseRow ?? { caseId }, 'Selected by testRequest.caseIds'),
+        ...(caseRow ? {} : { permissionDecision: 'unknown' as const, freshness: 'unknown' as const }),
+      })
     }
   }
   if (environment) {
@@ -220,7 +228,7 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
     'document', 'document_index', 'test_report', 'ticket_context', 'test_request', 'test_case', 'environment', 'code_revision', 'run_evidence',
   ]
   const included: ContextManifestItem[] = []
-  const missingRequired: string[] = []
+  const missingRequired: string[] = [...unavailableSelectedSources]
   const warnings: string[] = []
   const blockedReasons: string[] = []
   let staleFound = false
