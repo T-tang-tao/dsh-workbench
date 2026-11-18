@@ -16,6 +16,8 @@ export class WorkServiceError extends Error {
 }
 
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex')
+const artifactEvidenceKinds = new Set<string>(['output', 'test_result', 'report', 'review'])
+const agentEvidenceKinds = new Set<string>(['report', 'eval', 'review'])
 
 function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletionGate {
   const blockers: WorkCompletionGate['blockers'] = []
@@ -60,10 +62,10 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
         add('WORK_COMPLETION_TEST_EVIDENCE_REQUIRED', 'Test Step requires a complete Python Runtime report with effectivePass=true', step.stepId)
       }
       const evidenceKinds = new Set(acceptedRun.evidenceRefs.map(item => item.kind))
-      if (step.expectedArtifacts.length > 0 && acceptedRun.evidenceRefs.filter(item => ['output', 'test_result', 'report', 'review'].includes(item.kind)).length < step.expectedArtifacts.length) {
+      if (step.expectedArtifacts.length > 0 && acceptedRun.evidenceRefs.filter(item => artifactEvidenceKinds.has(item.kind)).length < step.expectedArtifacts.length) {
         add('WORK_COMPLETION_ARTIFACT_EVIDENCE_REQUIRED', 'Step declares expected artifacts but its accepted Run has no output/report evidence', step.stepId)
       }
-      if (acceptedRun.executorType === 'agent' && !(['report', 'eval', 'review'] as const).some(kind => evidenceKinds.has(kind))) {
+      if (acceptedRun.executorType === 'agent' && !([...agentEvidenceKinds].some(kind => evidenceKinds.has(kind as never)))) {
         add('WORK_COMPLETION_AGENT_REVIEW_REQUIRED', 'Agent success requires report, eval or review evidence before Step acceptance', step.stepId)
       }
       if (acceptedRun.executorType !== 'agent' && acceptedRun.executorType !== 'test_engine' && acceptedRun.evidenceRefs.length === 0) {
@@ -822,10 +824,10 @@ export class WorkService {
         throw new WorkServiceError('WORK_STEP_ACCEPTANCE_TEST_NOT_PASSED', 'Test acceptance requires a complete archived Python Runtime report with effectivePass=true')
       }
       const kinds = new Set(run.evidenceRefs.map(item => item.kind))
-      if (step.expectedArtifacts.length > 0 && run.evidenceRefs.filter(item => ['output', 'test_result', 'report', 'review'].includes(item.kind)).length < step.expectedArtifacts.length) {
+      if (step.expectedArtifacts.length > 0 && run.evidenceRefs.filter(item => artifactEvidenceKinds.has(item.kind)).length < step.expectedArtifacts.length) {
         throw new WorkServiceError('WORK_STEP_ACCEPTANCE_ARTIFACT_EVIDENCE_REQUIRED', 'Expected artifacts require at least one output, test result, report or review EvidenceRef')
       }
-      if (run.executorType === 'agent' && !(['report', 'eval', 'review'] as const).some(kind => kinds.has(kind))) {
+      if (run.executorType === 'agent' && !([...agentEvidenceKinds].some(kind => kinds.has(kind as never)))) {
         throw new WorkServiceError('WORK_STEP_ACCEPTANCE_AGENT_EVIDENCE_REQUIRED', 'Agent Run success alone is insufficient; attach report, eval or review evidence')
       }
       if (!['agent', 'test_engine'].includes(run.executorType) && run.evidenceRefs.length === 0) {
