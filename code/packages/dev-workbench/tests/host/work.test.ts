@@ -43,5 +43,14 @@ describe('TestWorkbench Work Remote methods', () => {
       title: 'Remote Work updated',
     })
     expect(updated.revision).toBe(2)
+    const transitioned = await host.transitionWork({
+      workId: created.work.workId,
+      expectedRevision: 2,
+      to: 'ready',
+      reason: '目标已确认',
+    })
+    expect(transitioned.status).toBe('ready')
+    expect(transitioned.revision).toBe(3)
+    expect(transitioned.statusHistory.at(-1)).toMatchObject({ from: 'draft', to: 'ready', reason: '目标已确认' })
   })
 })

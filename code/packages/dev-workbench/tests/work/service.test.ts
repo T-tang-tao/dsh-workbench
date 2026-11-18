@@ -34,6 +34,8 @@ describe('WorkService', () => {
     const { service } = setup()
     const created = await service.create(input())
     expect(created.replayed).toBe(false)
+    expect(created.work.statusHistory).toHaveLength(1)
+    expect(created.work.statusHistory[0]).toMatchObject({ from: null, to: 'draft', reason: '创建 Work', revision: 1 })
     expect(created.work).toMatchObject({
       title: 'Build a Work record',
       status: 'draft',
@@ -94,6 +96,44 @@ describe('WorkService', () => {
       title: 'Stale write',
     })).rejects.toBeInstanceOf(WorkServiceError)
     expect((await service.get(created.work.workId))?.title).toBe('Updated title')
+  })
+
+  it('records legal Work transitions with a mandatory reason and revision history', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    const ready = await service.transition({
+      workId: created.work.workId,
+      expectedRevision: 1,
+      to: 'ready',
+      reason: '目标和范围已确认',
+    })
+    expect(ready).toMatchObject({ status: 'ready', revision: 2 })
+    expect(ready.statusHistory).toHaveLength(2)
+    expect(ready.statusHistory[1]).toMatchObject({
+      from: 'draft',
+      to: 'ready',
+      reason: '目标和范围已确认',
+      changedBy: 'user',
+      revision: 2,
+    })
+    await expect(service.transition({
+      workId: created.work.workId,
+      expectedRevision: 1,
+      to: 'canceled',
+      reason: 'stale status action',
+    })).rejects.toMatchObject({ code: 'WORK_REVISION_CONFLICT' })
+    await expect(service.transition({
+      workId: created.work.workId,
+      expectedRevision: 2,
+      to: 'completed',
+      reason: 'try to bypass gate',
+    })).rejects.toMatchObject({ code: 'WORK_COMPLETION_GATE_REQUIRED' })
+    await expect(service.transition({
+      workId: created.work.workId,
+      expectedRevision: 2,
+      to: 'in_progress',
+      reason: 'skip ready',
+    })).rejects.toMatchObject({ code: 'WORK_INVALID_TRANSITION' })
   })
 
   it('serializes concurrent writes so only one write with a revision can win', async () => {
