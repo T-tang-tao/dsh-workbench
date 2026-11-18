@@ -771,6 +771,10 @@ export class TestWorkbench extends TypertRemoteService {
         }
         throw new Error('SuperAgent Ticket must be READY before Work starts an Agent Run')
       }
+      const contextualRun = await this.attachRunContextManifest({
+        workId: input.workId, runId: created.run.runId, ticketSnapshot: before,
+      })
+      if (contextualRun.contextManifest?.state !== 'ready') return contextualRun
       try {
         const snapshot = input.retryOfRunId ? await port.retryTicket(input.ticketId, input.retryMode ?? 'resume') : await port.startTicket(input.ticketId)
         return await this.syncSuperagentRun(created.run, snapshot)
@@ -920,6 +924,16 @@ export class TestWorkbench extends TypertRemoteService {
       if (created.run.taskId && !existingTask) throw new Error('Persisted Work Run references a missing Task: ' + created.run.taskId)
       if (existingTask) return await this.syncWorkbenchRun(created.run, existingTask, await this.pythonRunForTask(existingTask))
       if (created.replayed && created.run.status !== 'queued') return created.run
+      const contextualRun = await this.attachRunContextManifest({
+        workId: input.workId, runId: created.run.runId, projectId: input.testRequest.projectId,
+        testRequest: input.testRequest,
+        environment: {
+          id: originalEnv,
+          name: project.environments.find(env => env.id === originalEnv)?.name,
+          revision: project.environments.find(env => env.id === originalEnv)?.revision,
+        },
+      })
+      if (contextualRun.contextManifest?.state !== 'ready') return contextualRun
       try {
         const beforeDispatch = await this.workService!.getRun(input.workId, created.run.runId)
         if (beforeDispatch && beforeDispatch.status !== 'queued') return beforeDispatch
