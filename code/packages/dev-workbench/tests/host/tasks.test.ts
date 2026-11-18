@@ -180,3 +180,13 @@ it('times out a managed Work Run only after its process range is cleaned up',asy
   expect(f.tasks.task(task.taskId)).toMatchObject({status:'timed_out',timedOut:true,effectivePass:false})
   await f.tasks.close()
 })
+
+it('rejects reusing a Work Run identity with a different test request or timeout',async()=>{
+  const f=await fixture()
+  const workRunId='00000000-0000-4000-8000-000000000778'
+  const first=await f.tasks.start(request,undefined,workRunId,1000)
+  await expect(f.tasks.start({...request,suite:'different'},undefined,workRunId,1000)).rejects.toThrow(/idempotency conflict/i)
+  await expect(f.tasks.start(request,undefined,workRunId,2000)).rejects.toThrow(/idempotency conflict/i)
+  f.finish({exitCode:0,signal:null});f.release();await f.tasks.wait(first.taskId)
+  await f.tasks.close()
+})
