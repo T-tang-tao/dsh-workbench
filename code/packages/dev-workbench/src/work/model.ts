@@ -113,6 +113,9 @@ export const planChangeHistoryEntrySchema = z.object({
   if (entry.mode === 'new_version' && (entry.planId === entry.fromPlanId || entry.toVersion <= entry.fromVersion || entry.toRevision !== 1)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['toVersion'], message: 'New Plan versions require a new identity, higher version and initial revision 1' })
   }
+  if (entry.mode === 'new_version' && !entry.decisionId) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['decisionId'], message: 'New Plan versions require a version-bound change decision' })
+  }
 })
 
 /** Versioned execution intent owned by Work; legacy Ticket.plan remains a separate compatibility source. */
