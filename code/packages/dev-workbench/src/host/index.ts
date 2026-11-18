@@ -45,7 +45,7 @@ import type { ContextCenterPort, RawSuperagent, RawWorkbench, SuperagentExecutio
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
 import { agentRunStartSchema, testRunStartSchema, workDomain } from '../work/model.ts'
-import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest, RunContextConfirmRequest } from '../shared/api.ts'
+import type { Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest, RunContextConfirmRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
@@ -1117,6 +1117,23 @@ export class TestWorkbench extends TypertRemoteService {
     if(run.executorType==='agent')return this.refreshWorkAgentRun(workId,runId)
     if(run.executorType==='test_engine')return this.refreshWorkTestRun(workId,runId)
     throw errorOf(new Error('Refresh is not supported for executor type: '+run.executorType))
+  }
+
+  @Remote('listWorkArtifacts')
+  async listWorkArtifacts(workId: string, stepId?: string, runId?: string): Promise<Artifact[]> {
+    try { await this.ready(); return await this.workService!.listArtifacts(workId, stepId, runId) } catch(error) { throw errorOf(error) }
+  }
+  @Remote('getWorkArtifact')
+  async getWorkArtifact(workId: string, artifactId: string): Promise<Artifact | null> {
+    try { await this.ready(); return await this.workService!.getArtifact(workId, artifactId) } catch(error) { throw errorOf(error) }
+  }
+  @Remote('createWorkArtifact')
+  async createWorkArtifact(request: ArtifactCreateRequest): Promise<Artifact> {
+    try { await this.ready(); return await this.workService!.createArtifact(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
+  }
+  @Remote('appendWorkArtifactVersion')
+  async appendWorkArtifactVersion(request: ArtifactVersionAppendRequest): Promise<Artifact> {
+    try { await this.ready(); return await this.workService!.appendArtifactVersion(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
 
   @Remote('listWorkRuns')
