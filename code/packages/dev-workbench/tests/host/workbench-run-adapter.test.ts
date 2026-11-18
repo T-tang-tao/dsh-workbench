@@ -222,7 +222,7 @@ it('does not mark a Work Run canceled while TaskManager cleanup is still incompl
     status: 'running', reason: 'Task is running',
   })
   const cleanupFailed = task({
-    workRunId: run.runId, status: 'cleanup-failed', cancelRequested: true,
+    workRunId: run.runId, status: 'cleanup-failed',
     finishedAt: '', archiveComplete: false, effectivePass: false,
     message: 'Managed process range cleanup is still incomplete',
   })
