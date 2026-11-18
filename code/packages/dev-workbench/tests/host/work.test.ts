@@ -188,6 +188,7 @@ describe('TestWorkbench Work Remote methods', () => {
       reports: [], reviews: [],
     }
     const port: SuperagentExecutionPort = {
+      ready: async () => {},
       ticketDetail: () => current,
       startTicket: async () => { current = running; return current },
     }
