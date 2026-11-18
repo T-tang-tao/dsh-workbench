@@ -670,6 +670,48 @@ export class TestWorkbench extends TypertRemoteService {
     }, callerSessionId() ?? 'user')
   }
 
+  /** Recheck the authority boundary before a confirmed or replayed Run is dispatched. */
+  private async assertRunContextAccess(work: Work, run: Run): Promise<void> {
+    const manifest = run.contextManifest
+    if (!manifest) throw new Error('Run has no Context Manifest')
+    if (manifest.workId !== work.workId || manifest.runId !== run.runId || manifest.stepId !== run.stepId) {
+      throw new Error('Context Manifest scope no longer matches the Work Run')
+    }
+    if (manifest.items.some(item => item.permissionDecision !== 'allowed')) {
+      throw new Error('Context Manifest contains a source without confirmed access')
+    }
+    const step = work.steps.find(item => item.stepId === run.stepId)
+    const plan = step ? work.plans.find(item => item.planId === step.planId) : undefined
+    if (!step || !plan || plan.status !== 'active' || work.activePlanId !== plan.planId) {
+      throw new Error('Context Manifest Step no longer belongs to the active Plan')
+    }
+    const planSource = manifest.items.find(item => item.itemType === 'plan')
+    const stepSource = manifest.items.find(item => item.itemType === 'step')
+    if (!planSource || planSource.sourceRevision !== String(plan.revision) ||
+      !stepSource || stepSource.sourceRevision !== String(step.revision)) {
+      throw new Error('Plan or Step changed after the Context Manifest was assembled; create a new Run')
+    }
+    const projectSource = manifest.items.find(item => item.itemType === 'project')
+    const projectLocators = manifest.items.filter(item => item.sourceLocator.startsWith('project://'))
+    if (projectLocators.length > 0 && !projectSource) {
+      throw new Error('Project Context source has no matching Project access record')
+    }
+    if (projectSource) {
+      const projectId = projectSource.sourceId
+      if (!work.projectLinks.some(link => link.projectId === projectId)) {
+        throw new Error('Project is no longer linked to this Work')
+      }
+      if (projectLocators.some(item =>
+        item.sourceLocator !== `project://${projectId}` && !item.sourceLocator.startsWith(`project://${projectId}/`))) {
+        throw new Error('Context Manifest contains a source from a different Project')
+      }
+      // This read rechecks current workspace registration and access after stale confirmation.
+      await this.projectContext({
+        projectId, includeProject: true, includeAssets: false, documentPaths: [],
+      }, new AbortController().signal)
+    }
+  }
+
   private async attachRunContextManifest(input: {
     workId: string
     runId: string
@@ -682,6 +724,8 @@ export class TestWorkbench extends TypertRemoteService {
     if (!work) throw new Error('Work not found while assembling Context Manifest: ' + input.workId)
     let run = await this.workService!.getRun(input.workId, input.runId)
     if (!run) throw new Error('Run not found while assembling Context Manifest: ' + input.runId)
+    const initialWorkRevision = work.revision
+    const initialRunRevision = run.revision
     if (run.contextManifest) {
       if (run.contextManifest.state === 'blocked' && run.status === 'queued') {
         const currentWork = await this.workService!.get(input.workId)
@@ -692,6 +736,7 @@ export class TestWorkbench extends TypertRemoteService {
           reason: '恢复 Context Manifest 阻断的 Run，拒绝执行',
         }, callerSessionId() ?? 'user')
       }
+      await this.assertRunContextAccess(work, run)
       return run
     }
     if (!run.stepId) {
@@ -740,7 +785,13 @@ export class TestWorkbench extends TypertRemoteService {
     const latestWork = await this.workService!.get(input.workId)
     run = await this.workService!.getRun(input.workId, input.runId)
     if (!latestWork || !run) throw new Error('Work Run disappeared while attaching Context Manifest')
-    if (run.contextManifest) return run
+    if (run.contextManifest) {
+      await this.assertRunContextAccess(latestWork, run)
+      return run
+    }
+    if (latestWork.revision !== initialWorkRevision || run.revision !== initialRunRevision) {
+      throw new Error('Work or Run changed while assembling Context Manifest; retry the execution request')
+    }
     const attached = await this.workService!.updateRun({
       workId: input.workId, runId: input.runId,
       expectedWorkRevision: latestWork.revision, expectedRevision: run.revision,
