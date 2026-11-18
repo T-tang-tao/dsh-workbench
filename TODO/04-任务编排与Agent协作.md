@@ -184,3 +184,21 @@ Eval 应独立检查：
 | ORCH-010 | 并发安全 | 并发启用前必须通过隔离、冲突、取消和资源上限测试 |
 | ORCH-011 | 审核独立性 | Reviewer 不得以执行 Agent 自己的自评代替独立审核 |
 | ORCH-012 | 计划模板 | 任务类型可以提供模板，但允许按任务调整步骤和验收点 |
+
+
+---
+
+## 11. 与当前 SuperAgent 编排模型的衔接
+
+当前 Ticket 是 SuperAgent 的编排聚合，包含 project、stage/stages、plan、acceptance、activeAssignmentId、activeStepId、latestEvalId 等字段；Plan/Step 尚非独立持久化表。重构期按以下方式适配：
+
+- Work 负责用户目标与业务状态；Ticket 保留为 Agent 编排子系统的兼容执行单元，允许一个 Work 关联多个 Ticket（例如主控拆出的子任务）。
+- Plan/Step 成为上层计划实体；旧 Ticket.plan / stages 通过 Adapter 转换为只读 LegacyPlan/LegacyStep 投影，迁移完成前不得双向无约束写入。
+- Assignment 继续记录 dispatch，Session 记录 DSH 原生会话，Run 记录真实 attempt。启动失败、取消、超时和 Host 恢复必须形成一致的终止记录。
+- 当前 failTicket 静态路径未见同方法显式结束活动 Assignment/Session 或调用 runtime.cancel。DC-P0-003 必须用故障测试覆盖并先修复或加防护，再把 Ticket 适配为稳定执行器。
+- Report / Eval / Review 作为三个独立输入参与门禁。Review 绑定 Reviewer、当前 Ticket/Assignment/Session/Step 和被评对象版本；Eval PASS 不能自动绕过人类审批或资产验收。
+- 先复用现有 Agent / Preset / Skill / Tool 与 DSH Session。Capability Registry 先做适配层和只读目录，不应在第一阶段另起一套 Agent 运行时。
+
+### 11.1 首期调度约束
+
+Workbench TaskManager 当前只有一个 active slot；SuperAgent maxConcurrentWorkers 是独立上限（默认配置为 1），二者不能合并成一个全局并发额度。首期继续串行和保守调度。开放并发前必须完成 Worktree、项目资产写锁、测试数据/端口隔离、跨进程锁和取消恢复验证。
