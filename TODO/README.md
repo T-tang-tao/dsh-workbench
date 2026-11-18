@@ -57,7 +57,7 @@
 
 ## 当前开发主线
 
-当前状态：DC-P1-001..003、DC-P2-001..005、DC-P3-001..005 已通过 PR #4..#16 合并到 `dev`。本轮 DC-P4-001 由 [PR #18](https://github.com/T-tang-tao/dsh-workbench/pull/18) 合并，Merge Commit：`97dfc7a218b33b594327a9b409ee880fcbd2071e`。所有新增测试源码均未执行，等待用户本机统一验证。本轮 DC-P4-002 由 [PR #19](https://github.com/T-tang-tao/dsh-workbench/pull/19) 合并，Merge Commit：`843d39df5cbd089e8d26049c94e417bc76ef260b`。当前推进 DC-P4-003（Workbench TaskManager / Python Run Adapter），开发分支为 work/DC-P4-003-python-run-adapter。
+当前状态：DC-P1-001..003、DC-P2-001..005、DC-P3-001..005 已通过 PR #4..#16 合并到 `dev`。DC-P4-001 由 [PR #18](https://github.com/T-tang-tao/dsh-workbench/pull/18) 合并，Merge Commit：`97dfc7a218b33b594327a9b409ee880fcbd2071e`；DC-P4-002 由 [PR #19](https://github.com/T-tang-tao/dsh-workbench/pull/19) 合并，Merge Commit：`843d39df5cbd089e8d26049c94e417bc76ef260b`；DC-P4-003 由 [PR #21](https://github.com/T-tang-tao/dsh-workbench/pull/21) 合并，Merge Commit：`20580277fa8485ba9146e2695aadde3a5cedfa25`。新增测试源码均未执行，等待用户本机统一验证。DC-P4-003 已通过 [PR #21](https://github.com/T-tang-tao/dsh-workbench/pull/21) 合并，Merge Commit `20580277fa8485ba9146e2695aadde3a5cedfa25`。当前推进 DC-P4-004（取消、失败、超时、重试和恢复闭环），开发分支 `work/DC-P4-004-run-lifecycle-recovery`。
 
 ## 状态维护要求
 
