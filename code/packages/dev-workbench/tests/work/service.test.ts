@@ -131,8 +131,8 @@ describe('WorkService', () => {
     await expect(service.transition({
       workId: created.work.workId,
       expectedRevision: 2,
-      to: 'in_progress',
-      reason: 'skip ready',
+      to: 'blocked',
+      reason: 'skip transition rule',
     })).rejects.toMatchObject({ code: 'WORK_INVALID_TRANSITION' })
   })
 

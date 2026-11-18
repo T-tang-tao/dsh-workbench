@@ -51,6 +51,6 @@ describe('TestWorkbench Work Remote methods', () => {
     })
     expect(transitioned.status).toBe('ready')
     expect(transitioned.revision).toBe(3)
-    expect(transitioned.statusHistory.at(-1)).toMatchObject({ from: 'draft', to: 'ready', reason: '目标已确认' })
+    expect(transitioned.statusHistory[transitioned.statusHistory.length - 1]).toMatchObject({ from: 'draft', to: 'ready', reason: '目标已确认' })
   })
 })
