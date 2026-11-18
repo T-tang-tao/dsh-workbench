@@ -459,7 +459,10 @@ export const workSchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['activePlanId'], message: 'activePlanId must reference the active Plan' })
   }
   for (const [index, decision] of work.planDecisions.entries()) {
-    if (decision.workId !== work.workId || !planIds.has(decision.planId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['planDecisions', index], message: 'Plan Decision must reference a Plan in the same Work' })
+    const decisionPlan = work.plans.find(plan => plan.planId === decision.planId)
+    if (decision.workId !== work.workId || !decisionPlan || decision.planVersion !== decisionPlan.version) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['planDecisions', index], message: 'Plan Decision must reference the exact Plan version in the same Work' })
+    }
   }
 })
 

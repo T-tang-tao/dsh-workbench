@@ -219,6 +219,9 @@ export class WorkService {
       if (request.to === 'proposed' && !(current.steps ?? []).some(step => step.planId === plan.planId)) {
         throw new WorkServiceError('WORK_PLAN_STEPS_REQUIRED', 'A Plan must contain at least one Step before it can be proposed')
       }
+      if (request.to === 'completed' && (current.steps ?? []).some(step => step.planId === plan.planId && !['succeeded', 'skipped'].includes(step.status))) {
+        throw new WorkServiceError('WORK_PLAN_COMPLETION_GATE_REQUIRED', 'Every Step must succeed or be skipped before the Plan can be completed')
+      }
       if (request.to === 'active' && (current.plans ?? []).some(item => item.planId !== plan.planId && item.status === 'active')) {
         throw new WorkServiceError('WORK_ACTIVE_PLAN_EXISTS', 'Another Plan is already active for this Work')
       }
@@ -398,6 +401,9 @@ export class WorkService {
       const step = (current.steps ?? []).find(item => item.stepId === request.stepId && item.planId === plan.planId)
       if (!step) throw new WorkServiceError('WORK_STEP_NOT_FOUND', 'Step not found: ' + request.stepId)
       if (step.revision !== request.expectedRevision) throw new WorkServiceError('WORK_STEP_REVISION_CONFLICT', 'Step revision conflict')
+      if (['assigned', 'running', 'waiting_human', 'reviewing'].includes(step.status)) {
+        throw new WorkServiceError('WORK_STEP_EXECUTION_OWNED', 'An active Step can only be changed by its Assignment / Run lifecycle')
+      }
       try { assertStepTransition(step.status, request.to) } catch { throw new WorkServiceError('WORK_STEP_INVALID_TRANSITION', 'Invalid Step state transition: ' + step.status + ' -> ' + request.to) }
       if (request.to === 'ready') {
         if (plan.status !== 'active' || current.activePlanId !== plan.planId) throw new WorkServiceError('WORK_PLAN_NOT_ACTIVE', 'Only Steps in the active Plan can become ready')

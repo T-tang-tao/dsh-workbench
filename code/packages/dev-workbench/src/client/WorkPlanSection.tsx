@@ -80,7 +80,7 @@ export function WorkPlanSection({ api, work, onWorkUpdated }: { api: WorkbenchRe
     if (!reason?.trim() || saving) return
     const hasActiveSteps = (work.steps ?? []).some(step => step.planId === planId && ['assigned', 'running', 'waiting_human', 'reviewing'].includes(step.status))
     const runtimeDisposition = to === 'superseded' && hasActiveSteps
-      ? (window.confirm('当前计划存在运行中的步骤。选择“确定”继续当前运行，选择“取消”停止并重新规划。') ? 'continue_active_runs' : 'stop_and_replan')
+      ? (window.confirm('当前计划存在运行中的步骤。选择“确定”记录继续当前运行，选择“取消”记录停止并重新规划意图。实际运行控制将在执行接入阶段生效。') ? 'continue_active_runs' : 'stop_and_replan')
       : undefined
     setSaving(true)
     setPlanError('')
