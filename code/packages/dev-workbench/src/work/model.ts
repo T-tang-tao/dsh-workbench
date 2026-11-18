@@ -92,6 +92,63 @@ export const workTicketLinkSchema = z.object({
   readOnly: z.literal(true),
 }).strict()
 
+export const planDecisionStatusSchema = z.enum(['pending', 'approved', 'rejected', 'expired', 'withdrawn'])
+export const planDecisionTypeSchema = z.enum(['plan_acceptance', 'plan_change'])
+
+/** A human/policy decision is bound to one exact Plan version and revision. */
+export const planDecisionSchema = z.object({
+  decisionId: z.string().uuid(),
+  workId: z.string().uuid(),
+  planId: z.string().uuid(),
+  planVersion: z.number().int().positive(),
+  targetRevision: z.number().int().positive(),
+  decisionType: planDecisionTypeSchema,
+  status: planDecisionStatusSchema,
+  requestedBy: z.string().trim().min(1).max(256),
+  decidedBy: z.string().trim().min(1).max(256).optional(),
+  rationale: z.string().trim().min(1).max(2000),
+  conditions: z.array(z.string().trim().min(1).max(1000)).max(50).default([]),
+  policyRevision: z.number().int().positive(),
+  createdAt: z.string().min(1),
+  decidedAt: z.string().min(1).optional(),
+  expiresAt: z.string().min(1).optional(),
+}).strict().superRefine((decision, context) => {
+  if (['approved', 'rejected'].includes(decision.status) && (!decision.decidedBy || !decision.decidedAt)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['decidedAt'], message: 'Final decisions require decidedBy and decidedAt' })
+  }
+})
+
+export const planChangeHistoryEntrySchema = z.object({
+  eventId: z.string().uuid(),
+  planId: z.string().uuid(),
+  fromPlanId: z.string().uuid(),
+  fromVersion: z.number().int().positive(),
+  toVersion: z.number().int().positive(),
+  fromRevision: z.number().int().positive(),
+  toRevision: z.number().int().positive(),
+  mode: z.enum(['in_place', 'new_version']),
+  reason: z.string().trim().min(1).max(1000),
+  changedFields: z.array(z.string().trim().min(1).max(128)).min(1).max(100).refine(fields => new Set(fields).size === fields.length, 'changedFields must be unique'),
+  affectedStepIds: z.array(z.string().uuid()).default([]),
+  runtimeDisposition: z.enum(['continue_active_runs', 'stop_and_replan']).optional(),
+  decisionId: z.string().uuid().optional(),
+  changedBy: z.string().trim().min(1).max(256),
+  changedAt: z.string().min(1),
+}).strict().superRefine((entry, context) => {
+  if (entry.mode === 'in_place' && (entry.planId !== entry.fromPlanId || entry.toVersion !== entry.fromVersion || entry.toRevision <= entry.fromRevision)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['toRevision'], message: 'In-place changes must retain Plan identity/version and advance revision' })
+  }
+  if (entry.mode === 'new_version' && (entry.planId === entry.fromPlanId || entry.toVersion <= entry.fromVersion || entry.toRevision !== 1)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['toVersion'], message: 'New Plan versions require a new identity, higher version and initial revision 1' })
+  }
+  if (entry.mode === 'new_version' && !entry.decisionId) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['decisionId'], message: 'New Plan versions require a version-bound change decision' })
+  }
+  if (entry.affectedStepIds.length > 0 && !entry.runtimeDisposition) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['runtimeDisposition'], message: 'Affected active Steps require an explicit runtime disposition' })
+  }
+})
+
 export const planStatusSchema = z.enum(['draft', 'proposed', 'accepted', 'active', 'completed', 'superseded', 'rejected'])
 
 /** Versioned execution intent owned by Work; legacy Ticket.plan remains a separate compatibility source. */
@@ -109,6 +166,7 @@ export const planSchema = z.object({
   activatedAt: z.string().min(1).optional(),
   supersedesPlanId: z.string().uuid().optional(),
   revision: z.number().int().positive(),
+  changeHistory: z.array(planChangeHistoryEntrySchema).default([]),
 }).strict().superRefine((plan, context) => {
   if (['accepted', 'active', 'completed', 'superseded'].includes(plan.status) && !plan.acceptedAt) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['acceptedAt'], message: 'Accepted and later Plans require acceptedAt' })
@@ -134,6 +192,8 @@ export const planTransitionSchema = z.object({
 }).strict()
 
 export type PlanStatus = z.infer<typeof planStatusSchema>
+export type PlanDecision = z.infer<typeof planDecisionSchema>
+export type PlanChangeHistoryEntry = z.infer<typeof planChangeHistoryEntrySchema>
 export type Plan = z.infer<typeof planSchema>
 export type PlanCreateRequest = z.infer<typeof planCreateSchema>
 export type PlanTransitionRequest = z.infer<typeof planTransitionSchema>
