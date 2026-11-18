@@ -138,7 +138,7 @@ export class TestWorkbench extends TypertRemoteService {
       history: (projectId, s = signal()) => this.history(projectId ?? '', s) as unknown as Promise<Record<string, unknown>[] | undefined>,
     }
     internalRegistry.provide<RawWorkbench>('workbench', rawWorkbench)
-    internalRegistry.provide<ContextCenterPort>('context-center', { context: projectId => this.projectContext({ projectId }, signal()) })
+    internalRegistry.provide<ContextCenterPort>('context-center', { context: request => this.projectContext(request, signal()) })
     // 预设作用域挂工具时复用宿主同一份服务，不新建 storage domain。
     internalRegistry.provide<TestWorkbench>('testWorkbench-service', this)
     // 首次初始化在后台启动；失败时丢弃缓存的 Promise，等下一次请求重新初始化（见 ready()）。
