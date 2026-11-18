@@ -59,9 +59,10 @@ export class WorkService {
         throw new WorkServiceError('WORK_PROJECT_NOT_FOUND', 'Source Project is not registered or accessible: ' + sourceRef.projectId)
       }
       const at = this.now()
+      const workId = randomUUID()
       const projectLinks = sourceRef ? [workProjectLinkSchema.parse({
         linkId: randomUUID(),
-        workId: randomUUID(),
+        workId,
         projectId: sourceRef.projectId,
         relationType: 'source',
         isPrimary: false,
@@ -69,12 +70,11 @@ export class WorkService {
         linkedBy: data.createdBy,
         revision: 1,
       })] : []
-      const workId = randomUUID()
       const record = workRecordSchema.parse({
         workId,
         ...data,
         status: 'draft',
-        projectLinks: projectLinks.map(link => ({ ...link, workId })),
+        projectLinks,
         createdAt: at,
         updatedAt: at,
         revision: 1,
