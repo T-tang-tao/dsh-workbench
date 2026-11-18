@@ -86,6 +86,28 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
     .slice()
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), [runs, selectedStepId])
 
+  const confirmContext = async (run: Run) => {
+    const manifest = run.contextManifest
+    if (busyRunId || !manifest || manifest.state !== 'requires_confirmation') return
+    setBusyRunId(run.runId)
+    setActionErrors(current => ({ ...current, [run.runId]: '' }))
+    try {
+      const latestWork = await value(api.getWork(work.workId))
+      if (!latestWork) throw new Error('Work 不存在，无法确认上下文')
+      const updated = await value(api.confirmWorkRunContext({
+        workId: work.workId, runId: run.runId, contextId: manifest.contextId,
+        expectedWorkRevision: latestWork.revision, expectedRevision: run.revision,
+        reason: '用户确认继续使用清单中标记为 stale 的上下文快照',
+      }))
+      setRuns(current => current.map(item => item.runId === updated.runId ? updated : item))
+      setActionErrors(current => ({ ...current, [run.runId]: '上下文快照已确认。为避免自动重放未知执行请求，请从原执行入口使用相同幂等键重新提交该 Run。' }))
+    } catch (error) {
+      setActionErrors(current => ({ ...current, [run.runId]: errorText(error) }))
+    } finally { setBusyRunId('') }
+  }
+
+  const refreshRun = async (run: Run) => {
+    if (busyRunId) return
   const refreshRun = async (run: Run) => {
     if (busyRunId) return
     setBusyRunId(run.runId)
@@ -229,6 +251,32 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
                   </li>
                 })}</ul> : <p className="twb-muted">当前 Run 尚未追加 EvidenceRef。</p>}
               </section>
+              {run.contextManifest && <section className="twb-work-run-context">
+                <h4>执行上下文清单 <span>{run.contextManifest.items.length} 项</span></h4>
+                <div className="twb-work-run-context-summary">
+                  <Badge tone={run.contextManifest.state === 'ready' ? 'green' : run.contextManifest.state === 'requires_confirmation' ? 'amber' : 'red'}>
+                    {run.contextManifest.state === 'ready' ? '上下文就绪' : run.contextManifest.state === 'requires_confirmation' ? '需要确认过期来源' : '上下文阻断'}
+                  </Badge>
+                  <small>策略版本 {run.contextManifest.policyRevision} · 组装于 {formatTime(run.contextManifest.assembledAt)}</small>
+                </div>
+                {run.contextManifest.missingRequired.length > 0 && <p className="twb-tone-red">缺少必需来源：{run.contextManifest.missingRequired.join('、')}</p>}
+                {run.contextManifest.blockedReasons.map((reason, index) => <p className="twb-tone-red" key={index}>{reason}</p>)}
+                {run.contextManifest.warnings.map((warning, index) => <p className="twb-tone-amber" key={index}>{warning}</p>)}
+                {run.contextManifest.staleConfirmedAt && <p className="twb-muted">已由 {run.contextManifest.staleConfirmedBy} 于 {formatTime(run.contextManifest.staleConfirmedAt)} 确认使用此快照。</p>}
+                <ul>{run.contextManifest.items.map(item => <li key={item.itemId}>
+                  <div><Badge tone="gray">{item.itemType}</Badge><strong>{item.sourceId}</strong><small>{item.includedReason}</small></div>
+                  <div className="twb-work-run-context-meta">
+                    <Badge tone={item.permissionDecision === 'allowed' ? 'green' : 'red'}>权限 {item.permissionDecision}</Badge>
+                    <Badge tone={item.freshness === 'fresh' ? 'green' : item.freshness === 'stale' ? 'amber' : 'gray'}>版本 {item.freshness}</Badge>
+                    <small>{item.detailLevel === 'summary_only' ? '仅摘要' : '完整上下文'}</small>
+                  </div>
+                  {item.sourceRevision && <code>Revision: {item.sourceRevision}</code>}
+                  {item.checksum && <code>SHA256: {item.checksum}</code>}
+                </li>)}</ul>
+                {run.contextManifest.state === 'requires_confirmation' && run.status === 'queued' && <button type="button" disabled={!!busyRunId} onClick={() => void confirmContext(run)}>
+                  {busyRunId === run.runId ? '正在确认…' : '确认使用此上下文快照'}
+                </button>}
+              </section>}
               <section className="twb-work-run-timeline">
                 <h4>状态时间线 <span>{run.statusHistory.length}</span></h4>
                 {run.statusHistory.length ? <ol>{[...run.statusHistory].reverse().map(event => <li key={event.eventId}>
