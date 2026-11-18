@@ -57,7 +57,7 @@
 
 ## 当前开发主线
 
-当前状态：DC-P0-001 源码静态审计已完成；DC-P1-001 Work 后端最小闭环已实现，等待用户本机验证与合并；DC-P1-002 全局 Work Center 最小 UI 和 DC-P1-003 Work 生命周期交互均已在叠加分支实现，等待本机验证。PR #5 暂以 P1-001 分支为 base；P1-003 Draft PR 将以 P1-002 分支为 base，前序 PR 按序集成后切回 dev。DC-P0-002/003 的 Host、存储、并发与权限调查按开发触点定向完成。
+当前状态：DC-P0-001 源码静态审计已完成；DC-P1-001 Work 后端最小闭环已实现，等待用户本机验证与合并；DC-P1-002 全局 Work Center 最小 UI 和 DC-P1-003 Work 生命周期交互均已在叠加分支实现，等待本机验证。PR #5 暂以 P1-001 分支为 base；P1-003 [Draft PR #6](https://github.com/T-tang-tao/dsh-workbench/pull/6) 以 P1-002 分支为 base。三个 PR 按依赖顺序集成后再逐项切回 dev。DC-P0-002/003 的 Host、存储、并发与权限调查按开发触点定向完成。
 
 ## 状态维护要求
 
@@ -90,7 +90,7 @@ TODO/
 
 - 方向：Work / Project 双中心（方向 C）。
 - 已完成：DC-P0-001 对象、状态、页面入口和主要 API 调用链的源码静态审计；结论已成为 TODO/13 的现状基线。
-- **已实现增量：DC-P1-002——全局 Work Center 最小 UI**，代码位于 `work/DC-P1-002-work-center`，[Draft PR #5](https://github.com/T-tang-tao/dsh-workbench/pull/5)。其父依赖 DC-P1-001（[Draft PR #4](https://github.com/T-tang-tao/dsh-workbench/pull/4)）仍等待用户本机验证；两者完成验证和集成后继续集成 P1-003；DC-P1-003 已在叠加分支实现，详见 TODO/11。
+- **已实现增量：DC-P1-002——全局 Work Center 最小 UI**，代码位于 `work/DC-P1-002-work-center`，[Draft PR #5](https://github.com/T-tang-tao/dsh-workbench/pull/5)。其父依赖 DC-P1-001（[Draft PR #4](https://github.com/T-tang-tao/dsh-workbench/pull/4)）仍等待用户本机验证；两者完成验证和集成后继续集成 P1-003；DC-P1-003 已在叠加分支实现（Draft PR #6），详见 TODO/11。
 - 按需调查：开发触及 Host、存储、并发、恢复或权限时，只审计和验证本次改动涉及的路径。
 - 架构决策：在 TODO/12 记录影响当前增量的 ADR，不要求预先冻结所有未来细节。
 - 持续约束：不替换 Ticket 存储、不新增竞争性任务真相源、不合并 Task / Run / Session 状态机；这些边界在相关增量中逐项验证。
