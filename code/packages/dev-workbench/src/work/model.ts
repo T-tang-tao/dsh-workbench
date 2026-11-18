@@ -189,6 +189,26 @@ export const planTransitionSchema = z.object({
   expectedRevision: z.number().int().positive(),
   to: planStatusSchema,
   reason: z.string().trim().min(1).max(1000),
+  decisionId: z.string().uuid().optional(),
+  policyRevision: z.number().int().positive().optional(),
+}).strict()
+
+export const planDecisionCreateSchema = z.object({
+  planId: z.string().uuid(),
+  expectedPlanRevision: z.number().int().positive(),
+  decisionType: planDecisionTypeSchema,
+  rationale: z.string().trim().min(1).max(2000),
+  conditions: z.array(z.string().trim().min(1).max(1000)).max(50).optional(),
+  policyRevision: z.number().int().positive(),
+  expiresAt: z.string().min(1).optional(),
+}).strict()
+
+export const planDecisionResolveSchema = z.object({
+  planId: z.string().uuid(),
+  expectedPlanRevision: z.number().int().positive(),
+  decisionId: z.string().uuid(),
+  outcome: z.enum(['approved', 'rejected']),
+  decidedBy: z.string().trim().min(1).max(256),
 }).strict()
 
 export type PlanStatus = z.infer<typeof planStatusSchema>
@@ -197,6 +217,8 @@ export type PlanChangeHistoryEntry = z.infer<typeof planChangeHistoryEntrySchema
 export type Plan = z.infer<typeof planSchema>
 export type PlanCreateRequest = z.infer<typeof planCreateSchema>
 export type PlanTransitionRequest = z.infer<typeof planTransitionSchema>
+export type PlanDecisionCreateRequest = z.infer<typeof planDecisionCreateSchema>
+export type PlanDecisionResolveRequest = z.infer<typeof planDecisionResolveSchema>
 
 const planTransitions: Record<PlanStatus, readonly PlanStatus[]> = {
   draft: ['proposed', 'rejected'],
@@ -252,8 +274,28 @@ export const stepSchema = z.object({
   }
 })
 
+export const stepCreateSchema = z.object({
+  planId: z.string().uuid(),
+  expectedPlanRevision: z.number().int().positive(),
+  title: z.string().trim().min(1).max(200),
+  objective: z.string().trim().min(1).max(3000),
+  description: z.string().max(10000).optional(),
+  order: z.number().int().positive(),
+  dependsOn: z.array(z.string().uuid()).default([]),
+  capabilityRequirements: z.array(z.string().trim().min(1).max(128)).default([]),
+  preferredCapabilityId: z.string().trim().min(1).max(256).optional(),
+  inputRefs: z.array(z.string().trim().min(1).max(2000)).default([]),
+  expectedArtifacts: z.array(z.string().trim().min(1).max(200)).default([]),
+  acceptanceCriteria: z.array(z.string().trim().min(1).max(1000)).min(1),
+  retryPolicy: stepRetryPolicySchema.default({}),
+  timeoutSeconds: z.number().int().min(1).max(604800).default(3600),
+  authorizationProfile: z.string().trim().min(1).max(128),
+  reason: z.string().trim().min(1).max(1000),
+}).strict()
+
 export const stepTransitionSchema = z.object({
   stepId: z.string().uuid(),
+  expectedPlanRevision: z.number().int().positive(),
   expectedRevision: z.number().int().positive(),
   to: stepStatusSchema,
   reason: z.string().trim().min(1).max(1000),
@@ -263,6 +305,7 @@ export type StepStatus = z.infer<typeof stepStatusSchema>
 export type StepRetryPolicy = z.infer<typeof stepRetryPolicySchema>
 export type Step = z.infer<typeof stepSchema>
 export type StepTransitionRequest = z.infer<typeof stepTransitionSchema>
+export type StepCreateRequest = z.infer<typeof stepCreateSchema>
 
 const stepTransitions: Record<StepStatus, readonly StepStatus[]> = {
   pending: ['ready', 'blocked', 'canceled', 'skipped'],
@@ -451,6 +494,31 @@ export function assertWorkTransition(from: WorkStatus, to: WorkStatus, completio
     throw new Error('Invalid Work state transition: ' + from + ' -> ' + to)
   }
 }
+
+export const planAggregateSchema = z.object({
+  plan: planSchema,
+  steps: z.array(stepSchema).default([]),
+  decisions: z.array(planDecisionSchema).default([]),
+}).strict().superRefine((aggregate, context) => {
+  try { assertValidStepDag(aggregate.steps) } catch (error) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['steps'], message: error instanceof Error ? error.message : 'Invalid Step dependency graph' })
+  }
+  if (aggregate.steps.some(step => step.planId !== aggregate.plan.planId)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['steps'], message: 'Every Step must belong to the aggregate Plan' })
+  }
+  if (aggregate.decisions.some(decision => decision.planId !== aggregate.plan.planId || decision.workId !== aggregate.plan.workId)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['decisions'], message: 'Every Decision must belong to the aggregate Plan and Work' })
+  }
+})
+export type PlanAggregate = z.infer<typeof planAggregateSchema>
+
+export const planDomain = defineDomain({
+  name: 'dev_workbench_plans',
+  version: 1,
+  tables: {
+    planAggregates: domainTable(planAggregateSchema),
+  },
+})
 
 export const workDomain = defineDomain({
   name: 'dev_workbench_works',

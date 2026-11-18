@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { assertWorkTransition, projectWorksListSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
+import { assertPlanTransition, assertStepTransition, assertValidStepDag, areStepDependenciesSatisfied, planAggregateSchema, planCreateSchema, planDecisionCreateSchema, planDecisionResolveSchema, planSchema, planTransitionSchema, stepCreateSchema, stepSchema, stepTransitionSchema, assertWorkTransition, projectWorksListSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import { projectLegacyPlans } from './legacy-plan-adapter.ts'
 import type { LegacyPlanProjection } from './legacy-plan-adapter.ts'
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
-import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
+import type { PlanAggregate, PlanCreateRequest, PlanDecision, PlanDecisionCreateRequest, PlanDecisionResolveRequest, PlanTransitionRequest, StepCreateRequest, StepTransitionRequest, ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
+import type { PlanRepositoryPort } from './plan-repository.ts'
 import type { WorkRepositoryPort } from './repository.ts'
+import { assertPlanAcceptanceAllowed, assertPlanChangeAllowed, createPlanChangeHistoryEntry } from './plan-governance.ts'
 
 export class WorkServiceError extends Error {
   constructor(readonly code: string, message: string) {
@@ -26,7 +28,7 @@ function publicWork(record: WorkRecord): Work {
 export class WorkService {
   private queue: Promise<unknown> = Promise.resolve()
 
-  constructor(private readonly repository: WorkRepositoryPort, private readonly now: () => string = () => new Date().toISOString(), private readonly projectExists: (projectId: string) => Promise<boolean> = async () => true, private readonly legacyTickets: () => Promise<LegacyTicketSnapshot[]> = async () => []) {}
+  constructor(private readonly repository: WorkRepositoryPort, private readonly now: () => string = () => new Date().toISOString(), private readonly projectExists: (projectId: string) => Promise<boolean> = async () => true, private readonly legacyTickets: () => Promise<LegacyTicketSnapshot[]> = async () => [], private readonly planRepository?: PlanRepositoryPort) {}
 
   private serial<T>(action: () => Promise<T>): Promise<T> {
     const result = this.queue.then(action)
@@ -219,6 +221,160 @@ export class WorkService {
       if (await this.projectExists(link.projectId)) accessibleProjectLinks.push(link)
     }
     return projectLegacyPlans({ ...work, projectLinks: accessibleProjectLinks }, await this.legacyTickets())
+  }
+
+
+  private plans(): PlanRepositoryPort {
+    if (!this.planRepository) throw new WorkServiceError('PLAN_STORAGE_UNAVAILABLE', 'Plan storage is not configured')
+    return this.planRepository
+  }
+
+  async listPlans(workId: string): Promise<PlanAggregate[]> {
+    const work = await this.get(workId)
+    if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
+    return this.plans().all().filter(item => item.plan.workId === workId).sort((a, b) => b.plan.version - a.plan.version)
+  }
+
+  async createPlan(input: PlanCreateRequest, createdBy = 'user'): Promise<PlanAggregate> {
+    return this.serial(async () => {
+      const request = planCreateSchema.parse(input)
+      const work = this.repository.get(request.workId)
+      if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      if (work.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+      const existing = this.plans().all().filter(item => item.plan.workId === request.workId)
+      const at = this.now()
+      const plan = planSchema.parse({
+        planId: randomUUID(), workId: request.workId,
+        version: existing.reduce((max, item) => Math.max(max, item.plan.version), 0) + 1,
+        status: 'draft', goalSnapshot: request.goalSnapshot, nonGoals: request.nonGoals ?? [],
+        acceptanceCriteria: request.acceptanceCriteria, createdBy, createdAt: at, revision: 1, changeHistory: [],
+      })
+      const aggregate = planAggregateSchema.parse({ plan, steps: [], decisions: [] })
+      await this.plans().put(aggregate)
+      return aggregate
+    })
+  }
+
+  async createStep(input: StepCreateRequest, changedBy = 'user'): Promise<PlanAggregate> {
+    return this.serial(async () => {
+      const request = stepCreateSchema.parse(input)
+      const current = this.plans().get(request.planId)
+      if (!current) throw new WorkServiceError('PLAN_NOT_FOUND', 'Plan not found')
+      if (current.plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+      const step = stepSchema.parse({ ...request, stepId: randomUUID(), status: 'pending', revision: 1 })
+      try {
+        assertPlanChangeAllowed(current.plan, current.steps, {
+          planId: current.plan.planId, expectedRevision: request.expectedPlanRevision, mode: 'in_place',
+          reason: request.reason, changedFields: ['steps'],
+        })
+      } catch (error) {
+        throw new WorkServiceError('PLAN_CHANGE_BLOCKED', error instanceof Error ? error.message : 'Plan cannot be changed')
+      }
+      const steps = [...current.steps, step]
+      try { assertValidStepDag(steps) } catch (error) {
+        throw new WorkServiceError('STEP_DAG_INVALID', error instanceof Error ? error.message : 'Invalid Step dependency graph')
+      }
+      const nextPlan = planSchema.parse({ ...current.plan, revision: current.plan.revision + 1 })
+      const history = createPlanChangeHistoryEntry({ fromPlan: current.plan, toPlan: nextPlan, reason: request.reason, changedFields: ['steps'], changedBy, changedAt: this.now() })
+      return this.plans().update(request.planId, stored => {
+        if (stored.plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+        return planAggregateSchema.parse({ ...stored, plan: { ...nextPlan, changeHistory: [...current.plan.changeHistory, history] }, steps })
+      })
+    })
+  }
+
+  async transitionStep(input: StepTransitionRequest): Promise<PlanAggregate> {
+    return this.serial(async () => {
+      const request = stepTransitionSchema.parse(input)
+      const aggregate = this.plans().all().find(item => item.steps.some(step => step.stepId === request.stepId))
+      if (!aggregate) throw new WorkServiceError('STEP_NOT_FOUND', 'Step not found')
+      if (aggregate.plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+      const step = aggregate.steps.find(item => item.stepId === request.stepId)!
+      if (step.revision !== request.expectedRevision) throw new WorkServiceError('STEP_REVISION_CONFLICT', 'Step revision conflict')
+      try { assertStepTransition(step.status, request.to) } catch {
+        throw new WorkServiceError('STEP_INVALID_TRANSITION', 'Invalid Step state transition: ' + step.status + ' -> ' + request.to)
+      }
+      if (request.to === 'ready' && !areStepDependenciesSatisfied(step, aggregate.steps)) {
+        throw new WorkServiceError('STEP_DEPENDENCIES_UNSATISFIED', 'Step dependencies must succeed or be skipped before this Step can become ready')
+      }
+      const steps = aggregate.steps.map(item => item.stepId === request.stepId ? stepSchema.parse({ ...item, status: request.to, revision: item.revision + 1 }) : item)
+      return this.plans().update(aggregate.plan.planId, stored => {
+        if (stored.plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+        const currentStep = stored.steps.find(item => item.stepId === request.stepId)
+        if (!currentStep || currentStep.revision !== request.expectedRevision) throw new WorkServiceError('STEP_REVISION_CONFLICT', 'Step revision conflict')
+        return planAggregateSchema.parse({ ...stored, steps })
+      })
+    })
+  }
+
+  async createPlanDecision(input: PlanDecisionCreateRequest, requestedBy = 'user'): Promise<PlanAggregate> {
+    return this.serial(async () => {
+      const request = planDecisionCreateSchema.parse(input)
+      const aggregate = this.plans().get(request.planId)
+      if (!aggregate) throw new WorkServiceError('PLAN_NOT_FOUND', 'Plan not found')
+      if (aggregate.plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+      const decision: PlanDecision = {
+        decisionId: randomUUID(), workId: aggregate.plan.workId, planId: aggregate.plan.planId,
+        planVersion: aggregate.plan.version, targetRevision: aggregate.plan.revision,
+        decisionType: request.decisionType, status: 'pending', requestedBy,
+        rationale: request.rationale, conditions: request.conditions ?? [], policyRevision: request.policyRevision,
+        createdAt: this.now(), ...(request.expiresAt ? { expiresAt: request.expiresAt } : {}),
+      }
+      return this.plans().update(request.planId, stored => {
+        if (stored.plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+        return planAggregateSchema.parse({ ...stored, decisions: [...stored.decisions, decision] })
+      })
+    })
+  }
+
+  async resolvePlanDecision(input: PlanDecisionResolveRequest): Promise<PlanAggregate> {
+    return this.serial(async () => {
+      const request = planDecisionResolveSchema.parse(input)
+      const aggregate = this.plans().get(request.planId)
+      if (!aggregate) throw new WorkServiceError('PLAN_NOT_FOUND', 'Plan not found')
+      if (aggregate.plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+      const decision = aggregate.decisions.find(item => item.decisionId === request.decisionId)
+      if (!decision || decision.status !== 'pending') throw new WorkServiceError('PLAN_DECISION_NOT_PENDING', 'Decision is missing or already resolved')
+      if (decision.planVersion !== aggregate.plan.version || decision.targetRevision !== aggregate.plan.revision) throw new WorkServiceError('PLAN_DECISION_STALE', 'Decision does not target current Plan revision')
+      const at = this.now()
+      return this.plans().update(request.planId, stored => {
+        if (stored.plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+        const decisions = stored.decisions.map(item => item.decisionId === request.decisionId ? { ...item, status: request.outcome, decidedBy: request.decidedBy, decidedAt: at } : item)
+        return planAggregateSchema.parse({ ...stored, decisions })
+      })
+    })
+  }
+
+  async transitionPlan(input: PlanTransitionRequest): Promise<PlanAggregate> {
+    return this.serial(async () => {
+      const request = planTransitionSchema.parse(input)
+      const current = this.plans().get(request.planId)
+      if (!current) throw new WorkServiceError('PLAN_NOT_FOUND', 'Plan not found')
+      if (current.plan.revision !== request.expectedRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+      try { assertPlanTransition(current.plan.status, request.to) } catch {
+        throw new WorkServiceError('PLAN_INVALID_TRANSITION', 'Invalid Plan state transition: ' + current.plan.status + ' -> ' + request.to)
+      }
+      if (request.to === 'accepted') {
+        const decision = current.decisions.find(item => item.decisionId === request.decisionId)
+        if (!request.policyRevision) throw new WorkServiceError('PLAN_POLICY_REVISION_REQUIRED', 'Policy revision is required')
+        try { assertPlanAcceptanceAllowed(current.plan, decision, request.policyRevision, new Date(this.now())) } catch (error) {
+          throw new WorkServiceError('PLAN_DECISION_STALE', error instanceof Error ? error.message : 'Current approval required')
+        }
+      }
+      if (request.to === 'completed' && (current.steps.length === 0 || current.steps.some(step => !['succeeded', 'skipped'].includes(step.status)))) {
+        throw new WorkServiceError('PLAN_COMPLETION_GATE_REQUIRED', 'All Steps must be succeeded or skipped before completing the Plan')
+      }
+      const at = this.now()
+      const plan = planSchema.parse({
+        ...current.plan, status: request.to, revision: current.plan.revision + 1,
+        ...(request.to === 'accepted' ? { acceptedAt: at } : {}),
+        ...(request.to === 'active' ? { activatedAt: at } : {}),
+      })
+      return this.plans().update(request.planId, stored => {
+        if (stored.plan.revision !== request.expectedRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
+        return planAggregateSchema.parse({ ...stored, plan })
+      })
+    })
   }
 
   /** Transition Work business state with mandatory rationale and an atomic append-only history entry. */

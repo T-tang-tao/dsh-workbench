@@ -42,9 +42,11 @@ import type { RawSuperagent, RawWorkbench } from '../shared/ports.ts'
 
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
-import { workDomain } from '../work/model.ts'
+import { planDomain, workDomain } from '../work/model.ts'
 import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
+import type { PlanAggregate, PlanCreateRequest, PlanDecisionCreateRequest, PlanDecisionResolveRequest, PlanTransitionRequest, StepCreateRequest, StepTransitionRequest } from '../work/model.ts'
+import { PlanRepository } from '../work/plan-repository.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
 
@@ -234,7 +236,8 @@ export class TestWorkbench extends TypertRemoteService {
     this.workflows=new FeedbackWorkflows({entries:()=>workflowTable.entries(),put:(key,value)=>workflowTable.put(key,value)})
     this.issuesDomain=await this.ctx.storageDomain.open(issuesSettingsDomain)
     this.workStorageDomain=await this.ctx.storageDomain.open(workDomain)
-    this.workService=new WorkService(new WorkRepository(this.workStorageDomain), undefined, async projectId => { const workspace = await this.workspace(new AbortController().signal); return workspace.projects.some(project => project.id === projectId) }, async () => internalRegistry.has('superagent-read') ? internalRegistry.require<RawSuperagent>('superagent-read').tickets() : [])
+    const planStorageDomain=await this.ctx.storageDomain.open(planDomain)
+    this.workService=new WorkService(new WorkRepository(this.workStorageDomain), undefined, async projectId => { const workspace = await this.workspace(new AbortController().signal); return workspace.projects.some(project => project.id === projectId) }, async () => internalRegistry.has('superagent-read') ? internalRegistry.require<RawSuperagent>('superagent-read').tickets() : [], new PlanRepository(planStorageDomain))
     const issueTable=this.issuesDomain.table('settings')
     this.issues=new IssuesSettingsManager({entries:()=>issueTable.entries(),put:(key,value)=>issueTable.put(key,value)})
     const table=this.domain.table('tasks')
@@ -574,6 +577,22 @@ export class TestWorkbench extends TypertRemoteService {
   async listWorkLegacyPlans(workId:string):Promise<LegacyPlanProjection[]>{
     try{await this.ready();return await this.workService!.listLegacyPlans(workId)}catch(error){throw errorOf(error)}
   }
+
+  @Remote('listWorkPlans')
+  async listWorkPlans(workId:string):Promise<PlanAggregate[]>{try{await this.ready();return await this.workService!.listPlans(workId)}catch(error){throw errorOf(error)}}
+  @Remote('createWorkPlan')
+  async createWorkPlan(request:PlanCreateRequest):Promise<PlanAggregate>{try{await this.ready();return await this.workService!.createPlan(request)}catch(error){throw errorOf(error)}}
+  @Remote('createPlanStep')
+  async createPlanStep(request:StepCreateRequest):Promise<PlanAggregate>{try{await this.ready();return await this.workService!.createStep(request)}catch(error){throw errorOf(error)}}
+  @Remote('transitionPlanStep')
+  async transitionPlanStep(request:StepTransitionRequest):Promise<PlanAggregate>{try{await this.ready();return await this.workService!.transitionStep(request)}catch(error){throw errorOf(error)}}
+  @Remote('createPlanDecision')
+  async createPlanDecision(request:PlanDecisionCreateRequest):Promise<PlanAggregate>{try{await this.ready();return await this.workService!.createPlanDecision(request)}catch(error){throw errorOf(error)}}
+  @Remote('resolvePlanDecision')
+  async resolvePlanDecision(request:PlanDecisionResolveRequest):Promise<PlanAggregate>{try{await this.ready();return await this.workService!.resolvePlanDecision(request)}catch(error){throw errorOf(error)}}
+  @Remote('transitionWorkPlan')
+  async transitionWorkPlan(request:PlanTransitionRequest):Promise<PlanAggregate>{try{await this.ready();return await this.workService!.transitionPlan(request)}catch(error){throw errorOf(error)}}
+
 
   /** 用户主动开户：清单缺失时创建空清单；纯读取（workspace）仍按原口径报缺失。 */
   @Remote('initializeWorkspace')
