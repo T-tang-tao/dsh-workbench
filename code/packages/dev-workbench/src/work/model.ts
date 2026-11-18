@@ -515,6 +515,16 @@ export const runCreateSchema = z.object({
   }
 })
 
+export const agentRunStartSchema = z.object({
+  workId: z.string().uuid(),
+  stepId: z.string().uuid(),
+  ticketId: z.string().trim().min(1).max(256),
+  expectedWorkRevision: z.number().int().positive(),
+  idempotencyKey: z.string().trim().min(8).max(200),
+}).strict()
+
+export type AgentRunStartRequest = z.infer<typeof agentRunStartSchema>
+
 export const runUpdateSchema = z.object({
   workId: z.string().uuid(),
   runId: z.string().uuid(),
