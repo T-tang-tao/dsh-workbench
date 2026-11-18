@@ -205,7 +205,7 @@ export class WorkService {
         executorType: request.executorType,
         status: 'queued',
         attempt,
-        ...(request.retryOfRunId ? { retryOfRunId: request.retryOfRunId } : {}),
+        ...(request.retryOfRunId ? { retryOfRunId: request.retryOfRunId, retryReason: request.retryReason } : {}),
         ...(request.ticketId ? { ticketId: request.ticketId } : {}),
         ...(request.assignmentId ? { assignmentId: request.assignmentId } : {}),
         ...(request.sessionId ? { sessionId: request.sessionId } : {}),

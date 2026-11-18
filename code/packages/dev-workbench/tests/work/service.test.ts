@@ -607,7 +607,7 @@ describe('WorkService Run and evidence contract', () => {
     const retry = await service.createRun({
       workId: created.work.workId, expectedWorkRevision: 4,
       idempotencyKey: 'run-attempt-retry', executorType: 'agent',
-      retryOfRunId: run.runId,
+      retryOfRunId: run.runId, retryReason: 'Transient worker failure; retry after restart',
     })
     expect(retry.run).toMatchObject({ attempt: 2, retryOfRunId: first.run.runId, status: 'queued' })
     expect(await service.listRuns(created.work.workId)).toHaveLength(2)
@@ -654,6 +654,7 @@ describe('WorkService Run records and evidence contract', () => {
       workId: work!.workId, expectedWorkRevision: work!.revision,
       idempotencyKey: 'run-python-attempt-2', stepId: ready.stepId,
       executorType: 'python_runtime', retryOfRunId: failed.runId,
+      retryReason: 'Agent process failed; resume through Python runtime validation',
       taskId: 'task-001', pythonRunId: 'python-run-001',
     })
     expect(retry.run).toMatchObject({

@@ -431,6 +431,7 @@ export const runSchema = z.object({
   status: runStatusSchema,
   attempt: z.number().int().positive(),
   retryOfRunId: z.string().uuid().optional(),
+  retryReason: z.string().trim().min(1).max(1000).optional(),
   ticketId: z.string().trim().min(1).max(256).optional(),
   assignmentId: z.string().trim().min(1).max(256).optional(),
   sessionId: z.string().trim().min(1).max(256).optional(),
@@ -476,6 +477,12 @@ export const runSchema = z.object({
   if (run.startedAt && run.endedAt && Date.parse(run.endedAt) < Date.parse(run.startedAt)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['endedAt'], message: 'Run cannot end before it starts' })
   }
+  if (run.retryOfRunId && !run.retryReason) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['retryReason'], message: 'Retry Runs require an explicit retry reason' })
+  }
+  if (!run.retryOfRunId && run.retryReason) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['retryReason'], message: 'retryReason is only valid when retryOfRunId is present' })
+  }
   if (run.effectivePass === true && (run.status !== 'succeeded' || !run.archiveComplete || !['test_engine', 'python_runtime'].includes(run.executorType))) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['effectivePass'], message: 'Effective test pass requires a successful test run with a complete archive' })
   }
@@ -491,6 +498,7 @@ export const runCreateSchema = z.object({
   stepId: z.string().uuid().optional(),
   executorType: runExecutorTypeSchema,
   retryOfRunId: z.string().uuid().optional(),
+  retryReason: z.string().trim().min(1).max(1000).optional(),
   ticketId: z.string().trim().min(1).max(256).optional(),
   assignmentId: z.string().trim().min(1).max(256).optional(),
   sessionId: z.string().trim().min(1).max(256).optional(),
@@ -498,7 +506,14 @@ export const runCreateSchema = z.object({
   pythonRunId: z.string().trim().min(1).max(256).optional(),
   environmentFingerprint: z.string().trim().max(512).optional(),
   codeRevision: z.string().trim().max(256).optional(),
-}).strict()
+}).strict().superRefine((request, context) => {
+  if (request.retryOfRunId && !request.retryReason) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['retryReason'], message: 'Retry Runs require an explicit retry reason' })
+  }
+  if (!request.retryOfRunId && request.retryReason) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['retryReason'], message: 'retryReason is only valid when retryOfRunId is present' })
+  }
+})
 
 export const runUpdateSchema = z.object({
   workId: z.string().uuid(),

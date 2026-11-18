@@ -211,6 +211,17 @@ describe('Run contract', () => {
     }).success).toBe(false)
   })
 
+  it('requires a retry reason whenever retryOfRunId is present', () => {
+    expect(runCreateSchema.safeParse({
+      workId: baseRun.workId, expectedWorkRevision: 1, idempotencyKey: 'run-retry-0001',
+      executorType: 'agent', retryOfRunId: baseRun.runId,
+    }).success).toBe(false)
+    expect(runCreateSchema.safeParse({
+      workId: baseRun.workId, expectedWorkRevision: 1, idempotencyKey: 'run-retry-0002',
+      executorType: 'agent', retryOfRunId: baseRun.runId, retryReason: 'Transient worker failure',
+    }).success).toBe(true)
+  })
+
   it('allows forward execution transitions but never reuses a terminal Run for retry', () => {
     expect(canTransitionRun('queued', 'starting')).toBe(true)
     expect(canTransitionRun('running', 'failed')).toBe(true)
