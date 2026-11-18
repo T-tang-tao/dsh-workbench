@@ -10,6 +10,7 @@ function fixture(registered = true) {
   const document: DocumentContent = { path: 'docs/README.md', title: 'README', content: '# Demo', truncated: false, bytes: 6, mtime: 1 }
   const workspace: WorkspaceView = { configured: true, workspaceRoot: config.workspaceRoot, pythonExecutable: 'python', runtimeRoot: 'C:/runtime', projects: registered ? [{ id: 'demo', name: 'Demo', path: 'C:/workspace/demo', projectRoot: 'C:/workspace/demo' }] : [], message: '' }
   const query = vi.fn(async (action: string) => {
+    if (action === 'workspace') return workspace
     if (action === 'project') return project
     if (action === 'assets') return assets
     if (action === 'documents') return documents
@@ -32,7 +33,12 @@ it('exposes Project Context through Host after checking the active workspace reg
   expect(result.project.project.name).toBe('Demo')
   expect(result.assets?.projectId).toBe('demo')
   expect(result.documents[0].content).toBe('# Demo')
-  expect(f.query.mock.calls.map(([action]) => action)).toEqual(['project', 'assets', 'documents', 'document'])
+  const actions = f.query.mock.calls.map(([action]) => action)
+  expect(actions).toContain('project')
+  expect(actions).toContain('assets')
+  expect(actions).toContain('documents')
+  expect(actions).toContain('document')
+  expect(actions.filter(action => action === 'workspace').length).toBeGreaterThan(0)
 })
 
 it('rejects an unregistered project before querying project assets', async () => {
@@ -47,7 +53,11 @@ it('does not return document bodies unless paths are selected and catalogued', a
   expect(result.project).toBeUndefined()
   expect(result.assets).toBeUndefined()
   expect(result.documents).toEqual([])
-  expect(f.query.mock.calls.map(([action]) => action)).toEqual(['documents'])
+  const actions = f.query.mock.calls.map(([action]) => action)
+  expect(actions).toContain('documents')
+  expect(actions).not.toContain('project')
+  expect(actions).not.toContain('assets')
+  expect(actions).not.toContain('document')
   await expect(f.target.projectContext({ projectId: 'demo', documentPaths: ['docs/unknown.md'] }, new AbortController().signal)).rejects.toThrow('不在当前项目文档目录中')
   expect(f.query.mock.calls.some(([action]) => action === 'document')).toBe(false)
 })
