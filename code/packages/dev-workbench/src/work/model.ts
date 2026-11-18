@@ -749,7 +749,7 @@ export const artifactSchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['status'], message: 'Artifact status and latest version must agree' })
   }
   for (const [index, version] of artifact.versions.entries()) {
-    if (artifact.type === 'link' && !/^https:\/\/[^\\s]+$/i.test(version.locator)) {
+    if (artifact.type === 'link' && !/^https:\/\/[^\s]+$/i.test(version.locator)) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index, 'locator'], message: 'Link Artifacts must use HTTPS locators' })
     }
     if (version.version !== index + 1) {
