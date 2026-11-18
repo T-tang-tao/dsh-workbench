@@ -67,6 +67,10 @@ export class TaskManager {
     const sessionId=callerSessionId()
     await this.ready
     if(this.closing)throw new Error('Workbench is stopping')
+    if(request.workRunId) {
+      const existing=this.store.entries().find(task=>task.workRunId===request.workRunId)
+      if(existing)return view(existing)
+    }
     if(this.active)throw new Error(`busy: task ${this.active.taskId} is still active`)
     const taskId=randomUUID();const runId=`run-${new Date().toISOString().replace(/[:.]/g,'-')}-${taskId.slice(0,8)}`
     const config=structuredClone(configOverride??this.config());runCommand(config,request,runId)
@@ -79,7 +83,7 @@ export class TaskManager {
     this.active=slot
     const command=runCommand(config,request,runId)
     const logPath=join(config.workspaceRoot,'.dev-workbench','logs',`${taskId}.log`)
-    const task:StoredTask={taskId,runId,projectId:request.projectId,env:request.env,suite:request.suite,status:'starting',createdAt:new Date().toISOString(),finishedAt:'',outputDir:request.output??'',workspaceRoot:config.workspaceRoot,archiveComplete:false,effectivePass:false,message:'Starting',exitCode:null,command,config,logPath,cancelRequested:false,...(sessionId?{sessionId}:{})}
+    const task:StoredTask={taskId,runId,projectId:request.projectId,env:request.env,suite:request.suite,status:'starting',createdAt:new Date().toISOString(),finishedAt:'',outputDir:request.output??'',workspaceRoot:config.workspaceRoot,archiveComplete:false,effectivePass:false,message:'Starting',exitCode:null,command,config,logPath,cancelRequested:false,...(sessionId?{sessionId}:{}),...(request.workRunId?{workRunId:request.workRunId}:{})}
     slot.completion=this.launch(task,request,slot)
     // Completion errors are recorded; this observer prevents an abandoned rejection.
     void slot.completion.catch(()=>{})
@@ -134,7 +138,8 @@ export class TaskManager {
       handle.stdout?.on('data',(chunk:string)=>{if(stdout.length+chunk.length<=4*1024*1024)stdout+=chunk;else overflow=true})
       if(handle.stderr)handle.stderr.pipe(log,{end:false})
       const drains=[handle.stdout,handle.stderr].filter(stream=>stream!==undefined).map(stream=>finished(stream!))
-      await this.store.put({...this.record(initial.taskId),status:this.record(initial.taskId).cancelRequested?'cancelling':'running',message:'Running'})
+      const running=this.record(initial.taskId)
+      await this.store.put({...running,status:running.cancelRequested?'cancelling':'running',startedAt:running.startedAt??new Date().toISOString(),message:'Running'})
       if(this.record(initial.taskId).cancelRequested)handle.terminate()
       const outcome=await handle.done
       // A completed parent can leave descendants. Always finish the managed range.
