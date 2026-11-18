@@ -16,6 +16,7 @@ export interface ProjectContextReader {
   document(projectId: string, path: string, signal: AbortSignal): Promise<DocumentContent>
   /** Throws when the configured workspace changes while the read is in flight. */
   assertCurrent?(): void
+  assertAccess?(projectId: string, signal: AbortSignal): Promise<void>
 }
 
 const MAX_DOCUMENTS_PER_REQUEST = 20
@@ -58,17 +59,23 @@ export class ProjectContextService {
       throw new Error(`项目未登记或当前工作区无权访问（not registered）：${projectId}`)
     }
 
+    if (request.includeProject !== false) await this.reader.assertAccess?.(projectId, signal)
     const project = request.includeProject === false ? undefined : await this.reader.project(projectId, signal)
     signal.throwIfAborted()
     this.reader.assertCurrent?.()
+    if (request.includeProject !== false) await this.reader.assertAccess?.(projectId, signal)
 
+    if (request.includeAssets !== false) await this.reader.assertAccess?.(projectId, signal)
     const assets = request.includeAssets === false ? undefined : await this.reader.assets(projectId, signal)
     signal.throwIfAborted()
     this.reader.assertCurrent?.()
+    if (request.includeAssets !== false) await this.reader.assertAccess?.(projectId, signal)
 
+    await this.reader.assertAccess?.(projectId, signal)
     const documentIndex = await this.reader.documents(projectId, signal)
     signal.throwIfAborted()
     this.reader.assertCurrent?.()
+    await this.reader.assertAccess?.(projectId, signal)
     if (documentIndex.projectId !== projectId) throw new Error('项目文档索引返回了不匹配的 projectId。')
 
     const availablePaths = new Set(documentIndex.documents.map(item => item.path))
@@ -79,9 +86,11 @@ export class ProjectContextService {
     for (const path of documentPaths) {
       signal.throwIfAborted()
       this.reader.assertCurrent?.()
+      await this.reader.assertAccess?.(projectId, signal)
       const document = await this.reader.document(projectId, path, signal)
       signal.throwIfAborted()
       this.reader.assertCurrent?.()
+      await this.reader.assertAccess?.(projectId, signal)
       if (document.path !== path) throw new Error(`文档读取结果路径不匹配：${path}`)
       documents.push(document)
     }
