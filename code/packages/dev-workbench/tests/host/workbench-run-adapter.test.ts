@@ -171,3 +171,33 @@ it('projects a TaskManager timeout into a terminal Work Run without a passing re
   expect(refreshed).toMatchObject({ status: 'timed_out', effectivePass: false, archiveComplete: false })
   expect(refreshed.endedAt).toBeTruthy()
 })
+
+it('reconciles a persisted active Work Run to interrupted when TaskManager recovered its Task', async () => {
+  const host = setupHost()
+  const created = await host.createWork({ idempotencyKey: 'recover-work-01', title: 'Recover Work', goal: 'Reconcile interrupted execution' })
+  const createdRun = await host.createWorkRun({
+    workId: created.work.workId, expectedWorkRevision: created.work.revision,
+    idempotencyKey: 'recover-run-01', executorType: 'test_engine',
+  })
+  let work = await host.getWork(created.work.workId)
+  let run = await host.updateWorkRun({
+    workId: created.work.workId, runId: createdRun.run.runId,
+    expectedWorkRevision: work!.revision, expectedRevision: createdRun.run.revision,
+    status: 'starting', reason: 'Starting before Host restart',
+  })
+  work = await host.getWork(created.work.workId)
+  run = await host.updateWorkRun({
+    workId: created.work.workId, runId: createdRun.run.runId,
+    expectedWorkRevision: work!.revision, expectedRevision: run.revision,
+    status: 'running', reason: 'Running before Host restart',
+  })
+  const recoveredTask = task({
+    workRunId: createdRun.run.runId, status: 'interrupted',
+    finishedAt: '2026-11-18T10:05:00.000Z', message: 'Host restarted; execution was interrupted',
+  })
+  Object.assign(host, { manager: { taskForWorkRun: () => recoveredTask } })
+  const reconcile = (host as unknown as { reconcileActiveWorkRuns: () => Promise<void> }).reconcileActiveWorkRuns.bind(host)
+  await reconcile()
+  const refreshed = await host.getWorkRun(created.work.workId, createdRun.run.runId)
+  expect(refreshed).toMatchObject({ status: 'interrupted', effectivePass: false })
+})
