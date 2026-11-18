@@ -428,7 +428,16 @@ export class WorkService {
       if (request.to === 'ready' && !areStepDependenciesSatisfied(step, aggregate.steps)) {
         throw new WorkServiceError('STEP_DEPENDENCIES_UNSATISFIED', 'Step dependencies must succeed or be skipped before this Step can become ready')
       }
-      const steps = aggregate.steps.map(item => item.stepId === request.stepId ? stepSchema.parse({ ...item, status: request.to, revision: item.revision + 1 }) : item)
+      const at = this.now()
+      const steps = aggregate.steps.map(item => item.stepId === request.stepId ? stepSchema.parse({
+        ...item,
+        status: request.to,
+        revision: item.revision + 1,
+        statusHistory: [...item.statusHistory, {
+          eventId: randomUUID(), from: item.status, to: request.to, reason: request.reason,
+          changedBy: 'user', changedAt: at, revision: item.revision + 1,
+        }],
+      }) : item)
       return this.plans().update(aggregate.plan.planId, stored => {
         if (stored.plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
         const currentStep = stored.steps.find(item => item.stepId === request.stepId)
@@ -530,16 +539,19 @@ export class WorkService {
         ...(request.to === 'accepted' ? { acceptedAt: at } : {}),
         ...(request.to === 'active' ? { activatedAt: at } : {}),
       })
-      const history = request.to === 'superseded' ? createPlanChangeHistoryEntry({
+      const affectedStepIds = request.to === 'superseded'
+        ? current.steps.filter(step => ['assigned', 'running', 'waiting_human', 'reviewing'].includes(step.status)).map(step => step.stepId)
+        : []
+      const history = createPlanChangeHistoryEntry({
         fromPlan: current.plan, toPlan: plan, reason: request.reason, changedFields: ['status'],
         changedBy: 'user', changedAt: at,
         ...(request.decisionId ? { decisionId: request.decisionId } : {}),
         ...(request.runtimeDisposition ? { runtimeDisposition: request.runtimeDisposition } : {}),
-        affectedStepIds: current.steps.filter(step => ['assigned', 'running', 'waiting_human', 'reviewing'].includes(step.status)).map(step => step.stepId),
-      }) : undefined
+        affectedStepIds,
+      })
       return this.plans().update(request.planId, stored => {
         if (stored.plan.revision !== request.expectedRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
-        return planAggregateSchema.parse({ ...stored, plan: history ? { ...plan, changeHistory: [...stored.plan.changeHistory, history] } : plan })
+        return planAggregateSchema.parse({ ...stored, plan: { ...plan, changeHistory: [...stored.plan.changeHistory, history] } })
       })
     })
   }

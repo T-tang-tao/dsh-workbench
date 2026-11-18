@@ -401,7 +401,7 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
         to,
         reason: to === 'proposed' ? '提交计划审核' : to === 'accepted' ? '审核通过并接受计划' : to === 'active' ? '启动已接受的计划' : to === 'superseded' ? '依据批准的变更决策废弃旧版本' : to === 'rejected' ? '审核拒绝此计划' : '所有步骤已满足完成条件',
         ...(decision && policyRevision ? { decisionId: decision.decisionId, policyRevision } : {}),
-        ...(to === 'superseded' && runtimeDispositions[aggregate.plan.planId] ? { runtimeDisposition: runtimeDispositions[aggregate.plan.planId] } : {}),
+        ...(to === 'superseded' && aggregate.steps.some(step => ['assigned', 'running', 'waiting_human', 'reviewing'].includes(step.status)) ? { runtimeDisposition: runtimeDispositions[aggregate.plan.planId] ?? 'continue_active_runs' } : {}),
       }))
       updateAggregate(result)
     } catch (error) { setPlanError(errorText(error)) }
@@ -620,6 +620,7 @@ function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: W
                 <p>{step.objective}</p>
                 {step.dependsOn.length > 0 && <p className="twb-muted">依赖：{step.dependsOn.map(id => aggregate.steps.find(item => item.stepId === id)?.title ?? id).join('、')}</p>}
                 <p className="twb-muted">验收：{step.acceptanceCriteria.join('；')} · 权限：{step.authorizationProfile}</p>
+                {!!step.statusHistory.length && <p className="twb-muted">最近状态变更：{step.statusHistory[step.statusHistory.length - 1].reason}</p>
                 {['draft', 'proposed'].includes(plan.status) && ['pending', 'ready'].includes(step.status) && <button disabled={busy} onClick={() => setEditingSteps(current => ({ ...current, [step.stepId]: true }))}>编辑步骤</button>}
                 {step.status === 'pending' && <button disabled={busy || !depsReady} title={!depsReady ? '依赖步骤尚未成功或跳过' : ''} onClick={() => { void transitionStep(aggregate, step.stepId, step.revision) }}>标记为可开始</button>}
               </>}

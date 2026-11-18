@@ -257,6 +257,16 @@ export const stepRetryPolicySchema = z.object({
   retryOn: z.array(z.enum(['transient_error', 'timeout', 'invalid_output', 'environment_error'])).default([]),
 }).strict()
 
+export const stepStatusHistoryEntrySchema = z.object({
+  eventId: z.string().uuid(),
+  from: stepStatusSchema,
+  to: stepStatusSchema,
+  reason: z.string().trim().min(1).max(1000),
+  changedBy: z.string().trim().min(1).max(256),
+  changedAt: z.string().min(1),
+  revision: z.number().int().positive(),
+}).strict()
+
 /** A schedulable, independently observable unit inside a versioned Plan. */
 export const stepSchema = z.object({
   stepId: z.string().uuid(),
@@ -272,6 +282,7 @@ export const stepSchema = z.object({
   expectedArtifacts: z.array(z.string().trim().min(1).max(200)).default([]),
   acceptanceCriteria: z.array(z.string().trim().min(1).max(1000)).min(1),
   status: stepStatusSchema.default('pending'),
+  statusHistory: z.array(stepStatusHistoryEntrySchema).default([]),
   retryPolicy: stepRetryPolicySchema.default({}),
   timeoutSeconds: z.number().int().min(1).max(604800).default(3600),
   authorizationProfile: z.string().trim().min(1).max(128),
