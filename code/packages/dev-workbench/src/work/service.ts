@@ -34,7 +34,7 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
     const steps = (work.steps ?? []).filter(step => step.planId === plan.planId)
     if (steps.length === 0) add('WORK_COMPLETION_STEPS_REQUIRED', 'The latest Plan must contain at least one Step')
     const approval = (work.planDecisions ?? []).find(decision =>
-      decision.planId === plan.planId && decision.planVersion === plan.version
+      decision.planId === plan.planId && decision.planVersion === plan.version && decision.targetRevision <= plan.revision
       && decision.decisionType === 'plan_acceptance' && decision.status === 'approved'
       && (!decision.expiresAt || Date.parse(decision.expiresAt) > decisionTime))
     if (!approval) add('WORK_COMPLETION_PLAN_NOT_APPROVED', 'The latest Plan must have an approved version-bound acceptance Decision')
