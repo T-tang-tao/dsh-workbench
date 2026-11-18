@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 export const contextManifestItemTypeSchema = z.enum([
   'work', 'plan', 'step', 'project', 'requirement', 'proposal', 'feedback', 'defect',
-  'document', 'ticket_context', 'test_request', 'test_case', 'environment', 'code_revision', 'run_evidence',
+  'document', 'document_index', 'test_report', 'ticket_context', 'test_request', 'test_case', 'environment', 'code_revision', 'run_evidence',
 ])
 export const contextInclusionSchema = z.enum(['required', 'recommended', 'user_selected', 'forbidden'])
 export const contextDetailLevelSchema = z.enum(['full', 'summary_only'])
@@ -12,6 +12,7 @@ export const stepContextPolicyRuleSchema = z.object({
   itemType: contextManifestItemTypeSchema,
   inclusion: contextInclusionSchema,
   detailLevel: contextDetailLevelSchema.default('full'),
+  metadata: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
 }).strict()
 
 export const stepContextPolicySchema = z.object({
@@ -72,6 +73,7 @@ export const contextManifestSchema = z.object({
 })
 
 export type ContextManifestItemType = z.infer<typeof contextManifestItemTypeSchema>
+export type ContextInclusion = z.infer<typeof contextInclusionSchema>
 export type StepContextPolicyRule = z.infer<typeof stepContextPolicyRuleSchema>
 export type StepContextPolicy = z.infer<typeof stepContextPolicySchema>
 export type ContextManifestItem = z.infer<typeof contextManifestItemSchema>
