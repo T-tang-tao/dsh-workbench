@@ -201,3 +201,40 @@ it('reconciles a persisted active Work Run to interrupted when TaskManager recov
   const refreshed = await host.getWorkRun(created.work.workId, createdRun.run.runId)
   expect(refreshed).toMatchObject({ status: 'interrupted', effectivePass: false })
 })
+
+it('does not mark a Work Run canceled while TaskManager cleanup is still incomplete', async () => {
+  const host = setupHost()
+  const created = await host.createWork({ idempotencyKey: 'cancel-cleanup-work-01', title: 'Cleanup Work', goal: 'Preserve cancellation truth' })
+  const createdRun = await host.createWorkRun({
+    workId: created.work.workId, expectedWorkRevision: created.work.revision,
+    idempotencyKey: 'cancel-cleanup-run-01', executorType: 'test_engine',
+  })
+  let work = await host.getWork(created.work.workId)
+  let run = await host.updateWorkRun({
+    workId: created.work.workId, runId: createdRun.run.runId,
+    expectedWorkRevision: work!.revision, expectedRevision: createdRun.run.revision,
+    status: 'starting', reason: 'Task hand-off started',
+  })
+  work = await host.getWork(created.work.workId)
+  run = await host.updateWorkRun({
+    workId: created.work.workId, runId: createdRun.run.runId,
+    expectedWorkRevision: work!.revision, expectedRevision: run.revision,
+    status: 'running', reason: 'Task is running',
+  })
+  const cleanupFailed = task({
+    workRunId: run.runId, status: 'cleanup-failed', cancelRequested: true,
+    finishedAt: '', archiveComplete: false, effectivePass: false,
+    message: 'Managed process range cleanup is still incomplete',
+  })
+  Object.assign(host, {
+    manager: {
+      taskForWorkRun: () => cleanupFailed,
+      stop: async () => cleanupFailed,
+    },
+    history: async () => [],
+  })
+  const canceled = await host.cancelWorkRun(work.workId, run.runId, 'Stop this execution')
+  expect(canceled.status).toBe('running')
+  expect(canceled.effectivePass).toBe(false)
+  expect(canceled.endedAt).toBeUndefined()
+})
