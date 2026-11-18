@@ -861,7 +861,7 @@ it('returns every Work with active Runs for startup recovery, not only the newes
 describe('WorkService Step acceptance and completion gate', () => {
   it('accepts a Step against the latest passing Test Run and completes Work only after Plan completion', async () => {
     const { service } = setup()
-    const ready = await setupReadyStep(service, undefined, ['release-package'])
+    const ready = await setupReadyStep(service, undefined, ['release-package', 'test-report'])
     let work = await service.get(ready.work.workId)
     work = await service.transition({ workId: work!.workId, expectedRevision: work!.revision, to: 'ready', reason: 'Scope confirmed' })
     work = await service.transition({ workId: work.workId, expectedRevision: work.revision, to: 'in_progress', reason: 'Execution started' })
@@ -893,6 +893,10 @@ describe('WorkService Step acceptance and completion gate', () => {
         evidenceId: '00000000-0000-4000-8000-000000000901',
         kind: 'output', sourceSystem: 'python_runtime', sourceId: 'python-run-completion-01',
         locator: 'reports/release-package.zip', title: 'Release package', createdAt: '2026-11-18T10:01:00.000Z',
+      }, {
+        evidenceId: '00000000-0000-4000-8000-000000000902',
+        kind: 'test_result', sourceSystem: 'python_runtime', sourceId: 'python-run-completion-01',
+        locator: 'reports/result.json', title: 'Python test report', createdAt: '2026-11-18T10:01:00.000Z',
       }],
     })
     current = await service.get(work.workId)
