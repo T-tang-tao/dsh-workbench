@@ -747,12 +747,14 @@ export class TestWorkbench extends TypertRemoteService {
   private async syncWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunView): Promise<Run> {
     const projection = projectWorkbenchRun(run, task, pythonRun)
     let current = run
+    const metrics = { ...current.metrics, ...projection.metrics }
     const patch = {
       ...(projection.taskId !== current.taskId ? { taskId: projection.taskId } : {}),
       ...(projection.pythonRunId !== current.pythonRunId ? { pythonRunId: projection.pythonRunId } : {}),
       ...(!current.startedAt && projection.startedAt ? { startedAt: projection.startedAt } : {}),
       ...(projection.exitCode !== undefined && projection.exitCode !== current.exitCode ? { exitCode: projection.exitCode } : {}),
       ...(projection.errorSummary && projection.errorSummary !== current.errorSummary ? { errorSummary: projection.errorSummary } : {}),
+      ...(JSON.stringify(metrics) !== JSON.stringify(current.metrics) ? { metrics } : {}),
     }
     const target = projection.targetStatus
     const statuses: Run['status'][] = []
