@@ -45,13 +45,13 @@ export function redactLogText(text: string): string {
 
 export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work }) {
   const [runs, setRuns] = useState<Run[]>(work.runs ?? [])
-  const hasSnapshot = useRef((work.runs ?? []).length > 0)
+  const hasSnapshot = useRef(work.runs !== undefined)
   const [logViews, setLogViews] = useState<Record<string, LogView>>({})
   const [logLoadingRunId, setLogLoadingRunId] = useState('')
   const [logErrors, setLogErrors] = useState<Record<string, string>>({})
   const [logQueries, setLogQueries] = useState<Record<string, string>>({})
   const [logErrorOnly, setLogErrorOnly] = useState<string[]>([])
-  const [loading, setLoading] = useState(!(work.runs?.length))
+  const [loading, setLoading] = useState(work.runs === undefined)
   const [refreshing, setRefreshing] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [actionErrors, setActionErrors] = useState<Record<string, string>>({})
