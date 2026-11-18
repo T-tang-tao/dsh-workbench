@@ -178,6 +178,7 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
           `${document.mtime}:${document.bytes}`, document.content,
           selected.get('document')?.includes(document.path) ? 'Explicitly selected in Step inputRefs' : 'Explicitly selected for this execution', {
             bytes: document.bytes, truncated: document.truncated,
+            checksumScope: document.truncated ? 'truncated-content' : 'full-content',
           }),
         freshness: current ? (document.mtime > 0 ? 'fresh' : 'unknown') : 'stale',
         selected: true,
