@@ -1049,6 +1049,12 @@ export class TestWorkbench extends TypertRemoteService {
       documents:async(projectId,childSignal)=>{assertCurrent();const result=await this.query<DocumentList>('documents',['--project',projectId],childSignal,config);assertCurrent();return result},
       document:async(projectId,path,childSignal)=>{assertCurrent();const result=await this.query<DocumentContent>('document',['--project',projectId,'--input'],childSignal,config,{projectId,path});assertCurrent();return result},
       assertCurrent,
+      assertAccess:async(projectId,childSignal)=>{
+        assertCurrent()
+        const workspace=await this.query<WorkspaceView>('workspace',[],childSignal,config)
+        assertCurrent()
+        if(!workspace.configured||!workspace.projects.some(project=>project.id===projectId))throw new Error(`项目未登记或当前工作区无权访问（not registered）：${projectId}`)
+      },
     })
     return service.read(request,signal)
   }
