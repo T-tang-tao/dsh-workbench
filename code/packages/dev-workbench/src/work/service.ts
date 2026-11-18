@@ -219,6 +219,7 @@ export class WorkService {
         archiveComplete: false,
         idempotencyKey: request.idempotencyKey,
         idempotencyPayloadHash: payloadHash,
+        ...(request.executionRequestHash ? { executionRequestHash: request.executionRequestHash } : {}),
         statusHistory: [{ eventId: randomUUID(), from: null, to: 'queued', reason: '创建 Run', changedBy, changedAt: at, revision: 1 }],
         createdAt: at,
         updatedAt: at,
