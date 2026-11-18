@@ -19,7 +19,7 @@ function setupHost() {
       return next
     },
   }
-  const service = new WorkService(repository)
+  const service = new WorkService(repository, undefined, async () => true)
   return Object.assign(Object.create(TestWorkbench.prototype), {
     initialization: Promise.resolve(),
     workService: service,
@@ -52,5 +52,10 @@ describe('TestWorkbench Work Remote methods', () => {
     expect(transitioned.status).toBe('ready')
     expect(transitioned.revision).toBe(3)
     expect(transitioned.statusHistory[transitioned.statusHistory.length - 1]).toMatchObject({ from: 'draft', to: 'ready', reason: '目标已确认' })
+    const linked = await host.linkWorkProject({ workId: created.work.workId, projectId: 'project-alpha', relationType: 'primary', isPrimary: true, expectedWorkRevision: 3 })
+    expect(linked.projectLinks).toHaveLength(1)
+    expect((await host.listProjectWorks({ projectId: 'project-alpha' })).map(work => work.workId)).toContain(created.work.workId)
+    const unlinked = await host.unlinkWorkProject({ workId: created.work.workId, projectId: 'project-alpha', expectedWorkRevision: 4 })
+    expect(unlinked.projectLinks).toEqual([])
   })
 })

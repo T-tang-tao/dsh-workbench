@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { assertWorkTransition, workCreateSchema, workListSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
-import type { Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkRecord, WorkTransitionRequest, WorkUpdateRequest } from './model.ts'
+import { assertWorkTransition, projectWorksListSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
+import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkUpdateRequest } from './model.ts'
 import type { WorkRepositoryPort } from './repository.ts'
 
 export class WorkServiceError extends Error {
@@ -22,7 +22,7 @@ function publicWork(record: WorkRecord): Work {
 export class WorkService {
   private queue: Promise<unknown> = Promise.resolve()
 
-  constructor(private readonly repository: WorkRepositoryPort, private readonly now: () => string = () => new Date().toISOString()) {}
+  constructor(private readonly repository: WorkRepositoryPort, private readonly now: () => string = () => new Date().toISOString(), private readonly projectExists: (projectId: string) => Promise<boolean> = async () => true) {}
 
   private serial<T>(action: () => Promise<T>): Promise<T> {
     const result = this.queue.then(action)
@@ -129,6 +129,56 @@ export class WorkService {
       })
       return publicWork(updated)
     })
+  }
+  /** Link a registered Project to a Work; the Work row is the single atomic source of truth. */
+  async linkProject(input: WorkProjectLinkCreateRequest, linkedBy = 'user'): Promise<Work> {
+    return this.serial(async () => {
+      const request = workProjectLinkCreateSchema.parse(input)
+      if (!await this.projectExists(request.projectId)) throw new WorkServiceError('WORK_PROJECT_NOT_FOUND', 'Project is not registered or accessible: ' + request.projectId)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + current.revision)
+      if (current.projectLinks.some(link => link.projectId === request.projectId)) throw new WorkServiceError('WORK_PROJECT_ALREADY_LINKED', 'Project is already linked to this Work')
+      const updated = await this.repository.update(request.workId, stored => {
+        if (stored.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + stored.revision)
+        const at = this.now()
+        const links = stored.projectLinks.map(link => request.isPrimary && link.isPrimary
+          ? workProjectLinkSchema.parse({ ...link, relationType: 'context', isPrimary: false, revision: link.revision + 1 })
+          : link)
+        const link = workProjectLinkSchema.parse({
+          linkId: randomUUID(), workId: request.workId, projectId: request.projectId,
+          relationType: request.relationType, isPrimary: request.isPrimary, linkedAt: at, linkedBy, revision: 1,
+        })
+        return workRecordSchema.parse({ ...stored, projectLinks: [...links, link], updatedAt: at, revision: stored.revision + 1 })
+      })
+      return publicWork(updated)
+    })
+  }
+
+  /** Unlink one Project without deleting the Work or its history. */
+  async unlinkProject(input: WorkProjectUnlinkRequest): Promise<Work> {
+    return this.serial(async () => {
+      const request = workProjectUnlinkSchema.parse(input)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + current.revision)
+      if (!current.projectLinks.some(link => link.projectId === request.projectId)) throw new WorkServiceError('WORK_PROJECT_LINK_NOT_FOUND', 'Project is not linked to this Work')
+      const updated = await this.repository.update(request.workId, stored => {
+        if (stored.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + stored.revision)
+        return workRecordSchema.parse({ ...stored, projectLinks: stored.projectLinks.filter(link => link.projectId !== request.projectId), updatedAt: this.now(), revision: stored.revision + 1 })
+      })
+      return publicWork(updated)
+    })
+  }
+
+  /** Project-side view is a query over the same Work records, never a copied Project task list. */
+  async listProjectWorks(input: ProjectWorksListRequest): Promise<Work[]> {
+    const request = projectWorksListSchema.parse(input)
+    return this.repository.all()
+      .filter(record => record.projectLinks.some(link => link.projectId === request.projectId))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt))
+      .slice(0, request.limit ?? 50)
+      .map(publicWork)
   }
   /** Transition Work business state with mandatory rationale and an atomic append-only history entry. */
   async transition(input: WorkTransitionRequest, changedBy = 'user', completionGateSatisfied = false): Promise<Work> {

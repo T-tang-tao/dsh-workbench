@@ -19,7 +19,7 @@ function setup() {
     },
   }
   let tick = 0
-  return { records, service: new WorkService(repository, () => '2026-11-18T00:00:0' + tick++ + '.000Z') }
+  return { records, service: new WorkService(repository, () => '2026-11-18T00:00:0' + tick++ + '.000Z', async () => true) }
 }
 
 const input = (overrides: Partial<WorkCreateRequest> = {}): WorkCreateRequest => ({
@@ -65,7 +65,7 @@ describe('WorkService', () => {
         return next
       },
     }
-    const restarted = new WorkService(repository)
+    const restarted = new WorkService(repository, undefined, async () => true)
     const replay = await restarted.create(input())
     expect(replay.replayed).toBe(true)
     expect(replay.work.workId).toBe(first.work.workId)
@@ -144,5 +144,31 @@ describe('WorkService', () => {
     expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
     expect(results.filter(result => result.status === 'rejected')).toHaveLength(1)
     expect((await service.get(created.work.workId))?.revision).toBe(2)
+  })
+})
+
+
+describe('WorkProjectLink service operations', () => {
+  it('links, queries and unlinks a Project using Work revision CAS', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    const linked = await service.linkProject({ workId: created.work.workId, projectId: 'project-alpha', relationType: 'primary', isPrimary: true, expectedWorkRevision: 1 })
+    expect(linked.revision).toBe(2)
+    expect(linked.projectLinks).toHaveLength(1)
+    expect(linked.projectLinks[0]).toMatchObject({ projectId: 'project-alpha', relationType: 'primary', isPrimary: true, revision: 1 })
+    expect((await service.listProjectWorks({ projectId: 'project-alpha' })).map(work => work.workId)).toEqual([created.work.workId])
+    const unlinked = await service.unlinkProject({ workId: created.work.workId, projectId: 'project-alpha', expectedWorkRevision: 2 })
+    expect(unlinked.projectLinks).toEqual([])
+    expect(unlinked.revision).toBe(3)
+    expect(await service.listProjectWorks({ projectId: 'project-alpha' })).toEqual([])
+  })
+  it('demotes the previous primary link atomically when a new primary is selected', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    const first = await service.linkProject({ workId: created.work.workId, projectId: 'project-alpha', relationType: 'primary', isPrimary: true, expectedWorkRevision: 1 })
+    const second = await service.linkProject({ workId: created.work.workId, projectId: 'project-beta', relationType: 'primary', isPrimary: true, expectedWorkRevision: first.revision })
+    expect(second.projectLinks.filter(link => link.isPrimary)).toHaveLength(1)
+    expect(second.projectLinks.find(link => link.projectId === 'project-alpha')).toMatchObject({ relationType: 'context', isPrimary: false, revision: 2 })
+    expect(second.projectLinks.find(link => link.projectId === 'project-beta')).toMatchObject({ relationType: 'primary', isPrimary: true })
   })
 })

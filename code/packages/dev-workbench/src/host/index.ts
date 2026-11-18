@@ -43,7 +43,7 @@ import type { RawWorkbench } from '../shared/ports.ts'
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
 import { workDomain } from '../work/model.ts'
-import type { Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
+import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
 
@@ -233,7 +233,7 @@ export class TestWorkbench extends TypertRemoteService {
     this.workflows=new FeedbackWorkflows({entries:()=>workflowTable.entries(),put:(key,value)=>workflowTable.put(key,value)})
     this.issuesDomain=await this.ctx.storageDomain.open(issuesSettingsDomain)
     this.workStorageDomain=await this.ctx.storageDomain.open(workDomain)
-    this.workService=new WorkService(new WorkRepository(this.workStorageDomain))
+    this.workService=new WorkService(new WorkRepository(this.workStorageDomain), undefined, async projectId => { const workspace = await this.workspace(new AbortController().signal); return workspace.projects.some(project => project.id === projectId) })
     const issueTable=this.issuesDomain.table('settings')
     this.issues=new IssuesSettingsManager({entries:()=>issueTable.entries(),put:(key,value)=>issueTable.put(key,value)})
     const table=this.domain.table('tasks')
@@ -548,6 +548,18 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('transitionWork')
   async transitionWork(request:WorkTransitionRequest):Promise<Work>{
     try{await this.ready();return await this.workService!.transition(request, 'user', false)}catch(error){throw errorOf(error)}
+  }
+  @Remote('linkWorkProject')
+  async linkWorkProject(request:WorkProjectLinkCreateRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.linkProject(request, 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('unlinkWorkProject')
+  async unlinkWorkProject(request:WorkProjectUnlinkRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.unlinkProject(request)}catch(error){throw errorOf(error)}
+  }
+  @Remote('listProjectWorks')
+  async listProjectWorks(request:ProjectWorksListRequest):Promise<Work[]>{
+    try{await this.ready();return await this.workService!.listProjectWorks(request)}catch(error){throw errorOf(error)}
   }
 
   /** 用户主动开户：清单缺失时创建空清单；纯读取（workspace）仍按原口径报缺失。 */

@@ -1,5 +1,5 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.js'
+import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
 import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
@@ -17,6 +17,9 @@ export interface WorkbenchRemote {
   listWorks(request: WorkListRequest): Promise<RemoteResult<Work[]>>
   updateWork(request: WorkUpdateRequest): Promise<RemoteResult<Work>>
   transitionWork(request: WorkTransitionRequest): Promise<RemoteResult<Work>>
+  linkWorkProject(request: WorkProjectLinkCreateRequest): Promise<RemoteResult<Work>>
+  unlinkWorkProject(request: WorkProjectUnlinkRequest): Promise<RemoteResult<Work>>
+  listProjectWorks(request: ProjectWorksListRequest): Promise<RemoteResult<Work[]>>
   bindFeedbackWorkflow(request: FeedbackWorkflowBinding): Promise<RemoteResult<FeedbackWorkflowView>>
   getFeedbackWorkflow(request: FeedbackWorkflowLookup): Promise<RemoteResult<FeedbackWorkflowView | null>>
   approveFeedbackWorkflow(request: FeedbackWorkflowApproval): Promise<RemoteResult<FeedbackWorkflowView>>

@@ -57,6 +57,11 @@ export const workProjectUnlinkSchema = z.object({
   expectedWorkRevision: z.number().int().positive(),
 }).strict()
 
+export const projectWorksListSchema = z.object({
+  projectId: z.string().trim().min(1).max(256),
+  limit: z.number().int().min(1).max(100).optional(),
+}).strict()
+
 export const workStatusHistoryEntrySchema = z.object({
   eventId: z.string().uuid(),
   from: workStatusSchema.nullable(),
@@ -153,6 +158,7 @@ export type WorkOrigin = z.infer<typeof workOriginSchema>
 export type WorkProjectLink = z.infer<typeof workProjectLinkSchema>
 export type WorkProjectLinkCreateRequest = z.infer<typeof workProjectLinkCreateSchema>
 export type WorkProjectUnlinkRequest = z.infer<typeof workProjectUnlinkSchema>
+export type ProjectWorksListRequest = z.infer<typeof projectWorksListSchema>
 export type Work = z.infer<typeof workSchema>
 export type WorkRecord = z.infer<typeof workRecordSchema>
 export type WorkCreateRequest = z.infer<typeof workCreateSchema>
