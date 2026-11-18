@@ -93,6 +93,51 @@ export class Superagent extends TypertRemoteService {
     return attempt
   }
 
+  private ticketExecutionSnapshot(ticketId: string): LegacySuperagentExecutionSnapshot | undefined {
+    if (!this.service || !this.store?.ticket(ticketId)) return undefined
+    const detail = this.service.ticket(ticketId)
+    return {
+      ticket: {
+        ticketId: detail.ticket.ticketId,
+        status: detail.ticket.status,
+        revision: detail.ticket.revision,
+        ...(detail.ticket.activeAssignmentId ? { activeAssignmentId: detail.ticket.activeAssignmentId } : {}),
+        ...(detail.ticket.activeStepId ? { activeStepId: detail.ticket.activeStepId } : {}),
+      },
+      assignments: detail.assignments.map(item => ({
+        assignmentId: item.assignmentId,
+        status: item.status,
+        ...(item.endReason ? { endReason: item.endReason } : {}),
+        ...(item.currentSessionId ? { currentSessionId: item.currentSessionId } : {}),
+        ...(item.startedAt ? { startedAt: item.startedAt } : {}),
+        ...(item.endedAt ? { endedAt: item.endedAt } : {}),
+      })),
+      sessions: detail.sessions.map(item => ({
+        sessionId: item.sessionId,
+        assignmentId: item.assignmentId,
+        status: item.status,
+        startedAt: item.startedAt,
+        ...(item.endedAt ? { endedAt: item.endedAt } : {}),
+        ...(item.error ? { error: item.error } : {}),
+      })),
+      reports: detail.reports.map(item => ({
+        reportId: item.reportId,
+        assignmentId: item.assignmentId,
+        sessionId: item.sessionId,
+        state: item.state,
+        createdAt: item.createdAt,
+      })),
+      ...(detail.eval ? { eval: { evalId: detail.eval.evalId, assignmentId: detail.eval.assignmentId, createdAt: detail.eval.createdAt } } : {}),
+      reviews: detail.reviews.map(item => ({
+        reviewId: item.reviewId,
+        assignmentId: item.assignmentId,
+        sessionId: item.sessionId,
+        result: item.result,
+        createdAt: item.createdAt,
+      })),
+    }
+  }
+
   private async initialize(): Promise<void> {
     if (this.closing) throw new Error('SuperAgent is stopping')
     this.domain = await this.ctx.storageDomain.open(superagentDomain)
@@ -136,61 +181,6 @@ export class Superagent extends TypertRemoteService {
     this.service = new SuperagentService({ store: this.store, config: this.config, runtime: this.runtime, workbench, policy: this.policy })
     this.service.setChangeBus(this.changeBus)
     await this.service.initialize()
-    const ticketExecutionSnapshot = (ticketId: string): LegacySuperagentExecutionSnapshot | undefined => {
-      const detail = this.service?.ticket(ticketId)
-      if (!detail) return undefined
-      return {
-        ticket: {
-          ticketId: detail.ticket.ticketId,
-          status: detail.ticket.status,
-          revision: detail.ticket.revision,
-          ...(detail.ticket.activeAssignmentId ? { activeAssignmentId: detail.ticket.activeAssignmentId } : {}),
-          ...(detail.ticket.activeStepId ? { activeStepId: detail.ticket.activeStepId } : {}),
-        },
-        assignments: detail.assignments.map(item => ({
-          assignmentId: item.assignmentId,
-          status: item.status,
-          ...(item.endReason ? { endReason: item.endReason } : {}),
-          ...(item.currentSessionId ? { currentSessionId: item.currentSessionId } : {}),
-          ...(item.startedAt ? { startedAt: item.startedAt } : {}),
-          ...(item.endedAt ? { endedAt: item.endedAt } : {}),
-        })),
-        sessions: detail.sessions.map(item => ({
-          sessionId: item.sessionId,
-          assignmentId: item.assignmentId,
-          status: item.status,
-          startedAt: item.startedAt,
-          ...(item.endedAt ? { endedAt: item.endedAt } : {}),
-          ...(item.error ? { error: item.error } : {}),
-        })),
-        reports: detail.reports.map(item => ({
-          reportId: item.reportId,
-          assignmentId: item.assignmentId,
-          sessionId: item.sessionId,
-          state: item.state,
-          createdAt: item.createdAt,
-        })),
-        ...(detail.eval ? { eval: { evalId: detail.eval.evalId, assignmentId: detail.eval.assignmentId, createdAt: detail.eval.createdAt } } : {}),
-        reviews: detail.reviews.map(item => ({
-          reviewId: item.reviewId,
-          assignmentId: item.assignmentId,
-          sessionId: item.sessionId,
-          result: item.result,
-          createdAt: item.createdAt,
-        })),
-      }
-    }
-    const executionPort: SuperagentExecutionPort = {
-      ticketDetail: ticketId => ticketExecutionSnapshot(ticketId),
-      startTicket: async ticketId => {
-        if (!this.service) throw new Error('SuperAgent service is not initialized')
-        await this.service.startTicket(ticketId)
-        const snapshot = ticketExecutionSnapshot(ticketId)
-        if (!snapshot) throw new Error('SuperAgent Ticket not found after start: ' + ticketId)
-        return snapshot
-      },
-    }
-    internalRegistry.set<SuperagentExecutionPort>('superagent-execution', executionPort)
     this.guardDispose = this.ctx.tools.guard(toolGuard(this.policy))
     // 不注册 forwarded Remote event source：DSH 只允许一个，且白名单由宿主固定（API_REMOTE_FORWARDED_EVENTS），
     // 插件注册必然抛「already registered」。看板改为页面可见时轮询，见 code/docs/modules/superagent.md 11.1。
