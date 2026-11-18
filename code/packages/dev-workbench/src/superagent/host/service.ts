@@ -627,7 +627,7 @@ export class SuperagentService {
     const assets = await this.workbench.assets(project.id)
     const importedStages: ImportedStage[] = []
     for (const item of ticket.importedStages ?? []) {
-      if (item.source.kind !== 'requirement' && item.source.kind !== 'proposal') {
+      if (item.source.kind !== 'requirement' && item.source.kind !== 'proposal' && item.source.kind !== 'document') {
         importedStages.push(item)
         continue
       }
@@ -636,7 +636,7 @@ export class SuperagentService {
         const hash = shortHash(`${item.source.kind}:${item.source.id}:${resolved.updatedAt ?? ''}:${resolved.body}`)
         importedStages.push({
           ...item,
-          source: { ...item.source, title: resolved.title, moduleId: resolved.moduleId ?? item.source.moduleId, updatedAt: resolved.updatedAt, revision: item.source.revision ?? hash },
+          source: { ...item.source, title: resolved.title, moduleId: resolved.moduleId ?? item.source.moduleId, updatedAt: resolved.updatedAt, revision: resolved.revision ?? item.source.revision ?? hash },
           snapshotAt: new Date().toISOString(),
           snapshotHash: hash,
         })
@@ -651,7 +651,7 @@ export class SuperagentService {
         origin.title = resolved.title
         origin.moduleId = resolved.moduleId ?? origin.moduleId
         origin.updatedAt = resolved.updatedAt
-        origin.revision = origin.revision ?? shortHash(`${resolved.updatedAt ?? ''}:${resolved.body}`)
+        origin.revision = resolved.revision ?? shortHash(`${resolved.updatedAt ?? ''}:${resolved.body}`)
       } catch {
         // Keep the last snapshot; contextOf marks a missing source as stale.
       }
