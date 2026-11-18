@@ -151,7 +151,10 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
   }
 
   if (!projectContext) {
-    for (const [type, ids] of selected) for (const id of ids) unavailableSelectedSources.push(`${type}:${id}`.slice(0, 512))
+    for (const [type, ids] of selected) {
+      if (!['document', 'requirement', 'proposal', 'feedback', 'defect', 'test_case'].includes(type)) continue
+      for (const id of ids) unavailableSelectedSources.push(`${type}:${id}`.slice(0, 512))
+    }
     if (work.origin.sourceRef && work.origin.sourceRef.assetType !== 'test_report') {
       unavailableSelectedSources.push(`${work.origin.sourceRef.assetType}:${work.origin.sourceRef.assetId}`.slice(0, 512))
     }
