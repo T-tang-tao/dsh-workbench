@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { WorkService, WorkServiceError } from '../../src/work/service.ts'
 import type { WorkRepositoryPort } from '../../src/work/repository.ts'
 import type { WorkCreateRequest, WorkRecord } from '../../src/work/model.ts'
+import type { LegacyTicketSnapshot } from '../../src/shared/ports.ts'
 
-function setup() {
+function setup(legacyTickets: LegacyTicketSnapshot[] = []) {
   const records = new Map<string, WorkRecord>()
   const repository: WorkRepositoryPort = {
     get: id => records.get(id),
@@ -19,7 +20,7 @@ function setup() {
     },
   }
   let tick = 0
-  return { records, service: new WorkService(repository, () => '2026-11-18T00:00:0' + tick++ + '.000Z', async () => true) }
+  return { records, service: new WorkService(repository, () => '2026-11-18T00:00:0' + tick++ + '.000Z', async () => true, async () => legacyTickets) }
 }
 
 const input = (overrides: Partial<WorkCreateRequest> = {}): WorkCreateRequest => ({
@@ -47,6 +48,41 @@ describe('WorkService', () => {
     expect('creationKeyHash' in created.work).toBe(false)
     expect(await service.get(created.work.workId)).toEqual(created.work)
     expect(await service.list()).toEqual([created.work])
+  })
+
+  it('returns legacy Ticket associations as a read-only source projection', async () => {
+    const { service } = setup([{
+      ticketId: 'ticket-001',
+      projectId: 'project-alpha',
+      title: 'Legacy requirement execution',
+      status: 'IN_PROGRESS',
+      stage: 'development',
+      revision: 7,
+      createdAt: '2026-11-17T00:00:00.000Z',
+      updatedAt: '2026-11-18T01:00:00.000Z',
+      origin: { kind: 'requirement', id: 'REQ-001', revision: '4' },
+      links: [],
+    }])
+    const created = await service.create(input({
+      origin: { kind: 'project_asset', sourceType: 'requirement', sourceId: 'REQ-001', sourceRevision: '4' },
+    }))
+    await service.linkProject({
+      workId: created.work.workId,
+      projectId: 'project-alpha',
+      relationType: 'source',
+      isPrimary: false,
+      expectedWorkRevision: 1,
+    })
+    const links = await service.listTicketLinks(created.work.workId)
+    expect(links).toMatchObject([{
+      workId: created.work.workId,
+      ticketId: 'ticket-001',
+      projectId: 'project-alpha',
+      ticketRevision: 7,
+      matchKind: 'shared_origin',
+      readOnly: true,
+    }])
+    expect((await service.get(created.work.workId))?.revision).toBe(2)
   })
 
   it('replays the same idempotency key after service reconstruction', async () => {
