@@ -1174,6 +1174,13 @@ describe('Work Artifact metadata and immutable versions', () => {
       locator: 'work://artifacts/different.md', mediaType: 'text/markdown',
       checksum: 'd'.repeat(64),
     })).rejects.toMatchObject({ code: 'WORK_ARTIFACT_VERSION_IDEMPOTENCY_CONFLICT' })
+    await expect(service.appendArtifactVersion({
+      workId: work.workId, artifactId: first.artifactId,
+      expectedWorkRevision: (await service.get(work.workId))!.revision, expectedArtifactRevision: 2,
+      idempotencyKey: 'artifact-version-append-03',
+      locator: 'work://artifacts/design-v2.md', mediaType: 'text/markdown',
+      checksum: 'd'.repeat(64),
+    })).rejects.toMatchObject({ code: 'WORK_ARTIFACT_LOCATOR_REUSED' })
   })
 
   it('rejects unsafe locators, missing checksums and cross-Work Run associations', async () => {
