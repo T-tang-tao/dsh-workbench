@@ -785,6 +785,7 @@ export class TestWorkbench extends TypertRemoteService {
         executorType: 'test_engine', executionRequestHash,
       }, callerSessionId() ?? 'user')
       const existingTask = this.manager!.taskForWorkRun(created.run.runId)
+      if (created.run.taskId && !existingTask) throw new Error('Persisted Work Run references a missing Task: ' + created.run.taskId)
       if (existingTask) return await this.syncWorkbenchRun(created.run, existingTask, await this.pythonRunForTask(existingTask))
       if (created.replayed && created.run.status !== 'queued') return created.run
       try {
