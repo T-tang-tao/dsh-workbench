@@ -625,6 +625,17 @@ export const runUpdateSchema = z.object({
   reason: z.string().trim().min(1).max(1000),
 }).strict().refine(value => ['status', 'ticketId', 'assignmentId', 'sessionId', 'taskId', 'pythonRunId', 'startedAt', 'endedAt', 'exitCode', 'errorSummary', 'logRefs', 'metrics', 'environmentFingerprint', 'codeRevision', 'archiveComplete', 'effectivePass', 'contextManifest'].some(key => Object.hasOwn(value, key)), 'at least one Run field must be changed')
 
+export const runContextConfirmSchema = z.object({
+  workId: z.string().uuid(),
+  runId: z.string().uuid(),
+  contextId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  expectedRevision: z.number().int().positive(),
+  reason: z.string().trim().min(1).max(1000),
+}).strict()
+
+export type RunContextConfirmRequest = z.infer<typeof runContextConfirmSchema>
+
 export const runEvidenceAppendSchema = z.object({
   workId: z.string().uuid(),
   runId: z.string().uuid(),
