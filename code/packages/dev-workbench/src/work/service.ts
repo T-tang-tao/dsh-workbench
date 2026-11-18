@@ -186,7 +186,11 @@ export class WorkService {
   async listTicketLinks(workId: string): Promise<WorkTicketLink[]> {
     const work = await this.get(workId)
     if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
-    return projectLegacyTicketLinks(work, await this.legacyTickets())
+    const accessibleProjectLinks = []
+    for (const link of work.projectLinks) {
+      if (await this.projectExists(link.projectId)) accessibleProjectLinks.push(link)
+    }
+    return projectLegacyTicketLinks({ ...work, projectLinks: accessibleProjectLinks }, await this.legacyTickets())
   }
 
   /** Transition Work business state with mandatory rationale and an atomic append-only history entry. */
