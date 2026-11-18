@@ -55,6 +55,7 @@ describe('TestWorkbench Work Remote methods', () => {
     const linked = await host.linkWorkProject({ workId: created.work.workId, projectId: 'project-alpha', relationType: 'primary', isPrimary: true, expectedWorkRevision: 3 })
     expect(linked.projectLinks).toHaveLength(1)
     expect((await host.listProjectWorks({ projectId: 'project-alpha' })).map(work => work.workId)).toContain(created.work.workId)
+    expect(await host.listWorkTicketLinks(created.work.workId)).toEqual([])
     const unlinked = await host.unlinkWorkProject({ workId: created.work.workId, projectId: 'project-alpha', expectedWorkRevision: 4 })
     expect(unlinked.projectLinks).toEqual([])
   })
