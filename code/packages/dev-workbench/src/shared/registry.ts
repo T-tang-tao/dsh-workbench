@@ -14,6 +14,11 @@ export class InternalRegistry {
     this.services.set(key, service)
   }
 
+  /** Replace a lifecycle-scoped read port when its owning module is reinitialized. */
+  set<T>(key: string, service: T): void {
+    this.services.set(key, service)
+  }
+
   require<T>(key: string): T {
     const service = this.services.get(key)
     if (service === undefined) throw new Error(`Internal service missing: ${key}`)

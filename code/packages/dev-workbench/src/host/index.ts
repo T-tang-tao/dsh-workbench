@@ -38,12 +38,12 @@ import { apply as applySuperagent } from '../superagent/host/index.ts'
 import type { SuperagentConfig } from '../superagent/host/config.ts'
 import { DEFAULT_CONFIG as SA_DEFAULT_CONFIG } from '../superagent/host/config.ts'
 import { internalRegistry } from '../shared/registry.ts'
-import type { RawWorkbench } from '../shared/ports.ts'
+import type { RawSuperagent, RawWorkbench } from '../shared/ports.ts'
 
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
 import { workDomain } from '../work/model.ts'
-import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
+import type { ProjectWorksListRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
 
@@ -233,7 +233,7 @@ export class TestWorkbench extends TypertRemoteService {
     this.workflows=new FeedbackWorkflows({entries:()=>workflowTable.entries(),put:(key,value)=>workflowTable.put(key,value)})
     this.issuesDomain=await this.ctx.storageDomain.open(issuesSettingsDomain)
     this.workStorageDomain=await this.ctx.storageDomain.open(workDomain)
-    this.workService=new WorkService(new WorkRepository(this.workStorageDomain), undefined, async projectId => { const workspace = await this.workspace(new AbortController().signal); return workspace.projects.some(project => project.id === projectId) })
+    this.workService=new WorkService(new WorkRepository(this.workStorageDomain), undefined, async projectId => { const workspace = await this.workspace(new AbortController().signal); return workspace.projects.some(project => project.id === projectId) }, async () => internalRegistry.has('superagent-read') ? internalRegistry.require<RawSuperagent>('superagent-read').tickets() : [])
     const issueTable=this.issuesDomain.table('settings')
     this.issues=new IssuesSettingsManager({entries:()=>issueTable.entries(),put:(key,value)=>issueTable.put(key,value)})
     const table=this.domain.table('tasks')
@@ -560,6 +560,12 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('listProjectWorks')
   async listProjectWorks(request:ProjectWorksListRequest):Promise<Work[]>{
     try{await this.ready();return await this.workService!.listProjectWorks(request)}catch(error){throw errorOf(error)}
+  }
+
+  /** Read-only legacy Ticket association projection; never mutates SuperAgent records. */
+  @Remote('listWorkTicketLinks')
+  async listWorkTicketLinks(workId:string):Promise<WorkTicketLink[]>{
+    try{await this.ready();return await this.workService!.listTicketLinks(workId)}catch(error){throw errorOf(error)}
   }
 
   /** 用户主动开户：清单缺失时创建空清单；纯读取（workspace）仍按原口径报缺失。 */

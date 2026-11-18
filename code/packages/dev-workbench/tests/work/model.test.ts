@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assertPlanTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, areStepDependenciesSatisfied, canTransitionPlan, canTransitionStep, canTransitionWork, planSchema, planTransitionSchema, stepSchema, stepTransitionSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workSchema, workTransitionSchema } from '../../src/work/model.ts'
+import { assertPlanTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, areStepDependenciesSatisfied, canTransitionPlan, canTransitionStep, canTransitionWork, planSchema, planTransitionSchema, stepSchema, stepTransitionSchema, workOriginSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workSchema, workTransitionSchema } from '../../src/work/model.ts'
 
 describe('Work state rules', () => {
   it('allows the documented forward and recovery transitions', () => {
@@ -30,6 +30,27 @@ describe('Work state rules', () => {
     expect(workTransitionSchema.safeParse(valid).success).toBe(true)
     expect(workTransitionSchema.safeParse({ ...valid, reason: '   ' }).success).toBe(false)
     expect(workTransitionSchema.safeParse({ ...valid, expectedRevision: 0 }).success).toBe(false)
+  })
+})
+
+describe('Work source references', () => {
+  const sourceOrigin = {
+    kind: 'project_asset',
+    entry: 'requirement',
+    sourceType: 'requirement',
+    sourceId: 'REQ-001',
+    sourceRef: { projectId: 'project-alpha', assetType: 'requirement', assetId: 'REQ-001' },
+    sourceRevision: '4',
+  }
+
+  it('preserves a typed source reference and its source revision', () => {
+    expect(workOriginSchema.safeParse(sourceOrigin).success).toBe(true)
+    expect(workOriginSchema.safeParse({ ...sourceOrigin, sourceId: 'REQ-002' }).success).toBe(false)
+    expect(workOriginSchema.safeParse({ ...sourceOrigin, sourceRef: { ...sourceOrigin.sourceRef, assetType: 'ticket' } }).success).toBe(false)
+  })
+
+  it('keeps legacy sourceType/sourceId fields optional for existing Work records', () => {
+    expect(workOriginSchema.safeParse({ kind: 'manual', entry: 'global' }).success).toBe(true)
   })
 })
 

@@ -14,14 +14,28 @@ export const workStatusSchema = z.enum([
 export const workPrioritySchema = z.enum(['low', 'normal', 'high', 'urgent'])
 export const workRelationTypeSchema = z.enum(['primary', 'context', 'affected', 'source', 'delivery'])
 
+export const workSourceRefSchema = z.object({
+  projectId: z.string().trim().min(1).max(256),
+  assetType: z.enum(['requirement', 'defect', 'proposal', 'test_report']),
+  assetId: z.string().trim().min(1).max(256),
+}).strict()
+
 export const workOriginSchema = z.object({
   kind: z.string().trim().min(1).max(64),
   entry: z.string().trim().max(128).optional(),
   sourceType: z.string().trim().max(64).optional(),
   sourceId: z.string().trim().max(256).optional(),
+  sourceRef: workSourceRefSchema.optional(),
   sourceRevision: z.string().trim().max(128).optional(),
   sessionId: z.string().trim().max(256).optional(),
-}).strict()
+}).strict().superRefine((origin, context) => {
+  if (origin.sourceRef && origin.sourceType && origin.sourceType !== origin.sourceRef.assetType) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['sourceType'], message: 'sourceType must match sourceRef.assetType' })
+  }
+  if (origin.sourceRef && origin.sourceId && origin.sourceId !== origin.sourceRef.assetId) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['sourceId'], message: 'sourceId must match sourceRef.assetId' })
+  }
+})
 
 /** A durable association between one Work and one registered Project. */
 export const workProjectLinkSchema = z.object({
@@ -63,7 +77,20 @@ export const projectWorksListSchema = z.object({
 }).strict()
 
 
-export const planStatusSchema = z.enum(['draft', 'proposed', 'accepted', 'active', 'completed', 'superseded', 'rejected'])
+/** Read-only projection of a legacy SuperAgent Ticket; never persisted in the Work domain. */
+export const workTicketLinkSchema = z.object({
+  workId: z.string().uuid(),
+  ticketId: z.string().trim().min(1).max(256),
+  projectId: z.string().trim().min(1).max(256),
+  title: z.string().max(1000),
+  status: z.string().trim().min(1).max(64),
+  stage: z.string().trim().min(1).max(64),
+  ticketRevision: z.number().int().nonnegative(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  matchKind: z.enum(['ticket_source', 'shared_origin']),
+  readOnly: z.literal(true),
+}).strict()
 
 export const planDecisionStatusSchema = z.enum(['pending', 'approved', 'rejected', 'expired', 'withdrawn'])
 export const planDecisionTypeSchema = z.enum(['plan_acceptance', 'plan_change'])
@@ -121,6 +148,8 @@ export const planChangeHistoryEntrySchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['runtimeDisposition'], message: 'Affected active Steps require an explicit runtime disposition' })
   }
 })
+
+export const planStatusSchema = z.enum(['draft', 'proposed', 'accepted', 'active', 'completed', 'superseded', 'rejected'])
 
 /** Versioned execution intent owned by Work; legacy Ticket.plan remains a separate compatibility source. */
 export const planSchema = z.object({
@@ -390,6 +419,7 @@ export type WorkProjectLink = z.infer<typeof workProjectLinkSchema>
 export type WorkProjectLinkCreateRequest = z.infer<typeof workProjectLinkCreateSchema>
 export type WorkProjectUnlinkRequest = z.infer<typeof workProjectUnlinkSchema>
 export type ProjectWorksListRequest = z.infer<typeof projectWorksListSchema>
+export type WorkTicketLink = z.infer<typeof workTicketLinkSchema>
 export type Work = z.infer<typeof workSchema>
 export type WorkRecord = z.infer<typeof workRecordSchema>
 export type WorkCreateRequest = z.infer<typeof workCreateSchema>
