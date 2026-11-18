@@ -322,11 +322,19 @@ export interface ProjectContextRequest {
   documentPaths?: string[]
 }
 /** Access is scoped to the project registration in the currently configured workspace; this is not a multi-tenant ACL. */
+export interface ProjectContextProject {
+  project: ProjectRow
+  cases: DesignCase[]
+  development?: 'required' | 'none'
+  revision?: string
+  conventions?: ProjectConventions
+}
 export interface ProjectContextView {
   projectId: string
   access: { decision: 'allowed'; scope: 'workspace_registered_project' }
   assembledAt: string
-  project?: ProjectView
+  /** Safe project projection; environment endpoints and execution defaults are intentionally omitted. */
+  project?: ProjectContextProject
   assets?: AssetView
   documentIndex: DocumentList
   documents: DocumentContent[]
