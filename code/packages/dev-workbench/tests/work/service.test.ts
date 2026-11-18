@@ -30,6 +30,41 @@ const input = (overrides: Partial<WorkCreateRequest> = {}): WorkCreateRequest =>
   ...overrides,
 })
 
+
+async function setupReadyStep(service: WorkService) {
+  const created = await service.create(input())
+  let work = await service.createPlan({
+    workId: created.work.workId, expectedWorkRevision: created.work.revision,
+    goalSnapshot: 'Execute a scoped step', acceptanceCriteria: ['The step result is verifiable'],
+  })
+  const planId = work.plans[0].planId
+  work = await service.createStep({
+    workId: work.workId, planId, expectedWorkRevision: work.revision,
+    expectedPlanRevision: work.plans[0].revision, title: 'Execute',
+    objective: 'Run the assigned execution attempt', order: 1,
+    acceptanceCriteria: ['An execution record exists'], authorizationProfile: 'standard',
+  })
+  work = await service.transitionPlan({
+    workId: work.workId, planId, expectedWorkRevision: work.revision,
+    expectedRevision: work.plans[0].revision, to: 'proposed', reason: 'Submit plan',
+  })
+  work = await service.transitionPlan({
+    workId: work.workId, planId, expectedWorkRevision: work.revision,
+    expectedRevision: work.plans[0].revision, to: 'accepted', reason: 'Accept plan',
+  })
+  work = await service.transitionPlan({
+    workId: work.workId, planId, expectedWorkRevision: work.revision,
+    expectedRevision: work.plans[0].revision, to: 'active', reason: 'Activate plan',
+  })
+  const step = work.steps.find(item => item.planId === planId)!
+  work = await service.transitionStep({
+    workId: work.workId, planId, stepId: step.stepId,
+    expectedWorkRevision: work.revision, expectedPlanRevision: work.plans[0].revision,
+    expectedRevision: step.revision, to: 'ready', reason: 'Dependencies satisfied',
+  })
+  return { work, planId, stepId: step.stepId }
+}
+
 describe('WorkService', () => {
   it('creates a standalone Work and reads it back from the repository', async () => {
     const { service } = setup()
@@ -576,5 +611,117 @@ describe('WorkService Run and evidence contract', () => {
     })
     expect(retry.run).toMatchObject({ attempt: 2, retryOfRunId: first.run.runId, status: 'queued' })
     expect(await service.listRuns(created.work.workId)).toHaveLength(2)
+  })
+})
+
+
+describe('WorkService Run records and evidence contract', () => {
+  it('preserves external execution IDs, idempotency, retries and append-only evidence', async () => {
+    const { service } = setup()
+    const ready = await setupReadyStep(service)
+    const request = {
+      workId: ready.work.workId, expectedWorkRevision: ready.work.revision,
+      idempotencyKey: 'run-agent-attempt-1', stepId: ready.stepId,
+      executorType: 'agent' as const, ticketId: 'ticket-001',
+      assignmentId: 'assignment-001', sessionId: 'session-001',
+    }
+    const first = await service.createRun(request, 'agent:orchestrator')
+    expect(first.replayed).toBe(false)
+    expect(first.run).toMatchObject({
+      workId: ready.work.workId, stepId: ready.stepId, attempt: 1,
+      ticketId: 'ticket-001', assignmentId: 'assignment-001', sessionId: 'session-001',
+      status: 'queued',
+    })
+    expect((await service.createRun(request)).replayed).toBe(true)
+
+    let work = await service.get(ready.work.workId)
+    const running = await service.updateRun({
+      workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
+      expectedRevision: 1, status: 'running', reason: 'Assignment session started',
+    }, 'agent:orchestrator')
+    expect(running.startedAt).toBeTruthy()
+    work = await service.get(ready.work.workId)
+    const failed = await service.updateRun({
+      workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
+      expectedRevision: running.revision, status: 'failed', errorSummary: 'Agent process exited unexpectedly',
+      reason: 'Worker failed',
+    }, 'agent:orchestrator')
+    expect(failed.endedAt).toBeTruthy()
+    expect(failed.statusHistory.map(item => item.to)).toEqual(['queued', 'running', 'failed'])
+
+    work = await service.get(ready.work.workId)
+    const retry = await service.createRun({
+      workId: work!.workId, expectedWorkRevision: work!.revision,
+      idempotencyKey: 'run-python-attempt-2', stepId: ready.stepId,
+      executorType: 'python_runtime', retryOfRunId: failed.runId,
+      taskId: 'task-001', pythonRunId: 'python-run-001',
+    })
+    expect(retry.run).toMatchObject({
+      attempt: 2, retryOfRunId: failed.runId, taskId: 'task-001',
+      pythonRunId: 'python-run-001', executorType: 'python_runtime',
+    })
+    work = await service.get(ready.work.workId)
+    const retryStarted = await service.updateRun({
+      workId: work!.workId, runId: retry.run.runId, expectedWorkRevision: work!.revision,
+      expectedRevision: 1, status: 'running', reason: 'Python runtime started',
+    })
+    work = await service.get(ready.work.workId)
+    const succeeded = await service.updateRun({
+      workId: work!.workId, runId: retry.run.runId, expectedWorkRevision: work!.revision,
+      expectedRevision: retryStarted.revision, status: 'succeeded', exitCode: 0,
+      archiveComplete: true, effectivePass: true, reason: 'Test archive completed and quality gate passed',
+    })
+    expect(succeeded).toMatchObject({ status: 'succeeded', archiveComplete: true, effectivePass: true, taskId: 'task-001', pythonRunId: 'python-run-001' })
+
+    work = await service.get(ready.work.workId)
+    const evidence = {
+      evidenceId: '00000000-0000-4000-8000-000000000091',
+      kind: 'test_result' as const, sourceSystem: 'python_runtime' as const,
+      sourceId: 'python-run-001', locator: 'reports/result.json',
+      title: 'Python test report', mediaType: 'application/json',
+      createdAt: '2026-11-18T00:02:00.000Z',
+    }
+    const withEvidence = await service.appendRunEvidence({
+      workId: work!.workId, runId: retry.run.runId, expectedWorkRevision: work!.revision,
+      expectedRevision: succeeded.revision, evidence: [evidence],
+    })
+    expect(withEvidence.evidenceRefs).toContainEqual(expect.objectContaining(evidence))
+    expect(await service.listRuns(ready.work.workId, ready.stepId)).toHaveLength(2)
+    expect(await service.getRun(ready.work.workId, retry.run.runId)).toEqual(withEvidence)
+    await expect(service.appendRunEvidence({
+      workId: ready.work.workId, runId: retry.run.runId,
+      expectedWorkRevision: (await service.get(ready.work.workId))!.revision,
+      expectedRevision: withEvidence.revision, evidence: [evidence],
+    })).rejects.toMatchObject({ code: 'WORK_RUN_EVIDENCE_DUPLICATE' })
+    await expect(service.updateRun({
+      workId: ready.work.workId, runId: first.run.runId,
+      expectedWorkRevision: (await service.get(ready.work.workId))!.revision,
+      expectedRevision: failed.revision, sessionId: 'session-replaced', reason: 'Attempt to rewrite source ID',
+    })).rejects.toMatchObject({ code: 'WORK_RUN_SOURCE_ID_IMMUTABLE' })
+  })
+
+  it('does not treat a completed Workbench task as an effective test pass', async () => {
+    const { service } = setup()
+    const work = await service.create(input())
+    const created = await service.createRun({
+      workId: work.work.workId, expectedWorkRevision: work.work.revision,
+      idempotencyKey: 'workbench-task-run-001', executorType: 'workbench_task',
+      taskId: 'task-002', pythonRunId: 'python-run-002',
+    })
+    const current = await service.get(work.work.workId)
+    const completed = await service.updateRun({
+      workId: work.work.workId, runId: created.run.runId,
+      expectedWorkRevision: current!.revision, expectedRevision: 1,
+      status: 'succeeded', archiveComplete: true, reason: 'Task process exited',
+    })
+    expect(completed.status).toBe('succeeded')
+    expect(completed.archiveComplete).toBe(true)
+    expect(completed.effectivePass).toBeUndefined()
+    const latest = await service.get(work.work.workId)
+    await expect(service.updateRun({
+      workId: work.work.workId, runId: created.run.runId,
+      expectedWorkRevision: latest!.revision, expectedRevision: completed.revision,
+      effectivePass: true, reason: 'Invalidly claim task as test pass',
+    })).rejects.toThrow()
   })
 })

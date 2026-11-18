@@ -79,6 +79,37 @@ describe('TestWorkbench Work Remote methods', () => {
     })
     expect(stepWork.steps).toHaveLength(1)
     expect(stepWork.steps[0].title).toBe('Host step')
+
+    let runWork = await host.transitionWorkPlan({
+      workId: stepWork.workId, planId: stepWork.plans[0].planId,
+      expectedWorkRevision: stepWork.revision, expectedRevision: stepWork.plans[0].revision,
+      to: 'proposed', reason: 'Submit Plan',
+    })
+    runWork = await host.transitionWorkPlan({
+      workId: runWork.workId, planId: runWork.plans[0].planId,
+      expectedWorkRevision: runWork.revision, expectedRevision: runWork.plans[0].revision,
+      to: 'accepted', reason: 'Accept Plan',
+    })
+    runWork = await host.transitionWorkPlan({
+      workId: runWork.workId, planId: runWork.plans[0].planId,
+      expectedWorkRevision: runWork.revision, expectedRevision: runWork.plans[0].revision,
+      to: 'active', reason: 'Activate Plan',
+    })
+    runWork = await host.transitionWorkStep({
+      workId: runWork.workId, planId: runWork.plans[0].planId, stepId: runWork.steps[0].stepId,
+      expectedWorkRevision: runWork.revision, expectedPlanRevision: runWork.plans[0].revision,
+      expectedRevision: runWork.steps[0].revision, to: 'ready', reason: 'Ready for execution',
+    })
+    const run = await host.createWorkRun({
+      workId: runWork.workId, expectedWorkRevision: runWork.revision,
+      idempotencyKey: 'host-run-0001', stepId: runWork.steps[0].stepId,
+      executorType: 'agent', ticketId: 'ticket-host', assignmentId: 'assignment-host',
+      sessionId: 'session-host',
+    })
+    expect(run.run).toMatchObject({ ticketId: 'ticket-host', assignmentId: 'assignment-host', sessionId: 'session-host' })
+    expect(await host.listWorkRuns(runWork.workId, runWork.steps[0].stepId)).toHaveLength(1)
+    expect(await host.getWorkRun(runWork.workId, run.run.runId)).toMatchObject({ runId: run.run.runId })
+
     expect(await host.listWorkPlans(stepWork.workId)).toMatchObject([{ planId: planWork.plans[0].planId, version: 1 }])
     expect(await host.listWorkSteps(stepWork.workId, planWork.plans[0].planId)).toMatchObject([{ stepId: stepWork.steps[0].stepId, title: 'Host step' }])
     const run = await host.createWorkRun({

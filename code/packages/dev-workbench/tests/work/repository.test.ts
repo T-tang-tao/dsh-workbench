@@ -38,6 +38,11 @@ const record = (workId: string, creationKeyHash: string): WorkRecord => ({
   labels: [],
   creationKeyHash,
   creationPayloadHash: 'a'.repeat(64),
+  plans: [],
+  steps: [],
+  planDecisions: [],
+  runs: [],
+  statusHistory: [],
 })
 
 describe('WorkRepository', () => {
