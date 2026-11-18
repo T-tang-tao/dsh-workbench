@@ -1421,3 +1421,10 @@
 .twb-work-run-log-content { max-height: 360px; overflow: auto; margin: 8px 0; padding: 10px; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-soft); color: var(--twb-ink); font: 11px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .twb-work-run-log-more { margin-top: 7px; }
 .twb-work-run-log-more:disabled, .twb-work-run-log-toolbar button:disabled { opacity: .55; cursor: not-allowed; }
+
+.twb-work-run-log-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 9px; }
+.twb-work-run-log-filters > input { min-width: 180px; flex: 1; padding: 6px 8px; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-panel); color: var(--twb-ink); font: inherit; font-size: 11px; }
+.twb-work-run-log-filters label { display: inline-flex; align-items: center; gap: 5px; color: var(--twb-muted); font-size: 11px; }
+.twb-work-run-log-count { margin-top: 7px; color: var(--twb-muted); font-size: 10px; }
+.twb-work-run-log-content .twb-work-run-log-line { display: block; min-height: 1.55em; }
+.twb-work-run-log-content .twb-work-run-log-line i { display: inline-block; width: 38px; margin-right: 9px; color: var(--twb-muted); font-style: normal; text-align: right; user-select: none; }
