@@ -659,6 +659,17 @@ export class TestWorkbench extends TypertRemoteService {
     return current
   }
 
+  private async rejectQueuedContextRun(workId: string, runId: string, reason: string): Promise<void> {
+    const work = await this.workService!.get(workId)
+    const run = await this.workService!.getRun(workId, runId)
+    if (!work || !run || run.status !== 'queued') return
+    await this.workService!.updateRun({
+      workId, runId, expectedWorkRevision: work.revision, expectedRevision: run.revision,
+      status: 'rejected', errorSummary: reason.slice(0, 5000),
+      reason: 'Context Manifest 装配失败，拒绝执行',
+    }, callerSessionId() ?? 'user')
+  }
+
   private async attachRunContextManifest(input: {
     workId: string
     runId: string
@@ -683,10 +694,14 @@ export class TestWorkbench extends TypertRemoteService {
       }
       return run
     }
-    if (!run.stepId) throw new Error('Context Manifest requires a Step-bound Run')
+    if (!run.stepId) {
+      await this.rejectQueuedContextRun(input.workId, input.runId, 'Context Manifest requires a Step-bound Run')
+      throw new Error('Context Manifest requires a Step-bound Run')
+    }
     const step = work.steps.find(item => item.stepId === run!.stepId)
     const plan = step ? work.plans.find(item => item.planId === step.planId) : undefined
     if (!step || !plan || plan.status !== 'active' || work.activePlanId !== plan.planId) {
+      await this.rejectQueuedContextRun(input.workId, input.runId, 'Context Manifest requires the Run Step to belong to the active Plan')
       throw new Error('Context Manifest requires the Run Step to belong to the active Plan')
     }
     const linkedProjectIds = work.projectLinks.map(link => link.projectId)
@@ -711,11 +726,17 @@ export class TestWorkbench extends TypertRemoteService {
         projectAccessError = messageOf(error)
       }
     }
-    const manifest = buildContextManifest({
-      work, plan, step, run, projectId, projectContext, projectAccessError,
-      ticketSnapshot: input.ticketSnapshot, testRequest: input.testRequest,
-      environment: input.environment,
-    })
+    let manifest: ReturnType<typeof buildContextManifest>
+    try {
+      manifest = buildContextManifest({
+        work, plan, step, run, projectId, projectContext, projectAccessError,
+        ticketSnapshot: input.ticketSnapshot, testRequest: input.testRequest,
+        environment: input.environment,
+      })
+    } catch (error) {
+      await this.rejectQueuedContextRun(input.workId, input.runId, 'Context Manifest 装配失败：' + messageOf(error))
+      throw error
+    }
     const latestWork = await this.workService!.get(input.workId)
     run = await this.workService!.getRun(input.workId, input.runId)
     if (!latestWork || !run) throw new Error('Work Run disappeared while attaching Context Manifest')
