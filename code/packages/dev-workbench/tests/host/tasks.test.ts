@@ -192,3 +192,17 @@ it('rejects reusing a Work Run identity with a different test request or timeout
   f.finish({exitCode:0,signal:null});f.release();await f.tasks.wait(first.taskId)
   await f.tasks.close()
 })
+
+it('recovers a timed-out cleanup-failed Task as interrupted while preserving timeout provenance',async()=>{
+  const f=await fixture()
+  const first=await f.tasks.start(request,undefined,'00000000-0000-4000-8000-000000000779',5)
+  await vi.waitFor(()=>expect(f.terminated).toBe(true))
+  f.release()
+  await f.tasks.wait(first.taskId)
+  const saved=f.store.get(first.taskId)!
+  await f.store.put({...saved,status:'cleanup-failed',timedOut:true,finishedAt:'',message:'Timed out; cleanup incomplete'})
+  const recovered=new TaskManager(f.store,()=>f.spawn(),()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}))
+  await recovered.ready
+  expect(recovered.task(first.taskId)).toMatchObject({status:'interrupted',timedOut:true})
+  await recovered.close()
+})
