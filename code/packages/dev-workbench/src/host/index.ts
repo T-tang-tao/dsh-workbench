@@ -676,6 +676,9 @@ export class TestWorkbench extends TypertRemoteService {
       if (created.replayed && created.run.status !== 'queued') {
         return await this.syncSuperagentRun(created.run, before)
       }
+      if (created.replayed && input.retryOfRunId && !['BLOCKED', 'REVIEW'].includes(before.ticket.status)) {
+        return await this.syncSuperagentRun(created.run, before)
+      }
       if (created.replayed && !input.retryOfRunId && before.ticket.status !== 'READY') {
         return await this.syncSuperagentRun(created.run, before)
       }
@@ -914,6 +917,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('refreshWorkRun')
   async refreshWorkRun(workId:string,runId:string):Promise<Run>{
+    await this.ready()
     const run=await this.workService!.getRun(workId,runId)
     if(!run)throw errorOf(new Error('Run not found: '+runId))
     if(run.executorType==='agent')return this.refreshWorkAgentRun(workId,runId)
