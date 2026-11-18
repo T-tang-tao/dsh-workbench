@@ -63,3 +63,23 @@ export interface ContextCenterPort {
 export interface QualityPort {
   quality(projectId: string): Promise<unknown>
 }
+
+
+/** Minimal immutable snapshot exposed by SuperAgent for Work's legacy read projection. */
+export interface LegacyTicketSnapshot {
+  ticketId: string
+  projectId: string
+  title: string
+  status: string
+  stage: string
+  revision: number
+  createdAt: string
+  updatedAt: string
+  origin?: { kind: string; id: string; revision?: string }
+  links: { kind: string; id: string; title: string }[]
+}
+
+/** Read-only SuperAgent surface; consumers cannot mutate Ticket, Assignment or Session state. */
+export interface RawSuperagent {
+  tickets(): LegacyTicketSnapshot[]
+}

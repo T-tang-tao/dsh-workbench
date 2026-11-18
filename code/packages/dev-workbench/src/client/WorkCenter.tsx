@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Clock3, Plus, RefreshCw, Search, X } from 'lucide-react'
-import type { Work, WorkPriority, WorkStatus } from '../shared/api.js'
+import type { Work, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { Badge, Empty, Loading, formatTime, type Tone } from './ui.js'
 
@@ -205,6 +205,7 @@ export function WorkCenter({ api }: { api: WorkbenchRemote }) {
       {detailError && <div className="twb-alert" role="alert"><strong>详情读取失败</strong><span>{detailError}</span><button onClick={() => setDetailReload(value => value + 1)}>重试</button></div>}
       {!detailLoading && !detailError && detail === null && <section className="twb-card"><Empty title="没有找到这个 Work"><p>它可能已被移除，或当前账号无权查看。</p></Empty></section>}
       {detail && <WorkDetail
+        api={api}
         work={detail}
         onTransition={async (to, reason) => {
           const updated = await value(api.transitionWork({
@@ -282,11 +283,27 @@ export function WorkCenter({ api }: { api: WorkbenchRemote }) {
   </div>
 }
 
-function WorkDetail({ work, onTransition }: { work: Work; onTransition: (to: WorkStatus, reason: string) => Promise<void> }) {
+function WorkDetail({ api, work, onTransition }: { api: WorkbenchRemote; work: Work; onTransition: (to: WorkStatus, reason: string) => Promise<void> }) {
   const [target, setTarget] = useState<WorkStatus | ''>('')
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
   const [transitionError, setTransitionError] = useState('')
+  const [ticketLinks, setTicketLinks] = useState<WorkTicketLink[]>([])
+  const [ticketLinksLoading, setTicketLinksLoading] = useState(false)
+  const [ticketLinksError, setTicketLinksError] = useState('')
+  useEffect(() => {
+    let current = true
+    setTicketLinksLoading(true)
+    setTicketLinksError('')
+    void value(api.listWorkTicketLinks(work.workId)).then(result => {
+      if (current) setTicketLinks(result)
+    }).catch(error => {
+      if (current) setTicketLinksError(errorText(error))
+    }).finally(() => {
+      if (current) setTicketLinksLoading(false)
+    })
+    return () => { current = false }
+  }, [api, work.workId])
   const actions = transitionTargets[work.status]
   const submitTransition = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -319,6 +336,17 @@ function WorkDetail({ work, onTransition }: { work: Work; onTransition: (to: Wor
       <div><dt>来源</dt><dd>{work.origin.kind}{work.origin.entry ? ` · ${work.origin.entry}` : ''}</dd></div>
       {work.dueAt && <div><dt>期望完成</dt><dd>{formatTime(work.dueAt)}</dd></div>}
     </dl>
+    <section className="twb-work-detail-description">
+      <h3>旧 Ticket 关联（只读投影）</h3>
+      {ticketLinksLoading ? <p className="twb-muted">正在读取旧 Ticket 关联…</p>
+        : ticketLinksError ? <p className="twb-tone-amber" role="status">旧 Ticket 关联暂不可读取：{ticketLinksError}</p>
+        : ticketLinks.length ? <div className="twb-object-list">{ticketLinks.map(link => <div className="twb-object" key={link.ticketId}>
+          <div className="twb-object-heading"><strong>{link.title || link.ticketId}</strong><small>{link.projectId} · {link.ticketId}</small></div>
+          <div className="twb-flags"><Badge tone="gray">只读投影</Badge><Badge tone="blue">{link.status}</Badge><Badge tone="gray">{link.stage}</Badge></div>
+          <p className="twb-muted">Ticket 修订 {link.ticketRevision} · {link.matchKind === 'ticket_source' ? '直接 Ticket 来源' : '共享来源资产匹配'} · 最近更新 {formatTime(link.updatedAt)}</p>
+        </div>)}</div>
+        : <p className="twb-muted">当前没有可确认的旧 Ticket 关联。仅按 Ticket ID 或相同来源资产精确匹配，不按标题或项目相同推断。</p>}
+    </section>
     {!!work.labels.length && <div className="twb-work-detail-labels"><strong>标签</strong>{work.labels.map(label => <Badge key={label} tone="gray">{label}</Badge>)}</div>}
     <section className="twb-work-lifecycle">
       <div className="twb-work-lifecycle-heading"><div><h3>状态操作</h3><p>所有状态变更都必须填写原因，并保留版本记录。</p></div><Badge tone={statusTones[work.status]}>{statusLabels[work.status]}</Badge></div>
