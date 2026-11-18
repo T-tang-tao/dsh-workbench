@@ -27,7 +27,7 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
     ? snapshot.assignments.find(item => item.assignmentId === run.assignmentId)
     : undefined) ?? (snapshot.ticket.activeAssignmentId
       ? snapshot.assignments.find(item => item.assignmentId === snapshot.ticket.activeAssignmentId)
-      : undefined) ?? snapshot.assignments.at(-1)
+      : undefined) ?? (['COMPLETED', 'FAILED', 'CANCELLED'].includes(snapshot.ticket.status) ? snapshot.assignments.at(-1) : undefined)
   const sessionId = assignment?.currentSessionId ?? run.sessionId
   const session = sessionId ? snapshot.sessions.find(item => item.sessionId === sessionId) : undefined
   let targetStatus: RunStatus | undefined
@@ -40,22 +40,23 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
             : endReason === 'TIMEOUT' ? 'timed_out'
               : undefined
   }
-  if (!targetStatus && assignment?.status === 'RUNNING' || (!targetStatus && session?.status === 'RUNNING')) {
+  if (!targetStatus && (session?.status === 'FAILED' || session?.status === 'TIMED_OUT' || session?.status === 'INTERRUPTED' || session?.status === 'CANCELLED')) {
+    targetStatus = session.status === 'FAILED' ? 'failed'
+      : session.status === 'TIMED_OUT' ? 'timed_out'
+        : session.status === 'INTERRUPTED' ? 'interrupted' : 'canceled'
+  } else if (!targetStatus && (assignment?.status === 'RUNNING' || session?.status === 'RUNNING')) {
     targetStatus = 'running'
   } else if (!targetStatus && (assignment?.status === 'DISPATCHING' || session?.status === 'STARTING')) {
     targetStatus = 'starting'
   } else if (!targetStatus && !assignment && ['FAILED', 'CANCELLED', 'BLOCKED'].includes(snapshot.ticket.status)) {
     targetStatus = snapshot.ticket.status === 'CANCELLED' ? 'canceled'
       : snapshot.ticket.status === 'FAILED' ? 'failed' : 'rejected'
-  } else if (!targetStatus && (session?.status === 'FAILED' || session?.status === 'TIMED_OUT' || session?.status === 'INTERRUPTED' || session?.status === 'CANCELLED')) {
-    targetStatus = session.status === 'FAILED' ? 'failed'
-      : session.status === 'TIMED_OUT' ? 'timed_out'
-        : session.status === 'INTERRUPTED' ? 'interrupted' : 'canceled'
   }
 
   const existingEvidence = new Set(run.evidenceRefs.map(item => item.kind + ':' + item.sourceId))
   const evidence: SuperagentRunProjection['evidence'] = []
   for (const report of snapshot.reports) {
+    if (!assignment || report.assignmentId !== assignment.assignmentId) continue
     const key = 'report:' + report.reportId
     if (existingEvidence.has(key)) continue
     evidence.push({
@@ -65,7 +66,7 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
       metadata: { ticketId: run.ticketId, assignmentId: report.assignmentId, sessionId: report.sessionId, state: report.state },
     })
   }
-  if (snapshot.eval && !existingEvidence.has('eval:' + snapshot.eval.evalId)) {
+  if (snapshot.eval && assignment && snapshot.eval.assignmentId === assignment.assignmentId && !existingEvidence.has('eval:' + snapshot.eval.evalId)) {
     evidence.push({
       evidenceId: randomUUID(), kind: 'eval', sourceSystem: 'superagent',
       sourceId: snapshot.eval.evalId, locator: 'superagent://tickets/' + run.ticketId + '/evals/' + snapshot.eval.evalId,
@@ -74,6 +75,7 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
     })
   }
   for (const review of snapshot.reviews) {
+    if (!assignment || review.assignmentId !== assignment.assignmentId) continue
     if (existingEvidence.has('review:' + review.reviewId)) continue
     evidence.push({
       evidenceId: randomUUID(), kind: 'review', sourceSystem: 'superagent',
