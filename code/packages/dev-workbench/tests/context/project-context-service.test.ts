@@ -23,6 +23,7 @@ function reader(overrides: Partial<ProjectContextReader> = {}): ProjectContextRe
     documents: vi.fn().mockResolvedValue(index),
     document: vi.fn().mockResolvedValue(document),
     assertCurrent: vi.fn(),
+    assertAccess: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   }
 }
@@ -47,6 +48,23 @@ describe('ProjectContextService', () => {
     expect(source.project).not.toHaveBeenCalled()
     expect(source.assets).not.toHaveBeenCalled()
     expect(source.documents).not.toHaveBeenCalled()
+  })
+
+  it('rechecks project registration after each source read and stops when access is revoked', async () => {
+    const source = reader({
+      assertAccess: vi.fn().mockRejectedValue(new Error('project access revoked')),
+    })
+    await expect(new ProjectContextService(source).read({ projectId: 'alpha' }, signal())).rejects.toThrow('project access revoked')
+    expect(source.project).toHaveBeenCalledOnce()
+    expect(source.assets).not.toHaveBeenCalled()
+    expect(source.documents).not.toHaveBeenCalled()
+  })
+
+  it('rejects source projections that belong to a different project', async () => {
+    const wrongProject = { ...project, project: { ...project.project, id: 'beta' } } as ProjectView
+    await expect(new ProjectContextService(reader({ project: vi.fn().mockResolvedValue(wrongProject) })).read({ projectId: 'alpha' }, signal())).rejects.toThrow('项目概况返回了不匹配')
+    const wrongAssets = { ...assets, projectId: 'beta' } as AssetView
+    await expect(new ProjectContextService(reader({ assets: vi.fn().mockResolvedValue(wrongAssets) })).read({ projectId: 'alpha' }, signal())).rejects.toThrow('项目资产返回了不匹配')
   })
 
   it('does not read arbitrary paths that are absent from the project document catalog', async () => {
