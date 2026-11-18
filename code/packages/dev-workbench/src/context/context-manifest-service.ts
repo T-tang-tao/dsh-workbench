@@ -327,7 +327,7 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
     warnings.push(...projectContext.documentIndex.warnings.map(warning => `项目文档索引警告：${warning}`))
   }
   if (projectContext?.assets?.errors.length) {
-    const hasSelectedAssets = unavailableSelectedSources.some(source => /^(requirement|proposal|feedback|defect|test_case):/.test(source)) ||
+    const hasSelectedAssets = ['requirement', 'proposal', 'feedback', 'defect', 'test_case'].some(type => (selected.get(type) ?? []).length > 0) ||
       !!work.origin.sourceRef
     if (hasSelectedAssets) blockedReasons.push(...projectContext.assets.errors.map(error => `项目资产读取错误：${error}`))
     else warnings.push(...projectContext.assets.errors.map(error => `项目资产读取警告：${error}`))
