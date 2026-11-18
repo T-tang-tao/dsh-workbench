@@ -842,9 +842,16 @@ export class TestWorkbench extends TypertRemoteService {
       if (existingTask) return await this.syncWorkbenchRun(created.run, existingTask, await this.pythonRunForTask(existingTask))
       if (created.replayed && created.run.status !== 'queued') return created.run
       try {
+        const beforeDispatch = await this.workService!.getRun(input.workId, created.run.runId)
+        if (beforeDispatch && beforeDispatch.status !== 'queued') return beforeDispatch
         const step = work.steps.find(item => item.stepId === input.stepId)
         if (!step) throw new Error('Work Step not found: ' + input.stepId)
         const task = await this.startTask(input.testRequest, created.run.runId, step.timeoutSeconds * 1000)
+        const afterDispatch = await this.workService!.getRun(input.workId, created.run.runId)
+        if (afterDispatch?.status === 'canceled') {
+          const stopped = await this.manager!.stop(task.taskId)
+          return await this.syncWorkbenchRun(afterDispatch, stopped)
+        }
         return await this.syncWorkbenchRun(created.run, task, await this.pythonRunForTask(task))
       } catch (error) {
         const recovered = this.manager!.taskForWorkRun(created.run.runId)
