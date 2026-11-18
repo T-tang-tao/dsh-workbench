@@ -22,7 +22,7 @@ import { Store } from './store.ts'
 import { WorkbenchAdapter } from './workbench.ts'
 import { registerTools } from './tools.ts'
 import { internalRegistry } from '../../shared/registry.ts'
-import type { RawWorkbench } from '../../shared/ports.ts'
+import type { RawSuperagent, RawWorkbench } from '../../shared/ports.ts'
 
 export interface Config extends SuperagentConfig {}
 export const Config = schema.object({
@@ -97,6 +97,20 @@ export class Superagent extends TypertRemoteService {
     if (this.closing) throw new Error('SuperAgent is stopping')
     this.domain = await this.ctx.storageDomain.open(superagentDomain)
     this.store = new Store(this.domain, ticketId => this.service?.noteChange(ticketId))
+    internalRegistry.provide<RawSuperagent>('superagent-read', {
+      tickets: () => (this.store?.tickets() ?? []).map(ticket => ({
+        ticketId: ticket.ticketId,
+        projectId: ticket.projectId,
+        title: ticket.title,
+        status: ticket.status,
+        stage: ticket.stage,
+        revision: ticket.revision,
+        createdAt: ticket.createdAt,
+        updatedAt: ticket.updatedAt,
+        ...(ticket.origin ? { origin: { kind: ticket.origin.kind, id: ticket.origin.id, revision: ticket.origin.revision } } : {}),
+        links: ticket.links.map(link => ({ kind: link.kind, id: link.id, title: link.title })),
+      })),
+    })
     const sessionController = this.ctx.get('sessionController') as unknown as SessionControllerPort | undefined
     const agents = this.ctx.get('agents') as unknown as AgentsPort | undefined
     const workspaceRegistry = this.ctx.get('workspaceRegistry') as unknown as WorkspaceRegistryPort | undefined
