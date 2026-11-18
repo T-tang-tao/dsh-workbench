@@ -127,6 +127,112 @@ export function assertPlanTransition(from: PlanStatus, to: PlanStatus): void {
   if (!canTransitionPlan(from, to)) throw new Error('Invalid Plan state transition: ' + from + ' -> ' + to)
 }
 
+
+export const stepStatusSchema = z.enum(['pending', 'ready', 'assigned', 'running', 'waiting_human', 'reviewing', 'succeeded', 'failed', 'blocked', 'canceled', 'skipped'])
+
+export const stepRetryPolicySchema = z.object({
+  maxAttempts: z.number().int().min(1).max(20).default(1),
+  retryOn: z.array(z.enum(['transient_error', 'timeout', 'invalid_output', 'environment_error'])).default([]),
+}).strict()
+
+/** A schedulable, independently observable unit inside a versioned Plan. */
+export const stepSchema = z.object({
+  stepId: z.string().uuid(),
+  planId: z.string().uuid(),
+  title: z.string().trim().min(1).max(200),
+  objective: z.string().trim().min(1).max(3000),
+  description: z.string().max(10000).default(''),
+  order: z.number().int().positive(),
+  dependsOn: z.array(z.string().uuid()).default([]),
+  capabilityRequirements: z.array(z.string().trim().min(1).max(128)).default([]),
+  preferredCapabilityId: z.string().trim().min(1).max(256).optional(),
+  inputRefs: z.array(z.string().trim().min(1).max(2000)).default([]),
+  expectedArtifacts: z.array(z.string().trim().min(1).max(200)).default([]),
+  acceptanceCriteria: z.array(z.string().trim().min(1).max(1000)).min(1),
+  status: stepStatusSchema.default('pending'),
+  retryPolicy: stepRetryPolicySchema.default({}),
+  timeoutSeconds: z.number().int().min(1).max(604800).default(3600),
+  authorizationProfile: z.string().trim().min(1).max(128),
+  revision: z.number().int().positive(),
+}).strict().superRefine((step, context) => {
+  if (step.dependsOn.includes(step.stepId)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['dependsOn'], message: 'A Step cannot depend on itself' })
+  }
+  if (new Set(step.dependsOn).size !== step.dependsOn.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['dependsOn'], message: 'Step dependencies must be unique' })
+  }
+})
+
+export const stepTransitionSchema = z.object({
+  stepId: z.string().uuid(),
+  expectedRevision: z.number().int().positive(),
+  to: stepStatusSchema,
+  reason: z.string().trim().min(1).max(1000),
+}).strict()
+
+export type StepStatus = z.infer<typeof stepStatusSchema>
+export type StepRetryPolicy = z.infer<typeof stepRetryPolicySchema>
+export type Step = z.infer<typeof stepSchema>
+export type StepTransitionRequest = z.infer<typeof stepTransitionSchema>
+
+const stepTransitions: Record<StepStatus, readonly StepStatus[]> = {
+  pending: ['ready', 'blocked', 'canceled', 'skipped'],
+  ready: ['assigned', 'blocked', 'canceled'],
+  assigned: ['running', 'failed', 'blocked', 'canceled'],
+  running: ['waiting_human', 'reviewing', 'succeeded', 'failed', 'blocked', 'canceled'],
+  waiting_human: ['running', 'blocked', 'canceled'],
+  reviewing: ['succeeded', 'failed', 'blocked'],
+  succeeded: [],
+  failed: ['ready', 'canceled'],
+  blocked: ['ready', 'canceled'],
+  canceled: [],
+  skipped: [],
+}
+
+export function canTransitionStep(from: StepStatus, to: StepStatus): boolean {
+  return stepTransitions[from].includes(to)
+}
+
+export function assertStepTransition(from: StepStatus, to: StepStatus): void {
+  if (!canTransitionStep(from, to)) throw new Error('Invalid Step state transition: ' + from + ' -> ' + to)
+}
+
+export function areStepDependenciesSatisfied(step: Pick<Step, 'dependsOn'>, steps: readonly Step[]): boolean {
+  const byId = new Map(steps.map(item => [item.stepId, item]))
+  return step.dependsOn.every(id => {
+    const dependency = byId.get(id)
+    return !!dependency && (dependency.status === 'succeeded' || dependency.status === 'skipped')
+  })
+}
+
+/** Validate that every dependency exists in the same Plan and that the graph is acyclic. */
+export function assertValidStepDag(steps: readonly Step[]): void {
+  const ids = new Set<string>()
+  const planId = steps[0]?.planId
+  for (const step of steps) {
+    if (step.planId !== planId) throw new Error('All Steps in a DAG must belong to the same Plan')
+    if (ids.has(step.stepId)) throw new Error('Duplicate Step ID: ' + step.stepId)
+    ids.add(step.stepId)
+  }
+  const byId = new Map(steps.map(step => [step.stepId, step]))
+  const visiting = new Set<string>()
+  const visited = new Set<string>()
+  const visit = (stepId: string): void => {
+    if (visiting.has(stepId)) throw new Error('Step dependency cycle detected at: ' + stepId)
+    if (visited.has(stepId)) return
+    const step = byId.get(stepId)
+    if (!step) throw new Error('Unknown Step dependency: ' + stepId)
+    visiting.add(stepId)
+    for (const dependencyId of step.dependsOn) {
+      if (!byId.has(dependencyId)) throw new Error('Unknown Step dependency: ' + dependencyId)
+      visit(dependencyId)
+    }
+    visiting.delete(stepId)
+    visited.add(stepId)
+  }
+  for (const step of steps) visit(step.stepId)
+}
+
 export const workStatusHistoryEntrySchema = z.object({
   eventId: z.string().uuid(),
   from: workStatusSchema.nullable(),
@@ -216,11 +322,6 @@ export const workListSchema = z.object({
   status: workStatusSchema.optional(),
   limit: z.number().int().min(1).max(100).optional(),
 }).strict()
-
-export type PlanStatus = z.infer<typeof planStatusSchema>
-export type Plan = z.infer<typeof planSchema>
-export type PlanCreateRequest = z.infer<typeof planCreateSchema>
-export type PlanTransitionRequest = z.infer<typeof planTransitionSchema>
 
 export type WorkStatus = z.infer<typeof workStatusSchema>
 export type WorkPriority = z.infer<typeof workPrioritySchema>
