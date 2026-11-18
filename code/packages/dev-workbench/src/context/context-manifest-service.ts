@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { AssetView, ProjectContextView } from '../shared/api.js'
 import type { LegacySuperagentExecutionSnapshot } from '../shared/ports.js'
 import type { Plan, Run, Step, TestRunStartRequest, Work } from '../work/model.js'
-import { contextManifestSchema, type ContextManifest, type ContextManifestItem, type ContextManifestItemType } from './manifest.js'
+import { contextManifestSchema, type ContextManifest, type ContextManifestItem, type ContextManifestItemType, type ContextInclusion } from './manifest.js'
 
 type TestRequest = TestRunStartRequest['testRequest']
 type Candidate = Omit<ContextManifestItem, 'itemId' | 'detailLevel' | 'includedReason'> & {
@@ -83,7 +83,8 @@ function defaultInclusion(type: ContextManifestItemType, run: Run, hasProject: b
   if (type === 'test_request') return run.executorType === 'test_engine' ? 'required' : 'recommended'
   if (type === 'environment') return run.executorType === 'test_engine' ? 'required' : 'recommended'
   if (type === 'test_case') return run.executorType === 'test_engine' ? 'user_selected' : 'recommended'
-  if (['document', 'requirement', 'proposal', 'feedback', 'defect', 'code_revision', 'run_evidence'].includes(type)) return 'user_selected'
+  if (type === 'document_index') return 'recommended'
+  if (['document', 'requirement', 'proposal', 'feedback', 'defect', 'test_report', 'code_revision', 'run_evidence'].includes(type)) return 'user_selected'
   return 'recommended'
 }
 
@@ -129,10 +130,11 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
     const indexSnapshot = projectContext.documentIndex.documents.map(document => ({
       path: document.path, module: document.module, bytes: document.bytes, mtime: document.mtime,
     }))
-    candidates.push(item('document', '__document_index__', `project://${projectContext.projectId}/documents`,
-      undefined, indexSnapshot, 'Document catalog used to constrain context selection', {
+    const indexRevision = checksum(indexSnapshot)
+    candidates.push({ ...item('document_index', '__document_index__', `project://${projectContext.projectId}/documents`,
+      indexRevision, indexSnapshot, 'Document catalog used to constrain context selection', {
         documentCount: indexSnapshot.length,
-      }))
+      }), selected: true })
     for (const document of projectContext.documents) {
       const indexed = projectContext.documentIndex.documents.find(entry => entry.path === document.path)
       const current = !!indexed && indexed.bytes === document.bytes && indexed.mtime === document.mtime
@@ -150,7 +152,8 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
       const requestedAssets = [
         ...['requirement', 'proposal', 'feedback', 'defect', 'test_case'].flatMap(type =>
           (selected.get(type) ?? []).map(id => ({ type, id }))),
-        ...(work.origin.sourceRef ? [{ type: work.origin.sourceRef.assetType, id: work.origin.sourceRef.assetId }] : []),
+        ...(work.origin.sourceRef && work.origin.sourceRef.assetType !== 'test_report'
+          ? [{ type: work.origin.sourceRef.assetType, id: work.origin.sourceRef.assetId }] : []),
       ]
       for (const ref of requestedAssets) {
         const row = assetRows(projectContext.assets, ref.type).find(candidate => assetId(ref.type, candidate) === ref.id)
@@ -163,6 +166,15 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
     }
   }
 
+  if (work.origin.sourceRef?.assetType === 'test_report') {
+    candidates.push({
+      itemType: 'test_report', sourceId: work.origin.sourceRef.assetId,
+      sourceLocator: `project://${work.origin.sourceRef.projectId}/test-reports/${work.origin.sourceRef.assetId}`,
+      ...(work.origin.sourceRevision ? { sourceRevision: work.origin.sourceRevision } : {}),
+      checksum: checksum(work.origin.sourceRef), permissionDecision: 'unknown', freshness: 'unknown',
+      includedReason: 'Work origin references a prior Project test report',
+    })
+  }
   if (ticketSnapshot) {
     candidates.push(item('ticket_context', ticketSnapshot.ticket.ticketId,
       `superagent://tickets/${ticketSnapshot.ticket.ticketId}`,
@@ -205,7 +217,7 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
   const staleBehavior = step.contextPolicy?.staleBehavior ?? 'block'
   const allTypes: ContextManifestItemType[] = [
     'work', 'plan', 'step', 'project', 'requirement', 'proposal', 'feedback', 'defect',
-    'document', 'ticket_context', 'test_request', 'test_case', 'environment', 'code_revision', 'run_evidence',
+    'document', 'document_index', 'test_report', 'ticket_context', 'test_request', 'test_case', 'environment', 'code_revision', 'run_evidence',
   ]
   const included: ContextManifestItem[] = []
   const missingRequired: string[] = []
@@ -225,14 +237,20 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
     if (inclusion === 'recommended' && available.length === 0) warnings.push(`推荐上下文不可用：${type}`)
     for (const candidate of available) {
       if (candidate.selected === false) continue
+      if (candidate.permissionDecision !== 'allowed') blockedReasons.push(`上下文来源权限未确认：${candidate.sourceId}`)
+      if (candidate.freshness === 'unknown') warnings.push(`上下文来源版本未知：${candidate.sourceId}`)
       if (candidate.freshness === 'stale') {
         staleFound = true
         if (staleBehavior === 'block') blockedReasons.push(`上下文来源已变化：${candidate.sourceId}`)
       }
       included.push({
-        ...candidate,
-        itemId: randomUUID(),
-        detailLevel: rule?.detailLevel ?? 'full',
+        itemId: randomUUID(), itemType: candidate.itemType, sourceId: candidate.sourceId,
+        sourceLocator: candidate.sourceLocator,
+        ...(candidate.sourceRevision ? { sourceRevision: candidate.sourceRevision } : {}),
+        ...(candidate.checksum ? { checksum: candidate.checksum } : {}),
+        permissionDecision: candidate.permissionDecision, freshness: candidate.freshness,
+        detailLevel: rule?.detailLevel ?? 'full', includedReason: candidate.includedReason,
+        ...(candidate.metadata ? { metadata: candidate.metadata } : {}),
       })
     }
   }
