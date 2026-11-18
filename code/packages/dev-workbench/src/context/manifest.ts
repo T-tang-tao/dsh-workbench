@@ -43,7 +43,14 @@ export const contextManifestItemSchema = z.object({
   detailLevel: contextDetailLevelSchema.default('full'),
   includedReason: z.string().trim().min(1).max(1000),
   metadata: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
-}).strict()
+}).strict().superRefine((item, context) => {
+  if (item.permissionDecision === 'allowed' && !item.checksum) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['checksum'], message: 'Allowed context sources require a checksum' })
+  }
+  if (item.freshness === 'fresh' && !item.sourceRevision) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['sourceRevision'], message: 'Fresh context sources require a source revision' })
+  }
+})
 
 export const contextManifestSchema = z.object({
   contextId: z.string().uuid(),
