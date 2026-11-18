@@ -31,6 +31,7 @@ export function projectWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunVie
   else if (['running', 'cancelling', 'cleanup-failed'].includes(task.status)) targetStatus = 'running'
   else if (task.status === 'completed') targetStatus = 'succeeded'
   else if (task.status === 'failed') targetStatus = 'failed'
+  else if (task.status === 'timed_out') targetStatus = 'timed_out'
   else if (task.status === 'cancelled') targetStatus = 'canceled'
   else if (task.status === 'interrupted' || task.status === 'orphaned') targetStatus = 'interrupted'
 
@@ -44,7 +45,7 @@ export function projectWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunVie
     && pythonRun.effectivePass === true
   const errors = pythonRun?.errors ?? []
   const rawErrorSummary = errors.length > 0 ? errors.join('\n')
-    : ['failed', 'interrupted', 'orphaned', 'cleanup-failed'].includes(task.status) ? task.message : undefined
+    : ['failed', 'timed_out', 'interrupted', 'orphaned', 'cleanup-failed'].includes(task.status) ? task.message : undefined
   const errorSummary = rawErrorSummary?.slice(0, 5000)
   const createdAt = task.finishedAt || task.createdAt
   const existing = new Set(run.evidenceRefs.map(item => item.kind + ':' + item.sourceId))
@@ -84,7 +85,7 @@ export function projectWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunVie
     pythonRunId: task.runId,
     ...(task.startedAt || (['running', 'cancelling', 'cleanup-failed', 'completed'].includes(task.status) ? task.createdAt : undefined)
       ? { startedAt: task.startedAt ?? task.createdAt } : {}),
-    ...(task.finishedAt && ['completed', 'failed', 'cancelled', 'interrupted', 'orphaned'].includes(task.status)
+    ...(task.finishedAt && ['completed', 'failed', 'timed_out', 'cancelled', 'interrupted', 'orphaned'].includes(task.status)
       ? { endedAt: task.finishedAt } : {}),
     ...(task.exitCode !== null ? { exitCode: task.exitCode } : {}),
     ...(errorSummary ? { errorSummary } : {}),
