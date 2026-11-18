@@ -1,6 +1,6 @@
 # DSH-Workbench 方向 C · TODO 开发计划目录
 
-> **目录状态：持续维护中**｜当前集成分支：`dev`｜当前阶段：I1–I4 后端与 Work / Step 完成门禁已合并到 dev，执行详情 UI（DC-P4-006）开发中
+> **目录状态：持续维护中**｜当前集成分支：`dev`｜当前阶段：I1–I4 Work / Run 基础能力已合并到 dev；I5 Project Context / Artifact 闭环开始推进
 
 本目录是方向 C 重构的产品设计基线和敏捷开发 Backlog。00–10 定义目标与设计，11 维护唯一任务队列和状态，12 记录架构决策，13 提供现状证据，14 仅作可选派单参考。开发按 11 的优先级小步交付；流程约定不得取代产品任务。
 
@@ -57,7 +57,7 @@
 
 ## 当前开发主线
 
-当前状态：DC-P1-001..003、DC-P2-001..005、DC-P3-001..005 已通过 PR #4..#16 合并到 `dev`。DC-P4-001 由 [PR #18](https://github.com/T-tang-tao/dsh-workbench/pull/18) 合并，Merge Commit：`97dfc7a218b33b594327a9b409ee880fcbd2071e`；DC-P4-002 由 [PR #19](https://github.com/T-tang-tao/dsh-workbench/pull/19) 合并，Merge Commit：`843d39df5cbd089e8d26049c94e417bc76ef260b`；DC-P4-003 由 [PR #21](https://github.com/T-tang-tao/dsh-workbench/pull/21) 合并，Merge Commit：`20580277fa8485ba9146e2695aadde3a5cedfa25`。新增测试源码均未执行，等待用户本机统一验证。DC-P4-004 由 [PR #22](https://github.com/T-tang-tao/dsh-workbench/pull/22) 合并，Merge Commit：`376ea8848688f40a8a2427ba760cca1c57c18e17`。当前推进 DC-P4-006（Work / Step 完成门禁），开发分支 `work/DC-P4-005-work-step-completion-gates`。
+当前状态：DC-P1-001..003、DC-P2-001..005、DC-P3-001..005 已通过 PR #4..#16 合并到 `dev`。DC-P4-001 由 [PR #18](https://github.com/T-tang-tao/dsh-workbench/pull/18) 合并，Merge Commit：`97dfc7a218b33b594327a9b409ee880fcbd2071e`；DC-P4-002 由 [PR #19](https://github.com/T-tang-tao/dsh-workbench/pull/19) 合并，Merge Commit：`843d39df5cbd089e8d26049c94e417bc76ef260b`；DC-P4-003 由 [PR #21](https://github.com/T-tang-tao/dsh-workbench/pull/21) 合并，Merge Commit：`20580277fa8485ba9146e2695aadde3a5cedfa25`。新增测试源码均未执行，等待用户本机统一验证。DC-P4-004 由 [PR #22](https://github.com/T-tang-tao/dsh-workbench/pull/22) 合并，Merge Commit：`376ea8848688f40a8a2427ba760cca1c57c18e17`；DC-P4-005 由 [PR #23](https://github.com/T-tang-tao/dsh-workbench/pull/23) 合并，Merge Commit：`06131355dfc3cf687816c3fee9d1715ab1477349`；DC-P4-006 由 [PR #25](https://github.com/T-tang-tao/dsh-workbench/pull/25) 合并，Merge Commit：`8fdf48b6d5176235244f174db21901dff24442cf`。当前推进 DC-P5-001（Project Context Service），开发分支 `work/DC-P5-001-project-context-service`。
 
 ## 状态维护要求
 
