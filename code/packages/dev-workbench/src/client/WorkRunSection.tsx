@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, ChevronDown, ChevronRight, ExternalLink, RefreshCw, XCircle } from 'lucide-react'
 import type { Run, RunStatus, Work } from '../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
@@ -41,11 +41,12 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
 
   const loadRuns = useCallback(async (silent = false) => {
     if (silent) setRefreshing(true)
-    else if (!runs.length) setLoading(true)
+    else if (!hasSnapshot.current) setLoading(true)
     setLoadError('')
     try {
       const result = await value(api.listWorkRuns(work.workId))
       setRuns(result)
+      hasSnapshot.current = true
       setExpandedRunIds(current => current.length ? current : result[0] ? [result[0].runId] : [])
     } catch (error) {
       setLoadError(errorText(error))
@@ -55,7 +56,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
     }
   }, [api, work.workId])
 
-  useEffect(() => { void loadRuns() }, [loadRuns])
+  useEffect(() => { void loadRuns() }, [loadRuns, work.revision])
 
   const visibleRuns = useMemo(() => runs
     .filter(run => !selectedStepId || run.stepId === selectedStepId)
