@@ -43,7 +43,7 @@ import type { RawSuperagent, RawWorkbench, SuperagentExecutionPort, LegacySupera
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
 import { agentRunStartSchema, testRunStartSchema, workDomain } from '../work/model.ts'
-import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest } from '../shared/api.ts'
+import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
@@ -586,7 +586,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('transitionWork')
   async transitionWork(request:WorkTransitionRequest):Promise<Work>{
-    try{await this.ready();return await this.workService!.transition(request, 'user', false)}catch(error){throw errorOf(error)}
+    try{await this.ready();return await this.workService!.transition(request, 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('linkWorkProject')
   async linkWorkProject(request:WorkProjectLinkCreateRequest):Promise<Work>{
@@ -994,6 +994,15 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('transitionWorkStep')
   async transitionWorkStep(request:StepTransitionRequest):Promise<Work>{
     try{await this.ready();return await this.workService!.transitionStep(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+
+  @Remote('acceptWorkStep')
+  async acceptWorkStep(request:StepAcceptRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.acceptStep(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('getWorkCompletionGate')
+  async getWorkCompletionGate(workId:string):Promise<WorkCompletionGate>{
+    try{await this.ready();return await this.workService!.getCompletionGate(workId)}catch(error){throw errorOf(error)}
   }
 
   /** Read-only legacy Ticket association projection; never mutates SuperAgent records. */

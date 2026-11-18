@@ -255,11 +255,18 @@ export const stepSchema = z.object({
   acceptanceCriteria: z.array(z.string().trim().min(1).max(1000)).min(1),
   status: stepStatusSchema.default('pending'),
   statusHistory: z.array(stepStatusHistoryEntrySchema).default([]),
+  acceptedRunId: z.string().uuid().optional(),
+  acceptedAt: z.string().min(1).optional(),
+  acceptedBy: z.string().trim().min(1).max(256).optional(),
+  acceptanceReason: z.string().trim().min(1).max(1000).optional(),
   retryPolicy: stepRetryPolicySchema.default({ maxAttempts: 1, retryOn: [] }),
   timeoutSeconds: z.number().int().min(1).max(604800).default(3600),
   authorizationProfile: z.string().trim().min(1).max(128),
   revision: z.number().int().positive(),
 }).strict().superRefine((step, context) => {
+  if (step.status === 'succeeded' && (!step.acceptedRunId || !step.acceptedAt || !step.acceptedBy || !step.acceptanceReason)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['acceptedRunId'], message: 'Succeeded Steps require an explicit Run-bound acceptance record' })
+  }
   if (step.dependsOn.includes(step.stepId)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['dependsOn'], message: 'A Step cannot depend on itself' })
   }
@@ -327,6 +334,33 @@ export type Step = z.infer<typeof stepSchema>
 export type StepCreateRequest = z.infer<typeof stepCreateSchema>
 export type StepUpdateRequest = z.infer<typeof stepUpdateSchema>
 export type StepTransitionRequest = z.infer<typeof stepTransitionSchema>
+
+export const stepAcceptSchema = z.object({
+  workId: z.string().uuid(),
+  planId: z.string().uuid(),
+  stepId: z.string().uuid(),
+  runId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  expectedPlanRevision: z.number().int().positive(),
+  expectedRevision: z.number().int().positive(),
+  reason: z.string().trim().min(1).max(1000),
+}).strict()
+export type StepAcceptRequest = z.infer<typeof stepAcceptSchema>
+
+export const workCompletionGateBlockerSchema = z.object({
+  code: z.string().trim().min(1).max(128),
+  message: z.string().trim().min(1).max(1000),
+  planId: z.string().uuid().optional(),
+  stepId: z.string().uuid().optional(),
+}).strict()
+export const workCompletionGateSchema = z.object({
+  workId: z.string().uuid(),
+  workRevision: z.number().int().positive(),
+  canComplete: z.boolean(),
+  blockers: z.array(workCompletionGateBlockerSchema),
+  evaluatedAt: z.string().min(1),
+}).strict()
+export type WorkCompletionGate = z.infer<typeof workCompletionGateSchema>
 
 const stepTransitions: Record<StepStatus, readonly StepStatus[]> = {
   pending: ['ready', 'blocked', 'canceled', 'skipped'],
@@ -669,6 +703,12 @@ export const workSchema = z.object({
   for (const [index, step] of work.steps.entries()) {
     if (!planIds.has(step.planId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['steps', index, 'planId'], message: 'Step must reference a Plan in the same Work' })
     if (stepIds.has(step.stepId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['steps', index, 'stepId'], message: 'Duplicate Step ID' })
+    if (step.acceptedRunId) {
+      const acceptedRun = work.runs.find(run => run.runId === step.acceptedRunId && run.stepId === step.stepId)
+      if (!acceptedRun || acceptedRun.status !== 'succeeded') {
+        context.addIssue({ code: z.ZodIssueCode.custom, path: ['steps', index, 'acceptedRunId'], message: 'Step acceptance must reference a succeeded Run for the same Step' })
+      }
+    }
     stepIds.add(step.stepId)
   }
   for (const plan of work.plans) {
