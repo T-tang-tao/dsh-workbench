@@ -168,8 +168,8 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
             </button>
             {expanded && <div className="twb-work-run-detail">
               <div className="twb-work-run-actions">
-                {canRefresh && <button type="button" disabled={busy} onClick={() => void refreshRun(run)}><RefreshCw size={13} className={busy ? 'twb-spin' : ''} />{busy ? '处理中…' : '同步执行状态'}</button>}
-                {canCancel && <button type="button" className="twb-danger" disabled={busy} onClick={() => { setCancelTarget(run); setCancelReason('用户从 Work 执行详情发起取消'); setCancelError('') }}><XCircle size={13} />取消执行</button>}
+                {canRefresh && <button type="button" disabled={!!busyRunId} onClick={() => void refreshRun(run)}><RefreshCw size={13} className={busy ? 'twb-spin' : ''} />{busy ? '处理中…' : '同步执行状态'}</button>}
+                {canCancel && <button type="button" className="twb-danger" disabled={!!busyRunId} onClick={() => { setCancelTarget(run); setCancelReason('用户从 Work 执行详情发起取消'); setCancelError('') }}><XCircle size={13} />取消执行</button>}
                 <Badge tone={run.archiveComplete ? 'green' : 'amber'}>归档{run.archiveComplete ? '完整' : '未完整'}</Badge>
                 {run.effectivePass !== undefined && <Badge tone={run.effectivePass ? 'green' : 'red'}>有效测试{run.effectivePass ? '通过' : '未通过'}</Badge>}
               </div>
@@ -196,7 +196,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
                 {run.logRefs.length ? <ul>{run.logRefs.map(ref => <li key={ref}><code>{ref}</code><small>来源日志引用</small></li>)}</ul> : <p className="twb-muted">当前 Run 未提供独立日志引用。</p>}
                 {run.executorType === 'test_engine' && run.taskId && <>
                   <div className="twb-work-run-log-toolbar">
-                    <button type="button" disabled={logLoadingRunId === run.runId} onClick={() => void loadLogs(run, true)}><RefreshCw size={12} className={logLoadingRunId === run.runId ? 'twb-spin' : ''} />{logViews[run.runId] ? '重新读取日志' : '加载 Task 日志'}</button>
+                    <button type="button" disabled={!!logLoadingRunId} onClick={() => void loadLogs(run, true)}><RefreshCw size={12} className={logLoadingRunId === run.runId ? 'twb-spin' : ''} />{logViews[run.runId] ? '重新读取日志' : '加载 Task 日志'}</button>
                     {logViews[run.runId] && <small>{logViews[run.runId].done ? '日志已读取完毕' : '日志仍可能追加'}</small>}
                   </div>
                   {logErrors[run.runId] && <p className="twb-tone-amber" role="alert">日志读取失败：{logErrors[run.runId]}</p>}
@@ -215,7 +215,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
                       </>
                     })()}
                   </>}
-                  {logViews[run.runId] && !logViews[run.runId].done && <button type="button" className="twb-work-run-log-more" disabled={logLoadingRunId === run.runId} onClick={() => void loadLogs(run)}>{logLoadingRunId === run.runId ? '正在读取…' : '继续读取后续日志'}</button>}
+                  {logViews[run.runId] && !logViews[run.runId].done && <button type="button" className="twb-work-run-log-more" disabled={!!logLoadingRunId} onClick={() => void loadLogs(run)}>{logLoadingRunId === run.runId ? '正在读取…' : '继续读取后续日志'}</button>}
                 </>}
               </section>
               <section className="twb-work-run-evidence">
