@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest'
+import { TestWorkbench } from '../../src/host/index.ts'
+import { WorkService } from '../../src/work/service.ts'
+import type { WorkRepositoryPort } from '../../src/work/repository.ts'
+import type { WorkRecord } from '../../src/work/model.ts'
+
+function setupHost() {
+  const records = new Map<string, WorkRecord>()
+  const repository: WorkRepositoryPort = {
+    get: id => records.get(id),
+    all: () => [...records.values()],
+    findByCreationKeyHash: hash => [...records.values()].find(record => record.creationKeyHash === hash),
+    put: async record => { records.set(record.workId, structuredClone(record)) },
+    update: async (id, updater) => {
+      const current = records.get(id)
+      if (!current) throw new Error('missing row')
+      const next = updater(structuredClone(current))
+      records.set(id, structuredClone(next))
+      return next
+    },
+  }
+  const service = new WorkService(repository)
+  return Object.assign(Object.create(TestWorkbench.prototype), {
+    initialization: Promise.resolve(),
+    workService: service,
+  }) as TestWorkbench
+}
+
+describe('TestWorkbench Work Remote methods', () => {
+  it('exposes create/get/list/update through the Host service boundary', async () => {
+    const host = setupHost()
+    const created = await host.createWork({
+      idempotencyKey: 'remote-work-0001',
+      title: 'Remote Work',
+      goal: 'Create through the Host Remote API',
+    })
+    expect(created.work.status).toBe('draft')
+    expect((await host.getWork(created.work.workId))?.workId).toBe(created.work.workId)
+    expect((await host.listWorks({ limit: 10 })).map(work => work.workId)).toEqual([created.work.workId])
+    const updated = await host.updateWork({
+      workId: created.work.workId,
+      expectedRevision: 1,
+      title: 'Remote Work updated',
+    })
+    expect(updated.revision).toBe(2)
+  })
+})
