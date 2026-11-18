@@ -101,7 +101,7 @@ describe('Work Run detail UI', () => {
   })
 
   it('searches loaded log lines without changing source order and filters common error markers', () => {
-    const text = 'suite started\\r\\n订单已创建\\r\\nERROR payment assertion failed\\r\\nTraceback: timeout\\r\\nall done'
+    const text = 'suite started\r\n订单已创建\r\nERROR payment assertion failed\r\nTraceback: timeout\r\nall done'
     expect(filterLogLines(text, '订单')).toEqual([{ line: '订单已创建', index: 1 }])
     expect(filterLogLines(text, '', true).map(item => item.index)).toEqual([2, 3])
     expect(filterLogLines(text, 'timeout', true)).toEqual([{ line: 'Traceback: timeout', index: 3 }])
