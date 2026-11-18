@@ -38,9 +38,9 @@ export function filterLogLines(text: string, query = '', errorOnly = false): { l
 
 export function redactLogText(text: string): string {
   return text
-    .replace(/(authorization\\s*[:=]\\s*bearer\\s+)[^\\s,;]+/gi, '$1[REDACTED]')
-    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret)\\s*[:=]\\s*)["']?[^"'\\s,;]+/gi, '$1[REDACTED]')
-    .replace(/\\beyJ[a-zA-Z0-9_-]{10,}\\.[a-zA-Z0-9_-]{10,}\\.[a-zA-Z0-9_-]{10,}\\b/g, '[REDACTED_JWT]')
+    .replace(/(authorization\s*[:=]\s*bearer\s+)[^\s,;]+/gi, '$1[REDACTED]')
+    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret)\s*[:=]\s*)["']?[^"'\s,;]+/gi, '$1[REDACTED]')
+    .replace(/\beyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\b/g, '[REDACTED_JWT]')
 }
 
 export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work }) {
