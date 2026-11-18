@@ -261,7 +261,25 @@ export class WorkService {
       const current = this.plans().get(request.planId)
       if (!current) throw new WorkServiceError('PLAN_NOT_FOUND', 'Plan not found')
       if (current.plan.revision !== request.expectedPlanRevision) throw new WorkServiceError('PLAN_REVISION_CONFLICT', 'Plan revision conflict')
-      const step = stepSchema.parse({ ...request, stepId: randomUUID(), status: 'pending', revision: 1 })
+      const step = stepSchema.parse({
+        stepId: randomUUID(),
+        planId: request.planId,
+        title: request.title,
+        objective: request.objective,
+        description: request.description ?? '',
+        order: request.order,
+        dependsOn: request.dependsOn,
+        capabilityRequirements: request.capabilityRequirements,
+        ...(request.preferredCapabilityId ? { preferredCapabilityId: request.preferredCapabilityId } : {}),
+        inputRefs: request.inputRefs,
+        expectedArtifacts: request.expectedArtifacts,
+        acceptanceCriteria: request.acceptanceCriteria,
+        status: 'pending',
+        retryPolicy: request.retryPolicy,
+        timeoutSeconds: request.timeoutSeconds,
+        authorizationProfile: request.authorizationProfile,
+        revision: 1,
+      })
       try {
         assertPlanChangeAllowed(current.plan, current.steps, {
           planId: current.plan.planId, expectedRevision: request.expectedPlanRevision, mode: 'in_place',
@@ -293,6 +311,9 @@ export class WorkService {
       if (step.revision !== request.expectedRevision) throw new WorkServiceError('STEP_REVISION_CONFLICT', 'Step revision conflict')
       try { assertStepTransition(step.status, request.to) } catch {
         throw new WorkServiceError('STEP_INVALID_TRANSITION', 'Invalid Step state transition: ' + step.status + ' -> ' + request.to)
+      }
+      if (['assigned', 'running', 'waiting_human', 'reviewing', 'succeeded', 'failed'].includes(request.to)) {
+        throw new WorkServiceError('STEP_EXECUTION_ADAPTER_REQUIRED', 'Execution-related Step states are owned by the Run adapter and are not manually writable yet')
       }
       if (request.to === 'ready' && !areStepDependenciesSatisfied(step, aggregate.steps)) {
         throw new WorkServiceError('STEP_DEPENDENCIES_UNSATISFIED', 'Step dependencies must succeed or be skipped before this Step can become ready')

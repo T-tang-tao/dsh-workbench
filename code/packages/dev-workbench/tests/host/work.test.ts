@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { TestWorkbench } from '../../src/host/index.ts'
 import { WorkService } from '../../src/work/service.ts'
 import type { WorkRepositoryPort } from '../../src/work/repository.ts'
+import type { PlanRepositoryPort } from '../../src/work/plan-repository.ts'
+import type { PlanAggregate } from '../../src/work/model.ts'
 import type { WorkRecord } from '../../src/work/model.ts'
 
 function setupHost() {
@@ -19,7 +21,20 @@ function setupHost() {
       return next
     },
   }
-  const service = new WorkService(repository, undefined, async () => true)
+  const plans = new Map<string, PlanAggregate>()
+  const planRepository: PlanRepositoryPort = {
+    get: id => plans.get(id),
+    all: () => [...plans.values()],
+    put: async aggregate => { plans.set(aggregate.plan.planId, structuredClone(aggregate)) },
+    update: async (id, updater) => {
+      const current = plans.get(id)
+      if (!current) throw new Error('missing plan')
+      const next = updater(structuredClone(current))
+      plans.set(id, structuredClone(next))
+      return next
+    },
+  }
+  const service = new WorkService(repository, undefined, async () => true, undefined, planRepository)
   return Object.assign(Object.create(TestWorkbench.prototype), {
     initialization: Promise.resolve(),
     workService: service,
@@ -57,6 +72,21 @@ describe('TestWorkbench Work Remote methods', () => {
     expect((await host.listProjectWorks({ projectId: 'project-alpha' })).map(work => work.workId)).toContain(created.work.workId)
     expect(await host.listWorkTicketLinks(created.work.workId)).toEqual([])
     expect(await host.listWorkLegacyPlans(created.work.workId)).toEqual([])
+    const plan = await host.createWorkPlan({
+      workId: created.work.workId, expectedWorkRevision: 4, goalSnapshot: 'Remote Plan',
+      acceptanceCriteria: ['Remote acceptance'],
+    })
+    expect((await host.listWorkPlans(created.work.workId)).map(item => item.plan.planId)).toEqual([plan.plan.planId])
+    const withStep = await host.createPlanStep({
+      planId: plan.plan.planId, expectedPlanRevision: 1, title: 'Remote Step',
+      objective: 'Remote objective', order: 1, acceptanceCriteria: ['Remote step acceptance'],
+      authorizationProfile: 'workspace-write', reason: 'Add through Remote',
+    })
+    expect(withStep.steps).toHaveLength(1)
+    expect((await host.transitionPlanStep({
+      stepId: withStep.steps[0].stepId, expectedPlanRevision: 2, expectedRevision: 1,
+      to: 'ready', reason: 'Dependencies are clear',
+    })).steps[0].status).toBe('ready')
     const unlinked = await host.unlinkWorkProject({ workId: created.work.workId, projectId: 'project-alpha', expectedWorkRevision: 4 })
     expect(unlinked.projectLinks).toEqual([])
   })

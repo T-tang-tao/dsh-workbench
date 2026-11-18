@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { WorkService, WorkServiceError } from '../../src/work/service.ts'
 import type { WorkRepositoryPort } from '../../src/work/repository.ts'
+import type { PlanRepositoryPort } from '../../src/work/plan-repository.ts'
+import type { PlanAggregate } from '../../src/work/model.ts'
 import type { LegacyTicketSnapshot } from '../../src/shared/ports.ts'
 import type { WorkCreateRequest, WorkRecord } from '../../src/work/model.ts'
 
@@ -19,8 +21,21 @@ function setup(legacyTickets: LegacyTicketSnapshot[] = []) {
       return next
     },
   }
+  const planRecords = new Map<string, PlanAggregate>()
+  const planRepository: PlanRepositoryPort = {
+    get: id => planRecords.get(id),
+    all: () => [...planRecords.values()],
+    put: async aggregate => { planRecords.set(aggregate.plan.planId, structuredClone(aggregate)) },
+    update: async (id, updater) => {
+      const current = planRecords.get(id)
+      if (!current) throw new Error('missing plan')
+      const next = updater(structuredClone(current))
+      planRecords.set(id, structuredClone(next))
+      return next
+    },
+  }
   let tick = 0
-  return { records, service: new WorkService(repository, () => '2026-11-18T00:00:0' + tick++ + '.000Z', async () => true, async () => legacyTickets) }
+  return { records, planRecords, service: new WorkService(repository, () => '2026-11-18T00:00:0' + tick++ + '.000Z', async () => true, async () => legacyTickets, planRepository) }
 }
 
 const input = (overrides: Partial<WorkCreateRequest> = {}): WorkCreateRequest => ({
@@ -249,5 +264,89 @@ describe('WorkProjectLink service operations', () => {
     expect(second.projectLinks.filter(link => link.isPrimary)).toHaveLength(1)
     expect(second.projectLinks.find(link => link.projectId === 'project-alpha')).toMatchObject({ relationType: 'context', isPrimary: false, revision: 2 })
     expect(second.projectLinks.find(link => link.projectId === 'project-beta')).toMatchObject({ relationType: 'primary', isPrimary: true })
+  })
+})
+
+
+describe('Work Plan / Step persistence and CAS', () => {
+  it('creates a versioned Plan, appends Steps with Plan CAS and blocks premature readiness', async () => {
+    const { service } = setup()
+    const work = await service.create(input())
+    const plan = await service.createPlan({
+      workId: work.work.workId,
+      expectedWorkRevision: work.work.revision,
+      goalSnapshot: 'Deliver a reviewable feature',
+      acceptanceCriteria: ['Feature is implemented', 'Local verification succeeds'],
+    })
+    expect(plan.plan).toMatchObject({ version: 1, status: 'draft', revision: 1 })
+    const first = await service.createStep({
+      planId: plan.plan.planId, expectedPlanRevision: 1, title: 'Foundation',
+      objective: 'Implement the foundation', order: 1, acceptanceCriteria: ['Foundation is complete'],
+      authorizationProfile: 'workspace-write', reason: 'Add the first implementation step',
+    })
+    expect(first.plan.revision).toBe(2)
+    const second = await service.createStep({
+      planId: plan.plan.planId, expectedPlanRevision: 2, title: 'Integration',
+      objective: 'Integrate the foundation', order: 2, dependsOn: [first.steps[0].stepId],
+      acceptanceCriteria: ['Integration is complete'], authorizationProfile: 'workspace-write',
+      reason: 'Add a dependent integration step',
+    })
+    expect(second.steps).toHaveLength(2)
+    await expect(service.transitionStep({
+      stepId: second.steps[1].stepId, expectedPlanRevision: 3, expectedRevision: 1,
+      to: 'ready', reason: 'Try to start before dependency',
+    })).rejects.toMatchObject({ code: 'STEP_DEPENDENCIES_UNSATISFIED' })
+    await expect(service.createStep({
+      planId: plan.plan.planId, expectedPlanRevision: 2, title: 'Stale step',
+      objective: 'Should fail CAS', order: 3, acceptanceCriteria: ['Never added'],
+      authorizationProfile: 'workspace-write', reason: 'Stale request',
+    })).rejects.toMatchObject({ code: 'PLAN_REVISION_CONFLICT' })
+  })
+
+  it('requires a version-bound approved decision before accepting a Plan', async () => {
+    const { service } = setup()
+    const work = await service.create(input())
+    const created = await service.createPlan({
+      workId: work.work.workId, expectedWorkRevision: 1, goalSnapshot: 'Plan goal',
+      acceptanceCriteria: ['Outcome is verified'],
+    })
+    const proposed = await service.transitionPlan({
+      planId: created.plan.planId, expectedRevision: 1, to: 'proposed', reason: 'Submit for review',
+    })
+    await expect(service.transitionPlan({
+      planId: proposed.plan.planId, expectedRevision: 2, to: 'accepted', reason: 'Accept without approval',
+      policyRevision: 1,
+    })).rejects.toMatchObject({ code: 'PLAN_DECISION_STALE' })
+    const pending = await service.createPlanDecision({
+      planId: proposed.plan.planId, expectedPlanRevision: 2, decisionType: 'plan_acceptance',
+      rationale: 'Review this Plan', policyRevision: 4,
+    })
+    const approved = await service.resolvePlanDecision({
+      planId: pending.plan.planId, expectedPlanRevision: 2,
+      decisionId: pending.decisions[0].decisionId, outcome: 'approved', decidedBy: 'reviewer',
+    })
+    const accepted = await service.transitionPlan({
+      planId: approved.plan.planId, expectedRevision: 2, to: 'accepted', reason: 'Approved',
+      decisionId: approved.decisions[0].decisionId, policyRevision: 4,
+    })
+    expect(accepted.plan).toMatchObject({ status: 'accepted', revision: 3, version: 1 })
+  })
+
+  it('does not allow the UI/Remote caller to mark a Step succeeded without the Run adapter', async () => {
+    const { service } = setup()
+    const work = await service.create(input())
+    const plan = await service.createPlan({
+      workId: work.work.workId, expectedWorkRevision: 1, goalSnapshot: 'Plan goal',
+      acceptanceCriteria: ['Outcome is verified'],
+    })
+    const withStep = await service.createStep({
+      planId: plan.plan.planId, expectedPlanRevision: 1, title: 'Step',
+      objective: 'Implement', order: 1, acceptanceCriteria: ['Works'],
+      authorizationProfile: 'workspace-write', reason: 'Add step',
+    })
+    await expect(service.transitionStep({
+      stepId: withStep.steps[0].stepId, expectedPlanRevision: 2, expectedRevision: 1,
+      to: 'succeeded', reason: 'Do not fabricate execution evidence',
+    })).rejects.toMatchObject({ code: 'STEP_EXECUTION_ADAPTER_REQUIRED' })
   })
 })
