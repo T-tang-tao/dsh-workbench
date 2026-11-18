@@ -150,6 +150,21 @@ export class WorkService {
       return publicWork(updated)
     })
   }
+  /** Independently queryable Plan collection for a Work; no side effects. */
+  async listPlans(workId: string): Promise<Plan[]> {
+    const work = await this.get(workId)
+    if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
+    return [...(work.plans ?? [])].sort((left, right) => right.version - left.version)
+  }
+
+  /** Independently queryable Step collection scoped to its owning Plan. */
+  async listSteps(workId: string, planId: string): Promise<Step[]> {
+    const work = await this.get(workId)
+    if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
+    if (!(work.plans ?? []).some(plan => plan.planId === planId)) throw new WorkServiceError('WORK_PLAN_NOT_FOUND', 'Plan not found: ' + planId)
+    return (work.steps ?? []).filter(step => step.planId === planId).sort((left, right) => left.order - right.order)
+  }
+
   /** Create a draft Plan in the Work aggregate using one Work-row CAS write. */
   async createPlan(input: PlanCreateRequest, createdBy = 'user'): Promise<Work> {
     return this.serial(async () => {

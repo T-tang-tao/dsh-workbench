@@ -43,7 +43,7 @@ import type { RawSuperagent, RawWorkbench } from '../shared/ports.ts'
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
 import { workDomain } from '../work/model.ts'
-import type { PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
+import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Step, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
@@ -563,6 +563,14 @@ export class TestWorkbench extends TypertRemoteService {
     try{await this.ready();return await this.workService!.listProjectWorks(request)}catch(error){throw errorOf(error)}
   }
 
+  @Remote('listWorkPlans')
+  async listWorkPlans(workId:string):Promise<Plan[]>{
+    try{await this.ready();return await this.workService!.listPlans(workId)}catch(error){throw errorOf(error)}
+  }
+  @Remote('listWorkSteps')
+  async listWorkSteps(workId:string,planId:string):Promise<Step[]>{
+    try{await this.ready();return await this.workService!.listSteps(workId,planId)}catch(error){throw errorOf(error)}
+  }
   @Remote('createWorkPlan')
   async createWorkPlan(request:PlanCreateRequest):Promise<Work>{
     try{await this.ready();return await this.workService!.createPlan(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
