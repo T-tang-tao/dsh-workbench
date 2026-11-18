@@ -426,6 +426,38 @@ export const workSchema = z.object({
     if (link.isPrimary) primaryCount += 1
   }
   if (primaryCount > 1) context.addIssue({ code: z.ZodIssueCode.custom, path: ['projectLinks'], message: 'A Work can have at most one primary Project' })
+  const planIds = new Set<string>()
+  const planVersions = new Set<number>()
+  for (const [index, plan] of work.plans.entries()) {
+    if (plan.workId !== work.workId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['plans', index, 'workId'], message: 'Plan must belong to its containing Work' })
+    if (planIds.has(plan.planId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['plans', index, 'planId'], message: 'Duplicate Plan ID' })
+    if (planVersions.has(plan.version)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['plans', index, 'version'], message: 'Plan version must be unique within Work' })
+    planIds.add(plan.planId)
+    planVersions.add(plan.version)
+  }
+  const stepIds = new Set<string>()
+  for (const [index, step] of work.steps.entries()) {
+    if (!planIds.has(step.planId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['steps', index, 'planId'], message: 'Step must reference a Plan in the same Work' })
+    if (stepIds.has(step.stepId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['steps', index, 'stepId'], message: 'Duplicate Step ID' })
+    stepIds.add(step.stepId)
+  }
+  for (const plan of work.plans) {
+    const planSteps = work.steps.filter(step => step.planId === plan.planId)
+    try { assertValidStepDag(planSteps) } catch (error) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['steps'], message: error instanceof Error ? error.message : String(error) })
+    }
+    const orders = new Set<number>()
+    for (const step of planSteps) {
+      if (orders.has(step.order)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['steps'], message: 'Step order must be unique within a Plan' })
+      orders.add(step.order)
+    }
+  }
+  if (work.activePlanId && !work.plans.some(plan => plan.planId === work.activePlanId && plan.status === 'active')) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['activePlanId'], message: 'activePlanId must reference the active Plan' })
+  }
+  for (const [index, decision] of work.planDecisions.entries()) {
+    if (decision.workId !== work.workId || !planIds.has(decision.planId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['planDecisions', index], message: 'Plan Decision must reference a Plan in the same Work' })
+  }
 })
 
 // Idempotency metadata is stored with the Work row so a create is one durable write.
