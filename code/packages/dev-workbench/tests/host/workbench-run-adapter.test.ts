@@ -168,7 +168,7 @@ it('projects a TaskManager timeout into a terminal Work Run without a passing re
     history: async () => [],
   })
   const refreshed = await host.refreshWorkTestRun(created.work.workId, createdRun.run.runId)
-  expect(refreshed).toMatchObject({ status: 'timed_out', effectivePass: false, archiveComplete: false })
+  expect(refreshed).toMatchObject({ status: 'timed_out', effectivePass: false, archiveComplete: false, metrics: { timedOut: true, timeoutMs: 60000 } })
   expect(refreshed.endedAt).toBeTruthy()
 })
 
