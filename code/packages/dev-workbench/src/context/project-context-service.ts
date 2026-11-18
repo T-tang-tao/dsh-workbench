@@ -93,7 +93,6 @@ export class ProjectContextService {
       const document = await this.reader.document(projectId, path, signal)
       signal.throwIfAborted()
       this.reader.assertCurrent?.()
-      await this.reader.assertAccess?.(projectId, signal)
       if (document.path !== path) throw new Error(`文档读取结果路径不匹配：${path}`)
       documents.push(document)
     }
