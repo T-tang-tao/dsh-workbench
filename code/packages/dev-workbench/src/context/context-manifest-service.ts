@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { AssetView, ProjectContextView } from '../shared/api.js'
 import type { LegacySuperagentExecutionSnapshot } from '../shared/ports.js'
 import type { Plan, Run, Step, TestRunStartRequest, Work } from '../work/model.js'
-import { contextManifestSchema, type ContextManifest, type ContextManifestItem, type ContextManifestItemType, type ContextInclusion } from './manifest.js'
+import { contextManifestSchema, type ContextManifest, type ContextManifestItem, type ContextManifestItemType } from './manifest.js'
 
 type TestRequest = TestRunStartRequest['testRequest']
 type Candidate = Omit<ContextManifestItem, 'itemId' | 'detailLevel' | 'includedReason'> & {
@@ -15,6 +15,7 @@ export interface ContextManifestBuildInput {
   plan: Plan
   step: Step
   run: Run
+  projectId?: string
   projectContext?: ProjectContextView
   projectAccessError?: string
   ticketSnapshot?: LegacySuperagentExecutionSnapshot
@@ -82,7 +83,7 @@ function defaultInclusion(type: ContextManifestItemType, run: Run, hasProject: b
   if (type === 'test_request') return run.executorType === 'test_engine' ? 'required' : 'recommended'
   if (type === 'environment') return run.executorType === 'test_engine' ? 'required' : 'recommended'
   if (type === 'test_case') return run.executorType === 'test_engine' ? 'user_selected' : 'recommended'
-  if (['document', 'requirement', 'proposal', 'feedback', 'defect'].includes(type)) return 'user_selected'
+  if (['document', 'requirement', 'proposal', 'feedback', 'defect', 'code_revision', 'run_evidence'].includes(type)) return 'user_selected'
   return 'recommended'
 }
 
@@ -117,8 +118,8 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
       projectContext.project.revision, projectContext.project, 'Registered Project metadata'))
   } else if (input.projectAccessError) {
     candidates.push({
-      itemType: 'project', sourceId: projectContext?.projectId ?? run.workId,
-      sourceLocator: `project://${projectContext?.projectId ?? 'unavailable'}`,
+      itemType: 'project', sourceId: input.projectId ?? run.workId,
+      sourceLocator: `project://${input.projectId ?? 'unavailable'}`,
       permissionDecision: 'denied', freshness: 'unknown',
       includedReason: 'Project Context access check failed',
     })
@@ -201,6 +202,7 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
   }
 
   const rules = new Map((step.contextPolicy?.rules ?? []).map(rule => [rule.itemType, rule]))
+  const staleBehavior = step.contextPolicy?.staleBehavior ?? 'block'
   const allTypes: ContextManifestItemType[] = [
     'work', 'plan', 'step', 'project', 'requirement', 'proposal', 'feedback', 'defect',
     'document', 'ticket_context', 'test_request', 'test_case', 'environment', 'code_revision', 'run_evidence',
@@ -214,7 +216,7 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
   for (const type of allTypes) {
     const rule = rules.get(type)
     const inclusion = rule?.inclusion ?? defaultInclusion(type, run, !!projectContext?.project)
-    const available = candidates.filter(candidate => candidate.itemType === type)
+    const available = candidates.filter(candidate => candidate.itemType === type && candidate.selected !== false)
     if (inclusion === 'forbidden') {
       if (available.length > 0) blockedReasons.push(`上下文策略禁止读取：${type}`)
       continue
@@ -225,7 +227,7 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
       if (candidate.selected === false) continue
       if (candidate.freshness === 'stale') {
         staleFound = true
-        if (step.contextPolicy?.staleBehavior === 'block') blockedReasons.push(`上下文来源已变化：${candidate.sourceId}`)
+        if (staleBehavior === 'block') blockedReasons.push(`上下文来源已变化：${candidate.sourceId}`)
       }
       included.push({
         ...candidate,
@@ -236,7 +238,6 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
   }
 
   if (input.projectAccessError) blockedReasons.push(`项目上下文不可访问：${input.projectAccessError}`)
-  const staleBehavior = step.contextPolicy?.staleBehavior ?? 'block'
   const state = missingRequired.length || blockedReasons.length ? 'blocked'
     : staleFound && staleBehavior === 'confirm' ? 'requires_confirmation'
     : 'ready'
