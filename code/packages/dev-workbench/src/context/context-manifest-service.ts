@@ -127,6 +127,13 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
     })
   }
 
+  if (!projectContext) {
+    for (const [type, ids] of selected) for (const id of ids) unavailableSelectedSources.push(`${type}:${id}`.slice(0, 512))
+    if (work.origin.sourceRef && work.origin.sourceRef.assetType !== 'test_report') {
+      unavailableSelectedSources.push(`${work.origin.sourceRef.assetType}:${work.origin.sourceRef.assetId}`.slice(0, 512))
+    }
+  }
+
   if (projectContext) {
     const indexSnapshot = projectContext.documentIndex.documents.map(document => ({
       path: document.path, module: document.module, bytes: document.bytes, mtime: document.mtime,
@@ -153,21 +160,21 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
         selected: true,
       })
     }
-    if (projectContext.assets) {
-      const requestedAssets = [
-        ...['requirement', 'proposal', 'feedback', 'defect', 'test_case'].flatMap(type =>
-          (selected.get(type) ?? []).map(id => ({ type, id }))),
-        ...(work.origin.sourceRef && work.origin.sourceRef.assetType !== 'test_report'
-          ? [{ type: work.origin.sourceRef.assetType, id: work.origin.sourceRef.assetId }] : []),
-      ]
-      for (const ref of requestedAssets) {
-        const row = assetRows(projectContext.assets, ref.type).find(candidate => assetId(ref.type, candidate) === ref.id)
-        if (!row) { unavailableSelectedSources.push(`${ref.type}:${ref.id}`.slice(0, 512)); continue }
-        candidates.push(item(ref.type as ContextManifestItemType, ref.id,
-          `project://${projectContext.projectId}/assets/${ref.type}/${ref.id}`,
-          String(row.updatedAt ?? row.revision ?? projectContext.assets.generatedAt),
-          row, work.origin.sourceRef?.assetId === ref.id ? 'Work source asset' : 'Explicitly selected in Step inputRefs'))
-      }
+    const requestedAssets = [
+      ...['requirement', 'proposal', 'feedback', 'defect', 'test_case'].flatMap(type =>
+        (selected.get(type) ?? []).map(id => ({ type, id }))),
+      ...(work.origin.sourceRef && work.origin.sourceRef.assetType !== 'test_report'
+        ? [{ type: work.origin.sourceRef.assetType, id: work.origin.sourceRef.assetId }] : []),
+    ]
+    for (const ref of requestedAssets) {
+      const row = projectContext.assets
+        ? assetRows(projectContext.assets, ref.type).find(candidate => assetId(ref.type, candidate) === ref.id)
+        : undefined
+      if (!row) { unavailableSelectedSources.push(`${ref.type}:${ref.id}`.slice(0, 512)); continue }
+      candidates.push(item(ref.type as ContextManifestItemType, ref.id,
+        `project://${projectContext.projectId}/assets/${ref.type}/${ref.id}`,
+        String(row.updatedAt ?? row.revision ?? projectContext.assets?.generatedAt),
+        row, work.origin.sourceRef?.assetId === ref.id ? 'Work source asset' : 'Explicitly selected in Step inputRefs'))
     }
   }
 
