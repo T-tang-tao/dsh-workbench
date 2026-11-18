@@ -130,7 +130,8 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
     </div>
     {loadError && <div className="twb-alert" role="status"><strong>执行历史刷新失败</strong><span>{loadError}</span><button type="button" onClick={() => void loadRuns(true)}>重试</button></div>}
     {loading ? <Loading label="正在读取执行历史…" /> : !visibleRuns.length
-      ? <Empty title={selectedStepId ? '此步骤暂无执行记录' : '尚无执行记录'}><p>{selectedStepId ? '清除步骤筛选以查看 Work 的其他执行记录。' : 'Agent 或测试引擎启动后，每次执行尝试都会出现在这里。'}</p></Empty>
+      ? loadError && !hasSnapshot.current ? null
+        : <Empty title={selectedStepId ? '此步骤暂无执行记录' : '尚无执行记录'}><p>{selectedStepId ? '清除步骤筛选以查看 Work 的其他执行记录。' : 'Agent 或测试引擎启动后，每次执行尝试都会出现在这里。'}</p></Empty>
       : <ol className="twb-work-run-list">
         {visibleRuns.map(run => {
           const expanded = expandedRunIds.includes(run.runId)
