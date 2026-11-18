@@ -62,7 +62,7 @@ function selectedInputRefs(step: Step): Map<string, string[]> {
     if (separator <= 0 || separator === raw.length - 1) continue
     const type = raw.slice(0, separator).trim()
     const id = raw.slice(separator + 1).trim()
-    if (!['document', 'requirement', 'proposal', 'feedback', 'defect', 'test_case'].includes(type) || !id) continue
+    if (!['document', 'requirement', 'proposal', 'feedback', 'defect', 'test_case', 'run_evidence', 'code_revision'].includes(type) || !id) continue
     const values = selected.get(type) ?? []
     values.push(id)
     selected.set(type, values)
@@ -94,7 +94,8 @@ function defaultInclusion(type: ContextManifestItemType, run: Run, hasProject: b
   if (type === 'environment') return run.executorType === 'test_engine' ? 'required' : 'recommended'
   if (type === 'test_case') return run.executorType === 'test_engine' ? 'user_selected' : 'recommended'
   if (type === 'document_index') return 'recommended'
-  if (['document', 'requirement', 'proposal', 'feedback', 'defect', 'test_report', 'code_revision', 'run_evidence'].includes(type)) return 'user_selected'
+  if (['document', 'requirement', 'proposal', 'feedback', 'defect', 'test_case'].includes(type)) return 'user_selected'
+  if (['test_report', 'code_revision', 'run_evidence'].includes(type)) return 'recommended'
   return 'recommended'
 }
 
@@ -114,16 +115,16 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
     workId: work.workId, title: work.title, goal: work.goal, description: work.description,
     status: work.status, priority: work.priority, origin: work.origin, projectLinks: work.projectLinks,
     revision: work.revision,
-  }, 'Work execution scope'))
+  }, 'Work execution scope'), selected: true })
   candidates.push(item('plan', plan.planId, `work://${work.workId}/plans/${plan.planId}`, String(plan.revision), {
     planId: plan.planId, version: plan.version, status: plan.status, goalSnapshot: plan.goalSnapshot,
     nonGoals: plan.nonGoals, acceptanceCriteria: plan.acceptanceCriteria, revision: plan.revision,
-  }, 'Active Plan execution intent'))
+  }, 'Active Plan execution intent'), selected: true })
   candidates.push(item('step', step.stepId, `work://${work.workId}/steps/${step.stepId}`, String(step.revision), {
     stepId: step.stepId, title: step.title, objective: step.objective, description: step.description,
     inputRefs: step.inputRefs, acceptanceCriteria: step.acceptanceCriteria,
     authorizationProfile: step.authorizationProfile, contextPolicy: step.contextPolicy, revision: step.revision,
-  }, 'Current Step instructions and acceptance criteria'))
+  }, 'Current Step instructions and acceptance criteria'), selected: true })
 
   if (projectContext?.project) {
     candidates.push(item('project', projectContext.projectId, `project://${projectContext.projectId}`,
@@ -195,7 +196,7 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
       sourceLocator: `project://${work.origin.sourceRef.projectId}/test-reports/${work.origin.sourceRef.assetId}`,
       ...(work.origin.sourceRevision ? { sourceRevision: work.origin.sourceRevision } : {}),
       checksum: checksum(work.origin.sourceRef), permissionDecision: 'unknown', freshness: 'unknown',
-      includedReason: 'Work origin references a prior Project test report',
+      includedReason: 'Work origin references a prior Project test report', selected: true,
     })
   }
   if (ticketSnapshot) {
@@ -205,7 +206,7 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
       'SuperAgent Ticket bound to this Work Run', {
         status: ticketSnapshot.ticket.status,
         activeAssignmentId: ticketSnapshot.ticket.activeAssignmentId ?? '',
-      }))
+      }), selected: true })
   }
   if (testRequest) {
     candidates.push(item('test_request', run.runId, `work-run://${run.runId}/test-request`,
@@ -218,6 +219,7 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
         ...item('test_case', caseId, `project://${testRequest.projectId}/test-cases/${caseId}`,
           caseRow ? projectContext?.assets?.generatedAt : undefined, caseRow ?? { caseId }, 'Selected by testRequest.caseIds'),
         ...(caseRow ? {} : { permissionDecision: 'unknown' as const, freshness: 'unknown' as const }),
+        selected: true,
       })
     }
   }
@@ -225,18 +227,20 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
     candidates.push(item('environment', environment.id,
       `project://${projectContext?.projectId ?? 'unknown'}/environments/${environment.id}`,
       environment.revision, { id: environment.id, name: environment.name ?? '' },
-      'Validated TestWorkbench execution environment'))
+      'Validated TestWorkbench execution environment'), selected: true })
   }
   if (run.codeRevision) {
     candidates.push(item('code_revision', run.codeRevision, `git://revision/${run.codeRevision}`,
-      run.codeRevision, { codeRevision: run.codeRevision }, 'Code revision bound to Run'))
+      run.codeRevision, { codeRevision: run.codeRevision }, 'Code revision bound to Run'),
+      selected: selected.get('code_revision')?.includes(run.codeRevision) ?? false })
   }
   for (const evidence of run.evidenceRefs) {
     candidates.push(item('run_evidence', evidence.evidenceId, evidence.locator,
       evidence.checksum ?? evidence.createdAt, {
         kind: evidence.kind, sourceSystem: evidence.sourceSystem, sourceId: evidence.sourceId,
         locator: evidence.locator, checksum: evidence.checksum,
-      }, 'Evidence already attached to this Run'))
+      }, 'Evidence already attached to this Run'),
+      selected: selected.get('run_evidence')?.includes(evidence.evidenceId) ?? false })
   }
 
   const rules = new Map((step.contextPolicy?.rules ?? []).map(rule => [rule.itemType, rule]))
@@ -254,15 +258,17 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
   for (const type of allTypes) {
     const rule = rules.get(type)
     const inclusion = rule?.inclusion ?? defaultInclusion(type, run, !!projectContext?.project)
-    const available = candidates.filter(candidate => candidate.itemType === type && candidate.selected !== false)
+    const candidatesOfType = candidates.filter(candidate => candidate.itemType === type)
+    const available = inclusion === 'user_selected'
+      ? candidatesOfType.filter(candidate => candidate.selected === true)
+      : candidatesOfType
     if (inclusion === 'forbidden') {
-      if (available.length > 0) blockedReasons.push(`上下文策略禁止读取：${type}`)
+      if (candidatesOfType.length > 0) blockedReasons.push(`上下文策略禁止读取：${type}`)
       continue
     }
     if (inclusion === 'required' && available.length === 0) missingRequired.push(type)
     if (inclusion === 'recommended' && available.length === 0) warnings.push(`推荐上下文不可用：${type}`)
     for (const candidate of available) {
-      if (candidate.selected === false) continue
       if (candidate.permissionDecision !== 'allowed') blockedReasons.push(`上下文来源权限未确认：${candidate.sourceId}`)
       if (candidate.freshness === 'unknown') warnings.push(`上下文来源版本未知：${candidate.sourceId}`)
       if (candidate.freshness === 'stale') {
