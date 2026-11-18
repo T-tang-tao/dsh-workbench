@@ -56,6 +56,9 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
   const [loadError, setLoadError] = useState('')
   const [actionErrors, setActionErrors] = useState<Record<string, string>>({})
   const [busyRunId, setBusyRunId] = useState('')
+  const [cancelTarget, setCancelTarget] = useState<Run | null>(null)
+  const [cancelReason, setCancelReason] = useState('用户从 Work 执行详情发起取消')
+  const [cancelError, setCancelError] = useState('')
   const [selectedStepId, setSelectedStepId] = useState('')
   const [expandedRunIds, setExpandedRunIds] = useState<string[]>(() => work.runs?.[0] ? [work.runs[0].runId] : [])
 
@@ -95,17 +98,18 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
     } finally { setBusyRunId('') }
   }
 
-  const cancelRun = async (run: Run) => {
-    if (busyRunId || !window.confirm('确定取消这次执行？取消请求会提交给执行器，最终状态以刷新后的 Run 记录为准。')) return
-    const reason = window.prompt('请填写取消原因', '用户从 Work 执行详情发起取消')
-    if (!reason?.trim()) return
+  const cancelRun = async () => {
+    if (!cancelTarget || busyRunId || !cancelReason.trim()) return
+    const run = cancelTarget
     setBusyRunId(run.runId)
+    setCancelError('')
     setActionErrors(current => ({ ...current, [run.runId]: '' }))
     try {
-      const updated = await value(api.cancelWorkRun(work.workId, run.runId, reason.trim()))
+      const updated = await value(api.cancelWorkRun(work.workId, run.runId, cancelReason.trim()))
       setRuns(current => current.map(item => item.runId === updated.runId ? updated : item))
+      setCancelTarget(null)
     } catch (error) {
-      setActionErrors(current => ({ ...current, [run.runId]: errorText(error) }))
+      setCancelError(errorText(error))
     } finally { setBusyRunId('') }
   }
 
@@ -165,12 +169,12 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
             {expanded && <div className="twb-work-run-detail">
               <div className="twb-work-run-actions">
                 {canRefresh && <button type="button" disabled={busy} onClick={() => void refreshRun(run)}><RefreshCw size={13} className={busy ? 'twb-spin' : ''} />{busy ? '处理中…' : '同步执行状态'}</button>}
-                {canCancel && <button type="button" className="twb-danger" disabled={busy} onClick={() => void cancelRun(run)}><XCircle size={13} />取消执行</button>}
+                {canCancel && <button type="button" className="twb-danger" disabled={busy} onClick={() => { setCancelTarget(run); setCancelReason('用户从 Work 执行详情发起取消'); setCancelError('') }}><XCircle size={13} />取消执行</button>}
                 <Badge tone={run.archiveComplete ? 'green' : 'amber'}>归档{run.archiveComplete ? '完整' : '未完整'}</Badge>
                 {run.effectivePass !== undefined && <Badge tone={run.effectivePass ? 'green' : 'red'}>有效测试{run.effectivePass ? '通过' : '未通过'}</Badge>}
               </div>
               {actionErrors[run.runId] && <div className="twb-alert" role="alert"><strong>操作未完成</strong><span>{actionErrors[run.runId]}</span></div>}
-              {run.errorSummary && <div className="twb-work-run-error"><AlertCircle size={15} /><div><strong>错误摘要</strong><p>{run.errorSummary}</p></div></div>}
+              {run.errorSummary && <div className="twb-work-run-error"><AlertCircle size={15} /><div><strong>错误摘要</strong><p>{redactLogText(run.errorSummary)}</p></div></div>}
               <dl className="twb-work-run-meta">
                 <div><dt>Run ID</dt><dd><code>{run.runId}</code></dd></div>
                 {run.stepId && <div><dt>Step ID</dt><dd><code>{run.stepId}</code></dd></div>}
@@ -236,5 +240,13 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
           </li>
         })}
       </ol>}
+    {cancelTarget && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busyRunId) setCancelTarget(null) }}>
+      <form className="twb-work-dialog twb-work-transition-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-work-run-cancel-title" onSubmit={event => { event.preventDefault(); void cancelRun() }}>
+        <header><div><h2 id="twb-work-run-cancel-title">取消执行</h2><p>Run {cancelTarget.runId} · 取消请求会提交给执行器，最终状态以刷新后的记录为准。</p></div><button type="button" disabled={!!busyRunId} onClick={() => setCancelTarget(null)}>关闭</button></header>
+        <label className="twb-work-form-field"><span>取消原因 <i>必填</i></span><textarea required minLength={1} maxLength={1000} rows={4} autoFocus value={cancelReason} disabled={!!busyRunId} onChange={event => setCancelReason(event.target.value)} /></label>
+        {cancelError && <div className="twb-alert" role="alert"><strong>取消请求失败</strong><span>{cancelError}</span></div>}
+        <footer><button type="button" disabled={!!busyRunId} onClick={() => setCancelTarget(null)}>返回</button><button type="submit" className="twb-primary" disabled={!!busyRunId || !cancelReason.trim()}>{busyRunId ? '正在提交…' : '确认取消执行'}</button></footer>
+      </form>
+    </div>}
   </section>
 }
