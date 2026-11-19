@@ -49,6 +49,11 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
     store.setViewFilter('work-center', { query: workId })
     navigate('work-center')
   }
+  const openPromotedAsset = (targetType: 'requirement' | 'proposal' | 'defect', assetId: string) => {
+    const section: SectionId = targetType === 'requirement' ? 'requirements' : targetType === 'proposal' ? 'proposals' : 'defects'
+    store.setViewFilter(section, { query: assetId, module: '' })
+    navigate(section)
+  }
   useEffect(() => {
     if (!projectId) return
     const snapshot = store.getSnapshot()
@@ -191,7 +196,7 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
                 {decision && <div><dt>晋升决策</dt><dd>{decision.rationale} · {decision.decidedBy || decision.requestedBy}</dd></div>}
               </dl>
               {promotion.errorMessage && <p className="twb-tone-red">{promotion.errorCode} · {promotion.errorMessage}</p>}
-              <div className="twb-work-asset-backlink-actions"><button className="twb-link" onClick={() => openSourceWork(work.workId)}>打开来源 Work <ArrowUpRight size={13} /></button><span className="twb-muted">创建于 {formatTime(promotion.createdAt)} · 更新于 {formatTime(promotion.updatedAt)}</span></div>
+              <div className="twb-work-asset-backlink-actions"><div><button className="twb-link" onClick={() => openSourceWork(work.workId)}>打开来源 Work <ArrowUpRight size={13} /></button>{promotion.status === 'succeeded' && promotion.targetAssetId && <button className="twb-link" onClick={() => openPromotedAsset(promotion.targetType, promotion.targetAssetId!)}>打开正式资产 <ArrowUpRight size={13} /></button>}</div><span className="twb-muted">创建于 {formatTime(promotion.createdAt)} · 更新于 {formatTime(promotion.updatedAt)}</span></div>
             </article>
           })}
         </div>}
