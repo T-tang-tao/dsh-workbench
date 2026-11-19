@@ -1279,6 +1279,12 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
     const pendingGate = await service.getCompletionGate(workId)
     expect(pendingGate.blockers.map(item => item.code)).toContain('WORK_COMPLETION_ARTIFACT_DECISION_PENDING')
     const current = await service.get(workId)
+    await expect(service.submitArtifact({
+      workId, artifactId: artifact.artifactId,
+      expectedWorkRevision: current!.revision, expectedArtifactRevision: submitted!.revision,
+      artifactVersion: 1, idempotencyKey: 'artifact-review-submit-duplicate-02',
+      rationale: 'Do not create a second pending review',
+    }, 'author')).rejects.toMatchObject({ code: 'WORK_ARTIFACT_REVIEW_ALREADY_PENDING' })
     const approved = await service.decideArtifact({
       workId, decisionId: decision.decisionId,
       expectedWorkRevision: current!.revision, expectedArtifactRevision: submitted!.revision,
@@ -1363,6 +1369,10 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
     })
     await expect(service.prepareArtifactPromotion({
       ...request, expectedWorkRevision: current!.revision, expectedArtifactRevision: accepted!.revision,
+    }, 'reviewer')).resolves.toMatchObject({ status: 'succeeded', promotionId: pending.promotionId })
+    await expect(service.prepareArtifactPromotion({
+      ...request, idempotencyKey: 'artifact-promotion-duplicate-02', requestHash: 'd'.repeat(64),
+      expectedWorkRevision: current!.revision, expectedArtifactRevision: accepted!.revision,
     }, 'reviewer')).resolves.toMatchObject({ status: 'succeeded', promotionId: pending.promotionId })
   })
 })
