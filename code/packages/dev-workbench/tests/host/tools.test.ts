@@ -17,7 +17,7 @@ describe('agent tool mapping', () => {
     expect(missing).toEqual([])
   })
   it('keeps product document confirmation out of agent tools', () => {
-    for (const key of ['reviewSnapshot', 'reviewStatus', 'confirmProductDocument', 'createWork', 'getWork', 'listWorks', 'updateWork', 'transitionWork', 'linkWorkProject', 'unlinkWorkProject', 'listProjectWorks', 'projectContext', 'confirmWorkRunContext', 'listWorkArtifacts', 'getWorkArtifact', 'createWorkArtifact', 'appendWorkArtifactVersion']) {
+    for (const key of ['reviewSnapshot', 'reviewStatus', 'confirmProductDocument', 'createWork', 'getWork', 'listWorks', 'updateWork', 'transitionWork', 'linkWorkProject', 'unlinkWorkProject', 'listProjectWorks', 'projectContext', 'confirmWorkRunContext', 'listWorkArtifacts', 'getWorkArtifact', 'createWorkArtifact', 'appendWorkArtifactVersion', 'submitWorkArtifact', 'decideWorkArtifact', 'promoteWorkArtifact']) {
       expect(() => toolDescriptor(key)).toThrow('not exposed as an Agent Tool')
     }
   })
