@@ -1,6 +1,6 @@
 # DSH-Workbench 方向 C · TODO 开发计划目录
 
-> **目录状态：持续维护中**｜当前集成分支：`dev`｜I1–I4 Work / Run 与 P5-001..005 实现均已合并；构建/测试修复 PR #31、P5-005 UI PR #32 和 Remote 参数修复 PR #33 已合并，最新 dev 的自动验证、打包/检查及安装文件 SHA256 核对通过；2026-11-20 已恢复 dsh CLI 并启动现有 test Profile，但 DSH 0.2.2-rc.5 因插件 peer requirements 仍为 0.2.2-rc.3 而跳过加载，在线验收待兼容性解决，未授予版本豁免；I6 / P6 暂缓。
+> **目录状态：持续维护中**｜当前集成分支：`dev`；P5-001..005 实现、构建修复及状态记录已合并。`dsh-dev-workbench@0.1.5` 全量自动验证、打包及包检查已通过；现有 test Profile 仍安装 0.1.4。在线验收当前阻塞：DSH CLI `0.2.2-rc.5` 的插件管理器引用 `resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs`，该文件在本机安装中缺失；未修改 Profile、未启动 3094。I6 / P6 暂缓。
 
 本目录是方向 C 重构的产品设计基线和敏捷开发 Backlog。00–10 定义目标与设计，11 维护唯一任务队列和状态，12 记录架构决策，13 提供现状证据，14 仅作可选派单参考。开发按 11 的优先级小步交付；流程约定不得取代产品任务。
 
@@ -57,7 +57,7 @@
 
 ## 当前开发主线
 
-当前状态：DC-P1-001..003、DC-P2-001..005、DC-P3-001..005 已通过 PR #4..#16 合并到 `dev`。DC-P4-001 由 [PR #18](https://github.com/T-tang-tao/dsh-workbench/pull/18) 合并，Merge Commit：`97dfc7a218b33b594327a9b409ee880fcbd2071e`；DC-P4-002 由 [PR #19](https://github.com/T-tang-tao/dsh-workbench/pull/19) 合并，Merge Commit：`843d39df5cbd089e8d26049c94e417bc76ef260b`；DC-P4-003 由 [PR #21](https://github.com/T-tang-tao/dsh-workbench/pull/21) 合并，Merge Commit：`20580277fa8485ba9146e2695aadde3a5cedfa25`。新增测试源码均未执行，等待用户本机统一验证。DC-P4-004 由 [PR #22](https://github.com/T-tang-tao/dsh-workbench/pull/22) 合并，Merge Commit：`376ea8848688f40a8a2427ba760cca1c57c18e17`；DC-P4-005 由 [PR #23](https://github.com/T-tang-tao/dsh-workbench/pull/23) 合并，Merge Commit：`06131355dfc3cf687816c3fee9d1715ab1477349`；DC-P4-006 由 [PR #25](https://github.com/T-tang-tao/dsh-workbench/pull/25) 合并，Merge Commit：`8fdf48b6d5176235244f174db21901dff24442cf`。DC-P5-001 由 [PR #26](https://github.com/T-tang-tao/dsh-workbench/pull/26) 合并，Merge Commit：`4d7c161962dc41aa1950e4fe0289d4ad56f0087d`。当前推进 DC-P5-002（Context Manifest）。
+当前状态：DC-P1..P5 的实现已陆续通过 PR 合入 `dev`；P5-005 UI PR #32、Remote arity PR #33、构建/测试修复 PR #31 和状态记录 PR #34/#35 已合并。插件包 `0.1.5` 的全量自动验证、打包和包检查已通过；现有 test Profile 的在线验收仍受阻于本机 DSH CLI 缺少内置 pnpm，详见 TODO/11 与验收阻塞报告。
 
 ## 状态维护要求
 
