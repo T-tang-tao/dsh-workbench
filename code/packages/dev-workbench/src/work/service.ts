@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, artifactCreateSchema, artifactSchema, artifactVersionAppendSchema, artifactVersionSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCompletionGateSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
+import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, artifactCreateSchema, artifactSchema, artifactVersionAppendSchema, artifactVersionSchema, artifactSubmitSchema, artifactDecisionStartReviewSchema, artifactDecisionResolveSchema, artifactPromotionPrepareSchema, artifactPromotionCompleteSchema, artifactDecisionSchema, artifactPromotionSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCompletionGateSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import { projectLegacyPlans } from './legacy-plan-adapter.ts'
 import { appendPlanChangeHistory, createPlanChangeHistoryEntry, isPlanDecisionCurrent } from './plan-governance.ts'
 import type { LegacyPlanProjection } from './legacy-plan-adapter.ts'
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
-import type { Artifact, ArtifactCreateRequest, ArtifactSourceRef, ArtifactVersionAppendRequest, Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
+import type { Artifact, ArtifactCreateRequest, ArtifactSourceRef, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionPrepareRequest, ArtifactPromotionCompleteRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
 import type { WorkRepositoryPort } from './repository.ts'
 
 export class WorkServiceError extends Error {
@@ -70,6 +70,12 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
       if (step.expectedArtifacts.length > 0 && acceptedRun.evidenceRefs.filter(item => artifactEvidenceKinds.has(item.kind)).length < step.expectedArtifacts.length) {
         add('WORK_COMPLETION_ARTIFACT_EVIDENCE_REQUIRED', 'Step declares expected artifacts but its accepted Run has no output/report evidence', step.stepId)
       }
+      for (const expected of step.expectedArtifacts) {
+        const acceptedArtifact = (work.artifacts ?? []).some(item =>
+          item.stepId === step.stepId && item.status === 'accepted'
+          && (item.title.toLocaleLowerCase() === expected.toLocaleLowerCase() || item.type === expected))
+        if (!acceptedArtifact) add('WORK_COMPLETION_ARTIFACT_NOT_ACCEPTED', 'Step requires an Artifact with accepted status: ' + expected, step.stepId)
+      }
       if (acceptedRun.executorType === 'agent' && !acceptedRun.evidenceRefs.some(item => agentEvidenceKinds.has(item.kind))) {
         add('WORK_COMPLETION_AGENT_REVIEW_REQUIRED', 'Agent success requires report, eval or review evidence before Step acceptance', step.stepId)
       }
@@ -77,6 +83,12 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
         add('WORK_COMPLETION_EVIDENCE_REQUIRED', 'Accepted Step Run must retain at least one EvidenceRef', step.stepId)
       }
     }
+  }
+  if ((work.artifactDecisions ?? []).some(decision => decision.status === 'pending')) {
+    add('WORK_COMPLETION_ARTIFACT_DECISION_PENDING', 'Work has a pending Artifact review Decision')
+  }
+  if ((work.artifactPromotions ?? []).some(promotion => promotion.status !== 'succeeded')) {
+    add('WORK_COMPLETION_ARTIFACT_PROMOTION_INCOMPLETE', 'A requested Project Asset promotion has not completed successfully')
   }
   if (!['in_progress', 'completed'].includes(work.status)) add('WORK_COMPLETION_STATUS_INVALID', 'Work must be in_progress before it can be completed')
   return workCompletionGateSchema.parse({
@@ -301,6 +313,7 @@ export class WorkService {
         const previous = current.artifacts.find(item => item.artifactId === request.supersedesArtifactId)
         if (!previous) throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_NOT_FOUND', 'Artifact to supersede was not found')
         if (previous.type !== request.type) throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_TYPE', 'A superseding Artifact must retain the previous Artifact type')
+        if (!['accepted', 'rejected'].includes(previous.status)) throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_STATUS', 'A successor can only be created for an accepted or rejected Artifact')
       }
       const at = this.now()
       const supersededSource: ArtifactSourceRef[] = request.supersedesArtifactId ? [{ sourceType: 'artifact', sourceId: request.supersedesArtifactId, sourceRevision: String(current.artifacts.find(item => item.artifactId === request.supersedesArtifactId)!.revision), locator: `work://${request.workId}/artifacts/${request.supersedesArtifactId}` }] : []
@@ -394,6 +407,361 @@ export class WorkService {
         })
       })
       return replayed ?? (updated.artifacts.find(item => item.artifactId === request.artifactId) ?? nextArtifact)
+    })
+  }
+
+  /** Submit the latest generated Artifact version for explicit human review. */
+  async submitArtifact(input: ArtifactSubmitRequest, requestedBy = 'user'): Promise<ArtifactDecision> {
+    return this.serial(async () => {
+      const request = artifactSubmitSchema.parse(input)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      const { expectedWorkRevision: _workRevision, expectedArtifactRevision: _artifactRevision, idempotencyKey: _key, ...payload } = request
+      const payloadHash = hash(JSON.stringify(payload))
+      const existing = current.artifactDecisions.find(item => item.idempotencyKey === request.idempotencyKey)
+      if (existing) {
+        if (existing.idempotencyPayloadHash !== payloadHash) throw new WorkServiceError('WORK_ARTIFACT_DECISION_IDEMPOTENCY_CONFLICT', 'Artifact submission key was reused with a different payload')
+        return existing
+      }
+      if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+      const artifact = current.artifacts.find(item => item.artifactId === request.artifactId)
+      if (!artifact) throw new WorkServiceError('WORK_ARTIFACT_NOT_FOUND', 'Artifact not found')
+      if (artifact.revision !== request.expectedArtifactRevision) throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Artifact revision conflict')
+      const pendingReview = current.artifactDecisions.find(item => item.artifactId === artifact.artifactId && item.artifactVersion === request.artifactVersion && item.decisionType === 'artifact_review' && item.status === 'pending')
+      if (pendingReview) throw new WorkServiceError('WORK_ARTIFACT_REVIEW_ALREADY_PENDING', 'This Artifact version already has a pending review Decision')
+      if (artifact.latestVersion !== request.artifactVersion || artifact.status !== 'generated') {
+        throw new WorkServiceError('WORK_ARTIFACT_NOT_SUBMITTABLE', 'Only the latest generated Artifact version can be submitted for review')
+      }
+      if (['completed', 'canceled'].includes(current.status)) throw new WorkServiceError('WORK_ARTIFACT_WORK_TERMINAL', 'Cannot submit an Artifact for a completed or canceled Work')
+      const at = this.now()
+      const decision = artifactDecisionSchema.parse({
+        decisionId: randomUUID(), workId: request.workId, artifactId: artifact.artifactId,
+        artifactRevision: artifact.revision + 1, artifactVersion: request.artifactVersion,
+        decisionType: 'artifact_review', status: 'pending', requestedBy,
+        rationale: request.rationale, policyRevision: 1, idempotencyKey: request.idempotencyKey,
+        idempotencyPayloadHash: payloadHash, createdAt: at,
+      })
+      const nextArtifact = artifactSchema.parse({
+        ...artifact, workRevision: current.revision + 1, status: 'submitted',
+        versions: artifact.versions.map(item => item.version === artifact.latestVersion ? { ...item, status: 'submitted' } : item),
+        updatedAt: at, revision: artifact.revision + 1,
+      })
+      let replayed: ArtifactDecision | undefined
+      await this.repository.update(request.workId, stored => {
+        const duplicate = stored.artifactDecisions.find(item => item.idempotencyKey === request.idempotencyKey)
+        if (duplicate) {
+          if (duplicate.idempotencyPayloadHash !== payloadHash) throw new WorkServiceError('WORK_ARTIFACT_DECISION_IDEMPOTENCY_CONFLICT', 'Artifact submission key was reused with a different payload')
+          replayed = duplicate
+          return stored
+        }
+        if (stored.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+        const currentArtifact = stored.artifacts.find(item => item.artifactId === request.artifactId)
+        if (!currentArtifact || currentArtifact.revision !== request.expectedArtifactRevision || currentArtifact.status !== 'generated' || currentArtifact.latestVersion !== request.artifactVersion) {
+          throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Artifact changed while submitting for review')
+        }
+        return workRecordSchema.parse({
+          ...stored,
+          artifacts: stored.artifacts.map(item => item.artifactId === request.artifactId ? nextArtifact : item),
+          artifactDecisions: [...stored.artifactDecisions, decision],
+          updatedAt: at, revision: stored.revision + 1,
+        })
+      })
+      return replayed ?? decision
+    })
+  }
+
+  /** Move a submitted Artifact into under_review before a human resolves its Decision. */
+  async startArtifactReview(input: ArtifactDecisionStartReviewRequest): Promise<ArtifactDecision> {
+    return this.serial(async () => {
+      const request = artifactDecisionStartReviewSchema.parse(input)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      const decision = current.artifactDecisions.find(item => item.decisionId === request.decisionId)
+      if (!decision) throw new WorkServiceError('WORK_ARTIFACT_DECISION_NOT_FOUND', 'Artifact Decision not found')
+      const { expectedWorkRevision: _workRevision, expectedArtifactRevision: _artifactRevision, idempotencyKey: _key, ...payload } = request
+      const payloadHash = hash(JSON.stringify(payload))
+      if (decision.reviewStartIdempotencyKey === request.idempotencyKey) {
+        if (decision.reviewStartPayloadHash !== payloadHash) throw new WorkServiceError('WORK_ARTIFACT_REVIEW_START_CONFLICT', 'Review-start key was reused with a different payload')
+        return decision
+      }
+      if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+      if (['completed', 'canceled'].includes(current.status)) throw new WorkServiceError('WORK_ARTIFACT_WORK_TERMINAL', 'Cannot start Artifact review for a completed or canceled Work')
+      const artifact = current.artifacts.find(item => item.artifactId === decision.artifactId)
+      if (!artifact) throw new WorkServiceError('WORK_ARTIFACT_NOT_FOUND', 'Decision Artifact not found')
+      if (artifact.revision !== request.expectedArtifactRevision || artifact.revision !== decision.artifactRevision) {
+        throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Artifact changed after submission')
+      }
+      if (decision.decisionType !== 'artifact_review' || decision.status !== 'pending' || artifact.status !== 'submitted' || decision.reviewStartedAt || artifact.latestVersion !== decision.artifactVersion) {
+        throw new WorkServiceError('WORK_ARTIFACT_REVIEW_NOT_SUBMITTED', 'Only a pending review Decision for a submitted Artifact can enter review')
+      }
+      const at = this.now()
+      const nextArtifact = artifactSchema.parse({
+        ...artifact, status: 'under_review',
+        versions: artifact.versions.map(item => item.version === artifact.latestVersion ? { ...item, status: 'under_review' } : item),
+        workRevision: current.revision + 1, updatedAt: at, revision: artifact.revision + 1,
+      })
+      const nextDecision = artifactDecisionSchema.parse({
+        ...decision, artifactRevision: artifact.revision + 1, reviewStartedAt: at,
+        reviewStartIdempotencyKey: request.idempotencyKey, reviewStartPayloadHash: payloadHash,
+      })
+      let replayed: ArtifactDecision | undefined
+      await this.repository.update(request.workId, stored => {
+        const currentDecision = stored.artifactDecisions.find(item => item.decisionId === request.decisionId)
+        const currentArtifact = stored.artifacts.find(item => item.artifactId === decision.artifactId)
+        if (!currentDecision || !currentArtifact) throw new WorkServiceError('WORK_ARTIFACT_DECISION_NOT_FOUND', 'Artifact Decision or Artifact no longer exists')
+        if (currentDecision.reviewStartIdempotencyKey === request.idempotencyKey) {
+          if (currentDecision.reviewStartPayloadHash !== payloadHash) throw new WorkServiceError('WORK_ARTIFACT_REVIEW_START_CONFLICT', 'Review-start key was reused with a different payload')
+          replayed = currentDecision
+          return stored
+        }
+        if (stored.revision !== request.expectedWorkRevision || currentArtifact.revision !== request.expectedArtifactRevision || currentDecision.status !== 'pending' || currentArtifact.status !== 'submitted') {
+          throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Work or Artifact changed while starting review')
+        }
+        return workRecordSchema.parse({
+          ...stored,
+          artifacts: stored.artifacts.map(item => item.artifactId === artifact.artifactId ? nextArtifact : item),
+          artifactDecisions: stored.artifactDecisions.map(item => item.decisionId === decision.decisionId ? nextDecision : item),
+          updatedAt: at, revision: stored.revision + 1,
+        })
+      })
+      return replayed ?? nextDecision
+    })
+  }
+
+  /** Resolve a pending review Decision and bind the result to the exact submitted Artifact revision. */
+  async decideArtifact(input: ArtifactDecisionResolveRequest, decidedBy = 'user'): Promise<ArtifactDecision> {
+    return this.serial(async () => {
+      const request = artifactDecisionResolveSchema.parse(input)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      const { expectedWorkRevision: _workRevision, expectedArtifactRevision: _artifactRevision, idempotencyKey: _key, ...payload } = request
+      const payloadHash = hash(JSON.stringify(payload))
+      const decision = current.artifactDecisions.find(item => item.decisionId === request.decisionId)
+      if (!decision) throw new WorkServiceError('WORK_ARTIFACT_DECISION_NOT_FOUND', 'Artifact Decision not found')
+      if (decision.resolutionIdempotencyKey === request.idempotencyKey) {
+        if (decision.resolutionPayloadHash !== payloadHash) throw new WorkServiceError('WORK_ARTIFACT_DECISION_RESOLUTION_CONFLICT', 'Decision resolution key was reused with a different payload')
+        return decision
+      }
+      if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+      if (['completed', 'canceled'].includes(current.status)) throw new WorkServiceError('WORK_ARTIFACT_WORK_TERMINAL', 'Cannot resolve an Artifact review for a completed or canceled Work')
+      const artifact = current.artifacts.find(item => item.artifactId === decision.artifactId)
+      if (!artifact) throw new WorkServiceError('WORK_ARTIFACT_NOT_FOUND', 'Decision Artifact not found')
+      if (artifact.revision !== request.expectedArtifactRevision || artifact.revision !== decision.artifactRevision) {
+        throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Artifact changed after the review Decision was requested')
+      }
+      if (decision.decisionType !== 'artifact_review' || decision.status !== 'pending' || artifact.status !== 'under_review' || !decision.reviewStartedAt || artifact.latestVersion !== decision.artifactVersion) {
+        throw new WorkServiceError('WORK_ARTIFACT_DECISION_NOT_PENDING', 'Only a pending review for the current under-review Artifact version can be resolved')
+      }
+      const at = this.now()
+      const nextArtifactStatus = request.decision === 'approved' ? 'accepted' : 'rejected'
+      const nextArtifact = artifactSchema.parse({
+        ...artifact, workRevision: current.revision + 1, status: nextArtifactStatus,
+        versions: artifact.versions.map(item => item.version === artifact.latestVersion ? { ...item, status: nextArtifactStatus } : item),
+        updatedAt: at, revision: artifact.revision + 1,
+      })
+      const nextDecision = artifactDecisionSchema.parse({
+        ...decision, status: request.decision, decidedBy, decidedAt: at,
+        resolutionReason: request.reason, resolutionIdempotencyKey: request.idempotencyKey,
+        resolutionPayloadHash: payloadHash, resolvedArtifactRevision: artifact.revision + 1,
+      })
+      let replayed: ArtifactDecision | undefined
+      await this.repository.update(request.workId, stored => {
+        const currentDecision = stored.artifactDecisions.find(item => item.decisionId === request.decisionId)
+        const currentArtifact = stored.artifacts.find(item => item.artifactId === decision.artifactId)
+        if (!currentDecision || !currentArtifact) throw new WorkServiceError('WORK_ARTIFACT_DECISION_NOT_FOUND', 'Artifact Decision or Artifact no longer exists')
+        if (currentDecision.resolutionIdempotencyKey === request.idempotencyKey) {
+          if (currentDecision.resolutionPayloadHash !== payloadHash) throw new WorkServiceError('WORK_ARTIFACT_DECISION_RESOLUTION_CONFLICT', 'Decision resolution key was reused with a different payload')
+          replayed = currentDecision
+          return stored
+        }
+        if (stored.revision !== request.expectedWorkRevision || currentArtifact.revision !== request.expectedArtifactRevision || currentDecision.status !== 'pending') {
+          throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Work or Artifact changed while resolving the Decision')
+        }
+        return workRecordSchema.parse({
+          ...stored,
+          artifacts: stored.artifacts.map(item => item.artifactId === artifact.artifactId ? nextArtifact : item),
+          artifactDecisions: stored.artifactDecisions.map(item => item.decisionId === decision.decisionId ? nextDecision : item),
+          updatedAt: at, revision: stored.revision + 1,
+        })
+      })
+      return replayed ?? nextDecision
+    })
+  }
+
+  /** Record an explicit, version-bound human approval to promote an accepted Artifact. */
+  async prepareArtifactPromotion(input: ArtifactPromotionPrepareRequest, decidedBy = 'user'): Promise<ArtifactPromotion> {
+    return this.serial(async () => {
+      const request = artifactPromotionPrepareSchema.parse(input)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      const existing = current.artifactPromotions.find(item => item.idempotencyKey === request.idempotencyKey)
+      if (existing) {
+        if (existing.requestHash !== request.requestHash || existing.artifactId !== request.artifactId || existing.projectId !== request.projectId || existing.targetType !== request.targetType) {
+          throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_IDEMPOTENCY_CONFLICT', 'Artifact promotion key was reused with a different request')
+        }
+        return existing
+      }
+      const priorPromotion = current.artifactPromotions.find(item =>
+        item.artifactId === request.artifactId && item.artifactVersion === request.artifactVersion
+        && item.projectId === request.projectId && item.targetType === request.targetType)
+      if (priorPromotion) {
+        if (priorPromotion.status === 'succeeded' && priorPromotion.requestHash === request.requestHash) return priorPromotion
+        if (priorPromotion.status === 'succeeded') throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_ALREADY_COMPLETED', 'This Artifact version was already promoted with a different payload; create a successor Artifact for a new promotion')
+        throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_RETRY_KEY_REQUIRED', 'A previous promotion attempt exists; retry it with the original idempotency key')
+      }
+      if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+      if (['completed', 'canceled'].includes(current.status)) throw new WorkServiceError('WORK_ARTIFACT_WORK_TERMINAL', 'Cannot start a Project Asset promotion for a completed or canceled Work')
+      const artifact = current.artifacts.find(item => item.artifactId === request.artifactId)
+      if (!artifact) throw new WorkServiceError('WORK_ARTIFACT_NOT_FOUND', 'Artifact not found')
+      if (artifact.revision !== request.expectedArtifactRevision || artifact.status !== 'accepted' || artifact.latestVersion !== request.artifactVersion) {
+        throw new WorkServiceError('WORK_ARTIFACT_NOT_ACCEPTED', 'Only the current accepted Artifact version can be promoted')
+      }
+      const compatibleTypes = { requirement: 'document', proposal: 'analysis', defect: 'test_report' } as const
+      if (artifact.type !== compatibleTypes[request.targetType]) {
+        throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_TYPE_UNSUPPORTED', 'Artifact type ' + artifact.type + ' cannot be promoted to ' + request.targetType)
+      }
+      const reviewDecision = current.artifactDecisions.find(item =>
+        item.artifactId === artifact.artifactId && item.artifactVersion === request.artifactVersion
+        && item.decisionType === 'artifact_review' && item.status === 'approved'
+        && item.resolvedArtifactRevision === artifact.revision)
+      if (!reviewDecision) throw new WorkServiceError('WORK_ARTIFACT_REVIEW_REQUIRED', 'Artifact promotion requires an approved review Decision for this exact version')
+      if (artifact.supersedesArtifactId) {
+        const previous = current.artifacts.find(item => item.artifactId === artifact.supersedesArtifactId)
+        const alreadyPromotedSuccessor = current.artifactPromotions.some(item => item.artifactId === artifact.artifactId && item.status === 'succeeded')
+        const competingSuccessor = current.artifactPromotions.find(item => {
+          const candidate = current.artifacts.find(candidateArtifact => candidateArtifact.artifactId === item.artifactId)
+          return candidate?.supersedesArtifactId === artifact.supersedesArtifactId && candidate.artifactId !== artifact.artifactId
+        })
+        if (competingSuccessor) throw new WorkServiceError('WORK_ARTIFACT_SUPERSESSION_IN_PROGRESS', 'Another successor Artifact already has a promotion attempt for this source Artifact')
+        if (!previous || (!['accepted', 'rejected'].includes(previous.status) && !(previous.status === 'superseded' && alreadyPromotedSuccessor))) {
+          throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_STATUS', 'A promoted successor can only supersede an accepted or rejected Artifact')
+        }
+      }
+      if (!current.projectLinks.some(link => link.projectId === request.projectId)) throw new WorkServiceError('WORK_ARTIFACT_PROJECT_NOT_LINKED', 'Promotion Project must be linked to this Work')
+      if (!await this.projectExists(request.projectId)) throw new WorkServiceError('WORK_ARTIFACT_PROJECT_ACCESS_DENIED', 'Promotion Project is not registered in the current workspace')
+      const at = this.now()
+      const decision = artifactDecisionSchema.parse({
+        decisionId: randomUUID(), workId: request.workId, artifactId: artifact.artifactId,
+        artifactRevision: artifact.revision, artifactVersion: artifact.latestVersion,
+        decisionType: 'asset_promotion', status: 'approved', requestedBy: decidedBy, decidedBy,
+        rationale: request.rationale, resolutionReason: request.rationale, policyRevision: 1,
+        targetProjectId: request.projectId, targetType: request.targetType,
+        idempotencyKey: 'decision:' + hash(request.idempotencyKey).slice(0, 48), idempotencyPayloadHash: request.requestHash,
+        decidedAt: at, resolvedArtifactRevision: artifact.revision, createdAt: at,
+      })
+      const promotion = artifactPromotionSchema.parse({
+        promotionId: randomUUID(), decisionId: decision.decisionId, workId: request.workId,
+        artifactId: artifact.artifactId, artifactVersion: artifact.latestVersion, artifactRevision: artifact.revision,
+        projectId: request.projectId, targetType: request.targetType, status: 'pending',
+        idempotencyKey: request.idempotencyKey, requestHash: request.requestHash,
+        createdBy: decidedBy, createdAt: at, updatedAt: at, revision: 1,
+      })
+      let replayed: ArtifactPromotion | undefined
+      await this.repository.update(request.workId, stored => {
+        const duplicate = stored.artifactPromotions.find(item => item.idempotencyKey === request.idempotencyKey)
+        if (duplicate) {
+          if (duplicate.requestHash !== request.requestHash) throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_IDEMPOTENCY_CONFLICT', 'Artifact promotion key was reused with a different request')
+          replayed = duplicate
+          return stored
+        }
+        if (stored.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+        const currentArtifact = stored.artifacts.find(item => item.artifactId === request.artifactId)
+        if (!currentArtifact || currentArtifact.revision !== request.expectedArtifactRevision || currentArtifact.status !== 'accepted') {
+          throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Artifact changed while preparing promotion')
+        }
+        return workRecordSchema.parse({
+          ...stored, artifactDecisions: [...stored.artifactDecisions, decision],
+          artifactPromotions: [...stored.artifactPromotions, promotion],
+          updatedAt: at, revision: stored.revision + 1,
+        })
+      })
+      return replayed ?? promotion
+    })
+  }
+
+  /** Persist the idempotent external promotion outcome; failed attempts remain retryable. */
+  async completeArtifactPromotion(input: ArtifactPromotionCompleteRequest): Promise<ArtifactPromotion> {
+    return this.serial(async () => {
+      const request = artifactPromotionCompleteSchema.parse(input)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      const promotion = current.artifactPromotions.find(item => item.promotionId === request.promotionId)
+      if (!promotion) throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_NOT_FOUND', 'Artifact Promotion not found')
+      if (promotion.status === 'succeeded') {
+        if (request.status !== 'succeeded' || promotion.targetAssetId !== request.targetAssetId || promotion.targetRevision !== request.targetRevision || promotion.targetVersionId !== request.targetVersionId) {
+          throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_IMMUTABLE', 'A completed Artifact promotion cannot be changed')
+        }
+        return promotion
+      }
+      if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+      if (promotion.revision !== request.expectedPromotionRevision) throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_REVISION_CONFLICT', 'Artifact Promotion revision conflict')
+      const at = this.now()
+      const promotedArtifact = current.artifacts.find(item => item.artifactId === promotion.artifactId)
+      const supersededArtifact = request.status === 'succeeded' && promotedArtifact?.supersedesArtifactId
+        ? current.artifacts.find(item => item.artifactId === promotedArtifact.supersedesArtifactId)
+        : undefined
+      const alreadyPromotedSuccessor = current.artifactPromotions.some(item => item.artifactId === promotion.artifactId && item.status === 'succeeded')
+      const competingSuccessor = request.status === 'succeeded' && promotedArtifact?.supersedesArtifactId
+        ? current.artifactPromotions.find(item => {
+            const candidate = current.artifacts.find(candidateArtifact => candidateArtifact.artifactId === item.artifactId)
+            return candidate?.supersedesArtifactId === promotedArtifact.supersedesArtifactId && candidate.artifactId !== promotedArtifact.artifactId
+          })
+        : undefined
+      if (competingSuccessor) throw new WorkServiceError('WORK_ARTIFACT_SUPERSESSION_IN_PROGRESS', 'Another successor Artifact already has a promotion attempt for this source Artifact')
+      if (request.status === 'succeeded' && promotedArtifact?.supersedesArtifactId && (!supersededArtifact || (!['accepted', 'rejected'].includes(supersededArtifact.status) && !(supersededArtifact.status === 'superseded' && alreadyPromotedSuccessor)))) {
+        throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_STATUS', 'The previous Artifact can no longer be superseded')
+      }
+      const nextPromotion = artifactPromotionSchema.parse({
+        ...promotion, status: request.status,
+        ...(request.targetAssetId ? { targetAssetId: request.targetAssetId } : {}),
+        ...(request.targetRevision !== undefined ? { targetRevision: request.targetRevision } : {}),
+        ...(request.targetVersionId ? { targetVersionId: request.targetVersionId } : {}),
+        ...(request.status === 'failed' ? { errorCode: request.errorCode!, errorMessage: request.errorMessage! } : { errorCode: undefined, errorMessage: undefined }),
+        updatedAt: at, revision: promotion.revision + 1,
+      })
+      let replayed: ArtifactPromotion | undefined
+      await this.repository.update(request.workId, stored => {
+        const currentPromotion = stored.artifactPromotions.find(item => item.promotionId === request.promotionId)
+        if (!currentPromotion) throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_NOT_FOUND', 'Artifact Promotion not found')
+        if (currentPromotion.status === 'succeeded') {
+          if (request.status === 'succeeded' && currentPromotion.targetAssetId === request.targetAssetId && currentPromotion.targetRevision === request.targetRevision && currentPromotion.targetVersionId === request.targetVersionId) {
+            replayed = currentPromotion
+            return stored
+          }
+          throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_IMMUTABLE', 'A completed Artifact promotion cannot be changed')
+        }
+        if (stored.revision !== request.expectedWorkRevision || currentPromotion.revision !== request.expectedPromotionRevision) {
+          throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_REVISION_CONFLICT', 'Work or Artifact Promotion changed while saving the outcome')
+        }
+        const storedPromotedArtifact = stored.artifacts.find(item => item.artifactId === currentPromotion.artifactId)
+        const storedPrevious = request.status === 'succeeded' && storedPromotedArtifact?.supersedesArtifactId
+          ? stored.artifacts.find(item => item.artifactId === storedPromotedArtifact.supersedesArtifactId)
+          : undefined
+        const storedSameSuccessorPromoted = stored.artifactPromotions.some(item => item.artifactId === currentPromotion.artifactId && item.status === 'succeeded')
+        const storedCompetingSuccessor = request.status === 'succeeded' && storedPromotedArtifact?.supersedesArtifactId
+          ? stored.artifactPromotions.find(item => {
+              const candidate = stored.artifacts.find(candidateArtifact => candidateArtifact.artifactId === item.artifactId)
+              return candidate?.supersedesArtifactId === storedPromotedArtifact.supersedesArtifactId && candidate.artifactId !== storedPromotedArtifact.artifactId
+            })
+          : undefined
+        if (storedCompetingSuccessor) throw new WorkServiceError('WORK_ARTIFACT_SUPERSESSION_IN_PROGRESS', 'Another successor Artifact already has a promotion attempt for this source Artifact')
+        if (request.status === 'succeeded' && storedPromotedArtifact?.supersedesArtifactId && (!storedPrevious || (!['accepted', 'rejected'].includes(storedPrevious.status) && !(storedPrevious.status === 'superseded' && storedSameSuccessorPromoted)))) {
+          throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_STATUS', 'The previous Artifact changed before supersession was recorded')
+        }
+        const nextArtifacts = storedPrevious && storedPrevious.status !== 'superseded' ? stored.artifacts.map(item => item.artifactId === storedPrevious.artifactId
+          ? artifactSchema.parse({
+              ...item, status: 'superseded',
+              versions: item.versions.map(version => version.version === item.latestVersion ? { ...version, status: 'superseded' } : version),
+              workRevision: stored.revision + 1, updatedAt: at, revision: item.revision + 1,
+            })
+          : item) : stored.artifacts
+        return workRecordSchema.parse({
+          ...stored, artifacts: nextArtifacts,
+          artifactPromotions: stored.artifactPromotions.map(item => item.promotionId === promotion.promotionId ? nextPromotion : item),
+          updatedAt: at, revision: stored.revision + 1,
+        })
+      })
+      return replayed ?? nextPromotion
     })
   }
 
