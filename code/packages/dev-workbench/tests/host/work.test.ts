@@ -288,13 +288,19 @@ it('exposes human Artifact review submission and resolution through Host Remotes
     idempotencyKey: 'host-artifact-review-submit-01', rationale: 'Ready for review',
   })
   expect(submitted).toMatchObject({ status: 'pending', decisionType: 'artifact_review', requestedBy: 'user' })
-  const decided = await host.decideWorkArtifact({
+  const reviewing = await host.startWorkArtifactReview({
     workId: created.work.workId, decisionId: submitted.decisionId,
     expectedWorkRevision: 3, expectedArtifactRevision: 2,
+    idempotencyKey: 'host-artifact-review-start-01',
+  })
+  expect(reviewing.reviewStartedAt).toBeTruthy()
+  const decided = await host.decideWorkArtifact({
+    workId: created.work.workId, decisionId: submitted.decisionId,
+    expectedWorkRevision: 4, expectedArtifactRevision: 3,
     decision: 'approved', reason: 'Reviewed and accepted',
     idempotencyKey: 'host-artifact-review-decision-01',
   })
-  expect(decided).toMatchObject({ status: 'approved', decidedBy: 'user', resolvedArtifactRevision: 3 })
+  expect(decided).toMatchObject({ status: 'approved', decidedBy: 'user', resolvedArtifactRevision: 4 })
   expect(await host.getWorkArtifact(created.work.workId, artifact.artifactId)).toMatchObject({ status: 'accepted' })
 })
 
@@ -326,15 +332,20 @@ it('promotes an accepted Artifact through the existing Requirement Version servi
     expectedWorkRevision: 3, expectedArtifactRevision: 1, artifactVersion: 1,
     idempotencyKey: 'host-artifact-promotion-submit-01', rationale: 'Ready for review',
   })
-  await host.decideWorkArtifact({
+  await host.startWorkArtifactReview({
     workId: created.work.workId, decisionId: submitted.decisionId,
     expectedWorkRevision: 4, expectedArtifactRevision: 2,
+    idempotencyKey: 'host-artifact-promotion-start-01',
+  })
+  await host.decideWorkArtifact({
+    workId: created.work.workId, decisionId: submitted.decisionId,
+    expectedWorkRevision: 5, expectedArtifactRevision: 3,
     decision: 'approved', reason: 'Accepted for promotion',
     idempotencyKey: 'host-artifact-promotion-approve-01',
   })
   const promotion = await host.promoteWorkArtifact({
     workId: created.work.workId, artifactId: artifact.artifactId,
-    expectedWorkRevision: 5, expectedArtifactRevision: 3, artifactVersion: 1,
+    expectedWorkRevision: 6, expectedArtifactRevision: 4, artifactVersion: 1,
     projectId: 'project-alpha', targetType: 'requirement',
     idempotencyKey: 'host-artifact-promotion-run-01', rationale: 'Promote the reviewed requirement',
     payload: { expectedRevision: 0, moduleId: 'orders', title: 'Order payment flow', description: 'As a user, pay for an order.', acceptanceCriteria: ['Payment is recorded'] },
