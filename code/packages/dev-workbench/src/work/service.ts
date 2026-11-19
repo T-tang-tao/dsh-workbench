@@ -548,6 +548,7 @@ export class WorkService {
         throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_RETRY_KEY_REQUIRED', 'A previous promotion attempt exists; retry it with the original idempotency key')
       }
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+      if (['completed', 'canceled'].includes(current.status)) throw new WorkServiceError('WORK_ARTIFACT_WORK_TERMINAL', 'Cannot start a Project Asset promotion for a completed or canceled Work')
       const artifact = current.artifacts.find(item => item.artifactId === request.artifactId)
       if (!artifact) throw new WorkServiceError('WORK_ARTIFACT_NOT_FOUND', 'Artifact not found')
       if (artifact.revision !== request.expectedArtifactRevision || artifact.status !== 'accepted' || artifact.latestVersion !== request.artifactVersion) {
