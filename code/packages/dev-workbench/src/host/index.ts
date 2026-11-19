@@ -1190,7 +1190,8 @@ export class TestWorkbench extends TypertRemoteService {
         if (!currentWorkspace.projects.some(project => project.id === request.projectId)) throw new Error('Promotion Project access was revoked before the write')
         const currentWork = await this.workService!.get(request.workId)
         const currentArtifact = await this.workService!.getArtifact(request.workId, request.artifactId)
-        if (!currentWork?.projectLinks.some(link => link.projectId === request.projectId)) throw new Error('Promotion Project was unlinked from the Work before the write')
+        if (!currentWork || ['completed', 'canceled'].includes(currentWork.status)) throw new Error('Work became terminal before Project Asset promotion')
+        if (!currentWork.projectLinks.some(link => link.projectId === request.projectId)) throw new Error('Promotion Project was unlinked from the Work before the write')
         if (!currentArtifact || currentArtifact.status !== 'accepted' || currentArtifact.revision !== promotion.artifactRevision || currentArtifact.latestVersion !== request.artifactVersion) {
           throw new Error('Accepted Artifact version changed before Project Asset promotion')
         }
