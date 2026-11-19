@@ -678,7 +678,7 @@ export class WorkService {
       const promotion = current.artifactPromotions.find(item => item.promotionId === request.promotionId)
       if (!promotion) throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_NOT_FOUND', 'Artifact Promotion not found')
       if (promotion.status === 'succeeded') {
-        if (request.status !== 'succeeded' || promotion.targetAssetId !== request.targetAssetId || promotion.targetRevision !== request.targetRevision) {
+        if (request.status !== 'succeeded' || promotion.targetAssetId !== request.targetAssetId || promotion.targetRevision !== request.targetRevision || promotion.targetVersionId !== request.targetVersionId) {
           throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_IMMUTABLE', 'A completed Artifact promotion cannot be changed')
         }
         return promotion
@@ -706,7 +706,7 @@ export class WorkService {
         const currentPromotion = stored.artifactPromotions.find(item => item.promotionId === request.promotionId)
         if (!currentPromotion) throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_NOT_FOUND', 'Artifact Promotion not found')
         if (currentPromotion.status === 'succeeded') {
-          if (request.status === 'succeeded' && currentPromotion.targetAssetId === request.targetAssetId && currentPromotion.targetRevision === request.targetRevision) {
+          if (request.status === 'succeeded' && currentPromotion.targetAssetId === request.targetAssetId && currentPromotion.targetRevision === request.targetRevision && currentPromotion.targetVersionId === request.targetVersionId) {
             replayed = currentPromotion
             return stored
           }
