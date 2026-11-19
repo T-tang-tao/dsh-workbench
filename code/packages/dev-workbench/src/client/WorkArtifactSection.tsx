@@ -115,7 +115,8 @@ export function WorkArtifactSection({ api, work, onWorkUpdated }: {
         idempotencyKey: idempotencyKey('review-start:' + decision.decisionId),
       }))
       idempotencyKeys.current.delete('review-start:' + decision.decisionId)
-      await refreshWork()
+      try { await refreshWork() }
+      catch (cause) { setActionError('评审已开始，但 Work 状态刷新失败；请刷新详情。' + errorText(cause)) }
     } catch (cause) { setActionError(errorText(cause)) }
     finally { setBusy(false) }
   }
@@ -124,6 +125,7 @@ export function WorkArtifactSection({ api, work, onWorkUpdated }: {
     event.preventDefault()
     if (!dialog || !reason.trim() || busy) return
     setBusy(true); setActionError('')
+    let committed = false
     try {
       if (dialog.kind === 'submit') {
         await value(api.submitWorkArtifact({
@@ -141,9 +143,13 @@ export function WorkArtifactSection({ api, work, onWorkUpdated }: {
       }
       idempotencyKeys.current.delete(dialog.kind === 'submit' ? 'submit:' + dialog.artifact.artifactId + ':' + dialog.artifact.latestVersion : 'resolve:' + dialog.decision.decisionId + ':' + dialog.outcome)
       setDialog(undefined); setReason('')
-      await refreshWork()
+      committed = true
     } catch (cause) { setActionError(errorText(cause)) }
-    finally { setBusy(false) }
+    if (committed) {
+      try { await refreshWork() }
+      catch (cause) { setActionError('操作已提交，但 Work 状态刷新失败；请刷新详情。' + errorText(cause)) }
+    }
+    setBusy(false)
   }
 
   return <section className="twb-work-artifacts">
