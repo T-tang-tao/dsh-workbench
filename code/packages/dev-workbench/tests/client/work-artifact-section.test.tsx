@@ -127,7 +127,7 @@ const render = (value: Work) => renderToStaticMarkup(React.createElement(WorkArt
 describe('Work Artifact version and promotion UI', () => {
   it('shows immutable versions, source references, review decisions and formal asset identity', () => {
     const html = render(work())
-    for (const label of ['成果与正式资产', '不可变版本', '项目资产', 'req-v1', '评审决策', '评审通过', '正式资产晋升', '已晋升', 'REQ-ORDER-001', 'RV-ORDER-001-0001']) {
+    for (const label of ['成果与正式资产', '不可变版本', '项目资产', 'req-v1', '评审决策', '已批准', '正式资产晋升', '已晋升', 'REQ-ORDER-001', 'RV-ORDER-001-0001']) {
       expect(html).toContain(label)
     }
     expect(html).toContain('SHA256')
