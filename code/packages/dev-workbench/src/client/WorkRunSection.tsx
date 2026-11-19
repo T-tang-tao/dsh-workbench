@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, ChevronDown, ChevronRight, ExternalLink, RefreshCw, XCircle } from 'lucide-react'
 import type { LogView, Run, RunStatus, Work } from '../shared/api.js'
-import { errorText, value, type WorkbenchRemote } from './api.js'
+import { errorText, listWorkRunRows, value, type WorkbenchRemote } from './api.js'
 import { Badge, Empty, Loading, formatTime, type Tone } from './ui.js'
 
 const statusLabels: Record<RunStatus, string> = {
@@ -68,7 +68,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
     else if (!hasSnapshot.current) setLoading(true)
     setLoadError('')
     try {
-      const result = await value(api.listWorkRuns(work.workId))
+      const result = await value(listWorkRunRows(api, work.workId))
       setRuns(result)
       hasSnapshot.current = true
       setExpandedRunIds(current => current.length ? current : result[0] ? [result[0].runId] : [])

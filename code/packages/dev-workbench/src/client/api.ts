@@ -136,6 +136,15 @@ export interface WorkbenchRemote {
   document(projectId: string, path: string): Promise<RemoteResult<DocumentContent>>
   tasks(): Promise<RemoteResult<TaskView[]>>
 }
+// Typert Remote validates positional arity, so omitted optional filters must be passed explicitly.
+export function listWorkArtifactRows(api: WorkbenchRemote, workId: string) {
+  return api.listWorkArtifacts(workId, undefined, undefined)
+}
+
+export function listWorkRunRows(api: WorkbenchRemote, workId: string) {
+  return api.listWorkRuns(workId, undefined)
+}
+
 export async function value<T>(request: Promise<RemoteResult<T>>): Promise<T> {
   const result = await request
   if (!result.ok) throw new Error(result.error.message)
