@@ -1249,8 +1249,12 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
   async function createSubmittedArtifact() {
     const { service } = setup()
     const created = await service.create(input())
+    const linked = await service.linkProject({
+      workId: created.work.workId, projectId: 'project-alpha',
+      relationType: 'context', isPrimary: false, expectedWorkRevision: created.work.revision,
+    })
     const artifact = await service.createArtifact({
-      workId: created.work.workId, expectedWorkRevision: created.work.revision,
+      workId: created.work.workId, expectedWorkRevision: linked.revision,
       idempotencyKey: 'artifact-review-create-01',
       type: 'document', title: 'Approved requirement brief',
       locator: 'work://artifacts/requirement-brief-v1.md', checksum: 'a'.repeat(64),
