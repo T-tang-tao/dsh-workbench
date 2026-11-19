@@ -554,6 +554,10 @@ export class WorkService {
       if (artifact.revision !== request.expectedArtifactRevision || artifact.status !== 'accepted' || artifact.latestVersion !== request.artifactVersion) {
         throw new WorkServiceError('WORK_ARTIFACT_NOT_ACCEPTED', 'Only the current accepted Artifact version can be promoted')
       }
+      const compatibleTypes = { requirement: 'document', proposal: 'analysis', defect: 'test_report' } as const
+      if (artifact.type !== compatibleTypes[request.targetType]) {
+        throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_TYPE_UNSUPPORTED', 'Artifact type ' + artifact.type + ' cannot be promoted to ' + request.targetType)
+      }
       const reviewDecision = current.artifactDecisions.find(item =>
         item.artifactId === artifact.artifactId && item.artifactVersion === request.artifactVersion
         && item.decisionType === 'artifact_review' && item.status === 'approved'
