@@ -1057,6 +1057,46 @@ export const workSchema = z.object({
     artifactIds.add(artifact.artifactId)
     artifactKeys.add(artifact.idempotencyKey)
   }
+  const decisionIds = new Set<string>()
+  const decisionKeys = new Set<string>()
+  for (const [index, decision] of work.artifactDecisions.entries()) {
+    const artifact = work.artifacts.find(item => item.artifactId === decision.artifactId)
+    if (decision.workId !== work.workId || !artifact) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'artifactId'], message: 'Artifact Decision must reference an Artifact in the same Work' })
+      continue
+    }
+    if (decisionIds.has(decision.decisionId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'decisionId'], message: 'Duplicate Artifact Decision ID' })
+    if (decisionKeys.has(decision.idempotencyKey)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'idempotencyKey'], message: 'Artifact Decision idempotency keys must be unique within Work' })
+    if (decision.artifactVersion > artifact.versions.length || decision.artifactRevision > artifact.revision) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'artifactVersion'], message: 'Artifact Decision cannot reference a future Artifact version or revision' })
+    }
+    if (decision.resolvedArtifactRevision && decision.resolvedArtifactRevision > artifact.revision) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'resolvedArtifactRevision'], message: 'Resolved Artifact revision cannot exceed the current Artifact revision' })
+    }
+    if (decision.targetProjectId && !projectIds.has(decision.targetProjectId)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'targetProjectId'], message: 'Artifact Decision target Project must be linked to the Work' })
+    }
+    decisionIds.add(decision.decisionId)
+    decisionKeys.add(decision.idempotencyKey)
+  }
+  const promotionIds = new Set<string>()
+  const promotionKeys = new Set<string>()
+  for (const [index, promotion] of work.artifactPromotions.entries()) {
+    const decision = work.artifactDecisions.find(item => item.decisionId === promotion.decisionId)
+    if (promotion.workId !== work.workId || !decision || decision.decisionType !== 'asset_promotion' || decision.status !== 'approved') {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactPromotions', index, 'decisionId'], message: 'Artifact Promotion must reference an approved asset-promotion Decision in the same Work' })
+    }
+    if (decision && (decision.artifactId !== promotion.artifactId || decision.artifactVersion !== promotion.artifactVersion || decision.targetProjectId !== promotion.projectId || decision.targetType !== promotion.targetType)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactPromotions', index, 'decisionId'], message: 'Artifact Promotion scope must match its approved Decision' })
+    }
+    if (!artifactIds.has(promotion.artifactId) || !projectIds.has(promotion.projectId)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactPromotions', index, 'artifactId'], message: 'Artifact Promotion must reference a Work Artifact and linked Project' })
+    }
+    if (promotionIds.has(promotion.promotionId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactPromotions', index, 'promotionId'], message: 'Duplicate Artifact Promotion ID' })
+    if (promotionKeys.has(promotion.idempotencyKey)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactPromotions', index, 'idempotencyKey'], message: 'Artifact Promotion idempotency keys must be unique within Work' })
+    promotionIds.add(promotion.promotionId)
+    promotionKeys.add(promotion.idempotencyKey)
+  }
 })
 
 // Idempotency metadata is stored with the Work row so a create is one durable write.
