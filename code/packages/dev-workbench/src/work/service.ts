@@ -544,7 +544,8 @@ export class WorkService {
         item.artifactId === request.artifactId && item.artifactVersion === request.artifactVersion
         && item.projectId === request.projectId && item.targetType === request.targetType)
       if (priorPromotion) {
-        if (priorPromotion.status === 'succeeded') return priorPromotion
+        if (priorPromotion.status === 'succeeded' && priorPromotion.requestHash === request.requestHash) return priorPromotion
+        if (priorPromotion.status === 'succeeded') throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_ALREADY_COMPLETED', 'This Artifact version was already promoted with a different payload; create a successor Artifact for a new promotion')
         throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_RETRY_KEY_REQUIRED', 'A previous promotion attempt exists; retry it with the original idempotency key')
       }
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
