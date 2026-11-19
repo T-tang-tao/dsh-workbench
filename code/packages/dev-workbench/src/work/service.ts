@@ -627,7 +627,13 @@ export class WorkService {
       if (!reviewDecision) throw new WorkServiceError('WORK_ARTIFACT_REVIEW_REQUIRED', 'Artifact promotion requires an approved review Decision for this exact version')
       if (artifact.supersedesArtifactId) {
         const previous = current.artifacts.find(item => item.artifactId === artifact.supersedesArtifactId)
-        if (!previous || !['accepted', 'rejected'].includes(previous.status)) {
+        const alreadyPromotedSuccessor = current.artifactPromotions.some(item => item.artifactId === artifact.artifactId && item.status === 'succeeded')
+        const competingSuccessor = current.artifactPromotions.find(item => {
+          const candidate = current.artifacts.find(candidateArtifact => candidateArtifact.artifactId === item.artifactId)
+          return candidate?.supersedesArtifactId === artifact.supersedesArtifactId && candidate.artifactId !== artifact.artifactId
+        })
+        if (competingSuccessor) throw new WorkServiceError('WORK_ARTIFACT_SUPERSESSION_IN_PROGRESS', 'Another successor Artifact already has a promotion attempt for this source Artifact')
+        if (!previous || (!['accepted', 'rejected'].includes(previous.status) && !(previous.status === 'superseded' && alreadyPromotedSuccessor))) {
           throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_STATUS', 'A promoted successor can only supersede an accepted or rejected Artifact')
         }
       }
@@ -694,7 +700,15 @@ export class WorkService {
       const supersededArtifact = request.status === 'succeeded' && promotedArtifact?.supersedesArtifactId
         ? current.artifacts.find(item => item.artifactId === promotedArtifact.supersedesArtifactId)
         : undefined
-      if (request.status === 'succeeded' && promotedArtifact?.supersedesArtifactId && (!supersededArtifact || !['accepted', 'rejected'].includes(supersededArtifact.status))) {
+      const alreadyPromotedSuccessor = current.artifactPromotions.some(item => item.artifactId === promotion.artifactId && item.status === 'succeeded')
+      const competingSuccessor = request.status === 'succeeded' && promotedArtifact?.supersedesArtifactId
+        ? current.artifactPromotions.find(item => {
+            const candidate = current.artifacts.find(candidateArtifact => candidateArtifact.artifactId === item.artifactId)
+            return candidate?.supersedesArtifactId === promotedArtifact.supersedesArtifactId && candidate.artifactId !== promotedArtifact.artifactId
+          })
+        : undefined
+      if (competingSuccessor) throw new WorkServiceError('WORK_ARTIFACT_SUPERSESSION_IN_PROGRESS', 'Another successor Artifact already has a promotion attempt for this source Artifact')
+      if (request.status === 'succeeded' && promotedArtifact?.supersedesArtifactId && (!supersededArtifact || (!['accepted', 'rejected'].includes(supersededArtifact.status) && !(supersededArtifact.status === 'superseded' && alreadyPromotedSuccessor)))) {
         throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_STATUS', 'The previous Artifact can no longer be superseded')
       }
       const nextPromotion = artifactPromotionSchema.parse({
@@ -723,10 +737,18 @@ export class WorkService {
         const storedPrevious = request.status === 'succeeded' && storedPromotedArtifact?.supersedesArtifactId
           ? stored.artifacts.find(item => item.artifactId === storedPromotedArtifact.supersedesArtifactId)
           : undefined
-        if (request.status === 'succeeded' && storedPromotedArtifact?.supersedesArtifactId && (!storedPrevious || !['accepted', 'rejected'].includes(storedPrevious.status))) {
+        const storedSameSuccessorPromoted = stored.artifactPromotions.some(item => item.artifactId === currentPromotion.artifactId && item.status === 'succeeded')
+        const storedCompetingSuccessor = request.status === 'succeeded' && storedPromotedArtifact?.supersedesArtifactId
+          ? stored.artifactPromotions.find(item => {
+              const candidate = stored.artifacts.find(candidateArtifact => candidateArtifact.artifactId === item.artifactId)
+              return candidate?.supersedesArtifactId === storedPromotedArtifact.supersedesArtifactId && candidate.artifactId !== storedPromotedArtifact.artifactId
+            })
+          : undefined
+        if (storedCompetingSuccessor) throw new WorkServiceError('WORK_ARTIFACT_SUPERSESSION_IN_PROGRESS', 'Another successor Artifact already has a promotion attempt for this source Artifact')
+        if (request.status === 'succeeded' && storedPromotedArtifact?.supersedesArtifactId && (!storedPrevious || (!['accepted', 'rejected'].includes(storedPrevious.status) && !(storedPrevious.status === 'superseded' && storedSameSuccessorPromoted)))) {
           throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_STATUS', 'The previous Artifact changed before supersession was recorded')
         }
-        const nextArtifacts = storedPrevious ? stored.artifacts.map(item => item.artifactId === storedPrevious.artifactId
+        const nextArtifacts = storedPrevious && storedPrevious.status !== 'superseded' ? stored.artifacts.map(item => item.artifactId === storedPrevious.artifactId
           ? artifactSchema.parse({
               ...item, status: 'superseded',
               versions: item.versions.map(version => version.version === item.latestVersion ? { ...version, status: 'superseded' } : version),
