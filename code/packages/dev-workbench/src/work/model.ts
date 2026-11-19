@@ -802,6 +802,131 @@ export type Artifact = z.infer<typeof artifactSchema>
 export type ArtifactCreateRequest = z.input<typeof artifactCreateSchema>
 export type ArtifactVersionAppendRequest = z.input<typeof artifactVersionAppendSchema>
 
+export const artifactDecisionTypeSchema = z.enum(['artifact_review', 'asset_promotion'])
+export const artifactDecisionStatusSchema = z.enum(['pending', 'approved', 'rejected', 'withdrawn'])
+export const artifactPromotionTargetSchema = z.enum(['requirement', 'proposal', 'defect'])
+export const artifactPromotionStatusSchema = z.enum(['pending', 'succeeded', 'failed'])
+
+export const artifactDecisionSchema = z.object({
+  decisionId: z.string().uuid(),
+  workId: z.string().uuid(),
+  artifactId: z.string().uuid(),
+  artifactRevision: z.number().int().positive(),
+  artifactVersion: z.number().int().positive(),
+  decisionType: artifactDecisionTypeSchema,
+  status: artifactDecisionStatusSchema,
+  requestedBy: z.string().trim().min(1).max(256),
+  decidedBy: z.string().trim().min(1).max(256).optional(),
+  rationale: z.string().trim().min(1).max(2000),
+  resolutionReason: z.string().trim().min(1).max(2000).optional(),
+  policyRevision: z.number().int().positive().default(1),
+  targetProjectId: z.string().trim().min(1).max(256).optional(),
+  targetType: artifactPromotionTargetSchema.optional(),
+  idempotencyKey: z.string().trim().min(8).max(200),
+  idempotencyPayloadHash: z.string().length(64),
+  resolutionIdempotencyKey: z.string().trim().min(8).max(200).optional(),
+  resolutionPayloadHash: z.string().length(64).optional(),
+  resolvedArtifactRevision: z.number().int().positive().optional(),
+  createdAt: z.string().min(1),
+  decidedAt: z.string().min(1).optional(),
+}).strict().superRefine((decision, context) => {
+  if (decision.status === 'pending' && decision.decisionType !== 'artifact_review') {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['status'], message: 'Asset promotion decisions must be explicitly approved at creation' })
+  }
+  if (decision.decisionType === 'asset_promotion' && (!decision.targetProjectId || !decision.targetType)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['targetType'], message: 'Asset promotion decisions require a target Project and asset type' })
+  }
+  if (['approved', 'rejected'].includes(decision.status) && (!decision.decidedBy || !decision.decidedAt || !decision.resolvedArtifactRevision)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['decidedAt'], message: 'Resolved Artifact decisions require actor, time and resolved Artifact revision' })
+  }
+  if (!!decision.resolutionIdempotencyKey !== !!decision.resolutionPayloadHash) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['resolutionPayloadHash'], message: 'Decision resolution idempotency key and hash must be provided together' })
+  }
+})
+
+export const artifactPromotionSchema = z.object({
+  promotionId: z.string().uuid(),
+  decisionId: z.string().uuid(),
+  workId: z.string().uuid(),
+  artifactId: z.string().uuid(),
+  artifactVersion: z.number().int().positive(),
+  artifactRevision: z.number().int().positive(),
+  projectId: z.string().trim().min(1).max(256),
+  targetType: artifactPromotionTargetSchema,
+  status: artifactPromotionStatusSchema,
+  idempotencyKey: z.string().trim().min(8).max(200),
+  requestHash: z.string().length(64),
+  targetAssetId: z.string().trim().min(1).max(512).optional(),
+  targetRevision: z.number().int().nonnegative().optional(),
+  targetVersionId: z.string().trim().min(1).max(512).optional(),
+  errorCode: z.string().trim().min(1).max(128).optional(),
+  errorMessage: z.string().trim().min(1).max(2000).optional(),
+  createdBy: z.string().trim().min(1).max(256),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+  revision: z.number().int().positive(),
+}).strict().superRefine((promotion, context) => {
+  if (promotion.status === 'succeeded' && (!promotion.targetAssetId || promotion.targetRevision === undefined)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['targetAssetId'], message: 'Successful promotions require target asset identity and revision' })
+  }
+  if (promotion.status === 'failed' && (!promotion.errorCode || !promotion.errorMessage)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['errorCode'], message: 'Failed promotions require an error code and message' })
+  }
+})
+
+export const artifactSubmitSchema = z.object({
+  workId: z.string().uuid(),
+  artifactId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  expectedArtifactRevision: z.number().int().positive(),
+  artifactVersion: z.number().int().positive(),
+  idempotencyKey: z.string().trim().min(8).max(200),
+  rationale: z.string().trim().min(1).max(2000),
+}).strict()
+
+export const artifactDecisionResolveSchema = z.object({
+  workId: z.string().uuid(),
+  decisionId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  expectedArtifactRevision: z.number().int().positive(),
+  decision: z.enum(['approved', 'rejected']),
+  reason: z.string().trim().min(1).max(2000),
+  idempotencyKey: z.string().trim().min(8).max(200),
+}).strict()
+
+export const artifactPromotionPrepareSchema = z.object({
+  workId: z.string().uuid(),
+  artifactId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  expectedArtifactRevision: z.number().int().positive(),
+  artifactVersion: z.number().int().positive(),
+  projectId: z.string().trim().min(1).max(256),
+  targetType: artifactPromotionTargetSchema,
+  idempotencyKey: z.string().trim().min(8).max(200),
+  requestHash: z.string().length(64),
+  rationale: z.string().trim().min(1).max(2000),
+}).strict()
+
+export const artifactPromotionCompleteSchema = z.object({
+  workId: z.string().uuid(),
+  promotionId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  expectedPromotionRevision: z.number().int().positive(),
+  status: z.enum(['succeeded', 'failed']),
+  targetAssetId: z.string().trim().min(1).max(512).optional(),
+  targetRevision: z.number().int().nonnegative().optional(),
+  targetVersionId: z.string().trim().min(1).max(512).optional(),
+  errorCode: z.string().trim().min(1).max(128).optional(),
+  errorMessage: z.string().trim().min(1).max(2000).optional(),
+}).strict()
+
+export type ArtifactDecision = z.infer<typeof artifactDecisionSchema>
+export type ArtifactPromotion = z.infer<typeof artifactPromotionSchema>
+export type ArtifactSubmitRequest = z.input<typeof artifactSubmitSchema>
+export type ArtifactDecisionResolveRequest = z.input<typeof artifactDecisionResolveSchema>
+export type ArtifactPromotionPrepareRequest = z.input<typeof artifactPromotionPrepareSchema>
+export type ArtifactPromotionCompleteRequest = z.input<typeof artifactPromotionCompleteSchema>
+
 export const workSchema = z.object({
   workId: z.string().uuid(),
   title: z.string().min(1).max(200),
@@ -818,6 +943,8 @@ export const workSchema = z.object({
   runs: z.array(runSchema).default([]),
   /** Artifact metadata and immutable version references are owned by the Work aggregate; payload bodies remain external. */
   artifacts: z.array(artifactSchema).max(500).default([]),
+  artifactDecisions: z.array(artifactDecisionSchema).max(1000).default([]),
+  artifactPromotions: z.array(artifactPromotionSchema).max(500).default([]),
   activePlanId: z.string().optional(),
   createdBy: z.string().min(1).max(256),
   createdAt: z.string(),
