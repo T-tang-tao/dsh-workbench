@@ -1371,7 +1371,7 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
       ...request, expectedWorkRevision: current!.revision, expectedArtifactRevision: accepted!.revision,
     }, 'reviewer')).resolves.toMatchObject({ status: 'succeeded', promotionId: pending.promotionId })
     await expect(service.prepareArtifactPromotion({
-      ...request, idempotencyKey: 'artifact-promotion-duplicate-02', requestHash: 'd'.repeat(64),
+      ...request, idempotencyKey: 'artifact-promotion-duplicate-02', requestHash: 'c'.repeat(64),
       expectedWorkRevision: current!.revision, expectedArtifactRevision: accepted!.revision,
     }, 'reviewer')).resolves.toMatchObject({ status: 'succeeded', promotionId: pending.promotionId })
   })
