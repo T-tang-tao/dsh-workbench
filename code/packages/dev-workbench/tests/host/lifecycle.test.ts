@@ -7,7 +7,7 @@ it('waits for query process cleanup before the Host disposer closes its domain',
   let finish!:()=>void;let release!:()=>void;let spawned=false;let closed=false;let aborted=false
   const done=new Promise<{exitCode:number;signal:null}>(resolve=>{finish=()=>resolve({exitCode:0,signal:null})})
   const cleanup=new Promise<boolean>(resolve=>{release=()=>resolve(true)})
-  const target={
+  const target=Object.assign(Object.create(TestWorkbench.prototype),{
     closing:false,queries:new Set<AbortController>(),queryCompletions:new Set<Promise<void>>(),
     initialization:Promise.resolve(),ready:async()=>{},manager:{close:vi.fn(async()=>{}),start:vi.fn()},domain:{close:vi.fn(async()=>{closed=true})},
     snapshot:()=>({workspaceRoot:'C:/workspace',pythonExecutable:'python',runtimeRoot:'C:/runtime'}),
@@ -15,8 +15,7 @@ it('waits for query process cleanup before the Host disposer closes its domain',
     ctx:{subprocess:{resolveExecutable:async()=>'C:/Python/python.exe',spawn:(spec:{signal:AbortSignal})=>{
       spawned=true;spec.signal.addEventListener('abort',()=>{aborted=true;finish()})
       return {done,terminate:()=>{},waitForExit:()=>cleanup,collected:{stdout:{readFrom:()=>({text:'{}',lossy:false})},stderr:{readFrom:()=>({text:''})}}}
-    }}}
-  }
+    }}}})
   const methods=TestWorkbench.prototype as unknown as {query:(this:typeof target,action:string,args:string[],signal:AbortSignal)=>Promise<unknown>;close:(this:typeof target)=>Promise<void>;start:(this:typeof target,request:RunRequest)=>Promise<unknown>}
   const query=methods.query.call(target,'workspace',[],new AbortController().signal)
   await vi.waitFor(()=>expect(spawned).toBe(true))

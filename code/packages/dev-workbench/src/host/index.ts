@@ -916,6 +916,10 @@ export class TestWorkbench extends TypertRemoteService {
       ...(!current.startedAt && projection.startedAt ? { startedAt: projection.startedAt } : {}),
       ...(projection.exitCode !== undefined && projection.exitCode !== current.exitCode ? { exitCode: projection.exitCode } : {}),
       ...(projection.errorSummary && projection.errorSummary !== current.errorSummary ? { errorSummary: projection.errorSummary } : {}),
+      ...(projection.effectivePass === false && current.effectivePass === undefined && (
+        ['failed', 'timed_out', 'canceled', 'interrupted', 'rejected'].includes(projection.targetStatus ?? '')
+        || projection.metrics.taskStatus === 'cleanup-failed'
+      ) ? { effectivePass: false } : {}),
       ...(JSON.stringify(metrics) !== JSON.stringify(current.metrics) ? { metrics } : {}),
     }
     const target = projection.targetStatus
@@ -1032,10 +1036,13 @@ export class TestWorkbench extends TypertRemoteService {
           const stopped = await this.manager!.stop(task.taskId)
           return await this.syncWorkbenchRun(afterDispatch, stopped)
         }
-        return await this.syncWorkbenchRun(created.run, task, await this.pythonRunForTask(task))
+        return await this.syncWorkbenchRun(contextualRun, task, await this.pythonRunForTask(task))
       } catch (error) {
         const recovered = this.manager!.taskForWorkRun(created.run.runId)
-        if (recovered) return await this.syncWorkbenchRun(created.run, recovered)
+        if (recovered) {
+          const latestRun = await this.workService!.getRun(input.workId, created.run.runId)
+          return await this.syncWorkbenchRun(latestRun ?? created.run, recovered)
+        }
         const current = await this.workService!.getRun(input.workId, created.run.runId)
         const latestWork = await this.workService!.get(input.workId)
         if (current && latestWork && current.status === 'queued') {

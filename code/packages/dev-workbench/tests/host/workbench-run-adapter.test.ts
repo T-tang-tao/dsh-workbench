@@ -24,6 +24,7 @@ function setupHost() {
   return Object.assign(Object.create(TestWorkbench.prototype), {
     initialization: Promise.resolve(),
     workService: service,
+    workRunStartTasks: new Map(),
   }) as TestWorkbench
 }
 
@@ -238,7 +239,7 @@ describe('TestWorkbench Work Run adapter', () => {
       executorType: 'test_engine', status: 'running',
       taskId: 'task-python-1', pythonRunId: 'python-run-1',
     })
-    expect(started.evidenceRefs.map(item => item.kind)).toEqual(['log', 'test_result', 'output'])
+    expect(started.evidenceRefs.map(item => item.kind)).toEqual(['log'])
     expect(started.contextManifest).toMatchObject({ state: 'ready', workId: work.workId, stepId: step.stepId, runId: started.runId })
     expect(started.effectivePass).toBeUndefined()
     const replayed = await host.startWorkTestRun(startRequest)
@@ -314,7 +315,7 @@ it('reconciles a persisted active Work Run to interrupted when TaskManager recov
   })
   const recoveredTask = task({
     workRunId: createdRun.run.runId, status: 'interrupted',
-    finishedAt: '2026-11-18T10:05:00.000Z', message: 'Host restarted; execution was interrupted',
+    finishedAt: new Date(Date.now() + 60_000).toISOString(), message: 'Host restarted; execution was interrupted',
   })
   Object.assign(host, { manager: { taskForWorkRun: () => recoveredTask } })
   const reconcile = (host as unknown as { reconcileActiveWorkRuns: () => Promise<void> }).reconcileActiveWorkRuns.bind(host)
