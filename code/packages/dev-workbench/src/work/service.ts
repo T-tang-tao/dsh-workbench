@@ -546,7 +546,7 @@ export class WorkService {
         decisionType: 'asset_promotion', status: 'approved', requestedBy: decidedBy, decidedBy,
         rationale: request.rationale, resolutionReason: request.rationale, policyRevision: 1,
         targetProjectId: request.projectId, targetType: request.targetType,
-        idempotencyKey: 'decision:' + request.idempotencyKey, idempotencyPayloadHash: request.requestHash,
+        idempotencyKey: 'decision:' + hash(request.idempotencyKey).slice(0, 48), idempotencyPayloadHash: request.requestHash,
         decidedAt: at, resolvedArtifactRevision: artifact.revision, createdAt: at,
       })
       const promotion = artifactPromotionSchema.parse({
@@ -601,8 +601,7 @@ export class WorkService {
         ...(request.targetAssetId ? { targetAssetId: request.targetAssetId } : {}),
         ...(request.targetRevision !== undefined ? { targetRevision: request.targetRevision } : {}),
         ...(request.targetVersionId ? { targetVersionId: request.targetVersionId } : {}),
-        ...(request.errorCode ? { errorCode: request.errorCode } : {}),
-        ...(request.errorMessage ? { errorMessage: request.errorMessage } : {}),
+        ...(request.status === 'failed' ? { errorCode: request.errorCode!, errorMessage: request.errorMessage! } : { errorCode: undefined, errorMessage: undefined }),
         updatedAt: at, revision: promotion.revision + 1,
       })
       let replayed: ArtifactPromotion | undefined
