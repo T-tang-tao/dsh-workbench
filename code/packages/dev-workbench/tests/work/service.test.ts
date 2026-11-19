@@ -1416,6 +1416,11 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
       status: 'succeeded', targetAssetId: 'REQ-2026-001',
       targetRevision: 1, targetVersionId: 'REQ-VER-001', revision: 3,
     })
+    current = await service.get(workId)
+    const unlinked = await service.unlinkProject({ workId, projectId: 'project-alpha', expectedWorkRevision: current!.revision })
+    expect(unlinked.projectLinks).toEqual([])
+    expect(unlinked.artifactDecisions.some(item => item.decisionType === 'asset_promotion')).toBe(true)
+    expect(unlinked.artifactPromotions).toHaveLength(1)
     await expect(service.prepareArtifactPromotion({
       ...request, expectedWorkRevision: current!.revision, expectedArtifactRevision: accepted!.revision,
     }, 'reviewer')).resolves.toMatchObject({ status: 'succeeded', promotionId: pending.promotionId })
