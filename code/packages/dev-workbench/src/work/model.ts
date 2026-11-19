@@ -926,7 +926,12 @@ const artifactPromotionRequirementPayloadSchema = z.object({
     addAcceptanceCriteria: z.array(z.string().trim().min(1).max(2000)).max(100).optional(),
     removeAcceptanceCriteria: z.array(z.string().trim().min(1)).max(100).optional(),
   }).strict().optional(),
-}).strict()
+}).strict().superRefine((payload, context) => {
+  if (payload.requirementId && !payload.changes) context.addIssue({ code: z.ZodIssueCode.custom, path: ['changes'], message: 'Updating a requirement requires explicit version changes' })
+  if (!payload.requirementId && payload.changes) context.addIssue({ code: z.ZodIssueCode.custom, path: ['requirementId'], message: 'Requirement changes require an existing requirementId' })
+  if (!payload.requirementId && payload.expectedRevision !== 0) context.addIssue({ code: z.ZodIssueCode.custom, path: ['expectedRevision'], message: 'Creating a requirement draft must start at revision 0' })
+  if (payload.requirementId && payload.expectedRevision < 1) context.addIssue({ code: z.ZodIssueCode.custom, path: ['expectedRevision'], message: 'Updating a requirement requires a positive expected revision' })
+})
 const artifactPromotionProposalPayloadSchema = z.object({
   title: z.string().trim().min(1).max(256),
   description: z.string().trim().min(1).max(20000),
