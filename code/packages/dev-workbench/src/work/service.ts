@@ -313,6 +313,7 @@ export class WorkService {
         const previous = current.artifacts.find(item => item.artifactId === request.supersedesArtifactId)
         if (!previous) throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_NOT_FOUND', 'Artifact to supersede was not found')
         if (previous.type !== request.type) throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_TYPE', 'A superseding Artifact must retain the previous Artifact type')
+        if (!['accepted', 'rejected'].includes(previous.status)) throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_STATUS', 'A successor can only be created for an accepted or rejected Artifact')
       }
       const at = this.now()
       const supersededSource: ArtifactSourceRef[] = request.supersedesArtifactId ? [{ sourceType: 'artifact', sourceId: request.supersedesArtifactId, sourceRevision: String(current.artifacts.find(item => item.artifactId === request.supersedesArtifactId)!.revision), locator: `work://${request.workId}/artifacts/${request.supersedesArtifactId}` }] : []
