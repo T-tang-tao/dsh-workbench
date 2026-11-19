@@ -1,6 +1,6 @@
 # DSH-Workbench 方向 C · TODO 开发计划目录
 
-> **目录状态：持续维护中**｜当前集成分支：`dev`｜当前阶段：I1–I4 Work / Run 基础能力、P5-001 Project Context Service、P5-002 Context Manifest 已合并到 dev；P5-003 Artifact 元数据与不可变版本已合并；P5-004 Artifact Decision 与正式资产晋升开发中
+> **目录状态：持续维护中**｜当前集成分支：`dev`｜当前阶段：I1–I4 Work / Run 基础能力、P5-001 Project Context Service、P5-002 Context Manifest 已合并到 dev；P5-003 Artifact 元数据与不可变版本已合并；P5-004 Artifact Decision 与正式资产晋升已实现，PR 待审查
 
 本目录是方向 C 重构的产品设计基线和敏捷开发 Backlog。00–10 定义目标与设计，11 维护唯一任务队列和状态，12 记录架构决策，13 提供现状证据，14 仅作可选派单参考。开发按 11 的优先级小步交付；流程约定不得取代产品任务。
 
