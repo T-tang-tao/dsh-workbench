@@ -3,6 +3,7 @@ import { TestWorkbench } from '../../src/host/index.ts'
 import { WorkService } from '../../src/work/service.ts'
 import type { WorkRepositoryPort } from '../../src/work/repository.ts'
 import type { WorkRecord } from '../../src/work/model.ts'
+import type { RequirementVersionCreateDraftRequest, RequirementVersionCreateDraftResult, WorkspaceView } from '../../src/shared/api.ts'
 import { internalRegistry } from '../../src/shared/registry.ts'
 import type { LegacyTicketSnapshot, LegacySuperagentExecutionSnapshot, SuperagentExecutionPort } from '../../src/shared/ports.ts'
 
@@ -295,4 +296,52 @@ it('exposes human Artifact review submission and resolution through Host Remotes
   })
   expect(decided).toMatchObject({ status: 'approved', decidedBy: 'user', resolvedArtifactRevision: 3 })
   expect(await host.getWorkArtifact(created.work.workId, artifact.artifactId)).toMatchObject({ status: 'accepted' })
+})
+
+it('promotes an accepted Artifact through the existing Requirement Version service and records its backlink', async () => {
+  const host = setupHost()
+  let promotedRequest: RequirementVersionCreateDraftRequest | undefined
+  Object.assign(host, {
+    workspace: async () => ({ projects: [{ id: 'project-alpha', name: 'Project Alpha', path: '', projectRoot: '' }] }) as WorkspaceView,
+    requirementVersionCreateDraft: async (request: RequirementVersionCreateDraftRequest): Promise<RequirementVersionCreateDraftResult> => {
+      promotedRequest = request
+      return { ok: true, action: 'create-draft', requirementId: 'REQ-2026-001', requirementVersionId: 'REQ-VER-001', revision: 1 }
+    },
+  })
+  const created = await host.createWork({
+    idempotencyKey: 'host-artifact-promotion-work-01', title: 'Requirement promotion', goal: 'Promote accepted requirement brief',
+  })
+  const linked = await host.linkWorkProject({
+    workId: created.work.workId, projectId: 'project-alpha',
+    relationType: 'context', isPrimary: false, expectedWorkRevision: created.work.revision,
+  })
+  const artifact = await host.createWorkArtifact({
+    workId: created.work.workId, expectedWorkRevision: linked.revision,
+    idempotencyKey: 'host-artifact-promotion-create-01',
+    type: 'document', title: 'Requirement brief',
+    locator: 'work://artifacts/requirement-brief.md', checksum: 'e'.repeat(64),
+  })
+  const submitted = await host.submitWorkArtifact({
+    workId: created.work.workId, artifactId: artifact.artifactId,
+    expectedWorkRevision: 3, expectedArtifactRevision: 1, artifactVersion: 1,
+    idempotencyKey: 'host-artifact-promotion-submit-01', rationale: 'Ready for review',
+  })
+  await host.decideWorkArtifact({
+    workId: created.work.workId, decisionId: submitted.decisionId,
+    expectedWorkRevision: 4, expectedArtifactRevision: 2,
+    decision: 'approved', reason: 'Accepted for promotion',
+    idempotencyKey: 'host-artifact-promotion-approve-01',
+  })
+  const promotion = await host.promoteWorkArtifact({
+    workId: created.work.workId, artifactId: artifact.artifactId,
+    expectedWorkRevision: 5, expectedArtifactRevision: 3, artifactVersion: 1,
+    projectId: 'project-alpha', targetType: 'requirement',
+    idempotencyKey: 'host-artifact-promotion-run-01', rationale: 'Promote the reviewed requirement',
+    payload: { expectedRevision: 0, moduleId: 'orders', title: 'Order payment flow', description: 'As a user, pay for an order.', acceptanceCriteria: ['Payment is recorded'] },
+  })
+  expect(promotedRequest?.source).toContain(`work://${created.work.workId}/artifacts/${artifact.artifactId}/versions/1?decision=`)
+  expect(promotion).toMatchObject({
+    status: 'succeeded', targetType: 'requirement', projectId: 'project-alpha',
+    targetAssetId: 'REQ-2026-001', targetRevision: 1, targetVersionId: 'REQ-VER-001',
+  })
 })
