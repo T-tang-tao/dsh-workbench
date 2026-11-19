@@ -307,10 +307,13 @@ it('exposes human Artifact review submission and resolution through Host Remotes
 it('promotes an accepted Artifact through the existing Requirement Version service and records its backlink', async () => {
   const host = setupHost()
   let promotedRequest: RequirementVersionCreateDraftRequest | undefined
+  let promotionAttempts = 0
   Object.assign(host, {
     workspace: async () => ({ projects: [{ id: 'project-alpha', name: 'Project Alpha', path: '', projectRoot: '' }] }) as unknown as WorkspaceView,
     requirementVersionCreateDraft: async (request: RequirementVersionCreateDraftRequest): Promise<RequirementVersionCreateDraftResult> => {
       promotedRequest = request
+      promotionAttempts += 1
+      if (promotionAttempts === 1) throw new Error('Temporary Project service failure')
       return { ok: true, action: 'create-draft', requirementId: 'REQ-2026-001', requirementVersionId: 'REQ-VER-001', revision: 1 }
     },
   })
@@ -343,13 +346,17 @@ it('promotes an accepted Artifact through the existing Requirement Version servi
     decision: 'approved', reason: 'Accepted for promotion',
     idempotencyKey: 'host-artifact-promotion-approve-01',
   })
-  const promotion = await host.promoteWorkArtifact({
+  const promotionRequest = {
     workId: created.work.workId, artifactId: artifact.artifactId,
     expectedWorkRevision: 6, expectedArtifactRevision: 4, artifactVersion: 1,
-    projectId: 'project-alpha', targetType: 'requirement',
+    projectId: 'project-alpha', targetType: 'requirement' as const,
     idempotencyKey: 'host-artifact-promotion-run-01', rationale: 'Promote the reviewed requirement',
     payload: { expectedRevision: 0, moduleId: 'orders', title: 'Order payment flow', description: 'As a user, pay for an order.', acceptanceCriteria: ['Payment is recorded'] },
-  })
+  }
+  const failed = await host.promoteWorkArtifact(promotionRequest)
+  expect(failed).toMatchObject({ status: 'failed', errorCode: 'PROJECT_ASSET_PROMOTION_FAILED' })
+  const promotion = await host.promoteWorkArtifact(promotionRequest)
+  expect(promotionAttempts).toBe(2)
   expect(promotedRequest?.source).toContain(`work://${created.work.workId}/artifacts/${artifact.artifactId}/versions/1?decision=`)
   expect(promotion).toMatchObject({
     status: 'succeeded', targetType: 'requirement', projectId: 'project-alpha',
