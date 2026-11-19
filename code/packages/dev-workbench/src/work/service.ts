@@ -547,7 +547,7 @@ export class WorkService {
         throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Artifact changed after the review Decision was requested')
       }
       if (decision.decisionType !== 'artifact_review' || decision.status !== 'pending' || artifact.status !== 'under_review' || !decision.reviewStartedAt || artifact.latestVersion !== decision.artifactVersion) {
-        throw new WorkServiceError('WORK_ARTIFACT_DECISION_NOT_PENDING', 'Only a pending review for the current submitted Artifact version can be resolved')
+        throw new WorkServiceError('WORK_ARTIFACT_DECISION_NOT_PENDING', 'Only a pending review for the current under-review Artifact version can be resolved')
       }
       const at = this.now()
       const nextArtifact = artifactSchema.parse({
