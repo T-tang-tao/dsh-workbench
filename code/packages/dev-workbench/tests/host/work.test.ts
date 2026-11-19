@@ -269,3 +269,30 @@ it('exposes idempotent Work Artifact creation and immutable version append throu
     'https://example.com/specification', 'https://example.com/specification-v2',
   ])
 })
+
+it('exposes human Artifact review submission and resolution through Host Remotes', async () => {
+  const host = setupHost()
+  const created = await host.createWork({
+    idempotencyKey: 'host-artifact-review-work-01', title: 'Artifact review Work', goal: 'Review a document Artifact',
+  })
+  const artifact = await host.createWorkArtifact({
+    workId: created.work.workId, expectedWorkRevision: created.work.revision,
+    idempotencyKey: 'host-artifact-review-create-01',
+    type: 'document', title: 'Reviewable document',
+    locator: 'work://artifacts/reviewable-v1.md', checksum: 'd'.repeat(64),
+  })
+  const submitted = await host.submitWorkArtifact({
+    workId: created.work.workId, artifactId: artifact.artifactId,
+    expectedWorkRevision: 2, expectedArtifactRevision: 1, artifactVersion: 1,
+    idempotencyKey: 'host-artifact-review-submit-01', rationale: 'Ready for review',
+  })
+  expect(submitted).toMatchObject({ status: 'pending', decisionType: 'artifact_review', requestedBy: 'user' })
+  const decided = await host.decideWorkArtifact({
+    workId: created.work.workId, decisionId: submitted.decisionId,
+    expectedWorkRevision: 3, expectedArtifactRevision: 2,
+    decision: 'approved', reason: 'Reviewed and accepted',
+    idempotencyKey: 'host-artifact-review-decision-01',
+  })
+  expect(decided).toMatchObject({ status: 'approved', decidedBy: 'user', resolvedArtifactRevision: 3 })
+  expect(await host.getWorkArtifact(created.work.workId, artifact.artifactId)).toMatchObject({ status: 'accepted' })
+})
