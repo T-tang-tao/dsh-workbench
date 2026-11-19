@@ -70,6 +70,12 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
       if (step.expectedArtifacts.length > 0 && acceptedRun.evidenceRefs.filter(item => artifactEvidenceKinds.has(item.kind)).length < step.expectedArtifacts.length) {
         add('WORK_COMPLETION_ARTIFACT_EVIDENCE_REQUIRED', 'Step declares expected artifacts but its accepted Run has no output/report evidence', step.stepId)
       }
+      for (const expected of step.expectedArtifacts) {
+        const acceptedArtifact = (work.artifacts ?? []).some(item =>
+          item.stepId === step.stepId && item.status === 'accepted'
+          && (item.title.toLocaleLowerCase() === expected.toLocaleLowerCase() || item.type === expected))
+        if (!acceptedArtifact) add('WORK_COMPLETION_ARTIFACT_NOT_ACCEPTED', 'Step requires an Artifact with accepted status: ' + expected, step.stepId)
+      }
       if (acceptedRun.executorType === 'agent' && !acceptedRun.evidenceRefs.some(item => agentEvidenceKinds.has(item.kind))) {
         add('WORK_COMPLETION_AGENT_REVIEW_REQUIRED', 'Agent success requires report, eval or review evidence before Step acceptance', step.stepId)
       }
@@ -77,6 +83,12 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
         add('WORK_COMPLETION_EVIDENCE_REQUIRED', 'Accepted Step Run must retain at least one EvidenceRef', step.stepId)
       }
     }
+  }
+  if ((work.artifactDecisions ?? []).some(decision => decision.status === 'pending')) {
+    add('WORK_COMPLETION_ARTIFACT_DECISION_PENDING', 'Work has a pending Artifact review Decision')
+  }
+  if ((work.artifactPromotions ?? []).some(promotion => promotion.status !== 'succeeded')) {
+    add('WORK_COMPLETION_ARTIFACT_PROMOTION_INCOMPLETE', 'A requested Project Asset promotion has not completed successfully')
   }
   if (!['in_progress', 'completed'].includes(work.status)) add('WORK_COMPLETION_STATUS_INVALID', 'Work must be in_progress before it can be completed')
   return workCompletionGateSchema.parse({
