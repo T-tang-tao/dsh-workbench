@@ -45,7 +45,7 @@ import type { ContextCenterPort, RawSuperagent, RawWorkbench, SuperagentExecutio
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
 import { agentRunStartSchema, testRunStartSchema, artifactPromotionRequestSchema, workDomain } from '../work/model.ts'
-import type { Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionResolveRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest, RunContextConfirmRequest } from '../shared/api.ts'
+import type { Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest, RunContextConfirmRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
@@ -1142,6 +1142,15 @@ export class TestWorkbench extends TypertRemoteService {
       await this.ready()
       if (callerSessionId()) throw new Error('Only a human can submit an Artifact for review')
       return await this.workService!.submitArtifact(request, 'user')
+    } catch(error) { throw errorOf(error) }
+  }
+
+  @Remote('startWorkArtifactReview')
+  async startWorkArtifactReview(request: ArtifactDecisionStartReviewRequest): Promise<ArtifactDecision> {
+    try {
+      await this.ready()
+      if (callerSessionId()) throw new Error('Only a human can start Artifact review')
+      return await this.workService!.startArtifactReview(request)
     } catch(error) { throw errorOf(error) }
   }
 
