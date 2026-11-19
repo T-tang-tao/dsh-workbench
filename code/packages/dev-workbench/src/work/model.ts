@@ -803,7 +803,7 @@ export type ArtifactCreateRequest = z.input<typeof artifactCreateSchema>
 export type ArtifactVersionAppendRequest = z.input<typeof artifactVersionAppendSchema>
 
 export const artifactDecisionTypeSchema = z.enum(['artifact_review', 'asset_promotion'])
-export const artifactDecisionStatusSchema = z.enum(['pending', 'approved', 'rejected', 'withdrawn'])
+export const artifactDecisionStatusSchema = z.enum(['pending', 'approved', 'rejected'])
 export const artifactPromotionTargetSchema = z.enum(['requirement', 'proposal', 'defect'])
 export const artifactPromotionStatusSchema = z.enum(['pending', 'succeeded', 'failed'])
 
@@ -1011,7 +1011,14 @@ export const artifactPromotionCompleteSchema = z.object({
   targetVersionId: z.string().trim().min(1).max(512).optional(),
   errorCode: z.string().trim().min(1).max(128).optional(),
   errorMessage: z.string().trim().min(1).max(2000).optional(),
-}).strict()
+}).strict().superRefine((request, context) => {
+  if (request.status === 'succeeded' && (!request.targetAssetId || request.targetRevision === undefined)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['targetAssetId'], message: 'Successful promotion completion requires target asset identity and revision' })
+  }
+  if (request.status === 'failed' && (!request.errorCode || !request.errorMessage)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['errorCode'], message: 'Failed promotion completion requires an error code and message' })
+  }
+})
 
 export type ArtifactDecision = z.infer<typeof artifactDecisionSchema>
 export type ArtifactPromotion = z.infer<typeof artifactPromotionSchema>
