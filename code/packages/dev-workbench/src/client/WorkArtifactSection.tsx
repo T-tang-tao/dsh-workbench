@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Check, Clock3, FileCheck2, History, RefreshCw, ShieldCheck, X } from 'lucide-react'
+import { ArrowUpRight, Check, FileCheck2, History, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import type { Artifact, ArtifactDecision, ArtifactPromotion, Work } from '../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { Badge, Empty, Loading, formatTime, type Tone } from './ui.js'
@@ -99,7 +99,7 @@ export function WorkArtifactSection({ api, work, onWorkUpdated }: {
     const updated = await value(api.getWork(work.workId))
     if (!updated) throw new Error('Work 已不存在，无法刷新成果状态')
     onWorkUpdated(updated)
-    await loadArtifacts(true)
+    setArtifacts(updated.artifacts)
   }
 
   const startReview = async (artifact: Artifact, decision: ArtifactDecision) => {
