@@ -1221,7 +1221,7 @@ export class TestWorkbench extends TypertRemoteService {
           targetAssetId = String(row.defect_id ?? row.id ?? '')
           targetRevision = Number(row.revision ?? 1)
         }
-        if (!targetAssetId || !Number.isFinite(targetRevision)) throw new Error('Project asset service returned an incomplete target identity')
+        if (!targetAssetId || !Number.isFinite(targetRevision) || targetRevision <= 0) throw new Error('Project asset service returned an incomplete target identity')
       } catch(error) { externalError = error }
       const latest = await this.workService!.get(request.workId)
       if (!latest) throw new Error('Work disappeared while recording Artifact promotion')
