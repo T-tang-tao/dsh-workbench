@@ -1191,6 +1191,7 @@ export class TestWorkbench extends TypertRemoteService {
         if (request.targetType === 'requirement') {
           const result = await this.requirementVersionCreateDraft({
             projectId: request.projectId, ...request.payload,
+            ...(request.payload.changes ? { changes: { ...request.payload.changes, source: sourceRef } } : {}),
             source: sourceRef, idempotencyKey: request.idempotencyKey,
           })
           targetAssetId = result.requirementId ?? result.entityId ?? ''
