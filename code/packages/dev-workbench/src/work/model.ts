@@ -987,7 +987,7 @@ export const artifactPromotionCompleteSchema = z.object({
   expectedPromotionRevision: z.number().int().positive(),
   status: z.enum(['succeeded', 'failed']),
   targetAssetId: z.string().trim().min(1).max(512).optional(),
-  targetRevision: z.number().int().nonnegative().optional(),
+  targetRevision: z.number().int().positive().optional(),
   targetVersionId: z.string().trim().min(1).max(512).optional(),
   errorCode: z.string().trim().min(1).max(128).optional(),
   errorMessage: z.string().trim().min(1).max(2000).optional(),
