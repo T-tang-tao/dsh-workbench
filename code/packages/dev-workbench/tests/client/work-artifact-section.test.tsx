@@ -43,10 +43,13 @@ const artifact = (patch: Partial<Artifact> = {}): Artifact => ({
       status: 'under_review',
       versions: [{ ...artifact().versions[0], status: 'under_review' }],
     })
-    const { decidedBy: _decidedBy, decidedAt: _decidedAt, resolutionReason: _resolutionReason, resolutionIdempotencyKey: _resolutionKey, resolutionPayloadHash: _resolutionHash, resolvedArtifactRevision: _resolvedRevision, ...pendingBase } = decision()
     const pendingReview: ArtifactDecision = {
-      ...pendingBase, status: 'pending',
-      reviewStartIdempotencyKey: 'review-start-201', reviewStartPayloadHash: 'f'.repeat(64),
+      decisionId: '00000000-0000-4000-8000-000000000201', workId: '00000000-0000-4000-8000-000000000001',
+      artifactId: '00000000-0000-4000-8000-000000000101', artifactRevision: 2, artifactVersion: 1,
+      decisionType: 'artifact_review', status: 'pending', requestedBy: 'user', rationale: '等待人工评审。',
+      reviewStartedAt: '2026-11-19T01:20:00.000Z', reviewStartIdempotencyKey: 'review-start-201',
+      reviewStartPayloadHash: 'f'.repeat(64), policyRevision: 1, idempotencyKey: 'artifact-submit-201',
+      idempotencyPayloadHash: 'c'.repeat(64), createdAt: '2026-11-19T01:10:00.000Z',
     }
     const html = render(work({ artifacts: [reviewingArtifact], artifactDecisions: [pendingReview], artifactPromotions: [] }))
     expect(html).toContain('批准')
@@ -163,9 +166,14 @@ describe('Work Artifact version and promotion UI', () => {
   })
 
   it('keeps a failed promotion visible with its source error instead of presenting it as a success', () => {
-    const successful = promotion()
-    const { targetAssetId: _targetAssetId, targetRevision: _targetRevision, ...failedBase } = successful
-    const failed: ArtifactPromotion = { ...failedBase, status: 'failed', errorCode: 'PROJECT_ASSET_PROMOTION_FAILED', errorMessage: '项目写入被拒绝' }
+    const failed: ArtifactPromotion = {
+      promotionId: '00000000-0000-4000-8000-000000000401', decisionId: '00000000-0000-4000-8000-000000000202',
+      workId: '00000000-0000-4000-8000-000000000001', artifactId: '00000000-0000-4000-8000-000000000101',
+      artifactVersion: 1, artifactRevision: 2, projectId: 'project-alpha', targetType: 'requirement', status: 'failed',
+      idempotencyKey: 'asset-promotion-401', requestHash: 'e'.repeat(64), errorCode: 'PROJECT_ASSET_PROMOTION_FAILED',
+      errorMessage: '项目写入被拒绝', createdBy: 'user', createdAt: '2026-11-19T01:40:00.000Z',
+      updatedAt: '2026-11-19T01:41:00.000Z', revision: 2,
+    }
     const html = render(work({ artifactPromotions: [failed] }))
     expect(html).toContain('晋升失败')
     expect(html).toContain('PROJECT_ASSET_PROMOTION_FAILED')
