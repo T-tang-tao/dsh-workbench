@@ -43,17 +43,11 @@ const artifact = (patch: Partial<Artifact> = {}): Artifact => ({
       status: 'under_review',
       versions: [{ ...artifact().versions[0], status: 'under_review' }],
     })
-    const pendingReview = decision({
-      status: 'pending',
-      decidedBy: undefined,
-      decidedAt: undefined,
-      resolutionReason: undefined,
-      resolutionIdempotencyKey: undefined,
-      resolutionPayloadHash: undefined,
-      resolvedArtifactRevision: undefined,
-      reviewStartIdempotencyKey: 'review-start-201',
-      reviewStartPayloadHash: 'f'.repeat(64),
-    })
+    const { decidedBy: _decidedBy, decidedAt: _decidedAt, resolutionReason: _resolutionReason, resolutionIdempotencyKey: _resolutionKey, resolutionPayloadHash: _resolutionHash, resolvedArtifactRevision: _resolvedRevision, ...pendingBase } = decision()
+    const pendingReview: ArtifactDecision = {
+      ...pendingBase, status: 'pending',
+      reviewStartIdempotencyKey: 'review-start-201', reviewStartPayloadHash: 'f'.repeat(64),
+    }
     const html = render(work({ artifacts: [reviewingArtifact], artifactDecisions: [pendingReview], artifactPromotions: [] }))
     expect(html).toContain('批准')
     expect(html).toContain('拒绝')
@@ -169,7 +163,9 @@ describe('Work Artifact version and promotion UI', () => {
   })
 
   it('keeps a failed promotion visible with its source error instead of presenting it as a success', () => {
-    const failed = promotion({ status: 'failed', targetAssetId: undefined, targetRevision: undefined, errorCode: 'PROJECT_ASSET_PROMOTION_FAILED', errorMessage: '项目写入被拒绝' })
+    const successful = promotion()
+    const { targetAssetId: _targetAssetId, targetRevision: _targetRevision, ...failedBase } = successful
+    const failed: ArtifactPromotion = { ...failedBase, status: 'failed', errorCode: 'PROJECT_ASSET_PROMOTION_FAILED', errorMessage: '项目写入被拒绝' }
     const html = render(work({ artifactPromotions: [failed] }))
     expect(html).toContain('晋升失败')
     expect(html).toContain('PROJECT_ASSET_PROMOTION_FAILED')
