@@ -1204,6 +1204,30 @@ describe('Work Artifact metadata and immutable versions', () => {
     })).rejects.toMatchObject({ code: 'WORK_ARTIFACT_STEP_NOT_FOUND' })
   })
 
+  it('does not mutate an accepted Artifact by appending a new version', async () => {
+    const { records, service } = setup()
+    const created = await service.create(input())
+    const artifact = await service.createArtifact({
+      workId: created.work.workId, expectedWorkRevision: created.work.revision,
+      idempotencyKey: 'artifact-accepted-lock-01',
+      type: 'link', title: 'Accepted specification', locator: 'https://example.com/accepted',
+    })
+    const stored = records.get(created.work.workId)!
+    records.set(created.work.workId, {
+      ...stored,
+      artifacts: stored.artifacts.map(item => item.artifactId === artifact.artifactId
+        ? { ...item, status: 'accepted' as const, versions: item.versions.map(version => ({ ...version, status: 'accepted' as const })) }
+        : item),
+    })
+    const accepted = await service.getArtifact(created.work.workId, artifact.artifactId)
+    await expect(service.appendArtifactVersion({
+      workId: created.work.workId, artifactId: artifact.artifactId,
+      expectedWorkRevision: stored.revision, expectedArtifactRevision: accepted!.revision,
+      idempotencyKey: 'artifact-accepted-append-02',
+      locator: 'https://example.com/accepted-v2',
+    })).rejects.toMatchObject({ code: 'WORK_ARTIFACT_VERSION_LOCKED' })
+  })
+
   it('keeps link Artifacts HTTPS-only and does not require a payload checksum', async () => {
     const { service } = setup()
     const { work } = await setupReadyStep(service)
