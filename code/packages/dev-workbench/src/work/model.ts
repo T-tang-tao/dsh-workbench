@@ -946,7 +946,10 @@ const artifactPromotionRequirementPayloadSchema = z.object({
   }).strict().optional(),
 }).strict().superRefine((payload, context) => {
   if (payload.requirementId && !payload.changes) context.addIssue({ code: z.ZodIssueCode.custom, path: ['changes'], message: 'Updating a requirement requires explicit version changes' })
+  if (payload.requirementId && payload.changes && Object.keys(payload.changes).length === 0) context.addIssue({ code: z.ZodIssueCode.custom, path: ['changes'], message: 'Requirement version changes cannot be empty' })
   if (!payload.requirementId && payload.changes) context.addIssue({ code: z.ZodIssueCode.custom, path: ['requirementId'], message: 'Requirement changes require an existing requirementId' })
+  if (!payload.requirementId && !payload.title) context.addIssue({ code: z.ZodIssueCode.custom, path: ['title'], message: 'Creating a requirement draft requires a title' })
+  if (!payload.requirementId && !payload.moduleId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['moduleId'], message: 'Creating a requirement draft requires a moduleId' })
   if (!payload.requirementId && payload.expectedRevision !== 0) context.addIssue({ code: z.ZodIssueCode.custom, path: ['expectedRevision'], message: 'Creating a requirement draft must start at revision 0' })
   if (payload.requirementId && payload.expectedRevision < 1) context.addIssue({ code: z.ZodIssueCode.custom, path: ['expectedRevision'], message: 'Updating a requirement requires a positive expected revision' })
 })
