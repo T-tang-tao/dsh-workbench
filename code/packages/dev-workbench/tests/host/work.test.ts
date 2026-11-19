@@ -36,6 +36,50 @@ function setupHost(legacyTickets: LegacyTicketSnapshot[] = []) {
   }) as TestWorkbench
 }
 
+
+async function createAcceptedArtifact(host: TestWorkbench, type: 'analysis' | 'test_report') {
+  const created = await host.createWork({
+    idempotencyKey: 'host-promotion-' + type + '-work-01',
+    title: 'Artifact promotion ' + type,
+    goal: 'Promote an accepted ' + type + ' Artifact',
+  })
+  const linked = await host.linkWorkProject({
+    workId: created.work.workId, projectId: 'project-alpha',
+    relationType: 'context', isPrimary: false, expectedWorkRevision: created.work.revision,
+  })
+  const artifact = await host.createWorkArtifact({
+    workId: created.work.workId, expectedWorkRevision: linked.revision,
+    idempotencyKey: 'host-promotion-' + type + '-artifact-01',
+    type, title: 'Accepted ' + type,
+    locator: 'work://artifacts/' + type + '-v1.json', checksum: 'f'.repeat(64),
+  })
+  let work = await host.getWork(created.work.workId)
+  const submitted = await host.submitWorkArtifact({
+    workId: created.work.workId, artifactId: artifact.artifactId,
+    expectedWorkRevision: work!.revision, expectedArtifactRevision: artifact.revision,
+    artifactVersion: 1, idempotencyKey: 'host-promotion-' + type + '-submit-01',
+    rationale: 'Ready for human review',
+  })
+  work = await host.getWork(created.work.workId)
+  const currentArtifact = await host.getWorkArtifact(created.work.workId, artifact.artifactId)
+  await host.startWorkArtifactReview({
+    workId: created.work.workId, decisionId: submitted.decisionId,
+    expectedWorkRevision: work!.revision, expectedArtifactRevision: currentArtifact!.revision,
+    idempotencyKey: 'host-promotion-' + type + '-review-01',
+  })
+  work = await host.getWork(created.work.workId)
+  const reviewing = await host.getWorkArtifact(created.work.workId, artifact.artifactId)
+  await host.decideWorkArtifact({
+    workId: created.work.workId, decisionId: submitted.decisionId,
+    expectedWorkRevision: work!.revision, expectedArtifactRevision: reviewing!.revision,
+    decision: 'approved', reason: 'Approved for promotion',
+    idempotencyKey: 'host-promotion-' + type + '-approve-01',
+  })
+  work = await host.getWork(created.work.workId)
+  const accepted = await host.getWorkArtifact(created.work.workId, artifact.artifactId)
+  return { workId: created.work.workId, artifactId: artifact.artifactId, work: work!, artifact: accepted! }
+}
+
 describe('TestWorkbench Work Remote methods', () => {
   it('exposes create/get/list/update through the Host service boundary', async () => {
     const host = setupHost()
