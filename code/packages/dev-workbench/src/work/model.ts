@@ -907,6 +907,73 @@ export const artifactPromotionPrepareSchema = z.object({
   rationale: z.string().trim().min(1).max(2000),
 }).strict()
 
+const artifactPromotionRequirementPayloadSchema = z.object({
+  expectedRevision: z.number().int().nonnegative(),
+  requirementId: z.string().trim().min(1).max(128).optional(),
+  moduleId: z.string().trim().min(1).max(128).optional(),
+  title: z.string().trim().min(1).max(256).optional(),
+  priority: z.string().trim().min(1).max(32).optional(),
+  risk: z.string().trim().min(1).max(32).optional(),
+  description: z.string().max(20000).optional(),
+  acceptanceCriteria: z.array(z.string().trim().min(1).max(2000)).max(100).optional(),
+  changes: z.object({
+    title: z.string().trim().min(1).max(256).optional(),
+    moduleId: z.string().trim().min(1).max(128).optional(),
+    priority: z.string().trim().min(1).max(32).optional(),
+    risk: z.string().trim().min(1).max(32).optional(),
+    description: z.string().max(20000).optional(),
+    acceptanceCriteria: z.array(z.object({ acId: z.string().trim().min(1), text: z.string().optional() })).max(100).optional(),
+    addAcceptanceCriteria: z.array(z.string().trim().min(1).max(2000)).max(100).optional(),
+    removeAcceptanceCriteria: z.array(z.string().trim().min(1)).max(100).optional(),
+  }).strict().optional(),
+}).strict()
+const artifactPromotionProposalPayloadSchema = z.object({
+  title: z.string().trim().min(1).max(256),
+  description: z.string().trim().min(1).max(20000),
+  module: z.string().trim().max(128).optional(),
+  kind: z.enum(['new-module', 'iterate']).optional(),
+  plan: z.string().max(20000).optional(),
+  impact: z.string().max(10000).optional(),
+  linkedRequirementIds: z.array(z.string().trim().min(1)).max(100).optional(),
+  linkedFeedbackIds: z.array(z.string().trim().min(1)).max(100).optional(),
+}).strict()
+const artifactPromotionDefectPayloadSchema = z.object({
+  title: z.string().trim().min(1).max(256),
+  severity: z.enum(['low', 'medium', 'high']),
+  expected: z.string().trim().min(1).max(10000),
+  actual: z.string().trim().min(1).max(10000),
+  moduleId: z.string().trim().min(1).max(128).optional(),
+  evidence: z.array(z.string().trim().min(1).max(4000)).max(50).optional(),
+  caseIds: z.array(z.string().trim().min(1)).max(100).optional(),
+  requirementIds: z.array(z.string().trim().min(1)).max(100).optional(),
+  runId: z.string().trim().min(1).max(256).optional(),
+}).strict()
+
+export const artifactPromotionRequestSchema = z.discriminatedUnion('targetType', [
+  z.object({
+    workId: z.string().uuid(), artifactId: z.string().uuid(),
+    expectedWorkRevision: z.number().int().positive(), expectedArtifactRevision: z.number().int().positive(),
+    artifactVersion: z.number().int().positive(), projectId: z.string().trim().min(1).max(256),
+    targetType: z.literal('requirement'), idempotencyKey: z.string().trim().min(8).max(200),
+    rationale: z.string().trim().min(1).max(2000), payload: artifactPromotionRequirementPayloadSchema,
+  }).strict(),
+  z.object({
+    workId: z.string().uuid(), artifactId: z.string().uuid(),
+    expectedWorkRevision: z.number().int().positive(), expectedArtifactRevision: z.number().int().positive(),
+    artifactVersion: z.number().int().positive(), projectId: z.string().trim().min(1).max(256),
+    targetType: z.literal('proposal'), idempotencyKey: z.string().trim().min(8).max(200),
+    rationale: z.string().trim().min(1).max(2000), payload: artifactPromotionProposalPayloadSchema,
+  }).strict(),
+  z.object({
+    workId: z.string().uuid(), artifactId: z.string().uuid(),
+    expectedWorkRevision: z.number().int().positive(), expectedArtifactRevision: z.number().int().positive(),
+    artifactVersion: z.number().int().positive(), projectId: z.string().trim().min(1).max(256),
+    targetType: z.literal('defect'), idempotencyKey: z.string().trim().min(8).max(200),
+    rationale: z.string().trim().min(1).max(2000), payload: artifactPromotionDefectPayloadSchema,
+  }).strict(),
+])
+export type ArtifactPromotionRequest = z.infer<typeof artifactPromotionRequestSchema>
+
 export const artifactPromotionCompleteSchema = z.object({
   workId: z.string().uuid(),
   promotionId: z.string().uuid(),
