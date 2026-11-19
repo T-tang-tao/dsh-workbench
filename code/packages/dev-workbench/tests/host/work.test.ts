@@ -302,7 +302,7 @@ it('promotes an accepted Artifact through the existing Requirement Version servi
   const host = setupHost()
   let promotedRequest: RequirementVersionCreateDraftRequest | undefined
   Object.assign(host, {
-    workspace: async () => ({ projects: [{ id: 'project-alpha', name: 'Project Alpha', path: '', projectRoot: '' }] }) as WorkspaceView,
+    workspace: async () => ({ projects: [{ id: 'project-alpha', name: 'Project Alpha', path: '', projectRoot: '' }] }) as unknown as WorkspaceView,
     requirementVersionCreateDraft: async (request: RequirementVersionCreateDraftRequest): Promise<RequirementVersionCreateDraftResult> => {
       promotedRequest = request
       return { ok: true, action: 'create-draft', requirementId: 'REQ-2026-001', requirementVersionId: 'REQ-VER-001', revision: 1 }
