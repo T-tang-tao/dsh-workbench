@@ -12,7 +12,7 @@ export const stepContextPolicyRuleSchema = z.object({
   itemType: contextManifestItemTypeSchema,
   inclusion: contextInclusionSchema,
   detailLevel: contextDetailLevelSchema.default('full'),
-  metadata: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
+  metadata: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
 }).strict()
 
 export const stepContextPolicySchema = z.object({
@@ -42,7 +42,7 @@ export const contextManifestItemSchema = z.object({
   freshness: z.enum(['fresh', 'stale', 'unknown']),
   detailLevel: contextDetailLevelSchema.default('full'),
   includedReason: z.string().trim().min(1).max(1000),
-  metadata: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
+  metadata: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
 }).strict().superRefine((item, context) => {
   if (item.permissionDecision === 'allowed' && !item.checksum) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['checksum'], message: 'Allowed context sources require a checksum' })

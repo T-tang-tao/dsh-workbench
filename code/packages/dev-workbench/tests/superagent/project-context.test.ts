@@ -16,7 +16,7 @@ const contextView = (documents: ProjectContextView['documents'] = []): ProjectCo
 })
 
 function service(workbench: WorkbenchPort): SuperagentService {
-  return Object.assign(Object.create(SuperagentService.prototype), { workbench }) as SuperagentService
+  return Object.assign(Object.create(SuperagentService.prototype), { deps: { workbench } }) as SuperagentService
 }
 
 it('adds project Markdown documents to the SuperAgent context picker', async () => {

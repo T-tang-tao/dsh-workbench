@@ -109,8 +109,6 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
 
   const refreshRun = async (run: Run) => {
     if (busyRunId) return
-  const refreshRun = async (run: Run) => {
-    if (busyRunId) return
     setBusyRunId(run.runId)
     setActionErrors(current => ({ ...current, [run.runId]: '' }))
     try {

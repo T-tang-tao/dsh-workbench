@@ -37,6 +37,8 @@ def _probe_to_dict(result: ProbeCheckResult) -> Dict[str, Any]:
 # 加载 Agent 结果收集插件（plugins/agent_hooks.py）
 pytest_plugins = ["plugins.agent_hooks"]
 
+from dev_workbench.pytest_adapter import business_case_for_item
+
 
 def pytest_collection_modifyitems(config, items):
     """按 TEST_LEVEL 与 TEST_SUITE 筛选 case 字段，非数据驱动回退到 marker。"""
@@ -49,10 +51,7 @@ def pytest_collection_modifyitems(config, items):
     selected = []
     deselected = []
     for item in items:
-        callspec = getattr(item, "callspec", None)
-        case = None
-        if callspec:
-            case = callspec.params.get("business_case", callspec.params.get("case"))
+        case = business_case_for_item(item)
         if isinstance(case, dict):
             level_matched = level == "all" or str(case.get("priority", "")).upper() == level
             suite_matched = suite == "all" or str(case.get("type", "")).lower() == suite
@@ -72,9 +71,7 @@ def pytest_collection_modifyitems(config, items):
         matched_ids = {
             canonical_case_id(str(case["case_id"]))
             for item in selected
-            if (callspec := getattr(item, "callspec", None))
-            and isinstance((case := callspec.params.get("business_case", callspec.params.get("case"))), dict)
-            and "case_id" in case
+            if isinstance((case := business_case_for_item(item)), dict) and "case_id" in case
         }
         missing = selected_ids - matched_ids
         if missing:
@@ -310,10 +307,7 @@ def pytest_runtest_makereport(item, call):
     else:
         status = "incomplete"
 
-    callspec = getattr(item, "callspec", None)
-    case = None
-    if callspec:
-        case = callspec.params.get("business_case", callspec.params.get("case"))
+    case = business_case_for_item(item)
     if isinstance(case, dict):
         case_id = canonical_case_id(str(case.get("case_id") or item.nodeid))
         priority = str(case.get("priority", "P2")).upper()

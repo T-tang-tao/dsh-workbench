@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { RunView, TaskView } from '../shared/api.ts'
-import type { Run, RunStatus } from './model.ts'
+import type { Run, RunEvidenceRef, RunStatus } from './model.ts'
 
 export interface WorkbenchRunProjection {
   targetStatus?: RunStatus
@@ -21,7 +21,7 @@ export interface WorkbenchRunProjection {
     locator: string
     title: string
     createdAt: string
-    metadata: Record<string, unknown>
+    metadata: RunEvidenceRef['metadata']
   }[]
 }
 
@@ -44,6 +44,7 @@ export function projectWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunVie
     && task.effectivePass === true
     && pythonRun?.archiveComplete === true
     && pythonRun.effectivePass === true
+  const publishesEffectivePass = ['completed', 'failed', 'timed_out', 'cancelled', 'interrupted', 'orphaned', 'cleanup-failed'].includes(task.status)
   const errors = pythonRun?.errors ?? []
   const rawErrorSummary = errors.length > 0 ? errors.join('\n')
     : pythonRun && pythonRun.state !== 'passed' ? 'Python Runtime state: ' + pythonRun.state
@@ -92,7 +93,7 @@ export function projectWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunVie
     ...(task.exitCode !== null ? { exitCode: task.exitCode } : {}),
     ...(errorSummary ? { errorSummary } : {}),
     archiveComplete,
-    ...(effectivePass ? { effectivePass: true } : task.status === 'completed' ? { effectivePass: false } : {}),
+    ...(effectivePass ? { effectivePass: true } : publishesEffectivePass ? { effectivePass: false } : {}),
     metrics: {
       projectId: task.projectId, environment: task.env, suite: task.suite, taskStatus: task.status,
       ...(task.timeoutMs ? { timeoutMs: task.timeoutMs } : {}),

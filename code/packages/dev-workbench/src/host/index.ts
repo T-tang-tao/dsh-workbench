@@ -916,6 +916,10 @@ export class TestWorkbench extends TypertRemoteService {
       ...(!current.startedAt && projection.startedAt ? { startedAt: projection.startedAt } : {}),
       ...(projection.exitCode !== undefined && projection.exitCode !== current.exitCode ? { exitCode: projection.exitCode } : {}),
       ...(projection.errorSummary && projection.errorSummary !== current.errorSummary ? { errorSummary: projection.errorSummary } : {}),
+      ...(projection.effectivePass === false && current.effectivePass === undefined && (
+        ['failed', 'timed_out', 'canceled', 'interrupted', 'rejected'].includes(projection.targetStatus ?? '')
+        || projection.metrics.taskStatus === 'cleanup-failed'
+      ) ? { effectivePass: false } : {}),
       ...(JSON.stringify(metrics) !== JSON.stringify(current.metrics) ? { metrics } : {}),
     }
     const target = projection.targetStatus
@@ -1012,7 +1016,7 @@ export class TestWorkbench extends TypertRemoteService {
         testRequest: input.testRequest,
         environment: {
           id: originalEnv,
-          name: project.environments.find(env => env.id === originalEnv)?.name,
+          name: project.environments.find(env => env.id === originalEnv)?.address,
           revision: project.environments.find(env => env.id === originalEnv)?.revision,
         },
       })
@@ -1032,10 +1036,13 @@ export class TestWorkbench extends TypertRemoteService {
           const stopped = await this.manager!.stop(task.taskId)
           return await this.syncWorkbenchRun(afterDispatch, stopped)
         }
-        return await this.syncWorkbenchRun(created.run, task, await this.pythonRunForTask(task))
+        return await this.syncWorkbenchRun(contextualRun, task, await this.pythonRunForTask(task))
       } catch (error) {
         const recovered = this.manager!.taskForWorkRun(created.run.runId)
-        if (recovered) return await this.syncWorkbenchRun(created.run, recovered)
+        if (recovered) {
+          const latestRun = await this.workService!.getRun(input.workId, created.run.runId)
+          return await this.syncWorkbenchRun(latestRun ?? created.run, recovered)
+        }
         const current = await this.workService!.getRun(input.workId, created.run.runId)
         const latestWork = await this.workService!.get(input.workId)
         if (current && latestWork && current.status === 'queued') {
@@ -1065,9 +1072,10 @@ export class TestWorkbench extends TypertRemoteService {
   }
 
   @Remote('cancelWorkRun')
-  async cancelWorkRun(workId:string,runId:string,reason='User requested cancellation'):Promise<Run>{
+  async cancelWorkRun(workId:string,runId:string,reason?:string):Promise<Run>{
     try{
       await this.ready()
+      const cancelReason=reason??'User requested cancellation'
       const run=await this.workService!.getRun(workId,runId)
       if(!run)throw new Error('Run not found: '+runId)
       if(['succeeded','failed','timed_out','canceled','interrupted','rejected'].includes(run.status))return run
@@ -1087,7 +1095,7 @@ export class TestWorkbench extends TypertRemoteService {
             return await this.workService!.updateRun({
               workId,runId,expectedWorkRevision:work.revision,expectedRevision:run.revision,
               status:'canceled',endedAt:new Date().toISOString(),effectivePass:false,
-              errorSummary:reason,reason:'在 Task hand-off 前取消 Work Run',
+              errorSummary:cancelReason,reason:'在 Task hand-off 前取消 Work Run',
             },callerSessionId()??'user')
           }
           throw new Error('Workbench Task not found for active Run: '+runId)
@@ -1101,7 +1109,7 @@ export class TestWorkbench extends TypertRemoteService {
         const port=internalRegistry.require<SuperagentExecutionPort>('superagent-execution')
         await port.ready()
         let snapshot
-        try{snapshot=await port.cancelTicket(run.ticketId,reason)}
+        try{snapshot=await port.cancelTicket(run.ticketId,cancelReason)}
         catch(error){snapshot=port.ticketDetail(run.ticketId);if(!snapshot)throw error}
         return await this.syncSuperagentRun(run,snapshot)
       }
