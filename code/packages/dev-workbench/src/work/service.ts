@@ -550,9 +550,10 @@ export class WorkService {
         throw new WorkServiceError('WORK_ARTIFACT_DECISION_NOT_PENDING', 'Only a pending review for the current under-review Artifact version can be resolved')
       }
       const at = this.now()
+      const nextArtifactStatus = request.decision === 'approved' ? 'accepted' : 'rejected'
       const nextArtifact = artifactSchema.parse({
-        ...artifact, workRevision: current.revision + 1, status: request.decision,
-        versions: artifact.versions.map(item => item.version === artifact.latestVersion ? { ...item, status: request.decision } : item),
+        ...artifact, workRevision: current.revision + 1, status: nextArtifactStatus,
+        versions: artifact.versions.map(item => item.version === artifact.latestVersion ? { ...item, status: nextArtifactStatus } : item),
         updatedAt: at, revision: artifact.revision + 1,
       })
       const nextDecision = artifactDecisionSchema.parse({
