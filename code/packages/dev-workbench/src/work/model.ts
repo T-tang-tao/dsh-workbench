@@ -836,6 +836,9 @@ export const artifactDecisionSchema = z.object({
   if (decision.status === 'pending' && decision.decisionType !== 'artifact_review') {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['status'], message: 'Asset promotion decisions must be explicitly approved at creation' })
   }
+  if (decision.decisionType === 'artifact_review' && ['approved', 'rejected'].includes(decision.status) && !decision.reviewStartedAt) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['reviewStartedAt'], message: 'Artifact review must enter under_review before a Decision is resolved' })
+  }
   if (decision.decisionType === 'asset_promotion' && (!decision.targetProjectId || !decision.targetType)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['targetType'], message: 'Asset promotion decisions require a target Project and asset type' })
   }
