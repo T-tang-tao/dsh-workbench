@@ -1375,4 +1375,57 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
       expectedWorkRevision: current!.revision, expectedArtifactRevision: accepted!.revision,
     }, 'reviewer')).resolves.toMatchObject({ status: 'succeeded', promotionId: pending.promotionId })
   })
+
+  it('marks the prior accepted Artifact superseded only after its successor is promoted', async () => {
+    const { service, workId, artifact, decision } = await createSubmittedArtifact()
+    let current = await service.get(workId)
+    const submitted = await service.getArtifact(workId, artifact.artifactId)
+    await service.decideArtifact({
+      workId, decisionId: decision.decisionId,
+      expectedWorkRevision: current!.revision, expectedArtifactRevision: submitted!.revision,
+      decision: 'approved', reason: 'Accept first version',
+      idempotencyKey: 'artifact-supersede-first-approve-01',
+    }, 'reviewer')
+    current = await service.get(workId)
+    const successor = await service.createArtifact({
+      workId, expectedWorkRevision: current!.revision,
+      idempotencyKey: 'artifact-supersede-successor-01',
+      type: 'document', title: 'Requirement brief revised',
+      supersedesArtifactId: artifact.artifactId,
+      locator: 'work://artifacts/requirement-brief-v2.md', checksum: 'f'.repeat(64),
+    })
+    current = await service.get(workId)
+    const successorDecision = await service.submitArtifact({
+      workId, artifactId: successor.artifactId,
+      expectedWorkRevision: current!.revision, expectedArtifactRevision: successor.revision,
+      artifactVersion: 1, idempotencyKey: 'artifact-supersede-submit-02',
+      rationale: 'Submit successor for review',
+    }, 'author')
+    current = await service.get(workId)
+    const successorSubmitted = await service.getArtifact(workId, successor.artifactId)
+    await service.decideArtifact({
+      workId, decisionId: successorDecision.decisionId,
+      expectedWorkRevision: current!.revision, expectedArtifactRevision: successorSubmitted!.revision,
+      decision: 'approved', reason: 'Accept successor',
+      idempotencyKey: 'artifact-supersede-approve-02',
+    }, 'reviewer')
+    current = await service.get(workId)
+    const acceptedSuccessor = await service.getArtifact(workId, successor.artifactId)
+    const promotion = await service.prepareArtifactPromotion({
+      workId, artifactId: successor.artifactId,
+      expectedWorkRevision: current!.revision, expectedArtifactRevision: acceptedSuccessor!.revision,
+      artifactVersion: 1, projectId: 'project-alpha', targetType: 'requirement',
+      idempotencyKey: 'artifact-supersede-promote-02', requestHash: '1'.repeat(64),
+      rationale: 'Promote the accepted successor',
+    }, 'reviewer')
+    current = await service.get(workId)
+    await service.completeArtifactPromotion({
+      workId, promotionId: promotion.promotionId,
+      expectedWorkRevision: current!.revision, expectedPromotionRevision: promotion.revision,
+      status: 'succeeded', targetAssetId: 'REQ-2026-002', targetRevision: 1, targetVersionId: 'REQ-VER-002',
+    })
+    expect(await service.getArtifact(workId, artifact.artifactId)).toMatchObject({ status: 'superseded' })
+    expect(await service.getArtifact(workId, successor.artifactId)).toMatchObject({ status: 'accepted' })
+  })
+
 })
