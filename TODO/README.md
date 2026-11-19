@@ -1,6 +1,6 @@
 # DSH-Workbench 方向 C · TODO 开发计划目录
 
-> **目录状态：持续维护中**｜当前集成分支：`dev`；P5-001..005 实现、构建修复及状态记录已合并。`dsh-dev-workbench@0.1.5` 全量自动验证、打包及包检查已通过；现有 test Profile 仍安装 0.1.4。在线验收当前阻塞：DSH CLI `0.2.2-rc.5` 的插件管理器引用 `resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs`，该文件在本机安装中缺失；未修改 Profile、未启动 3094。I6 / P6 暂缓。
+> **目录状态：持续维护中**｜当前集成分支：`dev`；P5-001..005 实现、构建修复及状态记录已合并。`dsh-dev-workbench@0.1.5` 已由 PR #36 合入最新 dev（merge `6ade4ce`），最新 dev 全量自动验证、打包及包检查通过；现有 test Profile 仍安装 0.1.4。在线验收阻塞：DSH CLI `0.2.2-rc.5` 插件管理器所需 `resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs` 缺失；未修改 Profile、未启动 3094。I6 / P6 暂缓。
 
 本目录是方向 C 重构的产品设计基线和敏捷开发 Backlog。00–10 定义目标与设计，11 维护唯一任务队列和状态，12 记录架构决策，13 提供现状证据，14 仅作可选派单参考。开发按 11 的优先级小步交付；流程约定不得取代产品任务。
 
@@ -57,7 +57,7 @@
 
 ## 当前开发主线
 
-当前状态：DC-P1..P5 的实现已陆续通过 PR 合入 `dev`；P5-005 UI PR #32、Remote arity PR #33、构建/测试修复 PR #31 和状态记录 PR #34/#35 已合并。插件包 `0.1.5` 的全量自动验证、打包和包检查已通过；现有 test Profile 的在线验收仍受阻于本机 DSH CLI 缺少内置 pnpm，详见 TODO/11 与验收阻塞报告。
+当前状态：DC-P1..P5 的实现已陆续通过 PR 合入 `dev`；P5-005 UI PR #32、Remote arity PR #33、构建/测试修复 PR #31、状态记录 PR #34/#35 已合并；插件包 `0.1.5` 由 PR #36 合入，merge commit `6ade4ce`。最新 dev 全量自动验证、打包和包检查已通过；test Profile 浏览器验收仍受阻于 DSH CLI 缺少 bundled pnpm，详见 TODO/11 与验收阻塞报告。
 
 ## 状态维护要求
 
