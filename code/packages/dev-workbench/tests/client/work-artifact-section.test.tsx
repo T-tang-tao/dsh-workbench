@@ -19,10 +19,11 @@ const artifact = (patch: Partial<Artifact> = {}): Artifact => ({
     mediaType: 'text/markdown',
     checksum: 'a'.repeat(64),
     sourceRefs: [{
-      sourceType: 'context_manifest',
-      sourceId: '00000000-0000-4000-8000-000000000301',
-      sourceRevision: 'context-rev-3',
-      locator: 'work://context/301',
+      sourceType: 'project_asset',
+      sourceId: 'REQ-BASE-001',
+      projectId: 'project-alpha',
+      sourceRevision: 'req-v1',
+      locator: 'project://project-alpha/requirements/REQ-BASE-001',
     }],
     status: 'accepted',
     createdAt: '2026-11-19T01:00:00.000Z',
@@ -101,7 +102,7 @@ const work = (patch: Partial<Work> = {}): Work => ({
   status: 'in_progress',
   priority: 'high',
   origin: { kind: 'manual' },
-  projectLinks: [{ projectId: 'project-alpha', relationType: 'primary', isPrimary: true, linkedAt: '2026-11-19T00:00:00.000Z', linkedBy: 'user' }],
+  projectLinks: [{ linkId: '00000000-0000-4000-8000-000000000501', workId: '00000000-0000-4000-8000-000000000001', projectId: 'project-alpha', relationType: 'primary', isPrimary: true, linkedAt: '2026-11-19T00:00:00.000Z', linkedBy: 'user', revision: 1 }],
   plans: [],
   steps: [],
   runs: [],
@@ -126,7 +127,7 @@ const render = (value: Work) => renderToStaticMarkup(React.createElement(WorkArt
 describe('Work Artifact version and promotion UI', () => {
   it('shows immutable versions, source references, review decisions and formal asset identity', () => {
     const html = render(work())
-    for (const label of ['成果与正式资产', '不可变版本', '上下文清单', 'context-rev-3', '评审决策', '评审通过', '正式资产晋升', '已晋升', 'REQ-ORDER-001', 'RV-ORDER-001-0001']) {
+    for (const label of ['成果与正式资产', '不可变版本', '项目资产', 'req-v1', '评审决策', '评审通过', '正式资产晋升', '已晋升', 'REQ-ORDER-001', 'RV-ORDER-001-0001']) {
       expect(html).toContain(label)
     }
     expect(html).toContain('SHA256')
