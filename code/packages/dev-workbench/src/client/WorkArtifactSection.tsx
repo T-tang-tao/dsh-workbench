@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, Check, FileCheck2, History, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import type { Artifact, ArtifactDecision, ArtifactPromotion, Work } from '../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
@@ -19,9 +19,6 @@ const artifactTones: Record<Artifact['status'], Tone> = {
 const sourceTypes: Record<string, string> = {
   work: 'Work', step: 'Step', run: 'Run', context_manifest: '上下文清单',
   artifact: '其他 Artifact', project_asset: '项目资产', external: '外部来源',
-}
-const decisionTypes: Record<ArtifactDecision['decisionType'], string> = {
-  artifact_review: '成果评审', asset_promotion: '正式资产晋升',
 }
 const decisionStatuses: Record<ArtifactDecision['status'], string> = {
   pending: '待处理', approved: '已批准', rejected: '已拒绝',
@@ -68,6 +65,12 @@ export function WorkArtifactSection({ api, work, onWorkUpdated }: {
   const [dialog, setDialog] = useState<Dialog>()
   const [reason, setReason] = useState('')
   const [actionError, setActionError] = useState('')
+  const idempotencyKeys = useRef(new Map<string, string>())
+  const idempotencyKey = (scope: string): string => {
+    let key = idempotencyKeys.current.get(scope)
+    if (!key) { key = newIdempotencyKey(scope); idempotencyKeys.current.set(scope, key) }
+    return key
+  }
 
   const loadArtifacts = useCallback(async (silent = false) => {
     if (silent) setRefreshing(true)
@@ -109,8 +112,9 @@ export function WorkArtifactSection({ api, work, onWorkUpdated }: {
       await value(api.startWorkArtifactReview({
         workId: work.workId, decisionId: decision.decisionId,
         expectedWorkRevision: work.revision, expectedArtifactRevision: artifact.revision,
-        idempotencyKey: newIdempotencyKey('review-start'),
+        idempotencyKey: idempotencyKey('review-start:' + decision.decisionId),
       }))
+      idempotencyKeys.current.delete('review-start:' + decision.decisionId)
       await refreshWork()
     } catch (cause) { setActionError(errorText(cause)) }
     finally { setBusy(false) }
@@ -125,16 +129,17 @@ export function WorkArtifactSection({ api, work, onWorkUpdated }: {
         await value(api.submitWorkArtifact({
           workId: work.workId, artifactId: dialog.artifact.artifactId,
           expectedWorkRevision: work.revision, expectedArtifactRevision: dialog.artifact.revision,
-          artifactVersion: dialog.artifact.latestVersion, idempotencyKey: newIdempotencyKey('submit'),
+          artifactVersion: dialog.artifact.latestVersion, idempotencyKey: idempotencyKey('submit:' + dialog.artifact.artifactId + ':' + dialog.artifact.latestVersion),
           rationale: reason.trim(),
         }))
       } else {
         await value(api.decideWorkArtifact({
           workId: work.workId, decisionId: dialog.decision.decisionId,
           expectedWorkRevision: work.revision, expectedArtifactRevision: dialog.artifact.revision,
-          decision: dialog.outcome, reason: reason.trim(), idempotencyKey: newIdempotencyKey('resolve'),
+          decision: dialog.outcome, reason: reason.trim(), idempotencyKey: idempotencyKey('resolve:' + dialog.decision.decisionId + ':' + dialog.outcome),
         }))
       }
+      idempotencyKeys.current.delete(dialog.kind === 'submit' ? 'submit:' + dialog.artifact.artifactId + ':' + dialog.artifact.latestVersion : 'resolve:' + dialog.decision.decisionId + ':' + dialog.outcome)
       setDialog(undefined); setReason('')
       await refreshWork()
     } catch (cause) { setActionError(errorText(cause)) }
