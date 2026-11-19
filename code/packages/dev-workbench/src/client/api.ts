@@ -1,6 +1,6 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.js'
-import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, AgentRunStartRequest, TestRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.js'
+import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, AgentRunStartRequest, TestRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
 import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
@@ -29,6 +29,10 @@ export interface WorkbenchRemote {
   cancelWorkRun(workId: string, runId: string, reason?: string): Promise<RemoteResult<Run>>
   refreshWorkRun(workId: string, runId: string): Promise<RemoteResult<Run>>
   refreshWorkAgentRun(workId: string, runId: string): Promise<RemoteResult<Run>>
+  listWorkArtifacts(workId: string, stepId?: string, runId?: string): Promise<RemoteResult<Artifact[]>>
+  getWorkArtifact(workId: string, artifactId: string): Promise<RemoteResult<Artifact | null>>
+  createWorkArtifact(request: ArtifactCreateRequest): Promise<RemoteResult<Artifact>>
+  appendWorkArtifactVersion(request: ArtifactVersionAppendRequest): Promise<RemoteResult<Artifact>>
   listWorkRuns(workId: string, stepId?: string): Promise<RemoteResult<Run[]>>
   getWorkRun(workId: string, runId: string): Promise<RemoteResult<Run | null>>
   createWorkRun(request: RunCreateRequest): Promise<RemoteResult<RunCreateResult>>

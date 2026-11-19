@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCompletionGateSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
+import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, artifactCreateSchema, artifactSchema, artifactVersionAppendSchema, artifactVersionSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCompletionGateSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import { projectLegacyPlans } from './legacy-plan-adapter.ts'
 import { appendPlanChangeHistory, createPlanChangeHistoryEntry, isPlanDecisionCurrent } from './plan-governance.ts'
 import type { LegacyPlanProjection } from './legacy-plan-adapter.ts'
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
-import type { Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
+import type { Artifact, ArtifactCreateRequest, ArtifactSourceRef, ArtifactVersionAppendRequest, Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
 import type { WorkRepositoryPort } from './repository.ts'
 
 export class WorkServiceError extends Error {
@@ -218,6 +218,185 @@ export class WorkService {
       return publicWork(updated)
     })
   }
+  private artifactSources(work: WorkRecord, stepId: string | undefined, runId: string | undefined, explicit: ArtifactSourceRef[]): ArtifactSourceRef[] {
+    const step = stepId ? work.steps.find(item => item.stepId === stepId) : undefined
+    const run = runId ? work.runs.find(item => item.runId === runId) : undefined
+    const automatic: ArtifactSourceRef[] = [
+      { sourceType: 'work', sourceId: work.workId, sourceRevision: String(work.revision), locator: `work://${work.workId}` },
+      ...(step ? [{ sourceType: 'step' as const, sourceId: step.stepId, sourceRevision: String(step.revision), locator: `work://${work.workId}/steps/${step.stepId}` }] : []),
+      ...(run ? [{ sourceType: 'run' as const, sourceId: run.runId, sourceRevision: String(run.revision), locator: `work://${work.workId}/runs/${run.runId}` }] : []),
+      ...(run?.contextManifest ? [{
+        sourceType: 'context_manifest' as const, sourceId: run.contextManifest.contextId,
+        sourceRevision: run.contextManifest.assembledAt,
+        locator: `work://${work.workId}/runs/${run.runId}/context`,
+      }] : []),
+    ]
+    const refs = new Map<string, ArtifactSourceRef>()
+    for (const source of [...automatic, ...explicit]) {
+      const key = source.sourceType + ':' + source.sourceId
+      const previous = refs.get(key)
+      if (previous && JSON.stringify(previous) !== JSON.stringify(source)) {
+        throw new WorkServiceError('WORK_ARTIFACT_SOURCE_CONFLICT', 'Artifact source reference conflicts with its authoritative Work / Step / Run reference: ' + key)
+      }
+      refs.set(key, source)
+    }
+    return [...refs.values()]
+  }
+
+  private async validateArtifactAssociations(work: WorkRecord, stepId: string | undefined, runId: string | undefined, sourceRefs: ArtifactSourceRef[]): Promise<void> {
+    const step = stepId ? work.steps.find(item => item.stepId === stepId) : undefined
+    if (stepId && !step) throw new WorkServiceError('WORK_ARTIFACT_STEP_NOT_FOUND', 'Artifact Step not found: ' + stepId)
+    const run = runId ? work.runs.find(item => item.runId === runId) : undefined
+    if (runId && !run) throw new WorkServiceError('WORK_ARTIFACT_RUN_NOT_FOUND', 'Artifact Run not found: ' + runId)
+    if (run && stepId && run.stepId !== stepId) throw new WorkServiceError('WORK_ARTIFACT_RUN_STEP_MISMATCH', 'Artifact Run must belong to the selected Step')
+    for (const source of sourceRefs) {
+      if (source.sourceType === 'step' && !work.steps.some(item => item.stepId === source.sourceId)) throw new WorkServiceError('WORK_ARTIFACT_SOURCE_NOT_FOUND', 'Artifact Step source not found: ' + source.sourceId)
+      if (source.sourceType === 'run' && !work.runs.some(item => item.runId === source.sourceId)) throw new WorkServiceError('WORK_ARTIFACT_SOURCE_NOT_FOUND', 'Artifact Run source not found: ' + source.sourceId)
+      if (source.sourceType === 'context_manifest' && !work.runs.some(item => item.contextManifest?.contextId === source.sourceId)) throw new WorkServiceError('WORK_ARTIFACT_SOURCE_NOT_FOUND', 'Artifact Context Manifest source not found: ' + source.sourceId)
+      if (source.sourceType === 'artifact' && !work.artifacts.some(item => item.artifactId === source.sourceId)) throw new WorkServiceError('WORK_ARTIFACT_SOURCE_NOT_FOUND', 'Artifact source not found: ' + source.sourceId)
+      if (source.sourceType === 'project_asset') {
+        if (!work.projectLinks.some(link => link.projectId === source.projectId)) throw new WorkServiceError('WORK_ARTIFACT_PROJECT_NOT_LINKED', 'Artifact Project Asset source must belong to a Project linked to this Work')
+        if (!await this.projectExists(source.projectId!)) throw new WorkServiceError('WORK_ARTIFACT_PROJECT_ACCESS_DENIED', 'Artifact Project Asset source is not registered in the current workspace')
+      }
+      if (source.sourceType === 'work' && source.sourceId !== work.workId) throw new WorkServiceError('WORK_ARTIFACT_SOURCE_SCOPE', 'Artifact Work source must match the owning Work')
+    }
+  }
+
+  async listArtifacts(workId: string, stepId?: string, runId?: string): Promise<Artifact[]> {
+    const work = await this.get(workId)
+    if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
+    if (stepId && !work.steps.some(step => step.stepId === stepId)) throw new WorkServiceError('WORK_STEP_NOT_FOUND', 'Step not found: ' + stepId)
+    if (runId && !work.runs.some(run => run.runId === runId)) throw new WorkServiceError('WORK_RUN_NOT_FOUND', 'Run not found: ' + runId)
+    return (work.artifacts ?? [])
+      .filter(artifact => (!stepId || artifact.stepId === stepId) &&
+        (!runId || artifact.versions.some(version => version.runId === runId)))
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+  }
+
+  async getArtifact(workId: string, artifactId: string): Promise<Artifact | null> {
+    const work = await this.get(workId)
+    if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
+    return work.artifacts.find(artifact => artifact.artifactId === artifactId) ?? null
+  }
+
+  /** Create metadata for a Work-owned Artifact; payload bytes remain in the source system. */
+  async createArtifact(input: ArtifactCreateRequest, createdBy = 'user'): Promise<Artifact> {
+    return this.serial(async () => {
+      const request = artifactCreateSchema.parse(input)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      const { expectedWorkRevision: _expectedWorkRevision, idempotencyKey: _idempotencyKey, ...payload } = request
+      const payloadHash = hash(JSON.stringify(payload))
+      const existing = (current.artifacts ?? []).find(item => item.idempotencyKey === request.idempotencyKey)
+      if (existing) {
+        if (existing.idempotencyPayloadHash !== payloadHash) throw new WorkServiceError('WORK_ARTIFACT_IDEMPOTENCY_CONFLICT', 'Artifact idempotency key was reused with a different payload')
+        return existing
+      }
+      if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + current.revision)
+      const associatedRun = request.runId ? current.runs.find(item => item.runId === request.runId) : undefined
+      const stepId = request.stepId ?? associatedRun?.stepId
+      if (['completed', 'canceled'].includes(current.status)) throw new WorkServiceError('WORK_ARTIFACT_WORK_TERMINAL', 'Cannot create an Artifact for a completed or canceled Work')
+      await this.validateArtifactAssociations(current, stepId, request.runId, request.sourceRefs)
+      if (request.supersedesArtifactId) {
+        const previous = current.artifacts.find(item => item.artifactId === request.supersedesArtifactId)
+        if (!previous) throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_NOT_FOUND', 'Artifact to supersede was not found')
+        if (previous.type !== request.type) throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_TYPE', 'A superseding Artifact must retain the previous Artifact type')
+      }
+      const at = this.now()
+      const supersededSource: ArtifactSourceRef[] = request.supersedesArtifactId ? [{ sourceType: 'artifact', sourceId: request.supersedesArtifactId, sourceRevision: String(current.artifacts.find(item => item.artifactId === request.supersedesArtifactId)!.revision), locator: `work://${request.workId}/artifacts/${request.supersedesArtifactId}` }] : []
+      const refs = this.artifactSources(current, stepId, request.runId, [...supersededSource, ...request.sourceRefs])
+      const version = artifactVersionSchema.parse({
+        version: 1, locator: request.locator,
+        ...(request.mediaType ? { mediaType: request.mediaType } : {}),
+        ...(request.checksum ? { checksum: request.checksum } : {}),
+        sourceRefs: refs, ...(request.runId ? { runId: request.runId } : {}),
+        status: 'generated', createdAt: at, createdBy, metadata: request.metadata,
+      })
+      const artifact = artifactSchema.parse({
+        artifactId: randomUUID(), workId: request.workId, workRevision: current.revision + 1,
+        ...(stepId ? { stepId } : {}),
+        type: request.type, title: request.title, status: 'generated',
+        latestVersion: 1, versions: [version],
+        ...(request.supersedesArtifactId ? { supersedesArtifactId: request.supersedesArtifactId } : {}),
+        createdAt: at, createdBy, updatedAt: at, revision: 1,
+        idempotencyKey: request.idempotencyKey, idempotencyPayloadHash: payloadHash,
+      })
+      let replayed: Artifact | undefined
+      const updated = await this.repository.update(request.workId, stored => {
+        const duplicate = stored.artifacts.find(item => item.idempotencyKey === request.idempotencyKey)
+        if (duplicate) {
+          if (duplicate.idempotencyPayloadHash !== payloadHash) throw new WorkServiceError('WORK_ARTIFACT_IDEMPOTENCY_CONFLICT', 'Artifact idempotency key was reused with a different payload')
+          replayed = duplicate
+          return stored
+        }
+        if (stored.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + stored.revision)
+        return workRecordSchema.parse({
+          ...stored, artifacts: [...stored.artifacts, artifact],
+          updatedAt: at, revision: stored.revision + 1,
+        })
+      })
+      return replayed ?? (updated.artifacts.find(item => item.artifactId === artifact.artifactId) ?? artifact)
+    })
+  }
+
+  /** Append a new immutable version; the previous locator and checksum are never overwritten. */
+  async appendArtifactVersion(input: ArtifactVersionAppendRequest, createdBy = 'user'): Promise<Artifact> {
+    return this.serial(async () => {
+      const request = artifactVersionAppendSchema.parse(input)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      const artifact = current.artifacts.find(item => item.artifactId === request.artifactId)
+      if (!artifact) throw new WorkServiceError('WORK_ARTIFACT_NOT_FOUND', 'Artifact not found: ' + request.artifactId)
+      const { expectedWorkRevision: _expectedWorkRevision, expectedArtifactRevision: _expectedArtifactRevision, idempotencyKey: _idempotencyKey, ...payload } = request
+      const payloadHash = hash(JSON.stringify(payload))
+      const existingVersion = artifact.versions.find(version => version.idempotencyKey === request.idempotencyKey)
+      if (existingVersion) {
+        if (existingVersion.idempotencyPayloadHash !== payloadHash) throw new WorkServiceError('WORK_ARTIFACT_VERSION_IDEMPOTENCY_CONFLICT', 'Artifact version idempotency key was reused with a different payload')
+        return artifact
+      }
+      if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + current.revision)
+      if (artifact.revision !== request.expectedArtifactRevision) throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Artifact revision conflict: expected ' + request.expectedArtifactRevision + ', current ' + artifact.revision)
+      if (['accepted', 'archived', 'superseded', 'under_review', 'submitted'].includes(artifact.status)) throw new WorkServiceError('WORK_ARTIFACT_VERSION_LOCKED', 'Artifact cannot be versioned while submitted, under review, archived or superseded')
+      if (artifact.versions.some(version => version.locator === request.locator)) throw new WorkServiceError('WORK_ARTIFACT_LOCATOR_REUSED', 'A new Artifact version must use a new immutable locator; do not overwrite a prior version in place')
+      if (['completed', 'canceled'].includes(current.status)) throw new WorkServiceError('WORK_ARTIFACT_WORK_TERMINAL', 'Cannot append an Artifact version for a completed or canceled Work')
+      await this.validateArtifactAssociations(current, artifact.stepId, request.runId, request.sourceRefs)
+      const at = this.now()
+      const refs = this.artifactSources(current, artifact.stepId, request.runId, request.sourceRefs)
+      const version = artifactVersionSchema.parse({
+        version: artifact.latestVersion + 1, locator: request.locator,
+        ...(request.mediaType ? { mediaType: request.mediaType } : {}),
+        ...(request.checksum ? { checksum: request.checksum } : {}),
+        sourceRefs: refs, ...(request.runId ? { runId: request.runId } : {}),
+        status: 'generated', createdAt: at, createdBy,
+        idempotencyKey: request.idempotencyKey, idempotencyPayloadHash: payloadHash,
+        metadata: request.metadata,
+      })
+      const nextArtifact = artifactSchema.parse({
+        ...artifact, workRevision: current.revision + 1, status: 'generated', latestVersion: version.version,
+        versions: [...artifact.versions, version], updatedAt: at, revision: artifact.revision + 1,
+      })
+      let replayed: Artifact | undefined
+      const updated = await this.repository.update(request.workId, stored => {
+        const currentArtifact = stored.artifacts.find(item => item.artifactId === request.artifactId)
+        if (!currentArtifact) throw new WorkServiceError('WORK_ARTIFACT_NOT_FOUND', 'Artifact not found: ' + request.artifactId)
+        const duplicate = currentArtifact.versions.find(item => item.idempotencyKey === request.idempotencyKey)
+        if (duplicate) {
+          if (duplicate.idempotencyPayloadHash !== payloadHash) throw new WorkServiceError('WORK_ARTIFACT_VERSION_IDEMPOTENCY_CONFLICT', 'Artifact version idempotency key was reused with a different payload')
+          replayed = currentArtifact
+          return stored
+        }
+        if (stored.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + stored.revision)
+        if (currentArtifact.revision !== request.expectedArtifactRevision) throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Artifact revision conflict: expected ' + request.expectedArtifactRevision + ', current ' + currentArtifact.revision)
+        return workRecordSchema.parse({
+          ...stored,
+          artifacts: stored.artifacts.map(item => item.artifactId === request.artifactId ? nextArtifact : item),
+          updatedAt: at, revision: stored.revision + 1,
+        })
+      })
+      return replayed ?? (updated.artifacts.find(item => item.artifactId === request.artifactId) ?? nextArtifact)
+    })
+  }
+
   /** Query immutable execution attempts for a Work, optionally scoped to a Step. */
   async listRuns(workId: string, stepId?: string): Promise<Run[]> {
     const work = await this.get(workId)

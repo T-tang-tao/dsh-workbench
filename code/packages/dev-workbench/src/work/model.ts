@@ -673,6 +673,135 @@ export function assertRunTransition(from: RunStatus, to: RunStatus): void {
   if (!canTransitionRun(from, to)) throw new Error('Invalid Run state transition: ' + from + ' -> ' + to)
 }
 
+export const artifactTypeSchema = z.enum(['document', 'code_change', 'test_report', 'test_case', 'dataset', 'analysis', 'review', 'package', 'link', 'other'])
+export const artifactStatusSchema = z.enum(['generated', 'submitted', 'under_review', 'accepted', 'rejected', 'archived', 'superseded'])
+
+const artifactLocatorSchema = z.string().trim().min(1).max(4000).refine(locator => {
+  if (/[\u0000-\u001f]/.test(locator) || locator.split(/[\\/]/).includes('..')) return false
+  if (/^https:\/\/(?![^/]*@)[^\s]+$/i.test(locator)) return true
+  if (/^(work|project|python_runtime|python-runtime|superagent|git):\/\/[^\s]+$/i.test(locator)) return true
+  if (/^[a-z][a-z0-9+.-]*:/i.test(locator)) return false
+  if (locator.startsWith('/') || locator.startsWith('\\\\') || /^[a-z]:/i.test(locator)) return false
+  return true
+}, 'Artifact locator must be a safe URI or relative path')
+
+export const artifactSourceRefSchema = z.object({
+  sourceType: z.enum(['work', 'step', 'run', 'context_manifest', 'artifact', 'project_asset', 'external']),
+  sourceId: z.string().trim().min(1).max(512),
+  projectId: z.string().trim().min(1).max(256).optional(),
+  sourceRevision: z.string().trim().max(512).optional(),
+  locator: artifactLocatorSchema.optional(),
+  checksum: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+}).strict().superRefine((source, context) => {
+  if (source.sourceType === 'project_asset' && !source.projectId) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['projectId'], message: 'Project Asset source references require projectId' })
+  }
+})
+
+export const artifactVersionSchema = z.object({
+  version: z.number().int().positive(),
+  locator: artifactLocatorSchema,
+  mediaType: z.string().trim().min(1).max(128).optional(),
+  checksum: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+  sourceRefs: z.array(artifactSourceRefSchema).max(100).default([]),
+  runId: z.string().uuid().optional(),
+  status: artifactStatusSchema.default('generated'),
+  createdAt: z.string().min(1),
+  createdBy: z.string().trim().min(1).max(256),
+  idempotencyKey: z.string().trim().min(8).max(200).optional(),
+  idempotencyPayloadHash: z.string().length(64).optional(),
+  metadata: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
+}).strict().superRefine((version, context) => {
+  if (!!version.idempotencyKey !== !!version.idempotencyPayloadHash) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['idempotencyPayloadHash'], message: 'Artifact version idempotency key and payload hash must be provided together' })
+  }
+  const refs = new Set<string>()
+  for (const [index, source] of version.sourceRefs.entries()) {
+    const key = [source.sourceType, source.sourceId].join(':')
+    if (refs.has(key)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['sourceRefs', index], message: 'Artifact source references must be unique' })
+    refs.add(key)
+  }
+})
+
+export const artifactSchema = z.object({
+  artifactId: z.string().uuid(),
+  workId: z.string().uuid(),
+  workRevision: z.number().int().positive(),
+  stepId: z.string().uuid().optional(),
+  type: artifactTypeSchema,
+  title: z.string().trim().min(1).max(256),
+  status: artifactStatusSchema,
+  latestVersion: z.number().int().positive(),
+  versions: z.array(artifactVersionSchema).min(1).max(100).default([]),
+  supersedesArtifactId: z.string().uuid().optional(),
+  createdAt: z.string().min(1),
+  createdBy: z.string().trim().min(1).max(256),
+  updatedAt: z.string().min(1),
+  revision: z.number().int().positive(),
+  idempotencyKey: z.string().trim().min(8).max(200),
+  idempotencyPayloadHash: z.string().length(64),
+}).strict().superRefine((artifact, context) => {
+  if (artifact.latestVersion !== artifact.versions.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['latestVersion'], message: 'Artifact versions must be contiguous from 1 to latestVersion' })
+  }
+  const latest = artifact.versions[artifact.versions.length - 1]
+  if (latest && (latest.version !== artifact.latestVersion || latest.status !== artifact.status)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['status'], message: 'Artifact status and latest version must agree' })
+  }
+  for (const [index, version] of artifact.versions.entries()) {
+    if (artifact.type === 'link' && !/^https:\/\/[^\s]+$/i.test(version.locator)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index, 'locator'], message: 'Link Artifacts must use HTTPS locators' })
+    }
+    if (version.version !== index + 1) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index, 'version'], message: 'Artifact versions must be append-only and sequential' })
+    }
+    if (artifact.type !== 'link' && !version.checksum) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index, 'checksum'], message: 'File and content Artifacts require a SHA-256 checksum' })
+    }
+    if (version.version > 1 && (!version.idempotencyKey || !version.idempotencyPayloadHash)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['versions', index, 'idempotencyKey'], message: 'Appended Artifact versions require idempotency metadata' })
+    }
+  }
+})
+
+export const artifactCreateSchema = z.object({
+  workId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  idempotencyKey: z.string().trim().min(8).max(200),
+  stepId: z.string().uuid().optional(),
+  runId: z.string().uuid().optional(),
+  type: artifactTypeSchema,
+  title: z.string().trim().min(1).max(256),
+  supersedesArtifactId: z.string().uuid().optional(),
+  locator: artifactLocatorSchema,
+  mediaType: z.string().trim().min(1).max(128).optional(),
+  checksum: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+  sourceRefs: z.array(artifactSourceRefSchema).max(100).default([]),
+  metadata: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
+}).strict()
+
+export const artifactVersionAppendSchema = z.object({
+  workId: z.string().uuid(),
+  artifactId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  expectedArtifactRevision: z.number().int().positive(),
+  idempotencyKey: z.string().trim().min(8).max(200),
+  runId: z.string().uuid().optional(),
+  locator: artifactLocatorSchema,
+  mediaType: z.string().trim().min(1).max(128).optional(),
+  checksum: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+  sourceRefs: z.array(artifactSourceRefSchema).max(100).default([]),
+  metadata: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
+}).strict()
+
+export type ArtifactType = z.infer<typeof artifactTypeSchema>
+export type ArtifactStatus = z.infer<typeof artifactStatusSchema>
+export type ArtifactSourceRef = z.infer<typeof artifactSourceRefSchema>
+export type ArtifactVersion = z.infer<typeof artifactVersionSchema>
+export type Artifact = z.infer<typeof artifactSchema>
+export type ArtifactCreateRequest = z.input<typeof artifactCreateSchema>
+export type ArtifactVersionAppendRequest = z.input<typeof artifactVersionAppendSchema>
+
 export const workSchema = z.object({
   workId: z.string().uuid(),
   title: z.string().min(1).max(200),
@@ -687,6 +816,8 @@ export const workSchema = z.object({
   steps: z.array(stepSchema).default([]),
   planDecisions: z.array(planDecisionSchema).default([]),
   runs: z.array(runSchema).default([]),
+  /** Artifact metadata and immutable version references are owned by the Work aggregate; payload bodies remain external. */
+  artifacts: z.array(artifactSchema).max(500).default([]),
   activePlanId: z.string().optional(),
   createdBy: z.string().min(1).max(256),
   createdAt: z.string(),
@@ -769,6 +900,35 @@ export const workSchema = z.object({
   for (const field of ['sessionId', 'taskId', 'pythonRunId'] as const) {
     const ids = work.runs.map(run => run[field]).filter((id): id is string => !!id)
     if (new Set(ids).size !== ids.length) context.addIssue({ code: z.ZodIssueCode.custom, path: ['runs'], message: field + ' must identify at most one Run within a Work' })
+  }
+  const artifactIds = new Set<string>()
+  const artifactKeys = new Set<string>()
+  for (const [index, artifact] of work.artifacts.entries()) {
+    if (artifact.workId !== work.workId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'workId'], message: 'Artifact must belong to its containing Work' })
+    if (artifact.workRevision > work.revision) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'workRevision'], message: 'Artifact Work revision cannot exceed its containing Work revision' })
+    if (artifactIds.has(artifact.artifactId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'artifactId'], message: 'Duplicate Artifact ID' })
+    if (artifactKeys.has(artifact.idempotencyKey)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'idempotencyKey'], message: 'Artifact idempotency keys must be unique within Work' })
+    if (artifact.stepId && !stepIds.has(artifact.stepId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'stepId'], message: 'Artifact Step must belong to the same Work' })
+    if (artifact.supersedesArtifactId && artifact.supersedesArtifactId === artifact.artifactId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'supersedesArtifactId'], message: 'Artifact cannot supersede itself' })
+    if (artifact.supersedesArtifactId && !work.artifacts.some(previous => previous.artifactId === artifact.supersedesArtifactId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'supersedesArtifactId'], message: 'Superseded Artifact must belong to the same Work' })
+    for (const [versionIndex, version] of artifact.versions.entries()) {
+      if (version.runId) {
+        const run = work.runs.find(item => item.runId === version.runId)
+        if (!run || (artifact.stepId && run.stepId !== artifact.stepId)) {
+          context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'versions', versionIndex, 'runId'], message: 'Artifact Run must belong to the same Work and Step' })
+        }
+      }
+      for (const [sourceIndex, source] of version.sourceRefs.entries()) {
+        if (source.sourceType === 'work' && source.sourceId !== work.workId) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'versions', versionIndex, 'sourceRefs', sourceIndex], message: 'Work source reference must match the owning Work' })
+        if (source.sourceType === 'step' && !stepIds.has(source.sourceId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'versions', versionIndex, 'sourceRefs', sourceIndex], message: 'Step source reference must belong to the same Work' })
+        if (source.sourceType === 'run' && !runIds.has(source.sourceId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'versions', versionIndex, 'sourceRefs', sourceIndex], message: 'Run source reference must belong to the same Work' })
+        if (source.sourceType === 'context_manifest' && !work.runs.some(run => run.contextManifest?.contextId === source.sourceId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'versions', versionIndex, 'sourceRefs', sourceIndex], message: 'Context Manifest source must belong to a Run in the same Work' })
+        if (source.sourceType === 'artifact' && !artifactIds.has(source.sourceId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'versions', versionIndex, 'sourceRefs', sourceIndex], message: 'Artifact source reference must point to an earlier Artifact in the same Work' })
+        if (source.sourceType === 'project_asset' && !projectIds.has(source.projectId ?? '')) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'versions', versionIndex, 'sourceRefs', sourceIndex], message: 'Project Asset source must belong to a Project linked to the Work' })
+      }
+    }
+    artifactIds.add(artifact.artifactId)
+    artifactKeys.add(artifact.idempotencyKey)
   }
 })
 

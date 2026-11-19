@@ -241,3 +241,31 @@ it('exposes structured completion gate blockers through the Host Remote boundary
   expect(gate.canComplete).toBe(false)
   expect(gate.blockers.map(item => item.code)).toContain('WORK_COMPLETION_PLAN_REQUIRED')
 })
+
+
+it('exposes idempotent Work Artifact creation and immutable version append through Host Remotes', async () => {
+  const host = setupHost()
+  const created = await host.createWork({
+    idempotencyKey: 'host-artifact-work-01', title: 'Artifact Work', goal: 'Track an external reference',
+  })
+  const request = {
+    workId: created.work.workId, expectedWorkRevision: created.work.revision,
+    idempotencyKey: 'host-artifact-create-01',
+    type: 'link' as const, title: 'Specification reference',
+    locator: 'https://example.com/specification',
+  }
+  const artifact = await host.createWorkArtifact(request)
+  expect(artifact).toMatchObject({ workId: created.work.workId, workRevision: 2, type: 'link', latestVersion: 1, status: 'generated' })
+  expect((await host.getWorkArtifact(created.work.workId, artifact.artifactId))?.artifactId).toBe(artifact.artifactId)
+  expect(await host.listWorkArtifacts(created.work.workId)).toMatchObject([{ artifactId: artifact.artifactId }])
+  const appended = await host.appendWorkArtifactVersion({
+    workId: created.work.workId, artifactId: artifact.artifactId,
+    expectedWorkRevision: 2, expectedArtifactRevision: 1,
+    idempotencyKey: 'host-artifact-version-02',
+    locator: 'https://example.com/specification-v2',
+  })
+  expect(appended).toMatchObject({ workRevision: 3, latestVersion: 2, revision: 2 })
+  expect(appended.versions.map(version => version.locator)).toEqual([
+    'https://example.com/specification', 'https://example.com/specification-v2',
+  ])
+})
