@@ -1180,7 +1180,7 @@ export class TestWorkbench extends TypertRemoteService {
       if (!version) throw new Error('Artifact version not found: ' + request.artifactVersion)
       const workspace = await this.workspace(new AbortController().signal)
       if (!workspace.projects.some(project => project.id === request.projectId)) throw new Error('Promotion Project is not registered in the current workspace')
-      const { expectedWorkRevision: _workRevision, expectedArtifactRevision: _artifactRevision, ...promotionIntent } = request
+      const { expectedWorkRevision: _workRevision, expectedArtifactRevision: _artifactRevision, idempotencyKey: _idempotencyKey, ...promotionIntent } = request
       const requestHash = createHash('sha256').update(JSON.stringify(promotionIntent)).digest('hex')
       const promotion = await this.workService!.prepareArtifactPromotion({
         workId: request.workId, artifactId: request.artifactId,
