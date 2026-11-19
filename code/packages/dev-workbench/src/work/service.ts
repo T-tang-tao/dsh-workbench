@@ -559,6 +559,12 @@ export class WorkService {
         && item.decisionType === 'artifact_review' && item.status === 'approved'
         && item.resolvedArtifactRevision === artifact.revision)
       if (!reviewDecision) throw new WorkServiceError('WORK_ARTIFACT_REVIEW_REQUIRED', 'Artifact promotion requires an approved review Decision for this exact version')
+      if (artifact.supersedesArtifactId) {
+        const previous = current.artifacts.find(item => item.artifactId === artifact.supersedesArtifactId)
+        if (!previous || !['accepted', 'rejected'].includes(previous.status)) {
+          throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_STATUS', 'A promoted successor can only supersede an accepted or rejected Artifact')
+        }
+      }
       if (!current.projectLinks.some(link => link.projectId === request.projectId)) throw new WorkServiceError('WORK_ARTIFACT_PROJECT_NOT_LINKED', 'Promotion Project must be linked to this Work')
       if (!await this.projectExists(request.projectId)) throw new WorkServiceError('WORK_ARTIFACT_PROJECT_ACCESS_DENIED', 'Promotion Project is not registered in the current workspace')
       const at = this.now()
@@ -618,6 +624,13 @@ export class WorkService {
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
       if (promotion.revision !== request.expectedPromotionRevision) throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_REVISION_CONFLICT', 'Artifact Promotion revision conflict')
       const at = this.now()
+      const promotedArtifact = current.artifacts.find(item => item.artifactId === promotion.artifactId)
+      const supersededArtifact = request.status === 'succeeded' && promotedArtifact?.supersedesArtifactId
+        ? current.artifacts.find(item => item.artifactId === promotedArtifact.supersedesArtifactId)
+        : undefined
+      if (request.status === 'succeeded' && promotedArtifact?.supersedesArtifactId && (!supersededArtifact || !['accepted', 'rejected'].includes(supersededArtifact.status))) {
+        throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_STATUS', 'The previous Artifact can no longer be superseded')
+      }
       const nextPromotion = artifactPromotionSchema.parse({
         ...promotion, status: request.status,
         ...(request.targetAssetId ? { targetAssetId: request.targetAssetId } : {}),
@@ -640,8 +653,23 @@ export class WorkService {
         if (stored.revision !== request.expectedWorkRevision || currentPromotion.revision !== request.expectedPromotionRevision) {
           throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_REVISION_CONFLICT', 'Work or Artifact Promotion changed while saving the outcome')
         }
+        const storedPromotedArtifact = stored.artifacts.find(item => item.artifactId === currentPromotion.artifactId)
+        const storedPrevious = request.status === 'succeeded' && storedPromotedArtifact?.supersedesArtifactId
+          ? stored.artifacts.find(item => item.artifactId === storedPromotedArtifact.supersedesArtifactId)
+          : undefined
+        if (request.status === 'succeeded' && storedPromotedArtifact?.supersedesArtifactId && (!storedPrevious || !['accepted', 'rejected'].includes(storedPrevious.status))) {
+          throw new WorkServiceError('WORK_ARTIFACT_SUPERSEDES_STATUS', 'The previous Artifact changed before supersession was recorded')
+        }
+        const nextArtifacts = storedPrevious ? stored.artifacts.map(item => item.artifactId === storedPrevious.artifactId
+          ? artifactSchema.parse({
+              ...item, status: 'superseded',
+              versions: item.versions.map(version => version.version === item.latestVersion ? { ...version, status: 'superseded' } : version),
+              workRevision: stored.revision + 1, updatedAt: at, revision: item.revision + 1,
+            })
+          : item) : stored.artifacts
         return workRecordSchema.parse({
-          ...stored, artifactPromotions: stored.artifactPromotions.map(item => item.promotionId === promotion.promotionId ? nextPromotion : item),
+          ...stored, artifacts: nextArtifacts,
+          artifactPromotions: stored.artifactPromotions.map(item => item.promotionId === promotion.promotionId ? nextPromotion : item),
           updatedAt: at, revision: stored.revision + 1,
         })
       })
