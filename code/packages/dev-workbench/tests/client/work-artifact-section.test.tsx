@@ -37,6 +37,29 @@ const artifact = (patch: Partial<Artifact> = {}): Artifact => ({
   idempotencyKey: 'artifact-create-101',
   idempotencyPayloadHash: 'b'.repeat(64),
   ...patch,
+
+  it('offers approve and reject controls only after a pending review has started', () => {
+    const reviewingArtifact = artifact({
+      status: 'under_review',
+      versions: [{ ...artifact().versions[0], status: 'under_review' }],
+    })
+    const pendingReview = decision({
+      status: 'pending',
+      decidedBy: undefined,
+      decidedAt: undefined,
+      resolutionReason: undefined,
+      resolutionIdempotencyKey: undefined,
+      resolutionPayloadHash: undefined,
+      resolvedArtifactRevision: undefined,
+      reviewStartIdempotencyKey: 'review-start-201',
+      reviewStartPayloadHash: 'f'.repeat(64),
+    })
+    const html = render(work({ artifacts: [reviewingArtifact], artifactDecisions: [pendingReview], artifactPromotions: [] }))
+    expect(html).toContain('批准')
+    expect(html).toContain('拒绝')
+    expect(html).toContain('评审中')
+  })
+
 })
 
 const decision = (patch: Partial<ArtifactDecision> = {}): ArtifactDecision => ({
