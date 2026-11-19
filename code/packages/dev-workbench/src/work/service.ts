@@ -356,7 +356,7 @@ export class WorkService {
       }
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + current.revision)
       if (artifact.revision !== request.expectedArtifactRevision) throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Artifact revision conflict: expected ' + request.expectedArtifactRevision + ', current ' + artifact.revision)
-      if (['archived', 'superseded', 'under_review', 'submitted'].includes(artifact.status)) throw new WorkServiceError('WORK_ARTIFACT_VERSION_LOCKED', 'Artifact cannot be versioned while submitted, under review, archived or superseded')
+      if (['accepted', 'archived', 'superseded', 'under_review', 'submitted'].includes(artifact.status)) throw new WorkServiceError('WORK_ARTIFACT_VERSION_LOCKED', 'Artifact cannot be versioned while submitted, under review, archived or superseded')
       if (artifact.versions.some(version => version.locator === request.locator)) throw new WorkServiceError('WORK_ARTIFACT_LOCATOR_REUSED', 'A new Artifact version must use a new immutable locator; do not overwrite a prior version in place')
       if (['completed', 'canceled'].includes(current.status)) throw new WorkServiceError('WORK_ARTIFACT_WORK_TERMINAL', 'Cannot append an Artifact version for a completed or canceled Work')
       await this.validateArtifactAssociations(current, artifact.stepId, request.runId, request.sourceRefs)
