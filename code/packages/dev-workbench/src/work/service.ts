@@ -426,6 +426,8 @@ export class WorkService {
       const artifact = current.artifacts.find(item => item.artifactId === request.artifactId)
       if (!artifact) throw new WorkServiceError('WORK_ARTIFACT_NOT_FOUND', 'Artifact not found')
       if (artifact.revision !== request.expectedArtifactRevision) throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Artifact revision conflict')
+      const pendingReview = current.artifactDecisions.find(item => item.artifactId === artifact.artifactId && item.artifactVersion === request.artifactVersion && item.decisionType === 'artifact_review' && item.status === 'pending')
+      if (pendingReview) throw new WorkServiceError('WORK_ARTIFACT_REVIEW_ALREADY_PENDING', 'This Artifact version already has a pending review Decision')
       if (artifact.latestVersion !== request.artifactVersion || artifact.status !== 'generated') {
         throw new WorkServiceError('WORK_ARTIFACT_NOT_SUBMITTABLE', 'Only the latest generated Artifact version can be submitted for review')
       }
@@ -537,6 +539,13 @@ export class WorkService {
           throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_IDEMPOTENCY_CONFLICT', 'Artifact promotion key was reused with a different request')
         }
         return existing
+      }
+      const priorPromotion = current.artifactPromotions.find(item =>
+        item.artifactId === request.artifactId && item.artifactVersion === request.artifactVersion
+        && item.projectId === request.projectId && item.targetType === request.targetType)
+      if (priorPromotion) {
+        if (priorPromotion.status === 'succeeded') return priorPromotion
+        throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_RETRY_KEY_REQUIRED', 'A previous promotion attempt exists; retry it with the original idempotency key')
       }
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
       const artifact = current.artifacts.find(item => item.artifactId === request.artifactId)
