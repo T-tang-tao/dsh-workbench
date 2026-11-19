@@ -484,6 +484,7 @@ export class WorkService {
         return decision
       }
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+      if (['completed', 'canceled'].includes(current.status)) throw new WorkServiceError('WORK_ARTIFACT_WORK_TERMINAL', 'Cannot start Artifact review for a completed or canceled Work')
       const artifact = current.artifacts.find(item => item.artifactId === decision.artifactId)
       if (!artifact) throw new WorkServiceError('WORK_ARTIFACT_NOT_FOUND', 'Decision Artifact not found')
       if (artifact.revision !== request.expectedArtifactRevision || artifact.revision !== decision.artifactRevision) {
@@ -541,6 +542,7 @@ export class WorkService {
         return decision
       }
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+      if (['completed', 'canceled'].includes(current.status)) throw new WorkServiceError('WORK_ARTIFACT_WORK_TERMINAL', 'Cannot resolve an Artifact review for a completed or canceled Work')
       const artifact = current.artifacts.find(item => item.artifactId === decision.artifactId)
       if (!artifact) throw new WorkServiceError('WORK_ARTIFACT_NOT_FOUND', 'Decision Artifact not found')
       if (artifact.revision !== request.expectedArtifactRevision || artifact.revision !== decision.artifactRevision) {
