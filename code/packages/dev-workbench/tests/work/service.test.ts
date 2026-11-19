@@ -1276,6 +1276,8 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
     })
     const submitted = await service.getArtifact(workId, artifact.artifactId)
     expect(submitted).toMatchObject({ status: 'submitted', revision: 2, versions: [{ status: 'submitted' }] })
+    const pendingGate = await service.getCompletionGate(workId)
+    expect(pendingGate.blockers.map(item => item.code)).toContain('WORK_COMPLETION_ARTIFACT_DECISION_PENDING')
     const current = await service.get(workId)
     const approved = await service.decideArtifact({
       workId, decisionId: decision.decisionId,
@@ -1340,6 +1342,7 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
     await expect(service.prepareArtifactPromotion(request, 'reviewer')).resolves.toMatchObject({
       status: 'pending', targetType: 'requirement', projectId: 'project-alpha', revision: 1,
     })
+    expect((await service.getCompletionGate(workId)).blockers.map(item => item.code)).toContain('WORK_COMPLETION_ARTIFACT_PROMOTION_INCOMPLETE')
     current = await service.get(workId)
     const pending = current!.artifactPromotions[0]
     const failed = await service.completeArtifactPromotion({
