@@ -1152,8 +1152,8 @@ export const workSchema = z.object({
     if (decision.status === 'pending' && (decision.decisionType !== 'artifact_review' || artifact.status !== 'submitted' || artifact.latestVersion !== decision.artifactVersion || artifact.revision !== decision.artifactRevision)) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'status'], message: 'Pending review Decision must bind the current submitted Artifact revision and version' })
     }
-    if (decision.decisionType === 'asset_promotion' && (decision.status !== 'approved' || artifact.status !== 'accepted' || artifact.latestVersion !== decision.artifactVersion || artifact.revision !== decision.artifactRevision)) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'artifactRevision'], message: 'Asset promotion Decision must bind the current accepted Artifact revision and version' })
+    if (decision.decisionType === 'asset_promotion' && (decision.status !== 'approved' || !['accepted', 'superseded'].includes(artifact.status) || artifact.latestVersion !== decision.artifactVersion || artifact.revision < decision.artifactRevision)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'artifactRevision'], message: 'Asset promotion Decision must remain bound to its accepted Artifact version' })
     }
     decisionIds.add(decision.decisionId)
     decisionKeys.add(decision.idempotencyKey)
