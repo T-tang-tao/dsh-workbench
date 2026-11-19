@@ -1335,6 +1335,39 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
     }, 'reviewer')).rejects.toMatchObject({ code: 'WORK_ARTIFACT_DECISION_NOT_PENDING' })
   })
 
+
+  it('rejects an Artifact version and allows resubmission only through a new immutable version', async () => {
+    const { service, workId, artifact, decision } = await createSubmittedArtifact()
+    let current = await service.get(workId)
+    const submitted = await service.getArtifact(workId, artifact.artifactId)
+    await service.startArtifactReview({
+      workId, decisionId: decision.decisionId,
+      expectedWorkRevision: current!.revision, expectedArtifactRevision: submitted!.revision,
+      idempotencyKey: 'artifact-reject-start-01',
+    })
+    current = await service.get(workId)
+    const reviewing = await service.getArtifact(workId, artifact.artifactId)
+    await service.decideArtifact({
+      workId, decisionId: decision.decisionId,
+      expectedWorkRevision: current!.revision, expectedArtifactRevision: reviewing!.revision,
+      decision: 'rejected', reason: 'Acceptance criteria need clarification',
+      idempotencyKey: 'artifact-reject-decision-01',
+    }, 'reviewer')
+    current = await service.get(workId)
+    const rejected = await service.getArtifact(workId, artifact.artifactId)
+    expect(rejected).toMatchObject({ status: 'rejected', versions: [{ status: 'rejected' }] })
+    const revised = await service.appendArtifactVersion({
+      workId, artifactId: artifact.artifactId,
+      expectedWorkRevision: current!.revision, expectedArtifactRevision: rejected!.revision,
+      idempotencyKey: 'artifact-reject-new-version-02',
+      locator: 'work://artifacts/requirement-brief-v2.md', checksum: 'b'.repeat(64),
+    })
+    expect(revised).toMatchObject({
+      status: 'generated', latestVersion: 2, revision: 5,
+      versions: [{ status: 'rejected' }, { status: 'generated' }],
+    })
+  })
+
   it('records a version-bound promotion Decision and a retryable external promotion outcome', async () => {
     const { service, workId, artifact, decision } = await createSubmittedArtifact()
     let current = await service.get(workId)
