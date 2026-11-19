@@ -819,6 +819,9 @@ export const artifactDecisionSchema = z.object({
   decidedBy: z.string().trim().min(1).max(256).optional(),
   rationale: z.string().trim().min(1).max(2000),
   resolutionReason: z.string().trim().min(1).max(2000).optional(),
+  reviewStartedAt: z.string().min(1).optional(),
+  reviewStartIdempotencyKey: z.string().trim().min(8).max(200).optional(),
+  reviewStartPayloadHash: z.string().length(64).optional(),
   policyRevision: z.number().int().positive().default(1),
   targetProjectId: z.string().trim().min(1).max(256).optional(),
   targetType: artifactPromotionTargetSchema.optional(),
@@ -838,6 +841,9 @@ export const artifactDecisionSchema = z.object({
   }
   if (['approved', 'rejected'].includes(decision.status) && (!decision.decidedBy || !decision.decidedAt || !decision.resolvedArtifactRevision)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['decidedAt'], message: 'Resolved Artifact decisions require actor, time and resolved Artifact revision' })
+  }
+  if (!!decision.reviewStartIdempotencyKey !== !!decision.reviewStartPayloadHash) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['reviewStartPayloadHash'], message: 'Review-start idempotency key and hash must be provided together' })
   }
   if (!!decision.resolutionIdempotencyKey !== !!decision.resolutionPayloadHash) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['resolutionPayloadHash'], message: 'Decision resolution idempotency key and hash must be provided together' })
@@ -882,6 +888,14 @@ export const artifactSubmitSchema = z.object({
   artifactVersion: z.number().int().positive(),
   idempotencyKey: z.string().trim().min(8).max(200),
   rationale: z.string().trim().min(1).max(2000),
+}).strict()
+
+export const artifactDecisionStartReviewSchema = z.object({
+  workId: z.string().uuid(),
+  decisionId: z.string().uuid(),
+  expectedWorkRevision: z.number().int().positive(),
+  expectedArtifactRevision: z.number().int().positive(),
+  idempotencyKey: z.string().trim().min(8).max(200),
 }).strict()
 
 export const artifactDecisionResolveSchema = z.object({
@@ -996,6 +1010,7 @@ export const artifactPromotionCompleteSchema = z.object({
 export type ArtifactDecision = z.infer<typeof artifactDecisionSchema>
 export type ArtifactPromotion = z.infer<typeof artifactPromotionSchema>
 export type ArtifactSubmitRequest = z.input<typeof artifactSubmitSchema>
+export type ArtifactDecisionStartReviewRequest = z.input<typeof artifactDecisionStartReviewSchema>
 export type ArtifactDecisionResolveRequest = z.input<typeof artifactDecisionResolveSchema>
 export type ArtifactPromotionPrepareRequest = z.input<typeof artifactPromotionPrepareSchema>
 export type ArtifactPromotionCompleteRequest = z.input<typeof artifactPromotionCompleteSchema>
@@ -1149,7 +1164,7 @@ export const workSchema = z.object({
     if (decision.targetProjectId && !projectIds.has(decision.targetProjectId)) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'targetProjectId'], message: 'Artifact Decision target Project must be linked to the Work' })
     }
-    if (decision.status === 'pending' && (decision.decisionType !== 'artifact_review' || artifact.status !== 'submitted' || artifact.latestVersion !== decision.artifactVersion || artifact.revision !== decision.artifactRevision)) {
+    if (decision.status === 'pending' && (decision.decisionType !== 'artifact_review' || !['submitted', 'under_review'].includes(artifact.status) || artifact.latestVersion !== decision.artifactVersion || artifact.revision !== decision.artifactRevision)) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'status'], message: 'Pending review Decision must bind the current submitted Artifact revision and version' })
     }
     if (decision.decisionType === 'asset_promotion' && (decision.status !== 'approved' || !['accepted', 'superseded'].includes(artifact.status) || artifact.latestVersion !== decision.artifactVersion || artifact.revision < decision.artifactRevision)) {
