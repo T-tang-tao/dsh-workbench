@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { RunView, TaskView } from '../shared/api.ts'
-import type { Run, RunStatus } from './model.ts'
+import type { Run, RunEvidenceRef, RunStatus } from './model.ts'
 
 export interface WorkbenchRunProjection {
   targetStatus?: RunStatus
@@ -21,7 +21,7 @@ export interface WorkbenchRunProjection {
     locator: string
     title: string
     createdAt: string
-    metadata: Record<string, unknown>
+    metadata: RunEvidenceRef['metadata']
   }[]
 }
 

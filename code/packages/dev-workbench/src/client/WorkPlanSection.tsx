@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
-import type { PlanStatus, StepStatus, Work } from '../shared/api.js'
+import type { WorkPlanStatus, StepStatus, Work } from '../shared/api.js'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { Badge, formatTime, type Tone } from './ui.js'
 
-const planLabels: Record<PlanStatus, string> = {
+const planLabels: Record<WorkPlanStatus, string> = {
   draft: '草稿', proposed: '待审核', accepted: '已批准', active: '执行中',
   completed: '已完成', superseded: '已被替代', rejected: '已拒绝',
 }
@@ -14,7 +14,7 @@ const stepLabels: Record<StepStatus, string> = {
   waiting_human: '待人工处理', reviewing: '审核中', succeeded: '已完成',
   failed: '失败', blocked: '阻塞', canceled: '已取消', skipped: '已跳过',
 }
-const planTone = (status: PlanStatus): Tone => status === 'active' || status === 'accepted' ? 'blue' : status === 'completed' ? 'green' : status === 'rejected' ? 'red' : 'gray'
+const planTone = (status: WorkPlanStatus): Tone => status === 'active' || status === 'accepted' ? 'blue' : status === 'completed' ? 'green' : status === 'rejected' ? 'red' : 'gray'
 const stepTone = (status: StepStatus): Tone => status === 'succeeded' || status === 'skipped' ? 'green' : status === 'running' || status === 'ready' ? 'blue' : status === 'blocked' || status === 'failed' ? 'red' : status === 'waiting_human' ? 'amber' : 'gray'
 const parseLines = (text: string) => text.split(/\n|;/).map(item => item.trim()).filter(Boolean)
 
@@ -75,7 +75,7 @@ export function WorkPlanSection({ api, work, onWorkUpdated }: { api: WorkbenchRe
     }
   }
 
-  const transitionPlan = async (planId: string, planRevision: number, to: PlanStatus) => {
+  const transitionPlan = async (planId: string, planRevision: number, to: WorkPlanStatus) => {
     const reason = window.prompt(to === 'accepted' ? '请填写计划批准理由' : to === 'superseded' ? '请说明替代当前计划的原因' : '请填写本次计划状态变更原因')
     if (!reason?.trim() || saving) return
     const hasActiveSteps = (work.steps ?? []).some(step => step.planId === planId && ['assigned', 'running', 'waiting_human', 'reviewing'].includes(step.status))
