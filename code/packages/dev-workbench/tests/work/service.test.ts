@@ -1285,54 +1285,70 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
       artifactVersion: 1, idempotencyKey: 'artifact-review-submit-duplicate-02',
       rationale: 'Do not create a second pending review',
     }, 'author')).rejects.toMatchObject({ code: 'WORK_ARTIFACT_REVIEW_ALREADY_PENDING' })
-    const approved = await service.decideArtifact({
+    const started = await service.startArtifactReview({
       workId, decisionId: decision.decisionId,
       expectedWorkRevision: current!.revision, expectedArtifactRevision: submitted!.revision,
+      idempotencyKey: 'artifact-review-start-01',
+    })
+    expect(started.reviewStartedAt).toBeTruthy()
+    const reviewing = await service.getArtifact(workId, artifact.artifactId)
+    expect(reviewing).toMatchObject({ status: 'under_review', revision: 3, versions: [{ status: 'under_review' }] })
+    const afterStart = await service.get(workId)
+    const approved = await service.decideArtifact({
+      workId, decisionId: decision.decisionId,
+      expectedWorkRevision: afterStart!.revision, expectedArtifactRevision: reviewing!.revision,
       decision: 'approved', reason: 'Evidence and content reviewed',
       idempotencyKey: 'artifact-review-resolve-01',
     }, 'reviewer')
     expect(approved).toMatchObject({
-      status: 'approved', decidedBy: 'reviewer', resolvedArtifactRevision: 3,
+      status: 'approved', decidedBy: 'reviewer', resolvedArtifactRevision: 4,
       resolutionReason: 'Evidence and content reviewed',
     })
     expect(await service.getArtifact(workId, artifact.artifactId)).toMatchObject({
-      status: 'accepted', revision: 3, versions: [{ status: 'accepted' }],
+      status: 'accepted', revision: 4, versions: [{ status: 'accepted' }],
     })
     const replay = await service.decideArtifact({
       workId, decisionId: decision.decisionId,
-      expectedWorkRevision: current!.revision, expectedArtifactRevision: submitted!.revision,
+      expectedWorkRevision: afterStart!.revision, expectedArtifactRevision: reviewing!.revision,
       decision: 'approved', reason: 'Evidence and content reviewed',
       idempotencyKey: 'artifact-review-resolve-01',
     }, 'reviewer')
     expect(replay.decisionId).toBe(approved.decisionId)
   })
 
-  it('rejects stale Artifact review decisions after the target revision changes', async () => {
+  it('keeps a submitted Artifact immutable while its review Decision is pending', async () => {
     const { service, workId, artifact, decision } = await createSubmittedArtifact()
     const submitted = await service.getArtifact(workId, artifact.artifactId)
-    await service.appendArtifactVersion({
+    await expect(service.appendArtifactVersion({
       workId, artifactId: artifact.artifactId,
       expectedWorkRevision: (await service.get(workId))!.revision,
       expectedArtifactRevision: submitted!.revision,
       idempotencyKey: 'artifact-review-new-version-02',
       locator: 'work://artifacts/requirement-brief-v2.md', checksum: 'b'.repeat(64),
-    })
+    })).rejects.toMatchObject({ code: 'WORK_ARTIFACT_VERSION_LOCKED' })
     const current = await service.get(workId)
     await expect(service.decideArtifact({
       workId, decisionId: decision.decisionId,
-      expectedWorkRevision: current!.revision, expectedArtifactRevision: (await service.getArtifact(workId, artifact.artifactId))!.revision,
-      decision: 'approved', reason: 'Stale version should not be accepted',
-      idempotencyKey: 'artifact-review-stale-resolve-01',
-    }, 'reviewer')).rejects.toMatchObject({ code: 'WORK_ARTIFACT_REVISION_CONFLICT' })
+      expectedWorkRevision: current!.revision, expectedArtifactRevision: submitted!.revision,
+      decision: 'approved', reason: 'Cannot resolve before review starts',
+      idempotencyKey: 'artifact-review-before-start-01',
+    }, 'reviewer')).rejects.toMatchObject({ code: 'WORK_ARTIFACT_DECISION_NOT_PENDING' })
   })
 
   it('records a version-bound promotion Decision and a retryable external promotion outcome', async () => {
     const { service, workId, artifact, decision } = await createSubmittedArtifact()
     let current = await service.get(workId)
     const submitted = await service.getArtifact(workId, artifact.artifactId)
-    await service.decideArtifact({
+    await service.startArtifactReview({
       workId, decisionId: decision.decisionId,
       expectedWorkRevision: current!.revision, expectedArtifactRevision: submitted!.revision,
+      idempotencyKey: 'artifact-review-promote-start-01',
+    })
+    current = await service.get(workId)
+    const reviewing = await service.getArtifact(workId, artifact.artifactId)
+    await service.decideArtifact({
+      workId, decisionId: decision.decisionId,
+      expectedWorkRevision: current!.revision, expectedArtifactRevision: reviewing!.revision,
       decision: 'approved', reason: 'Accepted for promotion',
       idempotencyKey: 'artifact-review-promote-approve-01',
     }, 'reviewer')
@@ -1380,9 +1396,16 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
     const { service, workId, artifact, decision } = await createSubmittedArtifact()
     let current = await service.get(workId)
     const submitted = await service.getArtifact(workId, artifact.artifactId)
-    await service.decideArtifact({
+    await service.startArtifactReview({
       workId, decisionId: decision.decisionId,
       expectedWorkRevision: current!.revision, expectedArtifactRevision: submitted!.revision,
+      idempotencyKey: 'artifact-supersede-first-start-01',
+    })
+    current = await service.get(workId)
+    const reviewing = await service.getArtifact(workId, artifact.artifactId)
+    await service.decideArtifact({
+      workId, decisionId: decision.decisionId,
+      expectedWorkRevision: current!.revision, expectedArtifactRevision: reviewing!.revision,
       decision: 'approved', reason: 'Accept first version',
       idempotencyKey: 'artifact-supersede-first-approve-01',
     }, 'reviewer')
@@ -1403,9 +1426,16 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
     }, 'author')
     current = await service.get(workId)
     const successorSubmitted = await service.getArtifact(workId, successor.artifactId)
-    await service.decideArtifact({
+    await service.startArtifactReview({
       workId, decisionId: successorDecision.decisionId,
       expectedWorkRevision: current!.revision, expectedArtifactRevision: successorSubmitted!.revision,
+      idempotencyKey: 'artifact-supersede-start-02',
+    })
+    current = await service.get(workId)
+    const successorReviewing = await service.getArtifact(workId, successor.artifactId)
+    await service.decideArtifact({
+      workId, decisionId: successorDecision.decisionId,
+      expectedWorkRevision: current!.revision, expectedArtifactRevision: successorReviewing!.revision,
       decision: 'approved', reason: 'Accept successor',
       idempotencyKey: 'artifact-supersede-approve-02',
     }, 'reviewer')
