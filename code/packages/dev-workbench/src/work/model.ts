@@ -1152,7 +1152,6 @@ export const workSchema = z.object({
         if (source.sourceType === 'run' && !runIds.has(source.sourceId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'versions', versionIndex, 'sourceRefs', sourceIndex], message: 'Run source reference must belong to the same Work' })
         if (source.sourceType === 'context_manifest' && !work.runs.some(run => run.contextManifest?.contextId === source.sourceId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'versions', versionIndex, 'sourceRefs', sourceIndex], message: 'Context Manifest source must belong to a Run in the same Work' })
         if (source.sourceType === 'artifact' && !artifactIds.has(source.sourceId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'versions', versionIndex, 'sourceRefs', sourceIndex], message: 'Artifact source reference must point to an earlier Artifact in the same Work' })
-        if (source.sourceType === 'project_asset' && !projectIds.has(source.projectId ?? '')) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifacts', index, 'versions', versionIndex, 'sourceRefs', sourceIndex], message: 'Project Asset source must belong to a Project linked to the Work' })
       }
     }
     artifactIds.add(artifact.artifactId)
@@ -1174,9 +1173,6 @@ export const workSchema = z.object({
     if (decision.resolvedArtifactRevision && decision.resolvedArtifactRevision > artifact.revision) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'resolvedArtifactRevision'], message: 'Resolved Artifact revision cannot exceed the current Artifact revision' })
     }
-    if (decision.targetProjectId && !projectIds.has(decision.targetProjectId)) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'targetProjectId'], message: 'Artifact Decision target Project must be linked to the Work' })
-    }
     if (decision.status === 'pending' && (decision.decisionType !== 'artifact_review' || !['submitted', 'under_review'].includes(artifact.status) || artifact.latestVersion !== decision.artifactVersion || artifact.revision !== decision.artifactRevision || (artifact.status === 'under_review' && !decision.reviewStartedAt) || (artifact.status === 'submitted' && !!decision.reviewStartedAt))) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'status'], message: 'Pending review Decision must bind the current submitted or under-review Artifact revision' })
     }
@@ -1196,8 +1192,8 @@ export const workSchema = z.object({
     if (decision && (decision.artifactId !== promotion.artifactId || decision.artifactVersion !== promotion.artifactVersion || decision.artifactRevision !== promotion.artifactRevision || decision.targetProjectId !== promotion.projectId || decision.targetType !== promotion.targetType)) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactPromotions', index, 'decisionId'], message: 'Artifact Promotion scope must match its approved Decision' })
     }
-    if (!artifactIds.has(promotion.artifactId) || !projectIds.has(promotion.projectId)) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactPromotions', index, 'artifactId'], message: 'Artifact Promotion must reference a Work Artifact and linked Project' })
+    if (!artifactIds.has(promotion.artifactId)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactPromotions', index, 'artifactId'], message: 'Artifact Promotion must reference a Work Artifact' })
     }
     if (promotionIds.has(promotion.promotionId)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactPromotions', index, 'promotionId'], message: 'Duplicate Artifact Promotion ID' })
     if (promotionKeys.has(promotion.idempotencyKey)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactPromotions', index, 'idempotencyKey'], message: 'Artifact Promotion idempotency keys must be unique within Work' })
