@@ -1,6 +1,6 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.js'
-import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, AgentRunStartRequest, TestRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.js'
+import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, AgentRunStartRequest, TestRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionResolveRequest, ArtifactPromotionRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
 import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
@@ -33,6 +33,9 @@ export interface WorkbenchRemote {
   getWorkArtifact(workId: string, artifactId: string): Promise<RemoteResult<Artifact | null>>
   createWorkArtifact(request: ArtifactCreateRequest): Promise<RemoteResult<Artifact>>
   appendWorkArtifactVersion(request: ArtifactVersionAppendRequest): Promise<RemoteResult<Artifact>>
+  submitWorkArtifact(request: ArtifactSubmitRequest): Promise<RemoteResult<ArtifactDecision>>
+  decideWorkArtifact(request: ArtifactDecisionResolveRequest): Promise<RemoteResult<ArtifactDecision>>
+  promoteWorkArtifact(request: ArtifactPromotionRequest): Promise<RemoteResult<ArtifactPromotion>>
   listWorkRuns(workId: string, stepId?: string): Promise<RemoteResult<Run[]>>
   getWorkRun(workId: string, runId: string): Promise<RemoteResult<Run | null>>
   createWorkRun(request: RunCreateRequest): Promise<RemoteResult<RunCreateResult>>
