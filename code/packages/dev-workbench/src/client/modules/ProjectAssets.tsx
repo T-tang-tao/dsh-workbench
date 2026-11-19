@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { Boxes, FileText, Link2, Network, TriangleAlert } from 'lucide-react'
+import { ArrowUpRight, Boxes, FileText, Link2, Network, RefreshCw, TriangleAlert } from 'lucide-react'
 import { Badge, Card, Empty, Loading, Status, formatTime, type ModuleProps, type Tone } from '../ui.js'
 import { errorText, value } from '../api.js'
 import type { Work } from '../../shared/api.js'
@@ -164,7 +164,7 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
 
     <Card label="Work 成果回链" title="Work 成果回链" icon={<Link2 size={18} />}
       description={<p className="twb-muted">从正式项目资产反查来源 Work、Artifact 版本与人工晋升决定。这里读取 Work 记录，不复制项目资产正文。</p>}
-      actions={<button disabled={worksLoading || worksRefreshing} onClick={() => void loadProjectWorks(true)}>{worksRefreshing ? '正在刷新…' : '刷新'}</button>}>
+      actions={<button disabled={worksLoading || worksRefreshing} onClick={() => void loadProjectWorks(true)}><RefreshCw size={13} className={worksRefreshing ? 'twb-spin' : ''} />{worksRefreshing ? '正在刷新…' : '刷新'}</button>}>
       {worksError && <div className="twb-alert" role="alert"><strong>成果来源读取失败</strong><span>{worksError}</span><button onClick={() => void loadProjectWorks(true)}>重试</button></div>}
       {worksLoading && !projectWorks ? <Loading label="正在读取项目关联 Work…" />
         : !projectWorks?.length ? <Empty title="当前项目还没有关联 Work"><p>将 Work 关联到本项目后，正式资产晋升记录会出现在这里。</p></Empty>
