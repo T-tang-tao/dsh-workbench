@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, artifactCreateSchema, artifactSchema, artifactVersionAppendSchema, artifactVersionSchema, artifactSubmitSchema, artifactDecisionResolveSchema, artifactPromotionPrepareSchema, artifactPromotionCompleteSchema, artifactDecisionSchema, artifactPromotionSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCompletionGateSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
+import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, artifactCreateSchema, artifactSchema, artifactVersionAppendSchema, artifactVersionSchema, artifactSubmitSchema, artifactDecisionStartReviewSchema, artifactDecisionResolveSchema, artifactPromotionPrepareSchema, artifactPromotionCompleteSchema, artifactDecisionSchema, artifactPromotionSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCompletionGateSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import { projectLegacyPlans } from './legacy-plan-adapter.ts'
 import { appendPlanChangeHistory, createPlanChangeHistoryEntry, isPlanDecisionCurrent } from './plan-governance.ts'
@@ -466,6 +466,63 @@ export class WorkService {
         })
       })
       return replayed ?? decision
+    })
+  }
+
+  /** Move a submitted Artifact into under_review before a human resolves its Decision. */
+  async startArtifactReview(input: ArtifactDecisionStartReviewRequest): Promise<ArtifactDecision> {
+    return this.serial(async () => {
+      const request = artifactDecisionStartReviewSchema.parse(input)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      const decision = current.artifactDecisions.find(item => item.decisionId === request.decisionId)
+      if (!decision) throw new WorkServiceError('WORK_ARTIFACT_DECISION_NOT_FOUND', 'Artifact Decision not found')
+      const { expectedWorkRevision: _workRevision, expectedArtifactRevision: _artifactRevision, idempotencyKey: _key, ...payload } = request
+      const payloadHash = hash(JSON.stringify(payload))
+      if (decision.reviewStartIdempotencyKey === request.idempotencyKey) {
+        if (decision.reviewStartPayloadHash !== payloadHash) throw new WorkServiceError('WORK_ARTIFACT_REVIEW_START_CONFLICT', 'Review-start key was reused with a different payload')
+        return decision
+      }
+      if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
+      const artifact = current.artifacts.find(item => item.artifactId === decision.artifactId)
+      if (!artifact) throw new WorkServiceError('WORK_ARTIFACT_NOT_FOUND', 'Decision Artifact not found')
+      if (artifact.revision !== request.expectedArtifactRevision || artifact.revision !== decision.artifactRevision) {
+        throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Artifact changed after submission')
+      }
+      if (decision.decisionType !== 'artifact_review' || decision.status !== 'pending' || artifact.status !== 'under_review' || !decision.reviewStartedAt || artifact.latestVersion !== decision.artifactVersion) {
+        throw new WorkServiceError('WORK_ARTIFACT_REVIEW_NOT_SUBMITTED', 'Only a pending review Decision for a submitted Artifact can enter review')
+      }
+      const at = this.now()
+      const nextArtifact = artifactSchema.parse({
+        ...artifact, status: 'under_review',
+        versions: artifact.versions.map(item => item.version === artifact.latestVersion ? { ...item, status: 'under_review' } : item),
+        workRevision: current.revision + 1, updatedAt: at, revision: artifact.revision + 1,
+      })
+      const nextDecision = artifactDecisionSchema.parse({
+        ...decision, artifactRevision: artifact.revision + 1, reviewStartedAt: at,
+        reviewStartIdempotencyKey: request.idempotencyKey, reviewStartPayloadHash: payloadHash,
+      })
+      let replayed: ArtifactDecision | undefined
+      await this.repository.update(request.workId, stored => {
+        const currentDecision = stored.artifactDecisions.find(item => item.decisionId === request.decisionId)
+        const currentArtifact = stored.artifacts.find(item => item.artifactId === decision.artifactId)
+        if (!currentDecision || !currentArtifact) throw new WorkServiceError('WORK_ARTIFACT_DECISION_NOT_FOUND', 'Artifact Decision or Artifact no longer exists')
+        if (currentDecision.reviewStartIdempotencyKey === request.idempotencyKey) {
+          if (currentDecision.reviewStartPayloadHash !== payloadHash) throw new WorkServiceError('WORK_ARTIFACT_REVIEW_START_CONFLICT', 'Review-start key was reused with a different payload')
+          replayed = currentDecision
+          return stored
+        }
+        if (stored.revision !== request.expectedWorkRevision || currentArtifact.revision !== request.expectedArtifactRevision || currentDecision.status !== 'pending' || currentArtifact.status !== 'submitted') {
+          throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Work or Artifact changed while starting review')
+        }
+        return workRecordSchema.parse({
+          ...stored,
+          artifacts: stored.artifacts.map(item => item.artifactId === artifact.artifactId ? nextArtifact : item),
+          artifactDecisions: stored.artifactDecisions.map(item => item.decisionId === decision.decisionId ? nextDecision : item),
+          updatedAt: at, revision: stored.revision + 1,
+        })
+      })
+      return replayed ?? nextDecision
     })
   }
 
