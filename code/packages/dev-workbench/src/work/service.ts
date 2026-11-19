@@ -630,7 +630,7 @@ export class WorkService {
         const alreadyPromotedSuccessor = current.artifactPromotions.some(item => item.artifactId === artifact.artifactId && item.status === 'succeeded')
         const competingSuccessor = current.artifactPromotions.find(item => {
           const candidate = current.artifacts.find(candidateArtifact => candidateArtifact.artifactId === item.artifactId)
-          return candidate?.supersedesArtifactId === artifact.supersedesArtifactId && candidate.artifactId !== artifact.artifactId
+          return candidate !== undefined && candidate.supersedesArtifactId === artifact.supersedesArtifactId && candidate.artifactId !== artifact.artifactId
         })
         if (competingSuccessor) throw new WorkServiceError('WORK_ARTIFACT_SUPERSESSION_IN_PROGRESS', 'Another successor Artifact already has a promotion attempt for this source Artifact')
         if (!previous || (!['accepted', 'rejected'].includes(previous.status) && !(previous.status === 'superseded' && alreadyPromotedSuccessor))) {
@@ -704,7 +704,7 @@ export class WorkService {
       const competingSuccessor = request.status === 'succeeded' && promotedArtifact?.supersedesArtifactId
         ? current.artifactPromotions.find(item => {
             const candidate = current.artifacts.find(candidateArtifact => candidateArtifact.artifactId === item.artifactId)
-            return candidate?.supersedesArtifactId === promotedArtifact.supersedesArtifactId && candidate.artifactId !== promotedArtifact.artifactId
+            return candidate !== undefined && candidate.supersedesArtifactId === promotedArtifact.supersedesArtifactId && candidate.artifactId !== promotedArtifact.artifactId
           })
         : undefined
       if (competingSuccessor) throw new WorkServiceError('WORK_ARTIFACT_SUPERSESSION_IN_PROGRESS', 'Another successor Artifact already has a promotion attempt for this source Artifact')
@@ -741,7 +741,7 @@ export class WorkService {
         const storedCompetingSuccessor = request.status === 'succeeded' && storedPromotedArtifact?.supersedesArtifactId
           ? stored.artifactPromotions.find(item => {
               const candidate = stored.artifacts.find(candidateArtifact => candidateArtifact.artifactId === item.artifactId)
-              return candidate?.supersedesArtifactId === storedPromotedArtifact.supersedesArtifactId && candidate.artifactId !== storedPromotedArtifact.artifactId
+              return candidate !== undefined && candidate.supersedesArtifactId === storedPromotedArtifact.supersedesArtifactId && candidate.artifactId !== storedPromotedArtifact.artifactId
             })
           : undefined
         if (storedCompetingSuccessor) throw new WorkServiceError('WORK_ARTIFACT_SUPERSESSION_IN_PROGRESS', 'Another successor Artifact already has a promotion attempt for this source Artifact')
@@ -862,7 +862,7 @@ export class WorkService {
         idempotencyKey: request.idempotencyKey,
         idempotencyPayloadHash: payloadHash,
         ...(request.executionRequestHash ? { executionRequestHash: request.executionRequestHash } : {}),
-        statusHistory: [{ eventId: randomUUID(), from: null, to: 'queued', reason: '创建 Run', changedBy, changedAt: at, revision: 1 }],
+        statusHistory: [{ eventId: randomUUID(), from: null, to: 'queued', reason: '创建 Run', changedBy: createdBy, changedAt: at, revision: 1 }],
         createdAt: at,
         updatedAt: at,
         revision: 1,
@@ -1100,7 +1100,7 @@ export class WorkService {
           toPlan: plan,
           reason: changeDecision.rationale,
           changedFields: changedFields.length ? changedFields : ['version'],
-          changedBy,
+          changedBy: createdBy,
           changedAt: at,
           affectedStepIds: changeDecision.affectedStepIds,
           ...(changeDecision.runtimeDisposition ? { runtimeDisposition: changeDecision.runtimeDisposition } : {}),
@@ -1220,10 +1220,11 @@ export class WorkService {
         expectedArtifacts: request.expectedArtifacts,
         acceptanceCriteria: request.acceptanceCriteria,
         status: 'pending',
-        statusHistory: [{ eventId: randomUUID(), from: null, to: 'pending', reason: '创建 Step', changedBy, changedAt: at, revision: 1 }],
+        statusHistory: [{ eventId: randomUUID(), from: null, to: 'pending', reason: '创建 Step', changedBy: createdBy, changedAt: at, revision: 1 }],
         retryPolicy: request.retryPolicy ?? {},
         timeoutSeconds: request.timeoutSeconds ?? 3600,
         authorizationProfile: request.authorizationProfile,
+        ...(request.contextPolicy ? { contextPolicy: request.contextPolicy } : {}),
         revision: 1,
       })
       const nextSteps = [...(current.steps ?? []), step]
@@ -1261,7 +1262,7 @@ export class WorkService {
       const step = (current.steps ?? []).find(item => item.stepId === request.stepId && item.planId === plan.planId)
       if (!step) throw new WorkServiceError('WORK_STEP_NOT_FOUND', 'Step not found: ' + request.stepId)
       if (step.revision !== request.expectedRevision) throw new WorkServiceError('WORK_STEP_REVISION_CONFLICT', 'Step revision conflict')
-      const fields = ['title', 'objective', 'description', 'order', 'dependsOn', 'capabilityRequirements', 'inputRefs', 'expectedArtifacts', 'acceptanceCriteria', 'retryPolicy', 'timeoutSeconds', 'authorizationProfile'] as const
+      const fields = ['title', 'objective', 'description', 'order', 'dependsOn', 'capabilityRequirements', 'inputRefs', 'expectedArtifacts', 'acceptanceCriteria', 'retryPolicy', 'timeoutSeconds', 'authorizationProfile', 'contextPolicy'] as const
       const patch: Record<string, unknown> = { ...step, revision: step.revision + 1 }
       for (const key of fields) if (request[key] !== undefined) patch[key] = request[key]
       if (Object.hasOwn(request, 'preferredCapabilityId')) {

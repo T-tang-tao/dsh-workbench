@@ -227,8 +227,10 @@ describe('Context Manifest assembly', () => {
   it('records test request, selected test cases and environment as Run context sources', () => {
     const manifest = buildContextManifest({
       work: work(), plan: plan(), step: step(), run: run('test_engine'),
-      projectId: 'demo', projectContext: projectContext(),
-      testRequest: testRequest(), environment: { id: 'staging', name: 'Staging' },
+      projectId: 'demo', projectContext: projectContext({
+        assets: { functionalCases: [{ caseId: 'CASE-001' }], errors: [], warnings: [], generatedAt: '2026-11-18T10:00:00.000Z' } as unknown as ProjectContextView['assets'],
+      }),
+      testRequest: testRequest(), environment: { id: 'staging', name: 'Staging', revision: 'env-revision-1' },
     })
     expect(manifest.state).toBe('ready')
     expect(manifest.items.map(item => item.itemType)).toEqual(expect.arrayContaining([

@@ -42,6 +42,12 @@ function makeStep(status: Step['status'] = 'pending'): Step {
     acceptanceCriteria: ['Implementation is reviewed'],
     authorizationProfile: 'workspace-write',
     status,
+    ...(status === 'succeeded' ? {
+      acceptedRunId: '00000000-0000-4000-8000-000000000041',
+      acceptedAt: '2026-11-18T00:03:00.000Z',
+      acceptedBy: 'reviewer',
+      acceptanceReason: 'Run evidence satisfies the acceptance criteria',
+    } : {}),
     revision: 1,
   })
 }

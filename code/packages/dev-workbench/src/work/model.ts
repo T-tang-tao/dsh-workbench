@@ -335,7 +335,7 @@ export const stepTransitionSchema = z.object({
 export type StepStatus = z.infer<typeof stepStatusSchema>
 export type StepRetryPolicy = z.infer<typeof stepRetryPolicySchema>
 export type Step = z.infer<typeof stepSchema>
-export type StepCreateRequest = z.infer<typeof stepCreateSchema>
+export type StepCreateRequest = z.input<typeof stepCreateSchema>
 export type StepUpdateRequest = z.infer<typeof stepUpdateSchema>
 export type StepTransitionRequest = z.infer<typeof stepTransitionSchema>
 
@@ -437,6 +437,9 @@ export const workStatusHistoryEntrySchema = z.object({
 export const runStatusSchema = z.enum(['queued', 'starting', 'running', 'succeeded', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'])
 export const runExecutorTypeSchema = z.enum(['agent', 'tool', 'test_engine', 'workbench_task', 'python_runtime', 'command_executor', 'external'])
 
+/** Evidence metadata is a flat JSON map: the Remote codec cannot own recursive types such as z.json(). */
+const runEvidenceMetadataValueSchema = z.union([z.string(), z.number(), z.boolean(), z.array(z.string())])
+
 export const runEvidenceRefSchema = z.object({
   evidenceId: z.string().uuid(),
   kind: z.enum(['log', 'report', 'eval', 'review', 'commit', 'test_result', 'output', 'external_link']),
@@ -447,7 +450,7 @@ export const runEvidenceRefSchema = z.object({
   mediaType: z.string().trim().min(1).max(128).optional(),
   checksum: z.string().trim().min(1).max(256).optional(),
   createdAt: z.string().min(1),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), runEvidenceMetadataValueSchema).default({}),
 }).strict()
 
 export const runStatusHistoryEntrySchema = z.object({
@@ -481,7 +484,7 @@ export const runSchema = z.object({
   errorSummary: z.string().max(5000).optional(),
   logRefs: z.array(z.string().trim().min(1).max(4000)).default([]),
   evidenceRefs: z.array(runEvidenceRefSchema).default([]),
-  metrics: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
+  metrics: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).default({}),
   environmentFingerprint: z.string().trim().max(512).optional(),
   codeRevision: z.string().trim().max(256).optional(),
   archiveComplete: z.boolean().default(false),
@@ -616,7 +619,7 @@ export const runUpdateSchema = z.object({
   exitCode: z.number().int().nullable().optional(),
   errorSummary: z.string().max(5000).nullable().optional(),
   logRefs: z.array(z.string().trim().min(1).max(4000)).optional(),
-  metrics: z.record(z.union([z.string(), z.number(), z.boolean()])).optional(),
+  metrics: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
   environmentFingerprint: z.string().trim().max(512).nullable().optional(),
   codeRevision: z.string().trim().max(256).nullable().optional(),
   archiveComplete: z.boolean().optional(),
@@ -710,7 +713,7 @@ export const artifactVersionSchema = z.object({
   createdBy: z.string().trim().min(1).max(256),
   idempotencyKey: z.string().trim().min(8).max(200).optional(),
   idempotencyPayloadHash: z.string().length(64).optional(),
-  metadata: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
+  metadata: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).default({}),
 }).strict().superRefine((version, context) => {
   if (!!version.idempotencyKey !== !!version.idempotencyPayloadHash) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['idempotencyPayloadHash'], message: 'Artifact version idempotency key and payload hash must be provided together' })
@@ -777,7 +780,7 @@ export const artifactCreateSchema = z.object({
   mediaType: z.string().trim().min(1).max(128).optional(),
   checksum: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
   sourceRefs: z.array(artifactSourceRefSchema).max(100).default([]),
-  metadata: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
+  metadata: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).default({}),
 }).strict()
 
 export const artifactVersionAppendSchema = z.object({
@@ -791,7 +794,7 @@ export const artifactVersionAppendSchema = z.object({
   mediaType: z.string().trim().min(1).max(128).optional(),
   checksum: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
   sourceRefs: z.array(artifactSourceRefSchema).max(100).default([]),
-  metadata: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
+  metadata: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).default({}),
 }).strict()
 
 export type ArtifactType = z.infer<typeof artifactTypeSchema>

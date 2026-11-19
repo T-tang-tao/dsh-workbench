@@ -315,10 +315,14 @@ describe('WorkService Plan / Step persistence', () => {
       dependsOn: [],
       acceptanceCriteria: ['Implementation is complete'],
       authorizationProfile: 'standard',
+      contextPolicy: { rules: [], staleBehavior: 'confirm' },
     })
     expect(work.revision).toBe(3)
     expect(work.plans[0].revision).toBe(2)
-    expect(work.steps[0]).toMatchObject({ order: 1, status: 'pending', revision: 1, statusHistory: [{ from: null, to: 'pending' }] })
+    expect(work.steps[0]).toMatchObject({
+      order: 1, status: 'pending', revision: 1, statusHistory: [{ from: null, to: 'pending' }],
+      contextPolicy: { rules: [], staleBehavior: 'confirm' },
+    })
 
     work = await service.transitionPlan({
       workId: work.workId,
@@ -728,6 +732,7 @@ it('blocks timeout retries unless retryOn allows them and maxAttempts remains', 
     workId: ready.work.workId, stepId: ready.stepId, expectedWorkRevision: work!.revision,
     idempotencyKey: 'run-timeout-policy-01', executorType: 'test_engine',
   })
+  work = await service.get(ready.work.workId)
   let run = await service.updateRun({
     workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
     expectedRevision: first.run.revision, status: 'starting', reason: 'Start timed test',
@@ -745,24 +750,26 @@ it('blocks timeout retries unless retryOn allows them and maxAttempts remains', 
     retryOfRunId: run.runId, retryReason: 'Retry after investigating timeout',
   })).rejects.toMatchObject({ code: 'WORK_RUN_RETRY_POLICY_BLOCKED' })
 
-  const second = await setupReadyStep(service, { maxAttempts: 1, retryOn: ['timeout'] })
-  let secondWork = await service.get(second.work.workId)
-  const original = await service.createRun({
+  const secondService = setup().service
+  const second = await setupReadyStep(secondService, { maxAttempts: 1, retryOn: ['timeout'] })
+  let secondWork = await secondService.get(second.work.workId)
+  const original = await secondService.createRun({
     workId: second.work.workId, stepId: second.stepId, expectedWorkRevision: secondWork!.revision,
     idempotencyKey: 'run-timeout-policy-max-01', executorType: 'test_engine',
   })
-  let originalRun = await service.updateRun({
+  secondWork = await secondService.get(second.work.workId)
+  let originalRun = await secondService.updateRun({
     workId: second.work.workId, runId: original.run.runId, expectedWorkRevision: secondWork!.revision,
     expectedRevision: original.run.revision, status: 'starting', reason: 'Start',
   })
-  secondWork = await service.get(second.work.workId)
-  originalRun = await service.updateRun({
+  secondWork = await secondService.get(second.work.workId)
+  originalRun = await secondService.updateRun({
     workId: second.work.workId, runId: original.run.runId, expectedWorkRevision: secondWork!.revision,
     expectedRevision: originalRun.revision, status: 'timed_out', endedAt: '2026-11-18T00:02:00.000Z',
     errorSummary: 'Step deadline exceeded', reason: 'Timeout',
   })
-  secondWork = await service.get(second.work.workId)
-  await expect(service.createRun({
+  secondWork = await secondService.get(second.work.workId)
+  await expect(secondService.createRun({
     workId: second.work.workId, stepId: second.stepId, expectedWorkRevision: secondWork!.revision,
     idempotencyKey: 'run-timeout-policy-max-retry-01', executorType: 'test_engine',
     retryOfRunId: originalRun.runId, retryReason: 'Retry after timeout',
@@ -778,6 +785,7 @@ it('allows retry of a completed Test Task whose Python report did not pass', asy
     workId: ready.work.workId, stepId: ready.stepId, expectedWorkRevision: work!.revision,
     idempotencyKey: 'run-test-failed-report-01', executorType: 'test_engine',
   })
+  work = await service.get(ready.work.workId)
   let run = await service.updateRun({
     workId: work!.workId, runId: first.run.runId, expectedWorkRevision: work!.revision,
     expectedRevision: first.run.revision, status: 'starting', reason: 'Start',
@@ -999,6 +1007,40 @@ describe('WorkService Step acceptance and completion gate', () => {
         locator: 'reports/result.json', title: 'Python test report', createdAt: '2026-11-18T10:01:00.000Z',
       }],
     })
+    for (const requiredArtifact of [
+      { key: 'release-package', type: 'package' as const, locator: 'work://artifacts/release-package.zip', checksum: 'b'.repeat(64) },
+      { key: 'test-report', type: 'test_report' as const, locator: 'work://artifacts/test-report.json', checksum: 'c'.repeat(64) },
+    ]) {
+      current = await service.get(work.workId)
+      const artifact = await service.createArtifact({
+        workId: work.workId, expectedWorkRevision: current!.revision,
+        idempotencyKey: `completion-artifact-${requiredArtifact.key}-01`, stepId: ready.stepId,
+        type: requiredArtifact.type, title: requiredArtifact.key, locator: requiredArtifact.locator,
+        checksum: requiredArtifact.checksum,
+      }, 'author')
+      current = await service.get(work.workId)
+      const decision = await service.submitArtifact({
+        workId: work.workId, artifactId: artifact.artifactId,
+        expectedWorkRevision: current!.revision, expectedArtifactRevision: artifact.revision,
+        artifactVersion: 1, idempotencyKey: `completion-artifact-${requiredArtifact.key}-submit-01`,
+        rationale: 'Submit the required completion Artifact for review',
+      }, 'author')
+      current = await service.get(work.workId)
+      const submitted = await service.getArtifact(work.workId, artifact.artifactId)
+      await service.startArtifactReview({
+        workId: work.workId, decisionId: decision.decisionId,
+        expectedWorkRevision: current!.revision, expectedArtifactRevision: submitted!.revision,
+        idempotencyKey: `completion-artifact-${requiredArtifact.key}-review-01`,
+      })
+      current = await service.get(work.workId)
+      const reviewing = await service.getArtifact(work.workId, artifact.artifactId)
+      await service.decideArtifact({
+        workId: work.workId, decisionId: decision.decisionId,
+        expectedWorkRevision: current!.revision, expectedArtifactRevision: reviewing!.revision,
+        decision: 'approved', reason: 'Required completion Artifact reviewed',
+        idempotencyKey: `completion-artifact-${requiredArtifact.key}-approve-01`,
+      }, 'reviewer')
+    }
     current = await service.get(work.workId)
     const accepted = await service.acceptStep({
       workId: work.workId, planId: ready.planId, stepId: ready.stepId, runId: run.runId,
@@ -1031,6 +1073,7 @@ describe('WorkService Step acceptance and completion gate', () => {
       workId: work!.workId, stepId: ready.stepId, expectedWorkRevision: work!.revision,
       idempotencyKey: 'completion-agent-run-01', executorType: 'agent',
     })
+    work = await service.get(ready.work.workId)
     let run = await service.updateRun({
       workId: work!.workId, runId: created.run.runId, expectedWorkRevision: work!.revision,
       expectedRevision: created.run.revision, status: 'starting', reason: 'Agent started',
@@ -1063,6 +1106,7 @@ describe('WorkService Step acceptance and completion gate', () => {
       workId: work!.workId, stepId: ready.stepId, expectedWorkRevision: work!.revision,
       idempotencyKey: 'completion-failed-test-run-01', executorType: 'test_engine',
     })
+    work = await service.get(ready.work.workId)
     let run = await service.updateRun({
       workId: work!.workId, runId: created.run.runId, expectedWorkRevision: work!.revision,
       expectedRevision: created.run.revision, status: 'starting', reason: 'Start',

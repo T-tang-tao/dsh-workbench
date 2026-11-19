@@ -8,6 +8,8 @@ import { DefectForm, DefectItem, RegressionPicker } from '../../src/client/modul
 import { Analysis, REVIEW_SAVE_CONFIRM, lastCheckSummary, mappingEntryOf, mappingPatternWarning, mergeSuggestion, saveDraftNeedsReview, sourceDraftErrors } from '../../src/client/modules/Changes.js'
 
 const store = {
+  api: {} as ModuleProps['store']['api'],
+  getSnapshot: () => ({ filters: { projectId: 'p1' } }),
   notify: () => {},
   fail: () => {},
   loading: [] as string[],

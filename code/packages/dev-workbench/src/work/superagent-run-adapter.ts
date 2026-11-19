@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { LegacySuperagentExecutionSnapshot } from '../shared/ports.ts'
-import type { Run, RunStatus } from './model.ts'
+import type { Run, RunEvidenceRef, RunStatus } from './model.ts'
 
 export interface SuperagentRunProjection {
   targetStatus?: RunStatus
@@ -17,7 +17,7 @@ export interface SuperagentRunProjection {
     locator: string
     title: string
     createdAt: string
-    metadata: Record<string, unknown>
+    metadata: RunEvidenceRef['metadata']
   }[]
 }
 
@@ -63,7 +63,7 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
       evidenceId: randomUUID(), kind: 'report', sourceSystem: 'superagent',
       sourceId: report.reportId, locator: 'superagent://tickets/' + run.ticketId + '/reports/' + report.reportId,
       title: 'SuperAgent Report (' + report.state + ')', createdAt: report.createdAt,
-      metadata: { ticketId: run.ticketId, assignmentId: report.assignmentId, sessionId: report.sessionId, state: report.state },
+      metadata: { ...(run.ticketId ? { ticketId: run.ticketId } : {}), assignmentId: report.assignmentId, sessionId: report.sessionId, state: report.state },
     })
   }
   if (snapshot.eval && assignment && snapshot.eval.assignmentId === assignment.assignmentId && !existingEvidence.has('eval:' + snapshot.eval.evalId)) {
@@ -71,7 +71,7 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
       evidenceId: randomUUID(), kind: 'eval', sourceSystem: 'superagent',
       sourceId: snapshot.eval.evalId, locator: 'superagent://tickets/' + run.ticketId + '/evals/' + snapshot.eval.evalId,
       title: 'SuperAgent Eval', createdAt: snapshot.eval.createdAt,
-      metadata: { ticketId: run.ticketId, assignmentId: snapshot.eval.assignmentId },
+      metadata: { ...(run.ticketId ? { ticketId: run.ticketId } : {}), assignmentId: snapshot.eval.assignmentId },
     })
   }
   for (const review of snapshot.reviews) {
@@ -81,7 +81,7 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
       evidenceId: randomUUID(), kind: 'review', sourceSystem: 'superagent',
       sourceId: review.reviewId, locator: 'superagent://tickets/' + run.ticketId + '/reviews/' + review.reviewId,
       title: 'SuperAgent Review (' + review.result + ')', createdAt: review.createdAt,
-      metadata: { ticketId: run.ticketId, assignmentId: review.assignmentId, sessionId: review.sessionId, result: review.result },
+      metadata: { ...(run.ticketId ? { ticketId: run.ticketId } : {}), assignmentId: review.assignmentId, sessionId: review.sessionId, result: review.result },
     })
   }
 

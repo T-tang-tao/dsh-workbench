@@ -10,6 +10,7 @@ import time
 
 import pytest
 
+from dev_workbench.pytest_adapter import business_case_for_item
 from utils.result_builder import RunResult, classify_failure
 from utils.case_schema import canonical_case_id, case_digest, execution_digest, resolve_auth_mode, validate_case
 from pathlib import Path
@@ -29,12 +30,7 @@ def _mark_executed(rr):
 
 
 def _asset(item):
-    callspec = getattr(item, "callspec", None)
-    if callspec:
-        value = callspec.params.get("business_case", callspec.params.get("case"))
-        if isinstance(value, dict):
-            return value
-    return None
+    return business_case_for_item(item)
 
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
