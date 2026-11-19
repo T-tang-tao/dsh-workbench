@@ -34,7 +34,7 @@ import { Empty, ErrorBoundary, Loading, Status, type ModuleProps } from './ui.js
 /** 子页内容组件。 */
 const sections: Record<Exclude<SectionId, 'config'>, (props: ModuleProps) => React.ReactElement> = {
   cockpit: props => <Cockpit {...props} />,
-  'work-center': props => <WorkCenter api={props.store.api} initialWorkId={props.store.viewFilter('work-center').query} onInitialWorkOpened={clearWorkOpenTarget} />, 
+  'work-center': props => <WorkCenter api={props.store.api} />, 
   projects: props => <ProjectOverview {...props} />,
   overview: props => <ProjectLifecycle {...props} />,
   assets: props => <ProjectAssets {...props} />,
