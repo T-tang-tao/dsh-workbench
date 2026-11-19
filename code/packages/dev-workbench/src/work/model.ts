@@ -1149,6 +1149,12 @@ export const workSchema = z.object({
     if (decision.targetProjectId && !projectIds.has(decision.targetProjectId)) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'targetProjectId'], message: 'Artifact Decision target Project must be linked to the Work' })
     }
+    if (decision.status === 'pending' && (decision.decisionType !== 'artifact_review' || artifact.status !== 'submitted' || artifact.latestVersion !== decision.artifactVersion || artifact.revision !== decision.artifactRevision)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'status'], message: 'Pending review Decision must bind the current submitted Artifact revision and version' })
+    }
+    if (decision.decisionType === 'asset_promotion' && (decision.status !== 'approved' || artifact.status !== 'accepted' || artifact.latestVersion !== decision.artifactVersion || artifact.revision !== decision.artifactRevision)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactDecisions', index, 'artifactRevision'], message: 'Asset promotion Decision must bind the current accepted Artifact revision and version' })
+    }
     decisionIds.add(decision.decisionId)
     decisionKeys.add(decision.idempotencyKey)
   }
@@ -1159,7 +1165,7 @@ export const workSchema = z.object({
     if (promotion.workId !== work.workId || !decision || decision.decisionType !== 'asset_promotion' || decision.status !== 'approved') {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactPromotions', index, 'decisionId'], message: 'Artifact Promotion must reference an approved asset-promotion Decision in the same Work' })
     }
-    if (decision && (decision.artifactId !== promotion.artifactId || decision.artifactVersion !== promotion.artifactVersion || decision.targetProjectId !== promotion.projectId || decision.targetType !== promotion.targetType)) {
+    if (decision && (decision.artifactId !== promotion.artifactId || decision.artifactVersion !== promotion.artifactVersion || decision.artifactRevision !== promotion.artifactRevision || decision.targetProjectId !== promotion.projectId || decision.targetType !== promotion.targetType)) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['artifactPromotions', index, 'decisionId'], message: 'Artifact Promotion scope must match its approved Decision' })
     }
     if (!artifactIds.has(promotion.artifactId) || !projectIds.has(promotion.projectId)) {
