@@ -44,8 +44,8 @@ import type { ContextCenterPort, RawSuperagent, RawWorkbench, SuperagentExecutio
 
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
-import { agentRunStartSchema, testRunStartSchema, workDomain } from '../work/model.ts'
-import type { Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest, RunContextConfirmRequest } from '../shared/api.ts'
+import { agentRunStartSchema, testRunStartSchema, artifactPromotionRequestSchema, workDomain } from '../work/model.ts'
+import type { Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest, RunContextConfirmRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
@@ -1134,6 +1134,119 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('appendWorkArtifactVersion')
   async appendWorkArtifactVersion(request: ArtifactVersionAppendRequest): Promise<Artifact> {
     try { await this.ready(); return await this.workService!.appendArtifactVersion(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
+  }
+
+  @Remote('submitWorkArtifact')
+  async submitWorkArtifact(request: ArtifactSubmitRequest): Promise<ArtifactDecision> {
+    try {
+      await this.ready()
+      if (callerSessionId()) throw new Error('Only a human can submit an Artifact for review')
+      return await this.workService!.submitArtifact(request, 'user')
+    } catch(error) { throw errorOf(error) }
+  }
+
+  @Remote('startWorkArtifactReview')
+  async startWorkArtifactReview(request: ArtifactDecisionStartReviewRequest): Promise<ArtifactDecision> {
+    try {
+      await this.ready()
+      if (callerSessionId()) throw new Error('Only a human can start Artifact review')
+      return await this.workService!.startArtifactReview(request)
+    } catch(error) { throw errorOf(error) }
+  }
+
+  @Remote('decideWorkArtifact')
+  async decideWorkArtifact(request: ArtifactDecisionResolveRequest): Promise<ArtifactDecision> {
+    try {
+      await this.ready()
+      if (callerSessionId()) throw new Error('Only a human can approve or reject an Artifact')
+      return await this.workService!.decideArtifact(request, 'user')
+    } catch(error) { throw errorOf(error) }
+  }
+
+  @Remote('promoteWorkArtifact')
+  async promoteWorkArtifact(input: ArtifactPromotionRequest): Promise<ArtifactPromotion> {
+    try {
+      await this.ready()
+      if (callerSessionId()) throw new Error('Only a human can promote an Artifact into a Project Asset')
+      const request = artifactPromotionRequestSchema.parse(input)
+      const work = await this.workService!.get(request.workId)
+      if (!work) throw new Error('Work not found: ' + request.workId)
+      const artifact = await this.workService!.getArtifact(request.workId, request.artifactId)
+      if (!artifact) throw new Error('Artifact not found: ' + request.artifactId)
+      if (request.targetType === 'requirement' && artifact.type !== 'document') throw new Error('Requirement promotion requires a document Artifact')
+      if (request.targetType === 'proposal' && artifact.type !== 'analysis') throw new Error('Proposal promotion requires an analysis Artifact')
+      if (request.targetType === 'defect' && artifact.type !== 'test_report') throw new Error('Defect promotion requires a test_report Artifact')
+      const version = artifact.versions.find(item => item.version === request.artifactVersion)
+      if (!version) throw new Error('Artifact version not found: ' + request.artifactVersion)
+      const workspace = await this.workspace(new AbortController().signal)
+      if (!workspace.projects.some(project => project.id === request.projectId)) throw new Error('Promotion Project is not registered in the current workspace')
+      const { expectedWorkRevision: _workRevision, expectedArtifactRevision: _artifactRevision, idempotencyKey: _idempotencyKey, ...promotionIntent } = request
+      const requestHash = createHash('sha256').update(JSON.stringify(promotionIntent)).digest('hex')
+      const promotion = await this.workService!.prepareArtifactPromotion({
+        workId: request.workId, artifactId: request.artifactId,
+        expectedWorkRevision: request.expectedWorkRevision, expectedArtifactRevision: request.expectedArtifactRevision,
+        artifactVersion: request.artifactVersion, projectId: request.projectId, targetType: request.targetType,
+        idempotencyKey: request.idempotencyKey, requestHash, rationale: request.rationale,
+      }, 'user')
+      if (promotion.status === 'succeeded') return promotion
+      const sourceRef = `work://${request.workId}/artifacts/${request.artifactId}/versions/${request.artifactVersion}?decision=${promotion.decisionId}`
+      let targetAssetId = ''
+      let targetRevision = 0
+      let targetVersionId: string | undefined
+      let externalError: unknown
+      try {
+        const currentWorkspace = await this.workspace(new AbortController().signal)
+        if (!currentWorkspace.projects.some(project => project.id === request.projectId)) throw new Error('Promotion Project access was revoked before the write')
+        const currentWork = await this.workService!.get(request.workId)
+        const currentArtifact = await this.workService!.getArtifact(request.workId, request.artifactId)
+        if (!currentWork || ['completed', 'canceled'].includes(currentWork.status)) throw new Error('Work became terminal before Project Asset promotion')
+        if (!currentWork.projectLinks.some(link => link.projectId === request.projectId)) throw new Error('Promotion Project was unlinked from the Work before the write')
+        if (!currentArtifact || currentArtifact.status !== 'accepted' || currentArtifact.revision !== promotion.artifactRevision || currentArtifact.latestVersion !== request.artifactVersion) {
+          throw new Error('Accepted Artifact version changed before Project Asset promotion')
+        }
+        if (request.targetType === 'requirement') {
+          const result = await this.requirementVersionCreateDraft({
+            projectId: request.projectId, ...request.payload,
+            ...(request.payload.changes ? { changes: { ...request.payload.changes, source: sourceRef } } : {}),
+            source: sourceRef, idempotencyKey: request.idempotencyKey,
+          })
+          targetAssetId = result.requirementId ?? result.entityId ?? ''
+          targetRevision = result.revision ?? 0
+          targetVersionId = result.requirementVersionId ?? result.versionId
+        } else if (request.targetType === 'proposal') {
+          const result = await this.ledgerWrite('create-proposal', request.projectId, {
+            ...request.payload, source: sourceRef, idempotencyKey: request.idempotencyKey,
+          })
+          if (!result.ok) throw new Error(result.errorMessage ?? 'Proposal promotion failed: ' + result.errorCode)
+          const row = JSON.parse(result.rowJson ?? '{}') as Record<string, unknown>
+          targetAssetId = String(row.proposal_id ?? row.id ?? '')
+          targetRevision = Number(row.revision ?? 1)
+        } else {
+          const result = await this.ledgerWrite('create-defect', request.projectId, {
+            ...request.payload, evidence: [...(request.payload.evidence ?? []), sourceRef],
+            idempotencyKey: request.idempotencyKey,
+          })
+          if (!result.ok) throw new Error(result.errorMessage ?? 'Defect promotion failed: ' + result.errorCode)
+          const row = JSON.parse(result.rowJson ?? '{}') as Record<string, unknown>
+          targetAssetId = String(row.defect_id ?? row.id ?? '')
+          targetRevision = Number(row.revision ?? 1)
+        }
+        if (!targetAssetId || !Number.isFinite(targetRevision) || targetRevision <= 0) throw new Error('Project asset service returned an incomplete target identity')
+      } catch(error) { externalError = error }
+      const latest = await this.workService!.get(request.workId)
+      if (!latest) throw new Error('Work disappeared while recording Artifact promotion')
+      return await this.workService!.completeArtifactPromotion({
+        workId: request.workId, promotionId: promotion.promotionId,
+        expectedWorkRevision: latest.revision, expectedPromotionRevision: promotion.revision,
+        status: externalError ? 'failed' : 'succeeded',
+        ...(externalError ? {
+          errorCode: 'PROJECT_ASSET_PROMOTION_FAILED',
+          errorMessage: (externalError instanceof Error ? externalError.message : String(externalError)).slice(0, 2000),
+        } : {
+          targetAssetId, targetRevision, ...(targetVersionId ? { targetVersionId } : {}),
+        }),
+      })
+    } catch(error) { throw errorOf(error) }
   }
 
   @Remote('listWorkRuns')
