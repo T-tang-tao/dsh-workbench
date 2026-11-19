@@ -407,3 +407,60 @@ it('promotes an accepted Artifact through the existing Requirement Version servi
     targetAssetId: 'REQ-2026-001', targetRevision: 1, targetVersionId: 'REQ-VER-001',
   })
 })
+
+
+it('promotes an accepted analysis Artifact through the existing Proposal domain writer', async () => {
+  const host = setupHost()
+  let captured: { operation: string; projectId: string; payload: Record<string, unknown> } | undefined
+  Object.assign(host, {
+    workspace: async () => ({ projects: [{ id: 'project-alpha', name: 'Project Alpha', path: '', projectRoot: '' }] }) as unknown as WorkspaceView,
+    ledgerWrite: async (operation: string, projectId: string, payload: Record<string, unknown>) => {
+      captured = { operation, projectId, payload }
+      return { ok: true, rowJson: JSON.stringify({ proposal_id: 'PROP-2026-001', revision: 1 }) }
+    },
+  })
+  const accepted = await createAcceptedArtifact(host, 'analysis')
+  const promoted = await host.promoteWorkArtifact({
+    workId: accepted.workId, artifactId: accepted.artifactId,
+    expectedWorkRevision: accepted.work.revision, expectedArtifactRevision: accepted.artifact.revision,
+    artifactVersion: 1, projectId: 'project-alpha', targetType: 'proposal',
+    idempotencyKey: 'host-promotion-proposal-01', rationale: 'Promote the reviewed proposal',
+    payload: { title: 'Order payment improvement', description: 'Improve the payment flow', kind: 'iterate' },
+  })
+  expect(captured).toMatchObject({
+    operation: 'create-proposal', projectId: 'project-alpha',
+    payload: { title: 'Order payment improvement', source: expect.stringContaining(`work://${accepted.workId}/artifacts/${accepted.artifactId}/versions/1?decision=`) },
+  })
+  expect(promoted).toMatchObject({ status: 'succeeded', targetType: 'proposal', targetAssetId: 'PROP-2026-001', targetRevision: 1 })
+})
+
+it('promotes an accepted test report through the existing Defect domain writer', async () => {
+  const host = setupHost()
+  let captured: { operation: string; projectId: string; payload: Record<string, unknown> } | undefined
+  Object.assign(host, {
+    workspace: async () => ({ projects: [{ id: 'project-alpha', name: 'Project Alpha', path: '', projectRoot: '' }] }) as unknown as WorkspaceView,
+    ledgerWrite: async (operation: string, projectId: string, payload: Record<string, unknown>) => {
+      captured = { operation, projectId, payload }
+      return { ok: true, rowJson: JSON.stringify({ defect_id: 'BUG-2026-001', revision: 2 }) }
+    },
+  })
+  const accepted = await createAcceptedArtifact(host, 'test_report')
+  const promoted = await host.promoteWorkArtifact({
+    workId: accepted.workId, artifactId: accepted.artifactId,
+    expectedWorkRevision: accepted.work.revision, expectedArtifactRevision: accepted.artifact.revision,
+    artifactVersion: 1, projectId: 'project-alpha', targetType: 'defect',
+    idempotencyKey: 'host-promotion-defect-01', rationale: 'Promote the verified test failure',
+    payload: { title: 'Order payment remains pending', severity: 'high', expected: 'Payment should complete', actual: 'Payment remains pending', evidence: ['run://failure/report.json'] },
+  })
+  expect(captured).toMatchObject({
+    operation: 'create-defect', projectId: 'project-alpha',
+    payload: {
+      title: 'Order payment remains pending',
+      evidence: expect.arrayContaining([
+        'run://failure/report.json',
+        expect.stringContaining(`work://${accepted.workId}/artifacts/${accepted.artifactId}/versions/1?decision=`),
+      ]),
+    },
+  })
+  expect(promoted).toMatchObject({ status: 'succeeded', targetType: 'defect', targetAssetId: 'BUG-2026-001', targetRevision: 2 })
+})
