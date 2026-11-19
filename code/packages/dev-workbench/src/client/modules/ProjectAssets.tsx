@@ -13,6 +13,16 @@ const GAP_LIMIT = 50
 const DOCUMENT_LIMIT = 50
 const ANCHOR_LIMIT = 120
 
+export function buildProjectArtifactBacklinks(projectWorks: readonly Work[], projectId: string) {
+  return projectWorks.flatMap(work =>
+    (work.artifactPromotions ?? []).filter(promotion => promotion.projectId === projectId).map(promotion => ({
+      work, promotion,
+      artifact: work.artifacts.find(item => item.artifactId === promotion.artifactId),
+      decision: work.artifactDecisions.find(item => item.decisionId === promotion.decisionId),
+    })),
+  ).sort((a, b) => b.promotion.createdAt.localeCompare(a.promotion.createdAt))
+}
+
 /**
  * 项目共同资产：项目积累了什么、彼此怎么关联、关联哪里断了。
  * 所有关系都从既有资产字段派生（relations.ts），页面只读，不新增关系台账。
@@ -38,13 +48,7 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
     finally { setWorksLoading(false); setWorksRefreshing(false) }
   }, [store, projectId])
   useEffect(() => { setProjectWorks(undefined); void loadProjectWorks() }, [loadProjectWorks])
-  const promotionBacklinks = useMemo(() => (projectWorks ?? []).flatMap(work =>
-    (work.artifactPromotions ?? []).filter(promotion => promotion.projectId === projectId).map(promotion => ({
-      work, promotion,
-      artifact: work.artifacts.find(item => item.artifactId === promotion.artifactId),
-      decision: work.artifactDecisions.find(item => item.decisionId === promotion.decisionId),
-    })),
-  ).sort((a, b) => b.promotion.createdAt.localeCompare(a.promotion.createdAt)), [projectWorks, projectId])
+  const promotionBacklinks = useMemo(() => buildProjectArtifactBacklinks(projectWorks ?? [], projectId), [projectWorks, projectId])
   const openSourceWork = (workId: string) => {
     store.setViewFilter('work-center', { query: workId })
     navigate('work-center')
