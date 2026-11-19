@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, Check, FileCheck2, History, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import type { Artifact, ArtifactDecision, ArtifactPromotion, Work } from '../shared/api.js'
-import { errorText, value, type WorkbenchRemote } from './api.js'
+import { errorText, listWorkArtifactRows, value, type WorkbenchRemote } from './api.js'
 import { Badge, Empty, Loading, formatTime, type Tone } from './ui.js'
 
 const artifactTypes: Record<Artifact['type'], string> = {
@@ -77,7 +77,7 @@ export function WorkArtifactSection({ api, work, onWorkUpdated }: {
     else setLoading(true)
     setError('')
     try {
-      const rows = await value(api.listWorkArtifacts(work.workId))
+      const rows = await value(listWorkArtifactRows(api, work.workId))
       setArtifacts(rows)
     } catch (cause) {
       setError(errorText(cause))
