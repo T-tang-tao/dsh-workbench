@@ -1241,7 +1241,7 @@ export class TestWorkbench extends TypertRemoteService {
         status: externalError ? 'failed' : 'succeeded',
         ...(externalError ? {
           errorCode: 'PROJECT_ASSET_PROMOTION_FAILED',
-          errorMessage: externalError instanceof Error ? externalError.message : String(externalError),
+          errorMessage: (externalError instanceof Error ? externalError.message : String(externalError)).slice(0, 2000),
         } : {
           targetAssetId, targetRevision, ...(targetVersionId ? { targetVersionId } : {}),
         }),
