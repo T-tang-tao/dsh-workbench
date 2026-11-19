@@ -489,7 +489,7 @@ export class WorkService {
       if (artifact.revision !== request.expectedArtifactRevision || artifact.revision !== decision.artifactRevision) {
         throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Artifact changed after submission')
       }
-      if (decision.decisionType !== 'artifact_review' || decision.status !== 'pending' || artifact.status !== 'under_review' || !decision.reviewStartedAt || artifact.latestVersion !== decision.artifactVersion) {
+      if (decision.decisionType !== 'artifact_review' || decision.status !== 'pending' || artifact.status !== 'submitted' || decision.reviewStartedAt || artifact.latestVersion !== decision.artifactVersion) {
         throw new WorkServiceError('WORK_ARTIFACT_REVIEW_NOT_SUBMITTED', 'Only a pending review Decision for a submitted Artifact can enter review')
       }
       const at = this.now()
@@ -546,7 +546,7 @@ export class WorkService {
       if (artifact.revision !== request.expectedArtifactRevision || artifact.revision !== decision.artifactRevision) {
         throw new WorkServiceError('WORK_ARTIFACT_REVISION_CONFLICT', 'Artifact changed after the review Decision was requested')
       }
-      if (decision.decisionType !== 'artifact_review' || decision.status !== 'pending' || artifact.status !== 'submitted' || artifact.latestVersion !== decision.artifactVersion) {
+      if (decision.decisionType !== 'artifact_review' || decision.status !== 'pending' || artifact.status !== 'under_review' || !decision.reviewStartedAt || artifact.latestVersion !== decision.artifactVersion) {
         throw new WorkServiceError('WORK_ARTIFACT_DECISION_NOT_PENDING', 'Only a pending review for the current submitted Artifact version can be resolved')
       }
       const at = this.now()
