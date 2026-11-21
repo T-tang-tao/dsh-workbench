@@ -284,6 +284,7 @@ export interface AssignmentView {
   deadlineAt?: string
   endedAt?: string
   endReason?: AssignmentEnd
+  isolationId?: string
 }
 
 export interface SessionView {
@@ -298,6 +299,8 @@ export interface SessionView {
   error?: string
   /** 启动期工作区修复失败：界面标「工作区不可用」，不再每次启动重试。 */
   workspaceRepair?: { at: string; reason: string }
+  isolationId?: string
+  executionRoot?: string
 }
 
 export interface EvidenceView { acId: string; kind: string; locator: string; note: string }

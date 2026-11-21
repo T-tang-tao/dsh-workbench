@@ -1,7 +1,7 @@
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import type {
-  AgentRecord, ApprovalRecord, AssignmentRecord, DeliverableRecord, EffectRecord, EvalRecord, EventRecord,
+  AgentRecord, ApprovalRecord, AssignmentRecord, DeliverableRecord, EffectRecord, EvalRecord, EventRecord, IsolationRecord,
   MandateRecord, MessageRecord, NotificationRecord, PolicyRecord, ReportRecord, ReviewRecord, SessionRecord,
   SourceRecord, TicketRecord, TriggerRecord,
 } from './schema.ts'
@@ -22,6 +22,7 @@ export class Store {
   private get ticketsTable(): KvTable<string, TicketRecord> { return this.domain.table('tickets') }
   private get assignmentsTable(): KvTable<string, AssignmentRecord> { return this.domain.table('assignments') }
   private get sessionsTable(): KvTable<string, SessionRecord> { return this.domain.table('sessions') }
+  private get isolationsTable(): KvTable<string, IsolationRecord> { return this.domain.table('isolations') }
   private get reportsTable(): KvTable<string, ReportRecord> { return this.domain.table('reports') }
   private get evalsTable(): KvTable<string, EvalRecord> { return this.domain.table('evals') }
   private get reviewsTable(): KvTable<string, ReviewRecord> { return this.domain.table('reviews') }
@@ -54,6 +55,19 @@ export class Store {
   async updateSession(id: string, fn: (current: SessionRecord) => SessionRecord): Promise<SessionRecord> { const next = await this.sessionsTable.update(id, fn); this.changed(next.ticketId); return next }
   sessions(ticketId: string): SessionRecord[] { return [...this.sessionsTable.entries()].map(([, value]) => value).filter(value => value.ticketId === ticketId).sort((a, b) => a.startedAt.localeCompare(b.startedAt)) }
   allSessions(): SessionRecord[] { return [...this.sessionsTable.entries()].map(([, value]) => value) }
+
+  isolation(id: string): IsolationRecord | undefined { return this.isolationsTable.get(id) }
+  async putIsolation(value: IsolationRecord): Promise<void> { await this.isolationsTable.put(value.isolationId, value); this.changed(value.ticketId) }
+  async updateIsolation(id: string, fn: (current: IsolationRecord) => IsolationRecord): Promise<IsolationRecord> {
+    const next = await this.isolationsTable.update(id, fn)
+    this.changed(next.ticketId)
+    return next
+  }
+  isolations(ticketId?: string): IsolationRecord[] {
+    return [...this.isolationsTable.entries()].map(([, value]) => value)
+      .filter(value => !ticketId || value.ticketId === ticketId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  }
 
   report(id: string): ReportRecord | undefined { return this.reportsTable.get(id) }
   async putReport(value: ReportRecord): Promise<void> { await this.reportsTable.put(value.reportId, value); this.changed(value.ticketId) }

@@ -1,0 +1,77 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { assertPathWithin, ExecutionIsolationManager, safeIsolationSegment } from '../../src/superagent/host/isolation.ts'
+import type { IsolationRecord } from '../../src/superagent/host/schema.ts'
+import type { Store } from '../../src/superagent/host/store.ts'
+
+function fakeStore(): Store {
+  const records = new Map<string, IsolationRecord>()
+  return {
+    isolation: (id: string) => records.get(id),
+    isolations: () => [...records.values()],
+    putIsolation: async (record: IsolationRecord) => { records.set(record.isolationId, record) },
+    updateIsolation: async (id: string, update: (current: IsolationRecord) => IsolationRecord) => {
+      const current = records.get(id)
+      if (!current) throw new Error(`missing ${id}`)
+      const next = update(current)
+      records.set(id, next)
+      return next
+    },
+  } as unknown as Store
+}
+
+async function tempDir(): Promise<string> {
+  return mkdtemp(join(tmpdir(), 'dsh-isolation-test-'))
+}
+
+describe('execution isolation', () => {
+  it('rejects traversal in identifiers and generated paths', () => {
+    expect(() => safeIsolationSegment('../escape', 'Ticket ID')).toThrow('非法路径片段')
+    expect(() => assertPathWithin('C:/root', 'C:/root/../escape', '执行工作区')).toThrow('越过隔离根目录')
+  })
+
+  it('rejects a second concurrent write lease for the same project', async () => {
+    const root = await tempDir()
+    const project = await tempDir()
+    const store = fakeStore()
+    const manager = new ExecutionIsolationManager(store, { root, createWorktree: async () => true })
+    const first = await manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot: project, intent: 'write' })
+    await expect(manager.acquire({ ticketId: 'T2', assignmentId: 'A2', sessionId: 'S2', projectRoot: project, intent: 'write' })).rejects.toThrow('写入冲突')
+    await manager.release(first.isolationId, 'test')
+    await rm(root, { recursive: true, force: true })
+    await rm(project, { recursive: true, force: true })
+  })
+
+  it('reserves ports across read leases and releases the lock', async () => {
+    const root = await tempDir()
+    const project = await tempDir()
+    const store = fakeStore()
+    const manager = new ExecutionIsolationManager(store, { root })
+    const first = await manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot: project, intent: 'read', port: 42001 })
+    await expect(manager.acquire({ ticketId: 'T2', assignmentId: 'A2', sessionId: 'S2', projectRoot: project, intent: 'read', port: 42001 })).rejects.toThrow('端口 42001')
+    await manager.release(first.isolationId, 'test')
+    const second = await manager.acquire({ ticketId: 'T2', assignmentId: 'A2', sessionId: 'S2', projectRoot: project, intent: 'read', port: 42001 })
+    expect(second.env.DSH_RUN_PORT).toBe('42001')
+    await manager.release(second.isolationId, 'test')
+    await rm(root, { recursive: true, force: true })
+    await rm(project, { recursive: true, force: true })
+  })
+
+  it('copies a non-git project into a disposable directory and cleans it up', async () => {
+    const root = await tempDir()
+    const project = await tempDir()
+    await writeFile(join(project, 'input.txt'), 'isolated')
+    const store = fakeStore()
+    const manager = new ExecutionIsolationManager(store, { root })
+    const lease = await manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot: project, intent: 'test' })
+    expect(lease.mode).toBe('directory')
+    expect(await readFile(join(lease.executionRoot, 'input.txt'), 'utf8')).toBe('isolated')
+    await manager.release(lease.isolationId, 'test')
+    expect(store.isolation(lease.isolationId)?.status).toBe('released')
+    await expect(readFile(join(lease.executionRoot, 'input.txt'), 'utf8')).rejects.toThrow()
+    await rm(root, { recursive: true, force: true })
+    await rm(project, { recursive: true, force: true })
+  })
+})
