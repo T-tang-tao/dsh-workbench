@@ -5,7 +5,7 @@ import { projectLegacyPlans } from './legacy-plan-adapter.ts'
 import { appendPlanChangeHistory, createPlanChangeHistoryEntry, isPlanDecisionCurrent } from './plan-governance.ts'
 import type { LegacyPlanProjection } from './legacy-plan-adapter.ts'
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
-import type { Artifact, ArtifactCreateRequest, ArtifactSourceRef, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionPrepareRequest, ArtifactPromotionCompleteRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
+import type { Artifact, ArtifactCreateRequest, ArtifactSourceRef, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionPrepareRequest, ArtifactPromotionCompleteRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectAccessResolver, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
 import type { WorkRepositoryPort } from './repository.ts'
 
 export class WorkServiceError extends Error {
@@ -107,7 +107,23 @@ function publicWork(record: WorkRecord): Work {
 export class WorkService {
   private queue: Promise<unknown> = Promise.resolve()
 
-  constructor(private readonly repository: WorkRepositoryPort, private readonly now: () => string = () => new Date().toISOString(), private readonly projectExists: (projectId: string) => Promise<boolean> = async () => true, private readonly legacyTickets: () => Promise<LegacyTicketSnapshot[]> = async () => []) {}
+  constructor(
+    private readonly repository: WorkRepositoryPort,
+    private readonly now: () => string = () => new Date().toISOString(),
+    private readonly projectExists: (projectId: string) => Promise<boolean> = async () => true,
+    private readonly legacyTickets: () => Promise<LegacyTicketSnapshot[]> = async () => [],
+    private readonly projectAccess: WorkProjectAccessResolver = async () => true,
+  ) {}
+
+  private async hasProjectAccess(projectId: string, actorId: string, action: 'read' | 'link' | 'unlink'): Promise<boolean> {
+    return this.projectAccess({ actorId, projectId, action })
+  }
+
+  private async requireProjectAccess(projectId: string, actorId: string, action: 'read' | 'link' | 'unlink'): Promise<void> {
+    if (!await this.hasProjectAccess(projectId, actorId, action)) {
+      throw new WorkServiceError('WORK_PROJECT_ACCESS_DENIED', `Project access denied for ${action}: ${projectId}`)
+    }
+  }
 
   private serial<T>(action: () => Promise<T>): Promise<T> {
     const result = this.queue.then(action)
@@ -143,6 +159,7 @@ export class WorkService {
       if (sourceRef && !await this.projectExists(sourceRef.projectId)) {
         throw new WorkServiceError('WORK_PROJECT_NOT_FOUND', 'Source Project is not registered or accessible: ' + sourceRef.projectId)
       }
+      if (sourceRef) await this.requireProjectAccess(sourceRef.projectId, data.createdBy, 'link')
       const at = this.now()
       const workId = randomUUID()
       const projectLinks = sourceRef ? [workProjectLinkSchema.parse({
@@ -1356,6 +1373,7 @@ export class WorkService {
     return this.serial(async () => {
       const request = workProjectLinkCreateSchema.parse(input)
       if (!await this.projectExists(request.projectId)) throw new WorkServiceError('WORK_PROJECT_NOT_FOUND', 'Project is not registered or accessible: ' + request.projectId)
+      await this.requireProjectAccess(request.projectId, linkedBy, 'link')
       const current = this.repository.get(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + current.revision)
@@ -1377,9 +1395,11 @@ export class WorkService {
   }
 
   /** Unlink one Project without deleting the Work or its history. */
-  async unlinkProject(input: WorkProjectUnlinkRequest): Promise<Work> {
+  async unlinkProject(input: WorkProjectUnlinkRequest, unlinkedBy = 'user'): Promise<Work> {
     return this.serial(async () => {
       const request = workProjectUnlinkSchema.parse(input)
+      if (!await this.projectExists(request.projectId)) throw new WorkServiceError('WORK_PROJECT_NOT_FOUND', 'Project is not registered or accessible: ' + request.projectId)
+      await this.requireProjectAccess(request.projectId, unlinkedBy, 'unlink')
       const current = this.repository.get(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + current.revision)
@@ -1393,8 +1413,10 @@ export class WorkService {
   }
 
   /** Project-side view is a query over the same Work records, never a copied Project task list. */
-  async listProjectWorks(input: ProjectWorksListRequest): Promise<Work[]> {
+  async listProjectWorks(input: ProjectWorksListRequest, actorId = 'user'): Promise<Work[]> {
     const request = projectWorksListSchema.parse(input)
+    if (!await this.projectExists(request.projectId)) throw new WorkServiceError('WORK_PROJECT_NOT_FOUND', 'Project is not registered or accessible: ' + request.projectId)
+    await this.requireProjectAccess(request.projectId, actorId, 'read')
     return this.repository.all()
       .filter(record => record.projectLinks.some(link => link.projectId === request.projectId))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt))
@@ -1402,12 +1424,12 @@ export class WorkService {
       .map(publicWork)
   }
   /** Read-only projection over legacy Ticket records; this method never writes to either domain. */
-  async listTicketLinks(workId: string): Promise<WorkTicketLink[]> {
+  async listTicketLinks(workId: string, actorId = 'user'): Promise<WorkTicketLink[]> {
     const work = await this.get(workId)
     if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
     const accessibleProjectLinks: Work['projectLinks'] = []
     for (const link of work.projectLinks) {
-      if (await this.projectExists(link.projectId)) accessibleProjectLinks.push(link)
+      if (await this.projectExists(link.projectId) && await this.hasProjectAccess(link.projectId, actorId, 'read')) accessibleProjectLinks.push(link)
     }
     return projectLegacyTicketLinks({ ...work, projectLinks: accessibleProjectLinks }, await this.legacyTickets())
   }
@@ -1492,12 +1514,12 @@ export class WorkService {
   }
 
   /** Read-only legacy Plan/Step projection. It reuses the exact Ticket association rules and never persists or mutates either domain. */
-  async listLegacyPlans(workId: string): Promise<LegacyPlanProjection[]> {
+  async listLegacyPlans(workId: string, actorId = 'user'): Promise<LegacyPlanProjection[]> {
     const work = await this.get(workId)
     if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
     const accessibleProjectLinks: Work['projectLinks'] = []
     for (const link of work.projectLinks) {
-      if (await this.projectExists(link.projectId)) accessibleProjectLinks.push(link)
+      if (await this.projectExists(link.projectId) && await this.hasProjectAccess(link.projectId, actorId, 'read')) accessibleProjectLinks.push(link)
     }
     return projectLegacyPlans({ ...work, projectLinks: accessibleProjectLinks }, await this.legacyTickets())
   }

@@ -243,7 +243,13 @@ export class TestWorkbench extends TypertRemoteService {
     this.workflows=new FeedbackWorkflows({entries:()=>workflowTable.entries(),put:(key,value)=>workflowTable.put(key,value)})
     this.issuesDomain=await this.ctx.storageDomain.open(issuesSettingsDomain)
     this.workStorageDomain=await this.ctx.storageDomain.open(workDomain)
-    this.workService=new WorkService(new WorkRepository(this.workStorageDomain), undefined, async projectId => { const workspace = await this.workspace(new AbortController().signal); return workspace.projects.some(project => project.id === projectId) }, async () => internalRegistry.has('superagent-read') ? internalRegistry.require<RawSuperagent>('superagent-read').tickets() : [])
+    this.workService=new WorkService(new WorkRepository(this.workStorageDomain), undefined, async projectId => { const workspace = await this.workspace(new AbortController().signal); return workspace.projects.some(project => project.id === projectId) }, async () => internalRegistry.has('superagent-read') ? internalRegistry.require<RawSuperagent>('superagent-read').tickets() : [], async ({ actorId, projectId, action }) => {
+      const workspace = await this.workspace(new AbortController().signal)
+      if (!workspace.projects.some(project => project.id === projectId)) return false
+      // The current host is a single-user workspace. Agent identities may read a linked Project,
+      // but link/unlink remains a human-only operation until a durable multi-user ACL exists.
+      return action === 'read' || actorId === 'user'
+    })
     const issueTable=this.issuesDomain.table('settings')
     this.issues=new IssuesSettingsManager({entries:()=>issueTable.entries(),put:(key,value)=>issueTable.put(key,value)})
     const table=this.domain.table('tasks')
@@ -604,15 +610,15 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('linkWorkProject')
   async linkWorkProject(request:WorkProjectLinkCreateRequest):Promise<Work>{
-    try{await this.ready();return await this.workService!.linkProject(request, 'user')}catch(error){throw errorOf(error)}
+    try{await this.ready();return await this.workService!.linkProject(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('unlinkWorkProject')
   async unlinkWorkProject(request:WorkProjectUnlinkRequest):Promise<Work>{
-    try{await this.ready();return await this.workService!.unlinkProject(request)}catch(error){throw errorOf(error)}
+    try{await this.ready();return await this.workService!.unlinkProject(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('listProjectWorks')
   async listProjectWorks(request:ProjectWorksListRequest):Promise<Work[]>{
-    try{await this.ready();return await this.workService!.listProjectWorks(request)}catch(error){throw errorOf(error)}
+    try{await this.ready();return await this.workService!.listProjectWorks(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
 
   private async syncSuperagentRun(run: Run, snapshot: LegacySuperagentExecutionSnapshot): Promise<Run> {
@@ -831,7 +837,7 @@ export class TestWorkbench extends TypertRemoteService {
       await this.ready()
       if (!internalRegistry.has('superagent-execution')) throw new Error('SuperAgent execution adapter is unavailable')
       const input = agentRunStartSchema.parse(request)
-      const links = await this.workService!.listTicketLinks(input.workId)
+      const links = await this.workService!.listTicketLinks(input.workId, callerSessionId() ?? 'user')
       if (!links.some(link => link.ticketId === input.ticketId)) {
         throw new Error('Ticket is not linked to this Work through the approved source association')
       }
@@ -1341,13 +1347,13 @@ export class TestWorkbench extends TypertRemoteService {
   /** Read-only legacy Ticket association projection; never mutates SuperAgent records. */
   @Remote('listWorkTicketLinks')
   async listWorkTicketLinks(workId:string):Promise<WorkTicketLink[]>{
-    try{await this.ready();return await this.workService!.listTicketLinks(workId)}catch(error){throw errorOf(error)}
+    try{await this.ready();return await this.workService!.listTicketLinks(workId, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
 
   /** Read-only projection of legacy Ticket.plan / stages into the Work Plan view. */
   @Remote('listWorkLegacyPlans')
   async listWorkLegacyPlans(workId:string):Promise<LegacyPlanProjection[]>{
-    try{await this.ready();return await this.workService!.listLegacyPlans(workId)}catch(error){throw errorOf(error)}
+    try{await this.ready();return await this.workService!.listLegacyPlans(workId, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
 
   /** 用户主动开户：清单缺失时创建空清单；纯读取（workspace）仍按原口径报缺失。 */

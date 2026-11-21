@@ -54,6 +54,15 @@ export const workProjectLinkSchema = z.object({
   }
 })
 
+export const workProjectAccessActionSchema = z.enum(['read', 'link', 'unlink'])
+export type WorkProjectAccessAction = z.infer<typeof workProjectAccessActionSchema>
+export interface WorkProjectAccessRequest {
+  actorId: string
+  projectId: string
+  action: WorkProjectAccessAction
+}
+export type WorkProjectAccessResolver = (request: WorkProjectAccessRequest) => Promise<boolean>
+
 export const workProjectLinkCreateSchema = z.object({
   workId: z.string().uuid(),
   projectId: z.string().trim().min(1).max(256),
