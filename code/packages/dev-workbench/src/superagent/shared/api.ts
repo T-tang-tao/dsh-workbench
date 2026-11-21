@@ -480,6 +480,9 @@ export interface MandateView {
   mandateId: string
   ticketId: string
   projectId: string
+  agentId?: string
+  assignmentId?: string
+  sessionId?: string
   scope: 'once' | 'session' | 'ticket'
   operation: string
   policyVersion: number
@@ -491,8 +494,12 @@ export interface MandateView {
 export interface ApprovalView {
   approvalId: string
   ticketId: string
+  projectId?: string
   assignmentId?: string
   sessionId?: string
+  agentId?: string
+  resource?: string
+  policyVersion?: number
   tool: string
   operation: string
   reason: string

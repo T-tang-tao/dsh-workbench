@@ -264,6 +264,10 @@ export const mandateSchema = z.object({
   mandateId: z.string(),
   ticketId: z.string(),
   projectId: z.string(),
+  /** 授权主体快照；旧记录缺省时按 legacy mandate 处理。 */
+  agentId: z.string().optional(),
+  assignmentId: z.string().optional(),
+  sessionId: z.string().optional(),
   scope: z.enum(['once', 'session', 'ticket']),
   operation: z.string(),
   policyVersion: z.number().int().positive(),
@@ -282,8 +286,12 @@ export const mandateSchema = z.object({
 export const approvalSchema = z.object({
   approvalId: z.string(),
   ticketId: z.string(),
+  projectId: z.string().optional(),
   assignmentId: z.string().optional(),
   sessionId: z.string().optional(),
+  agentId: z.string().optional(),
+  resource: z.string().optional(),
+  policyVersion: z.number().int().positive().optional(),
   tool: z.string(),
   operation: z.string(),
   reason: z.string(),

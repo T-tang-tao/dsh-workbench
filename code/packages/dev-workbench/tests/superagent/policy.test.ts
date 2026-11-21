@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { PolicyEngine } from '../../src/superagent/host/policy.ts'
+import { ApprovalDesk } from '../../src/superagent/host/approvals.ts'
+import { hostRemoteDenial, PolicyEngine } from '../../src/superagent/host/policy.ts'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
 import type { Store } from '../../src/superagent/host/store.ts'
-import type { PolicyRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
+import type { ApprovalRecord, PolicyRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
 
 const ticket: TicketRecord = {
   ticketId: 'SA-1', projectId: 'p', projectRoot: '/p', title: 't', goal: 'g', kind: 'analysis', sourceKind: 'chat',
@@ -64,6 +65,80 @@ describe('policy', () => {
   it('does not give the git tool to the orchestrator', () => {
     engine.register({ sessionId: 'sa-orch-git', ticketId: '', assignmentId: '', agentId: 'agent-orchestrator', role: 'orchestrator', preset: 'workbench-orchestrator' })
     expect(engine.check('sa-orch-git', 'dsh_superagent_git', { op: 'status' })?.hard).toBe(true)
+  })
+
+  it('lets a matching mandate override a soft policy denial', () => {
+    const gatedPolicy: PolicyRecord = { ...policy, deniedTools: ['bash'] }
+    const gatedStore = {
+      ticket: () => ticket,
+      policy: () => gatedPolicy,
+      mandates: () => [{
+        mandateId: 'mandate-bash', ticketId: 'SA-1', projectId: 'p', scope: 'session', operation: 'bash',
+        policyVersion: 1, issuedAt: 'x', assignmentId: 'asg-approval', sessionId: 'sa-approved', agentId: 'agent-approved',
+      }],
+    } as unknown as Store
+    const gated = new PolicyEngine(gatedStore, { ...DEFAULT_CONFIG })
+    gated.register({ sessionId: 'sa-approved', ticketId: 'SA-1', assignmentId: 'asg-approval', agentId: 'agent-approved', role: 'worker', preset: 'development-engineer' })
+
+    expect(gated.check('sa-approved', 'bash', {})).toBeUndefined()
+  })
+
+  it('does not reuse a mandate for another session or after expiry', () => {
+    const gatedPolicy: PolicyRecord = { ...policy, deniedTools: ['bash'] }
+    const gatedStore = {
+      ticket: () => ticket,
+      policy: () => gatedPolicy,
+      mandates: () => [{
+        mandateId: 'mandate-bash', ticketId: 'SA-1', projectId: 'p', scope: 'session', operation: 'bash',
+        policyVersion: 1, issuedAt: 'x', expiresAt: '2000-01-01T00:00:00.000Z', assignmentId: 'asg-approval', sessionId: 'sa-approved', agentId: 'agent-approved',
+      }],
+    } as unknown as Store
+    const gated = new PolicyEngine(gatedStore, { ...DEFAULT_CONFIG })
+    gated.register({ sessionId: 'sa-other', ticketId: 'SA-1', assignmentId: 'asg-other', agentId: 'agent-other', role: 'worker', preset: 'development-engineer' })
+
+    expect(gated.check('sa-other', 'bash', {})?.hard).toBe(false)
+    expect(gated.check('sa-other', 'bash', {})?.reason).toContain('策略拒绝工具')
+  })
+
+  it('rejects direct Host Remote calls from agent sessions', () => {
+    const identity = { sessionId: 'sa-worker-host', ticketId: 'SA-1', assignmentId: 'asg-1', agentId: 'agent', role: 'worker' as const, preset: 'development-engineer' }
+
+    expect(hostRemoteDenial(identity.sessionId, identity, 'decideApproval')?.hard).toBe(true)
+    expect(hostRemoteDenial('unregistered-agent', undefined, 'setProjectPolicy')?.hard).toBe(true)
+    expect(hostRemoteDenial(undefined, undefined, 'projectPolicy')).toBeUndefined()
+  })
+})
+
+describe('approval expiry', () => {
+  it('expires an approval when the policy version changed before decision', async () => {
+    let approval: ApprovalRecord = {
+      approvalId: 'approval-stale', ticketId: 'SA-1', projectId: 'p', assignmentId: 'asg-1', sessionId: 'sa-worker',
+      agentId: 'agent', resource: '/p', policyVersion: 1, tool: 'bash', operation: 'bash', reason: 'needs approval',
+      status: 'pending', scope: 'once', createdAt: 'x',
+    }
+    const events: string[] = []
+    let blockedReason = ''
+    const approvalStore = {
+      approval: () => approval,
+      updateApproval: async (_id: string, update: (value: ApprovalRecord) => ApprovalRecord) => { approval = update(approval); return approval },
+      appendEvent: async (_ticketId: string, type: string, message: string) => { events.push(`${type}:${message}`) },
+    } as unknown as Store
+    const approvalPolicy = {
+      policyVersion: () => 2,
+      block: async (_ticketId: string, reason: string) => { blockedReason = reason },
+    } as unknown as PolicyEngine
+    const desk = new ApprovalDesk({
+      store: approvalStore,
+      policy: approvalPolicy,
+      mustTicket: () => ticket,
+      detail: () => ({} as never),
+      deliver: async () => undefined,
+    })
+
+    await expect(desk.decideApproval('approval-stale', true, 'once', 'ui')).rejects.toThrow('审批已过期')
+    expect(approval.status).toBe('expired')
+    expect(events.some(item => item.startsWith('approval.expired:'))).toBe(true)
+    expect(blockedReason).toContain('策略版本已变化')
   })
 })
 
