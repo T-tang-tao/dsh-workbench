@@ -32,6 +32,7 @@ import { Dispatcher } from './dispatch.ts'
 import { SessionMonitor } from './monitor.ts'
 import { PolicyEngine, type SessionIdentity } from './policy.ts'
 import { Runtime } from './runtime.ts'
+import { buildRunCenter } from './run-center.ts'
 import { ExecutionIsolationManager } from './isolation.ts'
 import type {
   ApprovalRecord, AssignmentRecord, DeliverableRecord, EvalRecord, MandateRecord, ReportRecord, ReviewRecord,
@@ -2145,6 +2146,19 @@ export class SuperagentService {
     if (!path.startsWith(root)) throw new Error('非法产物路径')
     const text = await readFile(path, 'utf8')
     return text.slice(0, 64 * 1024)
+  }
+
+  async runCenter(projectId: string) {
+    const project = await this.requireProject(projectId)
+    const tickets = this.store.tickets().filter(ticket => ticket.projectId === projectId)
+    return buildRunCenter(project, {
+      tickets,
+      assignments: tickets.flatMap(ticket => this.store.assignments(ticket.ticketId)),
+      sessions: tickets.flatMap(ticket => this.store.sessions(ticket.ticketId)),
+      isolations: tickets.flatMap(ticket => this.store.isolations(ticket.ticketId)),
+      reports: tickets.flatMap(ticket => this.store.reports(ticket.ticketId)),
+      events: tickets.flatMap(ticket => this.store.events(ticket.ticketId)),
+    })
   }
 
   events(ticketId: string): EventView[] {

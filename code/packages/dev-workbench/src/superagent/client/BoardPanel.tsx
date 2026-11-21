@@ -7,6 +7,7 @@ import type { PolicySaveResult, SuperagentStore } from './store.ts'
 import { switchProject, type SuperagentServices } from './session.ts'
 import { RequirementComposer } from './RequirementComposer.tsx'
 import { TicketModal } from './TicketModal.tsx'
+import { RunCenter } from './RunCenter.tsx'
 import {
   KIND_LABEL, NODE_STATUS_LABEL, STAGE_LABEL, STATUS_LABEL, WAITING_ON_LABEL, advanceHint, clock, duration,
   ctaLabelForKind, statusClass, statusPhrase, taskTypeLabel, time,
@@ -33,6 +34,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
   const [drawer, setDrawer] = useState(false)
   const [composer, setComposer] = useState(false)
   const [policyOpen, setPolicyOpen] = useState(false)
+  const [runCenterOpen, setRunCenterOpen] = useState(false)
   // §11 共享选中态：单一紧凑看板，一处选中收窄协作图 / 团队 / 通讯 / 任务四块。
   // 会话内内存态，不建 Context/Provider/总线，也不做双视图切换。
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
@@ -208,6 +210,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
               <option key={item.id} value={item.id}>{item.name}</option>
             ))}
           </select>
+          <button className="sa-btn sa-run-center-btn" onClick={() => setRunCenterOpen(true)} title="查看项目所有执行、日志事件、资源和恢复状态">运行中心</button>
           <button
             className="sa-btn sa-policy-head-btn"
             onClick={openPolicy}
@@ -401,6 +404,11 @@ export function SuperagentBoard({ store, services, sessionId }: {
         </main>
       </div>
 
+      {runCenterOpen && (
+        <div className="sa-run-center-overlay" role="dialog" aria-modal="true" aria-label="运行中心">
+          <RunCenter store={store} onOpenRecord={ticketId => { setRunCenterOpen(false); setModal(ticketId) }} onClose={() => setRunCenterOpen(false)} />
+        </div>
+      )}
       {drawer && task && <ContextDrawer store={store} task={task} onClose={() => setDrawer(false)} />}
       {modal && <TicketModal store={store} services={services} ticketId={modal} onClose={() => setModal(undefined)} />}
       {policyOpen && (

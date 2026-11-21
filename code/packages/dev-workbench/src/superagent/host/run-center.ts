@@ -1,0 +1,183 @@
+import type {
+  AssignmentEnd, AssignmentStatus, EventView, ProjectOption, ReportState, RunCenterActions, RunCenterRunView,
+  RunCenterSummary, RunCenterView, RunDiagnosticSeverity, RunResourceView, SessionStatus, TicketStatus, WaitingOn,
+} from '../shared/api.ts'
+import type {
+  AssignmentRecord, EventRecord, IsolationRecord, ReportRecord, SessionRecord, TicketRecord,
+} from './schema.ts'
+
+const TERMINAL_TICKET_STATUSES = new Set<TicketStatus>(['COMPLETED', 'FAILED', 'CANCELLED'])
+const ACTIVE_ASSIGNMENT_STATUSES = new Set<AssignmentStatus>(['DISPATCHING', 'RUNNING'])
+const ACTIVE_SESSION_STATUSES = new Set<SessionStatus>(['STARTING', 'RUNNING'])
+const TERMINAL_ASSIGNMENT_ENDS = new Set<AssignmentEnd>(['COMPLETED', 'FAILED', 'INTERRUPTED', 'CANCELLED', 'TIMEOUT'])
+
+export interface RunCenterSource {
+  tickets: readonly TicketRecord[]
+  assignments: readonly AssignmentRecord[]
+  sessions: readonly SessionRecord[]
+  isolations: readonly IsolationRecord[]
+  reports: readonly ReportRecord[]
+  events: readonly EventRecord[]
+  now?: string
+}
+
+/** Best-effort presentation redaction; the ledger must never be treated as a secret store. */
+export function redactRunCenterText(text: string): string {
+  return text
+    .replace(/(authorization\s*[:=]\s*bearer\s+)[^\s,;]+/gi, '$1[REDACTED]')
+    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|password|passwd|secret)\s*[:=]\s*)["']?[^"'\s,;]+/gi, '$1[REDACTED]')
+    .replace(/\beyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\b/g, '[REDACTED_JWT]')
+}
+
+function at(value: string | undefined): number | undefined {
+  if (!value) return undefined
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+function duration(startedAt: string | undefined, endedAt: string | undefined, now: string): number | undefined {
+  const start = at(startedAt)
+  if (start === undefined) return undefined
+  const end = at(endedAt) ?? at(now)
+  if (end === undefined || end < start) return undefined
+  return end - start
+}
+
+function eventView(event: EventRecord): EventView {
+  return { eventId: event.eventId, ticketId: event.ticketId, at: event.at, type: event.type, message: redactRunCenterText(event.message) }
+}
+
+function resourceView(item: IsolationRecord | undefined): RunResourceView | undefined {
+  if (!item) return undefined
+  return {
+    isolationId: item.isolationId,
+    intent: item.intent,
+    mode: item.mode,
+    status: item.status,
+    executionRoot: item.executionRoot,
+    dataRoot: item.dataRoot,
+    reportRoot: item.reportRoot,
+    ...(item.port === undefined ? {} : { port: item.port }),
+    createdAt: item.createdAt,
+    ...(item.releasedAt ? { releasedAt: item.releasedAt } : {}),
+    ...(item.releaseReason ? { releaseReason: redactRunCenterText(item.releaseReason) } : {}),
+  }
+}
+
+function waitingOn(ticket: TicketRecord, assignment: AssignmentRecord | undefined): WaitingOn {
+  if (ticket.status === 'REVIEW') return 'review'
+  if (ticket.status === 'BLOCKED' || ticket.status === 'PAUSED') return 'human'
+  if (ticket.status === 'READY' && ticket.queuedAt) return 'queue'
+  if (assignment && ACTIVE_ASSIGNMENT_STATUSES.has(assignment.status)) return 'worker'
+  if (ticket.status === 'CREATED' || ticket.status === 'PLANNING') return 'start'
+  return 'none'
+}
+
+function actions(ticket: TicketRecord, assignment: AssignmentRecord | undefined, session: SessionRecord | undefined): RunCenterActions {
+  const activeTicket = ticket.status === 'READY' || ticket.status === 'ASSIGNED' || ticket.status === 'IN_PROGRESS'
+  const active = activeTicket
+    && (Boolean(ticket.queuedAt) || Boolean(assignment && (ACTIVE_ASSIGNMENT_STATUSES.has(assignment.status) || assignment.status === 'PENDING')) || Boolean(session && ACTIVE_SESSION_STATUSES.has(session.status)))
+  const canResume = ticket.status === 'BLOCKED' || ticket.status === 'PAUSED'
+  const canRetry = ticket.status === 'FAILED' || ticket.status === 'CANCELLED' || ticket.status === 'BLOCKED'
+    || Boolean(assignment?.endReason && ['FAILED', 'INTERRUPTED', 'TIMEOUT'].includes(assignment.endReason))
+  return { canCancel: active, canResume, canRetry }
+}
+
+function diagnostic(code: string, severity: RunDiagnosticSeverity, message: string) {
+  return { code, severity, message: redactRunCenterText(message) }
+}
+
+function diagnostics(ticket: TicketRecord, assignment: AssignmentRecord | undefined, session: SessionRecord | undefined, report: ReportRecord | undefined, resource: IsolationRecord | undefined) {
+  const result: RunCenterRunView['diagnostics'] = []
+  if (ticket.status === 'READY' && ticket.queuedAt) result.push(diagnostic('QUEUED', 'info', '任务正在等待 Worker 槽位'))
+  else if (session && ACTIVE_SESSION_STATUSES.has(session.status)) result.push(diagnostic('RUNNING', 'info', '执行会话正在运行'))
+  else if (assignment && assignment.status === 'DISPATCHING') result.push(diagnostic('DISPATCHING', 'info', 'Assignment 正在启动'))
+  else if (ticket.status === 'PAUSED') result.push(diagnostic('PAUSED', 'warning', '任务已暂停，等待人工恢复'))
+  else if (ticket.status === 'BLOCKED') result.push(diagnostic('BLOCKED', 'warning', ticket.blockedReason ?? '任务被阻塞，等待处理'))
+  else if (ticket.status === 'FAILED' || assignment?.endReason === 'FAILED' || session?.status === 'FAILED') result.push(diagnostic('FAILED', 'error', '执行失败，需要检查错误并决定是否重试'))
+  else if (TERMINAL_TICKET_STATUSES.has(ticket.status) || (assignment?.endReason && TERMINAL_ASSIGNMENT_ENDS.has(assignment.endReason))) result.push(diagnostic('TERMINAL', 'info', `执行已结束：${ticket.status}`))
+
+  if (ticket.blockedReason && ticket.status !== 'BLOCKED') result.push(diagnostic('BLOCKED_REASON', 'warning', ticket.blockedReason))
+  if (session?.error) result.push(diagnostic('SESSION_ERROR', 'error', session.error))
+  if (report?.unresolved.length) result.push(diagnostic('UNRESOLVED', 'warning', `未解决：${report.unresolved.join('；')}`))
+  if (resource?.status === 'failed') result.push(diagnostic('RESOURCE_CLEANUP_FAILED', 'error', resource.releaseReason ?? '执行隔离资源清理失败'))
+  return result
+}
+
+function latestFor<T>(items: readonly T[], getAt: (item: T) => string): T | undefined {
+  return items.slice().sort((a, b) => getAt(a).localeCompare(getAt(b))).at(-1)
+}
+function assignmentSortKey(item: AssignmentRecord | undefined, ticket: TicketRecord): string {
+  return item?.startedAt ?? item?.createdAt ?? ticket.updatedAt
+}
+
+export function buildRunCenter(project: ProjectOption, source: RunCenterSource): RunCenterView {
+  const now = source.now ?? new Date().toISOString()
+  const projectTickets = source.tickets.filter(ticket => ticket.projectId === project.id)
+  const allEvents = source.events
+    .filter(event => projectTickets.some(ticket => ticket.ticketId === event.ticketId))
+    .map(eventView)
+    .sort((left, right) => right.at.localeCompare(left.at))
+  const runs: RunCenterRunView[] = []
+
+  for (const ticket of projectTickets) {
+    const assignments = source.assignments.filter(item => item.ticketId === ticket.ticketId)
+    const ticketSessions = source.sessions.filter(item => item.ticketId === ticket.ticketId)
+    const ticketRuns = assignments.length ? assignments : [undefined]
+    for (const assignment of ticketRuns) {
+      const session = assignment
+        ? (assignment.currentSessionId ? source.sessions.find(item => item.sessionId === assignment.currentSessionId) : undefined)
+          ?? latestFor(ticketSessions.filter(item => item.assignmentId === assignment.assignmentId), item => item.startedAt)
+        : latestFor(ticketSessions, item => item.startedAt)
+      const isolation = (session?.isolationId ? source.isolations.find(item => item.isolationId === session.isolationId) : undefined)
+        ?? (assignment?.isolationId ? source.isolations.find(item => item.isolationId === assignment.isolationId) : undefined)
+      const reports = source.reports.filter(item => item.ticketId === ticket.ticketId && (!assignment || item.assignmentId === assignment.assignmentId))
+      const report = latestFor(reports, item => item.createdAt)
+      const events = allEvents.filter(item => item.ticketId === ticket.ticketId).slice(0, 20)
+      const startedAt = session?.startedAt ?? assignment?.startedAt ?? assignment?.createdAt
+      const endedAt = session?.endedAt ?? assignment?.endedAt ?? (TERMINAL_TICKET_STATUSES.has(ticket.status) ? ticket.completedAt : undefined)
+      const item: RunCenterRunView = {
+        runId: assignment?.assignmentId ?? ticket.ticketId,
+        ticketId: ticket.ticketId,
+        projectId: ticket.projectId,
+        title: ticket.title,
+        stage: ticket.stage,
+        ticketStatus: ticket.status,
+        waitingOn: waitingOn(ticket, assignment),
+        ...(assignment ? {
+          assignmentId: assignment.assignmentId,
+          assignmentStatus: assignment.status,
+          ...(assignment.endReason ? { assignmentEndReason: assignment.endReason } : {}),
+        } : {}),
+        ...(session ? { sessionId: session.sessionId, sessionStatus: session.status } : {}),
+        ...(isolation ? { isolationId: isolation.isolationId } : {}),
+        ...(startedAt ? { startedAt } : {}),
+        ...(endedAt ? { endedAt } : {}),
+        ...(duration(startedAt, endedAt, now) === undefined ? {} : { durationMs: duration(startedAt, endedAt, now) }),
+        ...(report ? { latestReport: { state: report.state as ReportState, summary: redactRunCenterText(report.summary), unresolved: report.unresolved.map(redactRunCenterText), createdAt: report.createdAt } } : {}),
+        diagnostics: diagnostics(ticket, assignment, session, report, isolation),
+        events,
+        ...(isolation ? { resource: resourceView(isolation) } : {}),
+        actions: actions(ticket, assignment, session),
+      }
+      runs.push(item)
+    }
+  }
+
+  runs.sort((left, right) => {
+    const leftActive = left.actions.canCancel ? 1 : 0
+    const rightActive = right.actions.canCancel ? 1 : 0
+    return rightActive - leftActive || (right.startedAt ?? '').localeCompare(left.startedAt ?? '') || left.runId.localeCompare(right.runId)
+  })
+
+  const summary: RunCenterSummary = {
+    total: runs.length,
+    queued: runs.filter(item => item.waitingOn === 'queue').length,
+    active: runs.filter(item => item.actions.canCancel && item.ticketStatus !== 'READY').length,
+    attention: runs.filter(item => item.diagnostics.some(diagnosticItem => diagnosticItem.severity !== 'info') || item.actions.canResume).length,
+    terminal: runs.filter(item => item.endedAt !== undefined || TERMINAL_TICKET_STATUSES.has(item.ticketStatus)).length,
+    leasedResources: runs.filter(item => item.resource?.status === 'leased').length,
+  }
+  const revision = projectTickets.reduce((max, ticket) => Math.max(max, ticket.revision), 0)
+  return { project, runs, events: allEvents, summary, revision, updatedAt: now }
+}
