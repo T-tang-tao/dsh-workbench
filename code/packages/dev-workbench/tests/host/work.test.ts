@@ -6,8 +6,11 @@ import type { WorkRecord } from '../../src/work/model.ts'
 import type { RequirementVersionCreateDraftRequest, RequirementVersionCreateDraftResult, WorkspaceView } from '../../src/shared/api.ts'
 import { internalRegistry } from '../../src/shared/registry.ts'
 import type { LegacyTicketSnapshot, LegacySuperagentExecutionSnapshot, SuperagentExecutionPort } from '../../src/shared/ports.ts'
+import { withCallerSession } from '../../src/host/call-session.ts'
 
-function setupHost(legacyTickets: LegacyTicketSnapshot[] = []) {
+type AccessRequest = { actorId: string; projectId: string; action: 'read' | 'link' | 'unlink' }
+
+function setupHost(legacyTickets: LegacyTicketSnapshot[] = [], projectAccess: (request: AccessRequest) => Promise<boolean> = async () => true) {
   const records = new Map<string, WorkRecord>()
   const repository: WorkRepositoryPort = {
     get: id => records.get(id),
@@ -22,7 +25,7 @@ function setupHost(legacyTickets: LegacyTicketSnapshot[] = []) {
       return next
     },
   }
-  const service = new WorkService(repository, undefined, async () => true, async () => legacyTickets)
+  const service = new WorkService(repository, undefined, async () => true, async () => legacyTickets, projectAccess)
   return Object.assign(Object.create(TestWorkbench.prototype), {
     initialization: Promise.resolve(),
     workService: service,
@@ -177,6 +180,19 @@ describe('TestWorkbench Work Remote methods', () => {
     expect(taskRun.run).toMatchObject({ status: 'queued', taskId: 'task-host-1' })
     expect(await host.listWorkRuns(stepWork.workId)).toHaveLength(2)
   })
+  it('propagates the caller identity through the Host Project-link boundary', async () => {
+    const host = setupHost([], async request => request.actorId === 'user' && request.action === 'link')
+    const created = await host.createWork({
+      idempotencyKey: 'remote-work-caller-identity-0001', title: 'Caller identity Work', goal: 'Check Host passes the caller to Project ACL',
+    })
+    await expect(withCallerSession('agent-1', () => host.linkWorkProject({
+      workId: created.work.workId, projectId: 'project-alpha', relationType: 'context', isPrimary: false, expectedWorkRevision: created.work.revision,
+    }))).rejects.toThrow('Project access denied')
+    await expect(host.linkWorkProject({
+      workId: created.work.workId, projectId: 'project-alpha', relationType: 'context', isPrimary: false, expectedWorkRevision: created.work.revision,
+    })).resolves.toMatchObject({ projectLinks: [{ projectId: 'project-alpha' }] })
+  })
+
   it('starts a linked SuperAgent Ticket and syncs Assignment, Session and evidence references', async () => {
     const legacyTicket: LegacyTicketSnapshot = {
       ticketId: 'ticket-agent-1', projectId: 'project-agent', title: 'Agent execution',

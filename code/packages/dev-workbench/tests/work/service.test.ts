@@ -4,7 +4,9 @@ import type { WorkRepositoryPort } from '../../src/work/repository.ts'
 import type { LegacyTicketSnapshot } from '../../src/shared/ports.ts'
 import type { WorkCreateRequest, WorkRecord } from '../../src/work/model.ts'
 
-function setup(legacyTickets: LegacyTicketSnapshot[] = []) {
+type AccessRequest = { actorId: string; projectId: string; action: 'read' | 'link' | 'unlink' }
+
+function setup(legacyTickets: LegacyTicketSnapshot[] = [], projectAccess: (request: AccessRequest) => Promise<boolean> = async () => true) {
   const records = new Map<string, WorkRecord>()
   const repository: WorkRepositoryPort = {
     get: id => records.get(id),
@@ -20,7 +22,7 @@ function setup(legacyTickets: LegacyTicketSnapshot[] = []) {
     },
   }
   let tick = 0
-  return { records, service: new WorkService(repository, () => '2026-11-18T00:00:0' + tick++ + '.000Z', async () => true, async () => legacyTickets) }
+  return { records, service: new WorkService(repository, () => '2026-11-18T00:00:0' + tick++ + '.000Z', async () => true, async () => legacyTickets, projectAccess) }
 }
 
 const input = (overrides: Partial<WorkCreateRequest> = {}): WorkCreateRequest => ({
@@ -277,6 +279,38 @@ describe('WorkProjectLink service operations', () => {
     expect(unlinked.revision).toBe(3)
     expect(await service.listProjectWorks({ projectId: 'project-alpha' })).toEqual([])
   })
+  it('enforces Project access against the caller identity before linking', async () => {
+    const calls: AccessRequest[] = []
+    const { service } = setup([], async request => {
+      calls.push(request)
+      return request.actorId === 'alice' && request.projectId === 'project-alpha' && request.action === 'link'
+    })
+    const created = await service.create(input())
+    await expect(service.linkProject({
+      workId: created.work.workId, projectId: 'project-alpha', relationType: 'primary', isPrimary: true, expectedWorkRevision: 1,
+    }, 'agent-bob')).rejects.toMatchObject({ code: 'WORK_PROJECT_ACCESS_DENIED' })
+    expect(calls).toEqual([{ actorId: 'agent-bob', projectId: 'project-alpha', action: 'link' }])
+    await expect(service.linkProject({
+      workId: created.work.workId, projectId: 'project-alpha', relationType: 'primary', isPrimary: true, expectedWorkRevision: 1,
+    }, 'alice')).resolves.toMatchObject({ projectLinks: [{ projectId: 'project-alpha' }] })
+  })
+
+  it('requires read and unlink permission for Project projections and removals', async () => {
+    const { service } = setup([], async request => request.actorId === 'alice' && request.projectId === 'project-alpha')
+    const created = await service.create(input())
+    const linked = await service.linkProject({
+      workId: created.work.workId, projectId: 'project-alpha', relationType: 'context', isPrimary: false, expectedWorkRevision: 1,
+    }, 'alice')
+    await expect(service.listProjectWorks({ projectId: 'project-alpha' }, 'agent-bob')).rejects.toMatchObject({ code: 'WORK_PROJECT_ACCESS_DENIED' })
+    await expect(service.unlinkProject({
+      workId: linked.workId, projectId: 'project-alpha', expectedWorkRevision: linked.revision,
+    }, 'agent-bob')).rejects.toMatchObject({ code: 'WORK_PROJECT_ACCESS_DENIED' })
+    await expect(service.listProjectWorks({ projectId: 'project-alpha' }, 'alice')).resolves.toHaveLength(1)
+    await expect(service.unlinkProject({
+      workId: linked.workId, projectId: 'project-alpha', expectedWorkRevision: linked.revision,
+    }, 'alice')).resolves.toMatchObject({ projectLinks: [] })
+  })
+
   it('demotes the previous primary link atomically when a new primary is selected', async () => {
     const { service } = setup()
     const created = await service.create(input())
