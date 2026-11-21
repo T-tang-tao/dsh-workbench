@@ -2,7 +2,7 @@
 title: 开发工作台实施记录（索引）
 type: implementation-ledger
 created: 2026-10-21
-updated: 2026-11-21
+updated: 2026-11-22
 status: active
 ---
 
@@ -35,6 +35,7 @@ status: active
 
 ## 最近 5 条
 
+- **2026-11-22 DC-P1-004 核心回归**：修正 Vitest 对 `*.test.tsx` 的发现范围；定向 UI 回归 7 tests、全量 Vitest 124 files / 1170 tests 通过，待合入最新 dev 后重跑全量门禁。详见 `workspace/reports/实施记录/2026-11/DC-P1-004核心回归与可运行性实施记录-2026-11-22.md`。
 - **2026-11-21～2026-11-22 P6-006 性能/安全/E2E/用户验收**：新增迁移基准、runtime 版本一致性和迁移负向测试；已合入本地 dev（be0233fa），最新 dev 的 `pnpm verify:full`、打包/包检查、test Profile 安装与 Work/Project/Artifact 浏览器验收通过；用户已确认验收，后续阶段保持暂停。详见 `workspace/reports/P6-006-安装后浏览器验收-2026-11-21.md`。
 - **2026-11-21 P6-005 迁移对账**：新增确定性快照、checksum、dry-run 差异、幂等/回滚、影子读和只读 `migrationCheck` Remote rehearsal；已在本地 dev 合入 `39d5eae`；详见 `workspace/reports/实施记录/2026-11/P6-005迁移对账与回滚演练实施记录-2026-11-21.md`。
 - **2026-11-21 P6-004 Run Center**：新增执行中心投影、隔离资源/诊断/事件展示、取消/恢复/重试入口和凭据脱敏；已在本地 dev 合入 `4777483`；详见 `workspace/reports/实施记录/2026-11/P6-004运行中心与故障恢复实施记录-2026-11-21.md`。

@@ -7,7 +7,7 @@ export default defineConfig({
     globals: false,
     environment: 'node',
     pool: 'forks',
-    include: ['packages/dev-workbench/tests/**/*.test.ts'],
+    include: ['packages/dev-workbench/tests/**/*.test.{ts,tsx}'],
     exclude: ['**/node_modules/**', '**/dist/**', '**/lib/**'],
   },
 })
