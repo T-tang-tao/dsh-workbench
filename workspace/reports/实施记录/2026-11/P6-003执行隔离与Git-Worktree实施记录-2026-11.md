@@ -5,7 +5,7 @@
 - 任务：`DC-P6-003`
 - 分支：`work/DC-P6-003-execution-isolation`
 - 基线：本地 `dev` 已包含 P6-002 合并提交 `d33d22c`。
-- 当前阶段：实现与定向验证完成，待全量验证、PR/合入 `dev`。
+- 当前阶段：实现与定向验证完成，已在本地 `dev` 合入；merge commit `c9508af`，远程 `origin/dev` 尚未同步。
 
 ## 实现范围
 
