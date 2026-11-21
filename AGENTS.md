@@ -2,7 +2,7 @@
 title: dsh-workbench 仓库说明
 type: agent-guide
 created: 2026-10-29
-updated: 2026-11-06
+updated: 2026-11-22
 status: active
 audience: AI coding agents (进入 dsh-workbench 仓库时生效)
 ---
@@ -17,7 +17,7 @@ audience: AI coding agents (进入 dsh-workbench 仓库时生效)
 dsh-workbench/
 ├── AGENTS.md          ← 本文件
 ├── README.md          ← 项目介绍（是什么、怎么装、去哪读）
-├── TODO/              ← 方向 C 重构的活跃设计与开发计划（唯一计划入口）
+├── code/docs/archive/plans/2026-11-direction-c/ ← 已收尾的方向 C 设计与开发计划归档（非活跃入口）
 ├── code/              ← 插件源码工程与工程文档区（code/docs/）
 └── workspace/         ← 资产工作区（需求 / 方案 / 用例 / 测试资产 / 报告）
 ```
@@ -25,19 +25,20 @@ dsh-workbench/
 | 目录 | 放什么 |
 |---|---|
 | `code/` | 插件源码、构建配置、代码级单测、唯一工程文档区 `code/docs/` |
-| `TODO/` | 方向 C 重构的活跃产品设计、架构设计、开发计划、术语、状态和 Agent 派单模板 |
+| `code/docs/archive/plans/2026-11-direction-c/` | 已收尾方向 C 的历史产品设计、架构设计、开发计划、术语、状态和 Agent 派单模板 |
 | `workspace/` | 需求、方案、功能用例、pytest 用例与数据、测试环境、报告与证据 |
 
 - **项目根目录** = 仓库根目录（本目录），即 `code` 与 `workspace` 的父目录。
 - **资产工作区** = `workspace/`；`workspace/TEST_PROJECT.yaml` 的 `project.root` 为 `".."`，即仓库根。
 - 本仓库在 dsh-base 脚手架中的位置是 `project/dsh-workbench/`；工作区清单登记项为 `path: dsh-workbench/workspace`。
 
-## TODO 计划与分支协作规则
+## 计划归档与分支协作规则
 
-- 方向 C 的活跃设计和开发计划唯一入口为仓库根目录 `TODO/README.md`；具体设计按编号拆分为 `TODO/00-*.md` 至 `TODO/14-*.md`。
-- 开发任务每轮只认领一个 Task ID，只使用本轮指定的一个编号 MD 作为唯一需求输入；可读取完成任务所必需的工程规格和源码，但不得要求用户整目录上传或顺手扩大范围。
-- 日常开发必须从最新远程 `dev` 分支创建本轮专属分支，命名遵循 `work/<task-id>-<short-name>`；不得直接在 `dev` 或 `master` 上开发。
-- 代码、测试、必要文档和 `TODO/11-分阶段开发任务拆解.md` 中的状态/证据必须在同一分支、同一 PR 更新；PR 目标固定为 `dev`。
+- 方向 C 当前登记的 31 项实现任务（DC-P1-001～DC-P6-006）已收尾；历史设计、状态和派单资料位于 `code/docs/archive/plans/2026-11-direction-c/`，仅作历史证据，不作为新的活跃计划入口。
+- 若恢复方向 C 或启动新方向，必须先建立明确的活跃需求/计划入口并确认范围；不得直接从归档文件认领新任务。
+- 开发任务每轮只认领一个 Task ID，只使用本轮指定的一个需求/计划文件作为唯一需求输入；可读取完成任务所必需的工程规格和源码，但不得要求用户整目录上传或顺手扩大范围。
+- 日常开发必须从最新 `dev` 分支创建本轮专属分支，命名遵循 `work/<task-id>-<short-name>`；不得直接在 `dev` 或 `master` 上开发。
+- 代码、测试、必要文档和状态/证据必须在同一分支、同一 PR 更新；PR 目标固定为 `dev`。
 - 只有验证真实通过且 PR 已合并到 `dev` 后，任务才可标记「已合并到 dev」；用户/项目负责人确认后才能标记「已验收」。不得虚报测试、在线验收或合并。
 - `master` 仅用于正式发布集成；不得将未验收的开发分支直接合入 master。
 

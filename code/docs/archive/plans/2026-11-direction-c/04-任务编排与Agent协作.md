@@ -1,3 +1,10 @@
+---
+title: 方向 C 历史计划归档
+type: archive-plan
+status: archived
+archived: 2026-11-22
+---
+
 # 04｜任务编排与 Agent 协作
 
 > **文档状态：草案待审查**｜**基线分支：`dev`**｜**实现状态：待开始**

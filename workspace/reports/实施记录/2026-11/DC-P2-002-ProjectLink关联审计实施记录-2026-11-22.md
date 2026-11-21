@@ -5,7 +5,7 @@
 - **任务：** `DC-P2-002`
 - **分支：** `work/DC-P2-002-project-link-audit`（已删除）
 - **基线：** 本地 `dev`，提交 `4e086e0`（已包含 DC-P1-004、DC-P2-001）
-- **当前阶段：** 已合入本地 `dev`（merge commit `2f74e63`）；实现、定向验证、`pnpm verify:full`、打包、test Profile 安装、SHA256 核对和安装后浏览器验收均已通过，待用户确认后标记「已验收」
+- **当前阶段：** 已合入本地 `dev`（merge commit `2f74e63`）；实现、定向验证、`pnpm verify:full`、打包、test Profile 安装、SHA256 核对和安装后浏览器验收均已通过，用户已确认当前 TODO 收尾，本任务记录为「已验收」
 - **后续边界：** 不启动 `P6-007/P7`；只操作 `test` Profile（3094），不重建 Profile、不部署 Desktop
 
 ## 2. 实施内容
@@ -30,7 +30,7 @@
 - **产物核对：** `lib/host.js`、`lib/client.js`、`lib/client.css`、`lib/client-loader.js` 的源码构建、安装包和已安装 Profile SHA256 一致。
 - **浏览器验收：** 在 `http://127.0.0.1:3094/` 实际检查 Work Center、项目关联 Work、空态/错误态、成果版本/来源/审核/晋升状态及项目资产双向回链，全部通过。
 - **证据：** `workspace/reports/P2-002-安装后浏览器验收-2026-11-22.md`；截图与运行产物仅保留在本机 `tmp/p2-002-latest-dev/artifacts/`。
-- **验收状态：** 当前记录为「安装后浏览器验证通过」，待用户确认后再标记「已验收」；P6-007/P7 保持暂缓。
+- **验收状态：** 用户已确认当前 TODO 收尾，本任务记录为「已验收」；P6-007/P7 不启动。
 
 ## 5. 文件与边界
 
