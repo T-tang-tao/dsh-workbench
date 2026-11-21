@@ -565,7 +565,7 @@ MessageSourceMap['dsh-workbench-superagent'] = {
 - 计划步骤 `role='review'` 时固定选用对应审核 Agent（`pickAgentForStep`），忽略步骤里手写的 `agentId`；审核 Agent 不能被分配去执行步骤。
 - 审核会话以 `read-only` 权限启动，只读文件、只读 Git（status/log/diff/fetch），不能写代码、提交、推送或合并。
 - `runtimeStatus` 由当前 active Assignment 派生；`enabled` 默认 true。
-- 能力匹配只看 `stage/domain/capabilities` 与 `allowedTools`，不做模型自选。
+- 只读 `getCapabilityCatalog()` 将 Agent、Workbench Tool 与 Python Test Engine 统一为 Capability 视图；能力匹配仍只看 `stage/domain/capabilities` 与 `allowedTools`，不做模型自选。
 - 预设由 Workbench 提供；SuperAgent 不复制 worker 预设，只新增 `workbench-orchestrator`。
 
 ## 10. 对外接口
@@ -600,14 +600,14 @@ approvals(ticketId?)
 decideApproval(approvalId, decision, scope)
 mandates(ticketId?)
 revokeMandate(mandateId)
-agents()
+agents(); getCapabilityCatalog()
 ensureOrchestrator(projectId)
 artifact(ticketId, path)
 events(ticketId, after?)
 config()
 ```
 
-所有方法返回结构化结果或 `{error:{code,message}}`；错误码稳定，UI 直接映射中文。
+所有方法返回结构化结果或 `{error:{code,message}}`；错误码稳定，UI 直接映射中文。`getCapabilityCatalog()` 只读、不暴露 Work 写入接口，返回结果按 `capabilityId` 稳定排序。
 
 ### 10.2 Agent 工具
 

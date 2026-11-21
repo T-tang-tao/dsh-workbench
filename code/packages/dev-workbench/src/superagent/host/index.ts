@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '../shared/errors.ts'
 import type {
-  AgentView, ApprovalView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView,
+  AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView,
   PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
@@ -295,6 +295,11 @@ export class Superagent extends TypertRemoteService {
   @Remote('agents')
   async agents(): Promise<AgentView[]> {
     return this.run(async () => this.service!.agents())
+  }
+
+  @Remote('getCapabilityCatalog')
+  async getCapabilityCatalog(): Promise<CapabilityView[]> {
+    return this.run(async () => this.service!.getCapabilityCatalog())
   }
 
   @Remote('orchestratorId')

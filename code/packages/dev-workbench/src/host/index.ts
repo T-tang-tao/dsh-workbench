@@ -12,7 +12,7 @@ import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import type { LedgerWriteResult, ProjectContextRequest, ProjectContextView } from '../shared/api.js'
-import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, IssuesSettingsWrite, IssuesSyncView, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
+import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, IssuesSettingsWrite, IssuesSyncView, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, CapabilityView, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.ts'
 import type { ModuleCreate, RequirementCreate, RequirementUpdate, EntityPatch, WritePreviewRequest, EntityValidationRequest, EntityWriteResult, WritePreviewResult } from '../shared/api.ts'
 import type { RequirementVersionGetRequest, RequirementVersionGetResult, RequirementVersionListRequest, RequirementVersionListResult, RequirementVersionCreateDraftRequest, RequirementVersionCreateDraftResult, RequirementVersionCompareRequest, RequirementVersionCompareResult, RequirementVersionRestoreAsDraftRequest, RequirementVersionRestoreAsDraftResult, RequirementVersionApproveRequest, RequirementVersionApproveResult, RequirementVersionActivationPreflightRequest, RequirementVersionActivationPreflightResult, RequirementVersionActivateRequest, RequirementVersionActivateResult } from '../shared/api.ts'
@@ -28,7 +28,8 @@ import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowU
 import { TaskManager } from './tasks.ts'
 import type { TaskStore } from './tasks.ts'
 import { archivedSessionIds } from './archived.ts'
-import { registerPresetTools, registerTools } from './tools.ts'
+import { registerPresetTools, registerTools, workbenchToolCapabilities } from './tools.ts'
+import { capabilityCatalogOf } from '../superagent/host/capabilities.ts'
 import { QueryCache } from './query-cache.ts'
 import { projectFingerprint } from './fingerprint.ts'
 import { ProjectOperations, workspaceIdentity } from './project-operations.ts'
@@ -137,6 +138,7 @@ export class TestWorkbench extends TypertRemoteService {
       assets: (projectId, s = signal()) => this.assets(projectId, s) as unknown as ReturnType<RawWorkbench['assets']>,
       task: (taskId) => this.task(taskId) as unknown as Promise<Record<string, unknown> | undefined>,
       history: (projectId, s = signal()) => this.history(projectId ?? '', s) as unknown as Promise<Record<string, unknown>[] | undefined>,
+      capabilityCatalog: (s = signal()) => this.capabilityCatalog(s),
     }
     internalRegistry.provide<RawWorkbench>('workbench', rawWorkbench)
     internalRegistry.provide<ContextCenterPort>('context-center', { context: request => this.projectContext(request, signal()) })
@@ -571,6 +573,15 @@ export class TestWorkbench extends TypertRemoteService {
   async reviewFunctionalCases(request:FunctionalReviewRequest):Promise<AssetView>{return this.payload('functional-review',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('engines')
   async engines(signal:AbortSignal):Promise<EngineCapability[]>{return this.query('engines',[],signal)}
+  /** Internal read adapter used by SuperAgent; not a second public write surface. */
+  async capabilityCatalog(signal:AbortSignal):Promise<CapabilityView[]> {
+    await this.ready()
+    const [engines, tools] = await Promise.all([
+      this.engines(signal),
+      workbenchToolCapabilities(packageRoot),
+    ])
+    return capabilityCatalogOf({ tools, engines })
+  }
   @Remote('createWork')
   async createWork(request:WorkCreateRequest):Promise<WorkCreateResult>{
     try{await this.ready();return await this.workService!.create(request)}catch(error){throw errorOf(error)}

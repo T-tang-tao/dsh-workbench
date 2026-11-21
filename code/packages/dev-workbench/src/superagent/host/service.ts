@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type {
-  AcceptanceItem, AgentView, ApprovalView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView,
+  AcceptanceItem, AgentView, ApprovalView, CapabilityView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView,
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
   ProjectOption, ProjectPolicy, ProjectWorkflow, ReportArtifactInput, ReportInput, ReportView, ReviewCoverageItem, ReviewInput, ReviewView, SessionView,
   PromptStateView, ReviewTargetKind, SavePromptsInput, StageName, StageState, SuperagentWorkspaceView,
@@ -9,6 +9,7 @@ import type {
 } from '../shared/api.ts'
 import { effectiveTimeoutMinutes, type SuperagentConfig } from './config.ts'
 import { AGENT_SEEDS, REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, stepReviewTarget, STAGE_AGENT } from './agents.ts'
+import { capabilityCatalogOf } from './capabilities.ts'
 import { evaluate, type ReviewTarget } from './eval.ts'
 import { collectDevSideTestEvidence } from './devEvidence.ts'
 import { commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
@@ -768,6 +769,12 @@ export class SuperagentService {
 
   agents(): AgentView[] {
     return this.store.agents().map(agent => ({ ...agent }))
+  }
+
+  async getCapabilityCatalog(): Promise<CapabilityView[]> {
+    const workbench = this.deps.workbench.capabilityCatalog ? await this.deps.workbench.capabilityCatalog() : []
+    const agents = capabilityCatalogOf({ agents: this.agents() })
+    return [...agents, ...workbench].sort((left, right) => left.capabilityId.localeCompare(right.capabilityId))
   }
 
   async orchestratorId(projectId: string): Promise<{ sessionId: string }> {

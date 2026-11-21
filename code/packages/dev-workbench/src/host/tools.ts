@@ -92,7 +92,7 @@ export function toolDescriptor(key:string):ToolDescriptor {
 }
 import { renderToolResult } from './write-renderers.ts'
 import { renderAssetDigest } from './asset-digest.ts'
-import type { AssetView } from '../shared/api.ts'
+import type { AssetView, ToolCapabilityDescriptor } from '../shared/api.ts'
 export { renderToolResult }
 
 /**
@@ -105,6 +105,29 @@ export function workbenchEndpointKeys(endpoints: Iterable<string>): string[] {
 
 export function workbenchMethods<T>(entries: readonly (readonly [string, T])[]): (readonly [string, T])[] {
   return entries.filter(([endpoint]) => endpoint.startsWith('testWorkbench/'))
+}
+
+/**
+ * Adapt the same generated Remote codecs used by Agent Tools into the read-only
+ * Capability contract. This keeps catalog schemas aligned with actual codecs.
+ */
+export async function workbenchToolCapabilities(packageRoot: string): Promise<ToolCapabilityDescriptor[]> {
+  const generated = await import(pathToFileURL(join(packageRoot, 'lib/typert.remote-client.js')).href) as { default: TypertRemoteInfo }
+  const methods = workbenchMethods(Object.entries(generated.default.methods) as (readonly [string, TypertRemoteInfo['methods'][string]])[])
+  return methods
+    .filter(([endpoint]) => !AGENT_EXCLUDED.has(endpoint.split('/')[1]!))
+    .map(([endpoint, method]) => {
+      const key = endpoint.split('/')[1]!
+      const descriptor = toolDescriptor(key)
+      const input = method.input({ strict: true })
+      return {
+        key,
+        name: descriptor.name,
+        description: descriptor.description,
+        inputSchema: input.jsonSchema as ToolCapabilityDescriptor['inputSchema'],
+        outputSchema: method.result.jsonSchema as ToolCapabilityDescriptor['outputSchema'],
+      }
+    })
 }
 
 /**

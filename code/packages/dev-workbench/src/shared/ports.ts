@@ -1,5 +1,5 @@
 /** Internal port types shared by TestWorkbench and SuperAgent inside one plugin. */
-import type { ProjectOption } from '../superagent/shared/api.ts'
+import type { CapabilityView, ProjectOption } from '../superagent/shared/api.ts'
 import type { ProjectContextRequest, ProjectContextView } from './api.ts'
 
 export interface WorkbenchProject {
@@ -46,6 +46,7 @@ export interface WorkbenchPort {
   assets(projectId: string): Promise<WorkbenchAsset | undefined>
   context?(request: ProjectContextRequest): Promise<ProjectContextView | undefined>
   run(taskId: string): Promise<WorkbenchRun | undefined>
+  capabilityCatalog?(): Promise<CapabilityView[]>
 }
 
 /** Raw read-only TestWorkbench surface consumed by WorkbenchAdapter. */
@@ -55,6 +56,7 @@ export interface RawWorkbench {
   assets(projectId: string, signal?: AbortSignal): Promise<{ requirements?: Record<string, unknown>[]; proposals?: Record<string, unknown>[]; runs?: Record<string, unknown>[] } | undefined>
   task?(taskId: string, signal?: AbortSignal): Promise<Record<string, unknown> | undefined>
   history?(projectId?: string, signal?: AbortSignal): Promise<Record<string, unknown>[] | undefined>
+  capabilityCatalog?(signal?: AbortSignal): Promise<CapabilityView[]>
 }
 
 /** Read-only project context port shared by TestWorkbench and SuperAgent. */

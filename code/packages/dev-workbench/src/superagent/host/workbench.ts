@@ -1,5 +1,5 @@
 import type { ProjectOption } from '../shared/api.ts'
-import type { ProjectContextRequest, ProjectContextView } from '../../shared/api.ts'
+import type { CapabilityView, ProjectContextRequest, ProjectContextView } from '../../shared/api.ts'
 import type { ContextCenterPort } from '../../shared/ports.ts'
 import type { RawWorkbench, WorkbenchAsset, WorkbenchPort, WorkbenchProject, WorkbenchRun } from '../../shared/ports.ts'
 
@@ -67,6 +67,16 @@ export class WorkbenchAdapter implements WorkbenchPort {
     } catch (error) {
       this.report('project', error)
       return undefined
+    }
+  }
+
+  async capabilityCatalog(): Promise<CapabilityView[]> {
+    if (!this.service?.capabilityCatalog) return []
+    try {
+      return await this.service.capabilityCatalog(this.signal())
+    } catch (error) {
+      this.report('capability-catalog', error)
+      return []
     }
   }
 

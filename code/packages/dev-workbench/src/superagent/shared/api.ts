@@ -414,6 +414,53 @@ export interface AgentView {
   runtimeStatus: 'unknown' | 'available' | 'busy'
 }
 
+export type CapabilityType = 'agent' | 'tool' | 'test_engine' | 'git_executor' | 'command_executor' | 'human' | 'external_service'
+export type CapabilityAvailability = 'available' | 'unavailable' | 'unknown'
+export type CapabilityHealth = 'healthy' | 'degraded' | 'unhealthy' | 'unknown'
+
+/** JSON Schema carried by the read-only capability catalog. */
+export type CapabilitySchemaType = 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean' | 'null'
+export type CapabilitySchemaScalar = string | number | boolean | null
+export interface CapabilitySchema {
+  type?: CapabilitySchemaType
+  oneOf?: CapabilitySchema[]
+  properties?: Record<string, CapabilitySchema>
+  required?: string[]
+  additionalProperties?: boolean
+  items?: CapabilitySchema
+  enum?: CapabilitySchemaScalar[]
+  const?: CapabilitySchemaScalar
+  description?: string
+  title?: string
+}
+
+/** Unified, read-only description of an executable or decision capability. */
+export interface CapabilityView {
+  capabilityId: string
+  name: string
+  type: CapabilityType
+  description: string
+  inputSchema: CapabilitySchema
+  outputSchema: CapabilitySchema
+  supportedTasks: string[]
+  requiredPermissions: string[]
+  supportedScopes: string[]
+  concurrencyClass: string
+  availability: CapabilityAvailability
+  health: CapabilityHealth
+  version: string
+  owner: string
+}
+
+/** Existing Workbench tool metadata adapted into the Capability contract. */
+export interface ToolCapabilityDescriptor {
+  key: string
+  name: string
+  description: string
+  inputSchema?: CapabilitySchema
+  outputSchema?: CapabilitySchema
+}
+
 export interface PolicyView {
   policyId: string
   ticketId: string
