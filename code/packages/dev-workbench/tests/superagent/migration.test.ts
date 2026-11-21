@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  applyMigrationPlan, buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProject, planIncrementalMigration, reconcileShadowRead, rollbackMigration,
+  applyMigrationPlan, applyMigrationPlanFromSnapshots, buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProject, planIncrementalMigration, reconcileShadowRead, rollbackMigration,
 } from '../../src/superagent/host/migration.ts'
 
 const records = {
@@ -64,6 +64,25 @@ describe('P6-005 incremental migration and reconciliation', () => {
     expect(view.targetSchemaVersion).toBe(2)
   })
 
+
+  it('blocks stale source/target snapshots and missing stable IDs', () => {
+    const source = captureMigrationSnapshot({ schemaVersion: 1, entities: records, capturedAt: '2026-11-21T10:00:00.000Z' })
+    const target = captureMigrationSnapshot({ schemaVersion: 2, entities: { tickets: [{ id: 'T-1', status: 'READY', revision: 1 }], reports: [] }, capturedAt: '2026-11-21T10:00:01.000Z' })
+    const plan = planIncrementalMigration(source, target)
+    const changedSource = captureMigrationSnapshot({ schemaVersion: 1, entities: { ...records, tickets: [{ ...records.tickets[0], status: 'FAILED' }, records.tickets[1]] }, capturedAt: source.capturedAt })
+    expect(() => applyMigrationPlanFromSnapshots(plan, changedSource, target)).toThrow('迁移输入快照已变化')
+    const changedTarget = captureMigrationSnapshot({ schemaVersion: 2, entities: { tickets: [{ id: 'T-1', status: 'RUNNING', revision: 2 }], reports: [] }, capturedAt: target.capturedAt })
+    expect(() => applyMigrationPlan(plan, changedTarget)).toThrow('迁移目标快照已变化')
+    expect(() => migrationEntitiesForProject({ tickets: [{ ticketId: '' }], assignments: [], sessions: [], isolations: [], reports: [], events: [] })).toThrow('缺少稳定 ID')
+  })
+
+  it('does not apply plans blocked by duplicate IDs', () => {
+    const source = captureMigrationSnapshot({ schemaVersion: 1, entities: { tickets: [{ id: 'T-1' }, { id: 'T-1' }] }, capturedAt: '2026-11-21T10:00:00.000Z' })
+    const target = captureMigrationSnapshot({ schemaVersion: 2, entities: { tickets: [] }, capturedAt: '2026-11-21T10:00:01.000Z' })
+    const plan = planIncrementalMigration(source, target)
+    expect(plan.ready).toBe(false)
+    expect(() => applyMigrationPlan(plan, target)).toThrow('迁移计划不可执行')
+  })
   it('reports shadow-read mismatches without modifying either side', () => {
     const report = reconcileShadowRead(
       [{ id: 'T-1', status: 'READY' }, { id: 'T-2', status: 'DONE' }],
