@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, artifactCreateSchema, artifactSchema, artifactVersionAppendSchema, artifactVersionSchema, artifactSubmitSchema, artifactDecisionStartReviewSchema, artifactDecisionResolveSchema, artifactPromotionPrepareSchema, artifactPromotionCompleteSchema, artifactDecisionSchema, artifactPromotionSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCompletionGateSchema, workCreateSchema, workListSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
+import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, artifactCreateSchema, artifactSchema, artifactVersionAppendSchema, artifactVersionSchema, artifactSubmitSchema, artifactDecisionStartReviewSchema, artifactDecisionResolveSchema, artifactPromotionPrepareSchema, artifactPromotionCompleteSchema, artifactDecisionSchema, artifactPromotionSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workCompletionGateSchema, workCreateSchema, workListSchema, workProjectLinkAuditEventSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import { projectLegacyPlans } from './legacy-plan-adapter.ts'
 import { appendPlanChangeHistory, createPlanChangeHistoryEntry, isPlanDecisionCurrent } from './plan-governance.ts'
@@ -99,7 +99,7 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
 
 function publicWork(record: WorkRecord): Work {
   const { creationKeyHash: _key, creationPayloadHash: _payload, ...work } = record
-  // Older Work rows predate statusHistory; schema defaults them to an empty audit trail.
+  // Older Work rows predate statusHistory and projectLinkHistory; schema defaults both to empty audit trails.
   return structuredClone(workSchema.parse({ ...work, statusHistory: work.statusHistory ?? [] }))
 }
 
@@ -162,7 +162,7 @@ export class WorkService {
       if (sourceRef) await this.requireProjectAccess(sourceRef.projectId, data.createdBy, 'link')
       const at = this.now()
       const workId = randomUUID()
-      const projectLinks = sourceRef ? [workProjectLinkSchema.parse({
+      const sourceLink = sourceRef ? workProjectLinkSchema.parse({
         linkId: randomUUID(),
         workId,
         projectId: sourceRef.projectId,
@@ -171,12 +171,19 @@ export class WorkService {
         linkedAt: at,
         linkedBy: data.createdBy,
         revision: 1,
+      }) : undefined
+      const projectLinks = sourceLink ? [sourceLink] : []
+      const projectLinkHistory = sourceLink ? [workProjectLinkAuditEventSchema.parse({
+        eventId: randomUUID(), workId, projectId: sourceLink.projectId, linkId: sourceLink.linkId,
+        action: 'linked', relationType: sourceLink.relationType, isPrimary: sourceLink.isPrimary,
+        actorId: data.createdBy, occurredAt: at, reason: 'Work 来源 Project 关联', revision: 1,
       })] : []
       const record = workRecordSchema.parse({
         workId,
         ...data,
         status: 'draft',
         projectLinks,
+        projectLinkHistory,
         createdAt: at,
         updatedAt: at,
         revision: 1,
@@ -1381,14 +1388,28 @@ export class WorkService {
       const updated = await this.repository.update(request.workId, stored => {
         if (stored.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + stored.revision)
         const at = this.now()
-        const links = stored.projectLinks.map(link => request.isPrimary && link.isPrimary
-          ? workProjectLinkSchema.parse({ ...link, relationType: 'context', isPrimary: false, revision: link.revision + 1 })
-          : link)
+        const nextRevision = stored.revision + 1
+        const history = [...(stored.projectLinkHistory ?? [])]
+        const links = stored.projectLinks.map(link => {
+          if (!request.isPrimary || !link.isPrimary) return link
+          const demoted = workProjectLinkSchema.parse({ ...link, relationType: 'context', isPrimary: false, revision: link.revision + 1 })
+          history.push(workProjectLinkAuditEventSchema.parse({
+            eventId: randomUUID(), workId: request.workId, projectId: demoted.projectId, linkId: demoted.linkId,
+            action: 'primary_demoted', relationType: demoted.relationType, isPrimary: demoted.isPrimary,
+            actorId: linkedBy, occurredAt: at, reason: '切换主 Project', revision: nextRevision,
+          }))
+          return demoted
+        })
         const link = workProjectLinkSchema.parse({
           linkId: randomUUID(), workId: request.workId, projectId: request.projectId,
           relationType: request.relationType, isPrimary: request.isPrimary, linkedAt: at, linkedBy, revision: 1,
         })
-        return workRecordSchema.parse({ ...stored, projectLinks: [...links, link], updatedAt: at, revision: stored.revision + 1 })
+        history.push(workProjectLinkAuditEventSchema.parse({
+          eventId: randomUUID(), workId: request.workId, projectId: link.projectId, linkId: link.linkId,
+          action: 'linked', relationType: link.relationType, isPrimary: link.isPrimary,
+          actorId: linkedBy, occurredAt: at, reason: '关联 Project', revision: nextRevision,
+        }))
+        return workRecordSchema.parse({ ...stored, projectLinks: [...links, link], projectLinkHistory: history, updatedAt: at, revision: nextRevision })
       })
       return publicWork(updated)
     })
@@ -1406,7 +1427,16 @@ export class WorkService {
       if (!current.projectLinks.some(link => link.projectId === request.projectId)) throw new WorkServiceError('WORK_PROJECT_LINK_NOT_FOUND', 'Project is not linked to this Work')
       const updated = await this.repository.update(request.workId, stored => {
         if (stored.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + stored.revision)
-        return workRecordSchema.parse({ ...stored, projectLinks: stored.projectLinks.filter(link => link.projectId !== request.projectId), updatedAt: this.now(), revision: stored.revision + 1 })
+        const removed = stored.projectLinks.find(link => link.projectId === request.projectId)
+        if (!removed) throw new WorkServiceError('WORK_PROJECT_LINK_NOT_FOUND', 'Project is not linked to this Work')
+        const at = this.now()
+        const nextRevision = stored.revision + 1
+        const projectLinkHistory = [...(stored.projectLinkHistory ?? []), workProjectLinkAuditEventSchema.parse({
+          eventId: randomUUID(), workId: request.workId, projectId: removed.projectId, linkId: removed.linkId,
+          action: 'unlinked', relationType: removed.relationType, isPrimary: removed.isPrimary,
+          actorId: unlinkedBy, occurredAt: at, reason: '解除 Project 关联', revision: nextRevision,
+        })]
+        return workRecordSchema.parse({ ...stored, projectLinks: stored.projectLinks.filter(link => link.projectId !== request.projectId), projectLinkHistory, updatedAt: at, revision: nextRevision })
       })
       return publicWork(updated)
     })
