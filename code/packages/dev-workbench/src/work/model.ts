@@ -54,7 +54,24 @@ export const workProjectLinkSchema = z.object({
   }
 })
 
+export const workProjectLinkAuditActionSchema = z.enum(['linked', 'primary_demoted', 'unlinked'])
+export const workProjectLinkAuditEventSchema = z.object({
+  eventId: z.string().uuid(),
+  workId: z.string().uuid(),
+  projectId: z.string().trim().min(1).max(256),
+  linkId: z.string().uuid(),
+  action: workProjectLinkAuditActionSchema,
+  relationType: workRelationTypeSchema,
+  isPrimary: z.boolean(),
+  actorId: z.string().trim().min(1).max(256),
+  occurredAt: z.string().min(1),
+  reason: z.string().trim().min(1).max(1000),
+  revision: z.number().int().positive(),
+}).strict()
+
 export const workProjectAccessActionSchema = z.enum(['read', 'link', 'unlink'])
+export type WorkProjectLinkAuditAction = z.infer<typeof workProjectLinkAuditActionSchema>
+export type WorkProjectLinkAuditEvent = z.infer<typeof workProjectLinkAuditEventSchema>
 export type WorkProjectAccessAction = z.infer<typeof workProjectAccessActionSchema>
 export interface WorkProjectAccessRequest {
   actorId: string
@@ -1049,6 +1066,8 @@ export const workSchema = z.object({
   priority: workPrioritySchema,
   origin: workOriginSchema,
   projectLinks: z.array(workProjectLinkSchema).default([]),
+  /** Project association changes are append-only facts stored with the Work row. */
+  projectLinkHistory: z.array(workProjectLinkAuditEventSchema).max(2000).default([]),
   /** Plans, Steps and plan Decisions are stored atomically with their owning Work row. */
   plans: z.array(planSchema).default([]),
   steps: z.array(stepSchema).default([]),

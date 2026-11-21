@@ -111,11 +111,15 @@ describe('TestWorkbench Work Remote methods', () => {
     expect(transitioned.statusHistory[transitioned.statusHistory.length - 1]).toMatchObject({ from: 'draft', to: 'ready', reason: '目标已确认' })
     const linked = await host.linkWorkProject({ workId: created.work.workId, projectId: 'project-alpha', relationType: 'primary', isPrimary: true, expectedWorkRevision: 3 })
     expect(linked.projectLinks).toHaveLength(1)
+    expect(linked.projectLinkHistory).toHaveLength(1)
+    expect(linked.projectLinkHistory[0]).toMatchObject({ action: 'linked', projectId: 'project-alpha', actorId: 'user', revision: 4 })
     expect((await host.listProjectWorks({ projectId: 'project-alpha' })).map(work => work.workId)).toContain(created.work.workId)
     expect(await host.listWorkTicketLinks(created.work.workId)).toEqual([])
     expect(await host.listWorkLegacyPlans(created.work.workId)).toEqual([])
     const unlinked = await host.unlinkWorkProject({ workId: created.work.workId, projectId: 'project-alpha', expectedWorkRevision: 4 })
     expect(unlinked.projectLinks).toEqual([])
+    expect(unlinked.projectLinkHistory).toHaveLength(2)
+    expect(unlinked.projectLinkHistory[1]).toMatchObject({ action: 'unlinked', projectId: 'project-alpha', actorId: 'user', revision: 5 })
     const planWork = await host.createWorkPlan({
       workId: created.work.workId,
       expectedWorkRevision: unlinked.revision,

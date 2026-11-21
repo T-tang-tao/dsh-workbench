@@ -111,6 +111,8 @@ describe('WorkService', () => {
       isPrimary: false,
       revision: 1,
     })
+    expect(created.work.projectLinkHistory).toHaveLength(1)
+    expect(created.work.projectLinkHistory[0]).toMatchObject({ action: 'linked', projectId: 'project-alpha', relationType: 'source', actorId: 'user', revision: 1 })
     expect((await service.listProjectWorks({ projectId: 'project-alpha' })).map(work => work.workId)).toEqual([created.work.workId])
   })
 
@@ -309,6 +311,37 @@ describe('WorkProjectLink service operations', () => {
     await expect(service.unlinkProject({
       workId: linked.workId, projectId: 'project-alpha', expectedWorkRevision: linked.revision,
     }, 'alice')).resolves.toMatchObject({ projectLinks: [] })
+  })
+
+  it('keeps Project link and unlink changes in an append-only audit history', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    expect(created.work.projectLinkHistory).toEqual([])
+    const first = await service.linkProject({
+      workId: created.work.workId, projectId: 'project-alpha', relationType: 'primary', isPrimary: true, expectedWorkRevision: 1,
+    }, 'alice')
+    expect(first.projectLinkHistory).toHaveLength(1)
+    expect(first.projectLinkHistory[0]).toMatchObject({
+      action: 'linked', actorId: 'alice', projectId: 'project-alpha', relationType: 'primary', isPrimary: true, revision: 2,
+    })
+    const firstHistory = structuredClone(first.projectLinkHistory)
+    const second = await service.linkProject({
+      workId: first.workId, projectId: 'project-beta', relationType: 'primary', isPrimary: true, expectedWorkRevision: first.revision,
+    }, 'alice')
+    expect(second.projectLinkHistory).toHaveLength(3)
+    expect(second.projectLinkHistory.slice(1)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: 'primary_demoted', projectId: 'project-alpha', relationType: 'context', isPrimary: false, revision: 3 }),
+      expect.objectContaining({ action: 'linked', projectId: 'project-beta', relationType: 'primary', isPrimary: true, revision: 3 }),
+    ]))
+    expect(second.projectLinkHistory[0]).toEqual(firstHistory[0])
+    const removed = await service.unlinkProject({
+      workId: second.workId, projectId: 'project-beta', expectedWorkRevision: second.revision,
+    }, 'alice')
+    expect(removed.projectLinkHistory).toHaveLength(4)
+    expect(removed.projectLinkHistory.at(-1)).toMatchObject({
+      action: 'unlinked', actorId: 'alice', projectId: 'project-beta', relationType: 'primary', isPrimary: true, revision: 4,
+    })
+    expect(removed.projectLinks).toEqual([expect.objectContaining({ projectId: 'project-alpha', relationType: 'context', isPrimary: false })])
   })
 
   it('demotes the previous primary link atomically when a new primary is selected', async () => {
