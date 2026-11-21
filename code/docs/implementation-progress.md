@@ -17,7 +17,7 @@ status: active
 | Python | 内置通用内核、CLI、collect/run、JSON 查询及测试 | 已实现；测试数量与通过情况以对应日期归档与 `git log` 为准，不代表当前 HEAD |
 | Host | 独立构建工作区、Typert、共享服务、缓存及执行管理 | 已实现；同上 |
 | Client/资源 | Workbench 五个业务域、页头项目配置/Agent 执行记录、Preset/Skills、原生 Agent 交接 | 源码与测试已覆盖；当前 test Profile 在线状态未在本次核验 |
-| SuperAgent | 独立伴生插件：Ticket 队列、Assignment/Session、Worker 派发、Report/Eval、团队独立审核、审批授权、会话超时、团队运行设置、Capability Catalog、单一紧凑看板与页头项目切换 | P6-001 已加入只读 Capability Catalog，统一适配 Agent、Workbench Tool 与 Python Test Engine，并暴露 `superagent/getCapabilityCatalog`；已通过 PR #40 合入 dev（merge commit `d253d7b`）。P6-002 已完成 Host Remote 鉴权、Mandate/Approval 主体与策略版本绑定及负向测试，当前分支待 PR 合入；其余 P6 隔离/运行中心/迁移/E2E 仍暂缓。既有团队运行设置与在线验收结论见对应实施记录 |
+| SuperAgent | 独立伴生插件：Ticket 队列、Assignment/Session、Worker 派发、Report/Eval、团队独立审核、审批授权、会话超时、团队运行设置、Capability Catalog、单一紧凑看板与页头项目切换 | P6-001 已加入只读 Capability Catalog，统一适配 Agent、Workbench Tool 与 Python Test Engine，并暴露 `superagent/getCapabilityCatalog`；已通过 PR #40 合入 dev（merge commit `d253d7b`）。P6-002 已完成 Host Remote 鉴权、Mandate/Approval 主体与策略版本绑定及负向测试，并已在本地合入 dev（merge commit `d33d22c`）；P6-003 已完成执行隔离与 Git Worktree 租约实现，当前分支待 PR 合入；其余 P6 运行中心/迁移/E2E 仍暂缓。既有团队运行设置与在线验收结论见对应实施记录 |
 | 受管文档 Agent 闭环 | 模板/提示词版本化、任务配置冻结、文档生成/审查状态机、驾驶舱待办 | **未实现/待评审**：REQ-007..010 均为 draft；当前源码只有只读产品文档与普通 Agent 会话交接，不含该闭环 |
 | 集成验收 | 动态原型、打包、根检查、真实执行、Web 验收证据 | 页面与只读 Agent 已验；完整 Agent 闭环 runtime-unverified |
 
@@ -36,6 +36,7 @@ status: active
 ## 最近 5 条
 
 - **2026-11-21 P6-002 Policy / Mandate / Approval**：Host Remote 调用方硬边界、Mandate 主体绑定、Approval 策略版本过期和负向测试已完成，待 PR 合入；详见 `workspace/reports/实施记录/2026-11/P6-002策略审批边界实施记录-2026-11-21.md`。
+- **2026-11-21 P6-003 执行隔离与 Git Worktree**：新增执行隔离租约、Worktree/临时目录、测试数据/报告/端口隔离、路径与并发保护及清理；定向验证通过，待 PR 合入，详见 `workspace/reports/实施记录/2026-11/P6-003执行隔离与Git-Worktree实施记录-2026-11-21.md`。
 - **2026-11-21 P6-001 Capability Catalog**：统一 `CapabilityView` 只读契约，适配 SuperAgent Agent、Workbench Tool 与 Python Test Engine；新增 `superagent/getCapabilityCatalog`，Tool schema 复用生成的 Typert Remote codec；`pnpm verify:full` 通过，P6-002～P6-006 暂缓，详见 `workspace/reports/实施记录/2026-11/P6-001能力目录与适配实施记录-2026-11-21.md`。
 - **2026-11-08 SuperAgent 团队运行设置**：审核计划补齐与所有入口统一门禁、ProjectPolicy revision/CAS、Assignment 超时释放槽位、团队运行摘要与五组设置、窄屏页头入口落地；随后将“自我审核”收口为团队独立审核，审核节点永久保留，支持自动派发/人工启动并固定只读 Reviewer；Reviewer 绑定改为读取 Host 实际上报成员能力。86 文件 / 847 条测试通过；最新包已安装，六组设置、四档宽度、1280x720 sticky footer、人工启动固定 Reviewer、自动派发、槽满排队补派及取消终态文案均已验证。最新 `review.dispatch-started` 尚未用安装后新建 Ticket 复验，超时释放和错误身份拒绝仍未在线闭环。
 - **2026-11-08 写协议结构化重构**：`writes.py` 1660 → 96 行门面，拆出 lock/journal/ledger_io/ledger_normalize/entity_registry/patch_ops/write_protocol/write_tools/patch_api，依赖改为单向、实体走 `EntitySpec` 自注册，行为契约不变。

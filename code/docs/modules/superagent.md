@@ -54,7 +54,7 @@ Workbench client   ──✗──► SuperAgent 业务模块
 - **主控会话每项目一个**：由 `sa-orchestrator-<projectHash>` 确定性生成，重复打开复用同一会话。主控定位为「任务总控」——项目级唯一对话入口与调度台，理解目标、判断是否建单、拆分任务、跟踪汇总；只读、不占 Worker 槽（§9 `agent-orchestrator` 不可分配，只协调）。
 - **并发单位是 Ticket**，不是会话也不是 Agent 层级：同一项目可并列多张 Ticket，各有独立 Assignment / Session / Guard / Mandate；`parentTicketId` 与 `dependsOn` 表达拆分与依赖。用户从主控进入是把目标拆成多张 Ticket 交给各自 Worker，而不是派生下级主控。
 - **两项目 = 两主控会话**（按 projectHash 隔离）；Worker 槽是插件级全局计数（`activeWorkers()` 跨全部 Ticket 统计，不按项目过滤）。
-- 首期全局 `maxConcurrentWorkers = 1`：同一时刻只一个 Worker，其余 READY 写 `queuedAt` 排队、按升序出队。当前没有同项目写锁或 worktree 隔离，项目级 Worker 配额也未接入；不能把提高全局并发当成安全的并行写入能力。
+- 首期全局 `maxConcurrentWorkers = 1`：同一时刻只一个 Worker，其余 READY 写 `queuedAt` 排队、按升序出队。P6-003 为每个 Assignment/Session 建立执行隔离租约：Git 项目优先使用独立 Worktree，非 Git 项目使用临时目录复制，测试数据/报告目录/端口通过租约隔离；共享只读会话不写入项目。
 
 ## 3. 术语与数据对象
 
