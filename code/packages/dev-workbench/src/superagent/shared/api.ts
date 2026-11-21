@@ -591,6 +591,19 @@ export interface RunCenterView {
   revision: number
   updatedAt: string
 }
+export interface MigrationCheckView {
+  migrationId: string
+  sourceChecksum: string
+  targetChecksum: string
+  sourceSchemaVersion: number
+  targetSchemaVersion: number
+  capturedAt: string
+  dryRun: true
+  ready: boolean
+  blockers: string[]
+  counts: { missing: number; changed: number; extra: number; duplicates: number }
+  shadow: { matched: number; changed: number; missing: number; extra: number; consistent: boolean; differences: { id: string; kind: 'missing' | 'changed' | 'extra' }[] }
+}
 
 export interface MessageView { messageId: string; ticketId: string; assignmentId?: string; form: string; summary: string; createdAt: string }
 export interface NotificationView { notificationId: string; ticketId: string; kind: string; message: string; createdAt: string; deliveredAt?: string }

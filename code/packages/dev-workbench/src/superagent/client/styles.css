@@ -2394,8 +2394,8 @@
 .sa-run-row > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .sa-run-row-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--sa-line); font-size: 12px; }
 .sa-run-row-grid p { margin: 5px 0 0; overflow-wrap: anywhere; }
-.sa-run-diagnostic.bad { color: var(--dsw-alias-label-danger, #b42318); }
-.sa-run-diagnostic.warn { color: var(--dsw-alias-label-warning, #9a6700); }
+.sa-run-diagnostic.bad { color: var(--sa-bad); }
+.sa-run-diagnostic.warn { color: var(--sa-warn); }
 .sa-run-diagnostic.info { color: var(--sa-sub); }
 .sa-run-report { margin: 12px 0 0; padding-top: 10px; border-top: 1px dashed var(--sa-line); font-size: 12px; overflow-wrap: anywhere; }
 .sa-run-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }

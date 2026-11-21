@@ -354,7 +354,7 @@ messages, notifications, effects, events, idempotency
 
 ### 5.3 迁移
 
-domain 版本保持 1：新增 `reviews`、`effects` 表，`tickets.activeStepId`、`tickets.queuedAt`、`assignments.stepId/role`、`evals.stage/commit/reviewIds`、`mandates.basis`，全部为可选表/字段，旧记录在打开的 schema 校验里直接通过，不做数据重写。后续只允许“加可选字段、加表”的兼容演进；改字段或删字段必须先提供手工迁移方案，再升版本并同步本段。
+domain 版本保持 1：新增 `reviews`、`effects` 表，`tickets.activeStepId`、`tickets.queuedAt`、`assignments.stepId/role`、`evals.stage/commit/reviewIds`、`mandates.basis`，全部为可选表/字段，旧记录在打开的 schema 校验里直接通过，不做数据重写。P6-005 的 `migrationCheck(projectId)` 只读当前项目账本，生成确定性源/目标快照、dry-run 差异摘要和影子读对账，不执行写入、不切换真相源；正式字段迁移仍需单独批准并提供备份/恢复方案。后续只允许“加可选字段、加表”的兼容演进；改字段或删字段必须先提供手工迁移方案，再升版本并同步本段。
 
 ## 6. 流程
 
@@ -577,8 +577,8 @@ namespace `superagent`：
 ```text
 workspace()
 board(projectId)
-projectPolicy(projectId)
-setProjectPolicy(projectId, patch)
+runCenter(projectId); migrationCheck(projectId)
+projectPolicy(projectId); setProjectPolicy(projectId, patch)
 workflow(projectId, ticketId?)
 workbenchContext(projectId)
 assetDetail(projectId, kind, id)
@@ -607,7 +607,7 @@ events(ticketId, after?)
 config()
 ```
 
-所有方法返回结构化结果或 `{error:{code,message}}`；错误码稳定，UI 直接映射中文。`getCapabilityCatalog()` 只读、不暴露 Work 写入接口，返回结果按 `capabilityId` 稳定排序。
+所有方法返回结构化结果或 `{error:{code,message}}`；错误码稳定，UI 直接映射中文。`getCapabilityCatalog()`、`runCenter(projectId)`、`migrationCheck(projectId)` 均为只读查询，不暴露底层存储写接口；`migrationCheck` 仅返回校验摘要、checksum、差异计数和影子读结论。
 
 ### 10.2 Agent 工具
 
