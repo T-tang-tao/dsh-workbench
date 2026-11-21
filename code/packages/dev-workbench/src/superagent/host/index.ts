@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '../shared/errors.ts'
 import type {
   AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView,
-  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
+  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, RunCenterView,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
 import { ChangeBus } from './events.ts'
@@ -416,6 +416,11 @@ export class Superagent extends TypertRemoteService {
   @Remote('artifact')
   async artifact(ticketId: string, name: string): Promise<string> {
     return this.run(async () => this.service!.artifact(ticketId, name))
+  }
+
+  @Remote('runCenter')
+  async runCenter(projectId: string): Promise<RunCenterView> {
+    return this.run(async () => this.service!.runCenter(projectId))
   }
 
   @Remote('events')

@@ -528,6 +528,70 @@ export interface DeliverableView {
   assetTitle?: string
 }
 export interface EventView { eventId: string; ticketId: string; at: string; type: string; message: string }
+export type RunDiagnosticSeverity = 'info' | 'warning' | 'error'
+export interface RunDiagnosticView {
+  code: string
+  severity: RunDiagnosticSeverity
+  message: string
+}
+export interface RunResourceView {
+  isolationId: string
+  intent: 'read' | 'write' | 'test'
+  mode: 'worktree' | 'directory' | 'shared-readonly'
+  status: 'leased' | 'released' | 'failed'
+  executionRoot: string
+  dataRoot: string
+  reportRoot: string
+  port?: number
+  createdAt: string
+  releasedAt?: string
+  releaseReason?: string
+}
+export interface RunCenterActions {
+  canCancel: boolean
+  canResume: boolean
+  canRetry: boolean
+}
+export interface RunCenterRunView {
+  runId: string
+  ticketId: string
+  projectId: string
+  title: string
+  stage: StageName
+  ticketStatus: TicketStatus
+  waitingOn?: WaitingOn
+  assignmentId?: string
+  assignmentStatus?: AssignmentStatus
+  assignmentEndReason?: AssignmentEnd
+  sessionId?: string
+  sessionStatus?: SessionStatus
+  isolationId?: string
+  startedAt?: string
+  endedAt?: string
+  durationMs?: number
+  latestReport?: { state: ReportState; summary: string; unresolved: string[]; createdAt: string }
+  diagnostics: RunDiagnosticView[]
+  events: EventView[]
+  resource?: RunResourceView
+  actions: RunCenterActions
+}
+export interface RunCenterSummary {
+  total: number
+  queued: number
+  active: number
+  attention: number
+  terminal: number
+  leasedResources: number
+}
+export interface RunCenterView {
+  project: ProjectOption
+  runs: RunCenterRunView[]
+  events: EventView[]
+  summary: RunCenterSummary
+  revision: number
+  updatedAt: string
+}
+
 export interface MessageView { messageId: string; ticketId: string; assignmentId?: string; form: string; summary: string; createdAt: string }
 export interface NotificationView { notificationId: string; ticketId: string; kind: string; message: string; createdAt: string; deliveredAt?: string }
 

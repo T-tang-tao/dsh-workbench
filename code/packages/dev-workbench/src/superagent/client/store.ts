@@ -1,12 +1,13 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   ApprovalView, AttachContextInput, Autonomy, BoardView, CapabilityView, CreateTicketInput, ProjectPolicy, ProjectWorkflow, ReviewTargetKind,
-  SuperagentChange, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
+  RunCenterView, SuperagentChange, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
 } from '../shared/api.ts'
 
 export interface SuperagentApi {
   workspace(): Promise<RemoteResult<SuperagentWorkspaceView>>
   board(projectId: string): Promise<RemoteResult<BoardView>>
+  runCenter(projectId: string): Promise<RemoteResult<RunCenterView>>
   workflow(projectId: string, ticketId?: string): Promise<RemoteResult<ProjectWorkflow>>
   workbenchContext(projectId: string): Promise<RemoteResult<WorkbenchContextItem[]>>
   attachContext(input: AttachContextInput): Promise<RemoteResult<TicketDetailView>>
@@ -70,6 +71,7 @@ export type PolicySaveResult = { ok: true; revision?: number } | { ok: false; er
 export interface SuperagentSnapshot {
   workspace?: SuperagentWorkspaceView
   board?: BoardView
+  runCenter?: RunCenterView
   policy?: ProjectPolicy
   policyLoading?: boolean
   policyError?: string
@@ -152,7 +154,7 @@ export class SuperagentStore {
     this.selectEpoch += 1
     this.refreshInFlight = undefined
     this.update({
-      projectId, detail: undefined, selectedTicketId: undefined, board: undefined, policy: undefined,
+      projectId, detail: undefined, selectedTicketId: undefined, board: undefined, policy: undefined, runCenter: undefined,
       policyLoading: true, policyError: undefined,
       workflow: undefined, tickets: [], contextItems: undefined, error: undefined,
     })
@@ -203,6 +205,19 @@ export class SuperagentStore {
       if (stillCurrent()) this.update({ error: errorText(error) })
     } finally {
       if (this.refreshInFlight === token) this.refreshInFlight = undefined
+    }
+  }
+
+  async loadRunCenter(): Promise<RunCenterView | undefined> {
+    const projectId = this.snapshotValue.projectId
+    if (!projectId) return undefined
+    try {
+      const view = await unwrap(this.api.runCenter(projectId))
+      if (this.snapshotValue.projectId === projectId) this.update({ runCenter: view, error: undefined })
+      return view
+    } catch (error) {
+      if (this.snapshotValue.projectId === projectId) this.update({ error: errorText(error) })
+      return undefined
     }
   }
 
