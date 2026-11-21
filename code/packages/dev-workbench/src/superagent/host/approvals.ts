@@ -44,14 +44,13 @@ export class ApprovalDesk {
     operation: string,
     reason: string,
   ): Promise<{ mandate: MandateRecord } | { approval: ApprovalRecord }> {
-    const now = Date.now()
-    const mandate = this.store.mandates(ticket.ticketId).find(item =>
-      !item.revokedAt
-      && item.scope === 'once'
-      && (!item.expiresAt || Date.parse(item.expiresAt) > now)
-      && item.operation === operation)
+    const mandate = this.policy.mandateAllows(identity, operation, this.policy.policyVersion(ticket))
     if (mandate) return { mandate }
-    const pending = this.store.approvals(ticket.ticketId).find(item => item.status === 'pending' && item.operation === operation)
+    const pending = this.store.approvals(ticket.ticketId).find(item =>
+      item.status === 'pending'
+      && item.operation === operation
+      && (!item.assignmentId || item.assignmentId === identity.assignmentId)
+      && (!item.agentId || item.agentId === identity.agentId))
     if (pending) {
       await this.policy.block(ticket.ticketId, `等待审批：${reason}`)
       return { approval: pending }
@@ -59,8 +58,12 @@ export class ApprovalDesk {
     const approval: ApprovalRecord = {
       approvalId: `approval-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
       ticketId: ticket.ticketId,
+      projectId: ticket.projectId,
       assignmentId: identity.assignmentId,
       sessionId: identity.sessionId,
+      agentId: identity.agentId,
+      resource: ticket.projectRoot,
+      policyVersion: this.policy.policyVersion(ticket),
       tool: 'dsh_superagent_git',
       operation,
       reason,
@@ -95,6 +98,13 @@ export class ApprovalDesk {
       return this.deps.detail(this.deps.mustTicket(approval.ticketId))
     }
     const ticket = this.deps.mustTicket(approval.ticketId)
+    const currentPolicyVersion = this.policy.policyVersion(ticket)
+    if (approval.policyVersion !== undefined && approval.policyVersion !== currentPolicyVersion) {
+      await this.store.updateApproval(approvalId, current => ({ ...current, status: 'expired', decidedAt: now, decidedBy }))
+      await this.store.appendEvent(approval.ticketId, 'approval.expired', `策略版本已从 v${approval.policyVersion} 变为 v${currentPolicyVersion}，审批失效`)
+      await this.policy.block(approval.ticketId, '审批已过期：策略版本已变化')
+      throw new Error('审批已过期：策略版本已变化，请重新申请')
+    }
     // Git push/merge must be approved one action at a time; a ticket/session
     // mandate would silently pre-authorize every later push or merge.
     const effectiveScope = approval.operation.startsWith('git:') ? 'once' : scope
@@ -102,6 +112,9 @@ export class ApprovalDesk {
       mandateId: `mandate-${approval.ticketId}-${Date.now().toString(36)}`,
       ticketId: approval.ticketId,
       projectId: ticket.projectId,
+      agentId: approval.agentId,
+      assignmentId: approval.assignmentId,
+      sessionId: approval.sessionId,
       scope: effectiveScope,
       operation: approval.operation,
       policyVersion: this.policy.policyVersion(ticket),
@@ -151,10 +164,12 @@ export class ApprovalDesk {
       throw new Error('Git 操作只能使用一次性授权')
     }
     const now = new Date().toISOString()
+    const issuerIdentity = this.policy.identity(issuedBy)
     const mandate: MandateRecord = {
       mandateId: `mandate-${ticketId}-${Date.now().toString(36)}`,
       ticketId,
       projectId: ticket.projectId,
+      ...(issuerIdentity ? { agentId: issuerIdentity.agentId, assignmentId: issuerIdentity.assignmentId, sessionId: issuerIdentity.sessionId } : {}),
       scope,
       operation,
       policyVersion: this.policy.policyVersion(ticket),

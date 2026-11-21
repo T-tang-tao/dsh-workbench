@@ -19,6 +19,17 @@ export interface Denial {
   operation: string
 }
 
+/**
+ * Remote methods are a human/UI boundary. Agent sessions must use the small,
+ * role-specific tool surface so that a worker cannot forge a decision or
+ * mutate policy by calling a typed Remote method directly.
+ */
+export function hostRemoteDenial(sessionId: string | undefined, identity: SessionIdentity | undefined, operation: string): Denial | undefined {
+  if (!sessionId) return undefined
+  if (!identity) return { reason: `Host Remote 调用方 ${sessionId} 未注册，拒绝 ${operation}`, hard: true, operation }
+  return { reason: `Agent Session ${sessionId} 不得直接调用 Host Remote ${operation}`, hard: true, operation }
+}
+
 const HARD_DENY = [
   /(^|[^a-z])git\s+(commit|push|merge|rebase|reset\s+--hard|tag)(\s|$)/i,
   /(^|[^a-z])git\s+-c\s+\S+\s+(commit|push|merge|rebase)/i,
@@ -120,13 +131,23 @@ export class PolicyEngine {
     if (tool === 'dsh_dev_start_run' || tool === 'dsh_dev_stop_run') return { reason: '正式测试只能由工程师在工作台手动启动', hard: true, operation: tool }
     const stageWrite = identity.role === 'worker' && ticket.stage === 'design' && STAGE_WRITES.has(tool)
     if (tool.startsWith('dsh_dev_') && !WORKBENCH_READ.test(tool) && !stageWrite) return { reason: `SuperAgent 会话不允许工作台写操作 ${tool}`, hard: true, operation: tool }
-    if (policy.deniedTools.includes(tool)) return { reason: `策略拒绝工具 ${tool}`, hard: false, operation: tool }
-    if (policy.allowedTools.length > 0 && !policy.allowedTools.includes(tool)) return { reason: `工具 ${tool} 不在允许列表`, hard: false, operation: tool }
-
     const command = commandOf(args)
     if (command) {
       const denied = hardCommandDenial(command)
       if (denied) return denied
+    }
+
+    // A matching, current mandate can override a soft policy denial, but never
+    // a role boundary or a hard command denial. This is the actual approval
+    // path; checking policy first would make an approved action impossible to
+    // retry after the Ticket was unblocked.
+    const mandate = this.mandateAllows(identity, tool, policy.version, command)
+    if (mandate) return undefined
+
+    if (policy.deniedTools.includes(tool)) return { reason: `策略拒绝工具 ${tool}`, hard: false, operation: tool }
+    if (policy.allowedTools.length > 0 && !policy.allowedTools.includes(tool)) return { reason: `工具 ${tool} 不在允许列表`, hard: false, operation: tool }
+
+    if (command) {
       for (const pattern of COMMAND_DENY) {
         if (pattern.test(command)) return { reason: `命令被策略拒绝: ${command.slice(0, 160)}`, hard: false, operation: `command:${command}` }
       }
@@ -135,26 +156,36 @@ export class PolicyEngine {
         return { reason: '命令不在允许列表', hard: false, operation: `command:${command}` }
       }
     }
-
-    const mandate = activeMandate(this.store.mandates(ticket.ticketId), tool, policy.version, command)
-    if (mandate) return undefined
     return undefined
+  }
+
+  mandateAllows(identity: SessionIdentity, tool: string, policyVersion: number, command?: string): MandateRecord | undefined {
+    return activeMandate(this.store.mandates(identity.ticketId), identity, tool, policyVersion, command)
   }
 
   /** Record an approvable denial: block the Ticket and create one pending Approval per operation. */
   async record(denial: Denial, identity: SessionIdentity, details: string): Promise<ApprovalRecord | undefined> {
     await this.store.appendEvent(identity.ticketId, 'policy.denied', `${denial.operation}: ${denial.reason}`)
     if (denial.hard) return undefined
-    const existing = this.store.approvals(identity.ticketId).find(item => item.status === 'pending' && item.operation === denial.operation)
+    const existing = this.store.approvals(identity.ticketId).find(item =>
+      item.status === 'pending'
+      && item.operation === denial.operation
+      && (!item.assignmentId || item.assignmentId === identity.assignmentId)
+      && (!item.agentId || item.agentId === identity.agentId))
     if (existing) {
       await this.block(identity.ticketId, `等待审批：${denial.reason}`)
       return existing
     }
+    const ticket = this.store.ticket(identity.ticketId)
     const approval: ApprovalRecord = {
       approvalId: `approval-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
       ticketId: identity.ticketId,
+      projectId: ticket?.projectId,
       assignmentId: identity.assignmentId,
       sessionId: identity.sessionId,
+      agentId: identity.agentId,
+      resource: ticket?.projectRoot,
+      policyVersion: ticket ? this.policyVersion(ticket) : undefined,
       tool: denial.operation.split(':')[0] ?? denial.operation,
       operation: denial.operation,
       reason: details || denial.reason,
@@ -228,12 +259,17 @@ function hardCommandDenial(command: string): Denial | undefined {
   return undefined
 }
 
-function activeMandate(mandates: MandateRecord[], tool: string, policyVersion: number, command: string | undefined): MandateRecord | undefined {
+function activeMandate(mandates: MandateRecord[], identity: SessionIdentity, tool: string, policyVersion: number, command: string | undefined): MandateRecord | undefined {
   const now = Date.now()
   return mandates.find(mandate => {
     if (mandate.revokedAt) return false
     if (mandate.expiresAt && Date.parse(mandate.expiresAt) <= now) return false
     if (mandate.policyVersion !== policyVersion) return false
+    if (mandate.assignmentId && mandate.assignmentId !== identity.assignmentId) return false
+    if (mandate.sessionId && mandate.sessionId !== identity.sessionId) return false
+    if (mandate.agentId && mandate.agentId !== identity.agentId) return false
+    if (mandate.scope === 'once' && mandate.assignmentId && mandate.assignmentId !== identity.assignmentId) return false
+    if (mandate.scope === 'session' && mandate.sessionId && mandate.sessionId !== identity.sessionId) return false
     if (mandate.operation === tool) return true
     if (command === undefined) return false
     // 「批准本任务」覆盖该 Ticket 后续命令；命令文本每次重试可能变化，不能按整串精确匹配。

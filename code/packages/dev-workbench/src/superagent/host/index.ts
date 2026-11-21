@@ -13,7 +13,7 @@ import type {
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
 import { ChangeBus } from './events.ts'
 import { callerSessionId } from './call-session.ts'
-import { PolicyEngine, toolGuard } from './policy.ts'
+import { hostRemoteDenial, PolicyEngine, toolGuard } from './policy.ts'
 import { Runtime } from './runtime.ts'
 import type { AgentsPort, PermissionPresetsPort, SessionControllerPort, WorkspaceRegistryPort } from './runtime.ts'
 import { superagentDomain } from './schema.ts'
@@ -211,9 +211,16 @@ export class Superagent extends TypertRemoteService {
     // 插件注册必然抛「already registered」。看板改为页面可见时轮询，见 code/docs/modules/superagent.md 11.1。
   }
 
-  private async run<T>(action: () => Promise<T>): Promise<T> {
+  private assertHumanRemote(operation: string): void {
+    const sessionId = callerSessionId()
+    const denial = hostRemoteDenial(sessionId, sessionId ? this.policy?.identity(sessionId) : undefined, operation)
+    if (denial) throw new Error(denial.reason)
+  }
+
+  private async run<T>(action: () => Promise<T>, operation = 'remote'): Promise<T> {
     try {
       await this.ready()
+      this.assertHumanRemote(operation)
       return await action()
     } catch (error) {
       throw errorOf(error)
@@ -233,12 +240,14 @@ export class Superagent extends TypertRemoteService {
   @Remote('projectAutonomy')
   async projectAutonomy(projectId: string): Promise<{ autonomy: Autonomy }> {
     await this.ready()
+    this.assertHumanRemote('projectAutonomy')
     return { autonomy: this.service!.projectAutonomy(projectId) }
   }
 
   @Remote('projectPolicy')
   async projectPolicy(projectId: string): Promise<ProjectPolicy> {
     await this.ready()
+    this.assertHumanRemote('projectPolicy')
     return this.service!.projectPolicy(projectId)
   }
 
@@ -395,6 +404,7 @@ export class Superagent extends TypertRemoteService {
   @Remote('promptVersions')
   async promptVersions(): Promise<PromptStateView> {
     await this.ready()
+    this.assertHumanRemote('promptVersions')
     return this.service!.promptVersions()
   }
 
