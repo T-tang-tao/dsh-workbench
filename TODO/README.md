@@ -1,6 +1,6 @@
 # DSH-Workbench 方向 C · TODO 开发计划目录
 
-> **目录状态：持续维护中**｜P5-005 已由用户于 2026-11-21 确认验收；Workbench `0.1.5` 已安装到既有 `test` Profile 并完成安装后浏览器验收（3094，DSH `0.2.2-rc.5`，精确版本豁免仅限 test）。当前收尾任务为 P6-001：Capability Catalog 实现与自动验证已完成，待本轮 PR 合入 `dev`；P6-002～P6-006 暂缓，不继续启动。详见 TODO/11 与 `workspace/reports/实施记录/2026-11/P6-001能力目录与适配实施记录-2026-11-21.md`。
+> **目录状态：持续维护中**｜P5-005 已由用户于 2026-11-21 确认验收；Workbench `0.1.5` 已安装到既有 `test` Profile 并完成安装后浏览器验收（3094，DSH `0.2.2-rc.5`，精确版本豁免仅限 test）。P6-001 已通过 PR #40 合入 `dev`（merge commit `d253d7b`），Capability Catalog 实现与自动验证结论已记录；P6-002～P6-006 暂缓，不继续启动。详见 TODO/11 与 `workspace/reports/实施记录/2026-11/P6-001能力目录与适配实施记录-2026-11-21.md`。
 
 本目录是方向 C 重构的产品设计基线和敏捷开发 Backlog。00–10 定义目标与设计，11 维护唯一任务队列和状态，12 记录架构决策，13 提供现状证据，14 仅作可选派单参考。开发按 11 的优先级小步交付；流程约定不得取代产品任务。
 
@@ -57,7 +57,7 @@
 
 ## 当前开发主线
 
-当前状态：DC-P1..P5 实现已合入 `dev`；P5-005 已由用户于 2026-11-21 确认验收，Workbench `0.1.5` 的 test Profile 安装后浏览器验收结论已记录。当前分支 `work/DC-P6-001-capability-catalog` 完成 Capability Catalog 与 Agent/Workbench Tool/Python Engine 适配，`pnpm verify:full` 已通过，待本轮 PR 合入 `dev`；P6-002～P6-006 暂缓。详见 TODO/11 与 `workspace/reports/实施记录/2026-11/P6-001能力目录与适配实施记录-2026-11-21.md`。
+当前状态：DC-P1..P5 与 P6-001 实现已合入 `dev`；P5-005 已由用户于 2026-11-21 确认验收，Workbench `0.1.5` 的 test Profile 安装后浏览器验收结论已记录。P6-001 已通过 PR #40 合入 `dev`（merge commit `d253d7b`）；合入前 `pnpm verify:full` 已通过，P6-002～P6-006 暂缓。详见 TODO/11 与 `workspace/reports/实施记录/2026-11/P6-001能力目录与适配实施记录-2026-11-21.md`。
 
 ## 状态维护要求
 
