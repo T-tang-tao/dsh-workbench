@@ -5,7 +5,7 @@
 - **任务：** `DC-P2-002`
 - **分支：** `work/DC-P2-002-project-link-audit`
 - **基线：** 本地 `dev`，提交 `4e086e0`（已包含 DC-P1-004、DC-P2-001）
-- **当前阶段：** 实现、定向验证和 `pnpm verify` 已通过；待合入本地 `dev` 后再执行最终打包、安装和在线验收门禁
+- **当前阶段：** 已合入本地 `dev`（merge commit `2f74e63`）；实现、定向验证和 `pnpm verify` 已通过，最终打包、安装和在线验收门禁仍待在最新 `dev` 重跑
 - **后续边界：** 不启动 `P6-007/P7`；只操作 `test` Profile（3094），不重建 Profile、不部署 Desktop
 
 ## 2. 实施内容
@@ -28,4 +28,4 @@
 - **代码：** `code/packages/dev-workbench/src/work/model.ts`、`code/packages/dev-workbench/src/work/service.ts`。
 - **测试：** `code/packages/dev-workbench/tests/work/service.test.ts`、`code/packages/dev-workbench/tests/host/work.test.ts`。
 - **未包含：** ProjectLink 独立 UI、跨用户/团队持久化 ACL、P6-007/P7；这些不在本轮收尾范围内。
-- **待执行：** 合入最新本地 `dev` 后重新运行 `pnpm verify:full`、打包/包检查、源码与安装包 SHA256 核对，更新 `test` Profile 并用浏览器完成 Work/ProjectLink 页面和错误/空态验收。未完成前不标记为「已验收」。
+- **待执行：** 在最新本地 `dev` 重新运行 `pnpm verify:full`、打包/包检查、源码与安装包 SHA256 核对，更新 `test` Profile 并用浏览器完成 Work/ProjectLink 页面和错误/空态验收。未完成前不标记为「已验收」。
