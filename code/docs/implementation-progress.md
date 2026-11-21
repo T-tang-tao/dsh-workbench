@@ -35,7 +35,7 @@ status: active
 
 ## 最近 5 条
 
-- **2026-11-22 DC-P2-002 ProjectLink 关联审计**：Work 聚合新增追加式 `projectLinkHistory`，覆盖来源关联、link、主项目降级和 unlink；定向 Work Service/Host Remote 50 tests、`pnpm typecheck`、`pnpm verify` 通过，已合入本地 dev（merge commit `2f74e63`）；`verify:full`、打包、安装和浏览器验收待最新 dev 统一重跑。详见 `workspace/reports/实施记录/2026-11/DC-P2-002-ProjectLink关联审计实施记录-2026-11-22.md`。
+- **2026-11-22 DC-P2-002 ProjectLink 关联审计**：Work 聚合新增追加式 `projectLinkHistory`，覆盖来源关联、link、主项目降级和 unlink；定向 Work Service/Host Remote 50 tests、`pnpm typecheck`、`pnpm verify` 通过，已合入本地 dev（merge commit `2f74e63`）。最新 dev 的 `pnpm verify:full`、`pnpm pack:plugin`、`node tools/check-package.mjs`（473 files / 0 errors）、test Profile 安装、源码/安装文件 SHA256 核对和真实浏览器验收均通过；待用户确认后再标记「已验收」。详见 `workspace/reports/实施记录/2026-11/DC-P2-002-ProjectLink关联审计实施记录-2026-11-22.md` 与 `workspace/reports/P2-002-安装后浏览器验收-2026-11-22.md`。
 - **2026-11-22 DC-P2-001 ProjectLink 权限边界**：新增 actor/action 级 Project access resolver，Host 传递 callerSession，link/unlink/read 越权负向覆盖通过；已合入本地 dev（merge commit `bc27eba`），仍保持单用户 workspace 边界。详见 `workspace/reports/实施记录/2026-11/DC-P2-001-ProjectLink权限边界实施记录-2026-11-22.md`。
 - **2026-11-22 DC-P1-004 核心回归**：修正 Vitest 对 `*.test.tsx` 的发现范围；定向 UI 回归 7 tests、全量 Vitest 124 files / 1170 tests 通过，已合入本地 dev（merge commit `9c1da73`）并通过 `pnpm verify`；`pnpm verify:full`、打包和安装后验收待当前最新 dev 重跑。详见 `workspace/reports/实施记录/2026-11/DC-P1-004核心回归与可运行性实施记录-2026-11-22.md`。
 - **2026-11-21～2026-11-22 P6-006 性能/安全/E2E/用户验收**：新增迁移基准、runtime 版本一致性和迁移负向测试；已合入本地 dev（be0233fa），最新 dev 的 `pnpm verify:full`、打包/包检查、test Profile 安装与 Work/Project/Artifact 浏览器验收通过；用户已确认验收，后续阶段保持暂停。详见 `workspace/reports/P6-006-安装后浏览器验收-2026-11-21.md`。
