@@ -5,7 +5,7 @@
 - 任务：`DC-P2-001`
 - 分支：`work/DC-P2-001-project-acl`
 - 基线：本地 `dev`，已包含 DC-P1-004
-- 当前阶段：实现与定向验证完成，待合入 `dev`
+- 当前阶段：已合入本地 `dev`（merge commit `bc27eba`），实现与定向验证完成
 - 后续边界：本轮不引入多租户用户目录或新的持久化 ACL 表；当前 Host 仍以单用户工作区登记为 Project 资源边界
 
 ## 2. 实施内容
@@ -19,7 +19,7 @@
 
 - `cd code && pnpm exec vitest run packages/dev-workbench/tests/work/service.test.ts packages/dev-workbench/tests/host/work.test.ts --reporter=verbose`：2 个文件、49 个测试通过。
 - 覆盖调用方身份传递、link 越权拒绝、Project 读取越权拒绝、unlink 越权拒绝及允许路径。
-- `pnpm verify` 与合入后的全量回归在后续门禁统一执行；本记录不提前宣称已验收。
+- `pnpm verify` 与合入后的全量回归在后续门禁统一执行；本记录不宣称已验收；最终全量门禁和在线验收仍按当前收尾范围执行。
 
 ## 4. 边界与结论
 
