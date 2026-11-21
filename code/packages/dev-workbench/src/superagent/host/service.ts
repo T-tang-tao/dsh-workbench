@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type {
-  AcceptanceItem, AgentView, ApprovalView, CapabilityView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView,
+  AcceptanceItem, AgentView, ApprovalView, CapabilityView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView, MigrationCheckView,
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
   ProjectOption, ProjectPolicy, ProjectWorkflow, ReportArtifactInput, ReportInput, ReportView, ReviewCoverageItem, ReviewInput, ReviewView, SessionView,
   PromptStateView, ReviewTargetKind, SavePromptsInput, StageName, StageState, SuperagentWorkspaceView,
@@ -33,6 +33,7 @@ import { SessionMonitor } from './monitor.ts'
 import { PolicyEngine, type SessionIdentity } from './policy.ts'
 import { Runtime } from './runtime.ts'
 import { buildRunCenter } from './run-center.ts'
+import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProject } from './migration.ts'
 import { ExecutionIsolationManager } from './isolation.ts'
 import type {
   ApprovalRecord, AssignmentRecord, DeliverableRecord, EvalRecord, MandateRecord, ReportRecord, ReviewRecord,
@@ -2159,6 +2160,25 @@ export class SuperagentService {
       reports: tickets.flatMap(ticket => this.store.reports(ticket.ticketId)),
       events: tickets.flatMap(ticket => this.store.events(ticket.ticketId)),
     })
+  }
+
+  /** Read-only migration rehearsal; no target-domain write or persistent migration cursor is created. */
+  async migrationCheck(projectId: string): Promise<MigrationCheckView> {
+    await this.requireProject(projectId)
+    const tickets = this.store.tickets().filter(ticket => ticket.projectId === projectId)
+    const entities = migrationEntitiesForProject({
+      tickets,
+      assignments: tickets.flatMap(ticket => this.store.assignments(ticket.ticketId)),
+      sessions: tickets.flatMap(ticket => this.store.sessions(ticket.ticketId)),
+      isolations: tickets.flatMap(ticket => this.store.isolations(ticket.ticketId)),
+      reports: tickets.flatMap(ticket => this.store.reports(ticket.ticketId)),
+      events: tickets.flatMap(ticket => this.store.events(ticket.ticketId)),
+    })
+    const capturedAt = new Date().toISOString()
+    const source = captureMigrationSnapshot({ schemaVersion: 1, entities, capturedAt })
+    const target = captureMigrationSnapshot({ schemaVersion: 2, entities, capturedAt })
+    const rows = (snapshot: typeof source) => Object.entries(snapshot.entities).flatMap(([kind, values]) => values.map(value => ({ kind, ...value })))
+    return buildMigrationCheck({ source, target, shadowSource: rows(source), shadowTarget: rows(target) })
   }
 
   events(ticketId: string): EventView[] {
