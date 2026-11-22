@@ -24,6 +24,8 @@ import { ProjectConfig } from './modules/ProjectConfig.js'
 import { ProjectFiles } from './modules/ProjectFiles.js'
 import { ProjectLifecycle } from './modules/ProjectLifecycle.js'
 import { Home } from './modules/Home.js'
+import { CapabilityCenter } from './modules/CapabilityCenter.js'
+import { RunCenterPage } from './modules/RunCenterPage.js'
 import { ProjectWork } from './modules/ProjectWork.js'
 import { WorkCenter } from './WorkCenter.js'
 import { ProjectWorks } from './modules/ProjectWorks.js'
@@ -36,9 +38,9 @@ import { Empty, ErrorBoundary, Loading, Status, type ModuleProps } from './ui.js
 const sections: Record<SectionId, (props: ModuleProps) => React.ReactElement> = {
   home: props => <Home {...props} />,
   cockpit: props => <Cockpit {...props} />,
-  capabilities: () => <section className="twb-card"><h2>能力目录</h2><p className="twb-muted">Agent 能力目录页面正在接入。</p></section>,
-  policy: () => <section className="twb-card"><h2>团队与策略</h2><p className="twb-muted">策略页面正在接入。</p></section>,
-  'run-center': () => <section className="twb-card"><h2>运行中心</h2><p className="twb-muted">运行中心页面正在接入。</p></section>,
+  capabilities: props => <CapabilityCenter {...props} />,
+  policy: () => <section className="twb-card"><h2>团队与策略</h2><p className="twb-muted">策略页面正在接入 SuperAgent Policy。</p></section>,
+  'run-center': props => <RunCenterPage {...props} />,
   migration: () => <section className="twb-card"><h2>迁移与对账</h2><p className="twb-muted">迁移页面正在接入。</p></section>,
   preferences: () => <section className="twb-card"><h2>界面偏好</h2><p className="twb-muted">专业台偏好页面正在接入。</p></section>,
   config: () => <section className="twb-card"><h2>项目配置</h2><p className="twb-muted">请使用设置与治理入口打开项目配置。</p></section>,
