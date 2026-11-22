@@ -35,6 +35,10 @@ modules:
     name: 协作可视化
     docs: docs/功能模块/协作可视化
     status: draft
+  - module_id: 工作台信息架构
+    name: 工作台信息架构
+    docs: docs/功能模块/工作台信息架构
+    status: draft
 changes:
   - date: '2026-11-10'
     requirement_id: DEV_WORKBENCH-REQ-001
@@ -116,6 +120,70 @@ changes:
     to: draft
     summary: 新建需求 DEV_WORKBENCH-REQ-008（协作可视化模块，审核修订后登记）
     source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
+  - date: '2026-11-22'
+    requirement_id: DEV_WORKBENCH-REQ-009
+    actor: agent:ia-001
+    action: created
+    from: ''
+    to: draft
+    summary: draft.created
+    source: ''
+  - date: '2026-11-22'
+    requirement_id: DEV_WORKBENCH-REQ-010
+    actor: agent:ia-001
+    action: created
+    from: ''
+    to: draft
+    summary: draft.created
+    source: ''
+  - date: '2026-11-22'
+    requirement_id: DEV_WORKBENCH-REQ-012
+    actor: agent:ia-001
+    action: created
+    from: ''
+    to: draft
+    summary: draft.created
+    source: ''
+  - date: '2026-11-22'
+    requirement_id: DEV_WORKBENCH-REQ-013
+    actor: agent:ia-001
+    action: created
+    from: ''
+    to: draft
+    summary: draft.created
+    source: ''
+  - date: '2026-11-22'
+    requirement_id: DEV_WORKBENCH-REQ-014
+    actor: agent:ia-001
+    action: created
+    from: ''
+    to: draft
+    summary: draft.created
+    source: ''
+  - date: '2026-11-22'
+    requirement_id: DEV_WORKBENCH-REQ-015
+    actor: agent:ia-001
+    action: created
+    from: ''
+    to: draft
+    summary: draft.created
+    source: ''
+  - date: '2026-11-22'
+    requirement_id: DEV_WORKBENCH-REQ-016
+    actor: agent:ia-001
+    action: created
+    from: ''
+    to: draft
+    summary: draft.created
+    source: ''
+  - date: '2026-11-22'
+    requirement_id: DEV_WORKBENCH-REQ-011
+    actor: agent:ia-001
+    action: created
+    from: ''
+    to: draft
+    summary: draft.created
+    source: ''
 requirements:
   - requirement_id: DEV_WORKBENCH-REQ-001
     title: 需求评审结论与评审人可追溯
@@ -171,8 +239,8 @@ requirements:
     risk: medium
     status: draft
     source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
-    description: 看板中栏顶部提供常驻叙事条，用「将做/在做/已做」三行回答任务三个时态，每行可点进对应取证视图。将做取 ticket.plan 中 PENDING 步骤按拓扑序前三条；在做取当前执行者、最近事件与每秒走字的已耗时（800 毫秒文案节流）；已做取最近 PASSED 阶段名、Ticket
-      级验收覆盖与 Ticket 级决策结论并显式标注口径。纯客户端投影，不新增后端接口与持久化数据，不改 nextAction 语义，不替换现有九个区块。
+    description: 看板中栏顶部提供常驻叙事条，用「将做/在做/已做」三行回答任务三个时态，每行可点进对应取证视图。将做取 ticket.plan 中 PENDING 步骤按拓扑序前三条；在做取当前执行者、最近事件与每秒走字的已耗时（800
+      毫秒文案节流）；已做取最近 PASSED 阶段名、Ticket 级验收覆盖与 Ticket 级决策结论并显式标注口径。纯客户端投影，不新增后端接口与持久化数据，不改 nextAction 语义，不替换现有九个区块。
     acceptance_criteria:
       - ac_id: DEV_WORKBENCH-REQ-003-AC-001
         text: 给定一个 plan 含五条步骤、其中两条 status 为 PASSED、三条为 PENDING 的 Ticket，当打开看板中栏时，则叙事条将做行按拓扑序显示三条 PENDING 步骤的标题与执行角色。
@@ -187,7 +255,8 @@ requirements:
         text: 给定在做行的状态文案在 400 毫秒内连续变化两次，当渲染时，则第一条文案显示满 800 毫秒后才被替换。
         status: draft
       - ac_id: DEV_WORKBENCH-REQ-003-AC-005
-        text: 给定存在 PASSED 阶段且 Ticket 级 acceptance 有五条、其中 met 三条，当打开看板时，则已做行显示最近 PASSED 阶段名、覆盖比「3/5」与 Ticket 级决策结论，并显式标注覆盖为 Ticket 级口径。
+        text: 给定存在 PASSED 阶段且 Ticket 级 acceptance 有五条、其中 met 三条，当打开看板时，则已做行显示最近 PASSED 阶段名、覆盖比「3/5」与 Ticket 级决策结论，并显式标注覆盖为
+          Ticket 级口径。
         status: draft
     revision: 1
     updated: '2026-11-16T13:50:00Z'
@@ -199,11 +268,12 @@ requirements:
     risk: medium
     status: draft
     source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
-    description: 阶段轨道每个格子内嵌该阶段全部计划步骤，按 dependsOn 拓扑序排列；role 用四种形状区分、status 用填充区分、未满足依赖显示阻塞标记。PlanSteps 移除按当前阶段过滤：未来阶段步骤以未开始态渲染，过去阶段步骤保留真实状态。role 缺失时客户端按阶段做展示推导（testing→test、delivery→deliver、其余
-      execute），仅渲染不回写，与 host 缺省一律 execute 不同。不改 PlanStep 数据结构与 host 归一化逻辑，不允许在轨道上编辑计划。
+    description: 阶段轨道每个格子内嵌该阶段全部计划步骤，按 dependsOn 拓扑序排列；role 用四种形状区分、status 用填充区分、未满足依赖显示阻塞标记。PlanSteps 移除按当前阶段过滤：未来阶段步骤以未开始态渲染，过去阶段步骤保留真实状态。role
+      缺失时客户端按阶段做展示推导（testing→test、delivery→deliver、其余 execute），仅渲染不回写，与 host 缺省一律 execute 不同。不改 PlanStep 数据结构与 host 归一化逻辑，不允许在轨道上编辑计划。
     acceptance_criteria:
       - ac_id: DEV_WORKBENCH-REQ-004-AC-001
-        text: 给定一个六阶段 Ticket 当前 stage 为 requirements、plan 含 12 条步骤分布于四个阶段，当展开阶段轨道时，则 12 条步骤全部可见，其中未来阶段的步骤为未开始态、过去阶段已 PASSED 的步骤保留实心填充。
+        text: 给定一个六阶段 Ticket 当前 stage 为 requirements、plan 含 12 条步骤分布于四个阶段，当展开阶段轨道时，则 12 条步骤全部可见，其中未来阶段的步骤为未开始态、过去阶段已 PASSED
+          的步骤保留实心填充。
         status: draft
       - ac_id: DEV_WORKBENCH-REQ-004-AC-002
         text: 给定一条步骤的 dependsOn 含一个 status 为 FAILED 的前置步骤，当渲染轨道时，则该步骤带阻塞标记。
@@ -224,8 +294,9 @@ requirements:
     risk: medium
     status: draft
     source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
-    description: 每个 PASSED 阶段一张交付卡，聚合阶段节点的执行者/审核者/耗时/轮次/消息与工具调用数/产出条目，该阶段最近审核结论取 ReviewView.result（NEEDS_FIX 显示「需修复」），汇总审核存在时显示其 coverage 覆盖比。验收覆盖取 Ticket 级 acceptance 三态计数并显式标注「Ticket
-      级」，不伪造阶段级归属。卡片默认折叠一行（阶段名、覆盖比、结论），展开显示全部字段，产出条目可点跳资产详情。取数全部来自已加载 TaskWorkflow 与 TicketDetailView，不新增请求。
+    description: 每个 PASSED 阶段一张交付卡，聚合阶段节点的执行者/审核者/耗时/轮次/消息与工具调用数/产出条目，该阶段最近审核结论取 ReviewView.result（NEEDS_FIX 显示「需修复」），汇总审核存在时显示其
+      coverage 覆盖比。验收覆盖取 Ticket 级 acceptance 三态计数并显式标注「Ticket 级」，不伪造阶段级归属。卡片默认折叠一行（阶段名、覆盖比、结论），展开显示全部字段，产出条目可点跳资产详情。取数全部来自已加载
+      TaskWorkflow 与 TicketDetailView，不新增请求。
     acceptance_criteria:
       - ac_id: DEV_WORKBENCH-REQ-005-AC-001
         text: 给定一个含两个 PASSED 阶段的 Ticket，当打开看板时，则渲染两张交付卡且按阶段顺序排列。
@@ -252,8 +323,9 @@ requirements:
     risk: medium
     status: draft
     source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
-    description: 驾驶舱「等我决定」在台账四类来源外增加 ticket 一类，纳入条件为 waitingOn 属于 start/approval/review/human 或 pendingApprovals 大于 0；worker/queue/none 不纳入。数据通道为驾驶舱每次刷新同步拉取一次任务快照，与汇总同周期；常驻提示条读同一份快照不单独轮询。已等待时长按当前时间减 updatedAt
-      近似计算并标注「按最近更新时间」，超过 24 小时加超时标记。「去处理」先切项目再打开该 Ticket 看板；项目不可访问时禁用并提示。不改 WaitingOn 枚举与审批权限口径，不做批量处理与自动升级。
+    description: 驾驶舱「等我决定」在台账四类来源外增加 ticket 一类，纳入条件为 waitingOn 属于 start/approval/review/human 或 pendingApprovals 大于 0；worker/queue/none
+      不纳入。数据通道为驾驶舱每次刷新同步拉取一次任务快照，与汇总同周期；常驻提示条读同一份快照不单独轮询。已等待时长按当前时间减 updatedAt 近似计算并标注「按最近更新时间」，超过 24 小时加超时标记。「去处理」先切项目再打开该
+      Ticket 看板；项目不可访问时禁用并提示。不改 WaitingOn 枚举与审批权限口径，不做批量处理与自动升级。
     acceptance_criteria:
       - ac_id: DEV_WORKBENCH-REQ-006-AC-001
         text: 给定一个 waitingOn 为 review 的 Ticket，当打开驾驶舱时，则「等我决定」列出该 Ticket 且来源标签为「任务」，点「去处理」后当前项目切到该 Ticket 所属项目并打开其看板视图。
@@ -277,7 +349,8 @@ requirements:
     risk: medium
     status: draft
     source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
-    description: 扩展 FleetEventKind 增加 approval，buildFleetEvents 把审批行从 delegation 改归 approval；KIND_FILTERS 在委派后增加「审批」项，计数等于 approval 行数，为 0 时置不可选。approval 行状态色为 warn，与 WARN_STATUS 口径一致。选中审批筛选只显示审批行，页脚计数与行数一致；200 条上限口径不变，委派计数相应减少。不改审批业务流程，不在事件流提供审批动作入口，不改泳道点枚举。
+    description: 扩展 FleetEventKind 增加 approval，buildFleetEvents 把审批行从 delegation 改归 approval；KIND_FILTERS 在委派后增加「审批」项，计数等于
+      approval 行数，为 0 时置不可选。approval 行状态色为 warn，与 WARN_STATUS 口径一致。选中审批筛选只显示审批行，页脚计数与行数一致；200 条上限口径不变，委派计数相应减少。不改审批业务流程，不在事件流提供审批动作入口，不改泳道点枚举。
     acceptance_criteria:
       - ac_id: DEV_WORKBENCH-REQ-007-AC-001
         text: 给定一个事件流含 3 条 approval 行与 20 条其他行，当渲染筛选条时，则出现「审批 3」筛选项且计数为 3。
@@ -301,8 +374,8 @@ requirements:
     risk: medium
     status: draft
     source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
-    description: 泳道点横向位置按事件时间在全部可见泳道时间范围内比例定位，不再按序号等距；全部时间相同退化为等距，最小间距 4 像素，超宽启用横向滚动。点击点在点下方展开浮层显示时间、类型与正文全文，title 保留供桌面悬浮，可点区域不小于 24×24 像素。泳道区默认展开条件为 participantAgents 大于 1 或 stagesTotal 大于
-      2；quiet 泳道沿用可见泳道数大于 8 时过滤的现有口径。不改泳道数据来源，不做跨 Ticket 合并与横向缩放。
+    description: 泳道点横向位置按事件时间在全部可见泳道时间范围内比例定位，不再按序号等距；全部时间相同退化为等距，最小间距 4 像素，超宽启用横向滚动。点击点在点下方展开浮层显示时间、类型与正文全文，title 保留供桌面悬浮，可点区域不小于
+      24×24 像素。泳道区默认展开条件为 participantAgents 大于 1 或 stagesTotal 大于 2；quiet 泳道沿用可见泳道数大于 8 时过滤的现有口径。不改泳道数据来源，不做跨 Ticket 合并与横向缩放。
     acceptance_criteria:
       - ac_id: DEV_WORKBENCH-REQ-008-AC-001
         text: 给定一条泳道含两个事件、时间相差 1 秒，另一条泳道含两个事件、时间相差 1 小时，当渲染泳道时，则后者的两点横向间距大于前者的两点间距且比值与时间比值一致。
@@ -322,6 +395,165 @@ requirements:
     revision: 1
     updated: '2026-11-16T13:50:00Z'
     updated_by: agent:dev-workbench
+  - requirement_id: DEV_WORKBENCH-REQ-009
+    title: 六入口导航与全局 SuperAgent 主控入口
+    module_id: 工作台信息架构
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-11-22 确认 DSH-Workbench 工作优先 UI 基线
+    description: 六入口导航按工作首页、工作任务、项目空间、Agent 中心、运行中心、设置与治理顺序显示；SuperAgent 主控作为独立常驻操作入口可从侧栏与顶部打开；旧入口 key 仍可映射。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-009-AC-001
+        text: 给定已安装工作台，当用户打开侧栏，则按六项顺序显示六个业务入口和独立的 SuperAgent 主控入口。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-009-AC-002
+        text: 给定用户从旧 main key 或旧深链进入，当导航加载，则映射到对应新入口且不出现空白页。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-009-AC-003
+        text: 给定全局没有项目上下文，当用户打开主控，则要求明确选择项目，不自动选择默认项目。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-009-AC-004
+        text: 给定旧 main key 无法映射到新的六入口，当用户打开入口，则显示可理解的迁移错误并保留返回工作首页的操作。
+        status: draft
+    revision: 1
+    updated: '2026-11-22T13:11:54Z'
+    updated_by: agent:ia-001
+  - requirement_id: DEV_WORKBENCH-REQ-010
+    title: 工作首页与工作发起动作
+    module_id: 工作台信息架构
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-11-22 确认 DSH-Workbench 工作优先 UI 基线
+    description: 工作首页围绕目标发起工作，提供一句话输入、六种意图卡、待我决定、正在进行、阻塞和最近成果；仅创建 Work 不启动 Agent，交给主控安排才调用主控。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-010-AC-001
+        text: 给定用户填写工作目标并选择仅创建 Work，当提交，则创建 Work 且不创建 Ticket 或启动 Agent。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-010-AC-002
+        text: 给定用户选择交给主控安排，当没有项目上下文，则先要求选择项目；选择项目后才打开现有主控交接。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-010-AC-003
+        text: 给定 Work 或聚合读取失败，当首页展示，则显示暂不可用和原因，不显示为 0。
+        status: draft
+    revision: 1
+    updated: '2026-11-22T13:11:54Z'
+    updated_by: agent:ia-001
+  - requirement_id: DEV_WORKBENCH-REQ-012
+    title: 专业台固定与测试专注模式
+    module_id: 工作台信息架构
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-22 确认 DSH-Workbench 工作优先 UI 基线
+    description: 界面偏好支持固定 0 至 3 个项目专业分区；固定分区作为专注入口，隐藏分区行但保留全局入口、主控入口和项目切换。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-012-AC-001
+        text: 给定用户固定测试分区，当再次打开工作台，则侧栏显示测试专注入口并直接展示测试页签。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-012-AC-002
+        text: 给定用户连续固定同一分区或超过三个分区，当保存偏好，则去重并拒绝超过三个，保留明确提示。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-012-AC-003
+        text: 给定浏览器不支持 localStorage 或偏好数据损坏，当启动工作台，则回退为空固定列表且其他页面正常打开。
+        status: draft
+    revision: 1
+    updated: '2026-11-22T13:11:54Z'
+    updated_by: agent:ia-001
+  - requirement_id: DEV_WORKBENCH-REQ-013
+    title: Agent 中心、运行中心与设置治理页面
+    module_id: 工作台信息架构
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-22 确认 DSH-Workbench 工作优先 UI 基线
+    description: Agent 中心展示能力目录与策略，运行中心展示现有运行记录与诊断，设置与治理承载项目配置、迁移对账和界面偏好；缺少可选 SuperAgent 视图时优雅降级。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-013-AC-001
+        text: 给定 SuperAgent 能力目录可用，当进入 Agent 中心，则展示真实能力及其来源，不把主控会话和运行日志冒充能力配置。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-013-AC-002
+        text: 给定运行中心页面打开，当用户选择项目，则展示现有 RunCenter 数据并支持查看诊断/取消/恢复/重试入口。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-013-AC-003
+        text: 给定 SuperAgent 视图服务未加载，当进入 Agent 或运行页面，则显示模块未加载的可理解说明，Workbench 首页和 Work 页面仍可用。
+        status: draft
+    revision: 1
+    updated: '2026-11-22T13:11:54Z'
+    updated_by: agent:ia-001
+  - requirement_id: DEV_WORKBENCH-REQ-014
+    title: SuperAgent 主控与 Work 原生绑定
+    module_id: 工作台信息架构
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-22 确认 DSH-Workbench 工作优先 UI 基线
+    description: 后续将主控协调入口与 Work 建立原生关联，允许无项目或跨项目 Work 使用主控而不受项目会话绑定限制；本需求为 draft，第一阶段不实现。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-014-AC-001
+        text: 给定 Work 无项目，当用户打开主控，则系统可围绕该 Work 建立会话而不强制新增项目关联。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-014-AC-002
+        text: 给定 Work 关联多个项目，当用户打开主控，则上下文明确列出关联范围并禁止隐式切换。
+        status: draft
+    revision: 1
+    updated: '2026-11-22T13:11:54Z'
+    updated_by: agent:ia-001
+  - requirement_id: DEV_WORKBENCH-REQ-015
+    title: Report 到 Artifact 的成果交接链
+    module_id: 工作台信息架构
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-22 确认 DSH-Workbench 工作优先 UI 基线
+    description: 后续建立 Report、Artifact、Decision、Promotion 的显式关联；Report 不自动等同正式成果；本需求为 draft，第一阶段不实现。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-015-AC-001
+        text: 给定 Agent 生成 Report，当系统登记结果，则保留 Report 来源并创建可审查的 Artifact 引用。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-015-AC-002
+        text: 给定 Artifact 未通过 Decision，当用户查看项目资产，则不得显示为已晋升正式资产。
+        status: draft
+    revision: 1
+    updated: '2026-11-22T13:11:54Z'
+    updated_by: agent:ia-001
+  - requirement_id: DEV_WORKBENCH-REQ-016
+    title: 可组合执行计划
+    module_id: 工作台信息架构
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-22 确认 DSH-Workbench 工作优先 UI 基线
+    description: 后续将任务类型降为默认计划模板，允许 Step 组合能力、上下文、依赖、产物、验收和权限；本需求为 draft，第一阶段不实现。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-016-AC-001
+        text: 给定用户从意图卡发起工作，当主控制定计划，则意图卡只提供建议而不强制固定阶段。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-016-AC-002
+        text: 给定计划包含有向依赖和不同能力需求，当调度执行，则按依赖和授权条件选择执行器，环依赖被拒绝。
+        status: draft
+    revision: 1
+    updated: '2026-11-22T13:11:54Z'
+    updated_by: agent:ia-001
+  - requirement_id: DEV_WORKBENCH-REQ-011
+    title: 项目空间六分区与专业页归属
+    module_id: 工作台信息架构
+    priority: P0
+    risk: medium
+    status: draft
+    source: 用户 2026-11-22 确认 DSH-Workbench 工作优先 UI 基线
+    description: 项目空间以概览、需求、方案与开发、测试、缺陷、交付六个分区承载现有专业页，保留项目上下文、筛选、关联工作和旧入口。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-011-AC-001
+        text: 给定用户进入测试分区，当用户选择分区，则可访问测试用例、接口与场景、测试执行、测试分析，测试引擎和报告口径保持独立。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-011-AC-002
+        text: 给定项目没有 Work 或专业资产读取失败，当用户打开项目空间，则分别显示真实空态或错误原因，不伪造数据。
+        status: draft
+    revision: 1
+    updated: '2026-11-22T13:12:24Z'
+    updated_by: agent:ia-001
 traceability:
   coverage_statuses:
     - active

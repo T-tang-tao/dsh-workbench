@@ -75,6 +75,14 @@ export function apply(ctx: Context): void {
           return undefined
         }
       },
+      openSuperagent: async (projectId?: string) => {
+        const target = projectId || store.getSnapshot().filters.projectId
+        if (!target) { store.fail('请先选择项目，再打开 SuperAgent 主控。'); return }
+        const registry = scoped as unknown as { get(name: string, strict?: boolean): unknown }
+        const service = registry.get('superagent.handoff', false) as SuperagentTaskHandoff | undefined
+        if (!service) { store.fail('智能任务模块未加载，暂时无法打开主控。'); return }
+        await service.openTask({ projectId: target, title: '工作台主控', body: '请打开主控工作区，等待用户提供目标。' })
+      },
       bindFeedbackWorkflow: async (context: AgentContext, sessionId: string) => {
         const requirementIds = [...new Set([...(context.requirementIds || []), ...(context.linkedRequirementIds || [])])]
         const requirementId = requirementIds.length === 1 ? requirementIds[0] : undefined
@@ -144,17 +152,15 @@ export function apply(ctx: Context): void {
         inject: sessionId => ({ sessionId: String(sessionId) }),
       }, ({ sessionId }) => React.createElement(ProjectInitPanel, { store, services: agentServices, sessionId })))
     })
-    // 需求文档 01 建议「工作驾驶舱」是左侧第一个入口，六个工作域入口还必须连续相邻；
-    // 平台内置「插件」「自动化任务」等从 order 0 起，工作台整块用负 order 排在它们之前。
+    // 需求文档 01：六个工作入口连续相邻；SuperAgent 主控由伴生插件独立注册并保持常驻。
     const sidebarOrder = (index: number): number => -10 + index
-    // 项目配置与 Agent 执行记录不占侧栏位次，只注册 main 面板，入口在页头动作区。
     domains.forEach(domain => {
       scoped.slots.inject('main', () => scoped.slots.register({ name: 'main', key: domain.key }, () => React.createElement(Workbench, { store, domain: domain.id, navigate, form, agentServices })))
     })
     sidebarDomains.forEach((domain, index) => {
       scoped.slots.inject('sidebar.panellist', () => scoped.slots.register({ name: 'sidebar.panellist', id: domain.key, label: domain.label, order: sidebarOrder(index) }, ({ size }: { size: number }) => React.createElement(domain.icon, { size, strokeWidth: 1.65 })))
     })
-    // 旧 main key 仍可解析到对应域与子页，保存的链接不会失效；不新增侧栏入口。
+    // 旧 main key 仍可解析到对应域与子页，保存的链接不会失效。
     legacyPanels.forEach(legacy => {
       scoped.slots.inject('main', () => scoped.slots.register({ name: 'main', key: legacy.key }, () => React.createElement(Workbench, { store, domain: legacy.domain, section: legacy.section, navigate, form, agentServices })))
     })
