@@ -34,7 +34,7 @@ audience: 维护者与 AI coding agents
 | 资产与 SuperAgent 数据来源导航 | [数据模型导航](data-model.md) | 当前权威载体索引；早期迁移提案单独归档，不作为现行读写规则 |
 | 代码结构与依赖边界 | [工程架构](architecture.md) | 只做代码导航，不复制业务规则 |
 | Agent 提示词的分层、验收契约与长度预算（跨模块：Workbench 与 SuperAgent 共用） | [提示词契约](prompt-contract.md) | 只定义提示词结构与可测性；业务规则引用模块规格，判定口径以 `eval.ts` 为准 |
-| 当前实现证据与历史索引 | [实施记录索引](implementation-progress.md) | 细节归档到 `workspace/reports/实施记录/`；提交历史以 Git 为准 |
+| CI/CD 与发布 | [GitHub Actions 发布说明](ci-cd.md) | `dev` 只上传构建 Artifact，版本 tag 才创建正式 Release |
 | 界面上一级导航、页签、页面标题与实体名怎么对齐 | [界面命名规范](naming.md) | 只定命名；页面行为与权限看模块规格 |
 | 一次性计划与已吸收设计 | [归档索引](archive/README.md) | 当前规则不在归档文档中维护 |
 | 需求与验收标准 | `workspace/docs/功能模块/requirements.yaml` + 对应模块 `README.md` | 台账记录状态与 AC；模块正文记录需求与评审 |
