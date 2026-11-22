@@ -284,6 +284,7 @@ export interface AssignmentView {
   deadlineAt?: string
   endedAt?: string
   endReason?: AssignmentEnd
+  isolationId?: string
 }
 
 export interface SessionView {
@@ -298,6 +299,8 @@ export interface SessionView {
   error?: string
   /** 启动期工作区修复失败：界面标「工作区不可用」，不再每次启动重试。 */
   workspaceRepair?: { at: string; reason: string }
+  isolationId?: string
+  executionRoot?: string
 }
 
 export interface EvidenceView { acId: string; kind: string; locator: string; note: string }
@@ -414,6 +417,53 @@ export interface AgentView {
   runtimeStatus: 'unknown' | 'available' | 'busy'
 }
 
+export type CapabilityType = 'agent' | 'tool' | 'test_engine' | 'git_executor' | 'command_executor' | 'human' | 'external_service'
+export type CapabilityAvailability = 'available' | 'unavailable' | 'unknown'
+export type CapabilityHealth = 'healthy' | 'degraded' | 'unhealthy' | 'unknown'
+
+/** JSON Schema carried by the read-only capability catalog. */
+export type CapabilitySchemaType = 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean' | 'null'
+export type CapabilitySchemaScalar = string | number | boolean | null
+export interface CapabilitySchema {
+  type?: CapabilitySchemaType
+  oneOf?: CapabilitySchema[]
+  properties?: Record<string, CapabilitySchema>
+  required?: string[]
+  additionalProperties?: boolean
+  items?: CapabilitySchema
+  enum?: CapabilitySchemaScalar[]
+  const?: CapabilitySchemaScalar
+  description?: string
+  title?: string
+}
+
+/** Unified, read-only description of an executable or decision capability. */
+export interface CapabilityView {
+  capabilityId: string
+  name: string
+  type: CapabilityType
+  description: string
+  inputSchema: CapabilitySchema
+  outputSchema: CapabilitySchema
+  supportedTasks: string[]
+  requiredPermissions: string[]
+  supportedScopes: string[]
+  concurrencyClass: string
+  availability: CapabilityAvailability
+  health: CapabilityHealth
+  version: string
+  owner: string
+}
+
+/** Existing Workbench tool metadata adapted into the Capability contract. */
+export interface ToolCapabilityDescriptor {
+  key: string
+  name: string
+  description: string
+  inputSchema?: CapabilitySchema
+  outputSchema?: CapabilitySchema
+}
+
 export interface PolicyView {
   policyId: string
   ticketId: string
@@ -433,6 +483,9 @@ export interface MandateView {
   mandateId: string
   ticketId: string
   projectId: string
+  agentId?: string
+  assignmentId?: string
+  sessionId?: string
   scope: 'once' | 'session' | 'ticket'
   operation: string
   policyVersion: number
@@ -444,8 +497,12 @@ export interface MandateView {
 export interface ApprovalView {
   approvalId: string
   ticketId: string
+  projectId?: string
   assignmentId?: string
   sessionId?: string
+  agentId?: string
+  resource?: string
+  policyVersion?: number
   tool: string
   operation: string
   reason: string
@@ -471,6 +528,83 @@ export interface DeliverableView {
   assetTitle?: string
 }
 export interface EventView { eventId: string; ticketId: string; at: string; type: string; message: string }
+export type RunDiagnosticSeverity = 'info' | 'warning' | 'error'
+export interface RunDiagnosticView {
+  code: string
+  severity: RunDiagnosticSeverity
+  message: string
+}
+export interface RunResourceView {
+  isolationId: string
+  intent: 'read' | 'write' | 'test'
+  mode: 'worktree' | 'directory' | 'shared-readonly'
+  status: 'leased' | 'released' | 'failed'
+  executionRoot: string
+  dataRoot: string
+  reportRoot: string
+  port?: number
+  createdAt: string
+  releasedAt?: string
+  releaseReason?: string
+}
+export interface RunCenterActions {
+  canCancel: boolean
+  canResume: boolean
+  canRetry: boolean
+}
+export interface RunCenterRunView {
+  runId: string
+  ticketId: string
+  projectId: string
+  title: string
+  stage: StageName
+  ticketStatus: TicketStatus
+  waitingOn?: WaitingOn
+  assignmentId?: string
+  assignmentStatus?: AssignmentStatus
+  assignmentEndReason?: AssignmentEnd
+  sessionId?: string
+  sessionStatus?: SessionStatus
+  isolationId?: string
+  startedAt?: string
+  endedAt?: string
+  durationMs?: number
+  latestReport?: { state: ReportState; summary: string; unresolved: string[]; createdAt: string }
+  diagnostics: RunDiagnosticView[]
+  events: EventView[]
+  resource?: RunResourceView
+  actions: RunCenterActions
+}
+export interface RunCenterSummary {
+  total: number
+  queued: number
+  active: number
+  attention: number
+  terminal: number
+  leasedResources: number
+}
+export interface RunCenterView {
+  project: ProjectOption
+  runs: RunCenterRunView[]
+  events: EventView[]
+  summary: RunCenterSummary
+  revision: number
+  updatedAt: string
+}
+export interface MigrationCheckView {
+  migrationId: string
+  sourceChecksum: string
+  targetChecksum: string
+  sourceSchemaVersion: number
+  targetSchemaVersion: number
+  capturedAt: string
+  dryRun: true
+  ready: boolean
+  blockers: string[]
+  counts: { missing: number; changed: number; extra: number; duplicates: number }
+  shadow: { matched: number; changed: number; missing: number; extra: number; consistent: boolean; differences: { id: string; kind: 'missing' | 'changed' | 'extra' }[] }
+}
+
 export interface MessageView { messageId: string; ticketId: string; assignmentId?: string; form: string; summary: string; createdAt: string }
 export interface NotificationView { notificationId: string; ticketId: string; kind: string; message: string; createdAt: string; deliveredAt?: string }
 

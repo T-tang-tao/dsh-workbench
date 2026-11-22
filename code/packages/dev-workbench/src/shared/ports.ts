@@ -1,5 +1,6 @@
 /** Internal port types shared by TestWorkbench and SuperAgent inside one plugin. */
-import type { ProjectOption } from '../superagent/shared/api.ts'
+import type { CapabilityView, ProjectOption } from '../superagent/shared/api.ts'
+import type { ProjectContextRequest, ProjectContextView } from './api.ts'
 
 export interface WorkbenchProject {
   id: string
@@ -43,7 +44,9 @@ export interface WorkbenchPort {
   state?(): Promise<{ workspaceRoot?: string; defaultProjectId?: string }>
   project(projectId: string): Promise<WorkbenchProject | undefined>
   assets(projectId: string): Promise<WorkbenchAsset | undefined>
+  context?(request: ProjectContextRequest): Promise<ProjectContextView | undefined>
   run(taskId: string): Promise<WorkbenchRun | undefined>
+  capabilityCatalog?(): Promise<CapabilityView[]>
 }
 
 /** Raw read-only TestWorkbench surface consumed by WorkbenchAdapter. */
@@ -53,13 +56,116 @@ export interface RawWorkbench {
   assets(projectId: string, signal?: AbortSignal): Promise<{ requirements?: Record<string, unknown>[]; proposals?: Record<string, unknown>[]; runs?: Record<string, unknown>[] } | undefined>
   task?(taskId: string, signal?: AbortSignal): Promise<Record<string, unknown> | undefined>
   history?(projectId?: string, signal?: AbortSignal): Promise<Record<string, unknown>[] | undefined>
+  capabilityCatalog?(signal?: AbortSignal): Promise<CapabilityView[]>
 }
 
-/** Placeholder ports for modules planned after this merge (Context Center, Quality). */
+/** Read-only project context port shared by TestWorkbench and SuperAgent. */
 export interface ContextCenterPort {
-  context(projectId: string): Promise<unknown>
+  context(request: ProjectContextRequest): Promise<ProjectContextView>
 }
 
+/** Placeholder read-only quality port for the later Quality phase. */
 export interface QualityPort {
   quality(projectId: string): Promise<unknown>
+}
+
+
+/** Minimal immutable snapshot exposed by SuperAgent for Work's legacy read projection. */
+export interface LegacyTicketPlanStepSnapshot {
+  id: string
+  title: string
+  stage: string
+  agentId: string
+  instruction: string
+  role?: string
+  reviewTarget?: string
+  status?: string
+  dependsOn?: string[]
+}
+
+export interface LegacyTicketStageSnapshot {
+  name: string
+  status: string
+  assignmentId?: string
+}
+
+export interface LegacyTicketAcceptanceSnapshot {
+  acId: string
+  text: string
+  status: string
+}
+
+/** Immutable read snapshot of the legacy Ticket plan/stages; never a write port. */
+export interface LegacyTicketSnapshot {
+  ticketId: string
+  projectId: string
+  title: string
+  status: string
+  stage: string
+  revision: number
+  createdAt: string
+  updatedAt: string
+  origin?: { kind: string; id: string; revision?: string }
+  links: { kind: string; id: string; title: string }[]
+  plan?: LegacyTicketPlanStepSnapshot[]
+  stages?: LegacyTicketStageSnapshot[]
+  acceptance?: LegacyTicketAcceptanceSnapshot[]
+  activeStepId?: string
+  activeAssignmentId?: string
+}
+
+/** Minimal execution snapshot from the SuperAgent ledger; all source records remain owned by SuperAgent. */
+export interface LegacySuperagentExecutionSnapshot {
+  ticket: {
+    ticketId: string
+    status: string
+    revision: number
+    activeAssignmentId?: string
+    activeStepId?: string
+  }
+  assignments: {
+    assignmentId: string
+    status: string
+    endReason?: string
+    currentSessionId?: string
+    startedAt?: string
+    endedAt?: string
+  }[]
+  sessions: {
+    sessionId: string
+    assignmentId: string
+    status: string
+    startedAt: string
+    endedAt?: string
+    error?: string
+  }[]
+  reports: {
+    reportId: string
+    assignmentId: string
+    sessionId: string
+    state: string
+    createdAt: string
+  }[]
+  eval?: { evalId: string; assignmentId: string; createdAt: string }
+  reviews: {
+    reviewId: string
+    assignmentId: string
+    sessionId: string
+    result: string
+    createdAt: string
+  }[]
+}
+
+/** Narrow command/query boundary for Work's explicit SuperAgent execution hand-off. */
+export interface SuperagentExecutionPort {
+  ready(): Promise<void>
+  ticketDetail(ticketId: string): LegacySuperagentExecutionSnapshot | undefined
+  startTicket(ticketId: string): Promise<LegacySuperagentExecutionSnapshot>
+  retryTicket(ticketId: string, mode: 'new-session' | 'reassign' | 'resume'): Promise<LegacySuperagentExecutionSnapshot>
+  cancelTicket(ticketId: string, reason?: string): Promise<LegacySuperagentExecutionSnapshot>
+}
+
+/** Read-only SuperAgent surface; consumers cannot mutate Ticket, Assignment or Session state. */
+export interface RawSuperagent {
+  tickets(): LegacyTicketSnapshot[]
 }

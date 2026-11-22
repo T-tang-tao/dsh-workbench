@@ -3,6 +3,7 @@ import { Bot, Bug, Plus, RotateCcw, X } from 'lucide-react'
 import type { DefectRow, FunctionalCase, ModuleRow } from '../../shared/api.js'
 import { filterDefects } from '../projections.js'
 import { ModuleSelect } from './ModuleSelect.js'
+import { ContinueWorkButton } from './ContinueWorkButton.js'
 import { DefectStatus, Priority, SEVERITY_LABELS, defectStatusLabel, dialogKeys, distinct, Empty, Field, Filters, IdListField, Loading, Pagination, Source, useAnchorReveal, useDialogFocus, type ModuleProps } from '../ui.js'
 
 /** 缺陷只能沿状态机前进一步；resolved 是历史兼容值，等价 fixed。 */
@@ -18,7 +19,7 @@ function splitEvidence(value: string): string[] {
   return value.split(/[\n,，]+/).map(item => item.trim()).filter(Boolean)
 }
 
-export function Defects({ store, state, onAgent }: ModuleProps) {
+export function Defects({ store, state, onAgent, navigate }: ModuleProps) {
   useEffect(() => { void store.loadAssets() }, [store, state.filters.projectId])
   const filter = store.viewFilter('defects'); const items = state.assets?.defects || []
   // 驾驶舱按稳定 ID 收敛后，列表把目标行滚到视口中央并短暂高亮；搜索框就是锚点，不新增状态。
@@ -31,7 +32,7 @@ export function Defects({ store, state, onAgent }: ModuleProps) {
   const clearFilters = () => store.setViewFilter('defects', { query: '', module: '', status: '', priority: '' })
   return <section className="twb-card"><div className="twb-section-head"><div><h2><Bug size={18} />缺陷与回归</h2><p className="twb-muted">跟踪缺陷、证据与精确回归。</p></div><div className="twb-inline-actions"><button onClick={() => setFormOpen(true)}><Plus size={15} />登记缺陷</button><button onClick={() => onAgent({ objective: '审查项目未关闭缺陷，整理可复现证据与精确回归用例', expected: ['读取项目已登记缺陷，不虚构缺陷', '补齐期望、实际、证据及回归用例编号', '按明确环境执行回归并保留首次失败证据，基于真实结果更新状态'] })}><Bot size={15} />交给 Agent 梳理回归</button></div></div>
     <Filters filter={filter} onChange={patch => store.setViewFilter('defects', patch)} modules={distinct(items.map(item => item.module))} priorities={distinct(items.map(item => item.severity)).map(value => ({ value, label: SEVERITY_LABELS[value.trim().toLowerCase()] || value }))} statuses={distinct(items.map(item => item.status)).map(value => ({ value, label: defectStatusLabel(value) }))} />
-    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配缺陷' : '当前未读取到缺陷记录'} action={items.length ? <button onClick={clearFilters}>清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><Plus size={15} />登记第一条缺陷</button>}><p>{items.length ? '清空筛选条件查看全部缺陷。' : '若项目已配置缺陷记录，请检查项目缺陷数据配置。没有记录不表示产品没有缺陷。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <DefectItem key={item.id} item={item} collecting={state.loading.includes('collect')} cases={state.assets?.functionalCases || []} store={store} onAgent={onAgent} onUpdateStatus={(status, regressionCaseIds) => store.updateDefectStatus(item.id, status, regressionCaseIds)} />)}</div>}
+    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配缺陷' : '当前未读取到缺陷记录'} action={items.length ? <button onClick={clearFilters}>清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><Plus size={15} />登记第一条缺陷</button>}><p>{items.length ? '清空筛选条件查看全部缺陷。' : '若项目已配置缺陷记录，请检查项目缺陷数据配置。没有记录不表示产品没有缺陷。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <DefectItem key={item.id} item={item} collecting={state.loading.includes('collect')} cases={state.assets?.functionalCases || []} store={store} onAgent={onAgent} navigate={navigate} onUpdateStatus={(status, regressionCaseIds) => store.updateDefectStatus(item.id, status, regressionCaseIds)} />)}</div>}
     <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />
     {formOpen && <DefectForm modules={modules} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createDefect(draft); if (saved) setFormOpen(false) }} />}
   </section>
@@ -39,7 +40,7 @@ export function Defects({ store, state, onAgent }: ModuleProps) {
 
 type DefectLinks = DefectRow & { runId?: string; discoveredIn?: string }
 
-export function DefectItem({ item, collecting, cases, store, onAgent, onUpdateStatus }: { item: DefectRow; collecting: boolean; cases: readonly FunctionalCase[]; store: ModuleProps['store']; onAgent: ModuleProps['onAgent']; onUpdateStatus: (status: string, regressionCaseIds?: string[]) => Promise<boolean> }) {
+export function DefectItem({ item, collecting, cases, store, onAgent, navigate, onUpdateStatus }: { item: DefectRow; collecting: boolean; cases: readonly FunctionalCase[]; store: ModuleProps['store']; onAgent: ModuleProps['onAgent']; navigate: ModuleProps['navigate']; onUpdateStatus: (status: string, regressionCaseIds?: string[]) => Promise<boolean> }) {
   const [updating, setUpdating] = useState(false)
   // 状态不是勾选即生效：下拉只表达意向，点「保存状态」才写库，与反馈页的确认/取消模式一致。
   const [pendingStatus, setPendingStatus] = useState('')
@@ -73,7 +74,7 @@ export function DefectItem({ item, collecting, cases, store, onAgent, onUpdateSt
       {pending === 'closed' && <IdListField title="回归用例（关闭前必填）" values={regressionIds} onChange={ids => { setRegressionIds(ids); setRegressionError('') }} />}
       {regressionError && <p className="twb-tone-amber" role="alert">{regressionError}</p>}
     </div>
-    <div className="twb-object-actions"><button aria-label="准备精确回归" disabled={closed || !cases.length || collecting} title={closed ? '缺陷已关闭，无需再准备回归。' : !cases.length ? '当前项目没有可用的功能用例，无法选择回归用例。' : undefined} onClick={() => setPickerOpen(true)}><RotateCcw size={15} />准备精确回归</button><button className="twb-primary" onClick={() => onAgent({ objective: `分析并推进缺陷 ${item.id} 的修复验证与回归`, caseIds: [...new Set([...item.caseIds, ...item.regressionCaseIds])], sources: [item.source, ...item.evidence], expected: ['复现或审查缺陷期望与实际，判断原因并保留证据', '完善精确回归设计及自动化，用共享工具执行', '根据实际证据更新原缺陷记录，未验证不能关闭'] })}><Bot size={15} />交给 Agent 分析回归</button></div>
+    <div className="twb-object-actions"><ContinueWorkButton api={store.api} projectId={store.getSnapshot().filters.projectId} sourceType="defect" sourceId={item.id} sourceRevision={item.revision === undefined ? undefined : String(item.revision)} title={`继续处理缺陷：${item.title || item.id}`} goal={`修复并验证缺陷 ${item.id}：${item.title || item.expected}`} description={[`期望：${item.expected}`, `实际：${item.actual}`, `证据：${item.evidence.join('；')}`].join('\n')} navigate={navigate} notify={message => store.notify(message)} /><button aria-label="准备精确回归" disabled={closed || !cases.length || collecting} title={closed ? '缺陷已关闭，无需再准备回归。' : !cases.length ? '当前项目没有可用的功能用例，无法选择回归用例。' : undefined} onClick={() => setPickerOpen(true)}><RotateCcw size={15} />准备精确回归</button><button className="twb-primary" onClick={() => onAgent({ objective: `分析并推进缺陷 ${item.id} 的修复验证与回归`, caseIds: [...new Set([...item.caseIds, ...item.regressionCaseIds])], sources: [item.source, ...item.evidence], expected: ['复现或审查缺陷期望与实际，判断原因并保留证据', '完善精确回归设计及自动化，用共享工具执行', '根据实际证据更新原缺陷记录，未验证不能关闭'] })}><Bot size={15} />交给 Agent 分析回归</button></div>
     {pickerOpen && <RegressionPicker itemId={item.id} cases={cases} selected={regressionIds} onClose={() => setPickerOpen(false)} onConfirm={ids => { setRegressionIds(ids); setRegressionError(''); setPickerOpen(false) }} />}</div></details>
 }
 

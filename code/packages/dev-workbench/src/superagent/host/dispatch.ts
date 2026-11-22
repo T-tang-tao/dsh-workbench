@@ -3,6 +3,7 @@ import type { PolicyEngine } from './policy.ts'
 import { currentStep } from './plan.ts'
 import { rolePrompt } from './prompts.ts'
 import type { Runtime } from './runtime.ts'
+import type { ExecutionIsolationManager } from './isolation.ts'
 import type { AssignmentRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { Store } from './store.ts'
 
@@ -16,6 +17,7 @@ export interface DispatchDeps {
   store: Store
   policy: PolicyEngine
   runtime: Runtime
+  isolation: ExecutionIsolationManager
   revalidate(ticket: TicketRecord): Promise<void>
   instruction(ticket: TicketRecord): string
   workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode?: string, permission?: string): string
@@ -106,9 +108,18 @@ export class Dispatcher {
     await this.store.updateAssignment(assignmentId, current => ({ ...current, sessionIds: [...current.sessionIds, sessionId], currentSessionId: sessionId }))
 
     try {
-      await this.runtime.ensureSession({
+      const isolation = await this.deps.isolation.acquire({
+        ticketId: ticket.ticketId,
+        assignmentId,
         sessionId,
         projectRoot: ticket.projectRoot,
+        intent: reviewStep ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
+      })
+      await this.store.updateSession(sessionId, current => ({ ...current, isolationId: isolation.isolationId, executionRoot: isolation.executionRoot }))
+      await this.store.updateAssignment(assignmentId, current => ({ ...current, isolationId: isolation.isolationId }))
+      await this.runtime.ensureSession({
+        sessionId,
+        projectRoot: isolation.executionRoot,
         preset: agent.preset,
         permission: ceiling,
         title: `${ticket.title} · ${ticket.stage}`,
@@ -190,6 +201,7 @@ export class Dispatcher {
       metrics: { messages: 0, toolCalls: 0 },
     }
     await this.store.putSession(session)
+    await this.deps.isolation.releaseForAssignment(assignment.assignmentId, '重试前释放旧执行隔离').catch(() => undefined)
     await this.store.updateAssignment(assignment.assignmentId, current => ({
       ...current,
       status: 'DISPATCHING',
@@ -201,9 +213,18 @@ export class Dispatcher {
     }))
     await this.store.updateTicket(ticket.ticketId, current => ({ ...current, status: 'IN_PROGRESS', attempt: current.attempt + 1, activeAssignmentId: assignment.assignmentId, activeStepId: step?.id ?? current.activeStepId, blockedReason: undefined, revision: current.revision + 1, updatedAt: now }))
     try {
-      await this.runtime.ensureSession({
+      const isolation = await this.deps.isolation.acquire({
+        ticketId: ticket.ticketId,
+        assignmentId: assignment.assignmentId,
         sessionId,
         projectRoot: ticket.projectRoot,
+        intent: reviewStep ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
+      })
+      await this.store.updateSession(sessionId, current => ({ ...current, isolationId: isolation.isolationId, executionRoot: isolation.executionRoot }))
+      await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, isolationId: isolation.isolationId }))
+      await this.runtime.ensureSession({
+        sessionId,
+        projectRoot: isolation.executionRoot,
         preset: agent.preset,
         permission,
         title: `${ticket.title} · ${ticket.stage} · 重试 ${assignment.attempt + 1}`,
@@ -243,6 +264,8 @@ export class Dispatcher {
     await this.store.updateSession(session.sessionId, current => ({ ...current, status: 'FAILED', endedAt: now, error: message })).catch(() => undefined)
     await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED', endReason: 'FAILED', endedAt: now })).catch(() => undefined)
     await this.store.updateTicket(ticket.ticketId, current => ({ ...current, status: 'BLOCKED', blockedReason: `启动失败：${message}`, revision: current.revision + 1, updatedAt: now })).catch(() => undefined)
+    const isolationId = this.store.session(session.sessionId)?.isolationId
+    if (isolationId) await this.deps.isolation.release(isolationId, `启动失败：${message}`, true).catch(() => undefined)
     await this.store.appendEvent(ticket.ticketId, 'assignment.failed', message)
   }
 }

@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type {
-  AcceptanceItem, AgentView, ApprovalView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView,
+  AcceptanceItem, AgentView, ApprovalView, CapabilityView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView, MigrationCheckView,
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
   ProjectOption, ProjectPolicy, ProjectWorkflow, ReportArtifactInput, ReportInput, ReportView, ReviewCoverageItem, ReviewInput, ReviewView, SessionView,
   PromptStateView, ReviewTargetKind, SavePromptsInput, StageName, StageState, SuperagentWorkspaceView,
@@ -9,6 +9,7 @@ import type {
 } from '../shared/api.ts'
 import { effectiveTimeoutMinutes, type SuperagentConfig } from './config.ts'
 import { AGENT_SEEDS, REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, stepReviewTarget, STAGE_AGENT } from './agents.ts'
+import { capabilityCatalogOf } from './capabilities.ts'
 import { evaluate, type ReviewTarget } from './eval.ts'
 import { collectDevSideTestEvidence } from './devEvidence.ts'
 import { commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
@@ -31,6 +32,9 @@ import { Dispatcher } from './dispatch.ts'
 import { SessionMonitor } from './monitor.ts'
 import { PolicyEngine, type SessionIdentity } from './policy.ts'
 import { Runtime } from './runtime.ts'
+import { buildRunCenter } from './run-center.ts'
+import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProject } from './migration.ts'
+import { ExecutionIsolationManager } from './isolation.ts'
 import type {
   ApprovalRecord, AssignmentRecord, DeliverableRecord, EvalRecord, MandateRecord, ReportRecord, ReviewRecord,
   SessionRecord, TicketRecord,
@@ -137,6 +141,7 @@ export interface ServiceDeps {
   policy: PolicyEngine
   /** 测试注入点；生产默认用 gh CLI。 */
   gh?: GhPort
+  isolation?: ExecutionIsolationManager
 }
 
 /** Agent 侧可控的 Ticket 状态操作；验收通过与人工决策不在此列。 */
@@ -151,6 +156,7 @@ export class SuperagentService {
   private readonly monitor: SessionMonitor
   private readonly approvalDesk: ApprovalDesk
   private readonly dispatcher: Dispatcher
+  private readonly isolation: ExecutionIsolationManager
   private readonly promptBook: PromptBook
   private readonly github: GhPort
 
@@ -172,10 +178,12 @@ export class SuperagentService {
       resume: ticketId => this.startTicket(ticketId),
     })
     this.promptBook = new PromptBook(this.deps.store)
+    this.isolation = this.deps.isolation ?? new ExecutionIsolationManager(this.deps.store)
     this.dispatcher = new Dispatcher({
       store: this.deps.store,
       policy: this.deps.policy,
       runtime: this.deps.runtime,
+      isolation: this.isolation,
       revalidate: ticket => this.approvalDesk.revalidate(ticket),
       instruction: ticket => this.instruction(ticket),
       timeoutMinutes: ticket => effectiveTimeoutMinutes(this.projectPolicy(ticket.projectId).timeoutMinutes, this.config.defaultTimeoutMinutes),
@@ -188,6 +196,7 @@ export class SuperagentService {
   private get store(): Store { return this.deps.store }
   private get config(): SuperagentConfig { return this.deps.config }
   private get runtime(): Runtime { return this.deps.runtime }
+  private get executionIsolation(): ExecutionIsolationManager { return this.isolation }
   private get workbench(): WorkbenchPort { return this.deps.workbench }
   private get policy(): PolicyEngine { return this.deps.policy }
 
@@ -244,6 +253,7 @@ export class SuperagentService {
     }, 15000)
     this.queueTimer.unref?.()
     await this.recover()
+    await this.executionIsolation.reconcile(new Set(this.store.allSessions().filter(item => ['STARTING', 'RUNNING'].includes(item.status)).map(item => item.sessionId)))
     await this.reconcileWorkspaces()
     await this.effects.drain().catch(() => undefined)
   }
@@ -262,7 +272,7 @@ export class SuperagentService {
       if (session.workspaceRepair) continue
       const ticket = this.store.ticket(session.ticketId)
       if (!ticket) continue
-      const outcome = await this.runtime.attachExisting(ticket.projectRoot, session.sessionId)
+      const outcome = await this.runtime.attachExisting(session.executionRoot ?? ticket.projectRoot, session.sessionId)
         .catch(error => ({ ok: false, reason: error instanceof Error ? error.message : String(error) }))
       if (outcome.ok) continue
       await this.markWorkspaceUnavailable(session.sessionId, session.ticketId, outcome.reason || '工作区修复失败')
@@ -523,27 +533,36 @@ export class SuperagentService {
 
   async workbenchContext(projectId: string): Promise<WorkbenchContextItem[]> {
     const project = await this.requireProject(projectId)
-    const assets = await this.workbench.assets(project.id)
-    if (!assets) return []
+    const [assets, context] = await Promise.all([
+      this.workbench.assets(project.id),
+      this.workbench.context?.({ projectId: project.id, includeProject: false, includeAssets: false }),
+    ])
+    if (!assets && !context) return []
     const items: WorkbenchContextItem[] = []
-    for (const row of assets.requirements ?? []) {
+    for (const row of assets?.requirements ?? []) {
       items.push({
         kind: 'requirement', id: row.requirementId, title: row.title, moduleId: row.moduleId,
         revision: row.updatedAt, updatedAt: row.updatedAt,
         summary: originSummary('requirement', row.title, row.description ?? ''),
       })
     }
-    for (const row of assets.proposals ?? []) {
+    for (const row of assets?.proposals ?? []) {
       items.push({
         kind: 'proposal', id: row.proposalId, title: row.title, moduleId: row.moduleId,
         revision: row.updatedAt, updatedAt: row.updatedAt,
         summary: originSummary('proposal', row.title, row.description ?? row.plan ?? ''),
       })
     }
-    for (const run of assets.runs ?? []) {
+    for (const document of context?.documentIndex.documents ?? []) {
+      const updatedAt = document.mtime ? new Date(document.mtime * 1000).toISOString() : undefined
       items.push({
-        kind: 'document', id: run.taskId, title: `正式运行 ${run.taskId}`,
-        summary: `archiveComplete=${run.archiveComplete} effectivePass=${run.effectivePass}`,
+        kind: 'document',
+        id: document.path,
+        title: document.title,
+        moduleId: document.module,
+        revision: `${document.mtime}:${document.bytes}`,
+        ...(updatedAt ? { updatedAt } : {}),
+        summary: `项目文档 · ${document.module} · ${document.bytes} bytes`,
       })
     }
     return items
@@ -618,7 +637,7 @@ export class SuperagentService {
     const assets = await this.workbench.assets(project.id)
     const importedStages: ImportedStage[] = []
     for (const item of ticket.importedStages ?? []) {
-      if (item.source.kind !== 'requirement' && item.source.kind !== 'proposal') {
+      if (item.source.kind !== 'requirement' && item.source.kind !== 'proposal' && item.source.kind !== 'document') {
         importedStages.push(item)
         continue
       }
@@ -627,7 +646,7 @@ export class SuperagentService {
         const hash = shortHash(`${item.source.kind}:${item.source.id}:${resolved.updatedAt ?? ''}:${resolved.body}`)
         importedStages.push({
           ...item,
-          source: { ...item.source, title: resolved.title, moduleId: resolved.moduleId ?? item.source.moduleId, updatedAt: resolved.updatedAt, revision: item.source.revision ?? hash },
+          source: { ...item.source, title: resolved.title, moduleId: resolved.moduleId ?? item.source.moduleId, updatedAt: resolved.updatedAt, revision: resolved.revision ?? item.source.revision ?? hash },
           snapshotAt: new Date().toISOString(),
           snapshotHash: hash,
         })
@@ -642,7 +661,7 @@ export class SuperagentService {
         origin.title = resolved.title
         origin.moduleId = resolved.moduleId ?? origin.moduleId
         origin.updatedAt = resolved.updatedAt
-        origin.revision = origin.revision ?? shortHash(`${resolved.updatedAt ?? ''}:${resolved.body}`)
+        origin.revision = resolved.revision ?? shortHash(`${resolved.updatedAt ?? ''}:${resolved.body}`)
       } catch {
         // Keep the last snapshot; contextOf marks a missing source as stale.
       }
@@ -674,14 +693,29 @@ export class SuperagentService {
     id: string,
     text?: string,
   ): Promise<{ title: string; body: string; updatedAt?: string; moduleId?: string; revision?: string; detail: AssetDetailView }> {
-    const assets = await this.workbench.assets(projectId)
-    const blank = (title: string): AssetDetailView => ({ kind, id, title, body: text ?? '', fields: [] })
     if (kind === 'text') {
       const body = (text ?? '').trim()
       if (!body) throw new Error('补充文本不能为空')
       const title = body.split('\n')[0]?.slice(0, 40) || '补充上下文'
       return { title, body, revision: shortHash(body), detail: { kind, id, title, body, fields: [] } }
     }
+    if (kind === 'document') {
+      const context = await this.workbench.context?.({ projectId, includeProject: false, includeAssets: false, documentPaths: [id] })
+      const document = context?.documents.find(item => item.path === id)
+      if (!document) throw new Error(`项目文档 ${id} 不存在或当前不可读取`)
+      const updatedAt = document.mtime ? new Date(document.mtime * 1000).toISOString() : undefined
+      const revision = `${document.mtime}:${document.bytes}`
+      const fields = [
+        { label: '路径', value: document.path },
+        { label: '大小', value: `${document.bytes} bytes` },
+        { label: '内容截断', value: document.truncated ? '是' : '否' },
+      ]
+      return {
+        title: document.title, body: document.content, updatedAt, revision,
+        detail: { kind, id, title: document.title, updatedAt, body: document.content, fields },
+      }
+    }
+    const assets = await this.workbench.assets(projectId)
     if (kind === 'requirement') {
       const row = assets?.requirements?.find(item => item.requirementId === id)
       if (!row) throw new Error(`需求 ${id} 不存在，无法导入`)
@@ -744,6 +778,12 @@ export class SuperagentService {
 
   agents(): AgentView[] {
     return this.store.agents().map(agent => ({ ...agent }))
+  }
+
+  async getCapabilityCatalog(): Promise<CapabilityView[]> {
+    const workbench = this.deps.workbench.capabilityCatalog ? await this.deps.workbench.capabilityCatalog() : []
+    const agents = capabilityCatalogOf({ agents: this.agents() })
+    return [...agents, ...workbench].sort((left, right) => left.capabilityId.localeCompare(right.capabilityId))
   }
 
   async orchestratorId(projectId: string): Promise<{ sessionId: string }> {
@@ -1143,6 +1183,7 @@ export class SuperagentService {
       if (assignment.currentSessionId) await this.runtime.cancel(assignment.currentSessionId, true)
       await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED', endReason: 'INTERRUPTED', endedAt: new Date().toISOString() }))
       if (assignment.currentSessionId) await this.store.updateSession(assignment.currentSessionId, current => ({ ...current, status: 'INTERRUPTED', endedAt: new Date().toISOString() })).catch(() => undefined)
+      await this.executionIsolation.releaseForAssignment(assignment.assignmentId, 'Ticket 暂停').catch(() => undefined)
     }
     const updated = await this.store.updateTicket(ticketId, current => ({ ...current, status: 'PAUSED', revision: current.revision + 1, updatedAt: new Date().toISOString() }))
     await this.store.appendEvent(ticketId, 'ticket.paused', reason ? `任务被暂停：${reason}` : '任务被暂停')
@@ -1171,6 +1212,7 @@ export class SuperagentService {
       if (assignment.currentSessionId) {
         await this.store.updateSession(assignment.currentSessionId, current => ({ ...current, status: 'INTERRUPTED', endedAt: now })).catch(() => undefined)
       }
+      await this.executionIsolation.releaseForAssignment(assignment.assignmentId, 'Ticket 取消').catch(() => undefined)
     }
     const updated = await this.store.updateTicket(ticketId, current => ({
       ...current,
@@ -1545,6 +1587,7 @@ export class SuperagentService {
       endReason: succeeded ? 'COMPLETED' : input.state === 'blocked' ? 'INTERRUPTED' : 'FAILED',
       endedAt: now,
     }))
+    await this.executionIsolation.releaseForSession(sessionId, `汇报结束：${input.state}`, input.state !== 'ready').catch(() => undefined)
 
     const ticketBefore = this.mustTicket(input.ticketId)
     const head = await headCommit(ticketBefore.projectRoot)
@@ -1745,6 +1788,8 @@ export class SuperagentService {
     }
     if (ticket.status === 'COMPLETED' || ticket.status === 'CANCELLED') throw new Error(`Ticket 已${ticket.status === 'COMPLETED' ? '完成' : '取消'}，不能继续执行 Git 操作`)
     const assignment = identity.assignmentId ? this.store.assignment(identity.assignmentId) : undefined
+    const isolationRecords = (this.store as unknown as { isolations?: (id?: string) => { status: string; sessionId: string; executionRoot: string }[] }).isolations?.(ticketId) ?? []
+    const executionRoot = isolationRecords.find(item => item.status === 'leased' && item.sessionId === sessionId)?.executionRoot ?? ticket.projectRoot
     if (assignment?.role === 'review' && !['status', 'log', 'diff', 'fetch', 'pr-status'].includes(op)) {
       throw new Error(`审核 Agent 只能只读查看 Git（status/log/diff/fetch/pr-status），不能执行 ${op}`)
     }
@@ -1755,42 +1800,42 @@ export class SuperagentService {
 
     switch (op) {
       case 'status': {
-        const status = await repoStatus(ticket.projectRoot, input.base)
+        const status = await repoStatus(executionRoot, input.base)
         return { ...status, taskBranch: taskBranch(ticketId) }
       }
       case 'log': {
-        return { ...(await logRepo(ticket.projectRoot, input)) }
+        return { ...(await logRepo(executionRoot, input)) }
       }
       case 'diff': {
-        return { ...(await diffTask(ticket.projectRoot, input)) }
+        return { ...(await diffTask(executionRoot, input)) }
       }
       case 'fetch': {
-        const result = await fetchRepo(ticket.projectRoot, input)
+        const result = await fetchRepo(executionRoot, input)
         await this.store.appendEvent(ticketId, 'git.fetched', `${result.remote} ${result.output}`.trim())
         return result
       }
       case 'pull': {
-        const result = await pullTask(ticket.projectRoot, ticketId, input)
+        const result = await pullTask(executionRoot, ticketId, input)
         await this.store.appendEvent(ticketId, 'git.pulled', `${result.remote}/${result.base} → ${result.branch} ${result.head}`)
         return { ...result }
       }
       case 'rebase': {
-        const result = await rebaseTask(ticket.projectRoot, ticketId, input)
+        const result = await rebaseTask(executionRoot, ticketId, input)
         await this.store.appendEvent(ticketId, 'git.rebased', `${result.branch} rebase 到 ${result.base} ${result.head}`)
         return { ...result }
       }
       case 'branch': {
-        const status = await ensureTaskBranch(ticket.projectRoot, ticketId, input)
+        const status = await ensureTaskBranch(executionRoot, ticketId, input)
         await this.store.appendEvent(ticketId, 'git.branch', `任务分支 ${status.branch}（基线 ${status.base}）`)
         return { ...status, taskBranch: taskBranch(ticketId) }
       }
       case 'commit': {
-        const result = await commitTask(ticket.projectRoot, ticketId, input)
+        const result = await commitTask(executionRoot, ticketId, input)
         await this.store.appendEvent(ticketId, 'git.commit', `${result.short} ${input.message ?? ''}`.trim())
         return result
       }
       case 'review': {
-        const review = await reviewTask(ticket.projectRoot, ticketId, this.config.artifactsSubdir, input)
+        const review = await reviewTask(executionRoot, ticketId, this.config.artifactsSubdir, input)
         await this.addDeliverable(ticketId, `code-review-${review.head}`, 'review', review.reviewPath, sessionId)
         await this.store.appendEvent(ticketId, 'git.reviewed', JSON.stringify({
           branch: review.branch,
@@ -1811,7 +1856,7 @@ export class SuperagentService {
         }
       }
       case 'push': {
-        const status = await repoStatus(ticket.projectRoot, input.base)
+        const status = await repoStatus(executionRoot, input.base)
         const branch = taskBranch(ticketId)
         this.requireReviewed(ticketId, branch, status.head)
         this.requirePromotable(ticketId, status.head, '推送')
@@ -1819,13 +1864,13 @@ export class SuperagentService {
         if (remote !== 'origin') throw new Error('当前只允许推送到 origin')
         const authorization = await this.authorizeGit(ticket, identity, `git:push:${branch}`, `推送任务分支 ${branch} 到 origin`)
         if ('approval' in authorization) return this.approvalReply(authorization.approval, `推送 ${branch}`)
-        const result = await pushTask(ticket.projectRoot, ticketId, { remote })
+        const result = await pushTask(executionRoot, ticketId, { remote })
         await this.consumeGitMandate(authorization.mandate)
         await this.store.appendEvent(ticketId, 'git.pushed', `${remote}/${branch} ${result.output}`.trim())
         return { ...result, status: 'pushed' }
       }
       case 'pr': {
-        const status = await repoStatus(ticket.projectRoot, input.base)
+        const status = await repoStatus(executionRoot, input.base)
         const branch = taskBranch(ticketId)
         if (status.branch !== branch) throw new Error(`请先切到任务分支 ${branch} 再创建 PR，当前是 ${status.branch}`)
         const remote = input.remote ?? 'origin'
@@ -1833,7 +1878,7 @@ export class SuperagentService {
         const review = this.requireReviewed(ticketId, branch, status.head)
         this.requirePromotable(ticketId, status.head, '创建 PR')
         const github = await this.githubRemote(ticket, remote)
-        if (!await branchPushed(ticket.projectRoot, branch, remote)) {
+        if (!await branchPushed(executionRoot, branch, remote)) {
           throw new Error(`任务分支 ${branch} 还没有推送到 ${remote}；请先执行 op="push"`)
         }
         const existing = ticket.pullRequest?.state === 'OPEN' && ticket.pullRequest.branch === branch
@@ -1842,11 +1887,11 @@ export class SuperagentService {
         if (existing) return { ...existing, status: 'pr-exists', repository: `${github.owner}/${github.repo}` }
         const authorization = await this.authorizeGit(ticket, identity, `git:pr:${branch}`, `为 ${branch} 创建 PR（${github.owner}/${github.repo} → ${review.base}）`)
         if ('approval' in authorization) return this.approvalReply(authorization.approval, `创建 ${branch} 的 PR`)
-        const diff = await diffTask(ticket.projectRoot, { base: review.base })
+        const diff = await diffTask(executionRoot, { base: review.base })
         const codeReview = this.latestCodeReview(ticketId)
         const evalRecord = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
         const body = buildPrBody({ ticket, review: codeReview, evalRecord, head: status.head ?? '', base: review.base, files: diff.files })
-        const created = await this.github.createPr(ticket.projectRoot, {
+        const created = await this.github.createPr(executionRoot, {
           title: `${ticket.ticketId} ${ticket.title}`,
           body,
           base: review.base,
@@ -1874,14 +1919,14 @@ export class SuperagentService {
         const github = await this.githubRemote(ticket, input.remote ?? 'origin')
         const number = input.number ?? ticket.pullRequest?.number
         const pr = number !== undefined
-          ? await this.github.viewPr(ticket.projectRoot, number)
-          : await this.github.findPr(ticket.projectRoot, branch)
+          ? await this.github.viewPr(executionRoot, number)
+          : await this.github.findPr(executionRoot, branch)
         if (!pr) throw new Error(`本 Ticket 还没有 PR；请先执行 op="pr"（任务分支 ${branch}）`)
         const blockers = prBlockers(pr)
         return { ...pr, taskBranch: branch, repository: `${github.owner}/${github.repo}`, blockers, ready: blockers.length === 0 }
       }
       case 'pr-merge': {
-        const status = await repoStatus(ticket.projectRoot, input.base)
+        const status = await repoStatus(executionRoot, input.base)
         const branch = taskBranch(ticketId)
         const base = input.base ?? status.base
         const review = this.requireReviewed(ticketId, branch, status.head)
@@ -1890,10 +1935,10 @@ export class SuperagentService {
         const github = await this.githubRemote(ticket, input.remote ?? 'origin')
         const number = input.number ?? ticket.pullRequest?.number
         const found = number !== undefined
-          ? await this.github.viewPr(ticket.projectRoot, number)
-          : await this.github.findPr(ticket.projectRoot, branch)
+          ? await this.github.viewPr(executionRoot, number)
+          : await this.github.findPr(executionRoot, branch)
         if (!found) throw new Error(`本 Ticket 还没有 PR；请先执行 op="pr"（任务分支 ${branch}）`)
-        const pr = number === undefined ? found : await this.github.viewPr(ticket.projectRoot, found.number)
+        const pr = number === undefined ? found : await this.github.viewPr(executionRoot, found.number)
         const blockers = prBlockers(pr)
         if (blockers.length > 0) {
           await this.store.appendEvent(ticketId, 'git.pr-denied', `PR #${pr.number} 拒绝合并：${blockers.join('；')}`)
@@ -1901,12 +1946,12 @@ export class SuperagentService {
         }
         const authorization = await this.authorizeGit(ticket, identity, `git:pr-merge:${branch}:${base}`, `合并 PR #${pr.number}（${branch} → ${base}）`)
         if ('approval' in authorization) return this.approvalReply(authorization.approval, `合并 PR #${pr.number}`)
-        await this.github.mergePr(ticket.projectRoot, pr.number)
+        await this.github.mergePr(executionRoot, pr.number)
         await this.consumeGitMandate(authorization.mandate)
         let mergeCommit: string | undefined
         let syncWarning: string | undefined
         try {
-          const synced = await syncBaseAfterMerge(ticket.projectRoot, base, input.remote ?? 'origin')
+          const synced = await syncBaseAfterMerge(executionRoot, base, input.remote ?? 'origin')
           mergeCommit = synced.head
         } catch (error) {
           syncWarning = error instanceof Error ? error.message : String(error)
@@ -1942,7 +1987,7 @@ export class SuperagentService {
         if (await this.isGitHubRepo(ticket, 'origin')) {
           throw new Error('GitHub 仓库的合并必须走 PR：请依次执行 op="push"、op="pr"，检查通过后再执行 op="pr-merge"')
         }
-        const status = await repoStatus(ticket.projectRoot, input.base)
+        const status = await repoStatus(executionRoot, input.base)
         const branch = taskBranch(ticketId)
         const base = input.base ?? status.base
         const review = this.requireReviewed(ticketId, branch, status.head)
@@ -1950,7 +1995,7 @@ export class SuperagentService {
         this.requirePromotable(ticketId, status.head, '合并')
         const authorization = await this.authorizeGit(ticket, identity, `git:merge:${branch}:${base}`, `合并任务分支 ${branch} 到 ${base}`)
         if ('approval' in authorization) return this.approvalReply(authorization.approval, `合并 ${branch} 到 ${base}`)
-        const result = await mergeTask(ticket.projectRoot, ticketId, { base })
+        const result = await mergeTask(executionRoot, ticketId, { base })
         await this.consumeGitMandate(authorization.mandate)
         await this.store.appendEvent(ticketId, 'git.merged', `${branch} → ${base}${result.alreadyMerged ? '（已合并）' : ''}`)
         return { ...result, status: result.alreadyMerged ? 'already-merged' : 'merged' }
@@ -2104,6 +2149,38 @@ export class SuperagentService {
     return text.slice(0, 64 * 1024)
   }
 
+  async runCenter(projectId: string) {
+    const project = await this.requireProject(projectId)
+    const tickets = this.store.tickets().filter(ticket => ticket.projectId === projectId)
+    return buildRunCenter(project, {
+      tickets,
+      assignments: tickets.flatMap(ticket => this.store.assignments(ticket.ticketId)),
+      sessions: tickets.flatMap(ticket => this.store.sessions(ticket.ticketId)),
+      isolations: tickets.flatMap(ticket => this.store.isolations(ticket.ticketId)),
+      reports: tickets.flatMap(ticket => this.store.reports(ticket.ticketId)),
+      events: tickets.flatMap(ticket => this.store.events(ticket.ticketId)),
+    })
+  }
+
+  /** Read-only migration rehearsal; no target-domain write or persistent migration cursor is created. */
+  async migrationCheck(projectId: string): Promise<MigrationCheckView> {
+    await this.requireProject(projectId)
+    const tickets = this.store.tickets().filter(ticket => ticket.projectId === projectId)
+    const entities = migrationEntitiesForProject({
+      tickets,
+      assignments: tickets.flatMap(ticket => this.store.assignments(ticket.ticketId)),
+      sessions: tickets.flatMap(ticket => this.store.sessions(ticket.ticketId)),
+      isolations: tickets.flatMap(ticket => this.store.isolations(ticket.ticketId)),
+      reports: tickets.flatMap(ticket => this.store.reports(ticket.ticketId)),
+      events: tickets.flatMap(ticket => this.store.events(ticket.ticketId)),
+    })
+    const capturedAt = new Date().toISOString()
+    const source = captureMigrationSnapshot({ schemaVersion: 1, entities, capturedAt })
+    const target = captureMigrationSnapshot({ schemaVersion: 2, entities, capturedAt })
+    const rows = (snapshot: typeof source) => Object.entries(snapshot.entities).flatMap(([kind, values]) => values.map(value => ({ kind, ...value })))
+    return buildMigrationCheck({ source, target, shadowSource: rows(source), shadowTarget: rows(target) })
+  }
+
   events(ticketId: string): EventView[] {
     return this.store.events(ticketId).map(item => ({ ...item }))
   }
@@ -2234,6 +2311,10 @@ export class SuperagentService {
             await recordFailure(ticket.ticketId, 'ticket.timeout-cleanup-failed', error)
           }
         }
+        await this.executionIsolation.releaseForAssignment(assignment.assignmentId, 'Assignment 超时', true).catch(async error => {
+          cleanupFailed = true
+          await recordFailure(ticket.ticketId, 'ticket.timeout-isolation-cleanup-failed', error)
+        })
 
         try {
           await this.store.updateTicket(ticket.ticketId, current => {

@@ -132,6 +132,7 @@ export const assignmentSchema = z.object({
   deadlineAt: z.string().optional(),
   endedAt: z.string().optional(),
   endReason: assignmentEndSchema.optional(),
+  isolationId: z.string().optional(),
 })
 
 export const sessionSchema = z.object({
@@ -147,6 +148,34 @@ export const sessionSchema = z.object({
   metrics: sessionMetricsSchema.optional(),
   /** 启动期工作区修复失败的一次性结论；一旦写入就不再每次启动重试。 */
   workspaceRepair: z.object({ at: z.string(), reason: z.string() }).optional(),
+  isolationId: z.string().optional(),
+  executionRoot: z.string().optional(),
+})
+
+export const isolationIntentSchema = z.enum(['read', 'write', 'test'])
+export const isolationModeSchema = z.enum(['worktree', 'directory', 'shared-readonly'])
+export const isolationStatusSchema = z.enum(['leased', 'released', 'failed'])
+
+export const isolationSchema = z.object({
+  isolationId: z.string(),
+  ticketId: z.string(),
+  assignmentId: z.string(),
+  sessionId: z.string(),
+  projectRoot: z.string(),
+  repoRoot: z.string().optional(),
+  executionRoot: z.string(),
+  worktreePath: z.string().optional(),
+  dataRoot: z.string(),
+  reportRoot: z.string(),
+  port: z.number().int().positive().optional(),
+  env: z.record(z.string(), z.string()),
+  intent: isolationIntentSchema,
+  mode: isolationModeSchema,
+  status: isolationStatusSchema,
+  cleanup: z.enum(['on-complete', 'retain-on-failure']),
+  createdAt: z.string(),
+  releasedAt: z.string().optional(),
+  releaseReason: z.string().optional(),
 })
 
 export const reportSchema = z.object({
@@ -264,6 +293,10 @@ export const mandateSchema = z.object({
   mandateId: z.string(),
   ticketId: z.string(),
   projectId: z.string(),
+  /** 授权主体快照；旧记录缺省时按 legacy mandate 处理。 */
+  agentId: z.string().optional(),
+  assignmentId: z.string().optional(),
+  sessionId: z.string().optional(),
   scope: z.enum(['once', 'session', 'ticket']),
   operation: z.string(),
   policyVersion: z.number().int().positive(),
@@ -282,8 +315,12 @@ export const mandateSchema = z.object({
 export const approvalSchema = z.object({
   approvalId: z.string(),
   ticketId: z.string(),
+  projectId: z.string().optional(),
   assignmentId: z.string().optional(),
   sessionId: z.string().optional(),
+  agentId: z.string().optional(),
+  resource: z.string().optional(),
+  policyVersion: z.number().int().positive().optional(),
   tool: z.string(),
   operation: z.string(),
   reason: z.string(),
@@ -339,6 +376,7 @@ export const notificationSchema = z.object({ notificationId: z.string(), ticketI
 export const idempotencySchema = z.object({ key: z.string(), value: z.string(), createdAt: z.string() })
 
 export type TicketRecord = z.infer<typeof ticketSchema>
+export type IsolationRecord = z.infer<typeof isolationSchema>
 export type AssignmentRecord = z.infer<typeof assignmentSchema>
 export type SessionRecord = z.infer<typeof sessionSchema>
 export type ReportRecord = z.infer<typeof reportSchema>
@@ -372,6 +410,7 @@ export const superagentDomain = defineDomain({
     tickets: domainTable(ticketSchema),
     assignments: domainTable(assignmentSchema),
     sessions: domainTable(sessionSchema),
+    isolations: domainTable(isolationSchema),
     reports: domainTable(reportSchema),
     evals: domainTable(evalSchema),
     reviews: domainTable(reviewSchema),

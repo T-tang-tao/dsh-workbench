@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest'
+import { buildRunCenter } from '../../src/superagent/host/run-center.ts'
+
+const project = { id: 'p1', name: 'Demo', projectRoot: 'C:/demo' }
+
+function source(overrides: Record<string, unknown> = {}) {
+  return {
+    tickets: [{
+      ticketId: 'T-1', projectId: 'p1', projectRoot: 'C:/demo', title: '编译项目', goal: '验证构建', kind: 'development', sourceKind: 'manual',
+      status: 'IN_PROGRESS', stage: 'development', stages: [], acceptance: [], plan: [], autonomy: 'confirm', priority: 'P1', mode: 'async', attempt: 1, maxAttempts: 3,
+      dependsOn: [], activeAssignmentId: 'A-1', activeStepId: 'step-1', revision: 4, createdBy: 'ui', createdAt: '2026-11-21T10:00:00.000Z', updatedAt: '2026-11-21T10:01:00.000Z', links: [],
+      ...overrides,
+    }],
+    assignments: [{
+      assignmentId: 'A-1', ticketId: 'T-1', agentId: 'agent-dev', stage: 'development', instruction: 'build', expectedOutput: 'report', status: 'RUNNING', stepId: 'step-1', role: 'execute', sessionIds: ['S-1'], currentSessionId: 'S-1', attempt: 1,
+      createdAt: '2026-11-21T10:00:00.000Z', startedAt: '2026-11-21T10:00:05.000Z', deadlineAt: '2026-11-21T10:10:05.000Z', isolationId: 'I-1',
+    }],
+    sessions: [{ sessionId: 'S-1', assignmentId: 'A-1', ticketId: 'T-1', agentId: 'agent-dev', preset: 'developer', status: 'RUNNING', startedAt: '2026-11-21T10:00:10.000Z', isolationId: 'I-1', executionRoot: 'C:/tmp/sa/T-1' }],
+    isolations: [{ isolationId: 'I-1', ticketId: 'T-1', assignmentId: 'A-1', sessionId: 'S-1', projectRoot: 'C:/demo', repoRoot: 'C:/demo', executionRoot: 'C:/tmp/sa/T-1', worktreePath: 'C:/tmp/sa/T-1', dataRoot: 'C:/tmp/sa/T-1/data', reportRoot: 'C:/tmp/sa/T-1/reports', port: 3101, env: { DSH_RUN_PORT: '3101' }, intent: 'write', mode: 'worktree', status: 'leased', cleanup: 'on-complete', createdAt: '2026-11-21T10:00:05.000Z' }],
+    reports: [],
+    events: [{ eventId: 'E-1', ticketId: 'T-1', at: '2026-11-21T10:00:11.000Z', type: 'session.started', message: 'worker started' }],
+    now: '2026-11-21T10:01:00.000Z',
+  }
+}
+
+describe('P6-004 Run Center projection', () => {
+  it('exposes correlated execution, leased resources, diagnostics, and safe actions', () => {
+    const view = buildRunCenter(project, source())
+    expect(view.summary).toMatchObject({ total: 1, active: 1, attention: 0, leasedResources: 1 })
+    expect(view.runs[0]).toMatchObject({
+      ticketId: 'T-1', assignmentId: 'A-1', sessionId: 'S-1', isolationId: 'I-1',
+      actions: { canCancel: true, canResume: false, canRetry: false },
+      resource: { mode: 'worktree', port: 3101, status: 'leased' },
+    })
+    expect(view.runs[0].diagnostics.some(item => item.code === 'RUNNING')).toBe(true)
+    expect(view.events[0].eventId).toBe('E-1')
+  })
+
+  it('redacts event secrets and offers recovery actions for blocked runs', () => {
+    const rebuilt = buildRunCenter(project, {
+      ...source({ status: 'BLOCKED', blockedReason: '宿主重启后中断' }),
+      sessions: [{ ...source().sessions[0], status: 'FAILED', error: 'password=hunter2' }],
+      events: [{ eventId: 'E-2', ticketId: 'T-1', at: '2026-11-21T10:01:00.000Z', type: 'failure', message: 'Authorization: Bearer abc123' }],
+    })
+    expect(rebuilt.runs[0].actions).toMatchObject({ canCancel: false, canResume: true, canRetry: true })
+    expect(rebuilt.runs[0].diagnostics.map(item => item.message).join(' ')).not.toContain('hunter2')
+    expect(rebuilt.events[0].message).toContain('[REDACTED]')
+    expect(rebuilt.events[0].message).not.toContain('abc123')
+  })
+
+  it('keeps queued and empty projects distinguishable', () => {
+    const queued = buildRunCenter(project, source({ status: 'READY', activeAssignmentId: undefined, activeStepId: undefined, queuedAt: '2026-11-21T10:00:00.000Z' }))
+    expect(queued.summary).toMatchObject({ total: 1, queued: 1, active: 0 })
+    expect(queued.runs[0].actions).toMatchObject({ canCancel: true, canResume: false })
+    expect(buildRunCenter(project, { tickets: [], assignments: [], sessions: [], isolations: [], reports: [], events: [], now: '2026-11-21T10:01:00.000Z' })).toMatchObject({ runs: [], summary: { total: 0 } })
+  })
+})

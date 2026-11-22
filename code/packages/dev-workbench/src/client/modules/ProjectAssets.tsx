@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react'
-import { Boxes, FileText, Link2, Network, TriangleAlert } from 'lucide-react'
-import { Card, Loading, Status, type ModuleProps } from '../ui.js'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { ArrowUpRight, Boxes, FileText, Link2, Network, RefreshCw, TriangleAlert } from 'lucide-react'
+import { Badge, Card, Empty, Loading, Status, formatTime, type ModuleProps, type Tone } from '../ui.js'
+import { errorText, value } from '../api.js'
+import type { Work } from '../../shared/api.js'
 import type { SectionId } from '../navigation.js'
 import { ASSET_KIND_LABEL, buildAssetIndex, countAssets, neighbours, versionLabel, type AssetKind, type AssetNode } from '../relations.js'
 import { productDocStateLabel } from './ProductDocs.js'
@@ -10,6 +12,16 @@ const MATRIX_LIMIT = 40
 const GAP_LIMIT = 50
 const DOCUMENT_LIMIT = 50
 const ANCHOR_LIMIT = 120
+
+export function buildProjectArtifactBacklinks(projectWorks: readonly Work[], projectId: string) {
+  return projectWorks.flatMap(work =>
+    (work.artifactPromotions ?? []).filter(promotion => promotion.projectId === projectId).map(promotion => ({
+      work, promotion,
+      artifact: work.artifacts.find(item => item.artifactId === promotion.artifactId),
+      decision: work.artifactDecisions.find(item => item.decisionId === promotion.decisionId),
+    })),
+  ).sort((a, b) => b.promotion.createdAt.localeCompare(a.promotion.createdAt))
+}
 
 /**
  * 项目共同资产：项目积累了什么、彼此怎么关联、关联哪里断了。
@@ -22,6 +34,30 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
   const automation = state.automation?.projectId === projectId ? state.automation : undefined
   const loading = state.loading.includes('assets') || state.loading.includes('documents') || state.loading.includes('automation')
   const [anchor, setAnchor] = useState('')
+  const [projectWorks, setProjectWorks] = useState<Work[]>()
+  const [worksLoading, setWorksLoading] = useState(false)
+  const [worksRefreshing, setWorksRefreshing] = useState(false)
+  const [worksError, setWorksError] = useState('')
+  const loadProjectWorks = useCallback(async (silent = false) => {
+    if (!projectId) { setProjectWorks([]); return }
+    if (silent) setWorksRefreshing(true)
+    else setWorksLoading(true)
+    setWorksError('')
+    try { setProjectWorks(await value(store.api.listProjectWorks({ projectId, limit: 100 }))) }
+    catch (error) { setWorksError(errorText(error)) }
+    finally { setWorksLoading(false); setWorksRefreshing(false) }
+  }, [store, projectId])
+  useEffect(() => { setProjectWorks(undefined); void loadProjectWorks() }, [loadProjectWorks])
+  const promotionBacklinks = useMemo(() => buildProjectArtifactBacklinks(projectWorks ?? [], projectId), [projectWorks, projectId])
+  const openSourceWork = (workId: string) => {
+    store.setViewFilter('work-center', { query: workId })
+    navigate('work-center')
+  }
+  const openPromotedAsset = (targetType: 'requirement' | 'proposal' | 'defect', assetId: string) => {
+    const section: SectionId = targetType === 'requirement' ? 'requirements' : targetType === 'proposal' ? 'proposals' : 'defects'
+    store.setViewFilter(section, { query: assetId, module: '' })
+    navigate(section)
+  }
   useEffect(() => {
     if (!projectId) return
     const snapshot = store.getSnapshot()
@@ -135,6 +171,40 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
         {index.gaps.length > GAP_LIMIT && <p className="twb-muted">共 {index.gaps.length} 条，先显示前 {GAP_LIMIT} 条。</p>}</>}
     </Card>
 
+    <Card label="Work 成果回链" title="Work 成果回链" icon={<Link2 size={18} />}
+      description={<p className="twb-muted">从正式项目资产反查来源 Work、Artifact 版本与人工晋升决定。这里读取 Work 记录，不复制项目资产正文。</p>}
+      actions={<button disabled={worksLoading || worksRefreshing} onClick={() => void loadProjectWorks(true)}><RefreshCw size={13} className={worksRefreshing ? 'twb-spin' : ''} />{worksRefreshing ? '正在刷新…' : '刷新'}</button>}>
+      {worksError && <div className="twb-alert" role="alert"><strong>成果来源读取失败</strong><span>{worksError}</span><button onClick={() => void loadProjectWorks(true)}>重试</button></div>}
+      {worksLoading && !projectWorks ? <Loading label="正在读取项目关联 Work…" />
+        : !projectWorks?.length ? <Empty title="当前项目还没有关联 Work"><p>将 Work 关联到本项目后，正式资产晋升记录会出现在这里。</p></Empty>
+        : !promotionBacklinks.length ? <Empty title="尚无 Work 成果晋升记录"><p>当前关联 Work 尚未把已接受 Artifact 晋升为本项目的正式资产。</p></Empty>
+        : <div className="twb-work-asset-backlinks">
+          {promotionBacklinks.map(({ work, promotion, artifact, decision }) => {
+            const state: Record<typeof promotion.status, { label: string; tone: Tone }> = {
+              pending: { label: '等待写入', tone: 'amber' },
+              failed: { label: '晋升失败', tone: 'red' },
+              succeeded: { label: '已晋升', tone: 'green' },
+            }
+            const targetLabel = promotion.targetType === 'requirement' ? '需求版本草稿' : promotion.targetType === 'proposal' ? '方案' : '缺陷'
+            const sourceVersion = artifact?.versions.find(version => version.version === promotion.artifactVersion)
+            return <article key={promotion.promotionId}>
+              <div className="twb-work-asset-backlink-heading">
+                <div><strong>{artifact?.title || promotion.artifactId}</strong><small>{work.title} · Artifact v{promotion.artifactVersion} · {formatTime(promotion.createdAt)}</small></div>
+                <Badge tone={state[promotion.status].tone}>{state[promotion.status].label}</Badge>
+              </div>
+              <dl>
+                <div><dt>正式资产</dt><dd>{targetLabel} · {promotion.targetAssetId || '尚未创建'}</dd></div>
+                <div><dt>资产版本</dt><dd>{promotion.targetRevision ? `revision ${promotion.targetRevision}` : '——'}{promotion.targetVersionId ? ` · ${promotion.targetVersionId}` : ''}</dd></div>
+                <div><dt>源 Work</dt><dd><code>{work.workId}</code></dd></div>
+                <div><dt>源 Artifact</dt><dd><code>{promotion.artifactId}</code> · {sourceVersion?.checksum ? `SHA256 ${sourceVersion.checksum.slice(0, 16)}…` : '未记录 checksum'}</dd></div>
+                {decision && <div><dt>晋升决策</dt><dd>{decision.rationale} · {decision.decidedBy || decision.requestedBy}</dd></div>}
+              </dl>
+              {promotion.errorMessage && <p className="twb-tone-red">{promotion.errorCode} · {promotion.errorMessage}</p>}
+              <div className="twb-work-asset-backlink-actions"><div><button className="twb-link" onClick={() => openSourceWork(work.workId)}>打开来源 Work <ArrowUpRight size={13} /></button>{promotion.status === 'succeeded' && promotion.targetAssetId && <button className="twb-link" onClick={() => openPromotedAsset(promotion.targetType, promotion.targetAssetId!)}>打开正式资产 <ArrowUpRight size={13} /></button>}</div><span className="twb-muted">创建于 {formatTime(promotion.createdAt)} · 更新于 {formatTime(promotion.updatedAt)}</span></div>
+            </article>
+          })}
+        </div>}
+    </Card>
     <Card label="项目文档" title="项目文档" icon={<FileText size={18} />}>
       {!documents
         ? <p className="twb-muted">{loading ? '正在读取项目文档…' : '项目文档暂不可用。'}</p>

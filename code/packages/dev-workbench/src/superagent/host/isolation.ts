@@ -1,0 +1,242 @@
+import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { cp, lstat, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import type { IsolationRecord } from './schema.ts'
+import type { Store } from './store.ts'
+
+export type IsolationIntent = IsolationRecord['intent']
+export type IsolationMode = IsolationRecord['mode']
+
+export interface IsolationRequest {
+  ticketId: string
+  assignmentId: string
+  sessionId: string
+  projectRoot: string
+  intent: IsolationIntent
+  port?: number
+  cleanup?: IsolationRecord['cleanup']
+  createWorktree?: boolean
+}
+
+export interface IsolationManagerOptions {
+  root?: string
+  now?: () => string
+  /** Test hook: skip the real git worktree command while preserving the lease contract. */
+  createWorktree?: (projectRoot: string, worktreePath: string) => Promise<boolean>
+}
+
+export function safeIsolationSegment(value: string, label: string): string {
+  const text = value.trim()
+  if (!text || text === '.' || text === '..' || /[\\/]/.test(text) || text.includes('..') || !/^[A-Za-z0-9._-]+$/.test(text)) {
+    throw new Error(`${label}包含非法路径片段`)
+  }
+  return text
+}
+
+export function assertPathWithin(root: string, candidate: string, label = '路径'): string {
+  const rootPath = resolve(root)
+  const candidatePath = resolve(candidate)
+  const rel = relative(rootPath, candidatePath)
+  if (rel === '..' || rel.startsWith(`..${candidatePath.includes('\\') ? '\\' : '/'}`) || isAbsolute(rel)) {
+    throw new Error(`${label}越过隔离根目录`)
+  }
+  return candidatePath
+}
+
+function hashProject(projectRoot: string): string {
+  return createHash('sha256').update(resolve(projectRoot).toLowerCase()).digest('hex').slice(0, 16)
+}
+
+function runGit(cwd: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise(resolveResult => {
+    execFile('git', ['-C', cwd, ...args], { windowsHide: true, timeout: 60_000, maxBuffer: 2 * 1024 * 1024 }, (error, stdout, stderr) => {
+      const raw = error as (Error & { code?: number | string }) | null
+      resolveResult({
+        code: raw ? (typeof raw.code === 'number' ? raw.code : 1) : 0,
+        stdout: String(stdout ?? ''),
+        stderr: String(stderr ?? ''),
+      })
+    })
+  })
+}
+
+async function exists(path: string): Promise<boolean> {
+  return lstat(path).then(() => true).catch(() => false)
+}
+
+async function isGitRepository(projectRoot: string): Promise<boolean> {
+  const result = await runGit(projectRoot, ['rev-parse', '--show-toplevel'])
+  return result.code === 0 && Boolean(result.stdout.trim())
+}
+
+async function copyDirectory(source: string, destination: string): Promise<void> {
+  await cp(source, destination, {
+    recursive: true,
+    force: false,
+    errorOnExist: false,
+    filter: sourcePath => !['.git', 'node_modules', 'tmp', '.dsh'].includes(basename(sourcePath)),
+  })
+}
+
+export class ExecutionIsolationManager {
+  private readonly root: string
+  private readonly now: () => string
+  private readonly createWorktreeHook?: IsolationManagerOptions['createWorktree']
+
+  constructor(private readonly store: Store, options: IsolationManagerOptions = {}) {
+    this.root = resolve(options.root ?? join(tmpdir(), 'dsh-workbench-superagent-isolation'))
+    this.now = options.now ?? (() => new Date().toISOString())
+    this.createWorktreeHook = options.createWorktree
+  }
+
+  async acquire(request: IsolationRequest): Promise<IsolationRecord> {
+    const ticketId = safeIsolationSegment(request.ticketId, 'Ticket ID')
+    const assignmentId = safeIsolationSegment(request.assignmentId, 'Assignment ID')
+    const sessionId = safeIsolationSegment(request.sessionId, 'Session ID')
+    const projectRoot = resolve(request.projectRoot)
+    const active = this.store.isolations().find(item =>
+      item.status === 'leased'
+      && resolve(item.projectRoot).toLowerCase() === projectRoot.toLowerCase()
+      && item.intent !== 'read'
+      && request.intent !== 'read')
+    if (active) throw new Error(`执行写入冲突：项目已有活动隔离租约 ${active.isolationId}`)
+
+    const isolationId = `iso-${ticketId}-${assignmentId}-${sessionId}`
+    if (this.store.isolation(isolationId)?.status === 'leased') throw new Error(`隔离租约 ${isolationId} 已存在`)
+    const projectBucket = join(this.root, hashProject(projectRoot))
+    const leaseRoot = assertPathWithin(join(projectBucket, 'leases'), join(projectBucket, 'leases', isolationId), '隔离租约目录')
+    await mkdir(dirname(leaseRoot), { recursive: true })
+    try {
+      await mkdir(leaseRoot)
+    } catch (error) {
+      const code = (error as { code?: string }).code
+      if (code === 'EEXIST') throw new Error(`执行隔离冲突：租约目录已被占用（${isolationId}）`)
+      throw error
+    }
+
+    const dataRoot = assertPathWithin(leaseRoot, join(leaseRoot, 'test-data'), '测试数据目录')
+    const reportRoot = assertPathWithin(leaseRoot, join(leaseRoot, 'reports'), '报告目录')
+    const worktreePath = assertPathWithin(leaseRoot, join(leaseRoot, 'worktree'), '执行工作区')
+    await mkdir(dataRoot, { recursive: true })
+    await mkdir(reportRoot, { recursive: true })
+    const env: Record<string, string> = {
+      DSH_RUN_ID: isolationId,
+      DSH_RUN_DATA_DIR: dataRoot,
+      DSH_RUN_REPORT_DIR: reportRoot,
+    }
+    let mode: IsolationMode = 'shared-readonly'
+    let executionRoot = projectRoot
+    let repoRoot: string | undefined
+    let actualWorktree: string | undefined
+    const hasProject = await exists(projectRoot)
+    const git = hasProject && await isGitRepository(projectRoot)
+    if (git && request.createWorktree !== false && request.intent !== 'read') {
+      const created = this.createWorktreeHook
+        ? await this.createWorktreeHook(projectRoot, worktreePath)
+        : (await runGit(projectRoot, ['worktree', 'add', '--detach', worktreePath, 'HEAD'])).code === 0
+      if (!created) {
+        await rm(leaseRoot, { recursive: true, force: true })
+        throw new Error('无法创建独立 Git Worktree，已拒绝共享写入工作树')
+      }
+      mode = 'worktree'
+      executionRoot = worktreePath
+      actualWorktree = worktreePath
+      repoRoot = projectRoot
+    } else if (hasProject && request.intent !== 'read') {
+      await copyDirectory(projectRoot, worktreePath)
+      mode = 'directory'
+      executionRoot = worktreePath
+    } else if (git) {
+      mode = 'shared-readonly'
+      repoRoot = projectRoot
+    }
+
+    if (request.port !== undefined) {
+      if (!Number.isInteger(request.port) || request.port < 1024 || request.port > 65_535) {
+        await rm(leaseRoot, { recursive: true, force: true })
+        throw new Error(`端口 ${request.port} 不在允许范围内`)
+      }
+      const portRoot = join(projectBucket, 'ports')
+      const portLock = assertPathWithin(portRoot, join(portRoot, String(request.port)), '端口租约')
+      await mkdir(portRoot, { recursive: true })
+      try {
+        await mkdir(portLock)
+      } catch (error) {
+        await this.cleanupWorktree(projectRoot, actualWorktree, mode)
+        await rm(leaseRoot, { recursive: true, force: true })
+        if ((error as { code?: string }).code === 'EEXIST') throw new Error(`端口 ${request.port} 已被另一个 Run 占用`)
+        throw error
+      }
+      env.DSH_RUN_PORT = String(request.port)
+    }
+
+    const record: IsolationRecord = {
+      isolationId,
+      ticketId,
+      assignmentId,
+      sessionId,
+      projectRoot,
+      ...(repoRoot ? { repoRoot } : {}),
+      executionRoot,
+      ...(actualWorktree ? { worktreePath: actualWorktree } : {}),
+      dataRoot,
+      reportRoot,
+      ...(request.port !== undefined ? { port: request.port } : {}),
+      env,
+      intent: request.intent,
+      mode,
+      status: 'leased',
+      cleanup: request.cleanup ?? 'on-complete',
+      createdAt: this.now(),
+    }
+    try {
+      await writeFile(join(leaseRoot, 'lease.json'), JSON.stringify(record, null, 2), 'utf8')
+      await this.store.putIsolation(record)
+      return record
+    } catch (error) {
+      await this.cleanupWorktree(projectRoot, actualWorktree, mode)
+      await rm(leaseRoot, { recursive: true, force: true })
+      throw error
+    }
+  }
+
+  async release(isolationId: string, reason: string, failed = false): Promise<IsolationRecord | undefined> {
+    const record = this.store.isolation(isolationId)
+    if (!record || record.status !== 'leased') return record
+    const projectBucket = join(this.root, hashProject(record.projectRoot))
+    const leaseRoot = assertPathWithin(join(projectBucket, 'leases'), join(projectBucket, 'leases', isolationId), '隔离租约目录')
+    await this.cleanupWorktree(record.projectRoot, record.worktreePath, record.mode)
+    if (record.port !== undefined) {
+      await rm(assertPathWithin(join(projectBucket, 'ports'), join(projectBucket, 'ports', String(record.port)), '端口租约'), { recursive: true, force: true })
+    }
+    if (!failed || record.cleanup === 'on-complete') await rm(leaseRoot, { recursive: true, force: true })
+    return this.store.updateIsolation(isolationId, current => ({
+      ...current,
+      status: failed ? 'failed' : 'released',
+      releasedAt: this.now(),
+      releaseReason: reason.slice(0, 500),
+    }))
+  }
+
+  async releaseForSession(sessionId: string, reason: string, failed = false): Promise<void> {
+    await Promise.all(this.store.isolations().filter(item => item.sessionId === sessionId && item.status === 'leased').map(item => this.release(item.isolationId, reason, failed)))
+  }
+
+  async releaseForAssignment(assignmentId: string, reason: string, failed = false): Promise<void> {
+    await Promise.all(this.store.isolations().filter(item => item.assignmentId === assignmentId && item.status === 'leased').map(item => this.release(item.isolationId, reason, failed)))
+  }
+
+  async reconcile(activeSessionIds: Set<string>): Promise<void> {
+    for (const item of this.store.isolations().filter(value => value.status === 'leased' && !activeSessionIds.has(value.sessionId))) {
+      await this.release(item.isolationId, '宿主恢复：Session 已不活动', true).catch(() => undefined)
+    }
+  }
+
+  private async cleanupWorktree(projectRoot: string, worktreePath: string | undefined, mode: IsolationMode): Promise<void> {
+    if (!worktreePath) return
+    if (mode === 'worktree') await runGit(projectRoot, ['worktree', 'remove', '--force', worktreePath])
+    else await rm(worktreePath, { recursive: true, force: true })
+  }
+}

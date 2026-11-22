@@ -35,6 +35,19 @@ it('reserves one slot before asynchronous launch and persists cancellation befor
   expect(result.status).toBe('cancelled');expect(result.effectivePass).toBe(false)
   expect((await f.tasks.logs(first.taskId,0)).text).toContain('live log')
 })
+it('replays a Work Run hand-off to the same Task without a second spawn',async()=>{
+  const f=await fixture();let launches=0
+  const tasks=new TaskManager(f.store,()=>{launches++;return f.spawn()},()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}))
+  const first=await tasks.start(request,undefined,'00000000-0000-4000-8000-000000000301')
+  await vi.waitFor(()=>expect(f.store.get(first.taskId)?.status).toBe('running'))
+  const replay=await tasks.start(request,undefined,'00000000-0000-4000-8000-000000000301')
+  expect(replay.taskId).toBe(first.taskId)
+  expect(replay.startedAt).toBeTruthy()
+  expect(launches).toBe(1)
+  const stopping=tasks.stop(first.taskId)
+  await vi.waitFor(()=>expect(f.terminated).toBe(true))
+  f.release();await stopping
+})
 it('marks stale running records interrupted without spawning or manufacturing success',async()=>{
   const f=await fixture();const first=await f.tasks.start(request); const saved=structuredClone(f.store.get(first.taskId)!)
   f.finish({exitCode:0,signal:null}); f.release();await f.tasks.wait(first.taskId)
@@ -159,3 +172,51 @@ it('records the calling session and leaves page-launched runs unowned',async()=>
   expect(f.store.get(plain.taskId)?.sessionId).toBeUndefined()
 })
 
+
+it('times out a managed Work Run only after its process range is cleaned up',async()=>{
+  const f=await fixture()
+  const task=await f.tasks.start(request,undefined,'00000000-0000-4000-8000-000000000777',5)
+  await vi.waitFor(()=>expect(f.terminated).toBe(true))
+  f.release()
+  await f.tasks.wait(task.taskId)
+  expect(f.tasks.task(task.taskId)).toMatchObject({status:'timed_out',timedOut:true,effectivePass:false})
+  await f.tasks.close()
+})
+
+it('rejects reusing a Work Run identity with a different test request or timeout',async()=>{
+  const f=await fixture()
+  const workRunId='00000000-0000-4000-8000-000000000778'
+  const first=await f.tasks.start(request,undefined,workRunId,1000)
+  await expect(f.tasks.start({...request,suite:'different'},undefined,workRunId,1000)).rejects.toThrow(/idempotency conflict/i)
+  await expect(f.tasks.start(request,undefined,workRunId,2000)).rejects.toThrow(/idempotency conflict/i)
+  f.finish({exitCode:0,signal:null});f.release();await f.tasks.wait(first.taskId)
+  await f.tasks.close()
+})
+
+it('recovers a timed-out cleanup-failed Task as interrupted while preserving timeout provenance',async()=>{
+  const f=await fixture()
+  const first=await f.tasks.start(request,undefined,'00000000-0000-4000-8000-000000000779',5)
+  await vi.waitFor(()=>expect(f.terminated).toBe(true))
+  f.release()
+  await f.tasks.wait(first.taskId)
+  const saved=f.store.get(first.taskId)!
+  await f.store.put({...saved,status:'cleanup-failed',timedOut:true,finishedAt:'',message:'Timed out; cleanup incomplete'})
+  const recovered=new TaskManager(f.store,()=>f.spawn(),()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}))
+  await recovered.ready
+  expect(recovered.task(first.taskId)).toMatchObject({status:'interrupted',timedOut:true})
+  await recovered.close()
+})
+
+it('keeps cancellation unconfirmed after Host restart instead of manufacturing cancelled',async()=>{
+  const f=await fixture()
+  const first=await f.tasks.start(request)
+  f.finish({exitCode:0,signal:null});f.release();await f.tasks.wait(first.taskId)
+  const saved=f.store.get(first.taskId)!
+  await f.store.put({...saved,status:'cancelling',cancelRequested:true,finishedAt:''})
+  const recovered=new TaskManager(f.store,()=>f.spawn(),()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}))
+  await recovered.ready
+  expect(recovered.task(first.taskId).status).toBe('interrupted')
+  expect(f.store.get(first.taskId)?.cancelRequested).toBe(true)
+  expect(recovered.task(first.taskId).effectivePass).toBe(false)
+  await recovered.close()
+})

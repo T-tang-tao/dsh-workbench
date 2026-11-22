@@ -1,0 +1,234 @@
+import React, { useEffect, useState } from 'react'
+import { Plus } from 'lucide-react'
+import type { WorkPlanStatus, StepStatus, Work } from '../shared/api.js'
+import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.js'
+import { errorText, value, type WorkbenchRemote } from './api.js'
+import { Badge, formatTime, type Tone } from './ui.js'
+
+const planLabels: Record<WorkPlanStatus, string> = {
+  draft: '草稿', proposed: '待审核', accepted: '已批准', active: '执行中',
+  completed: '已完成', superseded: '已被替代', rejected: '已拒绝',
+}
+const stepLabels: Record<StepStatus, string> = {
+  pending: '待处理', ready: '就绪', assigned: '已分配', running: '执行中',
+  waiting_human: '待人工处理', reviewing: '审核中', succeeded: '已完成',
+  failed: '失败', blocked: '阻塞', canceled: '已取消', skipped: '已跳过',
+}
+const planTone = (status: WorkPlanStatus): Tone => status === 'active' || status === 'accepted' ? 'blue' : status === 'completed' ? 'green' : status === 'rejected' ? 'red' : 'gray'
+const stepTone = (status: StepStatus): Tone => status === 'succeeded' || status === 'skipped' ? 'green' : status === 'running' || status === 'ready' ? 'blue' : status === 'blocked' || status === 'failed' ? 'red' : status === 'waiting_human' ? 'amber' : 'gray'
+const parseLines = (text: string) => text.split(/\n|;/).map(item => item.trim()).filter(Boolean)
+
+export function WorkPlanSection({ api, work, onWorkUpdated }: { api: WorkbenchRemote; work: Work; onWorkUpdated: (work: Work) => void }) {
+  const [creatingPlan, setCreatingPlan] = useState(false)
+  const [planGoal, setPlanGoal] = useState(work.goal)
+  const [planCriteria, setPlanCriteria] = useState('')
+  const [planError, setPlanError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [stepFormPlanId, setStepFormPlanId] = useState('')
+  const [stepTitle, setStepTitle] = useState('')
+  const [stepObjective, setStepObjective] = useState('')
+  const [stepCriteria, setStepCriteria] = useState('')
+  const [stepDependencies, setStepDependencies] = useState<string[]>([])
+  const [stepError, setStepError] = useState('')
+  const [legacyPlans, setLegacyPlans] = useState<LegacyPlanProjection[]>([])
+  const [legacyLoading, setLegacyLoading] = useState(false)
+  const [legacyError, setLegacyError] = useState('')
+
+  useEffect(() => {
+    let current = true
+    setLegacyLoading(true)
+    setLegacyError('')
+    void value(api.listWorkLegacyPlans(work.workId)).then(result => {
+      if (current) setLegacyPlans(result)
+    }).catch(error => {
+      if (current) setLegacyError(errorText(error))
+    }).finally(() => {
+      if (current) setLegacyLoading(false)
+    })
+    return () => { current = false }
+  }, [api, work.workId, work.revision])
+
+  const plans = work.plans ?? []
+  const steps = work.steps ?? []
+  const openPlanExists = plans.some(plan => ['draft', 'proposed', 'accepted', 'active'].includes(plan.status))
+
+  const createPlan = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const acceptanceCriteria = parseLines(planCriteria)
+    if (saving || !planGoal.trim() || !acceptanceCriteria.length) return
+    setSaving(true)
+    setPlanError('')
+    try {
+      const updated = await value(api.createWorkPlan({
+        workId: work.workId,
+        expectedWorkRevision: work.revision,
+        goalSnapshot: planGoal.trim(),
+        acceptanceCriteria,
+      }))
+      onWorkUpdated(updated)
+      setCreatingPlan(false)
+      setPlanCriteria('')
+    } catch (error) {
+      setPlanError(errorText(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const transitionPlan = async (planId: string, planRevision: number, to: WorkPlanStatus) => {
+    const reason = window.prompt(to === 'accepted' ? '请填写计划批准理由' : to === 'superseded' ? '请说明替代当前计划的原因' : '请填写本次计划状态变更原因')
+    if (!reason?.trim() || saving) return
+    const hasActiveSteps = (work.steps ?? []).some(step => step.planId === planId && ['assigned', 'running', 'waiting_human', 'reviewing'].includes(step.status))
+    const dispositionChoice = to === 'superseded' && hasActiveSteps
+      ? window.prompt('当前计划存在运行中的步骤。请输入 continue_active_runs（继续当前运行）或 stop_and_replan（记录停止并重新规划意图；实际运行控制将在执行接入阶段生效）。', 'continue_active_runs')
+      : null
+    if (to === 'superseded' && hasActiveSteps && !['continue_active_runs', 'stop_and_replan'].includes(dispositionChoice || '')) return
+    const runtimeDisposition = dispositionChoice === 'continue_active_runs' || dispositionChoice === 'stop_and_replan' ? dispositionChoice : undefined
+    setSaving(true)
+    setPlanError('')
+    try {
+      const updated = await value(api.transitionWorkPlan({
+        workId: work.workId,
+        planId,
+        expectedWorkRevision: work.revision,
+        expectedRevision: planRevision,
+        to,
+        reason: reason.trim(),
+        ...(runtimeDisposition ? { runtimeDisposition } : {}),
+      }))
+      onWorkUpdated(updated)
+    } catch (error) {
+      setPlanError(errorText(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const createStep = async (event: React.FormEvent<HTMLFormElement>, planId: string, planRevision: number) => {
+    event.preventDefault()
+    const acceptanceCriteria = parseLines(stepCriteria)
+    if (saving || !stepTitle.trim() || !stepObjective.trim() || !acceptanceCriteria.length) return
+    const planSteps = steps.filter(step => step.planId === planId)
+    setSaving(true)
+    setStepError('')
+    try {
+      const updated = await value(api.createWorkStep({
+        workId: work.workId,
+        planId,
+        expectedWorkRevision: work.revision,
+        expectedPlanRevision: planRevision,
+        title: stepTitle.trim(),
+        objective: stepObjective.trim(),
+        order: Math.max(0, ...planSteps.map(step => step.order)) + 1,
+        dependsOn: stepDependencies,
+        acceptanceCriteria,
+        authorizationProfile: 'standard',
+      }))
+      onWorkUpdated(updated)
+      setStepFormPlanId('')
+      setStepTitle('')
+      setStepObjective('')
+      setStepCriteria('')
+      setStepDependencies([])
+    } catch (error) {
+      setStepError(errorText(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const transitionStep = async (planId: string, planRevision: number, stepId: string, stepRevision: number, to: StepStatus) => {
+    const reason = window.prompt('请填写步骤状态变更原因')
+    if (!reason?.trim() || saving) return
+    setSaving(true)
+    setStepError('')
+    try {
+      const updated = await value(api.transitionWorkStep({
+        workId: work.workId,
+        planId,
+        stepId,
+        expectedWorkRevision: work.revision,
+        expectedPlanRevision: planRevision,
+        expectedRevision: stepRevision,
+        to,
+        reason: reason.trim(),
+      }))
+      onWorkUpdated(updated)
+    } catch (error) {
+      setStepError(errorText(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <section className="twb-work-plans">
+    <div className="twb-work-plans-heading">
+      <div><h3>计划与步骤</h3><p>Plan / Step 独立版本化，所有修改通过 Work revision 与 Plan revision CAS 保存。</p></div>
+      <button disabled={saving || openPlanExists} onClick={() => { setCreatingPlan(value => !value); setPlanError('') }}><Plus size={14} />新建计划</button>
+    </div>
+    {planError && <div className="twb-alert" role="alert"><strong>计划操作失败</strong><span>{planError}</span></div>}
+    {creatingPlan && <form className="twb-work-plan-form" onSubmit={createPlan}>
+      <label><span>计划目标</span><textarea required rows={2} value={planGoal} onChange={event => setPlanGoal(event.target.value)} /></label>
+      <label><span>验收条件（每行一条）</span><textarea required rows={3} value={planCriteria} onChange={event => setPlanCriteria(event.target.value)} placeholder={'交付物可用\n关键场景通过验证'} /></label>
+      <div className="twb-work-form-actions"><button type="button" disabled={saving} onClick={() => setCreatingPlan(false)}>取消</button><button className="twb-primary" type="submit" disabled={saving || !planGoal.trim() || !parseLines(planCriteria).length}>{saving ? '正在保存…' : '创建草稿计划'}</button></div>
+    </form>}
+    {!plans.length && !creatingPlan && <p className="twb-muted">还没有 Work 原生计划。可以创建草稿计划并逐步添加步骤。</p>}
+    <div className="twb-work-plan-list">
+      {plans.slice().sort((a, b) => b.version - a.version).map(plan => {
+        const planSteps = steps.filter(step => step.planId === plan.planId).sort((a, b) => a.order - b.order)
+        const canEditSteps = plan.status === 'draft'
+        const canSetReady = plan.status === 'active' && work.activePlanId === plan.planId
+        return <article className="twb-work-plan-card" key={plan.planId}>
+          <div className="twb-work-plan-card-heading">
+            <div><strong>计划 v{plan.version}</strong><small>{plan.planId}</small></div>
+            <Badge tone={planTone(plan.status)}>{planLabels[plan.status]}</Badge>
+          </div>
+          <p className="twb-work-plan-goal">{plan.goalSnapshot}</p>
+          <div className="twb-work-plan-criteria"><strong>验收条件</strong><ul>{plan.acceptanceCriteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul></div>
+          {plan.nonGoals.length > 0 && <p className="twb-muted">不包含：{plan.nonGoals.join('；')}</p>}
+          <div className="twb-work-plan-actions">
+            {plan.status === 'draft' && <button disabled={saving || !planSteps.length} onClick={() => void transitionPlan(plan.planId, plan.revision, 'proposed')}>提交审核</button>}
+            {plan.status === 'proposed' && <><button disabled={saving} onClick={() => void transitionPlan(plan.planId, plan.revision, 'accepted')}>批准计划</button><button disabled={saving} onClick={() => void transitionPlan(plan.planId, plan.revision, 'rejected')}>拒绝</button></>}
+            {plan.status === 'accepted' && <><button className="twb-primary" disabled={saving} onClick={() => void transitionPlan(plan.planId, plan.revision, 'active')}>激活计划</button><button disabled={saving} onClick={() => void transitionPlan(plan.planId, plan.revision, 'superseded')}>废弃并替代</button></>}
+            {plan.status === 'active' && <><button disabled={saving || !planSteps.every(step => ['succeeded', 'skipped'].includes(step.status))} title="所有步骤成功或跳过后才能完成计划" onClick={() => void transitionPlan(plan.planId, plan.revision, 'completed')}>完成计划</button><button disabled={saving} onClick={() => void transitionPlan(plan.planId, plan.revision, 'superseded')}>废弃并替代</button></>}
+          </div>
+          <div className="twb-work-steps-heading"><strong>步骤</strong><span>{planSteps.length} 项 · 修订 v{plan.revision}</span>{canEditSteps && <button disabled={saving} onClick={() => { setStepFormPlanId(stepFormPlanId === plan.planId ? '' : plan.planId); setStepDependencies([]); setStepError('') }}><Plus size={13} />添加步骤</button>}</div>
+          {stepError && <div className="twb-alert" role="alert"><strong>步骤操作失败</strong><span>{stepError}</span></div>}
+          {stepFormPlanId === plan.planId && canEditSteps && <form className="twb-work-plan-form" onSubmit={event => void createStep(event, plan.planId, plan.revision)}>
+            <label><span>步骤标题</span><input required maxLength={200} value={stepTitle} onChange={event => setStepTitle(event.target.value)} /></label>
+            <label><span>目标与说明</span><textarea required rows={2} value={stepObjective} onChange={event => setStepObjective(event.target.value)} /></label>
+            <label><span>步骤验收条件（每行一条）</span><textarea required rows={2} value={stepCriteria} onChange={event => setStepCriteria(event.target.value)} /></label>
+            {!!planSteps.length && <label><span>前置步骤（可多选）</span><select multiple value={stepDependencies} onChange={event => setStepDependencies(Array.from(event.currentTarget.selectedOptions, option => option.value))}>{planSteps.map(step => <option key={step.stepId} value={step.stepId}>{step.order}. {step.title}</option>)}</select></label>}
+            <div className="twb-work-form-actions"><button type="button" disabled={saving} onClick={() => setStepFormPlanId('')}>取消</button><button className="twb-primary" type="submit" disabled={saving || !stepTitle.trim() || !stepObjective.trim() || !parseLines(stepCriteria).length}>{saving ? '正在保存…' : '保存步骤'}</button></div>
+          </form>}
+          {!planSteps.length ? <p className="twb-muted">尚未添加步骤。</p> : <ol className="twb-work-step-list">{planSteps.map(step => {
+            const dependencyTitles = step.dependsOn.map(id => planSteps.find(item => item.stepId === id)?.title || id)
+            const targets: StepStatus[] = step.status === 'pending' ? ['blocked', 'canceled', 'skipped'] : step.status === 'ready' ? ['blocked', 'canceled'] : step.status === 'blocked' ? ['canceled'] : []
+            const dependenciesReady = step.dependsOn.every(id => planSteps.some(item => item.stepId === id && ['succeeded', 'skipped'].includes(item.status)))
+            if (canSetReady && dependenciesReady && ['pending', 'blocked'].includes(step.status)) targets.unshift('ready')
+            return <li key={step.stepId}>
+              <div className="twb-work-step-heading"><span className="twb-work-step-order">{step.order}</span><div><strong>{step.title}</strong><small>{step.stepId}</small></div><Badge tone={stepTone(step.status)}>{stepLabels[step.status]}</Badge></div>
+              <p>{step.objective}</p>
+              {dependencyTitles.length > 0 && <small className="twb-muted">依赖：{dependencyTitles.join('、')}</small>}
+              {canSetReady && step.dependsOn.length > 0 && !dependenciesReady && <small className="twb-tone-amber">前置步骤尚未成功或跳过，当前不可就绪。</small>}
+              <ul className="twb-work-step-criteria">{step.acceptanceCriteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul>
+              {targets.length > 0 && <div className="twb-work-plan-actions">{targets.map(target => <button key={target} disabled={saving} onClick={() => void transitionStep(plan.planId, plan.revision, step.stepId, step.revision, target)}>{target === 'ready' ? '标记就绪' : target === 'blocked' ? '标记阻塞' : target === 'skipped' ? '跳过' : '取消步骤'}</button>)}</div>}
+              {step.statusHistory.length > 0 && <small className="twb-muted">最近记录：{step.statusHistory[step.statusHistory.length - 1].reason}</small>}
+            </li>
+          })}</ol>}
+        </article>
+      })}
+    </div>
+    {work.planDecisions?.length > 0 && <div className="twb-work-plan-decisions"><strong>计划决策记录</strong>{work.planDecisions.slice().reverse().map(decision => <p key={decision.decisionId}><Badge tone={decision.status === 'approved' ? 'green' : decision.status === 'rejected' ? 'red' : 'gray'}>{decision.decisionType === 'plan_acceptance' ? '计划审批' : '计划变更'}</Badge> {decision.rationale} <small>· {decision.decidedBy || decision.requestedBy} · {formatTime(decision.decidedAt || decision.createdAt)}</small></p>)}</div>}
+    <div className="twb-work-legacy-plans">
+      <strong>旧 Ticket 计划（只读兼容）</strong>
+      {legacyLoading ? <p className="twb-muted">正在读取旧计划…</p> : legacyError ? <p className="twb-tone-amber">旧计划读取失败：{legacyError}</p> : legacyPlans.length ? legacyPlans.map(legacy => <article key={legacy.legacyPlanId}>
+        <div><strong>{legacy.title}</strong><Badge tone="gray">只读 · Ticket v{legacy.ticketRevision}</Badge></div>
+        <p className="twb-muted">{legacy.ticketId} · {legacy.ticketStatus} · 当前阶段 {legacy.currentStage} · Ticket 修订 {legacy.ticketRevision}</p>
+        <p className="twb-muted">阶段状态：{legacy.stages.map(stage => stage.name + '：' + stage.status).join('；') || '无阶段快照'}</p>
+        <ol>{legacy.steps.map(step => <li key={step.legacyStepId}>{step.order}. {step.title} · {step.status || '未标记'}</li>)}</ol>
+        {legacy.acceptance.length > 0 && <ul>{legacy.acceptance.map(item => <li key={item.acId}>{item.text} · {item.status}</li>)}</ul>}
+      </article>) : <p className="twb-muted">没有可关联的旧 Ticket 计划。</p>}
+    </div>
+  </section>
+}

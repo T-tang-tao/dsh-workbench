@@ -1,0 +1,138 @@
+name: Build and release Workbench plugin
+
+on:
+  push:
+    branches:
+      - dev
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workbench-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PNPM_VERSION: 10.18.3
+  NODE_VERSION: 24
+  TZ: Asia/Shanghai
+  PACKAGE_DIR: code/packages/dev-workbench
+
+jobs:
+  verify:
+    name: Verify and package
+    runs-on: ubuntu-latest
+    env:
+      DSH_TASK_ID: ci-${{ github.run_id }}
+    outputs:
+      package_version: ${{ steps.metadata.outputs.package_version }}
+      package_file: ${{ steps.metadata.outputs.package_file }}
+      package_sha256: ${{ steps.package.outputs.package_sha256 }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+          package_json_file: code/package.json
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: code/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: code
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify project
+        working-directory: code
+        run: pnpm verify
+
+      - name: Read package metadata
+        id: metadata
+        shell: bash
+        run: |
+          version=$(node -p "require('./${PACKAGE_DIR}/package.json').version")
+          echo "package_version=$version" >> "$GITHUB_OUTPUT"
+          echo "package_file=dsh-dev-workbench-$version.tgz" >> "$GITHUB_OUTPUT"
+
+      - name: Build plugin package
+        working-directory: code
+        run: pnpm pack:plugin
+
+      - name: Check package contents
+        working-directory: code
+        env:
+          DSH_TASK_ID: ci-${{ github.run_id }}
+        run: node tools/check-package.mjs
+
+      - name: Locate and checksum package
+        id: package
+        shell: bash
+        run: |
+          package=$(find "tmp/ci-${GITHUB_RUN_ID}/artifacts" -maxdepth 1 -type f -name 'dsh-dev-workbench.tgz' -print -quit)
+          test -n "$package"
+          sha256sum "$package" > "${package%.tgz}.sha256"
+          versioned="$(dirname "$package")/dsh-dev-workbench-${{ steps.metadata.outputs.package_version }}.tgz"
+          mv "$package" "$versioned"
+          mv "${package%.tgz}.sha256" "${versioned%.tgz}.sha256"
+          sed -i "s#dsh-dev-workbench.tgz#$(basename "$versioned")#" "${versioned%.tgz}.sha256"
+          echo "package_sha256=$(cut -d ' ' -f 1 "${versioned%.tgz}.sha256")" >> "$GITHUB_OUTPUT"
+          echo "package=$versioned" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-dev-workbench-${{ steps.metadata.outputs.package_version }}-${{ github.sha }}
+          path: tmp/ci-${{ github.run_id }}/artifacts/*
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download packaged plugin
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dsh-dev-workbench-${{ needs.verify.outputs.package_version }}-${{ github.sha }}
+          path: release-assets
+          merge-multiple: true
+
+      - name: Rename checksum manifest
+        shell: bash
+        run: |
+          checksum=$(find release-assets -type f -name '*.sha256' -print -quit)
+          package=$(find release-assets -type f -name '*.tgz' -print -quit)
+          test -n "$checksum"
+          test -n "$package"
+          printf '%s  %s\n' "$(cut -d ' ' -f 1 "$checksum")" "$(basename "$package")" > release-assets/SHA256SUMS.txt
+
+      - name: Validate tag version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          test "$tag_version" = "${{ needs.verify.outputs.package_version }}" || {
+            echo "Tag $GITHUB_REF_NAME does not match package version ${{ needs.verify.outputs.package_version }}" >&2
+            exit 1
+          }
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: release-assets/*

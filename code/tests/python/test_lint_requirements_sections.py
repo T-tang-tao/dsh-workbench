@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -32,7 +33,10 @@ def run(project: Path, *args: str) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        env={"PYTHONUTF8": "1", "PATH": ""},
+        # 继承 USERPROFILE/APPDATA 等变量：yaml 装在用户级 site-packages，
+        # 清空整个 env 会让 lint-requirements.py 子进程无法 import yaml。
+        # PATH 置空保留隔离外部工具的意图，sys.executable 已是绝对路径不受影响。
+        env={**os.environ, "PYTHONUTF8": "1", "PATH": ""},
     )
 
 

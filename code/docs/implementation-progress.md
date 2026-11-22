@@ -2,7 +2,7 @@
 title: 开发工作台实施记录（索引）
 type: implementation-ledger
 created: 2026-10-21
-updated: 2026-11-17
+updated: 2026-11-22
 status: active
 ---
 
@@ -17,7 +17,7 @@ status: active
 | Python | 内置通用内核、CLI、collect/run、JSON 查询及测试 | 已实现；测试数量与通过情况以对应日期归档与 `git log` 为准，不代表当前 HEAD |
 | Host | 独立构建工作区、Typert、共享服务、缓存及执行管理 | 已实现；同上 |
 | Client/资源 | Workbench 五个业务域、页头项目配置/Agent 执行记录、Preset/Skills、原生 Agent 交接 | 源码与测试已覆盖；当前 test Profile 在线状态未在本次核验 |
-| SuperAgent | 独立伴生插件：Ticket 队列、Assignment/Session、Worker 派发、Report/Eval、团队独立审核、审批授权、会话超时、团队运行设置、单一紧凑看板与页头项目切换 | 本轮 `pnpm verify`、最新打包安装与 test Profile（3094）六组团队运行设置在线验收已过；独立审核节点永久保留，支持自动派发/人工启动，固定只读 Reviewer 按 Host 成员能力显示绑定状态。SA-001/SA-002 真实 Ticket 已验证人工/自动派发和槽满排队补派；最新包安装后已复验取消终态文案，但最新 `review.dispatch-started`、超时释放及错误身份拒绝仍需新 Ticket 在线闭环；角色模型、主控继承、自动推送/合并和项目级并发仍未接入 |
+| SuperAgent | 独立伴生插件：Ticket 队列、Assignment/Session、Worker 派发、Report/Eval、团队独立审核、审批授权、会话超时、团队运行设置、Capability Catalog、执行隔离、Run Center、迁移对账 | P6-001 已加入只读 Capability Catalog，统一适配 Agent、Workbench Tool 与 Python Test Engine，并暴露 `superagent/getCapabilityCatalog`；已通过 PR #40 合入 dev（merge commit `d253d7b`）。P6-002 已完成 Host Remote 鉴权、Mandate/Approval 主体与策略版本绑定及负向测试，并已在本地合入 dev（merge commit `d33d22c`）；P6-003 已完成执行隔离与 Git Worktree 租约实现并在本地 dev 合入 `c9508af`；P6-004 Run Center 已在本地 dev 合入 `4777483`；P6-005 已在本地 dev 合入 `39d5eae`；P6-006 已完成性能基准、全量验证、安装和浏览器验收，并已合入本地 dev（be0233fa）；用户已确认验收，后续阶段保持暂停。既有团队运行设置与在线验收结论见对应实施记录 |
 | 受管文档 Agent 闭环 | 模板/提示词版本化、任务配置冻结、文档生成/审查状态机、驾驶舱待办 | **未实现/待评审**：REQ-007..010 均为 draft；当前源码只有只读产品文档与普通 Agent 会话交接，不含该闭环 |
 | 集成验收 | 动态原型、打包、根检查、真实执行、Web 验收证据 | 页面与只读 Agent 已验；完整 Agent 闭环 runtime-unverified |
 
@@ -35,6 +35,15 @@ status: active
 
 ## 最近 5 条
 
+- **2026-11-22 文档与发布基线刷新**：README / AGENTS / 工程说明 / 架构补齐整体架构、Work 闭环、Ticket 状态、分支与发布流程图；新增 GitHub Actions（dev 构建 Artifact、`v*` tag 发 Release，v0.1.5 已发布）；删除入库的 `release/` 二进制；`dev` 整体合入 `master`。
+- **2026-11-22 DC-P2-002 ProjectLink 关联审计**：Work 聚合新增追加式 `projectLinkHistory`，覆盖来源关联、link、主项目降级和 unlink；定向 Work Service/Host Remote 50 tests、`pnpm typecheck`、`pnpm verify` 通过，已合入本地 dev（merge commit `2f74e63`）。最新 dev 的 `pnpm verify:full`、`pnpm pack:plugin`、`node tools/check-package.mjs`（473 files / 0 errors）、test Profile 安装、源码/安装文件 SHA256 核对和真实浏览器验收均通过；用户已确认当前 TODO 收尾，本任务记录为「已验收」。详见 `workspace/reports/实施记录/2026-11/DC-P2-002-ProjectLink关联审计实施记录-2026-11-22.md` 与 `workspace/reports/P2-002-安装后浏览器验收-2026-11-22.md`。
+- **2026-11-22 DC-P2-001 ProjectLink 权限边界**：新增 actor/action 级 Project access resolver，Host 传递 callerSession，link/unlink/read 越权负向覆盖通过；已合入本地 dev（merge commit `bc27eba`），仍保持单用户 workspace 边界。详见 `workspace/reports/实施记录/2026-11/DC-P2-001-ProjectLink权限边界实施记录-2026-11-22.md`。
+- **2026-11-22 DC-P1-004 核心回归**：修正 Vitest 对 `*.test.tsx` 的发现范围；定向 UI 回归 7 tests、最新全量 Vitest 124 files / 1174 tests 通过，已合入本地 dev（merge commit `9c1da73`）并通过 `pnpm verify:full`；证据见 `workspace/reports/实施记录/2026-11/DC-P1-004核心回归与可运行性实施记录-2026-11-22.md`。
+- **2026-11-21～2026-11-22 P6-006 性能/安全/E2E/用户验收**：新增迁移基准、runtime 版本一致性和迁移负向测试；已合入本地 dev（be0233fa），最新 dev 的 `pnpm verify:full`、打包/包检查、test Profile 安装与 Work/Project/Artifact 浏览器验收通过；用户已确认验收，后续阶段保持暂停。详见 `workspace/reports/P6-006-安装后浏览器验收-2026-11-21.md`。
+- **2026-11-21 P6-005 迁移对账**：新增确定性快照、checksum、dry-run 差异、幂等/回滚、影子读和只读 `migrationCheck` Remote rehearsal；已在本地 dev 合入 `39d5eae`；详见 `workspace/reports/实施记录/2026-11/P6-005迁移对账与回滚演练实施记录-2026-11-21.md`。
+- **2026-11-21 P6-004 Run Center**：新增执行中心投影、隔离资源/诊断/事件展示、取消/恢复/重试入口和凭据脱敏；已在本地 dev 合入 `4777483`；详见 `workspace/reports/实施记录/2026-11/P6-004运行中心与故障恢复实施记录-2026-11-21.md`。
+- **2026-11-21 P6-002/P6-003 治理与执行隔离**：Host Remote 调用方边界、Mandate/Approval 主体绑定、执行隔离租约、Git Worktree、测试数据/报告/端口隔离和路径/并发保护已在本地 dev 合入 `d33d22c` / `c9508af`；详见对应实施记录。
+- **2026-11-21 P6-001 Capability Catalog**：统一 `CapabilityView` 只读契约，适配 SuperAgent Agent、Workbench Tool 与 Python Test Engine；新增 `superagent/getCapabilityCatalog`，Tool schema 复用生成的 Typert Remote codec；详见 `workspace/reports/实施记录/2026-11/P6-001能力目录与适配实施记录-2026-11-21.md`。
 - **2026-11-08 SuperAgent 团队运行设置**：审核计划补齐与所有入口统一门禁、ProjectPolicy revision/CAS、Assignment 超时释放槽位、团队运行摘要与五组设置、窄屏页头入口落地；随后将“自我审核”收口为团队独立审核，审核节点永久保留，支持自动派发/人工启动并固定只读 Reviewer；Reviewer 绑定改为读取 Host 实际上报成员能力。86 文件 / 847 条测试通过；最新包已安装，六组设置、四档宽度、1280x720 sticky footer、人工启动固定 Reviewer、自动派发、槽满排队补派及取消终态文案均已验证。最新 `review.dispatch-started` 尚未用安装后新建 Ticket 复验，超时释放和错误身份拒绝仍未在线闭环。
 - **2026-11-08 写协议结构化重构**：`writes.py` 1660 → 96 行门面，拆出 lock/journal/ledger_io/ledger_normalize/entity_registry/patch_ops/write_protocol/write_tools/patch_api，依赖改为单向、实体走 `EntitySpec` 自注册，行为契约不变。
 - **2026-11-05 文档治理落地**：统一规格、归档实施记录、资产去重并增加文档检查。

@@ -7,20 +7,29 @@ import os
 from pathlib import Path
 
 import pytest
-from _pytest.python import CallSpec2
 from _pytest.skipping import evaluate_skip_marks
 
 from utils.case_schema import canonical_case_id, case_digest, execution_digest
 from security.redaction import redact
 
 
-def asset(item):
+BUSINESS_CASE_STASH_KEY = pytest.StashKey()
+
+
+def business_case_for_item(item):
+    value = item.stash.get(BUSINESS_CASE_STASH_KEY, None)
+    if isinstance(value, dict):
+        return value
     callspec = getattr(item, "callspec", None)
     if callspec:
         value = callspec.params.get("business_case", callspec.params.get("case"))
         if isinstance(value, dict):
             return value
     return None
+
+
+def asset(item):
+    return business_case_for_item(item)
 
 
 def normalized_nodeid(nodeid):
@@ -56,7 +65,7 @@ class AutomationFile(pytest.File):
                 assert result.passed, result.message
 
             item = pytest.Function.from_parent(self, name=case["case_id"], callobj=execute)
-            item.callspec = CallSpec2(params={"business_case": case})
+            item.stash[BUSINESS_CASE_STASH_KEY] = case
             item.add_marker(getattr(pytest.mark, case["type"]))
             item.add_marker(getattr(pytest.mark, case["priority"]))
             if not row["enabled"]:

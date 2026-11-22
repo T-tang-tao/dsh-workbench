@@ -1,0 +1,392 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, Clock3, Plus, RefreshCw, Search, X } from 'lucide-react'
+import type { Work, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
+import { errorText, value, type WorkbenchRemote } from './api.js'
+import { WorkPlanSection } from './WorkPlanSection.js'
+import { WorkRunSection } from './WorkRunSection.js'
+import { WorkArtifactSection } from './WorkArtifactSection.js'
+import { Badge, Empty, Loading, formatTime, type Tone } from './ui.js'
+
+const statusLabels: Record<WorkStatus, string> = {
+  draft: '草稿',
+  ready: '待开始',
+  in_progress: '进行中',
+  waiting_human: '待我处理',
+  blocked: '已阻塞',
+  completed: '已完成',
+  canceled: '已取消',
+  failed: '执行失败',
+}
+const priorityLabels: Record<WorkPriority, string> = {
+  low: '低',
+  normal: '普通',
+  high: '高',
+  urgent: '紧急',
+}
+const statusTones: Record<WorkStatus, Tone> = {
+  draft: 'gray',
+  ready: 'blue',
+  in_progress: 'blue',
+  waiting_human: 'amber',
+  blocked: 'red',
+  completed: 'green',
+  canceled: 'gray',
+  failed: 'red',
+}
+const priorityTones: Record<WorkPriority, Tone> = {
+  low: 'gray',
+  normal: 'blue',
+  high: 'amber',
+  urgent: 'red',
+}
+const statusOptions: WorkStatus[] = ['draft', 'ready', 'in_progress', 'waiting_human', 'blocked', 'completed', 'canceled', 'failed']
+const priorityOptions: WorkPriority[] = ['urgent', 'high', 'normal', 'low']
+const transitionTargets: Record<WorkStatus, readonly WorkStatus[]> = {
+  draft: ['ready', 'canceled'],
+  ready: ['in_progress', 'canceled'],
+  in_progress: ['waiting_human', 'blocked', 'canceled', 'failed'],
+  waiting_human: ['in_progress', 'blocked', 'canceled'],
+  blocked: ['in_progress', 'canceled'],
+  completed: [],
+  canceled: [],
+  failed: ['ready'],
+}
+const transitionLabels: Record<WorkStatus, string> = {
+  draft: '草稿',
+  ready: '待开始',
+  in_progress: '进行中',
+  waiting_human: '待我处理',
+  blocked: '已阻塞',
+  completed: '已完成',
+  canceled: '已取消',
+  failed: '执行失败',
+}
+const transitionActionLabels: Partial<Record<WorkStatus, string>> = {
+  ready: '确认目标并准备',
+  in_progress: '开始 / 恢复推进',
+  waiting_human: '转为待我处理',
+  blocked: '标记阻塞',
+  canceled: '取消 Work',
+  failed: '标记不可恢复失败',
+}
+
+function idempotencyKey(): string {
+  const random = globalThis.crypto?.randomUUID?.()
+  return `work-center:${random || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
+}
+function searchableText(work: Work): string {
+  return [work.title, work.goal, work.description, work.workId, work.owner || '', ...work.labels, ...work.projectLinks.map(link => link.projectId)].join(' ').toLocaleLowerCase()
+}
+function WorkStatusBadge({ status }: { status: WorkStatus }) {
+  return <Badge tone={statusTones[status]}>{statusLabels[status]}</Badge>
+}
+function WorkPriorityBadge({ priority }: { priority: WorkPriority }) {
+  return <Badge tone={priorityTones[priority]}>{priorityLabels[priority]}优先级</Badge>
+}
+
+export function WorkCenter({ api, initialWorkId, onInitialWorkOpened }: { api: WorkbenchRemote; initialWorkId?: string; onInitialWorkOpened?: () => void }) {
+  const [works, setWorks] = useState<Work[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
+  const [listError, setListError] = useState('')
+  const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<WorkStatus | ''>('')
+  const [priorityFilter, setPriorityFilter] = useState<WorkPriority | ''>('')
+  const [selectedId, setSelectedId] = useState('')
+  useEffect(() => {
+    if (!initialWorkId) return
+    setSelectedId(initialWorkId)
+    onInitialWorkOpened?.()
+  }, [initialWorkId, onInitialWorkOpened])
+  const [detail, setDetail] = useState<Work | null>()
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState('')
+  const [detailReload, setDetailReload] = useState(0)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [createError, setCreateError] = useState('')
+  const [createTitle, setCreateTitle] = useState('')
+  const [createGoal, setCreateGoal] = useState('')
+  const [createDescription, setCreateDescription] = useState('')
+  const [createPriority, setCreatePriority] = useState<WorkPriority>('normal')
+  const [notice, setNotice] = useState('')
+  const listRequest = useRef(0)
+  const detailRequest = useRef(0)
+  const loadedRef = useRef(false)
+
+  const loadWorks = useCallback(async (silent = false) => {
+    const request = ++listRequest.current
+    if (silent && loadedRef.current) setRefreshing(true)
+    else setLoading(true)
+    setListError('')
+    try {
+      const result = await value(api.listWorks({ limit: 100 }))
+      if (request !== listRequest.current) return
+      setWorks(result)
+      loadedRef.current = true
+      setLoaded(true)
+    } catch (error) {
+      if (request === listRequest.current) setListError(errorText(error))
+    } finally {
+      if (request === listRequest.current) {
+        setLoading(false)
+        setRefreshing(false)
+      }
+    }
+  }, [api])
+
+  useEffect(() => {
+    void loadWorks()
+    return () => { listRequest.current++ }
+  }, [loadWorks])
+
+  useEffect(() => {
+    if (!selectedId) {
+      setDetail(undefined)
+      setDetailError('')
+      setDetailLoading(false)
+      return
+    }
+    const request = ++detailRequest.current
+    setDetail(undefined)
+    setDetailError('')
+    setDetailLoading(true)
+    void value(api.getWork(selectedId)).then(result => {
+      if (request === detailRequest.current) setDetail(result)
+    }).catch(error => {
+      if (request === detailRequest.current) setDetailError(errorText(error))
+    }).finally(() => {
+      if (request === detailRequest.current) setDetailLoading(false)
+    })
+    return () => { if (request === detailRequest.current) detailRequest.current++ }
+  }, [api, selectedId, detailReload])
+
+  const visibleWorks = useMemo(() => {
+    const needle = query.trim().toLocaleLowerCase()
+    return works.filter(work =>
+      (!needle || searchableText(work).includes(needle)) &&
+      (!statusFilter || work.status === statusFilter) &&
+      (!priorityFilter || work.priority === priorityFilter),
+    )
+  }, [works, query, statusFilter, priorityFilter])
+  const hasFilters = !!(query.trim() || statusFilter || priorityFilter)
+
+  const resetCreate = () => {
+    setCreateTitle('')
+    setCreateGoal('')
+    setCreateDescription('')
+    setCreatePriority('normal')
+    setCreateError('')
+  }
+  const createWork = async () => {
+    if (creating || !createTitle.trim() || !createGoal.trim()) return
+    setCreating(true)
+    setCreateError('')
+    try {
+      const result = await value(api.createWork({
+        idempotencyKey: idempotencyKey(),
+        title: createTitle.trim(),
+        goal: createGoal.trim(),
+        ...(createDescription.trim() ? { description: createDescription.trim() } : {}),
+        priority: createPriority,
+      }))
+      setCreateOpen(false)
+      resetCreate()
+      setNotice(result.replayed ? '已恢复此前提交的创建请求。' : 'Work 已创建。')
+      setSelectedId(result.work.workId)
+      void loadWorks(true)
+    } catch (error) {
+      setCreateError(errorText(error))
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  if (selectedId) {
+    return <div className="twb-work-center">
+      <div className="twb-work-detail-toolbar">
+        <button onClick={() => setSelectedId('')}><ArrowLeft size={14} />返回工作列表</button>
+        <button disabled={detailLoading} onClick={() => setDetailReload(value => value + 1)}><RefreshCw size={14} className={detailLoading ? 'twb-spin' : ''} />刷新详情</button>
+      </div>
+      {detailLoading && !detail && <section className="twb-card"><Loading label="正在读取 Work 详情…" /></section>}
+      {detailError && <div className="twb-alert" role="alert"><strong>详情读取失败</strong><span>{detailError}</span><button onClick={() => setDetailReload(value => value + 1)}>重试</button></div>}
+      {!detailLoading && !detailError && detail === null && <section className="twb-card"><Empty title="没有找到这个 Work"><p>它可能已被移除，或当前账号无权查看。</p></Empty></section>}
+      {detail && <WorkDetail
+        api={api}
+        work={detail}
+        onWorkUpdated={updated => {
+          setDetail(updated)
+          setWorks(current => current.map(item => item.workId === updated.workId ? updated : item))
+        }}
+        onTransition={async (to, reason) => {
+          const updated = await value(api.transitionWork({
+            workId: detail.workId,
+            expectedRevision: detail.revision,
+            to,
+            reason,
+          }))
+          setDetail(updated)
+          setWorks(current => current.map(work => work.workId === updated.workId ? updated : work))
+          setNotice(`Work 状态已更新为「${statusLabels[updated.status]}」。`)
+        }}
+      />}
+    </div>
+  }
+
+  return <div className="twb-work-center">
+    <div className="twb-work-center-intro">
+      <div>
+        <h2>全部工作</h2>
+        <p>跨项目管理 Work。没有关联项目的工作也会显示在这里。</p>
+      </div>
+      <div className="twb-work-center-actions">
+        <button disabled={refreshing || loading} onClick={() => { void loadWorks(true) }}><RefreshCw size={14} className={refreshing ? 'twb-spin' : ''} />{refreshing ? '正在刷新…' : '刷新'}</button>
+        <button className="twb-primary" onClick={() => { resetCreate(); setCreateOpen(true) }}><Plus size={14} />新建 Work</button>
+      </div>
+    </div>
+
+    {notice && <div className="twb-notice" role="status"><span>{notice}</span><button aria-label="关闭提示" onClick={() => setNotice('')}><X size={14} /></button></div>}
+    {listError && <div className="twb-alert" role="alert"><strong>工作列表读取失败</strong><span>{listError}</span><button disabled={loading || refreshing} onClick={() => { void loadWorks(true) }}>重试</button></div>}
+
+    <section className="twb-card twb-work-list-card">
+      <div className="twb-work-list-toolbar">
+        <label className="twb-work-search"><Search size={15} /><input aria-label="搜索 Work" placeholder="搜索标题、目标或编号" value={query} onChange={event => setQuery(event.target.value)} /></label>
+        <label className="twb-work-filter"><span>状态</span><select aria-label="按状态筛选" value={statusFilter} onChange={event => setStatusFilter(event.target.value as WorkStatus | '')}><option value="">全部状态</option>{statusOptions.map(status => <option key={status} value={status}>{statusLabels[status]}</option>)}</select></label>
+        <label className="twb-work-filter"><span>优先级</span><select aria-label="按优先级筛选" value={priorityFilter} onChange={event => setPriorityFilter(event.target.value as WorkPriority | '')}><option value="">全部优先级</option>{priorityOptions.map(priority => <option key={priority} value={priority}>{priorityLabels[priority]}</option>)}</select></label>
+        {hasFilters && <button className="twb-work-clear" onClick={() => { setQuery(''); setStatusFilter(''); setPriorityFilter('') }}>清除筛选</button>}
+      </div>
+      {loading && !loaded ? <Loading label="正在加载工作列表…" /> : !loaded && listError
+        ? <Empty title="工作列表暂不可用"><p>连接工作服务失败。可以重试读取，不会清除已有输入或筛选条件。</p><button onClick={() => { void loadWorks(true) }}>重试</button></Empty>
+        : visibleWorks.length === 0
+        ? <Empty title={hasFilters ? '没有匹配的工作' : '还没有 Work'}>
+            <p>{hasFilters ? '试着调整关键词或筛选条件。' : '从一个清晰的目标开始。新建后，Work 会保存在独立工作域中，不依赖某个项目。'}</p>
+            {!hasFilters && <button className="twb-primary" onClick={() => { resetCreate(); setCreateOpen(true) }}><Plus size={14} />创建第一个 Work</button>}
+            {hasFilters && <button onClick={() => { setQuery(''); setStatusFilter(''); setPriorityFilter('') }}>清除筛选条件</button>}
+          </Empty>
+        : <div className="twb-work-list" role="list" aria-label="Work 列表">
+            {visibleWorks.map(work => <div key={work.workId} role="listitem"><button className="twb-work-row" onClick={() => setSelectedId(work.workId)} aria-label={`打开 Work：${work.title}`}>
+              <span className="twb-work-row-main">
+                <span className="twb-work-row-heading"><strong>{work.title}</strong><WorkStatusBadge status={work.status} /><WorkPriorityBadge priority={work.priority} /></span>
+                <span className="twb-work-row-goal">{work.goal}</span>
+                <span className="twb-work-row-meta">
+                  <span>{work.projectLinks.length ? `关联项目：${work.projectLinks.map(link => link.projectId).join('、')}` : '未关联项目'}</span>
+                  {work.owner && <span>负责人：{work.owner}</span>}
+                  <span>更新于 {formatTime(work.updatedAt)}</span>
+                </span>
+              </span>
+              <span className="twb-work-row-end"><small>{work.workId.slice(0, 8)}</small><ArrowRight size={16} /></span>
+            </button></div>)}
+          </div>}
+      {loaded && <div className="twb-work-list-footer">显示 {visibleWorks.length} / {works.length} 项（最多读取最近 100 项）</div>}
+    </section>
+
+    {createOpen && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !creating) setCreateOpen(false) }}>
+      <form className="twb-work-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-work-create-title" onSubmit={event => { event.preventDefault(); void createWork() }} onKeyDown={event => { if (event.key === 'Escape' && !creating) setCreateOpen(false) }}>
+        <header><div><h2 id="twb-work-create-title">新建 Work</h2><p>先明确要达成的目标；项目关联和执行计划可在后续增量中扩展。</p></div><button type="button" aria-label="关闭新建窗口" disabled={creating} onClick={() => setCreateOpen(false)}><X size={17} /></button></header>
+        <label className="twb-work-form-field"><span>工作标题 <i>必填</i></span><input autoFocus required maxLength={200} value={createTitle} disabled={creating} placeholder="例如：完成订单服务重构" onChange={event => setCreateTitle(event.target.value)} /></label>
+        <label className="twb-work-form-field"><span>目标描述 <i>必填</i></span><textarea required maxLength={5000} rows={5} value={createGoal} disabled={creating} placeholder="描述预期结果、边界和完成标准。" onChange={event => setCreateGoal(event.target.value)} /></label>
+        <label className="twb-work-form-field"><span>补充说明</span><textarea maxLength={10000} rows={3} value={createDescription} disabled={creating} placeholder="可选：背景、限制或相关信息。" onChange={event => setCreateDescription(event.target.value)} /></label>
+        <label className="twb-work-form-field"><span>优先级</span><select value={createPriority} disabled={creating} onChange={event => setCreatePriority(event.target.value as WorkPriority)}>{priorityOptions.map(priority => <option key={priority} value={priority}>{priorityLabels[priority]}</option>)}</select></label>
+        {createError && <div className="twb-alert" role="alert"><strong>创建失败</strong><span>{createError}</span></div>}
+        <footer><button type="button" disabled={creating} onClick={() => setCreateOpen(false)}>取消</button><button type="submit" className="twb-primary" disabled={creating || !createTitle.trim() || !createGoal.trim()}>{creating ? '正在创建…' : '创建 Work'}</button></footer>
+      </form>
+    </div>}
+  </div>
+}
+
+function WorkDetail({ api, work, onTransition, onWorkUpdated }: { api: WorkbenchRemote; work: Work; onTransition: (to: WorkStatus, reason: string) => Promise<void>; onWorkUpdated: (work: Work) => void }) {
+  const [target, setTarget] = useState<WorkStatus | ''>('')
+  const [reason, setReason] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [transitionError, setTransitionError] = useState('')
+  const [ticketLinks, setTicketLinks] = useState<WorkTicketLink[]>([])
+  const [ticketLinksLoading, setTicketLinksLoading] = useState(false)
+  const [ticketLinksError, setTicketLinksError] = useState('')
+  useEffect(() => {
+    let current = true
+    setTicketLinksLoading(true)
+    setTicketLinksError('')
+    void value(api.listWorkTicketLinks(work.workId)).then(result => {
+      if (current) setTicketLinks(result)
+    }).catch(error => {
+      if (current) setTicketLinksError(errorText(error))
+    }).finally(() => {
+      if (current) setTicketLinksLoading(false)
+    })
+    return () => { current = false }
+  }, [api, work.workId])
+  const actions = transitionTargets[work.status]
+  const submitTransition = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!target || !reason.trim() || saving) return
+    setSaving(true)
+    setTransitionError('')
+    try {
+      await onTransition(target, reason.trim())
+      setTarget('')
+      setReason('')
+    } catch (error) {
+      setTransitionError(errorText(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+  return <section className="twb-card twb-work-detail">
+    <div className="twb-work-detail-heading">
+      <div><div className="twb-work-row-heading"><WorkStatusBadge status={work.status} /><WorkPriorityBadge priority={work.priority} /></div><h2>{work.title}</h2><p>{work.goal}</p></div>
+      <small>修订版本 {work.revision}</small>
+    </div>
+    {work.description && <div className="twb-work-detail-description"><h3>补充说明</h3><p>{work.description}</p></div>}
+    <dl className="twb-work-detail-grid">
+      <div><dt>Work ID</dt><dd><code>{work.workId}</code></dd></div>
+      <div><dt>负责人</dt><dd>{work.owner || '暂未指定'}</dd></div>
+      <div><dt>创建人</dt><dd>{work.createdBy}</dd></div>
+      <div><dt>关联项目</dt><dd>{work.projectLinks.length ? work.projectLinks.map(link => link.projectId).join('、') : '未关联项目'}</dd></div>
+      <div><dt>创建时间</dt><dd><Clock3 size={13} />{formatTime(work.createdAt)}</dd></div>
+      <div><dt>最近更新</dt><dd><Clock3 size={13} />{formatTime(work.updatedAt)}</dd></div>
+      <div><dt>来源</dt><dd>{work.origin.kind}{work.origin.entry ? ` · ${work.origin.entry}` : ''}</dd></div>
+      {work.dueAt && <div><dt>期望完成</dt><dd>{formatTime(work.dueAt)}</dd></div>}
+    </dl>
+    <section className="twb-work-detail-description">
+      <h3>旧 Ticket 关联（只读投影）</h3>
+      {ticketLinksLoading ? <p className="twb-muted">正在读取旧 Ticket 关联…</p>
+        : ticketLinksError ? <p className="twb-tone-amber" role="status">旧 Ticket 关联暂不可读取：{ticketLinksError}</p>
+        : ticketLinks.length ? <div className="twb-object-list">{ticketLinks.map(link => <div className="twb-object" key={link.ticketId}>
+          <div className="twb-object-heading"><strong>{link.title || link.ticketId}</strong><small>{link.projectId} · {link.ticketId}</small></div>
+          <div className="twb-flags"><Badge tone="gray">只读投影</Badge><Badge tone="blue">{link.status}</Badge><Badge tone="gray">{link.stage}</Badge></div>
+          <p className="twb-muted">Ticket 修订 {link.ticketRevision} · {link.matchKind === 'ticket_source' ? '直接 Ticket 来源' : '共享来源资产匹配'} · 最近更新 {formatTime(link.updatedAt)}</p>
+        </div>)}</div>
+        : <p className="twb-muted">当前没有可确认的旧 Ticket 关联。仅按 Ticket ID 或相同来源资产精确匹配，不按标题或项目相同推断。</p>}
+    </section>
+    {!!work.labels.length && <div className="twb-work-detail-labels"><strong>标签</strong>{work.labels.map(label => <Badge key={label} tone="gray">{label}</Badge>)}</div>}
+    <WorkPlanSection api={api} work={work} onWorkUpdated={onWorkUpdated} />
+    <WorkRunSection api={api} work={work} />
+    <WorkArtifactSection api={api} work={work} onWorkUpdated={onWorkUpdated} />
+    <section className="twb-work-lifecycle">
+      <div className="twb-work-lifecycle-heading"><div><h3>状态操作</h3><p>所有状态变更都必须填写原因，并保留版本记录。</p></div><Badge tone={statusTones[work.status]}>{statusLabels[work.status]}</Badge></div>
+      {actions.length
+        ? <div className="twb-work-transition-actions">{actions.map(next => <button key={next} className={next === 'canceled' || next === 'failed' ? 'twb-danger' : next === 'ready' || next === 'in_progress' ? 'twb-primary' : ''} onClick={() => { setTarget(next); setReason(''); setTransitionError('') }}>{transitionActionLabels[next] || `转为${transitionLabels[next]}`}</button>)}</div>
+        : <p className="twb-work-no-actions">{work.status === 'completed' ? '此 Work 已完成，状态不可再次修改。' : work.status === 'canceled' ? '此 Work 已取消，状态不可再次修改。' : '当前状态没有可执行的状态动作。'}</p>}
+      {work.status === 'in_progress' && <p className="twb-work-gate-note">Work 完成状态由服务端根据最新 Plan、Step 验收、Run 证据与 Plan Decision 重新计算；执行成功不代表 Work 已完成。</p>}
+      {target && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !saving) setTarget('') }}>
+        <form className="twb-work-dialog twb-work-transition-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-work-transition-title" onSubmit={submitTransition} onKeyDown={event => { if (event.key === 'Escape' && !saving) setTarget('') }}>
+          <header><div><h2 id="twb-work-transition-title">{transitionActionLabels[target] || `转为${transitionLabels[target]}`}</h2><p>状态变更会写入 Work 历史，不能通过覆盖记录撤销。</p></div><button type="button" aria-label="关闭状态操作" disabled={saving} onClick={() => setTarget('')}><X size={17} /></button></header>
+          <div className="twb-work-transition-change"><span>{statusLabels[work.status]}</span><ArrowRight size={15} /><WorkStatusBadge status={target} /></div>
+          <label className="twb-work-form-field"><span>变更原因 <i>必填</i></span><textarea required minLength={1} maxLength={1000} rows={4} autoFocus value={reason} disabled={saving} placeholder={target === 'blocked' ? '说明阻塞原因，以及需要什么条件才能解除。' : target === 'waiting_human' ? '说明需要你补充的信息或作出的决定。' : target === 'canceled' ? '说明取消原因。' : '说明为什么可以进行这次状态变更。'} onChange={event => setReason(event.target.value)} /></label>
+          {transitionError && <div className="twb-alert" role="alert"><strong>状态变更失败</strong><span>{transitionError}</span><button type="button" onClick={() => setTransitionError('')}>关闭</button></div>}
+          <footer><button type="button" disabled={saving} onClick={() => setTarget('')}>取消</button><button type="submit" className="twb-primary" disabled={saving || !reason.trim()}>{saving ? '正在保存…' : '确认变更'}</button></footer>
+        </form>
+      </div>}
+    </section>
+    <section className="twb-work-history">
+      <div className="twb-work-history-heading"><h3>状态历史</h3><span>{work.statusHistory.length} 条记录</span></div>
+      <ol>{[...work.statusHistory].reverse().map(entry => <li key={entry.eventId}>
+        <div className="twb-work-history-route">{entry.from ? statusLabels[entry.from] : '创建'}<ArrowRight size={13} /><WorkStatusBadge status={entry.to} /></div>
+        <p>{entry.reason}</p>
+        <small>{formatTime(entry.changedAt)} · {entry.changedBy} · v{entry.revision}</small>
+      </li>)}</ol>
+    </section>
+    <div className="twb-work-detail-footnote">Work 状态只由本身生命周期管理，不镜像 Ticket、Session 或测试 Run。完成状态由服务端依据 Plan、Step 验收、Run 证据与 Decision 门禁核验。</div>
+  </section>
+}

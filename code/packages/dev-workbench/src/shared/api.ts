@@ -1,6 +1,8 @@
 export type * from './files.js'
 export type * from './environments.js'
 export type * from '../superagent/shared/api.js'
+export type * from '../work/model.js'
+export type * from '../work/legacy-plan-adapter.js'
 
 export interface RunRequest {
   projectId: string
@@ -55,7 +57,12 @@ export interface CollectionView { items: CollectedItem[]; errors: string[]; coll
 export interface CommandView { executable: string; argv: string[]; cwd: string; display: string }
 export interface TaskView {
   taskId: string; runId: string; projectId: string; env: string; suite: string
-  status: string; createdAt: string; finishedAt: string; outputDir: string
+  status: string; createdAt: string; startedAt?: string; finishedAt: string; outputDir: string
+  /** Work Run that owns this Task, when launched through the Work execution adapter. */
+  workRunId?: string
+  /** Host-enforced deadline outcome; remains durable through cleanup/recovery. */
+  timedOut?: boolean
+  timeoutMs?: number
   workspaceRoot: string; archiveComplete: boolean; effectivePass: boolean
   message: string; exitCode: number | null; command: CommandView
   /** 发起该任务的 DSH 会话；页面手动发起的运行没有归属，缺省即无入口。 */
@@ -306,6 +313,32 @@ export interface DocumentContent {
   path: string; title: string; content: string; truncated: boolean; bytes: number; mtime: number
 }
 export interface DocumentRequest { projectId: string; path: string }
+
+/** Read-only project context request. Document bodies are returned only for explicitly selected catalog paths. */
+export interface ProjectContextRequest {
+  projectId: string
+  includeProject?: boolean
+  includeAssets?: boolean
+  documentPaths?: string[]
+}
+/** Access is scoped to the project registration in the currently configured workspace; this is not a multi-tenant ACL. */
+export interface ProjectContextProject {
+  project: ProjectRow
+  cases: DesignCase[]
+  development?: 'required' | 'none'
+  revision?: string
+  conventions?: ProjectConventions
+}
+export interface ProjectContextView {
+  projectId: string
+  access: { decision: 'allowed'; scope: 'workspace_registered_project' }
+  assembledAt: string
+  /** Safe project projection; environment endpoints and execution defaults are intentionally omitted. */
+  project?: ProjectContextProject
+  assets?: AssetView
+  documentIndex: DocumentList
+  documents: DocumentContent[]
+}
 
 /** 驾驶舱项目行：summary 为 null 表示该项目资产读取失败，指标未知而非零。 */
 export interface CockpitProjectRow {

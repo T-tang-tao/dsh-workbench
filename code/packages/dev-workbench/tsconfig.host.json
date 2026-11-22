@@ -14,8 +14,10 @@
     }
   },
   "include": [
+    "src/context/**/*.ts",
     "src/host/**/*.ts",
     "src/shared/**/*.ts",
+    "src/work/**/*.ts",
     "src/superagent/host/**/*.ts",
     "src/superagent/shared/**/*.ts"
   ],

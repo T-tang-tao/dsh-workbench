@@ -1,0 +1,68 @@
+---
+title: Work 工作模型与执行闭环规格
+type: module-spec
+created: 2026-11-22
+updated: 2026-11-22
+status: active
+audience: 维护者与 AI coding agents
+---
+
+# Work 工作模型与执行闭环
+
+本文定义统一 Work、项目关联、计划、执行记录和成果验收的当前行为。SuperAgent 的 Ticket 仍是 Agent 编排域，Workbench 的项目资产及测试运行仍由各自专业域持有；Work 提供跨入口的工作身份与关联，不取代这些领域的权威状态。字段和持久化契约见[Work 数据模型](../work-data-model.md)，界面导航见[驾驶舱规格](workbench-cockpit.md)，实现证据见[实施记录](../implementation-progress.md)。
+
+## 1. Work 与 Project
+
+- Work 表示一个可追踪目标，拥有自身 ID、状态、优先级、负责人、来源、修订号与追加式状态历史；它不是 Ticket、Agent Session、Host Task 或 Python Run 的别名。
+- 工作中心是跨项目的 Work 列表和详情入口；项目「关联工作」页按 ProjectLink 查询同一批 Work，不复制任务记录。Work 可从工作中心创建，也可从需求、缺陷、方案或测试报告等专业资产续接，并保存来源类型、项目、资产 ID 和来源 revision。工作中心列表提供关键词、Work 状态和优先级过滤；项目侧关联列表受项目读取权限校验。
+- 关联具有 `primary`、`context`、`affected`、`source`、`delivery` 类型，至多一个 `primary`。每个 Project 同一 Work 至多关联一次。创建来源自项目资产的 Work 时记录来源项目与资产引用，并建立来源关联。
+- 建立、调整或移除关联时校验调用主体对目标项目的相应访问动作、项目仍登记、Work revision 符合预期；关系变化与 Work revision 原子更新，追加写入审计事件。移除主项目时按服务规则重选主关联或移除主标识，不静默丢历史。
+- 项目关联可见性按当前主体重新检查。历史引用不授予当前访问权；无权限或项目不再登记时不得用旧快照恢复内容访问。
+
+## 2. Work 生命周期
+
+状态为 `draft`、`ready`、`in_progress`、`waiting_human`、`blocked`、`completed`、`canceled`、`failed`。合法转移由 Work 服务校验并记录原因、操作者、时间与 revision：
+
+- `draft → ready | canceled`
+- `ready → in_progress | canceled`
+- `in_progress → waiting_human | blocked | completed | canceled | failed`
+- `waiting_human → in_progress | blocked | canceled`
+- `blocked → in_progress | canceled`
+- `failed → ready`
+- `completed` 与 `canceled` 为终态。
+
+状态变化不是执行系统的副作用投影。Ticket/Session/Task/Run 完成不能直接把 Work 标为 completed；客户端也不能提交“可完成”布尔值代替服务端门禁。
+
+## 3. Plan 与 Step
+
+- 一个 Work 可有多个版本化 Plan；Plan 保存目标快照、非目标、验收条件、状态、修订号及变更历史。未接受且没有执行历史的 Plan 可在 revision CAS 下原地修改；已接受/激活或已有执行历史的 Plan 修改必须创建后继版本并保留旧版。终态 Plan 不可改写。
+- Plan 的接受与变更审批绑定精确的 Work、Plan ID、Plan 版本、revision 和策略版本；不同决策类型不可互换。含活动 Step 的重规划须明确活动 Run 继续或停止后重规划。
+- Step 是 Plan 内的可调度单元，声明目标、顺序、DAG 依赖、能力需求、输入、预期成果、验收条件、重试策略、超时、授权配置及可选上下文策略。依赖必须同属一个 Plan、引用存在且无环；仅当依赖已成功或经显式授权跳过才满足。
+- Step 成功必须由显式验收操作绑定同一 Step 的最新成功 Run，并记录验收人、时间和理由。Agent 自述、Session 成功或旧 Run 成功都不能直接置为 succeeded。
+- 历史 Ticket.plan/stages 可通过只读适配投影到 Work 视图；兼容投影不是 Work Plan 的可写真相源，也不把旧 Ticket 状态迁移为 Work 状态。
+
+## 4. Run 与上下文
+
+- Run 是一次真实执行尝试，保留原执行系统的 Ticket、Assignment、Session、Task 或 Python run ID；重试创建新的 Run，并以 `retryOfRunId`、attempt 和理由串接历史。状态包括 queued、starting、running 与 succeeded、failed、timed_out、canceled、interrupted、rejected 等终态。
+- Agent、Workbench Task 与 Python 测试等适配器只把原系统状态和证据投影到 Work Run，不夺取原系统的生命周期写入权。取消应委托原执行系统并等待其确认；无法证明进程已清理不得伪报取消。重启恢复不自动重放执行或授权。
+- 关键执行绑定 Context Manifest，记录来源标识、locator、revision、checksum、访问决定、新鲜度、纳入原因及 Step 上下文策略。清单不复制权威资产正文。必需上下文缺失、拒绝或权限未知时阻断；过期内容依策略阻断或要求绑定该清单的明确人工确认。确认后仍需复核当前项目访问及 Work/Plan/Step revision。
+- 测试 Run 的执行进程成功不等于测试通过；有效通过需保留 Python Runtime 的完整归档与有效通过结论及测试结果证据。
+
+## 5. Artifact、Decision 与项目资产
+
+- Artifact 是 Work 的可追踪成果元数据及版本引用；正文保留在源 locator，不复制成第二份权威内容。内容版本追加、顺序连续并保留旧 locator/checksum/sourceRefs；非链接成果需 SHA-256，链接只接受 HTTPS，路径/协议须通过安全校验。已提交、审核中、接受、归档或被替代的版本不可被原位覆盖。
+- Artifact 生命周期由 generated、submitted、under_review、accepted、rejected、archived、superseded 等状态表达。评审 Decision 精确绑定 Artifact ID、版本、revision 和策略版本；提交、开始评审、批准/拒绝执行幂等与 revision 校验。
+- 正式资产晋升必须先建立批准的 Promotion Decision，再调用现有目标领域服务。当前适配范围为 document Artifact → Requirement Version Draft、analysis → Proposal、test_report → Defect；需求仍须走原有人工审批与启用流程。Promotion 保存目标资产 ID、revision/version、来源 Work/Artifact/版本和结果，失败可用同一幂等请求安全重试。未支持的类型不得显示为已晋升。
+- 只有目标领域服务成功后，替代成果才可把旧 Artifact 标记 superseded；失败或处理中保留原状态。Work 与 Artifact/Decision/Promotion 的跨域操作采用持久记录、幂等和补偿，不宣称跨领域事务原子性。
+
+## 6. Work 完成门禁
+
+服务端重算完成资格，客户端不能提交布尔值绕过。最新 Plan 必须为 `completed`，至少包含一个 Step，且有绑定该 Plan 版本与 revision、未过期的已批准接受 Decision；Plan 不得有待处理 Decision。每个 Step 必须 `succeeded`，或由非系统主体带理由显式 `skipped`；succeeded Step 必须绑定同一 Step 的最新成功 Run。测试 Run 必须有完整归档、`effectivePass=true` 和 test_result EvidenceRef；声明预期成果的 Step 必须具备足量 output/report/review/test-result evidence 且对应 Artifact 已 accepted；Agent Run 需保留 report/eval/review 证据；其他执行器 Run 需保留至少一个证据引用。Work 不得有 pending Artifact Decision 或未成功 Promotion，并且当前状态需允许转为 completed。任何条件不满足时返回具体 blocker。
+
+## 7. 边界
+
+- Work 与 SuperAgent Ticket 保持独立聚合和存储；旧 Ticket 仅作只读兼容关联。Work 完成不自动关闭缺陷、启用需求或改变项目阶段。
+- Project Context 读取服从当前项目注册与访问校验；历史 Context Manifest 仅作为当时执行证据，不作为当前授权凭证。
+- SuperAgent 的 Capability Catalog 是只读能力目录，汇总可用 Agent、Workbench Tool 与 Python Test Engine 的描述、输入输出 schema、范围、权限、可用性和健康信息；它不证明执行成功，也不授予权限。
+- SuperAgent Run Center 只读汇总 Ticket、Assignment、Session、报告、事件和隔离资源，展示诊断与可用动作；隔离租约按执行意图阻止同一项目的冲突写运行，Git 项目优先使用独立 Worktree，非 Git 项目使用隔离副本，测试数据、报告目录与端口按租约隔离。失败清理需保留诊断，不伪装资源已释放。
+- `migrationCheck` 是只读演练：按项目生成确定性源/目标快照、dry-run 差异与影子读对账；不写目标域、不切换真相源、不代表迁移已执行。任何真实迁移须另行明确范围、备份、恢复和批准。

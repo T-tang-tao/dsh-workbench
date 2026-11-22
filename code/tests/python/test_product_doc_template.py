@@ -1,7 +1,6 @@
 """产品文档模板与 Skill 的骨架回归：12 章标题按序、frontmatter、表格列名。
 
-章节清单来自 `dev_workbench.product_docs.REQUIRED_SECTIONS`（与审计、CLI、页面投影同一份
-判定）；该模块尚未落地时，只有章节顺序相关断言会 skip，模板与 Skill 的结构断言照常执行。
+章节清单来自 `dev_workbench.product_docs.REQUIRED_SECTIONS`（与审计、CLI、页面投影同一份判定）。
 """
 from __future__ import annotations
 
@@ -17,14 +16,11 @@ SKILL = PACKAGE / "skills" / "product-doc-writing" / "SKILL.md"
 
 
 def required_sections() -> tuple[str, ...]:
-    """12 章标题清单；product_docs.py 未就绪或还没有该常量时 skip 并说明原因。"""
-    product_docs = pytest.importorskip(
-        "dev_workbench.product_docs",
-        reason="product_docs.py 尚未落地（由另一位队友实现 REQUIRED_SECTIONS），章节顺序校验等它就绪后自动生效",
-    )
+    """12 章标题清单；缺失依赖或常量时 skip，避免与其他实现的推进节奏耦合。"""
+    product_docs = pytest.importorskip("dev_workbench.product_docs")
     sections = tuple(getattr(product_docs, "REQUIRED_SECTIONS", ()) or ())
     if not sections:
-        pytest.skip("dev_workbench.product_docs 尚未提供 REQUIRED_SECTIONS（实现中）")
+        pytest.skip("dev_workbench.product_docs 未提供 REQUIRED_SECTIONS")
     return sections
 
 

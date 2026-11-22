@@ -11,8 +11,8 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import type { LedgerWriteResult } from '../shared/api.js'
-import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, IssuesSettingsWrite, IssuesSyncView, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
+import type { LedgerWriteResult, ProjectContextRequest, ProjectContextView } from '../shared/api.js'
+import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, IssuesSettingsWrite, IssuesSyncView, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, CapabilityView, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.ts'
 import type { ModuleCreate, RequirementCreate, RequirementUpdate, EntityPatch, WritePreviewRequest, EntityValidationRequest, EntityWriteResult, WritePreviewResult } from '../shared/api.ts'
 import type { RequirementVersionGetRequest, RequirementVersionGetResult, RequirementVersionListRequest, RequirementVersionListResult, RequirementVersionCreateDraftRequest, RequirementVersionCreateDraftResult, RequirementVersionCompareRequest, RequirementVersionCompareResult, RequirementVersionRestoreAsDraftRequest, RequirementVersionRestoreAsDraftResult, RequirementVersionApproveRequest, RequirementVersionApproveResult, RequirementVersionActivationPreflightRequest, RequirementVersionActivationPreflightResult, RequirementVersionActivateRequest, RequirementVersionActivateResult } from '../shared/api.ts'
@@ -28,20 +28,30 @@ import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowU
 import { TaskManager } from './tasks.ts'
 import type { TaskStore } from './tasks.ts'
 import { archivedSessionIds } from './archived.ts'
-import { registerPresetTools, registerTools } from './tools.ts'
+import { registerPresetTools, registerTools, workbenchToolCapabilities } from './tools.ts'
+import { capabilityCatalogOf } from '../superagent/host/capabilities.ts'
 import { QueryCache } from './query-cache.ts'
 import { projectFingerprint } from './fingerprint.ts'
 import { ProjectOperations, workspaceIdentity } from './project-operations.ts'
+import { ProjectContextService } from '../context/project-context-service.ts'
+import { buildContextManifest } from '../context/context-manifest-service.ts'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.ts'
 export type * from '../shared/api.ts'
 import { apply as applySuperagent } from '../superagent/host/index.ts'
 import type { SuperagentConfig } from '../superagent/host/config.ts'
 import { DEFAULT_CONFIG as SA_DEFAULT_CONFIG } from '../superagent/host/config.ts'
 import { internalRegistry } from '../shared/registry.ts'
-import type { RawWorkbench } from '../shared/ports.ts'
+import type { ContextCenterPort, RawSuperagent, RawWorkbench, SuperagentExecutionPort, LegacySuperagentExecutionSnapshot } from '../shared/ports.ts'
 
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
+import { agentRunStartSchema, testRunStartSchema, artifactPromotionRequestSchema, workDomain } from '../work/model.ts'
+import type { Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest, RunContextConfirmRequest } from '../shared/api.ts'
+import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
+import { WorkRepository } from '../work/repository.ts'
+import { WorkService } from '../work/service.ts'
+import { projectSuperagentRun } from '../work/superagent-run-adapter.ts'
+import { projectWorkbenchRun } from '../work/workbench-run-adapter.ts'
 
 /** 默认资产目录跟随当前用户（Windows 读 USERPROFILE），不再依赖 DSH 进程的启动目录。 */
 export function defaultWorkspaceRoot(): string {
@@ -53,7 +63,7 @@ export const Config=schema.object({workspaceRoot:schema.string().default(default
 export { Superagent } from '../superagent/host/index.ts'
 const packageRoot=dirname(createRequire(import.meta.url).resolve('dsh-dev-workbench/package.json'))
 const commandSchema=z.object({executable:z.string(),argv:z.array(z.string()),cwd:z.string(),display:z.string()})
-const taskSchema=z.object({taskId:z.string(),runId:z.string(),projectId:z.string(),env:z.string(),suite:z.string(),status:z.string(),createdAt:z.string(),finishedAt:z.string(),outputDir:z.string(),workspaceRoot:z.string(),archiveComplete:z.boolean(),effectivePass:z.boolean(),message:z.string(),exitCode:z.number().nullable(),command:commandSchema,config:z.object({workspaceRoot:z.string(),pythonExecutable:z.string(),runtimeRoot:z.string()}),logPath:z.string(),cancelRequested:z.boolean()})
+const taskSchema=z.object({taskId:z.string(),runId:z.string(),projectId:z.string(),env:z.string(),suite:z.string(),status:z.string(),createdAt:z.string(),startedAt:z.string().optional(),finishedAt:z.string(),outputDir:z.string(),workRunId:z.string().optional(),workspaceRoot:z.string(),archiveComplete:z.boolean(),effectivePass:z.boolean(),message:z.string(),exitCode:z.number().nullable(),command:commandSchema,config:z.object({workspaceRoot:z.string(),pythonExecutable:z.string(),runtimeRoot:z.string()}),logPath:z.string(),cancelRequested:z.boolean()})
 const tasksDomain=defineDomain({name:'dev_workbench',version:1,tables:{tasks:domainTable(taskSchema)}})
 function errorOf(error:unknown):RemoteError<'dev-workbench/runtime'> {const message=error instanceof Error?error.message:String(error);return new RemoteError('dev-workbench/runtime',message,{message},{cause:error})}
 const messageOf=(error:unknown):string=>error instanceof Error?error.message:String(error)
@@ -95,9 +105,13 @@ export class TestWorkbench extends TypertRemoteService {
   private workflowDomain?:Domain<typeof feedbackWorkflowDomain>
   private workflows!:FeedbackWorkflows
   private issuesDomain?:Domain<typeof issuesSettingsDomain>
+  private workStorageDomain?:Domain<typeof workDomain>
+  private workService?:WorkService
   private issues?:IssuesSettingsManager
   /** 同一项目的同步互斥：并发请求共享同一个 Promise，不重复调用 gh、不重复写台账。 */
   private readonly issueSyncs=new Map<string,Promise<IssuesSyncView>>()
+  /** Work Run hand-offs stay observable so cancellation can wait for a just-starting Task. */
+  private readonly workRunStartTasks=new Map<string,Promise<TaskView>>()
   private readonly queries=new Set<AbortController>()
   private readonly queryCompletions=new Set<Promise<QueryCleanupResult>>()
   private readonly cache=new QueryCache()
@@ -124,8 +138,10 @@ export class TestWorkbench extends TypertRemoteService {
       assets: (projectId, s = signal()) => this.assets(projectId, s) as unknown as ReturnType<RawWorkbench['assets']>,
       task: (taskId) => this.task(taskId) as unknown as Promise<Record<string, unknown> | undefined>,
       history: (projectId, s = signal()) => this.history(projectId ?? '', s) as unknown as Promise<Record<string, unknown>[] | undefined>,
+      capabilityCatalog: (s = signal()) => this.capabilityCatalog(s),
     }
     internalRegistry.provide<RawWorkbench>('workbench', rawWorkbench)
+    internalRegistry.provide<ContextCenterPort>('context-center', { context: request => this.projectContext(request, signal()) })
     // 预设作用域挂工具时复用宿主同一份服务，不新建 storage domain。
     internalRegistry.provide<TestWorkbench>('testWorkbench-service', this)
     // 首次初始化在后台启动；失败时丢弃缓存的 Promise，等下一次请求重新初始化（见 ready()）。
@@ -226,13 +242,55 @@ export class TestWorkbench extends TypertRemoteService {
     const workflowTable=this.workflowDomain.table('workflows')
     this.workflows=new FeedbackWorkflows({entries:()=>workflowTable.entries(),put:(key,value)=>workflowTable.put(key,value)})
     this.issuesDomain=await this.ctx.storageDomain.open(issuesSettingsDomain)
+    this.workStorageDomain=await this.ctx.storageDomain.open(workDomain)
+    this.workService=new WorkService(new WorkRepository(this.workStorageDomain), undefined, async projectId => { const workspace = await this.workspace(new AbortController().signal); return workspace.projects.some(project => project.id === projectId) }, async () => internalRegistry.has('superagent-read') ? internalRegistry.require<RawSuperagent>('superagent-read').tickets() : [], async ({ actorId, projectId, action }) => {
+      const workspace = await this.workspace(new AbortController().signal)
+      if (!workspace.projects.some(project => project.id === projectId)) return false
+      // The current host is a single-user workspace. Agent identities may read a linked Project,
+      // but link/unlink remains a human-only operation until a durable multi-user ACL exists.
+      return action === 'read' || actorId === 'user'
+    })
     const issueTable=this.issuesDomain.table('settings')
     this.issues=new IssuesSettingsManager({entries:()=>issueTable.entries(),put:(key,value)=>issueTable.put(key,value)})
     const table=this.domain.table('tasks')
     const store:TaskStore={entries:()=>[...table.entries()].map(([,v])=>v),get:id=>table.get(id),put:task=>table.put(task.taskId,task)}
     this.manager=new TaskManager(store,spec=>this.ctx.subprocess.spawn(spec),()=>this.snapshot(),executable=>this.ctx.subprocess.resolveExecutable(executable))
     await this.manager.ready
+    await this.reconcileActiveWorkRuns()
   }
+  private async reconcileActiveWorkRuns():Promise<void>{
+    const works=await this.workService!.listForRunRecovery()
+    for(const work of works){
+      for(const run of work.runs??[]){
+        if(!['queued','starting','running'].includes(run.status))continue
+        try{
+          if(run.executorType==='test_engine'){
+            const task=this.manager!.taskForWorkRun(run.runId)
+            if(task){
+              let pythonRun:RunView|undefined
+              try{pythonRun=await this.pythonRunForTask(task)}catch{/* Task recovery remains authoritative if report lookup is temporarily unavailable. */}
+              await this.syncWorkbenchRun(run,task,pythonRun)
+            }else if(['starting','running'].includes(run.status)){
+              const latest=await this.workService!.get(run.workId)
+              const current=await this.workService!.getRun(run.workId,run.runId)
+              if(latest&&current&&['starting','running'].includes(current.status))await this.workService!.updateRun({
+                workId:run.workId,runId:run.runId,expectedWorkRevision:latest.revision,expectedRevision:current.revision,
+                status:'interrupted',endedAt:new Date().toISOString(),effectivePass:false,
+                errorSummary:'Persisted Workbench Task is missing after Host recovery',
+                reason:'Host recovery could not find the Task referenced by this Run',
+              },'system')
+            }
+          }else if(run.executorType==='agent'&&run.ticketId&&internalRegistry.has('superagent-execution')){
+            const port=internalRegistry.require<SuperagentExecutionPort>('superagent-execution')
+            await port.ready()
+            const snapshot=port.ticketDetail(run.ticketId)
+            if(snapshot)await this.syncSuperagentRun(run,snapshot)
+          }
+        }catch{/* Keep one failed recovery from blocking Host initialization or other Runs. */}
+      }
+    }
+  }
+
   /** 宿主 storage domain 的 open() 会以 "domain ... is already open" 拒绝（并发激活/重载后的瞬时状态）。
    * 初始化失败不能把服务永久锁死：清掉缓存的 Promise，下一次请求重新初始化；对 already open 再就地重试一次。 */
   private ready():Promise<void>{
@@ -265,6 +323,7 @@ export class TestWorkbench extends TypertRemoteService {
     const results=await Promise.allSettled(shutdowns)
     const errors=results.flatMap(result=>result.status==='rejected'?[result.reason]:[])
     if(errors.length)throw new AggregateError(errors,'Workbench shutdown incomplete')
+    await this.workStorageDomain?.close()
     await this.workflowDomain?.close()
     await this.issuesDomain?.close()
     await this.domain?.close()
@@ -520,6 +579,783 @@ export class TestWorkbench extends TypertRemoteService {
   async reviewFunctionalCases(request:FunctionalReviewRequest):Promise<AssetView>{return this.payload('functional-review',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('engines')
   async engines(signal:AbortSignal):Promise<EngineCapability[]>{return this.query('engines',[],signal)}
+  /** Internal read adapter used by SuperAgent; not a second public write surface. */
+  async capabilityCatalog(signal:AbortSignal):Promise<CapabilityView[]> {
+    await this.ready()
+    const [engines, tools] = await Promise.all([
+      this.engines(signal),
+      workbenchToolCapabilities(packageRoot),
+    ])
+    return capabilityCatalogOf({ tools, engines })
+  }
+  @Remote('createWork')
+  async createWork(request:WorkCreateRequest):Promise<WorkCreateResult>{
+    try{await this.ready();return await this.workService!.create(request)}catch(error){throw errorOf(error)}
+  }
+  @Remote('getWork')
+  async getWork(workId:string):Promise<Work|null>{
+    try{await this.ready();return await this.workService!.get(workId)}catch(error){throw errorOf(error)}
+  }
+  @Remote('listWorks')
+  async listWorks(request:WorkListRequest):Promise<Work[]>{
+    try{await this.ready();return await this.workService!.list(request)}catch(error){throw errorOf(error)}
+  }
+  @Remote('updateWork')
+  async updateWork(request:WorkUpdateRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.update(request)}catch(error){throw errorOf(error)}
+  }
+  @Remote('transitionWork')
+  async transitionWork(request:WorkTransitionRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.transition(request, 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('linkWorkProject')
+  async linkWorkProject(request:WorkProjectLinkCreateRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.linkProject(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('unlinkWorkProject')
+  async unlinkWorkProject(request:WorkProjectUnlinkRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.unlinkProject(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('listProjectWorks')
+  async listProjectWorks(request:ProjectWorksListRequest):Promise<Work[]>{
+    try{await this.ready();return await this.workService!.listProjectWorks(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+
+  private async syncSuperagentRun(run: Run, snapshot: LegacySuperagentExecutionSnapshot): Promise<Run> {
+    const projection = projectSuperagentRun(run, snapshot)
+    let current = run
+    const basePatch = {
+      ...(projection.assignmentId && projection.assignmentId !== current.assignmentId ? { assignmentId: projection.assignmentId } : {}),
+      ...(projection.sessionId && projection.sessionId !== current.sessionId ? { sessionId: projection.sessionId } : {}),
+      ...(!current.startedAt && projection.startedAt ? { startedAt: projection.startedAt } : {}),
+      ...(projection.errorSummary && projection.errorSummary !== current.errorSummary ? { errorSummary: projection.errorSummary } : {}),
+    }
+    const target = projection.targetStatus
+    const statuses: Run['status'][] = []
+    if (target && target !== current.status) {
+      if (current.status === 'queued' && ['running', 'succeeded', 'failed', 'timed_out', 'interrupted'].includes(target)) statuses.push('starting')
+      if ((current.status === 'queued' || current.status === 'starting') && target === 'succeeded') statuses.push('running')
+      statuses.push(target)
+    }
+    let patchPending = Object.keys(basePatch).length > 0
+    for (const status of statuses) {
+      const work = await this.workService!.get(current.workId)
+      if (!work) throw new Error('Work not found while syncing SuperAgent Run')
+      const terminal = ['succeeded', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'].includes(status)
+      const updated = await this.workService!.updateRun({
+        workId: current.workId,
+        runId: current.runId,
+        expectedWorkRevision: work.revision,
+        expectedRevision: current.revision,
+        ...(patchPending ? basePatch : {}),
+        status,
+        ...(terminal && !current.endedAt && projection.endedAt ? { endedAt: projection.endedAt } : {}),
+        reason: '同步 SuperAgent Assignment / Session 状态：' + status,
+      }, callerSessionId() ?? 'user')
+      current = updated
+      patchPending = false
+    }
+    if (patchPending) {
+      const work = await this.workService!.get(current.workId)
+      if (!work) throw new Error('Work not found while syncing SuperAgent Run')
+      current = await this.workService!.updateRun({
+        workId: current.workId, runId: current.runId,
+        expectedWorkRevision: work.revision, expectedRevision: current.revision,
+        ...basePatch, reason: '补充 SuperAgent Assignment / Session 来源引用',
+      }, callerSessionId() ?? 'user')
+    }
+    if (projection.evidence.length > 0) {
+      const work = await this.workService!.get(current.workId)
+      if (!work) throw new Error('Work not found while appending SuperAgent evidence')
+      current = await this.workService!.appendRunEvidence({
+        workId: current.workId, runId: current.runId,
+        expectedWorkRevision: work.revision, expectedRevision: current.revision,
+        evidence: projection.evidence,
+      })
+    }
+    return current
+  }
+
+  private async rejectQueuedContextRun(workId: string, runId: string, reason: string): Promise<void> {
+    const work = await this.workService!.get(workId)
+    const run = await this.workService!.getRun(workId, runId)
+    if (!work || !run || run.status !== 'queued') return
+    await this.workService!.updateRun({
+      workId, runId, expectedWorkRevision: work.revision, expectedRevision: run.revision,
+      status: 'rejected', errorSummary: reason.slice(0, 5000),
+      reason: 'Context Manifest 装配失败，拒绝执行',
+    }, callerSessionId() ?? 'user')
+  }
+
+  /** Recheck the authority boundary before a confirmed or replayed Run is dispatched. */
+  private async assertRunContextAccess(work: Work, run: Run): Promise<void> {
+    const manifest = run.contextManifest
+    if (!manifest) throw new Error('Run has no Context Manifest')
+    if (manifest.workId !== work.workId || manifest.runId !== run.runId || manifest.stepId !== run.stepId) {
+      throw new Error('Context Manifest scope no longer matches the Work Run')
+    }
+    if (manifest.items.some(item => item.permissionDecision !== 'allowed')) {
+      throw new Error('Context Manifest contains a source without confirmed access')
+    }
+    const step = work.steps.find(item => item.stepId === run.stepId)
+    const plan = step ? work.plans.find(item => item.planId === step.planId) : undefined
+    if (!step || !plan || plan.status !== 'active' || work.activePlanId !== plan.planId) {
+      throw new Error('Context Manifest Step no longer belongs to the active Plan')
+    }
+    const planSource = manifest.items.find(item => item.itemType === 'plan')
+    const stepSource = manifest.items.find(item => item.itemType === 'step')
+    if (!planSource || planSource.sourceRevision !== String(plan.revision) ||
+      !stepSource || stepSource.sourceRevision !== String(step.revision)) {
+      throw new Error('Plan or Step changed after the Context Manifest was assembled; create a new Run')
+    }
+    const projectSource = manifest.items.find(item => item.itemType === 'project')
+    const projectLocators = manifest.items.filter(item => item.sourceLocator.startsWith('project://'))
+    if (projectLocators.length > 0 && !projectSource) {
+      throw new Error('Project Context source has no matching Project access record')
+    }
+    if (projectSource) {
+      const projectId = projectSource.sourceId
+      if (!work.projectLinks.some(link => link.projectId === projectId)) {
+        throw new Error('Project is no longer linked to this Work')
+      }
+      if (projectLocators.some(item =>
+        item.sourceLocator !== `project://${projectId}` && !item.sourceLocator.startsWith(`project://${projectId}/`))) {
+        throw new Error('Context Manifest contains a source from a different Project')
+      }
+      // This read rechecks current workspace registration and access after stale confirmation.
+      await this.projectContext({
+        projectId, includeProject: true, includeAssets: false, documentPaths: [],
+      }, new AbortController().signal)
+    }
+  }
+
+  private async attachRunContextManifest(input: {
+    workId: string
+    runId: string
+    projectId?: string
+    ticketSnapshot?: LegacySuperagentExecutionSnapshot
+    testRequest?: TestRunStartRequest['testRequest']
+    environment?: { id: string; name?: string; revision?: string }
+  }): Promise<Run> {
+    const work = await this.workService!.get(input.workId)
+    if (!work) throw new Error('Work not found while assembling Context Manifest: ' + input.workId)
+    let run = await this.workService!.getRun(input.workId, input.runId)
+    if (!run) throw new Error('Run not found while assembling Context Manifest: ' + input.runId)
+    const initialWorkRevision = work.revision
+    const initialRunRevision = run.revision
+    if (run.contextManifest) {
+      if (run.contextManifest.state === 'blocked' && run.status === 'queued') {
+        const currentWork = await this.workService!.get(input.workId)
+        if (currentWork) return await this.workService!.updateRun({
+          workId: input.workId, runId: input.runId,
+          expectedWorkRevision: currentWork.revision, expectedRevision: run.revision,
+          status: 'rejected', errorSummary: [...run.contextManifest.blockedReasons, ...run.contextManifest.missingRequired].join('；').slice(0, 5000),
+          reason: '恢复 Context Manifest 阻断的 Run，拒绝执行',
+        }, callerSessionId() ?? 'user')
+      }
+      await this.assertRunContextAccess(work, run)
+      return run
+    }
+    if (!run.stepId) {
+      await this.rejectQueuedContextRun(input.workId, input.runId, 'Context Manifest requires a Step-bound Run')
+      throw new Error('Context Manifest requires a Step-bound Run')
+    }
+    const step = work.steps.find(item => item.stepId === run!.stepId)
+    const plan = step ? work.plans.find(item => item.planId === step.planId) : undefined
+    if (!step || !plan || plan.status !== 'active' || work.activePlanId !== plan.planId) {
+      await this.rejectQueuedContextRun(input.workId, input.runId, 'Context Manifest requires the Run Step to belong to the active Plan')
+      throw new Error('Context Manifest requires the Run Step to belong to the active Plan')
+    }
+    const linkedProjectIds = work.projectLinks.map(link => link.projectId)
+    const preferredProjectId = input.projectId ?? work.origin.sourceRef?.projectId
+    const projectId = preferredProjectId && linkedProjectIds.includes(preferredProjectId)
+      ? preferredProjectId
+      : work.projectLinks.find(link => link.isPrimary)?.projectId ?? linkedProjectIds[0]
+    const documentPaths = [...new Set((step.inputRefs ?? []).flatMap(ref => {
+      const separator = ref.indexOf(':')
+      if (separator <= 0 || ref.slice(0, separator).trim() !== 'document') return []
+      const path = ref.slice(separator + 1).trim()
+      return path ? [path] : []
+    }))]
+    let projectContext: ProjectContextView | undefined
+    let projectAccessError: string | undefined
+    if (projectId) {
+      try {
+        projectContext = await this.projectContext({
+          projectId, includeProject: true, includeAssets: true, documentPaths,
+        }, new AbortController().signal)
+      } catch (error) {
+        projectAccessError = messageOf(error)
+      }
+    }
+    let manifest: ReturnType<typeof buildContextManifest>
+    try {
+      manifest = buildContextManifest({
+        work, plan, step, run, projectId, projectContext, projectAccessError,
+        ticketSnapshot: input.ticketSnapshot, testRequest: input.testRequest,
+        environment: input.environment,
+      })
+    } catch (error) {
+      await this.rejectQueuedContextRun(input.workId, input.runId, 'Context Manifest 装配失败：' + messageOf(error))
+      throw error
+    }
+    const latestWork = await this.workService!.get(input.workId)
+    run = await this.workService!.getRun(input.workId, input.runId)
+    if (!latestWork || !run) throw new Error('Work Run disappeared while attaching Context Manifest')
+    if (run.contextManifest) {
+      await this.assertRunContextAccess(latestWork, run)
+      return run
+    }
+    if (latestWork.revision !== initialWorkRevision || run.revision !== initialRunRevision) {
+      throw new Error('Work or Run changed while assembling Context Manifest; retry the execution request')
+    }
+    const attached = await this.workService!.updateRun({
+      workId: input.workId, runId: input.runId,
+      expectedWorkRevision: latestWork.revision, expectedRevision: run.revision,
+      contextManifest: manifest, reason: '在执行派发前固定 Context Manifest 来源与权限快照',
+    }, callerSessionId() ?? 'user')
+    if (manifest.state === 'blocked') {
+      const currentWork = await this.workService!.get(input.workId)
+      const currentRun = await this.workService!.getRun(input.workId, input.runId)
+      if (currentWork && currentRun?.status === 'queued') {
+        await this.workService!.updateRun({
+          workId: input.workId, runId: input.runId,
+          expectedWorkRevision: currentWork.revision, expectedRevision: currentRun.revision,
+          status: 'rejected',
+          errorSummary: [...manifest.blockedReasons, ...manifest.missingRequired.map(item => '缺少必需上下文：' + item)].join('；').slice(0, 5000),
+          reason: 'Context Manifest 存在未授权或缺失来源，拒绝执行',
+        }, callerSessionId() ?? 'user')
+      }
+      throw new Error('Context Manifest 阻止执行：' + [...manifest.blockedReasons, ...manifest.missingRequired].join('；'))
+    }
+    return attached
+  }
+
+  @Remote('startWorkAgentRun')
+  async startWorkAgentRun(request: AgentRunStartRequest): Promise<Run> {
+    try {
+      await this.ready()
+      if (!internalRegistry.has('superagent-execution')) throw new Error('SuperAgent execution adapter is unavailable')
+      const input = agentRunStartSchema.parse(request)
+      const links = await this.workService!.listTicketLinks(input.workId, callerSessionId() ?? 'user')
+      if (!links.some(link => link.ticketId === input.ticketId)) {
+        throw new Error('Ticket is not linked to this Work through the approved source association')
+      }
+      const port = internalRegistry.require<SuperagentExecutionPort>('superagent-execution')
+      await port.ready()
+      const before = port.ticketDetail(input.ticketId)
+      if (!before) throw new Error('SuperAgent Ticket not found: ' + input.ticketId)
+      const created = await this.workService!.createRun({
+        workId: input.workId, stepId: input.stepId, expectedWorkRevision: input.expectedWorkRevision,
+        idempotencyKey: input.idempotencyKey, executorType: 'agent', ticketId: input.ticketId,
+        ...(input.retryOfRunId ? { retryOfRunId: input.retryOfRunId, retryReason: input.retryReason, executionRequestHash: createHash('sha256').update(input.retryMode ?? 'resume').digest('hex') } : {}),
+      }, callerSessionId() ?? 'user')
+      if (created.replayed && created.run.status !== 'queued') {
+        return await this.syncSuperagentRun(created.run, before)
+      }
+      if (created.replayed && input.retryOfRunId && !['BLOCKED', 'REVIEW'].includes(before.ticket.status)) {
+        return await this.syncSuperagentRun(created.run, before)
+      }
+      if (created.replayed && !input.retryOfRunId && before.ticket.status !== 'READY') {
+        return await this.syncSuperagentRun(created.run, before)
+      }
+      if (!created.replayed && !input.retryOfRunId && before.ticket.status !== 'READY') {
+        const work = await this.workService!.get(input.workId)
+        if (work) {
+          await this.workService!.updateRun({
+            workId: input.workId, runId: created.run.runId,
+            expectedWorkRevision: work.revision, expectedRevision: created.run.revision,
+            status: 'rejected', errorSummary: 'Ticket 当前状态为 ' + before.ticket.status,
+            reason: 'SuperAgent Ticket 未处于 READY，拒绝启动 Agent Run',
+          }, callerSessionId() ?? 'user')
+        }
+        throw new Error('SuperAgent Ticket must be READY before Work starts an Agent Run')
+      }
+      const contextualRun = await this.attachRunContextManifest({
+        workId: input.workId, runId: created.run.runId, ticketSnapshot: before,
+      })
+      if (contextualRun.contextManifest?.state !== 'ready') return contextualRun
+      try {
+        const snapshot = input.retryOfRunId ? await port.retryTicket(input.ticketId, input.retryMode ?? 'resume') : await port.startTicket(input.ticketId)
+        return await this.syncSuperagentRun(created.run, snapshot)
+      } catch (error) {
+        const snapshotAfterFailure = port.ticketDetail(input.ticketId)
+        const current = await this.workService!.getRun(input.workId, created.run.runId)
+        if (snapshotAfterFailure && current && (
+          !!snapshotAfterFailure.ticket.activeAssignmentId ||
+          ['ASSIGNED', 'IN_PROGRESS', 'REVIEW'].includes(snapshotAfterFailure.ticket.status)
+        )) {
+          return await this.syncSuperagentRun(current, snapshotAfterFailure)
+        }
+        const work = await this.workService!.get(input.workId)
+        if (work && current && current.status === 'queued') {
+          await this.workService!.updateRun({
+            workId: input.workId, runId: current.runId,
+            expectedWorkRevision: work.revision, expectedRevision: current.revision,
+            status: 'rejected', errorSummary: String(error),
+            reason: 'SuperAgent 启动 Ticket 失败',
+          }, callerSessionId() ?? 'user')
+        }
+        throw error
+      }
+    } catch (error) { throw errorOf(error) }
+  }
+
+  @Remote('refreshWorkAgentRun')
+  async refreshWorkAgentRun(workId: string, runId: string): Promise<Run> {
+    try {
+      await this.ready()
+      if (!internalRegistry.has('superagent-execution')) throw new Error('SuperAgent execution adapter is unavailable')
+      const run = await this.workService!.getRun(workId, runId)
+      if (!run) throw new Error('Run not found: ' + runId)
+      if (run.executorType !== 'agent' || !run.ticketId) throw new Error('Run is not associated with a SuperAgent Ticket')
+      const port = internalRegistry.require<SuperagentExecutionPort>('superagent-execution')
+      await port.ready()
+      const snapshot = port.ticketDetail(run.ticketId)
+      if (!snapshot) throw new Error('SuperAgent Ticket not found: ' + run.ticketId)
+      return await this.syncSuperagentRun(run, snapshot)
+    } catch (error) { throw errorOf(error) }
+  }
+
+  private async pythonRunForTask(task: TaskView): Promise<RunView | undefined> {
+    if (!task.archiveComplete) return undefined
+    const history = await this.history(task.projectId, new AbortController().signal)
+    return history.find(item => item.runId === task.runId)
+  }
+
+  private async syncWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunView): Promise<Run> {
+    const projection = projectWorkbenchRun(run, task, pythonRun)
+    let current = run
+    const metrics = { ...current.metrics, ...projection.metrics }
+    const patch = {
+      ...(projection.taskId !== current.taskId ? { taskId: projection.taskId } : {}),
+      ...(projection.pythonRunId !== current.pythonRunId ? { pythonRunId: projection.pythonRunId } : {}),
+      ...(!current.startedAt && projection.startedAt ? { startedAt: projection.startedAt } : {}),
+      ...(projection.exitCode !== undefined && projection.exitCode !== current.exitCode ? { exitCode: projection.exitCode } : {}),
+      ...(projection.errorSummary && projection.errorSummary !== current.errorSummary ? { errorSummary: projection.errorSummary } : {}),
+      ...(projection.effectivePass === false && current.effectivePass === undefined && (
+        ['failed', 'timed_out', 'canceled', 'interrupted', 'rejected'].includes(projection.targetStatus ?? '')
+        || projection.metrics.taskStatus === 'cleanup-failed'
+      ) ? { effectivePass: false } : {}),
+      ...(JSON.stringify(metrics) !== JSON.stringify(current.metrics) ? { metrics } : {}),
+    }
+    const target = projection.targetStatus
+    const statuses: Run['status'][] = []
+    if (target && target !== current.status) {
+      if (current.status === 'queued' && ['running', 'succeeded', 'failed', 'timed_out', 'interrupted'].includes(target)) statuses.push('starting')
+      if ((current.status === 'queued' || current.status === 'starting') && target === 'succeeded') statuses.push('running')
+      statuses.push(target)
+    }
+    let patchPending = Object.keys(patch).length > 0
+    for (const status of statuses) {
+      const work = await this.workService!.get(current.workId)
+      if (!work) throw new Error('Work not found while syncing Workbench Task')
+      const terminal = ['succeeded', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'].includes(status)
+      const finalPatch = terminal ? {
+        ...(projection.endedAt && !current.endedAt ? { endedAt: projection.endedAt } : {}),
+        ...(projection.archiveComplete && !current.archiveComplete ? { archiveComplete: true } : {}),
+        ...(projection.effectivePass === true && current.effectivePass !== true ? { effectivePass: true } : {}),
+        ...(projection.effectivePass === false && current.effectivePass === undefined ? { effectivePass: false } : {}),
+      } : {}
+      const updated = await this.workService!.updateRun({
+        workId: current.workId, runId: current.runId,
+        expectedWorkRevision: work.revision, expectedRevision: current.revision,
+        ...(patchPending ? patch : {}),
+        ...finalPatch,
+        status,
+        reason: '同步 Workbench Task / Python Runtime 状态：' + status,
+      }, callerSessionId() ?? 'user')
+      current = updated
+      patchPending = false
+    }
+    if (patchPending || (projection.archiveComplete && !current.archiveComplete) || (projection.effectivePass === true && current.effectivePass !== true) || (projection.effectivePass === false && current.effectivePass === undefined && ['succeeded', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'].includes(current.status))) {
+      const work = await this.workService!.get(current.workId)
+      if (!work) throw new Error('Work not found while updating Workbench Run facts')
+      current = await this.workService!.updateRun({
+        workId: current.workId, runId: current.runId,
+        expectedWorkRevision: work.revision, expectedRevision: current.revision,
+        ...(patchPending ? patch : {}),
+        ...(projection.archiveComplete && !current.archiveComplete ? { archiveComplete: true } : {}),
+        ...(projection.effectivePass === true && current.effectivePass !== true ? { effectivePass: true } : {}),
+        ...(projection.effectivePass === false && current.effectivePass === undefined && ['succeeded', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'].includes(current.status) ? { effectivePass: false } : {}),
+        reason: '补充 Workbench Task / Python Runtime 来源字段',
+      }, callerSessionId() ?? 'user')
+    }
+    if (projection.evidence.length > 0) {
+      const work = await this.workService!.get(current.workId)
+      if (!work) throw new Error('Work not found while appending Python Runtime evidence')
+      current = await this.workService!.appendRunEvidence({
+        workId: current.workId, runId: current.runId,
+        expectedWorkRevision: work.revision, expectedRevision: current.revision,
+        evidence: projection.evidence,
+      })
+    }
+    return current
+  }
+
+  @Remote('startWorkTestRun')
+  async startWorkTestRun(request: TestRunStartRequest): Promise<Run> {
+    try {
+      await this.ready()
+      const input = testRunStartSchema.parse(request)
+      const work = await this.workService!.get(input.workId)
+      if (!work) throw new Error('Work not found: ' + input.workId)
+      if (!work.projectLinks.some(link => link.projectId === input.testRequest.projectId)) {
+        throw new Error('Test project must be linked to this Work before starting a test Run')
+      }
+      const config = this.snapshot()
+      runCommand(config, input.testRequest, 'work-run-preflight')
+      const project = await this.query<ProjectView>('project', ['--project', input.testRequest.projectId], new AbortController().signal, config)
+      let originalEnv = input.testRequest.env
+      if (input.testRequest.selection === 'rerun-failed') {
+        const history = await this.query<RunView[]>('history', ['--project', input.testRequest.projectId], new AbortController().signal, config)
+        const previous = history.find(item => item.runId === input.testRequest.rerunFailed)
+        if (!previous) throw new Error('原运行不存在：' + input.testRequest.rerunFailed)
+        originalEnv = previous.env
+        if (originalEnv !== input.testRequest.env) throw new Error('失败重跑必须使用原环境 ' + originalEnv + '，请重新准备重跑。')
+      }
+      if (!project.environments.some(env => env.id === originalEnv)) {
+        throw new Error('原环境已不存在：' + originalEnv + '。请重新创建环境或选择新的测试范围。')
+      }
+      const executionRequestHash = createHash('sha256').update(JSON.stringify(input.testRequest)).digest('hex')
+      const created = await this.workService!.createRun({
+        workId: input.workId, stepId: input.stepId,
+        expectedWorkRevision: input.expectedWorkRevision, idempotencyKey: input.idempotencyKey,
+        executorType: 'test_engine', executionRequestHash,
+        ...(input.retryOfRunId ? { retryOfRunId: input.retryOfRunId, retryReason: input.retryReason } : {}),
+      }, callerSessionId() ?? 'user')
+      const existingTask = this.manager!.taskForWorkRun(created.run.runId)
+      if (created.run.taskId && !existingTask) throw new Error('Persisted Work Run references a missing Task: ' + created.run.taskId)
+      if (existingTask) return await this.syncWorkbenchRun(created.run, existingTask, await this.pythonRunForTask(existingTask))
+      if (created.replayed && created.run.status !== 'queued') return created.run
+      const contextualRun = await this.attachRunContextManifest({
+        workId: input.workId, runId: created.run.runId, projectId: input.testRequest.projectId,
+        testRequest: input.testRequest,
+        environment: {
+          id: originalEnv,
+          name: project.environments.find(env => env.id === originalEnv)?.address,
+          revision: project.environments.find(env => env.id === originalEnv)?.revision,
+        },
+      })
+      if (contextualRun.contextManifest?.state !== 'ready') return contextualRun
+      try {
+        const beforeDispatch = await this.workService!.getRun(input.workId, created.run.runId)
+        if (beforeDispatch && beforeDispatch.status !== 'queued') return beforeDispatch
+        const step = work.steps.find(item => item.stepId === input.stepId)
+        if (!step) throw new Error('Work Step not found: ' + input.stepId)
+        const startPromise = this.startTask(input.testRequest, created.run.runId, step.timeoutSeconds * 1000)
+        this.workRunStartTasks.set(created.run.runId, startPromise)
+        let task:TaskView
+        try { task = await startPromise }
+        finally { if (this.workRunStartTasks.get(created.run.runId) === startPromise) this.workRunStartTasks.delete(created.run.runId) }
+        const afterDispatch = await this.workService!.getRun(input.workId, created.run.runId)
+        if (afterDispatch?.status === 'canceled') {
+          const stopped = await this.manager!.stop(task.taskId)
+          return await this.syncWorkbenchRun(afterDispatch, stopped)
+        }
+        return await this.syncWorkbenchRun(contextualRun, task, await this.pythonRunForTask(task))
+      } catch (error) {
+        const recovered = this.manager!.taskForWorkRun(created.run.runId)
+        if (recovered) {
+          const latestRun = await this.workService!.getRun(input.workId, created.run.runId)
+          return await this.syncWorkbenchRun(latestRun ?? created.run, recovered)
+        }
+        const current = await this.workService!.getRun(input.workId, created.run.runId)
+        const latestWork = await this.workService!.get(input.workId)
+        if (current && latestWork && current.status === 'queued') {
+          await this.workService!.updateRun({
+            workId: input.workId, runId: current.runId,
+            expectedWorkRevision: latestWork.revision, expectedRevision: current.revision,
+            errorSummary: String(error).slice(0, 5000),
+            reason: 'Workbench Task 启动失败，保留 queued Run 供幂等重试',
+          }, callerSessionId() ?? 'user')
+        }
+        throw error
+      }
+    } catch (error) { throw errorOf(error) }
+  }
+
+  @Remote('refreshWorkTestRun')
+  async refreshWorkTestRun(workId: string, runId: string): Promise<Run> {
+    try {
+      await this.ready()
+      const run = await this.workService!.getRun(workId, runId)
+      if (!run) throw new Error('Run not found: ' + runId)
+      if (run.executorType !== 'test_engine') throw new Error('Run is not a TestWorkbench test execution')
+      const task = run.taskId ? this.manager!.task(run.taskId) : this.manager!.taskForWorkRun(run.runId)
+      if (!task) throw new Error('Workbench Task not found for Run: ' + runId)
+      return await this.syncWorkbenchRun(run, task, await this.pythonRunForTask(task))
+    } catch (error) { throw errorOf(error) }
+  }
+
+  @Remote('cancelWorkRun')
+  async cancelWorkRun(workId:string,runId:string,reason?:string):Promise<Run>{
+    try{
+      await this.ready()
+      const cancelReason=reason??'User requested cancellation'
+      const run=await this.workService!.getRun(workId,runId)
+      if(!run)throw new Error('Run not found: '+runId)
+      if(['succeeded','failed','timed_out','canceled','interrupted','rejected'].includes(run.status))return run
+      if(run.executorType==='test_engine'){
+        let task=run.taskId?this.manager!.task(run.taskId):this.manager!.taskForWorkRun(run.runId)
+        if(!task){
+          const pendingStart=this.workRunStartTasks.get(run.runId)
+          if(pendingStart){
+            try{await pendingStart}catch{/* TaskManager may persist a failed hand-off before rejecting. */}
+            task=this.manager!.taskForWorkRun(run.runId)
+          }
+        }
+        if(!task){
+          if(run.status==='queued'){
+            const work=await this.workService!.get(workId)
+            if(!work)throw new Error('Work not found: '+workId)
+            return await this.workService!.updateRun({
+              workId,runId,expectedWorkRevision:work.revision,expectedRevision:run.revision,
+              status:'canceled',endedAt:new Date().toISOString(),effectivePass:false,
+              errorSummary:cancelReason,reason:'在 Task hand-off 前取消 Work Run',
+            },callerSessionId()??'user')
+          }
+          throw new Error('Workbench Task not found for active Run: '+runId)
+        }
+        const stopped=await this.manager!.stop(task.taskId)
+        let pythonRun:RunView|undefined
+        try{pythonRun=await this.pythonRunForTask(stopped)}catch{/* Preserve cancellation state; report lookup can be retried separately. */}
+        return await this.syncWorkbenchRun(run,stopped,pythonRun)
+      }
+      if(run.executorType==='agent'&&run.ticketId){
+        const port=internalRegistry.require<SuperagentExecutionPort>('superagent-execution')
+        await port.ready()
+        let snapshot
+        try{snapshot=await port.cancelTicket(run.ticketId,cancelReason)}
+        catch(error){snapshot=port.ticketDetail(run.ticketId);if(!snapshot)throw error}
+        return await this.syncSuperagentRun(run,snapshot)
+      }
+      throw new Error('Cancellation is not supported for executor type: '+run.executorType)
+    }catch(error){throw errorOf(error)}
+  }
+
+  @Remote('refreshWorkRun')
+  async refreshWorkRun(workId:string,runId:string):Promise<Run>{
+    await this.ready()
+    const run=await this.workService!.getRun(workId,runId)
+    if(!run)throw errorOf(new Error('Run not found: '+runId))
+    if(run.executorType==='agent')return this.refreshWorkAgentRun(workId,runId)
+    if(run.executorType==='test_engine')return this.refreshWorkTestRun(workId,runId)
+    throw errorOf(new Error('Refresh is not supported for executor type: '+run.executorType))
+  }
+
+  @Remote('listWorkArtifacts')
+  async listWorkArtifacts(workId: string, stepId?: string, runId?: string): Promise<Artifact[]> {
+    try { await this.ready(); return await this.workService!.listArtifacts(workId, stepId, runId) } catch(error) { throw errorOf(error) }
+  }
+  @Remote('getWorkArtifact')
+  async getWorkArtifact(workId: string, artifactId: string): Promise<Artifact | null> {
+    try { await this.ready(); return await this.workService!.getArtifact(workId, artifactId) } catch(error) { throw errorOf(error) }
+  }
+  @Remote('createWorkArtifact')
+  async createWorkArtifact(request: ArtifactCreateRequest): Promise<Artifact> {
+    try { await this.ready(); return await this.workService!.createArtifact(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
+  }
+  @Remote('appendWorkArtifactVersion')
+  async appendWorkArtifactVersion(request: ArtifactVersionAppendRequest): Promise<Artifact> {
+    try { await this.ready(); return await this.workService!.appendArtifactVersion(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
+  }
+
+  @Remote('submitWorkArtifact')
+  async submitWorkArtifact(request: ArtifactSubmitRequest): Promise<ArtifactDecision> {
+    try {
+      await this.ready()
+      if (callerSessionId()) throw new Error('Only a human can submit an Artifact for review')
+      return await this.workService!.submitArtifact(request, 'user')
+    } catch(error) { throw errorOf(error) }
+  }
+
+  @Remote('startWorkArtifactReview')
+  async startWorkArtifactReview(request: ArtifactDecisionStartReviewRequest): Promise<ArtifactDecision> {
+    try {
+      await this.ready()
+      if (callerSessionId()) throw new Error('Only a human can start Artifact review')
+      return await this.workService!.startArtifactReview(request)
+    } catch(error) { throw errorOf(error) }
+  }
+
+  @Remote('decideWorkArtifact')
+  async decideWorkArtifact(request: ArtifactDecisionResolveRequest): Promise<ArtifactDecision> {
+    try {
+      await this.ready()
+      if (callerSessionId()) throw new Error('Only a human can approve or reject an Artifact')
+      return await this.workService!.decideArtifact(request, 'user')
+    } catch(error) { throw errorOf(error) }
+  }
+
+  @Remote('promoteWorkArtifact')
+  async promoteWorkArtifact(input: ArtifactPromotionRequest): Promise<ArtifactPromotion> {
+    try {
+      await this.ready()
+      if (callerSessionId()) throw new Error('Only a human can promote an Artifact into a Project Asset')
+      const request = artifactPromotionRequestSchema.parse(input)
+      const work = await this.workService!.get(request.workId)
+      if (!work) throw new Error('Work not found: ' + request.workId)
+      const artifact = await this.workService!.getArtifact(request.workId, request.artifactId)
+      if (!artifact) throw new Error('Artifact not found: ' + request.artifactId)
+      if (request.targetType === 'requirement' && artifact.type !== 'document') throw new Error('Requirement promotion requires a document Artifact')
+      if (request.targetType === 'proposal' && artifact.type !== 'analysis') throw new Error('Proposal promotion requires an analysis Artifact')
+      if (request.targetType === 'defect' && artifact.type !== 'test_report') throw new Error('Defect promotion requires a test_report Artifact')
+      const version = artifact.versions.find(item => item.version === request.artifactVersion)
+      if (!version) throw new Error('Artifact version not found: ' + request.artifactVersion)
+      const workspace = await this.workspace(new AbortController().signal)
+      if (!workspace.projects.some(project => project.id === request.projectId)) throw new Error('Promotion Project is not registered in the current workspace')
+      const { expectedWorkRevision: _workRevision, expectedArtifactRevision: _artifactRevision, idempotencyKey: _idempotencyKey, ...promotionIntent } = request
+      const requestHash = createHash('sha256').update(JSON.stringify(promotionIntent)).digest('hex')
+      const promotion = await this.workService!.prepareArtifactPromotion({
+        workId: request.workId, artifactId: request.artifactId,
+        expectedWorkRevision: request.expectedWorkRevision, expectedArtifactRevision: request.expectedArtifactRevision,
+        artifactVersion: request.artifactVersion, projectId: request.projectId, targetType: request.targetType,
+        idempotencyKey: request.idempotencyKey, requestHash, rationale: request.rationale,
+      }, 'user')
+      if (promotion.status === 'succeeded') return promotion
+      const sourceRef = `work://${request.workId}/artifacts/${request.artifactId}/versions/${request.artifactVersion}?decision=${promotion.decisionId}`
+      let targetAssetId = ''
+      let targetRevision = 0
+      let targetVersionId: string | undefined
+      let externalError: unknown
+      try {
+        const currentWorkspace = await this.workspace(new AbortController().signal)
+        if (!currentWorkspace.projects.some(project => project.id === request.projectId)) throw new Error('Promotion Project access was revoked before the write')
+        const currentWork = await this.workService!.get(request.workId)
+        const currentArtifact = await this.workService!.getArtifact(request.workId, request.artifactId)
+        if (!currentWork || ['completed', 'canceled'].includes(currentWork.status)) throw new Error('Work became terminal before Project Asset promotion')
+        if (!currentWork.projectLinks.some(link => link.projectId === request.projectId)) throw new Error('Promotion Project was unlinked from the Work before the write')
+        if (!currentArtifact || currentArtifact.status !== 'accepted' || currentArtifact.revision !== promotion.artifactRevision || currentArtifact.latestVersion !== request.artifactVersion) {
+          throw new Error('Accepted Artifact version changed before Project Asset promotion')
+        }
+        if (request.targetType === 'requirement') {
+          const result = await this.requirementVersionCreateDraft({
+            projectId: request.projectId, ...request.payload,
+            ...(request.payload.changes ? { changes: { ...request.payload.changes, source: sourceRef } } : {}),
+            source: sourceRef, idempotencyKey: request.idempotencyKey,
+          })
+          targetAssetId = result.requirementId ?? result.entityId ?? ''
+          targetRevision = result.revision ?? 0
+          targetVersionId = result.requirementVersionId ?? result.versionId
+        } else if (request.targetType === 'proposal') {
+          const result = await this.ledgerWrite('create-proposal', request.projectId, {
+            ...request.payload, source: sourceRef, idempotencyKey: request.idempotencyKey,
+          })
+          if (!result.ok) throw new Error(result.errorMessage ?? 'Proposal promotion failed: ' + result.errorCode)
+          const row = JSON.parse(result.rowJson ?? '{}') as Record<string, unknown>
+          targetAssetId = String(row.proposal_id ?? row.id ?? '')
+          targetRevision = Number(row.revision ?? 1)
+        } else {
+          const result = await this.ledgerWrite('create-defect', request.projectId, {
+            ...request.payload, evidence: [...(request.payload.evidence ?? []), sourceRef],
+            idempotencyKey: request.idempotencyKey,
+          })
+          if (!result.ok) throw new Error(result.errorMessage ?? 'Defect promotion failed: ' + result.errorCode)
+          const row = JSON.parse(result.rowJson ?? '{}') as Record<string, unknown>
+          targetAssetId = String(row.defect_id ?? row.id ?? '')
+          targetRevision = Number(row.revision ?? 1)
+        }
+        if (!targetAssetId || !Number.isFinite(targetRevision) || targetRevision <= 0) throw new Error('Project asset service returned an incomplete target identity')
+      } catch(error) { externalError = error }
+      const latest = await this.workService!.get(request.workId)
+      if (!latest) throw new Error('Work disappeared while recording Artifact promotion')
+      return await this.workService!.completeArtifactPromotion({
+        workId: request.workId, promotionId: promotion.promotionId,
+        expectedWorkRevision: latest.revision, expectedPromotionRevision: promotion.revision,
+        status: externalError ? 'failed' : 'succeeded',
+        ...(externalError ? {
+          errorCode: 'PROJECT_ASSET_PROMOTION_FAILED',
+          errorMessage: (externalError instanceof Error ? externalError.message : String(externalError)).slice(0, 2000),
+        } : {
+          targetAssetId, targetRevision, ...(targetVersionId ? { targetVersionId } : {}),
+        }),
+      })
+    } catch(error) { throw errorOf(error) }
+  }
+
+  @Remote('listWorkRuns')
+  async listWorkRuns(workId:string,stepId?:string):Promise<Run[]>{
+    try{await this.ready();return await this.workService!.listRuns(workId,stepId)}catch(error){throw errorOf(error)}
+  }
+  @Remote('getWorkRun')
+  async getWorkRun(workId:string,runId:string):Promise<Run|null>{
+    try{await this.ready();return await this.workService!.getRun(workId,runId)}catch(error){throw errorOf(error)}
+  }
+  @Remote('createWorkRun')
+  async createWorkRun(request:RunCreateRequest):Promise<RunCreateResult>{
+    try{await this.ready();return await this.workService!.createRun(request,callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('updateWorkRun')
+  async updateWorkRun(request:RunUpdateRequest):Promise<Run>{
+    try{await this.ready();return await this.workService!.updateRun(request,callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('confirmWorkRunContext')
+  async confirmWorkRunContext(request:RunContextConfirmRequest):Promise<Run>{
+    try {
+      await this.ready()
+      const work = await this.workService!.get(request.workId)
+      const run = await this.workService!.getRun(request.workId, request.runId)
+      if (!work || !run) throw new Error('Work Run not found while confirming Context Manifest')
+      if (run.contextManifest?.contextId !== request.contextId) throw new Error('Context Manifest no longer matches this Run')
+      await this.assertRunContextAccess(work, run)
+      return await this.workService!.confirmRunContext(request, callerSessionId() ?? 'user')
+    } catch(error) { throw errorOf(error) }
+  }
+  @Remote('appendWorkRunEvidence')
+  async appendWorkRunEvidence(request:RunEvidenceAppendRequest):Promise<Run>{
+    try{await this.ready();return await this.workService!.appendRunEvidence(request)}catch(error){throw errorOf(error)}
+  }
+  @Remote('listWorkPlans')
+  async listWorkPlans(workId:string):Promise<Plan[]>{
+    try{await this.ready();return await this.workService!.listPlans(workId)}catch(error){throw errorOf(error)}
+  }
+  @Remote('listWorkSteps')
+  async listWorkSteps(workId:string,planId:string):Promise<Step[]>{
+    try{await this.ready();return await this.workService!.listSteps(workId,planId)}catch(error){throw errorOf(error)}
+  }
+  @Remote('createWorkPlan')
+  async createWorkPlan(request:PlanCreateRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.createPlan(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('transitionWorkPlan')
+  async transitionWorkPlan(request:PlanTransitionRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.transitionPlan(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('createWorkStep')
+  async createWorkStep(request:StepCreateRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.createStep(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('updateWorkStep')
+  async updateWorkStep(request:StepUpdateRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.updateStep(request)}catch(error){throw errorOf(error)}
+  }
+  @Remote('transitionWorkStep')
+  async transitionWorkStep(request:StepTransitionRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.transitionStep(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+
+  @Remote('acceptWorkStep')
+  async acceptWorkStep(request:StepAcceptRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.acceptStep(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('getWorkCompletionGate')
+  async getWorkCompletionGate(workId:string):Promise<WorkCompletionGate>{
+    try{await this.ready();return await this.workService!.getCompletionGate(workId)}catch(error){throw errorOf(error)}
+  }
+
+  /** Read-only legacy Ticket association projection; never mutates SuperAgent records. */
+  @Remote('listWorkTicketLinks')
+  async listWorkTicketLinks(workId:string):Promise<WorkTicketLink[]>{
+    try{await this.ready();return await this.workService!.listTicketLinks(workId, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+
+  /** Read-only projection of legacy Ticket.plan / stages into the Work Plan view. */
+  @Remote('listWorkLegacyPlans')
+  async listWorkLegacyPlans(workId:string):Promise<LegacyPlanProjection[]>{
+    try{await this.ready();return await this.workService!.listLegacyPlans(workId, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+
   /** 用户主动开户：清单缺失时创建空清单；纯读取（workspace）仍按原口径报缺失。 */
   @Remote('initializeWorkspace')
   async initializeWorkspace(signal:AbortSignal):Promise<WorkspaceView>{return this.query('init-workspace',[],signal)}
@@ -538,6 +1374,28 @@ export class TestWorkbench extends TypertRemoteService {
     if(!target)return {command:target,ok:false,resolved:'',error:'Python 解释器不能为空：请填写已安装的解释器（例如 python）或它的完整路径。'}
     try{return {command:target,ok:true,resolved:await this.ctx.subprocess.resolveExecutable(target),error:''}}
     catch{return {command:target,ok:false,resolved:'',error:`Python 解释器不可用：找不到可执行命令「${target}」；请填写已安装的解释器（例如 python）或它的完整路径。`}}
+  }
+  @Remote('projectContext')
+  async projectContext(request:ProjectContextRequest,signal:AbortSignal):Promise<ProjectContextView>{
+    const config=this.snapshot()
+    const assertCurrent=()=>{if(config.workspaceRoot.trim())this.validateWorkspace(config.workspaceRoot);else if(this.snapshot().workspaceRoot.trim())throw new Error('工作区已切换，请刷新项目列表后重试（workspace changed）。')}
+    const service=new ProjectContextService({
+      workspace:async childSignal=>{assertCurrent();const result=await this.workspace(childSignal);assertCurrent();return result},
+      project:async(projectId,childSignal)=>{assertCurrent();const result=await this.query<ProjectView>('project',['--project',projectId],childSignal,config);assertCurrent();return result},
+      assets:async(projectId,childSignal)=>{assertCurrent();const result=await this.query<AssetView>('assets',['--project',projectId],childSignal,config);assertCurrent();return result},
+      documents:async(projectId,childSignal)=>{assertCurrent();const result=await this.query<DocumentList>('documents',['--project',projectId],childSignal,config);assertCurrent();return result},
+      document:async(projectId,path,childSignal)=>{assertCurrent();const result=await this.query<DocumentContent>('document',['--project',projectId,'--input'],childSignal,config,{projectId,path});assertCurrent();return result},
+      assertCurrent,
+      assertAccess:async(projectId,childSignal)=>{
+        assertCurrent()
+        const currentWorkspace=await this.workspace(childSignal)
+        assertCurrent()
+        if(!currentWorkspace.configured||!currentWorkspace.projects.some(project=>project.id===projectId)){
+          throw new Error(`项目已从当前工作区移除或不再可访问（not registered）：${projectId}`)
+        }
+      },
+    })
+    return service.read(request,signal)
   }
   @Remote('project')
   async project(projectId:string,signal:AbortSignal):Promise<ProjectView>{return (await this.cachedQuery<ProjectView>('project',['--project',projectId],projectId,signal)).value}
@@ -832,8 +1690,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('preview')
   async preview(request:RunRequest):Promise<CommandView>{try{const config=this.snapshot();config.pythonExecutable=await this.ctx.subprocess.resolveExecutable(config.pythonExecutable);return runCommand(config,request,`run-${randomUUID()}`)}catch(error){throw errorOf(error)}}
-  @Remote('start')
-  async start(request:RunRequest):Promise<TaskView>{
+  private async startTask(request: RunRequest, workRunId?: string, timeoutMs?: number): Promise<TaskView> {
     await this.ready()
     try {
       if(this.closing)throw new Error('Workbench is stopping')
@@ -849,12 +1706,17 @@ export class TestWorkbench extends TypertRemoteService {
           if(originalEnv!==request.env)throw new Error(`失败重跑必须使用原环境 ${originalEnv}，请重新准备重跑。`)
         }
         if(!project.environments.some(env=>env.id===originalEnv))throw new Error(`原环境已不存在：${originalEnv}。请重新创建环境或选择新的测试范围。`)
-        return this.manager.start(request,config)
+        return this.manager.start(request,config,workRunId,timeoutMs)
       },'execution')
       this.invalidate(this.cacheScope({...this.snapshot(),workspaceRoot:task.workspaceRoot},task.projectId))
       void this.manager.wait(task.taskId).then(()=>this.observeTerminal(this.manager.task(task.taskId))).catch(()=>{})
       return task
     }catch(error){throw errorOf(error)}
+  }
+
+  @Remote('start')
+  async start(request:RunRequest):Promise<TaskView>{
+    return this.startTask(request)
   }
   @Remote('stop')
   async stop(taskId:string):Promise<TaskView>{await this.ready();try{return this.observeTerminal(await this.manager.stop(taskId))}catch(error){throw errorOf(error)}}

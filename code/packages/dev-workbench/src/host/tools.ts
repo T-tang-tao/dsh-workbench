@@ -82,8 +82,8 @@ const descriptors:Record<string,ToolDescriptor>={
   validateEntity:{name:'dsh_dev_validate_entity',description:'输入projectId、entity及可选entityId与changes（JSON对象文本），只校验不落盘：返回ok与errors（每项含field/code/message）。新建实体或改字段前预检用；不通过时错误码VALIDATION，按errors里的字段路径修正后重试。'},
   artifact:{name:'dsh_dev_get_artifact',description:'输入projectId、runId及相对name读取单次运行证据，例如result.json、env-check.json或report.html。返回内容与类型；结合task/history核对归档完整性和失败原因。'},
 }
-/** 不暴露给 Agent 的端点：创建、登记、迁移与工作区清单写入必须走页面确认流程，令牌写入不得绕过确认；probeExecutable 只服务于页头「项目配置」保存前的解释器校验。每个远程端点要么有描述符，要么在此显式排除；漏掉任一项会让 registerTools 整体失败。 */
-const AGENT_EXCLUDED=new Set(['initializeWorkspace','setRepositoryCredential','createProject','registerProject','migrateProjects','updateWorkspaceConfig','executeProjectInit','getProjectInitStatus','cancelProjectInit','probeExecutable','reviewSnapshot','reviewStatus','confirmProductDocument','bindFeedbackWorkflow','approveFeedbackWorkflow','setFeedbackWorkflowOptions'])
+/** 不暴露给 Agent 的端点：创建、登记、迁移与工作区清单写入必须走页面确认流程，令牌写入不得绕过确认；Work API 在 Work 专属权限/授权契约落地前仅供受信任 Client Remote 使用，不向 Agent Tools 暴露；probeExecutable 只服务于页头「项目配置」保存前的解释器校验。每个远程端点要么有描述符，要么在此显式排除；漏掉任一项会让 registerTools 整体失败。 */
+const AGENT_EXCLUDED=new Set(['initializeWorkspace','setRepositoryCredential','createProject','registerProject','migrateProjects','updateWorkspaceConfig','executeProjectInit','getProjectInitStatus','cancelProjectInit','probeExecutable','reviewSnapshot','reviewStatus','confirmProductDocument','bindFeedbackWorkflow','approveFeedbackWorkflow','setFeedbackWorkflowOptions','createWork','getWork','listWorks','updateWork','transitionWork','linkWorkProject','unlinkWorkProject','listProjectWorks','projectContext','confirmWorkRunContext','createWorkRun','updateWorkRun','appendWorkRunEvidence','listWorkRuns','getWorkRun','refreshWorkRun','cancelWorkRun','startWorkAgentRun','refreshWorkAgentRun','startWorkTestRun','refreshWorkTestRun','listWorkPlans','listWorkSteps','createWorkPlan','transitionWorkPlan','createWorkStep','updateWorkStep','transitionWorkStep','acceptWorkStep','getWorkCompletionGate','listWorkTicketLinks','listWorkLegacyPlans','listWorkArtifacts','getWorkArtifact','createWorkArtifact','appendWorkArtifactVersion','submitWorkArtifact','startWorkArtifactReview','decideWorkArtifact','promoteWorkArtifact'])
 export function toolDescriptor(key:string):ToolDescriptor {
   const descriptor=Object.hasOwn(descriptors,key)?descriptors[key]:undefined
   if(AGENT_EXCLUDED.has(key))throw new Error(`Test workbench endpoint is not exposed as an Agent Tool: ${key}`)
@@ -92,7 +92,7 @@ export function toolDescriptor(key:string):ToolDescriptor {
 }
 import { renderToolResult } from './write-renderers.ts'
 import { renderAssetDigest } from './asset-digest.ts'
-import type { AssetView } from '../shared/api.ts'
+import type { AssetView, ToolCapabilityDescriptor } from '../shared/api.ts'
 export { renderToolResult }
 
 /**
@@ -105,6 +105,29 @@ export function workbenchEndpointKeys(endpoints: Iterable<string>): string[] {
 
 export function workbenchMethods<T>(entries: readonly (readonly [string, T])[]): (readonly [string, T])[] {
   return entries.filter(([endpoint]) => endpoint.startsWith('testWorkbench/'))
+}
+
+/**
+ * Adapt the same generated Remote codecs used by Agent Tools into the read-only
+ * Capability contract. This keeps catalog schemas aligned with actual codecs.
+ */
+export async function workbenchToolCapabilities(packageRoot: string): Promise<ToolCapabilityDescriptor[]> {
+  const generated = await import(pathToFileURL(join(packageRoot, 'lib/typert.remote-client.js')).href) as { default: TypertRemoteInfo }
+  const methods = workbenchMethods(Object.entries(generated.default.methods) as (readonly [string, TypertRemoteInfo['methods'][string]])[])
+  return methods
+    .filter(([endpoint]) => !AGENT_EXCLUDED.has(endpoint.split('/')[1]!))
+    .map(([endpoint, method]) => {
+      const key = endpoint.split('/')[1]!
+      const descriptor = toolDescriptor(key)
+      const input = method.input({ strict: true })
+      return {
+        key,
+        name: descriptor.name,
+        description: descriptor.description,
+        inputSchema: input.jsonSchema as ToolCapabilityDescriptor['inputSchema'],
+        outputSchema: method.result.jsonSchema as ToolCapabilityDescriptor['outputSchema'],
+      }
+    })
 }
 
 /**

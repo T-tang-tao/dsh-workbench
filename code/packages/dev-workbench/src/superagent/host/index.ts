@@ -7,13 +7,13 @@ import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '../shared/errors.ts'
 import type {
-  AgentView, ApprovalView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView,
-  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
+  AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView,
+  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
 import { ChangeBus } from './events.ts'
 import { callerSessionId } from './call-session.ts'
-import { PolicyEngine, toolGuard } from './policy.ts'
+import { hostRemoteDenial, PolicyEngine, toolGuard } from './policy.ts'
 import { Runtime } from './runtime.ts'
 import type { AgentsPort, PermissionPresetsPort, SessionControllerPort, WorkspaceRegistryPort } from './runtime.ts'
 import { superagentDomain } from './schema.ts'
@@ -22,7 +22,7 @@ import { Store } from './store.ts'
 import { WorkbenchAdapter } from './workbench.ts'
 import { registerTools } from './tools.ts'
 import { internalRegistry } from '../../shared/registry.ts'
-import type { RawWorkbench } from '../../shared/ports.ts'
+import type { ContextCenterPort, LegacySuperagentExecutionSnapshot, RawSuperagent, RawWorkbench, SuperagentExecutionPort } from '../../shared/ports.ts'
 
 export interface Config extends SuperagentConfig {}
 export const Config = schema.object({
@@ -70,6 +70,31 @@ export class Superagent extends TypertRemoteService {
   constructor(ctx: Context, config: Config) {
     super(ctx, 'superagent', { namespace: 'superagent' })
     this.config = { ...DEFAULT_CONFIG, ...config }
+    internalRegistry.set<SuperagentExecutionPort>('superagent-execution', {
+      ready: () => this.ready(),
+      ticketDetail: ticketId => this.ticketExecutionSnapshot(ticketId),
+      startTicket: async ticketId => {
+        await this.ready()
+        await this.service!.startTicket(ticketId)
+        const snapshot = this.ticketExecutionSnapshot(ticketId)
+        if (!snapshot) throw new Error('SuperAgent Ticket not found after start: ' + ticketId)
+        return snapshot
+      },
+      retryTicket: async (ticketId, mode) => {
+        await this.ready()
+        await this.service!.retryTicket(ticketId, mode)
+        const snapshot = this.ticketExecutionSnapshot(ticketId)
+        if (!snapshot) throw new Error('SuperAgent Ticket not found after retry: ' + ticketId)
+        return snapshot
+      },
+      cancelTicket: async (ticketId, reason) => {
+        await this.ready()
+        await this.service!.cancelTicket(ticketId, reason)
+        const snapshot = this.ticketExecutionSnapshot(ticketId)
+        if (!snapshot) throw new Error('SuperAgent Ticket not found after cancellation: ' + ticketId)
+        return snapshot
+      },
+    })
     void this.ready().catch(() => {})
     ctx.effect(() => () => this.close())
     ctx.effect(() => () => this.changeBus.dispose())
@@ -93,17 +118,91 @@ export class Superagent extends TypertRemoteService {
     return attempt
   }
 
+  private ticketExecutionSnapshot(ticketId: string): LegacySuperagentExecutionSnapshot | undefined {
+    if (!this.service || !this.store?.ticket(ticketId)) return undefined
+    const detail = this.service.ticket(ticketId)
+    return {
+      ticket: {
+        ticketId: detail.ticket.ticketId,
+        status: detail.ticket.status,
+        revision: detail.ticket.revision,
+        ...(detail.ticket.activeAssignmentId ? { activeAssignmentId: detail.ticket.activeAssignmentId } : {}),
+        ...(detail.ticket.activeStepId ? { activeStepId: detail.ticket.activeStepId } : {}),
+      },
+      assignments: detail.assignments.map(item => ({
+        assignmentId: item.assignmentId,
+        status: item.status,
+        ...(item.endReason ? { endReason: item.endReason } : {}),
+        ...(item.currentSessionId ? { currentSessionId: item.currentSessionId } : {}),
+        ...(item.startedAt ? { startedAt: item.startedAt } : {}),
+        ...(item.endedAt ? { endedAt: item.endedAt } : {}),
+      })),
+      sessions: detail.sessions.map(item => ({
+        sessionId: item.sessionId,
+        assignmentId: item.assignmentId,
+        status: item.status,
+        startedAt: item.startedAt,
+        ...(item.endedAt ? { endedAt: item.endedAt } : {}),
+        ...(item.error ? { error: item.error } : {}),
+      })),
+      reports: detail.reports.map(item => ({
+        reportId: item.reportId,
+        assignmentId: item.assignmentId,
+        sessionId: item.sessionId,
+        state: item.state,
+        createdAt: item.createdAt,
+      })),
+      ...(detail.eval ? { eval: { evalId: detail.eval.evalId, assignmentId: detail.eval.assignmentId, createdAt: detail.eval.createdAt } } : {}),
+      reviews: detail.reviews.map(item => ({
+        reviewId: item.reviewId,
+        assignmentId: item.assignmentId,
+        sessionId: item.sessionId,
+        result: item.result,
+        createdAt: item.createdAt,
+      })),
+    }
+  }
+
   private async initialize(): Promise<void> {
     if (this.closing) throw new Error('SuperAgent is stopping')
     this.domain = await this.ctx.storageDomain.open(superagentDomain)
     this.store = new Store(this.domain, ticketId => this.service?.noteChange(ticketId))
+    internalRegistry.set<RawSuperagent>('superagent-read', {
+      tickets: () => (this.store?.tickets() ?? []).map(ticket => ({
+        ticketId: ticket.ticketId,
+        projectId: ticket.projectId,
+        title: ticket.title,
+        status: ticket.status,
+        stage: ticket.stage,
+        revision: ticket.revision,
+        createdAt: ticket.createdAt,
+        updatedAt: ticket.updatedAt,
+        ...(ticket.origin ? { origin: { kind: ticket.origin.kind, id: ticket.origin.id, revision: ticket.origin.revision } } : {}),
+        links: ticket.links.map(link => ({ kind: link.kind, id: link.id, title: link.title })),
+        plan: ticket.plan.map(step => ({
+          id: step.id,
+          title: step.title,
+          stage: step.stage,
+          agentId: step.agentId,
+          instruction: step.instruction,
+          ...(step.role ? { role: step.role } : {}),
+          ...(step.reviewTarget ? { reviewTarget: step.reviewTarget } : {}),
+          ...(step.status ? { status: step.status } : {}),
+          ...(step.dependsOn ? { dependsOn: [...step.dependsOn] } : {}),
+        })),
+        stages: ticket.stages.map(stage => ({ ...stage })),
+        acceptance: ticket.acceptance.map(item => ({ ...item })),
+        ...(ticket.activeStepId ? { activeStepId: ticket.activeStepId } : {}),
+        ...(ticket.activeAssignmentId ? { activeAssignmentId: ticket.activeAssignmentId } : {}),
+      })),
+    })
     const sessionController = this.ctx.get('sessionController') as unknown as SessionControllerPort | undefined
     const agents = this.ctx.get('agents') as unknown as AgentsPort | undefined
     const workspaceRegistry = this.ctx.get('workspaceRegistry') as unknown as WorkspaceRegistryPort | undefined
     const permissionPresets = this.ctx.get('permissionPresets') as unknown as PermissionPresetsPort | undefined
     this.runtime = new Runtime(this.ctx, { sessionController, agents, workspaceRegistry, permissionPresets })
     this.policy = new PolicyEngine(this.store, this.config)
-    const workbench = new WorkbenchAdapter(internalRegistry.require<RawWorkbench>('workbench'))
+    const workbench = new WorkbenchAdapter(internalRegistry.require<RawWorkbench>('workbench'), internalRegistry.require<ContextCenterPort>('context-center'))
     this.service = new SuperagentService({ store: this.store, config: this.config, runtime: this.runtime, workbench, policy: this.policy })
     this.service.setChangeBus(this.changeBus)
     await this.service.initialize()
@@ -112,9 +211,16 @@ export class Superagent extends TypertRemoteService {
     // 插件注册必然抛「already registered」。看板改为页面可见时轮询，见 code/docs/modules/superagent.md 11.1。
   }
 
-  private async run<T>(action: () => Promise<T>): Promise<T> {
+  private assertHumanRemote(operation: string): void {
+    const sessionId = callerSessionId()
+    const denial = hostRemoteDenial(sessionId, sessionId ? this.policy?.identity(sessionId) : undefined, operation)
+    if (denial) throw new Error(denial.reason)
+  }
+
+  private async run<T>(action: () => Promise<T>, operation = 'remote'): Promise<T> {
     try {
       await this.ready()
+      this.assertHumanRemote(operation)
       return await action()
     } catch (error) {
       throw errorOf(error)
@@ -134,12 +240,14 @@ export class Superagent extends TypertRemoteService {
   @Remote('projectAutonomy')
   async projectAutonomy(projectId: string): Promise<{ autonomy: Autonomy }> {
     await this.ready()
+    this.assertHumanRemote('projectAutonomy')
     return { autonomy: this.service!.projectAutonomy(projectId) }
   }
 
   @Remote('projectPolicy')
   async projectPolicy(projectId: string): Promise<ProjectPolicy> {
     await this.ready()
+    this.assertHumanRemote('projectPolicy')
     return this.service!.projectPolicy(projectId)
   }
 
@@ -196,6 +304,11 @@ export class Superagent extends TypertRemoteService {
   @Remote('agents')
   async agents(): Promise<AgentView[]> {
     return this.run(async () => this.service!.agents())
+  }
+
+  @Remote('getCapabilityCatalog')
+  async getCapabilityCatalog(): Promise<CapabilityView[]> {
+    return this.run(async () => this.service!.getCapabilityCatalog())
   }
 
   @Remote('orchestratorId')
@@ -291,6 +404,7 @@ export class Superagent extends TypertRemoteService {
   @Remote('promptVersions')
   async promptVersions(): Promise<PromptStateView> {
     await this.ready()
+    this.assertHumanRemote('promptVersions')
     return this.service!.promptVersions()
   }
 
@@ -302,6 +416,16 @@ export class Superagent extends TypertRemoteService {
   @Remote('artifact')
   async artifact(ticketId: string, name: string): Promise<string> {
     return this.run(async () => this.service!.artifact(ticketId, name))
+  }
+
+  @Remote('runCenter')
+  async runCenter(projectId: string): Promise<RunCenterView> {
+    return this.run(async () => this.service!.runCenter(projectId))
+  }
+
+  @Remote('migrationCheck')
+  async migrationCheck(projectId: string): Promise<MigrationCheckView> {
+    return this.run(async () => this.service!.migrationCheck(projectId))
   }
 
   @Remote('events')

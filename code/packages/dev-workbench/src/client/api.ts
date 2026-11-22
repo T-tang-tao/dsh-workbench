@@ -1,9 +1,11 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.js'
+import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, AgentRunStartRequest, TestRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
 import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.js'
-import type { LedgerWriteResult } from '../shared/api.js'
+import type { LedgerWriteResult, ProjectContextRequest, ProjectContextView } from '../shared/api.js'
 import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowApproval, FeedbackWorkflowOptions, FeedbackWorkflowView, IssuesSettingsWrite, IssuesSyncView } from '../shared/api.js'
 import type {} from '../shared/errors.js'
 import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, CockpitView } from '../shared/api.js'
@@ -11,6 +13,45 @@ import type { RequirementVersionGetRequest, RequirementVersionGetResult, Require
 
 /** Structural face checked against the generated Remote namespace at the composition boundary. */
 export interface WorkbenchRemote {
+  createWork(request: WorkCreateRequest): Promise<RemoteResult<WorkCreateResult>>
+  getWork(workId: string): Promise<RemoteResult<Work | null>>
+  listWorks(request: WorkListRequest): Promise<RemoteResult<Work[]>>
+  updateWork(request: WorkUpdateRequest): Promise<RemoteResult<Work>>
+  transitionWork(request: WorkTransitionRequest): Promise<RemoteResult<Work>>
+  linkWorkProject(request: WorkProjectLinkCreateRequest): Promise<RemoteResult<Work>>
+  unlinkWorkProject(request: WorkProjectUnlinkRequest): Promise<RemoteResult<Work>>
+  listProjectWorks(request: ProjectWorksListRequest): Promise<RemoteResult<Work[]>>
+  listWorkTicketLinks(workId: string): Promise<RemoteResult<WorkTicketLink[]>>
+  listWorkLegacyPlans(workId: string): Promise<RemoteResult<LegacyPlanProjection[]>>
+  startWorkAgentRun(request: AgentRunStartRequest): Promise<RemoteResult<Run>>
+  startWorkTestRun(request: TestRunStartRequest): Promise<RemoteResult<Run>>
+  refreshWorkTestRun(workId: string, runId: string): Promise<RemoteResult<Run>>
+  cancelWorkRun(workId: string, runId: string, reason?: string): Promise<RemoteResult<Run>>
+  refreshWorkRun(workId: string, runId: string): Promise<RemoteResult<Run>>
+  refreshWorkAgentRun(workId: string, runId: string): Promise<RemoteResult<Run>>
+  listWorkArtifacts(workId: string, stepId?: string, runId?: string): Promise<RemoteResult<Artifact[]>>
+  getWorkArtifact(workId: string, artifactId: string): Promise<RemoteResult<Artifact | null>>
+  createWorkArtifact(request: ArtifactCreateRequest): Promise<RemoteResult<Artifact>>
+  appendWorkArtifactVersion(request: ArtifactVersionAppendRequest): Promise<RemoteResult<Artifact>>
+  submitWorkArtifact(request: ArtifactSubmitRequest): Promise<RemoteResult<ArtifactDecision>>
+  startWorkArtifactReview(request: ArtifactDecisionStartReviewRequest): Promise<RemoteResult<ArtifactDecision>>
+  decideWorkArtifact(request: ArtifactDecisionResolveRequest): Promise<RemoteResult<ArtifactDecision>>
+  promoteWorkArtifact(request: ArtifactPromotionRequest): Promise<RemoteResult<ArtifactPromotion>>
+  listWorkRuns(workId: string, stepId?: string): Promise<RemoteResult<Run[]>>
+  getWorkRun(workId: string, runId: string): Promise<RemoteResult<Run | null>>
+  createWorkRun(request: RunCreateRequest): Promise<RemoteResult<RunCreateResult>>
+  updateWorkRun(request: RunUpdateRequest): Promise<RemoteResult<Run>>
+  confirmWorkRunContext(request: RunContextConfirmRequest): Promise<RemoteResult<Run>>
+  appendWorkRunEvidence(request: RunEvidenceAppendRequest): Promise<RemoteResult<Run>>
+  listWorkPlans(workId: string): Promise<RemoteResult<Plan[]>>
+  listWorkSteps(workId: string, planId: string): Promise<RemoteResult<Step[]>>
+  createWorkPlan(request: PlanCreateRequest): Promise<RemoteResult<Work>>
+  transitionWorkPlan(request: PlanTransitionRequest): Promise<RemoteResult<Work>>
+  createWorkStep(request: StepCreateRequest): Promise<RemoteResult<Work>>
+  updateWorkStep(request: StepUpdateRequest): Promise<RemoteResult<Work>>
+  transitionWorkStep(request: StepTransitionRequest): Promise<RemoteResult<Work>>
+  acceptWorkStep(request: StepAcceptRequest): Promise<RemoteResult<Work>>
+  getWorkCompletionGate(workId: string): Promise<RemoteResult<WorkCompletionGate>>
   bindFeedbackWorkflow(request: FeedbackWorkflowBinding): Promise<RemoteResult<FeedbackWorkflowView>>
   getFeedbackWorkflow(request: FeedbackWorkflowLookup): Promise<RemoteResult<FeedbackWorkflowView | null>>
   approveFeedbackWorkflow(request: FeedbackWorkflowApproval): Promise<RemoteResult<FeedbackWorkflowView>>
@@ -39,6 +80,7 @@ export interface WorkbenchRemote {
   cancelProjectInit(request: ProjectInitCancelRequest): Promise<RemoteResult<ProjectInitProgress>>
   migrateProjects(request: ProjectMigrateRequest): Promise<RemoteResult<ProjectMigrateResult>>
   updateWorkspaceConfig(request: WorkspaceConfigWrite): Promise<RemoteResult<WorkspaceView>>
+  projectContext(request: ProjectContextRequest): Promise<RemoteResult<ProjectContextView>>
   project(projectId: string): Promise<RemoteResult<ProjectView>>
   saveProjectSettings(request: ProjectSettingsWrite): Promise<RemoteResult<ProjectView>>
   assets(projectId: string): Promise<RemoteResult<AssetView>>
@@ -94,6 +136,15 @@ export interface WorkbenchRemote {
   document(projectId: string, path: string): Promise<RemoteResult<DocumentContent>>
   tasks(): Promise<RemoteResult<TaskView[]>>
 }
+// Typert Remote validates positional arity, so omitted optional filters must be passed explicitly.
+export function listWorkArtifactRows(api: WorkbenchRemote, workId: string) {
+  return api.listWorkArtifacts(workId, undefined, undefined)
+}
+
+export function listWorkRunRows(api: WorkbenchRemote, workId: string) {
+  return api.listWorkRuns(workId, undefined)
+}
+
 export async function value<T>(request: Promise<RemoteResult<T>>): Promise<T> {
   const result = await request
   if (!result.ok) throw new Error(result.error.message)
