@@ -28,7 +28,7 @@ audience: AI coding agents (维护开发工作台本工程时生效)
 
 - **专业会话**用于单领域咨询、分析、写作或设计，使用页面指定的专业 Preset 和任务 prompt；遵守该入口声明的只读/写入边界。
 - **主控任务**用于跨阶段推进、业务资产交付和验收。主控先读取项目与来源对象、检查重复任务及前置资产，再生成任务卡；默认由用户确认后建 Ticket 并启动。建单、会话创建或 Agent 接受任务都不代表交付完成。
-- SuperAgent 首期为单 Worker、阶段串行；Worker 槽位满时排队。Worker 通过 Report 汇报，Host 负责 Eval、审核门禁和 Ticket 状态流转；Agent 不得直接改 Ticket/Eval。阶段缺少或持有过期上下文时先补充/重新导入。
+- SuperAgent 使用 Host 配置的全局 Worker 槽位（默认 1），槽位繁忙时排队；阶段步骤按计划顺序执行。Worker 通过 Report 汇报，Host 负责 Eval、独立审核门禁与 Ticket 状态流转；Agent 不得直接改 Ticket/Eval。执行前补齐所需上下文，关键授权和验收遵循项目 Policy。
 
 **必须按任务类型加载上下文，禁止所有任务一律先读代码：**
 
@@ -49,8 +49,8 @@ audience: AI coding agents (维护开发工作台本工程时生效)
 ## 三、代码与资产约束
 
 - **规格按边界读取，不全量灌入上下文**：先读 [文档地图](docs/README.md)，根据改动所在包与功能定位权威规格，再用标题/关键词检索相关章节；只读取命中章节及必要上下文，不默认全文读取模块规格。
-  - `packages/dev-workbench/` 的业务行为、状态、校验与页面交互：查 `docs/modules/workbench.md` 对应章节。
-  - `packages/dev-workbench/src/superagent/` 的 Ticket、阶段、Worker、Report/Eval、审批与投递：查 `docs/modules/superagent.md` 对应章节。
+  - `packages/dev-workbench/src/work/` 的 Work、ProjectLink、Plan/Step、Run、Artifact 与完成门禁：查 `docs/modules/work.md` 与 `docs/work-data-model.md`。
+  - `packages/dev-workbench/src/superagent/` 的 Ticket、阶段、Worker、Report/Eval、审批与投递：查 `docs/modules/superagent.md`；WorkBench 与驾驶舱导航边界见相应模块规格。
   - 跨包调用、依赖边界、目录职责或整体架构调整：查 `docs/architecture.md` 相关部分。
   - 构建、测试、运行时基础设施：优先查对应包内说明、测试和配置；只有影响已定义业务行为时才回查模块规格。
   - 纯局部重构、类型修正、测试补充且不改变外部行为：无需为了流程而修改业务规格。

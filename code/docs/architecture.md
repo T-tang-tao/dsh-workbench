@@ -20,6 +20,7 @@ status: active
 | `packages/dev-workbench/src/superagent/` | DSH Workbench 单插件内的 SuperAgent 业务模块：Ticket/Assignment/Session/Eval/Policy 账本、主控与 Worker 原生会话编排、智能任务页面；对外 Remote namespace 仍为 `superagent`。 |
 | `packages/dev-workbench/src/host/` | Cordis Host 服务、Remote 接口、工具注册、任务管理与 Python runtime 调用；唯一的 host `apply` 中 TestWorkbench 先于 SuperAgent 注册。 |
 | `packages/dev-workbench/src/shared/` | Host 与客户端共用的 API 契约、错误类型、内部服务端口与 InternalRegistry；TestWorkbench 与 SuperAgent 通过内部接口协作，不经 `ctx.get('testWorkbench')`。 |
+| `packages/dev-workbench/src/work/` | 独立 Work Domain 的模型、CAS 服务、只读旧 Ticket/Plan 适配、Run 执行器适配与完成门禁；不拥有 Ticket、Workbench Task、Python 报告或项目资产正文。当前行为见[Work 规格](modules/work.md)，字段与持久化见[Work 数据模型](work-data-model.md)。 |
 | `packages/dev-workbench/runtime/` | Python 项目资产、环境、测试收集与执行、报告和审计；`core/` 为执行核心。 |
 | `packages/dev-workbench/cordis.patch.yml`、`skills/` | 插件注册的 Agent 预设及随包技能。 |
 | `packages/dev-workbench/templates/` | 初始化项目和文档所用模板；渲染规则以功能规格与初始化代码为准。 |

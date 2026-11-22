@@ -4,13 +4,9 @@
 
 资产留在项目自己的目录里——需求、产品文档、功能用例、接口与场景、测试环境与报告都是普通文件。插件读取这些文件、执行 pytest、调度 Agent，并把结果呈现在页面上，不另存一份权威副本。
 
-## 方向 C 重构计划（当前范围已收尾）
-
-方向 C 当前登记的 31 项实现任务（DC-P1-001～DC-P6-006）已合入本地 `dev`。最新 `dev` 已完成全量验证、打包、`test` Profile（3094）安装、关键产物 SHA256 核对和 Work / Project / Artifact 浏览器验收；P6-007/P7 暂不启动。历史设计、状态和派单资料已归档到 [方向 C 计划归档](code/docs/archive/plans/2026-11-direction-c/README.md)。后续若恢复开发，应从最新 `dev` 创建专属分支并通过 PR 合入 `dev`。
-
 ## 工作流
 
-一条需求在工作台里的主流程：每步只有一个出口，其他需求还是草稿、方案未定稿都不阻塞已启用需求的并行分支。
+需求交付链展示需求从基线进入方案、用例、测试与缺陷闭环的路径；它不是所有 Work 的生命周期。项目驾驶舱按资产快照展示此交付链的阶段与质量门禁，不从缺失证据推断通过。
 
 ```mermaid
 flowchart TD
@@ -23,27 +19,31 @@ flowchart TD
     F -- 是 --> G["缺陷管理<br/>修复后重跑回归"]
     G --> E
     F -- 否 --> H["S6 缺陷闭环完成<br/>可以交付"]
-    C -.->|"需求 code_impact 为 none 或项目研发模式为 none"| E
+    C -.->|"项目研发模式为 none"| E
 ```
 
-工作驾驶舱按同一份项目资产快照显示主流程停在哪一步以及质量门禁状态；执行结果与版本计划不在快照里，S5 之后不给通过结论，没有证据的阶段显示待确认。研发模式为「不需要开发」时整段跳过方案与开发，不影响用例设计。
+项目研发模式为「不需要开发」时，需求交付链跳过方案与开发，不影响用例设计。执行结果与版本计划不在驾驶舱项目资产快照里，执行与验收阶段没有有效证据时显示待确认。
+
+跨项目或独立目标从「工作中心」创建为统一 Work，可不关联 Project，也可关联一个或多个 Project；Work 详情跟踪 Plan、Step、Run、Artifact 与验收。Work 状态独立于 SuperAgent Ticket、Session、Workbench Task 和测试 Run；Work 完成不自动改变需求、缺陷或项目阶段。
 
 ## SuperAgent 架构
 
-SuperAgent 负责把主控会话中的目标转成可跟踪任务，由编排层调度 Worker 执行，并通过评估、决策与人工审批形成闭环。支持 Worker 槽位排队、执行重试和消息持久投递；首期边界为单 Worker、阶段串行。
+SuperAgent 是单插件内的任务编排模块：主控创建和规划 Ticket，Worker 按阶段执行，Host 负责 Eval、独立审核、授权、排队、恢复和执行隔离。全局 Worker 槽位可配置，默认 1；槽满时 Ticket 排队。当前支持只读 Capability Catalog、Run Center 和迁移对账演练；演练不执行真实迁移，也不切换数据真相源。SuperAgent Ticket 与 Work 是独立业务实体，Run/Session 结束不代表 Work 完成。当前不支持多 Worker 并发执行、动态 Agent、定时或外部事件触发，以及自动推送、合并和部署。Git 推送与合并必须走受控 Git 流程并经逐次人工审批。
 
 ![SuperAgent 架构与任务流转](code/docs/images/dsh-superagent-architecture-zh.svg)
 
 ## 能做什么
 
-- **工作驾驶舱**：跨项目汇总需求、用例、接口与场景、计划与缺陷数量，可下钻到单个项目。
+- **工作驾驶舱**：查看跨项目风险、待办和 Agent 执行概况，并下钻到项目生命线、共同资产与工作任务。
+- **工作中心**：创建与管理统一 Work；Work 可无项目启动或关联多个项目，按版本化 Plan/Step 组织执行，以 Run、Artifact、Decision 留下来源、证据与验收。它与 SuperAgent Ticket、Workbench Task 和 Python 测试 Run 各自保持独立状态。
 - **需求**：需求列表、产品文档、项目资料、Issues。需求先写草稿，人工评审后才进基线。
 - **方案**：技术方案、开发任务。
 - **测试**：测试用例、测试分析、接口与场景、测试执行、缺陷管理。
 - **交付**：代码变更与评审。
+- **智能任务**：SuperAgent 主控与 Worker 编排，具有独立审核和授权门禁、执行隔离、运行诊断；它读取项目能力目录与上下文，不接管 Work 或 Workbench 资产的真相源。
 - **项目配置 / Agent 执行记录**：页头入口，管理项目与 Python 解释器，查看 Agent 执行的任务。
 
-测试结论分层显示：任务状态、证据完整性、质量结论都通过才算通过；零执行、证据缺失或 P0 跳过都不算。
+执行结果采用分层结论：Work/任务状态、运行证据完整性、测试质量结论分别判定；测试只有在有效归档和质量检查通过时才能作为通过证据。
 
 ## 安装
 
@@ -105,8 +105,8 @@ pnpm pack:plugin
 
 ## 文档
 
-- [文档地图](code/docs/README.md)：文档分层、唯一真相源与归档规则，从这里进入全部工程文档。
-- [Workbench 规格](code/docs/modules/workbench.md) · [SuperAgent 规格](code/docs/modules/superagent.md)：当前业务行为的权威来源。
-- [架构图](code/docs/images/dsh-superagent-architecture-zh.svg) · [工程架构](code/docs/architecture.md)：任务编排图与代码导航。
+- [文档地图](code/docs/README.md)：唯一工程文档索引与真相源矩阵。
+- [Workbench 规格](code/docs/modules/workbench.md) · [SuperAgent 规格](code/docs/modules/superagent.md) · [Work 规格](code/docs/modules/work.md) · [Work 数据模型](code/docs/work-data-model.md)：当前行为与数据契约。
+- [工程架构](code/docs/architecture.md) · [归档索引](code/docs/archive/README.md)：代码边界与历史材料入口。
 - [工程说明](code/README.md)：开发、构建、打包、安装与回滚。
 - [仓库规则](AGENTS.md) · [工程规则](code/AGENTS.md) · [资产规则](workspace/AGENTS.md)：按作用域执行。
