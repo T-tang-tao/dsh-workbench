@@ -47,8 +47,9 @@ export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: Layo
 export function domainDefinition(id: DomainId): DomainDefinition { return domains.find(domain => domain.id === id)! }
 export function domainOf(section: SectionId): DomainDefinition {
   const aliases: Record<string, DomainId> = { cockpit: 'home', 'work-center': 'works', requirements: 'projects', plan: 'projects', testing: 'projects', delivery: 'projects', config: 'settings' }
-  const target = aliases[section] || section
-  return domains.find(domain => domain.sections.some(item => item.id === target)) || domainDefinition('home')
+  const target = aliases[section]
+  if (target) return domainDefinition(target)
+  return domains.find(domain => domain.sections.some(item => item.id === section)) || domainDefinition('home')
 }
 export function sectionDefinition(section: SectionId): SectionDefinition {
   const aliases: Record<string, SectionId> = { cockpit: 'home' }
