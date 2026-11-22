@@ -92,9 +92,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: dsh-dev-workbench-${{ steps.metadata.outputs.package_version }}-${{ github.sha }}
-          path: |
-            ${{ steps.package.outputs.package }}
-            ${{ steps.package.outputs.package }}.sha256
+          path: tmp/ci-${{ github.run_id }}/artifacts/*
           if-no-files-found: error
           retention-days: 30
 
