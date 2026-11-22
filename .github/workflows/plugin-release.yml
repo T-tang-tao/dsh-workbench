@@ -18,6 +18,7 @@ concurrency:
 env:
   PNPM_VERSION: 10.18.3
   NODE_VERSION: 24
+  TZ: Asia/Shanghai
   PACKAGE_DIR: code/packages/dev-workbench
 
 jobs:
