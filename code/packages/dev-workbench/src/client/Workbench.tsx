@@ -4,7 +4,7 @@ import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { AgentContext, AgentServices } from './agent.js'
 import type { WorkbenchStore } from './store.js'
 import { FirstRunSetup, firstRunSetupSeen, type WorkbenchConfig } from './modules/ConnectionSettings.js'
-import { domainDefinition, needsEnvironment, needsProject, sectionDefinition, type DomainId, type SectionId } from './navigation.js'
+import { domainDefinition, needsEnvironment, needsProject, projectGroups, sectionDefinition, type DomainId, type ProjectGroupId, type SectionId } from './navigation.js'
 import { ProjectModal, Projects } from './Projects.js'
 import { AgentTask } from './modules/AgentTask.js'
 import { AgentRecords } from './modules/AgentRecords.js'
@@ -23,17 +23,27 @@ import { ProjectAssets } from './modules/ProjectAssets.js'
 import { ProjectConfig } from './modules/ProjectConfig.js'
 import { ProjectFiles } from './modules/ProjectFiles.js'
 import { ProjectLifecycle } from './modules/ProjectLifecycle.js'
+import { Home } from './modules/Home.js'
+import { CapabilityCenter } from './modules/CapabilityCenter.js'
+import { RunCenterPage } from './modules/RunCenterPage.js'
 import { ProjectWork } from './modules/ProjectWork.js'
-import { ProjectWorks } from './modules/ProjectWorks.js'
 import { WorkCenter } from './WorkCenter.js'
+import { ProjectWorks } from './modules/ProjectWorks.js'
 import { Proposals } from './modules/Proposals.js'
 import { Reports } from './modules/Reports.js'
 import { Requirements } from './modules/Requirements.js'
 import { Empty, ErrorBoundary, Loading, Status, type ModuleProps } from './ui.js'
 
 /** 子页内容组件。 */
-const sections: Record<Exclude<SectionId, 'config'>, (props: ModuleProps) => React.ReactElement> = {
+const sections: Record<SectionId, (props: ModuleProps) => React.ReactElement> = {
+  home: props => <Home {...props} />,
   cockpit: props => <Cockpit {...props} />,
+  capabilities: props => <CapabilityCenter {...props} />,
+  policy: () => <section className="twb-card"><h2>团队与策略</h2><p className="twb-muted">策略页面正在接入 SuperAgent Policy。</p></section>,
+  'run-center': props => <RunCenterPage {...props} />,
+  migration: () => <section className="twb-card"><h2>迁移与对账</h2><p className="twb-muted">迁移页面正在接入。</p></section>,
+  preferences: () => <section className="twb-card"><h2>界面偏好</h2><p className="twb-muted">专业台偏好页面正在接入。</p></section>,
+  config: () => <section className="twb-card"><h2>项目配置</h2><p className="twb-muted">请使用设置与治理入口打开项目配置。</p></section>,
   'work-center': props => <WorkCenter api={props.store.api} />, 
   projects: props => <ProjectOverview {...props} />,
   overview: props => <ProjectLifecycle {...props} />,
@@ -60,6 +70,9 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const [pinned, setPinned] = useState(section)
   const activeSection = pinned ?? state.sections[domain]
   const activeDomain = domainDefinition(domain)
+  const isProjectSpace = domain === 'projects'
+  const activeGroup: ProjectGroupId | undefined = isProjectSpace ? (sectionDefinition(activeSection).group || 'overview') : undefined
+  const groupSections = isProjectSpace && activeGroup ? activeDomain.sections.filter(item => item.group === activeGroup && !item.hidden) : []
   const definition = sectionDefinition(activeSection)
   const Icon = activeDomain.icon
   const [agent, setAgent] = useState<AgentContext>()
@@ -115,7 +128,8 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     return () => window.clearInterval(timer)
   }, [store, connected, projectId])
   // 档案页不占页签：页签只列可直达的入口，档案页由项目总览下钻进入。
-  const domainTabs = activeDomain.sections.filter(item => !item.hidden)
+  const domainTabs = activeDomain.sections.filter(item => !item.hidden && (!isProjectSpace || !item.group))
+  const groupTabs = isProjectSpace ? projectGroups : []
   const archive = !!activeDomain.sections.find(item => item.id === activeSection)?.hidden
   // 停在档案页时页签仍高亮它所属的总览，否则整条页签会看起来没有选中项。
   const activeTab = domainTabs.some(item => item.id === activeSection) ? activeSection : domainTabs[0].id
@@ -130,6 +144,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   // FB-20261031-044：页头刷新的加载态不能只靠 disabled——要有 aria-busy 与文案变化，读屏才能知道正在刷新。
   const refreshing = state.loading.includes('refresh') || state.loading.includes('workspace') || state.loading.includes('project-mutation')
   // FB-20261031-064：页签用 roving tabindex——当前页签 tabIndex=0、其余 -1，Tab 首个落点就是当前页签；方向键与 Home/End 在页签间移动并切换。
+  const activeGroupTab = isProjectSpace ? (activeGroup || 'overview') : undefined
   const focusDomainTab = (id: SectionId): void => { window.requestAnimationFrame(() => { document.querySelector<HTMLElement>(`[data-twb-domain-tab="${id}"]`)?.focus() }) }
   const onDomainTabKey = (event: React.KeyboardEvent<HTMLButtonElement>): void => {
     const index = domainTabs.findIndex(item => item.id === activeTab)
@@ -156,7 +171,9 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
       </div>
     </header>
     {showNavigation && <nav className="twb-content-nav" aria-label="项目与模块导航">
+      {isProjectSpace && <div className="twb-domain-tabs twb-project-groups" role="tablist" aria-label="项目分区">{groupTabs.map(group => <button key={group.id} role="tab" aria-selected={activeGroupTab === group.id} onClick={() => { const first = activeDomain.sections.find(item => item.group === group.id); if (first) store.setSection(first.id) }}>{group.label}</button>)}</div>}
       {domainTabs.length > 1 && <div className="twb-domain-tabs" role="tablist" aria-label={`${activeDomain.label}页面`}>{domainTabs.map(item => <button key={item.id} role="tab" data-twb-domain-tab={item.id} tabIndex={activeTab === item.id ? 0 : -1} aria-selected={activeTab === item.id} aria-current={activeTab === item.id ? 'page' : undefined} onKeyDown={onDomainTabKey} onClick={() => { if (activeTab === item.id) { pageScroll.current?.scrollTo({ top: 0 }); return } store.setSection(item.id) }}>{item.label}</button>)}</div>}
+      {isProjectSpace && groupSections.length > 1 && <div className="twb-domain-tabs" role="tablist" aria-label="当前项目分区页面">{groupSections.map(item => <button key={item.id} role="tab" aria-selected={activeSection === item.id} onClick={() => store.setSection(item.id)}>{item.label}</button>)}</div>}
       {(showProject || needsEnvironment(activeSection)) && <div className="twb-nav-context">
         {showProject && <Projects store={store} state={state} services={agentServices} navigate={navigate} />}
         {needsEnvironment(activeSection) && <label className="twb-environment-select"><span>当前环境</span><select aria-label="当前测试环境" value={state.filters.env} disabled={!state.project || state.loading.includes('start')} onChange={event => store.updateFilters({ env: event.target.value })}>

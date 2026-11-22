@@ -10,25 +10,27 @@ status: active
 
 本文件是 [`workbench.md`](workbench.md) 的驾驶舱域与项目档案页部分，规则与效力与主规格等同，两者一起读。
 
-## 侧栏与子导航结构通则（2026-10-26 起；条目内容以「驾驶舱信息架构（2026-11-05）」为准）
+## 侧栏与子导航结构通则（2026-11-22 工作优先基线）
 
-- 侧栏是连续相邻的入口：工作台整块占负 `order`（`-10` 起按位次递增），排在平台内置入口之前，不被平台图标分隔。DSH 侧栏契约（`sidebar.panellist` 只提供平级图标项，没有分组或二级字段）决定分组落在内容区顶部子导航，而不是侧栏二级菜单；每个域一个侧栏入口，域内页面用子导航切换。
-- 子导航是内容区顶部页签（`role="tablist"`，`aria-label` 为「<域名>工作区」），永远只有一组，固定排在内容区最左侧。项目选择、环境选择（仅需要环境的子页）与右侧动作收进右侧上下文区（`.twb-nav-context`，`margin-left: auto`）：页签起点不随环境选择器显隐而横向漂移，切换子页时页签位置恒定。跨域切换走侧栏入口，子导航只在域内切换；再次点击已选中的页签回到内容顶部。无子页或单页域不渲染页签条。
-- 页面标题（`h1`）与说明（`p`）始终来自当前子页定义，因此头部与内容永远一致；页内不再有第二层视图切换。「项目配置」「Agent 执行记录」不占侧栏位次，入口只由页头动作区承担。
-- 「Issues」「项目资料」并入需求域：Issue 不是需求，不进覆盖率分母，各自有独立标题与说明。「历史运行」与「报告证据」并入测试执行页下半区，同一份数据的两个投影不各占一个入口。环境不单独占入口：静态检查、显式探活与需求追踪审计归入「测试 · 测试分析」；默认工作区与 Python 解释器统一在页头「项目配置」页维护。
-- 「产品文档」只读展示项目 `docs/` 与各模块 `docs` 声明目录下的 Markdown（`.md`/`.markdown`）。根集合与功能设计扫描一致（模块 `docs` 声明、`assets.designs` 覆盖），额外拒绝符号链接，跳过 `.git`、`node_modules`、各类缓存与独立归档目录。列表返回相对 POSIX 路径、标题、所属模块、字节数与修改时间；标题取 frontmatter `title`，缺失时取首个一级标题，再缺失取文件名。单篇读取上限 512 KiB，超出截断并标记 `truncated`；单项目列表上限 500 篇，超出给出提示。页面用轻量渲染（标题、列表、管道表格、代码块、行内代码、加粗、链接），正文首个标题与页面标题重复时去重；不引入 Markdown 依赖，也不执行 HTML。
-- 「开发任务」不新建台账：把已采纳/实施中的方案、版本测试计划与提交影响分析投影成只读任务视图，选中后交给 `requirement-engineer` 预设拆解；任务状态仍以方案与计划自身状态为准，不出现第二套状态机。
+- 六个业务一级入口固定为：工作首页、工作任务、项目空间、Agent 中心、运行中心、设置与治理。用户先从工作目标进入；需求、方案、测试、缺陷和交付是项目空间内的专业分区，不是用户理解系统的唯一入口。
+- SuperAgent 主控不是第七业务域，必须作为六个入口之外的独立、常驻操作入口；顶部打开主控与侧栏主控使用同一交接逻辑。全局无项目上下文时要求明确选择项目，不自动选择默认或第一个项目。
+- `sidebar.panellist` 仍是平级入口；如平台不提供原生分隔符，主控入口使用可访问的视觉隔离，不采用易碎 DOM hack。每个入口一个 main key，项目空间在内容区渲染两层导航。
+- 项目空间分区顺序固定为：概览、需求、方案与开发、测试、缺陷、交付。分区内显示对应专业页签；测试分区包含测试用例、接口与场景、测试执行、测试分析，测试引擎、环境、报告和质量结论保持独立。
+- 页面标题来自当前入口或页签；项目选择器、环境选择和页面动作进入上下文区。Work 是执行主体，Project 是可选上下文和正式资产空间。
+- 专业台固定允许 0 至 3 个分区；固定入口不绑定项目，进入专注模式后隐藏分区行但保留六个全局入口、SuperAgent 主控和项目选择器。
 
-## 侧栏位次与 main key（以当前 navigation.ts 为准，2026-11-06 核对）
+## 一级入口与 main key
 
-- Workbench 侧栏只有五个业务域，顺序为：驾驶舱 → 需求 → 方案 → 测试 → 交付。对应 `sidebarDomains`，不把工作区级入口或 SuperAgent 算入这五项。
-- **阶段与域归属（2026-11-10）**：Ticket 六阶段各自唯一归属一个域——`analysis`、`requirements` → 需求；`design` → 方案；`development`、`delivery` → 交付；`testing` → 测试。本处是这张映射的唯一出处，`superagent.md` 只引用不复述；域页面只显示归属本域的阶段，`development` 与 `delivery` 同属交付域时以阶段徽章区分「改代码」与「验收发布」；Ticket 只启用部分阶段（如从方案起）时，未启用阶段不占位、不显示。映射只决定显示位置，不改 Ticket 阶段、不改需求 status；新增 `StageName` 值或新增侧栏域必须同批更新本条，缺一即视为双写。
-- 驾驶舱域内有「我的工作」（`cockpit`）和「项目总览」（`projects`）两个可见视图；「产品生命线」（`overview`）、「共同资产」（`assets`）、「工作任务」（`work`）是从项目总览下钻进入的隐藏档案子页，不占侧栏位次或可见页签。
-- 「Agent 执行记录」（`agents`）和「项目配置」（`config`）仍注册为 Workbench 面板，但 `sidebar: false`，入口位于页头动作区。SuperAgent「智能任务」是同一插件内的独立业务模块入口，不属于 Workbench 的 `domains`。
-- 当前 Workbench 域 main key：`dev-workbench-cockpit`、`dev-workbench-requirements`、`dev-workbench-plan`、`dev-workbench-testing`、`dev-workbench-delivery`、`dev-workbench-agents`、`dev-workbench-config`。旧 key 映射见 `navigation.ts` 的 `legacyPanels`，不要把历史 key 误写成当前域。
-- 「是否显示项目选择器」由子页决定（`needsProject(section)`），不按域判断；驾驶舱、项目总览、项目配置、Agent 执行记录不要求项目上下文。测试环境显示范围由 `needsEnvironment(section)` 决定。
-- 改导航时以 `code/packages/dev-workbench/src/client/navigation.ts` 为实现对照，同步更新本节与导航测试；历史方案只保留在归档或变更记录中。
+| 顺序 | 入口 | main key | 主要内容 |
+|---|---|---|---|
+| 1 | 工作首页 | `dev-workbench-home` | 工作目标、意图卡、待我决定、进行中、阻塞、最近成果 |
+| 2 | 工作任务 | `dev-workbench-works` | Work 列表、详情、计划、运行、成果和验收 |
+| 3 | 项目空间 | `dev-workbench-project-space` | 项目列表与六个专业分区 |
+| 4 | Agent 中心 | `dev-workbench-agent-center` | Capability Catalog、团队和策略 |
+| 5 | 运行中心 | `dev-workbench-run-center` | Agent 运行、执行记录、日志和恢复 |
+| 6 | 设置与治理 | `dev-workbench-settings` | 项目配置、迁移对账、界面偏好 |
 
+旧 key `dev-workbench-cockpit`、`dev-workbench-work-center`、`dev-workbench-requirements`、`dev-workbench-plan`、`dev-workbench-testing`、`dev-workbench-delivery`、`dev-workbench-agents`、`dev-workbench-config` 必须通过 `legacyPanels` 映射到新入口；不能删除历史深链。
 ## 工作驾驶舱数据规则（2026-10-27 起）
 
 工作驾驶舱是侧栏第一项、工作区级只读汇总入口，不绑定项目、不要求先选项目，也不在页面内编辑任何业务记录：所有数字来自 `cockpit` 操作对每个已登记项目的真实资产投影，页面只做展示与跳转。
