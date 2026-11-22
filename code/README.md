@@ -2,7 +2,7 @@
 title: 开发工作台（DSH 插件）
 type: project-readme
 created: 2026-10-21
-updated: 2026-11-06
+updated: 2026-11-22
 status: active
 ---
 
@@ -30,9 +30,23 @@ node tools/check-package.mjs
 
 Typert 生成器版本固定为 `package.json` 中 `@deepseek-ai/dsh-typert-generator` 的版本。构建时从已安装的同版本协议声明生成仅供编译使用的镜像，运行时仍引用官方协议；镜像不进入发布包。
 
+### 构建与发布流水线
+
+```mermaid
+flowchart LR
+    SRC["src/ · runtime/"] --> TC["typecheck"] --> UT["vitest + pytest"] --> BD["build → lib/"]
+    BD --> CK["check-client / theme / docs / content / lint"]
+    CK --> PK["pack:plugin → tmp/&lt;task-id&gt;/artifacts/dsh-dev-workbench.tgz"]
+    PK --> CP["check-package（文件清单 + 逐文件 SHA256）"]
+    CP --> LOCAL["本地：test Profile 安装与验收"]
+    CP --> CI["CI：dev → Actions Artifact；v* tag → GitHub Release"]
+```
+
+本地与 CI 使用同一组命令；CI 细节与发版步骤见 [CI/CD 说明](docs/ci-cd.md)。
+
 ## 使用
 
-在侧栏「项目配置」页指定 Python 解释器和包含 `DEV_WORKSPACE.yaml` 的资产工作区（工作区根支持相对路径 `project`，相对 DSH 进程启动目录解析，页面回显解析后的绝对路径），同一页维护默认项目、默认项目目录与存量项目迁移；插件不再单设 DSH 设置分区。Workbench 侧栏固定为五个业务域：工作驾驶舱、需求、方案、测试、交付；「项目配置」与「Agent 执行记录」是页头入口，不占业务域位次。SuperAgent 是单插件内的业务模块，提供「智能任务」入口，不计入 Workbench 五个业务域。工作驾驶舱支持全部项目与单项目范围；其余业务页按当前项目工作。项目菜单提供新建、接入和移除；切换项目后恢复该项目的页签与筛选，并清除旧执行选择和响应。详细导航、数据口径与交互约束以 [功能规格](docs/modules/workbench.md) 为准。
+在侧栏「项目配置」页指定 Python 解释器和包含 `DEV_WORKSPACE.yaml` 的资产工作区（工作区根支持相对路径 `project`，相对 DSH 进程启动目录解析，页面回显解析后的绝对路径），同一页维护默认项目、默认项目目录与存量项目迁移；插件不再单设 DSH 设置分区。Workbench 侧栏固定为五个业务域：工作驾驶舱、需求、方案、测试、交付；「项目配置」与「Agent 执行记录」是页头入口，不占业务域位次。「工作中心」管理跨项目的统一 Work（Plan/Step/Run/Artifact 与完成门禁，见 [Work 规格](docs/modules/work.md)）。SuperAgent 是单插件内的业务模块，提供「智能任务」入口（看板与 Run Center），不计入 Workbench 五个业务域。工作驾驶舱支持全部项目与单项目范围；其余业务页按当前项目工作。项目菜单提供新建、接入和移除；切换项目后恢复该项目的页签与筛选，并清除旧执行选择和响应。详细导航、数据口径与交互约束以 [功能规格](docs/modules/workbench.md) 为准。
 
 驾驶舱展示跨项目概览、风险、项目状态、待处理事项与 Agent 执行概况；切换「总览范围」可查看全部项目或单个项目。需求域包含需求列表、产品文档、项目资料与问题；方案域包含技术方案与开发任务；测试域包含测试用例、测试分析、接口与场景、测试执行和缺陷管理；交付域包含代码变更与评审。功能模块支持 `/` 分层（如 `项目管理/需求管理`）：方案审阅让 Agent 针对需求或反馈判定「新增模块」还是「迭代现有模块」，先给方案草稿，用户确认后落盘到 `docs/功能模块/proposals.yaml`（`status: draft`），方案不进入覆盖率分母。用例中心分别显示 CSV 功能设计、YAML 自动化资产和真实 pytest 执行项，不把设计完成当成已执行。缺陷管理读取项目台账并关联回归用例。
 

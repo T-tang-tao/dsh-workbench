@@ -4,7 +4,53 @@
 
 资产留在项目自己的目录里——需求、产品文档、功能用例、接口与场景、测试环境与报告都是普通文件。插件读取这些文件、执行 pytest、调度 Agent，并把结果呈现在页面上，不另存一份权威副本。
 
+当前版本：`0.1.5`（以 `code/packages/dev-workbench/package.json` 为准）；正式包见 [GitHub Releases](https://github.com/T-tang-tao/dsh-workbench/releases)。
+
+## 整体架构
+
+一个插件包 `dsh-dev-workbench` 内含三块业务：Workbench（项目资产与测试）、Work（统一工作与验收闭环）、SuperAgent（Agent 任务编排）。三者各有独立存储与状态机，通过 shared ports / InternalRegistry 协作，不互相改写对方状态。
+
+```mermaid
+flowchart TB
+    subgraph UI["浏览器 · DSH Web"]
+        C1["Workbench 页面<br/>驾驶舱 / 需求 / 方案 / 测试 / 交付"]
+        C2["工作中心<br/>Work 列表与详情"]
+        C3["智能任务<br/>看板 / Run Center"]
+    end
+    subgraph HOST["Cordis Host（lib/host.js）"]
+        H1["testWorkbench Remote<br/>任务管理 · 工具注册 · Python 调用"]
+        H2["Work Service（同属 testWorkbench Remote）<br/>CAS · 完成门禁 · Run 适配"]
+        H3["superagent Remote<br/>Ticket · Dispatch · Eval · Policy"]
+        CTX["Context 服务<br/>项目上下文 · Context Manifest"]
+        REG["shared ports + InternalRegistry"]
+    end
+    subgraph RT["Python runtime"]
+        PY["资产读取 · collect/run · 报告 · audit"]
+    end
+    subgraph DATA["持久化"]
+        S1[("dev_workbench<br/>任务 · 反馈流 · Issues 同步")]
+        S2[("dev_workbench_works")]
+        S3[("dev_workbench_superagent")]
+        WS[["项目工作区文件<br/>requirements.yaml · 产品文档 · 用例 · reports/"]]
+    end
+    AG["DSH 原生 Agent 会话<br/>7 个 Preset + Skills"]
+
+    C1 --> H1
+    C2 --> H2
+    C3 --> H3
+    H1 --> PY --> WS
+    H1 --> S1
+    H2 --> S2
+    H3 --> S3
+    H2 & H3 --> CTX --> REG --> H1
+    H2 -.->|"Run 适配（只投影）"| H3
+    H3 --> AG
+    C1 -.->|"交接任务"| AG
+```
+
 ## 工作流
+
+### 需求交付链
 
 需求交付链展示需求从基线进入方案、用例、测试与缺陷闭环的路径；它不是所有 Work 的生命周期。项目驾驶舱按资产快照展示此交付链的阶段与质量门禁，不从缺失证据推断通过。
 
@@ -26,11 +72,77 @@ flowchart TD
 
 跨项目或独立目标从「工作中心」创建为统一 Work，可不关联 Project，也可关联一个或多个 Project；Work 详情跟踪 Plan、Step、Run、Artifact 与验收。Work 状态独立于 SuperAgent Ticket、Session、Workbench Task 和测试 Run；Work 完成不自动改变需求、缺陷或项目阶段。
 
+### Work 执行闭环
+
+```mermaid
+flowchart LR
+    subgraph LIFE["Work 状态"]
+        direction LR
+        dr[draft] --> rd[ready] --> ip[in_progress]
+        ip --> wh[waiting_human] --> ip
+        ip --> bl[blocked] --> ip
+        ip --> fl[failed] --> rd
+        ip --> cp([completed])
+        dr & rd & ip & wh & bl --> cc([canceled])
+    end
+    subgraph LOOP["Plan → Step → Run → Artifact"]
+        direction LR
+        P["Plan v1..n<br/>接受需 Decision"] --> S["Step（DAG）"]
+        S --> R["Run<br/>Agent / Task / Python 适配"]
+        R -->|"Context Manifest + Evidence"| V{"显式验收<br/>最新成功 Run"}
+        V -->|通过| A["Artifact 版本<br/>评审 Decision"]
+        A -->|"批准的 Promotion"| PA["正式资产<br/>需求草稿 / 方案 / 缺陷"]
+        V -->|失败| R
+    end
+    LOOP -->|"服务端重算完成门禁"| cp
+```
+
+完成门禁由服务端重算：最新 Plan 已接受且完成、每个 Step 成功（或带理由跳过）并绑定最新成功 Run、测试 Run 有完整归档与有效通过、没有待决 Decision 或未成功 Promotion。细节见 [Work 规格](code/docs/modules/work.md)。
+
 ## SuperAgent 架构
 
 SuperAgent 是单插件内的任务编排模块：主控创建和规划 Ticket，Worker 按阶段执行，Host 负责 Eval、独立审核、授权、排队、恢复和执行隔离。全局 Worker 槽位可配置，默认 1；槽满时 Ticket 排队。当前支持只读 Capability Catalog、Run Center 和迁移对账演练；演练不执行真实迁移，也不切换数据真相源。SuperAgent Ticket 与 Work 是独立业务实体，Run/Session 结束不代表 Work 完成。当前不支持多 Worker 并发执行、动态 Agent、定时或外部事件触发，以及自动推送、合并和部署。Git 推送与合并必须走受控 Git 流程并经逐次人工审批。
 
 ![SuperAgent 架构与任务流转](code/docs/images/dsh-superagent-architecture-zh.svg)
+
+Ticket 状态流转（权威定义见 [SuperAgent 规格 §4](code/docs/modules/superagent.md)）：
+
+```mermaid
+stateDiagram-v2
+    [*] --> CREATED
+    CREATED --> PLANNING: 主控规划
+    PLANNING --> READY: 计划确认
+    READY --> ASSIGNED: 槽位空闲 / 人工启动
+    ASSIGNED --> IN_PROGRESS: Worker 收到
+    IN_PROGRESS --> REVIEW: Report → Eval 通过
+    REVIEW --> COMPLETED: PASS 且全部阶段完成
+    REVIEW --> READY: PASS 并继续下一阶段
+    REVIEW --> PAUSED: 仅通过
+    REVIEW --> BLOCKED: FAIL / INCOMPLETE
+    IN_PROGRESS --> BLOCKED: 失败 / 缺证据 / 待审批
+    BLOCKED --> READY: 重试（≤ maxAttempts）
+    PAUSED --> READY: 继续
+    BLOCKED --> FAILED: 人工终止
+    READY --> CANCELLED: 取消
+    BLOCKED --> CANCELLED: 取消
+    COMPLETED --> [*]
+    FAILED --> [*]
+    CANCELLED --> [*]
+```
+
+## 发布流程
+
+```mermaid
+flowchart LR
+    W["work/* 分支"] -->|"PR"| D["dev"]
+    D -->|"push"| CI["GitHub Actions<br/>pnpm verify → pack:plugin → check-package"]
+    CI --> AR["Actions Artifact<br/>dsh-dev-workbench-&lt;ver&gt;.tgz"]
+    D -->|"验收后合入"| M["master"]
+    M -->|"tag v&lt;ver&gt;"| CI2["同一流水线 + 版本一致性校验"]
+    CI2 --> REL["GitHub Release<br/>tgz + SHA256SUMS.txt"]
+```
+
+构建产物不提交进仓库；详见 [CI/CD 说明](code/docs/ci-cd.md)。
 
 ## 能做什么
 
@@ -91,8 +203,22 @@ pnpm pack:plugin                     # 产物在仓库根 tmp/dev-workbench/arti
 
 | 目录 | 内容 |
 |---|---|
-| `code/` | 插件工程：`packages/dev-workbench`（唯一插件包，含 TestWorkbench 页面、SuperAgent 业务模块、Python runtime、Agent 预设与 Skills）、`docs/` 工程文档、构建与校验脚本。 |
-| `workspace/` | 工作台自己的资产：需求、产品文档、功能用例、测试环境与报告。 |
+| `.github/workflows/` | CI/CD：`dev` push 构建 Artifact，`v*.*.*` tag 发布 Release。 |
+| `code/` | 插件工程：`packages/dev-workbench`（唯一插件包）、`docs/` 工程文档、`scripts/` 构建、`tools/` 校验与打包、`tests/python` runtime 测试。 |
+| `workspace/` | 工作台自己的 dogfood 资产：需求、产品文档、功能用例、测试环境与报告。 |
+
+插件包 `code/packages/dev-workbench/` 内部：
+
+| 路径 | 职责 |
+|---|---|
+| `src/client/` | Workbench 与工作中心页面（React） |
+| `src/host/` | Cordis Host：`testWorkbench` Remote、任务、工具、Python 调用 |
+| `src/work/` | Work 领域：模型、仓储、服务、门禁、旧 Ticket/Plan 与 Run 适配器 |
+| `src/context/` | 项目上下文读取与 Context Manifest |
+| `src/superagent/` | SuperAgent：`client/` 看板与 Run Center、`host/` 调度/评估/治理/隔离、`shared/` 契约 |
+| `src/shared/` | Host 与客户端共享的 API、错误、ports 与 InternalRegistry |
+| `runtime/` | Python runtime（CLI、collect/run、报告、audit） |
+| `cordis.patch.yml`、`skills/`、`templates/` | 7 个 Agent Preset、随包 Skills、新项目模板 |
 
 ## 开发
 
@@ -100,13 +226,16 @@ pnpm pack:plugin                     # 产物在仓库根 tmp/dev-workbench/arti
 cd code
 pnpm install
 pnpm verify          # typecheck + test + build + check-client / check-theme-tokens / check-docs / check-content / lint:content
+pnpm verify:full     # verify + Python runtime pytest，交付前必跑
 pnpm pack:plugin
 ```
+
+分支规则：从最新 `dev` 切 `work/<task-id>-<name>`，PR 目标固定为 `dev`；`master` 只接收 `dev` 上已验收的整体合入。完整规则见 [仓库规则](AGENTS.md)。
 
 ## 文档
 
 - [文档地图](code/docs/README.md)：唯一工程文档索引与真相源矩阵。
 - [Workbench 规格](code/docs/modules/workbench.md) · [SuperAgent 规格](code/docs/modules/superagent.md) · [Work 规格](code/docs/modules/work.md) · [Work 数据模型](code/docs/work-data-model.md)：当前行为与数据契约。
-- [工程架构](code/docs/architecture.md) · [归档索引](code/docs/archive/README.md)：代码边界与历史材料入口。
+- [工程架构](code/docs/architecture.md) · [CI/CD 与发布](code/docs/ci-cd.md) · [归档索引](code/docs/archive/README.md)：代码边界、发布与历史材料入口。
 - [工程说明](code/README.md)：开发、构建、打包、安装与回滚。
 - [仓库规则](AGENTS.md) · [工程规则](code/AGENTS.md) · [资产规则](workspace/AGENTS.md)：按作用域执行。

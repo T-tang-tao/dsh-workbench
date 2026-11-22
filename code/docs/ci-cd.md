@@ -17,6 +17,10 @@ audience: 维护者
 
 Artifact 名称包含插件版本和提交 SHA，可在对应 GitHub Actions 运行记录中下载最新开发包。
 
+## `master` 发布集成
+
+`master` 只接收 `dev` 上已验收内容的整体合入（`git merge --no-ff dev`），不在 `master` 上单独提交；合入后 `master` 与 `dev` 的文件树一致。正式 tag 打在该合入提交或对应的 `dev` 提交上。
+
 ## 正式 Release
 
 正式发布使用版本 tag，tag 必须与 `code/packages/dev-workbench/package.json` 的版本一致：
@@ -32,6 +36,6 @@ git push origin v0.1.6
 ## 约束
 
 - `dev` 构建包是 CI Artifact，不是正式 GitHub Release；
-- `tmp/` 保持忽略，避免把二进制构建产物提交进源码仓库；
+- `tmp/` 保持忽略，避免把二进制构建产物提交进源码仓库；历史 `release/` 目录已删除；
 - tag 发布需要仓库 Actions 允许 `contents: write`；
 - 版本号以 `code/packages/dev-workbench/package.json` 为唯一来源。

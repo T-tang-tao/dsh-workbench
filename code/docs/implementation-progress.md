@@ -35,6 +35,7 @@ status: active
 
 ## 最近 5 条
 
+- **2026-11-22 文档与发布基线刷新**：README / AGENTS / 工程说明 / 架构补齐整体架构、Work 闭环、Ticket 状态、分支与发布流程图；新增 GitHub Actions（dev 构建 Artifact、`v*` tag 发 Release，v0.1.5 已发布）；删除入库的 `release/` 二进制；`dev` 整体合入 `master`。
 - **2026-11-22 DC-P2-002 ProjectLink 关联审计**：Work 聚合新增追加式 `projectLinkHistory`，覆盖来源关联、link、主项目降级和 unlink；定向 Work Service/Host Remote 50 tests、`pnpm typecheck`、`pnpm verify` 通过，已合入本地 dev（merge commit `2f74e63`）。最新 dev 的 `pnpm verify:full`、`pnpm pack:plugin`、`node tools/check-package.mjs`（473 files / 0 errors）、test Profile 安装、源码/安装文件 SHA256 核对和真实浏览器验收均通过；用户已确认当前 TODO 收尾，本任务记录为「已验收」。详见 `workspace/reports/实施记录/2026-11/DC-P2-002-ProjectLink关联审计实施记录-2026-11-22.md` 与 `workspace/reports/P2-002-安装后浏览器验收-2026-11-22.md`。
 - **2026-11-22 DC-P2-001 ProjectLink 权限边界**：新增 actor/action 级 Project access resolver，Host 传递 callerSession，link/unlink/read 越权负向覆盖通过；已合入本地 dev（merge commit `bc27eba`），仍保持单用户 workspace 边界。详见 `workspace/reports/实施记录/2026-11/DC-P2-001-ProjectLink权限边界实施记录-2026-11-22.md`。
 - **2026-11-22 DC-P1-004 核心回归**：修正 Vitest 对 `*.test.tsx` 的发现范围；定向 UI 回归 7 tests、最新全量 Vitest 124 files / 1174 tests 通过，已合入本地 dev（merge commit `9c1da73`）并通过 `pnpm verify:full`；证据见 `workspace/reports/实施记录/2026-11/DC-P1-004核心回归与可运行性实施记录-2026-11-22.md`。
