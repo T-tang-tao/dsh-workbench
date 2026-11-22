@@ -23,9 +23,10 @@ import { ProjectAssets } from './modules/ProjectAssets.js'
 import { ProjectConfig } from './modules/ProjectConfig.js'
 import { ProjectFiles } from './modules/ProjectFiles.js'
 import { ProjectLifecycle } from './modules/ProjectLifecycle.js'
+import { Home } from './modules/Home.js'
 import { ProjectWork } from './modules/ProjectWork.js'
-import { ProjectWorks } from './modules/ProjectWorks.js'
 import { WorkCenter } from './WorkCenter.js'
+import { ProjectWorks } from './modules/ProjectWorks.js'
 import { Proposals } from './modules/Proposals.js'
 import { Reports } from './modules/Reports.js'
 import { Requirements } from './modules/Requirements.js'
@@ -33,7 +34,7 @@ import { Empty, ErrorBoundary, Loading, Status, type ModuleProps } from './ui.js
 
 /** 子页内容组件。 */
 const sections: Record<SectionId, (props: ModuleProps) => React.ReactElement> = {
-  home: props => <Cockpit {...props} />,
+  home: props => <Home {...props} />,
   cockpit: props => <Cockpit {...props} />,
   capabilities: () => <section className="twb-card"><h2>能力目录</h2><p className="twb-muted">Agent 能力目录页面正在接入。</p></section>,
   policy: () => <section className="twb-card"><h2>团队与策略</h2><p className="twb-muted">策略页面正在接入。</p></section>,
