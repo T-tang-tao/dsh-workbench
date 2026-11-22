@@ -8,7 +8,7 @@ status: archived
 
 > 归档日期：2026-11-22。方向 C 当前登记的 31 项实现任务（DC-P1-001～DC-P6-006）已合入本地 `dev`，最新 dev 的全量验证、打包、test Profile 安装、SHA256 核对和 Work / Project / Artifact 浏览器验收通过；P6-007/P7 不启动。
 
-本目录保留方向 C 的历史设计、架构、任务拆解、术语和派单资料，不再作为活跃计划入口。完整的历史计划索引与当时的状态规则见 [TODO-plan.md](TODO-plan.md)；当前实现和验证以 [实施记录索引](../../../implementation-progress.md)、模块规格和 [workspace 验收报告](../../../../../workspace/reports/) 为准。
+本目录保留方向 C 的历史设计、架构、任务拆解、术语和派单资料，不再作为活跃计划入口。完整的历史计划索引与当时的状态规则见 [TODO-plan.md](TODO-plan.md)；当前 Work 行为与数据契约见[Work 规格](../../../modules/work.md)及[Work 数据模型](../../../work-data-model.md)，Workbench 与 SuperAgent 的其他规则以各自现行模块规格为准；执行验证证据见[实施记录索引](../../../implementation-progress.md)和 [workspace 验收报告](../../../../../workspace/reports/)。归档文档描述历史设计，未被现行规格吸收的内容不代表已实现。
 
 ## 文档清单
 

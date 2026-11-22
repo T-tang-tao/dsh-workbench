@@ -17,15 +17,13 @@ audience: AI coding agents (进入 dsh-workbench 仓库时生效)
 dsh-workbench/
 ├── AGENTS.md          ← 本文件
 ├── README.md          ← 项目介绍（是什么、怎么装、去哪读）
-├── code/docs/archive/plans/2026-11-direction-c/ ← 已收尾的方向 C 设计与开发计划归档（非活跃入口）
-├── code/              ← 插件源码工程与工程文档区（code/docs/）
+├── code/              ← 插件源码工程与工程文档区（code/docs/，含业务规格、索引与历史归档）
 └── workspace/         ← 资产工作区（需求 / 方案 / 用例 / 测试资产 / 报告）
 ```
 
 | 目录 | 放什么 |
 |---|---|
 | `code/` | 插件源码、构建配置、代码级单测、唯一工程文档区 `code/docs/` |
-| `code/docs/archive/plans/2026-11-direction-c/` | 已收尾方向 C 的历史产品设计、架构设计、开发计划、术语、状态和 Agent 派单模板 |
 | `workspace/` | 需求、方案、功能用例、pytest 用例与数据、测试环境、报告与证据 |
 
 - **项目根目录** = 仓库根目录（本目录），即 `code` 与 `workspace` 的父目录。
@@ -34,8 +32,7 @@ dsh-workbench/
 
 ## 计划归档与分支协作规则
 
-- 方向 C 当前登记的 31 项实现任务（DC-P1-001～DC-P6-006）已收尾；历史设计、状态和派单资料位于 `code/docs/archive/plans/2026-11-direction-c/`，仅作历史证据，不作为新的活跃计划入口。
-- 若恢复方向 C 或启动新方向，必须先建立明确的活跃需求/计划入口并确认范围；不得直接从归档文件认领新任务。
+- 已收尾计划只作历史证据，不作活跃开发入口；如要恢复或启动新方向，先建立明确的活跃需求/计划入口并确认范围。
 - 开发任务每轮只认领一个 Task ID，只使用本轮指定的一个需求/计划文件作为唯一需求输入；可读取完成任务所必需的工程规格和源码，但不得要求用户整目录上传或顺手扩大范围。
 - 日常开发必须从最新 `dev` 分支创建本轮专属分支，命名遵循 `work/<task-id>-<short-name>`；不得直接在 `dev` 或 `master` 上开发。
 - 代码、测试、必要文档和状态/证据必须在同一分支、同一 PR 更新；PR 目标固定为 `dev`。
@@ -48,6 +45,7 @@ dsh-workbench/
 |---|---|---|
 | 改插件行为 / 源码 | [code/AGENTS.md](code/AGENTS.md)、[工程文档地图](code/docs/README.md)；再按改动范围定位对应模块规格 | `code/` 内 `pnpm verify` |
 | 改需求 / 方案 / 用例 / 资产 | [workspace/AGENTS.md](workspace/AGENTS.md) | 工作台业务逻辑 + `audit` |
+| 改 Work / Project 关联、Work 执行与成果闭环 | [Work 规格](code/docs/modules/work.md)、[Work 数据模型](code/docs/work-data-model.md)、[文档地图](code/docs/README.md) | `code/` 内 `pnpm verify` |
 | 打包与安装插件 | [code/README.md](code/README.md) | `pnpm pack:plugin` + SHA256 核对 |
 
 ### Agent 工作流与任务路由
@@ -56,7 +54,7 @@ dsh-workbench/
 
 - **专业会话（consult）**：用户要分析、咨询或共创时，直接进入对应专业 Preset；按该任务的只读/写作边界工作，不自动创建 SuperAgent Ticket。
 - **主控任务（task）**：涉及跨阶段推进、业务资产交付或需要验收时，进入当前项目的 SuperAgent 主控。主控先查现有资产与任务、判断直接回答/续接/拆分/建单；对话里先给分析结论（不显示任务卡），用户确认后才创建并启动 Ticket。用户明确要求直接建单执行时按明确指令处理。
-- **SuperAgent 执行**：按任务 kind 选择阶段与前置上下文；缺失或过期上下文先补充/重新导入，不得跳过。首期是单 Worker、阶段串行，槽位占满时排队；Worker 汇报后由 Host 执行 Eval、审核和状态决策，Agent 不直接改 Ticket 状态。关键决策与最终验收遵循人工确认及项目 Policy。
+- **SuperAgent 执行**：按任务 kind 选择阶段与前置上下文；缺失或过期上下文先补充/重新导入。Worker 全局并发由 Host 配置控制（默认 1），繁忙时 Ticket 排队；Host 负责 Eval、独立审核与 Ticket 状态流转，Agent 不直接改状态或 Eval。关键授权与验收遵循项目 Policy 和人工门禁。
 - **业务资产仍归 Workbench**：SuperAgent 的任务、阶段、审批和审计记录独立持久化；需求、方案、测试、报告等业务资产仍以 Workbench 项目资产为准。SuperAgent 产物按既有 Workbench 流程审核、归档，不建立第二套业务资产真相源。
 
 任务上下文按类型选择，而不是机械地全量读取：
@@ -116,7 +114,9 @@ dsh-workbench/
 进入仓库先读 [code/docs/README.md](code/docs/README.md)（唯一文档地图 + 真相源矩阵）。根目录不设 `docs/`；工程文档统一在 `code/docs/`，项目需求与产品资产统一在 `workspace/docs/`。规则本身按作用域维护在本文件、`code/AGENTS.md`、`workspace/AGENTS.md` 与 `code/docs/modules/*.md`，其它文档引用而不复述。
 
 1. **三条禁止**：`code/docs` 不写实施流水（git log 是真相源，索引留在 `code/docs/implementation-progress.md`）；`workspace/` 不放机器产物、缓存、临时报告与模板副本；一次性计划落地即归档，`code/docs` 顶层不得出现日期型计划文档。
-2. **归档位置**：实施记录进 `workspace/reports/实施记录/<年-月>/*.md`；计划与设计稿进 `code/docs/archive/plans/`，并在 `code/docs/archive/README.md` 记一行结论（哪次提交吸收了它）；验收报告只入库 `workspace/reports/*.md`，运行产物与证据 JSON 留在本机（`.gitignore` 已覆盖）。
+2. **规格吸收与归档边界**：实施记录与验收报告用于追溯执行事实、测试结果和验收证据，不代替当前规格。已收尾功能中仍有效的产品行为、领域边界、数据契约和工程约束，应在实现/验收收尾时并入对应的现行模块规格、数据模型或架构文档；不要另建一份与现行规格重复的“已完成说明”。归档计划只作为历史设计与任务证据；其目标、任务状态和未来设想不得被当作当前行为。已吸收规则以现行规格为准；未吸收的内容必须明确未实施、暂缓或待确认。
+
+
 3. **预算分两层，分工不同**（行数按内容行计：文件末尾的换行不另算一行，与 `wc -l` 一致）。
    - **单文件上限是硬约束**：它管「这一份要能一次读完」，超了就是结构该拆。单份模块规格 ≤ 820 行、数据模型 ≤ 450 行、提示词契约 ≤ 120 行、文档地图 ≤ 80 行、架构总览 ≤ 60 行、实施记录索引 ≤ 160 行、单模块需求正文 ≤ 420 行、单模块产品文档 ≤ 340 行。
    - **总量是趋势指标**：它管「整体有没有无感膨胀」，不管单条内容好坏。`code/docs` 越过 2,600 行报 WARN、越过 3,000 行拦截；`workspace/docs` 越过 5,800 行报 WARN、越过 6,600 行拦截。

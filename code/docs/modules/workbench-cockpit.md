@@ -24,7 +24,7 @@ status: active
 - Workbench 侧栏只有五个业务域，顺序为：驾驶舱 → 需求 → 方案 → 测试 → 交付。对应 `sidebarDomains`，不把工作区级入口或 SuperAgent 算入这五项。
 - **阶段与域归属（2026-11-10）**：Ticket 六阶段各自唯一归属一个域——`analysis`、`requirements` → 需求；`design` → 方案；`development`、`delivery` → 交付；`testing` → 测试。本处是这张映射的唯一出处，`superagent.md` 只引用不复述；域页面只显示归属本域的阶段，`development` 与 `delivery` 同属交付域时以阶段徽章区分「改代码」与「验收发布」；Ticket 只启用部分阶段（如从方案起）时，未启用阶段不占位、不显示。映射只决定显示位置，不改 Ticket 阶段、不改需求 status；新增 `StageName` 值或新增侧栏域必须同批更新本条，缺一即视为双写。
 - 驾驶舱域内有「我的工作」（`cockpit`）和「项目总览」（`projects`）两个可见视图；「产品生命线」（`overview`）、「共同资产」（`assets`）、「工作任务」（`work`）是从项目总览下钻进入的隐藏档案子页，不占侧栏位次或可见页签。
-- 「Agent 执行记录」（`agents`）和「项目配置」（`config`）仍注册为 Workbench 面板，但 `sidebar: false`，入口位于页头动作区。SuperAgent「智能任务」是独立插件入口，不属于 Workbench 的 `domains`。
+- 「Agent 执行记录」（`agents`）和「项目配置」（`config`）仍注册为 Workbench 面板，但 `sidebar: false`，入口位于页头动作区。SuperAgent「智能任务」是同一插件内的独立业务模块入口，不属于 Workbench 的 `domains`。
 - 当前 Workbench 域 main key：`dev-workbench-cockpit`、`dev-workbench-requirements`、`dev-workbench-plan`、`dev-workbench-testing`、`dev-workbench-delivery`、`dev-workbench-agents`、`dev-workbench-config`。旧 key 映射见 `navigation.ts` 的 `legacyPanels`，不要把历史 key 误写成当前域。
 - 「是否显示项目选择器」由子页决定（`needsProject(section)`），不按域判断；驾驶舱、项目总览、项目配置、Agent 执行记录不要求项目上下文。测试环境显示范围由 `needsEnvironment(section)` 决定。
 - 改导航时以 `code/packages/dev-workbench/src/client/navigation.ts` 为实现对照，同步更新本节与导航测试；历史方案只保留在归档或变更记录中。

@@ -2,7 +2,7 @@
 title: dsh-workbench 文档地图
 type: doc-map
 created: 2026-11-06
-updated: 2026-11-06
+updated: 2026-11-22
 status: active
 audience: 维护者与 AI coding agents
 ---
@@ -29,9 +29,10 @@ audience: 维护者与 AI coding agents
 |---|---|---|
 | Workbench 业务规则、状态机、校验与页面行为 | [Workbench 规格](modules/workbench.md) 与 [驾驶舱域规格](modules/workbench-cockpit.md) | 改行为先改规格，再改代码；其他文档只引用 |
 | SuperAgent 任务编排、Ticket 状态、Worker、评估与治理 | [SuperAgent 规格](modules/superagent.md) | 单插件内业务模块行为以本规格为准 |
+| Work 工作域产品行为、字段与存储契约 | [Work 规格](modules/work.md) 与 [Work 数据模型](work-data-model.md) | 现行 Work 生命周期与聚合结构；Ticket、Task 和 Python Run 仍归各自领域 |
 | 协作可视化 REQ-003~007 的客户端投影契约 | [协作可视化工程规格](modules/collab-visualization.md) | 只写投影函数/组件/数据源；行为与 AC 引用需求正文 |
+| 资产与 SuperAgent 数据来源导航 | [数据模型导航](data-model.md) | 当前权威载体索引；早期迁移提案单独归档，不作为现行读写规则 |
 | 代码结构与依赖边界 | [工程架构](architecture.md) | 只做代码导航，不复制业务规则 |
-| 数据载体、字段契约与读写协议 | [数据模型](data-model.md) | 只定义存储分层与接口契约；业务规则、状态机与校验口径仍引用模块规格 |
 | Agent 提示词的分层、验收契约与长度预算（跨模块：Workbench 与 SuperAgent 共用） | [提示词契约](prompt-contract.md) | 只定义提示词结构与可测性；业务规则引用模块规格，判定口径以 `eval.ts` 为准 |
 | 当前实现证据与历史索引 | [实施记录索引](implementation-progress.md) | 细节归档到 `workspace/reports/实施记录/`；提交历史以 Git 为准 |
 | 界面上一级导航、页签、页面标题与实体名怎么对齐 | [界面命名规范](naming.md) | 只定命名；页面行为与权限看模块规格 |
@@ -51,9 +52,9 @@ audience: 维护者与 AI coding agents
 
 ## 归档与实施记录
 
-- **已落地或已决定不实施的计划**：移入 `code/docs/archive/`，并更新归档索引。
-- **有复盘价值的实施记录**：写入 `workspace/reports/实施记录/<年-月>/`，再更新 [实施记录索引](implementation-progress.md)。
-- **Git 提交历史**：用于追溯代码变更，不把完整流水复制到规格文档。
+- **当前规则**：开发中与收尾时把持续有效的行为、数据契约并入对应现行规格；不另建重复说明。
+- **历史与证据**：归档计划只保留历史设计；实施记录/验收报告只记录实际执行和证据，不代替现行规格。归档内未实施或暂缓内容不代表当前能力。
+- **Git 提交历史**：追溯代码变更，不把完整流水复制到规格文档。
 - **运行产物**：JSON、截图、缓存和临时日志留在本机，不入库。
 
 ## 文档检查
