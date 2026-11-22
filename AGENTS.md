@@ -17,14 +17,18 @@ audience: AI coding agents (进入 dsh-workbench 仓库时生效)
 dsh-workbench/
 ├── AGENTS.md          ← 本文件
 ├── README.md          ← 项目介绍（是什么、怎么装、去哪读）
+├── .github/workflows/ ← CI/CD：dev 构建 Artifact，v*.*.* tag 发布 GitHub Release
 ├── code/              ← 插件源码工程与工程文档区（code/docs/，含业务规格、索引与历史归档）
 └── workspace/         ← 资产工作区（需求 / 方案 / 用例 / 测试资产 / 报告）
 ```
 
 | 目录 | 放什么 |
 |---|---|
+| `.github/` | GitHub Actions 工作流；发布口径见 [CI/CD 说明](code/docs/ci-cd.md) |
 | `code/` | 插件源码、构建配置、代码级单测、唯一工程文档区 `code/docs/` |
 | `workspace/` | 需求、方案、功能用例、pytest 用例与数据、测试环境、报告与证据 |
+
+- 构建产物（`.tgz`、校验文件）只由 CI 上传到 Actions Artifact 或 GitHub Release，**不提交进仓库**；本地产物写 `tmp/<task-id>/artifacts/`。
 
 - **项目根目录** = 仓库根目录（本目录），即 `code` 与 `workspace` 的父目录。
 - **资产工作区** = `workspace/`；`workspace/TEST_PROJECT.yaml` 的 `project.root` 为 `".."`，即仓库根。
@@ -38,6 +42,16 @@ dsh-workbench/
 - 代码、测试、必要文档和状态/证据必须在同一分支、同一 PR 更新；PR 目标固定为 `dev`。
 - 只有验证真实通过且 PR 已合并到 `dev` 后，任务才可标记「已合并到 dev」；用户/项目负责人确认后才能标记「已验收」。不得虚报测试、在线验收或合并。
 - `master` 仅用于正式发布集成；不得将未验收的开发分支直接合入 master。
+- 发布集成：`dev` 上已验收的内容整体合入 `master`（merge，不 rebase、不 squash），`master` 不接受独立提交；正式版本在 `master` 或 `dev` 的同一提交上打 `v<package.json version>` tag，由 CI 生成 Release。
+
+```mermaid
+flowchart LR
+    D["dev（最新）"] -->|"切分支"| W["work/&lt;task-id&gt;-&lt;name&gt;"]
+    W -->|"pnpm verify 通过<br/>PR → dev"| D
+    D -->|"push：CI 验证 + 构建 Artifact"| A["Actions Artifact（30 天）"]
+    D -->|"已验收内容整体合入"| M["master（发布集成）"]
+    M -->|"打 tag v*.*.*"| R["GitHub Release<br/>tgz + SHA256SUMS.txt"]
+```
 
 ## 二、路由
 

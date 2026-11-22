@@ -48,7 +48,7 @@ audience: 维护者与 AI coding agents
 
 ![SuperAgent 架构与任务流转](images/dsh-superagent-architecture-zh.svg)
 
-图示仅解释当前规格中的角色与控制流；行为边界以 [SuperAgent 规格](modules/superagent.md) 为准。
+图示仅解释当前规格中的角色与控制流；行为边界以 [SuperAgent 规格](modules/superagent.md) 为准。整体架构、Work 闭环、Ticket 状态与发布流程的 Mermaid 图见[项目入口](../../README.md)，代码依赖图见[工程架构](architecture.md)，构建流水线见[工程说明](../README.md)。
 
 ## 归档与实施记录
 
