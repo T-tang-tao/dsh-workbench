@@ -127,6 +127,8 @@ export type AgentServices = Pick<Context, 'workspaces' | 'sessions' | 'uiWorkspa
   superagentHandoff?: SuperagentTaskHandoff
   /** Read-only task cards for the project work page; absent means show a hint instead. */
   superagentProject?: SuperagentProjectService
+  /** Unified global opener for the SuperAgent main conversation. */
+  openSuperagent?: (projectId?: string) => Promise<void>
   /** Binds the feedback workflow board to the created session; absent means plain handoff. */
   bindFeedbackWorkflow?: (context: AgentContext, sessionId: string) => Promise<void>
 }
