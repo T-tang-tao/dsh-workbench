@@ -78,11 +78,15 @@ jobs:
         id: package
         shell: bash
         run: |
-          package=$(find "tmp/ci-${GITHUB_RUN_ID}/artifacts" -maxdepth 1 -type f -name 'dsh-dev-workbench-*.tgz' -print -quit)
+          package=$(find "tmp/ci-${GITHUB_RUN_ID}/artifacts" -maxdepth 1 -type f -name 'dsh-dev-workbench.tgz' -print -quit)
           test -n "$package"
           sha256sum "$package" > "${package%.tgz}.sha256"
-          echo "package_sha256=$(cut -d ' ' -f 1 "${package%.tgz}.sha256")" >> "$GITHUB_OUTPUT"
-          echo "package=$package" >> "$GITHUB_OUTPUT"
+          versioned="$(dirname "$package")/dsh-dev-workbench-${{ steps.metadata.outputs.package_version }}.tgz"
+          mv "$package" "$versioned"
+          mv "${package%.tgz}.sha256" "${versioned%.tgz}.sha256"
+          sed -i "s#dsh-dev-workbench.tgz#$(basename "$versioned")#" "${versioned%.tgz}.sha256"
+          echo "package_sha256=$(cut -d ' ' -f 1 "${versioned%.tgz}.sha256")" >> "$GITHUB_OUTPUT"
+          echo "package=$versioned" >> "$GITHUB_OUTPUT"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
