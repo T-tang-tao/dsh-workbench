@@ -44,7 +44,10 @@ const domainList: readonly DomainDefinition[] = [
 export const domains: readonly DomainDefinition[] = domainList
 export const sidebarDomains: readonly DomainDefinition[] = domains.filter(domain => domain.sidebar)
 export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, 'work-center': ListTodo, projects: FolderKanban, 'project-works': ListTodo, overview: Route, assets: Boxes, work: ListTodo, docs: FileText, requirements: ClipboardList, feedback: MessageSquarePlus, files: FolderOpen, analysis: ScanSearch, cases: FileCheck2, automation: ListChecks, execution: CircleGauge, defects: Bug, proposals: ClipboardList, tasks: ListChecks, changes: GitCompareArrows, capabilities: Bot, policy: Settings2, 'run-center': CircleGauge, agents: Bot, config: Settings2, migration: Route, preferences: Settings2 }
-export function domainDefinition(id: DomainId): DomainDefinition { return domains.find(domain => domain.id === id)! }
+export function domainDefinition(id: DomainId): DomainDefinition {
+  const aliases: Record<string, DomainId> = { cockpit: 'home', 'work-center': 'works', requirements: 'projects', plan: 'projects', testing: 'projects', delivery: 'projects', config: 'settings' }
+  return domains.find(domain => domain.id === (aliases[id] || id)) || domainDefinition('home')
+}
 export function domainOf(section: SectionId): DomainDefinition {
   const aliases: Record<string, DomainId> = { cockpit: 'home', 'work-center': 'works', requirements: 'projects', plan: 'projects', testing: 'projects', delivery: 'projects', config: 'settings' }
   const target = aliases[section]
