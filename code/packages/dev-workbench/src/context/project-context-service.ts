@@ -69,7 +69,6 @@ export class ProjectContextService {
     const project: ProjectContextProject | undefined = projectView ? {
       project: projectView.project,
       cases: projectView.cases,
-      ...(projectView.development ? { development: projectView.development } : {}),
       ...(projectView.revision ? { revision: projectView.revision } : {}),
       ...(projectView.conventions ? { conventions: projectView.conventions } : {}),
     } : undefined

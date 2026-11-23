@@ -32,7 +32,7 @@ function view(patch: { requirements?: RequirementRow[]; proposals?: ProposalRow[
     ...(patch.productDocs ? { productDocs: patch.productDocs } : {}),
   }
 }
-const stateOf = (assets: AssetView, development?: 'required' | 'none'): Record<string, string> => Object.fromEntries(stageProgress(assets, development).steps.map(step => [step.id, step.state]))
+const stateOf = (assets: AssetView): Record<string, string> => Object.fromEntries(stageProgress(assets).steps.map(step => [step.id, step.state]))
 
 describe('project main-flow stages', () => {
   it('starts a project without requirements at the drafting stage', () => {
@@ -56,18 +56,16 @@ describe('project main-flow stages', () => {
     }
   })
   it('ignores a legacy requirement-level code_impact flag and keeps the plan stage pending', () => {
-    // 需求级「不需要开发」已删除：台账里遗留的 code_impact 不参与阶段判定，只看项目研发模式。
-    const legacy = { ...requirement('REQ-2', 'active'), codeImpact: 'none' as const }
+    // 需求级「不需要开发」与项目级开关都已删除：台账遗留字段不参与阶段判定，方案段恒为待确认。
+    const legacy = { ...requirement('REQ-2', 'active'), code_impact: 'none' }
     const withLegacy = stageProgress(view({ requirements: [requirement('REQ-1', 'active'), legacy], summary: { openProposals: 0 } }))
     expect(withLegacy.steps.find(step => step.id === 'plan')!.state).toBe('unknown')
   })
-  it('skips the whole plan stage when the project itself needs no development', () => {
-    // 只看项目级开关：草稿方案与基线需求都不再拦住流程。
+  it('never skips the plan stage: development completion is not in the asset snapshot', () => {
     const project = view({ requirements: [requirement('REQ-1', 'active')], proposals: [proposal('PROP-1', 'draft')], summary: { openProposals: 1 } })
-    expect(stageProgress(project).steps.find(step => step.id === 'plan')!.state).toBe('unknown')
-    const stage = stageProgress(project, 'none')
+    const stage = stageProgress(project)
     expect(stage.current).toBe('cases')
-    expect(stage.steps.find(step => step.id === 'plan')!.state).toBe('skipped')
+    expect(stage.steps.find(step => step.id === 'plan')!.state).toBe('unknown')
     expect(stage.action).toEqual({ label: '设计功能用例', page: 'cases' })
   })
   it('counts open proposals from the snapshot when the summary does not carry them', () => {
@@ -76,19 +74,19 @@ describe('project main-flow stages', () => {
     expect(stage.steps.find(step => step.id === 'plan')!.state).toBe('unknown')
   })
   it('asks for case review before claiming anything is executed', () => {
-    const stage = stageProgress(view({ requirements: [requirement('REQ-1', 'active')], functionalCases: [testCase('FUNC-1', false), testCase('FUNC-2', true)], summary: { openProposals: 0, pendingReviews: 1 } }), 'none')
+    const stage = stageProgress(view({ requirements: [requirement('REQ-1', 'active')], functionalCases: [testCase('FUNC-1', false), testCase('FUNC-2', true)], summary: { openProposals: 0, pendingReviews: 1 } }))
     expect(stage.current).toBe('cases')
     expect(stage.action).toEqual({ label: '评审 1 个功能用例', page: 'cases', review: true })
   })
   it('stops at the execution stage without inventing a result the asset snapshot cannot see', () => {
-    const stage = stageProgress(view({ requirements: [requirement('REQ-1', 'active')], functionalCases: [testCase('FUNC-1', true)], summary: { openProposals: 0, pendingReviews: 0 } }), 'none')
+    const stage = stageProgress(view({ requirements: [requirement('REQ-1', 'active')], functionalCases: [testCase('FUNC-1', true)], summary: { openProposals: 0, pendingReviews: 0 } }))
     expect(stage.current).toBe('execution')
     expect(stage.action).toEqual({ label: '核对需求测试条件', page: 'requirements' })
     expect(stage.detail).toContain('不能证明逐需求测试条件已满足')
     // 执行结果与版本测试计划都不在资产快照里：执行段只能是待确认；缺陷段接 openDefects，0 时标已完成。
-    expect(stateOf(view({ requirements: [requirement('REQ-1', 'active')], functionalCases: [testCase('FUNC-1', true)], summary: { openProposals: 0, pendingReviews: 0 } }), 'none')).toMatchObject({ plan: 'skipped', cases: 'done', execution: 'unknown', delivery: 'done' })
+    expect(stateOf(view({ requirements: [requirement('REQ-1', 'active')], functionalCases: [testCase('FUNC-1', true)], summary: { openProposals: 0, pendingReviews: 0 } }))).toMatchObject({ plan: 'unknown', cases: 'done', execution: 'unknown', delivery: 'done' })
   })
-  it('does not direct development-required projects to execute tests without completion evidence', () => {
+  it('does not direct projects to execute tests without completion evidence', () => {
     const stage = stageProgress(view({ requirements: [requirement('REQ-1', 'active')], functionalCases: [testCase('FUNC-1', true)] }))
     expect(stage.steps.find(step => step.id === 'plan')!.state).toBe('unknown')
     expect(stage.steps.find(step => step.id === 'execution')!.state).toBe('unknown')
@@ -97,14 +95,14 @@ describe('project main-flow stages', () => {
   })
   it('stops at delivery while defects remain open and closes it once they are cleared', () => {
     const base = { requirements: [requirement('REQ-1', 'active')], functionalCases: [testCase('FUNC-1', true)] }
-    const stage = stageProgress(view({ ...base, summary: { openProposals: 0, pendingReviews: 0, openDefects: 2 } }), 'none')
+    const stage = stageProgress(view({ ...base, summary: { openProposals: 0, pendingReviews: 0, openDefects: 2 } }))
     expect(stage.current).toBe('delivery')
     expect(stage.headline).toBe('缺陷待闭环')
     expect(stage.detail).toContain('有 2 个缺陷未关闭')
     expect(stage.action).toEqual({ label: '处理 2 个未关闭缺陷', page: 'defects' })
     expect(stage.steps.find(step => step.id === 'delivery')!.state).toBe('current')
     // 清零后：缺陷段标完成，流程回到执行段；执行段仍待确认，不臆造执行结果。
-    const cleared = stageProgress(view({ ...base, summary: { openProposals: 0, pendingReviews: 0, openDefects: 0 } }), 'none')
+    const cleared = stageProgress(view({ ...base, summary: { openProposals: 0, pendingReviews: 0, openDefects: 0 } }))
     expect(cleared.current).toBe('execution')
     expect(cleared.steps.find(step => step.id === 'delivery')!.state).toBe('done')
     expect(cleared.detail).toContain('缺陷已闭环（未关闭 0 项）')
@@ -112,7 +110,7 @@ describe('project main-flow stages', () => {
   it('keeps delivery pending when the snapshot carries no open-defects number', () => {
     const legacy = view({ requirements: [requirement('REQ-1', 'active')], functionalCases: [testCase('FUNC-1', true)], summary: { openProposals: 0, pendingReviews: 0 } })
     delete legacy.summary!.openDefects
-    const stage = stageProgress(legacy, 'none')
+    const stage = stageProgress(legacy)
     expect(stage.current).toBe('execution')
     expect(stage.steps.find(step => step.id === 'delivery')!.state).toBe('unknown')
     expect(stage.detail).not.toContain('缺陷已闭环')
@@ -215,7 +213,7 @@ describe('stage signals', () => {
   })
 
   it('explains each verdict from the same snapshot the stage card uses', () => {
-    const signals = stageSignals(view({ requirements: [requirement('R-1', 'active'), requirement('R-2', 'draft')], functionalCases: [testCase('C-1', false)] }), 'required')
+    const signals = stageSignals(view({ requirements: [requirement('R-1', 'active'), requirement('R-2', 'draft')], functionalCases: [testCase('C-1', false)] }))
     expect(signals.map(signal => signal.id)).toEqual(['requirements', 'baseline', 'plan', 'cases', 'execution', 'delivery'])
     const basis = Object.fromEntries(signals.map(signal => [signal.id, signal.basis.join(' ')]))
     expect(basis.requirements).toContain('需求 2 条（基线 1 · 草稿 1）')
@@ -227,7 +225,7 @@ describe('stage signals', () => {
   })
 
   it('does not claim a verdict when the snapshot failed to load', () => {
-    const signals = stageSignals(view({ errors: ['无法解析 requirements.yaml'] }), 'required')
+    const signals = stageSignals(view({ errors: ['无法解析 requirements.yaml'] }))
     expect(signals).toHaveLength(6)
     for (const signal of signals) expect(signal.basis[0]).toBe('项目资产快照不可用，无法判定')
   })

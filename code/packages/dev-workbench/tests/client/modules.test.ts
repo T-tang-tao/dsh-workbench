@@ -576,13 +576,10 @@ describe('requirement handoff', () => {
     const unloaded = renderButtons('active', null)
     expect(unloaded.development).toContain('disabled')
     expect(unloaded.cases).toContain('disabled')
-    const noDevelopment = renderButtons('active', { ...snapshot.project!, development: 'none' })
-    expect(noDevelopment.development).toContain('disabled')
-    expect(noDevelopment.cases).toContain('disabled')
   })
   it('keeps a requirement row to three inline entrances and folds the rest behind 更多', async () => {
     const { html } = await render('requirements')
-    // 需求级「不需要开发」已删除：不再有徽章与标记入口，是否开发由项目研发模式与主控判断。
+    // 需求级与项目级「不需要开发」都已删除：不再有徽章与标记入口，是否开发由评审结论与主控判断。
     expect(html).not.toContain('aria-label="标记需要开发 TEST-REQ-002"')
     expect(html).not.toContain('aria-label="标记不需要开发 TEST-REQ-001"')
     // 恒不可用的死入口连同说明句一起删除。
@@ -756,26 +753,22 @@ describe('domain navigation', () => {
     // 当前项目不再给「切换」，避免点了没有反应。
     expect(html).toContain('当前项目')
   })
-  it('switches the whole project to needing no development on the config page', async () => {
+  it('no longer offers a project-level development mode on the config page', async () => {
     const { store } = await fixture()
-    const view = (development: 'required' | 'none'): ProjectView => ({ project: { id: 'demo', name: '示例', path: 'C:/workspace/demo' }, environments: [{ id: 'test', address: 'localhost' }], cases: [], defaultEnv: 'test', defaultSuite: 'all', defaultLevel: 'all', defaultReport: 'json', development, revision: 'manifest-1' })
-    const page = (development: 'required' | 'none') => renderToStaticMarkup(React.createElement(ProjectConfig, { store, state: { ...store.getSnapshot(), project: view(development) }, navigate: () => {}, onAgent: () => {}, form: fakeForm() }))
-    const on = page('required')
-    expect(on).toContain('aria-label="研发模式"')
-    expect(on).toContain('aria-label="项目研发模式"')
-    expect(on).toContain('<option value="required" selected="">需要开发</option>')
-    expect(on).toContain('<option value="none">不需要开发</option>')
-    // 选项收敛为短标签，两个选项的后果合并进一条说明行，不再把整句塞进下拉框。
-    // 文案以 docs/modules/workbench.md「研发模式选项标签收敛」为准：需求基线后先落技术方案，再进入功能用例。
-    expect(on).toContain('需要开发：需求基线后先落技术方案，再进入功能用例；不需要开发：直接做功能用例。')
-    // 值没变就说明已经生效，避免同值重复提交。
-    expect(on).toContain('已生效')
-    // 关掉之后页面反映当前状态，仍可切回需要开发。
-    expect(page('none')).toContain('<option value="none" selected=""')
+    const view: ProjectView = { project: { id: 'demo', name: '示例', path: 'C:/workspace/demo' }, environments: [{ id: 'test', address: 'localhost' }], cases: [], defaultEnv: 'test', defaultSuite: 'all', defaultLevel: 'all', defaultReport: 'json', revision: 'manifest-1' }
+    const html = renderToStaticMarkup(React.createElement(ProjectConfig, { store, state: { ...store.getSnapshot(), project: view }, navigate: () => {}, onAgent: () => {}, form: fakeForm() }))
+    // 项目级研发模式已删除：不再出现开关、保存按钮与「先落方案再进用例」的顺序说明。
+    expect(html).not.toContain('aria-label="研发模式"')
+    expect(html).not.toContain('aria-label="项目研发模式"')
+    expect(html).not.toContain('保存研发模式')
+    expect(html).not.toContain('需要开发：需求基线后先落技术方案')
+    // 其余卡保持不变。
+    expect(html).toContain('项目默认设置')
+    expect(html).toContain('项目目录迁移')
   })
   it('warns on the config page when the project conventions are not initialised', async () => {
     const { store } = await fixture()
-    const base: ProjectView = { project: { id: 'demo', name: '示例', path: 'C:/workspace/demo' }, environments: [], cases: [], defaultEnv: 'test', defaultSuite: 'all', defaultLevel: 'all', defaultReport: 'json', development: 'required', revision: 'manifest-1' }
+    const base: ProjectView = { project: { id: 'demo', name: '示例', path: 'C:/workspace/demo' }, environments: [], cases: [], defaultEnv: 'test', defaultSuite: 'all', defaultLevel: 'all', defaultReport: 'json', revision: 'manifest-1' }
     const page = (project: ProjectView) => renderToStaticMarkup(React.createElement(ProjectConfig, { store, state: { ...store.getSnapshot(), project }, navigate: () => {}, onAgent: () => {}, form: fakeForm() }))
     const missing = page({ ...base, conventions: { ok: false, present: ['README.md'], missing: ['AGENTS.md', 'docs/产品文档模板.md'], checked: ['README.md', 'AGENTS.md', 'docs/产品文档模板.md'] } })
     expect(missing).toContain('项目约定未初始化')
@@ -787,7 +780,6 @@ describe('domain navigation', () => {
     expect(ready).not.toContain('项目约定未初始化')
     const absent = page(base)
     expect(absent).not.toContain('项目约定未初始化')
-    expect(absent).toContain('研发模式')
   })
   it('keeps the DSH global settings free of a workbench section', async () => {
     // 回归守卫：插件不再注册 settings.section，配置只走侧栏「项目配置」。

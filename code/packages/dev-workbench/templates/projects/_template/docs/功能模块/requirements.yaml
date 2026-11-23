@@ -1,7 +1,6 @@
 # traceability 阈值的唯一权威来源。quality-gates.yaml 不再承载 traceability。
 # 模块 ID 支持 / 分层，不带数字前缀；顶层目录为模块名，子模块目录名等于路径段。
-# 需求条目的可选字段 code_impact：module=需要研发改动（缺省，不写即此值）；
-# none=纯文档 / 流程 / 配置类需求，不需要开发，方案阶段自动跳过。
+# 是否开发不由台账字段声明：由评审结论与主控判断，开发与功能用例设计并行。
 
 modules:
   - module_id: 示例模块
