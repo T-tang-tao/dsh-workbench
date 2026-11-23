@@ -32,7 +32,7 @@ export interface SuperagentServices {
  * host binds permissions and the system prompt.
  */
 export interface EnterProjectOptions {
-  /** Page handoffs open the conversation without stealing space for the board. */
+  /** 页面交接是否同时打开主栏看板与右栏对话；默认 true。 */
   openBoard?: boolean
 }
 
