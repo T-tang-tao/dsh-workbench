@@ -49,7 +49,7 @@ export function Feedback({ store, state, onAgent }: ModuleProps) {
   const rows = filtered.slice(offset, offset + 30)
   const [formOpen, setFormOpen] = useState(false)
   return <section className="twb-card">
-    <div className="twb-section-head"><div><h2><MessageSquarePlus size={18} />问题</h2><p className="twb-muted">记录问题、痛点与改进建议。共 {items.length} 条问题</p></div>
+    <div className="twb-section-head"><div><h2><MessageSquarePlus size={18} />问题</h2><p className="twb-muted">共 {items.length} 条问题</p></div>
       <div className="twb-inline-actions"><button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录问题</button></div>
     </div>
     <GitHubIssues projectId={state.filters.projectId} store={store} />

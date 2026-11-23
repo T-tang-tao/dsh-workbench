@@ -1,5 +1,5 @@
-import React, { Component, useEffect, useRef, useState } from 'react'
-import { ArrowRight, FileSearch, RefreshCw, Search } from 'lucide-react'
+import React, { Component, useEffect, useId, useRef, useState } from 'react'
+import { ArrowRight, CircleHelp, FileSearch, RefreshCw, Search } from 'lucide-react'
 import type { AgentContext, AgentServices } from './agent.js'
 import type { SectionId } from './navigation.js'
 import type { ViewFilter, WorkbenchState, WorkbenchStore } from './store.js'
@@ -94,10 +94,22 @@ export function IdListField({ title, values, onChange }: { title: string; values
   const commit = () => { setText(parseIdList(text).join(', ')); emit(text) }
   return <Field title={title}><input value={text} placeholder="多个编号用逗号或空格分隔" onChange={event => { setText(event.target.value); emit(event.target.value) }} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} /></Field>
 }
+/** 说明提示：标题旁的 `?`，悬停或键盘聚焦才展开；点击钉住，Esc 关闭。
+ *  页面/卡片的「这是做什么的」说明走这里，错误、禁用原因、必填与不可逆后果仍直接内联。
+ *  没有说明文案时不渲染图标——只有 `?` 没有内容比不放图标更让人困惑。 */
+export function Hint({ text }: { text: string }) {
+  const [open, setOpen] = useState(false)
+  const popupId = useId()
+  if (!text || !text.trim()) return null
+  return <span className="twb-help" onMouseLeave={() => setOpen(false)}>
+    <button type="button" className="twb-help-trigger" aria-label={`说明：${text}`} aria-expanded={open} aria-controls={popupId} onClick={() => setOpen(value => !value)} onKeyDown={event => { if (event.key === 'Escape' && open) { event.stopPropagation(); setOpen(false) } }}><CircleHelp size={13} aria-hidden="true" /></button>
+    <span id={popupId} className="twb-help-pop" role="tooltip" data-open={open ? 'true' : undefined}>{text}</span>
+  </span>
+}
 /** 卡片只有一种形态：标题行（可选图标、说明、动作）+ 正文。正文默认包进 twb-card-body 拿统一留白；
  *  整幅铺满的列表、表格、工具条自带内距时传 body={false}。新页面一律用它，不要再裸写 section.twb-card。 */
-export function Card({ title, icon, description, actions, label, className = '', body = true, children }: { title?: React.ReactNode; icon?: React.ReactNode; description?: React.ReactNode; actions?: React.ReactNode; label?: string; className?: string; body?: boolean; children?: React.ReactNode }) {
-  return <section className={`twb-card ${className}`.trim()} aria-label={label || (typeof title === 'string' ? title : undefined)}>{title && <div className="twb-section-head"><div><h2>{icon}{title}</h2>{description}</div>{actions && <div className="twb-flags">{actions}</div>}</div>}{children && (body ? <div className="twb-card-body">{children}</div> : children)}</section>
+export function Card({ title, icon, description, hint, actions, label, className = '', body = true, children }: { title?: React.ReactNode; icon?: React.ReactNode; description?: React.ReactNode; hint?: string; actions?: React.ReactNode; label?: string; className?: string; body?: boolean; children?: React.ReactNode }) {
+  return <section className={`twb-card ${className}`.trim()} aria-label={label || (typeof title === 'string' ? title : undefined)}>{title && <div className="twb-section-head"><div><h2>{icon}{title}{hint && <Hint text={hint} />}</h2>{description}</div>{actions && <div className="twb-flags">{actions}</div>}</div>}{children && (body ? <div className="twb-card-body">{children}</div> : children)}</section>
 }
 export function Empty({ title, children, action }: { title: string; children?: React.ReactNode; action?: React.ReactNode }) { return <div className="twb-empty"><FileSearch size={27} strokeWidth={1.5} /><h3>{title}</h3><div className="twb-muted">{children}</div>{action && <div className="twb-empty-actions">{action}</div>}</div> }
 export function Metric({ label, value, note, onClick, disabled = false, tone = 'gray' }: { label: string; value: React.ReactNode; note: string; onClick?: () => void; disabled?: boolean; tone?: Tone }) { const content = <><span>{label}</span><strong>{value}</strong><p>{note}{onClick && <ArrowRight size={13} />}</p></>; const className = `twb-metric twb-metric-${tone}`; if (onClick) return <button className={`${className} twb-metric-button`} onClick={onClick}>{content}</button>; return <div className={disabled ? `${className} twb-metric-disabled` : className} aria-disabled={disabled || undefined}>{content}</div> }

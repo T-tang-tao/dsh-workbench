@@ -29,7 +29,6 @@ export function WorkStart({ cards = ENTRY_CARDS, selected, onSelect, intent, onI
       <textarea aria-label="用一句话描述你要完成的工作" rows={2} value={intent} placeholder="例如：把这次登录改造涉及的用例补齐，并分析回归范围" onChange={event => onIntent(event.target.value)} />
     </label>
     <div className="twb-entry-actions">
-      <p className="twb-muted">提交后打开该项目主控会话，先给分析结论；建单与执行都要你确认，不会直接开始。</p>
       <button className="twb-primary" disabled={disabled || !card} onClick={onSubmit}><Send size={14} />准备 Agent 任务</button>
     </div>
   </>
@@ -73,8 +72,7 @@ export function ProjectWork({ store, state, navigate, onAgent, services }: Pick<
   const recent = (tasks ?? []).slice(0, 10)
 
   return <div className="twb-project-workbench">
-    <Card label="开始一次工作" title="开始一次工作" icon={<Sparkles size={18} />}>
-      <p className="twb-muted">{projectName}：先说要完成什么。系统不问你是什么角色——角色只决定权限与评审责任，不决定入口。</p>
+    <Card label="开始一次工作" title="开始一次工作" icon={<Sparkles size={18} />} hint={`${projectName}：先说要完成什么。系统不问你是什么角色——角色只决定权限与评审责任，不决定入口。提交后打开该项目主控会话，先给分析结论；建单与执行都要你确认，不会直接开始。`}>
       <WorkStart selected={selected} onSelect={setSelected} intent={intent} onIntent={setIntent} onSubmit={submit} />
     </Card>
 
@@ -93,15 +91,14 @@ export function ProjectWork({ store, state, navigate, onAgent, services }: Pick<
               </li>)}</ul>}
     </Card>
 
-    <Card label="最近执行记录" title="最近执行记录" icon={<Bot size={18} />}>
-      <p className="twb-muted">工作台发起的 Agent 任务与测试执行记录；详细日志与证据在「Agent 执行记录」。</p>
+    <Card label="最近执行记录" title="最近执行记录" icon={<Bot size={18} />} hint="工作台发起的 Agent 任务与测试执行记录；详细日志与证据在「运行中心 · 执行记录」。">
       {!tasks ? <Loading label="正在读取执行记录…" />
         : !recent.length ? <p className="twb-muted">还没有执行记录。</p>
           : <ul className="twb-task-list">{recent.map(task => <li key={task.taskId}>
             <div><strong>{task.suite || task.taskId}</strong><p className="twb-muted">{task.projectId} · {task.env || '无环境'} · {formatTime(task.createdAt)}</p></div>
-            <div className="twb-task-actions"><Status value={task.status} />{task.archiveComplete && <span className="twb-badge">{task.effectivePass ? '有效通过' : '未通过'}</span>}<button className="twb-link" onClick={() => navigate('agents')}>查看<PlayCircle size={13} /></button></div>
+            <div className="twb-task-actions"><Status value={task.status} />{task.archiveComplete && <span className="twb-badge">{task.effectivePass ? '有效通过' : '未通过'}</span>}<button className="twb-link" onClick={() => navigate('records')}>查看<PlayCircle size={13} /></button></div>
           </li>)}</ul>}
-      <button className="twb-link" onClick={() => navigate('agents')}>全部执行记录<ArrowRight size={13} /></button>
+      <button className="twb-link" onClick={() => navigate('records')}>全部执行记录<ArrowRight size={13} /></button>
     </Card>
 
     <Card label="结果去哪" title="结果去哪">

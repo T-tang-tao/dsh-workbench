@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react'
 import { Bot, ScanSearch, ShieldCheck, Workflow } from 'lucide-react'
-import { Metric, Source, Status, type ModuleProps } from '../ui.js'
+import { Hint, Metric, Source, Status, type ModuleProps } from '../ui.js'
 
 const fmt = (value?: number): string => typeof value === 'number' ? String(value) : '—'
 const ratio = (covered?: number, total?: number): string => total ? `${Math.round((covered || 0) / total * 100)}%` : '—'
@@ -13,7 +13,7 @@ export function Analysis({ store, state, navigate, onAgent }: ModuleProps) {
   const busy = state.loading.includes('check') || state.loading.includes('audit')
   useEffect(() => { void store.loadAssets() }, [store, projectId])
   return <div className="twb-module">
-    <section className="twb-card"><div className="twb-section-head"><div><h2><ShieldCheck size={18} />环境与配置检查</h2><p className="twb-muted">先检查配置，再按需检查服务。</p></div><div className="twb-flags">
+    <section className="twb-card"><div className="twb-section-head"><div><h2><ShieldCheck size={18} />环境与配置检查<Hint text="先检查配置，再按需检查服务。" /></h2></div><div className="twb-flags">
       <button disabled={!state.project || busy} onClick={() => { void store.check(false) }}>检查当前配置</button>
       <button disabled={!state.project || !state.filters.env || busy} onClick={() => { void store.check(true) }}>检查服务</button>
       <button disabled={!state.project || busy} onClick={() => { void store.audit() }}>需求关联检查</button>
@@ -25,7 +25,7 @@ export function Analysis({ store, state, navigate, onAgent }: ModuleProps) {
         {!!check.result.notes.length && <details><summary>备注 ({check.result.notes.length})</summary>{check.result.notes.map((message, index) => <p key={index}>{message}</p>)}</details>}
       </div>}
     </section>
-    <section className="twb-card"><div className="twb-section-head"><div><h2><ScanSearch size={18} />需求覆盖与风险</h2><p className="twb-muted">需求与验收标准的覆盖情况，以及当前风险。</p></div><div className="twb-flags"><button className="twb-primary" onClick={() => onAgent({ objective: '分析本项目需求覆盖与测试建设风险，给出下一轮测试重点', expected: ['读取真实需求、功能用例与自动化用例，说明数据来源', '指出高风险未覆盖需求、验收标准缺口与自动化缺口', '按优先级给出可执行的补测建议，不修改已评审需求、不调整覆盖率阈值'] })}><Bot size={15} />交给 Agent 做覆盖风险分析</button></div></div>
+    <section className="twb-card"><div className="twb-section-head"><div><h2><ScanSearch size={18} />需求覆盖与风险<Hint text="需求与验收标准的覆盖情况，以及当前风险。" /></h2></div><div className="twb-flags"><button className="twb-primary" onClick={() => onAgent({ objective: '分析本项目需求覆盖与测试建设风险，给出下一轮测试重点', expected: ['读取真实需求、功能用例与自动化用例，说明数据来源', '指出高风险未覆盖需求、验收标准缺口与自动化缺口', '按优先级给出可执行的补测建议，不修改已评审需求、不调整覆盖率阈值'] })}><Bot size={15} />交给 Agent 做覆盖风险分析</button></div></div>
       <div className="twb-metrics">
         <Metric label="需求覆盖" value={ratio(summary?.coveredRequirements, summary?.requirements)} note={`${fmt(summary?.coveredRequirements)} / ${fmt(summary?.requirements)} 条需求`} tone="blue" onClick={() => navigate('requirements')} />
         <Metric label="验收标准覆盖" value={ratio(summary?.coveredAcceptanceCriteria, summary?.acceptanceCriteria)} note={`${fmt(summary?.coveredAcceptanceCriteria)} / ${fmt(summary?.acceptanceCriteria)} 条标准`} tone="purple" onClick={() => navigate('requirements')} />

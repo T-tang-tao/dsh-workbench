@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { domainDefinition, domainOf, domains, firstSection, isWorkspaceWide, legacyPanels, legacyTarget, needsEnvironment, needsProject, pageDefinition, panelKey, projectGroups, registeredLegacyPanels, sectionDefinition, sidebarDomains } from '../../src/client/navigation.js'
+import { domainDefinition, domainOf, domains, firstGroupSection, firstSection, isWorkspaceWide, legacyPanels, legacyTarget, needsEnvironment, needsProject, pageDefinition, panelKey, projectGroups, registeredLegacyPanels, sectionDefinition, sidebarDomains } from '../../src/client/navigation.js'
 import type { DomainId, SectionId } from '../../src/client/navigation.js'
 
 describe('work-first navigation contract', () => {
   it('orders six business entries and keeps the SuperAgent host entry separate', () => {
     expect(domains.map(domain => domain.id)).toEqual(['home', 'works', 'projects', 'agents', 'runs', 'settings'])
-    expect(domains.map(domain => domain.label)).toEqual(['工作首页', '工作任务', '项目空间', 'Agent 中心', '运行中心', '设置与治理'])
+    expect(domains.map(domain => domain.label)).toEqual(['工作首页', '工作任务', '项目空间', 'Agent 中心', '运行中心', '工作台配置'])
     expect(sidebarDomains.map(domain => domain.id)).toEqual(['home', 'works', 'projects', 'agents', 'runs', 'settings'])
     expect(domains.every(domain => domain.sidebar)).toBe(true)
   })
@@ -25,7 +25,7 @@ describe('work-first navigation contract', () => {
   })
 
   it('marks global sections and environment-bound test sections', () => {
-    for (const section of ['home', 'work-center', 'projects', 'capabilities', 'policy', 'run-center', 'agents', 'config', 'migration', 'preferences'] as const) expect(isWorkspaceWide(section)).toBe(true)
+    for (const section of ['home', 'work-center', 'projects', 'capabilities', 'policy', 'run-center', 'records', 'config', 'migration', 'preferences'] as const) expect(isWorkspaceWide(section)).toBe(true)
     for (const section of ['cases', 'analysis', 'automation', 'execution', 'defects'] as const) expect(needsEnvironment(section)).toBe(true)
     expect(needsProject('cases')).toBe(true)
     expect(needsProject('work-center')).toBe(false)
@@ -58,5 +58,20 @@ describe('work-first navigation contract', () => {
     expect(sectionDefinition('cockpit')).toMatchObject({ id: 'home' })
     expect(sectionDefinition('unknown' as SectionId)).toMatchObject({ id: 'home' })
     expect(firstSection('cockpit' as DomainId)).toBe('home')
+  })
+
+  it('points each project group at its first visible page', () => {
+    // 分区页签落到可见页：概览必须先到「项目总览」，不能直接进档案页（产品生命线）。
+    expect(firstGroupSection('overview')).toBe('projects')
+    expect(firstGroupSection('requirements')).toBe('requirements')
+    expect(firstGroupSection('development')).toBe('proposals')
+    expect(firstGroupSection('testing')).toBe('cases')
+    expect(firstGroupSection('defects')).toBe('defects')
+    expect(firstGroupSection('delivery')).toBe('changes')
+    expect(sectionDefinition('projects')).toMatchObject({ label: '项目总览', group: 'overview' })
+    // 运行中心与工作台配置的首个子页不再和一级入口同名，标题行不会出现重复文案。
+    expect(sectionDefinition('run-center').label).toBe('运行诊断')
+    expect(sectionDefinition('records').label).toBe('执行记录')
+    expect(domainDefinition('settings').sections.map(section => section.label)).toEqual(['项目配置', '迁移与对账', '界面偏好'])
   })
 })

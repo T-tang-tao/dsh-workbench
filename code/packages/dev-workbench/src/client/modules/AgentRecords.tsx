@@ -3,7 +3,7 @@ import { History, Plus, RefreshCw, Square } from 'lucide-react'
 import type { TaskView } from '../../shared/api.js'
 import type { AgentServices } from '../agent.js'
 import { errorText, value } from '../api.js'
-import { Status, formatTime, statusName, type ModuleProps } from '../ui.js'
+import { Hint, Status, formatTime, statusName, type ModuleProps } from '../ui.js'
 
 const ACTIVE = new Set(['queued', 'starting', 'running', 'cancelling'])
 type SessionTarget = Parameters<AgentServices['uiWorkspace']['openSession']>[0]
@@ -57,7 +57,7 @@ export function AgentRecords({ store, state, navigate, services }: ModuleProps) 
     }
   }
   return <div className="twb-module">
-    <section className="twb-card"><div className="twb-section-head"><div><h2><History size={18} />{error ? 'Agent 任务' : `Agent 任务 (${rows.length})`}</h2><p className="twb-muted">集中查看从工作台交给 Agent 的任务；取消或中断不代表通过，结果以实际执行和产物为准。</p></div><div className="twb-flags"><button disabled={busy} onClick={load}><RefreshCw size={14} className={busy ? 'twb-spin' : ''} />刷新</button></div></div>
+    <section className="twb-card"><div className="twb-section-head"><div><h2><History size={18} />{error ? 'Agent 任务' : `Agent 任务 (${rows.length})`}<Hint text="集中查看从工作台交给 Agent 的任务；取消或中断不代表通过，结果以实际执行和产物为准。查看单次运行的日志与产物请前往「测试执行 · 历史运行」；带会话记录的任务才会显示「打开会话」，会话归档后记录不再显示。" /></h2></div><div className="twb-flags"><button disabled={busy} onClick={load}><RefreshCw size={14} className={busy ? 'twb-spin' : ''} />刷新</button></div></div>
       {error ? <div className="twb-alert" role="alert"><strong>任务账读取失败</strong><p>{error}</p><button onClick={load}><RefreshCw size={14} />重试</button></div> : !rows.length ? <div className="twb-empty-note"><p className="twb-muted">{busy ? '正在加载任务…' : '当前项目还没有 Agent 任务。'}</p>{!busy && <button onClick={() => store.openProjectInit()}><Plus size={14} />新建 / 接入项目</button>}</div> : <div className="twb-table-scroll"><table><thead><tr><th>任务</th><th>项目</th><th>环境</th><th>套件</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>{rows.map(task => <tr key={task.taskId}>
         <td><strong>{task.suite || 'Agent 任务'}</strong><details className="twb-identity"><summary>任务信息</summary><code>{task.taskId}</code><code>{task.runId}</code></details></td>
         <td>{state.workspace?.projects.find(project => project.id === task.projectId)?.name || '未关联项目'}</td><td>{task.env || '——'}</td><td>{task.suite || '——'}</td>
@@ -66,7 +66,6 @@ export function AgentRecords({ store, state, navigate, services }: ModuleProps) 
         <td><div className="twb-inline-actions">{task.sessionId && <button onClick={() => open(task.sessionId!)}>打开会话</button>}<button disabled={!state.workspace?.projects.some(item => item.id === task.projectId)} title={!state.workspace?.projects.some(item => item.id === task.projectId) ? '任务所属项目不在当前工作区，无法查看运行。' : undefined} onClick={() => { void store.selectProject(task.projectId).then(() => navigate('execution')) }}>查看运行</button>{ACTIVE.has(task.status) && (confirmStop === task.taskId ? <><button className="twb-danger" disabled={!!stopping} onClick={() => { void stop(task) }}>{stopping === task.taskId ? '正在停止…' : '确认停止'}</button><button disabled={!!stopping} onClick={() => { setConfirmStop(''); setStopError(undefined) }}>保留</button></> : <button className="twb-danger" disabled={!!stopping} onClick={() => { setConfirmStop(task.taskId); setStopError(undefined) }}>{stopping === task.taskId ? '正在停止…' : <><Square size={13} />停止</>}</button>)}</div>{stopError?.id === task.taskId && <p className="twb-muted" role="status">{stopError.text}</p>}</td>
       </tr>)}</tbody></table></div>}
       {!error && running > 0 && <p className="twb-muted">有 {running} 个任务正在处理。</p>}
-      {!error && <p className="twb-muted">查看单次运行的日志与产物，请前往「测试执行 → 历史运行」；带会话记录的任务才会显示「打开会话」并跳转对应 DSH 会话；会话归档后它的记录不再显示，恢复归档即恢复。</p>}
     </section>
   </div>
 }

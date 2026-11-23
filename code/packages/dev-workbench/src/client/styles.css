@@ -85,11 +85,9 @@
 .twb-logo-mark { width: 38px; height: 38px; flex: 0 0 auto; display: grid; place-items: center; border: 1px solid color-mix(in srgb, var(--twb-accent) 25%, var(--twb-border)); border-radius: 10px; color: var(--twb-accent); background: color-mix(in srgb, var(--twb-accent) 8%, var(--twb-panel)); }
 .twb-logo-mark svg { width: 21px; height: 21px; }
 .twb-dot { height: 6px; width: 6px; border-radius: 50%; background: var(--twb-accent); }
-.twb-header p { margin-top: 3px; max-width: 72ch; color: var(--twb-muted); font-size: 12px; }
 .twb-header-actions, .twb-flags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .twb-header-actions { flex: 0 1 auto; justify-content: flex-end; }
-.twb-header-divider { width: 1px; align-self: stretch; min-height: 22px; margin: 0 2px; background: var(--twb-border); }
 .twb-overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 22px; }
 .twb-metric { min-width: 0; padding: var(--twb-card-pad-y) var(--twb-card-pad-x); border: 1px solid var(--twb-border); border-radius: 9px; background: var(--twb-panel); }
 .twb-metric strong { display: flex; align-items: baseline; gap: 5px; margin: 5px 0 4px; font-size: 25px; line-height: 1.3; font-weight: 650; letter-spacing: 0; }
@@ -326,7 +324,6 @@
   .twb-header h1 { font-size: 25px; }
   .twb-header-actions { justify-content: flex-start; }
 
-  .twb-header-divider { display: none; }
   .twb-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .twb-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; padding: var(--twb-card-pad-y) var(--twb-card-pad-x); }
   .twb-panel-heading { padding: var(--twb-card-pad-y) var(--twb-card-pad-x) 0; }
@@ -658,12 +655,10 @@
 }
 
 
-.twb-content-nav { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 10px; margin-bottom: 16px; background: var(--twb-panel); border: 1px solid var(--twb-border); border-radius: 9px; }
-.twb-content-nav > label, .twb-project-select { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.twb-content-nav label > span, .twb-project-select > span { color: var(--twb-muted); white-space: nowrap; font-size: 12px; }
-.twb-content-nav select, .twb-project-select select { width: auto; min-width: 112px; max-width: 240px; min-height: 34px; padding: 5px 24px 5px 9px; background: var(--twb-soft); }
+.twb-project-select { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.twb-project-select > span { color: var(--twb-muted); white-space: nowrap; font-size: 12px; }
+.twb-project-select select { width: auto; min-width: 112px; max-width: 240px; min-height: 34px; padding: 5px 24px 5px 9px; background: var(--twb-soft); }
 
-.twb-nav-context { display: flex; align-items: center; gap: 12px; margin-left: auto; min-width: 0; }
 .twb-nav-end { margin-left: auto; }
 
 .twb-project-menu { position: relative; display: inline-flex; }
@@ -672,12 +667,6 @@
 .twb-project-menu-panel > button { justify-content: flex-start; gap: 8px; border: 0; border-radius: 6px; background: transparent; padding: 8px 10px; min-height: 34px; font-weight: 500; white-space: nowrap; }
 .twb-project-menu-panel > button:hover { background: var(--twb-soft); }
 .twb-metric-disabled { opacity: .72; cursor: not-allowed; }
-
-.twb-domain-tabs { display: flex; align-items: stretch; align-self: stretch; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.twb-domain-tabs > button { display: inline-flex; align-items: center; gap: 6px; border: 1px solid transparent; border-radius: 7px; background: transparent; padding: 6px 12px; min-height: 34px; color: var(--twb-muted); white-space: nowrap; font-weight: 500; }
-.twb-domain-tabs > button:hover { background: var(--twb-soft); color: var(--twb-ink); }
-.twb-domain-tabs > button[aria-selected=true] { border-color: color-mix(in srgb, var(--twb-accent) 42%, var(--twb-border)); background: color-mix(in srgb, var(--twb-accent) 10%, var(--twb-panel)); color: var(--twb-accent); font-weight: 600; }
-.twb-domain-tabs > button:disabled { opacity: .55; cursor: not-allowed; }
 .twb-files-toolbar { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; padding: 12px var(--twb-card-pad-x); border-bottom: 1px solid var(--twb-border); }
 .twb-files-toolbar .twb-search { flex: 1 1 220px; max-width: 420px; }
 .twb-files input[hidden] { display: none; }
@@ -796,14 +785,6 @@
 @media (max-width: 480px) { .twb-page { padding: 12px 8px; } }
 @container workbench-viewport (max-width: 700px) { .twb-page { padding-left: 12px; padding-right: 12px; } }
 @container workbench-viewport (max-width: 480px) { .twb-page { padding-left: 8px; padding-right: 8px; } }
-@container workbench (max-width: 800px) {
-  .twb-content-nav { gap: 10px 14px; }
-  .twb-content-nav > label { flex: 1 1 180px; }
-  .twb-content-nav select { max-width: none; flex: 1; }
-  .twb-content-nav .twb-domain-tabs { order: 1; flex: 1 1 100%; }
-  .twb-content-nav .twb-nav-context { order: 2; flex: 1 1 100%; margin-left: 0; }
-  .twb-content-nav .twb-nav-end { order: 3; margin-left: auto; }
-}
 
 /* Environment editor drawer */
 .twb-env-backdrop{position:fixed;inset:0;z-index:60;display:flex;justify-content:flex-end;background:color-mix(in srgb,#0f172a 45%,transparent)}
@@ -1535,16 +1516,13 @@
   align-items: center;
   gap: var(--twb-space-3);
   margin-bottom: var(--twb-space-2);
-  overflow: hidden;
+  /* 标题旁的说明提示要能溢出页头；标题自身已截断，不会把动作区挤出可视区。 */
+  overflow: visible;
 }
 .twb-header-lead { align-items: center; }
-.twb-header-title { align-items: center; gap: 10px; }
-.twb-header-title > div:last-child { min-width: 0; }
-.twb-header h1 { font-size: 22px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.twb-header p { margin-top: 2px; max-width: 60ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.twb-header-title { align-items: center; gap: 10px; min-width: 0; }
+.twb-header h1 { display: inline-flex; align-items: center; gap: var(--twb-space-2); font-size: 22px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .twb-header-actions { flex: 0 0 auto; flex-wrap: nowrap; gap: var(--twb-control-gap); }
-.twb-header-secondary { display: flex; align-items: center; gap: var(--twb-control-gap); }
-.twb-header-more { display: none; }
 .twb-primary-nav {
   display: flex;
   align-items: center;
@@ -1574,8 +1552,6 @@
   color: var(--twb-accent);
   font-weight: 600;
 }
-.twb-nav-context { display: flex; align-items: center; gap: var(--twb-space-2); flex: 0 1 auto; min-width: 0; max-width: 46%; flex-wrap: nowrap; }
-.twb-nav-context .twb-project-select select { max-width: 180px; }
 .twb-section-bar {
   display: flex;
   align-items: center;
@@ -1602,6 +1578,8 @@
 .twb-section-tabs > button:hover:not(:disabled) { background: var(--twb-soft); color: var(--twb-ink); }
 .twb-section-tabs > button[aria-selected="true"] { background: var(--twb-soft); color: var(--twb-ink); font-weight: 600; }
 .twb-section-label { color: var(--twb-muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 档案页页名与说明提示并排：说明气泡挂在标题外，避免被页名的省略号裁剪。 */
+.twb-section-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .twb-section-meta { display: flex; align-items: flex-end; justify-content: flex-end; gap: var(--twb-space-3); flex: 0 1 auto; min-width: 0; max-width: 62%; color: var(--twb-muted); font-size: 12px; }
 .twb-toast {
   position: fixed;
@@ -1623,22 +1601,12 @@
 }
 .twb-toast-warning { border-color: color-mix(in srgb, var(--twb-warning) 45%, var(--twb-border)); }
 .twb-toast > span { min-width: 0; overflow-wrap: anywhere; }
-@media (max-width: 1280px) {
-  .twb-header-secondary { display: none; }
-  .twb-header-more { display: block; }
-  .twb-header p { display: none; }
-  .twb-nav-context { max-width: 42%; }
-}
 @media (max-width: 1100px) {
   .twb { --twb-page-pad-x: 16px; }
-  .twb-nav-context { max-width: 38%; }
-  .twb-nav-context .twb-environment-select > span { display: none; }
 }
 @media (max-width: 900px) {
   .twb-nav-tabs > button { padding: 0 10px; }
   .twb-section-tabs > button { padding: 0 8px; }
-  .twb-nav-context .twb-nav-end { padding: 0 8px; font-size: 0; gap: 0; }
-  .twb-nav-context .twb-nav-end svg { width: 16px; height: 16px; }
 }
 
 /* 固定骨架在定高/分栏页面里不能被 flex 压缩：页头、导航、页签固定，内容区自己滚动。 */
@@ -1650,17 +1618,6 @@
 .twb-page:has(.twb-split) .twb-shell > .twb-module-tree,
 .twb-page:has(.twb-split) .twb-shell > .twb-module,
 .twb-page:has(.twb-doc-split) .twb-shell > .twb-card { flex: 1 1 auto; min-height: 0; }
-
-/* 一级导航右侧上下文不再按百分比裁切：tab 自己横向滚动，上下文按内容定宽；窄屏把文字按钮收成图标。 */
-.twb-nav-context { flex: 0 0 auto; max-width: none; overflow: hidden; }
-@media (max-width: 1100px) {
-  .twb-nav-context .twb-project-menu > button,
-  .twb-nav-context .twb-nav-end { width: 34px; min-width: 34px; padding: 0; gap: 0; font-size: 0; justify-content: center; }
-  .twb-nav-context .twb-project-menu > button > svg,
-  .twb-nav-context .twb-nav-end > svg { width: 16px; height: 16px; }
-  .twb-nav-context .twb-project-select > span,
-  .twb-nav-context .twb-environment-select > span { display: none; }
-}
 
 /* 窄容器下需求页的模块树与顶部「全部模块」筛选重复：隐藏树卡片，保留筛选下拉，避免整张空卡占高。 */
 @container workbench (max-width: 800px) {
@@ -1674,21 +1631,6 @@
 
 /* details 菜单默认隐藏：绝对定位的菜单不能被 display:flex 顶掉 UA 的 details 收起规则。 */
 .twb-more:not([open]) > .twb-more-menu { display: none; }
-.twb-header-more > summary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 34px;
-  padding: 6px 12px;
-  border: 1px solid var(--twb-border);
-  border-radius: 7px;
-  background: var(--twb-panel);
-  cursor: pointer;
-  list-style: none;
-  white-space: nowrap;
-}
-.twb-header-more > summary::-webkit-details-marker { display: none; }
-.twb-header-more > summary:hover, .twb-header-more[open] > summary { background: var(--twb-soft); }
 
 /* 项目/环境上下文落在二级工具栏右侧：左栏放子页签或页面说明，右侧放项目选择与环境。 */
 .twb-section-tabs { flex: 1 1 auto; }
@@ -1848,3 +1790,52 @@
   .twb-section-meta .twb-nav-end > svg { width: 16px; height: 16px; }
   .twb-section-meta .twb-project-select select { max-width: 140px; }
 }
+
+/* ── 说明提示（2026-11-23）：页面/卡片说明收进标题旁的 `?`，悬停或聚焦才展开 ─────
+   只承载「这个页面/卡片是做什么的」；错误、禁用原因、必填与不可逆后果仍直接内联。 */
+.twb-help { position: relative; display: inline-flex; align-items: center; }
+.twb .twb-help-trigger {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--twb-muted);
+  cursor: help;
+}
+.twb .twb-help-trigger:hover:not(:disabled),
+.twb .twb-help-trigger:focus-visible,
+.twb .twb-help-trigger[aria-expanded="true"] { color: var(--twb-accent); background: color-mix(in srgb, var(--twb-accent) 12%, transparent); }
+.twb-help-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 70;
+  display: none;
+  width: max-content;
+  max-width: min(300px, 70vw);
+  padding: 8px 10px;
+  border: 1px solid var(--twb-border);
+  border-radius: var(--twb-radius-md);
+  background: var(--twb-panel);
+  color: var(--twb-ink);
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--twb-ink) 18%, transparent);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.6;
+  text-align: left;
+  white-space: normal;
+}
+.twb-help:hover > .twb-help-pop,
+.twb-help:focus-within > .twb-help-pop,
+.twb-help-pop[data-open="true"] { display: block; }
+/* 卡片默认裁剪圆角内容；带说明提示的卡片要放开，否则气泡被裁在卡片外。 */
+.twb-card:has(.twb-help),
+.twb-asset-section:has(.twb-help),
+.twb-project-overview:has(.twb-help) { overflow: visible; }
+/* 二级页签条只有上下文、没有页名时，上下文仍贴右。 */
+.twb-section-meta { margin-left: auto; }
