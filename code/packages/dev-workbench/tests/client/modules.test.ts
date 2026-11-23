@@ -622,8 +622,23 @@ describe('requirement handoff', () => {
 })
 
 describe('domain navigation', () => {
-  const render = (store: WorkbenchStore, domain: DomainId, section?: Parameters<typeof sectionDefinition>[0]) => renderToStaticMarkup(React.createElement(Workbench, { store, domain, section, navigate: () => {}, form: fakeForm(), agentServices: {} as AgentServices }))
-  const nav = (html: string) => html.match(/<nav[^>]*aria-label="项目与模块导航"[^>]*>([\s\S]*?)<\/nav>/)?.[1] || ''
+  const render = (store: WorkbenchStore, domain: DomainId, section?: Parameters<typeof sectionDefinition>[0]) => {
+    // 旧页面入口仍以历史域名调用（requirements/testing/delivery/agents/config/cockpit）；先归一到当前域，
+    // 历史域名对应的首个子页也显式落到 section，避免 Workbench 默认拿当前域的第一个子页。
+    const resolvedDomain = domainDefinition(domain).id
+    const legacySection = ({ requirements: 'requirements', testing: 'cases', delivery: 'changes', agents: 'agents', config: 'config', cockpit: 'cockpit', 'work-center': 'work-center' } as Record<string, string>)[String(domain)]
+    return renderToStaticMarkup(React.createElement(Workbench, { store, domain: resolvedDomain, section: (section ?? legacySection) as Parameters<typeof sectionDefinition>[0], navigate: () => {}, form: fakeForm(), agentServices: {} as AgentServices }))
+  }
+  // 页面骨架分两段：一级导航（页面导航）与二级工具栏（页签/项目上下文）；取到内容区之前为止。
+  const nav = (html: string) => {
+    const start = html.indexOf('twb-primary-nav')
+    if (start < 0) return ''
+    const end = Math.min(...['<section', 'twb-module', 'twb-page-content', 'twb-empty'].map(marker => {
+      const index = html.indexOf(marker, start)
+      return index < 0 ? Number.MAX_SAFE_INTEGER : index
+    }))
+    return html.slice(start, end)
+  }
   // 页头片段：执行记录页卡头自身也有「刷新」，判断页头动作只能按 header 切入，不能整页找文案。
   const header = (html: string) => html.match(/<header[^>]*>([\s\S]*?)<\/header>/)?.[1] || ''
   const ordered = (text: string, labels: readonly string[]) => {
@@ -632,15 +647,14 @@ describe('domain navigation', () => {
     expect(positions).toEqual([...positions].sort((left, right) => left - right))
   }
   it('exposes the six sidebar entries along the delivery flow', () => {
-    expect(sidebarDomains.map(domain => domain.label)).toEqual(['驾驶舱', '工作中心', '需求', '方案', '测试', '交付'])
-    expect(sidebarDomains.map(domain => domain.key)).toEqual(['dev-workbench-cockpit', 'dev-workbench-work-center', 'dev-workbench-requirements', 'dev-workbench-plan', 'dev-workbench-testing', 'dev-workbench-delivery'])
-    // 驾驶舱第一子页是「我的工作」，第二页才是跨项目总览；产品生命线等档案页从项目总览下钻，不占页签。
-    expect(sidebarDomains[0].sections.map(section => section.label)).toEqual(['我的工作', '项目总览', '产品生命线', '共同资产', '工作任务', '关联工作'])
-    expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['全部工作'])
-    expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['需求', '产品文档', '项目资料', '问题'])
-    expect(sidebarDomains[3].sections.map(section => section.label)).toEqual(['方案', '开发任务'])
-    expect(sidebarDomains[4].sections.map(section => section.label)).toEqual(['测试用例', '测试分析', '接口与场景', '测试执行', '缺陷'])
-    expect(sidebarDomains[5].sections.map(section => section.label)).toEqual(['代码变更与评审'])
+    expect(sidebarDomains.map(domain => domain.label)).toEqual(['工作首页', '工作任务', '项目空间', 'Agent 中心', '运行中心', '设置与治理'])
+    expect(sidebarDomains.map(domain => domain.key)).toEqual(['dev-workbench-home', 'dev-workbench-works', 'dev-workbench-project-space', 'dev-workbench-agent-center', 'dev-workbench-run-center', 'dev-workbench-settings'])
+    expect(sidebarDomains[0].sections.map(section => section.label)).toEqual(['工作首页'])
+    expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['工作任务'])
+    expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['项目空间', '产品生命线', '关联工作', '共同资产', '工作入口', '需求', '产品文档', '项目资料', '问题', '方案', '开发任务', '测试用例', '接口与场景', '测试执行', '测试分析', '缺陷', '代码变更与评审'])
+    expect(sidebarDomains[3].sections.map(section => section.label)).toEqual(['能力目录', '团队与策略'])
+    expect(sidebarDomains[4].sections.map(section => section.label)).toEqual(['运行中心', '执行记录'])
+    expect(sidebarDomains[5].sections.map(section => section.label)).toEqual(['项目配置', '迁移与对账', '界面偏好'])
   })
   it('keeps the requirement domain project-scoped after absorbing project files and feedback', async () => {
     const { store } = await fixture()
@@ -658,8 +672,8 @@ describe('domain navigation', () => {
   })
   it('keeps the single section delivery domain project scoped', async () => {
     const { store } = await fixture(); const html = render(store, 'delivery', 'changes'); const navigation = nav(html)
-    // 单页域不渲染页签，但代码变更仍需要项目上下文。
-    expect(navigation).not.toContain('role="tablist"')
+    // 交付分区只有一个子页：二级工具栏显示页面说明而不是空页签，项目上下文仍固定在右侧。
+    expect(navigation).toContain('代码变更与评审')
     expect(navigation).toContain('aria-label="当前项目"')
     expect(html).toContain('<h1>代码变更与评审</h1>')
   })
@@ -671,7 +685,7 @@ describe('domain navigation', () => {
   })
   it('orders testing sections by execution order and keeps project context after them', async () => {
     const { store } = await fixture(); const navigation = nav(render(store, 'testing', 'cases'))
-    ordered(navigation, ['测试用例', '测试分析', '接口与场景', '测试执行', '缺陷', 'aria-label="当前项目"', 'aria-label="当前测试环境"', '环境管理'])
+    ordered(navigation, ['测试用例', '接口与场景', '测试执行', '测试分析', 'aria-label="当前项目"', 'aria-label="当前测试环境"', '环境管理'])
   })
   it('keeps the section tabs at the same offset whether or not the environment selector shows', async () => {
     const { store } = await fixture()
@@ -690,15 +704,16 @@ describe('domain navigation', () => {
   it('shows feedback as its own subsection with its own header instead of an inner view switch', async () => {
     const { store } = await fixture()
     const html = render(store, 'requirements', 'feedback'); const navigation = nav(html)
-    // 单一页签组：Issues 是子页之一，头部标题跟着变，不再与内容不一致。
-    expect(navigation.match(/role="tablist"/g)).toHaveLength(1)
+    // 两级页签：项目分区（一级）+ 当前分区页面（二级）。
+    expect(navigation.match(/role="tablist"/g)).toHaveLength(2)
     expect(navigation).not.toContain('需求台账')
     expect(html).toContain('<h1>问题</h1>')
     expect(render(store, 'requirements', 'requirements')).toContain('<h1>需求</h1>')
   })
   it('renders the agent records domain as a single page without project switching', async () => {
     const { store } = await fixture(); const html = render(store, 'agents')
-    expect(nav(html)).toBe('')
+    // 运行中心只有「运行中心 / 执行记录」两个页签，不显示项目选择器。
+    expect(nav(html)).toContain('执行记录')
     expect(html).not.toContain('aria-label="当前项目"')
     expect(html).toContain('Agent 任务')
     expect(html).not.toContain('最近对话')
@@ -708,8 +723,9 @@ describe('domain navigation', () => {
   })
   it('renders the project config domain without project or environment controls', async () => {
     const { store } = await fixture(); const html = render(store, 'config')
-    // 单页域没有任何导航项，整条导航不渲染，避免内容区顶部出现空框。
-    expect(nav(html)).toBe('')
+    // 设置与治理域有自己的三个页签，但不显示项目/环境选择器。
+    expect(nav(html)).toContain('项目配置')
+    expect(nav(html)).toContain('迁移与对账')
     expect(html).not.toContain('aria-label="当前项目"')
     expect(html).not.toContain('aria-label="当前测试环境"')
     expect(html).toContain('项目默认设置')
@@ -825,11 +841,11 @@ describe('domain navigation', () => {
   })
   it('keeps legacy panel keys addressable so saved links keep working', async () => {
     const { store } = await fixture()
-    expect(legacyTarget('dev-workbench')).toMatchObject({ domain: 'cockpit', section: 'cockpit' })
-    expect(legacyTarget('dev-workbench-dev')).toMatchObject({ domain: 'plan', section: 'proposals' })
+    expect(legacyTarget('dev-workbench')).toMatchObject({ domain: 'home', section: 'home' })
+    expect(legacyTarget('dev-workbench-dev')).toMatchObject({ domain: 'projects', section: 'proposals' })
     // 'dev-workbench-requirements' 已成为需求域 key，不再走别名。
     expect(legacyTarget('dev-workbench-requirements')).toBeUndefined()
-    expect(legacyTarget('dev-workbench-environments')).toMatchObject({ domain: 'testing', section: 'analysis', openEnvironment: true })
+    expect(legacyTarget('dev-workbench-environments')).toMatchObject({ domain: 'projects', section: 'analysis', openEnvironment: true })
     expect(new Set(legacyPanels.map(panel => panel.key)).size).toBe(legacyPanels.length)
     expect(legacyPanels.every(panel => domainDefinition(panel.domain).sections.some(section => section.id === panel.section))).toBe(true)
     expect(render(store, 'testing', 'analysis')).toContain('环境与配置检查')

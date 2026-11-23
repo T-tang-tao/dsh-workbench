@@ -13,7 +13,7 @@ import contribution from 'dsh-dev-workbench/remote'
 import { apply as applySuperagent } from '../superagent/client/index.js'
 import { Workbench } from './Workbench.js'
 import { WorkbenchStore } from './store.js'
-import { domains, domainDefinition, domainOf, firstSection, legacyPanels, legacyTarget, sidebarDomains, type DomainId, type SectionId } from './navigation.js'
+import { domains, domainDefinition, domainOf, firstSection, legacyTarget, registeredLegacyPanels, sidebarDomains, type DomainId, type SectionId } from './navigation.js'
 import type { WorkbenchConfig } from './modules/ConnectionSettings.js'
 import { ProjectInitPanel } from './modules/ProjectInitPanel.js'
 import type { SuperagentProjectService, SuperagentTaskHandoff } from './agent.js'
@@ -160,8 +160,8 @@ export function apply(ctx: Context): void {
     sidebarDomains.forEach((domain, index) => {
       scoped.slots.inject('sidebar.panellist', () => scoped.slots.register({ name: 'sidebar.panellist', id: domain.key, label: domain.label, order: sidebarOrder(index) }, ({ size }: { size: number }) => React.createElement(domain.icon, { size, strokeWidth: 1.65 })))
     })
-    // 旧 main key 仍可解析到对应域与子页，保存的链接不会失效。
-    legacyPanels.forEach(legacy => {
+    // 旧 main key 仍可解析到对应域与子页，保存的链接不会失效；域已占用的 key 不重复注册。
+    registeredLegacyPanels.forEach(legacy => {
       scoped.slots.inject('main', () => scoped.slots.register({ name: 'main', key: legacy.key }, () => React.createElement(Workbench, { store, domain: legacy.domain, section: legacy.section, navigate, form, agentServices })))
     })
   })

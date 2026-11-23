@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
@@ -1358,13 +1358,18 @@ export class TestWorkbench extends TypertRemoteService {
 
   /** 用户主动开户：清单缺失时创建空清单；纯读取（workspace）仍按原口径报缺失。 */
   @Remote('initializeWorkspace')
-  async initializeWorkspace(signal:AbortSignal):Promise<WorkspaceView>{return this.query('init-workspace',[],signal)}
+  async initializeWorkspace(signal:AbortSignal):Promise<WorkspaceView>{
+    const config=this.snapshot()
+    // Runtime 进程以工作区根为 cwd；目录尚不存在时 spawn 会直接 ENOENT，开户前先建目录再交给 Python 写清单。
+    if(config.workspaceRoot.trim())mkdirSync(resolve(config.workspaceRoot),{recursive:true})
+    return this.query('init-workspace',[],signal)
+  }
   @Remote('workspace')
   async workspace(signal:AbortSignal):Promise<WorkspaceView> {
     const config=this.snapshot()
     if(!config.workspaceRoot.trim())return {configured:false,...config,projects:[],message:'请先在设置中选择工作台使用的项目目录。'}
     const manifest=join(config.workspaceRoot,'DEV_WORKSPACE.yaml')
-    if(!existsSync(manifest))return {configured:false,...config,projects:[],message:'所选目录缺少项目清单，请重新选择工作台目录。'+manifest}
+    if(!existsSync(manifest))return {configured:false,...config,projects:[],message:`所选目录缺少工作区清单 ${manifest}；请点击「初始化第一个项目」创建工作区清单，或选择已包含该清单的目录。`}
     return this.query('workspace',[],signal,config)
   }
   /** 保存连接设置前校验 Python 解释器：只解析可执行文件，不启动进程。 */

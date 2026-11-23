@@ -56,7 +56,7 @@ export function ProjectConfig({ store, state, navigate, form }: ModuleProps & { 
       <ul className="twb-plain-list">{registrationWarnings.map(message => <li key={message}>{message}</li>)}</ul>
     </section>}
     <section className="twb-card"><div className="twb-section-head"><div><h2><Settings2 size={18} />项目数据与 Python 解释器</h2><p className="twb-muted">设置项目数据与测试运行环境。</p></div></div>
-      <ConnectionSettings form={form} resolvedRoot={workspace?.workspaceRoot} probe={command => store.probeExecutable(command)} onSaved={() => { void store.loadWorkspace(true) }} />
+      <ConnectionSettings form={form} resolvedRoot={workspace?.workspaceRoot} probe={command => store.probeExecutable(command)} onSaved={() => { void store.ensureWorkspaceManifest() }} />
     </section>
     <section className="twb-card" aria-label="研发模式"><div className="twb-section-head"><div><h2><Code size={18} />研发模式</h2><p className="twb-muted">当前项目：{projectView ? projectView.project.name || projectView.project.id : '未选择项目'}。</p></div></div>
       {!projectView

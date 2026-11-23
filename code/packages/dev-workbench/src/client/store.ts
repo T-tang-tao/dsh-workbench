@@ -166,6 +166,13 @@ export class WorkbenchStore {
       return true
     } catch (error) { this.fail(error); return false }
   }
+  /** 保存连接设置后：目录已填写但缺清单时，用户已明确选择该目录，补建空清单再刷新；纯读取/刷新仍不创建。 */
+  async ensureWorkspaceManifest(): Promise<void> {
+    await this.loadWorkspace(true)
+    const workspace = this.state.workspace
+    if (!workspace || workspace.configured || !workspace.workspaceRoot.trim()) return
+    await this.initializeWorkspace()
+  }
   async openProjectDialog(mode: ProjectDialog["mode"], projectId?: string, source: ProjectInitSource = "unified"): Promise<void> {
     if (this.state.loading.includes("project-mutation")) return
     if (!this.state.workspace?.configured) {

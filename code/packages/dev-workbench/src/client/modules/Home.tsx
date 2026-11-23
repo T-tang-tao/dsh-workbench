@@ -59,5 +59,5 @@ export function Home({ store, state, navigate, services }: ModuleProps) {
 }
 
 function HomeList({ title, empty, works, onOpen }: { title: string; empty: string; works?: Work[]; onOpen: () => void }) {
-  return <section className="twb-card twb-home-list"><div className="twb-section-head"><h2>{title}</h2><button className="twb-link" onClick={onOpen}>查看全部<ArrowRight size={13} /></button></div>{works === undefined ? <p className="twb-muted">暂不可用</p> : works.length === 0 ? <p className="twb-muted">{empty}</p> : <ul>{works.slice(0, 5).map(work => <li key={work.workId}><button className="twb-link" onClick={onOpen}><strong>{work.title}</strong><span>{stateText(work)} · {work.priority}</span></button></li>)}</ul>}</section>
+  return <section className="twb-card twb-home-list"><div className="twb-section-head"><h2>{title}</h2><button className="twb-link" onClick={onOpen}>查看全部<ArrowRight size={13} /></button></div>{works === undefined ? <p className="twb-muted twb-home-list-empty">暂不可用</p> : works.length === 0 ? <p className="twb-muted twb-home-list-empty">{empty}</p> : <ul>{works.slice(0, 5).map(work => <li key={work.workId}><button className="twb-home-work" onClick={onOpen}><strong>{work.title}</strong><span>{stateText(work)} · {work.priority}</span></button></li>)}</ul>}</section>
 }

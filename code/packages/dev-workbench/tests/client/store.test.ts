@@ -247,9 +247,9 @@ describe('shared workbench read model', () => {
     const { store } = fixture();await store.loadWorkspace()
     store.setSection('files');store.setSection('analysis');store.setAutomationTab('scenario')
     await store.selectProject('b')
-    expect(store.getSnapshot()).toMatchObject({sections:{requirements:'requirements',testing:'cases',plan:'proposals',delivery:'changes'},automationTab:'api'})
+    expect(store.getSnapshot()).toMatchObject({sections:{home:'home',works:'work-center',projects:'projects',agents:'capabilities',runs:'run-center',settings:'config'},automationTab:'api'})
     await store.selectProject('a')
-    expect(store.getSnapshot()).toMatchObject({sections:{requirements:'files',testing:'analysis'},automationTab:'scenario'})
+    expect(store.getSnapshot()).toMatchObject({sections:{projects:'analysis'},automationTab:'scenario'})
     store.prepareRerun({...passingTask(),env:'deleted',errors:[],state:'failed'})
     expect(store.getSnapshot().error).toContain('deleted')
     expect(store.getSnapshot().selection).toBe('selected')
@@ -1085,5 +1085,36 @@ describe('project development mode', () => {
     expect(store.getSnapshot().notice).toContain('不需要开发')
     // 研发模式决定资产投影里的 codeImpact：不重读资产，需求列表与阶段卡会停在旧口径。
     await vi.waitFor(() => expect(calls.assets).toBe(reads + 1))
+  })
+})
+describe('workspace manifest bootstrap on settings save', () => {
+  const missing = (): WorkspaceView => ({ configured: false, workspaceRoot: 'C:/new workspace', pythonExecutable: 'python', runtimeRoot: 'runtime', projects: [], message: '所选目录缺少工作区清单', revision: 'r0' })
+  const ready = (): WorkspaceView => ({ ...missing(), configured: true, message: '', revision: 'r1' })
+  it('creates the manifest when a saved directory has none', async () => {
+    let current = missing()
+    let initialized = 0
+    const { store } = fixture({
+      workspace: () => ok(current),
+      initializeWorkspace: () => { initialized++; current = ready(); return ok(current) },
+    })
+    await store.ensureWorkspaceManifest()
+    expect(initialized).toBe(1)
+    expect(store.getSnapshot().workspace).toMatchObject({ configured: true, workspaceRoot: 'C:/new workspace' })
+  })
+  it('does not create a manifest without a selected directory', async () => {
+    let initialized = 0
+    const { store } = fixture({
+      workspace: () => ok({ ...missing(), workspaceRoot: '' }),
+      initializeWorkspace: () => { initialized++; return ok(ready()) },
+    })
+    await store.ensureWorkspaceManifest()
+    expect(initialized).toBe(0)
+  })
+  it('keeps an already configured workspace untouched', async () => {
+    let initialized = 0
+    const { store } = fixture({ initializeWorkspace: () => { initialized++; return ok(workspace) } })
+    await store.ensureWorkspaceManifest()
+    expect(initialized).toBe(0)
+    expect(store.getSnapshot().workspace?.configured).toBe(true)
   })
 })

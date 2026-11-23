@@ -134,14 +134,15 @@ export function FirstRunSetup({ form, resolvedRoot, probe, onDone }: {
   form: ConfigForm<WorkbenchConfig>
   resolvedRoot?: string
   probe?: (command: string) => Promise<string>
-  onDone: () => void
+  /** `saved` 为 true 表示设置已落盘，父组件可据此补建缺失的工作区清单；“稍后配置”传 false。 */
+  onDone: (saved: boolean) => void
 }) {
   const element = useDialogFocus<HTMLDivElement>()
   return <div className="twb-project-backdrop">
     <div ref={element} tabIndex={-1} className="twb-project-dialog twb-first-run-dialog" role="dialog" aria-modal="true" aria-label="首次设置项目数据与 Python 解释器">
       <div className="twb-project-heading"><div><h2><Settings2 size={18} />首次使用：设置项目数据与 Python 解释器</h2><p>请输入项目数据目录并确认 Python 解释器。默认值取自当前用户目录下的 <code>.dsh/dsh-workbench/project</code>，保存后工作台即可读取项目资料。</p></div></div>
-      <ConnectionSettings form={form} resolvedRoot={resolvedRoot} probe={probe} confirmMode onSaved={() => { markFirstRunSetupSeen(); onDone() }} />
-      <footer className="twb-agent-dialog-actions"><span className="twb-muted">之后可在页头「项目配置」里随时修改。</span><button type="button" onClick={() => { markFirstRunSetupSeen(); onDone() }}>稍后配置</button></footer>
+      <ConnectionSettings form={form} resolvedRoot={resolvedRoot} probe={probe} confirmMode onSaved={() => { markFirstRunSetupSeen(); onDone(true) }} />
+      <footer className="twb-agent-dialog-actions"><span className="twb-muted">之后可在页头「项目配置」里随时修改。</span><button type="button" onClick={() => { markFirstRunSetupSeen(); onDone(false) }}>稍后配置</button></footer>
     </div>
   </div>
 }

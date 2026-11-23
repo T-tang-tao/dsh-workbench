@@ -31,6 +31,8 @@ status: active
 | 6 | 设置与治理 | `dev-workbench-settings` | 项目配置、迁移对账、界面偏好 |
 
 旧 key `dev-workbench-cockpit`、`dev-workbench-work-center`、`dev-workbench-requirements`、`dev-workbench-plan`、`dev-workbench-testing`、`dev-workbench-delivery`、`dev-workbench-agents`、`dev-workbench-config` 必须通过 `legacyPanels` 映射到新入口；不能删除历史深链。
+`main` 槽位按 key 唯一注册：域已占用的 key 不再由 `legacyPanels` 重复注册（`registeredLegacyPanels`），但 `legacyTarget` 仍解析该旧 key，历史深链不失效。
+**两段式导航（2026-11-23）**：页头 56px；一级导航 48px，只放域或项目分区页签，单行横向滚动、不换行；二级工具栏 52px，放当前分区子页签或页面说明，项目选择器、当前环境与环境管理固定在工具栏右侧。切换分区/子页时内容起点恒为 200px；不得把项目/环境控件放回一级导航，否则 1366/1024 宽度下页签会换行、把内容整体挤下去。回归防线是 `tests/client/layout-contract.test.ts`。
 ## 工作驾驶舱数据规则（2026-10-27 起）
 
 工作驾驶舱是侧栏第一项、工作区级只读汇总入口，不绑定项目、不要求先选项目，也不在页面内编辑任何业务记录：所有数字来自 `cockpit` 操作对每个已登记项目的真实资产投影，页面只做展示与跳转。

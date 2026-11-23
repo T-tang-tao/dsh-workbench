@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { domainDefinition, domainOf, domains, firstSection, isWorkspaceWide, legacyPanels, legacyTarget, needsEnvironment, needsProject, pageDefinition, panelKey, projectGroups, sectionDefinition, sidebarDomains } from '../../src/client/navigation.js'
+import { domainDefinition, domainOf, domains, firstSection, isWorkspaceWide, legacyPanels, legacyTarget, needsEnvironment, needsProject, pageDefinition, panelKey, projectGroups, registeredLegacyPanels, sectionDefinition, sidebarDomains } from '../../src/client/navigation.js'
 import type { DomainId, SectionId } from '../../src/client/navigation.js'
 
 describe('work-first navigation contract', () => {
@@ -39,6 +39,15 @@ describe('work-first navigation contract', () => {
     expect(legacyTarget('dev-workbench-testing')).toBeUndefined()
     expect(new Set(legacyPanels.map(panel => panel.key)).size).toBe(legacyPanels.length)
     for (const panel of legacyPanels) expect(domainDefinition(panel.domain).sections.some(section => section.id === panel.section)).toBe(true)
+  })
+
+  it('registers every main panel key exactly once', () => {
+    // `main` 槽位按 key 唯一注册；域 key 与旧 key 撞车会使整套侧栏注册失败（DSH rc5 抛错而非遮蔽）。
+    const domainKeys = new Set(domains.map(domain => domain.key))
+    expect(registeredLegacyPanels.every(panel => !domainKeys.has(panel.key))).toBe(true)
+    expect(legacyTarget('dev-workbench-project-space')).toMatchObject({ domain: 'projects', section: 'projects' })
+    const keys = [...domains.map(domain => domain.key), ...registeredLegacyPanels.map(panel => panel.key)]
+    expect(new Set(keys).size).toBe(keys.length)
   })
 
   it('maps current and compatibility targets to current panel keys', () => {
