@@ -94,8 +94,7 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
   if (!projectId) return <div className="twb-project-workbench"><Card body={false}><p className="twb-muted">先选择一个项目，再查看它的共同资产。</p></Card></div>
 
   return <div className="twb-project-workbench">
-    <Card label="资产概览" title="资产概览" icon={<Boxes size={18} />}>
-      <p className="twb-muted">项目里已经积累的资产类型与数量；这里只读，不替代各专业页的台账。</p>
+    <Card label="资产概览" title="资产概览" icon={<Boxes size={18} />} hint="项目里已经积累的资产类型与数量；这里只读，不替代各专业页的台账。">
       <div className="twb-asset-counts">
         {(['requirement', 'case', 'automation', 'api', 'defect', 'proposal', 'feedback', 'document'] as AssetKind[]).map(kind =>
           <div key={kind} className="twb-asset-count"><span>{ASSET_KIND_LABEL[kind]}</span><strong>{assets ? counts[kind] : '待确认'}</strong></div>)}
@@ -104,8 +103,7 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
       {!assets && !loading && <p className="twb-muted">资产快照暂不可用，数量按待确认处理。</p>}
     </Card>
 
-    <Card label="模块矩阵" title="模块矩阵" icon={<Network size={18} />}>
-      <p className="twb-muted">一行一个模块，横向看这个模块的需求、用例、接口、缺陷和文档；单元格可直接进入对应专业页。</p>
+    <Card label="模块矩阵" title="模块矩阵" icon={<Network size={18} />} hint="一行一个模块，横向看这个模块的需求、用例、接口、缺陷和文档；单元格可直接进入对应专业页。">
       {!modules.length
         ? <p className="twb-muted">{loading ? '正在读取模块…' : '还没有声明模块，先去需求页维护模块树。'}</p>
         : <div className="twb-matrix-scroll"><table className="twb-matrix">
@@ -134,8 +132,7 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
       {(assets?.modules.length ?? 0) > MATRIX_LIMIT && <p className="twb-muted">模块较多，仅显示前 {MATRIX_LIMIT} 个；完整清单在「需求 · 需求」的模块筛选里。</p>}
     </Card>
 
-    <Card label="关系视图" title="关系视图" icon={<Link2 size={18} />}>
-      <p className="twb-muted">选一个锚点资产，看它一跳以内的关系；关系只来自既有字段，引用缺失时不画边。</p>
+    <Card label="关系视图" title="关系视图" icon={<Link2 size={18} />} hint="选一个锚点资产，看它一跳以内的关系；关系只来自既有字段，引用缺失时不画边。">
       {!anchors.length
         ? <p className="twb-muted">{loading ? '正在读取资产…' : '还没有可作锚点的模块或需求。'}</p>
         : <>
@@ -160,8 +157,7 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
         </>}
     </Card>
 
-    <Card label="关联缺口" title="关联缺口" icon={<TriangleAlert size={18} />}>
-      <p className="twb-muted">只报「有资产但关系断了」的情况，不把空模块当成缺口。</p>
+    <Card label="关联缺口" title="关联缺口" icon={<TriangleAlert size={18} />} hint="只报「有资产但关系断了」的情况，不把空模块当成缺口。">
       {!gaps.length
         ? <p className="twb-muted">{loading ? '正在检查关联…' : '当前没有发现关联缺口。'}</p>
         : <><ul className="twb-gap-list">{gaps.map(gap => <li key={gap.id}>
@@ -172,7 +168,7 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
     </Card>
 
     <Card label="Work 成果回链" title="Work 成果回链" icon={<Link2 size={18} />}
-      description={<p className="twb-muted">从正式项目资产反查来源 Work、Artifact 版本与人工晋升决定。这里读取 Work 记录，不复制项目资产正文。</p>}
+      hint="从正式项目资产反查来源 Work、Artifact 版本与人工晋升决定。这里读取 Work 记录，不复制项目资产正文。"
       actions={<button disabled={worksLoading || worksRefreshing} onClick={() => void loadProjectWorks(true)}><RefreshCw size={13} className={worksRefreshing ? 'twb-spin' : ''} />{worksRefreshing ? '正在刷新…' : '刷新'}</button>}>
       {worksError && <div className="twb-alert" role="alert"><strong>成果来源读取失败</strong><span>{worksError}</span><button onClick={() => void loadProjectWorks(true)}>重试</button></div>}
       {worksLoading && !projectWorks ? <Loading label="正在读取项目关联 Work…" />

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, RefreshCw } from 'lucide-react'
 import type { Work, WorkPriority, WorkStatus } from '../../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from '../api.js'
-import { Badge, Empty, Loading, formatTime, type Tone } from '../ui.js'
+import { Badge, Empty, Hint, Loading, formatTime, type Tone } from '../ui.js'
 
 const statusLabels: Record<WorkStatus, string> = {
   draft: '草稿', ready: '待开始', in_progress: '进行中', waiting_human: '待我处理',
@@ -52,7 +52,7 @@ export function ProjectWorks({ api, projectId }: { api: WorkbenchRemote; project
 
   return <div className="twb-project-works">
     <div className="twb-section-head">
-      <div><h2>项目关联工作</h2><p className="twb-muted">这里展示同一 Work 的项目关联视图，不会复制或创建另一份项目任务。</p></div>
+      <div><h2>项目关联工作<Hint text="这里展示同一 Work 的项目关联视图，不会复制或创建另一份项目任务。" /></h2></div>
       <button disabled={loading || refreshing} onClick={() => void load(true)}><RefreshCw size={14} className={refreshing ? 'twb-spin' : undefined} />刷新</button>
     </div>
     {error && <div className="twb-alert" role="alert"><strong>关联工作读取失败</strong><span>{error}</span><button onClick={() => void load(true)}>重试</button></div>}
@@ -67,11 +67,11 @@ export function ProjectWorks({ api, projectId }: { api: WorkbenchRemote; project
         <div><dt>关联项目</dt><dd>{selected.projectLinks.map(link => link.projectId).join('、') || '未关联'}</dd></div>
         <div><dt>最近更新</dt><dd>{formatTime(selected.updatedAt)}</dd></div>
       </dl>
-      <p className="twb-muted">如需编辑目标或执行状态操作，请从全局「工作中心」进入该 Work。</p>
+      <p className="twb-muted">如需编辑目标或执行状态操作，请从「工作任务」进入该 Work。</p>
     </section> : <section className="twb-card">
       <div className="twb-section-head"><h3>关联 Work（{works.length}）</h3></div>
       {loading && !works.length ? <Loading label="正在读取项目关联工作…" /> :
-        !works.length ? <Empty title="当前项目还没有关联工作"><p>可以先在全局工作中心创建 Work，再将它关联到本项目。</p></Empty> :
+        !works.length ? <Empty title="当前项目还没有关联工作"><p>可以先在「工作任务」创建 Work，再将它关联到本项目。</p></Empty> :
         <div className="twb-table-scroll"><table><thead><tr><th>工作目标</th><th>状态</th><th>优先级</th><th>关联关系</th><th>最近更新</th><th>操作</th></tr></thead><tbody>
           {works.map(work => {
             const link = work.projectLinks.find(item => item.projectId === projectId)

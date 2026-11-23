@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Bot, Gauge, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
 import type { AssetSummary, CockpitProjectRow, CockpitSummary, CockpitTodo, TaskView } from '../../shared/api.js'
 import type { SectionId } from '../navigation.js'
-import { Badge, Empty, Loading, Metric, Priority, Status, statusTone, type ModuleProps, type Tone } from '../ui.js'
+import { Badge, Empty, Hint, Loading, Metric, Priority, Status, statusTone, type ModuleProps, type Tone } from '../ui.js'
 import { pendingTodos, TICKET_TODO_SOURCE } from './collab.js'
 
 /** 运行中的任务状态。 */
@@ -235,7 +235,7 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
         <section className="twb-card" aria-label="正在跑">
           <div className="twb-section-head">
             <div><h2><Bot size={18} />正在跑 ({running.length})</h2></div>
-            <div className="twb-flags"><button disabled={taskLoading} aria-busy={taskLoading || undefined} onClick={() => { void store.loadTasks(true) }}><RefreshCw size={14} className={taskLoading ? 'twb-spin' : undefined} />{taskLoading ? '正在读取…' : '刷新任务'}</button><button onClick={() => navigate('agents')}>全部执行记录</button></div>
+            <div className="twb-flags"><button disabled={taskLoading} aria-busy={taskLoading || undefined} onClick={() => { void store.loadTasks(true) }}><RefreshCw size={14} className={taskLoading ? 'twb-spin' : undefined} />{taskLoading ? '正在读取…' : '刷新任务'}</button><button onClick={() => navigate('records')}>全部执行记录</button></div>
           </div>
           {tasks === undefined
             ? <p className="twb-muted">{taskLoading ? '正在读取任务…' : '执行记录暂不可用，请重试。'}</p>
@@ -245,12 +245,12 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
                 <td><strong>{task.suite || 'Agent 任务'}</strong><small className="twb-muted">{task.env}</small></td>
                 <td>{projectName(task.projectId)}</td>
                 <td><Status value={task.status} /></td>
-                <td><button aria-label={`查看执行记录：${task.suite || task.taskId}`} onClick={() => navigate('agents')}>查看</button></td>
+                <td><button aria-label={`查看执行记录：${task.suite || task.taskId}`} onClick={() => navigate('records')}>查看</button></td>
               </tr>)}</tbody></table></div>}
         </section>
 
         <section className="twb-card" aria-label="我负责的">
-          <div className="twb-section-head"><div><h2><Gauge size={18} />我负责的 · {ROLE_LABELS[role]}</h2><p className="twb-muted">口径与各工作域列表一致；数字为全部可访问项目合计。</p></div></div>
+          <div className="twb-section-head"><div><h2><Gauge size={18} />我负责的 · {ROLE_LABELS[role]}</h2></div></div>
           <section className="twb-overview">{roleMetrics(summary, role).map(item => <Metric key={item.label} label={item.label} value={item.value === null || item.value === undefined ? <Unknown /> : item.value} note={item.note} tone={metricTone(item.value, item.tone)} />)}</section>
         </section>
       </>}
@@ -306,7 +306,7 @@ export function ProjectOverview({ store, state, navigate }: ModuleProps) {
 
     <section className="twb-card" aria-label="项目状态">
       <div className="twb-section-head">
-        <div><h2>项目状态 ({filtered.length})</h2><p className="twb-muted">风险列合并了原来的风险概览；点项目名旁的「项目信息」看路径与编号。</p></div>
+        <div><h2>项目状态 ({filtered.length})<Hint text="点项目名旁的「项目信息」可查看项目路径与编号。" /></h2></div>
         <label className="twb-search twb-cockpit-search"><Search size={15} /><input aria-label="搜索项目" placeholder="搜索项目名称或编号" value={query} onChange={event => setQuery(event.target.value)} /></label>
       </div>
       {!projects.length

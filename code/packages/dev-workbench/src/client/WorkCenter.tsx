@@ -5,7 +5,7 @@ import { errorText, value, type WorkbenchRemote } from './api.js'
 import { WorkPlanSection } from './WorkPlanSection.js'
 import { WorkRunSection } from './WorkRunSection.js'
 import { WorkArtifactSection } from './WorkArtifactSection.js'
-import { Badge, Empty, Loading, formatTime, type Tone } from './ui.js'
+import { Badge, Empty, Hint, Loading, formatTime, type Tone } from './ui.js'
 
 const statusLabels: Record<WorkStatus, string> = {
   draft: '草稿',
@@ -237,8 +237,7 @@ export function WorkCenter({ api, initialWorkId, onInitialWorkOpened }: { api: W
   return <div className="twb-work-center">
     <div className="twb-work-center-intro">
       <div>
-        <h2>全部工作</h2>
-        <p>跨项目管理 Work。没有关联项目的工作也会显示在这里。</p>
+        <h2>全部工作<Hint text="跨项目管理 Work。没有关联项目的工作也会显示在这里。" /></h2>
       </div>
       <div className="twb-work-center-actions">
         <button disabled={refreshing || loading} onClick={() => { void loadWorks(true) }}><RefreshCw size={14} className={refreshing ? 'twb-spin' : ''} />{refreshing ? '正在刷新…' : '刷新'}</button>
@@ -283,7 +282,7 @@ export function WorkCenter({ api, initialWorkId, onInitialWorkOpened }: { api: W
 
     {createOpen && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !creating) setCreateOpen(false) }}>
       <form className="twb-work-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-work-create-title" onSubmit={event => { event.preventDefault(); void createWork() }} onKeyDown={event => { if (event.key === 'Escape' && !creating) setCreateOpen(false) }}>
-        <header><div><h2 id="twb-work-create-title">新建 Work</h2><p>先明确要达成的目标；项目关联和执行计划可在后续增量中扩展。</p></div><button type="button" aria-label="关闭新建窗口" disabled={creating} onClick={() => setCreateOpen(false)}><X size={17} /></button></header>
+        <header><div><h2 id="twb-work-create-title">新建 Work<Hint text="先明确要达成的目标；项目关联和执行计划可在后续增量中扩展。" /></h2></div><button type="button" aria-label="关闭新建窗口" disabled={creating} onClick={() => setCreateOpen(false)}><X size={17} /></button></header>
         <label className="twb-work-form-field"><span>工作标题 <i>必填</i></span><input autoFocus required maxLength={200} value={createTitle} disabled={creating} placeholder="例如：完成订单服务重构" onChange={event => setCreateTitle(event.target.value)} /></label>
         <label className="twb-work-form-field"><span>目标描述 <i>必填</i></span><textarea required maxLength={5000} rows={5} value={createGoal} disabled={creating} placeholder="描述预期结果、边界和完成标准。" onChange={event => setCreateGoal(event.target.value)} /></label>
         <label className="twb-work-form-field"><span>补充说明</span><textarea maxLength={10000} rows={3} value={createDescription} disabled={creating} placeholder="可选：背景、限制或相关信息。" onChange={event => setCreateDescription(event.target.value)} /></label>

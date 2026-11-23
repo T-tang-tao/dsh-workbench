@@ -4,13 +4,13 @@ import type { LucideIcon } from 'lucide-react'
 /** 工作优先的一级入口；专业能力归入项目空间，SuperAgent 主控由宿主侧栏独立注册。 */
 export type DomainId = 'home' | 'works' | 'projects' | 'agents' | 'runs' | 'settings' | 'cockpit' | 'work-center' | 'requirements' | 'plan' | 'testing' | 'delivery'
 export type ProjectGroupId = 'overview' | 'requirements' | 'development' | 'testing' | 'defects' | 'delivery'
-export type SectionId = 'home' | 'cockpit' | 'work-center' | 'projects' | 'project-works' | 'overview' | 'assets' | 'work' | 'docs' | 'requirements' | 'feedback' | 'files' | 'analysis' | 'cases' | 'automation' | 'execution' | 'defects' | 'proposals' | 'tasks' | 'changes' | 'capabilities' | 'policy' | 'run-center' | 'agents' | 'config' | 'migration' | 'preferences'
+export type SectionId = 'home' | 'cockpit' | 'work-center' | 'projects' | 'project-works' | 'overview' | 'assets' | 'work' | 'docs' | 'requirements' | 'feedback' | 'files' | 'analysis' | 'cases' | 'automation' | 'execution' | 'defects' | 'proposals' | 'tasks' | 'changes' | 'capabilities' | 'policy' | 'run-center' | 'records' | 'config' | 'migration' | 'preferences'
 
 export interface SectionDefinition { id: SectionId; label: string; description: string; hidden?: boolean; group?: ProjectGroupId }
 export interface DomainDefinition { id: DomainId; key: string; label: string; description: string; icon: LucideIcon; sections: readonly SectionDefinition[]; sidebar: boolean }
 
 const projectSections: readonly SectionDefinition[] = [
-  { id: 'projects', label: '项目空间', description: '选择项目并进入项目背景、资产和关联工作。' },
+  { id: 'projects', label: '项目总览', description: '跨项目查看项目状态与待处理事项。', group: 'overview' },
   { id: 'overview', label: '产品生命线', description: '查看项目阶段、资产关系和下一步。', hidden: true, group: 'overview' },
   { id: 'project-works', label: '关联工作', description: '查看当前项目关联的 Work。', hidden: true, group: 'overview' },
   { id: 'assets', label: '共同资产', description: '查看项目资产关系和缺口。', hidden: true, group: 'overview' },
@@ -38,12 +38,12 @@ const domainList: readonly DomainDefinition[] = [
   { id: 'works', key: 'dev-workbench-works', label: '工作任务', description: '管理所有 Work 的计划、执行、成果和验收。', icon: ListTodo, sections: [{ id: 'work-center', label: '工作任务', description: '查看和创建 Work。' }], sidebar: true },
   { id: 'projects', key: 'dev-workbench-project-space', label: '项目空间', description: '进入项目背景、专业资产和关联工作。', icon: FolderKanban, sections: projectSections, sidebar: true },
   { id: 'agents', key: 'dev-workbench-agent-center', label: 'Agent 中心', description: '管理能力目录、团队和执行策略。', icon: Bot, sections: [{ id: 'capabilities', label: '能力目录', description: '查看可用 Agent、工具和测试能力。' }, { id: 'policy', label: '团队与策略', description: '管理团队运行策略和授权。' }], sidebar: true },
-  { id: 'runs', key: 'dev-workbench-run-center', label: '运行中心', description: '查看 Agent 运行、执行记录、日志和恢复。', icon: CircleGauge, sections: [{ id: 'run-center', label: '运行中心', description: '查看运行诊断和恢复操作。' }, { id: 'agents', label: '执行记录', description: '查看工作台 Agent 执行记录。' }], sidebar: true },
-  { id: 'settings', key: 'dev-workbench-settings', label: '设置与治理', description: '管理项目配置、迁移对账和界面偏好。', icon: Settings2, sections: [{ id: 'config', label: '项目配置', description: '设置项目数据、解释器和默认项。' }, { id: 'migration', label: '迁移与对账', description: '查看迁移 rehearsal 和差异。' }, { id: 'preferences', label: '界面偏好', description: '固定专业台和个人导航偏好。' }], sidebar: true },
+  { id: 'runs', key: 'dev-workbench-run-center', label: '运行中心', description: '查看 Agent 运行、执行记录、日志和恢复。', icon: CircleGauge, sections: [{ id: 'run-center', label: '运行诊断', description: '查看运行诊断和恢复操作。' }, { id: 'records', label: '执行记录', description: '查看工作台 Agent 执行记录。' }], sidebar: true },
+  { id: 'settings', key: 'dev-workbench-settings', label: '工作台配置', description: '配置项目数据、迁移对账与界面偏好。', icon: Settings2, sections: [{ id: 'config', label: '项目配置', description: '设置项目数据、解释器和默认项。' }, { id: 'migration', label: '迁移与对账', description: '查看迁移 rehearsal 和差异。' }, { id: 'preferences', label: '界面偏好', description: '固定专业台和个人导航偏好。' }], sidebar: true },
 ]
 export const domains: readonly DomainDefinition[] = domainList
 export const sidebarDomains: readonly DomainDefinition[] = domains.filter(domain => domain.sidebar)
-export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, 'work-center': ListTodo, projects: FolderKanban, 'project-works': ListTodo, overview: Route, assets: Boxes, work: ListTodo, docs: FileText, requirements: ClipboardList, feedback: MessageSquarePlus, files: FolderOpen, analysis: ScanSearch, cases: FileCheck2, automation: ListChecks, execution: CircleGauge, defects: Bug, proposals: ClipboardList, tasks: ListChecks, changes: GitCompareArrows, capabilities: Bot, policy: Settings2, 'run-center': CircleGauge, agents: Bot, config: Settings2, migration: Route, preferences: Settings2 }
+export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, 'work-center': ListTodo, projects: FolderKanban, 'project-works': ListTodo, overview: Route, assets: Boxes, work: ListTodo, docs: FileText, requirements: ClipboardList, feedback: MessageSquarePlus, files: FolderOpen, analysis: ScanSearch, cases: FileCheck2, automation: ListChecks, execution: CircleGauge, defects: Bug, proposals: ClipboardList, tasks: ListChecks, changes: GitCompareArrows, capabilities: Bot, policy: Settings2, 'run-center': CircleGauge, records: Bot, config: Settings2, migration: Route, preferences: Settings2 }
 export function domainDefinition(id: DomainId): DomainDefinition {
   const aliases: Record<string, DomainId> = { cockpit: 'home', 'work-center': 'works', requirements: 'projects', plan: 'projects', testing: 'projects', delivery: 'projects', config: 'settings' }
   return domains.find(domain => domain.id === (aliases[id] || id)) || domainDefinition('home')
@@ -61,15 +61,19 @@ export function sectionDefinition(section: SectionId): SectionDefinition {
   return domainDefinition('home').sections[0]
 }
 export function needsEnvironment(section: SectionId): boolean { return section === 'analysis' || section === 'cases' || section === 'automation' || section === 'execution' || section === 'defects' }
-export function isWorkspaceWide(section: SectionId): boolean { return ['home', 'work-center', 'projects', 'capabilities', 'policy', 'run-center', 'agents', 'config', 'migration', 'preferences'].includes(section) }
+export function isWorkspaceWide(section: SectionId): boolean { return ['home', 'work-center', 'projects', 'capabilities', 'policy', 'run-center', 'records', 'config', 'migration', 'preferences'].includes(section) }
 export function needsProject(section: SectionId): boolean { return !isWorkspaceWide(section) }
+/** 分区页签的目标页：取该分区第一个可见页，档案页（hidden）不占页签位次。 */
+export function firstGroupSection(group: ProjectGroupId): SectionId | undefined {
+  return domainDefinition('projects').sections.find(item => item.group === group && !item.hidden)?.id
+}
 export function firstSection(domain: DomainId): SectionId {
   const aliases: Record<string, DomainId> = { cockpit: 'home', 'work-center': 'works', requirements: 'projects', plan: 'projects', testing: 'projects', delivery: 'projects', config: 'settings' }
   return domainDefinition(aliases[domain] || domain).sections[0].id
 }
 export interface LegacyPanel { key: string; domain: DomainId; section: SectionId; openEnvironment?: boolean }
 export const legacyPanels: readonly LegacyPanel[] = [
-  { key: 'dev-workbench', domain: 'home', section: 'home' }, { key: 'dev-workbench-cockpit', domain: 'home', section: 'home' }, { key: 'dev-workbench-work-center', domain: 'works', section: 'work-center' }, { key: 'dev-workbench-project-space', domain: 'projects', section: 'projects' }, { key: 'dev-workbench-project', domain: 'projects', section: 'files' }, { key: 'dev-workbench-dev', domain: 'projects', section: 'proposals' }, { key: 'dev-workbench-cases', domain: 'projects', section: 'cases' }, { key: 'dev-workbench-automation', domain: 'projects', section: 'automation' }, { key: 'dev-workbench-execution', domain: 'projects', section: 'execution' }, { key: 'dev-workbench-reports', domain: 'projects', section: 'execution' }, { key: 'dev-workbench-defects', domain: 'projects', section: 'defects' }, { key: 'dev-workbench-changes', domain: 'projects', section: 'changes' }, { key: 'dev-workbench-environments', domain: 'projects', section: 'analysis', openEnvironment: true }, { key: 'dev-workbench-agents', domain: 'runs', section: 'agents' }, { key: 'dev-workbench-config', domain: 'settings', section: 'config' },
+  { key: 'dev-workbench', domain: 'home', section: 'home' }, { key: 'dev-workbench-cockpit', domain: 'home', section: 'home' }, { key: 'dev-workbench-work-center', domain: 'works', section: 'work-center' }, { key: 'dev-workbench-project-space', domain: 'projects', section: 'projects' }, { key: 'dev-workbench-project', domain: 'projects', section: 'files' }, { key: 'dev-workbench-dev', domain: 'projects', section: 'proposals' }, { key: 'dev-workbench-cases', domain: 'projects', section: 'cases' }, { key: 'dev-workbench-automation', domain: 'projects', section: 'automation' }, { key: 'dev-workbench-execution', domain: 'projects', section: 'execution' }, { key: 'dev-workbench-reports', domain: 'projects', section: 'execution' }, { key: 'dev-workbench-defects', domain: 'projects', section: 'defects' }, { key: 'dev-workbench-changes', domain: 'projects', section: 'changes' }, { key: 'dev-workbench-environments', domain: 'projects', section: 'analysis', openEnvironment: true }, { key: 'dev-workbench-agents', domain: 'runs', section: 'records' }, { key: 'dev-workbench-config', domain: 'settings', section: 'config' },
 ]
 /** `main` 槽位按 key 唯一注册：域已占用的 key 不再重复注册，旧深链仍由 legacyTarget 解析。 */
 export const registeredLegacyPanels: readonly LegacyPanel[] = legacyPanels.filter(panel => !domains.some(domain => domain.key === panel.key))
