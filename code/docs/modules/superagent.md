@@ -619,7 +619,10 @@ config()
 
 Workbench 侧栏有五个业务域；SuperAgent 另有「智能任务」入口（panel key 与 Remote namespace 为 `superagent`）。SuperAgent 以项目为上下文，用户切换项目时进入对应主控会话；主控负责建单、规划和汇总，Worker 会话负责执行。
 
-- 从看板打开执行会话时先关闭工作流 tab 并收起右栏，统一使用 `services.openConversation(sessionId)`。回到主控使用 `workflow.orchestratorSessionId`；查看执行会话优先选择运行中节点，否则选择最近可用的执行会话，不以主控会话冒充执行会话。
+- 页面布局（2026-11-23）：主栏是看板 `conversation.view`（view id `superagent-board`，只在主控会话注册），右栏是可折叠的「对话」tab（kind `dev-workbench-superagent-chat`）。进入项目时自动选中看板并打开/展开对话栏；普通会话不出现看板视图、不自动打开对话栏。
+- 看板视图激活时隐藏主栏的会话头与 composer（对话由右栏承载）；折叠右栏后看板占满主栏，可用宿主右栏按钮或看板「回到主控会话」重新展开。
+
+- 从看板打开执行/主控会话统一使用 `services.openConversation(sessionId)`：保持看板在主栏，打开并聚焦右栏「对话」tab、按需展开，不再关闭看板或收起右栏。回到主控使用 `workflow.orchestratorSessionId`；查看执行会话优先选择运行中节点，否则选择最近可用的执行会话，不以主控会话冒充执行会话。
 - 项目级交接通过 `superagent.handoff.openTask(...)` 打开主控并发送来源、目标和验收上下文；未注册时允许降级为专业会话。Workbench 项目工作任务页通过只读 `superagent.project` 列出 Ticket，不建单、不改状态。
 - 项目选择来自当前工作区已登记列表。切换项目更换主控会话与看板上下文，失败显示可重试错误并保留原项目；不得将其他项目的旧响应显示为当前数据。
 - 客户端异步响应按 `projectId` 和请求代次校验；旧项目或旧任务响应必须丢弃。看板采用轮询：页面可见时每 2 秒读取，隐藏时暂停，不声明实时订阅。
