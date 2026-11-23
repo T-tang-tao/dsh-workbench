@@ -180,7 +180,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     {/* 页头两簇：左簇只有标题与说明提示（说明不再内联），右簇只放就地动作。 */}
     <header className="twb-header">
       <div className="twb-header-lead">
-        <div className="twb-header-title"><div className="twb-logo-mark"><Icon size={21} /></div><h1>{activeDomain.label}<Hint text={activeDomain.description} /></h1></div>
+        <div className="twb-header-title"><div className="twb-logo-mark"><Icon size={21} /></div><h1>{activeDomain.label}</h1><Hint text={activeDomain.description} /></div>
       </div>
       <div className="twb-header-actions">
         {showBack && <button aria-label="返回项目总览" onClick={() => navigate('projects')}><ArrowLeft size={14} />返回项目总览</button>}
@@ -198,7 +198,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
       {showSectionTabs && <div className="twb-section-tabs" role="tablist" aria-label="当前项目分区页面">
         {sectionTabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={activeSection === item.id} onClick={() => store.setSection(item.id)}>{item.label}</button>)}
       </div>}
-      {archive && <span className="twb-section-label">{definition.label}<Hint text={definition.description} /></span>}
+      {archive && <div className="twb-section-title"><span className="twb-section-label">{definition.label}</span><Hint text={definition.description} /></div>}
       {contextVisible && <div className="twb-section-meta">
         {showProject && <Projects store={store} state={state} services={agentServices} navigate={navigate} />}
         {needsEnvironment(activeSection) && <label className="twb-environment-select"><span>当前环境</span><select aria-label="当前测试环境" value={state.filters.env} disabled={!state.project || state.loading.includes('start')} onChange={event => store.updateFilters({ env: event.target.value })}>

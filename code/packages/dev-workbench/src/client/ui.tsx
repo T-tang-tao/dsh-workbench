@@ -95,10 +95,12 @@ export function IdListField({ title, values, onChange }: { title: string; values
   return <Field title={title}><input value={text} placeholder="多个编号用逗号或空格分隔" onChange={event => { setText(event.target.value); emit(event.target.value) }} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} /></Field>
 }
 /** 说明提示：标题旁的 `?`，悬停或键盘聚焦才展开；点击钉住，Esc 关闭。
- *  页面/卡片的「这是做什么的」说明走这里，错误、禁用原因、必填与不可逆后果仍直接内联。 */
+ *  页面/卡片的「这是做什么的」说明走这里，错误、禁用原因、必填与不可逆后果仍直接内联。
+ *  没有说明文案时不渲染图标——只有 `?` 没有内容比不放图标更让人困惑。 */
 export function Hint({ text }: { text: string }) {
   const [open, setOpen] = useState(false)
   const popupId = useId()
+  if (!text || !text.trim()) return null
   return <span className="twb-help" onMouseLeave={() => setOpen(false)}>
     <button type="button" className="twb-help-trigger" aria-label={`说明：${text}`} aria-expanded={open} aria-controls={popupId} onClick={() => setOpen(value => !value)} onKeyDown={event => { if (event.key === 'Escape' && open) { event.stopPropagation(); setOpen(false) } }}><CircleHelp size={13} aria-hidden="true" /></button>
     <span id={popupId} className="twb-help-pop" role="tooltip" data-open={open ? 'true' : undefined}>{text}</span>

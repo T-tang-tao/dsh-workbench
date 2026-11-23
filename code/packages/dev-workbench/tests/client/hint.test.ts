@@ -18,6 +18,12 @@ describe('hint contract', () => {
     expect(html).not.toContain('data-open')
   })
 
+  it('renders nothing when there is no explanation to show', () => {
+    // 只有 `?` 没有内容比不放图标更让人困惑：空文案不渲染触发器。
+    expect(renderToStaticMarkup(React.createElement(Hint, { text: '' }))).toBe('')
+    expect(renderToStaticMarkup(React.createElement(Hint, { text: '   ' }))).toBe('')
+  })
+
   it('shows the tooltip on hover or focus and lets cards overflow', () => {
     const css = readFileSync(new URL('../../src/client/styles.css', import.meta.url), 'utf8')
     expect(css).toContain('.twb-help:hover > .twb-help-pop')

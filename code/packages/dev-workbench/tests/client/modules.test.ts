@@ -652,6 +652,8 @@ describe('domain navigation', () => {
       expect(h1(page)).toContain(label)
       // 标题只出现一次：单页域不再渲染第二个同名标签，说明也不再内联到页头。
       expect(page.match(new RegExp(label, 'g'))).toHaveLength(1)
+      // 说明提示挂在 h1 之外：h1 的省略号会裁掉气泡，放进标题里等于点了没内容。
+      expect(h1(page)).not.toContain('twb-help')
       expect(page).toContain('twb-help-trigger')
       expect(page).not.toMatch(/<p[ >]/)
     }
@@ -684,8 +686,9 @@ describe('domain navigation', () => {
     expect(h1(header(html))).toContain('项目空间')
     expect(header(html)).toContain('返回项目总览')
     expect(sectionTabs(html)).toBe('')
-    // 档案页不在页签里，页名与说明落在二级页签条上。
-    expect(html).toMatch(/twb-section-label[^>]*>产品生命线/)
+    // 档案页不在页签里，页名与说明落在二级页签条上；说明提示放在页名外，避免被省略号裁剪。
+    expect(html).toMatch(/twb-section-title[^>]*><span class="twb-section-label">产品生命线<\/span>/)
+    expect(html).toContain('twb-help-trigger')
     expect(html).toContain('aria-label="产品生命线"')
     // 档案页仍带项目上下文，切项目不重置。
     expect(html).toContain('aria-label="当前项目"')

@@ -4,7 +4,7 @@ import type { DefectRow, FunctionalCase, ModuleRow } from '../../shared/api.js'
 import { filterDefects } from '../projections.js'
 import { ModuleSelect } from './ModuleSelect.js'
 import { ContinueWorkButton } from './ContinueWorkButton.js'
-import { DefectStatus, Priority, SEVERITY_LABELS, defectStatusLabel, dialogKeys, distinct, Empty, Field, Filters, Hint, IdListField, Loading, Pagination, Source, useAnchorReveal, useDialogFocus, type ModuleProps } from '../ui.js'
+import { DefectStatus, Priority, SEVERITY_LABELS, defectStatusLabel, dialogKeys, distinct, Empty, Field, Filters, IdListField, Loading, Pagination, Source, useAnchorReveal, useDialogFocus, type ModuleProps } from '../ui.js'
 
 /** 缺陷只能沿状态机前进一步；resolved 是历史兼容值，等价 fixed。 */
 const NEXT_STATUS: Record<string, { value: string; label: string }> = {
@@ -30,7 +30,7 @@ export function Defects({ store, state, onAgent, navigate }: ModuleProps) {
   const modules = state.assets?.modules || []
   const [formOpen, setFormOpen] = useState(false)
   const clearFilters = () => store.setViewFilter('defects', { query: '', module: '', status: '', priority: '' })
-  return <section className="twb-card"><div className="twb-section-head"><div><h2><Bug size={18} />缺陷与回归<Hint text="跟踪缺陷、证据与精确回归。" /></h2></div><div className="twb-inline-actions"><button onClick={() => setFormOpen(true)}><Plus size={15} />登记缺陷</button><button onClick={() => onAgent({ objective: '审查项目未关闭缺陷，整理可复现证据与精确回归用例', expected: ['读取项目已登记缺陷，不虚构缺陷', '补齐期望、实际、证据及回归用例编号', '按明确环境执行回归并保留首次失败证据，基于真实结果更新状态'] })}><Bot size={15} />交给 Agent 梳理回归</button></div></div>
+  return <section className="twb-card"><div className="twb-section-head"><div><h2><Bug size={18} />缺陷与回归</h2></div><div className="twb-inline-actions"><button onClick={() => setFormOpen(true)}><Plus size={15} />登记缺陷</button><button onClick={() => onAgent({ objective: '审查项目未关闭缺陷，整理可复现证据与精确回归用例', expected: ['读取项目已登记缺陷，不虚构缺陷', '补齐期望、实际、证据及回归用例编号', '按明确环境执行回归并保留首次失败证据，基于真实结果更新状态'] })}><Bot size={15} />交给 Agent 梳理回归</button></div></div>
     <Filters filter={filter} onChange={patch => store.setViewFilter('defects', patch)} modules={distinct(items.map(item => item.module))} priorities={distinct(items.map(item => item.severity)).map(value => ({ value, label: SEVERITY_LABELS[value.trim().toLowerCase()] || value }))} statuses={distinct(items.map(item => item.status)).map(value => ({ value, label: defectStatusLabel(value) }))} />
     {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配缺陷' : '当前未读取到缺陷记录'} action={items.length ? <button onClick={clearFilters}>清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><Plus size={15} />登记第一条缺陷</button>}><p>{items.length ? '清空筛选条件查看全部缺陷。' : '若项目已配置缺陷记录，请检查项目缺陷数据配置。没有记录不表示产品没有缺陷。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <DefectItem key={item.id} item={item} collecting={state.loading.includes('collect')} cases={state.assets?.functionalCases || []} store={store} onAgent={onAgent} navigate={navigate} onUpdateStatus={(status, regressionCaseIds) => store.updateDefectStatus(item.id, status, regressionCaseIds)} />)}</div>}
     <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />

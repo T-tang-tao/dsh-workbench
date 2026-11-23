@@ -1578,6 +1578,8 @@
 .twb-section-tabs > button:hover:not(:disabled) { background: var(--twb-soft); color: var(--twb-ink); }
 .twb-section-tabs > button[aria-selected="true"] { background: var(--twb-soft); color: var(--twb-ink); font-weight: 600; }
 .twb-section-label { color: var(--twb-muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 档案页页名与说明提示并排：说明气泡挂在标题外，避免被页名的省略号裁剪。 */
+.twb-section-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .twb-section-meta { display: flex; align-items: flex-end; justify-content: flex-end; gap: var(--twb-space-3); flex: 0 1 auto; min-width: 0; max-width: 62%; color: var(--twb-muted); font-size: 12px; }
 .twb-toast {
   position: fixed;

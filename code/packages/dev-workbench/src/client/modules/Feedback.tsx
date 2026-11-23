@@ -5,7 +5,7 @@ import { errorText, value } from '../api.js'
 import { requirementTask } from '../requirementTasks.js'
 import { matchesModule } from '../projections.js'
 import { ModuleSelect } from './ModuleSelect.js'
-import { Badge, Empty, Field, Filters, Hint, Loading, Pagination, Priority, Source, dialogKeys, distinct, useAnchorReveal, useDialogFocus, type ModuleProps } from '../ui.js'
+import { Badge, Empty, Field, Filters, Loading, Pagination, Priority, Source, dialogKeys, distinct, useAnchorReveal, useDialogFocus, type ModuleProps } from '../ui.js'
 
 const STATUS_OPTIONS = [
   { value: 'open', label: '待处理' },
@@ -49,7 +49,7 @@ export function Feedback({ store, state, onAgent }: ModuleProps) {
   const rows = filtered.slice(offset, offset + 30)
   const [formOpen, setFormOpen] = useState(false)
   return <section className="twb-card">
-    <div className="twb-section-head"><div><h2><MessageSquarePlus size={18} />问题<Hint text="记录问题、痛点与改进建议。" /></h2><p className="twb-muted">共 {items.length} 条问题</p></div>
+    <div className="twb-section-head"><div><h2><MessageSquarePlus size={18} />问题</h2><p className="twb-muted">共 {items.length} 条问题</p></div>
       <div className="twb-inline-actions"><button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录问题</button></div>
     </div>
     <GitHubIssues projectId={state.filters.projectId} store={store} />
