@@ -818,7 +818,7 @@
 .twb-stage{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border:1px solid var(--twb-border);border-radius:999px;background:var(--twb-soft);color:var(--twb-muted);font-size:11px;line-height:1.7}
 .twb-stage-current{border-color:color-mix(in srgb,var(--twb-accent) 45%,var(--twb-border));background:color-mix(in srgb,var(--twb-accent) 10%,var(--twb-panel));color:var(--twb-accent);font-weight:600}
 .twb-stage-done{color:color-mix(in srgb,var(--twb-ink) 70%,var(--twb-muted))}
-.twb-stage-skipped,.twb-stage-unknown{border-style:dashed}
+.twb-stage-unknown{border-style:dashed}
 .twb-stage-note{font-size:10px;color:inherit;opacity:.85}
 
 .twb-stage-gates{padding:0 var(--twb-card-pad-x) 10px;font-size:11px;color:var(--twb-muted)}

@@ -2,10 +2,10 @@ import type { AssetView } from '../shared/api.js'
 import type { SectionId } from './navigation.js'
 import { lifecycleOf } from './projections.js'
 
-/** 主流程阶段：需求起草 → 需求基线 → 方案与开发（可跳过）→ 功能用例 → 执行与验收 → 缺陷闭环。 */
+/** 主流程阶段：需求起草 → 需求基线 → 方案与开发 → 功能用例 → 执行与验收 → 缺陷闭环。 */
 export type StageId = 'requirements' | 'baseline' | 'plan' | 'cases' | 'execution' | 'delivery'
-/** done 已通过；current 当前停在这里；pending 还没轮到；skipped 业务上不需要；unknown 资产快照没有可信来源。 */
-export type StageState = 'done' | 'current' | 'pending' | 'skipped' | 'unknown'
+/** done 已通过；current 当前停在这里；pending 还没轮到；unknown 资产快照没有可信来源。 */
+export type StageState = 'done' | 'current' | 'pending' | 'unknown'
 export interface StageStep { id: StageId; label: string; state: StageState }
 /** 阶段主按钮只跳既有页面，不新增台账、不新增 Host 工具。 */
 export interface StageAction { label: string; page: SectionId; review?: boolean; lifecycle?: string }
@@ -17,9 +17,6 @@ export interface StageProgress {
   action?: StageAction
   steps: readonly StageStep[]
 }
-
-/** 项目级研发模式：required 需要研发改动（缺省）；none 整个项目跳过方案与开发阶段。 */
-export type ProjectDevelopment = 'required' | 'none'
 
 /** pass 门禁全过；fail 有失败项；unknown 快照不可信，不给结论。 */
 export type GateState = 'pass' | 'fail' | 'unknown' | 'uncomputed'
@@ -51,7 +48,7 @@ const STAGES: readonly { id: StageId; label: string }[] = [
  * 用已加载的项目资产快照判断主流程停在哪个阶段。
  * 只读快照，不落状态：执行结果与版本测试计划不在资产快照里，执行之后的阶段一律标 unknown，不臆造通过结论。
  */
-export function stageProgress(assets: AssetView | undefined, development: ProjectDevelopment = 'required'): StageProgress {
+export function stageProgress(assets: AssetView | undefined): StageProgress {
   if (!assets || assets.errors.length) {
     return {
       headline: '数据不可用',
@@ -89,7 +86,8 @@ export function stageProgress(assets: AssetView | undefined, development: Projec
     }
   }
   states.baseline = pending.length ? 'current' : 'done'
-  states.plan = development === 'none' ? 'skipped' : 'unknown'
+  // 开发完成证据不在资产快照里：开发段恒为待确认，不因任何页面开关变成跳过。
+  states.plan = 'unknown'
   // 模块级机检不能证明逐需求人工确认。
   const docs = assets.productDocs
   const usableDocs = docs?.available ? docs : undefined
@@ -167,7 +165,7 @@ export const STAGE_TARGETS: Record<StageId, SectionId> = {
 /** 阶段判定依据：给页面一个可解释的「为什么停在这里」；缺数据一律写待确认，不写 0。 */
 export interface StageSignal { id: StageId; label: string; basis: readonly string[] }
 
-export function stageSignals(assets: AssetView | undefined, development: ProjectDevelopment = 'required'): StageSignal[] {
+export function stageSignals(assets: AssetView | undefined): StageSignal[] {
   if (!assets || assets.errors.length) {
     return STAGES.map(step => ({ id: step.id, label: step.label, basis: ['项目资产快照不可用，无法判定'] }))
   }
@@ -192,12 +190,7 @@ export function stageSignals(assets: AssetView | undefined, development: Project
       return { ...step, basis }
     }
     if (step.id === 'plan') {
-      return {
-        ...step,
-        basis: development === 'none'
-          ? ['项目研发模式为「不需要研发」']
-          : [`需要开发的需求 ${active.length} 条；开发完成与否不在资产快照里`],
-      }
+      return { ...step, basis: [`需要开发的需求 ${active.length} 条；开发完成与否不在资产快照里`] }
     }
     if (step.id === 'cases') {
       return { ...step, basis: [`功能用例 ${functionalCases} 个 · 待评审 ${pendingReviews} 个 · 已实现 ${summary?.implementedCases ?? '待确认'}`] }

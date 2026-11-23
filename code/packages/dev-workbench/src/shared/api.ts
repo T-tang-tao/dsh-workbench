@@ -40,17 +40,13 @@ export interface EnvironmentRow { id: string; address: string; isDefault?: boole
 export interface DesignCase { caseId: string; title: string; module: string; suite: string; priority: string; automation: string; source: string; implemented: boolean }
 export interface ProjectView {
   project: ProjectRow; environments: EnvironmentRow[]; cases: DesignCase[]; defaultEnv: string; defaultSuite: string; defaultLevel: string; defaultReport: string
-  /** 项目级研发模式：required 需要研发改动（缺省），none 整个项目跳过方案与开发阶段。 */
-  development?: 'required' | 'none'
-  /** 项目清单 TEST_PROJECT.yaml 的 SHA256；项目设置写入沿用该版本防并发覆盖。 */
+  /** 项目清单 TEST_PROJECT.yaml 的 SHA256；项目上下文用它标识项目元数据版本。 */
   revision?: string
   /** 项目约定的三份文件检查结果；缺省表示后端还没投影该字段，页面不提示。 */
   conventions?: ProjectConventions
 }
 /** 项目约定齐备性：三份文件分别是项目根 README.md、AGENTS.md 与资产侧产品文档模板。 */
 export interface ProjectConventions { ok: boolean; present: string[]; missing: string[]; checked: string[] }
-/** 项目级设置写入：目前只有研发模式，值为 required / none。 */
-export interface ProjectSettingsWrite { projectId: string; development: 'required' | 'none'; expectedRevision?: string }
 export interface CheckView { status: string; errors: string[]; warnings: string[]; notes: string[]; json: string }
 export interface CollectedItem { nodeid: string; caseId: string; title: string; module: string; file: string; suite: string; priority: string; skipped: boolean; skipReason: string; digest: string }
 export interface CollectionView { items: CollectedItem[]; errors: string[]; collectedAt?: string; cacheHit?: boolean }
@@ -81,8 +77,6 @@ export interface RequirementRow {
   updatedAt?: string
   /** 台账行级乐观锁版本号（写工具的 expectedRevision 就用它）；老台账未回写时为 0。 */
   revision?: number
-  /** 该需求是否需要研发改动：只跟随项目研发模式——development: none 时全部为 none，否则为 module；需求条目自带的值不参与。 */
-  codeImpact?: 'module' | 'none'
 }
 /** 需求变更流水的一条事实记录；评审结论仍以模块 README 的评审表为准。 */
 export interface RequirementChange {
@@ -325,7 +319,6 @@ export interface ProjectContextRequest {
 export interface ProjectContextProject {
   project: ProjectRow
   cases: DesignCase[]
-  development?: 'required' | 'none'
   revision?: string
   conventions?: ProjectConventions
 }

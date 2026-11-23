@@ -56,7 +56,7 @@ function state(): ModuleProps['state'] {
     project: {
       project: { id: 'demo', name: '示例', path: 'C:/demo', projectRoot: 'C:/demo' },
       environments: [], cases: [], defaultEnv: '', defaultSuite: '', defaultLevel: '', defaultReport: 'json',
-      development: 'required', conventions: { ok: true, present: [], missing: [], checked: [] },
+      conventions: { ok: true, present: [], missing: [], checked: [] },
     } as ModuleProps['state']['project'],
     filters: { projectId: 'demo', env: '' } as ModuleProps['state']['filters'],
     assets: assets(), documents: documents(), automation: automation(),

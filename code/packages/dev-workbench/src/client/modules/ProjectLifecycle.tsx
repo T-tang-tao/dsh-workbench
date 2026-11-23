@@ -6,8 +6,8 @@ import { lifecycleOf } from '../projections.js'
 import { gateSummary, stageProgress, stageSignals, STAGE_TARGETS, type StageAction, type StageState } from '../stages.js'
 import { ENTRY_CARDS } from '../entryCards.js'
 
-/** 阶段条里只有「可跳过 / 待确认」需要文字说明，其余靠样式与顺序表达。 */
-const STAGE_STATE_LABELS: Partial<Record<StageState, string>> = { skipped: '可跳过', unknown: '待确认' }
+/** 阶段条里只有「待确认」需要文字说明，其余靠样式与顺序表达。 */
+const STAGE_STATE_LABELS: Partial<Record<StageState, string>> = { unknown: '待确认' }
 
 function Unknown({ title }: { title?: string }) { return <span className="twb-muted" title={title}>暂不可用</span> }
 function metricTone(value: number | null | undefined, tone: Tone): Tone { return value === null || value === undefined ? 'gray' : value > 0 ? tone : 'gray' }
@@ -28,9 +28,8 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
   const requirements = assets?.requirements || []
   const baselines = requirements.filter(row => lifecycleOf(row.status) === 'active').length
   const degraded = !!assets?.errors.length
-  const development = state.project?.development ?? 'required'
-  const stage = stageProgress(assets, development)
-  const signals = stageSignals(assets, development)
+  const stage = stageProgress(assets)
+  const signals = stageSignals(assets)
   const gates = gateSummary(assets)
   const loading = state.loading.includes('assets') || state.loading.includes('project')
   useEffect(() => {
@@ -123,7 +122,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
         <summary>项目信息</summary>
         <code>{project.id}</code>
         <code>{project.path}</code>
-        <p className="twb-muted">环境 {state.project?.environments.length ?? 0} 个 · 研发模式 {development === 'none' ? '不需要研发' : '需要研发'} · 项目约定 {conventions ? (conventions.ok ? '检查通过' : `缺少 ${conventions.missing.length} 项`) : '待确认'}</p>
+        <p className="twb-muted">环境 {state.project?.environments.length ?? 0} 个 · 项目约定 {conventions ? (conventions.ok ? '检查通过' : `缺少 ${conventions.missing.length} 项`) : '待确认'}</p>
       </details>
     </section>
 
@@ -133,7 +132,6 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
           <h2><Compass size={18} />当前阶段</h2>
           <p className="twb-stage-headline">{stage.headline}</p>
           <p className="twb-muted">{stage.detail}</p>
-          {development === 'none' && <p className="twb-muted">本项目在「项目配置 → 研发模式」标记为不需要开发：方案与开发阶段整段跳过。</p>}
         </div>
         {stage.action && <button className="twb-primary" aria-label={`当前阶段下一步：${stage.action.label}`} onClick={() => startStage(stage.action!)}>{stage.action.label}<ArrowRight size={13} /></button>}
       </div>

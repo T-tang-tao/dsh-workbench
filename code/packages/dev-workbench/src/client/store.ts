@@ -427,24 +427,6 @@ export class WorkbenchStore {
     const name = this.state.workspace?.projects.find(project => project.id === projectId)?.name || projectId
     return this.updateWorkspaceConfig({ defaultProjectId: projectId }, projectId ? `已将「${name}」设为默认项目。` : '已取消默认项目。')
   }
-  /** 项目级研发模式：整个项目不需要研发改动时，方案与开发阶段整段跳过。 */
-  async saveProjectSettings(development: 'required' | 'none'): Promise<boolean> {
-    const projectId = this.state.filters.projectId
-    const project = this.state.project
-    if (!projectId) return false
-    // 清单版本是写入的前置条件：没有版本就没有并发保护，拒绝保存而不是覆盖别人的改动。
-    if (!project?.revision) { this.fail('项目清单版本不可用，请先刷新项目再保存研发模式。'); return false }
-    let saved = false
-    await this.action('save-project-settings', () => value(this.api.saveProjectSettings({ projectId, development, expectedRevision: project.revision })), updated => {
-      this.cache.set(`project:${projectId}`, updated)
-      // 研发模式决定资产投影里的 codeImpact：需求列表与阶段卡都要重读。
-      this.invalidateProjectAssets(projectId)
-      this.patch({ project: updated, notice: development === 'none' ? '已标记为不需要开发：方案与开发阶段会整段跳过。' : '已标记为需要开发：需求启用后可并行开发和设计功能用例。' })
-      void this.loadAssets(true)
-      saved = true
-    })
-    return saved
-  }
   private async mutateProjects(operation: (workspace: WorkspaceView) => Promise<WorkspaceView>, selectedId: string | undefined, notice: string, tone: 'success' | 'warning' = 'success'): Promise<boolean> {
     const before = this.state.workspace
     if (!before?.configured || this.state.loading.includes('project-mutation')) return false

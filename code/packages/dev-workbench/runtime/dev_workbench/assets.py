@@ -306,9 +306,6 @@ def asset_view(context) -> dict[str, Any]:
     # untouched because they also feed execution digests and evidence validation.
     automation = {canonical_case_id(text(case.get("case_id"))): {**case, "module": catalog.case_module(case)}
                   for case in catalog.cases if text(case.get("case_id"))}
-    from dev_workbench.project_settings import project_development
-    # 是否开发只看项目研发模式；台账里遗留的 requirement.code_impact 不再读取。
-    project_code_impact = "none" if project_development(context.manifest) == "none" else "module"
     requirements = []
     for requirement in catalog.requirements:
         identity = text(requirement.get("requirement_id"))
@@ -321,7 +318,6 @@ def asset_view(context) -> dict[str, Any]:
             "updatedAt": max((row["date"] for row in requirement_changes), default=""),
             "module": text(requirement.get("module_id")), "risk": text(requirement.get("risk")), "status": text(requirement.get("status")),
             "revision": revision_of(requirement),
-            "codeImpact": project_code_impact,
             "source": text(requirement.get("source")) or requirements_path.relative_to(project).as_posix(),
             "caseIds": [canonical_case_id(value) for value in strings(coverage.get("case_ids"))],
             "acceptanceCriteria": [{"id": text(ac.get("ac_id")), "text": text(ac.get("text")),
