@@ -199,4 +199,12 @@ describe('policy and prompt editors', () => {
     expect(html).toContain('最近 3 个版本')
     expect(html).toMatch(/disabled[^>]*>保存提示词/)
   })
+
+  it('does not show the unsaved bar on the first server snapshot', () => {
+    // 首次拿到快照时草稿是空占位，直接采用服务端版本；否则会误报「有未保存修改」。
+    const html = renderToStaticMarkup(React.createElement(TeamPromptEditor, {
+      state: prompts, loading: false, saving: false, onReload: () => {}, onSave: async () => {},
+    }))
+    expect(html).not.toContain('有未保存修改')
+  })
 })

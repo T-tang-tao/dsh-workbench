@@ -78,6 +78,8 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
 
   useEffect(() => { loadTeam(); loadPrompts() }, [loadTeam, loadPrompts])
   useEffect(() => { loadPolicy(projectId) }, [loadPolicy, projectId])
+  // 项目上下文计数来自资产快照：进入本页且没有快照时读取一次（store 已有值时不重复读）。
+  useEffect(() => { if (!state.assets) void store.loadAssets() }, [store, state.assets])
   useEffect(() => () => { teamGeneration.current++; policyGeneration.current++ }, [])
 
   const savePolicy = useCallback(async (patch: Partial<ProjectPolicy>, expectedRevision: number) => {

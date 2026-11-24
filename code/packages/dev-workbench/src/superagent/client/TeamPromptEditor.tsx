@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import type { PromptSections, PromptStateView, SavePromptsInput } from '../shared/api.ts'
 import {
   PROMPT_SECTION_MAX, PROMPT_SOURCE_LABEL, promptHistoryRows, promptLengthError, promptSavePlan, promptSectionRows,
@@ -27,9 +27,16 @@ const EMPTY: PromptSections = { communication: '', ticketScope: '', delivery: ''
 export function TeamPromptEditor({ state, loading, error, saving, saveError, onReload, onSave }: TeamPromptEditorProps) {
   const [draft, setDraft] = useState<PromptSections>(() => ({ ...(state?.current.sections ?? EMPTY) }))
   const [discarded, setDiscarded] = useState(0)
+  // 首次拿到服务端快照时直接采用它：此时草稿还是空占位，不能算「用户未保存修改」。
+  const hydrated = useRef(false)
 
   useEffect(() => {
     if (!state) return
+    if (!hydrated.current) {
+      hydrated.current = true
+      setDraft({ ...state.current.sections })
+      return
+    }
     setDraft(current => {
       const { dirty } = promptSavePlan(current, state)
       return dirty ? current : { ...state.current.sections }
