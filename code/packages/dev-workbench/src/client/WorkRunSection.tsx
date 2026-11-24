@@ -43,7 +43,7 @@ export function redactLogText(text: string): string {
     .replace(/\beyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\b/g, '[REDACTED_JWT]')
 }
 
-export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work }) {
+export function WorkRunSection({ api, work, readOnly = false }: { api: WorkbenchRemote; work: Work; readOnly?: boolean }) {
   const [runs, setRuns] = useState<Run[]>(work.runs ?? [])
   const hasSnapshot = useRef(work.runs !== undefined)
   const [logViews, setLogViews] = useState<Record<string, LogView>>({})
@@ -94,7 +94,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
     setActionErrors(current => ({ ...current, [run.runId]: '' }))
     try {
       const latestWork = await value(api.getWork(work.workId))
-      if (!latestWork) throw new Error('Work 不存在，无法确认上下文')
+      if (!latestWork) throw new Error('工作任务不存在，无法确认上下文')
       const updated = await value(api.confirmWorkRunContext({
         workId: work.workId, runId: run.runId, contextId: manifest.contextId,
         expectedWorkRevision: latestWork.revision, expectedRevision: run.revision,
@@ -153,9 +153,9 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
     } finally { setLogLoadingRunId('') }
   }
 
-  return <section className="twb-work-runs" aria-label="Work 执行历史">
+  return <section className="twb-work-runs" aria-label="任务执行历史">
     <div className="twb-work-runs-heading">
-      <div><h3>执行历史</h3><p>每次尝试独立留档；执行器完成不等于 Step 已验收。</p></div>
+      <div><h3>执行历史</h3><p>每次执行单独记录结果与证据；执行成功不等于步骤已验收。</p></div>
       <div className="twb-work-runs-toolbar">
         <label>按步骤筛选
           <select aria-label="按步骤筛选执行记录" value={selectedStepId} onChange={event => setSelectedStepId(event.target.value)}>
@@ -169,7 +169,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
     {loadError && <div className="twb-alert" role="status"><strong>执行历史刷新失败</strong><span>{loadError}</span><button type="button" onClick={() => void loadRuns(true)}>重试</button></div>}
     {loading ? <Loading label="正在读取执行历史…" /> : !visibleRuns.length
       ? loadError && !hasSnapshot.current ? null
-        : <Empty title={selectedStepId ? '此步骤暂无执行记录' : '尚无执行记录'}><p>{selectedStepId ? '清除步骤筛选以查看 Work 的其他执行记录。' : 'Agent 或测试引擎启动后，每次执行尝试都会出现在这里。'}</p></Empty>
+        : <Empty title={selectedStepId ? '此步骤暂无执行记录' : '尚无执行记录'}><p>{selectedStepId ? '清除步骤筛选以查看该工作任务的其他执行记录。' : 'Agent 或测试引擎启动后，每次执行尝试都会出现在这里。'}</p></Empty>
       : <ol className="twb-work-run-list">
         {visibleRuns.map(run => {
           const expanded = expandedRunIds.includes(run.runId)
@@ -184,7 +184,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
             <button type="button" className="twb-work-run-summary" aria-expanded={expanded} onClick={() => toggleExpanded(run.runId)}>
               <span className="twb-work-run-chevron">{expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</span>
               <span className="twb-work-run-main">
-                <strong>{step ? step.title : 'Work 级执行'} · 第 {run.attempt} 次尝试</strong>
+                <strong>{step ? step.title : '任务级执行'} · 第 {run.attempt} 次尝试</strong>
                 <small>{executorLabels[run.executorType]} · {formatTime(run.startedAt || run.createdAt)}{run.endedAt ? ` — ${formatTime(run.endedAt)}` : ''}</small>
               </span>
               <Badge tone={statusTones[run.status]}>{statusLabels[run.status]}</Badge>
@@ -193,7 +193,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
             {expanded && <div className="twb-work-run-detail">
               <div className="twb-work-run-actions">
                 {canRefresh && <button type="button" disabled={!!busyRunId} onClick={() => void refreshRun(run)}><RefreshCw size={13} className={busy ? 'twb-spin' : ''} />{busy ? '处理中…' : '同步执行状态'}</button>}
-                {canCancel && <button type="button" className="twb-danger" disabled={!!busyRunId} onClick={() => { setCancelTarget(run); setCancelReason('用户从 Work 执行详情发起取消'); setCancelError('') }}><XCircle size={13} />取消执行</button>}
+                {canCancel && !readOnly && <button type="button" className="twb-danger" disabled={!!busyRunId} onClick={() => { setCancelTarget(run); setCancelReason('用户从 Work 执行详情发起取消'); setCancelError('') }}><XCircle size={13} />取消执行</button>}
                 <Badge tone={run.archiveComplete ? 'green' : 'amber'}>归档{run.archiveComplete ? '完整' : '未完整'}</Badge>
                 {run.effectivePass !== undefined && <Badge tone={run.effectivePass ? 'green' : 'red'}>有效测试{run.effectivePass ? '通过' : '未通过'}</Badge>}
               </div>
@@ -203,7 +203,7 @@ export function WorkRunSection({ api, work }: { api: WorkbenchRemote; work: Work
               <dl className="twb-work-run-meta">
                 <div><dt>Run ID</dt><dd><code>{run.runId}</code></dd></div>
                 {run.stepId && <div><dt>Step ID</dt><dd><code>{run.stepId}</code></dd></div>}
-                {run.ticketId && <div><dt>Ticket</dt><dd><code>{run.ticketId}</code></dd></div>}
+                {run.ticketId && <div><dt>任务单</dt><dd><code>{run.ticketId}</code></dd></div>}
                 {run.assignmentId && <div><dt>Assignment</dt><dd><code>{run.assignmentId}</code></dd></div>}
                 {run.sessionId && <div><dt>Session</dt><dd><code>{run.sessionId}</code></dd></div>}
                 {run.taskId && <div><dt>TaskManager Task</dt><dd><code>{run.taskId}</code></dd></div>}

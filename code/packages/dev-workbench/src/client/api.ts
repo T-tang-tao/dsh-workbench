@@ -1,6 +1,6 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.js'
-import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, AgentRunStartRequest, TestRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.js'
+import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, AgentRunStartRequest, TestRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionRequest, Work, WorkArchiveRequest, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkDeleteRequest, WorkDeleteResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRestoreRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
 import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
@@ -8,8 +8,9 @@ import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumen
 import type { LedgerWriteResult, ProjectContextRequest, ProjectContextView } from '../shared/api.js'
 import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowApproval, FeedbackWorkflowOptions, FeedbackWorkflowView, IssuesSettingsWrite, IssuesSyncView } from '../shared/api.js'
 import type {} from '../shared/errors.js'
-import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectSettingsWrite, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, CockpitView } from '../shared/api.js'
+import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, CockpitView } from '../shared/api.js'
 import type { RequirementVersionGetRequest, RequirementVersionGetResult, RequirementVersionListRequest, RequirementVersionListResult, RequirementVersionCreateDraftRequest, RequirementVersionCreateDraftResult, RequirementVersionCompareRequest, RequirementVersionCompareResult, RequirementVersionRestoreAsDraftRequest, RequirementVersionRestoreAsDraftResult, RequirementVersionApproveRequest, RequirementVersionApproveResult, RequirementVersionActivationPreflightRequest, RequirementVersionActivationPreflightResult, RequirementVersionActivateRequest, RequirementVersionActivateResult } from '../shared/api.js'
+import type { GenerateUiHandoffRequest, ListUiDesignDraftsRequest, ReadUiDesignFileRequest, ReadUiDesignFileResult, RecordUiImpactRequest, RecordUiQaRequest, CreateUiVisualEditRequest, RegisterUiDesignVersionRequest, UiDesignAssetSummary, UiDesignCapabilities, UiDesignDraft, UiDesignVersionSummary, UiDesignVersionView, UiHandoffResult, UiImpactArtifactView, UiQaReportView, UiRegisterResult, UiVisualEditView } from '../shared/api.js'
 
 /** Structural face checked against the generated Remote namespace at the composition boundary. */
 export interface WorkbenchRemote {
@@ -18,6 +19,9 @@ export interface WorkbenchRemote {
   listWorks(request: WorkListRequest): Promise<RemoteResult<Work[]>>
   updateWork(request: WorkUpdateRequest): Promise<RemoteResult<Work>>
   transitionWork(request: WorkTransitionRequest): Promise<RemoteResult<Work>>
+  archiveWork(request: WorkArchiveRequest): Promise<RemoteResult<Work>>
+  restoreWork(request: WorkRestoreRequest): Promise<RemoteResult<Work>>
+  deleteWork(request: WorkDeleteRequest): Promise<RemoteResult<WorkDeleteResult>>
   linkWorkProject(request: WorkProjectLinkCreateRequest): Promise<RemoteResult<Work>>
   unlinkWorkProject(request: WorkProjectUnlinkRequest): Promise<RemoteResult<Work>>
   listProjectWorks(request: ProjectWorksListRequest): Promise<RemoteResult<Work[]>>
@@ -31,6 +35,17 @@ export interface WorkbenchRemote {
   refreshWorkAgentRun(workId: string, runId: string): Promise<RemoteResult<Run>>
   listWorkArtifacts(workId: string, stepId?: string, runId?: string): Promise<RemoteResult<Artifact[]>>
   getWorkArtifact(workId: string, artifactId: string): Promise<RemoteResult<Artifact | null>>
+  recordUiImpact(request: RecordUiImpactRequest): Promise<RemoteResult<UiImpactArtifactView>>
+  listUiDesignVersions(workId: string): Promise<RemoteResult<UiDesignVersionSummary[]>>
+  listUiDesignDrafts(request: ListUiDesignDraftsRequest): Promise<RemoteResult<UiDesignDraft[]>>
+  registerUiDesignVersion(request: RegisterUiDesignVersionRequest): Promise<RemoteResult<UiRegisterResult>>
+  getUiDesignVersion(workId: string, designId: string, version: number): Promise<RemoteResult<UiDesignVersionView>>
+  readUiDesignFile(request: ReadUiDesignFileRequest): Promise<RemoteResult<ReadUiDesignFileResult>>
+  generateUiHandoff(request: GenerateUiHandoffRequest): Promise<RemoteResult<UiHandoffResult>>
+  getUiDesignCapabilities(): Promise<RemoteResult<UiDesignCapabilities>>
+  listProjectUiDesignAssets(projectId: string): Promise<RemoteResult<UiDesignAssetSummary[]>>
+  recordUiQa(request: RecordUiQaRequest): Promise<RemoteResult<UiQaReportView>>
+  createUiVisualEdit(request: CreateUiVisualEditRequest): Promise<RemoteResult<UiVisualEditView>>
   createWorkArtifact(request: ArtifactCreateRequest): Promise<RemoteResult<Artifact>>
   appendWorkArtifactVersion(request: ArtifactVersionAppendRequest): Promise<RemoteResult<Artifact>>
   submitWorkArtifact(request: ArtifactSubmitRequest): Promise<RemoteResult<ArtifactDecision>>
@@ -82,7 +97,6 @@ export interface WorkbenchRemote {
   updateWorkspaceConfig(request: WorkspaceConfigWrite): Promise<RemoteResult<WorkspaceView>>
   projectContext(request: ProjectContextRequest): Promise<RemoteResult<ProjectContextView>>
   project(projectId: string): Promise<RemoteResult<ProjectView>>
-  saveProjectSettings(request: ProjectSettingsWrite): Promise<RemoteResult<ProjectView>>
   assets(projectId: string): Promise<RemoteResult<AssetView>>
   requirementVersionGet(request: RequirementVersionGetRequest): Promise<RemoteResult<RequirementVersionGetResult>>
   requirementVersionList(request: RequirementVersionListRequest): Promise<RemoteResult<RequirementVersionListResult>>

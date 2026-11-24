@@ -78,7 +78,7 @@ export function RequirementForm({ state, onAgent, onClose, initial }: Pick<Modul
       </Field>
       {draft.moduleIsNew && <Field title="新模块名称"><input aria-label="新模块名称" autoFocus value={newModule} placeholder="中文业务名，例如：结算对账 或 项目管理/结算对账" onChange={event => setNewModule(event.target.value)} /></Field>}
       <Field title="一句话意图（必填，至少 10 字）">
-        <textarea aria-label="一句话意图" rows={3} maxLength={2000} value={draft.intent} placeholder={draft.mode === 'refine' ? '现状是什么、要改成什么、怎么算做对了' : '谁，在什么条件下，要做什么，怎么算做对了'} onChange={event => { const intent = event.target.value; setDraft(current => ({ ...current, intent })) }} /><small className="twb-muted" role="status">{draft.intent.length}/2000</small>
+        <textarea aria-label="一句话意图" rows={3} maxLength={2000} value={draft.intent} placeholder={draft.mode === 'refine' ? '现状是什么、要改成什么、怎么算做对了' : '谁，在什么条件下，要做什么，怎么算做对了'} onChange={event => { const intent = event.target.value; setDraft(current => ({ ...current, intent })) }} /><small className="twb-muted" role="status">{draft.intent.length}/2000{!intentReady ? ` · 还差 ${Math.max(0, REQUIREMENT_INTENT_MIN - draft.intent.trim().length)} 字` : ''}</small>
       </Field>
       <div className="twb-form-grid">
         <Field title="风险级别"><select aria-label="风险级别" value={draft.risk} onChange={event => setDraft(current => ({ ...current, risk: event.target.value }))}><option value="high">高</option><option value="medium">中</option><option value="low">低</option></select></Field>
@@ -87,6 +87,6 @@ export function RequirementForm({ state, onAgent, onClose, initial }: Pick<Modul
       {!!duplicates.length && <div className="twb-req-duplicate" role="status"><strong>可能重复</strong>{duplicates.map(row => <p key={row.id}><code>{row.id}</code> {row.title}</p>)}<small>先确认是否需要合并；确需新建时也请在意图里说明区别。</small></div>}
       <details className="twb-req-preview"><summary>查看任务说明</summary><p className="twb-muted">提交后可在任务对话框中修改并发送；下面是本次要发送的目标与期望。</p><p className="twb-preserve">{buildTask().objective}</p>{!!buildTask().expected?.length && <ul>{buildTask().expected?.map((line, index) => <li key={index}>{line}</li>)}</ul>}</details>
     </div>
-    <div className="twb-project-actions"><button onClick={onClose}>返回</button><button className="twb-primary" disabled={!ready} onClick={submit}>{draft.mode === 'refine' ? '交给需求 Agent 修订' : '交给需求 Agent'}</button></div>
+    <div className="twb-project-actions"><button onClick={onClose}>返回</button><button className="twb-primary" disabled={!ready} title={!ready ? (!intentReady ? `一句话意图至少 ${REQUIREMENT_INTENT_MIN} 个字，当前 ${draft.intent.trim().length} 个` : '先填写新模块名称') : undefined} onClick={submit}>{draft.mode === 'refine' ? '交给需求 Agent 修订' : '交给需求 Agent'}</button></div>
   </div></div>
 }

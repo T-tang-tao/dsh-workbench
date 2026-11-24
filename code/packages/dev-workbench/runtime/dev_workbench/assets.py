@@ -306,9 +306,6 @@ def asset_view(context) -> dict[str, Any]:
     # untouched because they also feed execution digests and evidence validation.
     automation = {canonical_case_id(text(case.get("case_id"))): {**case, "module": catalog.case_module(case)}
                   for case in catalog.cases if text(case.get("case_id"))}
-    from dev_workbench.project_settings import project_development
-    # 是否开发只看项目研发模式；台账里遗留的 requirement.code_impact 不再读取。
-    project_code_impact = "none" if project_development(context.manifest) == "none" else "module"
     requirements = []
     for requirement in catalog.requirements:
         identity = text(requirement.get("requirement_id"))
@@ -321,7 +318,6 @@ def asset_view(context) -> dict[str, Any]:
             "updatedAt": max((row["date"] for row in requirement_changes), default=""),
             "module": text(requirement.get("module_id")), "risk": text(requirement.get("risk")), "status": text(requirement.get("status")),
             "revision": revision_of(requirement),
-            "codeImpact": project_code_impact,
             "source": text(requirement.get("source")) or requirements_path.relative_to(project).as_posix(),
             "caseIds": [canonical_case_id(value) for value in strings(coverage.get("case_ids"))],
             "acceptanceCriteria": [{"id": text(ac.get("ac_id")), "text": text(ac.get("text")),
@@ -356,6 +352,13 @@ def asset_view(context) -> dict[str, Any]:
                 errors.append(f"功能用例 {row['caseId']} 引用缺失需求 {identity}")
     for requirement in requirements:
         requirement["caseIds"] = list(dict.fromkeys(requirement["caseIds"] + [row["caseId"] for row in functional if requirement["id"] in row["requirementIds"]] + [row["caseId"] for row in new_cases if requirement["id"] in row["requirementIds"]]))
+    orphan_cases = [row for row in functional if not strings(row.get("requirementIds"))]
+    if orphan_cases:
+        samples = "、".join(row["caseId"] for row in orphan_cases[:5])
+        warnings.append(
+            f"CASE_WITHOUT_REQUIREMENT：{len(orphan_cases)} 条功能用例未关联需求（{samples}{' 等' if len(orphan_cases) > 5 else ''}）；"
+            "这些用例通过后也不能计入需求覆盖"
+        )
     plan_view = impact_view(context)
     requirement_modules = {row["id"]: row["module"] for row in requirements}
     defects = []
@@ -394,10 +397,13 @@ def asset_view(context) -> dict[str, Any]:
             modules.setdefault(identity, identity)
     module_rows = []
     for identity, name in modules.items():
-        included = [row for row in requirements if row["module"] == identity and matrix.get(row["id"], {}).get("included", True)]
+        module_requirements = [row for row in requirements if row["module"] == identity]
+        included = [row for row in module_requirements if matrix.get(row["id"], {}).get("included", True)]
+        draft_requirements = sum(1 for row in module_requirements if text(row.get("status")) != "active")
         bindings = [row for row in automation.values() if text(row.get("module")) == identity]
         additions = [row for row in new_cases if row["module"] == identity and row["caseId"] not in automation]
-        module_rows.append({"id": identity, "name": name or identity, "declared": identity in declared_ids, "requirements": len(included),
+        module_rows.append({"id": identity, "name": name or identity, "declared": identity in declared_ids,
+                            "requirements": len(included), "requirementsTotal": len(module_requirements), "draftRequirements": draft_requirements,
                             "coveredRequirements": sum(_requirement_covered(row) for row in included),
                             "functionalCases": sum(row["module"] == identity for row in functional), "automationCases": len(bindings) + len(additions),
                             "implementedCases": sum(implemented(row, project) for row in bindings) + (len(additions) if not automatic["errors"] else 0)})

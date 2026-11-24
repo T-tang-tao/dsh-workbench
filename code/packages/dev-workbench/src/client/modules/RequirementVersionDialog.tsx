@@ -27,6 +27,8 @@ export interface RequirementVersionDialogViewProps {
   actionError?: string
   busy?: boolean
   onClose?: () => void
+  /** 历史需求没有版本依据时，从死路给出下一步：打开「完善此需求」生成可评审版本。 */
+  onRefine?: () => void
   onApprove?: (approval: RequirementVersionApprovalDraft) => Promise<void> | void
   /** 评审并启用：内部串人工审批 → 预检 → activate，成功后刷新版本与资产。 */
   onApproveAndActivate?: (approval: RequirementVersionApprovalDraft) => Promise<void> | void
@@ -167,7 +169,7 @@ export function RequirementVersionDialogView(props: RequirementVersionDialogView
       {listError && <div className="twb-alert" role="alert"><strong>{props.list?.errorCode || '版本记录读取失败'}</strong><p>{props.list?.errorMessage || '服务端未返回业务错误消息。'}</p></div>}
       {(props.actionError || localError) && <div className="twb-alert" role="alert"><strong>操作未完成</strong><p>{props.actionError || localError}</p></div>}
 
-      {!props.loading && !listError && props.list?.legacyUnversioned && !versions.length && <div className="twb-alert" role="status"><strong>历史需求 · 版本未确认</strong><p>该需求没有可核对的不可变版本依据。不得据此反推或伪造历史版本；需先补齐迁移依据。</p></div>}
+      {!props.loading && !listError && props.list?.legacyUnversioned && !versions.length && <div className="twb-alert" role="status"><strong>历史需求 · 版本未确认</strong><p>该需求没有可核对的不可变版本依据。不得据此反推或伪造历史版本；需先补齐迁移依据。</p>{props.onRefine && <button className="twb-primary" onClick={() => props.onRefine?.()}>完善此需求（生成可评审版本）</button>}</div>}
 
       {!!versions.length && <section className="twb-req-version-list" aria-label={`需求版本列表 ${props.requirementId}`}>
         {versions.map(version => {
@@ -215,11 +217,12 @@ export function RequirementVersionDialogView(props: RequirementVersionDialogView
   </div>
 }
 
-export function RequirementVersionDialog({ store, projectId, requirement, onClose }: {
+export function RequirementVersionDialog({ store, projectId, requirement, onClose, onRefine }: {
   store: WorkbenchStore
   projectId: string
   requirement: RequirementRow
   onClose: () => void
+  onRefine?: () => void
 }) {
   const [list, setList] = useState<RequirementVersionListResult>()
   const [preflight, setPreflight] = useState<RequirementVersionActivationPreflightResult>()
@@ -305,6 +308,7 @@ export function RequirementVersionDialog({ store, projectId, requirement, onClos
   return <RequirementVersionDialogView
     requirementId={requirement.id}
     requirementTitle={requirement.title}
+    onRefine={onRefine}
     list={list}
     loading={loading}
     preflight={preflight}

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Bot, ChevronRight, FileText, RefreshCw } from 'lucide-react'
 import { Markdown } from '../markdown.js'
 import { productDocsView } from '../store.js'
-import { Empty, Loading, type ModuleProps } from '../ui.js'
+import { Empty, Hint, Loading, type ModuleProps } from '../ui.js'
 import type { AgentContext } from '../agent.js'
 import type { ProductDocsModule, ProductDocsState, ProductDocsView, RequirementRow } from '../../shared/api.js'
 
@@ -86,10 +86,12 @@ export function firstProductDocHandoff(requirements: readonly RequirementRow[]):
 export function documentDisplayTitle(title: string, path: string): string {
   const parts = path.split('/')
   const stem = (parts[parts.length - 1] || '').replace(/\.[^.]+$/, '')
-  const name = (title || '').trim() || stem
-  if (name !== stem) return name
   // 新规范的模块目录不带序号前缀；旧项目仍是 01-需求管理，显示名按人读名去掉前缀。
   const folder = (parts[parts.length - 2] || '').trim().replace(/^\d+\s*[-_.、]\s*/, '')
+  const name = (title || '').trim() || stem
+  // 模块 README 是需求正文与评审表，标题常与模块同名；不标注会和产品文档混淆。
+  if (stem.toLowerCase() === 'readme' && folder && name === folder) return `${name} · 需求正文`
+  if (name !== stem) return name
   return folder && folder !== name ? `${name}（${folder}）` : name
 }
 
@@ -174,13 +176,18 @@ export function ProductDocs({ store, state, onAgent }: ModuleProps) {
   const statusWarning = (() => {
     if (!view) return <p className="twb-muted twb-product-doc-pending">产品文档状态待确认：当前资产快照还没有产品文档状态；已有文档照常可在下方浏览。</p>
     if (!view.available) return <div className="twb-product-doc-pending"><p className="twb-muted">本次快照没有算出产品文档状态，先按待确认处理。</p>{view.errors.map((message, index) => <p className="twb-muted" key={index}>{message}</p>)}</div>
+    const unknown = view.modules.flatMap(module => (module.unknownRequirements || []).map(id => ({ module: module.name || module.moduleId, id })))
+    if (unknown.length > 0) {
+      const samples = unknown.slice(0, 8).map(item => `${item.module} ${item.id}`).join('、')
+      return <p className="twb-muted twb-product-doc-pending">有 {unknown.length} 条草稿需求未纳入产品文档基线（草稿不计入覆盖）：{samples}{unknown.length > 8 ? ' 等' : ''}。</p>
+    }
     return null
   })()
 
   return <>
     {statusWarning}
 
-    <section className="twb-card"><div className="twb-section-head"><div><h2><FileText size={18} />产品文档</h2><p className="twb-muted">浏览项目产品文档与模块说明。</p></div><div className="twb-flags">{pristine && <button className="twb-primary" onClick={() => onAgent(firstProductDocHandoff(requirements))}>按模板写第一份产品文档</button>}<button disabled={state.loading.includes('documents')} onClick={() => { void store.loadDocuments(true) }}><RefreshCw size={14} />刷新文档</button><button disabled={!documents.length} onClick={() => onAgent({ preset: 'requirement-engineer', productDoc: true, objective: '梳理项目产品文档与模块 README，指出与当前需求列表不一致或缺失的部分', sources: documents.slice(0, 30).map(item => item.path), expected: ['读取真实文档内容，按模块列出结构、术语与既有约束', '对照需求与功能用例，指出文档缺口、过期表述与冲突', '给出补充或修订建议；未经确认不要修改文档'] })}><Bot size={15} />交给 Agent 梳理文档</button></div></div>
+    <section className="twb-card"><div className="twb-section-head"><div><h2><FileText size={18} />产品文档<Hint text="浏览项目产品文档与模块说明。" /></h2></div><div className="twb-flags">{pristine && <button className="twb-primary" onClick={() => onAgent(firstProductDocHandoff(requirements))}>按模板写第一份产品文档</button>}<button disabled={state.loading.includes('documents')} onClick={() => { void store.loadDocuments(true) }}><RefreshCw size={14} />刷新文档</button><button disabled={!documents.length} onClick={() => onAgent({ preset: 'requirement-engineer', productDoc: true, objective: '梳理项目产品文档与模块 README，指出与当前需求列表不一致或缺失的部分', sources: documents.slice(0, 30).map(item => item.path), expected: ['读取真实文档内容，按模块列出结构、术语与既有约束', '对照需求与功能用例，指出文档缺口、过期表述与冲突', '给出补充或修订建议；未经确认不要修改文档'] })}><Bot size={15} />交给 Agent 梳理文档</button></div></div>
       {!state.documents && state.loading.includes('documents') ? <Loading label="正在读取项目文档…" /> : !documents.length ? <Empty title="当前未找到产品文档"><p>{state.documents?.warnings.join('；') || '项目内暂未发现可浏览的 Markdown 文档。'}</p><div className="twb-empty-actions"><button className="twb-primary" onClick={() => onAgent(firstProductDocHandoff(requirements))}>按模板写第一份产品文档</button></div></Empty> : <div className="twb-doc-layout twb-doc-split">
         <aside className="twb-doc-tree"><label className="twb-search"><input aria-label="搜索文档" value={query} placeholder="搜索标题或路径" onChange={event => setQuery(event.target.value)} /></label>
           {groups.map(root => <div className="twb-doc-group" key={root.key}><button type="button" className="twb-doc-branch" aria-expanded={isDocOpen(root.key)} onClick={() => toggleDoc(root.key)}><ChevronRight size={13} className={isDocOpen(root.key) ? 'twb-doc-chevron twb-doc-chevron-open' : 'twb-doc-chevron'} /><span>{root.name}</span><small>{root.docs.length + root.children.reduce((count, child) => count + child.docs.length, 0)}</small></button>{isDocOpen(root.key) && <>{!!root.docs.length && <ul>{root.docs.map(renderDoc)}</ul>}{root.children.map(child => { const childKey = `${root.key}/${child.key}`; return <div className="twb-doc-subgroup" key={childKey}><button type="button" className="twb-doc-branch twb-doc-branch-sub" aria-expanded={isDocOpen(childKey)} onClick={() => toggleDoc(childKey)}><ChevronRight size={13} className={isDocOpen(childKey) ? 'twb-doc-chevron twb-doc-chevron-open' : 'twb-doc-chevron'} /><span>{child.name}</span><small>{child.docs.length}</small></button>{isDocOpen(childKey) && <ul>{child.docs.map(renderDoc)}</ul>}</div>})}</>}</div>)}

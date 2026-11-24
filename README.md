@@ -14,7 +14,7 @@
 flowchart TB
     subgraph UI["浏览器 · DSH Web"]
         C1["Workbench 页面<br/>驾驶舱 / 需求 / 方案 / 测试 / 交付"]
-        C2["工作中心<br/>Work 列表与详情"]
+        C2["工作任务<br/>Work 列表与详情"]
         C3["智能任务<br/>看板 / Run Center"]
     end
     subgraph HOST["Cordis Host（lib/host.js）"]
@@ -65,12 +65,11 @@ flowchart TD
     F -- 是 --> G["缺陷管理<br/>修复后重跑回归"]
     G --> E
     F -- 否 --> H["S6 缺陷闭环完成<br/>可以交付"]
-    C -.->|"项目研发模式为 none"| E
 ```
 
-项目研发模式为「不需要开发」时，需求交付链跳过方案与开发，不影响用例设计。执行结果与版本计划不在驾驶舱项目资产快照里，执行与验收阶段没有有效证据时显示待确认。
+方案与开发、功能用例是并行分支，写不写代码都不阻塞用例设计。执行结果与版本计划不在驾驶舱项目资产快照里，执行与验收阶段没有有效证据时显示待确认。
 
-跨项目或独立目标从「工作中心」创建为统一 Work，可不关联 Project，也可关联一个或多个 Project；Work 详情跟踪 Plan、Step、Run、Artifact 与验收。Work 状态独立于 SuperAgent Ticket、Session、Workbench Task 和测试 Run；Work 完成不自动改变需求、缺陷或项目阶段。
+跨项目或独立目标从「工作任务」创建为统一 Work，可不关联 Project，也可关联一个或多个 Project；Work 详情跟踪 Plan、Step、Run、Artifact 与验收。Work 状态独立于 SuperAgent Ticket、Session、Workbench Task 和测试 Run；Work 完成不自动改变需求、缺陷或项目阶段。
 
 ### Work 执行闭环
 
@@ -146,14 +145,14 @@ flowchart LR
 
 ## 能做什么
 
-- **工作驾驶舱**：查看跨项目风险、待办和 Agent 执行概况，并下钻到项目生命线、共同资产与工作任务。
-- **工作中心**：创建与管理统一 Work；Work 可无项目启动或关联多个项目，按版本化 Plan/Step 组织执行，以 Run、Artifact、Decision 留下来源、证据与验收。它与 SuperAgent Ticket、Workbench Task 和 Python 测试 Run 各自保持独立状态。
-- **需求**：需求列表、产品文档、项目资料、Issues。需求先写草稿，人工评审后才进基线。
+- **工作首页**：查看跨项目风险、待办和 Agent 执行概况，并下钻到项目生命线、共同资产与工作任务。
+- **工作任务**：创建与管理统一 Work；Work 可无项目启动或关联多个项目，按版本化 Plan/Step 组织执行，以 Run、Artifact、Decision 留下来源、证据与验收。它与 SuperAgent Ticket、Workbench Task 和 Python 测试 Run 各自保持独立状态。
+- **需求**：需求、产品文档、项目资料、问题。需求先写草稿，人工评审后才进基线。
 - **方案**：技术方案、开发任务。
-- **测试**：测试用例、测试分析、接口与场景、测试执行、缺陷管理。
+- **测试**：测试用例、测试分析、接口与场景、测试执行、缺陷。
 - **交付**：代码变更与评审。
 - **智能任务**：SuperAgent 主控与 Worker 编排，具有独立审核和授权门禁、执行隔离、运行诊断；它读取项目能力目录与上下文，不接管 Work 或 Workbench 资产的真相源。
-- **项目配置 / Agent 执行记录**：页头入口，管理项目与 Python 解释器，查看 Agent 执行的任务。
+- **工作台配置 · 项目配置 / Agent 中心 · 执行记录**：设置项目数据与 Python 解释器，查看 Agent 执行记录。
 
 执行结果采用分层结论：Work/任务状态、运行证据完整性、测试质量结论分别判定；测试只有在有效归档和质量检查通过时才能作为通过证据。
 
@@ -211,7 +210,7 @@ pnpm pack:plugin                     # 产物在仓库根 tmp/dev-workbench/arti
 
 | 路径 | 职责 |
 |---|---|
-| `src/client/` | Workbench 与工作中心页面（React） |
+| `src/client/` | Workbench 与工作任务页面（React） |
 | `src/host/` | Cordis Host：`testWorkbench` Remote、任务、工具、Python 调用 |
 | `src/work/` | Work 领域：模型、仓储、服务、门禁、旧 Ticket/Plan 与 Run 适配器 |
 | `src/context/` | 项目上下文读取与 Context Manifest |

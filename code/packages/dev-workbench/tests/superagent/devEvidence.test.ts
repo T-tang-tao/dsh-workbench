@@ -103,4 +103,4 @@ describe('collectDevSideTestEvidence', () => {
     expect(evidence?.exitCode).toBeUndefined()
     expect(evidence?.artifacts).toEqual(['reports/reg/summary.md'])
   })
-})
+})

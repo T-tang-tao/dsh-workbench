@@ -49,8 +49,14 @@ function hashProject(projectRoot: string): string {
   return createHash('sha256').update(resolve(projectRoot).toLowerCase()).digest('hex').slice(0, 16)
 }
 
-function runGit(cwd: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
-  return new Promise(resolveResult => {
+/** Git worktree 命令固定启用 Windows 长路径，避免项目深路径与隔离根拼接超过 MAX_PATH。 */
+export function worktreeGitArgs(action: 'add' | 'remove', worktreePath: string): string[] {
+  return action === 'add'
+    ? ['-c', 'core.longpaths=true', 'worktree', 'add', '--detach', worktreePath, 'HEAD']
+    : ['-c', 'core.longpaths=true', 'worktree', 'remove', '--force', worktreePath]
+}
+
+function runGit(cwd: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {  return new Promise(resolveResult => {
     execFile('git', ['-C', cwd, ...args], { windowsHide: true, timeout: 60_000, maxBuffer: 2 * 1024 * 1024 }, (error, stdout, stderr) => {
       const raw = error as (Error & { code?: number | string }) | null
       resolveResult({
@@ -92,7 +98,7 @@ export class ExecutionIsolationManager {
   }
 
   async acquire(request: IsolationRequest): Promise<IsolationRecord> {
-    const ticketId = safeIsolationSegment(request.ticketId, 'Ticket ID')
+    const ticketId = safeIsolationSegment(request.ticketId, '任务单编号')
     const assignmentId = safeIsolationSegment(request.assignmentId, 'Assignment ID')
     const sessionId = safeIsolationSegment(request.sessionId, 'Session ID')
     const projectRoot = resolve(request.projectRoot)
@@ -135,10 +141,10 @@ export class ExecutionIsolationManager {
     if (git && request.createWorktree !== false && request.intent !== 'read') {
       const created = this.createWorktreeHook
         ? await this.createWorktreeHook(projectRoot, worktreePath)
-        : (await runGit(projectRoot, ['worktree', 'add', '--detach', worktreePath, 'HEAD'])).code === 0
+        : (await runGit(projectRoot, worktreeGitArgs('add', worktreePath))).code === 0
       if (!created) {
         await rm(leaseRoot, { recursive: true, force: true })
-        throw new Error('无法创建独立 Git Worktree，已拒绝共享写入工作树')
+        throw new Error('无法创建独立 Git 工作树，已拒绝共享写入工作树')
       }
       mode = 'worktree'
       executionRoot = worktreePath
@@ -236,7 +242,7 @@ export class ExecutionIsolationManager {
 
   private async cleanupWorktree(projectRoot: string, worktreePath: string | undefined, mode: IsolationMode): Promise<void> {
     if (!worktreePath) return
-    if (mode === 'worktree') await runGit(projectRoot, ['worktree', 'remove', '--force', worktreePath])
+    if (mode === 'worktree') await runGit(projectRoot, worktreeGitArgs('remove', worktreePath))
     else await rm(worktreePath, { recursive: true, force: true })
   }
 }

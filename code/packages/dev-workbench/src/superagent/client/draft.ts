@@ -166,7 +166,7 @@ export function taskHandoffMessage(input: {
     input.body.trim(),
     '',
     input.acceptance?.trim() ? `验收要求：\n${input.acceptance.trim()}` : '',
-    '请主控 Agent：先读取现有需求、模块和同类资产并查重，然后用一轮问题（最多 4 条）把范围、验收口径和边界问清楚；答完把需求草稿全文写在对话正文里，并在末尾写明「落库方式」（主控会话只读，不能调用 dsh_dev_* 写工具；可选：输出四份文件全文由用户落盘，或建议建 Ticket 交 Worker 写）。',
+    '请主控 Agent：先读取现有需求、模块和同类资产并查重，然后用一轮问题（最多 4 条）把范围、验收口径和边界问清楚；答完把需求草稿全文写在对话正文里，并在末尾写明「落库方式」（主控会话只读，不能调用 dsh_dev_* 写工具；可选：输出四份文件全文由用户落盘，或建议创建任务单交执行 Agent 写）。',
     '不要在对话里生成任务卡，不要直接调用 dsh_superagent_submit，不要修改已 active 的需求正文。',
   ].filter(Boolean).join('\n')
 }

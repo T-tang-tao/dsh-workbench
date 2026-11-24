@@ -164,35 +164,35 @@ describe('check-docs: 体量预算', () => {
     const root = fakeRepo({
       code: {
         'README.md': MAP,
-        'a.md': body(800),
-        'b.md': body(800),
-        'c.md': body(800),
-        'd.md': body(800),
+        'a.md': body(1500),
+        'b.md': body(1500),
+        'c.md': body(1500),
+        'd.md': body(1500),
       },
     })
 
     const { status, stderr } = run(root)
 
     expect(status).toBe(1)
-    expect(stderr).toContain('越过结构膨胀拦截线 3000 行')
-    expect(stderr).toContain('code/docs 共 3203 行 / 5 个文件')
+    expect(stderr).toContain('越过结构膨胀拦截线 6000 行')
+    expect(stderr).toContain('code/docs 共 6003 行 / 5 个文件')
   })
 
   it('总量落在告警区间只报 warn，不拦提交', () => {
     const root = fakeRepo({
       code: {
         'README.md': MAP,
-        'a.md': body(900),
-        'b.md': body(900),
-        'c.md': body(900),
+        'a.md': body(1700),
+        'b.md': body(1700),
+        'c.md': body(1700),
       },
     })
 
     const { status, stderr } = run(root)
 
     expect(status).toBe(0)
-    expect(stderr).toContain('越过告警线 2600 行（拦截线 3000）')
-    expect(stderr).not.toContain('拦截线 3000 行：先归档')
+    expect(stderr).toContain('越过告警线 5000 行（拦截线 6000）')
+    expect(stderr).not.toContain('拦截线 6000 行：先归档')
   })
 
   it('单文件超上限报 error，与总量无关', () => {

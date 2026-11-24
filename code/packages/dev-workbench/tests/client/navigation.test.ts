@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { domainDefinition, domainOf, domains, firstSection, isWorkspaceWide, legacyPanels, legacyTarget, needsEnvironment, needsProject, pageDefinition, panelKey, projectGroups, sectionDefinition, sidebarDomains } from '../../src/client/navigation.js'
+import { domainDefinition, domainOf, domains, firstGroupSection, firstSection, isWorkspaceWide, legacyPanels, legacyTarget, needsEnvironment, needsProject, pageDefinition, panelKey, projectGroups, registeredLegacyPanels, resolveSectionId, sectionDefinition, sidebarDomains } from '../../src/client/navigation.js'
 import type { DomainId, SectionId } from '../../src/client/navigation.js'
 
 describe('work-first navigation contract', () => {
-  it('orders six business entries and keeps the SuperAgent host entry separate', () => {
-    expect(domains.map(domain => domain.id)).toEqual(['home', 'works', 'projects', 'agents', 'runs', 'settings'])
-    expect(domains.map(domain => domain.label)).toEqual(['工作首页', '工作任务', '项目空间', 'Agent 中心', '运行中心', '设置与治理'])
-    expect(sidebarDomains.map(domain => domain.id)).toEqual(['home', 'works', 'projects', 'agents', 'runs', 'settings'])
+  it('orders four business entries and keeps the SuperAgent host entry separate', () => {
+    expect(domains.map(domain => domain.id)).toEqual(['work', 'projects', 'agents', 'settings'])
+    expect(domains.map(domain => domain.label)).toEqual(['工作', '项目空间', 'Agent 中心', '工作台配置'])
+    expect(sidebarDomains.map(domain => domain.id)).toEqual(['work', 'projects', 'agents', 'settings'])
     expect(domains.every(domain => domain.sidebar)).toBe(true)
   })
 
@@ -16,8 +16,21 @@ describe('work-first navigation contract', () => {
     expect(firstSection('projects')).toBe('projects')
   })
 
+  it('exposes the project work entry as a visible overview page', () => {
+    const overview = domainDefinition('projects').sections.filter(section => section.group === 'overview')
+    expect(overview.filter(section => !section.hidden).map(section => section.label)).toEqual(['项目总览', '工作入口'])
+    expect(sectionDefinition('project-work')).toMatchObject({ id: 'project-work', label: '工作入口', group: 'overview' })
+    expect(firstGroupSection('overview')).toBe('projects')
+  })
+
+  it('keeps four work tabs and three Agent-center tabs', () => {
+    expect(domainDefinition('work').sections.map(section => section.label)).toEqual(['首页', '任务', '待我决定', '看板'])
+    expect(domainDefinition('agents').sections.map(section => section.label)).toEqual(['Agent 团队', '能力与工具', '执行记录'])
+    expect(domainDefinition('settings').sections.map(section => section.label)).toEqual(['项目配置'])
+  })
+
   it('resolves project sections to the project-space domain', () => {
-    for (const section of ['requirements', 'docs', 'files', 'feedback', 'proposals', 'tasks', 'cases', 'automation', 'execution', 'analysis', 'defects', 'changes'] as const) {
+    for (const section of ['requirements', 'docs', 'files', 'feedback', 'proposals', 'tasks', 'cases', 'automation', 'execution', 'analysis', 'defects', 'changes', 'project-work'] as const) {
       expect(domainOf(section).id).toBe('projects')
     }
     expect(sectionDefinition('docs')).toMatchObject({ id: 'docs', label: '产品文档' })
@@ -25,29 +38,79 @@ describe('work-first navigation contract', () => {
   })
 
   it('marks global sections and environment-bound test sections', () => {
-    for (const section of ['home', 'work-center', 'projects', 'capabilities', 'policy', 'run-center', 'agents', 'config', 'migration', 'preferences'] as const) expect(isWorkspaceWide(section)).toBe(true)
+    for (const section of ['home', 'cockpit', 'work-center', 'fleet-board', 'projects', 'capabilities', 'records', 'config'] as const) expect(isWorkspaceWide(section)).toBe(true)
+    // Agent 团队承载项目策略：必须是项目级页面，工具栏才会出现项目选择器。
+    expect(needsProject('policy')).toBe(true)
+    expect(needsProject('capabilities')).toBe(false)
+    expect(needsProject('cockpit')).toBe(false)
+    expect(needsProject('project-work')).toBe(true)
     for (const section of ['cases', 'analysis', 'automation', 'execution', 'defects'] as const) expect(needsEnvironment(section)).toBe(true)
     expect(needsProject('cases')).toBe(true)
     expect(needsProject('work-center')).toBe(false)
   })
 
+  it('maps deprecated sections and domains to the four current domains', () => {
+    expect(resolveSectionId('work')).toBe('project-work')
+    expect(resolveSectionId('run-center')).toBe('records')
+    expect(resolveSectionId('migration')).toBe('config')
+    expect(resolveSectionId('preferences')).toBe('config')
+    expect(resolveSectionId('unknown')).toBe('home')
+    expect(domainDefinition('home').id).toBe('work')
+    expect(domainDefinition('works').id).toBe('work')
+    expect(domainDefinition('cockpit').id).toBe('work')
+    expect(domainDefinition('runs').id).toBe('agents')
+    expect(domainDefinition('requirements').id).toBe('projects')
+    expect(domainDefinition('config').id).toBe('settings')
+    expect(domainOf('cockpit').id).toBe('work')
+    expect(domainOf('records').id).toBe('agents')
+    expect(firstSection('cockpit' as DomainId)).toBe('home')
+  })
+
   it('keeps legacy keys resolvable to new domains', () => {
-    expect(legacyTarget('dev-workbench')).toMatchObject({ domain: 'home', section: 'home' })
-    expect(legacyTarget('dev-workbench-cockpit')).toMatchObject({ domain: 'home', section: 'home' })
-    expect(legacyTarget('dev-workbench-work-center')).toMatchObject({ domain: 'works', section: 'work-center' })
+    expect(legacyTarget('dev-workbench')).toMatchObject({ domain: 'work', section: 'home' })
+    expect(legacyTarget('dev-workbench-cockpit')).toMatchObject({ domain: 'work', section: 'cockpit' })
+    expect(legacyTarget('dev-workbench-home')).toMatchObject({ domain: 'work', section: 'home' })
+    expect(legacyTarget('dev-workbench-works')).toMatchObject({ domain: 'work', section: 'work-center' })
+    expect(legacyTarget('dev-workbench-work-center')).toMatchObject({ domain: 'work', section: 'work-center' })
     expect(legacyTarget('dev-workbench-project')).toMatchObject({ domain: 'projects', section: 'files' })
+    expect(legacyTarget('dev-workbench-run-center')).toMatchObject({ domain: 'agents', section: 'records' })
+    expect(legacyTarget('dev-workbench-agents')).toMatchObject({ domain: 'agents', section: 'records' })
+    expect(legacyTarget('dev-workbench-config')).toMatchObject({ domain: 'settings', section: 'config' })
     expect(legacyTarget('dev-workbench-testing')).toBeUndefined()
     expect(new Set(legacyPanels.map(panel => panel.key)).size).toBe(legacyPanels.length)
     for (const panel of legacyPanels) expect(domainDefinition(panel.domain).sections.some(section => section.id === panel.section)).toBe(true)
   })
 
+  it('registers every main panel key exactly once', () => {
+    // `main` 槽位按 key 唯一注册；域 key 与旧 key 撞车会使整套侧栏注册失败（DSH rc5 抛错而非遮蔽）。
+    const domainKeys = new Set(domains.map(domain => domain.key))
+    expect(registeredLegacyPanels.every(panel => !domainKeys.has(panel.key))).toBe(true)
+    expect(legacyTarget('dev-workbench-project-space')).toMatchObject({ domain: 'projects', section: 'projects' })
+    const keys = [...domains.map(domain => domain.key), ...registeredLegacyPanels.map(panel => panel.key)]
+    expect(new Set(keys).size).toBe(keys.length)
+  })
+
   it('maps current and compatibility targets to current panel keys', () => {
-    expect(panelKey('home')).toBe('dev-workbench-home')
-    expect(panelKey('work-center')).toBe('dev-workbench-works')
+    expect(panelKey('home')).toBe('dev-workbench-work')
+    expect(panelKey('work-center')).toBe('dev-workbench-work')
+    expect(panelKey('fleet-board')).toBe('dev-workbench-work')
+    expect(panelKey('cockpit')).toBe('dev-workbench-work')
     expect(panelKey('files')).toBe('dev-workbench-project-space')
     expect(panelKey('config')).toBe('dev-workbench-settings')
-    expect(sectionDefinition('cockpit')).toMatchObject({ id: 'home' })
+    expect(panelKey('records')).toBe('dev-workbench-agent-center')
+    expect(sectionDefinition('cockpit')).toMatchObject({ id: 'cockpit', label: '待我决定' })
     expect(sectionDefinition('unknown' as SectionId)).toMatchObject({ id: 'home' })
-    expect(firstSection('cockpit' as DomainId)).toBe('home')
+  })
+
+  it('points each project group at its first visible page', () => {
+    expect(firstGroupSection('overview')).toBe('projects')
+    expect(firstGroupSection('requirements')).toBe('requirements')
+    expect(firstGroupSection('development')).toBe('proposals')
+    expect(firstGroupSection('testing')).toBe('cases')
+    expect(firstGroupSection('defects')).toBe('defects')
+    expect(firstGroupSection('delivery')).toBe('changes')
+    expect(sectionDefinition('projects')).toMatchObject({ label: '项目总览', group: 'overview' })
+    expect(sectionDefinition('records').label).toBe('执行记录')
+    expect(sectionDefinition('policy').label).toBe('Agent 团队')
   })
 })

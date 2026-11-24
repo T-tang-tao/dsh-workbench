@@ -192,6 +192,6 @@ describe('取消任务', () => {
 
   it('已结束的任务再取消会明确报错，不会重复写终态', async () => {
     await store.putTicket(ticketOf('SA-C2', { status: 'CANCELLED' }))
-    await expect(service.cancelTicket('SA-C2')).rejects.toThrow('Ticket 已结束（CANCELLED）')
+    await expect(service.cancelTicket('SA-C2')).rejects.toThrow('任务单已结束（CANCELLED）')
   })
 })

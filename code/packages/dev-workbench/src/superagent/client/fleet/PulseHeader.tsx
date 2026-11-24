@@ -25,7 +25,7 @@ export function PulseHeader({ task, store, selectedNodeId, focus: focusProp, onF
           <dd>{stats.stagesPassed}/{stats.stagesTotal}</dd>
         </div>
         <div className="fleet-pulse-stat"><dt>参与 Agent</dt><dd>{stats.participantAgents}</dd></div>
-        <div className="fleet-pulse-stat"><dt>运行 Worker</dt><dd className="fleet-pulse-running">{stats.runningWorkers}</dd></div>
+        <div className="fleet-pulse-stat"><dt>执行中 Agent</dt><dd className="fleet-pulse-running">{stats.runningWorkers}</dd></div>
         <div className="fleet-pulse-stat"><dt>工作项</dt><dd>{workItems}</dd></div>
         <div className="fleet-pulse-stat"><dt>消息</dt><dd>{messages}</dd></div>
       </dl>

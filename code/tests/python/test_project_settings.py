@@ -1,4 +1,4 @@
-"""项目级「不需要开发」开关：清单存储、revision 守卫与视图 / 资产投影。"""
+"""项目级设置：项目约定检查与清单 revision 投影。"""
 from __future__ import annotations
 
 import hashlib
@@ -12,12 +12,8 @@ import pytest
 import yaml
 
 from dev_workbench.project_settings import (
-    DEVELOPMENT_MODES,
     PROJECT_CONVENTIONS,
-    manifest_revision,
     project_conventions,
-    project_development,
-    save_project_settings,
 )
 from runner.project import project_context
 
@@ -70,84 +66,30 @@ def call(settings_project, operation, payload=None):
     return result.returncode, json.loads(result.stdout)
 
 
-def test_project_development_is_required_when_manifest_omits_it(settings_project):
-    assert DEVELOPMENT_MODES == ("required", "none")
-    assert project_development(project_context(manifest_path(settings_project)).manifest) == "required"
-
-
-@pytest.mark.parametrize("value", ["", "required", "module", "NONE?", None, 1])
-def test_project_development_falls_back_to_required_for_unknown_values(settings_project, value):
-    manifest = {**project_context(manifest_path(settings_project)).manifest, "project": {"id": "demo", "development": value}}
-    assert project_development(manifest) == "required"
-
-
-def test_project_development_reads_none_case_insensitively(settings_project):
-    manifest = {**project_context(manifest_path(settings_project)).manifest, "project": {"development": " NONE "}}
-    assert project_development(manifest) == "none"
-
-
-def test_save_project_settings_rejects_unknown_development_mode(settings_project):
-    before = manifest_path(settings_project).read_bytes()
-    with pytest.raises(ValueError) as error:
-        save_project_settings(project_context(manifest_path(settings_project)), {"development": "partial", "expectedRevision": None})
-    assert "required" in str(error.value) and "none" in str(error.value)
-    assert manifest_path(settings_project).read_bytes() == before
-
-
-def test_save_project_settings_rejects_stale_revision_without_touching_manifest(settings_project):
-    path = manifest_path(settings_project)
-    before = path.read_bytes()
-    stale = "0" * 64
-    with pytest.raises(ValueError) as error:
-        save_project_settings(project_context(path), {"development": "none", "expectedRevision": stale})
-    message = str(error.value)
-    assert stale in message and hashlib.sha256(before).hexdigest() in message
-    assert path.read_bytes() == before
-
-
-def test_save_project_settings_persists_development_and_keeps_other_keys(settings_project):
-    path = manifest_path(settings_project)
-    original = yaml.safe_load(path.read_text(encoding="utf-8"))
-    result = save_project_settings(project_context(path), {"development": "none", "expectedRevision": hashlib.sha256(path.read_bytes()).hexdigest()})
-    written = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assert result == {"development": "none", "revision": manifest_revision(path)}
-    assert result["revision"] == hashlib.sha256(path.read_bytes()).hexdigest()
-    assert list(written) == list(original)
-    assert all(written[key] == original[key] for key in original if key != "project")
-    assert written["project"] == {**original["project"], "development": "none"}
-    assert written["schema_version"] == 2 and written["project"]["id"] == "demo" and written["project"]["name"] == "Demo"
-    assert written["assets"] == MANIFEST["assets"] and written["execution"] == MANIFEST["execution"]
-
-
-def test_project_view_reports_development_and_manifest_revision(settings_project):
+def test_project_view_reports_manifest_revision_without_development_mode(settings_project):
     path = manifest_path(settings_project)
     rc, view = call(settings_project, "project")
     assert rc == 0, view
-    assert view["development"] == "required"
+    # 项目级研发模式已删除：视图不再投影 development，revision 仍用于项目元数据指纹。
+    assert "development" not in view
     assert view["revision"] == hashlib.sha256(path.read_bytes()).hexdigest()
-
-    rc, view = call(settings_project, "project-settings", {"development": "none", "expectedRevision": view["revision"]})
-    assert rc == 0, view
-    assert view["development"] == "none"
-    assert view["revision"] == hashlib.sha256(path.read_bytes()).hexdigest()
-    assert yaml.safe_load(path.read_text(encoding="utf-8"))["project"]["development"] == "none"
     assert view["project"]["id"] == "demo"
 
 
-def test_project_settings_operation_reports_value_error_as_error_output(settings_project):
-    rc, view = call(settings_project, "project-settings", {"development": "partial"})
-    assert rc == 2
-    assert "required" in " ".join(view["errors"]) and "none" in " ".join(view["errors"])
-
-
-def test_assets_follows_project_development_for_code_impact(settings_project):
+def test_legacy_project_development_field_is_ignored(settings_project):
     path = manifest_path(settings_project)
-    save_project_settings(project_context(path), {"development": "none", "expectedRevision": None})
-    rc, view = call(settings_project, "assets")
+    manifest = yaml.safe_load(path.read_text(encoding="utf-8"))
+    manifest["project"]["development"] = "none"
+    write_yaml(path, manifest)
+
+    rc, view = call(settings_project, "project")
     assert rc == 0, view
-    impact = {row["id"]: row["codeImpact"] for row in view["requirements"]}
-    # 需求级 code_impact 已删除：项目级 none 时全部为 none，台账遗留取值被忽略。
-    assert impact == {"DEMO-AUTH-001": "none", "DEMO-AUTH-002": "none"}
+    assert "development" not in view
+
+    rc, assets = call(settings_project, "assets")
+    assert rc == 0, assets
+    # 旧清单字段只被忽略：既不参与投影，也不产生 codeImpact。
+    assert all("codeImpact" not in row for row in assets["requirements"])
 
 
 def test_conventions_are_checked_against_project_root_and_assets(settings_project):

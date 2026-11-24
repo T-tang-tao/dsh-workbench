@@ -1,1 +1,20 @@
-defects: []
+defects:
+  - defect_id: DFT-20261124-001
+    title: 探索性测试：缺陷登记与状态推进链路
+    module_id: ''
+    severity: medium
+    status: closed
+    requirement_ids: []
+    case_ids: []
+    discovered_in: null
+    expected: 缺陷登记后可以按新建→待修复→已修复→回归通过→关闭逐步推进，关闭前必须填写回归用例。
+    actual: 当前界面允许登记缺陷并展示状态操作；用于验证完整状态机与回归用例必填约束。
+    evidence:
+      - tmp/page-explore/screenshots/v5-defect-open.png
+    external_url: ''
+    regression_case_ids:
+      - DEV_WORKBENCH_uids_01
+    created: '2026-11-24'
+    revision: 5
+    updated: '2026-11-23T18:18:12Z'
+    updated_by: agent:dsh

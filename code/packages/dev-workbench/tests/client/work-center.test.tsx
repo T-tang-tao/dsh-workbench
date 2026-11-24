@@ -1,0 +1,76 @@
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
+import type { Work } from '../../src/shared/api.js'
+import { WorkRow } from '../../src/client/WorkCenter.js'
+
+const work = (patch: Partial<Work> = {}): Work => ({
+  workId: '00000000-0000-4000-8000-000000000001',
+  title: '验证工作任务列表',
+  goal: '验证工作任务列表',
+  description: '',
+  status: 'draft',
+  priority: 'normal',
+  origin: { kind: 'work-home', entry: 'home' },
+  projectLinks: [],
+  projectLinkHistory: [],
+  plans: [],
+  steps: [],
+  planDecisions: [],
+  runs: [],
+  artifacts: [],
+  artifactDecisions: [],
+  artifactPromotions: [],
+  createdBy: 'user',
+  createdAt: '2026-11-23T10:00:00.000Z',
+  updatedAt: '2026-11-23T10:00:00.000Z',
+  revision: 1,
+  statusHistory: [],
+  labels: [],
+  ...patch,
+} as Work)
+
+const render = (item: Work, projects: { id: string; name?: string }[] = []) => renderToStaticMarkup(
+  React.createElement(WorkRow, {
+    work: item,
+    projects,
+    busy: false,
+    onOpen: vi.fn(),
+    onArchive: vi.fn(),
+    onRestore: vi.fn(),
+    onDelete: vi.fn(),
+  }),
+)
+
+describe('WorkRow', () => {
+  it('renders a left-aligned row without repeating the goal as the title', () => {
+    const html = render(work())
+    expect(html).toContain('验证工作任务列表')
+    expect(html).toContain('草稿')
+    expect(html).not.toContain('普通优先级')
+    expect(html).not.toContain('twb-work-row-goal')
+    expect(html).toContain('未关联项目')
+    expect(html).toContain('打开工作任务：验证工作任务列表')
+  })
+
+  it('uses project names and hides the priority badge for normal priority', () => {
+    const html = render(work({ projectLinks: [{ linkId: 'link-1', workId: '00000000-0000-4000-8000-000000000001', projectId: 'dev-workbench', relationType: 'primary', isPrimary: true, linkedAt: '2026-11-23T10:00:00.000Z', linkedBy: 'user', revision: 1 }] }), [{ id: 'dev-workbench', name: '开发工作台' }])
+    expect(html).toContain('关联项目：开发工作台')
+    expect(html).not.toContain('普通优先级')
+  })
+
+  it('keeps archive and delete in the row overflow menu and blocks delete with evidence', () => {
+    const html = render(work({ plans: [{ planId: 'p', workId: 'w', version: 1, status: 'draft', goalSnapshot: 'g', nonGoals: [], acceptanceCriteria: ['a'], changeHistory: [], revision: 1 } as Work['plans'][number]] }))
+    expect(html).toContain('归档')
+    expect(html).toContain('删除')
+    expect(html).toContain('只能归档')
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>.*删除<\/button>/s)
+  })
+
+  it('shows the archived badge and restore action instead of archive', () => {
+    const html = render(work({ archivedAt: '2026-11-23T11:00:00.000Z', archivedBy: 'user' }))
+    expect(html).toContain('已归档')
+    expect(html).toContain('恢复')
+    expect(html).not.toContain('>归档<')
+  })
+})

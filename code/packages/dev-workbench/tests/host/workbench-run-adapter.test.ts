@@ -19,6 +19,7 @@ function setupHost() {
       records.set(id, structuredClone(next))
       return next
     },
+    delete: async id => records.delete(id),
   }
   const service = new WorkService(repository, undefined, async () => true)
   return Object.assign(Object.create(TestWorkbench.prototype), {

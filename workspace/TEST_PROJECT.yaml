@@ -35,6 +35,7 @@ assets:
   pretest: docs/功能模块/pretest.yaml
   cases: testcases
   designs: docs/功能模块
+  ui_design: docs/功能模块/UI设计工作台/设计资产
   apis: automation/apis.yaml
   api_cases: automation/api-cases.yaml
   scenarios: automation/scenarios.yaml

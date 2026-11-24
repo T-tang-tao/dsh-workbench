@@ -1,7 +1,27 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { ProjectWorkflow, TicketView } from '../shared/api.ts'
+import {
+  taskKindLabel,
+  ticketKindLabel,
+  ticketStageLabel,
+  ticketStatusLabel,
+  ticketWaitingLabel,
+} from '../../shared/task-labels.js'
 import type { SuperagentStore } from './store.ts'
 import { enterProject, type SuperagentServices } from './session.ts'
+
+export interface ProjectTaskArtifact {
+  kind: string
+  id: string
+  title: string
+}
+
+export interface ProjectTaskSource {
+  kind: string
+  label: string
+  id: string
+  title: string
+}
 
 /**
  * The workbench shows project tasks through a read-only client service. The
@@ -18,6 +38,17 @@ export interface ProjectTaskCard {
   blockedReason?: string
   /** The task still needs the user or an agent to move it forward. */
   open: boolean
+  /** 数据表里的中文标签：任务卡不再直接渲染 status/stage 裸值。 */
+  statusLabel: string
+  stageLabel: string
+  taskTypeLabel: string
+  waitingOnLabel?: string
+  /** 来源资产（需求/方案/问题/缺陷/文档/工作任务）；没有 origin 时退回 sourceKind 文案。 */
+  source?: ProjectTaskSource
+  /** 来自 Ticket.links 的工作任务关联；用于从任务单跳到项目里的工作任务。 */
+  work?: { id: string; title: string }
+  /** 汇报后写入的真实项目资产链接；只有核验存在的资产才应显示为可打开。 */
+  artifacts: ProjectTaskArtifact[]
 }
 
 /** Statuses that mean "this task is not finished yet". */
@@ -49,6 +80,13 @@ export function isTaskOpen(ticket: Pick<TicketView, 'status'>): boolean {
 }
 
 export function toTaskCard(ticket: TicketView): ProjectTaskCard {
+  const origin = ticket.origin
+  const source: ProjectTaskSource | undefined = origin
+    ? { kind: origin.kind, label: ticketKindLabel(origin.kind), id: origin.id, title: origin.title }
+    : ticket.sourceKind
+      ? { kind: ticket.sourceKind, label: ticket.sourceKind === 'chat' ? '主控会话' : '工作台页面', id: '', title: '' }
+      : undefined
+  const workLink = ticket.links.find(link => link.kind === 'work')
   return {
     ticketId: ticket.ticketId,
     title: ticket.title,
@@ -57,6 +95,15 @@ export function toTaskCard(ticket: TicketView): ProjectTaskCard {
     updatedAt: ticket.updatedAt,
     ...ticket.blockedReason ? { blockedReason: ticket.blockedReason } : {},
     open: isTaskOpen(ticket),
+    statusLabel: ticketStatusLabel(ticket.status),
+    stageLabel: ticketStageLabel(ticket.stage),
+    taskTypeLabel: taskKindLabel(ticket.kind),
+    ...ticket.waitingOn ? { waitingOnLabel: ticketWaitingLabel(ticket.waitingOn) } : {},
+    ...source ? { source } : {},
+    ...workLink ? { work: { id: workLink.id, title: workLink.title } } : {},
+    artifacts: ticket.links
+      .filter(link => link.kind !== 'text')
+      .map(link => ({ kind: link.kind, id: link.id, title: link.title })),
   }
 }
 

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Bot, Gauge, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
 import type { AssetSummary, CockpitProjectRow, CockpitSummary, CockpitTodo, TaskView } from '../../shared/api.js'
 import type { SectionId } from '../navigation.js'
-import { Badge, Empty, Loading, Metric, Priority, Status, statusTone, type ModuleProps, type Tone } from '../ui.js'
+import { Badge, Empty, Hint, Loading, Metric, Priority, Status, formatTime, statusTone, type ModuleProps, type Tone } from '../ui.js'
 import { pendingTodos, TICKET_TODO_SOURCE } from './collab.js'
 
 /** 运行中的任务状态。 */
@@ -119,7 +119,7 @@ function roleMetrics(summary: CockpitSummary | undefined, role: Role): { label: 
   ]
 }
 
-/** 我的工作：先回答「现在要做什么」，再给正在跑的任务与角色指标。 */
+/** 待我决定：先回答「现在要做什么」，再给正在跑的任务与角色指标。 */
 function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' | 'state' | 'navigate' | 'services'>) {
   const [role, setRole] = useState<Role>(readRole)
   useEffect(() => { if (!store.getSnapshot().cockpit) void store.loadCockpit() }, [store])
@@ -172,7 +172,7 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
     }
     const section = TODO_SECTION[todo.source]
     const view = TODO_VIEW[todo.source]
-    if (!section || !view) { store.fail(`暂不支持从驾驶舱打开来源为「${todo.sourceLabel || todo.source}」的事项。`); return }
+    if (!section || !view) { store.fail(`暂不支持从待我决定打开来源为「${todo.sourceLabel || todo.source}」的事项。`); return }
     if (!accessible(todo.projectId)) { store.fail('该事项所属项目当前不可访问，可能已被移除或超出权限范围。'); return }
     void store.selectProject(todo.projectId).then(() => {
       if (todo.source === 'cases') { store.setCaseTab('functional'); store.setViewFilter(view, { query: '', module: '', status: 'pending-review', priority: '' }) }
@@ -189,7 +189,7 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
 
   return <div className="twb-module twb-cockpit">
     {/* 页头已经有标题与副标题，这里只放角色筛选与项目动作，避免同一屏出现两次「我的工作」。 */}
-    <section className="twb-project-overview" aria-label="我的工作">
+    <section className="twb-project-overview" aria-label="待我决定">
       <div className="twb-section-head">
         <div className="twb-role-switch" role="group" aria-label="按角色筛选">
           {(Object.keys(ROLE_LABELS) as Role[]).map(item => <button key={item} aria-pressed={role === item} className={role === item ? 'twb-role-active' : undefined} onClick={() => { setRole(item); writeRole(item) }}>{ROLE_LABELS[item]}</button>)}
@@ -211,13 +211,13 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
 
         <section className="twb-card" aria-label="等我决定">
           <div className="twb-section-head">
-            <div><h2><TriangleAlert size={18} />等我决定 ({mine.length})</h2></div>
-            <div className="twb-flags"><span className="twb-muted">数据更新 {cockpit.generatedAt}</span><button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button></div>
+            <div><h2><TriangleAlert size={18} />待我决定 ({mine.length})</h2></div>
+            <div className="twb-flags"><span className="twb-muted">数据更新 {formatTime(cockpit.generatedAt)}</span><button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button></div>
           </div>
           {role === 'delivery' && !ticketTodos.length
             ? <Empty title="交付角色没有独立待办来源" action={<button onClick={() => navigate('projects')}>看项目总览的风险</button>}><p>上线前要看的未关闭缺陷与高风险未覆盖在「项目总览」的风险列；代码变更在「交付」域。</p></Empty>
             : !mine.length
-              ? <Empty title={role === 'all' ? '目前没有待处理事项' : `没有属于「${ROLE_LABELS[role]}」的待处理事项`}><p>当前没有需要处理的 Issues、缺陷、方案或待评审用例。</p></Empty>
+              ? <Empty title={role === 'all' ? '目前没有待处理事项' : `没有属于「${ROLE_LABELS[role]}」的待处理事项`}><p>当前没有需要处理的问题、缺陷、方案或待评审用例。</p></Empty>
               : <>
                 <ul className="twb-action-list">{waiting.map(todo => <li key={`${todo.projectId}:${todo.id}`}>
                   <div className="twb-action-main">
@@ -235,7 +235,7 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
         <section className="twb-card" aria-label="正在跑">
           <div className="twb-section-head">
             <div><h2><Bot size={18} />正在跑 ({running.length})</h2></div>
-            <div className="twb-flags"><button disabled={taskLoading} aria-busy={taskLoading || undefined} onClick={() => { void store.loadTasks(true) }}><RefreshCw size={14} className={taskLoading ? 'twb-spin' : undefined} />{taskLoading ? '正在读取…' : '刷新任务'}</button><button onClick={() => navigate('agents')}>全部执行记录</button></div>
+            <div className="twb-flags"><button disabled={taskLoading} aria-busy={taskLoading || undefined} onClick={() => { void store.loadTasks(true) }}><RefreshCw size={14} className={taskLoading ? 'twb-spin' : undefined} />{taskLoading ? '正在读取…' : '刷新任务'}</button><button onClick={() => navigate('records')}>全部执行记录</button></div>
           </div>
           {tasks === undefined
             ? <p className="twb-muted">{taskLoading ? '正在读取任务…' : '执行记录暂不可用，请重试。'}</p>
@@ -245,12 +245,12 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
                 <td><strong>{task.suite || 'Agent 任务'}</strong><small className="twb-muted">{task.env}</small></td>
                 <td>{projectName(task.projectId)}</td>
                 <td><Status value={task.status} /></td>
-                <td><button aria-label={`查看执行记录：${task.suite || task.taskId}`} onClick={() => navigate('agents')}>查看</button></td>
+                <td><button aria-label={`查看执行记录：${task.suite || task.taskId}`} onClick={() => navigate('records')}>查看</button></td>
               </tr>)}</tbody></table></div>}
         </section>
 
         <section className="twb-card" aria-label="我负责的">
-          <div className="twb-section-head"><div><h2><Gauge size={18} />我负责的 · {ROLE_LABELS[role]}</h2><p className="twb-muted">口径与各工作域列表一致；数字为全部可访问项目合计。</p></div></div>
+          <div className="twb-section-head"><div><h2><Gauge size={18} />我负责的 · {ROLE_LABELS[role]}</h2></div></div>
           <section className="twb-overview">{roleMetrics(summary, role).map(item => <Metric key={item.label} label={item.label} value={item.value === null || item.value === undefined ? <Unknown /> : item.value} note={item.note} tone={metricTone(item.value, item.tone)} />)}</section>
         </section>
       </>}
@@ -261,10 +261,13 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
 export function ProjectOverview({ store, state, navigate }: ModuleProps) {
   const [query, setQuery] = useState('')
   useEffect(() => { if (!store.getSnapshot().cockpit) void store.loadCockpit() }, [store])
+  // 运行中任务是独立接口：项目总览同样要主动读一次，否则指标长期停在「未读取」。
+  useEffect(() => { if (!store.getSnapshot().tasks) void store.loadTasks() }, [store])
   const cockpit = state.cockpit
   const summary = cockpit?.summary
   const projects = cockpit?.projects || []
   const loading = state.loading.includes('cockpit')
+  const tasksLoading = state.loading.includes('tasks')
   const running = state.tasks ? state.tasks.filter(task => ACTIVE.has(task.status)).length : null
   const accessible = (projectId: string): boolean => !!state.workspace?.projects.some(project => project.id === projectId)
   const filtered = useMemo(() => {
@@ -288,16 +291,16 @@ export function ProjectOverview({ store, state, navigate }: ModuleProps) {
     {/* 页头已经有「项目总览」标题与说明，这里只保留数据时间与动作，避免重复标题。 */}
     <section className="twb-project-overview" aria-label="项目总览">
       <div className="twb-section-head">
-        <span className="twb-muted">数据更新 {cockpit.generatedAt}</span>
+        <span className="twb-muted">数据更新 {formatTime(cockpit.generatedAt)}</span>
         <div className="twb-flags">
           <button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button>
-          <button onClick={() => navigate('cockpit')}>回我的工作</button>
+          <button onClick={() => navigate('home')}>回工作首页</button>
         </div>
       </div>
       <section className="twb-overview" aria-label="全局指标">
         <Metric label="项目总数" value={summary?.projects ?? projects.length} note="当前可访问项目" tone="blue" />
         <Metric label="待处理事项" value={summary?.pending === null || summary?.pending === undefined ? <Unknown /> : summary.pending} note={summary?.pending === null || summary?.pending === undefined ? '未读取' : '全部项目合计'} tone={metricTone(summary?.pending, 'amber')} />
-        <Metric label="运行中任务" value={running === null ? <Unknown /> : running} note={running === null ? '未读取' : 'Agent 任务运行中'} tone={metricTone(running, 'blue')} />
+        <Metric label="运行中任务" value={running === null ? (tasksLoading ? '读取中…' : <Unknown title="执行记录服务未返回任务数；可到「Agent 中心 · 执行记录」重试" />) : running} note={running === null ? (tasksLoading ? '正在读取任务' : '任务数暂不可用') : 'Agent 任务运行中'} tone={metricTone(running, 'blue')} />
       </section>
     </section>
 
@@ -306,7 +309,7 @@ export function ProjectOverview({ store, state, navigate }: ModuleProps) {
 
     <section className="twb-card" aria-label="项目状态">
       <div className="twb-section-head">
-        <div><h2>项目状态 ({filtered.length})</h2><p className="twb-muted">风险列合并了原来的风险概览；点项目名旁的「项目信息」看路径与编号。</p></div>
+        <div><h2>项目状态 ({filtered.length})<Hint text="点项目名旁的「项目信息」可查看项目路径与编号。" /></h2></div>
         <label className="twb-search twb-cockpit-search"><Search size={15} /><input aria-label="搜索项目" placeholder="搜索项目名称或编号" value={query} onChange={event => setQuery(event.target.value)} /></label>
       </div>
       {!projects.length
@@ -324,7 +327,7 @@ export function ProjectOverview({ store, state, navigate }: ModuleProps) {
   </div>
 }
 
-/** 驾驶舱：先给「现在要做什么」，项目细节从项目总览下钻。 */
+/** 待我决定：先给「现在要做什么」，项目细节从项目总览下钻。 */
 export function Cockpit(props: ModuleProps) {
   return <MyWork store={props.store} state={props.state} navigate={props.navigate} />
 }

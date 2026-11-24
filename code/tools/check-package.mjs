@@ -45,18 +45,25 @@ function inspect(archive, target) {
     if (!patch.stdout.includes(`id: ${preset}`)) errors.push(`Missing Preset ${preset}`)
   }
   if (target.skills > 0) {
-    const skills = files.filter(path => /^skills\/[^/]+\/SKILL\.md$/.test(path))
+    const skills = files.filter(path => /^(?:skills|skills-ui)\/[^/]+\/SKILL\.md$/.test(path))
     if (skills.length !== target.skills) errors.push(`Expected ${target.skills} Skills, found ${skills.length}`)
     for (const skill of ['requirement-writing', 'product-doc-writing']) {
       if (!files.includes(`skills/${skill}/SKILL.md`)) errors.push(`Missing ${skill} Skill`)
     }
     const skillPathExpressions = [...patch.stdout.matchAll(/^\s+- !!js (.+resolve\('dsh-dev-workbench\/package\.json'\).+)$/gm)].map(match => match[1])
     try {
-      if (skillPathExpressions.length !== 3) throw new Error(`Expected three Skills path expressions, found ${skillPathExpressions.length}`)
+      if (skillPathExpressions.length !== 5) throw new Error(`Expected five Skills path expressions, found ${skillPathExpressions.length}`)
       const baseUrl = new URL('../packages/dev-workbench/package.json', import.meta.url).href
-      for (const expression of skillPathExpressions) {
+      const expected = [
+        resolve(root, 'packages/dev-workbench/skills'),
+        resolve(root, 'packages/dev-workbench/skills'),
+        resolve(root, 'packages/dev-workbench/skills'),
+        resolve(root, 'packages/dev-workbench/skills'),
+        resolve(root, 'packages/dev-workbench/skills-ui'),
+      ]
+      for (const [index, expression] of skillPathExpressions.entries()) {
         const skillPath = new Function('process', 'baseUrl', `return (${expression})`)(process, baseUrl)
-        if (skillPath !== resolve(root, 'packages/dev-workbench/skills')) throw new Error('Incorrect Skills directory')
+        if (skillPath !== expected[index]) throw new Error(`Incorrect Skills directory: ${skillPath}`)
       }
     } catch (error) { errors.push(`Preset Skills path cannot load: ${error.message}`) }
   }

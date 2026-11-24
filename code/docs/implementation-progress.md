@@ -2,7 +2,7 @@
 title: 开发工作台实施记录（索引）
 type: implementation-ledger
 created: 2026-10-21
-updated: 2026-11-22
+updated: 2026-11-23
 status: active
 ---
 
@@ -16,7 +16,8 @@ status: active
 | --- | --- | --- |
 | Python | 内置通用内核、CLI、collect/run、JSON 查询及测试 | 已实现；测试数量与通过情况以对应日期归档与 `git log` 为准，不代表当前 HEAD |
 | Host | 独立构建工作区、Typert、共享服务、缓存及执行管理 | 已实现；同上 |
-| Client/资源 | Workbench 五个业务域、页头项目配置/Agent 执行记录、Preset/Skills、原生 Agent 交接 | 源码与测试已覆盖；当前 test Profile 在线状态未在本次核验 |
+| Client/资源 | Workbench 四个业务入口（工作 / 项目空间 / Agent 中心 / 工作台配置）与独立 SuperAgent、页面标题取一级入口、说明进 `?` 提示、Preset/Skills、原生 Agent 交接 | 源码与测试已覆盖；当前 test Profile 在线状态未在本次核验 |
+
 | SuperAgent | 独立伴生插件：Ticket 队列、Assignment/Session、Worker 派发、Report/Eval、团队独立审核、审批授权、会话超时、团队运行设置、Capability Catalog、执行隔离、Run Center、迁移对账 | P6-001 已加入只读 Capability Catalog，统一适配 Agent、Workbench Tool 与 Python Test Engine，并暴露 `superagent/getCapabilityCatalog`；已通过 PR #40 合入 dev（merge commit `d253d7b`）。P6-002 已完成 Host Remote 鉴权、Mandate/Approval 主体与策略版本绑定及负向测试，并已在本地合入 dev（merge commit `d33d22c`）；P6-003 已完成执行隔离与 Git Worktree 租约实现并在本地 dev 合入 `c9508af`；P6-004 Run Center 已在本地 dev 合入 `4777483`；P6-005 已在本地 dev 合入 `39d5eae`；P6-006 已完成性能基准、全量验证、安装和浏览器验收，并已合入本地 dev（be0233fa）；用户已确认验收，后续阶段保持暂停。既有团队运行设置与在线验收结论见对应实施记录 |
 | 受管文档 Agent 闭环 | 模板/提示词版本化、任务配置冻结、文档生成/审查状态机、驾驶舱待办 | **未实现/待评审**：REQ-007..010 均为 draft；当前源码只有只读产品文档与普通 Agent 会话交接，不含该闭环 |
 | 集成验收 | 动态原型、打包、根检查、真实执行、Web 验收证据 | 页面与只读 Agent 已验；完整 Agent 闭环 runtime-unverified |
@@ -35,6 +36,8 @@ status: active
 
 ## 最近 5 条
 
+- **2026-11-24 四域导航与页面归并**：侧栏由六个业务入口收敛为工作 / 项目空间 / Agent 中心 / 工作台配置四个，SuperAgent 保持独立；工作域合并工作首页、工作任务、待我决定与全局看板为四页签；执行记录迁入 Agent 中心，能力与工具、Agent 团队改名并前置全部 Agent；项目工作入口改为项目空间概览的可见页签并新增「打开项目看板」；移除运行诊断、迁移与对账、界面偏好的占位入口。新增 `DEV_WORKBENCH-REQ-028`（draft）与模块 README / 产品文档 v0.4 同步；`pnpm verify:full` 通过（135 files / 1263 Vitest + Python runtime），test Profile 待本记录后的在线验收结论更新。本任务未提交、未推送。
+- **2026-11-23 工作任务页面 UI 与归档/删除**：修复 Work 列表行被通用按钮样式覆盖导致的居中、nowrap、胶囊外观与空态按钮叠字；搜索框收敛为 420px、补「搜索」标签、清空按钮、Esc 清空与「匹配 N 个」计数，并重置全局输入框边框/焦点样式；统一「工作任务」列表/详情的卡片、工具栏、空态与令牌内距，详情去掉实现口径并把 Work ID/来源收进「技术信息」；Work 领域新增 `archivedAt/archivedBy/archiveReason`、`includeArchived` 列表过滤与 `WORK_ARCHIVED` 只读门禁，提供归档/恢复与无执行证据的受控永久删除（`WORK_ARCHIVE_BLOCKED` / `WORK_DELETE_BLOCKED`、revision CAS、删除幂等）。新增/更新 Work 策略、Service、Repository、Host Remote、Client 行渲染与布局契约测试；`pnpm verify:full` 132 files / 1215 Vitest + 863 Python（2 skipped）通过，`pnpm pack:plugin` 与 `node tools/check-package.mjs`（506 files / 0 errors）通过，test Profile 安装后 1024/1366/1600 宽度完成列表、详情、搜索、归档/恢复与删除弹窗验收；证据见 `tmp/work-center-ui/screenshots/`。本任务未提交、未推送。
 - **2026-11-22 文档与发布基线刷新**：README / AGENTS / 工程说明 / 架构补齐整体架构、Work 闭环、Ticket 状态、分支与发布流程图；新增 GitHub Actions（dev 构建 Artifact、`v*` tag 发 Release，v0.1.5 已发布）；删除入库的 `release/` 二进制；`dev` 整体合入 `master`。
 - **2026-11-22 DC-P2-002 ProjectLink 关联审计**：Work 聚合新增追加式 `projectLinkHistory`，覆盖来源关联、link、主项目降级和 unlink；定向 Work Service/Host Remote 50 tests、`pnpm typecheck`、`pnpm verify` 通过，已合入本地 dev（merge commit `2f74e63`）。最新 dev 的 `pnpm verify:full`、`pnpm pack:plugin`、`node tools/check-package.mjs`（473 files / 0 errors）、test Profile 安装、源码/安装文件 SHA256 核对和真实浏览器验收均通过；用户已确认当前 TODO 收尾，本任务记录为「已验收」。详见 `workspace/reports/实施记录/2026-11/DC-P2-002-ProjectLink关联审计实施记录-2026-11-22.md` 与 `workspace/reports/P2-002-安装后浏览器验收-2026-11-22.md`。
 - **2026-11-22 DC-P2-001 ProjectLink 权限边界**：新增 actor/action 级 Project access resolver，Host 传递 callerSession，link/unlink/read 越权负向覆盖通过；已合入本地 dev（merge commit `bc27eba`），仍保持单用户 workspace 边界。详见 `workspace/reports/实施记录/2026-11/DC-P2-001-ProjectLink权限边界实施记录-2026-11-22.md`。
@@ -132,3 +135,8 @@ status: active
 | 2026-11-08 | 写协议结构化重构：writes.py 拆成单向依赖模块 |
 | 2026-11-09 | 台账写入全入口保留头注释并加 audit 校验；产品生命线补共同资产入口；REQ-012 任务主线需求落库 |
 | 2026-11-17 | 测试体系 dogfood 第 1 轮缺陷：目录预检按清单解析、标识提示以配置为准、空态接入入口、路径回显归一化、包含性错误中文化、启动期会话工作区修复收敛 |
+| 2026-11-23 | 页面信息层级：标题取一级入口、说明收进 `?` 提示、设置与治理改名工作台配置、修复执行记录导航 |
+| 2026-11-23 | 删除项目级研发模式：移除项目配置开关、`saveProjectSettings` 端点与 `codeImpact` 投影，开发与用例设计始终并行 |
+| 2026-11-23 | 工作任务页面：修复列表行样式与空态，统一详情信息层级，新增 Work 归档/恢复与受控永久删除 |
+| 2026-11-24 | 页面数据展示与跨页关系审计：模块矩阵基线/草稿分解、覆盖率分母文案、功能用例未关联需求、产品文档草稿需求提示、任务单/运行/协作标签中文化；新增只读审计脚本 |
+| 2026-11-24 | 开发包自动同步：`pnpm dev:sync` 完成 verify/pack/check/停旧/安装/重启/校验；`pnpm hooks:install` 在 dev 更新后后台触发；CI 增加 PR 触发 |

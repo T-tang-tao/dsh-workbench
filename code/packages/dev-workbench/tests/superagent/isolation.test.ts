@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { assertPathWithin, ExecutionIsolationManager, safeIsolationSegment } from '../../src/superagent/host/isolation.ts'
+import { assertPathWithin, ExecutionIsolationManager, safeIsolationSegment, worktreeGitArgs } from '../../src/superagent/host/isolation.ts'
 import type { IsolationRecord } from '../../src/superagent/host/schema.ts'
 import type { Store } from '../../src/superagent/host/store.ts'
 
@@ -30,6 +30,11 @@ describe('execution isolation', () => {
   it('rejects traversal in identifiers and generated paths', () => {
     expect(() => safeIsolationSegment('../escape', 'Ticket ID')).toThrow('非法路径片段')
     expect(() => assertPathWithin('C:/root', 'C:/root/../escape', '执行工作区')).toThrow('越过隔离根目录')
+  })
+
+  it('enables Git long paths for worktree add and remove', () => {
+    expect(worktreeGitArgs('add', 'C:/tmp/worktree')).toEqual(['-c', 'core.longpaths=true', 'worktree', 'add', '--detach', 'C:/tmp/worktree', 'HEAD'])
+    expect(worktreeGitArgs('remove', 'C:/tmp/worktree')).toEqual(['-c', 'core.longpaths=true', 'worktree', 'remove', '--force', 'C:/tmp/worktree'])
   })
 
   it('rejects a second concurrent write lease for the same project', async () => {

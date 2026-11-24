@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { RunCenterRunView } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
-import { statusClass, STATUS_LABEL, time } from './labels.ts'
+import { duration, STAGE_LABEL, statusClass, STATUS_LABEL, time } from './labels.ts'
 
 function tone(severity: string): string {
   return severity === 'error' ? 'bad' : severity === 'warning' ? 'warn' : 'info'
@@ -47,7 +47,7 @@ export function RunCenter({ store, onOpenRecord, onClose }: { store: SuperagentS
   return (
     <section className="sa-run-center" aria-label="运行中心">
       <header className="sa-run-center-head">
-        <div><p className="sa-eyebrow">Run Center</p><h1>{view.project.name} · 执行中心</h1><p className="sa-sub">统一查看执行状态、日志事件、隔离资源和恢复动作；正文仍由原始执行系统持有。</p></div>
+        <div><p className="sa-eyebrow">执行中心</p><h1>{view.project.name} · 执行中心</h1><p className="sa-sub">统一查看执行状态、日志事件、隔离资源和恢复动作；正文仍由原始执行系统持有。</p></div>
         <button className="sa-btn" onClick={() => void reload()}>刷新</button>
         <button className="sa-btn" onClick={onClose}>关闭</button>
       </header>
@@ -73,11 +73,11 @@ function RunCenterRow({ item, busy, onAction, onOpenRecord }: { item: RunCenterR
   return (
     <article className="sa-run-row">
       <header>
-        <div><button className="sa-link" onClick={() => onOpenRecord(item.ticketId)}>{item.title}</button><p className="sa-meta"><code>{item.runId}</code> · Ticket <code>{item.ticketId}</code> · {item.stage}{item.assignmentId ? ` · Assignment ${item.assignmentId}` : ''}{item.sessionId ? ` · Session ${item.sessionId}` : ''}</p></div>
+        <div><button className="sa-link" onClick={() => onOpenRecord(item.ticketId)}>{item.title}</button><p className="sa-meta"><code>{item.runId}</code> · 任务单 <code>{item.ticketId}</code> · {STAGE_LABEL[item.stage as keyof typeof STAGE_LABEL] ?? item.stage}{item.assignmentId ? ` · 分派 ${item.assignmentId}` : ''}{item.sessionId ? ` · 会话 ${item.sessionId}` : ''}</p></div>
         <span className={`sa-pill ${statusClass(item.ticketStatus)}`}>{STATUS_LABEL[item.ticketStatus] ?? item.ticketStatus}</span>
       </header>
       <div className="sa-run-row-grid">
-        <div><strong>诊断</strong>{latest ? <p className={`sa-run-diagnostic ${tone(latest.severity)}`}>{latest.code} · {latest.message}</p> : <p className="sa-muted">暂无诊断</p>}<p className="sa-meta">耗时 {item.durationMs === undefined ? '—' : `${Math.round(item.durationMs / 1000)}s`} · {item.startedAt ? time(item.startedAt) : '未启动'}</p></div>
+        <div><strong>诊断</strong>{latest ? <p className={`sa-run-diagnostic ${tone(latest.severity)}`}>{latest.code} · {latest.message}</p> : <p className="sa-muted">暂无诊断</p>}<p className="sa-meta">耗时 {item.durationMs === undefined ? '—' : duration(item.durationMs)} · {item.startedAt ? time(item.startedAt) : '未启动'}</p></div>
         <div><strong>资源</strong>{item.resource ? <p className="sa-meta">{item.resource.mode} · {item.resource.status} · <code>{item.resource.executionRoot}</code>{item.resource.port ? ` · 端口 ${item.resource.port}` : ''}</p> : <p className="sa-muted">无隔离资源记录</p>}<p className="sa-meta">data <code>{item.resource?.dataRoot ?? '—'}</code> · report <code>{item.resource?.reportRoot ?? '—'}</code></p></div>
         <div><strong>最近事件</strong>{item.events[0] ? <p className="sa-meta"><code>{item.events[0].type}</code> · {item.events[0].message}</p> : <p className="sa-muted">尚无事件</p>}<p className="sa-meta">等待：{item.waitingOn ?? 'none'}</p></div>
       </div>

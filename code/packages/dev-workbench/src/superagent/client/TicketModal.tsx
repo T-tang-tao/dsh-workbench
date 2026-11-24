@@ -8,8 +8,7 @@ import type { SuperagentServices } from './session.ts'
 import { isStepBlocked, planRoleOf, stageIndex, topologicalPlan } from './collab.ts'
 import {
   CATEGORY_LABEL, COVERAGE_LABEL, PLAN_ROLE_LABEL, PLAN_STATUS_LABEL, REPORT_LABEL, REVIEW_RESULT_LABEL, REVIEW_TARGET_LABEL,
-  SEVERITY_LABEL, STAGE_LABEL, STATUS_LABEL, ctaLabelForKind, statusClass, time,
-} from './labels.ts'
+  SEVERITY_LABEL, STAGE_LABEL, STATUS_LABEL, ctaLabelForKind, statusClass, time, failureText } from './labels.ts'
 
 function useSnapshot(store: SuperagentStore) {
   return useSyncExternalStore(store.subscribe, () => store.snapshot())
@@ -127,7 +126,7 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
         </div>
       </header>
 
-      {ticket.blockedReason && <p className="sa-banner">{ticket.blockedReason}</p>}
+      {ticket.blockedReason && <p className="sa-banner">{failureText(ticket.blockedReason)}</p>}
 
       {pendingApprovals.length > 0 && (
         <section className="sa-approval">
@@ -500,7 +499,7 @@ function Permissions({ policy, mandates, approvals }: { policy?: PolicyView; man
         </section>
       )}
       <section className="sa-block">
-        <h3>授权（Mandate）</h3>
+        <h3>授权</h3>
         {mandates.length === 0 ? <p className="sa-empty">没有额外授权。</p> : (
           <ul>{mandates.map(item => <li key={item.mandateId}>{item.scope} · {item.operation} · {item.revokedAt ? '已撤销' : item.expiresAt ? `至 ${time(item.expiresAt)}` : '有效'}</li>)}</ul>
         )}

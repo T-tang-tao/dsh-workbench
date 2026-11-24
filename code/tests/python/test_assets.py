@@ -86,6 +86,15 @@ def _append_changes(asset_project, changes):
     write_requirements(path, data)
 
 
+def test_assets_warns_about_functional_cases_without_requirement_links(asset_project):
+    process = call_assets(asset_project)
+    assert process.returncode == 0, process.stderr
+    view = json.loads(process.stdout)
+    warnings = " ".join(view["warnings"])
+    assert "CASE_WITHOUT_REQUIREMENT" in warnings
+    assert "demo_auth_lock_02" in warnings
+
+
 def test_assets_keeps_zero_coverage_warnings_inside_the_coverage_denominator(asset_project):
     process = call_assets(asset_project)
     assert process.returncode == 0, process.stderr
@@ -143,14 +152,12 @@ def _set_requirement_code_impact(asset_project, requirement_id, value):
 
 
 def test_assets_ignores_legacy_requirement_code_impact(asset_project):
-    """需求级 code_impact 已删除：投影只看项目研发模式，台账遗留取值被忽略。"""
+    """需求级 code_impact 与项目级研发模式都已删除：遗留台账字段不参与投影，也不出现 codeImpact。"""
     _set_requirement_code_impact(asset_project, "DEMO-DATA-001", " none ")
     process = call_assets(asset_project)
     assert process.returncode == 0, process.stderr
     view = json.loads(process.stdout)
-    assert {row["id"]: row["codeImpact"] for row in view["requirements"]} == {
-        "DEMO-AUTH-001": "module", "DEMO-DATA-001": "module", "DEMO-AUTH-002": "module",
-    }
+    assert all("codeImpact" not in row for row in view["requirements"])
     assert view["errors"] == []
 
 
@@ -169,7 +176,6 @@ def test_assets_exposes_real_requirements_design_steps_and_full_manifest_defects
     assert view["projectId"] == "demo"
     assert view["requirements"][0] == {
         "id": "DEMO-AUTH-001", "title": "登录", "description": "合法账号可以登录", "module": "auth", "risk": "high", "status": "active",
-        "codeImpact": "module",
         "revision": 0,
         "source": "https://example.test/req/1", "caseIds": ["demo_auth_login_01"], "updatedAt": "",
         "acceptanceCriteria": [{"id": "DEMO-AUTH-001-AC-001", "text": "进入工作台", "caseIds": ["demo_auth_login_01"]}],
@@ -192,7 +198,7 @@ def test_assets_summary_respects_audit_denominators_and_does_not_count_csv_as_au
                                "pendingReviews": 2, "apiDefinitions": 0, "apiCases": 0, "businessScenarios": 0, "testPlans": 0, "defects": 1,
                                "openFeedback": 0, "openProposals": 0}
     auth = next(module for module in view["modules"] if module["id"] == "auth")
-    assert auth == {"id": "auth", "name": "账号认证", "requirements": 1, "coveredRequirements": 1, "functionalCases": 2, "automationCases": 1, "implementedCases": 1, "declared": True}
+    assert auth == {"id": "auth", "name": "账号认证", "requirements": 1, "requirementsTotal": 2, "draftRequirements": 1, "coveredRequirements": 1, "functionalCases": 2, "automationCases": 1, "implementedCases": 1, "declared": True}
 
 
 def test_module_rows_mark_declared_modules(asset_project):

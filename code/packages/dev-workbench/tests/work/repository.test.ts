@@ -17,6 +17,7 @@ function setup() {
       records.set(key, structuredClone(next))
       return next
     },
+    delete: async (key: string) => records.delete(key),
   }
   const domain = { table: () => table } as unknown as Domain<typeof workDomain>
   return { records, repository: new WorkRepository(domain) }
@@ -63,5 +64,14 @@ describe('WorkRepository', () => {
     const updated = await repository.update(value.workId, current => ({ ...current, revision: 2 }))
     expect(updated.revision).toBe(2)
     expect(repository.get(value.workId)?.revision).toBe(2)
+  })
+
+  it('deletes the whole Work row through KvTable.delete', async () => {
+    const { repository } = setup()
+    const value = record('b9e6f652-52be-4cec-9f9d-b8c14801d2a4', 'b'.repeat(64))
+    await repository.put(value)
+    expect(await repository.delete(value.workId)).toBe(true)
+    expect(repository.get(value.workId)).toBeUndefined()
+    expect(await repository.delete(value.workId)).toBe(false)
   })
 })

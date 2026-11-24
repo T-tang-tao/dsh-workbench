@@ -39,6 +39,10 @@ modules:
     name: 工作台信息架构
     docs: docs/功能模块/工作台信息架构
     status: draft
+  - module_id: UI设计工作台
+    name: UI 设计工作台
+    docs: docs/功能模块/UI设计工作台
+    status: draft
 changes:
   - date: '2026-11-10'
     requirement_id: DEV_WORKBENCH-REQ-001
@@ -184,6 +188,101 @@ changes:
     to: draft
     summary: draft.created
     source: ''
+  - date: '2026-11-23'
+    requirement_id: DEV_WORKBENCH-REQ-017
+    actor: agent:ui-design
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-017（UI设计工作台）
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+  - date: '2026-11-23'
+    requirement_id: DEV_WORKBENCH-REQ-018
+    actor: agent:ui-design
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-018（UI设计工作台）
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+  - date: '2026-11-23'
+    requirement_id: DEV_WORKBENCH-REQ-019
+    actor: agent:ui-design
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-019（UI设计工作台）
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+  - date: '2026-11-23'
+    requirement_id: DEV_WORKBENCH-REQ-020
+    actor: agent:ui-design
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-020（UI设计工作台）
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+  - date: '2026-11-23'
+    requirement_id: DEV_WORKBENCH-REQ-021
+    actor: agent:ui-design
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-021（UI设计工作台）
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+  - date: '2026-11-23'
+    requirement_id: DEV_WORKBENCH-REQ-022
+    actor: agent:ui-design
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-022（UI设计工作台）
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+  - date: '2026-11-23'
+    requirement_id: DEV_WORKBENCH-REQ-023
+    actor: agent:ui-design
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-023（UI设计工作台）
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+  - date: '2026-11-23'
+    requirement_id: DEV_WORKBENCH-REQ-024
+    actor: agent:ui-design
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-024（UI设计工作台）
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+  - date: '2026-11-23'
+    requirement_id: DEV_WORKBENCH-REQ-025
+    actor: agent:ui-design
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-025（UI设计工作台）
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+  - date: '2026-11-24'
+    requirement_id: DEV_WORKBENCH-REQ-026
+    actor: agent:agent-center-m1
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-026（Agent 中心：能力目录与团队与规则）
+    source: 用户 2026-11-24 确认 Agent 中心开发方案（能力目录 + 团队与规则，运行配置在页面编辑）
+  - date: '2026-11-24'
+    requirement_id: DEV_WORKBENCH-REQ-027
+    actor: agent:fleet-board-m1
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-027（Agent 中心：全局看板）
+  - date: '2026-11-24'
+    requirement_id: DEV_WORKBENCH-REQ-028
+    actor: agent:ia-nav
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-028（四域导航与工作/Agent 页面归并）
+    source: 用户 2026-11-24 反馈 UI 边界模糊并要求合并可归并页面
 requirements:
   - requirement_id: DEV_WORKBENCH-REQ-001
     title: 需求评审结论与评审人可追溯
@@ -240,7 +339,7 @@ requirements:
     status: draft
     source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
     description: 看板中栏顶部提供常驻叙事条，用「将做/在做/已做」三行回答任务三个时态，每行可点进对应取证视图。将做取 ticket.plan 中 PENDING 步骤按拓扑序前三条；在做取当前执行者、最近事件与每秒走字的已耗时（800
-      毫秒文案节流）；已做取最近 PASSED 阶段名、Ticket 级验收覆盖与 Ticket 级决策结论并显式标注口径。纯客户端投影，不新增后端接口与持久化数据，不改 nextAction 语义，不替换现有九个区块。
+      毫秒文案节流）；已做取最近 PASSED 阶段名、任务级验收覆盖与任务级决策结论并显式标注口径（覆盖口径仍取 Ticket 级 acceptance）。纯客户端投影，不新增后端接口与持久化数据，不改 nextAction 语义，不替换现有九个区块。
     acceptance_criteria:
       - ac_id: DEV_WORKBENCH-REQ-003-AC-001
         text: 给定一个 plan 含五条步骤、其中两条 status 为 PASSED、三条为 PENDING 的 Ticket，当打开看板中栏时，则叙事条将做行按拓扑序显示三条 PENDING 步骤的标题与执行角色。
@@ -255,8 +354,8 @@ requirements:
         text: 给定在做行的状态文案在 400 毫秒内连续变化两次，当渲染时，则第一条文案显示满 800 毫秒后才被替换。
         status: draft
       - ac_id: DEV_WORKBENCH-REQ-003-AC-005
-        text: 给定存在 PASSED 阶段且 Ticket 级 acceptance 有五条、其中 met 三条，当打开看板时，则已做行显示最近 PASSED 阶段名、覆盖比「3/5」与 Ticket 级决策结论，并显式标注覆盖为
-          Ticket 级口径。
+        text: 给定存在 PASSED 阶段且 Ticket 级 acceptance 有五条、其中 met 三条，当打开看板时，则已做行显示最近 PASSED 阶段名、覆盖比「3/5」与任务级决策结论，并显式标注覆盖为
+          「任务级」口径（口径来源仍为 Ticket 级 acceptance）。
         status: draft
     revision: 1
     updated: '2026-11-16T13:50:00Z'
@@ -295,14 +394,14 @@ requirements:
     status: draft
     source: 用户 2026-11-16 指示「修订后创建分支开始开发」；草稿源自 tmp/ui-design/artifacts/需求草稿-协作可视化.md，审核修订依据 reports/需求审核-协作可视化-2026-11-16.md
     description: 每个 PASSED 阶段一张交付卡，聚合阶段节点的执行者/审核者/耗时/轮次/消息与工具调用数/产出条目，该阶段最近审核结论取 ReviewView.result（NEEDS_FIX 显示「需修复」），汇总审核存在时显示其
-      coverage 覆盖比。验收覆盖取 Ticket 级 acceptance 三态计数并显式标注「Ticket 级」，不伪造阶段级归属。卡片默认折叠一行（阶段名、覆盖比、结论），展开显示全部字段，产出条目可点跳资产详情。取数全部来自已加载
+      coverage 覆盖比。验收覆盖取 Ticket 级 acceptance 三态计数并显式标注「任务级」，不伪造阶段级归属。卡片默认折叠一行（阶段名、覆盖比、结论），展开显示全部字段，产出条目可点跳资产详情。取数全部来自已加载
       TaskWorkflow 与 TicketDetailView，不新增请求。
     acceptance_criteria:
       - ac_id: DEV_WORKBENCH-REQ-005-AC-001
         text: 给定一个含两个 PASSED 阶段的 Ticket，当打开看板时，则渲染两张交付卡且按阶段顺序排列。
         status: draft
       - ac_id: DEV_WORKBENCH-REQ-005-AC-002
-        text: 给定 Ticket 级 acceptance 有五条、其中 met 三条、unmet 一条、pending 一条，当渲染交付卡时，则覆盖比显示「3/5」、三态计数分别为 3、1、1，且标注为 Ticket 级口径。
+        text: 给定 Ticket 级 acceptance 有五条、其中 met 三条、unmet 一条、pending 一条，当渲染交付卡时，则覆盖比显示「3/5」、三态计数分别为 3、1、1，且标注为「任务级」口径（口径来源仍为 Ticket 级 acceptance）。
         status: draft
       - ac_id: DEV_WORKBENCH-REQ-005-AC-003
         text: 给定一个阶段最近一条审核结论为 NEEDS_FIX，当渲染交付卡时，则卡头结论显示「需修复」并展开显示摘要原文。
@@ -554,6 +653,435 @@ requirements:
     revision: 1
     updated: '2026-11-22T13:12:24Z'
     updated_by: agent:ia-001
+  - requirement_id: DEV_WORKBENCH-REQ-017
+    title: UI 影响判定与设计入口
+    module_id: UI设计工作台
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+    description: >-
+      Work 当前没有「是否涉及用户可见界面」的结构化判定，开发 Agent 只能在实现阶段临场猜页面结构。本需求要求对每个 Work 给出
+      none/minor/major/new/unknown 五级判定，记录理由、涉及页面、来源 revision 与判定人，并保存为 Work Artifact；unknown
+      不得当作 none，none 不创建空设计任务，major/new 必须走完整设计与基线。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-017-AC-001
+        text: >-
+          给定一个 Work 的来源需求包含页面、按钮或表单变化，当执行影响判定时，则返回五级之一并写出理由、涉及页面和来源 revision，
+          保存为 uiKind=impact 的 Artifact。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-017-AC-002
+        text: >-
+          给定需求上下文缺失或互相冲突，当执行影响判定时，则等级为 unknown 且缺失项列表非空，不得返回 none。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-017-AC-003
+        text: >-
+          给定判定结果为 none，当计划被接受时，则不创建 ui-design Ticket 或 UI 设计 Step，判定 Artifact 与理由仍可查询。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-017-AC-004
+        text: >-
+          给定用户把 minor 调整为 major，当保存判定时，则新增一个 impact Artifact 版本并记录调整原因，旧版本保持只读。
+        status: draft
+    revision: 1
+    updated: '2026-11-23T13:45:00Z'
+    updated_by: agent:ui-design
+  - requirement_id: DEV_WORKBENCH-REQ-018
+    title: 设计简报与 UX 规格
+    module_id: UI设计工作台
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+    description: >-
+      设计任务缺少统一输入时，UI Worker 会从聊天和零散文件里自行补全产品规则。本需求要求为 major/new 设计任务生成可评审的
+      Design Brief 与 UX Spec，绑定来源需求 revision、页面范围、状态矩阵与未决问题；不复制需求正文，不新增未经确认的产品范围、
+      流程或权限。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-018-AC-001
+        text: >-
+          给定一个 major 或 new 的设计任务，当 Brief 生成时，则包含目标用户、用户任务、范围与非目标、涉及页面、来源需求 revision、
+          状态覆盖与未决问题，缺一项不得标记为可评审。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-018-AC-002
+        text: >-
+          给定来源需求 revision 已变化，当重新生成 Brief 时，则新增 Brief 版本并更新来源 revision，旧版本仍可查询。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-018-AC-003
+        text: >-
+          给定 UX Spec 覆盖核心页面，当提交评审时，则每个页面都有入口、主要动作、成功/失败/取消/恢复与权限说明。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-018-AC-004
+        text: >-
+          给定关键产品规则缺失，当生成 Brief 时，则该规则进入 unresolved 列表，Brief 保持 draft 且不出现推断出的业务规则。
+        status: draft
+    revision: 1
+    updated: '2026-11-23T13:45:00Z'
+    updated_by: agent:ui-design
+  - requirement_id: DEV_WORKBENCH-REQ-019
+    title: 设计系统提取与复用
+    module_id: UI设计工作台
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+    description: >-
+      项目已有 token、组件和页面模式，但设计任务常从零开始，生成与现有页面冲突的配色和组件。本需求要求从源码与文档提取设计系统
+      快照，区分 observed/candidate/approved/deprecated，报告文档与实现的 Drift，并要求新设计优先复用现有 token 与组件；
+      扫描结果不得自动升级为项目规范。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-019-AC-001
+        text: >-
+          给定项目存在 CSS 变量与公共组件，当执行提取时，则 Snapshot 列出 token/组件、来源 locator 与 observed 状态，
+          不标记为 approved。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-019-AC-002
+        text: >-
+          给定设计文档与实现 CSS 的值不一致，当生成 Snapshot 时，则 Drift 报告同时列出来源与两个值，且不覆盖任一方。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-019-AC-003
+        text: >-
+          给定原型使用未批准 token，当登记设计版本时，则返回 UI_DESIGN_TOKEN_UNAPPROVED 并拒绝成为基线。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-019-AC-004
+        text: >-
+          给定用户批准某个候选 token，当 Snapshot 更新时，则该项状态变为 approved 并记录 Decision 引用，旧版本保留。
+        status: draft
+    revision: 1
+    updated: '2026-11-23T13:45:00Z'
+    updated_by: agent:ui-design
+  - requirement_id: DEV_WORKBENCH-REQ-020
+    title: 原型与 Mock 场景资产
+    module_id: UI设计工作台
+    priority: P1
+    risk: high
+    status: draft
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+    description: >-
+      原型常以截图、聊天附件或临时 HTML 散落，无法复现，也没有版本；Mock 数据写死在代码里，空态、错误态、权限态没有验证。
+      本需求要求用隔离原型目录承载 React/TypeScript 原型、Manifest、Screen Spec 与 Mock 场景，按版本快照保存并计算 checksum，
+      原型只读 Mock、不访问生产 API；已登记版本不可覆盖。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-020-AC-001
+        text: >-
+          给定一个设计版本，当登记时，则 Manifest 包含 designId、workId、projectId、version、checksum、screens、
+          mockScenarios、viewports 与 sourceRefs，缺项返回 UI_DESIGN_MANIFEST_INVALID。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-020-AC-002
+        text: >-
+          给定 Manifest 指向 ../、绝对路径或 store 外路径，当登记时，则拒绝写入并返回 UI_DESIGN_MANIFEST_INVALID，
+          store 外无任何文件变化。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-020-AC-003
+        text: >-
+          给定一个原型版本，当读取 Mock 场景时，则至少有 normal 与适用的 empty/loading/error/permission，每个场景有来源标记，
+          fixture 不含密钥或生产个人信息。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-020-AC-004
+        text: >-
+          给定原型引用生产 API 地址或密钥，当登记时，则返回 UI_DESIGN_PRODUCTION_REF 并拒绝登记。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-020-AC-005
+        text: >-
+          给定已登记版本，当再次读取时，则 checksum 重算与登记值一致，版本内容未被修改。
+        status: draft
+    revision: 1
+    updated: '2026-11-23T13:45:00Z'
+    updated_by: agent:ui-design
+  - requirement_id: DEV_WORKBENCH-REQ-021
+    title: 设计评审与 Work 基线
+    module_id: UI设计工作台
+    priority: P1
+    risk: high
+    status: draft
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+    description: >-
+      设计评审常停留在聊天里，无法回答哪个版本被批准；开发拿到的是最新文件而不是已确认版本。本需求要求以 Work Artifact 的精确版本
+      为对象提交评审，由人批准为 Work 基线；基线不可覆盖，修改生成后继版本；major/new 无基线时 Work 完成门禁阻塞。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-021-AC-001
+        text: >-
+          给定一个已提交评审的精确版本，当有权限的人批准时，则 Decision 绑定 artifactId、version、revision 与 Work revision，
+          该版本成为 Work 基线。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-021-AC-002
+        text: >-
+          给定 UI Worker 或 Agent 自行提交批准，当尝试决定时，则拒绝并返回 UI_DESIGN_SELF_APPROVAL，基线不变。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-021-AC-003
+        text: >-
+          给定已批准基线，当提出修改时，则创建 successor Artifact/version，旧基线内容与 Decision 保持只读。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-021-AC-004
+        text: >-
+          给定 major/new Work 没有已接受基线，当运行完成门禁时，则返回 ui-baseline-required；给定 minor/none，
+          则不返回该阻塞。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-021-AC-005
+        text: >-
+          给定两个评审同时基于同一 revision，当后一个提交时，则返回 UI_DESIGN_REVISION_CONFLICT，不覆盖前一个 Decision。
+        status: draft
+    revision: 1
+    updated: '2026-11-23T13:45:00Z'
+    updated_by: agent:ui-design
+  - requirement_id: DEV_WORKBENCH-REQ-022
+    title: 预览能力与静态降级
+    module_id: UI设计工作台
+    priority: P1
+    risk: high
+    status: draft
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+    description: >-
+      设计评审需要看到真实页面，但预览依赖本机子进程、端口、浏览器与安全隔离；环境不满足时，界面容易显示空白或伪造成功。
+      本需求要求探测预览与浏览器能力，能力可用时提供绑定精确版本的受控预览，不可用时提供静态截图与产物下载，并明确标记
+      blocked/unverified；预览不得获得 Host Cookie 或生产写权限。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-022-AC-001
+        text: >-
+          给定当前环境没有浏览器或安全预览能力，当打开 UI 设计区时，则显示 preview unavailable、原因与静态截图/下载入口，
+          不出现通过状态。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-022-AC-002
+        text: >-
+          给定静态截图证据，当展示时，则每张截图绑定 version、screen、viewport 与 scenario；缺截图时显示 unverified。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-022-AC-003
+        text: >-
+          给定实时预览已启用，当停止预览时，则进程、端口与临时目录释放可确认；失败时显示 cleanup_pending 与诊断 ID。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-022-AC-004
+        text: >-
+          给定预览请求包含未注册命令或任意 shell 参数，当启动时，则拒绝并返回 PREVIEW_COMMAND_REJECTED。
+        status: draft
+    revision: 1
+    updated: '2026-11-23T13:45:00Z'
+    updated_by: agent:ui-design
+  - requirement_id: DEV_WORKBENCH-REQ-023
+    title: 开发交接与基线新鲜度
+    module_id: UI设计工作台
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+    description: >-
+      开发 Worker 拿到聊天记录、截图或最新文件，无法确认自己实现的是哪个已批准版本；基线变化后旧交接仍然有效，导致实现偏离。
+      本需求要求从已批准基线生成结构化交接，包含版本、commit/checksum、屏幕、状态、Mock、token、AC 与禁止偏离项；
+      来源或设计系统变化时标记 stale。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-023-AC-001
+        text: >-
+          给定一个已批准基线，当生成交接时，则包含 Artifact/version/revision、Manifest checksum、屏幕/路由、状态、Mock、
+          token、AC、禁止偏离项与证据引用。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-023-AC-002
+        text: >-
+          给定来源需求 revision 或设计系统 revision 在交接后变化，当读取交接时，则状态为 stale 并列出变化来源。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-023-AC-003
+        text: >-
+          给定开发 Worker 启动实现，当读取交接时，则只能声明实现已批准版本；交接为 stale 时必须先请求更新，不得静默按旧版实现。
+        status: draft
+    revision: 1
+    updated: '2026-11-23T13:45:00Z'
+    updated_by: agent:ui-design
+  - requirement_id: DEV_WORKBENCH-REQ-024
+    title: 视觉微调与范围锁定
+    module_id: UI设计工作台
+    priority: P2
+    risk: medium
+    status: draft
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+    description: >-
+      用户看到页面后常只说局部微调，Agent 容易全页重写或改动公共 token；浏览器里的临时样式修改无法保存为可审阅版本。本需求要求
+      通过稳定节点 ID 选择元素，把自然语言要求转为受范围约束的 Edit Plan，只修改授权区域，生成后继版本与同条件前后对比；
+      不依赖 React Fiber 私有结构，不把 DOM 临时修改当最终资产。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-024-AC-001
+        text: >-
+          给定元素带 data-dsh-ui-id，当用户在选择模式点击时，则 Inspector 显示准确节点 ID、页面与 source mapping
+          （或明确 unmapped）。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-024-AC-002
+        text: >-
+          给定用户只授权修改一个节点，当尝试改动其他节点或全局 token 时，则返回 SCOPE_EXPANSION_REQUIRED，原型保持不变。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-024-AC-003
+        text: >-
+          给定一次被接受的微调，当保存时，则创建 successor 版本并保存同 route/viewport/theme/scenario 的前后截图，
+          旧基线不变。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-024-AC-004
+        text: >-
+          给定无法映射 source 的元素，当选择时，则退化为区域批注并说明无法定位，不伪造组件信息。
+        status: draft
+    revision: 1
+    updated: '2026-11-23T13:45:00Z'
+    updated_by: agent:ui-design
+  - requirement_id: DEV_WORKBENCH-REQ-025
+    title: UI 验收与项目设计资产
+    module_id: UI设计工作台
+    priority: P2
+    risk: high
+    status: draft
+    source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+    description: >-
+      实现完成后没有稳定对照已批准基线，设计变更与开发偏差混在一起；项目级设计资产没有索引。本需求要求对实际运行页面按基线采集
+      证据，分类实现偏差、设计变更、环境噪声与未验证，并把已批准基线晋升为项目设计资产索引；无浏览器时标 blocked/unverified，
+      不以像素 diff 代替审美判断。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-025-AC-001
+        text: >-
+          给定一个已实现页面与已批准基线，当执行 UI 验收时，则按 screen/viewport/scenario 采集证据，并把差异分类为
+          expected、implementation-regression、design-baseline-change-required、environment-noise、inconclusive 之一且附证据。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-025-AC-002
+        text: >-
+          给定没有浏览器或无法访问目标环境，当执行 UI 验收时，则返回 blocked/unverified，不出现 pass。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-025-AC-003
+        text: >-
+          给定已批准基线，当晋升项目设计资产时，则使用幂等键写入索引；重复请求不新增第二条。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-025-AC-004
+        text: >-
+          给定晋升失败，当读取 Work 与项目资产时，则 Artifact 不显示为项目基线，Work Step 不标记成功，重试使用同一幂等键。
+        status: draft
+    revision: 1
+    updated: '2026-11-23T13:45:00Z'
+    updated_by: agent:ui-design
+  - requirement_id: DEV_WORKBENCH-REQ-026
+    title: Agent 中心：能力目录与团队与规则
+    module_id: 工作台信息架构
+    priority: P1
+    risk: high
+    status: draft
+    source: 用户 2026-11-24 确认 Agent 中心开发方案（能力目录 + 团队与规则，运行配置在页面编辑）
+    description: >-
+      能力目录只读汇总 Host 上报的 Agent、工作台工具与 Python 测试引擎；团队与规则分「工作区级 / 本项目」两带：
+      通用带展示运行成员、并发上限、运行边界、Reviewer 绑定与团队提示词（可编辑），本项目带展示项目身份、
+      项目约定三件套、项目上下文计数与项目策略（可编辑）。策略与提示词写入带 revision CAS 且仅限人工操作；
+      自动推送、自动合并、项目级并发、全局并发上限与模型路由不可编辑并说明未接入原因。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-001
+        text: 给定能力目录返回 N 条能力，当打开能力目录，则概览显示 N，且「可用 + 需要关注 + 状态未知 = N」，各分组标题数量之和等于 N。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-002
+        text: 给定某能力可用性为不可用且健康度为不健康，当渲染，则该能力只计入「需要关注」一次，行徽标显示「不可用」「不健康」。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-003
+        text: 给定能力目录返回空数组或读取失败，当渲染，则显示空态或 role=alert 与重试入口，页面不出现任何 0；读取失败时保留上一次成功数据。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-004
+        text: 给定全局未选择项目，当进入能力目录，则直接渲染目录内容且不出现「当前还没有项目」；当切到团队与规则，则工具栏出现项目选择器。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-005
+        text: 给定 superagent.agentCenter 服务缺失，当进入两页，则显示「SuperAgent 服务未加载」与打开看板入口，工作首页、工作任务与项目空间不受影响。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-006
+        text: 给定项目策略 revision 为 3、autoPush 为 true 且运行期 autoPush 能力为 false，当渲染团队与规则，则显示「只读版本 3」与「自动推送 未接入：Host 拒绝启用」，不得显示为已生效。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-007
+        text: 给定项目约定 present 含 README.md 与 AGENTS.md、missing 含产品文档模板，当渲染，则逐条显示存在与缺失路径；conventions 缺省时显示「未检查」而不是齐备。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-008
+        text: 给定保存策略时携带 expectedRevision 且 Host 返回「策略版本冲突：当前 revision N，提交 revision M」，当渲染，则原样显示冲突文案并提供重新读取，未保存草稿保留。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-009
+        text: 给定审核模式选择自动但对应固定 Reviewer 未绑定或已停用，当编辑策略，则保存按钮禁用并提示先启用固定 Reviewer 或改为人工启动。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-010
+        text: 给定团队提示词单段超过 4000 字符，当编辑，则保存禁用并显示字数；保存携带 baseRevision，版本冲突时保留草稿，提示词卡标注「工作区级 · 所有项目共用」。
+        status: draft
+    revision: 1
+    updated: '2026-11-24T05:20:00Z'
+    updated_by: agent:agent-center-m1
+  - requirement_id: DEV_WORKBENCH-REQ-027
+    title: Agent 中心：全局看板（跨项目看板汇总）
+    module_id: 工作台信息架构
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-24 确认把各项目 SuperAgent 看板汇到一页的方案
+    description: >-
+      全局看板把每个项目的 SuperAgent 看板汇到一页：项目摘要（autonomy、执行中/上限、队列、更新时间）、
+      任务卡（分桶「待你处理 → 进行中 → 阻塞 → 已完成」、进度、参与 Agent、待审批、需求 chip）、
+      选中任务的六阶段协作图（任务卡居中置顶、阶段卡折行居中、贝塞尔连线），并提供画布/列表双视图。
+      本页只读，驱动 Ticket 的动作仍在项目看板；合计只累加读取成功的项目，失败项目显示「暂不可用 + 原因」。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-001
+        text: 给定三个项目各自返回看板任务，当打开全局看板，则每个项目一个区块，区块任务集合与该项目的 board.tasks 一致，顶部合计等于各区块之和。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-002
+        text: 给定某项目看板读取失败，当渲染，则该区块显示「暂不可用 + 原因」，不计入合计，其余区块正常渲染。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-003
+        text: 给定任务卡按「待你处理 → 进行中 → 阻塞 → 已完成」分桶，当同一桶内有多条任务，则按更新时间倒序排列。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-004
+        text: 给定任务关联需求，当渲染任务卡，则显示需求编号 chip；未关联需求时不伪造 chip。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-005
+        text: 给定选中任务，当展开协作图，则任务卡居中置顶、六个阶段卡折行居中，连线两端都对应真实存在的节点，窗口缩放后连线仍对准卡片边缘。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-006
+        text: 给定全局看板同时显示多个项目，当渲染，则全页只展开一个项目与一个任务；切换任务时旧协作图收起。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-007
+        text: 给定本页只读，当渲染，则不出现启动/继续/审核/重试/验收按钮，只提供打开该项目看板与打开会话。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-008
+        text: 给定画布/列表双视图，当切换，则两视图数据一致；搜索按项目名、任务标题或需求编号命中。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-009
+        text: 给定项目超过 8 个或单项目任务超过 30 个，当渲染，则显示「更多项目 / 查看全部」提示并可跳转对应看板或项目空间。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-010
+        text: 给定 1024 宽视口，当打开全局看板，则 documentElement.scrollWidth 等于视口宽度（无横向溢出），窄屏自动单列并隐藏连线。
+        status: draft
+    revision: 1
+    updated: '2026-11-24T10:05:00Z'
+    updated_by: agent:fleet-board-m1
+  - requirement_id: DEV_WORKBENCH-REQ-028
+    title: 四域导航与工作/Agent 页面归并
+    module_id: 工作台信息架构
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-11-24 反馈 UI 边界模糊（看板与全部 Agent 入口归属不清），要求合并可归并的页面
+    description: >-
+      把六个业务一级入口收敛为四个：工作、项目空间、Agent 中心、工作台配置；SuperAgent 主控保持独立。
+      工作域合并首页、任务、待我决定、看板四个页签；全局看板从 Agent 中心迁入工作域。
+      Agent 中心改为 Agent 团队、能力与工具、执行记录三页：Agent 团队先列全部 Agent，执行记录承接原运行中心。
+      项目空间概览分区显示项目总览与工作入口两个可见页签，工作入口提供打开项目看板动作。
+      工作台配置只保留项目配置；运行诊断、迁移与对账、界面偏好占位入口移除。
+      旧 main key 与深链继续映射；无项目时工作区级页面各自渲染空态，不被「当前还没有项目」整页替换。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-001
+        text: 给定工作台已安装，当用户打开侧栏，则按顺序显示工作、项目空间、Agent 中心、工作台配置四个业务入口，并显示独立的 SuperAgent 主控入口。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-002
+        text: 给定用户打开工作域，当渲染一级页签，则依次显示首页、任务、待我决定、看板；看板不显示项目选择器，未选项目时仍可打开。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-003
+        text: 给定用户打开 Agent 中心，当渲染一级页签，则依次显示 Agent 团队、能力与工具、执行记录；Agent 团队先显示全部 Agent 表，再显示运行摘要。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-004
+        text: 给定用户打开项目空间概览，当渲染分区页签，则显示项目总览与工作入口；工作入口列出本项目任务单，存在待推进任务时「打开项目看板」可用，无任务单时禁用并说明原因。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-005
+        text: 给定用户打开工作台配置，当渲染，则只显示项目配置页；项目目录迁移入口仍在项目配置内，不出现运行诊断、迁移与对账、界面偏好页签。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-006
+        text: 给定用户从旧 main key 或旧深链进入，当导航加载，则映射到工作、Agent 中心或工作台配置的新入口，页面不为空白。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-007
+        text: 给定工作区没有项目，当用户打开工作首页、任务、待我决定、看板、项目总览、执行记录或项目配置，则显示各自的空态或加载态，不被「当前还没有项目」整页替换。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-008
+        text: 给定工作首页同时存在等待人工与进行中的 Work，当渲染，则同一 Work 只出现一次：等待人工只进「等你处理的工作」，进行中只进「正在进行」。
+        status: draft
+    revision: 1
+    updated: '2026-11-24T14:42:00Z'
+    updated_by: agent:ia-nav
 traceability:
   coverage_statuses:
     - active

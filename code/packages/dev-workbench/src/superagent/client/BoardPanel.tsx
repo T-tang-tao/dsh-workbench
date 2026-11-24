@@ -10,14 +10,18 @@ import { TicketModal } from './TicketModal.tsx'
 import { RunCenter } from './RunCenter.tsx'
 import {
   KIND_LABEL, NODE_STATUS_LABEL, STAGE_LABEL, STATUS_LABEL, WAITING_ON_LABEL, advanceHint, clock, duration,
-  ctaLabelForKind, statusClass, statusPhrase, taskTypeLabel, time,
-} from './labels.ts'
+  ctaLabelForKind, statusClass, statusPhrase, taskTypeLabel, time, failureText } from './labels.ts'
 import { activeNodes, buildStageRail, isTerminalTaskStatus, recentItems, taskCardView, visibleTaskGroups, type StageSegment } from './model.ts'
 import { clip } from './fold.ts'
 import { buildFleetForest, fleetDetail } from './fleet/fleetForest.ts'
 import { buildFleetFocus } from './fleet/focus.ts'
 import { AgentGraph } from './fleet/AgentGraph.tsx'
 import { AgentTeam } from './fleet/AgentTeam.tsx'
+import {
+  AUTONOMY_OPTIONS, POLICY_DELIVERY_FLAGS, POLICY_FLAGS, POLICY_NUMBERS, POLICY_REVIEW_MODES, REVIEW_MODE_OPTIONS,
+  RUNTIME_STATUS_LABEL, isPolicyDirty, nextPolicyDraft, nextQuickAutonomy, policySaveNotice, policySavePayload,
+  reviewAgent, shouldClosePolicy, type PolicyFlag, type PolicyNumber, type PolicyReviewModeKey,
+} from './policy.ts'
 import { PulseEvents } from './fleet/PulseEvents.tsx'
 import { PulseHeader } from './fleet/PulseHeader.tsx'
 import { PulseTasks } from './fleet/PulseTasks.tsx'
@@ -231,7 +235,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
       {snap.notice && <p className="sa-app-notice">{snap.notice}</p>}
       {health && (health.effectsFailed > 0 || health.queue > 0) && (
         <p className="sa-app-notice">
-          {health.workers}/{health.maxWorkers} 个 Worker 在跑
+          执行中 {health.workers}/{health.maxWorkers}
           {health.queue > 0 ? ` · ${health.queue} 个排队` : ''}
           {health.effectsPending > 0 ? ` · ${health.effectsPending} 条投递待重试` : ''}
           {health.effectsFailed > 0 ? ` · ${health.effectsFailed} 条投递失败` : ''}
@@ -270,7 +274,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
               <section className="sa-task-head">
                 <h1>{task.ticket.title}</h1>
                 <p className="sa-task-phrase">{statusPhrase(task.ticket.status, task.currentStageLabel, task.ticket.attempt)}</p>
-                {task.ticket.blockedReason && <p className="sa-task-blocked">{task.ticket.blockedReason}</p>}
+                {task.ticket.blockedReason && <p className="sa-task-blocked">{failureText(task.ticket.blockedReason)}</p>}
                 <p className="sa-task-goal">{task.ticket.goal}</p>
                 <div className="sa-task-meta">
                   <span className="sa-task-badges">
@@ -283,7 +287,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
                   {task.ticket.waitingOn && task.ticket.waitingOn !== 'none' && (
                     <span>
                       {task.ticket.waitingOn === 'queue' && task.queuePosition
-                        ? `队列第 ${task.queuePosition} 位 · 等 Worker 槽`
+                        ? `队列第 ${task.queuePosition} 位 · 等待执行槽位`
                         : WAITING_ON_LABEL[task.ticket.waitingOn]}
                     </span>
                   )}
@@ -713,110 +717,11 @@ function AutonomySwitch({ autonomy, onToggle }: { autonomy: Autonomy; onToggle: 
   )
 }
 
-type PolicyFlag = {
-  [K in keyof ProjectPolicy]: ProjectPolicy[K] extends boolean ? K : never
-}[keyof ProjectPolicy]
-type PolicyNumber = {
-  [K in keyof ProjectPolicy]: ProjectPolicy[K] extends number ? K : never
-}[keyof ProjectPolicy]
-type PolicyReviewModeKey = 'requirementReviewMode' | 'codeReviewMode'
-
-export function nextQuickAutonomy(autonomy: Autonomy): Autonomy | undefined {
-  if (autonomy === 'auto') return 'confirm'
-  if (autonomy === 'confirm') return 'auto'
-  return undefined
-}
-
-const POLICY_FIELDS = [
-  'autonomy', 'requirementReviewMode', 'codeReviewMode', 'autoTesting', 'autoRetry', 'autoCommit',
-  'autoPush', 'autoMerge', 'requireRequirementConfirmation', 'requireFinalAcceptance',
-  'maxAttempts', 'maxReviewRetries', 'maxTestRetries', 'timeoutMinutes',
-] as const satisfies readonly Exclude<keyof ProjectPolicy, 'revision'>[]
-
-export function policySavePayload(
-  draft: ProjectPolicy | Partial<ProjectPolicy>,
-  loaded: ProjectPolicy,
-): { patch: Partial<ProjectPolicy>; expectedRevision: number } {
-  const patch: Partial<ProjectPolicy> = {}
-  for (const key of POLICY_FIELDS) {
-    if (draft[key] !== undefined && draft[key] !== loaded[key]) {
-      Object.assign(patch, { [key]: draft[key] })
-    }
-  }
-  return { patch, expectedRevision: loaded.revision }
-}
-
-export function isPolicyDirty(
-  draft: ProjectPolicy | Partial<ProjectPolicy> | undefined,
-  loaded: ProjectPolicy | undefined,
-): boolean {
-  if (!draft || !loaded) return false
-  return Object.keys(policySavePayload(draft, loaded).patch).length > 0
-}
-
-export function shouldClosePolicy(dirty: boolean, confirm: () => boolean): boolean {
-  return !dirty || confirm()
-}
-
-export function policySaveNotice(result: { revision?: number }): string {
-  const revision = result.revision === undefined ? '策略已保存' : `已保存 revision ${result.revision}`
-  return `${revision}；后续派发与自动推进读取新策略，运行中的 Session 不会中途切换模型或权限。`
-}
-
-export function nextPolicyDraft(
-  currentDraft: ProjectPolicy | Partial<ProjectPolicy> | undefined,
-  previousPolicy: ProjectPolicy | undefined,
-  nextPolicy: ProjectPolicy | undefined,
-): ProjectPolicy | Partial<ProjectPolicy> | undefined {
-  if (!currentDraft || !previousPolicy) return nextPolicy
-  return isPolicyDirty(currentDraft, previousPolicy) ? currentDraft : nextPolicy
-}
-
-const POLICY_REVIEW_MODES: { key: PolicyReviewModeKey; label: string; agentId: string; preset: string }[] = [
-  { key: 'requirementReviewMode', label: '需求独立审核', agentId: 'agent-requirement-reviewer', preset: 'requirement-reviewer' },
-  { key: 'codeReviewMode', label: '代码独立审核', agentId: 'agent-code-reviewer', preset: 'code-reviewer' },
-]
-
-const REVIEW_MODE_OPTIONS: { value: ProjectPolicy['requirementReviewMode']; label: string; hint: string }[] = [
-  { value: 'automatic', label: '自动派发', hint: '执行完成后立即派发给固定 Reviewer' },
-  { value: 'manual', label: '人工启动', hint: '停在审核节点，等你点「启动独立审核」' },
-]
-
-function reviewAgent(
-  item: (typeof POLICY_REVIEW_MODES)[number],
-  agents: AgentView[],
-): AgentView | undefined {
-  return agents.find(agent => (
-    agent.agentId === item.agentId && agent.preset === item.preset && agent.enabled && agent.assignable
-  ))
-}
-
-const POLICY_FLAGS: { key: PolicyFlag; label: string; hint: string }[] = [
-  { key: 'autoTesting', label: '自动进入测试', hint: '开发和审核完成后自动切换到测试阶段，不代替正式测试运行' },
-  { key: 'autoRetry', label: '失败自动重试', hint: '执行方失败时换会话重试，达到上限才停下' },
-  { key: 'requireRequirementConfirmation', label: '需求需人工确认', hint: '需求审核通过后仍等待你确认再进入开发' },
-  { key: 'requireFinalAcceptance', label: '交付需人工验收', hint: '全部阶段完成后等待你最终验收' },
-]
-
-const POLICY_DELIVERY_FLAGS: { key: PolicyFlag; label: string; hint: string }[] = [
-  { key: 'autoCommit', label: '允许任务分支内提交', hint: '只在任务分支内提交，不推送、不合并；实际命令仍受权限与审批约束' },
-]
-
-const POLICY_NUMBERS: { key: PolicyNumber; label: string; min: number; max: number; hint: string }[] = [
-  { key: 'maxAttempts', label: '执行尝试上限', min: 1, max: 20, hint: '包含首次执行' },
-  { key: 'maxReviewRetries', label: '审核返工上限', min: 1, max: 20, hint: '审核退回后最多返工次数' },
-  { key: 'maxTestRetries', label: '测试重试上限', min: 1, max: 20, hint: '测试失败后最多重试次数' },
-  { key: 'timeoutMinutes', label: '会话超时（分钟）', min: 1, max: 1440, hint: '到期终止会话并释放 Worker 槽位' },
-]
-
-const AUTONOMY_OPTIONS: { value: Autonomy; label: string; hint: string }[] = [
-  { value: 'manual', label: '手动', hint: '每一步都由你在会话或看板中发起' },
-  { value: 'confirm', label: '确认', hint: '等待人工推进，关键动作由你发起' },
-  { value: 'auto', label: '自动', hint: '验收通过后自动推进；人工门禁仍优先' },
-]
-
-const RUNTIME_STATUS_LABEL: Record<AgentView['runtimeStatus'], string> = {
-  unknown: '状态未知', available: '空闲', busy: '执行中',
+// 策略表单的字段清单、词表与纯函数统一放在 policy.ts：看板弹窗与工作台「Agent 中心 ·
+// 团队与规则」页面共用同一份，字段集合由同一批常量驱动。这里 re-export 保持既有导出路径，
+// 现有调用方（含 tests/superagent/policyView.test.ts）不需要改。
+export {
+  isPolicyDirty, nextPolicyDraft, nextQuickAutonomy, policySaveNotice, policySavePayload, shouldClosePolicy,
 }
 
 export function TeamRuntimeSummary({
@@ -847,12 +752,12 @@ export function TeamRuntimeSummary({
         <span className="sa-chip">{autonomy ? AUTONOMY_OPTIONS.find(item => item.value === autonomy)?.label : '当前配置'}</span>
       </header>
       <div className="sa-team-metrics">
-        <div><strong>{health?.workers ?? 0} / {maxConcurrentWorkers} Worker</strong><span>实际运行 / 全局上限</span></div>
-        <div><strong>队列 {health?.queue ?? 0}</strong><span>等待 Worker 槽位</span></div>
+        <div><strong>执行中 {health?.workers ?? 0} / {maxConcurrentWorkers}</strong><span>实际运行 / 全局上限</span></div>
+        <div><strong>队列 {health?.queue ?? 0}</strong><span>等待执行槽位</span></div>
         <div><strong>需求审核：{modeLabel(requirementReviewMode, POLICY_REVIEW_MODES[0])}</strong><span>固定只读 Reviewer</span></div>
         <div><strong>代码审核：{modeLabel(codeReviewMode, POLICY_REVIEW_MODES[1])}</strong><span>固定只读 Reviewer</span></div>
         <div><strong>同项目写入未隔离</strong><span>并发时可能修改同一目录</span></div>
-        <div><strong>worktree 隔离未启用</strong><span>当前不能安全隔离并行写入</span></div>
+        <div><strong>工作树隔离未启用</strong><span>当前不能安全隔离并行写入</span></div>
       </div>
       <div className="sa-team-members">
         <div className="sa-team-members-head">
@@ -870,7 +775,7 @@ export function TeamRuntimeSummary({
         </ul>
       </div>
       <p className="sa-team-capability-line">
-        当前仅全局 maxConcurrentWorkers={maxConcurrentWorkers} 生效；项目级并发限制未接入。{' · '}
+        当前仅全局并发上限 {maxConcurrentWorkers} 生效；项目级并发限制未接入。{' · '}
         {capabilities.orchestratorModelInheritance ? '主控模型继承已接入' : '主控模型继承未接入'}
         {' · '}
         {capabilities.roleModelOverride ? '角色模型覆盖已接入' : '角色模型覆盖未接入'}
@@ -1055,10 +960,10 @@ export function PolicyDialog({
               <div className="sa-policy-route">
                 <div className="sa-policy-route-target">
                   <strong>模型路由尚未接入</strong>
-                  <span>目标顺序为 Agent 显式覆盖 → 跟随主控实际模型 → 团队固定模型。当前 Session 创建接口没有模型参数，不能提供可编辑下拉框。</span>
+                  <span>目标顺序为 Agent 显式覆盖 → 跟随主控实际模型 → 团队固定模型。当前会话创建接口没有模型参数，不能提供可编辑下拉框。</span>
                 </div>
                 <div className="sa-policy-capabilities model">
-                  <div><strong>{capabilities.orchestratorModelInheritance ? '主控模型继承已接入' : '主控模型继承未接入'}</strong><span>当前 Worker 不会隐式继承或切换主控会话模型。</span></div>
+                  <div><strong>{capabilities.orchestratorModelInheritance ? '主控模型继承已接入' : '主控模型继承未接入'}</strong><span>执行 Agent 不会隐式继承或切换主控会话模型。</span></div>
                   <div><strong>{capabilities.roleModelOverride ? '角色模型覆盖已接入' : '角色模型覆盖未接入'}</strong><span>没有会话级模型快照前，不提供按 Agent 选择模型的假开关。</span></div>
                 </div>
               </div>
@@ -1097,14 +1002,14 @@ export function PolicyDialog({
             <section className="sa-policy-group">
               <header><h4>并发与写入隔离</h4><span>只读展示 Host 当前强制边界</span></header>
               <div className="sa-policy-runtime-facts">
-                <div><strong>{health?.workers ?? 0} / {maxConcurrentWorkers} Worker</strong><span>实际运行 / 全局上限</span></div>
-                <div><strong>队列 {health?.queue ?? 0}</strong><span>等待 Worker 槽位</span></div>
+                <div><strong>执行中 {health?.workers ?? 0} / {maxConcurrentWorkers}</strong><span>实际运行 / 全局上限</span></div>
+                <div><strong>队列 {health?.queue ?? 0}</strong><span>等待执行槽位</span></div>
                 <div><strong>同项目写入未隔离</strong><span>并发时可能修改同一目录</span></div>
-                <div><strong>worktree 隔离未启用</strong><span>不能把任务分支当成独立工作目录</span></div>
+                <div><strong>工作树隔离未启用</strong><span>不能把任务分支当成独立工作目录</span></div>
               </div>
               <div className="sa-policy-concurrency-note">
-                <strong>当前唯一硬限制是 Host 全局 maxConcurrentWorkers={maxConcurrentWorkers}</strong>
-                <span>项目级 Worker 配额、同项目写锁与 worktree 隔离均未接入；写入隔离落地前不开放项目级多 Writer。</span>
+                <strong>当前唯一硬限制是全局并发上限 {maxConcurrentWorkers}</strong>
+                <span>项目级并发配额、同项目写锁与工作树隔离均未接入；写入隔离落地前不开放项目级并行写入。</span>
               </div>
             </section>
 

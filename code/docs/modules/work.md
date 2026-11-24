@@ -2,7 +2,7 @@
 title: Work 工作模型与执行闭环规格
 type: module-spec
 created: 2026-11-22
-updated: 2026-11-22
+updated: 2026-11-23
 status: active
 audience: 维护者与 AI coding agents
 ---
@@ -14,8 +14,8 @@ audience: 维护者与 AI coding agents
 ## 1. Work 与 Project
 
 - Work 表示一个可追踪目标，拥有自身 ID、状态、优先级、负责人、来源、修订号与追加式状态历史；它不是 Ticket、Agent Session、Host Task 或 Python Run 的别名。
-- 工作中心是跨项目的 Work 列表和详情入口；项目「关联工作」页按 ProjectLink 查询同一批 Work，不复制任务记录。Work 可从工作中心创建，也可从需求、缺陷、方案或测试报告等专业资产续接，并保存来源类型、项目、资产 ID 和来源 revision。工作中心列表提供关键词、Work 状态和优先级过滤；项目侧关联列表受项目读取权限校验。
-- 关联具有 `primary`、`context`、`affected`、`source`、`delivery` 类型，至多一个 `primary`。每个 Project 同一 Work 至多关联一次。创建来源自项目资产的 Work 时记录来源项目与资产引用，并建立来源关联。
+- 工作中心是跨项目的 Work 列表和详情入口；项目「关联工作」页按 ProjectLink 查询同一批 Work，不复制任务记录。Work 可从工作中心创建，也可从需求、缺陷、方案或测试报告等专业资产续接，并保存来源类型、项目、资产 ID 和来源 revision。工作中心列表提供关键词、Work 状态、优先级与「显示已归档」过滤；项目侧关联列表受项目读取权限校验，并不显示已归档 Work。
+- 关联具有 `primary`、`context`、`affected`、`source`、`delivery` 类型，至多一个 `primary`。每个 Project 同一 Work 至多关联一次。创建来源自项目资产的 Work 时记录来源项目与资产引用，并建立来源关联；工作首页只选择项目上下文（`sourceType: project`、无资产引用）时同样把该项目记为来源关联，避免页面显示未关联。
 - 建立、调整或移除关联时校验调用主体对目标项目的相应访问动作、项目仍登记、Work revision 符合预期；关系变化与 Work revision 原子更新，追加写入审计事件。移除主项目时按服务规则重选主关联或移除主标识，不静默丢历史。
 - 项目关联可见性按当前主体重新检查。历史引用不授予当前访问权；无权限或项目不再登记时不得用旧快照恢复内容访问。
 
@@ -32,6 +32,15 @@ audience: 维护者与 AI coding agents
 - `completed` 与 `canceled` 为终态。
 
 状态变化不是执行系统的副作用投影。Ticket/Session/Task/Run 完成不能直接把 Work 标为 completed；客户端也不能提交“可完成”布尔值代替服务端门禁。
+
+### 2.1 归档与删除
+
+- 归档是可恢复的可见性事实，不是 Work 状态：Work 保存 `archivedAt`、`archivedBy` 与可选 `archiveReason`，不改变 `status`、状态历史、计划、执行或成果。归档操作记录操作者与时间并递增 Work revision。
+- 默认工作列表、项目「关联工作」和首页工作列表不返回已归档 Work；工作中心通过「显示已归档」或在列表请求中传 `includeArchived: true` 查看。归档 Work 仍可按 ID 读取，用于恢复和查看历史。
+- 归档要求 Work 不处于 `in_progress`、`waiting_human`，且没有 `queued`、`starting`、`running` 的 Run；否则拒绝并提示先结束或取消。恢复只清除归档字段并递增 revision，不改变状态。
+- 归档期间 Work 只读：状态流转、元数据修改、项目关联、Plan/Step、Run 与 Artifact/Decision/Promotion 的写入一律拒绝（`WORK_ARCHIVED`），只允许恢复或删除。
+- 永久删除是物理移除 Work 聚合，不可恢复。仅当 Work 没有 Plan、Step、Plan Decision、Run、Artifact、Artifact Decision 或 Promotion，且状态不处于 `in_progress`、`waiting_human`、`blocked` 时允许；否则返回 `WORK_DELETE_BLOCKED` 并提示改用归档。删除使用 `expectedRevision`；目标已不存在时幂等返回 `deleted: false`。
+- 删除前页面必须二次确认并说明证据范围与不可恢复后果；删除成功后列表、详情、项目关联和首页工作列表立即不再显示该 Work。
 
 ## 3. Plan 与 Step
 
@@ -52,7 +61,7 @@ audience: 维护者与 AI coding agents
 
 - Artifact 是 Work 的可追踪成果元数据及版本引用；正文保留在源 locator，不复制成第二份权威内容。内容版本追加、顺序连续并保留旧 locator/checksum/sourceRefs；非链接成果需 SHA-256，链接只接受 HTTPS，路径/协议须通过安全校验。已提交、审核中、接受、归档或被替代的版本不可被原位覆盖。
 - Artifact 生命周期由 generated、submitted、under_review、accepted、rejected、archived、superseded 等状态表达。评审 Decision 精确绑定 Artifact ID、版本、revision 和策略版本；提交、开始评审、批准/拒绝执行幂等与 revision 校验。
-- 正式资产晋升必须先建立批准的 Promotion Decision，再调用现有目标领域服务。当前适配范围为 document Artifact → Requirement Version Draft、analysis → Proposal、test_report → Defect；需求仍须走原有人工审批与启用流程。Promotion 保存目标资产 ID、revision/version、来源 Work/Artifact/版本和结果，失败可用同一幂等请求安全重试。未支持的类型不得显示为已晋升。
+- 正式资产晋升必须先建立批准的 Promotion Decision，再调用现有目标领域服务。当前适配范围为 document Artifact → Requirement Version Draft、analysis → Proposal、test_report → Defect、code_change → UI Design Baseline；需求仍须走原有人工审批与启用流程。Promotion 保存目标资产 ID、revision/version、来源 Work/Artifact/版本和结果，失败可用同一幂等请求安全重试。未支持的类型不得显示为已晋升。
 - 只有目标领域服务成功后，替代成果才可把旧 Artifact 标记 superseded；失败或处理中保留原状态。Work 与 Artifact/Decision/Promotion 的跨域操作采用持久记录、幂等和补偿，不宣称跨领域事务原子性。
 
 ## 6. Work 完成门禁

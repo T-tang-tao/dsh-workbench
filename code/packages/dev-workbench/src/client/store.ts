@@ -138,6 +138,8 @@ export class WorkbenchStore {
   private loading(key: string, active: boolean): void { this.patch({ loading: active ? [...new Set([...this.state.loading, key])] : this.state.loading.filter(item => item !== key) }) }
   clearError(): void { this.patch({ error: '' }) }
   notify(notice: string, tone: 'success' | 'warning' = 'success'): void { this.patch({ notice, noticeTone: tone }) }
+  /** 提示是瞬态反馈：到点或用户手动关闭后清空，避免常驻遮挡页面底部。 */
+  dismissNotice(): void { if (this.state.notice) this.patch({ notice: '' }) }
   fail(error: unknown): void { this.patch({ error: errorText(error) }) }
   viewFilter(view: string): ViewFilter { return this.state.viewFilters[view] || { query: '', module: '', status: '', priority: '' } }
   setViewFilter(view: string, patch: Partial<ViewFilter>): void { this.patch({ viewFilters: { ...this.state.viewFilters, [view]: { ...this.viewFilter(view), ...patch } } }) }
@@ -165,6 +167,13 @@ export class WorkbenchStore {
       await this.loadWorkspace(true)
       return true
     } catch (error) { this.fail(error); return false }
+  }
+  /** 保存连接设置后：目录已填写但缺清单时，用户已明确选择该目录，补建空清单再刷新；纯读取/刷新仍不创建。 */
+  async ensureWorkspaceManifest(): Promise<void> {
+    await this.loadWorkspace(true)
+    const workspace = this.state.workspace
+    if (!workspace || workspace.configured || !workspace.workspaceRoot.trim()) return
+    await this.initializeWorkspace()
   }
   async openProjectDialog(mode: ProjectDialog["mode"], projectId?: string, source: ProjectInitSource = "unified"): Promise<void> {
     if (this.state.loading.includes("project-mutation")) return
@@ -420,24 +429,6 @@ export class WorkbenchStore {
     const name = this.state.workspace?.projects.find(project => project.id === projectId)?.name || projectId
     return this.updateWorkspaceConfig({ defaultProjectId: projectId }, projectId ? `已将「${name}」设为默认项目。` : '已取消默认项目。')
   }
-  /** 项目级研发模式：整个项目不需要研发改动时，方案与开发阶段整段跳过。 */
-  async saveProjectSettings(development: 'required' | 'none'): Promise<boolean> {
-    const projectId = this.state.filters.projectId
-    const project = this.state.project
-    if (!projectId) return false
-    // 清单版本是写入的前置条件：没有版本就没有并发保护，拒绝保存而不是覆盖别人的改动。
-    if (!project?.revision) { this.fail('项目清单版本不可用，请先刷新项目再保存研发模式。'); return false }
-    let saved = false
-    await this.action('save-project-settings', () => value(this.api.saveProjectSettings({ projectId, development, expectedRevision: project.revision })), updated => {
-      this.cache.set(`project:${projectId}`, updated)
-      // 研发模式决定资产投影里的 codeImpact：需求列表与阶段卡都要重读。
-      this.invalidateProjectAssets(projectId)
-      this.patch({ project: updated, notice: development === 'none' ? '已标记为不需要开发：方案与开发阶段会整段跳过。' : '已标记为需要开发：需求启用后可并行开发和设计功能用例。' })
-      void this.loadAssets(true)
-      saved = true
-    })
-    return saved
-  }
   private async mutateProjects(operation: (workspace: WorkspaceView) => Promise<WorkspaceView>, selectedId: string | undefined, notice: string, tone: 'success' | 'warning' = 'success'): Promise<boolean> {
     const before = this.state.workspace
     if (!before?.configured || this.state.loading.includes('project-mutation')) return false
@@ -523,7 +514,7 @@ export class WorkbenchStore {
   async analyzeChanges(base?: string): Promise<void> { const projectId = this.state.filters.projectId; await this.action('analyze', () => value(this.api.analyzeChanges({ projectId, ...(base ? { base } : {}) })), impact => { this.acceptImpact(impact); this.notify('提交影响分析已保存，请审阅版本测试计划。') }); if (this.state.error) await this.loadImpact(true) }
   async savePlan(plan: VersionTestPlan): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('save-plan', () => value(this.api.saveVersionPlan({ projectId, json: JSON.stringify(plan), expectedRevision: this.state.impact?.revision })), impact => { this.acceptImpact(impact); saved = true; this.notify('版本测试计划已保存。') }); return saved }
   async reviewFunctional(caseIds: string[], reviewed: boolean): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('review-cases', () => value(this.api.reviewFunctionalCases({ projectId, caseIds, reviewed })), assets => { this.invalidateProjectAssets(projectId); this.cache.set(`assets:${projectId}`, assets); this.patch({ assets, notice: reviewed ? '功能用例已标记完成评审。' : '功能用例已恢复待评审。' }); saved = true }); return saved }
-  async createFeedback(draft: Omit<FeedbackWrite, 'projectId'>): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; await this.action('create-feedback', () => this.ledgerOk(value(this.api.createFeedback({ projectId, ...draft }))), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); this.notify('Issue 已登记。'); saved = true }); return saved }
+  async createFeedback(draft: Omit<FeedbackWrite, 'projectId'>): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; await this.action('create-feedback', () => this.ledgerOk(value(this.api.createFeedback({ projectId, ...draft }))), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); this.notify('问题已登记。'); saved = true }); return saved }
   async createDefect(draft: Omit<DefectWrite, 'projectId'>): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; await this.action('create-defect', () => this.ledgerOk(value(this.api.createDefect({ projectId, ...draft }))), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); this.notify('缺陷已登记，当前状态为新登记。'); saved = true }); return saved }
   async updateDefectStatus(defectId: string, status: string, regressionCaseIds?: string[]): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; const payload: DefectUpdate = { projectId, defectId, status, ...(regressionCaseIds ? { regressionCaseIds } : {}) }; await this.action('update-defect', () => this.ledgerOk(value(this.api.updateDefect(payload))), () => { this.invalidateProjectAssets(projectId); saved = true }); // 写入必须回读后再返回：页面上的状态、回归用例与保存提示都以台账为准，不能靠本地猜测。
     if (saved) await this.loadAssets(true); return saved }

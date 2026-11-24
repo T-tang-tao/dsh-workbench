@@ -14,10 +14,12 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { Bot } from 'lucide-react'
 import contribution from 'dsh-dev-workbench/remote'
 import { SuperagentBoard } from './BoardPanel.js'
+import { ConversationSlotPanel, SuperagentChatTab } from './ChatTab.js'
 import { SuperagentHome } from './Home.js'
 import { SuperagentStore } from './store.js'
 import { sendToOrchestrator, type SuperagentServices } from './session.js'
 import { createProjectService, type SuperagentProjectService } from './project.js'
+import { createAgentCenterService, type AgentCenterService } from './agentCenter.ts'
 import { taskHandoffMessage } from './draft.js'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
@@ -27,8 +29,9 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 }
 import styles from './styles.css'
 
-const BOARD_TAB_ID = '@dev-dsh/workbench/superagent-board'
-const BOARD_TAB_KIND = 'dev-workbench-superagent-board'
+const BOARD_VIEW_ID = 'superagent-board'
+const CHAT_TAB_ID = '@dev-dsh/workbench/superagent-chat'
+const CHAT_TAB_KIND = 'dev-workbench-superagent-chat'
 
 /** The namespace is mounted before its own dependency scope can activate. */
 export const inject = ['remote', 'slots', 'configForms']
@@ -48,29 +51,57 @@ export function apply(ctx: Context): void {
     // 看板按页面可见性 2 秒轮询（code/docs/modules/superagent.md 11.1）。
     store.setRealtime('polling')
 
-    let boardOpener: ((sessionId: string) => void) | undefined
-    let closeBoardFor: ((sessionId: string) => boolean) | undefined
-    let suppressRevealUntil = 0
-    // Opening a conversation from the board should hand the full width back to
-    // the conversation. The tab and the column both have to go, otherwise the
-    // board keeps squeezing the very session the user asked to open.
-    const openConversation = (sessionId: string): void => {
-      suppressRevealUntil = Date.now() + 1600
-      scoped.uiWorkspace.openSession(sessionId as never)
-      let attempts = 0
-      const settle = (): void => {
-        if (closeBoardFor?.(sessionId)) return
-        if (attempts++ < 25) window.setTimeout(settle, 80)
-      }
-      window.setTimeout(settle, 0)
+    let chatOpener: ((sessionId: string) => void) | undefined
+    let boardViewSync: ((sessionId: string) => void) | undefined
+    let chatWidthApplied = false
+    /** 主控会话的持久化视图偏好：会话首次绑定/重新成为 current 时宿主按它恢复面板视图。 */
+    const preferBoardView = (sessionId: string): void => {
+      if (!sessionId.startsWith('sa-orchestrator-')) return
+      try {
+        const key = `dsh.conversation.${sessionId}`
+        const current = JSON.parse(localStorage.getItem(key) ?? '{}')
+        localStorage.setItem(key, JSON.stringify({ ...(current && typeof current === 'object' ? current : {}), view: BOARD_VIEW_ID }))
+      } catch { /* localStorage unavailable: the DOM fallback still selects the view */ }
     }
-    const openBoardTab = (sessionId: string): void => {
-      let remaining = 14
+    /** 偏好只影响下一次绑定；当前已挂载的会话用一次视图页签点击兜底。 */
+    const ensureBoardView = (sessionId: string): void => {
+      if (!sessionId.startsWith('sa-orchestrator-')) return
+      preferBoardView(sessionId)
+      if (typeof document === 'undefined') return
+      let attempts = 0
       const attempt = (): void => {
-        if (boardOpener) { boardOpener(sessionId); return }
-        if (remaining-- > 0) window.setTimeout(attempt, 200)
+        const headers = document.querySelectorAll('[data-slot="conversation.session.header"], [data-slot="conversation.header"]')
+        const tab = [...headers].flatMap(header => [...header.querySelectorAll('button')]).find(button => button.textContent?.trim() === '面板')
+        if (tab) { if (tab.getAttribute('aria-selected') !== 'true') tab.click(); return }
+        if (attempts++ < 50) window.setTimeout(attempt, 200)
+      }
+      window.setTimeout(attempt, 0)
+    }
+    /** 对话列比看板/终端窄：首次进入主控会话时把共用的右栏宽度偏好调到 480px。 */
+    const applyChatWidth = (): void => {
+      if (chatWidthApplied) return
+      chatWidthApplied = true
+      try { (scoped.layout as unknown as { panels?: { setRightbar?: (px: number) => void } }).panels?.setRightbar?.(480) } catch { /* 宿主升级后接口变化时保持原宽度 */ }
+    }
+    const openChat = (sessionId: string): void => {
+      let attempts = 0
+      const attempt = (): void => {
+        if (chatOpener) { chatOpener(sessionId); return }
+        if (attempts++ < 30) window.setTimeout(attempt, 100)
       }
       attempt()
+    }
+    // 看板是主栏视图；打开会话/看板时保持看板居中，只把对话右栏打开或展开。
+    const openConversation = (sessionId: string): void => {
+      scoped.uiWorkspace.openSession(sessionId as never)
+      boardViewSync?.(sessionId)
+      ensureBoardView(sessionId)
+      openChat(sessionId)
+    }
+    const openBoardTab = (sessionId: string): void => {
+      boardViewSync?.(sessionId)
+      ensureBoardView(sessionId)
+      openChat(sessionId)
     }
 
     const services: SuperagentServices = {
@@ -133,7 +164,8 @@ export function apply(ctx: Context): void {
     const handoff = {
       async openTask(input: TaskHandoffInput): Promise<{ sessionId: string }> {
         const sessionId = await sendToOrchestrator(store, services, input.projectId, taskHandoffMessage(input), {
-          openBoard: false,
+          // 工作首页交给主控后必须直接进入 SuperAgent 布局：看板居中、对话在右栏。
+          openBoard: true,
           openConversation: true,
         })
         return { sessionId }
@@ -153,78 +185,88 @@ export function apply(ctx: Context): void {
       'superagent: project task service',
     )
 
-    // The right board is an optional enhancement: without it the orchestrator
-    // conversation and the main panel still work.
+    // Agent 中心（Agent 团队 / 能力与工具 / 执行记录）的唯一数据门面：读写都走这里，
+    // 写操作的 CAS 与 human-only 校验由 Host 负责，页面不再复制一份。
+    const agentCenter: AgentCenterService = createAgentCenterService(scoped.remote.superagent, store)
+    scoped.effect(
+      () => scoped.provide('superagent.agentCenter', agentCenter),
+      'superagent: agent center service',
+    )
+
+    // 看板只注册在主控会话当前时：普通会话不出现「面板」视图页签。
+    let disposeBoardView: (() => void) | undefined
+    const syncBoardView = (sessionId: string): void => {
+      const wanted = sessionId.startsWith('sa-orchestrator-')
+      if (wanted && disposeBoardView === undefined) {
+        disposeBoardView = scoped.slots.inject('conversation.view', () => scoped.slots.register({
+          name: 'conversation.view',
+          id: BOARD_VIEW_ID,
+          order: 5,
+          label: () => '面板',
+          inject: sessionId => ({ sessionId: String(sessionId) }),
+        }, ({ sessionId }: { sessionId: string }) => React.createElement(
+          'div',
+          { className: 'sa-board-view', 'data-sa-board-view': '' },
+          React.createElement(SuperagentBoard, { store, services, sessionId }),
+        ))) as unknown as () => void
+      } else if (!wanted && disposeBoardView !== undefined) {
+        disposeBoardView()
+        disposeBoardView = undefined
+      }
+    }
+    boardViewSync = syncBoardView
+    scoped.effect(() => () => {
+      disposeBoardView?.()
+      disposeBoardView = undefined
+      boardViewSync = undefined
+    }, 'superagent: board view cleanup')
+
+    // 右栏只放「对话」：tab body 已位于 SessionProvider 内，直接渲染 conversation.content 嵌入式对话。
     scoped.inject(['sidebarRight', 'sidebarRightTabs'], right => {
-      type SessionTarget = Parameters<typeof right.sidebarRight.openTabIn>[0]
       let retry: number | undefined
       right.effect(() => () => { if (retry !== undefined) window.clearTimeout(retry); retry = undefined })
-      closeBoardFor = (sessionId: string): boolean => {
-        try {
-          if (String(right.sidebarRight.mounted.getSnapshot() ?? '') !== sessionId) return false
-          const board = right.sidebarRight.tabsIn(sessionId as SessionTarget).find(tab => tab.kind === BOARD_TAB_KIND)
-          if (board) right.sidebarRight.close(board.id)
-          if (right.sidebarRight.isExpanded()) right.sidebarRight.toggleExpanded()
-          return true
-        } catch (error) {
-          console.debug('superagent: right board close skipped', { sessionId, error })
-          return false
+      // 原生侧栏切换到主控会话时也保持看板居中；对话栏由进入项目动作或用户打开。
+      right.effect(() => {
+        const sync = (): void => {
+          const sessionId = String(right.sidebarRight.mounted.getSnapshot() ?? '')
+          syncBoardView(sessionId)
+          if (sessionId.startsWith('sa-orchestrator-')) {
+            ensureBoardView(sessionId)
+            applyChatWidth()
+          }
         }
-      }
-      boardOpener = (sessionId: string): void => {
-        const target = sessionId as SessionTarget
+        const off = right.sidebarRight.mounted.subscribe(sync)
+        sync()
+        return off
+      }, 'superagent: keep board view for orchestrator session')
+      chatOpener = (sessionId: string): void => {
         const attempt = (remaining: number): void => {
           retry = undefined
           try {
             const mounted = String(right.sidebarRight.mounted.getSnapshot() ?? '')
-            const hasBoard = right.sidebarRight.tabsIn(target).some(tab => tab.kind === BOARD_TAB_KIND)
-            if (mounted === sessionId) {
-              // The on-screen path expands the column and focuses the tab. The
-              // per-session path is a silent no-op until the seat adopts the
-              // session store, which is why the board used to appear only sometimes.
-              right.sidebarRight.openTab(BOARD_TAB_KIND)
-              if (!right.sidebarRight.isExpanded()) right.sidebarRight.toggleExpanded()
-              return
-            }
-            if (hasBoard) return
-            right.sidebarRight.openTabIn(target, BOARD_TAB_KIND)
+            if (mounted !== sessionId) { if (remaining > 0) retry = window.setTimeout(() => attempt(remaining - 1), 200); return }
+            right.sidebarRight.openTab(CHAT_TAB_KIND)
+            if (!right.sidebarRight.isExpanded()) right.sidebarRight.toggleExpanded()
+            applyChatWidth()
           } catch (error) {
-            console.debug('superagent: right board not ready', { sessionId, error })
+            console.debug('superagent: right chat not ready', { sessionId, error })
+            if (remaining > 0) retry = window.setTimeout(() => attempt(remaining - 1), 200)
           }
-          if (remaining > 0) retry = window.setTimeout(() => attempt(remaining - 1), 200)
         }
         attempt(25)
       }
       right.effect(() => right.sidebarRightTabs.register({
-        id: BOARD_TAB_ID,
-        kind: BOARD_TAB_KIND,
+        id: CHAT_TAB_ID,
+        kind: CHAT_TAB_KIND,
         priority: 'extension',
-        title: () => '工作流',
-      }), 'superagent: board tab type')
-      // Selecting an orchestrator conversation from the native sidebar must reveal
-      // its board just like the SuperAgent entry does; a mounted change is the only
-      // signal that also covers sessions opened outside enterProject.
-      right.effect(() => {
-        const reveal = (): void => {
-          if (Date.now() < suppressRevealUntil) return
-          const sessionId = String(right.sidebarRight.mounted.getSnapshot() ?? '')
-          if (!sessionId.startsWith('sa-orchestrator-')) return
-          try {
-            right.sidebarRight.openTab(BOARD_TAB_KIND)
-            if (!right.sidebarRight.isExpanded()) right.sidebarRight.toggleExpanded()
-          } catch (error) {
-            console.debug('superagent: right board reveal skipped', { sessionId, error })
-          }
-        }
-        const off = right.sidebarRight.mounted.subscribe(reveal)
-        reveal()
-        return off
-      }, 'superagent: reveal board for orchestrator session')
+        title: () => '对话',
+      }), 'superagent: chat tab type')
       right.slots.inject('sidebar.right.pane.tab', () => right.slots.register({
         name: 'sidebar.right.pane.tab',
-        key: BOARD_TAB_ID,
-        inject: sessionId => ({ sessionId: String(sessionId) }),
-      }, ({ sessionId }) => React.createElement(SuperagentBoard, { store, services, sessionId })))
+        key: CHAT_TAB_ID,
+        children: { 'sa.chat.conversation': { kind: 'single', scope: 'session' } },
+      }, SuperagentChatTab))
+      right.slots.inject('sa.chat.conversation', () => right.slots.register({ name: 'sa.chat.conversation' }, ConversationSlotPanel))
     })
 
     scoped.slots.inject('main', () => scoped.slots.register(

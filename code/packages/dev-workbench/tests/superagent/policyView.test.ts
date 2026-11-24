@@ -200,18 +200,18 @@ describe('team runtime settings view model', () => {
       expect(markup).toContain(title)
     }
     expect(markup).toContain('模型路由尚未接入')
-    expect(markup).toContain('当前唯一硬限制是 Host 全局 maxConcurrentWorkers=1')
-    expect(markup).toContain('项目级 Worker 配额、同项目写锁与 worktree 隔离均未接入')
+    expect(markup).toContain('当前唯一硬限制是全局并发上限 1')
+    expect(markup).toContain('项目级并发配额、同项目写锁与工作树隔离均未接入')
     expect(markup).not.toContain('projectMaxWorkers')
     expect(markup).not.toContain('<select')
   })
 
   it('reports saved revision and the exact activation boundary without closing the editor', () => {
     expect(policySaveNotice({ ok: true, revision: 8 })).toBe(
-      '已保存 revision 8；后续派发与自动推进读取新策略，运行中的 Session 不会中途切换模型或权限。',
+      '已保存 revision 8；后续派发与自动推进读取新策略，运行中的会话不会中途切换模型或权限。',
     )
     expect(policySaveNotice({ ok: true })).toBe(
-      '策略已保存；后续派发与自动推进读取新策略，运行中的 Session 不会中途切换模型或权限。',
+      '策略已保存；后续派发与自动推进读取新策略，运行中的会话不会中途切换模型或权限。',
     )
   })
 
@@ -226,11 +226,11 @@ describe('team runtime settings view model', () => {
     }))
 
     expect(markup).toContain('团队运行摘要')
-    expect(markup).toContain('1 / 1 Worker')
+    expect(markup).toContain('执行中 1 / 1')
     expect(markup).toContain('队列 2')
     expect(markup).toContain('同项目写入未隔离')
-    expect(markup).toContain('当前仅全局 maxConcurrentWorkers=1 生效')
-    expect(markup).toContain('worktree 隔离未启用')
+    expect(markup).toContain('当前仅全局并发上限 1 生效')
+    expect(markup).toContain('工作树隔离未启用')
     expect(markup).toContain('3 名成员')
     expect(markup).toContain('需求审核：自动派发')
     expect(markup).toContain('代码审核：人工启动')

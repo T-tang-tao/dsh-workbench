@@ -56,10 +56,10 @@ export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourc
     } catch (cause) {
       const message = errorText(cause)
       setError(message)
-      notify(`续接 Work 失败：${message}`)
+      notify(`续接工作任务失败：${message}`)
     } finally {
       setBusy(false)
     }
   }
-  return <span className="twb-inline-actions"><button type="button" disabled={busy || !projectId || !sourceId} title={!projectId ? '需要先选择项目' : undefined} onClick={() => { void create() }}>{busy ? '正在创建…' : <><Plus size={14} />续接到 Work<ArrowRight size={13} /></>}</button>{error && <span className="twb-tone-amber" role="status">{error}</span>}</span>
+  return <span className="twb-inline-actions"><button type="button" disabled={busy || !projectId || !sourceId} title={!projectId ? '需要先选择项目' : undefined} onClick={() => { void create() }}>{busy ? '正在创建…' : <><Plus size={14} />续接到工作任务<ArrowRight size={13} /></>}</button>{error && <span className="twb-tone-amber" role="status">{error}</span>}</span>
 }

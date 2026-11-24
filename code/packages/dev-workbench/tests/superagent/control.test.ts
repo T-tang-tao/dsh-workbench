@@ -151,7 +151,7 @@ describe('Agent 控制 Ticket 状态', () => {
     await expect(service.controlTicket('SA-T5', 'retry', { mode: 'reassign' }, 'session-orch-1')).rejects.toThrow('只有 BLOCKED/REVIEW 可以重试')
 
     await store.putTicket(ticketOf('SA-T6', { status: 'CANCELLED' }))
-    await expect(service.controlTicket('SA-T6', 'cancel', { reason: '重复取消' }, 'session-orch-1')).rejects.toThrow('Ticket 已结束（CANCELLED）')
+    await expect(service.controlTicket('SA-T6', 'cancel', { reason: '重复取消' }, 'session-orch-1')).rejects.toThrow('任务单已结束（CANCELLED）')
     await expect(service.controlTicket('SA-T6', 'resume', {}, 'session-orch-1')).rejects.toThrow('Ticket 当前状态 CANCELLED，不能恢复')
   })
 

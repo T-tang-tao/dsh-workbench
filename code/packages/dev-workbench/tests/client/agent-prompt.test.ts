@@ -20,4 +20,4 @@ describe('测试任务前置引导（F8b）', () => {
     const prompt = buildAgentPrompt({ ...base, preset: 'requirement-engineer' })
     expect(prompt).not.toContain('不得继续生成用例')
   })
-})
+})

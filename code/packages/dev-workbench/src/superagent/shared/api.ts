@@ -209,7 +209,7 @@ export interface PlanStep {
   dependsOn?: string[]
 }
 export interface StageState { name: StageName; status: StageStatus; assignmentId?: string }
-export interface TicketLink { kind: OriginKind | 'run'; id: string; title: string }
+export interface TicketLink { kind: OriginKind | 'run' | 'work'; id: string; title: string }
 
 export interface TicketView {
   ticketId: string

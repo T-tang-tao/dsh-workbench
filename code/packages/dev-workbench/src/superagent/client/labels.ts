@@ -1,23 +1,22 @@
 import type { NextActionKind, StageName, TaskWorkflow, TicketStatus, WaitingOn } from '../shared/api.ts'
+import {
+  LINK_KIND_LABELS,
+  TASK_KIND_LABELS,
+  TICKET_STAGE_LABELS,
+  TICKET_STATUS_LABELS,
+  TICKET_WAITING_LABELS,
+} from '../../shared/task-labels.js'
 
 /** 六阶段固定顺序：新建任务、阶段轨道与详情页共用同一份。 */
 export const STAGE_ORDER: StageName[] = ['analysis', 'requirements', 'design', 'development', 'testing', 'delivery']
 
 /** 阶段名与 host 阶段枚举一一对应；design 统一叫「方案」，与 host 阶段名一致。 */
-export const STAGE_LABEL: Record<StageName, string> = {
-  analysis: '分析', requirements: '需求', design: '方案', development: '开发', testing: '测试', delivery: '交付',
-}
+export const STAGE_LABEL: Record<StageName, string> = TICKET_STAGE_LABELS
 
-export const STATUS_LABEL: Record<TicketStatus, string> = {
-  CREATED: '已创建', PLANNING: '规划中', READY: '待执行', ASSIGNED: '已分配', IN_PROGRESS: '执行中',
-  BLOCKED: '阻塞', PAUSED: '已暂停', REVIEW: '待验收', COMPLETED: '已完成', FAILED: '失败', CANCELLED: '已取消',
-}
+export const STATUS_LABEL: Record<TicketStatus, string> = TICKET_STATUS_LABELS
 
 /** 派生等待对象：看板只说「在等谁、要什么」，不重复状态码。 */
-export const WAITING_ON_LABEL: Record<WaitingOn, string> = {
-  start: '等你启动', queue: '排队等 Worker 槽', worker: 'Worker 执行中', approval: '等审批',
-  review: '等你验收', human: '等你处理', none: '—',
-}
+export const WAITING_ON_LABEL: Record<WaitingOn, string> = TICKET_WAITING_LABELS
 
 export const NODE_STATUS_LABEL: Record<string, string> = {
   PASSED: '已完成', IN_PROGRESS: '执行中', RUNNING: '执行中', READY: '待执行', BLOCKED: '阻塞',
@@ -25,29 +24,13 @@ export const NODE_STATUS_LABEL: Record<string, string> = {
   IDLE: '待命',
 }
 
-export const KIND_LABEL: Record<string, string> = {
-  requirement: '需求', proposal: '方案', feedback: '反馈', defect: '缺陷', document: '文档', ticket: '任务', text: '文本', run: '运行',
-}
+export const KIND_LABEL: Record<string, string> = LINK_KIND_LABELS
 
 /**
  * 任务类型（kind）的词表：草稿卡、任务卡、类型选择共用。
  * 入口卡新增 kind 时先在这里补词，避免界面出现英文原值。
  */
-export const TASK_KIND_LABEL: Record<string, string> = {
-  requirement: '需求任务',
-  bug: '缺陷修复',
-  analysis: '问题分析',
-  development: '开发任务',
-  refactor: '重构',
-  document: '文档',
-  research: '调研',
-  config: '配置',
-  change: '变更分析',
-  'test-design': '测试设计',
-  'test-run': '测试执行',
-  automation: '自动化测试',
-  feature: '完整功能研发',
-}
+export const TASK_KIND_LABEL: Record<string, string> = TASK_KIND_LABELS
 
 export const REPORT_LABEL: Record<string, string> = {
   progress: '进展', ready: '待验收', blocked: '受阻', failed: '失败', dropped: '放弃',
@@ -128,6 +111,9 @@ export function clock(value?: string): string {
   return format(value, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
+/** 旧的失败原因带着 `Error: ` 前缀（历史票据里已落库）；展示前统一去掉，避免把运行时噪音给用户。 */
+export function failureText(value?: string): string { return (value || '').trim().replace(/(^|：)\s*Error:\s*/gi, '$1') }
+
 export function duration(value?: number): string {
   if (!value || value < 1000) return '—'
   const seconds = Math.round(value / 1000)
@@ -193,6 +179,7 @@ export function taskTypeLabel(task: TaskWorkflow): string {
   if (kind === 'test-design') return '测试设计'
   if (kind === 'test-run') return '测试执行'
   if (kind === 'automation') return stage === 'testing' ? '自动化验证' : '自动化开发'
+  if (kind === 'ui-design') return 'UI 设计'
   if (status === 'REVIEW') {
     if (stage === 'requirements') return '需求审核'
     if (stage === 'design') return '方案审核'
@@ -216,10 +203,10 @@ export function advanceHint(task: TaskWorkflow): string {
   if (status === 'READY') return '点上面的主按钮，把当前阶段交给执行 Agent；不需要你先写方案。'
   if (status === 'ASSIGNED') return '执行 Agent 已分派，正在准备会话；稍等几秒会自动开始。'
   if (status === 'IN_PROGRESS') return '执行 Agent 正在推进当前阶段。完成后会停下来等你验收，不会直接算任务完成。'
-  if (status === 'REVIEW') return '先核对交付物和验收标准。通过后进入下一阶段；不通过会退回执行，Ticket 不变。'
-  if (status === 'BLOCKED') return '先处理阻塞原因或补充上下文，再重试。重试只新建 Session，不会新建业务任务。'
+  if (status === 'REVIEW') return '先核对交付物和验收标准。通过后进入下一阶段；不通过会退回执行，任务单不变。'
+  if (status === 'BLOCKED') return '先处理阻塞原因或补充上下文，再重试。重试只新建执行会话，不会新建业务任务。'
   if (status === 'PAUSED') return '任务已暂停。恢复后从当前阶段继续，不会重头再来。'
   if (status === 'FAILED') return '执行失败。可以重试当前阶段，或终止任务并保留执行记录。'
-  if (status === 'COMPLETED') return '任务已验收完成。可以打开完整记录查看每个 Session 的成果与证据。'
+  if (status === 'COMPLETED') return '任务已验收完成。可以打开完整记录查看每次执行会话的成果与证据。'
   return '任务已取消，执行记录仍保留可查。'
 }

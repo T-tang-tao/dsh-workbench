@@ -1,5 +1,5 @@
 import type { StageName, TaskWorkflow, TicketStatus, WorkflowNode } from '../shared/api.ts'
-import { STAGE_LABEL, STAGE_ORDER, duration, relativeTime, statusClass, taskTypeLabel } from './labels.ts'
+import { STAGE_LABEL, STAGE_ORDER, duration, failureText, relativeTime, statusClass, taskTypeLabel } from './labels.ts'
 import { RECENT_MAX, clip } from './fold.ts'
 
 /** 阶段轨道一段的状态色；与 labels.statusClass 的返回值同一套。 */
@@ -118,7 +118,7 @@ export function recentItems(task: TaskWorkflow): RecentItem[] {
     items.push({ tone, text: value, at })
   }
 
-  if (task.ticket.blockedReason) push('bad', `阻塞：${task.ticket.blockedReason}`)
+  if (task.ticket.blockedReason) push('bad', `阻塞：${failureText(task.ticket.blockedReason)}`)
   if (task.pendingApprovals > 0) push('warn', `${task.pendingApprovals} 项审批等你处理`)
   if (task.context.status === 'missing') push('bad', `缺少上下文：${task.context.missing.join('；') || '当前阶段需要已有需求或方案'}`)
   if (task.context.status === 'stale') push('warn', `上下文已过期：${task.context.stale.join('；')}`)

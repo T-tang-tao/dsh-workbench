@@ -16,8 +16,9 @@ export const packages = [
       'preset-workbench-orchestrator',
       'preset-requirement-reviewer',
       'preset-code-reviewer',
+      'preset-uiux-design-engineer',
     ],
-    skills: 11,
+    skills: 15,
     runtime: true,
   },
 ]

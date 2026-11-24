@@ -10,7 +10,7 @@ import { ProjectWork, WorkStart } from '../../src/client/modules/ProjectWork.js'
 function assets(): AssetView {
   return {
     projectId: 'demo', generatedAt: '2026-01-01T00:00:00Z',
-    modules: [{ id: '订单', name: '订单模块', requirements: 2, functionalCases: 1 }],
+    modules: [{ id: '订单', name: '订单模块', requirements: 1, requirementsTotal: 2, draftRequirements: 1, functionalCases: 1 }],
     requirements: [
       { id: 'R-1', title: '下单', module: '订单', status: 'active', risk: 'high' },
       { id: 'R-2', title: '取消', module: '订单', status: 'draft', risk: 'low' },
@@ -56,7 +56,7 @@ function state(): ModuleProps['state'] {
     project: {
       project: { id: 'demo', name: '示例', path: 'C:/demo', projectRoot: 'C:/demo' },
       environments: [], cases: [], defaultEnv: '', defaultSuite: '', defaultLevel: '', defaultReport: 'json',
-      development: 'required', conventions: { ok: true, present: [], missing: [], checked: [] },
+      conventions: { ok: true, present: [], missing: [], checked: [] },
     } as ModuleProps['state']['project'],
     filters: { projectId: 'demo', env: '' } as ModuleProps['state']['filters'],
     assets: assets(), documents: documents(), automation: automation(),
@@ -116,6 +116,9 @@ describe('project assets view', () => {
     expect(html).not.toContain('已确认')
     // 矩阵单元格与「项目文档」徽标都走同一个标签函数。
     expect((html.match(/机检通过/g) ?? []).length).toBeGreaterThanOrEqual(2)
+    // 需求列显示全部需求，并显式拆出基线/草稿；未关联需求必须可见。
+    expect(html).toContain('基线 1 · 草稿 1')
+    expect(html).toContain('未关联需求 1')
   })
 
   it('degrades to a load placeholder when no snapshot is available', () => {
@@ -131,7 +134,7 @@ describe('project assets view', () => {
 describe('project work view', () => {
   it('asks what work the user wants instead of which role they are', () => {
     const html = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services: {} }))
-    for (const text of ['开始一次工作', '进行中的任务', '最近执行记录', '结果去哪', '需求与产品设计', '测试设计', '代码变更分析', '自动化测试开发', '测试执行与分析', '完整功能研发']) expect(html).toContain(text)
+    for (const text of ['开始一次工作', '任务单', '最近执行记录', '结果去哪', '需求与产品设计', '测试设计', '代码变更分析', '自动化测试开发', '测试执行与分析', '完整功能研发']) expect(html).toContain(text)
     expect(html).toContain('aria-label="用一句话描述你要完成的工作"')
     expect(html).toContain('系统不问你是什么角色')
   })
@@ -140,6 +143,27 @@ describe('project work view', () => {
     const html = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services: {} }))
     expect(html).toContain('未安装智能任务编排插件')
     expect(html).toContain('还没有执行记录')
+  })
+
+  it('opens the project board from the first open ticket and disables the action without one', () => {
+    const open = vi.fn().mockResolvedValue(undefined)
+    const services = {
+      superagentProject: {
+        list: vi.fn().mockResolvedValue([
+          { ticketId: 'SA-1', title: '待推进任务', status: 'READY', stage: 'requirements', updatedAt: '', open: true, statusLabel: '待推进', stageLabel: '需求', taskTypeLabel: '需求', artifacts: [] },
+          { ticketId: 'SA-2', title: '已完成任务', status: 'DONE', stage: 'delivery', updatedAt: '', open: false, statusLabel: '已完成', stageLabel: '交付', taskTypeLabel: '交付', artifacts: [] },
+        ]),
+        open,
+        workflow: vi.fn().mockResolvedValue([]),
+      },
+    } as unknown as ModuleProps['services']
+    const html = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services }))
+    expect(html).toContain('打开项目看板')
+    // SSR 首帧任务单尚未读回：按钮应禁用并说明正在读取，而不是先给一个可点击的空动作。
+    expect(html).toMatch(/disabled="" title="正在读取任务单"/)
+    const missing = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services: { superagentProject: { list: vi.fn().mockResolvedValue([]), open, workflow: vi.fn().mockResolvedValue([]) } } as unknown as ModuleProps['services'] }))
+    expect(missing).toContain('打开项目看板')
+    expect(missing).toMatch(/disabled="" title="正在读取任务单"/)
   })
 
   it('renders the six entry radios with the first selected by default', () => {

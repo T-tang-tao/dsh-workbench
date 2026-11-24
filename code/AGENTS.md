@@ -42,7 +42,7 @@ audience: AI coding agents (维护开发工作台本工程时生效)
 | 测试设计 / 执行 | 需求、产品文档、功能用例、接口/场景资产、测试环境与测试规范 | 定位实现差异或缺陷原因时 |
 | 代码分析 / 重构 | 项目规则、工程规格、目标源码与相关测试 | 按任务目标读取源码 |
 
-需求评审启用并完成对应产品文档的逐需求确认后，「需求开发」与「设计功能用例」是两个可并行分支；研发模式为 none 时不启动开发。技术方案是开发计划的一部分，不要求先完成独立方案审阅。开发 Agent 必须先形成计划，经用户确认后归档方案草稿，再等待用户明确开始开发；未获开始指令不得修改源码。功能用例设计不等同于自动化实现或正式测试执行。
+需求评审启用并完成对应产品文档的逐需求确认后，「需求开发」与「设计功能用例」是两个可并行分支，不设项目级或需求级「是否需要开发」开关；是否开发由评审结论与主控判断。技术方案是开发计划的一部分，不要求先完成独立方案审阅。开发 Agent 必须先形成计划，经用户确认后归档方案草稿，再等待用户明确开始开发；未获开始指令不得修改源码。功能用例设计不等同于自动化实现或正式测试执行。
 
 任务完成汇报必须区分：已完成产物、实际执行的验证、未验证项、阻塞/待人工确认项。不得从会话已创建、任务已接受、方案已归档、Agent 自述或流程图节点推断业务完成。
 
@@ -66,7 +66,7 @@ audience: AI coding agents (维护开发工作台本工程时生效)
 
 - 构建包输出到仓库根 `tmp/<task-id>/artifacts/dsh-dev-workbench.tgz`（默认 `tmp/dev-workbench/artifacts/`），安装到专用 `test` Profile（端口 3094），不部署 desktop。
 - 安装命令见 [README.md](README.md) 的「安装与回滚」段。
-- **推进方式：启新停旧，不再逐次确认。** 改到本工程后依次执行 `pnpm verify:full`（`pnpm verify` + Python runtime pytest）→ `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧实例（含其 `cmd.exe` 父进程）→ `dsh plugin --profile test remove` 再 `add <tgz>` → `dsh --profile test --port 3094 --no-open`，并核对安装包与源码构建的 SHA256。同版本包直接 `add` 会提示 Already up to date，必须先 `remove`。
+- **推进方式：启新停旧，不再逐次确认。** `dev` 更新后优先执行一条命令 `cd code && pnpm dev:sync`：完成 `pnpm verify` → `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧实例（含其 `cmd.exe` 父进程）→ `dsh plugin --profile test remove` 再 `add <tgz>` → 重启 3094 → 核对安装包与源码构建 SHA256；安装前自动备份到 `tmp/dev-sync/backup/`。需要保留完整 Python 验证时用 `pnpm verify:full` 后再执行同步。手工排障时仍按原顺序执行；同版本包直接 `add` 会提示 Already up to date，必须先 `remove`。
 - 构建缓存、日志、截图、隔离 Profile 和中间副本同样写入根部 `tmp/<task-id>/{cache,logs,profiles,scratch}/`，不得写在 `artifacts/`、源码目录或全局 Profile 根部。收尾只删除自己的 `tmp/<task-id>/` 精确目录；复用的 `test`、`desktop`、`web` Profile 和其它任务目录必须保留。
 - **CI 与发布**：`dev` push 由 GitHub Actions 跑 `pnpm verify` → `pnpm pack:plugin` → `node tools/check-package.mjs` 并上传 Actions Artifact；`v*.*.*` tag 走同一流水线并创建 GitHub Release（tag 必须等于 package.json 版本）。`.tgz` 不提交进仓库（旧 `release/` 目录已废弃）。CI 设 `TZ=Asia/Shanghai`，涉及日期的测试不得依赖本机时区。
 

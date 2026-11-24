@@ -17,6 +17,19 @@ audience: 维护者
 
 Artifact 名称包含插件版本和提交 SHA，可在对应 GitHub Actions 运行记录中下载最新开发包。
 
+## 本地自动同步 test Profile
+
+`dev` 代码更新后，除 GitHub Actions 构建 Artifact 外，本地还需要把新包安装到 `test` Profile（3094）。标准入口：
+
+```powershell
+cd code
+pnpm dev:sync          # verify → pack → check → 停旧 → remove/add → 重启 → 核对 SHA256
+pnpm dev:sync:fast     # 跳过 verify，只打包安装
+pnpm hooks:install     # 安装 post-merge / post-checkout，dev 更新后后台自动同步
+```
+
+同步脚本 `code/tools/sync-test-profile.mjs` 只在 `dev` 分支执行；work 分支、dirty 工作区默认拒绝。产物、日志、备份与状态写入 `tmp/dev-sync/{artifacts,logs,backup,state.json}`；同一时间只允许一个同步进程。安装前备份 Profile 清单与当前本地包，失败时保留备份并输出原因。GitHub Release 仍只由 tag 触发，本地同步不创建 Release。
+
 ## `master` 发布集成
 
 `master` 只接收 `dev` 上已验收内容的整体合入（`git merge --no-ff dev`），不在 `master` 上单独提交；合入后 `master` 与 `dev` 的文件树一致。正式 tag 打在该合入提交或对应的 `dev` 提交上。

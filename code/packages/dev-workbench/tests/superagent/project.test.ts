@@ -21,6 +21,9 @@ describe('project task cards', () => {
     expect(toTaskCard(ticket('t1', 'BLOCKED'))).toEqual({
       ticketId: 't1', title: '任务 t1', status: 'BLOCKED', stage: 'testing',
       updatedAt: '2026-01-01T00:00:00Z', blockedReason: '等待环境', open: true,
+      statusLabel: '阻塞', stageLabel: '测试', taskTypeLabel: '问题分析',
+      source: { kind: 'chat', label: '主控会话', id: '', title: '' },
+      artifacts: [],
     })
   })
 

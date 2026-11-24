@@ -1,13 +1,29 @@
 import React, { useEffect } from 'react'
 import { ArrowRight, Compass, FolderKanban, GitBranch, TriangleAlert } from 'lucide-react'
-import { Card, Empty, Loading, Metric, type ModuleProps, type Tone } from '../ui.js'
+import { Card, Empty, Hint, Loading, Metric, type ModuleProps, type Tone } from '../ui.js'
 import type { SectionId } from '../navigation.js'
 import { lifecycleOf } from '../projections.js'
 import { gateSummary, stageProgress, stageSignals, STAGE_TARGETS, type StageAction, type StageState } from '../stages.js'
 import { ENTRY_CARDS } from '../entryCards.js'
+import type { RequirementChange } from '../../shared/api.js'
 
-/** 阶段条里只有「可跳过 / 待确认」需要文字说明，其余靠样式与顺序表达。 */
-const STAGE_STATE_LABELS: Partial<Record<StageState, string>> = { skipped: '可跳过', unknown: '待确认' }
+/** 台账变更动作与需求状态都来自 YAML 的英文枚举，页面上统一翻成中文，避免中英混排。 */
+const CHANGE_ACTION_LABELS: Record<string, string> = { created: '创建', updated: '更新', activated: '启用', archived: '归档', superseded: '替代', reviewed: '评审', rejected: '驳回', reopened: '重开' }
+const CHANGE_STATUS_LABELS: Record<string, string> = { draft: '草稿', review: '待评审', active: '基线', superseded: '已被替代', rejected: '已否决', archived: '已归档' }
+
+/** 变更摘要：动作一定翻译；来源状态为空时不要渲染「· →」，否则会出现“created ·  → draft”这类粘连。 */
+export function changeSummary(change: RequirementChange): string {
+  const label = (value: string, map: Record<string, string>): string => { const raw = (value || '').trim(); return map[raw.toLowerCase()] || raw }
+  const action = label(change.action, CHANGE_ACTION_LABELS)
+  const from = label(change.from, CHANGE_STATUS_LABELS)
+  const to = label(change.to, CHANGE_STATUS_LABELS)
+  if (from && to) return `${action} · ${from} → ${to}`
+  if (to) return `${action} → ${to}`
+  return action
+}
+
+/** 阶段条里只有「待确认」需要文字说明，其余靠样式与顺序表达。 */
+const STAGE_STATE_LABELS: Partial<Record<StageState, string>> = { unknown: '待确认' }
 
 function Unknown({ title }: { title?: string }) { return <span className="twb-muted" title={title}>暂不可用</span> }
 function metricTone(value: number | null | undefined, tone: Tone): Tone { return value === null || value === undefined ? 'gray' : value > 0 ? tone : 'gray' }
@@ -28,9 +44,8 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
   const requirements = assets?.requirements || []
   const baselines = requirements.filter(row => lifecycleOf(row.status) === 'active').length
   const degraded = !!assets?.errors.length
-  const development = state.project?.development ?? 'required'
-  const stage = stageProgress(assets, development)
-  const signals = stageSignals(assets, development)
+  const stage = stageProgress(assets)
+  const signals = stageSignals(assets)
   const gates = gateSummary(assets)
   const loading = state.loading.includes('assets') || state.loading.includes('project')
   useEffect(() => {
@@ -62,8 +77,8 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
     drill(page)
   }
   const openEntry = (entryId: string): void => {
-    store.setViewFilter('work', { query: entryId })
-    drill('work')
+    store.setViewFilter('project-work', { query: entryId })
+    drill('project-work')
   }
 
   const unknownTitle = degraded ? '项目数据读取失败，数字不可信' : '项目数据暂不可用'
@@ -85,7 +100,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
     ...(summary.highRiskUncovered > 0 ? [{ label: `${summary.highRiskUncovered} 条高风险需求未覆盖用例`, page: 'requirements' as SectionId }] : []),
     ...(summary.openDefects > 0 ? [{ label: `${summary.openDefects} 个缺陷未关闭`, page: 'defects' as SectionId }] : []),
     ...((summary.pendingReviews ?? 0) > 0 ? [{ label: `${summary.pendingReviews} 个功能用例待评审`, page: 'cases' as SectionId, review: true }] : []),
-    ...((summary.openFeedback ?? 0) > 0 ? [{ label: `${summary.openFeedback} 条 Issues 待处理`, page: 'feedback' as SectionId }] : []),
+    ...((summary.openFeedback ?? 0) > 0 ? [{ label: `${summary.openFeedback} 条问题待处理`, page: 'feedback' as SectionId }] : []),
     ...((summary.openProposals ?? 0) > 0 ? [{ label: `${summary.openProposals} 份技术方案待定稿`, page: 'proposals' as SectionId }] : []),
   ] : []
 
@@ -116,15 +131,14 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
     <section className="twb-project-overview" aria-label="产品生命线">
       <div className="twb-section-head">
         <div>
-          <h2><FolderKanban size={18} />{project.name || project.id}<span className="twb-muted"> · 产品生命线</span></h2>
-          <p className="twb-muted">产品经历了什么：阶段、资产与最近变化。要改什么去对应的专业页，要做什么工作去「工作任务」。</p>
+          <h2><FolderKanban size={18} />{project.name || project.id}<Hint text="产品经历了什么：阶段、资产与最近变化。要改什么去对应的专业页，要做什么工作去「工作任务」。" /></h2>
         </div>
       </div>
       <details className="twb-identity">
         <summary>项目信息</summary>
         <code>{project.id}</code>
         <code>{project.path}</code>
-        <p className="twb-muted">环境 {state.project?.environments.length ?? 0} 个 · 研发模式 {development === 'none' ? '不需要研发' : '需要研发'} · 项目约定 {conventions ? (conventions.ok ? '检查通过' : `缺少 ${conventions.missing.length} 项`) : '待确认'}</p>
+        <p className="twb-muted">环境 {state.project?.environments.length ?? 0} 个 · 项目约定 {conventions ? (conventions.ok ? '检查通过' : `缺少 ${conventions.missing.length} 项`) : '待确认'}</p>
       </details>
     </section>
 
@@ -134,7 +148,6 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
           <h2><Compass size={18} />当前阶段</h2>
           <p className="twb-stage-headline">{stage.headline}</p>
           <p className="twb-muted">{stage.detail}</p>
-          {development === 'none' && <p className="twb-muted">本项目在「项目配置 → 研发模式」标记为不需要开发：方案与开发阶段整段跳过。</p>}
         </div>
         {stage.action && <button className="twb-primary" aria-label={`当前阶段下一步：${stage.action.label}`} onClick={() => startStage(stage.action!)}>{stage.action.label}<ArrowRight size={13} /></button>}
       </div>
@@ -167,8 +180,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
       {!!assets?.warnings.length && <details className="twb-asset-warnings"><summary>数据读取提示 ({assets.warnings.length})</summary>{assets.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
     </>}
 
-    <Card label="从这里开始工作" title="从这里开始工作" icon={<GitBranch size={18} />}>
-      <p className="twb-muted">产品生命线只读；选一个工作入口，到「工作任务」用一句话说明你要完成什么，再决定是交给你自己、专业 Agent 还是交给主控。</p>
+    <Card label="从这里开始工作" title="从这里开始工作" icon={<GitBranch size={18} />} hint="产品生命线只读；选一个工作入口，到「工作 › 任务」用一句话说明你要完成什么，再决定是交给你自己、专业 Agent 还是交给主控。">
       <div className="twb-entry-chips">
         {ENTRY_CARDS.map(card => <button key={card.id} className="twb-chip" onClick={() => openEntry(card.id)}>{card.title}</button>)}
       </div>
@@ -187,7 +199,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
     <Card label="最近变更" title="最近变更">
       {!assets ? <p className="twb-muted">{loading ? '正在读取项目数据…' : '项目数据暂不可用。'}</p>
         : !recentChanges.length ? <p className="twb-muted">快照里还没有需求变更记录。</p>
-          : <ul className="twb-change-list">{recentChanges.map(change => <li key={`${change.date}:${change.requirementId}:${change.action}`}><span className="twb-muted">{change.date}</span><button className="twb-link" onClick={() => { store.setViewFilter('requirements', { query: change.requirementId }); drill('requirements') }}>{change.requirementId}</button><span>{change.action} · {change.from} → {change.to}</span><span className="twb-muted">{change.actor}</span></li>)}</ul>}
+          : <ul className="twb-change-list">{recentChanges.map(change => <li key={`${change.date}:${change.requirementId}:${change.action}`}><span className="twb-muted">{change.date}</span><button className="twb-link" onClick={() => { store.setViewFilter('requirements', { query: change.requirementId }); drill('requirements') }}>{change.requirementId}</button><span>{changeSummary(change)}</span><span className="twb-muted">{change.actor}</span></li>)}</ul>}
       <button className="twb-link" onClick={() => drill('requirements')}>查看需求台账<ArrowRight size={13} /></button>
     </Card>
 

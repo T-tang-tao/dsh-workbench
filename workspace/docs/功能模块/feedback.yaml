@@ -125,3 +125,40 @@ feedback:
     revision: 2
     updated: '2026-11-17T17:14:34Z'
     updated_by: agent:dev-workbench
+  - feedback_id: FB-20261123-001
+    title: 项目概览「最近变更」多条记录粘成一行且动作显示英文 created
+    description: 复现：项目空间 → 开发工作台（自测）→ 概览 → 滚动到「最近变更」。每条记录渲染为“2026-11-23DEV_WORKBENCH-REQ-017created ·  → draftagent:ui-design”，日期、需求编号、变更动作、来源之间没有间距，动作是英文
+      created，来源箭头前还有两个空格。期望：同一条记录内的字段有清晰间距（如 flex + gap），动作本地化为中文（创建/状态变更）并去掉多余空格。环境：test Profile 3095 / 1600x1000。
+    module: ''
+    severity: medium
+    status: open
+    source: ''
+    linked_requirement_id: ''
+    created: '2026-11-23'
+    revision: 1
+    updated: '2026-11-23T15:54:12Z'
+    updated_by: agent:dsh
+  - feedback_id: FB-20261124-001
+    title: 验证提示自动收起
+    description: 探索性测试创建的问题，用于验证保存后的提示会在数秒内自动收起，并且可以手动关闭。
+    module: ''
+    severity: medium
+    status: closed
+    source: ''
+    linked_requirement_id: ''
+    created: '2026-11-24'
+    revision: 2
+    updated: '2026-11-23T16:38:01Z'
+    updated_by: agent:dsh
+  - feedback_id: FB-20261124-002
+    title: 验证提示六秒自动收起
+    description: 探索性测试第二次创建问题，用来在不重启页面的情况下观察保存提示出现与自动收起的时间。
+    module: ''
+    severity: medium
+    status: closed
+    source: ''
+    linked_requirement_id: ''
+    created: '2026-11-24'
+    revision: 2
+    updated: '2026-11-23T16:38:03Z'
+    updated_by: agent:dsh

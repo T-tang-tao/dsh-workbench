@@ -3,6 +3,7 @@ import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { ProjectInitSource } from '../shared/api.js'
+import type { AgentCenterService } from './agentCenter.js'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap { testWorkbenchTask: unknown }
@@ -101,6 +102,17 @@ export interface SuperagentTaskCard {
   blockedReason?: string
   /** 需要人推进（待评审、阻塞、已就绪但未派发）。 */
   open: boolean
+  /** 中文标签：页面不直接渲染 status/stage 裸值。 */
+  statusLabel?: string
+  stageLabel?: string
+  taskTypeLabel?: string
+  waitingOnLabel?: string
+  /** 来源资产或工作台入口。 */
+  source?: { kind: string; label: string; id: string; title: string }
+  /** 关联工作任务。 */
+  work?: { id: string; title: string }
+  /** 汇报后写入的项目资产链接（需求/方案/缺陷/反馈/运行）。 */
+  artifacts?: { kind: string; id: string; title: string }[]
 }
 /** Optional read-only task board exposed by SuperAgent; absent means the page degrades to a hint. */
 export interface SuperagentProjectService {
@@ -129,6 +141,8 @@ export type AgentServices = Pick<Context, 'workspaces' | 'sessions' | 'uiWorkspa
   superagentProject?: SuperagentProjectService
   /** Unified global opener for the SuperAgent main conversation. */
   openSuperagent?: (projectId?: string) => Promise<void>
+  /** Agent 中心（Agent 团队 / 能力与工具 / 执行记录）的唯一数据门面；SuperAgent 未加载时页面降级为说明。 */
+  agentCenter?: AgentCenterService
   /** Binds the feedback workflow board to the created session; absent means plain handoff. */
   bindFeedbackWorkflow?: (context: AgentContext, sessionId: string) => Promise<void>
 }
@@ -161,7 +175,7 @@ export function buildAgentPrompt(context: AgentContext): string {
       // 任务通道不承诺任务卡；需求草稿只在确实要写需求时输出，避免「继续推进既有需求」绕回重写需求。
       context.requirementIds?.length && !context.feedbackId
         ? '只有结论确实是修改需求时才给出需求草稿，并标明待确认；不要默认重写需求，不要在对话里生成任务卡，不要直接调用 dsh_superagent_submit。建单与启动执行都要等我确认。'
-        : '需要澄清时用一轮问题（最多 4 条）把范围、验收口径和边界问清楚；结论是写需求时，把需求草稿全文写在对话正文里，并在末尾写明「落库方式」：主控会话是只读的（dsh_dev_* 写工具会被策略拒绝），不要承诺通过后由你直接落库——可选输出四份文件全文由我落盘，或建议我建 Ticket 交 Worker 写。输出功能用例 CSV 行时只写现有 12 列，评审状态/评审人/评审日期三列由工具自动追加。不要在对话里生成任务卡，不要直接调用 dsh_superagent_submit。建单与启动执行都要等我确认。',
+        : '需要澄清时用一轮问题（最多 4 条）把范围、验收口径和边界问清楚；结论是写需求时，把需求草稿全文写在对话正文里，并在末尾写明「落库方式」：主控会话是只读的（dsh_dev_* 写工具会被策略拒绝），不要承诺通过后由你直接落库——可选输出四份文件全文由我落盘，或建议我创建任务单交执行 Agent 写。输出功能用例 CSV 行时只写现有 12 列，评审状态/评审人/评审日期三列由工具自动追加。不要在对话里生成任务卡，不要直接调用 dsh_superagent_submit。建单与启动执行都要等我确认。',
       '若信息不足，先向用户澄清；不得修改已 active 的需求正文或验收标准。',
     ].filter(Boolean).join('\n\n')
   }

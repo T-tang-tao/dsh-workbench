@@ -1063,7 +1063,9 @@ def test_permission_helper_reenables_protected_dacl(tmp_path: Path):
     def acl_lines(path: Path) -> str:
         completed = subprocess.run(
             ["icacls", str(path)], check=True, capture_output=True,
-            text=True, encoding="utf-8", errors="replace",
+            # icacls 按控制台代码页输出（中文用户名是 GBK）；按 UTF-8 解码会把用户名变成替换字符，
+            # 后续「显式条目属于当前用户」的判断在非 ASCII 用户名机器上必然失败。
+            text=True, encoding="oem", errors="replace",
         )
         return completed.stdout
 

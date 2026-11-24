@@ -103,7 +103,7 @@ dsh --profile test --port 3094 --no-open
 
 Profile 目录为 `%USERPROFILE%\.dsh\profiles\test`，页面地址为 `http://127.0.0.1:3094/`；首次认证使用启动日志打印的完整地址。首次打开且未配置项目数据目录时会直接弹出设置窗口，默认路径为当前用户目录下的 `.dsh/dsh-workbench/project`，确认后继续；也可在侧栏「项目配置」页修改资产目录与 Python 解释器（插件不单设 DSH 设置分区）。外部工作区和历史报告保持原路径。Python CLI 也支持独立使用，执行 `python packages/dev-workbench/runtime/cli.py --help` 查看参数。
 
-日常推进采用「启新停旧」，不再逐次确认：`pnpm verify` → `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧实例 → `dsh plugin --profile test remove` 再 `add <tgz>` → 重启；安装后核对 `lib/host.js`、`lib/client.js`、`lib/client.css` 与源码构建 SHA256 一致。默认包路径为仓库根 `tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz`；需要区分任务时先设置 `DSH_TASK_ID`，build、pack 和 check 会共用同一任务目录。构建缓存写入 `tmp/<task-id>/cache/`，日志、截图、隔离 Profile 和中间副本也放在 `tmp/<task-id>/`，收尾只删除自己的 `tmp/<task-id>/` 精确目录，其它任务目录必须保留。
+日常推进采用「启新停旧」，不再逐次确认：`pnpm verify` → `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧实例 → `dsh plugin --profile test remove` 再 `add <tgz>` → 重启；上述流程已收敛为 `pnpm dev:sync`（`--skip-verify` 可跳过验证，`--force` 可强制重装），并可用 `pnpm hooks:install` 安装 `post-merge` / `post-checkout` 钩子，在 `dev` 更新后后台自动同步。安装后核对 `lib/host.js`、`lib/client.js`、`lib/client.css` 与源码构建 SHA256 一致。默认包路径为仓库根 `tmp/dev-workbench/artifacts/dsh-dev-workbench.tgz`；需要区分任务时先设置 `DSH_TASK_ID`，build、pack 和 check 会共用同一任务目录。构建缓存写入 `tmp/<task-id>/cache/`，日志、截图、隔离 Profile 和中间副本也放在 `tmp/<task-id>/`，收尾只删除自己的 `tmp/<task-id>/` 精确目录，其它任务目录必须保留。
 
 安装后启动 Web 实例，检查插件、测试 Preset 和工具，再验收页面与真实测试。安装成功不代表 Agent 和 UI 已通过验收，具体层次以 [实现进度](docs/implementation-progress.md) 中的实测记录为准。
 

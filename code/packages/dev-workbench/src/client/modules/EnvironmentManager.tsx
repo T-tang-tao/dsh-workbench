@@ -154,10 +154,11 @@ export function EnvironmentManager({ store, state, onClose }: ModuleProps & { on
   const busyReason = locked ? '正在提交上一个操作，请稍后。' : '正在读取环境，请稍后。'
   const createReason = locked || !environments ? busyReason : !newId.trim() ? '先填写环境名称，再新建。' : ''
   const copyReason = createReason || (!current ? '先选择一个环境。' : current.dirty ? '先保存或放弃当前草稿，再复制。' : current.document.error ? '当前环境配置有误，先在“高级配置”中修复。' : '')
-  const saveReason = locked || reading ? busyReason : !current?.dirty ? '没有需要保存的修改。' : portInvalid ? 'HTTP 端口格式不正确，先修正标红的输入。' : Object.keys(invalidFields).length ? '有字段格式不正确，先修正标红的输入。' : ''
+  // 无效值不会进入草稿，dirty 可能仍是 false：禁用原因要先报字段错误，再报没有修改，否则红框和「没有需要保存的修改」互相矛盾。
+  const saveReason = locked || reading ? busyReason : portInvalid ? 'HTTP 端口格式不正确，先修正标红的输入。' : Object.keys(invalidFields).length ? '有字段格式不正确，先修正标红的输入。' : !current?.dirty ? '没有需要保存的修改。' : ''
   return <div className="twb-env-backdrop" onClick={event => { if (event.target === event.currentTarget && !busy) onClose() }}>
     <section ref={dialog} className="twb-env-drawer" role="dialog" aria-modal="true" aria-labelledby="twb-env-title" tabIndex={-1}>
-      <div className="twb-section-head"><div><h2 id="twb-env-title"><Settings2 size={18} />环境管理</h2><p className="twb-muted">管理当前项目的连接与凭据。</p></div><button aria-label="关闭环境管理" disabled={busy} onClick={onClose}><X size={18} /></button></div>
+      <div className="twb-section-head"><div><h2 id="twb-env-title"><Settings2 size={18} />环境管理</h2></div><button aria-label="关闭环境管理" disabled={busy} onClick={onClose}><X size={18} /></button></div>
       <div className="twb-env-layout">
         <aside className="twb-env-list" aria-label="项目环境列表">
           {rows.map(row => <button key={row.id} className={`twb-env-list-item ${row.id === selected ? 'is-active' : ''}`} aria-pressed={row.id === selected} disabled={busy} onClick={() => select(row.id)}><strong>{row.id}</strong>{row.id === (environments?.defaultEnv || state.project?.defaultEnv) && <Badge tone="blue">默认</Badge>}{'error' in row && !!row.error && <Badge tone="red">需修复</Badge>}<small>{row.address || '未填写地址'}</small></button>)}
