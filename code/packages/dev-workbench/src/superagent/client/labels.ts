@@ -1,23 +1,22 @@
 import type { NextActionKind, StageName, TaskWorkflow, TicketStatus, WaitingOn } from '../shared/api.ts'
+import {
+  LINK_KIND_LABELS,
+  TASK_KIND_LABELS,
+  TICKET_STAGE_LABELS,
+  TICKET_STATUS_LABELS,
+  TICKET_WAITING_LABELS,
+} from '../../shared/task-labels.js'
 
 /** 六阶段固定顺序：新建任务、阶段轨道与详情页共用同一份。 */
 export const STAGE_ORDER: StageName[] = ['analysis', 'requirements', 'design', 'development', 'testing', 'delivery']
 
 /** 阶段名与 host 阶段枚举一一对应；design 统一叫「方案」，与 host 阶段名一致。 */
-export const STAGE_LABEL: Record<StageName, string> = {
-  analysis: '分析', requirements: '需求', design: '方案', development: '开发', testing: '测试', delivery: '交付',
-}
+export const STAGE_LABEL: Record<StageName, string> = TICKET_STAGE_LABELS
 
-export const STATUS_LABEL: Record<TicketStatus, string> = {
-  CREATED: '已创建', PLANNING: '规划中', READY: '待执行', ASSIGNED: '已分配', IN_PROGRESS: '执行中',
-  BLOCKED: '阻塞', PAUSED: '已暂停', REVIEW: '待验收', COMPLETED: '已完成', FAILED: '失败', CANCELLED: '已取消',
-}
+export const STATUS_LABEL: Record<TicketStatus, string> = TICKET_STATUS_LABELS
 
 /** 派生等待对象：看板只说「在等谁、要什么」，不重复状态码。 */
-export const WAITING_ON_LABEL: Record<WaitingOn, string> = {
-  start: '等你启动', queue: '排队等待执行槽位', worker: '执行中', approval: '等审批',
-  review: '等你验收', human: '等你处理', none: '—',
-}
+export const WAITING_ON_LABEL: Record<WaitingOn, string> = TICKET_WAITING_LABELS
 
 export const NODE_STATUS_LABEL: Record<string, string> = {
   PASSED: '已完成', IN_PROGRESS: '执行中', RUNNING: '执行中', READY: '待执行', BLOCKED: '阻塞',
@@ -25,29 +24,13 @@ export const NODE_STATUS_LABEL: Record<string, string> = {
   IDLE: '待命',
 }
 
-export const KIND_LABEL: Record<string, string> = {
-  requirement: '需求', proposal: '方案', feedback: '反馈', defect: '缺陷', document: '文档', ticket: '任务', text: '文本', run: '运行',
-}
+export const KIND_LABEL: Record<string, string> = LINK_KIND_LABELS
 
 /**
  * 任务类型（kind）的词表：草稿卡、任务卡、类型选择共用。
  * 入口卡新增 kind 时先在这里补词，避免界面出现英文原值。
  */
-export const TASK_KIND_LABEL: Record<string, string> = {
-  requirement: '需求任务',
-  bug: '缺陷修复',
-  analysis: '问题分析',
-  development: '开发任务',
-  refactor: '重构',
-  document: '文档',
-  research: '调研',
-  config: '配置',
-  change: '变更分析',
-  'test-design': '测试设计',
-  'test-run': '测试执行',
-  automation: '自动化测试',
-  feature: '完整功能研发',
-}
+export const TASK_KIND_LABEL: Record<string, string> = TASK_KIND_LABELS
 
 export const REPORT_LABEL: Record<string, string> = {
   progress: '进展', ready: '待验收', blocked: '受阻', failed: '失败', dropped: '放弃',

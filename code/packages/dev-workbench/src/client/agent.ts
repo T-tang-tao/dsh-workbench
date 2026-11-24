@@ -102,6 +102,17 @@ export interface SuperagentTaskCard {
   blockedReason?: string
   /** 需要人推进（待评审、阻塞、已就绪但未派发）。 */
   open: boolean
+  /** 中文标签：页面不直接渲染 status/stage 裸值。 */
+  statusLabel?: string
+  stageLabel?: string
+  taskTypeLabel?: string
+  waitingOnLabel?: string
+  /** 来源资产或工作台入口。 */
+  source?: { kind: string; label: string; id: string; title: string }
+  /** 关联工作任务。 */
+  work?: { id: string; title: string }
+  /** 汇报后写入的项目资产链接（需求/方案/缺陷/反馈/运行）。 */
+  artifacts?: { kind: string; id: string; title: string }[]
 }
 /** Optional read-only task board exposed by SuperAgent; absent means the page degrades to a hint. */
 export interface SuperagentProjectService {

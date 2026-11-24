@@ -78,6 +78,15 @@ describe('legacy Ticket read-only projection', () => {
     })
   })
 
+  it('matches an explicit work link carried by the Ticket', () => {
+    const linked = ticket({ links: [{ kind: 'work', id: work.workId, title: '继续处理需求' }] })
+    expect(projectLegacyTicketLinks(work, [linked])[0]).toMatchObject({
+      ticketId: 'ticket-001',
+      matchKind: 'work_link',
+      readOnly: true,
+    })
+  })
+
   it('does not infer a Ticket from Project membership alone', () => {
     const unrelated = ticket({ origin: { kind: 'defect', id: 'BUG-9' } })
     expect(projectLegacyTicketLinks(work, [unrelated])).toEqual([])

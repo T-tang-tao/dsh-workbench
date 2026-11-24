@@ -8,6 +8,7 @@ import { WorkRunSection } from './WorkRunSection.js'
 import { WorkArtifactSection } from './WorkArtifactSection.js'
 import { WorkUiDesignSection } from './WorkUiDesignSection.js'
 import { Badge, Card, Empty, Hint, Loading, formatTime, statusName, type Tone } from './ui.js'
+import { ticketStageLabel, ticketStatusLabel } from '../shared/task-labels.js'
 
 const statusLabels: Record<WorkStatus, string> = {
   draft: '草稿',
@@ -580,8 +581,8 @@ function WorkDetail({ api, work, projects, onTransition, onWorkUpdated }: { api:
         : ticketLinksError ? <p className="twb-tone-amber" role="status">历史任务单关联暂不可读取：{ticketLinksError}</p>
         : <div className="twb-object-list">{ticketLinks.map(link => <div className="twb-object" key={link.ticketId}>
           <div className="twb-object-heading"><strong>{link.title || link.ticketId}</strong><small>{link.projectId} · {link.ticketId}</small></div>
-          <div className="twb-flags"><Badge tone="blue">{statusName(link.status) || link.status}</Badge><Badge tone="gray">{link.stage}</Badge></div>
-          <p className="twb-muted">任务单修订 {link.ticketRevision} · {link.matchKind === 'ticket_source' ? '直接任务单来源' : '共享来源资产匹配'} · 最近更新 {formatTime(link.updatedAt)}</p>
+          <div className="twb-flags"><Badge tone="blue">{ticketStatusLabel(link.status)}</Badge><Badge tone="gray">{ticketStageLabel(link.stage)}</Badge></div>
+          <p className="twb-muted">任务单修订 {link.ticketRevision} · {link.matchKind === 'ticket_source' ? '由任务单发起' : link.matchKind === 'work_link' ? '任务单关联到本工作任务' : '共享来源资产匹配'} · 最近更新 {formatTime(link.updatedAt)}</p>
         </div>)}</div>}
     </section>}
     {!!work.labels.length && <div className="twb-work-detail-labels"><strong>标签</strong>{work.labels.map(label => <Badge key={label} tone="gray">{label}</Badge>)}</div>}

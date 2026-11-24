@@ -1,5 +1,12 @@
 import type { AssetView, AutomationView, DocumentList } from '../shared/api.js'
 import type { SectionId } from './navigation.js'
+import {
+  defectStatusLabel,
+  feedbackStatusLabel,
+  proposalStatusLabel,
+  requirementRiskLabel,
+  requirementStatusLabel,
+} from '../shared/task-labels.js'
 
 /**
  * 项目资产关系网络（只读派生）。
@@ -34,6 +41,11 @@ export interface AssetIndex {
   edges: AssetEdge[]
   gaps: AssetGap[]
 }
+
+const PRODUCT_DOC_STATE_LABELS: Record<string, string> = {
+  missing: '待补', invalid: '不合规', draft: '草稿', stale: '待同步', ok: '已同步',
+}
+const productDocStateLabel = (value: string): string => PRODUCT_DOC_STATE_LABELS[value] ?? value
 
 export const ASSET_KIND_LABEL: Record<AssetKind, string> = {
   module: '模块',
@@ -118,7 +130,7 @@ export function buildAssetIndex(input: { assets?: AssetView; automation?: Automa
     requirementIds.add(requirement.id)
     nodes.set(key, {
       id: key, kind: 'requirement', label: requirement.title || requirement.id, module: requirement.module,
-      section: 'requirements', detail: `${requirement.status} · ${requirement.risk}`,
+      section: 'requirements', detail: `${requirementStatusLabel(requirement.status)} · ${requirementRiskLabel(requirement.risk)}`,
     })
     if (requirement.module) addEdge(key, ensureModule(requirement.module), '归属于')
   }
@@ -168,7 +180,7 @@ export function buildAssetIndex(input: { assets?: AssetView; automation?: Automa
     const key = id.defect(defect.id)
     nodes.set(key, {
       id: key, kind: 'defect', label: defect.title || defect.id, module: defect.module,
-      section: 'defects', detail: `${defect.severity} · ${defect.status}`,
+      section: 'defects', detail: `${requirementRiskLabel(defect.severity)} · ${defectStatusLabel(defect.status)}`,
     })
     if (defect.module) addEdge(key, ensureModule(defect.module), '归属于')
     for (const caseId of defect.caseIds) addEdge(key, id.testCase(caseId), '发现')
@@ -179,7 +191,7 @@ export function buildAssetIndex(input: { assets?: AssetView; automation?: Automa
     const key = id.proposal(proposal.id)
     nodes.set(key, {
       id: key, kind: 'proposal', label: proposal.title || proposal.id, module: proposal.module,
-      section: 'proposals', detail: `${proposal.kind} · ${proposal.status}`,
+      section: 'proposals', detail: `${proposal.kind === 'new-module' ? '新增模块' : '迭代现有模块'} · ${proposalStatusLabel(proposal.status)}`,
     })
     if (proposal.module) addEdge(key, ensureModule(proposal.module), '归属于')
     for (const requirementId of proposal.linkedRequirementIds) addEdge(id.requirement(requirementId), key, '细化为')
@@ -189,7 +201,7 @@ export function buildAssetIndex(input: { assets?: AssetView; automation?: Automa
     const key = id.feedback(feedback.id)
     nodes.set(key, {
       id: key, kind: 'feedback', label: feedback.title || feedback.id, module: feedback.module,
-      section: 'feedback', detail: feedback.status,
+      section: 'feedback', detail: feedbackStatusLabel(feedback.status),
     })
     if (feedback.module) addEdge(key, ensureModule(feedback.module), '归属于')
     if (feedback.linkedRequirementId) addEdge(id.requirement(feedback.linkedRequirementId), key, '来源于')
@@ -199,7 +211,7 @@ export function buildAssetIndex(input: { assets?: AssetView; automation?: Automa
     const key = id.productDoc(module.moduleId)
     nodes.set(key, {
       id: key, kind: 'productDoc', label: module.name || module.moduleId, module: module.moduleId,
-      section: 'docs', detail: `${module.state}${module.version ? ` · ${versionLabel(module.version)}` : ''}`,
+      section: 'docs', detail: `${productDocStateLabel(module.state)}${module.version ? ` · ${versionLabel(module.version)}` : ''}`,
     })
     if (module.moduleId) addEdge(key, ensureModule(module.moduleId), '归属于')
     for (const requirementId of module.uncoveredRequirements) {

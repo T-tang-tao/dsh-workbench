@@ -115,7 +115,7 @@ export const workTicketLinkSchema = z.object({
   ticketRevision: z.number().int().nonnegative(),
   createdAt: z.string(),
   updatedAt: z.string(),
-  matchKind: z.enum(['ticket_source', 'shared_origin']),
+  matchKind: z.enum(['ticket_source', 'shared_origin', 'work_link']),
   readOnly: z.literal(true),
 }).strict()
 
