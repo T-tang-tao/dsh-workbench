@@ -37,6 +37,12 @@ describe('fixed page frame contract', () => {
     expect(declarations('.twb-more:not([open]) > .twb-more-menu', 'display')).toEqual(['none'])
   })
 
+  it('wraps work-entry card copy instead of inheriting the button nowrap', () => {
+    // 入口卡是 button：`.twb button { white-space: nowrap }` 特异性高于裸类，文案会横向溢出并压到相邻卡。
+    expect(declarations('.twb .twb-entry-card', 'white-space')).toEqual(['normal'])
+    expect(declarations('.twb .twb-entry-card', 'min-height').at(-1)).toBe('96px')
+  })
+
   it('drives action spacing from the shared control gap', () => {
     expect(declarations('.twb-object-actions', 'gap').at(-1)).toBe('var(--twb-control-gap)')
     expect(declarations('.twb-object-actions', 'margin-top').at(-1)).toBe('12px')

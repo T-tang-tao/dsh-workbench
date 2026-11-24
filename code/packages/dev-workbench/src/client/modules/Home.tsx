@@ -29,7 +29,7 @@ export function Home({ store, state, navigate, services }: ModuleProps) {
     try { setError(''); setWorks(await value(store.api.listWorks({ limit: 100 }))) } catch (reason) { setError(errorText(reason)); setWorks(undefined) }
   }
   useEffect(() => { void load() }, [])
-  const active = useMemo(() => works?.filter(work => work.status === 'in_progress' || work.status === 'waiting_human'), [works])
+  const active = useMemo(() => works?.filter(work => work.status === 'in_progress'), [works])
   const blocked = useMemo(() => works?.filter(work => work.status === 'blocked'), [works])
   const recent = useMemo(() => works?.filter(work => work.status === 'completed').slice(0, 5), [works])
   const create = async (text: string, handoff: boolean): Promise<void> => {
@@ -65,7 +65,7 @@ export function Home({ store, state, navigate, services }: ModuleProps) {
     </section>
     <section className="twb-home-intents"><div className="twb-section-head"><div><h2>快速发起<Hint text="意图卡只提供建议，最终计划由主控结合上下文决定。" /></h2></div></div><div className="twb-home-intent-grid">{intents.map(item => { const Icon = item.icon; return <button key={item.id} className="twb-home-intent" onClick={() => chooseIntent(item.title)}><Icon size={18} /><strong>{item.title}</strong><span>{item.description}</span></button> })}</div></section>
     <section className="twb-home-columns">
-      <HomeList title="待我决定" empty="暂无需要处理的事项" works={works?.filter(work => work.status === 'waiting_human')} onOpen={() => navigate('work-center')} />
+      <HomeList title="等你处理的工作" empty="暂无需要处理的工作" works={works?.filter(work => work.status === 'waiting_human')} onOpen={() => navigate('work-center')} footer={<p className="twb-muted twb-home-list-note">问题、缺陷、方案、用例与任务单的待决事项在「待我决定」。<button className="twb-link" onClick={() => navigate('cockpit')}>去查看<ArrowRight size={13} /></button></p>} />
       <HomeList title="正在进行" empty="暂无进行中的工作任务" works={active} onOpen={() => navigate('work-center')} />
       <HomeList title="阻塞" empty="暂无阻塞工作任务" works={blocked} onOpen={() => navigate('work-center')} />
       <HomeList title="最近成果" empty="暂无已完成工作任务" works={recent} onOpen={() => navigate('work-center')} />
@@ -73,6 +73,6 @@ export function Home({ store, state, navigate, services }: ModuleProps) {
   </div>
 }
 
-function HomeList({ title, empty, works, onOpen }: { title: string; empty: string; works?: Work[]; onOpen: () => void }) {
-  return <section className="twb-card twb-home-list"><div className="twb-section-head"><h2>{title}</h2><button className="twb-link" onClick={onOpen}>查看全部<ArrowRight size={13} /></button></div>{works === undefined ? <p className="twb-muted twb-home-list-empty">暂不可用</p> : works.length === 0 ? <p className="twb-muted twb-home-list-empty">{empty}</p> : <ul>{works.slice(0, 5).map(work => <li key={work.workId}><button className="twb-home-work" onClick={onOpen}><strong>{work.title}</strong><span>{stateText(work)} · {work.priority}</span></button></li>)}</ul>}</section>
+function HomeList({ title, empty, works, onOpen, footer }: { title: string; empty: string; works?: Work[]; onOpen: () => void; footer?: React.ReactNode }) {
+  return <section className="twb-card twb-home-list"><div className="twb-section-head"><h2>{title}</h2><button className="twb-link" onClick={onOpen}>查看全部<ArrowRight size={13} /></button></div>{works === undefined ? <p className="twb-muted twb-home-list-empty">暂不可用</p> : works.length === 0 ? <p className="twb-muted twb-home-list-empty">{empty}</p> : <ul>{works.slice(0, 5).map(work => <li key={work.workId}><button className="twb-home-work" onClick={onOpen}><strong>{work.title}</strong><span>{stateText(work)} · {work.priority}</span></button></li>)}</ul>}{footer}</section>
 }

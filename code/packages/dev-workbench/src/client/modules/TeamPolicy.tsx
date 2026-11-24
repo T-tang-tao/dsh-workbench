@@ -10,7 +10,7 @@ import {
 import { Badge, Card, Empty, Hint, Loading, type ModuleProps } from '../ui.js'
 
 /**
- * 团队与规则（Agent 中心 · 项目级页面）。
+ * Agent 团队（Agent 中心 · 项目级页面）。
  *
  * 分两带，一眼看出归属：
  * - 通用（工作区级，所有项目共用）：运行摘要、运行成员、团队提示词（可编辑）。
@@ -25,7 +25,7 @@ type Loadable<T> =
   | { status: 'ready'; value: T }
   | { status: 'error'; value?: T; error: string }
 
-const TEAM_HINT = '工作区级：运行成员、并发上限、运行边界与团队提示词由所有项目共用；项目策略、项目约定与项目上下文只属于当前项目。'
+const TEAM_HINT = '工作区级：全部 Agent、并发上限、运行边界与团队提示词由所有项目共用；项目策略、项目约定与项目上下文只属于当前项目。'
 const CONTEXT_HINT = '只读汇总：项目约定来自项目根 README.md / AGENTS.md 与资产侧产品文档模板；上下文计数来自项目资产快照。技术栈不在本页维护——Agent 执行时按项目 AGENTS.md 与代码自行读取。'
 
 function messageOf(error: unknown): string { return error instanceof Error ? error.message : String(error) }
@@ -125,34 +125,23 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
   const summary = assets?.summary
 
   if (!service) {
-    return <div className="twb-module"><section className="twb-card" aria-label="团队与规则">
-      <div className="twb-section-head"><div><h2><Bot size={18} />团队与规则<Hint text={TEAM_HINT} /></h2></div></div>
+    return <div className="twb-module"><section className="twb-card" aria-label="Agent 团队">
+      <div className="twb-section-head"><div><h2><Bot size={18} />Agent 团队<Hint text={TEAM_HINT} /></h2></div></div>
       <div className="twb-alert" role="status">
         <AlertTriangle size={15} />
-        <span>SuperAgent 服务未加载，团队运行现状与项目策略暂时不可用；工作首页、工作任务与项目空间不受影响。</span>
+        <span>SuperAgent 服务未加载，团队运行现状与项目策略暂时不可用；工作、项目空间不受影响。</span>
         <button onClick={() => { void services?.openSuperagent?.() }}><Bot size={14} />打开 SuperAgent 看板</button>
       </div>
     </section></div>
   }
 
   return <div className="twb-module">
-    <Card title={<><Bot size={18} />通用 · 工作区级</>} hint={TEAM_HINT}
+    <Card title={<><Bot size={18} />工作区级 · 全部 Agent</>} hint={TEAM_HINT}
       actions={<button aria-label="重新读取团队运行现状" disabled={team.status === 'loading'} onClick={loadTeam}>
         <RefreshCw size={14} className={team.status === 'loading' ? 'twb-spin' : ''} />刷新
       </button>}>
-      <p className="twb-muted">所有项目共用；项目如何推进由下面的「本项目」策略决定。</p>
+      <p className="twb-muted">所有项目共用；项目如何推进由下面的「本项目规则」决定。</p>
       {team.status === 'error' && <div className="twb-alert" role="alert"><AlertTriangle size={15} /><span>团队运行现状读取失败：{team.error}</span><button onClick={loadTeam}>重试</button></div>}
-      <div className="twb-metrics twb-agent-metrics" aria-label="团队运行摘要">
-        <div className="twb-metric twb-metric-gray"><span>运行成员</span><strong>{counts.members}</strong><p>可派发 {counts.assignable} · 执行中 {counts.busy}</p></div>
-        <div className="twb-metric twb-metric-blue"><span>全局并发上限</span><strong>{team.value?.maxConcurrentWorkers ?? '暂不可用'}</strong><p>Host 配置的 Worker 槽位</p></div>
-        <div className="twb-metric twb-metric-gray"><span>项目级并发</span><strong>{team.value?.capabilities.projectWorkerLimit ? '已接入' : '未接入'}</strong><p>当前只按全局槽位排队</p></div>
-        {bindings.map(binding => <div className={`twb-metric ${binding.bound ? 'twb-metric-green' : 'twb-metric-amber'}`} key={binding.key}>
-          <span>{binding.label}</span><strong>{binding.bound ? '已绑定' : '未绑定'}</strong><p>{binding.bound ? binding.name : '请启用固定 Reviewer'}</p>
-        </div>)}
-      </div>
-      <p className="twb-muted">
-        运行边界：主控模型继承 {team.value?.capabilities.orchestratorModelInheritance ? '已接入' : '未接入'} · 角色模型覆盖 {team.value?.capabilities.roleModelOverride ? '已接入' : '未接入'} · 自动推送 {team.value?.capabilities.autoPush ? '已接入' : '未接入'} · 自动合并 {team.value?.capabilities.autoMerge ? '已接入' : '未接入'}
-      </p>
       <div className="twb-asset-filters">
         <label className="twb-search"><span className="twb-sr-only">搜索运行成员</span>
           <input aria-label="搜索运行成员" value={memberQuery} placeholder="搜索名称、Preset 或标签" onChange={event => setMemberQuery(event.target.value)} />
@@ -177,6 +166,18 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
           </tr>)}</tbody>
         </table></div>}
 
+      <div className="twb-metrics twb-agent-metrics" aria-label="团队运行摘要">
+        <div className="twb-metric twb-metric-gray"><span>运行成员</span><strong>{counts.members}</strong><p>可派发 {counts.assignable} · 执行中 {counts.busy}</p></div>
+        <div className="twb-metric twb-metric-blue"><span>全局并发上限</span><strong>{team.value?.maxConcurrentWorkers ?? '暂不可用'}</strong><p>Host 配置的 Worker 槽位</p></div>
+        <div className="twb-metric twb-metric-gray"><span>项目级并发</span><strong>{team.value?.capabilities.projectWorkerLimit ? '已接入' : '未接入'}</strong><p>当前只按全局槽位排队</p></div>
+        {bindings.map(binding => <div className={`twb-metric ${binding.bound ? 'twb-metric-green' : 'twb-metric-amber'}`} key={binding.key}>
+          <span>{binding.label}</span><strong>{binding.bound ? '已绑定' : '未绑定'}</strong><p>{binding.bound ? binding.name : '请启用固定 Reviewer'}</p>
+        </div>)}
+      </div>
+      <p className="twb-muted">
+        运行边界：主控模型继承 {team.value?.capabilities.orchestratorModelInheritance ? '已接入' : '未接入'} · 角色模型覆盖 {team.value?.capabilities.roleModelOverride ? '已接入' : '未接入'} · 自动推送 {team.value?.capabilities.autoPush ? '已接入' : '未接入'} · 自动合并 {team.value?.capabilities.autoMerge ? '已接入' : '未接入'}
+      </p>
+
       <Card title="团队提示词" hint="工作区级：所有项目共用三段提示词；保存生成不可变版本。">
         {prompts.status === 'absent'
           ? <p className="twb-muted">SuperAgent 服务未加载，提示词不可用。</p>
@@ -192,7 +193,7 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
       </Card>
     </Card>
 
-    <Card title={<><Wrench size={18} />本项目</>} hint={CONTEXT_HINT}
+    <Card title={<><Wrench size={18} />本项目规则</>} hint={CONTEXT_HINT}
       actions={<div className="twb-inline-actions">
         <button disabled={!projectId} onClick={() => { void services?.openSuperagent?.(projectId) }}><Bot size={14} />打开本项目主控</button>
         <button onClick={() => navigate('config')}><Settings2 size={14} />打开工作台配置</button>

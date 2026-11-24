@@ -13,7 +13,7 @@ import contribution from 'dsh-dev-workbench/remote'
 import { apply as applySuperagent } from '../superagent/client/index.js'
 import { Workbench } from './Workbench.js'
 import { WorkbenchStore } from './store.js'
-import { domains, domainDefinition, domainOf, firstSection, legacyTarget, registeredLegacyPanels, sidebarDomains, type DomainId, type SectionId } from './navigation.js'
+import { domains, domainDefinition, domainOf, firstSection, legacyTarget, registeredLegacyPanels, resolveSectionId, sidebarDomains, type DomainId, type SectionId } from './navigation.js'
 import type { WorkbenchConfig } from './modules/ConnectionSettings.js'
 import { ProjectInitPanel } from './modules/ProjectInitPanel.js'
 import type { SuperagentProjectService, SuperagentTaskHandoff } from './agent.js'
@@ -43,14 +43,14 @@ export function apply(ctx: Context): void {
     const store = new WorkbenchStore(api)
     scoped.effect(() => store.connect(), 'dev-workbench: shared module read model')
     type PanelKey = Parameters<typeof scoped.layout.selectPanel>[0]
-    // 侧栏只有 5 个域入口（驾驶舱 + 需求/方案/测试/交付，按主流程排序）；域内子页切换只改 store，不新增侧栏项。
+    // 四个业务域入口；域内子页切换只改 store，不新增侧栏项。
     const navigate = (target: SectionId | DomainId): void => {
       const legacy = legacyTarget(target)
       const isDomain = domains.some(item => item.id === target)
-      const section = legacy ? legacy.section : isDomain ? firstSection(target as DomainId) : target as SectionId
-      const domain = domainDefinition(legacy ? legacy.domain : isDomain ? target as DomainId : domainOf(section).id)
+      const section = legacy ? legacy.section : isDomain ? firstSection(target as DomainId) : resolveSectionId(target)
+      const domain = legacy ? legacy.domain : isDomain ? target as DomainId : domainOf(section).id
       store.setSection(section)
-      scoped.layout.selectPanel(domain.key as PanelKey)
+      scoped.layout.selectPanel(domainDefinition(domain).key as PanelKey)
     }
     let openFeedbackTab: ((sessionId: string) => void) | undefined
     const agentServices = {
@@ -76,7 +76,7 @@ export function apply(ctx: Context): void {
           return undefined
         }
       },
-      // Agent 中心：能力目录、团队与规则的数据与写入门面；服务缺失时两页降级为说明。
+      // Agent 中心：Agent 团队、能力与工具、执行记录的数据与写入门面；服务缺失时两页降级为说明。
       get agentCenter(): AgentCenterService | undefined {
         try {
           const registry = scoped as unknown as { get(name: string, strict?: boolean): unknown }
@@ -162,7 +162,7 @@ export function apply(ctx: Context): void {
         inject: sessionId => ({ sessionId: String(sessionId) }),
       }, ({ sessionId }) => React.createElement(ProjectInitPanel, { store, services: agentServices, sessionId })))
     })
-    // 需求文档 01：六个工作入口连续相邻；SuperAgent 主控由伴生插件独立注册并保持常驻。
+    // 需求文档 01：四个工作入口连续相邻；SuperAgent 主控由伴生插件独立注册并保持常驻。
     const sidebarOrder = (index: number): number => -10 + index
     domains.forEach(domain => {
       scoped.slots.inject('main', () => scoped.slots.register({ name: 'main', key: domain.key }, () => React.createElement(Workbench, { store, domain: domain.id, navigate, form, agentServices })))

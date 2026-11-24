@@ -150,7 +150,7 @@ describe('capability catalog view states', () => {
   }))
 
   it('renders loading and ready states with four buckets', () => {
-    expect(render({ status: 'loading', capabilities: [] })).toContain('正在读取能力目录')
+    expect(render({ status: 'loading', capabilities: [] })).toContain('正在读取能力与工具')
     const ready = render({ status: 'ready', capabilities: catalog })
     expect(ready).toContain('能力总数')
     expect(ready).toContain('需要关注')
@@ -164,7 +164,7 @@ describe('capability catalog view states', () => {
     expect(empty).toContain('Host 尚未上报任何能力')
     expect(empty).not.toContain('能力总数')
     const failed = render({ status: 'error', capabilities: [], error: 'superagent/board failed' })
-    expect(failed).toContain('能力目录读取失败')
+    expect(failed).toContain('能力与工具读取失败')
     expect(failed).toContain('superagent/board failed')
     expect(failed).not.toContain('能力总数')
     const absent = render({ status: 'absent', capabilities: [] })

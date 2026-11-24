@@ -9,9 +9,9 @@ import {
 import { Badge, Card, Empty, Hint, Loading, type ModuleProps } from '../ui.js'
 
 /**
- * 能力目录（Agent 中心 · 工作区级页面，只读）。
+ * 能力与工具（Agent 中心 · 工作区级页面，只读）。
  *
- * 展示 Host 上报的统一能力目录：Agent、工作台工具与 Python 测试引擎。可用性只代表 Host 上报，
+ * 展示 Host 上报的统一能力清单：Agent 可用的工具、测试引擎与能力来源。可用性只代表 Host 上报，
  * 不代表验收通过；项目如何收窄由项目策略与执行期权限决定，本页不做任何写操作。
  */
 
@@ -21,7 +21,7 @@ type CatalogState =
   | { status: 'error'; capabilities: CapabilityView[]; error: string }
   | { status: 'absent'; capabilities: CapabilityView[] }
 
-const HINT = '只读汇总 Host 上报的能力目录（Agent + 工作台工具 + Python 测试引擎）。可用性不代表验收通过；项目如何收窄由「团队与规则」里的项目策略与执行期权限决定。'
+const HINT = '只读汇总 Agent 可用的工具、测试引擎与能力来源。可用性不代表验收通过；成员与运行状态见「Agent 团队」，项目如何收窄由项目策略与执行期权限决定。'
 
 function availabilityTone(value: CapabilityView['availability']): 'green' | 'red' | 'amber' | 'gray' {
   return value === 'available' ? 'green' : value === 'unavailable' ? 'red' : value === 'unknown' ? 'amber' : 'gray'
@@ -50,31 +50,31 @@ export function CapabilityCatalogView({ state, filter, onFilter, onReload, onOpe
   const filtering = Boolean(filter.query.trim() || filter.type || filter.availability || filter.health || filter.owner)
 
   if (state.status === 'absent') {
-    return <section className="twb-card" aria-label="能力目录">
-      <div className="twb-section-head"><div><h2><Bot size={18} />能力目录<Hint text={HINT} /></h2></div></div>
+    return <section className="twb-card" aria-label="能力与工具">
+      <div className="twb-section-head"><div><h2><Bot size={18} />能力与工具<Hint text={HINT} /></h2></div></div>
       <div className="twb-alert" role="status">
         <AlertTriangle size={15} />
-        <span>SuperAgent 服务未加载，能力目录暂时不可用；工作首页、工作任务与项目空间不受影响。</span>
+        <span>SuperAgent 服务未加载，能力与工具暂时不可用；工作、项目空间不受影响。</span>
         <button onClick={onOpenBoard}><Bot size={14} />打开 SuperAgent 看板</button>
       </div>
     </section>
   }
 
   return <Card
-    title={<><Bot size={18} />能力目录</>}
+    title={<><Bot size={18} />能力与工具</>}
     hint={HINT}
-    actions={<button aria-busy={busy || undefined} disabled={busy} onClick={onReload} aria-label="重新读取能力目录">
+    actions={<button aria-busy={busy || undefined} disabled={busy} onClick={onReload} aria-label="重新读取能力与工具">
       <RefreshCw size={14} className={busy ? 'twb-spin' : ''} />{busy ? '正在读取…' : '重新读取'}
     </button>}
   >
     <p className="twb-muted">工作区级 · 所有项目共用；项目如何收窄由策略与执行期权限决定。</p>
     {state.status === 'error' && <div className="twb-alert" role="alert">
       <AlertTriangle size={15} />
-      <span>能力目录读取失败：{state.error}</span>
+      <span>能力与工具读取失败：{state.error}</span>
       <button onClick={onReload}><RefreshCw size={14} />重试</button>
     </div>}
     {buckets.total > 0 && <div className="twb-metrics twb-agent-metrics" aria-label="能力概览">
-      <div className="twb-metric twb-metric-gray"><span>能力总数</span><strong>{buckets.total}</strong><p>来自 Host 能力目录</p></div>
+      <div className="twb-metric twb-metric-gray"><span>能力总数</span><strong>{buckets.total}</strong><p>来自 Host 能力清单</p></div>
       <div className="twb-metric twb-metric-green"><span>可用</span><strong>{buckets.available}</strong><p>可用且健康</p></div>
       <div className="twb-metric twb-metric-red"><span>需要关注</span><strong>{buckets.attention}</strong><p>不可用 / 降级 / 不健康</p></div>
       <div className="twb-metric twb-metric-amber"><span>状态未知</span><strong>{buckets.unknown}</strong><p>Host 未上报可判断字段</p></div>
@@ -97,7 +97,7 @@ export function CapabilityCatalogView({ state, filter, onFilter, onReload, onOpe
       </select>
       {filtering && <button onClick={() => onFilter({ ...EMPTY_CAPABILITY_FILTER })}>清空筛选</button>}
     </div>
-    {state.status === 'loading' && state.capabilities.length === 0 && <Loading label="正在读取能力目录…" />}
+    {state.status === 'loading' && state.capabilities.length === 0 && <Loading label="正在读取能力与工具…" />}
     {state.status !== 'loading' && state.capabilities.length === 0 && <Empty title="Host 尚未上报任何能力"
       action={<button onClick={onReload}><RefreshCw size={14} />重新读取</button>}>
       <p>确认 SuperAgent 服务与 Python Runtime 已加载后重试；本页不显示 0 以外的占位数字。</p>
@@ -110,7 +110,7 @@ export function CapabilityCatalogView({ state, filter, onFilter, onReload, onOpe
       <h3 className="twb-agent-group-title">{group.label} <span className="twb-muted">({group.items.length})</span></h3>
       <div className="twb-object-list">{group.items.map(item => <CapabilityRow key={item.capabilityId} item={item} />)}</div>
     </section>)}
-    <p className="twb-muted">数据来自 SuperAgent Host 能力目录（Agent + 工作台工具 + Python 引擎）；可用性只代表 Host 上报，不代表已通过验收。</p>
+    <p className="twb-muted">数据来自 SuperAgent Host 能力清单（Agent 可用的工具、测试引擎与能力来源）；可用性只代表 Host 上报，不代表已通过验收。</p>
   </Card>
 }
 

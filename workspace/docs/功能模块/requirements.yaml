@@ -275,7 +275,14 @@ changes:
     from: ''
     to: draft
     summary: 新建需求 DEV_WORKBENCH-REQ-027（Agent 中心：全局看板）
-    source: 用户 2026-11-24 确认把各项目 SuperAgent 看板汇到一页的方案
+  - date: '2026-11-24'
+    requirement_id: DEV_WORKBENCH-REQ-028
+    actor: agent:ia-nav
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-028（四域导航与工作/Agent 页面归并）
+    source: 用户 2026-11-24 反馈 UI 边界模糊并要求合并可归并页面
 requirements:
   - requirement_id: DEV_WORKBENCH-REQ-001
     title: 需求评审结论与评审人可追溯
@@ -1033,6 +1040,48 @@ requirements:
     revision: 1
     updated: '2026-11-24T10:05:00Z'
     updated_by: agent:fleet-board-m1
+  - requirement_id: DEV_WORKBENCH-REQ-028
+    title: 四域导航与工作/Agent 页面归并
+    module_id: 工作台信息架构
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-11-24 反馈 UI 边界模糊（看板与全部 Agent 入口归属不清），要求合并可归并的页面
+    description: >-
+      把六个业务一级入口收敛为四个：工作、项目空间、Agent 中心、工作台配置；SuperAgent 主控保持独立。
+      工作域合并首页、任务、待我决定、看板四个页签；全局看板从 Agent 中心迁入工作域。
+      Agent 中心改为 Agent 团队、能力与工具、执行记录三页：Agent 团队先列全部 Agent，执行记录承接原运行中心。
+      项目空间概览分区显示项目总览与工作入口两个可见页签，工作入口提供打开项目看板动作。
+      工作台配置只保留项目配置；运行诊断、迁移与对账、界面偏好占位入口移除。
+      旧 main key 与深链继续映射；无项目时工作区级页面各自渲染空态，不被「当前还没有项目」整页替换。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-001
+        text: 给定工作台已安装，当用户打开侧栏，则按顺序显示工作、项目空间、Agent 中心、工作台配置四个业务入口，并显示独立的 SuperAgent 主控入口。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-002
+        text: 给定用户打开工作域，当渲染一级页签，则依次显示首页、任务、待我决定、看板；看板不显示项目选择器，未选项目时仍可打开。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-003
+        text: 给定用户打开 Agent 中心，当渲染一级页签，则依次显示 Agent 团队、能力与工具、执行记录；Agent 团队先显示全部 Agent 表，再显示运行摘要。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-004
+        text: 给定用户打开项目空间概览，当渲染分区页签，则显示项目总览与工作入口；工作入口列出本项目任务单，存在待推进任务时「打开项目看板」可用，无任务单时禁用并说明原因。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-005
+        text: 给定用户打开工作台配置，当渲染，则只显示项目配置页；项目目录迁移入口仍在项目配置内，不出现运行诊断、迁移与对账、界面偏好页签。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-006
+        text: 给定用户从旧 main key 或旧深链进入，当导航加载，则映射到工作、Agent 中心或工作台配置的新入口，页面不为空白。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-007
+        text: 给定工作区没有项目，当用户打开工作首页、任务、待我决定、看板、项目总览、执行记录或项目配置，则显示各自的空态或加载态，不被「当前还没有项目」整页替换。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-028-AC-008
+        text: 给定工作首页同时存在等待人工与进行中的 Work，当渲染，则同一 Work 只出现一次：等待人工只进「等你处理的工作」，进行中只进「正在进行」。
+        status: draft
+    revision: 1
+    updated: '2026-11-24T14:42:00Z'
+    updated_by: agent:ia-nav
 traceability:
   coverage_statuses:
     - active
