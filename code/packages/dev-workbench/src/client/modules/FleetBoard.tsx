@@ -193,6 +193,7 @@ function FleetProjectBlock({ project, expanded, selectedTask, selectedStage, onT
               <span className="twb-muted">{item.updatedLabel}</span>
             </span>
           </button>)}
+          {project.tasks.length === 0 && <p className="twb-fleet-empty">该项目还没有 SuperAgent 任务；在看板里建单后会出现在这里。</p>}
           {project.hiddenTasks > 0 && <p className="twb-muted">还有 {project.hiddenTasks} 个任务未显示，去项目看板查看全部。</p>}
         </div>
         {task && <FleetCanvas
