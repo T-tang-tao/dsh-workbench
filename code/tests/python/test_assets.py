@@ -86,6 +86,15 @@ def _append_changes(asset_project, changes):
     write_requirements(path, data)
 
 
+def test_assets_warns_about_functional_cases_without_requirement_links(asset_project):
+    process = call_assets(asset_project)
+    assert process.returncode == 0, process.stderr
+    view = json.loads(process.stdout)
+    warnings = " ".join(view["warnings"])
+    assert "CASE_WITHOUT_REQUIREMENT" in warnings
+    assert "demo_auth_lock_02" in warnings
+
+
 def test_assets_keeps_zero_coverage_warnings_inside_the_coverage_denominator(asset_project):
     process = call_assets(asset_project)
     assert process.returncode == 0, process.stderr
@@ -189,7 +198,7 @@ def test_assets_summary_respects_audit_denominators_and_does_not_count_csv_as_au
                                "pendingReviews": 2, "apiDefinitions": 0, "apiCases": 0, "businessScenarios": 0, "testPlans": 0, "defects": 1,
                                "openFeedback": 0, "openProposals": 0}
     auth = next(module for module in view["modules"] if module["id"] == "auth")
-    assert auth == {"id": "auth", "name": "账号认证", "requirements": 1, "coveredRequirements": 1, "functionalCases": 2, "automationCases": 1, "implementedCases": 1, "declared": True}
+    assert auth == {"id": "auth", "name": "账号认证", "requirements": 1, "requirementsTotal": 2, "draftRequirements": 1, "coveredRequirements": 1, "functionalCases": 2, "automationCases": 1, "implementedCases": 1, "declared": True}
 
 
 def test_module_rows_mark_declared_modules(asset_project):

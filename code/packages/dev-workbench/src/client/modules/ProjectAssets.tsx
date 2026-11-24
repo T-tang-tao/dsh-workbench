@@ -110,7 +110,10 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
           <thead><tr><th scope="col">模块</th><th scope="col">产品文档</th><th scope="col">需求</th><th scope="col">功能用例</th><th scope="col">接口 / 场景</th><th scope="col">缺陷</th><th scope="col">方案</th><th scope="col">文档</th></tr></thead>
           <tbody>{modules.map(module => {
             const doc = docOf(module.id)
+            const requirementTotal = module.requirementsTotal ?? module.requirements
+            const draftRequirements = module.draftRequirements ?? 0
             const pendingCases = (assets?.functionalCases ?? []).filter(row => row.module === module.id && !row.reviewed).length
+            const unlinkedCases = (assets?.functionalCases ?? []).filter(row => row.module === module.id && !(row.requirementIds ?? []).length).length
             const openDefects = (assets?.defects ?? []).filter(row => row.module === module.id && row.status !== 'closed').length
             const draftProposals = (assets?.proposals ?? []).filter(row => row.module === module.id && row.status === 'draft').length
             const apis = (automation?.apis ?? []).filter(row => row.module === module.id).length
@@ -120,8 +123,8 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
             return <tr key={module.id}>
               <th scope="row">{module.name || module.id}</th>
               <td>{doc ? moduleCell(module.id, 'docs', productDocStateLabel(doc.state), doc.version ? versionLabel(doc.version) : undefined) : <span className="twb-muted">待确认</span>}</td>
-              <td>{moduleCell(module.id, 'requirements', String(module.requirements), `覆盖 ${module.coveredRequirements}`)}</td>
-              <td>{moduleCell(module.id, 'cases', String(module.functionalCases), `待评审 ${pendingCases} · 已实现 ${module.implementedCases}`)}</td>
+              <td>{moduleCell(module.id, 'requirements', String(requirementTotal), `基线 ${module.requirements}${draftRequirements ? ` · 草稿 ${draftRequirements}` : ''}`)}</td>
+              <td>{moduleCell(module.id, 'cases', String(module.functionalCases), `待评审 ${pendingCases} · 已实现 ${module.implementedCases}${unlinkedCases ? ` · 未关联需求 ${unlinkedCases}` : ''}`)}</td>
               <td>{moduleCell(module.id, 'automation', `${apis} / ${apiCases + scenarios}`, apiCases + scenarios ? `单接口 ${apiCases} · 场景 ${scenarios}` : '暂无自动化资产')}</td>
               <td>{moduleCell(module.id, 'defects', String(openDefects), openDefects ? '未关闭' : '无未关闭')}</td>
               <td>{moduleCell(module.id, 'proposals', String(draftProposals), '草稿')}</td>

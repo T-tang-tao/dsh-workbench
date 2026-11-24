@@ -18,7 +18,8 @@ export function projectLegacyTicketLinks(work: Work, tickets: readonly LegacyTic
     const directTicketMatch = sourceType === 'ticket' && sourceId === ticket.ticketId
     const originMatch = ticket.origin?.kind === sourceType && ticket.origin.id === sourceId
     const linkedAssetMatch = ticket.links.some(link => link.kind === sourceType && link.id === sourceId)
-    if (!directTicketMatch && !originMatch && !linkedAssetMatch) return []
+    const workLinkMatch = ticket.links.some(link => link.kind === 'work' && link.id === work.workId)
+    if (!directTicketMatch && !originMatch && !linkedAssetMatch && !workLinkMatch) return []
 
     return [workTicketLinkSchema.parse({
       workId: work.workId,
@@ -30,7 +31,7 @@ export function projectLegacyTicketLinks(work: Work, tickets: readonly LegacyTic
       ticketRevision: ticket.revision,
       createdAt: ticket.createdAt,
       updatedAt: ticket.updatedAt,
-      matchKind: directTicketMatch ? 'ticket_source' : 'shared_origin',
+      matchKind: directTicketMatch ? 'ticket_source' : workLinkMatch ? 'work_link' : 'shared_origin',
       readOnly: true,
     })]
   }).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.ticketId.localeCompare(right.ticketId))

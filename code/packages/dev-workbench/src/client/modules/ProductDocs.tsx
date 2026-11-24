@@ -176,6 +176,11 @@ export function ProductDocs({ store, state, onAgent }: ModuleProps) {
   const statusWarning = (() => {
     if (!view) return <p className="twb-muted twb-product-doc-pending">产品文档状态待确认：当前资产快照还没有产品文档状态；已有文档照常可在下方浏览。</p>
     if (!view.available) return <div className="twb-product-doc-pending"><p className="twb-muted">本次快照没有算出产品文档状态，先按待确认处理。</p>{view.errors.map((message, index) => <p className="twb-muted" key={index}>{message}</p>)}</div>
+    const unknown = view.modules.flatMap(module => (module.unknownRequirements || []).map(id => ({ module: module.name || module.moduleId, id })))
+    if (unknown.length > 0) {
+      const samples = unknown.slice(0, 8).map(item => `${item.module} ${item.id}`).join('、')
+      return <p className="twb-muted twb-product-doc-pending">有 {unknown.length} 条草稿需求未纳入产品文档基线（草稿不计入覆盖）：{samples}{unknown.length > 8 ? ' 等' : ''}。</p>
+    }
     return null
   })()
 

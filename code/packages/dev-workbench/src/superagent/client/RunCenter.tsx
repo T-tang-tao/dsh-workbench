@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { RunCenterRunView } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
-import { duration, statusClass, STATUS_LABEL, time } from './labels.ts'
+import { duration, STAGE_LABEL, statusClass, STATUS_LABEL, time } from './labels.ts'
 
 function tone(severity: string): string {
   return severity === 'error' ? 'bad' : severity === 'warning' ? 'warn' : 'info'
@@ -73,7 +73,7 @@ function RunCenterRow({ item, busy, onAction, onOpenRecord }: { item: RunCenterR
   return (
     <article className="sa-run-row">
       <header>
-        <div><button className="sa-link" onClick={() => onOpenRecord(item.ticketId)}>{item.title}</button><p className="sa-meta"><code>{item.runId}</code> · 任务单 <code>{item.ticketId}</code> · {item.stage}{item.assignmentId ? ` · 分派 ${item.assignmentId}` : ''}{item.sessionId ? ` · 会话 ${item.sessionId}` : ''}</p></div>
+        <div><button className="sa-link" onClick={() => onOpenRecord(item.ticketId)}>{item.title}</button><p className="sa-meta"><code>{item.runId}</code> · 任务单 <code>{item.ticketId}</code> · {STAGE_LABEL[item.stage as keyof typeof STAGE_LABEL] ?? item.stage}{item.assignmentId ? ` · 分派 ${item.assignmentId}` : ''}{item.sessionId ? ` · 会话 ${item.sessionId}` : ''}</p></div>
         <span className={`sa-pill ${statusClass(item.ticketStatus)}`}>{STATUS_LABEL[item.ticketStatus] ?? item.ticketStatus}</span>
       </header>
       <div className="sa-run-row-grid">

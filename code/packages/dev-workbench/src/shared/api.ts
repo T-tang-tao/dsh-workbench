@@ -188,7 +188,12 @@ export interface ProposalReviseRequest {
   expectedRevision?: number
 }
 export interface ModuleRow {
-  id: string; name: string; requirements: number; coveredRequirements: number
+  id: string; name: string; /** 覆盖分母口径：active/纳入覆盖矩阵的需求数。 */ requirements: number
+  /** 模块下全部需求（active + draft + 其它），用于模块矩阵与需求树对齐。 */
+  requirementsTotal?: number
+  /** 模块下未进入基线（非 active）的需求数；页面必须显式说明草稿不计入覆盖。 */
+  draftRequirements?: number
+  coveredRequirements: number
   functionalCases: number; automationCases: number; implementedCases: number
   /** 是否在 requirements.yaml 的 modules 里声明；只有声明的模块进模块树与模块筛选。 */
   declared: boolean

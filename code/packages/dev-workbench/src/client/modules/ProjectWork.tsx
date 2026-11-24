@@ -69,6 +69,16 @@ export function ProjectWork({ store, state, navigate, onAgent, services }: Pick<
     setBusy(true)
     supervised.open(projectId, ticketId).catch((error: unknown) => setTaskError(error instanceof Error ? error.message : String(error))).finally(() => setBusy(false))
   }
+  /** 任务单的成果链接：只做页面跳转与筛选，不复制资产正文。 */
+  const openArtifact = (kind: string, id: string): void => {
+    if (!id) return
+    if (kind === 'requirement') { store.setViewFilter('requirements', { query: id }); navigate('requirements'); return }
+    if (kind === 'proposal') { store.setViewFilter('proposals', { query: id }); navigate('proposals'); return }
+    if (kind === 'defect') { store.setViewFilter('defects', { query: id }); navigate('defects'); return }
+    if (kind === 'feedback') { store.setViewFilter('feedback', { query: id }); navigate('feedback'); return }
+    if (kind === 'work') { store.setViewFilter('work-center', { query: id }); navigate('work-center'); return }
+    if (kind === 'run') navigate('records')
+  }
   const recent = (tasks ?? []).slice(0, 10)
 
   return <div className="twb-project-workbench">
@@ -76,17 +86,22 @@ export function ProjectWork({ store, state, navigate, onAgent, services }: Pick<
       <WorkStart selected={selected} onSelect={setSelected} intent={intent} onIntent={setIntent} onSubmit={submit} />
     </Card>
 
-    <Card label="进行中的任务" title="进行中的任务" icon={<ListTodo size={18} />}>
+    <Card label="任务单" title="任务单" icon={<ListTodo size={18} />} hint="本项目的 SuperAgent 任务单；类型、状态、阶段使用中文标签，成果链接指向已经写入的项目资产。">
       {!supervised
-        ? <p className="twb-muted">未安装智能任务编排插件：这里只显示工作台的 Agent 执行记录；安装后可看到主控生成的任务卡。</p>
-        : taskError ? <p className="twb-muted">任务卡读取失败：{taskError}</p>
-          : !taskCards ? <Loading label="正在读取任务卡…" />
-            : !taskCards.length ? <p className="twb-muted">当前项目还没有主控任务卡；上面提交一次工作后会在主控会话里生成。</p>
+        ? <p className="twb-muted">未安装智能任务编排插件：这里只显示工作台的 Agent 执行记录；安装后可看到主控生成的任务单。</p>
+        : taskError ? <p className="twb-muted">任务单读取失败：{taskError}</p>
+          : !taskCards ? <Loading label="正在读取任务单…" />
+            : !taskCards.length ? <p className="twb-muted">当前项目还没有任务单；上面提交一次工作后会在主控会话里生成。</p>
               : <ul className="twb-task-list">{taskCards.map(item => <li key={item.ticketId}>
-                <div><strong>{item.title}</strong><p className="twb-muted">{item.stage} · {item.status} · {formatTime(item.updatedAt)}{item.blockedReason ? ` · ${item.blockedReason}` : ''}</p></div>
+                <div>
+                  <strong>{item.title}</strong>
+                  <p className="twb-muted">{item.taskTypeLabel || '任务'} · {item.statusLabel || item.status} · {item.stageLabel || item.stage}{item.waitingOnLabel ? ` · ${item.waitingOnLabel}` : ''} · {formatTime(item.updatedAt)}{item.blockedReason ? ` · ${item.blockedReason}` : ''}</p>
+                  {(item.source || item.work) && <p className="twb-muted">{item.source ? `来源：${item.source.label}${item.source.title ? ` · ${item.source.title}` : ''}` : ''}{item.source && item.work ? ' · ' : ''}{item.work ? `工作任务 ${item.work.title}` : ''}</p>}
+                  {!!item.artifacts?.length && <p className="twb-muted twb-inline-actions">成果：{item.artifacts.map((artifact, index) => <React.Fragment key={`${artifact.kind}:${artifact.id}`}>{index > 0 && ' · '}<button className="twb-link" onClick={() => openArtifact(artifact.kind, artifact.id)}>{artifact.title || `${artifact.kind} ${artifact.id}`}</button></React.Fragment>)}</p>}
+                </div>
                 <div className="twb-task-actions">
                   {item.open && <span className="twb-badge">待推进</span>}
-                  <button className="twb-link" disabled={busy} onClick={() => openTicket(item.ticketId)}>打开主控<ArrowRight size={13} /></button>
+                  <button className="twb-link" disabled={busy} onClick={() => openTicket(item.ticketId)}>打开任务单<ArrowRight size={13} /></button>
                 </div>
               </li>)}</ul>}
     </Card>

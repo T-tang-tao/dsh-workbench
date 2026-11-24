@@ -10,7 +10,7 @@ import { ProjectWork, WorkStart } from '../../src/client/modules/ProjectWork.js'
 function assets(): AssetView {
   return {
     projectId: 'demo', generatedAt: '2026-01-01T00:00:00Z',
-    modules: [{ id: '订单', name: '订单模块', requirements: 2, functionalCases: 1 }],
+    modules: [{ id: '订单', name: '订单模块', requirements: 1, requirementsTotal: 2, draftRequirements: 1, functionalCases: 1 }],
     requirements: [
       { id: 'R-1', title: '下单', module: '订单', status: 'active', risk: 'high' },
       { id: 'R-2', title: '取消', module: '订单', status: 'draft', risk: 'low' },
@@ -116,6 +116,9 @@ describe('project assets view', () => {
     expect(html).not.toContain('已确认')
     // 矩阵单元格与「项目文档」徽标都走同一个标签函数。
     expect((html.match(/机检通过/g) ?? []).length).toBeGreaterThanOrEqual(2)
+    // 需求列显示全部需求，并显式拆出基线/草稿；未关联需求必须可见。
+    expect(html).toContain('基线 1 · 草稿 1')
+    expect(html).toContain('未关联需求 1')
   })
 
   it('degrades to a load placeholder when no snapshot is available', () => {
@@ -131,7 +134,7 @@ describe('project assets view', () => {
 describe('project work view', () => {
   it('asks what work the user wants instead of which role they are', () => {
     const html = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services: {} }))
-    for (const text of ['开始一次工作', '进行中的任务', '最近执行记录', '结果去哪', '需求与产品设计', '测试设计', '代码变更分析', '自动化测试开发', '测试执行与分析', '完整功能研发']) expect(html).toContain(text)
+    for (const text of ['开始一次工作', '任务单', '最近执行记录', '结果去哪', '需求与产品设计', '测试设计', '代码变更分析', '自动化测试开发', '测试执行与分析', '完整功能研发']) expect(html).toContain(text)
     expect(html).toContain('aria-label="用一句话描述你要完成的工作"')
     expect(html).toContain('系统不问你是什么角色')
   })
