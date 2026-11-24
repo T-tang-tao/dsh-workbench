@@ -25,7 +25,7 @@ describe('work-first navigation contract', () => {
   })
 
   it('marks global sections and environment-bound test sections', () => {
-    for (const section of ['home', 'work-center', 'projects', 'capabilities', 'run-center', 'records', 'config', 'migration', 'preferences'] as const) expect(isWorkspaceWide(section)).toBe(true)
+    for (const section of ['home', 'work-center', 'projects', 'capabilities', 'fleet-board', 'run-center', 'records', 'config', 'migration', 'preferences'] as const) expect(isWorkspaceWide(section)).toBe(true)
     // 团队与规则承载项目策略：必须是项目级页面，工具栏才会出现项目选择器。
     expect(needsProject('policy')).toBe(true)
     expect(needsProject('capabilities')).toBe(false)

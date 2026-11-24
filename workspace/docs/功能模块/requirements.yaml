@@ -268,6 +268,14 @@ changes:
     to: draft
     summary: 新建需求 DEV_WORKBENCH-REQ-026（Agent 中心：能力目录与团队与规则）
     source: 用户 2026-11-24 确认 Agent 中心开发方案（能力目录 + 团队与规则，运行配置在页面编辑）
+  - date: '2026-11-24'
+    requirement_id: DEV_WORKBENCH-REQ-027
+    actor: agent:fleet-board-m1
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-027（Agent 中心：全局看板）
+    source: 用户 2026-11-24 确认把各项目 SuperAgent 看板汇到一页的方案
 requirements:
   - requirement_id: DEV_WORKBENCH-REQ-001
     title: 需求评审结论与评审人可追溯
@@ -979,6 +987,52 @@ requirements:
     revision: 1
     updated: '2026-11-24T05:20:00Z'
     updated_by: agent:agent-center-m1
+  - requirement_id: DEV_WORKBENCH-REQ-027
+    title: Agent 中心：全局看板（跨项目看板汇总）
+    module_id: 工作台信息架构
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-24 确认把各项目 SuperAgent 看板汇到一页的方案
+    description: >-
+      全局看板把每个项目的 SuperAgent 看板汇到一页：项目摘要（autonomy、执行中/上限、队列、更新时间）、
+      任务卡（分桶「待你处理 → 进行中 → 阻塞 → 已完成」、进度、参与 Agent、待审批、需求 chip）、
+      选中任务的六阶段协作图（任务卡居中置顶、阶段卡折行居中、贝塞尔连线），并提供画布/列表双视图。
+      本页只读，驱动 Ticket 的动作仍在项目看板；合计只累加读取成功的项目，失败项目显示「暂不可用 + 原因」。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-001
+        text: 给定三个项目各自返回看板任务，当打开全局看板，则每个项目一个区块，区块任务集合与该项目的 board.tasks 一致，顶部合计等于各区块之和。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-002
+        text: 给定某项目看板读取失败，当渲染，则该区块显示「暂不可用 + 原因」，不计入合计，其余区块正常渲染。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-003
+        text: 给定任务卡按「待你处理 → 进行中 → 阻塞 → 已完成」分桶，当同一桶内有多条任务，则按更新时间倒序排列。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-004
+        text: 给定任务关联需求，当渲染任务卡，则显示需求编号 chip；未关联需求时不伪造 chip。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-005
+        text: 给定选中任务，当展开协作图，则任务卡居中置顶、六个阶段卡折行居中，连线两端都对应真实存在的节点，窗口缩放后连线仍对准卡片边缘。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-006
+        text: 给定全局看板同时显示多个项目，当渲染，则全页只展开一个项目与一个任务；切换任务时旧协作图收起。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-007
+        text: 给定本页只读，当渲染，则不出现启动/继续/审核/重试/验收按钮，只提供打开该项目看板与打开会话。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-008
+        text: 给定画布/列表双视图，当切换，则两视图数据一致；搜索按项目名、任务标题或需求编号命中。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-009
+        text: 给定项目超过 8 个或单项目任务超过 30 个，当渲染，则显示「更多项目 / 查看全部」提示并可跳转对应看板或项目空间。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-027-AC-010
+        text: 给定 1024 宽视口，当打开全局看板，则 documentElement.scrollWidth 等于视口宽度（无横向溢出），窄屏自动单列并隐藏连线。
+        status: draft
+    revision: 1
+    updated: '2026-11-24T10:05:00Z'
+    updated_by: agent:fleet-board-m1
 traceability:
   coverage_statuses:
     - active

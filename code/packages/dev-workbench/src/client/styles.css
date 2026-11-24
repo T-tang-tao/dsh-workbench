@@ -1956,3 +1956,50 @@
 .twb-agent-history summary { cursor: pointer; color: var(--twb-muted); }
 @media (max-width: 1100px) { .twb-agent-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .twb-agent-metrics { grid-template-columns: minmax(0, 1fr); } }
+
+/* Agent 中心 · 全局看板：项目块、任务卡与自上而下的阶段协作图。 */
+.twb-fleet-metrics { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.twb-fleet-project { margin-top: 16px; border: 1px solid var(--twb-border); border-radius: var(--twb-card-radius); overflow: hidden; }
+.twb-fleet-project-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--twb-border); background: var(--twb-soft); color: var(--twb-ink); text-align: left; font-size: 13px; }
+.twb-fleet-project-head:hover { background: color-mix(in srgb, var(--twb-accent) 6%, var(--twb-soft)); }
+.twb-fleet-project-head > .twb-muted { margin-left: auto; font-size: 12px; }
+.twb-fleet-badge { padding: 1px 7px; border: 1px solid var(--twb-border); border-radius: 999px; background: var(--twb-panel); color: var(--twb-muted); font-size: 11px; }
+.twb-fleet-badge.is-bad { border-color: var(--twb-danger); color: var(--twb-danger); }
+.twb-fleet-badge.is-warn { border-color: var(--twb-tone-amber, #d9a441); color: var(--twb-warning); }
+.twb-fleet-tasks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; padding: 12px; }
+.twb-fleet-card { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 9px 10px; border: 1px solid var(--twb-border); border-radius: 8px; background: var(--twb-panel); color: var(--twb-ink); text-align: left; font-size: 12px; }
+.twb-fleet-ticket { border-left: 3px solid var(--twb-border); cursor: pointer; }
+.twb-fleet-ticket.is-warn { border-left-color: var(--twb-tone-amber, #d9a441); }
+.twb-fleet-ticket.is-active { border-left-color: var(--twb-primary); }
+.twb-fleet-ticket.is-bad { border-left-color: var(--twb-danger); }
+.twb-fleet-ticket.is-ok { border-left-color: var(--twb-success); }
+.twb-fleet-card.is-selected { border-color: color-mix(in srgb, var(--twb-accent) 50%, var(--twb-border)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--twb-accent) 12%, transparent); }
+.twb-fleet-ticket-title { font-weight: 600; overflow-wrap: anywhere; }
+.twb-fleet-ticket-meta, .twb-fleet-ticket-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--twb-muted); font-size: 11px; }
+.twb-fleet-state { padding: 1px 7px; border-radius: 999px; background: var(--twb-soft); color: var(--twb-muted); font-size: 11px; }
+.twb-fleet-state.is-ok { color: var(--twb-success); }
+.twb-fleet-state.is-active { color: var(--twb-primary); }
+.twb-fleet-state.is-warn { color: var(--twb-warning); }
+.twb-fleet-state.is-bad { color: var(--twb-danger); }
+.twb-fleet-req { color: var(--twb-accent); font-size: 11px; }
+.twb-fleet-canvas { position: relative; margin: 0 12px 12px; padding: 12px 10px 16px; border: 1px dashed var(--twb-border); border-radius: 8px; background-image: radial-gradient(color-mix(in srgb, var(--twb-border) 70%, transparent) .8px, transparent .8px); background-size: 18px 18px; }
+.twb-fleet-edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.twb-fleet-edge { fill: none; stroke: var(--twb-border); stroke-width: 1.2; }
+.twb-fleet-edge.is-active { stroke: var(--twb-primary); }
+.twb-fleet-edge.is-ok { stroke: var(--twb-success); }
+.twb-fleet-edge.is-warn { stroke: var(--twb-tone-amber, #d9a441); }
+.twb-fleet-edge.is-bad { stroke: var(--twb-danger); }
+.twb-fleet-edge.is-dim { opacity: .3; }
+.twb-fleet-head { display: flex; justify-content: center; }
+.twb-fleet-task { max-width: 420px; }
+.twb-fleet-card-head { display: flex; align-items: center; gap: 8px; }
+.twb-fleet-card-head strong { flex: 1 1 auto; overflow-wrap: anywhere; }
+.twb-fleet-card-meta, .twb-fleet-card-req, .twb-fleet-card-blocked { color: var(--twb-muted); font-size: 11px; }
+.twb-fleet-card-blocked { color: var(--twb-danger); }
+.twb-fleet-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.twb-fleet-stages { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 14px; }
+.twb-fleet-stage { width: 150px; cursor: pointer; }
+.twb-fleet-stage:hover { border-color: var(--twb-accent); }
+.twb-fleet-stage-title { font-weight: 600; }
+.twb-fleet-stage-agents, .twb-fleet-stage-summary { color: var(--twb-muted); font-size: 11px; overflow-wrap: anywhere; }
+@media (max-width: 900px) { .twb-fleet-canvas { padding: 10px 8px; } .twb-fleet-stage { width: 100%; } }

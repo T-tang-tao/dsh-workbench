@@ -38,20 +38,22 @@ status: active
 **两段式导航（2026-11-23）**：页头 56px；一级导航 48px，只放域或项目分区页签，单行横向滚动、不换行；二级工具栏 52px，放当前分区子页签或档案页页名，项目选择器、当前环境与环境管理固定在工具栏右侧；没有内容的一行不渲染（单页域不出现空导航条）。切换分区/子页时内容起点保持稳定；不得把项目/环境控件放回一级导航，否则 1366/1024 宽度下页签会换行、把内容整体挤下去。回归防线是 `tests/client/layout-contract.test.ts` 与 `tests/client/modules.test.ts` 的域导航断言。
 ## Agent 中心（2026-11-24）
 
-Agent 中心承载两页，职责按「工作区级 / 本项目」两层划分；页面标题取入口名，二级页签是实体名。
+Agent 中心承载三页，职责按「工作区级 / 本项目」两层划分；页面标题取入口名，二级页签是实体名。
 
 | 页签 | 层级 | 做什么 | 数据来源 |
 |---|---|---|---|
 | 能力目录 | 工作区级（不需要选项目） | 只读汇总 Agent、工作台工具与 Python 测试引擎：四桶概览（需要关注 → 状态未知 → 可用，互斥求和等于总数）、搜索与类型 / 可用性 / 健康 / 来源筛选、按类型分组、行内展开支持任务、作用域、权限、并发类别、版本与输入输出 Schema | `superagent/getCapabilityCatalog` |
 | 团队与规则 | 项目级（工具栏项目选择器） | 通用带：运行成员、全局并发上限、项目级并发、四项运行边界、Reviewer 绑定、团队提示词三段编辑；本项目带：项目身份、项目约定三件套、项目上下文计数、项目策略编辑 | `superagent/workspace`、`superagent/projectPolicy`、`superagent/setProjectPolicy`、`superagent/promptVersions`、`superagent/savePrompts` |
+| 全局看板 | 工作区级（不需要选项目） | 把每个项目的看板汇成一页：项目摘要（autonomy、执行中/上限、队列、更新时间）、任务卡（分桶「待你处理 → 进行中 → 阻塞 → 已完成」、进度、参与 Agent、待审批、需求 chip）、选中任务的六阶段协作图（任务卡居中置顶、阶段卡折行居中、贝塞尔连线）、画布/列表双视图 | `superagent/board` 逐项目读取，单项目 10 秒超时与失败隔离；只读，不提供启动/审核/重试/验收；限额项目 ≤ 8、每项目任务 ≤ 30 |
 
 - **唯一写入口**：项目策略与团队提示词只在「团队与规则」页面和看板「运行设置」弹窗里编辑，两者共用 `superagent/client/policy.ts` 的字段清单、选项与纯函数；Host 对每个 Remote 做 human-only 校验与 revision 比对，冲突返回原文 `策略版本冲突：当前 revision N，提交 revision M`，页面重读并保留草稿，不静默覆盖。
 - **保存副作用**：保存项目策略会提升策略版本、重写本项目未完成 Ticket 的计划与 revision、按需自动推进并排空 Worker 队列，因此文案写「保存即作用于进行中的任务」，保存中禁用重复提交。
 - **不可编辑项**：自动推送、自动合并（Host 直接拒绝启用）、项目级并发、全局并发上限、模型路由——禁用并写明未接入，不提供假开关。
 - **未知与零分开**：能力目录空数组不显示任何数字；项目约定 `conventions` 缺省写「未检查」，不得当成齐备；项目上下文计数读不到写「暂不可用」。
-- **降级**：`superagent.agentCenter` 服务缺失时两页显示「SuperAgent 服务未加载」与打开看板入口，其余页面不受影响；`capabilities` 与 `policy` 都提到项目判定之前渲染，未选项目时能力目录可用、团队与规则提示在工具栏选择项目。
+- **降级**：`superagent.agentCenter` 服务缺失时三页显示「SuperAgent 服务未加载」与打开看板入口，其余页面不受影响；`capabilities`、`fleet-board` 与 `policy` 都提到项目判定之前渲染，未选项目时能力目录与全局看板可用、团队与规则提示在工具栏选择项目。
+- **全局看板只读**：驱动 Ticket 的动作只在项目看板里做，本页只汇总与跳转（打开该项目看板 / 打开会话 / 查看执行记录）；合计只累加读取成功的项目，失败项目单独计数并显示「暂不可用 + 原因」，不把未知写成 0。
 - **归属规则**：团队 Agent 表、团队提示词（config key `prompt:versions`）、能力目录、并发上限是工作区级（所有项目共用）；项目策略（`project-policy:<id>`）、项目约定、项目上下文、主控会话与 Ticket 是项目级。
-- 回归防线：`tests/client/agent-center.test.ts`（四桶互斥、分组、筛选、约定三态、Reviewer 绑定、提示词计数与冲突、五态 SSR）、`tests/client/modules.test.ts`（未选项目仍渲染能力目录）、`tests/client/navigation.test.ts`（`policy` 为项目级页面）。
+- 回归防线：`tests/client/fleet-view.test.ts`（分桶/排序/限额/失败隔离/协作图节点与连线/列表视图）、`tests/client/agent-center.test.ts`（四桶互斥、分组、筛选、约定三态、Reviewer 绑定、提示词计数与冲突、五态 SSR）、`tests/client/modules.test.ts`（未选项目仍渲染能力目录）、`tests/client/navigation.test.ts`（`policy` 为项目级页面）。
 
 ## 工作驾驶舱数据规则（2026-10-27 起）
 

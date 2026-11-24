@@ -637,7 +637,7 @@ describe('domain navigation', () => {
     expect(sidebarDomains[0].sections.map(section => section.label)).toEqual(['工作首页'])
     expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['工作任务'])
     expect(sidebarDomains[2].sections.filter(section => !section.hidden).map(section => section.label)).toEqual(['项目总览', '需求', '产品文档', '项目资料', '问题', '方案', '开发任务', '设计资产', '测试用例', '接口与场景', '测试执行', '测试分析', '缺陷', '代码变更与评审'])
-    expect(sidebarDomains[3].sections.map(section => section.label)).toEqual(['能力目录', '团队与规则'])
+    expect(sidebarDomains[3].sections.map(section => section.label)).toEqual(['能力目录', '团队与规则', '全局看板'])
     expect(sidebarDomains[4].sections.map(section => section.label)).toEqual(['执行记录', '运行诊断'])
     expect(sidebarDomains[5].sections.map(section => section.label)).toEqual(['项目配置', '迁移与对账', '界面偏好'])
   })

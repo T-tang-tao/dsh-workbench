@@ -1,10 +1,10 @@
-import { Bot, Boxes, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, FlaskConical, FolderKanban, FolderOpen, GitCompareArrows, LayoutDashboard, ListChecks, ListTodo, MessageSquarePlus, Route, ScanSearch, Settings2 } from 'lucide-react'
+import { Bot, Boxes, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, FlaskConical, FolderKanban, FolderOpen, GitCompareArrows, LayoutDashboard, LayoutGrid, ListChecks, ListTodo, MessageSquarePlus, Route, ScanSearch, Settings2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
 /** 工作优先的一级入口；专业能力归入项目空间，SuperAgent 主控由宿主侧栏独立注册。 */
 export type DomainId = 'home' | 'works' | 'projects' | 'agents' | 'runs' | 'settings' | 'cockpit' | 'work-center' | 'requirements' | 'plan' | 'testing' | 'delivery'
 export type ProjectGroupId = 'overview' | 'requirements' | 'development' | 'testing' | 'defects' | 'delivery'
-export type SectionId = 'home' | 'cockpit' | 'work-center' | 'projects' | 'project-works' | 'overview' | 'assets' | 'work' | 'docs' | 'requirements' | 'feedback' | 'files' | 'analysis' | 'cases' | 'automation' | 'execution' | 'defects' | 'proposals' | 'tasks' | 'ui-design-assets' | 'changes' | 'capabilities' | 'policy' | 'run-center' | 'records' | 'config' | 'migration' | 'preferences'
+export type SectionId = 'home' | 'cockpit' | 'work-center' | 'projects' | 'project-works' | 'overview' | 'assets' | 'work' | 'docs' | 'requirements' | 'feedback' | 'files' | 'analysis' | 'cases' | 'automation' | 'execution' | 'defects' | 'proposals' | 'tasks' | 'ui-design-assets' | 'changes' | 'capabilities' | 'policy' | 'fleet-board' | 'run-center' | 'records' | 'config' | 'migration' | 'preferences'
 
 export interface SectionDefinition { id: SectionId; label: string; description: string; hidden?: boolean; group?: ProjectGroupId }
 export interface DomainDefinition { id: DomainId; key: string; label: string; description: string; icon: LucideIcon; sections: readonly SectionDefinition[]; sidebar: boolean }
@@ -38,13 +38,13 @@ const domainList: readonly DomainDefinition[] = [
   { id: 'home', key: 'dev-workbench-home', label: '工作首页', description: '从目标开始，查看待我决定、进行中、阻塞和最近成果。', icon: LayoutDashboard, sections: [{ id: 'home', label: '工作首页', description: '发起和跟踪工作。' }], sidebar: true },
   { id: 'works', key: 'dev-workbench-works', label: '工作任务', description: '管理所有任务的计划、执行、成果和验收。', icon: ListTodo, sections: [{ id: 'work-center', label: '工作任务', description: '查看和创建任务。' }], sidebar: true },
   { id: 'projects', key: 'dev-workbench-project-space', label: '项目空间', description: '进入项目背景、专业资产和关联工作。', icon: FolderKanban, sections: projectSections, sidebar: true },
-  { id: 'agents', key: 'dev-workbench-agent-center', label: 'Agent 中心', description: '查看能力目录、团队运行现状与项目策略，并在此修改运行配置。', icon: Bot, sections: [{ id: 'capabilities', label: '能力目录', description: '查看可用 Agent、工具和测试能力及其来源。' }, { id: 'policy', label: '团队与规则', description: '查看团队运行现状、项目策略与提示词版本。' }], sidebar: true },
+  { id: 'agents', key: 'dev-workbench-agent-center', label: 'Agent 中心', description: '查看能力目录、团队运行现状与项目策略，并在此修改运行配置。', icon: Bot, sections: [{ id: 'capabilities', label: '能力目录', description: '查看可用 Agent、工具和测试能力及其来源。' }, { id: 'policy', label: '团队与规则', description: '查看团队运行现状、项目策略与提示词版本。' }, { id: 'fleet-board', label: '全局看板', description: '汇总各项目 SuperAgent 看板与任务协作图。' }], sidebar: true },
   { id: 'runs', key: 'dev-workbench-run-center', label: '运行中心', description: '查看 Agent 运行、执行记录、日志和恢复。', icon: CircleGauge, sections: [{ id: 'records', label: '执行记录', description: '查看工作台 Agent 执行记录。' }, { id: 'run-center', label: '运行诊断', description: '查看运行诊断和恢复操作。' }], sidebar: true },
   { id: 'settings', key: 'dev-workbench-settings', label: '工作台配置', description: '配置项目数据、迁移对账与界面偏好。', icon: Settings2, sections: [{ id: 'config', label: '项目配置', description: '设置项目数据、解释器和默认项。' }, { id: 'migration', label: '迁移与对账', description: '查看迁移 rehearsal 和差异。' }, { id: 'preferences', label: '界面偏好', description: '固定专业台和个人导航偏好。' }], sidebar: true },
 ]
 export const domains: readonly DomainDefinition[] = domainList
 export const sidebarDomains: readonly DomainDefinition[] = domains.filter(domain => domain.sidebar)
-export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, 'work-center': ListTodo, projects: FolderKanban, 'project-works': ListTodo, overview: Route, assets: Boxes, work: ListTodo, docs: FileText, requirements: ClipboardList, feedback: MessageSquarePlus, files: FolderOpen, analysis: ScanSearch, cases: FileCheck2, automation: ListChecks, execution: CircleGauge, defects: Bug, proposals: ClipboardList, tasks: ListChecks, changes: GitCompareArrows, capabilities: Bot, policy: Settings2, 'run-center': CircleGauge, records: Bot, config: Settings2, migration: Route, preferences: Settings2 }
+export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, 'work-center': ListTodo, projects: FolderKanban, 'project-works': ListTodo, overview: Route, assets: Boxes, work: ListTodo, docs: FileText, requirements: ClipboardList, feedback: MessageSquarePlus, files: FolderOpen, analysis: ScanSearch, cases: FileCheck2, automation: ListChecks, execution: CircleGauge, defects: Bug, proposals: ClipboardList, tasks: ListChecks, changes: GitCompareArrows, capabilities: Bot, policy: Settings2, 'fleet-board': LayoutGrid, 'run-center': CircleGauge, records: Bot, config: Settings2, migration: Route, preferences: Settings2 }
 export function domainDefinition(id: DomainId): DomainDefinition {
   const aliases: Record<string, DomainId> = { cockpit: 'home', 'work-center': 'works', requirements: 'projects', plan: 'projects', testing: 'projects', delivery: 'projects', config: 'settings' }
   return domains.find(domain => domain.id === (aliases[id] || id)) || domainDefinition('home')
@@ -63,7 +63,7 @@ export function sectionDefinition(section: SectionId): SectionDefinition {
 }
 export function needsEnvironment(section: SectionId): boolean { return section === 'analysis' || section === 'cases' || section === 'automation' || section === 'execution' || section === 'defects' }
 /** 工作区级页面：不绑定项目，也不应被项目上下文卡住。团队与规则含项目策略，必须显示项目选择器。 */
-export function isWorkspaceWide(section: SectionId): boolean { return ['home', 'work-center', 'projects', 'capabilities', 'run-center', 'records', 'config', 'migration', 'preferences'].includes(section) }
+export function isWorkspaceWide(section: SectionId): boolean { return ['home', 'work-center', 'projects', 'capabilities', 'fleet-board', 'run-center', 'records', 'config', 'migration', 'preferences'].includes(section) }
 export function needsProject(section: SectionId): boolean { return !isWorkspaceWide(section) }
 /** 分区页签的目标页：取该分区第一个可见页，档案页（hidden）不占页签位次。 */
 export function firstGroupSection(group: ProjectGroupId): SectionId | undefined {
