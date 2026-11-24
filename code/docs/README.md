@@ -30,6 +30,7 @@ audience: 维护者与 AI coding agents
 | Workbench 业务规则、状态机、校验与页面行为 | [Workbench 规格](modules/workbench.md) 与 [驾驶舱域规格](modules/workbench-cockpit.md) | 改行为先改规格，再改代码；其他文档只引用 |
 | SuperAgent 任务编排、Ticket 状态、Worker、评估与治理 | [SuperAgent 规格](modules/superagent.md) | 单插件内业务模块行为以本规格为准 |
 | Work 工作域产品行为、字段与存储契约 | [Work 规格](modules/work.md) 与 [Work 数据模型](work-data-model.md) | 现行 Work 生命周期与聚合结构；Ticket、Task 和 Python Run 仍归各自领域 |
+| UI 设计工作台的对象、原型存储、预览降级与 Work 基线 | [UI 设计工作台规格](modules/ui-design-studio.md) | 设计流程、Artifact 子类型与预览能力边界；需求与 AC 引用 workspace 需求台账 |
 | 协作可视化 REQ-003~007 的客户端投影契约 | [协作可视化工程规格](modules/collab-visualization.md) | 只写投影函数/组件/数据源；行为与 AC 引用需求正文 |
 | 资产与 SuperAgent 数据来源导航 | [数据模型导航](data-model.md) | 当前权威载体索引；早期迁移提案单独归档，不作为现行读写规则 |
 | 代码结构与依赖边界 | [工程架构](architecture.md) | 只做代码导航，不复制业务规则 |

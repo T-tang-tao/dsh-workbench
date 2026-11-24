@@ -81,6 +81,6 @@ describe('Work Artifact summary UI', () => {
   })
 
   it('shows an empty state when the Work has no Artifacts', () => {
-    expect(render(work({ artifacts: [] }))).toContain('当前 Work 尚无 Artifact')
+    expect(render(work({ artifacts: [] }))).toContain('当前工作任务还没有成果')
   })
 })

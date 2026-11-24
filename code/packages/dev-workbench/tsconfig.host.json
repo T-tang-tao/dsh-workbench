@@ -19,7 +19,8 @@
     "src/shared/**/*.ts",
     "src/work/**/*.ts",
     "src/superagent/host/**/*.ts",
-    "src/superagent/shared/**/*.ts"
+    "src/superagent/shared/**/*.ts",
+    "src/ui-design/**/*.ts"
   ],
   "references": [
     {

@@ -859,3 +859,30 @@ export interface ProjectInitPrepareRequest { workspaceRoot: string; initId?: str
 export interface ProjectInitExecuteRequest { workspaceRoot: string; initId: string; planDigest: string; expectedRevision: string; idempotencyKey: string }
 export interface ProjectInitStatusRequest { workspaceRoot: string; initId: string }
 export interface ProjectInitCancelRequest { workspaceRoot: string; initId: string }
+
+/** UI 设计工作台 Remote 边界：类型定义在 shared/ui-design.ts，经 API 子路径公开。 */
+export type {
+  GenerateUiHandoffRequest,
+  ListUiDesignDraftsRequest,
+  ReadUiDesignFileRequest,
+  ReadUiDesignFileResult,
+  RecordUiImpactRequest,
+  RegisterUiDesignVersionRequest,
+  UiDesignCapabilities,
+  UiDesignDraft,
+  UiDesignManifestView,
+  UiDesignVersionSummary,
+  UiDesignVersionView,
+  UiHandoffResult,
+  UiImpactArtifactView,
+  UiImpactLevel,
+  UiRegisterResult,
+  UiScreenSummary,
+  UiSourceRef,
+} from './ui-design.js'
+
+export type { UiDesignAssetSummary } from './ui-design.js'
+
+export type { RecordUiQaRequest, UiQaBrowserState, UiQaClassification, UiQaEvidence, UiQaFinding, UiQaReportView } from './ui-design.js'
+
+export type { CreateUiVisualEditRequest, UiVisualEditScope, UiVisualEditTarget, UiVisualEditView } from './ui-design.js'

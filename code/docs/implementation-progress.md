@@ -2,7 +2,7 @@
 title: 开发工作台实施记录（索引）
 type: implementation-ledger
 created: 2026-10-21
-updated: 2026-11-22
+updated: 2026-11-23
 status: active
 ---
 
@@ -36,6 +36,7 @@ status: active
 
 ## 最近 5 条
 
+- **2026-11-23 工作任务页面 UI 与归档/删除**：修复 Work 列表行被通用按钮样式覆盖导致的居中、nowrap、胶囊外观与空态按钮叠字；搜索框收敛为 420px、补「搜索」标签、清空按钮、Esc 清空与「匹配 N 个」计数，并重置全局输入框边框/焦点样式；统一「工作任务」列表/详情的卡片、工具栏、空态与令牌内距，详情去掉实现口径并把 Work ID/来源收进「技术信息」；Work 领域新增 `archivedAt/archivedBy/archiveReason`、`includeArchived` 列表过滤与 `WORK_ARCHIVED` 只读门禁，提供归档/恢复与无执行证据的受控永久删除（`WORK_ARCHIVE_BLOCKED` / `WORK_DELETE_BLOCKED`、revision CAS、删除幂等）。新增/更新 Work 策略、Service、Repository、Host Remote、Client 行渲染与布局契约测试；`pnpm verify:full` 132 files / 1215 Vitest + 863 Python（2 skipped）通过，`pnpm pack:plugin` 与 `node tools/check-package.mjs`（506 files / 0 errors）通过，test Profile 安装后 1024/1366/1600 宽度完成列表、详情、搜索、归档/恢复与删除弹窗验收；证据见 `tmp/work-center-ui/screenshots/`。本任务未提交、未推送。
 - **2026-11-22 文档与发布基线刷新**：README / AGENTS / 工程说明 / 架构补齐整体架构、Work 闭环、Ticket 状态、分支与发布流程图；新增 GitHub Actions（dev 构建 Artifact、`v*` tag 发 Release，v0.1.5 已发布）；删除入库的 `release/` 二进制；`dev` 整体合入 `master`。
 - **2026-11-22 DC-P2-002 ProjectLink 关联审计**：Work 聚合新增追加式 `projectLinkHistory`，覆盖来源关联、link、主项目降级和 unlink；定向 Work Service/Host Remote 50 tests、`pnpm typecheck`、`pnpm verify` 通过，已合入本地 dev（merge commit `2f74e63`）。最新 dev 的 `pnpm verify:full`、`pnpm pack:plugin`、`node tools/check-package.mjs`（473 files / 0 errors）、test Profile 安装、源码/安装文件 SHA256 核对和真实浏览器验收均通过；用户已确认当前 TODO 收尾，本任务记录为「已验收」。详见 `workspace/reports/实施记录/2026-11/DC-P2-002-ProjectLink关联审计实施记录-2026-11-22.md` 与 `workspace/reports/P2-002-安装后浏览器验收-2026-11-22.md`。
 - **2026-11-22 DC-P2-001 ProjectLink 权限边界**：新增 actor/action 级 Project access resolver，Host 传递 callerSession，link/unlink/read 越权负向覆盖通过；已合入本地 dev（merge commit `bc27eba`），仍保持单用户 workspace 边界。详见 `workspace/reports/实施记录/2026-11/DC-P2-001-ProjectLink权限边界实施记录-2026-11-22.md`。
@@ -135,3 +136,4 @@ status: active
 | 2026-11-17 | 测试体系 dogfood 第 1 轮缺陷：目录预检按清单解析、标识提示以配置为准、空态接入入口、路径回显归一化、包含性错误中文化、启动期会话工作区修复收敛 |
 | 2026-11-23 | 页面信息层级：标题取一级入口、说明收进 `?` 提示、设置与治理改名工作台配置、修复执行记录导航 |
 | 2026-11-23 | 删除项目级研发模式：移除项目配置开关、`saveProjectSettings` 端点与 `codeImpact` 投影，开发与用例设计始终并行 |
+| 2026-11-23 | 工作任务页面：修复列表行样式与空态，统一详情信息层级，新增 Work 归档/恢复与受控永久删除 |

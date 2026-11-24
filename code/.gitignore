@@ -11,4 +11,5 @@ tmp/
 .pytest_cache/
 __pycache__/
 .playwright-cli/
+.dsh-workbench/
 *.tsbuildinfo

@@ -1,0 +1,10 @@
+所属系统,所属模块,业务场景,case_id,前置条件,操作步骤,预期结果,级别,产品文档条目,关联需求,实际状态,需求id,评审状态,评审人,评审日期
+开发工作台,UI设计工作台,Work 影响判定为 major,DEV_WORKBENCH_uids_01,已有一个来源需求含新页面的 Work,打开 Work 详情 → 读取 UI 影响判定,显示 major 与理由/涉及页面/来源 revision；保存为 uiKind=impact 的 Artifact,P0,F-01;BR-01,DEV_WORKBENCH-REQ-017,待执行,,待评审,,
+开发工作台,UI设计工作台,未知上下文不得判 none,DEV_WORKBENCH_uids_02,Work 缺少产品文档与页面上下文,执行影响判定,等级为 unknown 并列出缺失项；不显示 none,P0,F-01;BR-01,DEV_WORKBENCH-REQ-017,待执行,,待评审,,
+开发工作台,UI设计工作台,设计简报缺项不可评审,DEV_WORKBENCH_uids_03,已生成 Brief 但缺少状态覆盖,打开 Brief 并尝试提交评审,提交被拒绝并指出缺少状态覆盖；Brief 保持 draft,P0,F-02;BR-04,DEV_WORKBENCH-REQ-018,待执行,,待评审,,
+开发工作台,UI设计工作台,设计系统漂移报告,DEV_WORKBENCH_uids_04,设计文档与 CSS 变量值不一致,执行设计系统提取,Drift 报告列出文档值、代码值与来源；不覆盖任一方,P1,F-03,DEV_WORKBENCH-REQ-019,待执行,,待评审,,
+开发工作台,UI设计工作台,登记原型版本,DEV_WORKBENCH_uids_05,原型目录含 manifest、screens 与 mock 场景,在 Work UI 设计区点击登记版本,创建绑定 checksum 的 Work Artifact 与版本；重复登记不新增重复版本,P0,F-04;BR-04,DEV_WORKBENCH-REQ-020,待执行,,待评审,,
+开发工作台,UI设计工作台,Manifest 路径逃逸被拒绝,DEV_WORKBENCH_uids_06,manifest 指向 ../ 外部文件,点击登记版本,返回 UI_DESIGN_MANIFEST_INVALID；store 外无文件变化,P0,F-04;BR-04,DEV_WORKBENCH-REQ-020,待执行,,待评审,,
+开发工作台,UI设计工作台,major Work 无基线完成门禁,DEV_WORKBENCH_uids_07,Work 有 major 影响判定但没有已接受基线,触发 Work 完成门禁,返回 ui-baseline-required；Work 不能标记完成,P0,F-05;BR-04,DEV_WORKBENCH-REQ-021,待执行,,待评审,,
+开发工作台,UI设计工作台,无浏览器时静态降级,DEV_WORKBENCH_uids_08,当前环境浏览器/预览能力不可用,打开 Work UI 设计区,显示 preview unavailable 与原因/静态截图或产物下载；不显示通过,P0,F-06;BR-03,DEV_WORKBENCH-REQ-022,待执行,,待评审,,
+开发工作台,UI设计工作台,交接 staleness,DEV_WORKBENCH_uids_09,已生成交接后来源需求 revision 变化,重新读取交接,交接显示 stale 并列出变化来源；开发不得静默按旧版实现,P1,F-07,DEV_WORKBENCH-REQ-023,待执行,,待评审,,

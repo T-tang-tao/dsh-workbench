@@ -22,6 +22,7 @@ code/output/
 .dsh-ops/
 .dsh-vision-router/
 .dev-workbench/
+.dsh-workbench/
 workspace/test_data/*.lock
 workspace/reports/*
 !workspace/reports/*.md

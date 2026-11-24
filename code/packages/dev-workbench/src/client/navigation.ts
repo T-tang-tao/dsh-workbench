@@ -4,7 +4,7 @@ import type { LucideIcon } from 'lucide-react'
 /** 工作优先的一级入口；专业能力归入项目空间，SuperAgent 主控由宿主侧栏独立注册。 */
 export type DomainId = 'home' | 'works' | 'projects' | 'agents' | 'runs' | 'settings' | 'cockpit' | 'work-center' | 'requirements' | 'plan' | 'testing' | 'delivery'
 export type ProjectGroupId = 'overview' | 'requirements' | 'development' | 'testing' | 'defects' | 'delivery'
-export type SectionId = 'home' | 'cockpit' | 'work-center' | 'projects' | 'project-works' | 'overview' | 'assets' | 'work' | 'docs' | 'requirements' | 'feedback' | 'files' | 'analysis' | 'cases' | 'automation' | 'execution' | 'defects' | 'proposals' | 'tasks' | 'changes' | 'capabilities' | 'policy' | 'run-center' | 'records' | 'config' | 'migration' | 'preferences'
+export type SectionId = 'home' | 'cockpit' | 'work-center' | 'projects' | 'project-works' | 'overview' | 'assets' | 'work' | 'docs' | 'requirements' | 'feedback' | 'files' | 'analysis' | 'cases' | 'automation' | 'execution' | 'defects' | 'proposals' | 'tasks' | 'ui-design-assets' | 'changes' | 'capabilities' | 'policy' | 'run-center' | 'records' | 'config' | 'migration' | 'preferences'
 
 export interface SectionDefinition { id: SectionId; label: string; description: string; hidden?: boolean; group?: ProjectGroupId }
 export interface DomainDefinition { id: DomainId; key: string; label: string; description: string; icon: LucideIcon; sections: readonly SectionDefinition[]; sidebar: boolean }
@@ -12,7 +12,7 @@ export interface DomainDefinition { id: DomainId; key: string; label: string; de
 const projectSections: readonly SectionDefinition[] = [
   { id: 'projects', label: '项目总览', description: '跨项目查看项目状态与待处理事项。', group: 'overview' },
   { id: 'overview', label: '产品生命线', description: '查看项目阶段、资产关系和下一步。', hidden: true, group: 'overview' },
-  { id: 'project-works', label: '关联工作', description: '查看当前项目关联的 Work。', hidden: true, group: 'overview' },
+  { id: 'project-works', label: '关联工作', description: '查看当前项目关联的工作任务。', hidden: true, group: 'overview' },
   { id: 'assets', label: '共同资产', description: '查看项目资产关系和缺口。', hidden: true, group: 'overview' },
   { id: 'work', label: '工作入口', description: '从项目上下文发起工作。', hidden: true, group: 'overview' },
   { id: 'requirements', label: '需求', description: '管理需求和需求关联。', group: 'requirements' },
@@ -21,6 +21,7 @@ const projectSections: readonly SectionDefinition[] = [
   { id: 'feedback', label: '问题', description: '记录和处理项目问题。', group: 'requirements' },
   { id: 'proposals', label: '方案', description: '审阅技术方案。', group: 'development' },
   { id: 'tasks', label: '开发任务', description: '查看开发任务投影。', group: 'development' },
+  { id: 'ui-design-assets', label: '设计资产', description: '查看项目已批准的 UI 设计基线。', group: 'development' },
   { id: 'cases', label: '测试用例', description: '管理功能和自动化用例。', group: 'testing' },
   { id: 'automation', label: '接口与场景', description: '管理接口测试和业务场景。', group: 'testing' },
   { id: 'execution', label: '测试执行', description: '运行测试并查看报告。', group: 'testing' },
@@ -35,10 +36,10 @@ export const projectGroups: readonly { id: ProjectGroupId; label: string }[] = [
 
 const domainList: readonly DomainDefinition[] = [
   { id: 'home', key: 'dev-workbench-home', label: '工作首页', description: '从目标开始，查看待我决定、进行中、阻塞和最近成果。', icon: LayoutDashboard, sections: [{ id: 'home', label: '工作首页', description: '发起和跟踪工作。' }], sidebar: true },
-  { id: 'works', key: 'dev-workbench-works', label: '工作任务', description: '管理所有 Work 的计划、执行、成果和验收。', icon: ListTodo, sections: [{ id: 'work-center', label: '工作任务', description: '查看和创建 Work。' }], sidebar: true },
+  { id: 'works', key: 'dev-workbench-works', label: '工作任务', description: '管理所有任务的计划、执行、成果和验收。', icon: ListTodo, sections: [{ id: 'work-center', label: '工作任务', description: '查看和创建任务。' }], sidebar: true },
   { id: 'projects', key: 'dev-workbench-project-space', label: '项目空间', description: '进入项目背景、专业资产和关联工作。', icon: FolderKanban, sections: projectSections, sidebar: true },
   { id: 'agents', key: 'dev-workbench-agent-center', label: 'Agent 中心', description: '管理能力目录、团队和执行策略。', icon: Bot, sections: [{ id: 'capabilities', label: '能力目录', description: '查看可用 Agent、工具和测试能力。' }, { id: 'policy', label: '团队与策略', description: '管理团队运行策略和授权。' }], sidebar: true },
-  { id: 'runs', key: 'dev-workbench-run-center', label: '运行中心', description: '查看 Agent 运行、执行记录、日志和恢复。', icon: CircleGauge, sections: [{ id: 'run-center', label: '运行诊断', description: '查看运行诊断和恢复操作。' }, { id: 'records', label: '执行记录', description: '查看工作台 Agent 执行记录。' }], sidebar: true },
+  { id: 'runs', key: 'dev-workbench-run-center', label: '运行中心', description: '查看 Agent 运行、执行记录、日志和恢复。', icon: CircleGauge, sections: [{ id: 'records', label: '执行记录', description: '查看工作台 Agent 执行记录。' }, { id: 'run-center', label: '运行诊断', description: '查看运行诊断和恢复操作。' }], sidebar: true },
   { id: 'settings', key: 'dev-workbench-settings', label: '工作台配置', description: '配置项目数据、迁移对账与界面偏好。', icon: Settings2, sections: [{ id: 'config', label: '项目配置', description: '设置项目数据、解释器和默认项。' }, { id: 'migration', label: '迁移与对账', description: '查看迁移 rehearsal 和差异。' }, { id: 'preferences', label: '界面偏好', description: '固定专业台和个人导航偏好。' }], sidebar: true },
 ]
 export const domains: readonly DomainDefinition[] = domainList

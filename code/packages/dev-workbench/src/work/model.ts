@@ -833,7 +833,7 @@ export type ArtifactVersionAppendRequest = z.input<typeof artifactVersionAppendS
 
 export const artifactDecisionTypeSchema = z.enum(['artifact_review', 'asset_promotion'])
 export const artifactDecisionStatusSchema = z.enum(['pending', 'approved', 'rejected'])
-export const artifactPromotionTargetSchema = z.enum(['requirement', 'proposal', 'defect'])
+export const artifactPromotionTargetSchema = z.enum(['requirement', 'proposal', 'defect', 'ui_baseline'])
 export const artifactPromotionStatusSchema = z.enum(['pending', 'succeeded', 'failed'])
 
 export const artifactDecisionSchema = z.object({
@@ -1003,6 +1003,13 @@ const artifactPromotionDefectPayloadSchema = z.object({
   requirementIds: z.array(z.string().trim().min(1)).max(100).optional(),
   runId: z.string().trim().min(1).max(256).optional(),
 }).strict()
+const artifactPromotionUiBaselinePayloadSchema = z.object({
+  designId: z.string().trim().regex(/^UI-[A-Za-z0-9][A-Za-z0-9-]{2,63}$/),
+  designVersion: z.number().int().positive().max(100000),
+  manifestChecksum: z.string().regex(/^[a-f0-9]{64}$/i),
+  screenIds: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
+  requirementRefs: z.array(z.string().trim().min(1).max(512)).max(100).optional(),
+}).strict()
 
 export const artifactPromotionRequestSchema = z.discriminatedUnion('targetType', [
   z.object({
@@ -1025,6 +1032,13 @@ export const artifactPromotionRequestSchema = z.discriminatedUnion('targetType',
     artifactVersion: z.number().int().positive(), projectId: z.string().trim().min(1).max(256),
     targetType: z.literal('defect'), idempotencyKey: z.string().trim().min(8).max(200),
     rationale: z.string().trim().min(1).max(2000), payload: artifactPromotionDefectPayloadSchema,
+  }).strict(),
+  z.object({
+    workId: z.string().uuid(), artifactId: z.string().uuid(),
+    expectedWorkRevision: z.number().int().positive(), expectedArtifactRevision: z.number().int().positive(),
+    artifactVersion: z.number().int().positive(), projectId: z.string().trim().min(1).max(256),
+    targetType: z.literal('ui_baseline'), idempotencyKey: z.string().trim().min(8).max(200),
+    rationale: z.string().trim().min(1).max(2000), payload: artifactPromotionUiBaselinePayloadSchema,
   }).strict(),
 ])
 export type ArtifactPromotionRequest = z.infer<typeof artifactPromotionRequestSchema>
@@ -1087,6 +1101,10 @@ export const workSchema = z.object({
   labels: z.array(z.string().min(1).max(50)),
   dueAt: z.string().optional(),
   owner: z.string().min(1).max(256).optional(),
+  /** 归档只是可恢复的可见性事实，不改变 status 或状态历史。 */
+  archivedAt: z.string().optional(),
+  archivedBy: z.string().min(1).max(256).optional(),
+  archiveReason: z.string().max(500).optional(),
 }).strict().superRefine((work, context) => {
   const projectIds = new Set<string>()
   let primaryCount = 0
@@ -1231,6 +1249,8 @@ export const workSchema = z.object({
     promotionIds.add(promotion.promotionId)
     promotionKeys.add(promotion.idempotencyKey)
   }
+  if (work.archivedAt && !work.archivedBy) context.addIssue({ code: z.ZodIssueCode.custom, path: ['archivedBy'], message: 'Archived Work requires archivedBy' })
+  if (!work.archivedAt && (work.archivedBy || work.archiveReason)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['archivedAt'], message: 'Archived fields require archivedAt' })
 })
 
 // Idempotency metadata is stored with the Work row so a create is one durable write.
@@ -1277,9 +1297,28 @@ export const workTransitionSchema = z.object({
   reason: z.string().trim().min(1).max(1000),
 }).strict()
 
+export const workArchiveSchema = z.object({
+  workId: z.string().uuid(),
+  expectedRevision: z.number().int().positive(),
+  reason: z.string().trim().min(1).max(500).optional(),
+}).strict()
+
+export const workRestoreSchema = z.object({
+  workId: z.string().uuid(),
+  expectedRevision: z.number().int().positive(),
+}).strict()
+
+export const workDeleteSchema = z.object({
+  workId: z.string().uuid(),
+  expectedRevision: z.number().int().positive(),
+  reason: z.string().trim().min(1).max(500).optional(),
+}).strict()
+
 export const workListSchema = z.object({
   status: workStatusSchema.optional(),
   limit: z.number().int().min(1).max(100).optional(),
+  /** 默认排除已归档 Work；为 true 时一并返回。 */
+  includeArchived: z.boolean().optional(),
 }).strict()
 
 export type WorkStatus = z.infer<typeof workStatusSchema>
@@ -1297,7 +1336,11 @@ export type WorkUpdateRequest = z.infer<typeof workUpdateSchema>
 export type WorkListRequest = z.infer<typeof workListSchema>
 export type WorkStatusHistoryEntry = z.infer<typeof workStatusHistoryEntrySchema>
 export type WorkTransitionRequest = z.infer<typeof workTransitionSchema>
+export type WorkArchiveRequest = z.infer<typeof workArchiveSchema>
+export type WorkRestoreRequest = z.infer<typeof workRestoreSchema>
+export type WorkDeleteRequest = z.infer<typeof workDeleteSchema>
 export interface WorkCreateResult { work: Work; replayed: boolean }
+export interface WorkDeleteResult { workId: string; deleted: boolean }
 
 const transitions: Record<WorkStatus, readonly WorkStatus[]> = {
   draft: ['ready', 'canceled'],

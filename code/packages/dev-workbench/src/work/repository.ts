@@ -8,6 +8,7 @@ export interface WorkRepositoryPort {
   findByCreationKeyHash(hash: string): WorkRecord | undefined
   put(record: WorkRecord): Promise<unknown>
   update(workId: string, updater: (current: WorkRecord) => WorkRecord): Promise<WorkRecord>
+  delete(workId: string): Promise<boolean>
 }
 
 /** Persistence adapter for the dedicated Work domain; it never reads or writes SuperAgent Tickets. */
@@ -37,5 +38,9 @@ export class WorkRepository implements WorkRepositoryPort {
   update(workId: string, updater: (current: WorkRecord) => WorkRecord): Promise<WorkRecord> {
     // KvTable.update applies the compare-and-swap callback against the current stored row.
     return this.table.update(workId, updater)
+  }
+
+  delete(workId: string): Promise<boolean> {
+    return this.table.delete(workId)
   }
 }

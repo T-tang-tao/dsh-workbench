@@ -168,9 +168,9 @@ export class Dispatcher {
     const reviewStep = assignment.role === 'review' || step?.role === 'review'
     let agent = this.store.agent(assignment.agentId)
     if (reviewStep) {
-      if (!step || step.role !== 'review') throw new Error('审核 Assignment 没有关联审核步骤')
+      if (!step || step.role !== 'review') throw new Error('审核分派没有关联审核步骤')
       if (assignment.stage !== ticket.stage || step.stage !== ticket.stage) {
-        throw new Error('审核 Assignment、Step 与 Ticket 阶段不一致')
+        throw new Error('审核分派、步骤与任务单阶段不一致')
       }
       const target = reviewTargetFor(step.stage)
       agent = this.store.agent(REVIEWER_AGENT[target])
@@ -251,9 +251,11 @@ export class Dispatcher {
       }))
       await this.store.appendEvent(ticket.ticketId, 'assignment.retried', `重试 Session ${sessionId}`)
     } catch (error) {
-      await this.store.updateSession(sessionId, current => ({ ...current, status: 'FAILED', endedAt: now, error: String(error) })).catch(() => undefined)
+      // 失败原因展示给用户：只留 message，不把 Error: 前缀写进票据与会话。
+      const message = error instanceof Error ? error.message : String(error)
+      await this.store.updateSession(sessionId, current => ({ ...current, status: 'FAILED', endedAt: now, error: message })).catch(() => undefined)
       await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED', endReason: 'FAILED', endedAt: now })).catch(() => undefined)
-      await this.store.updateTicket(ticket.ticketId, current => ({ ...current, status: 'BLOCKED', blockedReason: `重试启动失败：${String(error)}`, revision: current.revision + 1, updatedAt: now })).catch(() => undefined)
+      await this.store.updateTicket(ticket.ticketId, current => ({ ...current, status: 'BLOCKED', blockedReason: `重试启动失败：${message}`, revision: current.revision + 1, updatedAt: now })).catch(() => undefined)
       throw error
     }
   }

@@ -79,6 +79,17 @@ export const AGENT_SEEDS: AgentRecord[] = [
     enabled: true,
     runtimeStatus: 'unknown',
   },
+  {
+    agentId: 'agent-uiux',
+    name: 'UI/UX 设计工程师',
+    description: '判定 UI 影响、生成设计简报/UX/设计系统快照、隔离原型与 Mock，并产出开发交接',
+    domain: 'product-ui-ux',
+    tags: ['design', 'uiux', 'prototype'],
+    preset: 'uiux-design-engineer',
+    assignable: true,
+    enabled: true,
+    runtimeStatus: 'unknown',
+  },
 ]
 
 /** 审核目标由阶段决定：需求阶段审核需求，其余阶段审核代码。 */

@@ -92,6 +92,15 @@ describe('需求版本记录', () => {
     expect(html).toContain('不得据此反推或伪造历史版本')
   })
 
+  it('历史需求无版本时给出「完善此需求」的下一步出口', () => {
+    const legacy = { activeVersionId: null, latestVersionId: null, legacyUnversioned: true, versionUnconfirmed: true, versions: [] }
+    const withAction = render({ list: list(legacy), onRefine: () => {} })
+    expect(withAction).toContain('完善此需求（生成可评审版本）')
+    // 没有回调（只读场景）时不渲染死按钮。
+    const withoutAction = render({ list: list(legacy) })
+    expect(withoutAction).not.toContain('完善此需求（生成可评审版本）')
+  })
+
   it('transport 成功但业务结果 ok=false 时显示错误码与消息', () => {
     const html = render({ list: { ok: false, action: 'list', errorCode: 'CAS_CONFLICT', errorMessage: 'revision 冲突：当前 8，请求 7' } })
     expect(html).toContain('CAS_CONFLICT')

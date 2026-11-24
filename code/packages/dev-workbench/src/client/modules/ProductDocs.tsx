@@ -86,10 +86,12 @@ export function firstProductDocHandoff(requirements: readonly RequirementRow[]):
 export function documentDisplayTitle(title: string, path: string): string {
   const parts = path.split('/')
   const stem = (parts[parts.length - 1] || '').replace(/\.[^.]+$/, '')
-  const name = (title || '').trim() || stem
-  if (name !== stem) return name
   // 新规范的模块目录不带序号前缀；旧项目仍是 01-需求管理，显示名按人读名去掉前缀。
   const folder = (parts[parts.length - 2] || '').trim().replace(/^\d+\s*[-_.、]\s*/, '')
+  const name = (title || '').trim() || stem
+  // 模块 README 是需求正文与评审表，标题常与模块同名；不标注会和产品文档混淆。
+  if (stem.toLowerCase() === 'readme' && folder && name === folder) return `${name} · 需求正文`
+  if (name !== stem) return name
   return folder && folder !== name ? `${name}（${folder}）` : name
 }
 

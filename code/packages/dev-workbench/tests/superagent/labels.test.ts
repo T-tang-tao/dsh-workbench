@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  STAGE_LABEL, STAGE_ORDER, STATUS_LABEL, TASK_KIND_LABEL, clock, duration, relativeTime, statusClass, statusPhrase, taskTypeLabel, time,
+  STAGE_LABEL, STAGE_ORDER, STATUS_LABEL, TASK_KIND_LABEL, clock, duration, failureText, relativeTime, statusClass, statusPhrase, taskTypeLabel, time,
 } from '../../src/superagent/client/labels.ts'
 import type { TaskWorkflow } from '../../src/superagent/shared/api.ts'
 
@@ -82,6 +82,18 @@ describe('duration', () => {
     expect(duration(5_000)).toBe('5s')
     expect(duration(120_000)).toBe('2m')
     expect(duration(3_600_000)).toBe('1h')
+    // 长失败耗时不能退化成 1921s 这类裸秒数。
+    expect(duration(1_921_000)).toBe('32m')
+  })
+})
+
+describe('failureText', () => {
+  it('removes the Error prefix that old tickets stored', () => {
+    expect(failureText('Error: 无法创建独立 Git 工作树')).toBe('无法创建独立 Git 工作树')
+    expect(failureText('  启动失败：boom  ')).toBe('启动失败：boom')
+    // 重试路径把 Error: 写在中途（重试启动失败：Error: ...），也要去掉。
+    expect(failureText('重试启动失败：Error: 无法创建独立 Git 工作树')).toBe('重试启动失败：无法创建独立 Git 工作树')
+    expect(failureText(undefined)).toBe('')
   })
 })
 

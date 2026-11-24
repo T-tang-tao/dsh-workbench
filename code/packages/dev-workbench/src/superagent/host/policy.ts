@@ -117,10 +117,10 @@ export class PolicyEngine {
       return hard
     }
     const ticket = this.store.ticket(identity.ticketId)
-    if (!ticket) return { reason: 'Ticket 不存在，拒绝执行', hard: true, operation: tool }
+    if (!ticket) return { reason: '任务单不存在，拒绝执行', hard: true, operation: tool }
     const policy = this.store.policy(`policy-${ticket.ticketId}-${this.policyVersion(ticket)}`) ?? this.store.policy(`policy-${ticket.ticketId}-1`)
-    if (!policy) return { reason: 'Ticket 缺少执行策略，拒绝执行', hard: true, operation: tool }
-    if (ticket.projectRoot && !ticket.projectRoot.trim()) return { reason: 'Ticket 缺少项目根目录，拒绝执行', hard: true, operation: tool }
+    if (!policy) return { reason: '任务单缺少执行策略，拒绝执行', hard: true, operation: tool }
+    if (ticket.projectRoot && !ticket.projectRoot.trim()) return { reason: '任务单缺少项目根目录，拒绝执行', hard: true, operation: tool }
 
     if (identity.role === 'worker' && INTERACTIVE.has(tool)) return { reason: `Worker 不允许交互工具 ${tool}`, hard: true, operation: tool }
     if (identity.role === 'worker' && WORKER_EXTRA_DENY.has(tool)) return { reason: `Worker 不允许调用 ${tool}`, hard: true, operation: tool }

@@ -2,7 +2,7 @@
 title: 协作可视化
 type: module-spec
 created: 2026-11-16
-updated: 2026-11-16
+updated: 2026-11-24
 status: draft
 ---
 
@@ -60,7 +60,7 @@ SuperAgent 看板中栏自上而下排列九个区块：任务头、阶段轨道
 
 ### 2. 目标与非目标
 
-目标是在看板中栏顶部提供一个常驻叙事条，用三行分别回答将做、在做、已做，每行可点进对应取证视图。将做取 `ticket.plan` 中 `status` 为 `PENDING` 的前三步并附 `agentId` 与 `role`；在做取 `currentActorLabel`、`lastEvent.message` 与一个每秒走字的已耗时；已做取最近一个 `PASSED` 阶段名、Ticket 级验收覆盖与 Ticket 级决策结论。非目标：不新增后端接口，不改 `nextAction` 语义，不替换现有九个区块，不引入新的持久化数据。
+目标是在看板中栏顶部提供一个常驻叙事条，用三行分别回答将做、在做、已做，每行可点进对应取证视图。将做取 `ticket.plan` 中 `status` 为 `PENDING` 的前三步并附 `agentId` 与 `role`；在做取 `currentActorLabel`、`lastEvent.message` 与一个每秒走字的已耗时；已做取最近一个 `PASSED` 阶段名、任务级验收覆盖与任务级决策结论。非目标：不新增后端接口，不改 `nextAction` 语义，不替换现有九个区块，不引入新的持久化数据。
 
 ### 3. 用户与场景
 
@@ -68,7 +68,7 @@ SuperAgent 看板中栏自上而下排列九个区块：任务头、阶段轨道
 
 ### 4. 行为规则
 
-叙事条固定三行，顺序为将做、在做、已做，行标签逐字为「将做」「在做」「已做」。将做行取 `ticket.plan` 中 `status` 为 `PENDING` 的步骤，按 `dependsOn` 拓扑序取前三条，每条渲染为「步骤标题（执行角色 · Agent 名）」，条目之间用「→」连接；`plan` 为空数组时整行渲染「主控尚未排出计划」。在做行的已耗时基于阶段节点 `metrics.durationMs` 与本地时钟每秒递增并取整到秒；状态文案变更后至少停留 800 毫秒才允许被下一次文案替换。已做行取 `ticket.stages` 中最近一个 `status` 为 `PASSED` 的阶段名，覆盖比取 `ticket.acceptance` 中 `status` 为 `met` 的条数与总条数之比，结论取 `ticket.latestDecision` 的词表文案；验收覆盖与决策均为 Ticket 级口径，行内显式标注「Ticket 级」，不归属到单个阶段；不存在 `PASSED` 阶段时整行渲染「尚无已完成阶段」。三行均为可点区域，点击后分别落到完整计划、执行会话与阶段交付明细。
+叙事条固定三行，顺序为将做、在做、已做，行标签逐字为「将做」「在做」「已做」。将做行取 `ticket.plan` 中 `status` 为 `PENDING` 的步骤，按 `dependsOn` 拓扑序取前三条，每条渲染为「步骤标题（执行角色 · Agent 名）」，条目之间用「→」连接；`plan` 为空数组时整行渲染「主控尚未排出计划」。在做行的已耗时每秒重算；小于 60 秒显示秒（如 41s），达到 60 秒按分钟取整（如 1m、32m），达到 60 分钟按小时取整；状态文案变更后至少停留 800 毫秒才允许被下一次文案替换。已做行取 `ticket.stages` 中最近一个 `status` 为 `PASSED` 的阶段名，覆盖比取 `ticket.acceptance` 中 `status` 为 `met` 的条数与总条数之比，结论取 `ticket.latestDecision` 的词表文案；验收覆盖与决策的口径仍为 Ticket 级，行内显式标注「任务级」，不归属到单个阶段；不存在 `PASSED` 阶段时整行渲染「尚无已完成阶段」。三行均为可点区域，点击后分别落到完整计划、执行会话与阶段交付明细。
 
 ### 5. 验收标准
 
@@ -76,7 +76,7 @@ SuperAgent 看板中栏自上而下排列九个区块：任务头、阶段轨道
 - DEV_WORKBENCH-REQ-003-AC-002：给定一个 `plan` 为空数组的 Ticket，当打开看板中栏时，则将做行显示「主控尚未排出计划」且步骤条目数为 0。
 - DEV_WORKBENCH-REQ-003-AC-003：给定一个 `stages` 中不存在 `PASSED` 阶段的 Ticket，当打开看板时，则已做行显示「尚无已完成阶段」。
 - DEV_WORKBENCH-REQ-003-AC-004：给定在做行的状态文案在 400 毫秒内连续变化两次，当渲染时，则第一条文案显示满 800 毫秒后才被替换。
-- DEV_WORKBENCH-REQ-003-AC-005：给定存在 `PASSED` 阶段且 Ticket 级 `acceptance` 有五条、其中 `met` 三条，当打开看板时，则已做行显示最近 `PASSED` 阶段名、覆盖比「3/5」与 Ticket 级决策结论，并显式标注覆盖为 Ticket 级口径。
+- DEV_WORKBENCH-REQ-003-AC-005：给定存在 `PASSED` 阶段且 Ticket 级 `acceptance` 有五条、其中 `met` 三条，当打开看板时，则已做行显示最近 `PASSED` 阶段名、覆盖比「3/5」与任务级决策结论，并显式标注覆盖为「任务级」口径（口径来源仍为 Ticket 级 acceptance）。
 
 ### 6. 边界与异常
 
@@ -88,7 +88,7 @@ SuperAgent 看板中栏自上而下排列九个区块：任务头、阶段轨道
 
 ### 8. 依赖、风险与待确认
 
-依赖 `TaskWorkflow` 的 `ticket.plan`、`ticket.stages`、`ticket.acceptance`、`ticket.latestDecision`、`nodes[].artifacts`、`nodes[].metrics`、顶层 `lastEvent` 字段稳定；依赖宿主 2 秒轮询作为快照来源，宿主不转发插件事件这一约束不变。口径决策（2026-11-16 审核修订）：验收覆盖与决策为 Ticket 级，阶段级归属需要后端扩展，本期不做。风险一：`plan` 由主控生成，步骤标题长度不受控，前三条拼接后可能超出一行宽度，需要确定截断口径。风险二：800 毫秒节流与 2 秒轮询叠加会让文案滞后一拍。待确认项见产品文档第 12 章 Q-01、Q-02，责任人：项目 owner。
+依赖 `TaskWorkflow` 的 `ticket.plan`、`ticket.stages`、`ticket.acceptance`、`ticket.latestDecision`、`nodes[].artifacts`、`nodes[].metrics`、顶层 `lastEvent` 字段稳定；依赖宿主 2 秒轮询作为快照来源，宿主不转发插件事件这一约束不变。口径决策（2026-11-16 审核修订）：验收覆盖与决策的口径为 Ticket 级，界面显式标注「任务级」；阶段级归属需要后端扩展，本期不做。风险一：`plan` 由主控生成，步骤标题长度不受控，前三条拼接后可能超出一行宽度，需要确定截断口径。风险二：800 毫秒节流与 2 秒轮询叠加会让文案滞后一拍。待确认项见产品文档第 12 章 Q-01、Q-02，责任人：项目 owner。
 
 ## DEV_WORKBENCH-REQ-004 计划前瞻可见与阶段意图轨道
 
@@ -135,20 +135,20 @@ SuperAgent 看板中栏自上而下排列九个区块：任务头、阶段轨道
 
 ### 2. 目标与非目标
 
-目标是为每个 `status` 为 `PASSED` 的阶段生成一张交付卡，聚合执行者与审核者、耗时、轮次、消息数与工具调用数、产出条目、Ticket 级验收覆盖三态计数、该阶段最近审核结论。卡片默认折叠为一行，展开显示全部字段，产出条目可直接点开对应资产。非目标：不做跨阶段的成果对比，不做交付卡的历史版本，不改 `review.coverage` 的三态口径，不把 Ticket 级验收覆盖伪造成阶段级归属。
+目标是为每个 `status` 为 `PASSED` 的阶段生成一张交付卡，聚合执行者与审核者、耗时、轮次、消息数与工具调用数、产出条目、任务级验收覆盖三态计数（口径为 Ticket 级）、该阶段最近审核结论。卡片默认折叠为一行，展开显示全部字段，产出条目可直接点开对应资产。非目标：不做跨阶段的成果对比，不做交付卡的历史版本，不改 `review.coverage` 的三态口径，不把任务级（Ticket 级口径）验收覆盖伪造成阶段级归属。
 
 ### 3. 用户与场景
 
-角色：验收人核对上一阶段产出与验收标准，项目 owner 判断返工次数是否异常，测试工程师从交付卡跳到用例资产。场景一：`requirements` 阶段 `PASSED` 后，交付卡显示产出两条、Ticket 级验收覆盖 3/5、该阶段审核结论为需修复及原因。场景二：点产出条目落到需求详情页。场景三：卡片折叠为一行后仍显示阶段名、覆盖比与结论。
+角色：验收人核对上一阶段产出与验收标准，项目 owner 判断返工次数是否异常，测试工程师从交付卡跳到用例资产。场景一：`requirements` 阶段 `PASSED` 后，交付卡显示产出两条、任务级验收覆盖 3/5、该阶段审核结论为需修复及原因。场景二：点产出条目落到需求详情页。场景三：卡片折叠为一行后仍显示阶段名、覆盖比与结论。
 
 ### 4. 行为规则
 
-每个 `PASSED` 阶段一张卡，按阶段顺序排列。卡头显示阶段名、执行者 `agentName` 与 `role`、审核者、`durationMs` 格式化值、`attempt` 轮次、`metrics.messages` 与 `metrics.toolCalls`，执行者与审核者取该阶段节点 `attempts`。卡身显示阶段节点 `artifacts` 条目（可点，落到对应资产详情）、该阶段最近一条审核记录的结论与摘要原文（结论取 `ReviewResult`，`NEEDS_FIX` 显示「需修复」）、汇总审核存在时显示其 `coverage` 的 `covered` 计数与总数之比。验收覆盖取 `ticket.acceptance` 的三态计数（`met`/`unmet`/`pending`），为 Ticket 级口径，卡内显式标注「Ticket 级」，不归属到单个阶段。折叠态为一行，含阶段名、Ticket 级覆盖比、该阶段最近审核结论三项。展开与折叠状态在看板内保持，切换 Ticket 后重置。
+每个 `PASSED` 阶段一张卡，按阶段顺序排列。卡头显示阶段名、执行者 `agentName` 与 `role`、审核者、`durationMs` 格式化值、`attempt` 轮次、`metrics.messages` 与 `metrics.toolCalls`，执行者与审核者取该阶段节点 `attempts`。卡身显示阶段节点 `artifacts` 条目（可点，落到对应资产详情）、该阶段最近一条审核记录的结论与摘要原文（结论取 `ReviewResult`，`NEEDS_FIX` 显示「需修复」）、汇总审核存在时显示其 `coverage` 的 `covered` 计数与总数之比。验收覆盖取 `ticket.acceptance` 的三态计数（`met`/`unmet`/`pending`），口径仍为 Ticket 级，卡内显式标注「任务级」，不归属到单个阶段。折叠态为一行，含阶段名、任务级覆盖比、该阶段最近审核结论三项。展开与折叠状态在看板内保持，切换 Ticket 后重置。
 
 ### 5. 验收标准
 
 - DEV_WORKBENCH-REQ-005-AC-001：给定一个含两个 `PASSED` 阶段的 Ticket，当打开看板时，则渲染两张交付卡且按阶段顺序排列。
-- DEV_WORKBENCH-REQ-005-AC-002：给定 Ticket 级 `acceptance` 有五条、其中 `met` 三条、`unmet` 一条、`pending` 一条，当渲染交付卡时，则覆盖比显示「3/5」、三态计数分别为 3、1、1，且标注为 Ticket 级口径。
+- DEV_WORKBENCH-REQ-005-AC-002：给定 Ticket 级 `acceptance` 有五条、其中 `met` 三条、`unmet` 一条、`pending` 一条，当渲染交付卡时，则覆盖比显示「3/5」、三态计数分别为 3、1、1，且标注为「任务级」口径（口径来源仍为 Ticket 级 acceptance）。
 - DEV_WORKBENCH-REQ-005-AC-003：给定一个阶段最近一条审核结论为 `NEEDS_FIX`，当渲染交付卡时，则卡头结论显示「需修复」并展开显示摘要原文。
 - DEV_WORKBENCH-REQ-005-AC-004：给定折叠态的交付卡，当点击卡头时，则展开显示 `artifacts` 与 `acceptance` 全部条目。
 - DEV_WORKBENCH-REQ-005-AC-005：给定 `acceptance` 为空数组，当渲染交付卡时，则覆盖比显示「0/0」且卡身给出「未填写验收标准」提示。
@@ -163,7 +163,7 @@ SuperAgent 看板中栏自上而下排列九个区块：任务头、阶段轨道
 
 ### 8. 依赖、风险与待确认
 
-依赖 `artifacts` 的 `TicketLink` 能解析到资产详情路由；跨模块资产（需求、方案、用例、缺陷）的路由口径需与现有资产页一致。口径决策（2026-11-16 审核修订）：验收覆盖为 Ticket 级并显式标注；阶段结论取 `ReviewView.result`（含 `NEEDS_FIX`），不取 `TicketView.latestDecision`（其枚举为 `Decision`，无 `NEEDS_FIX`）。风险：`attempts` 含执行、审核、返工多行，卡头只显示两个角色会丢信息。待确认项见产品文档第 12 章 Q-04，责任人：项目 owner。
+依赖 `artifacts` 的 `TicketLink` 能解析到资产详情路由；跨模块资产（需求、方案、用例、缺陷）的路由口径需与现有资产页一致。口径决策（2026-11-16 审核修订）：验收覆盖口径为 Ticket 级、界面显式标注「任务级」；阶段结论取 `ReviewView.result`（含 `NEEDS_FIX`），不取 `TicketView.latestDecision`（其枚举为 `Decision`，无 `NEEDS_FIX`）。风险：`attempts` 含执行、审核、返工多行，卡头只显示两个角色会丢信息。待确认项见产品文档第 12 章 Q-04，责任人：项目 owner。
 
 ## DEV_WORKBENCH-REQ-006 待决事项跨页汇聚与超时提示
 

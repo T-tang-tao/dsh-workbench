@@ -53,7 +53,7 @@ Workbench client   ──✗──► SuperAgent 业务模块
 扁平单层「一主控 + 多并行任务」，不新增 Agent 层级、不派生子主控（不存在二级主控）：
 - **主控会话每项目一个**：由 `sa-orchestrator-<projectHash>` 确定性生成，重复打开复用同一会话。主控定位为「任务总控」——项目级唯一对话入口与调度台，理解目标、判断是否建单、拆分任务、跟踪汇总；只读、不占 Worker 槽（§9 `agent-orchestrator` 不可分配，只协调）。
 - **并发单位是 Ticket**，不是会话也不是 Agent 层级：同一项目可并列多张 Ticket，各有独立 Assignment / Session / Guard / Mandate；`parentTicketId` 与 `dependsOn` 表达拆分与依赖。用户从主控进入是把目标拆成多张 Ticket 交给各自 Worker，而不是派生下级主控。
-- 全局 Worker 槽由 Host 的 `maxConcurrentWorkers` 配置（默认值 1），`activeWorkers()` 跨所有 Ticket 统计。READY Ticket 在槽位繁忙时记录 `queuedAt` 并排队，按时间顺序出队。项目策略页展示真实 Worker 使用量和队列；当前不提供多 Worker 并行、项目级配额或同项目并发写锁。执行隔离租约按意图限制同一 Project 冲突写入；Git 项目优先用 Worktree，非 Git 项目用隔离目录，测试数据、报告与端口按租约隔离。共享只读会话不写入项目。
+- 全局 Worker 槽由 Host 的 `maxConcurrentWorkers` 配置（默认值 1），`activeWorkers()` 跨所有 Ticket 统计。READY Ticket 在槽位繁忙时记录 `queuedAt` 并排队，按时间顺序出队。项目策略页展示真实 Worker 使用量和队列；当前不提供多 Worker 并行、项目级配额或同项目并发写锁。执行隔离租约按意图限制同一 Project 冲突写入；Git 项目优先用 Worktree，非 Git 项目用隔离目录，测试数据、报告与端口按租约隔离。共享只读会话不写入项目。Windows 下 Git Worktree 的 add/remove 固定带 `-c core.longpaths=true`，避免深项目路径与隔离根拼接后超过 MAX_PATH；Worktree 创建或清理失败时不回退到共享写。
 
 
 ## 3. 术语与数据对象
@@ -273,7 +273,7 @@ FAILED / CANCELLED 为终态
 - `FAILED`：人工终止、硬策略违规或不可恢复环境错误。
 - `CANCELLED`：人工取消。
 
-`READY` 同时承担「等人启动」与「等 Worker 槽」两种含义，用可选字段 `queuedAt` 区分：存在 `queuedAt` 表示已进入等待队列，按 `queuedAt` 升序出队；出队、派发成功或取消时清除。前端展示的等待对象（`waitingOn`）是派生值，不新增状态、不落库。
+`READY` 同时承担「等人启动」与「等待执行槽位（内部称 Worker 槽）」两种含义，用可选字段 `queuedAt` 区分：存在 `queuedAt` 表示已进入等待队列，按 `queuedAt` 升序出队；出队、派发成功或取消时清除。前端展示的等待对象（`waitingOn`）是派生值，不新增状态、不落库。
 
 **取消语义**：`cancelTicket` 先落终态——Assignment `ENDED`/`CANCELLED`、Ticket `CANCELLED`、写入 `ticket.cancelled` 事件、清空 `queuedAt` 与 `activeAssignmentId`——然后立即返回；正在运行的执行会话中止与 Worker 队列 drain 转后台执行，异常不得外溢到调用方，也不得让调用方等待。前端在等待期间必须显示「取消中…」并禁用重复点击，取消前需二次确认；不允许因为会话挂住让按钮看起来没有响应。
 
@@ -620,7 +620,7 @@ config()
 Workbench 侧栏有五个业务域；SuperAgent 另有「智能任务」入口（panel key 与 Remote namespace 为 `superagent`）。SuperAgent 以项目为上下文，用户切换项目时进入对应主控会话；主控负责建单、规划和汇总，Worker 会话负责执行。
 
 - 页面布局（2026-11-23）：主栏是看板 `conversation.view`（view id `superagent-board`，只在主控会话注册），右栏是可折叠的「对话」tab（kind `dev-workbench-superagent-chat`）。进入项目时自动选中看板并打开/展开对话栏；普通会话不出现看板视图、不自动打开对话栏。
-- 看板视图激活时隐藏主栏的会话头与 composer（对话由右栏承载）；折叠右栏后看板占满主栏，可用宿主右栏按钮或看板「回到主控会话」重新展开。
+- 看板视图激活时隐藏主栏的会话头与 composer（对话由右栏承载）；折叠右栏后看板占满主栏，可用宿主右栏按钮或看板「回到主控会话」重新展开。看板是定高应用壳：高度沿 flex 链从宿主滚动视口经 `[data-conversation-scroll]`、viewArea 传到 `.sa-hub`，任务栏与主区各自滚动、外层会话视口不滚，并保留 `overflow-y:auto` 兜底防止内容被裁死；不得只依赖 `height:100%`，宿主会话活跃时 viewArea 为 `flex:1 0 auto; min-height:auto`（内容撑高），百分比高度会解析成 auto，导致内层拿不到高度、面板整块滚不动。
 
 - 从看板打开执行/主控会话统一使用 `services.openConversation(sessionId)`：保持看板在主栏，打开并聚焦右栏「对话」tab、按需展开，不再关闭看板或收起右栏。回到主控使用 `workflow.orchestratorSessionId`；查看执行会话优先选择运行中节点，否则选择最近可用的执行会话，不以主控会话冒充执行会话。
 - 项目级交接通过 `superagent.handoff.openTask(...)` 打开主控并发送来源、目标和验收上下文；未注册时允许降级为专业会话。Workbench 项目工作任务页通过只读 `superagent.project` 列出 Ticket，不建单、不改状态。
@@ -645,7 +645,7 @@ Workbench 侧栏有五个业务域；SuperAgent 另有「智能任务」入口�
 
 叙事条、阶段轨道、阶段交付卡、待决汇聚与审批事件的纯投影和交互验收契约见[协作可视化工程规格](collab-visualization.md)，本节不重复其逐函数细节。查看执行会话须使用对应 Session；回到主控须使用 orchestratorSessionId，不以主控会话冒充执行会话。看板页面可见时轮询更新、隐藏时暂停，不声明实时订阅。
 
-- 任务头按「标题 → 状态句及阻塞原因 → 目标摘要 → 辅助信息 → 阶段轨道」排列：先 18px 标题，再一行第三人称状态句 `statusPhrase(status, 当前阶段, 尝试次数)`（`BLOCKED` 时其下给阻塞原因）、两行目标摘要，最后一条辅助信息行把状态徽标/类型/待审批数、Ticket ID、重试次数、`flowLabel · 第 x/y 步 · 百分比`、上下文状态（完整/缺失/已过期）、「完整记录」入口低权重并列；等待时追等待对象（排队显示「队列第 N 位 · 等 Worker 槽」，否则「等审批 / 等 Worker 执行 / 等你验收」）。健康摘要只在非零时出现（`N/M 个 Worker 在跑 · N 个排队 · N 条投递待重试 · N 条投递失败`），计数必须等于对应列表长度。
+- 任务头按「标题 → 状态句及阻塞原因 → 目标摘要 → 辅助信息 → 阶段轨道」排列：先 18px 标题，再一行第三人称状态句 `statusPhrase(status, 当前阶段, 尝试次数)`（`BLOCKED` 时其下给阻塞原因）、两行目标摘要，最后一条辅助信息行把状态徽标/类型/待审批数、任务单编号、重试次数、`flowLabel · 第 x/y 步 · 百分比`、上下文状态（完整/缺失/已过期）、「完整记录」入口低权重并列；等待时追等待对象（排队显示「队列第 N 位 · 等待执行槽位」，否则按 `WAITING_ON_LABEL` 显示「等你启动 / 执行中 / 等审批 / 等你验收 / 等你处理」）。健康摘要只在非零时出现（`执行中 N/M · N 个排队 · N 条投递待重试 · N 条投递失败`），计数必须等于对应列表长度。
 - 阶段轨道 `buildStageRail()` 按 `analysis → delivery` 六段固定横向排列，每段给状态色与状态词（已完成/执行中/待验收/阻塞/未开始），当前阶段高亮；进度语义由轨道内不可见 `role="progressbar"`（`aria-valuenow`/`aria-valuemax`）承载，轨道本体是带 `aria-label` 的按钮组（可聚焦按钮不能塞进 progressbar 子树）。
 - 点任一段就地展开：执行角色、状态、第 N 次执行、消息/工具/耗时、产物 chip、打开会话与任务详情；默认展开当前阶段，历史阶段折叠成一行摘要（`第 N 次尝试 · N 个产物 · 12m`）。证据正文默认限高 `FOLD_AT.lines` 行并给「展开全文/收起」与 `aria-expanded`，收起态不吞掉节点头与产物 chip；摘要只写真实存在的项，不拿状态词补位。
 - 「有没有执行记录」按 `activeNodes()` 判断（有消息/工具/产物/摘要或历史导入），占位节点不算，空段统一显示「这个阶段还没有执行记录。」。验收唯一入口是「验收决策」四态，详情头部 REVIEW 按钮只跳转不直接判 PASS；「下一步」以图内虚线卡片为主入口，图下动作条兜底（图内已有卡片时只给补充上下文/看执行会话/完整记录），`none|wait` 时按钮禁用但必须解释在等谁等什么。任何状态都必须同时给出下一步动作。

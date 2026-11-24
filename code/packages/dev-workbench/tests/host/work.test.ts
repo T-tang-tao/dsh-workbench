@@ -24,6 +24,7 @@ function setupHost(legacyTickets: LegacyTicketSnapshot[] = [], projectAccess: (r
       records.set(id, structuredClone(next))
       return next
     },
+    delete: async id => records.delete(id),
   }
   const service = new WorkService(repository, undefined, async () => true, async () => legacyTickets, projectAccess)
   return Object.assign(Object.create(TestWorkbench.prototype), {
@@ -483,4 +484,29 @@ it('promotes an accepted test report through the existing Defect domain writer',
     },
   })
   expect(promoted).toMatchObject({ status: 'succeeded', targetType: 'defect', targetAssetId: 'BUG-2026-001', targetRevision: 2 })
+})
+
+it('archives, hides and restores a Work through the Remote surface', async () => {
+  const host = setupHost()
+  const created = await host.createWork({ idempotencyKey: 'host-archive-work-01', title: 'Archive me', goal: 'Hide an unused Work' })
+  const archived = await host.archiveWork({ workId: created.work.workId, expectedRevision: created.work.revision, reason: '清理实验记录' })
+  expect(archived).toMatchObject({ status: 'draft', archiveReason: '清理实验记录', revision: created.work.revision + 1 })
+  expect(archived.archivedAt).toBeTruthy()
+  expect(await host.listWorks({ limit: 10 })).toEqual([])
+  expect((await host.listWorks({ limit: 10, includeArchived: true })).map(work => work.workId)).toEqual([created.work.workId])
+
+  const restored = await host.restoreWork({ workId: archived.workId, expectedRevision: archived.revision })
+  expect(restored.archivedAt).toBeUndefined()
+  expect((await host.listWorks({ limit: 10 })).map(work => work.workId)).toEqual([created.work.workId])
+})
+
+it('permanently deletes a Work without evidence and rejects one with a plan', async () => {
+  const host = setupHost()
+  const created = await host.createWork({ idempotencyKey: 'host-delete-work-01', title: 'Delete me', goal: 'Remove an unused Work' })
+  expect(await host.deleteWork({ workId: created.work.workId, expectedRevision: created.work.revision })).toEqual({ workId: created.work.workId, deleted: true })
+  expect(await host.getWork(created.work.workId)).toBeNull()
+
+  const planned = await host.createWork({ idempotencyKey: 'host-delete-work-02', title: 'Keep me', goal: 'Keep a planned Work' })
+  const withPlan = await host.createWorkPlan({ workId: planned.work.workId, expectedWorkRevision: planned.work.revision, goalSnapshot: 'Plan', acceptanceCriteria: ['Done'] })
+  await expect(host.deleteWork({ workId: withPlan.workId, expectedRevision: withPlan.revision })).rejects.toThrow(/只能归档/)
 })

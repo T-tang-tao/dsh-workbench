@@ -24,7 +24,7 @@ const decisionStatuses: Record<ArtifactDecision['status'], string> = {
   pending: '待处理', approved: '已批准', rejected: '已拒绝',
 }
 const promotionTypes: Record<ArtifactPromotion['targetType'], string> = {
-  requirement: '需求版本草稿', proposal: '方案', defect: '缺陷',
+  requirement: '需求版本草稿', proposal: '方案', defect: '缺陷', ui_baseline: 'UI 设计基线',
 }
 const promotionStatuses: Record<ArtifactPromotion['status'], { label: string; tone: Tone }> = {
   pending: { label: '等待写入', tone: 'amber' },
@@ -48,9 +48,10 @@ function sourceLocator(locator: string): React.ReactNode {
   return <code>{locator}</code>
 }
 
-export function WorkArtifactSection({ api, work, onWorkUpdated }: {
+export function WorkArtifactSection({ api, work, readOnly = false, onWorkUpdated }: {
   api: WorkbenchRemote
   work: Work
+  readOnly?: boolean
   onWorkUpdated: (work: Work) => void
 }) {
   const [artifacts, setArtifacts] = useState<Artifact[]>(work.artifacts ?? [])
@@ -100,7 +101,7 @@ export function WorkArtifactSection({ api, work, onWorkUpdated }: {
 
   const refreshWork = async () => {
     const updated = await value(api.getWork(work.workId))
-    if (!updated) throw new Error('Work 已不存在，无法刷新成果状态')
+    if (!updated) throw new Error('工作任务已不存在，无法刷新成果状态')
     onWorkUpdated(updated)
     setArtifacts(updated.artifacts)
   }
@@ -116,7 +117,7 @@ export function WorkArtifactSection({ api, work, onWorkUpdated }: {
       }))
       idempotencyKeys.current.delete('review-start:' + decision.decisionId)
       try { await refreshWork() }
-      catch (cause) { setActionError('评审已开始，但 Work 状态刷新失败；请刷新详情。' + errorText(cause)) }
+      catch (cause) { setActionError('评审已开始，但任务状态刷新失败；请刷新详情。' + errorText(cause)) }
     } catch (cause) { setActionError(errorText(cause)) }
     finally { setBusy(false) }
   }
@@ -147,32 +148,32 @@ export function WorkArtifactSection({ api, work, onWorkUpdated }: {
     } catch (cause) { setActionError(errorText(cause)) }
     if (committed) {
       try { await refreshWork() }
-      catch (cause) { setActionError('操作已提交，但 Work 状态刷新失败；请刷新详情。' + errorText(cause)) }
+      catch (cause) { setActionError('操作已提交，但任务状态刷新失败；请刷新详情。' + errorText(cause)) }
     }
     setBusy(false)
   }
 
   return <section className="twb-work-artifacts">
     <div className="twb-work-artifacts-head">
-      <div><h3><FileCheck2 size={16} />成果与正式资产</h3><p>Artifact 版本、来源、人工评审与 Project 晋升记录；正文仍由原 locator / 专业资产服务持有。</p></div>
+      <div><h3><FileCheck2 size={16} />成果与正式资产</h3><p>记录成果版本、人工评审与晋升结果。</p></div>
       <div className="twb-work-artifacts-actions">
         <span>{artifacts.length} 项成果</span>
         <button type="button" disabled={loading || refreshing} onClick={() => void loadArtifacts(true)}><RefreshCw size={13} className={refreshing ? 'twb-spin' : ''} />刷新</button>
       </div>
     </div>
     <div className="twb-work-artifact-filters">
-      <input aria-label="搜索 Artifact" placeholder="搜索成果名称、编号或来源…" value={query} onChange={event => setQuery(event.target.value)} />
-      <select aria-label="按 Step 筛选成果" value={stepFilter} onChange={event => setStepFilter(event.target.value)}>
-        <option value="">全部 Step</option>{work.steps.map(step => <option key={step.stepId} value={step.stepId}>{step.title}</option>)}
+      <input aria-label="搜索成果" placeholder="搜索成果名称、编号或来源…" value={query} onChange={event => setQuery(event.target.value)} />
+      <select aria-label="按步骤筛选成果" value={stepFilter} onChange={event => setStepFilter(event.target.value)}>
+        <option value="">全部步骤</option>{work.steps.map(step => <option key={step.stepId} value={step.stepId}>{step.title}</option>)}
       </select>
       <select aria-label="按成果状态筛选" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
         <option value="">全部状态</option>{Object.entries(artifactStatuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
     </div>
     {error && <div className="twb-alert" role="alert"><strong>成果读取失败</strong><span>{error}</span><button type="button" onClick={() => void loadArtifacts(true)}>重试</button></div>}
-    {loading && !artifacts.length ? <Loading label="正在读取 Work 成果…" />
-      : !visible.length ? <Empty title={artifacts.length ? '没有匹配的成果' : '当前 Work 尚无 Artifact'}>
-          <p>{artifacts.length ? '调整 Step、状态或关键词筛选。' : '执行结果、分析文档和测试报告可作为 Artifact 追加到此 Work；生成成果不会自动成为正式项目资产。'}</p>
+    {loading && !artifacts.length ? <Loading label="正在读取任务成果…" />
+      : !visible.length ? <Empty title={artifacts.length ? '没有匹配的成果' : '当前工作任务还没有成果'}>
+          <p>{artifacts.length ? '调整步骤、状态或关键词筛选。' : '执行结果、分析文档和测试报告可以作为成果追加到此 Work；生成成果不会自动成为正式项目资产。'}</p>
           {(query || stepFilter || statusFilter) && <button type="button" onClick={() => { setQuery(''); setStepFilter(''); setStatusFilter('') }}>清除筛选</button>}
         </Empty>
       : <ul className="twb-work-artifact-list">
@@ -192,10 +193,10 @@ export function WorkArtifactSection({ api, work, onWorkUpdated }: {
             </button>
             {expanded && <div className="twb-work-artifact-detail">
               <dl className="twb-work-artifact-meta">
-                <div><dt>Artifact ID</dt><dd><code>{artifact.artifactId}</code></dd></div>
-                <div><dt>所属 Step</dt><dd>{work.steps.find(step => step.stepId === artifact.stepId)?.title || (artifact.stepId ? artifact.stepId : 'Work 级成果')}</dd></div>
+                <div><dt>成果 ID</dt><dd><code>{artifact.artifactId}</code></dd></div>
+                <div><dt>所属步骤</dt><dd>{work.steps.find(step => step.stepId === artifact.stepId)?.title || (artifact.stepId ? artifact.stepId : '任务级成果')}</dd></div>
                 <div><dt>创建人 / 时间</dt><dd>{artifact.createdBy} · {formatTime(artifact.createdAt)}</dd></div>
-                <div><dt>Work 修订</dt><dd>v{artifact.workRevision}</dd></div>
+                <div><dt>任务修订</dt><dd>v{artifact.workRevision}</dd></div>
                 {previous && <div><dt>替代来源</dt><dd>{previous.title} · {previous.artifactId.slice(0, 8)}</dd></div>}
                 {!!successors.length && <div><dt>后续版本</dt><dd>{successors.map(item => item.title).join('、')}</dd></div>}
               </dl>
@@ -229,9 +230,9 @@ export function WorkArtifactSection({ api, work, onWorkUpdated }: {
                   </li>)}</ol>
                   : <p className="twb-muted">尚未提交人工评审。</p>}
                 <div className="twb-work-artifact-review-actions">
-                  {artifact.status === 'generated' && <button type="button" disabled={busy} onClick={() => { setReason(''); setActionError(''); setDialog({ kind: 'submit', artifact }) }}>提交评审</button>}
-                  {artifact.status === 'submitted' && pending && !pending.reviewStartedAt && <button type="button" disabled={busy} onClick={() => void startReview(artifact, pending)}>开始评审</button>}
-                  {artifact.status === 'under_review' && pending && <>
+                  {!readOnly && artifact.status === 'generated' && <button type="button" disabled={busy} onClick={() => { setReason(''); setActionError(''); setDialog({ kind: 'submit', artifact }) }}>提交评审</button>}
+                  {!readOnly && artifact.status === 'submitted' && pending && !pending.reviewStartedAt && <button type="button" disabled={busy} onClick={() => void startReview(artifact, pending)}>开始评审</button>}
+                  {!readOnly && artifact.status === 'under_review' && pending && <>
                     <button type="button" disabled={busy} className="twb-primary" onClick={() => { setReason(''); setActionError(''); setDialog({ kind: 'resolve', artifact, decision: pending, outcome: 'approved' }) }}><Check size={12} />批准</button>
                     <button type="button" disabled={busy} className="twb-danger" onClick={() => { setReason(''); setActionError(''); setDialog({ kind: 'resolve', artifact, decision: pending, outcome: 'rejected' }) }}><X size={12} />拒绝</button>
                   </>}
@@ -244,7 +245,7 @@ export function WorkArtifactSection({ api, work, onWorkUpdated }: {
                   const status = promotionStatuses[promotion.status]
                   const decision = work.artifactDecisions.find(item => item.decisionId === promotion.decisionId)
                   return <li key={promotion.promotionId}>
-                    <div><Badge tone={status.tone}>{status.label}</Badge><strong>{promotionTypes[promotion.targetType]}</strong><small>Project {promotion.projectId} · Artifact v{promotion.artifactVersion}</small></div>
+                    <div><Badge tone={status.tone}>{status.label}</Badge><strong>{promotionTypes[promotion.targetType]}</strong><small>Project {promotion.projectId} · 成果 v{promotion.artifactVersion}</small></div>
                     {promotion.targetAssetId && <p>正式资产：<code>{promotion.targetAssetId}</code> · revision {promotion.targetRevision}{promotion.targetVersionId ? ` · Version ${promotion.targetVersionId}` : ''}</p>}
                     {promotion.errorMessage && <p className="twb-tone-red">{promotion.errorCode} · {promotion.errorMessage}</p>}
                     {decision && <small>晋升理由：{decision.rationale} · {decision.decidedBy || decision.requestedBy}</small>}
@@ -258,7 +259,7 @@ export function WorkArtifactSection({ api, work, onWorkUpdated }: {
     {actionError && <div className="twb-alert" role="alert"><strong>评审操作失败</strong><span>{actionError}</span><button type="button" onClick={() => setActionError('')}>关闭</button></div>}
     {dialog && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setDialog(undefined) }}>
       <form className="twb-work-dialog twb-work-transition-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-work-artifact-dialog-title" onSubmit={submitDialog}>
-        <header><div><h2 id="twb-work-artifact-dialog-title">{dialog.kind === 'submit' ? '提交 Artifact 评审' : dialog.outcome === 'approved' ? '批准 Artifact' : '拒绝 Artifact'}</h2><p>{dialog.artifact.title} · v{dialog.artifact.latestVersion} · 操作绑定当前 Artifact revision。</p></div><button type="button" aria-label="关闭评审窗口" disabled={busy} onClick={() => setDialog(undefined)}><X size={16} /></button></header>
+        <header><div><h2 id="twb-work-artifact-dialog-title">{dialog.kind === 'submit' ? '提交成果评审' : dialog.outcome === 'approved' ? '批准成果' : '拒绝成果'}</h2><p>{dialog.artifact.title} · v{dialog.artifact.latestVersion} · 操作绑定当前成果版本。</p></div><button type="button" aria-label="关闭评审窗口" disabled={busy} onClick={() => setDialog(undefined)}><X size={16} /></button></header>
         <label className="twb-work-form-field"><span>{dialog.kind === 'submit' ? '提交说明' : '决策理由'} <i>必填</i></span><textarea required minLength={1} maxLength={2000} rows={4} autoFocus value={reason} disabled={busy} onChange={event => setReason(event.target.value)} placeholder={dialog.kind === 'submit' ? '说明本版本的交付内容与评审重点。' : '说明批准依据或拒绝原因。'} /></label>
         <footer><button type="button" disabled={busy} onClick={() => setDialog(undefined)}>取消</button><button type="submit" className={dialog.kind === 'resolve' && dialog.outcome === 'rejected' ? 'twb-danger' : 'twb-primary'} disabled={busy || !reason.trim()}>{busy ? '正在提交…' : '确认'}</button></footer>
       </form>

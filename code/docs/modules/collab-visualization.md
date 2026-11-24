@@ -26,7 +26,7 @@ status: active
 
 ### 2.1 叙事条（REQ-003）
 - `topologicalPending(plan: readonly PlanStep[], limit = 3): PlanStep[]`：仅取 `status === 'PENDING'`；按 `dependsOn` 拓扑序，依赖缺失或成环的步骤排末尾且保持输入顺序；返回前 `limit` 条。
-- `narrativeOf(task: TaskWorkflow, now = Date.now())`：返回 `upcoming`（上述步骤）、`doing`（`currentActorLabel`、`lastEvent.message`、基于 `metrics.durationMs + now` 的已耗时）、`done`（最近 `PASSED` 阶段名、Ticket 级 `acceptance` 三态计数与覆盖比、`latestDecision` 文案）。覆盖与结论必须显式标注「Ticket 级」。
+- `narrativeOf(task: TaskWorkflow, now = Date.now())`：返回 `upcoming`（上述步骤）、`doing`（`currentActorLabel`、`lastEvent.message`、基于 `metrics.durationMs + now` 的已耗时）、`done`（最近 `PASSED` 阶段名、Ticket 级 `acceptance` 三态计数与覆盖比、`latestDecision` 文案）。覆盖与结论必须显式标注「任务级」（覆盖口径仍取 Ticket 级 `acceptance`）。
 - `throttleStatusText(previous, next, now, lastChangedAt, minMs = 800)`：文案变化时未满 `minMs` 返回旧值，满期返回新值并重置时间戳；同一文案不重置。`NarrativeBar` 在做行必须调用该函数渲染，不得另起一套 `setTimeout` 节流；测试以渲染结果证明首条文案满 800ms 才替换。
 
 ### 2.2 意图轨道（REQ-004）
@@ -36,7 +36,7 @@ status: active
 
 ### 2.3 交付卡（REQ-005）
 - `deliveryCardsOf(task, detail)`：对每个 `PASSED` 阶段产出一张卡，含执行者/审核者、`durationMs`、`attempts` 轮次、`messages/toolCalls`、`artifacts`、Ticket 级 `acceptance` 三态与原始条目、该阶段最近 `ReviewView.result`（`NEEDS_FIX→需修复`）。阶段结论不取 `latestDecision`。
-- 折叠态固定三项：阶段名、Ticket 级覆盖比、最近审核结论；卡内同时上屏三态计数 `met/unmet/pending`（如 3、1、1）并标注「Ticket 级」。展开态逐条列出 `artifacts` 与 `acceptance` 全部条目，在 Ticket 内保持，切 Ticket 重置。
+- 折叠态固定三项：阶段名、任务级覆盖比、最近审核结论；卡内同时上屏三态计数 `met/unmet/pending`（如 3、1、1）并标注「任务级」。展开态逐条列出 `artifacts` 与 `acceptance` 全部条目，在任务单内保持，切换任务单重置。
 
 ### 2.4 待决汇聚（REQ-006）
 - `isPendingTicket(ticket): boolean`：`waitingOn ∈ {start, approval, review, human}` 或 `pendingApprovals > 0`；`worker/queue/none` 不纳入。同一 Ticket 只产一条。

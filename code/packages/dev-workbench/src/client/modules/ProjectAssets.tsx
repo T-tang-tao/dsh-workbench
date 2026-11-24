@@ -53,8 +53,8 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
     store.setViewFilter('work-center', { query: workId })
     navigate('work-center')
   }
-  const openPromotedAsset = (targetType: 'requirement' | 'proposal' | 'defect', assetId: string) => {
-    const section: SectionId = targetType === 'requirement' ? 'requirements' : targetType === 'proposal' ? 'proposals' : 'defects'
+  const openPromotedAsset = (targetType: 'requirement' | 'proposal' | 'defect' | 'ui_baseline', assetId: string) => {
+    const section: SectionId = targetType === 'requirement' ? 'requirements' : targetType === 'proposal' ? 'proposals' : targetType === 'defect' ? 'defects' : 'assets'
     store.setViewFilter(section, { query: assetId, module: '' })
     navigate(section)
   }
@@ -167,13 +167,13 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
         {index.gaps.length > GAP_LIMIT && <p className="twb-muted">共 {index.gaps.length} 条，先显示前 {GAP_LIMIT} 条。</p>}</>}
     </Card>
 
-    <Card label="Work 成果回链" title="Work 成果回链" icon={<Link2 size={18} />}
-      hint="从正式项目资产反查来源 Work、Artifact 版本与人工晋升决定。这里读取 Work 记录，不复制项目资产正文。"
+    <Card label="任务成果回链" title="任务成果回链" icon={<Link2 size={18} />}
+      hint="从正式项目资产反查来源工作任务、成果版本与人工晋升决定。这里读取工作任务记录，不复制项目资产正文。"
       actions={<button disabled={worksLoading || worksRefreshing} onClick={() => void loadProjectWorks(true)}><RefreshCw size={13} className={worksRefreshing ? 'twb-spin' : ''} />{worksRefreshing ? '正在刷新…' : '刷新'}</button>}>
       {worksError && <div className="twb-alert" role="alert"><strong>成果来源读取失败</strong><span>{worksError}</span><button onClick={() => void loadProjectWorks(true)}>重试</button></div>}
       {worksLoading && !projectWorks ? <Loading label="正在读取项目关联 Work…" />
-        : !projectWorks?.length ? <Empty title="当前项目还没有关联 Work"><p>将 Work 关联到本项目后，正式资产晋升记录会出现在这里。</p></Empty>
-        : !promotionBacklinks.length ? <Empty title="尚无 Work 成果晋升记录"><p>当前关联 Work 尚未把已接受 Artifact 晋升为本项目的正式资产。</p></Empty>
+        : !projectWorks?.length ? <Empty title="当前项目还没有关联工作任务"><p>将工作任务关联到本项目后，正式资产晋升记录会出现在这里。</p></Empty>
+        : !promotionBacklinks.length ? <Empty title="尚无任务成果晋升记录"><p>当前关联工作任务尚未把已接受的成果晋升为本项目的正式资产。</p></Empty>
         : <div className="twb-work-asset-backlinks">
           {promotionBacklinks.map(({ work, promotion, artifact, decision }) => {
             const state: Record<typeof promotion.status, { label: string; tone: Tone }> = {
@@ -191,12 +191,12 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
               <dl>
                 <div><dt>正式资产</dt><dd>{targetLabel} · {promotion.targetAssetId || '尚未创建'}</dd></div>
                 <div><dt>资产版本</dt><dd>{promotion.targetRevision ? `revision ${promotion.targetRevision}` : '——'}{promotion.targetVersionId ? ` · ${promotion.targetVersionId}` : ''}</dd></div>
-                <div><dt>源 Work</dt><dd><code>{work.workId}</code></dd></div>
+                <div><dt>来源工作任务</dt><dd><code>{work.workId}</code></dd></div>
                 <div><dt>源 Artifact</dt><dd><code>{promotion.artifactId}</code> · {sourceVersion?.checksum ? `SHA256 ${sourceVersion.checksum.slice(0, 16)}…` : '未记录 checksum'}</dd></div>
                 {decision && <div><dt>晋升决策</dt><dd>{decision.rationale} · {decision.decidedBy || decision.requestedBy}</dd></div>}
               </dl>
               {promotion.errorMessage && <p className="twb-tone-red">{promotion.errorCode} · {promotion.errorMessage}</p>}
-              <div className="twb-work-asset-backlink-actions"><div><button className="twb-link" onClick={() => openSourceWork(work.workId)}>打开来源 Work <ArrowUpRight size={13} /></button>{promotion.status === 'succeeded' && promotion.targetAssetId && <button className="twb-link" onClick={() => openPromotedAsset(promotion.targetType, promotion.targetAssetId!)}>打开正式资产 <ArrowUpRight size={13} /></button>}</div><span className="twb-muted">创建于 {formatTime(promotion.createdAt)} · 更新于 {formatTime(promotion.updatedAt)}</span></div>
+              <div className="twb-work-asset-backlink-actions"><div><button className="twb-link" onClick={() => openSourceWork(work.workId)}>打开来源工作任务 <ArrowUpRight size={13} /></button>{promotion.status === 'succeeded' && promotion.targetAssetId && <button className="twb-link" onClick={() => openPromotedAsset(promotion.targetType, promotion.targetAssetId!)}>打开正式资产 <ArrowUpRight size={13} /></button>}</div><span className="twb-muted">创建于 {formatTime(promotion.createdAt)} · 更新于 {formatTime(promotion.updatedAt)}</span></div>
             </article>
           })}
         </div>}

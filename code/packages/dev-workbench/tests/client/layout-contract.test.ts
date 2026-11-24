@@ -9,6 +9,7 @@ const declarations = (selector: string, property: string): string[] => rules
   .flatMap(rule => [...rule.body.matchAll(new RegExp(`(?:^|;)\\s*${property}\\s*:([^;]+)`, 'g'))].map(match => match[1].trim()))
 const workbench = readFileSync(new URL('../../src/client/Workbench.tsx', import.meta.url), 'utf8')
 const requirements = readFileSync(new URL('../../src/client/modules/Requirements.tsx', import.meta.url), 'utf8')
+const workCenter = readFileSync(new URL('../../src/client/WorkCenter.tsx', import.meta.url), 'utf8')
 
 describe('fixed page frame contract', () => {
   it('defines the page frame tokens once', () => {
@@ -59,5 +60,35 @@ describe('fixed page frame contract', () => {
     expect(actions.indexOf('twb-more')).toBeGreaterThan(actions.indexOf('评审并启用'))
     expect(actions.indexOf('交给主控推进')).toBeGreaterThan(actions.indexOf('twb-more-menu'))
     expect(actions.indexOf('Agent 评审需求')).toBeGreaterThan(actions.indexOf('twb-more-menu'))
+  })
+
+  it('keeps work rows full-width and left aligned instead of inheriting the centered button base', () => {
+    expect(declarations('.twb .twb-work-row', 'justify-content').at(-1)).toBe('space-between')
+    expect(declarations('.twb .twb-work-row', 'white-space').at(-1)).toBe('normal')
+    expect(declarations('.twb .twb-work-row', 'min-height').at(-1)).toBe('0')
+    expect(declarations('.twb .twb-work-row', 'border').at(-1)).toBe('0')
+    expect(declarations('.twb-work-row-wrap', 'border-bottom')).toEqual(['1px solid var(--twb-border)'])
+    expect(declarations('.twb-work-list-card', 'overflow')).toEqual(['visible'])
+    expect(declarations('.twb .twb-work-run-summary', 'justify-content').at(-1)).toBe('flex-start')
+    expect(declarations('.twb .twb-work-artifact-summary', 'justify-content').at(-1)).toBe('flex-start')
+  })
+
+  it('puts the work list in the shared card and routes empty-state actions through Empty.action', () => {
+    expect(workCenter).toContain('<Card')
+    expect(workCenter).toContain('className="twb-work-list-card"')
+    expect(workCenter).toContain('action={hasFilters')
+    expect(workCenter).not.toContain('twb-work-center-intro')
+  })
+
+  it('resets the work search input instead of inheriting the global bordered input', () => {
+    expect(declarations('.twb .twb-work-search input', 'border').at(-1)).toBe('0')
+    expect(declarations('.twb .twb-work-search input', 'min-height').at(-1)).toBe('30px')
+    expect(declarations('.twb .twb-work-search input', 'box-shadow').at(-1)).toBe('none')
+    expect(declarations('.twb-work-search:focus-within', 'box-shadow').at(-1)).toContain('var(--twb-accent)')
+    expect(declarations('.twb-work-list-toolbar', 'grid-template-columns').some(value => value.includes('minmax(220px, 420px)'))).toBe(true)
+    expect(workCenter).toContain('className="twb-work-search-clear"')
+    expect(workCenter).toContain('aria-label="清空搜索"')
+    expect(declarations('.twb .twb-work-search-clear', 'border').at(-1)).toBe('0')
+    expect(declarations('.twb-work-clear', 'justify-self')).toContain('start')
   })
 })

@@ -10,8 +10,7 @@ import { TicketModal } from './TicketModal.tsx'
 import { RunCenter } from './RunCenter.tsx'
 import {
   KIND_LABEL, NODE_STATUS_LABEL, STAGE_LABEL, STATUS_LABEL, WAITING_ON_LABEL, advanceHint, clock, duration,
-  ctaLabelForKind, statusClass, statusPhrase, taskTypeLabel, time,
-} from './labels.ts'
+  ctaLabelForKind, statusClass, statusPhrase, taskTypeLabel, time, failureText } from './labels.ts'
 import { activeNodes, buildStageRail, isTerminalTaskStatus, recentItems, taskCardView, visibleTaskGroups, type StageSegment } from './model.ts'
 import { clip } from './fold.ts'
 import { buildFleetForest, fleetDetail } from './fleet/fleetForest.ts'
@@ -231,7 +230,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
       {snap.notice && <p className="sa-app-notice">{snap.notice}</p>}
       {health && (health.effectsFailed > 0 || health.queue > 0) && (
         <p className="sa-app-notice">
-          {health.workers}/{health.maxWorkers} 个 Worker 在跑
+          执行中 {health.workers}/{health.maxWorkers}
           {health.queue > 0 ? ` · ${health.queue} 个排队` : ''}
           {health.effectsPending > 0 ? ` · ${health.effectsPending} 条投递待重试` : ''}
           {health.effectsFailed > 0 ? ` · ${health.effectsFailed} 条投递失败` : ''}
@@ -270,7 +269,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
               <section className="sa-task-head">
                 <h1>{task.ticket.title}</h1>
                 <p className="sa-task-phrase">{statusPhrase(task.ticket.status, task.currentStageLabel, task.ticket.attempt)}</p>
-                {task.ticket.blockedReason && <p className="sa-task-blocked">{task.ticket.blockedReason}</p>}
+                {task.ticket.blockedReason && <p className="sa-task-blocked">{failureText(task.ticket.blockedReason)}</p>}
                 <p className="sa-task-goal">{task.ticket.goal}</p>
                 <div className="sa-task-meta">
                   <span className="sa-task-badges">
@@ -283,7 +282,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
                   {task.ticket.waitingOn && task.ticket.waitingOn !== 'none' && (
                     <span>
                       {task.ticket.waitingOn === 'queue' && task.queuePosition
-                        ? `队列第 ${task.queuePosition} 位 · 等 Worker 槽`
+                        ? `队列第 ${task.queuePosition} 位 · 等待执行槽位`
                         : WAITING_ON_LABEL[task.ticket.waitingOn]}
                     </span>
                   )}
@@ -760,7 +759,7 @@ export function shouldClosePolicy(dirty: boolean, confirm: () => boolean): boole
 
 export function policySaveNotice(result: { revision?: number }): string {
   const revision = result.revision === undefined ? '策略已保存' : `已保存 revision ${result.revision}`
-  return `${revision}；后续派发与自动推进读取新策略，运行中的 Session 不会中途切换模型或权限。`
+  return `${revision}；后续派发与自动推进读取新策略，运行中的会话不会中途切换模型或权限。`
 }
 
 export function nextPolicyDraft(
@@ -806,7 +805,7 @@ const POLICY_NUMBERS: { key: PolicyNumber; label: string; min: number; max: numb
   { key: 'maxAttempts', label: '执行尝试上限', min: 1, max: 20, hint: '包含首次执行' },
   { key: 'maxReviewRetries', label: '审核返工上限', min: 1, max: 20, hint: '审核退回后最多返工次数' },
   { key: 'maxTestRetries', label: '测试重试上限', min: 1, max: 20, hint: '测试失败后最多重试次数' },
-  { key: 'timeoutMinutes', label: '会话超时（分钟）', min: 1, max: 1440, hint: '到期终止会话并释放 Worker 槽位' },
+  { key: 'timeoutMinutes', label: '会话超时（分钟）', min: 1, max: 1440, hint: '到期终止会话并释放执行槽位' },
 ]
 
 const AUTONOMY_OPTIONS: { value: Autonomy; label: string; hint: string }[] = [
@@ -847,12 +846,12 @@ export function TeamRuntimeSummary({
         <span className="sa-chip">{autonomy ? AUTONOMY_OPTIONS.find(item => item.value === autonomy)?.label : '当前配置'}</span>
       </header>
       <div className="sa-team-metrics">
-        <div><strong>{health?.workers ?? 0} / {maxConcurrentWorkers} Worker</strong><span>实际运行 / 全局上限</span></div>
-        <div><strong>队列 {health?.queue ?? 0}</strong><span>等待 Worker 槽位</span></div>
+        <div><strong>执行中 {health?.workers ?? 0} / {maxConcurrentWorkers}</strong><span>实际运行 / 全局上限</span></div>
+        <div><strong>队列 {health?.queue ?? 0}</strong><span>等待执行槽位</span></div>
         <div><strong>需求审核：{modeLabel(requirementReviewMode, POLICY_REVIEW_MODES[0])}</strong><span>固定只读 Reviewer</span></div>
         <div><strong>代码审核：{modeLabel(codeReviewMode, POLICY_REVIEW_MODES[1])}</strong><span>固定只读 Reviewer</span></div>
         <div><strong>同项目写入未隔离</strong><span>并发时可能修改同一目录</span></div>
-        <div><strong>worktree 隔离未启用</strong><span>当前不能安全隔离并行写入</span></div>
+        <div><strong>工作树隔离未启用</strong><span>当前不能安全隔离并行写入</span></div>
       </div>
       <div className="sa-team-members">
         <div className="sa-team-members-head">
@@ -870,7 +869,7 @@ export function TeamRuntimeSummary({
         </ul>
       </div>
       <p className="sa-team-capability-line">
-        当前仅全局 maxConcurrentWorkers={maxConcurrentWorkers} 生效；项目级并发限制未接入。{' · '}
+        当前仅全局并发上限 {maxConcurrentWorkers} 生效；项目级并发限制未接入。{' · '}
         {capabilities.orchestratorModelInheritance ? '主控模型继承已接入' : '主控模型继承未接入'}
         {' · '}
         {capabilities.roleModelOverride ? '角色模型覆盖已接入' : '角色模型覆盖未接入'}
@@ -1055,10 +1054,10 @@ export function PolicyDialog({
               <div className="sa-policy-route">
                 <div className="sa-policy-route-target">
                   <strong>模型路由尚未接入</strong>
-                  <span>目标顺序为 Agent 显式覆盖 → 跟随主控实际模型 → 团队固定模型。当前 Session 创建接口没有模型参数，不能提供可编辑下拉框。</span>
+                  <span>目标顺序为 Agent 显式覆盖 → 跟随主控实际模型 → 团队固定模型。当前会话创建接口没有模型参数，不能提供可编辑下拉框。</span>
                 </div>
                 <div className="sa-policy-capabilities model">
-                  <div><strong>{capabilities.orchestratorModelInheritance ? '主控模型继承已接入' : '主控模型继承未接入'}</strong><span>当前 Worker 不会隐式继承或切换主控会话模型。</span></div>
+                  <div><strong>{capabilities.orchestratorModelInheritance ? '主控模型继承已接入' : '主控模型继承未接入'}</strong><span>执行 Agent 不会隐式继承或切换主控会话模型。</span></div>
                   <div><strong>{capabilities.roleModelOverride ? '角色模型覆盖已接入' : '角色模型覆盖未接入'}</strong><span>没有会话级模型快照前，不提供按 Agent 选择模型的假开关。</span></div>
                 </div>
               </div>
@@ -1097,14 +1096,14 @@ export function PolicyDialog({
             <section className="sa-policy-group">
               <header><h4>并发与写入隔离</h4><span>只读展示 Host 当前强制边界</span></header>
               <div className="sa-policy-runtime-facts">
-                <div><strong>{health?.workers ?? 0} / {maxConcurrentWorkers} Worker</strong><span>实际运行 / 全局上限</span></div>
-                <div><strong>队列 {health?.queue ?? 0}</strong><span>等待 Worker 槽位</span></div>
+                <div><strong>执行中 {health?.workers ?? 0} / {maxConcurrentWorkers}</strong><span>实际运行 / 全局上限</span></div>
+                <div><strong>队列 {health?.queue ?? 0}</strong><span>等待执行槽位</span></div>
                 <div><strong>同项目写入未隔离</strong><span>并发时可能修改同一目录</span></div>
-                <div><strong>worktree 隔离未启用</strong><span>不能把任务分支当成独立工作目录</span></div>
+                <div><strong>工作树隔离未启用</strong><span>不能把任务分支当成独立工作目录</span></div>
               </div>
               <div className="sa-policy-concurrency-note">
-                <strong>当前唯一硬限制是 Host 全局 maxConcurrentWorkers={maxConcurrentWorkers}</strong>
-                <span>项目级 Worker 配额、同项目写锁与 worktree 隔离均未接入；写入隔离落地前不开放项目级多 Writer。</span>
+                <strong>当前唯一硬限制是全局并发上限 {maxConcurrentWorkers}</strong>
+                <span>项目级并发配额、同项目写锁与工作树隔离均未接入；写入隔离落地前不开放项目级并行写入。</span>
               </div>
             </section>
 

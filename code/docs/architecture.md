@@ -22,6 +22,7 @@ status: active
 | `packages/dev-workbench/src/shared/` | Host 与客户端共用的 API 契约、错误类型、内部服务端口与 InternalRegistry；TestWorkbench 与 SuperAgent 通过内部接口协作，不经 `ctx.get('testWorkbench')`。 |
 | `packages/dev-workbench/src/work/` | 独立 Work Domain 的模型、CAS 服务、只读旧 Ticket/Plan 适配、Run 执行器适配与完成门禁；不拥有 Ticket、Workbench Task、Python 报告或项目资产正文。当前行为见[Work 规格](modules/work.md)，字段与持久化见[Work 数据模型](work-data-model.md)。 |
 | `packages/dev-workbench/src/context/` | 项目上下文读取（`project-context-service`）与 Run 执行前的 Context Manifest 构建（来源、revision、checksum、新鲜度），不复制资产正文。 |
+| `packages/dev-workbench/src/ui-design/` | UI 设计对象、原型快照存储、Manifest 校验、静态证据读取与 Work 基线服务；不拥有 Ticket、Work 或审批状态，不写生产源码。 |
 | `packages/dev-workbench/runtime/` | Python 项目资产、环境、测试收集与执行、报告和审计；`core/` 为执行核心。 |
 | `packages/dev-workbench/cordis.patch.yml`、`skills/` | 插件注册的 Agent 预设及随包技能。 |
 | `packages/dev-workbench/templates/` | 初始化项目和文档所用模板；渲染规则以功能规格与初始化代码为准。 |

@@ -16,6 +16,8 @@ import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckVie
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.ts'
 import type { ModuleCreate, RequirementCreate, RequirementUpdate, EntityPatch, WritePreviewRequest, EntityValidationRequest, EntityWriteResult, WritePreviewResult } from '../shared/api.ts'
 import type { RequirementVersionGetRequest, RequirementVersionGetResult, RequirementVersionListRequest, RequirementVersionListResult, RequirementVersionCreateDraftRequest, RequirementVersionCreateDraftResult, RequirementVersionCompareRequest, RequirementVersionCompareResult, RequirementVersionRestoreAsDraftRequest, RequirementVersionRestoreAsDraftResult, RequirementVersionApproveRequest, RequirementVersionApproveResult, RequirementVersionActivationPreflightRequest, RequirementVersionActivationPreflightResult, RequirementVersionActivateRequest, RequirementVersionActivateResult } from '../shared/api.ts'
+import type { GenerateUiHandoffRequest, ListUiDesignDraftsRequest, ReadUiDesignFileRequest, ReadUiDesignFileResult, RecordUiImpactRequest, RecordUiQaRequest, CreateUiVisualEditRequest, RegisterUiDesignVersionRequest, UiDesignAssetSummary, UiDesignCapabilities, UiDesignDraft, UiDesignVersionSummary, UiDesignVersionView, UiHandoffResult, UiImpactArtifactView, UiQaReportView, UiRegisterResult, UiVisualEditView } from '../shared/ui-design.ts'
+import { UiDesignService } from '../ui-design/service.ts'
 import { command, collectArgs, runCommand } from './command.ts'
 import type { RuntimeConfig } from './command.ts'
 import { FeedbackWorkflows, feedbackWorkflowDomain, updateStage } from './feedback-workflow.ts'
@@ -46,7 +48,7 @@ import type { ContextCenterPort, RawSuperagent, RawWorkbench, SuperagentExecutio
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
 import { agentRunStartSchema, testRunStartSchema, artifactPromotionRequestSchema, workDomain } from '../work/model.ts'
-import type { Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest, RunContextConfirmRequest } from '../shared/api.ts'
+import type { Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkArchiveRequest, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkDeleteRequest, WorkDeleteResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRestoreRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest, RunContextConfirmRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
@@ -107,6 +109,7 @@ export class TestWorkbench extends TypertRemoteService {
   private issuesDomain?:Domain<typeof issuesSettingsDomain>
   private workStorageDomain?:Domain<typeof workDomain>
   private workService?:WorkService
+  private uiDesign?:UiDesignService
   private issues?:IssuesSettingsManager
   /** 同一项目的同步互斥：并发请求共享同一个 Promise，不重复调用 gh、不重复写台账。 */
   private readonly issueSyncs=new Map<string,Promise<IssuesSyncView>>()
@@ -237,18 +240,23 @@ export class TestWorkbench extends TypertRemoteService {
     return task
   }
   private async initialize():Promise<void> {
-    this.domain=await this.ctx.storageDomain.open(tasksDomain)
-    this.workflowDomain=await this.ctx.storageDomain.open(feedbackWorkflowDomain)
+    // 重试时不要重复 open：storage domain 的 open 以 name 占位，第二次会抛 already open 并把真实初始化错误盖掉。
+    this.domain??=await this.ctx.storageDomain.open(tasksDomain)
+    this.workflowDomain??=await this.ctx.storageDomain.open(feedbackWorkflowDomain)
     const workflowTable=this.workflowDomain.table('workflows')
     this.workflows=new FeedbackWorkflows({entries:()=>workflowTable.entries(),put:(key,value)=>workflowTable.put(key,value)})
-    this.issuesDomain=await this.ctx.storageDomain.open(issuesSettingsDomain)
-    this.workStorageDomain=await this.ctx.storageDomain.open(workDomain)
+    this.issuesDomain??=await this.ctx.storageDomain.open(issuesSettingsDomain)
+    this.workStorageDomain??=await this.ctx.storageDomain.open(workDomain)
     this.workService=new WorkService(new WorkRepository(this.workStorageDomain), undefined, async projectId => { const workspace = await this.workspace(new AbortController().signal); return workspace.projects.some(project => project.id === projectId) }, async () => internalRegistry.has('superagent-read') ? internalRegistry.require<RawSuperagent>('superagent-read').tickets() : [], async ({ actorId, projectId, action }) => {
       const workspace = await this.workspace(new AbortController().signal)
       if (!workspace.projects.some(project => project.id === projectId)) return false
       // The current host is a single-user workspace. Agent identities may read a linked Project,
       // but link/unlink remains a human-only operation until a durable multi-user ACL exists.
       return action === 'read' || actorId === 'user'
+    })
+    this.uiDesign=new UiDesignService({
+      workService:this.workService,
+      projectRoot:async projectId=>{const view=await this.project(projectId,new AbortController().signal);return view.project.projectRoot},
     })
     const issueTable=this.issuesDomain.table('settings')
     this.issues=new IssuesSettingsManager({entries:()=>issueTable.entries(),put:(key,value)=>issueTable.put(key,value)})
@@ -303,6 +311,8 @@ export class TestWorkbench extends TypertRemoteService {
   private async initializeWithRetry():Promise<void>{
     try { await this.initialize() }
     catch(error){
+      // 第一次失败原因比后续 already open 更可信：先留痕，再判断是否可重试。
+      console.error('[dev-workbench] initialize failed:', (error as Error)?.message ?? error)
       if(!/already open/i.test(String((error as Error)?.message??error)))throw error
       await new Promise(resolve=>setTimeout(resolve,250))
       await this.initialize()
@@ -606,6 +616,18 @@ export class TestWorkbench extends TypertRemoteService {
   async transitionWork(request:WorkTransitionRequest):Promise<Work>{
     try{await this.ready();return await this.workService!.transition(request, 'user')}catch(error){throw errorOf(error)}
   }
+  @Remote('archiveWork')
+  async archiveWork(request:WorkArchiveRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.archive(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
+  }
+  @Remote('restoreWork')
+  async restoreWork(request:WorkRestoreRequest):Promise<Work>{
+    try{await this.ready();return await this.workService!.restore(request)}catch(error){throw errorOf(error)}
+  }
+  @Remote('deleteWork')
+  async deleteWork(request:WorkDeleteRequest):Promise<WorkDeleteResult>{
+    try{await this.ready();return await this.workService!.delete(request)}catch(error){throw errorOf(error)}
+  }
   @Remote('linkWorkProject')
   async linkWorkProject(request:WorkProjectLinkCreateRequest):Promise<Work>{
     try{await this.ready();return await this.workService!.linkProject(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
@@ -837,12 +859,12 @@ export class TestWorkbench extends TypertRemoteService {
       const input = agentRunStartSchema.parse(request)
       const links = await this.workService!.listTicketLinks(input.workId, callerSessionId() ?? 'user')
       if (!links.some(link => link.ticketId === input.ticketId)) {
-        throw new Error('Ticket is not linked to this Work through the approved source association')
+        throw new Error('任务单未通过已批准的来源关联绑定到该工作任务')
       }
       const port = internalRegistry.require<SuperagentExecutionPort>('superagent-execution')
       await port.ready()
       const before = port.ticketDetail(input.ticketId)
-      if (!before) throw new Error('SuperAgent Ticket not found: ' + input.ticketId)
+      if (!before) throw new Error('找不到 SuperAgent 任务单：' + input.ticketId)
       const created = await this.workService!.createRun({
         workId: input.workId, stepId: input.stepId, expectedWorkRevision: input.expectedWorkRevision,
         idempotencyKey: input.idempotencyKey, executorType: 'agent', ticketId: input.ticketId,
@@ -863,11 +885,11 @@ export class TestWorkbench extends TypertRemoteService {
           await this.workService!.updateRun({
             workId: input.workId, runId: created.run.runId,
             expectedWorkRevision: work.revision, expectedRevision: created.run.revision,
-            status: 'rejected', errorSummary: 'Ticket 当前状态为 ' + before.ticket.status,
-            reason: 'SuperAgent Ticket 未处于 READY，拒绝启动 Agent Run',
+            status: 'rejected', errorSummary: '任务单当前状态为 ' + before.ticket.status,
+            reason: '任务单未处于就绪状态，拒绝启动 Agent 执行',
           }, callerSessionId() ?? 'user')
         }
-        throw new Error('SuperAgent Ticket must be READY before Work starts an Agent Run')
+        throw new Error('任务单必须处于就绪状态后才能由工作任务启动 Agent 执行')
       }
       const contextualRun = await this.attachRunContextManifest({
         workId: input.workId, runId: created.run.runId, ticketSnapshot: before,
@@ -891,7 +913,7 @@ export class TestWorkbench extends TypertRemoteService {
             workId: input.workId, runId: current.runId,
             expectedWorkRevision: work.revision, expectedRevision: current.revision,
             status: 'rejected', errorSummary: String(error),
-            reason: 'SuperAgent 启动 Ticket 失败',
+            reason: 'SuperAgent 启动任务单失败',
           }, callerSessionId() ?? 'user')
         }
         throw error
@@ -906,11 +928,11 @@ export class TestWorkbench extends TypertRemoteService {
       if (!internalRegistry.has('superagent-execution')) throw new Error('SuperAgent execution adapter is unavailable')
       const run = await this.workService!.getRun(workId, runId)
       if (!run) throw new Error('Run not found: ' + runId)
-      if (run.executorType !== 'agent' || !run.ticketId) throw new Error('Run is not associated with a SuperAgent Ticket')
+      if (run.executorType !== 'agent' || !run.ticketId) throw new Error('该执行记录未关联 SuperAgent 任务单')
       const port = internalRegistry.require<SuperagentExecutionPort>('superagent-execution')
       await port.ready()
       const snapshot = port.ticketDetail(run.ticketId)
-      if (!snapshot) throw new Error('SuperAgent Ticket not found: ' + run.ticketId)
+      if (!snapshot) throw new Error('找不到 SuperAgent 任务单：' + run.ticketId)
       return await this.syncSuperagentRun(run, snapshot)
     } catch (error) { throw errorOf(error) }
   }
@@ -1150,6 +1172,54 @@ export class TestWorkbench extends TypertRemoteService {
   async getWorkArtifact(workId: string, artifactId: string): Promise<Artifact | null> {
     try { await this.ready(); return await this.workService!.getArtifact(workId, artifactId) } catch(error) { throw errorOf(error) }
   }
+  private uiDesignService(): UiDesignService {
+    if (!this.uiDesign) throw new Error('UI design service is unavailable')
+    return this.uiDesign
+  }
+  @Remote('recordUiImpact')
+  async recordUiImpact(request: RecordUiImpactRequest): Promise<UiImpactArtifactView> {
+    try { await this.ready(); return await this.uiDesignService().recordImpact(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
+  }
+  @Remote('listUiDesignVersions')
+  async listUiDesignVersions(workId: string): Promise<UiDesignVersionSummary[]> {
+    try { await this.ready(); return await this.uiDesignService().listVersions(workId) } catch(error) { throw errorOf(error) }
+  }
+  @Remote('listUiDesignDrafts')
+  async listUiDesignDrafts(request: ListUiDesignDraftsRequest): Promise<UiDesignDraft[]> {
+    try { await this.ready(); return await this.uiDesignService().listDrafts(request) } catch(error) { throw errorOf(error) }
+  }
+  @Remote('registerUiDesignVersion')
+  async registerUiDesignVersion(request: RegisterUiDesignVersionRequest): Promise<UiRegisterResult> {
+    try { await this.ready(); return await this.uiDesignService().registerVersion(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
+  }
+  @Remote('getUiDesignVersion')
+  async getUiDesignVersion(workId: string, designId: string, version: number): Promise<UiDesignVersionView> {
+    try { await this.ready(); return await this.uiDesignService().getVersion(workId, designId, version) } catch(error) { throw errorOf(error) }
+  }
+  @Remote('readUiDesignFile')
+  async readUiDesignFile(request: ReadUiDesignFileRequest): Promise<ReadUiDesignFileResult> {
+    try { await this.ready(); return await this.uiDesignService().readFile(request) } catch(error) { throw errorOf(error) }
+  }
+  @Remote('generateUiHandoff')
+  async generateUiHandoff(request: GenerateUiHandoffRequest): Promise<UiHandoffResult> {
+    try { await this.ready(); return await this.uiDesignService().generateHandoff(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
+  }
+  @Remote('getUiDesignCapabilities')
+  async getUiDesignCapabilities(): Promise<UiDesignCapabilities> {
+    try { await this.ready(); return await this.uiDesignService().capabilities() } catch(error) { throw errorOf(error) }
+  }
+  @Remote('listProjectUiDesignAssets')
+  async listProjectUiDesignAssets(projectId: string): Promise<UiDesignAssetSummary[]> {
+    try { await this.ready(); return await this.uiDesignService().listProjectAssets(projectId, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
+  }
+  @Remote('recordUiQa')
+  async recordUiQa(request: RecordUiQaRequest): Promise<UiQaReportView> {
+    try { await this.ready(); return await this.uiDesignService().recordQa(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
+  }
+  @Remote('createUiVisualEdit')
+  async createUiVisualEdit(request: CreateUiVisualEditRequest): Promise<UiVisualEditView> {
+    try { await this.ready(); return await this.uiDesignService().createVisualEdit(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
+  }
   @Remote('createWorkArtifact')
   async createWorkArtifact(request: ArtifactCreateRequest): Promise<Artifact> {
     try { await this.ready(); return await this.workService!.createArtifact(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
@@ -1199,6 +1269,7 @@ export class TestWorkbench extends TypertRemoteService {
       if (request.targetType === 'requirement' && artifact.type !== 'document') throw new Error('Requirement promotion requires a document Artifact')
       if (request.targetType === 'proposal' && artifact.type !== 'analysis') throw new Error('Proposal promotion requires an analysis Artifact')
       if (request.targetType === 'defect' && artifact.type !== 'test_report') throw new Error('Defect promotion requires a test_report Artifact')
+      if (request.targetType === 'ui_baseline' && artifact.type !== 'code_change') throw new Error('UI baseline promotion requires a code_change Artifact')
       const version = artifact.versions.find(item => item.version === request.artifactVersion)
       if (!version) throw new Error('Artifact version not found: ' + request.artifactVersion)
       const workspace = await this.workspace(new AbortController().signal)
@@ -1244,7 +1315,7 @@ export class TestWorkbench extends TypertRemoteService {
           const row = JSON.parse(result.rowJson ?? '{}') as Record<string, unknown>
           targetAssetId = String(row.proposal_id ?? row.id ?? '')
           targetRevision = Number(row.revision ?? 1)
-        } else {
+        } else if (request.targetType === 'defect') {
           const result = await this.ledgerWrite('create-defect', request.projectId, {
             ...request.payload, evidence: [...(request.payload.evidence ?? []), sourceRef],
             idempotencyKey: request.idempotencyKey,
@@ -1253,6 +1324,20 @@ export class TestWorkbench extends TypertRemoteService {
           const row = JSON.parse(result.rowJson ?? '{}') as Record<string, unknown>
           targetAssetId = String(row.defect_id ?? row.id ?? '')
           targetRevision = Number(row.revision ?? 1)
+        } else {
+          const result = await this.payload<{ ok: boolean; error?: { code?: string; message?: string }; indexPath?: string; revision?: number }>('ui-design-index', request.projectId, {
+            ...request.payload,
+            workId: request.workId,
+            artifactId: request.artifactId,
+            artifactVersion: request.artifactVersion,
+            artifactRevision: request.expectedArtifactRevision,
+            decisionId: promotion.decisionId,
+            sourceRef,
+          })
+          if (!result.ok) throw new Error(result.error?.message ?? 'UI baseline index promotion failed')
+          if (!result.indexPath || !result.revision) throw new Error('UI baseline index promotion returned an incomplete result')
+          targetAssetId = 'ui-design:' + result.indexPath
+          targetRevision = result.revision
         }
         if (!targetAssetId || !Number.isFinite(targetRevision) || targetRevision <= 0) throw new Error('Project asset service returned an incomplete target identity')
       } catch(error) { externalError = error }

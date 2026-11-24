@@ -215,7 +215,7 @@ export async function ensureTaskBranch(cwd: string, ticketId: string, input: Git
   const branch = taskBranch(ticketId)
   if (status.branch === branch) return status
   if (status.branch.startsWith('sa/') && status.branch !== branch) {
-    throw new Error(`当前在另一条任务分支 ${status.branch}，请先切回基线分支再开始本 Ticket`)
+    throw new Error(`当前在另一条任务分支 ${status.branch}，请先切回基线分支再开始本任务单`)
   }
   if (status.dirty) throw new Error('工作区有未提交改动，不能切换分支；请先提交或清理当前改动')
   if (await refExists(repo, `refs/heads/${branch}`)) {

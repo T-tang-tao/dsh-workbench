@@ -229,4 +229,4 @@ describe('阶段步骤归集与验收决策（F19）', () => {
     const decided = await service.decideTicket('SA-ATTR', 'PASS', 'dogfood 演练')
     expect(decided.stage).toBe('delivery')
   })
-})
+})

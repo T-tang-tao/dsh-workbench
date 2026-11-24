@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Bot, Gauge, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
 import type { AssetSummary, CockpitProjectRow, CockpitSummary, CockpitTodo, TaskView } from '../../shared/api.js'
 import type { SectionId } from '../navigation.js'
-import { Badge, Empty, Hint, Loading, Metric, Priority, Status, statusTone, type ModuleProps, type Tone } from '../ui.js'
+import { Badge, Empty, Hint, Loading, Metric, Priority, Status, formatTime, statusTone, type ModuleProps, type Tone } from '../ui.js'
 import { pendingTodos, TICKET_TODO_SOURCE } from './collab.js'
 
 /** 运行中的任务状态。 */
@@ -212,12 +212,12 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
         <section className="twb-card" aria-label="等我决定">
           <div className="twb-section-head">
             <div><h2><TriangleAlert size={18} />等我决定 ({mine.length})</h2></div>
-            <div className="twb-flags"><span className="twb-muted">数据更新 {cockpit.generatedAt}</span><button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button></div>
+            <div className="twb-flags"><span className="twb-muted">数据更新 {formatTime(cockpit.generatedAt)}</span><button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button></div>
           </div>
           {role === 'delivery' && !ticketTodos.length
             ? <Empty title="交付角色没有独立待办来源" action={<button onClick={() => navigate('projects')}>看项目总览的风险</button>}><p>上线前要看的未关闭缺陷与高风险未覆盖在「项目总览」的风险列；代码变更在「交付」域。</p></Empty>
             : !mine.length
-              ? <Empty title={role === 'all' ? '目前没有待处理事项' : `没有属于「${ROLE_LABELS[role]}」的待处理事项`}><p>当前没有需要处理的 Issues、缺陷、方案或待评审用例。</p></Empty>
+              ? <Empty title={role === 'all' ? '目前没有待处理事项' : `没有属于「${ROLE_LABELS[role]}」的待处理事项`}><p>当前没有需要处理的问题、缺陷、方案或待评审用例。</p></Empty>
               : <>
                 <ul className="twb-action-list">{waiting.map(todo => <li key={`${todo.projectId}:${todo.id}`}>
                   <div className="twb-action-main">
@@ -261,10 +261,13 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
 export function ProjectOverview({ store, state, navigate }: ModuleProps) {
   const [query, setQuery] = useState('')
   useEffect(() => { if (!store.getSnapshot().cockpit) void store.loadCockpit() }, [store])
+  // 运行中任务是独立接口：项目总览同样要主动读一次，否则指标长期停在「未读取」。
+  useEffect(() => { if (!store.getSnapshot().tasks) void store.loadTasks() }, [store])
   const cockpit = state.cockpit
   const summary = cockpit?.summary
   const projects = cockpit?.projects || []
   const loading = state.loading.includes('cockpit')
+  const tasksLoading = state.loading.includes('tasks')
   const running = state.tasks ? state.tasks.filter(task => ACTIVE.has(task.status)).length : null
   const accessible = (projectId: string): boolean => !!state.workspace?.projects.some(project => project.id === projectId)
   const filtered = useMemo(() => {
@@ -288,7 +291,7 @@ export function ProjectOverview({ store, state, navigate }: ModuleProps) {
     {/* 页头已经有「项目总览」标题与说明，这里只保留数据时间与动作，避免重复标题。 */}
     <section className="twb-project-overview" aria-label="项目总览">
       <div className="twb-section-head">
-        <span className="twb-muted">数据更新 {cockpit.generatedAt}</span>
+        <span className="twb-muted">数据更新 {formatTime(cockpit.generatedAt)}</span>
         <div className="twb-flags">
           <button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button>
           <button onClick={() => navigate('cockpit')}>回我的工作</button>
@@ -297,7 +300,7 @@ export function ProjectOverview({ store, state, navigate }: ModuleProps) {
       <section className="twb-overview" aria-label="全局指标">
         <Metric label="项目总数" value={summary?.projects ?? projects.length} note="当前可访问项目" tone="blue" />
         <Metric label="待处理事项" value={summary?.pending === null || summary?.pending === undefined ? <Unknown /> : summary.pending} note={summary?.pending === null || summary?.pending === undefined ? '未读取' : '全部项目合计'} tone={metricTone(summary?.pending, 'amber')} />
-        <Metric label="运行中任务" value={running === null ? <Unknown /> : running} note={running === null ? '未读取' : 'Agent 任务运行中'} tone={metricTone(running, 'blue')} />
+        <Metric label="运行中任务" value={running === null ? (tasksLoading ? '读取中…' : <Unknown title="执行记录服务未返回任务数；可到「运行中心」重试" />) : running} note={running === null ? (tasksLoading ? '正在读取任务' : '任务数暂不可用') : 'Agent 任务运行中'} tone={metricTone(running, 'blue')} />
       </section>
     </section>
 

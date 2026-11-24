@@ -68,7 +68,7 @@ export class SessionMonitor {
     await this.deps.report({
       ticketId: ticket.ticketId,
       state: 'blocked',
-      summary: 'Worker 本轮已结束，但没有调用 dsh_superagent_report；Ticket 保持未完成。',
+      summary: '执行 Agent 本轮已结束，但没有调用 dsh_superagent_report；任务单保持未完成。',
       evidence: [],
       deliverables: [],
       unresolved: ['缺少结构化汇报与验收证据'],

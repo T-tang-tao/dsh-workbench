@@ -1,7 +1,7 @@
 /** REQ-003/005 看板投影组件：只读，不新增请求。 */
 import React, { useEffect, useRef, useState } from 'react'
 import type { TaskWorkflow, TicketDetailView } from '../shared/api.ts'
-import { PLAN_ROLE_LABEL, REVIEW_RESULT_LABEL } from './labels.ts'
+import { PLAN_ROLE_LABEL, REVIEW_RESULT_LABEL, duration } from './labels.ts'
 import { acceptanceCount, coverageText, deliveryCardsOf, narrativeOf, throttleStatusText } from './collab.ts'
 
 export function NarrativeBar({ task, onOpenPlan, onOpenSession, onOpenDelivery, now: nowProp, throttleState }: {
@@ -25,7 +25,7 @@ export function NarrativeBar({ task, onOpenPlan, onOpenSession, onOpenDelivery, 
   const doing = view.doing.actor ?? '主控'
   const last = view.doing.lastEvent ? ` · ${view.doing.lastEvent}` : ''
   const text = `${doing}${last}`
-  const elapsed = view.doing.elapsedMs !== undefined ? `${Math.floor(view.doing.elapsedMs / 1000)}s` : '—'
+  const elapsed = duration(view.doing.elapsedMs)
   const phrase = useRef({ text: '', changedAt: now - 1000 })
   const source = throttleState ?? phrase.current
   const throttled = throttleStatusText(source.text, text, now, source.changedAt)
@@ -46,10 +46,10 @@ export function NarrativeBar({ task, onOpenPlan, onOpenSession, onOpenDelivery, 
       <button className="sa-narrative-row" onClick={onOpenDelivery}>
         <span className="sa-narrative-label">已做</span>
         {view.done
-          ? <span>{view.done.stage} · 验收覆盖 {view.done.coverage}（Ticket 级） · {view.done.decision ? String(view.done.decision) : '暂无决策'}</span>
+          ? <span>{view.done.stage} · 验收覆盖 {view.done.coverage}（任务级） · {view.done.decision ? String(view.done.decision) : '暂无决策'}</span>
           : <span className="sa-muted">尚无已完成阶段</span>}
       </button>
-      <span className="sa-narrative-count">Ticket 级验收 {count.met}/{count.total}</span>
+      <span className="sa-narrative-count">任务级验收 {count.met}/{count.total}</span>
     </section>
   )
 }
@@ -69,7 +69,7 @@ export function DeliveryCards({ task, detail, defaultOpenAll }: { task: TaskWork
           <article key={card.stage} className={`sa-delivery-card ${expanded ? 'expanded' : ''}`}>
             <button className="sa-delivery-head" onClick={() => setOpen(current => ({ ...current, [card.stage]: !expanded }))} aria-expanded={expanded}>
               <strong>{card.stage}</strong>
-              <span>覆盖 {coverageText(card.coverage)}（Ticket 级） · 达标 {card.coverage.met} / 未达标 {card.coverage.unmet} / 待定 {card.coverage.pending}</span>
+              <span>覆盖 {coverageText(card.coverage)}（任务级） · 达标 {card.coverage.met} / 未达标 {card.coverage.unmet} / 待定 {card.coverage.pending}</span>
               <span>{card.review ? REVIEW_RESULT_LABEL[card.review.result] ?? card.review.result : '无审核结论'}</span>
             </button>
             {expanded && (

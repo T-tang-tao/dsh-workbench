@@ -2412,8 +2412,17 @@
 
 /* ── SuperAgent 主栏看板 + 右栏对话（2026-11-23） ─────────────────────────
    看板是 conversation.view：主栏仍保持会话选中，右栏才有会话上下文；
-   看板激活时隐藏主栏的会话头与 composer，对话改由右栏「对话」tab 承载。 */
-.sa-board-view { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
+   看板激活时隐藏主栏的会话头与 composer，对话改由右栏「对话」tab 承载。
+
+   高度链：看板是固定高度的应用壳（页头固定，任务栏与主区各自滚动），
+   高度必须沿 flex 链一路传到 .sa-hub，不能只写 `height:100%`。
+   宿主的滚动容器 [data-conversation-scroll] 内部是 .viewArea，会话活跃时
+   宿主把它设成 `flex:1 0 auto; min-height:auto`（内容撑高），此时 `height:100%`
+   会解析成 auto：内层 .sa-main 拿不到高度、永远不出现滚动条，外层又被下面的
+   overflow 关掉，整块看板被裁掉——表现为「面板不能滚动」（2026-11-23 回归）。
+   因此这里把 .viewArea 收回 `flex:1 1 0; min-height:0`，让 .sa-board-view 作为
+   flex 项填满，而不是依赖百分比高度。 */
+.sa-board-view { display: flex; flex-direction: column; flex: 1 1 auto; width: 100%; height: auto; min-height: 0; }
 .sa-board-view > .sa-hub { flex: 1 1 auto; height: auto; min-height: 0; }
 .sa-board-view-empty { align-items: center; justify-content: center; }
 [data-slot="main.conversation"]:has([data-sa-board-view]) header:has([data-slot="conversation.header"]),
@@ -2422,7 +2431,25 @@
 [data-slot="main.conversation"]:has([data-sa-board-view]) [data-slot="conversation.session.header"],
 [data-slot="main.conversation"]:has([data-sa-board-view]) [data-composer-seat],
 [data-slot="main.conversation"]:has([data-sa-board-view]) [data-slot="conversation.composer"] { display: none; }
-[data-slot="main.conversation"]:has([data-sa-board-view]) [data-conversation-content] { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-[data-slot="main.conversation"]:has([data-sa-board-view]) [data-conversation-scroll] { overflow: hidden; }
+[data-slot="main.conversation"]:has([data-sa-board-view]) [data-conversation-content] { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+/* 看板自己管滚动：把宿主的滚动视口改成定高容器，并让 viewArea 吃掉剩余高度。
+   `[data-slot]` 锚点是 display:contents，真正的 flex 项是它下面那层 div。
+   保留 overflow-y:auto 作为兜底：正常情况定高链让外层没有可滚内容，
+   宿主再次改结构、链断掉时也只是退回外层滚动，不会像 overflow:hidden 那样把内容裁死。 */
+[data-slot="main.conversation"]:has([data-sa-board-view]) [data-conversation-scroll] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+[data-slot="main.conversation"]:has([data-sa-board-view]) [data-conversation-scroll] > [data-slot="conversation.session"] > div {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+}
 .sa-chat-tab { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
 .sa-chat-tab > * { flex: 1 1 auto; min-width: 0; min-height: 0; }

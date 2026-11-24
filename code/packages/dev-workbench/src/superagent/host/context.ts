@@ -160,6 +160,9 @@ const KIND_SUBJECT: Record<string, string> = {
   automation: '自动化测试',
 }
 
+/** 历史票据把 `Error: ` 写进 blockedReason；下一步提示展示前统一去掉运行时前缀。 */
+function cleanFailure(value?: string): string { return (value || '').trim().replace(/(^|：)\s*Error:\s*/gi, '$1') }
+
 export function nextActionFor(
   ticket: TicketRecord,
   context: TaskContextView,
@@ -183,7 +186,7 @@ export function nextActionFor(
       }
     }
     if (pending > 0) return { kind: 'approve', label: `等待审批（${pending}）`, detail: flow }
-    return { kind: 'retry', label: `重试${stage}`, detail: ticket.blockedReason || flow }
+    return { kind: 'retry', label: `重试${stage}`, detail: cleanFailure(ticket.blockedReason) || flow }
   }
   if (ticket.status === 'REVIEW') {
     if (pending > 0) return { kind: 'approve', label: `等待审批（${pending}）`, detail: flow }

@@ -1,0 +1,275 @@
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { WorkRecord } from '../../src/work/model.ts'
+import { WorkService } from '../../src/work/service.ts'
+import type { WorkRepositoryPort } from '../../src/work/repository.ts'
+import { UiDesignService } from '../../src/ui-design/service.ts'
+import { PrototypeStore, UiDesignError } from '../../src/ui-design/store.ts'
+import { impactFromMetadata, impactToMetadata, uiDesignManifestSchema, uiSafeRelativePathSchema } from '../../src/ui-design/model.ts'
+import { artifactPromotionRequestSchema } from '../../src/work/model.ts'
+
+const projectId = 'project-alpha'
+const designId = 'UI-TEST001'
+const tempDirs: string[] = []
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
+})
+
+function workService(): WorkService {
+  const records = new Map<string, WorkRecord>()
+  const repository: WorkRepositoryPort = {
+    get: id => records.get(id),
+    all: () => [...records.values()],
+    findByCreationKeyHash: hash => [...records.values()].find(record => record.creationKeyHash === hash),
+    put: async record => { records.set(record.workId, structuredClone(record)) },
+    update: async (id, updater) => {
+      const current = records.get(id)
+      if (!current) throw new Error('missing row')
+      const next = updater(structuredClone(current))
+      records.set(id, structuredClone(next))
+      return next
+    },
+    delete: async id => { records.delete(id) },
+  }
+  return new WorkService(repository, () => '2026-11-23T00:00:00.000Z', async () => true, async () => [], async () => true)
+}
+
+function manifest(workId: string): string {
+  return `schemaVersion: 1
+designId: ${designId}
+workId: ${workId}
+projectId: ${projectId}
+version: 1
+entryRoute: /settings
+toolchain: react-18
+screens:
+  - screenId: SCR-SETTINGS
+    name: 设置页
+    route: /settings
+    purpose: 修改工作区偏好
+    reachableStates: [normal, empty, error]
+    mockScenarioRefs: [normal, empty]
+    viewports: [desktop]
+    stableNodeIds: [screen.settings.form]
+mockScenarios:
+  - scenarioId: normal
+    category: normal
+    dataSource: schema-derived
+    fixtureRefs: [mocks/scenarios/normal.json]
+  - scenarioId: empty
+    category: empty
+    dataSource: synthetic
+viewports: [desktop]
+evidence:
+  - screenId: SCR-SETTINGS
+    viewport: desktop
+    scenario: normal
+    path: evidence/settings-normal.png
+sourceRefs:
+  - sourceType: requirement
+    sourceId: DEV_WORKBENCH-REQ-020
+    sourceRevision: '1'
+`
+}
+
+describe('UI design schemas', () => {
+  it('rejects unsafe relative paths', () => {
+    expect(uiSafeRelativePathSchema.safeParse('../secret').success).toBe(false)
+    expect(uiSafeRelativePathSchema.safeParse('C:/secret').success).toBe(false)
+    expect(uiSafeRelativePathSchema.safeParse('/etc/passwd').success).toBe(false)
+    expect(uiSafeRelativePathSchema.safeParse('evidence/shot.png').success).toBe(true)
+  })
+
+  it('rejects duplicate screen IDs and node IDs', () => {
+    const base = {
+      schemaVersion: 1, designId, workId: '00000000-0000-4000-8000-000000000001', projectId, version: 1,
+      screens: [
+        { screenId: 'SCR-A', name: 'A', route: '/a', purpose: 'A', stableNodeIds: ['n1'] },
+        { screenId: 'SCR-A', name: 'B', route: '/b', purpose: 'B', stableNodeIds: ['n2'] },
+      ],
+    }
+    expect(uiDesignManifestSchema.safeParse(base).success).toBe(false)
+    const nodes = {
+      ...base,
+      screens: [
+        { screenId: 'SCR-A', name: 'A', route: '/a', purpose: 'A', stableNodeIds: ['n1'] },
+        { screenId: 'SCR-B', name: 'B', route: '/b', purpose: 'B', stableNodeIds: ['n1'] },
+      ],
+    }
+    expect(uiDesignManifestSchema.safeParse(nodes).success).toBe(false)
+  })
+
+  it('round-trips impact metadata without losing arrays', () => {
+    const record = {
+      level: 'major' as const, reason: 'New settings page', screenIds: ['SCR-A'],
+      missingContext: ['Q-01'], sourceRefs: [], recordedAt: '2026-11-23T00:00:00.000Z', recordedBy: 'agent:uiux',
+    }
+    const parsed = impactFromMetadata(impactToMetadata(record))
+    expect(parsed?.level).toBe('major')
+    expect(parsed?.screenIds).toEqual(['SCR-A'])
+    expect(parsed?.missingContext).toEqual(['Q-01'])
+  })
+
+  it('accepts a ui_baseline promotion request with manifest checksum', () => {
+    const parsed = artifactPromotionRequestSchema.safeParse({
+      workId: '00000000-0000-4000-8000-000000000001',
+      artifactId: '00000000-0000-4000-8000-000000000002',
+      expectedWorkRevision: 3,
+      expectedArtifactRevision: 2,
+      artifactVersion: 1,
+      projectId: projectId,
+      targetType: 'ui_baseline',
+      idempotencyKey: 'ui-baseline-promotion-01',
+      rationale: 'Approved baseline',
+      payload: { designId, designVersion: 1, manifestChecksum: 'f'.repeat(64) },
+    })
+    expect(parsed.success).toBe(true)
+  })
+})
+
+describe('PrototypeStore', () => {
+  it('reads a manifest, computes a stable checksum and rejects traversal', async () => {
+    const projectRoot = await mkdtemp(join(tmpdir(), 'dsh-ui-store-'))
+    tempDirs.push(projectRoot)
+    const versionDir = join(projectRoot, '.dsh-workbench', 'ui-prototypes', designId, 'v1')
+    await mkdir(join(versionDir, 'evidence'), { recursive: true })
+    await writeFile(join(versionDir, 'manifest.yaml'), manifest('00000000-0000-4000-8000-000000000001'), 'utf8')
+    await writeFile(join(versionDir, 'evidence', 'settings-normal.png'), 'png-bytes', 'utf8')
+    const store = new PrototypeStore(async () => projectRoot)
+    const loaded = await store.readManifest(projectId, designId, 1)
+    expect(loaded.manifest.designId).toBe(designId)
+    expect(loaded.manifest.screens[0]?.screenId).toBe('SCR-SETTINGS')
+    const checksum = await store.checksumVersion(projectId, designId, 1)
+    expect(checksum).toMatch(/^[a-f0-9]{64}$/)
+    expect(await store.checksumVersion(projectId, designId, 1)).toBe(checksum)
+    await expect(store.resolveInside(versionDir, '../outside.txt')).rejects.toBeInstanceOf(UiDesignError)
+    await expect(store.resolveInside(versionDir, '/absolute.txt')).rejects.toBeInstanceOf(UiDesignError)
+  })
+})
+
+describe('UiDesignService', () => {
+  it('records impact, registers a prototype, blocks completion without a baseline and generates a handoff after acceptance', async () => {
+    const projectRoot = await mkdtemp(join(tmpdir(), 'dsh-ui-service-'))
+    tempDirs.push(projectRoot)
+    const work = workService()
+    const service = new UiDesignService({ workService: work, projectRoot: async () => projectRoot })
+    const created = await work.create({ idempotencyKey: 'ui-service-work-01', title: 'Settings design', goal: 'Design a settings page' })
+    const workId = created.work.workId
+    const linked = await work.linkProject({ workId, projectId, relationType: 'context', isPrimary: false, expectedWorkRevision: created.work.revision })
+
+    const impact = await service.recordImpact({ workId, expectedWorkRevision: linked.revision, level: 'major', reason: 'New settings page' })
+    expect(impact.impact.level).toBe('major')
+
+    const versionDir = join(projectRoot, '.dsh-workbench', 'ui-prototypes', designId, 'v1')
+    await mkdir(versionDir, { recursive: true })
+    await writeFile(join(versionDir, 'manifest.yaml'), manifest(workId), 'utf8')
+
+    const drafts = await service.listDrafts({ workId, projectId })
+    expect(drafts.map(item => `${item.designId}@${item.version}`)).toContain(`${designId}@1`)
+
+    const current = await work.get(workId)
+    const registered = await service.registerVersion({ workId, projectId, designId, version: 1, expectedWorkRevision: current!.revision })
+    expect(registered.designId).toBe(designId)
+    expect(registered.manifestChecksum).toMatch(/^[a-f0-9]{64}$/)
+
+    const versions = await service.listVersions(workId)
+    expect(versions.some(item => item.uiKind === 'prototype' && item.designVersion === 1)).toBe(true)
+
+    const visual = await service.createVisualEdit({
+      workId, projectId, designId, designVersion: 1,
+      target: { nodeId: 'screen.settings.form' },
+      instruction: '仅调整卡片高度，其他区域不改变',
+      scope: {
+        allowedNodeIds: ['screen.settings.form'], protectedNodeIds: ['screen.settings.save'],
+        allowTokenChanges: false, allowSharedComponentChanges: false, allowRouteChanges: false, allowMockChanges: false,
+      },
+      expectedOutcome: ['卡片更紧凑'],
+    })
+    expect(visual.status).toBe('proposed')
+    expect(visual.target.nodeId).toBe('screen.settings.form')
+
+    const gate = await work.getCompletionGate(workId)
+    expect(gate.blockers.some(item => item.code === 'ui-baseline-required')).toBe(true)
+
+    const artifact = await work.getArtifact(workId, registered.artifactId)
+    const afterArtifact = await work.get(workId)
+    const submitted = await work.submitArtifact({
+      workId, artifactId: artifact!.artifactId, expectedWorkRevision: afterArtifact!.revision,
+      expectedArtifactRevision: artifact!.revision, artifactVersion: artifact!.latestVersion,
+      idempotencyKey: 'ui-service-submit-01', rationale: 'Ready for review',
+    })
+    const afterSubmit = await work.get(workId)
+    const reviewing = await work.getArtifact(workId, artifact!.artifactId)
+    await work.startArtifactReview({
+      workId, decisionId: submitted.decisionId, expectedWorkRevision: afterSubmit!.revision,
+      expectedArtifactRevision: reviewing!.revision, idempotencyKey: 'ui-service-review-01',
+    })
+    const afterStart = await work.get(workId)
+    const decidedArtifact = await work.getArtifact(workId, artifact!.artifactId)
+    await work.decideArtifact({
+      workId, decisionId: submitted.decisionId, expectedWorkRevision: afterStart!.revision,
+      expectedArtifactRevision: decidedArtifact!.revision, decision: 'approved',
+      reason: 'Approved baseline', idempotencyKey: 'ui-service-approve-01',
+    })
+
+    const acceptedGate = await work.getCompletionGate(workId)
+    expect(acceptedGate.blockers.some(item => item.code === 'ui-baseline-required')).toBe(false)
+
+    const v2Dir = join(projectRoot, '.dsh-workbench', 'ui-prototypes', designId, 'v2')
+    await mkdir(v2Dir, { recursive: true })
+    await writeFile(join(v2Dir, 'manifest.yaml'), manifest(workId).replace('version: 1', 'version: 2'), 'utf8')
+    const beforeV2 = await work.get(workId)
+    const registeredV2 = await service.registerVersion({ workId, projectId, designId, version: 2, expectedWorkRevision: beforeV2!.revision })
+    expect(registeredV2.artifactId).not.toBe(registered.artifactId)
+    expect(registeredV2.status).toBe('generated')
+    expect((await service.listVersions(workId)).some(item => item.designVersion === 2)).toBe(true)
+    const v2Detail = await service.getVersion(workId, designId, 2)
+    expect(v2Detail.summary.designVersion).toBe(2)
+    expect(v2Detail.manifest?.screens[0]?.screenId).toBe('SCR-SETTINGS')
+    const v2Visual = await service.createVisualEdit({
+      workId, projectId, designId, designVersion: 2,
+      target: { nodeId: 'screen.settings.form' },
+      instruction: 'v2 上仅调整表单间距',
+      scope: {
+        allowedNodeIds: ['screen.settings.form'], protectedNodeIds: [],
+        allowTokenChanges: false, allowSharedComponentChanges: false, allowRouteChanges: false, allowMockChanges: false,
+      },
+      expectedOutcome: ['表单更紧凑'],
+    })
+    expect(v2Visual.designVersion).toBe(2)
+    expect(v2Visual.artifactId).not.toBe(visual.artifactId)
+
+    const projectAssets = await service.listProjectAssets(projectId)
+    expect(projectAssets.some(item => item.designId === designId && item.designVersion === 1 && item.workId === workId)).toBe(true)
+
+    const blockedQa = await service.recordQa({
+      workId, projectId, designId, summary: '浏览器不可用，未执行实测', browser: 'unavailable',
+      findings: [], evidence: [],
+    })
+    expect(blockedQa.result).toBe('blocked')
+    const failedQa = await service.recordQa({
+      workId, projectId, designId, summary: '实测发现按钮高度与基线不一致', browser: 'used',
+      findings: [{ classification: 'implementation-regression', severity: 'major', note: '按钮高度偏差 8px' }],
+      evidence: [{ kind: 'note', note: '截图见 QA 记录' }],
+    })
+    expect(failedQa.result).toBe('fail')
+    expect(failedQa.artifactVersion).toBe(2)
+    const assetsAfterQa = await service.listProjectAssets(projectId)
+    const acceptedAsset = assetsAfterQa.find(item => item.designId === designId)
+    expect(acceptedAsset?.qaResult).toBe('fail')
+    expect(acceptedAsset?.promoted).toBe(false)
+
+    const handoff = await service.generateHandoff({ workId, projectId, designId })
+    expect(handoff.stale).toBe('unverified')
+    expect(handoff.path).toBe('handoff.md')
+
+    const detail = await service.getVersion(workId, designId, 1)
+    expect(detail.manifest?.screens[0]?.screenId).toBe('SCR-SETTINGS')
+    expect(detail.files).toContain('manifest.yaml')
+    const file = await service.readFile({ workId, projectId, designId, version: 1, path: 'manifest.yaml', encoding: 'utf8' })
+    expect(file.content).toContain(designId)
+  })
+})

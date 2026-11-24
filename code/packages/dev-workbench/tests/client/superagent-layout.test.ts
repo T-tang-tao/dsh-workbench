@@ -53,4 +53,31 @@ describe('SuperAgent center board + right chat layout', () => {
     expect(css).toContain('.sa-board-view')
     expect(css).toContain('.sa-chat-tab')
   })
+
+  it('gives the board a definite height chain inside the host conversation scrollport', () => {
+    // 宿主在会话活跃时把 .viewArea 设成 flex:1 0 auto / min-height:auto（内容撑高），
+    // 此时 height:100% 解析成 auto，内层 .sa-main 拿不到高度、外层滚动又被关掉，
+    // 整块看板滚不动（2026-11-23 会话视图改造回归）。看板必须用 flex 定高链，
+    // 且外层滚动视口保留兜底，不能写死 overflow:hidden。
+    const scrollport = '[data-slot="main.conversation"]:has([data-sa-board-view]) [data-conversation-scroll]'
+    const viewArea = `${scrollport} > [data-slot="conversation.session"] > div`
+    expect(css).toContain(`${scrollport} {`)
+    expect(css).toContain(`${viewArea} {`)
+    const block = (selector: string): string => {
+      const start = css.indexOf(`${selector} {`)
+      expect(start).toBeGreaterThanOrEqual(0)
+      return css.slice(start, css.indexOf('}', start))
+    }
+    expect(block(scrollport)).toContain('overflow-y: auto')
+    expect(block(scrollport)).not.toContain('overflow: hidden')
+    expect(block(viewArea)).toContain('flex: 1 1 0')
+    expect(block(viewArea)).toContain('min-height: 0')
+    const board = block('.sa-board-view')
+    expect(board).toContain('flex: 1 1 auto')
+    expect(board).toContain('height: auto')
+    expect(board).toContain('min-height: 0')
+    // 内部滚动容器保留：主区与任务栏各自滚动。
+    expect(css).toMatch(/\.sa-main \{[^}]*overflow-y: auto/)
+    expect(css).toMatch(/\.sa-tasklist \{[^}]*overflow-y: auto/)
+  })
 })

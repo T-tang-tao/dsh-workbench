@@ -227,7 +227,7 @@ export function buildContextManifest(input: ContextManifestBuildInput): ContextM
       ...item('ticket_context', ticketSnapshot.ticket.ticketId,
         `superagent://tickets/${ticketSnapshot.ticket.ticketId}`,
         String(ticketSnapshot.ticket.revision), ticketSnapshot.ticket,
-        'SuperAgent Ticket bound to this Work Run', {
+        'SuperAgent 任务单（绑定此工作任务执行）', {
           status: ticketSnapshot.ticket.status,
           activeAssignmentId: ticketSnapshot.ticket.activeAssignmentId ?? '',
         }),

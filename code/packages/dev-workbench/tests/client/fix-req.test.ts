@@ -89,6 +89,11 @@ describe('需求录入表单（模块可选）', () => {
     onClose: () => {},
     initial: { mode: 'create', intent },
   }))
+  it('意图不足最少字数时禁用提交并说明还差多少', () => {
+    const text = renderForm('修 Bug')
+    expect(text).toContain('还差 5 字')
+    expect(text).toMatch(/<button[^>]*disabled[^>]*title="一句话意图至少 10 个字，当前 5 个"/)
+  })
   it('未选模块也能提交，只剩一句话意图是必填', () => {
     const text = renderForm('希望按模块统计评审通过率')
     expect(text).toContain('目标模块（可选，留空由 Agent 判断归属）')
@@ -109,6 +114,9 @@ describe('产品文档显示名（FB-026 相邻：缺 H1 的文档不再全部�
   it('有真实标题时原样显示', () => {
     expect(documentDisplayTitle('需求管理与评审', 'docs/功能模块/需求管理/产品文档.md')).toBe('需求管理与评审')
     expect(documentDisplayTitle('', 'docs/功能模块/需求管理/产品文档.md')).toBe('产品文档（需求管理）')
+    // 模块 README 是需求正文；只显示模块名会与产品文档混淆。
+    expect(documentDisplayTitle('项目管理', 'docs/功能模块/项目管理/README.md')).toBe('项目管理 · 需求正文')
+    expect(documentDisplayTitle('功能模块资产索引', 'docs/功能模块/README.md')).toBe('功能模块资产索引')
   })
 })
 
@@ -117,21 +125,21 @@ describe('Issues 页（FB-059 / FB-060 / FB-069）', () => {
     const text = renderToStaticMarkup(React.createElement(Feedback, {
       store: fakeStore(blankFilter), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1' })], modules: [moduleRow({ id: 'auth', requirements: 1 })] }), navigate: () => {}, onAgent: () => {},
     } as unknown as ModuleProps))
-    expect(text).toContain('aria-label="选择 Issue FB-1 的新状态"')
+    expect(text).toContain('aria-label="选择问题 FB-1 的新状态"')
     expect(text).not.toContain('保存状态')
-    expect(text).not.toContain('取消 Issue FB-1 状态修改')
+    expect(text).not.toContain('取消问题 FB-1 状态修改')
   })
   it('空态分「尚无问题」与「筛选无匹配」两种，只有前者给新建入口', () => {
     const empty = renderToStaticMarkup(React.createElement(Feedback, {
       store: fakeStore(blankFilter), state: fakeState({ feedback: [], modules: [] }), navigate: () => {}, onAgent: () => {},
     } as unknown as ModuleProps))
     expect(empty).toContain('尚无问题')
-    expect(empty).toContain('记录第一条 Issue')
+    expect(empty).toContain('记录第一条问题')
     const noMatch = renderToStaticMarkup(React.createElement(Feedback, {
       store: fakeStore({ ...blankFilter, query: 'zzz' }), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1' })], modules: [] }), navigate: () => {}, onAgent: () => {},
     } as unknown as ModuleProps))
-    expect(noMatch).toContain('当前筛选没有匹配 Issue')
-    expect(noMatch).not.toContain('记录第一条 Issue')
+    expect(noMatch).toContain('当前筛选没有匹配问题')
+    expect(noMatch).not.toContain('记录第一条问题')
   })
   it('Issue 未分组时交给需求 Agent 仍不猜目标模块', () => {
     const source = readFileSync(new URL('../../src/client/modules/Feedback.tsx', import.meta.url), 'utf8')
@@ -226,5 +234,21 @@ describe('项目资料页（FB-062）', () => {
     expect(source).not.toContain('!visible.length ? <Empty')
     expect(source).toContain('colSpan={6}')
     expect(source).toContain('还没有项目资料')
+  })
+})
+
+describe('等级筛选本地化', () => {
+  it('需求风险筛选显示中文等级，值仍是台账枚举', () => {
+    const html = renderRequirements([requirementRow({ id: 'REQ-1', risk: 'high' }), requirementRow({ id: 'REQ-2', risk: 'medium' })], [])
+    expect(html).toContain('<option value="high">高</option>')
+    expect(html).toContain('<option value="medium">中</option>')
+    expect(html).not.toContain('>high<')
+  })
+  it('问题严重程度筛选显示中文等级', () => {
+    const html = renderToStaticMarkup(React.createElement(Feedback, {
+      store: fakeStore(blankFilter), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1', severity: 'high' })], modules: [] }), navigate: () => {}, onAgent: () => {},
+    } as unknown as ModuleProps))
+    expect(html).toContain('<option value="high">高</option>')
+    expect(html).not.toContain('>high<')
   })
 })

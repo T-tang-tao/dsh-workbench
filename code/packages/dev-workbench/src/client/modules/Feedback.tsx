@@ -5,7 +5,7 @@ import { errorText, value } from '../api.js'
 import { requirementTask } from '../requirementTasks.js'
 import { matchesModule } from '../projections.js'
 import { ModuleSelect } from './ModuleSelect.js'
-import { Badge, Empty, Field, Filters, Loading, Pagination, Priority, Source, dialogKeys, distinct, useAnchorReveal, useDialogFocus, type ModuleProps } from '../ui.js'
+import { Badge, Empty, Field, Filters, Loading, Pagination, Priority, SEVERITY_LABELS, Source, dialogKeys, distinct, useAnchorReveal, useDialogFocus, type ModuleProps } from '../ui.js'
 
 const STATUS_OPTIONS = [
   { value: 'open', label: '待处理' },
@@ -53,9 +53,9 @@ export function Feedback({ store, state, onAgent }: ModuleProps) {
       <div className="twb-inline-actions"><button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录问题</button></div>
     </div>
     <GitHubIssues projectId={state.filters.projectId} store={store} />
-    <Filters filter={filter} onChange={patch => store.setViewFilter('feedback', patch)} modules={modules.map(row => row.id)} priorities={distinct(items.map(item => item.severity))} statuses={STATUS_OPTIONS.map(item => ({ value: item.value, label: item.label }))} />
-    {/* 空态分两种：真没有 Issue 才给「记录第一条 Issue」；筛选后为空给出清空筛选的动作，与提示文案一致。 */}
-    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配 Issue' : '尚无问题'} action={items.length ? <button onClick={() => store.setViewFilter('feedback', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录第一条 Issue</button>}><p>{items.length ? '清空筛选条件查看全部 Issue。' : '记录问题、痛点或改进建议。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <FeedbackItem key={item.id} item={item} modules={state.assets?.modules || []} onAgent={onAgent} onUpdateStatus={(status, linkedRequirementId) => store.updateFeedbackStatus(item.id, status, linkedRequirementId)} onNotify={text => store.notify(text)} />)}</div>}
+    <Filters filter={filter} onChange={patch => store.setViewFilter('feedback', patch)} modules={modules.map(row => row.id)} priorities={distinct(items.map(item => item.severity)).map(value => ({ value, label: SEVERITY_LABELS[value.trim().toLowerCase()] || value }))} statuses={STATUS_OPTIONS.map(item => ({ value: item.value, label: item.label }))} />
+    {/* 空态分两种：真没有问题才给「记录第一条问题」；筛选后为空给出清空筛选的动作，与提示文案一致。 */}
+    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配问题' : '尚无问题'} action={items.length ? <button onClick={() => store.setViewFilter('feedback', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录第一条问题</button>}><p>{items.length ? '清空筛选条件查看全部问题。' : '记录问题、痛点或改进建议。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <FeedbackItem key={item.id} item={item} modules={state.assets?.modules || []} onAgent={onAgent} onUpdateStatus={(status, linkedRequirementId) => store.updateFeedbackStatus(item.id, status, linkedRequirementId)} onNotify={text => store.notify(text)} />)}</div>}
     {!!filtered.length && <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />}
     {formOpen && <FeedbackForm modules={modules} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createFeedback(draft); if (saved) setFormOpen(false) }} />}
   </section>
@@ -163,27 +163,27 @@ function FeedbackItem({ item, modules, onAgent, onUpdateStatus, onNotify }: { it
   const [linked, setLinked] = useState(item.linkedRequirementId || '')
   const pending = pendingStatus && pendingStatus !== status ? pendingStatus : ''
   const missingRequirement = pending === 'converted' && !linked.trim()
-  const update = async (next: string) => { if (updating) return; setUpdating(true); try { const saved = await onUpdateStatus(next, next === 'converted' ? linked.trim() : undefined); if (saved) { setPendingStatus(''); onNotify(`Issue ${item.id} 状态已改为「${statusLabel(next)}」。`) } } finally { setUpdating(false) } }
+  const update = async (next: string) => { if (updating) return; setUpdating(true); try { const saved = await onUpdateStatus(next, next === 'converted' ? linked.trim() : undefined); if (saved) { setPendingStatus(''); onNotify(`问题 ${item.id} 状态已改为「${statusLabel(next)}」。`) } } finally { setUpdating(false) } }
   return <details className="twb-object" data-anchor-id={item.id} tabIndex={-1}><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}{item.created ? ` · ${item.created}` : ''}</small></div>
     <div className="twb-flags"><Priority value={item.severity} fallback="未标严重度" /><Badge tone={converted ? 'blue' : status === 'closed' ? 'gray' : 'red'}>{statusLabel(item.status)}</Badge></div>
   </summary>
     <div className="twb-object-body">
-      <p className="twb-preserve">{item.description || '未填写 Issue 描述。'}</p><details className="twb-identity"><summary>Issue 信息</summary><code>{item.id}</code></details>
+      <p className="twb-preserve">{item.description || '未填写问题描述。'}</p><details className="twb-identity"><summary>问题信息</summary><code>{item.id}</code></details>
       <Source value={item.source} />
       {item.linkedRequirementId && <p className="twb-tone-blue">已转需求：<code>{item.linkedRequirementId}</code></p>}
       <div className="twb-object-actions">
-        <select aria-label={`选择 Issue ${item.id} 的新状态`} disabled={updating} value={pending || status} onChange={event => setPendingStatus(event.target.value)}>{STATUS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{pending === 'converted' && <input aria-label={`Issue ${item.id} 关联需求编号`} aria-invalid={missingRequirement || undefined} value={linked} placeholder="关联需求编号，例如 DEMO_SHOP-ORDERS-001" onChange={event => setLinked(event.target.value)} />}{pending && <><button className="twb-primary" disabled={updating || missingRequirement} aria-label={`保存 Issue ${item.id} 状态`} onClick={() => { void update(pending) }}>保存状态</button><button disabled={updating} aria-label={`取消 Issue ${item.id} 状态修改`} onClick={() => setPendingStatus('')}>取消</button></>}{missingRequirement && <span className="twb-tone-amber" role="alert">标记「已转需求」前请填写关联需求编号。</span>}{updating && <span role="status">正在保存…</span>}
+        <select aria-label={`选择问题 ${item.id} 的新状态`} disabled={updating} value={pending || status} onChange={event => setPendingStatus(event.target.value)}>{STATUS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{pending === 'converted' && <input aria-label={`问题 ${item.id} 关联需求编号`} aria-invalid={missingRequirement || undefined} value={linked} placeholder="关联需求编号，例如 DEMO_SHOP-ORDERS-001" onChange={event => setLinked(event.target.value)} />}{pending && <><button className="twb-primary" disabled={updating || missingRequirement} aria-label={`保存问题 ${item.id} 状态`} onClick={() => { void update(pending) }}>保存状态</button><button disabled={updating} aria-label={`取消问题 ${item.id} 状态修改`} onClick={() => setPendingStatus('')}>取消</button></>}{missingRequirement && <span className="twb-tone-amber" role="alert">标记「已转需求」前请填写关联需求编号。</span>}{updating && <span role="status">正在保存…</span>}
         {canConvert && <button className="twb-primary" onClick={() => onAgent(requirementTask({
           mode: 'create',
-          // 未分组 Issue 不猜模块：交给需求 Agent 时明确「模块未指定，先读模块索引并与用户确认归属」。
+          // 未分组问题不猜模块：交给需求 Agent 时明确「模块未指定，先读模块索引并与用户确认归属」。
           moduleId: item.module || '',
           intent: item.description || item.title,
           risk: item.severity,
-          source: `Issue ${item.id}: ${item.title}`,
+          source: `问题 ${item.id}: ${item.title}`,
           moduleOptions: modules.map(row => row.id),
           feedbackId: item.id,
           handoffMode: 'task',
-          title: item.title || `Issue ${item.id} 转需求`,
+          title: item.title || `问题 ${item.id} 转需求`,
         }))}><Bot size={15} />交给主控转需求</button>}
       </div>
     </div>
@@ -206,17 +206,17 @@ function FeedbackForm({ modules, onClose, onSubmit }: { modules: readonly Module
   const showTitleError = attempted && titleTooShort
   const showDescriptionError = attempted && descriptionTooShort
   const submit = async () => { setAttempted(true); if (!ready || busy) return; setBusy(true); try { await onSubmit({ title: title.trim(), description: description.trim(), module: moduleId || undefined, severity, source: source.trim() || undefined }) } finally { setBusy(false) } }
-  return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><div ref={element} tabIndex={-1} className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label="记录 Issue" onKeyDown={dialogKeys(element, onClose)}>
-    <div className="twb-project-heading"><div><h2><MessageSquarePlus size={18} />记录 Issue</h2><p>标题和描述为必填项。</p></div><button aria-label="关闭 Issue 录入" onClick={onClose}><X size={17} /></button></div>
+  return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><div ref={element} tabIndex={-1} className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label="记录问题" onKeyDown={dialogKeys(element, onClose)}>
+    <div className="twb-project-heading"><div><h2><MessageSquarePlus size={18} />记录问题</h2><p>标题和描述为必填项。</p></div><button aria-label="关闭问题录入" onClick={onClose}><X size={17} /></button></div>
     <div className="twb-req-fields">
-      <Field title="标题（必填，至少 4 字）"><input autoFocus aria-label="Issue 标题" aria-invalid={showTitleError || undefined} aria-describedby={showTitleError ? 'feedback-title-error' : undefined} value={title} placeholder="一句话说清哪里不好做" onChange={event => setTitle(event.target.value)} />{showTitleError && <p className="twb-tone-amber" role="alert" id="feedback-title-error">标题至少 4 个字，当前 {title.trim().length} 个字。</p>}</Field>
-      <Field title="描述（必填，至少 10 字）"><textarea aria-label="Issue 描述" aria-invalid={showDescriptionError || undefined} aria-describedby={showDescriptionError ? 'feedback-description-error' : undefined} rows={5} value={description} placeholder="遇到什么问题、期望怎样、复现步骤" onChange={event => setDescription(event.target.value)} />{showDescriptionError && <p className="twb-tone-amber" role="alert" id="feedback-description-error">描述至少 10 个字，当前 {description.trim().length} 个字。</p>}</Field>
+      <Field title="标题（必填，至少 4 字）"><input autoFocus aria-label="问题标题" aria-invalid={showTitleError || undefined} aria-describedby={showTitleError ? 'feedback-title-error' : undefined} value={title} placeholder="一句话说清哪里不好做" onChange={event => setTitle(event.target.value)} />{showTitleError && <p className="twb-tone-amber" role="alert" id="feedback-title-error">标题至少 4 个字，当前 {title.trim().length} 个字。</p>}</Field>
+      <Field title="描述（必填，至少 10 字）"><textarea aria-label="问题描述" aria-invalid={showDescriptionError || undefined} aria-describedby={showDescriptionError ? 'feedback-description-error' : undefined} rows={5} value={description} placeholder="遇到什么问题、期望怎样、复现步骤" onChange={event => setDescription(event.target.value)} />{showDescriptionError && <p className="twb-tone-amber" role="alert" id="feedback-description-error">描述至少 10 个字，当前 {description.trim().length} 个字。</p>}</Field>
       <div className="twb-form-grid">
         <Field title="所属模块"><ModuleSelect modules={modules} value={moduleId} onChange={setModuleId} ariaLabel="所属模块" emptyLabel="未分组" /></Field>
         <Field title="严重程度"><select aria-label="严重程度" value={severity} onChange={event => setSeverity(event.target.value)}><option value="high">高</option><option value="medium">中</option><option value="low">低</option></select></Field>
       </div>
       <Field title="来源（可选）"><input aria-label="来源" value={source} placeholder="实测记录、页面路径、用户反馈时间" onChange={event => setSource(event.target.value)} /></Field>
     </div>
-    <div className="twb-project-actions"><button onClick={onClose}>取消</button><button className="twb-primary" disabled={busy} onClick={submit}>{busy ? '正在保存…' : '保存 Issue'}</button></div>
+    <div className="twb-project-actions"><button onClick={onClose}>取消</button><button className="twb-primary" disabled={busy} onClick={submit}>{busy ? '正在保存…' : '保存问题'}</button></div>
   </div></div>
 }

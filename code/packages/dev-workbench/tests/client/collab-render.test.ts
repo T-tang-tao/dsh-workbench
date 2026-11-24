@@ -76,7 +76,7 @@ describe('REQ-005 渲染级交付卡', () => {
       nodes: [{ nodeId: 'n1', kind: 'stage', stage: 'requirements', role: 'execute', roleLabel: '需求', status: 'PASSED', title: '', summary: '', artifacts: [{ kind: 'requirement', id: 'R1', title: '需求产出' }], canOpenSession: false }] as TaskWorkflow['nodes'],
     })
     const html = renderToStaticMarkup(React.createElement(DeliveryCards, { task, defaultOpenAll: true }))
-    expect(html).toContain('覆盖 3/5（Ticket 级）')
+    expect(html).toContain('覆盖 3/5（任务级）')
     expect(html).toContain('达标 3')
     expect(html).toContain('未达标 1')
     expect(html).toContain('待定 1')

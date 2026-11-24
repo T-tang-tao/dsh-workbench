@@ -77,21 +77,21 @@ export class Superagent extends TypertRemoteService {
         await this.ready()
         await this.service!.startTicket(ticketId)
         const snapshot = this.ticketExecutionSnapshot(ticketId)
-        if (!snapshot) throw new Error('SuperAgent Ticket not found after start: ' + ticketId)
+        if (!snapshot) throw new Error('启动后找不到任务单：' + ticketId)
         return snapshot
       },
       retryTicket: async (ticketId, mode) => {
         await this.ready()
         await this.service!.retryTicket(ticketId, mode)
         const snapshot = this.ticketExecutionSnapshot(ticketId)
-        if (!snapshot) throw new Error('SuperAgent Ticket not found after retry: ' + ticketId)
+        if (!snapshot) throw new Error('重试后找不到任务单：' + ticketId)
         return snapshot
       },
       cancelTicket: async (ticketId, reason) => {
         await this.ready()
         await this.service!.cancelTicket(ticketId, reason)
         const snapshot = this.ticketExecutionSnapshot(ticketId)
-        if (!snapshot) throw new Error('SuperAgent Ticket not found after cancellation: ' + ticketId)
+        if (!snapshot) throw new Error('取消后找不到任务单：' + ticketId)
         return snapshot
       },
     })

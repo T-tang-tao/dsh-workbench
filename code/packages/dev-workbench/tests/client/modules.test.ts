@@ -92,7 +92,7 @@ describe('test engineer module content', () => {
     // 项目清单没有生命周期字段：恒为未知的「活跃项目数」已从驾驶舱删除，不再渲染占位指标。
     expect(html).not.toContain('活跃项目数')
     expect(html).not.toContain('项目清单未提供状态字段')
-    expect(html).toContain('数据更新 2026-10-26T10:00:00+08:00')
+    expect(html).toMatch(/数据更新 \d{4}-\d{2}-\d{2} \d{2}:\d{2}/)
   })
   it('keeps unknown cockpit metrics apart from real zeroes and never fabricates a project state', async () => {
     const { store, props } = await fixture()
@@ -636,9 +636,9 @@ describe('domain navigation', () => {
     expect(sidebarDomains.map(domain => domain.key)).toEqual(['dev-workbench-home', 'dev-workbench-works', 'dev-workbench-project-space', 'dev-workbench-agent-center', 'dev-workbench-run-center', 'dev-workbench-settings'])
     expect(sidebarDomains[0].sections.map(section => section.label)).toEqual(['工作首页'])
     expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['工作任务'])
-    expect(sidebarDomains[2].sections.filter(section => !section.hidden).map(section => section.label)).toEqual(['项目总览', '需求', '产品文档', '项目资料', '问题', '方案', '开发任务', '测试用例', '接口与场景', '测试执行', '测试分析', '缺陷', '代码变更与评审'])
+    expect(sidebarDomains[2].sections.filter(section => !section.hidden).map(section => section.label)).toEqual(['项目总览', '需求', '产品文档', '项目资料', '问题', '方案', '开发任务', '设计资产', '测试用例', '接口与场景', '测试执行', '测试分析', '缺陷', '代码变更与评审'])
     expect(sidebarDomains[3].sections.map(section => section.label)).toEqual(['能力目录', '团队与策略'])
-    expect(sidebarDomains[4].sections.map(section => section.label)).toEqual(['运行诊断', '执行记录'])
+    expect(sidebarDomains[4].sections.map(section => section.label)).toEqual(['执行记录', '运行诊断'])
     expect(sidebarDomains[5].sections.map(section => section.label)).toEqual(['项目配置', '迁移与对账', '界面偏好'])
   })
 
@@ -647,8 +647,8 @@ describe('domain navigation', () => {
     for (const [domain, label] of [['home', '工作首页'], ['works', '工作任务'], ['projects', '项目空间'], ['agents', 'Agent 中心'], ['runs', '运行中心'], ['settings', '工作台配置']] as const) {
       const page = header(render(store, domain))
       expect(h1(page)).toContain(label)
-      // 标题只出现一次：单页域不再渲染第二个同名标签，说明也不再内联到页头。
-      expect(page.match(new RegExp(label, 'g'))).toHaveLength(1)
+      // 标题只出现一次：单页域不再渲染第二个同名标签；动作按钮（如「新建工作任务」）不算标题。
+      expect(page.replace(/<button[\s\S]*?<\/button>/g, '').match(new RegExp(label, 'g'))).toHaveLength(1)
       // 说明提示挂在 h1 之外：h1 的省略号会裁掉气泡，放进标题里等于点了没内容。
       expect(h1(page)).not.toContain('twb-help')
       expect(page).toContain('twb-help-trigger')
@@ -715,7 +715,7 @@ describe('domain navigation', () => {
   it('renders execution records as a run-center subsection', async () => {
     const { store } = await fixture(); const html = render(store, 'runs', 'records')
     expect(h1(header(html))).toContain('运行中心')
-    ordered(nav(html), ['运行诊断', '执行记录'])
+    ordered(nav(html), ['执行记录', '运行诊断'])
     expect(html).not.toContain('aria-label="当前项目"')
     expect(html).toContain('Agent 任务')
     // 旧 main key 仍解析到同一个页面。

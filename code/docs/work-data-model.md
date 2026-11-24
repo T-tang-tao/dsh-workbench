@@ -2,7 +2,7 @@
 title: Work 工作域数据模型与存储契约
 type: data-model
 created: 2026-11-22
-updated: 2026-11-22
+updated: 2026-11-23
 status: active
 audience: 维护者与 AI coding agents
 ---
@@ -22,7 +22,7 @@ audience: 维护者与 AI coding agents
 
 | 子对象 | 主要字段 | 约束 |
 |---|---|---|
-| Work | `workId`, `title`, `goal`, `description`, `status`, `priority`, `origin`, `projectLinks[]`, `projectLinkHistory[]`, `plans[]`, `steps[]`, `planDecisions[]`, `runs[]`, `artifacts[]`, `artifactDecisions[]`, `artifactPromotions[]`, `activePlanId`, `revision`, `statusHistory[]`, `labels`, `dueAt?`, `owner?` | UUID 身份；状态变更附原因、主体、时间与 revision；所有子对象归属同一 Work |
+| Work | `workId`, `title`, `goal`, `description`, `status`, `priority`, `origin`, `projectLinks[]`, `projectLinkHistory[]`, `plans[]`, `steps[]`, `planDecisions[]`, `runs[]`, `artifacts[]`, `artifactDecisions[]`, `artifactPromotions[]`, `activePlanId`, `revision`, `statusHistory[]`, `labels`, `dueAt?`, `owner?`, `archivedAt?`, `archivedBy?`, `archiveReason?` | UUID 身份；状态变更附原因、主体、时间与 revision；所有子对象归属同一 Work；归档字段是可恢复的可见性事实，不改状态 |
 | WorkProjectLink | `linkId`, `workId`, `projectId`, `relationType`, `isPrimary`, `linkedAt`, `linkedBy`, `revision` | 关系类型 primary/context/affected/source/delivery；同 Work 不重复关联同一项目，最多一个主项目；Primary 标识与类型一致 |
 | Plan | `planId`, `workId`, `version`, `status`, `goalSnapshot`, `nonGoals[]`, `acceptanceCriteria[]`, `revision`, `changeHistory[]` | 每 Work 版本唯一；变更历史追加保存；后继版本有新 ID、递增版本、revision 从 1 开始并指向前版 |
 | Plan Decision | `decisionId`, `planId`, `planVersion`, `targetRevision`, `decisionType`, `status`, `policyRevision`, `rationale`, actor/time/expiry | 接受或变更批准绑定准确版本、revision 与策略版本；过期或版本不符不可复用 |
@@ -33,12 +33,20 @@ audience: 维护者与 AI coding agents
 
 完整字段 schema 以 `packages/dev-workbench/src/work/model.ts` 和 `src/context/manifest.ts` 为准；这里记录长期稳定的数据不变量，不复制每个请求 DTO。
 
+### 2.1 归档字段与删除边界
+
+- `archivedAt`、`archivedBy`、`archiveReason` 为可选字段；旧行没有它们时按「未归档」读取。存在 `archivedAt` 时必须有 `archivedBy`，由 schema 校验。
+- 归档/恢复只更新这三个字段、`updatedAt` 与 `revision`，不改 `status`，也不追加状态历史。归档操作的主体与时间即审计记录。
+- 归档 Work 在列表查询中默认排除；`WorkListRequest.includeArchived` 为 `true` 时一并返回。项目关联 Work 查询始终排除归档项。
+- 永久删除直接移除 `works` 表中的整行聚合；删除前服务校验没有 Plan/Step/Plan Decision/Run/Artifact/Artifact Decision/Promotion，且状态不属于 `in_progress`、`waiting_human`、`blocked`。删除不保留 tombstone，删除后无法按 ID 读取。
+- Work status、Plan/Step、Run、Artifact 等子对象写入在归档期间一律拒绝（`WORK_ARCHIVED`）；恢复后才能继续。
+
 ## 3. 写入、并发与幂等
 
 - Work 创建要求 idempotency key。存储 key 为其 SHA-256；同 key、同 payload 返回原 Work，payload 不同返回冲突。工作项状态、关系、计划、执行和成果写入均经 WorkService，不由客户端直接修改聚合。
 - Work 更新请求包含 `expectedRevision`；Plan/Step/Run/Artifact 等子对象操作同时校验所属 Work revision 及目标对象 revision。并发版本不符时拒绝，调用方需重新读取后决定下一步。
 - 项目关联创建/移除通过当前 Host 调用主体执行项目级访问检查，并把 Work 聚合 revision 与关系审计历史一起更新。查看项目关联 Work 同样按主体过滤/拒绝未授权项目。
-- Project 资产晋升是跨域副作用：先在 Work 聚合持久化批准决策与 pending Promotion，再调用 Workbench 对应 Requirement Version、Proposal 或 Defect 服务；结果以成功/失败写回。以 idempotency key 避免重试重复建资产；不宣称多个存储域之间存在单一原子事务。
+- Project 资产晋升是跨域副作用：先在 Work 聚合持久化批准决策与 pending Promotion，再调用 Workbench 对应 Requirement Version、Proposal、Defect 服务或 UI Design Index 写入；结果以成功/失败写回。以 idempotency key 避免重试重复建资产；不宣称多个存储域之间存在单一原子事务。
 
 ## 4. 原执行系统适配
 

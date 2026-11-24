@@ -15,7 +15,7 @@ export const STATUS_LABEL: Record<TicketStatus, string> = {
 
 /** 派生等待对象：看板只说「在等谁、要什么」，不重复状态码。 */
 export const WAITING_ON_LABEL: Record<WaitingOn, string> = {
-  start: '等你启动', queue: '排队等 Worker 槽', worker: 'Worker 执行中', approval: '等审批',
+  start: '等你启动', queue: '排队等待执行槽位', worker: '执行中', approval: '等审批',
   review: '等你验收', human: '等你处理', none: '—',
 }
 
@@ -128,6 +128,9 @@ export function clock(value?: string): string {
   return format(value, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
+/** 旧的失败原因带着 `Error: ` 前缀（历史票据里已落库）；展示前统一去掉，避免把运行时噪音给用户。 */
+export function failureText(value?: string): string { return (value || '').trim().replace(/(^|：)\s*Error:\s*/gi, '$1') }
+
 export function duration(value?: number): string {
   if (!value || value < 1000) return '—'
   const seconds = Math.round(value / 1000)
@@ -193,6 +196,7 @@ export function taskTypeLabel(task: TaskWorkflow): string {
   if (kind === 'test-design') return '测试设计'
   if (kind === 'test-run') return '测试执行'
   if (kind === 'automation') return stage === 'testing' ? '自动化验证' : '自动化开发'
+  if (kind === 'ui-design') return 'UI 设计'
   if (status === 'REVIEW') {
     if (stage === 'requirements') return '需求审核'
     if (stage === 'design') return '方案审核'
@@ -216,10 +220,10 @@ export function advanceHint(task: TaskWorkflow): string {
   if (status === 'READY') return '点上面的主按钮，把当前阶段交给执行 Agent；不需要你先写方案。'
   if (status === 'ASSIGNED') return '执行 Agent 已分派，正在准备会话；稍等几秒会自动开始。'
   if (status === 'IN_PROGRESS') return '执行 Agent 正在推进当前阶段。完成后会停下来等你验收，不会直接算任务完成。'
-  if (status === 'REVIEW') return '先核对交付物和验收标准。通过后进入下一阶段；不通过会退回执行，Ticket 不变。'
-  if (status === 'BLOCKED') return '先处理阻塞原因或补充上下文，再重试。重试只新建 Session，不会新建业务任务。'
+  if (status === 'REVIEW') return '先核对交付物和验收标准。通过后进入下一阶段；不通过会退回执行，任务单不变。'
+  if (status === 'BLOCKED') return '先处理阻塞原因或补充上下文，再重试。重试只新建执行会话，不会新建业务任务。'
   if (status === 'PAUSED') return '任务已暂停。恢复后从当前阶段继续，不会重头再来。'
   if (status === 'FAILED') return '执行失败。可以重试当前阶段，或终止任务并保留执行记录。'
-  if (status === 'COMPLETED') return '任务已验收完成。可以打开完整记录查看每个 Session 的成果与证据。'
+  if (status === 'COMPLETED') return '任务已验收完成。可以打开完整记录查看每次执行会话的成果与证据。'
   return '任务已取消，执行记录仍保留可查。'
 }

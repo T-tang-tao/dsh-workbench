@@ -5,6 +5,22 @@ import type { SectionId } from '../navigation.js'
 import { lifecycleOf } from '../projections.js'
 import { gateSummary, stageProgress, stageSignals, STAGE_TARGETS, type StageAction, type StageState } from '../stages.js'
 import { ENTRY_CARDS } from '../entryCards.js'
+import type { RequirementChange } from '../../shared/api.js'
+
+/** 台账变更动作与需求状态都来自 YAML 的英文枚举，页面上统一翻成中文，避免中英混排。 */
+const CHANGE_ACTION_LABELS: Record<string, string> = { created: '创建', updated: '更新', activated: '启用', archived: '归档', superseded: '替代', reviewed: '评审', rejected: '驳回', reopened: '重开' }
+const CHANGE_STATUS_LABELS: Record<string, string> = { draft: '草稿', review: '待评审', active: '基线', superseded: '已被替代', rejected: '已否决', archived: '已归档' }
+
+/** 变更摘要：动作一定翻译；来源状态为空时不要渲染「· →」，否则会出现“created ·  → draft”这类粘连。 */
+export function changeSummary(change: RequirementChange): string {
+  const label = (value: string, map: Record<string, string>): string => { const raw = (value || '').trim(); return map[raw.toLowerCase()] || raw }
+  const action = label(change.action, CHANGE_ACTION_LABELS)
+  const from = label(change.from, CHANGE_STATUS_LABELS)
+  const to = label(change.to, CHANGE_STATUS_LABELS)
+  if (from && to) return `${action} · ${from} → ${to}`
+  if (to) return `${action} → ${to}`
+  return action
+}
 
 /** 阶段条里只有「待确认」需要文字说明，其余靠样式与顺序表达。 */
 const STAGE_STATE_LABELS: Partial<Record<StageState, string>> = { unknown: '待确认' }
@@ -84,7 +100,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
     ...(summary.highRiskUncovered > 0 ? [{ label: `${summary.highRiskUncovered} 条高风险需求未覆盖用例`, page: 'requirements' as SectionId }] : []),
     ...(summary.openDefects > 0 ? [{ label: `${summary.openDefects} 个缺陷未关闭`, page: 'defects' as SectionId }] : []),
     ...((summary.pendingReviews ?? 0) > 0 ? [{ label: `${summary.pendingReviews} 个功能用例待评审`, page: 'cases' as SectionId, review: true }] : []),
-    ...((summary.openFeedback ?? 0) > 0 ? [{ label: `${summary.openFeedback} 条 Issues 待处理`, page: 'feedback' as SectionId }] : []),
+    ...((summary.openFeedback ?? 0) > 0 ? [{ label: `${summary.openFeedback} 条问题待处理`, page: 'feedback' as SectionId }] : []),
     ...((summary.openProposals ?? 0) > 0 ? [{ label: `${summary.openProposals} 份技术方案待定稿`, page: 'proposals' as SectionId }] : []),
   ] : []
 
@@ -183,7 +199,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
     <Card label="最近变更" title="最近变更">
       {!assets ? <p className="twb-muted">{loading ? '正在读取项目数据…' : '项目数据暂不可用。'}</p>
         : !recentChanges.length ? <p className="twb-muted">快照里还没有需求变更记录。</p>
-          : <ul className="twb-change-list">{recentChanges.map(change => <li key={`${change.date}:${change.requirementId}:${change.action}`}><span className="twb-muted">{change.date}</span><button className="twb-link" onClick={() => { store.setViewFilter('requirements', { query: change.requirementId }); drill('requirements') }}>{change.requirementId}</button><span>{change.action} · {change.from} → {change.to}</span><span className="twb-muted">{change.actor}</span></li>)}</ul>}
+          : <ul className="twb-change-list">{recentChanges.map(change => <li key={`${change.date}:${change.requirementId}:${change.action}`}><span className="twb-muted">{change.date}</span><button className="twb-link" onClick={() => { store.setViewFilter('requirements', { query: change.requirementId }); drill('requirements') }}>{change.requirementId}</button><span>{changeSummary(change)}</span><span className="twb-muted">{change.actor}</span></li>)}</ul>}
       <button className="twb-link" onClick={() => drill('requirements')}>查看需求台账<ArrowRight size={13} /></button>
     </Card>
 

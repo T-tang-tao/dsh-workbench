@@ -16,6 +16,9 @@ const intents = [
 function key(): string { return `home:${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`}` }
 function stateText(work: Work): string { return work.status === 'waiting_human' ? '待我决定' : work.status === 'in_progress' ? '进行中' : work.status === 'blocked' ? '已阻塞' : work.status === 'completed' ? '已完成' : work.status }
 
+/** 意图卡把标题变成可继续编辑的目标前缀；单独导出便于测试。 */
+export function intentDraft(title: string): string { return `${title}：` }
+
 export function Home({ store, state, navigate, services }: ModuleProps) {
   const [goal, setGoal] = useState('')
   const [projectId, setProjectId] = useState(state.filters.projectId || '')
@@ -37,23 +40,35 @@ export function Home({ store, state, navigate, services }: ModuleProps) {
       if (handoff) {
         if (!projectId) throw new Error('请先选择项目，再交给主控安排。')
         if (!services?.superagentHandoff) throw new Error('智能任务模块未加载，暂时无法交给主控安排。')
-        await services.superagentHandoff.openTask({ projectId, title, body: `已创建 Work ${result.work.workId}。请围绕该工作目标分析上下文并制定 Plan / Step。` })
+        await services.superagentHandoff.openTask({ projectId, title, body: `已创建工作任务 ${result.work.workId}。请围绕该目标分析上下文并制定计划与步骤。` })
       }
-      setGoal(''); await load(); store.notify(handoff ? 'Work 已创建，已交给 SuperAgent 主控安排。' : 'Work 已创建，尚未启动 Agent。')
+      setGoal(''); await load(); store.notify(handoff ? '工作任务已创建，已交给 SuperAgent 主控安排。' : '工作任务已创建，尚未启动 Agent。')
+      // 仅创建 Work 后直接打开它：首页面板只收进行中/待决定，草稿 Work 不给入口会让人以为没建成。
+      if (!handoff) { store.setViewFilter('work-center', { query: result.work.workId }); navigate('work-center') }
     } catch (reason) { setError(errorText(reason)) } finally { setBusy(false) }
   }
-  const chooseIntent = (title: string): void => { setGoal(title); window.requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[data-home-goal]')?.focus()) }
+  // 意图卡只给出可继续输入的起点：带上意图前缀与冒号，并把光标放到末尾；直接填标题会变成不可用的目标。
+  const chooseIntent = (title: string): void => {
+    const draft = intentDraft(title)
+    setGoal(draft)
+    window.requestAnimationFrame(() => {
+      const input = document.querySelector<HTMLInputElement>('[data-home-goal]')
+      if (!input) return
+      input.focus()
+      input.setSelectionRange(draft.length, draft.length)
+    })
+  }
   return <div className="twb-home">
-    <section className="twb-card twb-home-start"><div className="twb-section-head"><div><h2>你现在想完成什么工作？<Hint text="项目是可选上下文；Work 创建和交给主控安排是两个不同动作。" /></h2></div><button onClick={() => { void load() }} disabled={busy}><RefreshCw size={14} />刷新</button></div>
-      <div className="twb-home-goal"><input data-home-goal value={goal} onChange={event => setGoal(event.target.value)} placeholder="例如：分析登录接口偶发超时并提出修复方案" /><select aria-label="工作项目" value={projectId} onChange={event => setProjectId(event.target.value)}><option value="">不关联项目</option>{state.workspace?.projects.map(project => <option key={project.id} value={project.id}>{project.name || project.id}</option>)}</select><button className="twb-primary" disabled={!goal.trim() || busy} onClick={() => { void create(goal, true) }}><Bot size={14} />交给主控安排</button><button disabled={!goal.trim() || busy} onClick={() => { void create(goal, false) }}><Plus size={14} />仅创建 Work</button></div>
+    <section className="twb-card twb-home-start"><div className="twb-section-head"><div><h2>你现在想完成什么工作？<Hint text="项目是可选上下文；创建工作任务和交给主控安排是两个不同动作。" /></h2></div><button onClick={() => { void load() }} disabled={busy}><RefreshCw size={14} />刷新</button></div>
+      <div className="twb-home-goal"><input data-home-goal value={goal} onChange={event => setGoal(event.target.value)} placeholder="例如：分析登录接口偶发超时并提出修复方案" /><select aria-label="工作项目" value={projectId} onChange={event => setProjectId(event.target.value)}><option value="">不关联项目</option>{state.workspace?.projects.map(project => <option key={project.id} value={project.id}>{project.name || project.id}</option>)}</select><button className="twb-primary" disabled={!goal.trim() || busy} onClick={() => { void create(goal, true) }}><Bot size={14} />交给主控安排</button><button disabled={!goal.trim() || busy} onClick={() => { void create(goal, false) }}><Plus size={14} />仅创建工作任务</button></div>
       {error && <div className="twb-alert" role="alert"><strong>操作未完成</strong><span>{error}</span></div>}
     </section>
     <section className="twb-home-intents"><div className="twb-section-head"><div><h2>快速发起<Hint text="意图卡只提供建议，最终计划由主控结合上下文决定。" /></h2></div></div><div className="twb-home-intent-grid">{intents.map(item => { const Icon = item.icon; return <button key={item.id} className="twb-home-intent" onClick={() => chooseIntent(item.title)}><Icon size={18} /><strong>{item.title}</strong><span>{item.description}</span></button> })}</div></section>
     <section className="twb-home-columns">
       <HomeList title="待我决定" empty="暂无需要处理的事项" works={works?.filter(work => work.status === 'waiting_human')} onOpen={() => navigate('work-center')} />
-      <HomeList title="正在进行" empty="暂无进行中的 Work" works={active} onOpen={() => navigate('work-center')} />
-      <HomeList title="阻塞" empty="暂无阻塞 Work" works={blocked} onOpen={() => navigate('work-center')} />
-      <HomeList title="最近成果" empty="暂无已完成 Work" works={recent} onOpen={() => navigate('work-center')} />
+      <HomeList title="正在进行" empty="暂无进行中的工作任务" works={active} onOpen={() => navigate('work-center')} />
+      <HomeList title="阻塞" empty="暂无阻塞工作任务" works={blocked} onOpen={() => navigate('work-center')} />
+      <HomeList title="最近成果" empty="暂无已完成工作任务" works={recent} onOpen={() => navigate('work-center')} />
     </section>
   </div>
 }

@@ -44,6 +44,7 @@
     "runtime/requirements.txt",
     "runtime/PROVENANCE.md",
     "skills",
+    "skills-ui",
     "agent-presets",
     "templates",
     "locale",

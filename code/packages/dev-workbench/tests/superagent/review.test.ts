@@ -258,7 +258,7 @@ describe('submitReview', () => {
   it('rejects a review assignment that is no longer current', async () => {
     ticket = { ...ticket, activeAssignmentId: 'asg-newer' }
     await expect(makeService().submitReview(input() as never, SESSION))
-      .rejects.toThrow(/不是当前活动 Assignment/)
+      .rejects.toThrow(/不是当前活动分派/)
   })
 
   it('rejects a review step that is no longer current', async () => {
@@ -288,7 +288,7 @@ describe('submitReview', () => {
     reviewerPreset = 'requirement-reviewer'
     const foreign = input({ targetKind: 'requirement', artifactKind: 'requirement', artifactId: 'DEV_WORKBENCH-FAKE-999' })
     await expect(makeService().submitReview(foreign as never, SESSION))
-      .rejects.toThrow(/不是本 Ticket 交付的资产/)
+      .rejects.toThrow(/不是本任务单交付的资产/)
 
     deliverables = [{
       deliverableId: 'del-1', ticketId: 'SA-REV', assignmentId: 'asg-1', name: '需求正文', kind: 'requirement',

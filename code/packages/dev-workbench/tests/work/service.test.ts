@@ -20,6 +20,7 @@ function setup(legacyTickets: LegacyTicketSnapshot[] = [], projectAccess: (reque
       records.set(id, structuredClone(next))
       return next
     },
+    delete: async id => records.delete(id),
   }
   let tick = 0
   return { records, service: new WorkService(repository, () => '2026-11-18T00:00:0' + tick++ + '.000Z', async () => true, async () => legacyTickets, projectAccess) }
@@ -116,6 +117,27 @@ describe('WorkService', () => {
     expect((await service.listProjectWorks({ projectId: 'project-alpha' })).map(work => work.workId)).toEqual([created.work.workId])
   })
 
+  it('links a Work created from the home project picker as its source project', async () => {
+    const { service } = setup()
+    const created = await service.create(input({
+      idempotencyKey: 'create-work-home-project',
+      origin: { kind: 'work-home', entry: 'home', sourceType: 'project', sourceId: 'project-alpha' },
+    }))
+    expect(created.work.origin).toMatchObject({ sourceType: 'project', sourceId: 'project-alpha' })
+    expect(created.work.projectLinks).toHaveLength(1)
+    expect(created.work.projectLinks[0]).toMatchObject({ projectId: 'project-alpha', relationType: 'source', isPrimary: false, revision: 1 })
+    expect(created.work.projectLinkHistory[0]).toMatchObject({ action: 'linked', projectId: 'project-alpha', relationType: 'source', actorId: 'user' })
+    expect((await service.listProjectWorks({ projectId: 'project-alpha' })).map(work => work.workId)).toEqual([created.work.workId])
+  })
+
+  it('refuses to link the home project picker when the caller cannot access that project', async () => {
+    const { service } = setup([], async request => request.projectId !== 'project-beta')
+    await expect(service.create(input({
+      idempotencyKey: 'create-work-home-denied',
+      origin: { kind: 'work-home', entry: 'home', sourceType: 'project', sourceId: 'project-beta' },
+    }))).rejects.toMatchObject({ code: 'WORK_PROJECT_ACCESS_DENIED' })
+  })
+
   it('replays the same idempotency key after service reconstruction', async () => {
     const { records, service } = setup()
     const first = await service.create(input())
@@ -131,6 +153,7 @@ describe('WorkService', () => {
         records.set(id, structuredClone(next))
         return next
       },
+      delete: async id => records.delete(id),
     }
     const restarted = new WorkService(repository, undefined, async () => true)
     const replay = await restarted.create(input())
@@ -1605,6 +1628,52 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
     })
     expect(await service.getArtifact(workId, artifact.artifactId)).toMatchObject({ status: 'superseded' })
     expect(await service.getArtifact(workId, successor.artifactId)).toMatchObject({ status: 'accepted' })
+  })
+
+  it('archives and restores a Work without changing its status or state history', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    const archived = await service.archive({ workId: created.work.workId, expectedRevision: created.work.revision, reason: '清理实验记录' }, 'user-a')
+    expect(archived).toMatchObject({ status: 'draft', archivedBy: 'user-a', archiveReason: '清理实验记录', revision: created.work.revision + 1 })
+    expect(archived.archivedAt).toBeTruthy()
+    expect(archived.statusHistory).toHaveLength(1)
+    expect(await service.list({})).toEqual([])
+    expect((await service.list({ includeArchived: true })).map(work => work.workId)).toEqual([created.work.workId])
+
+    const restored = await service.restore({ workId: created.work.workId, expectedRevision: archived.revision })
+    expect(restored.archivedAt).toBeUndefined()
+    expect(restored.archivedBy).toBeUndefined()
+    expect(restored.archiveReason).toBeUndefined()
+    expect(restored.status).toBe('draft')
+    expect(restored.revision).toBe(archived.revision + 1)
+  })
+
+  it('refuses to archive an in-progress Work and any write to an archived Work', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    let work = await service.transition({ workId: created.work.workId, expectedRevision: created.work.revision, to: 'ready', reason: 'Ready' }, 'user')
+    work = await service.transition({ workId: work.workId, expectedRevision: work.revision, to: 'in_progress', reason: 'Start' }, 'user')
+    await expect(service.archive({ workId: work.workId, expectedRevision: work.revision })).rejects.toMatchObject({ code: 'WORK_ARCHIVE_BLOCKED' })
+
+    const second = await service.create(input({ idempotencyKey: 'create-work-archive-write-02' }))
+    const archived = await service.archive({ workId: second.work.workId, expectedRevision: second.work.revision })
+    await expect(service.update({ workId: archived.workId, expectedRevision: archived.revision, title: 'Changed' })).rejects.toMatchObject({ code: 'WORK_ARCHIVED' })
+    await expect(service.transition({ workId: archived.workId, expectedRevision: archived.revision, to: 'ready', reason: 'Ready' }, 'user')).rejects.toMatchObject({ code: 'WORK_ARCHIVED' })
+    await expect(service.createPlan({ workId: archived.workId, expectedWorkRevision: archived.revision, goalSnapshot: 'Plan', acceptanceCriteria: ['Done'] })).rejects.toMatchObject({ code: 'WORK_ARCHIVED' })
+  })
+
+  it('permanently deletes only a Work without execution evidence', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    await expect(service.delete({ workId: created.work.workId, expectedRevision: created.work.revision + 1 })).rejects.toMatchObject({ code: 'WORK_REVISION_CONFLICT' })
+    const result = await service.delete({ workId: created.work.workId, expectedRevision: created.work.revision, reason: '清空实验' })
+    expect(result).toEqual({ workId: created.work.workId, deleted: true })
+    expect(await service.get(created.work.workId)).toBeNull()
+    expect(await service.delete({ workId: created.work.workId, expectedRevision: 1 })).toEqual({ workId: created.work.workId, deleted: false })
+
+    const withPlan = await service.create(input({ idempotencyKey: 'create-work-delete-plan-02' }))
+    const planned = await service.createPlan({ workId: withPlan.work.workId, expectedWorkRevision: withPlan.work.revision, goalSnapshot: 'Plan', acceptanceCriteria: ['Done'] })
+    await expect(service.delete({ workId: planned.workId, expectedRevision: planned.revision })).rejects.toMatchObject({ code: 'WORK_DELETE_BLOCKED' })
   })
 
 })

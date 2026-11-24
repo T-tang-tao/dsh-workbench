@@ -61,6 +61,7 @@ export function stagesFor(kind: string): StageName[] {
   // 工作入口声明的轻量类型：只走这类工作真正需要的阶段，不套全流程。
   if (kind === 'test-design' || kind === 'test-run') return ['analysis', 'testing']
   if (kind === 'automation') return ['analysis', 'development', 'testing']
+  if (kind === 'ui-design') return ['design']
   return FULL_STAGES
 }
 
@@ -576,7 +577,7 @@ export class SuperagentService {
 
   async attachContext(input: AttachContextInput): Promise<TicketDetailView> {
     const ticket = this.mustTicket(input.ticketId)
-    if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(ticket.status)) throw new Error(`Ticket 已结束（${ticket.status}），不能补充上下文`)
+    if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(ticket.status)) throw new Error(`任务单已结束（${ticket.status}），不能补充上下文`)
     const project = await this.requireProject(ticket.projectId)
     const assets = await this.workbench.assets(project.id)
     const resolved = await this.resolveAsset(project.id, input.source.kind, input.source.id, input.text)
@@ -632,7 +633,7 @@ export class SuperagentService {
 
   async refreshContext(ticketId: string): Promise<TicketDetailView> {
     const ticket = this.mustTicket(ticketId)
-    if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(ticket.status)) throw new Error(`Ticket 已结束（${ticket.status}），不能刷新上下文`)
+    if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(ticket.status)) throw new Error(`任务单已结束（${ticket.status}），不能刷新上下文`)
     const project = await this.requireProject(ticket.projectId)
     const assets = await this.workbench.assets(project.id)
     const importedStages: ImportedStage[] = []
@@ -917,7 +918,7 @@ export class SuperagentService {
     await this.store.putTicket(ticket)
     await this.store.putSource({ sourceId: `source-${ticketId}`, ticketId, kind: ticket.sourceKind, createdAt: now })
     await this.store.putTrigger({ triggerId: `trigger-${ticketId}`, ticketId, kind: 'manual', createdAt: now })
-    await this.store.appendEvent(ticketId, 'ticket.created', `创建 Ticket：${title}`)
+    await this.store.appendEvent(ticketId, 'ticket.created', `创建任务单：${title}`)
     const skippedStages = input.stages?.length ? [] : FULL_STAGES.filter(name => !stages.some(item => item.name === name))
     if (skippedStages.length > 0) {
       await this.store.appendEvent(ticketId, 'stages.trimmed', `任务类型 ${kind} 按模板跳过阶段：${skippedStages.join('、')}；跳过原因由任务类型决定，不占用人工跳过额度`)
@@ -933,7 +934,7 @@ export class SuperagentService {
 
   async planTicket(ticketId: string, plan: PlanStep[], acceptance?: { acId?: string; text: string }[]): Promise<TicketView> {
     return this.store.updateTicket(ticketId, current => {
-      if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(current.status)) throw new Error(`Ticket 已结束（${current.status}），不能修改计划`)
+      if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(current.status)) throw new Error(`任务单已结束（${current.status}），不能修改计划`)
       const nextAcceptance = acceptance?.length
         ? acceptance.map((item, index) => ({ acId: item.acId ?? `AC-${String(index + 1).padStart(2, '0')}`, text: item.text, status: 'pending' as const }))
         : current.acceptance
@@ -1202,7 +1203,7 @@ export class SuperagentService {
 
   async cancelTicket(ticketId: string, reason?: string): Promise<TicketView> {
     const ticket = this.mustTicket(ticketId)
-    if (['COMPLETED', 'FAILED', 'CANCELLED'].includes(ticket.status)) throw new Error(`Ticket 已结束（${ticket.status}）`)
+    if (['COMPLETED', 'FAILED', 'CANCELLED'].includes(ticket.status)) throw new Error(`任务单已结束（${ticket.status}）`)
     const assignment = ticket.activeAssignmentId ? this.store.assignment(ticket.activeAssignmentId) : undefined
     const now = new Date().toISOString()
     // 先落终态，再中止会话：sessionController.cancel 要等模型回合和工具让出控制权，
@@ -1243,7 +1244,7 @@ export class SuperagentService {
 
   async failTicket(ticketId: string, reason: string): Promise<TicketView> {
     const updated = await this.store.updateTicket(ticketId, current => {
-      if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(current.status)) throw new Error(`Ticket 已结束（${current.status}）`)
+      if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(current.status)) throw new Error(`任务单已结束（${current.status}）`)
       return { ...current, status: 'FAILED', blockedReason: reason, revision: current.revision + 1, updatedAt: new Date().toISOString() }
     })
     await this.store.appendEvent(ticketId, 'ticket.failed', reason)
@@ -1675,14 +1676,14 @@ export class SuperagentService {
     if (!assignment) throw new Error('Assignment 不存在')
     const step = assignment.stepId ? ticket.plan.find(item => item.id === assignment.stepId) : undefined
     if (assignment.role !== 'review' || step?.role !== 'review') throw new Error('当前 Assignment 不是审核步骤，不能提交审核')
-    if (ticket.activeAssignmentId !== assignment.assignmentId) throw new Error('审核 Assignment 不是当前活动 Assignment')
-    if (ticket.activeStepId !== step.id) throw new Error('审核 Assignment 不是当前活动步骤')
+    if (ticket.activeAssignmentId !== assignment.assignmentId) throw new Error('审核分派不是当前活动分派')
+    if (ticket.activeStepId !== step.id) throw new Error('审核分派不是当前活动步骤')
     if (ticket.status !== 'IN_PROGRESS' || assignment.status !== 'RUNNING') {
-      throw new Error('只有运行中的审核 Assignment 可以提交审核')
+      throw new Error('只有运行中的审核分派可以提交审核')
     }
     if (step.status !== 'RUNNING') throw new Error('审核步骤不在运行中，不能提交审核')
     if (assignment.stage !== step.stage || assignment.stage !== ticket.stage) {
-      throw new Error('审核 Assignment、Step 与 Ticket 阶段不一致')
+      throw new Error('审核分派、步骤与任务单阶段不一致')
     }
     const target = stepReviewTarget(step)
     const session = this.store.session(sessionId)
@@ -1722,7 +1723,7 @@ export class SuperagentService {
       if (input.artifactKind && input.artifactKind !== 'requirement') throw new Error('需求审核只能绑定 requirement 类资产')
       const delivered = this.store.deliverables(ticket.ticketId)
         .some(item => item.assetKind === 'requirement' && item.assetId === input.artifactId)
-      if (!delivered) throw new Error(`需求 ${input.artifactId} 不是本 Ticket 交付的资产，不能作为审核对象`)
+      if (!delivered) throw new Error(`需求 ${input.artifactId} 不是本任务单交付的资产，不能作为审核对象`)
     }
     let coverage: ReviewCoverageItem[] | undefined
     if (target === 'integration') {

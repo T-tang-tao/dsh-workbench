@@ -25,7 +25,7 @@ export const ENTRY_CARDS: readonly EntryCard[] = [
   {
     id: 'requirement-design',
     title: '需求与产品设计',
-    description: '把业务想法、Issue 或变更诉求整理成需求草稿，并补上产品文档里对应的规则。',
+    description: '把业务想法、问题或变更诉求整理成需求草稿，并补上产品文档里对应的规则。',
     preset: 'requirement-engineer',
     kind: 'requirement',
     stages: ['analysis', 'requirements'],
