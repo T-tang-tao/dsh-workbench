@@ -53,6 +53,14 @@ flowchart LR
     M -->|"打 tag v*.*.*"| R["GitHub Release<br/>tgz + SHA256SUMS.txt"]
 ```
 
+### dev 更新后的 test Profile 自动同步
+
+- **只要 `dev` 代码更新，就自动构建并安装 test Profile，不再询问是否更新。** 标准命令是 `cd code && pnpm dev:sync`：`pnpm verify` → `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧 3094 实例 → `dsh plugin --profile test remove/add` → 重启 → 核对安装 `lib/host.js` 与源码构建 SHA256。
+- 本地钩子：`code` 下执行一次 `pnpm hooks:install`，安装 `post-merge` / `post-checkout`；钩子只在当前分支为 `dev` 时后台触发同步，`work/*` 分支不自动安装。
+- 同步镜像到 `tmp/dev-sync/`：包在 `artifacts/`、日志在 `logs/`、安装前 Profile/旧包备份在 `backup/`、状态在 `state.json`；失败时保留备份并报告，不静默吞错。
+- GitHub 侧仍由 `.github/workflows/plugin-release.yml` 在 `dev` push 后自动执行 verify + 打包 + 上传 Actions Artifact；本地 `pnpm dev:sync` 不创建 GitHub Release，也不把 tgz 提交进仓库。
+- 构建/发布不作为工作台产品能力实现；工作台只可在未来做只读的构建/发布可见性。
+
 ## 二、路由
 
 | 我要做什么 | 先读 | 验证 |
