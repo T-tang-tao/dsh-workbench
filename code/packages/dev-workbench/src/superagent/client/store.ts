@@ -1,6 +1,7 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
-  ApprovalView, AttachContextInput, Autonomy, BoardView, CapabilityView, CreateTicketInput, ProjectPolicy, ProjectWorkflow, ReviewTargetKind,
+  ApprovalView, AttachContextInput, Autonomy, BoardView, CapabilityView, CreateTicketInput, ProjectPolicy, ProjectWorkflow, PromptStateView,
+  ReviewTargetKind, SavePromptsInput,
   MigrationCheckView, RunCenterView, SuperagentChange, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
 } from '../shared/api.ts'
 
@@ -21,6 +22,10 @@ export interface SuperagentApi {
   tickets(projectId: string): Promise<RemoteResult<TicketView[]>>
   ticket(ticketId: string): Promise<RemoteResult<TicketDetailView>>
   getCapabilityCatalog(): Promise<RemoteResult<CapabilityView[]>>
+  /** 团队提示词版本账本：只读当前版本与历史（Host 侧 human-only）。 */
+  promptVersions(): Promise<RemoteResult<PromptStateView>>
+  /** 保存新版本；`baseRevision` 与 Host 不一致时直接拒绝，不覆盖他人版本。 */
+  savePrompts(input: SavePromptsInput): Promise<RemoteResult<PromptStateView>>
   orchestratorId(projectId: string): Promise<RemoteResult<{ sessionId: string }>>
   ensureOrchestrator(projectId: string, sessionId: string): Promise<RemoteResult<{ sessionId: string; created: boolean }>>
   createTicket(input: CreateTicketInput): Promise<RemoteResult<TicketView>>

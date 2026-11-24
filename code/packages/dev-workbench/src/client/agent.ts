@@ -3,6 +3,7 @@ import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { ProjectInitSource } from '../shared/api.js'
+import type { AgentCenterService } from './agentCenter.js'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap { testWorkbenchTask: unknown }
@@ -129,6 +130,8 @@ export type AgentServices = Pick<Context, 'workspaces' | 'sessions' | 'uiWorkspa
   superagentProject?: SuperagentProjectService
   /** Unified global opener for the SuperAgent main conversation. */
   openSuperagent?: (projectId?: string) => Promise<void>
+  /** Agent 中心（能力目录 / 团队与规则）的唯一数据门面；SuperAgent 未加载时页面降级为说明。 */
+  agentCenter?: AgentCenterService
   /** Binds the feedback workflow board to the created session; absent means plain handoff. */
   bindFeedbackWorkflow?: (context: AgentContext, sessionId: string) => Promise<void>
 }

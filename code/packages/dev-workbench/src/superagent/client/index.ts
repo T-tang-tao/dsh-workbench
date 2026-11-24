@@ -19,6 +19,7 @@ import { SuperagentHome } from './Home.js'
 import { SuperagentStore } from './store.js'
 import { sendToOrchestrator, type SuperagentServices } from './session.js'
 import { createProjectService, type SuperagentProjectService } from './project.js'
+import { createAgentCenterService, type AgentCenterService } from './agentCenter.ts'
 import { taskHandoffMessage } from './draft.js'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
@@ -182,6 +183,14 @@ export function apply(ctx: Context): void {
     scoped.effect(
       () => scoped.provide('superagent.project', project),
       'superagent: project task service',
+    )
+
+    // Agent 中心（能力目录 / 团队与规则 / 全局看板）的唯一数据门面：读写都走这里，
+    // 写操作的 CAS 与 human-only 校验由 Host 负责，页面不再复制一份。
+    const agentCenter: AgentCenterService = createAgentCenterService(scoped.remote.superagent, store)
+    scoped.effect(
+      () => scoped.provide('superagent.agentCenter', agentCenter),
+      'superagent: agent center service',
     )
 
     // 看板只注册在主控会话当前时：普通会话不出现「面板」视图页签。

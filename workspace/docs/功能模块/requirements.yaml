@@ -260,6 +260,14 @@ changes:
     to: draft
     summary: 新建需求 DEV_WORKBENCH-REQ-025（UI设计工作台）
     source: 用户 2026-11-23 提供的 DSH-Workbench UI Design Studio Requirements v1.0.0 与同日评审结论
+  - date: '2026-11-24'
+    requirement_id: DEV_WORKBENCH-REQ-026
+    actor: agent:agent-center-m1
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-026（Agent 中心：能力目录与团队与规则）
+    source: 用户 2026-11-24 确认 Agent 中心开发方案（能力目录 + 团队与规则，运行配置在页面编辑）
 requirements:
   - requirement_id: DEV_WORKBENCH-REQ-001
     title: 需求评审结论与评审人可追溯
@@ -925,6 +933,52 @@ requirements:
     revision: 1
     updated: '2026-11-23T13:45:00Z'
     updated_by: agent:ui-design
+  - requirement_id: DEV_WORKBENCH-REQ-026
+    title: Agent 中心：能力目录与团队与规则
+    module_id: 工作台信息架构
+    priority: P1
+    risk: high
+    status: draft
+    source: 用户 2026-11-24 确认 Agent 中心开发方案（能力目录 + 团队与规则，运行配置在页面编辑）
+    description: >-
+      能力目录只读汇总 Host 上报的 Agent、工作台工具与 Python 测试引擎；团队与规则分「工作区级 / 本项目」两带：
+      通用带展示运行成员、并发上限、运行边界、Reviewer 绑定与团队提示词（可编辑），本项目带展示项目身份、
+      项目约定三件套、项目上下文计数与项目策略（可编辑）。策略与提示词写入带 revision CAS 且仅限人工操作；
+      自动推送、自动合并、项目级并发、全局并发上限与模型路由不可编辑并说明未接入原因。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-001
+        text: 给定能力目录返回 N 条能力，当打开能力目录，则概览显示 N，且「可用 + 需要关注 + 状态未知 = N」，各分组标题数量之和等于 N。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-002
+        text: 给定某能力可用性为不可用且健康度为不健康，当渲染，则该能力只计入「需要关注」一次，行徽标显示「不可用」「不健康」。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-003
+        text: 给定能力目录返回空数组或读取失败，当渲染，则显示空态或 role=alert 与重试入口，页面不出现任何 0；读取失败时保留上一次成功数据。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-004
+        text: 给定全局未选择项目，当进入能力目录，则直接渲染目录内容且不出现「当前还没有项目」；当切到团队与规则，则工具栏出现项目选择器。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-005
+        text: 给定 superagent.agentCenter 服务缺失，当进入两页，则显示「SuperAgent 服务未加载」与打开看板入口，工作首页、工作任务与项目空间不受影响。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-006
+        text: 给定项目策略 revision 为 3、autoPush 为 true 且运行期 autoPush 能力为 false，当渲染团队与规则，则显示「只读版本 3」与「自动推送 未接入：Host 拒绝启用」，不得显示为已生效。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-007
+        text: 给定项目约定 present 含 README.md 与 AGENTS.md、missing 含产品文档模板，当渲染，则逐条显示存在与缺失路径；conventions 缺省时显示「未检查」而不是齐备。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-008
+        text: 给定保存策略时携带 expectedRevision 且 Host 返回「策略版本冲突：当前 revision N，提交 revision M」，当渲染，则原样显示冲突文案并提供重新读取，未保存草稿保留。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-009
+        text: 给定审核模式选择自动但对应固定 Reviewer 未绑定或已停用，当编辑策略，则保存按钮禁用并提示先启用固定 Reviewer 或改为人工启动。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-026-AC-010
+        text: 给定团队提示词单段超过 4000 字符，当编辑，则保存禁用并显示字数；保存携带 baseRevision，版本冲突时保留草稿，提示词卡标注「工作区级 · 所有项目共用」。
+        status: draft
+    revision: 1
+    updated: '2026-11-24T05:20:00Z'
+    updated_by: agent:agent-center-m1
 traceability:
   coverage_statuses:
     - active

@@ -17,6 +17,7 @@ import { domains, domainDefinition, domainOf, firstSection, legacyTarget, regist
 import type { WorkbenchConfig } from './modules/ConnectionSettings.js'
 import { ProjectInitPanel } from './modules/ProjectInitPanel.js'
 import type { SuperagentProjectService, SuperagentTaskHandoff } from './agent.js'
+import type { AgentCenterService } from './agentCenter.js'
 import { FeedbackWorkflowPanel } from './modules/FeedbackWorkflowPanel.js'
 import { value } from './api.js'
 import type { AgentContext } from './agent.js'
@@ -71,6 +72,15 @@ export function apply(ctx: Context): void {
         try {
           const registry = scoped as unknown as { get(name: string, strict?: boolean): unknown }
           return registry.get('superagent.project', false) as SuperagentProjectService | undefined
+        } catch {
+          return undefined
+        }
+      },
+      // Agent 中心：能力目录、团队与规则的数据与写入门面；服务缺失时两页降级为说明。
+      get agentCenter(): AgentCenterService | undefined {
+        try {
+          const registry = scoped as unknown as { get(name: string, strict?: boolean): unknown }
+          return registry.get('superagent.agentCenter', false) as AgentCenterService | undefined
         } catch {
           return undefined
         }
