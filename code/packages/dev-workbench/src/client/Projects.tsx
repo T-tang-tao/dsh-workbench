@@ -101,7 +101,7 @@ export function Projects({ store, state, services, navigate }: {
   </>
 }
 
-/** 项目弹层挂在 Workbench 根上：驾驶舱与项目配置没有项目上下文导航，入口在那里也要能弹出来。 */
+/** 项目弹层挂在 Workbench 根上：工作与项目配置没有项目上下文导航，入口在那里也要能弹出来。 */
 export function ProjectModal({ store, state, services, dialog, busy }: { store: WorkbenchStore; state: WorkbenchState; services: AgentServices; dialog: ProjectDialog; busy: boolean }) {
   const element = useRef<HTMLDivElement>(null)
   const manuallyNamed = useRef(false)

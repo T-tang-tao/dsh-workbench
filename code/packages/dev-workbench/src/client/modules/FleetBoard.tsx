@@ -10,7 +10,7 @@ import { Card, Empty, Hint, Loading, formatTime, type ModuleProps } from '../ui.
 import { FleetCanvas } from './FleetCanvas.js'
 
 /**
- * 全局看板（Agent 中心 · 工作区级页面，只读）。
+ * 全局看板（工作 · 工作区级页面，只读）。
  *
  * 把每个项目的 SuperAgent 看板汇到一页：项目摘要 + 任务卡 + 选中任务的阶段协作图。
  * 不提供启动/审核/重试/验收——驱动 Ticket 的动作只在项目看板里做，这里只负责汇总与跳转。
@@ -91,7 +91,7 @@ export function FleetBoard({ services }: ModuleProps) {
       <div className="twb-section-head"><div><h2><Bot size={18} />全局看板<Hint text={FLEET_HINT} /></h2></div></div>
       <div className="twb-alert" role="status">
         <AlertTriangle size={15} />
-        <span>SuperAgent 服务未加载，无法汇总各项目看板；工作首页、工作任务与项目空间不受影响。</span>
+        <span>SuperAgent 服务未加载，无法汇总各项目看板；工作、项目空间不受影响。</span>
         <button onClick={() => { void services?.openSuperagent?.() }}><Bot size={14} />打开 SuperAgent 看板</button>
       </div>
     </section></div>

@@ -145,6 +145,27 @@ describe('project work view', () => {
     expect(html).toContain('还没有执行记录')
   })
 
+  it('opens the project board from the first open ticket and disables the action without one', () => {
+    const open = vi.fn().mockResolvedValue(undefined)
+    const services = {
+      superagentProject: {
+        list: vi.fn().mockResolvedValue([
+          { ticketId: 'SA-1', title: '待推进任务', status: 'READY', stage: 'requirements', updatedAt: '', open: true, statusLabel: '待推进', stageLabel: '需求', taskTypeLabel: '需求', artifacts: [] },
+          { ticketId: 'SA-2', title: '已完成任务', status: 'DONE', stage: 'delivery', updatedAt: '', open: false, statusLabel: '已完成', stageLabel: '交付', taskTypeLabel: '交付', artifacts: [] },
+        ]),
+        open,
+        workflow: vi.fn().mockResolvedValue([]),
+      },
+    } as unknown as ModuleProps['services']
+    const html = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services }))
+    expect(html).toContain('打开项目看板')
+    // SSR 首帧任务单尚未读回：按钮应禁用并说明正在读取，而不是先给一个可点击的空动作。
+    expect(html).toMatch(/disabled="" title="正在读取任务单"/)
+    const missing = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services: { superagentProject: { list: vi.fn().mockResolvedValue([]), open, workflow: vi.fn().mockResolvedValue([]) } } as unknown as ModuleProps['services'] }))
+    expect(missing).toContain('打开项目看板')
+    expect(missing).toMatch(/disabled="" title="正在读取任务单"/)
+  })
+
   it('renders the six entry radios with the first selected by default', () => {
     const html = renderToStaticMarkup(React.createElement(WorkStart, { selected: 'requirement-design', onSelect: noop, intent: '', onIntent: noop, onSubmit: noop }))
     expect(html.match(/role="radio"/g)?.length).toBe(6)

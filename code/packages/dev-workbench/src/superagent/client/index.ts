@@ -185,7 +185,7 @@ export function apply(ctx: Context): void {
       'superagent: project task service',
     )
 
-    // Agent 中心（能力目录 / 团队与规则 / 全局看板）的唯一数据门面：读写都走这里，
+    // Agent 中心（Agent 团队 / 能力与工具 / 执行记录）的唯一数据门面：读写都走这里，
     // 写操作的 CAS 与 human-only 校验由 Host 负责，页面不再复制一份。
     const agentCenter: AgentCenterService = createAgentCenterService(scoped.remote.superagent, store)
     scoped.effect(

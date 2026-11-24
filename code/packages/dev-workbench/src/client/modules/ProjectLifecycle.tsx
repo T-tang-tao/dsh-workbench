@@ -77,8 +77,8 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
     drill(page)
   }
   const openEntry = (entryId: string): void => {
-    store.setViewFilter('work', { query: entryId })
-    drill('work')
+    store.setViewFilter('project-work', { query: entryId })
+    drill('project-work')
   }
 
   const unknownTitle = degraded ? '项目数据读取失败，数字不可信' : '项目数据暂不可用'
@@ -180,7 +180,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
       {!!assets?.warnings.length && <details className="twb-asset-warnings"><summary>数据读取提示 ({assets.warnings.length})</summary>{assets.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
     </>}
 
-    <Card label="从这里开始工作" title="从这里开始工作" icon={<GitBranch size={18} />} hint="产品生命线只读；选一个工作入口，到「工作任务」用一句话说明你要完成什么，再决定是交给你自己、专业 Agent 还是交给主控。">
+    <Card label="从这里开始工作" title="从这里开始工作" icon={<GitBranch size={18} />} hint="产品生命线只读；选一个工作入口，到「工作 › 任务」用一句话说明你要完成什么，再决定是交给你自己、专业 Agent 还是交给主控。">
       <div className="twb-entry-chips">
         {ENTRY_CARDS.map(card => <button key={card.id} className="twb-chip" onClick={() => openEntry(card.id)}>{card.title}</button>)}
       </div>

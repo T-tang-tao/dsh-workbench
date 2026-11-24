@@ -141,7 +141,7 @@ export type AgentServices = Pick<Context, 'workspaces' | 'sessions' | 'uiWorkspa
   superagentProject?: SuperagentProjectService
   /** Unified global opener for the SuperAgent main conversation. */
   openSuperagent?: (projectId?: string) => Promise<void>
-  /** Agent 中心（能力目录 / 团队与规则）的唯一数据门面；SuperAgent 未加载时页面降级为说明。 */
+  /** Agent 中心（Agent 团队 / 能力与工具 / 执行记录）的唯一数据门面；SuperAgent 未加载时页面降级为说明。 */
   agentCenter?: AgentCenterService
   /** Binds the feedback workflow board to the created session; absent means plain handoff. */
   bindFeedbackWorkflow?: (context: AgentContext, sessionId: string) => Promise<void>

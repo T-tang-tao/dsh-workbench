@@ -38,7 +38,7 @@ export function WorkStart({ cards = ENTRY_CARDS, selected, onSelect, intent, onI
 export function ProjectWork({ store, state, navigate, onAgent, services }: Pick<ModuleProps, 'store' | 'state' | 'navigate' | 'onAgent' | 'services'>) {
   const projectId = state.filters.projectId
   const projectName = state.project?.project.name || state.project?.project.id || projectId
-  const [selected, setSelected] = useState(() => entryCard(store.viewFilter('work').query)?.id ?? ENTRY_CARDS[0].id)
+  const [selected, setSelected] = useState(() => entryCard(store.viewFilter('project-work').query)?.id ?? ENTRY_CARDS[0].id)
   const [intent, setIntent] = useState('')
   const [taskCards, setTaskCards] = useState<SuperagentTaskCard[]>()
   const [taskError, setTaskError] = useState('')
@@ -69,6 +69,14 @@ export function ProjectWork({ store, state, navigate, onAgent, services }: Pick<
     setBusy(true)
     supervised.open(projectId, ticketId).catch((error: unknown) => setTaskError(error instanceof Error ? error.message : String(error))).finally(() => setBusy(false))
   }
+  // 项目空间也要能直达本项目看板：用第一个可推进的任务单打开，没有任务单时禁用并说明原因。
+  const firstOpenTask = taskCards?.find(item => item.open) ?? taskCards?.[0]
+  const openBoard = (): void => {
+    if (!supervised) { setTaskError('未安装智能任务编排插件，无法打开项目看板。'); return }
+    if (!firstOpenTask) { setTaskError('本项目还没有任务单；先提交一次工作，再打开项目看板。'); return }
+    setBusy(true)
+    supervised.open(projectId, firstOpenTask.ticketId).catch((error: unknown) => setTaskError(error instanceof Error ? error.message : String(error))).finally(() => setBusy(false))
+  }
   /** 任务单的成果链接：只做页面跳转与筛选，不复制资产正文。 */
   const openArtifact = (kind: string, id: string): void => {
     if (!id) return
@@ -86,7 +94,7 @@ export function ProjectWork({ store, state, navigate, onAgent, services }: Pick<
       <WorkStart selected={selected} onSelect={setSelected} intent={intent} onIntent={setIntent} onSubmit={submit} />
     </Card>
 
-    <Card label="任务单" title="任务单" icon={<ListTodo size={18} />} hint="本项目的 SuperAgent 任务单；类型、状态、阶段使用中文标签，成果链接指向已经写入的项目资产。">
+    <Card label="任务单" title="任务单" icon={<ListTodo size={18} />} hint="本项目的 SuperAgent 任务单；类型、状态、阶段使用中文标签，成果链接指向已经写入的项目资产。" actions={supervised ? <button disabled={busy || !firstOpenTask} title={!taskCards ? '正在读取任务单' : !taskCards.length ? '本项目还没有任务单' : undefined} onClick={openBoard}>打开项目看板</button> : undefined}>
       {!supervised
         ? <p className="twb-muted">未安装智能任务编排插件：这里只显示工作台的 Agent 执行记录；安装后可看到主控生成的任务单。</p>
         : taskError ? <p className="twb-muted">任务单读取失败：{taskError}</p>
@@ -106,7 +114,7 @@ export function ProjectWork({ store, state, navigate, onAgent, services }: Pick<
               </li>)}</ul>}
     </Card>
 
-    <Card label="最近执行记录" title="最近执行记录" icon={<Bot size={18} />} hint="工作台发起的 Agent 任务与测试执行记录；详细日志与证据在「运行中心 · 执行记录」。">
+    <Card label="最近执行记录" title="最近执行记录" icon={<Bot size={18} />} hint="工作台发起的 Agent 任务与测试执行记录；详细日志与证据在「Agent 中心 · 执行记录」。">
       {!tasks ? <Loading label="正在读取执行记录…" />
         : !recent.length ? <p className="twb-muted">还没有执行记录。</p>
           : <ul className="twb-task-list">{recent.map(task => <li key={task.taskId}>

@@ -18,7 +18,7 @@ status: active
 | `TaskWorkflow.nodes[].artifacts / metrics / attempts`、顶层 `lastEvent` | 同上 | 只读；`metrics.durationMs` 缺失按边界规则降级 |
 | `TaskWorkflow.reviews`、`TicketDetailView.approvals` | Ticket 详情快照 | 阶段结论取 `reviews` 中该阶段最近一条 `ReviewView.result`；审批事件取 `approvals` |
 | `TicketView.waitingOn / pendingApprovals / updatedAt` | 工作流快照中的 Ticket | 只读；`WaitingOn` 枚举不改 |
-| 驾驶舱汇总 | Workbench 现有汇总 + 同周期一次 SuperAgent workflow 查询 | 提示条复用同一份快照，不单独轮询 |
+| 待我决定汇总 | Workbench 现有汇总 + 同周期一次 SuperAgent workflow 查询 | 提示条复用同一份快照，不单独轮询 |
 
 模块实现集中在 `packages/dev-workbench/src/superagent/client/collab.ts`（纯投影）、`client/modules/collab.ts`（驾驶舱待决投影）及既有六个目标组件；`superagent/shared/api.ts` 禁止修改。
 
