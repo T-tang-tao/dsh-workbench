@@ -2003,3 +2003,27 @@
 .twb-fleet-stage-title { font-weight: 600; }
 .twb-fleet-stage-agents, .twb-fleet-stage-summary { color: var(--twb-muted); font-size: 11px; overflow-wrap: anywhere; }
 @media (max-width: 900px) { .twb-fleet-canvas { padding: 10px 8px; } .twb-fleet-stage { width: 100%; } }
+
+/* 全局看板：卡片与看板同构——项目块、任务卡、阶段卡都用同一套描边/阴影/悬停。 */
+.twb-fleet-project { margin-top: 16px; border: 1px solid var(--twb-border); border-radius: 10px; background: var(--twb-panel); box-shadow: 0 1px 2px color-mix(in srgb, var(--twb-ink) 4%, transparent); overflow: hidden; }
+.twb-fleet-project-head { border-bottom: 1px solid var(--twb-border); }
+.twb-fleet-tasks { padding: 12px; }
+.twb-fleet-card { border-radius: 9px; box-shadow: 0 1px 2px color-mix(in srgb, var(--twb-ink) 4%, transparent); transition: transform .12s ease, box-shadow .12s ease, border-color .12s ease; }
+.twb-fleet-card:hover { transform: translateY(-1px); box-shadow: 0 6px 16px color-mix(in srgb, var(--twb-ink) 8%, transparent); }
+.twb-fleet-ticket { min-height: 92px; padding: 11px 12px 10px; }
+.twb-fleet-ticket-title { font-size: 13px; line-height: 19px; }
+.twb-fleet-ticket-foot .twb-muted { margin-left: auto; }
+.twb-fleet-stage { width: 220px; min-height: 116px; padding: 10px 12px; gap: 5px; }
+.twb-fleet-stage-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.twb-fleet-stage-head .twb-fleet-state { margin-left: auto; }
+.twb-fleet-step { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--twb-soft); color: var(--twb-muted); font-size: 11px; font-weight: 650; flex: 0 0 auto; }
+.twb-fleet-step.is-active { background: var(--twb-primary); color: var(--twb-on-accent); }
+.twb-fleet-step.is-ok { background: var(--twb-success); color: var(--twb-on-accent); }
+.twb-fleet-step.is-warn { background: var(--twb-tone-amber, #d9a441); color: var(--twb-on-accent); }
+.twb-fleet-step.is-bad { background: var(--twb-danger); color: var(--twb-on-accent); }
+.twb-fleet-stage-title { font-size: 13px; font-weight: 600; }
+.twb-fleet-stage-agents { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.twb-fleet-stage-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.twb-fleet-stage.is-selected { border-color: color-mix(in srgb, var(--twb-accent) 55%, var(--twb-border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--twb-accent) 12%, transparent), 0 6px 16px color-mix(in srgb, var(--twb-ink) 8%, transparent); }
+.twb-fleet-empty { grid-column: 1 / -1; margin: 0; padding: 16px; border: 1px dashed var(--twb-border); border-radius: 9px; color: var(--twb-muted); font-size: 12px; text-align: center; }
+@media (max-width: 900px) { .twb-fleet-stage { width: 100%; min-height: 0; } }

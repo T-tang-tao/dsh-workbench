@@ -118,7 +118,7 @@ export function FleetCanvas({ graph, task, selectedStage, onSelectStage, onOpenS
       </div>
     </div>
     <div className="twb-fleet-stages">
-      {graph.stages.map(stage => <button
+      {graph.stages.map((stage, index) => <button
         key={stage.stage}
         ref={node => { if (node) cards.current.set(stage.stage, node); else cards.current.delete(stage.stage) }}
         type="button"
@@ -126,8 +126,11 @@ export function FleetCanvas({ graph, task, selectedStage, onSelectStage, onOpenS
         aria-pressed={selectedStage === stage.stage}
         onClick={() => onSelectStage(stage.stage)}
       >
-        <span className="twb-fleet-stage-title">{stage.label}</span>
-        <span className={`twb-fleet-state is-${stage.state}`}>{stage.stateLabel}</span>
+        <span className="twb-fleet-stage-head">
+          <span className={`twb-fleet-step is-${stage.state}`} aria-hidden="true">{index + 1}</span>
+          <span className="twb-fleet-stage-title">{stage.label}</span>
+          <span className={`twb-fleet-state is-${stage.state}`}>{stage.stateLabel}</span>
+        </span>
         <span className="twb-fleet-stage-agents">{stage.agents.length > 0 ? stage.agents.join(' · ') : '未派发 Agent'}</span>
         <span className="twb-fleet-stage-summary">{stage.summary || `${stage.artifacts} 个产物`}</span>
       </button>)}
