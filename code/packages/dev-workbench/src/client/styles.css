@@ -1839,3 +1839,40 @@
 .twb-project-overview:has(.twb-help) { overflow: visible; }
 /* 二级页签条只有上下文、没有页名时，上下文仍贴右。 */
 .twb-section-meta { margin-left: auto; }
+
+/* Agent 中心：能力目录（工作区级只读）与团队与规则（策略/提示词编辑）。 */
+.twb-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.twb-agent-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.twb-agent-group { margin-top: 16px; }
+.twb-agent-group-title { margin: 0 0 8px; font-size: 12px; font-weight: 650; color: var(--twb-ink); }
+.twb-agent-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 16px; margin: 10px 0; }
+.twb-agent-facts > div { min-width: 0; }
+.twb-agent-facts dt { color: var(--twb-muted); font-size: 11px; }
+.twb-agent-facts dd { margin: 2px 0 0; overflow-wrap: anywhere; font-size: 12px; }
+.twb-agent-schema > summary { cursor: pointer; color: var(--twb-muted); font-size: 12px; }
+.twb-agent-schema pre { max-height: 260px; margin-top: 8px; padding: 10px; overflow: auto; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-soft); font-size: 11px; }
+.twb-agent-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.twb-agent-option { display: flex; align-items: flex-start; gap: 7px; padding: 8px 10px; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-panel); cursor: pointer; }
+.twb-agent-option.selected { border-color: color-mix(in srgb, var(--twb-accent) 45%, var(--twb-border)); background: color-mix(in srgb, var(--twb-accent) 6%, var(--twb-panel)); }
+.twb-agent-option em, .twb-agent-flag em { display: block; color: var(--twb-muted); font-size: 11px; font-style: normal; }
+.twb-agent-review { min-width: 220px; flex: 1 1 260px; margin: 0; padding: 8px 10px; border: 1px solid var(--twb-border); border-radius: 7px; }
+.twb-agent-review legend { padding: 0 4px; font-size: 12px; font-weight: 600; }
+.twb-agent-review legend code { display: block; color: var(--twb-muted); font-size: 10px; font-weight: 400; }
+.twb-agent-review label { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; font-size: 12px; }
+.twb-agent-review p { margin-top: 5px; font-size: 11px; }
+.twb-agent-flags { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin-top: 12px; }
+.twb-agent-flag { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; }
+.twb-agent-flag[aria-disabled="true"] { opacity: .72; }
+.twb-agent-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.twb-agent-policy fieldset { margin: 0 0 14px; padding: 0; border: 0; }
+.twb-agent-policy legend { margin-bottom: 8px; font-size: 12px; font-weight: 650; }
+.twb-agent-dirty { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; padding: 8px 11px; border: 1px solid color-mix(in srgb, var(--twb-tone-amber, #d9a441) 45%, var(--twb-border)); border-radius: 7px; background: var(--twb-soft); font-size: 12px; }
+.twb-agent-warn { margin: 8px 0; padding: 8px 11px; border-left: 3px solid var(--twb-danger); background: var(--twb-soft); font-size: 12px; }
+.twb-agent-conventions, .twb-agent-project-context { margin-top: 12px; }
+.twb-agent-conventions h3, .twb-agent-project-context h3 { margin: 0 0 6px; font-size: 12px; font-weight: 650; }
+.twb-agent-prompt-sections { display: grid; gap: 10px; }
+.twb-agent-prompts textarea { min-height: 84px; }
+.twb-agent-history { margin-top: 10px; font-size: 12px; }
+.twb-agent-history summary { cursor: pointer; color: var(--twb-muted); }
+@media (max-width: 1100px) { .twb-agent-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .twb-agent-metrics { grid-template-columns: minmax(0, 1fr); } }

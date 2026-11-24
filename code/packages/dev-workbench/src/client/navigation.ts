@@ -37,7 +37,7 @@ const domainList: readonly DomainDefinition[] = [
   { id: 'home', key: 'dev-workbench-home', label: '工作首页', description: '从目标开始，查看待我决定、进行中、阻塞和最近成果。', icon: LayoutDashboard, sections: [{ id: 'home', label: '工作首页', description: '发起和跟踪工作。' }], sidebar: true },
   { id: 'works', key: 'dev-workbench-works', label: '工作任务', description: '管理所有 Work 的计划、执行、成果和验收。', icon: ListTodo, sections: [{ id: 'work-center', label: '工作任务', description: '查看和创建 Work。' }], sidebar: true },
   { id: 'projects', key: 'dev-workbench-project-space', label: '项目空间', description: '进入项目背景、专业资产和关联工作。', icon: FolderKanban, sections: projectSections, sidebar: true },
-  { id: 'agents', key: 'dev-workbench-agent-center', label: 'Agent 中心', description: '管理能力目录、团队和执行策略。', icon: Bot, sections: [{ id: 'capabilities', label: '能力目录', description: '查看可用 Agent、工具和测试能力。' }, { id: 'policy', label: '团队与策略', description: '管理团队运行策略和授权。' }], sidebar: true },
+  { id: 'agents', key: 'dev-workbench-agent-center', label: 'Agent 中心', description: '查看能力目录、团队运行现状与项目策略，并在此修改运行配置。', icon: Bot, sections: [{ id: 'capabilities', label: '能力目录', description: '查看可用 Agent、工具和测试能力及其来源。' }, { id: 'policy', label: '团队与规则', description: '查看团队运行现状、项目策略与提示词版本。' }], sidebar: true },
   { id: 'runs', key: 'dev-workbench-run-center', label: '运行中心', description: '查看 Agent 运行、执行记录、日志和恢复。', icon: CircleGauge, sections: [{ id: 'run-center', label: '运行诊断', description: '查看运行诊断和恢复操作。' }, { id: 'records', label: '执行记录', description: '查看工作台 Agent 执行记录。' }], sidebar: true },
   { id: 'settings', key: 'dev-workbench-settings', label: '工作台配置', description: '配置项目数据、迁移对账与界面偏好。', icon: Settings2, sections: [{ id: 'config', label: '项目配置', description: '设置项目数据、解释器和默认项。' }, { id: 'migration', label: '迁移与对账', description: '查看迁移 rehearsal 和差异。' }, { id: 'preferences', label: '界面偏好', description: '固定专业台和个人导航偏好。' }], sidebar: true },
 ]
@@ -61,7 +61,8 @@ export function sectionDefinition(section: SectionId): SectionDefinition {
   return domainDefinition('home').sections[0]
 }
 export function needsEnvironment(section: SectionId): boolean { return section === 'analysis' || section === 'cases' || section === 'automation' || section === 'execution' || section === 'defects' }
-export function isWorkspaceWide(section: SectionId): boolean { return ['home', 'work-center', 'projects', 'capabilities', 'policy', 'run-center', 'records', 'config', 'migration', 'preferences'].includes(section) }
+/** 工作区级页面：不绑定项目，也不应被项目上下文卡住。团队与规则含项目策略，必须显示项目选择器。 */
+export function isWorkspaceWide(section: SectionId): boolean { return ['home', 'work-center', 'projects', 'capabilities', 'run-center', 'records', 'config', 'migration', 'preferences'].includes(section) }
 export function needsProject(section: SectionId): boolean { return !isWorkspaceWide(section) }
 /** 分区页签的目标页：取该分区第一个可见页，档案页（hidden）不占页签位次。 */
 export function firstGroupSection(group: ProjectGroupId): SectionId | undefined {

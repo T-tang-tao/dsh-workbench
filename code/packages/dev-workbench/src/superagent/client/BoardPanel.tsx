@@ -18,6 +18,11 @@ import { buildFleetForest, fleetDetail } from './fleet/fleetForest.ts'
 import { buildFleetFocus } from './fleet/focus.ts'
 import { AgentGraph } from './fleet/AgentGraph.tsx'
 import { AgentTeam } from './fleet/AgentTeam.tsx'
+import {
+  AUTONOMY_OPTIONS, POLICY_DELIVERY_FLAGS, POLICY_FLAGS, POLICY_NUMBERS, POLICY_REVIEW_MODES, REVIEW_MODE_OPTIONS,
+  RUNTIME_STATUS_LABEL, isPolicyDirty, nextPolicyDraft, nextQuickAutonomy, policySaveNotice, policySavePayload,
+  reviewAgent, shouldClosePolicy, type PolicyFlag, type PolicyNumber, type PolicyReviewModeKey,
+} from './policy.ts'
 import { PulseEvents } from './fleet/PulseEvents.tsx'
 import { PulseHeader } from './fleet/PulseHeader.tsx'
 import { PulseTasks } from './fleet/PulseTasks.tsx'
@@ -713,110 +718,11 @@ function AutonomySwitch({ autonomy, onToggle }: { autonomy: Autonomy; onToggle: 
   )
 }
 
-type PolicyFlag = {
-  [K in keyof ProjectPolicy]: ProjectPolicy[K] extends boolean ? K : never
-}[keyof ProjectPolicy]
-type PolicyNumber = {
-  [K in keyof ProjectPolicy]: ProjectPolicy[K] extends number ? K : never
-}[keyof ProjectPolicy]
-type PolicyReviewModeKey = 'requirementReviewMode' | 'codeReviewMode'
-
-export function nextQuickAutonomy(autonomy: Autonomy): Autonomy | undefined {
-  if (autonomy === 'auto') return 'confirm'
-  if (autonomy === 'confirm') return 'auto'
-  return undefined
-}
-
-const POLICY_FIELDS = [
-  'autonomy', 'requirementReviewMode', 'codeReviewMode', 'autoTesting', 'autoRetry', 'autoCommit',
-  'autoPush', 'autoMerge', 'requireRequirementConfirmation', 'requireFinalAcceptance',
-  'maxAttempts', 'maxReviewRetries', 'maxTestRetries', 'timeoutMinutes',
-] as const satisfies readonly Exclude<keyof ProjectPolicy, 'revision'>[]
-
-export function policySavePayload(
-  draft: ProjectPolicy | Partial<ProjectPolicy>,
-  loaded: ProjectPolicy,
-): { patch: Partial<ProjectPolicy>; expectedRevision: number } {
-  const patch: Partial<ProjectPolicy> = {}
-  for (const key of POLICY_FIELDS) {
-    if (draft[key] !== undefined && draft[key] !== loaded[key]) {
-      Object.assign(patch, { [key]: draft[key] })
-    }
-  }
-  return { patch, expectedRevision: loaded.revision }
-}
-
-export function isPolicyDirty(
-  draft: ProjectPolicy | Partial<ProjectPolicy> | undefined,
-  loaded: ProjectPolicy | undefined,
-): boolean {
-  if (!draft || !loaded) return false
-  return Object.keys(policySavePayload(draft, loaded).patch).length > 0
-}
-
-export function shouldClosePolicy(dirty: boolean, confirm: () => boolean): boolean {
-  return !dirty || confirm()
-}
-
-export function policySaveNotice(result: { revision?: number }): string {
-  const revision = result.revision === undefined ? '策略已保存' : `已保存 revision ${result.revision}`
-  return `${revision}；后续派发与自动推进读取新策略，运行中的 Session 不会中途切换模型或权限。`
-}
-
-export function nextPolicyDraft(
-  currentDraft: ProjectPolicy | Partial<ProjectPolicy> | undefined,
-  previousPolicy: ProjectPolicy | undefined,
-  nextPolicy: ProjectPolicy | undefined,
-): ProjectPolicy | Partial<ProjectPolicy> | undefined {
-  if (!currentDraft || !previousPolicy) return nextPolicy
-  return isPolicyDirty(currentDraft, previousPolicy) ? currentDraft : nextPolicy
-}
-
-const POLICY_REVIEW_MODES: { key: PolicyReviewModeKey; label: string; agentId: string; preset: string }[] = [
-  { key: 'requirementReviewMode', label: '需求独立审核', agentId: 'agent-requirement-reviewer', preset: 'requirement-reviewer' },
-  { key: 'codeReviewMode', label: '代码独立审核', agentId: 'agent-code-reviewer', preset: 'code-reviewer' },
-]
-
-const REVIEW_MODE_OPTIONS: { value: ProjectPolicy['requirementReviewMode']; label: string; hint: string }[] = [
-  { value: 'automatic', label: '自动派发', hint: '执行完成后立即派发给固定 Reviewer' },
-  { value: 'manual', label: '人工启动', hint: '停在审核节点，等你点「启动独立审核」' },
-]
-
-function reviewAgent(
-  item: (typeof POLICY_REVIEW_MODES)[number],
-  agents: AgentView[],
-): AgentView | undefined {
-  return agents.find(agent => (
-    agent.agentId === item.agentId && agent.preset === item.preset && agent.enabled && agent.assignable
-  ))
-}
-
-const POLICY_FLAGS: { key: PolicyFlag; label: string; hint: string }[] = [
-  { key: 'autoTesting', label: '自动进入测试', hint: '开发和审核完成后自动切换到测试阶段，不代替正式测试运行' },
-  { key: 'autoRetry', label: '失败自动重试', hint: '执行方失败时换会话重试，达到上限才停下' },
-  { key: 'requireRequirementConfirmation', label: '需求需人工确认', hint: '需求审核通过后仍等待你确认再进入开发' },
-  { key: 'requireFinalAcceptance', label: '交付需人工验收', hint: '全部阶段完成后等待你最终验收' },
-]
-
-const POLICY_DELIVERY_FLAGS: { key: PolicyFlag; label: string; hint: string }[] = [
-  { key: 'autoCommit', label: '允许任务分支内提交', hint: '只在任务分支内提交，不推送、不合并；实际命令仍受权限与审批约束' },
-]
-
-const POLICY_NUMBERS: { key: PolicyNumber; label: string; min: number; max: number; hint: string }[] = [
-  { key: 'maxAttempts', label: '执行尝试上限', min: 1, max: 20, hint: '包含首次执行' },
-  { key: 'maxReviewRetries', label: '审核返工上限', min: 1, max: 20, hint: '审核退回后最多返工次数' },
-  { key: 'maxTestRetries', label: '测试重试上限', min: 1, max: 20, hint: '测试失败后最多重试次数' },
-  { key: 'timeoutMinutes', label: '会话超时（分钟）', min: 1, max: 1440, hint: '到期终止会话并释放 Worker 槽位' },
-]
-
-const AUTONOMY_OPTIONS: { value: Autonomy; label: string; hint: string }[] = [
-  { value: 'manual', label: '手动', hint: '每一步都由你在会话或看板中发起' },
-  { value: 'confirm', label: '确认', hint: '等待人工推进，关键动作由你发起' },
-  { value: 'auto', label: '自动', hint: '验收通过后自动推进；人工门禁仍优先' },
-]
-
-const RUNTIME_STATUS_LABEL: Record<AgentView['runtimeStatus'], string> = {
-  unknown: '状态未知', available: '空闲', busy: '执行中',
+// 策略表单的字段清单、词表与纯函数统一放在 policy.ts：看板弹窗与工作台「Agent 中心 ·
+// 团队与规则」页面共用同一份，字段集合由同一批常量驱动。这里 re-export 保持既有导出路径，
+// 现有调用方（含 tests/superagent/policyView.test.ts）不需要改。
+export {
+  isPolicyDirty, nextPolicyDraft, nextQuickAutonomy, policySaveNotice, policySavePayload, shouldClosePolicy,
 }
 
 export function TeamRuntimeSummary({
