@@ -77,3 +77,19 @@ describe('Runtime workspace membership', () => {
     warn.mockRestore()
   })
 })
+
+describe('Runtime Work-scoped session identity', () => {
+  const workId = '00000000-0000-4000-8000-000000000001'
+
+  it('derives a deterministic Work session and parses it back', () => {
+    const sessionId = Runtime.workSessionId(workId)
+    expect(sessionId).toBe(`sa-work-${workId}`)
+    expect(Runtime.workIdFromSession(sessionId)).toBe(workId)
+  })
+
+  it('does not treat a Project orchestrator or malformed id as a Work session', () => {
+    expect(Runtime.workIdFromSession('sa-orchestrator-abc123')).toBeUndefined()
+    expect(Runtime.workIdFromSession('sa-work-not-a-uuid')).toBeUndefined()
+    expect(Runtime.workIdFromSession(undefined)).toBeUndefined()
+  })
+})

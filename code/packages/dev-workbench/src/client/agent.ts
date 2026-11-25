@@ -92,6 +92,10 @@ export interface HandoffRequest {
 export interface SuperagentTaskHandoff {
   openTask(input: HandoffRequest): Promise<{ sessionId: string }>
 }
+/** Optional Work-scoped main-control opener; absent means SuperAgent is not loaded. */
+export interface SuperagentWorkControl {
+  open(workId: string): Promise<{ sessionId: string }>
+}
 /** 项目·工作任务页只读展示的任务卡；由 SuperAgent 计算，不在工作台持久化。 */
 export interface SuperagentTaskCard {
   ticketId: string
@@ -139,6 +143,8 @@ export type AgentServices = Pick<Context, 'workspaces' | 'sessions' | 'uiWorkspa
   superagentHandoff?: SuperagentTaskHandoff
   /** Read-only task cards for the project work page; absent means show a hint instead. */
   superagentProject?: SuperagentProjectService
+  /** Work-scoped main-control opener; absent means the SuperAgent module is not loaded. */
+  superagentWorkControl?: SuperagentWorkControl
   /** Unified global opener for the SuperAgent main conversation. */
   openSuperagent?: (projectId?: string) => Promise<void>
   /** Agent 中心（Agent 团队 / 能力与工具 / 执行记录）的唯一数据门面；SuperAgent 未加载时页面降级为说明。 */

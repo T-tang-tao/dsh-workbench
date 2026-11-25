@@ -11,6 +11,8 @@ export interface SessionIdentity {
   agentId: string
   role: 'orchestrator' | 'worker'
   preset: string
+  /** Present only for a Work-scoped main-control session. */
+  workId?: string
 }
 
 export interface Denial {

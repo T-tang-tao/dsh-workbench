@@ -43,7 +43,7 @@ import { apply as applySuperagent } from '../superagent/host/index.ts'
 import type { SuperagentConfig } from '../superagent/host/config.ts'
 import { DEFAULT_CONFIG as SA_DEFAULT_CONFIG } from '../superagent/host/config.ts'
 import { internalRegistry } from '../shared/registry.ts'
-import type { ContextCenterPort, RawSuperagent, RawWorkbench, SuperagentExecutionPort, LegacySuperagentExecutionSnapshot } from '../shared/ports.ts'
+import type { ContextCenterPort, RawSuperagent, RawWorkbench, SuperagentExecutionPort, LegacySuperagentExecutionSnapshot, WorkControlPort, WorkControlContext, WorkMainControlBinding } from '../shared/ports.ts'
 
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
@@ -145,6 +145,13 @@ export class TestWorkbench extends TypertRemoteService {
     }
     internalRegistry.provide<RawWorkbench>('workbench', rawWorkbench)
     internalRegistry.provide<ContextCenterPort>('context-center', { context: request => this.projectContext(request, signal()) })
+    internalRegistry.provide<WorkControlPort>('work-control', {
+      context: workId => this.workControlContext(workId),
+      bind: async (workId, binding: WorkMainControlBinding, expectedRevision: number) => {
+        await this.ready()
+        await this.workService!.bindMainControl({ workId, expectedRevision, ...binding }, binding.boundBy)
+      },
+    })
     // 预设作用域挂工具时复用宿主同一份服务，不新建 storage domain。
     internalRegistry.provide<TestWorkbench>('testWorkbench-service', this)
     // 首次初始化在后台启动；失败时丢弃缓存的 Promise，等下一次请求重新初始化（见 ready()）。
@@ -265,6 +272,36 @@ export class TestWorkbench extends TypertRemoteService {
     this.manager=new TaskManager(store,spec=>this.ctx.subprocess.spawn(spec),()=>this.snapshot(),executable=>this.ctx.subprocess.resolveExecutable(executable))
     await this.manager.ready
     await this.reconcileActiveWorkRuns()
+  }
+  /** Read the Work context for the SuperAgent main control; never writes or infers a Project link. */
+  private async workControlContext(workId:string):Promise<WorkControlContext|undefined>{
+    await this.ready()
+    const work=await this.workService!.get(workId)
+    if(!work)return undefined
+    const workspace=await this.workspace(new AbortController().signal)
+    const projects:WorkControlContext['projects']=[]
+    const missingProjectIds:string[]=[]
+    for(const link of work.projectLinks){
+      const project=workspace.projects.find(item=>item.id===link.projectId)
+      if(project)projects.push({id:project.id,name:project.name,projectRoot:project.projectRoot})
+      else missingProjectIds.push(link.projectId)
+    }
+    const primaryLink=work.projectLinks.find(link=>link.isPrimary&&projects.some(project=>project.id===link.projectId))
+      ??work.projectLinks.find(link=>projects.some(project=>project.id===link.projectId))
+    const primaryProject=primaryLink?projects.find(project=>project.id===primaryLink.projectId):undefined
+    return {
+      workId:work.workId,
+      title:work.title,
+      goal:work.goal,
+      status:work.status,
+      revision:work.revision,
+      archived:Boolean(work.archivedAt),
+      workspaceRoot:primaryProject?.projectRoot||workspace.workspaceRoot,
+      projectIds:projects.map(project=>project.id),
+      projects,
+      missingProjectIds,
+      ...(primaryProject?{primaryProjectId:primaryProject.id}:{}),
+    }
   }
   private async reconcileActiveWorkRuns():Promise<void>{
     const works=await this.workService!.listForRunRecovery()

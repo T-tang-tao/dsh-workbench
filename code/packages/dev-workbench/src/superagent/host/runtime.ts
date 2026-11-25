@@ -196,4 +196,18 @@ export class Runtime {
     const hash = createHash('sha1').update(`${projectId}\n${projectRoot}`).digest('hex').slice(0, 10)
     return `sa-orchestrator-${hash}`
   }
+
+  /** A Work-scoped main-control session is keyed only by Work ID, not by a Project. */
+  static workSessionId(workId: string): string {
+    return `sa-work-${workId.trim()}`
+  }
+
+  /** Extract the Work ID from a Work-scoped main-control session; invalid IDs are ignored. */
+  static workIdFromSession(sessionId: string | undefined): string | undefined {
+    const value = (sessionId ?? '').trim()
+    const prefix = 'sa-work-'
+    if (!value.startsWith(prefix)) return undefined
+    const workId = value.slice(prefix.length)
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(workId) ? workId : undefined
+  }
 }
