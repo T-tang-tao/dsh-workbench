@@ -291,6 +291,14 @@ changes:
     to: draft
     summary: 新建需求 DEV_WORKBENCH-REQ-029（Agent Center 多项目编队控制台）
     source: 用户 2026-11-25 提供的 Agent Center 多项目编队画布方案 v1.3
+  - date: '2026-11-25'
+    requirement_id: DEV_WORKBENCH-REQ-030
+    actor: agent:dev-workbench
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-030（Agent 团队画布、扩展目录与 SuperAgent 命名）
+    source: 用户 2026-11-25 确认团队画布与运行画布分离、工具/Skills 只在点击 Agent 后的右侧档案展示、扩展按 Skills/插件/工具分组、导航保留 SuperAgent
 requirements:
   - requirement_id: DEV_WORKBENCH-REQ-001
     title: 需求评审结论与评审人可追溯
@@ -1134,6 +1142,52 @@ requirements:
     revision: 1
     updated: '2026-11-24T17:40:00Z'
     updated_by: agent:docs-agent
+  - requirement_id: DEV_WORKBENCH-REQ-030
+    title: Agent 团队画布与扩展目录
+    module_id: 工作台信息架构
+    priority: P1
+    risk: high
+    status: draft
+    source: 用户 2026-11-25 确认团队画布与运行画布分离、工具/Skills 只在点击 Agent 后的右侧档案展示、扩展按 Skills/插件/工具分组、导航保留 SuperAgent
+    description: >-
+      Agent 团队页由配置台账改为工作区级团队画布：1 主控 SuperAgent + 5 交付链（含条件 UI/UX） + 2 独立审核；UI/UX 不是独立跨职能分支，需求完成后由 SuperAgent 判定 UI 影响，none 不派发，major/new 先出原型与人工批准基线，minor 在现有基线上修订；画布用「需要 UI / 无需 UI」两条分支表示判定结果。
+      卡片只放身份、职责、关系与状态，不展示工具/Skills/插件，也不展示 Ticket、阶段进度、队列或人工验收。
+      点击 Agent 打开右侧档案，顶部为「概览 / 扩展」导航；概览含是什么/怎么协作/边界/最近参与/配置，
+      扩展按 Skills/插件/工具分组并显示数量。能力与工具页改名扩展，移出 Agent 行，按 Skills/插件/工具分组，
+      显示状态、版本与 used-by；used-by 点击回到团队画布并选中该 Agent。导航保留独立 SuperAgent 入口；
+      团队画布与团队规则分视图，规则页继续承载工作区级提示词/并发与项目级策略，保存仍走 human-only 与 revision CAS。
+      Agent→扩展 关系必须是只读投影或产品显式配置，缺失时显示未配置/未上报，不硬编码或伪造；运行画布不重做。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-030-AC-001
+        text: 给定已安装工作台并打开 Agent 中心 · Agent 团队，当渲染团队画布，则显示 1 主控（SuperAgent）、5 交付链（含条件 UI/UX）、2 独立审核，工作区级且不显示项目选择器，不出现 Ticket 编号、阶段进度、队列或人工验收节点；UI/UX 卡显示「条件派发」，画布同时显示「需要 UI」与「无需 UI」两条分支。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-030-AC-002
+        text: 给定团队画布，当点击任一 Agent 节点，则右侧档案打开并在顶部显示「概览 / 扩展」导航；概览含是什么、怎么协作、边界、最近参与与配置，扩展按 Skills、插件、工具分组并显示数量；关闭后回到团队画布且不改变画布布局。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-030-AC-003
+        text: 给定 SuperAgent 节点，当打开其档案，则标题为 SuperAgent 且带主控徽标，扩展导航显示其被分配的 Skills、插件与工具；不可派发，且不出现自动推送、自动合并或替代人工验收的动作。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-030-AC-004
+        text: 给定打开扩展页，则页签名为扩展，按 Skills、插件、工具分组并显示名称、类型、状态、版本与被哪些 Agent 使用；Agent 不作为扩展条目出现；点击 used-by 的 Agent 则回到团队画布并选中该 Agent。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-030-AC-005
+        text: 给定 Agent→扩展 映射缺失、服务未加载或版本不可用，当渲染团队画布、Agent 档案或扩展页，则显示未配置、未上报或未知，不把未知写成 0，不硬编码或伪造工具、Skills 或插件。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-030-AC-006
+        text: 给定打开团队规则，则工作区级规则与项目级策略、约定、上下文分开展示；项目策略与团队提示词的保存仍走 human-only 与 revision CAS，冲突时保留草稿且不静默覆盖；团队画布本身不显示项目选择器。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-030-AC-007
+        text: 给定侧栏导航与旧深链，则 Agent 中心页签依次为运行总览、Agent 团队、扩展、执行记录，独立 SuperAgent 入口保留；旧「能力与工具」section 值仍解析到扩展页，不出现空白页。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-030-AC-008
+        text: 给定 1024 宽视口、键盘操作与系统减少动态效果设置，则页面无横向溢出，Agent 档案在窄屏转为抽屉或底部面板，节点与导航可键盘到达，状态不只靠颜色，减少动态效果时关闭动画。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-030-AC-009
+        text: 给定运行画布与团队画布，则团队画布只通过「任务与验收」与「最近参与」跳转，不展示 Ticket 步骤、耗时、队列或验收结论；运行画布仍按项目级展示任务与验收。
+        status: draft
+    revision: 1
+    updated: '2026-11-25T08:45:00Z'
+    updated_by: agent:dev-workbench
 traceability:
   coverage_statuses:
     - active

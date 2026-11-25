@@ -245,7 +245,8 @@ describe('test engineer module content', () => {
     // COCKPIT-002：切换总览范围会调用 selectProject；若面板 ErrorBoundary 的 key 仍带 projectId 与
     // 上下文代次，驾驶舱会被整体重建，范围立刻退回「全部项目」。驾驶舱是工作区级页面，key 只随工作区变化。
     const source = readFileSync(new URL('../../src/client/Workbench.tsx', import.meta.url), 'utf8')
-    expect(source).toContain('activeSection === \'cockpit\' ? `cockpit:${state.workspace?.workspaceRoot}`')
+    expect(source).toContain("const workspaceOnlyPanel = activeSection === 'cockpit' || activeSection === 'agent-center' || activeSection === 'policy'")
+    expect(source).toContain('const panelKey = workspaceOnlyPanel ?')
     expect(source).not.toContain('key={`${activeSection}:${state.workspace?.workspaceRoot}:${state.filters.projectId}:${state.contextGeneration}`}')
   })
   it('shows the current project workbench without any multi-project summary control', async () => {

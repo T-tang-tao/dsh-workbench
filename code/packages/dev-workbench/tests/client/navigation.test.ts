@@ -41,9 +41,9 @@ describe('work-first navigation contract', () => {
   })
 
   it('marks global sections and environment-bound test sections', () => {
-    for (const section of ['home', 'cockpit', 'work-center', 'agent-center', 'projects', 'capabilities', 'records', 'config'] as const) expect(isWorkspaceWide(section)).toBe(true)
-    // Agent 团队承载项目策略：必须是项目级页面，工具栏才会出现项目选择器。
-    expect(needsProject('policy')).toBe(true)
+    for (const section of ['home', 'cockpit', 'work-center', 'agent-center', 'policy', 'projects', 'capabilities', 'records', 'config'] as const) expect(isWorkspaceWide(section)).toBe(true)
+    // Agent 团队是工作区级团队画布；项目选择器只在规则视图内出现。
+    expect(needsProject('policy')).toBe(false)
     expect(needsProject('capabilities')).toBe(false)
     expect(needsProject('cockpit')).toBe(false)
     expect(needsProject('project-work')).toBe(true)

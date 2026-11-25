@@ -57,7 +57,7 @@ const domainList: readonly DomainDefinition[] = [
     icon: Bot,
     sections: [
       { id: 'agent-center', label: '运行总览', description: '查看工作区所有项目的运行状态、需求编队与待处理异常。' },
-      { id: 'policy', label: 'Agent 团队', description: '查看全部 Agent 的运行状态、可派发性与团队规则。' },
+      { id: 'policy', label: 'Agent 团队', description: '查看工作区团队画布、协作关系与团队规则。' },
       { id: 'capabilities', label: '能力与工具', description: '查看 Agent 可用的工具、测试引擎与能力来源。' },
       { id: 'records', label: '执行记录', description: '查看工作台 Agent 执行记录。' },
     ],
@@ -108,7 +108,7 @@ export function needsEnvironment(section: string): boolean {
 }
 /** 工作区级页面：不绑定项目，也不应被项目上下文卡住；`policy` 是项目级但自带未选项目空态。 */
 export function isWorkspaceWide(section: string): boolean {
-  return ['home', 'cockpit', 'work-center', 'agent-center', 'projects', 'capabilities', 'records', 'config'].includes(resolveSectionId(section))
+  return ['home', 'cockpit', 'work-center', 'agent-center', 'policy', 'projects', 'capabilities', 'records', 'config'].includes(resolveSectionId(section))
 }
 export function needsProject(section: string): boolean { return !isWorkspaceWide(section) }
 /** 分区页签的目标页：取该分区第一个可见页，档案页（hidden）不占页签位次。 */
