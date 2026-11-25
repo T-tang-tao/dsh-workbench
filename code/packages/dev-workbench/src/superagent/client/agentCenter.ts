@@ -1,9 +1,10 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
-  AgentView, BoardView, CapabilityView, ProjectOption, ProjectPolicy, PromptStateView, SavePromptsInput,
-  TaskWorkflow, WorkspaceCapabilities,
+  BoardView, CapabilityView, Decision, ProjectOption, ProjectPolicy, ProjectWorkflow, PromptStateView,
+  RetryMode, ReviewTargetKind, RunCenterView, SavePromptsInput, SuperagentTeamView, TaskWorkflow, TicketDetailView,
 } from '../shared/api.ts'
 import type { SuperagentApi, SuperagentStore } from './store.ts'
+import { enterProject, sendToOrchestrator, type SuperagentServices } from './session.ts'
 
 /**
  * Agent 中心（工作台侧）读取与写入 SuperAgent 运行配置的唯一门面。
@@ -11,13 +12,14 @@ import type { SuperagentApi, SuperagentStore } from './store.ts'
  * 工作台只看到这个可选服务：插件未安装时两页降级为说明；服务存在时，能力目录、团队与规则、
  * 全局看板都通过这里拿数据，写操作（项目策略、团队提示词）也只走这一条路径——Host 对每个
  * Remote 做 `assertHumanRemote` 与 `expectedRevision`/`baseRevision` 校验，页面不复制 CAS 逻辑。
+ *
+ * REQ-029 起，本服务再承担 Agent Center 页面所需的只读快照与人工动作转发：
+ * - 读：项目工作流、Ticket 详情、运行中心；
+ * - 入口：打开项目真实 orchestratorSessionId（绝不打开 Worker 会话）；
+ * - 写：启动/暂停/恢复/取消/重试/审核/验收/审批，全部包装既有 Remote，状态机仍由 Host 持有。
  */
 
-export interface AgentCenterTeam {
-  agents: AgentView[]
-  capabilities: WorkspaceCapabilities
-  maxConcurrentWorkers: number
-}
+export type AgentCenterTeam = SuperagentTeamView
 
 /** 单个项目的看板投影；读取失败时只带原因，调用方显示「暂不可用」而不是 0。 */
 export interface AgentCenterBoard {
@@ -27,13 +29,35 @@ export interface AgentCenterBoard {
   error?: string
 }
 
+export type AgentCenterTicketAction = 'start' | 'continue' | 'pause' | 'resume' | 'cancel'
+
 export interface AgentCenterService {
   /** 工作区级能力目录（Agent + 工作台工具 + Python 测试引擎）。 */
   catalog(): Promise<CapabilityView[]>
   /** 团队运行摘要所需的一次性快照：agents / capabilities / maxConcurrentWorkers。 */
   team(): Promise<AgentCenterTeam>
-  /** 全局看板：逐个项目读取看板，单项目失败不影响其它项目。 */
+  /** 全局看板：逐个项目读取看板，单项目失败不影响其它项目；并发受 BOARD_CONCURRENCY 限制。 */
   boards(): Promise<AgentCenterBoard[]>
+  /** 当前项目看板；项目画布与总览共用同一份 BoardView 投影。summary 模式不返回 tasks。 */
+  board(projectId: string, summary?: boolean): Promise<BoardView>
+  /** 项目完整工作流；画布与详情共用同一份快照，不按 Ticket 重复请求。 */
+  workflow(projectId: string): Promise<ProjectWorkflow>
+  /** 单个 Ticket 的完整记录（Assignment/Session/审批/产物/事件）。 */
+  ticket(ticketId: string): Promise<TicketDetailView>
+  /** 项目运行中心（诊断、资源、恢复动作）。 */
+  runCenter(projectId: string): Promise<RunCenterView>
+  /**
+   * 打开项目主控入口。带 request 时把请求交给主控（用于「新建需求」），
+   * 不带时只打开/恢复真实 orchestratorSessionId。两条路径都复用 enterProject。
+   */
+  openOrchestrator(projectId: string, request?: string): Promise<void>
+  /** 执行 Ticket 状态动作；成功由调用方重读快照确认。 */
+  action(ticketId: string, action: AgentCenterTicketAction): Promise<void>
+  retry(ticketId: string, mode: RetryMode): Promise<void>
+  startReview(ticketId: string, targetKind: ReviewTargetKind): Promise<void>
+  decide(ticketId: string, decision: Decision, note: string): Promise<void>
+  /** 人工审批；decidedBy 固定 'ui'，与 SuperAgent 看板同一身份口径。 */
+  approve(ticketId: string, approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket'): Promise<void>
   policy(projectId: string): Promise<ProjectPolicy>
   /** 保存后重读策略，返回 Host 递增后的 revision；看板 store 停在同项目时同步它的快照。 */
   savePolicy(projectId: string, patch: Partial<ProjectPolicy>, expectedRevision: number): Promise<ProjectPolicy>
@@ -42,6 +66,8 @@ export interface AgentCenterService {
 }
 
 const BOARD_TIMEOUT_MS = 10_000
+/** 总览首屏最多同时读取 3 个项目，避免项目数一多就打满 Host。 */
+const BOARD_CONCURRENCY = 3
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -63,33 +89,85 @@ function withTimeout<T>(call: Promise<T>, ms: number): Promise<T> {
   })
 }
 
+/** 有界并发映射；返回顺序与输入一致。空数组不启动任何 worker。 */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, task: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length)
+  if (items.length === 0) return results
+  let next = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (true) {
+      const index = next
+      next += 1
+      if (index >= items.length) return
+      results[index] = await task(items[index], index)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
+
 export function createAgentCenterService(
   api: SuperagentApi,
   store: SuperagentStore,
+  services: SuperagentServices,
 ): AgentCenterService {
   return {
     async catalog(): Promise<CapabilityView[]> {
       return unwrap(api.getCapabilityCatalog())
     },
     async team(): Promise<AgentCenterTeam> {
-      const workspace = await unwrap(api.workspace())
-      return {
-        agents: workspace.agents,
-        capabilities: workspace.capabilities,
-        maxConcurrentWorkers: workspace.maxConcurrentWorkers,
-      }
+      return unwrap(api.team())
     },
     async boards(): Promise<AgentCenterBoard[]> {
       const workspace = await unwrap(api.workspace())
       // 逐个项目独立读取：单个项目目录丢失只让该区块「暂不可用」，整页其余照常。
-      return Promise.all(workspace.projects.map(async project => {
+      return mapLimit(workspace.projects, BOARD_CONCURRENCY, async project => {
         try {
-          const board = await withTimeout(unwrap(api.board(project.id)), BOARD_TIMEOUT_MS)
+          const board = await withTimeout(unwrap(api.board(project.id, true)), BOARD_TIMEOUT_MS)
           return { project, board, tasks: board.tasks ?? [] }
         } catch (error) {
           return { project, error: messageOf(error) }
         }
-      }))
+      })
+    },
+    async board(projectId: string, summary?: boolean): Promise<BoardView> {
+      return unwrap(api.board(projectId, summary))
+    },
+    async workflow(projectId: string): Promise<ProjectWorkflow> {
+      return unwrap(api.workflow(projectId, undefined))
+    },
+    async ticket(ticketId: string): Promise<TicketDetailView> {
+      return unwrap(api.ticket(ticketId))
+    },
+    async runCenter(projectId: string): Promise<RunCenterView> {
+      return unwrap(api.runCenter(projectId))
+    },
+    async openOrchestrator(projectId: string, request?: string): Promise<void> {
+      const text = (request ?? '').trim()
+      if (text) {
+        await sendToOrchestrator(store, services, projectId, text, { openBoard: true, openConversation: true })
+        return
+      }
+      await enterProject(store, services, projectId, { openBoard: true })
+    },
+    async action(ticketId: string, action: AgentCenterTicketAction): Promise<void> {
+      if (action === 'start') await unwrap(api.startTicket(ticketId))
+      else if (action === 'continue') await unwrap(api.continueTicket(ticketId))
+      else if (action === 'pause') await unwrap(api.pauseTicket(ticketId))
+      else if (action === 'resume') await unwrap(api.resumeTicket(ticketId))
+      else await unwrap(api.cancelTicket(ticketId))
+    },
+    async retry(ticketId: string, mode: RetryMode): Promise<void> {
+      await unwrap(api.retryTicket(ticketId, mode))
+    },
+    async startReview(ticketId: string, targetKind: ReviewTargetKind): Promise<void> {
+      await unwrap(api.startReview(ticketId, targetKind))
+    },
+    async decide(ticketId: string, decision: Decision, note: string): Promise<void> {
+      await unwrap(api.decideTicket(ticketId, decision, note))
+    },
+    async approve(ticketId: string, approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket'): Promise<void> {
+      await unwrap(api.decideApproval(approvalId, approve, scope, 'ui'))
     },
     async policy(projectId: string): Promise<ProjectPolicy> {
       return unwrap(api.projectPolicy(projectId))

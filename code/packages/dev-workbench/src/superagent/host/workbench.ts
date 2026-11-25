@@ -44,16 +44,25 @@ export class WorkbenchAdapter implements WorkbenchPort {
     if (!this.service) return []
     try {
       const view = await this.service.workspace(this.signal())
-      return (view.projects ?? [])
-        .filter((item): item is { id: string; name?: string; projectRoot?: string; path?: string } => typeof item.id === 'string')
-        .map(item => ({
-          id: item.id,
-          name: item.name ?? item.id,
-          projectRoot: item.projectRoot ?? item.path ?? '',
-        }))
+      return projectOptionsOf(view)
     } catch (error) {
       this.report('projects', error)
       return []
+    }
+  }
+
+  async summary(): Promise<{ projects: ProjectOption[]; workspaceRoot?: string; defaultProjectId?: string }> {
+    if (!this.service) return { projects: [] }
+    try {
+      const view = await this.service.workspace(this.signal())
+      return {
+        projects: projectOptionsOf(view),
+        ...(typeof view.workspaceRoot === 'string' && view.workspaceRoot ? { workspaceRoot: view.workspaceRoot } : {}),
+        ...(typeof view.defaultProjectId === 'string' && view.defaultProjectId ? { defaultProjectId: view.defaultProjectId } : {}),
+      }
+    } catch (error) {
+      this.report('summary', error)
+      return { projects: [] }
     }
   }
 
@@ -144,4 +153,14 @@ export class WorkbenchAdapter implements WorkbenchPort {
 
 function arrayOf<T>(value: unknown): T[] {
   return Array.isArray(value) ? value as T[] : []
+}
+
+function projectOptionsOf(view: { projects?: { id?: string; name?: string; projectRoot?: string; path?: string }[] }): ProjectOption[] {
+  return (view.projects ?? [])
+    .filter((item): item is { id: string; name?: string; projectRoot?: string; path?: string } => typeof item.id === 'string')
+    .map(item => ({
+      id: item.id,
+      name: item.name ?? item.id,
+      projectRoot: item.projectRoot ?? item.path ?? '',
+    }))
 }

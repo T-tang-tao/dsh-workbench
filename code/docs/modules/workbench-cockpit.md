@@ -2,7 +2,7 @@
 title: 开发工作台：导航、待我决定与项目档案页
 type: module-spec
 created: 2026-11-10
-updated: 2026-11-24
+updated: 2026-11-25
 status: active
 ---
 
@@ -10,12 +10,13 @@ status: active
 
 本文件是 [`workbench.md`](workbench.md) 的导航、待我决定与项目档案页部分，规则与效力与主规格等同，两者一起读。
 
-## 侧栏与子导航结构通则（2026-11-24 四域收敛）
+## 侧栏与子导航结构通则（2026-11-24 四域收敛，2026-11-25 页签收敛）
 
 - 四个业务一级入口固定为：工作、项目空间、Agent 中心、工作台配置。用户先从工作目标进入；需求、方案、测试、缺陷和交付是项目空间内的专业分区，不是用户理解系统的唯一入口。
 - SuperAgent 主控不是第五个业务域，必须作为四个入口之外的独立、常驻操作入口；顶部打开主控与侧栏主控使用同一交接逻辑。全局无项目上下文时要求明确选择项目，不自动选择默认或第一个项目。
 - `sidebar.panellist` 仍是平级入口；如平台不提供原生分隔符，主控入口使用可访问的视觉隔离，不采用易碎 DOM hack。每个入口一个 main key，项目空间在内容区渲染两层导航。
-- 工作域固定四个页签：首页、任务、待我决定、看板。首页承载发起与 Work 跟踪，任务承载 Work 列表与详情，待我决定承载跨项目待决事项与正在跑的任务，看板承载跨项目 SuperAgent 看板汇总；它们共享“工作”这一对象域，不再拆成多个侧栏入口。
+- 工作域固定三个页签：首页、任务、待我决定。首页承载发起与 Work 跟踪，任务承载 Work 列表与详情，待我决定承载跨项目待决事项与正在跑的任务；它们共享“工作”这一对象域，不再拆成多个侧栏入口。原「工作 · 看板」下线：跨项目 SuperAgent 看板汇总归 Agent 中心 · 运行总览，旧 `fleet-board` section 值与旧深链解析到 `agent-center`，不落到空白页。
+- Agent 中心固定四个页签：运行总览（默认）、Agent 团队、能力与工具、执行记录。运行总览承载工作区所有项目的运行总览、项目画布与运行中心三个内部视图，三个视图不是新的侧栏项，也不新增第五个业务入口。
 - 项目空间分区顺序固定为：概览、需求、方案与开发、测试、缺陷、交付。概览分区包含项目总览与工作入口两页；需求、方案与开发、测试、缺陷、交付的其余专业页不变。测试分区包含测试用例、接口与场景、测试执行、测试分析，测试引擎、环境、报告和质量结论保持独立。
 - **页面标题取当前一级入口名**（与侧栏逐字一致），二级页签表达入口内的页面；单页域不渲染页签行，页签名不与入口名重复。项目空间的分区页签落到该分区第一个可见页（概览 → 项目总览）；产品生命线、共同资产、关联工作仍是隐藏档案页，不占页签位次，由项目总览下钻进入；工作入口是可见页签。
 - **说明文案分级**：页面与卡片的「这是做什么的」说明收进标题旁的 `?` 提示（悬停或键盘聚焦才显示，点击钉住、Esc 关闭）；错误、禁用原因、必填、不可逆后果、数据未知口径与空态下一步保持内联。
@@ -27,44 +28,63 @@ status: active
 
 | 顺序 | 入口 | main key | 主要内容 |
 |---|---|---|---|
-| 1 | 工作 | `dev-workbench-work` | 首页、任务、待我决定、看板 |
+| 1 | 工作 | `dev-workbench-work` | 首页、任务、待我决定 |
 | 2 | 项目空间 | `dev-workbench-project-space` | 项目总览、工作入口与六个专业分区 |
-| 3 | Agent 中心 | `dev-workbench-agent-center` | Agent 团队、能力与工具、执行记录 |
+| 3 | Agent 中心 | `dev-workbench-agent-center` | 运行总览（默认）、Agent 团队、能力与工具、执行记录 |
 | 4 | 工作台配置 | `dev-workbench-settings` | 项目配置 |
 
-旧 key `dev-workbench-cockpit`、`dev-workbench-work-center`、`dev-workbench-requirements`、`dev-workbench-plan`、`dev-workbench-testing`、`dev-workbench-delivery`、`dev-workbench-agents`、`dev-workbench-run-center`、`dev-workbench-config` 必须通过 `legacyPanels` 映射到新入口；不能删除历史深链。
-`main` 槽位按 key 唯一注册：域已占用的 key 不再由 `legacyPanels` 重复注册（`registeredLegacyPanels`），但 `legacyTarget` 仍解析该旧 key，历史深链不失效。
+旧 key `dev-workbench-cockpit`、`dev-workbench-work-center`、`dev-workbench-requirements`、`dev-workbench-plan`、`dev-workbench-testing`、`dev-workbench-delivery`、`dev-workbench-agents`、`dev-workbench-run-center`、`dev-workbench-config` 必须通过 `legacyPanels` 映射到新入口；不能删除历史深链。旧 section 值 `fleet-board` 与旧「工作 · 看板」深链解析到 Agent 中心 · 运行总览（`agent-center`）；`main` 槽位按 key 唯一注册：域已占用的 key 不再由 `legacyPanels` 重复注册（`registeredLegacyPanels`），但 `legacyTarget` 仍解析该旧 key，历史深链不失效。
 **两段式导航（2026-11-23）**：页头 56px；一级导航 48px，只放域或项目分区页签，单行横向滚动、不换行；二级工具栏 52px，放当前分区子页签或档案页页名，项目选择器、当前环境与环境管理固定在工具栏右侧；没有内容的一行不渲染（单页域不出现空导航条）。切换分区/子页时内容起点保持稳定；不得把项目/环境控件放回一级导航，否则 1366/1024 宽度下页签会换行、把内容整体挤下去。回归防线是 `tests/client/layout-contract.test.ts` 与 `tests/client/modules.test.ts` 的域导航断言。
 
-## 工作域的四个页签
+## 工作域的三个页签
 
 | 页签 | 层级 | 做什么 | 数据来源 |
 |---|---|---|---|
 | 首页 | 工作区级 | 目标输入、六种意图卡、等你处理的工作 / 正在进行 / 阻塞 / 最近成果；仅创建 Work 不启动 Agent，交给主控安排才调用主控 | `listWorks`；项目上下文可选 |
 | 任务 | 工作区级 | Work 列表、详情、计划、运行、成果和验收；不绑定项目入口 | `listWorks` / `getWork` 等 Work 服务 |
 | 待我决定 | 工作区级 | 跨项目待决事项（问题、缺陷、方案、用例、Ticket）与正在跑的任务、角色指标；只读汇总与跳转 | `cockpit` + 任务账 + `superagent/project` 等待态投影 |
-| 看板 | 工作区级 | 每个项目的 SuperAgent 看板汇总：项目摘要、任务卡、选中任务的六阶段协作图、画布/列表双视图 | `superagent/board` 逐项目读取，单项目 10 秒超时与失败隔离；只读，不提供启动/审核/重试/验收；限额项目 ≤ 8、每项目任务 ≤ 30 |
 
-- **看板只读**：驱动 Ticket 的动作只在项目看板里做，本页只汇总与跳转（打开该项目看板 / 打开会话 / 查看执行记录）；合计只累加读取成功的项目，失败项目单独计数并显示「暂不可用 + 原因」，不把未知写成 0。
-- **看板与项目空间**：单项目看板不在工作台另建页面；从项目空间 · 工作入口的任务单点「打开项目看板」，或从待我决定点「去处理」，均复用现有 `superagentProject.open` 进入项目主控会话。
-- **待我决定的服务缺失**：`superagent` 服务缺失时待决区只保留工作台台账来源，Ticket 来源整块不出现，不显示为 0；看板显示服务未加载说明。
-- 回归防线：`tests/client/fleet-view.test.ts`（分桶/排序/限额/失败隔离/协作图节点与连线/列表视图）、`tests/client/modules.test.ts`（工作域四页签、无项目仍可渲染首页/看板/执行记录）。
+- **跨项目汇总已归 Agent 中心（2026-11-25）**：工作域不再承载跨项目 SuperAgent 看板；跨项目的任务与阶段协作图只在 Agent 中心 · 运行总览的项目画布里查看，驱动 Ticket 的启动、审核、重试与验收仍在项目主控会话内的 SuperAgent 看板。工作域只保留 Work 对象自己的三页，避免同一页既回答「我要做什么」又回答「Agent 跑成什么样」。
+- **项目看板入口**：单项目看板不在工作台另建页面；从项目空间 · 工作入口的任务单点「打开项目看板」，或从待我决定点「去处理」，均复用现有 `superagentProject.open` 进入项目主控会话。
+- **服务缺失**：`superagent` 服务缺失时待决区只保留工作台台账来源，Ticket 来源整块不出现，不显示为 0；Agent 中心 · 运行总览整页显示「SuperAgent 服务未加载」与打开看板入口，其余页面不受影响。
+- 回归防线：`tests/client/navigation.test.ts`（工作域三个页签、旧 `fleet-board` 解析到 `agent-center`）、`tests/client/modules.test.ts`（工作域三页签、Agent 中心四页签、无项目仍可渲染首页与执行记录）。
 
-## Agent 中心（2026-11-24）
+## Agent Center（2026-11-25）
 
-Agent 中心承载三页，职责按「工作区级 / 本项目」两层划分；页面标题取入口名，二级页签是实体名。
+Agent Center 是工作台独立入口，main key 仍为 `dev-workbench-agent-center`，默认页为「运行总览」；它与 SuperAgent 主控会话内的看板是两处入口：看板仍是项目主控上下文面板，负责单项目的建单、审核、验收与运行设置；Agent Center 负责工作区级的跨项目运行总览、项目画布与执行记录。页面标题取入口名，二级页签表达入口内的页面：运行总览是按页面职责命名的新页签，其余三页沿用实体名。
 
 | 页签 | 层级 | 做什么 | 数据来源 |
 |---|---|---|---|
-| Agent 团队 | 项目级（工具栏项目选择器） | 工作区级：全部 Agent 的名称、Preset、领域、标签、可派发性与运行状态，运行摘要、四项运行边界、Reviewer 绑定、团队提示词三段编辑；本项目：项目身份、项目约定三件套、项目上下文计数、项目策略编辑 | `superagent/workspace`、`superagent/projectPolicy`、`superagent/setProjectPolicy`、`superagent/promptVersions`、`superagent/savePrompts` |
+| 运行总览（默认） | 工作区级 | 三视图：总览（工作区所有项目卡：真实 Board 统计、健康等级与派生原因、当前工作项、最近更新）；项目画布（一个项目一张唯一主控卡、每个活动/待处理 Ticket 一张需求编队 Pod、依赖锚点、历史列表）；运行中心（项目诊断、资源、事件、汇报与恢复动作） | `superagent/agentCenter`：总览逐项目读 `board` 并做单项目失败隔离，画布读 `workflow`/`ticket`，运行中心读 `runCenter` |
+| Agent 团队 | 项目级（工具栏项目选择器） | 工作区级：全部 Agent 的名称、Preset、领域、标签、可派发性与运行状态，运行摘要、四项运行边界、Reviewer 绑定、团队提示词三段编辑；本项目：项目身份、项目约定三件套、项目上下文计数、项目策略编辑 | `superagent/team`（轻量，不读项目目录/资产）、`superagent/projectPolicy`、`superagent/setProjectPolicy`、`superagent/promptVersions`、`superagent/savePrompts` |
 | 能力与工具 | 工作区级（不需要选项目） | 只读汇总 Agent 可用的工具、测试引擎与能力来源：四桶概览（需要关注 → 状态未知 → 可用，互斥求和等于总数）、搜索与类型 / 可用性 / 健康 / 来源筛选、按类型分组、行内展开支持任务、作用域、权限、并发类别、版本与输入输出 Schema | `superagent/getCapabilityCatalog` |
 | 执行记录 | 工作区级（不需要选项目） | 按「项目初始化 → Agent 任务」查看工作台产生的核心操作、状态、起止时间、失败阶段、证据入口与会话入口 | storageDomain 任务元数据与 `.dev-workbench/logs`；只登记工作台项目初始化与工作台 Agent 任务，普通宿主会话不进入 |
+
+### 运行总览：三视图契约
+
+「运行总览」是一个页签、三个内部视图，不是三个侧栏项，也不新增第五个业务入口。页面默认视图为总览；进入页面不自动打开某项目主控会话；项目画布与运行中心在未选项目时禁用并提示先从总览选择项目。
+
+- **总览**：逐项目一张卡。每张卡只显示真实 Board 统计（活动、执行中、排队、待处理、失败、完成、取消分列）、健康等级与派生原因、当前工作项（标题/阶段/真实 Agent/下一步/等待原因）和最近更新时间；读取失败的项目显示「暂不可用 + 原因」、不计入合计，其余项目照常渲染。搜索覆盖项目名称/编号/路径与该项目任一 Ticket 标题/编号（只读投影，不新增后端检索）。全局运行条 `workers` / `maxWorkers` / `effects*` 是 Host 全局值，只取一次、不按项目相加；`queue` 是项目级，可合计；`BoardStats.attention = review + blocked + paused`，待审批单独计数。读取失败与真实 0 严格区分，未知不写成 0。点项目卡进入该项目画布，并清空上一个项目的选中项与节点焦点。
+- **项目画布**：一个项目只有一张项目主控 SuperAgent 卡，每个活动/待处理 Ticket 一张需求编队 Pod。
+  - Pod 只画真实 `WorkflowNode` / `WorkflowEdge` / `Assignment`，过滤 orchestrator 节点；参与者只来自 `attempts`；重试是同一节点再执行，不生成第二张卡。
+  - 没有真实 Assignment/Session 的节点不标执行中；Ticket 处于 `ASSIGNED`/`IN_PROGRESS` 却没有活动 Assignment 时显示「状态待同步」并给刷新入口，不伪造执行者。
+  - 活动画布按真实字段分五组：待处理与异常（`REVIEW`/`BLOCKED`/`PAUSED`/`FAILED`）、进行中（`ASSIGNED`/`IN_PROGRESS`/`CREATED`/`PLANNING`）、排队（`queuedAt` 或 `waitingOn=queue`）、已暂停、待启动（未排队的 `READY`，默认折叠为「待启动 N」）。`COMPLETED` 与 `CANCELLED` 不进默认活动画布。活动数、执行中、排队、待处理、完成、取消分别计数，不把活动数标成「总数」。
+  - 依赖只来自 `TicketView.dependsOn` 与 `parentTicketId`，不从标题或先后顺序推断。活动画布在卡片下层画**可见活动需求之间**的依赖线，选中/悬停高亮上下游链路；已完成前置只显示只读检查点与卡底「依赖 N 项」锚点，取消/失败/缺失前置显示真实状态，不画悬空线。
+  - 画布布局可切换：按状态分组（默认）、按阶段分组、依赖视图（只显示与其他活动需求有真实依赖的卡片）；切换只改变浏览，不改任何业务状态。排序、筛选、布局与项目收藏只存本机视图偏好（localStorage），不写业务状态、不随项目配置同步。活动画布下方最多给 3 条「最近交付」只读摘要，不是 Pod、不占布局。
+  - 项目空间 · 工作入口的「打开项目看板」在 Agent Center 可用时改为打开本项目画布并定位第一个待推进需求；服务缺失时回退原 SuperAgent 看板。交接目标是一次性的，不改变工作台当前项目，也不写 URL。
+  - 空态：当前没有活动需求时显示「当前没有进行中的需求」与完成/取消计数并给历史入口；完全没有需求时给主控会话与新建需求入口；读取失败显示错误与重试并保留旧快照提示，不把旧数据当新数据。
+- **历史记录**：`COMPLETED` / `CANCELLED` 的独立列表，可按状态、类型与搜索筛选；`FAILED` 可筛选查询，但未解决的失败仍留在活动画布的「待处理与异常」，不伪装成完成。点行打开只读详情，返回活动画布时保留筛选与选中状态。
+- **详情 Drawer**：右侧 420px（380–480 自适应），画布在左侧保留；窄屏全屏，关闭或返回后恢复画布筛选与选中状态。五个 Tab：总览 / 执行流程 / 成员 / 交付物 / 事件。总览包含身份、真实状态、当前执行者或明确写「当前没有 Worker 执行」、下一步或等待原因、风险与审批、阶段进度与验收标准（Acceptance）、团队摘要、最近事件与产物入口；完整 AgentGraph 不进总览，放执行流程 Tab。写操作只在有对应既有 Remote 时提供，成功后重读快照确认，处理中禁用并显示进行中文案，失败就地显示原因；历史记录只读，不显示写操作。
+- **口径与降级**：Worker 数只能来自 Host 全局值，Agent 目录成员数不等于 Worker 数，不虚构多 Worker 并发（Host 默认上限 1）。`superagent.agentCenter` 服务缺失时整页显示「SuperAgent 服务未加载」与打开 SuperAgent 看板入口，其余页面不受影响；单项目读取失败只影响该项目。切项目/切视图按 `projectId` 与请求代次丢弃在途旧响应；页面隐藏时暂停轮询，恢复可见立即刷新；刷新失败保留旧快照并标陈旧。页头「Agent 目录」是只读入口菜单（Agent 团队 / 能力与工具 / 执行记录），不把目录成员当作正在执行的团队；`/` 聚焦当前搜索框，Drawer 内 `Esc` 关闭并还原焦点。
+- 回归防线：`tests/client/agentCenterView.test.ts`（分桶/计数/健康合计/Pod 节点与参与者/当前执行者/依赖目标/历史筛选）、`tests/client/agentCenterStore.test.ts`（总览失败隔离与陈旧保留、切项目竞态、轮询暂停、动作失败）、`tests/client/agentCenterService.test.ts`（读取与动作转发、服务缺失）、`tests/client/agentCenterPage.test.ts`（三视图/唯一主控卡/Pod 渲染/Drawer 五 Tab/窄屏）、`tests/client/navigation.test.ts`（Agent 中心四页签与 `fleet-board` 旧值映射）、`tests/client/modules.test.ts`（工作域三页签、未选项目仍渲染 Agent Center）。
+
+### Agent 团队、能力与工具、执行记录
 
 - **唯一写入口**：项目策略与团队提示词只在「Agent 团队」页面和看板「运行设置」弹窗里编辑，两者共用 `superagent/client/policy.ts` 的字段清单、选项与纯函数；Host 对每个 Remote 做 human-only 校验与 revision 比对，冲突返回原文 `策略版本冲突：当前 revision N，提交 revision M`，页面重读并保留草稿，不静默覆盖。
 - **保存副作用**：保存项目策略会提升策略版本、重写本项目未完成 Ticket 的计划与 revision、按需自动推进并排空 Worker 队列，因此文案写「保存即作用于进行中的任务」，保存中禁用重复提交。
 - **不可编辑项**：自动推送、自动合并（Host 直接拒绝启用）、项目级并发、全局并发上限、模型路由——禁用并写明未接入，不提供假开关。
 - **未知与零分开**：能力清单空数组不显示任何数字；项目约定 `conventions` 缺省写「未检查」，不得当成齐备；项目上下文计数读不到写「暂不可用」。
-- **降级**：`superagent.agentCenter` 服务缺失时三页显示「SuperAgent 服务未加载」与打开看板入口，其余页面不受影响；`capabilities` 与 `records` 在项目判定之前渲染，未选项目时仍可用；`policy` 未选项目时仍显示团队带，并在本项目规则带提示在工具栏选择项目。
+- **降级**：`superagent.agentCenter` 服务缺失时上述页面显示「SuperAgent 服务未加载」与打开看板入口，其余页面不受影响；`capabilities` 与 `records` 在项目判定之前渲染，未选项目时仍可用；`policy` 未选项目时仍显示团队带，并在本项目规则带提示在工具栏选择项目。
 - **归属规则**：团队 Agent 表、团队提示词（config key `prompt:versions`）、能力清单、并发上限是工作区级（所有项目共用）；项目策略（`project-policy:<id>`）、项目约定、项目上下文、主控会话与 Ticket 是项目级。
 - 回归防线：`tests/client/agent-center.test.ts`（四桶互斥、分组、筛选、约定三态、Reviewer 绑定、提示词计数与冲突、五态 SSR）、`tests/client/modules.test.ts`（未选项目仍渲染能力与执行记录）、`tests/client/navigation.test.ts`（`policy` 为项目级页面）。
 

@@ -69,11 +69,17 @@ export function ProjectWork({ store, state, navigate, onAgent, services }: Pick<
     setBusy(true)
     supervised.open(projectId, ticketId).catch((error: unknown) => setTaskError(error instanceof Error ? error.message : String(error))).finally(() => setBusy(false))
   }
-  // 项目空间也要能直达本项目看板：用第一个可推进的任务单打开，没有任务单时禁用并说明原因。
+  // 项目空间也要能直达本项目运行控制台：优先打开 Agent Center 项目画布并定位第一个可推进任务单；
+  // Agent Center 不可用时回退到原 SuperAgent 主控看板，不阻断既有链路。
   const firstOpenTask = taskCards?.find(item => item.open) ?? taskCards?.[0]
   const openBoard = (): void => {
-    if (!supervised) { setTaskError('未安装智能任务编排插件，无法打开项目看板。'); return }
     if (!firstOpenTask) { setTaskError('本项目还没有任务单；先提交一次工作，再打开项目看板。'); return }
+    if (services?.agentCenter) {
+      store.openAgentCenter(projectId, firstOpenTask.ticketId)
+      navigate('agent-center')
+      return
+    }
+    if (!supervised) { setTaskError('未安装智能任务编排插件，无法打开项目看板。'); return }
     setBusy(true)
     supervised.open(projectId, firstOpenTask.ticketId).catch((error: unknown) => setTaskError(error instanceof Error ? error.message : String(error))).finally(() => setBusy(false))
   }

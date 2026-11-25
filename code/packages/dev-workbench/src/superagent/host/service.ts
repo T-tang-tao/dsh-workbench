@@ -4,8 +4,8 @@ import type {
   AcceptanceItem, AgentView, ApprovalView, CapabilityView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView, MigrationCheckView,
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
   ProjectOption, ProjectPolicy, ProjectWorkflow, ReportArtifactInput, ReportInput, ReportView, ReviewCoverageItem, ReviewInput, ReviewView, SessionView,
-  PromptStateView, ReviewTargetKind, SavePromptsInput, StageName, StageState, SuperagentWorkspaceView,
-  TaskContextView, TaskOrigin, TaskWorkflow, TicketDetailView, TicketLink, TicketStatus, TicketView, WaitingOn, WorkbenchContextItem,
+  PromptStateView, ReviewTargetKind, SavePromptsInput, StageName, StageState, SuperagentTeamView, SuperagentWorkspaceView,
+  TaskContextView, TaskOrigin, TaskWorkflow, TicketDetailView, TicketLink, TicketStatus, TicketView, WaitingOn, WorkbenchContextItem, WorkspaceCapabilities,
 } from '../shared/api.ts'
 import { effectiveTimeoutMinutes, type SuperagentConfig } from './config.ts'
 import { AGENT_SEEDS, REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, stepReviewTarget, STAGE_AGENT } from './agents.ts'
@@ -290,8 +290,12 @@ export class SuperagentService {
   }
 
   async workspace(): Promise<SuperagentWorkspaceView> {
-    const projects = await this.workbench.projects()
-    const state = (await this.workbench.state?.()) ?? {}
+    // 一次 workbench.workspace 同时拿项目目录与工作区根，避免串行读两遍。
+    const summary = this.workbench.summary ? await this.workbench.summary() : undefined
+    const projects = summary ? summary.projects : await this.workbench.projects()
+    const state = summary
+      ? { workspaceRoot: summary.workspaceRoot, defaultProjectId: summary.defaultProjectId }
+      : (await this.workbench.state?.()) ?? {}
     const active = this.store.tickets().find(ticket => ACTIVE_STATUSES.includes(ticket.status) || ticket.status === 'REVIEW')
     return {
       workbenchAvailable: this.workbench.available(),
@@ -300,14 +304,27 @@ export class SuperagentService {
       ...(state.defaultProjectId ? { selectedProjectId: state.defaultProjectId } : {}),
       maxConcurrentWorkers: this.config.maxConcurrentWorkers,
       activeTicketId: active?.ticketId,
-      capabilities: {
-        roleModelOverride: false,
-        orchestratorModelInheritance: false,
-        autoPush: false,
-        autoMerge: false,
-        projectWorkerLimit: false,
-      },
+      capabilities: this.capabilities(),
       agents: this.agents(),
+    }
+  }
+
+  /** 轻量团队快照：不触碰工作台项目目录与资产，Agent 团队页首屏只等这一份数据。 */
+  team(): SuperagentTeamView {
+    return {
+      agents: this.agents(),
+      capabilities: this.capabilities(),
+      maxConcurrentWorkers: this.config.maxConcurrentWorkers,
+    }
+  }
+
+  private capabilities(): WorkspaceCapabilities {
+    return {
+      roleModelOverride: false,
+      orchestratorModelInheritance: false,
+      autoPush: false,
+      autoMerge: false,
+      projectWorkerLimit: false,
     }
   }
 
@@ -364,15 +381,20 @@ export class SuperagentService {
     return this.projectPolicy(projectId).autonomy
   }
 
-  async board(projectId: string): Promise<BoardView> {
+  /**
+   * 项目看板。`summary=true` 时省略 `tasks`（总览只需要统计/当前项，不传每个 Ticket 的节点/边/attempts）。
+   * 完整模式与摘要模式共用同一份 Ticket 快照，口径不因读取方式不同而改变。
+   */
+  async board(projectId: string, summary = false): Promise<BoardView> {
     const project = await this.requireProject(projectId)
     const raw = this.store.tickets().filter(ticket => ticket.projectId === projectId)
     const queue = raw
       .filter(ticket => (ticket.status === 'READY' || ticket.status === 'REVIEW') && ticket.queuedAt)
       .sort((left, right) => (left.queuedAt ?? '').localeCompare(right.queuedAt ?? ''))
     const queuePosition = new Map(queue.map((ticket, index) => [ticket.ticketId, index + 1]))
-    const tickets: BoardTicketView[] = raw.map(ticket => {
-      const view = this.view(ticket)
+    const views = raw.map(ticket => this.view(ticket))
+    const tickets: BoardTicketView[] = raw.map((ticket, index) => {
+      const view = views[index]
       const progress = stageProgress(view)
       const assignment = ticket.activeAssignmentId ? this.store.assignment(ticket.activeAssignmentId) : undefined
       const agent = assignment ? this.store.agent(assignment.agentId) : undefined
@@ -390,7 +412,7 @@ export class SuperagentService {
         lastEvent: last ? { at: last.at, type: last.type, message: last.message } : undefined,
       }
     }).sort((left, right) => right.ticket.updatedAt.localeCompare(left.ticket.updatedAt))
-    const stats = boardStats(raw.map(ticket => this.view(ticket)))
+    const stats = boardStats(views)
     const updatedAt = raw.reduce((latest, ticket) => ticket.updatedAt > latest ? ticket.updatedAt : latest, '')
     return {
       project: { id: project.id, name: project.name, projectRoot: project.projectRoot },
@@ -407,7 +429,7 @@ export class SuperagentService {
       orchestratorSessionId: Runtime.orchestratorSessionId(project.id, project.projectRoot),
       revision: raw.reduce((max, ticket) => Math.max(max, ticket.revision), 0),
       updatedAt,
-      tasks: raw.map(ticket => ({ ...this.taskWorkflow(ticket), queuePosition: queuePosition.get(ticket.ticketId) })),
+      ...(summary ? {} : { tasks: raw.map(ticket => ({ ...this.taskWorkflow(ticket), queuePosition: queuePosition.get(ticket.ticketId) })) }),
     }
   }
 

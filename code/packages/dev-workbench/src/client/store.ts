@@ -55,7 +55,12 @@ export interface WorkbenchState {
   cockpit?: CockpitView
   pendingFileCleanups: PendingFileCleanup[]
   migration?: ProjectMigrateResult
+  /** 项目空间等页面要求 Agent Center 打开指定项目/需求的一次性交接目标；消费后清空。 */
+  agentCenterTarget?: AgentCenterTarget
 }
+
+/** 跨页面打开项目画布/需求详情的一次性目标；不写入 URL，也不改变工作台当前项目。 */
+export interface AgentCenterTarget { projectId: string; ticketId?: string }
 
 const PROJECT_INIT_STORAGE_PREFIX = 'dsh-dev-workbench.project-init.v1:'
 type ProjectInitContext = Pick<ProjectInitSession, 'initId' | 'sessionId' | 'workspaceRoot' | 'source' | 'brief' | 'path' | 'remoteUrl' | 'branch' | 'assetsDir'>
@@ -143,6 +148,18 @@ export class WorkbenchStore {
   fail(error: unknown): void { this.patch({ error: errorText(error) }) }
   viewFilter(view: string): ViewFilter { return this.state.viewFilters[view] || { query: '', module: '', status: '', priority: '' } }
   setViewFilter(view: string, patch: Partial<ViewFilter>): void { this.patch({ viewFilters: { ...this.state.viewFilters, [view]: { ...this.viewFilter(view), ...patch } } }) }
+  /** 记录一次“打开 Agent Center 项目画布/需求”的交接；不改变当前项目，由 Agent Center 页面消费。 */
+  openAgentCenter(projectId: string, ticketId?: string): void {
+    if (!projectId) return
+    this.patch({ agentCenterTarget: { projectId, ...(ticketId ? { ticketId } : {}) } })
+  }
+  /** 一次性消费交接目标；页面只在挂载时调用一次，避免刷新/回退重复跳转。 */
+  consumeAgentCenterTarget(): AgentCenterTarget | undefined {
+    const target = this.state.agentCenterTarget
+    if (!target) return undefined
+    this.patch({ agentCenterTarget: undefined })
+    return target
+  }
   setCaseTab(caseTab: WorkbenchState['caseTab']): void { this.patch({ caseTab }) }
   /** 切到某个子页：只改它所属域的记录，其它域保留各自上次停留的子页。 */
   setSection(section: SectionId): void {

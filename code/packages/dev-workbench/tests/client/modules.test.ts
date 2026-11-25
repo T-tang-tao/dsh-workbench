@@ -216,7 +216,7 @@ describe('test engineer module content', () => {
     expect(workbench).toContain('初始化第一个项目')
     expect(workbench).toContain('接入已有项目')
   })
-  it('renders workspace-level work, board, records and overview pages without a project', async () => {
+  it('renders workspace-level work, agent center, records and overview pages without a project', async () => {
     const store = new WorkbenchStore({
       workspace: () => ok({ configured: true, workspaceRoot: 'C:/workspace', pythonExecutable: 'python', runtimeRoot: '', message: '', revision: 'workspace-1', projects: [], defaultProjectId: '' }),
       tasks: () => ok([]),
@@ -228,8 +228,9 @@ describe('test engineer module content', () => {
     const home = page('work', 'home')
     expect(home).toContain('你现在想完成什么工作？')
     expect(home).not.toContain('当前还没有项目')
-    const board = page('work', 'fleet-board')
+    const board = page('agents', 'agent-center')
     expect(board).not.toContain('当前还没有项目')
+    expect(board).toContain('SuperAgent 服务未加载')
     const records = page('agents', 'records')
     expect(records).toContain('Agent 任务')
     expect(records).not.toContain('当前还没有项目')
@@ -658,9 +659,9 @@ describe('domain navigation', () => {
   it('orders the four entries and keeps one name per destination', () => {
     expect(sidebarDomains.map(domain => domain.label)).toEqual(['工作', '项目空间', 'Agent 中心', '工作台配置'])
     expect(sidebarDomains.map(domain => domain.key)).toEqual(['dev-workbench-work', 'dev-workbench-project-space', 'dev-workbench-agent-center', 'dev-workbench-settings'])
-    expect(sidebarDomains[0].sections.map(section => section.label)).toEqual(['首页', '任务', '待我决定', '看板'])
+    expect(sidebarDomains[0].sections.map(section => section.label)).toEqual(['首页', '任务', '待我决定'])
     expect(sidebarDomains[1].sections.filter(section => !section.hidden).map(section => section.label)).toEqual(['项目总览', '工作入口', '需求', '产品文档', '项目资料', '问题', '方案', '开发任务', '设计资产', '测试用例', '接口与场景', '测试执行', '测试分析', '缺陷', '代码变更与评审'])
-    expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['Agent 团队', '能力与工具', '执行记录'])
+    expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['运行总览', 'Agent 团队', '能力与工具', '执行记录'])
     expect(sidebarDomains[3].sections.map(section => section.label)).toEqual(['项目配置'])
   })
 

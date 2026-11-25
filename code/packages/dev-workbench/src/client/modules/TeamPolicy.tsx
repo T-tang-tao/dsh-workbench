@@ -78,8 +78,14 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
 
   useEffect(() => { loadTeam(); loadPrompts() }, [loadTeam, loadPrompts])
   useEffect(() => { loadPolicy(projectId) }, [loadPolicy, projectId])
-  // 项目上下文计数来自资产快照：进入本页且没有快照时读取一次（store 已有值时不重复读）。
-  useEffect(() => { if (!state.assets) void store.loadAssets() }, [store, state.assets])
+  // 项目上下文计数来自资产快照：资产读取较重，延后到首屏团队/策略渲染之后再读，避免与首屏请求争抢 Host。
+  useEffect(() => {
+    if (state.assets || typeof window === 'undefined') return
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState === 'visible' && !store.getSnapshot().assets) void store.loadAssets()
+    }, 400)
+    return () => window.clearTimeout(timer)
+  }, [store, state.assets])
   useEffect(() => () => { teamGeneration.current++; policyGeneration.current++ }, [])
 
   const savePolicy = useCallback(async (patch: Partial<ProjectPolicy>, expectedRevision: number) => {

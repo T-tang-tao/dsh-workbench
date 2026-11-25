@@ -2,12 +2,13 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   ApprovalView, AttachContextInput, Autonomy, BoardView, CapabilityView, CreateTicketInput, ProjectPolicy, ProjectWorkflow, PromptStateView,
   ReviewTargetKind, SavePromptsInput,
-  MigrationCheckView, RunCenterView, SuperagentChange, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
+  MigrationCheckView, RunCenterView, SuperagentChange, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem,
 } from '../shared/api.ts'
 
 export interface SuperagentApi {
   workspace(): Promise<RemoteResult<SuperagentWorkspaceView>>
-  board(projectId: string): Promise<RemoteResult<BoardView>>
+  team(): Promise<RemoteResult<SuperagentTeamView>>
+  board(projectId: string, summary?: boolean): Promise<RemoteResult<BoardView>>
   runCenter(projectId: string): Promise<RemoteResult<RunCenterView>>
   migrationCheck(projectId: string): Promise<RemoteResult<MigrationCheckView>>
   workflow(projectId: string, ticketId?: string): Promise<RemoteResult<ProjectWorkflow>>

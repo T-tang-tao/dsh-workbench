@@ -187,7 +187,7 @@ export function apply(ctx: Context): void {
 
     // Agent 中心（Agent 团队 / 能力与工具 / 执行记录）的唯一数据门面：读写都走这里，
     // 写操作的 CAS 与 human-only 校验由 Host 负责，页面不再复制一份。
-    const agentCenter: AgentCenterService = createAgentCenterService(scoped.remote.superagent, store)
+    const agentCenter: AgentCenterService = createAgentCenterService(scoped.remote.superagent, store, services)
     scoped.effect(
       () => scoped.provide('superagent.agentCenter', agentCenter),
       'superagent: agent center service',

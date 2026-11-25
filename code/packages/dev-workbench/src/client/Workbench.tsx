@@ -26,7 +26,7 @@ import { ProjectLifecycle } from './modules/ProjectLifecycle.js'
 import { Home } from './modules/Home.js'
 import { CapabilityCenter } from './modules/CapabilityCenter.js'
 import { TeamPolicy } from './modules/TeamPolicy.js'
-import { FleetBoard } from './modules/FleetBoard.js'
+import { AgentCenterHome } from './modules/agentCenter/AgentCenterHome.js'
 import { ProjectWork } from './modules/ProjectWork.js'
 import { WorkCenter } from './WorkCenter.js'
 import { ProjectWorks } from './modules/ProjectWorks.js'
@@ -52,7 +52,7 @@ const sections: Record<Exclude<SectionId, 'config'>, (props: ModuleProps) => Rea
   home: props => <Home {...props} />,
   cockpit: props => <Cockpit {...props} />,
   'work-center': props => <WorkCenter api={props.store.api} />,
-  'fleet-board': props => <FleetBoard {...props} />,
+  'agent-center': props => <AgentCenterHome {...props} />,
   projects: props => <ProjectOverview {...props} />,
   'project-work': props => <ProjectWork {...props} />,
   overview: props => <ProjectLifecycle {...props} />,
@@ -151,8 +151,8 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const showBack = archive
   // 「刷新」是页级动作：只有带资产快照的页面需要它，自带刷新动作的页面不再重复。
   const showRefresh = refreshableSections.has(activeSection)
-  // 待我决定是工作区级页面：切换当前项目不重建它自身的视图状态，故 key 不带项目与上下文代次。
-  const panelKey = activeSection === 'cockpit' ? `cockpit:${state.workspace?.workspaceRoot}` : `${activeSection}:${state.workspace?.workspaceRoot}:${state.filters.projectId}:${state.contextGeneration}`
+  // 待我决定、Agent Center 都是工作区级页面：切换当前项目不重建它们自身的视图状态，故 key 只随工作区变化。
+  const panelKey = activeSection === 'cockpit' ? `cockpit:${state.workspace?.workspaceRoot}` : activeSection === 'agent-center' ? `agent-center:${state.workspace?.workspaceRoot}` : `${activeSection}:${state.workspace?.workspaceRoot}:${state.filters.projectId}:${state.contextGeneration}`
   // FB-20261031-044：页头刷新的加载态不能只靠 disabled——要有 aria-busy 与文案变化，读屏才能知道正在刷新。
   const refreshing = state.loading.includes('refresh') || state.loading.includes('workspace') || state.loading.includes('project-mutation')
   // 一级页签：项目空间列分区，其他域列页面；单页域没有页签，标题已经说明当前位置。
