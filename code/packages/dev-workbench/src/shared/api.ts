@@ -231,6 +231,8 @@ export interface AssetView {
   qualityGates?: QualityGateView
   /** 旧快照没有该字段：页面按「产品文档状态待确认」处理，不得当成合规。 */
   productDocs?: ProductDocsView
+  /** Host 输入指纹；同一 revision 表示资产投影未变，页面无需重渲染。 */
+  revision?: string
 }
 export interface HistoryRequest { projectId: string; offset: number; limit: number }
 export interface HistoryPage { items: RunView[]; offset: number; limit: number; total: number }

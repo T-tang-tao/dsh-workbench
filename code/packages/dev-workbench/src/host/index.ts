@@ -338,7 +338,7 @@ export class TestWorkbench extends TypertRemoteService {
     await this.issuesDomain?.close()
     await this.domain?.close()
   }
-  private async cachedQuery<T extends object>(action:string,args:string[],projectId:string,signal:AbortSignal,refresh=false):Promise<{value:T;cacheHit:boolean}> {
+  private async cachedQuery<T extends object>(action:string,args:string[],projectId:string,signal:AbortSignal,refresh=false):Promise<{value:T;cacheHit:boolean;revision:string}> {
     try {
       if(this.closing)throw new Error('Workbench is stopping')
       signal.throwIfAborted()
@@ -346,10 +346,13 @@ export class TestWorkbench extends TypertRemoteService {
       const fingerprint=await this.fingerprint(config,projectId)
       signal.throwIfAborted()
       const key=JSON.stringify([config,action,args])
-      return await this.cache.read<T>(key,this.cacheScope(config,projectId),fingerprint,async sharedSignal=>{
-        const result=await this.query<T>(action,args,sharedSignal,{...config})
-        return action==='collect'?{...result,collectedAt:new Date().toISOString()}:result
-      },signal,{refresh,cacheable:result=>!(result as {errors?:string[]}).errors?.length})
+      // 静态读只要输入指纹没变就可无限复用：fingerprint 已同时覆盖项目、runtime、workspace 清单与配置。
+      // collect 依赖环境/服务，保留短 TTL，不能跟着静态读一起常驻。
+      const result=await this.cache.read<T>(key,this.cacheScope(config,projectId),fingerprint,async sharedSignal=>{
+        const value=await this.query<T>(action,args,sharedSignal,{...config})
+        return action==='collect'?{...value,collectedAt:new Date().toISOString()}:value
+      },signal,{refresh,cacheable:value=>!(value as {errors?:string[]}).errors?.length,...(action==='collect'?{}:{ttlMs:Number.POSITIVE_INFINITY})})
+      return {...result,revision:fingerprint}
     }catch(error){throw errorOf(error)}
   }
   private stateRoot(workspaceRoot=this.snapshot().workspaceRoot):string {
@@ -1488,7 +1491,10 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('project')
   async project(projectId:string,signal:AbortSignal):Promise<ProjectView>{return (await this.cachedQuery<ProjectView>('project',['--project',projectId],projectId,signal)).value}
   @Remote('assets')
-  async assets(projectId:string,signal:AbortSignal):Promise<AssetView>{return (await this.cachedQuery<AssetView>('assets',['--project',projectId],projectId,signal)).value}
+  async assets(projectId:string,signal:AbortSignal):Promise<AssetView>{
+    const result=await this.cachedQuery<AssetView>('assets',['--project',projectId],projectId,signal)
+    return {...result.value,revision:result.revision}
+  }
   @Remote('documents')
   async documents(projectId:string,signal:AbortSignal):Promise<DocumentList>{return (await this.cachedQuery<DocumentList>('documents',['--project',projectId],projectId,signal)).value}
   @Remote('document')

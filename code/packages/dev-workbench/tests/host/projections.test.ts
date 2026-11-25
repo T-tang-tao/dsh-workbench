@@ -28,6 +28,25 @@ it('exposes read-only document and task ledger tools with explicit limits', () =
   expect(toolDescriptor('tasks').description).toMatch(/不能视为通过/)
 })
 
+it('keeps asset revisions stable while the fingerprint is unchanged and only re-reads on change', async () => {
+  let fingerprint = 'fingerprint-1'
+  const query = vi.fn(async () => ({ projectId: 'demo', errors: [], warnings: [], requirements: [] }))
+  const target = Object.assign(Object.create(TestWorkbench.prototype) as TestWorkbench, {
+    closing: false, cache: new QueryCache(), snapshot: () => ({ workspaceRoot: 'C:/workspace', pythonExecutable: 'python', runtimeRoot: 'C:/runtime' }), query,
+    fingerprint: async () => fingerprint,
+  })
+  const signal = new AbortController().signal
+  const first = await target.assets('demo', signal)
+  const second = await target.assets('demo', signal)
+  expect(first.revision).toBe('fingerprint-1')
+  expect(second.revision).toBe('fingerprint-1')
+  expect(query).toHaveBeenCalledOnce()
+  fingerprint = 'fingerprint-2'
+  const third = await target.assets('demo', signal)
+  expect(third.revision).toBe('fingerprint-2')
+  expect(query).toHaveBeenCalledTimes(2)
+})
+
 it('passes paging arguments and rejects invalid offsets before invoking Python', async () => {
   const query = vi.fn(async () => ({ items: [], total: 0, offset: 20, limit: 10 }))
   const target = { query }

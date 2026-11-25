@@ -290,7 +290,7 @@ def asset_view(context) -> dict[str, Any]:
     feedback_path = ensure_within(feedback_ledger_path(project), project, label="assets.feedback")
     proposals_path = ensure_within(proposals_ledger_path(project), project, label="assets.proposals")
     catalog = load_catalog(project)
-    report = audit(project)
+    report = audit(project, catalog)
     # 质量门禁与审计报告、状态报告共用 catalog.apply_gates，页面不做第二套口径。
     gate_failures = apply_gates(report, project)
     errors, warnings = list(report["errors"]), list(report["warnings"])

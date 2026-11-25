@@ -303,8 +303,8 @@ def _functional_case_ids(project: Path) -> set[str]:
     return identities
 
 
-def audit(project: Path) -> dict[str, Any]:
-    catalog = load_catalog(project)
+def audit(project: Path, catalog: Catalog | None = None) -> dict[str, Any]:
+    catalog = catalog if catalog is not None else load_catalog(project)
     # 文件头注释块是台账的书面契约（code/docs/data-model.md 5.5）：写协议的写后不变量
     # 只管得到走写协议的写入；旧版运行时副本或协议外直接改文件会把整块注释丢掉，
     # 只有这条只读审计能在机检里发现。
