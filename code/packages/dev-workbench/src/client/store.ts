@@ -4,7 +4,7 @@ import { domainOf, domains, firstSection, type DomainId, type SectionId } from '
 import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
 import type { ProjectMigrateResult } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
-import type { ProductDocsView, ProductDocReviewRequest, DocumentHistoryResult } from '../shared/api.js'
+import type { ProductDocsView, ProductDocReviewRequest, ProductDocCommitRequest, DocumentHistoryResult } from '../shared/api.js'
 
 /** 宿主 busy 错误表示写锁被占用、本次操作没有执行：这类错误可以安全重试。 */
 function busyError(error: unknown): boolean { return /正忙|\bbusy\b/i.test(errorText(error)) }
@@ -806,6 +806,22 @@ export class WorkbenchStore {
       void this.loadAssets(true)
       this.notify('产品文档评审已记录。')
       return { ok: true }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
+
+  /** 把单篇产品文档提交到当前分支；只提交该路径，不 push。 */
+  async commitProductDocument(request: Omit<ProductDocCommitRequest, 'projectId'>): Promise<{ ok: boolean; error?: string; short?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.productDocCommit({ ...request, projectId }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || '产品文档提交未完成' }
+      await this.loadDocuments(true)
+      void this.loadAssets(true)
+      this.notify(`产品文档已提交到当前分支（未推送）${result.short ? `：${result.short}` : ''}`)
+      return { ok: true, short: result.short }
     } catch (error) {
       return { ok: false, error: errorText(error) }
     }

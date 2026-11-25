@@ -4,7 +4,7 @@ import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRe
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
 import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
-import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest, ProductDocReviewRequest, ProductDocReviewResult } from '../shared/api.js'
+import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest, ProductDocReviewRequest, ProductDocReviewResult, ProductDocCommitRequest, ProductDocCommitResult } from '../shared/api.js'
 import type { LedgerWriteResult, ProjectContextRequest, ProjectContextView } from '../shared/api.js'
 import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowApproval, FeedbackWorkflowOptions, FeedbackWorkflowView, IssuesSettingsWrite, IssuesSyncView } from '../shared/api.js'
 import type {} from '../shared/errors.js'
@@ -122,6 +122,7 @@ export interface WorkbenchRemote {
   reviewStatus(request: ReviewRequest): Promise<RemoteResult<ReviewStatus>>
   confirmProductDocument(request: ConfirmProductDocumentRequest): Promise<RemoteResult<ReviewStatus>>
   productDocReview(request: ProductDocReviewRequest): Promise<RemoteResult<ProductDocReviewResult>>
+  productDocCommit(request: ProductDocCommitRequest): Promise<RemoteResult<ProductDocCommitResult>>
   reviewFunctionalCases(request: FunctionalReviewRequest): Promise<RemoteResult<AssetView>>
   listFeedback(projectId: string): Promise<RemoteResult<{feedback:FeedbackRow[]}>>
   createFeedback(request: FeedbackWrite): Promise<RemoteResult<LedgerWriteResult>>

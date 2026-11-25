@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { ProductDocs, PRODUCT_DOC_SECTIONS, PRODUCT_DOC_TEMPLATE, documentBreadcrumb, firstProductDocHandoff, productDocAction, productDocHandoff, productDocStateLabel, sortProductDocModules } from '../../src/client/modules/ProductDocs.js'
 import { ProductDocReviewDialog } from '../../src/client/modules/ProductDocReviewDialog.js'
+import { ProductDocCommitDialog } from '../../src/client/modules/ProductDocCommitDialog.js'
 import { buildAgentPrompt } from '../../src/client/agent.js'
 import { WorkbenchStore } from '../../src/client/store.js'
 import type { ModuleProps } from '../../src/client/ui.js'
@@ -167,6 +168,7 @@ describe('product document page degradation', () => {
     // 每模块的状态行没了，写入口按当前打开的文档定位模块。
     expect(html).toContain('更新产品文档')
     expect(html).toContain('评审产品文档')
+    expect(html).toContain('提交文档')
     expect(html).toContain('版本历史')
     expect(html).not.toContain('刷新状态')
   })
@@ -192,6 +194,16 @@ describe('product document page degradation', () => {
     }))
     expect(html).toContain('先修复再评审')
     expect(html).toMatch(/<button[^>]*disabled[^>]*>记录评审结论/)
+  })
+
+  it('renders the commit dialog without promising push or merge', async () => {
+    const { store } = await fixture(docsView([docModule('auth', '认证', 'draft')]))
+    const html = renderToStaticMarkup(React.createElement(ProductDocCommitDialog, {
+      store,
+      module: docModule('auth', '认证', 'draft'),
+      onClose: () => {},
+    }))
+    for (const text of ['提交产品文档', '提交信息', '提交到当前分支', '不推送、不建 PR、不合并']) expect(html).toContain(text)
   })
 })
 

@@ -324,6 +324,11 @@ export interface ProductDocReviewResult {
   ok: boolean; errorCode?: string; errorMessage?: string
   docPath?: string; status?: string; reviewedBy?: string; reviewedAt?: string; reviewConclusion?: string
 }
+export interface ProductDocCommitRequest { projectId: string; moduleId: string; docPath: string; message: string }
+export interface ProductDocCommitResult {
+  ok: boolean; errorCode?: string; errorMessage?: string
+  commit?: string; short?: string; branch?: string; files?: string[]; message?: string
+}
 
 export interface FunctionalReviewRequest { projectId: string; caseIds: string[]; reviewed: boolean }
 export interface OverviewProject { project: ProjectRow; summary: AssetSummary; errors: string[]; warnings: string[] }
