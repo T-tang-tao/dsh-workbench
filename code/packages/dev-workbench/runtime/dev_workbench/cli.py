@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("init-workspace", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "product-docs", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index"))
+    result.add_argument("operation", choices=("init-workspace", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "product-docs", "product-doc-review", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -670,6 +670,9 @@ def dispatch_project(args, argv, workspace, payload, context):
         # --json 输出版本规格定义的投影；人类可读模式追加每模块一行文本。
         payload_view = report if args.json else {**report, "text": render_product_docs(report)}
         return payload_view, 1 if report["errors"] or errors else 0
+    if args.operation == "product-doc-review":
+        from dev_workbench.product_doc_review import review_product_document
+        return review_product_document(context, payload), 0
     if args.operation in {"feedback", "create-feedback", "update-feedback"}:
         from dev_workbench.assets import feedback_view
         from workbench.feedback import list_feedback, create_feedback, update_feedback_status

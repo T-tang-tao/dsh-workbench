@@ -4,7 +4,7 @@ import { domainOf, domains, firstSection, type DomainId, type SectionId } from '
 import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
 import type { ProjectMigrateResult } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
-import type { ProductDocsView } from '../shared/api.js'
+import type { ProductDocsView, ProductDocReviewRequest } from '../shared/api.js'
 
 /** 宿主 busy 错误表示写锁被占用、本次操作没有执行：这类错误可以安全重试。 */
 function busyError(error: unknown): boolean { return /正忙|\bbusy\b/i.test(errorText(error)) }
@@ -789,6 +789,21 @@ export class WorkbenchStore {
     finally { if (token === this.generation && documentToken === this.documentGeneration) this.loading('document', false) }
   }
   closeDocument(): void { this.documentGeneration++; this.patch({ document: undefined }) }
+  /** 人工记录产品文档评审；成功后刷新文档与资产，让启用门槛立即读到 active。 */
+  async reviewProductDocument(request: Omit<ProductDocReviewRequest, 'projectId'>): Promise<{ ok: boolean; error?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.productDocReview({ ...request, projectId }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || '产品文档评审未完成' }
+      await this.loadDocuments(true)
+      void this.loadAssets(true)
+      this.notify('产品文档评审已记录。')
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
   /** 任务账跨项目列出：刷新与执行任一项目都能看到本工作区最近任务。 */
   async loadTasks(force = true): Promise<void> {
     const token = ++this.tasksGeneration; this.loading('tasks', true)

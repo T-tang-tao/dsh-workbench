@@ -314,6 +314,16 @@ export interface ReviewSnapshot { requirementJson: string; readmePath: string; r
 export interface ReviewConfirmation { id: string; requirementId: string; requirementFingerprint: string; productDocumentFingerprint: string; productDocumentPath: string; confirmedAt: string; confirmedBy: string }
 export interface ReviewStatus { confirmed: boolean; history: ReviewConfirmation[] }
 export interface ConfirmProductDocumentRequest extends ReviewRequest { confirmedBy: string; productDocumentPath: string; fingerprints: ReviewFingerprints }
+export type ProductDocReviewConclusion = 'pass' | 'conditional' | 'return'
+export interface ProductDocReviewRequest {
+  projectId: string; moduleId: string; docPath: string; reviewer: string
+  conclusion: ProductDocReviewConclusion; note?: string
+  expectedBytes?: number; expectedMtime?: number
+}
+export interface ProductDocReviewResult {
+  ok: boolean; errorCode?: string; errorMessage?: string
+  docPath?: string; status?: string; reviewedBy?: string; reviewedAt?: string; reviewConclusion?: string
+}
 
 export interface FunctionalReviewRequest { projectId: string; caseIds: string[]; reviewed: boolean }
 export interface OverviewProject { project: ProjectRow; summary: AssetSummary; errors: string[]; warnings: string[] }

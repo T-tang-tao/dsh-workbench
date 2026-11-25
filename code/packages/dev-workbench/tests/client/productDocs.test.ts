@@ -2,6 +2,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { ProductDocs, PRODUCT_DOC_SECTIONS, PRODUCT_DOC_TEMPLATE, documentBreadcrumb, firstProductDocHandoff, productDocAction, productDocHandoff, productDocStateLabel, sortProductDocModules } from '../../src/client/modules/ProductDocs.js'
+import { ProductDocReviewDialog } from '../../src/client/modules/ProductDocReviewDialog.js'
 import { buildAgentPrompt } from '../../src/client/agent.js'
 import { WorkbenchStore } from '../../src/client/store.js'
 import type { ModuleProps } from '../../src/client/ui.js'
@@ -165,7 +166,19 @@ describe('product document page degradation', () => {
     expect(html).toContain('刷新文档')
     // 每模块的状态行没了，写入口按当前打开的文档定位模块。
     expect(html).toContain('更新产品文档')
+    expect(html).toContain('评审产品文档')
     expect(html).not.toContain('刷新状态')
+  })
+
+  it('renders the human review dialog with reviewer, conclusion and note', async () => {
+    const { store } = await fixture(docsView([docModule('auth', '认证', 'draft')]))
+    const html = renderToStaticMarkup(React.createElement(ProductDocReviewDialog, {
+      store,
+      module: docModule('auth', '认证', 'draft'),
+      document: { path: 'docs/功能模块/auth/产品文档.md', title: '认证产品文档', content: '# 认证', truncated: false, bytes: 12, mtime: 3 },
+      onClose: () => {},
+    }))
+    for (const text of ['评审产品文档', '评审人', '产品文档评审结论', '通过', '有条件通过', '退回草稿', '记录评审结论']) expect(html).toContain(text)
   })
 })
 
