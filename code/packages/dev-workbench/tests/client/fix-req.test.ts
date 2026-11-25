@@ -5,12 +5,12 @@ import { describe, expect, it } from 'vitest'
 import { buildAgentPrompt } from '../../src/client/agent.js'
 import type { AgentContext } from '../../src/client/agent.js'
 import { documentDisplayTitle } from '../../src/client/modules/ProductDocs.js'
-import { RequirementForm } from '../../src/client/modules/RequirementForm.js'
+import { RequirementForm, requirementDocGate } from '../../src/client/modules/RequirementForm.js'
 import { Feedback } from '../../src/client/modules/Feedback.js'
 import { Requirements } from '../../src/client/modules/Requirements.js'
 import type { ModuleProps } from '../../src/client/ui.js'
 import type { ViewFilter } from '../../src/client/store.js'
-import type { FeedbackRow, ModuleRow, RequirementRow } from '../../src/shared/api.js'
+import type { FeedbackRow, ModuleRow, ProductDocsModule, ProductDocsView, RequirementRow } from '../../src/shared/api.js'
 
 /** 需求与反馈组件只用到 store 的这几个入口，替身保持最小。 */
 function fakeStore(filter: ViewFilter) {
@@ -83,11 +83,21 @@ describe('方案审阅交接 prompt（FB-20261031-011）', () => {
 })
 
 describe('需求录入表单（模块可选）', () => {
-  const renderForm = (intent: string) => renderToStaticMarkup(React.createElement(RequirementForm, {
-    state: fakeState({ requirements: [], modules: [moduleRow({ id: '项目管理/需求管理' })] }),
+  const docModule = (state: 'missing' | 'draft' | 'ok' | 'invalid'): ProductDocsModule => ({
+    moduleId: 'auth', name: '认证', readmePath: 'docs/功能模块/auth/README.md', docPath: 'docs/功能模块/auth/产品文档.md',
+    exists: state !== 'missing', state, status: state === 'ok' ? 'active' : 'draft', docId: 'PD-auth', version: 'v0.1', updated: '2026-11-26',
+    activeRequirements: 0, coveredRequirements: 0, missingSections: [], uncoveredRequirements: [], unknownRequirements: [],
+    issues: state === 'invalid' ? [{ level: 'error', code: 'PD8', message: '禁用词' }] : [],
+  })
+  const docs = (state: 'missing' | 'draft' | 'ok' | 'invalid'): ProductDocsView => {
+    const modules = [docModule(state)]
+    return { available: true, errors: [], warnings: [], modules, summary: { modules: 1, ok: state === 'ok' ? 1 : 0, draft: state === 'draft' ? 1 : 0, stale: 0, missing: state === 'missing' ? 1 : 0, invalid: state === 'invalid' ? 1 : 0 } }
+  }
+  const renderForm = (intent: string, productDocs?: ProductDocsView, moduleId = '') => renderToStaticMarkup(React.createElement(RequirementForm, {
+    state: fakeState({ requirements: [], modules: [moduleRow({ id: 'auth' })], ...(productDocs ? { productDocs } : {}) }),
     onAgent: () => {},
     onClose: () => {},
-    initial: { mode: 'create', intent },
+    initial: { mode: 'create', intent, moduleId },
   }))
   it('意图不足最少字数时禁用提交并说明还差多少', () => {
     const text = renderForm('修 Bug')
@@ -100,9 +110,34 @@ describe('需求录入表单（模块可选）', () => {
     expect(text).toContain('不指定，由 Agent 判断归属')
     expect(text).toContain('交给需求 Agent')
     expect(text).not.toMatch(/<button[^>]*disabled/)
+    expect(text).toContain('产品文档门槛提示')
   })
   it('意图不足 10 字时仍不可提交', () => {
     expect(renderForm('太短')).toMatch(/<button[^>]*disabled/)
+  })
+  it('选定模块缺产品文档时禁用提交并给写文档入口', () => {
+    const text = renderForm('希望按模块统计评审通过率', docs('missing'), 'auth')
+    expect(text).toContain('先写产品文档')
+    expect(text).toContain('还没有产品文档')
+    expect(text).toContain('先写该模块产品文档')
+    expect(text).toMatch(/<button[^>]*disabled[^>]*title="模块「认证」还没有产品文档，先写文档再提交需求。"/)
+  })
+  it('产品文档只有草稿时允许写需求草稿但提示未评审', () => {
+    const text = renderForm('希望按模块统计评审通过率', docs('draft'), 'auth')
+    expect(text).toContain('产品文档门槛提示')
+    expect(text).toContain('尚未评审')
+    expect(text).not.toMatch(/<button[^>]*disabled/)
+  })
+  it('产品文档机检 error 时禁用提交', () => {
+    const text = renderForm('希望按模块统计评审通过率', docs('invalid'), 'auth')
+    expect(text).toContain('机检有 error')
+    expect(text).toMatch(/<button[^>]*disabled/)
+  })
+  it('门槛判断对缺失、草稿和合规文档给出不同结论', () => {
+    expect(requirementDocGate('auth', docs('missing')).blocked).toBe(true)
+    expect(requirementDocGate('auth', docs('draft')).warning).toBe(true)
+    expect(requirementDocGate('auth', docs('ok')).blocked).toBe(false)
+    expect(requirementDocGate('auth', docs('ok')).warning).toBe(false)
   })
 })
 
