@@ -69,9 +69,19 @@ def test_unified_repository_reports_branch_baseline_ahead_and_dirty(tmp_path):
     assert repo["changed"] == ["workspace/dirty.md"]
     assert repo["ahead"] == 1
     assert repo["behind"] == 0
+    assert repo["merged"] is False
     assert repo["remote"] == "https://example.com/acme/demo.git"
     assert "secret" not in repo["remote"]
     assert repo["error"] == ""
+
+
+def test_merged_branch_is_flagged_without_deleting_it(tmp_path):
+    context = make_context(tmp_path, {"mode": "git", "baseline_branch": "master"})
+    git(context.project_root, "checkout", "-b", "work/merged")
+    view = collaboration_view(context)
+    assert view["repos"][0]["merged"] is True
+    assert view["repos"][0]["branch"] == "work/merged"
+    assert (context.project_root / ".git/refs/heads/work/merged").exists()
 
 
 def test_local_mode_does_not_touch_git(tmp_path):

@@ -200,6 +200,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
             <div className="twb-flags">
               <Badge tone={repo.error ? 'red' : repo.dirty ? 'amber' : 'green'}>{repo.error ? '待确认' : repo.dirty ? `未提交 ${repo.changedCount} 个文件` : '工作区干净'}</Badge>
               {!repo.error && repo.ahead !== null && repo.behind !== null && repo.ahead === 0 && repo.behind === 0 && <Badge tone="gray">与基线一致</Badge>}
+              {!repo.error && repo.merged && repo.branch !== repo.baseline && <Badge tone="green">已合并到基线</Badge>}
               {!repo.error && !!repo.ahead && <Badge tone="blue">领先 {repo.ahead}</Badge>}
               {!repo.error && !!repo.behind && <Badge tone="amber">落后 {repo.behind}</Badge>}
               {!repo.error && repo.kinds.includes('assets') && <button className="twb-link" onClick={() => setPushRepo(repo)}>推送分支</button>}

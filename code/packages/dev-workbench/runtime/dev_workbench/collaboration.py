@@ -119,6 +119,7 @@ def _repo_state(root: Path, kinds: list[str], baseline: str) -> dict[str, Any]:
     base_ref, base_error = _baseline_ref(root, baseline)
     ahead: int | None = None
     behind: int | None = None
+    merged = False
     error = ""
     if base_ref and head:
         counts, counts_error = _run(root, ["rev-list", "--left-right", "--count", f"{base_ref}...HEAD"])
@@ -128,6 +129,8 @@ def _repo_state(root: Path, kinds: list[str], baseline: str) -> dict[str, Any]:
                 behind, ahead = int(parts[0]), int(parts[1])
         else:
             error = f"无法比较基线：{counts_error}"
+        branches, _ = _run(root, ["branch", "--format=%(refname:short)", "--merged", base_ref])
+        merged = branch in (branches or "").splitlines()
     elif not head:
         error = "仓库还没有提交"
     elif base_error:
@@ -145,6 +148,7 @@ def _repo_state(root: Path, kinds: list[str], baseline: str) -> dict[str, Any]:
         "changed": changed[:MAX_CHANGED_FILES],
         "ahead": ahead,
         "behind": behind,
+        "merged": merged,
         "remote": remote,
         "error": error,
     }

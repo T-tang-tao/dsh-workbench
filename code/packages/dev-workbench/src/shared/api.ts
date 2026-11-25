@@ -52,7 +52,7 @@ export type CollaborationRepoKind = 'assets' | 'code'
 export interface CollaborationRepoView {
   repoRoot: string; kinds: CollaborationRepoKind[]; branch: string; baseline: string; head: string
   dirty: boolean; changedCount: number; changed: string[]
-  ahead: number | null; behind: number | null; remote: string; error: string
+  ahead: number | null; behind: number | null; merged: boolean; remote: string; error: string
 }
 export interface CollaborationView {
   available: boolean; mode: 'git' | 'local'; baselineBranch?: string; integrationBranch?: string

@@ -109,7 +109,7 @@ describe('project lifecycle view', () => {
       available: true, mode: 'git', baselineBranch: 'master', integrationBranch: 'dev', reason: '', errors: [],
       repos: [{
         repoRoot: 'C:/demo', kinds: ['assets', 'code'], branch: 'work/demo', baseline: 'master', head: 'abc1234',
-        dirty: true, changedCount: 2, changed: ['docs/a.md', 'code/b.ts'], ahead: 1, behind: 2,
+        dirty: true, changedCount: 2, changed: ['docs/a.md', 'code/b.ts'], ahead: 1, behind: 2, merged: false,
         remote: 'https://github.com/acme/demo.git', error: '',
       }],
     }
