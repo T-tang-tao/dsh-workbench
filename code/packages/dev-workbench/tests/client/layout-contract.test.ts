@@ -50,6 +50,16 @@ describe('fixed page frame contract', () => {
     expect(css).toContain('--twb-card-gap: 20px')
   })
 
+  it('keeps the document browser card scrollable when warnings follow the card', () => {
+    // 2026-11-25 实测：资产提示 details 排在文档卡后，旧的 :not(:last-child) 把浏览卡改成 height:auto；
+    // .twb-page 因 :has(.twb-doc-split) 是 overflow:hidden，页面与正文同时失去滚动，长文档无法阅读。
+    expect(css).not.toContain('.twb-shell > .twb-card:not(:last-child)')
+    expect(declarations('.twb-page:has(.twb-doc-split) .twb-shell > .twb-card:not(:has(.twb-doc-split))', 'flex').at(-1)).toBe('0 0 auto')
+    expect(declarations('.twb-page:has(.twb-doc-split) .twb-shell > .twb-card', 'flex').at(-1)).toBe('1 1 auto')
+    expect(declarations('.twb-doc-split > .twb-doc-body', 'overflow')).toContain('auto')
+    expect(declarations('.twb-doc-split > .twb-doc-body', 'min-height')).toEqual(['0'])
+  })
+
   it('renders both navigation rows through the fixed frame, not the legacy content nav', () => {
     expect(workbench).toContain('twb-primary-nav')
     expect(workbench).toContain('twb-section-bar')
