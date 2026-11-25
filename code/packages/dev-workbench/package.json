@@ -1,6 +1,6 @@
 {
   "name": "dsh-dev-workbench",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "type": "module",
   "description": "DSH Workbench: test workbench and SuperAgent orchestration in one plugin",
   "main": "lib/host.js",

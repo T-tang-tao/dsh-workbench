@@ -4,7 +4,7 @@
 
 资产留在项目自己的目录里——需求、产品文档、功能用例、接口与场景、测试环境与报告都是普通文件。插件读取这些文件、执行 pytest、调度 Agent，并把结果呈现在页面上，不另存一份权威副本。
 
-当前版本：`0.1.5`（以 `code/packages/dev-workbench/package.json` 为准）；正式包见 [GitHub Releases](https://github.com/T-tang-tao/dsh-workbench/releases)。
+当前版本：`0.1.6`（以 `code/packages/dev-workbench/package.json` 为准）；正式包见 [GitHub Releases](https://github.com/T-tang-tao/dsh-workbench/releases)。
 
 ## 整体架构
 
