@@ -364,7 +364,7 @@ domain 版本当前保持 1：兼容扩展限于新增表及可选字段；旧�
    - 无论新建或复用，host 重新执行 `permissionPresets.set(agent.session,'read-only')`、`rename('开发工作台主控 Agent')`、注入系统提示与主控工具，保证客户端创建的会话同样受宿主约束。
    - 客户端随后 `sessions.refresh()`，先 `uiWorkspace.openWorkspace(workspaceId)` 选中项目工作区，再 `uiWorkspace.openSession(sessionId)`；重复打开不创建第二个会话。
 3. 用户在主控会话描述目标。
-4. 主控判断：简单问答直接回答、不建 Ticket；识别为可执行需求先提问澄清（一轮最多 4 条问题），答完把需求草稿全文输出到对话正文，用户明确回复通过后才写入 draft 需求资产并运行机检；对话里不显示任务卡。要建单走 `dsh_superagent_submit`，用户明确说「直接建单 / 马上执行」时可直接调用。
+4. 主控判断：简单问答直接回答、不建 Ticket；识别为可执行需求先提问澄清（一次只问 1 个问题，并给 2–4 个可点选项，推荐项排第一，不要提需要用户打字作答的开放问题），答完把需求草稿全文输出到对话正文，用户明确回复通过后才写入 draft 需求资产并运行机检；对话里不显示任务卡。要建单走 `dsh_superagent_submit`，用户明确说「直接建单 / 马上执行」时可直接调用。
 5. `draft` 入参：`title, goal, projectId, kind, stages[], acceptance[], agentId?, priority?, autonomy?, origin?`。工具只返回 `{draft:true,...}`，不写库、不建 Ticket。
 6. `draft` 只返回结构化草稿文本：客户端不再注册 `conversation.input.dock`（`superagent-draft`）与 `tool.call.toolview` 的任务卡，对话里不出现可编辑卡片或「已交给 Agent」状态条；草稿由主控写进回复正文，确认与落库由需求写作流程承担（见 11.2）。
 7. `submit` 入参：`goal, projectId, kind, stages[], acceptance[], plan[], agentId?, autonomy, sourceKind, requestId, parentTicketId?, dependsOn[], origin?`。`origin` 表示续接已有需求/方案/反馈/文档：host 自动生成 `importedStages`、把导入阶段标 PASSED 并从下一阶段开始。
@@ -384,7 +384,7 @@ domain 版本当前保持 1：兼容扩展限于新增表及可选字段；旧�
 
 ### 6.3 Worker 汇报
 
-Worker 必须调用 `dsh_superagent_report`：
+Worker 不向用户提问：交互工具（含 `ask_user_question`）在 Worker 会话被策略硬拒，缺口写入 `unresolved`，由主控继续协调；完成或阻塞时必须调用 `dsh_superagent_report`：
 
 ```text
 state, summary, evidence[], deliverables[], artifacts[], unresolved[], humanAction?, requestId
