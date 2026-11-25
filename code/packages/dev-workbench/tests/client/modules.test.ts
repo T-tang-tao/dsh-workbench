@@ -9,6 +9,7 @@ import { Requirements } from '../../src/client/modules/Requirements.js'
 import { Proposals } from '../../src/client/modules/Proposals.js'
 import { DevTasks } from '../../src/client/modules/DevTasks.js'
 import { Cases } from '../../src/client/modules/Cases.js'
+import { acceptanceSummary } from '../../src/client/modules/ExternalIntakeDialog.js'
 import { Defects } from '../../src/client/modules/Defects.js'
 import { Artifacts } from '../../src/client/modules/Artifacts.js'
 import { ExecutionScope } from '../../src/client/modules/ExecutionItems.js'
@@ -393,6 +394,16 @@ describe('test engineer module content', () => {
     const { props } = await fixture()
     const html = renderToStaticMarkup(React.createElement(Cases, { ...props, state: { ...props.state, caseTab: 'functional' } }))
     expect(html).toContain('接收开发完成')
+  })
+  it('derives external acceptance gaps from the latest analysis and asset snapshot', () => {
+    const analysis = { matches: [{ moduleIds: ['auth', 'billing'] }] }
+    const docs = { available: true, errors: [], warnings: [], modules: [{ moduleId: 'auth', name: '认证', state: 'missing' }, { moduleId: 'billing', name: '计费', state: 'ok' }], summary: { modules: 2, ok: 1, draft: 0, stale: 0, missing: 1, invalid: 0 } }
+    const summary = acceptanceSummary(analysis as never, docs as never, [{ module: 'auth', status: 'active' }] as never, [] as never)
+    expect(summary.modules.map(row => row.moduleId)).toEqual(['auth', 'billing'])
+    expect(summary.missingDocs).toEqual(['认证'])
+    expect(summary.noActiveRequirements).toEqual(['计费'])
+    expect(summary.noCases).toEqual(['认证', '计费'])
+    expect(acceptanceSummary(undefined, docs as never, [], []).unknown).toBe(true)
   })
   it('keeps functional preconditions, steps and expectations readable in the case body', async () => {
     const { store, props } = await fixture(); store.setViewFilter('functional', { status: 'pending-review' }); const html = renderToStaticMarkup(React.createElement(Cases, { ...props, state: store.getSnapshot() }))
