@@ -44,6 +44,19 @@ export interface ProjectView {
   revision?: string
   /** 项目约定的三份文件检查结果；缺省表示后端还没投影该字段，页面不提示。 */
   conventions?: ProjectConventions
+  /** 只读 Git 协作状态；旧后端或未配置 collaboration.mode=git 时缺省。 */
+  collaboration?: CollaborationView
+}
+/** 只读 Git 协作状态：不 fetch、不切分支、不提交。 */
+export type CollaborationRepoKind = 'assets' | 'code'
+export interface CollaborationRepoView {
+  repoRoot: string; kinds: CollaborationRepoKind[]; branch: string; baseline: string; head: string
+  dirty: boolean; changedCount: number; changed: string[]
+  ahead: number | null; behind: number | null; remote: string; error: string
+}
+export interface CollaborationView {
+  available: boolean; mode: 'git' | 'local'; baselineBranch?: string; integrationBranch?: string
+  reason: string; repos: CollaborationRepoView[]; errors: string[]
 }
 /** 项目约定齐备性：三份文件分别是项目根 README.md、AGENTS.md 与资产侧产品文档模板。 */
 export interface ProjectConventions { ok: boolean; present: string[]; missing: string[]; checked: string[] }

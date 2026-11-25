@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react'
 import { ArrowRight, Compass, FolderKanban, GitBranch, TriangleAlert } from 'lucide-react'
-import { Card, Empty, Hint, Loading, Metric, type ModuleProps, type Tone } from '../ui.js'
+import { Badge, Card, Empty, Hint, Loading, Metric, type ModuleProps, type Tone } from '../ui.js'
 import type { SectionId } from '../navigation.js'
 import { lifecycleOf } from '../projections.js'
 import { gateSummary, stageProgress, stageSignals, STAGE_TARGETS, type StageAction, type StageState } from '../stages.js'
@@ -25,6 +25,14 @@ export function changeSummary(change: RequirementChange): string {
 /** 阶段条里只有「待确认」需要文字说明，其余靠样式与顺序表达。 */
 const STAGE_STATE_LABELS: Partial<Record<StageState, string>> = { unknown: '待确认' }
 
+/** 统一仓库只显示一张卡：资产与代码在同一仓库时不重复成两张。 */
+export function collaborationRepoLabel(kinds: readonly string[]): string {
+  const assets = kinds.includes('assets')
+  const code = kinds.includes('code')
+  if (assets && code) return '资产与代码仓库'
+  return code ? '代码仓库' : '资产仓库'
+}
+
 function Unknown({ title }: { title?: string }) { return <span className="twb-muted" title={title}>暂不可用</span> }
 function metricTone(value: number | null | undefined, tone: Tone): Tone { return value === null || value === undefined ? 'gray' : value > 0 ? tone : 'gray' }
 function metricValue(value: number | null | undefined, title: string): React.ReactNode { return value === null || value === undefined ? <Unknown title={title} /> : value }
@@ -47,6 +55,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
   const stage = stageProgress(assets)
   const signals = stageSignals(assets)
   const gates = gateSummary(assets)
+  const collaboration = state.project?.collaboration
   const loading = state.loading.includes('assets') || state.loading.includes('project')
   useEffect(() => {
     if (!projectId) return
@@ -170,6 +179,29 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
       </details>
       <p className="twb-muted twb-stage-business">业务背景是项目的既定前提，不单列为阶段门：需要调整时去「需求 · 产品文档」补齐说明。</p>
     </section>
+
+    {collaboration?.available && <Card label="协作基线" title="协作基线" icon={<GitBranch size={18} />} hint="只读 Git 状态：不 fetch、不切分支、不提交。">
+      <div className="twb-stack">
+        {collaboration.repos.map(repo => <div key={repo.repoRoot}>
+          <div className="twb-section-head">
+            <div>
+              <h3>{collaborationRepoLabel(repo.kinds)}</h3>
+              <p className="twb-muted">当前分支 <code>{repo.branch || '待确认'}</code> · 基线 <code>{repo.baseline || '待确认'}</code> · HEAD <code>{repo.head || '—'}</code></p>
+            </div>
+            <div className="twb-flags">
+              <Badge tone={repo.error ? 'red' : repo.dirty ? 'amber' : 'green'}>{repo.error ? '待确认' : repo.dirty ? `未提交 ${repo.changedCount} 个文件` : '工作区干净'}</Badge>
+              {!repo.error && repo.ahead !== null && repo.behind !== null && repo.ahead === 0 && repo.behind === 0 && <Badge tone="gray">与基线一致</Badge>}
+              {!repo.error && !!repo.ahead && <Badge tone="blue">领先 {repo.ahead}</Badge>}
+              {!repo.error && !!repo.behind && <Badge tone="amber">落后 {repo.behind}</Badge>}
+            </div>
+          </div>
+          {repo.error ? <p className="twb-tone-red" role="alert">{repo.error}</p> : null}
+          {!!repo.remote && <p className="twb-muted">远端 <code>{repo.remote}</code></p>}
+          {!!repo.changed.length && <details className="twb-identity"><summary>未提交文件 ({repo.changedCount})</summary><ul>{repo.changed.map(path => <li key={path}><code>{path}</code></li>)}</ul></details>}
+        </div>)}
+      </div>
+      {!!collaboration.errors.length && <div className="twb-alert" role="alert"><strong>协作状态读取问题</strong>{collaboration.errors.map((message, index) => <p key={index}>{message}</p>)}</div>}
+    </Card>}
 
     {!assets && loading ? <Loading label="正在读取项目资产…" /> : <>
       {degraded && <div className="twb-alert" role="alert"><strong>当前项目数据存在读取问题</strong>{assets!.errors.map((message, index) => <p key={index}>{message}</p>)}<button onClick={() => { void store.loadAssets(true) }}>重试读取</button></div>}

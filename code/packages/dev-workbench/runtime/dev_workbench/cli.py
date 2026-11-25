@@ -91,6 +91,7 @@ def project_view(context):
                       "automation": automation_status(case), "source": str(case.get("_source", "")),
                       "implemented": bool(implementation_path and implementation_path.is_file())})
     from dev_workbench.automation import automation_view
+    from dev_workbench.collaboration import collaboration_view
     automatic = automation_view(context)
     for case in [*automatic["apiCases"], *automatic["scenarios"]]:
         cases.append({"caseId": case["caseId"], "title": case["title"], "module": case["module"],
@@ -101,7 +102,8 @@ def project_view(context):
             "defaultEnv": str(execution.get("default_env", "test")), "defaultSuite": str(execution.get("default_suite", "api")),
             "defaultLevel": str(execution.get("default_level", "all")), "defaultReport": str(execution.get("default_report", "json")),
             "revision": manifest_revision(context.manifest_path),
-            "conventions": project_conventions(context)}
+            "conventions": project_conventions(context),
+            "collaboration": collaboration_view(context)}
 
 
 def check_view(data):

@@ -28,6 +28,13 @@ output:
     sort_by: run_id
 data:
   directory: test_data
+collaboration:
+  mode: git
+  baseline_branch: master
+  integration_branch: dev
+  work_branch_pattern: work/{requirement_id}-{slug}
+  doc_gate: block
+  publish: pr
 assets:
   requirements: docs/功能模块/requirements.yaml
   defects: docs/功能模块/defects.yaml
