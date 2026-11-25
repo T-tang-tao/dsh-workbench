@@ -57,6 +57,8 @@ export interface WorkbenchState {
   migration?: ProjectMigrateResult
   /** 工作空间的项目分区等页面要求 Agent Center 打开指定项目/需求的一次性交接目标；消费后清空。 */
   agentCenterTarget?: AgentCenterTarget
+  /** 扩展页 used-by 的一次性交接：打开团队画布并选中该 Agent。 */
+  teamAgentTarget?: string
 }
 
 /** 跨页面打开项目画布/需求详情的一次性目标；不写入 URL，也不改变工作台当前项目。 */
@@ -177,6 +179,17 @@ export class WorkbenchStore {
     const target = this.state.agentCenterTarget
     if (!target) return undefined
     this.patch({ agentCenterTarget: undefined })
+    return target
+  }
+  /** 记录一次“从扩展页打开团队画布 Agent 档案”的交接；由团队页消费一次。 */
+  openTeamAgent(agentId: string): void {
+    if (!agentId) return
+    this.patch({ teamAgentTarget: agentId })
+  }
+  consumeTeamAgentTarget(): string | undefined {
+    const target = this.state.teamAgentTarget
+    if (!target) return undefined
+    this.patch({ teamAgentTarget: undefined })
     return target
   }
   setCaseTab(caseTab: WorkbenchState['caseTab']): void { this.patch({ caseTab }) }

@@ -299,7 +299,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
             <summary className="twb-ac-menu-trigger"><FolderKanban size={14} />Agent 目录</summary>
             <div className="twb-ac-menu-pop">
               <button type="button" onClick={openPolicy}>Agent 团队 · 团队与规则</button>
-              <button type="button" onClick={() => navigate('capabilities')}>能力与工具</button>
+              <button type="button" onClick={() => navigate('capabilities')}>扩展</button>
               <button type="button" onClick={() => navigate('records')}>执行记录</button>
             </div>
           </details>

@@ -71,7 +71,7 @@ const domainList: readonly DomainDefinition[] = [
     sections: [
       { id: 'agent-center', label: '运行总览', description: '查看工作区所有项目的运行状态、需求编队与待处理异常。' },
       { id: 'policy', label: 'Agent 团队', description: '查看工作区团队画布、协作关系与团队规则。' },
-      { id: 'capabilities', label: '能力与工具', description: '查看 Agent 可用的工具、测试引擎与能力来源。' },
+      { id: 'capabilities', label: '扩展', description: '查看 Skills、插件、工具及其 used-by。' },
       { id: 'records', label: '执行记录', description: '查看工作台 Agent 执行记录。' },
     ],
     sidebar: true,

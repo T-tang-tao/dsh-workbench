@@ -24,7 +24,7 @@ import { ProjectConfig } from './modules/ProjectConfig.js'
 import { ProjectFiles } from './modules/ProjectFiles.js'
 import { ProjectLifecycle } from './modules/ProjectLifecycle.js'
 import { Home } from './modules/Home.js'
-import { CapabilityCenter } from './modules/CapabilityCenter.js'
+import { Extensions } from './modules/Extensions.js'
 import { TeamPolicy } from './modules/TeamPolicy.js'
 import { AgentCenterHome } from './modules/agentCenter/AgentCenterHome.js'
 import { ProjectWork } from './modules/ProjectWork.js'
@@ -71,7 +71,7 @@ const sections: Record<Exclude<SectionId, 'config'>, (props: ModuleProps) => Rea
   tasks: props => <DevTasks {...props} />,
   'ui-design-assets': props => <UiDesignAssets {...props} />,
   changes: props => <Changes {...props} />,
-  capabilities: props => <CapabilityCenter {...props} />,
+  capabilities: props => <Extensions {...props} />,
   policy: props => <TeamPolicy {...props} />,
   records: props => <AgentRecords {...props} />,
 }

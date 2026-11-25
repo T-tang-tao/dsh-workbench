@@ -2560,3 +2560,45 @@
 .twb-team-chain { justify-content: center; }
 .twb-team-grid { display: flex; flex-wrap: wrap; align-items: stretch; justify-content: center; gap: 8px; }
 .twb .twb-team-grid .twb-team-node { flex: 0 1 260px; width: 260px; max-width: 100%; }
+
+.twb-profile-note { margin: 0 0 6px; color: var(--twb-muted); font-size: 9.6px; line-height: 1.5; }
+.twb-team-ext-sections { display: flex; flex-direction: column; gap: 7px; }
+.twb-team-ext-block { border: 1px solid var(--twb-border); border-radius: 7px; overflow: hidden; }
+.twb-team-ext-head { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--twb-soft); background: var(--twb-soft); color: var(--twb-muted); font-size: 9.6px; font-weight: 700; }
+.twb-team-ext-head b { min-width: 15px; padding: 0 4px; border-radius: 99px; background: var(--twb-panel); color: var(--twb-muted); font-size: 8.8px; text-align: center; }
+.twb-team-ext-head em { margin-left: auto; color: var(--twb-warning); font-size: 8.6px; font-style: normal; font-weight: 600; }
+.twb-team-ext-list { display: flex; flex-direction: column; }
+.twb-team-ext-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border-top: 1px solid var(--twb-soft); color: var(--twb-ink); font-size: 9.6px; }
+.twb-team-ext-row:first-child { border-top: 0; }
+.twb-team-ext-row > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.twb-team-ext-status { flex: 0 0 auto; font-size: 8.6px; }
+.twb-team-ext-status.is-available { color: var(--twb-success); }
+.twb-team-ext-status.is-unknown { color: var(--twb-muted); }
+.twb-team-ext-status.is-unavailable { color: var(--twb-warning); }
+.twb-team-ext-none { margin: 0; padding: 6px 8px; color: var(--twb-muted); font-size: 9.3px; }
+.twb-team-ext-open { display: inline-flex; align-items: center; gap: 3px; margin-top: 7px; color: var(--twb-accent); font-size: 9.5px; }
+
+/* ===== 扩展目录（Skills / 插件 / 工具） ===== */
+.twb-extension-page .twb-card { margin: 0; }
+.twb-ext-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin: 10px 0 2px; padding: 8px 11px; border: 1px solid var(--twb-border); border-radius: 8px; background: var(--twb-soft); color: var(--twb-muted); font-size: 11px; }
+.twb-ext-summary span { display: inline-flex; align-items: baseline; gap: 5px; }
+.twb-ext-summary b { color: var(--twb-ink); font-size: 15px; font-weight: 680; }
+.twb-ext-group { margin-top: 14px; }
+.twb-ext-group-head { display: flex; align-items: baseline; gap: 7px; margin: 0 0 6px; font-size: 12.5px; font-weight: 680; color: var(--twb-ink); }
+.twb-ext-group-head span { min-width: 18px; padding: 1px 5px; border-radius: 99px; background: var(--twb-soft); color: var(--twb-muted); font-size: 9px; text-align: center; font-weight: 600; }
+.twb-ext-list { border: 1px solid var(--twb-border); border-radius: 8px; overflow: hidden; background: var(--twb-panel); }
+.twb-ext-columns, .twb-ext-row { display: grid; grid-template-columns: minmax(140px, 1.3fr) 66px minmax(70px, .6fr) minmax(180px, 1fr); gap: 10px; align-items: center; padding: 7px 11px; }
+.twb-ext-columns { background: var(--twb-soft); color: var(--twb-muted); font-size: 9.3px; font-weight: 650; }
+.twb-ext-row { border-top: 1px solid var(--twb-soft); font-size: 10.8px; color: var(--twb-ink); }
+.twb-ext-row:hover { background: color-mix(in srgb, var(--twb-accent) 2%, var(--twb-panel)); }
+.twb-ext-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.twb-ext-source { color: var(--twb-muted); font-size: 9.5px; }
+.twb-ext-usedby { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.twb-ext-usedby button { min-height: auto; padding: 1px 6px; border: 1px solid var(--twb-border); border-radius: 4px; background: var(--twb-panel); color: var(--twb-muted); font-size: 9px; }
+.twb-ext-usedby button:hover { border-color: color-mix(in srgb, var(--twb-accent) 40%, var(--twb-border)); color: var(--twb-accent); background: var(--twb-panel); }
+@container workbench (max-width: 760px) {
+  .twb-ext-columns { display: none; }
+  .twb-ext-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+  .twb-ext-row .twb-ext-source { grid-column: 1; grid-row: 2; }
+  .twb-ext-row .twb-ext-usedby { grid-column: 1 / -1; }
+}

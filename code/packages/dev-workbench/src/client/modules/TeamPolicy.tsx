@@ -52,6 +52,7 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
   const [promptError, setPromptError] = useState<string>()
   const [view, setView] = useState<'canvas' | 'rules'>('canvas')
   const [selectedId, setSelectedId] = useState<string>()
+  const [pendingAgentId, setPendingAgentId] = useState<string>()
   const teamGeneration = useRef(0)
   const policyGeneration = useRef(0)
 
@@ -128,7 +129,7 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
   const agents = team.value?.agents ?? []
   const counts = useMemo(() => teamCounts(agents), [agents])
   const bindings = useMemo(() => reviewerBindings(agents), [agents])
-  const canvas = useMemo(() => teamCanvasView(agents), [agents])
+  const canvas = useMemo(() => teamCanvasView(agents, team.value?.extensions), [agents, team.value?.extensions])
   const selected = useMemo<TeamMemberView | undefined>(() => {
     const all = [canvas.orchestrator, ...canvas.groups.flatMap(group => group.members)]
       .filter((member): member is TeamMemberView => Boolean(member))
@@ -141,6 +142,18 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
       .map(member => member.agentId))
     if (!ids.has(selectedId)) setSelectedId(undefined)
   }, [canvas, selectedId])
+  // 扩展页 used-by 的一次性交接：等团队数据到达后再选中目标，避免空画布把目标清掉。
+  useEffect(() => {
+    const target = store.consumeTeamAgentTarget()
+    if (target) setPendingAgentId(target)
+  }, [store])
+  useEffect(() => {
+    if (!pendingAgentId) return
+    const ids = new Set([canvas.orchestrator, ...canvas.groups.flatMap(group => group.members)]
+      .filter((member): member is TeamMemberView => Boolean(member))
+      .map(member => member.agentId))
+    if (ids.has(pendingAgentId)) { setSelectedId(pendingAgentId); setPendingAgentId(undefined) }
+  }, [canvas, pendingAgentId])
   const conventions = conventionRows(project?.conventions)
   const summary = assets?.summary
 

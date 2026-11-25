@@ -669,11 +669,37 @@ export interface SuperagentWorkspaceView {
   agents: AgentView[]
 }
 
+/** Agent 扩展的只读投影：工具、Skills、插件；不进入持久化 AgentRecord。 */
+export type AgentExtensionKind = 'skill' | 'plugin' | 'tool'
+export type AgentExtensionStatus = 'available' | 'unknown' | 'unavailable'
+
+export interface AgentExtensionView {
+  id: string
+  kind: AgentExtensionKind
+  name: string
+  description?: string
+  status: AgentExtensionStatus
+  /** 包声明来源：preset / skills / skills-ui / workbench / root。 */
+  source: string
+}
+
+export interface AgentExtensionSet {
+  agentId: string
+  preset: string
+  skills: AgentExtensionView[]
+  plugins: AgentExtensionView[]
+  tools: AgentExtensionView[]
+  coverage: { skills: 'complete' | 'unknown'; plugins: 'complete' | 'unknown'; tools: 'complete' | 'unknown' }
+  sourceRevision?: string
+}
+
 /** Agent 团队页的轻量快照：不读取工作台项目/资产，只回答「有哪些 Agent、能否派发」。 */
 export interface SuperagentTeamView {
   agents: AgentView[]
   capabilities: WorkspaceCapabilities
   maxConcurrentWorkers: number
+  /** 包声明 + skills 目录的只读投影；读取失败时整组未知，不伪造成员能力。 */
+  extensions?: AgentExtensionSet[]
 }
 
 export interface CreateTicketInput {

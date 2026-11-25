@@ -662,14 +662,14 @@ describe('domain navigation', () => {
     expect(sidebarDomains.map(domain => domain.key)).toEqual(['dev-workbench-workspace', 'dev-workbench-agent-center', 'dev-workbench-settings'])
     expect(sidebarDomains[0].sections.filter(section => section.group === 'mine').map(section => section.label)).toEqual(['首页', '任务', '待我决定'])
     expect(sidebarDomains[0].sections.filter(section => !section.hidden && section.group !== 'mine').map(section => section.label)).toEqual(['项目总览', '工作入口', '需求', '产品文档', '项目资料', '问题', '方案', '开发任务', '设计资产', '测试用例', '接口与场景', '测试执行', '测试分析', '缺陷', '代码变更与评审'])
-    expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['运行总览', 'Agent 团队', '能力与工具', '执行记录'])
+    expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['运行总览', 'Agent 团队', '扩展', '执行记录'])
     expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['项目配置'])
   })
 
   it('renders the capability catalog without a selected project', async () => {
     const { store } = await fixture()
     const html = render(store, 'agents', 'capabilities')
-    // 能力与工具是工作区级页面：没有项目时也要能进，不能退化成「当前还没有项目」。
+    // 扩展页是工作区级页面：没有项目时也要能进，不能退化成「当前还没有项目」。
     expect(html).toContain('SuperAgent 服务未加载')
     expect(html).not.toContain('当前还没有项目')
     expect(html).not.toContain('团队与策略')
@@ -758,7 +758,7 @@ describe('domain navigation', () => {
   it('renders execution records as an Agent-center page', async () => {
     const { store } = await fixture(); const html = render(store, 'agents', 'records')
     expect(h1(header(html))).toContain('Agent 中心')
-    ordered(nav(html), ['Agent 团队', '能力与工具', '执行记录'])
+    ordered(nav(html), ['Agent 团队', '扩展', '执行记录'])
     expect(html).not.toContain('aria-label="当前项目"')
     expect(html).toContain('Agent 任务')
     // 旧 main key 仍解析到同一个页面。
