@@ -331,6 +331,8 @@ export interface ProductDocCommitResult {
 }
 export interface PushBranchRequest { projectId: string }
 export interface PushBranchResult { ok: boolean; errorCode?: string; errorMessage?: string; branch?: string; remote?: string; output?: string }
+export interface CreatePrRequest { projectId: string; title: string; body: string }
+export interface CreatePrResult { ok: boolean; errorCode?: string; errorMessage?: string; branch?: string; base?: string; url?: string; number?: number | null }
 
 export interface FunctionalReviewRequest { projectId: string; caseIds: string[]; reviewed: boolean }
 export interface OverviewProject { project: ProjectRow; summary: AssetSummary; errors: string[]; warnings: string[] }

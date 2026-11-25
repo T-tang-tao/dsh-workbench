@@ -848,6 +848,20 @@ export class WorkbenchStore {
       return { ok: false, error: errorText(error) }
     }
   }
+
+  /** 为当前分支创建 GitHub PR；不合并。 */
+  async createPullRequest(title: string, body: string): Promise<{ ok: boolean; error?: string; url?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.createPr({ projectId, title, body }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || 'PR 创建未完成' }
+      this.notify(`PR 已创建${result.url ? `：${result.url}` : ''}`)
+      return { ok: true, url: result.url }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
   /** 任务账跨项目列出：刷新与执行任一项目都能看到本工作区最近任务。 */
   async loadTasks(force = true): Promise<void> {
     const token = ++this.tasksGeneration; this.loading('tasks', true)
