@@ -116,7 +116,7 @@ describe('project lifecycle view', () => {
     const html = renderToStaticMarkup(React.createElement(ProjectLifecycle, {
       store: store(), state: { ...base, project: { ...base.project!, collaboration } }, navigate: noop,
     }))
-    for (const text of ['协作基线', '资产与代码仓库', 'work/demo', 'master', '未提交 2 个文件', '领先 1', '落后 2', '只读 Git 状态', 'github.com/acme/demo']) expect(html).toContain(text)
+    for (const text of ['协作基线', '资产与代码仓库', 'work/demo', 'master', '未提交 2 个文件', '领先 1', '落后 2', '只读 Git 状态', 'github.com/acme/demo', '推送分支']) expect(html).toContain(text)
     expect(html).not.toContain('secret')
   })
 

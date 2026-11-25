@@ -1,12 +1,13 @@
-import React, { useEffect } from 'react'
+import React, { useEffect, useState } from 'react'
 import { ArrowRight, Compass, FolderKanban, GitBranch, TriangleAlert } from 'lucide-react'
 import { Badge, Card, Empty, Hint, Loading, Metric, type ModuleProps, type Tone } from '../ui.js'
 import type { SectionId } from '../navigation.js'
 import { lifecycleOf } from '../projections.js'
 import { gateSummary, stageProgress, stageSignals, STAGE_TARGETS, type StageAction, type StageState } from '../stages.js'
 import { ENTRY_CARDS } from '../entryCards.js'
-import type { RequirementChange } from '../../shared/api.js'
+import type { CollaborationRepoView, RequirementChange } from '../../shared/api.js'
 import { ProjectOnboarding } from './ProjectOnboarding.js'
+import { PushBranchDialog } from './PushBranchDialog.js'
 
 /** 台账变更动作与需求状态都来自 YAML 的英文枚举，页面上统一翻成中文，避免中英混排。 */
 const CHANGE_ACTION_LABELS: Record<string, string> = { created: '创建', updated: '更新', activated: '启用', archived: '归档', superseded: '替代', reviewed: '评审', rejected: '驳回', reopened: '重开' }
@@ -57,6 +58,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
   const signals = stageSignals(assets)
   const gates = gateSummary(assets)
   const collaboration = state.project?.collaboration
+  const [pushRepo, setPushRepo] = useState<CollaborationRepoView>()
   const loading = state.loading.includes('assets') || state.loading.includes('project')
   useEffect(() => {
     if (!projectId) return
@@ -194,6 +196,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
               {!repo.error && repo.ahead !== null && repo.behind !== null && repo.ahead === 0 && repo.behind === 0 && <Badge tone="gray">与基线一致</Badge>}
               {!repo.error && !!repo.ahead && <Badge tone="blue">领先 {repo.ahead}</Badge>}
               {!repo.error && !!repo.behind && <Badge tone="amber">落后 {repo.behind}</Badge>}
+              {!repo.error && repo.kinds.includes('assets') && <button className="twb-link" onClick={() => setPushRepo(repo)}>推送分支</button>}
             </div>
           </div>
           {repo.error ? <p className="twb-tone-red" role="alert">{repo.error}</p> : null}
@@ -203,6 +206,8 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
       </div>
       {!!collaboration.errors.length && <div className="twb-alert" role="alert"><strong>协作状态读取问题</strong>{collaboration.errors.map((message, index) => <p key={index}>{message}</p>)}</div>}
     </Card>}
+
+    {pushRepo && <PushBranchDialog store={store} repo={pushRepo} onClose={() => setPushRepo(undefined)} />}
 
     <ProjectOnboarding state={state} navigate={navigate} />
 

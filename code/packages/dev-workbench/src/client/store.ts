@@ -826,6 +826,21 @@ export class WorkbenchStore {
       return { ok: false, error: errorText(error) }
     }
   }
+
+  /** 推送资产仓库当前分支到 origin；不建 PR、不合并、不 force。 */
+  async pushBranch(): Promise<{ ok: boolean; error?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.pushBranch({ projectId }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || '分支推送未完成' }
+      this.notify(`分支 ${result.branch || ''} 已推送到远端（未建 PR）。`)
+      void this.selectProject(projectId, true)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
   /** 任务账跨项目列出：刷新与执行任一项目都能看到本工作区最近任务。 */
   async loadTasks(force = true): Promise<void> {
     const token = ++this.tasksGeneration; this.loading('tasks', true)
