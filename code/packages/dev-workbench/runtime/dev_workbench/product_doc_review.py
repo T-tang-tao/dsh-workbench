@@ -60,6 +60,22 @@ def _reviewed_content(content: str, updates: dict[str, str]) -> tuple[str, str]:
     return "\n".join(lines) + suffix, hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
+def _machine_blocker(context: Any, module_id: str) -> str:
+    try:
+        from dev_workbench.product_docs import product_doc_report
+        report = product_doc_report(context)
+    except Exception as exc:  # noqa: BLE001 - 门禁读取失败时 fail-closed
+        return f"产品文档检查不可用：{exc}"
+    if report.get("errors"):
+        return "产品文档检查不可用：" + "；".join(str(item) for item in report["errors"])
+    row = next((item for item in report.get("modules") or [] if item.get("moduleId") == module_id), None)
+    if row is None or not row.get("exists") or row.get("state") == "missing":
+        return "模块产品文档不存在，无法评审"
+    if row.get("state") == "invalid" or any(issue.get("level") == "error" for issue in row.get("issues") or []):
+        return "产品文档机检还有 error，先修复再评审"
+    return ""
+
+
 def review_product_document(context: Any, payload: dict[str, Any]) -> dict[str, Any]:
     """记录一次人对模块产品文档的评审结论。"""
     project = Path(getattr(context, "project_dir")).resolve()
@@ -110,6 +126,9 @@ def review_product_document(context: Any, payload: dict[str, Any]) -> dict[str, 
         return {"ok": False, "errorCode": "DOC_FRONTMATTER", "errorMessage": f"产品文档 frontmatter 不合法：{exc}"}
     if _text(meta.get("module_id")) != module_id:
         return {"ok": False, "errorCode": "MODULE_MISMATCH", "errorMessage": "模块 ID 与产品文档 frontmatter 不一致"}
+    blocker = _machine_blocker(context, module_id)
+    if blocker:
+        return {"ok": False, "errorCode": "DOC_MACHINE_ERROR", "errorMessage": blocker}
     label, status = CONCLUSIONS[conclusion]
     reviewed_at = date.today().isoformat()
     updates = {

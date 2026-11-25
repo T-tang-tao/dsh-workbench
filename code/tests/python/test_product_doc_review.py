@@ -4,7 +4,17 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from dev_workbench.product_doc_review import review_product_document
+
+
+@pytest.fixture
+def clean_report(monkeypatch):
+    monkeypatch.setattr("dev_workbench.product_docs.product_doc_report", lambda context: {
+        "available": True, "errors": [],
+        "modules": [{"moduleId": "auth", "exists": True, "state": "draft", "status": "draft", "issues": []}],
+    })
 
 DOC = """---
 title: 认证产品文档
@@ -37,7 +47,7 @@ def doc_path(context: SimpleNamespace) -> Path:
     return context.project_dir / "docs/功能模块/auth/产品文档.md"
 
 
-def test_pass_writes_reviewer_conclusion_and_active(tmp_path):
+def test_pass_writes_reviewer_conclusion_and_active(tmp_path, clean_report):
     ctx = context(tmp_path)
     path = doc_path(ctx)
     stat = path.stat()
@@ -60,7 +70,7 @@ def test_pass_writes_reviewer_conclusion_and_active(tmp_path):
     assert "正文。" in text
 
 
-def test_return_keeps_draft_even_for_a_previous_active_doc(tmp_path):
+def test_return_keeps_draft_even_for_a_previous_active_doc(tmp_path, clean_report):
     ctx = context(tmp_path)
     path = doc_path(ctx)
     path.write_text(DOC.replace("status: draft", "status: active"), encoding="utf-8")
@@ -99,6 +109,22 @@ def test_conflict_and_module_mismatch_do_not_write(tmp_path):
     assert mismatch["ok"] is False
     assert mismatch["errorCode"] == "MODULE_MISMATCH"
     assert path.read_bytes() == before
+
+
+def test_machine_errors_block_review(tmp_path, monkeypatch):
+    ctx = context(tmp_path)
+    monkeypatch.setattr("dev_workbench.product_docs.product_doc_report", lambda context: {
+        "available": True, "errors": [],
+        "modules": [{"moduleId": "auth", "exists": True, "state": "invalid", "status": "draft", "issues": [{"level": "error", "code": "PD8"}]}],
+    })
+    result = review_product_document(ctx, {
+        "moduleId": "auth",
+        "docPath": "docs/功能模块/auth/产品文档.md",
+        "reviewer": "张三",
+        "conclusion": "pass",
+    })
+    assert result["ok"] is False
+    assert result["errorCode"] == "DOC_MACHINE_ERROR"
 
 
 def test_requires_reviewer_and_valid_conclusion(tmp_path):
