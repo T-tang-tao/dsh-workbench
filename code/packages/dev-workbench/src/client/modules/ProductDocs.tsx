@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Bot, ChevronRight, FileText, RefreshCw, ShieldCheck } from 'lucide-react'
+import { Bot, ChevronRight, FileText, History, RefreshCw, ShieldCheck } from 'lucide-react'
 import { Markdown } from '../markdown.js'
 import { productDocsView } from '../store.js'
 import { Empty, Hint, Loading, type ModuleProps } from '../ui.js'
 import type { AgentContext } from '../agent.js'
 import type { ProductDocsModule, ProductDocsState, ProductDocsView, RequirementRow } from '../../shared/api.js'
 import { ProductDocReviewDialog } from './ProductDocReviewDialog.js'
+import { DocumentHistoryDialog } from './DocumentHistoryDialog.js'
 
 /** 12 章固定骨架：顺序与标题由产品文档规范锁定，页面只展示，不改写。 */
 export const PRODUCT_DOC_SECTIONS: readonly string[] = [
@@ -114,6 +115,7 @@ export function ProductDocs({ store, state, onAgent }: ModuleProps) {
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [reviewing, setReviewing] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const projectId = state.filters.projectId
   useEffect(() => { void store.loadDocuments(); void store.loadAssets() }, [store, projectId])
   const documents = state.documents?.documents || []
@@ -204,9 +206,10 @@ export function ProductDocs({ store, state, onAgent }: ModuleProps) {
           {!filtered.length && !visibleMissingModules.length && <p className="twb-muted">没有匹配的文档。</p>}
           {!!state.documents?.errors.length && <details className="twb-asset-warnings"><summary>文档提示 ({state.documents.errors.length})</summary>{state.documents.errors.map((message, index) => <p key={index}>{message}</p>)}</details>}
         </aside>
-        <article className="twb-doc-body">{!current ? <Empty title="选择左侧文档开始阅读"><p>文档内容将在这里显示。</p></Empty> : state.loading.includes('document') && !current.content ? <Loading label="正在读取文档…" /> : <><header className="twb-doc-head"><h3>{documentDisplayTitle(current.title, current.path)}</h3><p className="twb-muted"><span className="twb-doc-breadcrumb">{documentBreadcrumb(current.path).join(' › ')}</span> · {Math.max(1, Math.round(current.bytes / 1024))} KiB</p>{current.truncated && <p className="twb-muted">文档较大，当前显示部分内容。</p>}<div className="twb-inline-actions">{currentModule && currentAction && <button className="twb-link" disabled={currentAction.disabled} onClick={() => onAgent(productDocHandoff(currentModule, requirements))}><Bot size={13} />{currentAction.label}</button>}{currentModule && <button className="twb-link" onClick={() => setReviewing(true)}><ShieldCheck size={13} />{currentModule.status === 'active' ? '重新评审' : '评审产品文档'}</button>}<button className="twb-link" onClick={() => onAgent({ preset: 'requirement-engineer', objective: `基于文档 ${current.path} 评估对现有需求与用例的影响`, sources: [current.path], expected: ['读取该文档全文，提炼约束、术语与验收要点', '对照需求与功能用例，指出受影响的条目', '给出可执行建议；未经确认不修改文档与需求'] })}><Bot size={13} />评估影响</button><button className="twb-link" onClick={() => store.closeDocument()}>关闭</button></div></header><Markdown content={current.content} dedupeTitle={current.title} /></>}</article>
+        <article className="twb-doc-body">{!current ? <Empty title="选择左侧文档开始阅读"><p>文档内容将在这里显示。</p></Empty> : state.loading.includes('document') && !current.content ? <Loading label="正在读取文档…" /> : <><header className="twb-doc-head"><h3>{documentDisplayTitle(current.title, current.path)}</h3><p className="twb-muted"><span className="twb-doc-breadcrumb">{documentBreadcrumb(current.path).join(' › ')}</span> · {Math.max(1, Math.round(current.bytes / 1024))} KiB</p>{current.truncated && <p className="twb-muted">文档较大，当前显示部分内容。</p>}<div className="twb-inline-actions">{currentModule && currentAction && <button className="twb-link" disabled={currentAction.disabled} onClick={() => onAgent(productDocHandoff(currentModule, requirements))}><Bot size={13} />{currentAction.label}</button>}{currentModule && <button className="twb-link" onClick={() => setReviewing(true)}><ShieldCheck size={13} />{currentModule.status === 'active' ? '重新评审' : '评审产品文档'}</button>}{currentModule && <button className="twb-link" onClick={() => setHistoryOpen(true)}><History size={13} />版本历史</button>}<button className="twb-link" onClick={() => onAgent({ preset: 'requirement-engineer', objective: `基于文档 ${current.path} 评估对现有需求与用例的影响`, sources: [current.path], expected: ['读取该文档全文，提炼约束、术语与验收要点', '对照需求与功能用例，指出受影响的条目', '给出可执行建议；未经确认不修改文档与需求'] })}><Bot size={13} />评估影响</button><button className="twb-link" onClick={() => store.closeDocument()}>关闭</button></div></header><Markdown content={current.content} dedupeTitle={current.title} /></>}</article>
       </div>}
     </section>
     {reviewing && current && currentModule && <ProductDocReviewDialog store={store} module={currentModule} document={current} onClose={() => setReviewing(false)} />}
+    {historyOpen && current && currentModule && <DocumentHistoryDialog store={store} path={current.path} title={documentDisplayTitle(current.title, current.path)} onClose={() => setHistoryOpen(false)} />}
   </>
 }

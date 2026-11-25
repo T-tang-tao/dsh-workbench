@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
-from dev_workbench.collaboration import collaboration_view
+from dev_workbench.collaboration import collaboration_view, document_history
 
 AUTHOR = ("-c", "user.name=Test", "-c", "user.email=test@example.com")
 
@@ -105,3 +105,19 @@ def test_configured_git_without_repository_keeps_error_visible(tmp_path):
     assert view["available"] is True
     assert view["repos"] == []
     assert view["errors"]
+
+
+def test_document_history_lists_commits_and_degrades_for_untracked(tmp_path):
+    context = make_context(tmp_path, {"mode": "git"})
+    history = document_history(context.project_dir, "README.md")
+    assert history["available"] is True
+    assert history["commits"]
+    assert history["commits"][0]["author"] == "Test"
+    untracked = context.project_dir / "untracked.md"
+    untracked.write_text("untracked\n", encoding="utf-8")
+    empty = document_history(context.project_dir, "untracked.md")
+    assert empty["available"] is True
+    assert empty["commits"] == []
+    missing = document_history(context.project_dir, "../../escape.md")
+    assert missing["available"] is False
+    assert missing["errors"]

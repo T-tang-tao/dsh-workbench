@@ -167,6 +167,7 @@ describe('product document page degradation', () => {
     // 每模块的状态行没了，写入口按当前打开的文档定位模块。
     expect(html).toContain('更新产品文档')
     expect(html).toContain('评审产品文档')
+    expect(html).toContain('版本历史')
     expect(html).not.toContain('刷新状态')
   })
 

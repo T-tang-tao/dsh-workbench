@@ -8,7 +8,7 @@ import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumen
 import type { LedgerWriteResult, ProjectContextRequest, ProjectContextView } from '../shared/api.js'
 import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowApproval, FeedbackWorkflowOptions, FeedbackWorkflowView, IssuesSettingsWrite, IssuesSyncView } from '../shared/api.js'
 import type {} from '../shared/errors.js'
-import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, CockpitView } from '../shared/api.js'
+import type { DocumentList, DocumentContent, DocumentHistoryRequest, DocumentHistoryResult, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, CockpitView } from '../shared/api.js'
 import type { RequirementVersionGetRequest, RequirementVersionGetResult, RequirementVersionListRequest, RequirementVersionListResult, RequirementVersionCreateDraftRequest, RequirementVersionCreateDraftResult, RequirementVersionCompareRequest, RequirementVersionCompareResult, RequirementVersionRestoreAsDraftRequest, RequirementVersionRestoreAsDraftResult, RequirementVersionApproveRequest, RequirementVersionApproveResult, RequirementVersionActivationPreflightRequest, RequirementVersionActivationPreflightResult, RequirementVersionActivateRequest, RequirementVersionActivateResult } from '../shared/api.js'
 import type { GenerateUiHandoffRequest, ListUiDesignDraftsRequest, ReadUiDesignFileRequest, ReadUiDesignFileResult, RecordUiImpactRequest, RecordUiQaRequest, CreateUiVisualEditRequest, RegisterUiDesignVersionRequest, UiDesignAssetSummary, UiDesignCapabilities, UiDesignDraft, UiDesignVersionSummary, UiDesignVersionView, UiHandoffResult, UiImpactArtifactView, UiQaReportView, UiRegisterResult, UiVisualEditView } from '../shared/api.js'
 
@@ -149,6 +149,7 @@ export interface WorkbenchRemote {
   artifact(projectId: string, runId: string, name: string): Promise<RemoteResult<ArtifactView>>
   documents(projectId: string): Promise<RemoteResult<DocumentList>>
   document(projectId: string, path: string): Promise<RemoteResult<DocumentContent>>
+  documentHistory(request: DocumentHistoryRequest): Promise<RemoteResult<DocumentHistoryResult>>
   tasks(): Promise<RemoteResult<TaskView[]>>
 }
 // Typert Remote validates positional arity, so omitted optional filters must be passed explicitly.

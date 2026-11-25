@@ -205,3 +205,49 @@ def collaboration_view(context: Any) -> dict[str, Any]:
         "repos": repos,
         "errors": list(dict.fromkeys(errors)),
     }
+
+
+def document_history(project_dir: Path, relative_path: str, limit: int = 20) -> dict[str, Any]:
+    """只读列出单篇项目 Markdown 的 Git 提交历史，不读旧正文、不 checkout。"""
+    project = Path(project_dir).resolve()
+    raw_path = _text(relative_path).replace("\\", "/")
+    if not raw_path:
+        return {"available": False, "path": "", "commits": [], "errors": ["缺少文档路径"]}
+    try:
+        target = ensure_within_path(project / raw_path, project)
+    except ValueError:
+        return {"available": False, "path": raw_path, "commits": [], "errors": ["文档路径越界"]}
+    if not target.is_file():
+        return {"available": False, "path": raw_path, "commits": [], "errors": ["文档不存在"]}
+    root, error = _repo_root(project)
+    if root is None:
+        return {"available": False, "path": raw_path, "commits": [], "errors": [error]}
+    try:
+        git_relative = target.relative_to(root).as_posix()
+    except ValueError:
+        return {"available": False, "path": raw_path, "commits": [], "errors": ["文档不在 Git 仓库内"]}
+    count = min(max(int(limit), 1), 50)
+    output, log_error = _run(root, [
+        "log", f"-n{count}", "--date=short", "--pretty=format:%H%x09%h%x09%an%x09%ad%x09%s", "--follow", "--", git_relative,
+    ])
+    if log_error:
+        return {"available": False, "path": raw_path, "commits": [], "errors": [log_error]}
+    commits = []
+    for line in (output or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 5:
+            commits.append({"hash": parts[0], "short": parts[1], "author": parts[2], "date": parts[3], "subject": "\t".join(parts[4:])})
+    return {"available": True, "path": raw_path, "commits": commits, "errors": []}
+
+
+def ensure_within_path(path: Path, root: Path) -> Path:
+    """避免 product_docs 的依赖反向进入本模块；只做一次 resolve 包含性校验。"""
+    try:
+        resolved = path.resolve()
+    except OSError as exc:
+        raise ValueError(str(exc)) from exc
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("path escapes project") from exc
+    return resolved
