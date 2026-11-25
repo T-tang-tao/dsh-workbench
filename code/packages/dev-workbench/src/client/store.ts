@@ -4,7 +4,7 @@ import { domainOf, domains, firstSection, type DomainId, type SectionId } from '
 import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
 import type { ProjectMigrateResult } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
-import type { ProductDocsView, ProductDocReviewRequest, ProductDocCommitRequest, DocumentHistoryResult, DocumentBaselineResult, PrStatusResult } from '../shared/api.js'
+import type { ProductDocsView, ProductDocReviewRequest, ProductDocCommitRequest, DocumentHistoryResult, DocumentBaselineResult, DocumentVersionResult, PrStatusResult } from '../shared/api.js'
 
 /** 宿主 busy 错误表示写锁被占用、本次操作没有执行：这类错误可以安全重试。 */
 function busyError(error: unknown): boolean { return /正忙|\bbusy\b/i.test(errorText(error)) }
@@ -801,6 +801,13 @@ export class WorkbenchStore {
     const { projectId } = this.state.filters
     if (!projectId) throw new Error('未选择项目')
     return value(this.api.documentBaseline({ projectId, path }))
+  }
+
+  /** 读取某次提交中的文档正文；只读，不 checkout。 */
+  async documentVersion(path: string, commit: string): Promise<DocumentVersionResult> {
+    const { projectId } = this.state.filters
+    if (!projectId) throw new Error('未选择项目')
+    return value(this.api.documentVersion({ projectId, path, commit }))
   }
   /** 人工记录产品文档评审；成功后刷新文档与资产，让启用门槛立即读到 active。 */
   async reviewProductDocument(request: Omit<ProductDocReviewRequest, 'projectId'>): Promise<{ ok: boolean; error?: string }> {

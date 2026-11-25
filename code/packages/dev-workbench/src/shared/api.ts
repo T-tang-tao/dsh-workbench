@@ -365,6 +365,8 @@ export interface DocumentBaselineResult {
   available: boolean; path: string; baseline: string; exists: boolean; version: string; status: string
   changed: boolean; patch: string; truncated?: boolean; errors: string[]
 }
+export interface DocumentVersionRequest { projectId: string; path: string; commit: string }
+export interface DocumentVersionResult { available: boolean; path: string; commit: string; content: string; truncated: boolean; errors: string[] }
 
 /** Read-only project context request. Document bodies are returned only for explicitly selected catalog paths. */
 export interface ProjectContextRequest {
