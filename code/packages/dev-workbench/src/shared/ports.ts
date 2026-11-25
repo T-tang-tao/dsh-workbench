@@ -41,6 +41,8 @@ export interface WorkbenchAsset {
 export interface WorkbenchPort {
   available(): boolean
   projects(): Promise<ProjectOption[]>
+  /** 一次读取工作区根、默认项目与项目目录；用于避免 projects()/state() 各打一遍工作台。 */
+  summary?(): Promise<{ projects: ProjectOption[]; workspaceRoot?: string; defaultProjectId?: string }>
   state?(): Promise<{ workspaceRoot?: string; defaultProjectId?: string }>
   project(projectId: string): Promise<WorkbenchProject | undefined>
   assets(projectId: string): Promise<WorkbenchAsset | undefined>

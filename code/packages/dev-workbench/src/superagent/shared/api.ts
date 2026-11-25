@@ -669,6 +669,13 @@ export interface SuperagentWorkspaceView {
   agents: AgentView[]
 }
 
+/** Agent 团队页的轻量快照：不读取工作台项目/资产，只回答「有哪些 Agent、能否派发」。 */
+export interface SuperagentTeamView {
+  agents: AgentView[]
+  capabilities: WorkspaceCapabilities
+  maxConcurrentWorkers: number
+}
+
 export interface CreateTicketInput {
   projectId: string
   title: string

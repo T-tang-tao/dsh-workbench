@@ -283,6 +283,14 @@ changes:
     to: draft
     summary: 新建需求 DEV_WORKBENCH-REQ-028（四域导航与工作/Agent 页面归并）
     source: 用户 2026-11-24 反馈 UI 边界模糊并要求合并可归并页面
+  - date: '2026-11-25'
+    requirement_id: DEV_WORKBENCH-REQ-029
+    actor: agent:docs-agent
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-029（Agent Center 多项目编队控制台）
+    source: 用户 2026-11-25 提供的 Agent Center 多项目编队画布方案 v1.3
 requirements:
   - requirement_id: DEV_WORKBENCH-REQ-001
     title: 需求评审结论与评审人可追溯
@@ -1082,6 +1090,50 @@ requirements:
     revision: 1
     updated: '2026-11-24T14:42:00Z'
     updated_by: agent:ia-nav
+  - requirement_id: DEV_WORKBENCH-REQ-029
+    title: Agent Center 多项目编队控制台
+    module_id: 工作台信息架构
+    priority: P0
+    risk: high
+    status: draft
+    source: 用户 2026-11-25 提供的 Agent Center 多项目编队画布方案 v1.3
+    description: >-
+      在不新增第五个侧栏入口的前提下，Agent 中心新增默认页「运行总览」，以总览、项目画布、运行中心三个内部视图
+      承载工作区所有项目的真实运行状态；工作域由首页、任务、待我决定、看板四页签收敛为三页签，跨项目 SuperAgent
+      看板汇总归 Agent Center，旧 section 值 `fleet-board` 与旧深链解析到 `agent-center`。总览逐项目显示真实 Board
+      统计、健康派生原因与当前工作项，读取失败与零值严格区分、单项目失败隔离；项目画布为一个项目一张唯一项目主控卡、
+      每个活动/待处理 Ticket 一张需求编队 Pod，Pod 只画真实 WorkflowNode/WorkflowEdge/Assignment 并过滤
+      orchestrator，参与者只来自 attempts、重试不派生第二张卡；完成与取消进入独立历史，未解决失败留在活动画布；
+      详情为五 Tab Drawer；Worker 数量只取 Host 全局值、不按项目累加；依赖只来自 dependsOn 与 parentTicketId，
+      不从标题或顺序推断。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-029-AC-001
+        text: 给定工作台已安装，当加载侧栏与 Agent 中心，则侧栏仍按顺序显示工作、项目空间、Agent 中心、工作台配置四个业务入口并显示独立的 SuperAgent 主控入口，Agent 中心页签依次为运行总览（默认）、Agent 团队、能力与工具、执行记录，工作域页签依次为首页、任务、待我决定。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-029-AC-002
+        text: 给定工作区登记了多个项目且其中一个项目看板读取失败，当打开运行总览，则每个项目一张卡并显示该项目 board 的真实活动/执行中/排队/待处理/完成/取消计数与健康派生原因，搜索可命中项目名称/编号/路径与任一需求标题/编号，读取失败的项目显示「暂不可用 + 原因」且不计入合计、其余项目正常渲染，读取失败与真实 0 分别呈现，全局 Worker 槽位只取一次且不按项目累加；当点击任一项目卡时，则进入该项目画布并清空上一个项目的选中项。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-029-AC-003
+        text: 给定一个项目同时存在 REVIEW、BLOCKED、ASSIGNED、IN_PROGRESS、排队、已暂停、待启动以及 COMPLETED、CANCELLED 的 Ticket，当打开项目画布，则待处理与异常、进行中、排队、已暂停同时可见、待启动折叠为「待启动 N」，COMPLETED 与 CANCELLED 只出现在历史列表；项目只有一张项目主控卡，每个活动/待处理 Ticket 一张需求编队 Pod，Pod 内只画真实 WorkflowNode/WorkflowEdge 且不出现 orchestrator 节点，参与者只来自 attempts，重试不生成第二张卡，没有真实 Assignment/Session 的节点不标执行中；画布可切换按状态/按阶段/依赖视图三种布局，切换只改变浏览而不改业务状态。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-029-AC-004
+        text: 给定项目存在 COMPLETED、CANCELLED 与未解决的 FAILED Ticket，当打开历史列表，则 COMPLETED 与 CANCELLED 可按状态/类型/搜索查询并显示结果与时间，FAILED 可按状态筛选查询但活动画布仍保留该未解决失败且不显示为已完成，完成、取消与活动分别计数、不把活动数标成总数。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-029-AC-005
+        text: 给定在画布中选中任一 Ticket，当打开详情 Drawer，则桌面右侧宽 420px（380 至 480px 自适应）并含总览、执行流程、成员、交付物、事件五个 Tab；总览显示身份、真实状态、当前执行者或「当前没有 Worker 执行」、下一步或等待原因、风险与审批、阶段进度与 Acceptance、团队摘要、最近事件与产物入口；窄屏转全屏，关闭后焦点还原到触发卡片并恢复画布筛选与选中状态。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-029-AC-006
+        text: 给定 Ticket A 的 dependsOn 含 Ticket B、parentTicketId 含 Ticket C，且标题与创建顺序另有暗示，当渲染项目画布，则依赖只按 dependsOn 与 parentTicketId 生成并在卡底显示「依赖 N 项」与前置状态 chip，可见活动需求之间在卡片下层用真实坐标画依赖线且选中/悬停时高亮上下游链路，已完成前置显示只读检查点，取消/失败/缺失前置显示真实状态，不从标题或顺序推断依赖，不画悬空线。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-029-AC-007
+        text: 给定快速连续切换项目且其中一个项目读取失败、随后页面被隐藏，当继续操作，则旧项目的在途响应被丢弃、失败项目只影响自身卡片、其余项目仍可进入画布，页面隐藏时轮询暂停并在恢复可见后立即刷新，刷新失败保留上一次成功快照并标为陈旧而不是写成 0。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-029-AC-008
+        text: 给定使用键盘与系统减少动态效果设置，当操作运行总览、项目画布与详情 Drawer，则视图切换、历史行、Pod 与依赖锚点均可通过 Tab 到达并用 Enter/Space 激活，状态同时以文字表达而不只靠颜色，减少动态效果时关闭动画与平滑滚动，Esc 关闭 Drawer 并把焦点还原到触发卡片。
+        status: draft
+    revision: 1
+    updated: '2026-11-24T17:40:00Z'
+    updated_by: agent:docs-agent
 traceability:
   coverage_statuses:
     - active

@@ -247,7 +247,7 @@ describe('shared workbench read model', () => {
     const { store } = fixture();await store.loadWorkspace()
     store.setSection('files');store.setSection('analysis');store.setAutomationTab('scenario')
     await store.selectProject('b')
-    expect(store.getSnapshot()).toMatchObject({sections:{work:'home',projects:'projects',agents:'policy',settings:'config'},automationTab:'api'})
+    expect(store.getSnapshot()).toMatchObject({sections:{work:'home',projects:'projects',agents:'agent-center',settings:'config'},automationTab:'api'})
     await store.selectProject('a')
     expect(store.getSnapshot()).toMatchObject({sections:{projects:'analysis'},automationTab:'scenario'})
     store.prepareRerun({...passingTask(),env:'deleted',errors:[],state:'failed'})

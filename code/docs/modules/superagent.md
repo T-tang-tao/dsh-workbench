@@ -2,7 +2,7 @@
 title: SuperAgent 智能任务编排规格
 type: module-spec
 created: 2026-11-03
-updated: 2026-11-22
+updated: 2026-11-25
 status: active
 ---
 
@@ -573,7 +573,8 @@ namespace `superagent`：
 
 ```text
 workspace()
-board(projectId)
+team()
+board(projectId, summary?)
 runCenter(projectId); migrationCheck(projectId)
 projectPolicy(projectId); setProjectPolicy(projectId, patch)
 workflow(projectId, ticketId?)
@@ -617,7 +618,7 @@ config()
 
 ## 11. 当前任务看板
 
-Workbench 侧栏有五个业务域；SuperAgent 另有「智能任务」入口（panel key 与 Remote namespace 为 `superagent`）。SuperAgent 以项目为上下文，用户切换项目时进入对应主控会话；主控负责建单、规划和汇总，Worker 会话负责执行。
+Workbench 侧栏有四个业务域，Agent 中心是其中的独立入口（默认页「运行总览」）；SuperAgent 另有「智能任务」入口（panel key 与 Remote namespace 为 `superagent`）。SuperAgent 以项目为上下文，用户切换项目时进入对应主控会话；主控负责建单、规划和汇总，Worker 会话负责执行。本节的看板是项目主控会话内的上下文面板，负责单项目的建单、审核、验收与运行设置；Agent Center 是工作台侧的另一个入口，承载跨项目总览、项目画布与执行记录，其页面契约见[导航、待我决定与项目档案页规格](workbench-cockpit.md)。
 
 - 页面布局（2026-11-23）：主栏是看板 `conversation.view`（view id `superagent-board`，只在主控会话注册），右栏是可折叠的「对话」tab（kind `dev-workbench-superagent-chat`）。进入项目时自动选中看板并打开/展开对话栏；普通会话不出现看板视图、不自动打开对话栏。
 - 看板视图激活时隐藏主栏的会话头与 composer（对话由右栏承载）；折叠右栏后看板占满主栏，可用宿主右栏按钮或看板「回到主控会话」重新展开。看板是定高应用壳：高度沿 flex 链从宿主滚动视口经 `[data-conversation-scroll]`、viewArea 传到 `.sa-hub`，任务栏与主区各自滚动、外层会话视口不滚，并保留 `overflow-y:auto` 兜底防止内容被裁死；不得只依赖 `height:100%`，宿主会话活跃时 viewArea 为 `flex:1 0 auto; min-height:auto`（内容撑高），百分比高度会解析成 auto，导致内层拿不到高度、面板整块滚不动。
@@ -629,11 +630,12 @@ Workbench 侧栏有五个业务域；SuperAgent 另有「智能任务」入口�
 - 当前看板组织待办导航、阶段/工作流摘要、执行团队与近期事件。Ticket、Assignment 和 Session 是队列、状态与活动执行者的事实来源；节点数不等同 Worker 数。空态、失败、等待原因和可执行下一步必须可见。
 - 设置摘要展示 Host 实际上报的 Worker 数/全局上限、队列、策略和能力。Host 默认全局 Worker 上限为 1；项目级 Worker 配额和同项目并发写锁不支持。模型路由、自动推送、自动合并未接入时不提供可操作开关；执行隔离状态根据真实租约投影。设置读取失败时禁止保存；保存带 `expectedRevision`，冲突不得覆盖本地草稿。
 - 状态/文案/时间格式由 `packages/dev-workbench/src/superagent/client/labels.ts` 提供；事件与工作流视图使用同一 Ticket 快照和稳定对象引用，不以消息正文猜测归属。
+- 看板健康摘要与 Agent Center 同口径：`workers` / `maxWorkers` / `effects*` 是 Host 全局值，只取一次、不按项目相加；`queue` 由 Host 按项目计算，可合计。不得把各项目上报的 workers 相加，也不得把 Agent 目录成员数当成 Worker 数。
+- Agent Center 项目画布的 Pod 复用本模块 `buildFleetForest()` 投影（过滤 orchestrator 节点、参与者只来自 `attempts`、重试不派生第二张卡），不另建第二套图模型，也不在 SuperAgent 侧维护第二份页面状态。
 
 ### 11.1 任务导航与统一入口
 - 左栏按待处理、进行中、阻塞、已完成分组；支持标题/ID/目标搜索，已完成组默认折叠。Ticket 卡显示标题、工作类型、最近活动、下一步动作与阶段；切换 Ticket 后详情回到顶部。
 - 无选中任务时提供描述目标的入口。主控负责查重、澄清、决定直接回答或建单、拆分并汇总；简单咨询不必建 Ticket。需求内容先以对话草稿呈现，需求保存和启用必须走 Workbench 需求版本服务与人工确认，不以对话回复或 Ticket 完成替代产品资产评审。
-- 只读咨询走专业会话；需持续执行或验收的任务通过 handoff 打开项目主控，并传入来源、目标、验收条件和阶段建议。Workbench 项目工作任务页只读 `superagent.project` 服务，不创建或修改 Ticket 状态。
 
 ### 11.2 当前步骤、上下文与执行详情
 - 阶段轨道展示六阶段及状态；Ticket 状态、步骤状态、Assignment/Session 记录分开呈现，不互相替代。上下文面板显示来源、版本、新鲜度与权限判断；必需上下文缺失、拒绝或权限未知时阻断，过期内容按 Step 策略阻断或请求显式人工确认。

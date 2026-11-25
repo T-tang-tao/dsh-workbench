@@ -1,0 +1,172 @@
+import React, { useEffect, useId, useRef } from 'react'
+import { X } from 'lucide-react'
+import type {
+  Decision, RetryMode, ReviewTargetKind, TaskWorkflow, TicketDetailView,
+} from '../../../superagent/shared/api.js'
+import type { TicketPodView } from './agentCenterView.js'
+import { Banner, EmptyBlock, LoadingBlock, StatusTag } from './AgentCenterCommon.js'
+import { STATUS_LABEL } from '../../../superagent/client/labels.js'
+import { Badge } from '../../ui.js'
+import { TicketOverviewTab } from './drawer/TicketOverviewTab.js'
+import { TicketWorkflowTab } from './drawer/TicketWorkflowTab.js'
+import { TicketParticipantsTab } from './drawer/TicketParticipantsTab.js'
+import { TicketArtifactsTab } from './drawer/TicketArtifactsTab.js'
+import { TicketEventsTab } from './drawer/TicketEventsTab.js'
+
+export type DrawerTab = 'overview' | 'workflow' | 'participants' | 'artifacts' | 'events'
+
+const TABS: { id: DrawerTab; label: string }[] = [
+  { id: 'overview', label: '总览' },
+  { id: 'workflow', label: '执行流程' },
+  { id: 'participants', label: '成员' },
+  { id: 'artifacts', label: '交付物' },
+  { id: 'events', label: '事件' },
+]
+
+/**
+ * 右侧需求详情 Drawer（桌面 420px 固定，窄屏覆盖/全屏）。
+ *
+ * 容器复用：切换 Ticket 不卸载，只换内容并保留当前 Tab；关闭只清选中（由页面 closeDetail 负责）。
+ * 打开时焦点进入关闭按钮，关闭后还原到触发卡片；Esc 关闭；历史记录只读。
+ */
+export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nodeFocusId, isHistory, busy, actionError, detailLoading, detailError, onOpenSession, onAction, onRetry, onStartReview, onDecide, onApprove, onRefresh, onReadOnlyHistory, onClearActionError }: {
+  detail?: TicketDetailView
+  task?: TaskWorkflow
+  pod?: TicketPodView
+  tab: DrawerTab
+  onTab: (tab: DrawerTab) => void
+  onClose: () => void
+  nodeFocusId?: string
+  isHistory: boolean
+  busy?: string
+  actionError?: string
+  detailLoading?: boolean
+  detailError?: string
+  onOpenSession: (sessionId: string) => void
+  onAction: (kind: 'start' | 'continue' | 'pause' | 'resume' | 'cancel') => void
+  onRetry: (mode: RetryMode) => void
+  onStartReview: (target: ReviewTargetKind) => void
+  onDecide: (decision: Decision, note: string) => void
+  onApprove: (approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket') => void
+  onRefresh: () => void
+  onReadOnlyHistory: () => void
+  onClearActionError?: () => void
+}): React.ReactElement {
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const returnTo = useRef<HTMLElement | null>(null)
+  const closeHandler = useRef(onClose)
+  closeHandler.current = onClose
+  const ticketId = pod?.ticket.ticketId ?? detail?.ticket.ticketId ?? task?.ticket.ticketId
+  const ticketIdRef = useRef(ticketId)
+  ticketIdRef.current = ticketId
+  const title = pod?.ticket.title ?? detail?.ticket.title ?? '需求详情'
+  const panelId = useId()
+
+  // 打开：记住触发元素、焦点进关闭按钮；Esc 关闭；卸载时把焦点还给触发元素（或当前选中卡片）。
+  useEffect(() => {
+    returnTo.current = typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null)
+    closeRef.current?.focus()
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      event.stopPropagation()
+      closeHandler.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      const target = returnTo.current
+      if (target && document.contains(target)) target.focus?.({ preventScroll: true })
+      else {
+        const id = ticketIdRef.current
+        const selector = id ? `[data-ac-ticket="${id}"]` : '[data-ac-ticket]'
+        document.querySelector<HTMLElement>(selector)?.focus?.({ preventScroll: true })
+      }
+    }
+  }, [])
+
+  const showTab = tab === 'overview' || tab === 'workflow' || tab === 'participants' || tab === 'artifacts' || tab === 'events'
+
+  const body = (): React.ReactNode => {
+    if (!detail) {
+      if (detailLoading) return <LoadingBlock text="正在读取需求详情…" />
+      if (detailError) return <Banner tone="error" title="需求详情读取失败" detail={detailError} retry="重试" onRetry={onRefresh} busy={detailLoading} />
+      return <EmptyBlock title="没有读取到这条需求" detail="可能已被移除，或读取请求尚未返回。" action={<button type="button" onClick={onRefresh}>重试</button>} />
+    }
+    if (!task || !pod) {
+      return <div className="twb-ac-drawer-fallback">
+        <div className="twb-ac-inline">
+          <StatusTag status={detail.ticket.status} text={STATUS_LABEL[detail.ticket.status]} />
+          <span>阶段 {detail.ticket.stage}</span>
+          <code>{detail.ticket.ticketId}</code>
+        </div>
+        <p className="twb-ac-muted">工作流快照暂不可用，先显示需求基础记录与产物；读取成功后即可查看执行流程与成员。</p>
+        {tab === 'artifacts' ? <TicketArtifactsTab detail={detail} /> : <Banner tone="warning" title="执行流程暂不可用" detail="项目工作流快照未读取成功；重试后恢复。" retry="重新读取" onRetry={onRefresh} />}
+      </div>
+    }
+    if (!showTab) return null
+    if (detail.ticket.ticketId !== task.ticket.ticketId) return <LoadingBlock text="正在切换需求…" />
+    switch (tab) {
+      case 'overview':
+        return <TicketOverviewTab
+          detail={detail}
+          task={task}
+          pod={pod}
+          isHistory={isHistory}
+          busy={busy}
+          actionError={actionError}
+          onOpenSession={onOpenSession}
+          onAction={onAction}
+          onRetry={onRetry}
+          onStartReview={onStartReview}
+          onDecide={onDecide}
+          onApprove={onApprove}
+          onRefresh={onRefresh}
+          onOpenArtifacts={() => onTab('artifacts')}
+          onClearActionError={onClearActionError}
+        />
+      case 'workflow':
+        return <TicketWorkflowTab detail={detail} task={task} pod={pod} nodeFocusId={nodeFocusId} onOpenSession={onOpenSession} />
+      case 'participants':
+        return <TicketParticipantsTab pod={pod} onOpenSession={onOpenSession} />
+      case 'artifacts':
+        return <TicketArtifactsTab detail={detail} />
+      case 'events':
+        return <TicketEventsTab task={task} detail={detail} />
+      default:
+        return null
+    }
+  }
+
+  return <aside className="twb-ac-drawer" role="dialog" aria-label={`${title} 的需求详情`}>
+    <header className="twb-ac-drawer-head">
+      <div>
+        <span className="twb-ac-eyebrow">需求详情</span>
+        <h2>{title}</h2>
+        <p className="twb-ac-muted">
+          {ticketId && <code>{ticketId}</code>}
+          {pod && <>{ticketId ? ' · ' : ''}{pod.typeLabel}</>}
+          {pod && <> · {pod.statusLabel}</>}
+          {isHistory && <Badge tone="gray">只读</Badge>}
+        </p>
+      </div>
+      <button type="button" ref={closeRef} className="twb-ac-drawer-close" aria-label="关闭需求详情" onClick={onClose}><X size={16} /></button>
+    </header>
+    <div className="twb-ac-drawer-tabs" role="tablist" aria-label="需求详情分区">
+      {TABS.map(item => <button
+        type="button"
+        key={item.id}
+        role="tab"
+        aria-selected={tab === item.id}
+        aria-controls={panelId}
+        className={tab === item.id ? 'is-active' : undefined}
+        onClick={() => onTab(item.id)}
+      >{item.label}</button>)}
+    </div>
+    <div className="twb-ac-drawer-body" id={panelId} role="tabpanel" aria-label={TABS.find(item => item.id === tab)?.label ?? '详情'}>
+      {isHistory && <Banner tone="info" title="历史记录（只读）" detail="历史需求只保留查看入口；启动、暂停、验收、审批等写操作已隐藏。" onDismiss={undefined} />}
+      {isHistory && <div className="twb-ac-inline"><button type="button" onClick={onReadOnlyHistory} className="twb-ac-link">返回历史记录列表</button></div>}
+      {body()}
+    </div>
+  </aside>
+}

@@ -1,0 +1,383 @@
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { Bot, FolderKanban, Plus, RefreshCw, Settings2 } from 'lucide-react'
+import type { ModuleProps } from '../../ui.js'
+import { Loading } from '../../ui.js'
+import { errorText } from '../../api.js'
+import {
+  boardTicketOf, buildPod, isHistoryStatus, tasksOf, type AgentCenterView, type OverviewSort,
+} from './agentCenterView.js'
+import { createAgentCenterStore } from './agentCenterStore.js'
+import { Banner } from './AgentCenterCommon.js'
+import { EMPTY_OVERVIEW_FILTER, Overview, type OverviewFilter } from './Overview.js'
+import { readPrefs, writePrefs } from './agentCenterPrefs.js'
+import { ProjectFleetCanvas } from './ProjectFleetCanvas.js'
+import { AgentCenterRunCenter } from './AgentCenterRunCenter.js'
+import { TicketDetailDrawer, type DrawerTab } from './TicketDetailDrawer.js'
+
+/** 新建需求只把请求交给主控会话，由主控先澄清再建单；页面不自己造 Ticket。 */
+const NEW_REQUIREMENT_REQUEST = '请先向我澄清目标、验收标准与涉及模块；确认后再建单。'
+const OVERVIEW_POLL_MS = 15000
+const PROJECT_POLL_MS = 3000
+
+/**
+ * Agent Center · 运行总览（agents 域第一页，默认页）。
+ *
+ * 三视图：总览 / 项目画布 / 运行中心，画布内活动/历史二态。进页面只读取总览，不自动进入项目画布，
+ * 也不自动打开任何主控会话；轮询按视图区分，页面卸载统一清理（store.dispose + clearInterval）。
+ */
+export function AgentCenterHome({ store: workbench, state, navigate, services }: ModuleProps): React.ReactElement {
+  const service = services?.agentCenter
+  const store = useMemo(() => createAgentCenterStore(service), [service])
+  const getSnapshot = useCallback(() => store.snapshot(), [store])
+  const snapshot = useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot)
+
+  const [view, setView] = useState<AgentCenterView>('overview')
+  const [mode, setMode] = useState<'activity' | 'history'>('activity')
+  const [tab, setTab] = useState<DrawerTab>('overview')
+  const [nodeFocus, setNodeFocus] = useState<string>()
+  const [readOnly, setReadOnly] = useState(false)
+  const [hidden, setHidden] = useState<string[]>([])
+  const initialPrefs = useMemo(() => readPrefs(), [])
+  const [overviewQuery, setOverviewQuery] = useState('')
+  const [overviewFilter, setOverviewFilter] = useState<OverviewFilter>(() => ({
+    health: initialPrefs.overviewHealth ?? 'all',
+    onlyMine: initialPrefs.overviewOnlyMine ?? false,
+  }))
+  const [overviewSort, setOverviewSort] = useState<OverviewSort>(() => initialPrefs.overviewSort ?? 'risk')
+  const [favorites, setFavorites] = useState<string[]>(() => initialPrefs.favorites ?? [])
+
+  useEffect(() => { void store.connect(); return () => store.dispose() }, [store])
+
+  // 项目空间「打开项目看板」等入口通过 store 一次性交接项目/需求；消费后直接进入画布并打开详情。
+  useEffect(() => {
+    const target = workbench.consumeAgentCenterTarget()
+    if (!target) return
+    setView('canvas')
+    setMode('activity')
+    setTab('overview')
+    setNodeFocus(undefined)
+    setReadOnly(false)
+    void store.openProject(target.projectId).then(() => {
+      if (target.ticketId) void store.selectTicket(target.ticketId)
+    })
+  }, [workbench, store])
+
+  // 只保存视图偏好（排序/筛选/收藏）；不保存选中 Ticket、抽屉或任何业务状态。
+  useEffect(() => {
+    writePrefs(current => ({
+      ...current,
+      overviewSort,
+      overviewHealth: overviewFilter.health,
+      overviewOnlyMine: overviewFilter.onlyMine,
+    }))
+  }, [overviewSort, overviewFilter])
+  useEffect(() => { writePrefs(current => ({ ...current, favorites })) }, [favorites])
+
+  // 快捷键：`/` 聚焦当前视图的搜索框；输入控件内不拦截，避免二次跳焦。
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target
+      if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) return
+      const input = document.querySelector<HTMLInputElement>('[data-ac-search]')
+      if (!input) return
+      event.preventDefault()
+      input.focus()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // 轮询：总览 15s 重读一次；画布 3s 重读项目快照；运行中心额外重读运行中心。页面不可见时跳过。
+  useEffect(() => {
+    const period = view === 'overview' ? OVERVIEW_POLL_MS : PROJECT_POLL_MS
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+      if (view === 'overview') { void store.loadOverview(); return }
+      if (!snapshot.projectId) return
+      void store.refreshProject()
+      if (view === 'run-center') void store.loadRunCenter()
+    }, period)
+    return () => window.clearInterval(timer)
+  }, [store, view, snapshot.projectId])
+
+  // 首次进入运行中心（含画布继承项目后切过去）时补一次读取；已有数据时不重复打 Host。
+  useEffect(() => {
+    if (view !== 'run-center' || !snapshot.projectId) return
+    if (snapshot.runCenter || snapshot.runCenterLoading || snapshot.runCenterError) return
+    void store.loadRunCenter()
+  }, [view, snapshot.projectId, snapshot.runCenter, snapshot.runCenterLoading, snapshot.runCenterError, store])
+
+  const projectId = snapshot.projectId
+  const project = snapshot.workflow?.project ?? snapshot.board?.project
+    ?? snapshot.workspace?.projects.find(item => item.id === projectId)
+  const projectName = project?.name ?? projectId ?? ''
+  const projectRoot = project?.projectRoot ?? ''
+  const tasks = tasksOf(snapshot.workflow, snapshot.board)
+  const detailTicketId = snapshot.detailTicketId
+  const detailTask = detailTicketId ? tasks.find(task => task.ticket.ticketId === detailTicketId) : undefined
+  const detailPod = detailTask ? buildPod(detailTask, boardTicketOf(snapshot.board, detailTask.ticket.ticketId)) : undefined
+  const drawerOpen = Boolean(detailTicketId)
+  const workbenchProjectId = state.filters.projectId || state.project?.project.id
+
+  const isVisible = (message?: string): boolean => Boolean(message) && !hidden.includes(message as string)
+  const dismiss = (message: string): void => setHidden(current => current.includes(message) ? current : [...current, message])
+
+  // 消息消失后同步清理「已关闭」标记：同一条提示再次出现时仍能显示，而不是被永久隐藏。
+  useEffect(() => {
+    const live = [snapshot.overviewError, snapshot.projectError, snapshot.runCenterError, snapshot.actionError, snapshot.notice]
+    setHidden(current => current.filter(item => live.includes(item)))
+  }, [snapshot.overviewError, snapshot.projectError, snapshot.runCenterError, snapshot.actionError, snapshot.notice])
+
+  const openWorkerSession = useCallback((sessionId: string) => {
+    if (!sessionId) return
+    try { services?.uiWorkspace.openSession(sessionId as never) }
+    catch { workbench.fail('无法打开该会话，它可能已被归档或删除。') }
+  }, [services, workbench])
+
+  const openOrchestrator = useCallback((target?: string, request?: string) => {
+    if (!target) return
+    void store.openOrchestrator(target, request)
+  }, [store])
+
+  const openPolicy = useCallback(() => {
+    if (!projectId) return
+    void workbench.selectProject(projectId)
+      .then(() => navigate('policy'))
+      .catch(cause => workbench.fail(errorText(cause)))
+  }, [workbench, navigate, projectId])
+
+  const openTicket = useCallback((ticketId: string, nodeId?: string) => {
+    if (!ticketId) return
+    setNodeFocus(nodeId)
+    // 打开：默认总览；点节点直接进执行流程。抽屉已打开时切换 Ticket 保留当前 Tab。
+    if (nodeId) setTab('workflow')
+    else if (!snapshot.detailTicketId) setTab('overview')
+    setReadOnly(false)
+    void store.selectTicket(ticketId)
+  }, [store, snapshot.detailTicketId])
+
+  const openHistoryTicket = useCallback((ticketId: string) => {
+    if (!ticketId) return
+    setNodeFocus(undefined)
+    if (!snapshot.detailTicketId) setTab('overview')
+    setReadOnly(true)
+    void store.selectTicket(ticketId)
+  }, [store, snapshot.detailTicketId])
+
+  const openRunTicket = useCallback((ticketId: string) => {
+    if (!ticketId) return
+    // 运行中心点需求：回到项目画布的需求上下文，再打开执行流程。
+    setView('canvas')
+    setMode('activity')
+    setTab('workflow')
+    setNodeFocus(undefined)
+    setReadOnly(false)
+    void store.selectTicket(ticketId)
+  }, [store])
+
+  const openDependency = useCallback((ticketId: string) => {
+    const target = tasks.find(task => task.ticket.ticketId === ticketId)
+    if (!target) { store.notify('依赖的需求不在当前项目快照中，可能已被移除。', 'error'); return }
+    setNodeFocus(undefined)
+    if (!snapshot.detailTicketId) setTab('overview')
+    setReadOnly(isHistoryStatus(target.ticket.status))
+    void store.selectTicket(ticketId)
+  }, [tasks, store, snapshot.detailTicketId])
+
+  const openProject = useCallback((target: string) => {
+    if (!target) return
+    setView('canvas')
+    setMode('activity')
+    setReadOnly(false)
+    setNodeFocus(undefined)
+    setTab('overview')
+    store.closeDetail()
+    void store.openProject(target)
+  }, [store])
+
+  const switchView = useCallback((next: AgentCenterView) => {
+    if (next === 'overview') { setView('overview'); return }
+    if (!snapshot.projectId) return
+    setView(next)
+    if (next === 'canvas') {
+      if (!snapshot.board) void store.openProject(snapshot.projectId)
+    } else {
+      void store.loadRunCenter()
+    }
+  }, [snapshot.projectId, snapshot.workflow, snapshot.board, store])
+
+  const selectRunProject = useCallback((target: string) => {
+    if (!target) return
+    if (snapshot.projectId === target) { void store.loadRunCenter(); return }
+    void store.openProject(target).then(() => store.loadRunCenter())
+  }, [snapshot.projectId, store])
+
+  // 画布内的项目切换器：保持活动态、清空当前选中 Ticket 与节点焦点，再读新项目。
+  const switchCanvasProject = useCallback((target: string) => {
+    if (!target || target === snapshot.projectId) return
+    store.closeDetail()
+    setReadOnly(false)
+    setNodeFocus(undefined)
+    setMode('activity')
+    void store.openProject(target)
+  }, [snapshot.projectId, store])
+
+  const closeDetail = useCallback(() => {
+    setNodeFocus(undefined)
+    store.closeDetail()
+  }, [store])
+
+  if (!service) {
+    return <div className="twb-module twb-ac-page">
+      <section className="twb-card">
+        <div className="twb-section-head"><div><h2><Bot size={18} />Agent Center 运行总览</h2></div></div>
+        <div className="twb-alert" role="status">
+          <span>SuperAgent 服务未加载，运行总览无法读取任何项目状态；工作、项目空间与其它 Agent 中心页面不受影响。</span>
+          <button type="button" onClick={() => { void services?.openSuperagent?.() }}><Bot size={14} />打开 SuperAgent 看板</button>
+        </div>
+        <p className="twb-muted">服务恢复后刷新页面即可；本页不会显示 0 或演示数据。</p>
+      </section>
+    </div>
+  }
+
+  if (snapshot.overviewLoading && !snapshot.workspace) {
+    return <div className="twb-module twb-ac-page"><Loading label="正在读取工作区与项目运行状态…" /></div>
+  }
+  // 首屏还没完成第一次总览读取时不要先闪一下「没有项目」；错误或已有快照则直接渲染真实状态。
+  if (!snapshot.workspace && !snapshot.overviewError && !snapshot.overviewUpdatedAt) {
+    return <div className="twb-module twb-ac-page"><Loading label="正在连接 Agent Center…" /></div>
+  }
+
+  const drawer = drawerOpen ? <TicketDetailDrawer
+    detail={snapshot.detail}
+    detailLoading={snapshot.detailLoading}
+    detailError={snapshot.detailError}
+    task={detailTask}
+    pod={detailPod}
+    tab={tab}
+    onTab={setTab}
+    onClose={closeDetail}
+    nodeFocusId={nodeFocus}
+    isHistory={readOnly || Boolean(detailTask && (detailTask.ticket.status === 'COMPLETED' || detailTask.ticket.status === 'CANCELLED'))}
+    busy={snapshot.actionBusy}
+    actionError={snapshot.actionError}
+    onOpenSession={openWorkerSession}
+    onAction={kind => { if (detailTicketId) void store.action(detailTicketId, kind) }}
+    onRetry={retryMode => { if (detailTicketId) void store.retry(detailTicketId, retryMode) }}
+    onStartReview={target => { if (detailTicketId) void store.startReview(detailTicketId, target) }}
+    onDecide={(decision, note) => { if (detailTicketId) void store.decide(detailTicketId, decision, note) }}
+    onApprove={(approvalId, approve, scope) => { if (detailTicketId) void store.approve(detailTicketId, approvalId, approve, scope) }}
+    onRefresh={() => { if (detailTicketId) void store.selectTicket(detailTicketId) }}
+    onReadOnlyHistory={() => { setView('canvas'); setMode('history'); setReadOnly(true); closeDetail() }}
+    onClearActionError={() => store.clearActionError()}
+  /> : null
+
+  return <div className={`twb-module twb-ac-page${drawerOpen ? ' twb-ac-with-drawer' : ''}`}>
+    <header className="twb-ac-head">
+      <div className="twb-ac-head-main">
+        <nav className="twb-ac-crumbs" aria-label="当前位置">
+          {view === 'overview'
+            ? <span aria-current="page">总览</span>
+            : <><button type="button" onClick={() => switchView('overview')}>总览</button><span aria-hidden="true">/</span><span>{projectName || '项目未选择'}</span>{view === 'run-center' && <><span aria-hidden="true">/</span><span aria-current="page">运行中心</span></>}</>}
+        </nav>
+        <div className="twb-ac-viewswitch" role="group" aria-label="Agent Center 视图">
+          <button type="button" aria-pressed={view === 'overview'} className={view === 'overview' ? 'is-active' : undefined} onClick={() => switchView('overview')}>总览</button>
+          <button type="button" aria-pressed={view === 'canvas'} className={view === 'canvas' ? 'is-active' : undefined} disabled={!projectId} title={projectId ? undefined : '先从总览选择一个项目'} onClick={() => switchView('canvas')}>项目画布</button>
+          <button type="button" aria-pressed={view === 'run-center'} className={view === 'run-center' ? 'is-active' : undefined} disabled={!projectId} title={projectId ? undefined : '先从总览选择一个项目'} onClick={() => switchView('run-center')}>运行中心</button>
+        </div>
+      </div>
+      <div className="twb-ac-head-actions">
+        {view === 'overview' && <>
+          <button type="button" disabled={!workbenchProjectId} title={workbenchProjectId ? undefined : '当前没有工作面项目；先进入项目空间选择项目。'} onClick={() => openOrchestrator(workbenchProjectId)}><Bot size={14} />打开主控会话</button>
+          <button type="button" disabled={snapshot.overviewLoading} aria-busy={snapshot.overviewLoading || undefined} onClick={() => { void store.loadOverview() }}><RefreshCw size={14} className={snapshot.overviewLoading ? 'twb-spin' : ''} />{snapshot.overviewLoading ? '正在刷新…' : '刷新'}</button>
+        </>}
+        {view === 'canvas' && <>
+          <button type="button" onClick={() => openOrchestrator(projectId)}><Bot size={14} />打开主控会话</button>
+          <button type="button" className="twb-primary" onClick={() => openOrchestrator(projectId, NEW_REQUIREMENT_REQUEST)}><Plus size={14} />＋新建需求</button>
+          <details className="twb-ac-menu">
+            <summary className="twb-ac-menu-trigger"><FolderKanban size={14} />Agent 目录</summary>
+            <div className="twb-ac-menu-pop">
+              <button type="button" onClick={openPolicy}>Agent 团队 · 团队与规则</button>
+              <button type="button" onClick={() => navigate('capabilities')}>能力与工具</button>
+              <button type="button" onClick={() => navigate('records')}>执行记录</button>
+            </div>
+          </details>
+          <button type="button" onClick={openPolicy}><Settings2 size={14} />运行设置</button>
+          <button type="button" disabled={snapshot.projectLoading} aria-busy={snapshot.projectLoading || undefined} onClick={() => { void store.refreshProject(true) }}><RefreshCw size={14} className={snapshot.projectLoading ? 'twb-spin' : ''} />{snapshot.projectLoading ? '正在刷新…' : '刷新'}</button>
+        </>}
+        {view === 'run-center' && <button type="button" disabled={snapshot.runCenterLoading} aria-busy={snapshot.runCenterLoading || undefined} onClick={() => { void store.loadRunCenter() }}><RefreshCw size={14} className={snapshot.runCenterLoading ? 'twb-spin' : ''} />{snapshot.runCenterLoading ? '正在刷新…' : '刷新'}</button>}
+      </div>
+    </header>
+
+    {isVisible(snapshot.projectError) && view !== 'canvas' && <Banner tone="error" title="项目数据读取失败" detail={snapshot.projectError} retry="重试" onRetry={() => { void store.refreshProject(true) }} busy={snapshot.projectLoading} onDismiss={() => dismiss(snapshot.projectError as string)} />}
+    {isVisible(snapshot.runCenterError) && view !== 'run-center' && <Banner tone="error" title="运行中心读取失败" detail={snapshot.runCenterError} retry="重试" onRetry={() => { void store.loadRunCenter() }} busy={snapshot.runCenterLoading} onDismiss={() => dismiss(snapshot.runCenterError as string)} />}
+    {isVisible(snapshot.actionError) && <Banner tone="error" title="操作未完成" detail={snapshot.actionError} onDismiss={() => store.clearActionError()} />}
+    {isVisible(snapshot.notice) && <Banner tone="info" title="操作已完成" detail={snapshot.notice} onDismiss={() => dismiss(snapshot.notice as string)} />}
+
+    {view === 'overview' && <Overview
+      views={store.summariesView()}
+      health={store.workspaceHealth()}
+      loading={snapshot.overviewLoading}
+      error={snapshot.overviewError}
+      query={overviewQuery}
+      onQuery={setOverviewQuery}
+      filter={overviewFilter}
+      onFilter={patch => setOverviewFilter(current => ({ ...current, ...patch }))}
+      sort={overviewSort}
+      onSort={setOverviewSort}
+      favorites={favorites}
+      onToggleFavorite={projectId => setFavorites(current => current.includes(projectId) ? current.filter(item => item !== projectId) : [...current, projectId])}
+      onOpenProject={openProject}
+      onOpenOrchestrator={target => openOrchestrator(target)}
+      onRefresh={() => { void store.loadOverview() }}
+      onOpenProjects={() => navigate('projects')}
+      onOpenConfig={() => navigate('config')}
+    />}
+    {view === 'canvas' && <ProjectFleetCanvas
+      projectId={projectId ?? ''}
+      projectName={projectName}
+      projectRoot={projectRoot}
+      projects={snapshot.workspace?.projects ?? []}
+      onSelectProject={switchCanvasProject}
+      workflow={snapshot.workflow}
+      board={snapshot.board}
+      loading={snapshot.projectLoading}
+      error={snapshot.projectError}
+      stale={snapshot.projectStale}
+      selectedTicketId={detailTicketId}
+      mode={mode}
+      onMode={setMode}
+      onSelect={openTicket}
+      onSelectHistory={openHistoryTicket}
+      onOpenWorkerSession={openWorkerSession}
+      onOpenOrchestrator={() => openOrchestrator(projectId)}
+      onNewRequirement={() => openOrchestrator(projectId, NEW_REQUIREMENT_REQUEST)}
+      onAgentDirectory={openPolicy}
+      onRunSettings={openPolicy}
+      onRefresh={() => { void store.refreshProject(true) }}
+      onBackOverview={() => setView('overview')}
+      onStart={ticketId => { void store.action(ticketId, 'start') }}
+      onOpenDependency={openDependency}
+      busy={snapshot.actionBusy}
+    />}
+    {view === 'run-center' && <AgentCenterRunCenter
+      projects={snapshot.workspace?.projects ?? []}
+      projectId={projectId}
+      projectName={projectName}
+      view={snapshot.runCenter}
+      loading={snapshot.runCenterLoading || (!snapshot.runCenter && !snapshot.runCenterError)}
+      error={snapshot.runCenterError}
+      actionError={snapshot.actionError}
+      busy={snapshot.actionBusy}
+      onSelectProject={selectRunProject}
+      onRefresh={() => { void store.loadRunCenter() }}
+      onAction={(run, kind) => { void store.action(run.ticketId, kind).then(() => store.loadRunCenter()) }}
+      onRetry={run => { void store.retry(run.ticketId, 'new-session').then(() => store.loadRunCenter()) }}
+      onOpenTicket={ticketId => openRunTicket(ticketId)}
+      onDismissActionError={() => store.clearActionError()}
+    />}
+
+    {drawer}
+  </div>
+}
