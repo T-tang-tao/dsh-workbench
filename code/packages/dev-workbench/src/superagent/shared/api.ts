@@ -211,6 +211,23 @@ export interface PlanStep {
 export interface StageState { name: StageName; status: StageStatus; assignmentId?: string }
 export interface TicketLink { kind: OriginKind | 'run' | 'work'; id: string; title: string }
 
+/** Work-scoped main-control context; the Work stays the authority for these fields. */
+export interface WorkControlView {
+  sessionId: string
+  workId: string
+  title: string
+  workspaceRoot: string
+  projectIds: string[]
+  missingProjectIds: string[]
+  primaryProjectId?: string
+}
+
+export interface WorkControlBindResult {
+  sessionId: string
+  workspaceId: string
+  title: string
+}
+
 export interface TicketView {
   ticketId: string
   projectId: string

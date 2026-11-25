@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, artifactCreateSchema, artifactSchema, artifactVersionAppendSchema, artifactVersionSchema, artifactSubmitSchema, artifactDecisionStartReviewSchema, artifactDecisionResolveSchema, artifactPromotionPrepareSchema, artifactPromotionCompleteSchema, artifactDecisionSchema, artifactPromotionSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workArchiveSchema, workCompletionGateSchema, workCreateSchema, workDeleteSchema, workListSchema, workProjectLinkAuditEventSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workRestoreSchema, workSchema, workTransitionSchema, workUpdateSchema } from './model.ts'
+import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, artifactCreateSchema, artifactSchema, artifactVersionAppendSchema, artifactVersionSchema, artifactSubmitSchema, artifactDecisionStartReviewSchema, artifactDecisionResolveSchema, artifactPromotionPrepareSchema, artifactPromotionCompleteSchema, artifactDecisionSchema, artifactPromotionSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workArchiveSchema, workCompletionGateSchema, workCreateSchema, workDeleteSchema, workListSchema, workProjectLinkAuditEventSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workRestoreSchema, workSchema, workTransitionSchema, workUpdateSchema, workMainControlBindSchema, workMainControlSchema } from './model.ts'
 import { workArchiveBlockers, workDeleteBlockers } from '../shared/work-lifecycle.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import { projectLegacyPlans } from './legacy-plan-adapter.ts'
 import { appendPlanChangeHistory, createPlanChangeHistoryEntry, isPlanDecisionCurrent } from './plan-governance.ts'
 import type { LegacyPlanProjection } from './legacy-plan-adapter.ts'
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
-import type { Artifact, ArtifactCreateRequest, ArtifactSourceRef, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionPrepareRequest, ArtifactPromotionCompleteRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkArchiveRequest, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkDeleteRequest, WorkDeleteResult, WorkListRequest, WorkProjectAccessResolver, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkRestoreRequest, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest } from './model.ts'
+import type { Artifact, ArtifactCreateRequest, ArtifactSourceRef, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionPrepareRequest, ArtifactPromotionCompleteRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkArchiveRequest, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkDeleteRequest, WorkDeleteResult, WorkListRequest, WorkProjectAccessResolver, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkRestoreRequest, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest, WorkMainControlBindRequest } from './model.ts'
 import type { WorkRepositoryPort } from './repository.ts'
 
 export class WorkServiceError extends Error {
@@ -282,6 +282,42 @@ export class WorkService {
       return publicWork(updated)
     })
   }
+
+  /** Bind or refresh the SuperAgent main-control session; binding is not a Work status change. */
+  async bindMainControl(input: WorkMainControlBindRequest, changedBy = 'user'): Promise<Work> {
+    return this.serial(async () => {
+      const request = workMainControlBindSchema.parse(input)
+      const current = this.repository.get(request.workId)
+      if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+      if (current.revision !== request.expectedRevision) {
+        throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedRevision + ', current ' + current.revision)
+      }
+      if (current.archivedAt) throw new WorkServiceError('WORK_ARCHIVED', 'Work 已归档，不能绑定主控：' + request.workId)
+      if (request.projectId && !current.projectLinks.some(link => link.projectId === request.projectId)) {
+        throw new WorkServiceError('WORK_PROJECT_NOT_FOUND', 'Main-control project is not linked to the Work: ' + request.projectId)
+      }
+      const existing = current.mainControl
+      if (existing && existing.sessionId === request.sessionId && existing.workspaceRoot === request.workspaceRoot && existing.projectId === request.projectId) {
+        return publicWork(current)
+      }
+      const at = this.now()
+      const updated = await this.updateRecord(request.workId, stored => {
+        if (stored.revision !== request.expectedRevision) {
+          throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedRevision + ', current ' + stored.revision)
+        }
+        const mainControl = workMainControlSchema.parse({
+          sessionId: request.sessionId,
+          workspaceRoot: request.workspaceRoot,
+          ...(request.projectId ? { projectId: request.projectId } : {}),
+          boundAt: at,
+          boundBy: request.boundBy ?? changedBy,
+        })
+        return workRecordSchema.parse({ ...stored, mainControl, updatedAt: at, revision: stored.revision + 1 })
+      })
+      return publicWork(updated)
+    })
+  }
+
   private artifactSources(work: WorkRecord, stepId: string | undefined, runId: string | undefined, explicit: ArtifactSourceRef[]): ArtifactSourceRef[] {
     const step = stepId ? work.steps.find(item => item.stepId === stepId) : undefined
     const run = runId ? work.runs.find(item => item.runId === runId) : undefined
@@ -1490,7 +1526,12 @@ export class WorkService {
     for (const link of work.projectLinks) {
       if (await this.projectExists(link.projectId) && await this.hasProjectAccess(link.projectId, actorId, 'read')) accessibleProjectLinks.push(link)
     }
-    return projectLegacyTicketLinks({ ...work, projectLinks: accessibleProjectLinks }, await this.legacyTickets())
+    const projected = projectLegacyTicketLinks({ ...work, projectLinks: accessibleProjectLinks }, await this.legacyTickets())
+    const accessible: WorkTicketLink[] = []
+    for (const link of projected) {
+      if (await this.projectExists(link.projectId) && await this.hasProjectAccess(link.projectId, actorId, 'read')) accessible.push(link)
+    }
+    return accessible
   }
 
   /** Accept a Step only against its latest successful Run and retained evidence. */

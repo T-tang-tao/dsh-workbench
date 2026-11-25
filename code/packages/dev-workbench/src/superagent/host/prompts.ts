@@ -46,6 +46,39 @@ export const ORCHESTRATOR_PROMPT = [
 ].join('\n')
 
 /**
+ * Work-scoped main-control section. It adds only Work scope facts to the
+ * orchestrator role; Work status stays owned by the Work service.
+ */
+export function buildWorkControlPrompt(context: {
+  workId: string
+  title: string
+  goal: string
+  status: string
+  projects: readonly { id: string; name: string }[]
+  missingProjectIds: readonly string[]
+}): string {
+  const projectLines = context.projects.length
+    ? context.projects.map(project => `- ${project.id}（${project.name}）`).join('\n')
+    : '- 未关联项目（不得自动选择项目）'
+  const missing = context.missingProjectIds.length
+    ? `\n- 不可访问或已移除的项目：${context.missingProjectIds.join('、')}（不得伪造其数据）`
+    : ''
+  return [
+    '## 工作任务主控绑定',
+    `当前会话绑定工作任务 ${context.workId}《${context.title}》（状态 ${context.status}）。`,
+    `工作目标：${context.goal.slice(0, 500)}`,
+    `关联项目：\n${projectLines}${missing}`,
+    context.projects.length === 0
+      ? '建单前必须让用户明确选择项目；不得自动选择、不得伪造项目。'
+      : context.projects.length > 1
+        ? '建单必须显式选择下列关联项目之一；不得隐式切换项目。'
+        : '建单使用该唯一关联项目。',
+    '本会话创建的任务单会自动关联该工作任务；不要创建与该工作任务无关的任务单。',
+    '不要修改 Work 状态；Work 完成门禁由 Work 服务负责。',
+  ].join('\n')
+}
+
+/**
  * 静态角色文本，用于 Worker 会话首次创建。只放长期不变的身份与红线；
  * Ticket、阶段、权限等逐次变化的事实由 buildWorkerPrompt 注入，避免角色段随 Ticket 漂移。
  */

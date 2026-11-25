@@ -11,15 +11,20 @@ export function projectLegacyTicketLinks(work: Work, tickets: readonly LegacyTic
   const projectIds = new Set(work.projectLinks.map(link => link.projectId))
   const sourceType = work.origin.sourceType
   const sourceId = work.origin.sourceId
-  if (!sourceType || !sourceId || projectIds.size === 0) return []
 
   return tickets.flatMap(ticket => {
-    if (!projectIds.has(ticket.projectId)) return []
-    const directTicketMatch = sourceType === 'ticket' && sourceId === ticket.ticketId
-    const originMatch = ticket.origin?.kind === sourceType && ticket.origin.id === sourceId
-    const linkedAssetMatch = ticket.links.some(link => link.kind === sourceType && link.id === sourceId)
+    // An explicit Ticket → Work link is authoritative on its own: a Work with no
+    // project link must still show the Tickets created from its main control.
     const workLinkMatch = ticket.links.some(link => link.kind === 'work' && link.id === work.workId)
-    if (!directTicketMatch && !originMatch && !linkedAssetMatch && !workLinkMatch) return []
+    const directTicketMatch = sourceType === 'ticket' && sourceId === ticket.ticketId
+    const originMatch = Boolean(sourceType && sourceId && ticket.origin && ticket.origin.kind === sourceType && ticket.origin.id === sourceId)
+    const linkedAssetMatch = Boolean(sourceType && sourceId) && ticket.links.some(link => link.kind === sourceType && link.id === sourceId)
+    const legacyMatch = directTicketMatch || originMatch || linkedAssetMatch
+    if (!workLinkMatch && !legacyMatch) return []
+    // Legacy source matching keeps the old project-membership guard; an explicit
+    // work link is intentionally checked without title or project inference.
+    if (!workLinkMatch && (!sourceType || !sourceId || !projectIds.has(ticket.projectId))) return []
+    if (legacyMatch && !projectIds.has(ticket.projectId)) return []
 
     return [workTicketLinkSchema.parse({
       workId: work.workId,
@@ -33,6 +38,8 @@ export function projectLegacyTicketLinks(work: Work, tickets: readonly LegacyTic
       updatedAt: ticket.updatedAt,
       matchKind: directTicketMatch ? 'ticket_source' : workLinkMatch ? 'work_link' : 'shared_origin',
       readOnly: true,
+      ...(ticket.waitingOn ? { waitingOn: ticket.waitingOn } : {}),
+      ...(ticket.open === undefined ? {} : { open: ticket.open }),
     })]
   }).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.ticketId.localeCompare(right.ticketId))
 }

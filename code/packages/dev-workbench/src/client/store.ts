@@ -55,7 +55,7 @@ export interface WorkbenchState {
   cockpit?: CockpitView
   pendingFileCleanups: PendingFileCleanup[]
   migration?: ProjectMigrateResult
-  /** 项目空间等页面要求 Agent Center 打开指定项目/需求的一次性交接目标；消费后清空。 */
+  /** 工作空间的项目分区等页面要求 Agent Center 打开指定项目/需求的一次性交接目标；消费后清空。 */
   agentCenterTarget?: AgentCenterTarget
   /** 扩展页 used-by 的一次性交接：打开团队画布并选中该 Agent。 */
   teamAgentTarget?: string

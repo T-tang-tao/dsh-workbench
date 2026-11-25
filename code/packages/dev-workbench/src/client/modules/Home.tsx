@@ -32,15 +32,21 @@ export function Home({ store, state, navigate, services }: ModuleProps) {
   const active = useMemo(() => works?.filter(work => work.status === 'in_progress'), [works])
   const blocked = useMemo(() => works?.filter(work => work.status === 'blocked'), [works])
   const recent = useMemo(() => works?.filter(work => work.status === 'completed').slice(0, 5), [works])
+  const handedOff = useMemo(() => works?.filter(work => work.mainControl && ['draft', 'ready', 'failed'].includes(work.status)), [works])
   const create = async (text: string, handoff: boolean): Promise<void> => {
     const title = text.trim(); if (!title || busy) return
     setBusy(true); setError('')
     try {
       const result = await value(store.api.createWork({ idempotencyKey: key(), title: title.slice(0, 200), goal: title, priority: 'normal', ...(projectId ? { origin: { kind: 'work-home', entry: 'home', sourceType: 'project', sourceId: projectId } } : {}) }))
       if (handoff) {
-        if (!projectId) throw new Error('请先选择项目，再交给主控安排。')
-        if (!services?.superagentHandoff) throw new Error('智能任务模块未加载，暂时无法交给主控安排。')
-        await services.superagentHandoff.openTask({ projectId, title, body: `已创建工作任务 ${result.work.workId}。请围绕该目标分析上下文并制定计划与步骤。` })
+        if (services?.superagentWorkControl) {
+          await services.superagentWorkControl.open(result.work.workId)
+        } else if (services?.superagentHandoff) {
+          if (!projectId) throw new Error('请先选择项目，再交给主控安排。')
+          await services.superagentHandoff.openTask({ projectId, title, body: `已创建工作任务 ${result.work.workId}。请围绕该目标分析上下文并制定计划与步骤。` })
+        } else {
+          throw new Error('智能任务模块未加载，暂时无法交给主控安排。')
+        }
       }
       setGoal(''); await load(); store.notify(handoff ? '工作任务已创建，已交给 SuperAgent 主控安排。' : '工作任务已创建，尚未启动 Agent。')
       // 仅创建 Work 后直接打开它：首页面板只收进行中/待决定，草稿 Work 不给入口会让人以为没建成。
@@ -67,6 +73,7 @@ export function Home({ store, state, navigate, services }: ModuleProps) {
     <section className="twb-home-columns">
       <HomeList title="等你处理的工作" empty="暂无需要处理的工作" works={works?.filter(work => work.status === 'waiting_human')} onOpen={() => navigate('work-center')} footer={<p className="twb-muted twb-home-list-note">问题、缺陷、方案、用例与任务单的待决事项在「待我决定」。<button className="twb-link" onClick={() => navigate('cockpit')}>去查看<ArrowRight size={13} /></button></p>} />
       <HomeList title="正在进行" empty="暂无进行中的工作任务" works={active} onOpen={() => navigate('work-center')} />
+      {!!handedOff?.length && <HomeList title="已交给主控" empty="暂无已交给主控的工作任务" works={handedOff} onOpen={() => navigate('work-center')} />}
       <HomeList title="阻塞" empty="暂无阻塞工作任务" works={blocked} onOpen={() => navigate('work-center')} />
       <HomeList title="最近成果" empty="暂无已完成工作任务" works={recent} onOpen={() => navigate('work-center')} />
     </section>

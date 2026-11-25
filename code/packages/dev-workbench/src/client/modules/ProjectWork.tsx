@@ -69,7 +69,7 @@ export function ProjectWork({ store, state, navigate, onAgent, services }: Pick<
     setBusy(true)
     supervised.open(projectId, ticketId).catch((error: unknown) => setTaskError(error instanceof Error ? error.message : String(error))).finally(() => setBusy(false))
   }
-  // 项目空间也要能直达本项目运行控制台：优先打开 Agent Center 项目画布并定位第一个可推进任务单；
+  // 工作空间的项目分区也要能直达本项目运行控制台：优先打开 Agent Center 项目画布并定位第一个可推进任务单；
   // Agent Center 不可用时回退到原 SuperAgent 主控看板，不阻断既有链路。
   const firstOpenTask = taskCards?.find(item => item.open) ?? taskCards?.[0]
   const openBoard = (): void => {

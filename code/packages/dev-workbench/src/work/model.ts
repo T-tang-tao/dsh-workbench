@@ -117,6 +117,19 @@ export const workTicketLinkSchema = z.object({
   updatedAt: z.string(),
   matchKind: z.enum(['ticket_source', 'shared_origin', 'work_link']),
   readOnly: z.literal(true),
+  /** Ticket 的等待态；读取失败时缺省，不伪造。 */
+  waitingOn: z.string().trim().min(1).max(64).optional(),
+  /** 未完成 Ticket 为 true；只读投影，不驱动 Work 状态。 */
+  open: z.boolean().optional(),
+}).strict()
+
+/** Work 与 SuperAgent 主控会话的持久绑定；不是 Work 状态，也不复制 Ticket 生命周期。 */
+export const workMainControlSchema = z.object({
+  sessionId: z.string().trim().min(1).max(256),
+  workspaceRoot: z.string().trim().min(1).max(4000),
+  projectId: z.string().trim().min(1).max(256).optional(),
+  boundAt: z.string().min(1),
+  boundBy: z.string().trim().min(1).max(256),
 }).strict()
 
 export const planDecisionStatusSchema = z.enum(['pending', 'approved', 'rejected', 'expired', 'withdrawn'])
@@ -1079,6 +1092,8 @@ export const workSchema = z.object({
   status: workStatusSchema,
   priority: workPrioritySchema,
   origin: workOriginSchema,
+  /** 主控会话绑定；旧行没有该字段时按未绑定读取。 */
+  mainControl: workMainControlSchema.optional(),
   projectLinks: z.array(workProjectLinkSchema).default([]),
   /** Project association changes are append-only facts stored with the Work row. */
   projectLinkHistory: z.array(workProjectLinkAuditEventSchema).max(2000).default([]),
@@ -1115,6 +1130,9 @@ export const workSchema = z.object({
     if (link.isPrimary) primaryCount += 1
   }
   if (primaryCount > 1) context.addIssue({ code: z.ZodIssueCode.custom, path: ['projectLinks'], message: 'A Work can have at most one primary Project' })
+  if (work.mainControl?.projectId && !projectIds.has(work.mainControl.projectId)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['mainControl', 'projectId'], message: 'Main-control project must be linked to the Work' })
+  }
   const planIds = new Set<string>()
   const planVersions = new Set<number>()
   for (const [index, plan] of work.plans.entries()) {
@@ -1297,6 +1315,16 @@ export const workTransitionSchema = z.object({
   reason: z.string().trim().min(1).max(1000),
 }).strict()
 
+/** 主控绑定不是状态变更：只记录会话与工作区锚点，不写 statusHistory。 */
+export const workMainControlBindSchema = z.object({
+  workId: z.string().uuid(),
+  expectedRevision: z.number().int().positive(),
+  sessionId: z.string().trim().min(1).max(256),
+  workspaceRoot: z.string().trim().min(1).max(4000),
+  projectId: z.string().trim().min(1).max(256).optional(),
+  boundBy: z.string().trim().min(1).max(256).optional(),
+}).strict()
+
 export const workArchiveSchema = z.object({
   workId: z.string().uuid(),
   expectedRevision: z.number().int().positive(),
@@ -1336,6 +1364,7 @@ export type WorkUpdateRequest = z.infer<typeof workUpdateSchema>
 export type WorkListRequest = z.infer<typeof workListSchema>
 export type WorkStatusHistoryEntry = z.infer<typeof workStatusHistoryEntrySchema>
 export type WorkTransitionRequest = z.infer<typeof workTransitionSchema>
+export type WorkMainControlBindRequest = z.infer<typeof workMainControlBindSchema>
 export type WorkArchiveRequest = z.infer<typeof workArchiveSchema>
 export type WorkRestoreRequest = z.infer<typeof workRestoreSchema>
 export type WorkDeleteRequest = z.infer<typeof workDeleteSchema>

@@ -85,7 +85,7 @@ export function toTaskCard(ticket: TicketView): ProjectTaskCard {
   const source: ProjectTaskSource | undefined = origin
     ? { kind: origin.kind, label: ticketKindLabel(origin.kind), id: origin.id, title: origin.title }
     : ticket.sourceKind
-      ? { kind: ticket.sourceKind, label: ticket.sourceKind === 'chat' ? '主控会话' : '工作台页面', id: '', title: '' }
+      ? { kind: ticket.sourceKind, label: ticket.sourceKind === 'chat' ? '主控会话' : ticket.sourceKind === 'work' ? '工作任务' : '工作台页面', id: '', title: '' }
       : undefined
   const workLink = ticket.links.find(link => link.kind === 'work')
   return {

@@ -6,7 +6,7 @@ import type {
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
   ProjectOption, ProjectPolicy, ProjectWorkflow, ReportArtifactInput, ReportInput, ReportView, ReviewCoverageItem, ReviewInput, ReviewView, SessionView,
   PromptStateView, ReviewTargetKind, SavePromptsInput, StageName, StageState, SuperagentTeamView, SuperagentWorkspaceView,
-  TaskContextView, TaskOrigin, TaskWorkflow, TicketDetailView, TicketLink, TicketStatus, TicketView, WaitingOn, WorkbenchContextItem, WorkspaceCapabilities,
+  TaskContextView, TaskOrigin, TaskWorkflow, TicketDetailView, TicketLink, TicketStatus, TicketView, WaitingOn, WorkbenchContextItem, WorkspaceCapabilities, WorkControlView,
 } from '../shared/api.ts'
 import { effectiveTimeoutMinutes, type SuperagentConfig } from './config.ts'
 import { AGENT_SEEDS, REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, stepReviewTarget, STAGE_AGENT } from './agents.ts'
@@ -21,7 +21,7 @@ import { boardStats, stageProgress } from './board.ts'
 import { attachNeedsRefresh, contextOf, importedStagesFor, mergeImportedStages, nextActionFor, originSummary, shortHash, stageAfterImported, stageLabel, STAGE_LABELS, STAGE_ROLES } from './context.ts'
 import { buildTaskWorkflow } from './workflow.ts'
 import { EffectQueue } from './effects.ts'
-import { buildWorkerPrompt, formatPriorBlock, ORCHESTRATOR_PROMPT, rolePrompt } from './prompts.ts'
+import { buildWorkControlPrompt, buildWorkerPrompt, formatPriorBlock, ORCHESTRATOR_PROMPT, rolePrompt } from './prompts.ts'
 import { countActiveWorkers, endStaleAssignments } from './recovery.ts'
 import {
   activeReviewTarget, applyReviewPolicy, currentStep, nextPendingStep, normalizePlan, reviewDispatchGate, reviewFindingsBrief, reviewOutcome, reviewRetries, repeatedFindings, REVIEW_INSTRUCTION, stageSteps,
@@ -33,6 +33,8 @@ import { Dispatcher } from './dispatch.ts'
 import { SessionMonitor } from './monitor.ts'
 import { PolicyEngine, type SessionIdentity } from './policy.ts'
 import { Runtime } from './runtime.ts'
+import { callerSessionId } from './call-session.ts'
+import type { WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
 import { buildRunCenter } from './run-center.ts'
 import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProject } from './migration.ts'
 import { ExecutionIsolationManager } from './isolation.ts'
@@ -141,6 +143,8 @@ export interface ServiceDeps {
   runtime: Runtime
   workbench: WorkbenchPort
   policy: PolicyEngine
+  /** Optional Work binding port; absent means Work-scoped main control is unavailable. */
+  workControl?: WorkControlPort
   /** 测试注入点；生产默认用 gh CLI。 */
   gh?: GhPort
   isolation?: ExecutionIsolationManager
@@ -844,6 +848,74 @@ export class SuperagentService {
     return Runtime.orchestratorSessionId(projectId, projectRoot)
   }
 
+  /** Read-only Work context for opening the Work-scoped main control. */
+  async workControlContext(workId: string): Promise<WorkControlView> {
+    const context = await this.deps.workControl?.context(workId)
+    if (!context) throw new Error('工作任务不存在或不可访问：' + workId)
+    if (context.archived) throw new Error('工作任务已归档：' + workId)
+    return {
+      sessionId: Runtime.workSessionId(context.workId),
+      workId: context.workId,
+      title: context.title,
+      workspaceRoot: context.workspaceRoot,
+      projectIds: context.projectIds,
+      missingProjectIds: context.missingProjectIds,
+      ...(context.primaryProjectId ? { primaryProjectId: context.primaryProjectId } : {}),
+    }
+  }
+
+  /** Ensure a Work-scoped orchestrator session and persist its Work binding. */
+  async ensureWorkControl(workId: string, requestedSessionId: string, boundBy: string): Promise<{ sessionId: string; workspaceId: string; title: string }> {
+    const context = await this.deps.workControl?.context(workId)
+    if (!context) throw new Error('工作任务不存在或不可访问：' + workId)
+    if (context.archived) throw new Error('工作任务已归档：' + workId)
+    const sessionId = Runtime.workSessionId(context.workId)
+    if (requestedSessionId && requestedSessionId !== sessionId) throw new Error('主控会话与工作任务不匹配：' + requestedSessionId)
+    const identity = this.policy.identity(sessionId)
+    let agent = this.runtime.agent(sessionId)
+    if (!identity || !agent) {
+      agent = await this.runtime.ensureSession({
+        sessionId,
+        projectRoot: context.workspaceRoot,
+        preset: 'workbench-orchestrator',
+        permission: 'read-only',
+        title: `工作任务主控 · ${context.title.slice(0, 60)}`,
+        roleText: ORCHESTRATOR_PROMPT,
+      })
+      this.policy.register({ sessionId, ticketId: '', assignmentId: '', agentId: agent.id, role: 'orchestrator', preset: 'workbench-orchestrator', workId: context.workId })
+    } else if (identity.workId !== context.workId) {
+      throw new Error('主控会话已被其他工作任务占用：' + sessionId)
+    }
+    this.runtime.section(agent, buildWorkControlPrompt(context), 'dsh-workbench-work-control')
+    await this.bindWorkControl(context, sessionId, boundBy)
+    const workspaceId = await this.runtime.workspaceId(context.workspaceRoot)
+    return { sessionId, workspaceId, title: context.title }
+  }
+
+  private async bindWorkControl(context: WorkControlContext, sessionId: string, boundBy: string): Promise<void> {
+    const port = this.deps.workControl
+    if (!port) throw new Error('工作任务主控端口未加载')
+    const binding = {
+      sessionId,
+      workspaceRoot: context.workspaceRoot,
+      boundAt: new Date().toISOString(),
+      boundBy,
+      ...(context.primaryProjectId ? { projectId: context.primaryProjectId } : {}),
+    }
+    let revision = context.revision
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await port.bind(context.workId, binding, revision)
+        return
+      } catch (error) {
+        if (attempt === 1) throw error
+        const latest = await port.context(context.workId)
+        if (!latest) throw error
+        revision = latest.revision
+      }
+    }
+  }
+
   async createTicket(input: CreateTicketInput, createdBy: string): Promise<TicketView> {
     const title = input.title.trim()
     const goal = input.goal.trim()
@@ -854,6 +926,19 @@ export class SuperagentService {
       if (existing) return this.view(this.mustTicket(existing))
     }
     const project = await this.requireProject(input.projectId)
+    const callSession = callerSessionId()
+    const callerWorkId = callSession ? Runtime.workIdFromSession(callSession) : undefined
+    let workContext: WorkControlContext | undefined
+    if (callerWorkId) {
+      if (!this.deps.workControl) throw new Error('工作任务主控端口未加载')
+      workContext = await this.deps.workControl.context(callerWorkId)
+      if (!workContext) throw new Error('工作任务不存在或不可访问：' + callerWorkId)
+      if (workContext.archived) throw new Error('工作任务已归档，不能建单：' + callerWorkId)
+      if (workContext.projectIds.length > 0 && !workContext.projectIds.includes(project.id)) {
+        throw new Error(`任务单项目必须属于该工作任务的关联项目：${project.id}`)
+      }
+    }
+    const sourceKind = input.sourceKind ?? (workContext ? 'work' : createdBy.startsWith('sa-orchestrator') ? 'chat' : 'workbench')
     const kind = input.kind?.trim() || 'requirement'
     const stages: StageState[] = (input.stages?.length ? input.stages : stagesFor(kind)).map(name => ({ name, status: 'PENDING' as const }))
     if (!stages.some(stage => stage.name === 'analysis')) stages.unshift({ name: 'analysis', status: 'PENDING' })
@@ -878,7 +963,15 @@ export class SuperagentService {
     const plan = applyReviewPolicy(normalizePlan(rawPlan, goal, input.agentId), projectPolicy).plan
     const ticketId = this.nextTicketId()
     const now = new Date().toISOString()
-    const links = (input.links ?? []).filter(link => link.kind !== 'text')
+    let links = (input.links ?? []).filter(link => link.kind !== 'text')
+    if (workContext) {
+      if (links.some(link => link.kind === 'work' && link.id !== workContext.workId)) {
+        throw new Error('任务单不能关联到另一个工作任务')
+      }
+      if (!links.some(link => link.kind === 'work' && link.id === workContext.workId)) {
+        links = [...links, { kind: 'work', id: workContext.workId, title: workContext.title }]
+      }
+    }
     const context = contextOf({
       ticketId,
       projectId: project.id,
@@ -886,7 +979,7 @@ export class SuperagentService {
       title,
       goal,
       kind,
-      sourceKind: input.sourceKind ?? (createdBy.startsWith('sa-orchestrator') ? 'chat' : 'workbench'),
+      sourceKind,
       status: 'CREATED',
       stage,
       stages,
@@ -915,7 +1008,7 @@ export class SuperagentService {
       title,
       goal,
       kind,
-      sourceKind: input.sourceKind ?? (createdBy.startsWith('sa-orchestrator') ? 'chat' : 'workbench'),
+      sourceKind,
       status,
       stage,
       stages: stages.map(item => item.name === stage && status === 'READY' ? { ...item, status: 'READY' as const } : item),

@@ -89,6 +89,34 @@ describe('WorkService', () => {
     expect(await service.list()).toEqual([created.work])
   })
 
+  it('binds the main-control session without changing Work status', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    const bound = await service.bindMainControl({
+      workId: created.work.workId,
+      expectedRevision: created.work.revision,
+      sessionId: `sa-work-${created.work.workId}`,
+      workspaceRoot: 'H:/workspace',
+      boundBy: 'user',
+    })
+    expect(bound.status).toBe('draft')
+    expect(bound.mainControl).toMatchObject({
+      sessionId: `sa-work-${created.work.workId}`,
+      workspaceRoot: 'H:/workspace',
+      boundBy: 'user',
+    })
+    expect(bound.revision).toBe(created.work.revision + 1)
+    expect(bound.statusHistory).toHaveLength(created.work.statusHistory.length)
+    const again = await service.bindMainControl({
+      workId: bound.workId,
+      expectedRevision: bound.revision,
+      sessionId: bound.mainControl!.sessionId,
+      workspaceRoot: 'H:/workspace',
+      boundBy: 'user',
+    })
+    expect(again.revision).toBe(bound.revision)
+  })
+
   it('creates a source-linked Work with its Project association in the same record', async () => {
     const { service } = setup()
     const created = await service.create(input({

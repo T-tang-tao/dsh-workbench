@@ -16,7 +16,7 @@ import contribution from 'dsh-dev-workbench/remote'
 import { SuperagentBoard } from './BoardPanel.js'
 import { ConversationSlotPanel, SuperagentChatTab } from './ChatTab.js'
 import { SuperagentHome } from './Home.js'
-import { SuperagentStore } from './store.js'
+import { SuperagentStore, type SuperagentApi } from './store.js'
 import { sendToOrchestrator, type SuperagentServices } from './session.js'
 import { createProjectService, type SuperagentProjectService } from './project.js'
 import { createAgentCenterService, type AgentCenterService } from './agentCenter.ts'
@@ -148,6 +148,29 @@ export function apply(ctx: Context): void {
       openConversation,
       openBoardTab,
     }
+
+    const workControl = {
+      async open(workId: string): Promise<{ sessionId: string }> {
+        const api = scoped.remote.superagent as unknown as SuperagentApi
+        const contextResult = await api.workControlContext(workId)
+        if (!contextResult.ok) throw new Error(contextResult.error.message)
+        const context = contextResult.value
+        const workspace = await services.workspaces.create({ path: context.workspaceRoot })
+        await services.sessions.create({ workspaceId: workspace.workspaceId, agentPreset: 'workbench-orchestrator', sessionId: context.sessionId }).catch(() => undefined)
+        const bindResult = await api.bindWorkControl(workId, context.sessionId)
+        if (!bindResult.ok) throw new Error(bindResult.error.message)
+        const bound = bindResult.value
+        await services.sessions.refresh().catch(() => undefined)
+        await services.uiWorkspace.openWorkspace(workspace.workspaceId, { agentPreset: 'workbench-orchestrator' }).catch(() => undefined)
+        services.uiWorkspace.openSession(bound.sessionId)
+        services.openConversation(bound.sessionId)
+        return { sessionId: bound.sessionId }
+      },
+    }
+    scoped.effect(
+      () => scoped.provide('superagent.workControl', workControl),
+      'superagent: work control service',
+    )
 
     type TaskHandoffInput = {
       projectId: string
