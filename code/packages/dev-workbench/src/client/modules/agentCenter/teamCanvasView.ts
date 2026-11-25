@@ -1,4 +1,4 @@
-import type { AgentView } from '../../../superagent/shared/api.js'
+import type { AgentExtensionSet, AgentView } from '../../../superagent/shared/api.js'
 
 /** Team canvas projection: identity/roles/relationships only. No Ticket, run or extension data here. */
 export type TeamGroupId = 'delivery' | 'review' | 'other'
@@ -16,6 +16,7 @@ export interface TeamMemberView {
   statusTone: TeamMemberTone
   collaboration: readonly [string, string][]
   boundary: string
+  extensions?: AgentExtensionSet
 }
 
 export interface TeamGroupView {
@@ -129,7 +130,7 @@ function statusOf(agent: AgentView): { label: string; tone: TeamMemberTone } {
   return { label: '不可派发', tone: 'gray' }
 }
 
-export function teamMemberOf(agent: AgentView, group: TeamGroupId): TeamMemberView {
+export function teamMemberOf(agent: AgentView, group: TeamGroupId, extensions?: AgentExtensionSet): TeamMemberView {
   const status = statusOf(agent)
   return {
     agent,
@@ -145,6 +146,7 @@ export function teamMemberOf(agent: AgentView, group: TeamGroupId): TeamMemberVi
     statusTone: status.tone,
     collaboration: COLLAB[agent.agentId] ?? [],
     boundary: BOUNDARY[agent.agentId] ?? '资源状态与匹配需由 Host 提供；页面不推断。',
+    ...(extensions ? { extensions } : {}),
   }
 }
 
@@ -153,10 +155,11 @@ function ordered(agents: readonly AgentView[], ids: readonly string[]): AgentVie
   return ids.map(id => byId.get(id)).filter((agent): agent is AgentView => Boolean(agent))
 }
 
-export function teamCanvasView(agents: readonly AgentView[]): TeamCanvasView {
+export function teamCanvasView(agents: readonly AgentView[], extensionSets: readonly AgentExtensionSet[] = []): TeamCanvasView {
   const orchestratorAgent = agents.find(agent => agent.agentId === ORCHESTRATOR)
-  const delivery = ordered(agents, DELIVERY_ORDER).map(agent => teamMemberOf(agent, 'delivery'))
-  const review = ordered(agents, REVIEW_ORDER).map(agent => teamMemberOf(agent, 'review'))
+  const byAgent = new Map(extensionSets.map(item => [item.agentId, item]))
+  const delivery = ordered(agents, DELIVERY_ORDER).map(agent => teamMemberOf(agent, 'delivery', byAgent.get(agent.agentId)))
+  const review = ordered(agents, REVIEW_ORDER).map(agent => teamMemberOf(agent, 'review', byAgent.get(agent.agentId)))
   const known = new Set<string>([ORCHESTRATOR, ...DELIVERY_ORDER, ...REVIEW_ORDER])
   const other = agents.filter(agent => !known.has(agent.agentId)).map(agent => teamMemberOf(agent, 'other'))
   const groups: TeamGroupView[] = [
@@ -165,7 +168,7 @@ export function teamCanvasView(agents: readonly AgentView[]): TeamCanvasView {
   ]
   if (other.length) groups.push({ id: 'other', label: '其他成员', note: '未分组', members: other })
   return {
-    orchestrator: orchestratorAgent ? teamMemberOf(orchestratorAgent, 'other') : undefined,
+    orchestrator: orchestratorAgent ? teamMemberOf(orchestratorAgent, 'other', byAgent.get(orchestratorAgent.agentId)) : undefined,
     groups,
   }
 }
