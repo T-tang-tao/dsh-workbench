@@ -188,7 +188,7 @@ export class SuperagentStore {
         return
       }
       const [board, workflow, policyResult] = await Promise.all([
-        unwrap(this.api.board(projectId)),
+        unwrap(this.api.board(projectId, undefined)),
         unwrap(this.api.workflow(projectId, undefined)).catch(() => undefined),
         unwrap(this.api.projectPolicy(projectId))
           .then(value => ({ ok: true as const, value }))

@@ -56,7 +56,8 @@ const OPEN_STATUSES = new Set(['READY', 'ASSIGNED', 'IN_PROGRESS', 'REVIEW', 'BL
 
 export interface SuperagentProjectApi {
   tickets(projectId: string): Promise<RemoteResult<TicketView[]>>
-  workflow(projectId: string): Promise<RemoteResult<ProjectWorkflow>>
+  /** 与生成的 Remote 签名一致：可选参数也必须按位置显式传入，否则 Remote arity 校验会拒绝调用。 */
+  workflow(projectId: string, ticketId?: string): Promise<RemoteResult<ProjectWorkflow>>
 }
 
 /** REQ-006：驾驶舱同周期只取等待态投影，不把整张工作流快照搬过去。 */
@@ -133,7 +134,7 @@ export function createProjectService(
       await store.select(ticketId)
     },
     async workflow(projectId: string): Promise<PendingTicketCard[]> {
-      const result = await api.workflow(projectId)
+      const result = await api.workflow(projectId, undefined)
       if (!result.ok) throw new Error(result.error.message)
       return result.value.tasks.map(task => ({
         ticketId: task.ticket.ticketId,
