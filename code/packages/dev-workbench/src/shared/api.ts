@@ -347,6 +347,11 @@ export interface DocumentRequest { projectId: string; path: string }
 export interface DocumentHistoryRequest { projectId: string; path: string; limit?: number }
 export interface DocumentHistoryCommit { hash: string; short: string; author: string; date: string; subject: string }
 export interface DocumentHistoryResult { available: boolean; path: string; commits: DocumentHistoryCommit[]; errors: string[] }
+export interface DocumentBaselineRequest { projectId: string; path: string }
+export interface DocumentBaselineResult {
+  available: boolean; path: string; baseline: string; exists: boolean; version: string; status: string
+  changed: boolean; patch: string; truncated?: boolean; errors: string[]
+}
 
 /** Read-only project context request. Document bodies are returned only for explicitly selected catalog paths. */
 export interface ProjectContextRequest {

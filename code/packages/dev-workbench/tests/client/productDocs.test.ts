@@ -169,6 +169,7 @@ describe('product document page degradation', () => {
     expect(html).toContain('更新产品文档')
     expect(html).toContain('评审产品文档')
     expect(html).toContain('提交文档')
+    expect(html).toContain('基线差异')
     expect(html).toContain('版本历史')
     expect(html).not.toContain('刷新状态')
   })

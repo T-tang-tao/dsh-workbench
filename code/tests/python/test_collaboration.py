@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from dev_workbench.collaboration import collaboration_view, document_history
+from dev_workbench.document_baseline import document_baseline
 
 AUTHOR = ("-c", "user.name=Test", "-c", "user.email=test@example.com")
 
@@ -121,3 +122,16 @@ def test_document_history_lists_commits_and_degrades_for_untracked(tmp_path):
     missing = document_history(context.project_dir, "../../escape.md")
     assert missing["available"] is False
     assert missing["errors"]
+
+
+def test_document_baseline_compares_working_tree_with_baseline(tmp_path):
+    context = make_context(tmp_path, {"mode": "git", "baseline_branch": "master"})
+    (context.project_dir / "README.md").write_text("changed\n", encoding="utf-8")
+    result = document_baseline(context, "README.md")
+    assert result["available"] is True
+    assert result["exists"] is True
+    assert result["baseline"] == "master"
+    assert result["changed"] is True
+    assert "-assets" in result["patch"] and "+changed" in result["patch"]
+    escaped = document_baseline(context, "../../escape.md")
+    assert escaped["available"] is False
