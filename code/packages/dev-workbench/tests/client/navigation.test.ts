@@ -25,7 +25,7 @@ describe('work-first navigation contract', () => {
 
   it('keeps three work tabs and four Agent-center tabs', () => {
     expect(domainDefinition('work').sections.map(section => section.label)).toEqual(['首页', '任务', '待我决定'])
-    expect(domainDefinition('agents').sections.map(section => section.label)).toEqual(['运行总览', 'Agent 团队', '能力与工具', '执行记录'])
+    expect(domainDefinition('agents').sections.map(section => section.label)).toEqual(['运行总览', 'Agent 团队', '扩展', '执行记录'])
     expect(domainDefinition('settings').sections.map(section => section.label)).toEqual(['项目配置'])
   })
 

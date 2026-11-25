@@ -34,7 +34,7 @@ export function AgentProfile({ member, onClose, onRuntime, onOpenExtensions }: {
     </nav>
 
     <div className="twb-team-profile-body">
-      {tab === 'overview' ? <Overview member={member} onRuntime={onRuntime} /> : <Extensions onOpenExtensions={onOpenExtensions} />}
+      {tab === 'overview' ? <Overview member={member} onRuntime={onRuntime} /> : <Extensions member={member} onOpenExtensions={onOpenExtensions} />}
     </div>
 
     <footer className="twb-team-profile-foot">
@@ -83,16 +83,43 @@ function Overview({ member, onRuntime }: { member: TeamMemberView; onRuntime: ()
   </>
 }
 
-function Extensions({ onOpenExtensions }: { onOpenExtensions: () => void }) {
-  const groups = ['Skills', '插件', '工具']
+function statusLabel(status: 'available' | 'unknown' | 'unavailable'): string {
+  return status === 'available' ? '可用' : status === 'unavailable' ? '不可用' : '未上报'
+}
+
+function Extensions({ member, onOpenExtensions }: { member: TeamMemberView; onOpenExtensions: () => void }) {
+  const ext = member.extensions
+  if (!ext) {
+    return <section className="twb-team-profile-block">
+      <h3>扩展 <span className="twb-team-ext-note">Skills · 插件 · 工具</span></h3>
+      <div className="twb-team-ext-empty">
+        <span className="twb-team-ext-icon"><ExternalLink size={15} /></span>
+        <strong>扩展数据未接入</strong>
+        <p>Host 尚未提供 Agent → 扩展 的只读投影；这里不显示 0，也不使用演示数据。</p>
+        <div className="twb-team-ext-groups">{['Skills', '插件', '工具'].map(group => <span key={group}>{group}<em>未上报</em></span>)}</div>
+        <button type="button" onClick={onOpenExtensions}>打开扩展<ArrowRight size={12} /></button>
+      </div>
+    </section>
+  }
+  const groups = [
+    { label: 'Skills', items: ext.skills, coverage: ext.coverage.skills },
+    { label: '插件', items: ext.plugins, coverage: ext.coverage.plugins },
+    { label: '工具', items: ext.tools, coverage: ext.coverage.tools },
+  ]
   return <section className="twb-team-profile-block">
-    <h3>扩展 <span className="twb-team-ext-note">Skills · 插件 · 工具</span></h3>
-    <div className="twb-team-ext-empty">
-      <span className="twb-team-ext-icon"><ExternalLink size={15} /></span>
-      <strong>扩展数据未接入</strong>
-      <p>Host 尚未提供 Agent → 扩展 的只读投影；这里不显示 0，也不使用演示数据。</p>
-      <div className="twb-team-ext-groups">{groups.map(group => <span key={group}>{group}<em>未上报</em></span>)}</div>
-      <button type="button" onClick={onOpenExtensions}>打开能力与工具<ArrowRight size={12} /></button>
+    <h3>扩展 <span className="twb-team-ext-note">包声明 + Skills 目录 · 只读</span></h3>
+    <p className="twb-profile-note">来自 preset 包声明与本包 skills 目录；unknown 不写成 0。</p>
+    <div className="twb-team-ext-sections">
+      {groups.map(group => <div className="twb-team-ext-block" key={group.label}>
+        <div className="twb-team-ext-head"><span>{group.label}</span><b>{group.items.length}</b>{group.coverage === 'unknown' && <em>未上报</em>}</div>
+        {group.items.length > 0
+          ? <div className="twb-team-ext-list">{group.items.map(item => <div className="twb-team-ext-row" key={item.id}>
+            <span>{item.name}</span>
+            <span className={`twb-team-ext-status is-${item.status}`}>{statusLabel(item.status)}</span>
+          </div>)}</div>
+          : <p className="twb-team-ext-none">{group.coverage === 'unknown' ? '未上报' : '无'}</p>}
+      </div>)}
     </div>
+    <button type="button" className="twb-team-ext-open" onClick={onOpenExtensions}>打开扩展<ArrowRight size={12} /></button>
   </section>
 }
