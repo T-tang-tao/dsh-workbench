@@ -91,3 +91,17 @@ def test_missing_baseline_is_reported_instead_of_zero_ahead(tmp_path):
     assert repo["ahead"] is None
     assert repo["behind"] is None
     assert view["errors"]
+
+
+def test_configured_git_without_repository_keeps_error_visible(tmp_path):
+    context = make_context(tmp_path, {"mode": "git"})
+    # 资产目录与代码目录都不在 Git 仓库里时，页面仍要拿到可展示的错误。
+    context.manifest["source"] = {"repo": ""}
+    context.project_root = tmp_path / "not-a-repo"
+    context.project_root.mkdir()
+    (context.project_root / "workspace").mkdir()
+    context.project_dir = context.project_root / "workspace"
+    view = collaboration_view(context)
+    assert view["available"] is True
+    assert view["repos"] == []
+    assert view["errors"]

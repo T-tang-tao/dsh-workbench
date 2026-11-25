@@ -197,7 +197,7 @@ def collaboration_view(context: Any) -> dict[str, Any]:
     if not repos and not errors:
         errors.append("没有找到可读取的 Git 仓库")
     return {
-        "available": bool(repos),
+        "available": True,
         "mode": "git",
         "baselineBranch": baseline,
         "integrationBranch": integration,
