@@ -180,6 +180,18 @@ describe('product document page degradation', () => {
     }))
     for (const text of ['评审产品文档', '评审人', '产品文档评审结论', '通过', '有条件通过', '退回草稿', '记录评审结论']) expect(html).toContain(text)
   })
+
+  it('blocks the review dialog while the document still has machine errors', async () => {
+    const { store } = await fixture(docsView([docModule('auth', '认证', 'invalid')]))
+    const html = renderToStaticMarkup(React.createElement(ProductDocReviewDialog, {
+      store,
+      module: docModule('auth', '认证', 'invalid', { issues: [{ level: 'error', code: 'PD8', message: '禁用词' }] }),
+      document: { path: 'docs/功能模块/auth/产品文档.md', title: '认证产品文档', content: '# 认证', truncated: false, bytes: 12, mtime: 3 },
+      onClose: () => {},
+    }))
+    expect(html).toContain('先修复再评审')
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>记录评审结论/)
+  })
 })
 
 describe('product document handoff payload', () => {
