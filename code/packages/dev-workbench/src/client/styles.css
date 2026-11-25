@@ -1148,7 +1148,11 @@
 .twb-tree-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 
-.twb-page:has(.twb-doc-split) .twb-shell > .twb-card:not(:last-child) { display: block; flex: 0 0 auto; overflow: visible; }
+/* 产品文档浏览卡始终占满剩余高度并自己滚动；是否「辅助卡」按卡里有没有文档双栏判断，
+   不能按它在 .twb-shell 里的位置判断：状态提示、资产提示、错误条、弹层等兄弟节点常排在卡后，
+   用 :last-child 会把浏览卡误判成辅助卡改成 height:auto，而 .twb-page 此时是 overflow:hidden，
+   结果整页和正文都滚不动（2026-11-25 实测）。 */
+.twb-page:has(.twb-doc-split) .twb-shell > .twb-card:not(:has(.twb-doc-split)) { display: block; flex: 0 0 auto; overflow: visible; }
 .twb-product-docs-status > .twb-product-doc-spec { border-bottom: 1px solid var(--twb-border); }
 .twb-product-doc-spec > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--twb-ink); }
 .twb-product-doc-spec > ol { margin: 8px 0 0; padding-left: 18px; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 2px 18px; font-size: 12px; color: var(--twb-muted); }
