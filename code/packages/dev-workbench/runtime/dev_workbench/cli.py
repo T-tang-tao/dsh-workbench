@@ -813,7 +813,7 @@ def dispatch_project(args, argv, workspace, payload, context):
             cache = Path(os.environ.get("TSTWB_STATE_DIR", str(Path.home() / ".dsh" / "dev-workbench" / "standalone"))) / "git"
             view = analyze(context, cache, token=(credential or {}).get("token", ""), base=payload.get("base", ""),
                            delayed=payload.get("delayed", False), username=(credential or {}).get("username") or "x-access-token",
-                           expected_remote=analysis_source_url)
+                           expected_remote=analysis_source_url, branch_override=payload.get("branch", ""))
             if view.get("lastError") and not payload.get("delayed"):
                 # 交互式「手动分析」失败时必须让页面看到失败，不能提示「已保存」。
                 # 宿主每日检查(delayed)保持正常返回：它依赖返回体里的 lastError 安排 5 分钟后的重试。

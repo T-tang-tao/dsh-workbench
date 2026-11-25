@@ -390,3 +390,24 @@ def test_binary_diff_preview_does_not_block_impact_analysis(project, remote):
     assert not view["errors"]
     assert view["plans"][0]["moduleIds"] == ["auth"]
     assert "Binary files" in view["analyses"][0]["diffPreview"]
+
+
+def test_analyze_can_target_an_external_delivery_branch(project, remote):
+    from dev_workbench.impact import analyze, configure_source
+
+    configure_source(project, {"source": {"url": remote.url, "branch": "main"}, "mappings": []})
+    initial = analyze(project, remote.cache)
+    assert not initial["errors"]
+    git(remote.author, "checkout", "-b", "feature/order-export")
+    (remote.author / "order_export.py").write_text("export = True\n", encoding="utf-8")
+    git(remote.author, "add", ".")
+    git(remote.author, "commit", "-m", "External delivery")
+    git(remote.author, "push", "origin", "feature/order-export")
+
+    view = analyze(project, remote.cache, branch_override="feature/order-export")
+
+    assert not view["errors"]
+    assert view["analyses"][0]["branch"] == "feature/order-export"
+    invalid = analyze(project, remote.cache, branch_override="bad branch")
+    assert invalid["errors"]
+    assert "分析分支" in invalid["errors"][0]

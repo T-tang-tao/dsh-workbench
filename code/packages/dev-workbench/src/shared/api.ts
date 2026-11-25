@@ -304,7 +304,7 @@ export interface ImpactView {
   revision: string; errors: string[]; warnings: string[]
 }
 export interface ProjectWrite { projectId: string; json: string; expectedRevision?: string }
-export interface AnalysisRequest { projectId: string; base?: string; delayed?: boolean }
+export interface AnalysisRequest { projectId: string; base?: string; branch?: string; delayed?: boolean }
 export interface SuggestionWrite { projectId: string; analysisId: string; json: string }
 export interface CredentialWrite { projectId: string; remoteUrl: string; username: string; token: string }
 export interface CredentialView { configured: boolean; credentialId: string; message: string }

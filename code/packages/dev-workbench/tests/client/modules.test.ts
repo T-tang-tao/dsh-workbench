@@ -389,6 +389,11 @@ describe('test engineer module content', () => {
     expect(html).toContain('功能用例 · 自动化用例')
     expect(html).toContain('未映射功能用例')
   })
+  it('offers external delivery intake from the test cases page', async () => {
+    const { props } = await fixture()
+    const html = renderToStaticMarkup(React.createElement(Cases, { ...props, state: { ...props.state, caseTab: 'functional' } }))
+    expect(html).toContain('接收开发完成')
+  })
   it('keeps functional preconditions, steps and expectations readable in the case body', async () => {
     const { store, props } = await fixture(); store.setViewFilter('functional', { status: 'pending-review' }); const html = renderToStaticMarkup(React.createElement(Cases, { ...props, state: store.getSnapshot() }))
     for (const text of ['FUNC-1', '账号存在', '输入错误密码', '点击登录', '显示认证失败', '不创建登录态', 'functional/login.csv']) expect(html).toContain(text)
