@@ -149,7 +149,7 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
       <div className="twb-section-head"><div><h2><Bot size={18} />Agent 团队<Hint text={TEAM_HINT} /></h2></div></div>
       <div className="twb-alert" role="status">
         <AlertTriangle size={15} />
-        <span>SuperAgent 服务未加载，团队运行现状与项目策略暂时不可用；工作、项目空间不受影响。</span>
+        <span>SuperAgent 服务未加载，团队运行现状与项目策略暂时不可用；工作空间不受影响。</span>
         <button onClick={() => { void services?.openSuperagent?.() }}><Bot size={14} />打开 SuperAgent 看板</button>
       </div>
     </section></div>

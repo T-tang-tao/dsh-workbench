@@ -299,6 +299,14 @@ changes:
     to: draft
     summary: 新建需求 DEV_WORKBENCH-REQ-030（Agent 团队画布、扩展目录与 SuperAgent 命名）
     source: 用户 2026-11-25 确认团队画布与运行画布分离、工具/Skills 只在点击 Agent 后的右侧档案展示、扩展按 Skills/插件/工具分组、导航保留 SuperAgent
+  - date: '2026-11-25'
+    requirement_id: DEV_WORKBENCH-REQ-031
+    actor: agent:ia-workspace-merge
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-REQ-031（工作空间：工作与项目空间合并为一个入口）
+    source: 用户 2026-11-25 要求把「工作」与「项目空间」融合成一个「工作空间」入口，两块内容都保留
 requirements:
   - requirement_id: DEV_WORKBENCH-REQ-001
     title: 需求评审结论与评审人可追溯
@@ -1188,6 +1196,42 @@ requirements:
     revision: 1
     updated: '2026-11-25T08:45:00Z'
     updated_by: agent:dev-workbench
+  - requirement_id: DEV_WORKBENCH-REQ-031
+    title: 工作空间：工作与项目空间合并为一个入口
+    module_id: 工作台信息架构
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-25 要求把「工作」与「项目空间」融合成一个「工作空间」入口，两块内容都保留
+    description: >-
+      侧栏业务入口由工作、项目空间、Agent 中心、工作台配置四个收到三个：工作空间、Agent 中心、工作台配置。
+      工作空间把 Work（工作区级作用域，我的工作）与 Project（项目作用域，概览/需求/方案与开发/测试/缺陷/交付）
+      收进同一个入口：一级导航是分区，二级导航是分区内页签；「我的工作」固定首页、任务、待我决定三页，不要求选择
+      项目也不显示项目选择器；六个项目分区要求显式选择项目。进入工作空间默认落到「我的工作 · 首页」。Work 与
+      Project 的存储、状态机、权限判定与 ProjectLink 关联不变，本需求只合并导航与页面归属；旧 main key 与
+      旧 section 值继续解析到新入口对应分区页，不出现空白页。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-REQ-031-AC-001
+        text: 给定工作台已安装，当用户打开侧栏，则按顺序显示工作空间、Agent 中心、工作台配置三个业务一级入口，并显示独立的 SuperAgent 主控入口；侧栏不再出现「工作」「项目空间」两个一级入口。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-031-AC-002
+        text: 给定用户打开工作空间，当渲染一级导航，则依次显示我的工作、概览、需求、方案与开发、测试、缺陷、交付七个分区，并默认选中「我的工作 · 首页」。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-031-AC-003
+        text: 给定未选择项目，当用户打开我的工作 · 首页/任务/待我决定，则三页分别渲染发起与列表内容或各自空态，不显示项目选择器，也不被「当前还没有项目」整页替换。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-031-AC-004
+        text: 给定未选择项目，当用户点击需求、方案与开发、测试、缺陷、交付任一项目分区，则显示「当前还没有项目」与新建、接入入口；选择项目后工具栏显示项目选择器与该分区页签。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-031-AC-005
+        text: 给定用户从旧 main key 或旧深链进入，当导航加载，则 dev-workbench-work 解析到我的工作 · 首页、dev-workbench-project-space 解析到概览 · 项目总览，其余旧 key 落到对应分区页，页面不为空白。
+        status: draft
+      - ac_id: DEV_WORKBENCH-REQ-031-AC-006
+        text: 给定用户在分区导航上使用键盘方向键、Home 或 End，则焦点与选中态在七个分区之间移动并切换页面；在 1024 宽视口下分区导航单行横向滚动、不换行，内容起点不跳动。
+        status: draft
+    revision: 1
+    updated: '2026-11-25T12:35:00Z'
+    updated_by: agent:ia-workspace-merge
 traceability:
   coverage_statuses:
     - active
