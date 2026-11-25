@@ -4,9 +4,12 @@ import json
 import os
 import secrets
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import yaml
 
@@ -138,7 +141,48 @@ def _plain(value: Any) -> Any:
     return value
 
 
+# PyYAML 安装 libyaml 时 CSafeLoader 比纯 Python SafeLoader 快 5–10 倍；语义仍是
+# SafeLoader 的受限标签集，不引入任意对象构造。没有 libyaml 的环境自动退回。
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _parse_yaml(text: str) -> Any:
+    return yaml.load(text, Loader=_YAML_LOADER)
+
+
+_READ_SNAPSHOT: ContextVar[dict[tuple[str, int, int, int], Any] | None] = ContextVar("workbench_read_snapshot", default=None)
+
+
+@contextmanager
+def read_snapshot() -> Iterator[None]:
+    """一次只读请求内的文件快照缓存。
+
+    页面投影经常在同一个请求里反复读取同一批台账（catalog、audit、门禁、产品文档、
+    自动化与影响分析）；解析 YAML 是主要成本，而不是读取字节。缓存按
+    ``路径 + inode 时间 + 大小`` 标识，命中时返回深拷贝，避免调用方修正字段时污染
+    其它读取方。写入路径不进入该作用域，写后仍按真实文件重新读取。
+    """
+
+    token = _READ_SNAPSHOT.set({})
+    try:
+        yield
+    finally:
+        _READ_SNAPSHOT.reset(token)
+
+
+def _snapshot_key(path: Path) -> tuple[str, int, int, int] | None:
+    try:
+        metadata = path.stat()
+    except OSError:
+        return None
+    return str(path), metadata.st_mtime_ns, metadata.st_ctime_ns, metadata.st_size
+
+
 def load_data(path: Path, default: Any = None) -> Any:
+    cache = _READ_SNAPSHOT.get()
+    key = _snapshot_key(path) if cache is not None else None
+    if key is not None and key in cache:
+        return deepcopy(cache[key])
     if not path.exists():
         return default
     try:
@@ -147,16 +191,20 @@ def load_data(path: Path, default: Any = None) -> Any:
         raise ValueError(f"{path} 不是 UTF-8 文本：{error}") from None
     if path.suffix.lower() == ".json":
         try:
-            return json.loads(text)
+            result = json.loads(text)
         except json.JSONDecodeError as error:
             raise ValueError(f"{path}:{error.lineno}:{error.colno} JSON 解析失败：{error.msg}") from None
-    try:
-        return _plain(yaml.safe_load(text))
-    except yaml.YAMLError as error:
-        mark = getattr(error, "problem_mark", None)
-        where = f":{mark.line + 1}:{mark.column + 1}" if mark is not None else ""
-        problem = getattr(error, "problem", None) or error
-        raise ValueError(f"{path}{where} YAML 解析失败：{problem}") from None
+    else:
+        try:
+            result = _plain(_parse_yaml(text))
+        except yaml.YAMLError as error:
+            mark = getattr(error, "problem_mark", None)
+            where = f":{mark.line + 1}:{mark.column + 1}" if mark is not None else ""
+            problem = getattr(error, "problem", None) or error
+            raise ValueError(f"{path}{where} YAML 解析失败：{problem}") from None
+    if cache is not None and key is not None:
+        cache[key] = deepcopy(result)
+    return result
 
 
 def write_json(path: Path, data: Any) -> None:

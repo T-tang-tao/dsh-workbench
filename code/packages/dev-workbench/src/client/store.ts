@@ -135,12 +135,31 @@ export class WorkbenchStore {
   private projectInitOpener: ((sessionId: string) => void) | undefined
   private disposed = false
   private polling = false
+  private quietAssetPoll = false
   private timer: ReturnType<typeof setTimeout> | undefined
   constructor(readonly api: WorkbenchRemote) {}
   getSnapshot = (): WorkbenchState => this.state
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
-  private patch(patch: Partial<WorkbenchState>): void { if (this.disposed) return; this.state = { ...this.state, ...patch }; for (const listener of this.listeners) listener() }
-  private loading(key: string, active: boolean): void { this.patch({ loading: active ? [...new Set([...this.state.loading, key])] : this.state.loading.filter(item => item !== key) }) }
+  private patch(patch: Partial<WorkbenchState>): void {
+    if (this.disposed) return
+    // 轮询、页面挂载与重复读取经常提交同一份快照；没有真实字段变化时不要唤醒订阅者，
+    // 否则 5 秒轮询会让整页表格/文档树每轮重渲染一次。
+    let changed = false
+    const next: WorkbenchState = { ...this.state }
+    for (const key of Object.keys(patch) as Array<keyof WorkbenchState>) {
+      const value = patch[key]
+      if (Object.is(next[key], value)) continue
+      Object.assign(next, { [key]: value })
+      changed = true
+    }
+    if (!changed) return
+    this.state = next
+    for (const listener of this.listeners) listener()
+  }
+  private loading(key: string, active: boolean): void {
+    if (this.state.loading.includes(key) === active) return
+    this.patch({ loading: active ? [...this.state.loading, key] : this.state.loading.filter(item => item !== key) })
+  }
   clearError(): void { this.patch({ error: '' }) }
   notify(notice: string, tone: 'success' | 'warning' = 'success'): void { this.patch({ notice, noticeTone: tone }) }
   /** 提示是瞬态反馈：到点或用户手动关闭后清空，避免常驻遮挡页面底部。 */
@@ -723,11 +742,21 @@ export class WorkbenchStore {
     } catch (error) { if (this.contextCurrent(projectId, generation, workspace)) this.fail(error) }
     finally { if (token === this.environmentMutationGeneration && projectId === this.state.filters.projectId && workspace === this.state.workspace?.workspaceRoot) this.loading('environment-operation', false) }
   }
-  async loadAssets(force = false): Promise<void> {
+  async loadAssets(force = false, quiet = false): Promise<void> {
     const { projectId } = this.state.filters; if (!projectId) return
-    const token = this.generation; this.loading('assets', true)
-    try { const assets = await this.cached(`assets:${projectId}`, () => value(this.api.assets(projectId)), force); if (token === this.generation) this.patch({ assets }) }
-    catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('assets', false) }
+    // 静默轮询不切 loading，因此必须自己防重入；否则慢请求会每 5 秒叠一层。
+    if (quiet && this.quietAssetPoll) return
+    if (quiet) this.quietAssetPoll = true
+    const token = this.generation; if (!quiet) this.loading('assets', true)
+    try {
+      const assets = await this.cached(`assets:${projectId}`, () => value(this.api.assets(projectId)), force)
+      if (token === this.generation) {
+        // 同一 Host 输入指纹表示资产投影未变；只刷新引用会让页面无意义重渲染。
+        const unchanged = this.state.assets?.projectId === assets.projectId && !!assets.revision && this.state.assets?.revision === assets.revision
+        if (!unchanged) this.patch({ assets })
+      }
+    }
+    catch (error) { if (token === this.generation) this.fail(error) } finally { if (quiet) this.quietAssetPoll = false; if (token === this.generation && !quiet) this.loading('assets', false) }
   }
   async loadDocuments(force = false): Promise<void> {
     const { projectId } = this.state.filters; if (!projectId) return

@@ -26,6 +26,21 @@ it('shares matching in-flight reads and serves successful snapshots until expira
   expect(load).toHaveBeenCalledTimes(2)
 })
 
+it('keeps a static snapshot indefinitely when the caller opts out of ttl', async () => {
+  let now = 0
+  const cache = new QueryCache(100, () => now)
+  const load = vi.fn(async () => ({ count: 1 }))
+  await cache.read('assets', 'project-a', 'one', load, signal(), { ttlMs: Number.POSITIVE_INFINITY })
+  now = 10_000
+  expect(await cache.read('assets', 'project-a', 'one', load, signal(), { ttlMs: Number.POSITIVE_INFINITY })).toMatchObject({ cacheHit: true })
+  expect(load).toHaveBeenCalledOnce()
+  expect(await cache.read('assets', 'project-a', 'two', load, signal(), { ttlMs: Number.POSITIVE_INFINITY })).toMatchObject({ cacheHit: false })
+  expect(load).toHaveBeenCalledTimes(2)
+  cache.invalidate('project-a')
+  expect(await cache.read('assets', 'project-a', 'two', load, signal(), { ttlMs: Number.POSITIVE_INFINITY })).toMatchObject({ cacheHit: false })
+  expect(load).toHaveBeenCalledTimes(3)
+})
+
 it('invalidates changed inputs, explicit refresh and only the requested project', async () => {
   const cache = new QueryCache(100)
   const load = vi.fn(async () => ({ count: 1 }))

@@ -1,6 +1,11 @@
 interface Snapshot { scope: string; fingerprint: string; expiresAt: number; value: unknown }
 interface Pending { scope: string; fingerprint: string; controller: AbortController; promise: Promise<unknown>; subscribers: Set<symbol>; settled: boolean }
-export interface CacheOptions<T> { refresh?: boolean; cacheable?: (value: T) => boolean }
+export interface CacheOptions<T> {
+  refresh?: boolean
+  cacheable?: (value: T) => boolean
+  /** 覆盖默认 TTL；`Infinity` 表示 fingerprint 不变就一直复用，只有显式 invalidate/refresh 才失效。 */
+  ttlMs?: number
+}
 
 /** Subscribers share work, but own their cancellation and receive isolated values. */
 export class QueryCache {
@@ -14,6 +19,7 @@ export class QueryCache {
     if (this.stopping) throw new Error('Workbench is stopping')
     signal.throwIfAborted()
     if (options.refresh) { this.snapshots.delete(key); this.pending.delete(key) }
+    const ttlMs = options.ttlMs ?? this.ttlMs
     const snapshot = this.snapshots.get(key)
     if (snapshot && snapshot.fingerprint === fingerprint && snapshot.expiresAt > this.now()) {
       return { value: structuredClone(snapshot.value) as T, cacheHit: true }
@@ -28,7 +34,7 @@ export class QueryCache {
       this.loads.add(created)
       created.promise = Promise.resolve().then(() => { controller.signal.throwIfAborted(); return load(controller.signal) }).then(value => {
         if (!this.stopping && !controller.signal.aborted && this.pending.get(key) === created && (options.cacheable?.(value) ?? true)) {
-          this.snapshots.set(key, { scope, fingerprint, expiresAt: this.now() + this.ttlMs, value: structuredClone(value) })
+          this.snapshots.set(key, { scope, fingerprint, expiresAt: this.now() + ttlMs, value: structuredClone(value) })
           while (this.snapshots.size > 128) this.snapshots.delete(this.snapshots.keys().next().value!)
         }
         return value

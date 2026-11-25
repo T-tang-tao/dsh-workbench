@@ -77,6 +77,8 @@ const sections: Record<Exclude<SectionId, 'config'>, (props: ModuleProps) => Rea
 }
 /** 页头「刷新」只服务带资产快照的页面；自带刷新动作的页面不再重复给同名按钮。 */
 const refreshableSections = new Set<SectionId>(['overview', 'assets', 'project-works', 'requirements', 'docs', 'files', 'feedback', 'proposals', 'tasks', 'ui-design-assets', 'cases', 'automation', 'execution', 'analysis', 'defects', 'changes'])
+/** 只有这些页面读取资产快照；其余页面不因后台轮询去打 Host。 */
+const assetPollingSections = new Set<SectionId>(['overview', 'assets', 'requirements', 'docs', 'feedback', 'defects', 'proposals', 'analysis', 'cases', 'tasks', 'policy'])
 export function Workbench({ store, domain, section, openEnvironment, navigate, form, agentServices }: { store: WorkbenchStore; domain: DomainId; section?: SectionId; openEnvironment?: boolean; navigate: (target: SectionId | DomainId) => void; form: ConfigForm<WorkbenchConfig>; agentServices: AgentServices }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const activeDomain = domainDefinition(domain)
@@ -132,16 +134,19 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   // 项目专业页才用“当前还没有项目”替代整页；`policy` 是项目级页面，但未选项目时仍要显示团队带与选择项目提示。
   const requiresProject = needsProject(activeSection) && activeSection !== 'policy'
   // Agent 在独立会话里写资产，页面收不到事件；可见时定期重读，避免落盘成功后仍显示 0 条。
+  // 只轮询读取资产快照的页面：文件、配置、执行记录等页面不需要后台重读。
   const projectId = state.project?.project.id
+  const assetsProjectId = state.assets?.projectId
+  const pollsAssets = assetPollingSections.has(activeSection)
   useEffect(() => {
-    if (!connected || !projectId) return
+    if (!connected || !projectId || assetsProjectId !== projectId || !pollsAssets) return
     const timer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return
       if (store.getSnapshot().loading.includes('assets')) return
-      void store.loadAssets(true)
+      void store.loadAssets(true, true)
     }, 5000)
     return () => window.clearInterval(timer)
-  }, [store, connected, projectId])
+  }, [store, connected, projectId, assetsProjectId, pollsAssets])
   // 页签行只列可直达的入口：项目空间列分区，其他域列页面；单页域不渲染空页签行。
   const domainTabs = activeDomain.sections.filter(item => !item.hidden && (!isProjectSpace || !item.group))
   const archive = !!activeDomain.sections.find(item => item.id === activeSection)?.hidden

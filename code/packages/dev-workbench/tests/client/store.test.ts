@@ -838,6 +838,41 @@ describe('shared workbench read model', () => {
     expect(request).toHaveBeenCalledTimes(1)
     expect(store.getSnapshot().assets?.projectId).toBe('a')
   })
+  it('skips subscribers when a quiet poll returns the same asset revision', async () => {
+    const snapshot = { ...assets('a'), revision: 'revision-1' }
+    const request = vi.fn(() => ok(snapshot))
+    const { store } = fixture({ assets: request })
+    await store.loadWorkspace(); await store.loadAssets()
+    let notifications = 0
+    const unsubscribe = store.subscribe(() => { notifications += 1 })
+    await store.loadAssets(true, true)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(notifications).toBe(0)
+    unsubscribe()
+  })
+  it('notifies when a quiet poll returns a changed asset revision', async () => {
+    let revision = 1
+    const { store } = fixture({ assets: () => ok({ ...assets('a'), revision: `revision-${revision}` }) })
+    await store.loadWorkspace(); await store.loadAssets()
+    let notifications = 0
+    const unsubscribe = store.subscribe(() => { notifications += 1 })
+    revision = 2
+    await store.loadAssets(true, true)
+    expect(store.getSnapshot().assets?.revision).toBe('revision-2')
+    expect(notifications).toBe(1)
+    unsubscribe()
+  })
+  it('collapses overlapping quiet polls instead of stacking every interval', async () => {
+    const pending = deferred<{ ok: true; value: AssetView }>()
+    const request = vi.fn(() => pending.promise)
+    const { store } = fixture({ assets: request })
+    await store.loadWorkspace()
+    const first = store.loadAssets(true, true)
+    const second = store.loadAssets(true, true)
+    expect(request).toHaveBeenCalledOnce()
+    pending.resolve({ ok: true, value: { ...assets('a'), revision: 'revision-1' } })
+    await Promise.all([first, second])
+  })
   it('does not let an old project response replace the newly selected context', async () => {
     const pending = deferred<{ ok: true; value: AssetView }>()
     const { store } = fixture({ assets: id => id === 'a' ? pending.promise : ok(assets(id)) })
