@@ -884,6 +884,21 @@ export class WorkbenchStore {
       return { ok: false, error: errorText(error) }
     }
   }
+
+  /** 把本地基线分支快进到 origin；不切换当前工作分支。 */
+  async syncBaseline(): Promise<{ ok: boolean; error?: string; baseline?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.syncBaseline({ projectId }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || '基线同步未完成' }
+      this.notify(`本地基线 ${result.baseline || ''} 已同步${result.already ? '（已是最新）' : ''}。`)
+      void this.selectProject(projectId, true)
+      return { ok: true, baseline: result.baseline }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
   /** 任务账跨项目列出：刷新与执行任一项目都能看到本工作区最近任务。 */
   async loadTasks(force = true): Promise<void> {
     const token = ++this.tasksGeneration; this.loading('tasks', true)

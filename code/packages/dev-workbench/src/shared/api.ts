@@ -342,6 +342,8 @@ export interface PrStatusResult {
 }
 export interface PrMergeRequest { projectId: string }
 export interface PrMergeResult { ok: boolean; errorCode?: string; errorMessage?: string; number?: number; url?: string; output?: string; blockers?: string[] }
+export interface SyncBaselineRequest { projectId: string }
+export interface SyncBaselineResult { ok: boolean; errorCode?: string; errorMessage?: string; baseline?: string; branch?: string; head?: string; already?: boolean }
 
 export interface FunctionalReviewRequest { projectId: string; caseIds: string[]; reviewed: boolean }
 export interface OverviewProject { project: ProjectRow; summary: AssetSummary; errors: string[]; warnings: string[] }
