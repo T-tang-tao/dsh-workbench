@@ -6,10 +6,13 @@ import { join } from 'node:path'
 import { selectedPackages } from './packages.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
+/** 首屏属于每次插件加载的固定成本；超预算说明又把页面/大组件塞回了单 bundle。 */
+const MAX_CLIENT_BYTES = 3_500_000
 
 for (const target of selectedPackages()) {
   // Exercise the delivered ModuleLoader module, including read-only ESM exports.
   const source = await readFile(join(root, 'packages', target.dir, 'lib/client.js'), 'utf8')
+  assert.ok(source.length <= MAX_CLIENT_BYTES, `${target.name} client.js exceeds ${MAX_CLIENT_BYTES} bytes: ${source.length}`)
   let contribution
   const styles = []
   const disposers = []

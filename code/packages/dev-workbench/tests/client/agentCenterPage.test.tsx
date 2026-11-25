@@ -1,0 +1,282 @@
+import { describe, expect, it, vi } from 'vitest'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { AgentCenterHome } from '../../src/client/modules/agentCenter/AgentCenterHome.js'
+import { ProjectFleetCanvas } from '../../src/client/modules/agentCenter/ProjectFleetCanvas.js'
+import { TicketDetailDrawer } from '../../src/client/modules/agentCenter/TicketDetailDrawer.js'
+import { TicketHistory } from '../../src/client/modules/agentCenter/TicketHistory.js'
+import { WorkspaceHealthBar } from '../../src/client/modules/agentCenter/WorkspaceHealthBar.js'
+import { AgentCenterRunCenter } from '../../src/client/modules/agentCenter/AgentCenterRunCenter.js'
+import {
+  EMPTY_HISTORY_FILTER, buildPod, historyCounts, historyRows, mergeWorkspaceHealth, summarizeProject,
+  type ProjectFleetSummary,
+} from '../../src/client/modules/agentCenter/agentCenterView.js'
+import type { ModuleProps } from '../../src/client/ui.js'
+import type { AgentServices } from '../../src/client/agent.js'
+import type { WorkbenchState, WorkbenchStore } from '../../src/client/store.js'
+import type {
+  ApprovalView, AssignmentView, BoardStats, BoardTicketView, BoardView, ProjectOption, ProjectWorkflow, RunCenterView,
+  StageName, TaskWorkflow, TicketDetailView, TicketStatus, TicketView, WorkflowAttempt, WorkflowNode,
+} from '../../src/superagent/shared/api.ts'
+
+/** REQ-029 P0 页面契约：只验真实数据投影和关键展示，不测交互副作用。 */
+
+const project = (id = 'p1', name = '项目一'): ProjectOption => ({ id, name, projectRoot: `H:/${id}` })
+
+function ticket(patch: Partial<TicketView> & Pick<TicketView, 'ticketId' | 'title'>): TicketView {
+  return {
+    projectId: 'p1', projectRoot: 'H:/p1', goal: '目标', kind: 'requirement', sourceKind: 'requirement',
+    status: 'IN_PROGRESS', stage: 'development', stages: [], acceptance: [], plan: [], autonomy: 'confirm',
+    priority: 'P1', mode: 'async', attempt: 1, maxAttempts: 3, dependsOn: [], revision: 1,
+    createdBy: 'user', createdAt: '2026-11-24T09:00:00+08:00', updatedAt: '2026-11-24T10:00:00+08:00',
+    links: [], importedStages: [], contextStatus: 'complete', contextMissing: [], ...patch,
+  }
+}
+
+function attempt(patch: Partial<WorkflowAttempt> & Pick<WorkflowAttempt, 'assignmentId' | 'agentId' | 'status'>): WorkflowAttempt {
+  return { roleLabel: '开发', attempt: 1, ...patch }
+}
+
+function node(patch: Partial<WorkflowNode> & Pick<WorkflowNode, 'nodeId' | 'stage' | 'status'>): WorkflowNode {
+  return { kind: 'stage', role: 'execute', roleLabel: '执行', title: '阶段', summary: '', artifacts: [], canOpenSession: false, ...patch }
+}
+
+function task(input: { ticket: TicketView; nodes?: WorkflowNode[]; dependsOn?: string[]; pendingApprovals?: number }): TaskWorkflow {
+  return {
+    ticket: { ...input.ticket, dependsOn: input.dependsOn ?? input.ticket.dependsOn },
+    nodes: input.nodes ?? [],
+    edges: [],
+    currentStage: input.ticket.stage,
+    currentStageLabel: '开发',
+    flowLabel: '',
+    nextAction: { kind: 'none', label: '无下一步' },
+    context: { status: 'complete', importedStages: [], requirements: [], missing: [], stale: [], canContinue: true },
+    progress: { passed: 0, total: 6, percent: 0 },
+    stats: { stagesPassed: 0, stagesTotal: 6, participantAgents: 0, runningWorkers: 0 },
+    pendingApprovals: input.pendingApprovals ?? 0,
+    updatedAt: input.ticket.updatedAt,
+  }
+}
+
+function stats(patch: Partial<BoardStats> = {}): BoardStats {
+  return { total: 0, running: 0, queued: 0, review: 0, blocked: 0, paused: 0, completed: 0, attention: 0, ...patch }
+}
+
+function boardTicket(ticketView: TicketView, patch: Partial<BoardTicketView> = {}): BoardTicketView {
+  return { ticket: ticketView, progress: { passed: 0, total: 6, percent: 0 }, pendingApprovals: 0, ...patch }
+}
+
+function board(tickets: BoardTicketView[], patch: Partial<BoardStats> = {}): BoardView {
+  return {
+    project: project(), autonomy: 'confirm', tickets, stats: stats(patch),
+    health: { workers: 1, maxWorkers: 1, queue: 0, effectsPending: 0, effectsFailed: 0 },
+    orchestratorSessionId: 'sa-orchestrator-p1', revision: 1, updatedAt: '2026-11-24T10:00:00+08:00', tasks: [],
+  }
+}
+
+function workflow(tasks: TaskWorkflow[], autonomy: 'confirm' | 'manual' | 'auto' = 'confirm'): ProjectWorkflow {
+  return { project: project(), tasks, autonomy, orchestratorSessionId: 'sa-orchestrator-p1', revision: 1, updatedAt: '2026-11-24T10:00:00+08:00' }
+}
+
+function detailOf(task: TaskWorkflow, patch: Partial<TicketDetailView> = {}): TicketDetailView {
+  const approval: ApprovalView = {
+    approvalId: 'AP-1', ticketId: task.ticket.ticketId, tool: 'git', operation: 'push', reason: '需要推送',
+    status: 'pending', createdAt: '2026-11-24T10:00:00+08:00', sessionId: 's1',
+  } as unknown as ApprovalView
+  return {
+    ticket: task.ticket,
+    assignments: [] as AssignmentView[],
+    sessions: [], reports: [], reviews: [], mandates: [], deliverables: [],
+    approvals: [approval], events: [], messages: [], notifications: [],
+    ...patch,
+  }
+}
+
+const okHandlers = { onSelect: vi.fn(), onSelectHistory: vi.fn(), onMode: vi.fn(), onOpenWorkerSession: vi.fn(), onOpenOrchestrator: vi.fn(), onNewRequirement: vi.fn(), onAgentDirectory: vi.fn(), onRunSettings: vi.fn(), onRefresh: vi.fn(), onBackOverview: vi.fn(), onStart: vi.fn(), onOpenDependency: vi.fn(), onSelectProject: vi.fn() }
+
+describe('Agent Center page fallback', () => {
+  it('explains a missing SuperAgent service and never renders an empty project state', () => {
+    const props = {
+      store: {} as WorkbenchStore,
+      state: { filters: { projectId: '' }, project: undefined } as unknown as WorkbenchState,
+      navigate: () => {},
+      onAgent: () => {},
+      services: {} as AgentServices,
+    } satisfies ModuleProps
+    const html = renderToStaticMarkup(React.createElement(AgentCenterHome, props))
+    expect(html).toContain('SuperAgent 服务未加载')
+    expect(html).toContain('本页不会显示 0 或演示数据')
+    expect(html).not.toContain('当前还没有项目')
+  })
+})
+
+describe('Agent Center canvas', () => {
+  const completed = task({ ticket: ticket({ ticketId: 'done', title: '完成不应出现', status: 'COMPLETED' }) })
+  const failed = task({
+    ticket: ticket({ ticketId: 'fail', title: '失败应出现', status: 'FAILED' }),
+    dependsOn: ['done'],
+    nodes: [node({ nodeId: 'n-fail', stage: 'development', status: 'FAILED' })],
+  })
+  const running = task({
+    ticket: ticket({ ticketId: 'run', title: '进行中应出现', status: 'IN_PROGRESS', activeAssignmentId: 'a1' }),
+    dependsOn: ['fail'],
+    nodes: [
+      node({ nodeId: 'orchestrator', kind: 'orchestrator', stage: 'analysis', status: 'RUNNING', title: '编排节点不应出现' }),
+      node({
+        nodeId: 'n-run', stage: 'development', status: 'RUNNING', title: '开发节点', agentName: '开发 Agent', sessionId: 's1',
+        attempts: [attempt({ assignmentId: 'a1', agentId: 'agent-dev', agentName: '开发 Agent', status: 'RUNNING', sessionId: 's1' })],
+      }),
+    ],
+  })
+  const ready = task({ ticket: ticket({ ticketId: 'ready', title: '待启动应出现', status: 'READY' }) })
+  const tickets = [completed, failed, running, ready].map(item => boardTicket(item.ticket, { queuePosition: item.ticket.ticketId === 'run' ? 1 : undefined }))
+  const boardView = board(tickets, { total: 4, running: 1, attention: 1 })
+  const workflowView = workflow([completed, failed, running, ready])
+
+  it('shows one project orchestrator card, real active pods and hides completed/orchestrator nodes', () => {
+    const html = renderToStaticMarkup(React.createElement(ProjectFleetCanvas, {
+      projectId: 'p1', projectName: '项目一', projectRoot: 'H:/p1',
+      projects: [project()],
+      workflow: workflowView,
+      board: boardView,
+      loading: false,
+      stale: false,
+      selectedTicketId: undefined,
+      mode: 'activity',
+      busy: undefined,
+      ...okHandlers,
+    }))
+    expect(html.split('aria-label="项目主控 Agent"').length - 1).toBe(1)
+    expect(html).toContain('aria-label="项目画布项目"')
+    // 完成项只作为前置需求锚点出现，不再是 Pod；这里按 data-ac-ticket 判断画布卡片。
+    expect(html).not.toContain('data-ac-ticket="done"')
+    expect(html).toContain('失败应出现')
+    expect(html).toContain('进行中应出现')
+    expect(html).toContain('待启动应出现')
+    expect(html).toContain('待启动 1')
+    expect(html).not.toContain('编排节点不应出现')
+    expect(html).toMatch(/1 \/ 1/)
+    expect(html).toContain('已完成')
+    // P1：活动 Pod 之间只画真实依赖，且最近交付是只读摘要、不是 Pod。
+    expect(html).toContain('data-ac-dependency-layer')
+    expect(html).toContain('最近交付')
+  })
+
+  it('does not label a Ticket without a real Assignment as executing', () => {
+    const noAssignment = task({ ticket: ticket({ ticketId: 'idle', title: '无执行者', status: 'IN_PROGRESS' }) })
+    const pod = buildPod(noAssignment)
+    const body = renderToStaticMarkup(React.createElement(ProjectFleetCanvas, {
+      projectId: 'p1', projectName: '项目一', projectRoot: 'H:/p1',
+      projects: [project()], workflow: workflow([noAssignment]), board: board([boardTicket(noAssignment.ticket)]),
+      loading: false, stale: false, selectedTicketId: undefined, mode: 'activity', busy: undefined, ...okHandlers,
+    }))
+    expect(pod.currentExecutor).toBeUndefined()
+    expect(body).toContain('当前没有 Worker 执行')
+    expect(body).toContain('状态待同步')
+  })
+})
+
+describe('Agent Center detail drawer', () => {
+  const review = task({
+    ticket: ticket({
+      ticketId: 'review', title: '待验收需求', status: 'REVIEW',
+      acceptance: [{ acId: 'AC-1', text: '登录成功', status: 'met' }, { acId: 'AC-2', text: '失败提示', status: 'pending' }],
+    }),
+    pendingApprovals: 1,
+  })
+  const pod = buildPod(review)
+
+  it('renders five tabs and the real executor/next-step/risk summary', () => {
+    const html = renderToStaticMarkup(React.createElement(TicketDetailDrawer, {
+      detail: detailOf(review), task: review, pod,
+      tab: 'overview', onTab: vi.fn(), onClose: vi.fn(),
+      isHistory: false, onOpenSession: vi.fn(), onAction: vi.fn(), onRetry: vi.fn(), onStartReview: vi.fn(),
+      onDecide: vi.fn(), onApprove: vi.fn(), onRefresh: vi.fn(), onReadOnlyHistory: vi.fn(),
+    }))
+    for (const label of ['总览', '执行流程', '成员', '交付物', '事件']) expect(html).toContain(`>${label}<`)
+    expect(html).toContain('当前没有 Worker 执行')
+    expect(html).toContain('验收决定')
+    expect(html).toContain('批准一次')
+    expect(html).toContain('备注（选择「不完整」或「不通过」时必填）')
+    expect(html).toContain('AC-1')
+    expect(html).not.toContain('项目主控会话')
+  })
+
+  it('hides write controls for history records', () => {
+    const html = renderToStaticMarkup(React.createElement(TicketDetailDrawer, {
+      detail: detailOf(review), task: review, pod,
+      tab: 'overview', onTab: vi.fn(), onClose: vi.fn(),
+      isHistory: true, onOpenSession: vi.fn(), onAction: vi.fn(), onRetry: vi.fn(), onStartReview: vi.fn(),
+      onDecide: vi.fn(), onApprove: vi.fn(), onRefresh: vi.fn(), onReadOnlyHistory: vi.fn(),
+    }))
+    expect(html).toContain('历史记录（只读）')
+    expect(html).not.toContain('验收决定')
+    expect(html).not.toContain('批准一次')
+  })
+})
+
+describe('Agent Center history and health', () => {
+  const tasks = [
+    task({ ticket: ticket({ ticketId: 'done', title: '完成需求', status: 'COMPLETED', completedAt: '2026-11-24T11:00:00+08:00' }) }),
+    task({ ticket: ticket({ ticketId: 'cancel', title: '取消需求', status: 'CANCELLED', completedAt: '2026-11-24T10:30:00+08:00' }) }),
+    task({ ticket: ticket({ ticketId: 'fail', title: '失败需求', status: 'FAILED' }) }),
+  ]
+  const rows = historyRows(tasks, EMPTY_HISTORY_FILTER)
+  const counts = historyCounts(tasks)
+
+  it('lists history as rows without rendering pods or activity canvas', () => {
+    const html = renderToStaticMarkup(React.createElement(TicketHistory, {
+      rows, filter: EMPTY_HISTORY_FILTER, counts,
+      onFilter: vi.fn(), onSelect: vi.fn(), onBack: vi.fn(), selectedTicketId: undefined,
+    }))
+    expect(html).toContain('历史记录')
+    expect(html).toContain('完成需求')
+    expect(html).toContain('取消需求')
+    expect(html).toContain('失败在解决前仍留在活动画布')
+    expect(html).not.toContain('需求节点图')
+    expect(html).not.toContain('主控 Agent')
+  })
+
+  it('shows global worker slots once and marks failed projects instead of zero', () => {
+    const rowsView: ProjectFleetSummary[] = [
+      { project: project('p1'), board: board([], { total: 2 }) },
+      { project: project('p2'), board: { ...board([], { total: 1 }), project: project('p2'), health: { workers: 1, maxWorkers: 1, queue: 3, effectsPending: 0, effectsFailed: 0 } } },
+      { project: project('p3'), error: '看板不可读' },
+    ]
+    const health = mergeWorkspaceHealth(rowsView.map(row => summarizeProject(row)))
+    const html = renderToStaticMarkup(React.createElement(WorkspaceHealthBar, { health }))
+    expect(html).toContain('运行中')
+    expect(html).toContain('1 / 1')
+    expect(html).toContain('Worker 数是 Host 上报的全局值，不按项目累加')
+    expect(html).toContain('个项目暂不可用')
+    expect(health.failedProjects).toBe(1)
+  })
+})
+
+describe('Agent Center run center', () => {
+  it('renders real diagnostics/resources/recovery actions and keeps empty vs failure apart', () => {
+    const view: RunCenterView = {
+      project: project(),
+      summary: { total: 1, queued: 0, active: 1, attention: 0, terminal: 0, leasedResources: 1 },
+      revision: 1,
+      updatedAt: '2026-11-24T10:00:00+08:00',
+      events: [],
+      runs: [{
+        runId: 'R-1', ticketId: 'T-1', projectId: 'p1', title: '登录需求', stage: 'development' as StageName,
+        ticketStatus: 'IN_PROGRESS' as TicketStatus,
+        assignmentId: 'A-1', assignmentStatus: 'RUNNING', sessionId: 'S-1', sessionStatus: 'RUNNING',
+        diagnostics: [{ code: 'QUEUED', severity: 'info', message: '任务正在等待 Worker 槽位' }],
+        events: [], actions: { canCancel: true, canResume: false, canRetry: true },
+      }],
+    }
+    const html = renderToStaticMarkup(React.createElement(AgentCenterRunCenter, {
+      projects: [project()], projectId: 'p1', projectName: '项目一', view, loading: false,
+      onSelectProject: vi.fn(), onRefresh: vi.fn(), onAction: vi.fn(), onRetry: vi.fn(), onOpenTicket: vi.fn(),
+    }))
+    expect(html).toContain('运行中心')
+    expect(html).toContain('QUEUED')
+    expect(html).toContain('取消')
+    expect(html).toContain('新会话重试')
+    expect(html).toContain('隔离租约 1')
+  })
+})

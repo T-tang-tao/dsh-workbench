@@ -4,7 +4,7 @@ import type { LucideIcon } from 'lucide-react'
 /** 四个业务一级入口；专业能力归入项目空间，SuperAgent 主控由宿主侧栏独立注册。 */
 export type DomainId = 'work' | 'projects' | 'agents' | 'settings'
 export type ProjectGroupId = 'overview' | 'requirements' | 'development' | 'testing' | 'defects' | 'delivery'
-export type SectionId = 'home' | 'cockpit' | 'work-center' | 'projects' | 'project-work' | 'project-works' | 'overview' | 'assets' | 'docs' | 'requirements' | 'feedback' | 'files' | 'analysis' | 'cases' | 'automation' | 'execution' | 'defects' | 'proposals' | 'tasks' | 'ui-design-assets' | 'changes' | 'capabilities' | 'policy' | 'fleet-board' | 'records' | 'config'
+export type SectionId = 'home' | 'cockpit' | 'work-center' | 'projects' | 'project-work' | 'project-works' | 'overview' | 'assets' | 'docs' | 'requirements' | 'feedback' | 'files' | 'analysis' | 'cases' | 'automation' | 'execution' | 'defects' | 'proposals' | 'tasks' | 'ui-design-assets' | 'changes' | 'capabilities' | 'agent-center' | 'policy' | 'records' | 'config'
 
 export interface SectionDefinition { id: SectionId; label: string; description: string; hidden?: boolean; group?: ProjectGroupId }
 export interface DomainDefinition { id: DomainId; key: string; label: string; description: string; icon: LucideIcon; sections: readonly SectionDefinition[]; sidebar: boolean }
@@ -45,7 +45,6 @@ const domainList: readonly DomainDefinition[] = [
       { id: 'home', label: '首页', description: '发起和跟踪工作。' },
       { id: 'work-center', label: '任务', description: '查看和创建工作任务。' },
       { id: 'cockpit', label: '待我决定', description: '汇总各项目等你处理的事项与正在跑的任务。' },
-      { id: 'fleet-board', label: '看板', description: '汇总各项目的任务看板与协作图。' },
     ],
     sidebar: true,
   },
@@ -54,11 +53,12 @@ const domainList: readonly DomainDefinition[] = [
     id: 'agents',
     key: 'dev-workbench-agent-center',
     label: 'Agent 中心',
-    description: '查看全部 Agent、能力与执行记录，并维护团队与项目规则。',
+    description: '汇总工作区项目的运行状态、需求编队与执行记录，并维护 Agent 团队与规则。',
     icon: Bot,
     sections: [
-      { id: 'policy', label: 'Agent 团队', description: '查看全部 Agent 的运行状态、可派发性与团队规则。' },
-      { id: 'capabilities', label: '能力与工具', description: '查看 Agent 可用的工具、测试引擎与能力来源。' },
+      { id: 'agent-center', label: '运行总览', description: '查看工作区所有项目的运行状态、需求编队与待处理异常。' },
+      { id: 'policy', label: 'Agent 团队', description: '查看工作区团队画布、协作关系与团队规则。' },
+      { id: 'capabilities', label: '扩展', description: '查看 Skills、插件、工具及其 used-by。' },
       { id: 'records', label: '执行记录', description: '查看工作台 Agent 执行记录。' },
     ],
     sidebar: true,
@@ -67,7 +67,7 @@ const domainList: readonly DomainDefinition[] = [
 ]
 export const domains: readonly DomainDefinition[] = domainList
 export const sidebarDomains: readonly DomainDefinition[] = domains.filter(domain => domain.sidebar)
-export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, cockpit: AlertTriangle, 'work-center': ListTodo, projects: FolderKanban, 'project-work': ListTodo, 'project-works': ListTodo, overview: Route, assets: Boxes, docs: FileText, requirements: ClipboardList, feedback: MessageSquarePlus, files: FolderOpen, analysis: ScanSearch, cases: FileCheck2, automation: ListChecks, execution: CircleGauge, defects: Bug, proposals: ClipboardList, tasks: ListChecks, changes: GitCompareArrows, capabilities: Bot, policy: Settings2, 'fleet-board': LayoutGrid, records: Bot, config: Settings2 }
+export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, cockpit: AlertTriangle, 'work-center': ListTodo, projects: FolderKanban, 'project-work': ListTodo, 'project-works': ListTodo, overview: Route, assets: Boxes, docs: FileText, requirements: ClipboardList, feedback: MessageSquarePlus, files: FolderOpen, analysis: ScanSearch, cases: FileCheck2, automation: ListChecks, execution: CircleGauge, defects: Bug, proposals: ClipboardList, tasks: ListChecks, changes: GitCompareArrows, capabilities: Bot, 'agent-center': LayoutGrid, policy: Settings2, records: Bot, config: Settings2 }
 
 /** 旧域名继续可解析；新代码只应使用四个当前域。 */
 const domainAliases: Record<string, DomainId> = {
@@ -79,6 +79,7 @@ const domainAliases: Record<string, DomainId> = {
 /** 旧 section 值继续可解析；`work` 已改名为 `project-work`，其余是已移除页签的兼容别名。 */
 const sectionAliases: Record<string, SectionId> = {
   work: 'project-work',
+  'fleet-board': 'agent-center',
   'run-center': 'records',
   migration: 'config',
   preferences: 'config',
@@ -107,7 +108,7 @@ export function needsEnvironment(section: string): boolean {
 }
 /** 工作区级页面：不绑定项目，也不应被项目上下文卡住；`policy` 是项目级但自带未选项目空态。 */
 export function isWorkspaceWide(section: string): boolean {
-  return ['home', 'cockpit', 'work-center', 'fleet-board', 'projects', 'capabilities', 'records', 'config'].includes(resolveSectionId(section))
+  return ['home', 'cockpit', 'work-center', 'agent-center', 'policy', 'projects', 'capabilities', 'records', 'config'].includes(resolveSectionId(section))
 }
 export function needsProject(section: string): boolean { return !isWorkspaceWide(section) }
 /** 分区页签的目标页：取该分区第一个可见页，档案页（hidden）不占页签位次。 */

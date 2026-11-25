@@ -588,10 +588,14 @@ def dispatch(args, argv):
         return capabilities(), 0
     if args.operation == "overview":
         from dev_workbench.overview import overview
-        return overview(workspace, payload.get("projectIds", [])), 0
+        from workbench.io import read_snapshot
+        with read_snapshot():
+            return overview(workspace, payload.get("projectIds", [])), 0
     if args.operation == "cockpit":
         from dev_workbench.cockpit import cockpit
-        return cockpit(workspace), 0
+        from workbench.io import read_snapshot
+        with read_snapshot():
+            return cockpit(workspace), 0
     if args.operation in {"files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file"}:
         from dev_workbench import files
         functions = {"files": "file_view", "upload-begin": "begin_upload", "upload-chunk": "upload_chunk",
@@ -610,7 +614,9 @@ def dispatch(args, argv):
     writes_or_executes = writes_or_executes or args.operation == "check" and args.probe
     writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)
     if not writes_or_executes:
-        return dispatch_project(args, argv, workspace, payload, context)
+        from workbench.io import read_snapshot
+        with read_snapshot():
+            return dispatch_project(args, argv, workspace, payload, context)
     from dev_workbench.projects import project_lease  # noqa: F401  (保留导出给测试)
     with _retrying_lease(workspace, context.project_id):
         # Removal can win the race between initial lookup and acquiring the

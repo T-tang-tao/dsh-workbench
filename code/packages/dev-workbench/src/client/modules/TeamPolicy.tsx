@@ -1,22 +1,28 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Bot, RefreshCw, Settings2, Wrench } from 'lucide-react'
+import { Projects } from '../Projects.js'
 import type { ProjectPolicy, PromptStateView, SavePromptsInput } from '../../shared/api.js'
 import { PolicyEditor } from '../../superagent/client/PolicyEditor.js'
 import { TeamPromptEditor } from '../../superagent/client/TeamPromptEditor.js'
 import {
-  RUNTIME_STATUS_LABEL, conventionRows, promptSectionRows, reviewerBindings, teamCounts,
+  conventionRows, promptSectionRows, reviewerBindings, teamCounts,
   type AgentCenterTeam,
 } from '../agentCenter.js'
 import { Badge, Card, Empty, Hint, Loading, type ModuleProps } from '../ui.js'
+import { AgentProfile } from './agentCenter/AgentProfile.js'
+import { TeamCanvas } from './agentCenter/TeamCanvas.js'
+import { teamCanvasView, type TeamMemberView } from './agentCenter/teamCanvasView.js'
 
 /**
- * Agent 团队（Agent 中心 · 项目级页面）。
+ * Agent 团队（Agent 中心 · 工作区级页面）。
  *
- * 分两带，一眼看出归属：
- * - 通用（工作区级，所有项目共用）：运行摘要、运行成员、团队提示词（可编辑）。
- * - 本项目：项目身份、项目约定、项目上下文、项目策略（可编辑）。
- * 写操作全部走 `superagent.agentCenter` 门面，由 Host 做 human-only 与 revision CAS 校验；
- * 本页不另存一份策略、不静默覆盖。
+ * 两个视图：
+ * - 团队画布：1 主控 SuperAgent + 4 交付链 + 2 独立审核 + 1 跨职能；只回答身份、职责与协作。
+ * - 团队规则：工作区级并发/Reviewer/提示词 + 项目级身份/约定/上下文/策略。
+ *
+ * 工具/Skills/插件在右侧 Agent 档案的「概览 / 扩展」导航里；扩展数据由 Host 只读投影提供，
+ * 尚未接入时显示「未上报」，不在客户端硬编码或拼接运行数据。写操作仍走 `superagent.agentCenter`，
+ * 由 Host 做 human-only 与 revision CAS 校验。
  */
 
 type Loadable<T> =
@@ -44,8 +50,9 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
   const [savedRevision, setSavedRevision] = useState<number>()
   const [promptSaving, setPromptSaving] = useState(false)
   const [promptError, setPromptError] = useState<string>()
-  const [memberQuery, setMemberQuery] = useState('')
-  const [onlyAssignable, setOnlyAssignable] = useState(false)
+  const [view, setView] = useState<'canvas' | 'rules'>('canvas')
+  const [selectedId, setSelectedId] = useState<string>()
+  const [pendingAgentId, setPendingAgentId] = useState<string>()
   const teamGeneration = useRef(0)
   const policyGeneration = useRef(0)
 
@@ -78,8 +85,14 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
 
   useEffect(() => { loadTeam(); loadPrompts() }, [loadTeam, loadPrompts])
   useEffect(() => { loadPolicy(projectId) }, [loadPolicy, projectId])
-  // 项目上下文计数来自资产快照：进入本页且没有快照时读取一次（store 已有值时不重复读）。
-  useEffect(() => { if (!state.assets) void store.loadAssets() }, [store, state.assets])
+  // 项目上下文计数来自资产快照：资产读取较重，延后到首屏团队/策略渲染之后再读，避免与首屏请求争抢 Host。
+  useEffect(() => {
+    if (state.assets || typeof window === 'undefined') return
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState === 'visible' && !store.getSnapshot().assets) void store.loadAssets()
+    }, 400)
+    return () => window.clearTimeout(timer)
+  }, [store, state.assets])
   useEffect(() => () => { teamGeneration.current++; policyGeneration.current++ }, [])
 
   const savePolicy = useCallback(async (patch: Partial<ProjectPolicy>, expectedRevision: number) => {
@@ -116,11 +129,31 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
   const agents = team.value?.agents ?? []
   const counts = useMemo(() => teamCounts(agents), [agents])
   const bindings = useMemo(() => reviewerBindings(agents), [agents])
-  const members = useMemo(() => agents.filter(agent => {
-    if (onlyAssignable && !(agent.enabled && agent.assignable)) return false
-    const text = memberQuery.trim().toLowerCase()
-    return !text || [agent.name, agent.preset, agent.domain, ...agent.tags].some(value => value?.toLowerCase().includes(text))
-  }), [agents, memberQuery, onlyAssignable])
+  const canvas = useMemo(() => teamCanvasView(agents, team.value?.extensions), [agents, team.value?.extensions])
+  const selected = useMemo<TeamMemberView | undefined>(() => {
+    const all = [canvas.orchestrator, ...canvas.groups.flatMap(group => group.members)]
+      .filter((member): member is TeamMemberView => Boolean(member))
+    return all.find(member => member.agentId === selectedId)
+  }, [canvas, selectedId])
+  useEffect(() => {
+    if (!selectedId) return
+    const ids = new Set([canvas.orchestrator, ...canvas.groups.flatMap(group => group.members)]
+      .filter((member): member is TeamMemberView => Boolean(member))
+      .map(member => member.agentId))
+    if (!ids.has(selectedId)) setSelectedId(undefined)
+  }, [canvas, selectedId])
+  // 扩展页 used-by 的一次性交接：等团队数据到达后再选中目标，避免空画布把目标清掉。
+  useEffect(() => {
+    const target = store.consumeTeamAgentTarget()
+    if (target) setPendingAgentId(target)
+  }, [store])
+  useEffect(() => {
+    if (!pendingAgentId) return
+    const ids = new Set([canvas.orchestrator, ...canvas.groups.flatMap(group => group.members)]
+      .filter((member): member is TeamMemberView => Boolean(member))
+      .map(member => member.agentId))
+    if (ids.has(pendingAgentId)) { setSelectedId(pendingAgentId); setPendingAgentId(undefined) }
+  }, [canvas, pendingAgentId])
   const conventions = conventionRows(project?.conventions)
   const summary = assets?.summary
 
@@ -135,36 +168,46 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
     </section></div>
   }
 
-  return <div className="twb-module">
-    <Card title={<><Bot size={18} />工作区级 · 全部 Agent</>} hint={TEAM_HINT}
+  const teamHeader = <div className="twb-team-toolbar">
+    <div className="twb-team-heading">
+      <h2>{view === 'canvas' ? '团队画布' : '团队规则'}</h2>
+      <p>{view === 'canvas'
+        ? '工作区级 · 1 主控 + 5 交付链（含条件 UI/UX） + 2 独立审核 · 点击成员查看档案与扩展'
+        : '工作区级规则与项目级策略分开；保存仍走 human-only + revision CAS。'}</p>
+    </div>
+    <div className="twb-team-toolbar-actions">
+      <div className="twb-team-switch" role="group" aria-label="团队视图">
+        <button type="button" aria-pressed={view === 'canvas'} className={view === 'canvas' ? 'is-active' : undefined} onClick={() => setView('canvas')}>团队画布</button>
+        <button type="button" aria-pressed={view === 'rules'} className={view === 'rules' ? 'is-active' : undefined} onClick={() => setView('rules')}>团队规则</button>
+      </div>
+      <button type="button" aria-label="重新读取团队" disabled={team.status === 'loading'} onClick={loadTeam}>
+        <RefreshCw size={14} className={team.status === 'loading' ? 'twb-spin' : undefined} />{team.status === 'loading' ? '正在读取…' : '刷新'}
+      </button>
+    </div>
+  </div>
+
+  if (view === 'canvas') {
+    return <div className="twb-module twb-team-page">
+      {teamHeader}
+      {team.status === 'error' && team.value && <div className="twb-alert" role="alert"><AlertTriangle size={15} /><span>团队刷新失败：{team.error}；下面是上次成功读取的成员。</span><button type="button" onClick={loadTeam}>重试</button></div>}
+      <div className={`twb-team-layout${selected ? ' has-profile' : ''}`}>
+        <TeamCanvas view={canvas} selectedId={selectedId} loading={team.status === 'loading'} error={team.status === 'error' ? team.error : undefined} onSelect={id => setSelectedId(current => current === id ? undefined : id)} onRuntime={() => navigate('agent-center')} onRetry={loadTeam} />
+        {selected && <AgentProfile key={selected.agentId} member={selected} onClose={() => setSelectedId(undefined)} onRuntime={() => navigate('agent-center')} onOpenExtensions={() => navigate('capabilities')} />}
+      </div>
+    </div>
+  }
+
+  return <div className="twb-module twb-team-page">
+    {teamHeader}
+    <div className="twb-team-rules">
+    <div className="twb-team-rules-selector"><Projects store={store} state={state} services={services} navigate={navigate} /></div>
+    <Card title={<><Bot size={18} />工作区级规则</>} hint={TEAM_HINT}
       actions={<button aria-label="重新读取团队运行现状" disabled={team.status === 'loading'} onClick={loadTeam}>
         <RefreshCw size={14} className={team.status === 'loading' ? 'twb-spin' : ''} />刷新
       </button>}>
       <p className="twb-muted">所有项目共用；项目如何推进由下面的「本项目规则」决定。</p>
       {team.status === 'error' && <div className="twb-alert" role="alert"><AlertTriangle size={15} /><span>团队运行现状读取失败：{team.error}</span><button onClick={loadTeam}>重试</button></div>}
-      <div className="twb-asset-filters">
-        <label className="twb-search"><span className="twb-sr-only">搜索运行成员</span>
-          <input aria-label="搜索运行成员" value={memberQuery} placeholder="搜索名称、Preset 或标签" onChange={event => setMemberQuery(event.target.value)} />
-        </label>
-        <label className="twb-field"><span>只看可派发</span>
-          <input type="checkbox" checked={onlyAssignable} onChange={event => setOnlyAssignable(event.target.checked)} />
-        </label>
-      </div>
-      {team.status === 'loading' && members.length === 0 ? <Loading label="正在读取运行成员…" /> : members.length === 0
-        ? <Empty title="没有匹配的运行成员"><p>清空搜索或关闭「只看可派发」后重试。</p></Empty>
-        : <div className="twb-table-scroll"><table>
-          <thead><tr><th>名称</th><th>Preset</th><th>领域</th><th>标签</th><th>可派发</th><th>状态</th></tr></thead>
-          <tbody>{members.map(agent => <tr key={agent.agentId}>
-            <td><strong>{agent.name}</strong><code>{agent.agentId}</code></td>
-            <td><code>{agent.preset}</code></td>
-            <td>{agent.domain}</td>
-            <td>{agent.tags.join(' · ') || '——'}</td>
-            <td><Badge tone={agent.enabled && agent.assignable ? 'blue' : 'gray'}>{agent.enabled && agent.assignable ? '可派发' : '不可派发'}</Badge></td>
-            <td><Badge tone={agent.runtimeStatus === 'busy' ? 'amber' : agent.runtimeStatus === 'available' ? 'green' : 'gray'}>
-              {agent.enabled ? RUNTIME_STATUS_LABEL[agent.runtimeStatus] : '已停用'}
-            </Badge></td>
-          </tr>)}</tbody>
-        </table></div>}
+
 
       <div className="twb-metrics twb-agent-metrics" aria-label="团队运行摘要">
         <div className="twb-metric twb-metric-gray"><span>运行成员</span><strong>{counts.members}</strong><p>可派发 {counts.assignable} · 执行中 {counts.busy}</p></div>
@@ -199,7 +242,7 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
         <button onClick={() => navigate('config')}><Settings2 size={14} />打开工作台配置</button>
       </div>}>
       {!projectId
-        ? <Empty title="还没有选择项目"><p>在工具栏项目选择器中选择项目后，查看该项目的策略、约定与上下文。</p></Empty>
+        ? <Empty title="还没有选择项目"><p>在上方项目选择器中选择项目后，查看该项目的策略、约定与上下文。</p></Empty>
         : <>
           <dl className="twb-agent-facts">
             <div><dt>项目</dt><dd>{project?.project.name ?? projectId}</dd></div>
@@ -238,5 +281,6 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
         </>}
       <p className="twb-muted">团队提示词段落：{promptSectionRows(prompts.value?.current.sections).map(row => row.label).join(' / ')}。</p>
     </Card>
+    </div>
   </div>
 }

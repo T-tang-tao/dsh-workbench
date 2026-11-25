@@ -216,7 +216,7 @@ describe('test engineer module content', () => {
     expect(workbench).toContain('初始化第一个项目')
     expect(workbench).toContain('接入已有项目')
   })
-  it('renders workspace-level work, board, records and overview pages without a project', async () => {
+  it('renders workspace-level work, agent center, records and overview pages without a project', async () => {
     const store = new WorkbenchStore({
       workspace: () => ok({ configured: true, workspaceRoot: 'C:/workspace', pythonExecutable: 'python', runtimeRoot: '', message: '', revision: 'workspace-1', projects: [], defaultProjectId: '' }),
       tasks: () => ok([]),
@@ -228,8 +228,9 @@ describe('test engineer module content', () => {
     const home = page('work', 'home')
     expect(home).toContain('你现在想完成什么工作？')
     expect(home).not.toContain('当前还没有项目')
-    const board = page('work', 'fleet-board')
+    const board = page('agents', 'agent-center')
     expect(board).not.toContain('当前还没有项目')
+    expect(board).toContain('SuperAgent 服务未加载')
     const records = page('agents', 'records')
     expect(records).toContain('Agent 任务')
     expect(records).not.toContain('当前还没有项目')
@@ -244,7 +245,8 @@ describe('test engineer module content', () => {
     // COCKPIT-002：切换总览范围会调用 selectProject；若面板 ErrorBoundary 的 key 仍带 projectId 与
     // 上下文代次，驾驶舱会被整体重建，范围立刻退回「全部项目」。驾驶舱是工作区级页面，key 只随工作区变化。
     const source = readFileSync(new URL('../../src/client/Workbench.tsx', import.meta.url), 'utf8')
-    expect(source).toContain('activeSection === \'cockpit\' ? `cockpit:${state.workspace?.workspaceRoot}`')
+    expect(source).toContain("const workspaceOnlyPanel = activeSection === 'cockpit' || activeSection === 'agent-center' || activeSection === 'policy'")
+    expect(source).toContain('const panelKey = workspaceOnlyPanel ?')
     expect(source).not.toContain('key={`${activeSection}:${state.workspace?.workspaceRoot}:${state.filters.projectId}:${state.contextGeneration}`}')
   })
   it('shows the current project workbench without any multi-project summary control', async () => {
@@ -658,16 +660,16 @@ describe('domain navigation', () => {
   it('orders the four entries and keeps one name per destination', () => {
     expect(sidebarDomains.map(domain => domain.label)).toEqual(['工作', '项目空间', 'Agent 中心', '工作台配置'])
     expect(sidebarDomains.map(domain => domain.key)).toEqual(['dev-workbench-work', 'dev-workbench-project-space', 'dev-workbench-agent-center', 'dev-workbench-settings'])
-    expect(sidebarDomains[0].sections.map(section => section.label)).toEqual(['首页', '任务', '待我决定', '看板'])
+    expect(sidebarDomains[0].sections.map(section => section.label)).toEqual(['首页', '任务', '待我决定'])
     expect(sidebarDomains[1].sections.filter(section => !section.hidden).map(section => section.label)).toEqual(['项目总览', '工作入口', '需求', '产品文档', '项目资料', '问题', '方案', '开发任务', '设计资产', '测试用例', '接口与场景', '测试执行', '测试分析', '缺陷', '代码变更与评审'])
-    expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['Agent 团队', '能力与工具', '执行记录'])
+    expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['运行总览', 'Agent 团队', '扩展', '执行记录'])
     expect(sidebarDomains[3].sections.map(section => section.label)).toEqual(['项目配置'])
   })
 
   it('renders the capability catalog without a selected project', async () => {
     const { store } = await fixture()
     const html = render(store, 'agents', 'capabilities')
-    // 能力与工具是工作区级页面：没有项目时也要能进，不能退化成「当前还没有项目」。
+    // 扩展页是工作区级页面：没有项目时也要能进，不能退化成「当前还没有项目」。
     expect(html).toContain('SuperAgent 服务未加载')
     expect(html).not.toContain('当前还没有项目')
     expect(html).not.toContain('团队与策略')
@@ -750,7 +752,7 @@ describe('domain navigation', () => {
   it('renders execution records as an Agent-center page', async () => {
     const { store } = await fixture(); const html = render(store, 'agents', 'records')
     expect(h1(header(html))).toContain('Agent 中心')
-    ordered(nav(html), ['Agent 团队', '能力与工具', '执行记录'])
+    ordered(nav(html), ['Agent 团队', '扩展', '执行记录'])
     expect(html).not.toContain('aria-label="当前项目"')
     expect(html).toContain('Agent 任务')
     // 旧 main key 仍解析到同一个页面。

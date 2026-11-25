@@ -23,9 +23,9 @@ describe('work-first navigation contract', () => {
     expect(firstGroupSection('overview')).toBe('projects')
   })
 
-  it('keeps four work tabs and three Agent-center tabs', () => {
-    expect(domainDefinition('work').sections.map(section => section.label)).toEqual(['首页', '任务', '待我决定', '看板'])
-    expect(domainDefinition('agents').sections.map(section => section.label)).toEqual(['Agent 团队', '能力与工具', '执行记录'])
+  it('keeps three work tabs and four Agent-center tabs', () => {
+    expect(domainDefinition('work').sections.map(section => section.label)).toEqual(['首页', '任务', '待我决定'])
+    expect(domainDefinition('agents').sections.map(section => section.label)).toEqual(['运行总览', 'Agent 团队', '扩展', '执行记录'])
     expect(domainDefinition('settings').sections.map(section => section.label)).toEqual(['项目配置'])
   })
 
@@ -35,12 +35,15 @@ describe('work-first navigation contract', () => {
     }
     expect(sectionDefinition('docs')).toMatchObject({ id: 'docs', label: '产品文档' })
     expect(pageDefinition('changes')).toMatchObject({ id: 'changes', label: '代码变更与评审' })
+    // Agent 中心的默认页是运行总览；旧「工作·看板」已并入 Agent Center。
+    expect(sectionDefinition('agent-center')).toMatchObject({ id: 'agent-center', label: '运行总览' })
+    expect(firstSection('agents')).toBe('agent-center')
   })
 
   it('marks global sections and environment-bound test sections', () => {
-    for (const section of ['home', 'cockpit', 'work-center', 'fleet-board', 'projects', 'capabilities', 'records', 'config'] as const) expect(isWorkspaceWide(section)).toBe(true)
-    // Agent 团队承载项目策略：必须是项目级页面，工具栏才会出现项目选择器。
-    expect(needsProject('policy')).toBe(true)
+    for (const section of ['home', 'cockpit', 'work-center', 'agent-center', 'policy', 'projects', 'capabilities', 'records', 'config'] as const) expect(isWorkspaceWide(section)).toBe(true)
+    // Agent 团队是工作区级团队画布；项目选择器只在规则视图内出现。
+    expect(needsProject('policy')).toBe(false)
     expect(needsProject('capabilities')).toBe(false)
     expect(needsProject('cockpit')).toBe(false)
     expect(needsProject('project-work')).toBe(true)
@@ -93,7 +96,10 @@ describe('work-first navigation contract', () => {
   it('maps current and compatibility targets to current panel keys', () => {
     expect(panelKey('home')).toBe('dev-workbench-work')
     expect(panelKey('work-center')).toBe('dev-workbench-work')
-    expect(panelKey('fleet-board')).toBe('dev-workbench-work')
+    expect(panelKey('agent-center')).toBe('dev-workbench-agent-center')
+    // 旧「工作·看板」页签已下线：旧 section 值与旧深链继续解析到 Agent Center 总览。
+    expect(panelKey('fleet-board')).toBe('dev-workbench-agent-center')
+    expect(resolveSectionId('fleet-board')).toBe('agent-center')
     expect(panelKey('cockpit')).toBe('dev-workbench-work')
     expect(panelKey('files')).toBe('dev-workbench-project-space')
     expect(panelKey('config')).toBe('dev-workbench-settings')
