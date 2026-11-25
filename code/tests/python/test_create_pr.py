@@ -1,11 +1,12 @@
 """创建 PR：用注入 runner 验证参数与拒绝路径，不依赖 gh 登录。"""
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
-from dev_workbench.git_pr import create_pull_request
+from dev_workbench.git_pr import create_pull_request, merge_pull_request, pull_request_status
 
 
 def context(tmp_path: Path) -> SimpleNamespace:
@@ -55,3 +56,50 @@ def test_rejects_baseline_unpushed_and_empty_title(tmp_path):
     git_runner, gh_runner, _ = runners()
     empty = create_pull_request(ctx, {"title": ""}, git_runner=git_runner, gh_runner=gh_runner)
     assert empty["errorCode"] == "TITLE_REQUIRED"
+
+
+def _pr_json(state="OPEN", mergeable="MERGEABLE", checks=None):
+    return json.dumps([{
+        "number": 12,
+        "url": "https://github.com/acme/repo/pull/12",
+        "state": state,
+        "mergeable": mergeable,
+        "reviewDecision": "",
+        "statusCheckRollup": checks or [{"name": "ci", "conclusion": "SUCCESS"}],
+    }])
+
+
+def test_reads_pr_status_and_merges_when_clear(tmp_path):
+    ctx = context(tmp_path)
+    git_runner, _, _ = runners()
+    calls: list[list[str]] = []
+
+    def gh_runner(root: Path, arguments: list[str]):
+        calls.append(arguments)
+        if arguments[0:2] == ["pr", "list"]:
+            return 0, _pr_json(), ""
+        return 0, "merged", ""
+
+    status = pull_request_status(ctx, git_runner=git_runner, gh_runner=gh_runner)
+    assert status["ok"] is True and status["number"] == 12 and status["blockers"] == []
+    merged = merge_pull_request(ctx, git_runner=git_runner, gh_runner=gh_runner)
+    assert merged["ok"] is True and merged["number"] == 12
+    assert any(call[:3] == ["pr", "merge", "12"] for call in calls)
+
+
+def test_pr_blockers_stop_merge(tmp_path):
+    ctx = context(tmp_path)
+    git_runner, _, _ = runners()
+    calls: list[list[str]] = []
+
+    def gh_runner(root: Path, arguments: list[str]):
+        calls.append(arguments)
+        return 0, _pr_json(mergeable="CONFLICTING", checks=[{"name": "ci", "conclusion": "FAILURE"}]), ""
+
+    status = pull_request_status(ctx, git_runner=git_runner, gh_runner=gh_runner)
+    assert status["ok"] is True
+    assert any("冲突" in item for item in status["blockers"])
+    blocked = merge_pull_request(ctx, git_runner=git_runner, gh_runner=gh_runner)
+    assert blocked["ok"] is False
+    assert blocked["errorCode"] == "PR_BLOCKED"
+    assert not any(call[:2] == ["pr", "merge"] for call in calls)

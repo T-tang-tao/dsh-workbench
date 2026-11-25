@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("init-workspace", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "product-docs", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index"))
+    result.add_argument("operation", choices=("init-workspace", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "product-docs", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-status", "pr-merge", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -688,6 +688,12 @@ def dispatch_project(args, argv, workspace, payload, context):
     if args.operation == "create-pr":
         from dev_workbench.git_pr import create_pull_request
         return create_pull_request(context, payload), 0
+    if args.operation == "pr-status":
+        from dev_workbench.git_pr import pull_request_status
+        return pull_request_status(context, payload), 0
+    if args.operation == "pr-merge":
+        from dev_workbench.git_pr import merge_pull_request
+        return merge_pull_request(context, payload), 0
     if args.operation in {"feedback", "create-feedback", "update-feedback"}:
         from dev_workbench.assets import feedback_view
         from workbench.feedback import list_feedback, create_feedback, update_feedback_status

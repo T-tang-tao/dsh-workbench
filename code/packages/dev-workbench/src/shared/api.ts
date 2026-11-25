@@ -333,6 +333,15 @@ export interface PushBranchRequest { projectId: string }
 export interface PushBranchResult { ok: boolean; errorCode?: string; errorMessage?: string; branch?: string; remote?: string; output?: string }
 export interface CreatePrRequest { projectId: string; title: string; body: string }
 export interface CreatePrResult { ok: boolean; errorCode?: string; errorMessage?: string; branch?: string; base?: string; url?: string; number?: number | null }
+export interface PrCheckView { name: string; state: 'pass' | 'fail' | 'pending' }
+export interface PrStatusRequest { projectId: string }
+export interface PrStatusResult {
+  ok: boolean; errorCode?: string; errorMessage?: string; branch?: string; number?: number; url?: string
+  state?: 'OPEN' | 'CLOSED' | 'MERGED'; mergeable?: string; reviewDecision?: string
+  checks?: PrCheckView[]; blockers?: string[]
+}
+export interface PrMergeRequest { projectId: string }
+export interface PrMergeResult { ok: boolean; errorCode?: string; errorMessage?: string; number?: number; url?: string; output?: string; blockers?: string[] }
 
 export interface FunctionalReviewRequest { projectId: string; caseIds: string[]; reviewed: boolean }
 export interface OverviewProject { project: ProjectRow; summary: AssetSummary; errors: string[]; warnings: string[] }

@@ -4,7 +4,7 @@ import { domainOf, domains, firstSection, type DomainId, type SectionId } from '
 import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
 import type { ProjectMigrateResult } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
-import type { ProductDocsView, ProductDocReviewRequest, ProductDocCommitRequest, DocumentHistoryResult, DocumentBaselineResult } from '../shared/api.js'
+import type { ProductDocsView, ProductDocReviewRequest, ProductDocCommitRequest, DocumentHistoryResult, DocumentBaselineResult, PrStatusResult } from '../shared/api.js'
 
 /** 宿主 busy 错误表示写锁被占用、本次操作没有执行：这类错误可以安全重试。 */
 function busyError(error: unknown): boolean { return /正忙|\bbusy\b/i.test(errorText(error)) }
@@ -857,6 +857,28 @@ export class WorkbenchStore {
       const result = await value(this.api.createPr({ projectId, title, body }))
       if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || 'PR 创建未完成' }
       this.notify(`PR 已创建${result.url ? `：${result.url}` : ''}`)
+      return { ok: true, url: result.url }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
+
+  /** 读取当前分支 PR 状态；只读，不合并。 */
+  async pullRequestStatus(): Promise<PrStatusResult> {
+    const { projectId } = this.state.filters
+    if (!projectId) throw new Error('未选择项目')
+    return value(this.api.prStatus({ projectId }))
+  }
+
+  /** 合并当前分支 PR；只允许无阻断项时人工确认。 */
+  async mergePullRequest(): Promise<{ ok: boolean; error?: string; url?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.prMerge({ projectId }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || 'PR 合并未完成' }
+      this.notify(`PR 已合并${result.url ? `：${result.url}` : ''}`)
+      void this.selectProject(projectId, true)
       return { ok: true, url: result.url }
     } catch (error) {
       return { ok: false, error: errorText(error) }

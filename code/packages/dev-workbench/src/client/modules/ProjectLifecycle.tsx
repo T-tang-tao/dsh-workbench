@@ -9,6 +9,7 @@ import type { CollaborationRepoView, RequirementChange } from '../../shared/api.
 import { ProjectOnboarding } from './ProjectOnboarding.js'
 import { PushBranchDialog } from './PushBranchDialog.js'
 import { CreatePrDialog } from './CreatePrDialog.js'
+import { PrStatusDialog } from './PrStatusDialog.js'
 
 /** 台账变更动作与需求状态都来自 YAML 的英文枚举，页面上统一翻成中文，避免中英混排。 */
 const CHANGE_ACTION_LABELS: Record<string, string> = { created: '创建', updated: '更新', activated: '启用', archived: '归档', superseded: '替代', reviewed: '评审', rejected: '驳回', reopened: '重开' }
@@ -61,6 +62,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
   const collaboration = state.project?.collaboration
   const [pushRepo, setPushRepo] = useState<CollaborationRepoView>()
   const [prRepo, setPrRepo] = useState<CollaborationRepoView>()
+  const [prStatusOpen, setPrStatusOpen] = useState(false)
   const loading = state.loading.includes('assets') || state.loading.includes('project')
   useEffect(() => {
     if (!projectId) return
@@ -200,6 +202,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
               {!repo.error && !!repo.behind && <Badge tone="amber">落后 {repo.behind}</Badge>}
               {!repo.error && repo.kinds.includes('assets') && <button className="twb-link" onClick={() => setPushRepo(repo)}>推送分支</button>}
               {!repo.error && repo.kinds.includes('assets') && <button className="twb-link" onClick={() => setPrRepo(repo)}>创建 PR</button>}
+              {!repo.error && repo.kinds.includes('assets') && <button className="twb-link" onClick={() => setPrStatusOpen(true)}>PR 状态</button>}
             </div>
           </div>
           {repo.error ? <p className="twb-tone-red" role="alert">{repo.error}</p> : null}
@@ -212,6 +215,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
 
     {pushRepo && <PushBranchDialog store={store} repo={pushRepo} onClose={() => setPushRepo(undefined)} />}
     {prRepo && <CreatePrDialog store={store} repo={prRepo} baseline={collaboration?.baselineBranch || 'master'} onClose={() => setPrRepo(undefined)} />}
+    {prStatusOpen && <PrStatusDialog store={store} onClose={() => setPrStatusOpen(false)} />}
 
     <ProjectOnboarding state={state} navigate={navigate} />
 
