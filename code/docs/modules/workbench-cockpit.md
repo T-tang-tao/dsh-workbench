@@ -56,7 +56,7 @@ Agent Center 是工作台独立入口，main key 仍为 `dev-workbench-agent-cen
 | 页签 | 层级 | 做什么 | 数据来源 |
 |---|---|---|---|
 | 运行总览（默认） | 工作区级 | 三视图：总览（工作区所有项目卡：真实 Board 统计、健康等级与派生原因、当前工作项、最近更新）；项目画布（一个项目一张唯一主控卡、每个活动/待处理 Ticket 一张需求编队 Pod、依赖锚点、历史列表）；运行中心（项目诊断、资源、事件、汇报与恢复动作） | `superagent/agentCenter`：总览逐项目读 `board` 并做单项目失败隔离，画布读 `workflow`/`ticket`，运行中心读 `runCenter` |
-| Agent 团队 | 项目级（工具栏项目选择器） | 工作区级：全部 Agent 的名称、Preset、领域、标签、可派发性与运行状态，运行摘要、四项运行边界、Reviewer 绑定、团队提示词三段编辑；本项目：项目身份、项目约定三件套、项目上下文计数、项目策略编辑 | `superagent/team`（轻量，不读项目目录/资产）、`superagent/projectPolicy`、`superagent/setProjectPolicy`、`superagent/promptVersions`、`superagent/savePrompts` |
+| Agent 团队 | 工作区级（画布无项目选择器；项目选择器在规则视图内） | 团队画布：1 主控 SuperAgent + 5 交付链（含条件 UI/UX） + 2 独立审核；UI/UX 仅在 SuperAgent 判定需要 UI 时进入，none 不派发；卡片只放身份、职责、关系与状态，不出现 Ticket、进度、队列或人工验收；点击成员打开右侧档案（概览 / 扩展；扩展未接入时显示未上报）。团队规则：工作区级并发、Reviewer 绑定、团队提示词编辑，项目级身份、约定、上下文与项目策略编辑 | `superagent/team`（轻量，不读项目目录/资产）、`superagent/projectPolicy`、`superagent/setProjectPolicy`、`superagent/promptVersions`、`superagent/savePrompts`；画布与档案只读，写操作仍走 human-only 与 revision CAS |
 | 能力与工具 | 工作区级（不需要选项目） | 只读汇总 Agent 可用的工具、测试引擎与能力来源：四桶概览（需要关注 → 状态未知 → 可用，互斥求和等于总数）、搜索与类型 / 可用性 / 健康 / 来源筛选、按类型分组、行内展开支持任务、作用域、权限、并发类别、版本与输入输出 Schema | `superagent/getCapabilityCatalog` |
 | 执行记录 | 工作区级（不需要选项目） | 按「项目初始化 → Agent 任务」查看工作台产生的核心操作、状态、起止时间、失败阶段、证据入口与会话入口 | storageDomain 任务元数据与 `.dev-workbench/logs`；只登记工作台项目初始化与工作台 Agent 任务，普通宿主会话不进入 |
 
@@ -80,13 +80,14 @@ Agent Center 是工作台独立入口，main key 仍为 `dev-workbench-agent-cen
 
 ### Agent 团队、能力与工具、执行记录
 
-- **唯一写入口**：项目策略与团队提示词只在「Agent 团队」页面和看板「运行设置」弹窗里编辑，两者共用 `superagent/client/policy.ts` 的字段清单、选项与纯函数；Host 对每个 Remote 做 human-only 校验与 revision 比对，冲突返回原文 `策略版本冲突：当前 revision N，提交 revision M`，页面重读并保留草稿，不静默覆盖。
+- **两个只读视图**：团队画布回答「谁是谁、怎么协作」，1 主控 SuperAgent + 5 交付链（含条件 UI/UX） + 2 独立审核；UI/UX 不是独立跨职能分组，需求完成后由 SuperAgent 判定 UI 影响，画布显示「需要 UI」与「无需 UI」两条分支，none 不派发，major/new 先出原型与人工批准基线；卡片不放 Ticket、进度、队列、人工验收或扩展 chips。点击成员打开右侧档案，顶部为「概览 / 扩展」导航；概览展示职责、协作、边界、最近参与与配置，扩展页由 Host 只读投影提供，未接入时显示「未上报」，不伪造工具/Skills/插件。
+- **唯一写入口**：项目策略与团队提示词只在「Agent 团队 · 团队规则」和看板「运行设置」弹窗里编辑，两者共用 `superagent/client/policy.ts` 的字段清单、选项与纯函数；Host 对每个 Remote 做 human-only 校验与 revision 比对，冲突返回原文 `策略版本冲突：当前 revision N，提交 revision M`，页面重读并保留草稿，不静默覆盖。
 - **保存副作用**：保存项目策略会提升策略版本、重写本项目未完成 Ticket 的计划与 revision、按需自动推进并排空 Worker 队列，因此文案写「保存即作用于进行中的任务」，保存中禁用重复提交。
 - **不可编辑项**：自动推送、自动合并（Host 直接拒绝启用）、项目级并发、全局并发上限、模型路由——禁用并写明未接入，不提供假开关。
 - **未知与零分开**：能力清单空数组不显示任何数字；项目约定 `conventions` 缺省写「未检查」，不得当成齐备；项目上下文计数读不到写「暂不可用」。
-- **降级**：`superagent.agentCenter` 服务缺失时上述页面显示「SuperAgent 服务未加载」与打开看板入口，其余页面不受影响；`capabilities` 与 `records` 在项目判定之前渲染，未选项目时仍可用；`policy` 未选项目时仍显示团队带，并在本项目规则带提示在工具栏选择项目。
-- **归属规则**：团队 Agent 表、团队提示词（config key `prompt:versions`）、能力清单、并发上限是工作区级（所有项目共用）；项目策略（`project-policy:<id>`）、项目约定、项目上下文、主控会话与 Ticket 是项目级。
-- 回归防线：`tests/client/agent-center.test.ts`（四桶互斥、分组、筛选、约定三态、Reviewer 绑定、提示词计数与冲突、五态 SSR）、`tests/client/modules.test.ts`（未选项目仍渲染能力与执行记录）、`tests/client/navigation.test.ts`（`policy` 为项目级页面）。
+- **降级**：`superagent.agentCenter` 服务缺失时上述页面显示「SuperAgent 服务未加载」与打开看板入口，其余页面不受影响；`capabilities` 与 `records` 在项目判定之前渲染，未选项目时仍可用；`policy` 是工作区级团队画布，未选项目时仍显示团队；规则视图内自带项目选择器，未选项目时只提示选择项目，不整页替换。
+- **归属规则**：团队画布的成员、团队提示词（config key `prompt:versions`）、能力清单、并发上限是工作区级（所有项目共用）；项目策略（`project-policy:<id>`）、项目约定、项目上下文、主控会话与 Ticket 是项目级；团队画布本身不显示项目选择器。
+- 回归防线：`tests/client/agent-center.test.ts`（四桶互斥、分组、筛选、约定三态、Reviewer 绑定、提示词计数与冲突、五态 SSR）、`tests/client/teamCanvas.test.tsx`（团队分组、SuperAgent 显示名、无 Ticket/队列、档案导航与未上报扩展）、`tests/client/modules.test.ts`（未选项目仍渲染团队/能力/执行记录、工作区面板 key）、`tests/client/navigation.test.ts`（`policy` 为工作区级页面）。
 
 ## 待我决定数据规则（2026-10-27 起）
 
