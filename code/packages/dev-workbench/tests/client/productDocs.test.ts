@@ -98,6 +98,25 @@ describe('product document status wording', () => {
     expect(firstProductDocHandoff([]).sources).toContain(PRODUCT_DOC_TEMPLATE)
   })
 
+  it('lists declared modules without a document and gives each row its own write entry', async () => {
+    const { props } = await fixture(docsView([docModule('login', '登录', 'missing'), docModule('auth', '认证', 'stale')]))
+    const html = renderToStaticMarkup(React.createElement(ProductDocs, props()))
+    // 缺文档模块不能因为文档树只列已有文件而从页面上消失。
+    expect(html).toContain('尚无产品文档')
+    expect(html).toContain('登录')
+    expect(html).toContain('尚无文档，点击写草稿')
+    expect(html).not.toContain('待补')
+    expect(html).not.toContain('产品文档状态')
+  })
+
+  it('keeps the missing-module write entry when the project has no documents at all', async () => {
+    const { props } = await fixture(docsView([docModule('login', '登录', 'missing')]), [])
+    const html = renderToStaticMarkup(React.createElement(ProductDocs, props()))
+    expect(html).toContain('尚无产品文档')
+    expect(html).toContain('登录')
+    expect(html).toContain('按模板写第一份产品文档')
+  })
+
   it('orders modules by urgency so the worst state is always on top', () => {
     const sorted = sortProductDocModules([docModule('a', 'A', 'ok'), docModule('b', 'B', 'draft'), docModule('c', 'C', 'stale'), docModule('d', 'D', 'invalid'), docModule('e', 'E', 'missing')])
     expect(sorted.map(row => row.state)).toEqual(['missing', 'invalid', 'stale', 'draft', 'ok'])
