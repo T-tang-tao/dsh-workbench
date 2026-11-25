@@ -6,6 +6,7 @@ import { lifecycleOf } from '../projections.js'
 import { gateSummary, stageProgress, stageSignals, STAGE_TARGETS, type StageAction, type StageState } from '../stages.js'
 import { ENTRY_CARDS } from '../entryCards.js'
 import type { RequirementChange } from '../../shared/api.js'
+import { ProjectOnboarding } from './ProjectOnboarding.js'
 
 /** 台账变更动作与需求状态都来自 YAML 的英文枚举，页面上统一翻成中文，避免中英混排。 */
 const CHANGE_ACTION_LABELS: Record<string, string> = { created: '创建', updated: '更新', activated: '启用', archived: '归档', superseded: '替代', reviewed: '评审', rejected: '驳回', reopened: '重开' }
@@ -202,6 +203,8 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
       </div>
       {!!collaboration.errors.length && <div className="twb-alert" role="alert"><strong>协作状态读取问题</strong>{collaboration.errors.map((message, index) => <p key={index}>{message}</p>)}</div>}
     </Card>}
+
+    <ProjectOnboarding state={state} navigate={navigate} />
 
     {!assets && loading ? <Loading label="正在读取项目资产…" /> : <>
       {degraded && <div className="twb-alert" role="alert"><strong>当前项目数据存在读取问题</strong>{assets!.errors.map((message, index) => <p key={index}>{message}</p>)}<button onClick={() => { void store.loadAssets(true) }}>重试读取</button></div>}

@@ -5,6 +5,7 @@ import type { ModuleProps } from '../../src/client/ui.js'
 import type { AssetView, AutomationView, CollaborationView, DocumentList } from '../../src/shared/api.js'
 import { ProjectAssets } from '../../src/client/modules/ProjectAssets.js'
 import { collaborationRepoLabel, ProjectLifecycle } from '../../src/client/modules/ProjectLifecycle.js'
+import { ProjectOnboarding, onboardingSteps } from '../../src/client/modules/ProjectOnboarding.js'
 import { ProjectWork, WorkStart } from '../../src/client/modules/ProjectWork.js'
 
 function assets(): AssetView {
@@ -128,6 +129,25 @@ describe('project lifecycle view', () => {
       store: store(), state: { ...base, project: { ...base.project!, collaboration: { available: false, mode: 'local', reason: '未配置', repos: [], errors: [] } } }, navigate: noop,
     }))
     expect(html).not.toContain('协作基线')
+  })
+
+  it('offers a three-role onboarding entry and derives steps from real assets', () => {
+    const html = renderToStaticMarkup(React.createElement(ProjectOnboarding, { state: state(), navigate: noop }))
+    for (const text of ['接手向导', '我是产品', '我是测试', '我是开发', '先选择你的角色']) expect(html).toContain(text)
+    expect(onboardingSteps('product', {
+      productDocs: state().assets!.productDocs,
+      requirements: state().assets!.requirements,
+      pendingFunctionalReviews: 1,
+      functionalCases: 1,
+      proposalCount: 0,
+    }).map(step => step.state)).toEqual(['done', 'todo'])
+    expect(onboardingSteps('test', {
+      productDocs: state().assets!.productDocs,
+      requirements: state().assets!.requirements,
+      pendingFunctionalReviews: 1,
+      functionalCases: 1,
+      proposalCount: 0,
+    }).map(step => step.page)).toEqual(['docs', 'requirements', 'cases', 'execution'])
   })
 })
 

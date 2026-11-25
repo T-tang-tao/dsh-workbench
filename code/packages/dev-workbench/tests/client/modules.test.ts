@@ -468,9 +468,9 @@ describe('test engineer module content', () => {
   it('puts the overview panels on the shared card shape with the padded body', async () => {
     const { props } = await fixture()
     const html = renderToStaticMarkup(React.createElement(ProjectLifecycle, props))
-    // 卡片只有一种形态：除阶段卡（自带 class）外的两张概览卡都走 Card 组件，正文都带统一留白。
-    expect(html.match(/class="twb-card"/g)?.length).toBe(4)
-    expect(html.match(/class="twb-card-body"/g)?.length).toBe(4)
+    // 卡片只有一种形态：除阶段卡（自带 class）外的概览卡都走 Card 组件，正文都带统一留白。
+    expect(html.match(/class="twb-card"/g)?.length).toBe(5)
+    expect(html.match(/class="twb-card-body"/g)?.length).toBe(5)
     expect(html).toContain('<section class="twb-card" aria-label="风险与待处理">')
     expect(html).toContain('<section class="twb-card" aria-label="项目内容">')
   })
