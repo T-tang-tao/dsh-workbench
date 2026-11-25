@@ -41,7 +41,9 @@ describe('澄清式需求交互：取消对话任务卡', () => {
   })
 
   it('主控提示词要求先提问再出草稿，确认后才落库', () => {
-    expect(ORCHESTRATOR_PROMPT).toContain('一轮问题（最多 4 条')
+    expect(ORCHESTRATOR_PROMPT).toContain('一次只问 1 个问题')
+    expect(ORCHESTRATOR_PROMPT).toContain('可点选项')
+    expect(ORCHESTRATOR_PROMPT).toContain('不要提需要用户打字作答的开放问题')
     expect(ORCHESTRATOR_PROMPT).toContain('回复「通过」')
     expect(ORCHESTRATOR_PROMPT).toContain('不要在对话里渲染卡片或状态条')
   })

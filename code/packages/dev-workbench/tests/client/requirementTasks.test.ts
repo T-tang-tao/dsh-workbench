@@ -34,7 +34,7 @@ describe('requirement task payload', () => {
     expect(expected).toContain('idempotencyKey')
     expect(expected).toContain('人工审批')
     expect(expected).not.toContain('changes 追加一条记录')
-    expect(expected).toContain('信息不足时先问关键问题（一轮最多 4 条）')
+    expect(expected).toContain('信息不足时一次只问 1 个关键问题')
   })
   it('create mode without a module lets the agent decide the owning module', () => {
     const task = requirementTask({ mode: 'create', intent: '希望按模块统计评审通过率', moduleOptions: ['网关', '需求编写'], existingRequirementIds: [] })
@@ -77,7 +77,7 @@ describe('requirement task payload', () => {
     expect(task.sources).toEqual(['docs/功能模块/requirements.yaml'])
     const expected = task.expected.join(' ')
     expect(expected).toContain('当前流程状态')
-    expect(expected).toContain('最多 4 条')
+    expect(expected).toContain('一次只问 1 个问题')
     expect(expected).toContain('不要在对话里生成任务卡')
   })
   it('records the source anchor when the form supplies one', () => {
