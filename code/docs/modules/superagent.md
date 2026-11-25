@@ -51,7 +51,9 @@ Workbench client   ──✗──► SuperAgent 业务模块
 
 ### 2.6 组织模型与并发单位
 扁平单层「一主控 + 多并行任务」，不新增 Agent 层级、不派生子主控（不存在二级主控）：
-- **主控会话每项目一个**：由 `sa-orchestrator-<projectHash>` 确定性生成，重复打开复用同一会话。主控定位为「任务总控」——项目级唯一对话入口与调度台，理解目标、判断是否建单、拆分任务、跟踪汇总；只读、不占 Worker 槽（§9 `agent-orchestrator` 不可分配，只协调）。
+- **主控会话按作用域一个**：项目主控由 `sa-orchestrator-<projectHash>` 确定性生成；Work 主控由 `sa-work-<workId>` 生成，工作区根取主项目根，无项目时取工作台工作区根；重复打开复用同一会话。主控定位为「任务总控」——项目或 Work 的唯一对话入口与调度台，理解目标、判断是否建单、拆分任务、跟踪汇总；只读、不占 Worker 槽（§9 `agent-orchestrator` 不可分配，只协调）。
+- Work 主控的读取与绑定由 `workControlContext` / `bindWorkControl` 与内部 `WorkControlPort` 承担；Work 持久保存 `mainControl`（会话、工作区根、项目锚点、时间与主体），绑定不是 Work 状态变更，也不写 Work 状态历史。
+- 从 Work 主控创建 Ticket 时按调用方会话自动写入 `{kind:'work'}` 链接；有项目关联时 Ticket 项目必须是关联项目之一，无项目 Work 不自动补关联，建单前必须显式选择项目。
 - **并发单位是 Ticket**，不是会话也不是 Agent 层级：同一项目可并列多张 Ticket，各有独立 Assignment / Session / Guard / Mandate；`parentTicketId` 与 `dependsOn` 表达拆分与依赖。用户从主控进入是把目标拆成多张 Ticket 交给各自 Worker，而不是派生下级主控。
 - 全局 Worker 槽由 Host 的 `maxConcurrentWorkers` 配置（默认值 1），`activeWorkers()` 跨所有 Ticket 统计。READY Ticket 在槽位繁忙时记录 `queuedAt` 并排队，按时间顺序出队。项目策略页展示真实 Worker 使用量和队列；当前不提供多 Worker 并行、项目级配额或同项目并发写锁。执行隔离租约按意图限制同一 Project 冲突写入；Git 项目优先用 Worktree，非 Git 项目用隔离目录，测试数据、报告与端口按租约隔离。共享只读会话不写入项目。Windows 下 Git Worktree 的 add/remove 固定带 `-c core.longpaths=true`，避免深项目路径与隔离根拼接后超过 MAX_PATH；Worktree 创建或清理失败时不回退到共享写。
 
@@ -718,11 +720,9 @@ open(projectId, ticketId) -> void
 ## 14. 当前不支持的能力
 
 - Agent Teams 与多 Worker 并发执行；当前使用一个全局 Worker 槽位，Ticket 可排队等待派发。
-- 动态 Agent 生成、定时触发、Webhook 与外部事件触发；Ticket 由人工提交并启动。
-- 跨工作区任务、工作流市场、自建消息总线、Agent Runtime 或沙箱。
+- 动态 Agent 生成、定时触发、Webhook、外部事件、跨工作区任务、工作流市场、自建消息总线、Agent Runtime 或沙箱。
 - 自动部署与自动合并；推送和合并须通过受控 Git 流程及逐次人工审批。
 - Worker 自行启动正式测试；正式测试由工程师在工作台启动。
-
 ## 15. 验收映射
 
 | REQ-001 验收 | 本文落点 |

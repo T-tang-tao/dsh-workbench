@@ -22,7 +22,8 @@ audience: 维护者与 AI coding agents
 
 | 子对象 | 主要字段 | 约束 |
 |---|---|---|
-| Work | `workId`, `title`, `goal`, `description`, `status`, `priority`, `origin`, `projectLinks[]`, `projectLinkHistory[]`, `plans[]`, `steps[]`, `planDecisions[]`, `runs[]`, `artifacts[]`, `artifactDecisions[]`, `artifactPromotions[]`, `activePlanId`, `revision`, `statusHistory[]`, `labels`, `dueAt?`, `owner?`, `archivedAt?`, `archivedBy?`, `archiveReason?` | UUID 身份；状态变更附原因、主体、时间与 revision；所有子对象归属同一 Work；归档字段是可恢复的可见性事实，不改状态 |
+| Work | `workId`, `title`, `goal`, `description`, `status`, `priority`, `origin`, `mainControl?`, `projectLinks[]`, `projectLinkHistory[]`, `plans[]`, `steps[]`, `planDecisions[]`, `runs[]`, `artifacts[]`, `artifactDecisions[]`, `artifactPromotions[]`, `activePlanId`, `revision`, `statusHistory[]`, `labels`, `dueAt?`, `owner?`, `archivedAt?`, `archivedBy?`, `archiveReason?` | UUID 身份；状态变更附原因、主体、时间与 revision；所有子对象归属同一 Work；归档字段是可恢复的可见性事实，不改状态 |
+| WorkMainControl | `sessionId`, `workspaceRoot`, `projectId?`, `boundAt`, `boundBy` | 可选的主控会话绑定；绑定不是状态变更，不追加状态历史；旧行缺省视为未绑定；`projectId` 若存在必须属于本 Work 的 `projectLinks` |
 | WorkProjectLink | `linkId`, `workId`, `projectId`, `relationType`, `isPrimary`, `linkedAt`, `linkedBy`, `revision` | 关系类型 primary/context/affected/source/delivery；同 Work 不重复关联同一项目，最多一个主项目；Primary 标识与类型一致 |
 | Plan | `planId`, `workId`, `version`, `status`, `goalSnapshot`, `nonGoals[]`, `acceptanceCriteria[]`, `revision`, `changeHistory[]` | 每 Work 版本唯一；变更历史追加保存；后继版本有新 ID、递增版本、revision 从 1 开始并指向前版 |
 | Plan Decision | `decisionId`, `planId`, `planVersion`, `targetRevision`, `decisionType`, `status`, `policyRevision`, `rationale`, actor/time/expiry | 接受或变更批准绑定准确版本、revision 与策略版本；过期或版本不符不可复用 |
@@ -30,6 +31,8 @@ audience: 维护者与 AI coding agents
 | Run | `runId`, `workId`, `stepId?`, `executorType`, `status`, `attempt`, `retryOfRunId?`, 原执行系统 IDs、执行时间、结果、环境/代码指纹、`contextManifest?`, `evidenceRefs[]` | 每次尝试独立；原 Ticket/Assignment/Session/Task/Python run 引用不可互相替代；证据追加 |
 | Artifact | `artifactId`, `workId`, `stepId?`, `type`, `title`, `status`, `latestVersion`, `versions[]`, `revision`, `supersedesArtifactId?` | 版本连续追加、旧版本 locator 保留；文件/内容版本保存 checksum 与 sourceRefs；正文在外部 locator |
 | Artifact Decision / Promotion | Decision 绑定 Artifact 版本与 revision；Promotion 记录目标项目、目标类型、源版本、决策、幂等键、目标 ID/revision 或失败 | 只有现有领域服务成功后 Promotion 才为 succeeded；失败保留错误并允许幂等重试 |
+
+WorkTicketLink 是只读投影，不持久化在 Work 行。显式 `{kind:'work', id: workId}` 链接必须匹配，即使 Work 没有 Project 关联；`waitingOn` 与 `open` 只透传 SuperAgent 当前值，读取失败或旧快照缺字段时保持缺省，不猜「none」或 false。仅凭同一 Project、标题相似或目标文本不建立关联。
 
 完整字段 schema 以 `packages/dev-workbench/src/work/model.ts` 和 `src/context/manifest.ts` 为准；这里记录长期稳定的数据不变量，不复制每个请求 DTO。
 

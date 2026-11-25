@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '../shared/errors.ts'
 import type {
   AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView,
-  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView,
+  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView, WorkControlView, WorkControlBindResult,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
 import { ChangeBus } from './events.ts'
@@ -21,8 +21,9 @@ import { SuperagentService } from './service.ts'
 import { Store } from './store.ts'
 import { WorkbenchAdapter } from './workbench.ts'
 import { registerTools } from './tools.ts'
+import { waitingOn } from './views.ts'
 import { internalRegistry } from '../../shared/registry.ts'
-import type { ContextCenterPort, LegacySuperagentExecutionSnapshot, RawSuperagent, RawWorkbench, SuperagentExecutionPort } from '../../shared/ports.ts'
+import type { ContextCenterPort, LegacySuperagentExecutionSnapshot, RawSuperagent, RawWorkbench, SuperagentExecutionPort, WorkControlPort } from '../../shared/ports.ts'
 
 export interface Config extends SuperagentConfig {}
 export const Config = schema.object({
@@ -179,6 +180,8 @@ export class Superagent extends TypertRemoteService {
         updatedAt: ticket.updatedAt,
         ...(ticket.origin ? { origin: { kind: ticket.origin.kind, id: ticket.origin.id, revision: ticket.origin.revision } } : {}),
         links: ticket.links.map(link => ({ kind: link.kind, id: link.id, title: link.title })),
+        waitingOn: waitingOn(ticket, (this.store?.approvals(ticket.ticketId) ?? []).filter(item => item.status === 'pending').length > 0),
+        open: !['COMPLETED', 'CANCELLED'].includes(ticket.status),
         plan: ticket.plan.map(step => ({
           id: step.id,
           title: step.title,
@@ -203,7 +206,8 @@ export class Superagent extends TypertRemoteService {
     this.runtime = new Runtime(this.ctx, { sessionController, agents, workspaceRegistry, permissionPresets })
     this.policy = new PolicyEngine(this.store, this.config)
     const workbench = new WorkbenchAdapter(internalRegistry.require<RawWorkbench>('workbench'), internalRegistry.require<ContextCenterPort>('context-center'))
-    this.service = new SuperagentService({ store: this.store, config: this.config, runtime: this.runtime, workbench, policy: this.policy })
+    const workControl = internalRegistry.has('work-control') ? internalRegistry.require<WorkControlPort>('work-control') : undefined
+    this.service = new SuperagentService({ store: this.store, config: this.config, runtime: this.runtime, workbench, policy: this.policy, workControl })
     this.service.setChangeBus(this.changeBus)
     await this.service.initialize()
     this.guardDispose = this.ctx.tools.guard(toolGuard(this.policy))
@@ -324,6 +328,16 @@ export class Superagent extends TypertRemoteService {
   @Remote('ensureOrchestrator')
   async ensureOrchestrator(projectId: string, sessionId: string): Promise<{ sessionId: string; created: boolean }> {
     return this.run(async () => this.service!.ensureOrchestrator(projectId, sessionId))
+  }
+
+  @Remote('workControlContext')
+  async workControlContext(workId: string): Promise<WorkControlView> {
+    return this.run(async () => this.service!.workControlContext(workId))
+  }
+
+  @Remote('bindWorkControl')
+  async bindWorkControl(workId: string, sessionId: string): Promise<WorkControlBindResult> {
+    return this.run(async () => this.service!.ensureWorkControl(workId, sessionId, callerSessionId() ?? 'user'))
   }
 
   @Remote('createTicket')

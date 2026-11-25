@@ -16,7 +16,7 @@ import { WorkbenchStore } from './store.js'
 import { domains, domainDefinition, domainOf, firstSection, legacyTarget, registeredLegacyPanels, resolveSectionId, sidebarDomains, type DomainId, type SectionId } from './navigation.js'
 import type { WorkbenchConfig } from './modules/ConnectionSettings.js'
 import { ProjectInitPanel } from './modules/ProjectInitPanel.js'
-import type { SuperagentProjectService, SuperagentTaskHandoff } from './agent.js'
+import type { SuperagentProjectService, SuperagentTaskHandoff, SuperagentWorkControl } from './agent.js'
 import type { AgentCenterService } from './agentCenter.js'
 import { FeedbackWorkflowPanel } from './modules/FeedbackWorkflowPanel.js'
 import { value } from './api.js'
@@ -72,6 +72,15 @@ export function apply(ctx: Context): void {
         try {
           const registry = scoped as unknown as { get(name: string, strict?: boolean): unknown }
           return registry.get('superagent.project', false) as SuperagentProjectService | undefined
+        } catch {
+          return undefined
+        }
+      },
+      // 工作任务的主控入口；服务缺失时任务详情只显示说明，不阻塞 Work 列表。
+      get superagentWorkControl(): SuperagentWorkControl | undefined {
+        try {
+          const registry = scoped as unknown as { get(name: string, strict?: boolean): unknown }
+          return registry.get('superagent.workControl', false) as SuperagentWorkControl | undefined
         } catch {
           return undefined
         }

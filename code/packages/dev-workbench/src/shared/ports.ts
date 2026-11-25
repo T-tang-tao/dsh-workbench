@@ -109,6 +109,10 @@ export interface LegacyTicketSnapshot {
   updatedAt: string
   origin?: { kind: string; id: string; revision?: string }
   links: { kind: string; id: string; title: string }[]
+  /** Derived waiting state; absent means not reported, not "none". */
+  waitingOn?: string
+  /** Derived open state; absent means not reported. */
+  open?: boolean
   plan?: LegacyTicketPlanStepSnapshot[]
   stages?: LegacyTicketStageSnapshot[]
   acceptance?: LegacyTicketAcceptanceSnapshot[]
@@ -170,4 +174,47 @@ export interface SuperagentExecutionPort {
 /** Read-only SuperAgent surface; consumers cannot mutate Ticket, Assignment or Session state. */
 export interface RawSuperagent {
   tickets(): LegacyTicketSnapshot[]
+}
+
+/** A linked Project the main control may read; missing links are reported separately. */
+export interface WorkControlProject {
+  id: string
+  name: string
+  projectRoot: string
+}
+
+/**
+ * Work → SuperAgent main-control binding context. The Workbench owns Work, so
+ * the SuperAgent host asks for this context instead of reading Work storage.
+ */
+export interface WorkControlContext {
+  workId: string
+  title: string
+  goal: string
+  status: string
+  revision: number
+  archived: boolean
+  /** Session workspace: primary Project root, else the workbench workspace root. */
+  workspaceRoot: string
+  /** Linked and accessible Project IDs. */
+  projectIds: string[]
+  projects: WorkControlProject[]
+  /** Linked Projects that are no longer registered/accessible; never silently dropped. */
+  missingProjectIds: string[]
+  /** Anchor Project for the session workspace, when one is accessible. */
+  primaryProjectId?: string
+}
+
+export interface WorkMainControlBinding {
+  sessionId: string
+  workspaceRoot: string
+  projectId?: string
+  boundAt: string
+  boundBy: string
+}
+
+/** Cross-module port: read the Work context and persist the session binding. */
+export interface WorkControlPort {
+  context(workId: string): Promise<WorkControlContext | undefined>
+  bind(workId: string, binding: WorkMainControlBinding, expectedRevision: number): Promise<void>
 }

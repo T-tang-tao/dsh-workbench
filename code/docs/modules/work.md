@@ -42,6 +42,14 @@ audience: 维护者与 AI coding agents
 - 永久删除是物理移除 Work 聚合，不可恢复。仅当 Work 没有 Plan、Step、Plan Decision、Run、Artifact、Artifact Decision 或 Promotion，且状态不处于 `in_progress`、`waiting_human`、`blocked` 时允许；否则返回 `WORK_DELETE_BLOCKED` 并提示改用归档。删除使用 `expectedRevision`；目标已不存在时幂等返回 `deleted: false`。
 - 删除前页面必须二次确认并说明证据范围与不可恢复后果；删除成功后列表、详情、项目关联和首页工作列表立即不再显示该 Work。
 
+### 2.2 主控绑定与任务单关联
+
+- Work 可持久保存可选的主控绑定 `mainControl`（会话 ID、工作区根、项目锚点、绑定时间与主体）。绑定不是状态变更：不追加状态历史、不改变 `status`，也不要求 Work 先进入 `ready` 或 `in_progress`；旧行没有该字段时按未绑定读取。
+- Work 可为无项目、单项目或多项目。Work 主控会话以 `sa-work-<workId>` 确定性生成；工作区根优先取主关联/首个可访问关联项目的根，无项目时取工作台工作区根。重复打开复用同一个会话，绑定已存在且会话/工作区/项目锚点一致时不递增 revision。
+- Work 主控创建 Ticket 时，由服务按调用方会话自动写入 `{kind:'work', id, title}` 关联；Work 有可访问项目关联时，Ticket 的 `projectId` 必须是关联项目之一，否则拒绝建单。无项目 Work 不因建单自动新增项目关联，主控必须先让用户显式选择项目。
+- Work 详情展示关联 Ticket 的 `status`、`stage`、`waitingOn` 与 `open`；它们是 SuperAgent 的只读投影，不驱动 Work 状态，也不得用 Ticket 成功代替 Work 完成门禁。Work 列表与首页显示「已交给主控」是绑定事实，不是 Work 状态。
+- 旧 Ticket 没有 `work` 链接时保持原状：不按标题、目标文本或同项目推断关联；只有显式 work 链接、直接 Ticket 来源或共享来源资产才建立投影。
+
 ## 3. Plan 与 Step
 
 - 一个 Work 可有多个版本化 Plan；Plan 保存目标快照、非目标、验收条件、状态、修订号及变更历史。未接受且没有执行历史的 Plan 可在 revision CAS 下原地修改；已接受/激活或已有执行历史的 Plan 修改必须创建后继版本并保留旧版。终态 Plan 不可改写。

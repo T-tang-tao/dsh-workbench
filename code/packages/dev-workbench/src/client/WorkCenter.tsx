@@ -3,12 +3,13 @@ import { Archive, ArrowLeft, ArrowRight, Clock3, ListTodo, MoreHorizontal, Plus,
 import type { Work, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
 import { workArchiveBlockers, workDeletable, workDeleteBlockers } from '../shared/work-lifecycle.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
+import type { AgentServices } from './agent.js'
 import { WorkPlanSection } from './WorkPlanSection.js'
 import { WorkRunSection } from './WorkRunSection.js'
 import { WorkArtifactSection } from './WorkArtifactSection.js'
 import { WorkUiDesignSection } from './WorkUiDesignSection.js'
 import { Badge, Card, Empty, Hint, Loading, formatTime, statusName, type Tone } from './ui.js'
-import { ticketStageLabel, ticketStatusLabel } from '../shared/task-labels.js'
+import { ticketStageLabel, ticketStatusLabel, ticketWaitingLabel } from '../shared/task-labels.js'
 
 const statusLabels: Record<WorkStatus, string> = {
   draft: '草稿',
@@ -112,7 +113,7 @@ function goalText(work: Work): string {
   return work.goal.trim() === work.title.trim() ? '' : work.goal
 }
 
-export function WorkCenter({ api, projects = [], initialWorkId, onInitialWorkOpened }: { api: WorkbenchRemote; projects?: readonly ProjectLabel[]; initialWorkId?: string; onInitialWorkOpened?: () => void }) {
+export function WorkCenter({ api, services, projects = [], initialWorkId, onInitialWorkOpened }: { api: WorkbenchRemote; services?: AgentServices; projects?: readonly ProjectLabel[]; initialWorkId?: string; onInitialWorkOpened?: () => void }) {
   const [works, setWorks] = useState<Work[]>([])
   const [loaded, setLoaded] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -396,6 +397,7 @@ export function WorkCenter({ api, projects = [], initialWorkId, onInitialWorkOpe
       {!detailLoading && !detailError && detail === null && <section className="twb-card"><Empty title="没有找到这个工作任务"><p>它可能已被移除，或当前账号无权查看。</p></Empty></section>}
       {detail && <WorkDetail
         api={api}
+        services={services}
         work={detail}
         projects={projects}
         onWorkUpdated={updated => {
@@ -487,7 +489,7 @@ export function WorkRow({ work, projects, busy, onOpen, onArchive, onRestore, on
   return <div className="twb-work-row-wrap" role="listitem">
     <button className="twb-work-row" onClick={onOpen} aria-label={`打开工作任务：${work.title}`}>
       <span className="twb-work-row-main">
-        <span className="twb-work-row-heading"><strong>{work.title}</strong><WorkStatusBadge status={work.status} />{work.priority !== 'normal' && <WorkPriorityBadge priority={work.priority} />}{archived && <ArchivedBadge />}</span>
+        <span className="twb-work-row-heading"><strong>{work.title}</strong><WorkStatusBadge status={work.status} />{work.mainControl && <Badge tone="blue">已交给主控</Badge>}{work.priority !== 'normal' && <WorkPriorityBadge priority={work.priority} />}{archived && <ArchivedBadge />}</span>
         {goal && <span className="twb-work-row-goal">{goal}</span>}
         <span className="twb-work-row-meta">
           <span>{projectText(work, projects)}</span>
@@ -510,7 +512,7 @@ export function WorkRow({ work, projects, busy, onOpen, onArchive, onRestore, on
   </div>
 }
 
-function WorkDetail({ api, work, projects, onTransition, onWorkUpdated }: { api: WorkbenchRemote; work: Work; projects: readonly ProjectLabel[]; onTransition: (to: WorkStatus, reason: string) => Promise<void>; onWorkUpdated: (work: Work) => void }) {
+function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated }: { api: WorkbenchRemote; services?: AgentServices; work: Work; projects: readonly ProjectLabel[]; onTransition: (to: WorkStatus, reason: string) => Promise<void>; onWorkUpdated: (work: Work) => void }) {
   const [target, setTarget] = useState<WorkStatus | ''>('')
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
@@ -518,6 +520,8 @@ function WorkDetail({ api, work, projects, onTransition, onWorkUpdated }: { api:
   const [ticketLinks, setTicketLinks] = useState<WorkTicketLink[]>([])
   const [ticketLinksLoading, setTicketLinksLoading] = useState(false)
   const [ticketLinksError, setTicketLinksError] = useState('')
+  const [controlBusy, setControlBusy] = useState(false)
+  const [controlError, setControlError] = useState('')
   const readOnly = !!work.archivedAt
   useEffect(() => {
     let current = true
@@ -534,6 +538,28 @@ function WorkDetail({ api, work, projects, onTransition, onWorkUpdated }: { api:
   }, [api, work.workId])
   const actions = transitionTargets[work.status]
   const goal = goalText(work)
+  const openControl = async (): Promise<void> => {
+    if (!services?.superagentWorkControl || controlBusy) return
+    setControlBusy(true)
+    setControlError('')
+    try {
+      await services.superagentWorkControl.open(work.workId)
+      const updated = await value(api.getWork(work.workId))
+      if (updated) onWorkUpdated(updated)
+    } catch (error) {
+      setControlError(errorText(error))
+    } finally {
+      setControlBusy(false)
+    }
+  }
+  const openTicket = async (link: WorkTicketLink): Promise<void> => {
+    if (!services?.superagentProject) { setControlError('任务单服务未加载，暂时无法打开任务单。'); return }
+    try {
+      await services.superagentProject.open(link.projectId, link.ticketId)
+    } catch (error) {
+      setControlError(errorText(error))
+    }
+  }
   const submitTransition = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!target || !reason.trim() || saving) return
@@ -556,7 +582,16 @@ function WorkDetail({ api, work, projects, onTransition, onWorkUpdated }: { api:
         <h2>{work.title}</h2>
         {goal && <p>{goal}</p>}
       </div>
+      <div className="twb-inline-actions">
+        <button
+          className="twb-primary"
+          disabled={readOnly || controlBusy || !services?.superagentWorkControl}
+          title={!services?.superagentWorkControl ? '智能任务模块未加载，暂时无法打开主控' : undefined}
+          onClick={() => { void openControl() }}
+        >{controlBusy ? '正在打开主控…' : work.mainControl ? '打开主控' : '交给主控'}</button>
+      </div>
     </div>
+    {controlError && <div className="twb-alert" role="alert"><strong>主控操作未完成</strong><span>{controlError}</span><button onClick={() => setControlError('')}>关闭</button></div>}
     {readOnly && <div className="twb-work-archived-note" role="status">
       <strong>已归档</strong>
       <span>默认列表不显示 · 归档人 {work.archivedBy || 'user'} · {formatTime(work.archivedAt)}{work.archiveReason ? ` · ${work.archiveReason}` : ''}。恢复后可继续操作。</span>
@@ -574,17 +609,26 @@ function WorkDetail({ api, work, projects, onTransition, onWorkUpdated }: { api:
       <div><dt>创建人</dt><dd>{work.createdBy}</dd></div>
       <div><dt>修订版本</dt><dd>{work.revision}</dd></div>
       <div><dt>来源</dt><dd>{originText(work)}</dd></div>
+      {work.mainControl && <div><dt>主控会话</dt><dd><code>{work.mainControl.sessionId}</code></dd></div>}
+      {work.mainControl && <div><dt>主控绑定</dt><dd>{formatTime(work.mainControl.boundAt)}</dd></div>}
     </dl></details>
-    {(ticketLinks.length > 0 || ticketLinksLoading || ticketLinksError) && <section className="twb-work-detail-description">
-      <h3>历史任务单关联</h3>
-      {ticketLinksLoading ? <p className="twb-muted">正在读取历史任务单关联…</p>
-        : ticketLinksError ? <p className="twb-tone-amber" role="status">历史任务单关联暂不可读取：{ticketLinksError}</p>
-        : <div className="twb-object-list">{ticketLinks.map(link => <div className="twb-object" key={link.ticketId}>
-          <div className="twb-object-heading"><strong>{link.title || link.ticketId}</strong><small>{link.projectId} · {link.ticketId}</small></div>
-          <div className="twb-flags"><Badge tone="blue">{ticketStatusLabel(link.status)}</Badge><Badge tone="gray">{ticketStageLabel(link.stage)}</Badge></div>
-          <p className="twb-muted">任务单修订 {link.ticketRevision} · {link.matchKind === 'ticket_source' ? '由任务单发起' : link.matchKind === 'work_link' ? '任务单关联到本工作任务' : '共享来源资产匹配'} · 最近更新 {formatTime(link.updatedAt)}</p>
-        </div>)}</div>}
-    </section>}
+    <section className="twb-work-detail-description">
+      <h3>关联任务单</h3>
+      {ticketLinksLoading ? <p className="twb-muted">正在读取任务单关联…</p>
+        : ticketLinksError ? <p className="twb-tone-amber" role="status">任务单关联暂不可读取：{ticketLinksError}</p>
+        : ticketLinks.length
+          ? <div className="twb-object-list">{ticketLinks.map(link => <div className="twb-object" key={link.ticketId}>
+            <div className="twb-object-heading"><strong>{link.title || link.ticketId}</strong><small>{link.projectId} · {link.ticketId}</small></div>
+            <div className="twb-flags">
+              <Badge tone="blue">{ticketStatusLabel(link.status)}</Badge>
+              <Badge tone="gray">{ticketStageLabel(link.stage)}</Badge>
+              {link.waitingOn && <Badge tone="amber">{ticketWaitingLabel(link.waitingOn)}</Badge>}
+            </div>
+            <p className="twb-muted">任务单修订 {link.ticketRevision} · {link.matchKind === 'ticket_source' ? '由任务单发起' : link.matchKind === 'work_link' ? '任务单关联到本工作任务' : '共享来源资产匹配'} · 最近更新 {formatTime(link.updatedAt)}</p>
+            <button onClick={() => { void openTicket(link) }} disabled={!services?.superagentProject}>打开任务单</button>
+          </div>)}</div>
+          : <p className="twb-muted">尚未关联任务单。从主控建单后会自动关联。</p>}
+    </section>
     {!!work.labels.length && <div className="twb-work-detail-labels"><strong>标签</strong>{work.labels.map(label => <Badge key={label} tone="gray">{label}</Badge>)}</div>}
     <WorkPlanSection api={api} work={work} readOnly={readOnly} onWorkUpdated={onWorkUpdated} />
     <WorkRunSection api={api} work={work} readOnly={readOnly} />

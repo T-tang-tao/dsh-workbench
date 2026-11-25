@@ -87,6 +87,35 @@ describe('legacy Ticket read-only projection', () => {
     })
   })
 
+  it('matches an explicit work link on a Work with no Project link', () => {
+    const noProjectWork = workSchema.parse({
+      ...work,
+      origin: { kind: 'work-home', entry: 'home' },
+      projectLinks: [],
+    })
+    const linked = ticket({ projectId: 'project-any', links: [{ kind: 'work', id: noProjectWork.workId, title: '继续处理需求' }] })
+    expect(projectLegacyTicketLinks(noProjectWork, [linked])[0]).toMatchObject({
+      ticketId: 'ticket-001',
+      projectId: 'project-any',
+      matchKind: 'work_link',
+      readOnly: true,
+    })
+  })
+
+  it('carries waitingOn and open when the snapshot reports them', () => {
+    const linked = ticket({
+      status: 'REVIEW',
+      waitingOn: 'review',
+      open: true,
+      links: [{ kind: 'work', id: work.workId, title: '继续处理需求' }],
+    })
+    expect(projectLegacyTicketLinks(work, [linked])[0]).toMatchObject({
+      status: 'REVIEW',
+      waitingOn: 'review',
+      open: true,
+    })
+  })
+
   it('does not infer a Ticket from Project membership alone', () => {
     const unrelated = ticket({ origin: { kind: 'defect', id: 'BUG-9' } })
     expect(projectLegacyTicketLinks(work, [unrelated])).toEqual([])
