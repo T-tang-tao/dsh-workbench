@@ -48,7 +48,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
 
   useEffect(() => { void store.connect(); return () => store.dispose() }, [store])
 
-  // 项目空间「打开项目看板」等入口通过 store 一次性交接项目/需求；消费后直接进入画布并打开详情。
+  // 工作空间的项目分区「打开项目看板」等入口通过 store 一次性交接项目/需求；消费后直接进入画布并打开详情。
   useEffect(() => {
     const target = workbench.consumeAgentCenterTarget()
     if (!target) return
@@ -233,7 +233,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
       <section className="twb-card">
         <div className="twb-section-head"><div><h2><Bot size={18} />Agent Center 运行总览</h2></div></div>
         <div className="twb-alert" role="status">
-          <span>SuperAgent 服务未加载，运行总览无法读取任何项目状态；工作、项目空间与其它 Agent 中心页面不受影响。</span>
+          <span>SuperAgent 服务未加载，运行总览无法读取任何项目状态；工作空间与其它 Agent 中心页面不受影响。</span>
           <button type="button" onClick={() => { void services?.openSuperagent?.() }}><Bot size={14} />打开 SuperAgent 看板</button>
         </div>
         <p className="twb-muted">服务恢复后刷新页面即可；本页不会显示 0 或演示数据。</p>
@@ -289,7 +289,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
       </div>
       <div className="twb-ac-head-actions">
         {view === 'overview' && <>
-          <button type="button" disabled={!workbenchProjectId} title={workbenchProjectId ? undefined : '当前没有工作面项目；先进入项目空间选择项目。'} onClick={() => openOrchestrator(workbenchProjectId)}><Bot size={14} />打开主控会话</button>
+          <button type="button" disabled={!workbenchProjectId} title={workbenchProjectId ? undefined : '当前没有工作面项目；先进入工作空间选择项目。'} onClick={() => openOrchestrator(workbenchProjectId)}><Bot size={14} />打开主控会话</button>
           <button type="button" disabled={snapshot.overviewLoading} aria-busy={snapshot.overviewLoading || undefined} onClick={() => { void store.loadOverview() }}><RefreshCw size={14} className={snapshot.overviewLoading ? 'twb-spin' : ''} />{snapshot.overviewLoading ? '正在刷新…' : '刷新'}</button>
         </>}
         {view === 'canvas' && <>
@@ -299,7 +299,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
             <summary className="twb-ac-menu-trigger"><FolderKanban size={14} />Agent 目录</summary>
             <div className="twb-ac-menu-pop">
               <button type="button" onClick={openPolicy}>Agent 团队 · 团队与规则</button>
-              <button type="button" onClick={() => navigate('capabilities')}>能力与工具</button>
+              <button type="button" onClick={() => navigate('capabilities')}>扩展</button>
               <button type="button" onClick={() => navigate('records')}>执行记录</button>
             </div>
           </details>

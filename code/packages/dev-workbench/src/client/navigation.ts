@@ -1,13 +1,32 @@
 import { AlertTriangle, Bot, Boxes, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, FolderKanban, FolderOpen, GitCompareArrows, LayoutDashboard, LayoutGrid, ListChecks, ListTodo, MessageSquarePlus, Route, ScanSearch, Settings2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
-/** 四个业务一级入口；专业能力归入项目空间，SuperAgent 主控由宿主侧栏独立注册。 */
-export type DomainId = 'work' | 'projects' | 'agents' | 'settings'
-export type ProjectGroupId = 'overview' | 'requirements' | 'development' | 'testing' | 'defects' | 'delivery'
+/** 三个业务一级入口；Work 与 Project 合成「工作空间」的两个作用域，SuperAgent 主控由宿主侧栏独立注册。 */
+export type DomainId = 'workspace' | 'agents' | 'settings'
+export type SectionGroupId = 'mine' | 'overview' | 'requirements' | 'development' | 'testing' | 'defects' | 'delivery'
 export type SectionId = 'home' | 'cockpit' | 'work-center' | 'projects' | 'project-work' | 'project-works' | 'overview' | 'assets' | 'docs' | 'requirements' | 'feedback' | 'files' | 'analysis' | 'cases' | 'automation' | 'execution' | 'defects' | 'proposals' | 'tasks' | 'ui-design-assets' | 'changes' | 'capabilities' | 'agent-center' | 'policy' | 'records' | 'config'
 
-export interface SectionDefinition { id: SectionId; label: string; description: string; hidden?: boolean; group?: ProjectGroupId }
-export interface DomainDefinition { id: DomainId; key: string; label: string; description: string; icon: LucideIcon; sections: readonly SectionDefinition[]; sidebar: boolean }
+export interface SectionDefinition { id: SectionId; label: string; description: string; hidden?: boolean; group?: SectionGroupId }
+export interface SectionGroupDefinition { id: SectionGroupId; label: string }
+export interface DomainDefinition { id: DomainId; key: string; label: string; description: string; icon: LucideIcon; sections: readonly SectionDefinition[]; groups?: readonly SectionGroupDefinition[]; sidebar: boolean }
+
+/** 工作空间的分区：第一段是工作区级的「我的工作」，其余是项目作用域的专业分区。 */
+export const workspaceGroups: readonly SectionGroupDefinition[] = [
+  { id: 'mine', label: '我的工作' },
+  { id: 'overview', label: '概览' },
+  { id: 'requirements', label: '需求' },
+  { id: 'development', label: '方案与开发' },
+  { id: 'testing', label: '测试' },
+  { id: 'defects', label: '缺陷' },
+  { id: 'delivery', label: '交付' },
+]
+
+/** 我的工作：工作区级页面，不绑定项目。 */
+const mineSections: readonly SectionDefinition[] = [
+  { id: 'home', label: '首页', description: '发起和跟踪工作。', group: 'mine' },
+  { id: 'work-center', label: '任务', description: '查看和创建工作任务。', group: 'mine' },
+  { id: 'cockpit', label: '待我决定', description: '汇总各项目等你处理的事项与正在跑的任务。', group: 'mine' },
+]
 
 const projectSections: readonly SectionDefinition[] = [
   { id: 'projects', label: '项目总览', description: '跨项目查看项目状态与待处理事项。', group: 'overview' },
@@ -29,26 +48,20 @@ const projectSections: readonly SectionDefinition[] = [
   { id: 'defects', label: '缺陷', description: '跟踪缺陷和回归范围。', group: 'defects' },
   { id: 'changes', label: '代码变更与评审', description: '审阅代码变更和交付计划。', group: 'delivery' },
 ]
-export const projectGroups: readonly { id: ProjectGroupId; label: string }[] = [
-  { id: 'overview', label: '概览' }, { id: 'requirements', label: '需求' }, { id: 'development', label: '方案与开发' },
-  { id: 'testing', label: '测试' }, { id: 'defects', label: '缺陷' }, { id: 'delivery', label: '交付' },
-]
+
+const workspaceSections: readonly SectionDefinition[] = [...mineSections, ...projectSections]
 
 const domainList: readonly DomainDefinition[] = [
   {
-    id: 'work',
-    key: 'dev-workbench-work',
-    label: '工作',
-    description: '从目标开始，跟踪任务、待我决定事项与各项目看板。',
-    icon: ListTodo,
-    sections: [
-      { id: 'home', label: '首页', description: '发起和跟踪工作。' },
-      { id: 'work-center', label: '任务', description: '查看和创建工作任务。' },
-      { id: 'cockpit', label: '待我决定', description: '汇总各项目等你处理的事项与正在跑的任务。' },
-    ],
+    id: 'workspace',
+    key: 'dev-workbench-workspace',
+    label: '工作空间',
+    description: '从目标开始，发起和跟踪工作，并进入当前项目的专业资产。',
+    icon: FolderKanban,
+    sections: workspaceSections,
+    groups: workspaceGroups,
     sidebar: true,
   },
-  { id: 'projects', key: 'dev-workbench-project-space', label: '项目空间', description: '进入项目背景、专业资产和关联工作。', icon: FolderKanban, sections: projectSections, sidebar: true },
   {
     id: 'agents',
     key: 'dev-workbench-agent-center',
@@ -58,7 +71,7 @@ const domainList: readonly DomainDefinition[] = [
     sections: [
       { id: 'agent-center', label: '运行总览', description: '查看工作区所有项目的运行状态、需求编队与待处理异常。' },
       { id: 'policy', label: 'Agent 团队', description: '查看工作区团队画布、协作关系与团队规则。' },
-      { id: 'capabilities', label: '能力与工具', description: '查看 Agent 可用的工具、测试引擎与能力来源。' },
+      { id: 'capabilities', label: '扩展', description: '查看 Skills、插件、工具及其 used-by。' },
       { id: 'records', label: '执行记录', description: '查看工作台 Agent 执行记录。' },
     ],
     sidebar: true,
@@ -69,11 +82,12 @@ export const domains: readonly DomainDefinition[] = domainList
 export const sidebarDomains: readonly DomainDefinition[] = domains.filter(domain => domain.sidebar)
 export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, cockpit: AlertTriangle, 'work-center': ListTodo, projects: FolderKanban, 'project-work': ListTodo, 'project-works': ListTodo, overview: Route, assets: Boxes, docs: FileText, requirements: ClipboardList, feedback: MessageSquarePlus, files: FolderOpen, analysis: ScanSearch, cases: FileCheck2, automation: ListChecks, execution: CircleGauge, defects: Bug, proposals: ClipboardList, tasks: ListChecks, changes: GitCompareArrows, capabilities: Bot, 'agent-center': LayoutGrid, policy: Settings2, records: Bot, config: Settings2 }
 
-/** 旧域名继续可解析；新代码只应使用四个当前域。 */
+/** 旧域名继续可解析；新代码只应使用三个当前域。Work 与 Project 的旧域都落到「工作空间」。 */
 const domainAliases: Record<string, DomainId> = {
-  home: 'work', works: 'work', cockpit: 'work', 'work-center': 'work',
+  work: 'workspace', works: 'workspace', home: 'workspace', cockpit: 'workspace', 'work-center': 'workspace',
+  projects: 'workspace', 'project-space': 'workspace',
+  requirements: 'workspace', plan: 'workspace', testing: 'workspace', delivery: 'workspace',
   runs: 'agents',
-  requirements: 'projects', plan: 'projects', testing: 'projects', delivery: 'projects',
   config: 'settings',
 }
 /** 旧 section 值继续可解析；`work` 已改名为 `project-work`，其余是已移除页签的兼容别名。 */
@@ -112,29 +126,34 @@ export function isWorkspaceWide(section: string): boolean {
 }
 export function needsProject(section: string): boolean { return !isWorkspaceWide(section) }
 /** 分区页签的目标页：取该分区第一个可见页，档案页（hidden）不占页签位次。 */
-export function firstGroupSection(group: ProjectGroupId): SectionId | undefined {
-  return domainDefinition('projects').sections.find(item => item.group === group && !item.hidden)?.id
+export function firstGroupSection(group: SectionGroupId): SectionId | undefined {
+  for (const domain of domains) {
+    const found = domain.sections.find(item => item.group === group && !item.hidden)
+    if (found) return found.id
+  }
+  return undefined
 }
 export function firstSection(domain: string): SectionId {
   return domainDefinition(domain).sections[0].id
 }
 export interface LegacyPanel { key: string; domain: DomainId; section: SectionId; openEnvironment?: boolean }
 export const legacyPanels: readonly LegacyPanel[] = [
-  { key: 'dev-workbench', domain: 'work', section: 'home' },
-  { key: 'dev-workbench-cockpit', domain: 'work', section: 'cockpit' },
-  { key: 'dev-workbench-home', domain: 'work', section: 'home' },
-  { key: 'dev-workbench-works', domain: 'work', section: 'work-center' },
-  { key: 'dev-workbench-work-center', domain: 'work', section: 'work-center' },
-  { key: 'dev-workbench-project-space', domain: 'projects', section: 'projects' },
-  { key: 'dev-workbench-project', domain: 'projects', section: 'files' },
-  { key: 'dev-workbench-dev', domain: 'projects', section: 'proposals' },
-  { key: 'dev-workbench-cases', domain: 'projects', section: 'cases' },
-  { key: 'dev-workbench-automation', domain: 'projects', section: 'automation' },
-  { key: 'dev-workbench-execution', domain: 'projects', section: 'execution' },
-  { key: 'dev-workbench-reports', domain: 'projects', section: 'execution' },
-  { key: 'dev-workbench-defects', domain: 'projects', section: 'defects' },
-  { key: 'dev-workbench-changes', domain: 'projects', section: 'changes' },
-  { key: 'dev-workbench-environments', domain: 'projects', section: 'analysis', openEnvironment: true },
+  { key: 'dev-workbench', domain: 'workspace', section: 'home' },
+  { key: 'dev-workbench-cockpit', domain: 'workspace', section: 'cockpit' },
+  { key: 'dev-workbench-home', domain: 'workspace', section: 'home' },
+  { key: 'dev-workbench-works', domain: 'workspace', section: 'work-center' },
+  { key: 'dev-workbench-work-center', domain: 'workspace', section: 'work-center' },
+  { key: 'dev-workbench-work', domain: 'workspace', section: 'home' },
+  { key: 'dev-workbench-project-space', domain: 'workspace', section: 'projects' },
+  { key: 'dev-workbench-project', domain: 'workspace', section: 'files' },
+  { key: 'dev-workbench-dev', domain: 'workspace', section: 'proposals' },
+  { key: 'dev-workbench-cases', domain: 'workspace', section: 'cases' },
+  { key: 'dev-workbench-automation', domain: 'workspace', section: 'automation' },
+  { key: 'dev-workbench-execution', domain: 'workspace', section: 'execution' },
+  { key: 'dev-workbench-reports', domain: 'workspace', section: 'execution' },
+  { key: 'dev-workbench-defects', domain: 'workspace', section: 'defects' },
+  { key: 'dev-workbench-changes', domain: 'workspace', section: 'changes' },
+  { key: 'dev-workbench-environments', domain: 'workspace', section: 'analysis', openEnvironment: true },
   { key: 'dev-workbench-run-center', domain: 'agents', section: 'records' },
   { key: 'dev-workbench-agents', domain: 'agents', section: 'records' },
   { key: 'dev-workbench-config', domain: 'settings', section: 'config' },

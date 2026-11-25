@@ -4,7 +4,7 @@ import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { AgentContext, AgentServices } from './agent.js'
 import type { WorkbenchStore } from './store.js'
 import { FirstRunSetup, firstRunSetupSeen, type WorkbenchConfig } from './modules/ConnectionSettings.js'
-import { domainDefinition, firstGroupSection, needsEnvironment, needsProject, projectGroups, resolveSectionId, sectionDefinition, type DomainId, type ProjectGroupId, type SectionId } from './navigation.js'
+import { domainDefinition, firstGroupSection, needsEnvironment, needsProject, resolveSectionId, sectionDefinition, type DomainId, type SectionGroupId, type SectionId } from './navigation.js'
 import { ProjectModal, Projects } from './Projects.js'
 import { AgentTask } from './modules/AgentTask.js'
 import { AgentRecords } from './modules/AgentRecords.js'
@@ -24,7 +24,7 @@ import { ProjectConfig } from './modules/ProjectConfig.js'
 import { ProjectFiles } from './modules/ProjectFiles.js'
 import { ProjectLifecycle } from './modules/ProjectLifecycle.js'
 import { Home } from './modules/Home.js'
-import { CapabilityCenter } from './modules/CapabilityCenter.js'
+import { Extensions } from './modules/Extensions.js'
 import { TeamPolicy } from './modules/TeamPolicy.js'
 import { AgentCenterHome } from './modules/agentCenter/AgentCenterHome.js'
 import { ProjectWork } from './modules/ProjectWork.js'
@@ -71,7 +71,7 @@ const sections: Record<Exclude<SectionId, 'config'>, (props: ModuleProps) => Rea
   tasks: props => <DevTasks {...props} />,
   'ui-design-assets': props => <UiDesignAssets {...props} />,
   changes: props => <Changes {...props} />,
-  capabilities: props => <CapabilityCenter {...props} />,
+  capabilities: props => <Extensions {...props} />,
   policy: props => <TeamPolicy {...props} />,
   records: props => <AgentRecords {...props} />,
 }
@@ -84,9 +84,11 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const activeDomain = domainDefinition(domain)
   const [pinned, setPinned] = useState<SectionId | undefined>(section ? resolveSectionId(section) : undefined)
   const activeSection = pinned ?? resolveSectionId(state.sections[activeDomain.id])
-  const isProjectSpace = activeDomain.id === 'projects'
-  const activeGroup: ProjectGroupId | undefined = isProjectSpace ? (sectionDefinition(activeSection).group || 'overview') : undefined
-  const groupSections = isProjectSpace && activeGroup ? activeDomain.sections.filter(item => item.group === activeGroup && !item.hidden) : []
+  // 工作空间这类带分组的域先按分区导航，分区内再列页面；其他域直接列页面。
+  const groups = activeDomain.groups
+  const grouped = !!groups?.length
+  const activeGroup: SectionGroupId | undefined = grouped ? (sectionDefinition(activeSection).group ?? groups![0].id) : undefined
+  const groupSections = activeGroup ? activeDomain.sections.filter(item => item.group === activeGroup && !item.hidden) : []
   const definition = sectionDefinition(activeSection)
   const Icon = activeDomain.icon
   const [agent, setAgent] = useState<AgentContext>()
@@ -129,7 +131,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const connected = !!state.workspace?.configured
   // 首次打开且工作区尚未配置时直接弹窗索取路径，不让用户先去空状态页找入口。
   const showFirstRun = !!state.workspace && !state.workspace.configured && !firstRunDone
-  // 项目选择器跟随子页：项目空间、Agent 团队与项目专业页需要项目上下文；工作首页、看板、执行记录不需要。
+  // 项目选择器跟随子页：工作空间的项目分区、Agent 团队与项目专业页需要项目上下文；我的工作、执行记录不需要。
   const showProject = needsProject(activeSection)
   // 项目专业页才用“当前还没有项目”替代整页；`policy` 已是工作区级团队画布，项目选择器只出现在规则视图内。
   const requiresProject = needsProject(activeSection)
@@ -147,8 +149,8 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     }, 5000)
     return () => window.clearInterval(timer)
   }, [store, connected, projectId, assetsProjectId, pollsAssets])
-  // 页签行只列可直达的入口：项目空间列分区，其他域列页面；单页域不渲染空页签行。
-  const domainTabs = activeDomain.sections.filter(item => !item.hidden && (!isProjectSpace || !item.group))
+  // 页签行只列可直达的入口：带分组的域列分区，其他域列页面；单页域不渲染空页签行。
+  const domainTabs = grouped ? [] : activeDomain.sections.filter(item => !item.hidden)
   const archive = !!activeDomain.sections.find(item => item.id === activeSection)?.hidden
   // 停在档案页时页签仍高亮它所属的分区，否则整条页签会看起来没有选中项；旧域名深链没有页签时退回当前页。
   const activeTab = domainTabs.some(item => item.id === activeSection) ? activeSection : (domainTabs[0]?.id ?? activeSection)
@@ -161,19 +163,19 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const panelKey = workspaceOnlyPanel ? `${activeSection}:${state.workspace?.workspaceRoot}` : `${activeSection}:${state.workspace?.workspaceRoot}:${state.filters.projectId}:${state.contextGeneration}`
   // FB-20261031-044：页头刷新的加载态不能只靠 disabled——要有 aria-busy 与文案变化，读屏才能知道正在刷新。
   const refreshing = state.loading.includes('refresh') || state.loading.includes('workspace') || state.loading.includes('project-mutation')
-  // 一级页签：项目空间列分区，其他域列页面；单页域没有页签，标题已经说明当前位置。
-  const primaryTabs: readonly { id: string; label: string }[] = isProjectSpace
-    ? projectGroups.map(group => ({ id: group.id, label: group.label }))
+  // 一级页签：带分组的域列分区，其他域列页面；单页域没有页签，标题已经说明当前位置。
+  const primaryTabs: readonly { id: string; label: string }[] = groups && grouped
+    ? groups.map(group => ({ id: group.id, label: group.label }))
     : domainTabs.map(item => ({ id: item.id, label: item.label }))
-  const activePrimary = isProjectSpace ? (activeGroup || 'overview') : activeTab
+  const activePrimary = grouped ? (activeGroup as string) : activeTab
   const showNavRow = primaryTabs.length > 1
-  const sectionTabs = isProjectSpace ? groupSections : []
-  const showSectionTabs = isProjectSpace && sectionTabs.length > 1
+  const sectionTabs = grouped ? groupSections : []
+  const showSectionTabs = sectionTabs.length > 1
   const selectPrimary = (id: string): void => {
-    if (isProjectSpace) {
+    if (grouped) {
       // 分区页签落到该分区第一个可见页；重复点击当前分区回到分区首页。
       if (id === activePrimary) { pageScroll.current?.scrollTo({ top: 0 }); return }
-      const first = firstGroupSection(id as ProjectGroupId)
+      const first = firstGroupSection(id as SectionGroupId)
       if (first) store.setSection(first)
       return
     }
@@ -206,13 +208,13 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     </header>
     {showNavRow && <nav className="twb-primary-nav" aria-label="页面导航">
       <div className="twb-nav-scroll">
-        <div className="twb-nav-tabs" role="tablist" aria-label={isProjectSpace ? '项目分区' : `${activeDomain.label}页面`}>
+        <div className="twb-nav-tabs" role="tablist" aria-label={grouped ? '工作空间分区' : `${activeDomain.label}页面`}>
           {primaryTabs.map(item => <button key={item.id} type="button" role="tab" data-twb-primary-tab={item.id} tabIndex={activePrimary === item.id ? 0 : -1} aria-selected={activePrimary === item.id} aria-current={activePrimary === item.id ? 'page' : undefined} onKeyDown={onPrimaryTabKey} onClick={() => selectPrimary(item.id)}>{item.label}</button>)}
         </div>
       </div>
     </nav>}
     {showSectionBar && <div className="twb-section-bar">
-      {showSectionTabs && <div className="twb-section-tabs" role="tablist" aria-label="当前项目分区页面">
+      {showSectionTabs && <div className="twb-section-tabs" role="tablist" aria-label="当前分区页面">
         {sectionTabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={activeSection === item.id} onClick={() => store.setSection(item.id)}>{item.label}</button>)}
       </div>}
       {archive && <div className="twb-section-title"><span className="twb-section-label">{definition.label}</span><Hint text={definition.description} /></div>}
@@ -221,7 +223,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
         {needsEnvironment(activeSection) && <label className="twb-environment-select"><span>当前环境</span><select aria-label="当前测试环境" value={state.filters.env} disabled={!state.project || state.loading.includes('start')} onChange={event => store.updateFilters({ env: event.target.value })}>
           {!state.project?.environments.length && <option value="">未配置环境</option>}{state.project?.environments.map(env => <option key={env.id} value={env.id}>{env.id}</option>)}
         </select></label>}
-        {isProjectSpace && activeGroup === 'testing' && <button className="twb-nav-end" disabled={!state.project} onClick={() => setEnvironmentOpen(true)}><Settings2 size={15} />环境管理</button>}
+        {grouped && activeGroup === 'testing' && <button className="twb-nav-end" disabled={!state.project} onClick={() => setEnvironmentOpen(true)}><Settings2 size={15} />环境管理</button>}
       </div>}
     </div>}
     {state.error && <div className="twb-alert" role="alert"><strong>操作未完成</strong><span>{state.error}</span><button aria-label="关闭错误" onClick={() => store.clearError()}><X size={14} /></button></div>}

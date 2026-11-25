@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { buildAgentExtensions } from './extensions.ts'
 import { join, resolve } from 'node:path'
 import type {
   AcceptanceItem, AgentView, ApprovalView, CapabilityView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView, MigrationCheckView,
@@ -315,10 +316,12 @@ export class SuperagentService {
 
   /** 轻量团队快照：不触碰工作台项目目录与资产，Agent 团队页首屏只等这一份数据。 */
   team(): SuperagentTeamView {
+    const agents = this.agents()
     return {
-      agents: this.agents(),
+      agents,
       capabilities: this.capabilities(),
       maxConcurrentWorkers: this.config.maxConcurrentWorkers,
+      extensions: buildAgentExtensions(agents),
     }
   }
 

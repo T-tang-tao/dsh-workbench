@@ -77,7 +77,7 @@ export function Overview({ views, health, loading, error, query, onQuery, filter
           title="工作区还没有项目"
           detail="新建或接入项目后，这里会汇总每个项目的运行状态、当前工作项与待处理异常。"
           action={<>
-            {onOpenProjects && <button type="button" className="twb-primary" onClick={onOpenProjects}><FolderKanban size={14} />去项目空间</button>}
+            {onOpenProjects && <button type="button" className="twb-primary" onClick={onOpenProjects}><FolderKanban size={14} />去工作空间</button>}
             {onOpenConfig && <button type="button" onClick={onOpenConfig}><Settings2 size={14} />项目配置</button>}
           </>}
         />}
