@@ -130,4 +130,17 @@ describe('需求版本记录', () => {
     expect(source).toContain('requirementVersionActivate(')
     expect(source).not.toContain('onAgent')
   })
+
+  it('模块产品文档未进入基线时禁用「评审并启用」并给出文档入口', () => {
+    const html = render({
+      onApprove: async () => {},
+      onApproveAndActivate: async () => {},
+      onOpenDocs: () => {},
+      docGate: { blocked: true, warning: false, reason: '该模块产品文档尚未进入基线（active），完成评审并发布后再启用需求。' },
+    })
+    expect(html).toContain('先完成模块产品文档')
+    expect(html).toContain('尚未进入基线（active）')
+    expect(html).toContain('打开产品文档')
+    expect(html).toMatch(/<button[^>]*disabled[^>]*title="该模块产品文档尚未进入基线（active），完成评审并发布后再启用需求。"[^>]*>评审并启用/)
+  })
 })

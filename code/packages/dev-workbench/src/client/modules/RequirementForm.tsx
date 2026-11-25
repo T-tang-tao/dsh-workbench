@@ -44,6 +44,16 @@ export function requirementDocGate(moduleId: string, docs?: ProductDocsView): Re
   return { blocked: false, warning: false, reason: '', doc }
 }
 
+/** 启用需求比新建草稿更严格：模块文档必须已经进入基线（active）。 */
+export function requirementActivationDocGate(moduleId: string, docs?: ProductDocsView): RequirementDocGate {
+  const base = requirementDocGate(moduleId, docs)
+  if (base.blocked) return base
+  if (!base.doc) return { blocked: true, warning: false, reason: '模块产品文档状态待确认，先确认基线文档再启用需求。' }
+  if (base.doc.status !== 'active') return { blocked: true, warning: false, reason: '该模块产品文档尚未进入基线（active），完成评审并发布后再启用需求。', doc: base.doc }
+  if (base.warning) return { ...base, blocked: false, warning: true }
+  return { ...base, blocked: false, warning: false }
+}
+
 export function RequirementForm({ state, onAgent, onClose, initial }: Pick<ModuleProps, 'state' | 'onAgent'> & { onClose: () => void; initial: RequirementFormInitial }) {
   // 目标模块只列 requirements.yaml 声明过的模块（含已声明但零需求的模块）。
   const declarations: readonly ModuleRow[] = governanceModules(state.assets?.modules || [])

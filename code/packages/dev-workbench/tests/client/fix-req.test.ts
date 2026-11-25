@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { buildAgentPrompt } from '../../src/client/agent.js'
 import type { AgentContext } from '../../src/client/agent.js'
 import { documentDisplayTitle } from '../../src/client/modules/ProductDocs.js'
-import { RequirementForm, requirementDocGate } from '../../src/client/modules/RequirementForm.js'
+import { RequirementForm, requirementActivationDocGate, requirementDocGate } from '../../src/client/modules/RequirementForm.js'
 import { Feedback } from '../../src/client/modules/Feedback.js'
 import { Requirements } from '../../src/client/modules/Requirements.js'
 import type { ModuleProps } from '../../src/client/ui.js'
@@ -138,6 +138,12 @@ describe('需求录入表单（模块可选）', () => {
     expect(requirementDocGate('auth', docs('draft')).warning).toBe(true)
     expect(requirementDocGate('auth', docs('ok')).blocked).toBe(false)
     expect(requirementDocGate('auth', docs('ok')).warning).toBe(false)
+  })
+  it('启用门槛额外要求模块文档已进入基线', () => {
+    expect(requirementActivationDocGate('auth', docs('missing')).blocked).toBe(true)
+    expect(requirementActivationDocGate('auth', docs('draft')).blocked).toBe(true)
+    expect(requirementActivationDocGate('auth', docs('invalid')).blocked).toBe(true)
+    expect(requirementActivationDocGate('auth', docs('ok')).blocked).toBe(false)
   })
 })
 
