@@ -54,7 +54,7 @@ export function CapabilityCatalogView({ state, filter, onFilter, onReload, onOpe
       <div className="twb-section-head"><div><h2><Bot size={18} />能力与工具<Hint text={HINT} /></h2></div></div>
       <div className="twb-alert" role="status">
         <AlertTriangle size={15} />
-        <span>SuperAgent 服务未加载，能力与工具暂时不可用；工作、项目空间不受影响。</span>
+        <span>SuperAgent 服务未加载，能力与工具暂时不可用；工作空间不受影响。</span>
         <button onClick={onOpenBoard}><Bot size={14} />打开 SuperAgent 看板</button>
       </div>
     </section>

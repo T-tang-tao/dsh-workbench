@@ -65,8 +65,8 @@ describe('fixed page frame contract', () => {
     expect(workbench).toContain('twb-section-bar')
     expect(workbench).not.toContain('twb-content-nav')
     expect(workbench).toContain('data-twb-primary-tab')
-    expect(workbench).toContain('项目分区')
-    expect(workbench).toContain('当前项目分区页面')
+    expect(workbench).toContain('工作空间分区')
+    expect(workbench).toContain('当前分区页面')
   })
 
   it('keeps the requirement row to a visible primary action plus an overflow menu', () => {

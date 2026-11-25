@@ -142,3 +142,4 @@ status: active
 | 2026-11-24 | 开发包自动同步：`pnpm dev:sync` 完成 verify/pack/check/停旧/安装/重启/校验；`pnpm hooks:install` 在 dev 更新后后台触发；CI 增加 PR 触发 |
 | 2026-11-25 | Agent Center 多项目编队控制台：工作域由四页签收敛为首页/任务/待我决定，Agent 中心新增默认页「运行总览」（总览/项目画布/运行中心三视图），项目画布以唯一项目主控卡 + 需求编队 Pod 呈现，完成与取消独立进历史，`fleet-board` 旧深链映射到 `agent-center`；P1 补活动 Pod 间真实依赖线与高亮，P2 补按状态/按阶段/依赖三布局、跨项目需求检索、Agent 目录菜单与项目空间“打开项目看板”交接 |
 | 2026-11-25 | Agent 团队加载性能：新增轻量 `team` Remote（不读工作台项目/资产）、`workspace()` 合并工作台读取、总览使用 summary board、项目画布只读一次完整 board、项目资产读取延后；test Profile 实测团队表 1005ms→112ms |
+| 2026-11-25 | 工作空间合并（REQ-031）：侧栏由工作/项目空间/Agent 中心/工作台配置四入口收敛为工作空间/Agent 中心/工作台配置三入口；工作空间一级导航为七个分区（我的工作 + 概览/需求/方案与开发/测试/缺陷/交付），默认落到我的工作 · 首页；我的工作为工作区级、不显示项目选择器；`dev-workbench-work`、`dev-workbench-project-space` 等旧 key 仍可达；Work/Project 数据模型、权限与 ProjectLink 不变 |
