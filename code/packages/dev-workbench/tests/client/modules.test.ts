@@ -9,7 +9,7 @@ import { Requirements } from '../../src/client/modules/Requirements.js'
 import { Proposals } from '../../src/client/modules/Proposals.js'
 import { DevTasks } from '../../src/client/modules/DevTasks.js'
 import { Cases } from '../../src/client/modules/Cases.js'
-import { acceptanceSummary } from '../../src/client/modules/ExternalIntakeDialog.js'
+import { acceptanceRiskNote, acceptanceSummary } from '../../src/client/modules/ExternalIntakeDialog.js'
 import { Defects } from '../../src/client/modules/Defects.js'
 import { Artifacts } from '../../src/client/modules/Artifacts.js'
 import { ExecutionScope } from '../../src/client/modules/ExecutionItems.js'
@@ -403,6 +403,8 @@ describe('test engineer module content', () => {
     expect(summary.missingDocs).toEqual(['认证'])
     expect(summary.noActiveRequirements).toEqual(['计费'])
     expect(summary.noCases).toEqual(['认证', '计费'])
+    expect(acceptanceRiskNote(summary, '先赶发布窗口')).toContain('缺文档 认证')
+    expect(acceptanceRiskNote(summary, '先赶发布窗口')).toContain('确认原因：先赶发布窗口')
     expect(acceptanceSummary(undefined, docs as never, [], []).unknown).toBe(true)
   })
   it('keeps functional preconditions, steps and expectations readable in the case body', async () => {
