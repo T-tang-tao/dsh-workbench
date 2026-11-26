@@ -33,7 +33,7 @@ flowchart TB
         S3[("dev_workbench_superagent")]
         WS[["项目工作区文件<br/>requirements.yaml · 产品文档 · 用例 · reports/"]]
     end
-    AG["DSH 原生 Agent 会话<br/>7 个 Preset + Skills"]
+    AG["DSH 原生 Agent 会话<br/>8 个 Preset + Skills"]
 
     C1 --> H1
     C2 --> H2
@@ -217,7 +217,7 @@ pnpm pack:plugin                     # 产物在仓库根 tmp/dev-workbench/arti
 | `src/superagent/` | SuperAgent：`client/` 看板与 Run Center、`host/` 调度/评估/治理/隔离、`shared/` 契约 |
 | `src/shared/` | Host 与客户端共享的 API、错误、ports 与 InternalRegistry |
 | `runtime/` | Python runtime（CLI、collect/run、报告、audit） |
-| `cordis.patch.yml`、`skills/`、`templates/` | 7 个 Agent Preset、随包 Skills、新项目模板 |
+| `cordis.patch.yml`、`skills/`、`templates/` | 8 个 Agent Preset、随包 Skills、新项目模板 |
 
 ## 开发
 

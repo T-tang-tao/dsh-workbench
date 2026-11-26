@@ -7,7 +7,7 @@ status: draft
 ---
 
 # 智能任务编排
-模块 ID：`智能任务编排`（顶层模块，无子模块）。状态：SA-003 已启用为基线（active），SA-001、SA-002 与 SA-004 仍为 draft。需求台账见 [requirements.yaml](../requirements.yaml)，模块索引与文档分工见 [功能模块 README](../README.md)，工程规格见 [superagent.md](../../../../code/docs/modules/superagent.md)。
+模块 ID：`智能任务编排`（顶层模块，无子模块）。状态：SA-003 已启用为基线（active），SA-001、SA-002 与 SA-004 仍为 draft。需求台账见 [requirements.yaml](../requirements.yaml)，模块索引与文档分工见 [功能模块 README](../README.md)，工程规格见 [superagent.md](../../../../../../code/docs/modules/superagent.md)。
 本模块负责把 SuperAgent 的任务编排机制引入开发工作台：主控 Agent 理解目标，Ticket 管理任务，Assignment 管理分配，Session 管理执行，Eval 管理验收，Policy/Mandate 管理边界。它是开发工作台的伴生插件 `dsh-workbench-superagent`，项目、需求、方案、测试和证据仍以开发工作台为权威。当前产品行为见 [产品文档](产品文档.md)。
 ## 需求索引
 
@@ -69,9 +69,9 @@ AC-001..AC-004 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-
 ### 6. 边界与异常
 并发触发多个 READY 任务且全局 Worker 槽已满时，超出任务保持 READY 并写 `queuedAt` 排队、按升序出队，不被拒绝、不折叠、不判完成，也不产生第二个主控会话。两个项目各有各的主控会话，但无法跨越插件级全局 Worker 槽并行；跨项目伪造 `project_id` 仍按既有项目隔离规则拒绝。主控被当作执行资源请求派发时，按 `agent-orchestrator` 不可分配规则处理，不占用 Worker 槽。重复打开主控会话属复用而非新建，不产生重复 Ticket、Assignment 或事件。
 ### 7. 非功能
-主控会话 ID 由项目哈希确定性生成，重复打开幂等，不新增存储写入。Ticket 仍是独立生命周期，Session 结束不代表 Ticket 完成；排队任务按 `queuedAt` 升序出队，顺序稳定。术语在 [GLOSSARY.md](../../GLOSSARY.md) 有唯一定义；规格、需求、产品文档三处命名一致，不引入第二套任务状态机。
+主控会话 ID 由项目哈希确定性生成，重复打开幂等，不新增存储写入。Ticket 仍是独立生命周期，Session 结束不代表 Ticket 完成；排队任务按 `queuedAt` 升序出队，顺序稳定。术语在 [GLOSSARY.md](../../../../GLOSSARY.md) 有唯一定义；规格、需求、产品文档三处命名一致，不引入第二套任务状态机。
 ### 8. 依赖、风险与待确认
-依赖：规格 [superagent.md](../../../../code/docs/modules/superagent.md) §2.6、[workbench.md](../../../../code/docs/modules/workbench.md)「独立 SuperAgent 编排边界」、[superagent-rd.md](../../../../code/docs/archive/superagent-rd.md) §2 关键取舍；既有 `DEV_WORKBENCH-SA-001` 的 Ticket / Assignment / Session / Guard / Mandate 隔离机制与全局 Worker 槽定义。
+依赖：规格 [superagent.md](../../../../../../code/docs/modules/superagent.md) §2.6、[workbench.md](../../../../../../code/docs/modules/workbench.md)「独立 SuperAgent 编排边界」、[superagent-rd.md](../../../../../../code/docs/archive/superagent-rd.md) §2 关键取舍；既有 `DEV_WORKBENCH-SA-001` 的 Ticket / Assignment / Session / Guard / Mandate 隔离机制与全局 Worker 槽定义。
 风险：若把会话误当并发单位，会诱导出「主控派生子主控」的层级设计，与扁平模型冲突；全局 Worker 槽为 1 限制多任务同时执行，需与「组织模型支持多任务并列」区分表述，避免被读作本轮已实现并发。
 待确认：全局 Worker 槽由 1 放开到 N 的实现范围、项目间配额与验收标准（见产品文档 Q-04），属后续实现轮次；「任务总控」是否进入界面文案，本轮只作为角色定位，既有界面文案保持原样。
 ## DEV_WORKBENCH-SA-003 澄清式需求交互
@@ -97,7 +97,7 @@ AC-001..AC-008 见 [requirements.yaml](../requirements.yaml) 的 `DEV_WORKBENCH-
 ### 7. 非功能
 交互：提问与草稿都在对话流内，不新增浮层、抽屉或弹窗；可访问性：删除卡片后不留空容器与空 `aria-label` 节点；性能：提问与草稿输出不新增网络请求与存储写入，落库才写文件；一致性：四项资产按台账 → README → 产品文档 → 用例顺序同批写入，任一步失败即报告；兼容：`dsh_superagent_draft` 旧调用路径不报错，客户端按纯文本处理而不是渲染卡片。
 ### 8. 依赖、风险与待确认
-依赖：`code/packages/superagent/src/client/TaskDraftDock.tsx`、`TaskDraftCard.tsx`、`host/tools.ts` 的 `dsh_superagent_draft` 描述、`host/prompts.ts` 主控提示词；工作台 `requirementTasks.ts` 的模块维护交接；规格 [superagent.md](../../../../code/docs/modules/superagent.md) 与产品文档第 6、9 章。风险：删除卡片会让交接缺少可视化落点，需确认任务列表能被发现；`dsh_superagent_draft` 若被其他流程复用，改动需同步回归；对话内长文草稿可能扫读不全，需要标题与 AC 分条。已定：`dsh_superagent_draft` 保留名称，只返回结构化草稿文本、不再渲染卡片（PROP-20261106-001）；历史草稿卡按不渲染处理，仅在智能任务列表可见。
+依赖：`code/packages/superagent/src/client/TaskDraftDock.tsx`、`TaskDraftCard.tsx`、`host/tools.ts` 的 `dsh_superagent_draft` 描述、`host/prompts.ts` 主控提示词；工作台 `requirementTasks.ts` 的模块维护交接；规格 [superagent.md](../../../../../../code/docs/modules/superagent.md) 与产品文档第 6、9 章。风险：删除卡片会让交接缺少可视化落点，需确认任务列表能被发现；`dsh_superagent_draft` 若被其他流程复用，改动需同步回归；对话内长文草稿可能扫读不全，需要标题与 AC 分条。已定：`dsh_superagent_draft` 保留名称，只返回结构化草稿文本、不再渲染卡片（PROP-20261106-001）；历史草稿卡按不渲染处理，仅在智能任务列表可见。
 ## DEV_WORKBENCH-SA-004 插件界面跟随 DSH 宿主主题（零悬空令牌）
 ### 1. 背景与问题
 两套客户端样式仍停留在宿主旧令牌体系。宿主改用 `body` 与 `body[data-ds-dark-theme]` 两套 `--dsw-*` 令牌表达主题（本机 asar 定义 416 个 `--dsw-*`，`--dsh-*` 定义数为 0），插件样式却有 33 处引用 `--dsh-*`、36 处浅色硬编码，自身令牌块还缺 3 个变量定义：`.sa-hub` 只定义 14 个变量却引用 17 个（`--sa-muted`、`--sa-panel`、`--sa-sec` 共 12 处引用无定义），`.twb` 另有 `--twb-primary`、`--twb-tone-amber` 两个未定义变量。后果：深色主题下协作画布（`.sa-graph` 第 1019 行硬编码 `#f8fafc`）、节点卡、状态胶囊、横幅、阶段条与项目策略弹层全是白底或近白底，浅色文字落在白底上不可读。受影响的人：深色主题下的研发工程师与产品负责人（读不到状态、弹层刺眼）、插件维护者（无法判断一个令牌是否有效）。不做会怎样：深色主题下界面不可用，新增控件继续复制死令牌，清理面越拖越大。

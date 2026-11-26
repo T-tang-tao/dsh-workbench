@@ -21,7 +21,7 @@ status: active
 
 | 文件 | 内容 |
 |---|---|
-| `requirements.yaml` | 需求台账与验收标准，当前为空骨架 |
+| `requirements.yaml` | 需求台账与验收标准（条目以文件为准） |
 | `defects.yaml` | 缺陷台账 |
 | `feedback.yaml` | 问题 / 反馈台账 |
 | `proposals.yaml` | 方案台账 |
