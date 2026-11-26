@@ -1,20 +1,8 @@
 import React, { useEffect, useState } from 'react'
-import { FolderTree, GitBranch, Plus, RefreshCw, Save, Settings2, Trash2, Wrench } from 'lucide-react'
+import { FolderTree, Plus, Save, Settings2, Trash2, Wrench } from 'lucide-react'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { ProjectGitTopology, ProjectInitGitState } from '../../shared/api.js'
 import { Field, Hint, type ModuleProps } from '../ui.js'
 import { ConnectionSettings, type WorkbenchConfig } from './ConnectionSettings.js'
-
-const GIT_TOPOLOGY_LABELS: Record<ProjectGitTopology, string> = {
-  single: '项目根单仓库（code/ 与 workspace/ 同仓）',
-  dual: '代码与文档各自独立仓库',
-  preserve: '保持既有仓库',
-  skip: '未使用 Git',
-}
-
-type GitTarget = 'root' | 'code' | 'workspace'
-
-const GIT_TARGET_LABELS: Record<GitTarget, string> = { root: '项目根', code: '代码目录 code/', workspace: '文档目录 workspace/' }
 
 /** 项目配置：连接设置、工作区默认项、目录迁移与环境概况。 */
 export function ProjectConfig({ store, state, navigate, form }: ModuleProps & { form: ConfigForm<WorkbenchConfig> }) {
@@ -26,20 +14,6 @@ export function ProjectConfig({ store, state, navigate, form }: ModuleProps & { 
   const [saved, setSaved] = useState(false)
   useEffect(() => { setProjectsRoot(workspace?.projectsRoot || ''); setDefaultProjectId(workspace?.defaultProjectId || '') }, [workspace?.projectsRoot, workspace?.defaultProjectId])
   useEffect(() => { void store.loadEnvironments() }, [store, state.filters.projectId])
-  useEffect(() => { void store.loadProjectGit() }, [store, state.filters.projectId])
-  const [gitBusy, setGitBusy] = useState('')
-  const [remoteEdit, setRemoteEdit] = useState<{ target: GitTarget; value: string } | null>(null)
-  const gitView = state.projectGit
-  // 单仓拓扑只显示一行；其余按目录逐行展示（不合并隐藏）。
-  const gitRows: { target: GitTarget; label: string; view: ProjectInitGitState }[] = gitView
-    ? gitView.topology === 'single'
-      ? [{ target: 'root', label: '项目根（含 code/ 与 workspace/）', view: gitView.root }]
-      : (['root', 'code', 'workspace'] as const).map(target => ({ target, label: GIT_TARGET_LABELS[target], view: gitView[target] }))
-    : []
-  const runGitAction = async (key: string, action: () => Promise<boolean>): Promise<void> => {
-    setGitBusy(key)
-    try { if (await action()) setRemoteEdit(null) } finally { setGitBusy('') }
-  }
   const projectView = state.project
   const canSave = !!workspace?.configured && !!workspace.revision && !busy
   const dirty = !!workspace && (projectsRoot !== (workspace.projectsRoot || '') || defaultProjectId !== (workspace.defaultProjectId || ''))
@@ -101,36 +75,6 @@ export function ProjectConfig({ store, state, navigate, form }: ModuleProps & { 
           </tr>)}
         </tbody>
       </table>}
-    </section>
-    <section className="twb-card" aria-label="代码与文档的 Git 仓库">
-      <div className="twb-section-head"><div><h2><GitBranch size={18} />代码与文档的 Git 仓库<Hint text="只读展示各目录的仓库状态；初始化与设置远端都不会提交或推送。" /></h2></div><div className="twb-flags"><button disabled={!state.project || !!gitBusy} onClick={() => { void store.loadProjectGit() }}><RefreshCw size={14} />刷新</button></div></div>
-      {!state.project
-        ? <p className="twb-muted">选择项目后查看 Git 拓扑。</p>
-        : !gitView
-          ? <p className="twb-muted">尚未读取到 Git 拓扑；读取失败的原因见页面上方提示，可点「刷新」重试。</p>
-          : <>
-            <p className="twb-muted">当前拓扑：{GIT_TOPOLOGY_LABELS[gitView.topology]}。这里只创建本地仓库或修改 origin，不提交、不推送。</p>
-            <div className="twb-table-scroll"><table>
-              <thead><tr><th>目录</th><th>仓库状态</th><th>origin 远端</th><th>操作</th></tr></thead>
-              <tbody>{gitRows.map(row => <tr key={row.target}>
-                <td>{row.label}</td>
-                <td>{row.view.isRepository ? <>{row.view.branch || '已初始化'}<small>{row.view.dirty === null ? '未检查未提交变更' : row.view.dirty ? '有未提交变更' : '工作区干净'}</small></> : <span className="twb-muted">未初始化</span>}</td>
-                <td>{row.view.remote ? <code className="twb-path">{row.view.remote}</code> : <span className="twb-muted">未设置</span>}{row.view.path && <details className="twb-identity"><summary>目录位置</summary><code>{row.view.path}</code></details>}</td>
-                <td><div className="twb-inline-actions">
-                  {!row.view.isRepository && <button disabled={!!gitBusy} onClick={() => { void runGitAction(`init:${row.target}`, () => store.initProjectGit(row.target)) }}>{gitBusy === `init:${row.target}` ? '正在初始化…' : '初始化仓库'}</button>}
-                  <button disabled={!!gitBusy || !row.view.isRepository} onClick={() => setRemoteEdit({ target: row.target, value: row.view.remote || '' })}>{row.view.remote ? '修改远端' : '设置远端'}</button>
-                </div></td>
-              </tr>)}</tbody>
-            </table></div>
-            {remoteEdit && <div className="twb-req-fields">
-              <Field title={`${GIT_TARGET_LABELS[remoteEdit.target]} 的 origin`}><input aria-label="Git 远端地址" value={remoteEdit.value} placeholder="git@github.com:owner/repo.git" onChange={event => setRemoteEdit({ ...remoteEdit, value: event.target.value })} /></Field>
-              <div className="twb-inline-actions">
-                <button className="twb-primary" disabled={!remoteEdit.value.trim() || !!gitBusy} onClick={() => { const next = remoteEdit; void runGitAction('remote', () => store.setProjectGitRemote(next.target, next.value.trim())) }}>{gitBusy === 'remote' ? '正在保存…' : '保存远端'}</button>
-                <button disabled={!!gitBusy} onClick={() => setRemoteEdit(null)}>取消</button>
-              </div>
-              <p className="twb-muted">保存只写入 origin，不会推送，也不会改动已有提交。</p>
-            </div>}
-          </>}
     </section>
     <section className="twb-card"><div className="twb-section-head"><div><h2><FolderTree size={18} />项目列表<Hint text="项目名称、默认环境与位置；可在这里直接切换或移除。" /></h2></div><div className="twb-flags"><button onClick={() => store.openProjectInit()}><Plus size={14} />新建 / 接入项目</button></div></div>
       {!projects.length ? <p className="twb-muted">当前还没有项目。</p> : <div className="twb-table-scroll"><table><thead><tr><th>项目</th><th>默认环境</th><th>详细信息</th><th>操作</th></tr></thead><tbody>{projects.map(row => {
