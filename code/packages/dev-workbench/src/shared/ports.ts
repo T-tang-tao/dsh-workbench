@@ -209,7 +209,6 @@ export interface WorkMainControlBinding {
   sessionId: string
   workspaceRoot: string
   projectId?: string
-  boundAt: string
   boundBy: string
 }
 

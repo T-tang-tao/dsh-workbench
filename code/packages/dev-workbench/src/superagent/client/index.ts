@@ -162,8 +162,10 @@ export function apply(ctx: Context): void {
         const bound = bindResult.value
         await services.sessions.refresh().catch(() => undefined)
         await services.uiWorkspace.openWorkspace(workspace.workspaceId, { agentPreset: 'workbench-orchestrator' }).catch(() => undefined)
+        // Work 主控是普通会话：主栏即对话，只切换会话、关闭项目看板视图；
+        // 不能再 openConversation 重复打开同一个会话（会同时出现两个对话）。
+        boardViewSync?.(bound.sessionId)
         services.uiWorkspace.openSession(bound.sessionId)
-        services.openConversation(bound.sessionId)
         return { sessionId: bound.sessionId }
       },
     }
@@ -187,9 +189,8 @@ export function apply(ctx: Context): void {
     const handoff = {
       async openTask(input: TaskHandoffInput): Promise<{ sessionId: string }> {
         const sessionId = await sendToOrchestrator(store, services, input.projectId, taskHandoffMessage(input), {
-          // 工作首页交给主控后必须直接进入 SuperAgent 布局：看板居中、对话在右栏。
+          // 工作首页交给主控后直接进入 SuperAgent 布局：看板居中、对话在右栏。
           openBoard: true,
-          openConversation: true,
         })
         return { sessionId }
       },

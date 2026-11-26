@@ -622,7 +622,7 @@ config()
 
 Workbench 侧栏有四个业务域，Agent 中心是其中的独立入口（默认页「运行总览」）；SuperAgent 另有「智能任务」入口（panel key 与 Remote namespace 为 `superagent`）。SuperAgent 以项目为上下文，用户切换项目时进入对应主控会话；主控负责建单、规划和汇总，Worker 会话负责执行。本节的看板是项目主控会话内的上下文面板，负责单项目的建单、审核、验收与运行设置；Agent Center 是工作台侧的另一个入口，承载跨项目总览、项目画布与执行记录，其页面契约见[导航、待我决定与项目档案页规格](workbench-cockpit.md)。
 
-- 页面布局（2026-11-23）：主栏是看板 `conversation.view`（view id `superagent-board`，只在主控会话注册），右栏是可折叠的「对话」tab（kind `dev-workbench-superagent-chat`）。进入项目时自动选中看板并打开/展开对话栏；普通会话不出现看板视图、不自动打开对话栏。
+- 页面布局（2026-11-23）：主栏是看板 `conversation.view`（view id `superagent-board`，只在项目主控会话注册），右栏是可折叠的「对话」tab（kind `dev-workbench-superagent-chat`）。进入项目时自动选中看板并打开/展开对话栏；普通会话不出现看板视图、不自动打开对话栏。Work 主控是普通会话：主栏即对话，不注册项目看板视图，也不重复打开右栏对话；打开会话只调用一次 `openSession`，重复调用会拿到已释放的会话引用并在主栏、右栏各出现一个对话。
 - 看板视图激活时隐藏主栏的会话头与 composer（对话由右栏承载）；折叠右栏后看板占满主栏，可用宿主右栏按钮或看板「回到主控会话」重新展开。看板是定高应用壳：高度沿 flex 链从宿主滚动视口经 `[data-conversation-scroll]`、viewArea 传到 `.sa-hub`，任务栏与主区各自滚动、外层会话视口不滚，并保留 `overflow-y:auto` 兜底防止内容被裁死；不得只依赖 `height:100%`，宿主会话活跃时 viewArea 为 `flex:1 0 auto; min-height:auto`（内容撑高），百分比高度会解析成 auto，导致内层拿不到高度、面板整块滚不动。
 
 - 从看板打开执行/主控会话统一使用 `services.openConversation(sessionId)`：保持看板在主栏，打开并聚焦右栏「对话」tab、按需展开，不再关闭看板或收起右栏。回到主控使用 `workflow.orchestratorSessionId`；查看执行会话优先选择运行中节点，否则选择最近可用的执行会话，不以主控会话冒充执行会话。

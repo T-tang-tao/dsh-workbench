@@ -36,11 +36,6 @@ export interface EnterProjectOptions {
   openBoard?: boolean
 }
 
-export interface SendToOrchestratorOptions extends EnterProjectOptions {
-  /** Bring the orchestrator conversation to the front after the message is queued. */
-  openConversation?: boolean
-}
-
 export async function enterProject(
   store: SuperagentStore,
   services: SuperagentServices,
@@ -108,12 +103,13 @@ export async function sendToOrchestrator(
   services: SuperagentServices,
   projectId: string,
   message: string,
-  options: SendToOrchestratorOptions = {},
+  options: EnterProjectOptions = {},
 ): Promise<string> {
   await enterProject(store, services, projectId, options)
   const target = store.snapshot().workflow?.orchestratorSessionId ?? await store.orchestratorId()
   if (!target) throw new Error('主控会话尚未就绪')
   await services.sessions.prompt(target, message)
-  if (options.openConversation) services.openConversation(target)
+  // 进入项目时 openBoardTab 已打开并聚焦右栏对话，这里不能再 openSession 一次：
+  // 重复打开会让宿主拿到已释放的会话引用，主栏停在旧会话上、右栏又开一份，看起来像两个对话。
   return target
 }

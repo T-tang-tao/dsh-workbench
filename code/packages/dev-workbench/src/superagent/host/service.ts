@@ -898,7 +898,6 @@ export class SuperagentService {
     const binding = {
       sessionId,
       workspaceRoot: context.workspaceRoot,
-      boundAt: new Date().toISOString(),
       boundBy,
       ...(context.primaryProjectId ? { projectId: context.primaryProjectId } : {}),
     }
