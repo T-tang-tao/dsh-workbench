@@ -4,7 +4,7 @@ import { domainOf, domains, firstSection, type DomainId, type SectionId } from '
 import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
 import type { ProjectMigrateResult } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite, EnvironmentHealth, EnvironmentOverride } from '../shared/api.js'
-import type { ProductDocsView, ProductDocReviewRequest, ProductDocCommitRequest, DocumentHistoryResult, DocumentBaselineResult, DocumentVersionResult, PrStatusResult } from '../shared/api.js'
+import type { ProductDocsView, ProductDocReviewRequest, ProductDocCommitRequest, DocumentHistoryResult, DocumentBaselineResult, DocumentVersionResult, PrStatusResult, ReleasesView } from '../shared/api.js'
 
 /** 宿主 busy 错误表示写锁被占用、本次操作没有执行：这类错误可以安全重试。 */
 function busyError(error: unknown): boolean { return /正忙|\bbusy\b/i.test(errorText(error)) }
@@ -47,7 +47,7 @@ export interface WorkbenchState {
   task?: TaskView; hostTask?: TaskView; logs: LogState; history?: HistoryPage; check?: CheckSnapshot; probe?: CheckSnapshot
   artifact?: ArtifactSnapshot; loading: readonly string[]; error: string; notice: string; noticeTone: 'success' | 'warning'
   viewFilters: Record<string, ViewFilter>; caseTab: 'functional' | 'automation' | 'executable'; overviewProjectIds: string[]
-  overview?: OverviewView; automation?: AutomationView; impact?: ImpactView; openApiPreview?: OpenApiPreview
+  overview?: OverviewView; automation?: AutomationView; impact?: ImpactView; openApiPreview?: OpenApiPreview; releases?: ReleasesView
   projectDialog?: ProjectDialog; projectInit?: ProjectInitSession; contextGeneration: number
   files?: FileView; environments?: EnvironmentView
   /** 当前选中环境最近一次健康检测；未检测过时缺省，页面不得显示为健康。 */
@@ -564,6 +564,13 @@ export class WorkbenchStore {
     try { const impact = await this.cached(`impact:${projectId}`, () => value(this.api.impact(projectId)), force); if (token === this.generation) this.patch({ impact }) }
     catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('impact', false) }
   }
+  /** 版本计划只读投影：Git 失败时后端返回待确认，不阻断页面。 */
+  async loadReleases(force = false): Promise<void> {
+    const { projectId } = this.state.filters; if (!projectId) return
+    const token = this.generation; this.loading('releases', true)
+    try { const releases = await this.cached(`releases:${projectId}`, () => value(this.api.releases(projectId)), force); if (token === this.generation) this.patch({ releases }) }
+    catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('releases', false) }
+  }
   async configureSource(config: unknown): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('save-source', () => value(this.api.configureSource({ projectId, json: JSON.stringify(config), expectedRevision: this.state.impact?.revision })), impact => { this.acceptImpact(impact); saved = true; this.notify('远端仓库与扫描配置已保存。') }); return saved }
   async analyzeChanges(base?: string, branch?: string): Promise<boolean> { const projectId = this.state.filters.projectId; let saved = false; await this.action('analyze', () => value(this.api.analyzeChanges({ projectId, ...(base ? { base } : {}), ...(branch ? { branch } : {}) })), impact => { this.acceptImpact(impact); saved = true; this.notify('提交影响分析已保存，请审阅版本测试计划。') }); if (this.state.error) await this.loadImpact(true); return saved }
   async savePlan(plan: VersionTestPlan): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('save-plan', () => value(this.api.saveVersionPlan({ projectId, json: JSON.stringify(plan), expectedRevision: this.state.impact?.revision })), impact => { this.acceptImpact(impact); saved = true; this.notify('版本测试计划已保存。') }); return saved }
@@ -604,7 +611,7 @@ export class WorkbenchStore {
       const previous = this.state.workspace
       if (previous && workspace.workspaceRoot !== previous.workspaceRoot) {
         this.cacheEpoch++; this.cache.clear(); this.inflight.clear(); this.drafts.clear(); this.projectViewFilters.clear(); this.projectTabs.clear(); this.editorDrafts.clear(); this.taskSnapshots.clear(); this.tasksGeneration++; this.archiveInspections.clear(); this.overviewGeneration++; this.cockpitGeneration++; this.cache.set('workspace', workspace)
-        this.patch({ hostTask: undefined, task: undefined, tasks: undefined, assets: undefined, automation: undefined, impact: undefined, overview: undefined, cockpit: undefined, openApiPreview: undefined, documents: undefined, document: undefined, overviewProjectIds: [], collection: undefined, history: undefined, logs: emptyLogs(), viewFilters: {}, sections: initialSections(), filters: { ...initialFilters } })
+        this.patch({ hostTask: undefined, task: undefined, tasks: undefined, assets: undefined, automation: undefined, impact: undefined, releases: undefined, overview: undefined, cockpit: undefined, openApiPreview: undefined, documents: undefined, document: undefined, overviewProjectIds: [], collection: undefined, history: undefined, logs: emptyLogs(), viewFilters: {}, sections: initialSections(), filters: { ...initialFilters } })
       }
       // 同一工作区根下清单 revision 变化说明登记被别的写入方改过：旧驾驶舱快照不能再沿用。
       const revisionChanged = !!previous && workspace.workspaceRoot === previous.workspaceRoot && workspace.revision !== previous.revision
@@ -640,7 +647,7 @@ export class WorkbenchStore {
     const task = this.taskSnapshots.get(this.taskKey(this.state.workspace?.workspaceRoot || '', projectId))
     // 文档面向单项目：切换项目立即清空，避免把上一个项目的正文留在页面上。
     this.documentGeneration++
-    this.patch({ filters: { ...(this.drafts.get(projectId) || initialFilters), projectId }, project: undefined, assets: undefined, automation: undefined, impact: undefined, openApiPreview: undefined, files: undefined, environments: undefined, collection: undefined, selected: [], preview: undefined, history: undefined, check: undefined, probe: undefined, artifact: undefined, projectDialog: undefined, contextGeneration: this.state.contextGeneration + 1, rerun: '', selection: 'selected', runPlan: undefined, task, logs: emptyLogs(task?.taskId), error: '', documents: undefined, document: undefined, loading: this.state.loading.filter(item => ['workspace', 'refresh', 'start', 'stop', 'project-mutation'].includes(item)), ...(changing ? { viewFilters: this.projectViewFilters.get(projectId) || {}, ...(this.projectTabs.get(projectId) || { sections: initialSections(), automationTab: 'api' as const }) } : {}) })
+    this.patch({ filters: { ...(this.drafts.get(projectId) || initialFilters), projectId }, project: undefined, assets: undefined, automation: undefined, impact: undefined, releases: undefined, openApiPreview: undefined, files: undefined, environments: undefined, collection: undefined, selected: [], preview: undefined, history: undefined, check: undefined, probe: undefined, artifact: undefined, projectDialog: undefined, contextGeneration: this.state.contextGeneration + 1, rerun: '', selection: 'selected', runPlan: undefined, task, logs: emptyLogs(task?.taskId), error: '', documents: undefined, document: undefined, loading: this.state.loading.filter(item => ['workspace', 'refresh', 'start', 'stop', 'project-mutation'].includes(item)), ...(changing ? { viewFilters: this.projectViewFilters.get(projectId) || {}, ...(this.projectTabs.get(projectId) || { sections: initialSections(), automationTab: 'api' as const }) } : {}) })
     if (!projectId) return
     this.loading('project', true)
     try {
@@ -1029,7 +1036,7 @@ export class WorkbenchStore {
       // leaving a previously unloaded or in-flight panel stale/blank.
       const reloads: Promise<void>[] = []
       if (this.state.filters.projectId && this.state.project) {
-        reloads.push(this.loadAssets(true), this.loadAutomation(true), this.loadImpact(true), this.loadDocuments(true))
+        reloads.push(this.loadAssets(true), this.loadAutomation(true), this.loadImpact(true), this.loadDocuments(true), this.loadReleases(true))
       }
       if (this.state.overviewProjectIds.length) reloads.push(this.loadOverview())
       // 驾驶舱是工作区级视图，刷新时与项目状态无关地重读一次。
