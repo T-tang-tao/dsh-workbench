@@ -17,6 +17,9 @@ export interface RequirementTaskInput {
   duplicateCandidates?: { id: string; title: string }[]
   requirementIds?: string[]
   feedbackId?: string
+  /** 版本计划上下文：录入的需求仍需人工确认后才加入版本集合。 */
+  releaseId?: string
+  releaseName?: string
   /** 任务通道：先由主控提问澄清再出需求草稿；consult 保持现有专业会话。 */
   handoffMode?: HandoffMode
   /** 任务标题；缺省从需求意图截取。 */
@@ -96,6 +99,8 @@ export function requirementTask(input: RequirementTaskInput): Pick<AgentContext,
     duplicateCandidates: input.duplicateCandidates,
     requirementIds: input.requirementIds,
     feedbackId: input.feedbackId,
+    releaseId: input.releaseId,
+    releaseName: input.releaseName,
     sources: [...(input.source ? [input.source] : []), ...(input.feedbackId ? [`反馈 ${input.feedbackId}`] : [])],
   }
   if (input.mode === 'review') return {
@@ -128,6 +133,7 @@ export function requirementTask(input: RequirementTaskInput): Pick<AgentContext,
       `按用户意图写正文与 AC，不改写用户意图原意；${moduleHint}`,
       '先查重并一次只问 1 个问题（给 2–4 个可点选项，推荐项排第一），不要提需要打字作答的开放问题，用户答完再问下一题，把范围、验收口径与边界问清楚；答完把草稿全文写在对话正文里；用户明确回复「通过」后才调用 dsh_dev_create_requirement_draft 提交完整快照；新建使用 expectedRevision=0 与唯一 idempotencyKey；保存后保持 Draft，等待人工审批；不要生成任务卡',
       '信息不足时一次只问 1 个关键问题，并给可点选项；不确定的内容写入待确认并标明责任方',
+      ...(input.releaseId ? [`本需求用于版本计划 ${input.releaseId}${input.releaseName ? `（${input.releaseName}）` : ''}：保存 Draft 后由人在版本详情确认加入需求集合，不得自行改版本台账或推进版本状态`] : []),
       ...(input.feedbackId ? [
         `本需求来源于 Issue（使用反馈）${input.feedbackId}，需求背景需引用该 Issue，不得凭空捏造或简化问题内容`,
         '这是绑定当前会话的持续推进看板：先调用 dsh_dev_get_feedback_workflow 读取当前状态；每次形成或修改需求、方案、开发、验证的草稿时，调用 dsh_dev_update_feedback_workflow 更新对应阶段的 draft 和 summary，使用最新 expectedRevision。冲突时重新读取再更新。',

@@ -43,9 +43,9 @@ export function productDocAction(module: ProductDocsModule): { label: string; di
  * preset 固定 requirement-engineer：交接对象归需求域（规格「交接对象归需求域」），弹窗标题为「交给需求 Agent」，
  * 上下文不带测试环境项，任务说明首行是「开发工作台 · 产品文档任务」。
  */
-export type ProductDocHandoff = Pick<AgentContext, 'preset' | 'objective' | 'sources' | 'expected' | 'productDoc' | 'documentTask' | 'moduleId' | 'requirementIds'>
+export type ProductDocHandoff = Pick<AgentContext, 'preset' | 'objective' | 'sources' | 'expected' | 'productDoc' | 'documentTask' | 'moduleId' | 'requirementIds' | 'releaseId' | 'releaseName'>
 
-export function productDocHandoff(module: ProductDocsModule, requirements: readonly RequirementRow[]): ProductDocHandoff {
+export function productDocHandoff(module: ProductDocsModule, requirements: readonly RequirementRow[], release?: { releaseId: string; releaseName: string }): ProductDocHandoff {
   const uncovered = module.uncoveredRequirements || []
   // 未覆盖需求的台账路径取需求快照里的 source，不按模块名猜目录。
   const requirementSources = [...new Set(requirements.filter(row => uncovered.includes(row.id)).map(row => row.source).filter(Boolean))]
@@ -57,7 +57,8 @@ export function productDocHandoff(module: ProductDocsModule, requirements: reado
     productDoc: true,
     // 写入范围、骨架来源与允许/禁止的改动都在 AgentContext.documentTask 里，提示词据此注入硬规则。
     documentTask: { moduleId: module.moduleId, docPath: module.docPath, readmePath: module.readmePath, templatePath: PRODUCT_DOC_TEMPLATE, requirementIds: uncovered },
-    objective: `为模块「${module.name || module.moduleId}」${module.exists ? '更新' : '按模板编写'}产品文档 ${module.docPath}${uncovered.length ? `；本轮待补需求 ID：${uncovered.join('、')}` : ''}。先加载 product-doc-writing Skill，再按 12 章固定骨架与 A/B/C 权限三表给出草稿。`,
+    objective: `为模块「${module.name || module.moduleId}」${module.exists ? '更新' : '按模板编写'}产品文档 ${module.docPath}${release ? `（版本计划 ${release.releaseId}）` : ''}${uncovered.length ? `；本轮待补需求 ID：${uncovered.join('、')}` : ''}。先加载 product-doc-writing Skill，再按 12 章固定骨架与 A/B/C 权限三表给出草稿。`,
+    ...(release ? { releaseId: release.releaseId, releaseName: release.releaseName } : {}),
     sources,
     expected: [
       `按模板 12 章结构给出 ${module.docPath} 草稿与缺口清单：缺失章节、未覆盖需求 ID、待确认问题逐条列出。`,

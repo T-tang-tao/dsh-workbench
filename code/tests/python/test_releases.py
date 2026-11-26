@@ -169,3 +169,139 @@ def test_merged_feature_branch_reports_commit_and_baseline_state(release_project
     assert row["title"] == "登录"
     assert view["releases"][0]["mergedCount"] == 1
     assert view["releases"][0]["inBaselineCount"] == 0
+
+
+def call_operation(workspace: Path, operation: str, payload: dict) -> dict:
+    process = subprocess.run(
+        [sys.executable, str(RUNTIME / "cli.py"), operation, "--workspace", str(workspace), "--project", "demo", "--input", "--json"],
+        input=json.dumps(payload), text=True, encoding="utf-8", capture_output=True,
+        env={**os.environ, "PYTHONUTF8": "1"},
+    )
+    assert process.returncode == 0, process.stderr
+    return json.loads(process.stdout)
+
+
+def plan_payload(**patch) -> dict:
+    return {
+        "expectedRevision": 0,
+        "idempotencyKey": "plan-001",
+        "releaseId": "DEMO-REL-002",
+        "name": "信息架构与测试闭环",
+        "targetBranch": "dev",
+        "baselineBranch": "master",
+        "owner": "测试负责人",
+        "plannedAt": "2026-12-10",
+        "requirements": [{"requirementId": "DEMO-REL-001", "featureBranch": "work/rel-001-login"}],
+        **patch,
+    }
+
+
+def test_save_release_plan_creates_draft_and_bumps_revision(release_project):
+    workspace, project = release_project
+    view = call_operation(workspace, "save-release-plan", plan_payload())
+    assert view["ok"] is True
+    assert view["revision"] == 1
+    assert view["releases"][0]["status"] == "draft"
+    written = yaml.safe_load((project / "docs/功能模块/releases.yaml").read_text(encoding="utf-8"))
+    assert written["revision"] == 1
+    assert written["releases"][0]["release_id"] == "DEMO-REL-002"
+
+
+def test_save_release_plan_rejects_stale_revision(release_project):
+    workspace, _ = release_project
+    call_operation(workspace, "save-release-plan", plan_payload())
+    view = call_operation(workspace, "save-release-plan", plan_payload(idempotencyKey="plan-002"))
+    assert view["error"]["code"] == "RELEASE_LEDGER_CONFLICT"
+
+
+def test_save_release_plan_rejects_unknown_and_duplicate_requirements(release_project):
+    workspace, _ = release_project
+    unknown = call_operation(workspace, "save-release-plan", plan_payload(
+        requirements=[{"requirementId": "DEMO-GHOST-001"}],
+    ))
+    assert unknown["error"]["code"] == "RELEASE_REQUIREMENT_UNKNOWN"
+    duplicate = call_operation(workspace, "save-release-plan", plan_payload(
+        requirements=[{"requirementId": "DEMO-REL-001"}, {"requirementId": "DEMO-REL-001"}],
+    ))
+    assert duplicate["error"]["code"] == "RELEASE_REQUIREMENT_DUPLICATE"
+
+
+def test_save_release_plan_replays_same_idempotency_key(release_project):
+    workspace, _ = release_project
+    first = call_operation(workspace, "save-release-plan", plan_payload())
+    second = call_operation(workspace, "save-release-plan", plan_payload())
+    assert first["revision"] == second["revision"] == 1
+
+
+def test_save_release_plan_cannot_change_status(release_project):
+    workspace, project = release_project
+    write_yaml(project / "docs/功能模块/releases.yaml", release_ledger(
+        "DEMO-REL-001", [{"requirement_id": "DEMO-REL-001"}], status="active",
+    ))
+    view = call_operation(workspace, "save-release-plan", plan_payload(
+        releaseId="DEMO-REL-001", status="released", expectedRevision=0,
+    ))
+    assert view["error"]["code"] == "RELEASE_STATUS_HUMAN_ONLY"
+
+
+def status_payload(**patch) -> dict:
+    return {
+        "expectedRevision": 0,
+        "idempotencyKey": "status-001",
+        "releaseId": "DEMO-REL-001",
+        "status": "active",
+        "actor": "human",
+        **patch,
+    }
+
+
+def test_set_release_status_requires_human(release_project):
+    workspace, project = release_project
+    write_yaml(project / "docs/功能模块/releases.yaml", release_ledger(
+        "DEMO-REL-001", [{"requirement_id": "DEMO-REL-001"}],
+    ))
+    view = call_operation(workspace, "set-release-status", status_payload(actor="agent:dsh"))
+    assert view["error"]["code"] == "RELEASE_STATUS_HUMAN_ONLY"
+
+
+def test_set_release_status_active_requires_requirements(release_project):
+    workspace, project = release_project
+    write_yaml(project / "docs/功能模块/releases.yaml", release_ledger("DEMO-REL-001", []))
+    view = call_operation(workspace, "set-release-status", status_payload())
+    assert view["error"]["code"] == "RELEASE_LEDGER_INVALID"
+
+
+def test_set_release_status_released_requires_confirmation(release_project):
+    workspace, project = release_project
+    write_yaml(project / "docs/功能模块/releases.yaml", release_ledger(
+        "DEMO-REL-001", [{"requirement_id": "DEMO-REL-001"}], status="active",
+    ))
+    view = call_operation(workspace, "set-release-status", status_payload(status="released"))
+    assert view["error"]["code"] == "RELEASE_STATUS_CONFIRM_REQUIRED"
+
+
+def test_set_release_status_appends_change_without_touching_requirements(release_project):
+    workspace, project = release_project
+    write_yaml(project / "docs/功能模块/releases.yaml", release_ledger(
+        "DEMO-REL-001", [{"requirement_id": "DEMO-REL-001"}],
+    ))
+    view = call_operation(workspace, "set-release-status", status_payload())
+    assert view["ok"] is True
+    assert view["revision"] == 1
+    written = yaml.safe_load((project / "docs/功能模块/releases.yaml").read_text(encoding="utf-8"))
+    assert written["releases"][0]["status"] == "active"
+    assert written["releases"][0]["requirements"][0]["requirement_id"] == "DEMO-REL-001"
+    assert written["changes"][-1]["to"] == "active"
+
+
+def test_ledger_revision_defaults_to_zero(release_project):
+    workspace, _ = release_project
+    assert call_releases(workspace)["revision"] == 0
+
+
+def test_ledger_revision_is_projected(release_project):
+    workspace, project = release_project
+    ledger = release_ledger("DEMO-REL-001", [{"requirement_id": "DEMO-REL-001"}])
+    ledger["revision"] = 3
+    write_yaml(project / "docs/功能模块/releases.yaml", ledger)
+    assert call_releases(workspace)["revision"] == 3

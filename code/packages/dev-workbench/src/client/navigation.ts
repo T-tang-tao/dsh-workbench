@@ -3,7 +3,7 @@ import type { LucideIcon } from 'lucide-react'
 
 /** 三个业务一级入口；Work 与 Project 合成「工作空间」的两个作用域，SuperAgent 主控由宿主侧栏独立注册。 */
 export type DomainId = 'workspace' | 'agents' | 'settings'
-export type SectionGroupId = 'mine' | 'overview' | 'requirements' | 'development' | 'testing' | 'defects' | 'delivery' | 'git'
+export type SectionGroupId = 'mine' | 'overview' | 'version' | 'requirements' | 'documents' | 'development' | 'testing' | 'git'
 export type SectionId = 'home' | 'cockpit' | 'work-center' | 'git-env' | 'projects' | 'project-works' | 'overview' | 'assets' | 'docs' | 'requirements' | 'feedback' | 'files' | 'analysis' | 'cases' | 'automation' | 'environments' | 'execution' | 'defects' | 'proposals' | 'tasks' | 'ui-design-assets' | 'changes' | 'releases' | 'capabilities' | 'agent-center' | 'policy' | 'records' | 'config'
 
 export interface SectionDefinition { id: SectionId; label: string; description: string; hidden?: boolean; group?: SectionGroupId }
@@ -14,11 +14,11 @@ export interface DomainDefinition { id: DomainId; key: string; label: string; de
 export const workspaceGroups: readonly SectionGroupDefinition[] = [
   { id: 'overview', label: '概览' },
   { id: 'mine', label: '我的工作' },
+  { id: 'version', label: '版本' },
   { id: 'requirements', label: '需求' },
-  { id: 'development', label: '方案与开发' },
+  { id: 'documents', label: '文档' },
+  { id: 'development', label: '研发' },
   { id: 'testing', label: '测试' },
-  { id: 'defects', label: '缺陷' },
-  { id: 'delivery', label: '交付' },
   { id: 'git', label: 'Git 管理' },
 ]
 
@@ -34,9 +34,9 @@ const projectSections: readonly SectionDefinition[] = [
   { id: 'overview', label: '产品生命线', description: '查看项目阶段、资产关系和下一步。', hidden: true, group: 'overview' },
   { id: 'project-works', label: '关联工作', description: '查看当前项目关联的工作任务。', hidden: true, group: 'overview' },
   { id: 'assets', label: '共同资产', description: '查看项目资产关系和缺口。', hidden: true, group: 'overview' },
-  { id: 'requirements', label: '需求', description: '管理需求和需求关联。', group: 'requirements' },
-  { id: 'docs', label: '产品文档', description: '浏览项目产品文档。', group: 'requirements' },
-  { id: 'files', label: '项目资料', description: '管理项目资料。', group: 'requirements' },
+  { id: 'requirements', label: '需求', description: '管理需求与验收标准。', group: 'requirements' },
+  { id: 'docs', label: '产品文档', description: '浏览产品文档与项目资料。', group: 'documents' },
+  { id: 'files', label: '项目资料', description: '管理项目资料。', group: 'documents' },
   { id: 'feedback', label: '问题', description: '记录和处理项目问题。', group: 'requirements' },
   { id: 'proposals', label: '方案', description: '审阅技术方案。', group: 'development' },
   { id: 'tasks', label: '开发任务', description: '查看开发任务投影。', group: 'development' },
@@ -46,9 +46,9 @@ const projectSections: readonly SectionDefinition[] = [
   { id: 'environments', label: '环境管理', description: '维护环境账号、测试参数与服务监控。', group: 'testing' },
   { id: 'execution', label: '测试执行', description: '运行测试并查看报告。', group: 'testing' },
   { id: 'analysis', label: '测试分析', description: '检查测试环境、覆盖与质量。', group: 'testing' },
-  { id: 'defects', label: '缺陷', description: '跟踪缺陷和回归范围。', group: 'defects' },
-  { id: 'changes', label: '代码变更与评审', description: '审阅代码变更和交付计划。', group: 'delivery' },
-  { id: 'releases', label: '版本计划', description: '按版本查看需求集合、分支归属与合并进度。', group: 'delivery' },
+  { id: 'defects', label: '缺陷', description: '跟踪缺陷和回归范围。', group: 'testing' },
+  { id: 'changes', label: '代码变更与评审', description: '审阅代码变更和交付计划。', group: 'development' },
+  { id: 'releases', label: '版本计划', description: '按版本查看需求集合、分支归属与合并进度。', group: 'version' },
 ]
 
 /** Git 管理是工作区级工具页，独立成一级分区，不占「我的工作」的三页。 */
@@ -133,10 +133,20 @@ export function isWorkspaceWide(section: string): boolean {
   return ['home', 'cockpit', 'work-center', 'git-env', 'agent-center', 'policy', 'projects', 'capabilities', 'records', 'config'].includes(resolveSectionId(section))
 }
 export function needsProject(section: string): boolean { return !isWorkspaceWide(section) }
+/** 旧分组 id 只在解析入口保留；新导航不再出现 delivery 与 defects。 */
+const groupAliases: Record<string, SectionGroupId> = { delivery: 'version', defects: 'testing' }
+
+export function resolveGroupId(group: string): SectionGroupId | undefined {
+  const target = groupAliases[group] || group
+  return workspaceGroups.some(item => item.id === target) ? target as SectionGroupId : undefined
+}
+
 /** 分区页签的目标页：取该分区第一个可见页，档案页（hidden）不占页签位次。 */
-export function firstGroupSection(group: SectionGroupId): SectionId | undefined {
+export function firstGroupSection(group: string): SectionId | undefined {
+  const resolved = resolveGroupId(group)
+  if (!resolved) return undefined
   for (const domain of domains) {
-    const found = domain.sections.find(item => item.group === group && !item.hidden)
+    const found = domain.sections.find(item => item.group === resolved && !item.hidden)
     if (found) return found.id
   }
   return undefined

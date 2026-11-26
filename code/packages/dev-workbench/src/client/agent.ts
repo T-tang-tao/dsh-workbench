@@ -39,6 +39,9 @@ export interface AgentContext {
   runId?: string
   analysisId?: string
   planId?: string
+  /** 版本计划上下文：只作提示，不表示需求已加入版本集合。 */
+  releaseId?: string
+  releaseName?: string
   sources?: string[]
   feedbackId?: string
   /** 方案审阅：判定新增模块还是迭代现有模块，产出实施计划与影响范围。 */
@@ -234,6 +237,7 @@ export function buildAgentPrompt(context: AgentContext): string {
     context.runId ? `历史运行 ID：${context.runId}` : '',
     context.analysisId ? `代码影响分析 ID：${context.analysisId}` : '',
     context.planId ? `版本测试计划 ID：${context.planId}` : '',
+    context.releaseId ? `版本计划：${context.releaseId}${context.releaseName ? `（${context.releaseName}）` : ''}；需求保存后仍需人工在版本详情确认加入需求集合，Agent 不修改版本台账状态。` : '',
     context.sources?.length ? `资产来源：\n${context.sources.join('\n')}` : '',
     context.feedbackId ? `来源反馈：${context.feedbackId}（不得凭空捏造反馈内容，需求背景须引用该反馈）` : '',
     context.proposal ? `方案审阅：判定应新增模块（new-module）还是迭代现有模块（iterate），并给出依据${context.proposalKind ? `；页面初判：${context.proposalKind}` : ''}` : '',
