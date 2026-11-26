@@ -26,11 +26,10 @@ import { ProjectAssets } from './modules/ProjectAssets.js'
 import { ProjectConfig } from './modules/ProjectConfig.js'
 import { ProjectFiles } from './modules/ProjectFiles.js'
 import { ProjectLifecycle } from './modules/ProjectLifecycle.js'
-import { Home } from './modules/Home.js'
+import { WorkEntry } from './modules/WorkEntry.js'
 import { Extensions } from './modules/Extensions.js'
 import { TeamPolicy } from './modules/TeamPolicy.js'
 import { AgentCenterHome } from './modules/agentCenter/AgentCenterHome.js'
-import { ProjectWork } from './modules/ProjectWork.js'
 import { WorkCenter } from './WorkCenter.js'
 import { ProjectWorks } from './modules/ProjectWorks.js'
 import { Proposals } from './modules/Proposals.js'
@@ -52,13 +51,12 @@ function Toast({ text, tone, onDismiss }: { text: string; tone: 'success' | 'war
 
 /** 子页内容组件。 */
 const sections: Record<Exclude<SectionId, 'config'>, (props: ModuleProps) => React.ReactElement> = {
-  home: props => <Home {...props} />,
+  home: props => <WorkEntry {...props} />,
   cockpit: props => <Cockpit {...props} />,
   'work-center': props => <WorkCenter api={props.store.api} services={props.services} />,
   'git-env': props => <GitEnvironment {...props} />,
   'agent-center': props => <AgentCenterHome {...props} />,
   projects: props => <ProjectOverview {...props} />,
-  'project-work': props => <ProjectWork {...props} />,
   overview: props => <ProjectLifecycle {...props} />,
   assets: props => <ProjectAssets {...props} />,
   'project-works': props => <ProjectWorks api={props.store.api} projectId={props.state.filters.projectId} />,

@@ -249,7 +249,7 @@ describe('shared workbench read model', () => {
     store.setSection('files');store.setSection('analysis');store.setAutomationTab('scenario')
     await store.selectProject('b')
     // Work 与 Project 合成一个域后只有一个记录位：切项目回到该域首屏，其余域各记各的。
-    expect(store.getSnapshot()).toMatchObject({sections:{workspace:'home',agents:'agent-center',settings:'config'},automationTab:'api'})
+    expect(store.getSnapshot()).toMatchObject({sections:{workspace:'projects',agents:'agent-center',settings:'config'},automationTab:'api'})
     await store.selectProject('a')
     expect(store.getSnapshot()).toMatchObject({sections:{workspace:'analysis'},automationTab:'scenario'})
     store.prepareRerun({...passingTask(),env:'deleted',errors:[],state:'failed'})

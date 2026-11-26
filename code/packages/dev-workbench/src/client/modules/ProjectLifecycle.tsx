@@ -96,7 +96,7 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
   }
   const openEntry = (entryId: string): void => {
     store.setViewFilter('project-work', { query: entryId })
-    drill('project-work')
+    drill('home')
   }
 
   const unknownTitle = degraded ? '项目数据读取失败，数字不可信' : '项目数据暂不可用'

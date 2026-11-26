@@ -9,26 +9,26 @@ describe('work-first navigation contract', () => {
     expect(domains.every(domain => domain.sidebar)).toBe(true)
   })
 
-  it('puts the two work scopes in one entry: 我的工作 then the six project partitions', () => {
-    expect(workspaceGroups.map(group => group.label)).toEqual(['我的工作', '概览', '需求', '方案与开发', '测试', '缺陷', '交付'])
-    expect(domainDefinition('workspace').sections.filter(section => section.group === 'mine').map(section => section.label)).toEqual(['首页', '任务', '待我决定', 'Git 管理'])
-    expect(firstSection('workspace')).toBe('home')
+  it('puts the two work scopes in one entry: 概览 then 我的工作 and the project partitions', () => {
+    expect(workspaceGroups.map(group => group.label)).toEqual(['概览', '我的工作', '需求', '方案与开发', '测试', '缺陷', '交付', 'Git 管理'])
+    expect(domainDefinition('workspace').sections.filter(section => section.group === 'mine').map(section => section.label)).toEqual(['待我决定', '任务', '工作入口'])
+    expect(firstSection('workspace')).toBe('projects')
   })
 
   it('keeps the project partitions and the tester pages together inside the workspace', () => {
     expect(domainDefinition('workspace').sections.filter(section => section.group === 'testing').map(section => section.label)).toEqual(['测试用例', '接口与场景', '环境管理', '测试执行', '测试分析'])
-    expect(firstGroupSection('mine')).toBe('home')
+    expect(firstGroupSection('mine')).toBe('cockpit')
     expect(firstGroupSection('overview')).toBe('projects')
   })
 
-  it('exposes the project work entry as a visible overview page', () => {
+  it('keeps only the project overview visible in the overview partition', () => {
     const overview = domainDefinition('workspace').sections.filter(section => section.group === 'overview')
-    expect(overview.filter(section => !section.hidden).map(section => section.label)).toEqual(['项目总览', '工作入口'])
-    expect(sectionDefinition('project-work')).toMatchObject({ id: 'project-work', label: '工作入口', group: 'overview' })
+    expect(overview.filter(section => !section.hidden).map(section => section.label)).toEqual(['项目总览'])
+    expect(sectionDefinition('project-work')).toMatchObject({ id: 'home', label: '工作入口', group: 'mine' })
   })
 
   it('keeps three work tabs and four Agent-center tabs', () => {
-    expect(domainDefinition('workspace').sections.filter(section => section.group === 'mine').map(section => section.label)).toEqual(['首页', '任务', '待我决定', 'Git 管理'])
+    expect(domainDefinition('workspace').sections.filter(section => section.group === 'mine').map(section => section.label)).toEqual(['待我决定', '任务', '工作入口'])
     expect(domainDefinition('agents').sections.map(section => section.label)).toEqual(['运行总览', 'Agent 团队', '扩展', '执行记录'])
     expect(domainDefinition('settings').sections.map(section => section.label)).toEqual(['项目配置'])
   })
@@ -50,18 +50,19 @@ describe('work-first navigation contract', () => {
     expect(needsProject('policy')).toBe(false)
     expect(needsProject('capabilities')).toBe(false)
     expect(needsProject('cockpit')).toBe(false)
-    expect(needsProject('project-work')).toBe(true)
+    expect(needsProject('project-work')).toBe(false)
     for (const section of ['cases', 'analysis', 'automation', 'execution', 'defects'] as const) expect(needsEnvironment(section)).toBe(true)
     expect(needsEnvironment('environments')).toBe(false)
     expect(needsProject('cases')).toBe(true)
     expect(needsProject('work-center')).toBe(false)
     // Git 管理是工作区级页面：新机器未配置项目数据时也要能打开。
     expect(needsProject('git-env')).toBe(false)
-    expect(sectionDefinition('git-env')).toMatchObject({ id: 'git-env', label: 'Git 管理', group: 'mine' })
+    expect(sectionDefinition('git-env')).toMatchObject({ id: 'git-env', label: 'Git 管理', group: 'git' })
   })
 
   it('maps deprecated sections and domains to the three current domains', () => {
-    expect(resolveSectionId('work')).toBe('project-work')
+    expect(resolveSectionId('work')).toBe('home')
+    expect(resolveSectionId('project-work')).toBe('home')
     expect(resolveSectionId('run-center')).toBe('records')
     expect(resolveSectionId('migration')).toBe('config')
     expect(resolveSectionId('preferences')).toBe('config')
@@ -77,7 +78,7 @@ describe('work-first navigation contract', () => {
     expect(domainDefinition('config').id).toBe('settings')
     expect(domainOf('cockpit').id).toBe('workspace')
     expect(domainOf('records').id).toBe('agents')
-    expect(firstSection('cockpit')).toBe('home')
+    expect(firstSection('cockpit')).toBe('projects')
   })
 
   it('keeps legacy keys resolvable to new domains', () => {
@@ -122,13 +123,14 @@ describe('work-first navigation contract', () => {
   })
 
   it('points each workspace group at its first visible page', () => {
-    expect(firstGroupSection('mine')).toBe('home')
+    expect(firstGroupSection('mine')).toBe('cockpit')
     expect(firstGroupSection('overview')).toBe('projects')
     expect(firstGroupSection('requirements')).toBe('requirements')
     expect(firstGroupSection('development')).toBe('proposals')
     expect(firstGroupSection('testing')).toBe('cases')
     expect(firstGroupSection('defects')).toBe('defects')
     expect(firstGroupSection('delivery')).toBe('changes')
+    expect(firstGroupSection('git')).toBe('git-env')
     expect(sectionDefinition('projects')).toMatchObject({ label: '项目总览', group: 'overview' })
     expect(sectionDefinition('records').label).toBe('执行记录')
     expect(sectionDefinition('policy').label).toBe('Agent 团队')
