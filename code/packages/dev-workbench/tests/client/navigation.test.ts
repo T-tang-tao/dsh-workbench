@@ -11,7 +11,7 @@ describe('work-first navigation contract', () => {
 
   it('puts the two work scopes in one entry: 我的工作 then the six project partitions', () => {
     expect(workspaceGroups.map(group => group.label)).toEqual(['我的工作', '概览', '需求', '方案与开发', '测试', '缺陷', '交付'])
-    expect(domainDefinition('workspace').sections.filter(section => section.group === 'mine').map(section => section.label)).toEqual(['首页', '任务', '待我决定'])
+    expect(domainDefinition('workspace').sections.filter(section => section.group === 'mine').map(section => section.label)).toEqual(['首页', '任务', '待我决定', 'Git 管理'])
     expect(firstSection('workspace')).toBe('home')
   })
 
@@ -28,7 +28,7 @@ describe('work-first navigation contract', () => {
   })
 
   it('keeps three work tabs and four Agent-center tabs', () => {
-    expect(domainDefinition('workspace').sections.filter(section => section.group === 'mine').map(section => section.label)).toEqual(['首页', '任务', '待我决定'])
+    expect(domainDefinition('workspace').sections.filter(section => section.group === 'mine').map(section => section.label)).toEqual(['首页', '任务', '待我决定', 'Git 管理'])
     expect(domainDefinition('agents').sections.map(section => section.label)).toEqual(['运行总览', 'Agent 团队', '扩展', '执行记录'])
     expect(domainDefinition('settings').sections.map(section => section.label)).toEqual(['项目配置'])
   })
@@ -45,7 +45,7 @@ describe('work-first navigation contract', () => {
   })
 
   it('marks global sections and environment-bound test sections', () => {
-    for (const section of ['home', 'cockpit', 'work-center', 'agent-center', 'policy', 'projects', 'capabilities', 'records', 'config'] as const) expect(isWorkspaceWide(section)).toBe(true)
+    for (const section of ['home', 'cockpit', 'work-center', 'git-env', 'agent-center', 'policy', 'projects', 'capabilities', 'records', 'config'] as const) expect(isWorkspaceWide(section)).toBe(true)
     // Agent 团队是工作区级团队画布；项目选择器只在规则视图内出现。
     expect(needsProject('policy')).toBe(false)
     expect(needsProject('capabilities')).toBe(false)
@@ -55,6 +55,9 @@ describe('work-first navigation contract', () => {
     expect(needsEnvironment('environments')).toBe(false)
     expect(needsProject('cases')).toBe(true)
     expect(needsProject('work-center')).toBe(false)
+    // Git 管理是工作区级页面：新机器未配置项目数据时也要能打开。
+    expect(needsProject('git-env')).toBe(false)
+    expect(sectionDefinition('git-env')).toMatchObject({ id: 'git-env', label: 'Git 管理', group: 'mine' })
   })
 
   it('maps deprecated sections and domains to the three current domains', () => {

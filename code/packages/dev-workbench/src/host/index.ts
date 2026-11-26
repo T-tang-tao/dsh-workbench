@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, appendFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
@@ -11,7 +11,7 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import type { LedgerWriteResult, ProjectContextRequest, ProjectContextView, ProjectInitRecovery, ProjectGitTopologyView, GithubRepository, GithubRepositoryList, ProjectInitRecord } from '../shared/api.js'
+import type { LedgerWriteResult, ProjectContextRequest, ProjectContextView, ProjectInitRecovery, ProjectGitTopologyView, GithubRepository, GithubRepositoryList, ProjectInitRecord, GitEnvLoginState, GitEnvProxyRequest, GitEnvProxyResult, GitEnvRepositoryList, GitEnvSnapshot } from '../shared/api.js'
 import type { DocumentContent, DocumentList, DocumentHistoryRequest, DocumentHistoryResult, DocumentBaselineRequest, DocumentBaselineResult, DocumentVersionRequest, DocumentVersionResult, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, IssuesSettingsWrite, IssuesSyncView, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, CapabilityView, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult, ReleasesView } from '../shared/api.ts'
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest, ProductDocReviewRequest, ProductDocReviewResult, ProductDocCommitRequest, ProductDocCommitResult, PushBranchRequest, PushBranchResult, CreatePrRequest, CreatePrResult, PrStatusRequest, PrStatusResult, PrMergeRequest, PrMergeResult, SyncBaselineRequest, SyncBaselineResult } from '../shared/api.ts'
 import type { ModuleCreate, RequirementCreate, RequirementUpdate, EntityPatch, WritePreviewRequest, EntityValidationRequest, EntityWriteResult, WritePreviewResult } from '../shared/api.ts'
@@ -26,6 +26,8 @@ import type { WorkflowRecord } from './feedback-workflow.ts'
 import { IssuesSettingsManager, issueDescription, issueExternalKey, issueSource, issueTitle, issuesSettingsDomain, issuesSettingsOf, listGitHubIssues, repositoryFromRemote } from './issues.ts'
 import type { GhIssue } from './issues.ts'
 import { GithubRepositoryService } from './github-repos.ts'
+import { GitEnvironmentService } from './git-environment.ts'
+import type { GitEnvOperationRecord } from './git-environment.ts'
 import { InitRecords, initRecordsDomain } from './init-records.ts'
 import type { InitRecord } from './init-records.ts'
 import { callerSessionId } from './call-session.ts'
@@ -118,6 +120,7 @@ export class TestWorkbench extends TypertRemoteService {
   private initRecordsDomain?:Domain<typeof initRecordsDomain>
   private initRecords?:InitRecords
   private readonly githubRepositories=new GithubRepositoryService()
+  private readonly gitEnvironment=new GitEnvironmentService(undefined,undefined,record=>this.appendGitEnvRecord(record))
   /** 同一项目的同步互斥：并发请求共享同一个 Promise，不重复调用 gh、不重复写台账。 */
   private readonly issueSyncs=new Map<string,Promise<IssuesSyncView>>()
   /** Work Run hand-offs stay observable so cancellation can wait for a just-starting Task. */
@@ -393,6 +396,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   private async close():Promise<void> {
     this.closing=true
+    this.gitEnvironment?.dispose()
     if(this.scheduler)clearTimeout(this.scheduler)
     this.cache?.close()
     for(const controller of this.queries)controller.abort()
@@ -431,6 +435,14 @@ export class TestWorkbench extends TypertRemoteService {
   private stateRoot(workspaceRoot=this.snapshot().workspaceRoot):string {
     const identity=createHash('sha256').update(resolve(workspaceRoot)).digest('hex')
     return join(homedir(),'.dsh','dev-workbench','state',identity)
+  }
+  /** Git 管理页的操作记录只落动作、旧值、新值与结果；凭据已由服务层掩码。 */
+  private appendGitEnvRecord(record:GitEnvOperationRecord):void {
+    try {
+      const dir=this.stateRoot()
+      mkdirSync(dir,{recursive:true})
+      appendFileSync(join(dir,'git-env-operations.jsonl'),`${JSON.stringify(record)}\n`,'utf8')
+    } catch { /* 记录失败不影响检测与写入本身 */ }
   }
   private async query<T>(action:string,args:string[],signal:AbortSignal,config=this.snapshot(),input?:Record<string,unknown>):Promise<T> {
     if(this.closing)throw errorOf(new Error('Workbench is stopping'))
@@ -680,6 +692,23 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('projectGitStatus')
   async projectGitStatus(projectId:string,signal:AbortSignal):Promise<ProjectGitTopologyView>{
     return this.query('project-git',['--project',projectId,'--input'],signal,this.snapshot(),{action:'status'})
+  }
+  /** 本机 Git/GitHub 环境检测：页面专用，不走项目 CLI，也不依赖项目登记。 */
+  @Remote('gitEnvCheck')
+  async gitEnvCheck(refresh:boolean):Promise<GitEnvSnapshot>{
+    try{return await this.gitEnvironment.check(refresh===true)}catch(error){throw errorOf(error)}
+  }
+  @Remote('gitEnvLogin')
+  async gitEnvLogin(action:'start'|'status'|'cancel'):Promise<GitEnvLoginState>{
+    try{return await this.gitEnvironment.login(action)}catch(error){throw errorOf(error)}
+  }
+  @Remote('gitEnvRepositories')
+  async gitEnvRepositories(request:{limit?:number}):Promise<GitEnvRepositoryList>{
+    try{return await this.gitEnvironment.repositories(request?.limit??100)}catch(error){throw errorOf(error)}
+  }
+  @Remote('gitEnvProxy')
+  async gitEnvProxy(request:GitEnvProxyRequest):Promise<GitEnvProxyResult>{
+    try{return await this.gitEnvironment.proxy(request)}catch(error){throw errorOf(error)}
   }
   @Remote('projectGitInit')
   async projectGitInit(request:{projectId:string;target:'root'|'code'|'workspace'}):Promise<ProjectGitTopologyView>{

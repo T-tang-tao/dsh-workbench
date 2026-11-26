@@ -4,7 +4,7 @@ import type { LucideIcon } from 'lucide-react'
 /** 三个业务一级入口；Work 与 Project 合成「工作空间」的两个作用域，SuperAgent 主控由宿主侧栏独立注册。 */
 export type DomainId = 'workspace' | 'agents' | 'settings'
 export type SectionGroupId = 'mine' | 'overview' | 'requirements' | 'development' | 'testing' | 'defects' | 'delivery'
-export type SectionId = 'home' | 'cockpit' | 'work-center' | 'projects' | 'project-work' | 'project-works' | 'overview' | 'assets' | 'docs' | 'requirements' | 'feedback' | 'files' | 'analysis' | 'cases' | 'automation' | 'environments' | 'execution' | 'defects' | 'proposals' | 'tasks' | 'ui-design-assets' | 'changes' | 'releases' | 'capabilities' | 'agent-center' | 'policy' | 'records' | 'config'
+export type SectionId = 'home' | 'cockpit' | 'work-center' | 'git-env' | 'projects' | 'project-work' | 'project-works' | 'overview' | 'assets' | 'docs' | 'requirements' | 'feedback' | 'files' | 'analysis' | 'cases' | 'automation' | 'environments' | 'execution' | 'defects' | 'proposals' | 'tasks' | 'ui-design-assets' | 'changes' | 'releases' | 'capabilities' | 'agent-center' | 'policy' | 'records' | 'config'
 
 export interface SectionDefinition { id: SectionId; label: string; description: string; hidden?: boolean; group?: SectionGroupId }
 export interface SectionGroupDefinition { id: SectionGroupId; label: string }
@@ -26,6 +26,7 @@ const mineSections: readonly SectionDefinition[] = [
   { id: 'home', label: '首页', description: '发起和跟踪工作。', group: 'mine' },
   { id: 'work-center', label: '任务', description: '查看和创建工作任务。', group: 'mine' },
   { id: 'cockpit', label: '待我决定', description: '汇总各项目等你处理的事项与正在跑的任务。', group: 'mine' },
+  { id: 'git-env', label: 'Git 管理', description: '检查本机 Git、GitHub CLI、系统代理与登录状态。', group: 'mine' },
 ]
 
 const projectSections: readonly SectionDefinition[] = [
@@ -82,7 +83,7 @@ const domainList: readonly DomainDefinition[] = [
 ]
 export const domains: readonly DomainDefinition[] = domainList
 export const sidebarDomains: readonly DomainDefinition[] = domains.filter(domain => domain.sidebar)
-export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, cockpit: AlertTriangle, 'work-center': ListTodo, projects: FolderKanban, 'project-work': ListTodo, 'project-works': ListTodo, overview: Route, assets: Boxes, docs: FileText, requirements: ClipboardList, feedback: MessageSquarePlus, files: FolderOpen, analysis: ScanSearch, cases: FileCheck2, automation: ListChecks, environments: Boxes, execution: CircleGauge, defects: Bug, proposals: ClipboardList, tasks: ListChecks, changes: GitCompareArrows, releases: GitBranch, capabilities: Bot, 'agent-center': LayoutGrid, policy: Settings2, records: Bot, config: Settings2 }
+export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, cockpit: AlertTriangle, 'work-center': ListTodo, 'git-env': GitBranch, projects: FolderKanban, 'project-work': ListTodo, 'project-works': ListTodo, overview: Route, assets: Boxes, docs: FileText, requirements: ClipboardList, feedback: MessageSquarePlus, files: FolderOpen, analysis: ScanSearch, cases: FileCheck2, automation: ListChecks, environments: Boxes, execution: CircleGauge, defects: Bug, proposals: ClipboardList, tasks: ListChecks, changes: GitCompareArrows, releases: GitBranch, capabilities: Bot, 'agent-center': LayoutGrid, policy: Settings2, records: Bot, config: Settings2 }
 
 /** 旧域名继续可解析；新代码只应使用三个当前域。Work 与 Project 的旧域都落到「工作空间」。 */
 const domainAliases: Record<string, DomainId> = {
@@ -124,7 +125,7 @@ export function needsEnvironment(section: string): boolean {
 }
 /** 工作区级页面：不绑定项目，也不应被项目上下文卡住；`policy` 是项目级但自带未选项目空态。 */
 export function isWorkspaceWide(section: string): boolean {
-  return ['home', 'cockpit', 'work-center', 'agent-center', 'policy', 'projects', 'capabilities', 'records', 'config'].includes(resolveSectionId(section))
+  return ['home', 'cockpit', 'work-center', 'git-env', 'agent-center', 'policy', 'projects', 'capabilities', 'records', 'config'].includes(resolveSectionId(section))
 }
 export function needsProject(section: string): boolean { return !isWorkspaceWide(section) }
 /** 分区页签的目标页：取该分区第一个可见页，档案页（hidden）不占页签位次。 */
