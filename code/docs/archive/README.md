@@ -34,5 +34,6 @@ status: archived
 | [superagent-rd.md](superagent-rd.md) | 自主研发闭环（P0→P5）增补规格：审核 Agent、`reviews` 表、`decideNext`、Eval 审核门禁、项目策略均已实现；设计取舍并入 `modules/superagent.md` §16，兼容条款并入 §16.5 | 已落地，见 git log（2927cfc 起） |
 | [plans/2026-11-06-data-model-proposal.md](plans/2026-11-06-data-model-proposal.md) | 2026-11-06 数据模型/读写协议/SQLite 迁移设计草案；后续保留用于追溯，当前实际数据载体见 `data-model.md`，Work 契约见 `work-data-model.md` | 已归档，当前实现未按该草案整体落地 |
 | [plans/2026-11-direction-c/README.md](plans/2026-11-direction-c/README.md) | 方向 C Work / Project 双中心重构计划；31 项 DC-P1-001～DC-P6-006 已合入本地 dev，收尾验证与验收记录已归档；P6-007/P7 未启动。当前 Work 行为与数据契约见 [Work 规格](../modules/work.md) 和 [Work 数据模型](../work-data-model.md)，SuperAgent / Workbench 规则仍见各自现行规格 | 已落地，见 git log（2f74e63、be0233fa 及后续收尾提交） |
+| [design/environment-management.md](design/environment-management.md) | 环境管理扩展设计草案：环境级账号与自定义参数、HTTP/数据库/SSH 监控卡片、执行前健康门禁与人工放行；已按设计落地，行为并入 `modules/workbench.md` 环境章节与 `data-model.md` | 已实施，见 git log（本次环境管理扩展） |
 
 实施完成后，把对应条目的结论和吸收提交替换为实际结果；不预填未发生的提交号。

@@ -20,6 +20,7 @@ audience: 维护者与 AI coding agents
 | SuperAgent 编排 | DSH Storage Domain，当前 domain version 为 1；执行材料位于项目 `.dev-workbench/superagent/` | Ticket/Assignment/Session/Report/Eval/Review/Policy/Mandate/Approval 保持 SuperAgent 权威；当前未迁到 SQLite |
 | Work | 独立 DSH Storage Domain `dev_workbench_works` | 聚合、关系、CAS、幂等及 Artifact 晋升见 [Work 数据模型](work-data-model.md) |
 | Workbench 测试运行 | Python Runtime 项目报告归档及 Host Task 元数据 | Task 终态与报告完整性、测试质量结论分开；有效通过需有完整 Runtime 证据 |
+| 环境与健康检测 | `test_data/env-<id>.yaml` 的 `http`/`db`/`accounts`/`variables`/`checks`；放行与版本留痕在 `run-manifest.json` 顶层 `environment_override`/`env_revision` | 检测结果不写报告目录；Host 仅保留 60 秒缓存，环境 revision 变化即失效 |
 
 ## 当前约束
 

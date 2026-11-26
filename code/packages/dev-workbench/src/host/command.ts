@@ -27,5 +27,13 @@ export function runCommand(config: RuntimeConfig, request: RunRequest, runId: st
   args.push('--report',request.report,'--run-id',value(runId,'runId'))
   if(request.planId) args.push('--plan-id',value(request.planId,'planId'))
   if(request.output) args.push('--output',request.output)
+  if(request.environmentOverride){
+    const reason=value(request.environmentOverride.reason,'environmentOverride.reason').trim()
+    if(reason.length<5) throw new Error('environmentOverride.reason must be at least 5 characters')
+    if(!request.environmentOverride.envRevision) throw new Error('environmentOverride.envRevision is required')
+    const payload=JSON.stringify({...request.environmentOverride,reason})
+    if(payload.length>8192) throw new Error('environmentOverride is too large')
+    args.push('--environment-override',payload)
+  }
   return command(config,'run',args)
 }

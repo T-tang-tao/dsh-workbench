@@ -20,6 +20,7 @@ import type { GenerateUiHandoffRequest, ListUiDesignDraftsRequest, ReadUiDesignF
 import { UiDesignService } from '../ui-design/service.ts'
 import { command, collectArgs, runCommand } from './command.ts'
 import type { RuntimeConfig } from './command.ts'
+import { blockedMessage, completeOverride, overrideValid } from './environment-gate.ts'
 import { FeedbackWorkflows, feedbackWorkflowDomain, updateStage } from './feedback-workflow.ts'
 import type { WorkflowRecord } from './feedback-workflow.ts'
 import { IssuesSettingsManager, issueDescription, issueExternalKey, issueSource, issueTitle, issuesSettingsDomain, issuesSettingsOf, listGitHubIssues, repositoryFromRemote } from './issues.ts'
@@ -37,7 +38,7 @@ import { projectFingerprint } from './fingerprint.ts'
 import { ProjectOperations, workspaceIdentity } from './project-operations.ts'
 import { ProjectContextService } from '../context/project-context-service.ts'
 import { buildContextManifest } from '../context/context-manifest-service.ts'
-import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.ts'
+import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite, EnvironmentHealth } from '../shared/api.ts'
 export type * from '../shared/api.ts'
 import { apply as applySuperagent } from '../superagent/host/index.ts'
 import type { SuperagentConfig } from '../superagent/host/config.ts'
@@ -384,11 +385,11 @@ export class TestWorkbench extends TypertRemoteService {
       signal.throwIfAborted()
       const key=JSON.stringify([config,action,args])
       // 静态读只要输入指纹没变就可无限复用：fingerprint 已同时覆盖项目、runtime、workspace 清单与配置。
-      // collect 依赖环境/服务，保留短 TTL，不能跟着静态读一起常驻。
+      // collect 与 env-health 依赖环境/服务，保留短 TTL，不能跟着静态读一起常驻。
       const result=await this.cache.read<T>(key,this.cacheScope(config,projectId),fingerprint,async sharedSignal=>{
         const value=await this.query<T>(action,args,sharedSignal,{...config})
         return action==='collect'?{...value,collectedAt:new Date().toISOString()}:value
-      },signal,{refresh,cacheable:value=>!(value as {errors?:string[]}).errors?.length,...(action==='collect'?{}:{ttlMs:Number.POSITIVE_INFINITY})})
+      },signal,{refresh,cacheable:value=>!(value as {errors?:string[]}).errors?.length,...(action==='collect'?{}:action==='env-health'?{ttlMs:60_000}:{ttlMs:Number.POSITIVE_INFINITY})})
       return {...result,revision:fingerprint}
     }catch(error){throw errorOf(error)}
   }
@@ -517,6 +518,14 @@ export class TestWorkbench extends TypertRemoteService {
   async environmentDocument(projectId:string,id:string,workspaceRoot?:string,signal?:AbortSignal):Promise<EnvironmentDocument>{try{return await this.query('environment-document',['--project',projectId,'--input'],signal??new AbortController().signal,this.fileConfig({workspaceRoot}),{id})}catch(error){throw errorOf(error)}}
   @Remote('environmentOperation')
   async environmentOperation(request:EnvironmentWrite):Promise<EnvironmentView>{try{return await this.payload('environment-operation',request.projectId,request as unknown as Record<string,unknown>,undefined,'environment',this.fileConfig(request))}catch(error){throw errorOf(error)}}
+  @Remote('environmentHealth')
+  async environmentHealth(projectId:string,env:string,refresh:boolean,signal:AbortSignal):Promise<EnvironmentHealth>{
+    try {
+      const config=this.snapshot()
+      const load=()=>this.cachedQuery<EnvironmentHealth>('env-health',['--project',projectId,'--env',env],projectId,signal,refresh)
+      return (await this.projectOperation(config,projectId,load,'execution')).value
+    } catch(error) { throw errorOf(error) }
+  }
   private async projectMutation(action:string,request:{workspaceRoot:string}):Promise<WorkspaceView>{
     try {const config=this.validateWorkspace(request.workspaceRoot);return await this.query(action,['--input'],new AbortController().signal,config,request as Record<string,unknown>)}catch(error){throw errorOf(error)}
   }
@@ -1857,6 +1866,14 @@ export class TestWorkbench extends TypertRemoteService {
           if(originalEnv!==request.env)throw new Error(`失败重跑必须使用原环境 ${originalEnv}，请重新准备重跑。`)
         }
         if(!project.environments.some(env=>env.id===originalEnv))throw new Error(`原环境已不存在：${originalEnv}。请重新创建环境或选择新的测试范围。`)
+        const signal=new AbortController().signal
+        const health=await this.query<EnvironmentHealth>('env-health',['--project',request.projectId,'--env',originalEnv],signal,config)
+        if(!health.passed||health.stale){
+          if(!overrideValid(request.environmentOverride,health))throw new RemoteError('dev-workbench/environment-blocked',blockedMessage(health),{health})
+          request={...request,environmentOverride:completeOverride(request.environmentOverride!,health,callerSessionId()??'page')}
+        }else if(request.environmentOverride){
+          request={...request,environmentOverride:undefined}
+        }
         return this.manager.start(request,config,workRunId,timeoutMs)
       },'execution')
       this.invalidate(this.cacheScope({...this.snapshot(),workspaceRoot:task.workspaceRoot},task.projectId))

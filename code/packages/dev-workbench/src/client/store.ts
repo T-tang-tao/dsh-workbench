@@ -3,7 +3,7 @@ import { errorText, value, type WorkbenchRemote } from './api.js'
 import { domainOf, domains, firstSection, type DomainId, type SectionId } from './navigation.js'
 import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
 import type { ProjectMigrateResult } from '../shared/api.js'
-import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
+import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite, EnvironmentHealth, EnvironmentOverride } from '../shared/api.js'
 import type { ProductDocsView, ProductDocReviewRequest, ProductDocCommitRequest, DocumentHistoryResult, DocumentBaselineResult, DocumentVersionResult, PrStatusResult } from '../shared/api.js'
 
 /** 宿主 busy 错误表示写锁被占用、本次操作没有执行：这类错误可以安全重试。 */
@@ -50,6 +50,10 @@ export interface WorkbenchState {
   overview?: OverviewView; automation?: AutomationView; impact?: ImpactView; openApiPreview?: OpenApiPreview
   projectDialog?: ProjectDialog; projectInit?: ProjectInitSession; contextGeneration: number
   files?: FileView; environments?: EnvironmentView
+  /** 当前选中环境最近一次健康检测；未检测过时缺省，页面不得显示为健康。 */
+  environmentHealth?: EnvironmentHealth
+  /** 正式执行前被门禁拦下的健康结论；存在时页面显示阻断弹窗。 */
+  environmentBlock?: EnvironmentHealth
   sections: Record<DomainId, SectionId>; automationTab: 'api' | 'scenario'
   documents?: DocumentList; document?: DocumentContent; tasks?: TaskView[]
   cockpit?: CockpitView
@@ -119,6 +123,7 @@ export class WorkbenchStore {
   private readonly projectTabs = new Map<string, Pick<WorkbenchState, 'sections' | 'automationTab'>>()
   private filesGeneration = 0
   private environmentsGeneration = 0
+  private environmentHealthGeneration = 0
   private environmentDocumentGeneration = 0
   private environmentMutationGeneration = 0
   private overviewGeneration = 0
@@ -626,7 +631,7 @@ export class WorkbenchStore {
     // its loaded modules instead of clearing them just to reload the identical context.
     if (!force && projectId === this.state.filters.projectId && this.state.project?.project.id === projectId) return
     const token = ++this.generation
-    this.requestGeneration++; this.historyGeneration++; this.artifactGeneration++; this.projectPreviewGeneration++; this.filesGeneration++; this.environmentsGeneration++; this.environmentDocumentGeneration++; this.environmentMutationGeneration++
+    this.requestGeneration++; this.historyGeneration++; this.artifactGeneration++; this.projectPreviewGeneration++; this.filesGeneration++; this.environmentsGeneration++; this.environmentHealthGeneration++; this.environmentDocumentGeneration++; this.environmentMutationGeneration++
     const previous = this.state.filters
     // 需求 4.1：切换失败要退回原项目上下文，所以切换前把旧快照留一份。
     const previousContext = { project: this.state.project, assets: this.state.assets, viewFilters: this.state.viewFilters, task: this.state.task }
@@ -731,6 +736,18 @@ export class WorkbenchStore {
     try { const document = await value(this.api.environmentDocument(projectId, id, workspace)); if (token === this.environmentDocumentGeneration && this.contextCurrent(projectId, generation, workspace)) return document }
     catch (error) { if (token === this.environmentDocumentGeneration && this.contextCurrent(projectId, generation, workspace)) this.fail(error) }
   }
+  async loadEnvironmentHealth(refresh = false): Promise<void> {
+    const { projectId, env } = this.state.filters
+    if (!projectId || !env) return
+    const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot; const token = ++this.environmentHealthGeneration
+    this.loading('environment-health', true)
+    try {
+      const health = await value(this.api.environmentHealth(projectId, env, refresh))
+      if (token === this.environmentHealthGeneration && this.contextCurrent(projectId, generation, workspace) && this.state.filters.env === env) this.patch({ environmentHealth: health, environmentBlock: undefined })
+    } catch (error) { if (token === this.environmentHealthGeneration && this.contextCurrent(projectId, generation, workspace)) this.fail(error) }
+    finally { if (token === this.environmentHealthGeneration && this.contextCurrent(projectId, generation, workspace)) this.loading('environment-health', false) }
+  }
+  clearEnvironmentBlock(): void { if (this.state.environmentBlock) this.patch({ environmentBlock: undefined }) }
   async environmentOperation(request: EnvironmentWrite): Promise<EnvironmentView | undefined> {
     const { projectId } = request; const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot
     if (!this.contextCurrent(projectId, generation, workspace) || this.state.loading.includes('environment-operation')) return
@@ -750,7 +767,7 @@ export class WorkbenchStore {
       const project = this.state.project ? { ...this.state.project, environments: environments.environments, defaultEnv: environments.defaultEnv } : undefined
       if (project) this.cache.set(`project:${projectId}`, project)
       this.cache.set(`environments:${projectId}`, environments)
-      this.patch({ environments, project, filters, collection: undefined, preview: undefined, probe: undefined, check: undefined, selected: [], selection: 'selected', rerun: '', notice: '环境配置已保存；请重新收集执行项。', loading: this.state.loading.filter(item => ['start', 'stop', 'workspace', 'environment-operation'].includes(item)) })
+      this.patch({ environments, project, filters, collection: undefined, preview: undefined, probe: undefined, check: undefined, environmentHealth: undefined, environmentBlock: undefined, selected: [], selection: 'selected', rerun: '', notice: '环境配置已保存；请重新收集执行项。', loading: this.state.loading.filter(item => ['start', 'stop', 'workspace', 'environment-operation'].includes(item)) })
       return environments
     } catch (error) { if (this.contextCurrent(projectId, generation, workspace)) this.fail(error) }
     finally { if (token === this.environmentMutationGeneration && projectId === this.state.filters.projectId && workspace === this.state.workspace?.workspaceRoot) this.loading('environment-operation', false) }
@@ -925,7 +942,7 @@ export class WorkbenchStore {
     const scopeChanged = ['env', 'suite', 'level', 'keyword'].some(key => key in patch)
     const filters = { ...this.state.filters, ...patch }
     this.drafts.set(filters.projectId, filters)
-    this.patch({ filters, preview: undefined, ...(scopeChanged ? { selected: [], selection: 'selected' as const, rerun: '', runPlan: undefined } : {}), ...('env' in patch ? { probe: undefined, check: undefined } : {}) })
+    this.patch({ filters, preview: undefined, ...(scopeChanged ? { selected: [], selection: 'selected' as const, rerun: '', runPlan: undefined } : {}), ...('env' in patch ? { probe: undefined, check: undefined, environmentHealth: undefined, environmentBlock: undefined } : {}) })
   }
   collectionCurrent(): boolean { return !!this.state.collection && this.state.collection.key === collectionKey(this.state.filters) }
   async collect(force = false): Promise<void> {
@@ -964,7 +981,7 @@ export class WorkbenchStore {
     this.updateFilters({ env: run.env, suite: run.suite, level: 'all', keyword: '', output: '' }); this.patch({ selection: 'rerun-failed', rerun: run.runId, notice: `已准备失败重跑 ${run.runId}；使用原失败项的精确身份。` })
   }
   async preview(): Promise<void> { const token = this.requestGeneration; await this.action('preview', () => value(this.api.preview(this.request())), preview => { if (token === this.requestGeneration) this.patch({ preview }) }) }
-  async start(): Promise<void> { if (this.state.loading.includes('start')) return; await this.action('start', () => value(this.api.start(this.request())), task => { this.acceptTask(task); if (task.projectId === this.state.filters.projectId && task.workspaceRoot === this.state.workspace?.workspaceRoot) { this.patch({ preview: task.command, notice: '运行已启动；切换模块不会停止任务。' }); void this.pollTask() } }) }
+  async start(override?: EnvironmentOverride): Promise<void> { if (this.state.loading.includes('start') || this.state.loading.includes('environment-health')) return; const { projectId, env } = this.state.filters; if (!override && projectId && env) { const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot; const token = ++this.environmentHealthGeneration; this.loading('environment-health', true); try { const health = await value(this.api.environmentHealth(projectId, env, true)); if (token !== this.environmentHealthGeneration || !this.contextCurrent(projectId, generation, workspace) || this.state.filters.env !== env) return; this.patch({ environmentHealth: health }); if (!health.passed || health.stale) { this.patch({ environmentBlock: health }); return } } catch (error) { this.fail(error); return } finally { this.loading('environment-health', false) } } await this.action('start', () => value(this.api.start({ ...this.request(), ...(override ? { environmentOverride: override } : {}) })), task => { this.acceptTask(task); if (task.projectId === this.state.filters.projectId && task.workspaceRoot === this.state.workspace?.workspaceRoot) { this.patch({ preview: task.command, notice: '运行已启动；切换模块不会停止任务。', environmentBlock: undefined }); void this.pollTask() } }) }
   async stop(taskId = this.state.task?.taskId || this.state.hostTask?.taskId || ''): Promise<void> { if (!taskId) return; await this.action('stop', () => value(this.api.stop(taskId)), task => this.acceptTask(task)) }
   async check(probe: boolean): Promise<void> {
     const { projectId, env } = this.state.filters; const token = this.generation

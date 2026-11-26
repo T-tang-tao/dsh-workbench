@@ -16,7 +16,7 @@ describe('work-first navigation contract', () => {
   })
 
   it('keeps the project partitions and the tester pages together inside the workspace', () => {
-    expect(domainDefinition('workspace').sections.filter(section => section.group === 'testing').map(section => section.label)).toEqual(['测试用例', '接口与场景', '测试执行', '测试分析'])
+    expect(domainDefinition('workspace').sections.filter(section => section.group === 'testing').map(section => section.label)).toEqual(['测试用例', '接口与场景', '环境管理', '测试执行', '测试分析'])
     expect(firstGroupSection('mine')).toBe('home')
     expect(firstGroupSection('overview')).toBe('projects')
   })
@@ -34,7 +34,7 @@ describe('work-first navigation contract', () => {
   })
 
   it('resolves every workbench section to the workspace or its own domain', () => {
-    for (const section of ['home', 'cockpit', 'work-center', 'projects', 'requirements', 'docs', 'files', 'feedback', 'proposals', 'tasks', 'cases', 'automation', 'execution', 'analysis', 'defects', 'changes', 'project-work'] as const) {
+    for (const section of ['home', 'cockpit', 'work-center', 'projects', 'requirements', 'docs', 'files', 'feedback', 'proposals', 'tasks', 'cases', 'automation', 'environments', 'execution', 'analysis', 'defects', 'changes', 'project-work'] as const) {
       expect(domainOf(section).id).toBe('workspace')
     }
     expect(sectionDefinition('docs')).toMatchObject({ id: 'docs', label: '产品文档' })
@@ -52,6 +52,7 @@ describe('work-first navigation contract', () => {
     expect(needsProject('cockpit')).toBe(false)
     expect(needsProject('project-work')).toBe(true)
     for (const section of ['cases', 'analysis', 'automation', 'execution', 'defects'] as const) expect(needsEnvironment(section)).toBe(true)
+    expect(needsEnvironment('environments')).toBe(false)
     expect(needsProject('cases')).toBe(true)
     expect(needsProject('work-center')).toBe(false)
   })
@@ -88,6 +89,7 @@ describe('work-first navigation contract', () => {
     expect(legacyTarget('dev-workbench-run-center')).toMatchObject({ domain: 'agents', section: 'records' })
     expect(legacyTarget('dev-workbench-agents')).toMatchObject({ domain: 'agents', section: 'records' })
     expect(legacyTarget('dev-workbench-config')).toMatchObject({ domain: 'settings', section: 'config' })
+    expect(legacyTarget('dev-workbench-environments')).toMatchObject({ domain: 'workspace', section: 'environments' })
     expect(legacyTarget('dev-workbench-testing')).toBeUndefined()
     expect(new Set(legacyPanels.map(panel => panel.key)).size).toBe(legacyPanels.length)
     for (const panel of legacyPanels) expect(domainDefinition(panel.domain).sections.some(section => section.id === panel.section)).toBe(true)

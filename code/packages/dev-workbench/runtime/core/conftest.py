@@ -122,7 +122,9 @@ def env(request):
         failed = [c for c in gate["checks"] if not c["passed"]]
         details = [f"{check['name']} ({check.get('category', 'unknown')}): {check.get('detail', '未提供详情')}" for check in failed]
         log.error("env-check 门禁未通过：%s", "; ".join(details))
-        if os.environ.get("TEST_STRICT_GATE", "1") == "1":
+        if os.environ.get("TEST_ENV_OVERRIDE") == "1":
+            log.error("env-check 未通过但本次为人工放行；运行仍记为环境未验证，详见 env-check.json")
+        elif os.environ.get("TEST_STRICT_GATE", "1") == "1":
             # pytest-native：抛普通异常让 pytest 把整个 session 标 error，
             # 不再调用 pytest.exit（pytest.exit 是 CLI 工具 API，fixture 内调用
             # 是反 pytest 模式，会让 contract test 难以覆盖）。
