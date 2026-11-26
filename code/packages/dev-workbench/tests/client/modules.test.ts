@@ -678,7 +678,7 @@ describe('domain navigation', () => {
   it('orders the three entries and keeps one name per destination', () => {
     expect(sidebarDomains.map(domain => domain.label)).toEqual(['工作空间', 'Agent 中心', '工作台配置'])
     expect(sidebarDomains.map(domain => domain.key)).toEqual(['dev-workbench-workspace', 'dev-workbench-agent-center', 'dev-workbench-settings'])
-    expect(sidebarDomains[0].sections.filter(section => section.group === 'mine').map(section => section.label)).toEqual(['首页', '任务', '待我决定'])
+    expect(sidebarDomains[0].sections.filter(section => section.group === 'mine').map(section => section.label)).toEqual(['首页', '任务', '待我决定', 'Git 管理'])
     expect(sidebarDomains[0].sections.filter(section => !section.hidden && section.group !== 'mine').map(section => section.label)).toEqual(['项目总览', '工作入口', '需求', '产品文档', '项目资料', '问题', '方案', '开发任务', '设计资产', '测试用例', '接口与场景', '环境管理', '测试执行', '测试分析', '缺陷', '代码变更与评审', '版本计划'])
     expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['运行总览', 'Agent 团队', '扩展', '执行记录'])
     expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['项目配置'])
@@ -720,7 +720,7 @@ describe('domain navigation', () => {
     expect(h1(header(home))).toContain('工作空间')
     // 一级页签是分区：我的工作 + 六个项目分区；默认落在我的工作 · 首页。
     ordered(nav(home), ['我的工作', '概览', '需求', '方案与开发', '测试', '缺陷', '交付'])
-    ordered(sectionTabs(home), ['>首页<', '>任务<', '>待我决定<'])
+    ordered(sectionTabs(home), ['>首页<', '>任务<', '>待我决定<', '>Git 管理<'])
     expect(home).toContain('aria-selected="true"')
     // 我的工作是工作区级作用域：不带项目选择器。
     expect(home).not.toContain('aria-label="当前项目"')

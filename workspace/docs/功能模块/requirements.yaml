@@ -47,6 +47,10 @@ modules:
     name: 研发协作
     docs: docs/功能模块/研发协作
     status: draft
+  - module_id: 工作空间
+    name: 工作空间
+    docs: docs/功能模块/工作空间
+    status: draft
 changes:
   - date: '2026-11-10'
     requirement_id: DEV_WORKBENCH-REQ-001
@@ -367,6 +371,22 @@ changes:
     to: draft
     summary: 新建需求 DEV_WORKBENCH-COLLAB-007（版本计划与分支归属）
     source: 用户 2026-11-26 确认按方案 B 与各自本地加 Git 推进版本计划线；本轮只承载 P1 台账与只读投影，三视角与测试资产归属不在范围内
+  - date: '2026-11-26'
+    requirement_id: DEV_WORKBENCH-COLLAB-008
+    actor: agent:dev-workbench
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-COLLAB-008（本机 Git 与 GitHub 环境自检与代理配置）
+    source: 用户 2026-11-26 在项目初始化时遇到 git clone 长时间停滞，排查发现 git 直连 GitHub 未使用本机系统代理；要求在工作空间顶部导航提供 gh 安装检测、登录与 git 代理配置入口
+  - date: '2026-11-26'
+    requirement_id: DEV_WORKBENCH-COLLAB-008
+    actor: agent:dev-workbench
+    action: updated
+    from: draft
+    to: draft
+    summary: 需求 DEV_WORKBENCH-COLLAB-008 改挂新建模块「工作空间」
+    source: 用户 2026-11-26 要求模块也落到工作空间，新建模块承载工作空间顶部导航下的 Git 管理入口
 requirements:
   - requirement_id: DEV_WORKBENCH-REQ-001
     title: 需求评审结论与评审人可追溯
@@ -1510,6 +1530,47 @@ requirements:
         status: draft
     revision: 1
     updated: '2026-11-26T10:00:00Z'
+    updated_by: agent:dev-workbench
+  - requirement_id: DEV_WORKBENCH-COLLAB-008
+    title: 本机 Git 与 GitHub 环境自检与代理配置
+    module_id: 工作空间
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-26 在项目初始化时遇到 git clone 长时间停滞，排查发现工作台执行的 git 直连 GitHub，没有使用本机系统代理 127.0.0.1:7897；要求在工作空间顶部导航提供一个入口，能检测 gh 是否安装与登录、显示登录账号、并配置 git 代理。
+    description: >-
+      工作空间顶部导航新增「Git 管理」页，面向本机 Git 与 GitHub CLI 环境。检测 gh 是否安装，未安装时只给
+      出与当前系统匹配的手动安装指引，不代装；已安装时显示登录状态、登录账号、host、protocol 与 token
+      scopes，并提供登录入口，由页面执行登录命令、由人在浏览器完成授权，页面轮询刷新登录结果。页面同时
+      展示 Windows 系统代理、git 实际生效的代理及其来源（http.proxy、http.<url>.proxy、HTTPS_PROXY 等），
+      标出「系统代理已开启但 git 未使用」这类不一致，并允许二次确认后把代理写入 git 配置、写入后回读校验。
+      页面只改本机 git 配置，不写仓库、不 push、不切换分支；token 与密码只显示掩码，不落盘、不回传。gh 登录
+      状态同时驱动项目列表：已登录时按账号列出可访问的 GitHub 项目，含名称、owner、可见性与默认分支；
+      未登录或登录失效时只显示登录入口，不发请求、不展示空列表。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-COLLAB-008-AC-001
+        text: 给定本机系统代理已开启为 127.0.0.1:7897 且没有任何 git 代理配置，当打开「Git 管理」页，则分别显示系统代理取值与 git 生效代理（无），标记「git 未使用系统代理」，并给出可复制的 github.com 作用域配置命令；不得把系统代理显示成 git 已生效。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-008-AC-002
+        text: 给定页面处于代理写入确认状态，当用户确认，则先展示配置键、作用域与改动前后的值，写入后回读得到相同值并显示成功；取消时不写入，页面继续显示原值。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-008-AC-003
+        text: 给定本机未安装 gh，当打开「Git 管理」页，则显示「未安装」与 Windows 手动安装指引，不自动下载或安装；git 版本、代理等其余检测项仍正常展示。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-008-AC-004
+        text: 给定 gh 已安装但未登录，当用户点击登录，则页面执行登录命令并显示等待授权，授权完成后刷新为已登录账号、host、protocol 与 token scopes；取消授权或超时则回到未登录并显示原因，不把等待状态显示成已登录。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-008-AC-005
+        text: 给定 git、gh 或系统代理信息任一项读取失败，则该项显示「不可用」与失败原因，其余项与页面其他入口仍可用，不产生整页错误；任何位置不得输出完整 token 或密码。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-008-AC-006
+        text: 给定 gh 已登录，当打开页面或刷新项目列表，则列出该账号可访问的 GitHub 项目，每项显示名称、owner、private 标记与默认分支；列表为空时显示「该账号没有可访问项目」，不显示空白区域。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-008-AC-007
+        text: 给定 gh 未登录或登录失效，当查看项目列表，则显示「未登录」与登录入口，不发起列表请求，也不把空列表显示成没有项目；登录成功后刷新出项目列表。
+        status: draft
+    revision: 2
+    updated: '2026-11-26T12:34:56Z'
     updated_by: agent:dev-workbench
 traceability:
   coverage_statuses:

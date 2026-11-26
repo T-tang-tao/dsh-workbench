@@ -497,6 +497,112 @@ export interface GithubRepositoryList {
   error: string
 }
 
+/** 本机 Git / GitHub CLI 的环境快照；单项失败只写该字段的 error，不影响其它项。 */
+export interface GitEnvToolInfo {
+  installed: boolean
+  version: string
+  path: string
+  error: string
+}
+
+export interface GitEnvSystemProxy {
+  supported: boolean
+  enabled: boolean
+  server: string
+  bypass: string
+  /** 非 Windows 或注册表读取失败时的可读原因；空串表示读取成功。 */
+  error: string
+}
+
+/** git 代理来源：配置项或环境变量；`selected` 表示按 git 优先级实际生效的那一条。 */
+export interface GitEnvProxySource {
+  key: string
+  value: string
+  origin: string
+  selected: boolean
+}
+
+export interface GitEnvProxy {
+  /** git 实际生效的代理；空串表示无任何代理来源。 */
+  effective: string
+  source: string
+  sources: GitEnvProxySource[]
+  noProxy: string
+  error: string
+}
+
+export interface GitEnvAccount {
+  host: string
+  account: string
+  protocol: string
+  scopes: string[]
+  /** 只保留掩码，完整 token 不进入页面、日志与操作记录。 */
+  tokenMasked: string
+  active: boolean
+}
+
+export interface GitEnvLogin {
+  installed: boolean
+  loggedIn: boolean
+  accounts: GitEnvAccount[]
+  error: string
+}
+
+export interface GitEnvSnapshot {
+  checkedAt: string
+  durationMs: number
+  platform: string
+  git: GitEnvToolInfo
+  gh: GitEnvToolInfo
+  systemProxy: GitEnvSystemProxy
+  gitProxy: GitEnvProxy
+  login: GitEnvLogin
+  /** 系统代理开启且 git 无任何代理来源。 */
+  mismatch: boolean
+  /** 可直接复制的 github.com 作用域代理命令；无可写值时为空串。 */
+  proxyCommand: string
+}
+
+export interface GitEnvLoginState {
+  status: 'idle' | 'waiting' | 'logged-in' | 'failed'
+  message: string
+  startedAt: string
+}
+
+export interface GitEnvRepository {
+  nameWithOwner: string
+  owner: string
+  isPrivate: boolean
+  defaultBranch: string
+  updatedAt: string
+}
+
+export interface GitEnvRepositoryList {
+  loggedIn: boolean
+  repositories: GitEnvRepository[]
+  error: string
+}
+
+export interface GitEnvProxyRequest {
+  action: 'set' | 'clear'
+  key: string
+  scope: 'global' | 'system'
+  value: string
+}
+
+export interface GitEnvProxyResult {
+  ok: boolean
+  key: string
+  scope: string
+  before: string
+  after: string
+  verified: boolean
+  errorCode: string
+  message: string
+  /** 命令输出摘要，已脱敏并限长。 */
+  output: string
+}
+
 /** C 端选中仓库后写入草稿的规范化来源。 */
 export interface ProjectInitRepository {
   provider: 'github'

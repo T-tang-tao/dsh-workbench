@@ -2,7 +2,7 @@
 title: 开发工作台实施记录（索引）
 type: implementation-ledger
 created: 2026-10-21
-updated: 2026-11-25
+updated: 2026-11-26
 status: active
 ---
 
@@ -35,6 +35,8 @@ status: active
 - **SuperAgent 看板与交互**：调整任务卡、协作图、下一步动作、取消流程及项目上下文交互。
 
 ## 最近 5 条
+
+- **2026-11-26 Git 管理页（COLLAB-008 draft）**：工作空间「我的工作」新增 Git 管理页，宿主新增 `gitEnvCheck` / `gitEnvLogin` / `gitEnvRepositories` / `gitEnvProxy` 四个页面专用 Remote（不暴露 Agent Tool）。检测 git/gh 版本与路径、Windows 系统代理、git 生效代理来源（url 级 > http.proxy > HTTPS_PROXY > ALL_PROXY）、gh 登录态（token 仅掩码）；未登录不请求仓库列表，已登录按更新时间倒序列出账号项目；支持 `gh auth login --web` 等待授权（5 分钟超时、可取消）与默认键 `http.https://github.com.proxy` 的 global 代理写入/清除，写前展示前后值并二次确认，写后回读校验，操作记录落本机 JSONL。导航、页面、共享类型与 Agent 工具排除同步更新；新增 `tests/host/git-environment.test.ts` 并更新导航/模块断言。验证：`node scripts/build.mjs --typecheck` 通过；Vitest 148 files / 1392 tests 全通过；build、check-theme、check-docs（0 errors）、check-content（0 errors）、requirements/product-docs lint 通过。`check-client` 仍失败：HEAD 基线自身即 3,598,228 字节 > 3,550,000（本次 +29,975），属既有超预算，未改机检阈值。本任务未提交、未推送。
 
 - **2026-11-24 四域导航与页面归并**：侧栏由六个业务入口收敛为工作 / 项目空间 / Agent 中心 / 工作台配置四个，SuperAgent 保持独立；工作域合并工作首页、工作任务、待我决定与全局看板为四页签；执行记录迁入 Agent 中心，能力与工具、Agent 团队改名并前置全部 Agent；项目工作入口改为项目空间概览的可见页签并新增「打开项目看板」；移除运行诊断、迁移与对账、界面偏好的占位入口。新增 `DEV_WORKBENCH-REQ-028`（draft）与模块 README / 产品文档 v0.4 同步；`pnpm verify:full` 通过（135 files / 1263 Vitest + Python 868 passed / 2 skipped），CSS 换行修复后 `pnpm verify` 通过（135 files / 1264 Vitest；Python 未因 CSS-only 变更重跑）。test Profile 安装包 SHA256 `637a62a7105ffb5d0a50e3556d8b98f2a44e39d771f7da7e72a3be55e93cc452`；在线验收通过：四入口顺序、工作四页签、看板只读且无项目选择器、Agent 三页签与全部 Agent 表、项目概览工作入口与打开项目看板、设置单页、1024 无横向溢出、console 0 error；证据见 `tmp/ia-nav/artifacts/`。改动由 `0e041c9` 合入 `dev`（PR #52，merge `adaf1ee`），并由 `256b2e4` 合入 `master`。
 - **2026-11-23 工作任务页面 UI 与归档/删除**：修复 Work 列表行被通用按钮样式覆盖导致的居中、nowrap、胶囊外观与空态按钮叠字；搜索框收敛为 420px、补「搜索」标签、清空按钮、Esc 清空与「匹配 N 个」计数，并重置全局输入框边框/焦点样式；统一「工作任务」列表/详情的卡片、工具栏、空态与令牌内距，详情去掉实现口径并把 Work ID/来源收进「技术信息」；Work 领域新增 `archivedAt/archivedBy/archiveReason`、`includeArchived` 列表过滤与 `WORK_ARCHIVED` 只读门禁，提供归档/恢复与无执行证据的受控永久删除（`WORK_ARCHIVE_BLOCKED` / `WORK_DELETE_BLOCKED`、revision CAS、删除幂等）。新增/更新 Work 策略、Service、Repository、Host Remote、Client 行渲染与布局契约测试；`pnpm verify:full` 132 files / 1215 Vitest + 863 Python（2 skipped）通过，`pnpm pack:plugin` 与 `node tools/check-package.mjs`（506 files / 0 errors）通过，test Profile 安装后 1024/1366/1600 宽度完成列表、详情、搜索、归档/恢复与删除弹窗验收；证据见 `tmp/work-center-ui/screenshots/`。本任务未提交、未推送。
