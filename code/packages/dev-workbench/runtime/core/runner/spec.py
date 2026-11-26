@@ -25,6 +25,8 @@ class RunSpec:
     manifest_path: Path | None = None
     attempt: int = 1
     plan_id: str | None = None
+    env_revision: str = ""
+    environment_override: dict | None = None
 
     def __post_init__(self) -> None:
         if self.suite not in {"api", "workflow", "ui", "perf", "all"}:

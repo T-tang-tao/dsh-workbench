@@ -1,10 +1,10 @@
-import { AlertTriangle, Bot, Boxes, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, FolderKanban, FolderOpen, GitCompareArrows, LayoutDashboard, LayoutGrid, ListChecks, ListTodo, MessageSquarePlus, Route, ScanSearch, Settings2 } from 'lucide-react'
+import { AlertTriangle, Bot, Boxes, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, FolderKanban, FolderOpen, GitBranch, GitCompareArrows, LayoutDashboard, LayoutGrid, ListChecks, ListTodo, MessageSquarePlus, Route, ScanSearch, Settings2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
 /** 三个业务一级入口；Work 与 Project 合成「工作空间」的两个作用域，SuperAgent 主控由宿主侧栏独立注册。 */
 export type DomainId = 'workspace' | 'agents' | 'settings'
 export type SectionGroupId = 'mine' | 'overview' | 'requirements' | 'development' | 'testing' | 'defects' | 'delivery'
-export type SectionId = 'home' | 'cockpit' | 'work-center' | 'projects' | 'project-work' | 'project-works' | 'overview' | 'assets' | 'docs' | 'requirements' | 'feedback' | 'files' | 'analysis' | 'cases' | 'automation' | 'execution' | 'defects' | 'proposals' | 'tasks' | 'ui-design-assets' | 'changes' | 'capabilities' | 'agent-center' | 'policy' | 'records' | 'config'
+export type SectionId = 'home' | 'cockpit' | 'work-center' | 'projects' | 'project-work' | 'project-works' | 'overview' | 'assets' | 'docs' | 'requirements' | 'feedback' | 'files' | 'analysis' | 'cases' | 'automation' | 'environments' | 'execution' | 'defects' | 'proposals' | 'tasks' | 'ui-design-assets' | 'changes' | 'releases' | 'capabilities' | 'agent-center' | 'policy' | 'records' | 'config'
 
 export interface SectionDefinition { id: SectionId; label: string; description: string; hidden?: boolean; group?: SectionGroupId }
 export interface SectionGroupDefinition { id: SectionGroupId; label: string }
@@ -43,10 +43,12 @@ const projectSections: readonly SectionDefinition[] = [
   { id: 'ui-design-assets', label: '设计资产', description: '查看项目已批准的 UI 设计基线。', group: 'development' },
   { id: 'cases', label: '测试用例', description: '管理功能和自动化用例。', group: 'testing' },
   { id: 'automation', label: '接口与场景', description: '管理接口测试和业务场景。', group: 'testing' },
+  { id: 'environments', label: '环境管理', description: '维护环境账号、测试参数与服务监控。', group: 'testing' },
   { id: 'execution', label: '测试执行', description: '运行测试并查看报告。', group: 'testing' },
   { id: 'analysis', label: '测试分析', description: '检查测试环境、覆盖与质量。', group: 'testing' },
   { id: 'defects', label: '缺陷', description: '跟踪缺陷和回归范围。', group: 'defects' },
   { id: 'changes', label: '代码变更与评审', description: '审阅代码变更和交付计划。', group: 'delivery' },
+  { id: 'releases', label: '版本计划', description: '按版本查看需求集合、分支归属与合并进度。', group: 'delivery' },
 ]
 
 const workspaceSections: readonly SectionDefinition[] = [...mineSections, ...projectSections]
@@ -80,7 +82,7 @@ const domainList: readonly DomainDefinition[] = [
 ]
 export const domains: readonly DomainDefinition[] = domainList
 export const sidebarDomains: readonly DomainDefinition[] = domains.filter(domain => domain.sidebar)
-export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, cockpit: AlertTriangle, 'work-center': ListTodo, projects: FolderKanban, 'project-work': ListTodo, 'project-works': ListTodo, overview: Route, assets: Boxes, docs: FileText, requirements: ClipboardList, feedback: MessageSquarePlus, files: FolderOpen, analysis: ScanSearch, cases: FileCheck2, automation: ListChecks, execution: CircleGauge, defects: Bug, proposals: ClipboardList, tasks: ListChecks, changes: GitCompareArrows, capabilities: Bot, 'agent-center': LayoutGrid, policy: Settings2, records: Bot, config: Settings2 }
+export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, cockpit: AlertTriangle, 'work-center': ListTodo, projects: FolderKanban, 'project-work': ListTodo, 'project-works': ListTodo, overview: Route, assets: Boxes, docs: FileText, requirements: ClipboardList, feedback: MessageSquarePlus, files: FolderOpen, analysis: ScanSearch, cases: FileCheck2, automation: ListChecks, environments: Boxes, execution: CircleGauge, defects: Bug, proposals: ClipboardList, tasks: ListChecks, changes: GitCompareArrows, releases: GitBranch, capabilities: Bot, 'agent-center': LayoutGrid, policy: Settings2, records: Bot, config: Settings2 }
 
 /** 旧域名继续可解析；新代码只应使用三个当前域。Work 与 Project 的旧域都落到「工作空间」。 */
 const domainAliases: Record<string, DomainId> = {
@@ -136,7 +138,7 @@ export function firstGroupSection(group: SectionGroupId): SectionId | undefined 
 export function firstSection(domain: string): SectionId {
   return domainDefinition(domain).sections[0].id
 }
-export interface LegacyPanel { key: string; domain: DomainId; section: SectionId; openEnvironment?: boolean }
+export interface LegacyPanel { key: string; domain: DomainId; section: SectionId }
 export const legacyPanels: readonly LegacyPanel[] = [
   { key: 'dev-workbench', domain: 'workspace', section: 'home' },
   { key: 'dev-workbench-cockpit', domain: 'workspace', section: 'cockpit' },
@@ -153,7 +155,7 @@ export const legacyPanels: readonly LegacyPanel[] = [
   { key: 'dev-workbench-reports', domain: 'workspace', section: 'execution' },
   { key: 'dev-workbench-defects', domain: 'workspace', section: 'defects' },
   { key: 'dev-workbench-changes', domain: 'workspace', section: 'changes' },
-  { key: 'dev-workbench-environments', domain: 'workspace', section: 'analysis', openEnvironment: true },
+  { key: 'dev-workbench-environments', domain: 'workspace', section: 'environments' },
   { key: 'dev-workbench-run-center', domain: 'agents', section: 'records' },
   { key: 'dev-workbench-agents', domain: 'agents', section: 'records' },
   { key: 'dev-workbench-config', domain: 'settings', section: 'config' },

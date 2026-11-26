@@ -25,6 +25,7 @@ class RunConfig:
     output: str | None = None
     nodeids: tuple[str, ...] = ()
     plan_id: str | None = None
+    environment_override: dict | None = None
 
 
 def _mapping(path: Path) -> dict:

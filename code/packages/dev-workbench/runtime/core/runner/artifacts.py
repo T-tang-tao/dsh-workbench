@@ -51,7 +51,8 @@ def _event(state: str) -> dict[str, str]:
     return {"state": state, "at": datetime.now(timezone.utc).isoformat()}
 
 
-def initialize_run(directory: Path | str, identity: dict[str, Any], plan_id: str | None = None) -> dict[str, Any]:
+def initialize_run(directory: Path | str, identity: dict[str, Any], plan_id: str | None = None,
+                   environment_override: dict[str, Any] | None = None, env_revision: str = "") -> dict[str, Any]:
     directory = Path(directory)
     path = directory / "run-manifest.json"
     if path.exists():
@@ -63,6 +64,10 @@ def initialize_run(directory: Path | str, identity: dict[str, Any], plan_id: str
                 "state": "started", "archive_complete": False, "history": [_event("started")], "artifacts": {}}
     if plan_id:
         manifest["plan_id"] = plan_id
+    if env_revision:
+        manifest["env_revision"] = env_revision
+    if environment_override:
+        manifest["environment_override"] = environment_override
     atomic_json(path, manifest)
     return manifest
 
@@ -76,7 +81,8 @@ def create_run(spec: RunSpec) -> None:
     except OSError as exc:
         raise ValueError(f"无法创建输出目录: {spec.output_dir}: {exc}") from exc
     initialize_run(spec.output_dir, {"run_id": spec.run_id, "project": spec.project, "suite": spec.suite, "env": spec.env},
-                   plan_id=spec.plan_id)
+                   plan_id=spec.plan_id, environment_override=spec.environment_override,
+                   env_revision=spec.env_revision)
 
 
 def update_run_state(directory: Path | str, state: str) -> dict[str, Any]:

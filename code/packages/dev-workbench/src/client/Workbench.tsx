@@ -15,7 +15,8 @@ import { Cockpit, ProjectOverview } from './modules/Cockpit.js'
 import { Changes } from './modules/Changes.js'
 import { Defects } from './modules/Defects.js'
 import { DevTasks } from './modules/DevTasks.js'
-import { EnvironmentManager } from './modules/EnvironmentManager.js'
+import { Environments } from './modules/Environments.js'
+import { EnvironmentGateDialog } from './modules/EnvironmentHealth.js'
 import { Execution } from './modules/Execution.js'
 import { Feedback } from './modules/Feedback.js'
 import { ProductDocs } from './modules/ProductDocs.js'
@@ -65,6 +66,7 @@ const sections: Record<Exclude<SectionId, 'config'>, (props: ModuleProps) => Rea
   analysis: props => <Analysis {...props} />,
   cases: props => <Cases {...props} />,
   automation: props => <Automation {...props} />,
+  environments: props => <Environments {...props} />,
   execution: props => <><Execution {...props} /><Reports {...props} /></>,
   defects: props => <Defects {...props} />,
   proposals: props => <Proposals {...props} />,
@@ -93,7 +95,6 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const Icon = activeDomain.icon
   const [agent, setAgent] = useState<AgentContext>()
   const agentSequence = useRef(0)
-  const [environmentOpen, setEnvironmentOpen] = useState(!!openEnvironment)
   const [firstRunDone, setFirstRunDone] = useState(() => firstRunSetupSeen())
   // 将外部导航目标同步到当前域选中的子页。
   useLayoutEffect(() => {
@@ -101,7 +102,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     if (store.getSnapshot().sections[activeDomain.id] !== pinned) store.setSection(pinned)
     setPinned(undefined)
   }, [store, activeDomain.id, pinned])
-  useLayoutEffect(() => { if (openEnvironment) setEnvironmentOpen(true) }, [openEnvironment])
+  useLayoutEffect(() => { if (openEnvironment) navigate('environments') }, [openEnvironment, navigate])
   const pageScroll = useRef<HTMLElement>(null)
   useLayoutEffect(() => { if (pageScroll.current) pageScroll.current.scrollTop = 0 }, [activeDomain.id, activeSection])
   // 换域/换子页时清掉上一页留下的错误条：它属于上一个页面的动作，
@@ -116,7 +117,6 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const generation = useRef(state.contextGeneration)
   useLayoutEffect(() => {
     setAgent(undefined)
-    if (generation.current !== state.contextGeneration) setEnvironmentOpen(false)
     generation.current = state.contextGeneration
   }, [state.contextGeneration])
   const onAgent: ModuleProps['onAgent'] = context => {
@@ -223,15 +223,15 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
         {needsEnvironment(activeSection) && <label className="twb-environment-select"><span>当前环境</span><select aria-label="当前测试环境" value={state.filters.env} disabled={!state.project || state.loading.includes('start')} onChange={event => store.updateFilters({ env: event.target.value })}>
           {!state.project?.environments.length && <option value="">未配置环境</option>}{state.project?.environments.map(env => <option key={env.id} value={env.id}>{env.id}</option>)}
         </select></label>}
-        {grouped && activeGroup === 'testing' && <button className="twb-nav-end" disabled={!state.project} onClick={() => setEnvironmentOpen(true)}><Settings2 size={15} />环境管理</button>}
+        {grouped && activeGroup === 'testing' && <button className="twb-nav-end" disabled={!state.project} onClick={() => navigate('environments')}><Settings2 size={15} />环境管理</button>}
       </div>}
     </div>}
     {state.error && <div className="twb-alert" role="alert"><strong>操作未完成</strong><span>{state.error}</span><button aria-label="关闭错误" onClick={() => store.clearError()}><X size={14} /></button></div>}
+    <EnvironmentGateDialog store={store} state={state} navigate={navigate} />
     {state.notice && <Toast text={state.notice} tone={state.noticeTone} onDismiss={dismissNotice} />}{state.hostTask && (state.hostTask.projectId !== state.filters.projectId || state.hostTask.workspaceRoot !== state.workspace?.workspaceRoot) && <div className="twb-notice twb-host-task"><span>另一个项目正在运行：{state.workspace?.projects.find(item => item.id === state.hostTask?.projectId)?.name || state.hostTask.projectId} · <Status value={state.hostTask.status} /></span><div><button disabled={state.hostTask.workspaceRoot !== state.workspace?.workspaceRoot || !state.workspace?.projects.some(item => item.id === state.hostTask?.projectId)} onClick={() => { void store.selectProject(state.hostTask!.projectId).then(() => navigate('execution')) }}>查看运行</button><button className="twb-danger" disabled={state.loading.includes('stop')} onClick={() => { void store.stop(state.hostTask!.taskId) }}>停止运行</button></div></div>}
     <ErrorBoundary key={panelKey} title={definition.label}>{activeSection === 'work-center' ? <WorkCenter api={store.api} services={agentServices} projects={state.workspace?.projects ?? []} initialWorkId={store.viewFilter('work-center').query} onInitialWorkOpened={clearWorkOpenTarget} /> : state.loading.includes('workspace') ? <Loading label="正在读取项目数据…" /> : activeSection === 'config' ? <ProjectConfig {...props} form={form} /> : !state.workspace ? <section className="twb-card"><Empty title="工作区数据尚未读取" action={<button className="twb-primary" disabled={state.loading.includes('workspace')} onClick={() => { void store.loadWorkspace(true) }}><RefreshCw size={14} />重新读取</button>}><p>{state.error || '工作区配置尚未读取或读取失败；重新读取不会写入任何数据。若目录确实未配置，请到「工作台配置」选择项目数据目录。'}</p></Empty><div className="twb-empty-actions"><button onClick={() => navigate('config')}><Settings2 size={14} />去配置</button></div></section> : !connected ? <section className="twb-card"><Empty title="尚未配置项目数据"><p>请先选择项目数据目录并检查 Python 解释器。</p><p>{state.workspace?.message}</p></Empty><div className="twb-empty-actions"><button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button><button onClick={() => navigate('config')}><Settings2 size={14} />去配置</button></div></section> : requiresProject && state.loading.includes('project') ? <Loading label="正在读取项目…" /> : requiresProject && !state.project ? <section className="twb-card"><Empty title="当前还没有项目" action={<><button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button><button onClick={() => store.openProjectAttach()}><FolderInput size={14} />接入已有项目</button></>}><p>新建或接入项目后，即可开始管理文档、需求、测试和开发任务。</p></Empty></section> : <Module key={panelKey} {...props} />}</ErrorBoundary>
     {state.projectDialog && <ProjectModal key={`project-dialog:${state.projectDialog.mode}`} store={store} state={state} services={agentServices} dialog={state.projectDialog} busy={state.loading.includes('project-mutation')} />}
     {showFirstRun && <FirstRunSetup form={form} resolvedRoot={state.workspace?.workspaceRoot} probe={command => store.probeExecutable(command)} onDone={saved => { setFirstRunDone(true); if (saved) void store.ensureWorkspaceManifest() }} />}
-    {environmentOpen && state.project && <ErrorBoundary key={`environment:${state.workspace?.workspaceRoot}:${state.filters.projectId}`} title="环境管理" onClose={() => setEnvironmentOpen(false)}><EnvironmentManager {...props} onClose={() => setEnvironmentOpen(false)} /></ErrorBoundary>}
     {!!state.assets?.errors.length && <div className="twb-alert" role="alert"><strong>部分数据无法读取</strong>{state.assets.errors.map((message, index) => <p key={index}>{message}</p>)}</div>}
     {!!state.assets?.warnings.length && <details className="twb-asset-warnings"><summary>数据读取提示 ({state.assets.warnings.length})</summary>{state.assets.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
     {agent && <ErrorBoundary key={`agent-task:${agentSequence.current}`} title="Agent 任务" onClose={() => setAgent(undefined)}><AgentTask context={agent} services={agentServices} onClose={() => setAgent(current => current === agent ? undefined : current)} onAccepted={() => { if (store.getSnapshot().contextGeneration === state.contextGeneration) store.notify('已打开主控 Agent 会话。') }} /></ErrorBoundary>}

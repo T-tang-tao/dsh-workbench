@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchStore, collectionKey } from '../../src/client/store.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
-import type { AssetView, CollectionView, ProjectInitDraft, ProjectInitPlan, ProjectInitProgress, ProjectInitResult, ProjectInitSourceScan, ProjectView, TaskView, WorkspaceView } from '../../src/shared/api.js'
+import type { AssetView, CollectionView, ProjectInitDraft, ProjectInitPlan, ProjectInitProgress, ProjectInitResult, ProjectInitSourceScan, ProjectView, TaskView, WorkspaceView, EnvironmentHealth } from '../../src/shared/api.js'
 
 const ok = <T>(value: T) => Promise.resolve({ ok: true as const, value })
 const workspace: WorkspaceView = { configured: true, workspaceRoot: 'C:/测试 workspace', pythonExecutable: 'python', runtimeRoot: 'runtime', message: '', revision: 'workspace-1', projects: [{ id: 'a', name: 'A', path: 'C:/a' }, { id: 'b', name: 'B', path: 'C:/b' }] }
@@ -1126,5 +1126,32 @@ describe('workspace manifest bootstrap on settings save', () => {
     await store.ensureWorkspaceManifest()
     expect(initialized).toBe(0)
     expect(store.getSnapshot().workspace?.configured).toBe(true)
+  })
+  it('blocks start without creating a run when required environment health fails', async () => {
+    let started = 0
+    const health: EnvironmentHealth = { projectId: 'a', env: 'test', envRevision: 'rev-1', checkedAt: '2026-11-26T10:00:00+08:00', durationMs: 10, stale: false, passed: false, checks: [{ id: 'api', name: '用户服务', type: 'http', required: true, status: 'fail', category: 'unreachable', detail: 'refused', durationMs: 1 }] }
+    const { store } = fixture({ start: () => { started++; return ok(passingTask()) }, environmentHealth: () => ok(health) })
+    await store.loadWorkspace(); await store.collect(); store.setSelection('all')
+    await store.start()
+    expect(started).toBe(0)
+    expect(store.getSnapshot().task).toBeUndefined()
+    expect(store.getSnapshot().environmentBlock?.checks[0]?.id).toBe('api')
+    expect(store.getSnapshot().environmentHealth?.passed).toBe(false)
+  })
+  it('starts normally when environment health passes', async () => {
+    let started = 0
+    const health: EnvironmentHealth = { projectId: 'a', env: 'test', envRevision: 'rev-1', checkedAt: '2026-11-26T10:00:00+08:00', durationMs: 10, stale: false, passed: true, checks: [{ id: 'api', name: '用户服务', type: 'http', required: true, status: 'pass', category: '', detail: 'ok', durationMs: 1 }] }
+    const { store } = fixture({ start: () => { started++; return ok(passingTask()) }, environmentHealth: () => ok(health) })
+    await store.loadWorkspace(); await store.collect(); store.setSelection('all')
+    await store.start()
+    expect(started).toBe(1)
+    expect(store.getSnapshot().environmentBlock).toBeUndefined()
+  })
+  it('passes a manual override straight to the host when the engineer chooses it', async () => {
+    let request: Record<string, unknown> | undefined
+    const { store } = fixture({ start: (body: Record<string, unknown>) => { request = body; return ok(passingTask()) } })
+    await store.loadWorkspace(); await store.collect(); store.setSelection('all')
+    await store.start({ reason: '人工排查后放行', envRevision: 'rev-1', at: '2026-11-26T10:00:00+08:00' })
+    expect((request?.environmentOverride as { reason?: string } | undefined)?.reason).toBe('人工排查后放行')
   })
 })

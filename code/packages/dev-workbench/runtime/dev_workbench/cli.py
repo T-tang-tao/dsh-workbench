@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("init-workspace", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "document-version", "product-docs", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-status", "pr-merge", "sync-baseline", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index"))
+    result.add_argument("operation", choices=("init-workspace", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "env-health", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "document-version", "product-docs", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-status", "pr-merge", "sync-baseline", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index", "releases"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -41,6 +41,7 @@ def parser():
     result.add_argument("--rerun-failed")
     result.add_argument("--run-id")
     result.add_argument("--plan-id")
+    result.add_argument("--environment-override")
     result.add_argument("--name")
     result.add_argument("--offset", type=int, default=0)
     result.add_argument("--limit", type=int, default=20)
@@ -139,6 +140,30 @@ def configuration(args, context):
     plan_id = args.plan_id
     if plan_id is not None and (not plan_id.strip() or plan_id != plan_id.strip() or len(plan_id) > 200):
         raise ValueError("--plan-id must be a non-empty identifier without surrounding whitespace (max 200 characters)")
+    override = None
+    if args.environment_override:
+        try:
+            override = json.loads(args.environment_override)
+        except ValueError as exc:
+            raise ValueError("--environment-override must be valid JSON") from exc
+        if not isinstance(override, dict):
+            raise ValueError("--environment-override must be an object")
+        reason = override.get("reason")
+        if not isinstance(reason, str) or len(reason.strip()) < 5:
+            raise ValueError("人工放行原因至少 5 个字符")
+        revision = override.get("envRevision")
+        if not isinstance(revision, str) or not revision:
+            raise ValueError("--environment-override requires envRevision")
+        from dev_workbench.environments import environment_fingerprint
+        if revision != environment_fingerprint(context):
+            raise ValueError("环境已变化，请重新检测后再决定是否放行")
+        at = override.get("at")
+        if not isinstance(at, str) or not at:
+            raise ValueError("--environment-override requires at")
+        failed = override.get("failed")
+        override = {"reason": reason.strip(), "envRevision": revision, "at": at,
+                    "actor": str(override.get("actor") or ""),
+                    "failed": failed if isinstance(failed, list) else []}
     report = args.report or execution.get("default_report", "json")
     if args.operation == "run" and report in {"html", "allure"}:
         module, package = {"html": ("pytest_html", "pytest-html"), "allure": ("allure_pytest", "allure-pytest")}[report]
@@ -147,7 +172,8 @@ def configuration(args, context):
     return RunConfig(context=context, env=env, suite=args.suite or execution.get("default_suite", "api"),
                      level=args.level or execution.get("default_level", "all"), report=report,
                      case_ids=tuple(dict.fromkeys(args.case)), nodeids=tuple(dict.fromkeys(args.nodeid)), keyword=args.keyword,
-                     run_id=args.run_id, output=args.output, rerun_failed=args.rerun_failed, plan_id=plan_id)
+                     run_id=args.run_id, output=args.output, rerun_failed=args.rerun_failed, plan_id=plan_id,
+                     environment_override=override)
 
 
 def collection(spec):
@@ -174,6 +200,8 @@ def run_view(directory, project_id):
     from runner.artifacts import inspect_run
     inspection = inspect_run(directory, expected={"project": project_id})
     plan_id = ""
+    env_revision = ""
+    environment_override = None
     try:
         manifest = json.loads((directory / "run-manifest.json").read_text(encoding="utf-8"))
         identity = manifest.get("identity", {})
@@ -182,12 +210,17 @@ def run_view(directory, project_id):
         identity = {key: value for key, value in identity.items() if isinstance(value, str) and value}
         raw_plan = manifest.get("plan_id")
         plan_id = raw_plan if isinstance(raw_plan, str) else ""
+        raw_revision = manifest.get("env_revision")
+        env_revision = raw_revision if isinstance(raw_revision, str) else ""
+        raw_override = manifest.get("environment_override")
+        environment_override = raw_override if isinstance(raw_override, dict) else None
     except (OSError, ValueError, AttributeError):
         identity = {}
     return {"runId": str(identity.get("run_id", directory.name)), "projectId": project_id,
             "env": str(identity.get("env", "")), "suite": str(identity.get("suite", "")), "outputDir": str(directory),
             "state": inspection["state"], "archiveComplete": inspection["archive_complete"],
-            "effectivePass": inspection["effective_pass"], "errors": inspection["errors"], "planId": plan_id}
+            "effectivePass": inspection["effective_pass"], "errors": inspection["errors"], "planId": plan_id,
+            "envRevision": env_revision, "environmentOverride": environment_override}
 
 
 def run_directories(context):
@@ -237,7 +270,8 @@ def execute(args, config, cli_argv):
                 "runtimeRoot": str(RUNTIME_ROOT), "projectId": spec.project, "env": spec.env,
                 "suite": spec.suite, "level": spec.level, "report": spec.report,
                 "caseIds": list(spec.selected_case_ids), "nodeids": list(spec.selected_nodeids), "rerunFailed": config.rerun_failed,
-                "planId": spec.plan_id})
+                "planId": spec.plan_id, "envRevision": spec.env_revision,
+                "environmentOverride": spec.environment_override})
     with run_logging(spec.output_dir, spec.run_id, spec.project) as log:
         log.info("Run %s project=%s env=%s suite=%s level=%s", spec.run_id, spec.project, spec.env, spec.suite, spec.level)
         try:
@@ -645,11 +679,17 @@ def dispatch_project(args, argv, workspace, payload, context):
     if args.operation in {"environments", "environment-document"}:
         from dev_workbench.environments import environment_view, environment_document
         return (environment_view(context) if args.operation == "environments" else environment_document(context, payload.get("id", ""))), 0
+    if args.operation == "env-health":
+        from dev_workbench.environment_health import collect_health
+        return collect_health(context, args.env or "test"), 0
     if args.operation == "project":
         return project_view(context), 0
     if args.operation == "assets":
         from dev_workbench.assets import asset_view
         return asset_view(context), 0
+    if args.operation == "releases":
+        from dev_workbench.releases import release_view
+        return release_view(context), 0
     if args.operation in {"documents", "document"}:
         from dev_workbench.documents import list_documents, read_document
         return (list_documents(context) if args.operation == "documents" else read_document(context, payload)), 0

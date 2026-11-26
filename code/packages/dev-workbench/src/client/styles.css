@@ -804,6 +804,42 @@
 .twb-env-backdrop{position:fixed;inset:0;z-index:60;display:flex;justify-content:flex-end;background:color-mix(in srgb,#0f172a 45%,transparent)}
 .twb-env-drawer{width:min(1080px,96vw);height:100%;display:flex;flex-direction:column;gap:18px;padding:24px;background:var(--twb-panel);color:var(--twb-ink);box-shadow:-12px 0 40px color-mix(in srgb,#000 22%,transparent);overflow:auto}
 .twb-env-drawer>.twb-section-head{flex:none;margin:0}
+.twb-env-page{display:flex;flex-direction:column;gap:18px}
+.twb-env-page-body{display:flex;flex-direction:column;gap:18px;padding:20px;background:var(--twb-panel);border:1px solid var(--twb-border);border-radius:8px;color:var(--twb-ink)}
+.twb-env-page-body>.twb-section-head{flex:none;margin:0}
+.twb-env-override{border-left:3px solid var(--twb-warning)}
+.twb-env-health-overview{display:flex;align-items:baseline;gap:24px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--twb-border)}
+.twb-env-health-overview>div{display:flex;flex-direction:column;gap:2px}
+.twb-env-health-overview strong{font-size:22px}
+.twb-env-health-overview small{color:var(--twb-muted)}
+.twb-env-health-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.twb-env-health-card{border:1px solid var(--twb-border);border-radius:8px;background:var(--twb-panel);padding:12px 14px}
+.twb-env-health-card.is-fail{border-left:3px solid var(--twb-danger)}
+.twb-env-health-card.is-warn{border-left:3px solid var(--twb-warning)}
+.twb-env-health-card summary{list-style:none;cursor:pointer;display:flex;flex-direction:column;gap:6px}
+.twb-env-health-card summary::-webkit-details-marker{display:none}
+.twb-env-health-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.twb-env-health-result{display:flex;align-items:baseline;gap:12px}
+.twb-env-health-address code{font-size:12px;word-break:break-all}
+.twb-env-health-detail{border-top:1px dashed var(--twb-border);margin-top:10px;padding-top:10px;font-size:12px}
+.twb-env-health-detail pre{max-height:180px;overflow:auto;background:var(--twb-soft);padding:8px;border-radius:6px}
+.twb-health-dot{width:8px;height:8px;border-radius:50%;background:var(--twb-gray);flex:none}
+.twb-health-dot.is-pass{background:var(--twb-success)}
+.twb-health-dot.is-fail{background:var(--twb-danger)}
+.twb-health-dot.is-warn{background:var(--twb-warning)}
+.twb-health-dot.is-unknown{background:var(--twb-gray)}
+.twb-env-health-empty{display:flex;align-items:center;gap:10px;color:var(--twb-muted);padding:14px 0}
+.twb-env-check-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:10px;align-items:end;padding:12px;border:1px solid var(--twb-border);border-radius:8px;background:var(--twb-soft)}
+.twb-env-tables input,.twb-env-tables select{min-height:32px}
+.twb-env-table-add{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:10px;align-items:end;margin-top:12px}
+.twb-mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.twb-env-gate{width:min(640px,94vw);max-height:90vh;overflow:auto;display:flex;flex-direction:column;gap:14px;padding:22px;border-radius:12px;background:var(--twb-panel);box-shadow:0 20px 60px color-mix(in srgb,#000 32%,transparent)}
+.twb-env-gate-list{display:flex;flex-direction:column;gap:8px}
+.twb-env-gate-list>div{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:1px solid var(--twb-border);border-radius:8px}
+.twb-env-gate-list small{color:var(--twb-muted)}
+.twb-env-override-form{display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--twb-border);padding-top:12px}
+.twb-env-run-status{display:flex;align-items:center;gap:8px;margin:10px 0 6px;color:var(--twb-muted);font-size:12px}
+@media(max-width:760px){.twb-env-health-grid{grid-template-columns:1fr}.twb-env-check-form,.twb-env-table-add{grid-template-columns:1fr}}
 .twb-env-layout{display:grid;grid-template-columns:210px minmax(0,1fr);gap:24px;min-height:0;flex:1}
 .twb-env-list{display:flex;flex-direction:column;gap:10px;border-right:1px solid var(--twb-border);padding-right:18px}
 .twb-env-list-item{display:flex!important;flex-wrap:wrap;align-items:center;justify-content:flex-start!important;gap:8px;text-align:left;padding:12px!important}
