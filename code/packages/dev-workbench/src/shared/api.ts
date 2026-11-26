@@ -252,34 +252,6 @@ export interface AssetView {
   /** Host 输入指纹；同一 revision 表示资产投影未变，页面无需重渲染。 */
   revision?: string
 }
-export type ReleaseStatus = 'draft' | 'active' | 'released' | 'archived'
-export type ReleaseMergeStatus = 'merged' | 'pushed' | 'branch_created' | 'not_started' | 'unknown'
-export interface ReleaseBlocker { code: string; level: 'error' | 'warning' | 'info'; message: string }
-export interface ReleaseRequirementView {
-  requirementId: string; title: string; module: string; requirementStatus: string
-  featureBranch: string; targetBranch: string; testAssetBranch: string
-  mergeStatus: ReleaseMergeStatus; mergeCommit: string; inBaseline: boolean | null
-  localRef: boolean; remoteRef: boolean; note: string; blockers: ReleaseBlocker[]
-}
-export interface ReleasePlanView {
-  releaseId: string; name: string; status: ReleaseStatus; targetBranch: string; baselineBranch: string
-  owner: string; plannedAt: string; notes: string
-  requirements: ReleaseRequirementView[]; blockers: ReleaseBlocker[]
-  mergedCount: number; inBaselineCount: number; unknownCount: number; checkedAt: string
-}
-export interface ReleasesGitView {
-  available: boolean; reason: string; lastFetchedAt: string; refsFetched: boolean
-  repos: { kind: string[]; root: string }[]; errors: string[]
-}
-export interface ReleasesSummary {
-  releases: number; requirements: number; merged: number; inBaseline: number; unknown: number; blockers: number
-}
-/** 版本计划只读投影；Git 状态是派生值，不写回 releases.yaml。 */
-export interface ReleasesView {
-  projectId: string; generatedAt: string; ledgerPath: string; ledgerFound: boolean
-  git: ReleasesGitView; releases: ReleasePlanView[]; summary: ReleasesSummary
-  errors: string[]; warnings: string[]
-}
 export interface HistoryRequest { projectId: string; offset: number; limit: number }
 export interface HistoryPage { items: RunView[]; offset: number; limit: number; total: number }
 export interface RefreshView { invalidated: boolean }
