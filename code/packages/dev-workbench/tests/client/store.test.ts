@@ -22,6 +22,7 @@ function fixture(overrides: Partial<WorkbenchRemote> = {}) {
     assets: (id: string) => { calls.assets++; return ok(assets(id)) },
     automation: (id: string) => ok(automationView(id)),
     impact: (id: string) => ok(impactView(id)),
+    releases: (id: string) => ok({ projectId: id, generatedAt: '', ledgerPath: 'docs/功能模块/releases.yaml', ledgerFound: false, git: { available: false, reason: '', lastFetchedAt: '', refsFetched: false, repos: [], errors: [] }, releases: [], summary: { releases: 0, requirements: 0, merged: 0, inBaseline: 0, unknown: 0, blockers: 0 }, errors: [], warnings: [] }),
     overview: ({ projectIds }: { projectIds: string[] }) => ok(overviewView(projectIds)),
     // 驾驶舱是工作区级汇总：refresh 无条件重读它，这里必须存在，否则刷新会以「不是函数」失败。
     cockpit: () => { calls.cockpit++; return ok(cockpitView()) },
