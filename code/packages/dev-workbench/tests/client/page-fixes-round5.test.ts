@@ -1,9 +1,9 @@
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ApiDefinition, DefectRow, FunctionalCase, ImpactAnalysis, ImpactMapping, ImpactMatch, ImpactView, ModuleRow, VersionTestPlan } from '../../src/shared/api.js'
 import type { ModuleProps } from '../../src/client/ui.js'
-import { AutomationEditor, apiIdConflict } from '../../src/client/modules/Automation.js'
+import { AutomationEditor, apiIdConflict, revealEditorPanel } from '../../src/client/modules/Automation.js'
 import { DefectForm, DefectItem, RegressionPicker } from '../../src/client/modules/Defects.js'
 import { Analysis, REVIEW_SAVE_CONFIRM, lastCheckSummary, mappingEntryOf, mappingPatternWarning, mergeSuggestion, saveDraftNeedsReview, sourceDraftErrors } from '../../src/client/modules/Changes.js'
 
@@ -120,6 +120,58 @@ describe('F611 duplicate API id is rejected before the ledger is overwritten', (
     expect(html).toContain('接口编号 API-1 已存在')
     expect(html).toContain('aria-invalid="true"')
     expect(html).toContain('role="alert"')
+  })
+})
+
+describe('F-20261125 opening the automation editor scrolls it into view', () => {
+  // 面板在资产卡上方：只打开面板不滚到可见区，点击「新建接口」看起来没有任何反应。
+  const panel = (focus?: () => void) => {
+    const scrollIntoView = vi.fn()
+    return {
+      element: { scrollIntoView, querySelector: () => (focus ? { focus } : null) } as unknown as Parameters<typeof revealEditorPanel>[0],
+      scrollIntoView,
+    }
+  }
+
+  it('scrolls the panel to the nearest visible edge and focuses the first editable field', () => {
+    const focus = vi.fn()
+    const { element, scrollIntoView } = panel(focus)
+    revealEditorPanel(element, true)
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', behavior: 'auto' })
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+  })
+
+  it('keeps smooth scrolling unless the user asks for reduced motion', () => {
+    const { element, scrollIntoView } = panel(vi.fn())
+    revealEditorPanel(element)
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' })
+  })
+
+  it('stays quiet when the panel is not mounted or has no editable field', () => {
+    expect(() => revealEditorPanel(null)).not.toThrow()
+    expect(() => revealEditorPanel(panel().element)).not.toThrow()
+  })
+})
+
+describe('F-20261125 API editor follows the request-line and section-tab layout', () => {
+  // 参照 Postman / MeterSphere：请求方法、接口路径常驻请求行，字段按基本信息/请求/响应分区页签。
+  const api = (patch: Partial<ApiDefinition> = {}): ApiDefinition => ({ id: '', name: '', module: '', method: 'GET', path: '', requestSchemaJson: '{}', responseSchemaJson: '{}', source: 'manual', deprecated: false, ...patch })
+  const render = (editor: Parameters<typeof AutomationEditor>[0]['editor']) => renderToStaticMarkup(React.createElement(AutomationEditor, { editor, apis: [], onChange: () => {}, idError: '', onClearIdError: () => {} }))
+
+  it('keeps the request method and path on a request line above the section tabs', () => {
+    const html = render({ kind: 'api', asset: api() })
+    expect(html).toContain('aria-label="请求方法"')
+    expect(html).toContain('aria-label="接口路径"')
+    expect(html).toContain('role="tablist"')
+    for (const label of ['基本信息', '请求定义', '响应定义']) expect(html).toContain(label)
+    expect(html).toContain('aria-labelledby="twb-editor-tab-basic"')
+  })
+
+  it('gives each asset kind its own section tabs', () => {
+    const caseHtml = render({ kind: 'api-case', asset: { caseId: '', title: '', module: '', apiId: '', priority: 'P1', requirementIds: [], functionalCaseIds: [], inputJson: '{}', assertionsJson: '[]', reviewed: false, enabled: true } })
+    for (const label of ['基本信息', '请求覆盖', '断言']) expect(caseHtml).toContain(label)
+    const scenarioHtml = render({ kind: 'scenario', asset: { caseId: '', title: '', module: '', priority: 'P1', requirementIds: [], functionalCaseIds: [], steps: [], cleanupSteps: [], variablesJson: '{}', reviewed: false, enabled: true } })
+    for (const label of ['基本信息', '初始变量', '业务步骤', '清理步骤']) expect(scenarioHtml).toContain(label)
   })
 })
 
