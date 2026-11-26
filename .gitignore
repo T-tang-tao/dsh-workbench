@@ -39,3 +39,6 @@ workspace/**/*.lock
 workspace/dogfood/
 # Bot 运行时产物
 .workbuddy/
+# 本机 Agent worktrees 与外部接入的独立项目（含自身 .git、.venv、日志），仅本地保留
+.agents/
+workspace/AutoTestWeb/
