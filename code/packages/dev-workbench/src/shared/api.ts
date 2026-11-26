@@ -428,6 +428,10 @@ export interface CockpitView {
 export type ProjectInitMode = 'unified' | 'existing' | 'remote-code-separate-docs'
 /** 代码获取方式：空目录、克隆远端、引用本地已有代码、只登记远端 URL。 */
 export type CodeAcquisition = 'empty' | 'clone' | 'local-existing' | 'remote-only'
+/** 远端布局：远端根就是项目根（可已含 code/ 与 workspace/），还是纯代码仓库。 */
+export type ProjectInitRemoteLayout = 'project-root' | 'code-only'
+/** 文档来源：新建/补齐骨架、复用本地已有、克隆独立文档仓库、已有清单只读登记。 */
+export type ProjectInitDocsSource = 'create' | 'local-existing' | 'clone' | 'preserve'
 /** Git 策略：初始化仓库、跳过、保持现状。 */
 export type ProjectInitGitPolicy = 'init' | 'skip' | 'preserve'
 
@@ -459,6 +463,8 @@ export interface ProjectInitDetection {
 export interface ProjectInitActions {
   create: string[]
   clone: string
+  /** 独立文档仓库的克隆地址；没有文档克隆时为空。 */
+  docsClone?: string
   preserve: string[]
   never: string[]
 }
@@ -473,6 +479,12 @@ export interface ProjectInitDraft {
   projectRootRelative: string
   assetsDirRelative: string
   acquisition: CodeAcquisition
+  /** 仅 clone 使用；旧计划缺省时页面按 code-only 处理。 */
+  remoteLayout?: ProjectInitRemoteLayout
+  /** 文档来源；旧计划缺省时由已有清单/目录推断。 */
+  docsSource?: ProjectInitDocsSource
+  docsRemoteUrl?: string
+  docsBranch?: string
   workspaceGit: ProjectInitGitPolicy
   projectGit: ProjectInitGitPolicy
   remoteUrl: string
@@ -488,7 +500,7 @@ export interface ProjectInitDraft {
   expectedRevision: string
 }
 
-/** 初始化阶段写入的第一条需求草稿。 */
+/** 兼容旧计划的字段；初始化不询问、不生成首条业务需求，可为空。 */
 export interface ProjectInitRequirementDraft {
   title: string
   description: string
@@ -496,7 +508,7 @@ export interface ProjectInitRequirementDraft {
   acceptance: string
 }
 
-/** 初始化草稿的局部更新；需求草稿字段允许逐项修改。 */
+/** 初始化草稿的局部更新；需求草稿仅作旧计划兼容，页面不再编辑。 */
 export type ProjectInitDraftPatch = Omit<Partial<ProjectInitDraft>, 'requirementDraft'> & {
   requirementDraft?: Partial<ProjectInitRequirementDraft>
 }
@@ -587,6 +599,8 @@ export interface ProjectInitResult {
   assetsDir: string
   createdFiles: string[]
   sourceStatus: string
+  /** 文档来源结果；旧结果没有该字段时页面按空串处理。 */
+  docsStatus?: string
   gitStatus: { project: ProjectInitGitState; assets: ProjectInitGitState }
   requirementId: string
   requirementPath: string

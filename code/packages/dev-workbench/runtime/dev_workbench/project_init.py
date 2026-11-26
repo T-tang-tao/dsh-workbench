@@ -31,6 +31,8 @@ from workbench.project import derive_prefix, init_project
 
 MODES = {"unified", "existing", "remote-code-separate-docs"}
 ACQUISITIONS = {"empty", "clone", "local-existing", "remote-only"}
+REMOTE_LAYOUTS = {"project-root", "code-only"}
+DOCS_SOURCES = {"create", "local-existing", "clone", "preserve"}
 WORKSPACE_GIT = {"init", "skip", "preserve"}
 PROJECT_GIT = {"init", "skip", "preserve"}
 INIT_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9-]{0,63}$")
@@ -435,6 +437,23 @@ def _candidate_manifest(path: Path) -> Path | None:
     return None
 
 
+def _assets_manifest(path: Path) -> Path | None:
+    """资产目录自身的清单；不把项目根下的 workspace 清单误当成资产目录清单。"""
+    candidate = path / MANIFEST_NAME
+    return candidate if candidate.is_file() else None
+
+
+def _non_empty_dir(path: Path) -> bool:
+    return path.is_dir() and any(path.iterdir())
+
+
+def _project_like(path: Path) -> bool:
+    """目录是否已经形成项目结构：有清单、code/ 或 workspace/。"""
+    if not path.is_dir():
+        return False
+    return _candidate_manifest(path) is not None or (path / "code").is_dir() or (path / "workspace").is_dir()
+
+
 def _inspect_source(workspace_root: Path, value) -> dict:
     path = _resolve_source_path(workspace_root, value, strict=False)
     is_workspace_root = path == workspace_root.resolve()
@@ -600,12 +619,27 @@ def _validate_branch(value) -> str:
     return branch
 
 
-def _publish_strategy_for(mode: str, acquisition: str, has_manifest: bool) -> str:
+def _publish_strategy_for(
+    mode: str,
+    acquisition: str,
+    has_manifest: bool,
+    project_root: Path | None = None,
+    assets_dir: Path | None = None,
+    docs_source: str = "create",
+) -> str:
     """发布策略：register-only 只读登记；merge 只补缺失；publish 全新目录原子发布。"""
-    if mode == "existing" and has_manifest:
-        return "register-only"
-    if mode == "existing" or acquisition == "local-existing":
-        return "merge"
+    if has_manifest and docs_source == "preserve":
+        code_missing = (
+            acquisition in {"empty", "clone"}
+            and project_root is not None
+            and not (Path(project_root) / "code").exists()
+        )
+        if not code_missing:
+            return "register-only"
+    if project_root is not None:
+        root = Path(project_root)
+        if root.is_dir() and any(root.iterdir()):
+            return "merge"
     return "publish"
 
 
@@ -641,8 +675,24 @@ def _normalize_draft(workspace_root: Path, source: dict, revision: str, data: di
                             "preserve" if mode == "existing" else "skip")
     project_git = _choice(source.get("projectGit"), "projectGit", PROJECT_GIT,
                           "init" if mode == "unified" else ("preserve" if mode == "existing" else "skip"))
+    remote_layout = _choice(
+        source.get("remoteLayout"), "remoteLayout", REMOTE_LAYOUTS,
+        "project-root" if mode == "unified" else "code-only",
+    )
+    docs_source_default = "clone" if source.get("docsRemoteUrl") else "create"
+    docs_source = _choice(source.get("docsSource"), "docsSource", DOCS_SOURCES, docs_source_default)
+    docs_remote_url = _validate_remote(source["docsRemoteUrl"], "docsRemoteUrl") if source.get("docsRemoteUrl") else ""
     if mode == "existing" and acquisition != "local-existing":
         raise ValueError("existing mode only supports local-existing acquisition")
+    if mode == "remote-code-separate-docs" and remote_layout == "project-root":
+        raise ValueError(
+            "remote-code-separate-docs requires a code-only code remote; "
+            "use docsRemoteUrl for the independent document repository"
+        )
+    if remote_layout == "project-root" and docs_source == "clone":
+        raise ValueError(
+            "project-root remote already includes the document directory; docsSource cannot be clone"
+        )
     if mode == "remote-code-separate-docs" and project_git == "init":
         raise ValueError(
             "remote-code-separate-docs mode manages code/.git and workspace/.git independently; "
@@ -720,6 +770,58 @@ def _normalize_draft(workspace_root: Path, source: dict, revision: str, data: di
         if assets_dir.parent != project_root:
             raise ValueError("assetsDir must be a direct child of projectRoot for a new project")
 
+    # 已有目录优先复用：清单存在时只登记，目录非空时只补缺失，绝不重建。
+    if assets_dir.exists() and not assets_dir.is_dir():
+        raise ValueError(f"资产目录已存在但不是目录：{assets_dir}")
+    asset_manifest = _assets_manifest(assets_dir)
+    if asset_manifest is not None:
+        if docs_source == "clone":
+            raise ValueError("目标文档目录已有项目清单，不能克隆覆盖；请选择 docsSource=preserve")
+        docs_source = "preserve"
+        workspace_git = "preserve"
+        if manifest is None:
+            existing_data = yaml.safe_load(asset_manifest.read_bytes())
+            if not isinstance(existing_data, dict):
+                raise ValueError("Existing project manifest must contain an object")
+            existing_project = existing_data.get("project") if isinstance(existing_data.get("project"), dict) else {}
+            existing_id = existing_project.get("id")
+            if source.get("projectId") and existing_id and project_id != str(existing_id):
+                from dev_workbench import projects
+
+                registered = {
+                    os.path.normcase(str(projects._directory(projects._path(
+                        workspace_root, item.get("path") if isinstance(item, dict) else item,
+                    ))))
+                    for item in (data or {}).get("projects", {}).values()
+                }
+                if os.path.normcase(str(assets_dir)) not in registered:
+                    raise ValueError(
+                        f"项目标识「{source['projectId']}」与目录里的 TEST_PROJECT.yaml 标识「{existing_id}」不一致；请改用清单标识"
+                    )
+            if not source.get("projectId") and existing_id:
+                project_id = _safe_project_id(str(existing_id))
+            if not source.get("name") and existing_project.get("name"):
+                name = _text(str(existing_project["name"]), "name", maximum=200, required=True)
+    elif docs_source == "clone" and _non_empty_dir(assets_dir):
+        raise ValueError("目标文档目录已存在内容，不能克隆覆盖；请选择 docsSource=local-existing 或 preserve")
+    elif docs_source == "create" and _non_empty_dir(assets_dir):
+        docs_source = "local-existing"
+    if docs_source == "preserve" and asset_manifest is None:
+        raise ValueError("docsSource=preserve requires an existing TEST_PROJECT.yaml in assetsDir")
+    if docs_source == "local-existing" and not assets_dir.is_dir():
+        raise ValueError("docsSource=local-existing requires an existing assetsDir")
+    if docs_source == "clone" and not docs_remote_url:
+        raise ValueError("docsRemoteUrl is required for docsSource=clone")
+    if (assets_dir / ".git").is_dir():
+        workspace_git = "preserve"
+    if (project_root / ".git").is_dir() and project_git == "init":
+        project_git = "preserve"
+    if acquisition == "clone" and remote_layout == "project-root":
+        project_git = "preserve"
+    if docs_source == "clone":
+        workspace_git = "preserve"
+    effective_manifest = manifest or asset_manifest
+
     if manifest is not None and mode == "existing" and acquisition != "local-existing":
         raise ValueError("existing projects with TEST_PROJECT.yaml must use local-existing acquisition")
 
@@ -746,6 +848,7 @@ def _normalize_draft(workspace_root: Path, source: dict, revision: str, data: di
 
     remote_url = _validate_remote(source["remoteUrl"]) if source.get("remoteUrl") else ""
     branch = _validate_branch(source.get("branch"))
+    docs_branch = _validate_branch(source.get("docsBranch") or branch)
     if acquisition in {"clone", "remote-only"} and not remote_url:
         raise ValueError("remoteUrl is required for clone or remote-only acquisition")
 
@@ -792,6 +895,10 @@ def _normalize_draft(workspace_root: Path, source: dict, revision: str, data: di
         "projectRootRelative": _stored_relative(workspace_root, project_root),
         "assetsDirRelative": _stored_relative(workspace_root, assets_dir),
         "acquisition": acquisition,
+        "remoteLayout": remote_layout,
+        "docsSource": docs_source,
+        "docsRemoteUrl": docs_remote_url,
+        "docsBranch": docs_branch,
         "workspaceGit": workspace_git,
         "projectGit": project_git,
         "remoteUrl": remote_url,
@@ -800,10 +907,12 @@ def _normalize_draft(workspace_root: Path, source: dict, revision: str, data: di
         "sourceRepo": source_repo,
         "requirementDraft": requirement_draft,
         "verification": verification,
-        "existingManifest": bool(manifest),
-        "manifestPath": str(manifest) if manifest else "",
+        "existingManifest": bool(effective_manifest),
+        "manifestPath": str(effective_manifest) if effective_manifest else "",
         "sourcePath": str(source_path) if source_path else "",
-        "publishStrategy": _publish_strategy_for(mode, acquisition, bool(manifest)),
+        "publishStrategy": _publish_strategy_for(
+            mode, acquisition, bool(effective_manifest), project_root, assets_dir, docs_source
+        ),
         "expectedRevision": revision,
     }
 
@@ -855,6 +964,20 @@ def _revalidate_execution_draft(workspace_root: Path, draft: dict) -> dict:
             raise ValueError("localCodePath must still reference an existing directory")
         result["localCodePath"] = str(local_code)
 
+    docs_source = draft.get("docsSource") or "create"
+    asset_manifest = _assets_manifest(assets_dir)
+    if docs_source == "preserve" and asset_manifest is None:
+        raise ValueError("计划确认后资产目录不再有 TEST_PROJECT.yaml；请重新准备计划")
+    if docs_source == "local-existing" and not assets_dir.is_dir():
+        raise ValueError("计划确认后资产目录已消失；请重新准备计划")
+    if docs_source == "clone" and _non_empty_dir(assets_dir):
+        raise ValueError("计划确认后目标文档目录已存在内容，不能克隆覆盖；请重新准备计划")
+    if draft.get("acquisition") == "clone" and draft.get("remoteLayout") == "project-root":
+        if project_root.exists() and any(project_root.iterdir()):
+            raise ValueError("整仓克隆需要空项目根；目标目录已存在内容，请改用接入已有项目")
+    if draft.get("docsSource") == "clone" and not draft.get("docsRemoteUrl"):
+        raise ValueError("文档克隆地址在计划确认后缺失；请重新准备计划")
+
     if draft.get("publishStrategy") != "register-only":
         _validate_source_repo(workspace_root, project_root, draft.get("sourceRepo", ""))
     return result
@@ -874,6 +997,11 @@ def _plan_detection(draft: dict) -> dict:
         "existingAssetsDir": str(assets_dir) if draft["existingManifest"] else "",
         "hasCode": (project_root / "code").is_dir(),
         "hasWorkspace": assets_dir.is_dir(),
+        "assetsManifest": str(_assets_manifest(assets_dir) or ""),
+        "projectLike": _project_like(project_root),
+        "projectRootNonEmpty": _non_empty_dir(project_root),
+        "remoteLayout": draft.get("remoteLayout") or "code-only",
+        "docsSource": draft.get("docsSource") or "create",
         "projectGit": _git_state(project_root),
         "assetsGit": _git_state(assets_dir),
         "workspaceGit": _git_state(assets_dir),
@@ -885,6 +1013,8 @@ def _plan_detection(draft: dict) -> dict:
 
 def _plan_warnings(draft: dict, detection: dict) -> list[str]:
     warnings: list[str] = []
+    project_root = Path(draft["projectRoot"])
+    assets_dir = Path(draft["assetsDir"])
     if draft["acquisition"] == "remote-only":
         warnings.append("remote-only 模式不创建本地代码副本，本地白盒预检不可用")
     if draft["mode"] == "existing" and detection["projectGit"]["isRepository"]:
@@ -899,17 +1029,41 @@ def _plan_warnings(draft: dict, detection: dict) -> list[str]:
         warnings.append("code/.git 与 workspace/.git 相互独立，不会自动提交或推送")
     if draft["remoteUrl"] and not draft["remoteUrl"].startswith(("http://", "https://")):
         warnings.append("远端不是 http/https 地址，不会写入项目清单的 source.remote.url；本地变更影响分析不可用")
+    if detection.get("assetsManifest") and (draft.get("docsSource") or "create") == "preserve":
+        warnings.append("已发现现有项目清单；本次只登记，不改写任何项目文件")
+    elif detection.get("assetsManifest"):
+        warnings.append("资产目录已有 TEST_PROJECT.yaml；本次按复用处理，不会重建同名 workspace")
+    elif _non_empty_dir(assets_dir) and (draft.get("docsSource") or "create") == "local-existing":
+        warnings.append("资产目录已存在；本次只补齐缺失文件，不覆盖已有内容")
+    if detection.get("projectRootNonEmpty") and detection.get("projectLike") and draft.get("publishStrategy") == "merge":
+        warnings.append("目标目录已存在且已形成项目结构；本次按复用处理，只补缺失文件")
+    if draft.get("acquisition") == "clone" and (draft.get("remoteLayout") or "code-only") == "project-root":
+        warnings.append("远端按项目根整仓克隆；远端已有的 code/、workspace/ 与清单将原样保留")
+    if (draft.get("docsSource") or "create") == "clone":
+        warnings.append("文档仓库将克隆到资产目录；保留其 origin，不 add、不改 remote、不 push")
+    if (draft.get("docsSource") or "create") == "preserve":
+        warnings.append("文档目录按已有清单只登记，不改写 Git 拓扑")
     if draft.get("publishStrategy") == "register-only":
         warnings.append("已有清单项目只做只读预览与登记，不会改写任何文件")
+    warnings.append("初始化不创建远端、不推送；远端写操作需后续单独确认")
     return warnings
 
 
 def _plan_blockers(draft: dict, detection: dict) -> list[str]:
-    blockers = []
+    blockers: list[str] = []
     project_root = Path(draft["projectRoot"])
     assets_dir = Path(draft["assetsDir"])
+    docs_source = draft.get("docsSource") or "create"
+    remote_layout = draft.get("remoteLayout") or "code-only"
     strategy = draft.get("publishStrategy") or _publish_strategy_for(
-        draft["mode"], draft["acquisition"], bool(draft["existingManifest"]))
+        draft["mode"], draft["acquisition"], bool(draft["existingManifest"]),
+        project_root, assets_dir, docs_source,
+    )
+
+    def add(message: str) -> None:
+        if message not in blockers:
+            blockers.append(message)
+
     if strategy == "register-only":
         try:
             from dev_workbench.projects import _preview
@@ -918,47 +1072,93 @@ def _plan_blockers(draft: dict, detection: dict) -> list[str]:
         except Exception as exc:
             blockers.append(f"已有项目预览失败：{exc}")
         return blockers
+
+    if assets_dir.exists() and not assets_dir.is_dir():
+        add(f"资产目录已存在但不是目录：{assets_dir}")
+    if project_root.exists() and not project_root.is_dir():
+        add(f"目标项目路径已存在但不是目录：{project_root}")
+
     if strategy == "merge":
         if not project_root.is_dir():
-            blockers.append("接入已有项目要求项目根是已存在的目录")
-        if assets_dir.exists() and not assets_dir.is_dir():
-            blockers.append("资产目录已存在但不是目录")
-        return blockers
-    if assets_dir.exists() and not assets_dir.is_dir():
-        blockers.append(f"资产目录已存在但不是目录：{assets_dir}")
-    if project_root.exists() and not project_root.is_dir():
-        blockers.append(f"目标项目路径已存在但不是目录：{project_root}")
-    if project_root.is_dir() and any(project_root.iterdir()):
-        blockers.append(f"目标目录非空，拒绝覆盖：{project_root}")
+            add("接入已有项目要求项目根是已存在的目录")
+        if _non_empty_dir(project_root) and not _project_like(project_root) and draft["mode"] != "existing":
+            add(f"目标目录非空且未发现项目结构，拒绝覆盖：{project_root}")
+        if draft["acquisition"] == "clone":
+            if remote_layout == "project-root" and _non_empty_dir(project_root):
+                add("整仓克隆需要空项目根；目标目录已存在项目内容，请改用接入已有项目")
+            code_path = project_root / "code"
+            if code_path.exists() and any(code_path.iterdir()):
+                add("代码目录已存在内容，不能再用克隆覆盖；请改用 local-existing 或换目录")
+    else:
+        if _non_empty_dir(project_root):
+            add(f"目标目录非空，拒绝覆盖：{project_root}")
+        if draft["acquisition"] == "clone" and remote_layout == "project-root" and _non_empty_dir(project_root):
+            add("整仓克隆需要空项目根；目标目录已存在，请改用接入已有项目或换目录")
+
+    if docs_source == "clone":
+        if _non_empty_dir(assets_dir):
+            add("目标文档目录已存在内容，不能克隆覆盖；请改用 local-existing 或 preserve")
+    elif docs_source == "preserve":
+        if _assets_manifest(assets_dir) is None:
+            add("docsSource=preserve 需要资产目录已有 TEST_PROJECT.yaml")
+    elif docs_source == "local-existing":
+        if not assets_dir.is_dir():
+            add("docsSource=local-existing 需要资产目录已存在")
     return blockers
 
 
 def _plan_actions(draft: dict, detection: dict) -> dict:
-    create = []
-    preserve = []
+    create: list[str] = []
+    preserve: list[str] = []
     clone = ""
+    docs_clone = ""
+    docs_source = draft.get("docsSource") or "create"
+    remote_layout = draft.get("remoteLayout") or "code-only"
     strategy = draft.get("publishStrategy") or _publish_strategy_for(
-        draft["mode"], draft["acquisition"], bool(draft["existingManifest"]))
+        draft["mode"], draft["acquisition"], bool(draft["existingManifest"]),
+        Path(draft["projectRoot"]), Path(draft["assetsDir"]), docs_source,
+    )
     if strategy == "register-only":
         preserve = [str(Path(draft["assetsDir"]) / MANIFEST_NAME)]
     elif strategy == "merge":
-        create = ["workspace/ 骨架中尚不存在的文件"]
-        preserve = ["已有项目文件和源码目录"]
-    else:
-        create = [draft["assetsDirRelative"], draft["projectRootRelative"] + "/README.md",
-                  draft["projectRootRelative"] + "/AGENTS.md"]
-        if draft["acquisition"] == "empty":
+        if docs_source != "preserve":
+            create = ["workspace/ 骨架中尚不存在的文件"]
+        if draft["acquisition"] == "empty" and not (Path(draft["projectRoot"]) / "code").exists():
             create.append(draft["projectRootRelative"] + "/code")
-            create.append(draft["projectRootRelative"] + "/code/docs/architecture.md")
         if draft["acquisition"] == "clone":
             clone = draft["remoteUrl"]
-        if draft["workspaceGit"] == "init":
+        if docs_source == "clone":
+            docs_clone = draft.get("docsRemoteUrl") or ""
+        preserve = ["已有项目文件和源码目录"]
+        if (Path(draft["assetsDir"])).is_dir():
+            preserve.append("已有文档目录")
+    else:
+        if draft["acquisition"] == "clone" and remote_layout == "project-root":
+            clone = draft["remoteUrl"]
+            create = [draft["projectRootRelative"] + "/workspace（远端未包含时补齐）",
+                      draft["projectRootRelative"] + "/README.md（远端未包含时补齐）",
+                      draft["projectRootRelative"] + "/AGENTS.md（远端未包含时补齐）"]
+            preserve = ["远端自带的 code/ 与 workspace/ 文件"]
+        else:
+            create = [draft["assetsDirRelative"], draft["projectRootRelative"] + "/README.md",
+                      draft["projectRootRelative"] + "/AGENTS.md"]
+            if draft["acquisition"] == "empty":
+                create.append(draft["projectRootRelative"] + "/code")
+                create.append(draft["projectRootRelative"] + "/code/docs/architecture.md")
+            if draft["acquisition"] == "clone":
+                clone = draft["remoteUrl"]
+            if docs_source == "clone":
+                docs_clone = draft.get("docsRemoteUrl") or ""
+        if draft["workspaceGit"] == "init" and docs_source not in {"clone", "preserve"}:
             create.append(draft["assetsDirRelative"] + "/.git")
-        if draft["projectGit"] == "init":
+        if draft["projectGit"] == "init" and not (
+            draft["acquisition"] == "clone" and remote_layout == "project-root"
+        ):
             create.append(draft["projectRootRelative"] + "/.git")
     return {
-        "create": list(dict.fromkeys(create)), "clone": clone, "preserve": preserve,
-        "never": ["commit", "push", "overwrite existing files"],
+        "create": list(dict.fromkeys(create)), "clone": clone, "docsClone": docs_clone,
+        "preserve": preserve,
+        "never": ["commit", "push", "create remote", "overwrite existing files"],
     }
 
 
@@ -1106,6 +1306,13 @@ ACQUISITION_TEXT = {
     "remote-only": "只登记远端仓库，不下载代码",
 }
 GIT_TEXT = {"init": "初始化独立仓库", "skip": "不初始化 Git", "preserve": "保持现有 Git 拓扑"}
+REMOTE_LAYOUT_TEXT = {"project-root": "远端仓库根就是项目根", "code-only": "远端仓库只包含代码"}
+DOCS_SOURCE_TEXT = {
+    "create": "新建或补齐文档骨架",
+    "local-existing": "复用本地已有文档目录",
+    "clone": "克隆独立文档仓库",
+    "preserve": "已有文档清单只登记",
+}
 
 
 def _pending_decisions(source: dict, draft: dict) -> list[dict]:
@@ -1124,6 +1331,21 @@ def _pending_decisions(source: dict, draft: dict) -> list[dict]:
     acquisition = draft["acquisition"]
     note("mode", "项目模式", MODE_TEXT.get(mode, mode))
     note("acquisition", "代码获取方式", ACQUISITION_TEXT.get(acquisition, acquisition), relevant=mode != "existing")
+    note(
+        "remoteLayout", "远端布局",
+        REMOTE_LAYOUT_TEXT.get(draft.get("remoteLayout") or "code-only", draft.get("remoteLayout") or "code-only"),
+        relevant=acquisition == "clone",
+    )
+    note(
+        "docsSource", "文档来源",
+        DOCS_SOURCE_TEXT.get(draft.get("docsSource") or "create", draft.get("docsSource") or "create"),
+        relevant=mode != "existing" or source.get("docsRemoteUrl") is not None,
+    )
+    note(
+        "docsRemoteUrl", "文档远端地址",
+        draft.get("docsRemoteUrl") or "（未提供）",
+        relevant=(draft.get("docsSource") or "create") == "clone",
+    )
     note("projectGit", "项目 Git 策略", GIT_TEXT.get(draft["projectGit"], draft["projectGit"]), relevant=mode != "existing")
     note("workspaceGit", "文档 Git 策略", GIT_TEXT.get(draft["workspaceGit"], draft["workspaceGit"]), relevant=mode != "existing")
     note(
@@ -1131,20 +1353,35 @@ def _pending_decisions(source: dict, draft: dict) -> list[dict]:
         draft["branch"] or "（默认分支）",
         relevant=acquisition in {"clone", "remote-only"} or draft["projectGit"] == "init" or draft["workspaceGit"] == "init",
     )
+    note(
+        "docsBranch", "文档分支",
+        draft.get("docsBranch") or "（默认分支）",
+        relevant=(draft.get("docsSource") or "create") == "clone",
+    )
     return pending
 
 
-def _clone_code(url: str, branch: str, target: Path) -> None:
+def _clone_code(url: str, branch: str, target: Path, *, label: str = "代码") -> None:
     """Clone without ever putting credentials on the command line."""
     target.parent.mkdir(parents=True, exist_ok=True)
     result = _git(target.parent, "clone", "--branch", branch, "--single-branch", url, str(target), timeout=900)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip().splitlines()
         message = detail[-1] if detail else f"git clone 失败（退出码 {result.returncode}）"
-        raise ValueError(f"代码获取失败：{message}")
+        raise ValueError(f"{label}获取失败：{message}")
     remote = _git(target, "remote", "get-url", "origin", timeout=30)
     if remote.returncode == 0 and remote.stdout.strip() != url:
-        raise ValueError("克隆后的 origin 与计划中的远端不一致")
+        raise ValueError(f"克隆后的{label} origin 与计划中的远端不一致")
+
+
+def _validate_clone_layout(target: Path, remote_layout: str) -> None:
+    """Reject a clone whose real tree contradicts the frozen remote layout."""
+    if remote_layout == "project-root":
+        if not (target / "code").is_dir():
+            raise ValueError("远端根下没有 code/，与 project-root 布局不符；请改用 remoteLayout=code-only")
+        return
+    if (target / "code").is_dir() or (target / "workspace").is_dir():
+        raise ValueError("远端根下看起来是 code/ 与 workspace/ 的项目根布局；请改用 remoteLayout=project-root")
 
 
 def _git_init(path: Path, branch: str) -> None:
@@ -1257,20 +1494,164 @@ def _project_manifest_patch(manifest_path: Path, draft: dict) -> None:
     write_yaml(manifest_path, manifest)
 
 
-def _stage_project(state_dir: Path, draft: dict, warnings: list[str] | None = None) -> tuple[Path, Path]:
-    """Build the whole project on the same disk before anything is published."""
+def _build_skeleton(
+    state_dir: Path,
+    draft: dict,
+    warnings: list[str] | None = None,
+    *,
+    include_docs: bool = True,
+    include_code: bool = False,
+) -> Path:
+    """Build only the missing project skeleton; never touches the target directory."""
     from workbench.project import init_project
 
+    notes = warnings if warnings is not None else []
+    skeleton = state_dir / "scratch" / "skeleton"
+    if skeleton.exists():
+        shutil.rmtree(skeleton)
+    skeleton.mkdir(parents=True)
+    if include_docs:
+        assets = skeleton / "workspace"
+        prefix = derive_prefix(draft["projectId"])
+        init_project(None, assets, draft["projectId"], draft["name"], prefix, None, empty=True, project_root="..")
+        _write_conventions(skeleton, assets, draft, notes)
+    if include_code:
+        code = skeleton / "code"
+        code.mkdir(parents=True, exist_ok=True)
+        (code / "README.md").write_text(
+            f"# {draft['name']}\n\n在此放置项目源码与工程规则。\n", encoding="utf-8")
+        architecture = _template_text("docs/engineering-architecture.md", {
+            "PROJECT_NAME": draft["name"], "ASSETS_DIR": Path(draft["assetsDir"]).name,
+            "TODAY": datetime.now(timezone.utc).date().isoformat(),
+        })
+        if architecture is None:
+            notes.append("缺少工程架构模板 docs/engineering-architecture.md，未生成工程导航")
+        else:
+            docs_dir = code / "docs"
+            docs_dir.mkdir(parents=True, exist_ok=True)
+            (docs_dir / "architecture.md").write_text(architecture, encoding="utf-8")
+    return skeleton
+
+
+def _stage_publish(
+    state_dir: Path,
+    draft: dict,
+    warnings: list[str] | None,
+    created: list[str],
+    created_dirs: list[str],
+) -> tuple[Path, Path, bool]:
+    """Build the whole new project in staging before publishing it."""
     notes = warnings if warnings is not None else []
     stage = state_dir / "scratch" / "stage"
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True)
-    assets = stage / "workspace"
-    prefix = derive_prefix(draft["projectId"])
-    init_project(None, assets, draft["projectId"], draft["name"], prefix, None, empty=True, project_root="..")
-    _write_conventions(stage, assets, draft, notes)
-    return stage, assets
+    docs_source = draft.get("docsSource") or "create"
+    if draft["acquisition"] == "clone":
+        remote_layout = draft.get("remoteLayout") or "code-only"
+        target = stage if remote_layout == "project-root" else stage / "code"
+        _clone_code(draft["remoteUrl"], draft["branch"], target, label="代码")
+        _validate_clone_layout(target, remote_layout)
+    if docs_source == "clone":
+        _clone_code(draft["docsRemoteUrl"], draft.get("docsBranch") or draft["branch"], stage / "workspace", label="文档")
+    skeleton = _build_skeleton(
+        state_dir, draft, notes,
+        include_docs=docs_source != "preserve",
+        include_code=draft["acquisition"] == "empty",
+    )
+    manifest_existed = _assets_manifest(stage / "workspace") is not None
+    _merge_missing(skeleton, stage, created, created_dirs, stage)
+    return stage, stage / "workspace", manifest_existed
+
+
+def _stage_merge(
+    state_dir: Path,
+    draft: dict,
+    warnings: list[str] | None,
+) -> tuple[Path, Path | None, Path | None]:
+    """Build skeleton and clone stages for an existing project directory."""
+    notes = warnings if warnings is not None else []
+    project_root = Path(draft["projectRoot"])
+    docs_source = draft.get("docsSource") or "create"
+    skeleton = _build_skeleton(
+        state_dir, draft, notes,
+        include_docs=docs_source != "preserve",
+        include_code=draft["acquisition"] == "empty" and not (project_root / "code").exists(),
+    )
+    code_stage: Path | None = None
+    code_path = project_root / "code"
+    if draft["acquisition"] == "clone" and (
+        not code_path.exists() or (code_path.is_dir() and not any(code_path.iterdir()))
+    ):
+        code_stage = state_dir / "scratch" / "code"
+        if code_stage.exists():
+            shutil.rmtree(code_stage)
+        _clone_code(draft["remoteUrl"], draft["branch"], code_stage, label="代码")
+        _validate_clone_layout(code_stage, "code-only")
+    docs_stage: Path | None = None
+    if docs_source == "clone":
+        docs_stage = state_dir / "scratch" / "docs"
+        if docs_stage.exists():
+            shutil.rmtree(docs_stage)
+        _clone_code(draft["docsRemoteUrl"], draft.get("docsBranch") or draft["branch"], docs_stage, label="文档")
+    return skeleton, code_stage, docs_stage
+
+
+def _merge_skeleton_into_existing(
+    skeleton: Path,
+    project_root: Path,
+    assets_dir: Path,
+    created: list[str],
+    created_dirs: list[str],
+    warnings: list[str] | None = None,
+) -> None:
+    """Copy only missing skeleton files into an existing project; never overwrite."""
+    notes = warnings if warnings is not None else []
+    for name in ("README.md", "AGENTS.md"):
+        source = skeleton / name
+        destination = project_root / name
+        if not source.is_file():
+            continue
+        if destination.exists():
+            notes.append(f"已存在 {name}，未覆盖")
+            continue
+        shutil.copy2(source, destination)
+        created.append(name)
+    code = skeleton / "code"
+    if code.is_dir():
+        _merge_missing(code, project_root / "code", created, created_dirs, project_root)
+    docs = skeleton / "workspace"
+    if docs.is_dir():
+        _merge_missing(docs, assets_dir, created, created_dirs, project_root)
+
+
+def _move_stage_root(stage: Path, target: Path) -> None:
+    """Move a staged clone into its final place; only an empty target may be replaced."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        if target.is_dir() and not any(target.iterdir()):
+            target.rmdir()
+        else:
+            raise ValueError(f"目标路径已存在内容，拒绝覆盖：{target}")
+    os.rename(stage, target)
+
+
+def _validate_staged_assets(staged_assets: Path, draft: dict) -> None:
+    """Validate an existing or cloned manifest before publishing; identifiers must match."""
+    from dev_workbench.projects import _preview
+
+    manifest = _assets_manifest(staged_assets)
+    if manifest is not None:
+        data = yaml.safe_load(manifest.read_bytes())
+        if not isinstance(data, dict):
+            raise ValueError("项目清单格式错误")
+        project = data.get("project") if isinstance(data.get("project"), dict) else {}
+        existing_id = project.get("id")
+        if existing_id and str(existing_id) != draft["projectId"]:
+            raise ValueError(
+                f"远端已有项目清单，标识「{existing_id}」与填写的「{draft['projectId']}」不一致；请改用清单标识"
+            )
+    _preview(staged_assets)
 
 
 CONVENTIONS_DIR = "projects/_template"
@@ -1378,7 +1759,9 @@ def _execute_project_init_locked(workspace, payload):
 
     draft = _revalidate_execution_draft(root, plan["draft"])
     strategy = draft.get("publishStrategy") or _publish_strategy_for(
-        draft["mode"], draft["acquisition"], bool(draft["existingManifest"]))
+        draft["mode"], draft["acquisition"], bool(draft["existingManifest"]),
+        Path(draft["projectRoot"]), Path(draft["assetsDir"]), draft.get("docsSource") or "create",
+    )
     status_path = state / "status.json"
     status = _read_json(status_path, "Initialization status")
     if status.get("state") in {"running", "completed"}:
@@ -1386,6 +1769,7 @@ def _execute_project_init_locked(workspace, payload):
 
     created: list[str] = []
     created_dirs: list[str] = []
+    created_roots: list[Path] = []
     created_git_repos: list[Path] = []
     scratch = state / "scratch"
     published_root = Path(draft["projectRoot"])
@@ -1394,11 +1778,13 @@ def _execute_project_init_locked(workspace, payload):
     staged_assets: Path | None = None
     completed_revision = expected_revision
     source_status = ""
+    docs_status = ""
     validations: list[dict] = []
     # 初始化只做工程事务：需求台账保持空骨架，也不替用户做首次提交（FB-20261031-002/003）。
     not_executed: list[str] = [
-        "未登记业务需求：需求台账保持空骨架，业务需求请进入项目后单独登记",
+        "未登记业务需求：需求台账保持空骨架，业务需求请进入项目后按需登记（不需要可跳过）",
         "未执行首次提交：初始化不创建 Git 提交，需要时请确认后自行提交",
+        "未创建远端、未推送：初始化只登记已有远端或本地 Git，远端写操作需后续单独确认",
     ]
     warnings: list[str] = list(plan.get("warnings") or [])
     published_new = False
@@ -1428,6 +1814,7 @@ def _execute_project_init_locked(workspace, payload):
             "assetsDir": str(assets_dir),
             "createdFiles": list(created),
             "sourceStatus": source_status,
+            "docsStatus": docs_status,
             "gitStatus": {"project": _git_state(published_root), "assets": _git_state(assets_dir)},
             "requirementId": "",
             "requirementPath": "",
@@ -1444,7 +1831,7 @@ def _execute_project_init_locked(workspace, payload):
     def rollback() -> None:
         _rollback(
             scratch, published_root, created, created_dirs, published_new,
-            created_git_repos, remove_published=manifest_restored,
+            created_git_repos, created_roots, remove_published=manifest_restored,
         )
 
     def finalize_registration() -> dict:
@@ -1506,86 +1893,62 @@ def _execute_project_init_locked(workspace, payload):
         validations.append({"name": "暂存目录", "ok": True, "detail": str(scratch)})
 
         advance("acquiring-code")
-        stage, staged_assets = _stage_project(state, draft, warnings)
-        if draft["acquisition"] == "clone":
-            _clone_code(draft["remoteUrl"], draft["branch"], stage / "code")
-            source_status = f"已克隆 {draft['remoteUrl']}（{draft['branch']}）"
-        elif draft["acquisition"] == "empty":
-            (stage / "code").mkdir(parents=True, exist_ok=True)
-            (stage / "code" / "README.md").write_text(
-                f"# {draft['name']}\n\n在此放置项目源码与工程规则。\n", encoding="utf-8")
-            architecture = _template_text("docs/engineering-architecture.md", {
-                "PROJECT_NAME": draft["name"], "ASSETS_DIR": assets_dir.name,
-                "TODAY": datetime.now(timezone.utc).date().isoformat(),
-            })
-            if architecture is None:
-                warnings.append("缺少工程架构模板 docs/engineering-architecture.md，未生成工程导航")
-            else:
-                docs_dir = stage / "code" / "docs"
-                docs_dir.mkdir(parents=True, exist_ok=True)
-                (docs_dir / "architecture.md").write_text(architecture, encoding="utf-8")
-            source_status = "代码目录为空，等待工程师放入源码"
-        elif draft["acquisition"] == "local-existing":
-            source_status = f"引用本地已有代码：{draft['localCodePath']}"
-            not_executed.append("本地已有代码未被复制或移动，保持原样")
-        else:
-            source_status = f"仅登记远端：{draft['remoteUrl']}（{draft['branch']}）"
-            not_executed.append("remote-only 模式不创建本地代码副本，本地白盒预检不可用")
-
-        advance("creating-workspace")
-        _project_manifest_patch(staged_assets / MANIFEST_NAME, draft)
-        validations.append({"name": "工作区骨架", "ok": True, "detail": str(staged_assets)})
-
-        advance("handling-git")
         if strategy == "publish":
+            stage, staged_assets, manifest_existed = _stage_publish(
+                state, draft, warnings, created, created_dirs,
+            )
+            docs_source = draft.get("docsSource") or "create"
+            if draft["acquisition"] == "clone":
+                source_status = (
+                    f"已克隆项目仓库 {draft['remoteUrl']}（{draft['branch']}）"
+                    if (draft.get("remoteLayout") or "code-only") == "project-root"
+                    else f"已克隆代码仓库 {draft['remoteUrl']}（{draft['branch']}）"
+                )
+            elif draft["acquisition"] == "empty":
+                source_status = "代码目录为空，等待工程师放入源码"
+            elif draft["acquisition"] == "local-existing":
+                source_status = f"引用本地已有代码：{draft['localCodePath']}"
+                not_executed.append("本地已有代码未被复制或移动，保持原样")
+            else:
+                source_status = f"仅登记远端：{draft['remoteUrl']}（{draft['branch']}）"
+                not_executed.append("remote-only 模式不创建本地代码副本，本地白盒预检不可用")
+            if docs_source == "clone":
+                docs_status = f"已克隆文档仓库 {draft['docsRemoteUrl']}（{draft.get('docsBranch') or draft['branch']}）"
+            elif docs_source == "preserve":
+                docs_status = "已有项目清单，只登记、不改写"
+            elif docs_source == "local-existing":
+                docs_status = f"复用本地已有文档目录：{assets_dir}"
+            else:
+                docs_status = "新建或补齐文档骨架"
+
+            advance("creating-workspace")
+            if not manifest_existed:
+                _project_manifest_patch(staged_assets / MANIFEST_NAME, draft)
+            validations.append({"name": "工作区骨架", "ok": True, "detail": str(staged_assets)})
+
+            advance("handling-git")
+            if manifest_existed:
+                not_executed.append("远端已有项目清单，清单原样保留，未改写")
             if draft["projectGit"] == "init" and not (stage / ".git").exists():
                 _git_init(stage, draft["branch"])
             if draft["workspaceGit"] == "init" and not (staged_assets / ".git").exists():
                 _git_init(staged_assets, draft["branch"])
             if draft["projectGit"] != "init" and draft["workspaceGit"] != "init":
                 not_executed.append("未初始化 Git 仓库")
-        elif strategy == "merge":
-            if draft["workspaceGit"] == "init" and not (assets_dir / ".git").exists():
-                _mkdir_and_record(assets_dir, published_root, created_dirs)
-                # Remember the repository before running git so a partial init is
-                # removed even when Git fails after creating .git.
-                created_git_repos.append(assets_dir / ".git")
-                _git_init(assets_dir, draft["branch"])
-            else:
-                not_executed.append("未改动已有项目与文档目录的 Git 拓扑")
-        else:
-            not_executed.append("未改动已有项目的 Git 拓扑")
+            if docs_source == "clone":
+                not_executed.append("克隆的文档仓库保留原 origin，未 add、未改 remote、未 push")
 
-        advance("validating")
-        try:
-            _preview(staged_assets)
-            validations.append({"name": "项目清单校验", "ok": True, "detail": "暂存项目可被工作台读取"})
-        except Exception as exc:
-            raise ValueError(f"暂存项目校验失败：{exc}") from exc
+            advance("validating")
+            try:
+                _validate_staged_assets(staged_assets, draft)
+                validations.append({"name": "项目清单校验", "ok": True, "detail": "暂存项目可被工作台读取"})
+            except Exception as exc:
+                raise ValueError(f"暂存项目校验失败：{exc}") from exc
 
-        advance("publishing")
-        if strategy == "merge":
-            _merge_missing(staged_assets, assets_dir, created, created_dirs, published_root)
-            for relative in ("README.md", "AGENTS.md"):
-                source = stage / relative
-                destination = published_root / relative
-                if not source.is_file():
-                    continue
-                if destination.exists():
-                    # 已有项目只补缺失骨架：用户写过的约定正文一律不动。
-                    warnings.append(f"已存在 {relative}，未覆盖")
-                    continue
-                shutil.copy2(source, destination)
-                created.append(relative)
-            # 补齐已有项目：目录由用户预先创建，只修根目录本身，不递归改动既有子文件权限。
-            if not _restore_project_permissions(published_root, recursive=False):
-                warnings.append(f"目录权限修复失败：{published_root}；Agent 会话可能无法写入该目录")
-            validations.append({"name": "发布", "ok": True, "detail": f"只补齐缺失文件：{published_root}"})
-        else:
+            advance("publishing")
             target_existed = published_root.exists()
             if target_existed and (not published_root.is_dir() or any(published_root.iterdir())):
                 raise ValueError(f"目标目录非空，拒绝覆盖：{published_root}")
-            created = _created_relative(stage, include_code=draft["acquisition"] == "empty")
             published_root.parent.mkdir(parents=True, exist_ok=True)
             if target_existed:
                 published_root.rmdir()
@@ -1600,6 +1963,68 @@ def _execute_project_init_locked(workspace, payload):
             if not _restore_project_permissions(published_root):
                 warnings.append(f"目录权限修复失败：{published_root}；Agent 会话可能无法写入该目录")
             validations.append({"name": "发布", "ok": True, "detail": str(published_root)})
+        else:
+            skeleton, code_stage, docs_stage = _stage_merge(state, draft, warnings)
+            docs_source = draft.get("docsSource") or "create"
+
+            advance("creating-workspace")
+            if code_stage is not None:
+                _move_stage_root(code_stage, published_root / "code")
+                created_roots.append(published_root / "code")
+                source_status = f"已克隆代码仓库 {draft['remoteUrl']}（{draft['branch']}）"
+            elif draft["acquisition"] == "clone":
+                source_status = "代码目录已存在，未执行克隆"
+            elif draft["acquisition"] == "empty":
+                source_status = "代码目录为空，等待工程师放入源码"
+            elif draft["acquisition"] == "local-existing":
+                source_status = f"引用本地已有代码：{draft['localCodePath']}"
+                not_executed.append("本地已有代码未被复制或移动，保持原样")
+            else:
+                source_status = f"仅登记远端：{draft['remoteUrl']}（{draft['branch']}）"
+                not_executed.append("remote-only 模式不创建本地代码副本，本地白盒预检不可用")
+
+            if docs_stage is not None:
+                _move_stage_root(docs_stage, assets_dir)
+                created_roots.append(assets_dir)
+                docs_status = f"已克隆文档仓库 {draft['docsRemoteUrl']}（{draft.get('docsBranch') or draft['branch']}）"
+            elif docs_source == "preserve":
+                docs_status = "已有项目清单，只登记、不改写"
+                not_executed.append("已有文档目录未改写任何文件")
+            elif docs_source == "local-existing":
+                docs_status = f"复用本地已有文档目录：{assets_dir}"
+            else:
+                docs_status = "新建或补齐文档骨架"
+
+            manifest_after_moves = _assets_manifest(assets_dir) is not None
+            _merge_skeleton_into_existing(skeleton, published_root, assets_dir, created, created_dirs, warnings)
+            if not manifest_after_moves:
+                _project_manifest_patch(assets_dir / MANIFEST_NAME, draft)
+            validations.append({"name": "工作区骨架", "ok": True, "detail": f"只补齐缺失文件：{assets_dir}"})
+
+            advance("handling-git")
+            if draft["workspaceGit"] == "init" and not (assets_dir / ".git").exists():
+                _mkdir_and_record(assets_dir, published_root, created_dirs)
+                # Remember the repository before running git so a partial init is
+                # removed even when Git fails after creating .git.
+                created_git_repos.append(assets_dir / ".git")
+                _git_init(assets_dir, draft["branch"])
+            else:
+                not_executed.append("未改动已有项目与文档目录的 Git 拓扑")
+            if docs_source == "clone":
+                not_executed.append("克隆的文档仓库保留原 origin，未 add、未改 remote、未 push")
+
+            advance("validating")
+            try:
+                _validate_staged_assets(assets_dir, draft)
+                validations.append({"name": "项目清单校验", "ok": True, "detail": "已有项目可被工作台读取"})
+            except Exception as exc:
+                raise ValueError(f"项目校验失败：{exc}") from exc
+
+            advance("publishing")
+            # 补齐已有项目：目录由用户预先创建，只修根目录本身，不递归改动既有子文件权限。
+            if not _restore_project_permissions(published_root, recursive=False):
+                warnings.append(f"目录权限修复失败：{published_root}；Agent 会话可能无法写入该目录")
+            validations.append({"name": "发布", "ok": True, "detail": f"只补齐缺失文件：{published_root}"})
 
         advance("registering")
         return finalize_registration()
@@ -1645,6 +2070,7 @@ def _rollback(
     created_dirs: list[str],
     published_new: bool,
     created_git_repos: list[Path] | None = None,
+    created_roots: list[Path] | None = None,
     *,
     remove_published: bool = True,
 ) -> None:
@@ -1653,6 +2079,9 @@ def _rollback(
         for repository in reversed(created_git_repos or []):
             if repository.exists():
                 shutil.rmtree(repository, ignore_errors=True)
+        for root in reversed(created_roots or []):
+            if root.exists():
+                shutil.rmtree(root, ignore_errors=True)
         if published_new and published_root.exists():
             shutil.rmtree(published_root, ignore_errors=True)
         elif created or created_dirs:
