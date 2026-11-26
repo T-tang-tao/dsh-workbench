@@ -359,6 +359,14 @@ changes:
     to: draft
     summary: 新建需求 DEV_WORKBENCH-COLLAB-006（协作版本归档与历史）
     source: 用户 2026-11-25 要求给出团队协作下的版本管理、历史基线与归档规则
+  - date: '2026-11-26'
+    requirement_id: DEV_WORKBENCH-COLLAB-007
+    actor: agent:dev-workbench
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-COLLAB-007（版本计划与分支归属）
+    source: 用户 2026-11-26 确认按方案 B 与各自本地加 Git 推进版本计划线；本轮只承载 P1 台账与只读投影，三视角与测试资产归属不在范围内
 requirements:
   - requirement_id: DEV_WORKBENCH-REQ-001
     title: 需求评审结论与评审人可追溯
@@ -1467,6 +1475,42 @@ requirements:
     revision: 1
     updated: '2026-11-25T15:58:00Z'
     updated_by: agent:product
+  - requirement_id: DEV_WORKBENCH-COLLAB-007
+    title: 版本计划与分支归属
+    module_id: 研发协作
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-26 确认按方案 B 与各自本地加 Git 推进版本计划线；本轮只承载 P1 台账与只读投影，三视角与测试资产归属不在范围内。
+    description: >-
+      工作台已有需求台账、产品文档、功能用例与版本测试计划，但缺一条把「这个版本交付什么、代码在哪个分支、
+      测试资产跟到哪个分支、有没有合入」讲清楚的版本线。断点有四处：需求不知道属于哪个版本；需求页不知道
+      特性分支与目标分支；测试资产不知道落在哪个分支；需求已启用不等于分支已合并，进度与卡点只能靠人翻 Git。
+      本需求在 P1 阶段建立 releases.yaml 版本计划台账，并提供只读投影：版本列表与详情、需求集合联表、Git 分支
+      与合并状态派生、本机与远端来源及新鲜度展示。页面只读本机资产与 Git 引用，不提供 push、PR、merge、建分支
+      等写动作；测试资产归属、卡点分级与 Agent 交接留给后续阶段。非目标是共享实例、账号权限与发布流水线。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-COLLAB-007-AC-001
+        text: 给定一个版本计划含 N 条需求，当打开版本详情，则显示需求总数、已合并数、已进基线数与待确认数，未知状态单列且不计入已合并或已进基线分子。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-007-AC-002
+        text: 给定项目没有 releases.yaml 或台账 releases 为空，当打开版本计划页，则显示「还没有版本计划」空态与建立指引，不产生项目级错误。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-007-AC-003
+        text: 给定 Git 不可用、目标分支不存在或分支已删除且无合并证据，当查看分支记录，则合并状态显示「待确认」与原因，不显示 0 或已合并。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-007-AC-004
+        text: 给定本机未获取远端引用，当查看分支记录，则显示「本地引用未更新」与最近获取时间，不把远端分支写成不存在，也不把本地落后写成远端未合并。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-007-AC-005
+        text: 给定特性分支已合入目标分支 dev 但未进入基线 master，当查看分支记录，则显示「已合并到目标分支 dev · 未进基线 master」，不显示已发布。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-007-AC-006
+        text: 给定用户打开版本计划页，则页面不提供 push、PR、merge、建分支按钮，也不调用任何 Git 写工具；处理卡点只能交给 Agent 并由人在会话中确认。
+        status: draft
+    revision: 1
+    updated: '2026-11-26T10:00:00Z'
+    updated_by: agent:dev-workbench
 traceability:
   coverage_statuses:
     - active

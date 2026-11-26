@@ -2652,3 +2652,8 @@
   .twb-ext-row .twb-ext-source { grid-column: 1; grid-row: 2; }
   .twb-ext-row .twb-ext-usedby { grid-column: 1 / -1; }
 }
+
+/* 版本计划：卡点列表只读展示，长文案换行，不参与表格横向滚动。 */
+.twb-release-blockers { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.twb-release-blockers li { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; font-size: 11.5px; }
+.twb-release-release-blockers { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }

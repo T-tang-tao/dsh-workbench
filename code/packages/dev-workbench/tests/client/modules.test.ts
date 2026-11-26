@@ -679,7 +679,7 @@ describe('domain navigation', () => {
     expect(sidebarDomains.map(domain => domain.label)).toEqual(['工作空间', 'Agent 中心', '工作台配置'])
     expect(sidebarDomains.map(domain => domain.key)).toEqual(['dev-workbench-workspace', 'dev-workbench-agent-center', 'dev-workbench-settings'])
     expect(sidebarDomains[0].sections.filter(section => section.group === 'mine').map(section => section.label)).toEqual(['首页', '任务', '待我决定'])
-    expect(sidebarDomains[0].sections.filter(section => !section.hidden && section.group !== 'mine').map(section => section.label)).toEqual(['项目总览', '工作入口', '需求', '产品文档', '项目资料', '问题', '方案', '开发任务', '设计资产', '测试用例', '接口与场景', '环境管理', '测试执行', '测试分析', '缺陷', '代码变更与评审'])
+    expect(sidebarDomains[0].sections.filter(section => !section.hidden && section.group !== 'mine').map(section => section.label)).toEqual(['项目总览', '工作入口', '需求', '产品文档', '项目资料', '问题', '方案', '开发任务', '设计资产', '测试用例', '接口与场景', '环境管理', '测试执行', '测试分析', '缺陷', '代码变更与评审', '版本计划'])
     expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['运行总览', 'Agent 团队', '扩展', '执行记录'])
     expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['项目配置'])
   })

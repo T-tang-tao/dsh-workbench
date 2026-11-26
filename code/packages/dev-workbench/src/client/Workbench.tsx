@@ -13,6 +13,7 @@ import { Automation } from './modules/Automation.js'
 import { Cases } from './modules/Cases.js'
 import { Cockpit, ProjectOverview } from './modules/Cockpit.js'
 import { Changes } from './modules/Changes.js'
+import { Releases } from './modules/Releases.js'
 import { Defects } from './modules/Defects.js'
 import { DevTasks } from './modules/DevTasks.js'
 import { Environments } from './modules/Environments.js'
@@ -73,12 +74,13 @@ const sections: Record<Exclude<SectionId, 'config'>, (props: ModuleProps) => Rea
   tasks: props => <DevTasks {...props} />,
   'ui-design-assets': props => <UiDesignAssets {...props} />,
   changes: props => <Changes {...props} />,
+  releases: props => <Releases {...props} />,
   capabilities: props => <Extensions {...props} />,
   policy: props => <TeamPolicy {...props} />,
   records: props => <AgentRecords {...props} />,
 }
 /** 页头「刷新」只服务带资产快照的页面；自带刷新动作的页面不再重复给同名按钮。 */
-const refreshableSections = new Set<SectionId>(['overview', 'assets', 'project-works', 'requirements', 'docs', 'files', 'feedback', 'proposals', 'tasks', 'ui-design-assets', 'cases', 'automation', 'execution', 'analysis', 'defects', 'changes'])
+const refreshableSections = new Set<SectionId>(['overview', 'assets', 'project-works', 'requirements', 'docs', 'files', 'feedback', 'proposals', 'tasks', 'ui-design-assets', 'cases', 'automation', 'execution', 'analysis', 'defects', 'changes', 'releases'])
 /** 只有这些页面读取资产快照；其余页面不因后台轮询去打 Host。 */
 const assetPollingSections = new Set<SectionId>(['overview', 'assets', 'requirements', 'docs', 'feedback', 'defects', 'proposals', 'analysis', 'cases', 'tasks', 'policy'])
 export function Workbench({ store, domain, section, openEnvironment, navigate, form, agentServices }: { store: WorkbenchStore; domain: DomainId; section?: SectionId; openEnvironment?: boolean; navigate: (target: SectionId | DomainId) => void; form: ConfigForm<WorkbenchConfig>; agentServices: AgentServices }) {
