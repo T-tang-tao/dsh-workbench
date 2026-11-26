@@ -1,3 +1,4 @@
+import React from 'react'
 import type { ModuleProps } from '../ui.js'
 import { EnvironmentHealthPanel } from './EnvironmentHealth.js'
 import { EnvironmentManager } from './EnvironmentManager.js'

@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { environmentHttpPort, withEnvironmentHttpPort, updateEnvironmentSection, environmentHttpParts, withEnvironmentHttpPart, environmentScalarValue, withEnvironmentProbeStatuses, environmentDraftCanSave } from '../../src/shared/environments.js'
 import { EnvironmentManager } from '../../src/client/modules/EnvironmentManager.js'
 import { EnvironmentHealthPanel } from '../../src/client/modules/EnvironmentHealth.js'
+import { Environments } from '../../src/client/modules/Environments.js'
 import { WorkbenchStore } from '../../src/client/store.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
 import type { EnvironmentHealth } from '../../src/shared/api.js'
@@ -55,6 +56,18 @@ describe('environment form values', () => {
     expect(environmentDraftCanSave({ dirty: true, rawEdited: false }, true, errors)).toBe(false)
     expect(environmentDraftCanSave({ dirty: true, rawEdited: true }, true, errors)).toBe(true)
     expect(environmentDraftCanSave({ dirty: false, rawEdited: true }, false, {})).toBe(false)
+  })
+})
+
+describe('environment page runtime', () => {
+  it('renders through React runtime without relying on a React global', async () => {
+    const ok = <T,>(value: T) => Promise.resolve({ ok: true as const, value })
+    const store = new WorkbenchStore({
+      workspace: () => ok({ configured: true, workspaceRoot: 'C:/workspace', pythonExecutable: 'python', runtimeRoot: 'runtime', message: '', projects: [{ id: 'demo', path: 'C:/workspace/demo', name: '示例' }] }),
+      project: () => ok({ project: { id: 'demo', path: 'C:/workspace/demo', name: '示例' }, environments: [{ id: 'test', address: 'localhost' }], cases: [], defaultEnv: 'test', defaultSuite: 'api', defaultLevel: 'all', defaultReport: 'json' }),
+    } as unknown as WorkbenchRemote)
+    await store.loadWorkspace()
+    expect(() => renderToStaticMarkup(React.createElement(Environments, { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {} }))).not.toThrow()
   })
 })
 
