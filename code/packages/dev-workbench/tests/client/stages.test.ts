@@ -38,8 +38,8 @@ describe('project main-flow stages', () => {
   it('starts a project without requirements at the drafting stage', () => {
     const stage = stageProgress(view())
     expect(stage.current).toBe('requirements')
-    expect(stage.headline).toBe('先写需求草稿')
-    expect(stage.action).toEqual({ label: '写第一条需求', page: 'requirements' })
+    expect(stage.headline).toBe('按需登记第一条需求')
+    expect(stage.action).toEqual({ label: '去需求页登记', page: 'requirements' })
     expect(stateOf(view())).toMatchObject({ requirements: 'current', baseline: 'pending', plan: 'pending', cases: 'pending', execution: 'unknown', delivery: 'unknown' })
   })
   it('allows active requirements to proceed while other requirements remain drafts', () => {

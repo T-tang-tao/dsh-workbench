@@ -87,6 +87,40 @@ def make_remote(tmp_path: Path) -> Path:
     return remote
 
 
+def make_monorepo_remote(tmp_path: Path, project_id: str = "demo") -> Path:
+    """远端仓库根就是项目根：根下已有 code/ 与 workspace/，workspace 带完整清单。"""
+    remote = tmp_path / "remote-monorepo"
+    (remote / "code").mkdir(parents=True)
+    (remote / "code" / "app.py").write_text("print('remote code')\n", encoding="utf-8")
+    init_project(None, remote / "workspace", project_id, "Demo", "DEMO", None,
+                 empty=True, project_root="..")
+    (remote / "workspace" / "docs" / "功能模块" / "notes.md").write_text(
+        "# 远端已有文档\n", encoding="utf-8",
+    )
+    git(remote, "init", "-b", "main")
+    git(remote, "config", "user.email", "init@example.test")
+    git(remote, "config", "user.name", "Project Init Test")
+    git(remote, "add", ".")
+    git(remote, "commit", "-m", "remote monorepo")
+    return remote
+
+
+def make_docs_remote(tmp_path: Path, project_id: str = "demo") -> Path:
+    """独立文档仓库：仓库根就是资产目录，带完整 TEST_PROJECT.yaml。"""
+    remote = tmp_path / "remote-docs"
+    init_project(None, remote, project_id, "Demo", "DEMO", None,
+                 empty=True, project_root="..")
+    (remote / "docs" / "功能模块" / "notes.md").write_text(
+        "# 远端文档仓库\n", encoding="utf-8",
+    )
+    git(remote, "init", "-b", "main")
+    git(remote, "config", "user.email", "init@example.test")
+    git(remote, "config", "user.name", "Project Init Test")
+    git(remote, "add", ".")
+    git(remote, "commit", "-m", "remote docs")
+    return remote
+
+
 def make_existing_manifest_project(root: Path, project_id: str = "existing") -> Path:
     project_root = root / project_id
     init_project(None, project_root / "workspace", project_id, "Existing", project_id.upper()[:15], None,
@@ -133,7 +167,7 @@ def test_unified_creation_registers_last_and_leaves_requirement_ledger_empty(wor
     requirements_path = assets_dir / "docs" / "功能模块" / "requirements.yaml"
     requirements = yaml.safe_load(requirements_path.read_text(encoding="utf-8"))
     assert requirements["requirements"] == []
-    assert any("业务需求请进入项目后单独登记" in item for item in result["notExecuted"])
+    assert any("业务需求请进入项目后按需登记" in item for item in result["notExecuted"])
     # FB-20261031-003：首次提交未执行，必须如实写进未执行项。
     assert any(item.startswith("未执行首次提交") for item in result["notExecuted"])
     # FB-20261031-015：git init 分支必须落在方案确认的 main。
@@ -488,6 +522,165 @@ def test_clone_creates_separate_code_and_document_git_repositories(workspace: Pa
     clone_requirements = assets_dir / "docs" / "功能模块" / "requirements.yaml"
     assert yaml.safe_load(clone_requirements.read_text(encoding="utf-8"))["requirements"] == []
     assert (assets_dir / ".git" / "HEAD").read_text(encoding="utf-8").strip() == "ref: refs/heads/main"
+
+
+def test_unified_clone_project_root_reuses_embedded_workspace(workspace: Path, tmp_path: Path):
+    remote = make_monorepo_remote(tmp_path)
+    project_root = workspace / "mono"
+    prepared = prepare(
+        workspace,
+        "mono-1",
+        mode="unified",
+        acquisition="clone",
+        projectRoot=str(project_root),
+        assetsDir="workspace",
+        remoteUrl=str(remote),
+        branch="main",
+        remoteLayout="project-root",
+        projectGit="skip",
+        workspaceGit="skip",
+    )
+    assert prepared["draft"]["remoteLayout"] == "project-root"
+    assert prepared["blockingIssues"] == []
+    result = execute(workspace, prepared)
+
+    assert result["state"] == "completed"
+    assert (project_root / "code" / "app.py").is_file()
+    # 远端自带的 workspace 必须原样复用；不能出现 code/code 或 code/workspace 的嵌套副本。
+    assert not (project_root / "code" / "code").exists()
+    assert not (project_root / "code" / "workspace").exists()
+    assert (project_root / "workspace" / "TEST_PROJECT.yaml").is_file()
+    assert len(list((project_root / "workspace").rglob("TEST_PROJECT.yaml"))) == 1
+    assert "workspace/TEST_PROJECT.yaml" not in result["createdFiles"]
+    assert "workspace/docs/功能模块/notes.md" not in result["createdFiles"]
+    assert result["docsStatus"]
+
+
+def test_unified_existing_project_is_register_only_without_new_workspace(workspace: Path):
+    project_root = make_existing_manifest_project(workspace, "reuse")
+    before = snapshot(project_root)
+    prepared = prepare(
+        workspace,
+        "reuse-1",
+        mode="unified",
+        acquisition="empty",
+        projectId="reuse",
+        projectRoot=str(project_root),
+        assetsDir="workspace",
+    )
+    assert prepared["draft"]["publishStrategy"] == "register-only"
+    assert prepared["blockingIssues"] == []
+    result = execute(workspace, prepared)
+
+    assert result["state"] == "completed"
+    assert result["registered"] is True
+    assert result["createdFiles"] == []
+    assert snapshot(project_root) == before
+    assert any("已有清单项目未改写任何文件" in item for item in result["notExecuted"])
+
+
+def test_workspace_without_manifest_is_adopted_not_recreated(workspace: Path):
+    project_root = workspace / "adopt"
+    (project_root / "code").mkdir(parents=True)
+    (project_root / "code" / "keep.py").write_text("KEEP = True\n", encoding="utf-8")
+    (project_root / "workspace" / "docs").mkdir(parents=True)
+    (project_root / "workspace" / "docs" / "keep.md").write_text("# 保留\n", encoding="utf-8")
+
+    prepared = prepare(
+        workspace,
+        "adopt-1",
+        mode="unified",
+        acquisition="empty",
+        projectId="adopt",
+        projectRoot=str(project_root),
+        assetsDir="workspace",
+    )
+    assert prepared["draft"]["publishStrategy"] == "merge"
+    assert prepared["draft"]["docsSource"] == "local-existing"
+    assert prepared["blockingIssues"] == []
+    result = execute(workspace, prepared)
+
+    assert result["state"] == "completed"
+    assert (project_root / "code" / "keep.py").read_text(encoding="utf-8") == "KEEP = True\n"
+    assert (project_root / "workspace" / "docs" / "keep.md").read_text(encoding="utf-8") == "# 保留\n"
+    assert (project_root / "workspace" / "TEST_PROJECT.yaml").is_file()
+    assert len(list(project_root.rglob("workspace")) or []) >= 1
+    assert result["createdFiles"]
+    assert result["registered"] is True
+
+
+def test_docs_clone_into_wrapper_preserves_manifest_and_origin(workspace: Path, tmp_path: Path):
+    code_remote = make_remote(tmp_path)
+    docs_remote = make_docs_remote(tmp_path)
+    project_root = workspace / "split"
+    prepared = prepare(
+        workspace,
+        "split-1",
+        mode="remote-code-separate-docs",
+        acquisition="clone",
+        projectRoot=str(project_root),
+        assetsDir="workspace",
+        remoteUrl=str(code_remote),
+        branch="main",
+        docsSource="clone",
+        docsRemoteUrl=str(docs_remote),
+        docsBranch="main",
+        workspaceGit="preserve",
+        projectGit="skip",
+    )
+    assert prepared["draft"]["docsSource"] == "clone"
+    assert prepared["blockingIssues"] == []
+    result = execute(workspace, prepared)
+
+    assert result["state"] == "completed"
+    assert (project_root / "code" / "app.txt").read_text(encoding="utf-8") == "remote code\n"
+    assert (project_root / "workspace" / "TEST_PROJECT.yaml").is_file()
+    assert (project_root / "workspace" / "docs" / "功能模块" / "notes.md").is_file()
+    assert "workspace/TEST_PROJECT.yaml" not in result["createdFiles"]
+    assert "已克隆文档仓库" in result["docsStatus"]
+    assert result["gitStatus"]["assets"]["isRepository"] is True
+
+
+def test_unified_clone_code_only_remote_as_project_root_fails(workspace: Path, tmp_path: Path):
+    remote = make_remote(tmp_path)
+    project_root = workspace / "wrong-root"
+    prepared = prepare(
+        workspace,
+        "wrong-root-1",
+        mode="unified",
+        acquisition="clone",
+        projectRoot=str(project_root),
+        assetsDir="workspace",
+        remoteUrl=str(remote),
+        branch="main",
+        remoteLayout="project-root",
+    )
+    with pytest.raises(ValueError, match="没有 code/"):
+        execute(workspace, prepared)
+
+    assert registered_ids(workspace) == []
+    assert not project_root.exists()
+
+
+def test_unified_clone_monorepo_as_code_only_fails(workspace: Path, tmp_path: Path):
+    remote = make_monorepo_remote(tmp_path)
+    project_root = workspace / "wrong-code-only"
+    prepared = prepare(
+        workspace,
+        "wrong-code-only-1",
+        mode="unified",
+        acquisition="clone",
+        projectRoot=str(project_root),
+        assetsDir="workspace",
+        remoteUrl=str(remote),
+        branch="main",
+        remoteLayout="code-only",
+    )
+    with pytest.raises(ValueError, match="项目根布局"):
+        execute(workspace, prepared)
+
+    assert registered_ids(workspace) == []
+    assert not project_root.exists()
 
 
 def test_missing_clone_branch_does_not_register_or_leave_staging(workspace: Path, tmp_path: Path):
@@ -950,7 +1143,7 @@ def test_same_init_execution_is_serialized_and_idempotent(
     workspace: Path, monkeypatch: pytest.MonkeyPatch,
 ):
     prepared = prepare(workspace, "concurrent-init", mode="unified", acquisition="empty")
-    original_stage = project_init._stage_project
+    original_stage = project_init._stage_publish
     entered = threading.Event()
 
     def delayed_stage(*args, **kwargs):
@@ -958,7 +1151,7 @@ def test_same_init_execution_is_serialized_and_idempotent(
         time.sleep(0.35)
         return original_stage(*args, **kwargs)
 
-    monkeypatch.setattr(project_init, "_stage_project", delayed_stage)
+    monkeypatch.setattr(project_init, "_stage_publish", delayed_stage)
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(execute, workspace, prepared, "same-key")
         assert entered.wait(timeout=2)

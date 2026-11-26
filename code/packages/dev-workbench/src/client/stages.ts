@@ -67,9 +67,9 @@ export function stageProgress(assets: AssetView | undefined): StageProgress {
     states.requirements = 'current'
     return {
       current: 'requirements',
-      headline: '先写需求草稿',
-      detail: '项目还没有需求：先把要解决的问题写成草稿需求；评审通过（启用）后才会进入基线。',
-      action: { label: '写第一条需求', page: 'requirements' },
+      headline: '按需登记第一条需求',
+      detail: '项目还没有需求：需要写需求时，把要解决的问题写成草稿需求；评审通过（启用）后才会进入基线。只做工程维护或只接测试资产的项目可以跳过，不影响初始化完成。',
+      action: { label: '去需求页登记', page: 'requirements' },
       steps: STAGES.map(step => ({ ...step, state: states[step.id] })),
     }
   }

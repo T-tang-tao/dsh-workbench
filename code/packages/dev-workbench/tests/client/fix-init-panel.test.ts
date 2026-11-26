@@ -77,6 +77,27 @@ describe('项目初始化草稿面板（修复阶段）', () => {
     expect(html).toContain('初始化不写业务需求，也不做首次提交')
   })
 
+  it('展示远端布局、文档来源与文档远端，而不是首条需求', async () => {
+    const draft: ProjectInitDraft = {
+      ...draftOf(),
+      acquisition: 'clone',
+      remoteLayout: 'project-root',
+      docsSource: 'clone',
+      docsRemoteUrl: 'https://git.example.com/team/docs.git',
+      docsBranch: 'main',
+    }
+    const plan = planOf({
+      draft,
+      actions: { create: [], clone: 'https://git.example.com/team/code.git', docsClone: 'https://git.example.com/team/docs.git', preserve: [], never: [] },
+    })
+    const html = await renderPanel(prepared({ plan, planDigest: plan.planDigest }))
+    expect(html).toContain('aria-label="初始化远端布局"')
+    expect(html).toContain('aria-label="初始化文档来源"')
+    expect(html).toContain('aria-label="初始化文档远端地址"')
+    expect(html).toContain('https://git.example.com/team/docs.git')
+    expect(html).not.toContain('第一条需求')
+  })
+
   it('显示未确认、按默认值补上的决定', async () => {
     // FB-20261031-005：跳过题必须留下「待定」痕迹。
     const plan = planOf({ pendingDecisions: [{ field: 'branch', label: '分支', value: 'main' }] } as unknown as Partial<ProjectInitPlan>)

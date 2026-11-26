@@ -252,34 +252,6 @@ export interface AssetView {
   /** Host 输入指纹；同一 revision 表示资产投影未变，页面无需重渲染。 */
   revision?: string
 }
-export type ReleaseStatus = 'draft' | 'active' | 'released' | 'archived'
-export type ReleaseMergeStatus = 'merged' | 'pushed' | 'branch_created' | 'not_started' | 'unknown'
-export interface ReleaseBlocker { code: string; level: 'error' | 'warning' | 'info'; message: string }
-export interface ReleaseRequirementView {
-  requirementId: string; title: string; module: string; requirementStatus: string
-  featureBranch: string; targetBranch: string; testAssetBranch: string
-  mergeStatus: ReleaseMergeStatus; mergeCommit: string; inBaseline: boolean | null
-  localRef: boolean; remoteRef: boolean; note: string; blockers: ReleaseBlocker[]
-}
-export interface ReleasePlanView {
-  releaseId: string; name: string; status: ReleaseStatus; targetBranch: string; baselineBranch: string
-  owner: string; plannedAt: string; notes: string
-  requirements: ReleaseRequirementView[]; blockers: ReleaseBlocker[]
-  mergedCount: number; inBaselineCount: number; unknownCount: number; checkedAt: string
-}
-export interface ReleasesGitView {
-  available: boolean; reason: string; lastFetchedAt: string; refsFetched: boolean
-  repos: { kind: string[]; root: string }[]; errors: string[]
-}
-export interface ReleasesSummary {
-  releases: number; requirements: number; merged: number; inBaseline: number; unknown: number; blockers: number
-}
-/** 版本计划只读投影；Git 状态是派生值，不写回 releases.yaml。 */
-export interface ReleasesView {
-  projectId: string; generatedAt: string; ledgerPath: string; ledgerFound: boolean
-  git: ReleasesGitView; releases: ReleasePlanView[]; summary: ReleasesSummary
-  errors: string[]; warnings: string[]
-}
 export interface HistoryRequest { projectId: string; offset: number; limit: number }
 export interface HistoryPage { items: RunView[]; offset: number; limit: number; total: number }
 export interface RefreshView { invalidated: boolean }
@@ -461,6 +433,10 @@ export interface CockpitView {
 export type ProjectInitMode = 'unified' | 'existing' | 'remote-code-separate-docs'
 /** 代码获取方式：空目录、克隆远端、引用本地已有代码、只登记远端 URL。 */
 export type CodeAcquisition = 'empty' | 'clone' | 'local-existing' | 'remote-only'
+/** 远端布局：远端根就是项目根（可已含 code/ 与 workspace/），还是纯代码仓库。 */
+export type ProjectInitRemoteLayout = 'project-root' | 'code-only'
+/** 文档来源：新建/补齐骨架、复用本地已有、克隆独立文档仓库、已有清单只读登记。 */
+export type ProjectInitDocsSource = 'create' | 'local-existing' | 'clone' | 'preserve'
 /** Git 策略：初始化仓库、跳过、保持现状。 */
 export type ProjectInitGitPolicy = 'init' | 'skip' | 'preserve'
 
@@ -492,6 +468,8 @@ export interface ProjectInitDetection {
 export interface ProjectInitActions {
   create: string[]
   clone: string
+  /** 独立文档仓库的克隆地址；没有文档克隆时为空。 */
+  docsClone?: string
   preserve: string[]
   never: string[]
 }
@@ -506,6 +484,12 @@ export interface ProjectInitDraft {
   projectRootRelative: string
   assetsDirRelative: string
   acquisition: CodeAcquisition
+  /** 仅 clone 使用；旧计划缺省时页面按 code-only 处理。 */
+  remoteLayout?: ProjectInitRemoteLayout
+  /** 文档来源；旧计划缺省时由已有清单/目录推断。 */
+  docsSource?: ProjectInitDocsSource
+  docsRemoteUrl?: string
+  docsBranch?: string
   workspaceGit: ProjectInitGitPolicy
   projectGit: ProjectInitGitPolicy
   remoteUrl: string
@@ -521,7 +505,7 @@ export interface ProjectInitDraft {
   expectedRevision: string
 }
 
-/** 初始化阶段写入的第一条需求草稿。 */
+/** 兼容旧计划的字段；初始化不询问、不生成首条业务需求，可为空。 */
 export interface ProjectInitRequirementDraft {
   title: string
   description: string
@@ -529,7 +513,7 @@ export interface ProjectInitRequirementDraft {
   acceptance: string
 }
 
-/** 初始化草稿的局部更新；需求草稿字段允许逐项修改。 */
+/** 初始化草稿的局部更新；需求草稿仅作旧计划兼容，页面不再编辑。 */
 export type ProjectInitDraftPatch = Omit<Partial<ProjectInitDraft>, 'requirementDraft'> & {
   requirementDraft?: Partial<ProjectInitRequirementDraft>
 }
@@ -620,6 +604,8 @@ export interface ProjectInitResult {
   assetsDir: string
   createdFiles: string[]
   sourceStatus: string
+  /** 文档来源结果；旧结果没有该字段时页面按空串处理。 */
+  docsStatus?: string
   gitStatus: { project: ProjectInitGitState; assets: ProjectInitGitState }
   requirementId: string
   requirementPath: string

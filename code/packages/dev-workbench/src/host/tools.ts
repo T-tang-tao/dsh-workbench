@@ -18,7 +18,7 @@ const descriptors:Record<string,ToolDescriptor>={
   environmentDocument:{name:'dsh_dev_read_environment',description:'输入 projectId、id 和当前 workspaceRoot 读取完整原始环境 YAML、原始数据及版本。按用户明确要求提供明文编辑内容，保留未知字段与 ${VAR} 占位符，不解析环境变量。'},
   environmentOperation:{name:'dsh_dev_write_environment',description:'输入当前 workspaceRoot、projectId、expectedRevision、operation、id 和按需 sourceId/raw，新建、保存、复制、设默认或删除环境。保存校验完整 YAML；任务、收集或探活期间拒绝修改，删除环境保留历史报告。'},
   inspectProjectInit:{name:'dsh_dev_inspect_project_init',description:'只读检查当前工作区的建项环境：已登记项目、工作区版本、以及指定目录的清单、代码目录、文档目录与 Git 状态。不写任何文件，不修改登记。'},
-  prepareProjectInit:{name:'dsh_dev_prepare_project_init',description:'冻结一份建项初始化计划：输入 workspaceRoot、mode（unified/existing/remote-code-separate-docs）、acquisition、项目信息与代码来源，返回 planDigest、将创建/克隆/保留的文件、警告与阻塞项。仅写入工作区内的初始化状态目录，不创建项目文件，不登记项目；执行只能由用户在页面点击确认触发。'} ,
+  prepareProjectInit:{name:'dsh_dev_prepare_project_init',description:'冻结一份建项初始化计划：输入 workspaceRoot、mode（unified/existing/remote-code-separate-docs）、acquisition、remoteLayout（project-root/code-only）、docsSource（create/local-existing/clone/preserve）、文档远端、项目信息与代码来源，返回 planDigest、将创建/克隆/保留的文件、警告与阻塞项。已有 workspace 与清单按复用处理，不重复创建。仅写入工作区内的初始化状态目录，不创建项目文件，不登记项目；执行只能由用户在页面点击确认触发。'} ,
   previewProject:{name:'dsh_dev_preview_project',description:'输入 workspaceRoot/path，校验待接入外部项目并预览名称、稳定 ID、目录和自动扫描配置。返回 revision，确认接入时沿用该指纹。'},
   removeProject:{name:'dsh_dev_remove_project',description:'仅取消工作区项目登记，保留所有用例、脚本、报告、配置、令牌引用与扫描游标。需 workspaceRoot、expectedRevision、projectId；运行、分析或保存中禁止移除。'},
   cockpit:{name:'dsh_dev_get_cockpit',description:'读取工作驾驶舱：当前工作区所有项目、跨项目待处理事项与 Agent 执行概况。只读取各项目外部资产，未知指标返回 null（不等于 0），activeProjects 恒为 null 因为清单没有状态字段。'},
