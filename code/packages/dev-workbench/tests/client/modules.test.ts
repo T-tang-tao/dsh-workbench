@@ -170,7 +170,7 @@ describe('test engineer module content', () => {
     expect(overview).toContain('项目总览')
     expect(overview).toContain('全局指标')
     expect(overview).toContain('进入项目')
-    expect(overview).toContain('回工作首页')
+    expect(overview).toContain('回工作入口')
   })
   it('prompts for the project data root on first open and stops prompting once acknowledged', async () => {
     const values = new Map<string, string>()
@@ -236,7 +236,7 @@ describe('test engineer module content', () => {
     expect(records).toContain('Agent 任务')
     expect(records).not.toContain('当前还没有项目')
     const overview = page('workspace', 'projects')
-    expect(overview).toContain('项目总览')
+    expect(overview).toContain('twb-cockpit')
     expect(overview).not.toContain('当前还没有项目')
     const team = page('agents', 'policy')
     expect(team).toContain('SuperAgent 服务未加载')
@@ -678,8 +678,8 @@ describe('domain navigation', () => {
   it('orders the three entries and keeps one name per destination', () => {
     expect(sidebarDomains.map(domain => domain.label)).toEqual(['工作空间', 'Agent 中心', '工作台配置'])
     expect(sidebarDomains.map(domain => domain.key)).toEqual(['dev-workbench-workspace', 'dev-workbench-agent-center', 'dev-workbench-settings'])
-    expect(sidebarDomains[0].sections.filter(section => section.group === 'mine').map(section => section.label)).toEqual(['首页', '任务', '待我决定', 'Git 管理'])
-    expect(sidebarDomains[0].sections.filter(section => !section.hidden && section.group !== 'mine').map(section => section.label)).toEqual(['项目总览', '工作入口', '需求', '产品文档', '项目资料', '问题', '方案', '开发任务', '设计资产', '测试用例', '接口与场景', '环境管理', '测试执行', '测试分析', '缺陷', '代码变更与评审', '版本计划'])
+    expect(sidebarDomains[0].sections.filter(section => section.group === 'mine').map(section => section.label)).toEqual(['待我决定', '任务', '工作入口'])
+    expect(sidebarDomains[0].sections.filter(section => !section.hidden && section.group !== 'mine').map(section => section.label)).toEqual(['项目总览', '需求', '产品文档', '项目资料', '问题', '方案', '开发任务', '设计资产', '测试用例', '接口与场景', '环境管理', '测试执行', '测试分析', '缺陷', '代码变更与评审', '版本计划', 'Git 管理'])
     expect(sidebarDomains[1].sections.map(section => section.label)).toEqual(['运行总览', 'Agent 团队', '扩展', '执行记录'])
     expect(sidebarDomains[2].sections.map(section => section.label)).toEqual(['项目配置'])
   })
@@ -716,22 +716,25 @@ describe('domain navigation', () => {
 
   it('keeps the workspace on group tabs and shows page tabs inside a group', async () => {
     const { store } = await fixture()
-    const home = render(store, 'workspace')
-    expect(h1(header(home))).toContain('工作空间')
-    // 一级页签是分区：我的工作 + 六个项目分区；默认落在我的工作 · 首页。
-    ordered(nav(home), ['我的工作', '概览', '需求', '方案与开发', '测试', '缺陷', '交付'])
-    ordered(sectionTabs(home), ['>首页<', '>任务<', '>待我决定<', '>Git 管理<'])
-    expect(home).toContain('aria-selected="true"')
-    // 我的工作是工作区级作用域：不带项目选择器。
+    const overviewHome = render(store, 'workspace')
+    expect(h1(header(overviewHome))).toContain('工作空间')
+    // 一级页签是分区：概览在前，我的工作随后；默认落在概览 · 项目总览。
+    ordered(nav(overviewHome), ['概览', '我的工作', '需求', '方案与开发', '测试', '缺陷', '交付', 'Git 管理'])
+    expect(overviewHome).toContain('aria-selected="true"')
+    // 概览只有项目总览一页：不渲染二级页签，也不带项目选择器。
+    expect(overviewHome).not.toContain('twb-section-tabs')
+    expect(overviewHome).not.toContain('aria-label="当前项目"')
+    const home = render(store, 'workspace', 'home')
+    // 我的工作三页：待我决定、任务、工作入口；工作区级作用域不带项目选择器。
+    ordered(sectionTabs(home), ['>待我决定<', '>任务<', '>工作入口<'])
     expect(home).not.toContain('aria-label="当前项目"')
     const overview = render(store, 'workspace', 'projects')
-    // 概览分区有「项目总览 / 工作入口」两页：二级页签条渲染，项目总览不带单项目上下文。
-    expect(overview).toContain('twb-section-bar')
-    ordered(sectionTabs(overview), ['>项目总览<', '>工作入口<'])
+    // 概览只有项目总览一页：二级页签条不渲染，项目总览不带单项目上下文。
+    expect(overview).not.toContain('twb-section-tabs')
     expect(overview).not.toContain('aria-label="当前项目"')
     const requirements = render(store, 'workspace', 'requirements')
     expect(h1(header(requirements))).toContain('工作空间')
-    ordered(nav(requirements), ['我的工作', '概览', '需求', '方案与开发', '测试', '缺陷', '交付'])
+    ordered(nav(requirements), ['概览', '我的工作', '需求', '方案与开发', '测试', '缺陷', '交付', 'Git 管理'])
     ordered(sectionTabs(requirements), ['>需求<', '>产品文档<', '>项目资料<', '>问题<'])
     expect(requirements).toContain('aria-label="当前项目"')
     expect(requirements).not.toContain('aria-label="当前测试环境"')
@@ -742,8 +745,8 @@ describe('domain navigation', () => {
     const html = render(store, 'workspace', 'overview')
     expect(h1(header(html))).toContain('工作空间')
     expect(header(html)).toContain('返回项目总览')
-    // 概览分区有「项目总览 / 工作入口」两页，档案页仍显示分区页签与自己的页名。
-    ordered(sectionTabs(html), ['>项目总览<', '>工作入口<'])
+    // 概览只有项目总览一页：档案页不显示分区页签，只显示自己的页名。
+    expect(sectionTabs(html)).toBe('')
     // 档案页不在页签里，页名与说明落在二级页签条上；说明提示放在页名外，避免被省略号裁剪。
     expect(html).toMatch(/twb-section-title[^>]*><span class="twb-section-label">产品生命线<\/span>/)
     expect(html).toContain('twb-help-trigger')

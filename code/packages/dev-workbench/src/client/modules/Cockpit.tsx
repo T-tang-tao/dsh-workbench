@@ -294,7 +294,7 @@ export function ProjectOverview({ store, state, navigate }: ModuleProps) {
         <span className="twb-muted">数据更新 {formatTime(cockpit.generatedAt)}</span>
         <div className="twb-flags">
           <button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button>
-          <button onClick={() => navigate('home')}>回工作首页</button>
+          <button onClick={() => navigate('home')}>回工作入口</button>
         </div>
       </div>
       <section className="twb-overview" aria-label="全局指标">

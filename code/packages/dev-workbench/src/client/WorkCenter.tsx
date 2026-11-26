@@ -74,7 +74,7 @@ const transitionActionLabels: Partial<Record<WorkStatus, string>> = {
   failed: '标记不可恢复失败',
 }
 const originLabels: Record<string, string> = {
-  'work-home': '工作首页',
+  'work-home': '工作入口',
   manual: '手动创建',
   requirement: '需求',
   defect: '缺陷',
