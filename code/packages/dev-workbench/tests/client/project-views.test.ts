@@ -2,9 +2,10 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { ModuleProps } from '../../src/client/ui.js'
-import type { AssetView, AutomationView, DocumentList } from '../../src/shared/api.js'
+import type { AssetView, AutomationView, CollaborationView, DocumentList } from '../../src/shared/api.js'
 import { ProjectAssets } from '../../src/client/modules/ProjectAssets.js'
-import { ProjectLifecycle } from '../../src/client/modules/ProjectLifecycle.js'
+import { collaborationRepoLabel, ProjectLifecycle } from '../../src/client/modules/ProjectLifecycle.js'
+import { ProjectOnboarding, onboardingSteps } from '../../src/client/modules/ProjectOnboarding.js'
 import { ProjectWork, WorkStart } from '../../src/client/modules/ProjectWork.js'
 
 function assets(): AssetView {
@@ -100,6 +101,53 @@ describe('project lifecycle view', () => {
     const html = renderToStaticMarkup(React.createElement(ProjectLifecycle, { store: store(), state: empty, navigate: noop }))
     expect(html).toContain('暂不可用')
     expect(html).not.toContain('>0</')
+  })
+
+  it('renders the read-only collaboration baseline from the project view', () => {
+    const base = state()
+    const collaboration: CollaborationView = {
+      available: true, mode: 'git', baselineBranch: 'master', integrationBranch: 'dev', reason: '', errors: [],
+      repos: [{
+        repoRoot: 'C:/demo', kinds: ['assets', 'code'], branch: 'work/demo', baseline: 'master', head: 'abc1234',
+        dirty: true, changedCount: 2, changed: ['docs/a.md', 'code/b.ts'], ahead: 1, behind: 2, merged: false,
+        remote: 'https://github.com/acme/demo.git', error: '',
+      }],
+    }
+    const html = renderToStaticMarkup(React.createElement(ProjectLifecycle, {
+      store: store(), state: { ...base, project: { ...base.project!, collaboration } }, navigate: noop,
+    }))
+    for (const text of ['协作基线', '资产与代码仓库', 'work/demo', 'master', '未提交 2 个文件', '领先 1', '落后 2', '只读 Git 状态', 'github.com/acme/demo', '推送分支', '创建 PR', 'PR 状态', '同步基线']) expect(html).toContain(text)
+    expect(html).not.toContain('secret')
+  })
+
+  it('labels separate repositories and hides the collaboration card in local mode', () => {
+    expect(collaborationRepoLabel(['assets'])).toBe('资产仓库')
+    expect(collaborationRepoLabel(['code'])).toBe('代码仓库')
+    expect(collaborationRepoLabel(['assets', 'code'])).toBe('资产与代码仓库')
+    const base = state()
+    const html = renderToStaticMarkup(React.createElement(ProjectLifecycle, {
+      store: store(), state: { ...base, project: { ...base.project!, collaboration: { available: false, mode: 'local', reason: '未配置', repos: [], errors: [] } } }, navigate: noop,
+    }))
+    expect(html).not.toContain('协作基线')
+  })
+
+  it('offers a three-role onboarding entry and derives steps from real assets', () => {
+    const html = renderToStaticMarkup(React.createElement(ProjectOnboarding, { state: state(), navigate: noop }))
+    for (const text of ['接手向导', '我是产品', '我是测试', '我是开发', '先选择你的角色']) expect(html).toContain(text)
+    expect(onboardingSteps('product', {
+      productDocs: state().assets!.productDocs,
+      requirements: state().assets!.requirements,
+      pendingFunctionalReviews: 1,
+      functionalCases: 1,
+      proposalCount: 0,
+    }).map(step => step.state)).toEqual(['done', 'todo'])
+    expect(onboardingSteps('test', {
+      productDocs: state().assets!.productDocs,
+      requirements: state().assets!.requirements,
+      pendingFunctionalReviews: 1,
+      functionalCases: 1,
+      proposalCount: 0,
+    }).map(step => step.page)).toEqual(['docs', 'requirements', 'cases', 'execution'])
   })
 })
 

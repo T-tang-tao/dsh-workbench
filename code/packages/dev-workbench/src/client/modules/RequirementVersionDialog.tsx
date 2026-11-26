@@ -17,6 +17,12 @@ export interface RequirementVersionApprovalDraft {
   request: RequirementVersionApproveRequest['request']
 }
 
+export interface RequirementVersionDocGate {
+  blocked: boolean
+  warning: boolean
+  reason: string
+}
+
 export interface RequirementVersionDialogViewProps {
   requirementId: string
   requirementTitle: string
@@ -26,7 +32,11 @@ export interface RequirementVersionDialogViewProps {
   compare?: RequirementVersionCompareResult
   actionError?: string
   busy?: boolean
+  /** 模块产品文档门槛：阻塞时禁用「评审并启用」，人工审批仍可单独记录。 */
+  docGate?: RequirementVersionDocGate
   onClose?: () => void
+  /** 文档门槛阻塞时跳到产品文档页，避免用户停在死路。 */
+  onOpenDocs?: () => void
   /** 历史需求没有版本依据时，从死路给出下一步：打开「完善此需求」生成可评审版本。 */
   onRefine?: () => void
   onApprove?: (approval: RequirementVersionApprovalDraft) => Promise<void> | void
@@ -120,7 +130,7 @@ export function RequirementVersionDialogView(props: RequirementVersionDialogView
   }
 
   const submitApproveAndActivate = async () => {
-    if (!approvalReady || !approvalTarget || !props.onApproveAndActivate) return
+    if (!approvalReady || !approvalTarget || !props.onApproveAndActivate || props.docGate?.blocked) return
     setLocalBusy(true)
     setLocalError('')
     try {
@@ -168,6 +178,8 @@ export function RequirementVersionDialogView(props: RequirementVersionDialogView
       {props.loading && <div className="twb-alert" role="status"><RefreshCw size={15} />版本记录加载中…</div>}
       {listError && <div className="twb-alert" role="alert"><strong>{props.list?.errorCode || '版本记录读取失败'}</strong><p>{props.list?.errorMessage || '服务端未返回业务错误消息。'}</p></div>}
       {(props.actionError || localError) && <div className="twb-alert" role="alert"><strong>操作未完成</strong><p>{props.actionError || localError}</p></div>}
+      {props.docGate?.blocked && <div className="twb-alert" role="alert"><strong>先完成模块产品文档</strong><p>{props.docGate.reason}</p>{props.onOpenDocs && <button onClick={() => props.onOpenDocs?.()}>打开产品文档</button>}</div>}
+      {props.docGate?.warning && !props.docGate.blocked && <div className="twb-alert" role="status"><strong>产品文档待确认</strong><p>{props.docGate.reason}</p></div>}
 
       {!props.loading && !listError && props.list?.legacyUnversioned && !versions.length && <div className="twb-alert" role="status"><strong>历史需求 · 版本未确认</strong><p>该需求没有可核对的不可变版本依据。不得据此反推或伪造历史版本；需先补齐迁移依据。</p>{props.onRefine && <button className="twb-primary" onClick={() => props.onRefine?.()}>完善此需求（生成可评审版本）</button>}</div>}
 
@@ -200,7 +212,7 @@ export function RequirementVersionDialogView(props: RequirementVersionDialogView
           <Field title="审批依据（必填）"><textarea aria-label="审批依据" rows={3} value={reason} placeholder="说明评审依据、范围和仍然存在的风险" onChange={event => setReason(event.target.value)} /></Field>
           {preflightError && <div className="twb-alert" role="alert"><strong>{props.preflight?.errorCode || '启用预检失败'}</strong><p>{props.preflight?.errorMessage || '无法确认执行引用状态。'}</p><small>执行引用未知或确实存在时保持 fail-closed，启用按钮不可用；人工审批仍可独立记录。</small></div>}
           {props.preflight?.ok && <div className="twb-alert" role="status"><strong>启用预检通过</strong><p>revision {props.preflight.revision ?? '待确认'} · {props.preflight.approvalId || '尚无审批记录'}</p></div>}
-          <div className="twb-project-actions"><button disabled={!approvalTarget || !props.onPreflight || working} onClick={() => { void runPreflight() }}><ShieldCheck size={15} />{working ? '处理中…' : '检查启用条件'}</button><button disabled={!approvalReady || working} onClick={() => { void submitApproval() }}>{working ? '处理中…' : '记录人工审批'}</button><button className="twb-primary" disabled={!approvalReady || !props.onApproveAndActivate || working} onClick={() => { void submitApproveAndActivate() }}>{working ? '处理中…' : '评审并启用'}</button></div>
+          <div className="twb-project-actions"><button disabled={!approvalTarget || !props.onPreflight || working} onClick={() => { void runPreflight() }}><ShieldCheck size={15} />{working ? '处理中…' : '检查启用条件'}</button><button disabled={!approvalReady || working} onClick={() => { void submitApproval() }}>{working ? '处理中…' : '记录人工审批'}</button><button className="twb-primary" disabled={!approvalReady || !props.onApproveAndActivate || working || !!props.docGate?.blocked} title={props.docGate?.blocked ? props.docGate.reason : undefined} onClick={() => { void submitApproveAndActivate() }}>{working ? '处理中…' : '评审并启用'}</button></div>
         </div>
 
         <div>
@@ -217,11 +229,13 @@ export function RequirementVersionDialogView(props: RequirementVersionDialogView
   </div>
 }
 
-export function RequirementVersionDialog({ store, projectId, requirement, onClose, onRefine }: {
+export function RequirementVersionDialog({ store, projectId, requirement, onClose, onRefine, docGate, onOpenDocs }: {
   store: WorkbenchStore
   projectId: string
   requirement: RequirementRow
   onClose: () => void
+  docGate?: RequirementVersionDocGate
+  onOpenDocs?: () => void
   onRefine?: () => void
 }) {
   const [list, setList] = useState<RequirementVersionListResult>()
@@ -309,6 +323,8 @@ export function RequirementVersionDialog({ store, projectId, requirement, onClos
     requirementId={requirement.id}
     requirementTitle={requirement.title}
     onRefine={onRefine}
+    docGate={docGate}
+    onOpenDocs={onOpenDocs}
     list={list}
     loading={loading}
     preflight={preflight}

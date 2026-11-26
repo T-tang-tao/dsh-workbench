@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { FilePlus2, X } from 'lucide-react'
-import type { ModuleRow, RequirementRow } from '../../shared/api.js'
+import type { ModuleRow, ProductDocsModule, ProductDocsView, RequirementRow } from '../../shared/api.js'
 import { REQUIREMENT_INTENT_MIN, matchDuplicateRequirements, requirementTask, type RequirementMode } from '../requirementTasks.js'
+import { productDocsView } from '../store.js'
 import { ModuleSelect, governanceModules } from './ModuleSelect.js'
+import { productDocHandoff } from './ProductDocs.js'
 import { Field, type ModuleProps } from '../ui.js'
 
 export interface RequirementDraft {
@@ -20,6 +22,36 @@ const NEW_MODULE = '#new'
 export interface RequirementFormInitial extends Partial<RequirementDraft> {
   mode: RequirementMode
   requirementIds?: string[]
+}
+
+/** 新建需求草稿的模块文档门槛：缺失/机检 error 阻塞；草稿/待同步只提示。 */
+export interface RequirementDocGate {
+  blocked: boolean
+  warning: boolean
+  reason: string
+  doc?: ProductDocsModule
+}
+
+export function requirementDocGate(moduleId: string, docs?: ProductDocsView): RequirementDocGate {
+  if (!moduleId.trim()) return { blocked: false, warning: true, reason: '未指定目标模块，无法检查产品文档门槛；Agent 必须先判断归属并核对模块文档。' }
+  if (!docs || !docs.available) return { blocked: false, warning: true, reason: '产品文档状态待确认；提交后 Agent 必须先核对模块文档。' }
+  const doc = docs.modules.find(item => item.moduleId === moduleId)
+  if (!doc) return { blocked: false, warning: true, reason: `新模块「${moduleId}」还没有产品文档；Agent 必须先建立模块文档再落需求。` }
+  if (!doc.exists || doc.state === 'missing') return { blocked: true, warning: false, reason: `模块「${doc.name || moduleId}」还没有产品文档，先写文档再提交需求。`, doc }
+  if (doc.state === 'invalid' || doc.issues.some(issue => issue.level === 'error')) return { blocked: true, warning: false, reason: `模块「${doc.name || moduleId}」产品文档机检有 error，先修复再提交需求。`, doc }
+  if (doc.status === 'draft' || doc.status === 'reviewing' || doc.state === 'draft') return { blocked: false, warning: true, reason: '该模块产品文档尚未评审；可以先写需求草稿，启用前需完成文档评审。', doc }
+  if (doc.state === 'stale') return { blocked: false, warning: true, reason: '该模块产品文档待同步；可以先写需求草稿，启用前需同步文档。', doc }
+  return { blocked: false, warning: false, reason: '', doc }
+}
+
+/** 启用需求比新建草稿更严格：模块文档必须已经进入基线（active）。 */
+export function requirementActivationDocGate(moduleId: string, docs?: ProductDocsView): RequirementDocGate {
+  const base = requirementDocGate(moduleId, docs)
+  if (base.blocked) return base
+  if (!base.doc) return { blocked: true, warning: false, reason: '模块产品文档状态待确认，先确认基线文档再启用需求。' }
+  if (base.doc.status !== 'active') return { blocked: true, warning: false, reason: '该模块产品文档尚未进入基线（active），完成评审并发布后再启用需求。', doc: base.doc }
+  if (base.warning) return { ...base, blocked: false, warning: true }
+  return { ...base, blocked: false, warning: false }
 }
 
 export function RequirementForm({ state, onAgent, onClose, initial }: Pick<ModuleProps, 'state' | 'onAgent'> & { onClose: () => void; initial: RequirementFormInitial }) {
@@ -41,9 +73,11 @@ export function RequirementForm({ state, onAgent, onClose, initial }: Pick<Modul
   const scopedIds = useMemo(() => new Set(initial.requirementIds || []), [initial.requirementIds])
   const duplicates = useMemo(() => matchDuplicateRequirements(draft.intent, requirements).filter(row => !scopedIds.has(row.id)), [draft.intent, requirements, scopedIds])
   const resolvedModule = draft.moduleIsNew ? newModule.trim() : draft.moduleId
+  const docs = productDocsView(state)
+  const gate = requirementDocGate(resolvedModule, docs)
   const intentReady = draft.intent.trim().length >= REQUIREMENT_INTENT_MIN
   // 模块可选：只有「新建模块」必须填名称，其余由 Agent 判断归属；意图仍是必填。
-  const ready = intentReady && !(draft.moduleIsNew && !newModule.trim())
+  const ready = intentReady && !(draft.moduleIsNew && !newModule.trim()) && !gate.blocked
   const title = draft.mode === 'create' ? '写需求' : draft.mode === 'refine' ? '完善此需求' : '发起需求变更/评审'
   const buildTask = () => requirementTask({
       mode: draft.mode,
@@ -85,8 +119,9 @@ export function RequirementForm({ state, onAgent, onClose, initial }: Pick<Modul
         <Field title="来源依据（可选）"><input aria-label="来源依据" value={draft.source} placeholder="实测记录、文档路径、URL 或确认记录" onChange={event => setDraft(current => ({ ...current, source: event.target.value }))} /></Field>
       </div>
       {!!duplicates.length && <div className="twb-req-duplicate" role="status"><strong>可能重复</strong>{duplicates.map(row => <p key={row.id}><code>{row.id}</code> {row.title}</p>)}<small>先确认是否需要合并；确需新建时也请在意图里说明区别。</small></div>}
+      {!!gate.reason && <div className={gate.blocked ? 'twb-alert' : 'twb-req-duplicate'} role={gate.blocked ? 'alert' : 'status'}><strong>{gate.blocked ? '先写产品文档' : '产品文档门槛提示'}</strong><p>{gate.reason}</p>{gate.doc && <button type="button" onClick={() => { onAgent(productDocHandoff(gate.doc as ProductDocsModule, requirements)); onClose() }}>{gate.blocked ? '先写该模块产品文档' : '更新/评审产品文档'}</button>}</div>}
       <details className="twb-req-preview"><summary>查看任务说明</summary><p className="twb-muted">提交后可在任务对话框中修改并发送；下面是本次要发送的目标与期望。</p><p className="twb-preserve">{buildTask().objective}</p>{!!buildTask().expected?.length && <ul>{buildTask().expected?.map((line, index) => <li key={index}>{line}</li>)}</ul>}</details>
     </div>
-    <div className="twb-project-actions"><button onClick={onClose}>返回</button><button className="twb-primary" disabled={!ready} title={!ready ? (!intentReady ? `一句话意图至少 ${REQUIREMENT_INTENT_MIN} 个字，当前 ${draft.intent.trim().length} 个` : '先填写新模块名称') : undefined} onClick={submit}>{draft.mode === 'refine' ? '交给需求 Agent 修订' : '交给需求 Agent'}</button></div>
+    <div className="twb-project-actions"><button onClick={onClose}>返回</button><button className="twb-primary" disabled={!ready} title={!ready ? (gate.blocked ? gate.reason : !intentReady ? `一句话意图至少 ${REQUIREMENT_INTENT_MIN} 个字，当前 ${draft.intent.trim().length} 个` : '先填写新模块名称') : undefined} onClick={submit}>{draft.mode === 'refine' ? '交给需求 Agent 修订' : '交给需求 Agent'}</button></div>
   </div></div>
 }

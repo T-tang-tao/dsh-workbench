@@ -12,8 +12,8 @@ import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import type { LedgerWriteResult, ProjectContextRequest, ProjectContextView } from '../shared/api.js'
-import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackRow, FeedbackUpdate, FeedbackWrite, IssuesSettingsWrite, IssuesSyncView, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, CapabilityView, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
-import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.ts'
+import type { DocumentContent, DocumentList, DocumentHistoryRequest, DocumentHistoryResult, DocumentBaselineRequest, DocumentBaselineResult, DocumentVersionRequest, DocumentVersionResult, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, IssuesSettingsWrite, IssuesSyncView, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, CapabilityView, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.ts'
+import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest, ProductDocReviewRequest, ProductDocReviewResult, ProductDocCommitRequest, ProductDocCommitResult, PushBranchRequest, PushBranchResult, CreatePrRequest, CreatePrResult, PrStatusRequest, PrStatusResult, PrMergeRequest, PrMergeResult, SyncBaselineRequest, SyncBaselineResult } from '../shared/api.ts'
 import type { ModuleCreate, RequirementCreate, RequirementUpdate, EntityPatch, WritePreviewRequest, EntityValidationRequest, EntityWriteResult, WritePreviewResult } from '../shared/api.ts'
 import type { RequirementVersionGetRequest, RequirementVersionGetResult, RequirementVersionListRequest, RequirementVersionListResult, RequirementVersionCreateDraftRequest, RequirementVersionCreateDraftResult, RequirementVersionCompareRequest, RequirementVersionCompareResult, RequirementVersionRestoreAsDraftRequest, RequirementVersionRestoreAsDraftResult, RequirementVersionApproveRequest, RequirementVersionApproveResult, RequirementVersionActivationPreflightRequest, RequirementVersionActivationPreflightResult, RequirementVersionActivateRequest, RequirementVersionActivateResult } from '../shared/api.ts'
 import type { GenerateUiHandoffRequest, ListUiDesignDraftsRequest, ReadUiDesignFileRequest, ReadUiDesignFileResult, RecordUiImpactRequest, RecordUiQaRequest, CreateUiVisualEditRequest, RegisterUiDesignVersionRequest, UiDesignAssetSummary, UiDesignCapabilities, UiDesignDraft, UiDesignVersionSummary, UiDesignVersionView, UiHandoffResult, UiImpactArtifactView, UiQaReportView, UiRegisterResult, UiVisualEditView } from '../shared/ui-design.ts'
@@ -623,6 +623,20 @@ export class TestWorkbench extends TypertRemoteService {
   async reviewStatus(request:ReviewRequest,signal:AbortSignal):Promise<ReviewStatus>{return this.query('review-status',['--project',request.projectId,'--input'],signal,this.snapshot(),{requirementId:request.requirementId})}
   @Remote('confirmProductDocument')
   async confirmProductDocument(request:ConfirmProductDocumentRequest):Promise<ReviewStatus>{return this.payload('confirm-product-document',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('productDocReview')
+  async productDocReview(request:ProductDocReviewRequest):Promise<ProductDocReviewResult>{return this.payload('product-doc-review',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('productDocCommit')
+  async productDocCommit(request:ProductDocCommitRequest):Promise<ProductDocCommitResult>{return this.payload('product-doc-commit',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('pushBranch')
+  async pushBranch(request:PushBranchRequest):Promise<PushBranchResult>{return this.payload('push-branch',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('createPr')
+  async createPr(request:CreatePrRequest):Promise<CreatePrResult>{return this.payload('create-pr',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('prStatus')
+  async prStatus(request:PrStatusRequest):Promise<PrStatusResult>{return this.query('pr-status',['--project',request.projectId,'--input'],new AbortController().signal,this.snapshot(),{projectId:request.projectId})}
+  @Remote('prMerge')
+  async prMerge(request:PrMergeRequest):Promise<PrMergeResult>{return this.payload('pr-merge',request.projectId,request as unknown as Record<string,unknown>)}
+  @Remote('syncBaseline')
+  async syncBaseline(request:SyncBaselineRequest):Promise<SyncBaselineResult>{return this.payload('sync-baseline',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('reviewFunctionalCases')
   async reviewFunctionalCases(request:FunctionalReviewRequest):Promise<AssetView>{return this.payload('functional-review',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('engines')
@@ -1536,6 +1550,12 @@ export class TestWorkbench extends TypertRemoteService {
   async documents(projectId:string,signal:AbortSignal):Promise<DocumentList>{return (await this.cachedQuery<DocumentList>('documents',['--project',projectId],projectId,signal)).value}
   @Remote('document')
   async document(projectId:string,path:string,signal:AbortSignal):Promise<DocumentContent>{return this.query<DocumentContent>('document',['--project',projectId,'--input'],signal,this.snapshot(),{projectId,path})}
+  @Remote('documentHistory')
+  async documentHistory(request:DocumentHistoryRequest,signal:AbortSignal):Promise<DocumentHistoryResult>{return this.query<DocumentHistoryResult>('document-history',['--project',request.projectId,'--input'],signal,this.snapshot(),{path:request.path,limit:request.limit ?? 20})}
+  @Remote('documentBaseline')
+  async documentBaseline(request:DocumentBaselineRequest,signal:AbortSignal):Promise<DocumentBaselineResult>{return this.query<DocumentBaselineResult>('document-baseline',['--project',request.projectId,'--input'],signal,this.snapshot(),{path:request.path})}
+  @Remote('documentVersion')
+  async documentVersion(request:DocumentVersionRequest,signal:AbortSignal):Promise<DocumentVersionResult>{return this.query<DocumentVersionResult>('document-version',['--project',request.projectId,'--input'],signal,this.snapshot(),{path:request.path,commit:request.commit})}
   @Remote('tasks')
   async tasks():Promise<TaskView[]>{
     await this.ready()

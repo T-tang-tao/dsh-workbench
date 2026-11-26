@@ -43,6 +43,10 @@ modules:
     name: UI 设计工作台
     docs: docs/功能模块/UI设计工作台
     status: draft
+  - module_id: 研发协作
+    name: 研发协作
+    docs: docs/功能模块/研发协作
+    status: draft
 changes:
   - date: '2026-11-10'
     requirement_id: DEV_WORKBENCH-REQ-001
@@ -307,6 +311,54 @@ changes:
     to: draft
     summary: 新建需求 DEV_WORKBENCH-REQ-031（工作空间：工作与项目空间合并为一个入口）
     source: 用户 2026-11-25 要求把「工作」与「项目空间」融合成一个「工作空间」入口，两块内容都保留
+  - date: '2026-11-25'
+    requirement_id: DEV_WORKBENCH-COLLAB-001
+    actor: agent:product
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-COLLAB-001（角色视角与项目接手向导）
+    source: 用户 2026-11-25 提出测试与产品接手空 workspace 时需要先理解业务并核对产品文档，当前缺少角色与场景入口
+  - date: '2026-11-25'
+    requirement_id: DEV_WORKBENCH-COLLAB-002
+    actor: agent:product
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-COLLAB-002（产品文档基线：从代码推导、评审与发布）
+    source: 用户 2026-11-25 要求产品先让 Agent 从代码推出完整产品文档，审核通过后再推送；当前缺文档模块没有入口，也没有文档级评审与基线发布
+  - date: '2026-11-25'
+    requirement_id: DEV_WORKBENCH-COLLAB-003
+    actor: agent:product
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-COLLAB-003（需求入口的模块文档门槛与需求分支）
+    source: 用户 2026-11-25 要求写需求之前必须有该模块产品文档，没有产品文档就先写；当前新建需求不检查模块文档
+  - date: '2026-11-25'
+    requirement_id: DEV_WORKBENCH-COLLAB-004
+    actor: agent:product
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-COLLAB-004（Git 协作上下文与受控发布）
+    source: 用户 2026-11-25 要求从 Git 考虑团队协作，明确产品文档基线、需求分支与受控发布如何操作
+  - date: '2026-11-25'
+    requirement_id: DEV_WORKBENCH-COLLAB-005
+    actor: agent:product
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-COLLAB-005（外部研发完成的验收接入）
+    source: 用户 2026-11-25 补充场景：开发不使用工作台但已交付代码，测试需要从 Git 接收变更并推动测试
+  - date: '2026-11-25'
+    requirement_id: DEV_WORKBENCH-COLLAB-006
+    actor: agent:product
+    action: created
+    from: ''
+    to: draft
+    summary: 新建需求 DEV_WORKBENCH-COLLAB-006（协作版本归档与历史）
+    source: 用户 2026-11-25 要求给出团队协作下的版本管理、历史基线与归档规则
 requirements:
   - requirement_id: DEV_WORKBENCH-REQ-001
     title: 需求评审结论与评审人可追溯
@@ -1232,6 +1284,189 @@ requirements:
     revision: 1
     updated: '2026-11-25T12:35:00Z'
     updated_by: agent:ia-workspace-merge
+  - requirement_id: DEV_WORKBENCH-COLLAB-001
+    title: 角色视角与项目接手向导
+    module_id: 研发协作
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-25 提出：项目初始化后 workspace 为空，产品与测试接手时先要理解业务、核对产品文档，再录需求、写测试；当前没有角色场景入口。
+    description: >-
+      项目概览提供产品、测试、开发三种本机视角，并为每种视角提供接手向导。向导按 Git 分支与基线、
+      模块产品文档状态、需求状态和用例状态推导步骤；角色只是本机视图偏好，不引入账号、角色权限或
+      服务端会话。角色切换沿用上次选择，空项目显示第一步，数据读取失败显示待确认，不把未完成步骤
+      标成完成。向导只做导航与门禁提示，不替代需求、文档、用例页上的真实写入。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-COLLAB-001-AC-001
+        text: 给定项目已注册且尚未选择角色，当打开项目概览，则显示产品、测试、开发三个入口与各自一句适用说明；选择后写入本机偏好，不上传服务端、不写入项目资产，也不创建 Git 提交。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-001-AC-002
+        text: 给定测试视角且当前模块缺少产品文档，当打开接手向导，则第一步显示「先核验或补齐模块产品文档」并给出跳转按钮；该步骤未满足时，需求步骤显示阻塞原因而不是「已完成」。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-001-AC-003
+        text: 给定 Git 状态读取失败或项目未接入仓库，当打开接手向导，则对应步骤显示「待确认」和失败原因，不显示伪造的领先或落后数字，也不把文档或需求状态推断为完成。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-001-AC-004
+        text: 给定用户把角色从测试切到产品再切回测试，当重新打开项目，则沿用最近一次角色选择；角色切换不清空任何资产、不改变需求或文档状态、不触发写操作。
+        status: draft
+    revision: 1
+    updated: '2026-11-25T15:58:00Z'
+    updated_by: agent:product
+  - requirement_id: DEV_WORKBENCH-COLLAB-002
+    title: 产品文档基线：从代码推导、评审与发布
+    module_id: 研发协作
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-25 提出产品先让 Agent 从代码推出完整产品文档，审核通过后再推送；当前产品文档页只有首份文档与已有文档的更新入口，缺文档模块没有入口，也没有评审与基线发布。
+    description: >-
+      每个已声明模块必须有产品文档；缺文档时从代码只读推导 12 章草稿，先对话后落盘。草稿经 PD1–PD15
+      机检与人工评审后写入评审人、日期与结论；发布在需求工作分支提交文档，生成差异与评审材料，经
+      推送、PR、合并逐次审批后进入基线。基线文档用 Git 引用读取，历史版本由提交与变更记录承担；Agent
+      只能写草稿，不能自行把状态改为 active。产品文档页列出全部已声明模块，缺文档的行不隐藏。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-COLLAB-002-AC-001
+        text: 给定模块已声明但没有产品文档，当打开产品文档页，则该模块以「缺文档」行出现并提供「从代码生成草稿」主按钮；交接载荷包含模块 ID、代码目录、README、模板、禁用词清单与缺口要求。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-002-AC-002
+        text: 给定 Agent 处于从代码生成文档的任务，当用户尚未确认草稿，则不得写入产品文档文件；确认后写出的文档包含固定 12 章、代码依据（文件与符号，不写行号）和 Q 待确认项，状态保持 draft。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-002-AC-003
+        text: 给定文档已通过机检且填好评审人、通过结论，当用户点击评审通过，则 frontmatter 写入 reviewed_by、reviewed_at、review_conclusion，status 变为 active，并在第 12 章追加一条变更记录；评审人为空、结论缺失或结论不在通过、有条件通过、退回三种之内时拒绝提交。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-002-AC-004
+        text: 给定文档在工作分支已评审但未合入基线，当打开文档详情，则同时显示当前分支提案与基线版本，列出差异文件或章节；只有合并后的基线版本可以放行需求入口。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-002-AC-005
+        text: 给定文档已合入基线，当打开版本历史，则按提交列出日期、作者、版本、摘要与 PR；页面只读展示 Git 历史，不复制文档副本作为历史。
+        status: draft
+    revision: 1
+    updated: '2026-11-25T15:58:00Z'
+    updated_by: agent:product
+  - requirement_id: DEV_WORKBENCH-COLLAB-003
+    title: 需求入口的模块文档门槛与需求分支
+    module_id: 研发协作
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-25 要求写需求之前必须有该模块产品文档，没有产品文档就先写；当前新建需求不检查模块文档。
+    description: >-
+      新建需求草稿与激活需求都在同一工作分支进行。模块文档缺失时拒绝新建需求草稿，并给出唯一出口
+      「先写该模块产品文档」；文档为 draft 或 reviewing 时允许草稿但标记未评审，并在激活时阻塞；文档
+      active 或基线确认后允许激活。需求激活与文档同步同分支提交，文档补入需求 ID、递增版本并追加记录；
+      不要求激活前文档覆盖新需求，避免文档来源与需求覆盖互相等待。旧项目按 doc_gate=warn 迁移，新项目默认 block。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-COLLAB-003-AC-001
+        text: 给定模块没有产品文档，当用户提交新需求草稿，则写入被拒绝，模块选择处显示「先写该模块产品文档」原因和按钮；文档存在且产品文档机检无 error 后再次提交才通过。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-003-AC-002
+        text: 给定模块文档为 draft 或 reviewing，当用户保存需求草稿，则保存成功但需求行显示「文档未评审」；当用户执行评审并启用，则操作被拒绝并给出文档评审入口，不把需求置为 active。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-003-AC-003
+        text: 给定模块文档 active 且需求草稿完成，当用户执行启用，则需求正文与文档同步写在同一工作分支；文档 frontmatter requirements 包含该需求 ID，version 递增，第 12 章追加一条记录。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-003-AC-004
+        text: 给定旧项目 doc_gate=warn 且模块缺文档，当用户新建需求，则页面显示警告但允许保存；项目改为 block 后只阻塞新写入，已有需求与已有文档状态保持不变。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-003-AC-005
+        text: 给定用户绕过页面直接改文件写入无文档模块的需求，当运行 audit，则报告文档缺失或门禁不满足，页面不得把该需求显示为已通过门禁。
+        status: draft
+    revision: 1
+    updated: '2026-11-25T15:58:00Z'
+    updated_by: agent:product
+  - requirement_id: DEV_WORKBENCH-COLLAB-004
+    title: Git 协作上下文与受控发布
+    module_id: 研发协作
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-25 要求从 Git 考虑团队协作，明确产品文档基线、需求分支与发布如何操作；当前工作台没有面向项目资产的 Git 状态与发布入口。
+    description: >-
+      项目概览显示资产仓库与代码仓库的当前分支、基线分支、HEAD、脏文件、领先或落后与远端。读取基线
+      文档不切换工作区，用 Git 引用读取。工作分支创建、切换、提交、评审材料生成、推送、建 PR 与合并
+      统一走受控服务；远端写操作逐次人工审批，工作区脏、基线分叉、已推送分支 rebase 等场景拒绝危险操作。
+      不提供 shell Git 绕过，不自动合并或部署。分离仓库按资产库与代码库分别展示状态，读取失败显示待确认。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-COLLAB-004-AC-001
+        text: 给定统一仓库项目，当打开项目概览，则显示单个仓库卡片，含当前分支、基线分支、HEAD、脏文件、领先与落后、远端；给定资产库与代码库分离，则显示两张卡片，分别取各自仓库状态。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-004-AC-002
+        text: 给定工作区有未提交改动，当用户点击创建工作分支或切换分支，则操作被拒绝并列出脏文件；清理或提交后才允许继续。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-004-AC-003
+        text: 给定用户创建工作分支并提交选定路径，当点击 push，则先显示 diff、提交信息与 PR 目标并要求确认；每次 push、PR、merge 都写入一条本地协作记录，取消审批时远端保持不变。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-004-AC-004
+        text: 给定分支已推送到远端，当用户执行 rebase，则被拒绝并提示需人工处理；给定工作区与基线分叉，当执行拉取，则拒绝快进并显示分叉原因，不强制改写历史。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-004-AC-005
+        text: 给定远端不可达或凭据缺失，当刷新协作状态，则显示失败原因与「待确认」，不把领先或落后显示为零，也不把仓库状态当作干净仓库放行发布。
+        status: draft
+    revision: 1
+    updated: '2026-11-25T15:58:00Z'
+    updated_by: agent:product
+  - requirement_id: DEV_WORKBENCH-COLLAB-005
+    title: 外部研发完成的验收接入
+    module_id: 研发协作
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-25 补充场景：开发不使用工作台但已交付代码，测试需要从 Git 接收变更并推动测试。
+    description: >-
+      开发不接入工作台时，测试以远端分支、PR、tag 或 commit 区间为验收来源。工作台只读获取变更，
+      列出提交、文件与差异，把文件映射到已声明模块，并对每个模块检查产品文档、需求与既有用例。
+      测试可生成版本测试计划、设计功能用例与接口用例、执行并归档证据；没有 active 需求时允许以产品文档
+      条目和功能用例为锚点。没有可访问代码或补丁时显示无法验证，不把口头完成记为测试通过。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-COLLAB-005-AC-001
+        text: 给定开发只提供远端分支或 PR，当测试在「接收开发完成」提交引用，则工作台只读拉取并展示 commits、files、diff、受影响的已声明模块与未映射文件；不要求开发建 Ticket 或使用工作台。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-005-AC-002
+        text: 给定变更涉及某模块且该模块产品文档缺失或待同步，当生成验收范围，则同时给出「先补文档」与「带风险继续」两条路径；选择带风险继续必须勾选确认并记录原因。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-005-AC-003
+        text: 给定开发没有推送分支且没有补丁或镜像，当测试提交验收来源，则拒绝生成计划并显示「无法验证」与需要开发补充的最小信息，不把口头完成记为通过。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-005-AC-004
+        text: 给定验收范围已评审，当启动执行，则运行的 caseIds 与版本计划一致，报告与来源引用、commit 绑定；失败可生成缺陷或反馈并保留证据。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-005-AC-005
+        text: 给定一个变更没有对应 active 需求，当生成功能用例和接口用例，则允许以产品文档条目或功能用例为锚点，需求字段为空时显示「无需求基线」提示，不阻塞执行。
+        status: draft
+    revision: 1
+    updated: '2026-11-25T15:58:00Z'
+    updated_by: agent:product
+  - requirement_id: DEV_WORKBENCH-COLLAB-006
+    title: 协作版本归档与历史
+    module_id: 研发协作
+    priority: P1
+    risk: medium
+    status: draft
+    source: 用户 2026-11-25 要求给出团队协作下的版本管理、历史基线与归档规则。
+    description: >-
+      产品文档版本由基线提交、frontmatter version 与第 12 章变更记录共同表达；评审与发布证据由 PR 和
+      合并提交承担，不再复制文档副本。已合并的需求分支标记为已合并，废弃模块保留文档并标 deprecated。
+      只有有意重置基线时才把旧资产复制到 workspace/docs/archive 的日期目录，日常合并不触发复制。
+      测试报告、缺陷与证据按既有报告机制归档，并绑定来源引用与 commit；没有 Git 的项目显示本地模式，不伪造团队历史。
+    acceptance_criteria:
+      - ac_id: DEV_WORKBENCH-COLLAB-006-AC-001
+        text: 给定产品文档在基线合入新版本，当打开版本历史，则列出提交哈希、日期、作者、版本、变更摘要与 PR；并可只读查看该提交的文档正文，不新增文档副本。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-006-AC-002
+        text: 给定需求分支已合入基线，当查看协作面板，则显示「已合并」与合并提交；不自动删除分支，也不把未合入分支标记为已合并。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-006-AC-003
+        text: 给定模块被停用，当其产品文档与需求被查看，则保留原文件并标 deprecated，历史仍可追溯；不得删除文档或复用条目编号。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-006-AC-004
+        text: 给定用户执行基线重置，当归档完成，则旧资产复制到 workspace/docs/archive 的日期目录并在模块索引标注；日常合并不触发该复制。
+        status: draft
+      - ac_id: DEV_WORKBENCH-COLLAB-006-AC-005
+        text: 给定项目没有 Git 或没有远端，当打开版本历史，则显示「本地模式，无团队版本历史」，不以本地副本冒充共享归档。
+        status: draft
+    revision: 1
+    updated: '2026-11-25T15:58:00Z'
+    updated_by: agent:product
 traceability:
   coverage_statuses:
     - active

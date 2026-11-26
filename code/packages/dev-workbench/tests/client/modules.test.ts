@@ -9,6 +9,7 @@ import { Requirements } from '../../src/client/modules/Requirements.js'
 import { Proposals } from '../../src/client/modules/Proposals.js'
 import { DevTasks } from '../../src/client/modules/DevTasks.js'
 import { Cases } from '../../src/client/modules/Cases.js'
+import { acceptanceRiskNote, acceptanceSummary } from '../../src/client/modules/ExternalIntakeDialog.js'
 import { Defects } from '../../src/client/modules/Defects.js'
 import { Artifacts } from '../../src/client/modules/Artifacts.js'
 import { ExecutionScope } from '../../src/client/modules/ExecutionItems.js'
@@ -389,6 +390,23 @@ describe('test engineer module content', () => {
     expect(html).toContain('功能用例 · 自动化用例')
     expect(html).toContain('未映射功能用例')
   })
+  it('offers external delivery intake from the test cases page', async () => {
+    const { props } = await fixture()
+    const html = renderToStaticMarkup(React.createElement(Cases, { ...props, state: { ...props.state, caseTab: 'functional' } }))
+    expect(html).toContain('接收开发完成')
+  })
+  it('derives external acceptance gaps from the latest analysis and asset snapshot', () => {
+    const analysis = { matches: [{ moduleIds: ['auth', 'billing'] }] }
+    const docs = { available: true, errors: [], warnings: [], modules: [{ moduleId: 'auth', name: '认证', state: 'missing' }, { moduleId: 'billing', name: '计费', state: 'ok' }], summary: { modules: 2, ok: 1, draft: 0, stale: 0, missing: 1, invalid: 0 } }
+    const summary = acceptanceSummary(analysis as never, docs as never, [{ module: 'auth', status: 'active' }] as never, [] as never)
+    expect(summary.modules.map(row => row.moduleId)).toEqual(['auth', 'billing'])
+    expect(summary.missingDocs).toEqual(['认证'])
+    expect(summary.noActiveRequirements).toEqual(['计费'])
+    expect(summary.noCases).toEqual(['认证', '计费'])
+    expect(acceptanceRiskNote(summary, '先赶发布窗口')).toContain('缺文档 认证')
+    expect(acceptanceRiskNote(summary, '先赶发布窗口')).toContain('确认原因：先赶发布窗口')
+    expect(acceptanceSummary(undefined, docs as never, [], []).unknown).toBe(true)
+  })
   it('keeps functional preconditions, steps and expectations readable in the case body', async () => {
     const { store, props } = await fixture(); store.setViewFilter('functional', { status: 'pending-review' }); const html = renderToStaticMarkup(React.createElement(Cases, { ...props, state: store.getSnapshot() }))
     for (const text of ['FUNC-1', '账号存在', '输入错误密码', '点击登录', '显示认证失败', '不创建登录态', 'functional/login.csv']) expect(html).toContain(text)
@@ -468,9 +486,9 @@ describe('test engineer module content', () => {
   it('puts the overview panels on the shared card shape with the padded body', async () => {
     const { props } = await fixture()
     const html = renderToStaticMarkup(React.createElement(ProjectLifecycle, props))
-    // 卡片只有一种形态：除阶段卡（自带 class）外的两张概览卡都走 Card 组件，正文都带统一留白。
-    expect(html.match(/class="twb-card"/g)?.length).toBe(4)
-    expect(html.match(/class="twb-card-body"/g)?.length).toBe(4)
+    // 卡片只有一种形态：除阶段卡（自带 class）外的概览卡都走 Card 组件，正文都带统一留白。
+    expect(html.match(/class="twb-card"/g)?.length).toBe(5)
+    expect(html.match(/class="twb-card-body"/g)?.length).toBe(5)
     expect(html).toContain('<section class="twb-card" aria-label="风险与待处理">')
     expect(html).toContain('<section class="twb-card" aria-label="项目内容">')
   })

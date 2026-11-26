@@ -4,11 +4,11 @@ import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRe
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
 import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
-import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest } from '../shared/api.js'
+import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest, ProductDocReviewRequest, ProductDocReviewResult, ProductDocCommitRequest, ProductDocCommitResult, PushBranchRequest, PushBranchResult, CreatePrRequest, CreatePrResult, PrStatusRequest, PrStatusResult, PrMergeRequest, PrMergeResult, SyncBaselineRequest, SyncBaselineResult } from '../shared/api.js'
 import type { LedgerWriteResult, ProjectContextRequest, ProjectContextView } from '../shared/api.js'
 import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowApproval, FeedbackWorkflowOptions, FeedbackWorkflowView, IssuesSettingsWrite, IssuesSyncView } from '../shared/api.js'
 import type {} from '../shared/errors.js'
-import type { DocumentList, DocumentContent, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, CockpitView } from '../shared/api.js'
+import type { DocumentList, DocumentContent, DocumentHistoryRequest, DocumentHistoryResult, DocumentBaselineRequest, DocumentBaselineResult, DocumentVersionRequest, DocumentVersionResult, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, CockpitView } from '../shared/api.js'
 import type { RequirementVersionGetRequest, RequirementVersionGetResult, RequirementVersionListRequest, RequirementVersionListResult, RequirementVersionCreateDraftRequest, RequirementVersionCreateDraftResult, RequirementVersionCompareRequest, RequirementVersionCompareResult, RequirementVersionRestoreAsDraftRequest, RequirementVersionRestoreAsDraftResult, RequirementVersionApproveRequest, RequirementVersionApproveResult, RequirementVersionActivationPreflightRequest, RequirementVersionActivationPreflightResult, RequirementVersionActivateRequest, RequirementVersionActivateResult } from '../shared/api.js'
 import type { GenerateUiHandoffRequest, ListUiDesignDraftsRequest, ReadUiDesignFileRequest, ReadUiDesignFileResult, RecordUiImpactRequest, RecordUiQaRequest, CreateUiVisualEditRequest, RegisterUiDesignVersionRequest, UiDesignAssetSummary, UiDesignCapabilities, UiDesignDraft, UiDesignVersionSummary, UiDesignVersionView, UiHandoffResult, UiImpactArtifactView, UiQaReportView, UiRegisterResult, UiVisualEditView } from '../shared/api.js'
 
@@ -121,6 +121,13 @@ export interface WorkbenchRemote {
   reviewSnapshot(request: ReviewRequest): Promise<RemoteResult<ReviewSnapshot>>
   reviewStatus(request: ReviewRequest): Promise<RemoteResult<ReviewStatus>>
   confirmProductDocument(request: ConfirmProductDocumentRequest): Promise<RemoteResult<ReviewStatus>>
+  productDocReview(request: ProductDocReviewRequest): Promise<RemoteResult<ProductDocReviewResult>>
+  productDocCommit(request: ProductDocCommitRequest): Promise<RemoteResult<ProductDocCommitResult>>
+  pushBranch(request: PushBranchRequest): Promise<RemoteResult<PushBranchResult>>
+  createPr(request: CreatePrRequest): Promise<RemoteResult<CreatePrResult>>
+  prStatus(request: PrStatusRequest): Promise<RemoteResult<PrStatusResult>>
+  prMerge(request: PrMergeRequest): Promise<RemoteResult<PrMergeResult>>
+  syncBaseline(request: SyncBaselineRequest): Promise<RemoteResult<SyncBaselineResult>>
   reviewFunctionalCases(request: FunctionalReviewRequest): Promise<RemoteResult<AssetView>>
   listFeedback(projectId: string): Promise<RemoteResult<{feedback:FeedbackRow[]}>>
   createFeedback(request: FeedbackWrite): Promise<RemoteResult<LedgerWriteResult>>
@@ -148,6 +155,9 @@ export interface WorkbenchRemote {
   artifact(projectId: string, runId: string, name: string): Promise<RemoteResult<ArtifactView>>
   documents(projectId: string): Promise<RemoteResult<DocumentList>>
   document(projectId: string, path: string): Promise<RemoteResult<DocumentContent>>
+  documentHistory(request: DocumentHistoryRequest): Promise<RemoteResult<DocumentHistoryResult>>
+  documentBaseline(request: DocumentBaselineRequest): Promise<RemoteResult<DocumentBaselineResult>>
+  documentVersion(request: DocumentVersionRequest): Promise<RemoteResult<DocumentVersionResult>>
   tasks(): Promise<RemoteResult<TaskView[]>>
 }
 // Typert Remote validates positional arity, so omitted optional filters must be passed explicitly.

@@ -3,8 +3,9 @@ import { Bot, Code, FilePlus2, FilterX, FolderPlus, Link2, ListChecks, ListPlus,
 import type { RequirementChange, RequirementRow, ReviewStatus } from '../../shared/api.js'
 import { continueRequirementTask } from '../requirementTasks.js'
 import { filterRequirements } from '../projections.js'
-import { RequirementForm, type RequirementFormInitial } from './RequirementForm.js'
+import { RequirementForm, type RequirementFormInitial, requirementActivationDocGate } from './RequirementForm.js'
 import { RequirementVersionDialog } from './RequirementVersionDialog.js'
+import { productDocsView } from '../store.js'
 
 import { ProductReview } from './ProductReview.js'
 import { ContinueWorkButton } from './ContinueWorkButton.js'
@@ -38,6 +39,7 @@ export function Requirements(props: ModuleProps) {
   const [batchDialog, setBatchDialog] = useState(false)
   const [versionRequirement, setVersionRequirement] = useState<RequirementRow>()
   const [treeCollapsed, setTreeCollapsed] = useState(false)
+  const activationDocGate = versionRequirement ? requirementActivationDocGate(versionRequirement.module || '', productDocsView(state)) : undefined
   const writeRequirement = () => setForm({ mode: 'create', moduleId: filter.module || '' })
   const total = items.length
   return <div className={`twb-module-tree twb-split${treeCollapsed ? ' twb-module-tree-collapsed' : ''}`}><div className="twb-tree-panel"><div className="twb-tree-title"><span>业务模块</span><button className="twb-tree-collapse" aria-label={treeCollapsed ? '展开模块导航' : '折叠模块导航'} onClick={() => setTreeCollapsed(value => !value)}>{treeCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}</button></div>{!treeCollapsed && <><button className={`twb-tree-all${!filter.module ? ' active' : ''}`} onClick={() => store.setViewFilter('requirements', { module: '' })}>全部模块<span>{total} 条需求</span></button><ModuleTree modules={treeModules} counts={moduleCounts} selected={filter.module} onSelect={module => store.setViewFilter('requirements', { module: filter.module === module ? '' : module })} /></>}</div><section className="twb-card">
@@ -50,7 +52,7 @@ export function Requirements(props: ModuleProps) {
     {form && <RequirementForm state={state} onAgent={onAgent} initial={form} onClose={() => setForm(undefined)} />}
     {moduleDialog && <ModuleManageDialog modules={treeModules} requirements={items} onAgent={onAgent} onClose={() => setModuleDialog(false)} />}
     {batchDialog && <BatchRequirementDialog modules={treeModules} requirements={items} onAgent={onAgent} onClose={() => setBatchDialog(false)} />}
-    {versionRequirement && <RequirementVersionDialog store={store} projectId={state.filters.projectId} requirement={versionRequirement} onClose={() => setVersionRequirement(undefined)} onRefine={() => { const target = versionRequirement; setVersionRequirement(undefined); setForm({ mode: 'refine', moduleId: target.module || '', moduleIsNew: false, intent: target.title || target.id, risk: target.risk, source: target.source, requirementIds: [target.id] }) }} />}
+    {versionRequirement && <RequirementVersionDialog store={store} projectId={state.filters.projectId} requirement={versionRequirement} docGate={activationDocGate} onOpenDocs={() => { setVersionRequirement(undefined); navigate('docs') }} onClose={() => setVersionRequirement(undefined)} onRefine={() => { const target = versionRequirement; setVersionRequirement(undefined); setForm({ mode: 'refine', moduleId: target.module || '', moduleIsNew: false, intent: target.title || target.id, risk: target.risk, source: target.source, requirementIds: [target.id] }) }} />}
   </div>
 }
 

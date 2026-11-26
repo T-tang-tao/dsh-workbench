@@ -2,6 +2,8 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { ProductDocs, PRODUCT_DOC_SECTIONS, PRODUCT_DOC_TEMPLATE, documentBreadcrumb, firstProductDocHandoff, productDocAction, productDocHandoff, productDocStateLabel, sortProductDocModules } from '../../src/client/modules/ProductDocs.js'
+import { ProductDocReviewDialog } from '../../src/client/modules/ProductDocReviewDialog.js'
+import { ProductDocCommitDialog } from '../../src/client/modules/ProductDocCommitDialog.js'
 import { buildAgentPrompt } from '../../src/client/agent.js'
 import { WorkbenchStore } from '../../src/client/store.js'
 import type { ModuleProps } from '../../src/client/ui.js'
@@ -98,6 +100,25 @@ describe('product document status wording', () => {
     expect(firstProductDocHandoff([]).sources).toContain(PRODUCT_DOC_TEMPLATE)
   })
 
+  it('lists declared modules without a document and gives each row its own write entry', async () => {
+    const { props } = await fixture(docsView([docModule('login', '登录', 'missing'), docModule('auth', '认证', 'stale')]))
+    const html = renderToStaticMarkup(React.createElement(ProductDocs, props()))
+    // 缺文档模块不能因为文档树只列已有文件而从页面上消失。
+    expect(html).toContain('尚无产品文档')
+    expect(html).toContain('登录')
+    expect(html).toContain('尚无文档，点击写草稿')
+    expect(html).not.toContain('待补')
+    expect(html).not.toContain('产品文档状态')
+  })
+
+  it('keeps the missing-module write entry when the project has no documents at all', async () => {
+    const { props } = await fixture(docsView([docModule('login', '登录', 'missing')]), [])
+    const html = renderToStaticMarkup(React.createElement(ProductDocs, props()))
+    expect(html).toContain('尚无产品文档')
+    expect(html).toContain('登录')
+    expect(html).toContain('按模板写第一份产品文档')
+  })
+
   it('orders modules by urgency so the worst state is always on top', () => {
     const sorted = sortProductDocModules([docModule('a', 'A', 'ok'), docModule('b', 'B', 'draft'), docModule('c', 'C', 'stale'), docModule('d', 'D', 'invalid'), docModule('e', 'E', 'missing')])
     expect(sorted.map(row => row.state)).toEqual(['missing', 'invalid', 'stale', 'draft', 'ok'])
@@ -146,7 +167,44 @@ describe('product document page degradation', () => {
     expect(html).toContain('刷新文档')
     // 每模块的状态行没了，写入口按当前打开的文档定位模块。
     expect(html).toContain('更新产品文档')
+    expect(html).toContain('评审产品文档')
+    expect(html).toContain('提交文档')
+    expect(html).toContain('基线差异')
+    expect(html).toContain('版本历史')
     expect(html).not.toContain('刷新状态')
+  })
+
+  it('renders the human review dialog with reviewer, conclusion and note', async () => {
+    const { store } = await fixture(docsView([docModule('auth', '认证', 'draft')]))
+    const html = renderToStaticMarkup(React.createElement(ProductDocReviewDialog, {
+      store,
+      module: docModule('auth', '认证', 'draft'),
+      document: { path: 'docs/功能模块/auth/产品文档.md', title: '认证产品文档', content: '# 认证', truncated: false, bytes: 12, mtime: 3 },
+      onClose: () => {},
+    }))
+    for (const text of ['评审产品文档', '评审人', '产品文档评审结论', '通过', '有条件通过', '退回草稿', '记录评审结论']) expect(html).toContain(text)
+  })
+
+  it('blocks the review dialog while the document still has machine errors', async () => {
+    const { store } = await fixture(docsView([docModule('auth', '认证', 'invalid')]))
+    const html = renderToStaticMarkup(React.createElement(ProductDocReviewDialog, {
+      store,
+      module: docModule('auth', '认证', 'invalid', { issues: [{ level: 'error', code: 'PD8', message: '禁用词' }] }),
+      document: { path: 'docs/功能模块/auth/产品文档.md', title: '认证产品文档', content: '# 认证', truncated: false, bytes: 12, mtime: 3 },
+      onClose: () => {},
+    }))
+    expect(html).toContain('先修复再评审')
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>记录评审结论/)
+  })
+
+  it('renders the commit dialog without promising push or merge', async () => {
+    const { store } = await fixture(docsView([docModule('auth', '认证', 'draft')]))
+    const html = renderToStaticMarkup(React.createElement(ProductDocCommitDialog, {
+      store,
+      module: docModule('auth', '认证', 'draft'),
+      onClose: () => {},
+    }))
+    for (const text of ['提交产品文档', '提交信息', '提交到当前分支', '不推送、不建 PR、不合并']) expect(html).toContain(text)
   })
 })
 

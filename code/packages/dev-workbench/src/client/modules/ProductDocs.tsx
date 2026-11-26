@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Bot, ChevronRight, FileText, RefreshCw } from 'lucide-react'
+import { Bot, ChevronRight, FileText, GitCommitHorizontal, GitCompareArrows, History, RefreshCw, ShieldCheck } from 'lucide-react'
 import { Markdown } from '../markdown.js'
 import { productDocsView } from '../store.js'
 import { Empty, Hint, Loading, type ModuleProps } from '../ui.js'
 import type { AgentContext } from '../agent.js'
 import type { ProductDocsModule, ProductDocsState, ProductDocsView, RequirementRow } from '../../shared/api.js'
+import { ProductDocReviewDialog } from './ProductDocReviewDialog.js'
+import { DocumentHistoryDialog } from './DocumentHistoryDialog.js'
+import { DocumentBaselineDialog } from './DocumentBaselineDialog.js'
+import { ProductDocCommitDialog } from './ProductDocCommitDialog.js'
 
 /** 12 章固定骨架：顺序与标题由产品文档规范锁定，页面只展示，不改写。 */
 export const PRODUCT_DOC_SECTIONS: readonly string[] = [
@@ -112,6 +116,10 @@ export function documentBreadcrumb(path: string): string[] {
 export function ProductDocs({ store, state, onAgent }: ModuleProps) {
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+  const [reviewing, setReviewing] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [baselineOpen, setBaselineOpen] = useState(false)
+  const [committing, setCommitting] = useState(false)
   const projectId = state.filters.projectId
   useEffect(() => { void store.loadDocuments(); void store.loadAssets() }, [store, projectId])
   const documents = state.documents?.documents || []
@@ -119,11 +127,18 @@ export function ProductDocs({ store, state, onAgent }: ModuleProps) {
   const view: ProductDocsView | undefined = productDocsView(state)
   const requirements = state.assets?.requirements || []
   const modules = useMemo(() => sortProductDocModules(view?.modules || []), [view])
+  // 已声明但还没有文档的模块必须保留写入口：文档树只列已有文件，缺文档模块会从页面上消失。
+  const missingModules = useMemo(() => modules.filter(module => !module.exists), [modules])
   const filtered = useMemo(() => {
     const keyword = query.trim().toLowerCase()
     if (!keyword) return documents
     return documents.filter(item => item.path.toLowerCase().includes(keyword) || item.title.toLowerCase().includes(keyword) || item.module.toLowerCase().includes(keyword))
   }, [documents, query])
+  const visibleMissingModules = useMemo(() => {
+    const keyword = query.trim().toLowerCase()
+    if (!keyword) return missingModules
+    return missingModules.filter(module => `${module.name} ${module.moduleId} ${module.docPath}`.toLowerCase().includes(keyword))
+  }, [missingModules, query])
   // 模块 ID → 人读名与顺序：树里显示 name，顺序取 requirements.yaml 的 modules 数组顺序（不靠目录名前缀）。
   const moduleMeta = useMemo(() => {
     const map = new Map<string, { label: string; order: number }>()
@@ -168,7 +183,7 @@ export function ProductDocs({ store, state, onAgent }: ModuleProps) {
   const renderDoc = (item: (typeof filtered)[number]) => (
     <li key={item.path}><button className={current?.path === item.path ? 'twb-doc-item twb-doc-item-active' : 'twb-doc-item'} aria-current={current?.path === item.path ? 'true' : undefined} onClick={() => open(item.path)}><span>{documentDisplayTitle(item.title, item.path)}</span><small>{item.path}</small></button></li>
   )
-  // 写入入口只剩两处，都贴着文档本身：项目还没有任何产品文档时给第一份，打开某个模块的产品文档时给该模块的更新。
+  // 写入入口三处：缺文档模块行、项目还没有产品文档时的首份入口、打开某模块产品文档时的更新入口。
   const currentModule = current ? modules.find(module => module.docPath === current.path) : undefined
   const currentAction = currentModule ? productDocAction(currentModule) : undefined
   const pristine = !!view?.available && !!modules.length && !modules.some(module => module.exists)
@@ -188,14 +203,19 @@ export function ProductDocs({ store, state, onAgent }: ModuleProps) {
     {statusWarning}
 
     <section className="twb-card"><div className="twb-section-head"><div><h2><FileText size={18} />产品文档<Hint text="浏览项目产品文档与模块说明。" /></h2></div><div className="twb-flags">{pristine && <button className="twb-primary" onClick={() => onAgent(firstProductDocHandoff(requirements))}>按模板写第一份产品文档</button>}<button disabled={state.loading.includes('documents')} onClick={() => { void store.loadDocuments(true) }}><RefreshCw size={14} />刷新文档</button><button disabled={!documents.length} onClick={() => onAgent({ preset: 'requirement-engineer', productDoc: true, objective: '梳理项目产品文档与模块 README，指出与当前需求列表不一致或缺失的部分', sources: documents.slice(0, 30).map(item => item.path), expected: ['读取真实文档内容，按模块列出结构、术语与既有约束', '对照需求与功能用例，指出文档缺口、过期表述与冲突', '给出补充或修订建议；未经确认不要修改文档'] })}><Bot size={15} />交给 Agent 梳理文档</button></div></div>
-      {!state.documents && state.loading.includes('documents') ? <Loading label="正在读取项目文档…" /> : !documents.length ? <Empty title="当前未找到产品文档"><p>{state.documents?.warnings.join('；') || '项目内暂未发现可浏览的 Markdown 文档。'}</p><div className="twb-empty-actions"><button className="twb-primary" onClick={() => onAgent(firstProductDocHandoff(requirements))}>按模板写第一份产品文档</button></div></Empty> : <div className="twb-doc-layout twb-doc-split">
+      {!state.documents && state.loading.includes('documents') ? <Loading label="正在读取项目文档…" /> : !documents.length && !visibleMissingModules.length ? <Empty title="当前未找到产品文档"><p>{state.documents?.warnings.join('；') || '项目内暂未发现可浏览的 Markdown 文档。'}</p><div className="twb-empty-actions"><button className="twb-primary" onClick={() => onAgent(firstProductDocHandoff(requirements))}>按模板写第一份产品文档</button></div></Empty> : <div className="twb-doc-layout twb-doc-split">
         <aside className="twb-doc-tree"><label className="twb-search"><input aria-label="搜索文档" value={query} placeholder="搜索标题或路径" onChange={event => setQuery(event.target.value)} /></label>
+          {visibleMissingModules.length > 0 && <div className="twb-doc-group" key="missing-docs"><div className="twb-doc-branch"><span>尚无产品文档</span></div><ul>{visibleMissingModules.map(module => <li key={module.moduleId}><button className="twb-doc-item" aria-label={`为模块 ${module.name || module.moduleId} 写产品文档`} onClick={() => onAgent(productDocHandoff(module, requirements))}><span>{module.name || module.moduleId}</span><small>尚无文档，点击写草稿</small></button></li>)}</ul></div>}
           {groups.map(root => <div className="twb-doc-group" key={root.key}><button type="button" className="twb-doc-branch" aria-expanded={isDocOpen(root.key)} onClick={() => toggleDoc(root.key)}><ChevronRight size={13} className={isDocOpen(root.key) ? 'twb-doc-chevron twb-doc-chevron-open' : 'twb-doc-chevron'} /><span>{root.name}</span><small>{root.docs.length + root.children.reduce((count, child) => count + child.docs.length, 0)}</small></button>{isDocOpen(root.key) && <>{!!root.docs.length && <ul>{root.docs.map(renderDoc)}</ul>}{root.children.map(child => { const childKey = `${root.key}/${child.key}`; return <div className="twb-doc-subgroup" key={childKey}><button type="button" className="twb-doc-branch twb-doc-branch-sub" aria-expanded={isDocOpen(childKey)} onClick={() => toggleDoc(childKey)}><ChevronRight size={13} className={isDocOpen(childKey) ? 'twb-doc-chevron twb-doc-chevron-open' : 'twb-doc-chevron'} /><span>{child.name}</span><small>{child.docs.length}</small></button>{isDocOpen(childKey) && <ul>{child.docs.map(renderDoc)}</ul>}</div>})}</>}</div>)}
-          {!filtered.length && <p className="twb-muted">没有匹配的文档。</p>}
+          {!filtered.length && !visibleMissingModules.length && <p className="twb-muted">没有匹配的文档。</p>}
           {!!state.documents?.errors.length && <details className="twb-asset-warnings"><summary>文档提示 ({state.documents.errors.length})</summary>{state.documents.errors.map((message, index) => <p key={index}>{message}</p>)}</details>}
         </aside>
-        <article className="twb-doc-body">{!current ? <Empty title="选择左侧文档开始阅读"><p>文档内容将在这里显示。</p></Empty> : state.loading.includes('document') && !current.content ? <Loading label="正在读取文档…" /> : <><header className="twb-doc-head"><h3>{documentDisplayTitle(current.title, current.path)}</h3><p className="twb-muted"><span className="twb-doc-breadcrumb">{documentBreadcrumb(current.path).join(' › ')}</span> · {Math.max(1, Math.round(current.bytes / 1024))} KiB</p>{current.truncated && <p className="twb-muted">文档较大，当前显示部分内容。</p>}<div className="twb-inline-actions">{currentModule && currentAction && <button className="twb-link" disabled={currentAction.disabled} onClick={() => onAgent(productDocHandoff(currentModule, requirements))}><Bot size={13} />{currentAction.label}</button>}<button className="twb-link" onClick={() => onAgent({ preset: 'requirement-engineer', objective: `基于文档 ${current.path} 评估对现有需求与用例的影响`, sources: [current.path], expected: ['读取该文档全文，提炼约束、术语与验收要点', '对照需求与功能用例，指出受影响的条目', '给出可执行建议；未经确认不修改文档与需求'] })}><Bot size={13} />评估影响</button><button className="twb-link" onClick={() => store.closeDocument()}>关闭</button></div></header><Markdown content={current.content} dedupeTitle={current.title} /></>}</article>
+        <article className="twb-doc-body">{!current ? <Empty title="选择左侧文档开始阅读"><p>文档内容将在这里显示。</p></Empty> : state.loading.includes('document') && !current.content ? <Loading label="正在读取文档…" /> : <><header className="twb-doc-head"><h3>{documentDisplayTitle(current.title, current.path)}</h3><p className="twb-muted"><span className="twb-doc-breadcrumb">{documentBreadcrumb(current.path).join(' › ')}</span> · {Math.max(1, Math.round(current.bytes / 1024))} KiB</p>{current.truncated && <p className="twb-muted">文档较大，当前显示部分内容。</p>}<div className="twb-inline-actions">{currentModule && currentAction && <button className="twb-link" disabled={currentAction.disabled} onClick={() => onAgent(productDocHandoff(currentModule, requirements))}><Bot size={13} />{currentAction.label}</button>}{currentModule && <button className="twb-link" onClick={() => setReviewing(true)}><ShieldCheck size={13} />{currentModule.status === 'active' ? '重新评审' : '评审产品文档'}</button>}{currentModule && <button className="twb-link" onClick={() => setCommitting(true)}><GitCommitHorizontal size={13} />提交文档</button>}{currentModule && <button className="twb-link" onClick={() => setBaselineOpen(true)}><GitCompareArrows size={13} />基线差异</button>}{currentModule && <button className="twb-link" onClick={() => setHistoryOpen(true)}><History size={13} />版本历史</button>}<button className="twb-link" onClick={() => onAgent({ preset: 'requirement-engineer', objective: `基于文档 ${current.path} 评估对现有需求与用例的影响`, sources: [current.path], expected: ['读取该文档全文，提炼约束、术语与验收要点', '对照需求与功能用例，指出受影响的条目', '给出可执行建议；未经确认不修改文档与需求'] })}><Bot size={13} />评估影响</button><button className="twb-link" onClick={() => store.closeDocument()}>关闭</button></div></header><Markdown content={current.content} dedupeTitle={current.title} /></>}</article>
       </div>}
     </section>
+    {reviewing && current && currentModule && <ProductDocReviewDialog store={store} module={currentModule} document={current} onClose={() => setReviewing(false)} />}
+    {committing && currentModule && <ProductDocCommitDialog store={store} module={currentModule} onClose={() => setCommitting(false)} />}
+    {baselineOpen && current && currentModule && <DocumentBaselineDialog store={store} path={current.path} title={documentDisplayTitle(current.title, current.path)} onClose={() => setBaselineOpen(false)} />}
+    {historyOpen && current && currentModule && <DocumentHistoryDialog store={store} path={current.path} title={documentDisplayTitle(current.title, current.path)} onClose={() => setHistoryOpen(false)} />}
   </>
 }

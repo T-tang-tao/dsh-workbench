@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("init-workspace", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "product-docs", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index"))
+    result.add_argument("operation", choices=("init-workspace", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "document-version", "product-docs", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-status", "pr-merge", "sync-baseline", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -91,6 +91,7 @@ def project_view(context):
                       "automation": automation_status(case), "source": str(case.get("_source", "")),
                       "implemented": bool(implementation_path and implementation_path.is_file())})
     from dev_workbench.automation import automation_view
+    from dev_workbench.collaboration import collaboration_view
     automatic = automation_view(context)
     for case in [*automatic["apiCases"], *automatic["scenarios"]]:
         cases.append({"caseId": case["caseId"], "title": case["title"], "module": case["module"],
@@ -101,7 +102,8 @@ def project_view(context):
             "defaultEnv": str(execution.get("default_env", "test")), "defaultSuite": str(execution.get("default_suite", "api")),
             "defaultLevel": str(execution.get("default_level", "all")), "defaultReport": str(execution.get("default_report", "json")),
             "revision": manifest_revision(context.manifest_path),
-            "conventions": project_conventions(context)}
+            "conventions": project_conventions(context),
+            "collaboration": collaboration_view(context)}
 
 
 def check_view(data):
@@ -651,6 +653,15 @@ def dispatch_project(args, argv, workspace, payload, context):
     if args.operation in {"documents", "document"}:
         from dev_workbench.documents import list_documents, read_document
         return (list_documents(context) if args.operation == "documents" else read_document(context, payload)), 0
+    if args.operation == "document-history":
+        from dev_workbench.collaboration import document_history
+        return document_history(context.project_dir, payload.get("path", ""), payload.get("limit", 20)), 0
+    if args.operation == "document-baseline":
+        from dev_workbench.document_baseline import document_baseline
+        return document_baseline(context, payload.get("path", "")), 0
+    if args.operation == "document-version":
+        from dev_workbench.document_baseline import document_version
+        return document_version(context, payload.get("path", ""), payload.get("commit", "")), 0
     if args.operation in {"review-snapshot", "review-status", "confirm-product-document"}:
         from dev_workbench.review_snapshot import review_snapshot
         from dev_workbench.review_confirmations import confirmation_status, confirm_product_document
@@ -668,6 +679,27 @@ def dispatch_project(args, argv, workspace, payload, context):
         # --json 输出版本规格定义的投影；人类可读模式追加每模块一行文本。
         payload_view = report if args.json else {**report, "text": render_product_docs(report)}
         return payload_view, 1 if report["errors"] or errors else 0
+    if args.operation == "product-doc-review":
+        from dev_workbench.product_doc_review import review_product_document
+        return review_product_document(context, payload), 0
+    if args.operation == "product-doc-commit":
+        from dev_workbench.product_doc_commit import commit_product_document
+        return commit_product_document(context, payload), 0
+    if args.operation == "push-branch":
+        from dev_workbench.git_branch_push import push_current_branch
+        return push_current_branch(context, payload), 0
+    if args.operation == "create-pr":
+        from dev_workbench.git_pr import create_pull_request
+        return create_pull_request(context, payload), 0
+    if args.operation == "pr-status":
+        from dev_workbench.git_pr import pull_request_status
+        return pull_request_status(context, payload), 0
+    if args.operation == "pr-merge":
+        from dev_workbench.git_pr import merge_pull_request
+        return merge_pull_request(context, payload), 0
+    if args.operation == "sync-baseline":
+        from dev_workbench.sync_baseline import sync_baseline
+        return sync_baseline(context, payload), 0
     if args.operation in {"feedback", "create-feedback", "update-feedback"}:
         from dev_workbench.assets import feedback_view
         from workbench.feedback import list_feedback, create_feedback, update_feedback_status
@@ -802,7 +834,7 @@ def dispatch_project(args, argv, workspace, payload, context):
             cache = Path(os.environ.get("TSTWB_STATE_DIR", str(Path.home() / ".dsh" / "dev-workbench" / "standalone"))) / "git"
             view = analyze(context, cache, token=(credential or {}).get("token", ""), base=payload.get("base", ""),
                            delayed=payload.get("delayed", False), username=(credential or {}).get("username") or "x-access-token",
-                           expected_remote=analysis_source_url)
+                           expected_remote=analysis_source_url, branch_override=payload.get("branch", ""))
             if view.get("lastError") and not payload.get("delayed"):
                 # 交互式「手动分析」失败时必须让页面看到失败，不能提示「已保存」。
                 # 宿主每日检查(delayed)保持正常返回：它依赖返回体里的 lastError 安排 5 分钟后的重试。

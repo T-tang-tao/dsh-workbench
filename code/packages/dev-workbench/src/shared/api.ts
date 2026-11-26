@@ -44,6 +44,19 @@ export interface ProjectView {
   revision?: string
   /** 项目约定的三份文件检查结果；缺省表示后端还没投影该字段，页面不提示。 */
   conventions?: ProjectConventions
+  /** 只读 Git 协作状态；旧后端或未配置 collaboration.mode=git 时缺省。 */
+  collaboration?: CollaborationView
+}
+/** 只读 Git 协作状态：不 fetch、不切分支、不提交。 */
+export type CollaborationRepoKind = 'assets' | 'code'
+export interface CollaborationRepoView {
+  repoRoot: string; kinds: CollaborationRepoKind[]; branch: string; baseline: string; head: string
+  dirty: boolean; changedCount: number; changed: string[]
+  ahead: number | null; behind: number | null; merged: boolean; remote: string; error: string
+}
+export interface CollaborationView {
+  available: boolean; mode: 'git' | 'local'; baselineBranch?: string; integrationBranch?: string
+  reason: string; repos: CollaborationRepoView[]; errors: string[]
 }
 /** 项目约定齐备性：三份文件分别是项目根 README.md、AGENTS.md 与资产侧产品文档模板。 */
 export interface ProjectConventions { ok: boolean; present: string[]; missing: string[]; checked: string[] }
@@ -291,7 +304,7 @@ export interface ImpactView {
   revision: string; errors: string[]; warnings: string[]
 }
 export interface ProjectWrite { projectId: string; json: string; expectedRevision?: string }
-export interface AnalysisRequest { projectId: string; base?: string; delayed?: boolean }
+export interface AnalysisRequest { projectId: string; base?: string; branch?: string; delayed?: boolean }
 export interface SuggestionWrite { projectId: string; analysisId: string; json: string }
 export interface CredentialWrite { projectId: string; remoteUrl: string; username: string; token: string }
 export interface CredentialView { configured: boolean; credentialId: string; message: string }
@@ -301,6 +314,36 @@ export interface ReviewSnapshot { requirementJson: string; readmePath: string; r
 export interface ReviewConfirmation { id: string; requirementId: string; requirementFingerprint: string; productDocumentFingerprint: string; productDocumentPath: string; confirmedAt: string; confirmedBy: string }
 export interface ReviewStatus { confirmed: boolean; history: ReviewConfirmation[] }
 export interface ConfirmProductDocumentRequest extends ReviewRequest { confirmedBy: string; productDocumentPath: string; fingerprints: ReviewFingerprints }
+export type ProductDocReviewConclusion = 'pass' | 'conditional' | 'return'
+export interface ProductDocReviewRequest {
+  projectId: string; moduleId: string; docPath: string; reviewer: string
+  conclusion: ProductDocReviewConclusion; note?: string
+  expectedBytes?: number; expectedMtime?: number
+}
+export interface ProductDocReviewResult {
+  ok: boolean; errorCode?: string; errorMessage?: string
+  docPath?: string; status?: string; reviewedBy?: string; reviewedAt?: string; reviewConclusion?: string
+}
+export interface ProductDocCommitRequest { projectId: string; moduleId: string; docPath: string; message: string }
+export interface ProductDocCommitResult {
+  ok: boolean; errorCode?: string; errorMessage?: string
+  commit?: string; short?: string; branch?: string; files?: string[]; message?: string
+}
+export interface PushBranchRequest { projectId: string }
+export interface PushBranchResult { ok: boolean; errorCode?: string; errorMessage?: string; branch?: string; remote?: string; output?: string }
+export interface CreatePrRequest { projectId: string; title: string; body: string }
+export interface CreatePrResult { ok: boolean; errorCode?: string; errorMessage?: string; branch?: string; base?: string; url?: string; number?: number | null }
+export interface PrCheckView { name: string; state: 'pass' | 'fail' | 'pending' }
+export interface PrStatusRequest { projectId: string }
+export interface PrStatusResult {
+  ok: boolean; errorCode?: string; errorMessage?: string; branch?: string; number?: number; url?: string
+  state?: 'OPEN' | 'CLOSED' | 'MERGED'; mergeable?: string; reviewDecision?: string
+  checks?: PrCheckView[]; blockers?: string[]
+}
+export interface PrMergeRequest { projectId: string }
+export interface PrMergeResult { ok: boolean; errorCode?: string; errorMessage?: string; number?: number; url?: string; output?: string; blockers?: string[] }
+export interface SyncBaselineRequest { projectId: string }
+export interface SyncBaselineResult { ok: boolean; errorCode?: string; errorMessage?: string; baseline?: string; branch?: string; head?: string; already?: boolean }
 
 export interface FunctionalReviewRequest { projectId: string; caseIds: string[]; reviewed: boolean }
 export interface OverviewProject { project: ProjectRow; summary: AssetSummary; errors: string[]; warnings: string[] }
@@ -314,6 +357,16 @@ export interface DocumentContent {
   path: string; title: string; content: string; truncated: boolean; bytes: number; mtime: number
 }
 export interface DocumentRequest { projectId: string; path: string }
+export interface DocumentHistoryRequest { projectId: string; path: string; limit?: number }
+export interface DocumentHistoryCommit { hash: string; short: string; author: string; date: string; subject: string }
+export interface DocumentHistoryResult { available: boolean; path: string; commits: DocumentHistoryCommit[]; errors: string[] }
+export interface DocumentBaselineRequest { projectId: string; path: string }
+export interface DocumentBaselineResult {
+  available: boolean; path: string; baseline: string; exists: boolean; version: string; status: string
+  changed: boolean; patch: string; truncated?: boolean; errors: string[]
+}
+export interface DocumentVersionRequest { projectId: string; path: string; commit: string }
+export interface DocumentVersionResult { available: boolean; path: string; commit: string; content: string; truncated: boolean; errors: string[] }
 
 /** Read-only project context request. Document bodies are returned only for explicitly selected catalog paths. */
 export interface ProjectContextRequest {

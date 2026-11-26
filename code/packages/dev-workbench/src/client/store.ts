@@ -4,7 +4,7 @@ import { domainOf, domains, firstSection, type DomainId, type SectionId } from '
 import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
 import type { ProjectMigrateResult } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
-import type { ProductDocsView } from '../shared/api.js'
+import type { ProductDocsView, ProductDocReviewRequest, ProductDocCommitRequest, DocumentHistoryResult, DocumentBaselineResult, DocumentVersionResult, PrStatusResult } from '../shared/api.js'
 
 /** 宿主 busy 错误表示写锁被占用、本次操作没有执行：这类错误可以安全重试。 */
 function busyError(error: unknown): boolean { return /正忙|\bbusy\b/i.test(errorText(error)) }
@@ -560,7 +560,7 @@ export class WorkbenchStore {
     catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('impact', false) }
   }
   async configureSource(config: unknown): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('save-source', () => value(this.api.configureSource({ projectId, json: JSON.stringify(config), expectedRevision: this.state.impact?.revision })), impact => { this.acceptImpact(impact); saved = true; this.notify('远端仓库与扫描配置已保存。') }); return saved }
-  async analyzeChanges(base?: string): Promise<void> { const projectId = this.state.filters.projectId; await this.action('analyze', () => value(this.api.analyzeChanges({ projectId, ...(base ? { base } : {}) })), impact => { this.acceptImpact(impact); this.notify('提交影响分析已保存，请审阅版本测试计划。') }); if (this.state.error) await this.loadImpact(true) }
+  async analyzeChanges(base?: string, branch?: string): Promise<boolean> { const projectId = this.state.filters.projectId; let saved = false; await this.action('analyze', () => value(this.api.analyzeChanges({ projectId, ...(base ? { base } : {}), ...(branch ? { branch } : {}) })), impact => { this.acceptImpact(impact); saved = true; this.notify('提交影响分析已保存，请审阅版本测试计划。') }); if (this.state.error) await this.loadImpact(true); return saved }
   async savePlan(plan: VersionTestPlan): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('save-plan', () => value(this.api.saveVersionPlan({ projectId, json: JSON.stringify(plan), expectedRevision: this.state.impact?.revision })), impact => { this.acceptImpact(impact); saved = true; this.notify('版本测试计划已保存。') }); return saved }
   async reviewFunctional(caseIds: string[], reviewed: boolean): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('review-cases', () => value(this.api.reviewFunctionalCases({ projectId, caseIds, reviewed })), assets => { this.invalidateProjectAssets(projectId); this.cache.set(`assets:${projectId}`, assets); this.patch({ assets, notice: reviewed ? '功能用例已标记完成评审。' : '功能用例已恢复待评审。' }); saved = true }); return saved }
   async createFeedback(draft: Omit<FeedbackWrite, 'projectId'>): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; await this.action('create-feedback', () => this.ledgerOk(value(this.api.createFeedback({ projectId, ...draft }))), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); this.notify('问题已登记。'); saved = true }); return saved }
@@ -789,6 +789,123 @@ export class WorkbenchStore {
     finally { if (token === this.generation && documentToken === this.documentGeneration) this.loading('document', false) }
   }
   closeDocument(): void { this.documentGeneration++; this.patch({ document: undefined }) }
+  /** 单篇文档的 Git 提交历史；只读，不切换分支、不读旧正文。 */
+  async documentHistory(path: string, limit = 20): Promise<DocumentHistoryResult> {
+    const { projectId } = this.state.filters
+    if (!projectId) throw new Error('未选择项目')
+    return value(this.api.documentHistory({ projectId, path, limit }))
+  }
+
+  /** 当前文档与基线分支版本的只读比较。 */
+  async documentBaseline(path: string): Promise<DocumentBaselineResult> {
+    const { projectId } = this.state.filters
+    if (!projectId) throw new Error('未选择项目')
+    return value(this.api.documentBaseline({ projectId, path }))
+  }
+
+  /** 读取某次提交中的文档正文；只读，不 checkout。 */
+  async documentVersion(path: string, commit: string): Promise<DocumentVersionResult> {
+    const { projectId } = this.state.filters
+    if (!projectId) throw new Error('未选择项目')
+    return value(this.api.documentVersion({ projectId, path, commit }))
+  }
+  /** 人工记录产品文档评审；成功后刷新文档与资产，让启用门槛立即读到 active。 */
+  async reviewProductDocument(request: Omit<ProductDocReviewRequest, 'projectId'>): Promise<{ ok: boolean; error?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.productDocReview({ ...request, projectId }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || '产品文档评审未完成' }
+      await this.loadDocuments(true)
+      void this.loadAssets(true)
+      this.notify('产品文档评审已记录。')
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
+
+  /** 把单篇产品文档提交到当前分支；只提交该路径，不 push。 */
+  async commitProductDocument(request: Omit<ProductDocCommitRequest, 'projectId'>): Promise<{ ok: boolean; error?: string; short?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.productDocCommit({ ...request, projectId }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || '产品文档提交未完成' }
+      await this.loadDocuments(true)
+      void this.loadAssets(true)
+      this.notify(`产品文档已提交到当前分支（未推送）${result.short ? `：${result.short}` : ''}`)
+      return { ok: true, short: result.short }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
+
+  /** 推送资产仓库当前分支到 origin；不建 PR、不合并、不 force。 */
+  async pushBranch(): Promise<{ ok: boolean; error?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.pushBranch({ projectId }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || '分支推送未完成' }
+      this.notify(`分支 ${result.branch || ''} 已推送到远端（未建 PR）。`)
+      void this.selectProject(projectId, true)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
+
+  /** 为当前分支创建 GitHub PR；不合并。 */
+  async createPullRequest(title: string, body: string): Promise<{ ok: boolean; error?: string; url?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.createPr({ projectId, title, body }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || 'PR 创建未完成' }
+      this.notify(`PR 已创建${result.url ? `：${result.url}` : ''}`)
+      return { ok: true, url: result.url }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
+
+  /** 读取当前分支 PR 状态；只读，不合并。 */
+  async pullRequestStatus(): Promise<PrStatusResult> {
+    const { projectId } = this.state.filters
+    if (!projectId) throw new Error('未选择项目')
+    return value(this.api.prStatus({ projectId }))
+  }
+
+  /** 合并当前分支 PR；只允许无阻断项时人工确认。 */
+  async mergePullRequest(): Promise<{ ok: boolean; error?: string; url?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.prMerge({ projectId }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || 'PR 合并未完成' }
+      this.notify(`PR 已合并${result.url ? `：${result.url}` : ''}`)
+      void this.selectProject(projectId, true)
+      return { ok: true, url: result.url }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
+
+  /** 把本地基线分支快进到 origin；不切换当前工作分支。 */
+  async syncBaseline(): Promise<{ ok: boolean; error?: string; baseline?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.syncBaseline({ projectId }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || '基线同步未完成' }
+      this.notify(`本地基线 ${result.baseline || ''} 已同步${result.already ? '（已是最新）' : ''}。`)
+      void this.selectProject(projectId, true)
+      return { ok: true, baseline: result.baseline }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
   /** 任务账跨项目列出：刷新与执行任一项目都能看到本工作区最近任务。 */
   async loadTasks(force = true): Promise<void> {
     const token = ++this.tasksGeneration; this.loading('tasks', true)
