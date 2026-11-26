@@ -1,4 +1,4 @@
-import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackUpdate, FeedbackWrite, HistoryPage, ImpactView, OpenApiPreview, OverviewView, ProjectView, ProposalUpdate, ProposalWrite, ProposalReviseRequest, RunRequest, RunView, TaskView, VersionTestPlan, WorkspaceView, CockpitView, ProjectInitDraft, ProjectInitDraftPatch, ProjectInitProgress, ProjectInitResult, ProjectInitSource, ProjectInitSourceScan } from '../shared/api.js'
+import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackUpdate, FeedbackWrite, HistoryPage, ImpactView, OpenApiPreview, OverviewView, ProjectView, ProposalUpdate, ProposalWrite, ProposalReviseRequest, RunRequest, RunView, TaskView, VersionTestPlan, WorkspaceView, CockpitView, ProjectInitDraft, ProjectInitDraftPatch, ProjectInitProgress, ProjectInitResult, ProjectInitSource, ProjectInitSourceScan, ProjectInitRepository, ProjectGitTopology, ProjectGitTopologyView, GithubRepository, ProjectInitRecovery } from '../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { domainOf, domains, firstSection, type DomainId, type SectionId } from './navigation.js'
 import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
@@ -38,9 +38,9 @@ export interface CheckSnapshot { title: string; result: CheckView; env: string; 
 export interface ArtifactSnapshot { runId: string; name: string; data?: ArtifactView; error?: string; inspection?: RunView }
 export interface PendingFileCleanup { workspaceRoot: string; projectId: string; uploadId: string; name: string; error: string; cleaning: boolean }
 /** 建项弹窗第一屏只选来源；名称、ID 与技术栈由 Agent 在会话里与用户确认。 */
-export interface ProjectDialog { mode: 'init' | 'remove'; source: ProjectInitSource; brief: string; name: string; id: string; path: string; remoteUrl: string; branch: string; assetsDir: string; scan?: ProjectInitSourceScan; error: string; deleteFiles: boolean; projectId?: string }
+export interface ProjectDialog { mode: 'init' | 'remove'; source: ProjectInitSource; brief: string; name: string; id: string; path: string; remoteUrl: string; branch: string; assetsDir: string; scan?: ProjectInitSourceScan; error: string; deleteFiles: boolean; projectId?: string; repository?: ProjectInitRepository | null; repositories?: GithubRepository[]; repositoriesError?: string; codeSource?: 'github' | 'paste' | 'local' | 'remote-only'; assetSource?: 'skeleton' | 'clone' | 'local' | 'preserve'; assetRemoteUrl?: string; assetBranch?: string; gitTopology?: ProjectGitTopology }
 /** 建项会话：原生会话与右栏初始化面板共享同一个 initId；工作区用于阻止跨工作区误恢复。 */
-export interface ProjectInitSession { initId: string; sessionId: string; workspaceRoot: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; error: string; executing: boolean; planInvalidated: boolean; planEdits?: ProjectInitDraft; planEditsDirty: boolean }
+export interface ProjectInitSession { initId: string; sessionId: string; workspaceRoot: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; error: string; executing: boolean; planInvalidated: boolean; planEdits?: ProjectInitDraft; planEditsDirty: boolean; repositoryNameWithOwner?: string; assetRemoteUrl?: string; assetBranch?: string; gitTopology?: ProjectGitTopology }
 export interface WorkbenchState {
   workspace?: WorkspaceView; project?: ProjectView; assets?: AssetView; filters: Filters
   collection?: CollectionSnapshot; selected: string[]; selection: RunRequest['selection']; rerun: string; runPlan?: { id: string; name: string }; preview?: CommandView
@@ -55,7 +55,7 @@ export interface WorkbenchState {
   /** 正式执行前被门禁拦下的健康结论；存在时页面显示阻断弹窗。 */
   environmentBlock?: EnvironmentHealth
   sections: Record<DomainId, SectionId>; automationTab: 'api' | 'scenario'
-  documents?: DocumentList; document?: DocumentContent; tasks?: TaskView[]
+  documents?: DocumentList; document?: DocumentContent; tasks?: TaskView[]; projectGit?: ProjectGitTopologyView
   cockpit?: CockpitView
   pendingFileCleanups: PendingFileCleanup[]
   migration?: ProjectMigrateResult
@@ -69,8 +69,8 @@ export interface WorkbenchState {
 export interface AgentCenterTarget { projectId: string; ticketId?: string }
 
 const PROJECT_INIT_STORAGE_PREFIX = 'dsh-dev-workbench.project-init.v1:'
-type ProjectInitContext = Pick<ProjectInitSession, 'initId' | 'sessionId' | 'workspaceRoot' | 'source' | 'brief' | 'path' | 'remoteUrl' | 'branch' | 'assetsDir'>
-const PROJECT_INIT_SOURCES: readonly ProjectInitSource[] = ['unified', 'existing', 'remote-code-separate-docs', 'unsure']
+type ProjectInitContext = Pick<ProjectInitSession, 'initId' | 'sessionId' | 'workspaceRoot' | 'source' | 'brief' | 'path' | 'remoteUrl' | 'branch' | 'assetsDir' | 'repositoryNameWithOwner' | 'assetRemoteUrl' | 'assetBranch' | 'gitTopology'>
+const PROJECT_INIT_SOURCES: readonly ProjectInitSource[] = ['unified', 'existing', 'repository', 'remote-code-separate-docs', 'unsure']
 
 /** 浏览器本地存储只保存会话关联与首屏输入；Host 状态和冻结计划始终按 initId 重新读取。 */
 function projectInitStorage(): Storage | undefined {
@@ -83,7 +83,7 @@ function readProjectInitContext(sessionId: string): ProjectInitContext | undefin
   try {
     const parsed = JSON.parse(storage.getItem(projectInitStorageKey(sessionId)) || '') as Record<string, unknown>
     if (parsed.schemaVersion !== 1 || parsed.sessionId !== sessionId || typeof parsed.initId !== 'string' || typeof parsed.workspaceRoot !== 'string' || !PROJECT_INIT_SOURCES.includes(parsed.source as ProjectInitSource) || typeof parsed.brief !== 'string' || typeof parsed.path !== 'string' || typeof parsed.remoteUrl !== 'string' || typeof parsed.branch !== 'string' || typeof parsed.assetsDir !== 'string') return undefined
-    return { initId: parsed.initId, sessionId, workspaceRoot: parsed.workspaceRoot, source: parsed.source as ProjectInitSource, brief: parsed.brief, path: parsed.path, remoteUrl: parsed.remoteUrl, branch: parsed.branch, assetsDir: parsed.assetsDir }
+    return { initId: parsed.initId, sessionId, workspaceRoot: parsed.workspaceRoot, source: parsed.source as ProjectInitSource, brief: parsed.brief, path: parsed.path, remoteUrl: parsed.remoteUrl, branch: parsed.branch, assetsDir: parsed.assetsDir, repositoryNameWithOwner: typeof parsed.repositoryNameWithOwner === 'string' ? parsed.repositoryNameWithOwner : undefined, assetRemoteUrl: typeof parsed.assetRemoteUrl === 'string' ? parsed.assetRemoteUrl : undefined, assetBranch: typeof parsed.assetBranch === 'string' ? parsed.assetBranch : undefined, gitTopology: parsed.gitTopology === 'dual' || parsed.gitTopology === 'preserve' || parsed.gitTopology === 'skip' ? parsed.gitTopology : 'single' }
   } catch { return undefined }
 }
 function persistProjectInitContext(context: ProjectInitContext): void {
@@ -131,6 +131,7 @@ export class WorkbenchStore {
   private readonly taskSnapshots = new Map<string, TaskView>()
   private documentGeneration = 0
   private tasksGeneration = 0
+  private projectGitProjectId = ''
   private readonly archiveInspections = new Map<string, RunView>()
   private generation = 0
   private requestGeneration = 0
@@ -251,7 +252,7 @@ export class WorkbenchStore {
   /** 重新打开当前建项会话，不创建第二个初始化编号。 */
   openProjectInitSession(): void { const session = this.state.projectInit; if (session) this.projectInitOpener?.(session.sessionId) }
   closeProjectDialog(): void { this.projectPreviewGeneration++; this.patch({ projectDialog: undefined }); this.loading("project-scan", false) }
-  updateProjectDialog(patch: Partial<Pick<ProjectDialog, "source" | "brief" | "name" | "id" | "path" | "remoteUrl" | "branch" | "assetsDir" | "deleteFiles">>): void {
+  updateProjectDialog(patch: Partial<Pick<ProjectDialog, "source" | "brief" | "name" | "id" | "path" | "remoteUrl" | "branch" | "assetsDir" | "deleteFiles" | "repository" | "repositories" | "repositoriesError" | "codeSource" | "assetSource" | "assetRemoteUrl" | "assetBranch" | "gitTopology">>): void {
     const dialog = this.state.projectDialog; if (!dialog || this.state.loading.includes("project-mutation")) return
     if ("path" in patch || "source" in patch) { this.projectPreviewGeneration++; this.loading("project-scan", false) }
     this.patch({ projectDialog: { ...dialog, ...patch, error: "", ...("path" in patch || "source" in patch ? { scan: undefined } : {}) } })
@@ -269,8 +270,89 @@ export class WorkbenchStore {
       if (token === this.projectPreviewGeneration && generation === this.workspaceGeneration && this.state.projectDialog) this.patch({ projectDialog: { ...this.state.projectDialog, error: errorText(error) } })
     } finally { if (token === this.projectPreviewGeneration) this.loading("project-scan", false) }
   }
-  /** 记录建项会话：原生会话与右栏面板共用同一个 initId，并按 sessionId 保存刷新恢复所需的上下文。 */
-  startProjectInitSession(input: ProjectInitContext): void {
+  /** 检查 gh 登录态并列出仓库；失败保留错误原因，不把空列表当成「没有仓库」。 */
+  async loadGithubRepositories(): Promise<void> {
+    const dialog = this.state.projectDialog
+    const workspace = this.state.workspace
+    if (dialog?.mode !== "init" || !workspace?.configured) return
+    this.patch({ projectDialog: { ...dialog, repositoriesError: "正在检查 GitHub 登录态…" } })
+    try {
+      const result = await value(this.api.listGithubRepositories({ limit: 100 }))
+      const current = this.state.projectDialog
+      if (current?.mode === "init") this.patch({ projectDialog: { ...current, repositories: result.repositories, repositoriesError: result.error } })
+    } catch (error) {
+      const current = this.state.projectDialog
+      if (current?.mode === "init") this.patch({ projectDialog: { ...current, repositoriesError: errorText(error) } })
+    }
+  }
+  /** 选中仓库先填 owner/repo，再探测默认分支并预填标识与目录。 */
+  chooseRepository(nameWithOwner: string): void {
+    this.updateProjectDialog({ remoteUrl: nameWithOwner, codeSource: "github" })
+    void this.inspectRepository(nameWithOwner)
+  }
+  async inspectRepository(nameWithOwner: string): Promise<void> {
+    try {
+      const repository = await value(this.api.inspectGithubRepository({ repository: nameWithOwner }))
+      const current = this.state.projectDialog
+      if (current?.mode !== "init" || current.remoteUrl.trim() !== nameWithOwner) return
+      const workspaceRoot = (this.state.workspace?.workspaceRoot || "").replace(/[\\/]+$/, "")
+      const name = repository.nameWithOwner.split("/").pop() || ""
+      const id = name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "project"
+      this.patch({ projectDialog: {
+        ...current,
+        repository: { provider: "github", nameWithOwner: repository.nameWithOwner, url: repository.url || "", defaultBranch: repository.defaultBranch || "", isPrivate: repository.isPrivate },
+        name, id, branch: repository.defaultBranch || "",
+        path: workspaceRoot ? `${workspaceRoot}/${name}` : "",
+        repositoriesError: "",
+      } })
+    } catch (error) {
+      const current = this.state.projectDialog
+      if (current?.mode === "init") this.patch({ projectDialog: { ...current, repositoriesError: errorText(error) } })
+    }
+  }
+  /** 对账：adopt 只补登记，cleanup 只删本次产物，preserve 拒绝并提示手工处理。 */
+  async resolveProjectInitRecovery(initId: string, action: 'adopt' | 'cleanup' | 'preserve'): Promise<ProjectInitRecovery | undefined> {
+    const workspace = this.state.workspace
+    if (!workspace?.configured) return undefined
+    try {
+      const recovery = await value(this.api.resolveProjectInitRecovery({ workspaceRoot: workspace.workspaceRoot, initId, action }))
+      await this.refreshProjectInit(initId)
+      if (recovery.recommended === 'none' || recovery.terminalState === 'completed') this.notify("初始化对账完成。")
+      return recovery
+    } catch (error) {
+      if (this.state.projectInit?.initId === initId) this.patchProjectInit({ error: errorText(error) })
+      return undefined
+    }
+  }
+  /** 读取当前项目 Git 拓扑；只读，不改任何仓库。 */
+  async loadProjectGit(): Promise<void> {
+    const projectId = this.state.filters.projectId
+    if (!projectId) return
+    if (this.projectGitProjectId !== projectId) { this.projectGitProjectId = projectId; this.patch({ projectGit: undefined }) }
+    try { this.patch({ projectGit: await value(this.api.projectGitStatus(projectId)) }) }
+    catch (error) { this.patch({ projectGit: undefined }); this.fail(error) }
+  }
+  /** 初始化缺失仓库；不做首次提交。 */
+  async initProjectGit(target: 'root' | 'code' | 'workspace'): Promise<boolean> {
+    const projectId = this.state.filters.projectId
+    if (!projectId) return false
+    try {
+      this.patch({ projectGit: await value(this.api.projectGitInit({ projectId, target })) })
+      this.notify('Git 仓库已初始化（未提交）。')
+      return true
+    } catch (error) { this.patch({ error: errorText(error) }); return false }
+  }
+  /** 设置或修改 origin；不推送。 */
+  async setProjectGitRemote(target: 'root' | 'code' | 'workspace', remoteUrl: string): Promise<boolean> {
+    const projectId = this.state.filters.projectId
+    if (!projectId) return false
+    try {
+      this.patch({ projectGit: await value(this.api.projectGitSetRemote({ projectId, target, remoteUrl })) })
+      this.notify('远端地址已保存（未推送）。')
+      return true
+    } catch (error) { this.patch({ error: errorText(error) }); return false }
+  }
+  /** 记录建项会话：原生会话与右栏面板共用同一个 initId，并按 sessionId 保存刷新恢复所需的上下文。 */  startProjectInitSession(input: ProjectInitContext): void {
     persistProjectInitContext(input)
     this.patch({ projectInit: { ...input, status: undefined, error: "", executing: false, planInvalidated: false, planEditsDirty: false }, projectDialog: undefined })
     this.projectInitOpener?.(input.sessionId)

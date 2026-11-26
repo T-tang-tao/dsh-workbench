@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("init-workspace", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "env-health", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "document-version", "product-docs", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-status", "pr-merge", "sync-baseline", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index", "releases"))
+    result.add_argument("operation", choices=("init-workspace", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "env-health", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "document-version", "product-docs", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-status", "pr-merge", "sync-baseline", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-init-recovery", "project-init-resolve", "project-git", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index", "releases"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -366,6 +366,8 @@ PROJECT_INIT_OPERATIONS = {
     "project-init-execute": "execute_project_init",
     "project-init-status": "get_project_init_status",
     "project-init-cancel": "cancel_project_init",
+    "project-init-recovery": "inspect_project_init_recovery",
+    "project-init-resolve": "resolve_project_init_recovery",
 }
 
 # 数据治理 P0 写协议的 7 个 operation：与其他写操作共用项目租约，但需要排队重试。
@@ -619,6 +621,11 @@ def dispatch(args, argv):
         from dev_workbench import project_init
         operation = getattr(project_init, PROJECT_INIT_OPERATIONS[args.operation])
         return operation(workspace, payload), 0
+    if args.operation == "project-git":
+        from dev_workbench.project_git import project_git
+        if not args.project:
+            raise ValueError("project-git 需要 --project")
+        return project_git(workspace, args.project, payload), 0
     if args.operation == "engines":
         from dev_workbench.engines import capabilities
         return capabilities(), 0

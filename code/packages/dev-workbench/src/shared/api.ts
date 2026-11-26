@@ -469,12 +469,93 @@ export type ProjectInitDocsSource = 'create' | 'local-existing' | 'clone' | 'pre
 export type ProjectInitGitPolicy = 'init' | 'skip' | 'preserve'
 
 /** 页面上的来源选项；unsure 交由 Agent 判断。 */
-export type ProjectInitSource = 'unified' | 'existing' | 'remote-code-separate-docs' | 'unsure'
+export type ProjectInitSource = 'unified' | 'existing' | 'repository' | 'remote-code-separate-docs' | 'unsure'
 
 export interface ProjectInitGitState {
   isRepository: boolean
   dirty: boolean | null
   branch: string
+  /** 目录绝对路径；旧数据缺省。 */
+  path?: string
+  /** origin 地址；旧数据缺省。 */
+  remote?: string
+}
+
+/** GitHub 仓库列表行；只来自本机 gh CLI。 */
+export interface GithubRepository {
+  nameWithOwner: string
+  description: string
+  isPrivate: boolean
+  updatedAt: string
+  url?: string
+  defaultBranch?: string
+}
+
+export interface GithubRepositoryList {
+  repositories: GithubRepository[]
+  /** 空串表示成功；否则是可读原因（未安装/未登录/超时/解析失败）。 */
+  error: string
+}
+
+/** C 端选中仓库后写入草稿的规范化来源。 */
+export interface ProjectInitRepository {
+  provider: 'github'
+  nameWithOwner: string
+  url: string
+  defaultBranch: string
+  isPrivate: boolean
+}
+
+export type ProjectGitTopology = 'single' | 'dual' | 'preserve' | 'skip'
+
+/** 初始化后项目配置页只读的 Git 拓扑。 */
+export interface ProjectGitTopologyView {
+  topology: ProjectGitTopology
+  root: ProjectInitGitState
+  code: ProjectInitGitState
+  workspace: ProjectInitGitState
+}
+
+/** 克隆后只读分析；布局决定 execute 时内容落到哪里。 */
+export interface ProjectInitAnalysis {
+  layout: 'project-root' | 'code-only' | 'workspace-only' | 'pure-code' | 'initialized'
+  entries: string[]
+  fileCount: number
+  totalBytes: number
+  hasCode: boolean
+  hasWorkspace: boolean
+  hasManifest: boolean
+  hasGit: boolean
+  hasSubmodules: boolean
+  hasLfs: boolean
+  empty: boolean
+}
+
+/** 重做前的只读对账投影。 */
+export interface ProjectInitRecovery {
+  initId: string
+  attempt: number
+  terminalState: string
+  leftovers: string[]
+  recommended: 'adopt' | 'cleanup' | 'preserve' | 'none'
+  reason: string
+}
+
+/** 初始化任务账一行；每个 attempt 一条。 */
+export interface ProjectInitRecord {
+  recordId: string
+  initId: string
+  attempt: number
+  projectId: string
+  projectName: string
+  projectRoot: string
+  workspaceRoot: string
+  state: 'starting' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
+  stage: string
+  startedAt: string
+  finishedAt: string
+  error: string
+  sessionId: string
 }
 
 export interface ProjectInitDetection {
@@ -512,6 +593,14 @@ export interface ProjectInitDraft {
   projectRootRelative: string
   assetsDirRelative: string
   acquisition: CodeAcquisition
+  /** 从 GitHub 选中的仓库；粘贴地址或其它 Git 源时缺省。 */
+  repository?: ProjectInitRepository
+  /** 卡片选择的 Git 拓扑；旧计划缺省时按项目根是否已有 .git 推导。 */
+  gitTopology?: ProjectGitTopology
+  /** prepare 克隆到的临时目录；execute 用它移动而不是再次联网。 */
+  acquiredPath?: string
+  /** 克隆后分析的布局结论。 */
+  acquiredLayout?: ProjectInitAnalysis['layout']
   /** 仅 clone 使用；旧计划缺省时页面按 code-only 处理。 */
   remoteLayout?: ProjectInitRemoteLayout
   /** 文档来源；旧计划缺省时由已有清单/目录推断。 */
@@ -561,6 +650,8 @@ export interface ProjectInitPlan {
   actions: ProjectInitActions
   warnings: string[]
   blockingIssues: string[]
+  /** 克隆后分析结果；非克隆计划为 null。 */
+  analysis?: ProjectInitAnalysis | null
 }
 
 /** 只读扫描结果：已有项目目录的清单、代码目录、文档目录与 Git 状态。 */
@@ -598,6 +689,8 @@ export interface ProjectInitPrepareResult {
   initId: string
   planDigest: string
   expectedRevision: string
+  /** 当前 attempt 序号；execute 时递增。 */
+  attempt?: number
   plan: ProjectInitPlan
   draft: ProjectInitDraft
   detected: ProjectInitDetection
@@ -610,9 +703,14 @@ export interface ProjectInitPrepareResult {
 
 export interface ProjectInitProgress {
   initId: string
-  state: 'prepared' | 'running' | 'completed' | 'failed' | 'cancelled'
+  state: ProjectInitState
   stage: string
   stages: string[]
+  /** 状态读取时按心跳推断出的实际状态；旧 Host 缺省。 */
+  inferredState?: string
+  /** 当前 attempt 序号；0 表示尚未执行。 */
+  attempt?: number
+  heartbeatAt?: string
   /** 冻结后的计划；准备完成后随状态一起返回，供右栏实时显示已确认信息。 */
   plan?: ProjectInitPlan
   planDigest: string
@@ -620,12 +718,17 @@ export interface ProjectInitProgress {
   updatedAt: string
   error: string
   cancelRequested: boolean
+  recovery?: ProjectInitRecovery
   result?: ProjectInitResult
 }
+
+export type ProjectInitState = 'prepared' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
 
 export interface ProjectInitResult {
   initId: string
   state: 'completed' | 'failed' | 'cancelled'
+  attempt?: number
+  published?: boolean
   projectId: string
   projectName: string
   projectRoot: string

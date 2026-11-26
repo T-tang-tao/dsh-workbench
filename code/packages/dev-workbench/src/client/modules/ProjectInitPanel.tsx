@@ -9,6 +9,7 @@ import { Badge, Field } from '../ui.js'
 const SOURCE_LABELS = {
   unified: '新建统一仓库项目',
   existing: '接入已有项目',
+  repository: '从 GitHub 仓库开始',
   'remote-code-separate-docs': '远端代码 + 独立文档',
   unsure: '由 Agent 判断',
 } as const
@@ -50,6 +51,7 @@ const STATE_LABELS: Record<ProjectInitProgress['state'], string> = {
   completed: '已完成',
   failed: '初始化失败',
   cancelled: '已取消',
+  interrupted: '已中断',
 }
 
 const STAGE_LABELS: Record<string, string> = {
@@ -65,7 +67,7 @@ const STAGE_LABELS: Record<string, string> = {
   cancelled: '已取消',
 }
 
-const terminal = (state?: ProjectInitProgress['state']): boolean => state === 'completed' || state === 'failed' || state === 'cancelled'
+const terminal = (state?: ProjectInitProgress['state']): boolean => state === 'completed' || state === 'failed' || state === 'cancelled' || state === 'interrupted'
 
 /** Host 新补的状态字段（api.ts 未声明时按局部交叉类型读取，避免改动共享类型）。 */
 type InitStatusExtras = { cancelledAt?: string; plan?: ProjectInitPlan & { pendingDecisions?: PendingDecision[] } }
@@ -100,6 +102,7 @@ export function AdjustTimeoutNotice({ digest, busy, onRetry, onRetract, retractD
 function toneOf(state?: ProjectInitProgress['state']): 'gray' | 'blue' | 'green' | 'red' | 'amber' {
   if (state === 'completed') return 'green'
   if (state === 'failed') return 'red'
+  if (state === 'interrupted') return 'red'
   if (state === 'cancelled') return 'gray'
   if (state === 'running') return 'blue'
   if (state === 'prepared') return 'amber'
@@ -331,6 +334,9 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
     {status && <section className="twb-init-progress" aria-live="polite">
       <div className="twb-init-panel-section-head"><div><h3>执行进度</h3><p>{status.state === 'cancelled' ? '已取消，未执行任何初始化步骤。' : status.error || (status.state === 'prepared' ? 'Agent 仍在确认方案；你确认后才会创建或修改项目文件。' : STAGE_LABELS[status.stage] || status.stage)}</p></div>{!terminal(status.state) && <button className="twb-link" disabled={working !== '' || session.executing} onClick={() => { void store.refreshProjectInit(session.initId) }}><RefreshCw size={13} />刷新</button>}</div>
       <StageList status={status} />
+      {typeof status.attempt === 'number' && status.attempt > 0 && <p className="twb-muted">第 {status.attempt} 次尝试{status.heartbeatAt ? ` · 心跳 ${status.heartbeatAt}` : ''}</p>}
+      {status.state === 'interrupted' && <div className="twb-init-blocker" role="alert"><AlertTriangle size={16} /><div><strong>初始化已中断</strong><p>{status.error || '进程心跳超时，产物已保留，可先对账再重做。'}</p></div></div>}
+      {status.recovery && status.recovery.recommended !== 'none' && <div className="twb-init-warning" role="status"><AlertTriangle size={16} /><div><strong>上次残留需要对账</strong><p>{status.recovery.reason}</p>{status.recovery.leftovers.length > 0 && <ul className="twb-init-scan-warnings">{status.recovery.leftovers.map(item => <li key={item}><code>{item}</code></li>)}</ul>}<div className="twb-init-edit-actions">{status.recovery.recommended === 'adopt' && <button disabled={working !== ''} onClick={() => { void store.resolveProjectInitRecovery(session.initId, 'adopt') }}>只补登记</button>}{status.recovery.recommended === 'cleanup' && <button disabled={working !== ''} onClick={() => { void store.resolveProjectInitRecovery(session.initId, 'cleanup') }}>清理本次残留</button>}<button disabled={working !== ''} onClick={() => { void store.resolveProjectInitRecovery(session.initId, 'preserve') }}>保留并手工处理</button></div></div></div>}
     </section>}
 
     {plan && draft ? <section className="twb-init-plan" aria-label="初始化方案">

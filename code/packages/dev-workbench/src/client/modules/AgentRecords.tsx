@@ -1,11 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { History, Plus, RefreshCw, Square } from 'lucide-react'
-import type { TaskView } from '../../shared/api.js'
+import type { ProjectInitRecord, TaskView } from '../../shared/api.js'
 import type { AgentServices } from '../agent.js'
 import { errorText, value } from '../api.js'
 import { Hint, Status, formatTime, statusName, type ModuleProps } from '../ui.js'
 
 const ACTIVE = new Set(['queued', 'starting', 'running', 'cancelling'])
+/** 初始化阶段的中文标签；未收录的阶段按原始值展示。 */
+const INIT_STAGE_LABELS: Record<string, string> = {
+  'validating-plan': '检查计划', 'preparing-staging': '准备暂存目录', 'acquiring-code': '获取代码',
+  'creating-workspace': '创建项目目录', 'handling-git': '处理 Git', validating: '检查',
+  publishing: '发布', registering: '登记并打开项目', completed: '完成', cancelled: '已取消',
+}
 type SessionTarget = Parameters<AgentServices['uiWorkspace']['openSession']>[0]
 
 export function AgentRecords({ store, state, navigate, services }: ModuleProps) {
@@ -28,8 +34,22 @@ export function AgentRecords({ store, state, navigate, services }: ModuleProps) 
       .finally(() => { if (token === generation.current) setLoading(false) })
   }, [store])
   useEffect(() => { load() }, [load])
+  // 初始化任务账独立存储域：失败同样在本区显示原因和重试，不混入测试运行任务。
+  const [inits, setInits] = useState<ProjectInitRecord[] | undefined>(undefined)
+  const [initLoading, setInitLoading] = useState(false)
+  const [initError, setInitError] = useState('')
+  const initGeneration = useRef(0)
+  const loadInits = useCallback(() => {
+    const token = ++initGeneration.current
+    setInitLoading(true); setInitError('')
+    void value(store.api.projectInitRecords())
+      .then(rows => { if (token === initGeneration.current) setInits(rows) })
+      .catch(cause => { if (token === initGeneration.current) { setInits(undefined); setInitError(errorText(cause)) } })
+      .finally(() => { if (token === initGeneration.current) setInitLoading(false) })
+  }, [store])
+  useEffect(() => { loadInits() }, [loadInits])
   // 页面卸载后迟到的响应不再覆盖状态。
-  useEffect(() => () => { generation.current++ }, [])
+  useEffect(() => () => { generation.current++; initGeneration.current++ }, [])
   const rows = tasks ?? state.tasks ?? []
   const busy = loading || state.loading.includes('tasks')
   const running = rows.filter(task => ACTIVE.has(task.status)).length
@@ -66,6 +86,22 @@ export function AgentRecords({ store, state, navigate, services }: ModuleProps) 
         <td><div className="twb-inline-actions">{task.sessionId && <button onClick={() => open(task.sessionId!)}>打开会话</button>}<button disabled={!state.workspace?.projects.some(item => item.id === task.projectId)} title={!state.workspace?.projects.some(item => item.id === task.projectId) ? '任务所属项目不在当前工作区，无法查看运行。' : undefined} onClick={() => { void store.selectProject(task.projectId).then(() => navigate('execution')) }}>查看运行</button>{ACTIVE.has(task.status) && (confirmStop === task.taskId ? <><button className="twb-danger" disabled={!!stopping} onClick={() => { void stop(task) }}>{stopping === task.taskId ? '正在停止…' : '确认停止'}</button><button disabled={!!stopping} onClick={() => { setConfirmStop(''); setStopError(undefined) }}>保留</button></> : <button className="twb-danger" disabled={!!stopping} onClick={() => { setConfirmStop(task.taskId); setStopError(undefined) }}>{stopping === task.taskId ? '正在停止…' : <><Square size={13} />停止</>}</button>)}</div>{stopError?.id === task.taskId && <p className="twb-muted" role="status">{stopError.text}</p>}</td>
       </tr>)}</tbody></table></div>}
       {!error && running > 0 && <p className="twb-muted">有 {running} 个任务正在处理。</p>}
+    </section>
+    <section className="twb-card" aria-label="初始化记录">
+      <div className="twb-section-head"><div><h2><History size={18} />{initError ? '初始化记录' : `初始化记录 (${(inits ?? []).length})`}<Hint text="每次执行初始化尝试一条记录，与 Agent 任务分开存储；已中断表示宿主重启或心跳过期，不代表完成。" /></h2></div><div className="twb-flags"><button disabled={initLoading} onClick={loadInits}><RefreshCw size={14} className={initLoading ? 'twb-spin' : ''} />刷新</button></div></div>
+      {initError
+        ? <div className="twb-alert" role="alert"><strong>初始化记录读取失败</strong><p>{initError}</p><button onClick={loadInits}><RefreshCw size={14} />重试</button></div>
+        : !inits?.length
+          ? <p className="twb-muted">{initLoading ? '正在加载初始化记录…' : '还没有初始化记录。'}</p>
+          : <div className="twb-table-scroll"><table><thead><tr><th>项目</th><th>尝试</th><th>状态</th><th>阶段</th><th>开始时间</th><th>结束时间</th><th>说明</th></tr></thead><tbody>{inits.map(record => <tr key={record.recordId}>
+            <td><strong>{record.projectName || record.projectId}</strong><details className="twb-identity"><summary>项目信息</summary><code>{record.projectId}</code><code>{record.projectRoot}</code></details></td>
+            <td>第 {record.attempt} 次</td>
+            <td><Status value={record.state} /></td>
+            <td>{INIT_STAGE_LABELS[record.stage] || record.stage || '——'}</td>
+            <td>{formatTime(record.startedAt)}</td>
+            <td>{formatTime(record.finishedAt)}</td>
+            <td>{record.error ? <span className="twb-danger">{record.error}</span> : <span className="twb-muted">——</span>}</td>
+          </tr>)}</tbody></table></div>}
     </section>
   </div>
 }

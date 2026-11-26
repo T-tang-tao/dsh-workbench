@@ -3,7 +3,7 @@ import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.js'
 import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, AgentRunStartRequest, TestRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionRequest, Work, WorkArchiveRequest, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkDeleteRequest, WorkDeleteResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRestoreRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite, EnvironmentHealth } from '../shared/api.js'
 import type { ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, ExecutableProbe } from '../shared/api.js'
-import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult } from '../shared/api.js'
+import type { ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult, ProjectInitRecovery, ProjectInitRecord, ProjectGitTopologyView, GithubRepository, GithubRepositoryList } from '../shared/api.js'
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest, ProductDocReviewRequest, ProductDocReviewResult, ProductDocCommitRequest, ProductDocCommitResult, PushBranchRequest, PushBranchResult, CreatePrRequest, CreatePrResult, PrStatusRequest, PrStatusResult, PrMergeRequest, PrMergeResult, SyncBaselineRequest, SyncBaselineResult } from '../shared/api.js'
 import type { LedgerWriteResult, ProjectContextRequest, ProjectContextView } from '../shared/api.js'
 import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowApproval, FeedbackWorkflowOptions, FeedbackWorkflowView, IssuesSettingsWrite, IssuesSyncView } from '../shared/api.js'
@@ -94,6 +94,14 @@ export interface WorkbenchRemote {
   executeProjectInit(request: ProjectInitExecuteRequest): Promise<RemoteResult<ProjectInitResult>>
   getProjectInitStatus(request: ProjectInitStatusRequest): Promise<RemoteResult<ProjectInitProgress>>
   cancelProjectInit(request: ProjectInitCancelRequest): Promise<RemoteResult<ProjectInitProgress>>
+  projectInitRecovery(request: ProjectInitStatusRequest): Promise<RemoteResult<ProjectInitRecovery>>
+  resolveProjectInitRecovery(request: { workspaceRoot: string; initId: string; action: 'adopt' | 'cleanup' | 'preserve' }): Promise<RemoteResult<ProjectInitRecovery>>
+  listGithubRepositories(request: { limit?: number }): Promise<RemoteResult<GithubRepositoryList>>
+  inspectGithubRepository(request: { repository: string }): Promise<RemoteResult<GithubRepository>>
+  projectGitStatus(projectId: string, signal?: AbortSignal): Promise<RemoteResult<ProjectGitTopologyView>>
+  projectGitInit(request: { projectId: string; target: 'root' | 'code' | 'workspace' }): Promise<RemoteResult<ProjectGitTopologyView>>
+  projectGitSetRemote(request: { projectId: string; target: 'root' | 'code' | 'workspace'; remoteUrl: string }): Promise<RemoteResult<ProjectGitTopologyView>>
+  projectInitRecords(): Promise<RemoteResult<ProjectInitRecord[]>>
   migrateProjects(request: ProjectMigrateRequest): Promise<RemoteResult<ProjectMigrateResult>>
   updateWorkspaceConfig(request: WorkspaceConfigWrite): Promise<RemoteResult<WorkspaceView>>
   projectContext(request: ProjectContextRequest): Promise<RemoteResult<ProjectContextView>>
