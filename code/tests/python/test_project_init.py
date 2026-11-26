@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -13,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 import yaml
 
+import dev_workbench.project_acquire as project_acquire
 import dev_workbench.project_init as project_init
 from dev_workbench.project_init import (
     cancel_project_init,
@@ -641,12 +643,14 @@ def test_docs_clone_into_wrapper_preserves_manifest_and_origin(workspace: Path, 
     assert result["gitStatus"]["assets"]["isRepository"] is True
 
 
-def test_unified_clone_code_only_remote_as_project_root_fails(workspace: Path, tmp_path: Path):
+def test_unified_clone_code_only_remote_as_project_root_auto_detects_layout(
+    workspace: Path, tmp_path: Path,
+):
     remote = make_remote(tmp_path)
-    project_root = workspace / "wrong-root"
+    project_root = workspace / "auto-root"
     prepared = prepare(
         workspace,
-        "wrong-root-1",
+        "auto-root-1",
         mode="unified",
         acquisition="clone",
         projectRoot=str(project_root),
@@ -655,19 +659,24 @@ def test_unified_clone_code_only_remote_as_project_root_fails(workspace: Path, t
         branch="main",
         remoteLayout="project-root",
     )
-    with pytest.raises(ValueError, match="没有 code/"):
-        execute(workspace, prepared)
+    assert prepared["plan"]["analysis"]["layout"] == "pure-code"
+    assert prepared["draft"]["remoteLayout"] == "code-only"
 
-    assert registered_ids(workspace) == []
-    assert not project_root.exists()
+    result = execute(workspace, prepared)
+
+    assert result["state"] == "completed"
+    assert (project_root / "code" / "app.txt").is_file()
+    assert registered_ids(workspace) == ["demo"]
 
 
-def test_unified_clone_monorepo_as_code_only_fails(workspace: Path, tmp_path: Path):
+def test_unified_clone_monorepo_as_code_only_auto_detects_project_root(
+    workspace: Path, tmp_path: Path,
+):
     remote = make_monorepo_remote(tmp_path)
-    project_root = workspace / "wrong-code-only"
+    project_root = workspace / "auto-code-only"
     prepared = prepare(
         workspace,
-        "wrong-code-only-1",
+        "auto-code-only-1",
         mode="unified",
         acquisition="clone",
         projectRoot=str(project_root),
@@ -676,34 +685,36 @@ def test_unified_clone_monorepo_as_code_only_fails(workspace: Path, tmp_path: Pa
         branch="main",
         remoteLayout="code-only",
     )
-    with pytest.raises(ValueError, match="项目根布局"):
-        execute(workspace, prepared)
+    assert prepared["plan"]["analysis"]["layout"] == "project-root"
+    assert prepared["draft"]["remoteLayout"] == "project-root"
 
-    assert registered_ids(workspace) == []
-    assert not project_root.exists()
+    result = execute(workspace, prepared)
+
+    assert result["state"] == "completed"
+    assert (project_root / "code" / "app.py").is_file()
+    assert (project_root / "workspace" / "docs" / "功能模块" / "notes.md").is_file()
+    assert registered_ids(workspace) == ["demo"]
 
 
 def test_missing_clone_branch_does_not_register_or_leave_staging(workspace: Path, tmp_path: Path):
     remote = make_remote(tmp_path)
-    prepared = prepare(
-        workspace,
-        "remote-bad-branch",
-        mode="remote-code-separate-docs",
-        acquisition="clone",
-        projectRoot=str(workspace / "failed-demo"),
-        assetsDir="workspace",
-        remoteUrl=str(remote),
-        branch="does-not-exist",
-    )
-    with pytest.raises(ValueError, match="代码获取失败"):
-        execute(workspace, prepared)
+    with pytest.raises(ValueError, match="不存在分支"):
+        prepare(
+            workspace,
+            "remote-bad-branch",
+            mode="remote-code-separate-docs",
+            acquisition="clone",
+            projectRoot=str(workspace / "failed-demo"),
+            assetsDir="workspace",
+            remoteUrl=str(remote),
+            branch="does-not-exist",
+        )
 
     assert registered_ids(workspace) == []
     assert not (workspace / "failed-demo").exists()
     assert not (workspace / ".dev-workbench" / "project-init" / "remote-bad-branch" / "scratch").exists()
     status = get_project_init_status(workspace, {"initId": "remote-bad-branch"})
     assert status["state"] == "failed"
-    assert status["result"]["registered"] is False
 
 
 def test_local_existing_code_is_referenced_not_copied(workspace: Path):
@@ -1114,10 +1125,13 @@ def test_failed_init_id_can_be_prepared_and_retried(workspace: Path, tmp_path: P
         projectRoot=str(workspace / "retry-demo"),
         assetsDir="workspace",
         remoteUrl=str(remote),
-        branch="missing-branch",
+        branch="main",
     )
-    with pytest.raises(ValueError, match="代码获取失败"):
+    blocker = Path(first["draft"]["projectRoot"]) / "keep.txt"
+    blocker.write_text("用户在执行前放入的文件\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="目标目录非空"):
         execute(workspace, first, key="retry-key-1")
+    blocker.unlink()
 
     second = prepare(
         workspace,
@@ -1274,3 +1288,190 @@ def test_permission_helper_reenables_protected_dacl(tmp_path: Path):
             if account.casefold() in line.casefold() and "(I)" not in line
         ]
         assert any("(F)" in line for line in explicit), after
+
+# --- status v2 / heartbeat / attempts / recovery / acquisition (2026-11-26) ---
+
+
+def test_stale_running_status_is_reported_interrupted(workspace: Path):
+    state = workspace / ".dev-workbench" / "project-init" / "init-stale"
+    state.mkdir(parents=True)
+    old = "2026-01-01T00:00:00+00:00"
+    (state / "status.json").write_text(json.dumps({
+        "initId": "init-stale", "state": "running", "stage": "publishing",
+        "stages": ["publishing"], "updatedAt": old, "error": "",
+    }), encoding="utf-8")
+
+    status = get_project_init_status(workspace, {"initId": "init-stale"})
+
+    assert status["state"] == "interrupted"
+    assert status["inferredState"] == "interrupted"
+    assert status["heartbeatAt"] == old
+    saved = json.loads((state / "status.json").read_text(encoding="utf-8"))
+    assert saved["state"] == "interrupted"
+
+
+def test_heartbeat_keeps_running_status_fresh(workspace: Path):
+    state = workspace / ".dev-workbench" / "project-init" / "init-beat"
+    state.mkdir(parents=True)
+    (state / "status.json").write_text(json.dumps({
+        "schemaVersion": 2, "initId": "init-beat", "state": "running",
+        "stage": "acquiring-source", "updatedAt": "2026-01-01T00:00:00+00:00",
+        "heartbeatAt": "2026-01-01T00:00:00+00:00",
+    }), encoding="utf-8")
+
+    with project_init.Heartbeat(state) as beat:
+        beat.touch()
+
+    status = get_project_init_status(workspace, {"initId": "init-beat"})
+    assert status["state"] == "running"
+
+
+def test_interruptible_runner_stops_within_two_seconds(tmp_path: Path):
+    cancelled = threading.Event()
+
+    def probe() -> bool:
+        return cancelled.is_set()
+
+    threading.Timer(0.3, cancelled.set).start()
+    started = time.monotonic()
+    with pytest.raises(project_init.InitCancelled):
+        project_acquire.run_interruptible(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            cwd=tmp_path, cancel_probe=probe, timeout=60,
+        )
+    assert time.monotonic() - started <= 2.0
+
+
+def test_cancel_on_stale_running_attempt_marks_interrupted(workspace: Path):
+    state = workspace / ".dev-workbench" / "project-init" / "init-dead"
+    state.mkdir(parents=True)
+    (state / "status.json").write_text(json.dumps({
+        "schemaVersion": 2, "initId": "init-dead", "attempt": 1, "state": "running",
+        "stage": "acquiring-source", "pid": 0,
+        "updatedAt": "2026-01-01T00:00:00+00:00", "heartbeatAt": "2026-01-01T00:00:00+00:00",
+    }), encoding="utf-8")
+
+    status = cancel_project_init(workspace, {"initId": "init-dead"})
+
+    assert status["state"] == "interrupted"
+    assert "心跳" in status["error"] or "响应" in status["error"]
+
+
+def test_each_execution_creates_an_attempt_record(workspace: Path):
+    prepared = prepare(workspace, "init-attempt", mode="unified", acquisition="empty")
+    execute(workspace, prepared)
+    base = workspace / ".dev-workbench" / "project-init" / "init-attempt"
+    assert (base / "attempts" / "1" / "plan.json").is_file()
+    assert (base / "attempts" / "1" / "result.json").is_file()
+    index = json.loads((base / "attempts" / "index.json").read_text(encoding="utf-8"))
+    assert index["attempts"][-1]["attempt"] == 1
+    assert index["attempts"][-1]["state"] == "completed"
+
+
+def test_attempt_index_keeps_only_twenty_summaries(workspace: Path):
+    state = workspace / ".dev-workbench" / "project-init" / "init-many"
+    (state / "attempts").mkdir(parents=True)
+    old = {"attempts": [{"attempt": number, "state": "failed"} for number in range(1, 21)]}
+    (state / "attempts" / "index.json").write_text(json.dumps(old), encoding="utf-8")
+
+    project_init._record_attempt_index(state, {"attempt": 21, "state": "failed"})
+
+    index = json.loads((state / "attempts" / "index.json").read_text(encoding="utf-8"))["attempts"]
+    assert len(index) == 20
+    assert index[-1]["attempt"] == 21
+    assert index[0]["attempt"] == 2
+
+
+def test_recovery_preserves_when_attempt_record_is_missing(workspace: Path):
+    state = workspace / ".dev-workbench" / "project-init" / "init-lost"
+    state.mkdir(parents=True)
+    (state / "status.json").write_text(json.dumps({
+        "initId": "init-lost", "state": "interrupted", "stage": "publishing",
+        "updatedAt": "2026-01-01T00:00:00+00:00",
+    }), encoding="utf-8")
+
+    recovery = project_init.inspect_project_init_recovery(workspace, {"initId": "init-lost"})
+
+    assert recovery["recommended"] == "preserve"
+
+
+def test_resolve_cleanup_removes_only_recorded_paths(workspace: Path):
+    prepared = prepare(workspace, "init-cleanup", mode="unified", acquisition="empty")
+    project_root = Path(prepared["draft"]["projectRoot"])
+    project_root.mkdir(parents=True)
+    (project_root / "user.txt").write_text("keep\n", encoding="utf-8")
+    (project_root / "README.md").write_text("generated\n", encoding="utf-8")
+    state = workspace / ".dev-workbench" / "project-init" / "init-cleanup"
+    attempt_dir = state / "attempts" / "1"
+    attempt_dir.mkdir(parents=True)
+    (attempt_dir / "plan.json").write_text(json.dumps(prepared["plan"]), encoding="utf-8")
+    (attempt_dir / "result.json").write_text(json.dumps({
+        "state": "failed", "published": False, "registered": False,
+        "projectRoot": str(project_root), "createdFiles": ["README.md"],
+        "createdDirs": [],
+    }), encoding="utf-8")
+    (state / "status.json").write_text(json.dumps({
+        "schemaVersion": 2, "initId": "init-cleanup", "attempt": 1,
+        "state": "failed", "stage": "registering", "updatedAt": project_init._now(),
+    }), encoding="utf-8")
+
+    recovery = project_init.inspect_project_init_recovery(workspace, {"initId": "init-cleanup"})
+    assert recovery["recommended"] == "cleanup"
+
+    project_init.resolve_project_init_recovery(
+        workspace, {"initId": "init-cleanup", "action": "cleanup"},
+    )
+
+    assert not (project_root / "README.md").exists()
+    assert (project_root / "user.txt").is_file()
+
+
+def test_clone_analysis_detects_layouts(workspace: Path, tmp_path: Path):
+    pure = prepare(workspace, "init-pure", mode="unified", acquisition="clone",
+                   remoteUrl=str(make_remote(tmp_path)), projectGit="skip")
+    assert pure["plan"]["analysis"]["layout"] == "pure-code"
+    assert pure["plan"]["analysis"]["hasGit"] is True
+
+    mono = prepare(workspace, "init-mono", mode="unified", acquisition="clone",
+                   remoteUrl=str(make_monorepo_remote(tmp_path)), projectGit="preserve")
+    assert mono["plan"]["analysis"]["layout"] == "project-root"
+    assert mono["plan"]["analysis"]["hasWorkspace"] is True
+
+
+def test_clone_analysis_detects_workspace_only(workspace: Path, tmp_path: Path):
+    remote = tmp_path / "docs-only-source"
+    remote.mkdir()
+    init_project(None, remote / "workspace", "demo", "Demo", "DEMO", None,
+                 empty=True, project_root="..")
+    (remote / "workspace" / "docs" / "功能模块" / "notes.md").write_text("# notes\n", encoding="utf-8")
+    git(remote, "init", "-b", "main")
+    git(remote, "config", "user.email", "init@example.test")
+    git(remote, "config", "user.name", "Project Init Test")
+    git(remote, "add", ".")
+    git(remote, "commit", "-m", "docs only")
+
+    prepared = prepare(workspace, "init-docs", mode="unified", acquisition="clone",
+                       remoteUrl=str(remote), projectGit="skip")
+
+    analysis = prepared["plan"]["analysis"]
+    assert analysis["layout"] == "workspace-only"
+    assert analysis["hasCode"] is False
+
+
+def test_execute_moves_acquired_tree_without_second_clone(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    prepared = prepare(workspace, "init-move", mode="unified", acquisition="clone",
+                       remoteUrl=str(make_remote(tmp_path)), projectGit="skip")
+    assert prepared["plan"]["analysis"]["layout"] == "pure-code"
+
+    def forbid_clone(*args, **kwargs):
+        raise AssertionError("execute 不应再次克隆")
+
+    monkeypatch.setattr(project_init, "_clone_code", forbid_clone)
+    result = execute(workspace, prepared)
+
+    assert result["state"] == "completed"
+    project_root = workspace / "demo"
+    assert (project_root / "code" / "app.txt").is_file()
+    assert not (project_root / ".dev-workbench-acquire-init-move").exists()

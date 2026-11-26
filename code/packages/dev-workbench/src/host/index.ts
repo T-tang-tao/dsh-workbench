@@ -11,7 +11,7 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import type { LedgerWriteResult, ProjectContextRequest, ProjectContextView } from '../shared/api.js'
+import type { LedgerWriteResult, ProjectContextRequest, ProjectContextView, ProjectInitRecovery, ProjectGitTopologyView, GithubRepository, GithubRepositoryList, ProjectInitRecord } from '../shared/api.js'
 import type { DocumentContent, DocumentList, DocumentHistoryRequest, DocumentHistoryResult, DocumentBaselineRequest, DocumentBaselineResult, DocumentVersionRequest, DocumentVersionResult, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, IssuesSettingsWrite, IssuesSyncView, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, SuggestionWrite, TaskView, WorkspaceView, AnalysisRequest, CapabilityView, EngineCapability, ProjectCreateRequest, ProjectPreviewRequest, ProjectPreview, ProjectRegisterRequest, ProjectRemoveRequest, ProjectMigrateRequest, ProjectMigrateResult, WorkspaceConfigWrite, CockpitView, ExecutableProbe, ProjectInitInspectRequest, ProjectInitPrepareRequest, ProjectInitExecuteRequest, ProjectInitStatusRequest, ProjectInitCancelRequest, ProjectInitInspection, ProjectInitPrepareResult, ProjectInitProgress, ProjectInitResult, ReleasesView } from '../shared/api.ts'
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest, ProductDocReviewRequest, ProductDocReviewResult, ProductDocCommitRequest, ProductDocCommitResult, PushBranchRequest, PushBranchResult, CreatePrRequest, CreatePrResult, PrStatusRequest, PrStatusResult, PrMergeRequest, PrMergeResult, SyncBaselineRequest, SyncBaselineResult } from '../shared/api.ts'
 import type { ModuleCreate, RequirementCreate, RequirementUpdate, EntityPatch, WritePreviewRequest, EntityValidationRequest, EntityWriteResult, WritePreviewResult } from '../shared/api.ts'
@@ -25,6 +25,9 @@ import { FeedbackWorkflows, feedbackWorkflowDomain, updateStage } from './feedba
 import type { WorkflowRecord } from './feedback-workflow.ts'
 import { IssuesSettingsManager, issueDescription, issueExternalKey, issueSource, issueTitle, issuesSettingsDomain, issuesSettingsOf, listGitHubIssues, repositoryFromRemote } from './issues.ts'
 import type { GhIssue } from './issues.ts'
+import { GithubRepositoryService } from './github-repos.ts'
+import { InitRecords, initRecordsDomain } from './init-records.ts'
+import type { InitRecord } from './init-records.ts'
 import { callerSessionId } from './call-session.ts'
 import { losslessOf, objectWithout, requirementVersionResult } from './requirement-version-results.ts'
 import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowUpdate, FeedbackWorkflowApproval, FeedbackWorkflowOptions, FeedbackWorkflowView } from '../shared/api.ts'
@@ -112,6 +115,9 @@ export class TestWorkbench extends TypertRemoteService {
   private workService?:WorkService
   private uiDesign?:UiDesignService
   private issues?:IssuesSettingsManager
+  private initRecordsDomain?:Domain<typeof initRecordsDomain>
+  private initRecords?:InitRecords
+  private readonly githubRepositories=new GithubRepositoryService()
   /** 同一项目的同步互斥：并发请求共享同一个 Promise，不重复调用 gh、不重复写台账。 */
   private readonly issueSyncs=new Map<string,Promise<IssuesSyncView>>()
   /** Work Run hand-offs stay observable so cancellation can wait for a just-starting Task. */
@@ -268,11 +274,40 @@ export class TestWorkbench extends TypertRemoteService {
     })
     const issueTable=this.issuesDomain.table('settings')
     this.issues=new IssuesSettingsManager({entries:()=>issueTable.entries(),put:(key,value)=>issueTable.put(key,value)})
+    this.initRecordsDomain??=await this.ctx.storageDomain.open(initRecordsDomain)
+    const initRecordTable=this.initRecordsDomain.table('records')
+    this.initRecords=new InitRecords({
+      entries:()=>initRecordTable.entries(),
+      get:key=>initRecordTable.get(key),
+      put:(key,value)=>initRecordTable.put(key,value),
+    })
+    await this.initRecords.reconcile(async record=>{
+      try{
+        const config=this.validateWorkspace(record.workspaceRoot)
+        const status=await this.query<ProjectInitProgress>('project-init-status',['--input'],new AbortController().signal,config,{workspaceRoot:record.workspaceRoot,initId:record.initId})
+        return status.inferredState||status.state
+      }catch{return 'interrupted'}
+    })
     const table=this.domain.table('tasks')
     const store:TaskStore={entries:()=>[...table.entries()].map(([,v])=>v),get:id=>table.get(id),put:task=>table.put(task.taskId,task)}
     this.manager=new TaskManager(store,spec=>this.ctx.subprocess.spawn(spec),()=>this.snapshot(),executable=>this.ctx.subprocess.resolveExecutable(executable))
     await this.manager.ready
     await this.reconcileActiveWorkRuns()
+  }
+  /** 初始化任务账写入失败不阻断工程初始化；页面单独显示读取失败。 */
+  private async writeInitRecord(initId:string,attempt:number,state:InitRecord['state'],extra:Partial<InitRecord>={}):Promise<void>{
+    if(!this.initRecords)return
+    const now=new Date().toISOString()
+    try{
+      await this.initRecords.put({
+        recordId:`${initId}:${attempt}`,initId,attempt,
+        projectId:extra.projectId??'',projectName:extra.projectName??'',
+        projectRoot:extra.projectRoot??'',workspaceRoot:extra.workspaceRoot??String(this.config.workspaceRoot),
+        state,stage:extra.stage??'',startedAt:extra.startedAt??now,
+        finishedAt:['completed','failed','cancelled','interrupted'].includes(state)?now:'',
+        error:extra.error??'',sessionId:callerSessionId()??'',
+      })
+    }catch(error){console.error('[dev-workbench] init record write failed:',error)}
   }
   /** Read the Work context for the SuperAgent main control; never writes or infers a Project link. */
   private async workControlContext(workId:string):Promise<WorkControlContext|undefined>{
@@ -581,7 +616,12 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('prepareProjectInit')
   async prepareProjectInit(request:ProjectInitPrepareRequest):Promise<ProjectInitPrepareResult>{
-    try{const config=this.validateWorkspace(request.workspaceRoot);return await this.query('project-init-prepare',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)}catch(error){throw errorOf(error)}
+    try{
+      const config=this.validateWorkspace(request.workspaceRoot)
+      const result=await this.query<ProjectInitPrepareResult>('project-init-prepare',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)
+      await this.writeInitRecord(result.initId,result.attempt??0,'starting',{projectId:result.projectId,projectName:result.draft.name,projectRoot:result.draft.projectRoot,workspaceRoot:request.workspaceRoot,stage:'validating-plan'})
+      return result
+    }catch(error){throw errorOf(error)}
   }
   @Remote('executeProjectInit')
   async executeProjectInit(request:ProjectInitExecuteRequest):Promise<ProjectInitResult>{
@@ -591,8 +631,16 @@ export class TestWorkbench extends TypertRemoteService {
       const result=await this.query<ProjectInitResult>('project-init-execute',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)
       // 登记成功后项目列表变化：清掉缓存快照，避免读到旧项目清单。
       this.invalidate()
+      await this.writeInitRecord(result.initId,result.attempt??0,result.state==='completed'?'completed':'failed',{projectId:result.projectId,projectName:result.projectName,projectRoot:result.projectRoot,workspaceRoot:request.workspaceRoot,error:(result.errors||[])[0]??''})
       return result
-    }catch(error){throw errorOf(error)}
+    }catch(error){
+      try{
+        const config=this.validateWorkspace(request.workspaceRoot)
+        const status=await this.query<ProjectInitProgress>('project-init-status',['--input'],new AbortController().signal,config,{workspaceRoot:request.workspaceRoot,initId:request.initId})
+        await this.writeInitRecord(status.initId,status.attempt??0,status.state==='cancelled'?'cancelled':'failed',{workspaceRoot:request.workspaceRoot,stage:status.stage,error:status.error})
+      }catch{}
+      throw errorOf(error)
+    }
   }
   @Remote('getProjectInitStatus')
   async getProjectInitStatus(request:ProjectInitStatusRequest):Promise<ProjectInitProgress>{
@@ -600,8 +648,49 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('cancelProjectInit')
   async cancelProjectInit(request:ProjectInitCancelRequest):Promise<ProjectInitProgress>{
-    try{const config=this.validateWorkspace(request.workspaceRoot);return await this.query('project-init-cancel',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)}catch(error){throw errorOf(error)}
+    try{
+      const config=this.validateWorkspace(request.workspaceRoot)
+      const status=await this.query<ProjectInitProgress>('project-init-cancel',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)
+      await this.writeInitRecord(status.initId,status.attempt??0,status.state==='cancelled'?'cancelled':status.state==='interrupted'?'interrupted':'running',{workspaceRoot:request.workspaceRoot,stage:status.stage,error:status.error})
+      return status
+    }catch(error){throw errorOf(error)}
   }
+  @Remote('projectInitRecovery')
+  async projectInitRecovery(request:ProjectInitStatusRequest):Promise<ProjectInitRecovery>{
+    try{const config=this.validateWorkspace(request.workspaceRoot);return await this.query('project-init-recovery',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)}catch(error){throw errorOf(error)}
+  }
+  @Remote('resolveProjectInitRecovery')
+  async resolveProjectInitRecovery(request:{workspaceRoot:string;initId:string;action:'adopt'|'cleanup'|'preserve'}):Promise<ProjectInitRecovery>{
+    await this.ready()
+    try{
+      const config=this.validateWorkspace(request.workspaceRoot)
+      await this.query('project-init-resolve',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)
+      this.invalidate()
+      return await this.query('project-init-recovery',['--input'],new AbortController().signal,config,{workspaceRoot:request.workspaceRoot,initId:request.initId})
+    }catch(error){throw errorOf(error)}
+  }
+  @Remote('listGithubRepositories')
+  async listGithubRepositories(request:{limit?:number}):Promise<GithubRepositoryList>{
+    return this.githubRepositories.list(request?.limit ?? 100)
+  }
+  @Remote('inspectGithubRepository')
+  async inspectGithubRepository(request:{repository:string}):Promise<GithubRepository>{
+    return this.githubRepositories.inspect(request.repository)
+  }
+  @Remote('projectGitStatus')
+  async projectGitStatus(projectId:string,signal:AbortSignal):Promise<ProjectGitTopologyView>{
+    return this.query('project-git',['--project',projectId,'--input'],signal,this.snapshot(),{action:'status'})
+  }
+  @Remote('projectGitInit')
+  async projectGitInit(request:{projectId:string;target:'root'|'code'|'workspace'}):Promise<ProjectGitTopologyView>{
+    return this.payload('project-git',request.projectId,{action:'init',target:request.target})
+  }
+  @Remote('projectGitSetRemote')
+  async projectGitSetRemote(request:{projectId:string;target:'root'|'code'|'workspace';remoteUrl:string}):Promise<ProjectGitTopologyView>{
+    return this.payload('project-git',request.projectId,{action:'set-remote',target:request.target,remoteUrl:request.remoteUrl})
+  }
+  @Remote('projectInitRecords')
+  async projectInitRecords():Promise<ProjectInitRecord[]>{await this.ready();return this.initRecords?.list() ?? []}
   @Remote('overview')
   async overview(request:{projectIds:string[]},signal:AbortSignal):Promise<OverviewView>{return this.query('overview',['--input'],signal,this.snapshot(),{projectIds:request.projectIds})}
   @Remote('cockpit')
