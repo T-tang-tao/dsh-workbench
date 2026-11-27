@@ -2657,3 +2657,42 @@
 .twb-release-blockers { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .twb-release-blockers li { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; font-size: 11.5px; }
 .twb-release-release-blockers { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+
+/* 版本计划 UI：页头、列表、详情与弹窗共用一套间距和主次层级。 */
+.twb-release-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
+.twb-release-ledger { flex: 1 1 260px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--twb-muted); font-size: 12px; }
+.twb-release-note { margin: 0; color: var(--twb-muted); font-size: 12px; }
+.twb-release-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.twb-release-list { min-height: 0; max-height: 420px; }
+.twb-release-list td:nth-child(2), .twb-release-table td:nth-child(2) { min-width: 0; max-width: none; }
+.twb-release-list td:first-child, .twb-release-table td:first-child { min-width: 220px; }
+.twb-release-overview { display: flex; flex-direction: column; gap: 10px; }
+.twb-release-progress { height: 6px; border-radius: 999px; background: var(--twb-soft); overflow: hidden; }
+.twb-release-progress > span { display: block; height: 100%; border-radius: inherit; background: var(--twb-accent); transition: width .25s ease; }
+.twb-release-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; padding-top: 10px; border-top: 1px solid var(--twb-border); font-size: 12px; }
+.twb-release-docs { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px; padding: 11px 13px; border: 1px solid var(--twb-border); border-radius: 8px; background: var(--twb-soft); }
+.twb-release-docs strong { font-size: 12px; }
+.twb-release-docs p { margin-top: 2px; font-size: 11px; }
+.twb-release-section-label { display: flex; align-items: center; gap: 6px; color: var(--twb-muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+.twb-release-section-label > span { padding: 0 6px; border-radius: 999px; background: var(--twb-soft); font-size: 11px; }
+.twb-release-inline-empty { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 10px 0; }
+.twb-release-dialog { max-width: 860px; }
+.twb-release-form { display: flex; flex-direction: column; gap: 18px; }
+.twb-release-fieldset { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.twb-release-fieldset h3 { font-size: 13px; font-weight: 600; }
+.twb-release-fieldset h3 .twb-muted { margin-left: 6px; font-size: 11px; font-weight: 400; }
+.twb-release-notes { grid-column: 1 / -1; }
+.twb-release-field-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+.twb input.twb-release-search { flex: 0 1 280px; width: min(280px, 100%); min-height: 32px; padding: 4px 8px; font-size: 12px; }
+.twb-release-requirements { max-height: 260px; overflow: auto; padding: 8px 10px; border: 1px solid var(--twb-border); border-radius: 8px; background: var(--twb-bg); }
+.twb-release-requirements-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 14px; }
+.twb-release-requirements .twb-check { align-items: flex-start; margin: 0; padding: 4px 0; }
+.twb-release-requirements .twb-check > span { min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.twb-release-requirements .twb-check strong { display: block; font-size: 11px; font-weight: 600; }
+.twb-release-requirements .twb-check small { display: block; color: var(--twb-muted); font-size: 11px; }
+.twb-release-status-dialog { max-width: 520px; }
+@media (max-width: 760px) {
+  .twb-release-requirements-grid { grid-template-columns: 1fr; }
+  .twb-release-docs { flex-direction: column; }
+  .twb-release-toolbar { align-items: flex-start; flex-direction: column; }
+}

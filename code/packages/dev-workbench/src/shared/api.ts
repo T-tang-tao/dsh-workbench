@@ -276,9 +276,39 @@ export interface ReleasesSummary {
 }
 /** 版本计划只读投影；Git 状态是派生值，不写回 releases.yaml。 */
 export interface ReleasesView {
-  projectId: string; generatedAt: string; ledgerPath: string; ledgerFound: boolean
+  projectId: string; generatedAt: string; revision: number; ledgerPath: string; ledgerFound: boolean
   git: ReleasesGitView; releases: ReleasePlanView[]; summary: ReleasesSummary
   errors: string[]; warnings: string[]
+}
+export interface ReleaseRequirementWrite {
+  requirementId: string
+  featureBranch?: string
+  targetBranch?: string
+  testAssetBranch?: string
+  note?: string
+}
+export interface ReleasePlanWrite {
+  projectId: string
+  expectedRevision: number
+  idempotencyKey: string
+  releaseId: string
+  name: string
+  targetBranch?: string
+  baselineBranch?: string
+  testAssetBranch?: string
+  owner?: string
+  plannedAt?: string
+  notes?: string
+  requirements: ReleaseRequirementWrite[]
+}
+export interface ReleaseStatusWrite {
+  projectId: string
+  expectedRevision: number
+  idempotencyKey: string
+  releaseId: string
+  status: ReleaseStatus
+  confirmed?: boolean
+  reason?: string
 }
 export interface HistoryRequest { projectId: string; offset: number; limit: number }
 export interface HistoryPage { items: RunView[]; offset: number; limit: number; total: number }

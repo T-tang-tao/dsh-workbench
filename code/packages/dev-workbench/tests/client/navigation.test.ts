@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { SectionGroupId } from '../../src/client/navigation.js'
 import { domainDefinition, domainOf, domains, firstGroupSection, firstSection, isWorkspaceWide, legacyPanels, legacyTarget, needsEnvironment, needsProject, pageDefinition, panelKey, registeredLegacyPanels, resolveSectionId, sectionDefinition, sidebarDomains, workspaceGroups } from '../../src/client/navigation.js'
 
 describe('work-first navigation contract', () => {
@@ -10,15 +11,38 @@ describe('work-first navigation contract', () => {
   })
 
   it('puts the two work scopes in one entry: 概览 then 我的工作 and the project partitions', () => {
-    expect(workspaceGroups.map(group => group.label)).toEqual(['概览', '我的工作', '需求', '方案与开发', '测试', '缺陷', '交付', 'Git 管理'])
+    expect(workspaceGroups.map(group => group.label)).toEqual(['概览', '我的工作', '版本', '需求', '文档', '研发', '测试', 'Git 管理'])
     expect(domainDefinition('workspace').sections.filter(section => section.group === 'mine').map(section => section.label)).toEqual(['待我决定', '任务', '工作入口'])
     expect(firstSection('workspace')).toBe('projects')
   })
 
   it('keeps the project partitions and the tester pages together inside the workspace', () => {
-    expect(domainDefinition('workspace').sections.filter(section => section.group === 'testing').map(section => section.label)).toEqual(['测试用例', '接口与场景', '环境管理', '测试执行', '测试分析'])
+    expect(domainDefinition('workspace').sections.filter(section => section.group === 'testing').map(section => section.label)).toEqual(['测试用例', '接口与场景', '环境管理', '测试执行', '测试分析', '缺陷'])
     expect(firstGroupSection('mine')).toBe('cockpit')
     expect(firstGroupSection('overview')).toBe('projects')
+  })
+
+  it('places pages by plan container, asset type and professional domain', () => {
+    const labels = (group: SectionGroupId) => domainDefinition('workspace').sections
+      .filter(section => section.group === group && !section.hidden)
+      .map(section => section.label)
+    expect(labels('version')).toEqual(['版本计划'])
+    expect(labels('requirements')).toEqual(['需求', '问题'])
+    expect(labels('documents')).toEqual(['产品文档', '项目资料'])
+    expect(labels('development')).toEqual(['方案', '开发任务', '设计资产', '代码变更与评审'])
+    expect(labels('testing')).toEqual(['测试用例', '接口与场景', '环境管理', '测试执行', '测试分析', '缺陷'])
+  })
+
+  it('resolves legacy group ids only at the navigation entry', () => {
+    expect(firstGroupSection('delivery')).toBe('releases')
+    expect(firstGroupSection('defects')).toBe('cases')
+    expect(firstGroupSection('unknown')).toBeUndefined()
+  })
+
+  it('keeps section deep links unchanged', () => {
+    for (const section of ['releases', 'requirements', 'feedback', 'docs', 'files', 'proposals', 'tasks', 'ui-design-assets', 'changes', 'cases', 'automation', 'environments', 'execution', 'analysis', 'defects'] as const) {
+      expect(resolveSectionId(section)).toBe(section)
+    }
   })
 
   it('keeps only the project overview visible in the overview partition', () => {
@@ -125,11 +149,11 @@ describe('work-first navigation contract', () => {
   it('points each workspace group at its first visible page', () => {
     expect(firstGroupSection('mine')).toBe('cockpit')
     expect(firstGroupSection('overview')).toBe('projects')
+    expect(firstGroupSection('version')).toBe('releases')
     expect(firstGroupSection('requirements')).toBe('requirements')
+    expect(firstGroupSection('documents')).toBe('docs')
     expect(firstGroupSection('development')).toBe('proposals')
     expect(firstGroupSection('testing')).toBe('cases')
-    expect(firstGroupSection('defects')).toBe('defects')
-    expect(firstGroupSection('delivery')).toBe('changes')
     expect(firstGroupSection('git')).toBe('git-env')
     expect(sectionDefinition('projects')).toMatchObject({ label: '项目总览', group: 'overview' })
     expect(sectionDefinition('records').label).toBe('执行记录')

@@ -11,12 +11,15 @@ state derivation. Test-asset ownership and blocker grading are later phases.
 from __future__ import annotations
 
 from datetime import date, datetime
+import json
 from pathlib import Path
 import re
 from typing import Any, Mapping
 
 from security.paths import ensure_within
-from workbench.io import load_data
+from workbench.io import WriteError, atomic_write_text, load_data
+from workbench.ledger_io import dump_ledger_text
+from workbench.lock import write_lock
 
 from dev_workbench.collaboration import _repo_root, _run
 
@@ -47,6 +50,11 @@ def _strings(value: Any) -> list[str]:
 
 def _blocker(code: str, level: str, message: str) -> dict[str, str]:
     return {"code": code, "level": level, "message": message}
+
+
+def _ledger_revision(data: Mapping[str, Any]) -> int:
+    value = data.get("revision")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
 def release_ledger_path(context) -> Path:
@@ -235,6 +243,176 @@ def _requirement_index(project: Path) -> dict[str, dict[str, str]]:
     }
 
 
+def _write_state_path(context) -> Path:
+    return Path(context.project_dir) / ".dev-workbench" / "release-state.json"
+
+
+def _replayed(context, key: str) -> bool:
+    if not key:
+        return False
+    state = load_data(_write_state_path(context), {})
+    return isinstance(state, Mapping) and isinstance(state.get(key), Mapping)
+
+
+def _remember_write(context, key: str, release_id: str, revision: int) -> None:
+    if not key:
+        return
+    path = _write_state_path(context)
+    state = load_data(path, {})
+    state = dict(state) if isinstance(state, Mapping) else {}
+    state[key] = {"releaseId": release_id, "revision": revision}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, json.dumps(state, ensure_ascii=False, indent=2))
+
+
+def _require_revision(payload: Mapping[str, Any]) -> int:
+    if "expectedRevision" not in payload:
+        raise WriteError("VALIDATION", "保存版本计划必须带 expectedRevision", {"field": "expectedRevision"})
+    value = payload.get("expectedRevision")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise WriteError("VALIDATION", "expectedRevision 必须是非负整数", {"field": "expectedRevision", "value": value})
+    return value
+
+
+def _release_requirements(payload: Mapping[str, Any], requirement_index: Mapping[str, Any]) -> list[dict[str, str]]:
+    raw = payload.get("requirements")
+    raw = raw if isinstance(raw, list) else []
+    rows: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, Mapping):
+            raise WriteError("RELEASE_LEDGER_INVALID", "需求条目必须是对象", {"field": "requirements"})
+        requirement_id = _text(item.get("requirementId"))
+        if not requirement_id:
+            raise WriteError("RELEASE_LEDGER_INVALID", "需求条目缺少 requirement_id", {"field": "requirements"})
+        if requirement_id in seen:
+            raise WriteError("RELEASE_REQUIREMENT_DUPLICATE", f"重复纳入 {requirement_id}", {"requirementId": requirement_id})
+        seen.add(requirement_id)
+        if requirement_id not in requirement_index:
+            raise WriteError("RELEASE_REQUIREMENT_UNKNOWN", f"{requirement_id} 不在需求台账", {"requirementId": requirement_id})
+        row = {"requirement_id": requirement_id}
+        for source, target in (("featureBranch", "feature_branch"), ("targetBranch", "target_branch"),
+                               ("testAssetBranch", "test_asset_branch"), ("note", "note")):
+            value = _text(item.get(source))
+            if value:
+                row[target] = value
+        rows.append(row)
+    return rows
+
+
+def save_release_plan(context, payload: Mapping[str, Any], *, actor: str = "agent:dsh") -> dict[str, Any]:
+    path = release_ledger_path(context)
+    project = Path(context.project_dir)
+    idempotency_key = _text(payload.get("idempotencyKey"))
+    expected = _require_revision(payload)
+    requirement_index = _requirement_index(project)
+    with write_lock(project):
+        if _replayed(context, idempotency_key):
+            return {**release_view(context), "ok": True, "replayed": True}
+        before = path.read_text(encoding="utf-8") if path.is_file() else None
+        data = load_data(path, {}) if path.is_file() else {}
+        data = data if isinstance(data, Mapping) else {}
+        data = dict(data)
+        current = _ledger_revision(data)
+        if expected != current:
+            raise WriteError("RELEASE_LEDGER_CONFLICT", "台账已被修改，重新读取后再改", {"expectedRevision": expected, "currentRevision": current})
+        declared = data.get("releases")
+        declared = declared if isinstance(declared, list) else []
+        release_id = _text(payload.get("releaseId"))
+        existing = next((row for row in declared if isinstance(row, Mapping) and _text(row.get("release_id")) == release_id), None)
+        if not release_id:
+            raise WriteError("RELEASE_LEDGER_INVALID", "缺少 release_id；本期由人填写，不自动生成", {"field": "releaseId"})
+        requested_status = _text(payload.get("status"))
+        existing_status = _text(existing.get("status")) if existing else ""
+        if requested_status and requested_status != existing_status and requested_status != "draft":
+            raise WriteError("RELEASE_STATUS_HUMAN_ONLY", "Agent 只能写 draft；版本状态推进必须由人操作", {"field": "status"})
+        status = existing_status or "draft"
+        row = {
+            "release_id": release_id,
+            "name": _text(payload.get("name")) or release_id,
+            "status": status,
+            "target_branch": _text(payload.get("targetBranch")) or DEFAULT_TARGET,
+            "baseline_branch": _text(payload.get("baselineBranch")) or DEFAULT_BASELINE,
+            "owner": _text(payload.get("owner")),
+            "planned_at": _text(payload.get("plannedAt")),
+            "notes": _text(payload.get("notes")),
+            "requirements": _release_requirements(payload, requirement_index),
+        }
+        test_asset_branch = _text(payload.get("testAssetBranch"))
+        if test_asset_branch:
+            row["test_asset_branch"] = test_asset_branch
+        rows = [item for item in declared if not (isinstance(item, Mapping) and _text(item.get("release_id")) == release_id)]
+        rows.append(row)
+        data["schema_version"] = data.get("schema_version", 1)
+        data["revision"] = current + 1
+        data["releases"] = rows
+        text = dump_ledger_text(data, before)
+        atomic_write_text(path, text)
+        reloaded = load_data(path, None)
+        if reloaded != data:
+            if before is None:
+                path.unlink(missing_ok=True)
+            else:
+                atomic_write_text(path, before)
+            raise WriteError("VALIDATION", "写入后回读校验失败，已恢复", {"path": str(path)})
+        _remember_write(context, idempotency_key, release_id, current + 1)
+    return {**release_view(context), "ok": True, "replayed": False}
+
+
+STATUS_ORDER = {"draft": 0, "active": 1, "released": 2, "archived": 3}
+
+
+def set_release_status(context, payload: Mapping[str, Any], *, actor: str = "agent:dsh") -> dict[str, Any]:
+    if actor != "human":
+        raise WriteError("RELEASE_STATUS_HUMAN_ONLY", "版本状态只能由人推进", {"actor": actor})
+    path = release_ledger_path(context)
+    project = Path(context.project_dir)
+    expected = _require_revision(payload)
+    target = _text(payload.get("status"))
+    release_id = _text(payload.get("releaseId"))
+    if target not in RELEASE_STATUSES:
+        raise WriteError("VALIDATION", f"非法版本状态 {target}", {"field": "status"})
+    with write_lock(project):
+        before = path.read_text(encoding="utf-8") if path.is_file() else None
+        data = load_data(path, {}) if path.is_file() else {}
+        data = dict(data) if isinstance(data, Mapping) else {}
+        current = _ledger_revision(data)
+        if expected != current:
+            raise WriteError("RELEASE_LEDGER_CONFLICT", "台账已被修改，重新读取后再改", {"expectedRevision": expected, "currentRevision": current})
+        rows = data.get("releases") if isinstance(data.get("releases"), list) else []
+        row = next((item for item in rows if isinstance(item, Mapping) and _text(item.get("release_id")) == release_id), None)
+        if row is None:
+            raise WriteError("RELEASE_LEDGER_INVALID", f"版本不存在：{release_id}", {"releaseId": release_id})
+        old = _text(row.get("status")) or "draft"
+        if STATUS_ORDER[target] <= STATUS_ORDER[old]:
+            raise WriteError("RELEASE_LEDGER_INVALID", f"状态只能向前推进：{old} → {target}", {"from": old, "to": target})
+        requirements = row.get("requirements") if isinstance(row.get("requirements"), list) else []
+        if target == "active" and not requirements:
+            raise WriteError("RELEASE_LEDGER_INVALID", "推进为 active 前必须有需求集合", {"releaseId": release_id})
+        if target == "released" and payload.get("confirmed") is not True:
+            raise WriteError("RELEASE_STATUS_CONFIRM_REQUIRED", "标记已发布需要人工确认基线合并证据", {"releaseId": release_id})
+        row["status"] = target
+        data["changes"] = data.get("changes") if isinstance(data.get("changes"), list) else []
+        data["changes"].append({
+            "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "release_id": release_id,
+            "from": old,
+            "to": target,
+            "actor": actor,
+            "reason": _text(payload.get("reason")),
+        })
+        data["revision"] = current + 1
+        text = dump_ledger_text(data, before)
+        atomic_write_text(path, text)
+        if load_data(path, None) != data:
+            if before is None:
+                path.unlink(missing_ok=True)
+            else:
+                atomic_write_text(path, before)
+            raise WriteError("VALIDATION", "写入后回读校验失败，已恢复", {"path": str(path)})
+    return {**release_view(context), "ok": True}
+
+
 def release_view(context) -> dict[str, Any]:
     """Project the release ledger joined with requirements and read-only Git state."""
     project = Path(context.project_dir)
@@ -420,6 +598,7 @@ def release_view(context) -> dict[str, Any]:
     return {
         "projectId": context.project_id,
         "generatedAt": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "revision": _ledger_revision(data) if isinstance(data, Mapping) else 0,
         "ledgerPath": ledger.relative_to(project).as_posix(),
         "ledgerFound": ledger_found,
         "git": {

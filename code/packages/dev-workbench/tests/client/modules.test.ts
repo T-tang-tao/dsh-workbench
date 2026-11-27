@@ -719,7 +719,7 @@ describe('domain navigation', () => {
     const overviewHome = render(store, 'workspace')
     expect(h1(header(overviewHome))).toContain('工作空间')
     // 一级页签是分区：概览在前，我的工作随后；默认落在概览 · 项目总览。
-    ordered(nav(overviewHome), ['概览', '我的工作', '需求', '方案与开发', '测试', '缺陷', '交付', 'Git 管理'])
+    ordered(nav(overviewHome), ['概览', '我的工作', '版本', '需求', '文档', '研发', '测试', 'Git 管理'])
     expect(overviewHome).toContain('aria-selected="true"')
     // 概览只有项目总览一页：不渲染二级页签，也不带项目选择器。
     expect(overviewHome).not.toContain('twb-section-tabs')
@@ -734,8 +734,8 @@ describe('domain navigation', () => {
     expect(overview).not.toContain('aria-label="当前项目"')
     const requirements = render(store, 'workspace', 'requirements')
     expect(h1(header(requirements))).toContain('工作空间')
-    ordered(nav(requirements), ['概览', '我的工作', '需求', '方案与开发', '测试', '缺陷', '交付', 'Git 管理'])
-    ordered(sectionTabs(requirements), ['>需求<', '>产品文档<', '>项目资料<', '>问题<'])
+    ordered(nav(requirements), ['概览', '我的工作', '版本', '需求', '文档', '研发', '测试', 'Git 管理'])
+    ordered(sectionTabs(requirements), ['>需求<', '>问题<'])
     expect(requirements).toContain('aria-label="当前项目"')
     expect(requirements).not.toContain('aria-label="当前测试环境"')
   })

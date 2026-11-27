@@ -177,7 +177,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     if (grouped) {
       // 分区页签落到该分区第一个可见页；重复点击当前分区回到分区首页。
       if (id === activePrimary) { pageScroll.current?.scrollTo({ top: 0 }); return }
-      const first = firstGroupSection(id as SectionGroupId)
+      const first = firstGroupSection(id)
       if (first) store.setSection(first)
       return
     }

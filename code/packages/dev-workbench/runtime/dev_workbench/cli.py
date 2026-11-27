@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("init-workspace", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "env-health", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "document-version", "product-docs", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-status", "pr-merge", "sync-baseline", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-init-recovery", "project-init-resolve", "project-git", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index", "releases"))
+    result.add_argument("operation", choices=("init-workspace", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "env-health", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "document-version", "product-docs", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-status", "pr-merge", "sync-baseline", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-init-recovery", "project-init-resolve", "project-git", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index", "releases", "save-release-plan", "set-release-status"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -652,7 +652,8 @@ def dispatch(args, argv):
     writes_or_executes = args.operation in {"functional-review", "save-automation", "credential-set", "configure-source", "create-feedback", "update-feedback",
                                             "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect",
                                             "analyze-changes", "impact-suggestions", "version-plan", "collect", "run", "confirm-product-document",
-                                            "requirement-create", "requirement-update", "module-create", "entity-patch", "ledger-normalize", "ui-design-index"}
+                                            "requirement-create", "requirement-update", "module-create", "entity-patch", "ledger-normalize", "ui-design-index",
+                                            "save-release-plan", "set-release-status"}
     writes_or_executes = writes_or_executes or args.operation == "requirement-versions" and str(payload.get("action") or "") in REQUIREMENT_VERSION_WRITE_ACTIONS
     writes_or_executes = writes_or_executes or args.operation == "check" and args.probe
     writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)
@@ -694,9 +695,15 @@ def dispatch_project(args, argv, workspace, payload, context):
     if args.operation == "assets":
         from dev_workbench.assets import asset_view
         return asset_view(context), 0
-    if args.operation == "releases":
-        from dev_workbench.releases import release_view
-        return release_view(context), 0
+    if args.operation in {"releases", "save-release-plan", "set-release-status"}:
+        from dev_workbench.releases import release_view, save_release_plan, set_release_status
+        if args.operation == "releases":
+            return release_view(context), 0
+        # 页面与 Host 通过 payload 传写者身份，优先于 --actor 的默认值。
+        actor = str(payload.get("actor") or _ledger_actor(args, payload))
+        if args.operation == "save-release-plan":
+            return save_release_plan(context, payload, actor=actor), 0
+        return set_release_status(context, payload, actor=actor), 0
     if args.operation in {"documents", "document"}:
         from dev_workbench.documents import list_documents, read_document
         return (list_documents(context) if args.operation == "documents" else read_document(context, payload)), 0

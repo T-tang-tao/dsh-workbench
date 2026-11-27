@@ -4,7 +4,7 @@ import { domainOf, domains, firstSection, type DomainId, type SectionId } from '
 import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
 import type { ProjectMigrateResult } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite, EnvironmentHealth, EnvironmentOverride } from '../shared/api.js'
-import type { ProductDocsView, ProductDocReviewRequest, ProductDocCommitRequest, DocumentHistoryResult, DocumentBaselineResult, DocumentVersionResult, PrStatusResult, ReleasesView } from '../shared/api.js'
+import type { ProductDocsView, ProductDocReviewRequest, ProductDocCommitRequest, DocumentHistoryResult, DocumentBaselineResult, DocumentVersionResult, PrStatusResult, ReleasesView, ReleasePlanWrite, ReleaseStatusWrite } from '../shared/api.js'
 
 /** 宿主 busy 错误表示写锁被占用、本次操作没有执行：这类错误可以安全重试。 */
 function busyError(error: unknown): boolean { return /正忙|\bbusy\b/i.test(errorText(error)) }
@@ -652,6 +652,22 @@ export class WorkbenchStore {
     const token = this.generation; this.loading('releases', true)
     try { const releases = await this.cached(`releases:${projectId}`, () => value(this.api.releases(projectId)), force); if (token === this.generation) this.patch({ releases }) }
     catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('releases', false) }
+  }
+  async saveReleasePlan(request: Omit<ReleasePlanWrite, 'projectId'>): Promise<boolean> {
+    let saved = false; const projectId = this.state.filters.projectId
+    await this.action('save-release-plan', () => value(this.api.saveReleasePlan({ ...request, projectId })), releases => {
+      this.invalidateProjectAssets(projectId); this.cache.set(`releases:${projectId}`, releases)
+      this.patch({ releases, notice: '版本计划已保存。' }); saved = true
+    })
+    return saved
+  }
+  async setReleaseStatus(request: Omit<ReleaseStatusWrite, 'projectId'>): Promise<boolean> {
+    let saved = false; const projectId = this.state.filters.projectId
+    await this.action('set-release-status', () => value(this.api.setReleaseStatus({ ...request, projectId })), releases => {
+      this.invalidateProjectAssets(projectId); this.cache.set(`releases:${projectId}`, releases)
+      this.patch({ releases, notice: '版本状态已推进。' }); saved = true
+    })
+    return saved
   }
   async configureSource(config: unknown): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('save-source', () => value(this.api.configureSource({ projectId, json: JSON.stringify(config), expectedRevision: this.state.impact?.revision })), impact => { this.acceptImpact(impact); saved = true; this.notify('远端仓库与扫描配置已保存。') }); return saved }
   async analyzeChanges(base?: string, branch?: string): Promise<boolean> { const projectId = this.state.filters.projectId; let saved = false; await this.action('analyze', () => value(this.api.analyzeChanges({ projectId, ...(base ? { base } : {}), ...(branch ? { branch } : {}) })), impact => { this.acceptImpact(impact); saved = true; this.notify('提交影响分析已保存，请审阅版本测试计划。') }); if (this.state.error) await this.loadImpact(true); return saved }
