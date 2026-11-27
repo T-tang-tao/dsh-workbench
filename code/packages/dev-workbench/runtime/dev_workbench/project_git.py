@@ -16,8 +16,31 @@ def _run(cwd: Path, *args: str) -> str:
     return result.stdout if result.returncode == 0 else ""
 
 
+def _toplevel(path: Path) -> Path | None:
+    """用 Git 自身判断目录是否为工作树根。
+
+    linked worktree 的 `.git` 是文件而不是目录，只靠类型判断会把合法工作树
+    误报成非仓库；同时要求 toplevel 等于该目录本身，避免把位于仓库内部的
+    子目录（例如单仓里的 code/）当成独立仓库。
+    """
+    if not path.is_dir():
+        return None
+    output = _run(path, "rev-parse", "--show-toplevel").strip()
+    if not output:
+        return None
+    try:
+        top = Path(output).resolve()
+    except OSError:
+        return None
+    return top if top == path.resolve() else None
+
+
+def _is_repository(path: Path) -> bool:
+    return _toplevel(path) is not None
+
+
 def _state(path: Path) -> dict:
-    repository = path.is_dir() and (path / ".git").is_dir()
+    repository = _is_repository(path)
     branch = ""
     remote = ""
     dirty = None
@@ -46,10 +69,10 @@ def project_git(workspace, project_id: str, payload: dict) -> dict:
     return git_topology(context.project_root, payload)
 
 
-def _topology(root: Path, root_state: dict) -> str:
+def _topology(root_state: dict, code_state: dict, workspace_state: dict) -> str:
     if root_state["isRepository"]:
         return "single"
-    if (root / "code" / ".git").is_dir() or (root / "workspace" / ".git").is_dir():
+    if code_state["isRepository"] or workspace_state["isRepository"]:
         return "dual"
     return "skip"
 
@@ -57,9 +80,11 @@ def _topology(root: Path, root_state: dict) -> str:
 def _view(root: Path, target_name: str | None = None) -> dict:
     """Read all three slots so the page can replace its view with one response."""
     root_state = _state(root)
+    code_state = _state(root / "code")
+    workspace_state = _state(root / "workspace")
     view = {
-        "topology": _topology(root, root_state),
-        "root": root_state, "code": _state(root / "code"), "workspace": _state(root / "workspace"),
+        "topology": _topology(root_state, code_state, workspace_state),
+        "root": root_state, "code": code_state, "workspace": workspace_state,
     }
     if target_name:
         view["target"] = view[target_name]
@@ -78,7 +103,7 @@ def git_topology(project_root: Path, payload: dict) -> dict:
     ensure_within(target, root, label="Git 目标目录")
     if action == "init":
         target.mkdir(parents=True, exist_ok=True)
-        if not (target / ".git").is_dir():
+        if not _is_repository(target):
             _must(target, "init")
         return _view(root, target_name)
     if action == "set-remote":
@@ -86,7 +111,7 @@ def git_topology(project_root: Path, payload: dict) -> dict:
         if not remote.startswith(("http://", "https://", "ssh://", "git@")):
             raise ValueError("远端地址格式不正确")
         target.mkdir(parents=True, exist_ok=True)
-        if not (target / ".git").is_dir():
+        if not _is_repository(target):
             _must(target, "init")
         if _run(target, "remote", "get-url", "origin").strip():
             _must(target, "remote", "set-url", "origin", remote)

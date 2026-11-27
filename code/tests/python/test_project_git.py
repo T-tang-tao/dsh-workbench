@@ -76,3 +76,75 @@ def test_git_set_remote_adds_origin(tmp_path: Path):
                                  "remoteUrl": "https://example.test/repo.git"})
 
     assert result["target"]["remote"] == "https://example.test/repo.git"
+
+
+def test_git_status_detects_linked_worktree(tmp_path: Path):
+    main = tmp_path / "main"
+    main.mkdir()
+    git(main, "init")
+    git(main, "config", "user.email", "tester@example.test")
+    git(main, "config", "user.name", "Tester")
+    (main / "README.md").write_text("hello", encoding="utf-8")
+    git(main, "add", ".")
+    git(main, "commit", "-m", "init")
+    worktree = tmp_path / "wt"
+    git(main, "worktree", "add", "-b", "feature", str(worktree))
+
+    assert (worktree / ".git").is_file()
+
+    result = git_topology(worktree, {"action": "status"})
+
+    assert result["root"]["isRepository"] is True
+    assert result["root"]["branch"] == "feature"
+    assert result["topology"] == "single"
+
+
+def test_git_status_does_not_treat_a_subdirectory_as_its_own_repository(tmp_path: Path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init")
+    (root / "code").mkdir()
+    (root / "workspace").mkdir()
+
+    result = git_topology(root, {"action": "status"})
+
+    assert result["root"]["isRepository"] is True
+    assert result["code"]["isRepository"] is False
+    assert result["workspace"]["isRepository"] is False
+    assert result["topology"] == "single"
+
+
+def test_git_status_detects_linked_worktree(tmp_path: Path):
+    main = tmp_path / "main"
+    main.mkdir()
+    git(main, "init")
+    git(main, "config", "user.email", "tester@example.test")
+    git(main, "config", "user.name", "Tester")
+    (main / "README.md").write_text("hello", encoding="utf-8")
+    git(main, "add", ".")
+    git(main, "commit", "-m", "init")
+    worktree = tmp_path / "wt"
+    git(main, "worktree", "add", "-b", "feature", str(worktree))
+
+    assert (worktree / ".git").is_file()
+
+    result = git_topology(worktree, {"action": "status"})
+
+    assert result["root"]["isRepository"] is True
+    assert result["root"]["branch"] == "feature"
+    assert result["topology"] == "single"
+
+
+def test_git_status_does_not_treat_a_subdirectory_as_its_own_repository(tmp_path: Path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init")
+    (root / "code").mkdir()
+    (root / "workspace").mkdir()
+
+    result = git_topology(root, {"action": "status"})
+
+    assert result["root"]["isRepository"] is True
+    assert result["code"]["isRepository"] is False
+    assert result["workspace"]["isRepository"] is False
+    assert result["topology"] == "single"
