@@ -36,7 +36,7 @@ function props(projectId = ''): ModuleProps {
 }
 
 describe('WorkEntry 单一工作入口', () => {
-  it('未关联项目也能创建 Work，且只渲染一套正式工作输入', () => {
+  it('未关联项目时仍渲染唯一的正式 Work 创建入口', () => {
     const html = renderToStaticMarkup(React.createElement(WorkEntry, props()))
     expect((html.match(/data-home-goal/g) ?? []).length).toBe(1)
     expect((html.match(/twb-home-intent-grid/g) ?? []).length).toBe(1)
