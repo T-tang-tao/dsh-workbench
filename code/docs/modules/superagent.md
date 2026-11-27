@@ -330,7 +330,7 @@ messages, notifications, effects, events, idempotency
 - 所有写操作带 `revision` CAS；冲突返回 `conflict/revision`。
 - 建单、`report`、`decide`、`approve` 带 `requestId`；`idempotency` 键包含 Ticket ID，重复请求直接返回上次结果，不产生第二条 Report/决策/授权。
 - `messages` 记录每次投递意图（`messageId` 为去重键）；`notifications` 记录待投递项与 `deliveredAt`，投递失败由 `effects` 重试。
-- `effects` 是持久副作用队列：`{kind, key, payload, status: pending|running|done|failed, attempts, dueAt, lastError}`。同一 `kind + key` 只保留一行；重复入队替换 payload 并立即到期，不改变队列顺序。失败按 2s/5s/15s/30s/60s 退避，6 次后置 `failed` 并计入健康项。Host 启动时先注册处理器，再把上次进程遗留的 `running` 记录恢复为 `pending`，保留 payload、attempts 与原 `kind + key`，然后才开始轮询；这一流程按 at-least-once 语义运行。
+- `effects` 是持久副作用队列：`{kind, key, payload, payloadRevision?, status: pending|running|done|failed, attempts, dueAt, lastError}`。同一 `kind + key` 只保留一行；pending/failed 状态重复入队会合并到最新 payload 并立即到期；running 状态收到新 payload 时递增 `payloadRevision` 并转为 pending，当前 handler 只能完成自己领取的 payloadRevision，不能把新 payload 标成 done。失败按 2s/5s/15s/30s/60s 退避，6 次后置 `failed` 并计入健康项。Host 启动时先注册处理器，再把上次进程遗留的 `running` 记录恢复为 `pending`，保留 payload、attempts 与原 `kind + key`，然后才开始轮询；这一流程按 at-least-once 语义运行。
 - `mandates.basis` 记录授权依据：`{kind:'approval'|'manual'|'policy', reason?, approvalId?, at}`。恢复或续跑前按当前 Policy 版本复核，依据失效则撤销并留事件。
 - `events` 只追加，每 Ticket 最多 1000 条，超出滚动截断。
 - 列表/状态索引在内存构建，启动时从表恢复；以表为唯一持久源。

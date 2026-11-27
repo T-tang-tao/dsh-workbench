@@ -121,4 +121,73 @@ describe('effect queue', () => {
     expect(rows.get(done.effectId)).toEqual(done)
   })
 
+  it('does not let an in-flight handler complete a newer payload for the same key', async () => {
+    const { store, rows } = memoryStore()
+    const queue = new EffectQueue(store)
+    let signalStarted!: () => void
+    let releaseFirst!: () => void
+    const started = new Promise<void>(resolve => { signalStarted = resolve })
+    const released = new Promise<void>(resolve => { releaseFirst = resolve })
+    const seen: unknown[] = []
+    queue.register('deliver', async payload => {
+      seen.push(payload)
+      if ((payload as { version: number }).version === 1) {
+        signalStarted()
+        await released
+      }
+    })
+
+    await queue.enqueue('deliver', 'ticket:running', { version: 1 })
+    const firstDrain = queue.drain()
+    await started
+    const second = await queue.enqueue('deliver', 'ticket:running', { version: 2 })
+    expect(second.status).toBe('pending')
+    expect(second.payloadRevision).toBe(2)
+    releaseFirst()
+    await firstDrain
+
+    const waiting = [...rows.values()][0]
+    expect(waiting.status).toBe('pending')
+    expect(JSON.parse(waiting.payload)).toEqual({ version: 2 })
+    expect(waiting.payloadRevision).toBe(2)
+
+    await queue.drain()
+    expect(seen).toEqual([{ version: 1 }, { version: 2 }])
+    expect([...rows.values()][0].status).toBe('done')
+  })
+
+  it('does not apply an old handler backoff to a newer payload', async () => {
+    const { store, rows } = memoryStore()
+    const queue = new EffectQueue(store)
+    let signalStarted!: () => void
+    let rejectFirst!: () => void
+    const started = new Promise<void>(resolve => { signalStarted = resolve })
+    const released = new Promise<void>((_resolve, reject) => { rejectFirst = () => reject(new Error('old payload failed')) })
+    const seen: unknown[] = []
+    queue.register('deliver', async payload => {
+      seen.push(payload)
+      if ((payload as { version: number }).version === 1) {
+        signalStarted()
+        await released
+      }
+    })
+
+    await queue.enqueue('deliver', 'ticket:retry-race', { version: 1 })
+    const firstDrain = queue.drain()
+    await started
+    await queue.enqueue('deliver', 'ticket:retry-race', { version: 2 })
+    rejectFirst()
+    await firstDrain
+
+    const waiting = [...rows.values()][0]
+    expect(waiting.status).toBe('pending')
+    expect(waiting.attempts).toBe(0)
+    expect(JSON.parse(waiting.payload)).toEqual({ version: 2 })
+    expect(Date.parse(waiting.dueAt)).toBeLessThanOrEqual(Date.now())
+
+    await queue.drain()
+    expect(seen).toEqual([{ version: 1 }, { version: 2 }])
+    expect([...rows.values()][0].status).toBe('done')
+  })
+
 })

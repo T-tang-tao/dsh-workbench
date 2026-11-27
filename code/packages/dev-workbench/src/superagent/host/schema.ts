@@ -365,6 +365,8 @@ export const effectSchema = z.object({
   lastError: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  /** Monotonic payload generation; optional for backwards compatibility with existing rows. */
+  payloadRevision: z.number().int().positive().optional(),
 })
 
 export const configSchema = z.object({ key: z.string(), value: z.string() })
