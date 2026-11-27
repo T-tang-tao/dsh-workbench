@@ -30,6 +30,15 @@ export function openWorkDetail(
   navigate('work-center')
 }
 
+/** 「查看全部」必须清除上次精确打开的 Work ID，避免重进页面时又跳回旧详情。 */
+export function openAllWorks(
+  store: Pick<ModuleProps['store'], 'setViewFilter'>,
+  navigate: ModuleProps['navigate'],
+): void {
+  store.setViewFilter('work-center', { query: '' })
+  navigate('work-center')
+}
+
 type HomeProps = ModuleProps & {
   projectId: string
   onProjectChange: (projectId: string) => void
@@ -143,7 +152,7 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
       input.setSelectionRange(draft.length, draft.length)
     })
   }
-  const openAllWorks = (): void => navigate('work-center')
+  const openAllWorksAction = (): void => openAllWorks(store, navigate)
 
   return <div className="twb-home">
     <section className="twb-card twb-home-start">
@@ -173,11 +182,11 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
       <div className="twb-home-intent-grid">{intents.map(item => { const Icon = item.icon; return <button key={item.id} className="twb-home-intent" onClick={() => chooseIntent(item.title)}><Icon size={18} /><strong>{item.title}</strong><span>{item.description}</span></button> })}</div>
     </section>
     <section className="twb-home-columns">
-      <HomeList title="等你处理的工作" empty="暂无需要处理的工作" works={works?.filter(work => work.status === 'waiting_human')} onOpenAll={openAllWorks} onOpenWork={workId => openWorkDetail(store, navigate, workId)} footer={<p className="twb-muted twb-home-list-note">问题、缺陷、方案、用例与任务单的待决事项在「待我决定」。<button className="twb-link" onClick={() => navigate('cockpit')}>去查看<ArrowRight size={13} /></button></p>} />
-      <HomeList title="正在进行" empty="暂无进行中的工作任务" works={active} onOpenAll={openAllWorks} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />
-      {!!handedOff?.length && <HomeList title="已交给主控" empty="暂无已交给主控的工作任务" works={handedOff} onOpenAll={openAllWorks} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />}
-      <HomeList title="阻塞" empty="暂无阻塞工作任务" works={blocked} onOpenAll={openAllWorks} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />
-      <HomeList title="最近成果" empty="暂无已完成工作任务" works={recent} onOpenAll={openAllWorks} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />
+      <HomeList title="等你处理的工作" empty="暂无需要处理的工作" works={works?.filter(work => work.status === 'waiting_human')} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} footer={<p className="twb-muted twb-home-list-note">问题、缺陷、方案、用例与任务单的待决事项在「待我决定」。<button className="twb-link" onClick={() => navigate('cockpit')}>去查看<ArrowRight size={13} /></button></p>} />
+      <HomeList title="正在进行" empty="暂无进行中的工作任务" works={active} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />
+      {!!handedOff?.length && <HomeList title="已交给主控" empty="暂无已交给主控的工作任务" works={handedOff} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />}
+      <HomeList title="阻塞" empty="暂无阻塞工作任务" works={blocked} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />
+      <HomeList title="最近成果" empty="暂无已完成工作任务" works={recent} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />
     </section>
   </div>
 }
