@@ -715,6 +715,27 @@ def _module(project: Path, declaration: Mapping[str, Any], rows: list[Mapping[st
     return row
 
 
+def module_document_paths(context: Any) -> list[dict[str, str]]:
+    """声明的模块及其项目内相对产品文档路径（基线覆盖投影复用）。"""
+    project = Path(context.project_dir).resolve()
+    ledger = _ledger(context)
+    rows: list[dict[str, str]] = []
+    for declaration in (ledger.get("modules") or []):
+        if not isinstance(declaration, Mapping):
+            continue
+        module_id = _text(declaration.get("module_id")) or _text(declaration.get("id"))
+        if not module_id:
+            continue
+        name = _text(declaration.get("name")) or _text(declaration.get("title")) or module_id
+        directory, raw_directory = _directory(project, declaration, module_id)
+        rows.append({
+            "moduleId": module_id,
+            "name": name,
+            "docPath": _display(project, directory, raw_directory, DOC_FILENAME),
+        })
+    return rows
+
+
 def product_doc_report(context: Any) -> dict[str, Any]:
     """Build the read-only product-document projection for every declared module."""
     report: dict[str, Any] = {"available": True, "errors": [], "warnings": [], "modules": [], "summary": _empty_summary()}

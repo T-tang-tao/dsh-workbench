@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { REQUIREMENT_INTENT_MIN, batchRequirementTask, continueRequirementTask, matchDuplicateRequirements, moduleManageTask, parseBatchLines, requirementTask } from '../../src/client/requirementTasks.js'
+import { buildAgentPrompt } from '../../src/client/agent.js'
+import { INTAKE_DOCUMENT_MAX, INTAKE_DOCUMENT_MIN, REQUIREMENT_INTENT_MIN, batchRequirementTask, continueRequirementTask, documentIntakeTask, matchDuplicateRequirements, moduleManageTask, parseBatchLines, requirementTask } from '../../src/client/requirementTasks.js'
 
 const requirements = [
   { id: 'DEV_WORKBENCH-GATEWAY-001', title: '未认证访问被拒绝并返回 401' },
@@ -92,6 +93,39 @@ describe('requirement task payload', () => {
   })
   it('documents the minimum intent length used by the form', () => {
     expect(REQUIREMENT_INTENT_MIN).toBe(10)
+  })
+})
+
+describe('requirement document intake task', () => {
+  it('keeps the external document, source and release context in the handoff', () => {
+    const task = documentIntakeTask({ title: '订单导出需求 V1.2', source: 'docs/项目资料/订单导出需求.md', content: '订单导出需要支持按状态筛选并生成 CSV。', releaseId: 'REL-001', releaseName: '订单版本' })
+    expect(task.preset).toBe('requirement-engineer')
+    expect(task.documentIntake).toMatchObject({ title: '订单导出需求 V1.2', source: 'docs/项目资料/订单导出需求.md', releaseId: 'REL-001' })
+    expect(task.documentIntake?.content).toContain('订单导出')
+    expect(task.releaseId).toBe('REL-001')
+    const expected = (task.expected || []).join(' ')
+    expect(expected).toContain('转换表')
+    expect(expected).toContain('影响模块表')
+    expect(expected).toContain('基线文档缺口')
+    expect(expected).toContain('dsh_dev_create_requirement_draft')
+    expect(expected).toContain('只有 active 才允许保存')
+    expect(expected).toContain('不加入版本台账')
+  })
+
+  it('keeps the dialog length bounds aligned with the task contract', () => {
+    expect(INTAKE_DOCUMENT_MIN).toBe(20)
+    expect(INTAKE_DOCUMENT_MAX).toBe(30000)
+  })
+
+  it('tells the agent to stop when a target module document is not active', () => {
+    const prompt = buildAgentPrompt({
+      workspaceRoot: 'C:/workspace', projectId: 'demo', projectPath: 'C:/workspace/demo', env: '',
+      ...documentIntakeTask({ title: '订单导出需求', content: '订单导出需要支持按状态筛选并生成 CSV。' }),
+    })
+    expect(prompt).toContain('需求文档导入：订单导出需求')
+    expect(prompt).toContain('本轮先转换、不落库')
+    expect(prompt).toContain('任何模块未 active 时列出阻塞模块并停止')
+    expect(prompt).toContain('不加入版本台账')
   })
 })
 

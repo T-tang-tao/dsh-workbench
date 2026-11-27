@@ -50,6 +50,22 @@ export interface AgentContext {
   devTasks?: boolean
   /** 产品文档写作：只写目标模块的产品文档，第一轮只给草稿与缺口清单。 */
   productDoc?: boolean
+  /** 外部需求文档导入：原文随提示词下发，第一轮只转换、不落库。 */
+  documentIntake?: {
+    title: string
+    source: string
+    content: string
+    releaseId?: string
+    releaseName?: string
+  }
+  /** 产品梳理：读取基线文档与代码，先给差异/缺口与草稿；active 文档只读核对。 */
+  productCuration?: {
+    baselineBranch: string
+    baselineRef: string
+    baselineState: string
+    baselineVersion: string
+    readOnly: boolean
+  }
   /** 产品文档任务载荷：目标模块的文档 / README / 模板路径与本轮基线需求；存在时注入写作硬规则。 */
   documentTask?: {
     moduleId: string
@@ -243,6 +259,29 @@ export function buildAgentPrompt(context: AgentContext): string {
     context.proposal ? `方案审阅：判定应新增模块（new-module）还是迭代现有模块（iterate），并给出依据${context.proposalKind ? `；页面初判：${context.proposalKind}` : ''}` : '',
     context.productDoc
       ? '本轮只写产品文档：先加载 product-doc-writing Skill，再按 12 章固定骨架与必填 A/B/C 权限三表整理目标模块的产品文档；第一轮只把草稿与缺口清单输出到对话，用户确认前不写文件；只允许写目标模块目录下的产品文档.md，不得修改 README、需求台账、功能用例、模板或代码；不得编造权限、指标与未实现行为。'
+      : '',
+    context.documentIntake
+      ? [
+        `需求文档导入：${context.documentIntake.title || '未命名需求文档'}`,
+        context.documentIntake.source ? `外部来源：${context.documentIntake.source}` : '',
+        `原文如下（保留原意，不得先改写）：\n${context.documentIntake.content}`,
+        '本轮先转换、不落库。先读项目规则、模块索引、现有需求、产品文档与基线文档，输出四块：1) 转换表（原文章节 → 需求标题 → 建议模块 → 归属依据 → AC 草案）；2) 影响模块表（模块、原文依据、基线文档状态、现有 active 需求与功能用例）；3) 基线文档缺口（缺失 / 草稿 / 待同步 / active）；4) 待确认问题与重复/冲突。先等用户确认，不要直接写需求。',
+        '用户确认后，只有当每个目标模块的产品文档 status 为 active 时，才逐条调用 dsh_dev_create_requirement_draft 保存完整 Draft 快照（expectedRevision=0、独立 idempotencyKey）；任何模块未 active 时列出阻塞模块并停止，不得绕过文档门槛。',
+        '每条需求的 source 必须引用外部文档标题/来源与章节或段落；保存后保持 Draft，不加入版本台账、不审批、不启用、不改 active 需求，也不改产品文档。',
+        '不要用 write/edit 直接改 requirements.yaml 或产品文档；保存成功后提醒刷新资产并由人在版本详情确认加入需求集合。',
+      ].filter(Boolean).join('\n')
+      : '',
+    context.productCuration
+      ? [
+        `产品梳理：模块「${context.moduleId || '未指定'}」`,
+        `基线分支：${context.productCuration.baselineBranch}（引用 ${context.productCuration.baselineRef || '待确认'}）；基线文档状态：${context.productCuration.baselineState || '待确认'}${context.productCuration.baselineVersion ? ` · ${context.productCuration.baselineVersion}` : ''}。`,
+        '先读基线分支上的该模块产品文档（存在时用 git show 读取，不 checkout）、当前工作区文档、模块 README、需求台账中的相关需求，以及项目代码；代码目录以 TEST_PROJECT.yaml 的 source.repo 为准。',
+        '产出：1) 基线/现状差异与缺口表；2) 12 章草稿或拟修订章节；3) 每条功能/规则/权限的代码依据（文件 + 符号，不写行号）；4) 无法从代码或需求确认的内容写成 Q-xx。第一轮只给草稿与缺口清单，用户确认前不写文件。',
+        context.productCuration.readOnly
+          ? '该模块文档已 active：本轮只读核对，禁止改写正文；如需变更，由人退回 draft 或走文档变更流程。'
+          : '用户确认后才写目标模块产品文档，status 只能 draft/reviewing；不得自行把文档改成 active，评审由人完成。',
+        '不得把实现细节直接写成产品规则；区分已实现行为、疑似缺陷/偏差、计划中行为，无法判断的写待确认。完成后跑产品文档机检并报告结果。',
+      ].filter(Boolean).join('\n')
       : '',
     context.documentTask
       ? [

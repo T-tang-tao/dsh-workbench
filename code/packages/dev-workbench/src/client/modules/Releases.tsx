@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react'
 import { ChevronDown, ChevronRight, GitBranch, RefreshCw, X } from 'lucide-react'
-import type { ProductDocsModule, ReleaseBlocker, ReleasePlanView, ReleaseRequirementView, ReleaseStatus, RequirementRow } from '../../shared/api.js'
+import type { ProductDocsBaselineView, ProductDocsModule, ReleaseBlocker, ReleasePlanView, ReleaseRequirementView, ReleaseStatus, RequirementRow } from '../../shared/api.js'
 import { baselineLabel, branchSourceLabel, mergeStatusLabel, mergeStatusTone, releaseProgress, releaseStatusLabel, releaseStatusTone } from '../release-model.js'
 import { emptyReleaseDraft, newIdempotencyKey, nextReleaseStatuses, releaseDraftFromView, releasePlanWrite, validateReleaseDraft, type ReleaseDraft } from '../release-editor.js'
 import { requirementTask } from '../requirementTasks.js'
 import { productDocsView } from '../store.js'
 import { Badge, Card, Empty, Loading, dialogKeys, formatTime, useDialogFocus, type ModuleProps } from '../ui.js'
-import { productDocHandoff } from './ProductDocs.js'
+import { productCurationHandoff } from './ProductDocs.js'
+import { RequirementIntakeDialog } from './RequirementIntakeDialog.js'
 import { ReleaseEditor } from './ReleaseEditor.js'
 
 function BlockerList({ blockers }: { blockers: readonly ReleaseBlocker[] }) {
@@ -70,13 +71,16 @@ function ReleaseStatusDialog({ target, advancing, onConfirm, onClose }: {
   </div>
 }
 
-function ReleaseDetail({ release, requirements, productModules, onAgent, onEdit, onAdvance }: {
+function ReleaseDetail({ release, requirements, productModules, baseline, onAgent, onEdit, onAdvance, onIntake, onCurate }: {
   release: ReleasePlanView
   requirements: readonly RequirementRow[]
   productModules: readonly ProductDocsModule[]
+  baseline?: ProductDocsBaselineView
   onAgent: ModuleProps['onAgent']
   onEdit: (release: ReleasePlanView) => void
   onAdvance: (release: ReleasePlanView, status: ReleaseStatus) => void
+  onIntake: (release: ReleasePlanView) => void
+  onCurate: (module: ProductDocsModule) => void
 }) {
   const progress = releaseProgress(release)
   const percent = progress.total ? Math.round((progress.merged / progress.total) * 100) : 0
@@ -85,6 +89,9 @@ function ReleaseDetail({ release, requirements, productModules, onAgent, onEdit,
     const module = productModules.find(item => item.moduleId === moduleId)
     return module ? [module] : []
   })
+  const baselineModules = baseline?.modules || []
+  const baselineGap = moduleIds.filter(moduleId => !baselineModules.some(module => module.moduleId === moduleId && module.state === 'active'))
+  const baselineText = !baseline ? '待确认' : !baseline.available ? `待确认（${baseline.errors[0] || 'Git 或基线分支不可用'}）` : `${baseline.baseline} · ${baselineGap.length ? `${baselineGap.length} 个模块缺 active 文档` : '需求所属模块均有 active 文档'}`
   const nextStatuses = nextReleaseStatuses(release.status)
   return <Card
     title={release.name}
@@ -92,6 +99,7 @@ function ReleaseDetail({ release, requirements, productModules, onAgent, onEdit,
     description={`${release.releaseId} · 目标分支 ${release.targetBranch} · 基线 ${release.baselineBranch}${release.owner ? ` · 负责人 ${release.owner}` : ''}`}
     actions={<>
       <button onClick={() => onEdit(release)}>编辑版本与需求</button>
+      <button onClick={() => onIntake(release)}>导入需求文档</button>
       <button className="twb-primary" onClick={() => onAgent(requirementTask({ mode: 'create', releaseId: release.releaseId, releaseName: release.name, title: `在版本 ${release.name} 录入需求` }))}>在本版本录入需求</button>
     </>}
   >
@@ -119,13 +127,10 @@ function ReleaseDetail({ release, requirements, productModules, onAgent, onEdit,
     {docModules.length ? <div className="twb-release-docs">
       <div>
         <strong>产品文档</strong>
-        <p className="twb-muted">按本版本需求所属模块生成更新草稿。</p>
+        <p className="twb-muted">基线 {baselineText}；按模块梳理后由人评审，不自动改状态。</p>
       </div>
       <div className="twb-inline-actions">
-        {docModules.map(module => <button key={module.moduleId} onClick={() => onAgent({
-          ...productDocHandoff(module, requirements, { releaseId: release.releaseId, releaseName: release.name }),
-          title: `更新 ${module.name || module.moduleId} 产品文档`,
-        })}>更新 {module.name || module.moduleId}</button>)}
+        {docModules.map(module => <button key={module.moduleId} onClick={() => onCurate(module)}>Agent 梳理产品 · {module.name || module.moduleId}</button>)}
       </div>
     </div> : null}
 
@@ -156,8 +161,10 @@ export function Releases(props: ModuleProps) {
   const [editingExisting, setEditingExisting] = useState(false)
   const [formErrors, setFormErrors] = useState<string[]>([])
   const [statusTarget, setStatusTarget] = useState<{ release: ReleasePlanView; status: ReleaseStatus }>()
+  const [intakeRelease, setIntakeRelease] = useState<{ releaseId: string; releaseName: string }>()
   useEffect(() => { void store.loadReleases() }, [store, projectId])
   useEffect(() => { void store.loadAssets() }, [store, projectId])
+  useEffect(() => { void store.loadProductDocsBaseline() }, [store, projectId])
 
   const data = state.releases
   if (!projectId) return <Empty title="先选择项目">版本计划读取当前项目的 releases.yaml 与本机 Git 引用。</Empty>
@@ -165,6 +172,14 @@ export function Releases(props: ModuleProps) {
 
   const requirements = state.assets?.requirements || []
   const productModules = productDocsView(state)?.modules || []
+  const baseline = state.productDocsBaseline
+  const curateFor = (module: ProductDocsModule, release: ReleasePlanView) => onAgent(productCurationHandoff(module, requirements, {
+    baselineBranch: state.project?.collaboration?.baselineBranch || baseline?.baseline || 'master',
+    baselineRef: baseline?.baselineRef,
+    baseline: baseline?.modules.find(row => row.moduleId === module.moduleId),
+    baselineAvailable: baseline?.available,
+    release: { releaseId: release.releaseId, releaseName: release.name },
+  }))
   const existingIds = data.releases.map(release => release.releaseId)
   const saving = state.loading.includes('save-release-plan')
   const advancing = state.loading.includes('set-release-status')
@@ -260,14 +275,19 @@ export function Releases(props: ModuleProps) {
       release={current}
       requirements={requirements}
       productModules={productModules}
+      baseline={baseline}
       onAgent={onAgent}
       onEdit={startEdit}
       onAdvance={(release, status) => setStatusTarget({ release, status })}
+      onIntake={release => setIntakeRelease({ releaseId: release.releaseId, releaseName: release.name })}
+      onCurate={module => curateFor(module, current)}
     /> : null}
 
     {editing ? <ReleaseEditor draft={editing} requirements={requirements} owners={owners} errors={formErrors} saving={saving} editing={editingExisting} onChange={setEditing} onSave={() => { void save() }} onCancel={() => setEditing(undefined)} /> : null}
 
     {statusTarget ? <ReleaseStatusDialog target={statusTarget} advancing={advancing} onConfirm={() => { void advance() }} onClose={() => setStatusTarget(undefined)} /> : null}
+
+    {intakeRelease && <RequirementIntakeDialog onAgent={onAgent} onClose={() => setIntakeRelease(undefined)} release={intakeRelease} />}
 
     <p className="twb-muted">Git 只读：push、PR、merge 与建分支请在会话中交给 Agent，并由人确认。</p>
   </>

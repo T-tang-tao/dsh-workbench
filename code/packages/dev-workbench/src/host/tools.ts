@@ -39,6 +39,7 @@ const descriptors:Record<string,ToolDescriptor>={
   assets:{name:'dsh_dev_get_assets',description:'输入projectId，查看资产规模与诊断：需求计数与需求索引（编号/标题/模块/风险/状态）、模块规模、功能用例/自动化/缺陷/反馈/方案计数、覆盖缺口与无效引用样本。不含需求正文与验收标准，需要时读 requirements.yaml 或模块文档；完整快照超过 64KB 时落盘并返回 spill 路径。'},
   documents:{name:'dsh_dev_list_documents',description:'输入projectId，只读列出项目 docs/ 与模块 docs 声明目录下的 Markdown 文档（路径、标题、模块归属、大小、时间）。跳过符号链接与缓存目录，超过 500 篇只列前 500 篇；不修改任何文件。'},
   document:{name:'dsh_dev_read_document',description:'输入projectId与项目内相对路径读取单篇 Markdown 正文，用于整理需求、方案与接口说明。拒绝绝对路径、越界路径与非 Markdown 文件，单篇最多 512 KiB（超出截断并标记 truncated）。'},
+  productDocsBaseline:{name:'dsh_dev_get_product_docs_baseline',description:'输入projectId，只读读取基线分支（collaboration.baseline_branch）上各已声明模块的产品文档覆盖状态：exists/state/status/version/requirements。不 checkout、不返回文档正文、不写台账；Git 或基线不可用时逐模块返回 unavailable。'},
   tasks:{name:'dsh_dev_list_tasks',description:'列出当前工作区任务账中最近的受管任务（创建时间倒序，上限 100 条），用于查看 Agent 提交的执行记录。任务状态与有效通过结论以归档证据为准，取消与中断不能视为通过。'},
   refresh:{name:'dsh_dev_refresh_assets',description:'修改或新增项目资产后，输入projectId刷新该项目缓存。返回失效确认；随后重新查询需求、用例或collect。'},
   check:{name:'dsh_dev_check_environment',description:'输入projectId、env和probe，检查测试环境配置；仅probe=true会实际探活。返回PASS/WARN/FAIL、错误和诊断；静态检查不能当作服务已就绪。'},

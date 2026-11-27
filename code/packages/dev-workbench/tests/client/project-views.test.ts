@@ -147,7 +147,7 @@ describe('project lifecycle view', () => {
       pendingFunctionalReviews: 1,
       functionalCases: 1,
       proposalCount: 0,
-    }).map(step => step.page)).toEqual(['docs', 'requirements', 'cases', 'execution'])
+    }).map(step => step.page)).toEqual(['requirements', 'docs', 'requirements', 'cases', 'execution'])
   })
 })
 
