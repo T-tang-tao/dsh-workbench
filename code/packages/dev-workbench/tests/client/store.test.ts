@@ -876,6 +876,62 @@ describe('shared workbench read model', () => {
     pending.resolve({ ok: true, value: { ...assets('a'), revision: 'revision-1' } })
     await Promise.all([first, second])
   })
+
+  it('keeps the forced same-project snapshot when an older quiet poll resolves last', async () => {
+    const oldPoll = deferred<{ ok: true; value: AssetView }>()
+    const freshRead = deferred<{ ok: true; value: AssetView }>()
+    const request = vi.fn()
+      .mockReturnValueOnce(oldPoll.promise)
+      .mockReturnValueOnce(freshRead.promise)
+    const { store } = fixture({ assets: request })
+    await store.loadWorkspace()
+
+    // A is already in flight as the quiet refresh before a write.
+    const oldRequest = store.loadAssets(true, true)
+    // This is the same invalidation entry point used by asset writes; then force refresh B.
+    ;(store as unknown as { invalidateProjectAssets(projectId: string): void }).invalidateProjectAssets('a')
+    const freshRequest = store.loadAssets(true)
+    expect(request).toHaveBeenCalledTimes(2)
+
+    freshRead.resolve({ ok: true, value: { ...assets('a'), revision: 'revision-new' } })
+    await freshRequest
+    expect(store.getSnapshot().assets?.revision).toBe('revision-new')
+
+    oldPoll.resolve({ ok: true, value: { ...assets('a'), revision: 'revision-old' } })
+    await oldRequest
+    // The stale response cannot patch UI state or replace the freshly cached snapshot.
+    expect(store.getSnapshot().assets?.revision).toBe('revision-new')
+    await store.loadAssets()
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(store.getSnapshot().assets?.revision).toBe('revision-new')
+  })
+
+  it('ignores an older same-project asset failure after the forced refresh has succeeded', async () => {
+    const oldPoll = deferred<{ ok: true; value: AssetView }>()
+    const freshRead = deferred<{ ok: true; value: AssetView }>()
+    const request = vi.fn()
+      .mockReturnValueOnce(oldPoll.promise)
+      .mockReturnValueOnce(freshRead.promise)
+    const { store } = fixture({ assets: request })
+    await store.loadWorkspace()
+
+    const oldRequest = store.loadAssets(true, true)
+    ;(store as unknown as { invalidateProjectAssets(projectId: string): void }).invalidateProjectAssets('a')
+    const freshRequest = store.loadAssets(true)
+    expect(request).toHaveBeenCalledTimes(2)
+
+    freshRead.resolve({ ok: true, value: { ...assets('a'), revision: 'revision-new' } })
+    await freshRequest
+    expect(store.getSnapshot().assets?.revision).toBe('revision-new')
+    const errorBeforeLateFailure = store.getSnapshot().error
+
+    oldPoll.reject(new Error('late stale asset poll failure'))
+    await oldRequest
+    expect(store.getSnapshot().assets?.revision).toBe('revision-new')
+    expect(store.getSnapshot().error).toBe(errorBeforeLateFailure)
+    await store.loadAssets()
+    expect(request).toHaveBeenCalledTimes(2)
+  })
   it('does not let an old project response replace the newly selected context', async () => {
     const pending = deferred<{ ok: true; value: AssetView }>()
     const { store } = fixture({ assets: id => id === 'a' ? pending.promise : ok(assets(id)) })
