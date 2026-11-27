@@ -131,6 +131,12 @@ Host 新增只读 Remote `releases(projectId)`，由 Python `dev_workbench.relea
 
 页面只读 Git：不提供 push、PR、merge、建分支按钮，也不调用任何 Git 写工具；处理卡点交给 Agent 并在会话中由人确认。台账可写但边界固定：`releases.yaml` 顶层 `revision` 是写入 CAS 依据，每次成功写入加一；Host 工具 `dsh_dev_save_release_plan` 只写 `status: draft`，用于新建版本、调整需求集合与分支声明，需求 ID 必须存在且同一版本不重复，冲突返回 `RELEASE_LEDGER_CONFLICT`；`dsh_dev_set_release_status` 仅人可操作，Host 拒绝 Agent 会话，`active` 要求需求集合非空，`released` 要求人工确认基线合并证据，只追加 `changes`。台账结构错误、需求 ID 不存在、重复纳入与状态非法按 `RELEASE_LEDGER_INVALID` / `RELEASE_REQUIREMENT_UNKNOWN` / `RELEASE_REQUIREMENT_DUPLICATE` 报告；Git 不可用与未获取远端只降级为待确认，不让整页审计失败。
 
+### 需求写作与版本关联（2026-11-27）
+
+写需求表单支持「不关联版本 / 加入现有 draft 或 active 版本 / 内联新建版本」。选择版本时，表单把 `releaseId` 交给需求 Agent；`dsh_dev_create_requirement_draft` 增加可选 `releaseId`，先预校验版本存在且状态可写，再保存需求 Draft，最后在项目写锁内把 `requirement_id` 追加到版本集合并递增 revision；返回 `releaseJoined=false` 时必须显示未关联，Agent 不得声称已加入。版本状态仍只由人推进。
+
+一条需求只能属于一个版本：保存需求、保存版本计划与加入版本三处都做单版本校验，跨版本冲突返回 `RELEASE_REQUIREMENT_ALREADY_ASSIGNED`；历史多版本数据只读标记冲突，不自动改写。需求页从版本计划投影反查所属版本，显示 `版本 · X`、`未关联版本` 或 `版本冲突`。
+
 ## 产品文档规范与 Agent 写作闭环（2026-11-01）
 
 用户原话：「产品文档也需要一个规范，就是你这个产品文档到底长什么样子？不同的项目它可以有一个通用的模板……现在刚发现我让 Agent 去写产品文档的时候，写的是随心所欲的，没有一个规范的模板。」改动前的实际情况是：产品文档没有独立载体，个别模块 README 顶部有「模块定位 / 目标用户 / 成功指标」这类片段（`workspace/docs/功能模块/项目管理/README.md`），其余模块只有需求索引，同一个概念在仓库里有两种形态，Agent 每次随手挑一种写。本节定义唯一载体、固定骨架、机器可检的门，以及「需求进基线后把产品文档刷到最新」的闭环。

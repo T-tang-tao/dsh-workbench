@@ -74,6 +74,21 @@ def release_ledger(release_id: str, requirements: list[dict], *, status: str = "
     }
 
 
+def release_ledger_many(*rows: dict) -> dict:
+    return {"schema_version": 1, "releases": list(rows)}
+
+
+def release_row(release_id: str, requirements: list[dict], *, status: str = "draft") -> dict:
+    return {
+        "release_id": release_id,
+        "name": release_id,
+        "status": status,
+        "target_branch": "dev",
+        "baseline_branch": "master",
+        "requirements": requirements,
+    }
+
+
 def git(project: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(project), *args], check=True, capture_output=True, text=True)
 
@@ -305,3 +320,77 @@ def test_ledger_revision_is_projected(release_project):
     ledger["revision"] = 3
     write_yaml(project / "docs/功能模块/releases.yaml", ledger)
     assert call_releases(workspace)["revision"] == 3
+
+
+def test_join_release_requirement_appends_and_bumps_revision(release_project):
+    workspace, project = release_project
+    write_yaml(project / "docs/功能模块/releases.yaml", release_ledger("DEMO-REL-001", []))
+    view = call_operation(workspace, "join-release-requirement", {
+        "releaseId": "DEMO-REL-001",
+        "requirementId": "DEMO-REL-002",
+    })
+    assert view["ok"] is True
+    assert view["releaseJoined"] is True
+    assert view["revision"] == 1
+    written = yaml.safe_load((project / "docs/功能模块/releases.yaml").read_text(encoding="utf-8"))
+    assert written["releases"][0]["requirements"] == [{"requirement_id": "DEMO-REL-002"}]
+    assert written["changes"][-1]["action"] == "requirement_added"
+    assert written["changes"][-1]["requirement_id"] == "DEMO-REL-002"
+
+
+def test_join_release_requirement_is_idempotent(release_project):
+    workspace, project = release_project
+    write_yaml(project / "docs/功能模块/releases.yaml", release_ledger("DEMO-REL-001", []))
+    payload = {"releaseId": "DEMO-REL-001", "requirementId": "DEMO-REL-002"}
+    first = call_operation(workspace, "join-release-requirement", payload)
+    second = call_operation(workspace, "join-release-requirement", payload)
+    assert first["revision"] == second["revision"] == 1
+    assert second["replayed"] is True
+
+
+def test_join_release_requirement_rejects_unknown_release(release_project):
+    workspace, project = release_project
+    write_yaml(project / "docs/功能模块/releases.yaml", release_ledger("DEMO-REL-001", []))
+    view = call_operation(workspace, "join-release-requirement", {
+        "releaseId": "DEMO-GHOST-001",
+        "requirementId": "DEMO-REL-002",
+    })
+    assert view["error"]["code"] == "RELEASE_NOT_FOUND"
+
+
+def test_join_release_requirement_rejects_archived_release(release_project):
+    workspace, project = release_project
+    write_yaml(project / "docs/功能模块/releases.yaml", release_ledger(
+        "DEMO-REL-001", [], status="archived",
+    ))
+    view = call_operation(workspace, "join-release-requirement", {
+        "releaseId": "DEMO-REL-001",
+        "requirementId": "DEMO-REL-002",
+    })
+    assert view["error"]["code"] == "RELEASE_STATUS_LOCKED"
+
+
+def test_join_release_requirement_rejects_other_release_owner(release_project):
+    workspace, project = release_project
+    write_yaml(project / "docs/功能模块/releases.yaml", release_ledger_many(
+        release_row("DEMO-REL-001", [{"requirement_id": "DEMO-REL-002"}]),
+        release_row("DEMO-REL-002", []),
+    ))
+    view = call_operation(workspace, "join-release-requirement", {
+        "releaseId": "DEMO-REL-002",
+        "requirementId": "DEMO-REL-002",
+    })
+    assert view["error"]["code"] == "RELEASE_REQUIREMENT_ALREADY_ASSIGNED"
+    assert view["error"]["detail"]["releaseId"] == "DEMO-REL-001"
+
+
+def test_save_release_plan_rejects_cross_release_requirement(release_project):
+    workspace, project = release_project
+    write_yaml(project / "docs/功能模块/releases.yaml", release_ledger_many(
+        release_row("DEMO-REL-001", [{"requirement_id": "DEMO-REL-001"}]),
+    ))
+    view = call_operation(workspace, "save-release-plan", plan_payload(
+        releaseId="DEMO-REL-002",
+        requirements=[{"requirementId": "DEMO-REL-001"}],
+    ))
+    assert view["error"]["code"] == "RELEASE_REQUIREMENT_ALREADY_ASSIGNED"

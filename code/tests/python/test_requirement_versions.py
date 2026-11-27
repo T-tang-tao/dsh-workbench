@@ -1034,3 +1034,50 @@ def test_activation_event_referencing_unknown_approval_fails_closed(project):
     with pytest.raises(WriteError) as caught:
         versions.get_version(project, created["requirementId"], created["requirementVersionId"])
     assert caught.value.code == "EVENT_LOG_INVALID"
+
+
+def write_release_ledger(project: Path, *, status: str = "draft") -> None:
+    write_yaml(project / "docs/功能模块/releases.yaml", {
+        "schema_version": 1,
+        "releases": [{
+            "release_id": "DEMO-REL-001",
+            "name": "版本一",
+            "status": status,
+            "target_branch": "dev",
+            "baseline_branch": "master",
+            "requirements": [],
+        }],
+    })
+
+
+def test_create_draft_with_release_id_joins_release(project):
+    write_release_ledger(project)
+    result = cli_call(project, {
+        "action": "create-draft",
+        "request": create_payload(
+            title="版本需求",
+            idempotencyKey="create-rel-1",
+            releaseId="DEMO-REL-001",
+        ),
+    })
+    assert result["ok"] is True
+    assert result["releaseJoined"] is True
+    assert result["releaseId"] == "DEMO-REL-001"
+    ledger = yaml.safe_load((project / "docs/功能模块/releases.yaml").read_text(encoding="utf-8"))
+    assert ledger["releases"][0]["requirements"] == [{"requirement_id": result["requirementId"]}]
+    assert ledger["revision"] == 1
+
+
+def test_create_draft_with_locked_release_does_not_save_requirement(project):
+    write_release_ledger(project, status="archived")
+    before = (project / "docs/requirements.yaml").read_text(encoding="utf-8")
+    result = cli_call(project, {
+        "action": "create-draft",
+        "request": create_payload(
+            title="不能落盘的需求",
+            idempotencyKey="create-rel-2",
+            releaseId="DEMO-REL-001",
+        ),
+    })
+    assert result["error"]["code"] == "RELEASE_STATUS_LOCKED"
+    assert (project / "docs/requirements.yaml").read_text(encoding="utf-8") == before

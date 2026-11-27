@@ -590,6 +590,7 @@ WRITE_ENTRY_PAYLOADS = {
     },
     "validate-entity": {"entity": "feedback", "entityId": "FB-20260101-001"},
     "write-preview": {"entity": "feedback", "entityId": "FB-20260101-001", "changes": {"status": "closed"}},
+    "join-release-requirement": {"releaseId": "DEMO-REL-001", "requirementId": "DEMO-AUTH-002"},
 }
 
 
@@ -611,6 +612,12 @@ def test_registered_write_entries_keep_header_comment_block(project, operation):
         assert written.returncode == 0, written.stderr
     else:
         payload = WRITE_ENTRY_PAYLOADS[operation]
+        if operation == "join-release-requirement":
+            (project / "docs/功能模块").mkdir(parents=True, exist_ok=True)
+            (project / "docs/功能模块/releases.yaml").write_text(
+                "schema_version: 1\nreleases:\n  - release_id: DEMO-REL-001\n    name: 版本一\n    status: draft\n    target_branch: dev\n    baseline_branch: master\n    requirements: []\n",
+                encoding="utf-8",
+            )
         process = cli(project, operation, payload)
         assert process.returncode == 0, process.stderr
         assert process.stdout.strip(), process.stderr

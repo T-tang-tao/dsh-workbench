@@ -4,9 +4,11 @@ import type { RequirementRow } from '../../shared/api.js'
 import type { ReleaseDraft } from '../release-editor.js'
 import { dialogKeys, useDialogFocus } from '../ui.js'
 
-export function ReleaseEditor({ draft, requirements, errors, saving, editing, onChange, onSave, onCancel }: {
+export function ReleaseEditor({ draft, requirements, owners, errors, saving, editing, onChange, onSave, onCancel }: {
   draft: ReleaseDraft
   requirements: readonly RequirementRow[]
+  /** 需求 → 其他版本名；用于单版本归属提示，当前版本的需求不在此表。 */
+  owners: ReadonlyMap<string, string>
   errors: readonly string[]
   saving: boolean
   /** 编辑已有版本时 release_id 只读，避免改 ID 变成覆盖另一个版本。 */
@@ -62,10 +64,14 @@ export function ReleaseEditor({ draft, requirements, errors, saving, editing, on
           </div>
           <div className="twb-release-requirements">
             <div className="twb-release-requirements-grid">
-              {visible.map(row => <label key={row.id} className="twb-check">
-                <input type="checkbox" checked={selected.has(row.id)} onChange={() => toggle(row.id)} />
-                <span><strong>{row.id}</strong>{row.title}{row.module ? <small>{row.module}</small> : null}</span>
-              </label>)}
+              {visible.map(row => {
+                const owner = owners.get(row.id)
+                const checked = selected.has(row.id)
+                return <label key={row.id} className={`twb-check${owner && !checked ? ' twb-check-owned' : ''}`}>
+                  <input type="checkbox" checked={checked} disabled={Boolean(owner) && !checked} onChange={() => toggle(row.id)} />
+                  <span><strong>{row.id}</strong>{row.title}{row.module ? <small>{row.module}</small> : null}{owner ? <small className="twb-tone-amber">已被版本 {owner} 使用</small> : null}</span>
+                </label>
+              })}
             </div>
             {!visible.length ? <p className="twb-muted">{requirements.length ? '没有匹配的需求。' : '当前项目还没有需求；先到「需求」页录入。'}</p> : null}
           </div>

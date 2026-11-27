@@ -300,6 +300,83 @@ def _release_requirements(payload: Mapping[str, Any], requirement_index: Mapping
     return rows
 
 
+def precheck_release_target(context, release_id: str) -> None:
+    release_id = _text(release_id)
+    if not release_id:
+        return
+    path = release_ledger_path(context)
+    data = load_data(path, {}) if path.is_file() else {}
+    rows = data.get("releases") if isinstance(data, Mapping) and isinstance(data.get("releases"), list) else []
+    row = next((item for item in rows if isinstance(item, Mapping) and _text(item.get("release_id")) == release_id), None)
+    if row is None:
+        raise WriteError("RELEASE_NOT_FOUND", f"版本不存在：{release_id}", {"releaseId": release_id})
+    status = _text(row.get("status")) or "draft"
+    if status not in {"draft", "active"}:
+        raise WriteError(
+            "RELEASE_STATUS_LOCKED",
+            f"版本 {release_id} 当前为 {status}，不能加入需求",
+            {"releaseId": release_id, "status": status},
+        )
+
+
+def add_requirement_to_release(context, *, release_id: str, requirement_id: str, actor: str = "agent:dsh") -> dict[str, Any]:
+    release_id = _text(release_id)
+    requirement_id = _text(requirement_id)
+    if not release_id:
+        raise WriteError("VALIDATION", "缺少 releaseId", {"field": "releaseId"})
+    if requirement_id not in _requirement_index(Path(context.project_dir)):
+        raise WriteError("RELEASE_REQUIREMENT_UNKNOWN", f"{requirement_id} 不在需求台账", {"requirementId": requirement_id})
+    path = release_ledger_path(context)
+    project = Path(context.project_dir)
+    with write_lock(project):
+        before = path.read_text(encoding="utf-8") if path.is_file() else None
+        data = load_data(path, {}) if path.is_file() else {}
+        data = dict(data) if isinstance(data, Mapping) else {}
+        current = _ledger_revision(data)
+        rows = data.get("releases") if isinstance(data.get("releases"), list) else []
+        target = next((item for item in rows if isinstance(item, Mapping) and _text(item.get("release_id")) == release_id), None)
+        if target is None:
+            raise WriteError("RELEASE_NOT_FOUND", f"版本不存在：{release_id}", {"releaseId": release_id})
+        status = _text(target.get("status")) or "draft"
+        if status not in {"draft", "active"}:
+            raise WriteError("RELEASE_STATUS_LOCKED", f"版本 {release_id} 当前为 {status}，不能加入需求", {"releaseId": release_id, "status": status})
+        requirements = target.get("requirements") if isinstance(target.get("requirements"), list) else []
+        if any(isinstance(item, Mapping) and _text(item.get("requirement_id")) == requirement_id for item in requirements):
+            return {**release_view(context), "ok": True, "releaseJoined": True, "replayed": True}
+        for item in rows:
+            if not isinstance(item, Mapping) or _text(item.get("release_id")) == release_id:
+                continue
+            for entry in item.get("requirements") if isinstance(item.get("requirements"), list) else []:
+                if isinstance(entry, Mapping) and _text(entry.get("requirement_id")) == requirement_id:
+                    raise WriteError(
+                        "RELEASE_REQUIREMENT_ALREADY_ASSIGNED",
+                        f"{requirement_id} 已属于版本 {_text(item.get('release_id'))}",
+                        {"requirementId": requirement_id, "releaseId": _text(item.get("release_id"))},
+                    )
+        updated = dict(target)
+        updated["requirements"] = [*requirements, {"requirement_id": requirement_id}]
+        data["releases"] = [updated if item is target else item for item in rows]
+        changes = data.get("changes") if isinstance(data.get("changes"), list) else []
+        changes.append({
+            "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "release_id": release_id,
+            "action": "requirement_added",
+            "requirement_id": requirement_id,
+            "actor": actor,
+        })
+        data["changes"] = changes
+        data["revision"] = current + 1
+        text = dump_ledger_text(data, before)
+        atomic_write_text(path, text)
+        if load_data(path, None) != data:
+            if before is None:
+                path.unlink(missing_ok=True)
+            else:
+                atomic_write_text(path, before)
+            raise WriteError("VALIDATION", "写入后回读校验失败，已恢复", {"path": str(path)})
+    return {**release_view(context), "ok": True, "releaseJoined": True, "replayed": False}
+
+
 def save_release_plan(context, payload: Mapping[str, Any], *, actor: str = "agent:dsh") -> dict[str, Any]:
     path = release_ledger_path(context)
     project = Path(context.project_dir)
@@ -341,6 +418,26 @@ def save_release_plan(context, payload: Mapping[str, Any], *, actor: str = "agen
         test_asset_branch = _text(payload.get("testAssetBranch"))
         if test_asset_branch:
             row["test_asset_branch"] = test_asset_branch
+        owners: dict[str, str] = {}
+        for item in declared:
+            if not isinstance(item, Mapping):
+                continue
+            other_id = _text(item.get("release_id"))
+            if not other_id or other_id == release_id:
+                continue
+            for entry in item.get("requirements") if isinstance(item.get("requirements"), list) else []:
+                if isinstance(entry, Mapping):
+                    other_requirement = _text(entry.get("requirement_id"))
+                    if other_requirement:
+                        owners.setdefault(other_requirement, other_id)
+        for entry in row["requirements"]:
+            owner = owners.get(entry["requirement_id"])
+            if owner:
+                raise WriteError(
+                    "RELEASE_REQUIREMENT_ALREADY_ASSIGNED",
+                    f"{entry['requirement_id']} 已属于版本 {owner}",
+                    {"requirementId": entry["requirement_id"], "releaseId": owner},
+                )
         rows = [item for item in declared if not (isinstance(item, Mapping) and _text(item.get("release_id")) == release_id)]
         rows.append(row)
         data["schema_version"] = data.get("schema_version", 1)
