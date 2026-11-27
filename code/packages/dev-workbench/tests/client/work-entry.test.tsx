@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ModuleProps } from '../../src/client/ui.js'
 import { openWorkDetail } from '../../src/client/modules/Home.js'
 import { WorkEntry } from '../../src/client/modules/WorkEntry.js'
+import { openProjectArtifact } from '../../src/client/modules/ProjectWork.js'
 
 function props(projectId = ''): ModuleProps {
   const store = {
@@ -64,5 +65,55 @@ describe('Home 工作详情导航', () => {
     expect(store.setViewFilter).toHaveBeenCalledWith('work-center', { query: 'work-42' })
     expect(navigate).toHaveBeenCalledWith('work-center')
     expect(store.setViewFilter.mock.invocationCallOrder[0]).toBeLessThan(navigate.mock.invocationCallOrder[0])
+  })
+})
+
+
+describe('ProjectWork 成果导航', () => {
+  it('切换到 Ticket 所属项目后再打开对应专业资产', async () => {
+    const store = {
+      selectProject: vi.fn(async () => undefined),
+      getSnapshot: vi.fn(() => ({
+        filters: { projectId: 'project-b' },
+        project: { project: { id: 'project-b' } },
+      })),
+      setViewFilter: vi.fn(),
+    }
+    const navigate = vi.fn()
+    const opened = await openProjectArtifact(
+      store as unknown as Pick<ModuleProps['store'], 'selectProject' | 'getSnapshot' | 'setViewFilter'>,
+      navigate,
+      'project-b',
+      'requirements',
+      'REQ-B-1',
+    )
+    expect(opened).toBe(true)
+    expect(store.selectProject).toHaveBeenCalledWith('project-b')
+    expect(store.setViewFilter).toHaveBeenCalledWith('requirements', { query: 'REQ-B-1' })
+    expect(navigate).toHaveBeenCalledWith('requirements')
+    expect(store.selectProject.mock.invocationCallOrder[0]).toBeLessThan(store.setViewFilter.mock.invocationCallOrder[0])
+    expect(store.setViewFilter.mock.invocationCallOrder[0]).toBeLessThan(navigate.mock.invocationCallOrder[0])
+  })
+
+  it('项目切换未成功时不跳转到错误项目的专业页面', async () => {
+    const store = {
+      selectProject: vi.fn(async () => undefined),
+      getSnapshot: vi.fn(() => ({
+        filters: { projectId: 'project-a' },
+        project: { project: { id: 'project-a' } },
+      })),
+      setViewFilter: vi.fn(),
+    }
+    const navigate = vi.fn()
+    const opened = await openProjectArtifact(
+      store as unknown as Pick<ModuleProps['store'], 'selectProject' | 'getSnapshot' | 'setViewFilter'>,
+      navigate,
+      'project-b',
+      'requirements',
+      'REQ-B-1',
+    )
+    expect(opened).toBe(false)
+    expect(store.setViewFilter).not.toHaveBeenCalled()
+    expect(navigate).not.toHaveBeenCalled()
   })
 })
