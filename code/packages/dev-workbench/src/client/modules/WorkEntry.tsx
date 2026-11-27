@@ -1,17 +1,24 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { Home } from './Home.js'
 import { ProjectWork } from './ProjectWork.js'
 import type { ModuleProps } from '../ui.js'
 
 /**
- * 工作入口：把原「我的工作 · 首页」与原「概览 · 工作入口」融合成一个页面。
- * 首页部分始终可用；项目任务单与 Agent 入口只在已选择项目时出现。
+ * 工作入口只保留一个正式 Work 创建器。
+ * 项目为可选上下文；选中项目后，下方辅助区读取该项目的 Ticket 与执行记录。
  */
 export function WorkEntry(props: ModuleProps) {
+  const [projectId, setProjectId] = useState(props.state.filters.projectId || '')
+
+  // 外部页面切换当前项目时，同步工作入口与项目辅助区；本页选择则由两块区域共享。
+  useEffect(() => {
+    setProjectId(props.state.filters.projectId || '')
+  }, [props.state.filters.projectId])
+
   return <>
-    <Home {...props} />
-    {props.state.filters.projectId
-      ? <ProjectWork {...props} />
-      : <section className="twb-card"><p className="twb-muted">工作入口按项目组织：先在项目总览选择一个项目，再回到这里发起 Agent 任务。</p><button className="twb-link" onClick={() => props.navigate('projects')}>去项目总览</button></section>}
+    <Home {...props} projectId={projectId} onProjectChange={setProjectId} />
+    {projectId
+      ? <ProjectWork {...props} projectId={projectId} />
+      : <section className="twb-card"><p className="twb-muted">项目是可选上下文。关联项目后，这里会显示该项目的 SuperAgent 任务单和执行记录；未关联项目也可以直接创建 Work。</p></section>}
   </>
 }
