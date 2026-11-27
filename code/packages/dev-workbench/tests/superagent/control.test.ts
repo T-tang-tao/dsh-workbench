@@ -85,6 +85,9 @@ describe('Agent 控制 Ticket 状态', () => {
       cancel: async (sessionId: string) => { cancelCalls.push(sessionId) },
     } as unknown as Runtime
     const project = { id: 'demo', name: 'Demo', projectRoot: root }
+    const policy = new PolicyEngine(store, { ...DEFAULT_CONFIG })
+    // 控制入口会实时复核授权：这里注册一个 demo 项目级主控会话，测试用的 agent 会话才有资格操作。
+    policy.register({ sessionId: 'session-orch-1', ticketId: '', assignmentId: '', agentId: 'orch', role: 'orchestrator', preset: 'workbench-orchestrator', projectIds: ['demo'] })
     const workbench = {
       available: () => true,
       projects: async () => [project],
@@ -97,7 +100,7 @@ describe('Agent 控制 Ticket 状态', () => {
       config: { ...DEFAULT_CONFIG, artifactsSubdir: '.dev-workbench/superagent' },
       runtime,
       workbench,
-      policy: new PolicyEngine(store, { ...DEFAULT_CONFIG }),
+      policy,
     })
   })
 
