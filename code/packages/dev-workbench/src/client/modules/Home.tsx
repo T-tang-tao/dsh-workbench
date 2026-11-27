@@ -44,7 +44,7 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
   const [pendingHandoffWorkId, setPendingHandoffWorkId] = useState('')
   const [handoffBusy, setHandoffBusy] = useState(false)
   // 创建请求失败时保留同一个 key；目标或项目变化后再生成新的请求身份。
-  const createRequest = useRef<{ signature: string; idempotencyKey: string }>()
+  const createRequest = useRef<{ signature: string; idempotencyKey: string } | undefined>(undefined)
   const load = async (): Promise<void> => {
     try {
       setError('')
