@@ -2,7 +2,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { ModuleProps } from '../../src/client/ui.js'
-import { Home, openWorkDetail } from '../../src/client/modules/Home.js'
+import { openWorkDetail } from '../../src/client/modules/Home.js'
 import { WorkEntry } from '../../src/client/modules/WorkEntry.js'
 
 function props(projectId = ''): ModuleProps {
