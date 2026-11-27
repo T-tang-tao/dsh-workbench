@@ -10,6 +10,7 @@ import { WorkArtifactSection } from './WorkArtifactSection.js'
 import { WorkUiDesignSection } from './WorkUiDesignSection.js'
 import { Badge, Card, Empty, Hint, Loading, formatTime, statusName, type Tone } from './ui.js'
 import { ticketStageLabel, ticketStatusLabel, ticketWaitingLabel } from '../shared/task-labels.js'
+import { WorkCreateRequestIdentity, submitWorkCenterCreate } from './work-create.js'
 
 const statusLabels: Record<WorkStatus, string> = {
   draft: '草稿',
@@ -84,10 +85,6 @@ const originLabels: Record<string, string> = {
 
 interface ProjectLabel { id: string; name?: string }
 
-function idempotencyKey(): string {
-  const random = globalThis.crypto?.randomUUID?.()
-  return `work-center:${random || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
-}
 function searchableText(work: Work): string {
   return [work.title, work.goal, work.description, work.workId, work.owner || '', ...work.labels, ...work.projectLinks.map(link => link.projectId)].join(' ').toLocaleLowerCase()
 }
@@ -154,6 +151,8 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
   const listRequest = useRef(0)
   const detailRequest = useRef(0)
   const loadedRef = useRef(false)
+  const createRequest = useRef<WorkCreateRequestIdentity | null>(null)
+  if (!createRequest.current) createRequest.current = new WorkCreateRequestIdentity()
   const selected = selectedId || ''
 
   const loadWorks = useCallback(async (silent = false) => {
@@ -228,20 +227,24 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
     setCreating(true)
     setCreateError('')
     try {
-      const result = await value(api.createWork({
-        idempotencyKey: idempotencyKey(),
+      const payload = {
         title: createTitle.trim(),
         goal: createGoal.trim(),
         ...(createDescription.trim() ? { description: createDescription.trim() } : {}),
         priority: createPriority,
-      }))
+      }
+      const result = await submitWorkCenterCreate(api, createRequest.current!, payload)
+      // Only a confirmed success starts a new creation intent. A failed/unknown response
+      // keeps the in-memory request identity so the user can safely retry unchanged input.
+      createRequest.current?.reset()
       setCreateOpen(false)
       resetCreate()
       setNotice(result.replayed ? '已恢复此前提交的创建请求。' : '工作任务已创建。')
       setSelectedId(result.work.workId)
       void loadWorks(true)
     } catch (error) {
-      setCreateError(errorText(error))
+      const detail = errorText(error)
+      setCreateError(`${detail}\n服务端可能已保存，但客户端未收到成功确认。保持内容不变后重试会复用同一请求 ID；修改内容会生成新的请求 ID。`)
     } finally {
       setCreating(false)
     }
@@ -339,7 +342,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
         <label className="twb-work-form-field"><span>目标描述 <i>必填</i></span><textarea required maxLength={5000} rows={5} value={createGoal} disabled={creating} placeholder="描述预期结果、边界和完成标准。" onChange={event => setCreateGoal(event.target.value)} /></label>
         <label className="twb-work-form-field"><span>补充说明</span><textarea maxLength={10000} rows={3} value={createDescription} disabled={creating} placeholder="可选：背景、限制或相关信息。" onChange={event => setCreateDescription(event.target.value)} /></label>
         <label className="twb-work-form-field"><span>优先级</span><select value={createPriority} disabled={creating} onChange={event => setCreatePriority(event.target.value as WorkPriority)}>{priorityOptions.map(priority => <option key={priority} value={priority}>{priorityLabels[priority]}</option>)}</select></label>
-        {createError && <div className="twb-alert" role="alert"><strong>创建失败</strong><span>{createError}</span></div>}
+        {createError && <div className="twb-alert" role="alert"><strong>创建结果未确认</strong><span>{createError}</span></div>}
         <footer><button type="button" disabled={creating} onClick={() => setCreateOpen(false)}>取消</button><button type="submit" className="twb-primary" disabled={creating || !createTitle.trim() || !createGoal.trim()}>{creating ? '正在创建…' : '创建工作任务'}</button></footer>
       </form>
     </div>}

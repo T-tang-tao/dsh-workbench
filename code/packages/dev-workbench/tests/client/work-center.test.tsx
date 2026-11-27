@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { Work } from '../../src/shared/api.js'
 import { WorkRow } from '../../src/client/WorkCenter.js'
+import { WorkCreateRequestIdentity, submitWorkCenterCreate } from '../../src/client/work-create.js'
+import type { WorkbenchRemote } from '../../src/client/api.js'
 
 const work = (patch: Partial<Work> = {}): Work => ({
   workId: '00000000-0000-4000-8000-000000000001',
@@ -73,4 +75,84 @@ describe('WorkRow', () => {
     expect(html).toContain('恢复')
     expect(html).not.toContain('>归档<')
   })
+
+describe('WorkCenter create submission idempotency', () => {
+  const payload = {
+    title: '订单服务重构',
+    goal: '完成订单服务重构并验证兼容性',
+    description: '保持对旧接口的兼容',
+    priority: 'high' as const,
+  }
+
+  it('reuses the same request key when the server committed but the first response was lost', async () => {
+    const identity = new WorkCreateRequestIdentity(() => 'stable-request-key')
+    const calls: Parameters<WorkbenchRemote['createWork']>[0][] = []
+    const records = new Map<string, Work>()
+    let loseFirstResponse = true
+    const createWork = vi.fn(async (request: Parameters<WorkbenchRemote['createWork']>[0]) => {
+      calls.push(request)
+      let record = records.get(request.idempotencyKey)
+      const replayed = Boolean(record)
+      if (!record) {
+        record = work({ title: request.title, goal: request.goal, description: request.description ?? '' })
+        records.set(request.idempotencyKey, record)
+      }
+      // Simulate: durable server write succeeded, but the transport failed before the client got the reply.
+      if (loseFirstResponse) {
+        loseFirstResponse = false
+        throw new Error('Network request timed out after server commit')
+      }
+      return { ok: true as const, value: { work: record, replayed } }
+    })
+    const api = { createWork } as unknown as Pick<WorkbenchRemote, 'createWork'>
+
+    await expect(submitWorkCenterCreate(api, identity, payload)).rejects.toThrow('Network request timed out')
+    const replay = await submitWorkCenterCreate(api, identity, payload)
+
+    expect(replay.replayed).toBe(true)
+    expect(calls).toHaveLength(2)
+    expect(calls[0].idempotencyKey).toBe(calls[1].idempotencyKey)
+    expect(records.size).toBe(1)
+  })
+
+  it('creates a new request identity when the payload changes and clears it after success', async () => {
+    let sequence = 0
+    const identity = new WorkCreateRequestIdentity(() => `work-center-test-${++sequence}`)
+    const calls: Parameters<WorkbenchRemote['createWork']>[0][] = []
+    const createWork = vi.fn(async (request: Parameters<WorkbenchRemote['createWork']>[0]) => {
+      calls.push(request)
+      return {
+        ok: true as const,
+        value: { work: work({ title: request.title, goal: request.goal }), replayed: false },
+      }
+    })
+    const api = { createWork } as unknown as Pick<WorkbenchRemote, 'createWork'>
+
+    await submitWorkCenterCreate(api, identity, payload)
+    await submitWorkCenterCreate(api, identity, { ...payload, goal: '改为重构并迁移全部调用方' })
+    expect(calls[0].idempotencyKey).not.toBe(calls[1].idempotencyKey)
+
+    identity.reset()
+    await submitWorkCenterCreate(api, identity, payload)
+    expect(calls[2].idempotencyKey).not.toBe(calls[0].idempotencyKey)
+  })
+
+  it('normalizes whitespace and omitted optional description before matching retry intent', async () => {
+    let sequence = 0
+    const identity = new WorkCreateRequestIdentity(() => `normalized-${++sequence}`)
+    const api = {
+      createWork: vi.fn(async (request: Parameters<WorkbenchRemote['createWork']>[0]) => ({
+        ok: true as const,
+        value: { work: work({ title: request.title, goal: request.goal }), replayed: false },
+      })),
+    } as unknown as Pick<WorkbenchRemote, 'createWork'>
+
+    await submitWorkCenterCreate(api, identity, { ...payload, title: '  订单服务重构  ', description: '   ' })
+    await submitWorkCenterCreate(api, identity, { ...payload, title: '订单服务重构', description: undefined })
+    expect(api.createWork).toHaveBeenCalledTimes(2)
+    const requests = (api.createWork as unknown as ReturnType<typeof vi.fn>).mock.calls.map((call: unknown[]) => call[0] as { idempotencyKey: string })
+    expect(requests[0].idempotencyKey).toBe(requests[1].idempotencyKey)
+  })
+})
+
 })
