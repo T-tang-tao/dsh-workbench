@@ -112,6 +112,9 @@ function goalText(work: Work): string {
 
 export function WorkCenter({ api, services, projects = [], initialWorkId, onInitialWorkOpened }: { api: WorkbenchRemote; services?: AgentServices; projects?: readonly ProjectLabel[]; initialWorkId?: string; onInitialWorkOpened?: () => void }) {
   const [works, setWorks] = useState<Work[]>([])
+  const [totalWorks, setTotalWorks] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -151,19 +154,34 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
   const createIntent = useRef<WorkCreateIntent | null>(null)
   if (!createIntent.current) createIntent.current = new WorkCreateIntent()
   const listRequest = useRef(0)
+  const cursorRef = useRef('')
   const detailRequest = useRef(0)
   const loadedRef = useRef(false)
   const selected = selectedId || ''
 
-  const loadWorks = useCallback(async (silent = false) => {
+  // 搜索、状态与优先级全部交给服务端：列表超过一页时，旧记录也能被搜到。
+  const loadWorks = useCallback(async (silent = false, append = false) => {
     const request = ++listRequest.current
-    if (silent && loadedRef.current) setRefreshing(true)
+    if (append) setLoadingMore(true)
+    else if (silent && loadedRef.current) setRefreshing(true)
     else setLoading(true)
-    setListError('')
+    if (!append) setListError('')
     try {
-      const result = await value(api.listWorks({ limit: 100, ...(showArchived ? { includeArchived: true } : {}) }))
+      const page = await value(api.listWorkPage({
+        limit: 100,
+        ...(showArchived ? { includeArchived: true } : {}),
+        ...(statusFilter ? { status: statusFilter } : {}),
+        ...(priorityFilter ? { priority: priorityFilter } : {}),
+        ...(query.trim() ? { query: query.trim() } : {}),
+        ...(append && cursorRef.current ? { cursor: cursorRef.current } : {}),
+      }))
       if (request !== listRequest.current) return
-      setWorks(result)
+      setWorks(current => append
+        ? [...current, ...page.items.filter(item => !current.some(existing => existing.workId === item.workId))]
+        : page.items)
+      cursorRef.current = page.nextCursor ?? ''
+      setHasMore(page.hasMore)
+      setTotalWorks(page.total)
       loadedRef.current = true
       setLoaded(true)
     } catch (error) {
@@ -172,13 +190,15 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
       if (request === listRequest.current) {
         setLoading(false)
         setRefreshing(false)
+        setLoadingMore(false)
       }
     }
-  }, [api, showArchived])
+  }, [api, showArchived, statusFilter, priorityFilter, query])
 
   useEffect(() => {
-    void loadWorks()
-    return () => { listRequest.current++ }
+    // 输入筛选时延迟 250ms 再请求，避免每个按键都打一次服务端。
+    const timer = setTimeout(() => { void loadWorks() }, 250)
+    return () => { clearTimeout(timer); listRequest.current++ }
   }, [loadWorks])
 
   useEffect(() => {
@@ -213,7 +233,9 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
   const hasFilters = !!(query.trim() || statusFilter || priorityFilter || showArchived)
   const activeWorks = works.filter(work => work.status === 'in_progress' || work.status === 'waiting_human').length
   const draftWorks = works.filter(work => work.status === 'draft').length
-  const describeWorks = works.length ? `共 ${works.length} 个工作任务 · 进行中 ${activeWorks} · 草稿 ${draftWorks}${hasFilters ? ` · 匹配 ${visibleWorks.length} 个` : ''}${showArchived ? ' · 含已归档' : ''}` : ''
+  const describeWorks = totalWorks > 0
+    ? `共 ${totalWorks} 个工作任务 · 进行中 ${activeWorks} · 草稿 ${draftWorks}${hasFilters ? ` · 匹配 ${totalWorks} 个` : ''}${showArchived ? ' · 含已归档' : ''}`
+    : ''
 
   const resetCreate = () => {
     setCreateTitle('')
@@ -475,7 +497,10 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
               onDelete={() => requestDelete(work)}
             />)}
           </div>}
-      {loaded && works.length >= 100 && <div className="twb-work-list-footer">仅显示最近 100 个工作任务</div>}
+      {loaded && (hasMore || works.length < totalWorks) && <div className="twb-work-list-footer">
+        <span>已显示 {visibleWorks.length} / {totalWorks} 个工作任务</span>
+        {hasMore && <button disabled={loadingMore} onClick={() => void loadWorks(true, true)}>{loadingMore ? '正在加载…' : '加载更多'}</button>}
+      </div>}
     </Card>
     {dialogs}
   </div>

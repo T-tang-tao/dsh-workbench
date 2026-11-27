@@ -1349,6 +1349,26 @@ export const workListSchema = z.object({
   includeArchived: z.boolean().optional(),
 }).strict()
 
+/** 服务端过滤 + 游标分页：状态/优先级/关键字都在服务端生效，不受已加载条数限制。 */
+export const workPageRequestSchema = z.object({
+  status: workStatusSchema.optional(),
+  priority: workPrioritySchema.optional(),
+  query: z.string().trim().max(200).optional(),
+  cursor: z.string().max(512).optional(),
+  limit: z.number().int().min(1).max(100).optional(),
+  includeArchived: z.boolean().optional(),
+}).strict()
+
+export type WorkPageRequest = z.infer<typeof workPageRequestSchema>
+
+export interface WorkPage {
+  items: Work[]
+  /** 过滤条件下的总条数（不随游标变化）。 */
+  total: number
+  hasMore: boolean
+  nextCursor?: string
+}
+
 export type WorkStatus = z.infer<typeof workStatusSchema>
 export type WorkPriority = z.infer<typeof workPrioritySchema>
 export type WorkOrigin = z.infer<typeof workOriginSchema>
