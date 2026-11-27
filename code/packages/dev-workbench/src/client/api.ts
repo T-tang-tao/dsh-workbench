@@ -1,4 +1,5 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type { WorkListPageRequest, WorkListPageResult } from '../work/model.js'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.js'
 import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, AgentRunStartRequest, TestRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionRequest, Work, WorkArchiveRequest, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkDeleteRequest, WorkDeleteResult, WorkListRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRestoreRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite, EnvironmentHealth } from '../shared/api.js'
@@ -17,6 +18,7 @@ export interface WorkbenchRemote {
   createWork(request: WorkCreateRequest): Promise<RemoteResult<WorkCreateResult>>
   getWork(workId: string): Promise<RemoteResult<Work | null>>
   listWorks(request: WorkListRequest): Promise<RemoteResult<Work[]>>
+  listWorkPage(request: WorkListPageRequest): Promise<RemoteResult<WorkListPageResult>>
   updateWork(request: WorkUpdateRequest): Promise<RemoteResult<Work>>
   transitionWork(request: WorkTransitionRequest): Promise<RemoteResult<Work>>
   archiveWork(request: WorkArchiveRequest): Promise<RemoteResult<Work>>

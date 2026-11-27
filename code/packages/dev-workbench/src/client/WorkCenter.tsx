@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Archive, ArrowLeft, ArrowRight, Clock3, ListTodo, MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, Trash2, X } from 'lucide-react'
 import type { Work, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
 import { workArchiveBlockers, workDeletable, workDeleteBlockers } from '../shared/work-lifecycle.js'
@@ -88,9 +88,6 @@ function idempotencyKey(): string {
   const random = globalThis.crypto?.randomUUID?.()
   return `work-center:${random || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
 }
-function searchableText(work: Work): string {
-  return [work.title, work.goal, work.description, work.workId, work.owner || '', ...work.labels, ...work.projectLinks.map(link => link.projectId)].join(' ').toLocaleLowerCase()
-}
 function WorkStatusBadge({ status }: { status: WorkStatus }) {
   return <Badge tone={statusTones[status]}>{statusLabels[status]}</Badge>
 }
@@ -115,6 +112,10 @@ function goalText(work: Work): string {
 
 export function WorkCenter({ api, services, projects = [], initialWorkId, onInitialWorkOpened }: { api: WorkbenchRemote; services?: AgentServices; projects?: readonly ProjectLabel[]; initialWorkId?: string; onInitialWorkOpened?: () => void }) {
   const [works, setWorks] = useState<Work[]>([])
+  const [listTotal, setListTotal] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
+  const [nextCursor, setNextCursor] = useState<string>()
+  const [loadingMore, setLoadingMore] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -156,31 +157,61 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
   const loadedRef = useRef(false)
   const selected = selectedId || ''
 
-  const loadWorks = useCallback(async (silent = false) => {
+  const loadWorks = useCallback(async (silent = false, cursor?: string, append = false) => {
     const request = ++listRequest.current
-    if (silent && loadedRef.current) setRefreshing(true)
-    else setLoading(true)
+    if (append) setLoadingMore(true)
+    else {
+      setLoadingMore(false)
+      if (silent && loadedRef.current) setRefreshing(true)
+      else setLoading(true)
+    }
     setListError('')
     try {
-      const result = await value(api.listWorks({ limit: 100, ...(showArchived ? { includeArchived: true } : {}) }))
+      const page = await value(api.listWorkPage({
+        limit: 50,
+        ...(query.trim() ? { query: query.trim() } : {}),
+        ...(statusFilter ? { status: statusFilter } : {}),
+        ...(priorityFilter ? { priority: priorityFilter } : {}),
+        ...(showArchived ? { includeArchived: true } : {}),
+        ...(cursor ? { cursor } : {}),
+      }))
       if (request !== listRequest.current) return
-      setWorks(result)
+      if (append) {
+        setWorks(current => {
+          const rows = new Map(current.map(work => [work.workId, work]))
+          for (const work of page.items) rows.set(work.workId, work)
+          return [...rows.values()]
+        })
+      } else setWorks(page.items)
+      setListTotal(page.total)
+      setHasMore(page.hasMore)
+      setNextCursor(page.nextCursor)
       loadedRef.current = true
       setLoaded(true)
     } catch (error) {
       if (request === listRequest.current) setListError(errorText(error))
     } finally {
       if (request === listRequest.current) {
-        setLoading(false)
-        setRefreshing(false)
+        if (append) setLoadingMore(false)
+        else { setLoading(false); setRefreshing(false) }
       }
     }
-  }, [api, showArchived])
+  }, [api, query, statusFilter, priorityFilter, showArchived])
 
   useEffect(() => {
-    void loadWorks()
-    return () => { listRequest.current++ }
-  }, [loadWorks])
+    setWorks([])
+    setListTotal(0)
+    setHasMore(false)
+    setNextCursor(undefined)
+    setListError('')
+    if (loadedRef.current) setRefreshing(true)
+    else setLoading(true)
+    const timer = window.setTimeout(() => { void loadWorks(true) }, query.trim() ? 250 : 0)
+    return () => {
+      window.clearTimeout(timer)
+      listRequest.current++
+    }
+  }, [loadWorks, query])
 
   useEffect(() => {
     if (!selected) {
@@ -203,18 +234,11 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
     return () => { if (request === detailRequest.current) detailRequest.current++ }
   }, [api, selected, detailReload, showArchived])
 
-  const visibleWorks = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase()
-    return works.filter(work =>
-      (!needle || searchableText(work).includes(needle)) &&
-      (!statusFilter || work.status === statusFilter) &&
-      (!priorityFilter || work.priority === priorityFilter),
-    )
-  }, [works, query, statusFilter, priorityFilter])
+  const visibleWorks = works
   const hasFilters = !!(query.trim() || statusFilter || priorityFilter || showArchived)
-  const activeWorks = works.filter(work => work.status === 'in_progress' || work.status === 'waiting_human').length
-  const draftWorks = works.filter(work => work.status === 'draft').length
-  const describeWorks = works.length ? `共 ${works.length} 个工作任务 · 进行中 ${activeWorks} · 草稿 ${draftWorks}${hasFilters ? ` · 匹配 ${visibleWorks.length} 个` : ''}${showArchived ? ' · 含已归档' : ''}` : ''
+  const describeWorks = loaded
+    ? `${hasFilters ? '匹配' : '共'} ${listTotal} 个工作任务 · 已加载 ${works.length} 个${hasMore ? ' · 可继续加载' : ''}${showArchived ? ' · 含已归档' : ''}`
+    : ''
 
   const resetCreate = () => {
     setCreateTitle('')
@@ -473,7 +497,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
               onDelete={() => requestDelete(work)}
             />)}
           </div>}
-      {loaded && works.length >= 100 && <div className="twb-work-list-footer">仅显示最近 100 个工作任务</div>}
+      {listTotal > 0 && <div className="twb-work-list-footer"><span>已加载 {works.length} / {listTotal}</span>{hasMore && <button type="button" disabled={loadingMore || refreshing} onClick={() => { if (nextCursor) void loadWorks(false, nextCursor, true) }}>{loadingMore ? '正在加载…' : '加载更多'}</button>}</div>}
     </Card>
     {dialogs}
   </div>

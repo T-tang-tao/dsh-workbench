@@ -185,6 +185,15 @@ describe('TestWorkbench Work Remote methods', () => {
     expect(taskRun.run).toMatchObject({ status: 'queued', taskId: 'task-host-1' })
     expect(await host.listWorkRuns(stepWork.workId)).toHaveLength(2)
   })
+  it('exposes server-filtered Work cursor pages through the Host Remote boundary', async () => {
+    const host = setupHost()
+    await host.createWork({ idempotencyKey: 'remote-page-work-high-0001', title: 'High priority Work', goal: 'Verify paginated Host listing', priority: 'high' })
+    await host.createWork({ idempotencyKey: 'remote-page-work-normal-0001', title: 'Normal priority Work', goal: 'Verify server-side filtering', priority: 'normal' })
+    const first = await host.listWorkPage({ priority: 'high', limit: 1 })
+    expect(first).toMatchObject({ total: 1, hasMore: false, items: [{ title: 'High priority Work', priority: 'high' }] })
+    expect(first.nextCursor).toBeUndefined()
+  })
+
   it('propagates the caller identity through the Host Project-link boundary', async () => {
     const host = setupHost([], async request => request.actorId === 'user' && request.action === 'link')
     const created = await host.createWork({

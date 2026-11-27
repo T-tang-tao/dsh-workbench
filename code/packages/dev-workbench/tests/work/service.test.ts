@@ -1705,3 +1705,71 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
   })
 
 })
+
+
+describe('WorkService cursor-paginated Work list', () => {
+  async function seedWorks(count: number) {
+    const fixtureState = setup()
+    for (let index = 0; index < count; index++) {
+      const created = await fixtureState.service.create(input({
+        idempotencyKey: `work-page-seed-${String(index).padStart(4, '0')}`,
+        title: index === 0 ? 'Legacy unique search marker' : `Work page item ${index}`,
+        goal: `Paginated work goal ${index}`,
+        priority: index % 3 === 0 ? 'high' : 'normal',
+      }))
+      const record = fixtureState.records.get(created.work.workId)!
+      record.updatedAt = new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString()
+      fixtureState.records.set(record.workId, record)
+    }
+    return fixtureState
+  }
+
+  it('finds old Work outside the first 100 records with a server-side keyword filter', async () => {
+    const { service } = await seedWorks(125)
+    const page = await service.listPage({ query: 'legacy unique search marker', limit: 20 })
+    expect(page.total).toBe(1)
+    expect(page.items).toHaveLength(1)
+    expect(page.items[0].title).toBe('Legacy unique search marker')
+    expect(page.hasMore).toBe(false)
+    expect(page.nextCursor).toBeUndefined()
+  })
+
+  it('walks more than 100 Work records with stable keyset ordering and no duplicate IDs', async () => {
+    const { service } = await seedWorks(125)
+    const collected: Work[] = []
+    let cursor: string | undefined
+    let pageCount = 0
+    do {
+      const page = await service.listPage({ limit: 40, ...(cursor ? { cursor } : {}) })
+      pageCount += 1
+      expect(page.total).toBe(125)
+      expect(page.items.length).toBeGreaterThan(0)
+      collected.push(...page.items)
+      if (page.hasMore) { expect(page.nextCursor).toBeTruthy(); cursor = page.nextCursor }
+      else { expect(page.nextCursor).toBeUndefined(); cursor = undefined }
+    } while (cursor)
+    const ids = collected.map(work => work.workId)
+    expect(pageCount).toBe(4)
+    expect(ids).toHaveLength(125)
+    expect(new Set(ids).size).toBe(125)
+    expect(collected[0].title).toBe('Work page item 124')
+    expect(collected.at(-1)?.title).toBe('Legacy unique search marker')
+  })
+
+  it('applies status and priority filters before calculating total and cursor pages', async () => {
+    const { service } = await seedWorks(120)
+    const page = await service.listPage({ status: 'draft', priority: 'high', limit: 15 })
+    expect(page.total).toBe(40)
+    expect(page.items).toHaveLength(15)
+    expect(page.items.every(work => work.status === 'draft' && work.priority === 'high')).toBe(true)
+    expect(page.hasMore).toBe(true)
+    expect(page.nextCursor).toBeTruthy()
+  })
+
+  it('rejects a malformed cursor and requires pagination to restart', async () => {
+    const { service } = await seedWorks(2)
+    await expect(service.listPage({ cursor: 'not-a-valid-cursor!!!' })).rejects.toMatchObject({
+      code: 'WORK_LIST_CURSOR_INVALID',
+    })
+  })
+})

@@ -1,12 +1,13 @@
+import { Buffer } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
-import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, artifactCreateSchema, artifactSchema, artifactVersionAppendSchema, artifactVersionSchema, artifactSubmitSchema, artifactDecisionStartReviewSchema, artifactDecisionResolveSchema, artifactPromotionPrepareSchema, artifactPromotionCompleteSchema, artifactDecisionSchema, artifactPromotionSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workArchiveSchema, workCompletionGateSchema, workCreateSchema, workDeleteSchema, workListSchema, workProjectLinkAuditEventSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workRestoreSchema, workSchema, workTransitionSchema, workUpdateSchema, workMainControlBindSchema, workMainControlSchema } from './model.ts'
+import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, artifactCreateSchema, artifactSchema, artifactVersionAppendSchema, artifactVersionSchema, artifactSubmitSchema, artifactDecisionStartReviewSchema, artifactDecisionResolveSchema, artifactPromotionPrepareSchema, artifactPromotionCompleteSchema, artifactDecisionSchema, artifactPromotionSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workArchiveSchema, workCompletionGateSchema, workCreateSchema, workDeleteSchema, workListSchema, workProjectLinkAuditEventSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workRestoreSchema, workSchema, workTransitionSchema, workUpdateSchema, workMainControlBindSchema, workMainControlSchema, workListPageRequestSchema, workListPageResultSchema, workListCursorSchema } from './model.ts'
 import { workArchiveBlockers, workDeleteBlockers } from '../shared/work-lifecycle.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import { projectLegacyPlans } from './legacy-plan-adapter.ts'
 import { appendPlanChangeHistory, createPlanChangeHistoryEntry, isPlanDecisionCurrent } from './plan-governance.ts'
 import type { LegacyPlanProjection } from './legacy-plan-adapter.ts'
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
-import type { Artifact, ArtifactCreateRequest, ArtifactSourceRef, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionPrepareRequest, ArtifactPromotionCompleteRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkArchiveRequest, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkDeleteRequest, WorkDeleteResult, WorkListRequest, WorkProjectAccessResolver, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkRestoreRequest, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest, WorkMainControlBindRequest } from './model.ts'
+import type { Artifact, ArtifactCreateRequest, ArtifactSourceRef, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionPrepareRequest, ArtifactPromotionCompleteRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkArchiveRequest, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkDeleteRequest, WorkDeleteResult, WorkListRequest, WorkProjectAccessResolver, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkRestoreRequest, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest, WorkMainControlBindRequest, WorkListPageRequest, WorkListPageResult, WorkListCursor } from './model.ts'
 import type { WorkRepositoryPort } from './repository.ts'
 
 export class WorkServiceError extends Error {
@@ -17,6 +18,21 @@ export class WorkServiceError extends Error {
 }
 
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex')
+
+function encodeWorkListCursor(record: Pick<WorkRecord, 'updatedAt' | 'workId'>): string {
+  return Buffer.from(JSON.stringify({ updatedAt: record.updatedAt, workId: record.workId }), 'utf8').toString('base64url')
+}
+
+function decodeWorkListCursor(value: string | undefined): WorkListCursor | undefined {
+  if (!value) return undefined
+  try {
+    if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error('invalid base64url')
+    const decoded = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as unknown
+    return workListCursorSchema.parse(decoded)
+  } catch {
+    throw new WorkServiceError('WORK_LIST_CURSOR_INVALID', 'Work list cursor is invalid; restart pagination from the first page')
+  }
+}
 const artifactEvidenceKinds = new Set<string>(['output', 'test_result', 'report', 'review'])
 const agentEvidenceKinds = new Set<string>(['report', 'eval', 'review'])
 
@@ -246,6 +262,51 @@ export class WorkService {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt))
       .slice(0, request.limit ?? 50)
       .map(publicWork)
+  }
+
+  /**
+   * Server-filtered keyset pagination. Ordering is updatedAt DESC, workId DESC.
+   * A cursor is a boundary, not a database snapshot: rows updated while the user pages
+   * may move across that boundary. The client restarts from page one after mutations
+   * and de-duplicates any repeated IDs when appending pages.
+   */
+  async listPage(input: WorkListPageRequest = {}): Promise<WorkListPageResult> {
+    const request = workListPageRequestSchema.parse(input)
+    const cursor = decodeWorkListCursor(request.cursor)
+    const needle = request.query?.trim().toLocaleLowerCase() ?? ''
+    const filtered = this.repository.all()
+      .filter(record => request.includeArchived || !record.archivedAt)
+      .filter(record => !request.status || record.status === request.status)
+      .filter(record => !request.priority || record.priority === request.priority)
+      .filter(record => {
+        if (!needle) return true
+        const searchable = [
+          record.workId, record.title, record.goal, record.description,
+          record.owner ?? '', ...(record.labels ?? []),
+          record.origin?.sourceType ?? '', record.origin?.sourceId ?? '',
+          ...(record.projectLinks ?? []).map(link => link.projectId),
+        ].join(' ').toLocaleLowerCase()
+        return searchable.includes(needle)
+      })
+      .sort((left, right) =>
+        right.updatedAt.localeCompare(left.updatedAt) || right.workId.localeCompare(left.workId),
+      )
+    const total = filtered.length
+    const afterCursor = cursor
+      ? filtered.filter(record =>
+          record.updatedAt.localeCompare(cursor.updatedAt) < 0
+          || (record.updatedAt === cursor.updatedAt && record.workId.localeCompare(cursor.workId) < 0),
+        )
+      : filtered
+    const page = afterCursor.slice(0, request.limit)
+    const hasMore = afterCursor.length > page.length
+    const last = page[page.length - 1]
+    return workListPageResultSchema.parse({
+      items: page.map(publicWork),
+      total,
+      hasMore,
+      ...(hasMore && last ? { nextCursor: encodeWorkListCursor(last) } : {}),
+    })
   }
 
   async update(input: WorkUpdateRequest): Promise<Work> {

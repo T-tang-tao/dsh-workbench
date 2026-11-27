@@ -1349,6 +1349,34 @@ export const workListSchema = z.object({
   includeArchived: z.boolean().optional(),
 }).strict()
 
+/** Opaque keyset boundary: stable descending order by updatedAt, then workId. */
+export const workListCursorSchema = z.object({
+  updatedAt: z.string().trim().min(1).max(64),
+  workId: z.string().uuid(),
+}).strict()
+
+/** Server-side filters and keyset pagination for the Work center. */
+export const workListPageRequestSchema = z.object({
+  query: z.string().trim().max(200).optional(),
+  status: workStatusSchema.optional(),
+  priority: workPrioritySchema.optional(),
+  /** 默认排除已归档 Work；为 true 时一并返回。 */
+  includeArchived: z.boolean().default(false),
+  limit: z.number().int().min(1).max(100).default(50),
+  cursor: z.string().trim().min(1).max(512).optional(),
+}).strict()
+
+export const workListPageResultSchema = z.object({
+  items: z.array(workSchema).max(100),
+  total: z.number().int().nonnegative(),
+  hasMore: z.boolean(),
+  nextCursor: z.string().min(1).optional(),
+}).strict()
+
+export type WorkListCursor = z.infer<typeof workListCursorSchema>
+export type WorkListPageRequest = z.input<typeof workListPageRequestSchema>
+export type WorkListPageResult = z.infer<typeof workListPageResultSchema>
+
 export type WorkStatus = z.infer<typeof workStatusSchema>
 export type WorkPriority = z.infer<typeof workPrioritySchema>
 export type WorkOrigin = z.infer<typeof workOriginSchema>
