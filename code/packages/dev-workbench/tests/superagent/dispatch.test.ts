@@ -190,7 +190,8 @@ describe('Dispatcher preparation compensation', () => {
 
     expect(store.assignments(ticket.ticketId)).toHaveLength(0)
     expect(store.sessions(ticket.ticketId)).toHaveLength(0)
-    expect(store.ticket(ticket.ticketId)).toMatchObject({ status: 'READY', attempt: 0, activeAssignmentId: undefined })
+    expect(store.ticket(ticket.ticketId)).toMatchObject({ status: 'READY', attempt: 0 })
+    expect(store.ticket(ticket.ticketId)).not.toHaveProperty('activeAssignmentId')
     expect(store.events(ticket.ticketId)).toHaveLength(0)
   })
 
@@ -243,7 +244,8 @@ describe('Dispatcher preparation compensation', () => {
     vi.spyOn(store, 'updateTicket').mockRejectedValueOnce(new Error('ticket preparation write failed'))
 
     await expect(dispatcher.dispatch(ticket)).rejects.toThrow('ticket preparation write failed')
-    expect(store.ticket(ticket.ticketId)).toMatchObject({ status: 'READY', attempt: 0, activeAssignmentId: undefined })
+    expect(store.ticket(ticket.ticketId)).toMatchObject({ status: 'READY', attempt: 0 })
+    expect(store.ticket(ticket.ticketId)).not.toHaveProperty('activeAssignmentId')
     expect(store.assignments(ticket.ticketId)).toMatchObject([{ assignmentId: 'asg-SA-DISPATCH-1', status: 'ENDED', endReason: 'FAILED' }])
     expect(store.sessions(ticket.ticketId)).toHaveLength(0)
 

@@ -125,7 +125,8 @@ export class Dispatcher {
             throw new Error(`Ticket 已有活动 Assignment：${active.assignmentId}`)
           }
         }
-        if (!['READY', 'BLOCKED'].includes(current.status)) {
+        const allowedStatuses = assignment.role === 'review' ? ['READY', 'BLOCKED', 'REVIEW'] : ['READY', 'BLOCKED']
+        if (!allowedStatuses.includes(current.status)) {
           throw new Error(`Ticket 当前状态不允许派发：${current.status}`)
         }
         return {
@@ -359,7 +360,7 @@ export class Dispatcher {
       )).catch(() => undefined)
       await this.runtime.cancel(session.sessionId).catch(() => undefined)
     }
-    this.policy.unregister(session.sessionId)
+    if (typeof this.policy.unregister === 'function') this.policy.unregister(session.sessionId)
 
     const persistedAssignment = this.store.assignment(assignment.assignmentId)
     const ownsAttempt = Boolean(persistedAssignment && (
