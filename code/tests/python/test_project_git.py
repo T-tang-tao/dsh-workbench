@@ -76,3 +76,77 @@ def test_git_set_remote_adds_origin(tmp_path: Path):
                                  "remoteUrl": "https://example.test/repo.git"})
 
     assert result["target"]["remote"] == "https://example.test/repo.git"
+
+
+@pytest.mark.parametrize("remote", [
+    "https://user:token@example.test/org/repo.git",
+    "https://token@example.test/org/repo.git",
+    "http://user:password@example.test/org/repo.git",
+    "https://example.test/org/repo.git?access_token=secret",
+    "https://example.test/org/repo.git#secret",
+    "ssh://git:password@example.test/org/repo.git",
+    "ssh://git@example.test/org/repo.git?token=secret",
+])
+def test_git_set_remote_rejects_embedded_credentials_or_url_parameters(tmp_path: Path, remote: str):
+    root = tmp_path / "demo"
+    root.mkdir()
+
+    with pytest.raises(ValueError) as error:
+        git_topology(root, {"action": "set-remote", "target": "root", "remoteUrl": remote})
+
+    assert "secret" not in str(error.value)
+    assert "token" not in str(error.value)
+    assert not (root / ".git").exists()
+
+
+@pytest.mark.parametrize("remote", [
+    "https://example.test/org/repo.git",
+    "ssh://git@example.test/org/repo.git",
+    "ssh://git@example.test:2222/org/repo.git",
+    "git@example.test:org/repo.git",
+    "git@example.test:/absolute/org/repo.git",
+])
+def test_git_set_remote_accepts_supported_credential_free_http_and_ssh_urls(tmp_path: Path, remote: str):
+    root = tmp_path / "demo"
+    root.mkdir()
+
+    result = git_topology(root, {"action": "set-remote", "target": "root", "remoteUrl": remote})
+
+    assert result["target"]["remote"] == remote
+
+
+def test_git_status_redacts_credentials_from_a_legacy_https_remote(tmp_path: Path):
+    root = tmp_path / "demo"
+    root.mkdir()
+    git(root, "init")
+    git(root, "remote", "add", "origin", "https://legacy-user:legacy-token@example.test/org/repo.git")
+
+    result = git_topology(root, {"action": "status"})
+
+    assert result["root"]["remote"] == "https://example.test/org/repo.git"
+    assert "legacy-user" not in str(result)
+    assert "legacy-token" not in str(result)
+
+
+def test_git_status_redacts_query_and_fragment_from_a_legacy_remote(tmp_path: Path):
+    root = tmp_path / "demo"
+    root.mkdir()
+    git(root, "init")
+    git(root, "remote", "add", "origin", "https://example.test/org/repo.git?token=legacy-secret#fragment")
+
+    result = git_topology(root, {"action": "status"})
+
+    assert result["root"]["remote"] == "https://example.test/org/repo.git"
+    assert "legacy-secret" not in str(result)
+    assert "fragment" not in str(result)
+
+
+def test_git_status_hides_unparseable_legacy_remote(tmp_path: Path):
+    root = tmp_path / "demo"
+    root.mkdir()
+    git(root, "init")
+    git(root, "remote", "add", "origin", "file:///tmp/private-path")
+
+    result = git_topology(root, {"action": "status"})
+
+    assert result["root"]["remote"] == "[远端地址已隐藏]"
