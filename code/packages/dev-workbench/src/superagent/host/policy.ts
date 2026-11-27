@@ -13,6 +13,8 @@ export interface SessionIdentity {
   preset: string
   /** Present only for a Work-scoped main-control session. */
   workId?: string
+  /** Explicit Project scope. Project-scoped orchestrators read only these; workers use ticketId instead. */
+  projectIds?: string[]
 }
 
 export interface Denial {
