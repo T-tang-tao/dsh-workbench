@@ -2,7 +2,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { ModuleProps } from '../../src/client/ui.js'
-import { openWorkDetail } from '../../src/client/modules/Home.js'
+import { openAllWorks, openWorkDetail } from '../../src/client/modules/Home.js'
 import { WorkEntry } from '../../src/client/modules/WorkEntry.js'
 import { openProjectArtifact } from '../../src/client/modules/ProjectWork.js'
 
@@ -65,6 +65,15 @@ describe('Home 工作详情导航', () => {
     expect(store.setViewFilter).toHaveBeenCalledWith('work-center', { query: 'work-42' })
     expect(navigate).toHaveBeenCalledWith('work-center')
     expect(store.setViewFilter.mock.invocationCallOrder[0]).toBeLessThan(navigate.mock.invocationCallOrder[0])
+  })
+
+  it('查看全部时清除上次选中的 Work ID', () => {
+    const p = props()
+    const navigate = vi.fn()
+    openAllWorks(p.store, navigate)
+    const store = p.store as unknown as { setViewFilter: ReturnType<typeof vi.fn> }
+    expect(store.setViewFilter).toHaveBeenCalledWith('work-center', { query: '' })
+    expect(navigate).toHaveBeenCalledWith('work-center')
   })
 })
 
