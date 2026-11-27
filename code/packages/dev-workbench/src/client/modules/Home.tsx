@@ -175,7 +175,10 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
       {handoffError && pendingHandoffWorkId && <div className="twb-alert" role="alert">
         <strong>工作已创建，主控打开失败</strong>
         <span>工作编号：{pendingHandoffWorkId} · {handoffError}</span>
-        <button disabled={handoffBusy} onClick={() => { void openMainControl(pendingHandoffWorkId) }}>{handoffBusy ? '正在重试…' : '重试打开主控'}</button>
+        <div className="twb-inline-actions">
+          <button disabled={handoffBusy} onClick={() => { void openMainControl(pendingHandoffWorkId) }}>{handoffBusy ? '正在重试…' : '重试打开主控'}</button>
+          <button onClick={() => openWorkDetail(store, navigate, pendingHandoffWorkId)}>查看已创建工作</button>
+        </div>
       </div>}
     </section>
     <section className="twb-home-intents">
