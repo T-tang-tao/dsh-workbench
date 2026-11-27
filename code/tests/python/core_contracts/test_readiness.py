@@ -62,7 +62,7 @@ def test_missing_required_variables_are_credential_blockers():
 
 def test_database_probe_preserves_sanitized_error_detail(monkeypatch):
     from utils.readiness import check_environment
-    from utils import db_client
+    from testrunner.api import db_client
 
     class BrokenClient:
         def __enter__(self):

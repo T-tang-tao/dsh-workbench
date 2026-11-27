@@ -32,6 +32,7 @@ audience: 维护者与 AI coding agents
 | Work 工作域产品行为、字段与存储契约 | [Work 规格](modules/work.md) 与 [Work 数据模型](work-data-model.md) | 现行 Work 生命周期与聚合结构；Ticket、Task 和 Python Run 仍归各自领域 |
 | UI 设计工作台的对象、原型存储、预览降级与 Work 基线 | [UI 设计工作台规格](modules/ui-design-studio.md) | 设计流程、Artifact 子类型与预览能力边界；需求与 AC 引用 workspace 需求台账 |
 | 协作可视化 REQ-003~007 的客户端投影契约 | [协作可视化工程规格](modules/collab-visualization.md) | 只写投影函数/组件/数据源；行为与 AC 引用需求正文 |
+| 测试引擎的包边界、套件路由、fixtures、性能驱动与证据契约 | [测试引擎规格](modules/test-engine.md) | 只写引擎与测试作者契约；业务行为引用 Workbench 规格 |
 | 资产与 SuperAgent 数据来源导航 | [数据模型导航](data-model.md) | 当前权威载体索引；早期迁移提案单独归档，不作为现行读写规则 |
 | 代码结构与依赖边界 | [工程架构](architecture.md) | 只做代码导航，不复制业务规则 |
 | Agent 提示词的分层、验收契约与长度预算（跨模块：Workbench 与 SuperAgent 共用） | [提示词契约](prompt-contract.md) | 只定义提示词结构与可测性；业务规则引用模块规格，判定口径以 `eval.ts` 为准 |

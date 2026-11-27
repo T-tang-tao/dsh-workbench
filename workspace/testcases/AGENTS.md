@@ -11,6 +11,7 @@ status: active
 只有真实的多请求业务流程才交给 business 编排。
 
 - 变化输入与精确预期放绑定 YAML；账号只引用 `test_data/env-*.yaml` 里的别名。
+- 性能用例放 `<模块>/perf/`，使用 `perf` fixture，Locust 场景放同目录 `scenarios.py`。数据仍在 `<模块>/data/`，`type` 写 `perf`；不要在测试模块顶层 import locust。
 - `case_id` 全小写：`<前缀>_<模块>_<功能>_<测试点>_<两位序号>`，与 Python 函数去掉 `test_` 后逐段对应。
 - 用例通过 `case_data("../data/<文件>.yaml")` 显式绑定，参数名 `business_case`。
 - `planned` 未实现不得计入通过；未实现不伪造实现。

@@ -396,6 +396,7 @@ def test_legacy_initialization_manifest_matches_actual_template_paths(tmp_path):
     manifest = init_project(template, tmp_path / "legacy", "legacy", "Legacy", "LEGACY", None)
     data = yaml.safe_load(manifest.read_text(encoding="utf-8"))
     assert data["execution"]["suites"]["api"] == "testcases"
+    assert data["execution"]["suites"]["perf"] == "testcases"
     assert data["assets"]["cases"] == "testcases"
     assert (manifest.parent / data["assets"]["defects"]).is_file()
 

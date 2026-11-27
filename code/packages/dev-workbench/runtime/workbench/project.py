@@ -180,7 +180,7 @@ def init_project(template: Path | None, target: Path, project_id: str, name: str
         "project": {"id": project_id, "name": name, "prefix": prefix},
         "source": {"repo": source_repo or "<被测源码仓库路径>", "default_branch": "main"},
         "execution": {
-            "test_entry": "testcases", "suites": {"api": "testcases", "workflow": "testcases/workflows", "ui": "testcases/ui", "perf": "testcases/perf"},
+            "test_entry": "testcases", "suites": {"api": "testcases", "workflow": "testcases", "perf": "testcases"},
             "default_suite": "api", "default_env": "test", "default_level": "all" if empty else "P0", "default_report": "json",
         },
         "output": {"directory": "reports", "retention": {"mode": "manual", "keep_all": True, "sort_by": "run_id"}},
@@ -199,7 +199,7 @@ def init_project(template: Path | None, target: Path, project_id: str, name: str
     if empty:
         manifest["source"] = {"remote": {"url": "", "branch": "main"}}
         manifest["assets"].update(apis="automation/apis.yaml", api_cases="automation/api-cases.yaml", scenarios="automation/scenarios.yaml")
-        for directory in ("testcases", "testcases/workflows", "testcases/ui", "testcases/perf", "test_data",
+        for directory in ("testcases", "testcases/workflows", "testcases/perf", "test_data",
                           "docs/功能模块", "automation", "reports"):
             (target / directory).mkdir(parents=True, exist_ok=True)
         for field, value in (("requirements", {"modules": [], "requirements": []}), ("defects", {"defects": []}),

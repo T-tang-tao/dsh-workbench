@@ -31,7 +31,7 @@ def parser():
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
-    result.add_argument("--suite", choices=("api", "workflow", "ui", "perf", "all"))
+    result.add_argument("--suite", choices=("api", "workflow", "perf", "all"))
     result.add_argument("--level", choices=("P0", "P1", "P2", "all"))
     result.add_argument("--case", action="append", default=[])
     result.add_argument("--nodeid", action="append", default=[])
@@ -177,7 +177,10 @@ def configuration(args, context):
 
 
 def collection(spec):
+    from dev_workbench.engines import ensure_suite
     from runner.service import build_environment, build_pytest_argv
+
+    ensure_suite(spec.suite)
     environment = build_environment(spec)
     environment.pop("TEST_OUTPUT_DIR", None)
     with tempfile.TemporaryDirectory(prefix="dsh-test-collect-") as temporary:
@@ -264,6 +267,9 @@ def execute(args, config, cli_argv):
     spec = prepare_run(config, core_dir=CORE_ROOT)
     if spec is None:
         raise ValueError("Previous run contains no failed cases to rerun")
+    from dev_workbench.engines import ensure_suite
+
+    ensure_suite(spec.suite)
     create_run(spec)
     atomic_json(spec.output_dir / "metadata.json", {"schemaVersion": 1, "argv": cli_argv,
                 "executable": sys.executable, "workspaceRoot": str(Path(args.workspace).resolve()),

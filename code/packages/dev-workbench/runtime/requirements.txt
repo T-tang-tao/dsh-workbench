@@ -7,3 +7,4 @@ pytest-html>=4
 allure-pytest>=2.13
 # Optional database/SSH drivers: pip install ".[drivers]" from this directory.
 # Optional DM database driver: pip install ".[dm]"; install only when assets require it.
+# Performance engine (Locust): pip install ".[perf]"

@@ -80,7 +80,7 @@ def build_pytest_argv(spec: RunSpec) -> list[str]:
     for path in automation_case_paths(spec.project_dir):
         if path.is_file() and (spec.test_entry.is_file() or not path.is_relative_to(spec.test_entry.resolve())):
             targets.append(str(path))
-    argv = ["-c", str(spec.core_dir / "pytest.ini"), *targets, "--rootdir", str(spec.project_dir), "--confcutdir", str(spec.project_dir), "-p", "no:cacheprovider", "-p", "core.conftest", "-p", "dev_workbench.pytest_adapter", "--import-mode=importlib", "--no-header",
+    argv = ["-c", str(spec.core_dir / "pytest.ini"), *targets, "--rootdir", str(spec.project_dir), "--confcutdir", str(spec.project_dir), "-p", "no:cacheprovider", "-p", "core.conftest", "-p", "dev_workbench.pytest_adapter", "-p", "testrunner.fixtures", "--import-mode=importlib", "--no-header",
             "-o", "log_cli=true", "-o", "log_cli_level=INFO",
             "-o", "log_cli_format=%(asctime)s [%(levelname)s] %(message)s",
             "-o", "log_cli_date_format=%H:%M:%S"]

@@ -83,6 +83,16 @@ python packages/dev-workbench/runtime/cli.py history-page --workspace D:\valut\t
 
 也可以用 `python -m pip install ./packages/dev-workbench/runtime` 安装独立 Python 包，再执行 `python -m dev_workbench collect ...` 或 `python -m dev_workbench run ...`。Python 版本要求见 `packages/dev-workbench/runtime/pyproject.toml` 的 `requires-python`。`check --probe` 才会探活；`collect` 只收集，不建立运行归档。
 
+测试引擎 `testrunner` 随插件包交付，位于 `runtime/testrunner/`。API 用例无需额外依赖；性能驱动是可选依赖，安装到「项目配置」里指定的同一 Python 解释器：
+
+```powershell
+python -m pip install -e "packages/dev-workbench/runtime[perf]"      # 开发态
+python packages/dev-workbench/runtime/cli.py engines --workspace <workspaceRoot> --json
+python packages/dev-workbench/runtime/cli.py run --workspace <workspaceRoot> --project <project-id> --env <env> --suite perf --json
+```
+
+已安装插件时，直接对同一解释器执行 `python -m pip install locust`。显式 `perf` 套件缺驱动时 runner 启动前失败；`--suite all` 跳过相应用例并标未验证，不伪造通过。引擎契约见[测试引擎规格](docs/modules/test-engine.md)。
+
 默认输出为项目 `reports/<runId>`。指定 `--output` 时应使用项目报告根目录下尚不存在的目录；同名目录拒绝覆盖。`--rerun-failed <runId>` 从完整历史证据提取失败项，与显式 `--case/--nodeid` 互斥。环境失败、零执行、P0 跳过、证据不完整均不能当作通过。
 
 ## 安装与回滚

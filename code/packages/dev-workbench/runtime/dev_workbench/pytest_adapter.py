@@ -98,10 +98,24 @@ def native_digest(item):
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
+def native_suite(item) -> str:
+    """原生 pytest 的套件身份：显式 marker 优先，未标记按 api（历史兼容）。"""
+    return next((name for name in ("api", "workflow", "perf") if item.get_closest_marker(name)), "api")
+
+
+def suite_matches(item, case, suite: str) -> bool:
+    """统一数据驱动与原生 pytest 的套件过滤口径。"""
+    if suite == "all":
+        return True
+    if isinstance(case, dict):
+        return str(case.get("type") or "api").lower() == suite
+    return native_suite(item) == suite
+
+
 def item_view(item):
     case = asset(item)
     root = Path(os.environ["TEST_PROJECT_DIR"])
-    marker_suite = next((name for name in ("api", "workflow", "ui", "perf") if item.get_closest_marker(name)), "")
+    marker_suite = next((name for name in ("api", "workflow", "perf") if item.get_closest_marker(name)), "")
     skip = evaluate_skip_marks(item)
     skipped = skip is not None
     reason = skip.reason if skip else ""
@@ -114,7 +128,7 @@ def item_view(item):
         "title": str(case.get("title", case.get("name", item.name))) if case else item.name,
         "file": relative_file.as_posix(),
         "module": str(case.get("module") or native_module) if case else native_module,
-        "suite": str(case.get("type", "api")) if case else marker_suite or os.environ["TEST_SUITE"],
+        "suite": str(case.get("type") or "api") if case else (marker_suite or native_suite(item)),
         "priority": str(case.get("priority", "P2")).upper() if case else next((name for name in ("P0", "P1", "P2") if item.get_closest_marker(name)), "P2"),
         "skipped": skipped, "skipReason": reason,
         "digest": execution_digest(source_digest, item.nodeid),
@@ -188,7 +202,7 @@ def pytest_sessionfinish(session, exitstatus):
         if int(exitstatus) == 5:
             searched = "、".join(str(path) for path in session.config.args) or "（未指定路径）"
             payload["errors"].append(
-                "没有收集到任何用例：请确认 testcases/<模块>/{api,workflow,ui,perf}/ 下存在 test_*.py，"
+                "没有收集到任何用例：请确认 testcases/<模块>/{api_case,business_case,perf}/ 下存在 test_*.py，"
                 "且 @pytest.mark.case_data 指向同模块的 testcases/<模块>/data/*.yaml；"
                 f"本次搜索路径：{searched}"
             )

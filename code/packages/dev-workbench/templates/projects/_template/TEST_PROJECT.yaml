@@ -7,9 +7,8 @@ execution:
   test_entry: testcases
   suites:
     api: testcases
-    ui: testcases/ui
-    workflow: testcases/workflows
-    perf: testcases/perf
+    workflow: testcases
+    perf: testcases
   default_suite: api
   default_env: test
   default_level: P0

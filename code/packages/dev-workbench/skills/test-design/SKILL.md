@@ -33,7 +33,8 @@ CSV 拥有完整功能用例，同目录 `README.md` 补充需求/AC、依据、
 | `testcases/<module>/data/<功能>_<测试点>_<两位序号>.yaml` | case_id、需求/AC、priority/type、automation、inputs/expectations；链接规格，可在 notes 记录待确认项 |
 | `testcases/<module>/api_case/test_<功能>_<测试点>_<两位序号>.py` | 单接口用例：明确组织步骤、调用 API 并验证响应；请求归模块 api，共用验证归 assertions.py |
 | `testcases/<module>/business_case/test_<功能>_<测试点>_<两位序号>.py` | 业务用例：调用 business 编排并验证结果；YAML `type: workflow`，由运行参数 suite 选择 |
-| `test_data/env-<env>.yaml` | 地址、连接信息和账号映射；凭据沿用项目注入方式，规格和数据只引用账号别名 |
+| `testcases/<module>/perf/test_<功能>_<测试点>_<两位序号>.py` | 性能用例：使用 `perf` fixture，场景在同目录 `scenarios.py`；YAML `type: perf` |
+| `test_data/env-<env>.yaml` | 地址、连接信息、账号映射；性能的 `perf` 段；凭据沿用项目注入方式，规格和数据只引用账号别名 |
 
 case_id 全小写 `<前缀>_<模块>_<功能>_<测试点>_<两位序号>`，与 Python 脚本去掉 `test_` 后逐段对应、编号一致；编号按测试点内从 `01` 递增、不回收。Python 用 `case_data("../data/<功能>_<测试点>_<两位序号>.yaml")` 显式绑定同模块数据（跨模块用 `case_data("data/<功能>_<测试点>_<两位序号>.yaml")`），参数名为 `business_case`，YAML `automation.implementation` 必须指向实际 Python 文件。请求字段名和接口路径属于实现/契约，变化的业务输入和精确预期值属于 YAML，用户名/密码实际值只由 env 提供。命名见 [命名规范](../../templates/specs/naming-convention.md)。
 
@@ -42,6 +43,13 @@ case_id 全小写 `<前缀>_<模块>_<功能>_<测试点>_<两位序号>`，与 
 纯设计场景先保留在 CSV 用例表和必要的设计说明中；若写入 pytest 的机器数据目录，当前内核即使对 planned/manual 也要求 implementation 是存在的 Python 文件。不要创建虚假成功实现来满足校验，也不要把尚未关联机器数据的设计计入 audit 自动化覆盖。
 
 实现验证先检查发现、绑定和失败路径，随后通过 runner 单例及约定的模块回归。离线模拟验证必须标为离线，真实环境未准备时保留未验证结论。check/audit 的命令与完成条件由 test-workflow 定义。
+
+## 4. 性能自动化（Locust）
+
+- 目录：`testcases/<模块>/perf/test_<功能>_<测试点>_<两位序号>.py`；Locust 场景单独放同目录 `scenarios.py`（不被 pytest 收集）；数据 `type: perf`，`inputs` 含 `users`/`spawn_rate`/`duration`，`expectations` 含 `p95_ms`/`p99_ms`/`error_rate`/`min_rps`。
+- 测试用 `perf` fixture：`stats = perf.run("testcases/<模块>/perf/scenarios.py:HomeUser", users=..., spawn_rate=..., duration="10s", expectations=...)`；阈值失败由引擎抛 AssertionError，CSV 与汇总自动 attach。
+- 上限：`users` 1–500、`duration` ≤15 分钟；prod 环境默认禁止；任务应按项目授权保持只读，不把登录接口当作压测任务。
+- 依赖：`python -m pip install locust`。缺失时显式 `--suite perf` 启动前失败；`--suite all` 跳过并标未验证。
 
 ## OpenAPI 与旧 DSL
 
