@@ -38,23 +38,32 @@ type HomeProps = ModuleProps & {
 export function Home({ store, state, navigate, services, projectId, onProjectChange }: HomeProps) {
   const [goal, setGoal] = useState('')
   const [works, setWorks] = useState<Work[]>()
-  const [error, setError] = useState('')
+  const [listError, setListError] = useState('')
+  const [createError, setCreateError] = useState('')
   const [busy, setBusy] = useState(false)
   const [handoffError, setHandoffError] = useState('')
   const [pendingHandoffWorkId, setPendingHandoffWorkId] = useState('')
   const [handoffBusy, setHandoffBusy] = useState(false)
   // 创建请求失败时保留同一个 key；目标或项目变化后再生成新的请求身份。
   const createRequest = useRef<{ signature: string; idempotencyKey: string } | undefined>(undefined)
+  const listRequest = useRef(0)
   const load = async (): Promise<void> => {
+    const request = ++listRequest.current
     try {
-      setError('')
-      setWorks(await value(store.api.listWorks({ limit: 100 })))
+      const rows = await value(store.api.listWorks({ limit: 100 }))
+      if (request === listRequest.current) {
+        setWorks(rows)
+        setListError('')
+      }
     } catch (reason) {
-      setError(errorText(reason))
-      setWorks(undefined)
+      // 保留最近一次成功快照；列表读取失败不代表 Work 创建失败。
+      if (request === listRequest.current) setListError(errorText(reason))
     }
   }
-  useEffect(() => { void load() }, [])
+  useEffect(() => {
+    void load()
+    return () => { listRequest.current += 1 }
+  }, [])
   const active = useMemo(() => works?.filter(work => work.status === 'in_progress'), [works])
   const blocked = useMemo(() => works?.filter(work => work.status === 'blocked'), [works])
   const recent = useMemo(() => works?.filter(work => work.status === 'completed').slice(0, 5), [works])
@@ -91,10 +100,15 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
       createRequest.current = { signature, idempotencyKey: key() }
     }
     setBusy(true)
-    setError('')
+    setCreateError('')
+    const requestIdentity = createRequest.current
+    if (!requestIdentity) {
+      setBusy(false)
+      return
+    }
     try {
       const result = await value(store.api.createWork({
-        idempotencyKey: createRequest.current.idempotencyKey,
+        idempotencyKey: requestIdentity.idempotencyKey,
         title: normalizedTitle,
         goal: title,
         priority: 'normal',
@@ -112,7 +126,7 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
       }
     } catch (reason) {
       // 只有 createWork 本身失败才进入此分支；主控错误由 openMainControl 单独处理。
-      setError(errorText(reason))
+      setCreateError(errorText(reason))
     } finally {
       setBusy(false)
     }
@@ -146,7 +160,8 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
         <button className="twb-primary" disabled={!goal.trim() || busy || handoffBusy || !!pendingHandoffWorkId} onClick={() => { void create(goal, true) }}><Bot size={14} />交给主控安排</button>
         <button disabled={!goal.trim() || busy || handoffBusy || !!pendingHandoffWorkId} onClick={() => { void create(goal, false) }}><Plus size={14} />仅创建工作任务</button>
       </div>
-      {error && <div className="twb-alert" role="alert"><strong>工作创建失败</strong><span>{error}</span></div>}
+      {createError && <div className="twb-alert" role="alert"><strong>工作创建失败</strong><span>{createError}</span></div>}
+      {listError && <div className="twb-alert" role="status"><strong>工作列表刷新失败</strong><span>{listError}。已有列表快照会保留，可以重试刷新。</span></div>}
       {handoffError && pendingHandoffWorkId && <div className="twb-alert" role="alert">
         <strong>工作已创建，主控打开失败</strong>
         <span>工作编号：{pendingHandoffWorkId} · {handoffError}</span>
