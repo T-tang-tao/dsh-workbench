@@ -42,9 +42,21 @@ export async function enterProject(
   projectId: string,
   options: EnterProjectOptions = {},
 ): Promise<void> {
+  // 项目列表是应用生命周期内缓存的快照：工作台新登记或改名的项目可能还不在里面。
+  // 找不到时先强制重读一次工作区，仍然找不到才按未登记处理，不能把过期快照当成项目不存在。
+  if (!store.snapshot().workspace) await store.connect()
+  let project = store.snapshot().workspace?.projects.find(item => item.id === projectId)
+  if (!project) {
+    await store.connect(true)
+    project = store.snapshot().workspace?.projects.find(item => item.id === projectId)
+  }
+  if (!project) {
+    // connect 会先清空旧错误：此时仍有 error 说明这次重读失败，报真实原因而不是「未登记」。
+    const snapshot = store.snapshot()
+    if (!snapshot.workspace) throw new Error(snapshot.error ?? '无法读取工作区项目列表')
+    throw new Error(snapshot.error ?? '项目不存在或未登记')
+  }
   await store.selectProject(projectId)
-  const project = store.snapshot().workspace?.projects.find(item => item.id === projectId)
-  if (!project) throw new Error('项目不存在或未登记')
   const expected = await store.orchestratorId()
   if (!expected) throw new Error('无法确定主控会话')
   const workspace = await services.workspaces.create({ path: project.projectRoot })
@@ -109,7 +121,9 @@ export async function sendToOrchestrator(
   const target = store.snapshot().workflow?.orchestratorSessionId ?? await store.orchestratorId()
   if (!target) throw new Error('主控会话尚未就绪')
   await services.sessions.prompt(target, message)
-  // 进入项目时 openBoardTab 已打开并聚焦右栏对话，这里不能再 openSession 一次：
-  // 重复打开会让宿主拿到已释放的会话引用，主栏停在旧会话上、右栏又开一份，看起来像两个对话。
+  // 宿主刚切换工作区时客户端会话目录还没就绪，进项目那一次 openSession 可能落空，
+  // 主栏会停在新对话空页。消息入队后再打开一次会话并选中看板；
+  // 这里只重复同一次打开（不是 Work 主控那种连续两次），不会多出第二个对话。
+  if (options.openBoard !== false) services.openConversation(target)
   return target
 }

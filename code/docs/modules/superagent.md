@@ -622,11 +622,11 @@ config()
 
 Workbench 侧栏有四个业务域，Agent 中心是其中的独立入口（默认页「运行总览」）；SuperAgent 另有「智能任务」入口（panel key 与 Remote namespace 为 `superagent`）。SuperAgent 以项目为上下文，用户切换项目时进入对应主控会话；主控负责建单、规划和汇总，Worker 会话负责执行。本节的看板是项目主控会话内的上下文面板，负责单项目的建单、审核、验收与运行设置；Agent Center 是工作台侧的另一个入口，承载跨项目总览、项目画布与执行记录，其页面契约见[导航、待我决定与项目档案页规格](workbench-cockpit.md)。
 
-- 页面布局（2026-11-23）：主栏是看板 `conversation.view`（view id `superagent-board`，只在项目主控会话注册），右栏是可折叠的「对话」tab（kind `dev-workbench-superagent-chat`）。进入项目时自动选中看板并打开/展开对话栏；普通会话不出现看板视图、不自动打开对话栏。Work 主控是普通会话：主栏即对话，不注册项目看板视图，也不重复打开右栏对话；打开会话只调用一次 `openSession`，重复调用会拿到已释放的会话引用并在主栏、右栏各出现一个对话。
+- 页面布局（2026-11-23）：主栏是看板 `conversation.view`（view id `superagent-board`，只在项目主控会话注册），右栏是可折叠的「对话」tab（kind `dev-workbench-superagent-chat`）。进入项目时自动选中看板并打开/展开对话栏；普通会话不出现看板视图、不自动打开对话栏。Work 主控是普通会话：主栏即对话，不注册项目看板视图，也不重复打开右栏对话；打开会话只调用一次 `openSession`，重复调用会拿到已释放的会话引用并在主栏、右栏各出现一个对话。项目主控的看板偏好必须先于 `openSession` 与 `conversation.view` 注册写入：宿主在会话绑定和视图槽变化时按偏好恢复视图，偏好写晚了该次恢复只能落到默认对话，主栏与右栏就会各出现一个对话。宿主在空白会话（`session.blank`）时让 `DefaultConversationViews` 返回 null，因此主控会话即使还没有对话，也必须由 `conversation.hero.frame` 的 hoc 层把 hero 内容换成看板；普通空白会话保持 `display:contents`，不改变宿主 hero。发送第一条消息后会话转为 active，看板继续按偏好渲染。
 - 看板视图激活时隐藏主栏的会话头与 composer（对话由右栏承载）；折叠右栏后看板占满主栏，可用宿主右栏按钮或看板「回到主控会话」重新展开。看板是定高应用壳：高度沿 flex 链从宿主滚动视口经 `[data-conversation-scroll]`、viewArea 传到 `.sa-hub`，任务栏与主区各自滚动、外层会话视口不滚，并保留 `overflow-y:auto` 兜底防止内容被裁死；不得只依赖 `height:100%`，宿主会话活跃时 viewArea 为 `flex:1 0 auto; min-height:auto`（内容撑高），百分比高度会解析成 auto，导致内层拿不到高度、面板整块滚不动。
 
 - 从看板打开执行/主控会话统一使用 `services.openConversation(sessionId)`：保持看板在主栏，打开并聚焦右栏「对话」tab、按需展开，不再关闭看板或收起右栏。回到主控使用 `workflow.orchestratorSessionId`；查看执行会话优先选择运行中节点，否则选择最近可用的执行会话，不以主控会话冒充执行会话。
-- 项目级交接通过 `superagent.handoff.openTask(...)` 打开主控并发送来源、目标和验收上下文；未注册时允许降级为专业会话。Workbench 项目工作任务页通过只读 `superagent.project` 列出 Ticket，不建单、不改状态。
+- 项目级交接通过 `superagent.handoff.openTask(...)` 打开主控并发送来源、目标和验收上下文；未注册时允许降级为专业会话。消息入队后必须再次 `openConversation` 主控会话，让宿主按已写入的看板偏好重新绑定并选中 `superagent-board`；只靠进入项目时的一次 `openBoardTab` 会在会话尚未活跃时错过页签挂载，主栏停在默认对话。Workbench 项目工作任务页通过只读 `superagent.project` 列出 Ticket，不建单、不改状态。
 - 项目选择来自当前工作区已登记列表。切换项目更换主控会话与看板上下文，失败显示可重试错误并保留原项目；不得将其他项目的旧响应显示为当前数据。
 - 客户端异步响应按 `projectId` 和请求代次校验；旧项目或旧任务响应必须丢弃。看板采用轮询：页面可见时每 2 秒读取，隐藏时暂停，不声明实时订阅。
 - 当前看板组织待办导航、阶段/工作流摘要、执行团队与近期事件。Ticket、Assignment 和 Session 是队列、状态与活动执行者的事实来源；节点数不等同 Worker 数。空态、失败、等待原因和可执行下一步必须可见。
