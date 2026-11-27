@@ -143,12 +143,18 @@ export class SuperagentStore {
     return readWorkbenchProject(this.snapshotValue.workspace?.workspaceRoot)
   }
 
-  async connect(): Promise<void> {
-    if (this.snapshotValue.workspace) return
+  /**
+   * 读取工作区与项目列表。默认只在首次连接时读；`force` 用于工作台刚登记/移除项目后
+   * 刷新已过期的项目快照，避免把旧列表当成「项目不存在」。
+   */
+  async connect(force = false): Promise<void> {
+    if (this.snapshotValue.workspace && !force) return
     this.update({ loading: true, error: undefined })
     try {
       const workspace = await unwrap(this.api.workspace())
-      this.update({ workspace, projectId: preferredProject(workspace), loading: false })
+      const current = this.snapshotValue.projectId
+      const projectId = current && workspace.projects.some(project => project.id === current) ? current : preferredProject(workspace)
+      this.update({ workspace, projectId, loading: false })
     } catch (error) {
       this.update({ loading: false, error: errorText(error) })
     }

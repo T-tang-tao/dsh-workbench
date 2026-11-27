@@ -92,13 +92,17 @@ export function apply(ctx: Context): void {
       attempt()
     }
     // 看板是主栏视图；打开会话/看板时保持看板居中，只把对话右栏打开或展开。
+    // 必须先写视图偏好再打开会话/注册视图：宿主在会话绑定和 conversation.view
+    // 槽变化时都会按偏好恢复视图，偏好写晚了那一次恢复只能读到旧的默认对话。
     const openConversation = (sessionId: string): void => {
+      preferBoardView(sessionId)
       scoped.uiWorkspace.openSession(sessionId as never)
       boardViewSync?.(sessionId)
       ensureBoardView(sessionId)
       openChat(sessionId)
     }
     const openBoardTab = (sessionId: string): void => {
+      preferBoardView(sessionId)
       boardViewSync?.(sessionId)
       ensureBoardView(sessionId)
       openChat(sessionId)
@@ -216,6 +220,44 @@ export function apply(ctx: Context): void {
       () => scoped.provide('superagent.agentCenter', agentCenter),
       'superagent: agent center service',
     )
+
+    // 宿主在空白会话（hero）时让 conversation.view 整体返回 null：看板会随
+    // 「还没有对话」一起消失。主控即使还没有对话也必须显示看板，因此在
+    // conversation.hero.frame 上包一层，只把空白主控会话的 hero 内容换成看板；
+    // 对话 composer 仍在右栏「对话」tab，发送消息后主栏继续显示看板。
+    const SuperagentHeroFrame = (props: { hero?: boolean; children?: React.ReactNode }): React.ReactNode => {
+      const host = React.useRef<HTMLDivElement | null>(null)
+      const [state, setState] = React.useState<{ sessionId: string; active: boolean }>({ sessionId: '', active: false })
+      React.useLayoutEffect(() => {
+        if (!props.hero) {
+          setState(current => current.active ? { sessionId: '', active: false } : current)
+          return
+        }
+        const panel = host.current?.closest('[data-slot="main.conversation"]')
+          ?? document.querySelector('[data-slot="main.conversation"]')
+        const sessionId = panel?.querySelector('[data-conversation-session]')?.getAttribute('data-conversation-session') ?? ''
+        const active = sessionId.startsWith('sa-orchestrator-')
+        setState(current => current.sessionId === sessionId && current.active === active ? current : { sessionId, active })
+      }, [props.hero, props.children])
+      if (!props.hero) return props.children
+      return React.createElement(
+        'div',
+        { ref: host, className: 'sa-hero-frame', ...(state.active ? { 'data-sa-hero-frame': '' } : {}) },
+        state.active
+          ? React.createElement(
+            'div',
+            { className: 'sa-board-view', 'data-sa-board-view': '' },
+            React.createElement(SuperagentBoard, { store, services, sessionId: state.sessionId }),
+          )
+          : null,
+        React.createElement('div', { className: state.active ? 'sa-hero-original' : 'sa-hero-keep' }, props.children),
+      )
+    }
+    scoped.slots.inject('conversation.hero.frame', () => scoped.slots.register({
+      name: 'conversation.hero.frame',
+      id: 'superagent-hero-board',
+      order: -1,
+    }, SuperagentHeroFrame))
 
     // 看板只注册在主控会话当前时：普通会话不出现「面板」视图页签。
     let disposeBoardView: (() => void) | undefined
