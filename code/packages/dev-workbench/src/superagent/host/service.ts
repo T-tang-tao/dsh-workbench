@@ -1406,7 +1406,37 @@ export class SuperagentService {
    * Agent 侧唯一的状态推进入口：复用既有转移方法，再补一条 ticket.control 审计事件。
    * 验收通过（decideTicket 的 PASS）不对外，终态仍由人工在页面确认。
    */
+
+  /**
+   * 每次 Agent 执行前重新核对当前授权，而不是只看注册时的快照：
+   * 会话结束、Assignment 被替换、Ticket 终态之后，旧会话不得再产生副作用。
+   */
+  private assertLiveAuthority(sessionId: string, ticketId?: string): SessionIdentity {
+    const identity = this.policy.identity(sessionId)
+    if (!identity) throw new Error(`会话 ${sessionId} 未被注册，拒绝执行`)
+    const session = (this.store as { session?: (id: string) => { status: string } | undefined }).session?.(sessionId)
+    if (session && !['STARTING', 'RUNNING'].includes(session.status)) {
+      throw new Error(`会话 ${sessionId} 已结束（${session.status}），拒绝执行`)
+    }
+    if (identity.ticketId) {
+      if (ticketId && ticketId !== identity.ticketId) throw new Error('只能操作本会话所属 Ticket')
+      const assignment = (this.store as { assignment?: (id: string) => { status: string; sessionId?: string; currentSessionId?: string } | undefined }).assignment?.(identity.assignmentId)
+      // 只拒绝已明确结束的分派；历史数据里存在状态落后的运行中分派，不能一刀切。
+      if (assignment?.status === 'ENDED') throw new Error('Assignment 已结束，拒绝执行')
+      const ticket = this.store.ticket(identity.ticketId)
+      if (!ticket) throw new Error('Ticket 不存在，拒绝执行')
+      if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(ticket.status)) throw new Error(`Ticket 已${ticket.status}，拒绝执行`)
+      if (ticket.activeAssignmentId && ticket.activeAssignmentId !== assignment.assignmentId) throw new Error('分派已被替换，拒绝执行')
+      return identity
+    }
+    // 项目级主控：只能操作显式授权的 Project。
+    const ticket = ticketId ? this.store.ticket(ticketId) : undefined
+    if (ticket && !(identity.projectIds ?? []).includes(ticket.projectId)) throw new Error('Ticket 不属于授权 Project，拒绝执行')
+    return identity
+  }
+
   async controlTicket(ticketId: string, op: TicketControlOp, input: TicketControlInput, actorSessionId: string): Promise<TicketView> {
+    this.assertLiveAuthority(actorSessionId, ticketId)
     this.mustTicket(ticketId)
     const reason = input.reason?.trim() || undefined
     if ((op === 'cancel' || op === 'fail') && !reason) throw new Error(op === 'cancel' ? '取消任务必须在 reason 里说明理由' : '标记失败必须在 reason 里说明理由')
@@ -1931,10 +1961,11 @@ export class SuperagentService {
    */
   async git(ticketId: string, op: string, input: GitInput, sessionId: string): Promise<Record<string, unknown>> {
     const ticket = this.mustTicket(ticketId)
-    const identity = this.policy.identity(sessionId)
-    if (!identity || identity.role !== 'worker' || identity.ticketId !== ticketId) {
+    const registered = this.policy.identity(sessionId)
+    if (!registered || registered.role !== 'worker' || registered.ticketId !== ticketId) {
       throw new Error('只有本 Ticket 的 Worker Session 可以执行 Git 操作')
     }
+    const identity = this.assertLiveAuthority(sessionId, ticketId)
     if (ticket.stage !== 'development' && ticket.stage !== 'delivery') {
       throw new Error('Git 操作只在开发或交付阶段可用')
     }
