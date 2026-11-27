@@ -153,20 +153,21 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
     })
   }
   const openAllWorksAction = (): void => openAllWorks(store, navigate)
+  const entryLocked = busy || handoffBusy || !!pendingHandoffWorkId
 
   return <div className="twb-home">
     <section className="twb-card twb-home-start">
       <div className="twb-section-head">
         <div><h2>你现在想完成什么工作？<Hint text="项目是可选上下文。正式工作统一先创建 Work，再用同一个 Work ID 打开 SuperAgent 主控。" /></h2></div>
-        <button onClick={() => { void load() }} disabled={busy || handoffBusy}><RefreshCw size={14} />刷新</button>
+        <button onClick={() => { void load() }} disabled={entryLocked}><RefreshCw size={14} />刷新</button>
       </div>
       <div className="twb-home-goal">
-        <input data-home-goal value={goal} onChange={event => setGoal(event.target.value)} placeholder="例如：分析登录接口偶发超时并提出修复方案" />
-        <select aria-label="工作项目" value={projectId} onChange={event => onProjectChange(event.target.value)}>
+        <input data-home-goal value={goal} disabled={entryLocked} onChange={event => setGoal(event.target.value)} placeholder="例如：分析登录接口偶发超时并提出修复方案" />
+        <select aria-label="工作项目" value={projectId} disabled={entryLocked} onChange={event => onProjectChange(event.target.value)}>
           <option value="">不关联项目</option>
           {state.workspace?.projects.map(project => <option key={project.id} value={project.id}>{project.name || project.id}</option>)}
         </select>
-        <button className="twb-primary" disabled={!goal.trim() || busy || handoffBusy || !!pendingHandoffWorkId} onClick={() => { void create(goal, true) }}><Bot size={14} />交给主控安排</button>
+        <button className="twb-primary" disabled={!goal.trim() || entryLocked} onClick={() => { void create(goal, true) }}><Bot size={14} />交给主控安排</button>
         <button disabled={!goal.trim() || busy || handoffBusy || !!pendingHandoffWorkId} onClick={() => { void create(goal, false) }}><Plus size={14} />仅创建工作任务</button>
       </div>
       {createError && <div className="twb-alert" role="alert"><strong>工作创建失败</strong><span>{createError}</span></div>}
@@ -179,7 +180,7 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
     </section>
     <section className="twb-home-intents">
       <div className="twb-section-head"><div><h2>快速发起<Hint text="意图卡只提供建议，最终计划由主控结合上下文决定。" /></h2></div></div>
-      <div className="twb-home-intent-grid">{intents.map(item => { const Icon = item.icon; return <button key={item.id} className="twb-home-intent" onClick={() => chooseIntent(item.title)}><Icon size={18} /><strong>{item.title}</strong><span>{item.description}</span></button> })}</div>
+      <div className="twb-home-intent-grid">{intents.map(item => { const Icon = item.icon; return <button key={item.id} className="twb-home-intent" disabled={entryLocked} onClick={() => chooseIntent(item.title)}><Icon size={18} /><strong>{item.title}</strong><span>{item.description}</span></button> })}</div>
     </section>
     <section className="twb-home-columns">
       <HomeList title="等你处理的工作" empty="暂无需要处理的工作" works={works?.filter(work => work.status === 'waiting_human')} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} footer={<p className="twb-muted twb-home-list-note">问题、缺陷、方案、用例与任务单的待决事项在「待我决定」。<button className="twb-link" onClick={() => navigate('cockpit')}>去查看<ArrowRight size={13} /></button></p>} />
