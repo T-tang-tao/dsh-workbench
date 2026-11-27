@@ -30,7 +30,7 @@ import { GitEnvironmentService } from './git-environment.ts'
 import type { GitEnvOperationRecord } from './git-environment.ts'
 import { InitRecords, initRecordsDomain } from './init-records.ts'
 import type { InitRecord } from './init-records.ts'
-import { callerSessionId } from './call-session.ts'
+import { assertAgentRemoteCall, callerSessionId } from './call-session.ts'
 import { losslessOf, objectWithout, requirementVersionResult } from './requirement-version-results.ts'
 import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowUpdate, FeedbackWorkflowApproval, FeedbackWorkflowOptions, FeedbackWorkflowView } from '../shared/api.ts'
 import { TaskManager } from './tasks.ts'
@@ -583,6 +583,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('updateWorkspaceConfig')
   async updateWorkspaceConfig(request:WorkspaceConfigWrite):Promise<WorkspaceView>{
+    assertAgentRemoteCall('updateWorkspaceConfig')
     await this.ready()
     try{
       this.validateWorkspace(request.workspaceRoot)
@@ -779,46 +780,57 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('createWork')
   async createWork(request:WorkCreateRequest):Promise<WorkCreateResult>{
+    assertAgentRemoteCall('createWork')
     try{await this.ready();return await this.workService!.create(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('getWork')
   async getWork(workId:string):Promise<Work|null>{
+    assertAgentRemoteCall('getWork')
     try{await this.ready();return await this.workService!.get(workId)}catch(error){throw errorOf(error)}
   }
   @Remote('listWorks')
   async listWorks(request:WorkListRequest):Promise<Work[]>{
+    assertAgentRemoteCall('listWorks')
     try{await this.ready();return await this.workService!.list(request)}catch(error){throw errorOf(error)}
   }
   @Remote('updateWork')
   async updateWork(request:WorkUpdateRequest):Promise<Work>{
+    assertAgentRemoteCall('updateWork')
     try{await this.ready();return await this.workService!.update(request)}catch(error){throw errorOf(error)}
   }
   @Remote('transitionWork')
   async transitionWork(request:WorkTransitionRequest):Promise<Work>{
+    assertAgentRemoteCall('transitionWork')
     try{await this.ready();return await this.workService!.transition(request, 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('archiveWork')
   async archiveWork(request:WorkArchiveRequest):Promise<Work>{
+    assertAgentRemoteCall('archiveWork')
     try{await this.ready();return await this.workService!.archive(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('restoreWork')
   async restoreWork(request:WorkRestoreRequest):Promise<Work>{
+    assertAgentRemoteCall('restoreWork')
     try{await this.ready();return await this.workService!.restore(request)}catch(error){throw errorOf(error)}
   }
   @Remote('deleteWork')
   async deleteWork(request:WorkDeleteRequest):Promise<WorkDeleteResult>{
+    assertAgentRemoteCall('deleteWork')
     try{await this.ready();return await this.workService!.delete(request)}catch(error){throw errorOf(error)}
   }
   @Remote('linkWorkProject')
   async linkWorkProject(request:WorkProjectLinkCreateRequest):Promise<Work>{
+    assertAgentRemoteCall('linkWorkProject')
     try{await this.ready();return await this.workService!.linkProject(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('unlinkWorkProject')
   async unlinkWorkProject(request:WorkProjectUnlinkRequest):Promise<Work>{
+    assertAgentRemoteCall('unlinkWorkProject')
     try{await this.ready();return await this.workService!.unlinkProject(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('listProjectWorks')
   async listProjectWorks(request:ProjectWorksListRequest):Promise<Work[]>{
+    assertAgentRemoteCall('listProjectWorks')
     try{await this.ready();return await this.workService!.listProjectWorks(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
 
@@ -1034,6 +1046,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('startWorkAgentRun')
   async startWorkAgentRun(request: AgentRunStartRequest): Promise<Run> {
+    assertAgentRemoteCall('startWorkAgentRun')
     try {
       await this.ready()
       if (!internalRegistry.has('superagent-execution')) throw new Error('SuperAgent execution adapter is unavailable')
@@ -1104,6 +1117,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('refreshWorkAgentRun')
   async refreshWorkAgentRun(workId: string, runId: string): Promise<Run> {
+    assertAgentRemoteCall('refreshWorkAgentRun')
     try {
       await this.ready()
       if (!internalRegistry.has('superagent-execution')) throw new Error('SuperAgent execution adapter is unavailable')
@@ -1196,6 +1210,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('startWorkTestRun')
   async startWorkTestRun(request: TestRunStartRequest): Promise<Run> {
+    assertAgentRemoteCall('startWorkTestRun')
     try {
       await this.ready()
       const input = testRunStartSchema.parse(request)
@@ -1278,6 +1293,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('refreshWorkTestRun')
   async refreshWorkTestRun(workId: string, runId: string): Promise<Run> {
+    assertAgentRemoteCall('refreshWorkTestRun')
     try {
       await this.ready()
       const run = await this.workService!.getRun(workId, runId)
@@ -1291,6 +1307,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('cancelWorkRun')
   async cancelWorkRun(workId:string,runId:string,reason?:string):Promise<Run>{
+    assertAgentRemoteCall('cancelWorkRun')
     try{
       await this.ready()
       const cancelReason=reason??'User requested cancellation'
@@ -1337,6 +1354,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('refreshWorkRun')
   async refreshWorkRun(workId:string,runId:string):Promise<Run>{
+    assertAgentRemoteCall('refreshWorkRun')
     await this.ready()
     const run=await this.workService!.getRun(workId,runId)
     if(!run)throw errorOf(new Error('Run not found: '+runId))
@@ -1347,10 +1365,12 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('listWorkArtifacts')
   async listWorkArtifacts(workId: string, stepId?: string, runId?: string): Promise<Artifact[]> {
+    assertAgentRemoteCall('listWorkArtifacts')
     try { await this.ready(); return await this.workService!.listArtifacts(workId, stepId, runId) } catch(error) { throw errorOf(error) }
   }
   @Remote('getWorkArtifact')
   async getWorkArtifact(workId: string, artifactId: string): Promise<Artifact | null> {
+    assertAgentRemoteCall('getWorkArtifact')
     try { await this.ready(); return await this.workService!.getArtifact(workId, artifactId) } catch(error) { throw errorOf(error) }
   }
   private uiDesignService(): UiDesignService {
@@ -1359,59 +1379,73 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('recordUiImpact')
   async recordUiImpact(request: RecordUiImpactRequest): Promise<UiImpactArtifactView> {
+    assertAgentRemoteCall('recordUiImpact')
     try { await this.ready(); return await this.uiDesignService().recordImpact(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
   @Remote('listUiDesignVersions')
   async listUiDesignVersions(workId: string): Promise<UiDesignVersionSummary[]> {
+    assertAgentRemoteCall('listUiDesignVersions')
     try { await this.ready(); return await this.uiDesignService().listVersions(workId) } catch(error) { throw errorOf(error) }
   }
   @Remote('listUiDesignDrafts')
   async listUiDesignDrafts(request: ListUiDesignDraftsRequest): Promise<UiDesignDraft[]> {
+    assertAgentRemoteCall('listUiDesignDrafts')
     try { await this.ready(); return await this.uiDesignService().listDrafts(request) } catch(error) { throw errorOf(error) }
   }
   @Remote('registerUiDesignVersion')
   async registerUiDesignVersion(request: RegisterUiDesignVersionRequest): Promise<UiRegisterResult> {
+    assertAgentRemoteCall('registerUiDesignVersion')
     try { await this.ready(); return await this.uiDesignService().registerVersion(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
   @Remote('getUiDesignVersion')
   async getUiDesignVersion(workId: string, designId: string, version: number): Promise<UiDesignVersionView> {
+    assertAgentRemoteCall('getUiDesignVersion')
     try { await this.ready(); return await this.uiDesignService().getVersion(workId, designId, version) } catch(error) { throw errorOf(error) }
   }
   @Remote('readUiDesignFile')
   async readUiDesignFile(request: ReadUiDesignFileRequest): Promise<ReadUiDesignFileResult> {
+    assertAgentRemoteCall('readUiDesignFile')
     try { await this.ready(); return await this.uiDesignService().readFile(request) } catch(error) { throw errorOf(error) }
   }
   @Remote('generateUiHandoff')
   async generateUiHandoff(request: GenerateUiHandoffRequest): Promise<UiHandoffResult> {
+    assertAgentRemoteCall('generateUiHandoff')
     try { await this.ready(); return await this.uiDesignService().generateHandoff(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
   @Remote('getUiDesignCapabilities')
   async getUiDesignCapabilities(): Promise<UiDesignCapabilities> {
+    assertAgentRemoteCall('getUiDesignCapabilities')
     try { await this.ready(); return await this.uiDesignService().capabilities() } catch(error) { throw errorOf(error) }
   }
   @Remote('listProjectUiDesignAssets')
   async listProjectUiDesignAssets(projectId: string): Promise<UiDesignAssetSummary[]> {
+    assertAgentRemoteCall('listProjectUiDesignAssets')
     try { await this.ready(); return await this.uiDesignService().listProjectAssets(projectId, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
   @Remote('recordUiQa')
   async recordUiQa(request: RecordUiQaRequest): Promise<UiQaReportView> {
+    assertAgentRemoteCall('recordUiQa')
     try { await this.ready(); return await this.uiDesignService().recordQa(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
   @Remote('createUiVisualEdit')
   async createUiVisualEdit(request: CreateUiVisualEditRequest): Promise<UiVisualEditView> {
+    assertAgentRemoteCall('createUiVisualEdit')
     try { await this.ready(); return await this.uiDesignService().createVisualEdit(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
   @Remote('createWorkArtifact')
   async createWorkArtifact(request: ArtifactCreateRequest): Promise<Artifact> {
+    assertAgentRemoteCall('createWorkArtifact')
     try { await this.ready(); return await this.workService!.createArtifact(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
   @Remote('appendWorkArtifactVersion')
   async appendWorkArtifactVersion(request: ArtifactVersionAppendRequest): Promise<Artifact> {
+    assertAgentRemoteCall('appendWorkArtifactVersion')
     try { await this.ready(); return await this.workService!.appendArtifactVersion(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
 
   @Remote('submitWorkArtifact')
   async submitWorkArtifact(request: ArtifactSubmitRequest): Promise<ArtifactDecision> {
+    assertAgentRemoteCall('submitWorkArtifact')
     try {
       await this.ready()
       if (callerSessionId()) throw new Error('Only a human can submit an Artifact for review')
@@ -1421,6 +1455,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('startWorkArtifactReview')
   async startWorkArtifactReview(request: ArtifactDecisionStartReviewRequest): Promise<ArtifactDecision> {
+    assertAgentRemoteCall('startWorkArtifactReview')
     try {
       await this.ready()
       if (callerSessionId()) throw new Error('Only a human can start Artifact review')
@@ -1430,6 +1465,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('decideWorkArtifact')
   async decideWorkArtifact(request: ArtifactDecisionResolveRequest): Promise<ArtifactDecision> {
+    assertAgentRemoteCall('decideWorkArtifact')
     try {
       await this.ready()
       if (callerSessionId()) throw new Error('Only a human can approve or reject an Artifact')
@@ -1439,6 +1475,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('promoteWorkArtifact')
   async promoteWorkArtifact(input: ArtifactPromotionRequest): Promise<ArtifactPromotion> {
+    assertAgentRemoteCall('promoteWorkArtifact')
     try {
       await this.ready()
       if (callerSessionId()) throw new Error('Only a human can promote an Artifact into a Project Asset')
@@ -1540,22 +1577,27 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('listWorkRuns')
   async listWorkRuns(workId:string,stepId?:string):Promise<Run[]>{
+    assertAgentRemoteCall('listWorkRuns')
     try{await this.ready();return await this.workService!.listRuns(workId,stepId)}catch(error){throw errorOf(error)}
   }
   @Remote('getWorkRun')
   async getWorkRun(workId:string,runId:string):Promise<Run|null>{
+    assertAgentRemoteCall('getWorkRun')
     try{await this.ready();return await this.workService!.getRun(workId,runId)}catch(error){throw errorOf(error)}
   }
   @Remote('createWorkRun')
   async createWorkRun(request:RunCreateRequest):Promise<RunCreateResult>{
+    assertAgentRemoteCall('createWorkRun')
     try{await this.ready();return await this.workService!.createRun(request,callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('updateWorkRun')
   async updateWorkRun(request:RunUpdateRequest):Promise<Run>{
+    assertAgentRemoteCall('updateWorkRun')
     try{await this.ready();return await this.workService!.updateRun(request,callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('confirmWorkRunContext')
   async confirmWorkRunContext(request:RunContextConfirmRequest):Promise<Run>{
+    assertAgentRemoteCall('confirmWorkRunContext')
     try {
       await this.ready()
       const work = await this.workService!.get(request.workId)
@@ -1568,61 +1610,74 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('appendWorkRunEvidence')
   async appendWorkRunEvidence(request:RunEvidenceAppendRequest):Promise<Run>{
+    assertAgentRemoteCall('appendWorkRunEvidence')
     try{await this.ready();return await this.workService!.appendRunEvidence(request)}catch(error){throw errorOf(error)}
   }
   @Remote('listWorkPlans')
   async listWorkPlans(workId:string):Promise<Plan[]>{
+    assertAgentRemoteCall('listWorkPlans')
     try{await this.ready();return await this.workService!.listPlans(workId)}catch(error){throw errorOf(error)}
   }
   @Remote('listWorkSteps')
   async listWorkSteps(workId:string,planId:string):Promise<Step[]>{
+    assertAgentRemoteCall('listWorkSteps')
     try{await this.ready();return await this.workService!.listSteps(workId,planId)}catch(error){throw errorOf(error)}
   }
   @Remote('createWorkPlan')
   async createWorkPlan(request:PlanCreateRequest):Promise<Work>{
+    assertAgentRemoteCall('createWorkPlan')
     try{await this.ready();return await this.workService!.createPlan(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('transitionWorkPlan')
   async transitionWorkPlan(request:PlanTransitionRequest):Promise<Work>{
+    assertAgentRemoteCall('transitionWorkPlan')
     try{await this.ready();return await this.workService!.transitionPlan(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('createWorkStep')
   async createWorkStep(request:StepCreateRequest):Promise<Work>{
+    assertAgentRemoteCall('createWorkStep')
     try{await this.ready();return await this.workService!.createStep(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('updateWorkStep')
   async updateWorkStep(request:StepUpdateRequest):Promise<Work>{
+    assertAgentRemoteCall('updateWorkStep')
     try{await this.ready();return await this.workService!.updateStep(request)}catch(error){throw errorOf(error)}
   }
   @Remote('transitionWorkStep')
   async transitionWorkStep(request:StepTransitionRequest):Promise<Work>{
+    assertAgentRemoteCall('transitionWorkStep')
     try{await this.ready();return await this.workService!.transitionStep(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
 
   @Remote('acceptWorkStep')
   async acceptWorkStep(request:StepAcceptRequest):Promise<Work>{
+    assertAgentRemoteCall('acceptWorkStep')
     try{await this.ready();return await this.workService!.acceptStep(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('getWorkCompletionGate')
   async getWorkCompletionGate(workId:string):Promise<WorkCompletionGate>{
+    assertAgentRemoteCall('getWorkCompletionGate')
     try{await this.ready();return await this.workService!.getCompletionGate(workId)}catch(error){throw errorOf(error)}
   }
 
   /** Read-only legacy Ticket association projection; never mutates SuperAgent records. */
   @Remote('listWorkTicketLinks')
   async listWorkTicketLinks(workId:string):Promise<WorkTicketLink[]>{
+    assertAgentRemoteCall('listWorkTicketLinks')
     try{await this.ready();return await this.workService!.listTicketLinks(workId, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
 
   /** Read-only projection of legacy Ticket.plan / stages into the Work Plan view. */
   @Remote('listWorkLegacyPlans')
   async listWorkLegacyPlans(workId:string):Promise<LegacyPlanProjection[]>{
+    assertAgentRemoteCall('listWorkLegacyPlans')
     try{await this.ready();return await this.workService!.listLegacyPlans(workId, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
 
   /** 用户主动开户：清单缺失时创建空清单；纯读取（workspace）仍按原口径报缺失。 */
   @Remote('initializeWorkspace')
   async initializeWorkspace(signal:AbortSignal):Promise<WorkspaceView>{
+    assertAgentRemoteCall('initializeWorkspace')
     const config=this.snapshot()
     // Runtime 进程以工作区根为 cwd；目录尚不存在时 spawn 会直接 ENOENT，开户前先建目录再交给 Python 写清单。
     if(config.workspaceRoot.trim())mkdirSync(resolve(config.workspaceRoot),{recursive:true})
@@ -1727,6 +1782,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('bindFeedbackWorkflow')
   async bindFeedbackWorkflow(request:FeedbackWorkflowBinding,signal:AbortSignal):Promise<FeedbackWorkflowView> {
+    assertAgentRemoteCall('bindFeedbackWorkflow')
     if(callerSessionId())throw new Error('Only a human can bind a workflow')
     await this.ready();const config=this.validateWorkspace(request.workspaceRoot)
     return this.projectOperation(config,request.projectId,async()=>{
@@ -1750,6 +1806,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('getFeedbackWorkflow')
   async getFeedbackWorkflow(request:FeedbackWorkflowLookup,signal:AbortSignal):Promise<FeedbackWorkflowView | null> {
+    assertAgentRemoteCall('getFeedbackWorkflow')
     await this.ready();const config=this.validateWorkspace(request.workspaceRoot)
     const caller=callerSessionId();if(caller&&caller!==request.sessionId)throw new Error('Session mismatch')
     const lookup={...request,workspaceRoot:workspaceIdentity(config.workspaceRoot)}
@@ -1768,6 +1825,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('updateFeedbackWorkflow')
   async updateFeedbackWorkflow(request:FeedbackWorkflowUpdate,signal:AbortSignal):Promise<FeedbackWorkflowView> {
+    assertAgentRemoteCall('updateFeedbackWorkflow')
     const sessionId=callerSessionId();if(!sessionId)throw new Error('Agent session required')
     await this.ready();const config=this.validateWorkspace(request.workspaceRoot)
     return this.projectOperation(config,request.projectId,async()=>{
@@ -1777,6 +1835,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('approveFeedbackWorkflow')
   async approveFeedbackWorkflow(request:FeedbackWorkflowApproval,signal:AbortSignal):Promise<FeedbackWorkflowView> {
+    assertAgentRemoteCall('approveFeedbackWorkflow')
     if(callerSessionId())throw new Error('Only a human can approve a workflow')
     await this.ready();const config=this.validateWorkspace(request.workspaceRoot)
     return this.projectOperation(config,request.projectId,async()=>{
@@ -1791,6 +1850,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('setFeedbackWorkflowOptions')
   async setFeedbackWorkflowOptions(request:FeedbackWorkflowOptions,signal:AbortSignal):Promise<FeedbackWorkflowView> {
+    assertAgentRemoteCall('setFeedbackWorkflowOptions')
     if(callerSessionId())throw new Error('Only a human can change workflow options')
     if(typeof request.functionalCases!=='boolean')throw new Error('Invalid functional cases option')
     await this.ready();const config=this.validateWorkspace(request.workspaceRoot)
