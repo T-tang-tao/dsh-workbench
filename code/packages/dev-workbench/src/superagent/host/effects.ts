@@ -17,6 +17,8 @@ export class EffectQueue {
   private readonly handlers = new Map<string, EffectHandler>()
   private timer?: ReturnType<typeof setInterval>
   private draining = false
+  /** 本进程正在执行的 effectId：租约过期也不能回收自己还在跑的记录，否则会并发重跑同一 payload。 */
+  private readonly active = new Set<string>()
 
   constructor(private readonly store: Store) {}
 
@@ -70,12 +72,54 @@ export class EffectQueue {
     this.draining = true
     try {
       const now = Date.now()
+      // 先回收租约过期的 running：没有归还记录的执行者已经不在了，否则这些记录永远不进队列。
+      await this.reclaimExpired(new Date(now))
       const due = this.store.effects()
         .filter(item => item.status === 'pending' && Date.parse(item.dueAt) <= now)
         .sort((a, b) => a.dueAt.localeCompare(b.dueAt))
       for (const effect of due) await this.run(effect)
     } finally {
       this.draining = false
+    }
+  }
+
+  /**
+   * 宿主重启后，上一个进程遗留的 running 记录不会自己回到队列。启动 drain 之前调用一次。
+   * attempts 与 lastError 是审计事实，保留不动；只重置执行状态与租约。
+   * 注意「handler 已成功、done 尚未落盘」的窗口无法从本地状态区分，因此语义是至少一次；
+   * 下游投递必须用稳定幂等键（例如 notificationId）抵消重复。
+   */
+  async recover(): Promise<number> {
+    const now = new Date().toISOString()
+    let recovered = 0
+    for (const item of this.store.effects()) {
+      if (item.status !== 'running') continue
+      const next = await this.store.updateEffect(item.effectId, current => current.status !== 'running' ? current : ({
+        ...current,
+        status: 'pending',
+        dueAt: now,
+        leaseUntil: undefined,
+        updatedAt: now,
+      }))
+      if (next.status === 'pending') recovered += 1
+    }
+    return recovered
+  }
+
+  /** running 记录的租约到期且未续期，说明执行者已中断；回收为可执行状态。 */
+  private async reclaimExpired(now: Date): Promise<void> {
+    const nowIso = now.toISOString()
+    for (const item of this.store.effects()) {
+      if (item.status !== 'running' || this.active.has(item.effectId)) continue
+      const lease = item.leaseUntil ? Date.parse(item.leaseUntil) : Date.parse(item.updatedAt) + LEASE_MS
+      if (Number.isFinite(lease) && lease > now.getTime()) continue
+      await this.store.updateEffect(item.effectId, current => current.status !== 'running' ? current : ({
+        ...current,
+        status: 'pending',
+        dueAt: nowIso,
+        leaseUntil: undefined,
+        updatedAt: nowIso,
+      }))
     }
   }
 
@@ -94,6 +138,7 @@ export class EffectQueue {
       return
     }
     const leaseUntil = new Date(Date.now() + LEASE_MS).toISOString()
+    this.active.add(effect.effectId)
     await this.store.updateEffect(effect.effectId, current => ({
       ...current, status: 'running', leaseUntil, updatedAt: new Date().toISOString(),
     }))
@@ -132,6 +177,8 @@ export class EffectQueue {
           updatedAt: now.toISOString(),
         }
       })
+    } finally {
+      this.active.delete(effect.effectId)
     }
   }
 }

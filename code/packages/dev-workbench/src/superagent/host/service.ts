@@ -259,6 +259,8 @@ export class SuperagentService {
     }, 15000)
     this.queueTimer.unref?.()
     await this.recover()
+    // 上一次宿主进程留下的 running 记录不会自己回到队列，必须在本次 drain 前回收。
+    await this.effects.recover()
     await this.executionIsolation.reconcile(new Set(this.store.allSessions().filter(item => ['STARTING', 'RUNNING'].includes(item.status)).map(item => item.sessionId)))
     await this.reconcileWorkspaces()
     await this.effects.drain().catch(() => undefined)

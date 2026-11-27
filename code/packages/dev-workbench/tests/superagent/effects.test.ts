@@ -126,4 +126,44 @@ describe('effect queue', () => {
     expect(calls).toBe(2)
     expect([...rows.values()][0].status).toBe('done')
   })
+
+  it('recovers an effect left running by a previous host process', async () => {
+    const { store, rows } = memoryStore()
+    rows.set('eff-restart', {
+      effectId: 'eff-restart', kind: 'deliver', key: 'ticket:1', payload: JSON.stringify({ text: 'survived' }),
+      status: 'running', attempts: 2, dueAt: '2026-01-01T00:00:00.000Z',
+      lastError: 'previous failure', leaseUntil: '2026-01-01T00:05:00.000Z',
+      createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+    })
+    const queue = new EffectQueue(store)
+    const handled: unknown[] = []
+    queue.register('deliver', async payload => { handled.push(payload) })
+
+    expect(await queue.recover()).toBe(1)
+    const recovered = rows.get('eff-restart')!
+    expect(recovered.status).toBe('pending')
+    expect(recovered.attempts).toBe(2)
+    expect(recovered.lastError).toBe('previous failure')
+    expect(JSON.parse(recovered.payload)).toEqual({ text: 'survived' })
+
+    await queue.drain()
+    expect(handled).toEqual([{ text: 'survived' }])
+    expect(rows.get('eff-restart')!.status).toBe('done')
+  })
+
+  it('reclaims a running effect whose lease expired without touching a live lease', async () => {
+    const { store, rows } = memoryStore()
+    const base = {
+      kind: 'deliver', payload: JSON.stringify({ text: 'x' }), status: 'running' as const, attempts: 1,
+      dueAt: '2026-01-01T00:00:00.000Z', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+    }
+    rows.set('eff-expired', { ...base, effectId: 'eff-expired', key: 'k-expired', leaseUntil: new Date(Date.now() - 60_000).toISOString() })
+    rows.set('eff-live', { ...base, effectId: 'eff-live', key: 'k-live', leaseUntil: new Date(Date.now() + 60_000).toISOString() })
+    const queue = new EffectQueue(store)
+    queue.register('deliver', async () => undefined)
+
+    await queue.drain()
+    expect(rows.get('eff-expired')!.status).toBe('done')
+    expect(rows.get('eff-live')!.status).toBe('running')
+  })
 })
