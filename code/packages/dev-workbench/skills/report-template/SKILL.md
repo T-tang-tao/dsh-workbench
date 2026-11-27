@@ -40,9 +40,10 @@ type: test-report
 | success / fail / error / pass_flaky / p0_skipped | 原始计数 |
 | 通过率 | 沿用 result.summary.pass_rate，不掩盖跳过与未完成 |
 | 环境 | 实测状态、WARN 和额外核验，不把静态通过当探活通过 |
+| 性能证据 | locust-stats.csv / locust-failures.csv / perf-summary.json；位于本次 run 的 artifacts/，日志按脱敏规则处理 |
 
 ## 失败与缺陷
-case_id、级别、失败表现、环境/脚本/数据/产品/待确认归因、依据、证据和处理状态。
+case_id、级别、失败表现、环境/脚本/数据/产品/待确认归因、依据、证据和处理状态。性能失败引用阈值、统计 CSV 与失败样本。性能结论只描述本次场景、环境和负载，不推导容量上限或生产可用性。
 产品缺陷链接 defects.yaml；修复后引用 regression_case_ids 和验证 run。
 
 ## 重跑与风险

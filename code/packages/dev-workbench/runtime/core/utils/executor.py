@@ -12,7 +12,7 @@ from referencing import Registry
 from referencing.exceptions import NoSuchResource
 
 from security.policy import PolicyViolation, enforce_action_policy, enforce_case_policy
-from utils.assert_engine import evaluate_all
+from testrunner.api.assert_engine import evaluate_all
 from utils.case_schema import parse_action, resolve_auth_mode, validate_case
 from utils.context import RunContext, resolve
 from utils.logger import log
@@ -223,7 +223,7 @@ def execute_case(
                 # Their response may therefore be extracted for later steps.
                 for var_name, path in (action.get("extract") or {}).items():
                     if hasattr(response, "json"):
-                        from utils.jsonpath import get_path
+                        from testrunner.api.jsonpath import get_path
                         value = get_path(response.json(), path)
                     else:
                         value = response.get(path) if isinstance(response, dict) else None
@@ -280,7 +280,7 @@ def execute_case(
                         rec_data["response"] = response
                     for var_name, path in ((step.get("extract") or {}) if record["status"] == "success" else {}).items():
                         if hasattr(response, "json"):
-                            from utils.jsonpath import get_path
+                            from testrunner.api.jsonpath import get_path
                             value = get_path(response.json(), path)
                         else:
                             value = response.get(path) if isinstance(response, dict) else None

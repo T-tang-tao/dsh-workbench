@@ -7,7 +7,7 @@ impact:
     - source: ["backend/**"]
       tests: ["testcases/**"]
     - source: ["frontend/**"]
-      tests: ["testcases/ui/**"]
+      tests: ["testcases/**"]
 gates:
   max_high_findings: 0
   require_impact_mapping: true

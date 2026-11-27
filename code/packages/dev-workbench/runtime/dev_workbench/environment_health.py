@@ -18,9 +18,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from security.redaction import redact
 from utils.config import load_env
-from utils.db_client import DBClient
+from testrunner.api.db_client import DBClient
 from utils.probe import ProbeConfigError, probe_url, resolve_probe_spec
-from utils.ssh_client import SSHClient
+from testrunner.api.ssh_client import SSHClient
 
 from dev_workbench.environments import environment_fingerprint
 

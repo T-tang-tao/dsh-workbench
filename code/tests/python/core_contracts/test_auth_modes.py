@@ -16,9 +16,9 @@ import pytest
 import requests
 import responses
 
-from utils.auth import build_auth_provider
+from testrunner.api.auth import build_auth_provider
 from utils.executor import execute_case
-from utils.http_client import HTTPClient
+from testrunner.api.http_client import HTTPClient
 from utils.result_builder import CaseRecorder, RunResult
 
 
@@ -325,7 +325,7 @@ def test_anonymous_clients_are_isolated_between_cases():
 
 
 def test_custom_header_sends_token_without_bearer_prefix():
-    from utils.auth import build_auth_from_env
+    from testrunner.api.auth import build_auth_from_env
 
     env = {"auth": {"header": "X-DSH-Token", "token": "abc123"}}
     provider = build_auth_from_env(env, session=requests.Session())
@@ -333,7 +333,7 @@ def test_custom_header_sends_token_without_bearer_prefix():
 
 
 def test_authorization_header_keeps_bearer_prefix():
-    from utils.auth import build_auth_from_env
+    from testrunner.api.auth import build_auth_from_env
 
     env = {"auth": {"header": "Authorization", "token": "abc123"}}
     provider = build_auth_from_env(env, session=requests.Session())
@@ -341,7 +341,7 @@ def test_authorization_header_keeps_bearer_prefix():
 
 
 def test_authorization_header_matches_case_insensitively():
-    from utils.auth import build_auth_from_env
+    from testrunner.api.auth import build_auth_from_env
 
     env = {"auth": {"header": "authorization", "token": "abc123"}}
     provider = build_auth_from_env(env, session=requests.Session())
@@ -349,7 +349,7 @@ def test_authorization_header_matches_case_insensitively():
 
 
 def test_explicit_token_prefix_overrides_default():
-    from utils.auth import build_auth_from_env
+    from testrunner.api.auth import build_auth_from_env
 
     env = {"auth": {"header": "Token", "token": "abc123", "token_prefix": "Token "}}
     provider = build_auth_from_env(env, session=requests.Session())
@@ -363,7 +363,7 @@ def test_explicit_token_prefix_overrides_default():
 
 def test_numeric_token_is_sent_as_string_instead_of_dropped():
     """YAML 会把 40 位纯数字 token 解析成 int；配置了就必须发出去。"""
-    from utils.auth import build_auth_from_env
+    from testrunner.api.auth import build_auth_from_env
 
     env = {"auth": {"header": "X-DSH-Token", "token": 0}}
     provider = build_auth_from_env(env, session=requests.Session())
@@ -375,7 +375,7 @@ def test_numeric_token_is_sent_as_string_instead_of_dropped():
 
 
 def test_unconfigured_token_sends_no_auth_header():
-    from utils.auth import build_auth_from_env
+    from testrunner.api.auth import build_auth_from_env
 
     provider = build_auth_from_env({"auth": {"header": "X-DSH-Token"}}, session=requests.Session())
     assert provider.headers() == {}

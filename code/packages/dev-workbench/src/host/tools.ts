@@ -33,7 +33,7 @@ const descriptors:Record<string,ToolDescriptor>={
   saveVersionPlan:{name:'dsh_dev_save_version_plan',description:'更新版本测试计划草稿或标记 reviewed。审阅前必须补齐影响建议；此操作不修改自动化脚本，也不启动测试。'},
   repositoryCredential:{name:'dsh_dev_get_repository_credential_status',description:'输入projectId检查令牌引用和系统凭据库连接状态；不返回令牌、用户名凭据或可复用秘密。'},
   reviewFunctionalCases:{name:'dsh_dev_review_functional_cases',description:'对projectId中的 caseIds 批量更新功能用例评审状态；ID 需来自当前外部功能资产，未指定评审状态按待评审计。'},
-  engines:{name:'dsh_dev_list_test_engines',description:'查看当前可用测试 Engine Provider。pytest 是默认执行引擎，其他 Provider 不可用时不得假报支持。'},
+  engines:{name:'dsh_dev_list_test_engines',description:'查看 pytest 与 Locust 性能引擎及可用性；pytest 是默认执行引擎，性能驱动不可用时不得假报支持。'},
   workspace:{name:'dsh_dev_get_workspace',description:'查看当前测试资产工作区及已注册项目。返回配置状态和项目ID，选择项目后再查询需求、用例或执行测试。'},
   project:{name:'dsh_dev_get_project',description:'输入projectId，查看环境服务地址、默认执行参数和自动化用例摘要。返回静态设计资产，不表示pytest已收集或测试已通过。'},
   assets:{name:'dsh_dev_get_assets',description:'输入projectId，查看资产规模与诊断：需求计数与需求索引（编号/标题/模块/风险/状态）、模块规模、功能用例/自动化/缺陷/反馈/方案计数、覆盖缺口与无效引用样本。不含需求正文与验收标准，需要时读 requirements.yaml 或模块文档；完整快照超过 64KB 时落盘并返回 spill 路径。'},

@@ -37,7 +37,7 @@ def _probe_to_dict(result: ProbeCheckResult) -> Dict[str, Any]:
 # 加载 Agent 结果收集插件（plugins/agent_hooks.py）
 pytest_plugins = ["plugins.agent_hooks"]
 
-from dev_workbench.pytest_adapter import business_case_for_item
+from dev_workbench.pytest_adapter import business_case_for_item, suite_matches
 
 
 def pytest_collection_modifyitems(config, items):
@@ -54,12 +54,9 @@ def pytest_collection_modifyitems(config, items):
         case = business_case_for_item(item)
         if isinstance(case, dict):
             level_matched = level == "all" or str(case.get("priority", "")).upper() == level
-            suite_matched = suite == "all" or str(case.get("type", "")).lower() == suite
         else:
             level_matched = level == "all" or item.get_closest_marker(level) is not None
-            # Legacy tests often have no suite marker. Keep them selected; markers opt into filtering.
-            suite_markers = {name for name in ("api", "workflow", "ui", "perf") if item.get_closest_marker(name) is not None}
-            suite_matched = suite == "all" or not suite_markers or suite in suite_markers
+        suite_matched = suite_matches(item, case, suite)
         case_matched = selected_ids is None or (
             isinstance(case, dict) and canonical_case_id(str(case.get("case_id", ""))) in selected_ids
         )
@@ -136,17 +133,17 @@ def env(request):
 def auth(env):
     """鉴权：静态 token 或登录接口获取。401 时由 http_client 自动刷新。
 
-    实现见 ``utils.auth.build_auth_from_env``；本 fixture 与 contract test
+    实现见 ``testrunner.api.auth.build_auth_from_env``；本 fixture 与 contract test
     共享同一工厂（避免 fixture / test 实现漂移导致单方回归但测试仍通过）。
     """
-    from utils.auth import build_auth_from_env
+    from testrunner.api.auth import build_auth_from_env
 
     return build_auth_from_env(env)
 
 
 @pytest.fixture(scope="session")
 def http(env, auth):
-    from utils.http_client import HTTPClient
+    from testrunner.api.http_client import HTTPClient
 
     return HTTPClient.from_env(env, auth=auth)
 
@@ -167,7 +164,7 @@ def http_anonymous(env):
       - 改 function 后每个 case 拿到独立 session,teardown 主动 close,
         防止连接泄漏 + 保证 case 级隔离
     """
-    from utils.http_client import HTTPClient
+    from testrunner.api.http_client import HTTPClient
 
     client = HTTPClient.from_env(env, auth=None)
     yield client
@@ -179,7 +176,7 @@ def db(env):
     if not env.get("db"):
         yield None
         return
-    from utils.db_client import DBClient
+    from testrunner.api.db_client import DBClient
 
     client = DBClient.from_env(env)
     client.connect()
@@ -195,7 +192,7 @@ def ssh(env):
     if not env.get("ssh"):
         yield None
         return
-    from utils.ssh_client import SSHClient
+    from testrunner.api.ssh_client import SSHClient
 
     client = SSHClient.from_env(env)
     client.connect()

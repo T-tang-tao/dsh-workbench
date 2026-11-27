@@ -38,6 +38,7 @@
     "runtime/core/**/*.py",
     "runtime/core/pytest.ini",
     "runtime/core/report/*.json",
+    "runtime/testrunner/**/*.py",
     "runtime/dev_workbench/**/*.py",
     "runtime/workbench/**/*.py",
     "runtime/pyproject.toml",

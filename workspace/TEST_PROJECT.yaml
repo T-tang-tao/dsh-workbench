@@ -13,9 +13,8 @@ execution:
   test_entry: testcases
   suites:
     api: testcases
-    workflow: testcases/workflows
-    ui: testcases/ui
-    perf: testcases/perf
+    workflow: testcases
+    perf: testcases
   default_suite: api
   default_env: selftest
   default_level: all

@@ -534,7 +534,7 @@ describe('test engineer module content', () => {
   })
   it('offers every CLI suite and only CLI-supported priorities for collection', async () => {
     const { props } = await fixture(); const html = renderToStaticMarkup(React.createElement(ExecutionScope, props))
-    for (const suite of ['all', 'api', 'workflow', 'ui', 'perf']) expect(html).toContain(`value="${suite}"`)
+    for (const suite of ['all', 'api', 'workflow', 'perf']) expect(html).toContain(`value="${suite}"`)
     expect(html).not.toContain('value="business"')
     expect(html).not.toContain('P3')
   })

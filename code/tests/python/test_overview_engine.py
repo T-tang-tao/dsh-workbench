@@ -177,7 +177,10 @@ def test_engine_provider_defaults_to_pytest_and_rejects_other_engines(monkeypatc
     context = SimpleNamespace(manifest={})
     engine = provider(context)
     assert isinstance(engine, PytestProvider)
-    assert any(row["id"] == "pytest" for row in capabilities())
+    rows = {row["id"]: row for row in capabilities()}
+    assert rows["pytest"]["available"] is True
+    assert set(rows) == {"pytest", "locust"}
+    assert rows["locust"]["suites"] == ["perf"]
 
     monkeypatch.setattr(cli, "collection", lambda spec: {"items": ["case"], "spec": spec})
     monkeypatch.setattr(cli, "execute", lambda args, config, argv: {"exitCode": 0, "argv": argv})
