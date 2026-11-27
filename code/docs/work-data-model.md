@@ -57,8 +57,24 @@ Run 的 `executorType` 区分 agent、tool、test_engine、workbench_task、pyth
 
 EvidenceRef 包括 evidence ID、kind、sourceSystem、sourceId、locator、标题/媒体类型/checksum、时间及非递归 metadata。日志正文和报告正文不因 Work 记录而复制；只有原执行系统有效报告可证明测试通过。Run 的 Context Manifest 记录一次执行使用的项目、资产、文档、代码/测试请求等来源标识、修订、checksum、新鲜度与访问判断；正文仍回源读取并再次校验权限。
 
-## 5. 限额与迁移边界
+## 5. 限额与增长治理
 
 Work 聚合的 `plans`、`steps`、`runs` 等关系必须能由 schema 约束且所有跨引用都指回同一 Work；Artifact、Decision、Promotion 均有 schema 数量上限与唯一 ID/幂等校验，见实现 schema。新表/字段演进必须保持旧 version-1 行可读取；不兼容字段变更前必须另定带备份、dry-run、对账和回滚步骤的迁移方案。
+
+`runs` 与 `statusHistory` 是追加型事实，只增不减；内嵌在聚合行里会让「读一个 Work」的成本随执行轮次线性增长。治理方式分三层：
+
+| 集合 | 处置 | 边界 |
+|---|---|---|
+| Plans、Steps、Plan Decisions、Artifacts、Decisions、Promotions | 继续内嵌 | 结构上限 100 / 500 / 500 / 500 / 1000 / 500，超限即拒绝写入（聚合失控信号，不做静默丢弃） |
+| Runs | 内嵌近期窗口 + 归档 | 热行保留最近 50 条（`WORK_INLINE_RUNS`），其余迁到 `work_runs` 表 |
+| 状态历史、项目关联历史 | 内嵌近期窗口 + 归档 | 热行保留最近 200 条（`WORK_INLINE_STATUS_HISTORY`），其余迁到 `work_status_history` 表；项目关联历史沿用 2000 上限 |
+
+**一致性边界。** 压缩是写路径的纯函数（`compactWorkRecord`），在 `WorkRepository.put/update` 落盘前执行：同一 Work 的热行与归档行在同一次写里确定，读时按 `workId/` 前缀合并，恢复出的顺序与追加顺序一致。可迁出的 Run 必须同时满足「终态」且「不是该 Step 的最新尝试」且「未被 Step 的 `acceptedRunId` 引用」——三条保证重试链、验收依据和 Step 的「最新一次执行」判定在任何时候都读得到。归档只搬冷数据，不改变任何业务语义：`listRuns`、`getRun`、`acceptedRunId` 校验、完成门禁读到的仍然是完整历史。
+
+**读取契约。** `getWork` 返回热行窗口，用于页面首屏；完整执行历史走 `listWorkRuns`（合并归档）或 `listWorkRunsPage`（`[createdAt, runId]` 复合游标、`total`/`hasMore`/`archived` 一并返回）。单个 Work 的列表与分页查询只读热行，不再随历史长度线性变慢。
+
+**基准量化。** `tests/work/growth.test.ts` 用 240 次执行尝试做基准：热行只承载 50 条 Run，持久化体积不足完整聚合的 1/3；90 条 Run 的分页用例证明翻页不重不漏（5 页 × 20 条）。删除 Work 时按前缀清理归档行，不留孤儿记录。
+
+**迁移与回滚。** 归档表是新增表，沿用 domain version 1，旧行无需改写：升级后首次写入某 Work 时才产生归档行，未写入的旧行照旧整行读取。回滚只需把 `getWithArchive` 的合并结果整体写回热行并清空两张归档表；`work_runs`/`work_status_history` 不含热行没有的信息，回滚不丢事实。
 
 方向 C 的 `migrationCheck` 属 SuperAgent 自身 JSON 账本的只读迁移演练，不迁移 Work Domain，不切换 Work/Ticket 或任何资产真相源；它输出确定性快照、差异和影子对账结论，不持久化迁移游标。

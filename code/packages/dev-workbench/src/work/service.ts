@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, artifactCreateSchema, artifactSchema, artifactVersionAppendSchema, artifactVersionSchema, artifactSubmitSchema, artifactDecisionStartReviewSchema, artifactDecisionResolveSchema, artifactPromotionPrepareSchema, artifactPromotionCompleteSchema, artifactDecisionSchema, artifactPromotionSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workArchiveSchema, workCompletionGateSchema, workCreateSchema, workDeleteSchema, workListSchema, workPageRequestSchema, workProjectLinkAuditEventSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workRestoreSchema, workSchema, workTransitionSchema, workUpdateSchema, workMainControlBindSchema, workMainControlSchema } from './model.ts'
+import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, artifactCreateSchema, artifactSchema, artifactVersionAppendSchema, artifactVersionSchema, artifactSubmitSchema, artifactDecisionStartReviewSchema, artifactDecisionResolveSchema, artifactPromotionPrepareSchema, artifactPromotionCompleteSchema, artifactDecisionSchema, artifactPromotionSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workArchiveSchema, workCompletionGateSchema, workCreateSchema, workDeleteSchema, workListSchema, runPageRequestSchema, workPageRequestSchema, workProjectLinkAuditEventSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workRestoreSchema, workSchema, workTransitionSchema, workUpdateSchema, workMainControlBindSchema, workMainControlSchema } from './model.ts'
 import { workArchiveBlockers, workDeleteBlockers } from '../shared/work-lifecycle.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import { projectLegacyPlans } from './legacy-plan-adapter.ts'
 import { appendPlanChangeHistory, createPlanChangeHistoryEntry, isPlanDecisionCurrent } from './plan-governance.ts'
 import type { LegacyPlanProjection } from './legacy-plan-adapter.ts'
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
-import type { Artifact, ArtifactCreateRequest, ArtifactSourceRef, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionPrepareRequest, ArtifactPromotionCompleteRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkArchiveRequest, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkDeleteRequest, WorkDeleteResult, WorkListRequest, WorkPage, WorkPageRequest, WorkProjectAccessResolver, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkRestoreRequest, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest, WorkMainControlBindRequest } from './model.ts'
+import type { Artifact, ArtifactCreateRequest, ArtifactSourceRef, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionPrepareRequest, ArtifactPromotionCompleteRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunPage, RunPageRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkArchiveRequest, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkDeleteRequest, WorkDeleteResult, WorkListRequest, WorkPage, WorkPageRequest, WorkProjectAccessResolver, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkRestoreRequest, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest, WorkMainControlBindRequest } from './model.ts'
 import type { WorkRepositoryPort } from './repository.ts'
 
 export class WorkServiceError extends Error {
@@ -150,6 +150,29 @@ function isAfterCursor(record: WorkRecord, cursor: { updatedAt: string; workId: 
   const order = record.updatedAt.localeCompare(cursor.updatedAt)
   if (order !== 0) return order < 0
   return record.workId.localeCompare(cursor.workId) > 0
+}
+
+function encodeRunCursor(run: Run): string {
+  return Buffer.from(JSON.stringify([run.createdAt, run.runId]), 'utf8').toString('base64url')
+}
+
+function decodeRunCursor(cursor: string): { createdAt: string; runId: string } {
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown
+    if (!Array.isArray(parsed) || parsed.length !== 2) throw new Error('bad cursor')
+    const [createdAt, runId] = parsed as [unknown, unknown]
+    if (typeof createdAt !== 'string' || typeof runId !== 'string' || !createdAt || !runId) throw new Error('bad cursor')
+    return { createdAt, runId }
+  } catch {
+    throw new WorkServiceError('WORK_INVALID_CURSOR', 'Run history cursor is invalid')
+  }
+}
+
+/** Run 历史按创建时间倒序；同一毫秒用 runId 定序，避免翻页重复或漏项。 */
+function isRunAfterCursor(run: Run, cursor: { createdAt: string; runId: string }): boolean {
+  const order = run.createdAt.localeCompare(cursor.createdAt)
+  if (order !== 0) return order < 0
+  return run.runId.localeCompare(cursor.runId) < 0
 }
 
 function publicWork(record: WorkRecord): Work {
@@ -322,6 +345,7 @@ export class WorkService {
   async get(workId: string): Promise<Work | null> {
     const id = String(workId ?? '').trim()
     if (!id) throw new WorkServiceError('WORK_INVALID_ID', 'workId is required')
+    // 单 Work 视图给出热窗口；完整历史走 listRuns / listRunsPage（归档表合并）。
     const record = this.repository.get(id)
     return record ? publicWork(record) : null
   }
@@ -339,7 +363,7 @@ export class WorkService {
   async update(input: WorkUpdateRequest): Promise<Work> {
     return this.serial(async () => {
       const request = workUpdateSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedRevision) {
         throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedRevision + ', current ' + current.revision)
@@ -375,7 +399,7 @@ export class WorkService {
   async bindMainControl(input: WorkMainControlBindRequest, changedBy = 'user'): Promise<Work> {
     return this.serial(async () => {
       const request = workMainControlBindSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedRevision) {
         throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedRevision + ', current ' + current.revision)
@@ -471,7 +495,7 @@ export class WorkService {
   async createArtifact(input: ArtifactCreateRequest, createdBy = 'user'): Promise<Artifact> {
     return this.serial(async () => {
       const request = artifactCreateSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       const { expectedWorkRevision: _expectedWorkRevision, idempotencyKey: _idempotencyKey, ...payload } = request
       const payloadHash = hash(JSON.stringify(payload))
@@ -532,7 +556,7 @@ export class WorkService {
   async appendArtifactVersion(input: ArtifactVersionAppendRequest, createdBy = 'user'): Promise<Artifact> {
     return this.serial(async () => {
       const request = artifactVersionAppendSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       const artifact = current.artifacts.find(item => item.artifactId === request.artifactId)
       if (!artifact) throw new WorkServiceError('WORK_ARTIFACT_NOT_FOUND', 'Artifact not found: ' + request.artifactId)
@@ -590,7 +614,7 @@ export class WorkService {
   async submitArtifact(input: ArtifactSubmitRequest, requestedBy = 'user'): Promise<ArtifactDecision> {
     return this.serial(async () => {
       const request = artifactSubmitSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       const { expectedWorkRevision: _workRevision, expectedArtifactRevision: _artifactRevision, idempotencyKey: _key, ...payload } = request
       const payloadHash = hash(JSON.stringify(payload))
@@ -650,7 +674,7 @@ export class WorkService {
   async startArtifactReview(input: ArtifactDecisionStartReviewRequest): Promise<ArtifactDecision> {
     return this.serial(async () => {
       const request = artifactDecisionStartReviewSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       const decision = current.artifactDecisions.find(item => item.decisionId === request.decisionId)
       if (!decision) throw new WorkServiceError('WORK_ARTIFACT_DECISION_NOT_FOUND', 'Artifact Decision not found')
@@ -708,7 +732,7 @@ export class WorkService {
   async decideArtifact(input: ArtifactDecisionResolveRequest, decidedBy = 'user'): Promise<ArtifactDecision> {
     return this.serial(async () => {
       const request = artifactDecisionResolveSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       const { expectedWorkRevision: _workRevision, expectedArtifactRevision: _artifactRevision, idempotencyKey: _key, ...payload } = request
       const payloadHash = hash(JSON.stringify(payload))
@@ -768,7 +792,7 @@ export class WorkService {
   async prepareArtifactPromotion(input: ArtifactPromotionPrepareRequest, decidedBy = 'user'): Promise<ArtifactPromotion> {
     return this.serial(async () => {
       const request = artifactPromotionPrepareSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       const existing = current.artifactPromotions.find(item => item.idempotencyKey === request.idempotencyKey)
       if (existing) {
@@ -859,7 +883,7 @@ export class WorkService {
   async completeArtifactPromotion(input: ArtifactPromotionCompleteRequest): Promise<ArtifactPromotion> {
     return this.serial(async () => {
       const request = artifactPromotionCompleteSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       const promotion = current.artifactPromotions.find(item => item.promotionId === request.promotionId)
       if (!promotion) throw new WorkServiceError('WORK_ARTIFACT_PROMOTION_NOT_FOUND', 'Artifact Promotion not found')
@@ -941,9 +965,17 @@ export class WorkService {
     }, workKeyOf(input))
   }
 
+  /**
+   * 需要完整执行历史的路径：热行 + 归档合并。热行只保留内嵌窗口，
+   * 归档里有更早的终态 Run 与状态历史，按 workId 前缀读回。
+   */
+  private full(workId: string): WorkRecord | undefined {
+    return this.repository.getWithArchive?.(workId) ?? this.repository.get(workId)
+  }
+
   /** Query immutable execution attempts for a Work, optionally scoped to a Step. */
   async listRuns(workId: string, stepId?: string): Promise<Run[]> {
-    const work = await this.get(workId)
+    const work = this.full(workId)
     if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
     if (stepId && !(work.steps ?? []).some(step => step.stepId === stepId)) throw new WorkServiceError('WORK_STEP_NOT_FOUND', 'Step not found: ' + stepId)
     return (work.runs ?? [])
@@ -951,8 +983,34 @@ export class WorkService {
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.attempt - right.attempt)
   }
 
+  /** Run 历史分页：热行 + 归档一起翻，游标是 [createdAt, runId] 复合键。 */
+  async listRunsPage(input: RunPageRequest): Promise<RunPage> {
+    const request = runPageRequestSchema.parse(input)
+    const work = this.full(request.workId)
+    if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
+    if (request.stepId && !(work.steps ?? []).some(step => step.stepId === request.stepId)) {
+      throw new WorkServiceError('WORK_STEP_NOT_FOUND', 'Step not found: ' + request.stepId)
+    }
+    const all = (work.runs ?? [])
+      .filter(run => !request.stepId || run.stepId === request.stepId)
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.runId.localeCompare(left.runId))
+    const after = request.cursor ? decodeRunCursor(request.cursor) : undefined
+    const matched = after ? all.filter(run => isRunAfterCursor(run, after)) : all
+    const limit = request.limit ?? 50
+    const items = matched.slice(0, limit)
+    const hasMore = matched.length > items.length
+    const last = items[items.length - 1]
+    return {
+      items,
+      total: all.length,
+      hasMore,
+      ...(hasMore && last ? { nextCursor: encodeRunCursor(last) } : {}),
+      archived: (this.repository.archivedRuns?.(request.workId).length ?? 0) > 0,
+    }
+  }
+
   async getRun(workId: string, runId: string): Promise<Run | null> {
-    const work = await this.get(workId)
+    const work = this.full(workId)
     if (!work) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + workId)
     return (work.runs ?? []).find(run => run.runId === runId) ?? null
   }
@@ -969,7 +1027,7 @@ export class WorkService {
   async createRun(input: RunCreateRequest, createdBy = 'user'): Promise<RunCreateResult> {
     return this.serial(async () => {
       const request = runCreateSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       const { expectedWorkRevision: _expectedWorkRevision, idempotencyKey: _idempotencyKey, ...payload } = request
       const payloadHash = hash(JSON.stringify(payload))
@@ -1056,7 +1114,7 @@ export class WorkService {
   async updateRun(input: RunUpdateRequest, changedBy = 'user'): Promise<Run> {
     return this.serial(async () => {
       const request = runUpdateSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
       const run = (current.runs ?? []).find(item => item.runId === request.runId)
@@ -1141,7 +1199,7 @@ export class WorkService {
   async confirmRunContext(input: RunContextConfirmRequest, confirmedBy = 'user'): Promise<Run> {
     return this.serial(async () => {
       const request = runContextConfirmSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
       const run = (current.runs ?? []).find(item => item.runId === request.runId)
@@ -1186,7 +1244,7 @@ export class WorkService {
   async appendRunEvidence(input: RunEvidenceAppendRequest): Promise<Run> {
     return this.serial(async () => {
       const request = runEvidenceAppendSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
       const run = (current.runs ?? []).find(item => item.runId === request.runId)
@@ -1236,7 +1294,7 @@ export class WorkService {
   async createPlan(input: PlanCreateRequest, createdBy = 'user'): Promise<Work> {
     return this.serial(async () => {
       const request = planCreateSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + current.revision)
       const plans = current.plans ?? []
@@ -1296,7 +1354,7 @@ export class WorkService {
   async transitionPlan(input: PlanTransitionRequest, changedBy = 'user'): Promise<Work> {
     return this.serial(async () => {
       const request = planTransitionSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + current.revision)
       const plan = (current.plans ?? []).find(item => item.planId === request.planId)
@@ -1372,7 +1430,7 @@ export class WorkService {
   async createStep(input: StepCreateRequest, createdBy = 'user'): Promise<Work> {
     return this.serial(async () => {
       const request = stepCreateSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
       const plan = (current.plans ?? []).find(item => item.planId === request.planId)
@@ -1428,7 +1486,7 @@ export class WorkService {
   async updateStep(input: StepUpdateRequest): Promise<Work> {
     return this.serial(async () => {
       const request = stepUpdateSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
       const plan = (current.plans ?? []).find(item => item.planId === request.planId)
@@ -1480,7 +1538,7 @@ export class WorkService {
       if (!['ready', 'blocked', 'canceled', 'skipped'].includes(request.to)) {
         throw new WorkServiceError('WORK_STEP_EXECUTION_OWNED', 'Execution statuses are reserved for Assignment / Run adapters')
       }
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
       const plan = (current.plans ?? []).find(item => item.planId === request.planId)
@@ -1533,7 +1591,7 @@ export class WorkService {
       const request = workProjectLinkCreateSchema.parse(input)
       if (!await this.projectExists(request.projectId)) throw new WorkServiceError('WORK_PROJECT_NOT_FOUND', 'Project is not registered or accessible: ' + request.projectId)
       await this.requireProjectAccess(request.projectId, linkedBy, 'link')
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + current.revision)
       if (current.projectLinks.some(link => link.projectId === request.projectId)) throw new WorkServiceError('WORK_PROJECT_ALREADY_LINKED', 'Project is already linked to this Work')
@@ -1573,7 +1631,7 @@ export class WorkService {
       const request = workProjectUnlinkSchema.parse(input)
       if (!await this.projectExists(request.projectId)) throw new WorkServiceError('WORK_PROJECT_NOT_FOUND', 'Project is not registered or accessible: ' + request.projectId)
       await this.requireProjectAccess(request.projectId, unlinkedBy, 'unlink')
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedWorkRevision + ', current ' + current.revision)
       if (!current.projectLinks.some(link => link.projectId === request.projectId)) throw new WorkServiceError('WORK_PROJECT_LINK_NOT_FOUND', 'Project is not linked to this Work')
@@ -1627,7 +1685,7 @@ export class WorkService {
     return this.serial(async () => {
       const request = stepAcceptSchema.parse(input)
       if (changedBy === 'system') throw new WorkServiceError('WORK_STEP_ACCEPTANCE_FORBIDDEN', 'Step acceptance requires an explicit human or trusted reviewer')
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedWorkRevision) throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict')
       const plan = (current.plans ?? []).find(item => item.planId === request.planId)
@@ -1716,7 +1774,7 @@ export class WorkService {
   async transition(input: WorkTransitionRequest, changedBy = 'user'): Promise<Work> {
     return this.serial(async () => {
       const request = workTransitionSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedRevision) {
         throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedRevision + ', current ' + current.revision)
@@ -1775,7 +1833,7 @@ export class WorkService {
   async archive(input: WorkArchiveRequest, archivedBy = 'user'): Promise<Work> {
     return this.serial(async () => {
       const request = workArchiveSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedRevision) {
         throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedRevision + ', current ' + current.revision)
@@ -1804,7 +1862,7 @@ export class WorkService {
   async restore(input: WorkRestoreRequest): Promise<Work> {
     return this.serial(async () => {
       const request = workRestoreSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) throw new WorkServiceError('WORK_NOT_FOUND', 'Work not found: ' + request.workId)
       if (current.revision !== request.expectedRevision) {
         throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedRevision + ', current ' + current.revision)
@@ -1829,7 +1887,7 @@ export class WorkService {
   async delete(input: WorkDeleteRequest): Promise<WorkDeleteResult> {
     return this.serial(async () => {
       const request = workDeleteSchema.parse(input)
-      const current = this.repository.get(request.workId)
+      const current = this.full(request.workId)
       if (!current) return { workId: request.workId, deleted: false }
       if (current.revision !== request.expectedRevision) {
         throw new WorkServiceError('WORK_REVISION_CONFLICT', 'Work revision conflict: expected ' + request.expectedRevision + ', current ' + current.revision)
