@@ -66,4 +66,59 @@ describe('effect queue', () => {
     expect([...rows.values()][0].status).toBe('failed')
     expect(queue.failed()).toBe(1)
   })
+  it('requeues interrupted running effects on Host startup and preserves retry identity', async () => {
+    const { store, rows } = memoryStore()
+    const queue = new EffectQueue(store)
+    const payload = { sessionId: 'session-1', text: 'deliver once by message ID', meta: { id: 'stable-message-001' } }
+    const interrupted: EffectRecord = {
+      effectId: 'effect-interrupted-1',
+      kind: 'deliver',
+      key: 'session-1:stable-message-001',
+      payload: JSON.stringify(payload),
+      status: 'running',
+      attempts: 3,
+      dueAt: '2026-11-27T00:00:00.000Z',
+      lastError: 'previous transient failure',
+      createdAt: '2026-11-26T23:00:00.000Z',
+      updatedAt: '2026-11-27T00:00:00.000Z',
+    }
+    await store.putEffect(interrupted)
+
+    expect(await queue.recoverInterrupted()).toBe(1)
+    expect(rows.get(interrupted.effectId)).toMatchObject({
+      status: 'pending',
+      attempts: 3,
+      payload: JSON.stringify(payload),
+      key: 'session-1:stable-message-001',
+      lastError: 'previous transient failure',
+    })
+    expect(Date.parse(rows.get(interrupted.effectId)!.dueAt)).toBeLessThanOrEqual(Date.now())
+
+    const handler = vi.fn(async () => undefined)
+    queue.register('deliver', handler)
+    await queue.drain()
+    expect(handler).toHaveBeenCalledWith(payload)
+    expect(rows.get(interrupted.effectId)?.status).toBe('done')
+  })
+
+  it('does not change pending or completed effects during startup recovery', async () => {
+    const { store, rows } = memoryStore()
+    const pending: EffectRecord = {
+      effectId: 'effect-pending-1', kind: 'deliver', key: 'pending', payload: '{"text":"pending"}',
+      status: 'pending', attempts: 1, dueAt: '2026-11-27T00:00:00.000Z',
+      createdAt: '2026-11-26T23:00:00.000Z', updatedAt: '2026-11-27T00:00:00.000Z',
+    }
+    const done: EffectRecord = {
+      effectId: 'effect-done-1', kind: 'deliver', key: 'done', payload: '{"text":"done"}',
+      status: 'done', attempts: 2, dueAt: '2026-11-26T23:00:00.000Z',
+      createdAt: '2026-11-26T22:00:00.000Z', updatedAt: '2026-11-26T23:00:00.000Z',
+    }
+    await store.putEffect(pending)
+    await store.putEffect(done)
+
+    expect(await new EffectQueue(store).recoverInterrupted()).toBe(0)
+    expect(rows.get(pending.effectId)).toEqual(pending)
+    expect(rows.get(done.effectId)).toEqual(done)
+  })
+
 })

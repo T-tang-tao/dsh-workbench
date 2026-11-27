@@ -128,7 +128,7 @@ describe('WorkService', () => {
         sourceRef: { projectId: 'project-alpha', assetType: 'requirement', assetId: 'REQ-001' },
         sourceRevision: '4',
       },
-    }))
+    }), 'user')
     expect(created.work.origin).toMatchObject({
       sourceRef: { projectId: 'project-alpha', assetType: 'requirement', assetId: 'REQ-001' },
       sourceRevision: '4',
@@ -150,7 +150,7 @@ describe('WorkService', () => {
     const created = await service.create(input({
       idempotencyKey: 'create-work-home-project',
       origin: { kind: 'work-home', entry: 'home', sourceType: 'project', sourceId: 'project-alpha' },
-    }))
+    }), 'user')
     expect(created.work.origin).toMatchObject({ sourceType: 'project', sourceId: 'project-alpha' })
     expect(created.work.projectLinks).toHaveLength(1)
     expect(created.work.projectLinks[0]).toMatchObject({ projectId: 'project-alpha', relationType: 'source', isPrimary: false, revision: 1 })
@@ -1082,6 +1082,68 @@ it('returns every Work with active Runs for startup recovery, not only the newes
     { workId: older.work.workId, runs: [{ runId: active.run.runId, status: 'starting' }] },
   ])
   expect((await service.listForRunRecovery()).some(work => work.workId === newer.work.workId)).toBe(false)
+})
+
+describe('WorkService trusted creation identity', () => {
+  it('ignores a forged createdBy body field and audits the supplied trusted actor', async () => {
+    const { service } = setup()
+    const created = await service.create(input({
+      createdBy: 'user',
+      origin: { kind: 'work-home', entry: 'home', sourceType: 'project', sourceId: 'project-alpha' },
+    }), 'agent-1')
+
+    expect(created.work.createdBy).toBe('agent-1')
+    expect(created.work.projectLinkHistory[0]).toMatchObject({
+      actorId: 'agent-1',
+      linkedBy: 'agent-1',
+    })
+    expect(created.work.statusHistory[0]).toMatchObject({ changedBy: 'agent-1' })
+  })
+})
+
+describe('WorkService UI Impact completion gate ordering', () => {
+  async function createImpact(
+    service: WorkService,
+    workId: string,
+    expectedWorkRevision: number,
+    idempotencyKey: string,
+    level: 'minor' | 'major',
+  ) {
+    return service.createArtifact({
+      workId,
+      expectedWorkRevision,
+      idempotencyKey,
+      type: 'analysis',
+      title: `UI Impact ${level}`,
+      locator: `work://artifacts/${idempotencyKey}.json`,
+      checksum: 'a'.repeat(64),
+      metadata: { uiKind: 'impact', level },
+    }, 'designer')
+  }
+
+  it('requires a design baseline when the newest Impact is major even if an older Impact was minor', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    let work = await service.get(created.work.workId)
+    await createImpact(service, created.work.workId, work!.revision, 'ui-impact-minor-old-01', 'minor')
+    work = await service.get(created.work.workId)
+    await createImpact(service, created.work.workId, work!.revision, 'ui-impact-major-new-01', 'major')
+
+    const gate = await service.getCompletionGate(created.work.workId)
+    expect(gate.blockers.some(blocker => blocker.code === 'ui-baseline-required')).toBe(true)
+  })
+
+  it('does not require a design baseline when the newest Impact is minor after an older major Impact', async () => {
+    const { service } = setup()
+    const created = await service.create(input())
+    let work = await service.get(created.work.workId)
+    await createImpact(service, created.work.workId, work!.revision, 'ui-impact-major-old-02', 'major')
+    work = await service.get(created.work.workId)
+    await createImpact(service, created.work.workId, work!.revision, 'ui-impact-minor-new-02', 'minor')
+
+    const gate = await service.getCompletionGate(created.work.workId)
+    expect(gate.blockers.some(blocker => blocker.code === 'ui-baseline-required')).toBe(false)
+  })
 })
 
 describe('WorkService Step acceptance and completion gate', () => {

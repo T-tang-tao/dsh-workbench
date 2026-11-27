@@ -330,7 +330,7 @@ messages, notifications, effects, events, idempotency
 - 所有写操作带 `revision` CAS；冲突返回 `conflict/revision`。
 - 建单、`report`、`decide`、`approve` 带 `requestId`；`idempotency` 键包含 Ticket ID，重复请求直接返回上次结果，不产生第二条 Report/决策/授权。
 - `messages` 记录每次投递意图（`messageId` 为去重键）；`notifications` 记录待投递项与 `deliveredAt`，投递失败由 `effects` 重试。
-- `effects` 是持久副作用队列：`{kind, key, payload, status: pending|running|done|failed, attempts, dueAt, lastError}`。同一 `kind + key` 只保留一行；重复入队替换 payload 并立即到期，不改变队列顺序。失败按 2s/5s/15s/30s/60s 退避，6 次后置 `failed` 并计入健康项。
+- `effects` 是持久副作用队列：`{kind, key, payload, status: pending|running|done|failed, attempts, dueAt, lastError}`。同一 `kind + key` 只保留一行；重复入队替换 payload 并立即到期，不改变队列顺序。失败按 2s/5s/15s/30s/60s 退避，6 次后置 `failed` 并计入健康项。Host 启动时先注册处理器，再把上次进程遗留的 `running` 记录恢复为 `pending`，保留 payload、attempts 与原 `kind + key`，然后才开始轮询；这一流程按 at-least-once 语义运行。
 - `mandates.basis` 记录授权依据：`{kind:'approval'|'manual'|'policy', reason?, approvalId?, at}`。恢复或续跑前按当前 Policy 版本复核，依据失效则撤销并留事件。
 - `events` 只追加，每 Ticket 最多 1000 条，超出滚动截断。
 - 列表/状态索引在内存构建，启动时从表恢复；以表为唯一持久源。
@@ -410,7 +410,7 @@ state, summary, evidence[], deliverables[], artifacts[], unresolved[], humanActi
 ### 6.5 失败与恢复
 
 - Worker 失败/无汇报空闲 → `BLOCKED` 并记原因；瞬态错误（408/429/5xx/ECONNRESET）同 Assignment 自动重试最多 3 次、15s 退避。
-- 超时默认 120 分钟：取消 Session、Assignment `TIMEOUT`、Ticket `BLOCKED`。Host 重启：RUNNING Assignment 标 `INTERRUPTED`，Ticket `BLOCKED("执行中断")`，Mandate/Approval 过期，不自动重放；人工确认后可用 `new-session`/`reassign`/`resume` 重试。
+- 超时默认 120 分钟：取消 Session、Assignment `TIMEOUT`、Ticket `BLOCKED`。Host 重启：RUNNING Assignment 标 `INTERRUPTED`，Ticket `BLOCKED("执行中断")`，Mandate/Approval 过期，不自动重放；人工确认后可用 `new-session`/`reassign`/`resume` 重试。EffectQueue 的 `running` 副作用则在启动恢复后按原幂等键重新投递；若外部投递已成功但 `done` 尚未落盘，可能再次调用，故执行器必须按原始消息 ID 去重，不承诺 exactly-once。
 - 投递失败不丢消息：落 `messages`/`notifications` 并入队 `deliver` effect，按 2s/5s/15s/30s/60s 退避重试；同一 Ticket 同一会话保序，重试耗尽后计入健康项并在面板显示。
 
 ### 6.6 审批

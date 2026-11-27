@@ -1287,6 +1287,7 @@ export const workCreateSchema = z.object({
   description: z.string().max(10000).optional(),
   priority: workPrioritySchema.optional(),
   origin: workOriginSchema.optional(),
+  /** Legacy compatibility only: WorkService derives audit identity from the trusted Host caller, never this body field. */
   createdBy: z.string().trim().min(1).max(256).optional(),
   labels: labelsSchema.optional(),
   dueAt: z.string().max(64).refine(value => Number.isFinite(Date.parse(value)), 'dueAt must be a valid date-time').optional(),

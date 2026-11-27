@@ -52,6 +52,32 @@ export class EffectQueue {
     return record
   }
 
+  /**
+   * Requeue effects left in "running" by the previous Host process.
+   * Delivery is at-least-once: handlers must keep their downstream idempotency key.
+   * Call once during startup, after handlers are registered and before timers/drain.
+   */
+  async recoverInterrupted(): Promise<number> {
+    const now = new Date().toISOString()
+    let recovered = 0
+    for (const effect of this.store.effects().filter(item => item.status === 'running')) {
+      let didRecover = false
+      await this.store.updateEffect(effect.effectId, current => {
+        if (current.status !== 'running') return current
+        didRecover = true
+        return {
+          ...current,
+          status: 'pending',
+          dueAt: now,
+          lastError: current.lastError ?? 'Host restarted while this effect was running; requeued with its original idempotency key',
+          updatedAt: now,
+        }
+      })
+      if (didRecover) recovered += 1
+    }
+    return recovered
+  }
+
   async drain(): Promise<void> {
     if (this.draining) return
     this.draining = true

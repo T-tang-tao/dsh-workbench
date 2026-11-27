@@ -95,7 +95,8 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
   const uiImpact = (work.artifacts ?? [])
     .map(artifact => ({ artifact, version: artifact.versions[artifact.versions.length - 1] }))
     .filter(item => item.version?.metadata.uiKind === 'impact')
-    .sort((left, right) => right.artifact.updatedAt.localeCompare(left.artifact.updatedAt))
+    .sort((left, right) => left.artifact.updatedAt.localeCompare(right.artifact.updatedAt)
+      || left.artifact.artifactId.localeCompare(right.artifact.artifactId))
     .at(-1)
   const uiLevel = uiImpact?.version?.metadata.level
   if ((uiLevel === 'major' || uiLevel === 'new')
@@ -151,7 +152,7 @@ export class WorkService {
     })
   }
 
-  async create(input: WorkCreateRequest): Promise<WorkCreateResult> {
+  async create(input: WorkCreateRequest, actorId = 'system'): Promise<WorkCreateResult> {
     return this.serial(async () => {
       const request = workCreateSchema.parse(input)
       const data = {
@@ -160,7 +161,7 @@ export class WorkService {
         description: request.description ?? '',
         priority: request.priority ?? 'normal',
         origin: request.origin ?? { kind: 'manual', entry: 'global' },
-        createdBy: request.createdBy ?? 'user',
+        createdBy: actorId,
         labels: request.labels ?? [],
         ...(request.dueAt ? { dueAt: request.dueAt } : {}),
         ...(request.owner ? { owner: request.owner } : {}),

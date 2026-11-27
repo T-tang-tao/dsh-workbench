@@ -251,6 +251,13 @@ export class SuperagentService {
         await this.store.updateNotification(item.notificationId, current => ({ ...current, deliveredAt: new Date().toISOString() }))
       }
     })
+    await this.recover()
+    await this.executionIsolation.reconcile(new Set(this.store.allSessions().filter(item => ['STARTING', 'RUNNING'].includes(item.status)).map(item => item.sessionId)))
+    await this.reconcileWorkspaces()
+    // The previous Host may have stopped after an external delivery but before persisting "done".
+    // Requeue before starting timers; Runtime.prompt receives the original meta.id as the message ID.
+    await this.effects.recoverInterrupted()
+    await this.effects.drain().catch(() => undefined)
     this.effects.start(2000)
     this.queueTimer = setInterval(() => {
       // expireAssignments 成功路径内部已 drain；清理失败时它会跳过 drain，
@@ -258,10 +265,6 @@ export class SuperagentService {
       void this.expireAssignments().catch(() => undefined)
     }, 15000)
     this.queueTimer.unref?.()
-    await this.recover()
-    await this.executionIsolation.reconcile(new Set(this.store.allSessions().filter(item => ['STARTING', 'RUNNING'].includes(item.status)).map(item => item.sessionId)))
-    await this.reconcileWorkspaces()
-    await this.effects.drain().catch(() => undefined)
   }
 
   close(): void {

@@ -198,6 +198,27 @@ describe('TestWorkbench Work Remote methods', () => {
     })).resolves.toMatchObject({ projectLinks: [{ projectId: 'project-alpha' }] })
   })
 
+  it('does not allow createWork body.createdBy to forge the trusted Project-link actor', async () => {
+    const host = setupHost([], async request => request.actorId === 'user' && request.action === 'link')
+    const request = {
+      idempotencyKey: 'remote-work-create-forged-actor-0001',
+      title: 'Forged creator identity',
+      goal: 'Project association must use the trusted Host caller',
+      createdBy: 'user',
+      origin: { kind: 'work-home' as const, entry: 'home' as const, sourceType: 'project' as const, sourceId: 'project-alpha' },
+    }
+    await expect(withCallerSession('agent-1', () => host.createWork(request)))
+      .rejects.toThrow('Project access denied')
+
+    const humanCreated = await host.createWork({
+      ...request,
+      idempotencyKey: 'remote-work-create-trusted-actor-0002',
+      createdBy: 'agent-forged',
+    })
+    expect(humanCreated.work.createdBy).toBe('user')
+    expect(humanCreated.work.projectLinkHistory[0]).toMatchObject({ actorId: 'user', linkedBy: 'user' })
+  })
+
   it('starts a linked SuperAgent Ticket and syncs Assignment, Session and evidence references', async () => {
     const legacyTicket: LegacyTicketSnapshot = {
       ticketId: 'ticket-agent-1', projectId: 'project-agent', title: 'Agent execution',
