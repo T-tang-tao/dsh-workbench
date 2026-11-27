@@ -30,6 +30,7 @@ function fixture(overrides: Partial<WorkbenchRemote> = {}) {
     historyPage: ({ offset, limit }: { offset: number; limit: number }) => { calls.history++; return ok({ items: [], offset, limit, total: 0 }) },
     refresh: () => ok({ invalidated: true }),
     documents: (id: string) => ok({ projectId: id, roots: [], documents: [], errors: [], warnings: [] }),
+    productDocsBaseline: (id: string) => ok({ projectId: id, generatedAt: '', available: true, baseline: 'master', baselineRef: 'master', modules: [], errors: [], warnings: [] }),
     tasks: () => ok([]),
     ...overrides,
   } as unknown as WorkbenchRemote

@@ -234,6 +234,19 @@ export interface ProductDocsView {
   modules: ProductDocsModule[]
   summary: { modules: number; ok: number; draft: number; stale: number; missing: number; invalid: number }
 }
+/** 基线分支上的产品文档状态：missing 表示基线没有该文档，unavailable 表示读取失败。 */
+export type ProductDocsBaselineState = 'missing' | 'active' | 'draft' | 'reviewing' | 'deprecated' | 'invalid' | 'unavailable'
+export interface ProductDocsBaselineModule {
+  moduleId: string; name: string; docPath: string; exists: boolean
+  state: ProductDocsBaselineState; status: string; version: string; updated: string
+  requirements: string[]; error: string
+}
+/** 只读基线覆盖投影；不复制文档正文，也不写第二套台账。 */
+export interface ProductDocsBaselineView {
+  projectId: string; generatedAt: string; available: boolean
+  baseline: string; baselineRef: string
+  modules: ProductDocsBaselineModule[]; errors: string[]; warnings: string[]
+}
 export interface AssetSummary {
   requirements: number; coveredRequirements: number; acceptanceCriteria: number; coveredAcceptanceCriteria: number
   highRiskUncovered: number; functionalCases: number; automationCases: number; implementedCases: number; openDefects: number

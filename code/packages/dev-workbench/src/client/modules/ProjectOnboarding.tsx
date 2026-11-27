@@ -73,16 +73,23 @@ export function onboardingSteps(role: OnboardingRole, input: OnboardingInput): O
   if (role === 'test') {
     return [
       {
+        id: 'requirement-intake',
+        label: '导入需求文档',
+        detail: '产品给了整份需求文档时，先在需求页导入并让 Agent 转换需求候选与影响模块；转换结果确认前不落库。',
+        state: 'todo',
+        page: 'requirements',
+      },
+      {
         id: 'docs-verify',
-        label: '核验模块产品文档',
-        detail: !available ? '产品文档状态待确认' : missing > 0 ? `${missing} 个模块缺文档，先补或带风险继续` : '需要的模块已有产品文档',
+        label: '梳理并核验模块产品文档',
+        detail: !available ? '产品文档状态待确认' : missing > 0 ? `${missing} 个模块缺文档，先用「Agent 梳理产品」补齐` : '需要的模块已有产品文档',
         state: !available ? 'unknown' : missing > 0 ? 'todo' : 'done',
         page: 'docs',
       },
       {
         id: 'requirements-baseline',
         label: '确认需求基线',
-        detail: active > 0 ? `${active} 条需求已进入基线` : '还没有 active 需求，先确认验收依据',
+        detail: active > 0 ? `${active} 条需求已进入基线` : '还没有 active 需求；文档 active 后再保存需求草稿',
         state: active > 0 ? 'done' : 'todo',
         page: 'requirements',
       },

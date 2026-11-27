@@ -223,6 +223,44 @@ export function parseBatchLines(text: string, defaultModule: string): { entries:
   return { entries, errors }
 }
 
+/** 外部需求文档导入：原文只在交接提示词里，不先落库。 */
+export const INTAKE_DOCUMENT_MIN = 20
+export const INTAKE_DOCUMENT_MAX = 30000
+
+export interface DocumentIntakeInput {
+  title?: string
+  source?: string
+  content: string
+  releaseId?: string
+  releaseName?: string
+}
+
+/** 需求文档转换交接：先转换表与影响模块，确认后才按文档门槛保存 Draft。 */
+export function documentIntakeTask(input: DocumentIntakeInput): Pick<AgentContext, 'preset' | 'mode' | 'title' | 'documentIntake' | 'releaseId' | 'releaseName' | 'objective' | 'expected'> {
+  const title = input.title?.trim() || '外部需求文档'
+  return {
+    preset: 'requirement-engineer',
+    mode: 'create',
+    title: `导入需求文档：${title}`,
+    documentIntake: {
+      title,
+      source: input.source?.trim() || '',
+      content: input.content.trim(),
+      ...(input.releaseId ? { releaseId: input.releaseId, releaseName: input.releaseName || '' } : {}),
+    },
+    ...(input.releaseId ? { releaseId: input.releaseId, releaseName: input.releaseName || '' } : {}),
+    objective: `把外部需求文档「${title}」转换成工作台需求候选、影响模块与基线文档缺口，经人工确认后按模块文档门槛落库`,
+    expected: [
+      '先读项目规则、模块索引、现有需求、产品文档与基线分支文档，不把外部原文直接当成需求标题',
+      '输出转换表（原文章节 → 需求标题 → 建议模块 → 归属依据 → AC 草案）、影响模块表（模块、原文依据、基线文档状态、现有 active 需求与功能用例）、基线文档缺口与待确认问题',
+      '第一轮只给转换结果，等用户确认；确认前不调用任何写工具、不修改需求台账与产品文档',
+      '确认后逐条保存完整 Draft 快照：每条使用 dsh_dev_create_requirement_draft、expectedRevision=0 与独立 idempotencyKey；source 引用外部文档标题/来源与章节',
+      '落库前逐模块检查产品文档 status：只有 active 才允许保存；存在缺失或非 active 模块时列出阻塞模块并停止，不得绕过文档门槛',
+      '保存后保持 Draft，不加入版本台账、不审批、不启用、不改 active 需求；完成后运行 audit 与产品文档机检，报告新增 ID、模块、状态与待确认项',
+    ],
+  }
+}
+
 export interface BatchRequirementInput { entries: BatchRequirementEntry[]; moduleOptions?: string[]; existingRequirementIds?: string[] }
 
 /** 批量写需求交给 Agent 的载荷：一次会话起草多条 draft，仍先草稿后落盘。 */
