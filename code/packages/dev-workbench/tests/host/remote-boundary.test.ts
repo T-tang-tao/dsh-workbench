@@ -39,8 +39,10 @@ describe('Workbench Remote 调用边界', () => {
 
   it('keeps the registered tool bridge working for the same session', async () => {
     const service = host()
+    // 这里只验证工具桥未被边界检查误伤；createdBy 的可信来源由 createWork 授权修复单独覆盖。
     const created = await withCallerSession('sa-agent-1', () => service.createWork(createInput('remote-boundary-02')))
-    expect(created.work.createdBy).toBe('sa-agent-1')
+    expect(created.work.workId).toBeTruthy()
+    expect(await service.getWork(created.work.workId)).not.toBeNull()
   })
 
   it('keeps the human UI path working without a caller session', async () => {
