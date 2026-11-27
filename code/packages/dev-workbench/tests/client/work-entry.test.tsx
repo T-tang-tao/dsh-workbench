@@ -1,0 +1,68 @@
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
+import type { ModuleProps } from '../../src/client/ui.js'
+import { Home, openWorkDetail } from '../../src/client/modules/Home.js'
+import { WorkEntry } from '../../src/client/modules/WorkEntry.js'
+
+function props(projectId = ''): ModuleProps {
+  const store = {
+    api: { listWorks: vi.fn(async () => []) },
+    getSnapshot: () => ({ tasks: [] }),
+    loadTasks: vi.fn(),
+    setViewFilter: vi.fn(),
+    viewFilter: () => ({ query: '', module: '', status: '', priority: '' }),
+    notify: vi.fn(),
+    fail: vi.fn(),
+    openAgentCenter: vi.fn(),
+  }
+  const state = {
+    filters: { projectId, env: '' },
+    workspace: { projects: [{ id: 'project-a', name: 'Project A' }, { id: 'project-b', name: 'Project B' }] },
+    tasks: [],
+  }
+  const services = {
+    superagentWorkControl: { open: vi.fn(async () => undefined) },
+    superagentProject: { list: vi.fn(async () => []), open: vi.fn(async () => undefined) },
+  }
+  return {
+    store: store as unknown as ModuleProps['store'],
+    state: state as unknown as ModuleProps['state'],
+    navigate: vi.fn() as unknown as ModuleProps['navigate'],
+    onAgent: vi.fn(),
+    services: services as unknown as ModuleProps['services'],
+  }
+}
+
+describe('WorkEntry 单一工作入口', () => {
+  it('未关联项目也能创建 Work，且只渲染一套正式工作输入', () => {
+    const html = renderToStaticMarkup(React.createElement(WorkEntry, props()))
+    expect((html.match(/data-home-goal/g) ?? []).length).toBe(1)
+    expect((html.match(/twb-home-intent-grid/g) ?? []).length).toBe(1)
+    expect(html).toContain('不关联项目')
+    expect(html).toContain('项目是可选上下文')
+    expect(html).not.toContain('准备 Agent 任务')
+    expect(html).not.toContain('去项目总览')
+  })
+
+  it('选择项目后展示对应 Ticket 面板，但不渲染第二套工作创建器', () => {
+    const html = renderToStaticMarkup(React.createElement(WorkEntry, props('project-a')))
+    expect(html).toContain('Project A · 任务单')
+    expect((html.match(/data-home-goal/g) ?? []).length).toBe(1)
+    expect((html.match(/twb-home-intent-grid/g) ?? []).length).toBe(1)
+    expect(html).not.toContain('twb-entry-cards')
+    expect(html).toContain('刷新任务单')
+  })
+})
+
+describe('Home 工作详情导航', () => {
+  it('先写入精确 Work ID，再导航到 WorkCenter', () => {
+    const p = props()
+    const navigate = vi.fn()
+    openWorkDetail(p.store, navigate, 'work-42')
+    const store = p.store as unknown as { setViewFilter: ReturnType<typeof vi.fn> }
+    expect(store.setViewFilter).toHaveBeenCalledWith('work-center', { query: 'work-42' })
+    expect(navigate).toHaveBeenCalledWith('work-center')
+    expect(store.setViewFilter.mock.invocationCallOrder[0]).toBeLessThan(navigate.mock.invocationCallOrder[0])
+  })
+})
