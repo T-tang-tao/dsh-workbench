@@ -75,6 +75,7 @@ describe('WorkRow', () => {
     expect(html).toContain('恢复')
     expect(html).not.toContain('>归档<')
   })
+})
 
 describe('WorkCenter create submission idempotency', () => {
   const payload = {
@@ -153,6 +154,4 @@ describe('WorkCenter create submission idempotency', () => {
     const requests = (api.createWork as unknown as ReturnType<typeof vi.fn>).mock.calls.map((call: unknown[]) => call[0] as { idempotencyKey: string })
     expect(requests[0].idempotencyKey).toBe(requests[1].idempotencyKey)
   })
-})
-
 })
