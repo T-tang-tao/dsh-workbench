@@ -2696,3 +2696,7 @@
   .twb-release-docs { flex-direction: column; }
   .twb-release-toolbar { align-items: flex-start; flex-direction: column; }
 }
+
+.twb-req-new-version { display: grid; gap: 10px; margin-top: 10px; padding: 12px; border: 1px solid var(--twb-border); border-radius: 8px; background: var(--twb-bg); }
+.twb-req-new-version .twb-form-grid { gap: 10px; }
+.twb-check-owned { opacity: .62; }

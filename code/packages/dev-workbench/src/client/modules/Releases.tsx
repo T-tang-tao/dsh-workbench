@@ -192,6 +192,11 @@ export function Releases(props: ModuleProps) {
     if (saved) setStatusTarget(undefined)
   }
   const empty = !data.ledgerFound || !data.releases.length
+  const owners = new Map<string, string>()
+  for (const release of data.releases) {
+    if (release.releaseId === editing?.releaseId) continue
+    for (const row of release.requirements) owners.set(row.requirementId, release.name || release.releaseId)
+  }
 
   return <>
     <Card
@@ -260,7 +265,7 @@ export function Releases(props: ModuleProps) {
       onAdvance={(release, status) => setStatusTarget({ release, status })}
     /> : null}
 
-    {editing ? <ReleaseEditor draft={editing} requirements={requirements} errors={formErrors} saving={saving} editing={editingExisting} onChange={setEditing} onSave={() => { void save() }} onCancel={() => setEditing(undefined)} /> : null}
+    {editing ? <ReleaseEditor draft={editing} requirements={requirements} owners={owners} errors={formErrors} saving={saving} editing={editingExisting} onChange={setEditing} onSave={() => { void save() }} onCancel={() => setEditing(undefined)} /> : null}
 
     {statusTarget ? <ReleaseStatusDialog target={statusTarget} advancing={advancing} onConfirm={() => { void advance() }} onClose={() => setStatusTarget(undefined)} /> : null}
 

@@ -142,7 +142,9 @@ function versionCreateText(value:JsonObject):string {
   const versionId=textOf(value.versionId)||textOf(value.requirementVersionId)
   const revision=typeof value.revision==='number'?`revision ${value.revision}`:'revision 未知'
   const replay=value.replayed===true?'（幂等重放：未重复生成版本）':''
-  return `已创建完整 Draft 快照 ${versionId||'（版本 ID 未返回）'}（${revision}）${replay}。下一步：提交人工审批；重试本次请求必须复用同一 idempotencyKey。`
+  const releaseId=textOf(value.releaseId)
+  const release=!releaseId?'':value.releaseJoined===true?`；已加入版本计划 ${releaseId}`:`；但未加入版本计划 ${releaseId}（${textOf(objectOf(value.releaseError).code)||'RELEASE_JOIN_FAILED'}）`
+  return `已创建完整 Draft 快照 ${versionId||'（版本 ID 未返回）'}（${revision}）${replay}${release}。下一步：提交人工审批；重试本次请求必须复用同一 idempotencyKey。`
 }
 function versionRestoreText(value:JsonObject):string {
   if(value.ok!==true)return versionFailureText(value)

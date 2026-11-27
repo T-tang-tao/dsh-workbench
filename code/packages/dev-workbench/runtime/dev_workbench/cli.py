@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("init-workspace", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "env-health", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "document-version", "product-docs", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-status", "pr-merge", "sync-baseline", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-init-recovery", "project-init-resolve", "project-git", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index", "releases", "save-release-plan", "set-release-status"))
+    result.add_argument("operation", choices=("init-workspace", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "env-health", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "document-version", "product-docs", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-status", "pr-merge", "sync-baseline", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-init-recovery", "project-init-resolve", "project-git", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index", "releases", "save-release-plan", "set-release-status", "join-release-requirement"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -371,7 +371,7 @@ PROJECT_INIT_OPERATIONS = {
 }
 
 # 数据治理 P0 写协议的 7 个 operation：与其他写操作共用项目租约，但需要排队重试。
-WRITE_PROTOCOL_OPERATIONS = frozenset({"requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize"})
+WRITE_PROTOCOL_OPERATIONS = frozenset({"requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "join-release-requirement"})
 REQUIREMENT_VERSION_WRITE_ACTIONS = frozenset({"create-draft", "restore-as-draft", "approve", "activate"})
 WRITE_LEASE_SECONDS = 5.0
 WRITE_LEASE_POLL_SECONDS = 0.05
@@ -471,6 +471,14 @@ def _write_protocol_result(operation: str, payload: dict, context, actor: str = 
     name = str(name).strip() or "agent:dsh"
     tool = operation.replace("-", "_")
     project = context.project_dir
+    if operation == "join-release-requirement":
+        from dev_workbench.releases import add_requirement_to_release
+        return add_requirement_to_release(
+            context,
+            release_id=str(payload.get("releaseId") or ""),
+            requirement_id=str(payload.get("requirementId") or ""),
+            actor=name,
+        )
     if operation == "requirement-create":
         return writes.create_requirement(project, payload, actor=name, tool=tool)
     if operation == "module-create":
@@ -497,7 +505,41 @@ def _write_protocol_result(operation: str, payload: dict, context, actor: str = 
             )
         if action == "create-draft":
             body = dict(request) if request else {key: value for key, value in payload.items() if key != "action"}
-            return versions.create_draft(project, body, actor=name, tool=tool)
+            release_id = str(body.get("releaseId") or "").strip()
+            if release_id:
+                from dev_workbench.releases import precheck_release_target
+                precheck_release_target(context, release_id)
+            result = versions.create_draft(project, body, actor=name, tool=tool)
+            if not release_id or result.get("ok") is not True:
+                return result
+            from dev_workbench.releases import add_requirement_to_release
+            from workbench.io import WriteError
+            requirement_id = str(result.get("requirementId") or "").strip()
+            if not requirement_id:
+                return {
+                    **result,
+                    "releaseId": release_id,
+                    "releaseJoined": False,
+                    "releaseError": {
+                        "code": "RELEASE_REQUIREMENT_UNKNOWN",
+                        "message": "需求已保存但未返回 requirementId",
+                    },
+                }
+            try:
+                joined = add_requirement_to_release(
+                    context,
+                    release_id=release_id,
+                    requirement_id=requirement_id,
+                    actor=name,
+                )
+            except WriteError as error:
+                return {
+                    **result,
+                    "releaseId": release_id,
+                    "releaseJoined": False,
+                    "releaseError": {"code": error.code, "message": error.message},
+                }
+            return {**result, "releaseId": release_id, "releaseJoined": True, "releaseRevision": joined.get("revision")}
         if action == "compare":
             return versions.compare(
                 project,
@@ -653,7 +695,7 @@ def dispatch(args, argv):
                                             "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect",
                                             "analyze-changes", "impact-suggestions", "version-plan", "collect", "run", "confirm-product-document",
                                             "requirement-create", "requirement-update", "module-create", "entity-patch", "ledger-normalize", "ui-design-index",
-                                            "save-release-plan", "set-release-status"}
+                                            "save-release-plan", "set-release-status", "join-release-requirement"}
     writes_or_executes = writes_or_executes or args.operation == "requirement-versions" and str(payload.get("action") or "") in REQUIREMENT_VERSION_WRITE_ACTIONS
     writes_or_executes = writes_or_executes or args.operation == "check" and args.probe
     writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)

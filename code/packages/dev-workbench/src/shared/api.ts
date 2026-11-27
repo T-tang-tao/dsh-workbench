@@ -1003,6 +1003,8 @@ export interface RequirementVersionCreateDraftRequest {
   description?: string
   acceptanceCriteria?: string[]
   changes?: RequirementDraftChanges
+  /** 可选：保存 Draft 后自动加入该版本计划；仅 draft/active 可写。 */
+  releaseId?: string
 }
 export interface RequirementVersionRestoreAsDraftRequest {
   projectId: string
@@ -1082,6 +1084,11 @@ export interface RequirementVersionCreateDraftResult extends RequirementVersionR
   version?: RequirementVersion
   row?: RequirementVersionLedgerRow
   warnings?: string[]
+  releaseId?: string
+  releaseJoined?: boolean
+  releaseRevision?: number
+  /** 版本存在但未加入时的原因；Typert 不支持字典字段，detail 只保留在 CLI 输出里。 */
+  releaseError?: { code: string; message: string }
 }
 export interface RequirementVersionRestoreAsDraftResult extends RequirementVersionCreateDraftResult {}
 export interface RequirementVersionApproveResult extends RequirementVersionCreateDraftResult {
