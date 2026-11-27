@@ -168,7 +168,7 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
           {state.workspace?.projects.map(project => <option key={project.id} value={project.id}>{project.name || project.id}</option>)}
         </select>
         <button className="twb-primary" disabled={!goal.trim() || entryLocked} onClick={() => { void create(goal, true) }}><Bot size={14} />交给主控安排</button>
-        <button disabled={!goal.trim() || busy || handoffBusy || !!pendingHandoffWorkId} onClick={() => { void create(goal, false) }}><Plus size={14} />仅创建工作任务</button>
+        <button disabled={!goal.trim() || entryLocked} onClick={() => { void create(goal, false) }}><Plus size={14} />仅创建工作任务</button>
       </div>
       {createError && <div className="twb-alert" role="alert"><strong>工作创建失败</strong><span>{createError}</span></div>}
       {listError && <div className="twb-alert" role="status"><strong>工作列表刷新失败</strong><span>{listError}。已有列表快照会保留，可以重试刷新。</span></div>}
