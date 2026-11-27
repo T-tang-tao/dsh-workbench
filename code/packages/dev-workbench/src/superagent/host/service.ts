@@ -1420,13 +1420,15 @@ export class SuperagentService {
     }
     if (identity.ticketId) {
       if (ticketId && ticketId !== identity.ticketId) throw new Error('只能操作本会话所属 Ticket')
-      const assignment = (this.store as { assignment?: (id: string) => { status: string; sessionId?: string; currentSessionId?: string } | undefined }).assignment?.(identity.assignmentId)
+      type AssignmentLookup = { status: string; sessionId?: string; currentSessionId?: string; assignmentId?: string }
+      const assignment = (this.store as { assignment?: (id: string) => AssignmentLookup | undefined }).assignment?.(identity.assignmentId)
       // 只拒绝已明确结束的分派；历史数据里存在状态落后的运行中分派，不能一刀切。
       if (assignment?.status === 'ENDED') throw new Error('Assignment 已结束，拒绝执行')
       const ticket = this.store.ticket(identity.ticketId)
       if (!ticket) throw new Error('Ticket 不存在，拒绝执行')
       if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(ticket.status)) throw new Error(`Ticket 已${ticket.status}，拒绝执行`)
-      if (ticket.activeAssignmentId && ticket.activeAssignmentId !== assignment.assignmentId) throw new Error('分派已被替换，拒绝执行')
+      const assignedId = assignment?.assignmentId ?? identity.assignmentId
+      if (ticket.activeAssignmentId && ticket.activeAssignmentId !== assignedId) throw new Error('分派已被替换，拒绝执行')
       return identity
     }
     // 项目级主控：只能操作显式授权的 Project。
