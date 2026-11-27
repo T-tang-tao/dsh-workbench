@@ -16,8 +16,13 @@ def _run(cwd: Path, *args: str) -> str:
     return result.stdout if result.returncode == 0 else ""
 
 
+def _is_git_worktree(path: Path) -> bool:
+    """Use Git's own worktree detection; linked worktrees store .git as a file."""
+    return path.is_dir() and _run(path, "rev-parse", "--is-inside-work-tree").strip() == "true"
+
+
 def _state(path: Path) -> dict:
-    repository = path.is_dir() and (path / ".git").is_dir()
+    repository = _is_git_worktree(path)
     branch = ""
     remote = ""
     dirty = None
@@ -49,7 +54,7 @@ def project_git(workspace, project_id: str, payload: dict) -> dict:
 def _topology(root: Path, root_state: dict) -> str:
     if root_state["isRepository"]:
         return "single"
-    if (root / "code" / ".git").is_dir() or (root / "workspace" / ".git").is_dir():
+    if _is_git_worktree(root / "code") or _is_git_worktree(root / "workspace"):
         return "dual"
     return "skip"
 
@@ -78,7 +83,7 @@ def git_topology(project_root: Path, payload: dict) -> dict:
     ensure_within(target, root, label="Git 目标目录")
     if action == "init":
         target.mkdir(parents=True, exist_ok=True)
-        if not (target / ".git").is_dir():
+        if not _is_git_worktree(target):
             _must(target, "init")
         return _view(root, target_name)
     if action == "set-remote":
@@ -86,7 +91,7 @@ def git_topology(project_root: Path, payload: dict) -> dict:
         if not remote.startswith(("http://", "https://", "ssh://", "git@")):
             raise ValueError("远端地址格式不正确")
         target.mkdir(parents=True, exist_ok=True)
-        if not (target / ".git").is_dir():
+        if not _is_git_worktree(target):
             _must(target, "init")
         if _run(target, "remote", "get-url", "origin").strip():
             _must(target, "remote", "set-url", "origin", remote)
