@@ -1,88 +1,104 @@
-import React, { useEffect, useState } from 'react'
-import { ArrowRight, Bot, ListTodo, PlayCircle, Send, Sparkles } from 'lucide-react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowRight, Bot, ListTodo, PlayCircle, RefreshCw } from 'lucide-react'
 import { Card, Loading, Status, formatTime, type ModuleProps } from '../ui.js'
-import { ENTRY_CARDS, entryCard, entryCardContext, type EntryCard } from '../entryCards.js'
 import type { SuperagentTaskCard } from '../agent.js'
 
-/**
- * 工作入口区：六张卡片 + 一句话目标。
- * 这里只负责「把要完成的工作说清楚」，不预设角色、不锁定工作流。
- */
-export function WorkStart({ cards = ENTRY_CARDS, selected, onSelect, intent, onIntent, disabled, onSubmit }: {
-  cards?: readonly EntryCard[]
-  selected: string
-  onSelect: (id: string) => void
-  intent: string
-  onIntent: (value: string) => void
-  disabled?: boolean
-  onSubmit: () => void
-}) {
-  const card = entryCard(selected) ?? cards[0]
-  return <>
-    <div className="twb-entry-cards" role="radiogroup" aria-label="工作入口">
-      {cards.map(item => <button key={item.id} role="radio" aria-checked={item.id === card?.id} className={item.id === card?.id ? 'twb-entry-card twb-entry-card-active' : 'twb-entry-card'} onClick={() => onSelect(item.id)}>
-        <strong>{item.title}</strong>
-        <span>{item.description}</span>
-      </button>)}
-    </div>
-    <label className="twb-entry-intent"><span>用一句话说清你要完成什么</span>
-      <textarea aria-label="用一句话描述你要完成的工作" rows={2} value={intent} placeholder="例如：把这次登录改造涉及的用例补齐，并分析回归范围" onChange={event => onIntent(event.target.value)} />
-    </label>
-    <div className="twb-entry-actions">
-      <button className="twb-primary" disabled={disabled || !card} onClick={onSubmit}><Send size={14} />准备 Agent 任务</button>
-    </div>
-  </>
-}
-
-/** 工作任务：从任意入口发起，查看进行中的任务与最近执行记录；任务与资产分开存放。 */
-export function ProjectWork({ store, state, navigate, onAgent, services }: Pick<ModuleProps, 'store' | 'state' | 'navigate' | 'onAgent' | 'services'>) {
-  const projectId = state.filters.projectId
-  const projectName = state.project?.project.name || state.project?.project.id || projectId
-  const [selected, setSelected] = useState(() => entryCard(store.viewFilter('project-work').query)?.id ?? ENTRY_CARDS[0].id)
-  const [intent, setIntent] = useState('')
+/** 项目辅助区：只展示该项目的 SuperAgent Ticket 与工作台执行记录，不再创建第二条 Agent 工作流。 */
+export function ProjectWork({ store, state, navigate, services, projectId }: Pick<ModuleProps, 'store' | 'state' | 'navigate' | 'services'> & { projectId: string }) {
+  const projectName = state.workspace?.projects.find(project => project.id === projectId)?.name || projectId
   const [taskCards, setTaskCards] = useState<SuperagentTaskCard[]>()
+  const [taskProjectId, setTaskProjectId] = useState('')
   const [taskError, setTaskError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [taskLoading, setTaskLoading] = useState(true)
+  const [taskRefreshing, setTaskRefreshing] = useState(false)
   const [busy, setBusy] = useState(false)
-  const card = entryCard(selected) ?? ENTRY_CARDS[0]
+  const taskRequest = useRef(0)
   const supervised = services?.superagentProject
   const tasks = state.tasks
 
-  useEffect(() => { if (!store.getSnapshot().tasks) void store.loadTasks(true) }, [store])
   useEffect(() => {
-    if (!supervised || !projectId) return
-    let alive = true
-    supervised.list(projectId).then(rows => { if (alive) setTaskCards(rows) }).catch((error: unknown) => {
-      if (alive) setTaskError(error instanceof Error ? error.message : String(error))
-    })
-    return () => { alive = false }
-  }, [supervised, projectId])
+    if (!store.getSnapshot().tasks) void store.loadTasks(true)
+  }, [store])
 
-  const submit = (): void => {
-    if (!card.needsEnv || state.filters.env) {
-      onAgent(entryCardContext(card, projectName, { intent, ...(card.needsEnv ? { env: state.filters.env } : {}) }))
+  const loadTaskCards = useCallback(async (refresh = false): Promise<void> => {
+    if (!supervised || !projectId) {
+      setTaskCards(undefined)
+      setTaskProjectId('')
+      setTaskLoading(false)
+      setTaskRefreshing(false)
+      setTaskError('')
       return
     }
-    store.fail('这个入口需要测试环境：先在页头选择「当前测试环境」。')
-  }
+    const request = ++taskRequest.current
+    setTaskError('')
+    setTaskLoading(!refresh)
+    setTaskRefreshing(refresh)
+    try {
+      const rows = await supervised.list(projectId)
+      if (request === taskRequest.current) {
+        setTaskCards(rows)
+        setTaskProjectId(projectId)
+        setTaskError('')
+      }
+    } catch (error) {
+      if (request === taskRequest.current) setTaskError(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (request === taskRequest.current) {
+        setTaskLoading(false)
+        setTaskRefreshing(false)
+      }
+    }
+  }, [supervised, projectId])
+
+  useEffect(() => {
+    setTaskCards(undefined)
+    setTaskProjectId('')
+    setTaskError('')
+    if (!supervised || !projectId) {
+      setTaskLoading(false)
+      setTaskRefreshing(false)
+      return
+    }
+    void loadTaskCards()
+    return () => { taskRequest.current += 1 }
+  }, [loadTaskCards, supervised, projectId])
+
+  // 只允许当前 projectId 对应的响应进入视图，切换项目期间不会闪现上个项目的数据。
+  const visibleTaskCards = taskProjectId === projectId ? taskCards : undefined
+  const firstOpenTask = visibleTaskCards?.find(item => item.open) ?? visibleTaskCards?.[0]
+
   const openTicket = (ticketId: string): void => {
     if (!supervised) return
     setBusy(true)
-    supervised.open(projectId, ticketId).catch((error: unknown) => setTaskError(error instanceof Error ? error.message : String(error))).finally(() => setBusy(false))
+    setActionError('')
+    supervised.open(projectId, ticketId)
+      .catch((error: unknown) => setActionError(error instanceof Error ? error.message : String(error)))
+      .finally(() => setBusy(false))
   }
-  // 工作空间的项目分区也要能直达本项目运行控制台：优先打开 Agent Center 项目画布并定位第一个可推进任务单；
-  // Agent Center 不可用时回退到原 SuperAgent 主控看板，不阻断既有链路。
-  const firstOpenTask = taskCards?.find(item => item.open) ?? taskCards?.[0]
+
+  // 优先打开 Agent Center 项目画布并定位第一个可推进 Ticket；不可用时回退到项目主控看板。
   const openBoard = (): void => {
-    if (!firstOpenTask) { setTaskError('本项目还没有任务单；先提交一次工作，再打开项目看板。'); return }
+    if (!firstOpenTask) {
+      setActionError('本项目还没有任务单；创建并交给主控一条 Work 后，再打开项目看板。')
+      return
+    }
     if (services?.agentCenter) {
       store.openAgentCenter(projectId, firstOpenTask.ticketId)
       navigate('agent-center')
       return
     }
-    if (!supervised) { setTaskError('未安装智能任务编排插件，无法打开项目看板。'); return }
+    if (!supervised) {
+      setActionError('未安装智能任务编排插件，无法打开项目看板。')
+      return
+    }
     setBusy(true)
-    supervised.open(projectId, firstOpenTask.ticketId).catch((error: unknown) => setTaskError(error instanceof Error ? error.message : String(error))).finally(() => setBusy(false))
+    setActionError('')
+    supervised.open(projectId, firstOpenTask.ticketId)
+      .catch((error: unknown) => setActionError(error instanceof Error ? error.message : String(error)))
+      .finally(() => setBusy(false))
   }
+
   /** 任务单的成果链接：只做页面跳转与筛选，不复制资产正文。 */
   const openArtifact = (kind: string, id: string): void => {
     if (!id) return
@@ -93,36 +109,53 @@ export function ProjectWork({ store, state, navigate, onAgent, services }: Pick<
     if (kind === 'work') { store.setViewFilter('work-center', { query: id }); navigate('work-center'); return }
     if (kind === 'run') navigate('records')
   }
+
+  // 执行记录 API 是工作区级列表；保留其全局口径，不伪装成项目专属数据。
   const recent = (tasks ?? []).slice(0, 10)
 
   return <div className="twb-project-workbench">
-    <Card label="开始一次工作" title="开始一次工作" icon={<Sparkles size={18} />} hint={`${projectName}：先说要完成什么。系统不问你是什么角色——角色只决定权限与评审责任，不决定入口。提交后打开该项目主控会话，先给分析结论；建单与执行都要你确认，不会直接开始。`}>
-      <WorkStart selected={selected} onSelect={setSelected} intent={intent} onIntent={setIntent} onSubmit={submit} />
-    </Card>
-
-    <Card label="任务单" title="任务单" icon={<ListTodo size={18} />} hint="本项目的 SuperAgent 任务单；类型、状态、阶段使用中文标签，成果链接指向已经写入的项目资产。" actions={supervised ? <button disabled={busy || !firstOpenTask} title={!taskCards ? '正在读取任务单' : !taskCards.length ? '本项目还没有任务单' : undefined} onClick={openBoard}>打开项目看板</button> : undefined}>
+    <Card
+      label="任务单"
+      title={`${projectName} · 任务单`}
+      icon={<ListTodo size={18} />}
+      hint="这里展示当前项目的 SuperAgent Ticket。正式工作从上方统一创建为 Work，再由 Work 主控制定计划与生成 Ticket。"
+      actions={supervised ? <div className="twb-inline-actions">
+        <button disabled={taskLoading || taskRefreshing} aria-busy={taskRefreshing || undefined} onClick={() => { void loadTaskCards(true) }}>
+          <RefreshCw size={14} className={taskRefreshing ? 'twb-spin' : ''} />{taskRefreshing ? '正在刷新…' : '刷新任务单'}
+        </button>
+        <button disabled={busy || taskLoading || !firstOpenTask} title={!visibleTaskCards ? '正在读取任务单' : !visibleTaskCards.length ? '本项目还没有任务单' : undefined} onClick={openBoard}>打开项目看板</button>
+      </div> : undefined}
+    >
       {!supervised
-        ? <p className="twb-muted">未安装智能任务编排插件：这里只显示工作台的 Agent 执行记录；安装后可看到主控生成的任务单。</p>
-        : taskError ? <p className="twb-muted">任务单读取失败：{taskError}</p>
-          : !taskCards ? <Loading label="正在读取任务单…" />
-            : !taskCards.length ? <p className="twb-muted">当前项目还没有任务单；上面提交一次工作后会在主控会话里生成。</p>
-              : <ul className="twb-task-list">{taskCards.map(item => <li key={item.ticketId}>
-                <div>
-                  <strong>{item.title}</strong>
-                  <p className="twb-muted">{item.taskTypeLabel || '任务'} · {item.statusLabel || item.status} · {item.stageLabel || item.stage}{item.waitingOnLabel ? ` · ${item.waitingOnLabel}` : ''} · {formatTime(item.updatedAt)}{item.blockedReason ? ` · ${item.blockedReason}` : ''}</p>
-                  {(item.source || item.work) && <p className="twb-muted">{item.source ? `来源：${item.source.label}${item.source.title ? ` · ${item.source.title}` : ''}` : ''}{item.source && item.work ? ' · ' : ''}{item.work ? `工作任务 ${item.work.title}` : ''}</p>}
-                  {!!item.artifacts?.length && <p className="twb-muted twb-inline-actions">成果：{item.artifacts.map((artifact, index) => <React.Fragment key={`${artifact.kind}:${artifact.id}`}>{index > 0 && ' · '}<button className="twb-link" onClick={() => openArtifact(artifact.kind, artifact.id)}>{artifact.title || `${artifact.kind} ${artifact.id}`}</button></React.Fragment>)}</p>}
-                </div>
-                <div className="twb-task-actions">
-                  {item.open && <span className="twb-badge">待推进</span>}
-                  <button className="twb-link" disabled={busy} onClick={() => openTicket(item.ticketId)}>打开任务单<ArrowRight size={13} /></button>
-                </div>
-              </li>)}</ul>}
+        ? <p className="twb-muted">未安装智能任务编排插件：当前仅显示工作台执行记录；安装后可查看该项目的主控任务单。</p>
+        : <>
+          {taskError && <div className="twb-alert" role="alert">
+            <strong>任务单读取失败</strong>
+            <span>{taskError}</span>
+            <button disabled={taskLoading || taskRefreshing} onClick={() => { void loadTaskCards() }}>重试</button>
+          </div>}
+          {taskLoading && !visibleTaskCards ? <Loading label="正在读取任务单…" />
+            : !visibleTaskCards ? <p className="twb-muted">任务单暂不可用，请重试读取。</p>
+              : !visibleTaskCards.length ? <p className="twb-muted">当前项目还没有任务单；从工作入口创建 Work 并交给主控后，会在这里看到关联 Ticket。</p>
+                : <ul className="twb-task-list">{visibleTaskCards.map(item => <li key={item.ticketId}>
+                  <div>
+                    <strong>{item.title}</strong>
+                    <p className="twb-muted">{item.taskTypeLabel || '任务'} · {item.statusLabel || item.status} · {item.stageLabel || item.stage}{item.waitingOnLabel ? ` · ${item.waitingOnLabel}` : ''} · {formatTime(item.updatedAt)}{item.blockedReason ? ` · ${item.blockedReason}` : ''}</p>
+                    {(item.source || item.work) && <p className="twb-muted">{item.source ? `来源：${item.source.label}${item.source.title ? ` · ${item.source.title}` : ''}` : ''}{item.source && item.work ? ' · ' : ''}{item.work ? `工作任务 ${item.work.title}` : ''}</p>}
+                    {!!item.artifacts?.length && <p className="twb-muted twb-inline-actions">成果：{item.artifacts.map((artifact, index) => <React.Fragment key={`${artifact.kind}:${artifact.id}`}>{index > 0 && ' · '}<button className="twb-link" onClick={() => openArtifact(artifact.kind, artifact.id)}>{artifact.title || `${artifact.kind} ${artifact.id}`}</button></React.Fragment>)}</p>}
+                  </div>
+                  <div className="twb-task-actions">
+                    {item.open && <span className="twb-badge">待推进</span>}
+                    <button className="twb-link" disabled={busy} onClick={() => openTicket(item.ticketId)}>打开任务单<ArrowRight size={13} /></button>
+                  </div>
+                </li>)}</ul>}
+        </>}
+      {actionError && <div className="twb-alert" role="alert"><strong>操作未完成</strong><span>{actionError}</span><button onClick={() => setActionError('')}>关闭</button></div>}
     </Card>
 
     <Card label="最近执行记录" title="最近执行记录" icon={<Bot size={18} />} hint="工作台发起的 Agent 任务与测试执行记录；详细日志与证据在「Agent 中心 · 执行记录」。">
       {!tasks ? <Loading label="正在读取执行记录…" />
-        : !recent.length ? <p className="twb-muted">还没有执行记录。</p>
+        : !recent.length ? <p className="twb-muted">当前工作区还没有执行记录。</p>
           : <ul className="twb-task-list">{recent.map(task => <li key={task.taskId}>
             <div><strong>{task.suite || task.taskId}</strong><p className="twb-muted">{task.projectId} · {task.env || '无环境'} · {formatTime(task.createdAt)}</p></div>
             <div className="twb-task-actions"><Status value={task.status} />{task.archiveComplete && <span className="twb-badge">{task.effectivePass ? '有效通过' : '未通过'}</span>}<button className="twb-link" onClick={() => navigate('records')}>查看<PlayCircle size={13} /></button></div>
