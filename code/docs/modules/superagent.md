@@ -382,6 +382,8 @@ domain 版本当前保持 1：兼容扩展限于新增表及可选字段；旧�
 5. 通过 `AgentDelivery` 发送冻结消息：`messageId = MessageId('sa:assignment:' + assignmentId)`，`source = {kind:'dsh-workbench-superagent', form:'assignment', ticketId, assignmentId}`，`sessionPersistence` 去重（重复派发不产生第二条消息）。
 6. Ticket `ASSIGNED → IN_PROGRESS`，Assignment `RUNNING`；用户可直接在 Worker 会话发消息接管，记 `agent/inbox/claimed`、状态不变，最终仍需 Report。
 
+**Dispatcher 准备与补偿（#78）**：同一 Host 内对同一 Ticket 的 `dispatch/relaunch` 串行化；准备阶段的 Assignment、Ticket、Session 持久化及 Session 关联写入必须处于同一个补偿边界。任何步骤失败时，按 Assignment ID + 当前 Session ID 校验所有权，只结束本次仍处于 `DISPATCHING` 的 Assignment、只失败本次 `STARTING/RUNNING` Session；Ticket 只有在仍由本次 Assignment 持有且处于 `ASSIGNED/IN_PROGRESS` 时才转为 `BLOCKED`。已被后续 Assignment 接管或已改变的 Ticket 不得被旧补偿覆盖。隔离租约需按 Assignment/Session 查找并释放，即使 Session 上的 isolationId 写入失败也要清理；Assignment/Session 记录保留为审计证据。Assignment `RUNNING` 是派发提交标记，必须在启动所需持久化、投递和事件写入均成功后最后写入。Host 启动恢复仍负责收敛进程崩溃遗留的 `DISPATCHING`。
+
 **启动期历史会话工作区修复（2026-11-17）**：历史 Worker 会话可能早于「Host 传 workspaceId」的版本创建，启动时补一次工作区成员关系；修复失败必须收敛，不在每次启动重复尝试。`sessions` 表记录可选字段 `workspaceRepair`（`{at, reason}`，domain 版本不变）：写入后启动修复直接跳过该会话，不再调 `workspaceRegistry.create`/`attachSession`；失败（如项目目录已删除、`realpath` 报 `ENOENT`）时写该标记（`reason` 为不含堆栈的可读原因）并给该 Ticket 记一条 `session.workspace-unavailable` 事件，同一 Session 不重复记录事件与日志。`SessionView` 透出 `workspaceRepair`，任务详情的会话列表在会话号后显示「工作区不可用」并以 `title` 给出原因；不把失效会话伪装成可用，也不因此阻断该 Ticket 的其它操作。修复成功不改写既有字段，不新建 Session、不改 Assignment 状态。
 
 ### 6.3 Worker 汇报
