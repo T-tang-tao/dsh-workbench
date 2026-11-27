@@ -885,14 +885,19 @@ export class WorkbenchStore {
     if (quiet && this.quietAssetPoll) return
     if (quiet) this.quietAssetPoll = true
     const token = this.generation
-    const requestGeneration = (this.assetRequestGenerations.get(projectId) ?? 0) + 1
-    this.assetRequestGenerations.set(projectId, requestGeneration)
+    // Multiple readers can share one in-flight promise. Allocate a generation only
+    // when cached() actually starts a network request, not for each joining caller.
+    let requestGeneration = this.assetRequestGenerations.get(projectId) ?? 0
     const isCurrentRequest = () => token === this.generation
       && projectId === this.state.filters.projectId
       && this.assetRequestGenerations.get(projectId) === requestGeneration
     if (!quiet) this.loading('assets', true)
     try {
-      const assets = await this.cached(`assets:${projectId}`, () => value(this.api.assets(projectId)), force, isCurrentRequest)
+      const assets = await this.cached(`assets:${projectId}`, () => {
+        requestGeneration = (this.assetRequestGenerations.get(projectId) ?? 0) + 1
+        this.assetRequestGenerations.set(projectId, requestGeneration)
+        return value(this.api.assets(projectId))
+      }, force, isCurrentRequest)
       if (isCurrentRequest()) {
         // 项目上下文 generation 只隔离不同项目；requestGeneration 还隔离同项目的旧轮询与强刷。
         // 同一 Host 输入指纹表示资产投影未变；只刷新引用会让页面无意义重渲染。
