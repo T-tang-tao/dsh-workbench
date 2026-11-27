@@ -687,14 +687,14 @@ export class WorkbenchStore {
   private async ledgerOk(run: Promise<{ ok: boolean; errorCode?: string; errorMessage?: string }>): Promise<{ ok: boolean; errorCode?: string; errorMessage?: string }> { const result = await run; if (result.ok !== true) throw new Error(`${result.errorCode ?? 'ERROR'}：${result.errorMessage ?? '写操作失败'}`); return result }
   private invalidateProjectAssets(projectId: string): void { this.cacheEpoch++; this.assetRequestGenerations.set(projectId, (this.assetRequestGenerations.get(projectId) ?? 0) + 1); for (const key of this.cache.keys()) if (key.includes(`:${projectId}`)) this.cache.delete(key); for (const key of this.inflight.keys()) if (key.includes(`:${projectId}`)) this.inflight.delete(key); this.patch({ overview: undefined, cockpit: undefined }) }
   private acceptImpact(impact: ImpactView): void { this.invalidateProjectAssets(impact.projectId); this.cache.set(`impact:${impact.projectId}`, impact); this.patch({ impact }) }
-  private async cached<T>(key: string, load: () => Promise<T>, force = false): Promise<T> {
+  private async cached<T>(key: string, load: () => Promise<T>, force = false, canCache: () => boolean = () => true): Promise<T> {
     if (force) this.cache.delete(key)
     if (this.cache.has(key)) return this.cache.get(key) as T
     // 写后强刷（force）不能复用写前已在途的请求：否则旧快照会在新数据之后落地，页面看起来「保存了但没变」。
     const pending = force ? undefined : this.inflight.get(key)
     if (pending) return pending as Promise<T>
     const epoch = this.cacheEpoch
-    const request = load().then(result => { if (!this.disposed && epoch === this.cacheEpoch) this.cache.set(key, result); return result }).finally(() => { if (this.inflight.get(key) === request) this.inflight.delete(key) })
+    const request = load().then(result => { if (!this.disposed && epoch === this.cacheEpoch && canCache()) this.cache.set(key, result); return result }).finally(() => { if (this.inflight.get(key) === request) this.inflight.delete(key) })
     this.inflight.set(key, request); return request
   }
   /** 保存连接设置前先确认解释器可执行：返回中文失败原因，空串表示可用。 */
@@ -892,7 +892,7 @@ export class WorkbenchStore {
       && this.assetRequestGenerations.get(projectId) === requestGeneration
     if (!quiet) this.loading('assets', true)
     try {
-      const assets = await this.cached(`assets:${projectId}`, () => value(this.api.assets(projectId)), force)
+      const assets = await this.cached(`assets:${projectId}`, () => value(this.api.assets(projectId)), force, isCurrentRequest)
       if (isCurrentRequest()) {
         // 项目上下文 generation 只隔离不同项目；requestGeneration 还隔离同项目的旧轮询与强刷。
         // 同一 Host 输入指纹表示资产投影未变；只刷新引用会让页面无意义重渲染。

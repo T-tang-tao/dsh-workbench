@@ -877,6 +877,32 @@ describe('shared workbench read model', () => {
     await Promise.all([first, second])
   })
 
+
+  it('does not let an older same-project quiet poll overwrite the cache after a newer force refresh', async () => {
+    const oldPoll = deferred<{ ok: true; value: AssetView }>()
+    const freshRead = deferred<{ ok: true; value: AssetView }>()
+    const request = vi.fn()
+      .mockReturnValueOnce(oldPoll.promise)
+      .mockReturnValueOnce(freshRead.promise)
+    const { store } = fixture({ assets: request })
+    await store.loadWorkspace()
+
+    const oldRequest = store.loadAssets(true, true)
+    // No explicit write invalidation here: the request-generation check must still
+    // keep a later force refresh from being overwritten in the cache.
+    const freshRequest = store.loadAssets(true)
+    expect(request).toHaveBeenCalledTimes(2)
+
+    freshRead.resolve({ ok: true, value: { ...assets('a'), revision: 'revision-new' } })
+    await freshRequest
+    oldPoll.resolve({ ok: true, value: { ...assets('a'), revision: 'revision-old' } })
+    await oldRequest
+
+    expect(store.getSnapshot().assets?.revision).toBe('revision-new')
+    await store.loadAssets()
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(store.getSnapshot().assets?.revision).toBe('revision-new')
+  })
   it('keeps the forced same-project snapshot when an older quiet poll resolves last', async () => {
     const oldPoll = deferred<{ ok: true; value: AssetView }>()
     const freshRead = deferred<{ ok: true; value: AssetView }>()
