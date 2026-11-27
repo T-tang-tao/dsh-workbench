@@ -876,6 +876,48 @@ describe('shared workbench read model', () => {
     pending.resolve({ ok: true, value: { ...assets('a'), revision: 'revision-1' } })
     await Promise.all([first, second])
   })
+  it('keeps the newest snapshot when an older same-project poll resolves later', async () => {
+    const older = deferred<{ ok: true; value: AssetView }>()
+    const newer = deferred<{ ok: true; value: AssetView }>()
+    const requests = [older, newer]
+    let call = 0
+    const { store } = fixture({ assets: () => requests[call++]!.promise })
+    await store.loadWorkspace()
+
+    const quietPoll = store.loadAssets(true, true)
+    const forcedRefresh = store.loadAssets(true)
+    newer.resolve({ ok: true, value: { ...assets('a'), revision: 'revision-new' } })
+    await forcedRefresh
+    older.resolve({ ok: true, value: { ...assets('a'), revision: 'revision-old' } })
+    await quietPoll
+
+    expect(store.getSnapshot().assets?.revision).toBe('revision-new')
+    // 缓存也必须保留新快照：下一次（非强制）读取不能再拿到旧版本。
+    const callsBefore = call
+    await store.loadAssets()
+    expect(call).toBe(callsBefore)
+    expect(store.getSnapshot().assets?.revision).toBe('revision-new')
+  })
+
+  it('ignores a failed older poll instead of clearing the newest snapshot', async () => {
+    const older = deferred<{ ok: true; value: AssetView }>()
+    const newer = deferred<{ ok: true; value: AssetView }>()
+    const requests = [older, newer]
+    let call = 0
+    const { store } = fixture({ assets: () => requests[call++]!.promise })
+    await store.loadWorkspace()
+
+    const quietPoll = store.loadAssets(true, true)
+    const forcedRefresh = store.loadAssets(true)
+    newer.resolve({ ok: true, value: { ...assets('a'), revision: 'revision-new' } })
+    await forcedRefresh
+    older.reject(new Error('stale request failed'))
+    await quietPoll
+
+    expect(store.getSnapshot().assets?.revision).toBe('revision-new')
+    expect(store.getSnapshot().error).toBe('')
+  })
+
   it('does not let an old project response replace the newly selected context', async () => {
     const pending = deferred<{ ok: true; value: AssetView }>()
     const { store } = fixture({ assets: id => id === 'a' ? pending.promise : ok(assets(id)) })
