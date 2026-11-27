@@ -216,7 +216,8 @@ describe('TestWorkbench Work Remote methods', () => {
       createdBy: 'agent-forged',
     })
     expect(humanCreated.work.createdBy).toBe('user')
-    expect(humanCreated.work.projectLinkHistory[0]).toMatchObject({ actorId: 'user', linkedBy: 'user' })
+    expect(humanCreated.work.projectLinks[0]).toMatchObject({ linkedBy: 'user' })
+    expect(humanCreated.work.projectLinkHistory[0]).toMatchObject({ actorId: 'user' })
   })
 
   it('starts a linked SuperAgent Ticket and syncs Assignment, Session and evidence references', async () => {

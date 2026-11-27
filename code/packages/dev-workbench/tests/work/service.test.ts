@@ -1093,10 +1093,8 @@ describe('WorkService trusted creation identity', () => {
     }), 'agent-1')
 
     expect(created.work.createdBy).toBe('agent-1')
-    expect(created.work.projectLinkHistory[0]).toMatchObject({
-      actorId: 'agent-1',
-      linkedBy: 'agent-1',
-    })
+    expect(created.work.projectLinks[0]).toMatchObject({ linkedBy: 'agent-1' })
+    expect(created.work.projectLinkHistory[0]).toMatchObject({ actorId: 'agent-1' })
     expect(created.work.statusHistory[0]).toMatchObject({ changedBy: 'agent-1' })
   })
 })
