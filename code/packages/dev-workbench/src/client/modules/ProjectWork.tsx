@@ -3,6 +3,25 @@ import { ArrowRight, Bot, ListTodo, PlayCircle, RefreshCw } from 'lucide-react'
 import { Card, Loading, Status, formatTime, type ModuleProps } from '../ui.js'
 import type { SuperagentTaskCard } from '../agent.js'
 
+type ProjectAssetSection = 'requirements' | 'proposals' | 'defects' | 'feedback'
+
+/** 跳转到项目专业资产前，先确保工作台全局上下文已切换到 Ticket 所属项目。 */
+export async function openProjectArtifact(
+  store: Pick<ModuleProps['store'], 'selectProject' | 'getSnapshot' | 'setViewFilter'>,
+  navigate: ModuleProps['navigate'],
+  projectId: string,
+  section: ProjectAssetSection,
+  artifactId: string,
+): Promise<boolean> {
+  if (!projectId || !artifactId) return false
+  await store.selectProject(projectId)
+  const snapshot = store.getSnapshot()
+  if (snapshot.filters.projectId !== projectId || snapshot.project?.project.id !== projectId) return false
+  store.setViewFilter(section, { query: artifactId })
+  navigate(section)
+  return true
+}
+
 /** 项目辅助区：只展示该项目的 SuperAgent Ticket 与工作台执行记录，不再创建第二条 Agent 工作流。 */
 export function ProjectWork({ store, state, navigate, services, projectId }: Pick<ModuleProps, 'store' | 'state' | 'navigate' | 'services'> & { projectId: string }) {
   const projectName = state.workspace?.projects.find(project => project.id === projectId)?.name || projectId
@@ -99,13 +118,28 @@ export function ProjectWork({ store, state, navigate, services, projectId }: Pic
       .finally(() => setBusy(false))
   }
 
+  /** 项目资产跳转需要同步全局项目上下文，避免从本地项目选择器跳到错误项目。 */
+  const openProjectAsset = async (section: ProjectAssetSection, id: string): Promise<void> => {
+    if (!id || busy) return
+    setBusy(true)
+    setActionError('')
+    try {
+      const opened = await openProjectArtifact(store, navigate, projectId, section, id)
+      if (!opened) setActionError(`无法切换到项目「${projectName}」，未打开该成果。请检查项目是否仍可访问。`)
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   /** 任务单的成果链接：只做页面跳转与筛选，不复制资产正文。 */
   const openArtifact = (kind: string, id: string): void => {
     if (!id) return
-    if (kind === 'requirement') { store.setViewFilter('requirements', { query: id }); navigate('requirements'); return }
-    if (kind === 'proposal') { store.setViewFilter('proposals', { query: id }); navigate('proposals'); return }
-    if (kind === 'defect') { store.setViewFilter('defects', { query: id }); navigate('defects'); return }
-    if (kind === 'feedback') { store.setViewFilter('feedback', { query: id }); navigate('feedback'); return }
+    if (kind === 'requirement') { void openProjectAsset('requirements', id); return }
+    if (kind === 'proposal') { void openProjectAsset('proposals', id); return }
+    if (kind === 'defect') { void openProjectAsset('defects', id); return }
+    if (kind === 'feedback') { void openProjectAsset('feedback', id); return }
     if (kind === 'work') { store.setViewFilter('work-center', { query: id }); navigate('work-center'); return }
     if (kind === 'run') navigate('records')
   }
