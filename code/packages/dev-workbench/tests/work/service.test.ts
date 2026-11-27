@@ -1704,6 +1704,22 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
     await expect(service.delete({ workId: planned.workId, expectedRevision: planned.revision })).rejects.toMatchObject({ code: 'WORK_DELETE_BLOCKED' })
   })
 
+  it('authorizes creation with the trusted actor instead of the request body', async () => {
+    const actors: string[] = []
+    const { service } = setup([], async request => { actors.push(request.actorId); return request.actorId === 'user' })
+    const origin = { kind: 'manual', sourceType: 'project', sourceId: 'project-alpha' } as const
+
+    // Agent 会话即便在请求体里声明 createdBy: 'user'，也不能通过项目关联授权。
+    await expect(service.create(input({ idempotencyKey: 'create-trusted-agent', origin, createdBy: 'user' }), 'agent-session-9'))
+      .rejects.toMatchObject({ code: 'WORK_PROJECT_ACCESS_DENIED' })
+
+    const created = await service.create(input({ idempotencyKey: 'create-trusted-human', origin, createdBy: 'forged-user' }), 'user')
+    expect(created.work.createdBy).toBe('user')
+    expect(created.work.projectLinks[0]?.linkedBy).toBe('user')
+    expect(created.work.statusHistory[0]?.changedBy).toBe('user')
+    expect(actors).toContain('agent-session-9')
+  })
+
   it('evaluates the UI baseline gate against the newest impact artifact', async () => {
     const { service } = setup()
     const created = await service.create(input({ idempotencyKey: 'ui-impact-latest-work' }))

@@ -154,16 +154,21 @@ export class WorkService {
     })
   }
 
-  async create(input: WorkCreateRequest): Promise<WorkCreateResult> {
+  /**
+   * actorId 必须来自 Host 的可信调用身份，不能用请求体里的 createdBy。
+   * createdBy 是业务数据，历史调用方仍在传，但它不再参与授权判定，也不决定审计主体。
+   */
+  async create(input: WorkCreateRequest, actorId = 'user'): Promise<WorkCreateResult> {
     return this.serial(async () => {
       const request = workCreateSchema.parse(input)
+      const actor = actorId.trim() || 'user'
       const data = {
         title: request.title,
         goal: request.goal,
         description: request.description ?? '',
         priority: request.priority ?? 'normal',
         origin: request.origin ?? { kind: 'manual', entry: 'global' },
-        createdBy: request.createdBy ?? 'user',
+        createdBy: actor,
         labels: request.labels ?? [],
         ...(request.dueAt ? { dueAt: request.dueAt } : {}),
         ...(request.owner ? { owner: request.owner } : {}),
