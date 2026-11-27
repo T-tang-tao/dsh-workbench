@@ -1,0 +1,241 @@
+import { describe, expect, it } from 'vitest'
+import { Dispatcher } from '../../src/superagent/host/dispatch.ts'
+import type { DispatchDeps } from '../../src/superagent/host/dispatch.ts'
+import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
+import type { AssignmentRecord, SessionRecord, StageName, StageRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
+import type { Store } from '../../src/superagent/host/store.ts'
+import { endStaleAssignments } from '../../src/superagent/host/recovery.ts'
+
+/**
+ * Dispatcher 准备阶段的失败补偿。
+ *
+ * 每个用例都在一个明确的持久化边界注入失败，然后断言最终状态与「不应发生的副作用」：
+ * Ticket 不能停在「有活动 Assignment、没有可用 Session」，记录不能丢，重试不能产生重复分派。
+ */
+
+const NOW = '2026-12-01T00:00:00.000Z'
+const WORKER = { agentId: 'worker', name: 'Worker', preset: 'worker', enabled: true, assignable: true, tags: [] as string[] }
+const STAGES: StageName[] = ['analysis', 'requirements', 'design', 'development', 'testing', 'delivery']
+type Boundary = 'putAssignment' | 'updateTicket' | 'putSession' | 'updateAssignment' | 'acquire' | 'deliver'
+
+function ticketOf(): TicketRecord {
+  const stages: StageRecord[] = STAGES.map((name, index) => ({ name, status: index === 0 ? 'READY' : 'PENDING' }))
+  return {
+    ticketId: 'SA-T1', projectId: 'demo', projectRoot: 'C:/demo',
+    title: '支付校验', goal: '补齐过期订单校验', kind: 'requirement', sourceKind: 'chat',
+    status: 'READY', stage: 'analysis', stages,
+    acceptance: [{ acId: 'AC-1', text: '完成', status: 'pending' }],
+    plan: [], autonomy: 'manual', priority: 'P2', mode: 'async', attempt: 0, maxAttempts: 3,
+    dependsOn: [], revision: 1, createdBy: 'tester', createdAt: NOW, updatedAt: NOW, links: [],
+  }
+}
+
+interface Harness {
+  dispatcher: Dispatcher
+  store: Store
+  ticket: TicketRecord
+  assignments: Map<string, AssignmentRecord>
+  sessions: Map<string, SessionRecord>
+  events: { type: string; message?: string }[]
+  calls: Record<string, number>
+}
+
+function harness(failBoundary?: Boundary, failAtCall = 1): Harness {
+  const ticket = ticketOf()
+  const assignments = new Map<string, AssignmentRecord>()
+  const sessions = new Map<string, SessionRecord>()
+  const events: { type: string; message?: string }[] = []
+  const calls: Record<string, number> = {}
+  const shouldFail = (boundary: Boundary) => {
+    calls[boundary] = (calls[boundary] ?? 0) + 1
+    return failBoundary === boundary && calls[boundary] === failAtCall
+  }
+
+  const store = {
+    agents: () => [WORKER],
+    agent: (id: string) => id === 'worker' ? WORKER : undefined,
+    policy: () => undefined,
+    putAssignment: async (record: AssignmentRecord) => {
+      if (shouldFail('putAssignment')) throw new Error('putAssignment failed')
+      assignments.set(record.assignmentId, { ...record })
+    },
+    updateAssignment: async (id: string, update: (current: AssignmentRecord) => AssignmentRecord) => {
+      if (shouldFail('updateAssignment')) throw new Error('updateAssignment failed')
+      const current = assignments.get(id)
+      if (!current) throw new Error(`missing assignment ${id}`)
+      const next = update(current)
+      assignments.set(id, next)
+      return next
+    },
+    putSession: async (record: SessionRecord) => {
+      if (shouldFail('putSession')) throw new Error('putSession failed')
+      sessions.set(record.sessionId, { ...record })
+    },
+    updateSession: async (id: string, update: (current: SessionRecord) => SessionRecord) => {
+      const current = sessions.get(id)
+      if (!current) throw new Error(`missing session ${id}`)
+      const next = update(current)
+      sessions.set(id, next)
+      return next
+    },
+    session: (id: string) => sessions.get(id),
+    updateTicket: async (id: string, update: (current: TicketRecord) => TicketRecord) => {
+      if (shouldFail('updateTicket')) throw new Error('updateTicket failed')
+      const next = update(ticket)
+      Object.assign(ticket, next)
+      return next
+    },
+    ticket: () => ticket,
+    appendEvent: async (_id: string, type: string, message?: string) => { events.push({ type, message }) },
+  } as unknown as Store
+
+  const deps: DispatchDeps = {
+    store,
+    policy: { register: () => undefined, defaultTicketPolicy: () => ({ permissionCeiling: 'workspace-write' }), effectiveCeiling: () => 'workspace-write' } as unknown as PolicyEngine,
+    runtime: { ensureSession: async () => undefined } as never,
+    isolation: {
+      acquire: async ({ sessionId, assignmentId }: { sessionId: string; assignmentId: string }) => {
+        if (shouldFail('acquire')) throw new Error('isolation failed')
+        return { isolationId: `iso-${assignmentId}`, executionRoot: `C:/demo/.iso/${sessionId}` }
+      },
+      release: async () => undefined,
+      releaseForAssignment: async () => undefined,
+    } as never,
+    revalidate: async () => undefined,
+    instruction: () => '执行',
+    workerPrompt: () => '提示词',
+    timeoutMinutes: () => 30,
+    writeArtifacts: async () => undefined,
+    deliver: async () => {
+      if (shouldFail('deliver')) throw new Error('delivery failed')
+      return undefined
+    },
+  }
+  return { dispatcher: new Dispatcher(deps), store, ticket, assignments, sessions, events, calls }
+}
+
+function activeAssignments(harness: Harness): AssignmentRecord[] {
+  return [...harness.assignments.values()].filter(item => ['DISPATCHING', 'RUNNING'].includes(item.status))
+}
+
+describe('Dispatcher 准备阶段的持久化失败补偿', () => {
+  it('正常派发：一条活动分派、一条运行中的会话与开始事件', async () => {
+    const h = harness()
+    await h.dispatcher.dispatch(h.ticket)
+
+    expect(h.ticket).toMatchObject({ status: 'IN_PROGRESS' })
+    expect(activeAssignments(h)).toHaveLength(1)
+    expect([...h.sessions.values()]).toMatchObject([{ status: 'RUNNING' }])
+    expect(h.events.map(item => item.type)).toEqual(['assignment.started'])
+  })
+
+  it('写 Assignment 失败：Ticket 从未被改动，不留活动分派', async () => {
+    const h = harness('putAssignment')
+    await expect(h.dispatcher.dispatch(h.ticket)).rejects.toBeTruthy()
+
+    expect(h.ticket).toMatchObject({ status: 'READY' })
+    expect(h.assignments.size).toBe(0)
+    expect(h.sessions.size).toBe(0)
+    expect(h.events.map(item => item.type)).toEqual(['assignment.failed'])
+  })
+
+  it('更新 Ticket 失败：已写入的 Assignment 被收口，Ticket 不停在 ASSIGNED', async () => {
+    const h = harness('updateTicket')
+    await expect(h.dispatcher.dispatch(h.ticket)).rejects.toBeTruthy()
+
+    expect(h.ticket).not.toMatchObject({ status: 'ASSIGNED' })
+    expect(h.ticket).toMatchObject({ status: 'READY' })
+    expect(activeAssignments(h)).toHaveLength(0)
+    expect([...h.assignments.values()]).toMatchObject([{ status: 'ENDED', endReason: 'FAILED' }])
+  })
+
+  it('写 Session 失败：Ticket 收口到 BLOCKED，不留「有分派无会话」的中间态', async () => {
+    const h = harness('putSession')
+    await expect(h.dispatcher.dispatch(h.ticket)).rejects.toBeTruthy()
+
+    expect(h.ticket).toMatchObject({ status: 'BLOCKED' })
+    expect(h.ticket.blockedReason).toContain('启动失败')
+    expect(h.sessions.size).toBe(0)
+    expect(activeAssignments(h)).toHaveLength(0)
+    expect(h.events.map(item => item.type)).toEqual(['assignment.failed'])
+  })
+
+  it('关联 Session 到 Assignment 失败：同样收口到 BLOCKED', async () => {
+    const h = harness('updateAssignment')
+    await expect(h.dispatcher.dispatch(h.ticket)).rejects.toBeTruthy()
+
+    expect(h.ticket).toMatchObject({ status: 'BLOCKED' })
+    expect(activeAssignments(h)).toHaveLength(0)
+    expect([...h.sessions.values()]).toMatchObject([{ status: 'FAILED' }])
+  })
+
+  it('隔离创建失败与投递失败：审计事实保留，不删除任何记录', async () => {
+    for (const boundary of ['acquire', 'deliver'] as const) {
+      const h = harness(boundary)
+      await expect(h.dispatcher.dispatch(h.ticket)).rejects.toBeTruthy()
+      expect(h.ticket).toMatchObject({ status: 'BLOCKED' })
+      expect(activeAssignments(h)).toHaveLength(0)
+      // 失败事实留在事件流里，不靠删除记录掩盖。
+      expect(h.events.map(item => item.type)).toEqual(['assignment.failed'])
+      expect(h.assignments.size).toBe(1)
+      expect(h.sessions.size).toBe(1)
+    }
+  })
+
+  it('补偿后重试派发：不产生第二条活动分派，Ticket 回到可执行状态', async () => {
+    const h = harness('putSession')
+    await expect(h.dispatcher.dispatch(h.ticket)).rejects.toBeTruthy()
+    expect(h.ticket).toMatchObject({ status: 'BLOCKED' })
+
+    // 用户重试：Ticket 回到 READY，重新派发只新增一条分派。
+    h.ticket.status = 'READY'
+    await h.dispatcher.dispatch(h.ticket)
+
+    expect(h.ticket).toMatchObject({ status: 'IN_PROGRESS' })
+    expect(activeAssignments(h)).toHaveLength(1)
+    expect(h.assignments.size).toBe(2)
+    expect([...h.sessions.values()].filter(item => item.status === 'RUNNING')).toHaveLength(1)
+  })
+
+  it('补偿是幂等的：重复失败不会把已结束的分派改成运行中', async () => {
+    const h = harness('deliver')
+    await expect(h.dispatcher.dispatch(h.ticket)).rejects.toBeTruthy()
+    const settled = [...h.assignments.values()][0]!
+
+    // 再次走一遍同一 Assignment 的补偿路径（模拟重放）：状态保持 ENDED。
+    await h.dispatcher.dispatch(h.ticket).catch(() => undefined)
+    const after = [...h.assignments.values()].find(item => item.assignmentId === settled.assignmentId)!
+    expect(after).toMatchObject({ status: 'ENDED', endReason: 'FAILED' })
+  })
+})
+
+describe('宿主重启对未完成派发的收口', () => {
+  it('endStaleAssignments 结束 DISPATCHING 分派并中断 STARTING 会话', async () => {
+    const h = harness('deliver')
+    await expect(h.dispatcher.dispatch(h.ticket)).rejects.toBeTruthy()
+    // 构造「宿主在投递阶段崩溃」的现场：分派回到 DISPATCHING、会话仍在 STARTING。
+    const assignment = [...h.assignments.values()][0]!
+    await h.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'DISPATCHING', endedAt: undefined, endReason: undefined }))
+    const sessionId = assignment.currentSessionId!
+    await h.store.updateSession(sessionId, current => ({ ...current, status: 'STARTING', endedAt: undefined }))
+
+    const interrupted = await endStaleAssignments({
+      tickets: () => [h.ticket],
+      assignments: () => [...h.assignments.values()],
+      updateAssignment: async (id, update) => {
+        const current = h.assignments.get(id)!
+        const next = update(current)
+        h.assignments.set(id, next)
+        return next
+      },
+      updateSession: h.store.updateSession,
+    }, new Date().toISOString())
+
+    expect(interrupted).toEqual([assignment.assignmentId])
+    expect(h.assignments.get(assignment.assignmentId)).toMatchObject({ status: 'ENDED', endReason: 'INTERRUPTED' })
+    expect((h.sessions.get(sessionId))).toMatchObject({ status: 'INTERRUPTED' })
+    // 恢复只收口运行中的记录，审计事实（分派与会话）都保留。
+    expect(h.assignments.size).toBe(1)
+    expect(h.sessions.size).toBe(1)
+  })
+})
