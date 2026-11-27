@@ -363,6 +363,10 @@ export const effectSchema = z.object({
   attempts: z.number().int().nonnegative(),
   dueAt: z.string(),
   lastError: z.string().optional(),
+  /** 执行期间同 Key 又入队了新 payload：当前 handler 结束后必须再跑一轮。 */
+  rerunRequested: z.boolean().optional(),
+  /** 执行租约；过期未续期说明上次执行已中断，可安全回收。 */
+  leaseUntil: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })

@@ -66,4 +66,64 @@ describe('effect queue', () => {
     expect([...rows.values()][0].status).toBe('failed')
     expect(queue.failed()).toBe(1)
   })
+
+  it('keeps a payload enqueued while the same key is running and runs it after the current round', async () => {
+    const { store, rows } = memoryStore()
+    const queue = new EffectQueue(store)
+    const seen: unknown[] = []
+    let release: () => void = () => undefined
+    const gate = new Promise<void>(resolve => { release = resolve })
+    queue.register('deliver', async payload => {
+      seen.push(payload)
+      if (seen.length === 1) await gate
+    })
+    await queue.enqueue('deliver', 'ticket:1', { text: 'first' })
+    const first = queue.drain()
+    await vi.waitFor(() => expect(seen).toHaveLength(1))
+    const duringRunning = await queue.enqueue('deliver', 'ticket:1', { text: 'second' })
+    expect(duringRunning.status).toBe('running')
+    expect(duringRunning.rerunRequested).toBe(true)
+
+    release()
+    await first
+    const afterFirst = [...rows.values()][0]
+    expect(afterFirst.status).toBe('pending')
+    expect(afterFirst.attempts).toBe(0)
+    expect(JSON.parse(afterFirst.payload)).toEqual({ text: 'second' })
+
+    await queue.drain()
+    expect(seen).toEqual([{ text: 'first' }, { text: 'second' }])
+    expect([...rows.values()][0].status).toBe('done')
+  })
+
+  it('does not let a failed round drop the payload enqueued while it was running', async () => {
+    const { store, rows } = memoryStore()
+    const queue = new EffectQueue(store)
+    let release: () => void = () => undefined
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let calls = 0
+    queue.register('deliver', async () => {
+      calls += 1
+      if (calls === 1) { await gate; throw new Error('old round failed') }
+    })
+    await queue.enqueue('deliver', 'ticket:1', { text: 'first' })
+    const first = queue.drain()
+    await vi.waitFor(() => expect(calls).toBe(1))
+    await queue.enqueue('deliver', 'ticket:1', { text: 'second' })
+    release()
+    await first
+
+    const failedRound = [...rows.values()][0]
+    expect(failedRound.status).toBe('pending')
+    expect(failedRound.attempts).toBe(1)
+    expect(JSON.parse(failedRound.payload)).toEqual({ text: 'second' })
+
+    // 退避到期后新 payload 仍会被执行，不会被旧轮的失败吞掉。
+    await queue.drain()
+    expect(calls).toBe(1)
+    await store.updateEffect(failedRound.effectId, current => ({ ...current, dueAt: new Date(Date.now() - 1000).toISOString() }))
+    await queue.drain()
+    expect(calls).toBe(2)
+    expect([...rows.values()][0].status).toBe('done')
+  })
 })
