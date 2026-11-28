@@ -313,6 +313,18 @@ export class TestWorkbench extends TypertRemoteService {
     this.manager=new TaskManager(store,spec=>this.ctx.subprocess.spawn(spec),()=>this.snapshot(),executable=>this.ctx.subprocess.resolveExecutable(executable))
     await this.manager.ready
     await this.reconcileActiveWorkRuns()
+    await this.reconcileWorkArchives()
+  }
+  /** Work 归档协议是「先写归档、再切热行」，崩溃只会留下重复或孤儿归档。
+   *  启动时按 Work 粒度重压一遍并把明细记入日志，失败不阻断 Host 初始化。 */
+  private async reconcileWorkArchives():Promise<void>{
+    try{
+      const result=await this.workService!.reconcileArchives()
+      if(result.repaired.length||result.failed.length)this.ctx.logger?.warn?.(
+        `Work 归档核对：检查 ${result.inspected} 个 Work，修复 ${result.repaired.length} 个，失败 ${result.failed.length} 个`,
+        { repaired:result.repaired, failed:result.failed },
+      )
+    }catch{/* 归档核对失败不能拖住启动：下次启动会再核对一遍。 */}
   }
   /** 初始化任务账写入失败不阻断工程初始化；页面单独显示读取失败。 */
   private async writeInitRecord(initId:string,attempt:number,state:InitRecord['state'],extra:Partial<InitRecord>={}):Promise<void>{

@@ -69,11 +69,20 @@ Work 聚合的 `plans`、`steps`、`runs` 等关系必须能由 schema 约束且
 | Runs | 内嵌近期窗口 + 归档 | 热行保留最近 50 条（`WORK_INLINE_RUNS`），其余迁到 `work_runs` 表 |
 | 状态历史、项目关联历史 | 内嵌近期窗口 + 归档 | 热行保留最近 200 条（`WORK_INLINE_STATUS_HISTORY`），其余迁到 `work_status_history` 表；项目关联历史沿用 2000 上限 |
 
-**一致性边界。** 压缩是写路径的纯函数（`compactWorkRecord`），在 `WorkRepository.put/update` 落盘前执行：同一 Work 的热行与归档行在同一次写里确定，读时按 `workId/` 前缀合并，恢复出的顺序与追加顺序一致。可迁出的 Run 必须同时满足「终态」且「不是该 Step 的最新尝试」且「未被 Step 的 `acceptedRunId` 引用」——三条保证重试链、验收依据和 Step 的「最新一次执行」判定在任何时候都读得到。归档只搬冷数据，不改变任何业务语义：`listRuns`、`getRun`、`acceptedRunId` 校验、完成门禁读到的仍然是完整历史。
+**一致性边界。** 压缩是写路径的纯函数（`compactWorkRecord`），在 `WorkRepository.put/update` 落盘前执行。可迁出的 Run 必须同时满足「终态」且「不是该 Step 的最新尝试」且「未被 Step 的 `acceptedRunId` 引用」——三条保证重试链、验收依据和 Step 的「最新一次执行」判定在任何时候都读得到。归档只搬冷数据，不改变任何业务语义：`listRuns`、`getRun`、`acceptedRunId` 校验、完成门禁读到的仍然是完整历史。
+
+**写入协议（不丢、不重）。** 归档键是 `workId/runId` 与 `workId/eventId`，重复写入天然幂等，因此协议只需要保证顺序和确认：
+
+1. **先写归档并回读校验，再切换热行。** 归档写失败或回读不到时，热行原样保留，冷数据一条不丢——最坏结果是白写一次归档；反过来（先切热行）一旦中途失败，被移出窗口的 Run 就永久消失。
+2. **热行切换用 CAS。** `update` 在归档落盘后按读取时的 `revision` 提交；期间被别人改过就整段重放，不覆盖对方版本。
+3. **崩溃只会留下重复，不会留下缺口。** 中断发生在「归档写完、热行未切」之间时，同一 Run 两边都在：合并读取按 id 去重，`WorkRepository.check` 报告重复，`reconcile` 重压热行即可消掉。
+4. **删除顺序与写入相反。** 先摘热行再清归档：最坏留下孤儿归档（无读者、可回收），而不会出现「Work 还在、历史已经没了」。整个 `delete` 可重入。
+
+**启动恢复。** Host 初始化时 `WorkService.reconcileArchives()` 只扫归档表里出现过的 Work，逐个 `reconcile`：重复条目压出热行、孤儿归档回收、一致的行不动；单个 Work 失败只记入 `failed`，不阻断启动，下次启动再核对。
 
 **读取契约。** `getWork` 返回热行窗口，用于页面首屏；完整执行历史走 `listWorkRuns`（合并归档）或 `listWorkRunsPage`（`[createdAt, runId]` 复合游标、`total`/`hasMore`/`archived` 一并返回）。单个 Work 的列表与分页查询只读热行，不再随历史长度线性变慢。
 
-**基准量化。** `tests/work/growth.test.ts` 用 240 次执行尝试做基准：热行只承载 50 条 Run，持久化体积不足完整聚合的 1/3；90 条 Run 的分页用例证明翻页不重不漏（5 页 × 20 条）。删除 Work 时按前缀清理归档行，不留孤儿记录。
+**故障注入覆盖。** `tests/work/growth.test.ts` 是体量与分页基准（240 次尝试：热行只承载 50 条 Run，持久化体积不足完整聚合的 1/3；90 条 Run 翻 5 页不重不漏）；`tests/work/archive.test.ts` 逐项注入每个持久化边界——归档写失败、回读失败、热行切换失败、崩溃窗口重复、删除中断——断言的是同一组不变量：热行是归档的超集，合并视图的 Run 集合只增不减、不重复。
 
 **迁移与回滚。** 归档表是新增表，沿用 domain version 1，旧行无需改写：升级后首次写入某 Work 时才产生归档行，未写入的旧行照旧整行读取。回滚只需把 `getWithArchive` 的合并结果整体写回热行并清空两张归档表；`work_runs`/`work_status_history` 不含热行没有的信息，回滚不丢事实。
 

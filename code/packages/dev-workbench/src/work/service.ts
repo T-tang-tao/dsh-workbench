@@ -1023,6 +1023,27 @@ export class WorkService {
       .map(publicWork)
   }
 
+  /**
+   * Host 启动时的归档恢复：只核对归档表里真正出现过的 Work。
+   * 归档协议是「先写归档、再切热行」，所以崩溃只会留下重复或孤儿，不会留下缺口——
+   * 这里把重复压掉、把孤儿收回，并返回明细供启动日志与诊断使用。
+   */
+  async reconcileArchives(): Promise<{ inspected: number; repaired: string[]; failed: string[] }> {
+    const workIds = this.repository.archivedWorkIds?.() ?? []
+    const repaired: string[] = []
+    const failed: string[] = []
+    for (const workId of workIds) {
+      try {
+        const check = await this.repository.reconcile?.(workId)
+        if (check && !check.clean) repaired.push(workId)
+      } catch {
+        // 单个 Work 的归档核对失败不能拖住启动；失败明细由调用方记日志后继续。
+        failed.push(workId)
+      }
+    }
+    return { inspected: workIds.length, repaired, failed }
+  }
+
   /** Create one durable execution attempt. A retry always points at the previous attempt. */
   async createRun(input: RunCreateRequest, createdBy = 'user'): Promise<RunCreateResult> {
     return this.serial(async () => {
