@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, artifactCreateSchema, artifactSchema, artifactVersionAppendSchema, artifactVersionSchema, artifactSubmitSchema, artifactDecisionStartReviewSchema, artifactDecisionResolveSchema, artifactPromotionPrepareSchema, artifactPromotionCompleteSchema, artifactDecisionSchema, artifactPromotionSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workArchiveSchema, workCompletionGateSchema, workCreateSchema, workDeleteSchema, workListSchema, workProjectLinkAuditEventSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workRestoreSchema, workSchema, workTransitionSchema, workUpdateSchema, workMainControlBindSchema, workMainControlSchema } from './model.ts'
+import { areStepDependenciesSatisfied, assertPlanTransition, assertRunTransition, assertStepTransition, assertValidStepDag, assertWorkTransition, planCreateSchema, planDecisionSchema, planSchema, planTransitionSchema, projectWorksListSchema, runCreateSchema, runEvidenceAppendSchema, runContextConfirmSchema, runSchema, runUpdateSchema, artifactCreateSchema, artifactSchema, artifactVersionAppendSchema, artifactVersionSchema, artifactSubmitSchema, artifactDecisionStartReviewSchema, artifactDecisionResolveSchema, artifactPromotionPrepareSchema, artifactPromotionCompleteSchema, artifactDecisionSchema, artifactPromotionSchema, stepAcceptSchema, stepCreateSchema, stepSchema, stepTransitionSchema, stepUpdateSchema, workArchiveSchema, workCompletionGateSchema, workCreateSchema, workDeleteSchema, workListSchema, workPageRequestSchema, workProjectLinkAuditEventSchema, workProjectLinkCreateSchema, workProjectLinkSchema, workProjectUnlinkSchema, workRecordSchema, workRestoreSchema, workSchema, workTransitionSchema, workUpdateSchema, workMainControlBindSchema, workMainControlSchema } from './model.ts'
 import { workArchiveBlockers, workDeleteBlockers } from '../shared/work-lifecycle.ts'
 import { projectLegacyTicketLinks } from './legacy-ticket-adapter.ts'
 import { projectLegacyPlans } from './legacy-plan-adapter.ts'
 import { appendPlanChangeHistory, createPlanChangeHistoryEntry, isPlanDecisionCurrent } from './plan-governance.ts'
 import type { LegacyPlanProjection } from './legacy-plan-adapter.ts'
 import type { LegacyTicketSnapshot } from '../shared/ports.ts'
-import type { Artifact, ArtifactCreateRequest, ArtifactSourceRef, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionPrepareRequest, ArtifactPromotionCompleteRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkArchiveRequest, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkDeleteRequest, WorkDeleteResult, WorkListRequest, WorkProjectAccessResolver, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkRestoreRequest, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest, WorkMainControlBindRequest } from './model.ts'
+import type { Artifact, ArtifactCreateRequest, ArtifactSourceRef, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionPrepareRequest, ArtifactPromotionCompleteRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanDecision, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkArchiveRequest, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkDeleteRequest, WorkDeleteResult, WorkListRequest, WorkPage, WorkPageRequest, WorkProjectAccessResolver, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRecord, WorkRestoreRequest, WorkTransitionRequest, WorkTicketLink, WorkUpdateRequest, WorkMainControlBindRequest } from './model.ts'
 import type { WorkRepositoryPort } from './repository.ts'
 
 export class WorkServiceError extends Error {
@@ -17,6 +17,12 @@ export class WorkServiceError extends Error {
 }
 
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex')
+
+/** 写操作的串行化键：解析前的原始 workId 足够定位聚合，非法 id 之后仍会被 schema 拒绝。 */
+function workKeyOf(input: unknown): string | undefined {
+  const id = (input as { workId?: unknown } | null)?.workId
+  return typeof id === 'string' && id.trim() ? id.trim() : undefined
+}
 const artifactEvidenceKinds = new Set<string>(['output', 'test_result', 'report', 'review'])
 const agentEvidenceKinds = new Set<string>(['report', 'eval', 'review'])
 
@@ -112,6 +118,40 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
 }
 
 
+
+/** 排序键：updatedAt 倒序 + workId 正序，保证翻页稳定且不重复。 */
+function compareWorkRows(left: WorkRecord, right: WorkRecord): number {
+  return right.updatedAt.localeCompare(left.updatedAt) || left.workId.localeCompare(right.workId)
+}
+
+function workSearchText(record: WorkRecord): string {
+  return [record.title, record.goal, record.description, record.workId, record.owner ?? '', ...record.labels,
+    ...record.projectLinks.map(link => link.projectId)].join(' ').toLocaleLowerCase()
+}
+
+function encodeWorkCursor(record: WorkRecord): string {
+  return Buffer.from(JSON.stringify([record.updatedAt, record.workId]), 'utf8').toString('base64url')
+}
+
+function decodeWorkCursor(cursor?: string): { updatedAt: string; workId: string } | undefined {
+  if (!cursor) return undefined
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown
+    if (!Array.isArray(parsed) || parsed.length !== 2) throw new Error('bad cursor')
+    const [updatedAt, workId] = parsed as [unknown, unknown]
+    if (typeof updatedAt !== 'string' || typeof workId !== 'string' || !updatedAt || !workId) throw new Error('bad cursor')
+    return { updatedAt, workId }
+  } catch {
+    throw new WorkServiceError('WORK_INVALID_CURSOR', 'Work list cursor is invalid')
+  }
+}
+
+function isAfterCursor(record: WorkRecord, cursor: { updatedAt: string; workId: string }): boolean {
+  const order = record.updatedAt.localeCompare(cursor.updatedAt)
+  if (order !== 0) return order < 0
+  return record.workId.localeCompare(cursor.workId) > 0
+}
+
 function publicWork(record: WorkRecord): Work {
   const { creationKeyHash: _key, creationPayloadHash: _payload, ...work } = record
   // Older Work rows predate statusHistory and projectLinkHistory; schema defaults both to empty audit trails.
@@ -121,6 +161,7 @@ function publicWork(record: WorkRecord): Work {
 /** Work application services serialize writes and use storage CAS for revision-checked updates. */
 export class WorkService {
   private queue: Promise<unknown> = Promise.resolve()
+  private readonly keyedQueues = new Map<string, Promise<unknown>>()
 
   constructor(
     private readonly repository: WorkRepositoryPort,
@@ -140,10 +181,22 @@ export class WorkService {
     }
   }
 
-  private serial<T>(action: () => Promise<T>): Promise<T> {
-    const result = this.queue.then(action)
-    this.queue = result.catch(() => undefined)
-    return result
+  /**
+   * 同一 Work 的写操作必须串行（否则读-改-写会丢更新），不同 Work 之间没有共享状态，
+   * 不能互相排队。只有不落在具体 Work 上的写操作（创建、幂等键查重）才走全局队列。
+   */
+  private serial<T>(action: () => Promise<T>, key?: string): Promise<T> {
+    if (!key) {
+      const result = this.queue.then(action)
+      this.queue = result.catch(() => undefined)
+      return result
+    }
+    const previous = this.keyedQueues.get(key) ?? Promise.resolve()
+    const tail = previous.then(action)
+    const settled = tail.catch(() => undefined)
+    this.keyedQueues.set(key, settled)
+    void settled.then(() => { if (this.keyedQueues.get(key) === settled) this.keyedQueues.delete(key) })
+    return tail
   }
 
   /** 归档 Work 只允许恢复或删除；CAS 回调内检查，避免读到旧 revision 后绕过。 */
@@ -236,7 +289,34 @@ export class WorkService {
       })
       await this.repository.put(record)
       return { work: publicWork(record), replayed: false }
-    })
+    }, workKeyOf(input))
+  }
+
+  /**
+   * 服务端过滤 + 游标分页。旧 list() 保留给既有调用方，语义不变；
+   * 页面用 listPage()，超过一页的 Work 也能被搜索到。
+   */
+  async listPage(input: WorkPageRequest = {}): Promise<WorkPage> {
+    const request = workPageRequestSchema.parse(input)
+    const limit = request.limit ?? 50
+    const needle = request.query?.toLocaleLowerCase()
+    const cursor = decodeWorkCursor(request.cursor)
+    const matched = this.repository.all()
+      .filter(record => request.includeArchived === true || !record.archivedAt)
+      .filter(record => !request.status || record.status === request.status)
+      .filter(record => !request.priority || record.priority === request.priority)
+      .filter(record => !needle || workSearchText(record).includes(needle))
+      .sort(compareWorkRows)
+    const remaining = cursor ? matched.filter(record => isAfterCursor(record, cursor)) : matched
+    const page = remaining.slice(0, limit)
+    const hasMore = remaining.length > limit
+    const last = page[page.length - 1]
+    return {
+      items: page.map(publicWork),
+      total: matched.length,
+      hasMore,
+      ...(hasMore && last ? { nextCursor: encodeWorkCursor(last) } : {}),
+    }
   }
 
   async get(workId: string): Promise<Work | null> {
@@ -288,7 +368,7 @@ export class WorkService {
         return workRecordSchema.parse(next)
       })
       return publicWork(updated)
-    })
+    }, workKeyOf(input))
   }
 
   /** Bind or refresh the SuperAgent main-control session; binding is not a Work status change. */
@@ -323,7 +403,7 @@ export class WorkService {
         return workRecordSchema.parse({ ...stored, mainControl, updatedAt: at, revision: stored.revision + 1 })
       })
       return publicWork(updated)
-    })
+    }, workKeyOf(input))
   }
 
   private artifactSources(work: WorkRecord, stepId: string | undefined, runId: string | undefined, explicit: ArtifactSourceRef[]): ArtifactSourceRef[] {
@@ -445,7 +525,7 @@ export class WorkService {
         })
       })
       return replayed ?? (updated.artifacts.find(item => item.artifactId === artifact.artifactId) ?? artifact)
-    })
+    }, workKeyOf(input))
   }
 
   /** Append a new immutable version; the previous locator and checksum are never overwritten. */
@@ -503,7 +583,7 @@ export class WorkService {
         })
       })
       return replayed ?? (updated.artifacts.find(item => item.artifactId === request.artifactId) ?? nextArtifact)
-    })
+    }, workKeyOf(input))
   }
 
   /** Submit the latest generated Artifact version for explicit human review. */
@@ -563,7 +643,7 @@ export class WorkService {
         })
       })
       return replayed ?? decision
-    })
+    }, workKeyOf(input))
   }
 
   /** Move a submitted Artifact into under_review before a human resolves its Decision. */
@@ -621,7 +701,7 @@ export class WorkService {
         })
       })
       return replayed ?? nextDecision
-    })
+    }, workKeyOf(input))
   }
 
   /** Resolve a pending review Decision and bind the result to the exact submitted Artifact revision. */
@@ -681,7 +761,7 @@ export class WorkService {
         })
       })
       return replayed ?? nextDecision
-    })
+    }, workKeyOf(input))
   }
 
   /** Record an explicit, version-bound human approval to promote an accepted Artifact. */
@@ -772,7 +852,7 @@ export class WorkService {
         })
       })
       return replayed ?? promotion
-    })
+    }, workKeyOf(input))
   }
 
   /** Persist the idempotent external promotion outcome; failed attempts remain retryable. */
@@ -858,7 +938,7 @@ export class WorkService {
         })
       })
       return replayed ?? nextPromotion
-    })
+    }, workKeyOf(input))
   }
 
   /** Query immutable execution attempts for a Work, optionally scoped to a Step. */
@@ -969,7 +1049,7 @@ export class WorkService {
       })
       const persisted = (updated.runs ?? []).find(item => item.runId === run.runId)!
       return { run: persisted, replayed: false }
-    })
+    }, workKeyOf(input))
   }
 
   /** Update source-system IDs and lifecycle facts without overwriting prior Run evidence. */
@@ -1054,7 +1134,7 @@ export class WorkService {
         })
       })
       return (updated.runs ?? []).find(item => item.runId === run.runId)!
-    })
+    }, workKeyOf(input))
   }
 
   /** Explicitly confirm stale-but-authorized context; the original source snapshot remains immutable. */
@@ -1099,7 +1179,7 @@ export class WorkService {
         })
       })
       return (updated.runs ?? []).find(item => item.runId === run.runId)!
-    })
+    }, workKeyOf(input))
   }
 
   /** Evidence references are append-only; content remains owned by the source system. */
@@ -1134,7 +1214,7 @@ export class WorkService {
         })
       })
       return (updated.runs ?? []).find(item => item.runId === run.runId)!
-    })
+    }, workKeyOf(input))
   }
 
   /** Independently queryable Plan collection for a Work; no side effects. */
@@ -1209,7 +1289,7 @@ export class WorkService {
         return workRecordSchema.parse({ ...stored, plans: [...(stored.plans ?? []), plan], updatedAt: at, revision: stored.revision + 1 })
       })
       return publicWork(updated)
-    })
+    }, workKeyOf(input))
   }
 
   /** Plan lifecycle transitions and their version-bound human Decision are atomic with Work. */
@@ -1285,7 +1365,7 @@ export class WorkService {
         return workRecordSchema.parse(next)
       })
       return publicWork(updated)
-    })
+    }, workKeyOf(input))
   }
 
   /** Add one Step to a draft Plan; Plan, Step and Work revisions advance in one CAS. */
@@ -1341,7 +1421,7 @@ export class WorkService {
         })
       })
       return publicWork(updated)
-    })
+    }, workKeyOf(input))
   }
 
   /** Update Step details only before a Plan is proposed; the complete DAG is revalidated. */
@@ -1390,7 +1470,7 @@ export class WorkService {
         })
       })
       return publicWork(updated)
-    })
+    }, workKeyOf(input))
   }
 
   /** User-facing Step actions cannot claim execution; assignment/run transitions belong to P4 adapters. */
@@ -1444,7 +1524,7 @@ export class WorkService {
         })
       })
       return publicWork(updated)
-    })
+    }, workKeyOf(input))
   }
 
   /** Link a registered Project to a Work; the Work row is the single atomic source of truth. */
@@ -1484,7 +1564,7 @@ export class WorkService {
         return workRecordSchema.parse({ ...stored, projectLinks: [...links, link], projectLinkHistory: history, updatedAt: at, revision: nextRevision })
       })
       return publicWork(updated)
-    })
+    }, workKeyOf(input))
   }
 
   /** Unlink one Project without deleting the Work or its history. */
@@ -1511,7 +1591,7 @@ export class WorkService {
         return workRecordSchema.parse({ ...stored, projectLinks: stored.projectLinks.filter(link => link.projectId !== request.projectId), projectLinkHistory, updatedAt: at, revision: nextRevision })
       })
       return publicWork(updated)
-    })
+    }, workKeyOf(input))
   }
 
   /** Project-side view is a query over the same Work records, never a copied Project task list. */
@@ -1612,7 +1692,7 @@ export class WorkService {
         })
       })
       return publicWork(updated)
-    })
+    }, workKeyOf(input))
   }
 
   async getCompletionGate(workId: string): Promise<WorkCompletionGate> {
@@ -1688,7 +1768,7 @@ export class WorkService {
         })
       })
       return publicWork(updated)
-    })
+    }, workKeyOf(input))
   }
 
   /** 归档是可恢复的可见性事实：不改状态、不追加状态历史，只冻结后续写入。 */
@@ -1718,7 +1798,7 @@ export class WorkService {
         })
       }, { allowArchived: true })
       return publicWork(updated)
-    })
+    }, workKeyOf(input))
   }
 
   async restore(input: WorkRestoreRequest): Promise<Work> {
@@ -1742,7 +1822,7 @@ export class WorkService {
         return workRecordSchema.parse(next)
       }, { allowArchived: true })
       return publicWork(updated)
-    })
+    }, workKeyOf(input))
   }
 
   /** 物理删除整行聚合；只有没有任何执行证据的 Work 可以删除。 */
@@ -1758,7 +1838,7 @@ export class WorkService {
       if (blockers.length) throw new WorkServiceError('WORK_DELETE_BLOCKED', blockers.join(' '))
       const deleted = await this.repository.delete(request.workId)
       return { workId: request.workId, deleted }
-    })
+    }, workKeyOf(input))
   }
 
 }
