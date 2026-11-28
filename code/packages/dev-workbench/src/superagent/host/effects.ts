@@ -41,10 +41,12 @@ export class EffectQueue {
     if (existing) {
       // 执行中的记录不能直接改成 pending：旧 handler 手里是旧快照，它成功后会按 effectId
       // 把记录标成 done，新 payload 就永远不会执行。这里只登记重跑意图，完成权归当前 handler。
+      // 每次写入新 payload 都递增版本：drain 领取时按版本比对，旧快照不能覆盖新投递。
       if (existing.status === 'running') {
         return this.store.updateEffect(existing.effectId, current => ({
           ...current,
           payload: JSON.stringify(payload),
+          payloadVersion: (current.payloadVersion ?? 0) + 1,
           rerunRequested: true,
           updatedAt: now,
         }))
@@ -52,6 +54,7 @@ export class EffectQueue {
       return this.store.updateEffect(existing.effectId, current => ({
         ...current,
         payload: JSON.stringify(payload),
+        payloadVersion: (current.payloadVersion ?? 0) + 1,
         status: 'pending',
         rerunRequested: false,
         dueAt: now,
@@ -60,7 +63,7 @@ export class EffectQueue {
     }
     const effectId = `eff-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
     const record: EffectRecord = {
-      effectId, kind, key, payload: JSON.stringify(payload),
+      effectId, kind, key, payload: JSON.stringify(payload), payloadVersion: 1,
       status: 'pending', attempts: 0, dueAt: now, createdAt: now, updatedAt: now,
     }
     await this.store.putEffect(record)
@@ -74,10 +77,12 @@ export class EffectQueue {
       const now = Date.now()
       // 先回收租约过期的 running：没有归还记录的执行者已经不在了，否则这些记录永远不进队列。
       await this.reclaimExpired(new Date(now))
+      // 这里只挑候选；真正的执行资格在 run() 里重新读取并 CAS 领取，
+      // 避免快照过期后拿着旧 payload 覆盖执行期间新写入的投递。
       const due = this.store.effects()
         .filter(item => item.status === 'pending' && Date.parse(item.dueAt) <= now)
         .sort((a, b) => a.dueAt.localeCompare(b.dueAt))
-      for (const effect of due) await this.run(effect)
+      for (const effect of due) await this.run(effect.effectId)
     } finally {
       this.draining = false
     }
@@ -99,6 +104,7 @@ export class EffectQueue {
         status: 'pending',
         dueAt: now,
         leaseUntil: undefined,
+        claimToken: undefined,
         updatedAt: now,
       }))
       if (next.status === 'pending') recovered += 1
@@ -118,6 +124,7 @@ export class EffectQueue {
         status: 'pending',
         dueAt: nowIso,
         leaseUntil: undefined,
+        claimToken: undefined,
         updatedAt: nowIso,
       }))
     }
@@ -129,25 +136,58 @@ export class EffectQueue {
 
   failed(): number { return this.store.effects().filter(item => item.status === 'failed').length }
 
-  private async run(effect: EffectRecord): Promise<void> {
-    const handler = this.handlers.get(effect.kind)
+  /**
+   * 领取并执行一条效果。
+   *
+   * 并发正确性靠两个持久化字段：
+   * - payloadVersion：入队写新 payload 就递增；领取时比对快照版本，陈旧快照直接放弃。
+   * - claimToken：每次领取写入新 token；完成/失败只能提交给自己领取的那一代，
+   *   被别的进程或下一轮领取接管之后，旧执行者的提交会被 CAS 拒绝。
+   *
+   * active 只用于「租约回收不要回收本进程正在跑的记录」，且在领取成功之后才登记，
+   * 因此不会出现「记录是 running、却不在 active 里、永远不被回收」的窗口。
+   */
+  private async run(effectId: string): Promise<void> {
+    const snapshot = this.store.effect(effectId)
+    if (!snapshot || snapshot.status !== 'pending') return
+    const handler = this.handlers.get(snapshot.kind)
     if (!handler) {
-      await this.store.updateEffect(effect.effectId, current => ({
-        ...current, status: 'failed', lastError: `没有注册处理器：${effect.kind}`, updatedAt: new Date().toISOString(),
+      await this.store.updateEffect(snapshot.effectId, current => current.status !== 'pending' ? current : ({
+        ...current, status: 'failed', lastError: `没有注册处理器：${current.kind}`,
+        claimToken: undefined, leaseUntil: undefined, updatedAt: new Date().toISOString(),
       }))
       return
     }
+
+    const claimToken = `claim-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     const leaseUntil = new Date(Date.now() + LEASE_MS).toISOString()
-    this.active.add(effect.effectId)
-    await this.store.updateEffect(effect.effectId, current => ({
-      ...current, status: 'running', leaseUntil, updatedAt: new Date().toISOString(),
-    }))
+    const claimedVersion = snapshot.payloadVersion ?? 0
+    let claimed: EffectRecord | undefined
     try {
-      await handler(JSON.parse(effect.payload) as unknown)
+      const next = await this.store.updateEffect(snapshot.effectId, current => {
+        // 领取条件：仍在待执行、且 payload 版本与快照一致（期间没人写入新投递）。
+        if (current.status !== 'pending') return current
+        if ((current.payloadVersion ?? 0) !== claimedVersion) return current
+        return {
+          ...current, status: 'running', claimToken, leaseUntil,
+          rerunRequested: false, updatedAt: new Date().toISOString(),
+        }
+      })
+      if (next.status !== 'running' || next.claimToken !== claimToken) return
+      claimed = next
+    } finally {
+      // 领取写入失败（包括「已提交但返回失败」）时不能登记 active：那条记录要么是
+      // pending 等下一轮，要么是 running 由租约过期后回收，两者都不该被本进程挡住。
+      if (claimed) this.active.add(snapshot.effectId)
+    }
+
+    try {
+      await handler(JSON.parse(claimed.payload) as unknown)
       const finishedAt = new Date().toISOString()
-      await this.store.updateEffect(effect.effectId, current => {
+      await this.store.updateEffect(snapshot.effectId, current => {
+        if (current.claimToken !== claimToken) return current
         // 执行期间入队的新 payload 必须保留：本轮只完成自己处理过的那一版。
-        const rerun = current.rerunRequested === true
+        const rerun = current.rerunRequested === true || (current.payloadVersion ?? 0) !== claimedVersion
         return {
           ...current,
           status: rerun ? 'pending' : 'done',
@@ -155,15 +195,17 @@ export class EffectQueue {
           attempts: rerun ? 0 : current.attempts,
           dueAt: rerun ? finishedAt : current.dueAt,
           leaseUntil: undefined,
+          claimToken: undefined,
           lastError: undefined,
           updatedAt: finishedAt,
         }
       })
     } catch (error) {
       const now = new Date()
-      await this.store.updateEffect(effect.effectId, current => {
+      await this.store.updateEffect(snapshot.effectId, current => {
+        if (current.claimToken !== claimToken) return current
         // 有新 payload 排队时，失败的是旧 payload；新 payload 重新获得完整重试预算。
-        const rerun = current.rerunRequested === true
+        const rerun = current.rerunRequested === true || (current.payloadVersion ?? 0) !== claimedVersion
         const attempts = rerun ? 1 : current.attempts + 1
         const delay = BACKOFF_MS[Math.min(attempts - 1, BACKOFF_MS.length - 1)]
         return {
@@ -173,12 +215,13 @@ export class EffectQueue {
           rerunRequested: false,
           dueAt: new Date(now.getTime() + delay).toISOString(),
           leaseUntil: undefined,
+          claimToken: undefined,
           lastError: error instanceof Error ? error.message : String(error),
           updatedAt: now.toISOString(),
         }
       })
     } finally {
-      this.active.delete(effect.effectId)
+      this.active.delete(snapshot.effectId)
     }
   }
 }
