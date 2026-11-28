@@ -1414,22 +1414,36 @@ export class SuperagentService {
   private assertLiveAuthority(sessionId: string, ticketId?: string): SessionIdentity {
     const identity = this.policy.identity(sessionId)
     if (!identity) throw new Error(`会话 ${sessionId} 未被注册，拒绝执行`)
-    const session = (this.store as { session?: (id: string) => { status: string } | undefined }).session?.(sessionId)
-    if (session && !['STARTING', 'RUNNING'].includes(session.status)) {
-      throw new Error(`会话 ${sessionId} 已结束（${session.status}），拒绝执行`)
-    }
     if (identity.ticketId) {
+      // 执行会话（Worker / Reviewer）一定有 Session 与 Assignment 记录：查不到就是记录已被清理，
+      // 不能当作“没有限制”放行（fail-closed），否则删掉登记记录即可绕过复核。
+      const session = this.store.session(sessionId)
+      if (!session) throw new Error(`会话 ${sessionId} 的记录不存在，拒绝执行`)
+      if (!['STARTING', 'RUNNING'].includes(session.status)) {
+        throw new Error(`会话 ${sessionId} 已结束（${session.status}），拒绝执行`)
+      }
       if (ticketId && ticketId !== identity.ticketId) throw new Error('只能操作本会话所属 Ticket')
-      type AssignmentLookup = { status: string; sessionId?: string; currentSessionId?: string; assignmentId?: string }
-      const assignment = (this.store as { assignment?: (id: string) => AssignmentLookup | undefined }).assignment?.(identity.assignmentId)
-      // 只拒绝已明确结束的分派；历史数据里存在状态落后的运行中分派，不能一刀切。
-      if (assignment?.status === 'ENDED') throw new Error('Assignment 已结束，拒绝执行')
+      const assignment = this.store.assignment(identity.assignmentId)
+      if (!assignment) throw new Error('Assignment 不存在，拒绝执行')
+      // 只有仍在派发或运行中的分派可以产生副作用：ENDED / CANCELLED 都代表这一轮已经交回。
+      if (!['DISPATCHING', 'RUNNING'].includes(assignment.status)) {
+        throw new Error(`Assignment 已结束（${assignment.status}），拒绝执行`)
+      }
+      // 分派已被别的会话接管时，旧会话手里的凭据立即失效，避免两个会话并行写同一 Ticket。
+      if (assignment.currentSessionId && assignment.currentSessionId !== sessionId) {
+        throw new Error(`会话 ${sessionId} 已被 ${assignment.currentSessionId} 接管，拒绝执行`)
+      }
       const ticket = this.store.ticket(identity.ticketId)
       if (!ticket) throw new Error('Ticket 不存在，拒绝执行')
       if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(ticket.status)) throw new Error(`Ticket 已${ticket.status}，拒绝执行`)
-      const assignedId = assignment?.assignmentId ?? identity.assignmentId
-      if (ticket.activeAssignmentId && ticket.activeAssignmentId !== assignedId) throw new Error('分派已被替换，拒绝执行')
+      if (ticket.activeAssignmentId && ticket.activeAssignmentId !== assignment.assignmentId) throw new Error('分派已被替换，拒绝执行')
       return identity
+    }
+    // 主控会话（项目级 / Work 级）按设计不落 Session 记录，存活由 Runtime 与注册表负责；
+    // 一旦存在记录，仍然要按状态复核，避免重启后拿旧记录继续操作。
+    const session = this.store.session(sessionId)
+    if (session && !['STARTING', 'RUNNING'].includes(session.status)) {
+      throw new Error(`会话 ${sessionId} 已结束（${session.status}），拒绝执行`)
     }
     // 项目级主控：只能操作显式授权的 Project。
     const ticket = ticketId ? this.store.ticket(ticketId) : undefined
@@ -1693,9 +1707,9 @@ export class SuperagentService {
   }
 
   async report(input: ReportInput, sessionId: string): Promise<TicketDetailView> {
-    const identity = this.policy.identity(sessionId)
-    if (!identity || identity.role !== 'worker') throw new Error('只有已注册的 Worker Session 可以汇报')
-    if (identity.ticketId !== input.ticketId) throw new Error('汇报的 Ticket 与会话不一致')
+    // 先过实时授权门：Session/Assignment 缺失或已被接管一律拒绝，再谈角色。
+    const identity = this.assertLiveAuthority(sessionId, input.ticketId)
+    if (identity.role !== 'worker') throw new Error('只有已注册的 Worker Session 可以汇报')
     const assignment = this.store.assignment(identity.assignmentId)
     if (!assignment) throw new Error('Assignment 不存在')
     const currentTicket = this.mustTicket(input.ticketId)
@@ -1706,7 +1720,7 @@ export class SuperagentService {
     }
     if (currentTicket.status !== 'IN_PROGRESS'
       || assignment.status !== 'RUNNING'
-      || (currentSession && currentSession.status !== 'RUNNING')) {
+      || currentSession?.status !== 'RUNNING') {
       const reason = `汇报被拒绝：Ticket ${currentTicket.status}、Assignment ${assignment.status}、Session ${currentSession?.status ?? 'missing'} 已不再接收该会话的汇报`
       await this.store.appendEvent(input.ticketId, 'report.rejected', reason)
       throw new Error(reason)
@@ -1851,9 +1865,8 @@ export class SuperagentService {
    * Ticket 状态、Eval 结论、代码改动都不由审核 Agent 决定。
    */
   async submitReview(input: ReviewInput, sessionId: string): Promise<ReviewView> {
-    const identity = this.policy.identity(sessionId)
-    if (!identity || identity.role !== 'worker') throw new Error('只有已注册的 Worker Session 可以提交审核')
-    if (identity.ticketId !== input.ticketId) throw new Error('审核的 Ticket 与会话不一致')
+    const identity = this.assertLiveAuthority(sessionId, input.ticketId)
+    if (identity.role !== 'worker') throw new Error('只有已注册的 Worker Session 可以提交审核')
     const ticket = this.mustTicket(input.ticketId)
     const assignment = this.store.assignment(identity.assignmentId)
     if (!assignment) throw new Error('Assignment 不存在')
@@ -1962,12 +1975,9 @@ export class SuperagentService {
    * keeps control of everything that leaves the machine or lands on a base branch.
    */
   async git(ticketId: string, op: string, input: GitInput, sessionId: string): Promise<Record<string, unknown>> {
-    const ticket = this.mustTicket(ticketId)
-    const registered = this.policy.identity(sessionId)
-    if (!registered || registered.role !== 'worker' || registered.ticketId !== ticketId) {
-      throw new Error('只有本 Ticket 的 Worker Session 可以执行 Git 操作')
-    }
     const identity = this.assertLiveAuthority(sessionId, ticketId)
+    if (identity.role !== 'worker') throw new Error('只有本 Ticket 的 Worker Session 可以执行 Git 操作')
+    const ticket = this.mustTicket(ticketId)
     if (ticket.stage !== 'development' && ticket.stage !== 'delivery') {
       throw new Error('Git 操作只在开发或交付阶段可用')
     }
@@ -2295,8 +2305,8 @@ export class SuperagentService {
   }
 
   async addDeliverable(ticketId: string, name: string, kind: string, path: string | undefined, sessionId: string): Promise<DeliverableView> {
-    const identity = this.policy.identity(sessionId)
-    if (!identity || identity.role !== 'worker' || identity.ticketId !== ticketId) throw new Error('只有本 Ticket 的 Worker Session 可以登记交付物')
+    const identity = this.assertLiveAuthority(sessionId, ticketId)
+    if (identity.role !== 'worker') throw new Error('只有本 Ticket 的 Worker Session 可以登记交付物')
     const existing = this.store.deliverables(ticketId).filter(item => item.name === name)
     const deliverable = {
       deliverableId: `del-${ticketId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,

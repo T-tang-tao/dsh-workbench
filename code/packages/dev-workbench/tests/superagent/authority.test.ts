@@ -61,9 +61,7 @@ function sessionOf(status: SessionRecord['status']): SessionRecord {
   }
 }
 
-async function setup() {
-  const store = new Store(memoryDomain() as never)
-  const policy = new PolicyEngine(store, { ...DEFAULT_CONFIG })
+function buildService(store: Store, policy: PolicyEngine): SuperagentService {
   const runtime = {
     attachExisting: async () => ({ ok: true, reason: '' }),
     ensureSession: async (options: { sessionId: string }) => ({ id: options.sessionId }),
@@ -74,7 +72,13 @@ async function setup() {
     available: () => true, projects: async () => [], project: async () => undefined,
     assets: async () => ({}), run: async () => undefined,
   } as unknown as WorkbenchPort
-  const service = new SuperagentService({ store, config: { ...DEFAULT_CONFIG }, runtime, workbench, policy })
+  return new SuperagentService({ store, config: { ...DEFAULT_CONFIG }, runtime, workbench, policy })
+}
+
+async function setup() {
+  const store = new Store(memoryDomain() as never)
+  const policy = new PolicyEngine(store, { ...DEFAULT_CONFIG })
+  const service = buildService(store, policy)
   await store.putTicket(ticketOf('t-1'))
   await store.putTicket(ticketOf('t-2'))
   await store.putAssignment(assignmentOf('RUNNING'))
@@ -121,5 +125,78 @@ describe('Agent 执行授权实时复核', () => {
     const { store, service } = await setup()
     await store.updateAssignment('a-1', current => ({ ...current, status: 'ENDED', endReason: 'COMPLETED' }))
     await expect(service.git('t-1', 'status', {}, 'sa-worker-1')).rejects.toThrow(/Assignment 已结束/)
+  })
+})
+
+/**
+ * 旧会话重放：每一条 Agent 写入口都必须过同一道实时授权门，
+ * 否则“换个入口重放”就是绕过复核的现成路径。
+ */
+describe('旧会话重放到各写入口', () => {
+  const report = (): Parameters<SuperagentService['report']>[0] => ({
+    ticketId: 't-1', state: 'progress', summary: '还在做', requestId: 'req-1',
+  })
+
+  it('rejects a report from a session that has already ended, and writes nothing', async () => {
+    const { store, service } = await setup()
+    await store.updateSession('sa-worker-1', current => ({ ...current, status: 'INTERRUPTED', endedAt: NOW }))
+
+    await expect(service.report(report(), 'sa-worker-1')).rejects.toThrow(/已结束（INTERRUPTED），拒绝执行/)
+    expect(store.reports('t-1')).toEqual([])
+    expect(store.events('t-1').some(item => item.type === 'report.progress')).toBe(false)
+  })
+
+  it('rejects a deliverable from a session taken over by another session', async () => {
+    const { store, service } = await setup()
+    await store.updateAssignment('a-1', current => ({ ...current, currentSessionId: 'sa-worker-2' }))
+
+    await expect(service.addDeliverable('t-1', '设计稿.md', 'document', 'docs/design.md', 'sa-worker-1'))
+      .rejects.toThrow(/已被 sa-worker-2 接管/)
+    expect(store.deliverables('t-1')).toEqual([])
+  })
+
+  it('rejects a review from a session that has already ended, and writes nothing', async () => {
+    const { store, service } = await setup()
+    await store.updateSession('sa-worker-1', current => ({ ...current, status: 'INTERRUPTED', endedAt: NOW }))
+
+    await expect(service.submitReview({ ticketId: 't-1', targetKind: 'code', result: 'PASS', summary: '通过' }, 'sa-worker-1'))
+      .rejects.toThrow(/已结束（INTERRUPTED），拒绝执行/)
+    expect(store.reviewsForAssignment('a-1')).toEqual([])
+  })
+
+  it('rejects git operations from a session that has already ended', async () => {
+    const { store, service } = await setup()
+    await store.updateSession('sa-worker-1', current => ({ ...current, status: 'INTERRUPTED', endedAt: NOW }))
+
+    await expect(service.git('t-1', 'status', {}, 'sa-worker-1')).rejects.toThrow(/已结束（INTERRUPTED），拒绝执行/)
+  })
+
+  it('rejects control operations from a session taken over by another session', async () => {
+    const { store, service } = await setup()
+    await store.updateAssignment('a-1', current => ({ ...current, currentSessionId: 'sa-worker-2' }))
+
+    await expect(service.controlTicket('t-1', 'pause', { reason: '旧会话' }, 'sa-worker-1'))
+      .rejects.toThrow(/已被 sa-worker-2 接管/)
+  })
+
+  it('fails closed when the session record is missing entirely', async () => {
+    const { store, policy } = await setup()
+    // 记录被清理/尚未落盘时，“查不到”不能当成“没限制”。
+    const ghost = new Proxy(store, {
+      get: (target, property, receiver) => (property === 'session' ? () => undefined : Reflect.get(target, property, receiver)),
+    })
+    const service = buildService(ghost as Store, policy)
+
+    await expect(service.addDeliverable('t-1', '设计稿.md', 'document', 'docs/design.md', 'sa-worker-1'))
+      .rejects.toThrow(/记录不存在，拒绝执行/)
+    expect(store.deliverables('t-1')).toEqual([])
+  })
+
+  it('still accepts writes from a live session', async () => {
+    const { store, service } = await setup()
+
+    await expect(service.addDeliverable('t-1', '设计稿.md', 'document', 'docs/design.md', 'sa-worker-1'))
+      .resolves.toMatchObject({ name: '设计稿.md', version: 1 })
+    expect(store.deliverables('t-1')).toHaveLength(1)
   })
 })
