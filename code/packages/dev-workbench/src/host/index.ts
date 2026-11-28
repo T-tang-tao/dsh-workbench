@@ -539,9 +539,12 @@ export class TestWorkbench extends TypertRemoteService {
     }catch(error){throw errorOf(error)}
   }
   @Remote('files')
-  async files(projectId:string,workspaceRoot?:string,signal?:AbortSignal):Promise<FileView>{try{return await this.query('files',['--project',projectId],signal??new AbortController().signal,this.fileConfig({workspaceRoot}))}catch(error){throw errorOf(error)}}
+  async files(projectId:string,workspaceRoot?:string,signal?:AbortSignal):Promise<FileView>{
+    assertAgentRemoteCall('files',this.ctx)
+    try{return await this.query('files',['--project',projectId],signal??new AbortController().signal,this.fileConfig({workspaceRoot}))}catch(error){throw errorOf(error)}}
   @Remote('beginFileUpload')
   async beginFileUpload(request:FileUploadBeginRequest):Promise<FileUploadSession>{
+    assertAgentRemoteCall('beginFileUpload',this.ctx)
     try {
       const config=this.fileConfig(request)
       const session=await this.payload<FileUploadSession>('upload-begin',request.projectId,request as unknown as Record<string,unknown>,undefined,'mutation',config)
@@ -550,23 +553,40 @@ export class TestWorkbench extends TypertRemoteService {
     }catch(error){throw errorOf(error)}
   }
   @Remote('uploadFileChunk')
-  async uploadFileChunk(request:FileUploadChunkRequest):Promise<FileUploadSession>{return this.uploadPayload('upload-chunk',request)}
+  async uploadFileChunk(request:FileUploadChunkRequest):Promise<FileUploadSession>{
+    assertAgentRemoteCall('uploadFileChunk',this.ctx)
+    return this.uploadPayload('upload-chunk',request)}
   @Remote('finishFileUpload')
-  async finishFileUpload(request:FileUploadRequest):Promise<FileView>{return this.uploadPayload('upload-finish',request)}
+  async finishFileUpload(request:FileUploadRequest):Promise<FileView>{
+    assertAgentRemoteCall('finishFileUpload',this.ctx)
+    return this.uploadPayload('upload-finish',request)}
   @Remote('cancelFileUpload')
-  async cancelFileUpload(request:FileUploadRequest):Promise<FileView>{return this.uploadPayload('upload-cancel',request)}
+  async cancelFileUpload(request:FileUploadRequest):Promise<FileView>{
+    assertAgentRemoteCall('cancelFileUpload',this.ctx)
+    return this.uploadPayload('upload-cancel',request)}
   @Remote('readFile')
-  async readFile(request:FileReadRequest,signal:AbortSignal):Promise<FileChunk>{try{return await this.query('file-chunk',['--project',request.projectId,'--input'],signal,this.fileConfig(request),request as unknown as Record<string,unknown>)}catch(error){throw errorOf(error)}}
+  async readFile(request:FileReadRequest,signal:AbortSignal):Promise<FileChunk>{
+    assertAgentRemoteCall('readFile',this.ctx)
+    try{return await this.query('file-chunk',['--project',request.projectId,'--input'],signal,this.fileConfig(request),request as unknown as Record<string,unknown>)}catch(error){throw errorOf(error)}}
   @Remote('deleteFile')
-  async deleteFile(request:FileDeleteRequest):Promise<FileView>{try{return await this.payload('delete-file',request.projectId,request as unknown as Record<string,unknown>,undefined,'mutation',this.fileConfig(request))}catch(error){throw errorOf(error)}}
+  async deleteFile(request:FileDeleteRequest):Promise<FileView>{
+    assertAgentRemoteCall('deleteFile',this.ctx)
+    try{return await this.payload('delete-file',request.projectId,request as unknown as Record<string,unknown>,undefined,'mutation',this.fileConfig(request))}catch(error){throw errorOf(error)}}
   @Remote('environments')
-  async environments(projectId:string,workspaceRoot?:string,signal?:AbortSignal):Promise<EnvironmentView>{try{return await this.query('environments',['--project',projectId],signal??new AbortController().signal,this.fileConfig({workspaceRoot}))}catch(error){throw errorOf(error)}}
+  async environments(projectId:string,workspaceRoot?:string,signal?:AbortSignal):Promise<EnvironmentView>{
+    assertAgentRemoteCall('environments',this.ctx)
+    try{return await this.query('environments',['--project',projectId],signal??new AbortController().signal,this.fileConfig({workspaceRoot}))}catch(error){throw errorOf(error)}}
   @Remote('environmentDocument')
-  async environmentDocument(projectId:string,id:string,workspaceRoot?:string,signal?:AbortSignal):Promise<EnvironmentDocument>{try{return await this.query('environment-document',['--project',projectId,'--input'],signal??new AbortController().signal,this.fileConfig({workspaceRoot}),{id})}catch(error){throw errorOf(error)}}
+  async environmentDocument(projectId:string,id:string,workspaceRoot?:string,signal?:AbortSignal):Promise<EnvironmentDocument>{
+    assertAgentRemoteCall('environmentDocument',this.ctx)
+    try{return await this.query('environment-document',['--project',projectId,'--input'],signal??new AbortController().signal,this.fileConfig({workspaceRoot}),{id})}catch(error){throw errorOf(error)}}
   @Remote('environmentOperation')
-  async environmentOperation(request:EnvironmentWrite):Promise<EnvironmentView>{try{return await this.payload('environment-operation',request.projectId,request as unknown as Record<string,unknown>,undefined,'environment',this.fileConfig(request))}catch(error){throw errorOf(error)}}
+  async environmentOperation(request:EnvironmentWrite):Promise<EnvironmentView>{
+    assertAgentRemoteCall('environmentOperation',this.ctx)
+    try{return await this.payload('environment-operation',request.projectId,request as unknown as Record<string,unknown>,undefined,'environment',this.fileConfig(request))}catch(error){throw errorOf(error)}}
   @Remote('environmentHealth')
   async environmentHealth(projectId:string,env:string,refresh:boolean,signal:AbortSignal):Promise<EnvironmentHealth>{
+    assertAgentRemoteCall('environmentHealth',this.ctx)
     try {
       const config=this.snapshot()
       const load=()=>this.cachedQuery<EnvironmentHealth>('env-health',['--project',projectId,'--env',env],projectId,signal,refresh)
@@ -578,12 +598,13 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('createProject')
   async createProject(request:ProjectCreateRequest):Promise<WorkspaceView>{
+    assertAgentRemoteCall('createProject',this.ctx)
     // 默认项目目录以 DEV_WORKSPACE.yaml 为唯一真相源；请求体里的 projectsRoot 只是单次调用的显式覆盖。
     return this.projectMutation('create-project',request)
   }
   @Remote('updateWorkspaceConfig')
   async updateWorkspaceConfig(request:WorkspaceConfigWrite):Promise<WorkspaceView>{
-    assertAgentRemoteCall('updateWorkspaceConfig')
+    assertAgentRemoteCall('updateWorkspaceConfig',this.ctx)
     await this.ready()
     try{
       this.validateWorkspace(request.workspaceRoot)
@@ -594,12 +615,16 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('previewProject')
   async previewProject(request:ProjectPreviewRequest):Promise<ProjectPreview>{
+    assertAgentRemoteCall('previewProject',this.ctx)
     try {const config=this.validateWorkspace(request.workspaceRoot);return await this.query('preview-project',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)}catch(error){throw errorOf(error)}
   }
   @Remote('registerProject')
-  async registerProject(request:ProjectRegisterRequest):Promise<WorkspaceView>{return this.projectMutation('register-project',request)}
+  async registerProject(request:ProjectRegisterRequest):Promise<WorkspaceView>{
+    assertAgentRemoteCall('registerProject',this.ctx)
+    return this.projectMutation('register-project',request)}
   @Remote('removeProject')
   async removeProject(request:ProjectRemoveRequest):Promise<WorkspaceView>{
+    assertAgentRemoteCall('removeProject',this.ctx)
     await this.ready()
     try {
       const config=this.validateWorkspace(request.workspaceRoot)
@@ -614,6 +639,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('migrateProjects')
   async migrateProjects(request:ProjectMigrateRequest):Promise<ProjectMigrateResult>{
+    assertAgentRemoteCall('migrateProjects',this.ctx)
     await this.ready()
     try {
       const config=this.validateWorkspace(request.workspaceRoot)
@@ -625,10 +651,12 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('inspectProjectInit')
   async inspectProjectInit(request:ProjectInitInspectRequest):Promise<ProjectInitInspection>{
+    assertAgentRemoteCall('inspectProjectInit',this.ctx)
     try{const config=this.validateWorkspace(request.workspaceRoot);return await this.query('project-init-inspect',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)}catch(error){throw errorOf(error)}
   }
   @Remote('prepareProjectInit')
   async prepareProjectInit(request:ProjectInitPrepareRequest):Promise<ProjectInitPrepareResult>{
+    assertAgentRemoteCall('prepareProjectInit',this.ctx)
     try{
       const config=this.validateWorkspace(request.workspaceRoot)
       const result=await this.query<ProjectInitPrepareResult>('project-init-prepare',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)
@@ -638,6 +666,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('executeProjectInit')
   async executeProjectInit(request:ProjectInitExecuteRequest):Promise<ProjectInitResult>{
+    assertAgentRemoteCall('executeProjectInit',this.ctx)
     await this.ready()
     try{
       const config=this.validateWorkspace(request.workspaceRoot)
@@ -657,10 +686,12 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('getProjectInitStatus')
   async getProjectInitStatus(request:ProjectInitStatusRequest):Promise<ProjectInitProgress>{
+    assertAgentRemoteCall('getProjectInitStatus',this.ctx)
     try{const config=this.validateWorkspace(request.workspaceRoot);return await this.query('project-init-status',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)}catch(error){throw errorOf(error)}
   }
   @Remote('cancelProjectInit')
   async cancelProjectInit(request:ProjectInitCancelRequest):Promise<ProjectInitProgress>{
+    assertAgentRemoteCall('cancelProjectInit',this.ctx)
     try{
       const config=this.validateWorkspace(request.workspaceRoot)
       const status=await this.query<ProjectInitProgress>('project-init-cancel',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)
@@ -670,10 +701,12 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('projectInitRecovery')
   async projectInitRecovery(request:ProjectInitStatusRequest):Promise<ProjectInitRecovery>{
+    assertAgentRemoteCall('projectInitRecovery',this.ctx)
     try{const config=this.validateWorkspace(request.workspaceRoot);return await this.query('project-init-recovery',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)}catch(error){throw errorOf(error)}
   }
   @Remote('resolveProjectInitRecovery')
   async resolveProjectInitRecovery(request:{workspaceRoot:string;initId:string;action:'adopt'|'cleanup'|'preserve'}):Promise<ProjectInitRecovery>{
+    assertAgentRemoteCall('resolveProjectInitRecovery',this.ctx)
     await this.ready()
     try{
       const config=this.validateWorkspace(request.workspaceRoot)
@@ -684,91 +717,150 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('listGithubRepositories')
   async listGithubRepositories(request:{limit?:number}):Promise<GithubRepositoryList>{
+    assertAgentRemoteCall('listGithubRepositories',this.ctx)
     return this.githubRepositories.list(request?.limit ?? 100)
   }
   @Remote('inspectGithubRepository')
   async inspectGithubRepository(request:{repository:string}):Promise<GithubRepository>{
+    assertAgentRemoteCall('inspectGithubRepository',this.ctx)
     return this.githubRepositories.inspect(request.repository)
   }
   @Remote('projectGitStatus')
   async projectGitStatus(projectId:string,signal:AbortSignal):Promise<ProjectGitTopologyView>{
+    assertAgentRemoteCall('projectGitStatus',this.ctx)
     return this.query('project-git',['--project',projectId,'--input'],signal,this.snapshot(),{action:'status'})
   }
   /** 本机 Git/GitHub 环境检测：页面专用，不走项目 CLI，也不依赖项目登记。 */
   @Remote('gitEnvCheck')
   async gitEnvCheck(refresh:boolean):Promise<GitEnvSnapshot>{
+    assertAgentRemoteCall('gitEnvCheck',this.ctx)
     try{return await this.gitEnvironment.check(refresh===true)}catch(error){throw errorOf(error)}
   }
   @Remote('gitEnvLogin')
   async gitEnvLogin(action:'start'|'status'|'cancel'):Promise<GitEnvLoginState>{
+    assertAgentRemoteCall('gitEnvLogin',this.ctx)
     try{return await this.gitEnvironment.login(action)}catch(error){throw errorOf(error)}
   }
   @Remote('gitEnvRepositories')
   async gitEnvRepositories(request:{limit?:number}):Promise<GitEnvRepositoryList>{
+    assertAgentRemoteCall('gitEnvRepositories',this.ctx)
     try{return await this.gitEnvironment.repositories(request?.limit??100)}catch(error){throw errorOf(error)}
   }
   @Remote('gitEnvProxy')
   async gitEnvProxy(request:GitEnvProxyRequest):Promise<GitEnvProxyResult>{
+    assertAgentRemoteCall('gitEnvProxy',this.ctx)
     try{return await this.gitEnvironment.proxy(request)}catch(error){throw errorOf(error)}
   }
   @Remote('projectGitInit')
   async projectGitInit(request:{projectId:string;target:'root'|'code'|'workspace'}):Promise<ProjectGitTopologyView>{
+    assertAgentRemoteCall('projectGitInit',this.ctx)
     return this.payload('project-git',request.projectId,{action:'init',target:request.target})
   }
   @Remote('projectGitSetRemote')
   async projectGitSetRemote(request:{projectId:string;target:'root'|'code'|'workspace';remoteUrl:string}):Promise<ProjectGitTopologyView>{
+    assertAgentRemoteCall('projectGitSetRemote',this.ctx)
     return this.payload('project-git',request.projectId,{action:'set-remote',target:request.target,remoteUrl:request.remoteUrl})
   }
   @Remote('projectInitRecords')
-  async projectInitRecords():Promise<ProjectInitRecord[]>{await this.ready();return this.initRecords?.list() ?? []}
+  async projectInitRecords():Promise<ProjectInitRecord[]>{
+    assertAgentRemoteCall('projectInitRecords',this.ctx)
+    await this.ready();return this.initRecords?.list() ?? []}
   @Remote('overview')
-  async overview(request:{projectIds:string[]},signal:AbortSignal):Promise<OverviewView>{return this.query('overview',['--input'],signal,this.snapshot(),{projectIds:request.projectIds})}
+  async overview(request:{projectIds:string[]},signal:AbortSignal):Promise<OverviewView>{
+    assertAgentRemoteCall('overview',this.ctx)
+    return this.query('overview',['--input'],signal,this.snapshot(),{projectIds:request.projectIds})}
   @Remote('cockpit')
-  async cockpit(signal:AbortSignal):Promise<CockpitView>{return this.query('cockpit',[],signal,this.snapshot())}
+  async cockpit(signal:AbortSignal):Promise<CockpitView>{
+    assertAgentRemoteCall('cockpit',this.ctx)
+    return this.query('cockpit',[],signal,this.snapshot())}
   @Remote('automation')
-  async automation(projectId:string,signal:AbortSignal):Promise<AutomationView>{return this.query('automation',['--project',projectId],signal)}
+  async automation(projectId:string,signal:AbortSignal):Promise<AutomationView>{
+    assertAgentRemoteCall('automation',this.ctx)
+    return this.query('automation',['--project',projectId],signal)}
   @Remote('saveAutomation')
-  async saveAutomation(request:AutomationWrite):Promise<AutomationView>{return this.payload('save-automation',request.projectId,request as unknown as Record<string,unknown>)}
+  async saveAutomation(request:AutomationWrite):Promise<AutomationView>{
+    assertAgentRemoteCall('saveAutomation',this.ctx)
+    return this.payload('save-automation',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('importOpenApi')
-  async importOpenApi(request:OpenApiRequest):Promise<OpenApiPreview>{return this.payload('import-openapi',request.projectId,request as unknown as Record<string,unknown>)}
+  async importOpenApi(request:OpenApiRequest):Promise<OpenApiPreview>{
+    assertAgentRemoteCall('importOpenApi',this.ctx)
+    return this.payload('import-openapi',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('impact')
-  async impact(projectId:string,signal:AbortSignal):Promise<ImpactView>{return this.query('impact',['--project',projectId,'--input'],signal,this.snapshot(),{})}
+  async impact(projectId:string,signal:AbortSignal):Promise<ImpactView>{
+    assertAgentRemoteCall('impact',this.ctx)
+    return this.query('impact',['--project',projectId,'--input'],signal,this.snapshot(),{})}
   @Remote('configureSource')
-  async configureSource(request:ProjectWrite):Promise<ImpactView>{return this.payload('configure-source',request.projectId,request as unknown as Record<string,unknown>)}
+  async configureSource(request:ProjectWrite):Promise<ImpactView>{
+    assertAgentRemoteCall('configureSource',this.ctx)
+    return this.payload('configure-source',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('analyzeChanges')
-  async analyzeChanges(request:AnalysisRequest,signal:AbortSignal):Promise<ImpactView>{return this.payload('analyze-changes',request.projectId,request as unknown as Record<string,unknown>,signal)}
+  async analyzeChanges(request:AnalysisRequest,signal:AbortSignal):Promise<ImpactView>{
+    assertAgentRemoteCall('analyzeChanges',this.ctx)
+    return this.payload('analyze-changes',request.projectId,request as unknown as Record<string,unknown>,signal)}
   @Remote('saveImpactSuggestions')
-  async saveImpactSuggestions(request:SuggestionWrite):Promise<ImpactView>{return this.payload('impact-suggestions',request.projectId,request as unknown as Record<string,unknown>)}
+  async saveImpactSuggestions(request:SuggestionWrite):Promise<ImpactView>{
+    assertAgentRemoteCall('saveImpactSuggestions',this.ctx)
+    return this.payload('impact-suggestions',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('saveVersionPlan')
-  async saveVersionPlan(request:ProjectWrite):Promise<ImpactView>{return this.payload('version-plan',request.projectId,request as unknown as Record<string,unknown>)}
+  async saveVersionPlan(request:ProjectWrite):Promise<ImpactView>{
+    assertAgentRemoteCall('saveVersionPlan',this.ctx)
+    return this.payload('version-plan',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('setRepositoryCredential')
-  async setRepositoryCredential(request:CredentialWrite):Promise<CredentialView>{return this.payload('credential-set',request.projectId,{remoteUrl:request.remoteUrl,username:request.username,token:request.token})}
+  async setRepositoryCredential(request:CredentialWrite):Promise<CredentialView>{
+    assertAgentRemoteCall('setRepositoryCredential',this.ctx)
+    return this.payload('credential-set',request.projectId,{remoteUrl:request.remoteUrl,username:request.username,token:request.token})}
   @Remote('repositoryCredential')
-  async repositoryCredential(projectId:string,signal:AbortSignal):Promise<CredentialView>{return this.query('credential',['--project',projectId,'--input'],signal,this.snapshot(),{})}
+  async repositoryCredential(projectId:string,signal:AbortSignal):Promise<CredentialView>{
+    assertAgentRemoteCall('repositoryCredential',this.ctx)
+    return this.query('credential',['--project',projectId,'--input'],signal,this.snapshot(),{})}
   @Remote('reviewSnapshot')
-  async reviewSnapshot(request:ReviewRequest,signal:AbortSignal):Promise<ReviewSnapshot>{return this.query('review-snapshot',['--project',request.projectId,'--input'],signal,this.snapshot(),{requirementId:request.requirementId})}
+  async reviewSnapshot(request:ReviewRequest,signal:AbortSignal):Promise<ReviewSnapshot>{
+    assertAgentRemoteCall('reviewSnapshot',this.ctx)
+    return this.query('review-snapshot',['--project',request.projectId,'--input'],signal,this.snapshot(),{requirementId:request.requirementId})}
   @Remote('reviewStatus')
-  async reviewStatus(request:ReviewRequest,signal:AbortSignal):Promise<ReviewStatus>{return this.query('review-status',['--project',request.projectId,'--input'],signal,this.snapshot(),{requirementId:request.requirementId})}
+  async reviewStatus(request:ReviewRequest,signal:AbortSignal):Promise<ReviewStatus>{
+    assertAgentRemoteCall('reviewStatus',this.ctx)
+    return this.query('review-status',['--project',request.projectId,'--input'],signal,this.snapshot(),{requirementId:request.requirementId})}
   @Remote('confirmProductDocument')
-  async confirmProductDocument(request:ConfirmProductDocumentRequest):Promise<ReviewStatus>{return this.payload('confirm-product-document',request.projectId,request as unknown as Record<string,unknown>)}
+  async confirmProductDocument(request:ConfirmProductDocumentRequest):Promise<ReviewStatus>{
+    assertAgentRemoteCall('confirmProductDocument',this.ctx)
+    return this.payload('confirm-product-document',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('productDocReview')
-  async productDocReview(request:ProductDocReviewRequest):Promise<ProductDocReviewResult>{return this.payload('product-doc-review',request.projectId,request as unknown as Record<string,unknown>)}
+  async productDocReview(request:ProductDocReviewRequest):Promise<ProductDocReviewResult>{
+    assertAgentRemoteCall('productDocReview',this.ctx)
+    return this.payload('product-doc-review',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('productDocCommit')
-  async productDocCommit(request:ProductDocCommitRequest):Promise<ProductDocCommitResult>{return this.payload('product-doc-commit',request.projectId,request as unknown as Record<string,unknown>)}
+  async productDocCommit(request:ProductDocCommitRequest):Promise<ProductDocCommitResult>{
+    assertAgentRemoteCall('productDocCommit',this.ctx)
+    return this.payload('product-doc-commit',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('pushBranch')
-  async pushBranch(request:PushBranchRequest):Promise<PushBranchResult>{return this.payload('push-branch',request.projectId,request as unknown as Record<string,unknown>)}
+  async pushBranch(request:PushBranchRequest):Promise<PushBranchResult>{
+    assertAgentRemoteCall('pushBranch',this.ctx)
+    return this.payload('push-branch',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('createPr')
-  async createPr(request:CreatePrRequest):Promise<CreatePrResult>{return this.payload('create-pr',request.projectId,request as unknown as Record<string,unknown>)}
+  async createPr(request:CreatePrRequest):Promise<CreatePrResult>{
+    assertAgentRemoteCall('createPr',this.ctx)
+    return this.payload('create-pr',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('prStatus')
-  async prStatus(request:PrStatusRequest):Promise<PrStatusResult>{return this.query('pr-status',['--project',request.projectId,'--input'],new AbortController().signal,this.snapshot(),{projectId:request.projectId})}
+  async prStatus(request:PrStatusRequest):Promise<PrStatusResult>{
+    assertAgentRemoteCall('prStatus',this.ctx)
+    return this.query('pr-status',['--project',request.projectId,'--input'],new AbortController().signal,this.snapshot(),{projectId:request.projectId})}
   @Remote('prMerge')
-  async prMerge(request:PrMergeRequest):Promise<PrMergeResult>{return this.payload('pr-merge',request.projectId,request as unknown as Record<string,unknown>)}
+  async prMerge(request:PrMergeRequest):Promise<PrMergeResult>{
+    assertAgentRemoteCall('prMerge',this.ctx)
+    return this.payload('pr-merge',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('syncBaseline')
-  async syncBaseline(request:SyncBaselineRequest):Promise<SyncBaselineResult>{return this.payload('sync-baseline',request.projectId,request as unknown as Record<string,unknown>)}
+  async syncBaseline(request:SyncBaselineRequest):Promise<SyncBaselineResult>{
+    assertAgentRemoteCall('syncBaseline',this.ctx)
+    return this.payload('sync-baseline',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('reviewFunctionalCases')
-  async reviewFunctionalCases(request:FunctionalReviewRequest):Promise<AssetView>{return this.payload('functional-review',request.projectId,request as unknown as Record<string,unknown>)}
+  async reviewFunctionalCases(request:FunctionalReviewRequest):Promise<AssetView>{
+    assertAgentRemoteCall('reviewFunctionalCases',this.ctx)
+    return this.payload('functional-review',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('engines')
-  async engines(signal:AbortSignal):Promise<EngineCapability[]>{return this.query('engines',[],signal)}
+  async engines(signal:AbortSignal):Promise<EngineCapability[]>{
+    assertAgentRemoteCall('engines',this.ctx)
+    return this.query('engines',[],signal)}
   /** Internal read adapter used by SuperAgent; not a second public write surface. */
   async capabilityCatalog(signal:AbortSignal):Promise<CapabilityView[]> {
     await this.ready()
@@ -780,62 +872,62 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('createWork')
   async createWork(request:WorkCreateRequest):Promise<WorkCreateResult>{
-    assertAgentRemoteCall('createWork')
+    assertAgentRemoteCall('createWork',this.ctx)
     try{await this.ready();return await this.workService!.create(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('getWork')
   async getWork(workId:string):Promise<Work|null>{
-    assertAgentRemoteCall('getWork')
+    assertAgentRemoteCall('getWork',this.ctx)
     try{await this.ready();return await this.workService!.get(workId)}catch(error){throw errorOf(error)}
   }
   @Remote('listWorks')
   async listWorks(request:WorkListRequest):Promise<Work[]>{
-    assertAgentRemoteCall('listWorks')
+    assertAgentRemoteCall('listWorks',this.ctx)
     try{await this.ready();return await this.workService!.list(request)}catch(error){throw errorOf(error)}
   }
   @Remote('listWorkPage')
   async listWorkPage(request:WorkPageRequest):Promise<WorkPage>{
-    assertAgentRemoteCall('listWorkPage')
+    assertAgentRemoteCall('listWorkPage',this.ctx)
     try{await this.ready();return await this.workService!.listPage(request)}catch(error){throw errorOf(error)}
   }
   @Remote('updateWork')
   async updateWork(request:WorkUpdateRequest):Promise<Work>{
-    assertAgentRemoteCall('updateWork')
+    assertAgentRemoteCall('updateWork',this.ctx)
     try{await this.ready();return await this.workService!.update(request)}catch(error){throw errorOf(error)}
   }
   @Remote('transitionWork')
   async transitionWork(request:WorkTransitionRequest):Promise<Work>{
-    assertAgentRemoteCall('transitionWork')
+    assertAgentRemoteCall('transitionWork',this.ctx)
     try{await this.ready();return await this.workService!.transition(request, 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('archiveWork')
   async archiveWork(request:WorkArchiveRequest):Promise<Work>{
-    assertAgentRemoteCall('archiveWork')
+    assertAgentRemoteCall('archiveWork',this.ctx)
     try{await this.ready();return await this.workService!.archive(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('restoreWork')
   async restoreWork(request:WorkRestoreRequest):Promise<Work>{
-    assertAgentRemoteCall('restoreWork')
+    assertAgentRemoteCall('restoreWork',this.ctx)
     try{await this.ready();return await this.workService!.restore(request)}catch(error){throw errorOf(error)}
   }
   @Remote('deleteWork')
   async deleteWork(request:WorkDeleteRequest):Promise<WorkDeleteResult>{
-    assertAgentRemoteCall('deleteWork')
+    assertAgentRemoteCall('deleteWork',this.ctx)
     try{await this.ready();return await this.workService!.delete(request)}catch(error){throw errorOf(error)}
   }
   @Remote('linkWorkProject')
   async linkWorkProject(request:WorkProjectLinkCreateRequest):Promise<Work>{
-    assertAgentRemoteCall('linkWorkProject')
+    assertAgentRemoteCall('linkWorkProject',this.ctx)
     try{await this.ready();return await this.workService!.linkProject(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('unlinkWorkProject')
   async unlinkWorkProject(request:WorkProjectUnlinkRequest):Promise<Work>{
-    assertAgentRemoteCall('unlinkWorkProject')
+    assertAgentRemoteCall('unlinkWorkProject',this.ctx)
     try{await this.ready();return await this.workService!.unlinkProject(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('listProjectWorks')
   async listProjectWorks(request:ProjectWorksListRequest):Promise<Work[]>{
-    assertAgentRemoteCall('listProjectWorks')
+    assertAgentRemoteCall('listProjectWorks',this.ctx)
     try{await this.ready();return await this.workService!.listProjectWorks(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
 
@@ -1051,7 +1143,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('startWorkAgentRun')
   async startWorkAgentRun(request: AgentRunStartRequest): Promise<Run> {
-    assertAgentRemoteCall('startWorkAgentRun')
+    assertAgentRemoteCall('startWorkAgentRun',this.ctx)
     try {
       await this.ready()
       if (!internalRegistry.has('superagent-execution')) throw new Error('SuperAgent execution adapter is unavailable')
@@ -1122,7 +1214,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('refreshWorkAgentRun')
   async refreshWorkAgentRun(workId: string, runId: string): Promise<Run> {
-    assertAgentRemoteCall('refreshWorkAgentRun')
+    assertAgentRemoteCall('refreshWorkAgentRun',this.ctx)
     try {
       await this.ready()
       if (!internalRegistry.has('superagent-execution')) throw new Error('SuperAgent execution adapter is unavailable')
@@ -1215,7 +1307,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('startWorkTestRun')
   async startWorkTestRun(request: TestRunStartRequest): Promise<Run> {
-    assertAgentRemoteCall('startWorkTestRun')
+    assertAgentRemoteCall('startWorkTestRun',this.ctx)
     try {
       await this.ready()
       const input = testRunStartSchema.parse(request)
@@ -1298,7 +1390,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('refreshWorkTestRun')
   async refreshWorkTestRun(workId: string, runId: string): Promise<Run> {
-    assertAgentRemoteCall('refreshWorkTestRun')
+    assertAgentRemoteCall('refreshWorkTestRun',this.ctx)
     try {
       await this.ready()
       const run = await this.workService!.getRun(workId, runId)
@@ -1312,7 +1404,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('cancelWorkRun')
   async cancelWorkRun(workId:string,runId:string,reason?:string):Promise<Run>{
-    assertAgentRemoteCall('cancelWorkRun')
+    assertAgentRemoteCall('cancelWorkRun',this.ctx)
     try{
       await this.ready()
       const cancelReason=reason??'User requested cancellation'
@@ -1359,7 +1451,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('refreshWorkRun')
   async refreshWorkRun(workId:string,runId:string):Promise<Run>{
-    assertAgentRemoteCall('refreshWorkRun')
+    assertAgentRemoteCall('refreshWorkRun',this.ctx)
     await this.ready()
     const run=await this.workService!.getRun(workId,runId)
     if(!run)throw errorOf(new Error('Run not found: '+runId))
@@ -1370,12 +1462,12 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('listWorkArtifacts')
   async listWorkArtifacts(workId: string, stepId?: string, runId?: string): Promise<Artifact[]> {
-    assertAgentRemoteCall('listWorkArtifacts')
+    assertAgentRemoteCall('listWorkArtifacts',this.ctx)
     try { await this.ready(); return await this.workService!.listArtifacts(workId, stepId, runId) } catch(error) { throw errorOf(error) }
   }
   @Remote('getWorkArtifact')
   async getWorkArtifact(workId: string, artifactId: string): Promise<Artifact | null> {
-    assertAgentRemoteCall('getWorkArtifact')
+    assertAgentRemoteCall('getWorkArtifact',this.ctx)
     try { await this.ready(); return await this.workService!.getArtifact(workId, artifactId) } catch(error) { throw errorOf(error) }
   }
   private uiDesignService(): UiDesignService {
@@ -1384,73 +1476,73 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('recordUiImpact')
   async recordUiImpact(request: RecordUiImpactRequest): Promise<UiImpactArtifactView> {
-    assertAgentRemoteCall('recordUiImpact')
+    assertAgentRemoteCall('recordUiImpact',this.ctx)
     try { await this.ready(); return await this.uiDesignService().recordImpact(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
   @Remote('listUiDesignVersions')
   async listUiDesignVersions(workId: string): Promise<UiDesignVersionSummary[]> {
-    assertAgentRemoteCall('listUiDesignVersions')
+    assertAgentRemoteCall('listUiDesignVersions',this.ctx)
     try { await this.ready(); return await this.uiDesignService().listVersions(workId) } catch(error) { throw errorOf(error) }
   }
   @Remote('listUiDesignDrafts')
   async listUiDesignDrafts(request: ListUiDesignDraftsRequest): Promise<UiDesignDraft[]> {
-    assertAgentRemoteCall('listUiDesignDrafts')
+    assertAgentRemoteCall('listUiDesignDrafts',this.ctx)
     try { await this.ready(); return await this.uiDesignService().listDrafts(request) } catch(error) { throw errorOf(error) }
   }
   @Remote('registerUiDesignVersion')
   async registerUiDesignVersion(request: RegisterUiDesignVersionRequest): Promise<UiRegisterResult> {
-    assertAgentRemoteCall('registerUiDesignVersion')
+    assertAgentRemoteCall('registerUiDesignVersion',this.ctx)
     try { await this.ready(); return await this.uiDesignService().registerVersion(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
   @Remote('getUiDesignVersion')
   async getUiDesignVersion(workId: string, designId: string, version: number): Promise<UiDesignVersionView> {
-    assertAgentRemoteCall('getUiDesignVersion')
+    assertAgentRemoteCall('getUiDesignVersion',this.ctx)
     try { await this.ready(); return await this.uiDesignService().getVersion(workId, designId, version) } catch(error) { throw errorOf(error) }
   }
   @Remote('readUiDesignFile')
   async readUiDesignFile(request: ReadUiDesignFileRequest): Promise<ReadUiDesignFileResult> {
-    assertAgentRemoteCall('readUiDesignFile')
+    assertAgentRemoteCall('readUiDesignFile',this.ctx)
     try { await this.ready(); return await this.uiDesignService().readFile(request) } catch(error) { throw errorOf(error) }
   }
   @Remote('generateUiHandoff')
   async generateUiHandoff(request: GenerateUiHandoffRequest): Promise<UiHandoffResult> {
-    assertAgentRemoteCall('generateUiHandoff')
+    assertAgentRemoteCall('generateUiHandoff',this.ctx)
     try { await this.ready(); return await this.uiDesignService().generateHandoff(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
   @Remote('getUiDesignCapabilities')
   async getUiDesignCapabilities(): Promise<UiDesignCapabilities> {
-    assertAgentRemoteCall('getUiDesignCapabilities')
+    assertAgentRemoteCall('getUiDesignCapabilities',this.ctx)
     try { await this.ready(); return await this.uiDesignService().capabilities() } catch(error) { throw errorOf(error) }
   }
   @Remote('listProjectUiDesignAssets')
   async listProjectUiDesignAssets(projectId: string): Promise<UiDesignAssetSummary[]> {
-    assertAgentRemoteCall('listProjectUiDesignAssets')
+    assertAgentRemoteCall('listProjectUiDesignAssets',this.ctx)
     try { await this.ready(); return await this.uiDesignService().listProjectAssets(projectId, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
   @Remote('recordUiQa')
   async recordUiQa(request: RecordUiQaRequest): Promise<UiQaReportView> {
-    assertAgentRemoteCall('recordUiQa')
+    assertAgentRemoteCall('recordUiQa',this.ctx)
     try { await this.ready(); return await this.uiDesignService().recordQa(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
   @Remote('createUiVisualEdit')
   async createUiVisualEdit(request: CreateUiVisualEditRequest): Promise<UiVisualEditView> {
-    assertAgentRemoteCall('createUiVisualEdit')
+    assertAgentRemoteCall('createUiVisualEdit',this.ctx)
     try { await this.ready(); return await this.uiDesignService().createVisualEdit(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
   @Remote('createWorkArtifact')
   async createWorkArtifact(request: ArtifactCreateRequest): Promise<Artifact> {
-    assertAgentRemoteCall('createWorkArtifact')
+    assertAgentRemoteCall('createWorkArtifact',this.ctx)
     try { await this.ready(); return await this.workService!.createArtifact(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
   @Remote('appendWorkArtifactVersion')
   async appendWorkArtifactVersion(request: ArtifactVersionAppendRequest): Promise<Artifact> {
-    assertAgentRemoteCall('appendWorkArtifactVersion')
+    assertAgentRemoteCall('appendWorkArtifactVersion',this.ctx)
     try { await this.ready(); return await this.workService!.appendArtifactVersion(request, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
   }
 
   @Remote('submitWorkArtifact')
   async submitWorkArtifact(request: ArtifactSubmitRequest): Promise<ArtifactDecision> {
-    assertAgentRemoteCall('submitWorkArtifact')
+    assertAgentRemoteCall('submitWorkArtifact',this.ctx)
     try {
       await this.ready()
       if (callerSessionId()) throw new Error('Only a human can submit an Artifact for review')
@@ -1460,7 +1552,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('startWorkArtifactReview')
   async startWorkArtifactReview(request: ArtifactDecisionStartReviewRequest): Promise<ArtifactDecision> {
-    assertAgentRemoteCall('startWorkArtifactReview')
+    assertAgentRemoteCall('startWorkArtifactReview',this.ctx)
     try {
       await this.ready()
       if (callerSessionId()) throw new Error('Only a human can start Artifact review')
@@ -1470,7 +1562,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('decideWorkArtifact')
   async decideWorkArtifact(request: ArtifactDecisionResolveRequest): Promise<ArtifactDecision> {
-    assertAgentRemoteCall('decideWorkArtifact')
+    assertAgentRemoteCall('decideWorkArtifact',this.ctx)
     try {
       await this.ready()
       if (callerSessionId()) throw new Error('Only a human can approve or reject an Artifact')
@@ -1480,7 +1572,7 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('promoteWorkArtifact')
   async promoteWorkArtifact(input: ArtifactPromotionRequest): Promise<ArtifactPromotion> {
-    assertAgentRemoteCall('promoteWorkArtifact')
+    assertAgentRemoteCall('promoteWorkArtifact',this.ctx)
     try {
       await this.ready()
       if (callerSessionId()) throw new Error('Only a human can promote an Artifact into a Project Asset')
@@ -1582,27 +1674,27 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('listWorkRuns')
   async listWorkRuns(workId:string,stepId?:string):Promise<Run[]>{
-    assertAgentRemoteCall('listWorkRuns')
+    assertAgentRemoteCall('listWorkRuns',this.ctx)
     try{await this.ready();return await this.workService!.listRuns(workId,stepId)}catch(error){throw errorOf(error)}
   }
   @Remote('getWorkRun')
   async getWorkRun(workId:string,runId:string):Promise<Run|null>{
-    assertAgentRemoteCall('getWorkRun')
+    assertAgentRemoteCall('getWorkRun',this.ctx)
     try{await this.ready();return await this.workService!.getRun(workId,runId)}catch(error){throw errorOf(error)}
   }
   @Remote('createWorkRun')
   async createWorkRun(request:RunCreateRequest):Promise<RunCreateResult>{
-    assertAgentRemoteCall('createWorkRun')
+    assertAgentRemoteCall('createWorkRun',this.ctx)
     try{await this.ready();return await this.workService!.createRun(request,callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('updateWorkRun')
   async updateWorkRun(request:RunUpdateRequest):Promise<Run>{
-    assertAgentRemoteCall('updateWorkRun')
+    assertAgentRemoteCall('updateWorkRun',this.ctx)
     try{await this.ready();return await this.workService!.updateRun(request,callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('confirmWorkRunContext')
   async confirmWorkRunContext(request:RunContextConfirmRequest):Promise<Run>{
-    assertAgentRemoteCall('confirmWorkRunContext')
+    assertAgentRemoteCall('confirmWorkRunContext',this.ctx)
     try {
       await this.ready()
       const work = await this.workService!.get(request.workId)
@@ -1615,74 +1707,74 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('appendWorkRunEvidence')
   async appendWorkRunEvidence(request:RunEvidenceAppendRequest):Promise<Run>{
-    assertAgentRemoteCall('appendWorkRunEvidence')
+    assertAgentRemoteCall('appendWorkRunEvidence',this.ctx)
     try{await this.ready();return await this.workService!.appendRunEvidence(request)}catch(error){throw errorOf(error)}
   }
   @Remote('listWorkPlans')
   async listWorkPlans(workId:string):Promise<Plan[]>{
-    assertAgentRemoteCall('listWorkPlans')
+    assertAgentRemoteCall('listWorkPlans',this.ctx)
     try{await this.ready();return await this.workService!.listPlans(workId)}catch(error){throw errorOf(error)}
   }
   @Remote('listWorkSteps')
   async listWorkSteps(workId:string,planId:string):Promise<Step[]>{
-    assertAgentRemoteCall('listWorkSteps')
+    assertAgentRemoteCall('listWorkSteps',this.ctx)
     try{await this.ready();return await this.workService!.listSteps(workId,planId)}catch(error){throw errorOf(error)}
   }
   @Remote('createWorkPlan')
   async createWorkPlan(request:PlanCreateRequest):Promise<Work>{
-    assertAgentRemoteCall('createWorkPlan')
+    assertAgentRemoteCall('createWorkPlan',this.ctx)
     try{await this.ready();return await this.workService!.createPlan(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('transitionWorkPlan')
   async transitionWorkPlan(request:PlanTransitionRequest):Promise<Work>{
-    assertAgentRemoteCall('transitionWorkPlan')
+    assertAgentRemoteCall('transitionWorkPlan',this.ctx)
     try{await this.ready();return await this.workService!.transitionPlan(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('createWorkStep')
   async createWorkStep(request:StepCreateRequest):Promise<Work>{
-    assertAgentRemoteCall('createWorkStep')
+    assertAgentRemoteCall('createWorkStep',this.ctx)
     try{await this.ready();return await this.workService!.createStep(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('updateWorkStep')
   async updateWorkStep(request:StepUpdateRequest):Promise<Work>{
-    assertAgentRemoteCall('updateWorkStep')
+    assertAgentRemoteCall('updateWorkStep',this.ctx)
     try{await this.ready();return await this.workService!.updateStep(request)}catch(error){throw errorOf(error)}
   }
   @Remote('transitionWorkStep')
   async transitionWorkStep(request:StepTransitionRequest):Promise<Work>{
-    assertAgentRemoteCall('transitionWorkStep')
+    assertAgentRemoteCall('transitionWorkStep',this.ctx)
     try{await this.ready();return await this.workService!.transitionStep(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
 
   @Remote('acceptWorkStep')
   async acceptWorkStep(request:StepAcceptRequest):Promise<Work>{
-    assertAgentRemoteCall('acceptWorkStep')
+    assertAgentRemoteCall('acceptWorkStep',this.ctx)
     try{await this.ready();return await this.workService!.acceptStep(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('getWorkCompletionGate')
   async getWorkCompletionGate(workId:string):Promise<WorkCompletionGate>{
-    assertAgentRemoteCall('getWorkCompletionGate')
+    assertAgentRemoteCall('getWorkCompletionGate',this.ctx)
     try{await this.ready();return await this.workService!.getCompletionGate(workId)}catch(error){throw errorOf(error)}
   }
 
   /** Read-only legacy Ticket association projection; never mutates SuperAgent records. */
   @Remote('listWorkTicketLinks')
   async listWorkTicketLinks(workId:string):Promise<WorkTicketLink[]>{
-    assertAgentRemoteCall('listWorkTicketLinks')
+    assertAgentRemoteCall('listWorkTicketLinks',this.ctx)
     try{await this.ready();return await this.workService!.listTicketLinks(workId, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
 
   /** Read-only projection of legacy Ticket.plan / stages into the Work Plan view. */
   @Remote('listWorkLegacyPlans')
   async listWorkLegacyPlans(workId:string):Promise<LegacyPlanProjection[]>{
-    assertAgentRemoteCall('listWorkLegacyPlans')
+    assertAgentRemoteCall('listWorkLegacyPlans',this.ctx)
     try{await this.ready();return await this.workService!.listLegacyPlans(workId, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
 
   /** 用户主动开户：清单缺失时创建空清单；纯读取（workspace）仍按原口径报缺失。 */
   @Remote('initializeWorkspace')
   async initializeWorkspace(signal:AbortSignal):Promise<WorkspaceView>{
-    assertAgentRemoteCall('initializeWorkspace')
+    assertAgentRemoteCall('initializeWorkspace',this.ctx)
     const config=this.snapshot()
     // Runtime 进程以工作区根为 cwd；目录尚不存在时 spawn 会直接 ENOENT，开户前先建目录再交给 Python 写清单。
     if(config.workspaceRoot.trim())mkdirSync(resolve(config.workspaceRoot),{recursive:true})
@@ -1690,6 +1782,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('workspace')
   async workspace(signal:AbortSignal):Promise<WorkspaceView> {
+    assertAgentRemoteCall('workspace',this.ctx)
     const config=this.snapshot()
     if(!config.workspaceRoot.trim())return {configured:false,...config,projects:[],message:'请先在设置中选择工作台使用的项目目录。'}
     const manifest=join(config.workspaceRoot,'DEV_WORKSPACE.yaml')
@@ -1699,6 +1792,7 @@ export class TestWorkbench extends TypertRemoteService {
   /** 保存连接设置前校验 Python 解释器：只解析可执行文件，不启动进程。 */
   @Remote('probeExecutable')
   async probeExecutable(command:string):Promise<ExecutableProbe>{
+    assertAgentRemoteCall('probeExecutable',this.ctx)
     const target=String(command??'').trim()
     if(!target)return {command:target,ok:false,resolved:'',error:'Python 解释器不能为空：请填写已安装的解释器（例如 python）或它的完整路径。'}
     try{return {command:target,ok:true,resolved:await this.ctx.subprocess.resolveExecutable(target),error:''}}
@@ -1706,6 +1800,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('projectContext')
   async projectContext(request:ProjectContextRequest,signal:AbortSignal):Promise<ProjectContextView>{
+    assertAgentRemoteCall('projectContext',this.ctx)
     const config=this.snapshot()
     const assertCurrent=()=>{if(config.workspaceRoot.trim())this.validateWorkspace(config.workspaceRoot);else if(this.snapshot().workspaceRoot.trim())throw new Error('工作区已切换，请刷新项目列表后重试（workspace changed）。')}
     const service=new ProjectContextService({
@@ -1727,40 +1822,59 @@ export class TestWorkbench extends TypertRemoteService {
     return service.read(request,signal)
   }
   @Remote('project')
-  async project(projectId:string,signal:AbortSignal):Promise<ProjectView>{return (await this.cachedQuery<ProjectView>('project',['--project',projectId],projectId,signal)).value}
+  async project(projectId:string,signal:AbortSignal):Promise<ProjectView>{
+    assertAgentRemoteCall('project',this.ctx)
+    return (await this.cachedQuery<ProjectView>('project',['--project',projectId],projectId,signal)).value}
   @Remote('assets')
   async assets(projectId:string,signal:AbortSignal):Promise<AssetView>{
+    assertAgentRemoteCall('assets',this.ctx)
     const result=await this.cachedQuery<AssetView>('assets',['--project',projectId],projectId,signal)
     return {...result.value,revision:result.revision}
   }
   @Remote('releases')
   async releases(projectId:string,signal:AbortSignal):Promise<ReleasesView>{
+    assertAgentRemoteCall('releases',this.ctx)
     const result=await this.cachedQuery<ReleasesView>('releases',['--project',projectId],projectId,signal)
     return result.value
   }
   @Remote('saveReleasePlan')
   async saveReleasePlan(request:ReleasePlanWrite):Promise<ReleasesView>{
+    assertAgentRemoteCall('saveReleasePlan',this.ctx)
     return this.payload<ReleasesView>('save-release-plan',request.projectId,{...request,actor:callerSessionId()??'page'} as unknown as Record<string,unknown>)
   }
   @Remote('setReleaseStatus')
   async setReleaseStatus(request:ReleaseStatusWrite):Promise<ReleasesView>{
+    assertAgentRemoteCall('setReleaseStatus',this.ctx)
     if(callerSessionId())throw new Error('Only a human can change a release plan status')
     return this.payload<ReleasesView>('set-release-status',request.projectId,{...request,actor:'human'} as unknown as Record<string,unknown>)
   }
   @Remote('productDocsBaseline')
-  async productDocsBaseline(projectId:string,signal:AbortSignal):Promise<ProductDocsBaselineView>{return this.query<ProductDocsBaselineView>('product-docs-baseline',['--project',projectId],signal,this.snapshot())}
+  async productDocsBaseline(projectId:string,signal:AbortSignal):Promise<ProductDocsBaselineView>{
+    assertAgentRemoteCall('productDocsBaseline',this.ctx)
+    return this.query<ProductDocsBaselineView>('product-docs-baseline',['--project',projectId],signal,this.snapshot())}
   @Remote('documents')
-  async documents(projectId:string,signal:AbortSignal):Promise<DocumentList>{return (await this.cachedQuery<DocumentList>('documents',['--project',projectId],projectId,signal)).value}
+  async documents(projectId:string,signal:AbortSignal):Promise<DocumentList>{
+    assertAgentRemoteCall('documents',this.ctx)
+    return (await this.cachedQuery<DocumentList>('documents',['--project',projectId],projectId,signal)).value}
   @Remote('document')
-  async document(projectId:string,path:string,signal:AbortSignal):Promise<DocumentContent>{return this.query<DocumentContent>('document',['--project',projectId,'--input'],signal,this.snapshot(),{projectId,path})}
+  async document(projectId:string,path:string,signal:AbortSignal):Promise<DocumentContent>{
+    assertAgentRemoteCall('document',this.ctx)
+    return this.query<DocumentContent>('document',['--project',projectId,'--input'],signal,this.snapshot(),{projectId,path})}
   @Remote('documentHistory')
-  async documentHistory(request:DocumentHistoryRequest,signal:AbortSignal):Promise<DocumentHistoryResult>{return this.query<DocumentHistoryResult>('document-history',['--project',request.projectId,'--input'],signal,this.snapshot(),{path:request.path,limit:request.limit ?? 20})}
+  async documentHistory(request:DocumentHistoryRequest,signal:AbortSignal):Promise<DocumentHistoryResult>{
+    assertAgentRemoteCall('documentHistory',this.ctx)
+    return this.query<DocumentHistoryResult>('document-history',['--project',request.projectId,'--input'],signal,this.snapshot(),{path:request.path,limit:request.limit ?? 20})}
   @Remote('documentBaseline')
-  async documentBaseline(request:DocumentBaselineRequest,signal:AbortSignal):Promise<DocumentBaselineResult>{return this.query<DocumentBaselineResult>('document-baseline',['--project',request.projectId,'--input'],signal,this.snapshot(),{path:request.path})}
+  async documentBaseline(request:DocumentBaselineRequest,signal:AbortSignal):Promise<DocumentBaselineResult>{
+    assertAgentRemoteCall('documentBaseline',this.ctx)
+    return this.query<DocumentBaselineResult>('document-baseline',['--project',request.projectId,'--input'],signal,this.snapshot(),{path:request.path})}
   @Remote('documentVersion')
-  async documentVersion(request:DocumentVersionRequest,signal:AbortSignal):Promise<DocumentVersionResult>{return this.query<DocumentVersionResult>('document-version',['--project',request.projectId,'--input'],signal,this.snapshot(),{path:request.path,commit:request.commit})}
+  async documentVersion(request:DocumentVersionRequest,signal:AbortSignal):Promise<DocumentVersionResult>{
+    assertAgentRemoteCall('documentVersion',this.ctx)
+    return this.query<DocumentVersionResult>('document-version',['--project',request.projectId,'--input'],signal,this.snapshot(),{path:request.path,commit:request.commit})}
   @Remote('tasks')
   async tasks():Promise<TaskView[]>{
+    assertAgentRemoteCall('tasks',this.ctx)
     await this.ready()
     // 归档会话产生的记录不再展示：归档是收起对话的意图，记录不该指向不可达的会话。
     const archived=archivedSessionIds(this.ctx)
@@ -1787,7 +1901,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('bindFeedbackWorkflow')
   async bindFeedbackWorkflow(request:FeedbackWorkflowBinding,signal:AbortSignal):Promise<FeedbackWorkflowView> {
-    assertAgentRemoteCall('bindFeedbackWorkflow')
+    assertAgentRemoteCall('bindFeedbackWorkflow',this.ctx)
     if(callerSessionId())throw new Error('Only a human can bind a workflow')
     await this.ready();const config=this.validateWorkspace(request.workspaceRoot)
     return this.projectOperation(config,request.projectId,async()=>{
@@ -1811,7 +1925,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('getFeedbackWorkflow')
   async getFeedbackWorkflow(request:FeedbackWorkflowLookup,signal:AbortSignal):Promise<FeedbackWorkflowView | null> {
-    assertAgentRemoteCall('getFeedbackWorkflow')
+    assertAgentRemoteCall('getFeedbackWorkflow',this.ctx)
     await this.ready();const config=this.validateWorkspace(request.workspaceRoot)
     const caller=callerSessionId();if(caller&&caller!==request.sessionId)throw new Error('Session mismatch')
     const lookup={...request,workspaceRoot:workspaceIdentity(config.workspaceRoot)}
@@ -1830,7 +1944,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('updateFeedbackWorkflow')
   async updateFeedbackWorkflow(request:FeedbackWorkflowUpdate,signal:AbortSignal):Promise<FeedbackWorkflowView> {
-    assertAgentRemoteCall('updateFeedbackWorkflow')
+    assertAgentRemoteCall('updateFeedbackWorkflow',this.ctx)
     const sessionId=callerSessionId();if(!sessionId)throw new Error('Agent session required')
     await this.ready();const config=this.validateWorkspace(request.workspaceRoot)
     return this.projectOperation(config,request.projectId,async()=>{
@@ -1840,7 +1954,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('approveFeedbackWorkflow')
   async approveFeedbackWorkflow(request:FeedbackWorkflowApproval,signal:AbortSignal):Promise<FeedbackWorkflowView> {
-    assertAgentRemoteCall('approveFeedbackWorkflow')
+    assertAgentRemoteCall('approveFeedbackWorkflow',this.ctx)
     if(callerSessionId())throw new Error('Only a human can approve a workflow')
     await this.ready();const config=this.validateWorkspace(request.workspaceRoot)
     return this.projectOperation(config,request.projectId,async()=>{
@@ -1855,7 +1969,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('setFeedbackWorkflowOptions')
   async setFeedbackWorkflowOptions(request:FeedbackWorkflowOptions,signal:AbortSignal):Promise<FeedbackWorkflowView> {
-    assertAgentRemoteCall('setFeedbackWorkflowOptions')
+    assertAgentRemoteCall('setFeedbackWorkflowOptions',this.ctx)
     if(callerSessionId())throw new Error('Only a human can change workflow options')
     if(typeof request.functionalCases!=='boolean')throw new Error('Invalid functional cases option')
     await this.ready();const config=this.validateWorkspace(request.workspaceRoot)
@@ -1865,7 +1979,9 @@ export class TestWorkbench extends TypertRemoteService {
     })
   }
   @Remote('listFeedback')
-  async listFeedback(projectId:string,signal:AbortSignal):Promise<{feedback:FeedbackRow[]}>{return (await this.cachedQuery<{feedback:FeedbackRow[]}>('feedback',['--project',projectId],projectId,signal)).value}
+  async listFeedback(projectId:string,signal:AbortSignal):Promise<{feedback:FeedbackRow[]}>{
+    assertAgentRemoteCall('listFeedback',this.ctx)
+    return (await this.cachedQuery<{feedback:FeedbackRow[]}>('feedback',['--project',projectId],projectId,signal)).value}
   /**
    * 旧台账写工具：Python 侧返回统一信封（成功带行、失败带错误码），这里映射成 LedgerWriteResult。
    * 不能把行直接声明成 Remote 返回——失败分支是错误信封，行契约校验会判 invalid output（findings F22）。
@@ -1882,41 +1998,73 @@ export class TestWorkbench extends TypertRemoteService {
     return {ok:true,rowJson:JSON.stringify(row),...warningField}
   }
   @Remote('createFeedback')
-  async createFeedback(request:FeedbackWrite):Promise<LedgerWriteResult>{return this.ledgerWrite('create-feedback',request.projectId,request as unknown as Record<string,unknown>)}
+  async createFeedback(request:FeedbackWrite):Promise<LedgerWriteResult>{
+    assertAgentRemoteCall('createFeedback',this.ctx)
+    return this.ledgerWrite('create-feedback',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('updateFeedback')
-  async updateFeedback(request:FeedbackUpdate):Promise<LedgerWriteResult>{return this.ledgerWrite('update-feedback',request.projectId,request as unknown as Record<string,unknown>)}
+  async updateFeedback(request:FeedbackUpdate):Promise<LedgerWriteResult>{
+    assertAgentRemoteCall('updateFeedback',this.ctx)
+    return this.ledgerWrite('update-feedback',request.projectId,request as unknown as Record<string,unknown>)}
   /**
    * 台账写工具：唯一写入口是 Python 写协议（CAS + 幂等 + journal），Host 只转发、不直接读写台账文件。
    * write-preview 与 validate-entity 不落盘，用 mode=false 跳过项目写锁，但仍校验项目登记。
    */
   @Remote('moduleCreate')
-  async moduleCreate(request:ModuleCreate):Promise<EntityWriteResult>{return entityWriteResult(await this.payload<Record<string,unknown>>('module-create',request.projectId,request as unknown as Record<string,unknown>))}
+  async moduleCreate(request:ModuleCreate):Promise<EntityWriteResult>{
+    assertAgentRemoteCall('moduleCreate',this.ctx)
+    return entityWriteResult(await this.payload<Record<string,unknown>>('module-create',request.projectId,request as unknown as Record<string,unknown>))}
   @Remote('requirementCreate')
-  async requirementCreate(request:RequirementCreate):Promise<EntityWriteResult>{return entityWriteResult(await this.payload<Record<string,unknown>>('requirement-create',request.projectId,request as unknown as Record<string,unknown>))}
+  async requirementCreate(request:RequirementCreate):Promise<EntityWriteResult>{
+    assertAgentRemoteCall('requirementCreate',this.ctx)
+    return entityWriteResult(await this.payload<Record<string,unknown>>('requirement-create',request.projectId,request as unknown as Record<string,unknown>))}
   @Remote('requirementUpdate')
-  async requirementUpdate(request:RequirementUpdate):Promise<EntityWriteResult>{return entityWriteResult(await this.payload<Record<string,unknown>>('requirement-update',request.projectId,request as unknown as Record<string,unknown>))}
+  async requirementUpdate(request:RequirementUpdate):Promise<EntityWriteResult>{
+    assertAgentRemoteCall('requirementUpdate',this.ctx)
+    return entityWriteResult(await this.payload<Record<string,unknown>>('requirement-update',request.projectId,request as unknown as Record<string,unknown>))}
   @Remote('requirementVersionGet')
-  async requirementVersionGet(request:RequirementVersionGetRequest):Promise<RequirementVersionGetResult>{const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'get',requirementId:request.requirementId,requirementVersionId:request.requirementVersionId},undefined,false);return requirementVersionResult<RequirementVersionGetResult>(raw,'get',request)}
+  async requirementVersionGet(request:RequirementVersionGetRequest):Promise<RequirementVersionGetResult>{
+    assertAgentRemoteCall('requirementVersionGet',this.ctx)
+    const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'get',requirementId:request.requirementId,requirementVersionId:request.requirementVersionId},undefined,false);return requirementVersionResult<RequirementVersionGetResult>(raw,'get',request)}
   @Remote('requirementVersionList')
-  async requirementVersionList(request:RequirementVersionListRequest):Promise<RequirementVersionListResult>{const body={action:'list',requirementId:request.requirementId,limit:request.limit,cursor:request.cursor};const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,losslessOf(body) as Record<string,unknown>,undefined,false);return requirementVersionResult<RequirementVersionListResult>(raw,'list')}
+  async requirementVersionList(request:RequirementVersionListRequest):Promise<RequirementVersionListResult>{
+    assertAgentRemoteCall('requirementVersionList',this.ctx)
+    const body={action:'list',requirementId:request.requirementId,limit:request.limit,cursor:request.cursor};const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,losslessOf(body) as Record<string,unknown>,undefined,false);return requirementVersionResult<RequirementVersionListResult>(raw,'list')}
   @Remote('requirementVersionCreateDraft')
-  async requirementVersionCreateDraft(request:RequirementVersionCreateDraftRequest):Promise<RequirementVersionCreateDraftResult>{const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'create-draft',request:objectWithout(request as unknown as Record<string,unknown>,['projectId'])});return requirementVersionResult<RequirementVersionCreateDraftResult>(raw,'create-draft')}
+  async requirementVersionCreateDraft(request:RequirementVersionCreateDraftRequest):Promise<RequirementVersionCreateDraftResult>{
+    assertAgentRemoteCall('requirementVersionCreateDraft',this.ctx)
+    const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'create-draft',request:objectWithout(request as unknown as Record<string,unknown>,['projectId'])});return requirementVersionResult<RequirementVersionCreateDraftResult>(raw,'create-draft')}
   @Remote('requirementVersionCompare')
-  async requirementVersionCompare(request:RequirementVersionCompareRequest):Promise<RequirementVersionCompareResult>{const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'compare',fromVersionId:request.fromVersionId,toVersionId:request.toVersionId},undefined,false);return requirementVersionResult<RequirementVersionCompareResult>(raw,'compare')}
+  async requirementVersionCompare(request:RequirementVersionCompareRequest):Promise<RequirementVersionCompareResult>{
+    assertAgentRemoteCall('requirementVersionCompare',this.ctx)
+    const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'compare',fromVersionId:request.fromVersionId,toVersionId:request.toVersionId},undefined,false);return requirementVersionResult<RequirementVersionCompareResult>(raw,'compare')}
   @Remote('requirementVersionRestoreAsDraft')
-  async requirementVersionRestoreAsDraft(request:RequirementVersionRestoreAsDraftRequest):Promise<RequirementVersionRestoreAsDraftResult>{const body=objectWithout(request as unknown as Record<string,unknown>,['projectId','requirementVersionId']);const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'restore-as-draft',requirementVersionId:request.requirementVersionId,request:body});return requirementVersionResult<RequirementVersionRestoreAsDraftResult>(raw,'restore-as-draft')}
+  async requirementVersionRestoreAsDraft(request:RequirementVersionRestoreAsDraftRequest):Promise<RequirementVersionRestoreAsDraftResult>{
+    assertAgentRemoteCall('requirementVersionRestoreAsDraft',this.ctx)
+    const body=objectWithout(request as unknown as Record<string,unknown>,['projectId','requirementVersionId']);const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'restore-as-draft',requirementVersionId:request.requirementVersionId,request:body});return requirementVersionResult<RequirementVersionRestoreAsDraftResult>(raw,'restore-as-draft')}
   @Remote('requirementVersionApprove')
-  async requirementVersionApprove(request:RequirementVersionApproveRequest):Promise<RequirementVersionApproveResult>{if(callerSessionId())throw new Error('Only a human can approve a requirement version');const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'approve',requirementVersionId:request.requirementVersionId,request:losslessOf(request.request) as Record<string,unknown>});return requirementVersionResult<RequirementVersionApproveResult>(raw,'approve')}
+  async requirementVersionApprove(request:RequirementVersionApproveRequest):Promise<RequirementVersionApproveResult>{
+    assertAgentRemoteCall('requirementVersionApprove',this.ctx)
+    if(callerSessionId())throw new Error('Only a human can approve a requirement version');const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'approve',requirementVersionId:request.requirementVersionId,request:losslessOf(request.request) as Record<string,unknown>});return requirementVersionResult<RequirementVersionApproveResult>(raw,'approve')}
   @Remote('requirementVersionActivationPreflight')
-  async requirementVersionActivationPreflight(request:RequirementVersionActivationPreflightRequest):Promise<RequirementVersionActivationPreflightResult>{const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'activation-preflight',requirementVersionId:request.requirementVersionId},undefined,false);return requirementVersionResult<RequirementVersionActivationPreflightResult>(raw,'activation-preflight')}
+  async requirementVersionActivationPreflight(request:RequirementVersionActivationPreflightRequest):Promise<RequirementVersionActivationPreflightResult>{
+    assertAgentRemoteCall('requirementVersionActivationPreflight',this.ctx)
+    const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'activation-preflight',requirementVersionId:request.requirementVersionId},undefined,false);return requirementVersionResult<RequirementVersionActivationPreflightResult>(raw,'activation-preflight')}
   @Remote('requirementVersionActivate')
-  async requirementVersionActivate(request:RequirementVersionActivateRequest):Promise<RequirementVersionActivateResult>{if(callerSessionId())throw new Error('Only a human can activate a requirement version');const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'activate',requirementVersionId:request.requirementVersionId,request:losslessOf(request.request) as Record<string,unknown>});return requirementVersionResult<RequirementVersionActivateResult>(raw,'activate')}
+  async requirementVersionActivate(request:RequirementVersionActivateRequest):Promise<RequirementVersionActivateResult>{
+    assertAgentRemoteCall('requirementVersionActivate',this.ctx)
+    if(callerSessionId())throw new Error('Only a human can activate a requirement version');const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'activate',requirementVersionId:request.requirementVersionId,request:losslessOf(request.request) as Record<string,unknown>});return requirementVersionResult<RequirementVersionActivateResult>(raw,'activate')}
   @Remote('entityPatch')
-  async entityPatch(request:EntityPatch):Promise<EntityWriteResult>{return entityWriteResult(await this.payload<Record<string,unknown>>('entity-patch',request.projectId,{...request,changes:changesOf(request.changes)}))}
+  async entityPatch(request:EntityPatch):Promise<EntityWriteResult>{
+    assertAgentRemoteCall('entityPatch',this.ctx)
+    return entityWriteResult(await this.payload<Record<string,unknown>>('entity-patch',request.projectId,{...request,changes:changesOf(request.changes)}))}
   @Remote('writePreview')
-  async writePreview(request:WritePreviewRequest):Promise<WritePreviewResult>{return writePreviewResult(await this.payload<Record<string,unknown>>('write-preview',request.projectId,{...request,changes:changesOf(request.changes)},undefined,false))}
+  async writePreview(request:WritePreviewRequest):Promise<WritePreviewResult>{
+    assertAgentRemoteCall('writePreview',this.ctx)
+    return writePreviewResult(await this.payload<Record<string,unknown>>('write-preview',request.projectId,{...request,changes:changesOf(request.changes)},undefined,false))}
   @Remote('validateEntity')
-  async validateEntity(request:EntityValidationRequest):Promise<EntityWriteResult>{return entityWriteResult(await this.payload<Record<string,unknown>>('validate-entity',request.projectId,request.changes===undefined?{...request}:{...request,changes:changesOf(request.changes)},undefined,false))}
+  async validateEntity(request:EntityValidationRequest):Promise<EntityWriteResult>{
+    assertAgentRemoteCall('validateEntity',this.ctx)
+    return entityWriteResult(await this.payload<Record<string,unknown>>('validate-entity',request.projectId,request.changes===undefined?{...request}:{...request,changes:changesOf(request.changes)},undefined,false))}
   private issueStore():IssuesSettingsManager {
     if(!this.issues)throw new Error('Issues 同步设置尚未初始化，请稍后重试。')
     return this.issues
@@ -1992,6 +2140,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('issuesSettings')
   async issuesSettings(projectId:string):Promise<IssuesSyncView> {
+    assertAgentRemoteCall('issuesSettings',this.ctx)
     await this.ready()
     if(!projectId?.trim())throw errorOf(new Error('projectId is required'))
     try{return await this.issuesView(this.snapshot(),projectId)}
@@ -1999,6 +2148,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('setIssuesSettings')
   async setIssuesSettings(request:IssuesSettingsWrite):Promise<IssuesSyncView> {
+    assertAgentRemoteCall('setIssuesSettings',this.ctx)
     await this.ready()
     if(!request.projectId?.trim())throw errorOf(new Error('projectId is required'))
     const config=this.snapshot()
@@ -2010,45 +2160,65 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('syncIssues')
   async syncIssues(projectId:string):Promise<IssuesSyncView> {
+    assertAgentRemoteCall('syncIssues',this.ctx)
     await this.ready()
     if(!projectId?.trim())throw errorOf(new Error('projectId is required'))
     try{return await this.syncIssuesInternal(this.snapshot(),projectId)}
     catch(error){throw errorOf(error)}
   }
   @Remote('createDefect')
-  async createDefect(request:DefectWrite):Promise<LedgerWriteResult>{return this.ledgerWrite('create-defect',request.projectId,request as unknown as Record<string,unknown>)}
+  async createDefect(request:DefectWrite):Promise<LedgerWriteResult>{
+    assertAgentRemoteCall('createDefect',this.ctx)
+    return this.ledgerWrite('create-defect',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('updateDefect')
-  async updateDefect(request:DefectUpdate):Promise<LedgerWriteResult>{return this.ledgerWrite('update-defect',request.projectId,request as unknown as Record<string,unknown>)}
+  async updateDefect(request:DefectUpdate):Promise<LedgerWriteResult>{
+    assertAgentRemoteCall('updateDefect',this.ctx)
+    return this.ledgerWrite('update-defect',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('listProposals')
-  async listProposals(projectId:string,signal:AbortSignal):Promise<{proposals:ProposalRow[]}>{return (await this.cachedQuery<{proposals:ProposalRow[]}>('proposals',['--project',projectId],projectId,signal)).value}
+  async listProposals(projectId:string,signal:AbortSignal):Promise<{proposals:ProposalRow[]}>{
+    assertAgentRemoteCall('listProposals',this.ctx)
+    return (await this.cachedQuery<{proposals:ProposalRow[]}>('proposals',['--project',projectId],projectId,signal)).value}
   @Remote('createProposal')
-  async createProposal(request:ProposalWrite):Promise<LedgerWriteResult>{return this.ledgerWrite('create-proposal',request.projectId,request as unknown as Record<string,unknown>)}
+  async createProposal(request:ProposalWrite):Promise<LedgerWriteResult>{
+    assertAgentRemoteCall('createProposal',this.ctx)
+    return this.ledgerWrite('create-proposal',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('updateProposal')
-  async updateProposal(request:ProposalUpdate):Promise<LedgerWriteResult>{return this.ledgerWrite('update-proposal',request.projectId,request as unknown as Record<string,unknown>)}
+  async updateProposal(request:ProposalUpdate):Promise<LedgerWriteResult>{
+    assertAgentRemoteCall('updateProposal',this.ctx)
+    return this.ledgerWrite('update-proposal',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('reviseProposal')
-  async reviseProposal(request:ProposalReviseRequest):Promise<LedgerWriteResult>{return this.ledgerWrite('revise-proposal',request.projectId,request as unknown as Record<string,unknown>)}
+  async reviseProposal(request:ProposalReviseRequest):Promise<LedgerWriteResult>{
+    assertAgentRemoteCall('reviseProposal',this.ctx)
+    return this.ledgerWrite('revise-proposal',request.projectId,request as unknown as Record<string,unknown>)}
   @Remote('refresh')
   async refresh(projectId:string):Promise<RefreshView>{
+    assertAgentRemoteCall('refresh',this.ctx)
     if(!projectId.trim())throw errorOf(new Error('projectId is required'))
     this.invalidate(this.cacheScope(this.snapshot(),projectId))
     return {invalidated:true}
   }
   @Remote('check')
   async check(projectId:string,env:string,probe:boolean,signal:AbortSignal):Promise<CheckView>{
+    assertAgentRemoteCall('check',this.ctx)
     const config=this.snapshot();const check=()=>this.query<CheckView>('check',['--project',projectId,'--env',env,...probe?['--probe']:[]],signal,config)
     return probe?this.projectOperation(config,projectId,check,'execution'):check()
   }
   @Remote('audit')
-  async audit(projectId:string,signal:AbortSignal):Promise<CheckView>{return this.query('audit',['--project',projectId],signal)}
+  async audit(projectId:string,signal:AbortSignal):Promise<CheckView>{
+    assertAgentRemoteCall('audit',this.ctx)
+    return this.query('audit',['--project',projectId],signal)}
   @Remote('collect')
   async collect(request:CollectRequest,signal:AbortSignal):Promise<CollectionView>{
+    assertAgentRemoteCall('collect',this.ctx)
     return this.projectOperation(this.snapshot(),request.projectId,async()=>{
       const result=await this.cachedQuery<CollectionView>('collect',collectArgs(request),request.projectId,signal,request.refresh)
       return {...result.value,cacheHit:result.cacheHit}
     },'execution')
   }
   @Remote('preview')
-  async preview(request:RunRequest):Promise<CommandView>{try{const config=this.snapshot();config.pythonExecutable=await this.ctx.subprocess.resolveExecutable(config.pythonExecutable);return runCommand(config,request,`run-${randomUUID()}`)}catch(error){throw errorOf(error)}}
+  async preview(request:RunRequest):Promise<CommandView>{
+    assertAgentRemoteCall('preview',this.ctx)
+    try{const config=this.snapshot();config.pythonExecutable=await this.ctx.subprocess.resolveExecutable(config.pythonExecutable);return runCommand(config,request,`run-${randomUUID()}`)}catch(error){throw errorOf(error)}}
   private async startTask(request: RunRequest, workRunId?: string, timeoutMs?: number): Promise<TaskView> {
     await this.ready()
     try {
@@ -2083,24 +2253,36 @@ export class TestWorkbench extends TypertRemoteService {
 
   @Remote('start')
   async start(request:RunRequest):Promise<TaskView>{
+    assertAgentRemoteCall('start',this.ctx)
     return this.startTask(request)
   }
   @Remote('stop')
-  async stop(taskId:string):Promise<TaskView>{await this.ready();try{return this.observeTerminal(await this.manager.stop(taskId))}catch(error){throw errorOf(error)}}
+  async stop(taskId:string):Promise<TaskView>{
+    assertAgentRemoteCall('stop',this.ctx)
+    await this.ready();try{return this.observeTerminal(await this.manager.stop(taskId))}catch(error){throw errorOf(error)}}
   @Remote('history')
-  async history(projectId:string,signal:AbortSignal):Promise<RunView[]>{return this.query('history',['--project',projectId],signal)}
+  async history(projectId:string,signal:AbortSignal):Promise<RunView[]>{
+    assertAgentRemoteCall('history',this.ctx)
+    return this.query('history',['--project',projectId],signal)}
   @Remote('historyPage')
   async historyPage(request:HistoryRequest,signal:AbortSignal):Promise<HistoryPage>{
+    assertAgentRemoteCall('historyPage',this.ctx)
     if(!Number.isSafeInteger(request.offset)||request.offset<0)throw errorOf(new Error('offset must be a non-negative integer'))
     if(!Number.isSafeInteger(request.limit)||request.limit<1||request.limit>100)throw errorOf(new Error('limit must be an integer between 1 and 100'))
     return this.query('history-page',['--project',request.projectId,'--offset',String(request.offset),'--limit',String(request.limit)],signal)
   }
   @Remote('task')
-  async task(taskId:string):Promise<TaskView>{await this.ready();try{return this.observeTerminal(this.manager.task(taskId))}catch{throw new RemoteError('dev-workbench/task-not-found',`Task not found: ${taskId}`,{taskId})}}
+  async task(taskId:string):Promise<TaskView>{
+    assertAgentRemoteCall('task',this.ctx)
+    await this.ready();try{return this.observeTerminal(this.manager.task(taskId))}catch{throw new RemoteError('dev-workbench/task-not-found',`Task not found: ${taskId}`,{taskId})}}
   @Remote('logs')
-  async logs(taskId:string,cursor:number):Promise<LogView>{await this.ready();try{return await this.manager.logs(taskId,cursor)}catch(error){throw errorOf(error)}}
+  async logs(taskId:string,cursor:number):Promise<LogView>{
+    assertAgentRemoteCall('logs',this.ctx)
+    await this.ready();try{return await this.manager.logs(taskId,cursor)}catch(error){throw errorOf(error)}}
   @Remote('artifact')
-  async artifact(projectId:string,runId:string,name:string,signal:AbortSignal):Promise<ArtifactView>{return this.query('artifact',['--project',projectId,'--run-id',runId,'--name',name],signal)}
+  async artifact(projectId:string,runId:string,name:string,signal:AbortSignal):Promise<ArtifactView>{
+    assertAgentRemoteCall('artifact',this.ctx)
+    return this.query('artifact',['--project',projectId,'--run-id',runId,'--name',name],signal)}
 }
 export const name='dev-workbench'
 export const inject=['subprocess','storageDomain','tools']
