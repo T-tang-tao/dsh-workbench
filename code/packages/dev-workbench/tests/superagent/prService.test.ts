@@ -69,7 +69,16 @@ function makeStore(): Store {
       events.push({ eventId: `e-${events.length}`, ticketId, at: new Date().toISOString(), type, message })
     },
     events: () => [...events],
-    assignment: () => undefined,
+    // 实时授权复核要求分派与 Session 记录可查且仍在运行，stub 必须反映这条真实契约。
+    assignment: () => ({
+      assignmentId: 'asg-1', ticketId: ticket.ticketId, agentId: 'agent-developer', stage: ticket.stage,
+      instruction: '', expectedOutput: '', status: 'RUNNING', sessionIds: [SESSION], currentSessionId: SESSION,
+      attempt: 1, createdAt: 'x',
+    }),
+    session: () => ({
+      sessionId: SESSION, assignmentId: 'asg-1', ticketId: ticket.ticketId, agentId: 'agent-developer',
+      preset: 'development-engineer', status: 'RUNNING', startedAt: 'x',
+    }),
     eval: (id: string) => evals.find(item => item.evalId === id),
     evals: () => [...evals],
     reviews: () => [],

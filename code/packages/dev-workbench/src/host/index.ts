@@ -54,10 +54,11 @@ import type { ContextCenterPort, RawSuperagent, RawWorkbench, SuperagentExecutio
 declare module '@deepseek-ai/cordis' { interface Context { testWorkbench: TestWorkbench } }
 import type {} from '../shared/errors.ts'
 import { agentRunStartSchema, testRunStartSchema, artifactPromotionRequestSchema, workDomain } from '../work/model.ts'
-import type { Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkArchiveRequest, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkDeleteRequest, WorkDeleteResult, WorkListRequest, WorkPage, WorkPageRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRestoreRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest, RunContextConfirmRequest } from '../shared/api.ts'
+import type { Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionRequest, Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunPage, RunPageRequest, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunUpdateRequest, AgentRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Work, WorkArchiveRequest, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkDeleteRequest, WorkDeleteResult, WorkListRequest, WorkPage, WorkPageRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRestoreRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest, TestRunStartRequest, RunContextConfirmRequest } from '../shared/api.ts'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.ts'
 import { WorkRepository } from '../work/repository.ts'
 import { WorkService } from '../work/service.ts'
+import { ArtifactPromotionService } from '../work/promotion.ts'
 import { projectSuperagentRun } from '../work/superagent-run-adapter.ts'
 import { projectWorkbenchRun } from '../work/workbench-run-adapter.ts'
 
@@ -116,6 +117,7 @@ export class TestWorkbench extends TypertRemoteService {
   private workStorageDomain?:Domain<typeof workDomain>
   private workService?:WorkService
   private uiDesign?:UiDesignService
+  private artifactPromotion?:ArtifactPromotionService
   private issues?:IssuesSettingsManager
   private initRecordsDomain?:Domain<typeof initRecordsDomain>
   private initRecords?:InitRecords
@@ -256,6 +258,20 @@ export class TestWorkbench extends TypertRemoteService {
     }
     return task
   }
+  /** Promotion 编排只依赖 Host 能力，按需构造即可：测试夹具不跑 initialize 也能直接调用 Remote。 */
+  private promotion():ArtifactPromotionService {
+    this.artifactPromotion??=new ArtifactPromotionService({
+      getWork:id=>this.workService!.get(id),
+      getArtifact:(workId,artifactId)=>this.workService!.getArtifact(workId,artifactId),
+      preparePromotion:(request,actor)=>this.workService!.prepareArtifactPromotion(request,actor),
+      completePromotion:request=>this.workService!.completeArtifactPromotion(request),
+      projectRegistered:async projectId=>(await this.workspace(new AbortController().signal)).projects.some(project=>project.id===projectId),
+      createRequirementDraft:request=>this.requirementVersionCreateDraft(request as never),
+      writeLedger:(kind,projectId,body)=>this.ledgerWrite(kind,projectId,body as never),
+      indexUiBaseline:(projectId,body)=>this.payload('ui-design-index',projectId,body as never),
+    })
+    return this.artifactPromotion
+  }
   private async initialize():Promise<void> {
     // 重试时不要重复 open：storage domain 的 open 以 name 占位，第二次会抛 already open 并把真实初始化错误盖掉。
     this.domain??=await this.ctx.storageDomain.open(tasksDomain)
@@ -271,6 +287,7 @@ export class TestWorkbench extends TypertRemoteService {
       // but link/unlink remains a human-only operation until a durable multi-user ACL exists.
       return action === 'read' || actorId === 'user'
     })
+    this.promotion()
     this.uiDesign=new UiDesignService({
       workService:this.workService,
       projectRoot:async projectId=>{const view=await this.project(projectId,new AbortController().signal);return view.project.projectRoot},
@@ -296,6 +313,18 @@ export class TestWorkbench extends TypertRemoteService {
     this.manager=new TaskManager(store,spec=>this.ctx.subprocess.spawn(spec),()=>this.snapshot(),executable=>this.ctx.subprocess.resolveExecutable(executable))
     await this.manager.ready
     await this.reconcileActiveWorkRuns()
+    await this.reconcileWorkArchives()
+  }
+  /** Work 归档协议是「先写归档、再切热行」，崩溃只会留下重复或孤儿归档。
+   *  启动时按 Work 粒度重压一遍并把明细记入日志，失败不阻断 Host 初始化。 */
+  private async reconcileWorkArchives():Promise<void>{
+    try{
+      const result=await this.workService!.reconcileArchives()
+      if(result.repaired.length||result.failed.length)this.ctx.logger?.warn?.(
+        `Work 归档核对：检查 ${result.inspected} 个 Work，修复 ${result.repaired.length} 个，失败 ${result.failed.length} 个`,
+        { repaired:result.repaired, failed:result.failed },
+      )
+    }catch{/* 归档核对失败不能拖住启动：下次启动会再核对一遍。 */}
   }
   /** 初始化任务账写入失败不阻断工程初始化；页面单独显示读取失败。 */
   private async writeInitRecord(initId:string,attempt:number,state:InitRecord['state'],extra:Partial<InitRecord>={}):Promise<void>{
@@ -1575,100 +1604,9 @@ export class TestWorkbench extends TypertRemoteService {
     assertAgentRemoteCall('promoteWorkArtifact',this.ctx)
     try {
       await this.ready()
+      // Remote 边界只负责可信身份与错误映射，跨领域编排在 ArtifactPromotionService。
       if (callerSessionId()) throw new Error('Only a human can promote an Artifact into a Project Asset')
-      const request = artifactPromotionRequestSchema.parse(input)
-      const work = await this.workService!.get(request.workId)
-      if (!work) throw new Error('Work not found: ' + request.workId)
-      const artifact = await this.workService!.getArtifact(request.workId, request.artifactId)
-      if (!artifact) throw new Error('Artifact not found: ' + request.artifactId)
-      if (request.targetType === 'requirement' && artifact.type !== 'document') throw new Error('Requirement promotion requires a document Artifact')
-      if (request.targetType === 'proposal' && artifact.type !== 'analysis') throw new Error('Proposal promotion requires an analysis Artifact')
-      if (request.targetType === 'defect' && artifact.type !== 'test_report') throw new Error('Defect promotion requires a test_report Artifact')
-      if (request.targetType === 'ui_baseline' && artifact.type !== 'code_change') throw new Error('UI baseline promotion requires a code_change Artifact')
-      const version = artifact.versions.find(item => item.version === request.artifactVersion)
-      if (!version) throw new Error('Artifact version not found: ' + request.artifactVersion)
-      const workspace = await this.workspace(new AbortController().signal)
-      if (!workspace.projects.some(project => project.id === request.projectId)) throw new Error('Promotion Project is not registered in the current workspace')
-      const { expectedWorkRevision: _workRevision, expectedArtifactRevision: _artifactRevision, idempotencyKey: _idempotencyKey, ...promotionIntent } = request
-      const requestHash = createHash('sha256').update(JSON.stringify(promotionIntent)).digest('hex')
-      const promotion = await this.workService!.prepareArtifactPromotion({
-        workId: request.workId, artifactId: request.artifactId,
-        expectedWorkRevision: request.expectedWorkRevision, expectedArtifactRevision: request.expectedArtifactRevision,
-        artifactVersion: request.artifactVersion, projectId: request.projectId, targetType: request.targetType,
-        idempotencyKey: request.idempotencyKey, requestHash, rationale: request.rationale,
-      }, 'user')
-      if (promotion.status === 'succeeded') return promotion
-      const sourceRef = `work://${request.workId}/artifacts/${request.artifactId}/versions/${request.artifactVersion}?decision=${promotion.decisionId}`
-      let targetAssetId = ''
-      let targetRevision = 0
-      let targetVersionId: string | undefined
-      let externalError: unknown
-      try {
-        const currentWorkspace = await this.workspace(new AbortController().signal)
-        if (!currentWorkspace.projects.some(project => project.id === request.projectId)) throw new Error('Promotion Project access was revoked before the write')
-        const currentWork = await this.workService!.get(request.workId)
-        const currentArtifact = await this.workService!.getArtifact(request.workId, request.artifactId)
-        if (!currentWork || ['completed', 'canceled'].includes(currentWork.status)) throw new Error('Work became terminal before Project Asset promotion')
-        if (!currentWork.projectLinks.some(link => link.projectId === request.projectId)) throw new Error('Promotion Project was unlinked from the Work before the write')
-        if (!currentArtifact || currentArtifact.status !== 'accepted' || currentArtifact.revision !== promotion.artifactRevision || currentArtifact.latestVersion !== request.artifactVersion) {
-          throw new Error('Accepted Artifact version changed before Project Asset promotion')
-        }
-        if (request.targetType === 'requirement') {
-          const result = await this.requirementVersionCreateDraft({
-            projectId: request.projectId, ...request.payload,
-            ...(request.payload.changes ? { changes: { ...request.payload.changes, source: sourceRef } } : {}),
-            source: sourceRef, idempotencyKey: request.idempotencyKey,
-          })
-          targetAssetId = result.requirementId ?? result.entityId ?? ''
-          targetRevision = result.revision ?? 0
-          targetVersionId = result.requirementVersionId ?? result.versionId
-        } else if (request.targetType === 'proposal') {
-          const result = await this.ledgerWrite('create-proposal', request.projectId, {
-            ...request.payload, source: sourceRef, idempotencyKey: request.idempotencyKey,
-          })
-          if (!result.ok) throw new Error(result.errorMessage ?? 'Proposal promotion failed: ' + result.errorCode)
-          const row = JSON.parse(result.rowJson ?? '{}') as Record<string, unknown>
-          targetAssetId = String(row.proposal_id ?? row.id ?? '')
-          targetRevision = Number(row.revision ?? 1)
-        } else if (request.targetType === 'defect') {
-          const result = await this.ledgerWrite('create-defect', request.projectId, {
-            ...request.payload, evidence: [...(request.payload.evidence ?? []), sourceRef],
-            idempotencyKey: request.idempotencyKey,
-          })
-          if (!result.ok) throw new Error(result.errorMessage ?? 'Defect promotion failed: ' + result.errorCode)
-          const row = JSON.parse(result.rowJson ?? '{}') as Record<string, unknown>
-          targetAssetId = String(row.defect_id ?? row.id ?? '')
-          targetRevision = Number(row.revision ?? 1)
-        } else {
-          const result = await this.payload<{ ok: boolean; error?: { code?: string; message?: string }; indexPath?: string; revision?: number }>('ui-design-index', request.projectId, {
-            ...request.payload,
-            workId: request.workId,
-            artifactId: request.artifactId,
-            artifactVersion: request.artifactVersion,
-            artifactRevision: request.expectedArtifactRevision,
-            decisionId: promotion.decisionId,
-            sourceRef,
-          })
-          if (!result.ok) throw new Error(result.error?.message ?? 'UI baseline index promotion failed')
-          if (!result.indexPath || !result.revision) throw new Error('UI baseline index promotion returned an incomplete result')
-          targetAssetId = 'ui-design:' + result.indexPath
-          targetRevision = result.revision
-        }
-        if (!targetAssetId || !Number.isFinite(targetRevision) || targetRevision <= 0) throw new Error('Project asset service returned an incomplete target identity')
-      } catch(error) { externalError = error }
-      const latest = await this.workService!.get(request.workId)
-      if (!latest) throw new Error('Work disappeared while recording Artifact promotion')
-      return await this.workService!.completeArtifactPromotion({
-        workId: request.workId, promotionId: promotion.promotionId,
-        expectedWorkRevision: latest.revision, expectedPromotionRevision: promotion.revision,
-        status: externalError ? 'failed' : 'succeeded',
-        ...(externalError ? {
-          errorCode: 'PROJECT_ASSET_PROMOTION_FAILED',
-          errorMessage: (externalError instanceof Error ? externalError.message : String(externalError)).slice(0, 2000),
-        } : {
-          targetAssetId, targetRevision, ...(targetVersionId ? { targetVersionId } : {}),
-        }),
-      })
+      return await this.promotion().promote(input)
     } catch(error) { throw errorOf(error) }
   }
 
@@ -1676,6 +1614,12 @@ export class TestWorkbench extends TypertRemoteService {
   async listWorkRuns(workId:string,stepId?:string):Promise<Run[]>{
     assertAgentRemoteCall('listWorkRuns',this.ctx)
     try{await this.ready();return await this.workService!.listRuns(workId,stepId)}catch(error){throw errorOf(error)}
+  }
+  /** 热行只保留近期窗口，完整执行历史按游标翻页读取。 */
+  @Remote('listWorkRunsPage')
+  async listWorkRunsPage(input:RunPageRequest):Promise<RunPage>{
+    assertAgentRemoteCall('listWorkRunsPage')
+    try{await this.ready();return await this.workService!.listRunsPage(input)}catch(error){throw errorOf(error)}
   }
   @Remote('getWorkRun')
   async getWorkRun(workId:string,runId:string):Promise<Run|null>{

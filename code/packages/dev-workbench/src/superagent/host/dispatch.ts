@@ -77,22 +77,6 @@ export class Dispatcher {
       createdAt: now,
       deadlineAt: deadlineFrom(now, timeoutMinutes),
     }
-    await this.store.putAssignment(assignment)
-    await this.store.updateTicket(ticket.ticketId, current => ({
-      ...current,
-      status: 'ASSIGNED',
-      attempt: assignment.attempt,
-      activeAssignmentId: assignmentId,
-      activeStepId: step?.id,
-      blockedReason: undefined,
-      plan: step
-        ? current.plan.map(item => item.id === step.id ? { ...item, status: 'RUNNING' as const, agentId: agent.agentId } : item)
-        : current.plan,
-      stages: current.stages.map(item => item.name === current.stage ? { ...item, status: 'RUNNING' as const, assignmentId } : item),
-      revision: current.revision + 1,
-      updatedAt: now,
-    }))
-
     const sessionId = `sa-worker-${ticket.ticketId}-${assignment.attempt}-${Date.now().toString(36)}`
     const session: SessionRecord = {
       sessionId,
@@ -104,10 +88,27 @@ export class Dispatcher {
       startedAt: now,
       metrics: { messages: 0, toolCalls: 0 },
     }
-    await this.store.putSession(session)
-    await this.store.updateAssignment(assignmentId, current => ({ ...current, sessionIds: [...current.sessionIds, sessionId], currentSessionId: sessionId }))
-
+    // 准备阶段（Assignment → Ticket → Session → Session 关联）与执行阶段同属一个补偿范围：
+    // 任意一次持久化失败都必须收口，不能把 Ticket 留在「有活动 Assignment、没有可用 Session」的中间态。
     try {
+      await this.store.putAssignment(assignment)
+      await this.store.updateTicket(ticket.ticketId, current => ({
+        ...current,
+        status: 'ASSIGNED',
+        attempt: assignment.attempt,
+        activeAssignmentId: assignmentId,
+        activeStepId: step?.id,
+        blockedReason: undefined,
+        plan: step
+          ? current.plan.map(item => item.id === step.id ? { ...item, status: 'RUNNING' as const, agentId: agent.agentId } : item)
+          : current.plan,
+        stages: current.stages.map(item => item.name === current.stage ? { ...item, status: 'RUNNING' as const, assignmentId } : item),
+        revision: current.revision + 1,
+        updatedAt: now,
+      }))
+      await this.store.putSession(session)
+      await this.store.updateAssignment(assignmentId, current => ({ ...current, sessionIds: [...current.sessionIds, sessionId], currentSessionId: sessionId }))
+
       const isolation = await this.deps.isolation.acquire({
         ticketId: ticket.ticketId,
         assignmentId,
@@ -200,19 +201,21 @@ export class Dispatcher {
       startedAt: now,
       metrics: { messages: 0, toolCalls: 0 },
     }
-    await this.store.putSession(session)
-    await this.deps.isolation.releaseForAssignment(assignment.assignmentId, '重试前释放旧执行隔离').catch(() => undefined)
-    await this.store.updateAssignment(assignment.assignmentId, current => ({
-      ...current,
-      status: 'DISPATCHING',
-      sessionIds: [...current.sessionIds, sessionId],
-      currentSessionId: sessionId,
-      deadlineAt: deadlineFrom(now, timeoutMinutes),
-      endedAt: undefined,
-      endReason: undefined,
-    }))
-    await this.store.updateTicket(ticket.ticketId, current => ({ ...current, status: 'IN_PROGRESS', attempt: current.attempt + 1, activeAssignmentId: assignment.assignmentId, activeStepId: step?.id ?? current.activeStepId, blockedReason: undefined, revision: current.revision + 1, updatedAt: now }))
+    // 重试的准备阶段同样整体进补偿范围：Session、隔离释放、Assignment 与 Ticket 的写入
+    // 任意一步失败，都要回到 BLOCKED 并留下审计事件，而不是停在「IN_PROGRESS 无可用会话」。
     try {
+      await this.store.putSession(session)
+      await this.deps.isolation.releaseForAssignment(assignment.assignmentId, '重试前释放旧执行隔离').catch(() => undefined)
+      await this.store.updateAssignment(assignment.assignmentId, current => ({
+        ...current,
+        status: 'DISPATCHING',
+        sessionIds: [...current.sessionIds, sessionId],
+        currentSessionId: sessionId,
+        deadlineAt: deadlineFrom(now, timeoutMinutes),
+        endedAt: undefined,
+        endReason: undefined,
+      }))
+      await this.store.updateTicket(ticket.ticketId, current => ({ ...current, status: 'IN_PROGRESS', attempt: current.attempt + 1, activeAssignmentId: assignment.assignmentId, activeStepId: step?.id ?? current.activeStepId, blockedReason: undefined, revision: current.revision + 1, updatedAt: now }))
       const isolation = await this.deps.isolation.acquire({
         ticketId: ticket.ticketId,
         assignmentId: assignment.assignmentId,
@@ -253,9 +256,19 @@ export class Dispatcher {
     } catch (error) {
       // 失败原因展示给用户：只留 message，不把 Error: 前缀写进票据与会话。
       const message = error instanceof Error ? error.message : String(error)
-      await this.store.updateSession(sessionId, current => ({ ...current, status: 'FAILED', endedAt: now, error: message })).catch(() => undefined)
-      await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED', endReason: 'FAILED', endedAt: now })).catch(() => undefined)
-      await this.store.updateTicket(ticket.ticketId, current => ({ ...current, status: 'BLOCKED', blockedReason: `重试启动失败：${message}`, revision: current.revision + 1, updatedAt: now })).catch(() => undefined)
+      await this.store.updateSession(sessionId, current =>
+        ['STARTING', 'RUNNING'].includes(current.status)
+          ? { ...current, status: 'FAILED', endedAt: now, error: message }
+          : current).catch(() => undefined)
+      await this.store.updateAssignment(assignment.assignmentId, current =>
+        ['DISPATCHING', 'RUNNING'].includes(current.status)
+          ? { ...current, status: 'ENDED', endReason: 'FAILED', endedAt: now }
+          : current).catch(() => undefined)
+      await this.store.updateTicket(ticket.ticketId, current =>
+        ['ASSIGNED', 'IN_PROGRESS'].includes(current.status)
+          ? { ...current, status: 'BLOCKED', blockedReason: `重试启动失败：${message}`, revision: current.revision + 1, updatedAt: now }
+          : current).catch(() => undefined)
+      await this.store.appendEvent(ticket.ticketId, 'assignment.failed', message).catch(() => undefined)
       throw error
     }
   }
@@ -263,9 +276,19 @@ export class Dispatcher {
   private async failDispatch(ticket: TicketRecord, assignment: AssignmentRecord, session: SessionRecord, error: unknown): Promise<void> {
     const now = new Date().toISOString()
     const message = error instanceof Error ? error.message : String(error)
-    await this.store.updateSession(session.sessionId, current => ({ ...current, status: 'FAILED', endedAt: now, error: message })).catch(() => undefined)
-    await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED', endReason: 'FAILED', endedAt: now })).catch(() => undefined)
-    await this.store.updateTicket(ticket.ticketId, current => ({ ...current, status: 'BLOCKED', blockedReason: `启动失败：${message}`, revision: current.revision + 1, updatedAt: now })).catch(() => undefined)
+    // 幂等收口：只处理仍在派发中的记录，已进入 RUNNING/ENDED 的合法状态不覆盖。
+    await this.store.updateSession(session.sessionId, current =>
+      ['STARTING', 'RUNNING'].includes(current.status)
+        ? { ...current, status: 'FAILED', endedAt: now, error: message }
+        : current).catch(() => undefined)
+    await this.store.updateAssignment(assignment.assignmentId, current =>
+      ['DISPATCHING', 'RUNNING'].includes(current.status)
+        ? { ...current, status: 'ENDED', endReason: 'FAILED', endedAt: now }
+        : current).catch(() => undefined)
+    await this.store.updateTicket(ticket.ticketId, current =>
+      ['ASSIGNED', 'IN_PROGRESS'].includes(current.status)
+        ? { ...current, status: 'BLOCKED', blockedReason: `启动失败：${message}`, revision: current.revision + 1, updatedAt: now }
+        : current).catch(() => undefined)
     const isolationId = this.store.session(session.sessionId)?.isolationId
     if (isolationId) await this.deps.isolation.release(isolationId, `启动失败：${message}`, true).catch(() => undefined)
     await this.store.appendEvent(ticket.ticketId, 'assignment.failed', message)

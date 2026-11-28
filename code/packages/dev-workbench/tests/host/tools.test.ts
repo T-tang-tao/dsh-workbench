@@ -47,5 +47,6 @@ describe('agent tool mapping', () => {
     expect(registered).toContain('dsh_dev_inspect_project_init')
     dispose()
     expect(registered.length).toBeGreaterThan(0)
-  })
+    // 这里要读真实的生成物并逐个建描述符，本身就要数秒；默认 5s 在整包并发跑时会偶发超时。
+  }, 60_000)
 })

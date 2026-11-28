@@ -473,6 +473,19 @@ export const workStatusHistoryEntrySchema = z.object({
   revision: z.number().int().positive(),
 }).strict()
 
+/**
+ * 聚合增长治理上限。Runs 与状态历史是追加型事实，长期只增不减：
+ * 热行只保留近期窗口（内嵌上限），超出的部分迁到 workRuns / workStatusHistory
+ * 两张归档表，按 workId 前缀键控；硬上限是兜底，任何写入超过它都视为聚合失控。
+ */
+export const WORK_INLINE_RUNS = 50
+export const WORK_INLINE_STATUS_HISTORY = 200
+export const WORK_MAX_RUNS = 500
+export const WORK_MAX_STATUS_HISTORY = 2000
+export const WORK_MAX_PLANS = 100
+export const WORK_MAX_STEPS = 500
+export const WORK_MAX_PLAN_DECISIONS = 500
+
 export const runStatusSchema = z.enum(['queued', 'starting', 'running', 'succeeded', 'failed', 'timed_out', 'canceled', 'interrupted', 'rejected'])
 export const runExecutorTypeSchema = z.enum(['agent', 'tool', 'test_engine', 'workbench_task', 'python_runtime', 'command_executor', 'external'])
 
@@ -1098,10 +1111,11 @@ export const workSchema = z.object({
   /** Project association changes are append-only facts stored with the Work row. */
   projectLinkHistory: z.array(workProjectLinkAuditEventSchema).max(2000).default([]),
   /** Plans, Steps and plan Decisions are stored atomically with their owning Work row. */
-  plans: z.array(planSchema).default([]),
-  steps: z.array(stepSchema).default([]),
-  planDecisions: z.array(planDecisionSchema).default([]),
-  runs: z.array(runSchema).default([]),
+  plans: z.array(planSchema).max(WORK_MAX_PLANS).default([]),
+  steps: z.array(stepSchema).max(WORK_MAX_STEPS).default([]),
+  planDecisions: z.array(planDecisionSchema).max(WORK_MAX_PLAN_DECISIONS).default([]),
+  /** 只保留内嵌窗口内的 Run；更早的终态 Run 由 WorkRepository 迁到 workRuns 归档表。 */
+  runs: z.array(runSchema).max(WORK_MAX_RUNS).default([]),
   /** Artifact metadata and immutable version references are owned by the Work aggregate; payload bodies remain external. */
   artifacts: z.array(artifactSchema).max(500).default([]),
   artifactDecisions: z.array(artifactDecisionSchema).max(1000).default([]),
@@ -1112,7 +1126,7 @@ export const workSchema = z.object({
   updatedAt: z.string(),
   revision: z.number().int().positive(),
   /** Append-only state history stored on the Work row for atomic state + audit updates. */
-  statusHistory: z.array(workStatusHistoryEntrySchema).default([]),
+  statusHistory: z.array(workStatusHistoryEntrySchema).max(WORK_MAX_STATUS_HISTORY).default([]),
   labels: z.array(z.string().min(1).max(50)),
   dueAt: z.string().optional(),
   owner: z.string().min(1).max(256).optional(),
@@ -1414,10 +1428,45 @@ export function assertWorkTransition(from: WorkStatus, to: WorkStatus, completio
   }
 }
 
+/**
+ * 归档行：热行只留近期窗口，冷数据按 `workId/runId`（或 `workId/eventId`）键控存放。
+ * 归档行自带 workId，撤销工作项时按前缀清理，不需要全表扫描。
+ */
+export const archivedRunSchema = z.object({
+  workId: z.string().uuid(),
+  run: runSchema,
+}).strict()
+export const archivedStatusHistorySchema = z.object({
+  workId: z.string().uuid(),
+  entry: workStatusHistoryEntrySchema,
+}).strict()
+export type ArchivedRun = z.infer<typeof archivedRunSchema>
+export type ArchivedStatusHistory = z.infer<typeof archivedStatusHistorySchema>
+
+/** Run 历史分页请求：游标是 `[createdAt, runId]` 的 base64url 复合键，避免同毫秒抖动重复。 */
+export const runPageRequestSchema = z.object({
+  workId: z.string().uuid(),
+  stepId: z.string().uuid().optional(),
+  cursor: z.string().trim().max(512).optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+}).strict()
+export type RunPageRequest = z.infer<typeof runPageRequestSchema>
+
+export interface RunPage {
+  items: Run[]
+  total: number
+  hasMore: boolean
+  nextCursor?: string
+  /** 归档里还有更早的 Run，调用方按 nextCursor 继续翻而不是假设已取全。 */
+  archived: boolean
+}
+
 export const workDomain = defineDomain({
   name: 'dev_workbench_works',
   version: 1,
   tables: {
     works: domainTable(workRecordSchema),
+    work_runs: domainTable(archivedRunSchema),
+    work_status_history: domainTable(archivedStatusHistorySchema),
   },
 })
