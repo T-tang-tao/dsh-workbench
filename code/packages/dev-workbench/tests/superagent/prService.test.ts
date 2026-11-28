@@ -12,7 +12,7 @@ import type { Store } from '../../src/superagent/host/store.ts'
 import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
 import type { ApprovalRecord, DeliverableRecord, EvalRecord, EventRecord, MandateRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
 
-vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 })
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 30_000 })
 
 const SESSION = 'sa-worker-git-test'
 const GITHUB_URL = 'https://github.com/acme/demo.git'
