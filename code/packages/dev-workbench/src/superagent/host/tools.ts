@@ -106,9 +106,12 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
       properties: { ticketId: { type: 'string' }, projectId: { type: 'string' } },
     },
     output: textOutput,
-    async execute(args) {
+    async execute(args, exec) {
       const input = args as { ticketId?: string; projectId?: string }
-      return safe(input.ticketId ? await service.ticket(input.ticketId) : { tickets: await service.tickets(input.projectId) })
+      const caller = exec.agent?.id
+      return safe(input.ticketId
+        ? await service.ticket(input.ticketId, caller)
+        : { tickets: await service.tickets(input.projectId, caller) })
     },
   }))
 

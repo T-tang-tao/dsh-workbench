@@ -259,6 +259,8 @@ export class SuperagentService {
     }, 15000)
     this.queueTimer.unref?.()
     await this.recover()
+    // 上一次宿主进程留下的 running 记录不会自己回到队列，必须在本次 drain 前回收。
+    await this.effects.recover()
     await this.executionIsolation.reconcile(new Set(this.store.allSessions().filter(item => ['STARTING', 'RUNNING'].includes(item.status)).map(item => item.sessionId)))
     await this.reconcileWorkspaces()
     await this.effects.drain().catch(() => undefined)
@@ -795,14 +797,45 @@ export class SuperagentService {
     return ticket.latestEvalId ? this.store.eval(ticket.latestEvalId)?.gate : undefined
   }
 
-  tickets(projectId?: string): TicketView[] {
-    return this.store.tickets()
-      .filter(ticket => !projectId || ticket.projectId === projectId)
-      .map(ticket => this.view(ticket))
+  /**
+   * 读取范围由可信身份决定，不能只信工具参数：
+   * - Worker / 绑定 Ticket 的主控：只读自己的 Ticket；
+   * - 项目级主控：只读显式授权的 Project，且不允许省略范围列出全部 Ticket；
+   * - 不带调用方（Host Remote、内部投影）：人类边界，保持原行为。
+   */
+  private readScope(callerSessionId?: string): { ticketId?: string; projectIds?: string[] } | undefined {
+    if (!callerSessionId) return undefined
+    const identity = this.policy.identity(callerSessionId)
+    if (!identity) throw new Error(`会话 ${callerSessionId} 未注册，拒绝读取 Ticket`)
+    if (identity.ticketId) return { ticketId: identity.ticketId }
+    const projectIds = identity.projectIds ?? []
+    if (projectIds.length === 0) throw new Error('主控会话缺少授权 Project 范围，拒绝读取 Ticket')
+    return { projectIds }
   }
 
-  ticket(ticketId: string): TicketDetailView {
+  tickets(projectId?: string, callerSessionId?: string): TicketView[] {
+    const scope = this.readScope(callerSessionId)
+    let rows = this.store.tickets()
+    if (scope?.ticketId) {
+      const own = rows.find(ticket => ticket.ticketId === scope.ticketId)
+      if (!own) throw new Error('任务单不存在，拒绝读取')
+      if (projectId && projectId !== own.projectId) throw new Error('读取范围超出当前任务单所属项目')
+      rows = [own]
+    } else if (scope?.projectIds) {
+      if (projectId && !scope.projectIds.includes(projectId)) throw new Error('Project 不在授权范围内，拒绝读取')
+      rows = rows.filter(ticket => scope.projectIds!.includes(ticket.projectId))
+      if (projectId) rows = rows.filter(ticket => ticket.projectId === projectId)
+    } else if (projectId) {
+      rows = rows.filter(ticket => ticket.projectId === projectId)
+    }
+    return rows.map(ticket => this.view(ticket))
+  }
+
+  ticket(ticketId: string, callerSessionId?: string): TicketDetailView {
     const ticket = this.mustTicket(ticketId)
+    const scope = this.readScope(callerSessionId)
+    if (scope?.ticketId && scope.ticketId !== ticket.ticketId) throw new Error('Worker 只能读取所属任务单')
+    if (scope?.projectIds && !scope.projectIds.includes(ticket.projectId)) throw new Error('Ticket 不属于授权 Project 范围，拒绝读取')
     return this.detail(ticket)
   }
 
@@ -840,6 +873,7 @@ export class SuperagentService {
       agentId: agent.id,
       role: 'orchestrator',
       preset: 'workbench-orchestrator',
+      projectIds: [project.id],
     })
     return { sessionId, created: true }
   }
@@ -882,7 +916,7 @@ export class SuperagentService {
         title: `工作任务主控 · ${context.title.slice(0, 60)}`,
         roleText: ORCHESTRATOR_PROMPT,
       })
-      this.policy.register({ sessionId, ticketId: '', assignmentId: '', agentId: agent.id, role: 'orchestrator', preset: 'workbench-orchestrator', workId: context.workId })
+      this.policy.register({ sessionId, ticketId: '', assignmentId: '', agentId: agent.id, role: 'orchestrator', preset: 'workbench-orchestrator', workId: context.workId, projectIds: context.projectIds })
     } else if (identity.workId !== context.workId) {
       throw new Error('主控会话已被其他工作任务占用：' + sessionId)
     }

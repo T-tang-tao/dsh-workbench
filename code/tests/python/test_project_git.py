@@ -76,3 +76,165 @@ def test_git_set_remote_adds_origin(tmp_path: Path):
                                  "remoteUrl": "https://example.test/repo.git"})
 
     assert result["target"]["remote"] == "https://example.test/repo.git"
+
+
+def test_git_status_detects_linked_worktree(tmp_path: Path):
+    main = tmp_path / "main"
+    main.mkdir()
+    git(main, "init")
+    git(main, "config", "user.email", "tester@example.test")
+    git(main, "config", "user.name", "Tester")
+    (main / "README.md").write_text("hello", encoding="utf-8")
+    git(main, "add", ".")
+    git(main, "commit", "-m", "init")
+    worktree = tmp_path / "wt"
+    git(main, "worktree", "add", "-b", "feature", str(worktree))
+
+    assert (worktree / ".git").is_file()
+
+    result = git_topology(worktree, {"action": "status"})
+
+    assert result["root"]["isRepository"] is True
+    assert result["root"]["branch"] == "feature"
+    assert result["topology"] == "single"
+
+
+def test_git_status_does_not_treat_a_subdirectory_as_its_own_repository(tmp_path: Path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init")
+    (root / "code").mkdir()
+    (root / "workspace").mkdir()
+
+    result = git_topology(root, {"action": "status"})
+
+    assert result["root"]["isRepository"] is True
+    assert result["code"]["isRepository"] is False
+    assert result["workspace"]["isRepository"] is False
+    assert result["topology"] == "single"
+
+
+def test_git_status_detects_linked_worktree(tmp_path: Path):
+    main = tmp_path / "main"
+    main.mkdir()
+    git(main, "init")
+    git(main, "config", "user.email", "tester@example.test")
+    git(main, "config", "user.name", "Tester")
+    (main / "README.md").write_text("hello", encoding="utf-8")
+    git(main, "add", ".")
+    git(main, "commit", "-m", "init")
+    worktree = tmp_path / "wt"
+    git(main, "worktree", "add", "-b", "feature", str(worktree))
+
+    assert (worktree / ".git").is_file()
+
+    result = git_topology(worktree, {"action": "status"})
+
+    assert result["root"]["isRepository"] is True
+    assert result["root"]["branch"] == "feature"
+    assert result["topology"] == "single"
+
+
+def test_git_status_does_not_treat_a_subdirectory_as_its_own_repository(tmp_path: Path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init")
+    (root / "code").mkdir()
+    (root / "workspace").mkdir()
+
+    result = git_topology(root, {"action": "status"})
+
+    assert result["root"]["isRepository"] is True
+    assert result["code"]["isRepository"] is False
+    assert result["workspace"]["isRepository"] is False
+    assert result["topology"] == "single"
+
+
+@pytest.mark.parametrize("remote", [
+    "https://user:token@example.test/repo.git",
+    "https://token@example.test/repo.git",
+    "https://example.test/repo.git?access_token=secret",
+    "https://example.test/repo.git#frag",
+    "ssh://git:secret@example.test/repo.git",
+])
+def test_git_set_remote_rejects_embedded_credentials(tmp_path: Path, remote: str):
+    root = tmp_path / "demo"
+    root.mkdir()
+    git(root, "init")
+
+    with pytest.raises(ValueError):
+        git_topology(root, {"action": "set-remote", "target": "root", "remoteUrl": remote})
+
+    assert git(root, "remote").stdout.strip() == ""
+
+
+@pytest.mark.parametrize("remote", [
+    "https://example.test/org/repo.git",
+    "ssh://git@example.test/org/repo.git",
+    "git@example.test:org/repo.git",
+])
+def test_git_set_remote_accepts_credential_free_forms(tmp_path: Path, remote: str):
+    root = tmp_path / "demo"
+    root.mkdir()
+    git(root, "init")
+
+    result = git_topology(root, {"action": "set-remote", "target": "root", "remoteUrl": remote})
+
+    assert result["target"]["remote"] == remote
+
+
+def test_git_status_redacts_credentials_left_in_a_legacy_remote(tmp_path: Path):
+    root = tmp_path / "demo"
+    root.mkdir()
+    git(root, "init")
+    git(root, "remote", "add", "origin", "https://user:token@example.test/repo.git")
+
+    result = git_topology(root, {"action": "status"})
+
+    assert result["root"]["remote"] == "https://***@example.test/repo.git"
+    assert "token" not in str(result)
+
+
+@pytest.mark.parametrize("remote", [
+    "https://user:token@example.test/repo.git",
+    "https://token@example.test/repo.git",
+    "https://example.test/repo.git?access_token=secret",
+    "https://example.test/repo.git#frag",
+    "ssh://git:secret@example.test/repo.git",
+])
+def test_git_set_remote_rejects_embedded_credentials(tmp_path: Path, remote: str):
+    root = tmp_path / "demo"
+    root.mkdir()
+    git(root, "init")
+
+    with pytest.raises(ValueError):
+        git_topology(root, {"action": "set-remote", "target": "root", "remoteUrl": remote})
+
+    assert git(root, "remote").stdout.strip() == ""
+
+
+@pytest.mark.parametrize("remote", [
+    "https://example.test/org/repo.git",
+    "ssh://git@example.test/org/repo.git",
+    "git@example.test:org/repo.git",
+])
+def test_git_set_remote_accepts_credential_free_forms(tmp_path: Path, remote: str):
+    root = tmp_path / "demo"
+    root.mkdir()
+    git(root, "init")
+
+    result = git_topology(root, {"action": "set-remote", "target": "root", "remoteUrl": remote})
+
+    assert result["target"]["remote"] == remote
+
+
+def test_git_status_redacts_credentials_left_in_a_legacy_remote(tmp_path: Path):
+    root = tmp_path / "demo"
+    root.mkdir()
+    git(root, "init")
+    git(root, "remote", "add", "origin", "https://user:token@example.test/repo.git")
+
+    result = git_topology(root, {"action": "status"})
+
+    assert result["root"]["remote"] == "https://***@example.test/repo.git"
+    assert "token" not in str(result)

@@ -92,11 +92,14 @@ function evaluateCompletionGate(work: Work, evaluatedAt: string): WorkCompletion
     add('WORK_COMPLETION_ARTIFACT_PROMOTION_INCOMPLETE', 'A requested Project Asset promotion has not completed successfully')
   }
   // UI 设计工作台：major/new 的 Work 必须有已接受的设计基线；没有 impact 记录的 Work 不受影响。
+  // 取最新一条 impact：updatedAt 倒序后取首项（此前 sort 倒序再 .at(-1) 实际取到最旧记录）。
+  // updatedAt 相同时按版本号、再按 artifactId 兜底，保证门禁结果稳定。
   const uiImpact = (work.artifacts ?? [])
     .map(artifact => ({ artifact, version: artifact.versions[artifact.versions.length - 1] }))
     .filter(item => item.version?.metadata.uiKind === 'impact')
-    .sort((left, right) => right.artifact.updatedAt.localeCompare(left.artifact.updatedAt))
-    .at(-1)
+    .sort((left, right) => right.artifact.updatedAt.localeCompare(left.artifact.updatedAt)
+      || (right.version?.version ?? 0) - (left.version?.version ?? 0)
+      || left.artifact.artifactId.localeCompare(right.artifact.artifactId))[0]
   const uiLevel = uiImpact?.version?.metadata.level
   if ((uiLevel === 'major' || uiLevel === 'new')
     && !(work.artifacts ?? []).some(artifact => artifact.status === 'accepted' && artifact.versions[artifact.versions.length - 1]?.metadata.uiKind === 'prototype')) {
@@ -151,16 +154,21 @@ export class WorkService {
     })
   }
 
-  async create(input: WorkCreateRequest): Promise<WorkCreateResult> {
+  /**
+   * actorId 必须来自 Host 的可信调用身份，不能用请求体里的 createdBy。
+   * createdBy 是业务数据，历史调用方仍在传，但它不再参与授权判定，也不决定审计主体。
+   */
+  async create(input: WorkCreateRequest, actorId = 'user'): Promise<WorkCreateResult> {
     return this.serial(async () => {
       const request = workCreateSchema.parse(input)
+      const actor = actorId.trim() || 'user'
       const data = {
         title: request.title,
         goal: request.goal,
         description: request.description ?? '',
         priority: request.priority ?? 'normal',
         origin: request.origin ?? { kind: 'manual', entry: 'global' },
-        createdBy: request.createdBy ?? 'user',
+        createdBy: actor,
         labels: request.labels ?? [],
         ...(request.dueAt ? { dueAt: request.dueAt } : {}),
         ...(request.owner ? { owner: request.owner } : {}),

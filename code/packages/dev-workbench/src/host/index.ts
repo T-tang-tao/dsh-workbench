@@ -779,7 +779,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   @Remote('createWork')
   async createWork(request:WorkCreateRequest):Promise<WorkCreateResult>{
-    try{await this.ready();return await this.workService!.create(request)}catch(error){throw errorOf(error)}
+    try{await this.ready();return await this.workService!.create(request, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
   @Remote('getWork')
   async getWork(workId:string):Promise<Work|null>{

@@ -138,6 +138,10 @@ export class WorkbenchStore {
   private historyGeneration = 0
   private workspaceGeneration = 0
   private cacheEpoch = 0
+  /** 资产请求代次：同一项目内的旧请求（静默轮询）返回后不得覆盖更新的快照。 */
+  private assetsGeneration = 0
+  /** 每个缓存键最近一次写入的请求代次，用于拒绝晚到的旧快照。 */
+  private readonly cacheStamps = new Map<string, number>()
   private artifactGeneration = 0
   private projectPreviewGeneration = 0
   private projectInitOpener: ((sessionId: string) => void) | undefined
@@ -683,16 +687,23 @@ export class WorkbenchStore {
   async reviseProposal(proposalId: string, draft: Omit<ProposalReviseRequest, 'projectId' | 'proposalId'>): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; const payload: ProposalReviseRequest = { projectId, proposalId, ...draft }; await this.action('revise-proposal', () => this.ledgerOk(value(this.api.reviseProposal(payload))), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); this.notify('方案正文已修订，修订记录已留痕。'); saved = true }); return saved }
   /** 旧台账写操作返回 ok/rowJson 信封：ok:false 必须当失败抛出，否则页面会误报成功。 */
   private async ledgerOk(run: Promise<{ ok: boolean; errorCode?: string; errorMessage?: string }>): Promise<{ ok: boolean; errorCode?: string; errorMessage?: string }> { const result = await run; if (result.ok !== true) throw new Error(`${result.errorCode ?? 'ERROR'}：${result.errorMessage ?? '写操作失败'}`); return result }
-  private invalidateProjectAssets(projectId: string): void { this.cacheEpoch++; for (const key of this.cache.keys()) if (key.includes(`:${projectId}`)) this.cache.delete(key); for (const key of this.inflight.keys()) if (key.includes(`:${projectId}`)) this.inflight.delete(key); this.patch({ overview: undefined, cockpit: undefined }) }
+  private invalidateProjectAssets(projectId: string): void { this.assetsGeneration++; this.cacheEpoch++; for (const key of this.cache.keys()) if (key.includes(`:${projectId}`)) this.cache.delete(key); for (const key of this.inflight.keys()) if (key.includes(`:${projectId}`)) this.inflight.delete(key); this.patch({ overview: undefined, cockpit: undefined }) }
   private acceptImpact(impact: ImpactView): void { this.invalidateProjectAssets(impact.projectId); this.cache.set(`impact:${impact.projectId}`, impact); this.patch({ impact }) }
-  private async cached<T>(key: string, load: () => Promise<T>, force = false): Promise<T> {
+  private async cached<T>(key: string, load: () => Promise<T>, force = false, stamp?: number): Promise<T> {
     if (force) this.cache.delete(key)
     if (this.cache.has(key)) return this.cache.get(key) as T
     // 写后强刷（force）不能复用写前已在途的请求：否则旧快照会在新数据之后落地，页面看起来「保存了但没变」。
     const pending = force ? undefined : this.inflight.get(key)
     if (pending) return pending as Promise<T>
     const epoch = this.cacheEpoch
-    const request = load().then(result => { if (!this.disposed && epoch === this.cacheEpoch) this.cache.set(key, result); return result }).finally(() => { if (this.inflight.get(key) === request) this.inflight.delete(key) })
+    const request = load().then(result => {
+      // stamp 是请求代次：晚到的旧请求（例如写前发起的轮询）不得覆盖缓存里的新快照。
+      if (this.disposed || epoch !== this.cacheEpoch) return result
+      if (stamp !== undefined && stamp < (this.cacheStamps.get(key) ?? 0)) return result
+      this.cache.set(key, result)
+      if (stamp !== undefined) this.cacheStamps.set(key, stamp)
+      return result
+    }).finally(() => { if (this.inflight.get(key) === request) this.inflight.delete(key) })
     this.inflight.set(key, request); return request
   }
   /** 保存连接设置前先确认解释器可执行：返回中文失败原因，空串表示可用。 */
@@ -882,16 +893,20 @@ export class WorkbenchStore {
     // 静默轮询不切 loading，因此必须自己防重入；否则慢请求会每 5 秒叠一层。
     if (quiet && this.quietAssetPoll) return
     if (quiet) this.quietAssetPoll = true
-    const token = this.generation; if (!quiet) this.loading('assets', true)
+    // 项目代次防跨项目覆盖，资产代次防同项目旧请求（例如写后强刷之前的轮询）覆盖新快照。
+    const projectToken = this.generation
+    const token = ++this.assetsGeneration
+    const current = () => token === this.assetsGeneration && projectToken === this.generation && projectId === this.state.filters.projectId
+    if (!quiet) this.loading('assets', true)
     try {
-      const assets = await this.cached(`assets:${projectId}`, () => value(this.api.assets(projectId)), force)
-      if (token === this.generation) {
+      const assets = await this.cached(`assets:${projectId}`, () => value(this.api.assets(projectId)), force, token)
+      if (current()) {
         // 同一 Host 输入指纹表示资产投影未变；只刷新引用会让页面无意义重渲染。
         const unchanged = this.state.assets?.projectId === assets.projectId && !!assets.revision && this.state.assets?.revision === assets.revision
         if (!unchanged) this.patch({ assets })
       }
     }
-    catch (error) { if (token === this.generation) this.fail(error) } finally { if (quiet) this.quietAssetPoll = false; if (token === this.generation && !quiet) this.loading('assets', false) }
+    catch (error) { if (current()) this.fail(error) } finally { if (quiet) this.quietAssetPoll = false; if (current() && !quiet) this.loading('assets', false) }
   }
   async loadDocuments(force = false): Promise<void> {
     const { projectId } = this.state.filters; if (!projectId) return

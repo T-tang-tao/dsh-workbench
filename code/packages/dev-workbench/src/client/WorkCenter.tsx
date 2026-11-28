@@ -3,6 +3,7 @@ import { Archive, ArrowLeft, ArrowRight, Clock3, ListTodo, MoreHorizontal, Plus,
 import type { Work, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
 import { workArchiveBlockers, workDeletable, workDeleteBlockers } from '../shared/work-lifecycle.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
+import { WorkCreateIntent } from './work-create-intent.js'
 import type { AgentServices } from './agent.js'
 import { WorkPlanSection } from './WorkPlanSection.js'
 import { WorkRunSection } from './WorkRunSection.js'
@@ -84,10 +85,6 @@ const originLabels: Record<string, string> = {
 
 interface ProjectLabel { id: string; name?: string }
 
-function idempotencyKey(): string {
-  const random = globalThis.crypto?.randomUUID?.()
-  return `work-center:${random || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
-}
 function searchableText(work: Work): string {
   return [work.title, work.goal, work.description, work.workId, work.owner || '', ...work.labels, ...work.projectLinks.map(link => link.projectId)].join(' ').toLocaleLowerCase()
 }
@@ -151,6 +148,8 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
   const [deleteConfirmed, setDeleteConfirmed] = useState(false)
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState('')
+  const createIntent = useRef<WorkCreateIntent | null>(null)
+  if (!createIntent.current) createIntent.current = new WorkCreateIntent()
   const listRequest = useRef(0)
   const detailRequest = useRef(0)
   const loadedRef = useRef(false)
@@ -227,21 +226,24 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
     if (creating || !createTitle.trim() || !createGoal.trim()) return
     setCreating(true)
     setCreateError('')
+    const payload = {
+      title: createTitle.trim(),
+      goal: createGoal.trim(),
+      ...(createDescription.trim() ? { description: createDescription.trim() } : {}),
+      priority: createPriority,
+    }
+    // 同一份内容的失败重试复用同一幂等键：服务端可能已落库，只是响应丢了。
+    const idempotencyKey = createIntent.current!.keyFor(payload)
     try {
-      const result = await value(api.createWork({
-        idempotencyKey: idempotencyKey(),
-        title: createTitle.trim(),
-        goal: createGoal.trim(),
-        ...(createDescription.trim() ? { description: createDescription.trim() } : {}),
-        priority: createPriority,
-      }))
+      const result = await value(api.createWork({ idempotencyKey, ...payload }))
+      createIntent.current!.clear()
       setCreateOpen(false)
       resetCreate()
       setNotice(result.replayed ? '已恢复此前提交的创建请求。' : '工作任务已创建。')
       setSelectedId(result.work.workId)
       void loadWorks(true)
     } catch (error) {
-      setCreateError(errorText(error))
+      setCreateError(`${errorText(error)}（本次内容直接重试不会重复创建；修改内容会按新任务提交）`)
     } finally {
       setCreating(false)
     }
