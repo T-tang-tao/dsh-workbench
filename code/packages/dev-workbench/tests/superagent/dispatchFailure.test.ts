@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Dispatcher } from '../../src/superagent/host/dispatch.ts'
 import type { DispatchDeps } from '../../src/superagent/host/dispatch.ts'
 import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
-import type { AssignmentRecord, SessionRecord, StageName, StageRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
+import type { AgentRecord, AssignmentRecord, SessionRecord, StageName, StageRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
 import type { Store } from '../../src/superagent/host/store.ts'
 import { endStaleAssignments } from '../../src/superagent/host/recovery.ts'
 
@@ -15,6 +15,7 @@ import { endStaleAssignments } from '../../src/superagent/host/recovery.ts'
 
 const NOW = '2026-12-01T00:00:00.000Z'
 const WORKER = { agentId: 'worker', name: 'Worker', preset: 'worker', enabled: true, assignable: true, tags: [] as string[] }
+const REVIEWER = { agentId: 'agent-requirement-reviewer', name: '需求审核 Agent', preset: 'requirement-reviewer', enabled: true, assignable: true, tags: ['review', 'requirements'] }
 const STAGES: StageName[] = ['analysis', 'requirements', 'design', 'development', 'testing', 'delivery']
 type Boundary = 'putAssignment' | 'updateTicket' | 'putSession' | 'updateAssignment' | 'acquire' | 'deliver'
 
@@ -40,7 +41,12 @@ interface Harness {
   calls: Record<string, number>
 }
 
-function harness(failBoundary?: Boundary, failAtCall = 1): Harness {
+function harness(
+  failBoundary?: Boundary,
+  failAtCall = 1,
+  options: { agents?: AgentRecord[]; deliver?: DispatchDeps['deliver'] } = {},
+): Harness {
+  const agents = options.agents ?? [WORKER]
   const ticket = ticketOf()
   const assignments = new Map<string, AssignmentRecord>()
   const sessions = new Map<string, SessionRecord>()
@@ -52,8 +58,11 @@ function harness(failBoundary?: Boundary, failAtCall = 1): Harness {
   }
 
   const store = {
-    agents: () => [WORKER],
-    agent: (id: string) => id === 'worker' ? WORKER : undefined,
+    agents: () => agents,
+    agent: (id: string) => agents.find(item => item.agentId === id),
+    assignment: (id: string) => assignments.get(id),
+    assignments: (ticketId: string) => [...assignments.values()].filter(item => item.ticketId === ticketId),
+    isolations: () => [],
     policy: () => undefined,
     putAssignment: async (record: AssignmentRecord) => {
       if (shouldFail('putAssignment')) throw new Error('putAssignment failed')
@@ -92,7 +101,7 @@ function harness(failBoundary?: Boundary, failAtCall = 1): Harness {
   const deps: DispatchDeps = {
     store,
     policy: { register: () => undefined, defaultTicketPolicy: () => ({ permissionCeiling: 'workspace-write' }), effectiveCeiling: () => 'workspace-write' } as unknown as PolicyEngine,
-    runtime: { ensureSession: async () => undefined } as never,
+    runtime: { ensureSession: async () => undefined, cancel: async () => undefined } as never,
     isolation: {
       acquire: async ({ sessionId, assignmentId }: { sessionId: string; assignmentId: string }) => {
         if (shouldFail('acquire')) throw new Error('isolation failed')
@@ -106,7 +115,8 @@ function harness(failBoundary?: Boundary, failAtCall = 1): Harness {
     workerPrompt: () => '提示词',
     timeoutMinutes: () => 30,
     writeArtifacts: async () => undefined,
-    deliver: async () => {
+    deliver: async (ticketId, sessionId, text, meta) => {
+      if (options.deliver) return options.deliver(ticketId, sessionId, text, meta)
       if (shouldFail('deliver')) throw new Error('delivery failed')
       return undefined
     },
@@ -237,5 +247,119 @@ describe('宿主重启对未完成派发的收口', () => {
     // 恢复只收口运行中的记录，审计事实（分派与会话）都保留。
     expect(h.assignments.size).toBe(1)
     expect(h.sessions.size).toBe(1)
+  })
+})
+
+describe('派发提交标记与所有权', () => {
+  const UUID_SUFFIX = /^sa-worker-SA-T1-1-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+  function endedAssignmentOf(attempt: number): AssignmentRecord {
+    return {
+      assignmentId: `asg-SA-T1-${attempt}`,
+      ticketId: 'SA-T1',
+      agentId: 'worker',
+      stage: 'analysis',
+      instruction: '执行',
+      expectedOutput: '汇报',
+      status: 'ENDED',
+      sessionIds: [],
+      attempt,
+      createdAt: NOW,
+      endedAt: NOW,
+      endReason: 'FAILED',
+    }
+  }
+
+  it('审核派发接受 REVIEW 状态的 Ticket', async () => {
+    const h = harness(undefined, 1, { agents: [REVIEWER] })
+    h.ticket.status = 'REVIEW'
+    h.ticket.stage = 'requirements'
+    h.ticket.activeStepId = 'step-review'
+    h.ticket.plan = [{
+      id: 'step-review', title: '需求审核', stage: 'requirements', agentId: REVIEWER.agentId,
+      instruction: '审核需求', role: 'review', reviewTarget: 'requirement', status: 'PENDING',
+    }]
+
+    await h.dispatcher.dispatch(h.ticket)
+
+    expect(h.ticket).toMatchObject({ status: 'IN_PROGRESS', activeStepId: 'step-review' })
+    expect(activeAssignments(h)).toMatchObject([{ role: 'review', agentId: REVIEWER.agentId, status: 'RUNNING' }])
+  })
+
+  it('attempt 取 Ticket 与历史 Assignment 的最大值加一', async () => {
+    const h = harness()
+    h.ticket.attempt = 1
+    h.assignments.set('asg-SA-T1-3', endedAssignmentOf(3))
+
+    await h.dispatcher.dispatch(h.ticket)
+
+    expect(activeAssignments(h)).toMatchObject([{ assignmentId: 'asg-SA-T1-4', attempt: 4, status: 'RUNNING' }])
+    expect(h.ticket).toMatchObject({ attempt: 4, status: 'IN_PROGRESS' })
+  })
+
+  it('每次启动使用独立的 UUID Session ID', async () => {
+    const h = harness()
+    await h.dispatcher.dispatch(h.ticket)
+
+    const sessionId = [...h.sessions.keys()][0]!
+    expect(sessionId).toMatch(UUID_SUFFIX)
+  })
+
+  it('最后的 Assignment RUNNING 提交失败时整体收口，不留下运行中的分派', async () => {
+    // updateAssignment 依次用于 Session 关联、隔离信息与最终 RUNNING 提交，让第三次失败。
+    const h = harness('updateAssignment', 3)
+    await expect(h.dispatcher.dispatch(h.ticket)).rejects.toThrow('updateAssignment failed')
+
+    expect(h.ticket).toMatchObject({ status: 'BLOCKED' })
+    expect(activeAssignments(h)).toHaveLength(0)
+    expect([...h.assignments.values()]).toMatchObject([{ status: 'ENDED', endReason: 'FAILED' }])
+    expect([...h.sessions.values()]).toMatchObject([{ status: 'FAILED' }])
+  })
+
+  it('派发所有权转移后，补偿不覆盖新 Assignment 与 Ticket', async () => {
+    let h: Harness
+    h = harness(undefined, 1, {
+      deliver: async ticketId => {
+        const newer: AssignmentRecord = {
+          assignmentId: 'asg-SA-T1-later', ticketId, agentId: 'worker', stage: 'analysis',
+          instruction: '接管执行', expectedOutput: '汇报', status: 'DISPATCHING',
+          sessionIds: [], attempt: 2, createdAt: NOW,
+        }
+        h.assignments.set(newer.assignmentId, newer)
+        await h.store.updateTicket(ticketId, current => ({
+          ...current, status: 'ASSIGNED', activeAssignmentId: newer.assignmentId, attempt: 2,
+        }))
+        throw new Error('old delivery failed after ownership changed')
+      },
+    })
+
+    await expect(h.dispatcher.dispatch(h.ticket)).rejects.toThrow('old delivery failed after ownership changed')
+
+    expect(h.ticket).toMatchObject({ status: 'ASSIGNED', activeAssignmentId: 'asg-SA-T1-later', attempt: 2 })
+    expect(h.assignments.get('asg-SA-T1-1')?.status).toBe('ENDED')
+    expect(h.assignments.get('asg-SA-T1-later')?.status).toBe('DISPATCHING')
+  })
+
+  it('重试准备写入失败时只收口本次 Session，保留原分派审计', async () => {
+    const h = harness('updateTicket', 1)
+    const prior = endedAssignmentOf(1)
+    h.assignments.set(prior.assignmentId, prior)
+    h.sessions.set('sa-old', {
+      sessionId: 'sa-old', assignmentId: prior.assignmentId, ticketId: 'SA-T1', agentId: 'worker',
+      preset: 'worker', status: 'FAILED', startedAt: NOW, endedAt: NOW, metrics: { messages: 0, toolCalls: 0 },
+    })
+    h.ticket.status = 'BLOCKED'
+    h.ticket.attempt = 1
+    h.ticket.activeAssignmentId = prior.assignmentId
+
+    await expect(h.dispatcher.relaunch(h.ticket, prior, 'resume')).rejects.toThrow('updateTicket failed')
+
+    expect(h.assignments.get(prior.assignmentId)).toMatchObject({ status: 'ENDED', endReason: 'FAILED' })
+    const sessions = [...h.sessions.values()]
+    expect(sessions).toHaveLength(2)
+    const fresh = sessions.find(item => item.sessionId !== 'sa-old')!
+    expect(fresh).toMatchObject({ status: 'FAILED' })
+    expect(fresh.sessionId).toMatch(/^sa-worker-SA-T1-2-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+    expect(h.ticket).toMatchObject({ status: 'BLOCKED', activeAssignmentId: prior.assignmentId })
   })
 })
