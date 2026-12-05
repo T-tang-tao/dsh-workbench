@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
@@ -36,12 +39,12 @@ function memoryDomain() {
   return { name: 'dev_workbench_superagent', table, close: async () => undefined }
 }
 
-function ticketOf(ticketId: string): TicketRecord {
+function ticketOf(ticketId: string, projectRoot: string): TicketRecord {
   const stages: StageRecord[] = STAGES.map((name, index) => ({ name, status: index === 0 ? 'READY' : 'PENDING' }))
   return {
     ticketId,
     projectId: 'demo',
-    projectRoot: 'H:/demo',
+    projectRoot,
     title: `任务 ${ticketId}`,
     goal: '验证槽位预留',
     kind: 'requirement',
@@ -65,16 +68,16 @@ function ticketOf(ticketId: string): TicketRecord {
   }
 }
 
-function isolationOf(ticketId: string, assignmentId: string, sessionId: string): IsolationRecord {
+function isolationOf(ticketId: string, assignmentId: string, sessionId: string, projectRoot: string): IsolationRecord {
   return {
     isolationId: `iso-${ticketId}`,
     ticketId,
     assignmentId,
     sessionId,
-    projectRoot: 'H:/demo',
-    executionRoot: `H:/tmp/${ticketId}`,
-    dataRoot: `H:/tmp/${ticketId}/data`,
-    reportRoot: `H:/tmp/${ticketId}/reports`,
+    projectRoot,
+    executionRoot: join(projectRoot, 'tmp', ticketId),
+    dataRoot: join(projectRoot, 'tmp', ticketId, 'data'),
+    reportRoot: join(projectRoot, 'tmp', ticketId, 'reports'),
     env: {},
     intent: 'write',
     mode: 'directory',
@@ -106,46 +109,51 @@ describe('worker slot reservation', () => {
   })
 
   it('does not exceed maxConcurrentWorkers when starts are concurrent', async () => {
-    const store = new Store(memoryDomain() as never)
-    for (const agent of AGENT_SEEDS) await store.putAgent(agent)
-    for (const ticketId of ['SA-C1', 'SA-C2', 'SA-C3']) await store.putTicket(ticketOf(ticketId))
-    const config = { ...DEFAULT_CONFIG, maxConcurrentWorkers: 2 }
-    const project = { id: 'demo', name: 'Demo', projectRoot: 'H:/demo' }
-    const workbench = {
-      available: () => true,
-      projects: async () => [project],
-      project: async () => project,
-      assets: async () => ({}),
-      run: async () => undefined,
-    } as unknown as WorkbenchPort
-    const runtime = {
-      attachExisting: async () => ({ ok: true, reason: '' }),
-      ensureSession: async (options: { sessionId: string }) => ({ id: options.sessionId }),
-      prompt: async () => undefined,
-      cancel: async () => undefined,
-    } as unknown as Runtime
-    const isolation = {
-      acquire: async (request: { ticketId: string; assignmentId: string; sessionId: string }) =>
-        isolationOf(request.ticketId, request.assignmentId, request.sessionId),
-      release: async () => undefined,
-      reconcile: async () => undefined,
+    const root = await mkdtemp(join(tmpdir(), 'sa-slots-'))
+    try {
+      const store = new Store(memoryDomain() as never)
+      for (const agent of AGENT_SEEDS) await store.putAgent(agent)
+      for (const ticketId of ['SA-C1', 'SA-C2', 'SA-C3']) await store.putTicket(ticketOf(ticketId, root))
+      const config = { ...DEFAULT_CONFIG, maxConcurrentWorkers: 2, artifactsSubdir: '.dev-workbench/superagent' }
+      const project = { id: 'demo', name: 'Demo', projectRoot: root }
+      const workbench = {
+        available: () => true,
+        projects: async () => [project],
+        project: async () => project,
+        assets: async () => ({}),
+        run: async () => undefined,
+      } as unknown as WorkbenchPort
+      const runtime = {
+        attachExisting: async () => ({ ok: true, reason: '' }),
+        ensureSession: async (options: { sessionId: string }) => ({ id: options.sessionId }),
+        prompt: async () => undefined,
+        cancel: async () => undefined,
+      } as unknown as Runtime
+      const isolation = {
+        acquire: async (request: { ticketId: string; assignmentId: string; sessionId: string }) =>
+          isolationOf(request.ticketId, request.assignmentId, request.sessionId, root),
+        release: async () => undefined,
+        reconcile: async () => undefined,
+      }
+      const service = new SuperagentService({
+        store,
+        config,
+        runtime,
+        workbench,
+        policy: new PolicyEngine(store, config),
+        isolation: isolation as never,
+      })
+
+      await Promise.all(['SA-C1', 'SA-C2', 'SA-C3'].map(ticketId => service.startTicket(ticketId)))
+
+      const started = ['SA-C1', 'SA-C2', 'SA-C3'].filter(ticketId => ['ASSIGNED', 'IN_PROGRESS'].includes(store.ticket(ticketId)?.status ?? ''))
+      const queued = ['SA-C1', 'SA-C2', 'SA-C3'].filter(ticketId => Boolean(store.ticket(ticketId)?.queuedAt))
+      expect(started).toHaveLength(2)
+      expect(queued).toHaveLength(1)
+      expect(store.tickets().flatMap(ticket => store.assignments(ticket.ticketId))).toHaveLength(2)
+      service.close()
+    } finally {
+      await rm(root, { recursive: true, force: true })
     }
-    const service = new SuperagentService({
-      store,
-      config,
-      runtime,
-      workbench,
-      policy: new PolicyEngine(store, config),
-      isolation: isolation as never,
-    })
-
-    await Promise.all(['SA-C1', 'SA-C2', 'SA-C3'].map(ticketId => service.startTicket(ticketId)))
-
-    const started = ['SA-C1', 'SA-C2', 'SA-C3'].filter(ticketId => ['ASSIGNED', 'IN_PROGRESS'].includes(store.ticket(ticketId)?.status ?? ''))
-    const queued = ['SA-C1', 'SA-C2', 'SA-C3'].filter(ticketId => Boolean(store.ticket(ticketId)?.queuedAt))
-    expect(started).toHaveLength(2)
-    expect(queued).toHaveLength(1)
-    expect(store.tickets().flatMap(ticket => store.assignments(ticket.ticketId))).toHaveLength(2)
-    service.close()
   })
 })
