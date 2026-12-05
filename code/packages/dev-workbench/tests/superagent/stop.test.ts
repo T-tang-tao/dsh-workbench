@@ -239,4 +239,19 @@ describe('StopCoordinator', () => {
     expect(released).toEqual(['I1'])
     expect(store.session('S1')?.stop?.state).toBe('stop-confirmed')
   })
+
+  it('恢复场景要求可判定的停止确认，旧 Runtime 的 cancel resolve 不算确认', async () => {
+    const store = memoryStore()
+    const { value, released } = coordinator(store, {
+      runtime: { cancel: async () => undefined },
+    })
+
+    const result = await value.stop({
+      sessionId: 'S1', assignmentId: 'A1', ticketId: 'T1', reason: '恢复核验', requestedBy: 'recovery', requireConfirmation: true,
+    })
+
+    expect(result.state).toBe('quarantined')
+    expect(released).toEqual([])
+    expect(store.isolation('I1')).toMatchObject({ status: 'leased', stop: { state: 'quarantined' } })
+  })
 })

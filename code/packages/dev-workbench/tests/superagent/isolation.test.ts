@@ -119,4 +119,37 @@ describe('execution isolation', () => {
     await rm(root, { recursive: true, force: true })
     await rm(project, { recursive: true, force: true })
   })
+
+  it('reconcile leaves a legacy lease without stop evidence untouched', async () => {
+    const root = await tempDir()
+    const project = await tempDir()
+    const store = fakeStore()
+    const manager = new ExecutionIsolationManager(store, { root, createWorktree: async () => true })
+    const lease = await manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot: project, intent: 'write' })
+
+    await manager.reconcile(new Set())
+
+    expect(store.isolation(lease.isolationId)?.status).toBe('leased')
+    await manager.release(lease.isolationId, 'test')
+    await rm(root, { recursive: true, force: true })
+    await rm(project, { recursive: true, force: true })
+  })
+
+  it('reconcile releases only after the stop is confirmed', async () => {
+    const root = await tempDir()
+    const project = await tempDir()
+    const store = fakeStore()
+    const manager = new ExecutionIsolationManager(store, { root, createWorktree: async () => true })
+    const lease = await manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot: project, intent: 'write' })
+    await store.updateIsolation(lease.isolationId, current => ({
+      ...current,
+      stop: { state: 'stop-confirmed', requestedAt: '2026-12-06T00:00:00.000Z', confirmedAt: '2026-12-06T00:00:01.000Z', reason: '恢复核验', requestedBy: 'recovery' },
+    }))
+
+    await manager.reconcile(new Set())
+
+    expect(store.isolation(lease.isolationId)?.status).toBe('released')
+    await rm(root, { recursive: true, force: true })
+    await rm(project, { recursive: true, force: true })
+  })
 })

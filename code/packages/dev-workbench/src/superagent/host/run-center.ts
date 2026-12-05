@@ -101,6 +101,14 @@ function diagnostics(ticket: TicketRecord, assignment: AssignmentRecord | undefi
   if (session?.error) result.push(diagnostic('SESSION_ERROR', 'error', session.error))
   if (report?.unresolved.length) result.push(diagnostic('UNRESOLVED', 'warning', `未解决：${report.unresolved.join('；')}`))
   if (resource?.status === 'failed') result.push(diagnostic('RESOURCE_CLEANUP_FAILED', 'error', resource.releaseReason ?? '执行隔离资源清理失败'))
+  if (resource?.stop?.state === 'stop-pending') result.push(diagnostic('STOP_PENDING', 'warning', '执行正在停止，隔离与槽位在确认前保持保留'))
+  if (ticket.quarantine) {
+    result.push(diagnostic('QUARANTINED', 'error', `停止未确认：${ticket.quarantine.reason}；隔离保留，需人工确认停止后重试停止或强制释放`))
+    const observed = ticket.quarantine.lastObservation?.state
+    if (!observed || observed === 'unknown') {
+      result.push(diagnostic('RUNTIME_UNKNOWN', 'error', 'Runtime 未提供可判定的停止状态，旧执行可能仍在运行'))
+    }
+  }
   return result
 }
 

@@ -246,12 +246,13 @@ export class ExecutionIsolationManager {
   }
 
   async reconcile(activeSessionIds: Set<string>): Promise<void> {
+    // 只有“已确认停止”的租约才允许在恢复期释放；缺 stop 的旧租约必须由
+    // verifyStaleExecutions 先向 Runtime 核验，不能因为 Session 不在活动集合就乐观释放。
     for (const item of this.store.isolations().filter(value =>
       value.status === 'leased'
       && !activeSessionIds.has(value.sessionId)
-      && value.stop?.state !== 'stop-pending'
-      && value.stop?.state !== 'quarantined')) {
-      await this.release(item.isolationId, '宿主恢复：Session 已不活动', true).catch(() => undefined)
+      && value.stop?.state === 'stop-confirmed')) {
+      await this.release(item.isolationId, '宿主恢复：停止已确认', false).catch(() => undefined)
     }
   }
 

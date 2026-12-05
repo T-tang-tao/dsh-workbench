@@ -54,4 +54,26 @@ describe('P6-004 Run Center projection', () => {
     expect(queued.runs[0].actions).toMatchObject({ canCancel: true, canResume: false })
     expect(buildRunCenter(project, { tickets: [], assignments: [], sessions: [], isolations: [], reports: [], events: [], now: '2026-11-21T10:01:00.000Z' })).toMatchObject({ runs: [], summary: { total: 0 } })
   })
+
+  it('explains a retained isolation when the stop is unconfirmed', () => {
+    const base = source()
+    const quarantine = {
+      state: 'quarantined' as const,
+      assignmentId: 'A-1',
+      sessionId: 'S-1',
+      isolationId: 'I-1',
+      reason: '宿主恢复：核验旧执行是否停止',
+      since: '2026-11-21T10:00:30.000Z',
+      lastObservation: { state: 'unknown' as const, source: 'session-controller' as const, epoch: 'epoch-old', at: '2026-11-21T10:00:40.000Z' },
+    }
+    const view = buildRunCenter(project, {
+      ...base,
+      tickets: [{ ...base.tickets[0], status: 'BLOCKED', blockedReason: '执行停止未确认', quarantine }],
+      isolations: [{ ...base.isolations[0], stop: { state: 'quarantined', requestedAt: quarantine.since, reason: quarantine.reason, requestedBy: 'recovery', observation: quarantine.lastObservation } }],
+    })
+    const codes = view.runs[0].diagnostics.map(item => item.code)
+    expect(codes).toContain('QUARANTINED')
+    expect(codes).toContain('RUNTIME_UNKNOWN')
+    expect(view.runs[0].resource?.status).toBe('leased')
+  })
 })
