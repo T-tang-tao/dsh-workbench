@@ -11,6 +11,16 @@ import type { Store } from './store.ts'
 
 export type RetryMode = 'new-session' | 'reassign' | 'resume'
 
+/** 重试前的旧执行停止/隔离释放未确认：失败关闭，不创建新 Session。 */
+export class RetryStopUnconfirmedError extends Error {
+  readonly code = 'RETRY_STOP_UNCONFIRMED'
+
+  constructor(message: string) {
+    super(message)
+    this.name = 'RetryStopUnconfirmedError'
+  }
+}
+
 function deadlineFrom(now: string, timeoutMinutes: number): string {
   return new Date(Date.parse(now) + timeoutMinutes * 60_000).toISOString()
 }
@@ -202,6 +212,21 @@ export class Dispatcher {
   }
 
   async relaunch(ticket: TicketRecord, assignment: AssignmentRecord, mode: RetryMode): Promise<void> {
+    // 并发重试与排队重试可能在拿到旧快照后才进入这里：先按当前台账重新校验所有权，
+    // 避免第二次重试停掉第一次刚创建的新 Session。
+    const liveAssignment = this.store.assignment(assignment.assignmentId)
+    if (!liveAssignment) throw new Error('原 Assignment 不存在')
+    if (liveAssignment.status === 'DISPATCHING' || liveAssignment.status === 'RUNNING') {
+      throw new Error('Assignment 已有活动 Session，拒绝重复重试')
+    }
+    const liveTicket = this.store.ticket(ticket.ticketId) ?? ticket
+    if (liveTicket.activeAssignmentId === assignment.assignmentId
+      && (liveTicket.status === 'ASSIGNED' || liveTicket.status === 'IN_PROGRESS')) {
+      throw new Error('Ticket 已在执行，拒绝重复重试')
+    }
+    assignment = liveAssignment
+    ticket = liveTicket
+    await this.stopPreviousExecution(ticket, assignment)
     const step = assignment.stepId ? ticket.plan.find(item => item.id === assignment.stepId) : undefined
     const reviewStep = assignment.role === 'review' || step?.role === 'review'
     let agent = this.store.agent(assignment.agentId)
@@ -243,7 +268,6 @@ export class Dispatcher {
     // 任意一步失败，都要回到 BLOCKED 并留下审计事件，而不是停在「IN_PROGRESS 无可用会话」。
     try {
       await this.store.putSession(session)
-      await this.deps.isolation.releaseForAssignment(assignment.assignmentId, '重试前释放旧执行隔离').catch(() => undefined)
       await this.store.updateAssignment(assignment.assignmentId, current => {
         if (current.status === 'DISPATCHING' || current.status === 'RUNNING') {
           throw new Error('Assignment 已有活动 Session，拒绝重复重试')
@@ -325,6 +349,65 @@ export class Dispatcher {
     } catch (error) {
       await this.failDispatch(ticket, assignment, session, error, '重试启动失败')
       throw error
+    }
+  }
+
+  /**
+   * 重试的失败关闭前置条件：旧执行必须确认停止，旧隔离必须确认释放。
+   * 任一条件不满足都写 Ticket BLOCKED + `RETRY_STOP_UNCONFIRMED`，不创建新 Session。
+   */
+  async stopPreviousExecution(ticket: TicketRecord, assignment: AssignmentRecord): Promise<void> {
+    const sessionId = assignment.currentSessionId ?? assignment.sessionIds.at(-1)
+    const fail = async (detail: string): Promise<never> => {
+      const message = `RETRY_STOP_UNCONFIRMED：${detail}`
+      const at = new Date().toISOString()
+      await this.store.updateTicket(ticket.ticketId, current => {
+        if (current.activeAssignmentId && current.activeAssignmentId !== assignment.assignmentId) return current
+        return {
+          ...current,
+          status: 'BLOCKED',
+          queuedAt: undefined,
+          blockedReason: message.slice(0, 500),
+          revision: current.revision + 1,
+          updatedAt: at,
+        }
+      }).catch(() => undefined)
+      await this.store.appendEvent(ticket.ticketId, 'ticket.retry-blocked', message).catch(() => undefined)
+      throw new RetryStopUnconfirmedError(message)
+    }
+
+    if (sessionId) {
+      if (!this.deps.stops) return fail('Runtime 缺少统一停止协议，无法确认旧执行已停止')
+      let result
+      try {
+        result = await this.deps.stops.stop({
+          sessionId,
+          assignmentId: assignment.assignmentId,
+          ticketId: ticket.ticketId,
+          reason: '重试前确认旧执行停止',
+          requestedBy: 'retry',
+          retry: true,
+          requireConfirmation: true,
+        })
+      } catch (error) {
+        return fail(`旧执行停止请求失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (result.state !== 'confirmed') {
+        return fail(`旧执行停止未确认（${result.outcome.kind}）`)
+      }
+    } else {
+      try {
+        await this.deps.isolation.releaseForAssignment(assignment.assignmentId, '重试前释放无 Session 的旧隔离')
+      } catch (error) {
+        return fail(`旧隔离释放失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+
+    const unresolved = this.store.isolations(ticket.ticketId).filter(item =>
+      (item.assignmentId === assignment.assignmentId || (sessionId !== undefined && item.sessionId === sessionId))
+      && (item.status === 'leased' || item.status === 'failed'))
+    if (unresolved.length > 0) {
+      return fail(`旧隔离未确认释放：${unresolved.map(item => item.isolationId).join('、')}`)
     }
   }
 

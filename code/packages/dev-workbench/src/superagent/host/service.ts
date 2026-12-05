@@ -1171,7 +1171,13 @@ export class SuperagentService {
     }
     if (ticket.activeAssignmentId && this.store.assignment(ticket.activeAssignmentId)?.status === 'RUNNING') throw new Error('Ticket 已有正在执行的 Assignment')
     try {
-      await this.slots.reserve(ticketId, 'start', () => this.dispatcher.dispatch(this.mustTicket(ticketId)))
+      await this.slots.reserve(ticketId, 'start', () => {
+        const latest = this.mustTicket(ticketId)
+        if (latest.activeAssignmentId && this.store.assignment(latest.activeAssignmentId)?.status === 'RUNNING') {
+          throw new Error('Ticket 已有正在执行的 Assignment')
+        }
+        return this.dispatcher.dispatch(latest)
+      })
     } catch (error) {
       if (!this.slots.isCapacityError(error)) throw error
       await this.queueTicketForSlot(ticketId, 'start', 'Worker 槽已满，Ticket 排队等待')
@@ -1321,6 +1327,7 @@ export class SuperagentService {
     if (ticket.attempt >= ticket.maxAttempts) throw new Error(`已达最大重试次数 ${ticket.maxAttempts}，请拆分新 Ticket`)
     const latest = this.store.assignments(ticketId).at(-1)
     if (mode === 'reassign' || !latest) {
+      if (latest) await this.dispatcher.stopPreviousExecution(ticket, latest)
       await this.store.updateTicket(ticketId, current => ({ ...current, status: 'READY', attempt: current.attempt + 1, activeAssignmentId: undefined, blockedReason: undefined, revision: current.revision + 1, updatedAt: new Date().toISOString() }))
       return this.startTicket(ticketId)
     }
