@@ -44,6 +44,8 @@ export interface StopCoordinatorDeps {
   now?: () => string
   timeoutMs?: number
   pollMs?: number
+  /** 每次停止落定后回调；用于停止确认后重新计算槽位并补队列。 */
+  onSettled?: (result: StopResult) => void
 }
 
 function reasonOf(error: unknown): string {
@@ -60,6 +62,8 @@ function reasonOf(error: unknown): string {
  */
 export class StopCoordinator {
   private readonly inFlight = new Map<string, Promise<StopResult>>()
+  /** 已发出停止但尚未落定的 Session；同步登记，槽位计算在持久化前也能看到。 */
+  private readonly pending = new Set<string>()
 
   constructor(private readonly deps: StopCoordinatorDeps) {}
 
@@ -108,10 +112,24 @@ export class StopCoordinator {
     // begin() 在首个 await 前同步调用 Runtime.stop()，因此 cancel 不会拖住调用方。
     const task = this.begin(input, record, repeated)
     this.inFlight.set(input.sessionId, task)
-    void task.finally(() => {
-      if (this.inFlight.get(input.sessionId) === task) this.inFlight.delete(input.sessionId)
-    }).catch(() => undefined)
+    this.pending.add(input.sessionId)
+    void task.then(
+      result => {
+        this.pending.delete(input.sessionId)
+        if (this.inFlight.get(input.sessionId) === task) this.inFlight.delete(input.sessionId)
+        this.deps.onSettled?.(result)
+      },
+      () => {
+        this.pending.delete(input.sessionId)
+        if (this.inFlight.get(input.sessionId) === task) this.inFlight.delete(input.sessionId)
+      },
+    )
     return task
+  }
+
+  /** 正在停止但尚未落定的 Session；槽位计算在 stop-pending 落库前也要暂时保留。 */
+  pendingSessions(): string[] {
+    return [...this.pending]
   }
 
   /**

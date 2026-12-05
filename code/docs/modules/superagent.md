@@ -376,7 +376,7 @@ domain 版本当前保持 1：兼容扩展限于新增表及可选字段；旧�
 ### 6.2 派发
 
 1. 校验：`READY`、依赖已完成、无 active Assignment、项目存在、Policy 快照有效；按能力匹配选 Agent，创建 Assignment `PENDING`。
-2. 全局 Worker 槽（默认 1）：忙则写 `queuedAt`、保持 `READY` 并记 `ticket.queued` 事件；出队按 `queuedAt` 升序，在状态变化后与每 15s 尝试；派发前 `revalidateMandates`，Policy 版本变了就撤销并重走审批。
+2. 全局 Worker 槽（默认 1）：忙则写 `queuedAt`、保持 `READY` 并记 `ticket.queued` 事件；出队按 `queuedAt` 升序，在状态变化后与每 15s 尝试；派发前 `revalidateMandates`，Policy 版本变了就撤销并重走审批。所有派发入口共享同一个全局 `reserve()`，容量检查与 Assignment 落库在临界区内完成；`stop-pending/quarantined` 的 Assignment 继续占位，只有停止确认后才释放；`drainWorkerQueue()` 单飞，避免重复出队。
 3. 准备项目 workspace：缓存 `workspaceId`，否则 `workspaceRegistry.create(projectRoot)`。
 4. 创建 Session `sa-worker-<ticket>-<assignment>-<attempt>`：`sessionController.create({sessionId, workspaceId, agentPreset})`，`resolveAgent` 后 `permissionPresets.set`，注册 Worker 工具、注入阶段提示、`rename`；随后写 `task.md` / `prompt.md`。
 5. 通过 `AgentDelivery` 发送冻结消息：`messageId = MessageId('sa:assignment:' + assignmentId)`，`source = {kind:'dsh-workbench-superagent', form:'assignment', ticketId, assignmentId}`，`sessionPersistence` 去重（重复派发不产生第二条消息）。
