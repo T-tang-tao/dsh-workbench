@@ -312,7 +312,7 @@ Stage: PENDING → READY → RUNNING → REVIEW → PASSED
 - `resume`：仅人工接管后使用。
 - 同一 Ticket 的旧 Session 永久保留，详情页全部可见。
 - `maxAttempts` 默认 3；达到后保持 `BLOCKED`，提示拆分新 Ticket，不自动创建。
-- 槽位已满时，重试把 Ticket 置回 `READY` 并写 `queuedAt` 排队，不丢重试意图；出队后以新 Assignment 执行。排队期间仍可 `pause` / `cancel`。
+- 槽位已满时，重试把 Ticket 置回 `READY` 并写 `queuedAt` 排队，不丢重试意图；出队后以新 Assignment 执行。排队期间仍可 `pause` / `cancel`。重试前必须先经统一停止协议确认旧执行已停止、旧隔离已确认释放；停止超时、无法观察或释放失败时不创建新 Session、不覆盖所有权，Ticket 转 `BLOCKED` 并记录 `RETRY_STOP_UNCONFIRMED`。
 
 ## 5. 数据与持久化
 

@@ -110,6 +110,12 @@ function harness(
       release: async () => undefined,
       releaseForAssignment: async () => undefined,
     } as never,
+    stops: {
+      stop: async () => ({
+        state: 'confirmed',
+        outcome: { kind: 'confirmed', observation: { state: 'stopped', source: 'agents', epoch: 'test', at: NOW } },
+      }),
+    } as never,
     revalidate: async () => undefined,
     instruction: () => '执行',
     workerPrompt: () => '提示词',

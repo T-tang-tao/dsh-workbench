@@ -130,6 +130,13 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
         cancelled.push(sessionId)
         if (cancelFailure) throw cancelFailure
       },
+      stop: async (sessionId: string) => {
+        cancelled.push(sessionId)
+        return {
+          kind: 'confirmed' as const,
+          observation: { state: 'stopped' as const, source: 'agents' as const, epoch: 'test', at: NOW },
+        }
+      },
     } as unknown as Runtime
 
     const project = { id: 'demo', name: 'Demo', projectRoot: root }
