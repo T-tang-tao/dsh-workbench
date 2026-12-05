@@ -15,6 +15,34 @@ export const evalGateSchema = z.enum(['PASS', 'FAIL', 'INCOMPLETE'])
 export const decisionSchema = z.enum(['PASS', 'FAIL', 'NEEDS_REVIEW', 'INCOMPLETE'])
 export const approvalStatusSchema = z.enum(['pending', 'approved', 'rejected', 'expired'])
 
+/** 执行控制面：停止观察与停止状态都是可选字段，旧记录与旧代码可忽略。 */
+export const stopObservationStateSchema = z.enum(['running', 'stopping', 'stopped', 'absent', 'unknown'])
+export const stopObservationSchema = z.object({
+  state: stopObservationStateSchema,
+  source: z.enum(['session-controller', 'agents', 'cancel-ack']),
+  status: z.string().optional(),
+  epoch: z.string(),
+  at: z.string(),
+})
+export const stopStateSchema = z.enum(['stop-pending', 'stop-confirmed', 'quarantined'])
+export const stopRecordSchema = z.object({
+  state: stopStateSchema,
+  requestedAt: z.string(),
+  confirmedAt: z.string().optional(),
+  reason: z.string(),
+  requestedBy: z.enum(['cancel', 'pause', 'timeout', 'dispatch-failure', 'report', 'retry', 'recovery', 'manual']),
+  observation: stopObservationSchema.optional(),
+})
+export const quarantineSummarySchema = z.object({
+  state: z.enum(['stop-pending', 'quarantined']),
+  assignmentId: z.string(),
+  sessionId: z.string(),
+  isolationId: z.string().optional(),
+  reason: z.string(),
+  since: z.string(),
+  lastObservation: stopObservationSchema.optional(),
+})
+
 const acceptanceSchema = z.object({ acId: z.string(), text: z.string(), status: z.enum(['pending', 'met', 'unmet']) })
 export const planRoleSchema = z.enum(['execute', 'review', 'test', 'deliver'])
 export const planStatusSchema = z.enum(['PENDING', 'RUNNING', 'PASSED', 'FAILED', 'SKIPPED', 'CANCELLED'])
@@ -110,6 +138,8 @@ export const ticketSchema = z.object({
   contextMissing: z.array(z.string()).optional(),
   /** 最近一次 GitHub PR；缺失表示还没走 PR 环节。 */
   pullRequest: pullRequestSchema.optional(),
+  /** 停止未确认时面向 Run Center 的汇总；Ticket 主状态仍按原语义写入。 */
+  quarantine: quarantineSummarySchema.optional(),
 })
 
 export type PullRequestRecord = z.infer<typeof pullRequestSchema>
@@ -133,6 +163,8 @@ export const assignmentSchema = z.object({
   endedAt: z.string().optional(),
   endReason: assignmentEndSchema.optional(),
   isolationId: z.string().optional(),
+  /** 逻辑终态之后仍需保留槽位与隔离，直到停止确认。 */
+  stop: stopRecordSchema.optional(),
 })
 
 export const sessionSchema = z.object({
@@ -150,6 +182,9 @@ export const sessionSchema = z.object({
   workspaceRepair: z.object({ at: z.string(), reason: z.string() }).optional(),
   isolationId: z.string().optional(),
   executionRoot: z.string().optional(),
+  /** 派发时的宿主进程标识；用于判断 absent 是否属于当前 Host。 */
+  hostEpoch: z.string().optional(),
+  stop: stopRecordSchema.optional(),
 })
 
 export const isolationIntentSchema = z.enum(['read', 'write', 'test'])
@@ -176,6 +211,8 @@ export const isolationSchema = z.object({
   createdAt: z.string(),
   releasedAt: z.string().optional(),
   releaseReason: z.string().optional(),
+  /** status 保持 leased/released/failed；停止是否可释放由 stop.state 决定。 */
+  stop: stopRecordSchema.optional(),
 })
 
 export const reportSchema = z.object({
@@ -384,6 +421,11 @@ export const notificationSchema = z.object({ notificationId: z.string(), ticketI
 export const idempotencySchema = z.object({ key: z.string(), value: z.string(), createdAt: z.string() })
 
 export type TicketRecord = z.infer<typeof ticketSchema>
+export type StopObservation = z.infer<typeof stopObservationSchema>
+export type StopObservationState = z.infer<typeof stopObservationStateSchema>
+export type StopRecord = z.infer<typeof stopRecordSchema>
+export type StopState = z.infer<typeof stopStateSchema>
+export type QuarantineSummary = z.infer<typeof quarantineSummarySchema>
 export type IsolationRecord = z.infer<typeof isolationSchema>
 export type AssignmentRecord = z.infer<typeof assignmentSchema>
 export type SessionRecord = z.infer<typeof sessionSchema>

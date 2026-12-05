@@ -5,6 +5,7 @@ import { currentStep } from './plan.ts'
 import { rolePrompt } from './prompts.ts'
 import type { Runtime } from './runtime.ts'
 import type { ExecutionIsolationManager } from './isolation.ts'
+import type { StopCoordinator } from './stop.ts'
 import type { AssignmentRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { Store } from './store.ts'
 
@@ -19,6 +20,8 @@ export interface DispatchDeps {
   policy: PolicyEngine
   runtime: Runtime
   isolation: ExecutionIsolationManager
+  /** 统一停止协议；缺失时退回旧的 cancel 补偿（兼容旧 Runtime 与测试替身）。 */
+  stops?: StopCoordinator
   revalidate(ticket: TicketRecord): Promise<void>
   instruction(ticket: TicketRecord): string
   workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode?: string, permission?: string): string
@@ -89,6 +92,7 @@ export class Dispatcher {
       status: 'STARTING',
       startedAt: now,
       metrics: { messages: 0, toolCalls: 0 },
+      hostEpoch: this.runtime.hostEpoch,
     }
     // 准备阶段（Assignment → Ticket → Session → Session 关联）与执行阶段同属一个补偿范围：
     // 任意一次持久化失败都必须收口，不能把 Ticket 留在「有活动 Assignment、没有可用 Session」的中间态。
@@ -233,6 +237,7 @@ export class Dispatcher {
       status: 'STARTING',
       startedAt: now,
       metrics: { messages: 0, toolCalls: 0 },
+      hostEpoch: this.runtime.hostEpoch,
     }
     // 重试的准备阶段同样整体进补偿范围：Session、隔离释放、Assignment 与 Ticket 的写入
     // 任意一步失败，都要回到 BLOCKED 并留下审计事件，而不是停在「IN_PROGRESS 无可用会话」。
@@ -344,7 +349,15 @@ export class Dispatcher {
         ['STARTING', 'RUNNING'].includes(current.status)
           ? { ...current, status: 'FAILED', endedAt: now, error: message }
           : current).catch(() => undefined)
-      await this.runtime.cancel(session.sessionId).catch(() => undefined)
+      const stopping = this.deps.stops?.stop({
+        sessionId: session.sessionId,
+        assignmentId: assignment.assignmentId,
+        ticketId: ticket.ticketId,
+        reason: `${blockedPrefix}：${message}`,
+        requestedBy: 'dispatch-failure',
+      })
+      if (stopping) await stopping
+      else await this.runtime.cancel(session.sessionId).catch(() => undefined)
     }
     if (typeof this.policy.unregister === 'function') this.policy.unregister(session.sessionId)
 

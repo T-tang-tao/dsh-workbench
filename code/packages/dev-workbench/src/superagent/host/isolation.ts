@@ -107,7 +107,13 @@ export class ExecutionIsolationManager {
       && resolve(item.projectRoot).toLowerCase() === projectRoot.toLowerCase()
       && item.intent !== 'read'
       && request.intent !== 'read')
-    if (active) throw new Error(`执行写入冲突：项目已有活动隔离租约 ${active.isolationId}`)
+    if (active) {
+      const state = active.stop?.state
+      if (state === 'stop-pending' || state === 'quarantined') {
+        throw new Error(`执行写入冲突：项目隔离租约 ${active.isolationId} 正在停止（${state}），拒绝新的写入执行`)
+      }
+      throw new Error(`执行写入冲突：项目已有活动隔离租约 ${active.isolationId}`)
+    }
 
     const isolationId = `iso-${ticketId}-${assignmentId}-${sessionId}`
     if (this.store.isolation(isolationId)?.status === 'leased') throw new Error(`隔离租约 ${isolationId} 已存在`)
@@ -208,9 +214,14 @@ export class ExecutionIsolationManager {
     }
   }
 
-  async release(isolationId: string, reason: string, failed = false): Promise<IsolationRecord | undefined> {
+  async release(isolationId: string, reason: string, failed = false, options: { force?: boolean } = {}): Promise<IsolationRecord | undefined> {
     const record = this.store.isolation(isolationId)
     if (!record || record.status !== 'leased') return record
+    // stop-pending/quarantined 表示旧 Agent 可能仍在写；只有停止确认或显式强制释放才允许清理。
+    const stopState = record.stop?.state
+    if (!options.force && (stopState === 'stop-pending' || stopState === 'quarantined')) {
+      throw new Error(`隔离租约 ${isolationId} 尚未确认停止（${stopState}），拒绝释放`)
+    }
     const projectBucket = join(this.root, hashProject(record.projectRoot))
     const leaseRoot = assertPathWithin(join(projectBucket, 'leases'), join(projectBucket, 'leases', isolationId), '隔离租约目录')
     await this.cleanupWorktree(record.projectRoot, record.worktreePath, record.mode)
@@ -235,7 +246,11 @@ export class ExecutionIsolationManager {
   }
 
   async reconcile(activeSessionIds: Set<string>): Promise<void> {
-    for (const item of this.store.isolations().filter(value => value.status === 'leased' && !activeSessionIds.has(value.sessionId))) {
+    for (const item of this.store.isolations().filter(value =>
+      value.status === 'leased'
+      && !activeSessionIds.has(value.sessionId)
+      && value.stop?.state !== 'stop-pending'
+      && value.stop?.state !== 'quarantined')) {
       await this.release(item.isolationId, '宿主恢复：Session 已不活动', true).catch(() => undefined)
     }
   }
