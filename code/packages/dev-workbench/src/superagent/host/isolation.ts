@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { cp, lstat, mkdir, rm, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { IsolationRecord } from './schema.ts'
@@ -90,6 +90,8 @@ export class ExecutionIsolationManager {
   private readonly root: string
   private readonly now: () => string
   private readonly createWorktreeHook?: IsolationManagerOptions['createWorktree']
+  /** 按规范化 projectRoot 分键的进程内互斥；只覆盖租约创建，不覆盖 Agent 执行。 */
+  private readonly projectLocks = new Map<string, Promise<void>>()
 
   constructor(private readonly store: Store, options: IsolationManagerOptions = {}) {
     this.root = resolve(options.root ?? join(tmpdir(), 'dsh-workbench-superagent-isolation'))
@@ -97,7 +99,29 @@ export class ExecutionIsolationManager {
     this.createWorktreeHook = options.createWorktree
   }
 
+  private async withProjectLock<T>(projectRoot: string, action: () => Promise<T>): Promise<T> {
+    const key = resolve(projectRoot).toLowerCase()
+    const previous = this.projectLocks.get(key) ?? Promise.resolve()
+    let unlock: () => void = () => undefined
+    const gate = new Promise<void>(resolveGate => { unlock = resolveGate })
+    const tail = previous.then(() => gate)
+    this.projectLocks.set(key, tail)
+    await previous
+    try {
+      return await action()
+    } finally {
+      unlock()
+      if (this.projectLocks.get(key) === tail) this.projectLocks.delete(key)
+    }
+  }
+
   async acquire(request: IsolationRequest): Promise<IsolationRecord> {
+    // 检查 → 创建租约目录 → 写 lease.json → 落库必须原子，否则两个并发写请求
+    // 会同时通过“无冲突”检查，突破同项目写互斥。
+    return this.withProjectLock(request.projectRoot, () => this.acquireLocked(request))
+  }
+
+  private async acquireLocked(request: IsolationRequest): Promise<IsolationRecord> {
     const ticketId = safeIsolationSegment(request.ticketId, '任务单编号')
     const assignmentId = safeIsolationSegment(request.assignmentId, 'Assignment ID')
     const sessionId = safeIsolationSegment(request.sessionId, 'Session ID')
@@ -253,6 +277,42 @@ export class ExecutionIsolationManager {
       && !activeSessionIds.has(value.sessionId)
       && value.stop?.state === 'stop-confirmed')) {
       await this.release(item.isolationId, '宿主恢复：停止已确认', false).catch(() => undefined)
+    }
+    await this.cleanupOrphanLeases()
+  }
+
+  /**
+   * 清理隔离根下的残留租约目录：
+   * - 无对应记录的目录是“创建后未落库”的孤儿，直接删除；
+   * - 记录已 released/failed 的目录是清理残留，直接删除；
+   * - leased 记录一律保留，交给恢复核验决定是否释放。
+   */
+  private async cleanupOrphanLeases(): Promise<void> {
+    let buckets: string[]
+    try {
+      buckets = (await readdir(this.root, { withFileTypes: true }))
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name)
+    } catch (error) {
+      if ((error as { code?: string }).code === 'ENOENT') return
+      throw error
+    }
+    const records = new Map(this.store.isolations().map(item => [item.isolationId, item]))
+    for (const bucket of buckets) {
+      const leasesRoot = assertPathWithin(this.root, join(this.root, bucket, 'leases'), '隔离租约根目录')
+      let entries
+      try {
+        entries = await readdir(leasesRoot, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue
+        const record = records.get(entry.name)
+        if (record?.status === 'leased') continue
+        const target = assertPathWithin(leasesRoot, join(leasesRoot, entry.name), '隔离租约目录')
+        await rm(target, { recursive: true, force: true }).catch(() => undefined)
+      }
     }
   }
 
