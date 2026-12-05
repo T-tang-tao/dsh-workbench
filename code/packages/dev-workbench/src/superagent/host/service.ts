@@ -39,6 +39,7 @@ import type { WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
 import { buildRunCenter } from './run-center.ts'
 import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProject } from './migration.ts'
 import { ExecutionIsolationManager } from './isolation.ts'
+import { countOccupiedWorkers, WorkerSlotManager, type WorkerEntrypoint } from './slots.ts'
 import type {
   ApprovalRecord, AssignmentRecord, DeliverableRecord, EvalRecord, MandateRecord, ReportRecord, ReviewRecord,
   SessionRecord, TicketRecord,
@@ -170,6 +171,10 @@ export class SuperagentService {
   private readonly dispatcher: Dispatcher
   private readonly isolation: ExecutionIsolationManager
   private readonly stops: StopCoordinator
+  private readonly slots: WorkerSlotManager
+  private draining: Promise<void> | undefined
+  /** 超时收口写失败时，停止落定也不能补队列，避免状态未收口就派发。 */
+  private suppressWorkerDrain = false
   private readonly promptBook: PromptBook
   private readonly github: GhPort
 
@@ -199,6 +204,13 @@ export class SuperagentService {
       isolation: this.isolation,
       timeoutMs: this.config.stopTimeoutMs,
       pollMs: this.config.stopPollMs,
+      onSettled: () => {
+        if (!this.suppressWorkerDrain) void this.drainWorkerQueue().catch(() => undefined)
+      },
+    })
+    this.slots = new WorkerSlotManager({
+      limit: this.config.maxConcurrentWorkers,
+      occupied: () => this.occupiedWorkers(),
     })
     this.dispatcher = new Dispatcher({
       store: this.deps.store,
@@ -1158,17 +1170,13 @@ export class SuperagentService {
       return this.view(this.mustTicket(ticketId))
     }
     if (ticket.activeAssignmentId && this.store.assignment(ticket.activeAssignmentId)?.status === 'RUNNING') throw new Error('Ticket 已有正在执行的 Assignment')
-    if (this.activeWorkers() >= this.config.maxConcurrentWorkers) {
-      await this.store.updateTicket(ticketId, current => ({
-        ...current,
-        queuedAt: current.queuedAt ?? new Date().toISOString(),
-        revision: current.revision + 1,
-        updatedAt: new Date().toISOString(),
-      }))
-      await this.store.appendEvent(ticketId, 'ticket.queued', 'Worker 槽已满，Ticket 排队等待')
+    try {
+      await this.slots.reserve(ticketId, 'start', () => this.dispatcher.dispatch(this.mustTicket(ticketId)))
+    } catch (error) {
+      if (!this.slots.isCapacityError(error)) throw error
+      await this.queueTicketForSlot(ticketId, 'start', 'Worker 槽已满，Ticket 排队等待')
       return this.view(this.mustTicket(ticketId))
     }
-    await this.dispatcher.dispatch(ticket)
     return this.view(this.mustTicket(ticketId))
   }
 
@@ -1255,30 +1263,24 @@ export class SuperagentService {
     const label = expected === 'code' ? '代码' : '需求'
     const trigger = source === 'automatic' ? '自动派发' : source === 'queue' ? '队列补派' : '人工启动'
     const now = new Date().toISOString()
-    if (this.activeWorkers() >= this.config.maxConcurrentWorkers) {
-      await this.store.updateTicket(ticketId, current => ({
-        ...current,
-        queuedAt: current.queuedAt ?? now,
-        reviewDispatchRequestedAt: current.reviewDispatchRequestedAt ?? now,
-        revision: current.revision + 1,
-        updatedAt: now,
-      }))
-      await this.store.appendEvent(ticketId, 'review.dispatch-queued', `${trigger}：Worker 槽已满，${label}独立审核排队等待`)
-      return this.detail(this.mustTicket(ticketId))
-    }
-
-    await this.store.updateTicket(ticketId, current => ({
-      ...current,
-      activeAssignmentId: undefined,
-      activeStepId: step.id,
-      queuedAt: undefined,
-      reviewDispatchRequestedAt: undefined,
-      revision: current.revision + 1,
-      updatedAt: now,
-    }))
     try {
-      await this.dispatcher.dispatch(this.mustTicket(ticketId))
+      await this.slots.reserve(ticketId, 'review', async () => {
+        await this.store.updateTicket(ticketId, current => ({
+          ...current,
+          activeAssignmentId: undefined,
+          activeStepId: step.id,
+          queuedAt: undefined,
+          reviewDispatchRequestedAt: undefined,
+          revision: current.revision + 1,
+          updatedAt: now,
+        }))
+        await this.dispatcher.dispatch(this.mustTicket(ticketId))
+      })
     } catch (error) {
+      if (this.slots.isCapacityError(error)) {
+        await this.queueTicketForSlot(ticketId, 'review', `${trigger}：Worker 槽已满，${label}独立审核排队等待`)
+        return this.detail(this.mustTicket(ticketId))
+      }
       const message = error instanceof Error ? error.message : String(error)
       await this.store.appendEvent(ticketId, 'review.dispatch-failed', `${trigger}${label}独立审核失败：${String(error)}`)
       if (source !== 'manual') {
@@ -1327,19 +1329,13 @@ export class SuperagentService {
       await this.store.appendEvent(ticketId, 'ticket.auto-gated', gate)
       throw new Error(gate)
     }
-    if (this.activeWorkers() >= this.config.maxConcurrentWorkers) {
-      await this.store.updateTicket(ticketId, current => ({
-        ...current,
-        status: 'READY',
-        queuedAt: current.queuedAt ?? new Date().toISOString(),
-        blockedReason: undefined,
-        revision: current.revision + 1,
-        updatedAt: new Date().toISOString(),
-      }))
-      await this.store.appendEvent(ticketId, 'ticket.queued', 'Worker 槽已满，重试排队')
+    try {
+      await this.slots.reserve(ticketId, 'retry', () => this.dispatcher.relaunch(this.mustTicket(ticketId), latest, mode))
+    } catch (error) {
+      if (!this.slots.isCapacityError(error)) throw error
+      await this.queueTicketForSlot(ticketId, 'retry', 'Worker 槽已满，重试排队')
       return this.view(this.mustTicket(ticketId))
     }
-    await this.dispatcher.relaunch(ticket, latest, mode)
     return this.view(this.mustTicket(ticketId))
   }
 
@@ -1706,9 +1702,32 @@ export class SuperagentService {
     })
   }
 
+  /** 所有“槽位已满”路径共用的排队落库与事件。 */
+  private async queueTicketForSlot(ticketId: string, entrypoint: 'start' | 'review' | 'retry', message: string): Promise<void> {
+    const now = new Date().toISOString()
+    await this.store.updateTicket(ticketId, current => ({
+      ...current,
+      ...(entrypoint === 'retry' ? { status: 'READY' as const, blockedReason: undefined } : {}),
+      queuedAt: current.queuedAt ?? now,
+      ...(entrypoint === 'review' ? { reviewDispatchRequestedAt: current.reviewDispatchRequestedAt ?? now } : {}),
+      revision: current.revision + 1,
+      updatedAt: now,
+    }))
+    await this.store.appendEvent(ticketId, entrypoint === 'review' ? 'review.dispatch-queued' : 'ticket.queued', message)
+  }
+
   /** Starts queued tickets, including ones whose autonomy is not auto, in queue order. */
-  private async drainWorkerQueue(): Promise<void> {
-    while (this.activeWorkers() < this.config.maxConcurrentWorkers) {
+  private drainWorkerQueue(): Promise<void> {
+    if (this.draining) return this.draining
+    const task = this.drainWorkerQueueLocked().finally(() => {
+      if (this.draining === task) this.draining = undefined
+    })
+    this.draining = task
+    return task
+  }
+
+  private async drainWorkerQueueLocked(): Promise<void> {
+    while (!this.slots.full()) {
       const next = this.store.tickets()
         .filter(ticket => (ticket.status === 'READY' || ticket.status === 'REVIEW') && Boolean(ticket.queuedAt))
         .sort((left, right) => (left.queuedAt ?? '').localeCompare(right.queuedAt ?? ''))[0]
@@ -1729,6 +1748,10 @@ export class SuperagentService {
           await this.startTicket(next.ticketId)
         }
       } catch (error) {
+        if (this.slots.isCapacityError(error)) {
+          await this.queueTicketForSlot(next.ticketId, reviewRequested ? 'review' : 'start', 'Worker 槽已满，Ticket 继续排队')
+          return
+        }
         const message = error instanceof Error ? error.message : String(error)
         await this.store.appendEvent(next.ticketId, 'ticket.queue-failed', message)
         await this.store.updateTicket(next.ticketId, current => ({
@@ -1741,6 +1764,9 @@ export class SuperagentService {
           updatedAt: new Date().toISOString(),
         })).catch(() => undefined)
       }
+      // 槽位在派发过程中被其他入口占满时，startTicket/dispatchReview 会重新排队；
+      // 停止本轮 drain，等待槽位释放后的下一次触发。
+      if (this.store.ticket(next.ticketId)?.queuedAt) return
     }
   }
 
@@ -2522,6 +2548,7 @@ export class SuperagentService {
     // 任一台账状态没写成功就不补队列：否则 activeWorkers 已因 Assignment ENDED 下降，
     // 而 Ticket 仍是 IN_PROGRESS / plan 仍 RUNNING，会给同项目排队项派发并发 Worker。
     let cleanupFailed = false
+    const stopTasks: Promise<unknown>[] = []
     const recordFailure = async (ticketId: string, type: string, error: unknown): Promise<void> => {
       const message = error instanceof Error ? error.message : String(error)
       await this.store.appendEvent(ticketId, type, message).catch(() => undefined)
@@ -2584,21 +2611,43 @@ export class SuperagentService {
 
         if (assignment.currentSessionId) {
           // 同步发出停止请求；未确认由 StopCoordinator 异步转入 quarantine，不阻塞超时收口。
-          void this.stops.stop({
+          stopTasks.push(this.stops.stop({
             sessionId: assignment.currentSessionId,
             assignmentId: assignment.assignmentId,
             ticketId: ticket.ticketId,
             reason: 'Assignment 超时',
             requestedBy: 'timeout',
-          })
+          }))
         }
       }
     }
+    // 槽位与隔离只有在停止落定后才真正释放；先等待旧执行落定，再补队列。
+    if (cleanupFailed) this.suppressWorkerDrain = true
+    if (stopTasks.length > 0) await Promise.all(stopTasks)
     if (drain && !cleanupFailed) await this.drainWorkerQueue()
+    if (cleanupFailed) this.suppressWorkerDrain = false
   }
   private activeWorkers(): number {
     const tickets = this.store.tickets()
     return countActiveWorkers(tickets, tickets.flatMap(ticket => this.store.assignments(ticket.ticketId)))
+  }
+
+  private occupiedWorkers(): number {
+    const tickets = this.store.tickets()
+    const assignments = tickets.flatMap(ticket => this.store.assignments(ticket.ticketId))
+    let count = countOccupiedWorkers(tickets, assignments)
+    // stop-pending 落库前，StopCoordinator 已在内存登记 pending；这里按 Session 去重补上，
+    // 避免取消/暂停返回后到落库前这段时间被并发 drain 当成空槽。
+    const represented = new Set<string>()
+    for (const assignment of assignments) {
+      if (assignment.stop?.state !== 'stop-pending' && assignment.stop?.state !== 'quarantined') continue
+      for (const sessionId of assignment.sessionIds) represented.add(sessionId)
+      if (assignment.currentSessionId) represented.add(assignment.currentSessionId)
+    }
+    for (const sessionId of this.stops.pendingSessions()) {
+      if (!represented.has(sessionId)) count += 1
+    }
+    return count
   }
 
   private async runsFor(ticket: TicketRecord) {
