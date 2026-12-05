@@ -33,6 +33,7 @@ import { Dispatcher } from './dispatch.ts'
 import { SessionMonitor } from './monitor.ts'
 import { PolicyEngine, type SessionIdentity } from './policy.ts'
 import { Runtime } from './runtime.ts'
+import { StopCoordinator } from './stop.ts'
 import { callerSessionId } from './call-session.ts'
 import type { WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
 import { buildRunCenter } from './run-center.ts'
@@ -51,6 +52,11 @@ const DEFAULT_STAGES: StageName[] = FULL_STAGES
 const ACTIVE_STATUSES: TicketStatus[] = ['ASSIGNED', 'IN_PROGRESS']
 const MAX_EVIDENCE_NOTE = 400
 const REVIEW_TARGET_LABEL: Record<ReviewTargetKind, string> = { requirement: '需求', code: '代码', integration: '汇总' }
+
+/** 稳定错误码供调用方判断；消息保持可读中文。 */
+function codedError(code: string, message: string): Error {
+  return Object.assign(new Error(message), { code })
+}
 /** Assignment 角色 → 中文，与客户端 PLAN_ROLE_LABEL 同义；host 侧不复用客户端词表。 */
 const PLAN_ROLE_LABEL: Record<PlanRole, string> = { execute: '执行', review: '审核', test: '测试', deliver: '交付' }
 
@@ -163,6 +169,7 @@ export class SuperagentService {
   private readonly approvalDesk: ApprovalDesk
   private readonly dispatcher: Dispatcher
   private readonly isolation: ExecutionIsolationManager
+  private readonly stops: StopCoordinator
   private readonly promptBook: PromptBook
   private readonly github: GhPort
 
@@ -185,11 +192,20 @@ export class SuperagentService {
     })
     this.promptBook = new PromptBook(this.deps.store)
     this.isolation = this.deps.isolation ?? new ExecutionIsolationManager(this.deps.store)
+    this.stops = new StopCoordinator({
+      store: this.deps.store,
+      runtime: this.deps.runtime,
+      policy: this.deps.policy,
+      isolation: this.isolation,
+      timeoutMs: this.config.stopTimeoutMs,
+      pollMs: this.config.stopPollMs,
+    })
     this.dispatcher = new Dispatcher({
       store: this.deps.store,
       policy: this.deps.policy,
       runtime: this.deps.runtime,
       isolation: this.isolation,
+      stops: this.stops,
       revalidate: ticket => this.approvalDesk.revalidate(ticket),
       instruction: ticket => this.instruction(ticket),
       timeoutMinutes: ticket => effectiveTimeoutMinutes(this.projectPolicy(ticket.projectId).timeoutMinutes, this.config.defaultTimeoutMinutes),
@@ -1332,13 +1348,21 @@ export class SuperagentService {
     if (!ACTIVE_STATUSES.includes(ticket.status)) throw new Error(`Ticket 当前状态 ${ticket.status}，不能暂停`)
     const assignment = ticket.activeAssignmentId ? this.store.assignment(ticket.activeAssignmentId) : undefined
     if (assignment) {
-      if (assignment.currentSessionId) await this.runtime.cancel(assignment.currentSessionId, true)
       await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED', endReason: 'INTERRUPTED', endedAt: new Date().toISOString() }))
       if (assignment.currentSessionId) await this.store.updateSession(assignment.currentSessionId, current => ({ ...current, status: 'INTERRUPTED', endedAt: new Date().toISOString() })).catch(() => undefined)
-      await this.executionIsolation.releaseForAssignment(assignment.assignmentId, 'Ticket 暂停').catch(() => undefined)
     }
     const updated = await this.store.updateTicket(ticketId, current => ({ ...current, status: 'PAUSED', revision: current.revision + 1, updatedAt: new Date().toISOString() }))
     await this.store.appendEvent(ticketId, 'ticket.paused', reason ? `任务被暂停：${reason}` : '任务被暂停')
+    const sessionId = assignment?.currentSessionId
+    if (sessionId) {
+      void this.stops.stop({
+        sessionId,
+        assignmentId: assignment?.assignmentId,
+        ticketId,
+        reason: reason?.trim() || 'Ticket 暂停',
+        requestedBy: 'pause',
+      })
+    }
     await this.drainWorkerQueue().catch(() => undefined)
     return this.view(updated)
   }
@@ -1364,7 +1388,6 @@ export class SuperagentService {
       if (assignment.currentSessionId) {
         await this.store.updateSession(assignment.currentSessionId, current => ({ ...current, status: 'INTERRUPTED', endedAt: now })).catch(() => undefined)
       }
-      await this.executionIsolation.releaseForAssignment(assignment.assignmentId, 'Ticket 取消').catch(() => undefined)
     }
     const updated = await this.store.updateTicket(ticketId, current => ({
       ...current,
@@ -1386,9 +1409,17 @@ export class SuperagentService {
     }))
     await this.store.appendEvent(ticketId, 'ticket.cancelled', reason ? `任务被取消：${reason}` : '任务被取消')
     // 会话中止与队列补位都不阻塞取消结果：取消的语义是“别再继续了”，
-    // 不需要等当前回合真正退出；它们失败也不回滚已经写入的终态。
+    // 但隔离与停止确认由 StopCoordinator 延后处理，未确认时保持 leased 并进入 quarantine。
     const sessionId = assignment?.currentSessionId
-    if (sessionId) void this.runtime.cancel(sessionId, true).catch(() => undefined)
+    if (sessionId) {
+      void this.stops.stop({
+        sessionId,
+        assignmentId: assignment?.assignmentId,
+        ticketId,
+        reason: reason?.trim() || 'Ticket 取消',
+        requestedBy: 'cancel',
+      })
+    }
     void this.drainWorkerQueue().catch(() => undefined)
     return this.view(updated)
   }
@@ -1413,7 +1444,14 @@ export class SuperagentService {
    */
   private assertLiveAuthority(sessionId: string, ticketId?: string): SessionIdentity {
     const identity = this.policy.identity(sessionId)
-    if (!identity) throw new Error(`会话 ${sessionId} 未被注册，拒绝执行`)
+    if (!identity) {
+      // 授权已撤销但仍保留同一条会话记录：迟到写入必须用稳定错误码拒绝。
+      const session = this.store.session(sessionId)
+      if (session?.sessionId === sessionId && (session.stop || !['STARTING', 'RUNNING'].includes(session.status))) {
+        throw codedError('SESSION_AUTHORITY_REVOKED', `会话 ${sessionId} 的写入授权已撤销，拒绝执行`)
+      }
+      throw new Error(`会话 ${sessionId} 未被注册，拒绝执行`)
+    }
     if (identity.ticketId) {
       // 执行会话（Worker / Reviewer）一定有 Session 与 Assignment 记录：查不到就是记录已被清理，
       // 不能当作“没有限制”放行（fail-closed），否则删掉登记记录即可绕过复核。
@@ -1785,7 +1823,14 @@ export class SuperagentService {
       endReason: succeeded ? 'COMPLETED' : input.state === 'blocked' ? 'INTERRUPTED' : 'FAILED',
       endedAt: now,
     }))
-    await this.executionIsolation.releaseForSession(sessionId, `汇报结束：${input.state}`, input.state !== 'ready').catch(() => undefined)
+    // 汇报先落终态并立即返回；停止确认与隔离释放由 StopCoordinator 异步完成。
+    void this.stops.stop({
+      sessionId,
+      assignmentId: assignment.assignmentId,
+      ticketId: input.ticketId,
+      reason: `汇报结束：${input.state}`,
+      requestedBy: 'report',
+    })
 
     const ticketBefore = this.mustTicket(input.ticketId)
     const head = await headCommit(ticketBefore.projectRoot)
@@ -2506,10 +2551,7 @@ export class SuperagentService {
             await recordFailure(ticket.ticketId, 'ticket.timeout-cleanup-failed', error)
           }
         }
-        await this.executionIsolation.releaseForAssignment(assignment.assignmentId, 'Assignment 超时', true).catch(async error => {
-          cleanupFailed = true
-          await recordFailure(ticket.ticketId, 'ticket.timeout-isolation-cleanup-failed', error)
-        })
+        // 隔离不在超时路径直接释放：先进入 stop-pending，确认停止后由 StopCoordinator 释放。
 
         try {
           await this.store.updateTicket(ticket.ticketId, current => {
@@ -2538,12 +2580,14 @@ export class SuperagentService {
         await this.store.appendEvent(ticket.ticketId, 'assignment.timed-out', `Assignment ${assignment.assignmentId} 超过 ${elapsedMinutes} 分钟执行上限`)
 
         if (assignment.currentSessionId) {
-          try {
-            await this.runtime.cancel(assignment.currentSessionId, true)
-          } catch (error) {
-            // cancel 失败不推翻已经收口的 TIMED_OUT/ENDED/BLOCKED 终态，也不跳过必要 drain，只留审计事件。
-            await recordFailure(ticket.ticketId, 'ticket.timeout-cancel-failed', error)
-          }
+          // 同步发出停止请求；未确认由 StopCoordinator 异步转入 quarantine，不阻塞超时收口。
+          void this.stops.stop({
+            sessionId: assignment.currentSessionId,
+            assignmentId: assignment.assignmentId,
+            ticketId: ticket.ticketId,
+            reason: 'Assignment 超时',
+            requestedBy: 'timeout',
+          })
         }
       }
     }

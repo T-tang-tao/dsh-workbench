@@ -79,4 +79,44 @@ describe('execution isolation', () => {
     await rm(root, { recursive: true, force: true })
     await rm(project, { recursive: true, force: true })
   })
+
+  it('keeps stop-pending/quarantined leases leased until confirmation or force release', async () => {
+    const root = await tempDir()
+    const project = await tempDir()
+    const store = fakeStore()
+    const manager = new ExecutionIsolationManager(store, { root, createWorktree: async () => true })
+    const lease = await manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot: project, intent: 'write' })
+    await store.updateIsolation(lease.isolationId, current => ({
+      ...current,
+      stop: { state: 'stop-pending', requestedAt: '2026-12-06T00:00:00.000Z', reason: '取消', requestedBy: 'cancel' },
+    }))
+
+    await expect(manager.release(lease.isolationId, 'test')).rejects.toThrow('尚未确认停止')
+    await expect(manager.acquire({ ticketId: 'T2', assignmentId: 'A2', sessionId: 'S2', projectRoot: project, intent: 'write' }))
+      .rejects.toThrow('正在停止')
+    expect(store.isolation(lease.isolationId)?.status).toBe('leased')
+
+    await manager.release(lease.isolationId, '人工强制释放', false, { force: true })
+    expect(store.isolation(lease.isolationId)?.status).toBe('released')
+    await rm(root, { recursive: true, force: true })
+    await rm(project, { recursive: true, force: true })
+  })
+
+  it('reconcile does not release a lease whose stop is unconfirmed', async () => {
+    const root = await tempDir()
+    const project = await tempDir()
+    const store = fakeStore()
+    const manager = new ExecutionIsolationManager(store, { root, createWorktree: async () => true })
+    const lease = await manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot: project, intent: 'write' })
+    await store.updateIsolation(lease.isolationId, current => ({
+      ...current,
+      stop: { state: 'quarantined', requestedAt: '2026-12-06T00:00:00.000Z', reason: '停止未确认', requestedBy: 'cancel' },
+    }))
+
+    await manager.reconcile(new Set())
+
+    expect(store.isolation(lease.isolationId)?.status).toBe('leased')
+    await rm(root, { recursive: true, force: true })
+    await rm(project, { recursive: true, force: true })
+  })
 })
