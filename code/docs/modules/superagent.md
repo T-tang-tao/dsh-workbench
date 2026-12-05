@@ -410,7 +410,7 @@ state, summary, evidence[], deliverables[], artifacts[], unresolved[], humanActi
 ### 6.5 失败与恢复
 
 - Worker 失败/无汇报空闲 → `BLOCKED` 并记原因；瞬态错误（408/429/5xx/ECONNRESET）同 Assignment 自动重试最多 3 次、15s 退避。
-- 超时默认 120 分钟：取消 Session、Assignment `TIMEOUT`、Ticket `BLOCKED`。Host 重启：RUNNING Assignment 标 `INTERRUPTED`，Ticket `BLOCKED("执行中断")`，Mandate/Approval 过期，不自动重放；人工确认后可用 `new-session`/`reassign`/`resume` 重试。
+- 超时默认 120 分钟：取消 Session、Assignment `TIMEOUT`、Ticket `BLOCKED`。Host 重启时启动恢复先向 Runtime 核验 `STARTING/RUNNING` Session 与所有 `leased` 租约的真实执行状态，只有可判定停止才释放隔离；旧 `hostEpoch` 的 `absent`、Runtime 不可观测或缺少 Session 记录一律 quarantine 并保留隔离（`sessionsProcessScoped=true` 时才允许跨进程确认），写 `recovery.runtime-unknown`，重复启动不重复告警。随后 RUNNING Assignment 标 `INTERRUPTED`，Ticket `BLOCKED("执行中断")`，Mandate/Approval 过期，不自动重放；人工确认后可用 `new-session`/`reassign`/`resume` 重试。
 - 投递失败不丢消息：落 `messages`/`notifications` 并入队 `deliver` effect，按 2s/5s/15s/30s/60s 退避重试；同一 Ticket 同一会话保序，重试耗尽后计入健康项并在面板显示。
 
 ### 6.6 审批
@@ -642,7 +642,7 @@ Workbench 侧栏有四个业务域，Agent 中心是其中的独立入口（默�
 ### 11.2 当前步骤、上下文与执行详情
 - 阶段轨道展示六阶段及状态；Ticket 状态、步骤状态、Assignment/Session 记录分开呈现，不互相替代。上下文面板显示来源、版本、新鲜度与权限判断；必需上下文缺失、拒绝或权限未知时阻断，过期内容按 Step 策略阻断或请求显式人工确认。
 - Step 审核由 Host 选择固定 Reviewer 并以只读权限执行。审核和代码交付门禁绑定精确资产版本或 HEAD commit；旧版本审核不能为新版本放行。
-- Run Center 汇总 Ticket、Assignment、Session、报告、事件和隔离资源用于诊断；任务终态不自动证明成果已验收或测试有效通过。任务状态、空态、等待原因与下一步动作以真实记录和派生规则显示。
+- Run Center 汇总 Ticket、Assignment、Session、报告、事件和隔离资源用于诊断；任务终态不自动证明成果已验收或测试有效通过。任务状态、空态、等待原因与下一步动作以真实记录和派生规则显示。停止未确认时显示 `QUARANTINED`/`STOP_PENDING`/`RUNTIME_UNKNOWN` 诊断，说明隔离为何保留以及需人工确认停止后重试或强制释放。
 - 看板按容器宽度适配列布局；状态、时间、任务类型、错误和审核文案使用客户端统一标签及 DSH 主题 token。关键操作应有键盘可达性、中文名称、加载中与就地失败反馈。
 
 ### 11.3 协作可视化与核验

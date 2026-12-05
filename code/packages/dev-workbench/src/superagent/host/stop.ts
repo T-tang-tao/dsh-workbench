@@ -16,6 +16,8 @@ export interface StopInput {
   requestedBy: StopRequestedBy
   /** 只允许人工/恢复显式重试已 quarantine 的停止。 */
   retry?: boolean
+  /** Recovery/Retry 场景只接受可判定的停止确认；旧 Runtime 的 cancel resolve 不算确认。 */
+  requireConfirmation?: boolean
 }
 
 export interface StopResult {
@@ -101,8 +103,10 @@ export class StopCoordinator {
       reason: input.reason,
       requestedBy: input.requestedBy,
     }
+    // 重试已 quarantine 的停止时，若结果仍是未确认，不重复追加同一条告警事件。
+    const repeated = current?.state === 'quarantined' && Boolean(input.retry)
     // begin() 在首个 await 前同步调用 Runtime.stop()，因此 cancel 不会拖住调用方。
-    const task = this.begin(input, record)
+    const task = this.begin(input, record, repeated)
     this.inFlight.set(input.sessionId, task)
     void task.finally(() => {
       if (this.inFlight.get(input.sessionId) === task) this.inFlight.delete(input.sessionId)
@@ -110,7 +114,36 @@ export class StopCoordinator {
     return task
   }
 
-  private async begin(input: StopInput, record: StopRecord): Promise<StopResult> {
+  /**
+   * 恢复期没有对应 Session 记录：无法证明该执行从未创建过 Runtime，
+   * 因此不向 Runtime 发停止观察，直接按未知进入 quarantine。
+   */
+  quarantineWithoutSession(input: StopInput, reason: string): Promise<StopResult> {
+    const current = this.currentStop(input.sessionId)
+    if (current?.state === 'stop-confirmed') {
+      return Promise.resolve({
+        state: 'confirmed',
+        outcome: {
+          kind: 'confirmed',
+          observation: current.observation ?? {
+            state: 'stopped',
+            source: 'agents',
+            epoch: 'recorded',
+            at: current.confirmedAt ?? this.now(),
+          },
+        },
+      })
+    }
+    const record: StopRecord = {
+      state: 'quarantined',
+      requestedAt: this.now(),
+      reason: input.reason,
+      requestedBy: input.requestedBy,
+    }
+    return this.quarantine(input, record, { kind: 'unsupported', reason }, current?.state === 'quarantined')
+  }
+
+  private async begin(input: StopInput, record: StopRecord, repeated: boolean): Promise<StopResult> {
     const stopPromise = this.requestStop(input)
     try {
       await this.markPending(input, record)
@@ -131,7 +164,7 @@ export class StopCoordinator {
         return this.failClosed(input, { kind: 'failed', error: reasonOf(error), observation: outcome.observation })
       }
     }
-    return this.quarantine(input, record, outcome)
+    return this.quarantine(input, record, outcome, repeated)
   }
 
   private requestStop(input: StopInput): Promise<StopOutcome> {
@@ -144,6 +177,10 @@ export class StopCoordinator {
         reason: input.reason,
         ...(session?.hostEpoch ? { sessionEpoch: session.hostEpoch } : {}),
       }).catch(error => ({ kind: 'failed', error: reasonOf(error) }))
+    }
+    // 恢复/重试不能把旧 Runtime 的 cancel resolve 当成停止确认。
+    if (input.requireConfirmation) {
+      return Promise.resolve({ kind: 'unsupported', reason: 'Runtime 没有提供停止观察能力，无法确认旧执行已停止' })
     }
     // 旧 Runtime 只有 cancel：保持兼容，取消完成后沿用旧语义。
     if (typeof runtime.cancel !== 'function') {
@@ -235,6 +272,7 @@ export class StopCoordinator {
     input: StopInput,
     record: StopRecord,
     outcome: Exclude<StopOutcome, { kind: 'confirmed' }>,
+    repeated = false,
   ): Promise<StopResult> {
     const at = this.now()
     const observation = outcome.kind === 'unsupported' ? undefined : outcome.observation
@@ -270,7 +308,11 @@ export class StopCoordinator {
       }
       if (ticketId) {
         await this.store.updateTicket(ticketId, current => {
+          const same = current.quarantine?.state === 'quarantined'
+            && current.quarantine.sessionId === input.sessionId
+            && current.quarantine.reason === input.reason
           const blocked = current.status === 'ASSIGNED' || current.status === 'IN_PROGRESS'
+          if (same && (!blocked || current.status === 'BLOCKED')) return current
           return {
             ...current,
             ...(blocked ? { status: 'BLOCKED' as const, blockedReason: `执行停止未确认：${input.reason}` } : {}),
@@ -280,8 +322,10 @@ export class StopCoordinator {
           }
         })
       }
-      await this.event(ticketId, 'execution.quarantined',
-        `停止未确认 ${input.sessionId}：${outcome.kind === 'failed' ? outcome.error : outcome.kind === 'timeout' ? '超时' : outcome.reason}`)
+      if (!repeated) {
+        await this.event(ticketId, 'execution.quarantined',
+          `停止未确认 ${input.sessionId}：${outcome.kind === 'failed' ? outcome.error : outcome.kind === 'timeout' ? '超时' : outcome.reason}`)
+      }
     } catch (error) {
       return this.failClosed(input, { kind: 'failed', error: reasonOf(error), ...(observation ? { observation } : {}) })
     }

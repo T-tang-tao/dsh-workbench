@@ -22,7 +22,7 @@ import { attachNeedsRefresh, contextOf, importedStagesFor, mergeImportedStages, 
 import { buildTaskWorkflow } from './workflow.ts'
 import { EffectQueue } from './effects.ts'
 import { buildWorkControlPrompt, buildWorkerPrompt, formatPriorBlock, ORCHESTRATOR_PROMPT, rolePrompt } from './prompts.ts'
-import { countActiveWorkers, endStaleAssignments } from './recovery.ts'
+import { countActiveWorkers, endStaleAssignments, verifyStaleExecutions } from './recovery.ts'
 import {
   activeReviewTarget, applyReviewPolicy, currentStep, nextPendingStep, normalizePlan, reviewDispatchGate, reviewFindingsBrief, reviewOutcome, reviewRetries, repeatedFindings, REVIEW_INSTRUCTION, stageSteps,
 } from './plan.ts'
@@ -2486,6 +2486,9 @@ export class SuperagentService {
     const nowIso = now.toISOString()
     // Timeout is terminal and must win over generic restart recovery.
     await this.expireAssignments(now, false)
+    // 不能把 Session 的 STARTING/RUNNING/INTERRUPTED 台账当成 Agent 已停止：
+    // 先向 Runtime 核验旧执行，未知一律 quarantine，之后才允许收口 Assignment。
+    await verifyStaleExecutions(this.store, this.stops)
     // Slots are held by assignments, not tickets: reconcile them before touching
     // ticket status, otherwise a ticket that is already BLOCKED keeps its worker.
     const interruptedAssignments = await endStaleAssignments(this.store, nowIso)
