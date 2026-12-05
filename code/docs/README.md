@@ -17,7 +17,7 @@ audience: 维护者与 AI coding agents
 |---|---|---|
 | 仓库根目录 | [项目入口](../../README.md)、[仓库规则](../../AGENTS.md) | 详细规格、实施流水、项目资产 |
 | `code/` | 插件源码、构建、测试、[工程说明](../README.md)、[工程规则](../AGENTS.md) | 需求正文、产品文档、项目测试证据 |
-| `code/docs/` | 文档地图、业务规格、工程架构、实施索引、历史归档、架构图 | 项目需求、产品文档、测试报告 |
+| `code/docs/` | 文档地图、业务规格、进行中设计、工程架构、实施索引、历史归档、架构图 | 项目需求、产品文档、测试报告 |
 | `workspace/` | 当前仓库的 dogfood 资产：需求、方案、用例、环境、报告 | 插件源码、构建产物、缓存、运行日志 |
 | `code/packages/dev-workbench/templates/` | 新项目初始化时复制或渲染的模板源文件 | 当前项目的真实需求与产品文档 |
 
@@ -29,6 +29,7 @@ audience: 维护者与 AI coding agents
 |---|---|---|
 | Workbench 业务规则、状态机、校验与页面行为 | [Workbench 规格](modules/workbench.md) 与 [导航、待我决定与项目档案页规格](modules/workbench-cockpit.md) | 改行为先改规格，再改代码；其他文档只引用 |
 | SuperAgent 任务编排、Ticket 状态、Worker、评估与治理 | [SuperAgent 规格](modules/superagent.md) | 单插件内业务模块行为以本规格为准 |
+| SuperAgent 执行安全设计（未实施） | [安全停止与原子预留设计](design/superagent-execution-safety.md) | 设计态；实现后把有效规则并入 `modules/superagent.md` 与数据模型文档，再归档本文件 |
 | Work 工作域产品行为、字段与存储契约 | [Work 规格](modules/work.md) 与 [Work 数据模型](work-data-model.md) | 现行 Work 生命周期与聚合结构；Ticket、Task 和 Python Run 仍归各自领域 |
 | UI 设计工作台的对象、原型存储、预览降级与 Work 基线 | [UI 设计工作台规格](modules/ui-design-studio.md) | 设计流程、Artifact 子类型与预览能力边界；需求与 AC 引用 workspace 需求台账 |
 | 协作可视化 REQ-003~007 的客户端投影契约 | [协作可视化工程规格](modules/collab-visualization.md) | 只写投影函数/组件/数据源；行为与 AC 引用需求正文 |
