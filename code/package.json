@@ -12,6 +12,7 @@
     "dev:sync": "node tools/sync-test-profile.mjs",
     "dev:sync:fast": "node tools/sync-test-profile.mjs --skip-verify",
     "dev:package": "node tools/package-dev-to-test.mjs",
+    "smoke:install": "node tools/install-smoke.mjs",
     "dev:package:fast": "node tools/package-dev-to-test.mjs --skip-verify",
     "hooks:install": "node tools/install-dev-sync-hooks.mjs",
     "verify": "pnpm typecheck && pnpm test && pnpm build && node tools/check-client.mjs && node tools/check-theme-tokens.mjs && node tools/check-docs.mjs && node tools/check-content.mjs && pnpm lint:content",

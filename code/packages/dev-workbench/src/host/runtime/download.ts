@@ -70,21 +70,22 @@ export async function downloadFile(url: string, destination: string, options: Do
 
 async function withRetry<T>(url: string, options: DownloadOptions, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
   enableEnvironmentProxy()
-  const retries = options.retries ?? 3
+  const retries = options.retries ?? 4
   let lastError: unknown
   for (let attempt = 1; attempt <= retries; attempt++) {
     if (options.signal?.aborted) throw new RuntimeInstallError('RUNTIME_CANCELLED', 'Runtime 下载已取消', { url })
     const controller = new AbortController()
     const relay = (): void => controller.abort(options.signal?.reason)
     options.signal?.addEventListener('abort', relay, { once: true })
-    const timer = setTimeout(() => controller.abort(new Error('download timeout')), options.timeoutMs ?? 10 * 60_000)
+    // 单次尝试限时 2 分钟：慢网会失败后重试，而不是一次连接挂满整个安装窗口。
+    const timer = setTimeout(() => controller.abort(new Error('download timeout')), options.timeoutMs ?? 120_000)
     timer.unref()
     try {
       return await run(controller.signal)
     } catch (error) {
       lastError = error
       if (options.signal?.aborted) throw new RuntimeInstallError('RUNTIME_CANCELLED', 'Runtime 下载已取消', { url })
-      if (attempt < retries) await new Promise(resolve => setTimeout(resolve, attempt * 1000))
+      if (attempt < retries) await new Promise(resolve => setTimeout(resolve, Math.min(10_000, attempt * 2000)))
     } finally {
       clearTimeout(timer)
       options.signal?.removeEventListener('abort', relay)

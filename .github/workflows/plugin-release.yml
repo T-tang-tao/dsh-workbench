@@ -99,9 +99,49 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  install-smoke:
+    name: Install smoke (${{ matrix.os }})
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+          package_json_file: code/package.json
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: code/pnpm-lock.yaml
+
+      - name: Download packaged plugin
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dsh-dev-workbench-*
+          path: install-artifact
+          merge-multiple: true
+
+      - name: Locate package
+        id: package
+        shell: bash
+        run: echo "tgz=$(find install-artifact -type f -name '*.tgz' -print -quit)" >> "$GITHUB_OUTPUT"
+
+      - name: Run clean-environment install smoke
+        run: node tools/install-smoke.mjs --tgz "${{ steps.package.outputs.tgz }}"
+
   release:
     name: Publish GitHub Release
-    needs: verify
+    needs: [verify, install-smoke]
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
