@@ -81,9 +81,10 @@ export class RuntimeManager {
     return this.current.executable
   }
 
-  /** 并发调用共享同一个安装 Promise；单个请求取消不会中断其它页面共享的安装。 */
+  /** 并发调用共享同一个安装 Promise；失败后只接受显式 retry，避免请求风暴反复下载。 */
   ensureReady(signal?: AbortSignal): Promise<RuntimeStatus> {
     if (this.current.state === 'ready' && this.current.executable) return Promise.resolve(this.status())
+    if (this.current.state === 'failed') return Promise.reject(new RuntimeNotReadyError(this.status()))
     if (!this.installation) {
       this.controller = new AbortController()
       this.installation = this.install(false).finally(() => { this.installation = undefined })
@@ -207,7 +208,7 @@ export class RuntimeManager {
       }
       await writeRuntimeState(this.stateFile, failed).catch(() => undefined)
       this.current = failed
-      throw error instanceof RuntimeInstallError ? error : new RuntimeInstallError(code, message)
+      throw new RuntimeNotReadyError(this.status())
     }
   }
 

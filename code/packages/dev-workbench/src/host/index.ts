@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, appendFileSync } from 'node:fs'
+import { existsSync, mkdirSync, appendFileSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
@@ -19,6 +19,9 @@ import type { RequirementVersionGetRequest, RequirementVersionGetResult, Require
 import type { GenerateUiHandoffRequest, ListUiDesignDraftsRequest, ReadUiDesignFileRequest, ReadUiDesignFileResult, RecordUiImpactRequest, RecordUiQaRequest, CreateUiVisualEditRequest, RegisterUiDesignVersionRequest, UiDesignAssetSummary, UiDesignCapabilities, UiDesignDraft, UiDesignVersionSummary, UiDesignVersionView, UiHandoffResult, UiImpactArtifactView, UiQaReportView, UiRegisterResult, UiVisualEditView } from '../shared/ui-design.ts'
 import { UiDesignService } from '../ui-design/service.ts'
 import { command, collectArgs, runCommand } from './command.ts'
+import { RuntimeManager } from './runtime/manager.ts'
+import { RuntimeNotReadyError } from './runtime/errors.ts'
+import type { RuntimeStatus } from '../shared/runtime.ts'
 import type { RuntimeConfig } from './command.ts'
 import { blockedMessage, completeOverride, overrideValid } from './environment-gate.ts'
 import { FeedbackWorkflows, feedbackWorkflowDomain, updateStage } from './feedback-workflow.ts'
@@ -68,13 +71,23 @@ export function defaultWorkspaceRoot(): string {
 }
 
 export interface Config extends SuperagentConfig { workspaceRoot:Volatile<string>; pythonExecutable:Volatile<string>; toolsOnly:boolean }
-export const Config=schema.object({workspaceRoot:schema.string().default(defaultWorkspaceRoot()).description('Asset workspace root containing DEV_WORKSPACE.yaml; defaults to <user home>/.dsh/dsh-workbench/project').volatile(),pythonExecutable:schema.string().default('python').description('Python executable (absolute path or PATH name)').volatile(),toolsOnly:schema.boolean().default(false).description('预设作用域专用：只注册 dsh_dev_* 工具，不重复注册 host 服务'),artifactsSubdir:schema.string().default(SA_DEFAULT_CONFIG.artifactsSubdir).description('Ticket 产物目录，相对项目根目录'),maxConcurrentWorkers:schema.number().default(SA_DEFAULT_CONFIG.maxConcurrentWorkers).description('同时执行的 Worker 数量，首期固定为 1'),defaultTimeoutMinutes:schema.number().default(SA_DEFAULT_CONFIG.defaultTimeoutMinutes).description('执行超时时间（分钟）'),maxAttempts:schema.number().default(SA_DEFAULT_CONFIG.maxAttempts).description('同一 Ticket 的最大执行次数'),permissionCeiling:schema.string().default(SA_DEFAULT_CONFIG.permissionCeiling).description('宿主允许的最高权限预设'),allowDangerFullAccess:schema.boolean().default(SA_DEFAULT_CONFIG.allowDangerFullAccess).description('是否允许 danger-full-access（仍需人工逐次批准）'),promptMaxBytes:schema.number().default(SA_DEFAULT_CONFIG.promptMaxBytes).description('派发提示词上限')})
+export const Config=schema.object({workspaceRoot:schema.string().default(defaultWorkspaceRoot()).description('Asset workspace root containing DEV_WORKSPACE.yaml; defaults to <user home>/.dsh/dsh-workbench/project').volatile(),pythonExecutable:schema.string().default('').description('高级覆盖：留空使用 Workbench 自动准备并隔离的 Python Runtime；仅诊断或特殊环境填写绝对路径/PATH 名称').volatile(),toolsOnly:schema.boolean().default(false).description('预设作用域专用：只注册 dsh_dev_* 工具，不重复注册 host 服务'),artifactsSubdir:schema.string().default(SA_DEFAULT_CONFIG.artifactsSubdir).description('Ticket 产物目录，相对项目根目录'),maxConcurrentWorkers:schema.number().default(SA_DEFAULT_CONFIG.maxConcurrentWorkers).description('同时执行的 Worker 数量，首期固定为 1'),defaultTimeoutMinutes:schema.number().default(SA_DEFAULT_CONFIG.defaultTimeoutMinutes).description('执行超时时间（分钟）'),maxAttempts:schema.number().default(SA_DEFAULT_CONFIG.maxAttempts).description('同一 Ticket 的最大执行次数'),permissionCeiling:schema.string().default(SA_DEFAULT_CONFIG.permissionCeiling).description('宿主允许的最高权限预设'),allowDangerFullAccess:schema.boolean().default(SA_DEFAULT_CONFIG.allowDangerFullAccess).description('是否允许 danger-full-access（仍需人工逐次批准）'),promptMaxBytes:schema.number().default(SA_DEFAULT_CONFIG.promptMaxBytes).description('派发提示词上限')})
 export { Superagent } from '../superagent/host/index.ts'
 const packageRoot=dirname(createRequire(import.meta.url).resolve('dsh-dev-workbench/package.json'))
+const packageVersion=(():string=>{try{return (JSON.parse(readFileSync(join(packageRoot,'package.json'),'utf8')) as {version?:string}).version||'0.0.0'}catch{return '0.0.0'}})()
+type RuntimeRemoteCode='dev-workbench/runtime'|'dev-workbench/runtime-not-ready'|'dev-workbench/runtime-installing'|'dev-workbench/runtime-failed'
 const commandSchema=z.object({executable:z.string(),argv:z.array(z.string()),cwd:z.string(),display:z.string()})
 const taskSchema=z.object({taskId:z.string(),runId:z.string(),projectId:z.string(),env:z.string(),suite:z.string(),status:z.string(),createdAt:z.string(),startedAt:z.string().optional(),finishedAt:z.string(),outputDir:z.string(),workRunId:z.string().optional(),workspaceRoot:z.string(),archiveComplete:z.boolean(),effectivePass:z.boolean(),message:z.string(),exitCode:z.number().nullable(),command:commandSchema,config:z.object({workspaceRoot:z.string(),pythonExecutable:z.string(),runtimeRoot:z.string()}),logPath:z.string(),cancelRequested:z.boolean()})
 const tasksDomain=defineDomain({name:'dev_workbench',version:1,tables:{tasks:domainTable(taskSchema)}})
-function errorOf(error:unknown):RemoteError<'dev-workbench/runtime'> {const message=error instanceof Error?error.message:String(error);return new RemoteError('dev-workbench/runtime',message,{message},{cause:error})}
+function errorOf(error:unknown):RemoteError<RuntimeRemoteCode> {
+  if(error instanceof RuntimeNotReadyError){
+    const runtime=error.status
+    if(runtime.state==='failed')return new RemoteError('dev-workbench/runtime-failed',error.message,{code:'RUNTIME_INSTALL_FAILED',message:error.message,runtime},{cause:error})
+    if(runtime.state==='installing'||runtime.state==='checking')return new RemoteError('dev-workbench/runtime-installing',error.message,{code:runtime.state==='installing'?'RUNTIME_INSTALLING':'RUNTIME_NOT_READY',message:error.message,runtime},{cause:error})
+    return new RemoteError('dev-workbench/runtime-not-ready',error.message,{code:'RUNTIME_NOT_READY',message:error.message,runtime},{cause:error})
+  }
+  const message=error instanceof Error?error.message:String(error);return new RemoteError('dev-workbench/runtime',message,{message},{cause:error})
+}
 const messageOf=(error:unknown):string=>error instanceof Error?error.message:String(error)
 type QueryCleanupResult={ok:true}|{ok:false;error:unknown}
 /** 写工具的 CLI 以 exit 0 返回 `{"ok":false,"error":{...}}`：映射成结构化结果，失败不抛异常，error.code/message/detail 原样带出。 */
@@ -110,6 +123,8 @@ export class TestWorkbench extends TypertRemoteService {
   static inject=['subprocess','storageDomain','tools']
   private initialization?:Promise<void>
   private manager!:TaskManager
+  /** Workbench 自带的 Python Runtime；与 TaskManager 解耦，生命周期跟随 Host。 */
+  private readonly pythonRuntime:RuntimeManager
   private domain?:Domain<typeof tasksDomain>
   private workflowDomain?:Domain<typeof feedbackWorkflowDomain>
   private workflows!:FeedbackWorkflows
@@ -145,6 +160,13 @@ export class TestWorkbench extends TypertRemoteService {
   private uploadOrigins?:Map<string,{config:RuntimeConfig;projectId:string}>
   constructor(ctx:Context,private readonly config:Config) {
     super(ctx,'testWorkbench',{namespace:'testWorkbench'})
+    this.pythonRuntime=new RuntimeManager({
+      root:process.env.DSH_WORKBENCH_RUNTIME_ROOT?.trim()||join(homedir(),'.dsh','dsh-workbench','runtime'),
+      runtimeRoot:join(packageRoot,'runtime'),
+      version:packageVersion,
+    })
+    // Runtime 准备与 Host 初始化并行：不阻塞工作区、项目与文档等已有数据的加载。
+    void this.pythonRuntime.ensureReady().catch(()=>{})
     // TestWorkbench 先注册：把自身只读查询适配成内部端口，供后续 SuperAgent 通过 registry.require 获取。
     const signal = (): AbortSignal => new AbortController().signal
     const rawWorkbench: RawWorkbench = {
@@ -175,6 +197,25 @@ export class TestWorkbench extends TypertRemoteService {
   private snapshot():RuntimeConfig{
     const workspaceRoot=this.config.workspaceRoot.get()
     return {workspaceRoot:workspaceRoot.trim()?resolve(workspaceRoot):workspaceRoot,pythonExecutable:this.config.pythonExecutable.get(),runtimeRoot:join(packageRoot,'runtime')}
+  }
+  /** 运行 Python 前唯一入口：显式覆盖优先，否则等待托管 Runtime 就绪并返回隔离解释器。 */
+  private async pythonExecutable(signal?:AbortSignal):Promise<string>{
+    const override=this.config.pythonExecutable.get().trim()
+    if(override)return this.ctx.subprocess.resolveExecutable(override,undefined,signal)
+    const status=await this.pythonRuntime.ensureReady(signal)
+    if(!status.executable)throw new RuntimeNotReadyError(status)
+    return status.executable
+  }
+  private async resolvePython(command:string):Promise<string>{
+    return command.trim()?this.ctx.subprocess.resolveExecutable(command):this.pythonExecutable()
+  }
+  private async runtimeStatus():Promise<RuntimeStatus>{
+    const override=this.config.pythonExecutable.get().trim()
+    if(!override)return this.pythonRuntime.status()
+    const base:RuntimeStatus={state:'ready',phase:'idle',version:packageVersion,platform:process.platform,arch:process.arch,retryable:false,diagnostics:[],managed:false,executable:override,lastCheckedAt:new Date().toISOString()}
+    try{return {...base,executable:await this.ctx.subprocess.resolveExecutable(override)}}catch(error){
+      return {...base,state:'failed',executable:undefined,error:error instanceof Error?error.message:String(error),errorCode:'RUNTIME_OVERRIDE_INVALID',retryable:false}
+    }
   }
   private cacheScope(config:RuntimeConfig,projectId:string):string{return JSON.stringify([config.workspaceRoot,projectId])}
   /** Share one filesystem walk while a read burst starts; never memoize a completed walk. */
@@ -310,7 +351,7 @@ export class TestWorkbench extends TypertRemoteService {
     })
     const table=this.domain.table('tasks')
     const store:TaskStore={entries:()=>[...table.entries()].map(([,v])=>v),get:id=>table.get(id),put:task=>table.put(task.taskId,task)}
-    this.manager=new TaskManager(store,spec=>this.ctx.subprocess.spawn(spec),()=>this.snapshot(),executable=>this.ctx.subprocess.resolveExecutable(executable))
+    this.manager=new TaskManager(store,spec=>this.ctx.subprocess.spawn(spec),()=>this.snapshot(),executable=>this.resolvePython(executable))
     await this.manager.ready
     await this.reconcileActiveWorkRuns()
     await this.reconcileWorkArchives()
@@ -425,6 +466,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   private async close():Promise<void> {
     this.closing=true
+    this.pythonRuntime?.close()
     this.gitEnvironment?.dispose()
     if(this.scheduler)clearTimeout(this.scheduler)
     this.cache?.close()
@@ -482,7 +524,9 @@ export class TestWorkbench extends TypertRemoteService {
     const relay=()=>controller.abort(signal.reason);signal.addEventListener('abort',relay,{once:true});if(signal.aborted)relay()
     let handle
     try {
-      config.pythonExecutable=await this.ctx.subprocess.resolveExecutable(config.pythonExecutable,undefined,controller.signal)
+      config.pythonExecutable=config.pythonExecutable.trim()
+        ? await this.ctx.subprocess.resolveExecutable(config.pythonExecutable,undefined,controller.signal)
+        : await this.pythonExecutable(controller.signal)
       const spec=command(config,action,args)
       handle=this.ctx.subprocess.spawn({argv:[spec.executable,...spec.argv],cwd:spec.cwd,stdio:{stdin:input?{data:JSON.stringify(input)}:'ignore',stdout:{maxBytes:4*1024*1024},stderr:{maxBytes:128*1024}},graceMs:1500,signal:controller.signal,env:{PYTHONUTF8:'1',PYTHONUNBUFFERED:'1',TSTWB_STATE_DIR:this.stateRoot(config.workspaceRoot)}})
       const outcome=await handle.done;handle.terminate();if(!await handle.waitForExit())throw new Error('Query process cleanup incomplete')
@@ -1715,6 +1759,19 @@ export class TestWorkbench extends TypertRemoteService {
     try{await this.ready();return await this.workService!.listLegacyPlans(workId, callerSessionId() ?? 'user')}catch(error){throw errorOf(error)}
   }
 
+  /** Runtime 状态不依赖 Python 进程，安装过程中也可以查询。 */
+  @Remote('runtimeStatus')
+  async runtimeStatusRemote():Promise<RuntimeStatus>{
+    assertAgentRemoteCall('runtimeStatus',this.ctx)
+    return this.runtimeStatus()
+  }
+  /** 失败后由用户显式触发；不会因页面轮询自动重复下载。 */
+  @Remote('retryRuntime')
+  async retryRuntime():Promise<RuntimeStatus>{
+    assertAgentRemoteCall('retryRuntime',this.ctx)
+    if(this.config.pythonExecutable.get().trim())return this.runtimeStatus()
+    try{return await this.pythonRuntime.retry()}catch{return this.pythonRuntime.status()}
+  }
   /** 用户主动开户：清单缺失时创建空清单；纯读取（workspace）仍按原口径报缺失。 */
   @Remote('initializeWorkspace')
   async initializeWorkspace(signal:AbortSignal):Promise<WorkspaceView>{
@@ -2162,13 +2219,15 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('preview')
   async preview(request:RunRequest):Promise<CommandView>{
     assertAgentRemoteCall('preview',this.ctx)
-    try{const config=this.snapshot();config.pythonExecutable=await this.ctx.subprocess.resolveExecutable(config.pythonExecutable);return runCommand(config,request,`run-${randomUUID()}`)}catch(error){throw errorOf(error)}}
+    try{const config=this.snapshot();config.pythonExecutable=await this.pythonExecutable();return runCommand(config,request,`run-${randomUUID()}`)}catch(error){throw errorOf(error)}}
   private async startTask(request: RunRequest, workRunId?: string, timeoutMs?: number): Promise<TaskView> {
     await this.ready()
     try {
       if(this.closing)throw new Error('Workbench is stopping')
       const config=this.snapshot()
       const task=await this.projectOperation(config,request.projectId,async()=>{
+        // 先完成项目登记校验，再等待 Runtime；未登记项目仍返回「未登记」而不是安装错误。
+        config.pythonExecutable=await this.pythonExecutable()
         const project=await this.query<ProjectView>('project',['--project',request.projectId],new AbortController().signal,config)
         let originalEnv=request.env
         if(request.selection==='rerun-failed') {
