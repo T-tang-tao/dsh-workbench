@@ -1,4 +1,5 @@
 import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { RuntimePhase, RuntimeStatus } from '../../shared/runtime.ts'
 import { RuntimeInstallError, RuntimeNotReadyError } from './errors.ts'
@@ -127,6 +128,7 @@ export class RuntimeManager {
       } catch { /* 诊断日志失败不能阻断安装 */ }
     }
     try {
+      await mkdir(this.root, { recursive: true })
       this.patch({ state: 'checking', phase: 'check', progress: undefined, error: undefined, errorCode: undefined, warning: undefined, retryable: false, diagnostics: [] })
       const stored = await readRuntimeState(this.stateFile)
       const previous = await this.reusable(stored, force, false)

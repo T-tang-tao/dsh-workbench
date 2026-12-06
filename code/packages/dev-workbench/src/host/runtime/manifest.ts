@@ -55,7 +55,7 @@ export function resolveRuntimeAsset(
 ): RuntimeAsset {
   const triple = tripleOf(platform, arch)
   const name = `cpython-${manifest.pythonVersion}+${manifest.releaseTag}-${triple}-install_only_stripped.tar.gz`
-  const url = manifest.url || `https://github.com/astral-sh/python-build-standalone/releases/download/${manifest.releaseTag}/${encodedPath(name)}`
+  const url = manifest.url || process.env.DSH_WORKBENCH_PYTHON_URL || `https://github.com/astral-sh/python-build-standalone/releases/download/${manifest.releaseTag}/${encodedPath(name)}`
   return {
     name,
     url,

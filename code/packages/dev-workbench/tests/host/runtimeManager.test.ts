@@ -59,6 +59,19 @@ describe('RuntimeManager', () => {
     expect(existsSync(join(f.root, 'state.json'))).toBe(true)
   })
 
+  it('creates the runtime root before taking the install lock', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'twb-runtime-nested-'))
+    roots.push(base)
+    const root = join(base, 'deep', 'runtime')
+    const runtimeRoot = join(base, 'runtime')
+    await mkdir(runtimeRoot, { recursive: true })
+    const provisioner = new FakeProvisioner()
+    const manager = new RuntimeManager({ root, runtimeRoot, version: '1.0.0', provisioner })
+    const status = await manager.ensureReady()
+    expect(status.state).toBe('ready')
+    expect(existsSync(root)).toBe(true)
+  })
+
   it('shares one installation across concurrent callers', async () => {
     const f = await fixture()
     f.provisioner.delayMs = 50

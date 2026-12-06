@@ -2,7 +2,7 @@
 title: GitHub Actions CI/CD 发布说明
 type: engineering-guide
 created: 2026-11-22
-updated: 2026-11-22
+updated: 2026-12-06
 status: active
 audience: 维护者
 ---
@@ -16,6 +16,34 @@ audience: 维护者
 每次 push 或 PR 合并到 `dev` 后，工作流会安装锁定版本的 pnpm 依赖，执行 `pnpm verify`，执行 `pnpm pack:plugin` 与 `node tools/check-package.mjs`，生成 `.tgz` 与 SHA256 文件，并上传为 GitHub Actions Artifact，保留 30 天。
 
 Artifact 名称包含插件版本和提交 SHA，可在对应 GitHub Actions 运行记录中下载最新开发包。
+
+### 干净环境安装 smoke
+
+`verify` 之后，`install-smoke` 在 `ubuntu-latest`、`windows-latest`、`macos-latest` 三个平台并行执行 `code/tools/install-smoke.mjs`。脚本使用临时 `HOME` / `DSH_HOME`：
+
+1. 用固定版本 DSH CLI 创建临时 `smoke` Profile，安装 CI 产出的 `.tgz`，确认 `--dump-config` 包含 `dsh-dev-workbench`；
+2. 启动 DSH Web，用启动 token 换取 cookie 并确认首页可访问；
+3. 等待 Workbench 托管 Python Runtime 自动下载、校验、创建 venv 并安装依赖，`state.json` 进入 `ready`；
+4. 重复安装插件并再次启动，确认重装/升级路径可用且 Runtime 仍 ready；
+5. 卸载插件，确认 Profile 仍能启动、`project/` 用户数据保留。
+
+本地默认复用 `tmp/dev-workbench/artifacts/` 下最新 `.tgz`：
+
+```powershell
+cd code
+pnpm pack:plugin
+node tools/install-smoke.mjs --keep
+```
+
+离线或内网验收可用本地 Python 归档，跳过网络下载：
+
+```powershell
+$env:DSH_WORKBENCH_PYTHON_ARCHIVE = "D:\archives\cpython-3.12.7.tar.gz"
+$env:DSH_WORKBENCH_PYTHON_SHA256 = "<sha256>"
+node tools/install-smoke.mjs --tgz <package.tgz>
+```
+
+`--skip-runtime` 只验收安装/卸载与 Web 启动，不用于正式验收。失败时保留 `tmp/install-smoke/<timestamp>/`，含 DSH Web 输出与 Runtime `logs/`。
 
 ## 本地自动同步 test Profile
 
