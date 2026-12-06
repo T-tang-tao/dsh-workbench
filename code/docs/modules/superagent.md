@@ -55,7 +55,7 @@ Workbench client   ──✗──► SuperAgent 业务模块
 - Work 主控的读取与绑定由 `workControlContext` / `bindWorkControl` 与内部 `WorkControlPort` 承担；Work 持久保存 `mainControl`（会话、工作区根、项目锚点、时间与主体），绑定不是 Work 状态变更，也不写 Work 状态历史。
 - 从 Work 主控创建 Ticket 时按调用方会话自动写入 `{kind:'work'}` 链接；有项目关联时 Ticket 项目必须是关联项目之一，无项目 Work 不自动补关联，建单前必须显式选择项目。
 - **并发单位是 Ticket**，不是会话也不是 Agent 层级：同一项目可并列多张 Ticket，各有独立 Assignment / Session / Guard / Mandate；`parentTicketId` 与 `dependsOn` 表达拆分与依赖。用户从主控进入是把目标拆成多张 Ticket 交给各自 Worker，而不是派生下级主控。
-- 全局 Worker 槽由 Host 的 `maxConcurrentWorkers` 配置（默认值 1），`activeWorkers()` 跨所有 Ticket 统计。READY Ticket 在槽位繁忙时记录 `queuedAt` 并排队，按时间顺序出队。项目策略页展示真实 Worker 使用量和队列；当前不提供多 Worker 并行、项目级配额或同项目并发写锁。执行隔离租约按意图限制同一 Project 冲突写入；Git 项目优先用 Worktree，非 Git 项目用隔离目录，测试数据、报告与端口按租约隔离。共享只读会话不写入项目。Windows 下 Git Worktree 的 add/remove 固定带 `-c core.longpaths=true`，避免深项目路径与隔离根拼接后超过 MAX_PATH；Worktree 创建或清理失败时不回退到共享写。
+- 全局 Worker 槽由 Host 的 `maxConcurrentWorkers` 配置（默认值 1），`activeWorkers()` 跨所有 Ticket 统计。READY Ticket 在槽位繁忙时记录 `queuedAt` 并排队，按时间顺序出队。项目策略页展示真实 Worker 使用量和队列；当前不提供多 Worker 并行或项目级配额；同一 Project 的冲突写执行由执行隔离租约互斥约束。Git 项目优先用 Worktree，非 Git 项目用隔离目录，测试数据、报告与端口按租约隔离。共享只读会话不写入项目。Windows 下 Git Worktree 的 add/remove 固定带 `-c core.longpaths=true`，避免深项目路径与隔离根拼接后超过 MAX_PATH；Worktree 创建或清理失败时不回退到共享写。
 
 
 ## 3. 术语与数据对象
