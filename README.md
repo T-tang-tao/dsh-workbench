@@ -48,7 +48,7 @@ DSH Workbench 是一个面向研发团队的 DSH Web 插件。它把项目资料
 | **SuperAgent** | Ticket、Assignment、Session、Report、Eval、Policy 与执行审计 | 不直接接管 Workbench 资产，也不把 Session 结束等同于交付完成 |
 
 <p align="center">
-  <img src="code/docs/images/system-overview.svg" alt="Workbench、Work、SuperAgent、DSH Agent 与项目资产之间的系统关系" width="100%">
+  <img src="code/docs/images/dsh-superagent-architecture-zh.svg" alt="Workbench、Work、SuperAgent、DSH Agent 与项目资产之间的系统关系" width="100%">
 </p>
 
 **关键原则**
