@@ -1,7 +1,7 @@
 ---
 title: SuperAgent 安全停止与原子预留设计
 type: design
-status: draft
+status: superseded
 created: 2026-12-06
 updated: 2026-12-06
 issues: 102,103,104,105,106
@@ -10,7 +10,7 @@ scope: SuperAgent Host 执行安全（停止协议、恢复、隔离预留、Wor
 
 # SuperAgent 安全停止与原子预留设计
 
-> **状态边界**：本文件是设计态，不代表当前已实现能力；实现完成前，现行行为仍以 [SuperAgent 规格](../modules/superagent.md) 为准。实现完成后，把持续有效的行为、字段和错误码并入该规格与数据模型文档，并归档本文件。
+> **状态边界**：本设计覆盖的 #102–#106 已实施。本文保留问题背景、设计约束与决策记录；当前生效的行为、字段和状态契约以 [SuperAgent 规格](../modules/superagent.md) 及其实现为准。若本文与现行规格冲突，以现行规格为准。
 >
 > **覆盖范围**：GitHub issues #102–#106。五条问题共享同一组执行安全不变量，按“统一停止协议 → 恢复核验 → 隔离预留 → 槽位预留 → Retry 失败关闭”的顺序实施。
 
