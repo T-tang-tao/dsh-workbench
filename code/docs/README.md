@@ -29,7 +29,7 @@ audience: 维护者与 AI coding agents
 |---|---|---|
 | Workbench 业务规则、状态机、校验与页面行为 | [Workbench 规格](modules/workbench.md) 与 [导航、待我决定与项目档案页规格](modules/workbench-cockpit.md) | 改行为先改规格，再改代码；其他文档只引用 |
 | SuperAgent 任务编排、Ticket 状态、Worker、评估与治理 | [SuperAgent 规格](modules/superagent.md) | 单插件内业务模块行为以本规格为准 |
-| SuperAgent 执行安全设计（未实施） | [安全停止与原子预留设计](design/superagent-execution-safety.md) | 设计态；实现后把有效规则并入 `modules/superagent.md` 与数据模型文档，再归档本文件 |
+| SuperAgent 执行安全设计（已实施） | [安全停止与原子预留设计](design/superagent-execution-safety.md) | 保留 #102–#106 的问题背景与设计决策；现行停止、恢复、隔离和槽位契约以 [SuperAgent 规格](modules/superagent.md) 为准 |
 | Work 工作域产品行为、字段与存储契约 | [Work 规格](modules/work.md) 与 [Work 数据模型](work-data-model.md) | 现行 Work 生命周期与聚合结构；Ticket、Task 和 Python Run 仍归各自领域 |
 | UI 设计工作台的对象、原型存储、预览降级与 Work 基线 | [UI 设计工作台规格](modules/ui-design-studio.md) | 设计流程、Artifact 子类型与预览能力边界；需求与 AC 引用 workspace 需求台账 |
 | 协作可视化 REQ-003~007 的客户端投影契约 | [协作可视化工程规格](modules/collab-visualization.md) | 只写投影函数/组件/数据源；行为与 AC 引用需求正文 |
@@ -51,7 +51,7 @@ audience: 维护者与 AI coding agents
 
 ![Workbench、Work 与 SuperAgent 系统总览](images/dsh-superagent-architecture-zh.svg)
 
-图示展示 Workbench、Work 与 SuperAgent 的领域边界及主要依赖；具体业务行为以各模块规格为准。代码依赖图见[工程架构](architecture.md)，构建流水线见[工程说明](../README.md)。
+图示展示 Workbench、Work 与 SuperAgent 的领域边界及主要依赖；具体业务行为以各模块规格为准。代码依赖图见[工程架构](architecture.md)，构建流水线见[工程说明](../README.md)。SuperAgent 安全停止与原子预留的历史设计记录见[设计文档](design/superagent-execution-safety.md)，现行行为以模块规格为准。
 
 ## 归档与实施记录
 
