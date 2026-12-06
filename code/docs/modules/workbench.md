@@ -770,6 +770,10 @@ TestWorkbench 对 Agent Tools 与类型化 Remote 提供同一组 workspace/proj
 宿主与 Runtime 抛出的已知内部错误（storage domain、git、质量门禁等）在渲染前按统一本地化表改写为中文并保留退出码等关键信息，原文只在控制台与归档证据中保留；同一结论不在同一视图里中英文各渲染一遍。页面级与就近容器（如环境管理抽屉）不得对同一条错误各渲染一份，错误条在切换页面时清除。**用户可操作的路径校验错误必须可执行**：目录预检的包含性拒绝（`... must stay within the configured workspace`）本地化为中文并给出目录与下一步（改选含 `TEST_PROJECT.yaml` 的项目目录，或到「项目配置 → 连接设置」调整项目数据目录），不是把英文内部串换个说法。
 Agent 是跨模块的执行者，不维护第二套业务状态。交接内容包含目标、外部工作区、项目、环境、对象稳定 ID、来源和期望产物。页面预览任务上下文，点击“交给 Agent”后通过 DSH 原生工作区/会话服务创建测试 Preset 会话并提交任务；“已接受任务”与“已完成”分别显示。所有执行仍调用同一个 TestWorkbench 服务，资产写回原工作区后显式刷新快照。
 
+### 托管 Python Runtime（2026-12-06）
+
+插件首次启动时由 Host 在 `~/.dsh/dsh-workbench/runtime/` 自动准备 Python Runtime，不依赖用户预装 Python，也不向系统 Python 安装依赖。固定 Python 3.12.7（python-build-standalone `20241016`）安装到 `python/3.12.7`，下载归档必须通过发行版 `.sha256` 校验；基础依赖来自 `runtime/requirements.txt`，安装到按插件依赖版本区分的 `venv/<version>`，可选数据库/性能驱动不在首期无条件安装。安装状态、平台、解释器、依赖摘要与错误写入 `state.json`；下载、解压、venv 与依赖安装支持网络重试、中断重入、并发单飞和跨进程安装锁，失败保留 `logs/` 诊断日志且不标记 ready。升级先准备新 venv，成功后再切换，失败继续使用旧环境。`project/` 用户数据不在 Runtime 目录内，任何安装、升级和清理都不得删除。健康检查命令 `runtime/cli.py health --workspace <runtimeRoot> --json` 返回 Python 版本、基础依赖版本与缺失项。
+
 ### 查询与性能
 
 静态资产、pytest collection、运行历史分别读取。静态 API 不导入 pytest，不启动测试；CSV 功能设计与 YAML 自动化资产独立索引，缺陷路径遵守 manifest。Host 对成功资产/收集请求做输入文件指纹缓存和并发请求合并，配置、文件变化、正式运行终态与显式刷新使缓存失效；失败与探活不缓存。指纹未变的静态读不因缓存 TTL 过期而重跑，只有 `collect` 保留短 TTL；资产接口返回输入指纹 `revision`，前端收到相同 revision 时不替换快照、不重渲染，后台轮询也不切换全局加载态。一次只读请求内的 YAML/JSON 解析按文件指纹复用并返回深拷贝，YAML 优先使用 libyaml 的 `CSafeLoader`（不可用时退回 `SafeLoader`）；`asset_view` 在一次请求内只加载一次 catalog。同一次刷新触发的并发读取共享一次文件指纹遍历，遍历完成后不保留结果，文件变化仍立即生效。收集有短 TTL，正式运行始终重新收集并核验精确身份，缓存不能成为执行真相。页面保留跨模块快照、筛选草稿与已收集范围分离，旧响应不能覆盖新项目。客户端构建默认 minify，并对 `lib/client.js` 设体积预算，防止页面重新被塞回单 bundle。
