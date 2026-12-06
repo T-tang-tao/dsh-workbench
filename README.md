@@ -131,9 +131,11 @@ dsh-workbench/
 │   │       ├── src/
 │   │       │   ├── client/  # 页面与交互
 │   │       │   ├── host/    # Host 服务与工具
-│   │       │   ├── work/    # Work 领域
+│   │       │   ├── work/    # Work 领域与完成门禁
 │   │       │   ├── context/ # 项目上下文与 Context Manifest
-│   │       │   └── superagent/ # Agent 编排与治理
+│   │       │   ├── shared/  # 共享 API、服务端口与内部注册表
+│   │       │   ├── ui-design/ # UI 设计对象与原型基线
+│   │       │   └── superagent/ # Agent 编排与治理（client / host）
 │   │       └── runtime/     # Python 测试与资产运行时
 │   ├── docs/                # 工程架构、模块规格、数据模型
 │   └── tools/               # 校验与打包工具
