@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="480" viewBox="0 0 1440 480" role="img" aria-labelledby="title desc">
+<title id="title">研发工作流</title><desc id="desc">需求基线进入方案与用例并行阶段，之后测试执行，缺陷回归，证据齐备后交付。</desc>
+<defs><style>
+text{font-family:Inter,"Noto Sans SC","Microsoft YaHei",sans-serif;fill:#172338}
+.title{font-size:28px;font-weight:750}.sub{font-size:15px;fill:#64748b}.h{font-size:17px;font-weight:700}.p{font-size:13px;fill:#526176}
+.card{fill:#fff;stroke:#d9e2ee;stroke-width:1.6}.blue{fill:#eff6ff;stroke:#93b9ed}.purple{fill:#f5f3ff;stroke:#b7a8f5}.green{fill:#ecfdf5;stroke:#85cfad}.amber{fill:#fffbeb;stroke:#e8c879}
+.arrow{fill:none;stroke:#7890ad;stroke-width:2.4}.label{font-size:12px;fill:#64748b;font-weight:600}
+</style><marker id="a" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0 0 L0 6 L8 3Z" fill="#7890ad"/></marker></defs>
+<rect width="1440" height="480" fill="#f8fafc"/>
+<text x="64" y="62" class="title">从需求到可验证的交付</text><text x="64" y="91" class="sub">方案与用例并行准备；执行结果必须由有效证据支持。</text>
+<rect x="64" y="174" width="220" height="112" rx="14" class="blue"/><text x="174" y="215" text-anchor="middle" class="h">需求基线</text><text x="174" y="243" text-anchor="middle" class="p">目标 · 范围 · 验收标准</text>
+<rect x="405" y="112" width="245" height="102" rx="14" class="purple"/><text x="527" y="151" text-anchor="middle" class="h">方案与开发</text><text x="527" y="179" text-anchor="middle" class="p">技术方案 · 代码变更</text>
+<rect x="405" y="260" width="245" height="102" rx="14" class="blue"/><text x="527" y="299" text-anchor="middle" class="h">功能用例</text><text x="527" y="327" text-anchor="middle" class="p">功能 · 接口 · 业务场景</text>
+<rect x="790" y="174" width="230" height="112" rx="14" class="card"/><text x="905" y="215" text-anchor="middle" class="h">测试执行</text><text x="905" y="243" text-anchor="middle" class="p">pytest · 报告 · 执行证据</text>
+<rect x="1155" y="174" width="220" height="112" rx="14" class="green"/><text x="1265" y="215" text-anchor="middle" class="h">交付评审</text><text x="1265" y="243" text-anchor="middle" class="p">证据齐备 · 人工确认</text>
+<path d="M284 230 H345 V163 H405 M345 230 V311 H405 M650 163 H715 V230 H790 M650 311 H715 V230 M1020 230 H1155" class="arrow" marker-end="url(#a)"/>
+<text x="345" y="137" text-anchor="middle" class="label">并行</text><text x="715" y="205" text-anchor="middle" class="label">汇合</text>
+<rect x="790" y="348" width="230" height="76" rx="12" class="amber"/><text x="905" y="378" text-anchor="middle" class="h">缺陷修复与回归</text><text x="905" y="401" text-anchor="middle" class="p">定位 · 修复 · 重新执行</text>
+<path d="M905 286 V348 M790 386 H742 V230 H790" class="arrow" marker-end="url(#a)"/><text x="754" y="367" text-anchor="end" class="label">未通过</text>
+<text x="64" y="440" class="sub">注：实际项目可按范围裁剪阶段；需求基线、测试证据和交付评审仍需保持可追溯。</text>
+</svg>
