@@ -16,7 +16,7 @@ status: active
 - **SuperAgent Ticket**：SuperAgent 是单插件内的任务编排模块。使用前必须显式选择工作台项目；Ticket、阶段、Assignment、Session、Report、Eval、Review、Policy、Mandate 与 Approval 保存在 SuperAgent 自己的存储域中。主控从项目只读服务取资产，不依赖默认项目，也不跨项目复用 Ticket。详细规则见 [superagent.md](superagent.md)。
 - **Work 工作域**：Work 具有独立 ID、状态和存储，可关联零个或多个 Project，并通过版本化 Plan/Step、Run、Artifact 与 Decision 追踪目标执行与验收。Work 与 Ticket、Workbench Task、DSH Session、Python Run 均为不同对象，不共享业务生命周期；旧 Ticket/Plan 仅能以只读投影兼容。行为见 [Work 规格](work.md)，字段与持久化见[Work 数据模型](../work-data-model.md)。
 - **访问、测试与外部副作用**：每次 Project 上下文读取依当前工作区注册和调用主体重新校验，历史快照不授予访问权。正式测试由工程师在 Workbench 启动，只有有效、完整的 Runtime 归档才能证明测试通过。Ticket/Run 成功不自动完成 Work、启用需求、关闭缺陷或改变项目阶段。Git 推送与合并只可经受控工具逐次审批；不得自动部署。
-- **运行容量**：SuperAgent 的全局 Worker 并发由 Host 配置控制，默认值为 1；槽位繁忙时 Ticket 排队。项目级 Worker 配额和同项目并发写锁当前不支持；不可将运行摘要中的配置布尔值当成已接入能力。
+- **运行容量**：SuperAgent 的全局 Worker 并发由 Host 配置控制，默认值为 1；槽位繁忙时 Ticket 排队。项目级 Worker 配额当前不支持；同一项目的冲突写执行由 SuperAgent 执行隔离租约约束，不能据此推断项目级 Worker 配额或多 Worker 并行已接入。不可将运行摘要中的配置布尔值当成已接入能力。
 
 
 
