@@ -47,16 +47,16 @@
 <rect x="1010" y="438" width="326" height="42" rx="9" class="card"/><text x="1173" y="464" text-anchor="middle" class="body">调度 · Policy · 隔离 · 停止协调</text>
 <rect x="1010" y="493" width="326" height="42" rx="9" class="pill"/><text x="1173" y="519" text-anchor="middle" class="pillText">Remote：superagent</text>
 
-<path d="M462 454 H525 M915 454 H978" class="dashed" marker-end="url(#arrDash)"/>
-<text x="493" y="440" text-anchor="middle" class="tiny">内部端口</text><text x="946" y="440" text-anchor="middle" class="tiny">Work / Run 适配</text>
+<path d="M462 454 H525 M915 454 H978" class="dashed"/>
+<text x="493" y="440" text-anchor="middle" class="tiny">独立领域</text><text x="946" y="440" text-anchor="middle" class="tiny">执行器适配</text>
 
 <path d="M267 570 V626 M720 570 V626 M1173 570 V626" class="line" marker-end="url(#arr)"/>
 <text x="72" y="610" class="section">持久化与执行资源</text>
 <rect x="72" y="642" width="390" height="136" rx="14" class="card"/>
-<text x="104" y="681" class="name">项目工作区</text><text x="104" y="710" class="body">需求 / 方案 / 用例 / 测试环境 / 报告</text><text x="104" y="745" class="tiny">普通文件 · 项目资产的权威来源</text>
+<text x="104" y="681" class="name">Workbench 项目资产</text><text x="104" y="710" class="body">需求 / 方案 / 用例 / 测试环境 / 报告</text><text x="104" y="745" class="tiny">项目文件与资产服务 · 项目资产权威来源</text>
 <rect x="525" y="642" width="390" height="136" rx="14" class="card"/>
-<text x="557" y="681" class="name">领域存储</text><text x="557" y="710" class="body">Workbench · Work · SuperAgent 分域持久化</text><text x="557" y="745" class="tiny">各自拥有对象、状态机与审计记录</text>
+<text x="557" y="681" class="name">Work Domain Store</text><text x="557" y="710" class="body">Work / Plan / Step / Run / Artifact / Decision</text><text x="557" y="745" class="tiny">独立存储 · 版本化状态与验收记录</text>
 <rect x="978" y="642" width="390" height="136" rx="14" class="card"/>
-<text x="1010" y="681" class="name">DSH 原生 Agent 会话</text><text x="1010" y="710" class="body">主控与 Worker 的执行环境</text><text x="1010" y="745" class="tiny">由 Host 管理授权、停止与隔离生命周期</text>
-<text x="72" y="824" class="tiny">边界说明：领域之间通过内部服务端口协作；Agent 执行成功、Ticket 结束或 Run 成功，都不会自动改变其他领域的业务状态。</text>
+<text x="1010" y="681" class="name">SuperAgent 执行资源</text><text x="1010" y="710" class="body">独立 Ticket / Assignment / Session 账本</text><text x="1010" y="745" class="tiny">账本由插件持久化；原生会话由 DSH Runtime 管理</text>
+<text x="72" y="824" class="tiny">边界说明：Workbench 项目资产、Work 账本、SuperAgent 账本彼此独立；SuperAgent 通过内部只读端口读取 Workbench，上层 Run Adapter 不接管执行器生命周期。Agent 执行成功、Ticket 结束或 Run 成功，都不会自动改变其他领域的业务状态。</text>
 </svg>
