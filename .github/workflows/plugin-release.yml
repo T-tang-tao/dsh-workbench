@@ -137,7 +137,7 @@ jobs:
         run: echo "tgz=$(find install-artifact -type f -name '*.tgz' -print -quit)" >> "$GITHUB_OUTPUT"
 
       - name: Run clean-environment install smoke
-        run: node tools/install-smoke.mjs --tgz "${{ steps.package.outputs.tgz }}"
+        run: node code/tools/install-smoke.mjs --tgz "${{ steps.package.outputs.tgz }}"
 
   release:
     name: Publish GitHub Release
