@@ -21,7 +21,7 @@ import { boardStats, stageProgress } from './board.ts'
 import { attachNeedsRefresh, contextOf, importedStagesFor, mergeImportedStages, nextActionFor, originSummary, shortHash, stageAfterImported, stageLabel, STAGE_LABELS, STAGE_ROLES } from './context.ts'
 import { buildTaskWorkflow } from './workflow.ts'
 import { EffectQueue } from './effects.ts'
-import { buildWorkControlPrompt, buildWorkerPrompt, formatPriorBlock, ORCHESTRATOR_PROMPT, rolePrompt } from './prompts.ts'
+import { buildWorkControlPrompt, buildWorkerPromptWithTrace, formatPriorBlock, ORCHESTRATOR_PROMPT, type WorkerPromptResult } from './prompts.ts'
 import { countActiveWorkers, endStaleAssignments, verifyStaleExecutions } from './recovery.ts'
 import {
   activeReviewTarget, applyReviewPolicy, currentStep, nextPendingStep, normalizePlan, reviewDispatchGate, reviewFindingsBrief, reviewOutcome, reviewRetries, repeatedFindings, REVIEW_INSTRUCTION, stageSteps,
@@ -2718,7 +2718,7 @@ export class SuperagentService {
     return step?.instruction || ticket.goal
   }
 
-  private workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode?: string, permission = 'workspace-write'): string {
+  private workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode?: string, permission = 'workspace-write'): WorkerPromptResult {
     const stagePlan = stageSteps(ticket)
       .map(item => `- [${item.status ?? 'PENDING'}] ${item.title}（${item.role ?? 'execute'}，${item.agentId}）`)
       .join('\n') || '- 无'
@@ -2755,7 +2755,7 @@ export class SuperagentService {
     const origin = ticket.origin
       ? `来源：${ticket.origin.kind} ${ticket.origin.id}｜${ticket.origin.title}\n来源摘要：${ticket.origin.summary ?? '无'}`
       : '来源：用户对话'
-    return buildWorkerPrompt({
+    return buildWorkerPromptWithTrace({
       ticket,
       agentName,
       permission,

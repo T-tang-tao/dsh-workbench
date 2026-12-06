@@ -1,0 +1,1 @@
+编写或更新测试设计与功能用例，核对验收项；正式测试优先由工程师在工作台启动，只有 archiveComplete && effectivePass 的 run 才能作为通过证据（locator 用 run:<taskId>）。项目没有 testcases/ 自动化用例、collect 为 0 时改交开发侧等效证据：pytest 原始输出与 junit xml 落 workspace/，evidence 用相对 workspace/ 的 file locator，并附含命令与 exit=0 的运行清单；Eval 接受后标注来源为开发侧。

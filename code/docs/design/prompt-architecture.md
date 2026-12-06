@@ -11,7 +11,7 @@ scope: Prompt Inventory、存储与装配方案比较、ADR、版本治理、Wor
 
 # Prompt 管理与运行时装配架构决策
 
-> **状态边界**：本文只覆盖 #123 的 Phase 0 盘点与 Phase 1 架构决策，不改变运行代码。现行 Prompt 行为仍以 [提示词契约](../prompt-contract.md)、[SuperAgent 规格](../modules/superagent.md) 和实现为准；本文描述的是后续迁移的目标架构与边界。
+> **状态边界**：本文覆盖 #123 的 Phase 0 盘点与 Phase 1 架构决策；Phase 2A（Prompt Pack、Loader/Composer、校验测试）与 Worker 试点迁移已落地，其余迁移阶段尚未开始。现行 Prompt 行为仍以 [提示词契约](../prompt-contract.md)、[SuperAgent 规格](../modules/superagent.md) 和实现为准；本文同时保留目标架构与后续迁移边界。
 
 ## 1. 范围与非目标
 
@@ -295,4 +295,4 @@ manifest 至少声明：
 | Phase 3B | 客户端任务 prompt 与 Skill 元数据登记 | 稳定 ID、版本、变量契约完整 |
 | Phase 4 | Session 审计元数据、版本追溯、回滚流程 | 可从 Session 定位 pack/片段版本；有回滚演练证据 |
 
-本轮只交付本 ADR 与文档地图登记；上述实现均未开始。
+Phase 2A 与 Worker 试点已完成；Phase 2B 之后按第 6 节拆分继续。
