@@ -100,7 +100,7 @@ flowchart LR
 
 ## SuperAgent 架构
 
-SuperAgent 是单插件内的任务编排模块：主控创建和规划 Ticket，Worker 按阶段执行，Host 负责 Eval、独立审核、授权、排队、恢复和执行隔离。全局 Worker 槽位可配置，默认 1；槽满时 Ticket 排队。当前支持只读 Capability Catalog、Run Center 和迁移对账演练；演练不执行真实迁移，也不切换数据真相源。SuperAgent Ticket 与 Work 是独立业务实体，Run/Session 结束不代表 Work 完成。当前不支持多 Worker 并发执行、动态 Agent、定时或外部事件触发，以及自动推送、合并和部署。Git 推送与合并必须走受控 Git 流程并经逐次人工审批。
+SuperAgent 是单插件内的任务编排模块：主控创建和规划 Ticket，Worker 按阶段执行，Host 负责 Eval、独立审核、授权、排队、恢复和执行隔离。全局 Worker 槽位可配置，默认 1；手动启动、审核、重试与队列派发共用槽位预留，达到上限时 Ticket 排队。执行隔离按规范化项目根协调租约：同一项目的写执行互斥，读执行可共享；Git 项目优先使用独立 Worktree，非 Git 项目使用隔离目录，无法建立独立写工作区时不会回退到共享写入。停止流程先撤销 Session 写入授权，再请求 Runtime 停止；只有收到可判定的停止确认才释放隔离。停止超时、失败或状态未知时进入 quarantine，保留隔离并继续占用 Worker 槽位，避免旧执行与新执行并发写入。Host 启动恢复会核验旧 Session 的底层执行状态，不能仅凭账本终态释放租约。当前支持只读 Capability Catalog、Run Center 和迁移对账演练；演练不执行真实迁移，也不切换数据真相源。SuperAgent Ticket 与 Work 是独立业务实体，Run/Session 结束不代表 Work 完成。当前不提供动态 Agent、定时或外部事件触发，以及自动推送、合并和部署。Git 推送与合并必须走受控 Git 流程并经逐次人工审批。
 
 ![SuperAgent 架构与任务流转](code/docs/images/dsh-superagent-architecture-zh.svg)
 
