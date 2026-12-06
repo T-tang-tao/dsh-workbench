@@ -138,7 +138,9 @@ dsh-workbench/
 │   │       │   └── superagent/ # Agent 编排与治理（client / host）
 │   │       └── runtime/     # Python 测试与资产运行时
 │   ├── docs/                # 工程架构、模块规格、数据模型
-│   └── tools/               # 校验与打包工具
+│   ├── scripts/             # 构建脚本
+│   ├── tests/               # TypeScript 与 Python 测试
+│   └── tools/               # 校验、打包与本地同步工具
 └── workspace/               # 本仓库 dogfood 项目的资产工作区
 ```
 
