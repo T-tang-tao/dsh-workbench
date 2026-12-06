@@ -211,6 +211,13 @@
 .twb-rerun { padding: 10px 11px; border: 1px solid color-mix(in srgb, var(--twb-accent) 20%, var(--twb-border)); border-radius: 6px; background: color-mix(in srgb, var(--twb-accent) 5%, var(--twb-panel)); color: var(--twb-accent); font-size: 12px; overflow-wrap: anywhere; }
 .twb-rerun code { display: block; margin-top: 5px; font-size: 11px; }
 
+.twb-runtime-setup { margin-bottom: 14px; }
+.twb-runtime-compact { margin: 12px 0 0; }
+.twb-runtime-progress { height: 6px; overflow: hidden; border-radius: 999px; background: var(--twb-soft); }
+.twb-runtime-progress > span { display: block; height: 100%; border-radius: inherit; background: var(--twb-primary); transition: width 240ms ease; }
+.twb-runtime-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--twb-muted); font-size: 12px; }
+.twb-runtime-diagnostics { max-height: 220px; margin: 8px 0 0; padding-left: 18px; overflow: auto; font-size: 11px; }
+.twb-runtime-diagnostics li { margin: 2px 0; overflow-wrap: anywhere; }
 .twb-alert { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 14px; padding: 11px 14px; border: 1px solid color-mix(in srgb, var(--twb-danger) 25%, var(--twb-border)); border-radius: 8px; background: color-mix(in srgb, var(--twb-danger) 6%, var(--twb-panel)); color: var(--twb-danger); white-space: pre-wrap; }
 .twb-alert strong { white-space: nowrap; }
 .twb-alert span { flex: 1; overflow-wrap: anywhere; }

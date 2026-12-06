@@ -4,7 +4,7 @@ import { domainOf, domains, firstSection, type DomainId, type SectionId } from '
 import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
 import type { ProjectMigrateResult } from '../shared/api.js'
 import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite, EnvironmentHealth, EnvironmentOverride } from '../shared/api.js'
-import type { ProductDocsView, ProductDocReviewRequest, ProductDocCommitRequest, DocumentHistoryResult, DocumentBaselineResult, DocumentVersionResult, PrStatusResult, ReleasesView, ReleasePlanWrite, ReleaseStatusWrite, ProductDocsBaselineView } from '../shared/api.js'
+import type { ProductDocsView, ProductDocReviewRequest, ProductDocCommitRequest, DocumentHistoryResult, DocumentBaselineResult, DocumentVersionResult, PrStatusResult, ReleasesView, ReleasePlanWrite, ReleaseStatusWrite, ProductDocsBaselineView, RuntimeStatus } from '../shared/api.js'
 
 /** 宿主 busy 错误表示写锁被占用、本次操作没有执行：这类错误可以安全重试。 */
 function busyError(error: unknown): boolean { return /正忙|\bbusy\b/i.test(errorText(error)) }
@@ -63,6 +63,8 @@ export interface WorkbenchState {
   agentCenterTarget?: AgentCenterTarget
   /** 扩展页 used-by 的一次性交接：打开团队画布并选中该 Agent。 */
   teamAgentTarget?: string
+  /** Workbench 托管 Python Runtime 的当前状态；安装中输入框轮询刷新，失败后保留供诊断。 */
+  runtime?: RuntimeStatus
 }
 
 /** 跨页面打开项目画布/需求详情的一次性目标；不写入 URL，也不改变工作台当前项目。 */
@@ -149,6 +151,8 @@ export class WorkbenchStore {
   private polling = false
   private quietAssetPoll = false
   private timer: ReturnType<typeof setTimeout> | undefined
+  private runtimeTimer: ReturnType<typeof setTimeout> | undefined
+  private runtimeGeneration = 0
   constructor(readonly api: WorkbenchRemote) {}
   getSnapshot = (): WorkbenchState => this.state
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
@@ -711,6 +715,37 @@ export class WorkbenchStore {
     try { const probe = await value(this.api.probeExecutable(command)); return probe.ok ? '' : probe.error || `Python 解释器不可用：${command}。` }
     catch (error) { return errorText(error) }
   }
+  /** Runtime 状态独立于工作区读取：安装中持续轮询，就绪或失败后停止，页面无需手动刷新。 */
+  async loadRuntimeStatus(): Promise<void> {
+    const token = ++this.runtimeGeneration
+    try {
+      const runtime = await value(this.api.runtimeStatus())
+      if (this.disposed || token !== this.runtimeGeneration) return
+      const wasReady = this.state.runtime?.state === 'ready'
+      this.patch({ runtime })
+      if (runtime.state === 'checking' || runtime.state === 'installing') {
+        if (this.runtimeTimer) clearTimeout(this.runtimeTimer)
+        this.runtimeTimer = setTimeout(() => { this.runtimeTimer = undefined; void this.loadRuntimeStatus() }, 1500)
+      } else if (runtime.state === 'ready' && !wasReady) {
+        // 首次就绪后补齐此前被 Runtime 门禁挡住的工作区读取。
+        if (!this.state.workspace || !this.state.workspace.configured) void this.loadWorkspace(true)
+      }
+    } catch (error) {
+      if (this.disposed || token !== this.runtimeGeneration) return
+      this.patch({ runtime: { state: 'failed', phase: 'check', version: '', platform: '', arch: '', error: errorText(error), errorCode: 'RUNTIME_STATUS_UNAVAILABLE', retryable: true, diagnostics: [], managed: true } })
+    }
+  }
+  /** 用户显式重试；失败不会自动循环，只有这里会再次触发安装。 */
+  async retryRuntime(): Promise<void> {
+    this.runtimeGeneration++
+    if (this.runtimeTimer) { clearTimeout(this.runtimeTimer); this.runtimeTimer = undefined }
+    try {
+      const runtime = await value(this.api.retryRuntime())
+      if (this.disposed) return
+      this.patch({ runtime })
+      if (runtime.state === 'checking' || runtime.state === 'installing') void this.loadRuntimeStatus()
+    } catch (error) { this.patch({ runtime: { ...(this.state.runtime ?? { phase: 'check' as const, version: '', platform: '', arch: '', retryable: true, diagnostics: [], managed: true }), state: 'failed', error: errorText(error), errorCode: 'RUNTIME_RETRY_FAILED', retryable: true } }) }
+  }
   async loadWorkspace(force = false): Promise<void> {
     const token = ++this.workspaceGeneration
     this.loading('workspace', true)
@@ -737,7 +772,10 @@ export class WorkbenchStore {
           : defaultId && workspace.projects.some(item => item.id === defaultId) ? defaultId : workspace.projects[0]?.id || ''
       if (workspace.configured && projectId) await this.selectProject(projectId, force)
       else { await this.selectProject(''); this.patch({ notice: workspace.message }) }
-    } catch (error) { if (token === this.workspaceGeneration) this.fail(error) } finally { if (token === this.workspaceGeneration) this.loading('workspace', false) }
+    } catch (error) {
+      // Runtime 未就绪时工作区读取必然被门禁挡住；错误由 Runtime 面板呈现，不重复弹全局错误条。
+      if (token === this.workspaceGeneration && (!this.state.runtime || this.state.runtime.state === 'ready')) this.fail(error)
+    } finally { if (token === this.workspaceGeneration) this.loading('workspace', false) }
   }
   async selectProject(projectId: string, force = false): Promise<void> {
     if (projectId && !this.state.workspace?.projects.some(project => project.id === projectId)) return
@@ -1240,6 +1278,7 @@ export class WorkbenchStore {
   }
   connect(): () => void {
     this.disposed = false
+    void this.loadRuntimeStatus()
     void this.loadWorkspace().then(() => this.pollTask())
     let ticking = false
     const hidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden'
@@ -1259,8 +1298,9 @@ export class WorkbenchStore {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', wake)
     this.timer = setTimeout(() => { void tick() }, 2000)
     return () => {
-      this.disposed = true; this.generation++; this.workspaceGeneration++
+      this.disposed = true; this.generation++; this.workspaceGeneration++; this.runtimeGeneration++
       if (this.timer) clearTimeout(this.timer)
+      if (this.runtimeTimer) clearTimeout(this.runtimeTimer)
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', wake)
       this.listeners.clear()
     }
