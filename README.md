@@ -55,7 +55,7 @@ Workbench 运行在 DSH Web 中，项目资料和测试资产保存在配置的�
 - 一个可正常启动的 **DSH Web** 环境，以及可用的 DSH CLI。
 - 与插件包兼容的 DSH 版本。当前插件声明的 DSH 版本范围见 [插件 package.json](code/packages/dev-workbench/package.json) 的 `engines.dsh`。
 - 能在 DSH 运行环境中访问的项目资产工作区。
-- 如果要运行 Python 自动化测试，需准备 **Python 3.12 或更高版本**，并安装本插件 runtime 的依赖。
+- 无需预先安装 Python：首次启动会由 Workbench 自动下载、校验并准备隔离的 Python Runtime；失败可在页面查看诊断并手动重试。
 
 ### 1. 下载正式插件包
 
@@ -100,7 +100,7 @@ dsh --profile test --port 3094 --no-open
 
 1. 打开侧栏中的「项目配置」。
 2. 选择项目资产工作区目录。
-3. 配置用于 Python 测试的解释器。
+3. 等待页面顶部显示的 Python Runtime 自动准备完成；失败时按提示重试或查看诊断。
 4. 选择或接入一个项目，进入工作驾驶舱。
 5. 从需求、方案、测试或交付区域开始维护项目工作。
 

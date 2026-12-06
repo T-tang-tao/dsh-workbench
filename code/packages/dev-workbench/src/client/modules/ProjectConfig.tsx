@@ -46,8 +46,8 @@ export function ProjectConfig({ store, state, navigate, form }: ModuleProps & { 
       <div className="twb-section-head"><div><h2><Wrench size={18} />项目登记异常</h2><p className="twb-muted">工作区登记了这些项目但读取失败，已从项目清单跳过；修正目录或项目清单后刷新即可恢复，其他项目不受影响。</p></div></div>
       <ul className="twb-plain-list">{registrationWarnings.map(message => <li key={message}>{message}</li>)}</ul>
     </section>}
-    <section className="twb-card"><div className="twb-section-head"><div><h2><Settings2 size={18} />项目数据与 Python 解释器<Hint text="设置项目数据与测试运行环境。" /></h2></div></div>
-      <ConnectionSettings form={form} resolvedRoot={workspace?.workspaceRoot} probe={command => store.probeExecutable(command)} onSaved={() => { void store.ensureWorkspaceManifest() }} />
+    <section className="twb-card"><div className="twb-section-head"><div><h2><Settings2 size={18} />项目数据与 Python Runtime<Hint text="设置项目数据；Python Runtime 自动准备，解释器仅作为高级覆盖。" /></h2></div></div>
+      <ConnectionSettings form={form} resolvedRoot={workspace?.workspaceRoot} probe={command => store.probeExecutable(command)} runtime={state.runtime} onRetryRuntime={() => { void store.retryRuntime() }} onSaved={() => { void store.ensureWorkspaceManifest() }} />
     </section>
     <section className="twb-card"><div className="twb-section-head"><div><h2><Settings2 size={18} />项目默认设置<Hint text="设置打开工作台时的默认项目和新建项目位置。" /></h2></div></div>
       <div className="twb-req-fields">
