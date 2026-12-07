@@ -4,7 +4,7 @@
  * They used to live inside SuperagentService; keeping them here makes the
  * state machine readable and lets tests exercise the rules without a service.
  */
-import type { PlanRole, PlanStep, ProjectPolicy, ReviewTargetKind } from '../shared/api.ts'
+import type { PlanRole, PlanStep, ProjectPolicy, ReviewTargetKind, StageName } from '../shared/api.ts'
 import { STAGE_AGENT, stepReviewTarget } from './agents.ts'
 import { findingsFingerprint } from './autonomy.ts'
 import { assertDevelopmentReviewMode } from './engineering-mode.ts'
@@ -48,6 +48,27 @@ export function normalizePlan(steps: PlanStep[], goal: string, fallbackAgentId?:
       dependsOn: step.dependsOn,
     }
   })
+}
+
+/** New plans must be executable in the current sequential dispatcher; old snapshots remain readable. */
+export function assertPlanDependencies(plan: readonly PlanStep[], stages: readonly StageName[]): void {
+  const stageOrder = new Map(stages.map((stage, index) => [stage, index]))
+  const position = new Map<string, { stage: number | undefined; index: number }>()
+  plan.forEach((step, index) => {
+    if (position.has(step.id)) throw new Error(`计划步骤 ID 重复：${step.id}`)
+    position.set(step.id, { stage: stageOrder.get(step.stage), index })
+  })
+  for (const step of plan) {
+    const current = position.get(step.id)!
+    for (const dependencyId of step.dependsOn ?? []) {
+      const dep = position.get(dependencyId)
+      if (!dep) throw new Error(`计划步骤 ${step.id} 的前置步骤不存在：${dependencyId}`)
+      if (dep.stage === undefined || current.stage === undefined
+        || dep.stage > current.stage || (dep.stage === current.stage && dep.index >= current.index)) {
+        throw new Error(`计划步骤 ${step.id} 的前置步骤必须在实际派发顺序之前：${dependencyId}`)
+      }
+    }
+  }
 }
 
 const STARTED_PLAN_STATUSES = new Set(['RUNNING', 'PASSED', 'FAILED'])

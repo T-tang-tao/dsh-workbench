@@ -40,6 +40,7 @@ audience: 维护者与 AI coding agents
 | Prompt 管理的目标架构、方案取舍、版本治理与试点回滚边界（#123） | [Prompt 架构决策](design/prompt-architecture.md) | Worker、主控、审核、preset 与客户端静态规则已迁移，Skills 已登记；实际注入边界和未验证项见 ADR |
 | CI/CD 与发布 | [GitHub Actions 发布说明](ci-cd.md) | `dev` 只上传构建 Artifact，版本 tag 才创建正式 Release |
 | 界面上一级导航、页签、页面标题与实体名怎么对齐 | [界面命名规范](naming.md) | 只定命名；页面行为与权限看模块规格 |
+| 工程审视模式与证据契约 | [Engineering Excellence](engineering-excellence.md) | 已支持开发及代码审核提示与显式深度模式；只读审计路由及 Eval 扩展尚未实现 |
 | 一次性计划与已吸收设计 | [归档索引](archive/README.md) | 当前规则不在归档文档中维护 |
 | 需求与验收标准 | `workspace/docs/功能模块/requirements.yaml` + 对应模块 `README.md` | 台账记录状态与 AC；模块正文记录需求与评审 |
 | 产品行为说明 | `workspace/docs/功能模块/<模块>/产品文档.md` | 固定 12 章；来源需求必须可追溯 |
@@ -47,6 +48,10 @@ audience: 维护者与 AI coding agents
 | 项目上下文与术语 | [项目上下文](../../workspace/docs/PROJECT.md)、[术语表](../../workspace/docs/GLOSSARY.md) | 只保留项目级事实和统一术语 |
 | 产品文档模板 | [产品文档模板](../../workspace/docs/产品文档模板.md)；新项目模板源在 `code/packages/dev-workbench/templates/` | 模板源与当前项目资产不要混写 |
 | 需求写作、产品文档及资产操作规则 | [仓库规则](../../AGENTS.md)、[工程规则](../AGENTS.md)、[资产规则](../../workspace/AGENTS.md) | 按作用域维护，不在其他文档复制整套规则 |
+
+## 进行中设计
+
+- [SuperAgent 工作流现状审计](design/superagent-workflow-audit.md)：#121 的静态证据与差距，不代表真实环境已验收。
 
 ## 架构图
 
