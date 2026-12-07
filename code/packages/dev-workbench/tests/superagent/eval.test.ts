@@ -80,6 +80,21 @@ describe('evaluate', () => {
     const source = { root: '/p', commit: 'a'.repeat(40) }
     const measuredRun = { taskId: 'run-1', projectId: 'p', sourceRevision: source, archiveComplete: true, effectivePass: true }
     expect(check({ report: measured, formalSource: source, runs: [measuredRun] })?.ok).toBe(false)
+    const environment = { id: 'test', revision: 'e'.repeat(64) }
+    const prior = { ...measuredRun, taskId: 'prior', sourceRevision: { ...source, commit: 'b'.repeat(40) }, environment }
+    const latest = { ...measuredRun, environment }
+    const comparison = {
+      ...measured,
+      evidence: [...measured.evidence, { acId: 'AC-1', kind: 'test', locator: 'run:prior', note: '基线' }],
+      engineeringReport: {
+        ...measured.engineeringReport,
+        evidenceLocators: [sameRun, 'run:prior'],
+        performance: { ...measured.engineeringReport.performance, baselineRun: 'run:prior' },
+      },
+    }
+    expect(check({ report: comparison, formalSource: source, runs: [prior, latest] })?.ok).toBe(true)
+    expect(check({ report: comparison, formalSource: source, runs: [{ ...prior, environment: { ...environment, revision: 'f'.repeat(64) } }, latest] })?.ok).toBe(false)
+    expect(check({ report: comparison, formalSource: source, runs: [{ ...prior, sourceRevision: source }, latest] })?.ok).toBe(false)
   })
 
   it('recognizes test evidence outside testing without relying on note keywords', () => {

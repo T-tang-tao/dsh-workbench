@@ -13,6 +13,7 @@ export interface WorkbenchRun {
   taskId: string
   status?: string
   environmentOverride?: boolean
+  environment?: { id: string; revision: string }
   projectId?: string
   sourceRevision?: { root: string; commit: string }
   archiveComplete: boolean
