@@ -21,7 +21,7 @@ import { promotionBlockers } from './promotion.ts'
 import { boardStats, stageProgress } from './board.ts'
 import { attachNeedsRefresh, contextOf, importedStagesFor, mergeImportedStages, nextActionFor, originSummary, shortHash, stageAfterImported, stageLabel, STAGE_LABELS, STAGE_ROLES } from './context.ts'
 import { buildTaskWorkflow } from './workflow.ts'
-import { FULL_STAGES, resolveWorkflowRoute } from './workflow-route.ts'
+import { assertUpgradedWorkflow, FULL_STAGES, resolveWorkflowRoute } from './workflow-route.ts'
 export { stagesFor } from './workflow-route.ts'
 import { EffectQueue } from './effects.ts'
 import { buildWorkControlPrompt, buildWorkerPromptWithTrace, formatPriorBlock, ORCHESTRATOR_PROMPT, type WorkerPromptResult } from './prompts.ts'
@@ -1005,7 +1005,11 @@ export class SuperagentService {
     if (technicalAudit && (callSession || input.stages?.length || input.plan?.length || input.origin || input.importedStages?.length)) {
       throw new Error('技术审计须由用户直接确认范围并建单，不接受 Agent 提交、自定义阶段或导入任务')
     }
-    const stages: StageState[] = resolveWorkflowRoute(kind, input.stages).stages.map(name => ({ name, status: 'PENDING' }))
+    const workflowRisk = input.workflowRisk
+    if (workflowRisk !== undefined && !['low', 'medium', 'high'].includes(workflowRisk)) throw new Error('流程风险必须是 low、medium 或 high')
+    const route = resolveWorkflowRoute(kind, input.stages, workflowRisk)
+    if (route.needsPlanConfirmation) throw new Error('已确认高风险，缩短阶段不可执行；请先确认完整计划')
+    const stages: StageState[] = route.stages.map(name => ({ name, status: 'PENDING' }))
     const origin = input.origin
     const imported = input.importedStages?.length
       ? input.importedStages
@@ -1045,7 +1049,9 @@ export class SuperagentService {
       : input.plan?.length
       ? input.plan
       : defaultPlan(stages.filter(item => item.status !== 'PASSED').map(item => item.name), projectPolicy)
-    const plan = applyReviewPolicy(normalizePlan(rawPlan, goal, input.agentId), projectPolicy).plan
+    const normalized = normalizePlan(rawPlan, goal, input.agentId)
+    const plan = applyReviewPolicy(route.riskUpgrade ? normalized.map(step => ({ ...step, status: 'PENDING' as const })) : normalized, projectPolicy).plan
+    if (route.riskUpgrade) assertUpgradedWorkflow(plan, stages)
     assertPlanDependencies(plan, stages.map(item => item.name))
     const ticketId = this.nextTicketId()
     const now = new Date().toISOString()
@@ -1065,6 +1071,7 @@ export class SuperagentService {
       title,
       goal,
       kind,
+      ...(workflowRisk ? { workflowRisk } : {}),
       ...(technicalAudit ? { technicalAudit } : {}),
       sourceKind,
       status: 'CREATED',
@@ -1095,6 +1102,7 @@ export class SuperagentService {
       title,
       goal,
       kind,
+      ...(workflowRisk ? { workflowRisk } : {}),
       ...(technicalAudit ? { technicalAudit } : {}),
       sourceKind,
       status,
@@ -1125,6 +1133,7 @@ export class SuperagentService {
     await this.store.putSource({ sourceId: `source-${ticketId}`, ticketId, kind: ticket.sourceKind, createdAt: now })
     await this.store.putTrigger({ triggerId: `trigger-${ticketId}`, ticketId, kind: 'manual', createdAt: now })
     await this.store.appendEvent(ticketId, 'ticket.created', `创建任务单：${title}`)
+    if (route.riskUpgrade) await this.store.appendEvent(ticketId, 'workflow.risk-upgrade', route.reason)
     const skippedStages = input.stages?.length ? [] : FULL_STAGES.filter(name => !stages.some(item => item.name === name))
     if (skippedStages.length > 0) {
       await this.store.appendEvent(ticketId, 'stages.trimmed', `任务类型 ${kind} 按模板跳过阶段：${skippedStages.join('、')}；跳过原因由任务类型决定，不占用人工跳过额度`)
@@ -1145,7 +1154,14 @@ export class SuperagentService {
       const nextAcceptance = acceptance?.length
         ? acceptance.map((item, index) => ({ acId: item.acId ?? `AC-${String(index + 1).padStart(2, '0')}`, text: item.text, status: 'pending' as const }))
         : current.acceptance
-      const nextPlan = applyReviewPolicy(normalizePlan(plan, current.goal), this.projectPolicy(current.projectId)).plan
+      const normalized = normalizePlan(plan, current.goal)
+      const riskUpgrade = resolveWorkflowRoute(current.kind, undefined, current.workflowRisk).riskUpgrade
+      if (riskUpgrade && this.store.assignments(ticketId).length > 0) {
+        throw new Error('高风险任务首次派发后不得改写执行或审核计划；范围变化需新建确认')
+      }
+      const bounded = riskUpgrade ? normalized.map(step => ({ ...step, status: 'PENDING' as const })) : normalized
+      const nextPlan = applyReviewPolicy(bounded, this.projectPolicy(current.projectId)).plan
+      if (riskUpgrade) assertUpgradedWorkflow(nextPlan, current.stages)
       assertPlanDependencies(nextPlan, current.stages.map(item => item.name))
       return {
         ...current,

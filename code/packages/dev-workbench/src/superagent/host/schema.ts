@@ -105,6 +105,7 @@ export const ticketSchema = z.object({
   title: z.string(),
   goal: z.string(),
   kind: z.string(),
+  workflowRisk: z.enum(['low', 'medium', 'high']).optional(),
   technicalAudit: z.object({
     paths: z.array(z.string()),
     dimensions: z.array(z.string()),

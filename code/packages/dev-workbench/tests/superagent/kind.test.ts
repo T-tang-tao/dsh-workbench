@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveWorkflowRoute } from '../../src/superagent/host/workflow-route.ts'
+import { assertUpgradedWorkflow, FULL_STAGES, resolveWorkflowRoute } from '../../src/superagent/host/workflow-route.ts'
 import { DEFAULT_PROJECT_POLICY, defaultPlan, stagesFor } from '../../src/superagent/host/service.ts'
 import type { ProjectPolicy } from '../../src/superagent/shared/api.ts'
 
@@ -82,5 +82,27 @@ describe('workflow preview and Ticket routing', () => {
     expect(resolveWorkflowRoute('bug', ['development', 'testing'])).toMatchObject({
       stages: ['analysis', 'development', 'testing'], custom: true,
     })
+  })
+})
+
+describe('confirmed risk changes the workflow without changing permission', () => {
+  it('raises high-risk fixes and features, rejects trim overrides and never escalates a read-only audit', () => {
+    expect(resolveWorkflowRoute('bug', undefined, 'high')).toMatchObject({ level: 'full-project', riskUpgrade: true, stages: [...FULL_STAGES] })
+    expect(resolveWorkflowRoute('feature', ['analysis', 'development'], 'high')).toMatchObject({ level: 'full-project', needsPlanConfirmation: true })
+    expect(resolveWorkflowRoute('bug', undefined, 'medium').level).toBe('quick-fix')
+    expect(resolveWorkflowRoute('technical-audit', undefined, 'high')).toMatchObject({ level: 'specialized', stages: ['analysis'] })
+  })
+
+  it('requires actual execute steps and a reviewer after each governed stage', () => {
+    const route = resolveWorkflowRoute('bug', undefined, 'high')
+    const stages = route.stages.map(name => ({ name, status: 'PENDING' as const }))
+    const execute = route.stages.map(stage => ({ id: stage, title: stage, stage, agentId: '', instruction: 'execute', role: 'execute' as const }))
+    expect(() => assertUpgradedWorkflow(execute.slice(1), stages)).toThrow('analysis')
+    expect(() => assertUpgradedWorkflow(execute, stages)).toThrow('独立审核')
+    const complete = execute.flatMap(step => ['requirements', 'development', 'delivery'].includes(step.stage)
+      ? [step, { ...step, id: `${step.id}-review`, role: 'review' as const,
+        reviewTarget: step.stage === 'delivery' ? 'integration' as const : undefined }]
+      : [step])
+    expect(() => assertUpgradedWorkflow(complete, stages)).not.toThrow()
   })
 })

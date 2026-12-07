@@ -15,6 +15,7 @@ export type EvalGate = 'PASS' | 'FAIL' | 'INCOMPLETE'
 export type Decision = 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'INCOMPLETE'
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired'
 export type RetryMode = 'new-session' | 'reassign' | 'resume'
+export type WorkflowRisk = 'low' | 'medium' | 'high'
 export type Autonomy = 'manual' | 'confirm' | 'auto'
 export type ContextStatus = 'complete' | 'missing' | 'stale'
 export type OriginKind = 'requirement' | 'proposal' | 'feedback' | 'defect' | 'document' | 'ticket' | 'text'
@@ -238,6 +239,7 @@ export interface TicketView {
   title: string
   goal: string
   kind: string
+  workflowRisk?: WorkflowRisk
   sourceKind: string
   status: TicketStatus
   stage: StageName
@@ -789,6 +791,7 @@ export interface CreateTicketInput {
   title: string
   goal: string
   kind?: string
+  workflowRisk?: WorkflowRisk
   stages?: StageName[]
   priority?: 'P0' | 'P1' | 'P2'
   autonomy?: Autonomy

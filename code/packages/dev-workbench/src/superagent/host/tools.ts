@@ -28,6 +28,7 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
         title: { type: 'string' },
         goal: { type: 'string' },
         kind: { type: 'string' },
+        workflowRisk: { type: 'string', enum: ['low', 'medium', 'high'], description: '由用户明确确认的流程风险；高风险小修/功能预览完整流程升级。不要从关键词猜测。' },
         stages: { type: 'array', items: { type: 'string', enum: ['analysis', 'requirements', 'design', 'development', 'testing', 'delivery'] } },
         origin: {
           type: 'object',
@@ -44,7 +45,7 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
           },
         },
         acceptance: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['text'], properties: { acId: { type: 'string' }, text: { type: 'string' } } } },
-        plan: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['stage', 'instruction'], properties: { id: { type: 'string' }, title: { type: 'string' }, stage: { type: 'string' }, agentId: { type: 'string' }, instruction: { type: 'string' }, role: { type: 'string', enum: ['execute', 'review', 'test', 'deliver'] }, engineeringMode: { type: 'string', enum: ['standard', 'deep'], description: '仅对已确认计划中的开发执行步骤选择；默认 standard，不增加权限或开启审计。' }, dependsOn: { type: 'array', items: { type: 'string' } } } } },
+        plan: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['stage', 'instruction'], properties: { id: { type: 'string' }, title: { type: 'string' }, stage: { type: 'string' }, agentId: { type: 'string' }, instruction: { type: 'string' }, role: { type: 'string', enum: ['execute', 'review', 'test', 'deliver'] }, reviewTarget: { type: 'string', enum: ['requirement', 'code', 'integration'], description: '审核目标；交付汇总请选择 integration。' }, engineeringMode: { type: 'string', enum: ['standard', 'deep'], description: '仅对已确认计划中的开发执行步骤选择；默认 standard，不增加权限或开启审计。' }, dependsOn: { type: 'array', items: { type: 'string' } } } } },
         agentId: { type: 'string' },
         dependsOn: { type: 'array', items: { type: 'string' }, description: '拟议的同项目前置 Ticket ID；不同于 plan[].dependsOn。' },
         priority: { type: 'string', enum: ['P0', 'P1', 'P2'] },
@@ -54,8 +55,8 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
     output: textOutput,
     async execute(args) {
       const draft = (args ?? {}) as Record<string, unknown>
-      const { kind, stages } = draft as Pick<CreateTicketInput, 'kind' | 'stages'>
-      return safe({ ...draft, draft: true, workflowRoute: resolveWorkflowRoute(kind, stages) })
+      const { kind, stages, workflowRisk } = draft as Pick<CreateTicketInput, 'kind' | 'stages' | 'workflowRisk'>
+      return safe({ ...draft, draft: true, workflowRoute: resolveWorkflowRoute(kind, stages, workflowRisk) })
     },
   }))
 
@@ -71,6 +72,7 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
         title: { type: 'string' },
         goal: { type: 'string' },
         kind: { type: 'string' },
+        workflowRisk: { type: 'string', enum: ['low', 'medium', 'high'], description: '仅提交用户确认的流程风险和计划；高风险小修/功能不能提交缩短阶段。' },
         stages: { type: 'array', items: { type: 'string', enum: ['analysis', 'requirements', 'design', 'development', 'testing', 'delivery'] } },
         origin: {
           type: 'object',
@@ -87,7 +89,7 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
           },
         },
         acceptance: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['text'], properties: { acId: { type: 'string' }, text: { type: 'string' } } } },
-        plan: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['stage', 'instruction'], properties: { id: { type: 'string' }, title: { type: 'string' }, stage: { type: 'string' }, agentId: { type: 'string' }, instruction: { type: 'string' }, role: { type: 'string', enum: ['execute', 'review', 'test', 'deliver'] }, engineeringMode: { type: 'string', enum: ['standard', 'deep'], description: '仅对已确认计划中的开发执行步骤选择；默认 standard，不增加权限或开启审计。' }, dependsOn: { type: 'array', items: { type: 'string' } } } } },
+        plan: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['stage', 'instruction'], properties: { id: { type: 'string' }, title: { type: 'string' }, stage: { type: 'string' }, agentId: { type: 'string' }, instruction: { type: 'string' }, role: { type: 'string', enum: ['execute', 'review', 'test', 'deliver'] }, reviewTarget: { type: 'string', enum: ['requirement', 'code', 'integration'], description: '审核目标；交付汇总请选择 integration。' }, engineeringMode: { type: 'string', enum: ['standard', 'deep'], description: '仅对已确认计划中的开发执行步骤选择；默认 standard，不增加权限或开启审计。' }, dependsOn: { type: 'array', items: { type: 'string' } } } } },
         agentId: { type: 'string' },
         dependsOn: { type: 'array', items: { type: 'string' }, description: '用户已确认的同项目前置 Ticket ID；全部完成才可派发。不同于 plan[].dependsOn。' },
         priority: { type: 'string', enum: ['P0', 'P1', 'P2'] },

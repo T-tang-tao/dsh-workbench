@@ -129,7 +129,7 @@ function assignmentSortKey(item: AssignmentRecord | undefined, ticket: TicketRec
 function workflowMetrics(tickets: readonly TicketRecord[], source: RunCenterSource): RunCenterWorkflowMetrics[] {
   const groups = new Map<RunCenterWorkflowMetrics['kind'], { totals: RunCenterWorkflowMetrics; elapsed: number[]; tickets: TicketRecord[] }>()
   for (const ticket of tickets) {
-    const kind = resolveWorkflowRoute(ticket.kind).level
+    const kind = resolveWorkflowRoute(ticket.kind, undefined, ticket.workflowRisk).level
     let group = groups.get(kind)
     if (!group) {
       group = { totals: { kind, totalTickets: 0, terminalTickets: 0, completedTickets: 0, elapsedSampleCount: 0 }, elapsed: [], tickets: [] }
