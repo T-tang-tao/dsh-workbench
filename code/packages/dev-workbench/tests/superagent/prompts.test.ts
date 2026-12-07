@@ -45,6 +45,13 @@ describe('worker prompts', () => {
     expect(text).toContain('Ticket：SA-1')
   })
 
+  it('keeps engineering evidence guidance in the development stage', () => {
+    const text = buildWorkerPrompt(facts({ ticket: ticket({ stage: 'development' }) }))
+    expect(text).toContain('仅在已确认计划要求深度审视')
+    expect(text).toContain('附可核查的回归证据')
+    expect(buildWorkerPrompt(facts())).not.toContain('仅在已确认计划要求深度审视')
+  })
+
   it('reflects a read-only permission without touching the role text', () => {
     expect(buildWorkerPrompt(facts({ permission: 'read-only' }))).toContain('宿主授予的权限预设：read-only。')
     expect(rolePrompt()).not.toContain('read-only')

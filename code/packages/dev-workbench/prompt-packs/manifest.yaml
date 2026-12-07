@@ -1,5 +1,5 @@
 pack: worker
-version: 4
+version: 5
 budget: 16000
 fragments:
   - id: agent.preset.project-init
@@ -92,7 +92,7 @@ fragments:
     budget: 500
     source: workflows/review/requirement.md
   - id: workflow.reviewer.plan.code
-    version: 1
+    version: 2
     type: workflow
     appliesTo:
       agent: reviewer
@@ -183,7 +183,7 @@ fragments:
     budget: 400
     source: workflows/worker/stage-design.md
   - id: workflow.worker.stage.development
-    version: 1
+    version: 2
     type: workflow
     appliesTo:
       agent: worker

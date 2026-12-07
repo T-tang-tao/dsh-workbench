@@ -215,7 +215,7 @@ describe('worker pilot uses the shipped pack', () => {
 
     expect(result.text).toContain('Ticket：SA-1')
     expect(result.trace.pack).toBe('worker')
-    expect(result.trace.packVersion).toBe(4)
+    expect(result.trace.packVersion).toBe(5)
     expect(result.trace.pluginVersion).toMatch(/^\d+\.\d+\.\d+/)
     expect(result.trace.composedHash).toBe(hashPromptText(result.text))
     expect(result.trace.teamRules).toEqual({ revision: 0, hash: hashPromptText('团队规则：\n- 只验证版本追溯。') })
