@@ -256,6 +256,29 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     }
   })
 
+  it('preserves the original Assignment and selected mode for a queued retry', async () => {
+    await store.putTicket(ticketOf('SA-WORKER', { status: 'IN_PROGRESS' }))
+    await store.putAssignment(assignmentOf('SA-WORKER', 'asg-worker', 'sa-worker-busy'))
+    await store.putTicket(ticketOf('SA-RETRY', { status: 'BLOCKED', activeAssignmentId: 'asg-original', attempt: 1 }))
+    await store.putAssignment({
+      ...assignmentOf('SA-RETRY', 'asg-original', 'unused'),
+      status: 'ENDED', endReason: 'FAILED', sessionIds: [], currentSessionId: undefined,
+    })
+
+    const queued = await service.retryTicket('SA-RETRY', 'resume')
+    expect(queued).toMatchObject({ status: 'BLOCKED', waitingOn: 'queue' })
+    expect(store.ticket('SA-RETRY')?.queuedRetry).toEqual({ assignmentId: 'asg-original', mode: 'resume' })
+    await store.updateAssignment('asg-worker', current => ({ ...current, status: 'ENDED', endReason: 'COMPLETED' }))
+    await (service as unknown as { drainWorkerQueue(): Promise<void> }).drainWorkerQueue()
+
+    const latest = store.ticket('SA-RETRY')!
+    expect(latest.activeAssignmentId).toBe('asg-original')
+    expect(latest.queuedAt).toBeUndefined()
+    expect(latest.queuedRetry).toBeUndefined()
+    expect(store.assignments('SA-RETRY')).toHaveLength(1)
+    expect(prompts.some(item => item.text.includes('重试（resume）'))).toBe(true)
+  })
+
   it('槽位满时排队，出队后自动派发并清除 queuedAt', async () => {
     await store.putTicket(ticketOf('SA-OCC', { status: 'IN_PROGRESS' }))
     await store.putAssignment(assignmentOf('SA-OCC', 'asg-occ', 'sa-worker-occ'))

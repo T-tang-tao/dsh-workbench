@@ -67,6 +67,7 @@ function resourceView(item: IsolationRecord | undefined): RunResourceView | unde
 }
 
 function waitingOn(ticket: TicketRecord, assignment: AssignmentRecord | undefined): WaitingOn {
+  if (ticket.queuedRetry && ticket.queuedAt) return 'queue'
   if (ticket.status === 'REVIEW') return 'review'
   if (ticket.status === 'BLOCKED' || ticket.status === 'PAUSED') return 'human'
   if (ticket.status === 'READY' && ticket.queuedAt) return 'queue'
@@ -76,6 +77,7 @@ function waitingOn(ticket: TicketRecord, assignment: AssignmentRecord | undefine
 }
 
 function actions(ticket: TicketRecord, assignment: AssignmentRecord | undefined, session: SessionRecord | undefined): RunCenterActions {
+  if (ticket.queuedRetry && ticket.queuedAt) return { canCancel: true, canResume: false, canRetry: false }
   const activeTicket = ticket.status === 'READY' || ticket.status === 'ASSIGNED' || ticket.status === 'IN_PROGRESS'
   const active = activeTicket
     && (Boolean(ticket.queuedAt) || Boolean(assignment && (ACTIVE_ASSIGNMENT_STATUSES.has(assignment.status) || assignment.status === 'PENDING')) || Boolean(session && ACTIVE_SESSION_STATUSES.has(session.status)))
@@ -91,7 +93,7 @@ function diagnostic(code: string, severity: RunDiagnosticSeverity, message: stri
 
 function diagnostics(ticket: TicketRecord, assignment: AssignmentRecord | undefined, session: SessionRecord | undefined, report: ReportRecord | undefined, resource: IsolationRecord | undefined) {
   const result: RunCenterRunView['diagnostics'] = []
-  if (ticket.status === 'READY' && ticket.queuedAt) result.push(diagnostic('QUEUED', 'info', '任务正在等待 Worker 槽位或项目写入租约释放'))
+  if (ticket.queuedAt && (ticket.status === 'READY' || ticket.queuedRetry)) result.push(diagnostic('QUEUED', 'info', ticket.queuedRetry ? '原 Assignment 重试正在排队' : '任务正在等待 Worker 槽位或项目写入租约释放'))
   else if (session && ACTIVE_SESSION_STATUSES.has(session.status)) result.push(diagnostic('RUNNING', 'info', '执行会话正在运行'))
   else if (assignment && assignment.status === 'DISPATCHING') result.push(diagnostic('DISPATCHING', 'info', 'Assignment 正在启动'))
   else if (ticket.status === 'PAUSED') result.push(diagnostic('PAUSED', 'warning', '任务已暂停，等待人工恢复'))
@@ -216,7 +218,7 @@ export function buildRunCenter(project: ProjectOption, source: RunCenterSource):
   const summary: RunCenterSummary = {
     total: runs.length,
     queued: runs.filter(item => item.waitingOn === 'queue').length,
-    active: runs.filter(item => item.actions.canCancel && item.ticketStatus !== 'READY').length,
+    active: runs.filter(item => item.actions.canCancel && item.waitingOn !== 'queue' && item.ticketStatus !== 'READY').length,
     attention: runs.filter(item => item.diagnostics.some(diagnosticItem => diagnosticItem.severity !== 'info') || item.actions.canResume).length,
     terminal: runs.filter(item => item.endedAt !== undefined || TERMINAL_TICKET_STATUSES.has(item.ticketStatus)).length,
     leasedResources: runs.filter(item => item.resource?.status === 'leased').length,

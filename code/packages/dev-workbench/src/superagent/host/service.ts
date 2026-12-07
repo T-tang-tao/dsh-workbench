@@ -424,7 +424,7 @@ export class SuperagentService {
     const project = await this.requireProject(projectId)
     const raw = this.store.tickets().filter(ticket => ticket.projectId === projectId)
     const queue = raw
-      .filter(ticket => (ticket.status === 'READY' || ticket.status === 'REVIEW') && ticket.queuedAt)
+      .filter(ticket => (ticket.status === 'READY' || ticket.status === 'REVIEW' || ticket.status === 'BLOCKED' && ticket.queuedRetry) && ticket.queuedAt)
       .sort((left, right) => (left.queuedAt ?? '').localeCompare(right.queuedAt ?? ''))
     const queuePosition = new Map(queue.map((ticket, index) => [ticket.ticketId, index + 1]))
     const views = raw.map(ticket => this.view(ticket))
@@ -1242,6 +1242,7 @@ export class SuperagentService {
     source: 'manual' | 'automatic' | 'queue',
   ): Promise<TicketDetailView> {
     const ticket = this.mustTicket(ticketId)
+    if (ticket.queuedRetry) throw new Error('原 Assignment 重试正在排队，不能启动新的审核')
     const active = ticket.activeAssignmentId ? this.store.assignment(ticket.activeAssignmentId) : undefined
     const activeStep = ticket.activeStepId
       ? ticket.plan.find(step => step.id === ticket.activeStepId)
@@ -1377,6 +1378,7 @@ export class SuperagentService {
   async retryTicket(ticketId: string, mode: 'new-session' | 'reassign' | 'resume'): Promise<TicketView> {
     const ticket = this.mustTicket(ticketId)
     if (!['BLOCKED', 'REVIEW'].includes(ticket.status)) throw new Error(`只有 BLOCKED/REVIEW 可以重试，当前 ${ticket.status}`)
+    if (ticket.queuedRetry) return this.view(ticket)
     if (ticket.attempt >= ticket.maxAttempts) throw new Error(`已达最大重试次数 ${ticket.maxAttempts}，请拆分新 Ticket`)
     assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     const latest = this.store.assignments(ticketId).at(-1)
@@ -1390,14 +1392,41 @@ export class SuperagentService {
       await this.store.appendEvent(ticketId, 'ticket.auto-gated', gate)
       throw new Error(gate)
     }
+    const retry: NonNullable<TicketRecord['queuedRetry']> = { assignmentId: latest.assignmentId, mode }
     try {
-      await this.slots.reserve(ticketId, 'retry', () => this.dispatcher.relaunch(this.mustTicket(ticketId), latest, mode))
+      await this.dispatchOriginalRetry(ticketId, retry)
     } catch (error) {
       if (!this.slots.isCapacityError(error)) throw error
-      await this.queueTicketForSlot(ticketId, 'retry', 'Worker 槽已满，重试排队')
-      return this.view(this.mustTicket(ticketId))
+      await this.store.updateTicket(ticketId, current => {
+        if (!['BLOCKED', 'REVIEW'].includes(current.status) || current.queuedRetry
+          || (current.activeAssignmentId && current.activeAssignmentId !== retry.assignmentId)) return current
+        const now = new Date().toISOString()
+        return { ...current, queuedAt: current.queuedAt ?? now, queuedRetry: retry, revision: current.revision + 1, updatedAt: now }
+      })
+      await this.store.appendEvent(ticketId, 'ticket.queued', `Worker 槽已满，${retry.mode} 重试等候原 Assignment ${retry.assignmentId}`)
     }
     return this.view(this.mustTicket(ticketId))
+  }
+
+  private async dispatchOriginalRetry(ticketId: string, retry: NonNullable<TicketRecord['queuedRetry']>, fromQueue = false): Promise<void> {
+    await this.slots.reserve(ticketId, 'retry', async () => {
+      const current = this.mustTicket(ticketId)
+      if (!['BLOCKED', 'REVIEW'].includes(current.status) || current.attempt >= current.maxAttempts) {
+        throw new Error('Ticket 已改变状态或用尽重试次数')
+      }
+      if (fromQueue ? current.queuedRetry?.assignmentId !== retry.assignmentId || current.queuedRetry?.mode !== retry.mode : !!current.queuedRetry) {
+        throw new Error('重试请求已替换，请刷新后继续')
+      }
+      if (this.store.approvals(ticketId).some(item => item.status === 'pending')) throw new Error('存在待审批事项，不能重试')
+      const original = this.store.assignment(retry.assignmentId)
+      if (!original || original.ticketId !== ticketId || original.stage !== current.stage
+        || this.store.assignments(ticketId).at(-1)?.assignmentId !== retry.assignmentId) {
+        throw new Error('原 Assignment 不再是当前阶段的最近尝试，拒绝恢复')
+      }
+      const gate = reviewDispatchGate(nextPendingStep(current), this.projectPolicy(current.projectId))
+      if (gate) throw new Error(gate)
+      await this.dispatcher.relaunch(current, original, retry.mode)
+    })
   }
 
   async pauseTicket(ticketId: string, reason?: string): Promise<TicketView> {
@@ -1452,6 +1481,7 @@ export class SuperagentService {
       activeAssignmentId: undefined,
       activeStepId: undefined,
       queuedAt: undefined,
+      queuedRetry: undefined,
       reviewDispatchRequestedAt: undefined,
       stages: current.stages.map(item => item.name === current.stage
         && !['PASSED', 'SKIPPED', 'CANCELLED'].includes(item.status)
@@ -1589,6 +1619,7 @@ export class SuperagentService {
   private async advanceTicket(ticketId: string, actor: 'human' | 'agent', note?: string): Promise<TicketView> {
     const ticket = this.mustTicket(ticketId)
     if (!['REVIEW', 'BLOCKED'].includes(ticket.status)) throw new Error(`Ticket 当前状态 ${ticket.status}，不能验收`)
+    if (ticket.queuedRetry) throw new Error('原 Assignment 重试正在排队，不能提前验收')
     const evalRecord = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
     if (evalRecord?.gate !== 'PASS') throw new Error('最近一次 Eval 未通过，不能直接验收通过')
     const open = stageSteps(ticket)
@@ -1659,7 +1690,7 @@ export class SuperagentService {
 
   private async maybeAutoAdvance(ticketId: string): Promise<void> {
     const ticket = this.store.ticket(ticketId)
-    if (!ticket) return
+    if (!ticket || ticket.queuedRetry) return
     const evalRecord = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
     const policy = this.projectPolicy(ticket.projectId)
     const step = currentStep(ticket)
@@ -1764,11 +1795,10 @@ export class SuperagentService {
   }
 
   /** 所有“槽位已满”路径共用的排队落库与事件。 */
-  private async queueTicketForSlot(ticketId: string, entrypoint: 'start' | 'review' | 'retry', message: string): Promise<void> {
+  private async queueTicketForSlot(ticketId: string, entrypoint: 'start' | 'review', message: string): Promise<void> {
     const now = new Date().toISOString()
     await this.store.updateTicket(ticketId, current => ({
       ...current,
-      ...(entrypoint === 'retry' ? { status: 'READY' as const, blockedReason: undefined } : {}),
       queuedAt: current.queuedAt ?? now,
       ...(entrypoint === 'review' ? { reviewDispatchRequestedAt: current.reviewDispatchRequestedAt ?? now } : {}),
       revision: current.revision + 1,
@@ -1788,18 +1818,38 @@ export class SuperagentService {
   }
 
   private waitsForProjectWriteLease(ticket: TicketRecord): boolean {
-    return ticket.kind !== TECHNICAL_AUDIT && !ticket.reviewDispatchRequestedAt
-      && currentStep(ticket)?.role !== 'review'
-      && Boolean(findProjectWriteLease(this.store.isolations(), ticket.projectRoot))
+    if (ticket.kind === TECHNICAL_AUDIT || ticket.reviewDispatchRequestedAt || currentStep(ticket)?.role === 'review') return false
+    const write = findProjectWriteLease(this.store.isolations(), ticket.projectRoot)
+    if (!write) return false
+    // A resume still confirms and releases its own previous lease; a different writer must wait.
+    return write.assignmentId !== ticket.queuedRetry?.assignmentId
   }
 
   private async drainWorkerQueueLocked(): Promise<void> {
     while (!this.slots.full()) {
       const next = this.store.tickets()
-        .filter(ticket => (ticket.status === 'READY' || ticket.status === 'REVIEW') && Boolean(ticket.queuedAt))
+        .filter(ticket => Boolean(ticket.queuedAt) && (ticket.status === 'READY' || ticket.status === 'REVIEW'
+          || ticket.status === 'BLOCKED' && Boolean(ticket.queuedRetry)))
+        .filter(ticket => !ticket.queuedRetry || !this.store.approvals(ticket.ticketId).some(item => item.status === 'pending'))
         .filter(ticket => !this.waitsForProjectWriteLease(ticket))
         .sort((left, right) => (left.queuedAt ?? '').localeCompare(right.queuedAt ?? ''))[0]
       if (!next) return
+      if (next.queuedRetry) {
+        const retry = next.queuedRetry
+        try {
+          await this.dispatchOriginalRetry(next.ticketId, retry, true)
+        } catch (error) {
+          if (this.slots.isCapacityError(error)) return
+          const message = error instanceof Error ? error.message : String(error)
+          await this.store.appendEvent(next.ticketId, 'ticket.queue-failed', message)
+          await this.store.updateTicket(next.ticketId, current =>
+            current.queuedRetry?.assignmentId === retry.assignmentId && current.queuedRetry.mode === retry.mode
+              ? { ...current, queuedAt: undefined, queuedRetry: undefined, blockedReason: message, revision: current.revision + 1, updatedAt: new Date().toISOString() }
+              : current).catch(() => undefined)
+          if (this.store.ticket(next.ticketId)?.queuedRetry) return
+        }
+        continue
+      }
       const reviewRequested = Boolean(next.reviewDispatchRequestedAt)
       await this.store.updateTicket(next.ticketId, current => ({
         ...current,
