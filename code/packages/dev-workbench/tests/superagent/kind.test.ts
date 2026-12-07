@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { resolveWorkflowRoute } from '../../src/superagent/host/workflow-route.ts'
 import { DEFAULT_PROJECT_POLICY, defaultPlan, stagesFor } from '../../src/superagent/host/service.ts'
 import type { ProjectPolicy } from '../../src/superagent/shared/api.ts'
 
@@ -66,5 +67,20 @@ describe('任务类型决定阶段模板', () => {
     expect(plan.find(step => step.stage === 'testing')?.role).toBe('test')
     expect(plan.find(step => step.stage === 'delivery')?.role).toBe('deliver')
     expect(plan.find(step => step.stage === 'development' && step.role !== 'review')?.role).toBe('execute')
+  })
+})
+
+describe('workflow preview and Ticket routing', () => {
+  it('explains small repair, feature, and conservative fallback without skipping delivery', () => {
+    expect(resolveWorkflowRoute('bug')).toMatchObject({ level: 'quick-fix', stages: ['analysis', 'development', 'testing', 'delivery'], custom: false })
+    expect(resolveWorkflowRoute('feature')).toMatchObject({ level: 'feature', stages: stagesFor('feature') })
+    expect(resolveWorkflowRoute('unknown')).toMatchObject({ level: 'full-project', stages: stagesFor('requirement') })
+  })
+
+  it('shows the required analysis step for a custom or specialized route', () => {
+    expect(resolveWorkflowRoute('ui-design').stages).toEqual(['analysis', 'design'])
+    expect(resolveWorkflowRoute('bug', ['development', 'testing'])).toMatchObject({
+      stages: ['analysis', 'development', 'testing'], custom: true,
+    })
   })
 })

@@ -3,6 +3,7 @@ import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
 import type { CreateTicketInput, ReportInput, ReviewInput } from '../shared/api.ts'
 import { callerSessionId, withCallerSession } from './call-session.ts'
 import type { SuperagentService, TicketControlOp } from './service.ts'
+import { resolveWorkflowRoute } from './workflow-route.ts'
 
 const safe = <T>(value: T): unknown => JSON.parse(JSON.stringify(value ?? null))
 
@@ -16,7 +17,7 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
 
   disposers.push(ctx.tools.register({
     name: 'dsh_superagent_draft',
-    description: '主控 Agent 专用：当用户表达了一个研发需求、但还没确认执行时，用这个工具把结构化需求草稿作为工具结果返回。它不创建 Ticket、不写入存储、不渲染卡片；客户端不会显示任务卡，你要把草稿全文写进对话正文，等用户回复「通过」后才按需求写作流程写入 draft 需求资产（requirements.yaml、模块 README、产品文档、功能用例）并运行机检。只有用户明确说“直接建单/马上执行”时才改用 dsh_superagent_submit。',
+    description: '主控 Agent 专用：当用户表达了一个研发需求、但还没确认执行时，用这个工具把结构化需求草稿作为工具结果返回。它不创建 Ticket、不写入存储、不渲染卡片；用 workflowRoute 解释预览阶段及原因，明确指出小修仍需已有上下文；客户端不会显示任务卡，你要把草稿全文写进对话正文，等用户回复「通过」后才按需求写作流程写入 draft 需求资产（requirements.yaml、模块 README、产品文档、功能用例）并运行机检。只有用户明确说“直接建单/马上执行”时才改用 dsh_superagent_submit。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -51,7 +52,8 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
     output: textOutput,
     async execute(args) {
       const draft = (args ?? {}) as Record<string, unknown>
-      return safe({ draft: true, ...draft })
+      const { kind, stages } = draft as Pick<CreateTicketInput, 'kind' | 'stages'>
+      return safe({ ...draft, draft: true, workflowRoute: resolveWorkflowRoute(kind, stages) })
     },
   }))
 
