@@ -300,3 +300,5 @@ Phase 2A 与 Worker 试点已完成。Phase 3A 的主控 Host 角色改由 `agen
 Phase 3A 的审核计划默认指令与审核派发段也已纳入 Prompt Pack。审核派发记录实际模板版本；对已保存的历史／自定义计划，仅在内容等于当前默认规则时才归因到对应规则版本。此批不迁移 preset persona，Host 权限和 Eval 门禁不变。
 
 Phase 3A 已将八个 Cordis preset 的 persona 正文迁入 `prompt-packs/presets/`，每个正文有独立稳定 ID 与版本；Cordis 通过插件包自身的路径读取原始文本，继续由 DSH persona 解析 `{{model}}`。主控 Host 注入与 preset 注入仍各有职责，此批不合并两者的指令，也不改变工具、权限或模型设置。
+
+Phase 3B 的项目初始化、开发任务拆解和方案审阅已使用浏览器端的版本化 catalog。它只维护静态描述、稳定 ID 和占位符；项目路径等运行时事实仍由页面传入，替换后的用户文本不做二次解释。需求任务及通用 Agent 交接、Skill 登记另行迁移。
