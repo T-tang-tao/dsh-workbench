@@ -54,7 +54,7 @@ Workbench client   ──✗──► SuperAgent 业务模块
 - **主控会话按作用域一个**：项目主控由 `sa-orchestrator-<projectHash>` 确定性生成；Work 主控由 `sa-work-<workId>` 生成，工作区根取主项目根，无项目时取工作台工作区根；重复打开复用同一会话。主控定位为「任务总控」——项目或 Work 的唯一对话入口与调度台，理解目标、判断是否建单、拆分任务、跟踪汇总；只读、不占 Worker 槽（§9 `agent-orchestrator` 不可分配，只协调）。
 - Work 主控的读取与绑定由 `workControlContext` / `bindWorkControl` 与内部 `WorkControlPort` 承担；Work 持久保存 `mainControl`（会话、工作区根、项目锚点、时间与主体），绑定不是 Work 状态变更，也不写 Work 状态历史。
 - 从 Work 主控创建 Ticket 时按调用方会话自动写入 `{kind:'work'}` 链接；有项目关联时 Ticket 项目必须是关联项目之一，无项目 Work 不自动补关联，建单前必须显式选择项目。
-- **并发单位是 Ticket**，不是会话也不是 Agent 层级：同一项目可并列多张 Ticket，各有独立 Assignment / Session / Guard / Mandate；`parentTicketId` 与 `dependsOn` 表达拆分与依赖。用户从主控进入是把目标拆成多张 Ticket 交给各自 Worker，而不是派生下级主控。
+- **并发单位是 Ticket**，不是会话也不是 Agent 层级：同一项目可并列多张 Ticket，各有独立 Assignment / Session / Guard / Mandate；`parentTicketId` 与 `dependsOn` 表达拆分与依赖。用户从主控进入是把目标拆成多张 Ticket 交给各自 Worker，而不是派生下级主控。创建 Ticket 时可声明已存在的同项目前置 Ticket；依赖不可重复，与 `plan[].dependsOn` 分开。所有前置 Ticket 进入 `COMPLETED` 后才允许启动或重试；被拒绝的启动不占 Worker 槽，需在前置完成后重新启动。取消、失败、仅进入审核而未完成均不满足依赖。
 - 全局 Worker 槽由 Host 的 `maxConcurrentWorkers` 配置（默认值 1），`activeWorkers()` 跨所有 Ticket 统计。READY Ticket 在槽位繁忙时记录 `queuedAt` 并排队，按时间顺序出队。项目策略页展示真实 Worker 使用量和队列；当前不提供多 Worker 并行或项目级配额；同一 Project 的冲突写执行由执行隔离租约互斥约束。Git 项目优先用 Worktree，非 Git 项目用隔离目录，测试数据、报告与端口按租约隔离。共享只读会话不写入项目。Windows 下 Git Worktree 的 add/remove 固定带 `-c core.longpaths=true`，避免深项目路径与隔离根拼接后超过 MAX_PATH；Worktree 创建或清理失败时不回退到共享写。
 
 

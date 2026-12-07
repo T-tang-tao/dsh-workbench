@@ -43,6 +43,7 @@ import type { WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
 import { buildRunCenter } from './run-center.ts'
 import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProject } from './migration.ts'
 import { ExecutionIsolationManager } from './isolation.ts'
+import { assertTicketDependenciesCompleted, normalizeTicketDependencies } from './ticket-dependencies.ts'
 import { countOccupiedWorkers, WorkerSlotManager, type WorkerEntrypoint } from './slots.ts'
 import type {
   ApprovalRecord, AssignmentRecord, DeliverableRecord, EvalRecord, MandateRecord, ReportRecord, ReviewRecord,
@@ -976,6 +977,7 @@ export class SuperagentService {
       if (existing) return this.view(this.mustTicket(existing))
     }
     const project = await this.requireProject(input.projectId)
+    const dependsOn = normalizeTicketDependencies(input.dependsOn, project.id, id => this.store.ticket(id))
     const callSession = callerSessionId()
     const callerWorkId = callSession ? Runtime.workIdFromSession(callSession) : undefined
     let workContext: WorkControlContext | undefined
@@ -1040,7 +1042,7 @@ export class SuperagentService {
       mode: 'async',
       attempt: 0,
       maxAttempts: projectPolicy.maxAttempts,
-      dependsOn: [],
+      dependsOn,
       revision: 0,
       createdBy,
       createdAt: now,
@@ -1069,7 +1071,7 @@ export class SuperagentService {
       mode: 'async',
       attempt: 0,
       maxAttempts: projectPolicy.maxAttempts,
-      dependsOn: [],
+      dependsOn,
       revision: 0,
       createdBy,
       createdAt: now,
@@ -1123,6 +1125,7 @@ export class SuperagentService {
     let ticket = this.mustTicket(ticketId)
     if (ticket.status === 'CREATED') throw new Error('Ticket 还没有计划或验收标准，不能启动')
     if (ticket.status !== 'READY') throw new Error(`Ticket 当前状态 ${ticket.status}，不能启动`)
+    assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     const policy = this.projectPolicy(ticket.projectId)
     const reviewed = applyReviewPolicy(ticket.plan, policy, true)
     if (reviewed.changed) {
@@ -1221,6 +1224,7 @@ export class SuperagentService {
       throw new Error(`Ticket 当前状态 ${ticket.status}，不能启动独立审核`)
     }
 
+    assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     const step = nextPendingStep(ticket)
     if (!step || step.role !== 'review') throw new Error('Ticket 当前没有待启动的独立审核')
     if (step.stage !== ticket.stage) {
@@ -1315,6 +1319,7 @@ export class SuperagentService {
     const ticket = this.mustTicket(ticketId)
     if (!['BLOCKED', 'REVIEW'].includes(ticket.status)) throw new Error(`只有 BLOCKED/REVIEW 可以重试，当前 ${ticket.status}`)
     if (ticket.attempt >= ticket.maxAttempts) throw new Error(`已达最大重试次数 ${ticket.maxAttempts}，请拆分新 Ticket`)
+    assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     const latest = this.store.assignments(ticketId).at(-1)
     if (mode === 'reassign' || !latest) {
       if (latest) await this.dispatcher.stopPreviousExecution(ticket, latest)

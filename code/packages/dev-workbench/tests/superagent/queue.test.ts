@@ -170,6 +170,28 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     expect(service.ticket('SA-WAIT').ticket.waitingOn).toBe('human')
   })
 
+  it('前置 Ticket 未完成时不占用槽位，完成后才派发', async () => {
+    await store.putTicket(ticketOf('SA-PREREQ', { status: 'REVIEW' }))
+    await store.putTicket(ticketOf('SA-DEPENDENT', { dependsOn: ['SA-PREREQ'] }))
+    await expect(service.startTicket('SA-DEPENDENT')).rejects.toThrow('SA-PREREQ 尚未完成')
+    expect(store.assignments('SA-DEPENDENT')).toHaveLength(0)
+    expect(store.ticket('SA-DEPENDENT')?.queuedAt).toBeUndefined()
+
+    await store.updateTicket('SA-PREREQ', current => ({ ...current, status: 'COMPLETED' }))
+    expect((await service.startTicket('SA-DEPENDENT')).status).toBe('IN_PROGRESS')
+    expect(store.assignments('SA-DEPENDENT')).toHaveLength(1)
+  })
+
+  it('建单只允许绑定已存在的同项目前置 Ticket', async () => {
+    await store.putTicket(ticketOf('SA-OTHER', { projectId: 'other' }))
+    await store.putTicket(ticketOf('SA-PARENT'))
+    const create = (dependsOn: string[]) => service.createTicket({ projectId: 'demo', title: '后续任务', goal: '检查依赖', dependsOn }, 'tester')
+    await expect(create(['SA-OTHER'])).rejects.toThrow('不属于当前项目')
+    await expect(create(['SA-MISSING'])).rejects.toThrow('不存在')
+    await expect(create(['SA-PARENT', ' SA-PARENT '])).rejects.toThrow('不能重复')
+    expect((await create(['SA-PARENT'])).dependsOn).toEqual(['SA-PARENT'])
+  })
+
   it('槽位满时排队，出队后自动派发并清除 queuedAt', async () => {
     await store.putTicket(ticketOf('SA-OCC', { status: 'IN_PROGRESS' }))
     await store.putAssignment(assignmentOf('SA-OCC', 'asg-occ', 'sa-worker-occ'))
