@@ -24,7 +24,7 @@ import { EffectQueue } from './effects.ts'
 import { buildWorkControlPrompt, buildWorkerPromptWithTrace, formatPriorBlock, ORCHESTRATOR_PROMPT, type WorkerPromptResult } from './prompts.ts'
 import { countActiveWorkers, endStaleAssignments, verifyStaleExecutions } from './recovery.ts'
 import {
-  activeReviewTarget, applyReviewPolicy, currentStep, nextPendingStep, normalizePlan, reviewDispatchGate, reviewFindingsBrief, reviewOutcome, reviewRetries, repeatedFindings, REVIEW_INSTRUCTION, stageSteps,
+  activeReviewTarget, applyReviewPolicy, assertPlanDependencies, currentStep, nextPendingStep, normalizePlan, reviewDispatchGate, reviewFindingsBrief, reviewOutcome, reviewRetries, repeatedFindings, REVIEW_INSTRUCTION, stageSteps,
 } from './plan.ts'
 import { projectExecutionState, ticketDetail, ticketView } from './views.ts'
 import { ApprovalDesk } from './approvals.ts'
@@ -1023,6 +1023,7 @@ export class SuperagentService {
       ? input.plan
       : defaultPlan(stages.filter(item => item.status !== 'PASSED').map(item => item.name), projectPolicy)
     const plan = applyReviewPolicy(normalizePlan(rawPlan, goal, input.agentId), projectPolicy).plan
+    assertPlanDependencies(plan, stages.map(item => item.name))
     const ticketId = this.nextTicketId()
     const now = new Date().toISOString()
     let links = (input.links ?? []).filter(link => link.kind !== 'text')
@@ -1119,6 +1120,7 @@ export class SuperagentService {
         ? acceptance.map((item, index) => ({ acId: item.acId ?? `AC-${String(index + 1).padStart(2, '0')}`, text: item.text, status: 'pending' as const }))
         : current.acceptance
       const nextPlan = applyReviewPolicy(normalizePlan(plan, current.goal), this.projectPolicy(current.projectId)).plan
+      assertPlanDependencies(nextPlan, current.stages.map(item => item.name))
       return {
         ...current,
         plan: nextPlan,
