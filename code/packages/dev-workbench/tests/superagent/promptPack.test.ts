@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -213,7 +214,7 @@ describe('worker pilot uses the shipped pack', () => {
 
     expect(result.text).toContain('Ticket：SA-1')
     expect(result.trace.pack).toBe('worker')
-    expect(result.trace.packVersion).toBe(3)
+    expect(result.trace.packVersion).toBe(4)
     expect(result.trace.pluginVersion).toMatch(/^\d+\.\d+\.\d+/)
     expect(result.trace.composedHash).toBe(hashPromptText(result.text))
     expect(result.trace.fragments.map(item => item.id)).toEqual(expect.arrayContaining([
@@ -295,6 +296,33 @@ describe('worker pilot uses the shipped pack', () => {
     ]))
     expect(composeReviewerDispatch(target, 'SA-1', '已保存的自定义审核规则').fragments.map(item => item.id))
       .toEqual(['task.reviewer.dispatch'])
+  })
+
+  it('loads all eight Cordis personas from versioned assets with byte-equivalent text', () => {
+    const packageUrl = new URL('../../package.json', import.meta.url)
+    const patch = readFileSync(new URL('../../cordis.patch.yml', import.meta.url), 'utf8')
+    const expected = {
+      'project-init': 'a5571daf99eefbee263fe8e35f0197c63453795a1c1ec6003cccce86a656ceb0',
+      'requirement-engineer': '97bd732b97a3d0f2eaa8b2f437be0fd236d6993c8a2bddb40e7acaf672830b01',
+      'development-engineer': 'c20b88571f950e3d02a69406ea951f3cfa751c94ec72a7aeced3fecdfabb6a4c',
+      'dev-workbench': '04127ad4c32aa6d77b2118e0304317fa04d4ac9328d6b164b5cfff37c83d5b13',
+      'workbench-orchestrator': '09f889fbd6d1e336fbcd00a33cc7c987704ae736fe3f71854e976495e03cf995',
+      'requirement-reviewer': '2bce1b70d5ffd7c06eb002d1b0600fa6dd8c3992acb9d10b1c5d60266a1e3a8e',
+      'code-reviewer': '4efc78b1cb89c5c9e9c24c45ac41d2173a6bbd14e59b97949a05ede3f643b49c',
+      'uiux-design-engineer': '4eb70987dfe9002b5b2e64831b70d9ea4ced5044f6ec5d64a7763169cde69268',
+    }
+    const presets = [...patch.matchAll(/^    - id: preset-([a-z0-9-]+)\r?\n([\s\S]*?)(?=^    - id: |$(?![\s\S]))/gm)]
+    expect(presets.map(match => match[1]).sort()).toEqual(Object.keys(expected).sort())
+    for (const [, id, config] of presets) {
+      const expression = config.match(/^ {14}prefix: !!js (.+)\r?$/m)?.[1]
+      expect(expression).toBeTruthy()
+      const raw = new Function('process', 'baseUrl', `return (${expression})`)(process, packageUrl.href) as string
+      expect(createHash('sha256').update(raw).digest('hex')).toBe(expected[id as keyof typeof expected])
+      const fragment = composePrompt({ ids: [`agent.preset.${id}`] })
+      expect(fragment.text).toBe(raw.trimEnd())
+      expect(fragment.text).toContain('{{model}}')
+      expect(fragment.trace.fragments[0]).toMatchObject({ id: `agent.preset.${id}`, version: 1 })
+    }
   })
 
   it('ships prompt-packs with the plugin package', () => {
