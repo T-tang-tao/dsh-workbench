@@ -65,6 +65,45 @@ describe('execution isolation', () => {
     await rm(project, { recursive: true, force: true })
   })
 
+  it('rejects missing or non-directory roots before creating a write lease', async () => {
+    const root = await tempDir()
+    try {
+      const store = fakeStore()
+      const manager = new ExecutionIsolationManager(store, { root })
+      const file = join(root, 'not-a-directory')
+      await writeFile(file, 'input')
+      const request = { ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', intent: 'write' as const }
+      for (const projectRoot of ['', join(root, 'missing'), file]) {
+        await expect(manager.acquire({ ...request, projectRoot })).rejects.toThrow('拒绝写入隔离')
+      }
+      expect(store.isolations()).toHaveLength(0)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('serializes concurrent requests for one port across two projects', async () => {
+    const root = await tempDir()
+    const projectA = join(root, 'project-a')
+    const projectB = join(root, 'project-b')
+    try {
+      await Promise.all([mkdir(projectA), mkdir(projectB)])
+      const store = fakeStore()
+      const manager = new ExecutionIsolationManager(store, { root: join(root, 'leases') })
+      const first = { ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot: projectA, intent: 'read' as const, port: 42002 }
+      const second = { ...first, ticketId: 'T2', assignmentId: 'A2', sessionId: 'S2', projectRoot: projectB }
+      const [a, b] = await Promise.allSettled([manager.acquire(first), manager.acquire(second)])
+      expect(b).toMatchObject({ status: 'rejected', reason: expect.objectContaining({ message: expect.stringContaining('端口 42002') }) })
+      if (a.status !== 'fulfilled') throw a.reason
+      await manager.release(a.value.isolationId, 'test')
+      const next = await manager.acquire(second)
+      expect(next.port).toBe(42002)
+      await manager.release(next.isolationId, 'test')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('copies a non-git project into a disposable directory and cleans it up', async () => {
     const root = await tempDir()
     const project = await tempDir()
