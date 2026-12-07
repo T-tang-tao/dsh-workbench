@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "skills": [
+    {
+      "id": "skill.ui-design-brief",
+      "version": 1,
+      "source": "skills-ui/ui-design-brief/SKILL.md",
+      "presets": [
+        "uiux-design-engineer"
+      ],
+      "sha256": "6972205deafef4b1f12813e4910fc35bf37cae05a5452a176b550ca3d23a678d"
+    },
+    {
+      "id": "skill.ui-impact-triage",
+      "version": 1,
+      "source": "skills-ui/ui-impact-triage/SKILL.md",
+      "presets": [
+        "uiux-design-engineer"
+      ],
+      "sha256": "76e83f44414da9d30e39d000e2c47ced2a66f4fccbae6b33779d26c66c6bc596"
+    },
+    {
+      "id": "skill.ui-product-ux",
+      "version": 1,
+      "source": "skills-ui/ui-product-ux/SKILL.md",
+      "presets": [
+        "uiux-design-engineer"
+      ],
+      "sha256": "9de72583e446229137fd24c9c7f592b1b374e8cc64ddc3d37bf3b3617e897b74"
+    },
+    {
+      "id": "skill.ui-prototype",
+      "version": 1,
+      "source": "skills-ui/ui-prototype/SKILL.md",
+      "presets": [
+        "uiux-design-engineer"
+      ],
+      "sha256": "27b74cb1fb59a4214e01128b1dd629bd48de28449dc6f9668686716c96e55b8d"
+    },
+    {
+      "id": "skill.assertion-check",
+      "version": 1,
+      "source": "skills/assertion-check/SKILL.md",
+      "presets": [
+        "dev-workbench",
+        "development-engineer",
+        "requirement-engineer",
+        "uiux-design-engineer"
+      ],
+      "sha256": "4225c89ecc19a9f5e6621bd79b3a5d6bdf0cbb97b138bca00b2a4928f72bcb4c"
+    },
+    {
+      "id": "skill.env-check",
+      "version": 1,
+      "source": "skills/env-check/SKILL.md",
+      "presets": [
+        "dev-workbench",
+        "development-engineer",
+        "requirement-engineer",
+        "uiux-design-engineer"
+      ],
+      "sha256": "6dd047dda3d0a067244799baefa365b5553d0feba9239155d7071af59a2c8a5d"
+    },
+    {
+      "id": "skill.error-retry",
+      "version": 1,
+      "source": "skills/error-retry/SKILL.md",
+      "presets": [
+        "dev-workbench",
+        "development-engineer",
+        "requirement-engineer",
+        "uiux-design-engineer"
+      ],
+      "sha256": "0b073f43324965532b386b5f643880fcac0ae93d3c02133b6b3eb53c4afaf988"
+    },
+    {
+      "id": "skill.log-analysis",
+      "version": 1,
+      "source": "skills/log-analysis/SKILL.md",
+      "presets": [
+        "dev-workbench",
+        "development-engineer",
+        "requirement-engineer",
+        "uiux-design-engineer"
+      ],
+      "sha256": "d785c53b24fd6e0eaacef7d1e243062dfc74c2abad5b5717c1d982e427070a10"
+    },
+    {
+      "id": "skill.product-doc-writing",
+      "version": 1,
+      "source": "skills/product-doc-writing/SKILL.md",
+      "presets": [
+        "dev-workbench",
+        "development-engineer",
+        "requirement-engineer",
+        "uiux-design-engineer"
+      ],
+      "sha256": "f74ca1b9075872f9c116e761254e23b0141aea5fe9d36d78f44b89c3e0c56787"
+    },
+    {
+      "id": "skill.report-template",
+      "version": 1,
+      "source": "skills/report-template/SKILL.md",
+      "presets": [
+        "dev-workbench",
+        "development-engineer",
+        "requirement-engineer",
+        "uiux-design-engineer"
+      ],
+      "sha256": "58af6e194a2662664cfca2742bc792d4ef38fb1a135a36e330b14b0d292ec2c9"
+    },
+    {
+      "id": "skill.requirement-writing",
+      "version": 1,
+      "source": "skills/requirement-writing/SKILL.md",
+      "presets": [
+        "dev-workbench",
+        "development-engineer",
+        "requirement-engineer",
+        "uiux-design-engineer"
+      ],
+      "sha256": "37970369fb91701d8fc00c68a3ec77a300323e5b2240e2d08484b3d3d05d4d89"
+    },
+    {
+      "id": "skill.role-definition",
+      "version": 1,
+      "source": "skills/role-definition/SKILL.md",
+      "presets": [
+        "dev-workbench",
+        "development-engineer",
+        "requirement-engineer",
+        "uiux-design-engineer"
+      ],
+      "sha256": "8c5dc8f95633c744d3e80682e4657b73017ea10119de08d4ad94ee24fe1121a2"
+    },
+    {
+      "id": "skill.test-design",
+      "version": 1,
+      "source": "skills/test-design/SKILL.md",
+      "presets": [
+        "dev-workbench",
+        "development-engineer",
+        "requirement-engineer",
+        "uiux-design-engineer"
+      ],
+      "sha256": "2cdf6f63d54bf541fde42f4484194b03a842d86b2e0c618941014ffb484b9efa"
+    },
+    {
+      "id": "skill.test-workflow",
+      "version": 1,
+      "source": "skills/test-workflow/SKILL.md",
+      "presets": [
+        "dev-workbench",
+        "development-engineer",
+        "requirement-engineer",
+        "uiux-design-engineer"
+      ],
+      "sha256": "39fadc0a4f7cedb6228f09ff9d25157f8b39b1126fe5eac5dc0c5534e495639c"
+    },
+    {
+      "id": "skill.traceability",
+      "version": 1,
+      "source": "skills/traceability/SKILL.md",
+      "presets": [
+        "dev-workbench",
+        "development-engineer",
+        "requirement-engineer",
+        "uiux-design-engineer"
+      ],
+      "sha256": "4bd3afd8e6edec7636dd9d1dccd5dbc0d59a8fc5a9e526ae5acc415f1e109322"
+    }
+  ]
+}

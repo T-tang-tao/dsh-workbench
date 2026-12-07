@@ -6,6 +6,7 @@ import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { resolveTaskTemp } from './task-temp.mjs'
 import { packages, selectedPackages } from './packages.mjs'
+import { validateSkillCatalog } from './check-skill-catalog.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const argument = process.argv[2] && !process.argv[2].startsWith('--package=') ? resolve(root, process.argv[2]) : undefined
@@ -90,6 +91,7 @@ function inspect(archive, target) {
     const extracted = spawnSync('tar', ['-xf', local, '-C', staging], { cwd: root })
     if (extracted.status !== 0) throw new Error(extracted.stderr?.toString() || 'Cannot extract plugin archive')
     const packedRoot = join(staging, 'package')
+    if (target.skills > 0) errors.push(...validateSkillCatalog(packedRoot))
     if (target.runtime) {
       const presetBlocks = [...patch.stdout.matchAll(/^    - id: preset-([a-z0-9-]+)\r?\n([\s\S]*?)(?=^    - id: |$(?![\s\S]))/gm)]
       const baseUrl = pathToFileURL(join(packedRoot, 'package.json')).href
