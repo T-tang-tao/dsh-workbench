@@ -44,6 +44,8 @@ export interface EnvironmentRow { id: string; address: string; isDefault?: boole
 export interface DesignCase { caseId: string; title: string; module: string; suite: string; priority: string; automation: string; source: string; implemented: boolean }
 export interface ProjectView {
   project: ProjectRow; environments: EnvironmentRow[]; cases: DesignCase[]; defaultEnv: string; defaultSuite: string; defaultLevel: string; defaultReport: string
+  /** 从项目清单解析的源代码目录；非 Git 或不存在不视为可绑定的版本。 */
+  sourceCheckoutPath?: string
   /** 项目清单 TEST_PROJECT.yaml 的 SHA256；项目上下文用它标识项目元数据版本。 */
   revision?: string
   /** 项目约定的三份文件检查结果；缺省表示后端还没投影该字段，页面不提示。 */
@@ -77,6 +79,8 @@ export interface TaskView {
   timedOut?: boolean
   timeoutMs?: number
   workspaceRoot: string; archiveComplete: boolean; effectivePass: boolean
+  /** Formal run's clean local source checkout before and after execution; not a deployed endpoint attestation. */
+  sourceRevision?: { root: string; commit: string }
   message: string; exitCode: number | null; command: CommandView
   /** 发起该任务的 DSH 会话；页面手动发起的运行没有归属，缺省即无入口。 */
   sessionId?: string

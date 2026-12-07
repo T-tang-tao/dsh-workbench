@@ -77,7 +77,9 @@ describe('evaluate', () => {
         performance: { status: 'measured' as const, unit: 'ms', environment: 'isolated', baseline: 2, candidate: 1, baselineRun: sameRun, candidateRun: sameRun },
       },
     }
-    expect(check({ report: measured, runs: [{ taskId: 'run-1', archiveComplete: true, effectivePass: true }] })?.ok).toBe(false)
+    const source = { root: '/p', commit: 'a'.repeat(40) }
+    const measuredRun = { taskId: 'run-1', projectId: 'p', sourceRevision: source, archiveComplete: true, effectivePass: true }
+    expect(check({ report: measured, formalSource: source, runs: [measuredRun] })?.ok).toBe(false)
   })
 
   it('recognizes test evidence outside testing without relying on note keywords', () => {
@@ -110,7 +112,15 @@ describe('evaluate', () => {
     const missing = evaluate(input({ ticket: testTicket, report: testReport, runs: [] }))
     expect(missing.gate).toBe('INCOMPLETE')
     expect(missing.checks.find(c => c.name === 'formal-test')?.ok).toBe(false)
-    const passed = evaluate(input({ ticket: testTicket, report: testReport, runs: [{ taskId: 'run-1', archiveComplete: true, effectivePass: true }] }))
+    const formalSource = { root: '/p', commit: 'a'.repeat(40) }
+    const verified = { taskId: 'run-1', projectId: 'p', sourceRevision: formalSource, archiveComplete: true, effectivePass: true }
+    const evaluateRun = (run: typeof verified | Omit<typeof verified, 'sourceRevision'>) =>
+      evaluate(input({ ticket: testTicket, report: testReport, formalSource, runs: [run] }))
+    const passed = evaluateRun(verified)
+    expect(evaluateRun({ ...verified, projectId: 'other' }).gate).toBe('INCOMPLETE')
+    expect(evaluateRun({ ...verified, sourceRevision: { ...formalSource, commit: 'b'.repeat(40) } }).gate).toBe('INCOMPLETE')
+    expect(evaluateRun({ ...verified, sourceRevision: { ...formalSource, root: '/other' } }).gate).toBe('INCOMPLETE')
+    expect(evaluateRun({ taskId: 'run-1', projectId: 'p', archiveComplete: true, effectivePass: true }).gate).toBe('INCOMPLETE')
     expect(passed.gate).toBe('PASS')
     expect(passed.checks.find(c => c.name === 'formal-test')?.detail).toContain('来源：正式运行')
   })

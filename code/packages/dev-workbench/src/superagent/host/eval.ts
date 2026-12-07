@@ -1,5 +1,6 @@
 import type { AssignmentRecord, EvalRecord, ReportRecord, ReviewRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { DevSideTestEvidence } from './devEvidence.ts'
+import type { SourceRevision } from '../../shared/source-revision.ts'
 import { isDeepDevelopmentStep } from './engineering-mode.ts'
 import { engineeringEvidenceProblems } from './engineering-evidence.ts'
 
@@ -7,6 +8,8 @@ export interface RunEvidence {
   archiveComplete: boolean
   effectivePass: boolean
   taskId: string
+  projectId?: string
+  sourceRevision?: SourceRevision
 }
 
 export type ReviewTarget = 'requirement' | 'code' | 'integration'
@@ -30,6 +33,7 @@ export interface EvalInput {
   devTestEvidence?: DevSideTestEvidence
   /** Host-resolved file locators and HEAD from the assigned workspace. */
   engineeringEvidence?: { files: readonly string[]; worktreeHead?: string }
+  formalSource?: SourceRevision
 }
 
 export interface EvalResult {
@@ -84,7 +88,7 @@ export const CHECK_CONTRACTS: readonly CheckContract[] = [
   { name: CHECK_NAMES.approvals, rule: '不得存在待审批事项。' },
   { name: CHECK_NAMES.session, rule: 'Session 记录缺失时不判失败；存在时 status 必须是 RUNNING 或 SUCCEEDED。' },
   { name: CHECK_NAMES.policyVersion, rule: 'Eval 记录的 policyVersion 必须等于当前预期策略版本。' },
-  { name: CHECK_NAMES.formalTest, rule: 'testing 执行步骤或报告提交 kind=test / run: 证据时进行检查。每个声明的 run:<taskId> 必须定位到归档完整且通过的正式运行；未声明正式运行时，才接受 workspace/ 内带通过数、exit=0 且至少两份文件的开发侧证据。' },
+  { name: CHECK_NAMES.formalTest, rule: 'testing 执行步骤或报告提交 kind=test / run: 证据时进行检查。每个当前 run:<taskId> 须是本项目归档通过的运行，匹配当前干净源码提交。明确的历史性能基线不算当前证据。未声明当前正式运行时才接受开发侧等效证据。' },
   { name: CHECK_NAMES.deepEngineeringEvidence, rule: '仅显式 deep 开发执行步骤：结构化 engineeringReport 的引用须匹配本次 evidence 和实际文件、工作树提交或通过的正式运行。性能实测须引用两条不同的归档运行；未测只能说明原因。' },
   { name: CHECK_NAMES.requirementReview, rule: '仅当策略要求需求审核（requiredReviews 含 requirement）时判定：最近一次 requirement 审核的 result 必须是 PASS，且 artifactId 等于本次交付的需求资产 ID。' },
   { name: CHECK_NAMES.codeReview, rule: '仅当策略要求代码审核（requiredReviews 含 code）时判定：最近一次 code 审核的 result 必须是 PASS，且 findings 里没有 BLOCKER/CRITICAL/MAJOR。' },
@@ -115,7 +119,11 @@ export function evaluate(input: EvalInput): EvalResult {
   const assignmentMatch = Boolean(input.assignment && report && report.assignmentId === input.assignment.assignmentId)
   add('assignment-match', assignmentMatch, assignmentMatch ? '汇报与当前 Assignment 一致' : '汇报与当前 Assignment 不一致')
 
-  const missingEvidence = input.ticket.acceptance.filter(item => !report?.evidence.some(evidence => evidence.acId === item.acId))
+  const performance = report?.engineeringReport?.performance
+  const historicalBaseline = performance?.status === 'measured' ? performance.baselineRun : undefined
+  const missingEvidence = input.ticket.acceptance.filter(item => !report?.evidence.some(
+    evidence => evidence.acId === item.acId && evidence.locator !== historicalBaseline,
+  ))
   add('acceptance-evidence', isReview || missingEvidence.length === 0, isReview
     ? '审核步骤以审核结论为准，不要求逐条验收证据'
     : missingEvidence.length === 0
@@ -157,24 +165,28 @@ export function evaluate(input: EvalInput): EvalResult {
 
   const evidence = report?.evidence ?? []
   // The locator prefix is an explicit formal-run claim, even when its ID is malformed.
-  const runLocators = [...new Set(evidence.map(item => item.locator).filter(locator => locator.startsWith('run:')))]
+  const runLocators = [...new Set(evidence.map(item => item.locator).filter(locator => locator.startsWith('run:') && locator !== historicalBaseline))]
+  const projectRuns = input.formalSource
+    ? input.runs.filter(run => run.projectId === input.ticket.projectId && run.sourceRevision?.root === input.formalSource?.root)
+    : []
   const testClaim = !isReview && (input.ticket.stage === 'testing'
-    || runLocators.length > 0 || evidence.some(item => item.kind === 'test'))
+    || runLocators.length > 0 || evidence.some(item => item.kind === 'test' && item.locator !== historicalBaseline))
   let testOk = true
   let testDetail = '没有正式测试通过声明'
   if (testClaim) {
     const unverifiedRuns = runLocators.filter(locator => {
       const id = RUN_LOCATOR.exec(locator)?.[1]
-      return !id || !input.runs.some(run => run.taskId === id && run.archiveComplete && run.effectivePass)
+      return !id || !projectRuns.some(run => run.taskId === id && run.archiveComplete && run.effectivePass
+        && run.sourceRevision?.commit === input.formalSource?.commit)
     })
     const passed = runLocators.length > 0 && unverifiedRuns.length === 0
     const dev = input.devTestEvidence
     const devOk = Boolean(dev && dev.tests > 0 && dev.failures === 0 && dev.errors === 0 && dev.exitCode === 0 && dev.artifacts.length >= 2)
     testOk = passed || (runLocators.length === 0 && devOk)
     if (unverifiedRuns.length > 0) {
-      testDetail = `正式测试引用缺失、无效或未通过：${unverifiedRuns.join('、')}`
+      testDetail = `正式测试引用缺失、未通过或非同项目当前源码版本：${unverifiedRuns.join('、')}`
     } else if (passed) {
-      testDetail = '正式测试证据来自归档完整且 effectivePass 的运行（来源：正式运行）'
+      testDetail = '正式测试归档与同项目当前干净源码提交匹配（来源：正式运行；不证明远端部署版本）'
     } else if (devOk && dev) {
       testDetail = `开发侧等效证据：${dev.command ? `${dev.command} · ` : ''}用例 ${dev.tests} 条、失败 ${dev.failures}、错误 ${dev.errors}、退出码 ${dev.exitCode}，证据 ${dev.artifacts.length} 份（${dev.artifacts.slice(0, 3).join('、')}${dev.artifacts.length > 3 ? '…' : ''}）（来源：开发侧）`
     } else if (dev) {
@@ -194,7 +206,7 @@ export function evaluate(input: EvalInput): EvalResult {
 
   const assignedStep = input.ticket.plan.find(step => step.id === input.assignment?.stepId)
   if (!isReview && input.ticket.stage === 'development' && isDeepDevelopmentStep(assignedStep)) {
-    const problems = engineeringEvidenceProblems(report, input.engineeringEvidence?.files ?? [], input.runs, input.engineeringEvidence?.worktreeHead)
+    const problems = engineeringEvidenceProblems(report, input.engineeringEvidence?.files ?? [], projectRuns, input.engineeringEvidence?.worktreeHead)
     add('deep-engineering-evidence', !problems.length, problems.length ? problems.join('；') : '审视引用已定位，结论与实测口径仍需独立审核')
   }
 
