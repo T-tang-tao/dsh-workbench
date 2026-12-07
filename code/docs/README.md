@@ -40,7 +40,7 @@ audience: 维护者与 AI coding agents
 | Prompt 管理的目标架构、方案取舍、版本治理与试点回滚边界（#123） | [Prompt 架构决策](design/prompt-architecture.md) | Worker、主控、审核、preset 与客户端静态规则已迁移，Skills 已登记；实际注入边界和未验证项见 ADR |
 | CI/CD 与发布 | [GitHub Actions 发布说明](ci-cd.md) | `dev` 只上传构建 Artifact，版本 tag 才创建正式 Release |
 | 界面上一级导航、页签、页面标题与实体名怎么对齐 | [界面命名规范](naming.md) | 只定命名；页面行为与权限看模块规格 |
-| 工程审视模式与证据契约 | [Engineering Excellence](engineering-excellence.md) | 已支持开发及代码审核提示与显式深度模式；只读审计路由及 Eval 扩展尚未实现 |
+| 工程审视模式与证据契约 | [Engineering Excellence](engineering-excellence.md) | 已支持显式深度开发、确定性证据门禁与只读审计；真实运行验收单独记录 |
 | 一次性计划与已吸收设计 | [归档索引](archive/README.md) | 当前规则不在归档文档中维护 |
 | 需求与验收标准 | `workspace/docs/功能模块/requirements.yaml` + 对应模块 `README.md` | 台账记录状态与 AC；模块正文记录需求与评审 |
 | 产品行为说明 | `workspace/docs/功能模块/<模块>/产品文档.md` | 固定 12 章；来源需求必须可追溯 |
@@ -52,14 +52,13 @@ audience: 维护者与 AI coding agents
 ## 进行中设计
 
 - [软件研发工作流基准](design/workflow-benchmark.md)：#128 的合成任务集、统计口径和只读比较工具；不代表已经运行真实基线。
-
 - [SuperAgent 工作流现状审计](design/superagent-workflow-audit.md)：#121 的静态证据与差距，不代表真实环境已验收。
 
 ## 架构图
 
 ![Workbench、Work 与 SuperAgent 系统总览](images/dsh-superagent-architecture-zh.svg)
 
-图示展示 Workbench、Work 与 SuperAgent 的领域边界及主要依赖；具体业务行为以各模块规格为准。代码依赖图见[工程架构](architecture.md)，构建流水线见[工程说明](../README.md)。SuperAgent 安全停止与原子预留的历史设计记录见[设计文档](design/superagent-execution-safety.md)，现行行为以模块规格为准。
+图示展示 Workbench、Work 与 SuperAgent 的领域边界及主要依赖；具体业务行为以各模块规格为准。代码依赖图见[工程架构](architecture.md)，手动交付见[本地构建与发布](ci-cd.md)。SuperAgent 安全停止与原子预留的历史设计记录见[设计文档](design/superagent-execution-safety.md)，现行行为以模块规格为准。
 
 ## 归档与实施记录
 

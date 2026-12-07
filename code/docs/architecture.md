@@ -26,7 +26,7 @@ status: active
 | `packages/dev-workbench/runtime/` | Python 项目资产、环境、测试收集与执行、报告和审计；`core/` 为执行内核，`testrunner/` 为测试作者可见的引擎（api/perf 与 fixtures）。 |
 | `packages/dev-workbench/cordis.patch.yml`、`skills/` | 插件注册的 Agent 预设及随包技能。 |
 | `packages/dev-workbench/templates/` | 初始化项目和文档所用模板；渲染规则以功能规格与初始化代码为准。 |
-| `scripts/`、`tools/` | 构建、校验和打包工具；`.github/workflows/plugin-release.yml` 复用同一组命令做 CI 与发布（见 [CI/CD](ci-cd.md)）。 |
+| `scripts/`、`tools/` | 构建、校验和打包工具；校验与打包在本地按需执行，GitHub 不自动构建或发布（见[本地构建与发布](ci-cd.md)）。 |
 
 ```mermaid
 flowchart LR
