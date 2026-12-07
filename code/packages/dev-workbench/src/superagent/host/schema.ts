@@ -53,6 +53,7 @@ const planStepSchema = z.object({
   agentId: z.string(),
   instruction: z.string(),
   role: planRoleSchema.optional(),
+  engineeringMode: z.enum(['standard', 'deep']).optional(),
   /** 审核步骤的审核对象；缺省按阶段推导，旧计划没有该字段时行为不变。 */
   reviewTarget: z.enum(['requirement', 'code', 'integration']).optional(),
   status: planStatusSchema.optional(),

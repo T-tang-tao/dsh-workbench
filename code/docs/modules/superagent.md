@@ -93,7 +93,7 @@ sourceKind          来源：chat|workbench|api|event|schedule
 status, stage      见状态机
 stages[]            本次要经过的阶段
 acceptance[]        {acId,text,status}
-plan[]              {id,title,stage,agentId,instruction,role?,status?,dependsOn[]?}
+plan[]              {id,title,stage,agentId,instruction,role?,status?,dependsOn[]?,engineeringMode?}
 policyId            创建时快照
 autonomy            manual|confirm|auto（默认取项目策略）
 priority            P0|P1|P2
@@ -747,7 +747,7 @@ open(projectId, ticketId) -> void
 
 阶段内的执行、审核、测试、交付由 plan 步骤表达，**不新增阶段**，避免与既有六阶段状态机形成两套真相。阶段到工作台域的归属（`analysis`/`requirements`→需求、`design`→方案、`development`/`delivery`→交付、`testing`→测试）以 `workbench.md` 的「阶段与域归属」为唯一出处，本文不复述；新增或改名阶段必须同批更新那处映射。
 
-- 建单未提供 plan 时，按 `defaultPlan(stages, policy)` 生成：每个阶段一个执行步骤，`requirements/design/analysis` 用 `role='execute'`、`testing` 用 `role='test'`、`delivery` 用 `role='deliver'`（测试失败因此走返工而不是普通重试）；`requirements` 额外追加 `step-requirements-review`、`development` 额外追加 `step-development-review`，均为 `role='review'`，`dependsOn` 指向同阶段执行步骤；`delivery` 追加 `step-delivery-review`（`role='review'`、`reviewTarget='integration'`）。步骤可用可选字段 `reviewTarget` 显式指定审核对象，缺省按阶段推导（需求→`requirement`，其余→`code`），旧计划没有该字段时行为不变。
+- 建单未提供 plan 时，按 `defaultPlan(stages, policy)` 生成：每个阶段一个执行步骤，`requirements/design/analysis` 用 `role='execute'`、`testing` 用 `role='test'`、`delivery` 用 `role='deliver'`（测试失败因此走返工而不是普通重试）；`requirements` 额外追加 `step-requirements-review`、`development` 额外追加 `step-development-review`，均为 `role='review'`，`dependsOn` 指向同阶段执行步骤；`delivery` 追加 `step-delivery-review`（`role='review'`、`reviewTarget='integration'`）。开发执行步骤可在已确认计划显式选 `engineeringMode=deep`；Worker 与随后负责当前代码的独立 Reviewer 收到模式标记。缺省为标准，不因文字触发，不提供审计或新增权限。步骤可用可选字段 `reviewTarget` 显式指定审核对象，缺省按阶段推导（需求→`requirement`，其余→`code`），旧计划没有该字段时行为不变。
 - 步骤状态 `PENDING|RUNNING|PASSED|FAILED|SKIPPED|CANCELLED`；`dependsOn` 只用于展示与派发顺序，不能替代 Eval 门禁。派发取当前阶段第一个非 `PASSED/SKIPPED` 的步骤（`activeStepId` 优先），Assignment 写入 `stepId/role`，该步骤置 `RUNNING`。
 - 阶段验收要求本阶段已跟踪步骤全部 `PASSED/SKIPPED`，否则 Ticket 不前进。
 - 审核步骤的会话权限强制 `read-only`，Agent 由 `pickAgentForStep` 固定为对应审核 Agent，忽略步骤里手写的 `agentId`。

@@ -274,6 +274,8 @@ export interface WorkerPromptFacts {
   /** 宿主授予该会话的权限预设（逐次事实，不放进静态角色段）。 */
   permission: string
   instruction: string
+  /** Host 从已保存的结构化计划读取；不从用户文本或标题匹配。 */
+  deepEngineeringReview?: boolean
   stagePlan: string
   origin: string
   imported: string
@@ -334,7 +336,7 @@ export function buildWorkerPromptWithTrace(facts: WorkerPromptFacts): WorkerProm
     .map(item => `  {"acId":"${item.acId}","kind":"file|command|report|test|run","locator":"...","note":"..."}`)
     .join(',\n')
   const stagePrompt = STAGE_PROMPTS[ticket.stage]
-  const current = dedupeInstruction(ticket.goal, instruction)
+  const current = [facts.deepEngineeringReview && ticket.stage === 'development' ? '工程审视模式：deep（已确认计划）。' : '', dedupeInstruction(ticket.goal, instruction)].filter(Boolean).join('\n')
   // 摘空后只剩标题会留下一个空壳段落，宁可整段不出现。
   const importedSummary = summarizeDynamic(imported, ticket.goal)
   const contract = acceptanceContractBlock(ticket.stage)

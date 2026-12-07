@@ -7,6 +7,7 @@
 import type { PlanRole, PlanStep, ProjectPolicy, ReviewTargetKind } from '../shared/api.ts'
 import { STAGE_AGENT, stepReviewTarget } from './agents.ts'
 import { findingsFingerprint } from './autonomy.ts'
+import { assertDevelopmentReviewMode } from './engineering-mode.ts'
 import { reviewTargetFor } from './agents.ts'
 import type { ReviewTarget } from './eval.ts'
 import type { ReviewRecord, TicketRecord } from './schema.ts'
@@ -26,6 +27,7 @@ export function activeReviewTarget(ticket: TicketRecord): ReviewTargetKind {
 export function normalizePlan(steps: PlanStep[], goal: string, fallbackAgentId?: string): PlanStep[] {
   return (steps ?? []).map((step, index) => {
     const role: PlanRole = step.role ?? 'execute'
+    assertDevelopmentReviewMode(step)
     const target = stepReviewTarget(step)
     const agentId = step.agentId
       || (role === 'review'
@@ -41,6 +43,7 @@ export function normalizePlan(steps: PlanStep[], goal: string, fallbackAgentId?:
       instruction: step.instruction || (role === 'review' ? REVIEW_INSTRUCTION[target] : goal),
       role,
       reviewTarget: step.reviewTarget,
+      ...(step.engineeringMode ? { engineeringMode: step.engineeringMode } : {}),
       status: step.status ?? 'PENDING',
       dependsOn: step.dependsOn,
     }
