@@ -196,6 +196,7 @@ export interface AttachContextInput {
 export interface AcceptanceItem { acId: string; text: string; status: 'pending' | 'met' | 'unmet' }
 export type PlanRole = 'execute' | 'review' | 'test' | 'deliver'
 export type PlanStatus = 'PENDING' | 'RUNNING' | 'PASSED' | 'FAILED' | 'SKIPPED' | 'CANCELLED'
+export type DevelopmentReviewMode = 'standard' | 'deep'
 export interface PlanStep {
   id: string
   title: string
@@ -203,6 +204,8 @@ export interface PlanStep {
   agentId: string
   instruction: string
   role?: PlanRole
+  /** 仅开发执行步骤可选择；不授权审计、写入或降低验收门禁。 */
+  engineeringMode?: DevelopmentReviewMode
   /** 审核步骤的审核对象；缺省按阶段推导（requirements→requirement，其余→code）。 */
   reviewTarget?: ReviewTargetKind
   status?: PlanStatus

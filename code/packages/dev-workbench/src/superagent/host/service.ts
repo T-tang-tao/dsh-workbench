@@ -32,6 +32,7 @@ import { projectExecutionState, ticketDetail, ticketView } from './views.ts'
 import { ApprovalDesk } from './approvals.ts'
 import { PromptBook } from './promptBook.ts'
 import { composeReviewerDispatch } from './reviewPrompts.ts'
+import { isDeepEngineeringDispatch } from './engineering-mode.ts'
 import { Dispatcher } from './dispatch.ts'
 import { SessionMonitor } from './monitor.ts'
 import { PolicyEngine, type SessionIdentity } from './policy.ts'
@@ -2739,6 +2740,7 @@ export class SuperagentService {
       prior,
       reviewBlock: review?.text ?? '',
       reviewFragments: review?.fragments,
+      deepEngineeringReview: isDeepEngineeringDispatch(ticket, currentStep(ticket)),
       repairBlock,
       mode,
       teamRules: teamRules.text,

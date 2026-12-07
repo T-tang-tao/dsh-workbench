@@ -40,7 +40,7 @@ audience: 维护者与 AI coding agents
 | Prompt 管理的目标架构、方案取舍、版本治理与试点回滚边界（#123） | [Prompt 架构决策](design/prompt-architecture.md) | Worker、主控、审核、preset 与客户端静态规则已迁移，Skills 已登记；实际注入边界和未验证项见 ADR |
 | CI/CD 与发布 | [GitHub Actions 发布说明](ci-cd.md) | `dev` 只上传构建 Artifact，版本 tag 才创建正式 Release |
 | 界面上一级导航、页签、页面标题与实体名怎么对齐 | [界面命名规范](naming.md) | 只定命名；页面行为与权限看模块规格 |
-| 工程审视模式与证据契约 | [Engineering Excellence](engineering-excellence.md) | 当前只落开发及代码审核提示，模式自动路由与 Eval 扩展尚未实现 |
+| 工程审视模式与证据契约 | [Engineering Excellence](engineering-excellence.md) | 已支持开发及代码审核提示与显式深度模式；只读审计路由及 Eval 扩展尚未实现 |
 | 一次性计划与已吸收设计 | [归档索引](archive/README.md) | 当前规则不在归档文档中维护 |
 | 需求与验收标准 | `workspace/docs/功能模块/requirements.yaml` + 对应模块 `README.md` | 台账记录状态与 AC；模块正文记录需求与评审 |
 | 产品行为说明 | `workspace/docs/功能模块/<模块>/产品文档.md` | 固定 12 章；来源需求必须可追溯 |
