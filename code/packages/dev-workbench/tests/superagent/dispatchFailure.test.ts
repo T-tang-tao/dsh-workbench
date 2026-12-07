@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { buildWorkerPromptWithTrace } from '../../src/superagent/host/prompts.ts'
+import { hashPromptText } from '../../src/superagent/host/promptPack.ts'
+import { composeReviewerDispatch, REVIEW_INSTRUCTION } from '../../src/superagent/host/reviewPrompts.ts'
+import { promptTraceSchema } from '../../src/superagent/host/schema.ts'
 import { Dispatcher } from '../../src/superagent/host/dispatch.ts'
 import type { DispatchDeps } from '../../src/superagent/host/dispatch.ts'
 import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
@@ -44,7 +48,7 @@ interface Harness {
 function harness(
   failBoundary?: Boundary,
   failAtCall = 1,
-  options: { agents?: AgentRecord[]; deliver?: DispatchDeps['deliver'] } = {},
+  options: { agents?: AgentRecord[]; deliver?: DispatchDeps['deliver']; workerPrompt?: DispatchDeps['workerPrompt'] } = {},
 ): Harness {
   const agents = options.agents ?? [WORKER]
   const ticket = ticketOf()
@@ -118,10 +122,10 @@ function harness(
     } as never,
     revalidate: async () => undefined,
     instruction: () => '执行',
-    workerPrompt: () => ({
+    workerPrompt: options.workerPrompt ?? (() => ({
       text: '提示词',
       trace: { pack: 'worker', packVersion: 1, pluginVersion: 'test', composedHash: '0'.repeat(64), fragments: [] },
-    }),
+    })),
     timeoutMinutes: () => 30,
     writeArtifacts: async () => undefined,
     deliver: async (ticketId, sessionId, text, meta) => {
@@ -373,5 +377,59 @@ describe('派发提交标记与所有权', () => {
     expect(fresh).toMatchObject({ status: 'FAILED' })
     expect(fresh.sessionId).toMatch(/^sa-worker-SA-T1-2-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
     expect(h.ticket).toMatchObject({ status: 'BLOCKED', activeAssignmentId: prior.assignmentId })
+  })
+})
+
+describe('真实装配与 Dispatcher 持久化的交界', () => {
+  it.each(['worker', 'reviewer'] as const)('记录 %s 首派和重试实际投递的版本', async kind => {
+    const review = kind === 'reviewer'
+    const delivered = new Map<string, string>()
+    let revision = 1
+    const teamText = () => `团队规则：\n- 测试规则版本 ${revision}。`
+    const h = harness(undefined, 1, {
+      agents: review ? [REVIEWER] : [WORKER],
+      workerPrompt: (ticket, _assignmentId, agentName, mode, permission) => {
+        const reviewPrompt = review ? composeReviewerDispatch('requirement', ticket.ticketId, REVIEW_INSTRUCTION.requirement) : undefined
+        return buildWorkerPromptWithTrace({
+          ticket, agentName, permission, mode,
+          instruction: review ? REVIEW_INSTRUCTION.requirement : '执行',
+          stagePlan: '验证', origin: 'fixture', imported: '', prior: '', repairBlock: '',
+          reviewBlock: reviewPrompt?.text ?? '', reviewFragments: reviewPrompt?.fragments,
+          teamRules: teamText(), teamRulesRevision: revision,
+        })
+      },
+      deliver: async (_ticketId, sessionId, text) => {
+        delivered.set(sessionId, text)
+        if (delivered.size === 1) throw new Error('fixture transport failure')
+        return undefined
+      },
+    })
+    if (review) {
+      h.ticket.status = 'REVIEW'
+      h.ticket.stage = 'requirements'
+      h.ticket.activeStepId = 'step-review'
+      h.ticket.plan = [{
+        id: 'step-review', title: '需求审核', stage: 'requirements', agentId: REVIEWER.agentId,
+        instruction: REVIEW_INSTRUCTION.requirement, role: 'review', reviewTarget: 'requirement', status: 'PENDING',
+      }]
+    }
+    const firstRuleHash = hashPromptText(teamText())
+    await expect(h.dispatcher.dispatch(h.ticket)).rejects.toThrow('fixture transport failure')
+    const prior = [...h.assignments.values()][0]!
+    const first = [...h.sessions.values()][0]!
+    expect(first.status).toBe('FAILED')
+    revision = 2
+    await h.dispatcher.relaunch(h.ticket, prior, 'resume')
+    const final = [...h.sessions.values()].find(item => item.status === 'RUNNING')!
+    expect(delivered.size).toBe(2)
+    expect(final.sessionId).not.toBe(first.sessionId)
+
+    for (const [session, ruleHash, expectedRevision] of [[first, firstRuleHash, 1], [final, hashPromptText(teamText()), 2]] as const) {
+      const trace = promptTraceSchema.parse(JSON.parse(JSON.stringify(session.promptTrace)))
+      expect(trace.teamRules).toEqual({ revision: expectedRevision, hash: ruleHash })
+      expect(trace.composedHash).toBe(hashPromptText(delivered.get(session.sessionId)!))
+      expect(trace.fragments.some(fragment => fragment.id === 'workflow.reviewer.plan.requirement')).toBe(review)
+      expect(JSON.stringify(trace)).not.toContain('测试规则版本')
+    }
   })
 })
