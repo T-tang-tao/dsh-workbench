@@ -10,7 +10,7 @@ import {
   readPromptPack,
   type PromptPackErrorCode,
 } from '../../src/superagent/host/promptPack.ts'
-import { buildWorkerPromptWithTrace, rolePrompt, STAGE_INSTRUCTIONS } from '../../src/superagent/host/prompts.ts'
+import { buildWorkerPromptWithTrace, ORCHESTRATOR_PROMPT, rolePrompt, STAGE_INSTRUCTIONS } from '../../src/superagent/host/prompts.ts'
 import type { TicketRecord } from '../../src/superagent/host/schema.ts'
 
 const dirs: string[] = []
@@ -212,7 +212,7 @@ describe('worker pilot uses the shipped pack', () => {
 
     expect(result.text).toContain('Ticket：SA-1')
     expect(result.trace.pack).toBe('worker')
-    expect(result.trace.packVersion).toBe(1)
+    expect(result.trace.packVersion).toBe(2)
     expect(result.trace.pluginVersion).toMatch(/^\d+\.\d+\.\d+/)
     expect(result.trace.composedHash).toBe(hashPromptText(result.text))
     expect(result.trace.fragments.map(item => item.id)).toEqual(expect.arrayContaining([
@@ -260,6 +260,15 @@ describe('worker pilot uses the shipped pack', () => {
     })
     expect(codeOf(run)).toBe('PROMPT_PACK_BUDGET')
     expect(run).toThrow('必需内容未截断，请缩小 Ticket 范围后重试')
+  })
+
+  it('loads the orchestrator role from the pack without changing the delivered text', () => {
+    const role = composePrompt({ ids: ['agent.orchestrator.role'] })
+    expect(ORCHESTRATOR_PROMPT).toBe(role.text)
+    expect(hashPromptText(role.text)).toBe('6caed7efbf406bc5c404f47723718020bb7261462686856cf3a9bc6de552a12e')
+    expect(role.trace.fragments).toEqual([{
+      id: 'agent.orchestrator.role', version: 1, hash: '6caed7efbf406bc5c404f47723718020bb7261462686856cf3a9bc6de552a12e',
+    }])
   })
 
   it('ships prompt-packs with the plugin package', () => {
