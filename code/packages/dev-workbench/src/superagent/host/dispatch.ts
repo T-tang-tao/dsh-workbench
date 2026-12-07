@@ -310,6 +310,8 @@ export class Dispatcher {
           attempt: current.attempt + 1,
           activeAssignmentId: assignment.assignmentId,
           activeStepId: step?.id ?? current.activeStepId,
+          queuedAt: undefined,
+          queuedRetry: undefined,
           blockedReason: undefined,
           revision: current.revision + 1,
           updatedAt: now,

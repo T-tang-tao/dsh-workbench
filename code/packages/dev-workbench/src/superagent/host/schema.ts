@@ -127,6 +127,8 @@ export const ticketSchema = z.object({
   activeStepId: z.string().optional(),
   /** Present while a start/retry waits for a worker slot; the scheduler drains it in order. */
   queuedAt: z.string().optional(),
+  /** Queued retries must resume the original Assignment, not fall through to a fresh dispatch. */
+  queuedRetry: z.object({ assignmentId: z.string(), mode: z.enum(['new-session', 'resume']) }).optional(),
   /** Set only when the user explicitly requests a manual independent review. */
   reviewDispatchRequestedAt: z.string().optional(),
   latestEvalId: z.string().optional(),

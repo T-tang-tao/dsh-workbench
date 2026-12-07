@@ -171,6 +171,9 @@ export function nextActionFor(
   const stage = stageLabel(ticket.stage)
   const flow = `${ticket.kind === 'requirement' ? '研发流程' : ticket.kind === 'bug' ? '缺陷修复流程' : '分析流程'} · 当前阶段 ${stage}`
   const pending = options.pendingApprovals ?? 0
+  if (ticket.queuedAt && ticket.queuedRetry && !pending) {
+    return { kind: 'wait', label: '重试排队中', detail: '等待槽位后续接原 Assignment，不创建新的分派' }
+  }
   if (ticket.status === 'COMPLETED') return { kind: 'none', label: '已完成', detail: '任务已完成，阶段执行记录已保留' }
   if (ticket.status === 'FAILED') return { kind: 'none', label: '已失败，需新建任务', detail: '任务已失败，需新建任务后继续' }
   if (ticket.status === 'CANCELLED') return { kind: 'none', label: '已取消', detail: '任务已取消，已停止阶段不会再派发新执行' }

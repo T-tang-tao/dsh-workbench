@@ -13,6 +13,7 @@ import type { Store } from './store.ts'
 
 /** Derives what the ticket is waiting on; the stored status is never duplicated. */
 export function waitingOn(ticket: TicketRecord, pendingApproval: boolean): WaitingOn {
+  if (ticket.queuedAt && ticket.queuedRetry) return pendingApproval ? 'approval' : 'queue'
   switch (ticket.status) {
     case 'READY':
       return pendingApproval ? 'approval' : ticket.queuedAt ? 'queue' : 'start'
