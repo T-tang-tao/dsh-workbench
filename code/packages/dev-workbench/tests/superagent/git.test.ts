@@ -105,6 +105,28 @@ describe('git workflow', () => {
     expect(git(root, ['show', 'main:feature.ts'])).toBe('export const feature = true')
   })
 
+  it('records divergent-file conflicts and verifies rollback to the original task head', async () => {
+    await ensureTaskBranch(root, 'SA-CONFLICT')
+    await writeFile(join(root, 'README.md'), 'task version\n', 'utf8')
+    await commitTask(root, 'SA-CONFLICT', { message: 'task change' })
+    const source = git(root, ['rev-parse', 'HEAD'])
+    git(root, ['switch', 'main'])
+    await writeFile(join(root, 'README.md'), 'base version\n', 'utf8')
+    git(root, ['add', 'README.md'])
+    git(root, ['commit', '-m', 'base change'])
+    const baseline = git(root, ['rev-parse', 'HEAD'])
+    git(root, ['switch', 'sa/sa-conflict'])
+
+    await expect(mergeTask(root, 'SA-CONFLICT', { base: 'main' }, { sourceCommit: source, baseCommit: 'a'.repeat(40) }))
+      .rejects.toThrow('基线已变化')
+    await expect(mergeTask(root, 'SA-CONFLICT', { base: 'main' }, { sourceCommit: source, baseCommit: baseline }))
+      .rejects.toMatchObject({ operation: 'merge', conflictPaths: ['README.md'], sourceCommit: source, baseCommit: baseline, cleanupConfirmed: true })
+    expect(git(root, ['rev-parse', 'HEAD'])).toBe(source)
+    expect(git(root, ['rev-parse', 'main'])).toBe(baseline)
+    expect(git(root, ['symbolic-ref', '--short', 'HEAD'])).toBe('sa/sa-conflict')
+    expect(git(root, ['status', '--porcelain'])).toBe('')
+  })
+
   it('logs recent commits and diffs against the base', async () => {
     await ensureTaskBranch(root, 'SA-1')
     await writeFile(join(root, 'src.ts'), 'export const value = 2\n', 'utf8')

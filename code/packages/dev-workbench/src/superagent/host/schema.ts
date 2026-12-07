@@ -233,6 +233,7 @@ export const isolationSchema = z.object({
   mode: isolationModeSchema,
   status: isolationStatusSchema,
   cleanup: z.enum(['on-complete', 'retain-on-failure']),
+  integrationHold: z.object({ branch: z.string(), sourceCommit: z.string() }).optional(),
   createdAt: z.string(),
   releasedAt: z.string().optional(),
   releaseReason: z.string().optional(),

@@ -260,12 +260,12 @@ export class StopCoordinator {
         await this.deps.isolation.release(isolation.isolationId, input.reason, false)
         released.push(isolation.isolationId)
       } catch (error) {
-        // 确认后释放失败：隔离标记 failed，保留证据，不伪造已清理。
+        // 集成恢复未确认时保持 leased，防止重启清理误删现场或允许同项目写入。
         await this.store.updateIsolation(isolation.isolationId, current => ({
           ...current,
-          status: 'failed',
+          status: current.integrationHold ? 'leased' : 'failed',
           stop: confirmed,
-          releasedAt: at,
+          releasedAt: current.integrationHold ? undefined : at,
           releaseReason: `停止已确认但释放失败：${reasonOf(error)}`.slice(0, 500),
         })).catch(() => undefined)
       }
