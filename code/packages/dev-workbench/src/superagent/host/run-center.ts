@@ -133,10 +133,11 @@ export function buildRunCenter(project: ProjectOption, source: RunCenterSource):
     const ticketSessions = source.sessions.filter(item => item.ticketId === ticket.ticketId)
     const ticketRuns = assignments.length ? assignments : [undefined]
     for (const assignment of ticketRuns) {
-      const session = assignment
-        ? (assignment.currentSessionId ? source.sessions.find(item => item.sessionId === assignment.currentSessionId) : undefined)
-          ?? latestFor(ticketSessions.filter(item => item.assignmentId === assignment.assignmentId), item => item.startedAt)
-        : latestFor(ticketSessions, item => item.startedAt)
+      const assignmentSessions = assignment ? ticketSessions.filter(item => item.assignmentId === assignment.assignmentId) : ticketSessions
+      const currentSession = assignment?.currentSessionId
+        ? assignmentSessions.find(item => item.sessionId === assignment.currentSessionId)
+        : undefined
+      const session = currentSession ?? latestFor(assignmentSessions, item => item.startedAt)
       const isolation = (session?.isolationId ? source.isolations.find(item => item.isolationId === session.isolationId) : undefined)
         ?? (assignment?.isolationId ? source.isolations.find(item => item.isolationId === assignment.isolationId) : undefined)
       const reports = source.reports.filter(item => item.ticketId === ticket.ticketId && (!assignment || item.assignmentId === assignment.assignmentId))
