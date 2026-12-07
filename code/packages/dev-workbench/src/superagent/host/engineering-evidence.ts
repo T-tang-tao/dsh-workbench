@@ -33,7 +33,8 @@ export function engineeringEvidenceProblems(report: ReportRecord | undefined, re
   if (!report || !engineering) return ['缺少结构化深度审视汇报']
   const passedRun = (locator: string) => {
     const id = RUN.exec(locator)?.[1]
-    return !!id && runs.some(run => run.taskId === id && run.archiveComplete && run.effectivePass)
+    return id ? runs.find(run => run.taskId === id && run.archiveComplete && run.effectivePass && !run.environmentOverride
+      && (!run.status || run.status === 'completed')) : undefined
   }
   const locators = engineering.evidenceLocators
   const issues: string[] = []
@@ -44,15 +45,22 @@ export function engineeringEvidenceProblems(report: ReportRecord | undefined, re
     const valid = commit
       ? refs.some(item => item.kind === 'commit') && commit === worktreeHead
       : RUN.test(locator)
-        ? refs.some(item => item.kind === 'test') && passedRun(locator)
+        ? refs.some(item => item.kind === 'test') && Boolean(passedRun(locator))
         : refs.some(item => item.kind === 'file') && resolvedFiles.includes(locator)
     if (!valid) issues.push(`不可核验的审视证据：${locator}`)
   }
   const measurement = engineering.performance
   if (measurement.status === 'measured') {
     const { baselineRun, candidateRun } = measurement
-    if (baselineRun === candidateRun || ![baselineRun, candidateRun].every(locator => locators.includes(locator) && passedRun(locator))) {
+    const baseline = passedRun(baselineRun)
+    const candidate = passedRun(candidateRun)
+    if (baselineRun === candidateRun || !baseline || !candidate || !locators.includes(baselineRun) || !locators.includes(candidateRun)) {
       issues.push('性能基线与改动后记录须分别引用已归档通过的真实运行')
+    } else if (!baseline.environment || !candidate.environment || baseline.environment.id !== candidate.environment.id
+      || baseline.environment.revision !== candidate.environment.revision) {
+      issues.push('性能对比必须具有相同的运行环境 ID 与真实归档环境版本')
+    } else if (!baseline.sourceRevision || !candidate.sourceRevision || baseline.sourceRevision.commit === candidate.sourceRevision.commit) {
+      issues.push('性能优化对比需要不同的、可核验的基线与候选源码提交')
     }
   }
   return issues

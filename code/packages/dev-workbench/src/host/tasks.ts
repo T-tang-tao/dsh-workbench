@@ -184,10 +184,13 @@ export class TaskManager {
       if(!cleanupComplete)throw new Error('Managed process range cleanup is incomplete')
       await Promise.all(drains)
       log.end();await logFinished
-      let result:{runId?:string;outputDir?:string;archiveComplete?:boolean;effectivePass?:boolean;state?:string;errors?:string[]}
+      let result:{runId?:string;projectId?:string;env?:string;envRevision?:string;outputDir?:string;archiveComplete?:boolean;effectivePass?:boolean;state?:string;errors?:string[]}
       try { if(overflow)throw new Error('Runtime JSON exceeded the 4 MiB protocol limit');result=JSON.parse(stdout.trim()) } catch(error) { throw new Error(`Invalid runtime result: ${messageOf(error)}`) }
       const errors=Array.isArray(result.errors)?result.errors:[]
-      const observedRun=result.runId===initial.runId && result.archiveComplete===true
+      const observedRun=result.runId===initial.runId && result.projectId===initial.projectId
+        && result.env===initial.env && result.archiveComplete===true
+      const environmentRevision=observedRun && typeof result.envRevision==='string' && /^[a-f0-9]{64}$/.test(result.envRevision)
+        ? result.envRevision : undefined
       const sourceAfter=observedRun && sourceBefore ? await sourceRevision(slot.sourceLocation) : undefined
       const checkedSource=sourceBefore && sourceAfter && sourceBefore.root===sourceAfter.root && sourceBefore.commit===sourceAfter.commit
         ? sourceAfter : undefined
@@ -195,7 +198,7 @@ export class TaskManager {
       const cancelled=current.cancelRequested
       const archiveComplete=result.archiveComplete===true
       const effectivePass=!cancelled && outcome.exitCode===0 && archiveComplete && result.effectivePass===true
-      await this.store.put({...current,status:cancelled?'cancelled':outcome.exitCode===0?'completed':'failed',finishedAt:new Date().toISOString(),outputDir:typeof result.outputDir==='string'?result.outputDir:current.outputDir,archiveComplete,effectivePass,...(checkedSource && !cancelled ? {sourceRevision:checkedSource} : {}),exitCode:outcome.exitCode,message:cancelled?'Cancelled':errors.join('\n')||result.state||'Completed'})
+      await this.store.put({...current,status:cancelled?'cancelled':outcome.exitCode===0?'completed':'failed',finishedAt:new Date().toISOString(),outputDir:typeof result.outputDir==='string'?result.outputDir:current.outputDir,archiveComplete,effectivePass,...(checkedSource && !cancelled ? {sourceRevision:checkedSource} : {}),...(environmentRevision && !cancelled ? {environmentRevision} : {}),exitCode:outcome.exitCode,message:cancelled?'Cancelled':errors.join('\n')||result.state||'Completed'})
     } catch(error) {
       if(handle && !cleanupComplete) {
         try { handle.terminate();cleanupComplete=await handle.waitForExit();await handle.done.catch(()=>{}) } catch(cleanupError) { error=new Error(`${messageOf(error)}; cleanup: ${messageOf(cleanupError)}`) }

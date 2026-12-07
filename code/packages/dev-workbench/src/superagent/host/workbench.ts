@@ -144,6 +144,8 @@ export class WorkbenchAdapter implements WorkbenchPort {
         projectId: typeof view.projectId === 'string' ? view.projectId : undefined,
         status: typeof view.status === 'string' ? view.status : undefined,
         environmentOverride: Boolean(view.environmentOverride),
+        environment: typeof view.env === 'string' && view.env && typeof view.environmentRevision === 'string'
+          && /^[a-f0-9]{64}$/.test(view.environmentRevision) ? { id: view.env, revision: view.environmentRevision } : undefined,
         sourceRevision: readRevision(view.sourceRevision),
         archiveComplete: view.archiveComplete === true,
         effectivePass: view.effectivePass === true,

@@ -11,6 +11,7 @@ export interface RunEvidence {
   taskId: string
   status?: string
   environmentOverride?: boolean
+  environment?: { id: string; revision: string }
   projectId?: string
   sourceRevision?: SourceRevision
 }

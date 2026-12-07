@@ -81,6 +81,8 @@ export interface TaskView {
   workspaceRoot: string; archiveComplete: boolean; effectivePass: boolean
   /** Formal run's clean local source checkout before and after execution; not a deployed endpoint attestation. */
   sourceRevision?: { root: string; commit: string }
+  /** Runtime archive's environment manifest fingerprint (when available). */
+  environmentRevision?: string
   message: string; exitCode: number | null; command: CommandView
   /** 发起该任务的 DSH 会话；页面手动发起的运行没有归属，缺省即无入口。 */
   sessionId?: string
