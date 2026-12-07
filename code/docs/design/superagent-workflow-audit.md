@@ -109,15 +109,17 @@ SuperAgent 已经具备一条可运行的研发闭环：`kind` 决定阶段模�
 
 ## 5. 质量门禁现状
 
+命令、分层证据和跨层边界以[四层验收契约](workflow-quality-layers.md)为准。
+
 ### 5.1 分层
 
-| 层 | 机制 | 现状 |
-|---|---|---|
+| 层 | 执行与证据 |
+|---|---|
 | L0 权限 | `PolicyEngine`、权限上限、命令黑名单、Mandate/审批、只读工具白名单 | 已符合；Prompt 不是安全边界 |
-| L1 仓库检查 | `pnpm verify`：typecheck、vitest、build、client/theme/docs/content 检查、需求与产品文档 lint | 已符合；`verify:full` 才追加 Python pytest |
-| L2 确定性 Eval | `CHECK_CONTRACTS` + `STAGE_CHECKS`，16 个 check | 已符合；覆盖汇报、AC 证据、交付物、未决项、阶段顺序、审批、Session、策略版本、正式测试、需求/代码/集成审核与提交绑定 |
-| L3 独立审核 | 需求、代码、交付汇总审核；自动追加审核步骤；绑定 HEAD；阻断级别 `BLOCKER/CRITICAL/MAJOR` | 已符合；重复发现会停止自动返工 |
-| L4 人工与发布 | 审批、最终验收、`promotionBlockers`、GitHub PR/CI、人工合并 | 已符合 |
+| L1 静态 | 人工 `quality-receipt.mjs L1`，独立记录每条命令、退出码与提交；发布包检查另留证据 |
+| L2 单元 | 人工 `quality-receipt.mjs L2`，固定的窄单元集合；不会替代全仓验证 |
+| L3 集成 | 真实 Workbench Run 归档及同项目、同源码版本校验，开发侧等效证据单独标注 |
+| L4 真实流程 | 在维护者认可的 test Profile 完整执行 Worker → Report → Eval → 独立 Reviewer → 人工验收；目前没有新的真实验收记录 |
 | CI | `plugin-release.yml`：`pnpm verify` + 打包 + 三平台 install smoke | 已符合；没有 E2E Ticket 任务 |
 
 ### 5.2 缺口
