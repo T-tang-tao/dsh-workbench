@@ -274,12 +274,21 @@ export const reportSchema = z.object({
   createdAt: z.string(),
 })
 
+const formalQualityStatusSchema = z.enum(['not-run', 'blocked', 'failed', 'missing', 'stale', 'passed'])
+const formalQualitySchema = z.object({
+  status: formalQualityStatusSchema,
+  source: z.enum(['workbench-run', 'development-side', 'none']),
+  sourceCommit: z.string().optional(),
+  records: z.array(z.object({ locator: z.string(), status: formalQualityStatusSchema })),
+})
+
 export const evalSchema = z.object({
   evalId: z.string(),
   ticketId: z.string(),
   assignmentId: z.string(),
   gate: evalGateSchema,
   checks: z.array(evalCheckSchema),
+  formalQuality: formalQualitySchema.optional(),
   summary: z.string(),
   stage: stageNameSchema.optional(),
   commit: z.string().optional(),

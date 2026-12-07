@@ -114,13 +114,19 @@ describe('evaluate', () => {
     expect(missing.checks.find(c => c.name === 'formal-test')?.ok).toBe(false)
     const formalSource = { root: '/p', commit: 'a'.repeat(40) }
     const verified = { taskId: 'run-1', projectId: 'p', sourceRevision: formalSource, archiveComplete: true, effectivePass: true }
-    const evaluateRun = (run: typeof verified | Omit<typeof verified, 'sourceRevision'>) =>
+    const evaluateRun = (run: EvalInput['runs'][number]) =>
       evaluate(input({ ticket: testTicket, report: testReport, formalSource, runs: [run] }))
     const passed = evaluateRun(verified)
     expect(evaluateRun({ ...verified, projectId: 'other' }).gate).toBe('INCOMPLETE')
     expect(evaluateRun({ ...verified, sourceRevision: { ...formalSource, commit: 'b'.repeat(40) } }).gate).toBe('INCOMPLETE')
     expect(evaluateRun({ ...verified, sourceRevision: { ...formalSource, root: '/other' } }).gate).toBe('INCOMPLETE')
     expect(evaluateRun({ taskId: 'run-1', projectId: 'p', archiveComplete: true, effectivePass: true }).gate).toBe('INCOMPLETE')
+    expect(evaluateRun(verified).formalQuality.status).toBe('passed')
+    expect(evaluateRun({ ...verified, environmentOverride: true }).formalQuality.status).toBe('blocked')
+    expect(evaluateRun({ ...verified, status: 'failed' }).formalQuality.status).toBe('failed')
+    expect(evaluateRun({ ...verified, status: 'running' }).formalQuality.status).toBe('not-run')
+    expect(evaluateRun({ ...verified, sourceRevision: { ...formalSource, commit: 'b'.repeat(40) } }).formalQuality.status).toBe('stale')
+    expect(evaluateRun({ ...verified, projectId: 'other' }).formalQuality.status).toBe('missing')
     expect(passed.gate).toBe('PASS')
     expect(passed.checks.find(c => c.name === 'formal-test')?.detail).toContain('来源：正式运行')
   })
@@ -147,6 +153,7 @@ describe('测试证据双轨：开发侧等效证据（F18）', () => {
     expect(check?.ok).toBe(true)
     expect(check?.detail).toContain('来源：开发侧')
     expect(check?.detail).toContain('163')
+    expect(result.formalQuality).toMatchObject({ status: 'missing', source: 'development-side' })
     expect(result.gate).toBe('PASS')
   })
 

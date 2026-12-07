@@ -11,6 +11,8 @@ export interface WorkbenchProject {
 
 export interface WorkbenchRun {
   taskId: string
+  status?: string
+  environmentOverride?: boolean
   projectId?: string
   sourceRevision?: { root: string; commit: string }
   archiveComplete: boolean

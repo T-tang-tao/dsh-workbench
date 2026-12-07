@@ -155,7 +155,7 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
 
       {tab === 'overview' && <Overview detail={detail} decisionNote={decisionNote} setDecisionNote={setDecisionNote} failReason={failReason} setFailReason={setFailReason} store={store} error={error} />}
       {tab === 'execution' && <Execution assignments={detail.assignments} sessions={detail.sessions} openSession={openSession} />}
-      {tab === 'evidence' && <Evidence reports={detail.reports} evalView={detail.eval} deliverables={detail.deliverables} reviews={detail.reviews} />}
+      {tab === 'evidence' && <Evidence reports={detail.reports} evalView={detail.eval} deliverables={detail.deliverables} reviews={detail.reviews} quality={detail.qualityHistory} />}
       {tab === 'permissions' && <Permissions policy={detail.policy} mandates={detail.mandates} approvals={detail.approvals} />}
       {tab === 'events' && <Events events={detail.events} />}
     </>
@@ -403,11 +403,36 @@ function PromptDispatchTrace({ trace }: { trace: NonNullable<SessionView['prompt
   )
 }
 
-function Evidence({ reports, evalView, deliverables, reviews }: {
+const QUALITY_LABEL = {
+  'not-run': '未完成运行', blocked: '运行受阻', failed: '未通过',
+  missing: '证据缺失', stale: '提交已不匹配', passed: '当时通过',
+} as const
+
+function QualityLayers({ quality }: { quality?: TicketDetailView['qualityHistory'] }) {
+  return <section className="sa-block">
+    <h3>分层质量证据</h3>
+    <p className="sa-meta">旧记录只反映当次验收，不代表当前提交、远端版本或其他层已通过。</p>
+    <ul className="sa-checks">
+      <li>L1 静态校验 · 此任务不自动读取本地命令记录</li>
+      <li>L2 单元验证 · 此任务不自动读取本地命令记录</li>
+      <li>L3 集成验证 · {quality?.length ? '下列为近期运行证据' : '无正式运行证据记录'}</li>
+      <li>L4 真实流程验收 · 此页不会从 Eval、独立审核或 L3 推断通过</li>
+    </ul>
+    {(quality ?? []).map(({ assignmentId, recordedAt, result }, index) => <details key={`${assignmentId}:${recordedAt}:${index}`}>
+      <summary>{QUALITY_LABEL[result.status]} · {time(recordedAt)} · {assignmentId}</summary>
+      {result.source === 'development-side' && <p>开发侧等效证据，不能计为正式 L3 通过。</p>}
+      {result.sourceCommit && <p>验收时本地源码 <code>{result.sourceCommit}</code></p>}
+      <ul>{result.records.map(record => <li key={record.locator}><code>{record.locator}</code> · {QUALITY_LABEL[record.status]}</li>)}</ul>
+    </details>)}
+  </section>
+}
+
+function Evidence({ reports, evalView, deliverables, reviews, quality }: {
   reports: ReportView[]
   evalView?: EvalView
   deliverables: DeliverableView[]
   reviews: ReviewView[]
+  quality?: TicketDetailView['qualityHistory']
 }) {
   return (
     <div className="sa-pane">
@@ -420,6 +445,7 @@ function Evidence({ reports, evalView, deliverables, reviews }: {
           </ul>
         </section>
       )}
+      <QualityLayers quality={quality} />
       <ReviewList reviews={reviews} />
       {reports.length === 0 && <p className="sa-empty">还没有 Agent 汇报。Agent 必须调用 dsh_superagent_report 且附验收证据。</p>}
       {reports.map(report => (

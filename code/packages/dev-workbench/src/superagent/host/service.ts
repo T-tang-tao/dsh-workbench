@@ -2046,7 +2046,7 @@ export class SuperagentService {
       && project.projectRoot && relative(project.projectRoot, ticketBefore.projectRoot) === ''
       ? await sourceRevision({ checkoutPath: project.sourceCheckoutPath, projectRoot: project.projectRoot })
       : undefined
-    const runs = formalSource ? await this.runsFor(ticketBefore, artifactLinks) : []
+    const runs = candidates ? await this.runsFor(ticketBefore, artifactLinks) : []
     // 开发侧等效证据：项目没有 testcases/ 自动化用例时，从 workspace/ 内的
     // pytest/junit 产物重新解析结果；解析不出就不放行，不采信 note 自述。
     const devTestEvidence = ['development', 'testing'].includes(ticketBefore.stage)
@@ -2076,6 +2076,7 @@ export class SuperagentService {
       assignmentId: assignment.assignmentId,
       gate: input.state === 'failed' || input.state === 'dropped' ? 'FAIL' : evalResult.gate,
       checks: evalResult.checks,
+      formalQuality: evalResult.formalQuality,
       summary: evalResult.summary,
       stage: ticketBefore.stage,
       commit: head,
