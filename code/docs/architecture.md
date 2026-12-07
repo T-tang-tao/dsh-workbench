@@ -41,7 +41,7 @@ flowchart LR
 
 页面经共享 API 调用 Host；Host 负责受管任务及调用 Python runtime；runtime 读取项目清单指定的外部资产。Agent 交接使用原生会话，任务被接受不代表执行或验收完成。正式测试结果需结合任务状态、归档完整性与实际结论判断。
 
-TestWorkbench 与 SuperAgent 同属唯一发布包 `dsh-dev-workbench`（一个 tgz、一个产品入口、一份 `cordis.patch.yml`），共享仓库级构建/打包脚本。两者保留各自的 storage domain 与 Remote namespace（`testWorkbench`、`superagent`），页面、导航与入口 order/图标零改动；模块间通过 shared ports 与 InternalRegistry 注入协作，TestWorkbench 在唯一 host apply 中先注册，SuperAgent 经 `registry.require('workbench')` 取内部只读接口，不再使用 `ctx.get('testWorkbench')`。`ctx.get` 只用于 DSH 平台服务（storageDomain/tools/sessionController 等）。Context Center、Quality 本期只保留目录与 ports 占位。SuperAgent 的行为与边界见[规格](modules/superagent.md)。
+TestWorkbench 与 SuperAgent 同属唯一发布包 `dsh-dev-workbench`（一个 tgz、一个产品入口、一份 `cordis.patch.yml`），共享仓库级构建/打包脚本。两者保留各自的 storage domain 与 Remote namespace（`testWorkbench`、`superagent`），页面、导航与入口 order/图标零改动；模块间通过 shared ports 与 InternalRegistry 注入协作，TestWorkbench 在唯一 host apply 中先注册，SuperAgent 经 `registry.require('workbench')` 取内部只读接口，不再使用 `ctx.get('testWorkbench')`。`ctx.get` 只用于 DSH 平台服务（storageDomain/tools/sessionController 等）。项目上下文与 Manifest 已有实现；独立 Quality port 并非现行 Eval 真相源。长期分层和迁移边界见[工作台引擎边界](design/workbench-engine-boundary.md)。SuperAgent 的行为与边界见[规格](modules/superagent.md)。
 
 ## 开发与验证
 
