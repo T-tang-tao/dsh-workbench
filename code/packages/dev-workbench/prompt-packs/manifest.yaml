@@ -1,7 +1,87 @@
 pack: worker
-version: 3
+version: 4
 budget: 16000
 fragments:
+  - id: agent.preset.project-init
+    version: 1
+    type: agent
+    appliesTo:
+      preset: project-init
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/project-init.md
+  - id: agent.preset.requirement-engineer
+    version: 1
+    type: agent
+    appliesTo:
+      preset: requirement-engineer
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/requirement-engineer.md
+  - id: agent.preset.development-engineer
+    version: 1
+    type: agent
+    appliesTo:
+      preset: development-engineer
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/development-engineer.md
+  - id: agent.preset.dev-workbench
+    version: 1
+    type: agent
+    appliesTo:
+      preset: dev-workbench
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/dev-workbench.md
+  - id: agent.preset.workbench-orchestrator
+    version: 1
+    type: agent
+    appliesTo:
+      preset: workbench-orchestrator
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/workbench-orchestrator.md
+  - id: agent.preset.requirement-reviewer
+    version: 1
+    type: agent
+    appliesTo:
+      preset: requirement-reviewer
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/requirement-reviewer.md
+  - id: agent.preset.code-reviewer
+    version: 1
+    type: agent
+    appliesTo:
+      preset: code-reviewer
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/code-reviewer.md
+  - id: agent.preset.uiux-design-engineer
+    version: 1
+    type: agent
+    appliesTo:
+      preset: uiux-design-engineer
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/uiux-design-engineer.md
   - id: workflow.reviewer.plan.requirement
     version: 1
     type: workflow

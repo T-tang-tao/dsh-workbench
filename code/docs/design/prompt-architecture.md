@@ -298,3 +298,5 @@ manifest 至少声明：
 Phase 2A 与 Worker 试点已完成。Phase 3A 的主控 Host 角色改由 `agent.orchestrator.role` 提供，项目主控与 Work 主控仍通过同一 Host 入口注入逐字等价的正文；Pack ID 保持 `worker` 以兼容既有审计记录，版本升为 2。本批不改变 `persona.prefix`、Work 动态绑定段或审核指令，主控角色去重与其它迁移仍待完成。
 
 Phase 3A 的审核计划默认指令与审核派发段也已纳入 Prompt Pack。审核派发记录实际模板版本；对已保存的历史／自定义计划，仅在内容等于当前默认规则时才归因到对应规则版本。此批不迁移 preset persona，Host 权限和 Eval 门禁不变。
+
+Phase 3A 已将八个 Cordis preset 的 persona 正文迁入 `prompt-packs/presets/`，每个正文有独立稳定 ID 与版本；Cordis 通过插件包自身的路径读取原始文本，继续由 DSH persona 解析 `{{model}}`。主控 Host 注入与 preset 注入仍各有职责，此批不合并两者的指令，也不改变工具、权限或模型设置。
