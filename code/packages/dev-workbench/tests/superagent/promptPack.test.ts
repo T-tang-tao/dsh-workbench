@@ -11,6 +11,7 @@ import {
   type PromptPackErrorCode,
 } from '../../src/superagent/host/promptPack.ts'
 import { buildWorkerPromptWithTrace, ORCHESTRATOR_PROMPT, rolePrompt, STAGE_INSTRUCTIONS } from '../../src/superagent/host/prompts.ts'
+import { composeReviewerDispatch, REVIEW_INSTRUCTION } from '../../src/superagent/host/reviewPrompts.ts'
 import type { TicketRecord } from '../../src/superagent/host/schema.ts'
 
 const dirs: string[] = []
@@ -212,7 +213,7 @@ describe('worker pilot uses the shipped pack', () => {
 
     expect(result.text).toContain('Ticket：SA-1')
     expect(result.trace.pack).toBe('worker')
-    expect(result.trace.packVersion).toBe(2)
+    expect(result.trace.packVersion).toBe(3)
     expect(result.trace.pluginVersion).toMatch(/^\d+\.\d+\.\d+/)
     expect(result.trace.composedHash).toBe(hashPromptText(result.text))
     expect(result.trace.fragments.map(item => item.id)).toEqual(expect.arrayContaining([
@@ -269,6 +270,31 @@ describe('worker pilot uses the shipped pack', () => {
     expect(role.trace.fragments).toEqual([{
       id: 'agent.orchestrator.role', version: 1, hash: '6caed7efbf406bc5c404f47723718020bb7261462686856cf3a9bc6de552a12e',
     }])
+  })
+
+  it.each(['requirement', 'code', 'integration'] as const)('traces the reviewer prompt for %s', (target) => {
+    const review = composeReviewerDispatch(target, 'SA-1', REVIEW_INSTRUCTION[target])
+    const result = buildWorkerPromptWithTrace({
+      ticket: ticket(), agentName: 'Reviewer', permission: 'read-only',
+      instruction: REVIEW_INSTRUCTION[target], stagePlan: '', origin: '', imported: '', prior: '',
+      reviewBlock: review.text, reviewFragments: review.fragments, repairBlock: '',
+    })
+    expect(result.text).toContain(review.text)
+    expect(review.text).toContain(`ticketId=SA-1, targetKind="${target}"`)
+    expect(review.text.includes('artifactId="<被审需求 ID>"')).toBe(target === 'requirement')
+    expect(review.text.includes('commit="<当前 HEAD 的完整 SHA>"')).toBe(target !== 'requirement')
+    expect(review.text.includes('coverage=[{acId')).toBe(target === 'integration')
+    expect(review.text).toContain('审核只读')
+    expect(hashPromptText(review.text)).toBe({
+      requirement: '9b4b9240ad48d7ea6fcdde58c2bc135219e8b99fe901568f3758458cac144e08',
+      code: 'd92ea7163cab1ae2f3f636159b9461ec7c94eb6d3dd7cb34bbc2f5efad1f2c0f',
+      integration: '1daa8c915f709ce8a04fdade17bcd7e195fc51387075cc26eaff8bb31eec930d',
+    }[target])
+    expect(result.trace.fragments.map(item => item.id)).toEqual(expect.arrayContaining([
+      `workflow.reviewer.plan.${target}`, 'task.reviewer.dispatch',
+    ]))
+    expect(composeReviewerDispatch(target, 'SA-1', '已保存的自定义审核规则').fragments.map(item => item.id))
+      .toEqual(['task.reviewer.dispatch'])
   })
 
   it('ships prompt-packs with the plugin package', () => {

@@ -29,6 +29,7 @@ import {
 import { projectExecutionState, ticketDetail, ticketView } from './views.ts'
 import { ApprovalDesk } from './approvals.ts'
 import { PromptBook } from './promptBook.ts'
+import { composeReviewerDispatch } from './reviewPrompts.ts'
 import { Dispatcher } from './dispatch.ts'
 import { SessionMonitor } from './monitor.ts'
 import { PolicyEngine, type SessionIdentity } from './policy.ts'
@@ -2724,27 +2725,10 @@ export class SuperagentService {
       .join('\n') || '- 无'
     const reviewBrief = this.reviewFindingsBrief(ticket)
     const target = activeReviewTarget(ticket)
-    const reviewBlock = currentStep(ticket)?.role === 'review'
-      ? [
-        '',
-        '【审核步骤要求】',
-        `- 审核对象：${target === 'requirement'
-          ? '已落盘需求（用 dsh_superagent_read 读取需求正文与验收标准）'
-          : target === 'integration'
-            ? '本 Ticket 的完整交付（各阶段审核记录、交付物与代码改动）'
-            : '当前任务分支相对基线的代码改动'}`,
-        target === 'integration'
-          ? '- 汇总审核：先用 dsh_superagent_read 读取 Ticket 详情与各阶段记录，再逐条核对验收标准是否有可核验的覆盖证据（需求 / 用例 / 运行证据 / 代码改动）。'
-          : '- 代码审核：先调用 dsh_superagent_git op="status"，op="diff"（base 传基线分支）读取改动；需要时用只读文件工具阅读上下文。',
-        `- 必须调用 dsh_superagent_review 提交结构化结论：ticketId=${ticket.ticketId}, targetKind="${target}", result="PASS"|"NEEDS_FIX"|"BLOCKED", summary, findings=[{severity:"BLOCKER|CRITICAL|MAJOR|MINOR|INFO",category:"FUNCTIONAL|ARCHITECTURE|QUALITY|SECURITY|TEST|MAINTAINABILITY",file,line,problem,impact,suggestion}], checks={requirement_match,architecture_match,security,test_quality}${target === 'requirement' ? ', artifactId="<被审需求 ID>"' : ', commit="<当前 HEAD 的完整 SHA>"'}${target === 'integration' ? ', coverage=[{acId,status:"covered|partial|uncovered",note}]（必须覆盖全部验收标准）' : ''}。`,
-        '- 存在 BLOCKER/CRITICAL/MAJOR 问题时 result 必须是 NEEDS_FIX 或 BLOCKED，不能给 PASS。',
-        target === 'integration'
-          ? '- 任何一条验收标准没有覆盖证据时 result 必须是 NEEDS_FIX；coverage 里的 acId 必须与 Ticket 的验收标准编号完全一致。'
-          : '',
-        '- 审核只读：不要改代码、不要提交、不要 push/merge；不要自己改 Ticket 状态。',
-        '- 提交审核后调用 dsh_superagent_report 汇报 ready，summary 里写审核结论，evidence 关联审核记录。',
-      ].filter(Boolean).join('\n')
-      : ''
+    const instruction = this.instruction(ticket)
+    const review = currentStep(ticket)?.role === 'review'
+      ? composeReviewerDispatch(target, ticket.ticketId, instruction)
+      : undefined
     const repairBlock = reviewBrief
       ? ['', '【上一轮审核未通过，必须修复】', reviewBrief, '修复后重新提交证据；如果本阶段还有审核步骤，会由审核 Agent 复审。'].join('\n')
       : ''
@@ -2759,12 +2743,13 @@ export class SuperagentService {
       ticket,
       agentName,
       permission,
-      instruction: this.instruction(ticket),
+      instruction,
       stagePlan,
       origin,
       imported,
       prior,
-      reviewBlock,
+      reviewBlock: review?.text ?? '',
+      reviewFragments: review?.fragments,
       repairBlock,
       mode,
       teamRules: this.promptBook.teamRules(),

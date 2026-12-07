@@ -279,6 +279,7 @@ export interface WorkerPromptFacts {
   imported: string
   prior: string
   reviewBlock: string
+  reviewFragments?: readonly PromptTrace['fragments'][number][]
   repairBlock: string
   mode?: string
   /** 团队可编辑的规则段（来自 PromptBook 的当前版本），为空时不插入。 */
@@ -366,7 +367,7 @@ export function buildWorkerPromptWithTrace(facts: WorkerPromptFacts): WorkerProm
     maxChars: PROMPT_BUDGETS.dispatch,
   })
   const role = composePrompt({ ids: [WORKER_ROLE_FRAGMENT] })
-  const fragments = [...role.trace.fragments, ...composed.trace.fragments, ...stagePrompt.trace.fragments]
+  const fragments = [...role.trace.fragments, ...composed.trace.fragments, ...stagePrompt.trace.fragments, ...(facts.reviewFragments ?? [])]
     .filter((item, index, list) => list.findIndex(other => other.id === item.id) === index)
   return { text: composed.text, trace: { ...composed.trace, fragments } }
 }

@@ -11,13 +11,11 @@ import { reviewTargetFor } from './agents.ts'
 import type { ReviewTarget } from './eval.ts'
 import type { ReviewRecord, TicketRecord } from './schema.ts'
 
+import { REVIEW_INSTRUCTION } from './reviewPrompts.ts'
+
 const MAX_EVIDENCE_NOTE = 400
 
-export const REVIEW_INSTRUCTION: Record<ReviewTargetKind, string> = {
-  requirement: '独立审核本阶段交付的需求：检查目标、范围、验收标准是否可执行、是否存在歧义或与既有需求冲突。用 dsh_superagent_review 提交结论（targetKind="requirement"，artifactId 填本次交付的需求 ID）；发现问题时给出 severity/category/problem 与修复建议。',
-  code: '独立审核本阶段代码：先用 dsh_superagent_git op="status" 与 op="diff" 读取仓库和改动，按功能、架构、质量、安全、测试质量逐项检查。用 dsh_superagent_review 提交结论（targetKind="code"，commit 填当前 HEAD）。存在 BLOCKER/CRITICAL/MAJOR 问题时必须判 NEEDS_FIX，不得判 PASS。',
-  integration: '独立做交付前汇总审核：先用 dsh_superagent_read 读取本 Ticket 的验收标准、各阶段审核记录与交付证据，再逐条核对每条 AC 是否有可核验的覆盖。用 dsh_superagent_review 提交结论（targetKind="integration"，coverage 必须覆盖全部 acId，每项 status 取 covered/partial/uncovered 并写 note 说明证据位置）。任何 AC 未覆盖或有阻断问题时判 NEEDS_FIX，不得判 PASS。',
-}
+export { REVIEW_INSTRUCTION }
 
 /** 当前阶段审核步骤的审核对象；没有审核步骤时退回阶段推导。 */
 export function activeReviewTarget(ticket: TicketRecord): ReviewTargetKind {

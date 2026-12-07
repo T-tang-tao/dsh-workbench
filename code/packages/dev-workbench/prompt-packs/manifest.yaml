@@ -1,7 +1,50 @@
 pack: worker
-version: 2
+version: 3
 budget: 16000
 fragments:
+  - id: workflow.reviewer.plan.requirement
+    version: 1
+    type: workflow
+    appliesTo:
+      agent: reviewer
+    includes: []
+    variables: []
+    budget: 500
+    source: workflows/review/requirement.md
+  - id: workflow.reviewer.plan.code
+    version: 1
+    type: workflow
+    appliesTo:
+      agent: reviewer
+    includes: []
+    variables: []
+    budget: 500
+    source: workflows/review/code.md
+  - id: workflow.reviewer.plan.integration
+    version: 1
+    type: workflow
+    appliesTo:
+      agent: reviewer
+    includes: []
+    variables: []
+    budget: 500
+    source: workflows/review/integration.md
+  - id: task.reviewer.dispatch
+    version: 1
+    type: task
+    appliesTo:
+      agent: reviewer
+    includes: []
+    variables:
+      - ticketId
+      - target
+      - { name: requirement, required: false }
+      - { name: code, required: false }
+      - { name: integration, required: false }
+      - { name: nonRequirement, required: false }
+      - { name: nonIntegration, required: false }
+    budget: 2000
+    source: tasks/reviewer-dispatch.md
   - id: agent.orchestrator.role
     version: 1
     type: agent
