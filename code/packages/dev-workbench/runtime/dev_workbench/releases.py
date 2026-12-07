@@ -456,6 +456,42 @@ def save_release_plan(context, payload: Mapping[str, Any], *, actor: str = "agen
     return {**release_view(context), "ok": True, "replayed": False}
 
 
+def _release_evidence(context, row: Mapping[str, Any], value: Any) -> dict[str, str]:
+    """Validate the immutable identifiers and prove ancestry from local Git; no network or deployment."""
+    raw = value if isinstance(value, Mapping) else {}
+    commit = _text(raw.get("commit")).lower()
+    digest = _text(raw.get("artifactSha256")).lower()
+    artifact = _text(raw.get("artifactRef"))
+    verification = _text(raw.get("verificationRef"))
+    if (
+        not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", commit)
+        or not re.fullmatch(r"[a-f0-9]{64}", digest)
+        or not 0 < len(artifact) <= 240
+        or not 0 < len(verification) <= 240
+        or re.search(r"[\x00-\x1f\x7f]", artifact + verification)
+    ):
+        raise WriteError("RELEASE_EVIDENCE_REQUIRED", "需要完整 Commit SHA、安装包标识、SHA-256 和验收证据编号", {})
+    baseline = _text(row.get("baseline_branch")) or _text(_manifest_collaboration(context).get("baseline_branch")) or DEFAULT_BASELINE
+    repos, _, _ = _open_repos(context)
+    # A configured code repository is authoritative (assets are not a substitute).
+    if any(kind == "code" for kind, _ in _repo_candidates(context)):
+        repos = [repo for repo in repos if "code" in repo.kinds]
+    for repo in repos:
+        ref = f"refs/remotes/origin/{baseline}" if repo.remote(baseline) else f"refs/heads/{baseline}" if repo.local(baseline) else ""
+        if not ref:
+            continue
+        tip, _ = _run(repo.root, ["rev-parse", "--verify", f"{ref}^{{commit}}"])
+        if not tip or not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", tip):
+            continue
+        actual, _ = _run(repo.root, ["rev-parse", "--verify", f"{commit}^{{commit}}"])
+        if actual == commit and repo.is_ancestor(commit, tip) is True:
+            return {
+                "commit": commit, "artifactRef": artifact, "artifactSha256": digest,
+                "verificationRef": verification, "baselineBranch": baseline, "baselineCommit": tip,
+            }
+    raise WriteError("RELEASE_EVIDENCE_BASELINE", "本地 Git 无法证明该 Commit 已进入版本基线", {"baselineBranch": baseline})
+
+
 STATUS_ORDER = {"draft": 0, "active": 1, "released": 2, "archived": 3}
 
 
@@ -488,6 +524,9 @@ def set_release_status(context, payload: Mapping[str, Any], *, actor: str = "age
             raise WriteError("RELEASE_LEDGER_INVALID", "推进为 active 前必须有需求集合", {"releaseId": release_id})
         if target == "released" and payload.get("confirmed") is not True:
             raise WriteError("RELEASE_STATUS_CONFIRM_REQUIRED", "标记已发布需要人工确认基线合并证据", {"releaseId": release_id})
+        if target == "released" and (old != "active" or not requirements):
+            raise WriteError("RELEASE_LEDGER_INVALID", "只有已有需求的 active 版本可以登记发布", {"releaseId": release_id})
+        evidence = _release_evidence(context, row, payload.get("evidence")) if target == "released" else None
         row["status"] = target
         data["changes"] = data.get("changes") if isinstance(data.get("changes"), list) else []
         data["changes"].append({
@@ -497,6 +536,7 @@ def set_release_status(context, payload: Mapping[str, Any], *, actor: str = "age
             "to": target,
             "actor": actor,
             "reason": _text(payload.get("reason")),
+            **({"evidence": evidence} if evidence is not None else {}),
         })
         data["revision"] = current + 1
         text = dump_ledger_text(data, before)
@@ -542,6 +582,18 @@ def release_view(context) -> dict[str, Any]:
         errors.append("RELEASE_LEDGER_INVALID：releases 必须是数组")
         declared = []
 
+    # Pin to the actual status-change snapshot rather than recomputing against today's branch tips.
+    evidence_by_release: dict[str, dict[str, str]] = {}
+    changes = data.get("changes") if isinstance(data, Mapping) else None
+    for change in changes if isinstance(changes, list) else []:
+        if not isinstance(change, Mapping) or change.get("to") != "released":
+            continue
+        value = change.get("evidence")
+        required = ("commit", "artifactRef", "artifactSha256", "verificationRef", "baselineBranch", "baselineCommit")
+        if isinstance(value, Mapping) and all(_text(value.get(key)) for key in required):
+            evidence_by_release[_text(change.get("release_id"))] = {
+                **{key: _text(value[key]) for key in required}, "recordedAt": _plain(change.get("ts")),
+            }
     active_members: dict[str, list[str]] = {}
     rows: list[dict[str, Any]] = []
     for entry in declared:
@@ -667,6 +719,7 @@ def release_view(context) -> dict[str, Any]:
             "owner": _text(entry.get("owner")),
             "plannedAt": _plain(entry.get("planned_at")),
             "notes": _text(entry.get("notes")),
+            **({"evidence": evidence_by_release[release_id]} if release_id in evidence_by_release else {}),
             "requirements": requirements,
             "blockers": unique_blockers,
             "mergedCount": sum(1 for row in requirements if row["mergeStatus"] == "merged"),

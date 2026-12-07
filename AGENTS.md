@@ -17,18 +17,18 @@ audience: AI coding agents (进入 dsh-workbench 仓库时生效)
 dsh-workbench/
 ├── AGENTS.md          ← 本文件
 ├── README.md          ← 项目介绍（是什么、怎么装、去哪读）
-├── .github/workflows/ ← CI/CD：dev 构建 Artifact，v*.*.* tag 发布 GitHub Release
+├── .github/           ← GitHub 仓库配置；当前不含自动构建与发布工作流
 ├── code/              ← 插件源码工程与工程文档区（code/docs/，含业务规格、索引与历史归档）
 └── workspace/         ← 资产工作区（需求 / 方案 / 用例 / 测试资产 / 报告）
 ```
 
 | 目录 | 放什么 |
 |---|---|
-| `.github/` | GitHub Actions 工作流；发布口径见 [CI/CD 说明](code/docs/ci-cd.md) |
+| `.github/` | GitHub 仓库配置；停用 CI 后的交付方式见 [本地构建与发布](code/docs/ci-cd.md) |
 | `code/` | 插件源码、构建配置、代码级单测、唯一工程文档区 `code/docs/` |
 | `workspace/` | 需求、方案、功能用例、pytest 用例与数据、测试环境、报告与证据 |
 
-- 构建产物（`.tgz`、校验文件）只由 CI 上传到 Actions Artifact 或 GitHub Release，**不提交进仓库**；本地产物写 `tmp/<task-id>/artifacts/`。
+- 构建产物（`.tgz`、校验文件）仅随人工交付或经授权发布，**不提交进仓库**；本地产物写 `tmp/<task-id>/artifacts/`。
 
 - **项目根目录** = 仓库根目录（本目录），即 `code` 与 `workspace` 的父目录。
 - **资产工作区** = `workspace/`；`workspace/TEST_PROJECT.yaml` 的 `project.root` 为 `".."`，即仓库根。
@@ -42,15 +42,15 @@ dsh-workbench/
 - 代码、测试、必要文档和状态/证据必须在同一分支、同一 PR 更新；PR 目标固定为 `dev`。
 - 只有验证真实通过且 PR 已合并到 `dev` 后，任务才可标记「已合并到 dev」；用户/项目负责人确认后才能标记「已验收」。不得虚报测试、在线验收或合并。
 - `master` 仅用于正式发布集成；不得将未验收的开发分支直接合入 master。
-- 发布集成：`dev` 上已验收的内容整体合入 `master`（merge，不 rebase、不 squash），`master` 不接受独立提交；正式版本在 `master` 或 `dev` 的同一提交上打 `v<package.json version>` tag，由 CI 生成 Release。
+- 发布集成：`dev` 上已验收的内容整体合入 `master`（merge，不 rebase、不 squash），`master` 不接受独立提交；正式版本如需 tag，应匹配 `v<package.json version>`。tag 不触发自动发布，未经授权不创建 Release。
 
 ```mermaid
 flowchart LR
     D["dev（最新）"] -->|"切分支"| W["work/&lt;task-id&gt;-&lt;name&gt;"]
-    W -->|"pnpm verify 通过<br/>PR → dev"| D
-    D -->|"push：CI 验证 + 构建 Artifact"| A["Actions Artifact（30 天）"]
+    W -->|"审核后 PR → dev"| D
+    D -->|"本地按需验证与打包"| A["安装包与 SHA256"]
     D -->|"已验收内容整体合入"| M["master（发布集成）"]
-    M -->|"打 tag v*.*.*"| R["GitHub Release<br/>tgz + SHA256SUMS.txt"]
+    M -->|"人工授权并发布"| R["GitHub Release（可选）"]
 ```
 
 ### dev 更新后的 test Profile 自动同步
@@ -58,7 +58,7 @@ flowchart LR
 - **只要 `dev` 代码更新，就自动构建并安装 test Profile，不再询问是否更新。** 标准命令是 `cd code && pnpm dev:sync`：`pnpm verify` → `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧 3094 实例 → `dsh plugin --profile test remove/add` → 重启 → 核对安装 `lib/host.js` 与源码构建 SHA256。
 - 本地钩子：`code` 下执行一次 `pnpm hooks:install`，安装 `post-merge` / `post-checkout`；钩子只在当前分支为 `dev` 时后台触发同步，`work/*` 分支不自动安装。
 - 同步镜像到 `tmp/dev-sync/`：包在 `artifacts/`、日志在 `logs/`、安装前 Profile/旧包备份在 `backup/`、状态在 `state.json`；失败时保留备份并报告，不静默吞错。
-- GitHub 侧仍由 `.github/workflows/plugin-release.yml` 在 `dev` push 后自动执行 verify + 打包 + 上传 Actions Artifact；本地 `pnpm dev:sync` 不创建 GitHub Release，也不把 tgz 提交进仓库。
+- GitHub 侧不自动验证、打包或发布。本地 `pnpm dev:sync` 不创建 GitHub Release，也不把 tgz 提交进仓库。
 - 构建/发布不作为工作台产品能力实现；工作台只可在未来做只读的构建/发布可见性。
 
 ## 二、路由
