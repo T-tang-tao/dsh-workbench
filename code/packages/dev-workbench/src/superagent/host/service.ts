@@ -20,6 +20,8 @@ import { promotionBlockers } from './promotion.ts'
 import { boardStats, stageProgress } from './board.ts'
 import { attachNeedsRefresh, contextOf, importedStagesFor, mergeImportedStages, nextActionFor, originSummary, shortHash, stageAfterImported, stageLabel, STAGE_LABELS, STAGE_ROLES } from './context.ts'
 import { buildTaskWorkflow } from './workflow.ts'
+import { FULL_STAGES, resolveWorkflowRoute } from './workflow-route.ts'
+export { stagesFor } from './workflow-route.ts'
 import { EffectQueue } from './effects.ts'
 import { buildWorkControlPrompt, buildWorkerPromptWithTrace, formatPriorBlock, ORCHESTRATOR_PROMPT, type WorkerPromptResult } from './prompts.ts'
 import { countActiveWorkers, endStaleAssignments, verifyStaleExecutions } from './recovery.ts'
@@ -49,8 +51,7 @@ import type { Store } from './store.ts'
 import type { ChangeBus } from './events.ts'
 import type { WorkbenchAsset, WorkbenchPort } from './workbench.ts'
 
-const FULL_STAGES: StageName[] = ['analysis', 'requirements', 'design', 'development', 'testing', 'delivery']
-const DEFAULT_STAGES: StageName[] = FULL_STAGES
+const DEFAULT_STAGES: readonly StageName[] = FULL_STAGES
 const ACTIVE_STATUSES: TicketStatus[] = ['ASSIGNED', 'IN_PROGRESS']
 const MAX_EVIDENCE_NOTE = 400
 const REVIEW_TARGET_LABEL: Record<ReviewTargetKind, string> = { requirement: '需求', code: '代码', integration: '汇总' }
@@ -61,20 +62,6 @@ function codedError(code: string, message: string): Error {
 }
 /** Assignment 角色 → 中文，与客户端 PLAN_ROLE_LABEL 同义；host 侧不复用客户端词表。 */
 const PLAN_ROLE_LABEL: Record<PlanRole, string> = { execute: '执行', review: '审核', test: '测试', deliver: '交付' }
-
-export function stagesFor(kind: string): StageName[] {
-  if (kind === 'analysis' || kind === 'change') return ['analysis']
-  if (kind === 'bug' || kind === 'defect') return ['analysis', 'development', 'testing', 'delivery']
-  if (kind === 'research') return ['analysis']
-  if (kind === 'document') return ['analysis', 'requirements', 'delivery']
-  if (kind === 'refactor') return ['design', 'development', 'testing', 'delivery']
-  if (kind === 'config') return ['analysis', 'development', 'testing', 'delivery']
-  // 工作入口声明的轻量类型：只走这类工作真正需要的阶段，不套全流程。
-  if (kind === 'test-design' || kind === 'test-run') return ['analysis', 'testing']
-  if (kind === 'automation') return ['analysis', 'development', 'testing']
-  if (kind === 'ui-design') return ['design']
-  return FULL_STAGES
-}
 
 export const DEFAULT_PROJECT_POLICY: Omit<ProjectPolicy, 'autonomy' | 'maxAttempts' | 'revision'> = {
   requirementReviewMode: 'automatic',
@@ -1002,8 +989,7 @@ export class SuperagentService {
     }
     const sourceKind = input.sourceKind ?? (workContext ? 'work' : createdBy.startsWith('sa-orchestrator') ? 'chat' : 'workbench')
     const kind = input.kind?.trim() || 'requirement'
-    const stages: StageState[] = (input.stages?.length ? input.stages : stagesFor(kind)).map(name => ({ name, status: 'PENDING' as const }))
-    if (!stages.some(stage => stage.name === 'analysis')) stages.unshift({ name: 'analysis', status: 'PENDING' })
+    const stages: StageState[] = resolveWorkflowRoute(kind, input.stages).stages.map(name => ({ name, status: 'PENDING' }))
     const origin = input.origin
     const imported = input.importedStages?.length
       ? input.importedStages
