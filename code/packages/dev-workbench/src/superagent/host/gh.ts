@@ -137,6 +137,7 @@ export interface PrBodyInput {
   ticket: TicketRecord
   review?: ReviewRecord
   evalRecord?: EvalRecord
+  formalEvidence?: EvalRecord['formalQuality']
   head: string
   base: string
   files: string[]
@@ -147,7 +148,9 @@ export interface PrBodyInput {
  * 变更范围与回退方式缺一不可，人工只需判断「要不要合」。
  */
 export function buildPrBody(input: PrBodyInput): string {
-  const { ticket, review, evalRecord, head, base, files } = input
+  const { ticket, review, evalRecord, formalEvidence, head, base, files } = input
+  const formalForCurrent = !!head && FULL_SHA.test(head) && formalEvidence?.sourceCommit === head
+  const qualityLabel = { 'not-run': '未完成', blocked: '受阻', failed: '未通过', missing: '缺证', stale: '旧版本', passed: '当次通过' } as const
   const requirements = ticket.links.filter(link => link.kind === 'requirement')
   const lines: string[] = [
     `## 需求`,
@@ -164,7 +167,7 @@ export function buildPrBody(input: PrBodyInput): string {
     review
       ? [
         `- 结果：${review.result}（第 ${review.round} 轮）`,
-        `- 被审提交：${(review.commit ?? head).slice(0, 12)}`,
+        `- 被审提交：${review.commit?.slice(0, 12) || '审核记录未绑定提交'}`,
         `- 摘要：${review.summary || '（无摘要）'}`,
         ...review.findings
           .filter(item => ['BLOCKER', 'CRITICAL', 'MAJOR'].includes(item.severity))
@@ -176,13 +179,15 @@ export function buildPrBody(input: PrBodyInput): string {
     evalRecord
       ? [
         `- 验收门禁：${evalRecord.gate}`,
-        `- 被验收提交：${(evalRecord.commit ?? head).slice(0, 12)}`,
+        `- 被验收提交：${evalRecord.commit?.slice(0, 12) || 'Eval 记录未绑定提交'}`,
         `- 摘要：${evalRecord.summary || '（无摘要）'}`,
       ].join('\n')
       : '- 验收：暂无 Eval 记录',
-    ...ticket.links
-      .filter(link => link.kind === 'run')
-      .map(link => `- 运行 ${link.id} ${link.title}`),
+    formalForCurrent && formalEvidence
+      ? `- 正式 L3：${qualityLabel[formalEvidence.status]}（匹配本次提交的记录；不代表真实流程验收）`
+      : '- 正式 L3：没有匹配本次提交的记录。',
+    '- L4 真实流程：本自动正文不核定通过，须查看维护者的实机验收证据。',
+    ...ticket.links.filter(link => link.kind === 'run').map(link => `- 已关联运行（非通过声明）：${link.id}`),
     '',
     '## 变更范围',
     `- 基线：${base}`,

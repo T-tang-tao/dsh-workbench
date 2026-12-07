@@ -69,6 +69,8 @@ export function projectWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunVie
       metadata: {
         taskId: task.taskId, pythonRunId: pythonRun.runId, state: pythonRun.state,
         archiveComplete: pythonRun.archiveComplete, effectivePass: pythonRun.effectivePass,
+        ...(task.sourceRevision?.commit ? { sourceCommit: task.sourceRevision.commit } : {}),
+        ...(task.environmentRevision ? { environmentRevision: task.environmentRevision } : {}),
         errors: pythonRun.errors, ...(pythonRun.planId ? { planId: pythonRun.planId } : {}),
       },
     })
