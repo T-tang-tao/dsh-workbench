@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildPrBody, normalizeChecks, parseGitHubRemote, parsePrView, prBlockers, type PullRequestState } from '../../src/superagent/host/gh.ts'
+import { buildPrBody, GhClient, normalizeChecks, parseGitHubRemote, parsePrView, prBlockers, sameIntegrationTarget, type PullRequestState } from '../../src/superagent/host/gh.ts'
 import type { EvalRecord, ReviewRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
 
 describe('parseGitHubRemote', () => {
@@ -75,6 +75,40 @@ describe('parsePrView', () => {
     }))
     expect(pr).toMatchObject({ number: 12, state: 'OPEN', reviewDecision: undefined })
     expect(pr.checks).toEqual([{ name: 'ci', state: 'pass' }])
+  })
+})
+
+describe('version-bound remote integration', () => {
+  const remote = { host: 'github.com', owner: 'acme', repo: 'demo' }
+  const head = 'a'.repeat(40)
+  const baseCommit = 'b'.repeat(40)
+  const expected = { number: 12, branch: 'sa/sa-1', head, base: 'dev', baseCommit }
+  const pr: PullRequestState = {
+    number: 12, url: 'https://github.com/acme/demo/pull/12', state: 'OPEN', mergeable: 'MERGEABLE',
+    isDraft: false, isCrossRepository: false, headRefName: expected.branch, headRefOid: head,
+    baseRefName: expected.base, baseRefOid: baseCommit, checks: [],
+  }
+
+  it('rejects other repositories, fork branches, moved refs and missing mergeability', () => {
+    expect(sameIntegrationTarget(pr, remote, expected)).toBe(true)
+    expect(sameIntegrationTarget({ ...pr, url: 'https://github.com/another/demo/pull/12' }, remote, expected)).toBe(false)
+    expect(sameIntegrationTarget({ ...pr, isCrossRepository: true }, remote, expected)).toBe(false)
+    expect(sameIntegrationTarget({ ...pr, baseRefOid: head }, remote, expected)).toBe(false)
+    expect(sameIntegrationTarget({ ...pr, headRefOid: baseCommit }, remote, expected)).toBe(false)
+    expect(prBlockers({ ...pr, mergeable: 'UNKNOWN' })).not.toEqual([])
+  })
+
+  it('requires the reviewed SHA at the server and returns only a confirmed merge SHA', async () => {
+    const calls: string[][] = []
+    const merged = 'c'.repeat(40)
+    const gh = new GhClient(async (_cwd, args) => {
+      calls.push(args)
+      return { code: 0, stderr: '', stdout: JSON.stringify({ merged: true, sha: merged }) }
+    })
+    await expect(gh.mergePr('/repo', 12, remote, head)).resolves.toBe(merged)
+    expect(calls[0]).toEqual(['api', '--hostname', 'github.com', '--method', 'PUT', 'repos/acme/demo/pulls/12/merge', '-f', `sha=${head}`, '-f', 'merge_method=merge'])
+    const unconfirmed = new GhClient(async () => ({ code: 0, stderr: '', stdout: '{"merged":false}' }))
+    await expect(unconfirmed.mergePr('/repo', 12, remote, head)).rejects.toThrow('未确认')
   })
 })
 

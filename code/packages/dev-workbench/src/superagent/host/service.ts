@@ -15,7 +15,7 @@ import { capabilityCatalogOf } from './capabilities.ts'
 import { evaluate, type ReviewTarget } from './eval.ts'
 import { collectDevSideTestEvidence } from './devEvidence.ts'
 import { commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
-import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, type GitHubRemote, type GhPort } from './gh.ts'
+import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, sameIntegrationTarget, type GitHubRemote, type GhPort } from './gh.ts'
 import { autoAction, decideNext, findingsFingerprint, type DecisionKind } from './autonomy.ts'
 import { promotionBlockers } from './promotion.ts'
 import { boardStats, stageProgress } from './board.ts'
@@ -2292,6 +2292,8 @@ export class SuperagentService {
         await this.store.appendEvent(ticketId, 'git.reviewed', JSON.stringify({
           branch: review.branch,
           base: review.base,
+          baseCommit: review.baseCommit,
+          sourceCommit: review.sourceCommit,
           head: review.head,
           files: review.files.length,
           truncated: review.truncated,
@@ -2386,25 +2388,34 @@ export class SuperagentService {
         this.requirePromotable(ticketId, status.head, '合并 PR')
         const github = await this.githubRemote(ticket, input.remote ?? 'origin')
         const number = input.number ?? ticket.pullRequest?.number
-        const found = number !== undefined
+        if (ticket.pullRequest?.number && number !== ticket.pullRequest.number) throw new Error('不能合并非本 Ticket 绑定的 PR')
+        const currentHead = await headCommit(executionRoot)
+        if (!currentHead || currentHead !== review.sourceCommit || !review.baseCommit || status.branch !== branch || status.dirty) {
+          throw new Error('当前工作区或源码提交未与完整审核记录绑定，请重新核对')
+        }
+        const pr = number !== undefined
           ? await this.github.viewPr(executionRoot, number)
           : await this.github.findPr(executionRoot, branch)
-        if (!found) throw new Error(`本 Ticket 还没有 PR；请先执行 op="pr"（任务分支 ${branch}）`)
-        const pr = number === undefined ? found : await this.github.viewPr(executionRoot, found.number)
+        if (!pr) throw new Error(`本 Ticket 还没有 PR；请先执行 op="pr"（任务分支 ${branch}）`)
         const blockers = prBlockers(pr)
+        if (!sameIntegrationTarget(pr, github, { number, branch, head: currentHead, base, baseCommit: review.baseCommit })) {
+          blockers.push('PR 仓库、分支或完整源/基线提交与审核快照不一致')
+        }
         if (blockers.length > 0) {
           await this.store.appendEvent(ticketId, 'git.pr-denied', `PR #${pr.number} 拒绝合并：${blockers.join('；')}`)
           throw new Error(`PR #${pr.number} 不能合并：${blockers.join('；')}`)
         }
-        const authorization = await this.authorizeGit(ticket, identity, `git:pr-merge:${branch}:${base}`, `合并 PR #${pr.number}（${branch} → ${base}）`)
+        const authorization = await this.authorizeGit(ticket, identity, `git:pr-merge:${github.owner}/${github.repo}:${pr.number}:${base}:${currentHead}:${review.baseCommit}`,
+          `合并 ${github.owner}/${github.repo}#${pr.number}（${branch}@${currentHead.slice(0, 12)} → ${base}@${review.baseCommit.slice(0, 12)}）`)
         if ('approval' in authorization) return this.approvalReply(authorization.approval, `合并 PR #${pr.number}`)
-        await this.github.mergePr(executionRoot, pr.number)
+        const mergeCommit = await this.github.mergePr(executionRoot, pr.number, github, currentHead).catch(async error => {
+          await this.store.appendEvent(ticketId, 'git.pr-merge-not-confirmed', `PR #${pr.number} 未获 GitHub 合并确认（源 ${currentHead} / 基线 ${review.baseCommit}）`)
+          throw error
+        })
         await this.consumeGitMandate(authorization.mandate)
-        let mergeCommit: string | undefined
         let syncWarning: string | undefined
         try {
-          const synced = await syncBaseAfterMerge(executionRoot, base, input.remote ?? 'origin')
-          mergeCommit = synced.head
+          await syncBaseAfterMerge(executionRoot, base, input.remote ?? 'origin')
         } catch (error) {
           syncWarning = error instanceof Error ? error.message : String(error)
         }
@@ -2466,19 +2477,19 @@ export class SuperagentService {
     }
   }
 
-  private reviewEvent(ticketId: string, branch: string, head: string | undefined): { branch: string; base: string; head: string } | undefined {
+  private reviewEvent(ticketId: string, branch: string, head: string | undefined): { branch: string; base: string; head: string; sourceCommit?: string; baseCommit?: string } | undefined {
     if (!head) return undefined
     for (const event of [...this.store.events(ticketId)].reverse()) {
       if (event.type !== 'git.reviewed') continue
       try {
-        const parsed = JSON.parse(event.message) as { branch?: string; base?: string; head?: string }
-        if (parsed.branch === branch && parsed.head === head && parsed.base) return { branch, base: parsed.base, head }
+        const parsed = JSON.parse(event.message) as { branch?: string; base?: string; head?: string; sourceCommit?: string; baseCommit?: string }
+        if (parsed.branch === branch && parsed.head === head && parsed.base) return { branch, base: parsed.base, head, sourceCommit: parsed.sourceCommit, baseCommit: parsed.baseCommit }
       } catch { /* ignore a malformed historical event */ }
     }
     return undefined
   }
 
-  private requireReviewed(ticketId: string, branch: string, head: string | undefined): { branch: string; base: string; head: string } {
+  private requireReviewed(ticketId: string, branch: string, head: string | undefined): { branch: string; base: string; head: string; sourceCommit?: string; baseCommit?: string } {
     const review = this.reviewEvent(ticketId, branch, head)
     if (!review) throw new Error('当前提交还没有 review 记录；请先调用 dsh_superagent_git op="review"')
     return review
