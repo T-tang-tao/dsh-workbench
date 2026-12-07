@@ -22,7 +22,7 @@ const HISTORY_STATUS_OPTIONS: { value: HistoryStatus; label: string }[] = [
 /**
  * 项目画布工具栏：活动 / 历史两态页签与各自独立的筛选。
  *
- * 活动态提供搜索、状态、阶段、Agent、只看需我处理与本地排序；历史态提供搜索、结果状态与类型。
+ * 活动态提供搜索、状态、阶段、Agent、只看待人工处理与本地排序；历史态提供搜索、结果状态与类型。
  * 两套筛选互不复用，切回活动画布时保留用户原来的活动筛选。
  */
 export function CanvasToolbar({ mode, onMode, activityCount, historyTotal, historyCounts, historyTypes, tasks, activityFilter, onActivityFilter, historyFilter, onHistoryFilter, sort, onSort, layout, onLayout, onRefresh, loading }: {
@@ -80,7 +80,7 @@ export function CanvasToolbar({ mode, onMode, activityCount, historyTotal, histo
           </select>
           <label className="twb-ac-check">
             <input type="checkbox" checked={activityFilter.onlyMine} onChange={event => onActivityFilter({ onlyMine: event.target.checked })} />
-            <span>只看需我处理</span>
+            <span>只看待人工处理</span>
           </label>
           <select aria-label="活动需求排序" value={sort} onChange={event => onSort(event.target.value as CanvasSort)}>
             <option value="recent">最近更新</option>

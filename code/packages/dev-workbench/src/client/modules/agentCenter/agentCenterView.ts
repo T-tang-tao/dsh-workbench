@@ -139,12 +139,18 @@ export function countsOfBoard(board: BoardView): ProjectCounts {
   }
 }
 
+// 只使用当前真实任务统计。读取失败或全局投递故障不等于项目有人工待办。
+export function projectNeedsHuman(view: ProjectSummaryView): boolean {
+  const { counts, error, stale } = view
+  return !error && !stale && !!counts && (counts.attention > 0 || counts.pendingApprovals > 0 || counts.failed > 0)
+}
+
 function healthReasons(counts: ProjectCounts, health?: NonNullable<BoardView['health']>): string[] {
   const reasons: string[] = []
   if (counts.blocked > 0) reasons.push(`${counts.blocked} 个需求阻塞`)
   if (counts.failed > 0) reasons.push(`${counts.failed} 个需求失败`)
   if (health && health.effectsFailed > 0) reasons.push(`${health.effectsFailed} 条投递失败`)
-  if (counts.attention > 0) reasons.push(`${counts.attention} 个需求等你处理`)
+  if (counts.attention > 0) reasons.push(`${counts.attention} 个需求待人工处理`)
   if (counts.pendingApprovals > 0) reasons.push(`${counts.pendingApprovals} 项审批待处理`)
   return reasons
 }
