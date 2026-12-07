@@ -733,6 +733,8 @@ export interface CreateTicketInput {
   acceptance?: { acId?: string; text: string }[]
   plan?: PlanStep[]
   agentId?: string
+  /** 已存在的同项目 Ticket；全部 COMPLETED 后才可派发。 */
+  dependsOn?: string[]
   links?: TicketLink[]
   sourceKind?: string
   requestId?: string

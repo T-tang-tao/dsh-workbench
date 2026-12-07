@@ -9,6 +9,7 @@ import type { ExecutionIsolationManager } from './isolation.ts'
 import type { StopCoordinator } from './stop.ts'
 import type { AssignmentRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { Store } from './store.ts'
+import { assertTicketDependenciesCompleted } from './ticket-dependencies.ts'
 
 export type RetryMode = 'new-session' | 'reassign' | 'resume'
 
@@ -58,6 +59,7 @@ export class Dispatcher {
   private get runtime(): Runtime { return this.deps.runtime }
 
   async dispatch(ticket: TicketRecord): Promise<void> {
+    assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     await this.deps.revalidate(ticket)
     const step = currentStep(ticket)
     const reviewStep = step?.role === 'review'
@@ -232,6 +234,7 @@ export class Dispatcher {
     }
     assignment = liveAssignment
     ticket = liveTicket
+    assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     await this.stopPreviousExecution(ticket, assignment)
     const step = assignment.stepId ? ticket.plan.find(item => item.id === assignment.stepId) : undefined
     const reviewStep = assignment.role === 'review' || step?.role === 'review'
