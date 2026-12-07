@@ -275,9 +275,21 @@ export interface ReleaseRequirementView {
   mergeStatus: ReleaseMergeStatus; mergeCommit: string; inBaseline: boolean | null
   localRef: boolean; remoteRef: boolean; note: string; blockers: ReleaseBlocker[]
 }
+export interface ReleaseEvidenceInput {
+  commit: string
+  artifactRef: string
+  artifactSha256: string
+  verificationRef: string
+}
+export interface ReleaseEvidenceView extends ReleaseEvidenceInput {
+  baselineBranch: string
+  baselineCommit: string
+  recordedAt: string
+}
 export interface ReleasePlanView {
   releaseId: string; name: string; status: ReleaseStatus; targetBranch: string; baselineBranch: string
   owner: string; plannedAt: string; notes: string
+  evidence?: ReleaseEvidenceView
   requirements: ReleaseRequirementView[]; blockers: ReleaseBlocker[]
   mergedCount: number; inBaselineCount: number; unknownCount: number; checkedAt: string
 }
@@ -323,6 +335,7 @@ export interface ReleaseStatusWrite {
   status: ReleaseStatus
   confirmed?: boolean
   reason?: string
+  evidence?: ReleaseEvidenceInput
 }
 export interface HistoryRequest { projectId: string; offset: number; limit: number }
 export interface HistoryPage { items: RunView[]; offset: number; limit: number; total: number }

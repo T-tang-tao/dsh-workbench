@@ -295,6 +295,32 @@ def test_set_release_status_released_requires_confirmation(release_project):
     assert view["error"]["code"] == "RELEASE_STATUS_CONFIRM_REQUIRED"
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="git not available")
+def test_release_requires_evidence_bound_to_a_commit_in_baseline(release_project):
+    workspace, project = release_project
+    init_repo(project)
+    ledger_path = project / "docs/功能模块/releases.yaml"
+    write_yaml(ledger_path, release_ledger(
+        "DEMO-REL-001", [{"requirement_id": "DEMO-REL-001"}], status="active",
+    ))
+    base = subprocess.check_output(["git", "-C", str(project), "rev-parse", "master"], text=True).strip()
+    git(project, "commit", "--allow-empty", "-m", "not integrated")
+    dev = subprocess.check_output(["git", "-C", str(project), "rev-parse", "dev"], text=True).strip()
+    request = status_payload(status="released", confirmed=True)
+    evidence = {"commit": dev, "artifactRef": "manual:dev-workbench.tgz", "artifactSha256": "a" * 64, "verificationRef": "acceptance:001"}
+    missing = call_operation(workspace, "set-release-status", request)
+    assert missing["error"]["code"] == "RELEASE_EVIDENCE_REQUIRED"
+    mismatch = call_operation(workspace, "set-release-status", {**request, "evidence": evidence})
+    assert mismatch["error"]["code"] == "RELEASE_EVIDENCE_BASELINE"
+    assert yaml.safe_load(ledger_path.read_text(encoding="utf-8"))["releases"][0]["status"] == "active"
+    done = call_operation(workspace, "set-release-status", {**request, "evidence": {**evidence, "commit": base}})
+    assert done["releases"][0]["status"] == "released"
+    proof = call_releases(workspace)["releases"][0]["evidence"]
+    assert proof["commit"] == proof["baselineCommit"] == base
+    assert proof["artifactSha256"] == "a" * 64
+    assert proof["verificationRef"] == "acceptance:001"
+
+
 def test_set_release_status_appends_change_without_touching_requirements(release_project):
     workspace, project = release_project
     write_yaml(project / "docs/功能模块/releases.yaml", release_ledger(

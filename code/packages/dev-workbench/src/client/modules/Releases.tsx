@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { ChevronDown, ChevronRight, GitBranch, RefreshCw, X } from 'lucide-react'
-import type { ProductDocsBaselineView, ProductDocsModule, ReleaseBlocker, ReleasePlanView, ReleaseRequirementView, ReleaseStatus, RequirementRow } from '../../shared/api.js'
+import type { ProductDocsBaselineView, ProductDocsModule, ReleaseBlocker, ReleaseEvidenceInput, ReleasePlanView, ReleaseRequirementView, ReleaseStatus, RequirementRow } from '../../shared/api.js'
 import { baselineLabel, branchSourceLabel, mergeStatusLabel, mergeStatusTone, releaseProgress, releaseStatusLabel, releaseStatusTone } from '../release-model.js'
 import { emptyReleaseDraft, newIdempotencyKey, nextReleaseStatuses, releaseDraftFromView, releasePlanWrite, validateReleaseDraft, type ReleaseDraft } from '../release-editor.js'
 import { requirementTask } from '../requirementTasks.js'
@@ -39,18 +39,22 @@ function ReleaseRequirementLine({ row }: { row: ReleaseRequirementView }) {
 
 function statusEffect(status: ReleaseStatus): string {
   if (status === 'active') return 'active 要求需求集合非空；写入后不修改需求状态，也不改 Git。'
-  if (status === 'released') return 'released 需要人工确认基线合并证据；不会自动判定版本可发布。'
+  if (status === 'released') return '只登记人工确认的发布证据，并核对 Commit 已在本地可见基线；不会打包、上传或部署。'
   if (status === 'archived') return 'archived 只保留历史，不改写已发布记录。'
   return '状态只追加变更记录，不修改需求与 Git。'
 }
 
 function ReleaseStatusDialog({ target, advancing, onConfirm, onClose }: {
-  target: { release: ReleasePlanView; status: ReleaseStatus }
+  target: { release: ReleasePlanView; status: ReleaseStatus; revision: number }
   advancing: boolean
-  onConfirm: () => void
+  onConfirm: (evidence?: ReleaseEvidenceInput) => void
   onClose: () => void
 }) {
   const element = useDialogFocus<HTMLDivElement>()
+  const [evidence, setEvidence] = useState<ReleaseEvidenceInput>({ commit: '', artifactRef: '', artifactSha256: '', verificationRef: '' })
+  const released = target.status === 'released'
+  const valid = !released || (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(evidence.commit.trim())
+    && /^[a-f0-9]{64}$/i.test(evidence.artifactSha256.trim()) && Boolean(evidence.artifactRef.trim() && evidence.verificationRef.trim()))
   const close = () => { if (!advancing) onClose() }
   return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
     <div ref={element} className="twb-project-dialog twb-release-status-dialog" role="dialog" aria-modal="true" aria-label="推进版本状态" onKeyDown={dialogKeys(element, close)}>
@@ -63,9 +67,18 @@ function ReleaseStatusDialog({ target, advancing, onConfirm, onClose }: {
       </div>
       <p>把版本从 <Badge tone={releaseStatusTone(target.release.status)}>{releaseStatusLabel(target.release.status)}</Badge> 推进为 <Badge tone={releaseStatusTone(target.status)}>{releaseStatusLabel(target.status)}</Badge>？</p>
       <p className="twb-muted">{statusEffect(target.status)}</p>
+      {released && <div className="twb-release-status-fields">
+        {([
+          ['commit', '完整 Commit SHA'],
+          ['artifactRef', '安装包标识'],
+          ['artifactSha256', '安装包 SHA-256'],
+          ['verificationRef', '验收报告或 Run 编号'],
+        ] as const).map(([key, label]) => <p key={key}><label>{label} <input maxLength={key === 'commit' || key === 'artifactSha256' ? 64 : 240} value={evidence[key]} onChange={event => setEvidence(current => ({ ...current, [key]: event.target.value }))} disabled={advancing} /></label></p>)}
+        <p className="twb-muted">提交即确认安装包哈希与验收记录对应此 Commit；应用不会读取这些外部记录。</p>
+      </div>}
       <div className="twb-project-actions">
         <button disabled={advancing} onClick={close}>取消</button>
-        <button className="twb-primary" disabled={advancing} onClick={onConfirm}>{advancing ? '正在写入…' : '确认推进'}</button>
+        <button className="twb-primary" disabled={advancing || !valid} onClick={() => onConfirm(released ? evidence : undefined)}>{advancing ? '正在写入…' : '确认推进'}</button>
       </div>
     </div>
   </div>
@@ -135,6 +148,13 @@ function ReleaseDetail({ release, requirements, productModules, baseline, onAgen
     </div> : null}
 
     {release.notes ? <p className="twb-release-note">{release.notes}</p> : null}
+    {release.evidence ? <details className="twb-release-note">
+      <summary>版本证据 · {release.evidence.commit.slice(0, 12)}</summary>
+      <p>发布 Commit <code>{release.evidence.commit}</code></p>
+      <p>基线 {release.evidence.baselineBranch} · <code>{release.evidence.baselineCommit}</code></p>
+      <p>安装包 {release.evidence.artifactRef} · SHA-256 <code>{release.evidence.artifactSha256}</code></p>
+      <p>验收记录 {release.evidence.verificationRef} · {release.evidence.recordedAt ? formatTime(release.evidence.recordedAt) : '时间未记录'}</p>
+    </details> : release.status === 'released' ? <p className="twb-muted">历史版本未登记发布证据。</p> : null}
 
     <div className="twb-release-section-label">需求集合 <span>{release.requirements.length}</span></div>
     {release.requirements.length
@@ -160,7 +180,7 @@ export function Releases(props: ModuleProps) {
   const [editing, setEditing] = useState<ReleaseDraft>()
   const [editingExisting, setEditingExisting] = useState(false)
   const [formErrors, setFormErrors] = useState<string[]>([])
-  const [statusTarget, setStatusTarget] = useState<{ release: ReleasePlanView; status: ReleaseStatus }>()
+  const [statusTarget, setStatusTarget] = useState<{ release: ReleasePlanView; status: ReleaseStatus; revision: number }>()
   const [intakeRelease, setIntakeRelease] = useState<{ releaseId: string; releaseName: string }>()
   useEffect(() => { void store.loadReleases() }, [store, projectId])
   useEffect(() => { void store.loadAssets() }, [store, projectId])
@@ -195,14 +215,15 @@ export function Releases(props: ModuleProps) {
     const saved = await store.saveReleasePlan(releasePlanWrite(editing, data.revision, newIdempotencyKey(editing.releaseId)))
     if (saved) setEditing(undefined)
   }
-  const advance = async () => {
+  const advance = async (evidence?: ReleaseEvidenceInput) => {
     if (!statusTarget) return
     const saved = await store.setReleaseStatus({
-      expectedRevision: data.revision,
+      expectedRevision: statusTarget.revision,
       idempotencyKey: newIdempotencyKey(statusTarget.release.releaseId),
       releaseId: statusTarget.release.releaseId,
       status: statusTarget.status,
       confirmed: statusTarget.status === 'released' ? true : undefined,
+      evidence,
     })
     if (saved) setStatusTarget(undefined)
   }
@@ -278,14 +299,14 @@ export function Releases(props: ModuleProps) {
       baseline={baseline}
       onAgent={onAgent}
       onEdit={startEdit}
-      onAdvance={(release, status) => setStatusTarget({ release, status })}
+      onAdvance={(release, status) => setStatusTarget({ release, status, revision: data.revision })}
       onIntake={release => setIntakeRelease({ releaseId: release.releaseId, releaseName: release.name })}
       onCurate={module => curateFor(module, current)}
     /> : null}
 
     {editing ? <ReleaseEditor draft={editing} requirements={requirements} owners={owners} errors={formErrors} saving={saving} editing={editingExisting} onChange={setEditing} onSave={() => { void save() }} onCancel={() => setEditing(undefined)} /> : null}
 
-    {statusTarget ? <ReleaseStatusDialog target={statusTarget} advancing={advancing} onConfirm={() => { void advance() }} onClose={() => setStatusTarget(undefined)} /> : null}
+    {statusTarget ? <ReleaseStatusDialog key={`${statusTarget.release.releaseId}:${statusTarget.status}`} target={statusTarget} advancing={advancing} onConfirm={evidence => { void advance(evidence) }} onClose={() => setStatusTarget(undefined)} /> : null}
 
     {intakeRelease && <RequirementIntakeDialog onAgent={onAgent} onClose={() => setIntakeRelease(undefined)} release={intakeRelease} />}
 
