@@ -7,7 +7,7 @@
 import type { PlanRole, PlanStep, ProjectPolicy, ReviewTargetKind, StageName } from '../shared/api.ts'
 import { STAGE_AGENT, stepReviewTarget } from './agents.ts'
 import { findingsFingerprint } from './autonomy.ts'
-import { assertDevelopmentReviewMode } from './engineering-mode.ts'
+import { assertDevelopmentReviewMode, isDeepDevelopmentStep } from './engineering-mode.ts'
 import { reviewTargetFor } from './agents.ts'
 import type { ReviewTarget } from './eval.ts'
 import type { ReviewRecord, TicketRecord } from './schema.ts'
@@ -60,6 +60,10 @@ export function assertPlanDependencies(plan: readonly PlanStep[], stages: readon
   })
   for (const step of plan) {
     const current = position.get(step.id)!
+    if (isDeepDevelopmentStep(step) && !plan.slice(current.index + 1).some(item =>
+      item.stage === 'development' && item.role === 'review' && stepReviewTarget(item) === 'code')) {
+      throw new Error(`深度工程审视步骤 ${step.id} 后必须有独立代码审核`)
+    }
     for (const dependencyId of step.dependsOn ?? []) {
       const dep = position.get(dependencyId)
       if (!dep) throw new Error(`计划步骤 ${step.id} 的前置步骤不存在：${dependencyId}`)

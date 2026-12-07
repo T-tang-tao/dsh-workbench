@@ -50,6 +50,36 @@ describe('evaluate', () => {
     expect(result.gate).toBe('FAIL')
   })
 
+  it('requires verified structured evidence only for the assigned deep development step', () => {
+    const devTicket = ticket({ stage: 'development', plan: [
+      { id: 'deep', title: '深度审视', stage: 'development', agentId: 'agent-dev', instruction: 'review', role: 'execute', engineeringMode: 'deep' },
+    ] })
+    const deepAssignment: AssignmentRecord = { ...assignment, stage: 'development', role: 'execute', stepId: 'deep' }
+    const baseReport = report({ deliverables: ['README.md'] })
+    const check = (over: Partial<EvalInput>) => evaluate(input({ ticket: devTicket, assignment: deepAssignment, report: baseReport, ...over }))
+      .checks.find(item => item.name === 'deep-engineering-evidence')
+    expect(check({})?.ok).toBe(false)
+    expect(check({ assignment: { ...deepAssignment, stepId: 'ordinary' } })).toBeUndefined()
+    expect(check({ assignment: { ...deepAssignment, role: 'review' } })).toBeUndefined()
+    const withEvidence = { ...baseReport, engineeringReport: {
+      scope: '开发阶段', findings: [], tradeoffs: '保留签名', remainingRisks: '真实环境留待验收',
+      evidenceLocators: ['README.md'], performance: { status: 'not-measured' as const, reason: '无基线' },
+    } }
+    expect(check({ report: withEvidence })?.ok).toBe(false)
+    expect(check({ report: withEvidence, engineeringEvidence: { files: ['README.md'] } })?.ok).toBe(true)
+
+    const sameRun = 'run:run-1'
+    const measured = {
+      ...withEvidence,
+      evidence: [...withEvidence.evidence, { acId: 'AC-1', kind: 'test', locator: sameRun, note: 'a' }],
+      engineeringReport: { ...withEvidence.engineeringReport,
+        evidenceLocators: [sameRun],
+        performance: { status: 'measured' as const, unit: 'ms', environment: 'isolated', baseline: 2, candidate: 1, baselineRun: sameRun, candidateRun: sameRun },
+      },
+    }
+    expect(check({ report: measured, runs: [{ taskId: 'run-1', archiveComplete: true, effectivePass: true }] })?.ok).toBe(false)
+  })
+
   it('recognizes test evidence outside testing without relying on note keywords', () => {
     const r = report({ evidence: [...report().evidence, { acId: 'AC-1', kind: 'test', locator: 'missing.xml', note: 'ok' }] })
     expect(evaluate(input({ report: r })).checks.find(c => c.name === 'formal-test')?.ok).toBe(false)

@@ -202,6 +202,9 @@ export function nextActionFor(
       }
     }
     if (options.gate === 'PASS') {
+      if (nextStep?.stage === 'development' && (nextStep.role ?? 'execute') === 'execute' && nextStep.engineeringMode === 'deep') {
+        return { kind: 'continue', label: '继续深度审视', detail: '显式审视步骤需要独立执行证据，不能由前序汇报代替' }
+      }
       return { kind: 'review', label: `验收${KIND_SUBJECT[ticket.kind] ?? stage}`, detail: '验收通过后进入下一阶段' }
     }
     return { kind: 'retry', label: `重试${stage}`, detail: '最近一次 Eval 未通过' }

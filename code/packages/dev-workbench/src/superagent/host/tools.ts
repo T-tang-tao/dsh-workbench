@@ -154,6 +154,26 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
         state: { type: 'string', enum: ['progress', 'ready', 'blocked', 'failed', 'dropped'] },
         summary: { type: 'string' },
         evidence: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['acId', 'kind', 'locator'], properties: { acId: { type: 'string' }, kind: { type: 'string' }, locator: { type: 'string' }, note: { type: 'string' } } } },
+        engineeringReport: {
+          type: 'object', additionalProperties: false,
+          description: '仅显式 deep 开发步骤填写。必须引用 evidence 中本次可核验的文件、commit:<SHA> 或 run:<ID>；标准开发或 Reviewer 不填。',
+          required: ['scope', 'findings', 'tradeoffs', 'remainingRisks', 'evidenceLocators', 'performance'],
+          properties: {
+            scope: { type: 'string' }, findings: { type: 'array', items: { type: 'string' } },
+            tradeoffs: { type: 'string' }, remainingRisks: { type: 'string' },
+            evidenceLocators: { type: 'array', items: { type: 'string' } },
+            performance: {
+              type: 'object', additionalProperties: false, required: ['status'],
+              properties: {
+                status: { type: 'string', enum: ['not-applicable', 'not-measured', 'measured'] },
+                reason: { type: 'string', description: '未测或不适用时必填' },
+                unit: { type: 'string' }, environment: { type: 'string' },
+                baseline: { type: 'number' }, candidate: { type: 'number' },
+                baselineRun: { type: 'string' }, candidateRun: { type: 'string' },
+              },
+            },
+          },
+        },
         deliverables: { type: 'array', items: { type: 'string' } },
         artifacts: {
           type: 'array',

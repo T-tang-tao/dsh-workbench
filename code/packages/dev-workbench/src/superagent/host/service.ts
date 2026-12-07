@@ -32,7 +32,9 @@ import { projectExecutionState, ticketDetail, ticketView } from './views.ts'
 import { ApprovalDesk } from './approvals.ts'
 import { PromptBook } from './promptBook.ts'
 import { composeReviewerDispatch } from './reviewPrompts.ts'
-import { isDeepEngineeringDispatch } from './engineering-mode.ts'
+import { isDeepDevelopmentStep, isDeepEngineeringDispatch } from './engineering-mode.ts'
+import { resolveEngineeringFiles } from './engineering-evidence.ts'
+import { deepEngineeringReportSchema } from './schema.ts'
 import { normalizeAuditScope, readAuditSource, TECHNICAL_AUDIT } from './technical-audit.ts'
 import { Dispatcher } from './dispatch.ts'
 import { SessionMonitor } from './monitor.ts'
@@ -1337,7 +1339,23 @@ export class SuperagentService {
     return this.detail(this.mustTicket(ticketId))
   }
   async continueTicket(ticketId: string): Promise<TicketView> {
-    const ticket = this.mustTicket(ticketId)
+    let ticket = this.mustTicket(ticketId)
+    if (ticket.status === 'REVIEW' && isDeepDevelopmentStep(nextPendingStep(ticket))) {
+      const prior = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
+      if (prior?.gate !== 'PASS' || this.store.approvals(ticketId).some(item => item.status === 'pending')) {
+        throw new Error('前序验收未通过或存在待审批事项，不能派发深度审视')
+      }
+      ticket = await this.store.updateTicket(ticketId, current => {
+        if (current.status !== 'REVIEW' || current.latestEvalId !== prior.evalId || !isDeepDevelopmentStep(nextPendingStep(current))) {
+          throw new Error('阶段状态已变化，请刷新后继续')
+        }
+        return {
+          ...current, status: 'READY', activeAssignmentId: undefined, activeStepId: undefined,
+          stages: current.stages.map(stage => stage.name === current.stage ? { ...stage, status: 'READY' as const } : stage),
+          revision: current.revision + 1, updatedAt: new Date().toISOString(),
+        }
+      })
+    }
     if (ticket.status !== 'READY') throw new Error(`Ticket 当前状态 ${ticket.status}，不能继续`)
     const stage = ticket.stages.find(item => item.name === ticket.stage)
     if (stage && stage.status === 'REVIEW') throw new Error('当前阶段还在等待验收')
@@ -1566,10 +1584,10 @@ export class SuperagentService {
     const evalRecord = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
     if (evalRecord?.gate !== 'PASS') throw new Error('最近一次 Eval 未通过，不能直接验收通过')
     const open = stageSteps(ticket)
-      .filter(step => (step.status ?? 'PENDING') !== 'PASSED' && (step.status ?? 'PENDING') !== 'SKIPPED')
+      .filter(step => (step.status ?? 'PENDING') !== 'PASSED' && (isDeepDevelopmentStep(step) || step.status !== 'SKIPPED'))
       // 执行步骤的成果已由本次 Eval 校验（证据/交付物/测试），未单独派发是计划粒度问题，
       // 不该再挡住人工验收；真正需要跑完的是审核步骤与已经判失败的步骤（F19）。
-      .filter(step => step.role === 'review' || step.status === 'FAILED')
+      .filter(step => step.role === 'review' || step.status === 'FAILED' || isDeepDevelopmentStep(step))
     if (open.length > 0) throw new Error(`本阶段还有未完成的计划步骤：${open.map(step => step.title).join('、')}`)
     const now = new Date().toISOString()
     const stages = ticket.stages.map(item => item.name === ticket.stage ? { ...item, status: 'PASSED' as const } : item)
@@ -1860,6 +1878,10 @@ export class SuperagentService {
         throw new Error('审计证据必须来自本次会话的已核验读取；缺失或自述定位均不可提交为通过')
       }
     }
+    const assignedStep = currentTicket.plan.find(item => item.id === assignment.stepId)
+    const deep = currentTicket.stage === 'development' && assignment.role !== 'review' && isDeepDevelopmentStep(assignedStep)
+    if (input.engineeringReport !== undefined && !deep) throw new Error('仅显式深度开发执行步骤可提交工程审视报告')
+    const engineeringReport = input.engineeringReport === undefined ? undefined : deepEngineeringReportSchema.parse(input.engineeringReport)
     const now = new Date().toISOString()
     const report: ReportRecord = {
       reportId: `report-${input.ticketId}-${input.requestId || Date.now().toString(36)}`,
@@ -1869,10 +1891,23 @@ export class SuperagentService {
       state: input.state,
       summary: input.summary,
       evidence: (input.evidence ?? []).map(evidence => ({ acId: evidence.acId, kind: evidence.kind, locator: evidence.locator, note: (evidence.note ?? '').slice(0, MAX_EVIDENCE_NOTE) })),
+      ...(engineeringReport ? { engineeringReport } : {}),
       deliverables: input.deliverables ?? [],
       unresolved: input.unresolved ?? [],
       humanAction: input.humanAction,
       createdAt: now,
+    }
+    const lease = deep && assignment.isolationId ? this.store.isolation(assignment.isolationId) : undefined
+    const executionRoot = lease?.status === 'leased' && lease.sessionId === sessionId
+      && lease.assignmentId === assignment.assignmentId && lease.ticketId === input.ticketId ? lease.executionRoot : undefined
+    const engineeringEvidence = deep && input.state === 'ready' && executionRoot ? {
+      files: await resolveEngineeringFiles(executionRoot, report),
+      worktreeHead: await headCommit(executionRoot),
+    } : undefined
+    if (engineeringEvidence) {
+      this.assertLiveAuthority(sessionId, input.ticketId)
+      const existing = input.requestId ? this.store.reportByRequest(input.ticketId, input.requestId) : undefined
+      if (existing) return this.detail(this.mustTicket(existing.ticketId))
     }
     await this.store.putReport(report)
     const artifacts: ReportArtifactInput[] = input.artifacts ?? []
@@ -1954,6 +1989,7 @@ export class SuperagentService {
       headCommit: head,
       deliverableAssets: reportDeliverables.map(item => ({ assetKind: item.assetKind, assetId: item.assetId })),
       ...(devTestEvidence ? { devTestEvidence } : {}),
+      ...(engineeringEvidence ? { engineeringEvidence } : {}),
     })
     const evalId = `eval-${input.ticketId}-${Date.now().toString(36)}`
     const evalRecord: EvalRecord = {
@@ -2735,7 +2771,10 @@ export class SuperagentService {
    */
   private async attributeStageSteps(ticketId: string, stage: StageName, stepId?: string): Promise<string[]> {
     const ticket = this.mustTicket(ticketId)
-    const rest = ticket.plan.filter(item => item.stage === stage
+    const nextDeep = ticket.plan.findIndex(item => item.stage === stage
+      && isDeepDevelopmentStep(item) && item.status !== 'PASSED')
+    const rest = ticket.plan.filter((item, index) => item.stage === stage
+      && (nextDeep < 0 || index < nextDeep)
       && item.id !== stepId
       && item.role !== 'review'
       && (item.status ?? 'PENDING') === 'PENDING')

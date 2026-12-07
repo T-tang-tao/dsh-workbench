@@ -238,6 +238,25 @@ export const isolationSchema = z.object({
   stop: stopRecordSchema.optional(),
 })
 
+const shortEngineeringText = z.string().trim().min(1).max(500)
+const measurementRun = z.string().regex(/^run:[A-Za-z0-9._-]+$/)
+export const deepEngineeringReportSchema = z.object({
+  scope: shortEngineeringText,
+  findings: z.array(shortEngineeringText).max(12),
+  tradeoffs: shortEngineeringText,
+  remainingRisks: shortEngineeringText,
+  evidenceLocators: z.array(shortEngineeringText).min(1).max(16),
+  performance: z.union([
+    z.object({ status: z.literal('not-applicable'), reason: shortEngineeringText }).strict(),
+    z.object({ status: z.literal('not-measured'), reason: shortEngineeringText }).strict(),
+    z.object({
+      status: z.literal('measured'), unit: shortEngineeringText, environment: shortEngineeringText,
+      baseline: z.number().finite().nonnegative(), candidate: z.number().finite().nonnegative(),
+      baselineRun: measurementRun, candidateRun: measurementRun,
+    }).strict(),
+  ]),
+}).strict()
+
 export const reportSchema = z.object({
   reportId: z.string(),
   ticketId: z.string(),
@@ -246,6 +265,7 @@ export const reportSchema = z.object({
   state: reportStateSchema,
   summary: z.string(),
   evidence: z.array(evidenceSchema),
+  engineeringReport: deepEngineeringReportSchema.optional(),
   deliverables: z.array(z.string()),
   unresolved: z.array(z.string()),
   humanAction: z.string().optional(),

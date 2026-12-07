@@ -1,5 +1,7 @@
 import type { AssignmentRecord, EvalRecord, ReportRecord, ReviewRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { DevSideTestEvidence } from './devEvidence.ts'
+import { isDeepDevelopmentStep } from './engineering-mode.ts'
+import { engineeringEvidenceProblems } from './engineering-evidence.ts'
 
 export interface RunEvidence {
   archiveComplete: boolean
@@ -26,6 +28,8 @@ export interface EvalInput {
   headCommit?: string
   /** 开发侧等效测试证据（从 workspace/ 内 pytest/junit 产物解析，见 devEvidence.ts）。 */
   devTestEvidence?: DevSideTestEvidence
+  /** Host-resolved file locators and HEAD from the assigned workspace. */
+  engineeringEvidence?: { files: readonly string[]; worktreeHead?: string }
 }
 
 export interface EvalResult {
@@ -59,6 +63,7 @@ export const CHECK_NAMES = {
   session: 'session',
   policyVersion: 'policy-version',
   formalTest: 'formal-test',
+  deepEngineeringEvidence: 'deep-engineering-evidence',
   requirementReview: 'requirement-review',
   codeReview: 'code-review',
   codeReviewCommit: 'code-review-commit',
@@ -80,6 +85,7 @@ export const CHECK_CONTRACTS: readonly CheckContract[] = [
   { name: CHECK_NAMES.session, rule: 'Session 记录缺失时不判失败；存在时 status 必须是 RUNNING 或 SUCCEEDED。' },
   { name: CHECK_NAMES.policyVersion, rule: 'Eval 记录的 policyVersion 必须等于当前预期策略版本。' },
   { name: CHECK_NAMES.formalTest, rule: 'testing 执行步骤或报告提交 kind=test / run: 证据时进行检查。每个声明的 run:<taskId> 必须定位到归档完整且通过的正式运行；未声明正式运行时，才接受 workspace/ 内带通过数、exit=0 且至少两份文件的开发侧证据。' },
+  { name: CHECK_NAMES.deepEngineeringEvidence, rule: '仅显式 deep 开发执行步骤：结构化 engineeringReport 的引用须匹配本次 evidence 和实际文件、工作树提交或通过的正式运行。性能实测须引用两条不同的归档运行；未测只能说明原因。' },
   { name: CHECK_NAMES.requirementReview, rule: '仅当策略要求需求审核（requiredReviews 含 requirement）时判定：最近一次 requirement 审核的 result 必须是 PASS，且 artifactId 等于本次交付的需求资产 ID。' },
   { name: CHECK_NAMES.codeReview, rule: '仅当策略要求代码审核（requiredReviews 含 code）时判定：最近一次 code 审核的 result 必须是 PASS，且 findings 里没有 BLOCKER/CRITICAL/MAJOR。' },
   { name: CHECK_NAMES.codeReviewCommit, rule: '仅当策略要求代码审核时判定：代码审核的 commit 必须等于当前仓库 HEAD。' },
@@ -185,6 +191,12 @@ export function evaluate(input: EvalInput): EvalResult {
     }
   }
   add('formal-test', testOk, testDetail)
+
+  const assignedStep = input.ticket.plan.find(step => step.id === input.assignment?.stepId)
+  if (!isReview && input.ticket.stage === 'development' && isDeepDevelopmentStep(assignedStep)) {
+    const problems = engineeringEvidenceProblems(report, input.engineeringEvidence?.files ?? [], input.runs, input.engineeringEvidence?.worktreeHead)
+    add('deep-engineering-evidence', !problems.length, problems.length ? problems.join('；') : '审视引用已定位，结论与实测口径仍需独立审核')
+  }
 
   const requiredReviews = input.requiredReviews ?? []
   const reviews = input.reviews ?? []

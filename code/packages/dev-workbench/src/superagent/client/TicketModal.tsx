@@ -426,6 +426,16 @@ function Evidence({ reports, evalView, deliverables, reviews }: {
         <section className="sa-block" key={report.reportId}>
           <h3>{REPORT_LABEL[report.state] ?? report.state} <span className="sa-meta">{time(report.createdAt)}</span></h3>
           <p>{report.summary}</p>
+          {report.engineeringReport && <details>
+            <summary>深度工程审视</summary>
+            <p>范围：{report.engineeringReport.scope}</p>
+            {report.engineeringReport.findings.length > 0 && <ul>{report.engineeringReport.findings.map((finding, index) => <li key={index}>{finding}</li>)}</ul>}
+            <p>关键取舍：{report.engineeringReport.tradeoffs}</p>
+            <p>遗留风险：{report.engineeringReport.remainingRisks}</p>
+            {report.engineeringReport.performance.status === 'measured'
+              ? <p>实测声明：{report.engineeringReport.performance.baseline} → {report.engineeringReport.performance.candidate} {report.engineeringReport.performance.unit}；环境 {report.engineeringReport.performance.environment}。数值与口径由 Reviewer 复核。</p>
+              : <p>性能未给出实测结论：{report.engineeringReport.performance.reason}</p>}
+          </details>}
           {report.evidence.length > 0 && (
             <ul className="sa-evidence">
               {report.evidence.map((item, index) => <li key={`${item.acId}-${index}`}><code>{item.acId}</code> {item.kind}: {item.locator} {item.note}</li>)}
