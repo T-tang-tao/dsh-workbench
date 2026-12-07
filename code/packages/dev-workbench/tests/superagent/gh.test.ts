@@ -125,6 +125,19 @@ describe('buildPrBody', () => {
   } as unknown as ReviewRecord
   const evalRecord = { gate: 'PASS', summary: '全部通过', commit: 'abcdef1234567' } as unknown as EvalRecord
 
+  it('does not substitute the current SHA for missing review or Eval evidence', () => {
+    const head = 'a'.repeat(40)
+    const body = buildPrBody({
+      ticket, review: { ...review, commit: undefined }, evalRecord: { ...evalRecord, commit: undefined }, head,
+      formalEvidence: { status: 'passed', source: 'workbench-run', sourceCommit: 'b'.repeat(40), records: [] },
+      base: 'main', files: ['a.ts'],
+    })
+    expect(body).toContain('审核记录未绑定提交')
+    expect(body).toContain('Eval 记录未绑定提交')
+    expect(body).toContain('没有匹配本次提交的记录')
+    expect(body).toContain('本自动正文不核定通过')
+  })
+
   it('由数据生成，不靠 Agent 自由发挥', () => {
     const body = buildPrBody({ ticket, review, evalRecord, head: 'abcdef1234567', base: 'main', files: ['a.ts', 'b.ts'] })
     expect(body).toContain('DEV_WORKBENCH-SA-005')

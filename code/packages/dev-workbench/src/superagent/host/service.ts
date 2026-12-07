@@ -2360,7 +2360,13 @@ export class SuperagentService {
         const diff = await diffTask(executionRoot, { base: review.base })
         const codeReview = this.latestCodeReview(ticketId)
         const evalRecord = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
-        const body = buildPrBody({ ticket, review: codeReview, evalRecord, head: status.head ?? '', base: review.base, files: diff.files })
+        const head = await headCommit(executionRoot)
+        if (!head || head !== review.sourceCommit || !head.startsWith(diff.head)) {
+          throw new Error('提交已变化或审核缺少完整版本，请重新核对 PR 证据')
+        }
+        const formalEvidence = [...this.store.evals(ticketId)].reverse()
+          .find(row => row.formalQuality?.source === 'workbench-run' && row.formalQuality.sourceCommit === head)?.formalQuality
+        const body = buildPrBody({ ticket, review: codeReview, evalRecord, formalEvidence, head, base: review.base, files: diff.files })
         const created = await this.github.createPr(executionRoot, {
           title: `${ticket.ticketId} ${ticket.title}`,
           body,
