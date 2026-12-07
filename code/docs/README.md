@@ -48,6 +48,10 @@ audience: 维护者与 AI coding agents
 | 产品文档模板 | [产品文档模板](../../workspace/docs/产品文档模板.md)；新项目模板源在 `code/packages/dev-workbench/templates/` | 模板源与当前项目资产不要混写 |
 | 需求写作、产品文档及资产操作规则 | [仓库规则](../../AGENTS.md)、[工程规则](../AGENTS.md)、[资产规则](../../workspace/AGENTS.md) | 按作用域维护，不在其他文档复制整套规则 |
 
+## 进行中设计
+
+- [SuperAgent 工作流现状审计](design/superagent-workflow-audit.md)：#121 的静态证据与差距，不代表真实环境已验收。
+
 ## 架构图
 
 ![Workbench、Work 与 SuperAgent 系统总览](images/dsh-superagent-architecture-zh.svg)
