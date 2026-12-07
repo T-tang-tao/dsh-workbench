@@ -51,6 +51,8 @@ audience: 维护者与 AI coding agents
 
 ## 进行中设计
 
+- [软件研发工作流基准](design/workflow-benchmark.md)：#128 的合成任务集、统计口径和只读比较工具；不代表已经运行真实基线。
+
 - [SuperAgent 工作流现状审计](design/superagent-workflow-audit.md)：#121 的静态证据与差距，不代表真实环境已验收。
 
 ## 架构图
