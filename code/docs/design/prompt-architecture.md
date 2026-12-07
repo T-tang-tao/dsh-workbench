@@ -301,4 +301,6 @@ Phase 3A 的审核计划默认指令与审核派发段也已纳入 Prompt Pack�
 
 Phase 3A 已将八个 Cordis preset 的 persona 正文迁入 `prompt-packs/presets/`，每个正文有独立稳定 ID 与版本；Cordis 通过插件包自身的路径读取原始文本，继续由 DSH persona 解析 `{{model}}`。主控 Host 注入与 preset 注入仍各有职责，此批不合并两者的指令，也不改变工具、权限或模型设置。
 
-Phase 3B 的项目初始化、开发任务拆解和方案审阅已使用浏览器端的版本化 catalog。它只维护静态描述、稳定 ID 和占位符；项目路径等运行时事实仍由页面传入，替换后的用户文本不做二次解释。需求任务及通用 Agent 交接、Skill 登记另行迁移。
+Phase 3B 的项目初始化、开发任务拆解和方案审阅已使用浏览器端的版本化 catalog。它只维护静态描述、稳定 ID 和占位符；项目路径等运行时事实仍由页面传入，替换后的用户文本不做二次解释。需求任务及通用 Agent 交接另行迁移。
+
+Skill 正文仍由 Cordis 从原目录按需加载，不复制到 Prompt Pack。`prompt-packs/skill-catalog.json` 登记内置 Skill 的稳定 ID、版本、来源、实际使用的 preset 和按 LF 规范化后的 SHA-256。修改正文时，同步提升条目版本并重新计算哈希；新增、删除或改变 preset 使用范围时，同步更新登记。打包检查从解包产物验证正文和接线。该目录是发布清单，不代表每次 Session 实际读取了某个 Skill。
