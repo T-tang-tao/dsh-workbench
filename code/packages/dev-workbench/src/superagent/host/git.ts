@@ -76,7 +76,9 @@ export interface GitStatus {
 export interface GitReview {
   branch: string
   base: string
+  baseCommit: string
   head: string
+  sourceCommit: string
   files: string[]
   stat: string
   patch: string
@@ -286,21 +288,25 @@ export async function reviewTask(cwd: string, ticketId: string, artifactsSubdir:
   const head = status.head ?? await must(repo, ['rev-parse', '--short', 'HEAD'])
   const base = validateRef(input.base ?? status.base, '基线分支')
   if (!await refExists(repo, base)) throw new Error(`基线分支 ${base} 不存在`)
-  const ahead = Number.parseInt(await must(repo, ['rev-list', '--count', `${base}..HEAD`]), 10)
+  const sourceCommit = await must(repo, ['rev-parse', '--verify', 'HEAD^{commit}'])
+  const baseCommit = await must(repo, ['rev-parse', '--verify', `${base}^{commit}`])
+  if (!sourceCommit.startsWith(head)) throw new Error('任务提交已改变，请重新生成审核材料')
+  const ahead = Number.parseInt(await must(repo, ['rev-list', '--count', `${baseCommit}..${sourceCommit}`]), 10)
   if (!Number.isFinite(ahead) || ahead === 0) throw new Error(`任务分支 ${branch} 还没有相对 ${base} 的提交`)
-  const files = ((await optional(repo, ['diff', '--name-only', `${base}...HEAD`])) ?? '').split('\n').map(item => item.trim()).filter(Boolean)
-  const stat = (await optional(repo, ['diff', '--stat', `${base}...HEAD`])) ?? ''
-  const rawPatch = (await optional(repo, ['diff', `${base}...HEAD`])) ?? ''
+  const range = `${baseCommit}...${sourceCommit}`
+  const files = (await must(repo, ['diff', '--name-only', range])).split('\n').map(item => item.trim()).filter(Boolean)
+  const stat = await must(repo, ['diff', '--stat', range])
+  const rawPatch = await must(repo, ['diff', range])
   const truncated = rawPatch.length > MAX_PATCH
   const patch = truncated ? `${rawPatch.slice(0, MAX_PATCH)}\n…（diff 已截断，共 ${rawPatch.length} 字符）` : rawPatch
   const reviewFile = join(repo, artifactsSubdir, ticketId, 'reviews', `${base}-${head}.md`)
-  await mkdir(join(repo, artifactsSubdir, ticketId, 'reviews'), { recursive: true })
+  await mkdir(dirname(reviewFile), { recursive: true })
   const body = [
     `# Code review · ${ticketId}`,
     '',
     `- 分支：${branch}`,
-    `- 基线：${base}`,
-    `- HEAD：${head}`,
+    `- 基线：${base} @ ${baseCommit}`,
+    `- HEAD：${sourceCommit}`,
     `- 文件：${files.length}`,
     '',
     '## 变更统计',
@@ -325,6 +331,8 @@ export async function reviewTask(cwd: string, ticketId: string, artifactsSubdir:
     stat,
     patch,
     truncated,
+    baseCommit,
+    sourceCommit,
     reviewPath: relative(repo, reviewFile).replace(/\\/g, '/'),
     reviewFile,
   }
