@@ -45,7 +45,7 @@ import { callerSessionId } from './call-session.ts'
 import type { WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
 import { buildRunCenter } from './run-center.ts'
 import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProject } from './migration.ts'
-import { ExecutionIsolationManager } from './isolation.ts'
+import { ExecutionIsolationManager, findProjectWriteLease } from './isolation.ts'
 import { assertTicketDependenciesCompleted, normalizeTicketDependencies } from './ticket-dependencies.ts'
 import { countOccupiedWorkers, WorkerSlotManager, type WorkerEntrypoint } from './slots.ts'
 import type {
@@ -59,6 +59,7 @@ import type { WorkbenchAsset, WorkbenchPort } from './workbench.ts'
 const DEFAULT_STAGES: readonly StageName[] = FULL_STAGES
 const ACTIVE_STATUSES: TicketStatus[] = ['ASSIGNED', 'IN_PROGRESS']
 const MAX_EVIDENCE_NOTE = 400
+const PROJECT_WRITE_BUSY = 'PROJECT_WRITE_BUSY'
 const REVIEW_TARGET_LABEL: Record<ReviewTargetKind, string> = { requirement: '需求', code: '代码', integration: '汇总' }
 
 /** 稳定错误码供调用方判断；消息保持可读中文。 */
@@ -1204,11 +1205,17 @@ export class SuperagentService {
         if (latest.activeAssignmentId && this.store.assignment(latest.activeAssignmentId)?.status === 'RUNNING') {
           throw new Error('Ticket 已有正在执行的 Assignment')
         }
+        if (this.waitsForProjectWriteLease(latest)) {
+          throw codedError(PROJECT_WRITE_BUSY, '项目写入租约未释放')
+        }
         return this.dispatcher.dispatch(latest)
       })
     } catch (error) {
-      if (!this.slots.isCapacityError(error)) throw error
-      await this.queueTicketForSlot(ticketId, 'start', 'Worker 槽已满，Ticket 排队等待')
+      const projectBusy = (error as { code?: string } | null)?.code === PROJECT_WRITE_BUSY
+      if (!projectBusy && !this.slots.isCapacityError(error)) throw error
+      await this.queueTicketForSlot(ticketId, 'start', projectBusy
+        ? '项目写入租约未释放，Ticket 排队等待，不占用 Worker 槽'
+        : 'Worker 槽已满，Ticket 排队等待')
       return this.view(this.mustTicket(ticketId))
     }
     return this.view(this.mustTicket(ticketId))
@@ -1779,10 +1786,17 @@ export class SuperagentService {
     return task
   }
 
+  private waitsForProjectWriteLease(ticket: TicketRecord): boolean {
+    return ticket.kind !== TECHNICAL_AUDIT && !ticket.reviewDispatchRequestedAt
+      && currentStep(ticket)?.role !== 'review'
+      && Boolean(findProjectWriteLease(this.store.isolations(), ticket.projectRoot))
+  }
+
   private async drainWorkerQueueLocked(): Promise<void> {
     while (!this.slots.full()) {
       const next = this.store.tickets()
         .filter(ticket => (ticket.status === 'READY' || ticket.status === 'REVIEW') && Boolean(ticket.queuedAt))
+        .filter(ticket => !this.waitsForProjectWriteLease(ticket))
         .sort((left, right) => (left.queuedAt ?? '').localeCompare(right.queuedAt ?? ''))[0]
       if (!next) return
       const reviewRequested = Boolean(next.reviewDispatchRequestedAt)

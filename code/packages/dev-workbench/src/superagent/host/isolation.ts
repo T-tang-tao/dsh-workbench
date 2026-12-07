@@ -45,6 +45,13 @@ export function assertPathWithin(root: string, candidate: string, label = '路�
   return candidatePath
 }
 
+/** Used for queue admission too; the real reservation still checks under the project lock. */
+export function findProjectWriteLease(records: readonly IsolationRecord[], projectRoot: string): IsolationRecord | undefined {
+  const key = resolve(projectRoot).toLowerCase()
+  return records.find(item => item.status === 'leased' && item.intent !== 'read'
+    && resolve(item.projectRoot).toLowerCase() === key)
+}
+
 function hashProject(projectRoot: string): string {
   return createHash('sha256').update(resolve(projectRoot).toLowerCase()).digest('hex').slice(0, 16)
 }
@@ -140,11 +147,7 @@ export class ExecutionIsolationManager {
     if (request.intent !== 'read' && !projectStat?.isDirectory()) {
       throw new Error('项目根目录不存在、不可访问或不是目录，已拒绝写入隔离')
     }
-    const active = this.store.isolations().find(item =>
-      item.status === 'leased'
-      && resolve(item.projectRoot).toLowerCase() === projectRoot.toLowerCase()
-      && item.intent !== 'read'
-      && request.intent !== 'read')
+    const active = request.intent === 'read' ? undefined : findProjectWriteLease(this.store.isolations(), projectRoot)
     if (active) {
       const state = active.stop?.state
       if (state === 'stop-pending' || state === 'quarantined') {

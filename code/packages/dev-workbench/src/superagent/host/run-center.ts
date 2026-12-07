@@ -91,7 +91,7 @@ function diagnostic(code: string, severity: RunDiagnosticSeverity, message: stri
 
 function diagnostics(ticket: TicketRecord, assignment: AssignmentRecord | undefined, session: SessionRecord | undefined, report: ReportRecord | undefined, resource: IsolationRecord | undefined) {
   const result: RunCenterRunView['diagnostics'] = []
-  if (ticket.status === 'READY' && ticket.queuedAt) result.push(diagnostic('QUEUED', 'info', '任务正在等待 Worker 槽位'))
+  if (ticket.status === 'READY' && ticket.queuedAt) result.push(diagnostic('QUEUED', 'info', '任务正在等待 Worker 槽位或项目写入租约释放'))
   else if (session && ACTIVE_SESSION_STATUSES.has(session.status)) result.push(diagnostic('RUNNING', 'info', '执行会话正在运行'))
   else if (assignment && assignment.status === 'DISPATCHING') result.push(diagnostic('DISPATCHING', 'info', 'Assignment 正在启动'))
   else if (ticket.status === 'PAUSED') result.push(diagnostic('PAUSED', 'warning', '任务已暂停，等待人工恢复'))

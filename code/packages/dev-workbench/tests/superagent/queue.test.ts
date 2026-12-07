@@ -1,9 +1,10 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
+import { ExecutionIsolationManager } from '../../src/superagent/host/isolation.ts'
 import { PolicyEngine } from '../../src/superagent/host/policy.ts'
 import type { Runtime } from '../../src/superagent/host/runtime.ts'
 import type { AssignmentRecord, SessionRecord, StageName, StageRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
@@ -230,6 +231,29 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     await expect(service.report({ ...report, deliverables: ['out.md'] }, sessionId)).rejects.toThrow('不允许提交项目产物')
     await expect(service.report({ ...report, evidence: [{ acId: 'AC-AUDIT-1', kind: 'audit-file', locator: result.locator }] }, sessionId))
       .resolves.toBeDefined()
+  })
+
+  it('preserves the queue timestamp of a blocked write and dispatches another project', async () => {
+    const otherRoot = join(root, 'other-project')
+    await mkdir(otherRoot)
+    const leaseRoot = await mkdtemp(join(tmpdir(), 'sa-queue-lease-'))
+    const manager = new ExecutionIsolationManager(store, { root: leaseRoot })
+    const held = await manager.acquire({ ticketId: 'SA-HELD', assignmentId: 'old-assignment', sessionId: 'old-session', projectRoot: root, intent: 'write' })
+    try {
+      await store.putTicket(ticketOf('SA-SAME'))
+      const queued = await service.startTicket('SA-SAME')
+      expect(queued).toMatchObject({ status: 'READY', waitingOn: 'queue' })
+      expect(queued.queuedAt).toBeTruthy()
+      expect(store.assignments('SA-SAME')).toHaveLength(0)
+      await store.putTicket(ticketOf('SA-DIFFERENT', { projectId: 'second', projectRoot: otherRoot, queuedAt: queued.queuedAt }))
+      await (service as unknown as { drainWorkerQueue(): Promise<void> }).drainWorkerQueue()
+      expect(store.ticket('SA-SAME')?.queuedAt).toBe(queued.queuedAt)
+      expect(store.assignments('SA-SAME')).toHaveLength(0)
+      expect(store.ticket('SA-DIFFERENT')?.status).toBe('IN_PROGRESS')
+    } finally {
+      await manager.release(held.isolationId, 'test')
+      await rm(leaseRoot, { recursive: true, force: true })
+    }
   })
 
   it('槽位满时排队，出队后自动派发并清除 queuedAt', async () => {
