@@ -748,7 +748,7 @@ open(projectId, ticketId) -> void
 阶段内的执行、审核、测试、交付由 plan 步骤表达，**不新增阶段**，避免与既有六阶段状态机形成两套真相。阶段到工作台域的归属（`analysis`/`requirements`→需求、`design`→方案、`development`/`delivery`→交付、`testing`→测试）以 `workbench.md` 的「阶段与域归属」为唯一出处，本文不复述；新增或改名阶段必须同批更新那处映射。
 
 - 建单未提供 plan 时，按 `defaultPlan(stages, policy)` 生成：每个阶段一个执行步骤，`requirements/design/analysis` 用 `role='execute'`、`testing` 用 `role='test'`、`delivery` 用 `role='deliver'`（测试失败因此走返工而不是普通重试）；`requirements` 额外追加 `step-requirements-review`、`development` 额外追加 `step-development-review`，均为 `role='review'`，`dependsOn` 指向同阶段执行步骤；`delivery` 追加 `step-delivery-review`（`role='review'`、`reviewTarget='integration'`）。步骤可用可选字段 `reviewTarget` 显式指定审核对象，缺省按阶段推导（需求→`requirement`，其余→`code`），旧计划没有该字段时行为不变。
-- 步骤状态 `PENDING|RUNNING|PASSED|FAILED|SKIPPED|CANCELLED`；`dependsOn` 只用于展示与派发顺序，不能替代 Eval 门禁。派发取当前阶段第一个非 `PASSED/SKIPPED` 的步骤（`activeStepId` 优先），Assignment 写入 `stepId/role`，该步骤置 `RUNNING`。
+- 步骤状态 `PENDING|RUNNING|PASSED|FAILED|SKIPPED|CANCELLED`；新建与修改计划时，Host 拒绝重复步骤 ID，以及指向不存在、当前或后续步骤的 `dependsOn`；以 Ticket 的实际阶段与阶段内派发顺序为准，不替代 Eval 门禁，也不启用并行调度。派发取当前阶段第一个非 `PASSED/SKIPPED` 的步骤（`activeStepId` 优先），Assignment 写入 `stepId/role`，该步骤置 `RUNNING`。
 - 阶段验收要求本阶段已跟踪步骤全部 `PASSED/SKIPPED`，否则 Ticket 不前进。
 - 审核步骤的会话权限强制 `read-only`，Agent 由 `pickAgentForStep` 固定为对应审核 Agent，忽略步骤里手写的 `agentId`。
 - 需求审核固定为 `agent-requirement-reviewer` / `requirement-reviewer`，代码审核固定为 `agent-code-reviewer` / `code-reviewer`；Reviewer 身份、Preset、只读权限、Assignment、Step、Session 与 Ticket 当前阶段在提交审核时全部校验。客户端必须按 Host 实际上报成员的 `agentId + preset + enabled + assignable` 显示“已绑定 / 未绑定”，不能只渲染静态固定 ID；`automatic` 下固定 Reviewer 不可用时，客户端阻止保存，并在摘要与审核分组显示不可生效原因。
