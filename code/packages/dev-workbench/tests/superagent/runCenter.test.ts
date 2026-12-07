@@ -48,6 +48,28 @@ describe('P6-004 Run Center projection', () => {
     expect(rebuilt.events[0].message).not.toContain('abc123')
   })
 
+  it('groups tickets once, separates unfinished work, and omits undersampled lead times', () => {
+    const base = source()
+    type LedgerTicket = Parameters<typeof buildRunCenter>[1]['tickets'][number]
+    const ticket = base.tickets[0] as LedgerTicket
+    const tickets: readonly LedgerTicket[] = [
+      { ...ticket, ticketId: 'T-1', kind: 'bug', status: 'COMPLETED', completedAt: '2026-11-21T10:01:00.000Z' },
+      { ...ticket, ticketId: 'T-2', kind: 'defect', status: 'COMPLETED', completedAt: '2026-11-21T10:02:00.000Z' },
+      { ...ticket, ticketId: 'T-3', kind: 'bug', status: 'COMPLETED', completedAt: '2026-11-21T10:05:00.000Z' },
+      { ...ticket, ticketId: 'T-4', kind: 'bug', status: 'COMPLETED', completedAt: '2026-11-21T09:59:00.000Z' },
+      { ...ticket, ticketId: 'T-5', kind: 'bug', status: 'CANCELLED' },
+      { ...ticket, ticketId: 'T-6', kind: 'bug', status: 'IN_PROGRESS' },
+      { ...ticket, ticketId: 'T-7', kind: 'feature', status: 'COMPLETED', completedAt: '2026-11-21T10:04:00.000Z' },
+      { ...ticket, ticketId: 'T-8', projectId: 'other', kind: 'bug', status: 'COMPLETED' },
+    ]
+    const secondAssignment = { ...base.assignments[0], assignmentId: 'A-2' }
+    const view = buildRunCenter(project, { ...base, tickets, assignments: [...base.assignments, secondAssignment] })
+    expect(view.workflowMetrics).toEqual([
+      { kind: 'quick-fix', totalTickets: 6, terminalTickets: 5, completedTickets: 4, elapsedSampleCount: 3, medianLeadTimeMs: 120_000 },
+      { kind: 'feature', totalTickets: 1, terminalTickets: 1, completedTickets: 1, elapsedSampleCount: 1 },
+    ])
+  })
+
   it('keeps duration unknown without valid execution timestamps', () => {
     const base = source()
     const assignment = base.assignments[0]
