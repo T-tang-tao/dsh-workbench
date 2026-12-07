@@ -89,6 +89,28 @@ describe('SuperAgent Run adapter', () => {
     expect(projected.errorSummary).toBe('Agent process exited')
   })
 
+  it('does not mix snapshots from a different Ticket', () => {
+    expect(projectSuperagentRun(run({ ticketId: 'other-ticket' }), snapshot())).toEqual({ evidence: [] })
+  })
+
+  it('keeps a pinned Run untouched when its Assignment is missing', () => {
+    const projected = projectSuperagentRun(run({
+      assignmentId: 'assignment-older', sessionId: 'session-older', status: 'running',
+    }), snapshot({
+      reports: [{ reportId: 'other-report', assignmentId: 'assignment-1', sessionId: 'session-1', state: 'ready', createdAt: '2026-11-18T10:03:00.000Z' }],
+    }))
+    expect(projected).toEqual({ evidence: [] })
+  })
+
+  it('does not use a Session belonging to a different Assignment', () => {
+    const projected = projectSuperagentRun(run({ assignmentId: 'assignment-1' }), snapshot({
+      sessions: [{ sessionId: 'session-1', assignmentId: 'assignment-other', status: 'FAILED', error: 'wrong attempt' }],
+    }))
+    expect(projected).toMatchObject({ targetStatus: 'running', assignmentId: 'assignment-1' })
+    expect(projected.sessionId).toBeUndefined()
+    expect(projected.errorSummary).toBeUndefined()
+  })
+
   it('does not attach evidence belonging to an earlier Assignment', () => {
     const projected = projectSuperagentRun(run(), snapshot({
       assignments: [

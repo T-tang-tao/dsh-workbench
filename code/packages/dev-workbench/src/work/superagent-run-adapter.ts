@@ -23,13 +23,24 @@ export interface SuperagentRunProjection {
 
 /** Translate the SuperAgent ledger into Run facts without copying source content or mutating Ticket records. */
 export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecutionSnapshot): SuperagentRunProjection {
-  const assignment = (run.assignmentId
-    ? snapshot.assignments.find(item => item.assignmentId === run.assignmentId)
-    : undefined) ?? (snapshot.ticket.activeAssignmentId
-      ? snapshot.assignments.find(item => item.assignmentId === snapshot.ticket.activeAssignmentId)
-      : undefined) ?? (['COMPLETED', 'FAILED', 'CANCELLED'].includes(snapshot.ticket.status) ? snapshot.assignments.at(-1) : undefined)
-  const sessionId = assignment?.currentSessionId ?? run.sessionId
-  const session = sessionId ? snapshot.sessions.find(item => item.sessionId === sessionId) : undefined
+  if (!run.ticketId || snapshot.ticket.ticketId !== run.ticketId) return { evidence: [] }
+
+  const boundSession = run.sessionId ? snapshot.sessions.find(item => item.sessionId === run.sessionId) : undefined
+  const boundAssignmentId = run.assignmentId ?? boundSession?.assignmentId
+  // 已绑定的一次执行不能因为快照缺项而偷换成同一 Ticket 的新一轮执行。
+  if (run.sessionId && !boundAssignmentId) return { evidence: [] }
+  const assignment = boundAssignmentId
+    ? snapshot.assignments.find(item => item.assignmentId === boundAssignmentId)
+    : (snapshot.ticket.activeAssignmentId
+        ? snapshot.assignments.find(item => item.assignmentId === snapshot.ticket.activeAssignmentId)
+        : undefined) ?? (['COMPLETED', 'FAILED', 'CANCELLED'].includes(snapshot.ticket.status) ? snapshot.assignments.at(-1) : undefined)
+  if (boundAssignmentId && !assignment) return { evidence: [] }
+
+  const claimedSessionId = assignment?.currentSessionId
+    ?? (assignment && boundSession?.assignmentId === assignment.assignmentId ? boundSession?.sessionId : undefined)
+  const sessionEntry = claimedSessionId ? snapshot.sessions.find(item => item.sessionId === claimedSessionId) : undefined
+  const session = sessionEntry?.assignmentId === assignment?.assignmentId ? sessionEntry : undefined
+  const sessionId = sessionEntry && !session ? undefined : claimedSessionId
   let targetStatus: RunStatus | undefined
   if (assignment?.status === 'ENDED') {
     const endReason = assignment.endReason ?? ''
