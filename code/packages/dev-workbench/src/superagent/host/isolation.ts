@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { cp, lstat, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { integrationWorkspaceRestored } from './git.ts'
 import type { IsolationRecord } from './schema.ts'
 import type { Store } from './store.ts'
 
@@ -263,6 +264,12 @@ export class ExecutionIsolationManager {
     if (!options.force && (stopState === 'stop-pending' || stopState === 'quarantined')) {
       throw new Error(`隔离租约 ${isolationId} 尚未确认停止（${stopState}），拒绝释放`)
     }
+    if (!options.force && record.integrationHold) {
+      const { branch, sourceCommit } = record.integrationHold
+      if (!await integrationWorkspaceRestored(record.executionRoot, branch, sourceCommit).catch(() => false)) {
+        throw new Error('集成工作区尚未恢复；保留隔离，等待人工核对')
+      }
+    }
     const projectBucket = join(this.root, hashProject(record.projectRoot))
     const leaseRoot = assertPathWithin(join(projectBucket, 'leases'), join(projectBucket, 'leases', isolationId), '隔离租约目录')
     await this.cleanupWorktree(record.projectRoot, record.worktreePath, record.mode)
@@ -273,6 +280,7 @@ export class ExecutionIsolationManager {
     return this.store.updateIsolation(isolationId, current => ({
       ...current,
       status: failed ? 'failed' : 'released',
+      integrationHold: undefined,
       releasedAt: this.now(),
       releaseReason: reason.slice(0, 500),
     }))

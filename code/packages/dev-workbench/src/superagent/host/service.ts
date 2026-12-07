@@ -14,7 +14,7 @@ import { AGENT_SEEDS, REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForSt
 import { capabilityCatalogOf } from './capabilities.ts'
 import { evaluate, type ReviewTarget } from './eval.ts'
 import { collectDevSideTestEvidence } from './devEvidence.ts'
-import { commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
+import { IntegrationFailure, commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
 import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, sameIntegrationTarget, type GitHubRemote, type GhPort } from './gh.ts'
 import { autoAction, decideNext, findingsFingerprint, type DecisionKind } from './autonomy.ts'
 import { promotionBlockers } from './promotion.ts'
@@ -2272,7 +2272,7 @@ export class SuperagentService {
         return { ...result }
       }
       case 'rebase': {
-        const result = await rebaseTask(executionRoot, ticketId, input)
+        const result = await this.recordIntegrationFailure(ticketId, sessionId, () => rebaseTask(executionRoot, ticketId, input))
         await this.store.appendEvent(ticketId, 'git.rebased', `${result.branch} rebase 到 ${result.base} ${result.head}`)
         return { ...result }
       }
@@ -2456,15 +2456,40 @@ export class SuperagentService {
         const review = this.requireReviewed(ticketId, branch, status.head)
         if (review.base !== base) throw new Error(`最近一次 review 的基线是 ${review.base}，与本次合并基线 ${base} 不一致`)
         this.requirePromotable(ticketId, status.head, '合并')
-        const authorization = await this.authorizeGit(ticket, identity, `git:merge:${branch}:${base}`, `合并任务分支 ${branch} 到 ${base}`)
+        const { sourceCommit, baseCommit } = review
+        if (!sourceCommit || !baseCommit) throw new Error('缺少源和基线完整审核提交，请重新生成审核材料')
+        const authorization = await this.authorizeGit(ticket, identity, `git:merge:${branch}:${base}:${sourceCommit}:${baseCommit}`,
+          `合并 ${branch}@${sourceCommit.slice(0, 12)} 到 ${base}@${baseCommit.slice(0, 12)}`)
         if ('approval' in authorization) return this.approvalReply(authorization.approval, `合并 ${branch} 到 ${base}`)
-        const result = await mergeTask(executionRoot, ticketId, { base })
+        const result = await this.recordIntegrationFailure(ticketId, sessionId, () => mergeTask(executionRoot, ticketId, { base }, { sourceCommit, baseCommit }))
         await this.consumeGitMandate(authorization.mandate)
-        await this.store.appendEvent(ticketId, 'git.merged', `${branch} → ${base}${result.alreadyMerged ? '（已合并）' : ''}`)
+        await this.store.appendEvent(ticketId, 'git.merged', `${branch}@${sourceCommit} → ${base}@${baseCommit} · ${result.head}${result.alreadyMerged ? '（已合并）' : ''}`)
         return { ...result, status: result.alreadyMerged ? 'already-merged' : 'merged' }
       }
       default:
         throw new Error(`不支持的 Git 操作：${op}`)
+    }
+  }
+
+  private async recordIntegrationFailure<T>(ticketId: string, sessionId: string, action: () => Promise<T>): Promise<T> {
+    try {
+      return await action()
+    } catch (error) {
+      if (error instanceof IntegrationFailure) {
+        if (!error.cleanupConfirmed) {
+          for (const lease of this.store.isolations(ticketId).filter(item => item.status === 'leased' && item.sessionId === sessionId)) {
+            await this.store.updateIsolation(lease.isolationId, current => ({
+              ...current, integrationHold: { branch: error.branch, sourceCommit: error.sourceCommit },
+            }))
+          }
+        }
+        await this.store.appendEvent(ticketId, 'git.integration-blocked', JSON.stringify({
+          operation: error.operation, branch: error.branch, base: error.base,
+          sourceCommit: error.sourceCommit, baseCommit: error.baseCommit,
+          conflictPaths: error.conflictPaths, cleanupConfirmed: error.cleanupConfirmed,
+        })).catch(() => undefined)
+      }
+      throw error
     }
   }
 

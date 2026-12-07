@@ -444,14 +444,15 @@ Worker 通过唯一受控工具 `dsh_superagent_git` 执行标准 Git 流程，�
 | `pr` | 在 GitHub 仓库为已推送的任务分支创建 PR（`gh pr create`）；要求当前 HEAD 已有 review、通过 `promotionBlockers`、分支已推送、`origin` 是 github.com 远端；PR 正文由数据生成（需求 / AC / 评审结论 / 测试证据 / 变更范围 / 风险与回退）；记录 `ticket.pullRequest` 与 `git.pr-created` | 是 |
 | `pr-status` | 读取 PR 状态、`mergeable` 与 `statusCheckRollup`，返回 `blockers` 与 `ready`；只读，不改远端 | 否 |
 | `pr-merge` | 门禁通过后 向 GitHub 受控合并接口提交已审源 SHA，仅在服务端确认合并后把本地基线 `--ff-only` 到远端；要求 PR 同仓库、非草稿、可合并、分支及源/基线提交匹配审核，已配置检查无失败或等待 | 是 |
-| `merge` | `git switch <base>` 后 `git merge --no-ff <branch>`；要求干净工作区、当前 HEAD 已有 review、review 基线一致，且通过 `promotionBlockers`（验收 `PASS`、代码审核绑定同一 Commit、无阻断问题）；失败 `merge --abort` 并切回任务分支；**GitHub 远端仓库禁用，必须走 `push` → `pr` → `pr-merge`** | 是 |
+| `merge` | `git switch <base>` 后 `git merge --no-ff <branch>`；要求干净工作区、当前 HEAD 已有 review、review 基线一致，且通过 `promotionBlockers`（验收 `PASS`、代码审核绑定同一 Commit、无阻断问题）；失败只在确认为当前操作的情况下取消，核对恢复前不切回任务分支；**GitHub 远端仓库禁用，必须走 `push` → `pr` → `pr-merge`** | 是 |
 
 - 发布门禁 `promotionBlockers` 由 `push` / `merge` / `pr` / `pr-merge` 共用：没有验收结论、验收非 `PASS`、验收对应旧 Commit、缺代码审核、审核非 `PASS`、存在阻断问题、审核对应旧 Commit，任一命中即拒绝并写 `git.denied` 事件；历史任务没有代码审核步骤时不额外要求审核记录。交付计划含汇总审核步骤时再叠加：缺汇总审核、汇总审核非 `PASS`、存在阻断问题、绑定 Commit 与 HEAD 不一致、或 AC 覆盖矩阵未覆盖全部验收标准，同样拒绝发布。
 - PR 环节只支持 `github.com`：读 `remote.origin.url` 的配置原文判断远端，其它远端拒绝 `pr` / `pr-status` / `pr-merge`；GitHub 仓库的 `merge` 直接拒绝并提示改走 PR。凭据沿用本机 `gh auth`，工作台不分发令牌；`gh` 未安装或未登录时报错并提示 `gh auth login`。
 - `pr-merge` 的前置判断：PR 必须 `OPEN`、`mergeable` 为 `MERGEABLE`、同仓库非草稿，HEAD 与基线完整 SHA 对应最新人工核对，`statusCheckRollup` 没有失败或未完成项；任一命中写 `git.pr-denied` 并拒绝，错误里带失败或未完成的检查名。
 - 仅本 Ticket 的 Worker Session、且 Ticket 处于 `development` 或 `delivery` 阶段可调用；主控与其他阶段硬拒绝。
-- `push`/`merge`/`pr`/`pr-merge` 的审批操作分别为 `git:push:<branch>`、`git:merge:<branch>:<base>`、`git:pr:<branch>`、`git:pr-merge:<repo>:<PR>:<base>:<HEAD SHA>:<baseline SHA>`；未授权时创建 once Approval、Ticket `BLOCKED`、事件 `git.approval-required`，Worker 必须 `report state=blocked`。批准后写 Mandate 并通知 Worker，重试同一操作即可执行；执行后 once Mandate 立即撤销。
+- `push`/`merge`/`pr`/`pr-merge` 的审批操作分别为 `git:push:<branch>`、`git:merge:<branch>:<base>:<HEAD SHA>:<baseline SHA>`、`git:pr:<branch>`、`git:pr-merge:<repo>:<PR>:<base>:<HEAD SHA>:<baseline SHA>`；未授权时创建 once Approval、Ticket `BLOCKED`、事件 `git.approval-required`，Worker 必须 `report state=blocked`。批准后写 Mandate 并通知 Worker，重试同一操作即可执行；执行后 once Mandate 立即撤销。
 - `review` 写入前会把 `<artifactsSubdir>/` 追加到仓库 `.git/info/exclude`，避免 review 产物把工作区变脏而阻断后续 `merge` 或切分支。
+- 本地 merge/rebase 要求干净隔离工作区，不接管已经在途的 Git 操作。不套用 rerere 旧解决方式；失败记录 `git.integration-blocked` 的冲突相对路径、两个完整提交和恢复是否可确认。若恢复不可确认则保留隔离，人工核对回到干净的原分支与提交前不自动删工作树。同项目继续等租约，后续成功事件记录真实版本，不把回退当成冲突已解决。
 - 成功写事件：`git.fetched`、`git.pulled`、`git.rebased`、`git.branch`、`git.commit`、`git.reviewed`、`git.pushed`、`git.merged`、`git.pr-created`、`git.pr-merged`。
 - PR 合并后本地基线同步失败（远端合并已生效但本地分叉）不掩盖成功：结果里返回 `syncWarning`，Ticket 的 `pullRequest` 仍标记 `MERGED` 并记录 `mergedAt`。
 - 不做自动部署、远程仓库托管、合并队列或 PR 平台页面；PR 只在 GitHub 上创建与合并，人工审批始终是推送、建 PR 与合并的前置条件。
