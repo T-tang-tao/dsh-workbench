@@ -173,6 +173,7 @@ export const promptTraceSchema = z.object({
   packVersion: z.number().int().positive(),
   pluginVersion: z.string(),
   composedHash: z.string(),
+  teamRules: z.object({ revision: z.number().int().nonnegative(), hash: z.string().regex(/^[a-f0-9]{64}$/) }).optional(),
   fragments: z.array(z.object({
     id: z.string(),
     version: z.number().int().positive(),
