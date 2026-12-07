@@ -1,0 +1,1 @@
+使用 requirement-writing 技能，把目标写成 draft 需求：先查重；范围、验收口径与边界仍有缺口时，把缺口写进 report 的 unresolved，不要向用户提问（Worker 不能调用交互工具）。把需求草稿全文写在会话正文，并写入 workspace/docs/功能模块/requirements.yaml 与对应模块 README（同一批补齐产品文档与功能用例），status 必须是 draft，禁止把需求改成 active。写完运行 product-docs 与 dsh_dev_audit_project 机检，确保 errors 为空。汇报时 artifacts 必须带 kind="requirement"、真实需求 ID、moduleId。

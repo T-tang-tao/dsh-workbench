@@ -1,0 +1,123 @@
+/** Versioned static clauses for browser handoffs; routing and dynamic facts stay in the callers. */
+export const CLIENT_HANDOFF_RULES = {
+  "client.agent.dispatch": {
+    "version": 1,
+    "clauses": {
+      "handoffTitle": "开发工作台 · 交接给主控 Agent",
+      "handoffUnspecifiedModule": "目标模块：未指定，由你读模块索引后判断归属",
+      "handoffExistingRequirement": "先读取该需求的正文、验收标准、产品文档与当前流程状态（已启用 / 待评审 / 已有方案），判断下一步属于方案设计、开发、用例设计、评审推进还是只需回答，再给出结论、依据与建议动作；不得改写需求正文或擅自推进状态。",
+      "handoffDiscoverRequirements": "请先读取现有需求、模块索引、同类资产与关联反馈，判断是新建、并入/完善现有需求，还是只需分析回答，并查重。",
+      "handoffExistingApproval": "只有结论确实是修改需求时才给出需求草稿，并标明待确认；不要默认重写需求，不要在对话里生成任务卡，不要直接调用 dsh_superagent_submit。建单与启动执行都要等我确认。",
+      "handoffDraftApproval": "需要澄清时一次只问 1 个问题，并给出 2–4 个可直接点的选项（推荐项排第一、每个选项写清影响），不要提需要用户打字作答的开放问题；用户答完再问下一题，把范围、验收口径和边界问清楚；结论是写需求时，把需求草稿全文写在对话正文里，并在末尾写明「落库方式」：主控会话是只读的（dsh_dev_* 写工具会被策略拒绝），不要承诺通过后由你直接落库——可选输出四份文件全文由我落盘，或建议我创建任务单交执行 Agent 写。输出功能用例 CSV 行时只写现有 12 列，评审状态/评审人/评审日期三列由工具自动追加。不要在对话里生成任务卡，不要直接调用 dsh_superagent_submit。建单与启动执行都要等我确认。",
+      "handoffActiveBoundary": "若信息不足，先向用户澄清；不得修改已 active 的需求正文或验收标准。",
+      "implementationPlan": "先读取项目规则、工程文档、需求和相关代码。先在对话中给出开发计划，包含目标与非目标、技术方案、改动范围、步骤、依赖与风险、单元测试和验证方式。确认归档前不得修改源码或业务资产。",
+      "implementationArchive": "用户确认计划后，使用 dsh_dev_create_proposal 将完整计划正文写入非空 plan，需求 ID 写入 linkedRequirementIds，归档为 draft 方案。使用 dsh_dev_get_proposals 读取并核对返回的 plan 和 linkedRequirementIds，核对失败不得声称归档成功。报告方案 ID，等待用户明确同意开始开发；开始指令前不得修改源码。",
+      "implementationVerify": "开始开发后遵循项目规则实现并验证，报告代码变更、单元测试及其他验证结果、未验证项和方案 ID。不得修改已启用需求正文或擅自改变需求、方案和用例的评审状态；不伪造测试结果。",
+      "implementationPermission": "遵循 DSH 原生权限与当前对话约束；保留已有文件和历史，不自动提交或推送。",
+      "newModuleSuffix": "（新建模块，需同时更新 modules、模块索引表与新目录 README）",
+      "chooseModule": "目标模块：未指定，由你读 docs/功能模块/README.md 的模块索引与现有需求自行判断归属并在草稿里说明依据；候选都不匹配时再向用户确认或新建模块，不要要求用户先选模块",
+      "devTaskMode": "写作模式：拆解开发任务（只读派生，不新增需求、不新增方案、不写 requirements.yaml 或 proposals.yaml）",
+      "proposalMode": "工作模式：只读方案审阅（先读模块 README、现有需求与关联反馈，不新增需求、不改 requirements.yaml；方案草稿经用户确认后才落盘为 status: draft 的方案）",
+      "proposalOriginalLabel": "方案依据（原始表述，不得改写）",
+      "intentOriginalLabel": "用户意图（原始表述，不得改写）",
+      "productDocScope": "本轮只写产品文档：先加载 product-doc-writing Skill，再按 12 章固定骨架与必填 A/B/C 权限三表整理目标模块的产品文档；第一轮只把草稿与缺口清单输出到对话，用户确认前不写文件；只允许写目标模块目录下的产品文档.md，不得修改 README、需求台账、功能用例、模板或代码；不得编造权限、指标与未实现行为。",
+      "intakePlan": "本轮先转换、不落库。先读项目规则、模块索引、现有需求、产品文档与基线文档，输出四块：1) 转换表（原文章节 → 需求标题 → 建议模块 → 归属依据 → AC 草案）；2) 影响模块表（模块、原文依据、基线文档状态、现有 active 需求与功能用例）；3) 基线文档缺口（缺失 / 草稿 / 待同步 / active）；4) 待确认问题与重复/冲突。先等用户确认，不要直接写需求。",
+      "intakeActiveGate": "用户确认后，只有当每个目标模块的产品文档 status 为 active 时，才逐条调用 dsh_dev_create_requirement_draft 保存完整 Draft 快照（expectedRevision=0、独立 idempotencyKey）；任何模块未 active 时列出阻塞模块并停止，不得绕过文档门槛。",
+      "intakeTrace": "每条需求的 source 必须引用外部文档标题/来源与章节或段落；保存后保持 Draft，不加入版本台账、不审批、不启用、不改 active 需求，也不改产品文档。",
+      "intakeWriteBoundary": "不要用 write/edit 直接改 requirements.yaml 或产品文档；保存成功后提醒刷新资产并由人在版本详情确认加入需求集合。",
+      "curationSources": "先读基线分支上的该模块产品文档（存在时用 git show 读取，不 checkout）、当前工作区文档、模块 README、需求台账中的相关需求，以及项目代码；代码目录以 TEST_PROJECT.yaml 的 source.repo 为准。",
+      "curationOutputs": "产出：1) 基线/现状差异与缺口表；2) 12 章草稿或拟修订章节；3) 每条功能/规则/权限的代码依据（文件 + 符号，不写行号）；4) 无法从代码或需求确认的内容写成 Q-xx。第一轮只给草稿与缺口清单，用户确认前不写文件。",
+      "curationReadOnly": "该模块文档已 active：本轮只读核对，禁止改写正文；如需变更，由人退回 draft 或走文档变更流程。",
+      "curationDraftStates": "用户确认后才写目标模块产品文档，status 只能 draft/reviewing；不得自行把文档改成 active，评审由人完成。",
+      "curationEvidence": "不得把实现细节直接写成产品规则；区分已实现行为、疑似缺陷/偏差、计划中行为，无法判断的写待确认。完成后跑产品文档机检并报告结果。",
+      "documentAllowedEdits": "允许修改：产品文档正文；frontmatter 的 version（递增）、updated、requirements（补齐本轮基线需求）、status（只在 draft 与 reviewing 之间切换）；变更流水只追加一行（日期 / 需求 ID / 摘要 / 版本）。",
+      "documentForbiddenEdits": "禁止修改：需求正文与 AC、需求的 status、模块 README 与评审表、traceability 阈值、模板与代码；计划中或未实现的行为写进「功能范围 · 不包含」或「待确认」，不得写成已存在。",
+      "documentNoProcessNarrative": "不得写需求阶段的分析：痛点推导、候选方案对比与取舍、优先级讨论、评审过程与结论、排期与里程碑、任务拆解、需求状态与进度、需求台账的统计数字（几条 draft、覆盖率多少）一律不进正文，取舍理由留在需求正文或技术方案，状态与进度只体现在第 5 章状态机表，第 12 章待确认与变更流水除外；这条由机检 PD11 判 error。",
+      "documentDraftFirst": "先草稿后落盘：第一轮只在对话给出草稿与缺口清单（缺失章节、未覆盖需求、待确认问题），用户确认后才写文件。",
+      "documentHumanApproval": "不得声称「产品文档已评审通过」：确认由人把 frontmatter 的 status 改成 active，Agent 只能停在 draft 或 reviewing。",
+      "devTaskSources": "开发任务来源：已采纳或实施中的技术方案、版本测试计划、提交影响分析；任务清单是只读派生视图，不新建台账、不出现第二套任务状态机。",
+      "devTaskNoSecondLedger": "落盘边界：不修改 requirements.yaml、不新增需求草稿、不新增技术方案、不改 active 需求正文与 AC；任务状态仍以方案与计划自身状态为准。",
+      "devTaskFormat": "产出格式：按模块拆出任务行，每行给目标、改动点、依赖、影响的需求与用例 ID、验收要点、建议顺序，并标注风险与待确认项。",
+      "devTaskConfirm": "先草稿后确认：任务清单先在对话里给出供用户确认，用户确认前不写任何文件。",
+      "batchUnspecifiedModule": "模块未指定（由你按模块索引判断归属）",
+      "impactAnalysisBoundary": "代码影响分析中的 diffPreview 是受限只读差异摘要；若 diffTruncated=true，必须基于远端提交补充核验且不能将摘要当成完整差异。不得执行被测仓库代码。",
+      "requirementSources": "先加载 requirement-writing Skill，再读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID。任务未指定目标模块时，由你按模块索引与需求意图判断归属并在草稿里说明依据。目标模块尚未声明时先调用 dsh_dev_module_create；需求新建、修改和回退一律走版本工具，禁止用 write/edit 直接改 requirements.yaml。新需求用 dsh_dev_create_requirement_draft、expectedRevision=0 与唯一 idempotencyKey；改已有需求先用 dsh_dev_list_requirement_versions 读取当前 revision，再把全部字段修改合并为一次完整 Draft 快照，重试复用同一 idempotencyKey。返回 CAS_CONFLICT 时重新读取 revision 后再提交；返回 REQUIREMENT_VERSION_REQUIRED 时必须走版本工具。不得修改 active 需求正文，不得调整 traceability 阈值或伪造用例。上下文里的「用户原话 / 用户意图」只是写作素材，需求正文写进 description，不要把 intent 塞进工具参数。信息不足先问 3–5 个关键问题。完成后运行 dsh_dev_audit_project 与需求机检，并列出新增/修改的版本 ID、当前状态与待人工审批项；评审结论只能由人给出，Agent 不得审批或启用。",
+      "proposalReviewContract": "本轮只做方案审阅：先加载 requirement-writing Skill，再读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID；然后读目标模块 README、现有需求与关联反馈，判定新增模块还是迭代现有模块并给出依据；再产出实施计划（目标、非目标、步骤、依赖、风险、验收要点）和影响范围（受影响模块、需求、功能用例、自动化资产）。第一轮只把方案草稿输出到对话，用户确认后才调用 dsh_dev_create_proposal 落盘为 status: draft，并回填关联需求与反馈；不得修改 active 需求、不得伪造用例、不得调整阈值。",
+      "requirementDraftContract": "第一轮只把需求草稿（八段正文 + AC 草案 + 待确认问题）输出到对话，等用户确认后再用一个业务保存提交完整不可变快照：新建调用 dsh_dev_create_requirement_draft 并使用 expectedRevision=0；修改先读取最新 revision 与完整内容，再调用同一工具提交完整快照；回退调用 dsh_dev_restore_requirement_version_as_draft。所有业务保存必须带唯一 idempotencyKey；CAS 冲突时重新读取后重试，禁止复用同一幂等键提交不同内容。禁止用 write/edit 直接改 requirements.yaml。保存成功后保持 Draft，人工审批与启用只能在 Workbench 页面完成，保留历史版本，不得声称已审批或已启用。",
+      "moduleMaintenanceContract": "本轮只做模块维护：先给模块结构/迁移方案，用户确认后再改模块索引与目录；modules 段声明调用 dsh_dev_module_create，需求版本的新建、修改与回退使用版本工具，禁止用 write/edit 直接改 requirements.yaml。保留需求 ID 与 active 正文，新内容保持 Draft 等待人工审批；Agent 不得审批或启用。",
+      "requirementReviewContract": "本轮只准备评审材料，不落盘也不改正文：用 dsh_dev_list_requirement_versions 与 dsh_dev_compare_requirement_versions 核对版本、revision、哈希和差异，整理评审依据、影响范围与待人工决定项。P0 不得调用审批、启用或预检工具；审批和启用只能由人在 Workbench 的版本记录中完成。不得把历史读取能力当作执行资格，也不得声称已评审通过或已启用。",
+      "requirementBatchContract": "本轮批量起草需求：逐条保留用户原意，第一轮只输出草稿；确认后逐条调用 dsh_dev_create_requirement_draft，每条使用 expectedRevision=0 与独立 idempotencyKey，一次成功保存只提交一个完整 Draft 快照。CAS 冲突时重新读取最新 revision 后重试，禁止复用同一幂等键提交不同内容。禁止合并条目、改写意图或用 write/edit 修改 requirements.yaml；提交后保持 Draft，等待人工审批。P0 Agent 不得审批、启用或预检。",
+      "devTaskWorkflow": "读取工作区规则、项目规则与需求写作规范后再行动；本轮只输出只读任务清单，按来源方案分别报告任务行、依赖、验收要点与待确认项，不写入任何台账。",
+      "requirementWorkflow": "读取工作区规则、项目规则与需求写作规范后再行动。需求正文、验收标准、评审状态和待确认项分别报告；未评审的保持 draft，未知保持待确认。",
+      "testWorkflow": "读取工作区规则和 test-workflow 及对应专项 Skill 后再行动。需求、功能设计、自动化实现、实际执行和证据分别报告，未知与未执行保持未验证。生成或审查功能用例前必须先跑产品文档机检；若产品文档缺失或退出码非 0，立即停止并明确回复「产品文档缺失，请先在需求页 → 产品文档子页按模板补写产品文档，再回来建设用例」，报告机检命令与退出码；不得继续生成用例、不得反复重试或手工拼接用例绕过产品文档锚点。功能用例只依赖产品文档，缺文档或机检 error 时才停步；不得以 code/ 无源码为由拒绝编写功能用例——只有自动化/可执行用例才要求实现存在，两段门槛不得混为一谈。",
+      "requirementAssets": "资产直接写回该外部工作区，保留来源和稳定 ID；不要为通过检查而删改需求或调整阈值。",
+      "testAssets": "资产直接写回该外部工作区，保留来源和稳定 ID；运行使用共享 TestWorkbench 工具或参数化 CLI，不要求或生成 run.yaml。精确参数实例按完整 nodeid 执行。",
+      "testExecutionBoundary": "允许静态检查和 pytest 用例收集。验收点的单元测试由 Agent 自行编写并执行，无需用户审核，也不依赖人工功能用例。独立的人工功能用例按看板选项决定。代码变更引起的测试脚本更新遵循已审阅的版本测试计划；正式测试由工程师在工作台手动启动。",
+      "devTaskFinalReport": "遵循 DSH 原生权限与当前对话约束；信息不足不能凭推测写成任务，无法判定的写成待确认。完成后列出任务行、来源方案与仍待确认的问题，提醒刷新工作台资产。",
+      "requirementFinalReport": "遵循 DSH 原生权限与当前对话约束；信息不足不能凭推测写成需求，无法判定的写成待确认。完成后列出新增或修改的需求 ID、版本 ID、当前 Draft/待审批状态、验证结果与仍待确认的问题，提醒刷新工作台资产。",
+      "testFinalReport": "遵循 DSH 原生权限与当前对话约束；取消、中断或证据不完整不能报告有效通过。完成后列出变更资产、验证结果和仍待处理的问题，提醒刷新工作台资产。"
+    }
+  },
+  "client.requirement.tasks": {
+    "version": 1,
+    "clauses": {
+      "continueRead": "先读该需求的正文、验收标准与当前流程状态，判断下一步属于方案设计、开发、用例设计还是评审推进",
+      "continueClarify": "先查重并读现状，然后一次只问 1 个问题，并给 2–4 个可点选项（推荐项排第一），不要提需要用户打字作答的开放问题；用户答完再问下一题，把范围、验收口径与边界问清楚；答完把需求草稿全文写在对话正文里，等用户明确回复「通过」后仅通过需求版本工具保存完整 Draft 快照并运行机检",
+      "continueNoTicket": "不要在对话里生成任务卡或状态卡，不直接创建任务或下发",
+      "continueReview": "恢复已有流程，保留人工评审和可选人工功能用例",
+      "unassignedModule": "模块未指定：先读 docs/功能模块/README.md 的模块索引与现有需求自行判断归属，在草稿里写明依据；候选都不匹配时再向用户确认或新建模块",
+      "reviewReadOnly": "只准备评审材料与变更建议，不修改 active 需求的正文或 AC",
+      "reviewEvidence": "读取需求版本记录与差异，列出本次变更对已有用例、报告与覆盖率分母的影响范围",
+      "reviewQuestions": "把待确认问题汇总成清单，标明由谁回答",
+      "refineStableIds": "保持需求 ID 与 AC ID 不变；先读取最新需求版本与 revision，再一次业务保存提交完整 Draft 快照",
+      "refineSaveDraft": "使用 dsh_dev_create_requirement_draft 提交完整快照，必须带 expectedRevision 与唯一 idempotencyKey；CAS 冲突时重新读取最新 revision 后重试",
+      "refineAcceptance": "AC 必须可观测并覆盖异常或边界路径，高风险需求至少 2 条；保存成功后保持 Draft，审批与启用只能由人完成",
+      "refineVerify": "完成后运行审计与需求机检，列出待确认项与验证结果",
+      "createGoal": "把用户意图起草成一条新需求，供用户审阅后登记",
+      "createSources": "先读工作区与项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 和现有需求 ID，再确认模块归属与是否重复",
+      "createModuleAbsent": "目标模块由页面留空：按模块索引与现有需求判断归属，不得要求用户先补模块；草稿写明归属依据，多个模块都成立时把候选交给用户确认",
+      "createClarify": "先查重并一次只问 1 个问题（给 2–4 个可点选项，推荐项排第一），不要提需要打字作答的开放问题，用户答完再问下一题，把范围、验收口径与边界问清楚；答完把草稿全文写在对话正文里；用户明确回复「通过」后才调用 dsh_dev_create_requirement_draft 提交完整快照；新建使用 expectedRevision=0 与唯一 idempotencyKey；保存后保持 Draft，等待人工审批；不要生成任务卡",
+      "createOpenQuestions": "信息不足时一次只问 1 个关键问题，并给可点选项；不确定的内容写入待确认并标明责任方",
+      "feedbackWorkflow": "这是绑定当前会话的持续推进看板：先调用 dsh_dev_get_feedback_workflow 读取当前状态；每次形成或修改需求、方案、开发、验证的草稿时，调用 dsh_dev_update_feedback_workflow 更新对应阶段的 draft 和 summary，使用最新 expectedRevision。冲突时重新读取再更新。",
+      "feedbackHumanApproval": "需求与方案草稿必须等待用户在看板通过当前版本后再落盘或推进；不得自行批准。根据看板 functionalCases 选项决定是否编写独立功能用例。验收点的单元测试由你编写和执行，无需用户审核。资产状态以工作台真实资产为准，不得伪称落库或完成。",
+      "createVerify": "保存成功后保持 Draft，审批与启用只能由人在版本记录中完成；完成后运行审计与需求机检，errors 为空且无 FAIL 才报告完成",
+      "addModuleSources": "先读项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 与现有模块/需求清单，确认目标路径、目录和命名",
+      "addModuleNaming": "模块 ID 用中文业务名，可用 / 分层、不带数字前缀；目录为 docs/功能模块/<module_id 路径段>，末段必须逐段等于 module_id",
+      "addModuleSync": "同步 requirements.yaml 的 modules、模块索引表与新目录 README；父模块可只做分组，也可以有自己的需求",
+      "addModulePlan": "第一轮只给模块维护方案（目标、影响文件、目录与索引变更、迁移步骤），用户确认后再落盘",
+      "addModuleVerify": "不得修改或删除 active 需求正文；新增需求一律 draft；完成后运行 audit 与 lint-requirements.py，errors 为空且无 FAIL",
+      "reorderRead": "先读 requirements.yaml 的 modules 与模块索引表，确认当前顺序和所有模块路径",
+      "reorderScope": "按用户给定顺序重排 modules 与模块索引表；不得改变 module_id、目录、需求归属、ID/AC 与 active 正文",
+      "reorderPlan": "第一轮只给重排方案（旧顺序、新顺序、影响文件），用户确认后再落盘",
+      "reorderVerify": "完成后运行 audit 与 lint-requirements.py，errors 为空且无 FAIL",
+      "renameRead": "先读项目 AGENTS.md、docs/功能模块/README.md 与现有模块/需求清单，确认旧模块 ID、目录、README 和所有引用点",
+      "renameSync": "重命名模块 ID 与目录时，同步 requirements.yaml 的 modules、每条需求的 module_id、模块索引、README 链接与功能用例/测试数据中的模块列",
+      "renameStableIds": "保留所有需求 ID、AC ID 与 active 需求正文不变；只改归属与展示名",
+      "renamePlan": "第一轮只给迁移方案（影响文件、迁移步骤、回滚方式），用户确认后再落盘",
+      "renameVerify": "完成后运行 audit 与 lint-requirements.py，errors 为空且无 FAIL",
+      "intakeRead": "先读项目规则、模块索引、现有需求、产品文档与基线分支文档，不把外部原文直接当成需求标题",
+      "intakeOutputs": "输出转换表（原文章节 → 需求标题 → 建议模块 → 归属依据 → AC 草案）、影响模块表（模块、原文依据、基线文档状态、现有 active 需求与功能用例）、基线文档缺口与待确认问题",
+      "intakeConfirm": "第一轮只给转换结果，等用户确认；确认前不调用任何写工具、不修改需求台账与产品文档",
+      "intakeSaveDraft": "确认后逐条保存完整 Draft 快照：每条使用 dsh_dev_create_requirement_draft、expectedRevision=0 与独立 idempotencyKey；source 引用外部文档标题/来源与章节",
+      "intakeActiveGate": "落库前逐模块检查产品文档 status：只有 active 才允许保存；存在缺失或非 active 模块时列出阻塞模块并停止，不得绕过文档门槛",
+      "intakeVerify": "保存后保持 Draft，不加入版本台账、不审批、不启用、不改 active 需求；完成后运行 audit 与产品文档机检，报告新增 ID、模块、状态与待确认项",
+      "batchRead": "先读项目 AGENTS.md、docs/功能模块/README.md、GLOSSARY.md 与现有需求 ID，逐条确认模块归属、是否重复",
+      "batchChooseModule": "模块留空的条目由你按模块索引判断归属，不得要求用户先补模块；逐条写明归属依据，多个候选时交用户确认",
+      "batchWrite": "逐条按八段正文与可观测 AC 起草，保留用户意图原意；信息不足先问 3–5 个关键问题，不猜",
+      "batchSave": "第一轮只把草稿输出到对话（逐条编号），用户确认后逐条调用 dsh_dev_create_requirement_draft 保存完整 Draft 快照，每条使用 expectedRevision=0 与独立 idempotencyKey",
+      "batchVerify": "不得修改 active 需求、不得调整 traceability 阈值、不得伪造用例；完成后运行 audit 与 lint-requirements.py",
+      "batchReport": "报告新增 ID、模块归属、状态与仍待确认的问题，提醒刷新工作台资产"
+    }
+  }
+} as const
+
+type AgentDispatchClause = keyof typeof CLIENT_HANDOFF_RULES['client.agent.dispatch']['clauses']
+type RequirementTaskClause = keyof typeof CLIENT_HANDOFF_RULES['client.requirement.tasks']['clauses']
+
+export function agentDispatchRule(clause: AgentDispatchClause): string {
+  return CLIENT_HANDOFF_RULES['client.agent.dispatch'].clauses[clause]
+}
+
+export function requirementTaskRule(clause: RequirementTaskClause): string {
+  return CLIENT_HANDOFF_RULES['client.requirement.tasks'].clauses[clause]
+}

@@ -167,6 +167,20 @@ export const assignmentSchema = z.object({
   stop: stopRecordSchema.optional(),
 })
 
+/** Prompt 审计元数据：只记录 ID、版本与哈希，不记录完整正文。 */
+export const promptTraceSchema = z.object({
+  pack: z.string(),
+  packVersion: z.number().int().positive(),
+  pluginVersion: z.string(),
+  composedHash: z.string(),
+  teamRules: z.object({ revision: z.number().int().nonnegative(), hash: z.string().regex(/^[a-f0-9]{64}$/) }).optional(),
+  fragments: z.array(z.object({
+    id: z.string(),
+    version: z.number().int().positive(),
+    hash: z.string(),
+  })),
+})
+
 export const sessionSchema = z.object({
   sessionId: z.string(),
   assignmentId: z.string(),
@@ -178,6 +192,8 @@ export const sessionSchema = z.object({
   endedAt: z.string().optional(),
   error: z.string().optional(),
   metrics: sessionMetricsSchema.optional(),
+  /** 本次会话实际使用的 Prompt Pack 与片段版本；完整正文仍在任务产物 prompt.md。 */
+  promptTrace: promptTraceSchema.optional(),
   /** 启动期工作区修复失败的一次性结论；一旦写入就不再每次启动重试。 */
   workspaceRepair: z.object({ at: z.string(), reason: z.string() }).optional(),
   isolationId: z.string().optional(),

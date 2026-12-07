@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, reviewTargetFor } from './agents.ts'
 import type { PolicyEngine } from './policy.ts'
 import { currentStep } from './plan.ts'
-import { rolePrompt } from './prompts.ts'
+import { rolePrompt, type WorkerPromptResult } from './prompts.ts'
+import { withComposedHash } from './promptPack.ts'
 import type { Runtime } from './runtime.ts'
 import type { ExecutionIsolationManager } from './isolation.ts'
 import type { StopCoordinator } from './stop.ts'
@@ -34,7 +35,7 @@ export interface DispatchDeps {
   stops?: StopCoordinator
   revalidate(ticket: TicketRecord): Promise<void>
   instruction(ticket: TicketRecord): string
-  workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode?: string, permission?: string): string
+  workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode?: string, permission?: string): WorkerPromptResult
   timeoutMinutes(ticket: TicketRecord): number
   writeArtifacts(ticket: TicketRecord, assignmentId: string, prompt: string): Promise<void>
   deliver(
@@ -167,7 +168,12 @@ export class Dispatcher {
         role: 'worker',
         preset: agent.preset,
       })
-      const prompt = this.deps.workerPrompt(ticket, assignmentId, agent.name, undefined, ceiling)
+      const composed = this.deps.workerPrompt(ticket, assignmentId, agent.name, undefined, ceiling)
+      const prompt = composed.text
+      await this.store.updateSession(sessionId, current => ({
+        ...current,
+        promptTrace: withComposedHash(composed.trace, prompt),
+      }))
       await this.deps.writeArtifacts(ticket, assignmentId, prompt)
       await this.deps.deliver(ticket.ticketId, sessionId, prompt, {
         ticketId: ticket.ticketId,
@@ -318,7 +324,12 @@ export class Dispatcher {
         roleText: rolePrompt(),
       })
       this.policy.register({ sessionId, ticketId: ticket.ticketId, assignmentId: assignment.assignmentId, agentId: agent.agentId, role: 'worker', preset: agent.preset })
-      const prompt = `${this.deps.workerPrompt(ticket, assignment.assignmentId, agent.name, mode, permission)}\n\n这是同一 Ticket 的第 ${assignment.attempt + 1} 次执行，请继续完成未完成的工作。`
+      const composed = this.deps.workerPrompt(ticket, assignment.assignmentId, agent.name, mode, permission)
+      const prompt = `${composed.text}\n\n这是同一 Ticket 的第 ${assignment.attempt + 1} 次执行，请继续完成未完成的工作。`
+      await this.store.updateSession(sessionId, current => ({
+        ...current,
+        promptTrace: withComposedHash(composed.trace, prompt),
+      }))
       await this.deps.writeArtifacts(ticket, assignment.assignmentId, prompt)
       await this.deps.deliver(ticket.ticketId, sessionId, prompt, {
         ticketId: ticket.ticketId,

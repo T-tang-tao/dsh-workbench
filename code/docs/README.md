@@ -37,10 +37,10 @@ audience: 维护者与 AI coding agents
 | 资产与 SuperAgent 数据来源导航 | [数据模型导航](data-model.md) | 当前权威载体索引；早期迁移提案单独归档，不作为现行读写规则 |
 | 代码结构与依赖边界 | [工程架构](architecture.md) | 只做代码导航，不复制业务规则 |
 | Agent 提示词的分层、验收契约与长度预算（跨模块：Workbench 与 SuperAgent 共用） | [提示词契约](prompt-contract.md) | 只定义提示词结构与可测性；业务规则引用模块规格，判定口径以 `eval.ts` 为准 |
-| Prompt 管理的目标架构、方案取舍、版本治理与试点回滚边界（#123，尚未实施） | [Prompt 架构决策](design/prompt-architecture.md) | 目标架构 ADR；现行 Prompt 行为仍以提示词契约与模块规格为准 |
-| Engineering Excellence 三模式：标准开发 / 深度工程审视 / 全面技术审计的触发、职责、输入输出与失败模式（#122，待评审） | [Engineering Excellence 三模式规格](engineering-excellence.md) | 规格文档；实现阶段才修改 Prompt/Eval/Reviewer 或数据模型 |
+| Prompt 管理的目标架构、方案取舍、版本治理与试点回滚边界（#123） | [Prompt 架构决策](design/prompt-architecture.md) | Phase 2A 与 Worker 试点已实施，其余迁移未开始；现行 Prompt 行为仍以提示词契约与模块规格为准 |
 | CI/CD 与发布 | [GitHub Actions 发布说明](ci-cd.md) | `dev` 只上传构建 Artifact，版本 tag 才创建正式 Release |
 | 界面上一级导航、页签、页面标题与实体名怎么对齐 | [界面命名规范](naming.md) | 只定命名；页面行为与权限看模块规格 |
+| 工程审视模式与证据契约 | [Engineering Excellence](engineering-excellence.md) | 当前只落开发及代码审核提示，模式自动路由与 Eval 扩展尚未实现 |
 | 一次性计划与已吸收设计 | [归档索引](archive/README.md) | 当前规则不在归档文档中维护 |
 | 需求与验收标准 | `workspace/docs/功能模块/requirements.yaml` + 对应模块 `README.md` | 台账记录状态与 AC；模块正文记录需求与评审 |
 | 产品行为说明 | `workspace/docs/功能模块/<模块>/产品文档.md` | 固定 12 章；来源需求必须可追溯 |

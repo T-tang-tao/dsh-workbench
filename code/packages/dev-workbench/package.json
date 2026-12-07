@@ -46,6 +46,7 @@
     "runtime/PROVENANCE.md",
     "skills",
     "skills-ui",
+    "prompt-packs",
     "agent-presets",
     "templates",
     "locale",
