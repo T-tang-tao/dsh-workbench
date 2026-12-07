@@ -633,6 +633,19 @@ export interface RunCenterSummary {
   leasedResources: number
 }
 export type RunCenterWorkflowKind = 'quick-fix' | 'feature' | 'full-project' | 'specialized'
+export interface WorkflowVerdictSample {
+  observed: number
+  passed: number
+}
+export interface RunCenterAssessmentMetrics {
+  openBlockedTickets: number
+  firstExecutionEval: WorkflowVerdictSample
+  firstReview: Record<ReviewTargetKind, WorkflowVerdictSample>
+  reviewedTickets: number
+  requestedReworkTickets: number
+  cycleSampleCount: number
+  medianCycleTimeMs?: number
+}
 export interface RunCenterWorkflowMetrics {
   kind: RunCenterWorkflowKind
   totalTickets: number
@@ -642,6 +655,7 @@ export interface RunCenterWorkflowMetrics {
   elapsedSampleCount: number
   /** Omitted below the minimum sample size. */
   medianLeadTimeMs?: number
+  assessments?: RunCenterAssessmentMetrics
 }
 export interface RunCenterView {
   project: ProjectOption
