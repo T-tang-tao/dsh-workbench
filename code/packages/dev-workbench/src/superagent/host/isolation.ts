@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { cp, lstat, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { IsolationRecord } from './schema.ts'
@@ -68,10 +68,6 @@ function runGit(cwd: string, args: string[]): Promise<{ code: number; stdout: st
   })
 }
 
-async function exists(path: string): Promise<boolean> {
-  return lstat(path).then(() => true).catch(() => false)
-}
-
 async function isGitRepository(projectRoot: string): Promise<boolean> {
   const result = await runGit(projectRoot, ['rev-parse', '--show-toplevel'])
   return result.code === 0 && Boolean(result.stdout.trim())
@@ -92,6 +88,7 @@ export class ExecutionIsolationManager {
   private readonly createWorktreeHook?: IsolationManagerOptions['createWorktree']
   /** 按规范化 projectRoot 分键的进程内互斥；只覆盖租约创建，不覆盖 Agent 执行。 */
   private readonly projectLocks = new Map<string, Promise<void>>()
+  private readonly portLocks = new Map<number, Promise<void>>()
 
   constructor(private readonly store: Store, options: IsolationManagerOptions = {}) {
     this.root = resolve(options.root ?? join(tmpdir(), 'dsh-workbench-superagent-isolation'))
@@ -99,33 +96,49 @@ export class ExecutionIsolationManager {
     this.createWorktreeHook = options.createWorktree
   }
 
-  private async withProjectLock<T>(projectRoot: string, action: () => Promise<T>): Promise<T> {
-    const key = resolve(projectRoot).toLowerCase()
-    const previous = this.projectLocks.get(key) ?? Promise.resolve()
+  private async withLock<K, T>(locks: Map<K, Promise<void>>, key: K, action: () => Promise<T>): Promise<T> {
+    const previous = locks.get(key) ?? Promise.resolve()
     let unlock: () => void = () => undefined
     const gate = new Promise<void>(resolveGate => { unlock = resolveGate })
     const tail = previous.then(() => gate)
-    this.projectLocks.set(key, tail)
+    locks.set(key, tail)
     await previous
     try {
       return await action()
     } finally {
       unlock()
-      if (this.projectLocks.get(key) === tail) this.projectLocks.delete(key)
+      if (locks.get(key) === tail) locks.delete(key)
     }
   }
 
   async acquire(request: IsolationRequest): Promise<IsolationRecord> {
     // 检查 → 创建租约目录 → 写 lease.json → 落库必须原子，否则两个并发写请求
     // 会同时通过“无冲突”检查，突破同项目写互斥。
-    return this.withProjectLock(request.projectRoot, () => this.acquireLocked(request))
+    const port = request.port
+    const acquireProject = () => this.withLock(this.projectLocks, resolve(request.projectRoot).toLowerCase(), () => this.acquireLocked(request))
+    if (port === undefined) return acquireProject()
+    if (!Number.isInteger(port) || port < 1024 || port > 65_535) {
+      throw new Error(`端口 ${port} 不在允许范围内`)
+    }
+    // 端口是 Host 资源。串行检查及落库也识别重启前留下的租约。
+    return this.withLock(this.portLocks, port, () => {
+      if (this.store.isolations().some(lease => lease.status === 'leased' && lease.port === port)) {
+        throw new Error(`端口 ${port} 已被另一个 Run 占用`)
+      }
+      return acquireProject()
+    })
   }
 
   private async acquireLocked(request: IsolationRequest): Promise<IsolationRecord> {
     const ticketId = safeIsolationSegment(request.ticketId, '任务单编号')
     const assignmentId = safeIsolationSegment(request.assignmentId, 'Assignment ID')
     const sessionId = safeIsolationSegment(request.sessionId, 'Session ID')
+    if (request.intent !== 'read' && !request.projectRoot.trim()) throw new Error('项目根目录为空，已拒绝写入隔离')
     const projectRoot = resolve(request.projectRoot)
+    const projectStat = await stat(projectRoot).catch(() => undefined)
+    if (request.intent !== 'read' && !projectStat?.isDirectory()) {
+      throw new Error('项目根目录不存在、不可访问或不是目录，已拒绝写入隔离')
+    }
     const active = this.store.isolations().find(item =>
       item.status === 'leased'
       && resolve(item.projectRoot).toLowerCase() === projectRoot.toLowerCase()
@@ -166,8 +179,7 @@ export class ExecutionIsolationManager {
     let executionRoot = projectRoot
     let repoRoot: string | undefined
     let actualWorktree: string | undefined
-    const hasProject = await exists(projectRoot)
-    const git = hasProject && await isGitRepository(projectRoot)
+    const git = Boolean(projectStat?.isDirectory()) && await isGitRepository(projectRoot)
     if (git && request.createWorktree !== false && request.intent !== 'read') {
       const created = this.createWorktreeHook
         ? await this.createWorktreeHook(projectRoot, worktreePath)
@@ -180,8 +192,13 @@ export class ExecutionIsolationManager {
       executionRoot = worktreePath
       actualWorktree = worktreePath
       repoRoot = projectRoot
-    } else if (hasProject && request.intent !== 'read') {
-      await copyDirectory(projectRoot, worktreePath)
+    } else if (request.intent !== 'read') {
+      try {
+        await copyDirectory(projectRoot, worktreePath)
+      } catch (error) {
+        await rm(leaseRoot, { recursive: true, force: true })
+        throw error
+      }
       mode = 'directory'
       executionRoot = worktreePath
     } else if (git) {
@@ -190,10 +207,6 @@ export class ExecutionIsolationManager {
     }
 
     if (request.port !== undefined) {
-      if (!Number.isInteger(request.port) || request.port < 1024 || request.port > 65_535) {
-        await rm(leaseRoot, { recursive: true, force: true })
-        throw new Error(`端口 ${request.port} 不在允许范围内`)
-      }
       const portRoot = join(projectBucket, 'ports')
       const portLock = assertPathWithin(portRoot, join(portRoot, String(request.port)), '端口租约')
       await mkdir(portRoot, { recursive: true })
