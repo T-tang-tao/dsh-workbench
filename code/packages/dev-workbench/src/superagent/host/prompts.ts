@@ -284,6 +284,7 @@ export interface WorkerPromptFacts {
   mode?: string
   /** 团队可编辑的规则段（来自 PromptBook 的当前版本），为空时不插入。 */
   teamRules?: string
+  teamRulesRevision?: number
 }
 
 export interface WorkerPromptResult {
@@ -364,6 +365,7 @@ export function buildWorkerPromptWithTrace(facts: WorkerPromptFacts): WorkerProm
       retry,
     },
     team: teamRules,
+    teamRevision: facts.teamRulesRevision,
     maxChars: PROMPT_BUDGETS.dispatch,
   })
   const role = composePrompt({ ids: [WORKER_ROLE_FRAGMENT] })

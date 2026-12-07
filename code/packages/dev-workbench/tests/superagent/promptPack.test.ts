@@ -13,7 +13,7 @@ import {
 } from '../../src/superagent/host/promptPack.ts'
 import { buildWorkerPromptWithTrace, ORCHESTRATOR_PROMPT, rolePrompt, STAGE_INSTRUCTIONS } from '../../src/superagent/host/prompts.ts'
 import { composeReviewerDispatch, REVIEW_INSTRUCTION } from '../../src/superagent/host/reviewPrompts.ts'
-import type { TicketRecord } from '../../src/superagent/host/schema.ts'
+import { promptTraceSchema, type TicketRecord } from '../../src/superagent/host/schema.ts'
 
 const dirs: string[] = []
 
@@ -209,7 +209,8 @@ describe('worker pilot uses the shipped pack', () => {
       prior: '- 无',
       reviewBlock: '',
       repairBlock: '',
-      teamRules: '',
+      teamRules: '团队规则：\n- 只验证版本追溯。',
+      teamRulesRevision: 0,
     })
 
     expect(result.text).toContain('Ticket：SA-1')
@@ -217,6 +218,9 @@ describe('worker pilot uses the shipped pack', () => {
     expect(result.trace.packVersion).toBe(4)
     expect(result.trace.pluginVersion).toMatch(/^\d+\.\d+\.\d+/)
     expect(result.trace.composedHash).toBe(hashPromptText(result.text))
+    expect(result.trace.teamRules).toEqual({ revision: 0, hash: hashPromptText('团队规则：\n- 只验证版本追溯。') })
+    expect(promptTraceSchema.parse(JSON.parse(JSON.stringify(result.trace))).teamRules).toEqual(result.trace.teamRules)
+    expect(JSON.stringify(result.trace)).not.toContain('只验证版本追溯')
     expect(result.trace.fragments.map(item => item.id)).toEqual(expect.arrayContaining([
       'core.worker.role-safety',
       'core.worker.dispatch-safety',
@@ -228,6 +232,12 @@ describe('worker pilot uses the shipped pack', () => {
     )
     expect(result.text).toContain(STAGE_INSTRUCTIONS.analysis)
     expect(JSON.stringify(result.trace)).not.toContain('Ticket：SA-1')
+  })
+
+  it('does not attribute empty or unversioned team rules to a revision', () => {
+    const ids = ['workflow.worker.stage.analysis']
+    expect(composePrompt({ ids, team: '  ', teamRevision: 2 }).trace.teamRules).toBeUndefined()
+    expect(composePrompt({ ids, team: 'imported rules' }).trace.teamRules).toBeUndefined()
   })
 
   it.each([undefined, 'resume'] as const)('preserves acceptance when history exceeds the budget (%s)', (mode) => {

@@ -67,6 +67,7 @@ export interface PromptTrace {
   pluginVersion: string
   composedHash: string
   fragments: PromptFragmentTrace[]
+  teamRules?: { revision: number; hash: string }
 }
 
 export interface ComposePromptInput {
@@ -76,6 +77,7 @@ export interface ComposePromptInput {
   project?: string
   /** PromptBook 团队规则，作为最后一层追加。 */
   team?: string
+  teamRevision?: number
   maxChars?: number
 }
 
@@ -387,6 +389,9 @@ export function composePrompt(input: ComposePromptInput, pack = loadPromptPack()
       packVersion: pack.version,
       pluginVersion: promptPackPluginVersion(),
       composedHash: hashPromptText(text),
+      ...(team && input.teamRevision !== undefined
+        ? { teamRules: { revision: input.teamRevision, hash: hashPromptText(team) } }
+        : {}),
       fragments: fragments.map(fragment => ({ id: fragment.id, version: fragment.version, hash: fragment.hash })),
     },
   }

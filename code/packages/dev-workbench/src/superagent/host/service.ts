@@ -2739,6 +2739,7 @@ export class SuperagentService {
     const origin = ticket.origin
       ? `来源：${ticket.origin.kind} ${ticket.origin.id}｜${ticket.origin.title}\n来源摘要：${ticket.origin.summary ?? '无'}`
       : '来源：用户对话'
+    const teamRules = this.promptBook.teamRulesSnapshot()
     return buildWorkerPromptWithTrace({
       ticket,
       agentName,
@@ -2752,7 +2753,8 @@ export class SuperagentService {
       reviewFragments: review?.fragments,
       repairBlock,
       mode,
-      teamRules: this.promptBook.teamRules(),
+      teamRules: teamRules.text,
+      teamRulesRevision: teamRules.revision,
     })
   }
   private async writeArtifacts(ticket: TicketRecord, assignmentId: string, prompt: string): Promise<void> {
