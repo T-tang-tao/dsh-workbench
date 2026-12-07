@@ -603,11 +603,23 @@ export interface RunCenterSummary {
   terminal: number
   leasedResources: number
 }
+export type RunCenterWorkflowKind = 'quick-fix' | 'feature' | 'full-project' | 'specialized'
+export interface RunCenterWorkflowMetrics {
+  kind: RunCenterWorkflowKind
+  totalTickets: number
+  terminalTickets: number
+  completedTickets: number
+  /** Completed tickets with valid created/completed timestamps. */
+  elapsedSampleCount: number
+  /** Omitted below the minimum sample size. */
+  medianLeadTimeMs?: number
+}
 export interface RunCenterView {
   project: ProjectOption
   runs: RunCenterRunView[]
   events: EventView[]
   summary: RunCenterSummary
+  workflowMetrics?: RunCenterWorkflowMetrics[]
   revision: number
   updatedAt: string
 }

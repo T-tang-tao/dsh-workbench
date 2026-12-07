@@ -1,10 +1,12 @@
 import type {
   AssignmentEnd, AssignmentStatus, EventView, ProjectOption, ReportState, RunCenterActions, RunCenterRunView,
-  RunCenterSummary, RunCenterView, RunDiagnosticSeverity, RunResourceView, SessionStatus, TicketStatus, WaitingOn,
+  RunCenterSummary, RunCenterView, RunCenterWorkflowMetrics, RunDiagnosticSeverity, RunResourceView, SessionStatus, TicketStatus, WaitingOn,
 } from '../shared/api.ts'
 import type {
   AssignmentRecord, EventRecord, IsolationRecord, ReportRecord, SessionRecord, TicketRecord,
 } from './schema.ts'
+
+import { resolveWorkflowRoute } from './workflow-route.ts'
 
 const TERMINAL_TICKET_STATUSES = new Set<TicketStatus>(['COMPLETED', 'FAILED', 'CANCELLED'])
 const ACTIVE_ASSIGNMENT_STATUSES = new Set<AssignmentStatus>(['DISPATCHING', 'RUNNING'])
@@ -119,6 +121,34 @@ function assignmentSortKey(item: AssignmentRecord | undefined, ticket: TicketRec
   return item?.startedAt ?? item?.createdAt ?? ticket.updatedAt
 }
 
+function workflowMetrics(tickets: readonly TicketRecord[]): RunCenterWorkflowMetrics[] {
+  const groups = new Map<RunCenterWorkflowMetrics['kind'], { totals: RunCenterWorkflowMetrics; elapsed: number[] }>()
+  for (const ticket of tickets) {
+    const kind = resolveWorkflowRoute(ticket.kind).level
+    let group = groups.get(kind)
+    if (!group) {
+      group = { totals: { kind, totalTickets: 0, terminalTickets: 0, completedTickets: 0, elapsedSampleCount: 0 }, elapsed: [] }
+      groups.set(kind, group)
+    }
+    group.totals.totalTickets += 1
+    if (TERMINAL_TICKET_STATUSES.has(ticket.status)) group.totals.terminalTickets += 1
+    if (ticket.status !== 'COMPLETED') continue
+    group.totals.completedTickets += 1
+    const elapsed = duration(ticket.createdAt, ticket.completedAt)
+    if (elapsed !== undefined) group.elapsed.push(elapsed)
+  }
+  return (['quick-fix', 'feature', 'full-project', 'specialized'] as const).flatMap(kind => {
+    const group = groups.get(kind)
+    if (!group) return []
+    const elapsed = group.elapsed.sort((a, b) => a - b)
+    const count = elapsed.length
+    const median = count >= 3
+      ? (elapsed[Math.floor((count - 1) / 2)] + elapsed[Math.floor(count / 2)]) / 2
+      : undefined
+    return [{ ...group.totals, elapsedSampleCount: count, ...(median === undefined ? {} : { medianLeadTimeMs: median }) }]
+  })
+}
+
 export function buildRunCenter(project: ProjectOption, source: RunCenterSource): RunCenterView {
   const now = source.now ?? new Date().toISOString()
   const projectTickets = source.tickets.filter(ticket => ticket.projectId === project.id)
@@ -192,5 +222,5 @@ export function buildRunCenter(project: ProjectOption, source: RunCenterSource):
     leasedResources: runs.filter(item => item.resource?.status === 'leased').length,
   }
   const revision = projectTickets.reduce((max, ticket) => Math.max(max, ticket.revision), 0)
-  return { project, runs, events: allEvents, summary, revision, updatedAt: now }
+  return { project, runs, events: allEvents, summary, workflowMetrics: workflowMetrics(projectTickets), revision, updatedAt: now }
 }
