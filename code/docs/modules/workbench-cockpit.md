@@ -69,7 +69,7 @@ Agent Center 是工作台独立入口，main key 仍为 `dev-workbench-agent-cen
 
 | 页签 | 层级 | 做什么 | 数据来源 |
 |---|---|---|---|
-| 运行总览（默认） | 工作区级 | 三视图：总览（工作区所有项目卡：真实 Board 统计、健康等级与派生原因、当前工作项、最近更新）；项目画布（一个项目一张唯一主控卡、每个活动/待处理 Ticket 一张需求编队 Pod、依赖锚点、历史列表）；运行中心（项目诊断、资源、事件、汇报与恢复动作） | `superagent/agentCenter`：总览逐项目读 `board` 并做单项目失败隔离，画布读 `workflow`/`ticket`，运行中心读 `runCenter` |
+| 运行总览（默认） | 工作区级 | 三视图：总览（工作区所有项目卡：真实 Board 统计、健康等级与派生原因、当前工作项、最近更新）；项目画布（一个项目一张唯一主控卡、每个活动/待处理 Ticket 一张需求编队 Pod、依赖锚点、历史列表）；运行中心（项目诊断、资源、事件、汇报与恢复动作；从真实执行起止时间计算耗时，只有活动执行可使用当前时间，历史缺时间证据时不补造耗时） | `superagent/agentCenter`：总览逐项目读 `board` 并做单项目失败隔离，画布读 `workflow`/`ticket`，运行中心读 `runCenter` |
 | Agent 团队 | 工作区级（画布无项目选择器；项目选择器在规则视图内） | 团队画布：1 主控 SuperAgent + 5 交付链（含条件 UI/UX） + 2 独立审核；UI/UX 仅在 SuperAgent 判定需要 UI 时进入，none 不派发；卡片只放身份、职责、关系与状态，不出现 Ticket、进度、队列或人工验收；点击成员打开右侧档案（概览 / 扩展；扩展未接入时显示未上报）。团队规则：工作区级并发、Reviewer 绑定、团队提示词编辑，项目级身份、约定、上下文与项目策略编辑 | `superagent/team`（轻量，不读项目目录/资产）、`superagent/projectPolicy`、`superagent/setProjectPolicy`、`superagent/promptVersions`、`superagent/savePrompts`；画布与档案只读，写操作仍走 human-only 与 revision CAS |
 | 扩展 | 工作区级（不需要选项目） | 只读目录：Skills / 插件 / 工具按类型分组；每行显示状态、来源与 used-by，used-by 回到团队画布并选中该 Agent；不显示 Agent 行 | `superagent/team` 的 `extensions`（包声明 + skills 目录） |
 | 执行记录 | 工作区级（不需要选项目） | 按「项目初始化 → Agent 任务」查看工作台产生的核心操作、状态、起止时间、失败阶段、证据入口与会话入口 | storageDomain 任务元数据与 `.dev-workbench/logs`；只登记工作台项目初始化与工作台 Agent 任务，普通宿主会话不进入 |

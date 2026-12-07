@@ -35,10 +35,10 @@ function at(value: string | undefined): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
-function duration(startedAt: string | undefined, endedAt: string | undefined, now: string): number | undefined {
+function duration(startedAt: string | undefined, endedAt: string | undefined, activeUntil?: string): number | undefined {
   const start = at(startedAt)
   if (start === undefined) return undefined
-  const end = at(endedAt) ?? at(now)
+  const end = at(endedAt ?? activeUntil)
   if (end === undefined || end < start) return undefined
   return end - start
 }
@@ -142,8 +142,12 @@ export function buildRunCenter(project: ProjectOption, source: RunCenterSource):
       const reports = source.reports.filter(item => item.ticketId === ticket.ticketId && (!assignment || item.assignmentId === assignment.assignmentId))
       const report = latestFor(reports, item => item.createdAt)
       const events = allEvents.filter(item => item.ticketId === ticket.ticketId).slice(0, 20)
-      const startedAt = session?.startedAt ?? assignment?.startedAt ?? assignment?.createdAt
-      const endedAt = session?.endedAt ?? assignment?.endedAt ?? (TERMINAL_TICKET_STATUSES.has(ticket.status) ? ticket.completedAt : undefined)
+      const startedAt = session?.startedAt ?? assignment?.startedAt
+      const endedAt = session?.endedAt ?? assignment?.endedAt
+      // 只有活动执行可用当前时间估算；历史缺结束记录不当作仍在执行。
+      const executing = !TERMINAL_TICKET_STATUSES.has(ticket.status)
+        && (session ? ACTIVE_SESSION_STATUSES.has(session.status) : !!assignment && ACTIVE_ASSIGNMENT_STATUSES.has(assignment.status))
+      const durationMs = duration(startedAt, endedAt, executing ? now : undefined)
       const item: RunCenterRunView = {
         runId: assignment?.assignmentId ?? ticket.ticketId,
         ticketId: ticket.ticketId,
@@ -161,7 +165,7 @@ export function buildRunCenter(project: ProjectOption, source: RunCenterSource):
         ...(isolation ? { isolationId: isolation.isolationId } : {}),
         ...(startedAt ? { startedAt } : {}),
         ...(endedAt ? { endedAt } : {}),
-        ...(duration(startedAt, endedAt, now) === undefined ? {} : { durationMs: duration(startedAt, endedAt, now) }),
+        ...(durationMs === undefined ? {} : { durationMs }),
         ...(report ? { latestReport: { state: report.state as ReportState, summary: redactRunCenterText(report.summary), unresolved: report.unresolved.map(redactRunCenterText), createdAt: report.createdAt } } : {}),
         diagnostics: diagnostics(ticket, assignment, session, report, isolation),
         events,

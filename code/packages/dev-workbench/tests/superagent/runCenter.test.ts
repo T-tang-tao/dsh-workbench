@@ -48,6 +48,20 @@ describe('P6-004 Run Center projection', () => {
     expect(rebuilt.events[0].message).not.toContain('abc123')
   })
 
+  it('keeps duration unknown without valid execution timestamps', () => {
+    const base = source()
+    const assignment = base.assignments[0]
+    const session = base.sessions[0]
+    const currentRun = (patch: Partial<Parameters<typeof buildRunCenter>[1]>) =>
+      buildRunCenter(project, { ...base, ...patch }).runs[0]
+
+    expect(currentRun({}).durationMs).toBe(50_000)
+    expect(currentRun({ sessions: [{ ...session, status: 'FAILED' }] }).durationMs).toBeUndefined()
+    expect(currentRun({ sessions: [{ ...session, endedAt: 'invalid' }] }).durationMs).toBeUndefined()
+    expect(currentRun({ sessions: [], assignments: [{ ...assignment, startedAt: undefined }] }).durationMs).toBeUndefined()
+    expect(currentRun({ sessions: [{ ...session, status: 'SUCCEEDED', endedAt: '2026-11-21T10:00:20.000Z' }] }).durationMs).toBe(10_000)
+  })
+
   it('keeps queued and empty projects distinguishable', () => {
     const queued = buildRunCenter(project, source({ status: 'READY', activeAssignmentId: undefined, activeStepId: undefined, queuedAt: '2026-11-21T10:00:00.000Z' }))
     expect(queued.summary).toMatchObject({ total: 1, queued: 1, active: 0 })
