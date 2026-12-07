@@ -1,0 +1,1 @@
+按已确认方案实现代码与文档，保持工作台资产同步；可运行只读检查与本地单元测试，但不能启动工作台正式 run。代码改完后走 Git 流程：dsh_superagent_git op="status" 查看仓库，op="branch" 切到任务分支，op="commit" 提交，op="review" 生成 diff 记录，op="push" 推送；GitHub 仓库再走 op="pr" 创建 PR、检查通过后 op="pr-merge" 合并（推送、建 PR、合并都需人工审批）。汇报时给出可核查的文件/命令证据与交付物路径。

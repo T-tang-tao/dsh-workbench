@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const skip = new Set(['node_modules', '__pycache__', '.pytest_cache', '.venv', 'lib', 'artifacts', '.git', 'dist'])
+// prompt-packs 是运行时提示词正文，不是文档；不加 frontmatter，也不参与链接检查。
+const skip = new Set(['node_modules', '__pycache__', '.pytest_cache', '.venv', 'lib', 'artifacts', '.git', 'dist', 'prompt-packs'])
 async function* walk(path) {
   for (const entry of await readdir(path, { withFileTypes: true })) {
     if (skip.has(entry.name)) continue

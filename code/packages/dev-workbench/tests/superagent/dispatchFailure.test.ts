@@ -118,7 +118,10 @@ function harness(
     } as never,
     revalidate: async () => undefined,
     instruction: () => '执行',
-    workerPrompt: () => '提示词',
+    workerPrompt: () => ({
+      text: '提示词',
+      trace: { pack: 'worker', packVersion: 1, pluginVersion: 'test', composedHash: '0'.repeat(64), fragments: [] },
+    }),
     timeoutMinutes: () => 30,
     writeArtifacts: async () => undefined,
     deliver: async (ticketId, sessionId, text, meta) => {
@@ -142,6 +145,9 @@ describe('Dispatcher 准备阶段的持久化失败补偿', () => {
     expect(h.ticket).toMatchObject({ status: 'IN_PROGRESS' })
     expect(activeAssignments(h)).toHaveLength(1)
     expect([...h.sessions.values()]).toMatchObject([{ status: 'RUNNING' }])
+    const session = [...h.sessions.values()][0]
+    expect(session.promptTrace).toMatchObject({ pack: 'worker', packVersion: 1, pluginVersion: 'test' })
+    expect(session.promptTrace?.composedHash).toHaveLength(64)
     expect(h.events.map(item => item.type)).toEqual(['assignment.started'])
   })
 
