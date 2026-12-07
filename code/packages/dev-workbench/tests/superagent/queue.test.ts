@@ -192,6 +192,21 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     expect((await create(['SA-PARENT'])).dependsOn).toEqual(['SA-PARENT'])
   })
 
+  it('projects recorded Prompt metadata but keeps uncited audit reads internal', async () => {
+    await store.putTicket(ticketOf('SA-TRACE'))
+    await store.putAssignment(assignmentOf('SA-TRACE', 'A-TRACE', 'S-TRACE'))
+    const hash = 'a'.repeat(64)
+    const trace = { pack: 'workbench', packVersion: 5, pluginVersion: '0.1.6', composedHash: hash, teamRules: { revision: 0, hash }, fragments: [] }
+    await store.putSession({
+      ...sessionOf('SA-TRACE', 'A-TRACE', 'S-TRACE'),
+      promptTrace: trace,
+      auditReads: [{ path: 'uncited.ts', locator: `uncited.ts@sha256:${hash}` }],
+    })
+    const session = service.ticket('SA-TRACE').sessions.find(item => item.sessionId === 'S-TRACE')
+    expect(session?.promptTrace).toEqual(trace)
+    expect(session).not.toHaveProperty('auditReads')
+  })
+
   it('binds an audit report to the verified read of the approved file', async () => {
     await writeFile(join(root, 'main.ts'), 'export const value = 1')
     await expect(service.createTicket({ projectId: 'demo', title: '审计', goal: '核对', kind: 'technical-audit' }, 'ui')).rejects.toThrow('时间盒')

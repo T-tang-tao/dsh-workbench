@@ -351,7 +351,7 @@ export function PlanSteps({ ticket }: { ticket: TicketView }) {
 
 function Execution({ assignments, sessions, openSession }: { assignments: AssignmentView[]; sessions: SessionView[]; openSession: (sessionId?: string) => void }) {
   if (assignments.length === 0) return <p className="sa-empty">尚未产生任务分配。</p>
-  const repair = new Map(sessions.filter(item => item.workspaceRepair).map(item => [item.sessionId, item.workspaceRepair!]))
+  const bySession = new Map(sessions.map(item => [item.sessionId, item]))
   return (
     <div className="sa-pane">
       {assignments.map(assignment => (
@@ -366,20 +366,40 @@ function Execution({ assignments, sessions, openSession }: { assignments: Assign
           </p>
           <p className="sa-instruction">{assignment.instruction}</p>
           <ul className="sa-sessions">
-            {assignment.sessionIds.map(sessionId => (
-              <li key={sessionId}>
+            {assignment.sessionIds.map(sessionId => {
+              const session = bySession.get(sessionId)
+              const record = session?.assignmentId === assignment.assignmentId ? session : undefined
+              return <li key={sessionId}>
                 <code>{sessionId}</code>
                 {sessionId === assignment.currentSessionId && <em>当前</em>}
                 {/* 工作区修复失败的历史会话不再重试：明确标出，避免被当成还能接管。 */}
-                {repair.has(sessionId) && <em className="sa-session-broken" title={`工作区不可用：${repair.get(sessionId)!.reason}（${repair.get(sessionId)!.at}）`}>工作区不可用</em>}
+                {record?.workspaceRepair && <em className="sa-session-broken" title={`工作区不可用：${record.workspaceRepair.reason}（${record.workspaceRepair.at}）`}>工作区不可用</em>}
                 <button className="sa-link" onClick={() => openSession(sessionId)}>打开会话</button>
+                {record?.promptTrace
+                  ? <PromptDispatchTrace trace={record.promptTrace} />
+                  : <span className="sa-meta">未记录派发追溯</span>}
               </li>
-            ))}
+            })}
           </ul>
           {assignment.endReason && <p className="sa-meta">结束原因：{assignment.endReason}</p>}
         </section>
       ))}
     </div>
+  )
+}
+
+function PromptDispatchTrace({ trace }: { trace: NonNullable<SessionView['promptTrace']> }) {
+  return (
+    <details className="sa-prompt-trace">
+      <summary>派发提示词追溯</summary>
+      <p className="sa-meta">仅记录 Host 派发的版本和哈希，不包含完整模型上下文。</p>
+      <p>Prompt Pack <code>{trace.pack}</code> v{trace.packVersion} · 插件 {trace.pluginVersion === 'unknown' ? '未记录版本' : trace.pluginVersion}</p>
+      <p>派发 SHA-256 <code>{trace.composedHash}</code></p>
+      <p>团队规则 {trace.teamRules ? <>修订 {trace.teamRules.revision} · <code>{trace.teamRules.hash}</code></> : '未单独记录'}</p>
+      {trace.fragments.length > 0 && <ul>{trace.fragments.map((fragment, index) => <li key={`${fragment.id}:${fragment.version}:${index}`}>
+        <code>{fragment.id}</code> v{fragment.version} · <code>{fragment.hash}</code>
+      </li>)}</ul>}
+    </details>
   )
 }
 

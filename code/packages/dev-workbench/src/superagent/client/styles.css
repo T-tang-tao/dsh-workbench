@@ -221,6 +221,8 @@
 
 .sa-sessions li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sa-sessions li em { font-size: 12px; color: var(--sa-accent); font-style: normal; }
+.sa-prompt-trace { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
+.sa-prompt-trace summary { cursor: pointer; }
 .sa-session-broken { color: var(--sa-warn) !important; }
 
 .sa-warn { color: var(--sa-warn); }

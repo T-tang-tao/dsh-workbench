@@ -111,7 +111,8 @@ export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | 
 
 export function ticketDetail(store: Store, ticket: TicketRecord, view: TicketView): TicketDetailView {
   const assignments = store.assignments(ticket.ticketId).map(item => ({ ...item }))
-  const sessions = store.sessions(ticket.ticketId).map(item => ({ ...item }))
+  // In-session read inventory is internal; only cited evidence belongs in the report view.
+  const sessions = store.sessions(ticket.ticketId).map(({ auditReads: _auditReads, ...item }) => item)
   const reports = store.reports(ticket.ticketId).map(item => ({ ...item }))
   const evalRecord = ticket.latestEvalId ? store.eval(ticket.latestEvalId) : undefined
   const policy = store.policy(`policy-${ticket.ticketId}-1`)

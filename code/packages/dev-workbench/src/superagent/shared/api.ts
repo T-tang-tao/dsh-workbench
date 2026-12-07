@@ -307,12 +307,23 @@ export interface AssignmentView {
   isolationId?: string
 }
 
+/** Recorded Host dispatch metadata; not the complete model context. */
+export interface SessionPromptTraceView {
+  pack: string
+  packVersion: number
+  pluginVersion: string
+  composedHash: string
+  teamRules?: { revision: number; hash: string }
+  fragments: { id: string; version: number; hash: string }[]
+}
+
 export interface SessionView {
   sessionId: string
   assignmentId: string
   ticketId: string
   agentId: string
   preset: string
+  promptTrace?: SessionPromptTraceView
   status: SessionStatus
   startedAt: string
   endedAt?: string
