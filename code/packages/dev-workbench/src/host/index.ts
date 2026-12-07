@@ -77,7 +77,7 @@ const packageRoot=dirname(createRequire(import.meta.url).resolve('dsh-dev-workbe
 const packageVersion=(():string=>{try{return (JSON.parse(readFileSync(join(packageRoot,'package.json'),'utf8')) as {version?:string}).version||'0.0.0'}catch{return '0.0.0'}})()
 type RuntimeRemoteCode='dev-workbench/runtime'|'dev-workbench/runtime-not-ready'|'dev-workbench/runtime-installing'|'dev-workbench/runtime-failed'
 const commandSchema=z.object({executable:z.string(),argv:z.array(z.string()),cwd:z.string(),display:z.string()})
-const taskSchema=z.object({taskId:z.string(),runId:z.string(),projectId:z.string(),env:z.string(),suite:z.string(),status:z.string(),createdAt:z.string(),startedAt:z.string().optional(),finishedAt:z.string(),outputDir:z.string(),workRunId:z.string().optional(),workspaceRoot:z.string(),archiveComplete:z.boolean(),effectivePass:z.boolean(),message:z.string(),exitCode:z.number().nullable(),command:commandSchema,config:z.object({workspaceRoot:z.string(),pythonExecutable:z.string(),runtimeRoot:z.string()}),logPath:z.string(),cancelRequested:z.boolean()})
+const taskSchema=z.object({taskId:z.string(),runId:z.string(),projectId:z.string(),env:z.string(),suite:z.string(),status:z.string(),createdAt:z.string(),startedAt:z.string().optional(),finishedAt:z.string(),outputDir:z.string(),workRunId:z.string().optional(),workspaceRoot:z.string(),archiveComplete:z.boolean(),effectivePass:z.boolean(),sourceRevision:z.object({root:z.string(),commit:z.string()}).optional(),message:z.string(),exitCode:z.number().nullable(),command:commandSchema,config:z.object({workspaceRoot:z.string(),pythonExecutable:z.string(),runtimeRoot:z.string()}),logPath:z.string(),cancelRequested:z.boolean()})
 const tasksDomain=defineDomain({name:'dev_workbench',version:1,tables:{tasks:domainTable(taskSchema)}})
 function errorOf(error:unknown):RemoteError<RuntimeRemoteCode> {
   if(error instanceof RuntimeNotReadyError){
@@ -2246,7 +2246,9 @@ export class TestWorkbench extends TypertRemoteService {
         }else if(request.environmentOverride){
           request={...request,environmentOverride:undefined}
         }
-        return this.manager.start(request,config,workRunId,timeoutMs)
+        return this.manager.start(request,config,workRunId,timeoutMs,project.sourceCheckoutPath
+          ? {checkoutPath:project.sourceCheckoutPath,projectRoot:project.project.projectRoot}
+          : undefined)
       },'execution')
       this.invalidate(this.cacheScope({...this.snapshot(),workspaceRoot:task.workspaceRoot},task.projectId))
       void this.manager.wait(task.taskId).then(()=>this.observeTerminal(this.manager.task(task.taskId))).catch(()=>{})

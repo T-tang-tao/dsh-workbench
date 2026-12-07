@@ -99,7 +99,11 @@ def project_view(context):
                       "suite": "workflow" if "steps" in case else "api", "priority": case["priority"],
                       "automation": "automated", "source": "automation", "implemented": not automatic["errors"] and case["enabled"]})
     execution = context.manifest.get("execution") or {}
+    source = context.manifest.get("source")
+    configured_checkout = source.get("repo") if isinstance(source, dict) else None
+    checkout_path = Path(context.project_root) / configured_checkout.strip() if isinstance(configured_checkout, str) and configured_checkout.strip() else Path(context.project_root)
     return {"project": project_row(context), "environments": rows, "cases": cases,
+            "sourceCheckoutPath": str(checkout_path),
             "defaultEnv": str(execution.get("default_env", "test")), "defaultSuite": str(execution.get("default_suite", "api")),
             "defaultLevel": str(execution.get("default_level", "all")), "defaultReport": str(execution.get("default_report", "json")),
             "revision": manifest_revision(context.manifest_path),

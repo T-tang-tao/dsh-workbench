@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { buildAgentExtensions } from './extensions.ts'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
+import { sourceRevision } from '../../shared/source-revision.ts'
 import type {
   AcceptanceItem, AgentView, ApprovalView, CapabilityView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView, MigrationCheckView,
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
@@ -1983,7 +1984,13 @@ export class SuperagentService {
     const step = currentStep(ticketBefore)
     const reviews = this.store.reviews(input.ticketId)
     const requiredReviews: ReviewTarget[] = step?.role === 'review' ? [activeReviewTarget(ticketBefore)] : []
-    const runs = await this.runsFor(ticketBefore)
+    const candidates = report.evidence.some(item => item.locator.startsWith('run:'))
+    const project = candidates ? await this.workbench.project(ticketBefore.projectId).catch(() => undefined) : undefined
+    const formalSource = project?.sourceCheckoutPath && project.id === ticketBefore.projectId
+      && project.projectRoot && relative(project.projectRoot, ticketBefore.projectRoot) === ''
+      ? await sourceRevision({ checkoutPath: project.sourceCheckoutPath, projectRoot: project.projectRoot })
+      : undefined
+    const runs = formalSource ? await this.runsFor(ticketBefore, artifactLinks) : []
     // 开发侧等效证据：项目没有 testcases/ 自动化用例时，从 workspace/ 内的
     // pytest/junit 产物重新解析结果；解析不出就不放行，不采信 note 自述。
     const devTestEvidence = ['development', 'testing'].includes(ticketBefore.stage)
@@ -2004,6 +2011,7 @@ export class SuperagentService {
       deliverableAssets: reportDeliverables.map(item => ({ assetKind: item.assetKind, assetId: item.assetId })),
       ...(devTestEvidence ? { devTestEvidence } : {}),
       ...(engineeringEvidence ? { engineeringEvidence } : {}),
+      ...(formalSource ? { formalSource } : {}),
     })
     const evalId = `eval-${input.ticketId}-${Date.now().toString(36)}`
     const evalRecord: EvalRecord = {
@@ -2771,10 +2779,10 @@ export class SuperagentService {
     return count
   }
 
-  private async runsFor(ticket: TicketRecord) {
-    const runLinks = ticket.links.filter(link => link.kind === 'run')
-    if (!this.workbench.available() || runLinks.length === 0) return []
-    const runs = await Promise.all(runLinks.map(link => this.workbench.run(link.id)))
+  private async runsFor(ticket: TicketRecord, submittedLinks: readonly { kind: string; id: string }[] = []) {
+    const runIds = [...new Set([...ticket.links, ...submittedLinks].filter(link => link.kind === 'run').map(link => link.id))]
+    if (!this.workbench.available() || runIds.length === 0) return []
+    const runs = await Promise.all(runIds.map(id => this.workbench.run(id)))
     return runs.filter((run): run is NonNullable<typeof run> => Boolean(run))
   }
 
