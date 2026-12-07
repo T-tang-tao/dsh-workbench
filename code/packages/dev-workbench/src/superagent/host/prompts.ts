@@ -112,7 +112,7 @@ export const STAGE_CHECKS: Record<StageName, readonly CheckName[]> = {
   development: [
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
     CHECK_NAMES.unresolved, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
-    CHECK_NAMES.formalTest, CHECK_NAMES.codeReview, CHECK_NAMES.codeReviewCommit,
+    CHECK_NAMES.formalTest, CHECK_NAMES.deepEngineeringEvidence, CHECK_NAMES.codeReview, CHECK_NAMES.codeReviewCommit,
   ],
   testing: [
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
@@ -139,8 +139,8 @@ export function stageCheckContracts(stage: StageName): CheckContract[] {
 }
 
 /** 验收契约段：只列本阶段会被判定的 check，口径由 `eval.ts` 定义。 */
-export function acceptanceContractBlock(stage: StageName): string {
-  const contracts = stageCheckContracts(stage)
+export function acceptanceContractBlock(stage: StageName, deepExecution = false): string {
+  const contracts = stageCheckContracts(stage).filter(item => deepExecution || item.name !== CHECK_NAMES.deepEngineeringEvidence)
   if (contracts.length === 0) return ''
   return [
     '验收契约（本阶段会被判定的机检项，名字即 Eval check 名；每条都要在 evidence 里留可核查证据）：',
@@ -339,9 +339,15 @@ export function buildWorkerPromptWithTrace(facts: WorkerPromptFacts): WorkerProm
   const current = [facts.deepEngineeringReview && ticket.stage === 'development' ? '工程审视模式：deep（已确认计划）。' : '', dedupeInstruction(ticket.goal, instruction)].filter(Boolean).join('\n')
   // 摘空后只剩标题会留下一个空壳段落，宁可整段不出现。
   const importedSummary = summarizeDynamic(imported, ticket.goal)
-  const contract = acceptanceContractBlock(ticket.stage)
+  const deepExecution = Boolean(facts.deepEngineeringReview && !reviewBlock)
+  const contract = acceptanceContractBlock(ticket.stage, deepExecution)
   const retry = mode ? `这是同一 Ticket 的重试（${mode}），Ticket、Assignment 与阶段都不变，请接着未完成的部分继续。` : ''
-  const reportContract = `ticketId=${ticket.ticketId}, state="ready"|"blocked"|"failed", summary, evidence=[\n${evidence}\n], deliverables=[...], artifacts=[{"kind":"requirement|proposal|run|document|feedback|defect|ticket|text","id":"...","title":"...","moduleId":"...","path":"..."}], unresolved=[...], requestId="<唯一字符串>"。`
+  const engineeringContract = deepExecution
+    ? ' 深度开发还须填 engineeringReport：scope、findings、tradeoffs、remainingRisks、evidenceLocators、performance。未测填 not-measured，不适用填 not-applicable，均写明原因；实测须引用同口径的基线和改动后正式运行。'
+    : facts.deepEngineeringReview && reviewBlock
+      ? ' 代码审核应查看开发 Assignment 对应汇报中的 engineeringReport，独立核对方案、风险与测量口径；可定位不等于结论成立。'
+      : ''
+  const reportContract = `ticketId=${ticket.ticketId}, state="ready"|"blocked"|"failed", summary, evidence=[\n${evidence}\n], deliverables=[...], artifacts=[{"kind":"requirement|proposal|run|document|feedback|defect|ticket|text","id":"...","title":"...","moduleId":"...","path":"..."}], unresolved=[...], requestId="<唯一字符串>"。${engineeringContract}`
   const composed = composeWorkerDispatch({
     ids: [WORKER_DISPATCH_FRAGMENT],
     variables: {

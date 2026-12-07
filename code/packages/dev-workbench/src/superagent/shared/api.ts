@@ -335,6 +335,16 @@ export interface SessionView {
 }
 
 export interface EvidenceView { acId: string; kind: string; locator: string; note: string }
+export interface DeepEngineeringReport {
+  scope: string
+  findings: string[]
+  tradeoffs: string
+  remainingRisks: string
+  evidenceLocators: string[]
+  performance:
+    | { status: 'not-applicable' | 'not-measured'; reason: string }
+    | { status: 'measured'; unit: string; environment: string; baseline: number; candidate: number; baselineRun: string; candidateRun: string }
+}
 export interface ReportView {
   reportId: string
   ticketId: string
@@ -342,6 +352,7 @@ export interface ReportView {
   sessionId: string
   state: ReportState
   summary: string
+  engineeringReport?: DeepEngineeringReport
   evidence: EvidenceView[]
   deliverables: string[]
   unresolved: string[]
@@ -781,6 +792,7 @@ export interface ReportInput {
   ticketId: string
   state: ReportState
   summary: string
+  engineeringReport?: DeepEngineeringReport
   evidence?: ReportEvidenceInput[]
   deliverables?: string[]
   artifacts?: ReportArtifactInput[]
