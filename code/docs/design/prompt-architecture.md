@@ -295,4 +295,4 @@ manifest 至少声明：
 | Phase 3B | 客户端任务 prompt 与 Skill 元数据登记 | 稳定 ID、版本、变量契约完整 |
 | Phase 4 | Session 审计元数据、版本追溯、回滚流程 | 可从 Session 定位 pack/片段版本；有回滚演练证据 |
 
-Phase 2A 与 Worker 试点已完成；Phase 2B 之后按第 6 节拆分继续。
+Phase 2A 与 Worker 试点已完成。Phase 3A 的主控 Host 角色改由 `agent.orchestrator.role` 提供，项目主控与 Work 主控仍通过同一 Host 入口注入逐字等价的正文；Pack ID 保持 `worker` 以兼容既有审计记录，版本升为 2。本批不改变 `persona.prefix`、Work 动态绑定段或审核指令，主控角色去重与其它迁移仍待完成。

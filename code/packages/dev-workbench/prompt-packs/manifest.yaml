@@ -1,7 +1,16 @@
 pack: worker
-version: 1
+version: 2
 budget: 16000
 fragments:
+  - id: agent.orchestrator.role
+    version: 1
+    type: agent
+    appliesTo:
+      agent: orchestrator
+    includes: []
+    variables: []
+    budget: 1200
+    source: agents/orchestrator.md
   - id: core.worker.role-safety
     version: 1
     type: core
