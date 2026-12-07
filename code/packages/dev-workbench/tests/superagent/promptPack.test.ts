@@ -218,9 +218,48 @@ describe('worker pilot uses the shipped pack', () => {
     expect(result.trace.fragments.map(item => item.id)).toEqual(expect.arrayContaining([
       'core.worker.role-safety',
       'core.worker.dispatch-safety',
+      'workflow.worker.stage.analysis',
       'task.worker.dispatch',
     ]))
+    expect(result.trace.fragments).toContainEqual(
+      composePrompt({ ids: ['workflow.worker.stage.analysis'] }).trace.fragments[0],
+    )
+    expect(result.text).toContain(STAGE_INSTRUCTIONS.analysis)
     expect(JSON.stringify(result.trace)).not.toContain('Ticket：SA-1')
+  })
+
+  it.each([undefined, 'resume'] as const)('preserves acceptance when history exceeds the budget (%s)', (mode) => {
+    const acceptance = Array.from({ length: 20 }, (_, i) => ({
+      acId: `AC-${i + 1}`, text: `完整验收 ${i + 1}：${'细节'.repeat(180)}`, status: 'pending' as const,
+    }))
+    const facts = {
+      ticket: ticket({ acceptance }), agentName: 'Product', permission: 'workspace-write',
+      instruction: '按验收标准执行', stagePlan: '', origin: '', imported: '',
+      prior: '', reviewBlock: '', repairBlock: '', mode, teamRules: '团队规则保持完整',
+    }
+    const baseline = buildWorkerPromptWithTrace(facts)
+    const padding = 12000 - baseline.text.length - 100
+    expect(padding).toBeGreaterThan(0)
+    acceptance[0].text += '要'.repeat(padding)
+    const result = buildWorkerPromptWithTrace({
+      ...facts, imported: '历史'.repeat(400),
+    })
+    expect(result.text.length).toBeLessThanOrEqual(12000)
+    expect(result.text).toContain('已省略历史摘要')
+    expect(result.text).toContain('团队规则保持完整')
+    for (const { acId, text } of acceptance) expect(result.text).toContain(`${acId}: ${text}`)
+    if (mode) expect(result.text).toContain(`同一 Ticket 的重试（${mode}）`)
+    expect(result.trace.composedHash).toBe(hashPromptText(result.text))
+  })
+
+  it('fails with an actionable error when mandatory content alone is oversized', () => {
+    const run = () => buildWorkerPromptWithTrace({
+      ticket: ticket({ acceptance: [{ acId: 'AC-1', text: '必需'.repeat(7000), status: 'pending' }] }),
+      agentName: 'Product', permission: 'workspace-write', instruction: '', stagePlan: '',
+      origin: '', imported: '', prior: '', reviewBlock: '', repairBlock: '',
+    })
+    expect(codeOf(run)).toBe('PROMPT_PACK_BUDGET')
+    expect(run).toThrow('必需内容未截断，请缩小 Ticket 范围后重试')
   })
 
   it('ships prompt-packs with the plugin package', () => {

@@ -12,7 +12,7 @@
 import type { StageName } from '../shared/api.ts'
 import { stageLabel } from './context.ts'
 import { CHECK_CONTRACTS, CHECK_NAMES, type CheckContract, type CheckName } from './eval.ts'
-import { composePrompt, type PromptTrace } from './promptPack.ts'
+import { composePrompt, PromptPackError, type ComposePromptInput, type PromptTrace } from './promptPack.ts'
 import type { ReportRecord, TicketRecord } from './schema.ts'
 
 /** 提示词长度上限（字符），与 `code/docs/prompt-contract.md` 第 4 节一致。 */
@@ -39,9 +39,13 @@ const STAGE_FRAGMENTS: Record<StageName, string> = {
   delivery: 'workflow.worker.stage.delivery',
 }
 
-export const STAGE_INSTRUCTIONS: Record<StageName, string> = Object.fromEntries(
+const STAGE_PROMPTS = Object.fromEntries(
   (Object.entries(STAGE_FRAGMENTS) as [StageName, string][])
-    .map(([stage, fragmentId]) => [stage, composePrompt({ ids: [fragmentId] }).text]),
+    .map(([stage, fragmentId]) => [stage, composePrompt({ ids: [fragmentId] })]),
+) as Record<StageName, ReturnType<typeof composePrompt>>
+
+export const STAGE_INSTRUCTIONS = Object.fromEntries(
+  Object.entries(STAGE_PROMPTS).map(([stage, prompt]) => [stage, prompt.text]),
 ) as Record<StageName, string>
 
 export const ORCHESTRATOR_PROMPT = [
@@ -295,6 +299,36 @@ export interface WorkerPromptResult {
   trace: PromptTrace
 }
 
+/** 先腾出历史摘要空间；验收项、安全规则和重试指令始终完整保留。 */
+function composeWorkerDispatch(input: ComposePromptInput) {
+  const variables = { ...input.variables }
+  const optionalHistory = [
+    ['imported', '（派发长度受限，已省略历史摘要；请用 dsh_superagent_read 查阅 Ticket。）'],
+    ['prior', '（派发长度受限，已省略汇报摘要；请用 dsh_superagent_read 查阅 Ticket。）'],
+  ] as const
+  const render = () => composePrompt({ ...input, variables })
+  const isOverflow = (error: unknown): error is PromptPackError =>
+    error instanceof PromptPackError && error.code === 'PROMPT_PACK_BUDGET'
+  let failure: PromptPackError
+  try {
+    return render()
+  } catch (error) {
+    if (!isOverflow(error)) throw error
+    failure = error
+  }
+  for (const [name, notice] of optionalHistory) {
+    if ((variables[name]?.trim().length ?? 0) <= notice.length) continue
+    variables[name] = notice
+    try {
+      return render()
+    } catch (error) {
+      if (!isOverflow(error)) throw error
+      failure = error
+    }
+  }
+  throw new PromptPackError(failure.code, `${failure.message}；必需内容未截断，请缩小 Ticket 范围后重试`)
+}
+
 /**
  * Full assignment prompt + 审计元数据。动态事实由 service 组装；框架文字与章节标题
  * 来自 Prompt Pack 的 `task.worker.dispatch`，层级顺序由 Composer 固定。
@@ -305,14 +339,14 @@ export function buildWorkerPromptWithTrace(facts: WorkerPromptFacts): WorkerProm
   const evidence = ticket.acceptance
     .map(item => `  {"acId":"${item.acId}","kind":"file|command|report|test|run","locator":"...","note":"..."}`)
     .join(',\n')
-  const stageRule = STAGE_INSTRUCTIONS[ticket.stage]
+  const stagePrompt = STAGE_PROMPTS[ticket.stage]
   const current = dedupeInstruction(ticket.goal, instruction)
   // 摘空后只剩标题会留下一个空壳段落，宁可整段不出现。
   const importedSummary = summarizeDynamic(imported, ticket.goal)
   const contract = acceptanceContractBlock(ticket.stage)
   const retry = mode ? `这是同一 Ticket 的重试（${mode}），Ticket、Assignment 与阶段都不变，请接着未完成的部分继续。` : ''
   const reportContract = `ticketId=${ticket.ticketId}, state="ready"|"blocked"|"failed", summary, evidence=[\n${evidence}\n], deliverables=[...], artifacts=[{"kind":"requirement|proposal|run|document|feedback|defect|ticket|text","id":"...","title":"...","moduleId":"...","path":"..."}], unresolved=[...], requestId="<唯一字符串>"。`
-  const composed = composePrompt({
+  const composed = composeWorkerDispatch({
     ids: [WORKER_DISPATCH_FRAGMENT],
     variables: {
       agentName,
@@ -328,7 +362,7 @@ export function buildWorkerPromptWithTrace(facts: WorkerPromptFacts): WorkerProm
       imported: importedSummary,
       prior,
       acceptance,
-      stageRule,
+      stageRule: stagePrompt.text,
       contract,
       reviewBlock,
       repairBlock,
@@ -340,7 +374,7 @@ export function buildWorkerPromptWithTrace(facts: WorkerPromptFacts): WorkerProm
     maxChars: PROMPT_BUDGETS.dispatch,
   })
   const role = composePrompt({ ids: [WORKER_ROLE_FRAGMENT] })
-  const fragments = [...role.trace.fragments, ...composed.trace.fragments]
+  const fragments = [...role.trace.fragments, ...composed.trace.fragments, ...stagePrompt.trace.fragments]
     .filter((item, index, list) => list.findIndex(other => other.id === item.id) === index)
   return { text: composed.text, trace: { ...composed.trace, fragments } }
 }
