@@ -34,7 +34,6 @@ export interface EvalResult {
   summary: string
 }
 
-const TEST_CLAIM = /测试|用例|回归|正式运行|test/i
 const RUN_LOCATOR = /^run:([A-Za-z0-9._-]+)$/
 
 /**
@@ -80,7 +79,7 @@ export const CHECK_CONTRACTS: readonly CheckContract[] = [
   { name: CHECK_NAMES.approvals, rule: '不得存在待审批事项。' },
   { name: CHECK_NAMES.session, rule: 'Session 记录缺失时不判失败；存在时 status 必须是 RUNNING 或 SUCCEEDED。' },
   { name: CHECK_NAMES.policyVersion, rule: 'Eval 记录的 policyVersion 必须等于当前预期策略版本。' },
-  { name: CHECK_NAMES.formalTest, rule: 'testing 阶段或声明 test 证据时，locator 为 run:<taskId> 且 archiveComplete 与 effectivePass 都为真（正式运行），或 workspace/ 内开发侧 junit/pytest 产物带通过数与 exit=0、至少两份文件（开发侧）；都不满足即不通过。' },
+  { name: CHECK_NAMES.formalTest, rule: 'testing 执行步骤或报告提交 kind=test / run: 证据时进行检查。每个声明的 run:<taskId> 必须定位到归档完整且通过的正式运行；未声明正式运行时，才接受 workspace/ 内带通过数、exit=0 且至少两份文件的开发侧证据。' },
   { name: CHECK_NAMES.requirementReview, rule: '仅当策略要求需求审核（requiredReviews 含 requirement）时判定：最近一次 requirement 审核的 result 必须是 PASS，且 artifactId 等于本次交付的需求资产 ID。' },
   { name: CHECK_NAMES.codeReview, rule: '仅当策略要求代码审核（requiredReviews 含 code）时判定：最近一次 code 审核的 result 必须是 PASS，且 findings 里没有 BLOCKER/CRITICAL/MAJOR。' },
   { name: CHECK_NAMES.codeReviewCommit, rule: '仅当策略要求代码审核时判定：代码审核的 commit 必须等于当前仓库 HEAD。' },
@@ -150,19 +149,25 @@ export function evaluate(input: EvalInput): EvalResult {
   const policyOk = input.policyVersion === input.expectedPolicyVersion
   add('policy-version', policyOk, policyOk ? `策略版本 ${input.policyVersion}` : `策略版本 ${input.policyVersion} 与预期 ${input.expectedPolicyVersion} 不一致`)
 
+  const evidence = report?.evidence ?? []
+  // The locator prefix is an explicit formal-run claim, even when its ID is malformed.
+  const runLocators = [...new Set(evidence.map(item => item.locator).filter(locator => locator.startsWith('run:')))]
   const testClaim = !isReview && (input.ticket.stage === 'testing'
-    || (report?.evidence ?? []).some(evidence => TEST_CLAIM.test(evidence.note) && evidence.kind === 'test'))
+    || runLocators.length > 0 || evidence.some(item => item.kind === 'test'))
   let testOk = true
   let testDetail = '没有正式测试通过声明'
   if (testClaim) {
-    const runEvidence = (report?.evidence ?? [])
-      .map(evidence => RUN_LOCATOR.exec(evidence.locator))
-      .filter((match): match is RegExpExecArray => Boolean(match))
-    const passed = runEvidence.some(match => input.runs.some(run => run.taskId === match[1] && run.archiveComplete && run.effectivePass))
+    const unverifiedRuns = runLocators.filter(locator => {
+      const id = RUN_LOCATOR.exec(locator)?.[1]
+      return !id || !input.runs.some(run => run.taskId === id && run.archiveComplete && run.effectivePass)
+    })
+    const passed = runLocators.length > 0 && unverifiedRuns.length === 0
     const dev = input.devTestEvidence
     const devOk = Boolean(dev && dev.tests > 0 && dev.failures === 0 && dev.errors === 0 && dev.exitCode === 0 && dev.artifacts.length >= 2)
-    testOk = passed || devOk
-    if (passed) {
+    testOk = passed || (runLocators.length === 0 && devOk)
+    if (unverifiedRuns.length > 0) {
+      testDetail = `正式测试引用缺失、无效或未通过：${unverifiedRuns.join('、')}`
+    } else if (passed) {
       testDetail = '正式测试证据来自归档完整且 effectivePass 的运行（来源：正式运行）'
     } else if (devOk && dev) {
       testDetail = `开发侧等效证据：${dev.command ? `${dev.command} · ` : ''}用例 ${dev.tests} 条、失败 ${dev.failures}、错误 ${dev.errors}、退出码 ${dev.exitCode}，证据 ${dev.artifacts.length} 份（${dev.artifacts.slice(0, 3).join('、')}${dev.artifacts.length > 3 ? '…' : ''}）（来源：开发侧）`

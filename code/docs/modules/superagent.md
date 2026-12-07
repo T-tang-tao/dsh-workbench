@@ -403,7 +403,7 @@ state, summary, evidence[], deliverables[], artifacts[], unresolved[], humanActi
 
 ### 6.4 Eval
 
-确定性 gate 分基础项与阶段项：存在匹配的 `ready` Report；每条 AC 至少一条证据（审核步骤以审核结论为准）；必需交付物存在且 locator 可解析；`unresolved` 为空（只有阻塞交付的问题才放入）；无未处理策略拒绝/待审批；Session 未取消、未超时、未报错；Policy 版本与快照一致；测试类声明走双轨——`run:<taskId>` 且 `archiveComplete && effectivePass`（来源「正式运行」），或 `workspace/` 内开发侧 pytest/junit 产物能解析出用例数、失败/错误数与 `exit=0` 且至少两份证据文件（来源「开发侧」），两者都不满足即不放行、`detail` 写明缺哪一项（`formal-test`）；不是「仅口头完成」；计划含审核步骤时需求审核必须通过并绑定本次交付的需求资产、代码审核必须通过且无 `BLOCKER/CRITICAL/MAJOR`、`commit` 等于当前 HEAD（`code-review-commit`），交付阶段还要求汇总审核通过、`commit` 等于 HEAD 且 AC 覆盖矩阵全为 `covered`（`integration-review` / `integration-coverage` / `integration-commit`）；交付阶段前序阶段必须全部 `PASSED/SKIPPED`（`stage-sequence`）；推送/合并前由 `promotionBlockers` 复核「当前 Commit 验收 PASS + 代码审核绑定同一 Commit」，旧结论不放行（见 6.7）。
+确定性 gate 分基础项与阶段项：存在匹配的 `ready` Report；每条 AC 至少一条证据（审核步骤以审核结论为准）；必需交付物存在且 locator 可解析；`unresolved` 为空（只有阻塞交付的问题才放入）；无未处理策略拒绝/待审批；Session 未取消、未超时、未报错；Policy 版本与快照一致；测试执行步骤、`kind=test` 或 `run:` 证据触发双轨校验，不看备注关键词：声明的每个 `run:<taskId>` 都必须满足 `archiveComplete && effectivePass`（来源「正式运行」）；没有声明正式运行时，才接受 `workspace/` 内能解析出用例数、失败/错误数与 `exit=0` 的至少两份开发侧 pytest/junit 证据文件（来源「开发侧」）。不满足则不放行，由 `formal-test` 写明原因；不是「仅口头完成」；计划含审核步骤时需求审核必须通过并绑定本次交付的需求资产、代码审核必须通过且无 `BLOCKER/CRITICAL/MAJOR`、`commit` 等于当前 HEAD（`code-review-commit`），交付阶段还要求汇总审核通过、`commit` 等于 HEAD 且 AC 覆盖矩阵全为 `covered`（`integration-review` / `integration-coverage` / `integration-commit`）；交付阶段前序阶段必须全部 `PASSED/SKIPPED`（`stage-sequence`）；推送/合并前由 `promotionBlockers` 复核「当前 Commit 验收 PASS + 代码审核绑定同一 Commit」，旧结论不放行（见 6.7）。
 
 结果：全部通过 → `PASS` → Ticket `REVIEW`；关键项失败 → `FAIL` → `BLOCKED`；证据不足/未完成 → `INCOMPLETE` → `BLOCKED`。
 
