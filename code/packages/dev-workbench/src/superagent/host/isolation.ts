@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { cp, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { IsolationRecord } from './schema.ts'
@@ -135,7 +135,8 @@ export class ExecutionIsolationManager {
     const sessionId = safeIsolationSegment(request.sessionId, 'Session ID')
     if (request.intent !== 'read' && !request.projectRoot.trim()) throw new Error('项目根目录为空，已拒绝写入隔离')
     const projectRoot = resolve(request.projectRoot)
-    const projectStat = await stat(projectRoot).catch(() => undefined)
+    // lstat for writes: a directory-copy root must not be a symlink to the shared source.
+    const projectStat = await (request.intent === 'read' ? stat : lstat)(projectRoot).catch(() => undefined)
     if (request.intent !== 'read' && !projectStat?.isDirectory()) {
       throw new Error('项目根目录不存在、不可访问或不是目录，已拒绝写入隔离')
     }
