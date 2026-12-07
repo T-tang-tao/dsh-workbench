@@ -734,6 +734,12 @@ export interface SuperagentTeamView {
   extensions?: AgentExtensionSet[]
 }
 
+export interface TechnicalAuditScope {
+  paths: string[]
+  dimensions: string[]
+  timeboxMinutes: number
+}
+
 export interface CreateTicketInput {
   projectId: string
   title: string
@@ -745,6 +751,8 @@ export interface CreateTicketInput {
   acceptance?: { acId?: string; text: string }[]
   plan?: PlanStep[]
   agentId?: string
+  /** Only accepted on explicitly human-created technical-audit tickets. */
+  technicalAudit?: TechnicalAuditScope
   /** 已存在的同项目 Ticket；全部 COMPLETED 后才可派发。 */
   dependsOn?: string[]
   links?: TicketLink[]

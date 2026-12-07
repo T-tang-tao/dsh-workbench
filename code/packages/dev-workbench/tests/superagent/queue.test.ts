@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -190,6 +190,31 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     await expect(create(['SA-MISSING'])).rejects.toThrow('不存在')
     await expect(create(['SA-PARENT', ' SA-PARENT '])).rejects.toThrow('不能重复')
     expect((await create(['SA-PARENT'])).dependsOn).toEqual(['SA-PARENT'])
+  })
+
+  it('binds an audit report to the verified read of the approved file', async () => {
+    await writeFile(join(root, 'main.ts'), 'export const value = 1')
+    await expect(service.createTicket({ projectId: 'demo', title: '审计', goal: '核对', kind: 'technical-audit' }, 'ui')).rejects.toThrow('时间盒')
+    const ticket = await service.createTicket({
+      projectId: 'demo', title: '审计', goal: '核对', kind: 'technical-audit', autonomy: 'auto',
+      technicalAudit: { paths: ['main.ts'], dimensions: ['模块边界'], timeboxMinutes: 15 },
+    }, 'ui')
+    expect(ticket).toMatchObject({ autonomy: 'manual', stage: 'analysis', status: 'READY' })
+    const running = await service.startTicket(ticket.ticketId)
+    const assignment = store.assignment(running.activeAssignmentId!)!
+    const sessionId = assignment.currentSessionId!
+    const isolation = store.isolation(assignment.isolationId!)!
+    expect(isolation.intent).toBe('read')
+    expect(store.session(sessionId)?.executionRoot).toBe(isolation.dataRoot)
+    const result = await service.readTechnicalAuditFile('main.ts', sessionId)
+    const report = { ticketId: ticket.ticketId, state: 'progress' as const, summary: '范围已核对' }
+    await expect(service.report({ ...report, evidence: [{ acId: 'AC-AUDIT-1', kind: 'audit-file', locator: 'fake' }] }, sessionId))
+      .rejects.toThrow('已核验读取')
+    await expect(service.report({ ...report, evidence: [{ acId: 'AC-AUDIT-2', kind: 'audit-file', locator: result.locator }] }, sessionId))
+      .rejects.toThrow('已核验读取')
+    await expect(service.report({ ...report, deliverables: ['out.md'] }, sessionId)).rejects.toThrow('不允许提交项目产物')
+    await expect(service.report({ ...report, evidence: [{ acId: 'AC-AUDIT-1', kind: 'audit-file', locator: result.locator }] }, sessionId))
+      .resolves.toBeDefined()
   })
 
   it('槽位满时排队，出队后自动派发并清除 queuedAt', async () => {

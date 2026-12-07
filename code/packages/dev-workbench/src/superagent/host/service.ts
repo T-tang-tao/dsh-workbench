@@ -33,6 +33,7 @@ import { ApprovalDesk } from './approvals.ts'
 import { PromptBook } from './promptBook.ts'
 import { composeReviewerDispatch } from './reviewPrompts.ts'
 import { isDeepEngineeringDispatch } from './engineering-mode.ts'
+import { normalizeAuditScope, readAuditSource, TECHNICAL_AUDIT } from './technical-audit.ts'
 import { Dispatcher } from './dispatch.ts'
 import { SessionMonitor } from './monitor.ts'
 import { PolicyEngine, type SessionIdentity } from './policy.ts'
@@ -210,7 +211,10 @@ export class SuperagentService {
       stops: this.stops,
       revalidate: ticket => this.approvalDesk.revalidate(ticket),
       instruction: ticket => this.instruction(ticket),
-      timeoutMinutes: ticket => effectiveTimeoutMinutes(this.projectPolicy(ticket.projectId).timeoutMinutes, this.config.defaultTimeoutMinutes),
+      timeoutMinutes: ticket => {
+        const maximum = effectiveTimeoutMinutes(this.projectPolicy(ticket.projectId).timeoutMinutes, this.config.defaultTimeoutMinutes)
+        return ticket.technicalAudit ? Math.min(ticket.technicalAudit.timeboxMinutes, maximum) : maximum
+      },
       workerPrompt: (ticket, assignmentId, agentName, mode, permission) => this.workerPrompt(ticket, assignmentId, agentName, mode, permission),
       writeArtifacts: (ticket, assignmentId, prompt) => this.writeArtifacts(ticket, assignmentId, prompt),
       deliver: (ticketId, sessionId, text, meta) => this.deliver(ticketId, sessionId, text, meta),
@@ -992,6 +996,11 @@ export class SuperagentService {
     }
     const sourceKind = input.sourceKind ?? (workContext ? 'work' : createdBy.startsWith('sa-orchestrator') ? 'chat' : 'workbench')
     const kind = input.kind?.trim() || 'requirement'
+    const technicalAudit = kind === TECHNICAL_AUDIT ? normalizeAuditScope(input.technicalAudit) : undefined
+    if (input.technicalAudit !== undefined && !technicalAudit) throw new Error('仅 technical-audit 类型可以提交审计范围')
+    if (technicalAudit && (callSession || input.stages?.length || input.plan?.length || input.origin || input.importedStages?.length)) {
+      throw new Error('技术审计须由用户直接确认范围并建单，不接受 Agent 提交、自定义阶段或导入任务')
+    }
     const stages: StageState[] = resolveWorkflowRoute(kind, input.stages).stages.map(name => ({ name, status: 'PENDING' }))
     const origin = input.origin
     const imported = input.importedStages?.length
@@ -1002,13 +1011,34 @@ export class SuperagentService {
       if (importedNames.has(item.name)) item.status = 'PASSED' as never
     }
     const stage = stages.find(item => item.status !== 'PASSED')?.name ?? stages[0].name
-    const acceptance: AcceptanceItem[] = (input.acceptance ?? []).map((item, index) => ({
+    const auditAcceptance = technicalAudit?.paths.map((path, index) => ({
+      acId: `AC-AUDIT-${index + 1}`,
+      text: `核验 ${path}，记录已覆盖维度及未覆盖项`,
+    }))
+    const acceptance: AcceptanceItem[] = (auditAcceptance ?? input.acceptance ?? []).map((item, index) => ({
       acId: item.acId ?? `AC-${String(index + 1).padStart(2, '0')}`,
       text: item.text,
       status: 'pending' as const,
     })).filter(item => item.text.trim())
     const projectPolicy = this.projectPolicy(project.id)
-    const rawPlan = input.plan?.length
+    const rawPlan: PlanStep[] = technicalAudit
+      ? [{
+        id: 'step-technical-audit',
+        title: '只读技术审计',
+        stage: 'analysis',
+        agentId: 'agent-developer',
+        role: 'execute',
+        status: 'PENDING',
+        instruction: [
+          '只能调用 dsh_superagent_audit_read 读取以下明确范围，不运行命令、不进行测试、不修改项目。',
+          `审计文件：${technicalAudit.paths.join('、')}`,
+          `审计维度：${technicalAudit.dimensions.join('、')}`,
+          `时间盒：最多 ${technicalAudit.timeboxMinutes} 分钟（也受项目超时限制）。`,
+          '通过 dsh_superagent_report 提交：范围与未覆盖项、文件 × 维度覆盖、分级发现、影响、已核验引用、修复建议。evidence 使用 kind=audit-file 和读取工具原样返回的 locator。',
+          '不要创建产物或附件，不把未读取或未运行的检查写成已通过。发现项由人复核，修复另建任务。',
+        ].join('\n'),
+      }]
+      : input.plan?.length
       ? input.plan
       : defaultPlan(stages.filter(item => item.status !== 'PASSED').map(item => item.name), projectPolicy)
     const plan = applyReviewPolicy(normalizePlan(rawPlan, goal, input.agentId), projectPolicy).plan
@@ -1031,13 +1061,14 @@ export class SuperagentService {
       title,
       goal,
       kind,
+      ...(technicalAudit ? { technicalAudit } : {}),
       sourceKind,
       status: 'CREATED',
       stage,
       stages,
       acceptance,
       plan,
-      autonomy: input.autonomy ?? projectPolicy.autonomy,
+      autonomy: technicalAudit ? 'manual' : input.autonomy ?? projectPolicy.autonomy,
       priority: input.priority ?? 'P1',
       mode: 'async',
       attempt: 0,
@@ -1060,13 +1091,14 @@ export class SuperagentService {
       title,
       goal,
       kind,
+      ...(technicalAudit ? { technicalAudit } : {}),
       sourceKind,
       status,
       stage,
       stages: stages.map(item => item.name === stage && status === 'READY' ? { ...item, status: 'READY' as const } : item),
       acceptance,
       plan,
-      autonomy: input.autonomy ?? projectPolicy.autonomy,
+      autonomy: technicalAudit ? 'manual' : input.autonomy ?? projectPolicy.autonomy,
       priority: input.priority ?? 'P1',
       mode: 'async',
       attempt: 0,
@@ -1104,6 +1136,7 @@ export class SuperagentService {
 
   async planTicket(ticketId: string, plan: PlanStep[], acceptance?: { acId?: string; text: string }[]): Promise<TicketView> {
     return this.store.updateTicket(ticketId, current => {
+      if (current.kind === TECHNICAL_AUDIT) throw new Error('技术审计范围与计划固定，变更范围请重新确认并建单')
       if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(current.status)) throw new Error(`任务单已结束（${current.status}），不能修改计划`)
       const nextAcceptance = acceptance?.length
         ? acceptance.map((item, index) => ({ acId: item.acId ?? `AC-${String(index + 1).padStart(2, '0')}`, text: item.text, status: 'pending' as const }))
@@ -1772,6 +1805,25 @@ export class SuperagentService {
     }
   }
 
+  async readTechnicalAuditFile(path: string, sessionId: string) {
+    const identity = this.assertLiveAuthority(sessionId)
+    const ticket = this.mustTicket(identity.ticketId)
+    if (identity.role !== 'worker' || ticket.kind !== TECHNICAL_AUDIT || !ticket.technicalAudit) {
+      throw new Error('只有本人的技术审计会话可以读取审计源文件')
+    }
+    const assignment = this.store.assignment(identity.assignmentId)
+    const deadline = assignment?.deadlineAt ? Date.parse(assignment.deadlineAt) : NaN
+    if (!Number.isFinite(deadline) || Date.now() >= deadline) throw new Error('技术审计时间盒已结束或不可确认')
+    const result = await readAuditSource(ticket.projectRoot, ticket.technicalAudit, path)
+    this.assertLiveAuthority(sessionId, ticket.ticketId)
+    if (Date.now() >= deadline) throw new Error('技术审计时间盒已结束')
+    await this.store.updateSession(sessionId, current => ({
+      ...current,
+      auditReads: [...(current.auditReads ?? []).filter(item => item.path !== path), { path, locator: result.locator }],
+    }))
+    return result
+  }
+
   async report(input: ReportInput, sessionId: string): Promise<TicketDetailView> {
     // 先过实时授权门：Session/Assignment 缺失或已被接管一律拒绝，再谈角色。
     const identity = this.assertLiveAuthority(sessionId, input.ticketId)
@@ -1790,6 +1842,23 @@ export class SuperagentService {
       const reason = `汇报被拒绝：Ticket ${currentTicket.status}、Assignment ${assignment.status}、Session ${currentSession?.status ?? 'missing'} 已不再接收该会话的汇报`
       await this.store.appendEvent(input.ticketId, 'report.rejected', reason)
       throw new Error(reason)
+    }
+    if (currentTicket.kind === TECHNICAL_AUDIT) {
+      const deadline = assignment.deadlineAt ? Date.parse(assignment.deadlineAt) : NaN
+      if (input.state === 'ready' && (!Number.isFinite(deadline) || Date.now() >= deadline)) {
+        throw new Error('技术审计时间盒已结束或不可确认，不能提交完成')
+      }
+      const recorded = new Map(currentSession.auditReads?.map(item => [item.locator, item.path] as const))
+      const evidence = input.evidence ?? []
+      if (input.artifacts?.length || input.deliverables?.length) throw new Error('技术审计只能汇报，不允许提交项目产物')
+      const paths = currentTicket.technicalAudit?.paths ?? []
+      const matchesFile = (item: typeof evidence[number]): boolean => {
+        const index = paths.findIndex((_, offset) => item.acId === `AC-AUDIT-${offset + 1}`)
+        return item.kind === 'audit-file' && index >= 0 && recorded.get(item.locator) === paths[index]
+      }
+      if ((input.state === 'ready' && !evidence.length) || evidence.some(item => !matchesFile(item))) {
+        throw new Error('审计证据必须来自本次会话的已核验读取；缺失或自述定位均不可提交为通过')
+      }
     }
     const now = new Date().toISOString()
     const report: ReportRecord = {

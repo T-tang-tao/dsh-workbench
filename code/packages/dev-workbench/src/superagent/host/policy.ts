@@ -3,6 +3,7 @@ import type { SuperagentConfig } from './config.ts'
 import type { Store } from './store.ts'
 import type { ApprovalRecord, MandateRecord, PolicyRecord, TicketRecord } from './schema.ts'
 import { endStaleAssignments } from './recovery.ts'
+import { AUDIT_READ, TECHNICAL_AUDIT } from './technical-audit.ts'
 
 export interface SessionIdentity {
   sessionId: string
@@ -126,6 +127,11 @@ export class PolicyEngine {
     if (!policy) return { reason: '任务单缺少执行策略，拒绝执行', hard: true, operation: tool }
     if (ticket.projectRoot && !ticket.projectRoot.trim()) return { reason: '任务单缺少项目根目录，拒绝执行', hard: true, operation: tool }
 
+    // Audit is a hard allowlist, before any policy or approval overrides.
+    if (ticket.kind === TECHNICAL_AUDIT && (identity.role !== 'worker' || !ticket.technicalAudit
+      || (tool !== AUDIT_READ && tool !== 'dsh_superagent_report'))) {
+      return { reason: `技术审计只允许读取范围内源文件和提交本任务汇报：${tool}`, hard: true, operation: tool }
+    }
     if (identity.role === 'worker' && INTERACTIVE.has(tool)) return { reason: `Worker 不允许交互工具 ${tool}`, hard: true, operation: tool }
     if (identity.role === 'worker' && WORKER_EXTRA_DENY.has(tool)) return { reason: `Worker 不允许调用 ${tool}`, hard: true, operation: tool }
     if (identity.role === 'worker' && tool === GIT_TOOL && ticket.stage !== 'development' && ticket.stage !== 'delivery') {

@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
+import { AUDIT_READ } from './technical-audit.ts'
 import type { CreateTicketInput, ReportInput, ReviewInput } from '../shared/api.ts'
 import { callerSessionId, withCallerSession } from './call-session.ts'
 import type { SuperagentService, TicketControlOp } from './service.ts'
@@ -126,6 +127,18 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
     output: textOutput,
     async execute() {
       return safe({ agents: service.agents() })
+    },
+  }))
+
+  disposers.push(ctx.tools.register({
+    name: AUDIT_READ,
+    description: '仅技术审计 Worker：读取用户确认范围内的 UTF-8 文件，返回用于审计汇报的内容与证据定位。',
+    parameters: { type: 'object', additionalProperties: false, required: ['path'], properties: { path: { type: 'string' } } },
+    output: textOutput,
+    async execute(args, exec) {
+      const sessionId = exec.agent?.id
+      if (!sessionId) throw new Error('审计读取必须来自 Agent Session')
+      return withCallerSession(sessionId, async () => safe(await service.readTechnicalAuditFile((args as { path: string }).path, sessionId)))
     },
   }))
 

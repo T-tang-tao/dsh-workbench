@@ -10,6 +10,7 @@ import type { StopCoordinator } from './stop.ts'
 import type { AssignmentRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { Store } from './store.ts'
 import { assertTicketDependenciesCompleted } from './ticket-dependencies.ts'
+import { TECHNICAL_AUDIT } from './technical-audit.ts'
 
 export type RetryMode = 'new-session' | 'reassign' | 'resume'
 
@@ -63,6 +64,8 @@ export class Dispatcher {
     await this.deps.revalidate(ticket)
     const step = currentStep(ticket)
     const reviewStep = step?.role === 'review'
+    const audit = ticket.kind === TECHNICAL_AUDIT
+    if (audit && (!ticket.technicalAudit || ticket.stage !== 'analysis' || step?.role !== 'execute')) throw new Error('技术审计缺少有效的只读分析计划')
     const reviewTarget = reviewStep && step ? reviewTargetFor(step.stage) : undefined
     const agent = step
       ? pickAgentForStep(this.store.agents(), step)
@@ -73,7 +76,7 @@ export class Dispatcher {
     }
     if (!agent) throw new Error(`没有可用的 Agent 执行阶段 ${ticket.stage}${step ? ` 的 ${step.role} 步骤` : ''}`)
     const policy = this.store.policy(`policy-${ticket.ticketId}-1`) ?? this.policy.defaultTicketPolicy(ticket)
-    const ceiling = reviewStep ? 'read-only' : this.policy.effectiveCeiling(policy)
+    const ceiling = reviewStep || audit ? 'read-only' : this.policy.effectiveCeiling(policy)
     const now = new Date().toISOString()
     const timeoutMinutes = this.deps.timeoutMinutes(ticket)
     const attempt = Math.max(ticket.attempt, ...this.store.assignments(ticket.ticketId).map(item => item.attempt), 0) + 1
@@ -150,13 +153,14 @@ export class Dispatcher {
         assignmentId,
         sessionId,
         projectRoot: ticket.projectRoot,
-        intent: reviewStep ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
+        intent: reviewStep || audit ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
       })
-      await this.store.updateSession(sessionId, current => ({ ...current, isolationId: isolation.isolationId, executionRoot: isolation.executionRoot }))
+      const executionRoot = audit ? isolation.dataRoot : isolation.executionRoot
+      await this.store.updateSession(sessionId, current => ({ ...current, isolationId: isolation.isolationId, executionRoot }))
       await this.store.updateAssignment(assignmentId, current => ({ ...current, isolationId: isolation.isolationId }))
       await this.runtime.ensureSession({
         sessionId,
-        projectRoot: isolation.executionRoot,
+        projectRoot: executionRoot,
         preset: agent.preset,
         permission: ceiling,
         title: `${ticket.title} · ${ticket.stage}`,
@@ -238,6 +242,8 @@ export class Dispatcher {
     await this.stopPreviousExecution(ticket, assignment)
     const step = assignment.stepId ? ticket.plan.find(item => item.id === assignment.stepId) : undefined
     const reviewStep = assignment.role === 'review' || step?.role === 'review'
+    const audit = ticket.kind === TECHNICAL_AUDIT
+    if (audit && (!ticket.technicalAudit || ticket.stage !== 'analysis' || !step || step.role !== 'execute' || reviewStep)) throw new Error('技术审计缺少有效的只读分析计划')
     let agent = this.store.agent(assignment.agentId)
     if (reviewStep) {
       if (!step || step.role !== 'review') throw new Error('审核分派没有关联审核步骤')
@@ -260,7 +266,7 @@ export class Dispatcher {
     const policy = this.store.policy(`policy-${ticket.ticketId}-1`) ?? this.policy.defaultTicketPolicy(ticket)
     const now = new Date().toISOString()
     const timeoutMinutes = this.deps.timeoutMinutes(ticket)
-    const permission = reviewStep ? 'read-only' : this.policy.effectiveCeiling(policy)
+    const permission = reviewStep || audit ? 'read-only' : this.policy.effectiveCeiling(policy)
     const sessionId = `sa-worker-${ticket.ticketId}-${assignment.attempt + 1}-${randomUUID()}`
     const session: SessionRecord = {
       sessionId,
@@ -314,13 +320,14 @@ export class Dispatcher {
         assignmentId: assignment.assignmentId,
         sessionId,
         projectRoot: ticket.projectRoot,
-        intent: reviewStep ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
+        intent: reviewStep || audit ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
       })
-      await this.store.updateSession(sessionId, current => ({ ...current, isolationId: isolation.isolationId, executionRoot: isolation.executionRoot }))
+      const executionRoot = audit ? isolation.dataRoot : isolation.executionRoot
+      await this.store.updateSession(sessionId, current => ({ ...current, isolationId: isolation.isolationId, executionRoot }))
       await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, isolationId: isolation.isolationId }))
       await this.runtime.ensureSession({
         sessionId,
-        projectRoot: isolation.executionRoot,
+        projectRoot: executionRoot,
         preset: agent.preset,
         permission,
         title: `${ticket.title} · ${ticket.stage} · 重试 ${assignment.attempt + 1}`,

@@ -105,6 +105,11 @@ export const ticketSchema = z.object({
   title: z.string(),
   goal: z.string(),
   kind: z.string(),
+  technicalAudit: z.object({
+    paths: z.array(z.string()),
+    dimensions: z.array(z.string()),
+    timeboxMinutes: z.number().int().min(1).max(120),
+  }).optional(),
   sourceKind: z.string(),
   status: ticketStatusSchema,
   stage: stageNameSchema,
@@ -195,6 +200,7 @@ export const sessionSchema = z.object({
   metrics: sessionMetricsSchema.optional(),
   /** 本次会话实际使用的 Prompt Pack 与片段版本；完整正文仍在任务产物 prompt.md。 */
   promptTrace: promptTraceSchema.optional(),
+  auditReads: z.array(z.object({ path: z.string(), locator: z.string() })).optional(),
   /** 启动期工作区修复失败的一次性结论；一旦写入就不再每次启动重试。 */
   workspaceRepair: z.object({ at: z.string(), reason: z.string() }).optional(),
   isolationId: z.string().optional(),
