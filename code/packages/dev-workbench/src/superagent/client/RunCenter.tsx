@@ -10,6 +10,10 @@ const ROUTE_LABEL: Record<RunCenterWorkflowKind, string> = {
   specialized: '专项',
 }
 
+function rate(passed: number, observed: number): string {
+  return observed ? `${passed}/${observed}` : '—'
+}
+
 function tone(severity: string): string {
   return severity === 'error' ? 'bad' : severity === 'warning' ? 'warn' : 'info'
 }
@@ -91,10 +95,18 @@ export function RunCenter({ store, onOpenRecord, onClose }: { store: SuperagentS
         <summary>研发指标（按任务类型）</summary>
         <button className="sa-btn" onClick={() => void copyBenchmarkSnapshot()}>复制基准快照</button>
         {benchmarkNotice && <p className="sa-meta" role="status">{benchmarkNotice}</p>}
-        <p className="sa-muted">完成与结束按 Ticket 计；交付用时从建单到完成，有效时间样本少于 3 个时不显示中位数。</p>
+        <p className="sa-muted">完成与结束按 Ticket 计；交付用时从建单到完成，有效时间样本少于 3 个时不显示中位数。首次验收按执行阶段计，首审按审核目标计；返工仅统计独立审核明确要求修改。</p>
         <ul className="sa-events">{metrics.map(row => <li key={row.kind}>
           {ROUTE_LABEL[row.kind]} · 共 {row.totalTickets} 张 · 完成 {row.completedTickets} / 结束 {row.terminalTickets} ·
           交付用时中位数 {row.medianLeadTimeMs === undefined ? '—' : duration(row.medianLeadTimeMs)}（有效样本 {row.elapsedSampleCount}）
+          {row.assessments && <div className="sa-meta">
+            当前阻塞 {row.assessments.openBlockedTickets} 张 · 执行阶段首次验收 {rate(row.assessments.firstExecutionEval.passed, row.assessments.firstExecutionEval.observed)} ·
+            首审通过：需求 {rate(row.assessments.firstReview.requirement.passed, row.assessments.firstReview.requirement.observed)}／
+            代码 {rate(row.assessments.firstReview.code.passed, row.assessments.firstReview.code.observed)}／
+            汇总 {rate(row.assessments.firstReview.integration.passed, row.assessments.firstReview.integration.observed)} ·
+            要求返工 {rate(row.assessments.requestedReworkTickets, row.assessments.reviewedTickets)} 张 ·
+            执行周期中位数 {row.assessments.medianCycleTimeMs === undefined ? '—' : duration(row.assessments.medianCycleTimeMs)}（有效样本 {row.assessments.cycleSampleCount}）
+          </div>}
         </li>)}</ul>
       </details>}
       {snap.error && <p className="sa-app-error">{snap.error}</p>}

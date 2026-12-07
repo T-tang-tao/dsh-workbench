@@ -2642,6 +2642,8 @@ export class SuperagentService {
     const tickets = this.store.tickets().filter(ticket => ticket.projectId === projectId)
     return buildRunCenter(project, {
       tickets,
+      evals: tickets.flatMap(ticket => this.store.evals(ticket.ticketId)),
+      reviews: tickets.flatMap(ticket => this.store.reviews(ticket.ticketId)),
       assignments: tickets.flatMap(ticket => this.store.assignments(ticket.ticketId)),
       sessions: tickets.flatMap(ticket => this.store.sessions(ticket.ticketId)),
       isolations: tickets.flatMap(ticket => this.store.isolations(ticket.ticketId)),

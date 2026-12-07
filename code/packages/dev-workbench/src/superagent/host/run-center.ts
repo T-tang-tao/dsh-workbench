@@ -3,10 +3,11 @@ import type {
   RunCenterSummary, RunCenterView, RunCenterWorkflowMetrics, RunDiagnosticSeverity, RunResourceView, SessionStatus, TicketStatus, WaitingOn,
 } from '../shared/api.ts'
 import type {
-  AssignmentRecord, EventRecord, IsolationRecord, ReportRecord, SessionRecord, TicketRecord,
+  AssignmentRecord, EvalRecord, EventRecord, IsolationRecord, ReportRecord, ReviewRecord, SessionRecord, TicketRecord,
 } from './schema.ts'
 
 import { resolveWorkflowRoute } from './workflow-route.ts'
+import { assessWorkflow } from './workflow-metrics.ts'
 
 const TERMINAL_TICKET_STATUSES = new Set<TicketStatus>(['COMPLETED', 'FAILED', 'CANCELLED'])
 const ACTIVE_ASSIGNMENT_STATUSES = new Set<AssignmentStatus>(['DISPATCHING', 'RUNNING'])
@@ -19,6 +20,8 @@ export interface RunCenterSource {
   sessions: readonly SessionRecord[]
   isolations: readonly IsolationRecord[]
   reports: readonly ReportRecord[]
+  evals?: readonly EvalRecord[]
+  reviews?: readonly ReviewRecord[]
   events: readonly EventRecord[]
   now?: string
 }
@@ -123,16 +126,17 @@ function assignmentSortKey(item: AssignmentRecord | undefined, ticket: TicketRec
   return item?.startedAt ?? item?.createdAt ?? ticket.updatedAt
 }
 
-function workflowMetrics(tickets: readonly TicketRecord[]): RunCenterWorkflowMetrics[] {
-  const groups = new Map<RunCenterWorkflowMetrics['kind'], { totals: RunCenterWorkflowMetrics; elapsed: number[] }>()
+function workflowMetrics(tickets: readonly TicketRecord[], source: RunCenterSource): RunCenterWorkflowMetrics[] {
+  const groups = new Map<RunCenterWorkflowMetrics['kind'], { totals: RunCenterWorkflowMetrics; elapsed: number[]; tickets: TicketRecord[] }>()
   for (const ticket of tickets) {
     const kind = resolveWorkflowRoute(ticket.kind).level
     let group = groups.get(kind)
     if (!group) {
-      group = { totals: { kind, totalTickets: 0, terminalTickets: 0, completedTickets: 0, elapsedSampleCount: 0 }, elapsed: [] }
+      group = { totals: { kind, totalTickets: 0, terminalTickets: 0, completedTickets: 0, elapsedSampleCount: 0 }, elapsed: [], tickets: [] }
       groups.set(kind, group)
     }
     group.totals.totalTickets += 1
+    group.tickets.push(ticket)
     if (TERMINAL_TICKET_STATUSES.has(ticket.status)) group.totals.terminalTickets += 1
     if (ticket.status !== 'COMPLETED') continue
     group.totals.completedTickets += 1
@@ -147,7 +151,13 @@ function workflowMetrics(tickets: readonly TicketRecord[]): RunCenterWorkflowMet
     const median = count >= 3
       ? (elapsed[Math.floor((count - 1) / 2)] + elapsed[Math.floor(count / 2)]) / 2
       : undefined
-    return [{ ...group.totals, elapsedSampleCount: count, ...(median === undefined ? {} : { medianLeadTimeMs: median }) }]
+    const assessments = source.evals !== undefined && source.reviews !== undefined
+      ? assessWorkflow(group.tickets, { assignments: source.assignments, sessions: source.sessions, evals: source.evals, reviews: source.reviews })
+      : undefined
+    return [{
+      ...group.totals, elapsedSampleCount: count, ...(median === undefined ? {} : { medianLeadTimeMs: median }),
+      ...(assessments ? { assessments } : {}),
+    }]
   })
 }
 
@@ -224,5 +234,5 @@ export function buildRunCenter(project: ProjectOption, source: RunCenterSource):
     leasedResources: runs.filter(item => item.resource?.status === 'leased').length,
   }
   const revision = projectTickets.reduce((max, ticket) => Math.max(max, ticket.revision), 0)
-  return { project, runs, events: allEvents, summary, workflowMetrics: workflowMetrics(projectTickets), revision, updatedAt: now }
+  return { project, runs, events: allEvents, summary, workflowMetrics: workflowMetrics(projectTickets, source), revision, updatedAt: now }
 }
