@@ -1349,6 +1349,7 @@ export class SuperagentService {
   }
   async continueTicket(ticketId: string): Promise<TicketView> {
     let ticket = this.mustTicket(ticketId)
+    if (ticket.queuedRetry) throw new Error('原 Assignment 重试正在排队，不能启动其他步骤')
     if (ticket.status === 'REVIEW' && isDeepDevelopmentStep(nextPendingStep(ticket))) {
       const prior = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
       if (prior?.gate !== 'PASS' || this.store.approvals(ticketId).some(item => item.status === 'pending')) {
@@ -1422,6 +1423,11 @@ export class SuperagentService {
       if (!original || original.ticketId !== ticketId || original.stage !== current.stage
         || this.store.assignments(ticketId).at(-1)?.assignmentId !== retry.assignmentId) {
         throw new Error('原 Assignment 不再是当前阶段的最近尝试，拒绝恢复')
+      }
+      const originalStep = original.stepId ? current.plan.find(item => item.id === original.stepId) : undefined
+      if (original.stepId && (!originalStep || originalStep.stage !== original.stage
+        || (originalStep.role ?? 'execute') !== (original.role ?? 'execute'))) {
+        throw new Error('原 Assignment 的步骤已被改变，拒绝恢复')
       }
       const gate = reviewDispatchGate(nextPendingStep(current), this.projectPolicy(current.projectId))
       if (gate) throw new Error(gate)
