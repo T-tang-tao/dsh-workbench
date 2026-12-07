@@ -11,7 +11,7 @@ scope: Prompt Inventory、存储与装配方案比较、ADR、版本治理、Wor
 
 # Prompt 管理与运行时装配架构决策
 
-> **状态边界**：本文只覆盖 #123 的 Phase 0 盘点与 Phase 1 架构决策，不改变运行代码。现行 Prompt 行为仍以 [提示词契约](../prompt-contract.md)、[SuperAgent 规格](../modules/superagent.md) 和实现为准；本文描述的是后续迁移的目标架构与边界。
+> **状态边界**：第 2 节为迁移前盘点，不是当前运行时清单。Worker 试点、主控与审核静态指令、八个 preset、客户端静态指令以及 Skill 打包清单已落地；第 7 节说明目前可验证的范围和结项缺口。现行 Prompt 行为仍以 [提示词契约](../prompt-contract.md)、[SuperAgent 规格](../modules/superagent.md) 和实现为准；本文同时保留目标架构与后续迁移边界。
 
 ## 1. 范围与非目标
 
@@ -273,7 +273,7 @@ manifest 至少声明：
 ### 5.2 迁移步骤
 
 1. 建立 `prompt-packs/`、manifest schema、Loader/Composer 和校验测试。
-2. 把试点正文逐字迁入 Markdown，保持文本等价；用现有测试和快照 diff 证明行为未变。
+2. 把试点正文逐字迁入 Markdown，保持文本等价；用现有测试和快照 diff 证明派发文本保持等价。
 3. Worker 派发只走新 Composer，不保留运行时双读或静默回退。
 4. 在开发态、测试态和打包安装态分别验证资源可加载、prompt 预算和去重检查通过。
 5. 试点通过后，再按 preset、Skill 元数据、客户端任务 prompt、审核指令分批迁移；每批独立 PR 和回滚点。
@@ -295,4 +295,46 @@ manifest 至少声明：
 | Phase 3B | 客户端任务 prompt 与 Skill 元数据登记 | 稳定 ID、版本、变量契约完整 |
 | Phase 4 | Session 审计元数据、版本追溯、回滚流程 | 可从 Session 定位 pack/片段版本；有回滚演练证据 |
 
-本轮只交付本 ADR 与文档地图登记；上述实现均未开始。
+Phase 2A 与 Worker 试点已完成。Phase 3A 的主控 Host 角色改由 `agent.orchestrator.role` 提供，项目主控与 Work 主控仍通过同一 Host 入口注入逐字等价的正文；Pack ID 保持 `worker` 以兼容既有审计记录，版本升为 2。本批不改变 `persona.prefix`、Work 动态绑定段或审核指令，主控角色去重与其它迁移仍待完成。
+
+Phase 3A 的审核计划默认指令与审核派发段也已纳入 Prompt Pack。审核派发记录实际模板版本；对已保存的历史／自定义计划，仅在内容等于当前默认规则时才归因到对应规则版本。此批不迁移 preset persona，Host 权限和 Eval 门禁不变。
+
+Phase 3A 已将八个 Cordis preset 的 persona 正文迁入 `prompt-packs/presets/`，每个正文有独立稳定 ID 与版本；Cordis 通过插件包自身的路径读取原始文本，继续由 DSH persona 解析 `{{model}}`。主控 Host 注入与 preset 注入仍各有职责，此批不合并两者的指令，也不改变工具、权限或模型设置。
+
+Phase 3B 的项目初始化、开发任务拆解和方案审阅已使用浏览器端的版本化 catalog。它只维护静态描述、稳定 ID 和占位符；项目路径等运行时事实仍由页面传入，替换后的用户文本不做二次解释。通用 Agent 派发与需求任务的静态行为条款分别登记为 `client.agent.dispatch` 和 `client.requirement.tasks`，保持原路由、变量与权限。条款内容变更需提升对应组版本；动态绑定、实时资产路径和用户原话仍留在调用方。
+
+Skill 正文仍由 Cordis 从原目录按需加载，不复制到 Prompt Pack。`prompt-packs/skill-catalog.json` 登记内置 Skill 的稳定 ID、版本、来源、实际使用的 preset 和按 LF 规范化后的 SHA-256。修改正文时，同步提升条目版本并重新计算哈希；新增、删除或改变 preset 使用范围时，同步更新登记。打包检查从解包产物验证正文和接线。该目录是发布清单，不代表每次 Session 实际读取了某个 Skill。
+
+## 7. 维护流程与验收证据
+
+### 7.1 改一条提示词时怎么做
+
+1. 先定位注入位置和消费者（见第 2 节），确认改的是行为表述，不是权限、审批或机检。动态 Ticket、验收项和用户原文继续由调用方提供。
+2. 服务端静态片段新增时分配稳定 ID，在 `prompt-packs/manifest.yaml` 注册版本、变量、包含项及预算；修改时提升受影响片段的版本，保持已有 ID。按第 4.4 节明确组合位置，覆盖正常、缺参和超预算路径。变更审核规则时同时验证历史或自定义指令不会被误记成当前默认版本。
+3. 浏览器条款保留在客户端 catalog，提升相应条款组的版本；验证派发入口、动态字段和确认条件。Skill 则更新发布清单中的版本、哈希及 preset 接线，不能把“包里有”当成“会话使用过”。
+4. 从 `code/` 执行 `pnpm verify`、`pnpm pack:plugin`，再执行发布流程的包检查及干净安装验证。PR 说明受影响的入口、哪些派发文本保持等价、哪些行为有意改变，并把自动化与真实会话证据分开记录。
+
+### 7.2 如何核对一次执行
+
+使用测试 Profile 内新建的普通 Ticket，分别记录第一次派发、重试和需要独立审核的派发。以 Ticket/Assignment/Session 的关联记录定位 `promptTrace`；核对 pack 版本、实际记录的片段 ID/版本/内容哈希和合成哈希，并保留所用插件构建 SHA。将无变更与有变更两次派发分开比对：同样输入、规则和版本应可复现；改阶段规则应反映在对应片段上；历史审核指令不能获得当前默认片段标识。
+
+团队规则、客户端首条消息、Cordis preset 和按需 Skill 的版本信息来源不同。不得把发布清单、浏览器 catalog 或仓库当前版本当作旧 Session 的实际组成。共享证据只包含版本、哈希、记录标识和验证结果，不附完整派发正文、用户原话或项目数据。
+
+### 7.3 回滚演练
+
+- 从已通过验证的两次构建取得当前及上一份完整插件包，校验两个包的 SHA-256。避免使用浮动版本或只换 Prompt 文件。
+- 使用隔离测试 Profile。安装当前包，记录插件包、Pack 和片段版本；创建可识别的测试项目数据。停止宿主，卸载当前插件，安装上一份完整包后重启。先在测试 Profile 核对数据兼容性，不对真实工作区做降级试验。
+- 核对上一份插件确实安装成功、原测试数据仍可读、全新派发绑定到上一份包的实际版本，且无权限的操作仍被代码拒绝。只记录可重现的命令、两个包的标识、观测结果和失败点；不要拿同版重装或 HTTP 200 代替回滚证据。
+- 失败时保留日志与测试数据并恢复到之前验证过的包；不启用旁路或空 Prompt 回退。
+
+### 7.4 结项边界
+
+| 核对项 | 已有证据 | 边界／仍需验证 |
+|---|---|---|
+| 静态迁移及兼容 | Worker、主控、审核、preset、浏览器及 Skill 切片已入 `dev`，对应 PR 有回归记录 | 动态 Ticket、验收项、历史和强制工具契约继续由调用者生成，不当成可编辑模板 |
+| 发布包加载 | [完整验证、打包和三平台安装](https://github.com/T-tang-tao/dsh-workbench/actions/runs/47832264986)通过 | 安装启动与真实模型完成任务是不同的门槛 |
+| 安装态运行时追溯 | Linux 隔离 Profile 安装 [`c528aa2` CI 构建](https://github.com/T-tang-tao/dsh-workbench/actions/runs/47832095412)；Worker 首派、暂停后重派、独立需求 Reviewer 的 Session 都匹配派发哈希。旧、新 Session 分别保留规则 revision 0、1 | `promptTrace` 记录 Host 派发及登记的片段；不宣称还原完整模型上下文。Cordis persona、浏览器首条消息、外部 AGENTS 文件及 Skill 按需读取是独立通道，不能用打包清单推断单次会话实际读取内容 |
+| 模型传输与结构化结果入账 | 同一隔离安装态，回环替身驱动真实 Agent 工具调用：Worker 的进展 Report 入账；独立代码 Reviewer 的结论入账并绑定合成仓库当前 HEAD。另有[派发失败与重试回归](https://github.com/T-tang-tao/dsh-workbench/pull/137) | 回环替身只验证协议、权限路径和入账，预设输出不能证明真实模型理解提示词、完成任务和给出独立可验审核 |
+| 发布回滚 | [Linux v4→v1 整包回退](https://github.com/T-tang-tao/dsh-workbench/pull/135)核对包与清单、启动、Runtime 就绪和测试数据保留 | 不声称其他系统的降级或旧版真实模型派发已通过 |
+
+真实模型验收：在已连接并获准使用的 test Profile，仅用合成项目。先用 Worker 产出可机检的小变更与 Report，再让独立 Reviewer 对同一 HEAD 给出结构化结论，核对通过条件、会话追溯、旧审核失效和未执行项，不把模型自述作为通过凭据。此项尚未完成，不关闭 #123。

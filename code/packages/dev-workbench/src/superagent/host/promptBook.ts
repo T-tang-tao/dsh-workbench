@@ -100,12 +100,12 @@ export class PromptBook {
     return { ...version, sections: clone(version.sections) }
   }
 
-  /** 拼进 Worker 提示词的团队规则；全部为空时返回空串。 */
-  teamRules(): string {
-    const sections = this.current().sections
+  /** 正文与 revision 来自同一快照；全部为空时不注入规则。 */
+  teamRulesSnapshot(): { text: string; revision: number } {
+    const { sections, revision } = this.current()
     const lines = PROMPT_SECTIONS
       .filter(key => sections[key].trim().length > 0)
       .map(key => `- ${sections[key]}`)
-    return lines.length > 0 ? `团队规则：\n${lines.join('\n')}` : ''
+    return { text: lines.length > 0 ? `团队规则：\n${lines.join('\n')}` : '', revision }
   }
 }

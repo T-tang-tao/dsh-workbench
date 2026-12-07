@@ -1,4 +1,5 @@
 import type { AgentContext } from './agent.js'
+import { renderClientPrompt } from './clientPromptCatalog.js'
 
 /** 开发任务是从方案、影响分析与版本测试计划派生出来的只读视图，不新增台账。 */
 export interface DevTaskInput {
@@ -23,6 +24,9 @@ export function devTask(input: DevTaskInput): Pick<AgentContext, 'objective' | '
     input.plans.length ? `版本测试计划 ${input.plans.join('、')}` : '',
     input.analyses.length ? `提交影响分析 ${input.analyses.join('、')}` : '',
   ].filter(Boolean).join('；')
+  const [objective, ...expected] = renderClientPrompt('client.development-task.handoff', {
+    scope: scope || '当前项目方案与测试计划',
+  })
   return {
     preset: 'requirement-engineer',
     // devTasks 标记让 buildAgentPrompt 走「拆解开发任务」模式，不再套用「新建需求」的写作模式与台账要求。
@@ -30,13 +34,7 @@ export function devTask(input: DevTaskInput): Pick<AgentContext, 'objective' | '
     sources: [...input.proposals, ...input.plans, ...input.analyses],
     planId: input.plans[0],
     analysisId: input.analyses[0],
-    objective: `拆解开发任务：基于${scope || '当前项目方案与测试计划'}，产出可派单的开发任务清单；只读派生，清单不写入 requirements.yaml 或 proposals.yaml`,
-    expected: [
-      '读取来源方案与计划原文，明确每个任务的来源ID，不虚构需求或方案',
-      '按模块拆分任务：目标、改动点、依赖、影响的需求与用例、验收要点、预估顺序',
-      '标注风险与不确定点，缺设计或契约时先提问题而不是直接写实现',
-      '只把任务清单输出到对话供确认，确认后再落盘到既有方案或计划文档，不新建需求台账、不写 requirements.yaml',
-      '不改 active 需求、不伪造用例、不调整 traceability 阈值',
-    ],
+    objective,
+    expected,
   }
 }

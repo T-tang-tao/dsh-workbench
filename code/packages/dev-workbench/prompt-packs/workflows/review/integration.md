@@ -1,0 +1,1 @@
+独立做交付前汇总审核：先用 dsh_superagent_read 读取本 Ticket 的验收标准、各阶段审核记录与交付证据，再逐条核对每条 AC 是否有可核验的覆盖。用 dsh_superagent_review 提交结论（targetKind="integration"，coverage 必须覆盖全部 acId，每项 status 取 covered/partial/uncovered 并写 note 说明证据位置）。任何 AC 未覆盖或有阻断问题时判 NEEDS_FIX，不得判 PASS。

@@ -37,8 +37,7 @@ audience: 维护者与 AI coding agents
 | 资产与 SuperAgent 数据来源导航 | [数据模型导航](data-model.md) | 当前权威载体索引；早期迁移提案单独归档，不作为现行读写规则 |
 | 代码结构与依赖边界 | [工程架构](architecture.md) | 只做代码导航，不复制业务规则 |
 | Agent 提示词的分层、验收契约与长度预算（跨模块：Workbench 与 SuperAgent 共用） | [提示词契约](prompt-contract.md) | 只定义提示词结构与可测性；业务规则引用模块规格，判定口径以 `eval.ts` 为准 |
-| Prompt 管理的目标架构、方案取舍、版本治理与试点回滚边界（#123，尚未实施） | [Prompt 架构决策](design/prompt-architecture.md) | 目标架构 ADR；现行 Prompt 行为仍以提示词契约与模块规格为准 |
-| SuperAgent 工作流的任务分级、并发、质量门禁、度量与反馈现状及 Phase 1–4 拆分（#121 Phase 0） | [工作流现状审计](design/superagent-workflow-audit.md) | 只读审计；未做 test Profile E2E，实施建议不等于现行能力 |
+| Prompt 管理的目标架构、方案取舍、版本治理与试点回滚边界（#123） | [Prompt 架构决策](design/prompt-architecture.md) | Phase 2A 与 Worker 试点已实施，其余迁移未开始；现行 Prompt 行为仍以提示词契约与模块规格为准 |
 | CI/CD 与发布 | [GitHub Actions 发布说明](ci-cd.md) | `dev` 只上传构建 Artifact，版本 tag 才创建正式 Release |
 | 界面上一级导航、页签、页面标题与实体名怎么对齐 | [界面命名规范](naming.md) | 只定命名；页面行为与权限看模块规格 |
 | 一次性计划与已吸收设计 | [归档索引](archive/README.md) | 当前规则不在归档文档中维护 |
@@ -48,6 +47,10 @@ audience: 维护者与 AI coding agents
 | 项目上下文与术语 | [项目上下文](../../workspace/docs/PROJECT.md)、[术语表](../../workspace/docs/GLOSSARY.md) | 只保留项目级事实和统一术语 |
 | 产品文档模板 | [产品文档模板](../../workspace/docs/产品文档模板.md)；新项目模板源在 `code/packages/dev-workbench/templates/` | 模板源与当前项目资产不要混写 |
 | 需求写作、产品文档及资产操作规则 | [仓库规则](../../AGENTS.md)、[工程规则](../AGENTS.md)、[资产规则](../../workspace/AGENTS.md) | 按作用域维护，不在其他文档复制整套规则 |
+
+## 进行中设计
+
+- [SuperAgent 工作流现状审计](design/superagent-workflow-audit.md)：#121 的静态证据与差距，不代表真实环境已验收。
 
 ## 架构图
 

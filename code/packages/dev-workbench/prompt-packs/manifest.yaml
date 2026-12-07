@@ -1,0 +1,277 @@
+pack: worker
+version: 4
+budget: 16000
+fragments:
+  - id: agent.preset.project-init
+    version: 1
+    type: agent
+    appliesTo:
+      preset: project-init
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/project-init.md
+  - id: agent.preset.requirement-engineer
+    version: 1
+    type: agent
+    appliesTo:
+      preset: requirement-engineer
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/requirement-engineer.md
+  - id: agent.preset.development-engineer
+    version: 1
+    type: agent
+    appliesTo:
+      preset: development-engineer
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/development-engineer.md
+  - id: agent.preset.dev-workbench
+    version: 1
+    type: agent
+    appliesTo:
+      preset: dev-workbench
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/dev-workbench.md
+  - id: agent.preset.workbench-orchestrator
+    version: 1
+    type: agent
+    appliesTo:
+      preset: workbench-orchestrator
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/workbench-orchestrator.md
+  - id: agent.preset.requirement-reviewer
+    version: 1
+    type: agent
+    appliesTo:
+      preset: requirement-reviewer
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/requirement-reviewer.md
+  - id: agent.preset.code-reviewer
+    version: 1
+    type: agent
+    appliesTo:
+      preset: code-reviewer
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/code-reviewer.md
+  - id: agent.preset.uiux-design-engineer
+    version: 1
+    type: agent
+    appliesTo:
+      preset: uiux-design-engineer
+    includes: []
+    variables:
+      - { name: model, required: false, default: "{{model}}" }
+    budget: 1200
+    source: presets/uiux-design-engineer.md
+  - id: workflow.reviewer.plan.requirement
+    version: 1
+    type: workflow
+    appliesTo:
+      agent: reviewer
+    includes: []
+    variables: []
+    budget: 500
+    source: workflows/review/requirement.md
+  - id: workflow.reviewer.plan.code
+    version: 1
+    type: workflow
+    appliesTo:
+      agent: reviewer
+    includes: []
+    variables: []
+    budget: 500
+    source: workflows/review/code.md
+  - id: workflow.reviewer.plan.integration
+    version: 1
+    type: workflow
+    appliesTo:
+      agent: reviewer
+    includes: []
+    variables: []
+    budget: 500
+    source: workflows/review/integration.md
+  - id: task.reviewer.dispatch
+    version: 1
+    type: task
+    appliesTo:
+      agent: reviewer
+    includes: []
+    variables:
+      - ticketId
+      - target
+      - { name: requirement, required: false }
+      - { name: code, required: false }
+      - { name: integration, required: false }
+      - { name: nonRequirement, required: false }
+      - { name: nonIntegration, required: false }
+    budget: 2000
+    source: tasks/reviewer-dispatch.md
+  - id: agent.orchestrator.role
+    version: 1
+    type: agent
+    appliesTo:
+      agent: orchestrator
+    includes: []
+    variables: []
+    budget: 1200
+    source: agents/orchestrator.md
+  - id: core.worker.role-safety
+    version: 1
+    type: core
+    appliesTo:
+      agent: worker
+    includes: []
+    variables: []
+    budget: 1200
+    source: core/worker-role-safety.md
+  - id: core.worker.dispatch-safety
+    version: 1
+    type: core
+    appliesTo:
+      agent: worker
+    includes: []
+    variables: []
+    budget: 1200
+    source: core/worker-dispatch-safety.md
+  - id: workflow.worker.stage.analysis
+    version: 1
+    type: workflow
+    appliesTo:
+      agent: worker
+      stage: analysis
+    includes: []
+    variables: []
+    budget: 400
+    source: workflows/worker/stage-analysis.md
+  - id: workflow.worker.stage.requirements
+    version: 1
+    type: workflow
+    appliesTo:
+      agent: worker
+      stage: requirements
+    includes: []
+    variables: []
+    budget: 400
+    source: workflows/worker/stage-requirements.md
+  - id: workflow.worker.stage.design
+    version: 1
+    type: workflow
+    appliesTo:
+      agent: worker
+      stage: design
+    includes: []
+    variables: []
+    budget: 400
+    source: workflows/worker/stage-design.md
+  - id: workflow.worker.stage.development
+    version: 1
+    type: workflow
+    appliesTo:
+      agent: worker
+      stage: development
+    includes: []
+    variables: []
+    budget: 400
+    source: workflows/worker/stage-development.md
+  - id: workflow.worker.stage.testing
+    version: 1
+    type: workflow
+    appliesTo:
+      agent: worker
+      stage: testing
+    includes: []
+    variables: []
+    budget: 400
+    source: workflows/worker/stage-testing.md
+  - id: workflow.worker.stage.delivery
+    version: 1
+    type: workflow
+    appliesTo:
+      agent: worker
+      stage: delivery
+    includes: []
+    variables: []
+    budget: 400
+    source: workflows/worker/stage-delivery.md
+  - id: task.worker.dispatch
+    version: 1
+    type: task
+    appliesTo:
+      agent: worker
+    includes:
+      - core.worker.dispatch-safety
+    variables:
+      - name: agentName
+        required: true
+      - name: ticketId
+        required: true
+      - name: goal
+        required: false
+        default: 未填写（按 Ticket 与阶段规则推进）
+      - name: stageLabel
+        required: true
+      - name: stage
+        required: true
+      - name: permission
+        required: false
+        default: 未指定。
+      - name: stages
+        required: false
+        default: 未排期
+      - name: instruction
+        required: false
+        default: 未单独给出，按「目标」执行本阶段标准动作。
+      - name: stagePlan
+        required: false
+        default: ""
+      - name: origin
+        required: false
+        default: ""
+      - name: imported
+        required: false
+        default: ""
+      - name: prior
+        required: false
+        default: ""
+      - name: acceptance
+        required: false
+        default: "- 无"
+      - name: stageRule
+        required: true
+      - name: contract
+        required: false
+        default: ""
+      - name: reviewBlock
+        required: false
+        default: ""
+      - name: repairBlock
+        required: false
+        default: ""
+      - name: reportContract
+        required: true
+      - name: projectRoot
+        required: true
+      - name: retry
+        required: false
+        default: ""
+    budget: 12000
+    source: tasks/worker-dispatch.md
