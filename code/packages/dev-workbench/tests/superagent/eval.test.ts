@@ -50,6 +50,27 @@ describe('evaluate', () => {
     expect(result.gate).toBe('FAIL')
   })
 
+  it('recognizes test evidence outside testing without relying on note keywords', () => {
+    const r = report({ evidence: [...report().evidence, { acId: 'AC-1', kind: 'test', locator: 'missing.xml', note: 'ok' }] })
+    expect(evaluate(input({ report: r })).checks.find(c => c.name === 'formal-test')?.ok).toBe(false)
+  })
+
+  it('does not let a passing run or dev artifacts mask a second invalid formal reference', () => {
+    const r = report({ evidence: [
+      ...report().evidence,
+      { acId: 'AC-1', kind: 'test', locator: 'run:good', note: 'ok' },
+      { acId: 'AC-2', kind: 'test', locator: 'run:missing', note: 'ok' },
+      { acId: 'AC-2', kind: 'file', locator: 'run:', note: 'ok' },
+    ] })
+    const result = evaluate(input({
+      report: r,
+      runs: [{ taskId: 'good', archiveComplete: true, effectivePass: true }],
+      devTestEvidence: { tests: 1, failures: 0, errors: 0, exitCode: 0, artifacts: ['junit.xml', 'run.txt'] },
+    }))
+    expect(result.gate).toBe('INCOMPLETE')
+    expect(result.checks.find(c => c.name === 'formal-test')?.detail).toContain('run:missing')
+  })
+
   it('does not accept a test claim without a formal passing run', () => {
     const testTicket = ticket({ stage: 'testing', acceptance: [{ acId: 'AC-1', text: 'a', status: 'pending' }] })
     const testReport = report({
