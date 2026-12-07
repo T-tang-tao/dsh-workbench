@@ -1,6 +1,7 @@
 import type { AssignmentRecord, EvalRecord, ReportRecord, ReviewRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { DevSideTestEvidence } from './devEvidence.ts'
 import type { SourceRevision } from '../../shared/source-revision.ts'
+import type { FormalQualityStatus, FormalQualityView } from '../shared/api.ts'
 import { isDeepDevelopmentStep } from './engineering-mode.ts'
 import { engineeringEvidenceProblems } from './engineering-evidence.ts'
 
@@ -8,6 +9,8 @@ export interface RunEvidence {
   archiveComplete: boolean
   effectivePass: boolean
   taskId: string
+  status?: string
+  environmentOverride?: boolean
   projectId?: string
   sourceRevision?: SourceRevision
 }
@@ -40,9 +43,25 @@ export interface EvalResult {
   gate: EvalRecord['gate']
   checks: EvalRecord['checks']
   summary: string
+  formalQuality: FormalQualityView
 }
 
 const RUN_LOCATOR = /^run:([A-Za-z0-9._-]+)$/
+
+function formalRunStatus(locator: string, input: EvalInput): FormalQualityStatus {
+  const id = RUN_LOCATOR.exec(locator)?.[1]
+  const run = id ? input.runs.find(item => item.taskId === id && item.projectId === input.ticket.projectId) : undefined
+  if (!run) return 'missing'
+  if (run.environmentOverride || ['cancelled', 'interrupted', 'cleanup-failed'].includes(run.status ?? '')) return 'blocked'
+  if (['starting', 'running', 'cancelling'].includes(run.status ?? '')) return 'not-run'
+  if (['failed', 'timed_out'].includes(run.status ?? '')) return 'failed'
+  if (!run.archiveComplete) return 'missing'
+  if (!run.effectivePass) return 'failed'
+  if (!run.sourceRevision || !input.formalSource) return 'missing'
+  if (run.sourceRevision.root !== input.formalSource.root) return 'missing'
+  if (run.sourceRevision.commit !== input.formalSource.commit) return 'stale'
+  return 'passed'
+}
 
 /**
  * 一条机检的对外契约：名字必须与 `evaluate()` 里 `add()` 的名字逐字相同，
@@ -172,14 +191,21 @@ export function evaluate(input: EvalInput): EvalResult {
   const testClaim = !isReview && (input.ticket.stage === 'testing'
     || runLocators.length > 0 || evidence.some(item => item.kind === 'test' && item.locator !== historicalBaseline))
   let testOk = true
+  let formalQuality: FormalQualityView = { status: 'not-run', source: 'none', records: [] }
   let testDetail = '没有正式测试通过声明'
   if (testClaim) {
-    const unverifiedRuns = runLocators.filter(locator => {
-      const id = RUN_LOCATOR.exec(locator)?.[1]
-      return !id || !projectRuns.some(run => run.taskId === id && run.archiveComplete && run.effectivePass
-        && run.sourceRevision?.commit === input.formalSource?.commit)
-    })
-    const passed = runLocators.length > 0 && unverifiedRuns.length === 0
+    const records = runLocators.map(locator => ({ locator, status: formalRunStatus(locator, input) }))
+    const unverifiedRuns = records.filter(item => item.status !== 'passed').map(item => item.locator)
+    const passed = records.length > 0 && unverifiedRuns.length === 0
+    const priority: FormalQualityStatus[] = ['blocked', 'failed', 'stale', 'missing', 'not-run', 'passed']
+    formalQuality = records.length
+      ? {
+        source: 'workbench-run',
+        status: priority.find(status => records.some(item => item.status === status)) ?? 'missing',
+        ...(input.formalSource ? { sourceCommit: input.formalSource.commit } : {}),
+        records: records.slice(0, 32),
+      }
+      : { status: 'missing', source: 'none', records: [] }
     const dev = input.devTestEvidence
     const devOk = Boolean(dev && dev.tests > 0 && dev.failures === 0 && dev.errors === 0 && dev.exitCode === 0 && dev.artifacts.length >= 2)
     testOk = passed || (runLocators.length === 0 && devOk)
@@ -188,6 +214,8 @@ export function evaluate(input: EvalInput): EvalResult {
     } else if (passed) {
       testDetail = '正式测试归档与同项目当前干净源码提交匹配（来源：正式运行；不证明远端部署版本）'
     } else if (devOk && dev) {
+      // The existing equivalent-evidence path remains valid for Eval, but is never a formal L3 pass.
+      formalQuality = { status: 'missing', source: 'development-side', records: [] }
       testDetail = `开发侧等效证据：${dev.command ? `${dev.command} · ` : ''}用例 ${dev.tests} 条、失败 ${dev.failures}、错误 ${dev.errors}、退出码 ${dev.exitCode}，证据 ${dev.artifacts.length} 份（${dev.artifacts.slice(0, 3).join('、')}${dev.artifacts.length > 3 ? '…' : ''}）（来源：开发侧）`
     } else if (dev) {
       const gaps = [
@@ -284,7 +312,7 @@ export function evaluate(input: EvalInput): EvalResult {
     : gate === 'FAIL'
       ? `验收失败：${failed.map(check => check.name).join(', ')}`
       : `证据不完整：${failed.map(check => check.name).join(', ')}`
-  return { gate, checks, summary }
+  return { gate, checks, summary, formalQuality }
 }
 
 export function runEvidenceFromLinks(links: { kind: string; id: string }[], runs: RunEvidence[]): RunEvidence[] {

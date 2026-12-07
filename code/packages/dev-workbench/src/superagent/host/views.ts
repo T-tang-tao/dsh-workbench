@@ -123,6 +123,9 @@ export function ticketDetail(store: Store, ticket: TicketRecord, view: TicketVie
     sessions,
     reports,
     eval: evalRecord ? { ...evalRecord } as EvalView : undefined,
+    qualityHistory: store.evals(ticket.ticketId).flatMap(item => item.formalQuality && (item.formalQuality.source !== 'none' || item.formalQuality.status !== 'not-run')
+      ? [{ assignmentId: item.assignmentId, recordedAt: item.createdAt, result: item.formalQuality }]
+      : []).sort((left, right) => right.recordedAt.localeCompare(left.recordedAt)).slice(0, 6),
     policy: policy ? { ...policy } : undefined,
     mandates: store.mandates(ticket.ticketId).map(item => ({ ...item })),
     approvals: store.approvals(ticket.ticketId).map(item => ({ ...item })),

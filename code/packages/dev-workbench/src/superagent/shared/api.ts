@@ -360,8 +360,15 @@ export interface ReportView {
   createdAt: string
 }
 
+export type FormalQualityStatus = 'not-run' | 'blocked' | 'failed' | 'missing' | 'stale' | 'passed'
+export interface FormalQualityView {
+  status: FormalQualityStatus
+  source: 'workbench-run' | 'development-side' | 'none'
+  sourceCommit?: string
+  records: { locator: string; status: FormalQualityStatus }[]
+}
 export interface EvalCheck { name: string; ok: boolean; detail: string }
-export interface EvalView { evalId: string; ticketId: string; assignmentId: string; gate: EvalGate; checks: EvalCheck[]; summary: string; commit?: string; reviewIds?: string[]; createdAt: string }
+export interface EvalView { evalId: string; ticketId: string; assignmentId: string; gate: EvalGate; checks: EvalCheck[]; summary: string; commit?: string; reviewIds?: string[]; createdAt: string; formalQuality?: FormalQualityView }
 
 export type ReviewTargetKind = 'requirement' | 'code' | 'integration'
 export type ReviewResult = 'PASS' | 'NEEDS_FIX' | 'BLOCKED'
@@ -688,6 +695,7 @@ export interface TicketDetailView {
   sessions: SessionView[]
   reports: ReportView[]
   eval?: EvalView
+  qualityHistory?: { assignmentId: string; recordedAt: string; result: FormalQualityView }[]
   reviews: ReviewView[]
   policy?: PolicyView
   mandates: MandateView[]
