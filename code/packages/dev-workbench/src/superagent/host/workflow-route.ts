@@ -6,7 +6,7 @@ interface WorkflowRoute { level: Route; reason: string; stages: StageName[]; cus
 
 const REPAIR_STAGES: readonly StageName[] = ['analysis', 'development', 'testing', 'delivery']
 const SPECIALIZED_STAGES = new Map<string, readonly StageName[]>([
-  ['analysis', ['analysis']], ['change', ['analysis']], ['research', ['analysis']],
+  ['technical-audit', ['analysis']], ['analysis', ['analysis']], ['change', ['analysis']], ['research', ['analysis']],
   ['document', ['analysis', 'requirements', 'delivery']],
   ['refactor', ['design', 'development', 'testing', 'delivery']],
   ['config', REPAIR_STAGES],

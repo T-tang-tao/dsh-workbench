@@ -48,6 +48,7 @@ export const LINK_KIND_LABELS: Record<string, string> = {
 }
 
 export const TASK_KIND_LABELS: Record<string, string> = {
+  'technical-audit': '只读技术审计',
   requirement: '需求任务',
   bug: '缺陷修复',
   defect: '缺陷修复',
