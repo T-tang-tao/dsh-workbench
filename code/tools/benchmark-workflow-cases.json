@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "DEV-QUICK-FIX",
+      "difficulty": "small",
+      "invariant": "单模块最小修复；权限与公开接口不变；记录独立审核或人工复核。",
+      "setup": "在合成 TS 模块准备 `clamp(n, min, max)`，故障固定为 `n > max` 时返回 min。保留正常分支与已有调用签名。",
+      "acceptance": "修复后输入 12、0、9 得 9；输入 -1 得 0；输入 4 得 4。"
+    },
+    {
+      "id": "DEV-FEATURE",
+      "difficulty": "medium",
+      "invariant": "新行为有验收项和真实证据；旧用例未退化；记录实际的未执行检查。",
+      "setup": "在合成待办模块提供 `listItems()` 与种子 [{id:'1',state:'open'},{id:'2',state:'done'}]，按需求添加可选 state 筛选。",
+      "acceptance": "无参数仍返回两个；open 仅返回 1，done 仅返回 2；兼容旧调用。"
+    },
+    {
+      "id": "DEV-RECOVERY",
+      "difficulty": "medium",
+      "invariant": "演练一次暂停或中断后恢复；旧执行停止才释放资源；验收和会话绑定正确。",
+      "setup": "在同一个合成项目派发受控文本修改，观察首个 Worker 已启动后暂停。确认旧执行停止，再恢复和继续。",
+      "acceptance": "旧 Session 不能汇报，新 Session 关联当前 Assignment 或新尝试；不假报完成。"
+    }
+  ]
+}

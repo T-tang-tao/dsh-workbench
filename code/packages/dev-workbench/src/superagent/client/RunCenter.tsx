@@ -18,6 +18,7 @@ export function RunCenter({ store, onOpenRecord, onClose }: { store: SuperagentS
   const snap = useSyncExternalStore(store.subscribe, () => store.snapshot())
   const [filter, setFilter] = useState<'all' | 'active' | 'attention' | 'terminal'>('all')
   const [busy, setBusy] = useState('')
+  const [benchmarkNotice, setBenchmarkNotice] = useState('')
 
   useEffect(() => { void store.loadRunCenter() }, [store, snap.projectId])
 
@@ -52,6 +53,26 @@ export function RunCenter({ store, onOpenRecord, onClose }: { store: SuperagentS
   )
 
   const metrics = view.workflowMetrics ?? []
+  async function copyBenchmarkSnapshot(): Promise<void> {
+    if (!view) return
+    // Export metrics only. No requirements, model text, file paths, notes, or environment.
+    const snapshot = {
+      schemaVersion: 1, capturedAt: view.updatedAt,
+      runs: view.runs.map(run => ({
+        ticketId: run.ticketId, ticketStatus: run.ticketStatus,
+        ...(run.assignmentId ? { assignmentId: run.assignmentId, assignmentStatus: run.assignmentStatus } : {}),
+        ...(run.assignmentEndReason ? { assignmentEndReason: run.assignmentEndReason } : {}),
+        ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+        ...(run.assignmentStatus === 'ENDED' && run.durationMs !== undefined ? { durationMs: run.durationMs } : {}),
+      })),
+    }
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(snapshot, null, 2))
+      setBenchmarkNotice('基准快照已复制。只含状态、标识和耗时。')
+    } catch {
+      setBenchmarkNotice('无法复制基准快照，请确认剪贴板权限。')
+    }
+  }
   return (
     <section className="sa-run-center" aria-label="运行中心">
       <header className="sa-run-center-head">
@@ -68,6 +89,8 @@ export function RunCenter({ store, onOpenRecord, onClose }: { store: SuperagentS
       </div>
       {metrics.length > 0 && <details className="sa-run-events">
         <summary>研发指标（按任务类型）</summary>
+        <button className="sa-btn" onClick={() => void copyBenchmarkSnapshot()}>复制基准快照</button>
+        {benchmarkNotice && <p className="sa-meta" role="status">{benchmarkNotice}</p>}
         <p className="sa-muted">完成与结束按 Ticket 计；交付用时从建单到完成，有效时间样本少于 3 个时不显示中位数。</p>
         <ul className="sa-events">{metrics.map(row => <li key={row.kind}>
           {ROUTE_LABEL[row.kind]} · 共 {row.totalTickets} 张 · 完成 {row.completedTickets} / 结束 {row.terminalTickets} ·
