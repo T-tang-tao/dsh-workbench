@@ -329,11 +329,12 @@ Skill 正文仍由 Cordis 从原目录按需加载，不复制到 Prompt Pack。
 
 ### 7.4 结项边界
 
-| 核对项 | 可用证据 | 仍需验证 |
+| 核对项 | 已有证据 | 边界／仍需验证 |
 |---|---|---|
-| 静态迁移及兼容 | Worker、主控、审核、preset、浏览器及 Skill 切片已入 `dev`；对应 PR 保留测试结果 | 审查剩余内联规则，明确是动态事实、代码边界还是待迁移策略 |
-| 发布包加载 | [PR #134 的全量验证及 Windows、macOS、Ubuntu 安装检查](https://github.com/T-tang-tao/dsh-workbench/actions/runs/47821127225) | 安装并启动不等于真实 Agent 派发 |
-| 运行时追溯 | Worker／审核模板可记录版本与哈希；浏览器 catalog 和 Skill 清单用于发布治理 | 按 7.2 采集安装态证据，明确未纳入统一会话追溯的通道 |
-| 发布回滚 | 整包回退流程已明确 | 按 7.3 留存两个可追溯包的实际降级证据 |
+| 静态迁移及兼容 | Worker、主控、审核、preset、浏览器及 Skill 切片已入 `dev`，对应 PR 有回归记录 | 动态 Ticket、验收项、历史和强制工具契约继续由调用者生成，不当成可编辑模板 |
+| 发布包加载 | [完整验证、打包和三平台安装](https://github.com/T-tang-tao/dsh-workbench/actions/runs/47832264986)通过 | 安装启动与真实模型完成任务是不同的门槛 |
+| 安装态运行时追溯 | Linux 隔离 Profile 安装 [`c528aa2` CI 构建](https://github.com/T-tang-tao/dsh-workbench/actions/runs/47832095412)；Worker 首派、暂停后重派、独立需求 Reviewer 的 Session 都匹配派发哈希。旧、新 Session 分别保留规则 revision 0、1 | `promptTrace` 记录 Host 派发及登记的片段；不宣称还原完整模型上下文。Cordis persona、浏览器首条消息、外部 AGENTS 文件及 Skill 按需读取是独立通道，不能用打包清单推断单次会话实际读取内容 |
+| 模型传输与结构化结果入账 | 同一隔离安装态，回环替身驱动真实 Agent 工具调用：Worker 的进展 Report 入账；独立代码 Reviewer 的结论入账并绑定合成仓库当前 HEAD。另有[派发失败与重试回归](https://github.com/T-tang-tao/dsh-workbench/pull/137) | 回环替身只验证协议、权限路径和入账，预设输出不能证明真实模型理解提示词、完成任务和给出独立可验审核 |
+| 发布回滚 | [Linux v4→v1 整包回退](https://github.com/T-tang-tao/dsh-workbench/pull/135)核对包与清单、启动、Runtime 就绪和测试数据保留 | 不声称其他系统的降级或旧版真实模型派发已通过 |
 
-以上缺口补齐前不关闭 #123。
+真实模型验收：在已连接并获准使用的 test Profile，仅用合成项目。先用 Worker 产出可机检的小变更与 Report，再让独立 Reviewer 对同一 HEAD 给出结构化结论，核对通过条件、会话追溯、旧审核失效和未执行项，不把模型自述作为通过凭据。此项尚未完成，不关闭 #123。
