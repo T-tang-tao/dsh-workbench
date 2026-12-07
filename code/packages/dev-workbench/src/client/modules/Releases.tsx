@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { ChevronDown, ChevronRight, GitBranch, RefreshCw, X } from 'lucide-react'
-import type { ProductDocsBaselineView, ProductDocsModule, ReleaseBlocker, ReleaseEvidenceInput, ReleasePlanView, ReleaseRequirementView, ReleaseStatus, RequirementRow } from '../../shared/api.js'
-import { baselineLabel, branchSourceLabel, mergeStatusLabel, mergeStatusTone, releaseProgress, releaseStatusLabel, releaseStatusTone } from '../release-model.js'
+import type { FeedbackRow, ProductDocsBaselineView, ProductDocsModule, ReleaseBlocker, ReleaseEvidenceInput, ReleasePlanView, ReleaseRequirementView, ReleaseStatus, RequirementRow } from '../../shared/api.js'
+import { baselineLabel, branchSourceLabel, mergeStatusLabel, mergeStatusTone, releaseFeedbackSource, releaseProgress, releaseStatusLabel, releaseStatusTone } from '../release-model.js'
 import { emptyReleaseDraft, newIdempotencyKey, nextReleaseStatuses, releaseDraftFromView, releasePlanWrite, validateReleaseDraft, type ReleaseDraft } from '../release-editor.js'
 import { requirementTask } from '../requirementTasks.js'
 import { productDocsView } from '../store.js'
@@ -9,6 +9,7 @@ import { Badge, Card, Empty, Loading, dialogKeys, formatTime, useDialogFocus, ty
 import { productCurationHandoff } from './ProductDocs.js'
 import { RequirementIntakeDialog } from './RequirementIntakeDialog.js'
 import { ReleaseEditor } from './ReleaseEditor.js'
+import { FeedbackForm } from './Feedback.js'
 
 function BlockerList({ blockers }: { blockers: readonly ReleaseBlocker[] }) {
   if (!blockers.length) return <span className="twb-muted">无</span>
@@ -84,11 +85,13 @@ function ReleaseStatusDialog({ target, advancing, onConfirm, onClose }: {
   </div>
 }
 
-function ReleaseDetail({ release, requirements, productModules, baseline, onAgent, onEdit, onAdvance, onIntake, onCurate }: {
+function ReleaseDetail({ release, requirements, productModules, baseline, feedback, onAgent, onEdit, onAdvance, onIntake, onCurate, onFeedback }: {
   release: ReleasePlanView
   requirements: readonly RequirementRow[]
   productModules: readonly ProductDocsModule[]
   baseline?: ProductDocsBaselineView
+  feedback: readonly FeedbackRow[] | undefined
+  onFeedback: (source: string) => void
   onAgent: ModuleProps['onAgent']
   onEdit: (release: ReleasePlanView) => void
   onAdvance: (release: ReleasePlanView, status: ReleaseStatus) => void
@@ -106,6 +109,8 @@ function ReleaseDetail({ release, requirements, productModules, baseline, onAgen
   const baselineGap = moduleIds.filter(moduleId => !baselineModules.some(module => module.moduleId === moduleId && module.state === 'active'))
   const baselineText = !baseline ? '待确认' : !baseline.available ? `待确认（${baseline.errors[0] || 'Git 或基线分支不可用'}）` : `${baseline.baseline} · ${baselineGap.length ? `${baselineGap.length} 个模块缺 active 文档` : '需求所属模块均有 active 文档'}`
   const nextStatuses = nextReleaseStatuses(release.status)
+  const feedbackSource = releaseFeedbackSource(release)
+  const issues = feedbackSource ? feedback?.filter(item => item.source === feedbackSource) : undefined
   return <Card
     title={release.name}
     icon={<GitBranch size={16} />}
@@ -156,6 +161,17 @@ function ReleaseDetail({ release, requirements, productModules, baseline, onAgen
       <p>验收记录 {release.evidence.verificationRef} · {release.evidence.recordedAt ? formatTime(release.evidence.recordedAt) : '时间未记录'}</p>
     </details> : release.status === 'released' ? <p className="twb-muted">历史版本未登记发布证据。</p> : null}
 
+    {feedbackSource && <div className="twb-release-docs">
+      <div>
+        <strong>版本反馈</strong>
+        {issues === undefined
+          ? <p className="twb-muted">问题台账尚未读取。</p>
+          : issues.length === 0 ? <p className="twb-muted">这个发布提交暂无反馈。</p>
+          : <ul>{issues.map(item => <li key={item.id}><code>{item.id}</code> {item.title} · {item.status}</li>)}</ul>}
+      </div>
+      <button onClick={() => onFeedback(feedbackSource)}>记录版本问题</button>
+    </div>}
+
     <div className="twb-release-section-label">需求集合 <span>{release.requirements.length}</span></div>
     {release.requirements.length
       ? <div className="twb-table-scroll twb-release-table">
@@ -181,6 +197,7 @@ export function Releases(props: ModuleProps) {
   const [editingExisting, setEditingExisting] = useState(false)
   const [formErrors, setFormErrors] = useState<string[]>([])
   const [statusTarget, setStatusTarget] = useState<{ release: ReleasePlanView; status: ReleaseStatus; revision: number }>()
+  const [feedbackTarget, setFeedbackTarget] = useState<{ projectId: string; source: string }>()
   const [intakeRelease, setIntakeRelease] = useState<{ releaseId: string; releaseName: string }>()
   useEffect(() => { void store.loadReleases() }, [store, projectId])
   useEffect(() => { void store.loadAssets() }, [store, projectId])
@@ -297,6 +314,8 @@ export function Releases(props: ModuleProps) {
       requirements={requirements}
       productModules={productModules}
       baseline={baseline}
+      feedback={state.assets && state.assets.projectId === projectId ? state.assets.feedback : undefined}
+      onFeedback={source => setFeedbackTarget({ projectId, source })}
       onAgent={onAgent}
       onEdit={startEdit}
       onAdvance={(release, status) => setStatusTarget({ release, status, revision: data.revision })}
@@ -307,6 +326,15 @@ export function Releases(props: ModuleProps) {
     {editing ? <ReleaseEditor draft={editing} requirements={requirements} owners={owners} errors={formErrors} saving={saving} editing={editingExisting} onChange={setEditing} onSave={() => { void save() }} onCancel={() => setEditing(undefined)} /> : null}
 
     {statusTarget ? <ReleaseStatusDialog key={`${statusTarget.release.releaseId}:${statusTarget.status}`} target={statusTarget} advancing={advancing} onConfirm={evidence => { void advance(evidence) }} onClose={() => setStatusTarget(undefined)} /> : null}
+
+    {feedbackTarget && feedbackTarget.projectId === projectId && <FeedbackForm
+      modules={state.assets && state.assets.projectId === projectId ? state.assets.modules : []}
+      fixedSource={feedbackTarget.source}
+      onClose={() => setFeedbackTarget(undefined)}
+      onSubmit={async draft => {
+        if (await store.createFeedback(draft, feedbackTarget.projectId)) setFeedbackTarget(undefined)
+      }}
+    />}
 
     {intakeRelease && <RequirementIntakeDialog onAgent={onAgent} onClose={() => setIntakeRelease(undefined)} release={intakeRelease} />}
 

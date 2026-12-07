@@ -190,7 +190,7 @@ function FeedbackItem({ item, modules, onAgent, onUpdateStatus, onNotify }: { it
   </details>
 }
 
-function FeedbackForm({ modules, onClose, onSubmit }: { modules: readonly ModuleRow[]; onClose: () => void; onSubmit: (draft: { title: string; description: string; module?: string; severity?: string; source?: string }) => Promise<void> }) {
+export function FeedbackForm({ modules, fixedSource, onClose, onSubmit }: { modules: readonly ModuleRow[]; fixedSource?: string; onClose: () => void; onSubmit: (draft: { title: string; description: string; module?: string; severity?: string; source?: string }) => Promise<void> }) {
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [moduleId, setModuleId] = useState('')
@@ -205,7 +205,7 @@ function FeedbackForm({ modules, onClose, onSubmit }: { modules: readonly Module
   const ready = !titleTooShort && !descriptionTooShort
   const showTitleError = attempted && titleTooShort
   const showDescriptionError = attempted && descriptionTooShort
-  const submit = async () => { setAttempted(true); if (!ready || busy) return; setBusy(true); try { await onSubmit({ title: title.trim(), description: description.trim(), module: moduleId || undefined, severity, source: source.trim() || undefined }) } finally { setBusy(false) } }
+  const submit = async () => { setAttempted(true); if (!ready || busy) return; setBusy(true); try { await onSubmit({ title: title.trim(), description: description.trim(), module: moduleId || undefined, severity, source: fixedSource ?? (source.trim() || undefined) }) } finally { setBusy(false) } }
   return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><div ref={element} tabIndex={-1} className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label="记录问题" onKeyDown={dialogKeys(element, onClose)}>
     <div className="twb-project-heading"><div><h2><MessageSquarePlus size={18} />记录问题</h2><p>标题和描述为必填项。</p></div><button aria-label="关闭问题录入" onClick={onClose}><X size={17} /></button></div>
     <div className="twb-req-fields">
@@ -215,7 +215,9 @@ function FeedbackForm({ modules, onClose, onSubmit }: { modules: readonly Module
         <Field title="所属模块"><ModuleSelect modules={modules} value={moduleId} onChange={setModuleId} ariaLabel="所属模块" emptyLabel="未分组" /></Field>
         <Field title="严重程度"><select aria-label="严重程度" value={severity} onChange={event => setSeverity(event.target.value)}><option value="high">高</option><option value="medium">中</option><option value="low">低</option></select></Field>
       </div>
-      <Field title="来源（可选）"><input aria-label="来源" value={source} placeholder="实测记录、页面路径、用户反馈时间" onChange={event => setSource(event.target.value)} /></Field>
+      {fixedSource
+        ? <Field title="版本来源"><input aria-label="版本来源" value={fixedSource} readOnly /></Field>
+        : <Field title="来源（可选）"><input aria-label="来源" value={source} placeholder="实测记录、页面路径、用户反馈时间" onChange={event => setSource(event.target.value)} /></Field>}
     </div>
     <div className="twb-project-actions"><button onClick={onClose}>取消</button><button className="twb-primary" disabled={busy} onClick={submit}>{busy ? '正在保存…' : '保存问题'}</button></div>
   </div></div>

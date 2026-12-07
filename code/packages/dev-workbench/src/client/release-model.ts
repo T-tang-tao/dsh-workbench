@@ -26,6 +26,11 @@ export function releaseProgress(release: ReleasePlanView): { merged: number; tot
 }
 
 /** 合并与进基线分开表述：已合并到目标分支不等于已进发布基线。 */
+/** Stable source identity bound to the exact shipped source, not today's branch. */
+export function releaseFeedbackSource(release: Pick<ReleasePlanView, 'releaseId' | 'evidence'>): string | undefined {
+  return release.evidence ? `release:${encodeURIComponent(release.releaseId)}@${release.evidence.commit}` : undefined
+}
+
 export function baselineLabel(release: ReleasePlanView): string {
   if (!release.requirements.length) return `未进基线 ${release.baselineBranch}`
   if (release.inBaselineCount >= release.requirements.length) return `已进基线 ${release.baselineBranch}`

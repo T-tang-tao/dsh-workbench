@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ReleasePlanView } from '../../src/shared/api.js'
-import { baselineLabel, branchSourceLabel, mergeStatusLabel, mergeStatusTone, releaseProgress, releaseStatusLabel, releaseStatusTone } from '../../src/client/release-model.js'
+import { baselineLabel, branchSourceLabel, mergeStatusLabel, mergeStatusTone, releaseFeedbackSource, releaseProgress, releaseStatusLabel, releaseStatusTone } from '../../src/client/release-model.js'
 
 function release(patch: Partial<ReleasePlanView> = {}): ReleasePlanView {
   return {
@@ -11,6 +11,15 @@ function release(patch: Partial<ReleasePlanView> = {}): ReleasePlanView {
 }
 
 describe('release plan read-only model', () => {
+  it('pins release feedback to both the release and its shipped commit', () => {
+    const shipped = release({ releaseId: 'REL 2@A', evidence: {
+      commit: 'a'.repeat(40), artifactRef: 'local:plugin.tgz', artifactSha256: 'c'.repeat(64), verificationRef: 'run:1',
+      baselineBranch: 'master', baselineCommit: 'b'.repeat(40), recordedAt: '2026-12-07T13:00:00Z',
+    } })
+    expect(releaseFeedbackSource(release({ status: 'released' }))).toBeUndefined()
+    expect(releaseFeedbackSource(shipped)).toBe(`release:REL%202%40A@${'a'.repeat(40)}`)
+    expect(releaseFeedbackSource({ ...shipped, evidence: { ...shipped.evidence!, commit: 'd'.repeat(40) } })).not.toBe(releaseFeedbackSource(shipped))
+  })
   it('labels merge states without turning unknown into a zero result', () => {
     expect(mergeStatusLabel('merged')).toBe('已合并')
     expect(mergeStatusLabel('pushed')).toBe('已推送')
