@@ -38,7 +38,8 @@ audience: 维护者与 AI coding agents
 | 代码结构与依赖边界 | [工程架构](architecture.md) | 只做代码导航，不复制业务规则 |
 | Agent 提示词的分层、验收契约与长度预算（跨模块：Workbench 与 SuperAgent 共用） | [提示词契约](prompt-contract.md) | 只定义提示词结构与可测性；业务规则引用模块规格，判定口径以 `eval.ts` 为准 |
 | Prompt 管理的目标架构、方案取舍、版本治理与试点回滚边界（#123） | [Prompt 架构决策](design/prompt-architecture.md) | Worker、主控、审核、preset 与客户端静态规则已迁移，Skills 已登记；实际注入边界和未验证项见 ADR |
-| 构建与发布 | [本地构建与发布](ci-cd.md) | 手动验证、打包和记录校验和，正式发布需维护者授权 |
+| 直接开发与 Agent 交接 | [研发协作规则](development/collaboration.md)与[版本清单](development/versions.yml) | 不依赖工作台产品，按任务卡确定基线和 PR 目标 |
+| 构建与发布 | [本地构建与发布](ci-cd.md) | 按授权手动验证、构建与发布，不运行 GitHub Actions |
 | 界面上一级导航、页签、页面标题与实体名怎么对齐 | [界面命名规范](naming.md) | 只定命名；页面行为与权限看模块规格 |
 | 工程审视模式与证据契约 | [Engineering Excellence](engineering-excellence.md) | 已支持显式深度开发、确定性证据门禁与只读审计；真实运行验收单独记录 |
 | 一次性计划与已吸收设计 | [归档索引](archive/README.md) | 当前规则不在归档文档中维护 |
@@ -76,5 +77,4 @@ pnpm verify
 ```
 
 检查预算、归档位置、模块文档成对关系、根目录文档边界，以及本页本地链接。预算分两层：单文件上限是硬约束（超了拆文件），总量是趋势指标（告警线报 WARN、拦截线报 error），两层都不要求写满，也都不允许为通过检查删除规则或验收口径。
-
 **规格不写行号。** 引用代码只写到「文件 + 符号」（如 `lint-requirements.py` 的 `SECTION_TITLES`），不写 `文件:行号`：行号会随任何无关改动腐烂，而规格的生命周期比代码长。同理，规格不写「当前是零检查」「本轮应为 0 FAIL」这类依赖实现状态的时态判断——只写恒真口径（「若某常量为唯一来源，未被任何规则引用即属缺陷」）或带日期的实测值（「2026-11-09 实测 11,827 字符」）。**已有机检**：在 `code/` 内跑 `node tools/check-docs.mjs`（已并入 `pnpm verify`），扫 `code/docs` 与 `workspace/docs` 两处活文档，命中即报 `error`（不是 WARN），正则为 `[\w./-]+\.(?:py|ts|tsx|mjs|js|json|yaml|yml):\d+`（七种扩展名），两处 `archive/` 豁免（`workspace/docs/archive/` 目录尚未建立，建后自动获得同一豁免）。同一循环还要求每个文档**文件末尾有换行**，缺失同样报 `error`。局限：只抓「文件:行号」；用裸行号指代上一句同一文件（如「（:75-81）」）抓不到——直接匹配 `:\d` 会误伤 `12:30` 与 `127.0.0.1:8080`，这是取舍不是遗漏，裸行号仍要靠人看。
