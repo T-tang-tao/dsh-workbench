@@ -16,7 +16,7 @@ DSH Workbench 保持单一 dsh-dev-workbench 插件，DeepSeek Harness 提供原
 
 ## 结构与接口
 
-建议 src/scenarios/ 内分离纯数据契约与客户端贡献。每个内置场景持有稳定 id、版本、显示名称、描述、顺序、页面入口、角色/能力/工作流引用；页面 id 保持旧值。共享 shell 拥有项目、Work、Agent 中心、设置、Git 公共入口与跨场景生命周期；不依赖专业页面组件。客户端贡献通过静态 import 装配，声明 section、render、refreshable、assetPolling 等行为，不引入 React 到 Host 共享契约。先允许现有 navigation 类型与旧链接映射作为迁移兼容层，最终由贡献生成业务映射。场景包新增时只在显式组合根注册一次，不需逐处添加中央页面映射。
+建议 src/scenarios/ 内分离纯数据契约与客户端贡献。每个内置场景持有稳定 id、版本、显示名称、描述、顺序、页面入口、角色/能力/工作流引用；页面 id 保持旧值。共享 shell 拥有项目、Work、Agent 中心、设置、Git 公共入口与跨场景生命周期；不依赖专业页面组件。客户端贡献通过静态 import 装配，声明 section、render、refreshable、assetPolling 等行为，不引入 React 到 Host 共享契约。先允许现有 navigation 类型与旧链接映射作为迁移兼容层，最终由贡献生成业务映射。客户端组合根校验场景导航 ID 不占用公共页或旧 section alias、分组及图标存在、渲染贡献完整且唯一，拒绝无效装配；合成场景测试覆盖新页面和缺失/重复/冲突贡献。新增场景仍需注册纯数据和客户端两个组合根，不改中央 Workbench 渲染映射。场景包新增时只在显式组合根注册一次，不需逐处添加中央页面映射。
 
 | ID | 页面归属（现有 section ID） | 角色引用 |
 | --- | --- | --- |

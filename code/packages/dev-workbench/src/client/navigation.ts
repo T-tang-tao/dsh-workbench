@@ -1,6 +1,7 @@
 import { AlertTriangle, Bot, Boxes, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, FolderKanban, FolderOpen, GitBranch, GitCompareArrows, LayoutDashboard, LayoutGrid, ListChecks, ListTodo, MessageSquarePlus, Route, ScanSearch, Settings2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { scenarioNavigation, type ScenarioSectionId } from '../scenarios/builtins.js'
+import { validateScenarioNavigation } from '../scenarios/client/composition.js'
 
 /** 三个业务一级入口；Work 与 Project 合成「工作空间」的两个作用域，SuperAgent 主控由宿主侧栏独立注册。 */
 export type DomainId = 'workspace' | 'agents' | 'settings'
@@ -96,13 +97,21 @@ const sectionAliases: Record<string, SectionId> = {
   preferences: 'config',
 }
 
+// Check actual public pages and legacy aliases rather than maintaining another list of page IDs.
+validateScenarioNavigation(
+  scenarioNavigation,
+  [...sharedProjectSections, ...mineSections, ...gitSections, ...domains.filter(domain => domain.id !== 'workspace').flatMap(domain => domain.sections)].map(page => page.id).concat(Object.keys(sectionAliases) as SectionId[]),
+  workspaceGroups.map(group => group.id),
+  scenarioIcons,
+)
+
 export function resolveSectionId(section: string): SectionId {
-  const target = sectionAliases[section] || section
+  const target = Object.hasOwn(sectionAliases, section) ? sectionAliases[section] : section
   for (const domain of domains) { if (domain.sections.some(item => item.id === target)) return target as SectionId }
   return 'home'
 }
 export function domainDefinition(id: string): DomainDefinition {
-  const target = domainAliases[id] || id
+  const target = Object.hasOwn(domainAliases, id) ? domainAliases[id] : id
   return domains.find(domain => domain.id === target) || domains[0]
 }
 export function domainOf(section: string): DomainDefinition {
@@ -126,7 +135,7 @@ export function needsProject(section: string): boolean { return !isWorkspaceWide
 const groupAliases: Record<string, SectionGroupId> = { delivery: 'version', defects: 'testing' }
 
 export function resolveGroupId(group: string): SectionGroupId | undefined {
-  const target = groupAliases[group] || group
+  const target = Object.hasOwn(groupAliases, group) ? groupAliases[group] : group
   return workspaceGroups.some(item => item.id === target) ? target as SectionGroupId : undefined
 }
 
