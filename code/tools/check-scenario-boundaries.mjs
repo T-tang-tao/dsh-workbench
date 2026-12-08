@@ -95,6 +95,7 @@ const sharedToolInventory = [
   "dsh_superagent_submit",
   "dsh_superagent_read",
   "dsh_superagent_agents",
+  "dsh_superagent_audit_read",
   "dsh_superagent_report",
   "dsh_superagent_review",
   "dsh_superagent_deliverable",
@@ -103,7 +104,7 @@ const sharedToolInventory = [
   "dsh_superagent_ticket"
 ]
 
-function inspectShared(host,tools,known,expectedTools){
+function inspectShared(host,tools,technicalAudit,known,expectedTools){
  const errors=[],rows=[],found=new Set();
  const remotes=[...host.matchAll(/@Remote\('([^']+)'\)/g)];
  const sharedRun=host.match(/private async run<T>[\s\S]*?(?=@Remote\()/)?.[0]??'';
@@ -121,13 +122,14 @@ function inspectShared(host,tools,known,expectedTools){
    rows.push({name,group:known[name],guard:direct?'direct':'shared run',service});
  }
  for(const name of Object.keys(known))if(!found.has(name))errors.push(`Stale SuperAgent Remote inventory: ${name}`);
- const names=[...tools.matchAll(/name: '(dsh_superagent_[a-z_]+)'/g)].map(m=>m[1]);
+ const auditRead=technicalAudit.match(/export const AUDIT_READ = '(dsh_superagent_[a-z_]+)'/)?.[1];
+ const names=[...tools.matchAll(/^\s*name:\s*('dsh_superagent_[a-z_]+'|AUDIT_READ),/gm)].map(m=>m[1]==='AUDIT_READ'?auditRead:m[1].slice(1,-1));
  if(names.length!==new Set(names).size||names.length!==expectedTools.length||names.some(name=>!expectedTools.includes(name))||expectedTools.some(name=>!names.includes(name)))errors.push('SuperAgent tool inventory mismatch');
  return {errors,rows,counts:{remotes:remotes.length,direct:rows.filter(r=>r.guard==='direct').length,wrapped:rows.filter(r=>r.guard==='shared run').length,tools:names.length}};
 }
 
 const readShared = name => readFileSync(new URL('../packages/dev-workbench/src/superagent/host/' + name, import.meta.url), 'utf8')
-const shared = inspectShared(readShared('index.ts'), readShared('tools.ts'), sharedRemoteInventory, sharedToolInventory)
+const shared = inspectShared(readShared('index.ts'), readShared('tools.ts'), readShared('technical-audit.ts'), sharedRemoteInventory, sharedToolInventory)
 if (shared.errors.length) {
   shared.errors.forEach(error => console.error(error))
   process.exitCode = 1
