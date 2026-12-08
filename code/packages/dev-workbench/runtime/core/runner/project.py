@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from security.paths import PathViolation, ensure_within
@@ -95,7 +95,12 @@ def resolve_project_root(manifest_path: Path, data: dict[str, Any]) -> Path:
     raw = (data.get("project") or {}).get("root", ".")
     if not isinstance(raw, str) or not raw.strip():
         raise ValueError(f"{manifest_path} 的 project.root 必须是非空相对路径")
-    relative = Path(raw)
+    # Manifest paths must have the same traversal semantics on Windows and POSIX.
+    # Reject foreign absolute/drive-relative paths before normalizing separators.
+    windows = PureWindowsPath(raw)
+    if windows.drive or windows.root:
+        raise ValueError(f"{manifest_path} 的 project.root 必须是相对路径")
+    relative = Path(raw.replace("\\", "/"))
     if relative.is_absolute():
         raise ValueError(f"{manifest_path} 的 project.root 必须是相对路径")
     parts = [part for part in relative.parts if part not in {"", "."}]

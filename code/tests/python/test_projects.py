@@ -109,7 +109,7 @@ def test_project_root_allows_one_leading_parent(workspace):
     assert result["projects"][0]["projectRoot"] == str((workspace / "billing").resolve())
 
 
-@pytest.mark.parametrize("value", ["../..", "a/../..", "/absolute", "..\\.."])
+@pytest.mark.parametrize("value", ["../..", "a/../..", "/absolute", "..\\..", "../..\\code", "a\\..", "C:\\absolute", "C:relative", "\\\\server\\share", "\\rooted"])
 def test_project_root_rejects_escaping_forms(workspace, value):
     """多层上跳、绝对路径都必须在预览阶段被拒绝。"""
     rc, _ = create(workspace)
