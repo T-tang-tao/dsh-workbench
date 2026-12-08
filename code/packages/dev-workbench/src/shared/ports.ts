@@ -197,6 +197,8 @@ export interface WorkControlContext {
   workId: string
   /** Optional scenario provenance; advisory only, never an authorization grant. */
   scenarioId?: string
+  /** Project-linked source reference, not copied asset content. */
+  scenarioSource?: { projectId: string; assetType: string; assetId: string; revision?: string }
   title: string
   goal: string
   status: string

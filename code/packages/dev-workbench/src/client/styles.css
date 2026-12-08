@@ -2721,3 +2721,8 @@
 .twb-scenario-launch > details > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 10px 14px; }
 .twb-scenario-launch > details > summary > span { margin-left: auto; font-size: 12px; }
 .twb-scenario-launch textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+
+.twb-scenario-capabilities { display: grid; gap: 8px; padding: 10px; background: var(--twb-soft); border-radius: 6px; }
+.twb-scenario-capabilities h3 { margin: 4px 0; font-size: 13px; }
+.twb-scenario-capability-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.twb-scenario-capabilities dd { margin: 4px 0 8px; overflow-wrap: anywhere; }

@@ -16,6 +16,14 @@ describe('scenario Work control', () => {
       expect(prompt).toContain('不是权限')
     }
   })
+  it('retains a linked asset reference without restricting the next scenario', () => {
+    const source = { projectId: 'project-a', assetType: 'requirement', assetId: 'REQ-01', revision: '4' }
+    const prompt = buildWorkControlPrompt({ ...context, scenarioSource: source })
+    expect(prompt).toContain('requirement/REQ-01')
+    expect(prompt).toContain('来源版本：4')
+    expect(prompt).toContain('不受来源场景限制')
+    expect(buildWorkControlPrompt({ ...context, scenarioSource: { ...source, projectId: 'other' } })).not.toContain('REQ-01')
+  })
   it('preserves legacy Work behavior and ignores unknown scenario IDs', () => {
     expect(buildWorkControlPrompt({ ...context, scenarioId: 'unknown' })).toBe(buildWorkControlPrompt(context))
     expect(buildWorkControlPrompt(context)).not.toContain('研发场景：')

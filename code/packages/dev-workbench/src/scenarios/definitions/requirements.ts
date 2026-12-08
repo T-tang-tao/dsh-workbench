@@ -6,6 +6,7 @@ export const requirementsScenario = defineScenario({ id: 'requirements', version
     { id: 'feedback', label: '问题', description: '记录和处理项目问题。', group: 'requirements', order: 80, icon: 'MessageSquarePlus' },
     { id: 'docs', label: '产品文档', description: '浏览产品文档与项目资料。', group: 'documents', order: 60, icon: 'FileText' },
   ],
+  sourceAssets: ["requirement"],
   launch: {"title":"明确需求与验收标准","placeholder":"描述业务目标、现有问题或需要澄清的需求","expected":["需求草稿与来源","验收标准及影响范围","待确认事项与独立需求审核"],"boundary":"先阅读现有需求和产品文档，避免重复创建；草稿、评审及启用沿用原门禁。"},
   capabilities: {
     presets: ["requirement-engineer","requirement-reviewer"],

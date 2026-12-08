@@ -401,6 +401,7 @@ export class TestWorkbench extends TypertRemoteService {
     return {
       workId:work.workId,
       ...(work.origin.kind==='scenario'&&work.origin.entry?{scenarioId:work.origin.entry}:{}),
+      ...(work.origin.kind==='project_asset'&&work.origin.sourceRef&&projects.some(project=>project.id===work.origin.sourceRef!.projectId)?{scenarioSource:{...work.origin.sourceRef,revision:work.origin.sourceRevision}}:{}),
       title:work.title,
       goal:work.goal,
       status:work.status,

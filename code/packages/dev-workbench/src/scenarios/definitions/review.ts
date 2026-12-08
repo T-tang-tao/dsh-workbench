@@ -4,6 +4,7 @@ export const reviewScenario = defineScenario({ id: 'review', version: 1, label: 
   navigation: [
     { id: 'changes', label: '代码变更与评审', description: '审阅代码变更和交付计划。', group: 'development', order: 180, icon: 'GitCompareArrows' },
   ],
+  sourceAssets: [],
   launch: {"title":"审查代码与交付证据","placeholder":"描述要审核的提交、方案、风险或变更范围","expected":["版本绑定的变更审查","问题清单及证据","独立审核结论"],"boundary":"审核独立于开发执行者；保留既有 Reviewer、只读限制及 Eval。"},
   capabilities: {
     presets: ["code-reviewer","dev-workbench"],

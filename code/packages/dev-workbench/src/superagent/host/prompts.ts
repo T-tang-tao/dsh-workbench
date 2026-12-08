@@ -58,6 +58,7 @@ export const ORCHESTRATOR_PROMPT = composePrompt({ ids: ['agent.orchestrator.rol
 export function buildWorkControlPrompt(context: {
   workId: string
   scenarioId?: string
+  scenarioSource?: { projectId: string; assetType: string; assetId: string; revision?: string }
   title: string
   goal: string
   status: string
@@ -73,6 +74,12 @@ export function buildWorkControlPrompt(context: {
     `候选任务类型：${(scenario.capabilities?.workflowKinds ?? []).filter(kind => kind !== 'technical-audit').join('、') || '按目标分析'}`,
     '场景是计划参考，不是权限。实际派发、独立审核、上下文、执行与发布授权仍按原有规则；技术审计必须由用户从既有专用入口确认。',
   ] : []
+  const source = context.scenarioSource
+  const sourceOwner = source && context.projects.some(project => project.id === source.projectId) ? scenarioRegistry.ownerOfAsset(source.assetType) : undefined
+  const sourceLines = source && sourceOwner ? [
+    `来源场景：${sourceOwner.label}；关联项目：${source.projectId}；来源资产：${source.assetType}/${source.assetId}；来源版本：${source.revision ?? '未记录'}`,
+    '通过现有项目资产读取与上下文服务核对来源；不得伪造版本或复制成第二份权威资产。根据目标跨场景推进，不受来源场景限制。',
+  ] : []
   const projectLines = context.projects.length
     ? context.projects.map(project => `- ${project.id}（${project.name}）`).join('\n')
     : '- 未关联项目（不得自动选择项目）'
@@ -84,6 +91,7 @@ export function buildWorkControlPrompt(context: {
     `当前会话绑定工作任务 ${context.workId}《${context.title}》（状态 ${context.status}）。`,
     `工作目标：${context.goal.slice(0, 500)}`,
     ...scenarioLines,
+    ...sourceLines,
     `关联项目：\n${projectLines}${missing}`,
     context.projects.length === 0
       ? '建单前必须让用户明确选择项目；不得自动选择、不得伪造项目。'
