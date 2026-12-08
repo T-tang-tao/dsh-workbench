@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { AgentPreset } from '../shared/agent-preset.js'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
@@ -12,7 +13,7 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 }
 
 /** Handoff roles: the testing, requirement-analysis and read-only project-initialization presets. */
-export type AgentPreset = 'dev-workbench' | 'requirement-engineer' | 'project-init' | 'development-engineer'
+export type { AgentPreset } from '../shared/agent-preset.js'
 /** Requirement writing modes; P0 only lets Agents prepare material and save Draft snapshots. */
 export type RequirementMode = 'create' | 'refine' | 'review'
 

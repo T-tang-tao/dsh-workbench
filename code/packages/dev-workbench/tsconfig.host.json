@@ -23,7 +23,8 @@
     "src/ui-design/**/*.ts",
     "src/scenarios/registry.ts",
     "src/scenarios/builtins.ts",
-    "src/scenarios/definitions/**/*.ts"
+    "src/scenarios/definitions/**/*.ts",
+    "src/scenarios/entry-card.ts"
   ],
   "references": [
     {
