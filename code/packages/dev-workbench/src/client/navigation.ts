@@ -1,10 +1,11 @@
 import { AlertTriangle, Bot, Boxes, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, FolderKanban, FolderOpen, GitBranch, GitCompareArrows, LayoutDashboard, LayoutGrid, ListChecks, ListTodo, MessageSquarePlus, Route, ScanSearch, Settings2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { scenarioNavigation, type ScenarioSectionId } from '../scenarios/builtins.js'
 
 /** 三个业务一级入口；Work 与 Project 合成「工作空间」的两个作用域，SuperAgent 主控由宿主侧栏独立注册。 */
 export type DomainId = 'workspace' | 'agents' | 'settings'
 export type SectionGroupId = 'mine' | 'overview' | 'version' | 'requirements' | 'documents' | 'development' | 'testing' | 'git'
-export type SectionId = 'home' | 'cockpit' | 'work-center' | 'git-env' | 'projects' | 'project-works' | 'overview' | 'assets' | 'docs' | 'requirements' | 'feedback' | 'files' | 'analysis' | 'cases' | 'automation' | 'environments' | 'execution' | 'defects' | 'proposals' | 'tasks' | 'ui-design-assets' | 'changes' | 'releases' | 'capabilities' | 'agent-center' | 'policy' | 'records' | 'config'
+export type SectionId = 'home' | 'cockpit' | 'work-center' | 'git-env' | 'projects' | 'project-works' | 'overview' | 'assets' | 'files' | 'capabilities' | 'agent-center' | 'policy' | 'records' | 'config' | ScenarioSectionId
 
 export interface SectionDefinition { id: SectionId; label: string; description: string; hidden?: boolean; group?: SectionGroupId }
 export interface SectionGroupDefinition { id: SectionGroupId; label: string }
@@ -29,27 +30,14 @@ const mineSections: readonly SectionDefinition[] = [
   { id: 'home', label: '工作入口', description: '发起和跟踪工作，并进入项目工作入口。', group: 'mine' },
 ]
 
-const projectSections: readonly SectionDefinition[] = [
-  { id: 'projects', label: '项目总览', description: '跨项目查看项目状态与待处理事项。', group: 'overview' },
-  { id: 'overview', label: '产品生命线', description: '查看项目阶段、资产关系和下一步。', hidden: true, group: 'overview' },
-  { id: 'project-works', label: '关联工作', description: '查看当前项目关联的工作任务。', hidden: true, group: 'overview' },
-  { id: 'assets', label: '共同资产', description: '查看项目资产关系和缺口。', hidden: true, group: 'overview' },
-  { id: 'requirements', label: '需求', description: '管理需求与验收标准。', group: 'requirements' },
-  { id: 'docs', label: '产品文档', description: '浏览产品文档与项目资料。', group: 'documents' },
-  { id: 'files', label: '项目资料', description: '管理项目资料。', group: 'documents' },
-  { id: 'feedback', label: '问题', description: '记录和处理项目问题。', group: 'requirements' },
-  { id: 'proposals', label: '方案', description: '审阅技术方案。', group: 'development' },
-  { id: 'tasks', label: '开发任务', description: '查看开发任务投影。', group: 'development' },
-  { id: 'ui-design-assets', label: '设计资产', description: '查看项目已批准的 UI 设计基线。', group: 'development' },
-  { id: 'cases', label: '测试用例', description: '管理功能和自动化用例。', group: 'testing' },
-  { id: 'automation', label: '接口与场景', description: '管理接口测试和业务场景。', group: 'testing' },
-  { id: 'environments', label: '环境管理', description: '维护环境账号、测试参数与服务监控。', group: 'testing' },
-  { id: 'execution', label: '测试执行', description: '运行测试并查看报告。', group: 'testing' },
-  { id: 'analysis', label: '测试分析', description: '检查测试环境、覆盖与质量。', group: 'testing' },
-  { id: 'defects', label: '缺陷', description: '跟踪缺陷和回归范围。', group: 'testing' },
-  { id: 'changes', label: '代码变更与评审', description: '审阅代码变更和交付计划。', group: 'development' },
-  { id: 'releases', label: '版本计划', description: '按版本查看需求集合、分支归属与合并进度。', group: 'version' },
+const sharedProjectSections: readonly (SectionDefinition & { order: number })[] = [
+  { id: 'projects', label: '项目总览', description: '跨项目查看项目状态与待处理事项。', group: 'overview', order: 10 },
+  { id: 'overview', label: '产品生命线', description: '查看项目阶段、资产关系和下一步。', hidden: true, group: 'overview', order: 20 },
+  { id: 'project-works', label: '关联工作', description: '查看当前项目关联的工作任务。', hidden: true, group: 'overview', order: 30 },
+  { id: 'assets', label: '共同资产', description: '查看项目资产关系和缺口。', hidden: true, group: 'overview', order: 40 },
+  { id: 'files', label: '项目资料', description: '管理项目资料。', group: 'documents', order: 70 },
 ]
+const projectSections: readonly SectionDefinition[] = [...sharedProjectSections, ...scenarioNavigation.map(page => ({ id: page.id as ScenarioSectionId, label: page.label, description: page.description, group: page.group as SectionGroupId, order: page.order }))].sort((a, b) => a.order - b.order).map(({ order: _order, ...section }) => section)
 
 /** Git 管理是工作区级工具页，独立成一级分区，不占「我的工作」的三页。 */
 const gitSections: readonly SectionDefinition[] = [
@@ -87,7 +75,8 @@ const domainList: readonly DomainDefinition[] = [
 ]
 export const domains: readonly DomainDefinition[] = domainList
 export const sidebarDomains: readonly DomainDefinition[] = domains.filter(domain => domain.sidebar)
-export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, cockpit: AlertTriangle, 'work-center': ListTodo, 'git-env': GitBranch, projects: FolderKanban, 'project-works': ListTodo, overview: Route, assets: Boxes, docs: FileText, requirements: ClipboardList, feedback: MessageSquarePlus, files: FolderOpen, analysis: ScanSearch, cases: FileCheck2, automation: ListChecks, environments: Boxes, execution: CircleGauge, defects: Bug, proposals: ClipboardList, tasks: ListChecks, changes: GitCompareArrows, releases: GitBranch, capabilities: Bot, 'agent-center': LayoutGrid, policy: Settings2, records: Bot, config: Settings2 }
+const scenarioIcons: Readonly<Record<string, LucideIcon>> = { ClipboardList, MessageSquarePlus, FileText, LayoutGrid, ListChecks, FileCheck2, Boxes, CircleGauge, ScanSearch, Bug, GitCompareArrows, GitBranch }
+export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, cockpit: AlertTriangle, 'work-center': ListTodo, 'git-env': GitBranch, projects: FolderKanban, 'project-works': ListTodo, overview: Route, assets: Boxes, files: FolderOpen, capabilities: Bot, 'agent-center': LayoutGrid, policy: Settings2, records: Bot, config: Settings2, ...Object.fromEntries(scenarioNavigation.map(page => [page.id, scenarioIcons[page.icon]])) }
 
 /** 旧域名继续可解析；新代码只应使用三个当前域。Work 与 Project 的旧域都落到「工作空间」。 */
 const domainAliases: Record<string, DomainId> = {
@@ -126,7 +115,7 @@ export function sectionDefinition(section: string): SectionDefinition {
   return domains[0].sections[0]
 }
 export function needsEnvironment(section: string): boolean {
-  return ['analysis', 'cases', 'automation', 'execution', 'defects'].includes(resolveSectionId(section))
+  return scenarioNavigation.some(page => page.id === resolveSectionId(section) && page.needsEnvironment === true)
 }
 /** 工作区级页面：不绑定项目，也不应被项目上下文卡住；`policy` 是项目级但自带未选项目空态。 */
 export function isWorkspaceWide(section: string): boolean {
