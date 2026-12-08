@@ -50,3 +50,7 @@ DSH Workbench 保持单一 dsh-dev-workbench 插件，DeepSeek Harness 提供原
 单元测试：唯一 ID、依赖错误、入口/页面归属、共享能力、禁用/恢复、旧 alias、默认配置、合法空配置、未知配置。集成测试：原权限负向用例、场景切换时任务持续、资产引用和旧路由、打包资源、跨场景流程。真实测试：需求→设计→开发→测试→审核→交付，以及独立场景与组合场景。执行 pnpm verify、verify:full、包检查；未运行项不计通过。回滚通过版本分支 revert，保留旧资产和配置读取兼容，不删除用户数据。
 
 本文为设计契约，尚未证明运行实现。参见 [静态审计](scenario-packages-audit.md)、[既有引擎边界](workbench-engine-boundary.md)及对应模块规格。
+
+## 场景工作入口与主控接线
+
+六个场景声明工作目标提示、期望产物及执行约束。聚焦场景使用自身标题、页面页签及工作入口；创建走现有 WorkCreateRequest，origin.kind=scenario、entry=稳定场景 ID、sourceType=project、sourceId=当前项目。Host 按现有 Project 关联授权检查；创建后打开同一 Work，不直接建 Ticket 或执行 Agent。重试沿用 WorkCreateIntent。主控端口从 Work origin 取得场景 ID，提示词由已登记场景定义解析，而不是把客户端声明当成授权。未知场景按旧 Work 行为降级。场景角色与任务类型仅为计划参考；technical-audit 仍须用户通过原入口确认，不允许主控自行发起。UI 设计基线通过原 Work ID 回到同一任务。上述改动尚未运行完整构建及真实 DSH 测试。

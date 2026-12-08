@@ -400,6 +400,7 @@ export class TestWorkbench extends TypertRemoteService {
     const primaryProject=primaryLink?projects.find(project=>project.id===primaryLink.projectId):undefined
     return {
       workId:work.workId,
+      ...(work.origin.kind==='scenario'&&work.origin.entry?{scenarioId:work.origin.entry}:{}),
       title:work.title,
       goal:work.goal,
       status:work.status,

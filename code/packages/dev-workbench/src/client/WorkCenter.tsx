@@ -4,6 +4,7 @@ import type { Work, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/a
 import { workArchiveBlockers, workDeletable, workDeleteBlockers } from '../shared/work-lifecycle.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { WorkCreateIntent } from './work-create-intent.js'
+import { scenarioRegistry } from '../scenarios/builtins.js'
 import type { AgentServices } from './agent.js'
 import { WorkPlanSection } from './WorkPlanSection.js'
 import { WorkRunSection } from './WorkRunSection.js'
@@ -76,6 +77,7 @@ const transitionActionLabels: Partial<Record<WorkStatus, string>> = {
 }
 const originLabels: Record<string, string> = {
   'work-home': '工作入口',
+  scenario: '研发场景',
   manual: '手动创建',
   requirement: '需求',
   defect: '缺陷',
@@ -103,6 +105,7 @@ function projectText(work: Work, projects: readonly ProjectLabel[]): string {
   return `关联项目：${names.join('、')}`
 }
 function originText(work: Work): string {
+  if (work.origin.kind === 'scenario' && work.origin.entry) return `研发场景 · ${scenarioRegistry.get(work.origin.entry)?.label ?? work.origin.entry}`
   const kind = originLabels[work.origin.kind] || work.origin.kind
   return work.origin.entry && work.origin.entry !== 'home' ? `${kind} · ${work.origin.entry}` : kind
 }

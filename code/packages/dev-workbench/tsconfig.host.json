@@ -20,7 +20,10 @@
     "src/work/**/*.ts",
     "src/superagent/host/**/*.ts",
     "src/superagent/shared/**/*.ts",
-    "src/ui-design/**/*.ts"
+    "src/ui-design/**/*.ts",
+    "src/scenarios/registry.ts",
+    "src/scenarios/builtins.ts",
+    "src/scenarios/definitions/**/*.ts"
   ],
   "references": [
     {

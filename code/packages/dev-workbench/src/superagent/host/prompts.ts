@@ -10,6 +10,7 @@
  * 不另抄一份中文清单（`tests/promptContract.test.ts` 会检查）。
  */
 import type { StageName } from '../shared/api.ts'
+import { scenarioRegistry } from '../../scenarios/builtins.ts'
 import { stageLabel } from './context.ts'
 import { CHECK_CONTRACTS, CHECK_NAMES, type CheckContract, type CheckName } from './eval.ts'
 import { composePrompt, PromptPackError, type ComposePromptInput, type PromptTrace } from './promptPack.ts'
@@ -56,12 +57,22 @@ export const ORCHESTRATOR_PROMPT = composePrompt({ ids: ['agent.orchestrator.rol
  */
 export function buildWorkControlPrompt(context: {
   workId: string
+  scenarioId?: string
   title: string
   goal: string
   status: string
   projects: readonly { id: string; name: string }[]
   missingProjectIds: readonly string[]
 }): string {
+  const scenario = context.scenarioId ? scenarioRegistry.get(context.scenarioId) : undefined
+  const scenarioLines = scenario?.launch ? [
+    `研发场景：${scenario.label}（${scenario.id}，v${scenario.version}）`,
+    `期望产物：${scenario.launch.expected.join('；')}`,
+    `场景约束：${scenario.launch.boundary}`,
+    `候选专业角色：${(scenario.agents ?? []).join('、')}`,
+    `候选任务类型：${(scenario.capabilities?.workflowKinds ?? []).filter(kind => kind !== 'technical-audit').join('、') || '按目标分析'}`,
+    '场景是计划参考，不是权限。实际派发、独立审核、上下文、执行与发布授权仍按原有规则；技术审计必须由用户从既有专用入口确认。',
+  ] : []
   const projectLines = context.projects.length
     ? context.projects.map(project => `- ${project.id}（${project.name}）`).join('\n')
     : '- 未关联项目（不得自动选择项目）'
@@ -72,6 +83,7 @@ export function buildWorkControlPrompt(context: {
     '## 工作任务主控绑定',
     `当前会话绑定工作任务 ${context.workId}《${context.title}》（状态 ${context.status}）。`,
     `工作目标：${context.goal.slice(0, 500)}`,
+    ...scenarioLines,
     `关联项目：\n${projectLines}${missing}`,
     context.projects.length === 0
       ? '建单前必须让用户明确选择项目；不得自动选择、不得伪造项目。'

@@ -195,6 +195,8 @@ export interface WorkControlProject {
  */
 export interface WorkControlContext {
   workId: string
+  /** Optional scenario provenance; advisory only, never an authorization grant. */
+  scenarioId?: string
   title: string
   goal: string
   status: string
