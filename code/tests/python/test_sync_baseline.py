@@ -16,7 +16,7 @@ def git(root: Path, *arguments: str) -> str:
 def setup(tmp_path: Path) -> tuple[SimpleNamespace, Path, Path]:
     remote = tmp_path / "remote.git"
     remote.mkdir()
-    git(remote, "init", "--bare")
+    git(remote, "init", "--bare", "-b", "master")
     seed = tmp_path / "seed"
     seed.mkdir()
     git(seed, "init", "-b", "master")
