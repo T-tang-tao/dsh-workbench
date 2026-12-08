@@ -1,6 +1,7 @@
 import { AlertTriangle, Bot, Boxes, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, FolderKanban, FolderOpen, GitBranch, GitCompareArrows, LayoutDashboard, LayoutGrid, ListChecks, ListTodo, MessageSquarePlus, Route, ScanSearch, Settings2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { scenarioNavigation, type ScenarioSectionId } from '../scenarios/builtins.js'
+import { validateScenarioNavigation } from '../scenarios/client/assembly.js'
 
 /** 三个业务一级入口；Work 与 Project 合成「工作空间」的两个作用域，SuperAgent 主控由宿主侧栏独立注册。 */
 export type DomainId = 'workspace' | 'agents' | 'settings'
@@ -76,6 +77,7 @@ const domainList: readonly DomainDefinition[] = [
 export const domains: readonly DomainDefinition[] = domainList
 export const sidebarDomains: readonly DomainDefinition[] = domains.filter(domain => domain.sidebar)
 const scenarioIcons: Readonly<Record<string, LucideIcon>> = { ClipboardList, MessageSquarePlus, FileText, LayoutGrid, ListChecks, FileCheck2, Boxes, CircleGauge, ScanSearch, Bug, GitCompareArrows, GitBranch }
+validateScenarioNavigation(scenarioNavigation, [...sharedProjectSections, ...mineSections, ...gitSections, ...domainList.filter(domain => domain.id !== 'workspace').flatMap(domain => domain.sections)].map(section => section.id), workspaceGroups.map(group => group.id), Object.keys(scenarioIcons))
 export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, cockpit: AlertTriangle, 'work-center': ListTodo, 'git-env': GitBranch, projects: FolderKanban, 'project-works': ListTodo, overview: Route, assets: Boxes, files: FolderOpen, capabilities: Bot, 'agent-center': LayoutGrid, policy: Settings2, records: Bot, config: Settings2, ...Object.fromEntries(scenarioNavigation.map(page => [page.id, scenarioIcons[page.icon]])) }
 
 /** 旧域名继续可解析；新代码只应使用三个当前域。Work 与 Project 的旧域都落到「工作空间」。 */

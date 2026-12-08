@@ -195,7 +195,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const selectPrimary = (id: string): void => {
     if (grouped) {
       // 分区页签落到该分区第一个可见页；重复点击当前分区回到分区首页。
-      if (id === activePrimary) { pageScroll.current?.scrollTo({ top: 0 }); return }
+      if (id === activePrimary && !blockedScenario) { pageScroll.current?.scrollTo({ top: 0 }); return }
       const first = visibleSections.find(item => item.group === id && !item.hidden)?.id
       if (first) store.setSection(first)
       return
@@ -210,7 +210,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     const target = offset ? primaryTabs[((Math.max(index, 0) + offset) + primaryTabs.length) % primaryTabs.length] : event.key === 'Home' ? primaryTabs[0] : event.key === 'End' ? primaryTabs[primaryTabs.length - 1] : undefined
     if (!target) return
     event.preventDefault()
-    if (target.id !== activePrimary) selectPrimary(target.id)
+    if (target.id !== activePrimary || blockedScenario) selectPrimary(target.id)
     focusPrimaryTab(target.id)
   }
   const contextVisible = showProject || needsEnvironment(activeSection)
