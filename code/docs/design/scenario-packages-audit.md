@@ -171,3 +171,57 @@ prompt-packs/skill-catalog.json（schemaVersion 1）列出 15 个 Skill：
 ## Remote 全量静态归属核验
 
 见 [场景 Remote 归属及静态边界清单](scenario-remote-inventory.md)。在 `768c4f62eacb9c0549381a212f0fe787168d0be7` 上核验所有 174 个 Workbench Remote 的主要业务归属、工具描述/排除互斥及 invocation guard，未发现遗漏。验证链加入独立静态检查命令；此证据不能替代方法语义、生成 codec、业务链路或运行时权限回归。
+
+## SuperAgent 公共编排边界补充
+
+基于验收候选 2525b8d 静态扫描。43 个 Remote 均为共享服务：40 个通过 run（ready → assertHumanRemote → service），3 个显式检查；11 个工具注册名包括 AUDIT_READ 常量。场景不拥有或重新注册这些服务。以下 service 方法由原 Policy/Context/Ticket/Eval 等服务继续约束；静态守卫检查不等于完整权限语义证明。
+
+| Remote | service 方法 | 守卫 |
+| --- | --- | --- |
+| workspace | workspace | 共享 run |
+| team | team | 共享 run |
+| board | board | 共享 run |
+| projectAutonomy | projectAutonomy | 显式 assertHumanRemote |
+| projectPolicy | projectPolicy | 显式 assertHumanRemote |
+| setProjectPolicy | setProjectPolicy | 共享 run |
+| setProjectAutonomy | setProjectAutonomy | 共享 run |
+| setTicketAutonomy | setTicketAutonomy | 共享 run |
+| workflow | workflow | 共享 run |
+| workbenchContext | workbenchContext | 共享 run |
+| assetDetail | assetDetail | 共享 run |
+| attachContext | attachContext | 共享 run |
+| refreshContext | refreshContext | 共享 run |
+| tickets | tickets | 共享 run |
+| ticket | ticket | 共享 run |
+| agents | agents | 共享 run |
+| getCapabilityCatalog | getCapabilityCatalog | 共享 run |
+| orchestratorId | orchestratorId | 共享 run |
+| ensureOrchestrator | ensureOrchestrator | 共享 run |
+| workControlContext | workControlContext | 共享 run |
+| bindWorkControl | ensureWorkControl | 共享 run |
+| createTicket | createTicket | 共享 run |
+| planTicket | planTicket | 共享 run |
+| startTicket | startTicket | 共享 run |
+| continueTicket | continueTicket | 共享 run |
+| retryTicket | retryTicket | 共享 run |
+| startReview | startReview | 共享 run |
+| pauseTicket | pauseTicket | 共享 run |
+| resumeTicket | resumeTicket | 共享 run |
+| cancelTicket | cancelTicket | 共享 run |
+| failTicket | failTicket | 共享 run |
+| decideTicket | decideTicket | 共享 run |
+| approvals | approvals | 共享 run |
+| decideApproval | decideApproval | 共享 run |
+| mandates | mandates | 共享 run |
+| grantMandate | grantMandate | 共享 run |
+| revokeMandate | revokeMandate | 共享 run |
+| promptVersions | promptVersions | 显式 assertHumanRemote |
+| savePrompts | savePrompts | 共享 run |
+| artifact | artifact | 共享 run |
+| runCenter | runCenter | 共享 run |
+| migrationCheck | migrationCheck | 共享 run |
+| events | events | 共享 run |
+
+工具（均为共享，原 host/tools.ts 注册）：`dsh_superagent_draft`、`dsh_superagent_submit`、`dsh_superagent_read`、`dsh_superagent_agents`、`dsh_superagent_audit_read`、`dsh_superagent_report`、`dsh_superagent_review`、`dsh_superagent_deliverable`、`dsh_superagent_git`、`dsh_superagent_decide`、`dsh_superagent_ticket`。Policy 的工具访问、审核只读和技术审计 allowlist 仍为独立权威。新增静态门禁检测清单漂移及 Remote 守卫遗漏；不得把该脚本作为 ACL。
+
+导航组合根增加公共 ID、分组及图标校验，并通过合成的未来场景编写扩展契约测试。真实用户 Profile、逐端点业务语义与独立审核仍待验收。

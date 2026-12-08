@@ -43,3 +43,31 @@ if (result.errors.length) {
 } else {
   console.log('Scenario Remote inventory:', JSON.stringify(result.counts))
 }
+
+// SuperAgent is a shared orchestration service; no scenario owns its permissions.
+const superRead = name => readFileSync(new URL('../packages/dev-workbench/src/superagent/host/' + name, import.meta.url), 'utf8')
+const sharedRemotes = ["workspace","team","board","projectAutonomy","projectPolicy","setProjectPolicy","setProjectAutonomy","setTicketAutonomy","workflow","workbenchContext","assetDetail","attachContext","refreshContext","tickets","ticket","agents","getCapabilityCatalog","orchestratorId","ensureOrchestrator","workControlContext","bindWorkControl","createTicket","planTicket","startTicket","continueTicket","retryTicket","startReview","pauseTicket","resumeTicket","cancelTicket","failTicket","decideTicket","approvals","decideApproval","mandates","grantMandate","revokeMandate","promptVersions","savePrompts","artifact","runCenter","migrationCheck","events"]
+const sharedTools = ["dsh_superagent_draft","dsh_superagent_submit","dsh_superagent_read","dsh_superagent_agents","dsh_superagent_audit_read","dsh_superagent_report","dsh_superagent_review","dsh_superagent_deliverable","dsh_superagent_git","dsh_superagent_decide","dsh_superagent_ticket"]
+const superHost = superRead('index.ts')
+const superTools = superRead('tools.ts')
+const auditRead = superRead('technical-audit.ts').match(/export const AUDIT_READ = '([^']+)'/)?.[1]
+const superRemotes = [...superHost.matchAll(/@Remote\('([^']+)'\)/g)]
+const actualTools = [...superTools.matchAll(/^\s*name: ('dsh_superagent_[^']+'|AUDIT_READ),/gm)].map(m => m[1] === 'AUDIT_READ' ? auditRead : m[1].slice(1, -1))
+const superErrors = []
+function compareInventory(expected, actual, label) {
+  if (new Set(actual).size !== actual.length || expected.length !== actual.length || expected.some(item => !actual.includes(item))) superErrors.push('Changed or duplicate SuperAgent ' + label + ' inventory')
+}
+compareInventory(sharedRemotes, superRemotes.map(m => m[1]), 'Remote')
+compareInventory(sharedTools, actualTools, 'tool')
+const runBody = superHost.slice(superHost.indexOf('private async run<T>'), superRemotes[0]?.index)
+if (!runBody.includes('this.assertHumanRemote(operation)') || !runBody.includes('await this.ready()')) superErrors.push('SuperAgent common Remote guard missing')
+for (let i = 0; i < superRemotes.length; i++) {
+  const m = superRemotes[i], body = superHost.slice(m.index, superRemotes[i + 1]?.index ?? superHost.length)
+  if (!body.includes('return this.run(') && !body.includes("this.assertHumanRemote('" + m[1] + "')")) superErrors.push('Missing SuperAgent Remote guard: ' + m[1])
+}
+if (superErrors.length) {
+  for (const error of superErrors) console.error(error)
+  process.exitCode = 1
+} else {
+  console.log('Shared SuperAgent inventory:', JSON.stringify({ remotes: superRemotes.length, tools: actualTools.length }))
+}
