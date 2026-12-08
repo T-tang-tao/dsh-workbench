@@ -197,3 +197,68 @@ issues: 170
 - Python 正式测试归档由已有测试引擎维护；场景不改变执行或验收门禁。
 
 尚待完成：逐端点语义、二级页面调用链、运行时权限与真实 DSH Profile 验证，不能凭本表关闭全量验收。
+
+## SuperAgent 公共编排 Remote 与工具
+
+源码快照 `2525b8d1cff053fa13bce7821eaf53baf150b5c7`。所有 43 个 SuperAgent Remote 归 shared，不是场景独占权限。40 个走 run 包装（ready、assertHumanRemote、调用 action），3 个显式调用 assertHumanRemote；10 个 Agent 工具从另一注册入口暴露。下面仅记录静态直接调用关系，不能证明下游策略或调用者身份覆盖完整。
+
+| 公共职责 | Remote | 直接 Service 调用 | 人工 Remote 门禁 |
+| --- | --- | --- | --- |
+| 工作区与团队 | `workspace` | `workspace` | shared run |
+| 工作区与团队 | `team` | `team` | shared run |
+| 工作区与团队 | `board` | `board` | shared run |
+| 策略与人工授权 | `projectAutonomy` | `projectAutonomy` | direct |
+| 策略与人工授权 | `projectPolicy` | `projectPolicy` | direct |
+| 策略与人工授权 | `setProjectPolicy` | `setProjectPolicy` | shared run |
+| 策略与人工授权 | `setProjectAutonomy` | `setProjectAutonomy` | shared run |
+| 策略与人工授权 | `setTicketAutonomy` | `setTicketAutonomy` | shared run |
+| Ticket 与执行 | `workflow` | `workflow` | shared run |
+| 上下文与资产 | `workbenchContext` | `workbenchContext` | shared run |
+| 上下文与资产 | `assetDetail` | `assetDetail` | shared run |
+| 上下文与资产 | `attachContext` | `attachContext` | shared run |
+| 上下文与资产 | `refreshContext` | `refreshContext` | shared run |
+| Ticket 与执行 | `tickets` | `tickets` | shared run |
+| Ticket 与执行 | `ticket` | `ticket` | shared run |
+| 工作区与团队 | `agents` | `agents` | shared run |
+| 工作区与团队 | `getCapabilityCatalog` | `getCapabilityCatalog` | shared run |
+| Work 与主控 | `orchestratorId` | `orchestratorId` | shared run |
+| Work 与主控 | `ensureOrchestrator` | `ensureOrchestrator` | shared run |
+| Work 与主控 | `workControlContext` | `workControlContext` | shared run |
+| Work 与主控 | `bindWorkControl` | `ensureWorkControl` | shared run |
+| Ticket 与执行 | `createTicket` | `createTicket` | shared run |
+| Ticket 与执行 | `planTicket` | `planTicket` | shared run |
+| Ticket 与执行 | `startTicket` | `startTicket` | shared run |
+| Ticket 与执行 | `continueTicket` | `continueTicket` | shared run |
+| Ticket 与执行 | `retryTicket` | `retryTicket` | shared run |
+| Ticket 与执行 | `startReview` | `startReview` | shared run |
+| Ticket 与执行 | `pauseTicket` | `pauseTicket` | shared run |
+| Ticket 与执行 | `resumeTicket` | `resumeTicket` | shared run |
+| Ticket 与执行 | `cancelTicket` | `cancelTicket` | shared run |
+| Ticket 与执行 | `failTicket` | `failTicket` | shared run |
+| Ticket 与执行 | `decideTicket` | `decideTicket` | shared run |
+| 策略与人工授权 | `approvals` | `approvals` | shared run |
+| 策略与人工授权 | `decideApproval` | `decideApproval` | shared run |
+| 策略与人工授权 | `mandates` | `mandates` | shared run |
+| 策略与人工授权 | `grantMandate` | `grantMandate` | shared run |
+| 策略与人工授权 | `revokeMandate` | `revokeMandate` | shared run |
+| Prompt 与迁移 | `promptVersions` | `promptVersions` | direct |
+| Prompt 与迁移 | `savePrompts` | `savePrompts` | shared run |
+| 上下文与资产 | `artifact` | `artifact` | shared run |
+| Ticket 与执行 | `runCenter` | `runCenter` | shared run |
+| Prompt 与迁移 | `migrationCheck` | `migrationCheck` | shared run |
+| Ticket 与执行 | `events` | `events` | shared run |
+
+| Agent 工具 | 可见直接 Service 调用 | 显式 withCallerSession 引用 |
+| --- | --- | --- |
+| `dsh_superagent_draft` | 无（草稿 / workflow route） | 无（不能据此判断下游授权） |
+| `dsh_superagent_submit` | `createTicket` | 有 |
+| `dsh_superagent_read` | `ticket`、`tickets` | 无（不能据此判断下游授权） |
+| `dsh_superagent_agents` | `agents`、`readTechnicalAuditFile` | 有 |
+| `dsh_superagent_report` | `report` | 有 |
+| `dsh_superagent_review` | `submitReview` | 有 |
+| `dsh_superagent_deliverable` | `addDeliverable` | 无（不能据此判断下游授权） |
+| `dsh_superagent_git` | `git` | 有 |
+| `dsh_superagent_decide` | `advise` | 无（不能据此判断下游授权） |
+| `dsh_superagent_ticket` | `controlTicket` | 有 |
+
+现有 hostRemoteDenial、Policy、Mandate、Dispatcher、Eval、Review 及 WorkControl 仍为独立权威。check-scenario-boundaries.mjs 新增对该静态清单、重复/未知接口、直接或共享门禁、可见 Service 委托和工具集合的校验。新接口需重新归类；不通过静态检查不能进入验证链。尚未逐个核查下游服务业务语义与所有二级 UI 实际执行，#170 仍待完整审计，#182 仍待设备验收。

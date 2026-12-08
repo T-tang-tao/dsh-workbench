@@ -43,3 +43,92 @@ if (result.errors.length) {
 } else {
   console.log('Scenario Remote inventory:', JSON.stringify(result.counts))
 }
+
+// SuperAgent is a shared orchestration service, not a second scenario ACL.
+const sharedRemoteInventory = {
+  "workspace": "工作区与团队",
+  "team": "工作区与团队",
+  "board": "工作区与团队",
+  "agents": "工作区与团队",
+  "getCapabilityCatalog": "工作区与团队",
+  "projectAutonomy": "策略与人工授权",
+  "projectPolicy": "策略与人工授权",
+  "setProjectPolicy": "策略与人工授权",
+  "setProjectAutonomy": "策略与人工授权",
+  "setTicketAutonomy": "策略与人工授权",
+  "approvals": "策略与人工授权",
+  "decideApproval": "策略与人工授权",
+  "mandates": "策略与人工授权",
+  "grantMandate": "策略与人工授权",
+  "revokeMandate": "策略与人工授权",
+  "workbenchContext": "上下文与资产",
+  "assetDetail": "上下文与资产",
+  "attachContext": "上下文与资产",
+  "refreshContext": "上下文与资产",
+  "artifact": "上下文与资产",
+  "orchestratorId": "Work 与主控",
+  "ensureOrchestrator": "Work 与主控",
+  "workControlContext": "Work 与主控",
+  "bindWorkControl": "Work 与主控",
+  "workflow": "Ticket 与执行",
+  "tickets": "Ticket 与执行",
+  "ticket": "Ticket 与执行",
+  "createTicket": "Ticket 与执行",
+  "planTicket": "Ticket 与执行",
+  "startTicket": "Ticket 与执行",
+  "continueTicket": "Ticket 与执行",
+  "retryTicket": "Ticket 与执行",
+  "startReview": "Ticket 与执行",
+  "pauseTicket": "Ticket 与执行",
+  "resumeTicket": "Ticket 与执行",
+  "cancelTicket": "Ticket 与执行",
+  "failTicket": "Ticket 与执行",
+  "decideTicket": "Ticket 与执行",
+  "runCenter": "Ticket 与执行",
+  "events": "Ticket 与执行",
+  "promptVersions": "Prompt 与迁移",
+  "savePrompts": "Prompt 与迁移",
+  "migrationCheck": "Prompt 与迁移"
+}
+const sharedToolInventory = [
+  "dsh_superagent_draft",
+  "dsh_superagent_submit",
+  "dsh_superagent_read",
+  "dsh_superagent_agents",
+  "dsh_superagent_report",
+  "dsh_superagent_review",
+  "dsh_superagent_deliverable",
+  "dsh_superagent_git",
+  "dsh_superagent_decide",
+  "dsh_superagent_ticket"
+]
+
+function inspectShared(host,tools,known,expectedTools){
+ const errors=[],rows=[],found=new Set();
+ const remotes=[...host.matchAll(/@Remote\('([^']+)'\)/g)];
+ const sharedRun=host.match(/private async run<T>[\s\S]*?(?=@Remote\()/)?.[0]??'';
+ const runGuard=sharedRun.includes('this.assertHumanRemote(operation)')&&sharedRun.indexOf('this.assertHumanRemote(operation)')<sharedRun.indexOf('return await action()')&&sharedRun.indexOf('await this.ready()')<sharedRun.indexOf('this.assertHumanRemote(operation)');
+ if(!runGuard)errors.push('SuperAgent Remote shared wrapper lacks readiness/human guard before action');
+ for(let i=0;i<remotes.length;i++){
+   const match=remotes[i],name=match[1],body=host.slice(match.index,remotes[i+1]?.index??host.length);
+   if(found.has(name)||!Object.hasOwn(known,name))errors.push(`Unknown or duplicate SuperAgent Remote: ${name}`);
+   found.add(name);
+   const direct=new RegExp("this\\.assertHumanRemote\\('"+name+"'\\)").test(body);
+   const wrapped=/return this\.run\(\s*async\s*\(\)\s*=>/.test(body);
+   if(direct===wrapped)errors.push(`Expected one SuperAgent human Remote guard: ${name}`);
+   const service=[...new Set([...body.matchAll(/this\.service!\.(\w+)\(/g)].map(m=>m[1]))];
+   if(!service.length)errors.push(`Missing visible SuperAgent service delegation: ${name}`);
+   rows.push({name,group:known[name],guard:direct?'direct':'shared run',service});
+ }
+ for(const name of Object.keys(known))if(!found.has(name))errors.push(`Stale SuperAgent Remote inventory: ${name}`);
+ const names=[...tools.matchAll(/name: '(dsh_superagent_[a-z_]+)'/g)].map(m=>m[1]);
+ if(names.length!==new Set(names).size||names.length!==expectedTools.length||names.some(name=>!expectedTools.includes(name))||expectedTools.some(name=>!names.includes(name)))errors.push('SuperAgent tool inventory mismatch');
+ return {errors,rows,counts:{remotes:remotes.length,direct:rows.filter(r=>r.guard==='direct').length,wrapped:rows.filter(r=>r.guard==='shared run').length,tools:names.length}};
+}
+
+const readShared = name => readFileSync(new URL('../packages/dev-workbench/src/superagent/host/' + name, import.meta.url), 'utf8')
+const shared = inspectShared(readShared('index.ts'), readShared('tools.ts'), sharedRemoteInventory, sharedToolInventory)
+if (shared.errors.length) {
+  shared.errors.forEach(error => console.error(error))
+  process.exitCode = 1
+} else console.log('SuperAgent shared Remote inventory:', JSON.stringify(shared.counts))
