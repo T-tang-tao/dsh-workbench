@@ -1662,7 +1662,7 @@ export class TestWorkbench extends TypertRemoteService {
   /** 热行只保留近期窗口，完整执行历史按游标翻页读取。 */
   @Remote('listWorkRunsPage')
   async listWorkRunsPage(input:RunPageRequest):Promise<RunPage>{
-    assertAgentRemoteCall('listWorkRunsPage')
+    assertAgentRemoteCall('listWorkRunsPage',this.ctx)
     try{await this.ready();return await this.workService!.listRunsPage(input)}catch(error){throw errorOf(error)}
   }
   @Remote('getWorkRun')
