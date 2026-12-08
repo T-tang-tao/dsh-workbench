@@ -66,3 +66,13 @@ DSH Workbench 保持单一 dsh-dev-workbench 插件，DeepSeek Harness 提供原
 ## 导航装配与隐藏页恢复
 
 客户端组合根使用通用 composeScenarioPages 校验场景注册、贡献唯一性及页面完整性；新场景只新增定义与贡献注册，不在 Workbench 增加业务页面映射。导航组和图标引用必须来自现有 shell 支持的集合，场景页不得与公共页或旧 section alias 重名；渲染贡献必须提供真实函数、布尔刷新及轮询声明，装配后冻结快照。聚焦、禁用和历史链接恢复由同一纯函数推导；隐藏页仍保留明确恢复入口，点击高亮的回退分区应实际进入公共页而非只滚动。无场景启用时公共页仍可用。既有测试覆盖旧路由与排序，新测试使用独立注册器模拟扩展及错误输入。
+
+
+## 场景配置升级与回退兼容
+
+有效配置中的 requested ID 集合与当前版本可显示的 enabled 集合分开。旧版本不认识的场景 ID 仍保留在持久化集合中，继续显示诊断，普通开关或历史页面恢复不会丢失它们，也不会启用未知场景。项目首次覆盖继承配置时保留未知 ID，但不改写工作区默认。用户明确恢复全部或恢复继承时允许替换原配置。仍使用 schemaVersion 1，无资产迁移，无权限变更。
+
+
+## 既有页面的 Agent 交接契约
+
+开发场景拥有 proposal-review 与 development-task 两个 clientHandoffs 引用，原 proposalTask / devTask 直接读取同一声明（requirement-engineer、既有 client Prompt catalog ID）。Host Prompt manifest 与 browser Prompt catalog 分开校验；只引用、不复制正文。保留需求工程师的只读派生与人工确认边界，不因开发场景改用写代码角色，不改变 SuperAgent 派发或 ACL。场景能力面板显示实际交接引用。

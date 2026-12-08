@@ -1,5 +1,6 @@
 import type { AgentContext } from './agent.js'
 import { renderClientPrompt } from './clientPromptCatalog.js'
+import { developmentHandoffs } from '../scenarios/definitions/development.js'
 
 /** 方案类型：新增模块，或在现有模块上迭代。 */
 export type ProposalKind = 'new-module' | 'iterate'
@@ -43,12 +44,12 @@ export function proposalTask(input: ProposalTaskInput): Pick<AgentContext, 'obje
   const scope = requirementIds.length || feedbackIds.length
     ? [...requirementIds.map(id => `需求 ${id}`), ...feedbackIds.map(id => `反馈 ${id}`)].join('、')
     : '（未指定，按标题与描述定位）'
-  const [objective, ...expected] = renderClientPrompt('client.proposal-review.handoff', {
+  const [objective, ...expected] = renderClientPrompt(developmentHandoffs.proposal.prompt, {
     scope,
     kindHint: input.kind ? `（页面初判：${KIND_LABELS[input.kind]}，可以推翻并说明理由）` : '',
   })
   return {
-    preset: 'requirement-engineer',
+    preset: developmentHandoffs.proposal.preset,
     proposal: true,
     proposalKind: input.kind,
     moduleId: input.moduleId,

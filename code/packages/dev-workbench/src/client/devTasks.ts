@@ -1,5 +1,6 @@
 import type { AgentContext } from './agent.js'
 import { renderClientPrompt } from './clientPromptCatalog.js'
+import { developmentHandoffs } from '../scenarios/definitions/development.js'
 
 /** 开发任务是从方案、影响分析与版本测试计划派生出来的只读视图，不新增台账。 */
 export interface DevTaskInput {
@@ -24,11 +25,11 @@ export function devTask(input: DevTaskInput): Pick<AgentContext, 'objective' | '
     input.plans.length ? `版本测试计划 ${input.plans.join('、')}` : '',
     input.analyses.length ? `提交影响分析 ${input.analyses.join('、')}` : '',
   ].filter(Boolean).join('；')
-  const [objective, ...expected] = renderClientPrompt('client.development-task.handoff', {
+  const [objective, ...expected] = renderClientPrompt(developmentHandoffs.tasks.prompt, {
     scope: scope || '当前项目方案与测试计划',
   })
   return {
-    preset: 'requirement-engineer',
+    preset: developmentHandoffs.tasks.preset,
     // devTasks 标记让 buildAgentPrompt 走「拆解开发任务」模式，不再套用「新建需求」的写作模式与台账要求。
     devTasks: true,
     sources: [...input.proposals, ...input.plans, ...input.analyses],

@@ -28,6 +28,13 @@ export interface ScenarioLaunch {
   readonly boundary: string
 }
 
+/** Existing browser handoff references; the prompt catalog and permission service remain authoritative. */
+export interface ScenarioClientHandoff {
+  readonly id: string
+  readonly preset: string
+  readonly prompt: string
+}
+
 export interface ScenarioDefinition {
   readonly id: string
   readonly version: number
@@ -42,6 +49,7 @@ export interface ScenarioDefinition {
   readonly launch?: ScenarioLaunch
   readonly sourceAssets?: readonly string[]
   readonly taskEntries?: readonly ScenarioTaskEntry[]
+  readonly clientHandoffs?: readonly ScenarioClientHandoff[]
 }
 
 /** The navigation contribution is the single source of built-in page IDs. */
@@ -69,6 +77,11 @@ export class ScenarioRegistry {
         if (!/^[a-z][a-z0-9_-]*$/.test(type) || this.assetOwners.has(type)) throw new Error(`Invalid or duplicate scenario asset type: ${type}`)
         this.assetOwners.set(type, input.id)
       }
+      const handoffIds = new Set<string>()
+      for (const handoff of input.clientHandoffs ?? []) {
+        if (!/^[a-z][a-z0-9-]*$/.test(handoff.id) || handoffIds.has(handoff.id) || !input.capabilities?.presets.includes(handoff.preset) || !/^client\.[a-z0-9.-]+$/.test(handoff.prompt)) throw new Error(`Invalid scenario client handoff: ${handoff.id}`)
+        handoffIds.add(handoff.id)
+      }
       const declaredEntries = input.capabilities?.entryCards ?? []
       const taskEntries = input.taskEntries ?? []
       if (taskEntries.length !== declaredEntries.length || new Set(declaredEntries).size !== declaredEntries.length) throw new Error(`Incomplete scenario task entries: ${input.id}`)
@@ -77,7 +90,7 @@ export class ScenarioRegistry {
         if (!/^[a-z][a-z0-9-]*$/.test(card.id) || this.taskOwners.has(card.id) || !declaredEntries.includes(card.id) || !Number.isFinite(item.order) || !card.title.trim() || !card.description.trim() || !card.objective.includes('{project}') || !card.expected.length || card.stages[0] !== 'analysis' || !input.capabilities?.presets.includes(card.preset) || !input.capabilities?.workflowKinds.includes(card.kind)) throw new Error(`Invalid scenario task entry: ${card.id}`)
         this.taskOwners.set(card.id, input.id)
       }
-      const definition = Object.freeze({ ...input, pages: Object.freeze([...input.pages]), dependencies: Object.freeze([...(input.dependencies ?? [])]), agents: Object.freeze([...(input.agents ?? [])]), ...(input.taskEntries ? { taskEntries: Object.freeze(input.taskEntries.map(item => Object.freeze({ order: item.order, card: Object.freeze({ ...item.card, stages: Object.freeze([...item.card.stages]), expected: Object.freeze([...item.card.expected]) }) }))) } : {}), ...(input.sourceAssets ? { sourceAssets: Object.freeze([...input.sourceAssets]) } : {}), ...(input.launch ? { launch: Object.freeze({ ...input.launch, expected: Object.freeze([...input.launch.expected]) }) } : {}), ...(input.navigation ? { navigation: Object.freeze(input.navigation.map(page => Object.freeze({ ...page }))) } : {}), ...(input.capabilities ? { capabilities: Object.freeze({ presets: Object.freeze([...input.capabilities.presets]), skills: Object.freeze([...input.capabilities.skills]), prompts: Object.freeze([...input.capabilities.prompts]), workflowKinds: Object.freeze([...input.capabilities.workflowKinds]), entryCards: Object.freeze([...input.capabilities.entryCards]), tools: Object.freeze([...input.capabilities.tools]) }) } : {}) })
+      const definition = Object.freeze({ ...input, pages: Object.freeze([...input.pages]), dependencies: Object.freeze([...(input.dependencies ?? [])]), agents: Object.freeze([...(input.agents ?? [])]), ...(input.clientHandoffs ? { clientHandoffs: Object.freeze(input.clientHandoffs.map(handoff => Object.freeze({ ...handoff }))) } : {}), ...(input.taskEntries ? { taskEntries: Object.freeze(input.taskEntries.map(item => Object.freeze({ order: item.order, card: Object.freeze({ ...item.card, stages: Object.freeze([...item.card.stages]), expected: Object.freeze([...item.card.expected]) }) }))) } : {}), ...(input.sourceAssets ? { sourceAssets: Object.freeze([...input.sourceAssets]) } : {}), ...(input.launch ? { launch: Object.freeze({ ...input.launch, expected: Object.freeze([...input.launch.expected]) }) } : {}), ...(input.navigation ? { navigation: Object.freeze(input.navigation.map(page => Object.freeze({ ...page }))) } : {}), ...(input.capabilities ? { capabilities: Object.freeze({ presets: Object.freeze([...input.capabilities.presets]), skills: Object.freeze([...input.capabilities.skills]), prompts: Object.freeze([...input.capabilities.prompts]), workflowKinds: Object.freeze([...input.capabilities.workflowKinds]), entryCards: Object.freeze([...input.capabilities.entryCards]), tools: Object.freeze([...input.capabilities.tools]) }) } : {}) })
       for (const page of definition.pages) {
         if (!/^[a-z][a-z0-9-]*$/.test(page) || this.owners.has(page)) throw new Error(`Invalid or duplicate scenario page: ${page}`)
         this.owners.set(page, definition.id)
