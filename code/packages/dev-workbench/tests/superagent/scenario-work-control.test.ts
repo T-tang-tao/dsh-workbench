@@ -24,6 +24,14 @@ describe('scenario Work control', () => {
     expect(prompt).toContain('不受来源场景限制')
     expect(buildWorkControlPrompt({ ...context, scenarioSource: { ...source, projectId: 'other' } })).not.toContain('REQ-01')
   })
+  it('keeps the selected destination and original source in one Work context', () => {
+    const prompt = buildWorkControlPrompt({ ...context, scenarioId: 'ui-design', scenarioSource: { projectId: 'project-a', assetType: 'requirement', assetId: 'REQ-01', revision: '4' } })
+    expect(prompt).toContain('研发场景：UI 设计')
+    expect(prompt).toContain('来源场景：需求')
+    expect(prompt).toContain('requirement/REQ-01')
+    expect(prompt).toContain('来源版本：4')
+    expect(prompt).toContain('不是权限')
+  })
   it('resolves an owned entry from Work provenance without giving execution permission', () => {
     const prompt = buildWorkControlPrompt({ ...context, scenarioId: 'testing:test-execution', scenarioDescription: '用户选择的测试环境：staging' })
     expect(prompt).toContain('测试执行与分析')

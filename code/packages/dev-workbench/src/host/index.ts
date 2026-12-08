@@ -1,3 +1,4 @@
+import { resolveScenarioHandoffTarget } from '../scenarios/asset-handoff.ts'
 import { createRequire } from 'node:module'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, appendFileSync, readFileSync } from 'node:fs'
@@ -398,10 +399,12 @@ export class TestWorkbench extends TypertRemoteService {
     const primaryLink=work.projectLinks.find(link=>link.isPrimary&&projects.some(project=>project.id===link.projectId))
       ??work.projectLinks.find(link=>projects.some(project=>project.id===link.projectId))
     const primaryProject=primaryLink?projects.find(project=>project.id===primaryLink.projectId):undefined
+    const source=work.origin.kind==='project_asset'&&work.origin.sourceRef&&projects.some(project=>project.id===work.origin.sourceRef!.projectId)?work.origin.sourceRef:undefined
+    const scenarioId=work.origin.kind==='scenario'?work.origin.entry:source?resolveScenarioHandoffTarget(source.assetType,work.origin.entry):undefined
     return {
       workId:work.workId,
-      ...(work.origin.kind==='scenario'&&work.origin.entry?{scenarioId:work.origin.entry,scenarioDescription:work.description}:{}),
-      ...(work.origin.kind==='project_asset'&&work.origin.sourceRef&&projects.some(project=>project.id===work.origin.sourceRef!.projectId)?{scenarioSource:{...work.origin.sourceRef,revision:work.origin.sourceRevision}}:{}),
+      ...(scenarioId?{scenarioId,scenarioDescription:work.description}:{}),
+      ...(source?{scenarioSource:{...source,revision:work.origin.sourceRevision}}:{}),
       title:work.title,
       goal:work.goal,
       status:work.status,

@@ -71,7 +71,7 @@ export function buildWorkControlPrompt(context: {
   const card = origin?.card
   const scenarioLines = scenario?.launch ? [
     `研发场景：${scenario.label}（${scenario.id}，v${scenario.version}）`,
-    ...(card ? [`专业工作入口：${card.title}（${card.id}）`, `建议阶段：${card.stages.join(' → ')}；候选 Preset：${card.preset}`] : []),
+    ...(card ? [`专业工作入口：${card.title}（${card.id}）`, `任务类型：${card.kind}；建议阶段：${card.stages.join(' → ')}；候选 Preset：${card.preset}`] : []),
     `期望产物：${(card?.expected ?? scenario.launch.expected).join('；')}`,
     `场景约束：${scenario.launch.boundary}`,
     `候选专业角色：${(scenario.agents ?? []).join('、')}`,

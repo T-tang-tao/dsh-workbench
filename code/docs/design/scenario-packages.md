@@ -58,3 +58,7 @@ DSH Workbench 保持单一 dsh-dev-workbench 插件，DeepSeek Harness 提供原
 ## 配置与专业入口兼容
 
 项目可显式设置场景启用集合或继承工作区默认。专业入口卡归属场景定义，共享完整研发卡保持公共；Work origin.entry 兼容 sceneId 与 sceneId:entryId。主控从登记的入口卡解析建议阶段，用户输入的目标与环境不作为执行授权。未启用的场景只影响入口可见性，不改变已有 Work 的来源或运行。验证链在编译前执行 Remote 静态归属及 guard 检查，见 [Remote 清单](scenario-remote-inventory.md)。
+
+## 显式跨场景续接
+
+需求、方案、缺陷、测试报告沿用 project_asset origin/sourceRef/sourceRevision，可选下一业务场景；其 entry 为 scenario:<id>，旧通用续接 entry 保持不变。按来源类型和项目可见配置过滤目标建议，Host 再按已登记目标与来源类型解释上下文。源项目必须仍在 Work 关联项目内；目标场景不授予执行、发布或读取权限。不同目标的续接请求使用独立幂等键，避免覆盖原 Work。UI 设计基线继续引用原 Work/Artifact，而非扩展现有 Work sourceRef 枚举或复制基线。测试任务入口必须选择当前项目已登记的环境，环境配置页内也能选择，正式运行仍受既有门禁约束。

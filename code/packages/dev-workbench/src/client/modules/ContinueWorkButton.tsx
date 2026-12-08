@@ -3,8 +3,10 @@ import { ArrowRight, Plus } from 'lucide-react'
 import type { WorkCreateRequest } from '../../work/model.js'
 import { errorText, value, type WorkbenchRemote } from '../api.js'
 import type { SectionId } from '../navigation.js'
+import { scenarioHandoffEntry, scenarioHandoffTargets, type ScenarioSourceAssetType } from '../../scenarios/asset-handoff.js'
+import { readProjectScenarioPreferences } from '../../scenarios/preferences.js'
 
-type SourceType = 'requirement' | 'defect' | 'proposal' | 'test_report'
+type SourceType = ScenarioSourceAssetType
 
 function stableIdempotencyKey(value: string): string {
   let left = 2166136261
@@ -17,9 +19,10 @@ function stableIdempotencyKey(value: string): string {
   return `continue-work:${(left >>> 0).toString(36)}${(right >>> 0).toString(36)}`
 }
 
-export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourceRevision, title, description, goal, navigate, notify, onCreated }: {
+export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourceRevision, title, description, goal, navigate, notify, onCreated, workspaceRoot }: {
   api: WorkbenchRemote
   projectId: string
+  workspaceRoot?: string
   sourceType: SourceType
   sourceId: string
   sourceRevision?: string
@@ -32,15 +35,19 @@ export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourc
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [target, setTarget] = useState('')
+  const targets = scenarioHandoffTargets(sourceType, workspaceRoot ? readProjectScenarioPreferences(workspaceRoot, projectId).enabled : undefined)
+  const selectedTarget = targets.find(item => item?.id === target)
   const pending = useRef(false)
   const generation = useRef(0)
   useEffect(() => {
     generation.current += 1
     pending.current = false
     setBusy(false)
+    setTarget('')
     setError('')
     return () => { generation.current += 1 }
-  }, [api, projectId, sourceType, sourceId, sourceRevision])
+  }, [api, workspaceRoot, projectId, sourceType, sourceId, sourceRevision])
   const create = async () => {
     if (pending.current || !projectId || !sourceId) return
     const requestGeneration = generation.current
@@ -49,7 +56,7 @@ export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourc
     setError('')
     const origin: WorkCreateRequest['origin'] = {
       kind: 'project_asset',
-      entry: sourceType,
+      entry: scenarioHandoffEntry(sourceType, selectedTarget?.id),
       sourceType,
       sourceId,
       sourceRef: { projectId, assetType: sourceType, assetId: sourceId },
@@ -57,8 +64,8 @@ export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourc
     }
     try {
       const result = await value(api.createWork({
-        idempotencyKey: stableIdempotencyKey(`${projectId}:${sourceType}:${sourceId}:${sourceRevision || 'unversioned'}`),
-        title: title.trim().slice(0, 200) || `继续处理${sourceType}`,
+        idempotencyKey: stableIdempotencyKey(`${projectId}:${sourceType}:${sourceId}:${sourceRevision || 'unversioned'}${selectedTarget ? ':scenario:' + selectedTarget.id : ''}`),
+        title: ((selectedTarget ? selectedTarget.label + '：' : '') + title.trim()).slice(0, 200) || `继续处理${sourceType}`,
         goal: goal.trim().slice(0, 5000) || `基于来源资产 ${sourceId} 继续推进工作`,
         description: description.slice(0, 10000),
         origin,
@@ -79,5 +86,5 @@ export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourc
       }
     }
   }
-  return <span className="twb-inline-actions"><button type="button" disabled={busy || !projectId || !sourceId} title={!projectId ? '需要先选择项目' : undefined} onClick={() => { void create() }}>{busy ? '正在创建…' : <><Plus size={14} />续接到工作任务<ArrowRight size={13} /></>}</button>{error && <span className="twb-tone-amber" role="status">{error}</span>}</span>
+  return <span className="twb-inline-actions">{!!targets.length && <select aria-label="续接目标场景" title="选择下一业务场景，不会自动执行" value={selectedTarget?.id ?? ''} disabled={busy} onChange={event => { setTarget(event.target.value); setError('') }}><option value="">通用工作</option>{targets.map(item => item && <option key={item.id} value={item.id}>{item.label}</option>)}</select>}<button type="button" disabled={busy || !projectId || !sourceId} title={!projectId ? '需要先选择项目' : undefined} onClick={() => { void create() }}>{busy ? '正在创建…' : <><Plus size={14} />续接到工作任务<ArrowRight size={13} /></>}</button>{error && <span className="twb-tone-amber" role="status">{error}</span>}</span>
 }

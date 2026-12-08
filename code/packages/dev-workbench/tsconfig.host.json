@@ -24,7 +24,8 @@
     "src/scenarios/registry.ts",
     "src/scenarios/builtins.ts",
     "src/scenarios/definitions/**/*.ts",
-    "src/scenarios/entry-card.ts"
+    "src/scenarios/entry-card.ts",
+    "src/scenarios/asset-handoff.ts"
   ],
   "references": [
     {

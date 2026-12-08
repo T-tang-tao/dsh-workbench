@@ -22,7 +22,9 @@ export function ScenarioLaunchPanel({ scenario, store, state, navigate, services
   const launch = scenario.launch
   const projectId = state.filters.projectId
   const card = entryId ? scenarioRegistry.taskEntry(scenario.id, entryId) : undefined
-  const needsEnv = Boolean(card?.needsEnv && !state.filters.env)
+  const environments = state.project?.environments ?? []
+  const environment = environments.some(item => item.id === state.filters.env) ? state.filters.env : ''
+  const needsEnv = Boolean(card?.needsEnv && !environment)
   if (!launch) return null
   const create = async (): Promise<void> => {
     if (locked.current || !projectId || !goal.trim() || !state.project || needsEnv) return
@@ -36,7 +38,7 @@ export function ScenarioLaunchPanel({ scenario, store, state, navigate, services
       return mounted.current && current.workspace?.workspaceRoot === root && current.contextGeneration === generation && current.filters.projectId === projectId
     }
     try {
-      const payload = scenarioWorkPayload(scenario.id, projectId, goal, { entryId, environment: state.filters.env })
+      const payload = scenarioWorkPayload(scenario.id, projectId, goal, { entryId, environment })
       const idempotencyKey = request.current.keyFor({ title: payload.title, goal: payload.goal, description: payload.description, priority: payload.priority ?? 'normal' })
       const result = await value(store.api.createWork({ ...payload, idempotencyKey }))
       request.current.clear()
@@ -58,7 +60,7 @@ export function ScenarioLaunchPanel({ scenario, store, state, navigate, services
       <div className="twb-card-body">
         {!!scenario.taskEntries?.length && <label><span>专业工作入口</span><select aria-label="专业工作入口" value={entryId} disabled={busy} onChange={event => { setEntryId(event.target.value); setFailure('') }}><option value="">自定义目标</option>{scenario.taskEntries.map(item => <option key={item.card.id} value={item.card.id}>{item.card.title}</option>)}</select></label>}
         {card && <p className="twb-muted">{card.description}</p>}
-        {card?.needsEnv && <p className="twb-muted" role="status">{needsEnv ? '请先选择测试环境。' : '当前测试环境：' + state.filters.env}</p>}
+        {card?.needsEnv && <label><span>任务测试环境</span><select aria-label="场景任务测试环境" disabled={busy || !environments.length} value={environment} onChange={event => store.updateFilters({ env: event.target.value })}><option value="">请选择测试环境</option>{environments.map(item => <option key={item.id} value={item.id}>{item.id}</option>)}</select>{needsEnv && <small role="status">必须选择当前项目已配置的环境；执行仍需通过原有检查与授权。</small>}</label>}
         <label><span>本次目标</span><textarea aria-label="场景工作目标" rows={3} maxLength={5000} value={goal} placeholder={card?.objective.replace('{project}', state.project?.project.name || projectId) ?? launch.placeholder} disabled={busy} onChange={event => setGoal(event.target.value)} /></label>
         <p className="twb-muted">期望产物：{(card?.expected ?? launch.expected).join(' · ')}</p>
         <button type="button" aria-expanded={showCapabilities} onClick={() => setShowCapabilities(value => !value)}>{showCapabilities ? '收起场景团队与能力' : '查看场景团队与能力'}</button>
