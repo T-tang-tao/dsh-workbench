@@ -69,3 +69,83 @@ Issue：#170；版本集成分支：release/scenario-packages；审计基线：d
 ## 进度
 
 首轮静态入口审计完成并提交工作稿，尚未满足全量审计验收。未修改业务源码、未运行测试。建议评审本工作稿后继续补齐审计矩阵，不提前进入场景运行机制实现。
+
+## 第二轮静态审计：能力目录、工作流及权限（2026-12-08）
+
+证据仍为同一业务代码基线；此次读取 manifest、完整 skill catalog、agents.ts、workflow-route.ts、call-session.ts、navigation.ts、entryCards.ts，以及 Work/Context/UI/Dispatch/Isolation/Policy/Eval 的关键源码片段。未执行测试。
+
+### Agent 角色和 Preset 的所有权
+
+| 角色（AGENT_SEEDS） | Preset | 建议归属 |
+| --- | --- | --- |
+| agent-orchestrator | workbench-orchestrator | 公共主控，不可分配为普通 Worker |
+| agent-product | requirement-engineer | 需求；供跨场景分析调用 |
+| agent-architect | development-engineer | 开发方案 |
+| agent-developer | development-engineer | 开发、交付 |
+| agent-tester | dev-workbench | 测试；不自行启动正式测试 |
+| agent-requirement-reviewer | requirement-reviewer | 需求独立审核 |
+| agent-code-reviewer | code-reviewer | 代码与集成独立审核 |
+| agent-uiux | uiux-design-engineer | UI 设计 |
+| 无对应 AGENT_SEEDS 角色 | project-init | 公共项目初始化专业会话 |
+
+证据：src/superagent/host/agents.ts 的 AGENT_SEEDS、STAGE_AGENT、REVIEWER_AGENT、REVIEWER_PRESET、pickAgentForStep；prompt-packs/manifest.yaml 的八项 agent.preset.*。角色 ID 和 Preset ID 是不同概念：架构/开发复用同一 Preset，project-init 不属于八个种子角色。审核选人固定校验目标角色与 Preset，不能被场景任意覆盖。普通 pickAgent 存在 enabled[0] 兜底；SCENE-005 必须验证场景禁用不能意外改变角色可分配性或触发不适合的 fallback。首期仅影响业务入口，不直接改全局角色 enabled。
+
+### Prompt 和 Skills
+
+prompt-packs/manifest.yaml：pack worker，version 5，budget 16000。八个 agent.preset.*；agent.orchestrator.role；core.worker.role-safety、core.worker.dispatch-safety；task.reviewer.dispatch、task.worker.dispatch；workflow.reviewer.plan.{requirement,code,integration}；workflow.worker.stage.{analysis,requirements,design,development,testing,delivery}。共享核心安全、装配、预算、任务 dispatch 和 reviewer 约束保留原权威来源；场景仅声明引用，不复制正文、哈希或版本注册。完整 fragment 依赖及消费点仍需核对。
+
+prompt-packs/skill-catalog.json（schemaVersion 1）列出 15 个 Skill：
+- UI 专用：skill.ui-design-brief、skill.ui-impact-triage、skill.ui-product-ux、skill.ui-prototype；仅 uiux-design-engineer。
+- 共享：skill.assertion-check、skill.env-check、skill.error-retry、skill.log-analysis、skill.product-doc-writing、skill.report-template、skill.requirement-writing、skill.role-definition、skill.test-design、skill.test-workflow、skill.traceability；当前均声明 dev-workbench、development-engineer、requirement-engineer、uiux-design-engineer 四个 Preset。
+
+场景归属建议：UI 专用归 UI；requirement-writing/product-doc-writing 需求优先；test-design/test-workflow/assertion-check 测试优先；其余跨场景共享。归属不是权限变更；保留当前 catalog 的版本和 SHA256 检查，禁止重新定义同一 Skill。逐一核对运行时实际装配与 DSH patch 后再调整可见性。
+
+### 六个工作入口与现有路由
+
+| EntryCard ID | Preset / kind | stages | 建议归属 |
+| --- | --- | --- | --- |
+| requirement-design | requirement-engineer / requirement | analysis, requirements | 需求 |
+| test-design | requirement-engineer / test-design | analysis, testing | 测试，保留现有角色绑定 |
+| change-analysis | dev-workbench / change | analysis | 审核/开发共同使用 |
+| automation-dev | dev-workbench / automation | analysis, development, testing | 测试/开发 |
+| test-execution | dev-workbench / test-run | analysis, testing | 测试 |
+| full-feature | dev-workbench / feature | analysis, requirements, design, development, testing, delivery | 公共跨场景工作入口 |
+
+证据：src/client/entryCards.ts ENTRY_CARDS、entryCardContext；src/superagent/host/workflow-route.ts template、resolveWorkflowRoute、assertUpgradedWorkflow。既有 quick-fix（bug/defect）、feature、full-project、specialized 路由继续保留。specialized 包括 technical-audit、analysis、change、research、document、refactor、config、test-design、test-run、automation、ui-design。高风险 quick-fix/feature 升级完整流程，并校验需求、开发、交付独立审核。场景不能覆盖此规则；UI 设计声明 design 时路由仍可能补 analysis，不可在 UI 声称实际只有 design。场景关闭不应改变已有 Ticket/Plan 语义。
+
+### 权限与资产证据矩阵
+
+| 证据 | 核查结果 | 不变量 / 待验证 |
+| --- | --- | --- |
+| src/host/call-session.ts assertAgentRemoteCall、callerSessionOf | Remote principal、可信工具桥、Host 内部调用分流；Agent 直连 Remote 被拒 | 禁止新场景 API 绕开此入口；仍需逐 Remote 方法核对调用覆盖 |
+| src/superagent/host/policy.ts PolicyEngine.check、mandateAllows | 硬拒绝、审核 allowlist、角色额外限制及 Policy/Mandate | 权限必须由 Host 决定，不能把 manifest 或 Prompt 当授权 |
+| src/superagent/host/dispatch.ts Dispatcher.dispatch | 检查 Ticket 依赖；审核/审计只读 ceiling；会话登记 | 不让场景直接派发 Worker 绕开依赖与权限 |
+| src/superagent/host/eval.ts CHECK_CONTRACTS、evaluate | 检查报告、assignment、验收证据、交付物、审批、Session、Policy 版本及正式测试 | 场景只引用门禁；不得自行标记完成 |
+| src/superagent/host/isolation.ts ExecutionIsolationManager.acquire | 路径约束、租约、测试数据/报告/工作区、端口隔离 | 复用隔离服务；尚未核实全部释放/故障恢复路径 |
+| src/work/service.ts WorkService、evaluateCompletionGate | Work/Plan/Step/Run/Artifact 及版本化审批、CAS 写入 | 不能为每个场景建平行 Work 账本 |
+| src/ui-design/service.ts UiDesignService.assertProject、recordImpact | 检查 Work 项目关联与可访问性；Artifact revision | UI 设计仍使用既有 Work/Artifact 关系；handoff freshness 存在 unverified 分支，不能宣称完整 |
+| src/context/project-context-service.ts ProjectContextService.read | 检查项目访问与请求新鲜度 | 跨场景通过原有授权读取 |
+| src/context/context-manifest-service.ts buildContextManifest | 稳定引用、revision、checksum、freshness、permissionDecision | 不复制源资产正文，不将 unknown 视为 fresh |
+
+### 工具目录初步归属（非授权清单）
+
+依据 src/host/tools.ts descriptors，工具前缀 dsh_dev_ 省略。以下为已扫描文件中出现的名称（含工具引用），不代表全部已实际注册或角色可调用。
+
+- 公共项目/上下文/文件：list_project_files、begin_file_upload、upload_file_chunk、finish_file_upload、cancel_file_upload、read_file_chunk、delete_project_file、inspect_project_init、prepare_project_init、preview_project、remove_project、get_cockpit、get_overview、get_workspace、get_project、get_assets、list_documents、read_document、list_tasks、refresh_assets、audit_project、get_task、get_artifact。
+- 需求及反馈：get_product_docs_baseline、get_feedback、create_feedback、update_feedback、issues_settings、set_issues_settings、sync_issues、get_feedback_workflow、update_feedback_workflow、module_create、requirement_create、create_requirement_draft、requirement_update、restore_requirement_version_as_draft、entity_patch、write_preview、requirement_version_get、compare_requirement_versions、list_requirement_versions、approve_requirement_version、preflight_requirement_activation、activate_requirement_version、validate_entity（通用 entity 工具归属需核查）。
+- 开发/审核/Git：get_code_impact、configure_repository、analyze_changes、save_impact_suggestions、get_repository_credential_status、get_proposals、create_proposal、update_proposal、revise_proposal。
+- 测试：list_environments、read_environment、write_environment、get_automation、save_automation、import_openapi、review_functional_cases、list_test_engines、check_environment、create_defect、update_defect_status、collect_cases、preview_run、start_run、stop_run、list_runs、page_runs、get_logs。
+- 发布：save_version_plan、save_release_plan、set_release_status（两种 plan 的实际数据区别待查）。
+- SuperAgent 工具前缀 dsh_superagent_：draft、submit、read、agents、report、review、deliverable、git、decide、ticket（来自 tools.ts 已读取片段）。统一由主控和 Policy 体系管理，不因场景引用直接开放。
+
+后续需要扫描真实注册器、preset tool filters、所有 Remote 端点和 UI 调用方，补齐工具 → 角色 → 方法 → 资产 → 门禁矩阵。特别是正式测试、版本状态、需求审批、Git 和凭据写入应做负向授权测试。此目录并非 ACL。
+
+### 新增风险及验收建议
+
+1. 旧路由：navigation.ts 有 domainAliases、sectionAliases、groupAliases、legacyPanels，另有 needsProject/needsEnvironment；新增场景不应迫使所有旧链接变化。测试覆盖每个旧 alias、隐藏页与项目/环境门禁。
+2. 场景开关与权限分离：首期只关闭业务入口，不热注销 DSH Preset/共享服务，不中断进行中任务。直接 Remote/工具访问仍按既有授权判定；若需禁止新任务，应由 Host 显式拒绝并有兼容策略。
+3. 角色绑定：禁止用场景配置改写独立 Reviewer 规则；测试共享 development-engineer 与需求/测试入口现有绑定。
+4. 打包：验证实际 tgz 包含 manifest、引用资源及生成客户端/Host API；不要手改 lib。
+5. 现有数据：场景声明只保存 ID、版本、可用性及必要配置；现有项目资产和 Work/Run/Artifact/SuperAgent 数据不迁移、不复制、不删除。迁移如确有必要另行设计。
+
+本轮补齐角色、技能、入口、路由、工具及主要权限证据的初步清单，但未达到 #170 完整验收。待核实：全量 Remote/工具注册与角色授权调用关系、二级 UI/旧路由完整覆盖、模块规格对照、实际运行基线和独立审核。
