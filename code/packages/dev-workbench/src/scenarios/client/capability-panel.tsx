@@ -38,6 +38,7 @@ export function ScenarioCapabilityPanel({ scenario, service }: { scenario: Scena
       const status = !tool || tool.availability === 'unknown' ? '未上报' : tool.availability === 'available' ? '已登记' : '不可用'
       return <div className="twb-scenario-capability-row" key={id}><span>{tool?.name ?? id}</span><Badge tone={status === '已登记' ? 'green' : status === '未上报' ? 'gray' : 'amber'}>{status}</Badge></div>
     })}</>}
+    {!!scenario.clientHandoffs?.length && <details><summary>既有页面 Agent 交接</summary><dl>{scenario.clientHandoffs.map(handoff => <React.Fragment key={handoff.id}><dt>{handoff.id}</dt><dd>{handoff.preset} · {handoff.prompt}</dd></React.Fragment>)}</dl></details>}
     {refs && <details><summary>场景声明的 Preset、Skills、Prompt 与任务类型</summary><dl>
       {([['Preset', refs.presets], ['Skills', refs.skills], ['Prompt', refs.prompts], ['任务类型', refs.workflowKinds]] as const).map(([label, values]) => <React.Fragment key={label}><dt>{label}</dt><dd>{values.join(' · ') || '无专属声明'}</dd></React.Fragment>)}
     </dl></details>}

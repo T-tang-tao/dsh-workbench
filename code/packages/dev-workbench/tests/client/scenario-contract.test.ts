@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest'
 import { scenarioRegistry, scenarioNavigation } from '../../src/scenarios/builtins.js'
 import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
 import { ENTRY_CARDS } from '../../src/client/entryCards.js'
+import { CLIENT_PROMPT_CATALOG } from '../../src/client/clientPromptCatalog.js'
+import { proposalTask } from '../../src/client/proposalTasks.js'
+import { devTask } from '../../src/client/devTasks.js'
+import { developmentHandoffs } from '../../src/scenarios/definitions/development.js'
 import { resolveWorkflowRoute } from '../../src/superagent/host/workflow-route.ts'
 import { domains, needsEnvironment, resolveSectionId, sectionIcons } from '../../src/client/navigation.js'
 
@@ -25,6 +29,20 @@ describe('built-in scenario contract', () => {
       expect(sectionIcons[resolveSectionId(page.id)]).toBeDefined()
       expect(needsEnvironment(page.id)).toBe(page.needsEnvironment === true)
     }
+  })
+  it('keeps the actual development handoff payloads and scenario declaration in sync', () => {
+    const definition = scenarioRegistry.get('development')!
+    expect(definition.clientHandoffs).toEqual([developmentHandoffs.proposal, developmentHandoffs.tasks])
+    for (const handoff of definition.clientHandoffs!) {
+      expect(Object.hasOwn(CLIENT_PROMPT_CATALOG, handoff.prompt)).toBe(true)
+      expect(definition.capabilities!.presets).toContain(handoff.preset)
+    }
+    const proposal = proposalTask({ title: '审阅方案', description: '确认范围', linkedRequirementIds: ['REQ-01'] })
+    const tasks = devTask({ proposals: ['PROP-01'], plans: [], analyses: [] })
+    expect(proposal).toMatchObject({ preset: developmentHandoffs.proposal.preset, proposal: true })
+    expect(tasks).toMatchObject({ preset: developmentHandoffs.tasks.preset, devTasks: true })
+    expect(proposal.objective).toContain('REQ-01')
+    expect(tasks.objective).toContain('PROP-01')
   })
   it('references real capabilities without copying or granting permission', () => {
     for (const scenario of scenarioRegistry.list()) {

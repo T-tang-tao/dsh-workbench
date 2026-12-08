@@ -62,3 +62,7 @@ DSH Workbench 保持单一 dsh-dev-workbench 插件，DeepSeek Harness 提供原
 ## 显式跨场景续接
 
 需求、方案、缺陷、测试报告沿用 project_asset origin/sourceRef/sourceRevision，可选下一业务场景；其 entry 为 scenario:<id>，旧通用续接 entry 保持不变。按来源类型和项目可见配置过滤目标建议，Host 再按已登记目标与来源类型解释上下文。源项目必须仍在 Work 关联项目内；目标场景不授予执行、发布或读取权限。不同目标的续接请求使用独立幂等键，避免覆盖原 Work。UI 设计基线继续引用原 Work/Artifact，而非扩展现有 Work sourceRef 枚举或复制基线。测试任务入口必须选择当前项目已登记的环境，环境配置页内也能选择，正式运行仍受既有门禁约束。
+
+## 既有页面的 Agent 交接契约
+
+开发场景拥有 proposal-review 与 development-task 两个 clientHandoffs 引用，原 proposalTask / devTask 直接读取同一声明（requirement-engineer、既有 client Prompt catalog ID）。Host Prompt manifest 与 browser Prompt catalog 分开校验；只引用、不复制正文。保留需求工程师的只读派生与人工确认边界，不因开发场景改用写代码角色，不改变 SuperAgent 派发或 ACL。场景能力面板显示实际交接引用。
