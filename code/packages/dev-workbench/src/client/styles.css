@@ -2715,3 +2715,9 @@
 .twb-scenario-option input[type="checkbox"] { flex: 0 0 auto; margin-top: 3px; }
 .twb-scenario-option span { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
 .twb-scenario-option small { color: var(--twb-muted); font-size: 12px; line-height: 1.4; }
+
+/* A focused scenario retains the existing professional pages and a single Work entry. */
+.twb-scenario-launch { flex: 0 0 auto; }
+.twb-scenario-launch > details > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 10px 14px; }
+.twb-scenario-launch > details > summary > span { margin-left: auto; font-size: 12px; }
+.twb-scenario-launch textarea { width: 100%; box-sizing: border-box; resize: vertical; }

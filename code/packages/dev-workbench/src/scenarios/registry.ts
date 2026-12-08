@@ -19,6 +19,13 @@ export interface ScenarioCapabilities {
   readonly tools: readonly string[]
 }
 
+export interface ScenarioLaunch {
+  readonly title: string
+  readonly placeholder: string
+  readonly expected: readonly string[]
+  readonly boundary: string
+}
+
 export interface ScenarioDefinition {
   readonly id: string
   readonly version: number
@@ -30,6 +37,7 @@ export interface ScenarioDefinition {
   readonly agents?: readonly string[]
   readonly navigation?: readonly ScenarioNavigationPage[]
   readonly capabilities?: ScenarioCapabilities
+  readonly launch?: ScenarioLaunch
 }
 
 /** The navigation contribution is the single source of built-in page IDs. */
@@ -47,7 +55,8 @@ export class ScenarioRegistry {
       if (this.definitions.has(input.id)) throw new Error(`Duplicate scenario: ${input.id}`)
       if (!input.label.trim() || !input.description.trim() || !input.pages.length || !input.pages.includes(input.entry)) throw new Error(`Invalid scenario entry: ${input.id}`)
       if (input.navigation && (input.navigation.length !== input.pages.length || input.navigation.some(page => !input.pages.includes(page.id) || !page.label.trim() || !page.description.trim() || !page.group.trim() || !page.icon.trim() || !Number.isFinite(page.order)) || new Set(input.navigation.map(page => page.id)).size !== input.navigation.length)) throw new Error(`Invalid scenario navigation: ${input.id}`)
-      const definition = Object.freeze({ ...input, pages: Object.freeze([...input.pages]), dependencies: Object.freeze([...(input.dependencies ?? [])]), agents: Object.freeze([...(input.agents ?? [])]), ...(input.navigation ? { navigation: Object.freeze(input.navigation.map(page => Object.freeze({ ...page }))) } : {}), ...(input.capabilities ? { capabilities: Object.freeze({ presets: Object.freeze([...input.capabilities.presets]), skills: Object.freeze([...input.capabilities.skills]), prompts: Object.freeze([...input.capabilities.prompts]), workflowKinds: Object.freeze([...input.capabilities.workflowKinds]), entryCards: Object.freeze([...input.capabilities.entryCards]), tools: Object.freeze([...input.capabilities.tools]) }) } : {}) })
+      if (input.launch && (!input.launch.title.trim() || !input.launch.placeholder.trim() || !input.launch.boundary.trim() || !input.launch.expected.length || input.launch.expected.some(item => !item.trim()))) throw new Error(`Invalid scenario launch: ${input.id}`)
+      const definition = Object.freeze({ ...input, pages: Object.freeze([...input.pages]), dependencies: Object.freeze([...(input.dependencies ?? [])]), agents: Object.freeze([...(input.agents ?? [])]), ...(input.launch ? { launch: Object.freeze({ ...input.launch, expected: Object.freeze([...input.launch.expected]) }) } : {}), ...(input.navigation ? { navigation: Object.freeze(input.navigation.map(page => Object.freeze({ ...page }))) } : {}), ...(input.capabilities ? { capabilities: Object.freeze({ presets: Object.freeze([...input.capabilities.presets]), skills: Object.freeze([...input.capabilities.skills]), prompts: Object.freeze([...input.capabilities.prompts]), workflowKinds: Object.freeze([...input.capabilities.workflowKinds]), entryCards: Object.freeze([...input.capabilities.entryCards]), tools: Object.freeze([...input.capabilities.tools]) }) } : {}) })
       for (const page of definition.pages) {
         if (!/^[a-z][a-z0-9-]*$/.test(page) || this.owners.has(page)) throw new Error(`Invalid or duplicate scenario page: ${page}`)
         this.owners.set(page, definition.id)

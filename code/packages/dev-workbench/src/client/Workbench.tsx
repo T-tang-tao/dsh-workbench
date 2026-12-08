@@ -26,6 +26,7 @@ import { Empty, ErrorBoundary, Hint, Loading, Status, type ModuleProps } from '.
 import { scenarioRegistry } from '../scenarios/builtins.js'
 import { scenarioPage } from '../scenarios/client/index.js'
 import { ScenarioControls } from '../scenarios/client/controls.js'
+import { ScenarioLaunchPanel } from '../scenarios/client/launch.js'
 import { readScenarioPreferences, toggleScenario, writeScenarioPreferences } from '../scenarios/preferences.js'
 
 /** 成功/警告提示自动收起：提示只是瞬时反馈，长期停留会挡住页面底部；用户也可手动关闭。 */
@@ -91,7 +92,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     const pageOwner = scenarioRegistry.ownerOf(item.id)
     return !pageOwner || preferences.enabled.includes(pageOwner.id)
   })
-  const groups = activeDomain.groups?.filter(group => visibleSections.some(item => item.group === group.id && !item.hidden))
+  const groups = scenario ? undefined : activeDomain.groups?.filter(group => visibleSections.some(item => item.group === group.id && !item.hidden))
   const grouped = !!groups?.length
   const pageGroup = sectionDefinition(activeSection).group
   const activeGroup: SectionGroupId | undefined = grouped ? (groups!.some(group => group.id === pageGroup) ? pageGroup : groups![0].id) : undefined
@@ -158,7 +159,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     return () => window.clearInterval(timer)
   }, [store, connected, projectId, assetsProjectId, pollsAssets])
   // 页签行只列可直达的入口：带分组的域列分区，其他域列页面；单页域不渲染空页签行。
-  const domainTabs = grouped ? [] : activeDomain.sections.filter(item => !item.hidden)
+  const domainTabs = grouped ? [] : visibleSections.filter(item => !item.hidden)
   const archive = !!activeDomain.sections.find(item => item.id === activeSection)?.hidden
   // 停在档案页时页签仍高亮它所属的分区，否则整条页签会看起来没有选中项；旧域名深链没有页签时退回当前页。
   const activeTab = domainTabs.some(item => item.id === activeSection) ? activeSection : (domainTabs[0]?.id ?? activeSection)
@@ -207,7 +208,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     {/* 页头两簇：左簇只有标题与说明提示（说明不再内联），右簇只放就地动作。 */}
     <header className="twb-header">
       <div className="twb-header-lead">
-        <div className="twb-header-title"><div className="twb-logo-mark"><Icon size={21} /></div><h1>{activeDomain.label}</h1><Hint text={activeDomain.description} /></div>
+        <div className="twb-header-title"><div className="twb-logo-mark"><Icon size={21} /></div><h1>{scenario?.label ?? activeDomain.label}</h1><Hint text={scenario?.description ?? activeDomain.description} /></div>
       </div>
       <div className="twb-header-actions">
         {activeDomain.id === 'workspace' && <ScenarioControls preferences={preferences} selected={scenario?.id ?? ''} disabled={!state.workspace?.configured} onSelect={id => {
@@ -242,6 +243,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     {state.error && <div className="twb-alert" role="alert"><strong>操作未完成</strong><span>{state.error}</span><button aria-label="关闭错误" onClick={() => store.clearError()}><X size={14} /></button></div>}
     <EnvironmentGateDialog store={store} state={state} navigate={navigate} />
     {state.notice && <Toast text={state.notice} tone={state.noticeTone} onDismiss={dismissNotice} />}{state.hostTask && (state.hostTask.projectId !== state.filters.projectId || state.hostTask.workspaceRoot !== state.workspace?.workspaceRoot) && <div className="twb-notice twb-host-task"><span>另一个项目正在运行：{state.workspace?.projects.find(item => item.id === state.hostTask?.projectId)?.name || state.hostTask.projectId} · <Status value={state.hostTask.status} /></span><div><button disabled={state.hostTask.workspaceRoot !== state.workspace?.workspaceRoot || !state.workspace?.projects.some(item => item.id === state.hostTask?.projectId)} onClick={() => { void store.selectProject(state.hostTask!.projectId).then(() => navigate('execution')) }}>查看运行</button><button className="twb-danger" disabled={state.loading.includes('stop')} onClick={() => { void store.stop(state.hostTask!.taskId) }}>停止运行</button></div></div>}
+    {scenario && !blockedScenario && !runtimeBlocked && connected && state.project && !state.loading.includes('project') && <ErrorBoundary key={'scenario-launch:' + scenario.id + ':' + workspaceRoot + ':' + state.contextGeneration} title={scenario.label}><ScenarioLaunchPanel scenario={scenario} {...props} /></ErrorBoundary>}
     <ErrorBoundary key={panelKey} title={definition.label}>{blockedScenario ? <section className="twb-card"><div className="twb-card-body"><Empty title={`${blockedScenario.label}场景已隐藏`} action={<><button className="twb-primary" onClick={() => updateEnabled(toggleScenario(preferences.enabled, blockedScenario.id, true))}>重新显示</button><button onClick={() => navigate('projects')}>返回项目总览</button></>}><p>现有资产和运行任务保持不变。</p></Empty></div></section> : runtimeBlocked ? <RuntimeSetup status={state.runtime} onRetry={() => store.retryRuntime()} /> : activeSection === 'work-center' ? <WorkCenter api={store.api} services={agentServices} projects={state.workspace?.projects ?? []} initialWorkId={store.viewFilter('work-center').query} onInitialWorkOpened={clearWorkOpenTarget} /> : activeSection === 'git-env' ? <GitEnvironment {...props} /> : state.loading.includes('workspace') ? <Loading label="正在读取项目数据…" /> : activeSection === 'config' ? <ProjectConfig {...props} form={form} /> : !state.workspace ? <section className="twb-card"><Empty title="工作区数据尚未读取" action={<button className="twb-primary" disabled={state.loading.includes('workspace')} onClick={() => { void store.loadWorkspace(true) }}><RefreshCw size={14} />重新读取</button>}><p>{state.error || '工作区配置尚未读取或读取失败；重新读取不会写入任何数据。若目录确实未配置，请到「工作台配置」选择项目数据目录。'}</p></Empty><div className="twb-empty-actions"><button onClick={() => navigate('config')}><Settings2 size={14} />去配置</button></div></section> : !connected ? <section className="twb-card"><Empty title="尚未配置项目数据"><p>请先选择项目数据目录，Python Runtime 会自动准备。</p><p>{state.workspace?.message}</p></Empty><div className="twb-empty-actions"><button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button><button onClick={() => navigate('config')}><Settings2 size={14} />去配置</button></div></section> : requiresProject && state.loading.includes('project') ? <Loading label="正在读取项目…" /> : requiresProject && !state.project ? <section className="twb-card"><Empty title="当前还没有项目" action={<><button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button><button onClick={() => store.openProjectAttach()}><FolderInput size={14} />接入已有项目</button></>}><p>新建或接入项目后，即可开始管理文档、需求、测试和开发任务。</p></Empty></section> : Module ? <Module key={panelKey} {...props} /> : <Empty title="页面暂不可用" />}</ErrorBoundary>
     {state.projectDialog && <ProjectModal key={`project-dialog:${state.projectDialog.mode}`} store={store} state={state} services={agentServices} dialog={state.projectDialog} busy={state.loading.includes('project-mutation')} />}
     {showFirstRun && <FirstRunSetup form={form} resolvedRoot={state.workspace?.workspaceRoot} probe={command => store.probeExecutable(command)} runtime={state.runtime} onRetryRuntime={() => { void store.retryRuntime() }} onDone={saved => { setFirstRunDone(true); if (saved) void store.ensureWorkspaceManifest() }} />}

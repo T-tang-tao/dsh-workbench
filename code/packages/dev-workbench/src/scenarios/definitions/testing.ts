@@ -9,6 +9,7 @@ export const testingScenario = defineScenario({ id: 'testing', version: 1, label
     { id: 'analysis', label: '测试分析', description: '检查测试环境、覆盖与质量。', group: 'testing', order: 160, icon: 'ScanSearch', needsEnvironment: true },
     { id: 'defects', label: '缺陷', description: '跟踪缺陷和回归范围。', group: 'testing', order: 170, icon: 'Bug', needsEnvironment: true },
   ],
+  launch: {"title":"设计或执行测试","placeholder":"描述目标需求、用例、测试环境或回归范围","expected":["测试范围与用例","环境检查及真实执行证据","结果分析与缺陷关联"],"boundary":"复用正式 Python 测试运行；必须通过环境与执行授权，不伪造测试结果。"},
   capabilities: {
     presets: ["dev-workbench","requirement-engineer"],
     skills: ["skill.test-design","skill.test-workflow","skill.assertion-check","skill.env-check","skill.report-template"],

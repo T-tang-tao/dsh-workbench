@@ -50,7 +50,7 @@ export function UiDesignAssets({ store, state, navigate }: ModuleProps) {
                 <thead><tr><th>设计 / 版本</th><th>工作任务</th><th>状态</th><th>Manifest</th><th>UI 验收</th><th>项目索引</th><th>更新于</th></tr></thead>
                 <tbody>{assets.map(asset => <tr key={asset.artifactId}>
                   <td><strong>{asset.designId}</strong><small>v{asset.designVersion} · Artifact v{asset.artifactVersion}</small></td>
-                  <td>{asset.workTitle}<small>{asset.workId}</small></td>
+                  <td><button type="button" onClick={() => { store.setViewFilter('work-center', { query: asset.workId }); navigate('work-center') }}>{asset.workTitle || '打开工作'}</button><small>{asset.workId}</small></td>
                   <td><Badge tone="green">已批准</Badge></td>
                   <td><code>{asset.manifestChecksum ? asset.manifestChecksum.slice(0, 12) : '未记录'}</code></td>
                   <td>{asset.qaResult ? <Badge tone={qaTones[asset.qaResult] ?? 'gray'}>{qaLabels[asset.qaResult] ?? asset.qaResult}</Badge> : <span className="twb-muted">未验收</span>}</td>
