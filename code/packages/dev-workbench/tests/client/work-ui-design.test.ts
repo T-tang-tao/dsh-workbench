@@ -5,6 +5,9 @@ const workCenter = readFileSync(new URL('../../src/client/WorkCenter.tsx', impor
 const section = readFileSync(new URL('../../src/client/WorkUiDesignSection.tsx', import.meta.url), 'utf8')
 const css = readFileSync(new URL('../../src/client/styles.css', import.meta.url), 'utf8')
 const navigation = readFileSync(new URL('../../src/client/navigation.ts', import.meta.url), 'utf8')
+const uiScenario = readFileSync(new URL('../../src/scenarios/definitions/ui-design.ts', import.meta.url), 'utf8')
+const uiContribution = readFileSync(new URL('../../src/scenarios/client/ui-design.tsx', import.meta.url), 'utf8')
+const scenarioComposition = readFileSync(new URL('../../src/scenarios/client/index.ts', import.meta.url), 'utf8')
 const workbench = readFileSync(new URL('../../src/client/Workbench.tsx', import.meta.url), 'utf8')
 const assetsView = readFileSync(new URL('../../src/client/modules/UiDesignAssets.tsx', import.meta.url), 'utf8')
 
@@ -44,9 +47,14 @@ describe('Work UI design section', () => {
   })
 
   it('adds a read-only project design asset view under the development group', () => {
-    expect(navigation).toContain("id: 'ui-design-assets'")
-    expect(navigation).toContain("label: '设计资产'")
-    expect(workbench).toContain("'ui-design-assets': props => <UiDesignAssets {...props} />")
+    expect(uiScenario).toContain("id: 'ui-design-assets'")
+    expect(uiScenario).toContain("label: '设计资产'")
+    expect(uiScenario).toContain("group: 'development'")
+    expect(navigation).toContain('scenarioNavigation.map')
+    expect(uiContribution).toContain("id: 'ui-design-assets', render: props => <UiDesignAssets {...props} />")
+    expect(scenarioComposition).toContain("{ id: 'ui-design', pages: uidesign }")
+    expect(workbench).toContain('scenarioPage(activeSection)')
+    expect(workbench).toContain('pageContribution?.render')
     expect(assetsView).toContain('listProjectUiDesignAssets')
     expect(assetsView).toContain('已批准的工作任务设计基线')
     expect(assetsView).toContain('UI 验收')

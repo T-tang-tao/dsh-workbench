@@ -25,17 +25,17 @@ export function ScenarioControls({ preferences, workspacePreferences, projectId,
     </select></label>
     <details className="twb-more twb-scenario-menu"><summary aria-label="管理研发场景"><Settings2 size={14} />场景管理</summary>
       <div className="twb-more-menu twb-scenario-menu-content">
-        <p className="twb-more-reason">选择需要显示的研发场景。隐藏场景不会删除资产或停止任务。</p>
+        <div className="twb-more-reason">选择需要显示的研发场景。隐藏场景不会删除资产或停止任务。</div>
         {projectId && <><label><span>配置范围</span><select aria-label="场景配置范围" value={editingScope} onChange={event => setScope(event.target.value === 'project' ? 'project' : 'workspace')}><option value="project">当前项目</option><option value="workspace">工作区默认</option></select></label>
-        <p className="twb-more-reason">{editingScope === 'project' ? (preferences.inherited ? '当前项目继承工作区默认；修改后成为独立配置。' : '当前项目使用独立配置。') : '工作区默认适用于未设置独立配置的项目。'}</p></>}
+        <div className="twb-more-reason">{editingScope === 'project' ? (preferences.inherited ? '当前项目继承工作区默认；修改后成为独立配置。' : '当前项目使用独立配置。') : '工作区默认适用于未设置独立配置的项目。'}</div></>}
         {scenarioRegistry.list().map(item => <label key={item.id} className="twb-scenario-option">
           <input type="checkbox" disabled={disabled} checked={editing.enabled.includes(item.id)} onChange={event => onToggle(editingScope, item.id, event.target.checked)} />
           <span><strong>{item.label}</strong><small>{item.description}</small>{!!item.dependencies?.length && <small>依赖：{item.dependencies.map(id => scenarioRegistry.get(id)?.label ?? id).join('、')}</small>}</span>
         </label>)}
         <button type="button" disabled={disabled} onClick={() => onReset(editingScope)}>恢复全部场景</button>
         {editingScope === 'project' && <button type="button" disabled={disabled || preferences.inherited} onClick={onInherit}>恢复继承工作区默认</button>}
-        {disabled && <p className="twb-more-reason">请先配置工作区。</p>}
-        {editing.diagnostics.map(message => <p key={message} className="twb-more-reason" role="status">{message}</p>)}
+        {disabled && <div className="twb-more-reason">请先配置工作区。</div>}
+        {editing.diagnostics.map(message => <div key={message} className="twb-more-reason" role="status">{message}</div>)}
       </div>
     </details>
   </>

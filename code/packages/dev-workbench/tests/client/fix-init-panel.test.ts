@@ -142,7 +142,8 @@ describe('项目初始化草稿面板（修复阶段）', () => {
     // FB-20261031-046 + FB-20261031-020
     const html = await renderPanel(prepared({
       state: 'cancelled', stage: 'cancelled', error: '用户在执行前取消了初始化，未创建或修改任何项目文件',
-      cancelledAt: '2026-10-31T10:20:30+08:00',
+      // Cancellation time is rendered in the host's local timezone, so use a local-time fixture.
+      cancelledAt: new Date(2026, 9, 31, 10, 20, 30).toISOString(),
     } as unknown as Partial<ProjectInitProgress>))
     expect(html).toContain('初始化已取消')
     expect(html).toContain('取消时间')
