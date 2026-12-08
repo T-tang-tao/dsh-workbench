@@ -62,3 +62,7 @@ DSH Workbench 保持单一 dsh-dev-workbench 插件，DeepSeek Harness 提供原
 ## 显式跨场景续接
 
 需求、方案、缺陷、测试报告沿用 project_asset origin/sourceRef/sourceRevision，可选下一业务场景；其 entry 为 scenario:<id>，旧通用续接 entry 保持不变。按来源类型和项目可见配置过滤目标建议，Host 再按已登记目标与来源类型解释上下文。源项目必须仍在 Work 关联项目内；目标场景不授予执行、发布或读取权限。不同目标的续接请求使用独立幂等键，避免覆盖原 Work。UI 设计基线继续引用原 Work/Artifact，而非扩展现有 Work sourceRef 枚举或复制基线。测试任务入口必须选择当前项目已登记的环境，环境配置页内也能选择，正式运行仍受既有门禁约束。
+
+## 场景配置升级与回退兼容
+
+有效配置中的 requested ID 集合与当前版本可显示的 enabled 集合分开。旧版本不认识的场景 ID 仍保留在持久化集合中，继续显示诊断，普通开关或历史页面恢复不会丢失它们，也不会启用未知场景。项目首次覆盖继承配置时保留未知 ID，但不改写工作区默认。用户明确恢复全部或恢复继承时允许替换原配置。仍使用 schemaVersion 1，无资产迁移，无权限变更。

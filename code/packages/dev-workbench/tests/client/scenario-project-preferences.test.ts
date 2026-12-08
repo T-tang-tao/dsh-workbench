@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readProjectScenarioPreferences, writeProjectScenarioPreferences, readScenarioPreferences, writeScenarioPreferences, type ScenarioPreferenceStorage } from '../../src/scenarios/preferences.js'
+import { readProjectScenarioPreferences, writeProjectScenarioPreferences, readScenarioPreferences, writeScenarioPreferences, toggleScenarioPreference, type ScenarioPreferenceStorage } from '../../src/scenarios/preferences.js'
 
 const memory = (): ScenarioPreferenceStorage => {
   const values = new Map<string, string>()
@@ -21,6 +21,21 @@ describe('project scenario configuration', () => {
     writeProjectScenarioPreferences('one', 'A', null, next, storage)
     expect(readProjectScenarioPreferences('one', 'A', storage)).toMatchObject({ enabled: ['release'], inherited: true })
     expect(readScenarioPreferences('one', storage).enabled).toEqual(['release'])
+  })
+  it('preserves unknown IDs in inherited and overridden scopes without changing the workspace default', () => {
+    const storage = memory()
+    const fallback = writeScenarioPreferences('one', ['testing', 'future-scene'], storage)
+    const inherited = readProjectScenarioPreferences('one', 'A', storage)
+    expect(inherited.inherited).toBe(true)
+    writeProjectScenarioPreferences('one', 'A', toggleScenarioPreference(inherited, 'review', true), fallback, storage)
+    const override = readProjectScenarioPreferences('one', 'A', storage)
+    expect(override).toMatchObject({ enabled: ['testing', 'review'], requested: ['testing', 'review', 'future-scene'], inherited: false })
+    expect(readScenarioPreferences('one', storage).requested).toEqual(['testing', 'future-scene'])
+    writeProjectScenarioPreferences('one', 'A', toggleScenarioPreference(override, 'testing', false), fallback, storage)
+    expect(readProjectScenarioPreferences('one', 'A', storage).requested).toEqual(['review', 'future-scene'])
+    expect(readProjectScenarioPreferences('one', 'B', storage).requested).toEqual(['testing', 'future-scene'])
+    writeProjectScenarioPreferences('one', 'A', null, fallback, storage)
+    expect(readProjectScenarioPreferences('one', 'A', storage)).toMatchObject({ inherited: true, requested: ['testing', 'future-scene'] })
   })
   it('fails back to inherited preferences on malformed project config', () => {
     const storage = memory()
