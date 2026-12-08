@@ -1,0 +1,52 @@
+---
+title: 研发场景包架构契约
+type: design
+status: draft
+updated: 2026-12-08
+issues: 171
+---
+
+# 研发场景包架构契约（SCENE-002）
+
+## 目标与决策
+
+DSH Workbench 保持单一 dsh-dev-workbench 插件，DeepSeek Harness 提供原生运行底座。场景是可选择的业务 UI 和能力组合，不是新的运行进程、数据库、权限系统或 Agent 框架。仅软件研发产品；不涉及 AI Trading OS。
+
+比较：A 集中页面映射（当前，新增场景修改多个中央列表）；B 单插件内类型化静态场景贡献（采用，兼容现有打包、可静态测试）；C 独立运行期安装/卸载插件（暂缓，生命周期、信任、兼容和依赖成本未证明）。首期 B 不加载外部代码，不重做 DSH 注册机制。
+
+## 结构与接口
+
+建议 src/scenarios/ 内分离纯数据契约与客户端贡献。每个内置场景持有稳定 id、版本、显示名称、描述、顺序、页面入口、角色/能力/工作流引用；页面 id 保持旧值。共享 shell 拥有项目、Work、Agent 中心、设置、Git 公共入口与跨场景生命周期；不依赖专业页面组件。客户端贡献通过静态 import 装配，声明 section、render、refreshable、assetPolling 等行为，不引入 React 到 Host 共享契约。先允许现有 navigation 类型与旧链接映射作为迁移兼容层，最终由贡献生成业务映射。场景包新增时只在显式组合根注册一次，不需逐处添加中央页面映射。
+
+| ID | 页面归属（现有 section ID） | 角色引用 |
+| --- | --- | --- |
+| requirements | requirements, feedback, docs | agent-product, agent-requirement-reviewer |
+| ui-design | ui-design-assets | agent-uiux |
+| development | proposals, tasks | agent-architect, agent-developer |
+| testing | cases, automation, environments, execution, analysis, defects | agent-tester |
+| review | changes | agent-code-reviewer |
+| release | releases | agent-developer, agent-code-reviewer |
+
+项目资料 files 与公共 assets 保持共享；需求审核与代码审核分别保留原规则；跨场景入口 full-feature 仍走 Work/SuperAgent。场景版本独立于插件发布版本，但首期随同一插件发布；版本为正整数，变更契约须提升版本，不要求独立发布。
+
+## 注册、状态与兼容
+
+- registry 校验重复场景 ID、重复页面归属、空页面、未知依赖、自依赖/循环、非法版本及入口不属于场景；解析失败有诊断且安全失败。场景之间默认无硬安装依赖；业务前置资产由现有服务检查。
+- 默认全部启用；选择一个场景或全部场景只改变视图，不影响正在运行的任务。用户显式禁用是业务入口可见性配置，不是 ACL；首期不注销 DSH preset 或服务、不删除资产、不阻止已有任务完成。
+- 旧项目无新字段即保持原行为；未知/已移除场景配置保留诊断并安全回退；持久化只保存 UI 偏好及版本化的启用状态，按工作区隔离，不保存正文/凭据。禁止让空配置误解为全部禁用；合法空启用集合展示管理入口。
+- 保留旧 section/domain/group/panel alias、默认项目、环境约束、路由链接和导航排序；若禁用场景的历史链接被访问，明确提示并可重新启用或返回公共入口，不能悄悄路由到无关页面。
+- 禁用/切换不改变 Host 授权、Work/Ticket/Run/Artifact 状态、Agent.enabled 或 Reviewer 选人。现有进行中任务、独立审核、权限审批均照常运作。
+
+## 能力与数据权威
+
+场景引用现有 Agent ID、preset ID、Skill ID、Prompt fragment ID、工作流 kind、工具 ID，不复制正文、hash、schema 或权限声明。多场景可引用同一能力；引用校验失败应可诊断，不能授权。保留 cordis.patch.yml、Prompt manifest、skill catalog、AGENT_SEEDS、workflow-route、PolicyEngine、Eval、Remote 与工具注册现有权威；仅逐步提取业务贡献。Agent 不得通过新 UI/Remote 绕过已有工具策略。修复审计所见 listWorkRunsPage 缺失 this.ctx，并验证同类端点。
+
+项目资产由既有 Workbench/Python 服务持有；Work/Artifact、UI design、Ticket/Assignment/Session/Eval 各有权威服务。跨场景交换稳定 ID、revision、checksum、locator、权限决定与 evidence，不复制资产正文、不新建状态机。共享端口使用现有 shared/ports 与 InternalRegistry，不新增服务容器。场景未启用不影响已有引用读取或历史记录。
+
+## 实施与验收
+
+#172 registry + 配置状态及负向测试；#173 导航贡献及场景入口；#174 能力引用契约；#175 需求纵向试点（入口→页面→专业会话/主控→原资产服务→反馈及版本审核）；试点通过再迁移 #176–179；#180/181 跨场景、管理；#182 全量回归、包检查、真实 test Profile、冻结版本候选。不得以新增目录或纯隐藏页面宣称全部场景化完成。
+
+单元测试：唯一 ID、依赖错误、入口/页面归属、共享能力、禁用/恢复、旧 alias、默认配置、合法空配置、未知配置。集成测试：原权限负向用例、场景切换时任务持续、资产引用和旧路由、打包资源、跨场景流程。真实测试：需求→设计→开发→测试→审核→交付，以及独立场景与组合场景。执行 pnpm verify、verify:full、包检查；未运行项不计通过。回滚通过版本分支 revert，保留旧资产和配置读取兼容，不删除用户数据。
+
+本文为设计契约，尚未证明运行实现。参见 [静态审计](scenario-packages-audit.md)、[既有引擎边界](workbench-engine-boundary.md)及对应模块规格。
