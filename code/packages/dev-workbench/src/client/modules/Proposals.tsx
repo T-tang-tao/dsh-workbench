@@ -73,19 +73,20 @@ export function Proposals({ store, state, onAgent, navigate }: ModuleProps) {
       <div className="twb-inline-actions">{!filterEmpty && <button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写方案</button>}</div>
     </div>
     <Filters filter={filter} onChange={patch => store.setViewFilter('proposals', patch)} modules={modules.map(row => row.id)} statuses={STATUS_OPTIONS.map(item => ({ value: item.value, label: item.label }))} placeholder="搜索方案标题、描述或实施计划" extra={<select aria-label="按方案类型筛选" value={filter.priority} onChange={event => store.setViewFilter('proposals', { priority: event.target.value })}><option value="">全部类型</option><option value="new-module">新增模块</option><option value="iterate">迭代现有模块</option></select>} />
-    {!assets && busy ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配方案' : '暂无技术方案'} action={items.length ? <button onClick={() => store.setViewFilter('proposals', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写第一条方案</button>}>{items.length ? <p className="twb-muted">共 {items.length} 条方案，清空筛选条件可看到全部。</p> : undefined}</Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <ProposalItem key={item.id} item={item} onAgent={onAgent} api={store.api} projectId={state.filters.projectId} navigate={navigate} onNotify={text => store.notify(text)} onUpdateStatus={(status) => store.updateProposalStatus(item.id, status)} onRevise={draft => store.reviseProposal(item.id, draft)} />)}</div>}
+    {!assets && busy ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配方案' : '暂无技术方案'} action={items.length ? <button onClick={() => store.setViewFilter('proposals', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写第一条方案</button>}>{items.length ? <p className="twb-muted">共 {items.length} 条方案，清空筛选条件可看到全部。</p> : undefined}</Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <ProposalItem key={item.id} item={item} onAgent={onAgent} api={store.api} projectId={state.filters.projectId} navigate={navigate} onNotify={text => store.notify(text)} onCreated={workId => store.setViewFilter('work-center', { query: workId })} onUpdateStatus={(status) => store.updateProposalStatus(item.id, status)} onRevise={draft => store.reviseProposal(item.id, draft)} />)}</div>}
     <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />
     {formOpen && <ProposalForm modules={modules} requirements={(assets?.requirements || []).map(row => row.id)} feedback={(assets?.feedback || []).map(row => row.id)} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createProposal(draft); if (saved) setFormOpen(false) }} onAgentSubmit={task => { onAgent(task); setFormOpen(false) }} />}
   </section>
 }
 
-function ProposalItem({ item, onAgent, api, projectId, navigate, onNotify, onUpdateStatus, onRevise }: {
+function ProposalItem({ item, onAgent, api, projectId, navigate, onNotify, onCreated, onUpdateStatus, onRevise }: {
   item: ProposalRow
   onAgent: ModuleProps['onAgent']
   api: ModuleProps['store']['api']
   projectId: string
   navigate: ModuleProps['navigate']
   onNotify: (notice: string) => void
+  onCreated?: (workId: string) => void
   onUpdateStatus: (status: string) => Promise<boolean>
   onRevise: (draft: { title?: string; description?: string; plan?: string; impact?: string; summary?: string }) => Promise<boolean>
 }) {
@@ -145,7 +146,7 @@ function ProposalItem({ item, onAgent, api, projectId, navigate, onNotify, onUpd
       {!!item.linkedFeedbackIds.length && <p className="twb-tone-blue">关联反馈：{item.linkedFeedbackIds.map(id => <code key={id}>{id}</code>)}</p>}
       <Source value={item.source} />
       <div className="twb-object-actions">
-        <ContinueWorkButton api={api} projectId={projectId} sourceType="proposal" sourceId={item.id} sourceRevision={item.revision === undefined ? undefined : String(item.revision)} title={`继续处理方案：${item.title || item.id}`} goal={`基于方案 ${item.id} 推进实施：${item.title || item.description}`} description={[`方案：${item.description}`, `实施计划：${item.plan}`, `影响范围：${item.impact}`].join('\n')} navigate={navigate} notify={onNotify} />
+        <ContinueWorkButton api={api} projectId={projectId} sourceType="proposal" sourceId={item.id} sourceRevision={item.revision === undefined ? undefined : String(item.revision)} title={`继续处理方案：${item.title || item.id}`} goal={`基于方案 ${item.id} 推进实施：${item.title || item.description}`} description={[`方案：${item.description}`, `实施计划：${item.plan}`, `影响范围：${item.impact}`].join('\n')} navigate={navigate} notify={onNotify} onCreated={onCreated} />
         <select aria-label={`更新方案 ${item.id} 状态`} disabled={updating || statusLocked} title={statusLocked ? '已实施/已否决是终态：如需继续，请基于当前结论新建方案' : undefined} value={pending || item.status} onChange={event => setPending(event.target.value === item.status ? '' : event.target.value)}>{statusOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{updating && <span role="status">正在保存…</span>}
         {!!pending && pending !== item.status && <>
           <span className="twb-muted">改为「{statusLabel(pending)}」会同步改写待办统计与开发任务投影</span>

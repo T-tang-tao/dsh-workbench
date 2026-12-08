@@ -27,7 +27,7 @@ import { scenarioRegistry } from '../scenarios/builtins.js'
 import { scenarioPage } from '../scenarios/client/index.js'
 import { ScenarioControls } from '../scenarios/client/controls.js'
 import { ScenarioLaunchPanel } from '../scenarios/client/launch.js'
-import { readScenarioPreferences, toggleScenario, writeScenarioPreferences } from '../scenarios/preferences.js'
+import { readScenarioPreferences, readProjectScenarioPreferences, toggleScenario, writeScenarioPreferences, writeProjectScenarioPreferences } from '../scenarios/preferences.js'
 
 /** 成功/警告提示自动收起：提示只是瞬时反馈，长期停留会挡住页面底部；用户也可手动关闭。 */
 export const NOTICE_TIMEOUT_MS = 6000
@@ -67,17 +67,29 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const activeSection = pinned ?? resolveSectionId(state.sections[activeDomain.id])
   // 工作空间这类带分组的域先按分区导航，分区内再列页面；其他域直接列页面。
   const workspaceRoot = state.workspace?.workspaceRoot ?? ''
+  const scenarioProjectId = state.filters.projectId
+  const preferenceKey = JSON.stringify([workspaceRoot, scenarioProjectId])
+  const readPreferences = () => {
+    const workspace = readScenarioPreferences(workspaceRoot)
+    return { key: preferenceKey, workspace, project: readProjectScenarioPreferences(workspaceRoot, scenarioProjectId, undefined, workspace) }
+  }
   const [selected, setSelected] = useState({ root: workspaceRoot, id: '' })
-  const [savedPreferences, setSavedPreferences] = useState(() => ({ root: workspaceRoot, value: readScenarioPreferences(workspaceRoot) }))
-  const preferences = savedPreferences.root === workspaceRoot ? savedPreferences.value : readScenarioPreferences(workspaceRoot)
+  const [savedPreferences, setSavedPreferences] = useState(readPreferences)
+  const effective = savedPreferences.key === preferenceKey ? savedPreferences : readPreferences()
+  const preferences = effective.project
   useEffect(() => {
-    setSavedPreferences({ root: workspaceRoot, value: readScenarioPreferences(workspaceRoot) })
+    setSavedPreferences(readPreferences())
     setSelected({ root: workspaceRoot, id: '' })
-  }, [workspaceRoot])
+  }, [workspaceRoot, scenarioProjectId])
   const selectedScenario = selected.root === workspaceRoot ? selected.id : ''
   const setSelectedScenario = (id: string): void => setSelected({ root: workspaceRoot, id })
-  const updateEnabled = (enabled: readonly string[]): void => {
-    setSavedPreferences({ root: workspaceRoot, value: writeScenarioPreferences(workspaceRoot, enabled) })
+  const updateEnabled = (enabled: readonly string[] | null, scope: 'workspace' | 'project' = scenarioProjectId ? 'project' : 'workspace'): void => {
+    if (scope === 'project' && scenarioProjectId) {
+      setSavedPreferences({ ...effective, project: writeProjectScenarioPreferences(workspaceRoot, scenarioProjectId, enabled, effective.workspace) })
+    } else if (enabled !== null) {
+      const workspace = writeScenarioPreferences(workspaceRoot, enabled)
+      setSavedPreferences({ ...effective, workspace, project: effective.project.inherited ? { ...workspace, inherited: true } : effective.project })
+    }
   }
   const requestedScenario = activeDomain.id === 'workspace' && preferences.enabled.includes(selectedScenario) ? scenarioRegistry.get(selectedScenario) : undefined
   const scenario = requestedScenario?.pages.includes(activeSection) ? requestedScenario : undefined
@@ -211,11 +223,11 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
         <div className="twb-header-title"><div className="twb-logo-mark"><Icon size={21} /></div><h1>{scenario?.label ?? activeDomain.label}</h1><Hint text={scenario?.description ?? activeDomain.description} /></div>
       </div>
       <div className="twb-header-actions">
-        {activeDomain.id === 'workspace' && <ScenarioControls preferences={preferences} selected={scenario?.id ?? ''} disabled={!state.workspace?.configured} onSelect={id => {
+        {activeDomain.id === 'workspace' && <ScenarioControls key={preferenceKey} preferences={preferences} workspacePreferences={effective.workspace} projectId={scenarioProjectId} selected={scenario?.id ?? ''} disabled={!state.workspace?.configured} onSelect={id => {
           setSelectedScenario(id)
           const next = scenarioRegistry.get(id)
           if (next && preferences.enabled.includes(id)) store.setSection(resolveSectionId(next.entry))
-        }} onToggle={(id, enabled) => updateEnabled(toggleScenario(preferences.enabled, id, enabled))} onReset={() => updateEnabled(scenarioRegistry.list().map(item => item.id))} />}
+        }} onToggle={(scope, id, enabled) => updateEnabled(toggleScenario(scope === 'project' ? preferences.enabled : effective.workspace.enabled, id, enabled), scope)} onReset={scope => updateEnabled(scenarioRegistry.list().map(item => item.id), scope)} onInherit={() => updateEnabled(null, 'project')} />}
         {showBack && <button aria-label="返回项目总览" onClick={() => navigate('projects')}><ArrowLeft size={14} />返回项目总览</button>}
         {showRefresh && <button aria-busy={refreshing || undefined} disabled={refreshing} onClick={() => { void store.refresh() }}><RefreshCw size={14} className={refreshing ? 'twb-spin' : ''} />{refreshing ? '正在刷新…' : '刷新'}</button>}
       </div>

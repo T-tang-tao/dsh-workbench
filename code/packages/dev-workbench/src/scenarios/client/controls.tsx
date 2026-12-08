@@ -1,16 +1,23 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { Settings2 } from 'lucide-react'
 import { scenarioRegistry } from '../builtins.js'
-import type { ScenarioPreferences } from '../preferences.js'
+import type { ProjectScenarioPreferences, ScenarioPreferences } from '../preferences.js'
 
-export function ScenarioControls({ preferences, selected, onSelect, onToggle, onReset, disabled }: {
-  preferences: ScenarioPreferences
+type PreferenceScope = 'workspace' | 'project'
+export function ScenarioControls({ preferences, workspacePreferences, projectId, selected, onSelect, onToggle, onReset, onInherit, disabled }: {
+  preferences: ProjectScenarioPreferences
+  workspacePreferences: ScenarioPreferences
+  projectId: string
   selected: string
   onSelect: (id: string) => void
-  onToggle: (id: string, enabled: boolean) => void
-  onReset: () => void
+  onToggle: (scope: PreferenceScope, id: string, enabled: boolean) => void
+  onReset: (scope: PreferenceScope) => void
+  onInherit: () => void
   disabled: boolean
 }) {
+  const [scope, setScope] = useState<PreferenceScope>(projectId ? 'project' : 'workspace')
+  const editingScope = projectId && scope === 'project' ? 'project' : 'workspace'
+  const editing = editingScope === 'project' ? preferences : workspacePreferences
   return <>
     <label className="twb-environment-select"><span>研发场景</span><select aria-label="研发场景" value={selected} onChange={event => onSelect(event.target.value)}>
       <option value="">全部场景</option>
@@ -19,13 +26,16 @@ export function ScenarioControls({ preferences, selected, onSelect, onToggle, on
     <details className="twb-more twb-scenario-menu"><summary aria-label="管理研发场景"><Settings2 size={14} />场景管理</summary>
       <div className="twb-more-menu twb-scenario-menu-content">
         <p className="twb-more-reason">选择需要显示的研发场景。隐藏场景不会删除资产或停止任务。</p>
+        {projectId && <><label><span>配置范围</span><select aria-label="场景配置范围" value={editingScope} onChange={event => setScope(event.target.value === 'project' ? 'project' : 'workspace')}><option value="project">当前项目</option><option value="workspace">工作区默认</option></select></label>
+        <p className="twb-more-reason">{editingScope === 'project' ? (preferences.inherited ? '当前项目继承工作区默认；修改后成为独立配置。' : '当前项目使用独立配置。') : '工作区默认适用于未设置独立配置的项目。'}</p></>}
         {scenarioRegistry.list().map(item => <label key={item.id} className="twb-scenario-option">
-          <input type="checkbox" disabled={disabled} checked={preferences.enabled.includes(item.id)} onChange={event => onToggle(item.id, event.target.checked)} />
-          <span><strong>{item.label}</strong><small>{item.description}</small></span>
+          <input type="checkbox" disabled={disabled} checked={editing.enabled.includes(item.id)} onChange={event => onToggle(editingScope, item.id, event.target.checked)} />
+          <span><strong>{item.label}</strong><small>{item.description}</small>{!!item.dependencies?.length && <small>依赖：{item.dependencies.map(id => scenarioRegistry.get(id)?.label ?? id).join('、')}</small>}</span>
         </label>)}
-        <button type="button" disabled={disabled} onClick={onReset}>恢复全部场景</button>
+        <button type="button" disabled={disabled} onClick={() => onReset(editingScope)}>恢复全部场景</button>
+        {editingScope === 'project' && <button type="button" disabled={disabled || preferences.inherited} onClick={onInherit}>恢复继承工作区默认</button>}
         {disabled && <p className="twb-more-reason">请先配置工作区。</p>}
-        {preferences.diagnostics.map(message => <p key={message} className="twb-more-reason" role="status">{message}</p>)}
+        {editing.diagnostics.map(message => <p key={message} className="twb-more-reason" role="status">{message}</p>)}
       </div>
     </details>
   </>

@@ -17,7 +17,7 @@ function stableIdempotencyKey(value: string): string {
   return `continue-work:${(left >>> 0).toString(36)}${(right >>> 0).toString(36)}`
 }
 
-export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourceRevision, title, description, goal, navigate, notify }: {
+export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourceRevision, title, description, goal, navigate, notify, onCreated }: {
   api: WorkbenchRemote
   projectId: string
   sourceType: SourceType
@@ -28,6 +28,7 @@ export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourc
   goal: string
   navigate: (section: SectionId) => void
   notify: (message: string) => void
+  onCreated?: (workId: string) => void
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -52,6 +53,7 @@ export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourc
         origin,
       }))
       notify(`已从来源资产创建 Work：${result.work.workId}`)
+      onCreated?.(result.work.workId)
       navigate('work-center')
     } catch (cause) {
       const message = errorText(cause)
