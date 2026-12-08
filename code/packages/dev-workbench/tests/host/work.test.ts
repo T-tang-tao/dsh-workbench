@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { TestWorkbench } from '../../src/host/index.ts'
 import { scenarioRegistry } from '../../src/scenarios/builtins.js'
 import { scenarioWorkPayload } from '../../src/scenarios/work-launch.js'
+import { scenarioHandoffEntry } from '../../src/scenarios/asset-handoff.js'
 import { WorkService } from '../../src/work/service.ts'
 import type { WorkRepositoryPort } from '../../src/work/repository.ts'
 import type { WorkRecord } from '../../src/work/model.ts'
@@ -531,6 +532,22 @@ describe('scenario entry to existing Work Host boundary', () => {
       expect(replay.work.workId).toBe(result.work.workId)
     }
     expect(await host.listProjectWorks({ projectId: 'project-alpha' })).toHaveLength(scenarioRegistry.list().length)
+  })
+  it('preserves source identity, revision and destination on an existing asset handoff', async () => {
+    const host = setupHost()
+    const request = {
+      idempotencyKey: 'scene-handoff-req-01',
+      title: '设计已登记需求',
+      goal: '形成设计方案，等待审批',
+      origin: { kind: 'project_asset', entry: scenarioHandoffEntry('requirement', 'ui-design'), sourceType: 'requirement', sourceId: 'REQ-01', sourceRevision: '7', sourceRef: { projectId: 'project-alpha', assetType: 'requirement' as const, assetId: 'REQ-01' } },
+    }
+    const created = await host.createWork(request)
+    expect(created.work.origin).toEqual(request.origin)
+    expect(created.work.projectLinks).toMatchObject([{ projectId: 'project-alpha', relationType: 'source' }])
+    expect(created.work.status).toBe('draft')
+    expect((await host.createWork(request)).work.workId).toBe(created.work.workId)
+    const denied = setupHost([], async access => access.action !== 'link')
+    await expect(denied.createWork(request)).rejects.toThrow(/Project access denied/)
   })
   it('does not bypass project link authorization when a scenario is selected', async () => {
     const host = setupHost([], async request => request.action !== 'link')

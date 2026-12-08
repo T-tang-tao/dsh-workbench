@@ -18,6 +18,9 @@ function script(name: string): string {
 describe('verify chain runs the asset linters', () => {
   it('keeps both linters in the verify chain', () => {
     const verify = script('verify')
+    expect(verify).toContain('pnpm check:scenarios')
+    expect(script('check:scenarios')).toContain('tools/check-scenario-boundaries.mjs')
+    expect(existsSync(`${CODE_ROOT}tools/check-scenario-boundaries.mjs`)).toBe(true)
     expect(verify).toContain('pnpm lint:content')
     expect(script('lint:content')).toContain('lint:requirements')
     expect(script('lint:content')).toContain('lint:product-docs')

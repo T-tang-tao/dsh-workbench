@@ -5,6 +5,7 @@ import { workArchiveBlockers, workDeletable, workDeleteBlockers } from '../share
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { WorkCreateIntent } from './work-create-intent.js'
 import { scenarioRegistry } from '../scenarios/builtins.js'
+import { resolveScenarioHandoffTarget } from '../scenarios/asset-handoff.js'
 import type { AgentServices } from './agent.js'
 import { WorkPlanSection } from './WorkPlanSection.js'
 import { WorkRunSection } from './WorkRunSection.js'
@@ -111,7 +112,9 @@ function originText(work: Work): string {
   }
   if (work.origin.kind === 'project_asset' && work.origin.sourceType) {
     const owner = scenarioRegistry.ownerOfAsset(work.origin.sourceType)
-    if (owner) return `${owner.label} · ${work.origin.sourceId ?? work.origin.sourceType}`
+    const targetId = resolveScenarioHandoffTarget(work.origin.sourceRef?.assetType ?? work.origin.sourceType, work.origin.entry)
+    const target = targetId ? scenarioRegistry.get(targetId) : undefined
+    if (owner) return `${owner.label} · ${work.origin.sourceId ?? work.origin.sourceType}${target ? ' → ' + target.label : ''}`
   }
   const kind = originLabels[work.origin.kind] || work.origin.kind
   return work.origin.entry && work.origin.entry !== 'home' ? `${kind} · ${work.origin.entry}` : kind
