@@ -66,7 +66,7 @@ audience: AI coding agents (维护开发工作台本工程时生效)
 
 - 构建包输出到仓库根 `tmp/<task-id>/artifacts/dsh-dev-workbench.tgz`（默认 `tmp/dev-workbench/artifacts/`），安装到专用 `test` Profile（端口 3094），不部署 desktop。
 - 安装命令见 [README.md](README.md) 的「安装与回滚」段。
-- **推进方式：启新停旧，不再逐次确认。** `dev` 更新后优先执行一条命令 `cd code && pnpm dev:sync`：完成 `pnpm verify` → `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧实例（含其 `cmd.exe` 父进程）→ `dsh plugin --profile test remove` 再 `add <tgz>` → 重启 3094 → 核对安装包与源码构建 SHA256；安装前自动备份到 `tmp/dev-sync/backup/`。需要保留完整 Python 验证时用 `pnpm verify:full` 后再执行同步。手工排障时仍按原顺序执行；同版本包直接 `add` 会提示 Already up to date，必须先 `remove`。
+- **经本轮授权才更新本地 test Profile。** 仅在允许验证、打包和重启时执行 `cd code && pnpm dev:sync`，流程见[本地构建与发布](docs/ci-cd.md)。只做静态审核或文档治理时不运行同步；不要安装、触发本地自动同步钩子。
 - 构建缓存、日志、截图、隔离 Profile 和中间副本同样写入根部 `tmp/<task-id>/{cache,logs,profiles,scratch}/`，不得写在 `artifacts/`、源码目录或全局 Profile 根部。收尾只删除自己的 `tmp/<task-id>/` 精确目录；复用的 `test`、`desktop`、`web` Profile 和其它任务目录必须保留。
 - **构建与发布**：`dev` push 和版本 tag 不会启动 GitHub Actions。按交付范围手动执行 `pnpm verify`、`pnpm pack:plugin` 和 `node tools/check-package.mjs`，发布另需授权；tag 必须匹配 package.json 版本。`.tgz` 不提交进仓库（旧 `release/` 目录已废弃）。日期测试不得依赖本机时区。
 
