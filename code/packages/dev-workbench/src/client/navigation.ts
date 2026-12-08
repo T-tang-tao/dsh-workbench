@@ -1,6 +1,7 @@
 import { AlertTriangle, Bot, Boxes, Bug, CircleGauge, ClipboardList, FileCheck2, FileText, FolderKanban, FolderOpen, GitBranch, GitCompareArrows, LayoutDashboard, LayoutGrid, ListChecks, ListTodo, MessageSquarePlus, Route, ScanSearch, Settings2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { scenarioNavigation, type ScenarioSectionId } from '../scenarios/builtins.js'
+import { scenarioNavigation, scenarioRegistry, type ScenarioSectionId } from '../scenarios/builtins.js'
+import type { ScenarioRegistry, ScenarioNavigationPage } from '../scenarios/registry.js'
 
 /** 三个业务一级入口；Work 与 Project 合成「工作空间」的两个作用域，SuperAgent 主控由宿主侧栏独立注册。 */
 export type DomainId = 'workspace' | 'agents' | 'settings'
@@ -76,6 +77,18 @@ const domainList: readonly DomainDefinition[] = [
 export const domains: readonly DomainDefinition[] = domainList
 export const sidebarDomains: readonly DomainDefinition[] = domains.filter(domain => domain.sidebar)
 const scenarioIcons: Readonly<Record<string, LucideIcon>> = { ClipboardList, MessageSquarePlus, FileText, LayoutGrid, ListChecks, FileCheck2, Boxes, CircleGauge, ScanSearch, Bug, GitCompareArrows, GitBranch }
+/** Fail fast on impossible navigation declarations; this is a UI invariant, not ACL. */
+export function validateScenarioNavigation(pages: readonly ScenarioNavigationPage[], sharedIds: readonly string[], groupIds: readonly string[], iconIds: readonly string[]): void {
+  const seen = new Set(sharedIds)
+  for (const page of pages) {
+    if (seen.has(page.id)) throw new Error(`Duplicate navigation page: ${page.id}`)
+    if (!groupIds.includes(page.group)) throw new Error(`Unknown scenario navigation group: ${page.group}`)
+    if (!iconIds.includes(page.icon)) throw new Error(`Unknown scenario navigation icon: ${page.icon}`)
+    seen.add(page.id)
+  }
+}
+validateScenarioNavigation(scenarioNavigation, [...sharedProjectSections, ...mineSections, ...gitSections, ...domains.filter(domain => domain.id !== 'workspace').flatMap(domain => domain.sections)].map(page => page.id), workspaceGroups.map(group => group.id), Object.keys(scenarioIcons))
+
 export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, cockpit: AlertTriangle, 'work-center': ListTodo, 'git-env': GitBranch, projects: FolderKanban, 'project-works': ListTodo, overview: Route, assets: Boxes, files: FolderOpen, capabilities: Bot, 'agent-center': LayoutGrid, policy: Settings2, records: Bot, config: Settings2, ...Object.fromEntries(scenarioNavigation.map(page => [page.id, scenarioIcons[page.icon]])) }
 
 /** 旧域名继续可解析；新代码只应使用三个当前域。Work 与 Project 的旧域都落到「工作空间」。 */
@@ -173,3 +186,31 @@ export function panelKey(target: SectionId | DomainId | string): string {
   return domainOf(target).key
 }
 export function pageDefinition(section: SectionId): SectionDefinition { return sectionDefinition(section) }
+
+/** Shared pages remain available with every scenario hidden. Deep links never silently change pages. */
+export function scenarioNavigationView(domain: DomainDefinition, activeSection: SectionId, selected: string, enabled: readonly string[], registry: ScenarioRegistry = scenarioRegistry) {
+  const requested = domain.id === 'workspace' && enabled.includes(selected) ? registry.get(selected) : undefined
+  const scenario = requested?.pages.includes(activeSection) ? requested : undefined
+  const owner = registry.ownerOf(activeSection)
+  const blockedScenario = owner && !enabled.includes(owner.id) ? owner : undefined
+  const visibleSections = domain.sections.filter(item => {
+    if (scenario) return scenario.pages.includes(item.id)
+    const pageOwner = registry.ownerOf(item.id)
+    return !pageOwner || enabled.includes(pageOwner.id)
+  })
+  const groups = scenario ? undefined : domain.groups?.filter(group => visibleSections.some(item => item.group === group.id && !item.hidden))
+  const grouped = !!groups?.length
+  const pageGroup = domain.sections.find(item => item.id === activeSection)?.group
+  const activeGroup = grouped ? (groups!.some(group => group.id === pageGroup) ? pageGroup : groups![0].id) : undefined
+  const groupSections = activeGroup ? visibleSections.filter(item => item.group === activeGroup && !item.hidden) : []
+  return { scenario, blockedScenario, visibleSections, groups, grouped, activeGroup, groupSections }
+}
+
+/** Clicking the fallback tab on a blocked deep link must navigate, not merely scroll. */
+export function primarySectionTarget(view: ReturnType<typeof scenarioNavigationView>, activeSection: SectionId, id: string): SectionId | undefined {
+  if (view.grouped) {
+    if (id === view.activeGroup && !view.blockedScenario && view.visibleSections.some(item => item.id === activeSection && item.group === id)) return undefined
+    return view.visibleSections.find(item => item.group === id && !item.hidden)?.id
+  }
+  return view.visibleSections.find(item => item.id === id && !item.hidden && item.id !== activeSection)?.id
+}

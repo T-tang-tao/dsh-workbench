@@ -5,7 +5,7 @@ import type { AgentContext, AgentServices } from './agent.js'
 import type { WorkbenchStore } from './store.js'
 import { FirstRunSetup, firstRunSetupSeen, type WorkbenchConfig } from './modules/ConnectionSettings.js'
 import { RuntimeSetup } from './modules/RuntimeSetup.js'
-import { domainDefinition, needsEnvironment, needsProject, resolveSectionId, sectionDefinition, type DomainId, type SectionGroupId, type SectionId } from './navigation.js'
+import { domainDefinition, needsEnvironment, needsProject, resolveSectionId, scenarioNavigationView, primarySectionTarget, sectionDefinition, type DomainId, type SectionId } from './navigation.js'
 import { ProjectModal, Projects } from './Projects.js'
 import { AgentTask } from './modules/AgentTask.js'
 import { AgentRecords } from './modules/AgentRecords.js'
@@ -91,24 +91,12 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
       setSavedPreferences({ ...effective, workspace, project: effective.project.inherited ? { ...workspace, inherited: true } : effective.project })
     }
   }
-  const requestedScenario = activeDomain.id === 'workspace' && preferences.enabled.includes(selectedScenario) ? scenarioRegistry.get(selectedScenario) : undefined
-  const scenario = requestedScenario?.pages.includes(activeSection) ? requestedScenario : undefined
+  const navigationView = scenarioNavigationView(activeDomain, activeSection, selectedScenario, preferences.enabled)
+  const { scenario, blockedScenario, visibleSections, groups, grouped, activeGroup, groupSections } = navigationView
   // Deep links exit the focused view; a hidden scenario has an explicit recovery screen.
   useEffect(() => {
     if (selectedScenario && !scenario && activeDomain.id === 'workspace') setSelected({ root: workspaceRoot, id: '' })
   }, [selectedScenario, scenario, activeDomain.id, workspaceRoot])
-  const owner = scenarioRegistry.ownerOf(activeSection)
-  const blockedScenario = owner && !preferences.enabled.includes(owner.id) ? owner : undefined
-  const visibleSections = activeDomain.sections.filter(item => {
-    if (scenario) return scenario.pages.includes(item.id)
-    const pageOwner = scenarioRegistry.ownerOf(item.id)
-    return !pageOwner || preferences.enabled.includes(pageOwner.id)
-  })
-  const groups = scenario ? undefined : activeDomain.groups?.filter(group => visibleSections.some(item => item.group === group.id && !item.hidden))
-  const grouped = !!groups?.length
-  const pageGroup = sectionDefinition(activeSection).group
-  const activeGroup: SectionGroupId | undefined = grouped ? (groups!.some(group => group.id === pageGroup) ? pageGroup : groups![0].id) : undefined
-  const groupSections = activeGroup ? visibleSections.filter(item => item.group === activeGroup && !item.hidden) : []
   const definition = sectionDefinition(activeSection)
   const Icon = activeDomain.icon
   const [agent, setAgent] = useState<AgentContext>()
@@ -193,15 +181,9 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const sectionTabs = grouped ? groupSections : []
   const showSectionTabs = sectionTabs.length > 1
   const selectPrimary = (id: string): void => {
-    if (grouped) {
-      // 分区页签落到该分区第一个可见页；重复点击当前分区回到分区首页。
-      if (id === activePrimary) { pageScroll.current?.scrollTo({ top: 0 }); return }
-      const first = visibleSections.find(item => item.group === id && !item.hidden)?.id
-      if (first) store.setSection(first)
-      return
-    }
-    if (id === activeSection) { pageScroll.current?.scrollTo({ top: 0 }); return }
-    store.setSection(resolveSectionId(id))
+    const target = primarySectionTarget(navigationView, activeSection, id)
+    if (target) store.setSection(target)
+    else if (id === activePrimary) pageScroll.current?.scrollTo({ top: 0 })
   }
   const focusPrimaryTab = (id: string): void => { window.requestAnimationFrame(() => { document.querySelector<HTMLElement>(`[data-twb-primary-tab="${id}"]`)?.focus() }) }
   const onPrimaryTabKey = (event: React.KeyboardEvent<HTMLButtonElement>): void => {
