@@ -38,6 +38,7 @@ import { Reports } from './modules/Reports.js'
 import { Requirements } from './modules/Requirements.js'
 import { UiDesignAssets } from './modules/UiDesignAssets.js'
 import { Empty, ErrorBoundary, Hint, Loading, Status, type ModuleProps } from './ui.js'
+import { scenarioRegistry } from '../scenarios/builtins.js'
 
 /** 成功/警告提示自动收起：提示只是瞬时反馈，长期停留会挡住页面底部；用户也可手动关闭。 */
 export const NOTICE_TIMEOUT_MS = 6000
@@ -90,10 +91,16 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const [pinned, setPinned] = useState<SectionId | undefined>(section ? resolveSectionId(section) : undefined)
   const activeSection = pinned ?? resolveSectionId(state.sections[activeDomain.id])
   // 工作空间这类带分组的域先按分区导航，分区内再列页面；其他域直接列页面。
-  const groups = activeDomain.groups
+  const [selectedScenario, setSelectedScenario] = useState('')
+  const requestedScenario = activeDomain.id === 'workspace' ? scenarioRegistry.get(selectedScenario) : undefined
+  // A legacy/deep link outside the selection stays reachable; it exits the scenario view.
+  const scenario = requestedScenario?.pages.includes(activeSection) ? requestedScenario : undefined
+  useEffect(() => { if (requestedScenario && !scenario) setSelectedScenario('') }, [requestedScenario, scenario])
+  const visibleSections = scenario ? activeDomain.sections.filter(item => scenario.pages.includes(item.id)) : activeDomain.sections
+  const groups = scenario ? activeDomain.groups?.filter(group => visibleSections.some(item => item.group === group.id && !item.hidden)) : activeDomain.groups
   const grouped = !!groups?.length
   const activeGroup: SectionGroupId | undefined = grouped ? (sectionDefinition(activeSection).group ?? groups![0].id) : undefined
-  const groupSections = activeGroup ? activeDomain.sections.filter(item => item.group === activeGroup && !item.hidden) : []
+  const groupSections = activeGroup ? visibleSections.filter(item => item.group === activeGroup && !item.hidden) : []
   const definition = sectionDefinition(activeSection)
   const Icon = activeDomain.icon
   const [agent, setAgent] = useState<AgentContext>()
@@ -180,7 +187,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     if (grouped) {
       // 分区页签落到该分区第一个可见页；重复点击当前分区回到分区首页。
       if (id === activePrimary) { pageScroll.current?.scrollTo({ top: 0 }); return }
-      const first = firstGroupSection(id)
+      const first = scenario ? visibleSections.find(item => item.group === id && !item.hidden)?.id : firstGroupSection(id)
       if (first) store.setSection(first)
       return
     }
@@ -207,6 +214,12 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
         <div className="twb-header-title"><div className="twb-logo-mark"><Icon size={21} /></div><h1>{activeDomain.label}</h1><Hint text={activeDomain.description} /></div>
       </div>
       <div className="twb-header-actions">
+        {activeDomain.id === 'workspace' && <label className="twb-environment-select"><span>研发场景</span><select aria-label="研发场景" value={scenario?.id ?? ''} onChange={event => {
+          const id = event.target.value
+          setSelectedScenario(id)
+          const next = scenarioRegistry.get(id)
+          if (next) store.setSection(resolveSectionId(next.entry))
+        }}><option value="">全部场景</option>{scenarioRegistry.list().map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
         {showBack && <button aria-label="返回项目总览" onClick={() => navigate('projects')}><ArrowLeft size={14} />返回项目总览</button>}
         {showRefresh && <button aria-busy={refreshing || undefined} disabled={refreshing} onClick={() => { void store.refresh() }}><RefreshCw size={14} className={refreshing ? 'twb-spin' : ''} />{refreshing ? '正在刷新…' : '刷新'}</button>}
       </div>
