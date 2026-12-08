@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Plus, Bot } from 'lucide-react'
 import { ScenarioCapabilityPanel } from './capability-panel.js'
 import type { ScenarioDefinition } from '../registry.js'
+import { scenarioRegistry } from '../builtins.js'
 import { scenarioWorkPayload } from '../work-launch.js'
 import { WorkCreateIntent } from '../../client/work-create-intent.js'
 import { errorText, value } from '../../client/api.js'
@@ -10,6 +11,7 @@ import type { ModuleProps } from '../../client/ui.js'
 /** Use one durable Work record; the normal Work detail opens its bound main control. */
 export function ScenarioLaunchPanel({ scenario, store, state, navigate, services }: ModuleProps & { scenario: ScenarioDefinition }) {
   const [goal, setGoal] = useState('')
+  const [entryId, setEntryId] = useState('')
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState('')
   const [showCapabilities, setShowCapabilities] = useState(false)
@@ -19,9 +21,11 @@ export function ScenarioLaunchPanel({ scenario, store, state, navigate, services
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const launch = scenario.launch
   const projectId = state.filters.projectId
+  const card = entryId ? scenarioRegistry.taskEntry(scenario.id, entryId) : undefined
+  const needsEnv = Boolean(card?.needsEnv && !state.filters.env)
   if (!launch) return null
   const create = async (): Promise<void> => {
-    if (locked.current || !projectId || !goal.trim() || !state.project) return
+    if (locked.current || !projectId || !goal.trim() || !state.project || needsEnv) return
     locked.current = true
     setBusy(true)
     setFailure('')
@@ -32,7 +36,7 @@ export function ScenarioLaunchPanel({ scenario, store, state, navigate, services
       return mounted.current && current.workspace?.workspaceRoot === root && current.contextGeneration === generation && current.filters.projectId === projectId
     }
     try {
-      const payload = scenarioWorkPayload(scenario.id, projectId, goal)
+      const payload = scenarioWorkPayload(scenario.id, projectId, goal, { entryId, environment: state.filters.env })
       const idempotencyKey = request.current.keyFor({ title: payload.title, goal: payload.goal, description: payload.description, priority: payload.priority ?? 'normal' })
       const result = await value(store.api.createWork({ ...payload, idempotencyKey }))
       request.current.clear()
@@ -52,12 +56,15 @@ export function ScenarioLaunchPanel({ scenario, store, state, navigate, services
     <details>
       <summary><Bot size={16} />{launch.title}<span className="twb-muted">创建工作任务</span></summary>
       <div className="twb-card-body">
-        <label><span>本次目标</span><textarea aria-label="场景工作目标" rows={3} maxLength={5000} value={goal} placeholder={launch.placeholder} disabled={busy} onChange={event => setGoal(event.target.value)} /></label>
-        <p className="twb-muted">期望产物：{launch.expected.join(' · ')}</p>
+        {!!scenario.taskEntries?.length && <label><span>专业工作入口</span><select aria-label="专业工作入口" value={entryId} disabled={busy} onChange={event => { setEntryId(event.target.value); setFailure('') }}><option value="">自定义目标</option>{scenario.taskEntries.map(item => <option key={item.card.id} value={item.card.id}>{item.card.title}</option>)}</select></label>}
+        {card && <p className="twb-muted">{card.description}</p>}
+        {card?.needsEnv && <p className="twb-muted" role="status">{needsEnv ? '请先选择测试环境。' : '当前测试环境：' + state.filters.env}</p>}
+        <label><span>本次目标</span><textarea aria-label="场景工作目标" rows={3} maxLength={5000} value={goal} placeholder={card?.objective.replace('{project}', state.project?.project.name || projectId) ?? launch.placeholder} disabled={busy} onChange={event => setGoal(event.target.value)} /></label>
+        <p className="twb-muted">期望产物：{(card?.expected ?? launch.expected).join(' · ')}</p>
         <button type="button" aria-expanded={showCapabilities} onClick={() => setShowCapabilities(value => !value)}>{showCapabilities ? '收起场景团队与能力' : '查看场景团队与能力'}</button>
         {showCapabilities && <ScenarioCapabilityPanel scenario={scenario} service={services?.agentCenter} />}
         {failure && <div className="twb-alert" role="alert"><span>{failure}</span></div>}
-        <div className="twb-inline-actions"><button type="button" className="twb-primary" disabled={busy || !state.project || !goal.trim()} onClick={() => { void create() }}><Plus size={14} />{busy ? '正在创建…' : '创建并打开工作'}</button><button type="button" disabled={busy} onClick={() => navigate('project-works')}>查看项目工作</button></div>
+        <div className="twb-inline-actions"><button type="button" className="twb-primary" disabled={busy || !state.project || !goal.trim() || needsEnv} onClick={() => { void create() }}><Plus size={14} />{busy ? '正在创建…' : '创建并打开工作'}</button><button type="button" disabled={busy} onClick={() => navigate('project-works')}>查看项目工作</button></div>
       </div>
     </details>
   </section>

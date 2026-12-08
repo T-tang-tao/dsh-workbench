@@ -24,6 +24,13 @@ describe('scenario Work control', () => {
     expect(prompt).toContain('不受来源场景限制')
     expect(buildWorkControlPrompt({ ...context, scenarioSource: { ...source, projectId: 'other' } })).not.toContain('REQ-01')
   })
+  it('resolves an owned entry from Work provenance without giving execution permission', () => {
+    const prompt = buildWorkControlPrompt({ ...context, scenarioId: 'testing:test-execution', scenarioDescription: '用户选择的测试环境：staging' })
+    expect(prompt).toContain('测试执行与分析')
+    expect(prompt).toContain('用户选择的测试环境：staging')
+    expect(prompt).toContain('不是权限')
+    expect(buildWorkControlPrompt({ ...context, scenarioId: 'requirements:test-execution' })).not.toContain('专业工作入口：测试执行与分析')
+  })
   it('preserves legacy Work behavior and ignores unknown scenario IDs', () => {
     expect(buildWorkControlPrompt({ ...context, scenarioId: 'unknown' })).toBe(buildWorkControlPrompt(context))
     expect(buildWorkControlPrompt(context)).not.toContain('研发场景：')

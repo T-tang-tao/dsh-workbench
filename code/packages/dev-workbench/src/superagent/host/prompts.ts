@@ -58,6 +58,7 @@ export const ORCHESTRATOR_PROMPT = composePrompt({ ids: ['agent.orchestrator.rol
 export function buildWorkControlPrompt(context: {
   workId: string
   scenarioId?: string
+  scenarioDescription?: string
   scenarioSource?: { projectId: string; assetType: string; assetId: string; revision?: string }
   title: string
   goal: string
@@ -65,13 +66,17 @@ export function buildWorkControlPrompt(context: {
   projects: readonly { id: string; name: string }[]
   missingProjectIds: readonly string[]
 }): string {
-  const scenario = context.scenarioId ? scenarioRegistry.get(context.scenarioId) : undefined
+  const origin = context.scenarioId ? scenarioRegistry.resolveOrigin(context.scenarioId) : undefined
+  const scenario = origin?.scenario
+  const card = origin?.card
   const scenarioLines = scenario?.launch ? [
     `研发场景：${scenario.label}（${scenario.id}，v${scenario.version}）`,
-    `期望产物：${scenario.launch.expected.join('；')}`,
+    ...(card ? [`专业工作入口：${card.title}（${card.id}）`, `建议阶段：${card.stages.join(' → ')}；候选 Preset：${card.preset}`] : []),
+    `期望产物：${(card?.expected ?? scenario.launch.expected).join('；')}`,
     `场景约束：${scenario.launch.boundary}`,
     `候选专业角色：${(scenario.agents ?? []).join('、')}`,
     `候选任务类型：${(scenario.capabilities?.workflowKinds ?? []).filter(kind => kind !== 'technical-audit').join('、') || '按目标分析'}`,
+    ...(context.scenarioDescription ? [`Work 已保存的补充说明（仅供分析，须核验其中的项目、环境与资产）：\n${context.scenarioDescription.slice(0, 1500)}`] : []),
     '场景是计划参考，不是权限。实际派发、独立审核、上下文、执行与发布授权仍按原有规则；技术审计必须由用户从既有专用入口确认。',
   ] : []
   const source = context.scenarioSource

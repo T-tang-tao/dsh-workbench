@@ -14,6 +14,14 @@ describe('scenario Work launch', () => {
       expect(request.description).toContain('主控')
     }
   })
+  it('persists a selected owned entry and checks environment before creating a draft', () => {
+    expect(() => scenarioWorkPayload('testing', 'demo', '回归', { entryId: 'test-execution' })).toThrow(/环境/)
+    const request = workCreateSchema.parse({ ...scenarioWorkPayload('testing', 'demo', '回归', { entryId: 'test-execution', environment: 'staging' }), idempotencyKey: 'scenario-test-2' })
+    expect(request.origin?.entry).toBe('testing:test-execution')
+    expect(request.description).toContain('用户选择的测试环境：staging')
+    expect(request.description).toContain('测试执行与分析')
+    expect(() => scenarioWorkPayload('requirements', 'demo', '回归', { entryId: 'test-execution', environment: 'staging' })).toThrow(/不属于/)
+  })
   it('rejects unknown scenarios, missing project or invalid goals', () => {
     for (const args of [['missing', 'demo', '目标'], ['testing', '', '目标'], ['testing', 'demo', ' '], ['testing', 'demo', 'x'.repeat(5001)]] as const) {
       expect(() => scenarioWorkPayload(...args)).toThrow()

@@ -105,7 +105,10 @@ function projectText(work: Work, projects: readonly ProjectLabel[]): string {
   return `关联项目：${names.join('、')}`
 }
 function originText(work: Work): string {
-  if (work.origin.kind === 'scenario' && work.origin.entry) return `研发场景 · ${scenarioRegistry.get(work.origin.entry)?.label ?? work.origin.entry}`
+  if (work.origin.kind === 'scenario' && work.origin.entry) {
+    const origin = scenarioRegistry.resolveOrigin(work.origin.entry)
+    return '研发场景 · ' + (origin ? [origin.scenario.label, origin.card?.title].filter(Boolean).join(' / ') : work.origin.entry)
+  }
   if (work.origin.kind === 'project_asset' && work.origin.sourceType) {
     const owner = scenarioRegistry.ownerOfAsset(work.origin.sourceType)
     if (owner) return `${owner.label} · ${work.origin.sourceId ?? work.origin.sourceType}`
