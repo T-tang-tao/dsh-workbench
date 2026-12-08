@@ -181,7 +181,9 @@ describe('service git workflow', () => {
 
     const firstMerge = await service.git('SA-GIT', 'merge', {}, SESSION)
     expect(firstMerge).toMatchObject({ status: 'approval_required' })
-    expect(approvals[0].operation).toBe('git:merge:sa/sa-git:main')
+    const source = git(root, ['rev-parse', 'HEAD'])
+    const base = git(root, ['rev-parse', 'main'])
+    expect(approvals[0].operation).toBe(`git:merge:sa/sa-git:main:${source}:${base}`)
 
     await service.grantMandate('SA-GIT', approvals[0].operation, 'once', 'tester')
     const merged = await service.git('SA-GIT', 'merge', {}, SESSION)

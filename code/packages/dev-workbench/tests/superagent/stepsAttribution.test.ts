@@ -195,6 +195,9 @@ describe('阶段步骤归集与验收决策（F19）', () => {
     expect(decided.stage).toBe('delivery')
     const afterDecision = store.ticket('SA-ATTR')!
     expect(afterDecision.stages.find(stage => stage.name === 'testing')?.status).toBe('PASSED')
+    const acceptedAt = afterDecision.stages.find(stage => stage.name === 'testing')?.acceptedAt
+    expect(acceptedAt).toEqual(expect.any(String))
+    expect(afterDecision.stages.find(stage => stage.name === 'delivery')?.enteredAt).toBe(acceptedAt)
     expect(afterDecision.status).toBe('READY')
   })
 

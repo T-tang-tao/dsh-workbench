@@ -38,7 +38,7 @@ audience: 维护者与 AI coding agents
 | 代码结构与依赖边界 | [工程架构](architecture.md) | 只做代码导航，不复制业务规则 |
 | Agent 提示词的分层、验收契约与长度预算（跨模块：Workbench 与 SuperAgent 共用） | [提示词契约](prompt-contract.md) | 只定义提示词结构与可测性；业务规则引用模块规格，判定口径以 `eval.ts` 为准 |
 | Prompt 管理的目标架构、方案取舍、版本治理与试点回滚边界（#123） | [Prompt 架构决策](design/prompt-architecture.md) | Worker、主控、审核、preset 与客户端静态规则已迁移，Skills 已登记；实际注入边界和未验证项见 ADR |
-| CI/CD 与发布 | [GitHub Actions 发布说明](ci-cd.md) | `dev` 只上传构建 Artifact，版本 tag 才创建正式 Release |
+| 构建与发布 | [本地构建与发布](ci-cd.md) | 手动验证、打包和记录校验和，正式发布需维护者授权 |
 | 界面上一级导航、页签、页面标题与实体名怎么对齐 | [界面命名规范](naming.md) | 只定命名；页面行为与权限看模块规格 |
 | 工程审视模式与证据契约 | [Engineering Excellence](engineering-excellence.md) | 已支持显式深度开发、确定性证据门禁与只读审计；真实运行验收单独记录 |
 | 一次性计划与已吸收设计 | [归档索引](archive/README.md) | 当前规则不在归档文档中维护 |

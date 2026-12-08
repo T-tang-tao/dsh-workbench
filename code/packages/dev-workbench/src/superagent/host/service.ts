@@ -1107,7 +1107,9 @@ export class SuperagentService {
       sourceKind,
       status,
       stage,
-      stages: stages.map(item => item.name === stage && status === 'READY' ? { ...item, status: 'READY' as const } : item),
+      stages: stages.map(item => item.name === stage && item.status !== 'PASSED'
+        ? { ...item, enteredAt: now, ...(status === 'READY' ? { status: 'READY' as const } : {}) }
+        : item),
       acceptance,
       plan,
       autonomy: technicalAudit ? 'manual' : input.autonomy ?? projectPolicy.autonomy,
@@ -1325,6 +1327,7 @@ export class SuperagentService {
     const now = new Date().toISOString()
     try {
       await this.slots.reserve(ticketId, 'review', async () => {
+        const queuedAt = this.mustTicket(ticketId).queuedAt
         await this.store.updateTicket(ticketId, current => ({
           ...current,
           activeAssignmentId: undefined,
@@ -1334,7 +1337,7 @@ export class SuperagentService {
           revision: current.revision + 1,
           updatedAt: now,
         }))
-        await this.dispatcher.dispatch(this.mustTicket(ticketId))
+        await this.dispatcher.dispatch(this.mustTicket(ticketId), queuedAt)
       })
     } catch (error) {
       if (this.slots.isCapacityError(error)) {
@@ -1651,11 +1654,11 @@ export class SuperagentService {
       .filter(step => step.role === 'review' || step.status === 'FAILED' || isDeepDevelopmentStep(step))
     if (open.length > 0) throw new Error(`本阶段还有未完成的计划步骤：${open.map(step => step.title).join('、')}`)
     const now = new Date().toISOString()
-    const stages = ticket.stages.map(item => item.name === ticket.stage ? { ...item, status: 'PASSED' as const } : item)
+    const stages = ticket.stages.map(item => item.name === ticket.stage ? { ...item, status: 'PASSED' as const, acceptedAt: now } : item)
     const next = stages.find(item => item.status !== 'PASSED')
     const updated = await this.store.updateTicket(ticketId, current => ({
       ...current,
-      stages,
+      stages: stages.map(item => item.name === next?.name ? { ...item, enteredAt: now, acceptedAt: undefined } : item),
       latestDecision: 'PASS',
       status: next ? 'READY' : 'COMPLETED',
       stage: next?.name ?? current.stage,
@@ -1783,6 +1786,7 @@ export class SuperagentService {
     const brief = decision.kind === 'REPAIR' ? this.reviewFindingsBrief(ticket) : ''
     const rewind: StageName | undefined = decision.kind === 'REPAIR' && ticket.stage === 'testing'
       && ticket.stages.some(item => item.name === 'development') ? 'development' : undefined
+    const now = new Date().toISOString()
     await this.store.updateTicket(ticketId, current => ({
       ...current,
       status: 'READY',
@@ -1793,8 +1797,8 @@ export class SuperagentService {
       blockedReason: brief ? `${decision.reason}。待修复问题：${brief}` : undefined,
       stages: current.stages.map(item => {
         if (rewind) {
-          if (item.name === rewind) return { ...item, status: 'READY' as const }
-          if (item.name === current.stage) return { ...item, status: 'PENDING' as const }
+          if (item.name === rewind) return { ...item, status: 'READY' as const, enteredAt: now, acceptedAt: undefined }
+          if (item.name === current.stage) return { ...item, status: 'PENDING' as const, enteredAt: undefined, acceptedAt: undefined }
           return item
         }
         return item.name === current.stage && item.status !== 'PASSED' ? { ...item, status: 'READY' as const } : item
@@ -1873,12 +1877,6 @@ export class SuperagentService {
         continue
       }
       const reviewRequested = Boolean(next.reviewDispatchRequestedAt)
-      await this.store.updateTicket(next.ticketId, current => ({
-        ...current,
-        queuedAt: undefined,
-        revision: current.revision + 1,
-        updatedAt: new Date().toISOString(),
-      }))
       try {
         if (reviewRequested) {
           const step = nextPendingStep(next)

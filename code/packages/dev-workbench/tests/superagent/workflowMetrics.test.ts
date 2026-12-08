@@ -59,6 +59,36 @@ describe('ledger-derived workflow assessments', () => {
     expect(first.medianCycleTimeMs).toBeUndefined()
   })
 
+  it('counts confirmed dispatch samples and accepted stage visits without filling historical gaps', () => {
+    const measured = ticket('T1')
+    measured.stages = [
+      { name: 'analysis', status: 'PASSED', enteredAt: at(0), acceptedAt: at(3) },
+      { name: 'development', status: 'PASSED', enteredAt: at(3), acceptedAt: at(20) },
+      { name: 'testing', status: 'PASSED' },
+    ]
+    const result = assessWorkflow([measured], {
+      assignments: [
+        { ...assignment('T1', 'A1'), sessionIds: ['first', 'retry'], dispatchTimings: [
+          { queuedAt: at(1), preparedAt: at(4), confirmedAt: at(5) },
+          { queuedAt: at(6), preparedAt: at(8), confirmedAt: at(9) },
+        ] },
+        { ...assignment('T1', 'A2'), dispatchTimings: [
+          { preparedAt: at(11), confirmedAt: at(10) },
+          { preparedAt: at(8), confirmedAt: at(10) },
+        ] },
+        assignment('T1', 'old'),
+        { ...assignment('foreign', 'X'), dispatchTimings: [{ queuedAt: at(1), preparedAt: at(2), confirmedAt: at(3) }] },
+      ],
+      sessions: [], evals: [], reviews: [],
+    })
+    expect(result.dispatchLatency).toEqual({ sampleCount: 3, medianMs: 60_000 })
+    expect(result.queueWait).toEqual({ sampleCount: 2 })
+    expect(result.stageDwell).toEqual([
+      { stage: 'analysis', sampleCount: 1 },
+      { stage: 'development', sampleCount: 1 },
+    ])
+  })
+
   it('excludes ambiguous first timestamps and reused attempts from the cycle sample', () => {
     const slots = [ticket('T1', 'COMPLETED', at(10)), ticket('T2'), ticket('T3', 'COMPLETED', at(30)), ticket('T4', 'COMPLETED', at(7))]
     const result = assessWorkflow(slots, {
