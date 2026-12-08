@@ -200,7 +200,7 @@ issues: 170
 
 ## SuperAgent 公共编排 Remote 与工具
 
-源码快照 `2525b8d1cff053fa13bce7821eaf53baf150b5c7`。所有 43 个 SuperAgent Remote 归 shared，不是场景独占权限。40 个走 run 包装（ready、assertHumanRemote、调用 action），3 个显式调用 assertHumanRemote；10 个 Agent 工具从另一注册入口暴露。下面仅记录静态直接调用关系，不能证明下游策略或调用者身份覆盖完整。
+源码快照 `2525b8d1cff053fa13bce7821eaf53baf150b5c7`。所有 43 个 SuperAgent Remote 归 shared，不是场景独占权限。40 个走 run 包装（ready、assertHumanRemote、调用 action），3 个显式调用 assertHumanRemote；11 个 Agent 工具（含 AUDIT_READ 常量注册）从另一注册入口暴露。下面仅记录静态直接调用关系，不能证明下游策略或调用者身份覆盖完整。
 
 | 公共职责 | Remote | 直接 Service 调用 | 人工 Remote 门禁 |
 | --- | --- | --- | --- |
@@ -253,7 +253,8 @@ issues: 170
 | `dsh_superagent_draft` | 无（草稿 / workflow route） | 无（不能据此判断下游授权） |
 | `dsh_superagent_submit` | `createTicket` | 有 |
 | `dsh_superagent_read` | `ticket`、`tickets` | 无（不能据此判断下游授权） |
-| `dsh_superagent_agents` | `agents`、`readTechnicalAuditFile` | 有 |
+| `dsh_superagent_agents` | `agents` | 无（不能据此判断下游授权） |
+| `dsh_superagent_audit_read` | `readTechnicalAuditFile` | 有 |
 | `dsh_superagent_report` | `report` | 有 |
 | `dsh_superagent_review` | `submitReview` | 有 |
 | `dsh_superagent_deliverable` | `addDeliverable` | 无（不能据此判断下游授权） |
