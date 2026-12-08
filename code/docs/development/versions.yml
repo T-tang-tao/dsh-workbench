@@ -1,0 +1,15 @@
+# 本仓库的版本集成清单。权威副本：origin/dev。
+# 没有条目就没有获准派工的新版本；不从包版本号猜测。
+# 新条目先经项目负责人审核，通过治理 PR 登记，再从确认的 dev 完整提交建集成分支。
+# 状态：planned → active → frozen → integrated；仅 active 接收普通任务。
+# 参考格式（示例不生效）：
+# versions:
+#   "vX.Y":
+#     integration_branch: release/vX.Y
+#     promotion_target: dev
+#     base_commit: <创建集成分支时确认的 dev 完整 SHA>
+#     owner: <实际 GitHub 账号>
+#     scope: <版本范围或追踪 Issue>
+#     acceptance: <验收条件与证据链接>
+#     status: planned
+versions: {}
