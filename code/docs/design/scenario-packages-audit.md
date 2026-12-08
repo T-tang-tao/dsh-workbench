@@ -149,3 +149,13 @@ prompt-packs/skill-catalog.json（schemaVersion 1）列出 15 个 Skill：
 5. 现有数据：场景声明只保存 ID、版本、可用性及必要配置；现有项目资产和 Work/Run/Artifact/SuperAgent 数据不迁移、不复制、不删除。迁移如确有必要另行设计。
 
 本轮补齐角色、技能、入口、路由、工具及主要权限证据的初步清单，但未达到 #170 完整验收。待核实：全量 Remote/工具注册与角色授权调用关系、二级 UI/旧路由完整覆盖、模块规格对照、实际运行基线和独立审核。
+
+## 第三轮：端点覆盖扫描及规格对照
+
+基线全文件文本扫描：host/index.ts 的 174 个 @Remote 声明全部在 host/tools.ts 的 descriptors（76）或 AGENT_EXCLUDED（98）中，两个集合无未对应项。173 个端点的 assertAgentRemoteCall 调用显式传入 this.ctx；listWorkRunsPage 未传入，可能遗漏真实 Remote principal 校验。须补齐并测试，不将静态差异直接表述为已证实可利用漏洞。SuperAgent Remote 另有 assertHumanRemote 与统一调用包装。实际注册器遍历 Typert 生成方法，验证描述符和服务方法存在；toolsOnly preset 复用现有服务，AGENT_EXCLUDED 不代表任意人类访问已授权。Work、UI Design、Git 凭据与人工审批相关端点不得因场景引用而开放给 Agent。
+
+对照 workbench-engine-boundary、prompt-architecture、work、superagent、workbench、ui-design-studio、test-engine 规格：保持单插件、原生会话、统一授权与状态权威；场景仅组织入口、角色/资源引用和已有业务能力。场景化的新增行为由 SCENE-002 契约定义，既有业务规格不被替换。
+
+开发治理发现：当前 origin/dev 的 versions.yml 为空，项目负责人已明确授权 release/scenario-packages 和单人连续推进，但权威清单尚未登记。该版本分支上保留授权与追踪记录，不擅自改动 dev；其余执行者仍应遵循仓库治理规则，最终版本合并前补齐登记或经负责人明确例外。现有已建任务分支不重命名。
+
+剩余验证：未逐一跟踪每个端点内部业务函数及所有二级 UI 调用，未执行真实 Profile、verify 或独立第二执行者审核；故 #170 的原始全量验收仍未全部满足。安全修复与后续契约可以作为可审查增量交付，运行验收保留至 #182。
