@@ -87,7 +87,6 @@ export function validateScenarioNavigation(pages: readonly ScenarioNavigationPag
     seen.add(page.id)
   }
 }
-validateScenarioNavigation(scenarioNavigation, [...sharedProjectSections, ...mineSections, ...gitSections, ...domains.filter(domain => domain.id !== 'workspace').flatMap(domain => domain.sections)].map(page => page.id), workspaceGroups.map(group => group.id), Object.keys(scenarioIcons))
 
 export const sectionIcons: Partial<Record<SectionId, LucideIcon>> = { home: LayoutDashboard, cockpit: AlertTriangle, 'work-center': ListTodo, 'git-env': GitBranch, projects: FolderKanban, 'project-works': ListTodo, overview: Route, assets: Boxes, files: FolderOpen, capabilities: Bot, 'agent-center': LayoutGrid, policy: Settings2, records: Bot, config: Settings2, ...Object.fromEntries(scenarioNavigation.map(page => [page.id, scenarioIcons[page.icon]])) }
 
@@ -109,13 +108,16 @@ const sectionAliases: Record<string, SectionId> = {
   preferences: 'config',
 }
 
+// Legacy section aliases are reserved as well: otherwise a new page could be silently shadowed.
+validateScenarioNavigation(scenarioNavigation, [...sharedProjectSections, ...mineSections, ...gitSections, ...domains.filter(domain => domain.id !== 'workspace').flatMap(domain => domain.sections)].map(page => page.id).concat(Object.keys(sectionAliases) as SectionId[]), workspaceGroups.map(group => group.id), Object.keys(scenarioIcons))
+
 export function resolveSectionId(section: string): SectionId {
-  const target = sectionAliases[section] || section
+  const target = Object.hasOwn(sectionAliases, section) ? sectionAliases[section] : section
   for (const domain of domains) { if (domain.sections.some(item => item.id === target)) return target as SectionId }
   return 'home'
 }
 export function domainDefinition(id: string): DomainDefinition {
-  const target = domainAliases[id] || id
+  const target = Object.hasOwn(domainAliases, id) ? domainAliases[id] : id
   return domains.find(domain => domain.id === target) || domains[0]
 }
 export function domainOf(section: string): DomainDefinition {
@@ -139,7 +141,7 @@ export function needsProject(section: string): boolean { return !isWorkspaceWide
 const groupAliases: Record<string, SectionGroupId> = { delivery: 'version', defects: 'testing' }
 
 export function resolveGroupId(group: string): SectionGroupId | undefined {
-  const target = groupAliases[group] || group
+  const target = Object.hasOwn(groupAliases, group) ? groupAliases[group] : group
   return workspaceGroups.some(item => item.id === target) ? target as SectionGroupId : undefined
 }
 
