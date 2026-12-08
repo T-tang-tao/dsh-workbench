@@ -1,3 +1,11 @@
+---
+title: 研发场景包静态架构审计
+type: design
+status: draft
+updated: 2026-12-08
+issues: 170
+---
+
 # SCENE-001 场景包化首轮静态审计（工作稿）
 
 状态：待完整审计、评审；不作为已确认的业务规格。
