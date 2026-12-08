@@ -639,6 +639,10 @@ export interface WorkflowVerdictSample {
   observed: number
   passed: number
 }
+export interface WorkflowDurationSample {
+  sampleCount: number
+  medianMs?: number
+}
 export interface RunCenterAssessmentMetrics {
   openBlockedTickets: number
   firstExecutionEval: WorkflowVerdictSample
@@ -647,6 +651,9 @@ export interface RunCenterAssessmentMetrics {
   requestedReworkTickets: number
   cycleSampleCount: number
   medianCycleTimeMs?: number
+  queueWait?: WorkflowDurationSample
+  dispatchLatency?: WorkflowDurationSample
+  stageDwell?: (WorkflowDurationSample & { stage: StageName })[]
 }
 export interface RunCenterWorkflowMetrics {
   kind: RunCenterWorkflowKind

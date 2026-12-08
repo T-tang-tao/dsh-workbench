@@ -45,7 +45,7 @@ SuperAgent 已经具备一条可运行的研发闭环：`kind` 决定阶段模�
 - 编排与状态：[service.ts](../../packages/dev-workbench/src/superagent/host/service.ts)、[dispatch.ts](../../packages/dev-workbench/src/superagent/host/dispatch.ts)、[slots.ts](../../packages/dev-workbench/src/superagent/host/slots.ts)、[recovery.ts](../../packages/dev-workbench/src/superagent/host/recovery.ts)、[autonomy.ts](../../packages/dev-workbench/src/superagent/host/autonomy.ts)。
 - 质量门禁：[eval.ts](../../packages/dev-workbench/src/superagent/host/eval.ts)、[promotion.ts](../../packages/dev-workbench/src/superagent/host/promotion.ts)、[plan.ts](../../packages/dev-workbench/src/superagent/host/plan.ts)、[gh.ts](../../packages/dev-workbench/src/superagent/host/gh.ts)。
 - 度量与反馈：[board.ts](../../packages/dev-workbench/src/superagent/host/board.ts)、[run-center.ts](../../packages/dev-workbench/src/superagent/host/run-center.ts)、[store.ts](../../packages/dev-workbench/src/superagent/host/store.ts)、[feedback-workflow.ts](../../packages/dev-workbench/src/host/feedback-workflow.ts)、[feedback.py](../../packages/dev-workbench/runtime/workbench/feedback.py)。
-- 仓库检查：[package.json](../../package.json)、[plugin-release.yml](../../../.github/workflows/plugin-release.yml)、[check-docs.mjs](../../tools/check-docs.mjs)、[check-content.mjs](../../tools/check-content.mjs)。
+- 仓库检查：[package.json](../../package.json)、[本地构建与发布](../ci-cd.md)、[check-docs.mjs](../../tools/check-docs.mjs)、[check-content.mjs](../../tools/check-content.mjs)。
 
 ### 2.3 判断口径
 
@@ -122,7 +122,7 @@ SuperAgent 已经具备一条可运行的研发闭环：`kind` 决定阶段模�
 | L2 单元 | 人工 `quality-receipt.mjs L2`，固定的窄单元集合；不会替代全仓验证 |
 | L3 集成 | 真实 Workbench Run 归档及同项目、同源码版本校验，开发侧等效证据单独标注 |
 | L4 真实流程 | 在维护者认可的 test Profile 完整执行 Worker → Report → Eval → 独立 Reviewer → 人工验收；目前没有新的真实验收记录 |
-| CI | `plugin-release.yml`：`pnpm verify` + 打包 + 三平台 install smoke | 已符合；没有 E2E Ticket 任务 |
+| 手动交付验证 | 当次源码的本地全量验证、打包检查与校验和；按需执行干净安装冒烟 | 过程以[本地构建与发布](../ci-cd.md)为准；历史 Actions 结果仅对应原提交 |
 
 ### 5.2 缺口
 

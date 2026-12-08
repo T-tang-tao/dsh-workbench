@@ -59,7 +59,13 @@ const planStepSchema = z.object({
   status: planStatusSchema.optional(),
   dependsOn: z.array(z.string()).optional(),
 })
-const stageStateSchema = z.object({ name: stageNameSchema, status: stageStatusSchema, assignmentId: z.string().optional() })
+const stageStateSchema = z.object({
+  name: stageNameSchema,
+  status: stageStatusSchema,
+  assignmentId: z.string().optional(),
+  enteredAt: z.string().optional(),
+  acceptedAt: z.string().optional(),
+})
 const linkSchema = z.object({ kind: z.enum(['requirement', 'proposal', 'run', 'document', 'feedback', 'defect', 'ticket', 'work']), id: z.string(), title: z.string() })
 const originSchema = z.object({
   kind: z.enum(['requirement', 'proposal', 'feedback', 'defect', 'document', 'ticket', 'text']),
@@ -169,6 +175,11 @@ export const assignmentSchema = z.object({
   createdAt: z.string(),
   startedAt: z.string().optional(),
   deadlineAt: z.string().optional(),
+  dispatchTimings: z.array(z.object({
+    queuedAt: z.string().optional(),
+    preparedAt: z.string(),
+    confirmedAt: z.string(),
+  })).optional(),
   endedAt: z.string().optional(),
   endReason: assignmentEndSchema.optional(),
   isolationId: z.string().optional(),

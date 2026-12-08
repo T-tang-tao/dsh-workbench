@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import type { RunCenterRunView, RunCenterWorkflowKind } from '../shared/api.ts'
+import type { RunCenterRunView, RunCenterWorkflowKind, WorkflowDurationSample } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
 import { duration, STAGE_LABEL, statusClass, STATUS_LABEL, time } from './labels.ts'
 
@@ -12,6 +12,10 @@ const ROUTE_LABEL: Record<RunCenterWorkflowKind, string> = {
 
 function rate(passed: number, observed: number): string {
   return observed ? `${passed}/${observed}` : '—'
+}
+
+function durationSample(sample: WorkflowDurationSample): string {
+  return `${sample.medianMs === undefined ? '—' : duration(sample.medianMs)}（有效样本 ${sample.sampleCount}）`
 }
 
 function tone(severity: string): string {
@@ -106,6 +110,10 @@ export function RunCenter({ store, onOpenRecord, onClose }: { store: SuperagentS
             汇总 {rate(row.assessments.firstReview.integration.passed, row.assessments.firstReview.integration.observed)} ·
             要求返工 {rate(row.assessments.requestedReworkTickets, row.assessments.reviewedTickets)} 张 ·
             执行周期中位数 {row.assessments.medianCycleTimeMs === undefined ? '—' : duration(row.assessments.medianCycleTimeMs)}（有效样本 {row.assessments.cycleSampleCount}）
+            {row.assessments.queueWait && <> · 排队用时 {durationSample(row.assessments.queueWait)}</>}
+            {row.assessments.dispatchLatency && <> · 派发用时 {durationSample(row.assessments.dispatchLatency)}</>}
+            {row.assessments.stageDwell?.length ? <div>阶段停留 {row.assessments.stageDwell.map(item =>
+              `${STAGE_LABEL[item.stage]} ${durationSample(item)}`).join('／')}</div> : null}
           </div>}
         </li>)}</ul>
       </details>}

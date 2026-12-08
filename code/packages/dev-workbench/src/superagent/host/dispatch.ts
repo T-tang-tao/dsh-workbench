@@ -59,7 +59,8 @@ export class Dispatcher {
   private get policy(): PolicyEngine { return this.deps.policy }
   private get runtime(): Runtime { return this.deps.runtime }
 
-  async dispatch(ticket: TicketRecord): Promise<void> {
+  async dispatch(ticket: TicketRecord, queuedAt = ticket.queuedAt): Promise<void> {
+    const preparedAt = new Date().toISOString()
     assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     await this.deps.revalidate(ticket)
     const step = currentStep(ticket)
@@ -214,6 +215,7 @@ export class Dispatcher {
           ...current,
           status: 'RUNNING',
           startedAt: runningAt,
+          dispatchTimings: [...(current.dispatchTimings ?? []), { queuedAt, preparedAt, confirmedAt: runningAt }],
           deadlineAt: deadlineFrom(runningAt, timeoutMinutes),
         }
       })
@@ -238,6 +240,8 @@ export class Dispatcher {
     }
     assignment = liveAssignment
     ticket = liveTicket
+    const queuedAt = ticket.queuedAt
+    const preparedAt = new Date().toISOString()
     assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     await this.stopPreviousExecution(ticket, assignment)
     const step = assignment.stepId ? ticket.plan.find(item => item.id === assignment.stepId) : undefined
@@ -364,6 +368,7 @@ export class Dispatcher {
           ...current,
           status: 'RUNNING',
           startedAt: runningAt,
+          dispatchTimings: [...(current.dispatchTimings ?? []), { queuedAt, preparedAt, confirmedAt: runningAt }],
           deadlineAt: deadlineFrom(runningAt, timeoutMinutes),
           endedAt: undefined,
           endReason: undefined,

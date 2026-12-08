@@ -268,6 +268,7 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     const queued = await service.retryTicket('SA-RETRY', 'resume')
     expect(queued).toMatchObject({ status: 'BLOCKED', waitingOn: 'queue' })
     expect(store.ticket('SA-RETRY')?.queuedRetry).toEqual({ assignmentId: 'asg-original', mode: 'resume' })
+    const enqueuedAt = store.ticket('SA-RETRY')?.queuedAt
     await store.updateAssignment('asg-worker', current => ({ ...current, status: 'ENDED', endReason: 'COMPLETED' }))
     await (service as unknown as { drainWorkerQueue(): Promise<void> }).drainWorkerQueue()
 
@@ -276,6 +277,7 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     expect(latest.queuedAt).toBeUndefined()
     expect(latest.queuedRetry).toBeUndefined()
     expect(store.assignments('SA-RETRY')).toHaveLength(1)
+    expect(store.assignment('asg-original')?.dispatchTimings).toMatchObject([{ queuedAt: enqueuedAt }])
     expect(prompts.some(item => item.text.includes('重试（resume）'))).toBe(true)
   })
 
@@ -310,6 +312,7 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     expect(['ASSIGNED', 'IN_PROGRESS']).toContain(started.status)
     expect(prompts.some(item => item.sessionId.startsWith('sa-worker-SA-Q1'))).toBe(true)
     expect(store.events('SA-Q1').some(item => item.type === 'assignment.started')).toBe(true)
+    expect(store.assignments('SA-Q1')[0]?.dispatchTimings).toMatchObject([{ queuedAt: first.queuedAt }])
   })
 
   it('执行超时后结束记录、阻塞 Ticket、取消 Session 并让队列补位', async () => {
