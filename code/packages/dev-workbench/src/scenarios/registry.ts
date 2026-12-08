@@ -62,6 +62,9 @@ export class ScenarioRegistry {
       if (!input.label.trim() || !input.description.trim() || !input.pages.length || !input.pages.includes(input.entry)) throw new Error(`Invalid scenario entry: ${input.id}`)
       if (input.navigation && (input.navigation.length !== input.pages.length || input.navigation.some(page => !input.pages.includes(page.id) || !page.label.trim() || !page.description.trim() || !page.group.trim() || !page.icon.trim() || !Number.isFinite(page.order)) || new Set(input.navigation.map(page => page.id)).size !== input.navigation.length)) throw new Error(`Invalid scenario navigation: ${input.id}`)
       if (input.launch && (!input.launch.title.trim() || !input.launch.placeholder.trim() || !input.launch.boundary.trim() || !input.launch.expected.length || input.launch.expected.some(item => !item.trim()))) throw new Error(`Invalid scenario launch: ${input.id}`)
+      for (const [name, values] of Object.entries({ dependencies: input.dependencies ?? [], agents: input.agents ?? [], ...(input.capabilities ?? {}) })) {
+        if (values.some(value => !value.trim()) || new Set(values).size !== values.length) throw new Error(`Invalid or duplicate scenario ${name}: ${input.id}`)
+      }
       for (const type of input.sourceAssets ?? []) {
         if (!/^[a-z][a-z0-9_-]*$/.test(type) || this.assetOwners.has(type)) throw new Error(`Invalid or duplicate scenario asset type: ${type}`)
         this.assetOwners.set(type, input.id)

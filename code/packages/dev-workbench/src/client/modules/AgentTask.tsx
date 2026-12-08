@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Bot, Copy, Send, X } from 'lucide-react'
 import { buildAgentPrompt, dispatchHandoff, type AgentContext, type AgentReceipt, type AgentServices } from '../agent.js'
 import { errorText } from '../api.js'
+import { scenarioRegistry } from '../../scenarios/builtins.js'
 
 /** 弹窗可见文案：按任务意图映射，不能只按 preset 分支，否则方案审阅/产品文档/影响标记都会套用需求文案。 */
 export function taskLabels(context: AgentContext): { title: string; subtitle: string; chip: string | null } {
@@ -59,9 +60,10 @@ export function AgentTask({ context, services, onClose, onAccepted }: { context:
   }
   const labels = taskLabels(context)
   const taskMode = context.handoffMode === 'task'
+  const sourceScenario = context.scenarioId ? scenarioRegistry.get(context.scenarioId) : undefined
   return <dialog ref={dialog} className="twb twb-agent-dialog" onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
     <div className="twb-agent-dialog-heading"><div><h2><Bot size={19} />{labels.title}</h2><p>{labels.subtitle}</p></div><button aria-label="关闭 Agent 任务" disabled={busy} onClick={onClose}><X size={17} /></button></div>
-    <div className="twb-agent-context"><span>当前项目</span><code>{context.projectId || '未选择'}</code>{context.moduleId ? <span>模块 {context.moduleId}</span> : null}{labels.chip ? <span>{labels.chip}</span> : null}{context.feedbackId && context.title ? <span title={context.title}>问题 {context.feedbackId} · {context.title.slice(0, 40)}{context.title.length > 40 ? '…' : ''}</span> : null}{showsEnvironment(context) ? <span>环境 · {context.env || '未选环境'}</span> : null}{context.intent ? <span title={context.intent}>{context.proposal ? '方案依据' : context.feedbackId ? '问题描述' : '意图'} · {context.intent.slice(0, 40)}{context.intent.length > 40 ? '…' : ''}</span> : null}{context.duplicateCandidates?.length ? <span className="twb-tone-amber">疑似重复 {context.duplicateCandidates.length} 条</span> : null}</div>
+    <div className="twb-agent-context"><span>当前项目</span><code>{context.projectId || '未选择'}</code>{sourceScenario && <span>来源 · {sourceScenario.label}</span>}{context.moduleId ? <span>模块 {context.moduleId}</span> : null}{labels.chip ? <span>{labels.chip}</span> : null}{context.feedbackId && context.title ? <span title={context.title}>问题 {context.feedbackId} · {context.title.slice(0, 40)}{context.title.length > 40 ? '…' : ''}</span> : null}{showsEnvironment(context) ? <span>环境 · {context.env || '未选环境'}</span> : null}{context.intent ? <span title={context.intent}>{context.proposal ? '方案依据' : context.feedbackId ? '问题描述' : '意图'} · {context.intent.slice(0, 40)}{context.intent.length > 40 ? '…' : ''}</span> : null}{context.duplicateCandidates?.length ? <span className="twb-tone-amber">疑似重复 {context.duplicateCandidates.length} 条</span> : null}</div>
     <details className="twb-agent-prompt"><summary>任务说明（高级）</summary><textarea aria-label="任务说明" value={prompt} disabled={busy} onChange={event => setPrompt(event.target.value)} rows={15} /></details>
     <p className="twb-muted">{taskMode ? '提交后会打开该项目的主控会话并进入分析；对话里不出现任务卡，建单与启动执行都要你确认。' : '提交后会打开对话。任务是否完成，以实际执行和产物为准。'}</p>
     {error && <div className="twb-alert" role="alert"><strong>未能创建对话</strong><span>{error}</span></div>}

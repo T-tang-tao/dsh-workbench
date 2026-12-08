@@ -14,7 +14,7 @@ export function scenarioWorkPayload(scenarioId: string, projectId: string, inten
       '研发场景：' + scenario.label,
       '期望产物：' + scenario.launch.expected.join('；'),
       '执行约束：' + scenario.launch.boundary,
-      '工作类型建议：' + (scenario.capabilities?.workflowKinds.join('、') || '由主控判断'),
+      '工作类型建议：' + (scenario.capabilities?.workflowKinds.filter(kind => kind !== 'technical-audit').join('、') || '由主控判断'),
       '以上为场景建议，实际计划、角色分配、权限及审核仍由现有 Work / SuperAgent 决定。',
     ].join('\n'),
     priority: 'normal',

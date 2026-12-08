@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Plus, Bot } from 'lucide-react'
 import { ScenarioCapabilityPanel } from './capability-panel.js'
 import type { ScenarioDefinition } from '../registry.js'
@@ -15,6 +15,8 @@ export function ScenarioLaunchPanel({ scenario, store, state, navigate, services
   const [showCapabilities, setShowCapabilities] = useState(false)
   const request = useRef(new WorkCreateIntent())
   const locked = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const launch = scenario.launch
   const projectId = state.filters.projectId
   if (!launch) return null
@@ -27,7 +29,7 @@ export function ScenarioLaunchPanel({ scenario, store, state, navigate, services
     const generation = state.contextGeneration
     const stillCurrent = (): boolean => {
       const current = store.getSnapshot()
-      return current.workspace?.workspaceRoot === root && current.contextGeneration === generation && current.filters.projectId === projectId
+      return mounted.current && current.workspace?.workspaceRoot === root && current.contextGeneration === generation && current.filters.projectId === projectId
     }
     try {
       const payload = scenarioWorkPayload(scenario.id, projectId, goal)
@@ -43,7 +45,7 @@ export function ScenarioLaunchPanel({ scenario, store, state, navigate, services
       if (stillCurrent()) setFailure(errorText(cause))
     } finally {
       locked.current = false
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
   return <section className="twb-card twb-scenario-launch" aria-label={scenario.label + '工作入口'}>

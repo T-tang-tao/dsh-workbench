@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import type { UiDesignAssetSummary } from '../../shared/api.js'
 import { errorText, value } from '../api.js'
@@ -13,20 +13,24 @@ export function UiDesignAssets({ store, state, navigate }: ModuleProps) {
   const [assets, setAssets] = useState<UiDesignAssetSummary[]>()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const request = useRef(0)
   const load = useCallback(async (): Promise<void> => {
-    if (!projectId) { setAssets([]); return }
+    const token = ++request.current
+    if (!projectId) { setAssets([]); setLoading(false); return }
     setLoading(true)
     setError('')
     try {
-      setAssets(await value(store.api.listProjectUiDesignAssets(projectId)))
+      const result = await value(store.api.listProjectUiDesignAssets(projectId))
+      if (token === request.current && store.getSnapshot().filters.projectId === projectId) setAssets(result)
     } catch (cause) {
+      if (token !== request.current || store.getSnapshot().filters.projectId !== projectId) return
       setError(errorText(cause))
       setAssets(undefined)
     } finally {
-      setLoading(false)
+      if (token === request.current) setLoading(false)
     }
   }, [store, projectId])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { setAssets(undefined); void load(); return () => { request.current += 1 } }, [load])
 
   return <section className="twb-card">
     <div className="twb-section-head">

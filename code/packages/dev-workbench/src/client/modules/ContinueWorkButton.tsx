@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Plus } from 'lucide-react'
 import type { WorkCreateRequest } from '../../work/model.js'
 import { errorText, value, type WorkbenchRemote } from '../api.js'
@@ -32,8 +32,19 @@ export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourc
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const pending = useRef(false)
+  const generation = useRef(0)
+  useEffect(() => {
+    generation.current += 1
+    pending.current = false
+    setBusy(false)
+    setError('')
+    return () => { generation.current += 1 }
+  }, [api, projectId, sourceType, sourceId, sourceRevision])
   const create = async () => {
-    if (busy || !projectId || !sourceId) return
+    if (pending.current || !projectId || !sourceId) return
+    const requestGeneration = generation.current
+    pending.current = true
     setBusy(true)
     setError('')
     const origin: WorkCreateRequest['origin'] = {
@@ -52,15 +63,20 @@ export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourc
         description: description.slice(0, 10000),
         origin,
       }))
+      if (requestGeneration !== generation.current) return
       notify(`已从来源资产创建 Work：${result.work.workId}`)
       onCreated?.(result.work.workId)
       navigate('work-center')
     } catch (cause) {
+      if (requestGeneration !== generation.current) return
       const message = errorText(cause)
       setError(message)
       notify(`续接工作任务失败：${message}`)
     } finally {
-      setBusy(false)
+      if (requestGeneration === generation.current) {
+        pending.current = false
+        setBusy(false)
+      }
     }
   }
   return <span className="twb-inline-actions"><button type="button" disabled={busy || !projectId || !sourceId} title={!projectId ? '需要先选择项目' : undefined} onClick={() => { void create() }}>{busy ? '正在创建…' : <><Plus size={14} />续接到工作任务<ArrowRight size={13} /></>}</button>{error && <span className="twb-tone-amber" role="status">{error}</span>}</span>

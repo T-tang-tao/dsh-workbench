@@ -7,6 +7,7 @@ import type { ProjectInitSource } from '../shared/api.js'
 import type { AgentCenterService } from './agentCenter.js'
 import { renderClientPrompt } from './clientPromptCatalog.js'
 import { agentDispatchRule } from './clientHandoffRules.js'
+import { scenarioRegistry } from '../scenarios/builtins.js'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap { testWorkbenchTask: unknown }
@@ -18,6 +19,8 @@ export type { AgentPreset } from '../shared/agent-preset.js'
 export type RequirementMode = 'create' | 'refine' | 'review'
 
 export interface AgentContext {
+  /** Source page provenance only; never grants access or changes the selected preset. */
+  scenarioId?: string
   workspaceRoot: string
   projectId: string
   projectPath: string
@@ -177,6 +180,16 @@ export type AgentServices = Pick<Context, 'workspaces' | 'sessions' | 'uiWorkspa
 export interface AgentReceipt { sessionId: string; accepted: true; mode?: HandoffMode }
 
 export function buildAgentPrompt(context: AgentContext): string {
+  const prompt = buildPageAgentPrompt(context)
+  const scenario = context.scenarioId ? scenarioRegistry.get(context.scenarioId) : undefined
+  return scenario ? [
+    prompt,
+    `来源研发场景：${scenario.label}（${scenario.id}）`,
+    '场景仅记录工作来源；以本次任务目标、已有资产、专业角色、原有权限及审核要求为准，不扩大任务范围。',
+  ].join('\n\n') : prompt
+}
+
+function buildPageAgentPrompt(context: AgentContext): string {
   if (context.handoffMode === 'task') {
     return [
       agentDispatchRule('handoffTitle'),

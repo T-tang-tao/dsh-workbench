@@ -140,7 +140,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const onAgent: ModuleProps['onAgent'] = context => {
     if (!state.workspace?.configured || !state.project) { store.fail('请先配置项目数据目录并选择项目，再准备 Agent 任务。'); return }
     agentSequence.current += 1
-    setAgent({ workspaceRoot: state.workspace.workspaceRoot, projectId: state.filters.projectId, projectPath: state.project.project.path, projectRoot: state.project.project.projectRoot, env: needsEnvironment(activeSection) ? state.filters.env : '', ...context })
+    setAgent({ workspaceRoot: state.workspace.workspaceRoot, projectId: state.filters.projectId, projectPath: state.project.project.path, projectRoot: state.project.project.projectRoot, env: needsEnvironment(activeSection) ? state.filters.env : '', ...context, scenarioId: scenarioRegistry.ownerOf(activeSection)?.id })
   }
   const clearWorkOpenTarget = useCallback(() => store.setViewFilter('work-center', { query: '' }), [store])
   const dismissNotice = useCallback(() => store.dismissNotice(), [store])
