@@ -83,6 +83,8 @@ describe('Workbench Remote 调用边界', () => {
       // projectContext 不在 Agent 工具目录里，但工具目录不是鉴权：Remote 层同样要拒绝。
       await expect(fixture.service.projectContext(request, new AbortController().signal))
         .rejects.toThrow(/不得直接调用 Work Remote projectContext/)
+      await expect(fixture.service.listWorkRunsPage({ workId: 'missing' } as never))
+        .rejects.toThrow(/不得直接调用 Work Remote listWorkRunsPage/)
     })
   })
 

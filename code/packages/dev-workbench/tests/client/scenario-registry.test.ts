@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { ScenarioRegistry, type ScenarioDefinition } from '../../packages/dev-workbench/src/scenarios/registry.js'
-import { scenarioRegistry } from '../../packages/dev-workbench/src/scenarios/builtins.js'
+import { ScenarioRegistry, type ScenarioDefinition } from '../../src/scenarios/registry.js'
+import { scenarioRegistry } from '../../src/scenarios/builtins.js'
 
 function scenario(id: string, extra: Partial<ScenarioDefinition> = {}): ScenarioDefinition {
   return { id, version: 1, label: id, description: id, pages: [id], entry: id, ...extra }
