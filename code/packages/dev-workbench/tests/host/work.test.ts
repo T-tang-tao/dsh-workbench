@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { TestWorkbench } from '../../src/host/index.ts'
+import { scenarioRegistry } from '../../src/scenarios/builtins.js'
+import { scenarioWorkPayload } from '../../src/scenarios/work-launch.js'
 import { WorkService } from '../../src/work/service.ts'
 import type { WorkRepositoryPort } from '../../src/work/repository.ts'
 import type { WorkRecord } from '../../src/work/model.ts'
@@ -509,4 +511,30 @@ it('permanently deletes a Work without evidence and rejects one with a plan', as
   const planned = await host.createWork({ idempotencyKey: 'host-delete-work-02', title: 'Keep me', goal: 'Keep a planned Work' })
   const withPlan = await host.createWorkPlan({ workId: planned.work.workId, expectedWorkRevision: planned.work.revision, goalSnapshot: 'Plan', acceptanceCriteria: ['Done'] })
   await expect(host.deleteWork({ workId: withPlan.workId, expectedRevision: withPlan.revision })).rejects.toThrow(/只能归档/)
+})
+
+
+describe('scenario entry to existing Work Host boundary', () => {
+  it('persists each built-in scenario as one project-linked draft and replays the same creation key', async () => {
+    const host = setupHost()
+    for (const scenario of scenarioRegistry.list()) {
+      const payload = { ...scenarioWorkPayload(scenario.id, 'project-alpha', '核对场景业务目标'), idempotencyKey: 'scene-host-' + scenario.id }
+      const result = await host.createWork(payload)
+      expect(result.work.status).toBe('draft')
+      expect(result.work.origin).toMatchObject({ kind: 'scenario', entry: scenario.id, sourceType: 'project', sourceId: 'project-alpha' })
+      expect(result.work.projectLinks).toMatchObject([{ projectId: 'project-alpha', relationType: 'source' }])
+      expect(result.work.runs ?? []).toHaveLength(0)
+      expect(result.work.mainControl).toBeUndefined()
+      expect(await host.listWorkTicketLinks(result.work.workId)).toEqual([])
+      const replay = await host.createWork(payload)
+      expect(replay.replayed).toBe(true)
+      expect(replay.work.workId).toBe(result.work.workId)
+    }
+    expect(await host.listProjectWorks({ projectId: 'project-alpha' })).toHaveLength(scenarioRegistry.list().length)
+  })
+  it('does not bypass project link authorization when a scenario is selected', async () => {
+    const host = setupHost([], async request => request.action !== 'link')
+    await expect(host.createWork({ ...scenarioWorkPayload('testing', 'project-alpha', '检查回归范围'), idempotencyKey: 'scene-denied-001' })).rejects.toThrow(/Project access denied/)
+    expect(await host.listWorks({ limit: 10 })).toEqual([])
+  })
 })

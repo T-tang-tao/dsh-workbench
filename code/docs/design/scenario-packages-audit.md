@@ -167,3 +167,7 @@ prompt-packs/skill-catalog.json（schemaVersion 1）列出 15 个 Skill：
 开发治理发现：当前 origin/dev 的 versions.yml 为空，项目负责人已明确授权 release/scenario-packages 和单人连续推进，但权威清单尚未登记。该版本分支上保留授权与追踪记录，不擅自改动 dev；其余执行者仍应遵循仓库治理规则，最终版本合并前补齐登记或经负责人明确例外。现有已建任务分支不重命名。
 
 剩余验证：未逐一跟踪每个端点内部业务函数及所有二级 UI 调用，未执行真实 Profile、verify 或独立第二执行者审核；故 #170 的原始全量验收仍未全部满足。安全修复与后续契约可以作为可审查增量交付，运行验收保留至 #182。
+
+## Remote 全量静态归属核验
+
+见 [场景 Remote 归属及静态边界清单](scenario-remote-inventory.md)。在 `768c4f62eacb9c0549381a212f0fe787168d0be7` 上核验所有 174 个 Workbench Remote 的主要业务归属、工具描述/排除互斥及 invocation guard，未发现遗漏。验证链加入独立静态检查命令；此证据不能替代方法语义、生成 codec、业务链路或运行时权限回归。
