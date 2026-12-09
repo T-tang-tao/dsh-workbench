@@ -329,7 +329,7 @@ export function WorkUiDesignSection({ api, work, readOnly = false, onWorkUpdated
     setError('')
     try {
       const result = await value(api.generateUiHandoff({
-        workId: work.workId, projectId, designId: version.designId, expectedWorkRevision: work.revision,
+        workId: work.workId, projectId, designId: version.designId, designVersion: version.designVersion, expectedWorkRevision: work.revision,
       }))
       await syncWork()
       await loadVersions(true)
@@ -386,6 +386,7 @@ export function WorkUiDesignSection({ api, work, readOnly = false, onWorkUpdated
         workId: work.workId,
         projectId,
         designId: selectedVersion.designId,
+        designVersion: selectedVersion.designVersion,
         summary: qaSummary.trim(),
         browser: qaBrowser,
         findings: [{ classification: qaClassification, severity: qaSeverity, note: qaNote.trim() || qaSummary.trim() }],
@@ -444,7 +445,7 @@ export function WorkUiDesignSection({ api, work, readOnly = false, onWorkUpdated
   const selectedVersion = selected ? versions.find(item => item.designId === selected.designId && item.designVersion === selected.version) : undefined
   const pending = selectedVersion ? pendingDecision(work, selectedVersion.artifactId) : undefined
   const promoted = selectedVersion
-    ? (work.artifactPromotions ?? []).some(item => item.artifactId === selectedVersion.artifactId && item.targetType === 'ui_baseline' && item.status === 'succeeded')
+    ? (work.artifactPromotions ?? []).some(item => item.artifactId === selectedVersion.artifactId && item.artifactVersion === selectedVersion.artifactVersion && item.projectId === projectId && item.targetType === 'ui_baseline' && item.status === 'succeeded')
     : false
 
   return <section className="twb-card twb-work-detail-description" aria-labelledby="twb-ui-design-title">

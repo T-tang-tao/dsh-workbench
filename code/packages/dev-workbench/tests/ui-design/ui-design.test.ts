@@ -262,7 +262,14 @@ describe('UiDesignService', () => {
     expect(acceptedAsset?.qaResult).toBe('fail')
     expect(acceptedAsset?.promoted).toBe(false)
 
-    const handoff = await service.generateHandoff({ workId, projectId, designId })
+    // Linked projects are not interchangeable. A design is indexed only in its own project.
+    const otherProject = 'project-beta'
+    await work.linkProject({ workId, projectId: otherProject, relationType: 'context', isPrimary: false, expectedWorkRevision: (await work.get(workId))!.revision })
+    expect(await service.listProjectAssets(otherProject)).toEqual([])
+    await expect(service.generateHandoff({ workId, projectId: otherProject, designId })).rejects.toMatchObject({ code: 'UI_DESIGN_BASELINE_REQUIRED' })
+    await expect(service.readFile({ workId, projectId: otherProject, designId, version: 1, path: 'manifest.yaml', encoding: 'utf8' })).rejects.toMatchObject({ code: 'UI_DESIGN_NOT_FOUND' })
+    await expect(service.recordQa({ workId, projectId, designId, designVersion: 2, summary: '未批准版本', browser: 'used', findings: [], evidence: [] })).rejects.toMatchObject({ code: 'UI_DESIGN_BASELINE_REQUIRED' })
+    const handoff = await service.generateHandoff({ workId, projectId, designId, designVersion: 1 })
     expect(handoff.stale).toBe('unverified')
     expect(handoff.path).toBe('handoff.md')
 
@@ -271,5 +278,35 @@ describe('UiDesignService', () => {
     expect(detail.files).toContain('manifest.yaml')
     const file = await service.readFile({ workId, projectId, designId, version: 1, path: 'manifest.yaml', encoding: 'utf8' })
     expect(file.content).toContain(designId)
+    const handoffArtifact = await work.getArtifact(workId, handoff.artifactId)
+    expect(handoffArtifact!.versions.at(-1)?.sourceRefs).toContainEqual({ sourceType: 'artifact', sourceId: registered.artifactId, sourceRevision: String(registered.artifactVersion) })
+    // A changed manifest must not be used to manufacture a handoff for an accepted baseline.
+    await writeFile(join(versionDir, 'manifest.yaml'), manifest(workId).replace('修改工作区偏好', '未经评审的新目标'), 'utf8')
+    await expect(service.generateHandoff({ workId, projectId, designId, designVersion: 1 })).rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })
+    await writeFile(join(versionDir, 'manifest.yaml'), manifest(workId), 'utf8')
+    // Approve v2; v1's QA failure must not appear on v2, and old-version QA remains separately addressable.
+    const v2Artifact = (await work.getArtifact(workId, registeredV2.artifactId))!
+    const submittedV2 = await work.submitArtifact({
+      workId, artifactId: v2Artifact.artifactId, expectedWorkRevision: (await work.get(workId))!.revision,
+      expectedArtifactRevision: v2Artifact.revision, artifactVersion: v2Artifact.latestVersion,
+      idempotencyKey: 'ui-service-submit-v2', rationale: 'Ready for review',
+    })
+    await work.startArtifactReview({
+      workId, decisionId: submittedV2.decisionId, expectedWorkRevision: (await work.get(workId))!.revision,
+      expectedArtifactRevision: (await work.getArtifact(workId, v2Artifact.artifactId))!.revision, idempotencyKey: 'ui-service-review-v2',
+    })
+    await work.decideArtifact({
+      workId, decisionId: submittedV2.decisionId, expectedWorkRevision: (await work.get(workId))!.revision,
+      expectedArtifactRevision: (await work.getArtifact(workId, v2Artifact.artifactId))!.revision,
+      decision: 'approved', reason: 'Approved baseline v2', idempotencyKey: 'ui-service-approve-v2',
+    })
+    expect((await service.listProjectAssets(projectId))[0]).toMatchObject({ designVersion: 2 })
+    expect((await service.listProjectAssets(projectId))[0].qaResult).toBeUndefined()
+    const qaV2 = await service.recordQa({ workId, projectId, designId, designVersion: 2, summary: 'v2 real browser', browser: 'used', findings: [], evidence: [] })
+    expect(qaV2.artifactId).not.toBe(failedQa.artifactId)
+    expect((await service.listProjectAssets(projectId))[0]).toMatchObject({ designVersion: 2, qaResult: 'pass' })
+    const oldQa = await service.recordQa({ workId, projectId, designId, designVersion: 1, summary: 'v1 browser unavailable', browser: 'unavailable', findings: [], evidence: [] })
+    expect(oldQa.artifactId).toBe(failedQa.artifactId)
+    expect((await service.listProjectAssets(projectId))[0]).toMatchObject({ designVersion: 2, qaResult: 'pass' })
   })
 })

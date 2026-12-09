@@ -149,6 +149,7 @@ export const uiHandoffInputSchema = z.object({
   workId: z.string().uuid(),
   projectId: z.string().trim().min(1).max(256),
   designId: designIdSchema,
+  designVersion: versionSchema.optional(),
   expectedWorkRevision: z.number().int().positive().optional(),
 }).strict()
 
@@ -169,6 +170,7 @@ export const uiQaInputSchema = z.object({
   workId: z.string().uuid(),
   projectId: z.string().trim().min(1).max(256),
   designId: designIdSchema,
+  designVersion: versionSchema.optional(),
   summary: z.string().trim().min(1).max(4000),
   browser: z.enum(['used', 'unavailable', 'unknown']),
   findings: z.array(uiQaFindingSchema).max(200).default([]),

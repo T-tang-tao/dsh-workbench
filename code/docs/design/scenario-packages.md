@@ -76,3 +76,7 @@ DSH Workbench 保持单一 dsh-dev-workbench 插件，DeepSeek Harness 提供原
 ## 既有页面的 Agent 交接契约
 
 开发场景拥有 proposal-review 与 development-task 两个 clientHandoffs 引用，原 proposalTask / devTask 直接读取同一声明（requirement-engineer、既有 client Prompt catalog ID）。Host Prompt manifest 与 browser Prompt catalog 分开校验；只引用、不复制正文。保留需求工程师的只读派生与人工确认边界，不因开发场景改用写代码角色，不改变 SuperAgent 派发或 ACL。场景能力面板显示实际交接引用。
+
+## 设计基线的项目与版本追溯
+
+项目设计资产仅投影具有该项目 metadata 的已批准原型；Work 同时关联多个项目不代表设计资产可跨项目读取。QA 必须对应相同项目、设计 ID/版本、基线 Artifact ID 与 Artifact version 来源引用；不同基线各用独立 QA Artifact，旧版记录不污染新版。晋升状态绑定项目和 Artifact version。交接与 QA 请求允许指定已批准 designVersion；旧调用省略时仍选当前项目最新已批准版本。设计交接核对 manifest 的 Work、项目及已登记 checksum，保留原 Artifact 来源引用。manifest 校验不等价于完整来源需求新鲜度检查，仍保留 unverified。现有持久化 Work schema 不变。

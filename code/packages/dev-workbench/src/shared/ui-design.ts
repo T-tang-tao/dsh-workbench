@@ -205,6 +205,8 @@ export interface RecordUiQaRequest {
   workId: string
   projectId: string
   designId: string
+  /** If omitted, use the latest accepted baseline in the requested project. */
+  designVersion?: number
   summary: string
   browser: UiQaBrowserState
   findings: UiQaFinding[]
@@ -273,6 +275,8 @@ export interface GenerateUiHandoffRequest {
   workId: string
   projectId: string
   designId: string
+  /** If omitted, use the latest accepted baseline in the requested project. */
+  designVersion?: number
   expectedWorkRevision?: number
 }
 

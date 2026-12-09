@@ -71,6 +71,20 @@ function uiDesignVersionOf(artifact: Artifact): number | undefined {
   return typeof value === 'number' ? value : undefined
 }
 
+/** Project membership of the Work alone is not evidence that an Artifact belongs to that project. */
+function belongsToProject(artifact: Artifact, projectId: string): boolean {
+  return latestVersion(artifact)?.metadata.projectId === projectId
+}
+
+function isQaForBaseline(artifact: Artifact, baseline: Artifact, projectId: string): boolean {
+  const version = latestVersion(artifact)
+  return uiKind(artifact) === 'qa_report' && belongsToProject(artifact, projectId)
+    && uiDesignIdOf(artifact) === uiDesignIdOf(baseline)
+    && uiDesignVersionOf(artifact) === uiDesignVersionOf(baseline)
+    && version?.metadata.baselineArtifactId === baseline.artifactId
+    && version.sourceRefs.some(ref => ref.sourceType === 'artifact' && ref.sourceId === baseline.artifactId && ref.sourceRevision === String(baseline.latestVersion))
+}
+
 function summaryOf(artifact: Artifact): UiDesignVersionSummary | undefined {
   const version = latestVersion(artifact)
   const designId = uiDesignIdOf(artifact)
@@ -257,7 +271,7 @@ export class UiDesignService {
     const assets: UiDesignAssetSummary[] = []
     for (const work of works) {
       const accepted = (work.artifacts ?? [])
-        .filter(artifact => artifact.status === 'accepted' && latestVersion(artifact)?.metadata.uiKind === 'prototype' && uiDesignIdOf(artifact) && uiDesignVersionOf(artifact) !== undefined)
+        .filter(artifact => artifact.status === 'accepted' && belongsToProject(artifact, projectId) && latestVersion(artifact)?.metadata.uiKind === 'prototype' && uiDesignIdOf(artifact) && uiDesignVersionOf(artifact) !== undefined)
         .sort((left, right) => (uiDesignVersionOf(right) ?? 0) - (uiDesignVersionOf(left) ?? 0))
       const seen = new Set<string>()
       for (const artifact of accepted) {
@@ -268,11 +282,11 @@ export class UiDesignService {
         if (!designId || designVersion === undefined || seen.has(designId)) continue
         seen.add(designId)
         const qa = work.artifacts
-          .filter(item => uiKind(item) === 'qa_report' && uiDesignIdOf(item) === designId)
+          .filter(item => isQaForBaseline(item, artifact, projectId))
           .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0]
         const qaResultValue = qa ? latestVersion(qa)?.metadata.result : undefined
         const qaResult = qaResultValue === 'pass' || qaResultValue === 'fail' || qaResultValue === 'blocked' || qaResultValue === 'unverified' ? qaResultValue : undefined
-        const promotion = (work.artifactPromotions ?? []).find(item => item.artifactId === artifact.artifactId && item.targetType === 'ui_baseline' && item.status === 'succeeded')
+        const promotion = (work.artifactPromotions ?? []).find(item => item.artifactId === artifact.artifactId && item.artifactVersion === artifact.latestVersion && item.projectId === projectId && item.targetType === 'ui_baseline' && item.status === 'succeeded')
         assets.push({
           designId,
           designVersion,
@@ -309,7 +323,7 @@ export class UiDesignService {
     const drafts = await this.store.listDrafts(input.projectId)
     const registered = new Set(
       work.artifacts
-        .filter(artifact => uiKind(artifact) === 'prototype')
+        .filter(artifact => uiKind(artifact) === 'prototype' && belongsToProject(artifact, input.projectId))
         .map(artifact => `${uiDesignIdOf(artifact) ?? ''}@${uiDesignVersionOf(artifact) ?? 0}`),
     )
     return drafts.filter(draft => {
@@ -334,7 +348,7 @@ export class UiDesignService {
     if (manifest.projectId !== input.projectId) throw new UiDesignError('UI_DESIGN_MANIFEST_INVALID', 'Manifest projectId does not match the registration project')
     const checksum = await this.store.checksumVersion(input.projectId, input.designId, input.version)
     const prototypes = work.artifacts
-      .filter(artifact => uiKind(artifact) === 'prototype' && uiDesignIdOf(artifact) === input.designId)
+      .filter(artifact => uiKind(artifact) === 'prototype' && belongsToProject(artifact, input.projectId) && uiDesignIdOf(artifact) === input.designId)
       .sort((left, right) => (uiDesignVersionOf(right) ?? 0) - (uiDesignVersionOf(left) ?? 0))
     const existing = prototypes[0]
     const locked = existing ? ['submitted', 'under_review', 'archived', 'superseded'].includes(existing.status) : false
@@ -442,7 +456,7 @@ export class UiDesignService {
     const input = uiReadFileInputSchema.parse(request)
     const work = await this.work(input.workId)
     this.assertProject(work, input.projectId)
-    const artifact = work.artifacts.find(item => uiKind(item) === 'prototype' && uiDesignIdOf(item) === input.designId)
+    const artifact = work.artifacts.find(item => uiKind(item) === 'prototype' && belongsToProject(item, input.projectId) && uiDesignIdOf(item) === input.designId && item.versions.some(version => version.metadata.designVersion === input.version && version.metadata.projectId === input.projectId))
     if (!artifact) throw new UiDesignError('UI_DESIGN_NOT_FOUND', 'Prototype artifact not found for ' + input.designId)
     const file = await this.store.readVersionFile({
       projectId: input.projectId,
@@ -459,13 +473,16 @@ export class UiDesignService {
     const work = await this.work(input.workId)
     this.assertProject(work, input.projectId)
     const accepted = work.artifacts
-      .filter(item => uiKind(item) === 'prototype' && uiDesignIdOf(item) === input.designId && item.status === 'accepted')
+      .filter(item => uiKind(item) === 'prototype' && belongsToProject(item, input.projectId) && uiDesignIdOf(item) === input.designId && item.status === 'accepted' && (input.designVersion === undefined || uiDesignVersionOf(item) === input.designVersion))
       .sort((left, right) => (uiDesignVersionOf(right) ?? 0) - (uiDesignVersionOf(left) ?? 0))
     const artifact = accepted[0]
     if (!artifact) throw new UiDesignError('UI_DESIGN_BASELINE_REQUIRED', 'No accepted prototype artifact for ' + input.designId)
     const version = uiDesignVersionOf(artifact)
     if (version === undefined) throw new UiDesignError('UI_DESIGN_BASELINE_REQUIRED', 'Accepted prototype has no design version')
     const loaded = await this.store.readManifest(input.projectId, input.designId, version)
+    if (loaded.manifest.workId !== work.workId || loaded.manifest.projectId !== input.projectId || latestVersion(artifact)?.metadata.manifestChecksum !== loaded.manifestChecksum) {
+      throw new UiDesignError('UI_DESIGN_REVISION_CONFLICT', 'Registered design manifest changed; review a new design version before handoff')
+    }
     const manifest = toManifestView(loaded.manifest, loaded.manifestChecksum)
     const staleReasons = ['P1 未接入来源需求 revision 与设计系统 revision 的实时变更检测；交接新鲜度标记为 unverified']
     const markdown = handoffMarkdown({
@@ -473,7 +490,7 @@ export class UiDesignService {
       stale: 'unverified', staleReasons,
     })
     const written = await this.store.writeHandoff(input.projectId, input.designId, version, markdown)
-    const existing = work.artifacts.find(item => uiKind(item) === 'handoff' && uiDesignIdOf(item) === input.designId && uiDesignVersionOf(item) === version)
+    const existing = work.artifacts.find(item => uiKind(item) === 'handoff' && belongsToProject(item, input.projectId) && uiDesignIdOf(item) === input.designId && uiDesignVersionOf(item) === version)
     const expectedWorkRevision = input.expectedWorkRevision ?? work.revision
     const locator = 'project://.dsh-workbench/ui-prototypes/' + input.designId + '/v' + version + '/' + written.path + '#' + written.checksum.slice(0, 12)
     const metadata = metadataScalarRecord({
@@ -485,7 +502,7 @@ export class UiDesignService {
       baselineArtifactVersion: artifact.latestVersion,
       freshness: 'unverified',
     })
-    const sourceRefs = sourceRefsToWorkRefs(input.projectId, manifest.sourceRefs)
+    const sourceRefs = [...sourceRefsToWorkRefs(input.projectId, manifest.sourceRefs), { sourceType: 'artifact' as const, sourceId: artifact.artifactId, sourceRevision: String(artifact.latestVersion) }]
     if (existing) {
       const updated = await this.options.workService.appendArtifactVersion({
         workId: work.workId,
@@ -520,7 +537,7 @@ export class UiDesignService {
     this.assertProject(work, input.projectId)
     await this.projectRoot(input.projectId)
     const baseline = work.artifacts
-      .filter(artifact => uiKind(artifact) === 'prototype' && uiDesignIdOf(artifact) === input.designId && artifact.status === 'accepted')
+      .filter(artifact => uiKind(artifact) === 'prototype' && belongsToProject(artifact, input.projectId) && uiDesignIdOf(artifact) === input.designId && artifact.status === 'accepted' && (input.designVersion === undefined || uiDesignVersionOf(artifact) === input.designVersion))
       .sort((left, right) => (uiDesignVersionOf(right) ?? 0) - (uiDesignVersionOf(left) ?? 0))[0]
     if (!baseline) throw new UiDesignError('UI_DESIGN_BASELINE_REQUIRED', 'UI QA requires an accepted design baseline')
     const designVersion = uiDesignVersionOf(baseline)
@@ -535,6 +552,9 @@ export class UiDesignService {
     const record = {
       designId: input.designId,
       designVersion,
+      projectId: input.projectId,
+      baselineArtifactId: baseline.artifactId,
+      baselineArtifactVersion: baseline.latestVersion,
       result,
       browser: input.browser,
       summary: input.summary,
@@ -550,6 +570,7 @@ export class UiDesignService {
       designVersion,
       projectId: input.projectId,
       baselineArtifactId: baseline.artifactId,
+      baselineArtifactVersion: baseline.latestVersion,
       result,
       browser: input.browser,
       summary: input.summary,
@@ -559,7 +580,7 @@ export class UiDesignService {
       recordedBy: record.recordedBy,
     })
     const sourceRefs = [{ sourceType: 'artifact' as const, sourceId: baseline.artifactId, sourceRevision: String(baseline.latestVersion) }]
-    const existing = work.artifacts.find(artifact => uiKind(artifact) === 'qa_report' && uiDesignIdOf(artifact) === input.designId)
+    const existing = work.artifacts.find(artifact => isQaForBaseline(artifact, baseline, input.projectId))
     const expectedWorkRevision = work.revision
     const key = idempotencyKey('ui-qa', record)
     const locator = 'work://ui-qa/' + work.workId + '/' + input.designId + '/v' + designVersion + '/' + checksum.slice(0, 12)
@@ -606,7 +627,7 @@ export class UiDesignService {
     const work = await this.work(input.workId)
     this.assertProject(work, input.projectId)
     await this.projectRoot(input.projectId)
-    const prototype = work.artifacts.find(artifact => uiKind(artifact) === 'prototype' && uiDesignIdOf(artifact) === input.designId && uiDesignVersionOf(artifact) === input.designVersion)
+    const prototype = work.artifacts.find(artifact => uiKind(artifact) === 'prototype' && belongsToProject(artifact, input.projectId) && uiDesignIdOf(artifact) === input.designId && uiDesignVersionOf(artifact) === input.designVersion)
     if (!prototype) throw new UiDesignError('UI_DESIGN_NOT_FOUND', 'Registered prototype version not found for visual edit')
     const loaded = await this.store.readManifest(input.projectId, input.designId, input.designVersion)
     const nodes = new Set(loaded.manifest.screens.flatMap(screen => screen.stableNodeIds))
