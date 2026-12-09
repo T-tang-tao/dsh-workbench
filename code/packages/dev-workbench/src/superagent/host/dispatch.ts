@@ -97,6 +97,14 @@ export class Dispatcher {
     const timeoutMinutes = this.deps.timeoutMinutes(ticket)
     const attempt = Math.max(ticket.attempt, ...this.store.assignments(ticket.ticketId).map(item => item.attempt), 0) + 1
     const assignmentId = `asg-${ticket.ticketId}-${attempt}`
+    const composition = ticket.scenarioComposition
+    const scope = step && composition?.steps.find(item => item.stepId === step.id)
+    const reviewScopes = step?.role === 'review' ? composition?.steps
+      .filter(item => step.dependsOn?.includes(item.stepId)).flatMap(item => item.scenarioIds) ?? [] : []
+    const scenarioExecution = composition?.planFingerprint && step ? {
+      planFingerprint: composition.planFingerprint, stepId: step.id, agentId: agent.agentId, preset: agent.preset,
+      scenarioIds: scope?.scenarioIds ?? (reviewScopes.length ? [...new Set(reviewScopes)] : composition.primaryScenarioIds),
+    } : undefined
     const assignment: AssignmentRecord = {
       assignmentId,
       ticketId: ticket.ticketId,
@@ -113,6 +121,7 @@ export class Dispatcher {
       attempt,
       createdAt: now,
       deadlineAt: deadlineFrom(now, timeoutMinutes),
+      ...(scenarioExecution ? { scenarioExecution } : {}),
     }
     const sessionId = `sa-worker-${ticket.ticketId}-${assignment.attempt}-${randomUUID()}`
     const session: SessionRecord = {
@@ -125,6 +134,7 @@ export class Dispatcher {
       startedAt: now,
       metrics: { messages: 0, toolCalls: 0 },
       hostEpoch: this.runtime.hostEpoch,
+      ...(scenarioExecution ? { scenarioExecution } : {}),
     }
     // 准备阶段（Assignment → Ticket → Session → Session 关联）与执行阶段同属一个补偿范围：
     // 任意一次持久化失败都必须收口，不能把 Ticket 留在「有活动 Assignment、没有可用 Session」的中间态。
@@ -305,6 +315,7 @@ export class Dispatcher {
       startedAt: now,
       metrics: { messages: 0, toolCalls: 0 },
       hostEpoch: this.runtime.hostEpoch,
+      ...(assignment.scenarioExecution ? { scenarioExecution: assignment.scenarioExecution } : {}),
     }
     // 重试的准备阶段同样整体进补偿范围：Session、隔离释放、Assignment 与 Ticket 的写入
     // 任意一步失败，都要回到 BLOCKED 并留下审计事件，而不是停在「IN_PROGRESS 无可用会话」。

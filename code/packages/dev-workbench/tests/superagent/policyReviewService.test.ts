@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_SEEDS, TEST_DEVELOPMENT_AGENT } from '../../src/superagent/host/agents.ts'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
-import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
+import type { PolicyEngine, SessionIdentity } from '../../src/superagent/host/policy.ts'
 import { Runtime } from '../../src/superagent/host/runtime.ts'
 import { withCallerSession } from '../../src/superagent/host/call-session.ts'
 import type { AssignmentRecord, PolicyRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
@@ -80,14 +80,7 @@ interface RunningReviewFixture {
 function makeService(
   store: Store,
   maxConcurrentWorkers = DEFAULT_CONFIG.maxConcurrentWorkers,
-  identities = new Map<string, {
-    sessionId: string
-    ticketId: string
-    assignmentId: string
-    agentId: string
-    role: 'worker'
-    preset: string
-  }>(),
+  identities = new Map<string, SessionIdentity>(),
   workControl?: WorkControlPort,
 ): SuperagentService {
   const ensured: Array<{ sessionId: string; permission: string; preset: string }> = []
@@ -237,10 +230,15 @@ describe('review policy wiring', () => {
       get: () => undefined, put: async () => undefined,
     })
     const workId = '00000000-0000-4000-8000-000000000199'
+    const session = Runtime.workSessionId(workId)
     const source = { projectId: 'demo', assetType: 'requirement', assetId: 'REQ-01', revision: '3' }
     let currentSource = source
     let currentFingerprint = 'ledger-v3'
-    const service = makeService(repo, undefined, undefined, {
+    const identity: SessionIdentity = {
+      sessionId: session, ticketId: '', assignmentId: '', agentId: 'agent-orchestrator',
+      role: 'orchestrator', preset: 'workbench-orchestrator', workId, projectIds: ['demo'],
+    }
+    const service = makeService(repo, undefined, new Map([[session, identity]]), {
       composition: async projectId => config.read('workspace', projectId),
       sourceVersion: async () => ({ revision: '3', fingerprint: currentFingerprint }),
       context: async () => ({
@@ -250,13 +248,17 @@ describe('review policy wiring', () => {
       }),
       bind: async () => undefined,
     })
-    const session = Runtime.workSessionId(workId)
     const input = { title: '设计', goal: '完成设计', projectId: 'demo', autonomy: 'confirm' as const, acceptance: [{ text: '设计完成' }] }
+    const draft = await withCallerSession(session, () => service.previewWorkTicketComposition(input, session))
+    expect(draft?.route.stages).toEqual(['analysis', 'design'])
+    expect(draft).not.toHaveProperty('confirmation')
+    expect(repo.tickets()).toHaveLength(0)
     await expect(withCallerSession(session, () => service.createTicket({ ...input, scenarioEntry: 'development' }, session))).rejects.toThrow(/已保存/)
     const ticket = await withCallerSession(session, () => service.createTicket(input, session))
     expect(ticket.kind).toBe('ui-design')
     expect(ticket.scenarioComposition).toMatchObject({ source, primaryScenarioIds: ['ui-design'] })
     expect(ticket.scenarioComposition?.sourceFingerprint).toBe('ledger-v3')
+    expect(ticket.scenarioComposition?.planFingerprint).toMatch(/^[a-f0-9]{64}$/)
     expect(ticket.links).toContainEqual(expect.objectContaining({ id: workId, kind: 'work' }))
     currentFingerprint = 'different-content-same-revision'
     await expect(service.startTicket(ticket.ticketId)).rejects.toThrow(/原始来源.*变化/)
@@ -275,6 +277,28 @@ describe('review policy wiring', () => {
       ...over,
     })
   }
+
+  it('writes the accepted scenario plan reference to both real dispatch records', async () => {
+    const repo = store()
+    await seedAgents(repo)
+    const config = new ScenarioCompositionService(scenarioRegistry, {
+      get: () => undefined, put: async () => undefined,
+    })
+    const service = makeService(repo, undefined, undefined, {
+      composition: async projectId => config.read('workspace', projectId),
+      context: async () => undefined, bind: async () => undefined,
+    })
+    const input = { projectId: 'demo', title: '发布计划', goal: '说明范围', scenarioEntry: 'release',
+      acceptance: [{ text: '提供范围' }], autonomy: 'confirm' as const }
+    const preview = await service.previewTicketComposition(input)
+    const ticket = await service.createTicket({ ...input, scenarioConfirmation: preview!.confirmation }, 'ui')
+    await repo.updateTicket(ticket.ticketId, current => ({ ...current, projectRoot }))
+    await service.startTicket(ticket.ticketId)
+    const [assignment] = repo.assignments(ticket.ticketId)
+    const [session] = repo.sessions(ticket.ticketId)
+    expect(assignment.scenarioExecution).toMatchObject({ planFingerprint: preview!.confirmation, scenarioIds: ['release'] })
+    expect(session.scenarioExecution).toEqual(assignment.scenarioExecution)
+  })
 
   async function manualPolicy(repo: Store): Promise<void> {
     await repo.putConfig('project-policy:demo', JSON.stringify({ autonomy: 'confirm', codeReviewMode: 'manual' }))

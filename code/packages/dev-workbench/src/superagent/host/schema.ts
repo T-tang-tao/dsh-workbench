@@ -114,6 +114,7 @@ export const ticketSchema = z.object({
   workflowRisk: z.enum(['low', 'medium', 'high']).optional(),
   scenarioComposition: z.object({
     entry: z.string(),
+    planFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     workId: z.string().optional(),
     sourceFingerprint: z.string().optional(),
     resolverVersion: z.number().int().positive(),
@@ -173,7 +174,16 @@ export const ticketSchema = z.object({
 
 export type PullRequestRecord = z.infer<typeof pullRequestSchema>
 
+const scenarioExecutionSchema = z.object({
+  planFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  stepId: z.string(),
+  scenarioIds: z.array(z.string()),
+  agentId: z.string(),
+  preset: z.string(),
+})
+
 export const assignmentSchema = z.object({
+  scenarioExecution: scenarioExecutionSchema.optional(),
   assignmentId: z.string(),
   ticketId: z.string(),
   agentId: z.string(),
@@ -216,6 +226,7 @@ export const promptTraceSchema = z.object({
 })
 
 export const sessionSchema = z.object({
+  scenarioExecution: scenarioExecutionSchema.optional(),
   sessionId: z.string(),
   assignmentId: z.string(),
   ticketId: z.string(),

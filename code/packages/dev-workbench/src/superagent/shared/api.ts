@@ -234,6 +234,7 @@ export interface WorkControlBindResult {
 
 export interface ScenarioTicketComposition {
   entry: string
+  planFingerprint?: string
   workId?: string
   sourceFingerprint?: string
   resolverVersion: number
@@ -245,6 +246,14 @@ export interface ScenarioTicketComposition {
   requiredScenarioIds: string[]
   steps: { stepId: string; scenarioIds: string[]; agentId: string; preset: string }[]
   source?: { projectId: string; assetType: string; assetId: string; revision?: string }
+}
+
+export interface ScenarioExecutionRef {
+  planFingerprint: string
+  stepId: string
+  scenarioIds: string[]
+  agentId: string
+  preset: string
 }
 
 export interface ScenarioTicketPreview {
@@ -335,6 +344,7 @@ export interface PullRequestView {
 }
 
 export interface AssignmentView {
+  scenarioExecution?: ScenarioExecutionRef
   assignmentId: string
   ticketId: string
   agentId: string
@@ -367,6 +377,7 @@ export interface SessionPromptTraceView {
 }
 
 export interface SessionView {
+  scenarioExecution?: ScenarioExecutionRef
   sessionId: string
   assignmentId: string
   ticketId: string

@@ -135,6 +135,7 @@ export class Superagent extends TypertRemoteService {
       },
       assignments: detail.assignments.map(item => ({
         assignmentId: item.assignmentId,
+        ...(item.scenarioExecution ? { scenarioExecution: item.scenarioExecution } : {}),
         status: item.status,
         ...(item.endReason ? { endReason: item.endReason } : {}),
         ...(item.currentSessionId ? { currentSessionId: item.currentSessionId } : {}),
@@ -143,6 +144,7 @@ export class Superagent extends TypertRemoteService {
       })),
       sessions: detail.sessions.map(item => ({
         sessionId: item.sessionId,
+        ...(item.scenarioExecution ? { scenarioExecution: item.scenarioExecution } : {}),
         assignmentId: item.assignmentId,
         status: item.status,
         startedAt: item.startedAt,

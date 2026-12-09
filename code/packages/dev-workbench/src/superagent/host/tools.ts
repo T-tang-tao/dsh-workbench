@@ -78,10 +78,17 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
       },
     },
     output: textOutput,
-    async execute(args) {
+    async execute(args, exec) {
       const draft = (args ?? {}) as Record<string, unknown>
       const { kind, stages, workflowRisk } = draft as Pick<CreateTicketInput, 'kind' | 'stages' | 'workflowRisk'>
-      return safe({ ...draft, draft: true, workflowRoute: resolveWorkflowRoute(kind, stages, workflowRisk) })
+      const sessionId = exec.agent?.id
+      const preview = sessionId ? await withCallerSession(sessionId, () =>
+        service.previewWorkTicketComposition(draft as unknown as CreateTicketInput, sessionId)) : undefined
+      return safe({
+        ...draft, draft: true,
+        workflowRoute: preview?.route ?? resolveWorkflowRoute(kind, stages, workflowRisk),
+        ...(preview ? { scenarioPreview: preview } : {}),
+      })
     },
   }))
 

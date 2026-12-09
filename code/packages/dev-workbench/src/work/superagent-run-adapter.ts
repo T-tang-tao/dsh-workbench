@@ -11,7 +11,7 @@ export interface SuperagentRunProjection {
   errorSummary?: string
   evidence: {
     evidenceId: string
-    kind: 'report' | 'eval' | 'review'
+    kind: 'log' | 'report' | 'eval' | 'review'
     sourceSystem: 'superagent'
     sourceId: string
     locator: string
@@ -66,6 +66,20 @@ export function projectSuperagentRun(run: Run, snapshot: LegacySuperagentExecuti
 
   const existingEvidence = new Set(run.evidenceRefs.map(item => item.kind + ':' + item.sourceId))
   const evidence: SuperagentRunProjection['evidence'] = []
+  const trace = assignment?.scenarioExecution
+  const sessionTrace = session?.scenarioExecution
+  if (assignment?.startedAt && session && trace && sessionTrace
+    && trace.planFingerprint === sessionTrace.planFingerprint && trace.stepId === sessionTrace.stepId
+    && trace.agentId === sessionTrace.agentId && trace.preset === sessionTrace.preset
+    && JSON.stringify(trace.scenarioIds) === JSON.stringify(sessionTrace.scenarioIds)
+    && !existingEvidence.has('log:' + session.sessionId)) {
+    evidence.push({
+      evidenceId: randomUUID(), kind: 'log', sourceSystem: 'superagent', sourceId: session.sessionId,
+      locator: `superagent://tickets/${run.ticketId}/sessions/${session.sessionId}`,
+      title: '场景任务派发记录', createdAt: assignment.startedAt,
+      metadata: { ticketId: run.ticketId, assignmentId: assignment.assignmentId, sessionId: session.sessionId, ...trace },
+    })
+  }
   for (const report of snapshot.reports) {
     if (!assignment || report.assignmentId !== assignment.assignmentId) continue
     const key = 'report:' + report.reportId

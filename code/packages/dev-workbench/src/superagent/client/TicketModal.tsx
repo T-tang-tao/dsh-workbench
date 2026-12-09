@@ -416,6 +416,12 @@ function Execution({ assignments, sessions, openSession }: { assignments: Assign
             <span>阶段 {STAGE_LABEL[assignment.stage]}</span>
             {assignment.role && <span>角色 {PLAN_ROLE_LABEL[assignment.role] ?? assignment.role}</span>}
             {assignment.stepId && <span>步骤 {assignment.stepId}</span>}
+            {assignment.scenarioExecution && (
+              <span title={assignment.scenarioExecution.planFingerprint}>
+                {assignment.scenarioExecution.scenarioIds.map(id => scenarioRegistry.get(id)?.label ?? id).join('、')}
+                {' · 计划 '}{assignment.scenarioExecution.planFingerprint.slice(0, 12)}
+              </span>
+            )}
             <span>第 {assignment.attempt} 次</span>
           </p>
           <p className="sa-instruction">{assignment.instruction}</p>

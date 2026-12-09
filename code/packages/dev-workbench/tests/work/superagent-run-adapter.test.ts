@@ -40,6 +40,21 @@ const snapshot = (overrides: Partial<LegacySuperagentExecutionSnapshot> = {}): L
 })
 
 describe('SuperAgent Run adapter', () => {
+  it('records a matched scenario dispatch once without fabricating legacy evidence', () => {
+    const source = snapshot()
+    const trace = { planFingerprint: 'a'.repeat(64), stepId: 'step-1', scenarioIds: ['testing'], agentId: 'agent-test-developer', preset: 'dev-workbench' }
+    source.assignments[0].scenarioExecution = trace
+    source.sessions[0].scenarioExecution = trace
+    const projected = projectSuperagentRun(run(), source)
+    expect(projected.evidence).toEqual([expect.objectContaining({
+      kind: 'log', sourceId: 'session-1',
+      metadata: expect.objectContaining({ planFingerprint: trace.planFingerprint, scenarioIds: ['testing'], stepId: 'step-1' }),
+    })])
+    expect(projectSuperagentRun(run({ evidenceRefs: projected.evidence }), source).evidence).toEqual([])
+    source.sessions[0].scenarioExecution = { ...trace, stepId: 'another-step' }
+    expect(projectSuperagentRun(run(), source).evidence).toEqual([])
+  })
+
   it('maps the active Assignment and Session to a running Work Run', () => {
     const projected = projectSuperagentRun(run(), snapshot())
     expect(projected).toMatchObject({

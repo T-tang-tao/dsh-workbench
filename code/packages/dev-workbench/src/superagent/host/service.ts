@@ -1098,7 +1098,7 @@ export class SuperagentService {
   }
 
   private scenarioSnapshot(entry: string, preview: ReturnType<typeof resolveCompositionPreview>,
-    source?: WorkControlContext['scenarioSource'], workId?: string, sourceFingerprint?: string): NonNullable<TicketRecord['scenarioComposition']> {
+    source?: WorkControlContext['scenarioSource'], workId?: string, sourceFingerprint?: string, planFingerprint?: string): NonNullable<TicketRecord['scenarioComposition']> {
     return {
       entry, resolverVersion: preview.resolverVersion, workspaceIdentity: preview.config.workspaceRoot,
       workspaceRevision: preview.config.workspaceRevision, projectRevision: preview.config.projectRevision,
@@ -1111,6 +1111,7 @@ export class SuperagentService {
       ...(source ? { source } : {}),
       ...(workId ? { workId } : {}),
       ...(sourceFingerprint ? { sourceFingerprint } : {}),
+      ...(planFingerprint ? { planFingerprint } : {}),
     }
   }
 
@@ -1171,6 +1172,27 @@ export class SuperagentService {
     return preview
   }
 
+  async previewWorkTicketComposition(input: CreateTicketInput, sessionId: string) {
+    const workId = Runtime.workIdFromSession(sessionId)
+    if (!workId) return undefined
+    const identity = this.assertLiveAuthority(sessionId)
+    if (identity.role !== 'orchestrator' || identity.workId !== workId || callerSessionId() !== sessionId) {
+      throw new Error('当前会话不能预览该工作任务')
+    }
+    const preview = await this.previewTicketComposition(input)
+    if (!preview) return undefined
+    return {
+      route: preview.route,
+      primaryScenarioIds: preview.primaryScenarioIds,
+      requiredScenarioIds: preview.requiredScenarioIds,
+      diagnostics: preview.diagnostics,
+      resolution: preview.resolution,
+      steps: preview.steps.map(({ step, requestedAgentId, scenarioIds }) => ({
+        stepId: step.id, title: step.title, stage: step.stage, agentId: requestedAgentId, scenarioIds,
+      })),
+    }
+  }
+
   async createTicket(input: CreateTicketInput, createdBy: string): Promise<TicketView> {
     if (input.requestId) {
       const existing = this.store.idempotency(`create:${input.requestId}`)
@@ -1187,7 +1209,8 @@ export class SuperagentService {
       throw new Error(preview.resolution === 'blocked' ? reason : '请重新预览并确认场景任务：' + reason)
     }
     if (input.scenarioConfirmation && input.scenarioConfirmation !== preview?.confirmation) throw new Error('场景计划已变化，请重新预览并确认')
-    const scenarioComposition = preview && entry ? this.scenarioSnapshot(entry, preview, source, workContext?.workId, sourceFingerprint) : undefined
+    const scenarioComposition = preview && entry
+      ? this.scenarioSnapshot(entry, preview, source, workContext?.workId, sourceFingerprint, preview.confirmation) : undefined
     const sourceKind = input.sourceKind ?? (workContext ? 'work' : createdBy.startsWith('sa-orchestrator') ? 'chat' : 'workbench')
     const ticketId = this.nextTicketId()
     const now = new Date().toISOString()
@@ -1346,7 +1369,7 @@ export class SuperagentService {
       if (!preview.confirmation || preview.confirmation !== input.confirmation) {
         throw new Error('场景计划已变化或存在阻塞，请重新预览并确认')
       }
-      const composition = this.scenarioSnapshot(saved.entry, result, saved.source, saved.workId, sourceFingerprint)
+      const composition = this.scenarioSnapshot(saved.entry, result, saved.source, saved.workId, sourceFingerprint, preview.confirmation)
       const updated = await this.store.updateTicket(input.ticketId, current => {
         this.assertScenarioReplanAllowed(current, input.expectedRevision)
         const stale = current.blockedReason === SCENARIO_STALE

@@ -137,6 +137,7 @@ export interface LegacySuperagentExecutionSnapshot {
   }
   assignments: {
     assignmentId: string
+    scenarioExecution?: import('../superagent/shared/api.ts').ScenarioExecutionRef
     status: string
     endReason?: string
     currentSessionId?: string
@@ -145,6 +146,7 @@ export interface LegacySuperagentExecutionSnapshot {
   }[]
   sessions: {
     sessionId: string
+    scenarioExecution?: import('../superagent/shared/api.ts').ScenarioExecutionRef
     assignmentId: string
     status: string
     startedAt: string
