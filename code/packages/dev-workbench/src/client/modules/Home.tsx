@@ -196,18 +196,19 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
       <HomeList loading={listPending} title="正在进行" empty="暂无进行中的工作任务" works={active} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />
       {!!handedOff?.length && <HomeList loading={listPending} title="已交给主控" empty="暂无已交给主控的工作任务" works={handedOff} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />}
     </section>
-    <details className="twb-card twb-home-list twb-home-history"><summary className="twb-section-head"><strong>最近成果{recent ? `（${recent.length} 条）` : ''}</strong><span className="twb-muted">默认折叠</span></summary>
-      <HomeList loading={listPending} title="最近成果" empty="暂无已完成工作任务" works={recent} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />
-    </details>
+    <HomeList collapsed loading={listPending} title="最近成果" empty="暂无已完成工作任务" works={recent} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />
   </div>
 }
 
-function HomeList({ title, empty, works, loading = false, onOpenAll, onOpenWork, footer }: { title: string; empty: string; works?: Work[]; loading?: boolean; onOpenAll: () => void; onOpenWork: (workId: string) => void; footer?: React.ReactNode }) {
-  return <section className="twb-card twb-home-list">
-    <div className="twb-section-head"><h2>{title}</h2><button className="twb-link" onClick={onOpenAll}>查看全部<ArrowRight size={13} /></button></div>
+function HomeList({ title, empty, works, loading = false, collapsed = false, onOpenAll, onOpenWork, footer }: { title: string; empty: string; works?: Work[]; loading?: boolean; collapsed?: boolean; onOpenAll: () => void; onOpenWork: (workId: string) => void; footer?: React.ReactNode }) {
+  const viewAll = <button className="twb-link" onClick={onOpenAll}>查看全部<ArrowRight size={13} /></button>
+  const body = <>
     {works === undefined ? <p className="twb-muted twb-home-list-empty" role="status">{loading ? '正在读取工作任务…' : '工作列表暂不可用'}</p>
       : works.length === 0 ? <p className="twb-muted twb-home-list-empty">{empty}</p>
         : <ul>{works.slice(0, 5).map(work => <li key={work.workId}><button className="twb-home-work" onClick={() => onOpenWork(work.workId)}><strong>{work.title}</strong><span>{stateText(work)} · {work.priority}</span></button></li>)}</ul>}
     {footer}
-  </section>
+  </>
+  return collapsed
+    ? <details className="twb-card twb-home-list twb-home-history"><summary className="twb-home-history-summary">{title}</summary><div className="twb-section-head"><span className="twb-muted">最近五条记录</span>{viewAll}</div>{body}</details>
+    : <section className="twb-card twb-home-list"><div className="twb-section-head"><h2>{title}</h2>{viewAll}</div>{body}</section>
 }
