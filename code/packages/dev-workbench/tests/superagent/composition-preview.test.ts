@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { scenarioRegistry } from '../../src/scenarios/builtins.js'
 import type { ScenarioCompositionView } from '../../src/scenarios/composition.js'
-import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
+import { AGENT_SEEDS, TEST_DEVELOPMENT_AGENT } from '../../src/superagent/host/agents.ts'
 import { adaptDefaultCompositionPlan, resolveCompositionPreview, resolveCompositionRoute } from '../../src/superagent/host/composition-preview.ts'
 import type { PlanStep, StageName } from '../../src/superagent/shared/api.ts'
 
@@ -23,6 +23,7 @@ const plan = [
   step('development', 'agent-code-reviewer', { id: 'review-development', role: 'review', dependsOn: ['step-development'] }),
   step('testing', 'agent-tester', { role: 'test' }),
 ]
+const scopedAgents = [...AGENT_SEEDS, TEST_DEVELOPMENT_AGENT]
 const target = { workspaceRoot: 'workspace', projectId: 'project-a' }
 
 describe('composition-aware workflow preview', () => {
@@ -32,7 +33,7 @@ describe('composition-aware workflow preview', () => {
     for (let mask = 0; mask < (1 << ids.length); mask++) {
       const selected = ids.filter((_, i) => mask & (1 << i))
       const config = view(selected)
-      const result = resolveCompositionPreview({ target, composition: config, kind: 'automation', plan, agents: AGENT_SEEDS })
+      const result = resolveCompositionPreview({ target, composition: config, kind: 'automation', plan, agents: scopedAgents })
       expect(result.config.enabled).toEqual(selected)
       expect(result.route.stages).toEqual(['analysis', 'development', 'testing'])
       expect(result.steps.map(item => item.step.id)).toEqual(plan.map(item => item.id))
@@ -45,16 +46,16 @@ describe('composition-aware workflow preview', () => {
   })
   it('keeps public analysis with no professional scenario, and separates task-specific extensions', () => {
     const empty = view([])
-    const analysis = resolveCompositionPreview({ target, composition: empty, kind: 'analysis', plan: [plan[0]], agents: AGENT_SEEDS })
+    const analysis = resolveCompositionPreview({ target, composition: empty, kind: 'analysis', plan: [plan[0]], agents: scopedAgents })
     expect(analysis.requiredScenarioIds).toEqual([])
     expect(analysis.resolution).toBe('resolved')
-    const result = resolveCompositionPreview({ target, composition: view(['testing']), kind: 'automation', plan, agents: AGENT_SEEDS })
+    const result = resolveCompositionPreview({ target, composition: view(['testing']), kind: 'automation', plan, agents: scopedAgents })
     expect(result.primaryScenarioIds).toEqual(['testing'])
     expect(result.expansionScenarioIds).toEqual([])
     expect(result.resolution).toBe('resolved')
   })
   it('never substitutes an unrelated agent or a reviewer with a different preset', () => {
-    const agents = AGENT_SEEDS.filter(agent => agent.agentId !== 'agent-test-developer').map(agent =>
+    const agents = scopedAgents.filter(agent => agent.agentId !== 'agent-test-developer').map(agent =>
       agent.agentId === 'agent-code-reviewer' ? { ...agent, preset: 'development-engineer' as const } : agent)
     const result = resolveCompositionPreview({ target, composition: view(scenarioRegistry.list().map(s => s.id)), kind: 'automation', plan, agents })
     expect(result.resolution).toBe('blocked')
@@ -73,12 +74,12 @@ describe('composition-aware workflow preview', () => {
     expect(resolveCompositionRoute({ entry: 'testing:requirement-design' }).diagnostics.map(item => item.code)).toContain('invalid-entry')
   })
   it('rejects a mismatched project scope and does not infer missing capability telemetry', () => {
-    expect(() => resolveCompositionPreview({ target: { ...target, projectId: 'project-b' }, composition: view(['testing']), kind: 'automation', plan, agents: AGENT_SEEDS })).toThrow(/scope/i)
-    const result = resolveCompositionPreview({ target, composition: view(['testing']), kind: 'automation', plan, agents: AGENT_SEEDS })
+    expect(() => resolveCompositionPreview({ target: { ...target, projectId: 'project-b' }, composition: view(['testing']), kind: 'automation', plan, agents: scopedAgents })).toThrow(/scope/i)
+    const result = resolveCompositionPreview({ target, composition: view(['testing']), kind: 'automation', plan, agents: scopedAgents })
     expect(result.capabilities.filter(item => item.type === 'tool').every(item => item.availability === 'unknown')).toBe(true)
   })
   it('does not allow an ordinary preview to create or authorize technical audit', () => {
-    const result = resolveCompositionPreview({ target, composition: view(['review']), kind: 'technical-audit', plan: [plan[0]], agents: AGENT_SEEDS })
+    const result = resolveCompositionPreview({ target, composition: view(['review']), kind: 'technical-audit', plan: [plan[0]], agents: scopedAgents })
     expect(result.resolution).toBe('blocked')
     expect(result.diagnostics.map(item => item.code)).toContain('technical-audit-only')
   })
@@ -90,7 +91,7 @@ describe('composition-aware generated plan defaults', () => {
     const resolved = adaptDefaultCompositionPlan('ui-design', original)
     expect(resolved.map(item => item.agentId)).toEqual(['agent-product', 'agent-uiux'])
     expect(original[1].agentId).toBe('agent-architect')
-    const result = resolveCompositionPreview({ target, composition: view(['ui-design']), kind: 'ui-design', plan: resolved, agents: AGENT_SEEDS })
+    const result = resolveCompositionPreview({ target, composition: view(['ui-design']), kind: 'ui-design', plan: resolved, agents: scopedAgents })
     expect(result.resolution).toBe('resolved')
     expect(result.roles.find(item => item.agentId === 'agent-uiux')?.reasons).toContain('conditional-ui')
   })
@@ -104,7 +105,7 @@ describe('composition-aware generated plan defaults', () => {
 
 describe('business scope is independent of workflow stage and shared roles', () => {
   it('keeps test automation in testing even when its input is a product requirement', () => {
-    const result = resolveCompositionPreview({ target, composition: view(['testing']), kind: 'automation', entry: 'testing:automation-dev', sourceType: 'requirement', plan, agents: AGENT_SEEDS })
+    const result = resolveCompositionPreview({ target, composition: view(['testing']), kind: 'automation', entry: 'testing:automation-dev', sourceType: 'requirement', plan, agents: scopedAgents })
     expect(result.primaryScenarioIds).toEqual(['testing'])
     expect(result.sourceScenarioIds).toEqual(['requirements'])
     expect(result.requiredScenarioIds).toEqual(['testing'])
@@ -118,14 +119,20 @@ describe('business scope is independent of workflow stage and shared roles', () 
     const adapted = adaptDefaultCompositionPlan('automation', legacy)
     expect(adapted.map(item => item.agentId)).toEqual(['agent-tester', 'agent-test-developer', 'agent-code-reviewer', 'agent-tester'])
     expect(legacy[1].agentId).toBe('agent-developer')
-    const invalid = resolveCompositionPreview({ target, composition: view(['testing']), kind: 'automation', plan: legacy, agents: AGENT_SEEDS })
+    const invalid = resolveCompositionPreview({ target, composition: view(['testing']), kind: 'automation', plan: legacy, agents: scopedAgents })
     expect(invalid.resolution).toBe('blocked')
     expect(invalid.diagnostics.map(item => item.code)).toContain('test-development-role-mismatch')
   })
   it('only extends a scenario for an explicitly scoped step, not because a reviewer participates', () => {
-    const result = resolveCompositionPreview({ target, composition: view(['testing']), kind: 'automation', plan, agents: AGENT_SEEDS, stepScenarioIds: { 'step-development': 'development' } })
+    const crossPlan = [...plan, step('development', 'agent-developer', { id: 'product-fix' })]
+    const result = resolveCompositionPreview({ target, composition: view(['testing']), kind: 'automation', plan: crossPlan, agents: scopedAgents, stepScenarioIds: { 'product-fix': 'development' } })
     expect(result.expansionScenarioIds).toEqual(['development'])
     expect(result.resolution).toBe('needs-confirmation')
     expect(result.steps.find(item => item.step.id === 'review-development')?.scenarioIds).toEqual(['testing'])
+  })
+  it('does not silently activate the proposed role in the legacy agent registry', () => {
+    const result = resolveCompositionPreview({ target, composition: view(['testing']), kind: 'automation', plan, agents: AGENT_SEEDS })
+    expect(result.resolution).toBe('blocked')
+    expect(result.steps.find(item => item.step.id === 'step-development')?.agentId).toBeUndefined()
   })
 })
