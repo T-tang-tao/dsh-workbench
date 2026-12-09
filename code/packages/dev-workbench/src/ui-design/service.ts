@@ -347,6 +347,10 @@ export class UiDesignService {
     if (manifest.workId !== work.workId) throw new UiDesignError('UI_DESIGN_MANIFEST_INVALID', 'Manifest workId does not match the registration Work')
     if (manifest.projectId !== input.projectId) throw new UiDesignError('UI_DESIGN_MANIFEST_INVALID', 'Manifest projectId does not match the registration project')
     const checksum = await this.store.checksumVersion(input.projectId, input.designId, input.version)
+    // getVersion(workId, designId, version) is a legacy unscoped lookup. Do not allow an ambiguous ID within a Work.
+    if (work.artifacts.some(artifact => uiKind(artifact) === 'prototype' && uiDesignIdOf(artifact) === input.designId && !belongsToProject(artifact, input.projectId))) {
+      throw new UiDesignError('UI_DESIGN_REVISION_CONFLICT', 'Design ID already belongs to another or unknown project in this Work')
+    }
     const prototypes = work.artifacts
       .filter(artifact => uiKind(artifact) === 'prototype' && belongsToProject(artifact, input.projectId) && uiDesignIdOf(artifact) === input.designId)
       .sort((left, right) => (uiDesignVersionOf(right) ?? 0) - (uiDesignVersionOf(left) ?? 0))
@@ -440,7 +444,9 @@ export class UiDesignService {
       return { summary, files: [], warnings }
     }
     try {
+      this.assertProject(work, projectId)
       const loaded = await this.store.readManifest(projectId, designId, version)
+      if (loaded.manifest.workId !== work.workId || loaded.manifest.projectId !== projectId) throw new UiDesignError('UI_DESIGN_MANIFEST_INVALID', 'Manifest Work/project mismatch')
       const manifest = toManifestView(loaded.manifest, loaded.manifestChecksum)
       if (latestVersion(artifact)?.metadata.manifestChecksum && latestVersion(artifact)?.metadata.manifestChecksum !== loaded.manifestChecksum) {
         warnings.push('Manifest checksum changed since registration')
@@ -468,6 +474,14 @@ export class UiDesignService {
     return { path: input.path, bytes: file.bytes, encoding: input.encoding, content: file.content, truncated: false }
   }
 
+  private async readAcceptedManifest(work: Work, artifact: Artifact, projectId: string, designId: string, version: number) {
+    const loaded = await this.store.readManifest(projectId, designId, version)
+    if (loaded.manifest.workId !== work.workId || loaded.manifest.projectId !== projectId || latestVersion(artifact)?.metadata.manifestChecksum !== loaded.manifestChecksum) {
+      throw new UiDesignError('UI_DESIGN_REVISION_CONFLICT', 'Registered design manifest changed; review a new design version before handoff or QA')
+    }
+    return loaded
+  }
+
   async generateHandoff(request: GenerateUiHandoffRequest, actor = 'user'): Promise<UiHandoffResult> {
     const input = uiHandoffInputSchema.parse(request)
     const work = await this.work(input.workId)
@@ -479,10 +493,7 @@ export class UiDesignService {
     if (!artifact) throw new UiDesignError('UI_DESIGN_BASELINE_REQUIRED', 'No accepted prototype artifact for ' + input.designId)
     const version = uiDesignVersionOf(artifact)
     if (version === undefined) throw new UiDesignError('UI_DESIGN_BASELINE_REQUIRED', 'Accepted prototype has no design version')
-    const loaded = await this.store.readManifest(input.projectId, input.designId, version)
-    if (loaded.manifest.workId !== work.workId || loaded.manifest.projectId !== input.projectId || latestVersion(artifact)?.metadata.manifestChecksum !== loaded.manifestChecksum) {
-      throw new UiDesignError('UI_DESIGN_REVISION_CONFLICT', 'Registered design manifest changed; review a new design version before handoff')
-    }
+    const loaded = await this.readAcceptedManifest(work, artifact, input.projectId, input.designId, version)
     const manifest = toManifestView(loaded.manifest, loaded.manifestChecksum)
     const staleReasons = ['P1 未接入来源需求 revision 与设计系统 revision 的实时变更检测；交接新鲜度标记为 unverified']
     const markdown = handoffMarkdown({
@@ -542,6 +553,7 @@ export class UiDesignService {
     if (!baseline) throw new UiDesignError('UI_DESIGN_BASELINE_REQUIRED', 'UI QA requires an accepted design baseline')
     const designVersion = uiDesignVersionOf(baseline)
     if (designVersion === undefined) throw new UiDesignError('UI_DESIGN_BASELINE_REQUIRED', 'Accepted design baseline has no version')
+    await this.readAcceptedManifest(work, baseline, input.projectId, input.designId, designVersion)
     const result: UiQaReportView['result'] = input.browser !== 'used'
       ? 'blocked'
       : input.findings.some(finding => finding.severity === 'blocker' || finding.classification === 'implementation-regression' || finding.classification === 'design-baseline-change-required')
@@ -552,9 +564,6 @@ export class UiDesignService {
     const record = {
       designId: input.designId,
       designVersion,
-      projectId: input.projectId,
-      baselineArtifactId: baseline.artifactId,
-      baselineArtifactVersion: baseline.latestVersion,
       result,
       browser: input.browser,
       summary: input.summary,
@@ -563,7 +572,8 @@ export class UiDesignService {
       recordedAt: this.now(),
       recordedBy: actor,
     }
-    const checksum = sha256(JSON.stringify(record))
+    const boundRecord = { ...record, projectId: input.projectId, baselineArtifactId: baseline.artifactId, baselineArtifactVersion: baseline.latestVersion }
+    const checksum = sha256(JSON.stringify(boundRecord))
     const metadata = metadataScalarRecord({
       uiKind: 'qa_report',
       designId: input.designId,
@@ -582,7 +592,7 @@ export class UiDesignService {
     const sourceRefs = [{ sourceType: 'artifact' as const, sourceId: baseline.artifactId, sourceRevision: String(baseline.latestVersion) }]
     const existing = work.artifacts.find(artifact => isQaForBaseline(artifact, baseline, input.projectId))
     const expectedWorkRevision = work.revision
-    const key = idempotencyKey('ui-qa', record)
+    const key = idempotencyKey('ui-qa', boundRecord)
     const locator = 'work://ui-qa/' + work.workId + '/' + input.designId + '/v' + designVersion + '/' + checksum.slice(0, 12)
     if (existing) {
       const updated = await this.options.workService.appendArtifactVersion({

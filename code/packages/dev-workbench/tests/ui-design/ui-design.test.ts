@@ -283,6 +283,7 @@ describe('UiDesignService', () => {
     // A changed manifest must not be used to manufacture a handoff for an accepted baseline.
     await writeFile(join(versionDir, 'manifest.yaml'), manifest(workId).replace('修改工作区偏好', '未经评审的新目标'), 'utf8')
     await expect(service.generateHandoff({ workId, projectId, designId, designVersion: 1 })).rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })
+    await expect(service.recordQa({ workId, projectId, designId, designVersion: 1, summary: '基线已经变更', browser: 'used', findings: [], evidence: [] })).rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })
     await writeFile(join(versionDir, 'manifest.yaml'), manifest(workId), 'utf8')
     // Approve v2; v1's QA failure must not appear on v2, and old-version QA remains separately addressable.
     const v2Artifact = (await work.getArtifact(workId, registeredV2.artifactId))!

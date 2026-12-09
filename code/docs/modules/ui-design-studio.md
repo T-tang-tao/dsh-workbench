@@ -207,6 +207,7 @@ Handoff 至少包含：来源需求与 AC、批准的 Artifact ID/version/revisi
 ## 13. UI 验收与项目设计资产（P2）
 
 - 验收绑定基线 Artifact/version/revision、实现 commit、环境、route、viewport、theme、scenario 与浏览器版本。
+- 已批准设计资产投影、QA 结果与晋升状态必须对应相同项目和基线 Artifact/version；同一 Work 的其他项目与旧设计版本不能继承验收结论。交接与 QA 可指定已批准 designVersion，省略时沿用项目内最新批准基线；Manifest 与已登记 checksum 不符时拒绝生成交接或记录 QA，不得替代来源需求新鲜度检查。
 - 差异分类：`expected`、`implementation-regression`、`design-baseline-change-required`、`environment-noise`、`inconclusive`；每项附证据。
 - 无浏览器/无法采集返回 `blocked`/`unverified`，不计入通过；审美、信息优先级与产品适合性标人工 Review。
 - P2 已实现 `recordUiQa`：生成 `uiKind=qa_report` 的 document Artifact；没有真实浏览器证据时 `browser=unavailable`，结果固定 `blocked`；有 `implementation-regression`、`design-baseline-change-required` 或 blocker 时 `fail`；只有 environment-noise/inconclusive 时 `unverified`；全部通过且浏览器已执行才是 `pass`。
