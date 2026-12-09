@@ -33,6 +33,8 @@ export interface CompositionPreviewInput extends CompositionRouteInput {
   completedStages?: readonly StageName[]
   agents: readonly AgentRecord[]
   catalog?: readonly CapabilityView[]
+  /** Explicit business scope per prepared step, validated by Host before confirmation. Never inferred from StageName. */
+  stepScenarioIds?: Readonly<Record<string, string>>
 }
 
 type RoleReason = 'primary' | 'shared' | 'conditional-ui' | 'mandatory-review'
@@ -77,7 +79,8 @@ export function resolveCompositionRoute(input: CompositionRouteInput, registry: 
     }
   }
   const source = input.sourceType ? registry.ownerOfAsset(input.sourceType) : undefined
-  if (source) primary.add(source.id)
+  // Source ownership is provenance, not a request to perform work in another scenario.
+  const sourceScenarioIds = source ? [source.id] : []
   const kind = input.kind?.trim() || entryKind || 'requirement'
   if (entryKind && input.kind && kind !== entryKind) {
     diagnostics.push(diagnostic('entry-kind-mismatch', 'block', '任务类型与场景入口不一致，请重新选择入口。'))
@@ -87,6 +90,7 @@ export function resolveCompositionRoute(input: CompositionRouteInput, registry: 
       if (scenario.capabilities?.workflowKinds.includes(kind)) primary.add(scenario.id)
     }
   }
+  if (primary.size > 1) diagnostics.push(diagnostic('ambiguous-scenario', 'confirm', '任务类型对应多个业务场景；需确认具体工作对象与步骤归属。'))
   if (input.stages?.some(stage => !FULL_STAGES.includes(stage)) || new Set(input.stages).size !== (input.stages?.length ?? 0)) {
     diagnostics.push(diagnostic('invalid-stages', 'block', '阶段名称无效或重复。'))
   }
@@ -94,7 +98,7 @@ export function resolveCompositionRoute(input: CompositionRouteInput, registry: 
   if (route.needsPlanConfirmation) diagnostics.push(diagnostic('risk-upgrade', 'confirm', route.reason))
   // The dedicated technical-audit service has separate human scope confirmation. This path cannot authorize it.
   if (kind === 'technical-audit') diagnostics.push(diagnostic('technical-audit-only', 'block', '技术审计必须使用现有用户直接确认范围的专用入口。'))
-  return { kind, route, primaryScenarioIds: orderedIds(registry, primary), suggestedStages: [...suggestedStages], expected: [...expected], diagnostics }
+  return { kind, route, primaryScenarioIds: orderedIds(registry, primary), sourceScenarioIds, suggestedStages: [...suggestedStages], expected: [...expected], diagnostics }
 }
 
 /**
@@ -106,8 +110,14 @@ export function adaptDefaultCompositionPlan(kind: string, plan: readonly PlanSte
   return plan.map(step => ({
     ...step,
     ...(step.dependsOn ? { dependsOn: [...step.dependsOn] } : {}),
-    ...(kind === 'ui-design' && step.stage === 'design' && step.role !== 'review' && step.agentId === 'agent-architect'
-      ? { agentId: 'agent-uiux' } : {}),
+    ...(step.role === 'review' ? {}
+      : kind === 'ui-design' && step.stage === 'design' && step.agentId === 'agent-architect'
+        ? { agentId: 'agent-uiux' }
+        : ['automation', 'test-design', 'test-run'].includes(kind) && step.stage === 'analysis' && step.agentId === 'agent-product'
+          ? { agentId: 'agent-tester' }
+          : kind === 'automation' && step.stage === 'development' && step.agentId === 'agent-developer'
+            ? { agentId: 'agent-test-developer' }
+            : {}),
   }))
 }
 
@@ -119,19 +129,6 @@ function strictStepAgent(agents: readonly AgentRecord[], step: PlanStep): AgentR
   const target = stepReviewTarget(step)
   return candidate.agentId === REVIEWER_AGENT[target] && candidate.preset === REVIEWER_PRESET[target === 'requirement' ? 'requirement' : 'code']
     ? candidate : undefined
-}
-
-function stageScenario(step: PlanStep): string | undefined {
-  if (step.role === 'review') return stepReviewTarget(step) === 'requirement' ? 'requirements' : 'review'
-  switch (step.stage) {
-    case 'requirements': return 'requirements'
-    case 'design': return step.agentId === 'agent-uiux' ? 'ui-design' : 'development'
-    case 'development': return 'development'
-    case 'testing': return 'testing'
-    case 'delivery': return 'release'
-    // Analysis can be shared by any scenario or a project Work with no professional scene.
-    default: return undefined
-  }
 }
 
 function capabilityReferences(registry: ScenarioRegistry, scenarioIds: readonly string[], catalog?: readonly CapabilityView[]): CapabilityReference[] {
@@ -200,19 +197,26 @@ export function resolveCompositionPreview(input: CompositionPreviewInput, regist
       diagnostics.push(diagnostic('missing-review', 'block', '缺少原有独立审核步骤：' + stage))
     }
   }
+  const planIds = new Set(input.plan.map(step => step.id))
+  for (const [stepId, sceneId] of Object.entries(input.stepScenarioIds ?? {})) {
+    if (!planIds.has(stepId) || !registry.get(sceneId)) diagnostics.push(diagnostic('invalid-step-scenario', 'block', '步骤业务场景无效：' + sceneId, stepId))
+  }
   const roles = new Map<string, { agentId: string; preset: string; stepIds: string[]; scenarioIds: string[]; reasons: RoleReason[] }>()
   const steps = input.plan.map(original => {
     const step = { ...original, ...(original.dependsOn ? { dependsOn: [...original.dependsOn] } : {}) }
     if (!resolved.route.stages.includes(step.stage)) diagnostics.push(diagnostic('step-outside-route', 'block', '计划步骤不在当前路由阶段内。', step.id))
-    const scene = stageScenario(step)
-    if (scene && registry.get(scene)) required.add(scene)
-    const owners = orderedIds(registry, [
-      ...(scene ? [scene] : []),
-      ...resolved.primaryScenarioIds.filter(id => registry.get(id)?.agents?.includes(step.agentId)),
-    ])
+    const explicitScene = input.stepScenarioIds && Object.hasOwn(input.stepScenarioIds, step.id) ? input.stepScenarioIds[step.id] : undefined
+    const owners = orderedIds(registry, explicitScene ? [explicitScene] : resolved.primaryScenarioIds)
+    if (explicitScene && registry.get(explicitScene)) required.add(explicitScene)
+    if (!explicitScene && resolved.primaryScenarioIds.length > 1) {
+      diagnostics.push(diagnostic('step-scenario-unconfirmed', 'confirm', '多个业务场景的计划需明确每个步骤的工作对象。', step.id))
+    }
+    if (resolved.kind === 'automation' && owners.includes('testing') && step.stage === 'development' && step.role !== 'review' && step.agentId !== 'agent-test-developer') {
+      diagnostics.push(diagnostic('test-development-role-mismatch', 'block', '测试自动化开发须使用测试开发角色；产品开发必须作为明确独立的业务步骤。', step.id))
+    }
     const reason: RoleReason = step.role === 'review' ? 'mandatory-review'
       : step.stage === 'design' && step.agentId === 'agent-uiux' ? 'conditional-ui'
-      : owners.some(id => primary.has(id)) ? 'primary' : 'shared'
+      : owners.some(id => primary.has(id) && registry.get(id)?.agents?.includes(step.agentId)) ? 'primary' : 'shared'
     const agent = strictStepAgent(input.agents, step)
     if (!agent) diagnostics.push(diagnostic('agent-unavailable', 'block', '所需 Agent 不存在、未启用、不可派发或审核身份不匹配：' + step.agentId, step.id))
     else {
@@ -253,7 +257,7 @@ export function resolveCompositionPreview(input: CompositionPreviewInput, regist
       enabled: [...config.enabled], scenarioVersions: config.scenarioVersions.map(item => ({ ...item })),
     },
     kind: resolved.kind, route: resolved.route, suggestedStages: resolved.suggestedStages,
-    expected: resolved.expected, primaryScenarioIds: resolved.primaryScenarioIds,
+    expected: resolved.expected, primaryScenarioIds: resolved.primaryScenarioIds, sourceScenarioIds: resolved.sourceScenarioIds,
     requiredScenarioIds, expansionScenarioIds, steps, roles: [...roles.values()], capabilities, diagnostics,
     resolution, authorization: 'not-evaluated' as const,
   }
