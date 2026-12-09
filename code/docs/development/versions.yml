@@ -11,7 +11,7 @@
 #     owner: <实际 GitHub 账号>
 #     scope: <版本范围或追踪 Issue>
 #     acceptance: <验收条件与证据链接>
-#     status: planned
+#     status: active
 versions:
   scenario-packages:
     integration_branch: release/scenario-packages
