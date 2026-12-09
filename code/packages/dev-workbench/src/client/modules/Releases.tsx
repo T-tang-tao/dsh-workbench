@@ -174,7 +174,7 @@ function ReleaseDetail({ release, requirements, productModules, baseline, feedba
 
     <div className="twb-release-section-label">需求集合 <span>{release.requirements.length}</span></div>
     {release.requirements.length
-      ? <div className="twb-table-scroll twb-release-table">
+      ? <div className="twb-table-scroll twb-release-table" role="region" aria-label="版本需求列表" tabIndex={0}>
         <table>
           <caption className="twb-sr-only">版本 {release.releaseId} 的需求集合</caption>
           <thead><tr><th>需求</th><th>模块</th><th>需求状态</th><th>分支</th><th>合并</th><th>基线</th><th>卡点</th></tr></thead>
@@ -284,7 +284,7 @@ export function Releases(props: ModuleProps) {
             <Badge tone="gray">已进基线 {data.summary.inBaseline}</Badge>
             {data.summary.blockers ? <Badge tone="red">卡点 {data.summary.blockers}</Badge> : null}
           </div>
-          <div className="twb-table-scroll twb-release-list">
+          <div className="twb-table-scroll twb-release-list" role="region" aria-label="版本计划列表" tabIndex={0}>
             <table>
               <caption className="twb-sr-only">版本计划列表</caption>
               <thead><tr><th>版本</th><th>状态</th><th>分支</th><th>进度</th><th>卡点</th><th /></tr></thead>

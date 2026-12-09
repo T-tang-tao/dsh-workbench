@@ -29,12 +29,12 @@ export function DevTasks({ store, state, onAgent }: ModuleProps) {
   }, [store, projectId])
   // 刷新会先清缓存再重读，中间 assets / impact 为空；这段时间沿用上一次快照，不把页面闪成空态或假零。
   const busy = state.loading.includes('assets') || state.loading.includes('impact') || state.loading.includes('refresh')
-  const lastAssets = useRef(state.assets)
-  if (state.assets) lastAssets.current = state.assets
-  const lastImpact = useRef(state.impact)
-  if (state.impact) lastImpact.current = state.impact
-  const assets = keepWhileLoading(state.assets, lastAssets.current, busy)
-  const impact = keepWhileLoading(state.impact, lastImpact.current, busy)
+  const last = useRef({ projectId, assets: state.assets, impact: state.impact })
+  if (last.current.projectId !== projectId) last.current = { projectId, assets: undefined, impact: undefined }
+  if (state.assets) last.current.assets = state.assets
+  if (state.impact) last.current.impact = state.impact
+  const assets = keepWhileLoading(state.assets, last.current.assets, busy)
+  const impact = keepWhileLoading(state.impact, last.current.impact, busy)
   const proposals = useMemo(() => (assets?.proposals || []).filter(item => ACTIVE.has(item.status)), [assets?.proposals])
   const plans = useMemo(() => (impact?.plans || []).filter(item => PLAN_ACTIVE.has(item.status)), [impact?.plans])
   const analyses = useMemo(() => (impact?.analyses || []).filter(item => item.status === 'complete'), [impact?.analyses])
@@ -42,6 +42,7 @@ export function DevTasks({ store, state, onAgent }: ModuleProps) {
   useEffect(() => { setPicked([]) }, [projectId])
   const keys = [...proposals.map(item => `p:${item.id}`), ...plans.map(item => `l:${item.id}`), ...analyses.map(item => `a:${item.id}`)]
   const toggle = (key: string, on: boolean): void => { setPicked(current => on ? [...new Set([...current, key])] : current.filter(item => item !== key)) }
+  const lostSelection = picked.some(item => !keys.includes(item))
   const chosen = (prefix: string): string[] => picked.filter(item => item.startsWith(prefix)).map(item => item.slice(2))
   const selectedProposals = chosen('p:'); const selectedPlans = chosen('l:'); const selectedAnalyses = chosen('a:')
   const proposalLabel = (item: (typeof proposals)[number]): string => item.title || item.id
@@ -70,7 +71,8 @@ export function DevTasks({ store, state, onAgent }: ModuleProps) {
         <div className="twb-card-body">
           <dl className="twb-request-summary"><div><dt>方案</dt><dd>{scopeLabel(selectedProposals, proposals, proposalLabel)}</dd></div><div><dt>计划</dt><dd>{scopeLabel(selectedPlans, plans, planLabel)}</dd></div><div><dt>影响分析</dt><dd>{scopeLabel(selectedAnalyses, analyses, analysisLabel)}</dd></div></dl>
           <p className="twb-muted">共 {keys.length} 个来源，已选 {picked.length}。</p>
-          <button className="twb-primary twb-wide" disabled={!state.project} onClick={handoff}><Bot size={15} />交给 Agent 拆解开发任务</button>
+          {lostSelection && <p role="status">选中的来源已变化。<button type="button" onClick={() => setPicked(current => current.filter(item => keys.includes(item)))}>清除失效选择</button></p>}
+          <button className="twb-primary twb-wide" disabled={!state.project || busy || lostSelection} onClick={handoff}><Bot size={15} />交给 Agent 拆解开发任务</button>
         </div>
       </aside>
     </div>}

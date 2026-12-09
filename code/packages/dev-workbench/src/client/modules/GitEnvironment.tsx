@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Copy, GitBranch, RefreshCw, Settings2, Terminal, X } from 'lucide-react'
 import type { GitEnvLoginState, GitEnvProxyResult, GitEnvRepositoryList, GitEnvSnapshot } from '../../shared/api.js'
 import { errorText, value } from '../api.js'
-import { Badge, Card, Empty, Field, Loading, formatTime, type ModuleProps } from '../ui.js'
+import { Badge, Card, Empty, Field, Loading, dialogKeys, formatTime, useDialogFocus, type ModuleProps } from '../ui.js'
 
 const PROXY_KEY = 'http.https://github.com.proxy'
 const INSTALL_COMMAND = 'winget install --id GitHub.cli'
@@ -171,8 +171,9 @@ function ProxyDialog({ mode, before, initial, busy, result, onClose, onSubmit }:
   onSubmit: (value: string) => void
 }) {
   const [text, setText] = useState(initial)
+  const dialog = useDialogFocus<HTMLDivElement>()
   return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
-    <div className="twb-project-dialog" role="dialog" aria-modal="true" aria-label={mode === 'set' ? '配置 git 代理' : '清除 git 代理'} onKeyDown={event => { if (event.key === 'Escape') onClose() }}>
+    <div ref={dialog} className="twb-project-dialog" role="dialog" aria-modal="true" aria-label={mode === 'set' ? '配置 git 代理' : '清除 git 代理'} onKeyDown={dialogKeys(dialog, onClose)}>
       <div className="twb-project-heading"><div><h2><Settings2 size={18} />{mode === 'set' ? '配置 git 代理' : '清除 git 代理'}</h2><p>只修改本机 git 配置，不写仓库、不改系统代理。</p></div><button aria-label="关闭代理确认" onClick={onClose}><X size={17} /></button></div>
       <div className="twb-card-body">
         <Field title="配置键"><code>{PROXY_KEY}</code></Field>

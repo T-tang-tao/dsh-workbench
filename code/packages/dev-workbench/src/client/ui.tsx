@@ -137,7 +137,12 @@ export function useAnchorReveal<T extends HTMLElement>(anchorId: string, ready: 
     const reduce = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     target.scrollIntoView?.({ block: 'center', behavior: reduce ? 'auto' : 'smooth' })
     // 焦点跟到目标行：读屏会朗读行标题，键盘用户不必再从列表头开始找。
-    target.focus?.({ preventScroll: true })
+    if (target instanceof HTMLDetailsElement) {
+      target.open = true
+      target.querySelector<HTMLElement>(':scope > summary')?.focus({ preventScroll: true })
+    } else {
+      target.focus?.({ preventScroll: true })
+    }
     target.classList.add('twb-anchor')
     const timer = window.setTimeout(() => target.classList.remove('twb-anchor'), ANCHOR_HIGHLIGHT_MS)
     return () => { window.clearTimeout(timer); target.classList.remove('twb-anchor') }

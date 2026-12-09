@@ -14,6 +14,7 @@ it('shows cleanup diagnostics and a retry entry only for the originating workspa
   ]}
   const html=renderToStaticMarkup(React.createElement(ProjectFiles,{store,state,navigate:()=>{},onAgent:()=>{}}))
   expect(html).toContain('requirements.pdf');expect(html).toContain('cleanup connection lost');expect(html).toContain('重试清理')
+  expect(html).toContain('正在读取当前项目资料');expect(html).not.toContain('0 个文件');expect(html).not.toContain('还没有项目资料')
   expect(html).not.toContain('other-workspace.txt');expect(html).not.toContain('other-project.txt');expect(html).not.toContain('临时文件已清理')
 })
 /**

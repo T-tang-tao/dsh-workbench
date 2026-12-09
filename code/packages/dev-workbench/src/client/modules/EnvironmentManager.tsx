@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react'
+import { navigationTabTarget } from '../navigation.js'
+import React, { useId, useEffect, useRef, useState } from 'react'
 import { Check, Copy, Plus, Radio, RefreshCw, Save, Settings2, Trash2, X } from 'lucide-react'
 import { environmentDraftCanSave, environmentHttpParts, environmentHttpPort, environmentScalarValue, updateEnvironmentSection, withEnvironmentHttpPart, withEnvironmentHttpPort, withEnvironmentProbeStatuses, type EnvironmentData, type EnvironmentDocument, type EnvironmentScalarType, type EnvironmentWrite } from '../../shared/environments.js'
 import { terminal } from '../model.js'
@@ -158,6 +159,12 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
   const copyReason = createReason || (!current ? '先选择一个环境。' : current.dirty ? '先保存或放弃当前草稿，再复制。' : current.document.error ? '当前环境配置有误，先在“高级配置”中修复。' : '')
   // 无效值不会进入草稿，dirty 可能仍是 false：禁用原因要先报字段错误，再报没有修改，否则红框和「没有需要保存的修改」互相矛盾。
   const saveReason = locked || reading ? busyReason : portInvalid ? 'HTTP 端口格式不正确，先修正标红的输入。' : Object.keys(invalidFields).length ? '有字段格式不正确，先修正标红的输入。' : !current?.dirty ? '没有需要保存的修改。' : ''
+  const tabs = [
+    { id: 'variables', label: '参数' }, { id: 'accounts', label: '账号' }, { id: 'http', label: 'HTTP' },
+    { id: 'db', label: '数据库' }, { id: 'advanced', label: '高级配置' },
+  ] as const
+  const tabGroup = useId()
+  const panelId = tabGroup + '-panel'
   const body = <div className="twb-env-layout">
         <aside className="twb-env-list" aria-label="项目环境列表">
           {rows.map(row => <button key={row.id} className={`twb-env-list-item ${row.id === selected ? 'is-active' : ''}`} aria-pressed={row.id === selected} disabled={busy} onClick={() => select(row.id)}><strong>{row.id}</strong>{row.id === (environments?.defaultEnv || state.project?.defaultEnv) && <Badge tone="blue">默认</Badge>}{'error' in row && !!row.error && <Badge tone="red">需修复</Badge>}<small>{row.address || '未填写地址'}</small></button>)}
@@ -174,8 +181,20 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
             <div className="twb-section-head"><div><h3>{selected} {current.dirty && <Badge tone="amber">未保存草稿</Badge>}</h3><p className="twb-muted">修改后保存生效。</p></div><button disabled={locked || reading} onClick={() => { void read(selected, true) }}><RefreshCw size={14} />{current.dirty ? '放弃草稿并重新读取' : '重新读取'}</button></div>
             {current.document.error && <p className="twb-env-error" role="alert">配置格式有误，请在“高级配置”中修复。</p>}
             {current.dirty && environments && environments.revision !== current.document.revision && <p className="twb-env-error" role="status">配置已在其他窗口更新。当前草稿仍保留，重新读取后可合并修改。</p>}
-            <div className="twb-env-tabs" role="tablist" aria-label="环境编辑内容">{([['variables', '参数'], ['accounts', '账号'], ['http', 'HTTP'], ['db', '数据库'], ['advanced', '高级配置']] as [Tab, string][]).map(([tab, label]) => <button key={tab} role="tab" aria-selected={current.tab === tab} onClick={() => remember({ ...current, tab })}>{label}</button>)}</div>
+            <div className="twb-env-tabs" role="tablist" aria-label="环境编辑内容">
+              {tabs.map(tab => <button type="button" key={tab.id} id={tabGroup + '-' + tab.id}
+                role="tab" tabIndex={current.tab === tab.id ? 0 : -1} aria-selected={current.tab === tab.id}
+                aria-controls={panelId} onClick={() => remember({ ...current, tab: tab.id })}
+                onKeyDown={event => {
+                  const next = navigationTabTarget(tabs, tab.id, event.key)
+                  if (!next) return
+                  event.preventDefault()
+                  remember({ ...current, tab: next.id })
+                  event.currentTarget.ownerDocument.getElementById(tabGroup + '-' + next.id)?.focus()
+                }}>{tab.label}</button>)}
+            </div>
             {current.rawEdited && current.tab !== 'advanced' && <p className="twb-env-error">高级配置已修改，保存成功后可继续使用表单。</p>}
+            <div id={panelId} role="tabpanel" aria-labelledby={tabGroup + '-' + current.tab} tabIndex={0}>
             <fieldset disabled={locked || reading || (!canForm && current.tab !== 'advanced')} className="twb-env-fields">
               {current.tab === 'variables' && <>
                 <p className="twb-muted">自定义测试参数；嵌套值用点路径展示，复杂值请在高级配置中编辑。</p>
@@ -215,7 +234,7 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
                 <p className="twb-muted">复杂值请在高级配置中编辑。</p>
               </>)}
               {current.tab === 'advanced' && <Field title="高级配置"><textarea rows={24} spellCheck={false} value={current.raw} onChange={event => { setPortInvalid(false); setInvalidFields({}); setError(''); remember({ ...current, raw: event.target.value, dirty: true, rawEdited: true }) }} /></Field>}
-            </fieldset>
+            </fieldset></div>
             {Object.values(invalidFields).map((message, index) => <p key={index} className="twb-env-error" role="alert">{message}</p>)}
             <div className="twb-editor-footer"><div className="twb-inline-actions"><button disabled={locked || current.dirty || isDefault || !!current.document.error || !environments} onClick={() => { void operate('default', selected) }}><Check size={14} />{isDefault ? '默认环境' : '设为默认'}</button><button disabled={locked || isDefault || rows.length <= 1 || !environments} onClick={() => setRemove(!remove)}><Trash2 size={14} />删除环境</button></div><button className="twb-primary" title={saveReason || undefined} disabled={locked || reading || !environmentDraftCanSave(current, portInvalid, invalidFields)} onClick={save}><Save size={14} />保存环境</button></div>
             {!!saveReason && current.dirty && <p className="twb-hint" role="status">{saveReason}</p>}

@@ -43,6 +43,13 @@ export function SuperagentBoard({ store, services, sessionId }: {
   const [scenarioProject, setScenarioProject] = useState<string>()
   const [policyOpen, setPolicyOpen] = useState(false)
   const [runCenterOpen, setRunCenterOpen] = useState(false)
+  const runCenterDialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = runCenterDialog.current
+    if (!runCenterOpen || !dialog || dialog.open) return
+    dialog.showModal()
+    return () => { if (dialog.open) dialog.close() }
+  }, [runCenterOpen])
   // §11 共享选中态：单一紧凑看板，一处选中收窄协作图 / 团队 / 通讯 / 任务四块。
   // 会话内内存态，不建 Context/Provider/总线，也不做双视图切换。
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
@@ -415,9 +422,9 @@ export function SuperagentBoard({ store, services, sessionId }: {
       </div>
 
       {runCenterOpen && (
-        <div className="sa-run-center-overlay" role="dialog" aria-modal="true" aria-label="运行中心">
+        <dialog ref={runCenterDialog} className="sa-run-center-overlay" aria-label="运行中心" onCancel={event => { event.preventDefault(); setRunCenterOpen(false) }}>
           <RunCenter store={store} onOpenRecord={ticketId => { setRunCenterOpen(false); setModal(ticketId) }} onClose={() => setRunCenterOpen(false)} />
-        </div>
+        </dialog>
       )}
       {drawer && task && <ContextDrawer store={store} task={task} onClose={() => setDrawer(false)} />}
       {modal && <TicketModal store={store} services={services} ticketId={modal} onClose={() => setModal(undefined)} />}

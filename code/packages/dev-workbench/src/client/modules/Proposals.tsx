@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useId, useEffect, useMemo, useRef, useState } from 'react'
 import { Bot, FilePlus2, FilterX, ListChecks, Pencil, X } from 'lucide-react'
 import type { ModuleRow, ProposalRow } from '../../shared/api.js'
 import { keepWhileLoading } from '../devTasks.js'
@@ -50,6 +50,7 @@ function filterProposals(items: readonly ProposalRow[], filter: { query: string;
 }
 
 export function Proposals({ store, state, onAgent, navigate }: ModuleProps) {
+  const detailGroup = useId()
   useEffect(() => { void store.loadAssets() }, [store, state.filters.projectId])
   const filter = store.viewFilter('proposals')
   const busy = state.loading.includes('assets') || state.loading.includes('refresh')
@@ -73,13 +74,14 @@ export function Proposals({ store, state, onAgent, navigate }: ModuleProps) {
       <div className="twb-inline-actions">{!filterEmpty && <button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写方案</button>}</div>
     </div>
     <Filters filter={filter} onChange={patch => store.setViewFilter('proposals', patch)} modules={modules.map(row => row.id)} statuses={STATUS_OPTIONS.map(item => ({ value: item.value, label: item.label }))} placeholder="搜索方案标题、描述或实施计划" extra={<select aria-label="按方案类型筛选" value={filter.priority} onChange={event => store.setViewFilter('proposals', { priority: event.target.value })}><option value="">全部类型</option><option value="new-module">新增模块</option><option value="iterate">迭代现有模块</option></select>} />
-    {!assets && busy ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配方案' : '暂无技术方案'} action={items.length ? <button onClick={() => store.setViewFilter('proposals', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写第一条方案</button>}>{items.length ? <p className="twb-muted">共 {items.length} 条方案，清空筛选条件可看到全部。</p> : undefined}</Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <ProposalItem key={item.id} item={item} onAgent={onAgent} api={store.api} workspaceRoot={state.workspace?.workspaceRoot} projectId={state.filters.projectId} navigate={navigate} onNotify={text => store.notify(text)} onCreated={workId => store.setViewFilter('work-center', { query: workId })} onUpdateStatus={(status) => store.updateProposalStatus(item.id, status)} onRevise={draft => store.reviseProposal(item.id, draft)} />)}</div>}
+    {!assets && busy ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配方案' : '暂无技术方案'} action={items.length ? <button onClick={() => store.setViewFilter('proposals', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><FilePlus2 size={15} />写第一条方案</button>}>{items.length ? <p className="twb-muted">共 {items.length} 条方案，清空筛选条件可看到全部。</p> : undefined}</Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <ProposalItem key={item.id} item={item} detailGroup={detailGroup} onAgent={onAgent} api={store.api} workspaceRoot={state.workspace?.workspaceRoot} projectId={state.filters.projectId} navigate={navigate} onNotify={text => store.notify(text)} onCreated={workId => store.setViewFilter('work-center', { query: workId })} onUpdateStatus={(status) => store.updateProposalStatus(item.id, status)} onRevise={draft => store.reviseProposal(item.id, draft)} />)}</div>}
     <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />
     {formOpen && <ProposalForm modules={modules} requirements={(assets?.requirements || []).map(row => row.id)} feedback={(assets?.feedback || []).map(row => row.id)} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createProposal(draft); if (saved) setFormOpen(false) }} onAgentSubmit={task => { onAgent(task); setFormOpen(false) }} />}
   </section>
 }
 
-function ProposalItem({ item, onAgent, api, workspaceRoot, projectId, navigate, onNotify, onCreated, onUpdateStatus, onRevise }: {
+function ProposalItem({ detailGroup, item, onAgent, api, workspaceRoot, projectId, navigate, onNotify, onCreated, onUpdateStatus, onRevise }: {
+  detailGroup?: string
   item: ProposalRow
   onAgent: ModuleProps['onAgent']
   api: ModuleProps['store']['api']
@@ -133,7 +135,7 @@ function ProposalItem({ item, onAgent, api, workspaceRoot, projectId, navigate, 
     }
     onNotify(`已撤销状态变更，方案 ${item.id} 回到「${statusLabel(previous.from)}」。`)
   }
-  return <details className="twb-object" data-anchor-id={item.id} tabIndex={-1}><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}{item.created ? ` · ${item.created}` : ''}{!!item.linkedRequirementIds.length ? ` · 需求 ${item.linkedRequirementIds.join('、')}` : ''}{!!item.linkedFeedbackIds.length ? ` · 反馈 ${item.linkedFeedbackIds.join('、')}` : ''}</small></div>
+  return <details name={detailGroup} className="twb-object" data-anchor-id={item.id} tabIndex={-1}><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}{item.created ? ` · ${item.created}` : ''}{!!item.linkedRequirementIds.length ? ` · 需求 ${item.linkedRequirementIds.join('、')}` : ''}{!!item.linkedFeedbackIds.length ? ` · 反馈 ${item.linkedFeedbackIds.join('、')}` : ''}</small></div>
     <div className="twb-flags"><Badge tone={kind === 'new-module' ? 'purple' : 'blue'}>{KIND_LABELS[item.kind] || item.kind || '未定类型'}</Badge><Badge tone={statusTone(item.status)}>{statusLabel(item.status)}</Badge></div>
   </summary>
     <div className="twb-object-body">

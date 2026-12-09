@@ -64,11 +64,15 @@ describe('deliver page fixes', () => {
     expect(html).toContain('DEMO-404')
   })
 
-  it('offers project setup from the empty task ledger', async () => {
+  it('routes an empty task ledger according to project availability', async () => {
     const props = await fixture(undefined, [])
     const html = renderToStaticMarkup(React.createElement(AgentRecords, props))
     expect(html).toContain('当前项目还没有 Agent 任务')
-    expect(html).toContain('新建 / 接入项目')
+    expect(html).toContain('打开工作入口')
+    expect(html).not.toContain('新建 / 接入项目')
+    const state = { ...props.state, workspace: props.state.workspace && { ...props.state.workspace, projects: [] } }
+    const withoutProjects = renderToStaticMarkup(React.createElement(AgentRecords, { ...props, state }))
+    expect(withoutProjects).toContain('新建 / 接入项目')
   })
 
   it('labels the current project row the way it reads on screen', async () => {

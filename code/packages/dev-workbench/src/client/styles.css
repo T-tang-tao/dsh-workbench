@@ -2748,3 +2748,22 @@
 @container (max-width: 720px) {
   .twb-ac-scenario-layout { grid-template-columns: minmax(0, 1fr); }
 }
+
+@container workbench (max-width: 719px) {
+  .twb-env-layout { grid-template-columns: minmax(0, 1fr); }
+  .twb-env-list { border-right: 0; border-bottom: 1px solid var(--twb-border); padding-bottom: 12px; }
+  .twb-env-editor { min-width: 0; }
+  .twb-object > summary { min-width: 0; flex-wrap: wrap; }
+}
+
+.twb-step-dependencies { min-width: 0; }
+.twb-step-dependency-list { max-height: 220px; overflow: auto; }
+.twb-work-plan-form .twb-step-dependency-list > label {
+  display: flex;
+  flex-direction: row;
+  align-items: start;
+  gap: 8px;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+.twb-work-plan-form .twb-step-dependency-list input { flex: none; width: auto; padding: 0; }

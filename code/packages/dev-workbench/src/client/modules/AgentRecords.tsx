@@ -77,8 +77,8 @@ export function AgentRecords({ store, state, navigate, services }: ModuleProps) 
     }
   }
   return <div className="twb-module">
-    <section className="twb-card"><div className="twb-section-head"><div><h2><History size={18} />{error ? 'Agent 任务' : `Agent 任务 (${rows.length})`}<Hint text="集中查看从工作台交给 Agent 的任务；取消或中断不代表通过，结果以实际执行和产物为准。查看单次运行的日志与产物请前往「测试执行 · 历史运行」；带会话记录的任务才会显示「打开会话」，会话归档后记录不再显示。" /></h2></div><div className="twb-flags"><button disabled={busy} onClick={load}><RefreshCw size={14} className={busy ? 'twb-spin' : ''} />刷新</button></div></div>
-      {error ? <div className="twb-alert" role="alert"><strong>任务账读取失败</strong><p>{error}</p><button onClick={load}><RefreshCw size={14} />重试</button></div> : !rows.length ? <div className="twb-empty-note"><p className="twb-muted">{busy ? '正在加载任务…' : '当前项目还没有 Agent 任务。'}</p>{!busy && <button onClick={() => store.openProjectInit()}><Plus size={14} />新建 / 接入项目</button>}</div> : <div className="twb-table-scroll"><table><thead><tr><th>任务</th><th>项目</th><th>环境</th><th>套件</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>{rows.map(task => <tr key={task.taskId}>
+    <section className="twb-card"><div className="twb-section-head"><div><h2><History size={18} />{error || busy ? 'Agent 任务' : `Agent 任务 (${rows.length})`}<Hint text="集中查看从工作台交给 Agent 的任务；取消或中断不代表通过，结果以实际执行和产物为准。查看单次运行的日志与产物请前往「测试执行 · 历史运行」；带会话记录的任务才会显示「打开会话」，会话归档后记录不再显示。" /></h2></div><div className="twb-flags"><button disabled={busy} onClick={load}><RefreshCw size={14} className={busy ? 'twb-spin' : ''} />刷新</button></div></div>
+      {error ? <div className="twb-alert" role="alert"><strong>任务账读取失败</strong><p>{error}</p><button onClick={load}><RefreshCw size={14} />重试</button></div> : !rows.length ? <div className="twb-empty-note"><p className="twb-muted">{busy ? '正在加载任务…' : '当前项目还没有 Agent 任务。'}</p>{!busy && (state.workspace?.projects.length ? <button onClick={() => navigate('home')}>打开工作入口</button> : <button onClick={() => store.openProjectInit()}><Plus size={14} />新建 / 接入项目</button>)}</div> : <div className="twb-table-scroll"><table><thead><tr><th>任务</th><th>项目</th><th>环境</th><th>套件</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>{rows.map(task => <tr key={task.taskId}>
         <td><strong>{task.suite || 'Agent 任务'}</strong><details className="twb-identity"><summary>任务信息</summary><code>{task.taskId}</code><code>{task.runId}</code></details></td>
         <td>{state.workspace?.projects.find(project => project.id === task.projectId)?.name || '未关联项目'}</td><td>{task.env || '——'}</td><td>{task.suite || '——'}</td>
         <td><Status value={task.status} />{task.effectivePass && <span className="twb-muted"> · 有效通过</span>}</td>
@@ -88,7 +88,7 @@ export function AgentRecords({ store, state, navigate, services }: ModuleProps) 
       {!error && running > 0 && <p className="twb-muted">有 {running} 个任务正在处理。</p>}
     </section>
     <section className="twb-card" aria-label="初始化记录">
-      <div className="twb-section-head"><div><h2><History size={18} />{initError ? '初始化记录' : `初始化记录 (${(inits ?? []).length})`}<Hint text="每次执行初始化尝试一条记录，与 Agent 任务分开存储；已中断表示宿主重启或心跳过期，不代表完成。" /></h2></div><div className="twb-flags"><button disabled={initLoading} onClick={loadInits}><RefreshCw size={14} className={initLoading ? 'twb-spin' : ''} />刷新</button></div></div>
+      <div className="twb-section-head"><div><h2><History size={18} />{initError || !inits ? '初始化记录' : `初始化记录 (${(inits ?? []).length})`}<Hint text="每次执行初始化尝试一条记录，与 Agent 任务分开存储；已中断表示宿主重启或心跳过期，不代表完成。" /></h2></div><div className="twb-flags"><button disabled={initLoading} onClick={loadInits}><RefreshCw size={14} className={initLoading ? 'twb-spin' : ''} />刷新</button></div></div>
       {initError
         ? <div className="twb-alert" role="alert"><strong>初始化记录读取失败</strong><p>{initError}</p><button onClick={loadInits}><RefreshCw size={14} />重试</button></div>
         : !inits?.length

@@ -105,8 +105,8 @@ export function ProjectAssets({ store, state, navigate }: Pick<ModuleProps, 'sto
 
     <Card label="模块矩阵" title="模块矩阵" icon={<Network size={18} />} hint="一行一个模块，横向看这个模块的需求、用例、接口、缺陷和文档；单元格可直接进入对应专业页。">
       {!modules.length
-        ? <p className="twb-muted">{loading ? '正在读取模块…' : '还没有声明模块，先去需求页维护模块树。'}</p>
-        : <div className="twb-matrix-scroll"><table className="twb-matrix">
+        ? <p className="twb-muted">{loading ? '正在读取模块…' : !assets ? '模块数据暂不可用。' : '还没有声明模块，先去需求页维护模块树。'}</p>
+        : <div className="twb-matrix-scroll" role="region" aria-label="资产模块矩阵" tabIndex={0}><table className="twb-matrix">
           <thead><tr><th scope="col">模块</th><th scope="col">产品文档</th><th scope="col">需求</th><th scope="col">功能用例</th><th scope="col">接口 / 场景</th><th scope="col">缺陷</th><th scope="col">方案</th><th scope="col">文档</th></tr></thead>
           <tbody>{modules.map(module => {
             const doc = docOf(module.id)

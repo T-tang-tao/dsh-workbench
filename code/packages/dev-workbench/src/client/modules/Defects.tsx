@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useId, useEffect, useMemo, useState } from 'react'
 import { Bot, Bug, Plus, RotateCcw, X } from 'lucide-react'
 import type { DefectRow, FunctionalCase, ModuleRow } from '../../shared/api.js'
 import { filterDefects } from '../projections.js'
@@ -20,6 +20,7 @@ function splitEvidence(value: string): string[] {
 }
 
 export function Defects({ store, state, onAgent, navigate }: ModuleProps) {
+  const detailGroup = useId()
   useEffect(() => { void store.loadAssets() }, [store, state.filters.projectId])
   const filter = store.viewFilter('defects'); const items = state.assets?.defects || []
   // 驾驶舱按稳定 ID 收敛后，列表把目标行滚到视口中央并短暂高亮；搜索框就是锚点，不新增状态。
@@ -32,7 +33,7 @@ export function Defects({ store, state, onAgent, navigate }: ModuleProps) {
   const clearFilters = () => store.setViewFilter('defects', { query: '', module: '', status: '', priority: '' })
   return <section className="twb-card"><div className="twb-section-head"><div><h2><Bug size={18} />缺陷与回归</h2></div><div className="twb-inline-actions"><button onClick={() => setFormOpen(true)}><Plus size={15} />登记缺陷</button><button onClick={() => onAgent({ objective: '审查项目未关闭缺陷，整理可复现证据与精确回归用例', expected: ['读取项目已登记缺陷，不虚构缺陷', '补齐期望、实际、证据及回归用例编号', '按明确环境执行回归并保留首次失败证据，基于真实结果更新状态'] })}><Bot size={15} />交给 Agent 梳理回归</button></div></div>
     <Filters filter={filter} onChange={patch => store.setViewFilter('defects', patch)} modules={distinct(items.map(item => item.module))} priorities={distinct(items.map(item => item.severity)).map(value => ({ value, label: SEVERITY_LABELS[value.trim().toLowerCase()] || value }))} statuses={distinct(items.map(item => item.status)).map(value => ({ value, label: defectStatusLabel(value) }))} />
-    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配缺陷' : '当前未读取到缺陷记录'} action={items.length ? <button onClick={clearFilters}>清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><Plus size={15} />登记第一条缺陷</button>}><p>{items.length ? '清空筛选条件查看全部缺陷。' : '若项目已配置缺陷记录，请检查项目缺陷数据配置。没有记录不表示产品没有缺陷。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <DefectItem key={item.id} item={item} collecting={state.loading.includes('collect')} cases={state.assets?.functionalCases || []} store={store} onAgent={onAgent} navigate={navigate} onUpdateStatus={(status, regressionCaseIds) => store.updateDefectStatus(item.id, status, regressionCaseIds)} />)}</div>}
+    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配缺陷' : '当前未读取到缺陷记录'} action={items.length ? <button onClick={clearFilters}>清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><Plus size={15} />登记第一条缺陷</button>}><p>{items.length ? '清空筛选条件查看全部缺陷。' : '若项目已配置缺陷记录，请检查项目缺陷数据配置。没有记录不表示产品没有缺陷。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <DefectItem key={item.id} item={item} detailGroup={detailGroup} collecting={state.loading.includes('collect')} cases={state.assets?.functionalCases || []} store={store} onAgent={onAgent} navigate={navigate} onUpdateStatus={(status, regressionCaseIds) => store.updateDefectStatus(item.id, status, regressionCaseIds)} />)}</div>}
     <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />
     {formOpen && <DefectForm modules={modules} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createDefect(draft); if (saved) setFormOpen(false) }} />}
   </section>
@@ -40,7 +41,7 @@ export function Defects({ store, state, onAgent, navigate }: ModuleProps) {
 
 type DefectLinks = DefectRow & { runId?: string; discoveredIn?: string }
 
-export function DefectItem({ item, collecting, cases, store, onAgent, navigate, onUpdateStatus }: { item: DefectRow; collecting: boolean; cases: readonly FunctionalCase[]; store: ModuleProps['store']; onAgent: ModuleProps['onAgent']; navigate: ModuleProps['navigate']; onUpdateStatus: (status: string, regressionCaseIds?: string[]) => Promise<boolean> }) {
+export function DefectItem({ detailGroup, item, collecting, cases, store, onAgent, navigate, onUpdateStatus }: { detailGroup?: string; item: DefectRow; collecting: boolean; cases: readonly FunctionalCase[]; store: ModuleProps['store']; onAgent: ModuleProps['onAgent']; navigate: ModuleProps['navigate']; onUpdateStatus: (status: string, regressionCaseIds?: string[]) => Promise<boolean> }) {
   const [updating, setUpdating] = useState(false)
   // 状态不是勾选即生效：下拉只表达意向，点「保存状态」才写库，与反馈页的确认/取消模式一致。
   const [pendingStatus, setPendingStatus] = useState('')
@@ -65,7 +66,7 @@ export function DefectItem({ item, collecting, cases, store, onAgent, navigate, 
       if (saved) { store.notify(`缺陷状态已更新为「${defectStatusLabel(pending)}」。`); setPendingStatus(''); setRegressionError('') }
     } finally { setUpdating(false) }
   }
-  return <details className="twb-object" data-anchor-id={item.id} tabIndex={-1}><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}</small></div><div className="twb-flags"><Priority value={item.severity} /><DefectStatus value={item.status} /></div></summary><div className="twb-object-body"><details className="twb-identity"><summary>缺陷信息</summary><code>{item.id}</code><p>关联需求：{item.requirementIds?.length ? item.requirementIds.join('、') : '未关联'}</p><p>关联用例：{item.caseIds.length ? item.caseIds.join('、') : '未关联'}</p><p>关联运行：{runId || '未关联'}</p>{!item.requirementIds?.length && <p className="twb-muted">要做的事可在「问题」页交给主控转需求后回填。</p>}</details><div className="twb-comparison"><div><h3>期望结果</h3><p className="twb-preserve">{item.expected || '未填写'}</p></div><div><h3>实际结果</h3><p className="twb-preserve">{item.actual || '未填写'}</p></div></div><Source value={item.source} /><h3>证据</h3>{item.evidence.length ? item.evidence.map((value, index) => <code className="twb-source" key={index}>{value}</code>) : <p className="twb-muted">尚未记录证据来源。</p>}<h3>回归用例</h3><p>{regressionIds.length ? `${regressionIds.join('、')}（已选择 ${regressionIds.length} 条回归用例）` : '尚未关联回归用例。'}</p>
+  return <details name={detailGroup} className="twb-object" data-anchor-id={item.id} tabIndex={-1}><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}</small></div><div className="twb-flags"><Priority value={item.severity} /><DefectStatus value={item.status} /></div></summary><div className="twb-object-body"><details className="twb-identity"><summary>缺陷信息</summary><code>{item.id}</code><p>关联需求：{item.requirementIds?.length ? item.requirementIds.join('、') : '未关联'}</p><p>关联用例：{item.caseIds.length ? item.caseIds.join('、') : '未关联'}</p><p>关联运行：{runId || '未关联'}</p>{!item.requirementIds?.length && <p className="twb-muted">要做的事可在「问题」页交给主控转需求后回填。</p>}</details><div className="twb-comparison"><div><h3>期望结果</h3><p className="twb-preserve">{item.expected || '未填写'}</p></div><div><h3>实际结果</h3><p className="twb-preserve">{item.actual || '未填写'}</p></div></div><Source value={item.source} /><h3>证据</h3>{item.evidence.length ? item.evidence.map((value, index) => <code className="twb-source" key={index}>{value}</code>) : <p className="twb-muted">尚未记录证据来源。</p>}<h3>回归用例</h3><p>{regressionIds.length ? `${regressionIds.join('、')}（已选择 ${regressionIds.length} 条回归用例）` : '尚未关联回归用例。'}</p>
     <div className="twb-object-actions">
       <select aria-label={`选择缺陷 ${item.id} 的新状态`} disabled={updating || !next} value={pending || item.status} onChange={event => setPendingStatus(event.target.value)}><option value={item.status}>{defectStatusLabel(item.status)}</option>{next && <option value={next.value}>{next.label}</option>}</select>
       {pending && <><button className="twb-primary" disabled={updating} aria-label={`保存缺陷 ${item.id} 状态`} onClick={() => { void save() }}>保存状态</button><button disabled={updating} aria-label={`取消缺陷 ${item.id} 状态修改`} onClick={() => { setPendingStatus(''); setRegressionError('') }}>取消</button></>}

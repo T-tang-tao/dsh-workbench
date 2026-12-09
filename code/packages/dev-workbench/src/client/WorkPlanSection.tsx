@@ -198,7 +198,19 @@ export function WorkPlanSection({ api, work, readOnly = false, onWorkUpdated }: 
             <label><span>步骤标题</span><input required maxLength={200} value={stepTitle} onChange={event => setStepTitle(event.target.value)} /></label>
             <label><span>目标与说明</span><textarea required rows={2} value={stepObjective} onChange={event => setStepObjective(event.target.value)} /></label>
             <label><span>步骤验收条件（每行一条）</span><textarea required rows={2} value={stepCriteria} onChange={event => setStepCriteria(event.target.value)} /></label>
-            {!!planSteps.length && <label><span>前置步骤（可多选）</span><select multiple value={stepDependencies} onChange={event => setStepDependencies(Array.from(event.currentTarget.selectedOptions, option => option.value))}>{planSteps.map(step => <option key={step.stepId} value={step.stepId}>{step.order}. {step.title}</option>)}</select></label>}
+            {!!planSteps.length && <fieldset className="twb-step-dependencies" disabled={saving}>
+              <legend>前置步骤</legend>
+              <p className="twb-muted">已选 {stepDependencies.length} 项</p>
+              <div className="twb-step-dependency-list">
+                {planSteps.map(step => <label key={step.stepId}>
+                  <input type="checkbox" checked={stepDependencies.includes(step.stepId)} onChange={event => {
+                    const checked = event.currentTarget.checked
+                    setStepDependencies(current => planSteps.filter(item => item.stepId === step.stepId ? checked : current.includes(item.stepId)).map(item => item.stepId))
+                  }} />
+                  <span>{step.order}. {step.title} · {stepLabels[step.status]}</span>
+                </label>)}
+              </div>
+            </fieldset>}
             <div className="twb-work-form-actions"><button type="button" disabled={saving} onClick={() => setStepFormPlanId('')}>取消</button><button className="twb-primary" type="submit" disabled={saving || !stepTitle.trim() || !stepObjective.trim() || !parseLines(stepCriteria).length}>{saving ? '正在保存…' : '保存步骤'}</button></div>
           </form>}
           {!planSteps.length ? <p className="twb-muted">尚未添加步骤。</p> : <ol className="twb-work-step-list">{planSteps.map(step => {

@@ -961,6 +961,23 @@ describe('shared workbench read model', () => {
     pending.resolve({ ok: true, value: { items: [], offset: 0, limit: 20, total: 60 } }); await earlier
     expect(store.getSnapshot().history?.offset).toBe(20)
   })
+  it('preserves a verified history page and exposes only its scoped refresh error', async () => {
+    let fail = false
+    const { store } = fixture({ historyPage: ({ offset }) => {
+      if (fail) throw new Error('history temporarily unavailable')
+      return ok({ items: [], offset, limit: 20, total: 40 })
+    } })
+    await store.loadWorkspace()
+    await store.loadHistory(20)
+    fail = true
+    await store.loadHistory(0, true)
+    expect(store.getSnapshot().history?.offset).toBe(20)
+    expect(store.getSnapshot().historyError).toBe('history temporarily unavailable')
+    fail = false
+    await store.loadHistory(0, true)
+    expect(store.getSnapshot().historyError).toBeUndefined()
+  })
+
   it('rejects a preview that resolves after the request filters were edited', async () => {
     const pending = deferred<{ ok: true; value: { executable: string; argv: string[]; cwd: string; display: string } }>()
     const { store } = fixture({ preview: () => pending.promise })

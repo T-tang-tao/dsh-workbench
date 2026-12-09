@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useId, useEffect, useMemo, useState } from 'react'
 import { Bot, FilterX, Github, MessageSquarePlus, X } from 'lucide-react'
 import type { FeedbackRow, IssuesMode, IssuesSyncView, ModuleRow } from '../../shared/api.js'
 import { errorText, value } from '../api.js'
@@ -37,6 +37,7 @@ function filterFeedback(items: readonly FeedbackRow[], query: string, module: st
 }
 
 export function Feedback({ store, state, onAgent }: ModuleProps) {
+  const detailGroup = useId()
   useEffect(() => { void store.loadAssets() }, [store, state.filters.projectId])
   const filter = store.viewFilter('feedback')
   // 驾驶舱按稳定 ID 收敛后，列表把目标行滚到视口中央并短暂高亮；搜索框就是锚点，不新增状态。
@@ -52,11 +53,13 @@ export function Feedback({ store, state, onAgent }: ModuleProps) {
     <div className="twb-section-head"><div><h2><MessageSquarePlus size={18} />问题</h2><p className="twb-muted">共 {items.length} 条问题</p></div>
       <div className="twb-inline-actions"><button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录问题</button></div>
     </div>
-    <GitHubIssues projectId={state.filters.projectId} store={store} />
     <Filters filter={filter} onChange={patch => store.setViewFilter('feedback', patch)} modules={modules.map(row => row.id)} priorities={distinct(items.map(item => item.severity)).map(value => ({ value, label: SEVERITY_LABELS[value.trim().toLowerCase()] || value }))} statuses={STATUS_OPTIONS.map(item => ({ value: item.value, label: item.label }))} />
     {/* 空态分两种：真没有问题才给「记录第一条问题」；筛选后为空给出清空筛选的动作，与提示文案一致。 */}
-    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配问题' : '尚无问题'} action={items.length ? <button onClick={() => store.setViewFilter('feedback', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录第一条问题</button>}><p>{items.length ? '清空筛选条件查看全部问题。' : '记录问题、痛点或改进建议。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <FeedbackItem key={item.id} item={item} modules={state.assets?.modules || []} onAgent={onAgent} onUpdateStatus={(status, linkedRequirementId) => store.updateFeedbackStatus(item.id, status, linkedRequirementId)} onNotify={text => store.notify(text)} />)}</div>}
+    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配问题' : '尚无问题'} action={items.length ? <button onClick={() => store.setViewFilter('feedback', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录第一条问题</button>}><p>{items.length ? '清空筛选条件查看全部问题。' : '记录问题、痛点或改进建议。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <FeedbackItem key={item.id} item={item} detailGroup={detailGroup} modules={state.assets?.modules || []} onAgent={onAgent} onUpdateStatus={(status, linkedRequirementId) => store.updateFeedbackStatus(item.id, status, linkedRequirementId)} onNotify={text => store.notify(text)} />)}</div>}
     {!!filtered.length && <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />}
+    <details className="twb-card-body"><summary>GitHub Issues 同步设置</summary>
+      <GitHubIssues projectId={state.filters.projectId} store={store} />
+    </details>
     {formOpen && <FeedbackForm modules={modules} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createFeedback(draft); if (saved) setFormOpen(false) }} />}
   </section>
 }
@@ -152,7 +155,7 @@ function GitHubIssues({ projectId, store }: { projectId: string; store: ModulePr
   </div>
 }
 
-function FeedbackItem({ item, modules, onAgent, onUpdateStatus, onNotify }: { item: FeedbackRow; modules: readonly ModuleRow[]; onAgent: ModuleProps['onAgent']; onUpdateStatus: (status: string, linkedRequirementId?: string) => Promise<boolean>; onNotify: (notice: string) => void }) {
+function FeedbackItem({ detailGroup, item, modules, onAgent, onUpdateStatus, onNotify }: { detailGroup?: string; item: FeedbackRow; modules: readonly ModuleRow[]; onAgent: ModuleProps['onAgent']; onUpdateStatus: (status: string, linkedRequirementId?: string) => Promise<boolean>; onNotify: (notice: string) => void }) {
   const status = normalizeStatus(item.status)
   const converted = status === 'converted'
   const canConvert = status === 'open' && !item.linkedRequirementId
@@ -164,7 +167,7 @@ function FeedbackItem({ item, modules, onAgent, onUpdateStatus, onNotify }: { it
   const pending = pendingStatus && pendingStatus !== status ? pendingStatus : ''
   const missingRequirement = pending === 'converted' && !linked.trim()
   const update = async (next: string) => { if (updating) return; setUpdating(true); try { const saved = await onUpdateStatus(next, next === 'converted' ? linked.trim() : undefined); if (saved) { setPendingStatus(''); onNotify(`问题 ${item.id} 状态已改为「${statusLabel(next)}」。`) } } finally { setUpdating(false) } }
-  return <details className="twb-object" data-anchor-id={item.id} tabIndex={-1}><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}{item.created ? ` · ${item.created}` : ''}</small></div>
+  return <details name={detailGroup} className="twb-object" data-anchor-id={item.id} tabIndex={-1}><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}{item.created ? ` · ${item.created}` : ''}</small></div>
     <div className="twb-flags"><Priority value={item.severity} fallback="未标严重度" /><Badge tone={converted ? 'blue' : status === 'closed' ? 'gray' : 'red'}>{statusLabel(item.status)}</Badge></div>
   </summary>
     <div className="twb-object-body">
