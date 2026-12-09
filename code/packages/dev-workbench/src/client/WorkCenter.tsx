@@ -1,3 +1,4 @@
+import { WorkScenarioConfirmation } from './WorkScenarioConfirmation.js'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, ArrowLeft, ArrowRight, Clock3, ListTodo, MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, Trash2, X } from 'lucide-react'
 import type { Work, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
@@ -562,6 +563,7 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
   const [ticketLinksError, setTicketLinksError] = useState('')
   const [controlBusy, setControlBusy] = useState(false)
   const [controlError, setControlError] = useState('')
+  const [ticketRefresh, setTicketRefresh] = useState(0)
   const readOnly = !!work.archivedAt
   useEffect(() => {
     let current = true
@@ -575,7 +577,7 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
       if (current) setTicketLinksLoading(false)
     })
     return () => { current = false }
-  }, [api, work.workId])
+  }, [api, work.workId, ticketRefresh])
   const actions = transitionTargets[work.status]
   const goal = goalText(work)
   const openControl = async (): Promise<void> => {
@@ -631,6 +633,9 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
         >{controlBusy ? '正在打开主控…' : work.mainControl ? '打开主控' : '交给主控'}</button>
       </div>
     </div>
+    {!readOnly && work.mainControl && services?.superagentWorkControl?.scenarioDraft && services.superagentWorkControl.confirmScenarioDraft &&
+      <WorkScenarioConfirmation key={work.workId} workId={work.workId} service={services.superagentWorkControl}
+        onCreated={() => setTicketRefresh(value => value + 1)} />}
     {controlError && <div className="twb-alert" role="alert"><strong>主控操作未完成</strong><span>{controlError}</span><button onClick={() => setControlError('')}>关闭</button></div>}
     {readOnly && <div className="twb-work-archived-note" role="status">
       <strong>已归档</strong>

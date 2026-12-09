@@ -1,3 +1,4 @@
+import type { WorkScenarioDraft } from '../shared/api.ts'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   ApprovalView, AttachContextInput, Autonomy, BoardView, CapabilityView, CreateTicketInput, ProjectPolicy, ProjectWorkflow, PromptStateView,
@@ -29,6 +30,8 @@ export interface SuperagentApi {
   savePrompts(input: SavePromptsInput): Promise<RemoteResult<PromptStateView>>
   orchestratorId(projectId: string): Promise<RemoteResult<{ sessionId: string }>>
   ensureOrchestrator(projectId: string, sessionId: string): Promise<RemoteResult<{ sessionId: string; created: boolean }>>
+  workScenarioDraft?(workId: string): Promise<RemoteResult<WorkScenarioDraft | null>>
+  confirmWorkScenarioDraft?(workId: string, draftId: string): Promise<RemoteResult<TicketView>>
   workControlContext(workId: string): Promise<RemoteResult<WorkControlView>>
   bindWorkControl(workId: string, sessionId: string): Promise<RemoteResult<WorkControlBindResult>>
   createTicket(input: CreateTicketInput): Promise<RemoteResult<TicketView>>

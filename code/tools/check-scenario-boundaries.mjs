@@ -69,6 +69,8 @@ const sharedRemoteInventory = {
   "orchestratorId": "Work 与主控",
   "ensureOrchestrator": "Work 与主控",
   "workControlContext": "Work 与主控",
+  "workScenarioDraft": "Work 与主控",
+  "confirmWorkScenarioDraft": "Work 与主控",
   "bindWorkControl": "Work 与主控",
   "workflow": "Ticket 与执行",
   "tickets": "Ticket 与执行",

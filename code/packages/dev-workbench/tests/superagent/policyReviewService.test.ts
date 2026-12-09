@@ -266,6 +266,45 @@ describe('review policy wiring', () => {
     await expect(service.previewScenarioReplan({ ticketId: ticket.ticketId, expectedRevision: ticket.revision })).rejects.toThrow(/来源已变化/)
   })
 
+  it('lets only the human confirm the latest Work scenario expansion and creates one bound ticket', async () => {
+    const repo = store()
+    await seedAgents(repo)
+    const config = new ScenarioCompositionService(scenarioRegistry, { get: () => undefined, put: async () => undefined })
+    const workId = '00000000-0000-4000-8000-000000000200'
+    const session = Runtime.workSessionId(workId)
+    const identity: SessionIdentity = {
+      sessionId: session, ticketId: '', assignmentId: '', agentId: 'agent-orchestrator',
+      role: 'orchestrator', preset: 'workbench-orchestrator', workId, projectIds: ['demo'],
+    }
+    let revision = 1
+    const service = makeService(repo, undefined, new Map([[session, identity]]), {
+      composition: async projectId => ({ ...config.read('workspace', projectId), enabled: [], effectiveRequestedIds: [], scenarioVersions: [] }),
+      context: async () => ({
+        workId, title: '设计', goal: '完成设计', status: 'draft', revision, archived: false,
+        workspaceRoot: 'F:/demo', projectIds: ['demo'], projects: [], missingProjectIds: [], scenarioId: 'ui-design',
+      }),
+      bind: async () => undefined,
+    })
+    const input = { title: '设计', goal: '完成设计', projectId: 'demo', autonomy: 'auto' as const, acceptance: [{ text: '设计完成' }] }
+    const preview = () => withCallerSession(session, () => service.previewWorkTicketComposition(input, session))
+    expect((await preview())?.resolution).toBe('needs-confirmation')
+    const first = (await service.workScenarioDraft(workId))!
+    await expect(withCallerSession(session, () => service.confirmWorkScenarioDraft(workId, first.draftId))).rejects.toThrow(/仅用户/)
+    await expect(withCallerSession(session, () => service.createTicket(input, session))).rejects.toThrow(/确认/)
+    revision++
+    await expect(service.confirmWorkScenarioDraft(workId, first.draftId)).rejects.toThrow(/工作任务已变化/)
+    await preview()
+    const second = (await service.workScenarioDraft(workId))!
+    expect(second.draftId).not.toBe(first.draftId)
+    const ticket = await service.confirmWorkScenarioDraft(workId, second.draftId)
+    expect(ticket.autonomy).toBe('confirm')
+    expect(ticket.links).toContainEqual(expect.objectContaining({ id: workId, kind: 'work' }))
+    expect(ticket.scenarioComposition?.workId).toBe(workId)
+    expect((await service.confirmWorkScenarioDraft(workId, second.draftId)).ticketId).toBe(ticket.ticketId)
+    expect(await service.workScenarioDraft(workId)).toBeNull()
+    expect(repo.tickets()).toHaveLength(1)
+  })
+
   function readyReviewTicket(over: Partial<TicketRecord> = {}): TicketRecord {
     return baseTicket({
       projectRoot,
