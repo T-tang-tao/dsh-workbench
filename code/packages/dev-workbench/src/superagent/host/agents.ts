@@ -58,6 +58,17 @@ export const AGENT_SEEDS: AgentRecord[] = [
     runtimeStatus: 'unknown',
   },
   {
+    agentId: 'agent-test-developer',
+    name: '测试开发 Agent',
+    description: '基于测试用例、接口、环境和测试数据编写自动化测试资产；不承担产品功能开发或正式测试授权',
+    domain: 'testing',
+    tags: ['testing', 'automation', 'test-data', 'assertions'],
+    preset: 'dev-workbench',
+    assignable: true,
+    enabled: true,
+    runtimeStatus: 'unknown',
+  },
+  {
     agentId: 'agent-requirement-reviewer',
     name: '需求审核 Agent',
     description: '独立审核需求文档与验收标准，输出结构化审核结论与问题清单',
