@@ -216,3 +216,15 @@ export function primarySectionTarget(view: ReturnType<typeof scenarioNavigationV
   }
   return view.visibleSections.find(item => item.id === id && !item.hidden && item.id !== activeSection)?.id
 }
+
+/** Shared horizontal navigation: recover to a visible tab if the focused ID was removed. */
+export function navigationTabTarget<T extends { readonly id: string }>(tabs: readonly T[], focusedId: string, key: string): T | undefined {
+  if (!tabs.length) return undefined
+  if (key === 'Home') return tabs[0]
+  if (key === 'End') return tabs[tabs.length - 1]
+  if (key !== 'ArrowLeft' && key !== 'ArrowRight') return undefined
+  const index = tabs.findIndex(tab => tab.id === focusedId)
+  if (index < 0) return key === 'ArrowRight' ? tabs[0] : tabs[tabs.length - 1]
+  const offset = key === 'ArrowRight' ? 1 : -1
+  return tabs[(index + offset + tabs.length) % tabs.length]
+}
