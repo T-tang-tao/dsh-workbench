@@ -1,4 +1,8 @@
 import { resolveScenarioHandoffTarget } from '../scenarios/asset-handoff.ts'
+import { scenarioRegistry } from '../scenarios/builtins.ts'
+import { ScenarioCompositionService } from '../scenarios/composition.ts'
+import type { ScenarioCompositionRequest, ScenarioCompositionWrite, ScenarioCompositionView } from '../scenarios/composition.ts'
+import { scenarioCompositionDomain } from './scenario-composition.ts'
 import { createRequire } from 'node:module'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, appendFileSync, readFileSync } from 'node:fs'
@@ -130,6 +134,8 @@ export class TestWorkbench extends TypertRemoteService {
   private workflowDomain?:Domain<typeof feedbackWorkflowDomain>
   private workflows!:FeedbackWorkflows
   private issuesDomain?:Domain<typeof issuesSettingsDomain>
+  private compositionDomain?:Domain<typeof scenarioCompositionDomain>
+  private compositions?:ScenarioCompositionService
   private workStorageDomain?:Domain<typeof workDomain>
   private workService?:WorkService
   private uiDesign?:UiDesignService
@@ -321,6 +327,9 @@ export class TestWorkbench extends TypertRemoteService {
     const workflowTable=this.workflowDomain.table('workflows')
     this.workflows=new FeedbackWorkflows({entries:()=>workflowTable.entries(),put:(key,value)=>workflowTable.put(key,value)})
     this.issuesDomain??=await this.ctx.storageDomain.open(issuesSettingsDomain)
+    this.compositionDomain??=await this.ctx.storageDomain.open(scenarioCompositionDomain)
+    const compositionTable=this.compositionDomain.table('compositions')
+    this.compositions=new ScenarioCompositionService(scenarioRegistry,{get:key=>compositionTable.get(key),put:(key,value)=>compositionTable.put(key,value)})
     this.workStorageDomain??=await this.ctx.storageDomain.open(workDomain)
     this.workService=new WorkService(new WorkRepository(this.workStorageDomain), undefined, async projectId => { const workspace = await this.workspace(new AbortController().signal); return workspace.projects.some(project => project.id === projectId) }, async () => internalRegistry.has('superagent-read') ? internalRegistry.require<RawSuperagent>('superagent-read').tickets() : [], async ({ actorId, projectId, action }) => {
       const workspace = await this.workspace(new AbortController().signal)
@@ -488,6 +497,8 @@ export class TestWorkbench extends TypertRemoteService {
     if(errors.length)throw new AggregateError(errors,'Workbench shutdown incomplete')
     await this.workStorageDomain?.close()
     await this.workflowDomain?.close()
+    await this.compositions?.drain()
+    await this.compositionDomain?.close()
     await this.issuesDomain?.close()
     await this.domain?.close()
   }
@@ -679,6 +690,35 @@ export class TestWorkbench extends TypertRemoteService {
     assertAgentRemoteCall('createProject',this.ctx)
     // 默认项目目录以 DEV_WORKSPACE.yaml 为唯一真相源；请求体里的 projectsRoot 只是单次调用的显式覆盖。
     return this.projectMutation('create-project',request)
+  }
+  /** Composition is business intent, not an execution authorization or a runtime mutation. */
+  private async assertCompositionScope(workspaceRoot:string,projectId:string):Promise<void>{
+    this.validateWorkspace(workspaceRoot)
+    const view=await this.workspace(new AbortController().signal)
+    this.validateWorkspace(workspaceRoot)
+    if(!view.configured)throw new Error('请先配置工作区。')
+    if(projectId&&!view.projects.some(project=>project.id===projectId))throw new Error('项目未登记（not registered）：'+projectId)
+  }
+  @Remote('getScenarioComposition')
+  async getScenarioComposition(request:ScenarioCompositionRequest):Promise<ScenarioCompositionView>{
+    assertAgentRemoteCall('getScenarioComposition',this.ctx)
+    if(callerSessionId())throw new Error('Only a human can access this configuration Remote')
+    await this.ready()
+    const config=this.validateWorkspace(request.workspaceRoot)
+    const projectId=request.projectId??''
+    await this.assertCompositionScope(config.workspaceRoot,projectId)
+    return this.compositions!.read(workspaceIdentity(config.workspaceRoot),projectId)
+  }
+  @Remote('saveScenarioComposition')
+  async saveScenarioComposition(request:ScenarioCompositionWrite):Promise<ScenarioCompositionView>{
+    assertAgentRemoteCall('saveScenarioComposition',this.ctx)
+    if(callerSessionId())throw new Error('Only a human can change scenario composition')
+    await this.ready()
+    const config=this.validateWorkspace(request.workspaceRoot)
+    const projectId=request.projectId??''
+    const input={...request,workspaceRoot:workspaceIdentity(config.workspaceRoot)}
+    const save=()=>this.compositions!.write(input,()=>this.assertCompositionScope(config.workspaceRoot,projectId))
+    return projectId?this.projectOperation(config,projectId,save):save()
   }
   @Remote('updateWorkspaceConfig')
   async updateWorkspaceConfig(request:WorkspaceConfigWrite):Promise<WorkspaceView>{
