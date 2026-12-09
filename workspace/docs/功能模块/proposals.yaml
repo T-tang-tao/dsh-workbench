@@ -1,1 +1,127 @@
-proposals: []
+proposals:
+  - proposal_id: PROP-20261126-001
+    title: 融合 DSH 生态的项目管理与 Git 能力：验收契约冻结、写域准入与三级评审
+    description: 吸收 DSH 生态与 GitHub 上同类项目的优点，补强本工作台的验收防作弊、并发写域准入、评审关卡与失败归因，并解决插件版本兼容与分发可发现性。
+    module: 研发协作
+    kind: iterate
+    status: draft
+    plan: |-
+      ## 1. 背景
+
+      调研了 DSH 生态（社区插件目录 6,885 条）与 GitHub 上项目管理 + Git 方向的主要项目后，确认本工作台的骨架（资产即文件、Plan/Step/Run/Artifact、服务端完成门禁、独立审核、受控 Git）已对齐第一梯队；差距集中在**验收判据可被事后放宽**、**并发只按项目粒度隔离**、**评审关卡不全**和**失败后统一重跑**。
+
+      本方案只吸收与现有架构兼容的机制，不改变「三者独立存储与状态机、不互相改写对方状态」的边界。
+
+      ## 2. 目标与非目标
+
+      **目标**
+
+      1. 让「做完了」不由执行方说不算，验收判据在执行前冻结、执行后不可放宽。
+      2. 在放开并发之前，先有文件级写域准入，而不是只靠全局 Worker 槽位。
+      3. 补齐「拆分评审」关卡，使计划评审、拆分评审、代码评审三段齐全。
+      4. blocked 后按失败类型退回对应阶段，而不是统一重跑。
+      5. 通过版本区间声明与 npm 分发，保证插件在 DSH 新 RC 上可安装、可被发现。
+
+      **非目标**
+
+      - 不做多 Agent 铺量并发调度、桌面 GUI、看板作为真相源。
+      - 不做 Issue 全量双向同步（只做缺陷推送）。
+      - 不做自动合并、自动部署、自动推送到远端。
+      - 不新增第四套业务实体或第二数据真相源。
+
+      ## 3. 现状与差距
+
+      | 借鉴来源 | 现有承载 | 差距 |
+      |---|---|---|
+      | oracle-gate 冻结判据 | Plan/Step 已有验收条件，完成门禁服务端重算 | 验收条件在 Plan 接受后仍可修改，测试脚本与基线无哈希约束 |
+      | dsh-orchestrator 写域防护 | 隔离租约按项目阻止冲突写运行 | 粒度是项目，不是文件；并发靠全局槽位而非冲突判定 |
+      | suifei/dsh-ai-team | 独立审核已要求「执行方不能自审自过」 | 无写入范围认领冲突拦截、无交付超时收口 |
+      | Backlog.md 三评审点 | 现有计划接受与代码评审 | 缺「拆分评审」关卡，接受页只有整体接受/拒绝 |
+      | oracle-gate 归因路由 | blocked 可重试 | 失败无分类，重试不区分退回阶段 |
+      | worktree-space / worktrunk | 单项目独立 Worktree + 端口隔离 | 缺跨仓库任务空间与生命周期 hooks |
+
+      ## 4. 设计
+
+      ### 4.1 验收契约冻结（Acceptance Contract）
+
+      Plan 接受时把验收条件冻结为不可变契约，写入门禁判定。
+
+      - 契约字段：版本、冻结时间、冻结人、判据列表、整体哈希。
+      - 判据字段：判据 ID、类型（command / manual / asset）、argv、预期（退出码等）、引用文件（路径 + SHA-256 + 字节数）、是否要求 evidenceRefs。
+      - 冻结后判据内容与引用文件哈希均不可变；执行前校验，不匹配**拒绝执行**，而不是告警。
+      - 新增 Decision 类型：`contract.freeze`、`contract.revise`（修订必须建立新冻结版本并留痕）。
+      - 完成门禁增加：最新成功 Run 绑定的契约版本必须等于当前冻结版本；人工判据必须带 evidenceRefs。
+      - 拒绝执行与判据被改记录归因为 `gate-gamed`。
+
+      分阶段：P2 只对 Python 测试 Run 生效（复用现有完整归档与 effectivePass 判定），人工判据要求 evidenceRefs 放 P2 后半。
+
+      ### 4.2 写域准入（Write Scope Guard）
+
+      - Step 增加写域声明：涉及仓库、路径、分支模式；在 Plan 内声明，随 Plan 版本化。
+      - 派发前准入：同一 Work 或同项目内活跃写域相交时默认**拒绝派发**，给出三条出路：
+        1. Worktree 隔离执行（首选，可并行）；
+        2. 等待或关闭占用方；
+        3. 人工显式放行，必须建 Decision 并记录放行人与理由。
+      - Run 结束以 `git diff --name-only` 对照声明，越界即 blocked，记「写域漂移」。
+      - 全局 Worker 槽位继续作为总闸，写域是第二道闸，两者独立。
+
+      分阶段：P3 先做声明 + 拒绝 + worktree 出路；漂移检测随后。
+
+      ### 4.3 三级评审
+
+      - 拆分评审：Plan 接受后、派发前，审 Step 列表、写域、验收映射与目标覆盖；通过后才允许生成 Assignment。
+      - 计划批注：接受页支持按字段或原文选区逐条批注，结构化写入 Decision，替代单段自由文本。
+      - 规模提醒：Step 可声明上下文规模估算；超阈值提示拆分，不硬阻断。
+
+      ### 4.4 失败归因路由
+
+      - blocked 必填 failureCause：需求误读 / 设计 / 实现 / 证据缺口 / 判据被改 / 基础设施。
+      - 固定路由：需求误读退回澄清或需求修订；证据缺口补证据；判据被改重新冻结；基础设施不重放执行。
+      - Eval 判结论，归因判下一步，两者不混。
+      - 复盘只读：按台账既有时间戳统计交付数、平均确认时长、失败归因分布，不新增写入路径。
+
+      ### 4.5 跨仓库任务空间（按需）
+
+      仅在出现真实跨仓库 Work 时扩展：一个 Work 在各关联项目各开一个 Worktree、共用同一任务分支，收尾分别合并回各目标分支并清理。合并仍走现有 PR 人工审批，不自动合并。
+
+      ### 4.6 分发与兼容
+
+      - 改用 `engines.dsh` 区间声明，放宽 `peerDependencies` 的精确钉版，并增加 DSH 契约校验脚本。
+      - 发布 npm 包并提交插件索引条目，使 `dsh-market` 与 `dsh-find-plugin` 可发现；保留现有 `dsh.bundle` manifest。
+
+      ## 5. 分阶段
+
+      | 阶段 | 内容 | 风险 |
+      |---|---|---|
+      | P0 | engines.dsh 区间、契约校验、npm 与索引 | 低，纯工程 |
+      | P1 | 失败归因枚举、计划批注、Step 规模提醒 | 低，纯增量字段 |
+      | P2 | 验收契约冻结（先覆盖测试 Run） | 中，动完成门禁 |
+      | P3 | 写域声明、派发准入、worktree 出路 | 中，动调度 |
+      | P4 | 跨仓库任务空间 | 高，按需触发 |
+
+      ## 6. 影响范围
+
+      - 规格：Work 规格（Plan/Step/完成门禁/边界）、Work 数据模型、SuperAgent 规格（派发准入与归因）、CI/CD 说明（分发与兼容）。
+      - 代码：`src/work/` 的 Plan、Step、Run 与完成门禁；`src/superagent/` 的 Dispatch、Assignment、租约与 Worktree；构建脚本与 `package.json` 的 `engines` 声明。
+      - 资产：既有需求与产品文档不修改；本方案通过工作台方案流程评审后再拆 Task。
+
+      ## 7. 风险与待确认
+
+      1. 契约冻结会阻断「改测试脚本后重跑」的常规操作，需要确认修订契约的审批成本是否可接受。
+      2. 写域声明依赖人工维护路径列表，可能出现漏声明；漂移检测是补偿手段，不是替代。
+      3. 计划批注需要客户端交互改造，涉及验收与无障碍检查。
+      4. `engines.dsh` 区间的具体下界需要按当前 DSH 兼容基线核对后确认。
+      5. 是否发布 npm 涉及仓库发布口径变更，需单独确认。
+    impact: |-
+      规格：Work 规格（Plan、Step、完成门禁、边界）、Work 数据模型、SuperAgent 规格（派发准入、失败归因）、CI/CD 说明。
+      代码：`src/work/` 的 Plan/Step/Run 与完成门禁；`src/superagent/` 的 Dispatch/Assignment/租约/Worktree；`package.json` 的 engines 与 peerDependencies；构建校验脚本。
+      资产：不修改既有需求与产品文档；方案评审通过后再拆 Task 开发。
+      风险：契约冻结会增加修订审批成本；写域依赖人工声明，需漂移检测补偿；npm 发布涉及发布口径变更。
+    source: DSH 插件生态调研（dsh-plugin-catalog、dsh-ai-team、dsh-orchestrator、dsh-oracle-gate、worktree-space）与 GitHub 同类项目（spec-kit、ccpm、Backlog.md、spec-kitty、worktrunk、kander）
+    linked_requirement_ids: []
+    linked_feedback_ids: []
+    created: '2026-11-26'
+    updated_at: '2026-11-26'
+    revision: 1
+    updated: '2026-11-26T07:24:09Z'
+    updated_by: agent:dsh

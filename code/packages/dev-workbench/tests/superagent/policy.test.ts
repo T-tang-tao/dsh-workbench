@@ -46,6 +46,18 @@ describe('policy', () => {
     expect(engine.check('sa-worker', 'read_file', {})).toBeUndefined()
   })
 
+  it('enforces a hard audit allowlist even when workspace write is configured', () => {
+    const audit: TicketRecord = { ...ticket, kind: 'technical-audit', technicalAudit: { paths: ['src/a.ts'], dimensions: ['模块边界'], timeboxMinutes: 20 } }
+    const auditStore = { ticket: () => audit, policy: () => policy, mandates: () => [] } as unknown as Store
+    const guard = new PolicyEngine(auditStore, { ...DEFAULT_CONFIG })
+    guard.register({ sessionId: 'sa-audit', ticketId: audit.ticketId, assignmentId: 'A', agentId: 'agent-developer', role: 'worker', preset: 'development-engineer' })
+    expect(guard.check('sa-audit', 'dsh_superagent_audit_read', { path: 'src/a.ts' })).toBeUndefined()
+    expect(guard.check('sa-audit', 'dsh_superagent_report', {})).toBeUndefined()
+    for (const tool of ['bash', 'read_file', 'write_file', 'dsh_dev_start_run', 'dsh_superagent_git', 'dsh_dev_create_proposal', 'dsh_superagent_deliverable']) {
+      expect(guard.check('sa-audit', tool, {})?.hard).toBe(true)
+    }
+  })
+
   it('denies hard commands', () => {
     engine.register({ sessionId: 'sa-worker2', ticketId: 'SA-1', assignmentId: 'asg-1', agentId: 'agent-product', role: 'worker', preset: 'requirement-engineer' })
     expect(engine.check('sa-worker2', 'bash', { command: 'git push origin main' })?.hard).toBe(true)

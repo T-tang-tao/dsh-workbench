@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from security.redaction import redact
-from utils.assert_engine import SUPPORTED_OPS
+from testrunner.api.assert_engine import SUPPORTED_OPS
 
 _ALLOWED_LAYERS = frozenset({"L1", "L2", "L3", "L4"})
 _STEP_ID_TYPES = (str, int)
@@ -218,6 +218,9 @@ def validate_case(case: dict[str, Any], *, project_dir: Path | None = None) -> d
     model = case.get("execution_model", "dsl")
     if not isinstance(model, str) or model not in ("dsl", "pytest"):
         _fail("execution_model", "must be dsl or pytest")
+    case_type = case.get("type", "api")
+    if not isinstance(case_type, str) or case_type not in {"api", "workflow", "perf"}:
+        _fail("type", "必须是 api / workflow / perf 之一")
     if model == "pytest":
         for field in ("inputs", "expectations"):
             if not isinstance(case.get(field), dict):

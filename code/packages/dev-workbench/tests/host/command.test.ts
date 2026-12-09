@@ -27,4 +27,13 @@ describe('runtime command selection', () => {
     expect(result.display).toMatch(/^& 'C:\/Program Files\/Python\/python.exe'/)
     expect(result.display).toContain("'user''s selection'")
   })
+  it('passes a manual environment override as one JSON argv payload',()=>{
+    const command=runCommand(config,{...request,environmentOverride:{reason:'人工排查后放行',envRevision:'rev-1',at:'2026-11-26T10:00:00+08:00'}},'run-fixed')
+    const index=command.argv.indexOf('--environment-override')
+    expect(index).toBeGreaterThan(-1)
+    expect(JSON.parse(command.argv[index+1]!)).toMatchObject({reason:'人工排查后放行',envRevision:'rev-1'})
+  })
+  it('rejects a short manual override reason',()=>{
+    expect(()=>runCommand(config,{...request,environmentOverride:{reason:'短',envRevision:'rev-1',at:'now'}},'run-fixed')).toThrow(/5 characters/)
+  })
 })

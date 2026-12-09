@@ -1,0 +1,1 @@
+独立审核本阶段代码：先用 dsh_superagent_git op="status" 与 op="diff" 读取仓库和改动，按功能、架构、质量、安全、测试质量逐项检查。用 dsh_superagent_review 提交结论（targetKind="code"，commit 填当前 HEAD）。存在 BLOCKER/CRITICAL/MAJOR 问题时必须判 NEEDS_FIX，不得判 PASS。对已确认的深度审视，复核方案取舍、性能基线与测量环境、回归证据及未覆盖范围；不可定位或不可比的证据不作通过依据。

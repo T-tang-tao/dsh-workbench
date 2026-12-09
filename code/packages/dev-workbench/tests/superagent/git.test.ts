@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { commitTask, diffTask, ensureTaskBranch, fetchRepo, logRepo, mergeTask, pullTask, pushTask, rebaseTask, repoStatus, reviewTask, taskBranch } from '../../src/superagent/host/git.ts'
 
 // Git startup on Windows is slow; keep a generous budget for the temp repositories.
-vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 })
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 30_000 })
 
 let root = ''
 let remote = ''
@@ -103,6 +103,28 @@ describe('git workflow', () => {
     expect(merged.alreadyMerged).toBe(false)
     expect(git(root, ['rev-parse', '--abbrev-ref', 'HEAD'])).toBe('main')
     expect(git(root, ['show', 'main:feature.ts'])).toBe('export const feature = true')
+  })
+
+  it('records divergent-file conflicts and verifies rollback to the original task head', async () => {
+    await ensureTaskBranch(root, 'SA-CONFLICT')
+    await writeFile(join(root, 'README.md'), 'task version\n', 'utf8')
+    await commitTask(root, 'SA-CONFLICT', { message: 'task change' })
+    const source = git(root, ['rev-parse', 'HEAD'])
+    git(root, ['switch', 'main'])
+    await writeFile(join(root, 'README.md'), 'base version\n', 'utf8')
+    git(root, ['add', 'README.md'])
+    git(root, ['commit', '-m', 'base change'])
+    const baseline = git(root, ['rev-parse', 'HEAD'])
+    git(root, ['switch', 'sa/sa-conflict'])
+
+    await expect(mergeTask(root, 'SA-CONFLICT', { base: 'main' }, { sourceCommit: source, baseCommit: 'a'.repeat(40) }))
+      .rejects.toThrow('基线已变化')
+    await expect(mergeTask(root, 'SA-CONFLICT', { base: 'main' }, { sourceCommit: source, baseCommit: baseline }))
+      .rejects.toMatchObject({ operation: 'merge', conflictPaths: ['README.md'], sourceCommit: source, baseCommit: baseline, cleanupConfirmed: true })
+    expect(git(root, ['rev-parse', 'HEAD'])).toBe(source)
+    expect(git(root, ['rev-parse', 'main'])).toBe(baseline)
+    expect(git(root, ['symbolic-ref', '--short', 'HEAD'])).toBe('sa/sa-conflict')
+    expect(git(root, ['status', '--porcelain'])).toBe('')
   })
 
   it('logs recent commits and diffs against the base', async () => {

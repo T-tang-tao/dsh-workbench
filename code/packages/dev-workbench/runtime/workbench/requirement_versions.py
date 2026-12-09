@@ -1019,6 +1019,8 @@ def create_draft(
             ]
             if not requirement_id:
                 requirement_id = generate_requirement_id(project_path, module_hint, synthetic_rows)
+            from .doc_gate import enforce_requirement_doc_gate
+            enforce_requirement_doc_gate(project_path, module_hint)
             if expected != 0:
                 _check_revision(0, expected, requirement_id)
             request = _canonical_content(project_path, request)
@@ -1122,6 +1124,8 @@ def create_draft(
         _check_revision(current_revision, expected, requirement_id)
         content = _change_content(requirement_id, base, changes, strict_ac_text=False)
         content = _canonical_content(project_path, content)
+        from .doc_gate import enforce_requirement_doc_gate
+        enforce_requirement_doc_gate(project_path, str(content.get("moduleId") or base.get("moduleId") or ""))
         errors, warnings = _validate_content(project_path, requirement_id, content, strict_ac_text=False)
         if errors:
             _raise_validation(requirement_id, errors, warnings)
@@ -1312,6 +1316,8 @@ def restore_as_draft(
         current = int(req_state.get("revision") or 0)
         expected = _expected_revision(request)
         _check_revision(current, expected, requirement_id)
+        from .doc_gate import enforce_requirement_doc_gate
+        enforce_requirement_doc_gate(project_path, str((source.get("content") or {}).get("moduleId") or ""))
         version = _new_version(
             req_state,
             requirement_id,
@@ -1698,6 +1704,8 @@ def activate(
         requirement_id, req_state, version = _find_version(state, version_id)
         current = int(req_state.get("revision") or 0)
         _check_revision(current, _expected_revision(request), requirement_id)
+        from .doc_gate import enforce_requirement_doc_gate
+        enforce_requirement_doc_gate(project_path, str((version.get("content") or {}).get("moduleId") or ""), activation=True)
         if version.get("status") != "review":
             raise WriteError(
                 "CONFLICT",

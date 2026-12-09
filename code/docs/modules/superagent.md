@@ -54,8 +54,8 @@ Workbench client   ──✗──► SuperAgent 业务模块
 - **主控会话按作用域一个**：项目主控由 `sa-orchestrator-<projectHash>` 确定性生成；Work 主控由 `sa-work-<workId>` 生成，工作区根取主项目根，无项目时取工作台工作区根；重复打开复用同一会话。主控定位为「任务总控」——项目或 Work 的唯一对话入口与调度台，理解目标、判断是否建单、拆分任务、跟踪汇总；只读、不占 Worker 槽（§9 `agent-orchestrator` 不可分配，只协调）。
 - Work 主控的读取与绑定由 `workControlContext` / `bindWorkControl` 与内部 `WorkControlPort` 承担；Work 持久保存 `mainControl`（会话、工作区根、项目锚点、时间与主体），绑定不是 Work 状态变更，也不写 Work 状态历史。
 - 从 Work 主控创建 Ticket 时按调用方会话自动写入 `{kind:'work'}` 链接；有项目关联时 Ticket 项目必须是关联项目之一，无项目 Work 不自动补关联，建单前必须显式选择项目。
-- **并发单位是 Ticket**，不是会话也不是 Agent 层级：同一项目可并列多张 Ticket，各有独立 Assignment / Session / Guard / Mandate；`parentTicketId` 与 `dependsOn` 表达拆分与依赖。用户从主控进入是把目标拆成多张 Ticket 交给各自 Worker，而不是派生下级主控。
-- 全局 Worker 槽由 Host 的 `maxConcurrentWorkers` 配置（默认值 1），`activeWorkers()` 跨所有 Ticket 统计。READY Ticket 在槽位繁忙时记录 `queuedAt` 并排队，按时间顺序出队。项目策略页展示真实 Worker 使用量和队列；当前不提供多 Worker 并行、项目级配额或同项目并发写锁。执行隔离租约按意图限制同一 Project 冲突写入；Git 项目优先用 Worktree，非 Git 项目用隔离目录，测试数据、报告与端口按租约隔离。共享只读会话不写入项目。Windows 下 Git Worktree 的 add/remove 固定带 `-c core.longpaths=true`，避免深项目路径与隔离根拼接后超过 MAX_PATH；Worktree 创建或清理失败时不回退到共享写。
+- **并发单位是 Ticket**，不是会话也不是 Agent 层级：同一项目可并列多张 Ticket，各有独立 Assignment / Session / Guard / Mandate；`parentTicketId` 与 `dependsOn` 表达拆分与依赖。用户从主控进入是把目标拆成多张 Ticket 交给各自 Worker，而不是派生下级主控。创建 Ticket 时可声明已存在的同项目前置 Ticket；依赖不可重复，与 `plan[].dependsOn` 分开。所有前置 Ticket 进入 `COMPLETED` 后才允许启动或重试；被拒绝的启动不占 Worker 槽，需在前置完成后重新启动。取消、失败、仅进入审核而未完成均不满足依赖。
+- 全局 Worker 槽由 Host 的 `maxConcurrentWorkers` 配置（默认值 1），`activeWorkers()` 跨所有 Ticket 统计。READY Ticket 在槽位繁忙或目标项目有未释放写租约时记录 `queuedAt`。出队在可派发项中按时间顺序；租约仍占用时保留该任务原队列时间，其他项目可继续，不提前创建 Assignment 或共享写入。项目策略页展示真实 Worker 使用量和队列；当前不提供多 Worker 并行或项目级配额；同一 Project 的冲突写执行由执行隔离租约互斥约束。Git 项目优先用 Worktree，非 Git 项目用隔离目录，测试数据与报告按租约隔离；显式申请的端口在同一 Host 内跨项目互斥，未确认停止的租约仍占用端口。写入/测试任务的项目根必须是可访问目录，否则拒绝派发。共享只读会话不写入项目。Windows 下 Git Worktree 的 add/remove 固定带 `-c core.longpaths=true`，避免深项目路径与隔离根拼接后超过 MAX_PATH；Worktree 创建或清理失败时不回退到共享写。
 
 
 ## 3. 术语与数据对象
@@ -93,7 +93,7 @@ sourceKind          来源：chat|workbench|api|event|schedule
 status, stage      见状态机
 stages[]            本次要经过的阶段
 acceptance[]        {acId,text,status}
-plan[]              {id,title,stage,agentId,instruction,role?,status?,dependsOn[]?}
+plan[]              {id,title,stage,agentId,instruction,role?,status?,dependsOn[]?,engineeringMode?}
 policyId            创建时快照
 autonomy            manual|confirm|auto（默认取项目策略）
 priority            P0|P1|P2
@@ -129,7 +129,7 @@ links[]             {kind:'requirement'|'proposal'|'run'|'document'|'feedback'|'
 | `feature` | 分析→需求→方案→开发→测试→交付 | 完整功能研发，与默认六阶段一致 |
 | 其他 | 全流程 | 未知类型按默认六阶段处理 |
 
-工作入口（项目·工作任务）只声明 `kind` 与默认阶段范围，随交接一起传给主控；主控仍可在计划里增删阶段、调整顺序，入口不锁死路径。
+工作入口传入 `kind` 与默认阶段。主控草稿的 `workflowRoute` 标注小修（bug/defect）、功能（feature）、全流程（requirement/未知）或专用任务，给出原因及实际建单阶段；明确给出 `stages` 时标记自定义，缺分析时前置。小修复用既有需求和方案，不降低上下文、审核或权限门禁。
 
 调研类任务只走分析阶段是硬约束：需求阶段默认附带 `step-requirements-review`（16.1），其审核对象是「本次交付的需求 artifactId」。若让只读调研进入需求阶段，执行方无法产出需求资产，审核必然判 `NEEDS_FIX`，返工计数耗尽后只能 `BLOCK`（SA-20261104-008 真实运行即为此路径）。
 
@@ -277,7 +277,7 @@ FAILED / CANCELLED 为终态
 
 `READY` 同时承担「等人启动」与「等待执行槽位（内部称 Worker 槽）」两种含义，用可选字段 `queuedAt` 区分：存在 `queuedAt` 表示已进入等待队列，按 `queuedAt` 升序出队；出队、派发成功或取消时清除。前端展示的等待对象（`waitingOn`）是派生值，不新增状态、不落库。
 
-**取消语义**：`cancelTicket` 先落终态——Assignment `ENDED`/`CANCELLED`、Ticket `CANCELLED`、写入 `ticket.cancelled` 事件、清空 `queuedAt` 与 `activeAssignmentId`——然后立即返回；正在运行的执行会话中止与 Worker 队列 drain 转后台执行，异常不得外溢到调用方，也不得让调用方等待。前端在等待期间必须显示「取消中…」并禁用重复点击，取消前需二次确认；不允许因为会话挂住让按钮看起来没有响应。
+**取消语义**：`cancelTicket` 先落终态——Assignment `ENDED`/`CANCELLED`、Ticket `CANCELLED`、写入 `ticket.cancelled` 事件、清空 `queuedAt` 与 `activeAssignmentId`——然后立即返回；执行会话的写入授权同步撤销，Runtime 停止请求异步发出，调用方与队列都不等待。停止确认前隔离保持 `leased` 并写 `stop.state='stop-pending'`；确认后才释放隔离，超时、失败或 Runtime 无法观察则转 `quarantined` 并保留隔离，Ticket 详情显示待清理项（Ticket 已 `CANCELLED` 时保持终态）。前端在等待期间必须显示「取消中…」并禁用重复点击，取消前需二次确认；不允许因为会话挂住让按钮看起来没有响应。
 
 ### 4.2 Assignment / Session / Stage
 
@@ -312,7 +312,7 @@ Stage: PENDING → READY → RUNNING → REVIEW → PASSED
 - `resume`：仅人工接管后使用。
 - 同一 Ticket 的旧 Session 永久保留，详情页全部可见。
 - `maxAttempts` 默认 3；达到后保持 `BLOCKED`，提示拆分新 Ticket，不自动创建。
-- 槽位已满时，重试把 Ticket 置回 `READY` 并写 `queuedAt` 排队，不丢重试意图；出队后以新 Assignment 执行。排队期间仍可 `pause` / `cancel`。
+- 槽位已满时，重试把 Ticket 置回 `READY` 并写 `queuedAt` 排队，不丢重试意图；出队后以新 Assignment 执行。排队期间仍可 `pause` / `cancel`。重试前必须先经统一停止协议确认旧执行已停止、旧隔离已确认释放；停止超时、无法观察或释放失败时不创建新 Session、不覆盖所有权，Ticket 转 `BLOCKED` 并记录 `RETRY_STOP_UNCONFIRMED`。
 
 ## 5. 数据与持久化
 
@@ -376,7 +376,7 @@ domain 版本当前保持 1：兼容扩展限于新增表及可选字段；旧�
 ### 6.2 派发
 
 1. 校验：`READY`、依赖已完成、无 active Assignment、项目存在、Policy 快照有效；按能力匹配选 Agent，创建 Assignment `PENDING`。
-2. 全局 Worker 槽（默认 1）：忙则写 `queuedAt`、保持 `READY` 并记 `ticket.queued` 事件；出队按 `queuedAt` 升序，在状态变化后与每 15s 尝试；派发前 `revalidateMandates`，Policy 版本变了就撤销并重走审批。
+2. 全局 Worker 槽（默认 1）：忙则写 `queuedAt`、保持 `READY` 并记 `ticket.queued` 事件；出队按 `queuedAt` 升序，在状态变化后与每 15s 尝试；排队的续接/新会话重试保留原 Assignment ID 和模式，重新校验状态、前置依赖、审批和停止确认，不能退化成新分派；派发前 `revalidateMandates`，Policy 版本变了就撤销并重走审批。所有派发入口共享同一个全局 `reserve()`，容量检查与 Assignment 落库在临界区内完成；`stop-pending/quarantined` 的 Assignment 继续占位，只有停止确认后才释放；`drainWorkerQueue()` 单飞，避免重复出队。
 3. 准备项目 workspace：缓存 `workspaceId`，否则 `workspaceRegistry.create(projectRoot)`。
 4. 创建 Session `sa-worker-<ticket>-<assignment>-<attempt>`：`sessionController.create({sessionId, workspaceId, agentPreset})`，`resolveAgent` 后 `permissionPresets.set`，注册 Worker 工具、注入阶段提示、`rename`；随后写 `task.md` / `prompt.md`。
 5. 通过 `AgentDelivery` 发送冻结消息：`messageId = MessageId('sa:assignment:' + assignmentId)`，`source = {kind:'dsh-workbench-superagent', form:'assignment', ticketId, assignmentId}`，`sessionPersistence` 去重（重复派发不产生第二条消息）。
@@ -403,14 +403,16 @@ state, summary, evidence[], deliverables[], artifacts[], unresolved[], humanActi
 
 ### 6.4 Eval
 
-确定性 gate 分基础项与阶段项：存在匹配的 `ready` Report；每条 AC 至少一条证据（审核步骤以审核结论为准）；必需交付物存在且 locator 可解析；`unresolved` 为空（只有阻塞交付的问题才放入）；无未处理策略拒绝/待审批；Session 未取消、未超时、未报错；Policy 版本与快照一致；测试类声明走双轨——`run:<taskId>` 且 `archiveComplete && effectivePass`（来源「正式运行」），或 `workspace/` 内开发侧 pytest/junit 产物能解析出用例数、失败/错误数与 `exit=0` 且至少两份证据文件（来源「开发侧」），两者都不满足即不放行、`detail` 写明缺哪一项（`formal-test`）；不是「仅口头完成」；计划含审核步骤时需求审核必须通过并绑定本次交付的需求资产、代码审核必须通过且无 `BLOCKER/CRITICAL/MAJOR`、`commit` 等于当前 HEAD（`code-review-commit`），交付阶段还要求汇总审核通过、`commit` 等于 HEAD 且 AC 覆盖矩阵全为 `covered`（`integration-review` / `integration-coverage` / `integration-commit`）；交付阶段前序阶段必须全部 `PASSED/SKIPPED`（`stage-sequence`）；推送/合并前由 `promotionBlockers` 复核「当前 Commit 验收 PASS + 代码审核绑定同一 Commit」，旧结论不放行（见 6.7）。
+确定性 gate 分基础项与阶段项：存在匹配的 `ready` Report；每条 AC 至少一条证据（审核步骤以审核结论为准）；必需交付物存在且 locator 可解析；`unresolved` 为空（只有阻塞交付的问题才放入）；无未处理策略拒绝/待审批；Session 未取消、未超时、未报错；Policy 版本与快照一致；测试执行步骤、`kind=test` 或 `run:` 证据触发双轨校验，不看备注关键词：声明的每个当前 `run:<taskId>` 必须属于同项目、归档完整且通过，并匹配当前同一干净源码仓库的完整 Commit。正式运行 Host 在开始前和结束后独立观测干净 checkout；无版本的历史记录仍可查看，不能作当前验收证据；本地记录不证明远端部署版本。深度审视中明确标记的历史基线可以引用同项目同仓库的旧版归档，但不能替代当前候选证据。没有声明当前正式运行时，才接受 `workspace/` 内能解析出用例数、失败/错误数与 `exit=0` 的至少两份开发侧 pytest/junit 证据文件（来源「开发侧」）。不满足则不放行，由 `formal-test` 写明原因；不是「仅口头完成」；计划含审核步骤时需求审核必须通过并绑定本次交付的需求资产、代码审核必须通过且无 `BLOCKER/CRITICAL/MAJOR`、`commit` 等于当前 HEAD（`code-review-commit`），交付阶段还要求汇总审核通过、`commit` 等于 HEAD 且 AC 覆盖矩阵全为 `covered`（`integration-review` / `integration-coverage` / `integration-commit`）；交付阶段前序阶段必须全部 `PASSED/SKIPPED`（`stage-sequence`）；推送/合并前由 `promotionBlockers` 复核「当前 Commit 验收 PASS + 代码审核绑定同一 Commit」，旧结论不放行（见 6.7）。
+
+L1 静态、L2 单元、L3 集成与 L4 真实流程验收不能相互替代。任务完整记录的「证据」展示各级口径及最近的 L3 证据快照：未完成运行、受阻、失败、缺证、版本不匹配或当时通过。开发侧等效证据仍走原 Eval 路径，但不折算成正式 L3。记录保存验收时间与当时源码 SHA；独立审核、人工任务完成或一条正式 Run 都不会自动生成 L4 通过结论。
 
 结果：全部通过 → `PASS` → Ticket `REVIEW`；关键项失败 → `FAIL` → `BLOCKED`；证据不足/未完成 → `INCOMPLETE` → `BLOCKED`。
 
 ### 6.5 失败与恢复
 
 - Worker 失败/无汇报空闲 → `BLOCKED` 并记原因；瞬态错误（408/429/5xx/ECONNRESET）同 Assignment 自动重试最多 3 次、15s 退避。
-- 超时默认 120 分钟：取消 Session、Assignment `TIMEOUT`、Ticket `BLOCKED`。Host 重启：RUNNING Assignment 标 `INTERRUPTED`，Ticket `BLOCKED("执行中断")`，Mandate/Approval 过期，不自动重放；人工确认后可用 `new-session`/`reassign`/`resume` 重试。
+- 超时默认 120 分钟：取消 Session、Assignment `TIMEOUT`、Ticket `BLOCKED`。Host 重启时启动恢复先向 Runtime 核验 `STARTING/RUNNING` Session 与所有 `leased` 租约的真实执行状态，只有可判定停止才释放隔离；旧 `hostEpoch` 的 `absent`、Runtime 不可观测或缺少 Session 记录一律 quarantine 并保留隔离（`sessionsProcessScoped=true` 时才允许跨进程确认），写 `recovery.runtime-unknown`，重复启动不重复告警。随后 RUNNING Assignment 标 `INTERRUPTED`，Ticket `BLOCKED("执行中断")`，Mandate/Approval 过期，不自动重放；人工确认后可用 `new-session`/`reassign`/`resume` 重试。
 - 投递失败不丢消息：落 `messages`/`notifications` 并入队 `deliver` effect，按 2s/5s/15s/30s/60s 退避重试；同一 Ticket 同一会话保序，重试耗尽后计入健康项并在面板显示。
 
 ### 6.6 审批
@@ -441,15 +443,16 @@ Worker 通过唯一受控工具 `dsh_superagent_git` 执行标准 Git 流程，�
 | `push` | 只推 `origin` 的当前任务分支；要求当前 HEAD 已有 review、最近一次验收 `PASS` 且验收 Commit 与当前 HEAD 一致 | 是 |
 | `pr` | 在 GitHub 仓库为已推送的任务分支创建 PR（`gh pr create`）；要求当前 HEAD 已有 review、通过 `promotionBlockers`、分支已推送、`origin` 是 github.com 远端；PR 正文由数据生成（需求 / AC / 评审结论 / 测试证据 / 变更范围 / 风险与回退）；记录 `ticket.pullRequest` 与 `git.pr-created` | 是 |
 | `pr-status` | 读取 PR 状态、`mergeable` 与 `statusCheckRollup`，返回 `blockers` 与 `ready`；只读，不改远端 | 否 |
-| `pr-merge` | 门禁通过后 `gh pr merge --merge`，随后把本地基线 `--ff-only` 到远端；要求 PR `OPEN`、无冲突、检查全部通过 | 是 |
-| `merge` | `git switch <base>` 后 `git merge --no-ff <branch>`；要求干净工作区、当前 HEAD 已有 review、review 基线一致，且通过 `promotionBlockers`（验收 `PASS`、代码审核绑定同一 Commit、无阻断问题）；失败 `merge --abort` 并切回任务分支；**GitHub 远端仓库禁用，必须走 `push` → `pr` → `pr-merge`** | 是 |
+| `pr-merge` | 门禁通过后 向 GitHub 受控合并接口提交已审源 SHA，仅在服务端确认合并后把本地基线 `--ff-only` 到远端；要求 PR 同仓库、非草稿、可合并、分支及源/基线提交匹配审核，已配置检查无失败或等待 | 是 |
+| `merge` | `git switch <base>` 后 `git merge --no-ff <branch>`；要求干净工作区、当前 HEAD 已有 review、review 基线一致，且通过 `promotionBlockers`（验收 `PASS`、代码审核绑定同一 Commit、无阻断问题）；失败只在确认为当前操作的情况下取消，核对恢复前不切回任务分支；**GitHub 远端仓库禁用，必须走 `push` → `pr` → `pr-merge`** | 是 |
 
 - 发布门禁 `promotionBlockers` 由 `push` / `merge` / `pr` / `pr-merge` 共用：没有验收结论、验收非 `PASS`、验收对应旧 Commit、缺代码审核、审核非 `PASS`、存在阻断问题、审核对应旧 Commit，任一命中即拒绝并写 `git.denied` 事件；历史任务没有代码审核步骤时不额外要求审核记录。交付计划含汇总审核步骤时再叠加：缺汇总审核、汇总审核非 `PASS`、存在阻断问题、绑定 Commit 与 HEAD 不一致、或 AC 覆盖矩阵未覆盖全部验收标准，同样拒绝发布。
 - PR 环节只支持 `github.com`：读 `remote.origin.url` 的配置原文判断远端，其它远端拒绝 `pr` / `pr-status` / `pr-merge`；GitHub 仓库的 `merge` 直接拒绝并提示改走 PR。凭据沿用本机 `gh auth`，工作台不分发令牌；`gh` 未安装或未登录时报错并提示 `gh auth login`。
-- `pr-merge` 的前置判断：PR 必须 `OPEN`、`mergeable` 不为 `CONFLICTING`、`statusCheckRollup` 没有失败项、也没有未完成项；任一命中写 `git.pr-denied` 并拒绝，错误里带失败或未完成的检查名。
+- `pr-merge` 的前置判断：PR 必须 `OPEN`、`mergeable` 为 `MERGEABLE`、同仓库非草稿，HEAD 与基线完整 SHA 对应最新人工核对，`statusCheckRollup` 没有失败或未完成项；任一命中写 `git.pr-denied` 并拒绝，错误里带失败或未完成的检查名。
 - 仅本 Ticket 的 Worker Session、且 Ticket 处于 `development` 或 `delivery` 阶段可调用；主控与其他阶段硬拒绝。
-- `push`/`merge`/`pr`/`pr-merge` 的审批操作分别为 `git:push:<branch>`、`git:merge:<branch>:<base>`、`git:pr:<branch>`、`git:pr-merge:<branch>:<base>`；未授权时创建 once Approval、Ticket `BLOCKED`、事件 `git.approval-required`，Worker 必须 `report state=blocked`。批准后写 Mandate 并通知 Worker，重试同一操作即可执行；执行后 once Mandate 立即撤销。
+- `push`/`merge`/`pr`/`pr-merge` 的审批操作分别为 `git:push:<branch>`、`git:merge:<branch>:<base>:<HEAD SHA>:<baseline SHA>`、`git:pr:<branch>`、`git:pr-merge:<repo>:<PR>:<base>:<HEAD SHA>:<baseline SHA>`；未授权时创建 once Approval、Ticket `BLOCKED`、事件 `git.approval-required`，Worker 必须 `report state=blocked`。批准后写 Mandate 并通知 Worker，重试同一操作即可执行；执行后 once Mandate 立即撤销。
 - `review` 写入前会把 `<artifactsSubdir>/` 追加到仓库 `.git/info/exclude`，避免 review 产物把工作区变脏而阻断后续 `merge` 或切分支。
+- 本地 merge/rebase 要求干净隔离工作区，不接管已经在途的 Git 操作。不套用 rerere 旧解决方式；失败记录 `git.integration-blocked` 的冲突相对路径、两个完整提交和恢复是否可确认。若恢复不可确认则保留隔离，人工核对回到干净的原分支与提交前不自动删工作树。同项目继续等租约，后续成功事件记录真实版本，不把回退当成冲突已解决。
 - 成功写事件：`git.fetched`、`git.pulled`、`git.rebased`、`git.branch`、`git.commit`、`git.reviewed`、`git.pushed`、`git.merged`、`git.pr-created`、`git.pr-merged`。
 - PR 合并后本地基线同步失败（远端合并已生效但本地分叉）不掩盖成功：结果里返回 `syncWarning`，Ticket 的 `pullRequest` 仍标记 `MERGED` 并记录 `mergedAt`。
 - 不做自动部署、远程仓库托管、合并队列或 PR 平台页面；PR 只在 GitHub 上创建与合并，人工审批始终是推送、建 PR 与合并的前置条件。
@@ -622,12 +625,12 @@ config()
 
 Workbench 侧栏有四个业务域，Agent 中心是其中的独立入口（默认页「运行总览」）；SuperAgent 另有「智能任务」入口（panel key 与 Remote namespace 为 `superagent`）。SuperAgent 以项目为上下文，用户切换项目时进入对应主控会话；主控负责建单、规划和汇总，Worker 会话负责执行。本节的看板是项目主控会话内的上下文面板，负责单项目的建单、审核、验收与运行设置；Agent Center 是工作台侧的另一个入口，承载跨项目总览、项目画布与执行记录，其页面契约见[导航、待我决定与项目档案页规格](workbench-cockpit.md)。
 
-- 页面布局（2026-11-23）：主栏是看板 `conversation.view`（view id `superagent-board`，只在主控会话注册），右栏是可折叠的「对话」tab（kind `dev-workbench-superagent-chat`）。进入项目时自动选中看板并打开/展开对话栏；普通会话不出现看板视图、不自动打开对话栏。
+- 页面布局（2026-11-23）：主栏是看板 `conversation.view`（view id `superagent-board`，只在项目主控会话注册），右栏是可折叠的「对话」tab（kind `dev-workbench-superagent-chat`）。进入项目时自动选中看板并打开/展开对话栏；普通会话不出现看板视图、不自动打开对话栏。Work 主控是普通会话：主栏即对话，不注册项目看板视图，也不重复打开右栏对话；打开会话只调用一次 `openSession`，重复调用会拿到已释放的会话引用并在主栏、右栏各出现一个对话。项目主控的看板偏好必须先于 `openSession` 与 `conversation.view` 注册写入：宿主在会话绑定和视图槽变化时按偏好恢复视图，偏好写晚了该次恢复只能落到默认对话，主栏与右栏就会各出现一个对话。宿主在空白会话（`session.blank`）时让 `DefaultConversationViews` 返回 null，因此主控会话即使还没有对话，也必须由 `conversation.hero.frame` 的 hoc 层把 hero 内容换成看板；普通空白会话保持 `display:contents`，不改变宿主 hero。发送第一条消息后会话转为 active，看板继续按偏好渲染。
 - 看板视图激活时隐藏主栏的会话头与 composer（对话由右栏承载）；折叠右栏后看板占满主栏，可用宿主右栏按钮或看板「回到主控会话」重新展开。看板是定高应用壳：高度沿 flex 链从宿主滚动视口经 `[data-conversation-scroll]`、viewArea 传到 `.sa-hub`，任务栏与主区各自滚动、外层会话视口不滚，并保留 `overflow-y:auto` 兜底防止内容被裁死；不得只依赖 `height:100%`，宿主会话活跃时 viewArea 为 `flex:1 0 auto; min-height:auto`（内容撑高），百分比高度会解析成 auto，导致内层拿不到高度、面板整块滚不动。
 
 - 从看板打开执行/主控会话统一使用 `services.openConversation(sessionId)`：保持看板在主栏，打开并聚焦右栏「对话」tab、按需展开，不再关闭看板或收起右栏。回到主控使用 `workflow.orchestratorSessionId`；查看执行会话优先选择运行中节点，否则选择最近可用的执行会话，不以主控会话冒充执行会话。
-- 项目级交接通过 `superagent.handoff.openTask(...)` 打开主控并发送来源、目标和验收上下文；未注册时允许降级为专业会话。Workbench 项目工作任务页通过只读 `superagent.project` 列出 Ticket，不建单、不改状态。
-- 项目选择来自当前工作区已登记列表。切换项目更换主控会话与看板上下文，失败显示可重试错误并保留原项目；不得将其他项目的旧响应显示为当前数据。
+- 项目级交接通过 `superagent.handoff.openTask(...)` 打开主控并发送来源、目标和验收上下文；未注册时允许降级为专业会话。消息入队后必须再次 `openConversation` 主控会话，让宿主按已写入的看板偏好重新绑定并选中 `superagent-board`；只靠进入项目时的一次 `openBoardTab` 会在会话尚未活跃时错过页签挂载，主栏停在默认对话。Workbench 项目工作任务页通过只读 `superagent.project` 列出 Ticket，不建单、不改状态。
+- 项目选择来自当前工作区已登记列表。项目列表在应用生命周期内缓存：进入项目时若目标不在快照里，先强制重读一次工作区再判断，不能把过期快照报成「项目不存在」；工作区本身读取失败时报真实原因，不掩盖成未登记。切换项目更换主控会话与看板上下文，失败显示可重试错误并保留原项目；不得将其他项目的旧响应显示为当前数据。
 - 客户端异步响应按 `projectId` 和请求代次校验；旧项目或旧任务响应必须丢弃。看板采用轮询：页面可见时每 2 秒读取，隐藏时暂停，不声明实时订阅。
 - 当前看板组织待办导航、阶段/工作流摘要、执行团队与近期事件。Ticket、Assignment 和 Session 是队列、状态与活动执行者的事实来源；节点数不等同 Worker 数。空态、失败、等待原因和可执行下一步必须可见。
 - 设置摘要展示 Host 实际上报的 Worker 数/全局上限、队列、策略和能力。Host 默认全局 Worker 上限为 1；项目级 Worker 配额和同项目并发写锁不支持。模型路由、自动推送、自动合并未接入时不提供可操作开关；执行隔离状态根据真实租约投影。设置读取失败时禁止保存；保存带 `expectedRevision`，冲突不得覆盖本地草稿。
@@ -640,10 +643,7 @@ Workbench 侧栏有四个业务域，Agent 中心是其中的独立入口（默�
 - 无选中任务时提供描述目标的入口。主控负责查重、澄清、决定直接回答或建单、拆分并汇总；简单咨询不必建 Ticket。需求内容先以对话草稿呈现，需求保存和启用必须走 Workbench 需求版本服务与人工确认，不以对话回复或 Ticket 完成替代产品资产评审。
 
 ### 11.2 当前步骤、上下文与执行详情
-- 阶段轨道展示六阶段及状态；Ticket 状态、步骤状态、Assignment/Session 记录分开呈现，不互相替代。上下文面板显示来源、版本、新鲜度与权限判断；必需上下文缺失、拒绝或权限未知时阻断，过期内容按 Step 策略阻断或请求显式人工确认。
-- Step 审核由 Host 选择固定 Reviewer 并以只读权限执行。审核和代码交付门禁绑定精确资产版本或 HEAD commit；旧版本审核不能为新版本放行。
-- Run Center 汇总 Ticket、Assignment、Session、报告、事件和隔离资源用于诊断；任务终态不自动证明成果已验收或测试有效通过。任务状态、空态、等待原因与下一步动作以真实记录和派生规则显示。
-- 看板按容器宽度适配列布局；状态、时间、任务类型、错误和审核文案使用客户端统一标签及 DSH 主题 token。关键操作应有键盘可达性、中文名称、加载中与就地失败反馈。
+客户端展示和研发指标口径见[协作可视化](collab-visualization.md#任务详情与运行中心)。
 
 ### 11.3 协作可视化与核验
 
@@ -747,8 +747,8 @@ open(projectId, ticketId) -> void
 
 阶段内的执行、审核、测试、交付由 plan 步骤表达，**不新增阶段**，避免与既有六阶段状态机形成两套真相。阶段到工作台域的归属（`analysis`/`requirements`→需求、`design`→方案、`development`/`delivery`→交付、`testing`→测试）以 `workbench.md` 的「阶段与域归属」为唯一出处，本文不复述；新增或改名阶段必须同批更新那处映射。
 
-- 建单未提供 plan 时，按 `defaultPlan(stages, policy)` 生成：每个阶段一个执行步骤，`requirements/design/analysis` 用 `role='execute'`、`testing` 用 `role='test'`、`delivery` 用 `role='deliver'`（测试失败因此走返工而不是普通重试）；`requirements` 额外追加 `step-requirements-review`、`development` 额外追加 `step-development-review`，均为 `role='review'`，`dependsOn` 指向同阶段执行步骤；`delivery` 追加 `step-delivery-review`（`role='review'`、`reviewTarget='integration'`）。步骤可用可选字段 `reviewTarget` 显式指定审核对象，缺省按阶段推导（需求→`requirement`，其余→`code`），旧计划没有该字段时行为不变。
-- 步骤状态 `PENDING|RUNNING|PASSED|FAILED|SKIPPED|CANCELLED`；`dependsOn` 只用于展示与派发顺序，不能替代 Eval 门禁。派发取当前阶段第一个非 `PASSED/SKIPPED` 的步骤（`activeStepId` 优先），Assignment 写入 `stepId/role`，该步骤置 `RUNNING`。
+- 建单未提供 plan 时，按 `defaultPlan(stages, policy)` 生成：每个阶段一个执行步骤，`requirements/design/analysis` 用 `role='execute'`、`testing` 用 `role='test'`、`delivery` 用 `role='deliver'`（测试失败因此走返工而不是普通重试）；`requirements` 额外追加 `step-requirements-review`、`development` 额外追加 `step-development-review`，均为 `role='review'`，`dependsOn` 指向同阶段执行步骤；`delivery` 追加 `step-delivery-review`（`role='review'`、`reviewTarget='integration'`）。开发执行步骤可在已确认计划显式选 `engineeringMode=deep`；Worker 与随后负责当前代码的独立 Reviewer 收到模式标记。缺省为标准，不因文字触发，不提供审计或新增权限。步骤可用可选字段 `reviewTarget` 显式指定审核对象，缺省按阶段推导（需求→`requirement`，其余→`code`），旧计划没有该字段时行为不变。
+- 步骤状态 `PENDING|RUNNING|PASSED|FAILED|SKIPPED|CANCELLED`；新建与修改计划时，Host 拒绝重复步骤 ID，以及指向不存在、当前或后续步骤的 `dependsOn`；以 Ticket 的实际阶段与阶段内派发顺序为准，不替代 Eval 门禁，也不启用并行调度。派发取当前阶段第一个非 `PASSED/SKIPPED` 的步骤（`activeStepId` 优先），Assignment 写入 `stepId/role`，该步骤置 `RUNNING`。
 - 阶段验收要求本阶段已跟踪步骤全部 `PASSED/SKIPPED`，否则 Ticket 不前进。
 - 审核步骤的会话权限强制 `read-only`，Agent 由 `pickAgentForStep` 固定为对应审核 Agent，忽略步骤里手写的 `agentId`。
 - 需求审核固定为 `agent-requirement-reviewer` / `requirement-reviewer`，代码审核固定为 `agent-code-reviewer` / `code-reviewer`；Reviewer 身份、Preset、只读权限、Assignment、Step、Session 与 Ticket 当前阶段在提交审核时全部校验。客户端必须按 Host 实际上报成员的 `agentId + preset + enabled + assignable` 显示“已绑定 / 未绑定”，不能只渲染静态固定 ID；`automatic` 下固定 Reviewer 不可用时，客户端阻止保存，并在摘要与审核分组显示不可生效原因。
@@ -800,10 +800,10 @@ maxAttempts=3  maxReviewRetries=2  maxTestRetries=2  timeoutMinutes=120
 - 旧配置 `autoRequirementReview` / `autoCodeReview` 只在读取时迁移：`true → automatic`、`false → manual`；新策略保存拒绝旧字段，避免新旧开关同时存在却无法判断谁生效。
 - `autoCommit=false` 时 Worker 的 Git 提交被拒绝并把 Ticket 置为 `BLOCKED`，等待人工提交或重新开启策略；`autoPush/autoMerge` 打开也不绕过审批与正式测试门禁。
 - Worker 槽位满时审核同时写 `queuedAt` 与 `reviewDispatchRequestedAt`；槽位释放后按 `queuedAt` 排序，以 `reviewDispatchRequestedAt` 判定审核意图并补派，不降级成普通执行。
-- Assignment 首次派发与同 Assignment 重试写入 `deadlineAt`；到期结束 Assignment/Session、将 Ticket 标为 `BLOCKED`、记录 `assignment.timed-out`、释放槽并补队列；重启恢复先处理超时。超时收口是「状态写成功才补队列」：Assignment/Session/Ticket 任一状态写失败会追加 `ticket.timeout-cleanup-failed` 事件并跳过本轮 `drainWorkerQueue()`，避免 Ticket 未收口就给同项目排队项派发并发 Worker；`assignment.timed-out` 的时长按该 Assignment 的 `deadlineAt`/`startedAt` 推算，不读当前策略（策略可能已被改）；`runtime.cancel` 失败只追加 `ticket.timeout-cancel-failed` 事件，不推翻已收口的终态，也不跳过必要补队列。
+- Assignment 首次派发与同 Assignment 重试写入 `deadlineAt`；到期结束 Assignment/Session、将 Ticket 标为 `BLOCKED`、记录 `assignment.timed-out`、释放槽并补队列；重启恢复先处理超时。超时收口是「状态写成功才补队列」：Assignment/Session/Ticket 任一状态写失败会追加 `ticket.timeout-cleanup-failed` 事件并跳过本轮 `drainWorkerQueue()`，避免 Ticket 未收口就给同项目排队项派发并发 Worker；`assignment.timed-out` 的时长按该 Assignment 的 `deadlineAt`/`startedAt` 推算，不读当前策略（策略可能已被改）；隔离不在超时路径直接释放，而是先写 `stop-pending`，确认停止后由 StopCoordinator 释放，未确认则 `quarantined` 并保留隔离，不伪造已清理。同项目写隔离的 `acquire` 在进程内按规范化 `projectRoot` 互斥，临界区覆盖冲突检查、租约目录创建与落库；启动恢复保留 `leased` 租约，并清理无记录或已 `released`/`failed` 的残留租约目录。
 - 被策略拦下只追加 `ticket.auto-gated` 事件说明原因，Ticket 状态与当前步骤保持不变，人工处理后可继续。
 - 自动或队列审核派发失败时，Ticket 转 `BLOCKED`，清空 `activeAssignmentId` / `activeStepId` / `queuedAt` / `reviewDispatchRequestedAt`，写 `review.dispatch-failed`；`maybeAutoAdvance()` 外层失败另写 `ticket.auto-advance-failed`，不留下看似可重试的活动审核状态。
-- 取消 Ticket 时结束活动 Assignment，清空 `activeAssignmentId` / `activeStepId` / `queuedAt` / `reviewDispatchRequestedAt`，当前阶段未完成的 stage / plan 步骤置 `CANCELLED`，已通过或跳过步骤保留。
+- 取消 Ticket 时结束活动 Assignment，清空 `activeAssignmentId` / `activeStepId` / `queuedAt` / `reviewDispatchRequestedAt`，当前阶段未完成的 stage / plan 步骤置 `CANCELLED`，已通过或跳过步骤保留；隔离与停止状态按 stop-pending/quarantine 规则延后处理，不在取消路径直接释放。
 
 ### 16.5 兼容与迁移
 - Storage domain 保持 `version: 1`：只新增表与 optional 字段，不升版本。`ctx.storageDomain` 打开单元时严格比较已存版本号、不识别 `compatibleVersions`，升版本会让既有项目 `version-mismatch` 打不开。

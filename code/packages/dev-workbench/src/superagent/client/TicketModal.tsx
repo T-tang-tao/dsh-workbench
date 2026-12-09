@@ -155,7 +155,7 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
 
       {tab === 'overview' && <Overview detail={detail} decisionNote={decisionNote} setDecisionNote={setDecisionNote} failReason={failReason} setFailReason={setFailReason} store={store} error={error} />}
       {tab === 'execution' && <Execution assignments={detail.assignments} sessions={detail.sessions} openSession={openSession} />}
-      {tab === 'evidence' && <Evidence reports={detail.reports} evalView={detail.eval} deliverables={detail.deliverables} reviews={detail.reviews} />}
+      {tab === 'evidence' && <Evidence reports={detail.reports} evalView={detail.eval} deliverables={detail.deliverables} reviews={detail.reviews} quality={detail.qualityHistory} />}
       {tab === 'permissions' && <Permissions policy={detail.policy} mandates={detail.mandates} approvals={detail.approvals} />}
       {tab === 'events' && <Events events={detail.events} />}
     </>
@@ -351,7 +351,7 @@ export function PlanSteps({ ticket }: { ticket: TicketView }) {
 
 function Execution({ assignments, sessions, openSession }: { assignments: AssignmentView[]; sessions: SessionView[]; openSession: (sessionId?: string) => void }) {
   if (assignments.length === 0) return <p className="sa-empty">尚未产生任务分配。</p>
-  const repair = new Map(sessions.filter(item => item.workspaceRepair).map(item => [item.sessionId, item.workspaceRepair!]))
+  const bySession = new Map(sessions.map(item => [item.sessionId, item]))
   return (
     <div className="sa-pane">
       {assignments.map(assignment => (
@@ -366,15 +366,20 @@ function Execution({ assignments, sessions, openSession }: { assignments: Assign
           </p>
           <p className="sa-instruction">{assignment.instruction}</p>
           <ul className="sa-sessions">
-            {assignment.sessionIds.map(sessionId => (
-              <li key={sessionId}>
+            {assignment.sessionIds.map(sessionId => {
+              const session = bySession.get(sessionId)
+              const record = session?.assignmentId === assignment.assignmentId ? session : undefined
+              return <li key={sessionId}>
                 <code>{sessionId}</code>
                 {sessionId === assignment.currentSessionId && <em>当前</em>}
                 {/* 工作区修复失败的历史会话不再重试：明确标出，避免被当成还能接管。 */}
-                {repair.has(sessionId) && <em className="sa-session-broken" title={`工作区不可用：${repair.get(sessionId)!.reason}（${repair.get(sessionId)!.at}）`}>工作区不可用</em>}
+                {record?.workspaceRepair && <em className="sa-session-broken" title={`工作区不可用：${record.workspaceRepair.reason}（${record.workspaceRepair.at}）`}>工作区不可用</em>}
                 <button className="sa-link" onClick={() => openSession(sessionId)}>打开会话</button>
+                {record?.promptTrace
+                  ? <PromptDispatchTrace trace={record.promptTrace} />
+                  : <span className="sa-meta">未记录派发追溯</span>}
               </li>
-            ))}
+            })}
           </ul>
           {assignment.endReason && <p className="sa-meta">结束原因：{assignment.endReason}</p>}
         </section>
@@ -383,11 +388,51 @@ function Execution({ assignments, sessions, openSession }: { assignments: Assign
   )
 }
 
-function Evidence({ reports, evalView, deliverables, reviews }: {
+function PromptDispatchTrace({ trace }: { trace: NonNullable<SessionView['promptTrace']> }) {
+  return (
+    <details className="sa-prompt-trace">
+      <summary>派发提示词追溯</summary>
+      <p className="sa-meta">仅记录 Host 派发的版本和哈希，不包含完整模型上下文。</p>
+      <p>Prompt Pack <code>{trace.pack}</code> v{trace.packVersion} · 插件 {trace.pluginVersion === 'unknown' ? '未记录版本' : trace.pluginVersion}</p>
+      <p>派发 SHA-256 <code>{trace.composedHash}</code></p>
+      <p>团队规则 {trace.teamRules ? <>修订 {trace.teamRules.revision} · <code>{trace.teamRules.hash}</code></> : '未单独记录'}</p>
+      {trace.fragments.length > 0 && <ul>{trace.fragments.map((fragment, index) => <li key={`${fragment.id}:${fragment.version}:${index}`}>
+        <code>{fragment.id}</code> v{fragment.version} · <code>{fragment.hash}</code>
+      </li>)}</ul>}
+    </details>
+  )
+}
+
+const QUALITY_LABEL = {
+  'not-run': '未完成运行', blocked: '运行受阻', failed: '未通过',
+  missing: '证据缺失', stale: '提交已不匹配', passed: '当时通过',
+} as const
+
+function QualityLayers({ quality }: { quality?: TicketDetailView['qualityHistory'] }) {
+  return <section className="sa-block">
+    <h3>分层质量证据</h3>
+    <p className="sa-meta">旧记录只反映当次验收，不代表当前提交、远端版本或其他层已通过。</p>
+    <ul className="sa-checks">
+      <li>L1 静态校验 · 此任务不自动读取本地命令记录</li>
+      <li>L2 单元验证 · 此任务不自动读取本地命令记录</li>
+      <li>L3 集成验证 · {quality?.length ? '下列为近期运行证据' : '无正式运行证据记录'}</li>
+      <li>L4 真实流程验收 · 此页不会从 Eval、独立审核或 L3 推断通过</li>
+    </ul>
+    {(quality ?? []).map(({ assignmentId, recordedAt, result }, index) => <details key={`${assignmentId}:${recordedAt}:${index}`}>
+      <summary>{QUALITY_LABEL[result.status]} · {time(recordedAt)} · {assignmentId}</summary>
+      {result.source === 'development-side' && <p>开发侧等效证据，不能计为正式 L3 通过。</p>}
+      {result.sourceCommit && <p>验收时本地源码 <code>{result.sourceCommit}</code></p>}
+      <ul>{result.records.map(record => <li key={record.locator}><code>{record.locator}</code> · {QUALITY_LABEL[record.status]}</li>)}</ul>
+    </details>)}
+  </section>
+}
+
+function Evidence({ reports, evalView, deliverables, reviews, quality }: {
   reports: ReportView[]
   evalView?: EvalView
   deliverables: DeliverableView[]
   reviews: ReviewView[]
+  quality?: TicketDetailView['qualityHistory']
 }) {
   return (
     <div className="sa-pane">
@@ -400,12 +445,23 @@ function Evidence({ reports, evalView, deliverables, reviews }: {
           </ul>
         </section>
       )}
+      <QualityLayers quality={quality} />
       <ReviewList reviews={reviews} />
       {reports.length === 0 && <p className="sa-empty">还没有 Agent 汇报。Agent 必须调用 dsh_superagent_report 且附验收证据。</p>}
       {reports.map(report => (
         <section className="sa-block" key={report.reportId}>
           <h3>{REPORT_LABEL[report.state] ?? report.state} <span className="sa-meta">{time(report.createdAt)}</span></h3>
           <p>{report.summary}</p>
+          {report.engineeringReport && <details>
+            <summary>深度工程审视</summary>
+            <p>范围：{report.engineeringReport.scope}</p>
+            {report.engineeringReport.findings.length > 0 && <ul>{report.engineeringReport.findings.map((finding, index) => <li key={index}>{finding}</li>)}</ul>}
+            <p>关键取舍：{report.engineeringReport.tradeoffs}</p>
+            <p>遗留风险：{report.engineeringReport.remainingRisks}</p>
+            {report.engineeringReport.performance.status === 'measured'
+              ? <p>实测声明：{report.engineeringReport.performance.baseline} → {report.engineeringReport.performance.candidate} {report.engineeringReport.performance.unit}；环境 {report.engineeringReport.performance.environment}。数值与口径由 Reviewer 复核。</p>
+              : <p>性能未给出实测结论：{report.engineeringReport.performance.reason}</p>}
+          </details>}
           {report.evidence.length > 0 && (
             <ul className="sa-evidence">
               {report.evidence.map((item, index) => <li key={`${item.acId}-${index}`}><code>{item.acId}</code> {item.kind}: {item.locator} {item.note}</li>)}

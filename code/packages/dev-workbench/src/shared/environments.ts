@@ -31,6 +31,43 @@ export interface EnvironmentWrite {
   sourceId?: string
   raw?: string
 }
+export type EnvironmentCheckStatus = 'pass' | 'fail' | 'error' | 'skipped'
+export interface EnvironmentCheckEvidence {
+  request?: { method?: string; url?: string; timeout?: number; expected_status?: number[] }
+  response?: { status?: number }
+  database?: { driver?: string; host?: string; port?: number }
+  ssh?: { host?: string; port?: number }
+  thresholds?: Record<string, number>
+}
+export interface EnvironmentCheckResult {
+  id: string
+  name: string
+  type: 'http' | 'database' | 'ssh'
+  required: boolean
+  status: EnvironmentCheckStatus
+  category: string
+  detail: string
+  durationMs: number
+  evidence?: EnvironmentCheckEvidence
+}
+export interface EnvironmentHealth {
+  projectId: string
+  env: string
+  envRevision: string
+  checkedAt: string
+  durationMs: number
+  stale: boolean
+  passed: boolean
+  configErrors?: string[]
+  checks: EnvironmentCheckResult[]
+}
+export interface EnvironmentOverride {
+  reason: string
+  envRevision: string
+  at: string
+  actor?: string
+  failed?: { id: string; status: string; category: string }[]
+}
 
 export function updateEnvironmentSection(data: EnvironmentData, section: string, key: string, value: unknown): EnvironmentData {
   const existing = data[section]

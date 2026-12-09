@@ -11,7 +11,7 @@ import type { Store } from '../../src/superagent/host/store.ts'
 import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
 import type { ApprovalRecord, DeliverableRecord, EvalRecord, EventRecord, MandateRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
 
-vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 })
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 30_000 })
 
 let root = ''
 let remote = ''
@@ -67,7 +67,17 @@ function makeStore(): Store {
       events.push({ eventId: `e-${events.length}`, ticketId, at: new Date().toISOString(), type, message })
     },
     events: () => [...events],
-    assignment: () => undefined,
+    // 实时授权复核要求分派与 Session 记录可查且仍在运行，stub 必须反映这条真实契约，
+    // 否则 fail-closed 会把用例本身挡在门外，测不到 Git 行为。
+    assignment: () => ({
+      assignmentId: 'asg-1', ticketId: ticket.ticketId, agentId: 'agent-developer', stage: ticket.stage,
+      instruction: '', expectedOutput: '', status: 'RUNNING', sessionIds: [SESSION], currentSessionId: SESSION,
+      attempt: 1, createdAt: 'x',
+    }),
+    session: () => ({
+      sessionId: SESSION, assignmentId: 'asg-1', ticketId: ticket.ticketId, agentId: 'agent-developer',
+      preset: 'development-engineer', status: 'RUNNING', startedAt: 'x',
+    }),
     eval: (id: string) => evals.find(item => item.evalId === id),
     evals: () => [...evals],
     reviews: () => [],
@@ -171,7 +181,9 @@ describe('service git workflow', () => {
 
     const firstMerge = await service.git('SA-GIT', 'merge', {}, SESSION)
     expect(firstMerge).toMatchObject({ status: 'approval_required' })
-    expect(approvals[0].operation).toBe('git:merge:sa/sa-git:main')
+    const source = git(root, ['rev-parse', 'HEAD'])
+    const base = git(root, ['rev-parse', 'main'])
+    expect(approvals[0].operation).toBe(`git:merge:sa/sa-git:main:${source}:${base}`)
 
     await service.grantMandate('SA-GIT', approvals[0].operation, 'once', 'tester')
     const merged = await service.git('SA-GIT', 'merge', {}, SESSION)
@@ -228,6 +240,7 @@ describe('service git workflow', () => {
 
   it('rejects git calls from a non-worker session', async () => {
     const service = makeService()
-    await expect(service.git('SA-GIT', 'status', {}, 'someone-else')).rejects.toThrow(/Worker Session/)
+    // 未注册的会话在实时授权门就被挡下，比后置的角色判断更早、更明确。
+    await expect(service.git('SA-GIT', 'status', {}, 'someone-else')).rejects.toThrow(/未被注册/)
   })
 })

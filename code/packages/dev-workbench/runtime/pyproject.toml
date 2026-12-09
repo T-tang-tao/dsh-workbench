@@ -10,16 +10,17 @@ description = "Workspace-explicit pytest runner and verified test evidence for D
 dependencies = ["pytest>=8", "requests>=2.28", "pyyaml>=6", "jsonschema>=4.23", "openpyxl>=3", "pytest-html>=4", "allure-pytest>=2.13"]
 
 [project.optional-dependencies]
-drivers = ["pymysql>=1.1", "psycopg2-binary>=2.9", "paramiko>=3"]
+drivers = ["pymysql>=1.1", "psycopg2-binary>=2.9", "paramiko>=3", "redis>=5"]
 dm = ["dmPython>=2.5"]
 test = ["responses>=0.25"]
+perf = ["locust>=2.31,<3"]
 
 [project.scripts]
 dev-workbench = "dev_workbench.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["dev_workbench*", "core*", "workbench*"]
+include = ["dev_workbench*", "core*", "workbench*", "testrunner*"]
 
 [tool.setuptools.package-data]
 core = ["pytest.ini", "report/*.json"]

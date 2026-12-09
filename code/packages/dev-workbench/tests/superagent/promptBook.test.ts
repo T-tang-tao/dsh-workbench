@@ -63,9 +63,11 @@ describe('团队提示词版本账本', () => {
   it('团队规则非空时拼进提示词，空段落被跳过', async () => {
     const book = new PromptBook(new Store(memoryDomain() as never))
     await book.save({ baseRevision: 0, sections: { communication: '先给结论。', ticketScope: '  ', delivery: '证据必须可核查。' } })
-    const rules = book.teamRules()
-    expect(rules).toContain('先给结论。')
-    expect(rules).toContain('证据必须可核查。')
-    expect(rules).not.toContain('ticketScope')
+    const rules = book.teamRulesSnapshot()
+    expect(rules).toEqual({ revision: 1, text: '团队规则：\n- 先给结论。\n- 证据必须可核查。' })
+
+    await book.save({ baseRevision: 1, sections: { communication: '', ticketScope: ' ', delivery: '' } })
+    expect(book.teamRulesSnapshot()).toEqual({ revision: 2, text: '' })
+    expect(rules.revision).toBe(1)
   })
 })

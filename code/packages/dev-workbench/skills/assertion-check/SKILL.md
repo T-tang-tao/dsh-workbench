@@ -10,7 +10,7 @@ description: Use when designing or reviewing test assertions or investigating wh
 
 | 层级 | 检查目标 | 使用条件 |
 |---|---|---|
-| L1 协议 | HTTP 状态、响应可解析、页面加载 | API/UI 基本检查 |
+| L1 协议 | HTTP 状态、响应可解析 | API 基本检查 |
 | L2 业务 | 业务结果或错误码；无 code 字段时检查接口实际业务结果 | 必须覆盖场景目标，不虚构通用成功码 |
 | L3 字段 | 类型、结构、关键值、关联关系 | 按契约与风险选择 |
 | L4 持久/下游 | 数据落库、缓存状态、消息或下游结果 | 场景涉及持久化/下游且有可验证契约时使用；不适用注明原因 |
@@ -23,7 +23,9 @@ description: Use when designing or reviewing test assertions or investigating wh
 - 若任务需要收集多项独立失败，显式采用收集方式；不能声称所有原生 assert 都是软断言。
 - 精确预期来自业务数据，动态签名/时间/ID 检查合理性质；不比较固定签名或精确时间戳。
 - 金额使用 Decimal/整数最小单位；类型、集合顺序与包含/全等语义明确，不依赖弱比较。
-- UI 与流程以业务结果为主要断言，状态码或控件存在不足以代替目标验证。
+- 流程以业务结果为主要断言，状态码或响应可解析不足以代替目标验证。
+- 性能断言使用 `expectations` 的 `p95_ms` / `p99_ms` / `error_rate` / `min_rps`；零请求、缺 Aggregated 行或进程异常都判 error，不给默认阈值，也不把一次压测结果当作容量结论。
+- 性能 CSV 是证据，不是断言；断言失败时保留证据，不得为了通过修改历史证据。
 
 ## 失败复核
 

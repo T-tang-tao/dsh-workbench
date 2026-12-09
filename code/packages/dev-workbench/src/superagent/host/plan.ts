@@ -4,20 +4,19 @@
  * They used to live inside SuperagentService; keeping them here makes the
  * state machine readable and lets tests exercise the rules without a service.
  */
-import type { PlanRole, PlanStep, ProjectPolicy, ReviewTargetKind } from '../shared/api.ts'
+import type { PlanRole, PlanStep, ProjectPolicy, ReviewTargetKind, StageName } from '../shared/api.ts'
 import { STAGE_AGENT, stepReviewTarget } from './agents.ts'
 import { findingsFingerprint } from './autonomy.ts'
+import { assertDevelopmentReviewMode, isDeepDevelopmentStep } from './engineering-mode.ts'
 import { reviewTargetFor } from './agents.ts'
 import type { ReviewTarget } from './eval.ts'
 import type { ReviewRecord, TicketRecord } from './schema.ts'
 
+import { REVIEW_INSTRUCTION } from './reviewPrompts.ts'
+
 const MAX_EVIDENCE_NOTE = 400
 
-export const REVIEW_INSTRUCTION: Record<ReviewTargetKind, string> = {
-  requirement: '独立审核本阶段交付的需求：检查目标、范围、验收标准是否可执行、是否存在歧义或与既有需求冲突。用 dsh_superagent_review 提交结论（targetKind="requirement"，artifactId 填本次交付的需求 ID）；发现问题时给出 severity/category/problem 与修复建议。',
-  code: '独立审核本阶段代码：先用 dsh_superagent_git op="status" 与 op="diff" 读取仓库和改动，按功能、架构、质量、安全、测试质量逐项检查。用 dsh_superagent_review 提交结论（targetKind="code"，commit 填当前 HEAD）。存在 BLOCKER/CRITICAL/MAJOR 问题时必须判 NEEDS_FIX，不得判 PASS。',
-  integration: '独立做交付前汇总审核：先用 dsh_superagent_read 读取本 Ticket 的验收标准、各阶段审核记录与交付证据，再逐条核对每条 AC 是否有可核验的覆盖。用 dsh_superagent_review 提交结论（targetKind="integration"，coverage 必须覆盖全部 acId，每项 status 取 covered/partial/uncovered 并写 note 说明证据位置）。任何 AC 未覆盖或有阻断问题时判 NEEDS_FIX，不得判 PASS。',
-}
+export { REVIEW_INSTRUCTION }
 
 /** 当前阶段审核步骤的审核对象；没有审核步骤时退回阶段推导。 */
 export function activeReviewTarget(ticket: TicketRecord): ReviewTargetKind {
@@ -28,6 +27,7 @@ export function activeReviewTarget(ticket: TicketRecord): ReviewTargetKind {
 export function normalizePlan(steps: PlanStep[], goal: string, fallbackAgentId?: string): PlanStep[] {
   return (steps ?? []).map((step, index) => {
     const role: PlanRole = step.role ?? 'execute'
+    assertDevelopmentReviewMode(step)
     const target = stepReviewTarget(step)
     const agentId = step.agentId
       || (role === 'review'
@@ -43,10 +43,36 @@ export function normalizePlan(steps: PlanStep[], goal: string, fallbackAgentId?:
       instruction: step.instruction || (role === 'review' ? REVIEW_INSTRUCTION[target] : goal),
       role,
       reviewTarget: step.reviewTarget,
+      ...(step.engineeringMode ? { engineeringMode: step.engineeringMode } : {}),
       status: step.status ?? 'PENDING',
       dependsOn: step.dependsOn,
     }
   })
+}
+
+/** New plans must be executable in the current sequential dispatcher; old snapshots remain readable. */
+export function assertPlanDependencies(plan: readonly PlanStep[], stages: readonly StageName[]): void {
+  const stageOrder = new Map(stages.map((stage, index) => [stage, index]))
+  const position = new Map<string, { stage: number | undefined; index: number }>()
+  plan.forEach((step, index) => {
+    if (position.has(step.id)) throw new Error(`计划步骤 ID 重复：${step.id}`)
+    position.set(step.id, { stage: stageOrder.get(step.stage), index })
+  })
+  for (const step of plan) {
+    const current = position.get(step.id)!
+    if (isDeepDevelopmentStep(step) && !plan.slice(current.index + 1).some(item =>
+      item.stage === 'development' && item.role === 'review' && stepReviewTarget(item) === 'code')) {
+      throw new Error(`深度工程审视步骤 ${step.id} 后必须有独立代码审核`)
+    }
+    for (const dependencyId of step.dependsOn ?? []) {
+      const dep = position.get(dependencyId)
+      if (!dep) throw new Error(`计划步骤 ${step.id} 的前置步骤不存在：${dependencyId}`)
+      if (dep.stage === undefined || current.stage === undefined
+        || dep.stage > current.stage || (dep.stage === current.stage && dep.index >= current.index)) {
+        throw new Error(`计划步骤 ${step.id} 的前置步骤必须在实际派发顺序之前：${dependencyId}`)
+      }
+    }
+  }
 }
 
 const STARTED_PLAN_STATUSES = new Set(['RUNNING', 'PASSED', 'FAILED'])

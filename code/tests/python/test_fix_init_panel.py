@@ -52,6 +52,10 @@ def full_draft(root: Path, **overrides) -> dict:
     draft = {
         "mode": "unified",
         "acquisition": "empty",
+        "remoteLayout": "project-root",
+        "docsSource": "create",
+        "docsRemoteUrl": "",
+        "docsBranch": "",
         "projectRoot": str(root / "demo-init"),
         "projectGit": "init",
         "workspaceGit": "skip",
@@ -147,6 +151,6 @@ def test_result_reports_engineering_only_scope(workspace: Path):
     assert result["requirementPath"] == ""
     requirements_path = Path(result["assetsDir"]) / "docs" / "功能模块" / "requirements.yaml"
     assert yaml.safe_load(requirements_path.read_text(encoding="utf-8"))["requirements"] == []
-    assert any("业务需求请进入项目后单独登记" in item for item in result["notExecuted"])
+    assert any("业务需求请进入项目后按需登记" in item for item in result["notExecuted"])
     assert any(item.startswith("未执行首次提交") for item in result["notExecuted"])
     assert not (Path(result["projectRoot"]) / ".git" / "logs").exists()

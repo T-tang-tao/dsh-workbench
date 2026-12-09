@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Bot, Code, FilePlus2, FilterX, FolderPlus, Link2, ListChecks, ListPlus, PanelLeftClose, PanelLeftOpen, ShieldCheck } from 'lucide-react'
-import type { RequirementChange, RequirementRow, ReviewStatus } from '../../shared/api.js'
+import { Bot, Code, FileInput, FilePlus2, FilterX, FolderPlus, Link2, ListChecks, ListPlus, PanelLeftClose, PanelLeftOpen, ShieldCheck } from 'lucide-react'
+import type { ReleasePlanView, RequirementChange, RequirementRow, ReviewStatus } from '../../shared/api.js'
 import { continueRequirementTask } from '../requirementTasks.js'
 import { filterRequirements } from '../projections.js'
-import { RequirementForm, type RequirementFormInitial } from './RequirementForm.js'
+import { releaseStatusLabel } from '../release-model.js'
+import { releaseOwners } from '../release-association.js'
+import { RequirementForm, type RequirementFormInitial, requirementActivationDocGate } from './RequirementForm.js'
 import { RequirementVersionDialog } from './RequirementVersionDialog.js'
+import { productDocsView } from '../store.js'
 
 import { ProductReview } from './ProductReview.js'
 import { ContinueWorkButton } from './ContinueWorkButton.js'
@@ -13,11 +16,12 @@ import { governanceModules } from './ModuleSelect.js'
 import { ModuleTree } from './ModuleTree.js'
 import { ModuleManageDialog } from './ModuleManageDialog.js'
 import { BatchRequirementDialog } from './BatchRequirementDialog.js'
+import { RequirementIntakeDialog } from './RequirementIntakeDialog.js'
 import { Badge, Priority, SEVERITY_LABELS, distinct, Empty, Filters, Loading, Pagination, Source, type ModuleProps } from '../ui.js'
 
 export function Requirements(props: ModuleProps) {
   const { store, state, onAgent, navigate } = props
-  useEffect(() => { void store.loadAssets(); void store.loadAutomation() }, [store, state.filters.projectId])
+  useEffect(() => { void store.loadAssets(); void store.loadAutomation(); void store.loadReleases() }, [store, state.filters.projectId])
   const filter = store.viewFilter('requirements'); const items = state.assets?.requirements || []
   // 模块导航包含已声明但尚无需求的模块。
   const declared = state.assets?.modules || []
@@ -28,6 +32,8 @@ export function Requirements(props: ModuleProps) {
   const moduleCounts = useMemo(() => items.reduce<Record<string, number>>((counts, item) => { if (item.module) counts[item.module] = (counts[item.module] || 0) + 1; return counts }, {}), [items])
   // 依赖整个 filter 对象：setViewFilter 每次都换新对象，新增筛选维度（如 lifecycle）不必再改这里，也不会漏依赖。
   const filtered = useMemo(() => filterRequirements(items, filter), [items, filter])
+  const { owners: releaseByRequirement, conflicts: releaseConflicts } = useMemo(() => releaseOwners(state.releases), [state.releases])
+  const releasesReady = Boolean(state.releases)
   // 生命周期（草稿 / 基线）与覆盖率是两件事，本页各自一个筛选器；生命周期放进 ViewFilter，阶段卡能直接把用户带到待评审的草稿。
   const [offset, setOffset] = useState(0)
   useEffect(() => { setOffset(0) }, [filter.query, filter.module, filter.status, filter.priority, filter.lifecycle, state.filters.projectId])
@@ -36,25 +42,28 @@ export function Requirements(props: ModuleProps) {
   const [form, setForm] = useState<RequirementFormInitial>()
   const [moduleDialog, setModuleDialog] = useState(false)
   const [batchDialog, setBatchDialog] = useState(false)
+  const [intakeOpen, setIntakeOpen] = useState(false)
   const [versionRequirement, setVersionRequirement] = useState<RequirementRow>()
   const [treeCollapsed, setTreeCollapsed] = useState(false)
+  const activationDocGate = versionRequirement ? requirementActivationDocGate(versionRequirement.module || '', productDocsView(state)) : undefined
   const writeRequirement = () => setForm({ mode: 'create', moduleId: filter.module || '' })
   const total = items.length
   return <div className={`twb-module-tree twb-split${treeCollapsed ? ' twb-module-tree-collapsed' : ''}`}><div className="twb-tree-panel"><div className="twb-tree-title"><span>业务模块</span><button className="twb-tree-collapse" aria-label={treeCollapsed ? '展开模块导航' : '折叠模块导航'} onClick={() => setTreeCollapsed(value => !value)}>{treeCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}</button></div>{!treeCollapsed && <><button className={`twb-tree-all${!filter.module ? ' active' : ''}`} onClick={() => store.setViewFilter('requirements', { module: '' })}>全部模块<span>{total} 条需求</span></button><ModuleTree modules={treeModules} counts={moduleCounts} selected={filter.module} onSelect={module => store.setViewFilter('requirements', { module: filter.module === module ? '' : module })} /></>}</div><section className="twb-card">
-    <div className="twb-section-head"><div><h2><ListChecks size={18} />需求</h2><p className="twb-muted">{items.length} 条需求 · {treeModules.length} 个模块 · 待评审草稿 {items.filter(item => item.status === 'draft').length} 条</p></div><div className="twb-inline-actions"><button className="twb-primary" onClick={writeRequirement}><FilePlus2 size={15} />写需求</button><details className="twb-more"><summary aria-label="更多需求操作">更多</summary><div className="twb-more-menu"><button onClick={() => setModuleDialog(true)}><FolderPlus size={15} />模块管理</button><button onClick={() => setBatchDialog(true)}><ListPlus size={15} />批量写需求</button><button onClick={() => onAgent({ objective: '按功能模块补齐当前项目需求、功能用例与自动化用例的追踪关系', expected: ['检查需求与验收标准编号，保留原始来源', '补齐功能用例的前置、步骤、期望与需求关联', '明确自动化关联、实现缺口和待人工评审项'] })}><Bot size={15} />补齐项目追踪</button></div></details></div></div>
+    <div className="twb-section-head"><div><h2><ListChecks size={18} />需求</h2><p className="twb-muted">{items.length} 条需求 · {treeModules.length} 个模块 · 待评审草稿 {items.filter(item => item.status === 'draft').length} 条</p></div><div className="twb-inline-actions"><button className="twb-primary" onClick={writeRequirement}><FilePlus2 size={15} />写需求</button><button onClick={() => setIntakeOpen(true)}><FileInput size={15} />导入需求文档</button><details className="twb-more"><summary aria-label="更多需求操作">更多</summary><div className="twb-more-menu"><button onClick={() => setModuleDialog(true)}><FolderPlus size={15} />模块管理</button><button onClick={() => setBatchDialog(true)}><ListPlus size={15} />批量写需求</button><button onClick={() => onAgent({ objective: '按功能模块补齐当前项目需求、功能用例与自动化用例的追踪关系', expected: ['检查需求与验收标准编号，保留原始来源', '补齐功能用例的前置、步骤、期望与需求关联', '明确自动化关联、实现缺口和待人工评审项'] })}><Bot size={15} />补齐项目追踪</button></div></details></div></div>
     <Filters filter={filter} onChange={patch => store.setViewFilter('requirements', patch)} modules={modules} priorities={distinct(items.map(item => item.risk)).map(value => ({ value, label: SEVERITY_LABELS[value.trim().toLowerCase()] || value }))} statuses={[{ value: 'gap', label: '存在覆盖缺口' }, { value: 'covered', label: '需求与验收标准已关联' }]} statusLabel="覆盖情况" extra={<select aria-label="按生命周期筛选" value={filter.lifecycle || ''} onChange={event => store.setViewFilter('requirements', { lifecycle: event.target.value })}><option value="">全部生命周期</option><option value="draft">草稿（待评审启用）</option><option value="active">基线（已启用）</option><option value="other">其他状态</option></select>} />
-    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配需求' : '项目尚无需求'} action={items.length ? <button onClick={() => store.setViewFilter('requirements', { query: '', module: '', status: '', priority: '', lifecycle: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={writeRequirement}><FilePlus2 size={15} />写需求</button>}><p>{items.length ? '清空筛选条件查看全部需求。' : '直接写第一条需求，或继续完善已有需求。'}</p></Empty> : <div className="twb-object-list">{rows.map(item => <Requirement key={`${state.filters.projectId}:${item.id}`} requirement={item} {...props} onEdit={setForm} onVersions={setVersionRequirement} />)}</div>}
+    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配需求' : '项目尚无需求'} action={items.length ? <button onClick={() => store.setViewFilter('requirements', { query: '', module: '', status: '', priority: '', lifecycle: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={writeRequirement}><FilePlus2 size={15} />写需求</button>}><p>{items.length ? '清空筛选条件查看全部需求。' : '直接写第一条需求，或继续完善已有需求。'}</p></Empty> : <div className="twb-object-list">{rows.map(item => <Requirement key={`${state.filters.projectId}:${item.id}`} requirement={item} {...props} release={releaseByRequirement.get(item.id)} releaseConflict={releaseConflicts.has(item.id)} releasesReady={releasesReady} onEdit={setForm} onVersions={setVersionRequirement} />)}</div>}
     <RequirementHistory changes={state.assets?.changes || []} />
     <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />
   </section>
-    {form && <RequirementForm state={state} onAgent={onAgent} initial={form} onClose={() => setForm(undefined)} />}
+    {form && <RequirementForm state={state} store={store} onAgent={onAgent} initial={form} onClose={() => setForm(undefined)} />}
     {moduleDialog && <ModuleManageDialog modules={treeModules} requirements={items} onAgent={onAgent} onClose={() => setModuleDialog(false)} />}
     {batchDialog && <BatchRequirementDialog modules={treeModules} requirements={items} onAgent={onAgent} onClose={() => setBatchDialog(false)} />}
-    {versionRequirement && <RequirementVersionDialog store={store} projectId={state.filters.projectId} requirement={versionRequirement} onClose={() => setVersionRequirement(undefined)} onRefine={() => { const target = versionRequirement; setVersionRequirement(undefined); setForm({ mode: 'refine', moduleId: target.module || '', moduleIsNew: false, intent: target.title || target.id, risk: target.risk, source: target.source, requirementIds: [target.id] }) }} />}
+    {intakeOpen && <RequirementIntakeDialog onAgent={onAgent} onClose={() => setIntakeOpen(false)} />}
+    {versionRequirement && <RequirementVersionDialog store={store} projectId={state.filters.projectId} requirement={versionRequirement} docGate={activationDocGate} onOpenDocs={() => { setVersionRequirement(undefined); navigate('docs') }} onClose={() => setVersionRequirement(undefined)} onRefine={() => { const target = versionRequirement; setVersionRequirement(undefined); setForm({ mode: 'refine', moduleId: target.module || '', moduleIsNew: false, intent: target.title || target.id, risk: target.risk, source: target.source, requirementIds: [target.id] }) }} />}
   </div>
 }
 
-function Requirement({ requirement: item, store, state, onAgent, navigate, onEdit, onVersions }: ModuleProps & { requirement: RequirementRow; onEdit: (initial: RequirementFormInitial) => void; onVersions: (requirement: RequirementRow) => void }) {
+function Requirement({ requirement: item, store, state, onAgent, navigate, release, releaseConflict, releasesReady, onEdit, onVersions }: ModuleProps & { requirement: RequirementRow; release?: ReleasePlanView; releaseConflict?: boolean; releasesReady: boolean; onEdit: (initial: RequirementFormInitial) => void; onVersions: (requirement: RequirementRow) => void }) {
   const [open, setOpen] = useState(false)
   const [reviewStatus, setReviewStatus] = useState<ReviewStatus>()
   const [moreOpen, setMoreOpen] = useState(false)
@@ -80,8 +89,12 @@ function Requirement({ requirement: item, store, state, onAgent, navigate, onEdi
   const renderAutomation = (caseIds: string[]) => !caseIds.length ? <p className="twb-tone-amber">未映射自动化用例</p> : caseIds.map(id => { const test = allAutomation.find(candidate => candidate.caseId === id); return <p key={id}>{test ? <><strong>{test.title}</strong> <code>{id}</code> <small>{test.kind} · <Badge tone={test.implemented ? 'blue' : 'amber'}>{test.implemented ? '已有实现，执行待核验' : '待实现'}</Badge></small></> : <span className="twb-tone-amber">已关联，尚未关联自动化用例 <code>{id}</code></span>}</p> })
   // 行内只留三个入口，其余三项收进「更多」；禁用原因按「未启用 → 文档未确认 → 项目未加载 → 不需要开发」取第一条，菜单顶部只说一次。
   const moreReason = item.status !== 'active' ? '需求未激活：目标版本完成人工审批且通过启用预检后才能开发或设计功能用例。' : !reviewStatus?.confirmed ? '请先审阅并确认当前需求的产品文档。' : !state.project ? '项目配置尚未加载。' : ''
-  return <details className="twb-object" onToggle={event => { if (event.target === event.currentTarget) { setOpen(event.currentTarget.open); if (!event.currentTarget.open) setReviewStatus(undefined) } }}><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}{item.updatedAt ? ` · 更新于 ${item.updatedAt}` : ''}</small></div><div className="twb-flags"><Badge tone={item.status === 'active' ? 'blue' : item.status === 'draft' ? 'amber' : 'gray'}>{LIFECYCLE_LABELS[item.status] || item.status || '草稿'}</Badge><Priority value={item.risk} fallback="未标风险" /><span className={`twb-badge ${functional.length ? 'twb-tone-blue' : 'twb-tone-amber'}`}>{functional.length ? '已关联' : '待补齐'}</span><span className="twb-muted">功能用例 {functional.length} 条</span></div></summary>
-    <div className="twb-object-body"><p className="twb-preserve">{item.description || '未填写需求描述。'}</p><details className="twb-identity"><summary>需求信息</summary><code>{item.id}</code></details><Source value={item.source} />
+  return <details className="twb-object" onToggle={event => { if (event.target === event.currentTarget) { setOpen(event.currentTarget.open); if (!event.currentTarget.open) setReviewStatus(undefined) } }}><summary><div className="twb-object-heading"><strong>{item.title || item.id}</strong><small>{item.module || '未分组'}{item.updatedAt ? ` · 更新于 ${item.updatedAt}` : ''}</small></div><div className="twb-flags">{releaseConflict ? <Badge tone="red">版本冲突</Badge> : release ? <Badge tone="blue">版本 · {release.name}</Badge> : <span className="twb-muted">{releasesReady ? '未关联版本' : '版本待确认'}</span>}<Badge tone={item.status === 'active' ? 'blue' : item.status === 'draft' ? 'amber' : 'gray'}>{LIFECYCLE_LABELS[item.status] || item.status || '草稿'}</Badge><Priority value={item.risk} fallback="未标风险" /><span className={`twb-badge ${functional.length ? 'twb-tone-blue' : 'twb-tone-amber'}`}>{functional.length ? '已关联' : '待补齐'}</span><span className="twb-muted">功能用例 {functional.length} 条</span></div></summary>
+    <div className="twb-object-body"><p className="twb-preserve">{item.description || '未填写需求描述。'}</p><details className="twb-identity">
+        <summary>需求信息</summary>
+        <code>{item.id}</code>
+        <p className="twb-muted">版本：{releaseConflict ? '版本冲突，需要人工清理' : release ? `${release.name}（${release.releaseId}，${releaseStatusLabel(release.status)}）` : releasesReady ? '未关联版本' : '版本待确认'}</p>
+      </details><Source value={item.source} />
       <h3>验收标准</h3>{item.acceptanceCriteria.length ? <div className="twb-ac-list">{item.acceptanceCriteria.map(ac => <div key={ac.id}><span>{ac.text || '未填写验收内容'}</span><code>{ac.id}</code><small className={ac.caseIds.length ? 'twb-tone-blue' : 'twb-tone-amber'}>{ac.caseIds.length ? ac.caseIds.join('、') : '尚无关联用例'}</small></div>)}</div> : <p className="twb-muted">该需求尚未填写验收标准。</p>}
       <h3><Link2 size={15} />功能用例 · 自动化用例</h3>{functional.length ? <div className="twb-trace-list">{functional.map(test => <div className="twb-trace-row" key={test.caseId}><div><strong>{test.title}</strong><code>{test.caseId}</code><p className="twb-preserve">{test.steps || '未填写测试步骤'}</p><small>期望：{test.expected || '未填写验证期望'}</small><span className={`twb-badge ${test.reviewed ? 'twb-tone-blue' : 'twb-tone-amber'}`}>{test.reviewed ? '已评审' : '待评审'}</span></div><div>{renderAutomation(automationFor(test.caseId, test.automationCaseIds || []))}</div></div>)}</div> : <p className="twb-tone-amber">未映射功能用例</p>}
       {!!directIds.length && <><h3>关联的自动化用例</h3>{renderAutomation(directIds)}</>}

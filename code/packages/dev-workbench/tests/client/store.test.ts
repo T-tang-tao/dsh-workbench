@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkbenchStore, collectionKey } from '../../src/client/store.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
-import type { AssetView, CollectionView, ProjectInitDraft, ProjectInitPlan, ProjectInitProgress, ProjectInitResult, ProjectInitSourceScan, ProjectView, TaskView, WorkspaceView } from '../../src/shared/api.js'
+import type { AssetView, CollectionView, ProjectInitDraft, ProjectInitPlan, ProjectInitProgress, ProjectInitResult, ProjectInitSourceScan, ProjectView, TaskView, WorkspaceView, EnvironmentHealth } from '../../src/shared/api.js'
 
 const ok = <T>(value: T) => Promise.resolve({ ok: true as const, value })
 const workspace: WorkspaceView = { configured: true, workspaceRoot: 'C:/测试 workspace', pythonExecutable: 'python', runtimeRoot: 'runtime', message: '', revision: 'workspace-1', projects: [{ id: 'a', name: 'A', path: 'C:/a' }, { id: 'b', name: 'B', path: 'C:/b' }] }
@@ -22,6 +22,7 @@ function fixture(overrides: Partial<WorkbenchRemote> = {}) {
     assets: (id: string) => { calls.assets++; return ok(assets(id)) },
     automation: (id: string) => ok(automationView(id)),
     impact: (id: string) => ok(impactView(id)),
+    releases: (id: string) => ok({ projectId: id, generatedAt: '', revision: 0, ledgerPath: 'docs/功能模块/releases.yaml', ledgerFound: false, git: { available: false, reason: '', lastFetchedAt: '', refsFetched: false, repos: [], errors: [] }, releases: [], summary: { releases: 0, requirements: 0, merged: 0, inBaseline: 0, unknown: 0, blockers: 0 }, errors: [], warnings: [] }),
     overview: ({ projectIds }: { projectIds: string[] }) => ok(overviewView(projectIds)),
     // 驾驶舱是工作区级汇总：refresh 无条件重读它，这里必须存在，否则刷新会以「不是函数」失败。
     cockpit: () => { calls.cockpit++; return ok(cockpitView()) },
@@ -29,6 +30,7 @@ function fixture(overrides: Partial<WorkbenchRemote> = {}) {
     historyPage: ({ offset, limit }: { offset: number; limit: number }) => { calls.history++; return ok({ items: [], offset, limit, total: 0 }) },
     refresh: () => ok({ invalidated: true }),
     documents: (id: string) => ok({ projectId: id, roots: [], documents: [], errors: [], warnings: [] }),
+    productDocsBaseline: (id: string) => ok({ projectId: id, generatedAt: '', available: true, baseline: 'master', baselineRef: 'master', modules: [], errors: [], warnings: [] }),
     tasks: () => ok([]),
     ...overrides,
   } as unknown as WorkbenchRemote
@@ -248,7 +250,7 @@ describe('shared workbench read model', () => {
     store.setSection('files');store.setSection('analysis');store.setAutomationTab('scenario')
     await store.selectProject('b')
     // Work 与 Project 合成一个域后只有一个记录位：切项目回到该域首屏，其余域各记各的。
-    expect(store.getSnapshot()).toMatchObject({sections:{workspace:'home',agents:'agent-center',settings:'config'},automationTab:'api'})
+    expect(store.getSnapshot()).toMatchObject({sections:{workspace:'projects',agents:'agent-center',settings:'config'},automationTab:'api'})
     await store.selectProject('a')
     expect(store.getSnapshot()).toMatchObject({sections:{workspace:'analysis'},automationTab:'scenario'})
     store.prepareRerun({...passingTask(),env:'deleted',errors:[],state:'failed'})
@@ -874,6 +876,48 @@ describe('shared workbench read model', () => {
     pending.resolve({ ok: true, value: { ...assets('a'), revision: 'revision-1' } })
     await Promise.all([first, second])
   })
+  it('keeps the newest snapshot when an older same-project poll resolves later', async () => {
+    const older = deferred<{ ok: true; value: AssetView }>()
+    const newer = deferred<{ ok: true; value: AssetView }>()
+    const requests = [older, newer]
+    let call = 0
+    const { store } = fixture({ assets: () => requests[call++]!.promise })
+    await store.loadWorkspace()
+
+    const quietPoll = store.loadAssets(true, true)
+    const forcedRefresh = store.loadAssets(true)
+    newer.resolve({ ok: true, value: { ...assets('a'), revision: 'revision-new' } })
+    await forcedRefresh
+    older.resolve({ ok: true, value: { ...assets('a'), revision: 'revision-old' } })
+    await quietPoll
+
+    expect(store.getSnapshot().assets?.revision).toBe('revision-new')
+    // 缓存也必须保留新快照：下一次（非强制）读取不能再拿到旧版本。
+    const callsBefore = call
+    await store.loadAssets()
+    expect(call).toBe(callsBefore)
+    expect(store.getSnapshot().assets?.revision).toBe('revision-new')
+  })
+
+  it('ignores a failed older poll instead of clearing the newest snapshot', async () => {
+    const older = deferred<{ ok: true; value: AssetView }>()
+    const newer = deferred<{ ok: true; value: AssetView }>()
+    const requests = [older, newer]
+    let call = 0
+    const { store } = fixture({ assets: () => requests[call++]!.promise })
+    await store.loadWorkspace()
+
+    const quietPoll = store.loadAssets(true, true)
+    const forcedRefresh = store.loadAssets(true)
+    newer.resolve({ ok: true, value: { ...assets('a'), revision: 'revision-new' } })
+    await forcedRefresh
+    older.reject(new Error('stale request failed'))
+    await quietPoll
+
+    expect(store.getSnapshot().assets?.revision).toBe('revision-new')
+    expect(store.getSnapshot().error).toBe('')
+  })
+
   it('does not let an old project response replace the newly selected context', async () => {
     const pending = deferred<{ ok: true; value: AssetView }>()
     const { store } = fixture({ assets: id => id === 'a' ? pending.promise : ok(assets(id)) })
@@ -1126,5 +1170,32 @@ describe('workspace manifest bootstrap on settings save', () => {
     await store.ensureWorkspaceManifest()
     expect(initialized).toBe(0)
     expect(store.getSnapshot().workspace?.configured).toBe(true)
+  })
+  it('blocks start without creating a run when required environment health fails', async () => {
+    let started = 0
+    const health: EnvironmentHealth = { projectId: 'a', env: 'test', envRevision: 'rev-1', checkedAt: '2026-11-26T10:00:00+08:00', durationMs: 10, stale: false, passed: false, checks: [{ id: 'api', name: '用户服务', type: 'http', required: true, status: 'fail', category: 'unreachable', detail: 'refused', durationMs: 1 }] }
+    const { store } = fixture({ start: () => { started++; return ok(passingTask()) }, environmentHealth: () => ok(health) })
+    await store.loadWorkspace(); await store.collect(); store.setSelection('all')
+    await store.start()
+    expect(started).toBe(0)
+    expect(store.getSnapshot().task).toBeUndefined()
+    expect(store.getSnapshot().environmentBlock?.checks[0]?.id).toBe('api')
+    expect(store.getSnapshot().environmentHealth?.passed).toBe(false)
+  })
+  it('starts normally when environment health passes', async () => {
+    let started = 0
+    const health: EnvironmentHealth = { projectId: 'a', env: 'test', envRevision: 'rev-1', checkedAt: '2026-11-26T10:00:00+08:00', durationMs: 10, stale: false, passed: true, checks: [{ id: 'api', name: '用户服务', type: 'http', required: true, status: 'pass', category: '', detail: 'ok', durationMs: 1 }] }
+    const { store } = fixture({ start: () => { started++; return ok(passingTask()) }, environmentHealth: () => ok(health) })
+    await store.loadWorkspace(); await store.collect(); store.setSelection('all')
+    await store.start()
+    expect(started).toBe(1)
+    expect(store.getSnapshot().environmentBlock).toBeUndefined()
+  })
+  it('passes a manual override straight to the host when the engineer chooses it', async () => {
+    let request: Record<string, unknown> | undefined
+    const { store } = fixture({ start: (body: Record<string, unknown>) => { request = body; return ok(passingTask()) } })
+    await store.loadWorkspace(); await store.collect(); store.setSelection('all')
+    await store.start({ reason: '人工排查后放行', envRevision: 'rev-1', at: '2026-11-26T10:00:00+08:00' })
+    expect((request?.environmentOverride as { reason?: string } | undefined)?.reason).toBe('人工排查后放行')
   })
 })

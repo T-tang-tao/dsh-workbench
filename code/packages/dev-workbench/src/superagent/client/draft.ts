@@ -78,6 +78,7 @@ export function draftSignature(draft: Record<string, unknown>): string {
     String(draft.title ?? '').trim(),
     String(draft.goal ?? '').trim(),
     String(draft.kind ?? ''),
+    String(draft.workflowRisk ?? ''),
     origin?.kind ? `${String(origin.kind)}:${String(origin.id ?? '')}` : '',
   ].join('\u0001')
 }

@@ -13,6 +13,7 @@ import type { Store } from './store.ts'
 
 /** Derives what the ticket is waiting on; the stored status is never duplicated. */
 export function waitingOn(ticket: TicketRecord, pendingApproval: boolean): WaitingOn {
+  if (ticket.queuedAt && ticket.queuedRetry) return pendingApproval ? 'approval' : 'queue'
   switch (ticket.status) {
     case 'READY':
       return pendingApproval ? 'approval' : ticket.queuedAt ? 'queue' : 'start'
@@ -74,6 +75,7 @@ export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | 
     goal: projected.goal,
     kind: projected.kind,
     sourceKind: projected.sourceKind,
+    ...(projected.workflowRisk ? { workflowRisk: projected.workflowRisk } : {}),
     status: projected.status,
     stage: projected.stage,
     stages: projected.stages,
@@ -111,7 +113,8 @@ export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | 
 
 export function ticketDetail(store: Store, ticket: TicketRecord, view: TicketView): TicketDetailView {
   const assignments = store.assignments(ticket.ticketId).map(item => ({ ...item }))
-  const sessions = store.sessions(ticket.ticketId).map(item => ({ ...item }))
+  // In-session read inventory is internal; only cited evidence belongs in the report view.
+  const sessions = store.sessions(ticket.ticketId).map(({ auditReads: _auditReads, ...item }) => item)
   const reports = store.reports(ticket.ticketId).map(item => ({ ...item }))
   const evalRecord = ticket.latestEvalId ? store.eval(ticket.latestEvalId) : undefined
   const policy = store.policy(`policy-${ticket.ticketId}-1`)
@@ -121,6 +124,9 @@ export function ticketDetail(store: Store, ticket: TicketRecord, view: TicketVie
     sessions,
     reports,
     eval: evalRecord ? { ...evalRecord } as EvalView : undefined,
+    qualityHistory: store.evals(ticket.ticketId).flatMap(item => item.formalQuality && (item.formalQuality.source !== 'none' || item.formalQuality.status !== 'not-run')
+      ? [{ assignmentId: item.assignmentId, recordedAt: item.createdAt, result: item.formalQuality }]
+      : []).sort((left, right) => right.recordedAt.localeCompare(left.recordedAt)).slice(0, 6),
     policy: policy ? { ...policy } : undefined,
     mandates: store.mandates(ticket.ticketId).map(item => ({ ...item })),
     approvals: store.approvals(ticket.ticketId).map(item => ({ ...item })),

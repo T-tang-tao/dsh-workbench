@@ -1,6 +1,7 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { assertPathWithin, ExecutionIsolationManager, safeIsolationSegment, worktreeGitArgs } from '../../src/superagent/host/isolation.ts'
 import type { IsolationRecord } from '../../src/superagent/host/schema.ts'
@@ -64,6 +65,45 @@ describe('execution isolation', () => {
     await rm(project, { recursive: true, force: true })
   })
 
+  it('rejects missing or non-directory roots before creating a write lease', async () => {
+    const root = await tempDir()
+    try {
+      const store = fakeStore()
+      const manager = new ExecutionIsolationManager(store, { root })
+      const file = join(root, 'not-a-directory')
+      await writeFile(file, 'input')
+      const request = { ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', intent: 'write' as const }
+      for (const projectRoot of ['', join(root, 'missing'), file]) {
+        await expect(manager.acquire({ ...request, projectRoot })).rejects.toThrow('拒绝写入隔离')
+      }
+      expect(store.isolations()).toHaveLength(0)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('serializes concurrent requests for one port across two projects', async () => {
+    const root = await tempDir()
+    const projectA = join(root, 'project-a')
+    const projectB = join(root, 'project-b')
+    try {
+      await Promise.all([mkdir(projectA), mkdir(projectB)])
+      const store = fakeStore()
+      const manager = new ExecutionIsolationManager(store, { root: join(root, 'leases') })
+      const first = { ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot: projectA, intent: 'read' as const, port: 42002 }
+      const second = { ...first, ticketId: 'T2', assignmentId: 'A2', sessionId: 'S2', projectRoot: projectB }
+      const [a, b] = await Promise.allSettled([manager.acquire(first), manager.acquire(second)])
+      expect(b).toMatchObject({ status: 'rejected', reason: expect.objectContaining({ message: expect.stringContaining('端口 42002') }) })
+      if (a.status !== 'fulfilled') throw a.reason
+      await manager.release(a.value.isolationId, 'test')
+      const next = await manager.acquire(second)
+      expect(next.port).toBe(42002)
+      await manager.release(next.isolationId, 'test')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('copies a non-git project into a disposable directory and cleans it up', async () => {
     const root = await tempDir()
     const project = await tempDir()
@@ -76,6 +116,131 @@ describe('execution isolation', () => {
     await manager.release(lease.isolationId, 'test')
     expect(store.isolation(lease.isolationId)?.status).toBe('released')
     await expect(readFile(join(lease.executionRoot, 'input.txt'), 'utf8')).rejects.toThrow()
+    await rm(root, { recursive: true, force: true })
+    await rm(project, { recursive: true, force: true })
+  })
+
+  it('keeps stop-pending/quarantined leases leased until confirmation or force release', async () => {
+    const root = await tempDir()
+    const project = await tempDir()
+    const store = fakeStore()
+    const manager = new ExecutionIsolationManager(store, { root, createWorktree: async () => true })
+    const lease = await manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot: project, intent: 'write' })
+    await store.updateIsolation(lease.isolationId, current => ({
+      ...current,
+      stop: { state: 'stop-pending', requestedAt: '2026-12-06T00:00:00.000Z', reason: '取消', requestedBy: 'cancel' },
+    }))
+
+    await expect(manager.release(lease.isolationId, 'test')).rejects.toThrow('尚未确认停止')
+    await expect(manager.acquire({ ticketId: 'T2', assignmentId: 'A2', sessionId: 'S2', projectRoot: project, intent: 'write' }))
+      .rejects.toThrow('正在停止')
+    expect(store.isolation(lease.isolationId)?.status).toBe('leased')
+
+    await manager.release(lease.isolationId, '人工强制释放', false, { force: true })
+    expect(store.isolation(lease.isolationId)?.status).toBe('released')
+    await rm(root, { recursive: true, force: true })
+    await rm(project, { recursive: true, force: true })
+  })
+
+  it('reconcile does not release a lease whose stop is unconfirmed', async () => {
+    const root = await tempDir()
+    const project = await tempDir()
+    const store = fakeStore()
+    const manager = new ExecutionIsolationManager(store, { root, createWorktree: async () => true })
+    const lease = await manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot: project, intent: 'write' })
+    await store.updateIsolation(lease.isolationId, current => ({
+      ...current,
+      stop: { state: 'quarantined', requestedAt: '2026-12-06T00:00:00.000Z', reason: '停止未确认', requestedBy: 'cancel' },
+    }))
+
+    await manager.reconcile(new Set())
+
+    expect(store.isolation(lease.isolationId)?.status).toBe('leased')
+    await rm(root, { recursive: true, force: true })
+    await rm(project, { recursive: true, force: true })
+  })
+
+  it('reconcile leaves a legacy lease without stop evidence untouched', async () => {
+    const root = await tempDir()
+    const project = await tempDir()
+    const store = fakeStore()
+    const manager = new ExecutionIsolationManager(store, { root, createWorktree: async () => true })
+    const lease = await manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot: project, intent: 'write' })
+
+    await manager.reconcile(new Set())
+
+    expect(store.isolation(lease.isolationId)?.status).toBe('leased')
+    await manager.release(lease.isolationId, 'test')
+    await rm(root, { recursive: true, force: true })
+    await rm(project, { recursive: true, force: true })
+  })
+
+  it('reconcile releases only after the stop is confirmed', async () => {
+    const root = await tempDir()
+    const project = await tempDir()
+    const store = fakeStore()
+    const manager = new ExecutionIsolationManager(store, { root, createWorktree: async () => true })
+    const lease = await manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot: project, intent: 'write' })
+    await store.updateIsolation(lease.isolationId, current => ({
+      ...current,
+      stop: { state: 'stop-confirmed', requestedAt: '2026-12-06T00:00:00.000Z', confirmedAt: '2026-12-06T00:00:01.000Z', reason: '恢复核验', requestedBy: 'recovery' },
+    }))
+
+    await manager.reconcile(new Set())
+
+    expect(store.isolation(lease.isolationId)?.status).toBe('released')
+    await rm(root, { recursive: true, force: true })
+    await rm(project, { recursive: true, force: true })
+  })
+
+  it('serializes concurrent write reservations for the same project', async () => {
+    const root = await tempDir()
+    const project = await tempDir()
+    const store = fakeStore()
+    const manager = new ExecutionIsolationManager(store, { root, createWorktree: async () => true })
+
+    const outcomes = await Promise.allSettled([
+      manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot: project, intent: 'write' }),
+      manager.acquire({ ticketId: 'T2', assignmentId: 'A2', sessionId: 'S2', projectRoot: project, intent: 'write' }),
+    ])
+
+    expect(outcomes.filter(item => item.status === 'fulfilled')).toHaveLength(1)
+    const rejected = outcomes.find(item => item.status === 'rejected')
+    expect(rejected && 'reason' in rejected ? String(rejected.reason) : '').toContain('写入冲突')
+    await rm(root, { recursive: true, force: true })
+    await rm(project, { recursive: true, force: true })
+  })
+
+  it('does not serialize write reservations for different projects', async () => {
+    const root = await tempDir()
+    const first = await tempDir()
+    const second = await tempDir()
+    const store = fakeStore()
+    const manager = new ExecutionIsolationManager(store, { root, createWorktree: async () => true })
+
+    const leases = await Promise.all([
+      manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot: first, intent: 'write' }),
+      manager.acquire({ ticketId: 'T2', assignmentId: 'A2', sessionId: 'S2', projectRoot: second, intent: 'write' }),
+    ])
+
+    expect(leases.map(item => item.status)).toEqual(['leased', 'leased'])
+    await rm(root, { recursive: true, force: true })
+    await rm(first, { recursive: true, force: true })
+    await rm(second, { recursive: true, force: true })
+  })
+
+  it('cleans lease directories that have no record during startup reconcile', async () => {
+    const root = await tempDir()
+    const project = await tempDir()
+    const store = fakeStore()
+    const manager = new ExecutionIsolationManager(store, { root, createWorktree: async () => true })
+    const bucket = createHash('sha256').update(resolve(project).toLowerCase()).digest('hex').slice(0, 16)
+    const orphan = join(root, bucket, 'leases', 'iso-orphan')
+    await mkdir(orphan, { recursive: true })
+
+    await manager.reconcile(new Set())
+
+    await expect(access(orphan)).rejects.toThrow()
     await rm(root, { recursive: true, force: true })
     await rm(project, { recursive: true, force: true })
   })

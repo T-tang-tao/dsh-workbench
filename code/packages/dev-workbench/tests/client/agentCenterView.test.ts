@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   activityBucket, activityCounts, activityGroups, activityStageGroups, acceptanceSummary, buildDependencies, buildPod, buildPodGraph,
   dependencyNeighborhood, EMPTY_ACTIVITY_FILTER, EMPTY_HISTORY_FILTER, filterActivityTasks, historyCounts, historyRows,
-  mergeWorkspaceHealth, overviewSort, participantsOf, summarizeProject, type ProjectFleetSummary,
+  mergeWorkspaceHealth, overviewSort, participantsOf, projectNeedsHuman, summarizeProject, type ProjectFleetSummary,
 } from '../../src/client/modules/agentCenter/agentCenterView.js'
 import type {
   BoardStats, BoardTicketView, BoardView, ProjectOption, StageName, TaskWorkflow, TicketStatus, TicketView,
@@ -119,6 +119,18 @@ function summaryRow(id: string, patch: { board?: BoardView; error?: string; stal
 }
 
 describe('project summary and global health', () => {
+  it('separates verified human work from project and delivery health', () => {
+    const failed = boardTicket({ ticket: ticket({ ticketId: 'T-failed', title: '等待重试', status: 'FAILED' }) })
+    const approval = boardTicket({ ticket: ticket({ ticketId: 'T-approval', title: '等待审批' }), pendingApprovals: 1 })
+    const pending = board({ stats: stats({ total: 1, paused: 1, attention: 1 }) })
+
+    expect(projectNeedsHuman(summarizeProject(summaryRow('paused', { board: pending })))).toBe(true)
+    expect(projectNeedsHuman(summarizeProject(summaryRow('failed', { board: board({ tickets: [failed], stats: stats({ total: 1 }) }) })))).toBe(true)
+    expect(projectNeedsHuman(summarizeProject(summaryRow('approval', { board: board({ tickets: [approval], stats: stats({ total: 1 }) }) })))).toBe(true)
+    expect(projectNeedsHuman(summarizeProject(summaryRow('unavailable', { error: 'offline' })))).toBe(false)
+    expect(projectNeedsHuman(summarizeProject(summaryRow('stale', { board: pending, stale: true })))).toBe(false)
+    expect(projectNeedsHuman(summarizeProject(summaryRow('delivery', { board: board({ effectsFailed: 2 }) })))).toBe(false)
+  })
   it('derives failed/cancelled/ready separately and keeps active as total minus terminal success/cancel', () => {
     const tickets = [
       boardTicket({ ticket: ticket({ ticketId: 'T-1', title: '完成', status: 'COMPLETED' }) }),
@@ -136,7 +148,7 @@ describe('project summary and global health', () => {
     expect(view.counts!.active).toBe(3)
     expect(view.level).toBe('bad')
     expect(view.reasons.join('；')).toContain('1 个需求失败')
-    expect(view.reasons.join('；')).toContain('1 个需求等你处理')
+    expect(view.reasons.join('；')).toContain('1 个需求待人工处理')
     // 跨项目检索使用同一份只读投影：任一 Ticket 标题/编号都能命中项目。
     expect(view.searchText).toContain('待启动')
     expect(view.searchText).toContain('T-4')

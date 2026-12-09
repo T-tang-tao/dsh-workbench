@@ -72,7 +72,7 @@ export class WorkbenchAdapter implements WorkbenchPort {
       const raw = await this.service.project(projectId, this.signal())
       const view = raw?.project
       if (!view || typeof view.id !== 'string') return undefined
-      return { id: view.id, name: view.name ?? view.id, projectRoot: view.projectRoot ?? view.path ?? '' }
+      return { id: view.id, name: view.name ?? view.id, projectRoot: view.projectRoot ?? view.path ?? '', sourceCheckoutPath: raw?.sourceCheckoutPath }
     } catch (error) {
       this.report('project', error)
       return undefined
@@ -141,14 +141,27 @@ export class WorkbenchAdapter implements WorkbenchPort {
       if (!view) return undefined
       return {
         taskId: String(view.taskId ?? taskId),
-        archiveComplete: Boolean(view.archiveComplete),
-        effectivePass: Boolean(view.effectivePass),
+        projectId: typeof view.projectId === 'string' ? view.projectId : undefined,
+        status: typeof view.status === 'string' ? view.status : undefined,
+        environmentOverride: Boolean(view.environmentOverride),
+        environment: typeof view.env === 'string' && view.env && typeof view.environmentRevision === 'string'
+          && /^[a-f0-9]{64}$/.test(view.environmentRevision) ? { id: view.env, revision: view.environmentRevision } : undefined,
+        sourceRevision: readRevision(view.sourceRevision),
+        archiveComplete: view.archiveComplete === true,
+        effectivePass: view.effectivePass === true,
       }
     } catch (error) {
       this.report('run', error)
       return undefined
     }
   }
+}
+
+function readRevision(value: unknown): WorkbenchRun['sourceRevision'] {
+  if (!value || typeof value !== 'object') return undefined
+  const { root, commit } = value as { root?: unknown; commit?: unknown }
+  return typeof root === 'string' && root && typeof commit === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)
+    ? { root, commit } : undefined
 }
 
 function arrayOf<T>(value: unknown): T[] {

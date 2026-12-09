@@ -1,8 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
+import { AUDIT_READ } from './technical-audit.ts'
 import type { CreateTicketInput, ReportInput, ReviewInput } from '../shared/api.ts'
 import { callerSessionId, withCallerSession } from './call-session.ts'
 import type { SuperagentService, TicketControlOp } from './service.ts'
+import { resolveWorkflowRoute } from './workflow-route.ts'
 
 const safe = <T>(value: T): unknown => JSON.parse(JSON.stringify(value ?? null))
 
@@ -16,7 +18,7 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
 
   disposers.push(ctx.tools.register({
     name: 'dsh_superagent_draft',
-    description: '主控 Agent 专用：当用户表达了一个研发需求、但还没确认执行时，用这个工具把结构化需求草稿作为工具结果返回。它不创建 Ticket、不写入存储、不渲染卡片；客户端不会显示任务卡，你要把草稿全文写进对话正文，等用户回复「通过」后才按需求写作流程写入 draft 需求资产（requirements.yaml、模块 README、产品文档、功能用例）并运行机检。只有用户明确说“直接建单/马上执行”时才改用 dsh_superagent_submit。',
+    description: '主控 Agent 专用：当用户表达了一个研发需求、但还没确认执行时，用这个工具把结构化需求草稿作为工具结果返回。它不创建 Ticket、不写入存储、不渲染卡片；用 workflowRoute 解释预览阶段及原因，明确指出小修仍需已有上下文；客户端不会显示任务卡，你要把草稿全文写进对话正文，等用户回复「通过」后才按需求写作流程写入 draft 需求资产（requirements.yaml、模块 README、产品文档、功能用例）并运行机检。只有用户明确说“直接建单/马上执行”时才改用 dsh_superagent_submit。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -26,6 +28,7 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
         title: { type: 'string' },
         goal: { type: 'string' },
         kind: { type: 'string' },
+        workflowRisk: { type: 'string', enum: ['low', 'medium', 'high'], description: '由用户明确确认的流程风险；高风险小修/功能预览完整流程升级。不要从关键词猜测。' },
         stages: { type: 'array', items: { type: 'string', enum: ['analysis', 'requirements', 'design', 'development', 'testing', 'delivery'] } },
         origin: {
           type: 'object',
@@ -42,8 +45,9 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
           },
         },
         acceptance: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['text'], properties: { acId: { type: 'string' }, text: { type: 'string' } } } },
-        plan: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['stage', 'instruction'], properties: { id: { type: 'string' }, title: { type: 'string' }, stage: { type: 'string' }, agentId: { type: 'string' }, instruction: { type: 'string' }, role: { type: 'string', enum: ['execute', 'review', 'test', 'deliver'] }, dependsOn: { type: 'array', items: { type: 'string' } } } } },
+        plan: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['stage', 'instruction'], properties: { id: { type: 'string' }, title: { type: 'string' }, stage: { type: 'string' }, agentId: { type: 'string' }, instruction: { type: 'string' }, role: { type: 'string', enum: ['execute', 'review', 'test', 'deliver'] }, reviewTarget: { type: 'string', enum: ['requirement', 'code', 'integration'], description: '审核目标；交付汇总请选择 integration。' }, engineeringMode: { type: 'string', enum: ['standard', 'deep'], description: '仅对已确认计划中的开发执行步骤选择；默认 standard，不增加权限或开启审计。' }, dependsOn: { type: 'array', items: { type: 'string' } } } } },
         agentId: { type: 'string' },
+        dependsOn: { type: 'array', items: { type: 'string' }, description: '拟议的同项目前置 Ticket ID；不同于 plan[].dependsOn。' },
         priority: { type: 'string', enum: ['P0', 'P1', 'P2'] },
         autonomy: { type: 'string', enum: ['manual', 'confirm', 'auto'] },
       },
@@ -51,7 +55,8 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
     output: textOutput,
     async execute(args) {
       const draft = (args ?? {}) as Record<string, unknown>
-      return safe({ draft: true, ...draft })
+      const { kind, stages, workflowRisk } = draft as Pick<CreateTicketInput, 'kind' | 'stages' | 'workflowRisk'>
+      return safe({ ...draft, draft: true, workflowRoute: resolveWorkflowRoute(kind, stages, workflowRisk) })
     },
   }))
 
@@ -67,6 +72,7 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
         title: { type: 'string' },
         goal: { type: 'string' },
         kind: { type: 'string' },
+        workflowRisk: { type: 'string', enum: ['low', 'medium', 'high'], description: '仅提交用户确认的流程风险和计划；高风险小修/功能不能提交缩短阶段。' },
         stages: { type: 'array', items: { type: 'string', enum: ['analysis', 'requirements', 'design', 'development', 'testing', 'delivery'] } },
         origin: {
           type: 'object',
@@ -83,8 +89,9 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
           },
         },
         acceptance: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['text'], properties: { acId: { type: 'string' }, text: { type: 'string' } } } },
-        plan: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['stage', 'instruction'], properties: { id: { type: 'string' }, title: { type: 'string' }, stage: { type: 'string' }, agentId: { type: 'string' }, instruction: { type: 'string' }, role: { type: 'string', enum: ['execute', 'review', 'test', 'deliver'] }, dependsOn: { type: 'array', items: { type: 'string' } } } } },
+        plan: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['stage', 'instruction'], properties: { id: { type: 'string' }, title: { type: 'string' }, stage: { type: 'string' }, agentId: { type: 'string' }, instruction: { type: 'string' }, role: { type: 'string', enum: ['execute', 'review', 'test', 'deliver'] }, reviewTarget: { type: 'string', enum: ['requirement', 'code', 'integration'], description: '审核目标；交付汇总请选择 integration。' }, engineeringMode: { type: 'string', enum: ['standard', 'deep'], description: '仅对已确认计划中的开发执行步骤选择；默认 standard，不增加权限或开启审计。' }, dependsOn: { type: 'array', items: { type: 'string' } } } } },
         agentId: { type: 'string' },
+        dependsOn: { type: 'array', items: { type: 'string' }, description: '用户已确认的同项目前置 Ticket ID；全部完成才可派发。不同于 plan[].dependsOn。' },
         priority: { type: 'string', enum: ['P0', 'P1', 'P2'] },
         autonomy: { type: 'string', enum: ['manual', 'confirm', 'auto'] },
         requestId: { type: 'string' },
@@ -106,9 +113,12 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
       properties: { ticketId: { type: 'string' }, projectId: { type: 'string' } },
     },
     output: textOutput,
-    async execute(args) {
+    async execute(args, exec) {
       const input = args as { ticketId?: string; projectId?: string }
-      return safe(input.ticketId ? await service.ticket(input.ticketId) : { tickets: await service.tickets(input.projectId) })
+      const caller = exec.agent?.id
+      return safe(input.ticketId
+        ? await service.ticket(input.ticketId, caller)
+        : { tickets: await service.tickets(input.projectId, caller) })
     },
   }))
 
@@ -119,6 +129,18 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
     output: textOutput,
     async execute() {
       return safe({ agents: service.agents() })
+    },
+  }))
+
+  disposers.push(ctx.tools.register({
+    name: AUDIT_READ,
+    description: '仅技术审计 Worker：读取用户确认范围内的 UTF-8 文件，返回用于审计汇报的内容与证据定位。',
+    parameters: { type: 'object', additionalProperties: false, required: ['path'], properties: { path: { type: 'string' } } },
+    output: textOutput,
+    async execute(args, exec) {
+      const sessionId = exec.agent?.id
+      if (!sessionId) throw new Error('审计读取必须来自 Agent Session')
+      return withCallerSession(sessionId, async () => safe(await service.readTechnicalAuditFile((args as { path: string }).path, sessionId)))
     },
   }))
 
@@ -134,6 +156,26 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
         state: { type: 'string', enum: ['progress', 'ready', 'blocked', 'failed', 'dropped'] },
         summary: { type: 'string' },
         evidence: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['acId', 'kind', 'locator'], properties: { acId: { type: 'string' }, kind: { type: 'string' }, locator: { type: 'string' }, note: { type: 'string' } } } },
+        engineeringReport: {
+          type: 'object', additionalProperties: false,
+          description: '仅显式 deep 开发步骤填写。必须引用 evidence 中本次可核验的文件、commit:<SHA> 或 run:<ID>；标准开发或 Reviewer 不填。',
+          required: ['scope', 'findings', 'tradeoffs', 'remainingRisks', 'evidenceLocators', 'performance'],
+          properties: {
+            scope: { type: 'string' }, findings: { type: 'array', items: { type: 'string' } },
+            tradeoffs: { type: 'string' }, remainingRisks: { type: 'string' },
+            evidenceLocators: { type: 'array', items: { type: 'string' } },
+            performance: {
+              type: 'object', additionalProperties: false, required: ['status'],
+              properties: {
+                status: { type: 'string', enum: ['not-applicable', 'not-measured', 'measured'] },
+                reason: { type: 'string', description: '未测或不适用时必填' },
+                unit: { type: 'string' }, environment: { type: 'string' },
+                baseline: { type: 'number' }, candidate: { type: 'number' },
+                baselineRun: { type: 'string' }, candidateRun: { type: 'string' },
+              },
+            },
+          },
+        },
         deliverables: { type: 'array', items: { type: 'string' } },
         artifacts: {
           type: 'array',

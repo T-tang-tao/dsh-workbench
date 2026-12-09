@@ -4,6 +4,7 @@ import { environmentDraftCanSave, environmentHttpParts, environmentHttpPort, env
 import { terminal } from '../model.js'
 import { errorText } from '../api.js'
 import { Badge, Field, Loading, Status, type ModuleProps } from '../ui.js'
+import { EnvironmentAccountsTable, EnvironmentVariablesTable } from './EnvironmentTables.js'
 
 /** 检查结论里 Runtime 会留下内部键前缀（`variable.TEST_API_BASE_URL:`、`configuration: http.base_url:`），
  *  直接渲染等于把实现细节丢给用户；这里换成「环境变量 X：」「配置项 Y：」再交给本地化。 */
@@ -14,7 +15,7 @@ export function checkText(message: string): string {
     .replace(/^\s*configuration\s*:\s*/i, '')
 }
 
-type Tab = 'variables' | 'http' | 'db' | 'advanced'
+type Tab = 'variables' | 'accounts' | 'http' | 'db' | 'advanced'
 interface Draft {
   document: EnvironmentDocument
   raw: string
@@ -29,7 +30,7 @@ const simple = (value: unknown) => value === undefined || typeof value === 'stri
 const text = (value: unknown): string => value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)
 const initial = (document: EnvironmentDocument): Draft => ({ document, raw: document.raw, data: document.dataJson ? JSON.parse(document.dataJson) as EnvironmentData : null, dirty: false, rawEdited: false, tab: document.error ? 'advanced' : 'variables' })
 
-export function EnvironmentManager({ store, state, onClose }: ModuleProps & { onClose: () => void }) {
+export function EnvironmentManager({ store, state, onClose, embedded = false }: ModuleProps & { onClose?: () => void; embedded?: boolean }) {
   const projectId = state.filters.projectId
   const workspaceRoot = state.workspace?.workspaceRoot || ''
   const [selected, setSelected] = useState(state.filters.env || state.project?.defaultEnv || '')
@@ -56,7 +57,6 @@ export function EnvironmentManager({ store, state, onClose }: ModuleProps & { on
   const httpParts = environmentHttpParts(text(http.base_url))
   const probe = object(http.probe)
   const db = object(data?.db)
-  const variables = object(data?.variables)
   const canForm = !!data && !current?.rawEdited
   const isDefault = selected === (environments?.defaultEnv || state.project?.defaultEnv)
 
@@ -83,13 +83,15 @@ export function EnvironmentManager({ store, state, onClose }: ModuleProps & { on
     if (!selected && rows[0]) setSelected(rows[0].id)
   }, [rows, selected])
   useEffect(() => {
+    if (embedded) return
     const previous = document.activeElement as HTMLElement | null
     dialog.current?.querySelector<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled)')?.focus()
     return () => { if (previous?.isConnected) previous.focus() }
-  }, [])
+  }, [embedded])
   useEffect(() => {
+    if (embedded) return
     const listener = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) { event.preventDefault(); onClose(); return }
+      if (event.key === 'Escape' && !busy) { event.preventDefault(); onClose?.(); return }
       if (event.key !== 'Tab' || !dialog.current) return
       const items = Array.from(dialog.current.querySelectorAll<HTMLElement>('button,input,select,textarea,[tabindex]')).filter(item => !item.matches(':disabled') && item.tabIndex >= 0 && !item.hidden && item.getClientRects().length > 0)
       const first = items[0]; const last = items.at(-1)
@@ -99,7 +101,7 @@ export function EnvironmentManager({ store, state, onClose }: ModuleProps & { on
     }
     document.addEventListener('keydown', listener)
     return () => document.removeEventListener('keydown', listener)
-  }, [busy, onClose])
+  }, [busy, onClose, embedded])
 
   const changeData = (next: EnvironmentData) => {
     if (!current) return
@@ -156,10 +158,7 @@ export function EnvironmentManager({ store, state, onClose }: ModuleProps & { on
   const copyReason = createReason || (!current ? '先选择一个环境。' : current.dirty ? '先保存或放弃当前草稿，再复制。' : current.document.error ? '当前环境配置有误，先在“高级配置”中修复。' : '')
   // 无效值不会进入草稿，dirty 可能仍是 false：禁用原因要先报字段错误，再报没有修改，否则红框和「没有需要保存的修改」互相矛盾。
   const saveReason = locked || reading ? busyReason : portInvalid ? 'HTTP 端口格式不正确，先修正标红的输入。' : Object.keys(invalidFields).length ? '有字段格式不正确，先修正标红的输入。' : !current?.dirty ? '没有需要保存的修改。' : ''
-  return <div className="twb-env-backdrop" onClick={event => { if (event.target === event.currentTarget && !busy) onClose() }}>
-    <section ref={dialog} className="twb-env-drawer" role="dialog" aria-modal="true" aria-labelledby="twb-env-title" tabIndex={-1}>
-      <div className="twb-section-head"><div><h2 id="twb-env-title"><Settings2 size={18} />环境管理</h2></div><button aria-label="关闭环境管理" disabled={busy} onClick={onClose}><X size={18} /></button></div>
-      <div className="twb-env-layout">
+  const body = <div className="twb-env-layout">
         <aside className="twb-env-list" aria-label="项目环境列表">
           {rows.map(row => <button key={row.id} className={`twb-env-list-item ${row.id === selected ? 'is-active' : ''}`} aria-pressed={row.id === selected} disabled={busy} onClick={() => select(row.id)}><strong>{row.id}</strong>{row.id === (environments?.defaultEnv || state.project?.defaultEnv) && <Badge tone="blue">默认</Badge>}{'error' in row && !!row.error && <Badge tone="red">需修复</Badge>}<small>{row.address || '未填写地址'}</small></button>)}
           <Field title="环境名称"><input value={newId} placeholder="如 staging" disabled={locked} onChange={event => setNewId(event.target.value)} /></Field>
@@ -175,12 +174,16 @@ export function EnvironmentManager({ store, state, onClose }: ModuleProps & { on
             <div className="twb-section-head"><div><h3>{selected} {current.dirty && <Badge tone="amber">未保存草稿</Badge>}</h3><p className="twb-muted">修改后保存生效。</p></div><button disabled={locked || reading} onClick={() => { void read(selected, true) }}><RefreshCw size={14} />{current.dirty ? '放弃草稿并重新读取' : '重新读取'}</button></div>
             {current.document.error && <p className="twb-env-error" role="alert">配置格式有误，请在“高级配置”中修复。</p>}
             {current.dirty && environments && environments.revision !== current.document.revision && <p className="twb-env-error" role="status">配置已在其他窗口更新。当前草稿仍保留，重新读取后可合并修改。</p>}
-            <div className="twb-env-tabs" role="tablist" aria-label="环境编辑内容">{([['variables', '变量'], ['http', 'HTTP'], ['db', '数据库'], ['advanced', '高级配置']] as [Tab, string][]).map(([tab, label]) => <button key={tab} role="tab" aria-selected={current.tab === tab} onClick={() => remember({ ...current, tab })}>{label}</button>)}</div>
+            <div className="twb-env-tabs" role="tablist" aria-label="环境编辑内容">{([['variables', '参数'], ['accounts', '账号'], ['http', 'HTTP'], ['db', '数据库'], ['advanced', '高级配置']] as [Tab, string][]).map(([tab, label]) => <button key={tab} role="tab" aria-selected={current.tab === tab} onClick={() => remember({ ...current, tab })}>{label}</button>)}</div>
             {current.rawEdited && current.tab !== 'advanced' && <p className="twb-env-error">高级配置已修改，保存成功后可继续使用表单。</p>}
             <fieldset disabled={locked || reading || (!canForm && current.tab !== 'advanced')} className="twb-env-fields">
               {current.tab === 'variables' && <>
-                <p className="twb-muted">复杂值请在高级配置中编辑。</p>
-                {!mapping(data?.variables) ? <p className="twb-env-error">变量配置格式不正确，请到高级配置中编辑。</p> : <KeyValueEditor label="变量" values={variables} disabled={!canForm || locked} validate={(name, action) => validate(`variables:${name}`, action)} onChange={next => { if (data) changeData({ ...data, variables: next }) }} />}
+                <p className="twb-muted">自定义测试参数；嵌套值用点路径展示，复杂值请在高级配置中编辑。</p>
+                {!mapping(data?.variables) ? <p className="twb-env-error">变量配置格式不正确，请到高级配置中编辑。</p> : <EnvironmentVariablesTable values={(data?.variables || {}) as Record<string, unknown>} disabled={locked || reading || !canForm} onChange={next => { if (data) changeData({ ...data, variables: next }) }} />}
+              </>}
+              {current.tab === 'accounts' && <>
+                <p className="twb-muted">环境账号供检查项和用例引用；密码默认掩码显示。</p>
+                {!mapping(data?.accounts) ? <p className="twb-env-error">账号配置格式不正确，请到高级配置中编辑。</p> : <EnvironmentAccountsTable accounts={(data?.accounts || {}) as Record<string, unknown>} disabled={locked || reading || !canForm} onChange={next => { if (data) changeData({ ...data, accounts: next }) }} />}
               </>}
               {current.tab === 'http' && (!mapping(data?.http) ? <p className="twb-env-error">HTTP 配置格式不正确，请到高级配置中编辑。</p> : <>
                 <div className="twb-form-grid">
@@ -222,8 +225,9 @@ export function EnvironmentManager({ store, state, onClose }: ModuleProps & { on
           </>}
         </div>
       </div>
-    </section>
-  </div>
+  return embedded
+    ? <div className="twb-env-page"><section className="twb-env-page-body" aria-labelledby="twb-env-title"><div className="twb-section-head"><div><h2 id="twb-env-title"><Settings2 size={18} />环境管理</h2></div></div>{body}</section></div>
+    : <div className="twb-env-backdrop" onClick={event => { if (event.target === event.currentTarget && !busy) onClose?.() }}><section ref={dialog} className="twb-env-drawer" role="dialog" aria-modal="true" aria-labelledby="twb-env-title" tabIndex={-1}><div className="twb-section-head"><div><h2 id="twb-env-title"><Settings2 size={18} />环境管理</h2></div><button aria-label="关闭环境管理" disabled={busy} onClick={onClose}><X size={18} /></button></div>{body}</section></div>
 }
 
 function ValidatedInput({ title, value, disabled, placeholder, onChange }: { title: string; value: string; disabled?: boolean; placeholder?: string; onChange: (value: string) => boolean }) {

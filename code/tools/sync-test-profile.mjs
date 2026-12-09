@@ -48,6 +48,15 @@ const allowBranch = flag('allow-branch')
 const dryRun = flag('dry-run')
 const fromHook = flag('from-hook')
 const skipIfSame = !force
+const bindHost = bindHostFrom(option('host', ''))
+
+function bindHostFrom(value) {
+  const host = String(value || '').trim()
+  if (!host) return ''
+  if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) fail(`--host 只接受具体 IPv4 地址：${host}`)
+  if (host.startsWith('127.') || host === '0.0.0.0') fail(`--host 不接受回环或通配地址：${host}`)
+  return host
+}
 
 function log(message) {
   const line = `[dev-sync] ${message}`
@@ -346,12 +355,17 @@ function waitForUrl(logFile, timeoutMs = 90_000) {
   while (Date.now() < deadline) {
     if (exists(logFile)) {
       const text = fs.readFileSync(logFile, 'utf8')
-      const match = text.match(/dsh web:\s+(http:\/\/127\.0\.0\.1:[0-9]+\/\?token=[A-Za-z0-9_-]+)/)
+      const match = text.match(/dsh web:\s+(http:\/\/[^\s]+\?token=[A-Za-z0-9_-]+)/)
       if (match) return match[1]
     }
     spawnSync(process.execPath, ['-e', 'setTimeout(()=>{}, 500)'], { stdio: 'ignore' })
   }
   return ''
+}
+
+function tokenOf(url) {
+  const match = String(url || '').match(/token=([A-Za-z0-9_-]+)/)
+  return match ? match[1] : ''
 }
 
 async function waitForHttp(url, timeoutMs = 30_000) {
@@ -369,12 +383,15 @@ async function waitForHttp(url, timeoutMs = 30_000) {
 function startTestInstance() {
   const dsh = resolveDsh()
   const logFile = path.join(logDir, 'test-server.log')
+  const args = [...dsh.baseArgs, '--profile', PROFILE]
+  if (bindHost) args.push('--host', bindHost, '--public-url', `http://${bindHost}:${PORT}`, '--trusted-host', `${bindHost}:${PORT}`)
+  args.push('--port', String(PORT), '--no-open')
   fs.mkdirSync(logDir, { recursive: true })
   fs.writeFileSync(logFile, '', 'utf8')
-  log(`启动 test Profile：${dsh.command} ${[...dsh.baseArgs, '--profile', PROFILE, '--port', String(PORT), '--no-open'].join(' ')}`)
+  log(`启动 test Profile：${dsh.command} ${args.join(' ')}`)
   if (dryRun) return { logFile, url: '' }
   const fd = fs.openSync(logFile, 'a')
-  const child = spawn(dsh.command, [...dsh.baseArgs, '--profile', PROFILE, '--port', String(PORT), '--no-open'], {
+  const child = spawn(dsh.command, args, {
     cwd: repoRoot,
     env: { ...buildEnv(), ...dsh.env },
     detached: true,
@@ -382,8 +399,10 @@ function startTestInstance() {
   })
   child.unref()
   fs.closeSync(fd)
-  const url = waitForUrl(logFile)
-  if (!url) fail(`test Profile 启动后 90 秒内没有打印访问地址；查看 ${logFile}`)
+  const printed = waitForUrl(logFile)
+  if (!printed) fail(`test Profile 启动后 90 秒内没有打印访问地址；查看 ${logFile}`)
+  const token = tokenOf(printed)
+  const url = bindHost && token ? `http://${bindHost}:${PORT}/?token=${token}` : printed
   return { logFile, url }
 }
 
@@ -457,6 +476,7 @@ async function main() {
       installedHostHash: installedHash,
       profile: PROFILE,
       port: PORT,
+      host: bindHost || '127.0.0.1',
       url,
       logFile,
       syncedAt: new Date().toISOString(),

@@ -57,6 +57,7 @@ def prepare_run(config: RunConfig, *, core_dir: Path) -> RunSpec | None:
     rerun = _resolve_rerun(config) if config.rerun_failed else ((), ())
     if rerun is None:
         return None
+    from dev_workbench.environments import environment_fingerprint
     spec = RunSpec(
         run_id=run_id, project=context.project_id, suite=config.suite, env=config.env,
         level=config.level, report=config.report, project_dir=context.project_dir,
@@ -65,6 +66,8 @@ def prepare_run(config: RunConfig, *, core_dir: Path) -> RunSpec | None:
         selected_case_ids=config.case_ids, failed_case_ids=rerun[0], failed_nodeids=rerun[1],
         selected_nodeids=config.nodeids,
         manifest_path=context.manifest_path, plan_id=config.plan_id,
+        env_revision=environment_fingerprint(context),
+        environment_override=config.environment_override,
     )
     if not (spec.test_entry.is_dir() or spec.test_entry.is_file()):
         raise ValueError(f"execution.test_entry 不存在: {spec.test_entry}")
@@ -77,7 +80,7 @@ def build_pytest_argv(spec: RunSpec) -> list[str]:
     for path in automation_case_paths(spec.project_dir):
         if path.is_file() and (spec.test_entry.is_file() or not path.is_relative_to(spec.test_entry.resolve())):
             targets.append(str(path))
-    argv = ["-c", str(spec.core_dir / "pytest.ini"), *targets, "--rootdir", str(spec.project_dir), "--confcutdir", str(spec.project_dir), "-p", "no:cacheprovider", "-p", "core.conftest", "-p", "dev_workbench.pytest_adapter", "--import-mode=importlib", "--no-header",
+    argv = ["-c", str(spec.core_dir / "pytest.ini"), *targets, "--rootdir", str(spec.project_dir), "--confcutdir", str(spec.project_dir), "-p", "no:cacheprovider", "-p", "core.conftest", "-p", "dev_workbench.pytest_adapter", "-p", "testrunner.fixtures", "--import-mode=importlib", "--no-header",
             "-o", "log_cli=true", "-o", "log_cli_level=INFO",
             "-o", "log_cli_format=%(asctime)s [%(levelname)s] %(message)s",
             "-o", "log_cli_date_format=%H:%M:%S"]
@@ -112,6 +115,9 @@ def build_environment(spec: RunSpec, environ: dict[str, str] | None = None) -> d
     })
     if spec.manifest_path:
         env["TEST_PROJECT_MANIFEST"] = str(spec.manifest_path)
+    if spec.environment_override:
+        # pytest 内部门禁降级为告警；运行仍标记 environment_passed=false。
+        env["TEST_ENV_OVERRIDE"] = "1"
     python_path = [str(spec.core_dir.parent), str(spec.core_dir)]
     if env.get("PYTHONPATH"):
         python_path.append(env["PYTHONPATH"])

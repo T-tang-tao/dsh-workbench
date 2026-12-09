@@ -50,6 +50,74 @@ describe('evaluate', () => {
     expect(result.gate).toBe('FAIL')
   })
 
+  it('requires verified structured evidence only for the assigned deep development step', () => {
+    const devTicket = ticket({ stage: 'development', plan: [
+      { id: 'deep', title: '深度审视', stage: 'development', agentId: 'agent-dev', instruction: 'review', role: 'execute', engineeringMode: 'deep' },
+    ] })
+    const deepAssignment: AssignmentRecord = { ...assignment, stage: 'development', role: 'execute', stepId: 'deep' }
+    const baseReport = report({ deliverables: ['README.md'] })
+    const check = (over: Partial<EvalInput>) => evaluate(input({ ticket: devTicket, assignment: deepAssignment, report: baseReport, ...over }))
+      .checks.find(item => item.name === 'deep-engineering-evidence')
+    expect(check({})?.ok).toBe(false)
+    expect(check({ assignment: { ...deepAssignment, stepId: 'ordinary' } })).toBeUndefined()
+    expect(check({ assignment: { ...deepAssignment, role: 'review' } })).toBeUndefined()
+    const withEvidence = { ...baseReport, engineeringReport: {
+      scope: '开发阶段', findings: [], tradeoffs: '保留签名', remainingRisks: '真实环境留待验收',
+      evidenceLocators: ['README.md'], performance: { status: 'not-measured' as const, reason: '无基线' },
+    } }
+    expect(check({ report: withEvidence })?.ok).toBe(false)
+    expect(check({ report: withEvidence, engineeringEvidence: { files: ['README.md'] } })?.ok).toBe(true)
+
+    const sameRun = 'run:run-1'
+    const measured = {
+      ...withEvidence,
+      evidence: [...withEvidence.evidence, { acId: 'AC-1', kind: 'test', locator: sameRun, note: 'a' }],
+      engineeringReport: { ...withEvidence.engineeringReport,
+        evidenceLocators: [sameRun],
+        performance: { status: 'measured' as const, unit: 'ms', environment: 'isolated', baseline: 2, candidate: 1, baselineRun: sameRun, candidateRun: sameRun },
+      },
+    }
+    const source = { root: '/p', commit: 'a'.repeat(40) }
+    const measuredRun = { taskId: 'run-1', projectId: 'p', sourceRevision: source, archiveComplete: true, effectivePass: true }
+    expect(check({ report: measured, formalSource: source, runs: [measuredRun] })?.ok).toBe(false)
+    const environment = { id: 'test', revision: 'e'.repeat(64) }
+    const prior = { ...measuredRun, taskId: 'prior', sourceRevision: { ...source, commit: 'b'.repeat(40) }, environment }
+    const latest = { ...measuredRun, environment }
+    const comparison = {
+      ...measured,
+      evidence: [...measured.evidence, { acId: 'AC-1', kind: 'test', locator: 'run:prior', note: '基线' }],
+      engineeringReport: {
+        ...measured.engineeringReport,
+        evidenceLocators: [sameRun, 'run:prior'],
+        performance: { ...measured.engineeringReport.performance, baselineRun: 'run:prior' },
+      },
+    }
+    expect(check({ report: comparison, formalSource: source, runs: [prior, latest] })?.ok).toBe(true)
+    expect(check({ report: comparison, formalSource: source, runs: [{ ...prior, environment: { ...environment, revision: 'f'.repeat(64) } }, latest] })?.ok).toBe(false)
+    expect(check({ report: comparison, formalSource: source, runs: [{ ...prior, sourceRevision: source }, latest] })?.ok).toBe(false)
+  })
+
+  it('recognizes test evidence outside testing without relying on note keywords', () => {
+    const r = report({ evidence: [...report().evidence, { acId: 'AC-1', kind: 'test', locator: 'missing.xml', note: 'ok' }] })
+    expect(evaluate(input({ report: r })).checks.find(c => c.name === 'formal-test')?.ok).toBe(false)
+  })
+
+  it('does not let a passing run or dev artifacts mask a second invalid formal reference', () => {
+    const r = report({ evidence: [
+      ...report().evidence,
+      { acId: 'AC-1', kind: 'test', locator: 'run:good', note: 'ok' },
+      { acId: 'AC-2', kind: 'test', locator: 'run:missing', note: 'ok' },
+      { acId: 'AC-2', kind: 'file', locator: 'run:', note: 'ok' },
+    ] })
+    const result = evaluate(input({
+      report: r,
+      runs: [{ taskId: 'good', archiveComplete: true, effectivePass: true }],
+      devTestEvidence: { tests: 1, failures: 0, errors: 0, exitCode: 0, artifacts: ['junit.xml', 'run.txt'] },
+    }))
+    expect(result.gate).toBe('INCOMPLETE')
+    expect(result.checks.find(c => c.name === 'formal-test')?.detail).toContain('run:missing')
+  })
+
   it('does not accept a test claim without a formal passing run', () => {
     const testTicket = ticket({ stage: 'testing', acceptance: [{ acId: 'AC-1', text: 'a', status: 'pending' }] })
     const testReport = report({
@@ -59,7 +127,21 @@ describe('evaluate', () => {
     const missing = evaluate(input({ ticket: testTicket, report: testReport, runs: [] }))
     expect(missing.gate).toBe('INCOMPLETE')
     expect(missing.checks.find(c => c.name === 'formal-test')?.ok).toBe(false)
-    const passed = evaluate(input({ ticket: testTicket, report: testReport, runs: [{ taskId: 'run-1', archiveComplete: true, effectivePass: true }] }))
+    const formalSource = { root: '/p', commit: 'a'.repeat(40) }
+    const verified = { taskId: 'run-1', projectId: 'p', sourceRevision: formalSource, archiveComplete: true, effectivePass: true }
+    const evaluateRun = (run: EvalInput['runs'][number]) =>
+      evaluate(input({ ticket: testTicket, report: testReport, formalSource, runs: [run] }))
+    const passed = evaluateRun(verified)
+    expect(evaluateRun({ ...verified, projectId: 'other' }).gate).toBe('INCOMPLETE')
+    expect(evaluateRun({ ...verified, sourceRevision: { ...formalSource, commit: 'b'.repeat(40) } }).gate).toBe('INCOMPLETE')
+    expect(evaluateRun({ ...verified, sourceRevision: { ...formalSource, root: '/other' } }).gate).toBe('INCOMPLETE')
+    expect(evaluateRun({ taskId: 'run-1', projectId: 'p', archiveComplete: true, effectivePass: true }).gate).toBe('INCOMPLETE')
+    expect(evaluateRun(verified).formalQuality.status).toBe('passed')
+    expect(evaluateRun({ ...verified, environmentOverride: true }).formalQuality.status).toBe('blocked')
+    expect(evaluateRun({ ...verified, status: 'failed' }).formalQuality.status).toBe('failed')
+    expect(evaluateRun({ ...verified, status: 'running' }).formalQuality.status).toBe('not-run')
+    expect(evaluateRun({ ...verified, sourceRevision: { ...formalSource, commit: 'b'.repeat(40) } }).formalQuality.status).toBe('stale')
+    expect(evaluateRun({ ...verified, projectId: 'other' }).formalQuality.status).toBe('missing')
     expect(passed.gate).toBe('PASS')
     expect(passed.checks.find(c => c.name === 'formal-test')?.detail).toContain('来源：正式运行')
   })
@@ -86,6 +168,7 @@ describe('测试证据双轨：开发侧等效证据（F18）', () => {
     expect(check?.ok).toBe(true)
     expect(check?.detail).toContain('来源：开发侧')
     expect(check?.detail).toContain('163')
+    expect(result.formalQuality).toMatchObject({ status: 'missing', source: 'development-side' })
     expect(result.gate).toBe('PASS')
   })
 

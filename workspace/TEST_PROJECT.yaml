@@ -13,9 +13,8 @@ execution:
   test_entry: testcases
   suites:
     api: testcases
-    workflow: testcases/workflows
-    ui: testcases/ui
-    perf: testcases/perf
+    workflow: testcases
+    perf: testcases
   default_suite: api
   default_env: selftest
   default_level: all
@@ -28,6 +27,13 @@ output:
     sort_by: run_id
 data:
   directory: test_data
+collaboration:
+  mode: git
+  baseline_branch: master
+  integration_branch: dev
+  work_branch_pattern: work/{requirement_id}-{slug}
+  doc_gate: block
+  publish: pr
 assets:
   requirements: docs/功能模块/requirements.yaml
   defects: docs/功能模块/defects.yaml

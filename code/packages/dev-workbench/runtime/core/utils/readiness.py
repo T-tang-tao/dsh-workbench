@@ -79,7 +79,7 @@ def check_environment(env: Any, *, probe: bool = False, env_name: str = "test",
             checks.append(row)
         if db:
             try:
-                from utils.db_client import DBClient
+                from testrunner.api.db_client import DBClient
                 with DBClient.from_env(env) as client:
                     client.query("SELECT 1")
                 add("db.connect", "service", True, "只读数据库探活通过")
@@ -88,7 +88,7 @@ def check_environment(env: Any, *, probe: bool = False, env_name: str = "test",
                 add("db.connect", "service", False, str(detail)[:500])
         if ssh and env_name.lower() != "prod":
             try:
-                from utils.ssh_client import SSHClient
+                from testrunner.api.ssh_client import SSHClient
                 with SSHClient.from_env(env) as client:
                     rc, _, _ = client.run("echo ok")
                 add("ssh.connect", "service", rc == 0, f"rc={rc}")

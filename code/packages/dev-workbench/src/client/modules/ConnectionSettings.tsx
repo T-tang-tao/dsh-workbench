@@ -1,10 +1,12 @@
 import React, { useEffect, useId, useState, useSyncExternalStore } from 'react'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { Settings2 } from 'lucide-react'
+import type { RuntimeStatus } from '../../shared/api.js'
 import { errorText } from '../api.js'
 import { useDialogFocus } from '../ui.js'
+import { RuntimeSetup } from './RuntimeSetup.js'
 
-/** 宿主级插件配置：资产工作区与 Python 解释器。 */
+/** 宿主级插件配置：资产工作区与可选的 Python 高级覆盖。 */
 export interface WorkbenchConfig { workspaceRoot: string; pythonExecutable: string }
 
 /** 路径回显与写入前归一化：去首尾空白，把重复分隔符收敛成单个；UNC 前缀原样保留。
@@ -56,7 +58,7 @@ export async function commitConnection(args: {
 }
 
 /** 连接设置表单。 */
-export function ConnectionSettings({ form, resolvedRoot, onSaved, probe, confirmMode = false }: {
+export function ConnectionSettings({ form, resolvedRoot, onSaved, probe, confirmMode = false, runtime, onRetryRuntime }: {
   form: ConfigForm<WorkbenchConfig>
   /** 宿主解析后的工作区绝对路径。 */
   resolvedRoot?: string
@@ -66,12 +68,15 @@ export function ConnectionSettings({ form, resolvedRoot, onSaved, probe, confirm
   probe?: (command: string) => Promise<string>
   /** 首次弹窗语义为「接受默认值」：字段有效即可保存，不要求相对快照有改动。 */
   confirmMode?: boolean
+  /** 托管 Runtime 状态；Python 解释器已不是正常配置项。 */
+  runtime?: RuntimeStatus
+  onRetryRuntime?: () => void
 }) {
   // 服务端渲染也使用同一份配置快照。
   const state = useSyncExternalStore(listener => form.subscribe(listener), () => form.getSnapshot(), () => form.getSnapshot())
   const fieldId = useId()
   const [workspaceRoot, setRoot] = useState(() => normalizeWorkspaceRoot(state.value?.workspaceRoot ?? ''))
-  const [pythonExecutable, setPython] = useState(state.value?.pythonExecutable ?? 'python')
+  const [pythonExecutable, setPython] = useState(state.value?.pythonExecutable ?? '')
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error' | 'warning'; message: string }>()
   const [saving, setSaving] = useState(false)
   useEffect(() => {
@@ -81,7 +86,7 @@ export function ConnectionSettings({ form, resolvedRoot, onSaved, probe, confirm
   const savedRoot = normalizeWorkspaceRoot(state.value?.workspaceRoot ?? '')
   const dirty = !!state.value && (currentRoot !== savedRoot || pythonExecutable.trim() !== state.value.pythonExecutable)
   const editable = state.status === 'ready' && state.writable && !saving
-  const canSave = editable && (dirty || confirmMode) && !!currentRoot && !!pythonExecutable.trim()
+  const canSave = editable && (dirty || confirmMode) && !!currentRoot
   function reset(): void {
     if (!state.value) return
     setRoot(normalizeWorkspaceRoot(state.value.workspaceRoot)); setPython(state.value.pythonExecutable); setFeedback(undefined)
@@ -105,14 +110,19 @@ export function ConnectionSettings({ form, resolvedRoot, onSaved, probe, confirm
         <details className="twb-identity"><summary>当前目录</summary><code>{resolvedRoot || '暂未读取'}</code></details>
       </div>
       <div className="twb-settings-field">
-        <label htmlFor={`${fieldId}-python`}>Python 解释器</label>
-        <input id={`${fieldId}-python`} value={pythonExecutable} disabled={!editable} onChange={event => { setPython(event.target.value); setFeedback(undefined) }} placeholder="python 或解释器完整路径" aria-describedby={`${fieldId}-python-help`} autoComplete="off" spellCheck={false} required />
-        <p id={`${fieldId}-python-help`}>建议使用项目虚拟环境中的解释器。</p>
+        <label>Python Runtime</label>
+        <RuntimeSetup status={runtime} onRetry={onRetryRuntime} compact />
+        <details className="twb-identity" open={!!pythonExecutable.trim()}>
+          <summary>高级：使用自定义 Python 解释器</summary>
+          <label htmlFor={`${fieldId}-python`}>解释器覆盖（留空使用托管 Runtime）</label>
+          <input id={`${fieldId}-python`} value={pythonExecutable} disabled={!editable} onChange={event => { setPython(event.target.value); setFeedback(undefined) }} placeholder="留空即可；特殊环境再填 python 或完整路径" aria-describedby={`${fieldId}-python-help`} autoComplete="off" spellCheck={false} />
+          <p id={`${fieldId}-python-help`}>仅用于诊断或已有专用环境。填写后会跳过 Workbench 托管 Runtime，并保存前校验可执行性。</p>
+        </details>
       </div>
     </div>
     <footer className="twb-settings-footer">
       <span className={`twb-save-state ${dirty ? 'twb-dirty' : ''}`} role="status">{state.status === 'loading' ? '正在读取设置…' : state.status === 'unavailable' ? '连接设置暂不可用' : saving ? '正在保存…' : dirty ? '有未保存的修改' : !state.writable ? '当前设置不可修改' : '设置已同步'}</span>
-      <div><button type="button" disabled={!editable || !dirty} title={!editable ? '当前设置不可修改或正在保存。' : !dirty ? '没有需要还原的修改。' : undefined} onClick={reset}>还原修改</button><button type="submit" className="twb-primary" disabled={!canSave} title={!editable ? (state.writable ? '正在读取或保存设置，稍后再试。' : '当前设置不可修改。') : !dirty && !confirmMode ? '没有需要保存的修改。' : !currentRoot ? '先填写项目数据目录。' : !pythonExecutable.trim() ? '先填写 Python 解释器。' : undefined}>{saving ? '保存中…' : '保存设置'}</button></div>
+      <div><button type="button" disabled={!editable || !dirty} title={!editable ? '当前设置不可修改或正在保存。' : !dirty ? '没有需要还原的修改。' : undefined} onClick={reset}>还原修改</button><button type="submit" className="twb-primary" disabled={!canSave} title={!editable ? (state.writable ? '正在读取或保存设置，稍后再试。' : '当前设置不可修改。') : !dirty && !confirmMode ? '没有需要保存的修改。' : !currentRoot ? '先填写项目数据目录。' : undefined}>{saving ? '保存中…' : '保存设置'}</button></div>
     </footer>
     {feedback && <p className={`twb-settings-feedback twb-${feedback.kind}`} role={feedback.kind === 'error' ? 'alert' : 'status'}>{feedback.message}</p>}
   </form>
@@ -130,19 +140,21 @@ export function markFirstRunSetupSeen(): void {
 }
 
 /** 首次打开时的工作区配置弹窗：复用项目配置页的同一份表单与保存校验。 */
-export function FirstRunSetup({ form, resolvedRoot, probe, onDone }: {
+export function FirstRunSetup({ form, resolvedRoot, probe, onDone, runtime, onRetryRuntime }: {
   form: ConfigForm<WorkbenchConfig>
   resolvedRoot?: string
   probe?: (command: string) => Promise<string>
   /** `saved` 为 true 表示设置已落盘，父组件可据此补建缺失的工作区清单；“稍后配置”传 false。 */
   onDone: (saved: boolean) => void
+  runtime?: RuntimeStatus
+  onRetryRuntime?: () => void
 }) {
   const element = useDialogFocus<HTMLDivElement>()
   return <div className="twb-project-backdrop">
-    <div ref={element} tabIndex={-1} className="twb-project-dialog twb-first-run-dialog" role="dialog" aria-modal="true" aria-label="首次设置项目数据与 Python 解释器">
-      <div className="twb-project-heading"><div><h2><Settings2 size={18} />首次使用：设置项目数据与 Python 解释器</h2><p>请输入项目数据目录并确认 Python 解释器。默认值取自当前用户目录下的 <code>.dsh/dsh-workbench/project</code>，保存后工作台即可读取项目资料。</p></div></div>
-      <ConnectionSettings form={form} resolvedRoot={resolvedRoot} probe={probe} confirmMode onSaved={() => { markFirstRunSetupSeen(); onDone(true) }} />
-      <footer className="twb-agent-dialog-actions"><span className="twb-muted">之后可在页头「项目配置」里随时修改。</span><button type="button" onClick={() => { markFirstRunSetupSeen(); onDone(false) }}>稍后配置</button></footer>
+    <div ref={element} tabIndex={-1} className="twb-project-dialog twb-first-run-dialog" role="dialog" aria-modal="true" aria-label="首次设置项目数据">
+      <div className="twb-project-heading"><div><h2><Settings2 size={18} />首次使用：设置项目数据</h2><p>选择项目数据目录即可开始。Python Runtime 由 Workbench 自动准备，无需预先安装或填写解释器。默认值取自当前用户目录下的 <code>.dsh/dsh-workbench/project</code>。</p></div></div>
+      <ConnectionSettings form={form} resolvedRoot={resolvedRoot} probe={probe} confirmMode runtime={runtime} onRetryRuntime={onRetryRuntime} onSaved={() => { markFirstRunSetupSeen(); onDone(true) }} />
+      <footer className="twb-agent-dialog-actions"><span className="twb-muted">之后可在页头「项目配置」里随时修改；Python 解释器仅作为高级覆盖。</span><button type="button" onClick={() => { markFirstRunSetupSeen(); onDone(false) }}>稍后配置</button></footer>
     </div>
   </div>
 }

@@ -17,6 +17,8 @@ export function taskLabels(context: AgentContext): { title: string; subtitle: st
       chip: context.feedbackId ? '问题转需求' : continuing ? '继续推进需求' : '主控分析',
     }
   }
+  if (context.documentIntake) return { title: '导入需求文档', subtitle: '先把外部需求文档转换成工作台格式：需求候选、影响模块与基线文档缺口；确认后才保存 Draft。', chip: '需求文档导入' }
+  if (context.productCuration) return { title: 'Agent 梳理产品', subtitle: '按模块读取基线文档、代码、README 与需求，先给差异与草稿；确认后才写产品文档。', chip: '产品梳理' }
   if (context.devTasks) return { title: '拆解开发任务', subtitle: '基于已采纳方案、版本测试计划与影响分析拆解开发任务；不新增需求与方案。', chip: '拆解开发任务' }
   // 版本测试计划的「交给 Agent 更新脚本」走的是测试任务，但入参没有 preset；不单列会落到最后的测试默认文案，标题与意图不符。
   if (context.planId) return { title: '更新测试脚本', subtitle: '基于已审阅的版本测试计划与提交差异更新自动化脚本；正式执行仍由工程师手动启动。', chip: '更新测试脚本' }
@@ -41,7 +43,7 @@ export function taskLabels(context: AgentContext): { title: string; subtitle: st
 
 /** 只有测试/执行类交接才显示环境；需求、开发、方案、产品文档与模块维护都不带执行环境。 */
 export function showsEnvironment(context: AgentContext): boolean {
-  if (context.devTasks || context.proposal || context.productDoc || context.moduleAction) return false
+  if (context.devTasks || context.proposal || context.productDoc || context.productCuration || context.documentIntake || context.moduleAction) return false
   return !context.preset || context.preset === 'dev-workbench'
 }
 

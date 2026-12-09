@@ -145,7 +145,7 @@ export function createAgentCenterService(
     async openOrchestrator(projectId: string, request?: string): Promise<void> {
       const text = (request ?? '').trim()
       if (text) {
-        await sendToOrchestrator(store, services, projectId, text, { openBoard: true, openConversation: true })
+        await sendToOrchestrator(store, services, projectId, text, { openBoard: true })
         return
       }
       await enterProject(store, services, projectId, { openBoard: true })

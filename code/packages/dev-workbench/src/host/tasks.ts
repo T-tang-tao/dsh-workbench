@@ -9,6 +9,7 @@ import { runCommand } from './command.ts'
 import type { RuntimeConfig } from './command.ts'
 import { callerSessionId } from './call-session.ts'
 import { workspaceIdentity } from './project-operations.ts'
+import { sourceRevision, type RunSourceLocation } from '../shared/source-revision.ts'
 
 export interface StoredTask extends TaskView { config: RuntimeConfig; logPath: string; cancelRequested: boolean }
 export interface TaskStore { entries(): StoredTask[]; get(id:string): StoredTask|undefined; put(task:StoredTask):Promise<void> }
@@ -27,6 +28,7 @@ interface ActiveTask {
   rejectPrepared:(error:unknown)=>void
   cancelRequested:boolean
   timeoutMs?:number
+  sourceLocation?:RunSourceLocation
   timedOut?:boolean
 }
 const activeStates=new Set(['starting','running','cancelling','cleanup-failed'])
@@ -68,7 +70,7 @@ export class TaskManager {
   isBusy(workspaceRoot:string,projectId:string):boolean {
     return !!this.active&&workspaceIdentity(this.active.workspaceRoot)===workspaceIdentity(workspaceRoot)&&this.active.projectId===projectId
   }
-  async start(request:RunRequest,configOverride?:RuntimeConfig,workRunId?:string,timeoutMs?:number):Promise<TaskView> {
+  async start(request:RunRequest,configOverride?:RuntimeConfig,workRunId?:string,timeoutMs?:number,sourceLocation?:RunSourceLocation):Promise<TaskView> {
     // 会话归属在入口同步读取：调用方会话只在这一层可见，落盘后才能判断该记录是否还该展示。
     const sessionId=callerSessionId()
     await this.ready
@@ -92,11 +94,11 @@ export class TaskManager {
     let resolvePrepared!:()=>void;let rejectPrepared!:(error:unknown)=>void
     const prepared=new Promise<void>((resolve,reject)=>{resolvePrepared=resolve;rejectPrepared=reject})
     void started.catch(()=>{})
-    const slot:ActiveTask={taskId,workspaceRoot:config.workspaceRoot,projectId:request.projectId,completion:Promise.resolve(),started,resolveStarted,rejectStarted,prepared,resolvePrepared,rejectPrepared,cancelRequested:false,...(timeoutMs?{timeoutMs}:{})}
+    const slot:ActiveTask={taskId,workspaceRoot:config.workspaceRoot,projectId:request.projectId,completion:Promise.resolve(),started,resolveStarted,rejectStarted,prepared,resolvePrepared,rejectPrepared,cancelRequested:false,...(timeoutMs?{timeoutMs}:{}),...(sourceLocation?{sourceLocation}:{})}
     this.active=slot
     const command=runCommand(config,request,runId)
     const logPath=join(config.workspaceRoot,'.dev-workbench','logs',`${taskId}.log`)
-    const task:StoredTask={taskId,runId,projectId:request.projectId,env:request.env,suite:request.suite,status:'starting',createdAt:new Date().toISOString(),finishedAt:'',outputDir:request.output??'',workspaceRoot:config.workspaceRoot,archiveComplete:false,effectivePass:false,message:'Starting',exitCode:null,command,config,logPath,cancelRequested:false,...(sessionId?{sessionId}:{}),...(workRunId?{workRunId}:{}),...(timeoutMs?{timeoutMs}:{})}
+    const task:StoredTask={taskId,runId,projectId:request.projectId,env:request.env,suite:request.suite,status:'starting',createdAt:new Date().toISOString(),finishedAt:'',outputDir:request.output??'',workspaceRoot:config.workspaceRoot,archiveComplete:false,effectivePass:false,message:'Starting',exitCode:null,command,config,logPath,cancelRequested:false,...(sessionId?{sessionId}:{}),...(workRunId?{workRunId}:{}),...(timeoutMs?{timeoutMs}:{}),...(request.environmentOverride?{environmentOverride:request.environmentOverride}:{})}
     slot.completion=this.launch(task,request,slot)
     // Completion errors are recorded; this observer prevents an abandoned rejection.
     void slot.completion.catch(()=>{})
@@ -138,6 +140,7 @@ export class TaskManager {
       log=createWriteStream(initial.logPath,{flags:'a'})
       const logFinished=finished(log)
       void logFinished.catch(()=>{})
+      const sourceBefore=await sourceRevision(slot.sourceLocation)
       if(this.closing||slot.cancelRequested||this.record(initial.taskId).cancelRequested) {
         log.end();await logFinished
         const current=this.record(initial.taskId)
@@ -181,14 +184,21 @@ export class TaskManager {
       if(!cleanupComplete)throw new Error('Managed process range cleanup is incomplete')
       await Promise.all(drains)
       log.end();await logFinished
-      const current=this.record(initial.taskId)
-      let result:{runId?:string;outputDir?:string;archiveComplete?:boolean;effectivePass?:boolean;state?:string;errors?:string[]}
+      let result:{runId?:string;projectId?:string;env?:string;envRevision?:string;outputDir?:string;archiveComplete?:boolean;effectivePass?:boolean;state?:string;errors?:string[]}
       try { if(overflow)throw new Error('Runtime JSON exceeded the 4 MiB protocol limit');result=JSON.parse(stdout.trim()) } catch(error) { throw new Error(`Invalid runtime result: ${messageOf(error)}`) }
       const errors=Array.isArray(result.errors)?result.errors:[]
+      const observedRun=result.runId===initial.runId && result.projectId===initial.projectId
+        && result.env===initial.env && result.archiveComplete===true
+      const environmentRevision=observedRun && typeof result.envRevision==='string' && /^[a-f0-9]{64}$/.test(result.envRevision)
+        ? result.envRevision : undefined
+      const sourceAfter=observedRun && sourceBefore ? await sourceRevision(slot.sourceLocation) : undefined
+      const checkedSource=sourceBefore && sourceAfter && sourceBefore.root===sourceAfter.root && sourceBefore.commit===sourceAfter.commit
+        ? sourceAfter : undefined
+      const current=this.record(initial.taskId)
       const cancelled=current.cancelRequested
       const archiveComplete=result.archiveComplete===true
       const effectivePass=!cancelled && outcome.exitCode===0 && archiveComplete && result.effectivePass===true
-      await this.store.put({...current,status:cancelled?'cancelled':outcome.exitCode===0?'completed':'failed',finishedAt:new Date().toISOString(),outputDir:typeof result.outputDir==='string'?result.outputDir:current.outputDir,archiveComplete,effectivePass,exitCode:outcome.exitCode,message:cancelled?'Cancelled':errors.join('\n')||result.state||'Completed'})
+      await this.store.put({...current,status:cancelled?'cancelled':outcome.exitCode===0?'completed':'failed',finishedAt:new Date().toISOString(),outputDir:typeof result.outputDir==='string'?result.outputDir:current.outputDir,archiveComplete,effectivePass,...(checkedSource && !cancelled ? {sourceRevision:checkedSource} : {}),...(environmentRevision && !cancelled ? {environmentRevision} : {}),exitCode:outcome.exitCode,message:cancelled?'Cancelled':errors.join('\n')||result.state||'Completed'})
     } catch(error) {
       if(handle && !cleanupComplete) {
         try { handle.terminate();cleanupComplete=await handle.waitForExit();await handle.done.catch(()=>{}) } catch(cleanupError) { error=new Error(`${messageOf(error)}; cleanup: ${messageOf(cleanupError)}`) }

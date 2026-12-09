@@ -44,9 +44,15 @@ export interface PrCheck {
 export interface PullRequestState {
   number: number
   url: string
-  state: 'OPEN' | 'CLOSED' | 'MERGED'
+  state: 'OPEN' | 'CLOSED' | 'MERGED' | 'UNKNOWN'
   /** gh 的 mergeable 取值：MERGEABLE / CONFLICTING / UNKNOWN */
   mergeable?: string
+  headRefName?: string
+  headRefOid?: string
+  baseRefName?: string
+  baseRefOid?: string
+  isCrossRepository?: boolean
+  isDraft?: boolean
   reviewDecision?: string
   checks: PrCheck[]
 }
@@ -60,6 +66,8 @@ export interface GhRun {
 export type GhRunner = (cwd: string, args: string[]) => Promise<GhRun>
 
 const MAX_OUTPUT = 8 * 1024 * 1024
+const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+const PR_FIELDS = 'number,url,state,mergeable,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,baseRefOid,reviewDecision,statusCheckRollup'
 
 function defaultRunner(cwd: string, args: string[]): Promise<GhRun> {
   return new Promise(resolve => {
@@ -99,7 +107,10 @@ export function prBlockers(pr: PullRequestState): string[] {
   const blockers: string[] = []
   if (pr.state === 'MERGED') return ['PR 已经合并，无需重复合入']
   if (pr.state !== 'OPEN') blockers.push(`PR 状态是 ${pr.state}，只有 OPEN 的 PR 可以合并`)
+  if (pr.isDraft) blockers.push('草稿 PR 不能合并')
+  if (pr.reviewDecision === 'CHANGES_REQUESTED') blockers.push('远端审核要求返工')
   if (pr.mergeable === 'CONFLICTING') blockers.push('PR 与基线存在冲突，需要在任务分支解决后再推送')
+  else if (pr.mergeable !== 'MERGEABLE') blockers.push('GitHub 尚未确认 PR 可合并')
   const failing = pr.checks.filter(item => item.state === 'fail').map(item => item.name)
   if (failing.length > 0) blockers.push(`检查未通过：${failing.join('、')}`)
   const pending = pr.checks.filter(item => item.state === 'pending').map(item => item.name)
@@ -107,10 +118,26 @@ export function prBlockers(pr: PullRequestState): string[] {
   return blockers
 }
 
+export function sameIntegrationTarget(pr: PullRequestState, remote: GitHubRemote, expected: { number?: number; branch: string; head: string; base: string; baseCommit?: string }): boolean {
+  if (pr.isCrossRepository !== false || pr.isDraft !== false || !Number.isSafeInteger(pr.number) || pr.number < 1
+    || (expected.number !== undefined && expected.number !== pr.number)
+    || !FULL_SHA.test(expected.head) || pr.headRefOid !== expected.head || pr.headRefName !== expected.branch
+    || pr.baseRefName !== expected.base || !expected.baseCommit || !FULL_SHA.test(expected.baseCommit)
+    || pr.baseRefOid !== expected.baseCommit) return false
+  try {
+    const url = new URL(pr.url)
+    return url.origin === 'https://github.com' && !url.username && !url.password && !url.search && !url.hash
+      && url.pathname.toLowerCase() === `/${remote.owner}/${remote.repo}/pull/${pr.number}`.toLowerCase()
+  } catch {
+    return false
+  }
+}
+
 export interface PrBodyInput {
   ticket: TicketRecord
   review?: ReviewRecord
   evalRecord?: EvalRecord
+  formalEvidence?: EvalRecord['formalQuality']
   head: string
   base: string
   files: string[]
@@ -121,7 +148,9 @@ export interface PrBodyInput {
  * 变更范围与回退方式缺一不可，人工只需判断「要不要合」。
  */
 export function buildPrBody(input: PrBodyInput): string {
-  const { ticket, review, evalRecord, head, base, files } = input
+  const { ticket, review, evalRecord, formalEvidence, head, base, files } = input
+  const formalForCurrent = !!head && FULL_SHA.test(head) && formalEvidence?.sourceCommit === head
+  const qualityLabel = { 'not-run': '未完成', blocked: '受阻', failed: '未通过', missing: '缺证', stale: '旧版本', passed: '当次通过' } as const
   const requirements = ticket.links.filter(link => link.kind === 'requirement')
   const lines: string[] = [
     `## 需求`,
@@ -138,7 +167,7 @@ export function buildPrBody(input: PrBodyInput): string {
     review
       ? [
         `- 结果：${review.result}（第 ${review.round} 轮）`,
-        `- 被审提交：${(review.commit ?? head).slice(0, 12)}`,
+        `- 被审提交：${review.commit?.slice(0, 12) || '审核记录未绑定提交'}`,
         `- 摘要：${review.summary || '（无摘要）'}`,
         ...review.findings
           .filter(item => ['BLOCKER', 'CRITICAL', 'MAJOR'].includes(item.severity))
@@ -150,13 +179,15 @@ export function buildPrBody(input: PrBodyInput): string {
     evalRecord
       ? [
         `- 验收门禁：${evalRecord.gate}`,
-        `- 被验收提交：${(evalRecord.commit ?? head).slice(0, 12)}`,
+        `- 被验收提交：${evalRecord.commit?.slice(0, 12) || 'Eval 记录未绑定提交'}`,
         `- 摘要：${evalRecord.summary || '（无摘要）'}`,
       ].join('\n')
       : '- 验收：暂无 Eval 记录',
-    ...ticket.links
-      .filter(link => link.kind === 'run')
-      .map(link => `- 运行 ${link.id} ${link.title}`),
+    formalForCurrent && formalEvidence
+      ? `- 正式 L3：${qualityLabel[formalEvidence.status]}（匹配本次提交的记录；不代表真实流程验收）`
+      : '- 正式 L3：没有匹配本次提交的记录。',
+    '- L4 真实流程：本自动正文不核定通过，须查看维护者的实机验收证据。',
+    ...ticket.links.filter(link => link.kind === 'run').map(link => `- 已关联运行（非通过声明）：${link.id}`),
     '',
     '## 变更范围',
     `- 基线：${base}`,
@@ -182,7 +213,7 @@ export interface GhPort {
   viewPr(cwd: string, number: number): Promise<PullRequestState>
   /** 按 head 分支找 PR；没有则返回 undefined。 */
   findPr(cwd: string, head: string): Promise<PullRequestState | undefined>
-  mergePr(cwd: string, number: number): Promise<string>
+  mergePr(cwd: string, number: number, remote: GitHubRemote, expectedHead: string): Promise<string>
 }
 
 export class GhClient implements GhPort {
@@ -214,31 +245,50 @@ export class GhClient implements GhPort {
   }
 
   async viewPr(cwd: string, number: number): Promise<PullRequestState> {
-    const raw = await this.must(cwd, ['pr', 'view', String(number), '--json', 'number,url,state,mergeable,reviewDecision,statusCheckRollup'])
+    const raw = await this.must(cwd, ['pr', 'view', String(number), '--json', PR_FIELDS])
     return parsePrView(raw)
   }
 
   async findPr(cwd: string, head: string): Promise<PullRequestState | undefined> {
-    const raw = await this.must(cwd, ['pr', 'list', '--head', head, '--state', 'all', '--json', 'number,url,state,mergeable,reviewDecision,statusCheckRollup'])
+    const raw = await this.must(cwd, ['pr', 'list', '--head', head, '--state', 'all', '--json', PR_FIELDS])
     const list = JSON.parse(raw || '[]') as unknown[]
     if (!Array.isArray(list) || list.length === 0) return undefined
     return parsePrView(JSON.stringify(list[0]))
   }
 
-  async mergePr(cwd: string, number: number): Promise<string> {
-    return this.must(cwd, ['pr', 'merge', String(number), '--merge'])
+  async mergePr(cwd: string, number: number, remote: GitHubRemote, expectedHead: string): Promise<string> {
+    if (!Number.isSafeInteger(number) || number < 1 || !FULL_SHA.test(expectedHead)) throw new Error('缺少已核对的 PR 编号或完整提交')
+    if (!/^[A-Za-z0-9_.-]+$/.test(remote.owner) || !/^[A-Za-z0-9_.-]+$/.test(remote.repo)
+      || [remote.owner, remote.repo].some(part => part === '.' || part === '..')) throw new Error('GitHub 仓库标识无效')
+    // Explicit REST merge cannot opt the PR into auto-merge or a merge queue.
+    const response = await this.must(cwd, [
+      'api', '--hostname', 'github.com', '--method', 'PUT',
+      `repos/${remote.owner}/${remote.repo}/pulls/${number}/merge`,
+      '-f', `sha=${expectedHead}`, '-f', 'merge_method=merge',
+    ])
+    const result = JSON.parse(response) as { merged?: unknown; sha?: unknown }
+    if (result.merged !== true || typeof result.sha !== 'string' || !FULL_SHA.test(result.sha)) {
+      throw new Error('GitHub 未确认 PR 已合并，且未返回可核对的合并提交')
+    }
+    return result.sha
   }
 }
 
 /** gh 的 JSON 输出解析；单独导出以便用固定样例测试，不依赖网络。 */
 export function parsePrView(raw: string): PullRequestState {
   const parsed = JSON.parse(raw) as Record<string, unknown>
-  const state = String(parsed.state ?? 'OPEN').toUpperCase()
+  const state = String(parsed.state ?? '').toUpperCase()
   return {
     number: Number(parsed.number ?? 0),
     url: String(parsed.url ?? ''),
-    state: state === 'MERGED' || state === 'CLOSED' ? state : 'OPEN',
-    mergeable: parsed.mergeable === undefined ? undefined : String(parsed.mergeable),
+    state: state === 'MERGED' || state === 'CLOSED' || state === 'OPEN' ? state : 'UNKNOWN',
+    mergeable: typeof parsed.mergeable === 'string' ? parsed.mergeable : undefined,
+    headRefName: typeof parsed.headRefName === 'string' ? parsed.headRefName : undefined,
+    headRefOid: typeof parsed.headRefOid === 'string' ? parsed.headRefOid : undefined,
+    baseRefName: typeof parsed.baseRefName === 'string' ? parsed.baseRefName : undefined,
+    baseRefOid: typeof parsed.baseRefOid === 'string' ? parsed.baseRefOid : undefined,
+    isCrossRepository: typeof parsed.isCrossRepository === 'boolean' ? parsed.isCrossRepository : undefined,
+    isDraft: typeof parsed.isDraft === 'boolean' ? parsed.isDraft : undefined,
     reviewDecision: parsed.reviewDecision === undefined || parsed.reviewDecision === null
       ? undefined
       : String(parsed.reviewDecision),

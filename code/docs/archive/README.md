@@ -29,10 +29,13 @@ status: archived
 | [plans/2026-10-23-development-workflow-proposal-review.md](plans/2026-10-23-development-workflow-proposal-review.md) | 方案审阅与开发流程约束提案；规则已写进 `workbench.md`「方案审阅与开发流程约束」 | 已落地，见 git log（74c9971 起） |
 | [plans/2026-10-31-workflow-stage-gate.md](plans/2026-10-31-workflow-stage-gate.md) | 主流程 M1–M3 的阶段门方案（含「假如不需要开发」）；M1–M21 已按序交付 | 已落地，见 git log（0b89354、6fcab50、91d7586） |
 | [plans/2026-11-03-superagent-ui.md](plans/2026-11-03-superagent-ui.md) | SuperAgent 面板与工作流 UI 实施计划；页面契约已写进 `modules/superagent.md` §11 | 已落地，见 git log（2927cfc） |
+| [plans/2026-11-07-workbench-worklog-design.md](plans/2026-11-07-workbench-worklog-design.md) | 以 SuperAgent Ticket 为工作载体的设计草案；正文自述未实现、未纳入现行基线，保留为设计参考 | 未实施（正文为设计参考） |
 | [plans/2026-11-08-datagov-write-protocol-refactor.md](plans/2026-11-08-datagov-write-protocol-refactor.md) | 写协议结构化重构方案（writes.py 拆成 lock/journal/ledger_io/entity_registry/patch_ops/write_protocol/write_tools/patch_api + 门面）；§5 Phase A–E 已按序落地，异常与偏差见正文 §9 | 已实施，待人工提交后补 commit |
 | [plans/2026-11-08-superagent-team-runtime-config.md](plans/2026-11-08-superagent-team-runtime-config.md) | 团队运行设置实施计划：审核节点永久保留，仅允许自动派发或人工启动；固定只读 Reviewer；模型覆盖、项目并发、写隔离等未接入项不伪装成可用配置。静态验证、最新包安装与设置 UI 在线验收通过；取消终态投影已在线复验，固定审核派发/排队由历史 Ticket 验证，最新事件与异常链路待新 Ticket 闭环 | 已实施，待人工提交后补 commit |
+| [plans/2026-11-10-requirement-versioning-design.md](plans/2026-11-10-requirement-versioning-design.md) | 需求版本管理与变更回退设计；正文自述架构已冻结但未实现，仅完成只读审计，保留为设计参考 | 未实施（正文为设计参考） |
 | [superagent-rd.md](superagent-rd.md) | 自主研发闭环（P0→P5）增补规格：审核 Agent、`reviews` 表、`decideNext`、Eval 审核门禁、项目策略均已实现；设计取舍并入 `modules/superagent.md` §16，兼容条款并入 §16.5 | 已落地，见 git log（2927cfc 起） |
 | [plans/2026-11-06-data-model-proposal.md](plans/2026-11-06-data-model-proposal.md) | 2026-11-06 数据模型/读写协议/SQLite 迁移设计草案；后续保留用于追溯，当前实际数据载体见 `data-model.md`，Work 契约见 `work-data-model.md` | 已归档，当前实现未按该草案整体落地 |
 | [plans/2026-11-direction-c/README.md](plans/2026-11-direction-c/README.md) | 方向 C Work / Project 双中心重构计划；31 项 DC-P1-001～DC-P6-006 已合入本地 dev，收尾验证与验收记录已归档；P6-007/P7 未启动。当前 Work 行为与数据契约见 [Work 规格](../modules/work.md) 和 [Work 数据模型](../work-data-model.md)，SuperAgent / Workbench 规则仍见各自现行规格 | 已落地，见 git log（2f74e63、be0233fa 及后续收尾提交） |
+| [design/environment-management.md](design/environment-management.md) | 环境管理扩展设计草案：环境级账号与自定义参数、HTTP/数据库/SSH 监控卡片、执行前健康门禁与人工放行；已按设计落地，行为并入 `modules/workbench.md` 环境章节与 `data-model.md` | 已实施，见 git log（本次环境管理扩展） |
 
 实施完成后，把对应条目的结论和吸收提交替换为实际结果；不预填未发生的提交号。

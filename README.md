@@ -1,240 +1,231 @@
-# dsh-workbench
+# DSH Workbench
 
-开发工作台：把需求、方案、测试执行与交付串成一条可追溯闭环的 DeepSeek Harness（DSH）Web 插件。
+<p align="center">
+  <strong>让研发团队把需求、方案、测试、执行证据与交付记录连接成一条可追溯的工作流。</strong>
+</p>
 
-资产留在项目自己的目录里——需求、产品文档、功能用例、接口与场景、测试环境与报告都是普通文件。插件读取这些文件、执行 pytest、调度 Agent，并把结果呈现在页面上，不另存一份权威副本。
+<p align="center">
+  <a href="https://github.com/T-tang-tao/dsh-workbench/releases"><img src="https://img.shields.io/github/v/release/T-tang-tao/dsh-workbench?display_name=tag" alt="Latest release"></a>
+  <a href="https://github.com/T-tang-tao/dsh-workbench/actions/workflows/plugin-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/T-tang-tao/dsh-workbench/plugin-release.yml?branch=dev" alt="Build status"></a>
+  <img src="https://img.shields.io/badge/platform-DSH%20Web-5865F2" alt="DSH Web">
+  <img src="https://img.shields.io/badge/license-see%20repository-lightgrey" alt="License">
+</p>
 
-当前版本：`0.1.6`（以 `code/packages/dev-workbench/package.json` 为准）；正式包见 [GitHub Releases](https://github.com/T-tang-tao/dsh-workbench/releases)。
+DSH Workbench 是一个面向研发团队的 **DSH Web 插件**。它以项目为工作上下文，组织需求、技术方案、测试资产、执行结果、缺陷回归和交付评审；同时提供跨项目 Work 工作域，以及用于分阶段委派和治理 Agent 任务的 SuperAgent。
 
-## 整体架构
+它解决的不是“再做一个看板”，而是让研发过程中的**工作对象、执行状态、证据和人工决策能够相互关联、持续追溯**。它不是独立的项目管理 SaaS，也不是会绕过审批自动发布代码的 Agent 平台。
 
-一个插件包 `dsh-dev-workbench` 内含三块业务：Workbench（项目资产与测试）、Work（统一工作与验收闭环）、SuperAgent（Agent 任务编排）。三者各有独立存储与状态机，通过 shared ports / InternalRegistry 协作，不互相改写对方状态。
+> 当前插件版本：**0.1.6**。版本唯一来源是 [插件 package.json](code/packages/dev-workbench/package.json)。
 
-```mermaid
-flowchart TB
-    subgraph UI["浏览器 · DSH Web"]
-        C1["Workbench 页面<br/>驾驶舱 / 需求 / 方案 / 测试 / 交付"]
-        C2["工作任务<br/>Work 列表与详情"]
-        C3["智能任务<br/>看板 / Run Center"]
-    end
-    subgraph HOST["Cordis Host（lib/host.js）"]
-        H1["testWorkbench Remote<br/>任务管理 · 工具注册 · Python 调用"]
-        H2["Work Service（同属 testWorkbench Remote）<br/>CAS · 完成门禁 · Run 适配"]
-        H3["superagent Remote<br/>Ticket · Dispatch · Eval · Policy"]
-        CTX["Context 服务<br/>项目上下文 · Context Manifest"]
-        REG["shared ports + InternalRegistry"]
-    end
-    subgraph RT["Python runtime"]
-        PY["资产读取 · collect/run · 报告 · audit"]
-    end
-    subgraph DATA["持久化"]
-        S1[("dev_workbench<br/>任务 · 反馈流 · Issues 同步")]
-        S2[("dev_workbench_works")]
-        S3[("dev_workbench_superagent")]
-        WS[["项目工作区文件<br/>requirements.yaml · 产品文档 · 用例 · reports/"]]
-    end
-    AG["DSH 原生 Agent 会话<br/>7 个 Preset + Skills"]
+## 适合什么场景
 
-    C1 --> H1
-    C2 --> H2
-    C3 --> H3
-    H1 --> PY --> WS
-    H1 --> S1
-    H2 --> S2
-    H3 --> S3
-    H2 & H3 --> CTX --> REG --> H1
-    H2 -.->|"Run 适配（只投影）"| H3
-    H3 --> AG
-    C1 -.->|"交接任务"| AG
-```
+- 需要把需求、设计方案、测试用例和缺陷放在同一项目上下文中管理的研发团队。
+- 需要运行 Python / pytest 自动化测试，并保留可核验执行结果和报告的团队。
+- 需要跨项目跟踪目标、拆解步骤、收集产物并设置完成门禁的团队。
+- 希望把 Agent 工作委派为有授权、有阶段、有独立评估和审计记录的任务，而不是只依赖一段聊天记录的团队。
 
-## 工作流
+Workbench 运行在 DSH Web 中，项目资料和测试资产保存在配置的外部工作区。它不是一个脱离 DSH 即可独立运行的 Web 应用。
 
-### 需求交付链
+## 能力概览
 
-需求交付链展示需求从基线进入方案、用例、测试与缺陷闭环的路径；它不是所有 Work 的生命周期。项目驾驶舱按资产快照展示此交付链的阶段与质量门禁，不从缺失证据推断通过。
+| 工作区域 | 你可以完成的工作 |
+| --- | --- |
+| **工作驾驶舱** | 查看跨项目进展、风险、待处理事项和 Agent 执行概况 |
+| **需求** | 管理需求基线、产品文档、项目资料、反馈与问题 |
+| **方案** | 维护技术方案和开发任务 |
+| **测试** | 管理功能用例、接口与业务场景，执行自动化测试，跟踪缺陷与回归 |
+| **交付** | 查看代码变更并开展评审 |
+| **工作中心（Work）** | 将跨项目目标拆为 Plan / Step，关联 Run、Artifact、Decision，并按门禁验收 |
+| **智能任务（SuperAgent）** | 将任务分阶段交给 Agent，由 Host 管理 Worker、授权、评估、审批和执行审计 |
 
-```mermaid
-flowchart TD
-    A["S1 需求起草<br/>需求列表写 draft"] --> B["S2 需求基线<br/>评审通过 → active，计入覆盖率"]
-    B --> C["S3 方案与开发<br/>技术方案 / 开发任务 / 代码变更"]
-    B --> D["S4 功能用例<br/>功能用例与接口场景，评审后作为验收依据"]
-    C --> E["S5 执行与验收<br/>pytest 执行，证据归档到 reports/"]
-    D --> E
-    E --> F{"未关闭缺陷 > 0 ?"}
-    F -- 是 --> G["缺陷管理<br/>修复后重跑回归"]
-    G --> E
-    F -- 否 --> H["S6 缺陷闭环完成<br/>可以交付"]
-```
+### 从需求到交付
 
-方案与开发、功能用例是并行分支，写不写代码都不阻塞用例设计。执行结果与版本计划不在驾驶舱项目资产快照里，执行与验收阶段没有有效证据时显示待确认。
+这是一条可追溯的参考工作流，不是要求每个项目机械地按固定顺序经过所有阶段。方案和用例可以并行准备；测试结论需要有效执行证据；缺陷修复后可以重新回归。
 
-跨项目或独立目标从「工作任务」创建为统一 Work，可不关联 Project，也可关联一个或多个 Project；Work 详情跟踪 Plan、Step、Run、Artifact 与验收。Work 状态独立于 SuperAgent Ticket、Session、Workbench Task 和测试 Run；Work 完成不自动改变需求、缺陷或项目阶段。
+<p align="center">
+  <img src="code/docs/images/workbench-flow.svg" alt="从需求基线到方案、用例、执行、缺陷回归和交付的参考工作流" width="100%">
+</p>
 
-### Work 执行闭环
+## 安装和首次使用
 
-```mermaid
-flowchart LR
-    subgraph LIFE["Work 状态"]
-        direction LR
-        dr[draft] --> rd[ready] --> ip[in_progress]
-        ip --> wh[waiting_human] --> ip
-        ip --> bl[blocked] --> ip
-        ip --> fl[failed] --> rd
-        ip --> cp([completed])
-        dr & rd & ip & wh & bl --> cc([canceled])
-    end
-    subgraph LOOP["Plan → Step → Run → Artifact"]
-        direction LR
-        P["Plan v1..n<br/>接受需 Decision"] --> S["Step（DAG）"]
-        S --> R["Run<br/>Agent / Task / Python 适配"]
-        R -->|"Context Manifest + Evidence"| V{"显式验收<br/>最新成功 Run"}
-        V -->|通过| A["Artifact 版本<br/>评审 Decision"]
-        A -->|"批准的 Promotion"| PA["正式资产<br/>需求草稿 / 方案 / 缺陷"]
-        V -->|失败| R
-    end
-    LOOP -->|"服务端重算完成门禁"| cp
-```
+### 安装前确认
 
-完成门禁由服务端重算：最新 Plan 已接受且完成、每个 Step 成功（或带理由跳过）并绑定最新成功 Run、测试 Run 有完整归档与有效通过、没有待决 Decision 或未成功 Promotion。细节见 [Work 规格](code/docs/modules/work.md)。
+你需要：
 
-## SuperAgent 架构
+- 一个可正常启动的 **DSH Web** 环境，以及可用的 DSH CLI。
+- 与插件包兼容的 DSH 版本。当前插件声明的 DSH 版本范围见 [插件 package.json](code/packages/dev-workbench/package.json) 的 `engines.dsh`。
+- 能在 DSH 运行环境中访问的项目资产工作区。
+- 无需预先安装 Python：首次启动会由 Workbench 自动下载、校验并准备隔离的 Python Runtime；失败可在页面查看诊断并手动重试。
 
-SuperAgent 是单插件内的任务编排模块：主控创建和规划 Ticket，Worker 按阶段执行，Host 负责 Eval、独立审核、授权、排队、恢复和执行隔离。全局 Worker 槽位可配置，默认 1；槽满时 Ticket 排队。当前支持只读 Capability Catalog、Run Center 和迁移对账演练；演练不执行真实迁移，也不切换数据真相源。SuperAgent Ticket 与 Work 是独立业务实体，Run/Session 结束不代表 Work 完成。当前不支持多 Worker 并发执行、动态 Agent、定时或外部事件触发，以及自动推送、合并和部署。Git 推送与合并必须走受控 Git 流程并经逐次人工审批。
+### 1. 下载正式插件包
 
-![SuperAgent 架构与任务流转](code/docs/images/dsh-superagent-architecture-zh.svg)
+打开 [GitHub Releases](https://github.com/T-tang-tao/dsh-workbench/releases)，下载同一版本的：
 
-Ticket 状态流转（权威定义见 [SuperAgent 规格 §4](code/docs/modules/superagent.md)）：
+- `dsh-dev-workbench-*.tgz`：插件安装包。
+- `SHA256SUMS.txt`：对应安装包的 SHA256 校验清单。
 
-```mermaid
-stateDiagram-v2
-    [*] --> CREATED
-    CREATED --> PLANNING: 主控规划
-    PLANNING --> READY: 计划确认
-    READY --> ASSIGNED: 槽位空闲 / 人工启动
-    ASSIGNED --> IN_PROGRESS: Worker 收到
-    IN_PROGRESS --> REVIEW: Report → Eval 通过
-    REVIEW --> COMPLETED: PASS 且全部阶段完成
-    REVIEW --> READY: PASS 并继续下一阶段
-    REVIEW --> PAUSED: 仅通过
-    REVIEW --> BLOCKED: FAIL / INCOMPLETE
-    IN_PROGRESS --> BLOCKED: 失败 / 缺证据 / 待审批
-    BLOCKED --> READY: 重试（≤ maxAttempts）
-    PAUSED --> READY: 继续
-    BLOCKED --> FAILED: 人工终止
-    READY --> CANCELLED: 取消
-    BLOCKED --> CANCELLED: 取消
-    COMPLETED --> [*]
-    FAILED --> [*]
-    CANCELLED --> [*]
-```
+不要把 GitHub Actions 中的开发构建 Artifact 当成正式 Release；两者用途不同。
 
-## 发布流程
+### 2. 校验安装包
 
-```mermaid
-flowchart LR
-    W["work/* 分支"] -->|"PR"| D["dev"]
-    D -->|"push"| CI["GitHub Actions<br/>pnpm verify → pack:plugin → check-package"]
-    CI --> AR["Actions Artifact<br/>dsh-dev-workbench-&lt;ver&gt;.tgz"]
-    D -->|"验收后合入"| M["master"]
-    M -->|"tag v&lt;ver&gt;"| CI2["同一流水线 + 版本一致性校验"]
-    CI2 --> REL["GitHub Release<br/>tgz + SHA256SUMS.txt"]
-```
-
-构建产物不提交进仓库；详见 [CI/CD 说明](code/docs/ci-cd.md)。
-
-## 能做什么
-
-- **工作首页**：查看跨项目风险、待办和 Agent 执行概况，并下钻到项目生命线、共同资产与工作任务。
-- **工作任务**：创建与管理统一 Work；Work 可无项目启动或关联多个项目，按版本化 Plan/Step 组织执行，以 Run、Artifact、Decision 留下来源、证据与验收。它与 SuperAgent Ticket、Workbench Task 和 Python 测试 Run 各自保持独立状态。
-- **需求**：需求、产品文档、项目资料、问题。需求先写草稿，人工评审后才进基线。
-- **方案**：技术方案、开发任务。
-- **测试**：测试用例、测试分析、接口与场景、测试执行、缺陷。
-- **交付**：代码变更与评审。
-- **智能任务**：SuperAgent 主控与 Worker 编排，具有独立审核和授权门禁、执行隔离、运行诊断；它读取项目能力目录与上下文，不接管 Work 或 Workbench 资产的真相源。
-- **工作台配置 · 项目配置 / Agent 中心 · 执行记录**：设置项目数据与 Python 解释器，查看 Agent 执行记录。
-
-执行结果采用分层结论：Work/任务状态、运行证据完整性、测试质量结论分别判定；测试只有在有效归档和质量检查通过时才能作为通过证据。
-
-## 安装
-
-前置：DSH 版本以 `code/packages/dev-workbench/package.json` 的 `peerDependencies` 为准，Python 版本以 `code/packages/dev-workbench/runtime/pyproject.toml` 的 `requires-python` 为准；从源码构建另需 pnpm（版本见 `code/package.json` 的 `packageManager`）。示例为 Windows PowerShell。
-
-### 从 Release 安装（推荐）
-
-插件版本以 `code/packages/dev-workbench/package.json` 为准。Release 附件只有一个插件包与校验清单：TestWorkbench 与 SuperAgent 同在这一个包里。
-
-| 附件 | 内容 |
-|---|---|
-| `dsh-dev-workbench-*.tgz` | 工作台（含智能任务编排），必需 |
-| `SHA256SUMS.txt` | 插件包的 SHA256 |
+在 Windows PowerShell 中进入下载目录，执行：
 
 ```powershell
-# 1. 下载附件到同一目录；用通配符定位插件包，并核对 SHA256 与 SHA256SUMS.txt 一致
-$tgz = (Get-Item .\dsh-dev-workbench-*.tgz).FullName
-Get-FileHash $tgz -Algorithm SHA256
+Get-FileHash .\dsh-dev-workbench-0.1.6.tgz -Algorithm SHA256
+Get-Content .\SHA256SUMS.txt
+```
 
-# 2. 首次准备 test Profile，只需一次（--from-default-profile 会重建该 Profile）
+将命令输出的 SHA256 与清单中对应 `.tgz` 文件的值逐字符比对，一致后再安装。若版本不同，请将命令中的文件名替换为实际下载的文件名。
+
+### 3. 创建专用 Profile 并安装
+
+以下示例使用名为 `test` 的独立 Profile 和本机 3094 端口。首次创建 Profile 时才使用 `--from-default-profile`；它会从默认 Web Profile 创建配置，不要在日常启动时重复执行。
+
+```powershell
+# 仅首次创建 Profile
 dsh --profile test --from-default-profile web --port 3094 --no-open
 
-# 3. 安装并启动
-dsh plugin --profile test add $tgz
+# 安装插件（替换为实际下载包的路径）
+dsh plugin --profile test add .\dsh-dev-workbench-0.1.6.tgz
+
+# 启动 DSH Web
 dsh --profile test --port 3094 --no-open
 ```
 
-Release 列表见 <https://github.com/T-tang-tao/dsh-workbench/releases>。
+首次认证请使用启动日志中打印的完整访问地址。更新插件时，先退出对应 DSH 实例，再对该 Profile 执行插件更新；不要重新创建 Profile。
 
-### 从源码构建
+### 4. 完成首次配置
+
+进入 Workbench 后：
+
+1. 打开侧栏中的「项目配置」。
+2. 选择项目资产工作区目录。
+3. 等待页面顶部显示的 Python Runtime 自动准备完成；失败时按提示重试或查看诊断。
+4. 选择或接入一个项目，进入工作驾驶舱。
+5. 从需求、方案、测试或交付区域开始维护项目工作。
+
+工作区保存的是项目资料、需求、测试资产和报告等数据，不是插件源码目录。请为工作区选择稳定、可备份且 DSH 运行进程有读写权限的位置。
+
+### 5. 开始日常工作
+
+建议先从一个项目建立最小闭环：
+
+1. 整理需求和项目资料，确认需求基线。
+2. 根据需求准备技术方案和功能用例。
+3. 在测试区域维护接口 / 场景资产，收集并执行真实测试项。
+4. 根据执行证据跟踪缺陷并进行回归。
+5. 在交付区域检查代码变更和评审记录。
+
+需要推进跨项目目标时使用 Work；需要委派分阶段 Agent 任务时使用 SuperAgent。创建会话、接受任务或生成方案草稿都不等于业务交付完成。
+
+## 关键边界与安全原则
+
+Workbench、Work 和 SuperAgent 是三个独立业务领域，各自拥有明确的数据与生命周期边界：
+
+| 领域 | 负责什么 | 不替代什么 |
+| --- | --- | --- |
+| **Workbench** | 项目、需求、方案、测试资产、Python 测试执行和项目证据 | 不拥有 Work 或 SuperAgent Ticket 的生命周期 |
+| **Work** | 跨项目目标、版本化 Plan / Step、Run、Artifact、Decision 和完成门禁 | 不替代项目需求、缺陷或测试报告的权威数据 |
+| **SuperAgent** | Ticket、Assignment、Session、Report、Eval、Policy 和执行审计 | 不接管 Workbench 项目资产，也不把 Session 结束视为交付完成 |
+
+<p align="center">
+  <img src="code/docs/images/dsh-superagent-architecture-zh.svg" alt="Workbench、Work、SuperAgent、DSH Agent 与项目资产之间的系统关系" width="100%">
+</p>
+
+需要特别注意：
+
+- 项目需求、方案、用例和测试证据以项目工作区中的资产为准。
+- Work 有独立的状态和验收闭环，可以关联零个或多个项目。
+- SuperAgent 的授权、评估和状态流转由 Host 控制；Agent 不直接拥有这些治理权限。
+- 取消或恢复任务时，只有底层执行停止得到确认，才会释放执行隔离；停止结果未知或失败时会保留隔离，避免旧执行与新执行发生冲突写入。
+- Worker 并发上限由 Host 配置控制，默认值为 1；同一项目的冲突写执行受隔离租约约束。
+- Git 推送与合并必须经过受控流程和逐次人工审批；插件不自动部署。
+
+## 文档与深入阅读
+
+| 想了解什么 | 从这里开始 |
+| --- | --- |
+| 快速了解工程、安装、构建与维护 | [工程开发说明](code/README.md) |
+| 找到各领域的权威规格和数据模型 | [工程文档地图](code/docs/README.md) |
+| 理解整体模块、依赖和运行结构 | [工程架构](code/docs/architecture.md) |
+| 了解项目工作区、需求、测试和交付行为 | [Workbench 规格](code/docs/modules/workbench.md) |
+| 了解跨项目 Work 生命周期与数据结构 | [Work 规格](code/docs/modules/work.md) · [Work 数据模型](code/docs/work-data-model.md) |
+| 了解 Agent 任务编排、授权、评估和恢复 | [SuperAgent 规格](code/docs/modules/superagent.md) |
+| 了解 CI、开发构建和正式发布 | [CI/CD 与发布说明](code/docs/ci-cd.md) |
+| 了解仓库目录与贡献协作约束 | [仓库协作规则](AGENTS.md) · [工程规则](code/AGENTS.md) |
+
+## 从源码构建
+
+本节面向需要修改插件或参与开发的维护者。普通使用者应优先安装上面的正式 Release。
+
+### 环境要求
+
+- Node.js。
+- pnpm **10.18.3**（版本由 `code/package.json` 的 `packageManager` 固定）。
+- Python **3.12+**，用于 Python runtime 及完整验证。
+- 可用的 DSH Web 环境，用于安装后的集成验收。
+
+### 安装依赖、验证和打包
+
+在仓库根目录执行：
 
 ```powershell
 cd code
 pnpm install --frozen-lockfile
 python -m pip install -r packages/dev-workbench/runtime/requirements.txt
+
+# 类型检查、单元测试、构建及文档/内容检查
 pnpm verify
-pnpm pack:plugin                     # 产物在仓库根 tmp/dev-workbench/artifacts/
+
+# 在基础验证上追加 Python runtime pytest
+pnpm verify:full
+
+# 打包单一 DSH 插件
+pnpm pack:plugin
+node tools/check-package.mjs
 ```
 
-- `pnpm pack:plugin` 只产出一个包 `dsh-dev-workbench.tgz`（TestWorkbench 与 SuperAgent 在同一包内），默认落在仓库根 `tmp/dev-workbench/artifacts/`；安装步骤同上。
-- 打开 `http://127.0.0.1:3094/`，首次认证用启动日志第一行的完整地址；进入后先到「项目配置」选择资产目录与 Python 解释器。
-- 更新时先停掉 test 实例，`dsh plugin --profile test remove dsh-dev-workbench` 再重新 `add`；首次建 Profile、迁移与卸载的完整说明见 [code/README.md 安装与回滚](code/README.md#安装与回滚)。
+默认构建产物位于仓库根目录的 `tmp/dev-workbench/artifacts/`。TestWorkbench 和 SuperAgent 在同一个插件包中，不需要分别安装。
 
-## 仓库结构
+### 本地同步 test Profile
 
-| 目录 | 内容 |
-|---|---|
-| `.github/workflows/` | CI/CD：`dev` push 构建 Artifact，`v*.*.*` tag 发布 Release。 |
-| `code/` | 插件工程：`packages/dev-workbench`（唯一插件包）、`docs/` 工程文档、`scripts/` 构建、`tools/` 校验与打包、`tests/python` runtime 测试。 |
-| `workspace/` | 工作台自己的 dogfood 资产：需求、产品文档、功能用例、测试环境与报告。 |
-
-插件包 `code/packages/dev-workbench/` 内部：
-
-| 路径 | 职责 |
-|---|---|
-| `src/client/` | Workbench 与工作任务页面（React） |
-| `src/host/` | Cordis Host：`testWorkbench` Remote、任务、工具、Python 调用 |
-| `src/work/` | Work 领域：模型、仓储、服务、门禁、旧 Ticket/Plan 与 Run 适配器 |
-| `src/context/` | 项目上下文读取与 Context Manifest |
-| `src/superagent/` | SuperAgent：`client/` 看板与 Run Center、`host/` 调度/评估/治理/隔离、`shared/` 契约 |
-| `src/shared/` | Host 与客户端共享的 API、错误、ports 与 InternalRegistry |
-| `runtime/` | Python runtime（CLI、collect/run、报告、audit） |
-| `cordis.patch.yml`、`skills/`、`templates/` | 7 个 Agent Preset、随包 Skills、新项目模板 |
-
-## 开发
+在 `dev` 分支开发并需要同步本地测试实例时：
 
 ```powershell
 cd code
-pnpm install
-pnpm verify          # typecheck + test + build + check-client / check-theme-tokens / check-docs / check-content / lint:content
-pnpm verify:full     # verify + Python runtime pytest，交付前必跑
-pnpm pack:plugin
+pnpm dev:sync
 ```
 
-分支规则：从最新 `dev` 切 `work/<task-id>-<name>`，PR 目标固定为 `dev`；`master` 只接收 `dev` 上已验收的整体合入。完整规则见 [仓库规则](AGENTS.md)。
+该命令执行验证、打包、包内容检查、test Profile 更新和安装结果核对。它面向维护者的本地测试环境，不是普通用户的安装方式。细节、备份和失败恢复方式见 [CI/CD 与本地同步说明](code/docs/ci-cd.md)。
 
-## 文档
+## 项目结构
 
-- [文档地图](code/docs/README.md)：唯一工程文档索引与真相源矩阵。
-- [Workbench 规格](code/docs/modules/workbench.md) · [SuperAgent 规格](code/docs/modules/superagent.md) · [Work 规格](code/docs/modules/work.md) · [Work 数据模型](code/docs/work-data-model.md)：当前行为与数据契约。
-- [工程架构](code/docs/architecture.md) · [CI/CD 与发布](code/docs/ci-cd.md) · [归档索引](code/docs/archive/README.md)：代码边界、发布与历史材料入口。
-- [工程说明](code/README.md)：开发、构建、打包、安装与回滚。
-- [仓库规则](AGENTS.md) · [工程规则](code/AGENTS.md) · [资产规则](workspace/AGENTS.md)：按作用域执行。
+```text
+dsh-workbench/
+├── .github/workflows/       # GitHub Actions：验证、构建与 Release
+├── code/                    # 插件源码、构建配置、测试与工程文档
+│   ├── packages/
+│   │   └── dev-workbench/   # 唯一插件包 dsh-dev-workbench
+│   │       ├── src/         # client、host、work、context、shared、ui-design、superagent
+│   │       └── runtime/     # Python 测试与资产运行时
+│   ├── docs/                # 架构、模块规格、数据模型与工程指南
+│   ├── scripts/             # 构建脚本
+│   ├── tests/               # TypeScript 与 Python 测试
+│   └── tools/               # 校验、打包与本地同步工具
+└── workspace/               # 本仓库 dogfood 项目的资产工作区
+```
+
+## 贡献与验证
+
+- 日常开发从最新 `dev` 创建 `work/<task-id>-<name>` 分支，PR 目标为 `dev`。
+- 行为变化先核对并更新对应领域规格；不要把需求资产、测试报告或构建产物提交到源码目录。
+- `pnpm verify` 是基础工程验证；`pnpm verify:full` 额外运行 Python runtime 测试。
+- 离线构建通过不代表 DSH Web 页面、Agent 会话或真实项目测试已完成在线验收。
+
+CI 在 `dev` 更新时运行验证并上传开发构建 Artifact；正式 GitHub Release 由版本 tag 触发。发布约定见 [CI/CD 说明](code/docs/ci-cd.md)。
+
+---
+
+<p align="center">
+  <sub>DSH Workbench · 一个插件包，三个清晰的业务领域，一条可追溯的研发工作流。</sub>
+</p>

@@ -25,9 +25,11 @@ class RunSpec:
     manifest_path: Path | None = None
     attempt: int = 1
     plan_id: str | None = None
+    env_revision: str = ""
+    environment_override: dict | None = None
 
     def __post_init__(self) -> None:
-        if self.suite not in {"api", "workflow", "ui", "perf", "all"}:
+        if self.suite not in {"api", "workflow", "perf", "all"}:
             raise ValueError(f"无效 suite: {self.suite}")
         if self.level not in {"P0", "P1", "P2", "all"}:
             raise ValueError(f"无效 level: {self.level}")

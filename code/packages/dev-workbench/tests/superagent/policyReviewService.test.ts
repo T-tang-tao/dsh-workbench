@@ -712,6 +712,7 @@ describe('review policy wiring', () => {
     const queued = await service.startReview('SA-POLICY', 'code')
     expect(queued.ticket).toMatchObject({ status: 'READY', waitingOn: 'queue' })
     expect(queued.ticket.reviewDispatchRequestedAt).toBeTruthy()
+    expect(queued.ticket.queuedAt).toBeTruthy()
     expect(queued.assignments).toHaveLength(0)
 
     await repo.updateAssignment('asg-occupied', current => ({ ...current, status: 'ENDED', endReason: 'COMPLETED', endedAt: NOW }))
@@ -719,6 +720,7 @@ describe('review policy wiring', () => {
 
     const assignment = repo.assignments('SA-POLICY').find(item => item.role === 'review')
     expect(assignment).toMatchObject({ agentId: 'agent-code-reviewer', status: 'RUNNING' })
+    expect(assignment?.dispatchTimings).toMatchObject([{ queuedAt: queued.ticket.queuedAt }])
     expect(repo.ticket('SA-POLICY')).toMatchObject({
       status: 'IN_PROGRESS',
       activeAssignmentId: assignment?.assignmentId,

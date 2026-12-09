@@ -245,8 +245,9 @@ describe('submitReview', () => {
 
   it('rejects a session that is no longer running', async () => {
     sessionStatus = 'ENDED'
+    // 实时授权门先于审核专属校验生效，拒绝理由收敛到统一措辞。
     await expect(makeService().submitReview(input() as never, SESSION))
-      .rejects.toThrow(/审核 Session 已过期或不是当前活动会话/)
+      .rejects.toThrow(/已结束（ENDED），拒绝执行/)
   })
 
   it('rejects a session that belongs to another assignment', async () => {
@@ -258,7 +259,7 @@ describe('submitReview', () => {
   it('rejects a review assignment that is no longer current', async () => {
     ticket = { ...ticket, activeAssignmentId: 'asg-newer' }
     await expect(makeService().submitReview(input() as never, SESSION))
-      .rejects.toThrow(/不是当前活动分派/)
+      .rejects.toThrow(/分派已被替换/)
   })
 
   it('rejects a review step that is no longer current', async () => {

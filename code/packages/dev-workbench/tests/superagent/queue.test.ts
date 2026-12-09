@@ -1,9 +1,10 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
+import { ExecutionIsolationManager } from '../../src/superagent/host/isolation.ts'
 import { PolicyEngine } from '../../src/superagent/host/policy.ts'
 import type { Runtime } from '../../src/superagent/host/runtime.ts'
 import type { AssignmentRecord, SessionRecord, StageName, StageRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
@@ -130,6 +131,13 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
         cancelled.push(sessionId)
         if (cancelFailure) throw cancelFailure
       },
+      stop: async (sessionId: string) => {
+        cancelled.push(sessionId)
+        return {
+          kind: 'confirmed' as const,
+          observation: { state: 'stopped' as const, source: 'agents' as const, epoch: 'test', at: NOW },
+        }
+      },
     } as unknown as Runtime
 
     const project = { id: 'demo', name: 'Demo', projectRoot: root }
@@ -163,6 +171,116 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     expect(service.ticket('SA-WAIT').ticket.waitingOn).toBe('human')
   })
 
+  it('前置 Ticket 未完成时不占用槽位，完成后才派发', async () => {
+    await store.putTicket(ticketOf('SA-PREREQ', { status: 'REVIEW' }))
+    await store.putTicket(ticketOf('SA-DEPENDENT', { dependsOn: ['SA-PREREQ'] }))
+    await expect(service.startTicket('SA-DEPENDENT')).rejects.toThrow('SA-PREREQ 尚未完成')
+    expect(store.assignments('SA-DEPENDENT')).toHaveLength(0)
+    expect(store.ticket('SA-DEPENDENT')?.queuedAt).toBeUndefined()
+
+    await store.updateTicket('SA-PREREQ', current => ({ ...current, status: 'COMPLETED' }))
+    expect((await service.startTicket('SA-DEPENDENT')).status).toBe('IN_PROGRESS')
+    expect(store.assignments('SA-DEPENDENT')).toHaveLength(1)
+  })
+
+  it('建单只允许绑定已存在的同项目前置 Ticket', async () => {
+    await store.putTicket(ticketOf('SA-OTHER', { projectId: 'other' }))
+    await store.putTicket(ticketOf('SA-PARENT'))
+    const create = (dependsOn: string[]) => service.createTicket({ projectId: 'demo', title: '后续任务', goal: '检查依赖', dependsOn }, 'tester')
+    await expect(create(['SA-OTHER'])).rejects.toThrow('不属于当前项目')
+    await expect(create(['SA-MISSING'])).rejects.toThrow('不存在')
+    await expect(create(['SA-PARENT', ' SA-PARENT '])).rejects.toThrow('不能重复')
+    expect((await create(['SA-PARENT'])).dependsOn).toEqual(['SA-PARENT'])
+  })
+
+  it('projects recorded Prompt metadata but keeps uncited audit reads internal', async () => {
+    await store.putTicket(ticketOf('SA-TRACE'))
+    await store.putAssignment(assignmentOf('SA-TRACE', 'A-TRACE', 'S-TRACE'))
+    const hash = 'a'.repeat(64)
+    const trace = { pack: 'workbench', packVersion: 5, pluginVersion: '0.1.6', composedHash: hash, teamRules: { revision: 0, hash }, fragments: [] }
+    await store.putSession({
+      ...sessionOf('SA-TRACE', 'A-TRACE', 'S-TRACE'),
+      promptTrace: trace,
+      auditReads: [{ path: 'uncited.ts', locator: `uncited.ts@sha256:${hash}` }],
+    })
+    const session = service.ticket('SA-TRACE').sessions.find(item => item.sessionId === 'S-TRACE')
+    expect(session?.promptTrace).toEqual(trace)
+    expect(session).not.toHaveProperty('auditReads')
+  })
+
+  it('binds an audit report to the verified read of the approved file', async () => {
+    await writeFile(join(root, 'main.ts'), 'export const value = 1')
+    await expect(service.createTicket({ projectId: 'demo', title: '审计', goal: '核对', kind: 'technical-audit' }, 'ui')).rejects.toThrow('时间盒')
+    const ticket = await service.createTicket({
+      projectId: 'demo', title: '审计', goal: '核对', kind: 'technical-audit', autonomy: 'auto',
+      technicalAudit: { paths: ['main.ts'], dimensions: ['模块边界'], timeboxMinutes: 15 },
+    }, 'ui')
+    expect(ticket).toMatchObject({ autonomy: 'manual', stage: 'analysis', status: 'READY' })
+    const running = await service.startTicket(ticket.ticketId)
+    const assignment = store.assignment(running.activeAssignmentId!)!
+    const sessionId = assignment.currentSessionId!
+    const isolation = store.isolation(assignment.isolationId!)!
+    expect(isolation.intent).toBe('read')
+    expect(store.session(sessionId)?.executionRoot).toBe(isolation.dataRoot)
+    const result = await service.readTechnicalAuditFile('main.ts', sessionId)
+    const report = { ticketId: ticket.ticketId, state: 'progress' as const, summary: '范围已核对' }
+    await expect(service.report({ ...report, evidence: [{ acId: 'AC-AUDIT-1', kind: 'audit-file', locator: 'fake' }] }, sessionId))
+      .rejects.toThrow('已核验读取')
+    await expect(service.report({ ...report, evidence: [{ acId: 'AC-AUDIT-2', kind: 'audit-file', locator: result.locator }] }, sessionId))
+      .rejects.toThrow('已核验读取')
+    await expect(service.report({ ...report, deliverables: ['out.md'] }, sessionId)).rejects.toThrow('不允许提交项目产物')
+    await expect(service.report({ ...report, evidence: [{ acId: 'AC-AUDIT-1', kind: 'audit-file', locator: result.locator }] }, sessionId))
+      .resolves.toBeDefined()
+  })
+
+  it('preserves the queue timestamp of a blocked write and dispatches another project', async () => {
+    const otherRoot = join(root, 'other-project')
+    await mkdir(otherRoot)
+    const leaseRoot = await mkdtemp(join(tmpdir(), 'sa-queue-lease-'))
+    const manager = new ExecutionIsolationManager(store, { root: leaseRoot })
+    const held = await manager.acquire({ ticketId: 'SA-HELD', assignmentId: 'old-assignment', sessionId: 'old-session', projectRoot: root, intent: 'write' })
+    try {
+      await store.putTicket(ticketOf('SA-SAME'))
+      const queued = await service.startTicket('SA-SAME')
+      expect(queued).toMatchObject({ status: 'READY', waitingOn: 'queue' })
+      expect(queued.queuedAt).toBeTruthy()
+      expect(store.assignments('SA-SAME')).toHaveLength(0)
+      await store.putTicket(ticketOf('SA-DIFFERENT', { projectId: 'second', projectRoot: otherRoot, queuedAt: queued.queuedAt }))
+      await (service as unknown as { drainWorkerQueue(): Promise<void> }).drainWorkerQueue()
+      expect(store.ticket('SA-SAME')?.queuedAt).toBe(queued.queuedAt)
+      expect(store.assignments('SA-SAME')).toHaveLength(0)
+      expect(store.ticket('SA-DIFFERENT')?.status).toBe('IN_PROGRESS')
+    } finally {
+      await manager.release(held.isolationId, 'test')
+      await rm(leaseRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('preserves the original Assignment and selected mode for a queued retry', async () => {
+    await store.putTicket(ticketOf('SA-WORKER', { status: 'IN_PROGRESS' }))
+    await store.putAssignment(assignmentOf('SA-WORKER', 'asg-worker', 'sa-worker-busy'))
+    await store.putTicket(ticketOf('SA-RETRY', { status: 'BLOCKED', activeAssignmentId: 'asg-original', attempt: 1 }))
+    await store.putAssignment({
+      ...assignmentOf('SA-RETRY', 'asg-original', 'unused'),
+      status: 'ENDED', endReason: 'FAILED', sessionIds: [], currentSessionId: undefined,
+    })
+
+    const queued = await service.retryTicket('SA-RETRY', 'resume')
+    expect(queued).toMatchObject({ status: 'BLOCKED', waitingOn: 'queue' })
+    expect(store.ticket('SA-RETRY')?.queuedRetry).toEqual({ assignmentId: 'asg-original', mode: 'resume' })
+    const enqueuedAt = store.ticket('SA-RETRY')?.queuedAt
+    await store.updateAssignment('asg-worker', current => ({ ...current, status: 'ENDED', endReason: 'COMPLETED' }))
+    await (service as unknown as { drainWorkerQueue(): Promise<void> }).drainWorkerQueue()
+
+    const latest = store.ticket('SA-RETRY')!
+    expect(latest.activeAssignmentId).toBe('asg-original')
+    expect(latest.queuedAt).toBeUndefined()
+    expect(latest.queuedRetry).toBeUndefined()
+    expect(store.assignments('SA-RETRY')).toHaveLength(1)
+    expect(store.assignment('asg-original')?.dispatchTimings).toMatchObject([{ queuedAt: enqueuedAt }])
+    expect(prompts.some(item => item.text.includes('重试（resume）'))).toBe(true)
+  })
+
   it('槽位满时排队，出队后自动派发并清除 queuedAt', async () => {
     await store.putTicket(ticketOf('SA-OCC', { status: 'IN_PROGRESS' }))
     await store.putAssignment(assignmentOf('SA-OCC', 'asg-occ', 'sa-worker-occ'))
@@ -194,6 +312,7 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     expect(['ASSIGNED', 'IN_PROGRESS']).toContain(started.status)
     expect(prompts.some(item => item.sessionId.startsWith('sa-worker-SA-Q1'))).toBe(true)
     expect(store.events('SA-Q1').some(item => item.type === 'assignment.started')).toBe(true)
+    expect(store.assignments('SA-Q1')[0]?.dispatchTimings).toMatchObject([{ queuedAt: first.queuedAt }])
   })
 
   it('执行超时后结束记录、阻塞 Ticket、取消 Session 并让队列补位', async () => {

@@ -27,11 +27,11 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("init-workspace", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "product-docs", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index"))
+    result.add_argument("operation", choices=("init-workspace", "health", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "env-health", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "document-version", "product-docs", "product-docs-baseline", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-status", "pr-merge", "sync-baseline", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-init-recovery", "project-init-resolve", "project-git", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index", "releases", "save-release-plan", "set-release-status", "join-release-requirement"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
-    result.add_argument("--suite", choices=("api", "workflow", "ui", "perf", "all"))
+    result.add_argument("--suite", choices=("api", "workflow", "perf", "all"))
     result.add_argument("--level", choices=("P0", "P1", "P2", "all"))
     result.add_argument("--case", action="append", default=[])
     result.add_argument("--nodeid", action="append", default=[])
@@ -41,6 +41,7 @@ def parser():
     result.add_argument("--rerun-failed")
     result.add_argument("--run-id")
     result.add_argument("--plan-id")
+    result.add_argument("--environment-override")
     result.add_argument("--name")
     result.add_argument("--offset", type=int, default=0)
     result.add_argument("--limit", type=int, default=20)
@@ -91,17 +92,23 @@ def project_view(context):
                       "automation": automation_status(case), "source": str(case.get("_source", "")),
                       "implemented": bool(implementation_path and implementation_path.is_file())})
     from dev_workbench.automation import automation_view
+    from dev_workbench.collaboration import collaboration_view
     automatic = automation_view(context)
     for case in [*automatic["apiCases"], *automatic["scenarios"]]:
         cases.append({"caseId": case["caseId"], "title": case["title"], "module": case["module"],
                       "suite": "workflow" if "steps" in case else "api", "priority": case["priority"],
                       "automation": "automated", "source": "automation", "implemented": not automatic["errors"] and case["enabled"]})
     execution = context.manifest.get("execution") or {}
+    source = context.manifest.get("source")
+    configured_checkout = source.get("repo") if isinstance(source, dict) else None
+    checkout_path = Path(context.project_root) / configured_checkout.strip() if isinstance(configured_checkout, str) and configured_checkout.strip() else Path(context.project_root)
     return {"project": project_row(context), "environments": rows, "cases": cases,
+            "sourceCheckoutPath": str(checkout_path),
             "defaultEnv": str(execution.get("default_env", "test")), "defaultSuite": str(execution.get("default_suite", "api")),
             "defaultLevel": str(execution.get("default_level", "all")), "defaultReport": str(execution.get("default_report", "json")),
             "revision": manifest_revision(context.manifest_path),
-            "conventions": project_conventions(context)}
+            "conventions": project_conventions(context),
+            "collaboration": collaboration_view(context)}
 
 
 def check_view(data):
@@ -137,6 +144,30 @@ def configuration(args, context):
     plan_id = args.plan_id
     if plan_id is not None and (not plan_id.strip() or plan_id != plan_id.strip() or len(plan_id) > 200):
         raise ValueError("--plan-id must be a non-empty identifier without surrounding whitespace (max 200 characters)")
+    override = None
+    if args.environment_override:
+        try:
+            override = json.loads(args.environment_override)
+        except ValueError as exc:
+            raise ValueError("--environment-override must be valid JSON") from exc
+        if not isinstance(override, dict):
+            raise ValueError("--environment-override must be an object")
+        reason = override.get("reason")
+        if not isinstance(reason, str) or len(reason.strip()) < 5:
+            raise ValueError("人工放行原因至少 5 个字符")
+        revision = override.get("envRevision")
+        if not isinstance(revision, str) or not revision:
+            raise ValueError("--environment-override requires envRevision")
+        from dev_workbench.environments import environment_fingerprint
+        if revision != environment_fingerprint(context):
+            raise ValueError("环境已变化，请重新检测后再决定是否放行")
+        at = override.get("at")
+        if not isinstance(at, str) or not at:
+            raise ValueError("--environment-override requires at")
+        failed = override.get("failed")
+        override = {"reason": reason.strip(), "envRevision": revision, "at": at,
+                    "actor": str(override.get("actor") or ""),
+                    "failed": failed if isinstance(failed, list) else []}
     report = args.report or execution.get("default_report", "json")
     if args.operation == "run" and report in {"html", "allure"}:
         module, package = {"html": ("pytest_html", "pytest-html"), "allure": ("allure_pytest", "allure-pytest")}[report]
@@ -145,11 +176,15 @@ def configuration(args, context):
     return RunConfig(context=context, env=env, suite=args.suite or execution.get("default_suite", "api"),
                      level=args.level or execution.get("default_level", "all"), report=report,
                      case_ids=tuple(dict.fromkeys(args.case)), nodeids=tuple(dict.fromkeys(args.nodeid)), keyword=args.keyword,
-                     run_id=args.run_id, output=args.output, rerun_failed=args.rerun_failed, plan_id=plan_id)
+                     run_id=args.run_id, output=args.output, rerun_failed=args.rerun_failed, plan_id=plan_id,
+                     environment_override=override)
 
 
 def collection(spec):
+    from dev_workbench.engines import ensure_suite
     from runner.service import build_environment, build_pytest_argv
+
+    ensure_suite(spec.suite)
     environment = build_environment(spec)
     environment.pop("TEST_OUTPUT_DIR", None)
     with tempfile.TemporaryDirectory(prefix="dsh-test-collect-") as temporary:
@@ -172,6 +207,8 @@ def run_view(directory, project_id):
     from runner.artifacts import inspect_run
     inspection = inspect_run(directory, expected={"project": project_id})
     plan_id = ""
+    env_revision = ""
+    environment_override = None
     try:
         manifest = json.loads((directory / "run-manifest.json").read_text(encoding="utf-8"))
         identity = manifest.get("identity", {})
@@ -180,12 +217,17 @@ def run_view(directory, project_id):
         identity = {key: value for key, value in identity.items() if isinstance(value, str) and value}
         raw_plan = manifest.get("plan_id")
         plan_id = raw_plan if isinstance(raw_plan, str) else ""
+        raw_revision = manifest.get("env_revision")
+        env_revision = raw_revision if isinstance(raw_revision, str) else ""
+        raw_override = manifest.get("environment_override")
+        environment_override = raw_override if isinstance(raw_override, dict) else None
     except (OSError, ValueError, AttributeError):
         identity = {}
     return {"runId": str(identity.get("run_id", directory.name)), "projectId": project_id,
             "env": str(identity.get("env", "")), "suite": str(identity.get("suite", "")), "outputDir": str(directory),
             "state": inspection["state"], "archiveComplete": inspection["archive_complete"],
-            "effectivePass": inspection["effective_pass"], "errors": inspection["errors"], "planId": plan_id}
+            "effectivePass": inspection["effective_pass"], "errors": inspection["errors"], "planId": plan_id,
+            "envRevision": env_revision, "environmentOverride": environment_override}
 
 
 def run_directories(context):
@@ -229,13 +271,17 @@ def execute(args, config, cli_argv):
     spec = prepare_run(config, core_dir=CORE_ROOT)
     if spec is None:
         raise ValueError("Previous run contains no failed cases to rerun")
+    from dev_workbench.engines import ensure_suite
+
+    ensure_suite(spec.suite)
     create_run(spec)
     atomic_json(spec.output_dir / "metadata.json", {"schemaVersion": 1, "argv": cli_argv,
                 "executable": sys.executable, "workspaceRoot": str(Path(args.workspace).resolve()),
                 "runtimeRoot": str(RUNTIME_ROOT), "projectId": spec.project, "env": spec.env,
                 "suite": spec.suite, "level": spec.level, "report": spec.report,
                 "caseIds": list(spec.selected_case_ids), "nodeids": list(spec.selected_nodeids), "rerunFailed": config.rerun_failed,
-                "planId": spec.plan_id})
+                "planId": spec.plan_id, "envRevision": spec.env_revision,
+                "environmentOverride": spec.environment_override})
     with run_logging(spec.output_dir, spec.run_id, spec.project) as log:
         log.info("Run %s project=%s env=%s suite=%s level=%s", spec.run_id, spec.project, spec.env, spec.suite, spec.level)
         try:
@@ -330,10 +376,12 @@ PROJECT_INIT_OPERATIONS = {
     "project-init-execute": "execute_project_init",
     "project-init-status": "get_project_init_status",
     "project-init-cancel": "cancel_project_init",
+    "project-init-recovery": "inspect_project_init_recovery",
+    "project-init-resolve": "resolve_project_init_recovery",
 }
 
 # 数据治理 P0 写协议的 7 个 operation：与其他写操作共用项目租约，但需要排队重试。
-WRITE_PROTOCOL_OPERATIONS = frozenset({"requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize"})
+WRITE_PROTOCOL_OPERATIONS = frozenset({"requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "join-release-requirement"})
 REQUIREMENT_VERSION_WRITE_ACTIONS = frozenset({"create-draft", "restore-as-draft", "approve", "activate"})
 WRITE_LEASE_SECONDS = 5.0
 WRITE_LEASE_POLL_SECONDS = 0.05
@@ -433,6 +481,14 @@ def _write_protocol_result(operation: str, payload: dict, context, actor: str = 
     name = str(name).strip() or "agent:dsh"
     tool = operation.replace("-", "_")
     project = context.project_dir
+    if operation == "join-release-requirement":
+        from dev_workbench.releases import add_requirement_to_release
+        return add_requirement_to_release(
+            context,
+            release_id=str(payload.get("releaseId") or ""),
+            requirement_id=str(payload.get("requirementId") or ""),
+            actor=name,
+        )
     if operation == "requirement-create":
         return writes.create_requirement(project, payload, actor=name, tool=tool)
     if operation == "module-create":
@@ -459,7 +515,41 @@ def _write_protocol_result(operation: str, payload: dict, context, actor: str = 
             )
         if action == "create-draft":
             body = dict(request) if request else {key: value for key, value in payload.items() if key != "action"}
-            return versions.create_draft(project, body, actor=name, tool=tool)
+            release_id = str(body.get("releaseId") or "").strip()
+            if release_id:
+                from dev_workbench.releases import precheck_release_target
+                precheck_release_target(context, release_id)
+            result = versions.create_draft(project, body, actor=name, tool=tool)
+            if not release_id or result.get("ok") is not True:
+                return result
+            from dev_workbench.releases import add_requirement_to_release
+            from workbench.io import WriteError
+            requirement_id = str(result.get("requirementId") or "").strip()
+            if not requirement_id:
+                return {
+                    **result,
+                    "releaseId": release_id,
+                    "releaseJoined": False,
+                    "releaseError": {
+                        "code": "RELEASE_REQUIREMENT_UNKNOWN",
+                        "message": "需求已保存但未返回 requirementId",
+                    },
+                }
+            try:
+                joined = add_requirement_to_release(
+                    context,
+                    release_id=release_id,
+                    requirement_id=requirement_id,
+                    actor=name,
+                )
+            except WriteError as error:
+                return {
+                    **result,
+                    "releaseId": release_id,
+                    "releaseJoined": False,
+                    "releaseError": {"code": error.code, "message": error.message},
+                }
+            return {**result, "releaseId": release_id, "releaseJoined": True, "releaseRevision": joined.get("revision")}
         if action == "compare":
             return versions.compare(
                 project,
@@ -566,6 +656,9 @@ def dispatch(args, argv):
                 "detail": {"reason": "empty_payload", "hint": "启动进程后立即把 JSON 写入 stdin；只有带 --input 时才读取 stdin"},
             },
         }, 0
+    if args.operation == "health":
+        from dev_workbench.runtime_health import health
+        return health(), 0
     if args.operation == "init-workspace":
         from dev_workbench.projects import initialize_workspace
         return initialize_workspace(workspace), 0
@@ -583,6 +676,11 @@ def dispatch(args, argv):
         from dev_workbench import project_init
         operation = getattr(project_init, PROJECT_INIT_OPERATIONS[args.operation])
         return operation(workspace, payload), 0
+    if args.operation == "project-git":
+        from dev_workbench.project_git import project_git
+        if not args.project:
+            raise ValueError("project-git 需要 --project")
+        return project_git(workspace, args.project, payload), 0
     if args.operation == "engines":
         from dev_workbench.engines import capabilities
         return capabilities(), 0
@@ -609,7 +707,8 @@ def dispatch(args, argv):
     writes_or_executes = args.operation in {"functional-review", "save-automation", "credential-set", "configure-source", "create-feedback", "update-feedback",
                                             "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect",
                                             "analyze-changes", "impact-suggestions", "version-plan", "collect", "run", "confirm-product-document",
-                                            "requirement-create", "requirement-update", "module-create", "entity-patch", "ledger-normalize", "ui-design-index"}
+                                            "requirement-create", "requirement-update", "module-create", "entity-patch", "ledger-normalize", "ui-design-index",
+                                            "save-release-plan", "set-release-status", "join-release-requirement"}
     writes_or_executes = writes_or_executes or args.operation == "requirement-versions" and str(payload.get("action") or "") in REQUIREMENT_VERSION_WRITE_ACTIONS
     writes_or_executes = writes_or_executes or args.operation == "check" and args.probe
     writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)
@@ -643,14 +742,35 @@ def dispatch_project(args, argv, workspace, payload, context):
     if args.operation in {"environments", "environment-document"}:
         from dev_workbench.environments import environment_view, environment_document
         return (environment_view(context) if args.operation == "environments" else environment_document(context, payload.get("id", ""))), 0
+    if args.operation == "env-health":
+        from dev_workbench.environment_health import collect_health
+        return collect_health(context, args.env or "test"), 0
     if args.operation == "project":
         return project_view(context), 0
     if args.operation == "assets":
         from dev_workbench.assets import asset_view
         return asset_view(context), 0
+    if args.operation in {"releases", "save-release-plan", "set-release-status"}:
+        from dev_workbench.releases import release_view, save_release_plan, set_release_status
+        if args.operation == "releases":
+            return release_view(context), 0
+        # 页面与 Host 通过 payload 传写者身份，优先于 --actor 的默认值。
+        actor = str(payload.get("actor") or _ledger_actor(args, payload))
+        if args.operation == "save-release-plan":
+            return save_release_plan(context, payload, actor=actor), 0
+        return set_release_status(context, payload, actor=actor), 0
     if args.operation in {"documents", "document"}:
         from dev_workbench.documents import list_documents, read_document
         return (list_documents(context) if args.operation == "documents" else read_document(context, payload)), 0
+    if args.operation == "document-history":
+        from dev_workbench.collaboration import document_history
+        return document_history(context.project_dir, payload.get("path", ""), payload.get("limit", 20)), 0
+    if args.operation == "document-baseline":
+        from dev_workbench.document_baseline import document_baseline
+        return document_baseline(context, payload.get("path", "")), 0
+    if args.operation == "document-version":
+        from dev_workbench.document_baseline import document_version
+        return document_version(context, payload.get("path", ""), payload.get("commit", "")), 0
     if args.operation in {"review-snapshot", "review-status", "confirm-product-document"}:
         from dev_workbench.review_snapshot import review_snapshot
         from dev_workbench.review_confirmations import confirmation_status, confirm_product_document
@@ -668,6 +788,30 @@ def dispatch_project(args, argv, workspace, payload, context):
         # --json 输出版本规格定义的投影；人类可读模式追加每模块一行文本。
         payload_view = report if args.json else {**report, "text": render_product_docs(report)}
         return payload_view, 1 if report["errors"] or errors else 0
+    if args.operation == "product-docs-baseline":
+        from dev_workbench.product_docs_baseline import product_docs_baseline
+        return product_docs_baseline(context), 0
+    if args.operation == "product-doc-review":
+        from dev_workbench.product_doc_review import review_product_document
+        return review_product_document(context, payload), 0
+    if args.operation == "product-doc-commit":
+        from dev_workbench.product_doc_commit import commit_product_document
+        return commit_product_document(context, payload), 0
+    if args.operation == "push-branch":
+        from dev_workbench.git_branch_push import push_current_branch
+        return push_current_branch(context, payload), 0
+    if args.operation == "create-pr":
+        from dev_workbench.git_pr import create_pull_request
+        return create_pull_request(context, payload), 0
+    if args.operation == "pr-status":
+        from dev_workbench.git_pr import pull_request_status
+        return pull_request_status(context, payload), 0
+    if args.operation == "pr-merge":
+        from dev_workbench.git_pr import merge_pull_request
+        return merge_pull_request(context, payload), 0
+    if args.operation == "sync-baseline":
+        from dev_workbench.sync_baseline import sync_baseline
+        return sync_baseline(context, payload), 0
     if args.operation in {"feedback", "create-feedback", "update-feedback"}:
         from dev_workbench.assets import feedback_view
         from workbench.feedback import list_feedback, create_feedback, update_feedback_status
@@ -802,7 +946,7 @@ def dispatch_project(args, argv, workspace, payload, context):
             cache = Path(os.environ.get("TSTWB_STATE_DIR", str(Path.home() / ".dsh" / "dev-workbench" / "standalone"))) / "git"
             view = analyze(context, cache, token=(credential or {}).get("token", ""), base=payload.get("base", ""),
                            delayed=payload.get("delayed", False), username=(credential or {}).get("username") or "x-access-token",
-                           expected_remote=analysis_source_url)
+                           expected_remote=analysis_source_url, branch_override=payload.get("branch", ""))
             if view.get("lastError") and not payload.get("delayed"):
                 # 交互式「手动分析」失败时必须让页面看到失败，不能提示「已保存」。
                 # 宿主每日检查(delayed)保持正常返回：它依赖返回体里的 lastError 安排 5 分钟后的重试。

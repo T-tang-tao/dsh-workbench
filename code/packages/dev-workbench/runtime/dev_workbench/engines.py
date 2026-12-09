@@ -28,5 +28,20 @@ def provider(context) -> EngineProvider:
 
 
 def capabilities():
-    return [{"id": "pytest", "name": "pytest", "available": importlib.util.find_spec("pytest") is not None,
-             "suites": ["api", "workflow", "ui", "perf", "all"]}]
+    """只返回 Remote 契约字段（EngineCapability）；安装提示走错误消息而非目录。"""
+    from testrunner.availability import capabilities as engine_capabilities
+
+    return [
+        {"id": row["id"], "name": row["name"], "available": row["available"], "suites": list(row["suites"])}
+        for row in engine_capabilities()
+    ]
+
+
+def ensure_suite(suite: str) -> None:
+    """显式 perf 套件在驱动缺失时启动前失败；all 交给 fixture 逐例标记未验证。"""
+    from testrunner.availability import missing_message, perf_status
+
+    if suite == "perf":
+        status = perf_status()
+        if not status.available:
+            raise ValueError(missing_message(status))

@@ -62,7 +62,8 @@ def pytest_generate_tests(metafunc):
             expected = root / "testcases" / "<模块>" / "data" / "*.yaml"
             raise ValueError(
                 f"case_data 指向的 YAML 不属于本项目清单：{data}；"
-                f"期望位置 {expected}，实现放在 testcases/<模块>/<套件>/test_*.py，marker 用 \"../data/<文件>.yaml\""
+                f"期望位置 {expected}，实现放在 testcases/<模块>/{api_case,business_case,perf}/test_*.py，"
+                f"marker 用 \"../data/<文件>.yaml\""
             )
         implementation_file = Path(metafunc.module.__file__).resolve()
         module = implementation_file.relative_to(root / "testcases").parts[0]

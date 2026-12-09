@@ -1,54 +1,37 @@
 ---
-title: GitHub Actions CI/CD 发布说明
+title: 本地构建与发布
 type: engineering-guide
 created: 2026-11-22
-updated: 2026-11-22
+updated: 2026-12-08
 status: active
 audience: 维护者
 ---
 
-# GitHub Actions CI/CD 发布说明
+# 本地构建与发布
 
-本仓库的插件包由 `.github/workflows/plugin-release.yml` 构建，不把构建产物重新提交到 `release/`。
+`dev` 和 `master` 已移除自动构建/发布工作流。push、PR 合并和版本 tag 都不自动跑校验、不生成安装包、不发布。历史 Actions Artifact 只对应其标注提交，不能当作最新 `dev` 的产物。
 
-## `dev` 分支
+## 手动交付
 
-每次 push 或 PR 合并到 `dev` 后，工作流会安装锁定版本的 pnpm 依赖，执行 `pnpm verify`，执行 `pnpm pack:plugin` 与 `node tools/check-package.mjs`，生成 `.tgz` 与 SHA256 文件，并上传为 GitHub Actions Artifact，保留 30 天。
-
-Artifact 名称包含插件版本和提交 SHA，可在对应 GitHub Actions 运行记录中下载最新开发包。
-
-## 本地自动同步 test Profile
-
-`dev` 代码更新后，除 GitHub Actions 构建 Artifact 外，本地还需要把新包安装到 `test` Profile（3094）。标准入口：
-
-```powershell
+```sh
 cd code
-pnpm dev:sync          # verify → pack → check → 停旧 → remove/add → 重启 → 核对 SHA256
-pnpm dev:sync:fast     # 跳过 verify，只打包安装
-pnpm hooks:install     # 安装 post-merge / post-checkout，dev 更新后后台自动同步
+pnpm verify
+pnpm pack:plugin
+node tools/check-package.mjs
 ```
 
-同步脚本 `code/tools/sync-test-profile.mjs` 只在 `dev` 分支执行；work 分支、dirty 工作区默认拒绝。产物、日志、备份与状态写入 `tmp/dev-sync/{artifacts,logs,backup,state.json}`；同一时间只允许一个同步进程。安装前备份 Profile 清单与当前本地包，失败时保留备份并输出原因。GitHub Release 仍只由 tag 触发，本地同步不创建 Release。
+在交付记录保留完整源码 Commit、安装包名或制品定位、SHA-256 及实际完成的验证。产物不提交源码仓库。需要干净安装验证且获准后，可运行 `node tools/install-smoke.mjs --tgz <package.tgz>`；临时 Profile 和真实环境验收不是同一个门槛。只打包未跑测试时，按事实记录。
 
-## `master` 发布集成
+## 本地 test Profile
 
-`master` 只接收 `dev` 上已验收内容的整体合入（`git merge --no-ff dev`），不在 `master` 上单独提交；合入后 `master` 与 `dev` 的文件树一致。正式 tag 打在该合入提交或对应的 `dev` 提交上。
+获准更新本地 test Profile 时可从 `code/` 运行 `pnpm dev:sync`（验证、打包、停旧实例、重装、重启并核对 SHA256）。`pnpm dev:sync:fast` 跳过验证。已安装 `pnpm hooks:install` 的本地副本可在更新 `dev` 后自动同步自己的 test Profile；这不运行 GitHub Actions，也不替代维护者验收。同步工件、日志和备份在 `tmp/dev-sync/`。
 
-## 正式 Release
+## 版本证据与正式发布
 
-正式发布使用版本 tag，tag 必须与 `code/packages/dev-workbench/package.json` 的版本一致：
+`master` 只整体接收已验收的 `dev`，不直接开发。维护者如需创建正式 Release，先核对插件 package.json 版本、完整 Commit、实际制品和 SHA-256；版本 tag 不触发远端发布，推送 tag 或上传须由维护者另行授权。
 
-```powershell
-# 先将 package.json version 改为 0.1.6，并合并到 dev
-git tag v0.1.6
-git push origin v0.1.6
-```
+版本计划只负责登记：将 active 版本人工推进为 released 时，记录完整发布 Commit、安装包标识和 SHA-256、验收报告或 Run 编号，以及本地 Git 检查时的基线提交。应用只证明该 Commit 已进入本地可见基线，不校验外部制品内容，不声称真实验收通过，也不运行构建、部署或回滚。没有记录的历史版本仍可读，不补造证据。
 
-`v*.*.*` tag 会触发相同的验证和打包流程，然后创建 GitHub Release，上传插件包和 `SHA256SUMS.txt`。如果 tag 版本与 package.json 不一致，发布任务会失败，不会创建错误版本的 Release。
+## 发布后问题与回退
 
-## 约束
-
-- `dev` 构建包是 CI Artifact，不是正式 GitHub Release；
-- `tmp/` 保持忽略，避免把二进制构建产物提交进源码仓库；历史 `release/` 目录已删除；
-- tag 发布需要仓库 Actions 允许 `contents: write`；
-- 版本号以 `code/packages/dev-workbench/package.json` 为唯一来源。
+从版本详情「记录版本问题」进入已有问题台账，来源固定绑定版本 ID 和发布 Commit，版本详情也可回查这些条目。仅记实际观察到的问题或健康检查异常；不自动生成需求或改变问题状态。若需要回退，先在问题中记录异常证据、当前包与上一已知良好版本的 Commit/包哈希，由维护者审核回退范围与目标后执行。随后把实际回退结果和复验记录补到原问题。WorkBench 不自动执行部署或回退。

@@ -22,7 +22,7 @@ status: active
 | 产品文档模板 | [产品文档模板.md](docs/产品文档模板.md)（由插件包 `templates/docs/product-document.md` 派生，可照抄） |
 | 术语表 | [GLOSSARY.md](docs/GLOSSARY.md) |
 | 功能设计 | `docs/功能模块/<模块>/功能用例.csv` |
-| pytest 用例与数据 | `testcases/<模块>/{api_case,business_case,data}/` |
+| pytest 用例与数据 | `testcases/<模块>/{api_case,business_case,perf,data}/` |
 | 环境 | `test_data/env-*.yaml` |
 | 报告与证据 | `reports/<runId>/` |
 

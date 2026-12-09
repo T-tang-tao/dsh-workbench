@@ -2,10 +2,12 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { ModuleProps } from '../../src/client/ui.js'
-import type { AssetView, AutomationView, DocumentList } from '../../src/shared/api.js'
+import type { AssetView, AutomationView, CollaborationView, DocumentList } from '../../src/shared/api.js'
 import { ProjectAssets } from '../../src/client/modules/ProjectAssets.js'
-import { ProjectLifecycle } from '../../src/client/modules/ProjectLifecycle.js'
-import { ProjectWork, WorkStart } from '../../src/client/modules/ProjectWork.js'
+import { collaborationRepoLabel, ProjectLifecycle } from '../../src/client/modules/ProjectLifecycle.js'
+import { ProjectOnboarding, onboardingSteps } from '../../src/client/modules/ProjectOnboarding.js'
+import { Home } from '../../src/client/modules/Home.js'
+import { ProjectWork } from '../../src/client/modules/ProjectWork.js'
 
 function assets(): AssetView {
   return {
@@ -101,6 +103,53 @@ describe('project lifecycle view', () => {
     expect(html).toContain('暂不可用')
     expect(html).not.toContain('>0</')
   })
+
+  it('renders the read-only collaboration baseline from the project view', () => {
+    const base = state()
+    const collaboration: CollaborationView = {
+      available: true, mode: 'git', baselineBranch: 'master', integrationBranch: 'dev', reason: '', errors: [],
+      repos: [{
+        repoRoot: 'C:/demo', kinds: ['assets', 'code'], branch: 'work/demo', baseline: 'master', head: 'abc1234',
+        dirty: true, changedCount: 2, changed: ['docs/a.md', 'code/b.ts'], ahead: 1, behind: 2, merged: false,
+        remote: 'https://github.com/acme/demo.git', error: '',
+      }],
+    }
+    const html = renderToStaticMarkup(React.createElement(ProjectLifecycle, {
+      store: store(), state: { ...base, project: { ...base.project!, collaboration } }, navigate: noop,
+    }))
+    for (const text of ['协作基线', '资产与代码仓库', 'work/demo', 'master', '未提交 2 个文件', '领先 1', '落后 2', '只读 Git 状态', 'github.com/acme/demo', '推送分支', '创建 PR', 'PR 状态', '同步基线']) expect(html).toContain(text)
+    expect(html).not.toContain('secret')
+  })
+
+  it('labels separate repositories and hides the collaboration card in local mode', () => {
+    expect(collaborationRepoLabel(['assets'])).toBe('资产仓库')
+    expect(collaborationRepoLabel(['code'])).toBe('代码仓库')
+    expect(collaborationRepoLabel(['assets', 'code'])).toBe('资产与代码仓库')
+    const base = state()
+    const html = renderToStaticMarkup(React.createElement(ProjectLifecycle, {
+      store: store(), state: { ...base, project: { ...base.project!, collaboration: { available: false, mode: 'local', reason: '未配置', repos: [], errors: [] } } }, navigate: noop,
+    }))
+    expect(html).not.toContain('协作基线')
+  })
+
+  it('offers a three-role onboarding entry and derives steps from real assets', () => {
+    const html = renderToStaticMarkup(React.createElement(ProjectOnboarding, { state: state(), navigate: noop }))
+    for (const text of ['接手向导', '我是产品', '我是测试', '我是开发', '先选择你的角色']) expect(html).toContain(text)
+    expect(onboardingSteps('product', {
+      productDocs: state().assets!.productDocs,
+      requirements: state().assets!.requirements,
+      pendingFunctionalReviews: 1,
+      functionalCases: 1,
+      proposalCount: 0,
+    }).map(step => step.state)).toEqual(['done', 'todo'])
+    expect(onboardingSteps('test', {
+      productDocs: state().assets!.productDocs,
+      requirements: state().assets!.requirements,
+      pendingFunctionalReviews: 1,
+      functionalCases: 1,
+      proposalCount: 0,
+    }).map(step => step.page)).toEqual(['requirements', 'docs', 'requirements', 'cases', 'execution'])
+  })
 })
 
 describe('project assets view', () => {
@@ -132,15 +181,17 @@ describe('project assets view', () => {
 })
 
 describe('project work view', () => {
-  it('asks what work the user wants instead of which role they are', () => {
-    const html = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services: {} }))
-    for (const text of ['开始一次工作', '任务单', '最近执行记录', '结果去哪', '需求与产品设计', '测试设计', '代码变更分析', '自动化测试开发', '测试执行与分析', '完整功能研发']) expect(html).toContain(text)
-    expect(html).toContain('aria-label="用一句话描述你要完成的工作"')
-    expect(html).toContain('系统不问你是什么角色')
+  it('shows the project ticket panel without a second work composer', () => {
+    const html = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services: {}, projectId: 'demo' }))
+    for (const text of ['示例 · 任务单', '最近执行记录', '结果去哪']) expect(html).toContain(text)
+    // 正式工作入口只在 WorkEntry 的 Home 创建器里；项目辅助区不再出现第二套输入。
+    expect(html).not.toContain('开始一次工作')
+    expect(html).not.toContain('系统不问你是什么角色')
+    expect(html).not.toContain('需求与产品设计')
   })
 
   it('explains the missing task service instead of breaking the page', () => {
-    const html = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services: {} }))
+    const html = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services: {}, projectId: 'demo' }))
     expect(html).toContain('未安装智能任务编排插件')
     expect(html).toContain('还没有执行记录')
   })
@@ -157,20 +208,19 @@ describe('project work view', () => {
         workflow: vi.fn().mockResolvedValue([]),
       },
     } as unknown as ModuleProps['services']
-    const html = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services }))
+    const html = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services, projectId: 'demo' }))
     expect(html).toContain('打开项目看板')
     // SSR 首帧任务单尚未读回：按钮应禁用并说明正在读取，而不是先给一个可点击的空动作。
     expect(html).toMatch(/disabled="" title="正在读取任务单"/)
-    const missing = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services: { superagentProject: { list: vi.fn().mockResolvedValue([]), open, workflow: vi.fn().mockResolvedValue([]) } } as unknown as ModuleProps['services'] }))
+    const missing = renderToStaticMarkup(React.createElement(ProjectWork, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services: { superagentProject: { list: vi.fn().mockResolvedValue([]), open, workflow: vi.fn().mockResolvedValue([]) } } as unknown as ModuleProps['services'], projectId: 'demo' }))
     expect(missing).toContain('打开项目看板')
     expect(missing).toMatch(/disabled="" title="正在读取任务单"/)
   })
 
-  it('renders the six entry radios with the first selected by default', () => {
-    const html = renderToStaticMarkup(React.createElement(WorkStart, { selected: 'requirement-design', onSelect: noop, intent: '', onIntent: noop, onSubmit: noop }))
-    expect(html.match(/role="radio"/g)?.length).toBe(6)
-    expect(html.match(/aria-checked="true"/g)?.length).toBe(1)
-    expect(html).toContain('需求与产品设计')
-    expect(html).toContain('准备 Agent 任务')
+  it('renders the six quick-start intents in the single work composer', () => {
+    const html = renderToStaticMarkup(React.createElement(Home, { store: store(), state: state(), navigate: noop, onAgent: vi.fn(), services: {}, projectId: '', onProjectChange: noop }))
+    expect(html.match(/class="twb-home-intent"/g)?.length).toBe(6)
+    for (const text of ['修 Bug', '想法调研成需求', '需求到交付', '只分析问题', '测试设计与执行', '代码变更分析']) expect(html).toContain(text)
+    expect(html).toContain('交给主控安排')
   })
 })

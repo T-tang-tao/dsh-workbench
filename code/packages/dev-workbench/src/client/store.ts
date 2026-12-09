@@ -1,10 +1,10 @@
-import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackUpdate, FeedbackWrite, HistoryPage, ImpactView, OpenApiPreview, OverviewView, ProjectView, ProposalUpdate, ProposalWrite, ProposalReviseRequest, RunRequest, RunView, TaskView, VersionTestPlan, WorkspaceView, CockpitView, ProjectInitDraft, ProjectInitDraftPatch, ProjectInitProgress, ProjectInitResult, ProjectInitSource, ProjectInitSourceScan } from '../shared/api.js'
+import type { ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, DefectUpdate, DefectWrite, DocumentContent, DocumentList, FeedbackUpdate, FeedbackWrite, HistoryPage, ImpactView, OpenApiPreview, OverviewView, ProjectView, ProposalUpdate, ProposalWrite, ProposalReviseRequest, RunRequest, RunView, TaskView, VersionTestPlan, WorkspaceView, CockpitView, ProjectInitDraft, ProjectInitDraftPatch, ProjectInitProgress, ProjectInitResult, ProjectInitSource, ProjectInitSourceScan, ProjectInitRepository, ProjectGitTopology, ProjectGitTopologyView, GithubRepository, ProjectInitRecovery } from '../shared/api.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
 import { domainOf, domains, firstSection, type DomainId, type SectionId } from './navigation.js'
 import { appendLogs, emptyLogs, executionLevels, executionSuites, initialFilters, runRequest, terminal, type Filters, type LogState } from './model.js'
 import type { ProjectMigrateResult } from '../shared/api.js'
-import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite } from '../shared/api.js'
-import type { ProductDocsView } from '../shared/api.js'
+import type { FileView, FileUploadBeginRequest, FileUploadRequest, FileUploadChunkRequest, FileUploadSession, FileReadRequest, FileDeleteRequest, FileChunk, EnvironmentView, EnvironmentDocument, EnvironmentWrite, EnvironmentHealth, EnvironmentOverride } from '../shared/api.js'
+import type { ProductDocsView, ProductDocReviewRequest, ProductDocCommitRequest, DocumentHistoryResult, DocumentBaselineResult, DocumentVersionResult, PrStatusResult, ReleasesView, ReleasePlanWrite, ReleaseStatusWrite, ProductDocsBaselineView, RuntimeStatus } from '../shared/api.js'
 
 /** 宿主 busy 错误表示写锁被占用、本次操作没有执行：这类错误可以安全重试。 */
 function busyError(error: unknown): boolean { return /正忙|\bbusy\b/i.test(errorText(error)) }
@@ -38,20 +38,24 @@ export interface CheckSnapshot { title: string; result: CheckView; env: string; 
 export interface ArtifactSnapshot { runId: string; name: string; data?: ArtifactView; error?: string; inspection?: RunView }
 export interface PendingFileCleanup { workspaceRoot: string; projectId: string; uploadId: string; name: string; error: string; cleaning: boolean }
 /** 建项弹窗第一屏只选来源；名称、ID 与技术栈由 Agent 在会话里与用户确认。 */
-export interface ProjectDialog { mode: 'init' | 'remove'; source: ProjectInitSource; brief: string; name: string; id: string; path: string; remoteUrl: string; branch: string; assetsDir: string; scan?: ProjectInitSourceScan; error: string; deleteFiles: boolean; projectId?: string }
+export interface ProjectDialog { mode: 'init' | 'remove'; source: ProjectInitSource; brief: string; name: string; id: string; path: string; remoteUrl: string; branch: string; assetsDir: string; scan?: ProjectInitSourceScan; error: string; deleteFiles: boolean; projectId?: string; repository?: ProjectInitRepository | null; repositories?: GithubRepository[]; repositoriesError?: string; codeSource?: 'github' | 'paste' | 'local' | 'remote-only'; assetSource?: 'skeleton' | 'clone' | 'local' | 'preserve'; assetRemoteUrl?: string; assetBranch?: string; gitTopology?: ProjectGitTopology }
 /** 建项会话：原生会话与右栏初始化面板共享同一个 initId；工作区用于阻止跨工作区误恢复。 */
-export interface ProjectInitSession { initId: string; sessionId: string; workspaceRoot: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; error: string; executing: boolean; planInvalidated: boolean; planEdits?: ProjectInitDraft; planEditsDirty: boolean }
+export interface ProjectInitSession { initId: string; sessionId: string; workspaceRoot: string; source: ProjectInitSource; brief: string; path: string; remoteUrl: string; branch: string; assetsDir: string; status?: ProjectInitProgress; error: string; executing: boolean; planInvalidated: boolean; planEdits?: ProjectInitDraft; planEditsDirty: boolean; repositoryNameWithOwner?: string; assetRemoteUrl?: string; assetBranch?: string; gitTopology?: ProjectGitTopology }
 export interface WorkbenchState {
   workspace?: WorkspaceView; project?: ProjectView; assets?: AssetView; filters: Filters
   collection?: CollectionSnapshot; selected: string[]; selection: RunRequest['selection']; rerun: string; runPlan?: { id: string; name: string }; preview?: CommandView
   task?: TaskView; hostTask?: TaskView; logs: LogState; history?: HistoryPage; check?: CheckSnapshot; probe?: CheckSnapshot
   artifact?: ArtifactSnapshot; loading: readonly string[]; error: string; notice: string; noticeTone: 'success' | 'warning'
   viewFilters: Record<string, ViewFilter>; caseTab: 'functional' | 'automation' | 'executable'; overviewProjectIds: string[]
-  overview?: OverviewView; automation?: AutomationView; impact?: ImpactView; openApiPreview?: OpenApiPreview
+  overview?: OverviewView; automation?: AutomationView; impact?: ImpactView; openApiPreview?: OpenApiPreview; releases?: ReleasesView; productDocsBaseline?: ProductDocsBaselineView
   projectDialog?: ProjectDialog; projectInit?: ProjectInitSession; contextGeneration: number
   files?: FileView; environments?: EnvironmentView
+  /** 当前选中环境最近一次健康检测；未检测过时缺省，页面不得显示为健康。 */
+  environmentHealth?: EnvironmentHealth
+  /** 正式执行前被门禁拦下的健康结论；存在时页面显示阻断弹窗。 */
+  environmentBlock?: EnvironmentHealth
   sections: Record<DomainId, SectionId>; automationTab: 'api' | 'scenario'
-  documents?: DocumentList; document?: DocumentContent; tasks?: TaskView[]
+  documents?: DocumentList; document?: DocumentContent; tasks?: TaskView[]; projectGit?: ProjectGitTopologyView
   cockpit?: CockpitView
   pendingFileCleanups: PendingFileCleanup[]
   migration?: ProjectMigrateResult
@@ -59,14 +63,16 @@ export interface WorkbenchState {
   agentCenterTarget?: AgentCenterTarget
   /** 扩展页 used-by 的一次性交接：打开团队画布并选中该 Agent。 */
   teamAgentTarget?: string
+  /** Workbench 托管 Python Runtime 的当前状态；安装中输入框轮询刷新，失败后保留供诊断。 */
+  runtime?: RuntimeStatus
 }
 
 /** 跨页面打开项目画布/需求详情的一次性目标；不写入 URL，也不改变工作台当前项目。 */
 export interface AgentCenterTarget { projectId: string; ticketId?: string }
 
 const PROJECT_INIT_STORAGE_PREFIX = 'dsh-dev-workbench.project-init.v1:'
-type ProjectInitContext = Pick<ProjectInitSession, 'initId' | 'sessionId' | 'workspaceRoot' | 'source' | 'brief' | 'path' | 'remoteUrl' | 'branch' | 'assetsDir'>
-const PROJECT_INIT_SOURCES: readonly ProjectInitSource[] = ['unified', 'existing', 'remote-code-separate-docs', 'unsure']
+type ProjectInitContext = Pick<ProjectInitSession, 'initId' | 'sessionId' | 'workspaceRoot' | 'source' | 'brief' | 'path' | 'remoteUrl' | 'branch' | 'assetsDir' | 'repositoryNameWithOwner' | 'assetRemoteUrl' | 'assetBranch' | 'gitTopology'>
+const PROJECT_INIT_SOURCES: readonly ProjectInitSource[] = ['unified', 'existing', 'repository', 'remote-code-separate-docs', 'unsure']
 
 /** 浏览器本地存储只保存会话关联与首屏输入；Host 状态和冻结计划始终按 initId 重新读取。 */
 function projectInitStorage(): Storage | undefined {
@@ -79,7 +85,7 @@ function readProjectInitContext(sessionId: string): ProjectInitContext | undefin
   try {
     const parsed = JSON.parse(storage.getItem(projectInitStorageKey(sessionId)) || '') as Record<string, unknown>
     if (parsed.schemaVersion !== 1 || parsed.sessionId !== sessionId || typeof parsed.initId !== 'string' || typeof parsed.workspaceRoot !== 'string' || !PROJECT_INIT_SOURCES.includes(parsed.source as ProjectInitSource) || typeof parsed.brief !== 'string' || typeof parsed.path !== 'string' || typeof parsed.remoteUrl !== 'string' || typeof parsed.branch !== 'string' || typeof parsed.assetsDir !== 'string') return undefined
-    return { initId: parsed.initId, sessionId, workspaceRoot: parsed.workspaceRoot, source: parsed.source as ProjectInitSource, brief: parsed.brief, path: parsed.path, remoteUrl: parsed.remoteUrl, branch: parsed.branch, assetsDir: parsed.assetsDir }
+    return { initId: parsed.initId, sessionId, workspaceRoot: parsed.workspaceRoot, source: parsed.source as ProjectInitSource, brief: parsed.brief, path: parsed.path, remoteUrl: parsed.remoteUrl, branch: parsed.branch, assetsDir: parsed.assetsDir, repositoryNameWithOwner: typeof parsed.repositoryNameWithOwner === 'string' ? parsed.repositoryNameWithOwner : undefined, assetRemoteUrl: typeof parsed.assetRemoteUrl === 'string' ? parsed.assetRemoteUrl : undefined, assetBranch: typeof parsed.assetBranch === 'string' ? parsed.assetBranch : undefined, gitTopology: parsed.gitTopology === 'dual' || parsed.gitTopology === 'preserve' || parsed.gitTopology === 'skip' ? parsed.gitTopology : 'single' }
   } catch { return undefined }
 }
 function persistProjectInitContext(context: ProjectInitContext): void {
@@ -119,6 +125,7 @@ export class WorkbenchStore {
   private readonly projectTabs = new Map<string, Pick<WorkbenchState, 'sections' | 'automationTab'>>()
   private filesGeneration = 0
   private environmentsGeneration = 0
+  private environmentHealthGeneration = 0
   private environmentDocumentGeneration = 0
   private environmentMutationGeneration = 0
   private overviewGeneration = 0
@@ -126,12 +133,17 @@ export class WorkbenchStore {
   private readonly taskSnapshots = new Map<string, TaskView>()
   private documentGeneration = 0
   private tasksGeneration = 0
+  private projectGitProjectId = ''
   private readonly archiveInspections = new Map<string, RunView>()
   private generation = 0
   private requestGeneration = 0
   private historyGeneration = 0
   private workspaceGeneration = 0
   private cacheEpoch = 0
+  /** 资产请求代次：同一项目内的旧请求（静默轮询）返回后不得覆盖更新的快照。 */
+  private assetsGeneration = 0
+  /** 每个缓存键最近一次写入的请求代次，用于拒绝晚到的旧快照。 */
+  private readonly cacheStamps = new Map<string, number>()
   private artifactGeneration = 0
   private projectPreviewGeneration = 0
   private projectInitOpener: ((sessionId: string) => void) | undefined
@@ -139,6 +151,8 @@ export class WorkbenchStore {
   private polling = false
   private quietAssetPoll = false
   private timer: ReturnType<typeof setTimeout> | undefined
+  private runtimeTimer: ReturnType<typeof setTimeout> | undefined
+  private runtimeGeneration = 0
   constructor(readonly api: WorkbenchRemote) {}
   getSnapshot = (): WorkbenchState => this.state
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
@@ -246,7 +260,7 @@ export class WorkbenchStore {
   /** 重新打开当前建项会话，不创建第二个初始化编号。 */
   openProjectInitSession(): void { const session = this.state.projectInit; if (session) this.projectInitOpener?.(session.sessionId) }
   closeProjectDialog(): void { this.projectPreviewGeneration++; this.patch({ projectDialog: undefined }); this.loading("project-scan", false) }
-  updateProjectDialog(patch: Partial<Pick<ProjectDialog, "source" | "brief" | "name" | "id" | "path" | "remoteUrl" | "branch" | "assetsDir" | "deleteFiles">>): void {
+  updateProjectDialog(patch: Partial<Pick<ProjectDialog, "source" | "brief" | "name" | "id" | "path" | "remoteUrl" | "branch" | "assetsDir" | "deleteFiles" | "repository" | "repositories" | "repositoriesError" | "codeSource" | "assetSource" | "assetRemoteUrl" | "assetBranch" | "gitTopology">>): void {
     const dialog = this.state.projectDialog; if (!dialog || this.state.loading.includes("project-mutation")) return
     if ("path" in patch || "source" in patch) { this.projectPreviewGeneration++; this.loading("project-scan", false) }
     this.patch({ projectDialog: { ...dialog, ...patch, error: "", ...("path" in patch || "source" in patch ? { scan: undefined } : {}) } })
@@ -264,8 +278,89 @@ export class WorkbenchStore {
       if (token === this.projectPreviewGeneration && generation === this.workspaceGeneration && this.state.projectDialog) this.patch({ projectDialog: { ...this.state.projectDialog, error: errorText(error) } })
     } finally { if (token === this.projectPreviewGeneration) this.loading("project-scan", false) }
   }
-  /** 记录建项会话：原生会话与右栏面板共用同一个 initId，并按 sessionId 保存刷新恢复所需的上下文。 */
-  startProjectInitSession(input: ProjectInitContext): void {
+  /** 检查 gh 登录态并列出仓库；失败保留错误原因，不把空列表当成「没有仓库」。 */
+  async loadGithubRepositories(): Promise<void> {
+    const dialog = this.state.projectDialog
+    const workspace = this.state.workspace
+    if (dialog?.mode !== "init" || !workspace?.configured) return
+    this.patch({ projectDialog: { ...dialog, repositoriesError: "正在检查 GitHub 登录态…" } })
+    try {
+      const result = await value(this.api.listGithubRepositories({ limit: 100 }))
+      const current = this.state.projectDialog
+      if (current?.mode === "init") this.patch({ projectDialog: { ...current, repositories: result.repositories, repositoriesError: result.error } })
+    } catch (error) {
+      const current = this.state.projectDialog
+      if (current?.mode === "init") this.patch({ projectDialog: { ...current, repositoriesError: errorText(error) } })
+    }
+  }
+  /** 选中仓库先填 owner/repo，再探测默认分支并预填标识与目录。 */
+  chooseRepository(nameWithOwner: string): void {
+    this.updateProjectDialog({ remoteUrl: nameWithOwner, codeSource: "github" })
+    void this.inspectRepository(nameWithOwner)
+  }
+  async inspectRepository(nameWithOwner: string): Promise<void> {
+    try {
+      const repository = await value(this.api.inspectGithubRepository({ repository: nameWithOwner }))
+      const current = this.state.projectDialog
+      if (current?.mode !== "init" || current.remoteUrl.trim() !== nameWithOwner) return
+      const workspaceRoot = (this.state.workspace?.workspaceRoot || "").replace(/[\\/]+$/, "")
+      const name = repository.nameWithOwner.split("/").pop() || ""
+      const id = name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "project"
+      this.patch({ projectDialog: {
+        ...current,
+        repository: { provider: "github", nameWithOwner: repository.nameWithOwner, url: repository.url || "", defaultBranch: repository.defaultBranch || "", isPrivate: repository.isPrivate },
+        name, id, branch: repository.defaultBranch || "",
+        path: workspaceRoot ? `${workspaceRoot}/${name}` : "",
+        repositoriesError: "",
+      } })
+    } catch (error) {
+      const current = this.state.projectDialog
+      if (current?.mode === "init") this.patch({ projectDialog: { ...current, repositoriesError: errorText(error) } })
+    }
+  }
+  /** 对账：adopt 只补登记，cleanup 只删本次产物，preserve 拒绝并提示手工处理。 */
+  async resolveProjectInitRecovery(initId: string, action: 'adopt' | 'cleanup' | 'preserve'): Promise<ProjectInitRecovery | undefined> {
+    const workspace = this.state.workspace
+    if (!workspace?.configured) return undefined
+    try {
+      const recovery = await value(this.api.resolveProjectInitRecovery({ workspaceRoot: workspace.workspaceRoot, initId, action }))
+      await this.refreshProjectInit(initId)
+      if (recovery.recommended === 'none' || recovery.terminalState === 'completed') this.notify("初始化对账完成。")
+      return recovery
+    } catch (error) {
+      if (this.state.projectInit?.initId === initId) this.patchProjectInit({ error: errorText(error) })
+      return undefined
+    }
+  }
+  /** 读取当前项目 Git 拓扑；只读，不改任何仓库。 */
+  async loadProjectGit(): Promise<void> {
+    const projectId = this.state.filters.projectId
+    if (!projectId) return
+    if (this.projectGitProjectId !== projectId) { this.projectGitProjectId = projectId; this.patch({ projectGit: undefined }) }
+    try { this.patch({ projectGit: await value(this.api.projectGitStatus(projectId)) }) }
+    catch (error) { this.patch({ projectGit: undefined }); this.fail(error) }
+  }
+  /** 初始化缺失仓库；不做首次提交。 */
+  async initProjectGit(target: 'root' | 'code' | 'workspace'): Promise<boolean> {
+    const projectId = this.state.filters.projectId
+    if (!projectId) return false
+    try {
+      this.patch({ projectGit: await value(this.api.projectGitInit({ projectId, target })) })
+      this.notify('Git 仓库已初始化（未提交）。')
+      return true
+    } catch (error) { this.patch({ error: errorText(error) }); return false }
+  }
+  /** 设置或修改 origin；不推送。 */
+  async setProjectGitRemote(target: 'root' | 'code' | 'workspace', remoteUrl: string): Promise<boolean> {
+    const projectId = this.state.filters.projectId
+    if (!projectId) return false
+    try {
+      this.patch({ projectGit: await value(this.api.projectGitSetRemote({ projectId, target, remoteUrl })) })
+      this.notify('远端地址已保存（未推送）。')
+      return true
+    } catch (error) { this.patch({ error: errorText(error) }); return false }
+  }
+  /** 记录建项会话：原生会话与右栏面板共用同一个 initId，并按 sessionId 保存刷新恢复所需的上下文。 */  startProjectInitSession(input: ProjectInitContext): void {
     persistProjectInitContext(input)
     this.patch({ projectInit: { ...input, status: undefined, error: "", executing: false, planInvalidated: false, planEditsDirty: false }, projectDialog: undefined })
     this.projectInitOpener?.(input.sessionId)
@@ -559,11 +654,34 @@ export class WorkbenchStore {
     try { const impact = await this.cached(`impact:${projectId}`, () => value(this.api.impact(projectId)), force); if (token === this.generation) this.patch({ impact }) }
     catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('impact', false) }
   }
+  /** 版本计划只读投影：Git 失败时后端返回待确认，不阻断页面。 */
+  async loadReleases(force = false): Promise<void> {
+    const { projectId } = this.state.filters; if (!projectId) return
+    const token = this.generation; this.loading('releases', true)
+    try { const releases = await this.cached(`releases:${projectId}`, () => value(this.api.releases(projectId)), force); if (token === this.generation) this.patch({ releases }) }
+    catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('releases', false) }
+  }
+  async saveReleasePlan(request: Omit<ReleasePlanWrite, 'projectId'>): Promise<boolean> {
+    let saved = false; const projectId = this.state.filters.projectId
+    await this.action('save-release-plan', () => value(this.api.saveReleasePlan({ ...request, projectId })), releases => {
+      this.invalidateProjectAssets(projectId); this.cache.set(`releases:${projectId}`, releases)
+      this.patch({ releases, notice: '版本计划已保存。' }); saved = true
+    })
+    return saved
+  }
+  async setReleaseStatus(request: Omit<ReleaseStatusWrite, 'projectId'>): Promise<boolean> {
+    let saved = false; const projectId = this.state.filters.projectId
+    await this.action('set-release-status', () => value(this.api.setReleaseStatus({ ...request, projectId })), releases => {
+      this.invalidateProjectAssets(projectId); this.cache.set(`releases:${projectId}`, releases)
+      this.patch({ releases, notice: '版本状态已推进。' }); saved = true
+    })
+    return saved
+  }
   async configureSource(config: unknown): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('save-source', () => value(this.api.configureSource({ projectId, json: JSON.stringify(config), expectedRevision: this.state.impact?.revision })), impact => { this.acceptImpact(impact); saved = true; this.notify('远端仓库与扫描配置已保存。') }); return saved }
-  async analyzeChanges(base?: string): Promise<void> { const projectId = this.state.filters.projectId; await this.action('analyze', () => value(this.api.analyzeChanges({ projectId, ...(base ? { base } : {}) })), impact => { this.acceptImpact(impact); this.notify('提交影响分析已保存，请审阅版本测试计划。') }); if (this.state.error) await this.loadImpact(true) }
+  async analyzeChanges(base?: string, branch?: string): Promise<boolean> { const projectId = this.state.filters.projectId; let saved = false; await this.action('analyze', () => value(this.api.analyzeChanges({ projectId, ...(base ? { base } : {}), ...(branch ? { branch } : {}) })), impact => { this.acceptImpact(impact); saved = true; this.notify('提交影响分析已保存，请审阅版本测试计划。') }); if (this.state.error) await this.loadImpact(true); return saved }
   async savePlan(plan: VersionTestPlan): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('save-plan', () => value(this.api.saveVersionPlan({ projectId, json: JSON.stringify(plan), expectedRevision: this.state.impact?.revision })), impact => { this.acceptImpact(impact); saved = true; this.notify('版本测试计划已保存。') }); return saved }
   async reviewFunctional(caseIds: string[], reviewed: boolean): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; await this.action('review-cases', () => value(this.api.reviewFunctionalCases({ projectId, caseIds, reviewed })), assets => { this.invalidateProjectAssets(projectId); this.cache.set(`assets:${projectId}`, assets); this.patch({ assets, notice: reviewed ? '功能用例已标记完成评审。' : '功能用例已恢复待评审。' }); saved = true }); return saved }
-  async createFeedback(draft: Omit<FeedbackWrite, 'projectId'>): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; await this.action('create-feedback', () => this.ledgerOk(value(this.api.createFeedback({ projectId, ...draft }))), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); this.notify('问题已登记。'); saved = true }); return saved }
+  async createFeedback(draft: Omit<FeedbackWrite, 'projectId'>, expectedProjectId?: string): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; if (expectedProjectId && projectId !== expectedProjectId) { this.notify('项目已切换，请重新选择版本。'); return false } await this.action('create-feedback', () => this.ledgerOk(value(this.api.createFeedback({ projectId, ...draft }))), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); this.notify('问题已登记。'); saved = true }); return saved }
   async createDefect(draft: Omit<DefectWrite, 'projectId'>): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; await this.action('create-defect', () => this.ledgerOk(value(this.api.createDefect({ projectId, ...draft }))), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); this.notify('缺陷已登记，当前状态为新登记。'); saved = true }); return saved }
   async updateDefectStatus(defectId: string, status: string, regressionCaseIds?: string[]): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; const payload: DefectUpdate = { projectId, defectId, status, ...(regressionCaseIds ? { regressionCaseIds } : {}) }; await this.action('update-defect', () => this.ledgerOk(value(this.api.updateDefect(payload))), () => { this.invalidateProjectAssets(projectId); saved = true }); // 写入必须回读后再返回：页面上的状态、回归用例与保存提示都以台账为准，不能靠本地猜测。
     if (saved) await this.loadAssets(true); return saved }
@@ -573,22 +691,60 @@ export class WorkbenchStore {
   async reviseProposal(proposalId: string, draft: Omit<ProposalReviseRequest, 'projectId' | 'proposalId'>): Promise<boolean> { let saved = false; const projectId = this.state.filters.projectId; if (!projectId) return saved; const payload: ProposalReviseRequest = { projectId, proposalId, ...draft }; await this.action('revise-proposal', () => this.ledgerOk(value(this.api.reviseProposal(payload))), () => { this.invalidateProjectAssets(projectId); void this.loadAssets(true); this.notify('方案正文已修订，修订记录已留痕。'); saved = true }); return saved }
   /** 旧台账写操作返回 ok/rowJson 信封：ok:false 必须当失败抛出，否则页面会误报成功。 */
   private async ledgerOk(run: Promise<{ ok: boolean; errorCode?: string; errorMessage?: string }>): Promise<{ ok: boolean; errorCode?: string; errorMessage?: string }> { const result = await run; if (result.ok !== true) throw new Error(`${result.errorCode ?? 'ERROR'}：${result.errorMessage ?? '写操作失败'}`); return result }
-  private invalidateProjectAssets(projectId: string): void { this.cacheEpoch++; for (const key of this.cache.keys()) if (key.includes(`:${projectId}`)) this.cache.delete(key); for (const key of this.inflight.keys()) if (key.includes(`:${projectId}`)) this.inflight.delete(key); this.patch({ overview: undefined, cockpit: undefined }) }
+  private invalidateProjectAssets(projectId: string): void { this.assetsGeneration++; this.cacheEpoch++; for (const key of this.cache.keys()) if (key.includes(`:${projectId}`)) this.cache.delete(key); for (const key of this.inflight.keys()) if (key.includes(`:${projectId}`)) this.inflight.delete(key); this.patch({ overview: undefined, cockpit: undefined }) }
   private acceptImpact(impact: ImpactView): void { this.invalidateProjectAssets(impact.projectId); this.cache.set(`impact:${impact.projectId}`, impact); this.patch({ impact }) }
-  private async cached<T>(key: string, load: () => Promise<T>, force = false): Promise<T> {
+  private async cached<T>(key: string, load: () => Promise<T>, force = false, stamp?: number): Promise<T> {
     if (force) this.cache.delete(key)
     if (this.cache.has(key)) return this.cache.get(key) as T
     // 写后强刷（force）不能复用写前已在途的请求：否则旧快照会在新数据之后落地，页面看起来「保存了但没变」。
     const pending = force ? undefined : this.inflight.get(key)
     if (pending) return pending as Promise<T>
     const epoch = this.cacheEpoch
-    const request = load().then(result => { if (!this.disposed && epoch === this.cacheEpoch) this.cache.set(key, result); return result }).finally(() => { if (this.inflight.get(key) === request) this.inflight.delete(key) })
+    const request = load().then(result => {
+      // stamp 是请求代次：晚到的旧请求（例如写前发起的轮询）不得覆盖缓存里的新快照。
+      if (this.disposed || epoch !== this.cacheEpoch) return result
+      if (stamp !== undefined && stamp < (this.cacheStamps.get(key) ?? 0)) return result
+      this.cache.set(key, result)
+      if (stamp !== undefined) this.cacheStamps.set(key, stamp)
+      return result
+    }).finally(() => { if (this.inflight.get(key) === request) this.inflight.delete(key) })
     this.inflight.set(key, request); return request
   }
   /** 保存连接设置前先确认解释器可执行：返回中文失败原因，空串表示可用。 */
   async probeExecutable(command: string): Promise<string> {
     try { const probe = await value(this.api.probeExecutable(command)); return probe.ok ? '' : probe.error || `Python 解释器不可用：${command}。` }
     catch (error) { return errorText(error) }
+  }
+  /** Runtime 状态独立于工作区读取：安装中持续轮询，就绪或失败后停止，页面无需手动刷新。 */
+  async loadRuntimeStatus(): Promise<void> {
+    const token = ++this.runtimeGeneration
+    try {
+      const runtime = await value(this.api.runtimeStatus())
+      if (this.disposed || token !== this.runtimeGeneration) return
+      const wasReady = this.state.runtime?.state === 'ready'
+      this.patch({ runtime })
+      if (runtime.state === 'checking' || runtime.state === 'installing') {
+        if (this.runtimeTimer) clearTimeout(this.runtimeTimer)
+        this.runtimeTimer = setTimeout(() => { this.runtimeTimer = undefined; void this.loadRuntimeStatus() }, 1500)
+      } else if (runtime.state === 'ready' && !wasReady) {
+        // 首次就绪后补齐此前被 Runtime 门禁挡住的工作区读取。
+        if (!this.state.workspace || !this.state.workspace.configured) void this.loadWorkspace(true)
+      }
+    } catch (error) {
+      if (this.disposed || token !== this.runtimeGeneration) return
+      this.patch({ runtime: { state: 'failed', phase: 'check', version: '', platform: '', arch: '', error: errorText(error), errorCode: 'RUNTIME_STATUS_UNAVAILABLE', retryable: true, diagnostics: [], managed: true } })
+    }
+  }
+  /** 用户显式重试；失败不会自动循环，只有这里会再次触发安装。 */
+  async retryRuntime(): Promise<void> {
+    this.runtimeGeneration++
+    if (this.runtimeTimer) { clearTimeout(this.runtimeTimer); this.runtimeTimer = undefined }
+    try {
+      const runtime = await value(this.api.retryRuntime())
+      if (this.disposed) return
+      this.patch({ runtime })
+      if (runtime.state === 'checking' || runtime.state === 'installing') void this.loadRuntimeStatus()
+    } catch (error) { this.patch({ runtime: { ...(this.state.runtime ?? { phase: 'check' as const, version: '', platform: '', arch: '', retryable: true, diagnostics: [], managed: true }), state: 'failed', error: errorText(error), errorCode: 'RUNTIME_RETRY_FAILED', retryable: true } }) }
   }
   async loadWorkspace(force = false): Promise<void> {
     const token = ++this.workspaceGeneration
@@ -599,7 +755,7 @@ export class WorkbenchStore {
       const previous = this.state.workspace
       if (previous && workspace.workspaceRoot !== previous.workspaceRoot) {
         this.cacheEpoch++; this.cache.clear(); this.inflight.clear(); this.drafts.clear(); this.projectViewFilters.clear(); this.projectTabs.clear(); this.editorDrafts.clear(); this.taskSnapshots.clear(); this.tasksGeneration++; this.archiveInspections.clear(); this.overviewGeneration++; this.cockpitGeneration++; this.cache.set('workspace', workspace)
-        this.patch({ hostTask: undefined, task: undefined, tasks: undefined, assets: undefined, automation: undefined, impact: undefined, overview: undefined, cockpit: undefined, openApiPreview: undefined, documents: undefined, document: undefined, overviewProjectIds: [], collection: undefined, history: undefined, logs: emptyLogs(), viewFilters: {}, sections: initialSections(), filters: { ...initialFilters } })
+        this.patch({ hostTask: undefined, task: undefined, tasks: undefined, assets: undefined, automation: undefined, impact: undefined, releases: undefined, productDocsBaseline: undefined, overview: undefined, cockpit: undefined, openApiPreview: undefined, documents: undefined, document: undefined, overviewProjectIds: [], collection: undefined, history: undefined, logs: emptyLogs(), viewFilters: {}, sections: initialSections(), filters: { ...initialFilters } })
       }
       // 同一工作区根下清单 revision 变化说明登记被别的写入方改过：旧驾驶舱快照不能再沿用。
       const revisionChanged = !!previous && workspace.workspaceRoot === previous.workspaceRoot && workspace.revision !== previous.revision
@@ -616,7 +772,10 @@ export class WorkbenchStore {
           : defaultId && workspace.projects.some(item => item.id === defaultId) ? defaultId : workspace.projects[0]?.id || ''
       if (workspace.configured && projectId) await this.selectProject(projectId, force)
       else { await this.selectProject(''); this.patch({ notice: workspace.message }) }
-    } catch (error) { if (token === this.workspaceGeneration) this.fail(error) } finally { if (token === this.workspaceGeneration) this.loading('workspace', false) }
+    } catch (error) {
+      // Runtime 未就绪时工作区读取必然被门禁挡住；错误由 Runtime 面板呈现，不重复弹全局错误条。
+      if (token === this.workspaceGeneration && (!this.state.runtime || this.state.runtime.state === 'ready')) this.fail(error)
+    } finally { if (token === this.workspaceGeneration) this.loading('workspace', false) }
   }
   async selectProject(projectId: string, force = false): Promise<void> {
     if (projectId && !this.state.workspace?.projects.some(project => project.id === projectId)) return
@@ -626,7 +785,7 @@ export class WorkbenchStore {
     // its loaded modules instead of clearing them just to reload the identical context.
     if (!force && projectId === this.state.filters.projectId && this.state.project?.project.id === projectId) return
     const token = ++this.generation
-    this.requestGeneration++; this.historyGeneration++; this.artifactGeneration++; this.projectPreviewGeneration++; this.filesGeneration++; this.environmentsGeneration++; this.environmentDocumentGeneration++; this.environmentMutationGeneration++
+    this.requestGeneration++; this.historyGeneration++; this.artifactGeneration++; this.projectPreviewGeneration++; this.filesGeneration++; this.environmentsGeneration++; this.environmentHealthGeneration++; this.environmentDocumentGeneration++; this.environmentMutationGeneration++
     const previous = this.state.filters
     // 需求 4.1：切换失败要退回原项目上下文，所以切换前把旧快照留一份。
     const previousContext = { project: this.state.project, assets: this.state.assets, viewFilters: this.state.viewFilters, task: this.state.task }
@@ -635,7 +794,7 @@ export class WorkbenchStore {
     const task = this.taskSnapshots.get(this.taskKey(this.state.workspace?.workspaceRoot || '', projectId))
     // 文档面向单项目：切换项目立即清空，避免把上一个项目的正文留在页面上。
     this.documentGeneration++
-    this.patch({ filters: { ...(this.drafts.get(projectId) || initialFilters), projectId }, project: undefined, assets: undefined, automation: undefined, impact: undefined, openApiPreview: undefined, files: undefined, environments: undefined, collection: undefined, selected: [], preview: undefined, history: undefined, check: undefined, probe: undefined, artifact: undefined, projectDialog: undefined, contextGeneration: this.state.contextGeneration + 1, rerun: '', selection: 'selected', runPlan: undefined, task, logs: emptyLogs(task?.taskId), error: '', documents: undefined, document: undefined, loading: this.state.loading.filter(item => ['workspace', 'refresh', 'start', 'stop', 'project-mutation'].includes(item)), ...(changing ? { viewFilters: this.projectViewFilters.get(projectId) || {}, ...(this.projectTabs.get(projectId) || { sections: initialSections(), automationTab: 'api' as const }) } : {}) })
+    this.patch({ filters: { ...(this.drafts.get(projectId) || initialFilters), projectId }, project: undefined, assets: undefined, automation: undefined, impact: undefined, releases: undefined, productDocsBaseline: undefined, openApiPreview: undefined, files: undefined, environments: undefined, collection: undefined, selected: [], preview: undefined, history: undefined, check: undefined, probe: undefined, artifact: undefined, projectDialog: undefined, contextGeneration: this.state.contextGeneration + 1, rerun: '', selection: 'selected', runPlan: undefined, task, logs: emptyLogs(task?.taskId), error: '', documents: undefined, document: undefined, loading: this.state.loading.filter(item => ['workspace', 'refresh', 'start', 'stop', 'project-mutation'].includes(item)), ...(changing ? { viewFilters: this.projectViewFilters.get(projectId) || {}, ...(this.projectTabs.get(projectId) || { sections: initialSections(), automationTab: 'api' as const }) } : {}) })
     if (!projectId) return
     this.loading('project', true)
     try {
@@ -731,6 +890,18 @@ export class WorkbenchStore {
     try { const document = await value(this.api.environmentDocument(projectId, id, workspace)); if (token === this.environmentDocumentGeneration && this.contextCurrent(projectId, generation, workspace)) return document }
     catch (error) { if (token === this.environmentDocumentGeneration && this.contextCurrent(projectId, generation, workspace)) this.fail(error) }
   }
+  async loadEnvironmentHealth(refresh = false): Promise<void> {
+    const { projectId, env } = this.state.filters
+    if (!projectId || !env) return
+    const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot; const token = ++this.environmentHealthGeneration
+    this.loading('environment-health', true)
+    try {
+      const health = await value(this.api.environmentHealth(projectId, env, refresh))
+      if (token === this.environmentHealthGeneration && this.contextCurrent(projectId, generation, workspace) && this.state.filters.env === env) this.patch({ environmentHealth: health, environmentBlock: undefined })
+    } catch (error) { if (token === this.environmentHealthGeneration && this.contextCurrent(projectId, generation, workspace)) this.fail(error) }
+    finally { if (token === this.environmentHealthGeneration && this.contextCurrent(projectId, generation, workspace)) this.loading('environment-health', false) }
+  }
+  clearEnvironmentBlock(): void { if (this.state.environmentBlock) this.patch({ environmentBlock: undefined }) }
   async environmentOperation(request: EnvironmentWrite): Promise<EnvironmentView | undefined> {
     const { projectId } = request; const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot
     if (!this.contextCurrent(projectId, generation, workspace) || this.state.loading.includes('environment-operation')) return
@@ -750,7 +921,7 @@ export class WorkbenchStore {
       const project = this.state.project ? { ...this.state.project, environments: environments.environments, defaultEnv: environments.defaultEnv } : undefined
       if (project) this.cache.set(`project:${projectId}`, project)
       this.cache.set(`environments:${projectId}`, environments)
-      this.patch({ environments, project, filters, collection: undefined, preview: undefined, probe: undefined, check: undefined, selected: [], selection: 'selected', rerun: '', notice: '环境配置已保存；请重新收集执行项。', loading: this.state.loading.filter(item => ['start', 'stop', 'workspace', 'environment-operation'].includes(item)) })
+      this.patch({ environments, project, filters, collection: undefined, preview: undefined, probe: undefined, check: undefined, environmentHealth: undefined, environmentBlock: undefined, selected: [], selection: 'selected', rerun: '', notice: '环境配置已保存；请重新收集执行项。', loading: this.state.loading.filter(item => ['start', 'stop', 'workspace', 'environment-operation'].includes(item)) })
       return environments
     } catch (error) { if (this.contextCurrent(projectId, generation, workspace)) this.fail(error) }
     finally { if (token === this.environmentMutationGeneration && projectId === this.state.filters.projectId && workspace === this.state.workspace?.workspaceRoot) this.loading('environment-operation', false) }
@@ -760,22 +931,33 @@ export class WorkbenchStore {
     // 静默轮询不切 loading，因此必须自己防重入；否则慢请求会每 5 秒叠一层。
     if (quiet && this.quietAssetPoll) return
     if (quiet) this.quietAssetPoll = true
-    const token = this.generation; if (!quiet) this.loading('assets', true)
+    // 项目代次防跨项目覆盖，资产代次防同项目旧请求（例如写后强刷之前的轮询）覆盖新快照。
+    const projectToken = this.generation
+    const token = ++this.assetsGeneration
+    const current = () => token === this.assetsGeneration && projectToken === this.generation && projectId === this.state.filters.projectId
+    if (!quiet) this.loading('assets', true)
     try {
-      const assets = await this.cached(`assets:${projectId}`, () => value(this.api.assets(projectId)), force)
-      if (token === this.generation) {
+      const assets = await this.cached(`assets:${projectId}`, () => value(this.api.assets(projectId)), force, token)
+      if (current()) {
         // 同一 Host 输入指纹表示资产投影未变；只刷新引用会让页面无意义重渲染。
         const unchanged = this.state.assets?.projectId === assets.projectId && !!assets.revision && this.state.assets?.revision === assets.revision
         if (!unchanged) this.patch({ assets })
       }
     }
-    catch (error) { if (token === this.generation) this.fail(error) } finally { if (quiet) this.quietAssetPoll = false; if (token === this.generation && !quiet) this.loading('assets', false) }
+    catch (error) { if (current()) this.fail(error) } finally { if (quiet) this.quietAssetPoll = false; if (current() && !quiet) this.loading('assets', false) }
   }
   async loadDocuments(force = false): Promise<void> {
     const { projectId } = this.state.filters; if (!projectId) return
     const token = this.generation; this.loading('documents', true)
     try { const documents = await this.cached(`documents:${projectId}`, () => value(this.api.documents(projectId)), force); if (token === this.generation) this.patch({ documents }) }
     catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('documents', false) }
+  }
+  /** 基线分支产品文档覆盖：只读投影，Git 失败时后端逐模块降级。 */
+  async loadProductDocsBaseline(force = false): Promise<void> {
+    const { projectId } = this.state.filters; if (!projectId) return
+    const token = this.generation; this.loading('product-docs-baseline', true)
+    try { const productDocsBaseline = await this.cached(`product-docs-baseline:${projectId}`, () => value(this.api.productDocsBaseline(projectId)), force); if (token === this.generation) this.patch({ productDocsBaseline }) }
+    catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('product-docs-baseline', false) }
   }
   /** 读单篇文档：正文只在当前项目内有效，切换项目后旧结果直接丢弃。 */
   async readDocument(path: string): Promise<void> {
@@ -789,6 +971,123 @@ export class WorkbenchStore {
     finally { if (token === this.generation && documentToken === this.documentGeneration) this.loading('document', false) }
   }
   closeDocument(): void { this.documentGeneration++; this.patch({ document: undefined }) }
+  /** 单篇文档的 Git 提交历史；只读，不切换分支、不读旧正文。 */
+  async documentHistory(path: string, limit = 20): Promise<DocumentHistoryResult> {
+    const { projectId } = this.state.filters
+    if (!projectId) throw new Error('未选择项目')
+    return value(this.api.documentHistory({ projectId, path, limit }))
+  }
+
+  /** 当前文档与基线分支版本的只读比较。 */
+  async documentBaseline(path: string): Promise<DocumentBaselineResult> {
+    const { projectId } = this.state.filters
+    if (!projectId) throw new Error('未选择项目')
+    return value(this.api.documentBaseline({ projectId, path }))
+  }
+
+  /** 读取某次提交中的文档正文；只读，不 checkout。 */
+  async documentVersion(path: string, commit: string): Promise<DocumentVersionResult> {
+    const { projectId } = this.state.filters
+    if (!projectId) throw new Error('未选择项目')
+    return value(this.api.documentVersion({ projectId, path, commit }))
+  }
+  /** 人工记录产品文档评审；成功后刷新文档与资产，让启用门槛立即读到 active。 */
+  async reviewProductDocument(request: Omit<ProductDocReviewRequest, 'projectId'>): Promise<{ ok: boolean; error?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.productDocReview({ ...request, projectId }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || '产品文档评审未完成' }
+      await this.loadDocuments(true)
+      void this.loadAssets(true)
+      this.notify('产品文档评审已记录。')
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
+
+  /** 把单篇产品文档提交到当前分支；只提交该路径，不 push。 */
+  async commitProductDocument(request: Omit<ProductDocCommitRequest, 'projectId'>): Promise<{ ok: boolean; error?: string; short?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.productDocCommit({ ...request, projectId }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || '产品文档提交未完成' }
+      await this.loadDocuments(true)
+      void this.loadAssets(true)
+      this.notify(`产品文档已提交到当前分支（未推送）${result.short ? `：${result.short}` : ''}`)
+      return { ok: true, short: result.short }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
+
+  /** 推送资产仓库当前分支到 origin；不建 PR、不合并、不 force。 */
+  async pushBranch(): Promise<{ ok: boolean; error?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.pushBranch({ projectId }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || '分支推送未完成' }
+      this.notify(`分支 ${result.branch || ''} 已推送到远端（未建 PR）。`)
+      void this.selectProject(projectId, true)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
+
+  /** 为当前分支创建 GitHub PR；不合并。 */
+  async createPullRequest(title: string, body: string): Promise<{ ok: boolean; error?: string; url?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.createPr({ projectId, title, body }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || 'PR 创建未完成' }
+      this.notify(`PR 已创建${result.url ? `：${result.url}` : ''}`)
+      return { ok: true, url: result.url }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
+
+  /** 读取当前分支 PR 状态；只读，不合并。 */
+  async pullRequestStatus(): Promise<PrStatusResult> {
+    const { projectId } = this.state.filters
+    if (!projectId) throw new Error('未选择项目')
+    return value(this.api.prStatus({ projectId }))
+  }
+
+  /** 合并当前分支 PR；只允许无阻断项时人工确认。 */
+  async mergePullRequest(): Promise<{ ok: boolean; error?: string; url?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.prMerge({ projectId }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || 'PR 合并未完成' }
+      this.notify(`PR 已合并${result.url ? `：${result.url}` : ''}`)
+      void this.selectProject(projectId, true)
+      return { ok: true, url: result.url }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
+
+  /** 把本地基线分支快进到 origin；不切换当前工作分支。 */
+  async syncBaseline(): Promise<{ ok: boolean; error?: string; baseline?: string }> {
+    const { projectId } = this.state.filters
+    if (!projectId) return { ok: false, error: '未选择项目' }
+    try {
+      const result = await value(this.api.syncBaseline({ projectId }))
+      if (!result.ok) return { ok: false, error: result.errorMessage || result.errorCode || '基线同步未完成' }
+      this.notify(`本地基线 ${result.baseline || ''} 已同步${result.already ? '（已是最新）' : ''}。`)
+      void this.selectProject(projectId, true)
+      return { ok: true, baseline: result.baseline }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
   /** 任务账跨项目列出：刷新与执行任一项目都能看到本工作区最近任务。 */
   async loadTasks(force = true): Promise<void> {
     const token = ++this.tasksGeneration; this.loading('tasks', true)
@@ -808,7 +1107,7 @@ export class WorkbenchStore {
     const scopeChanged = ['env', 'suite', 'level', 'keyword'].some(key => key in patch)
     const filters = { ...this.state.filters, ...patch }
     this.drafts.set(filters.projectId, filters)
-    this.patch({ filters, preview: undefined, ...(scopeChanged ? { selected: [], selection: 'selected' as const, rerun: '', runPlan: undefined } : {}), ...('env' in patch ? { probe: undefined, check: undefined } : {}) })
+    this.patch({ filters, preview: undefined, ...(scopeChanged ? { selected: [], selection: 'selected' as const, rerun: '', runPlan: undefined } : {}), ...('env' in patch ? { probe: undefined, check: undefined, environmentHealth: undefined, environmentBlock: undefined } : {}) })
   }
   collectionCurrent(): boolean { return !!this.state.collection && this.state.collection.key === collectionKey(this.state.filters) }
   async collect(force = false): Promise<void> {
@@ -847,7 +1146,7 @@ export class WorkbenchStore {
     this.updateFilters({ env: run.env, suite: run.suite, level: 'all', keyword: '', output: '' }); this.patch({ selection: 'rerun-failed', rerun: run.runId, notice: `已准备失败重跑 ${run.runId}；使用原失败项的精确身份。` })
   }
   async preview(): Promise<void> { const token = this.requestGeneration; await this.action('preview', () => value(this.api.preview(this.request())), preview => { if (token === this.requestGeneration) this.patch({ preview }) }) }
-  async start(): Promise<void> { if (this.state.loading.includes('start')) return; await this.action('start', () => value(this.api.start(this.request())), task => { this.acceptTask(task); if (task.projectId === this.state.filters.projectId && task.workspaceRoot === this.state.workspace?.workspaceRoot) { this.patch({ preview: task.command, notice: '运行已启动；切换模块不会停止任务。' }); void this.pollTask() } }) }
+  async start(override?: EnvironmentOverride): Promise<void> { if (this.state.loading.includes('start') || this.state.loading.includes('environment-health')) return; const { projectId, env } = this.state.filters; if (!override && projectId && env) { const generation = this.generation; const workspace = this.state.workspace?.workspaceRoot; const token = ++this.environmentHealthGeneration; this.loading('environment-health', true); try { const health = await value(this.api.environmentHealth(projectId, env, true)); if (token !== this.environmentHealthGeneration || !this.contextCurrent(projectId, generation, workspace) || this.state.filters.env !== env) return; this.patch({ environmentHealth: health }); if (!health.passed || health.stale) { this.patch({ environmentBlock: health }); return } } catch (error) { this.fail(error); return } finally { this.loading('environment-health', false) } } await this.action('start', () => value(this.api.start({ ...this.request(), ...(override ? { environmentOverride: override } : {}) })), task => { this.acceptTask(task); if (task.projectId === this.state.filters.projectId && task.workspaceRoot === this.state.workspace?.workspaceRoot) { this.patch({ preview: task.command, notice: '运行已启动；切换模块不会停止任务。', environmentBlock: undefined }); void this.pollTask() } }) }
   async stop(taskId = this.state.task?.taskId || this.state.hostTask?.taskId || ''): Promise<void> { if (!taskId) return; await this.action('stop', () => value(this.api.stop(taskId)), task => this.acceptTask(task)) }
   async check(probe: boolean): Promise<void> {
     const { projectId, env } = this.state.filters; const token = this.generation
@@ -895,7 +1194,7 @@ export class WorkbenchStore {
       // leaving a previously unloaded or in-flight panel stale/blank.
       const reloads: Promise<void>[] = []
       if (this.state.filters.projectId && this.state.project) {
-        reloads.push(this.loadAssets(true), this.loadAutomation(true), this.loadImpact(true), this.loadDocuments(true))
+        reloads.push(this.loadAssets(true), this.loadAutomation(true), this.loadImpact(true), this.loadDocuments(true), this.loadReleases(true), this.loadProductDocsBaseline(true))
       }
       if (this.state.overviewProjectIds.length) reloads.push(this.loadOverview())
       // 驾驶舱是工作区级视图，刷新时与项目状态无关地重读一次。
@@ -979,6 +1278,7 @@ export class WorkbenchStore {
   }
   connect(): () => void {
     this.disposed = false
+    void this.loadRuntimeStatus()
     void this.loadWorkspace().then(() => this.pollTask())
     let ticking = false
     const hidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden'
@@ -998,8 +1298,9 @@ export class WorkbenchStore {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', wake)
     this.timer = setTimeout(() => { void tick() }, 2000)
     return () => {
-      this.disposed = true; this.generation++; this.workspaceGeneration++
+      this.disposed = true; this.generation++; this.workspaceGeneration++; this.runtimeGeneration++
       if (this.timer) clearTimeout(this.timer)
+      if (this.runtimeTimer) clearTimeout(this.runtimeTimer)
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', wake)
       this.listeners.clear()
     }

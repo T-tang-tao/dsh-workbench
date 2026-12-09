@@ -12,7 +12,7 @@ import type { Store } from '../../src/superagent/host/store.ts'
 import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
 import type { ApprovalRecord, DeliverableRecord, EvalRecord, EventRecord, MandateRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
 
-vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 })
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 30_000 })
 
 const SESSION = 'sa-worker-git-test'
 const GITHUB_URL = 'https://github.com/acme/demo.git'
@@ -69,7 +69,16 @@ function makeStore(): Store {
       events.push({ eventId: `e-${events.length}`, ticketId, at: new Date().toISOString(), type, message })
     },
     events: () => [...events],
-    assignment: () => undefined,
+    // 实时授权复核要求分派与 Session 记录可查且仍在运行，stub 必须反映这条真实契约。
+    assignment: () => ({
+      assignmentId: 'asg-1', ticketId: ticket.ticketId, agentId: 'agent-developer', stage: ticket.stage,
+      instruction: '', expectedOutput: '', status: 'RUNNING', sessionIds: [SESSION], currentSessionId: SESSION,
+      attempt: 1, createdAt: 'x',
+    }),
+    session: () => ({
+      sessionId: SESSION, assignmentId: 'asg-1', ticketId: ticket.ticketId, agentId: 'agent-developer',
+      preset: 'development-engineer', status: 'RUNNING', startedAt: 'x',
+    }),
     eval: (id: string) => evals.find(item => item.evalId === id),
     evals: () => [...evals],
     reviews: () => [],
@@ -108,6 +117,8 @@ class FakeGh implements GhPort {
     return { number: this.pr.number, url: this.pr.url }
   }
 
+  setPr(pr: PullRequestState): void { this.pr = pr }
+
   async viewPr(): Promise<PullRequestState> { return this.pr }
 
   async findPr(): Promise<PullRequestState | undefined> { return this.pr }
@@ -115,7 +126,7 @@ class FakeGh implements GhPort {
   async mergePr(_cwd: string, number: number): Promise<string> {
     this.merged.push(number)
     this.pr = { ...this.pr, state: 'MERGED' }
-    return 'merged'
+    return this.pr.headRefOid ?? ''
   }
 }
 
@@ -128,6 +139,17 @@ function cleanPr(overrides: Partial<PullRequestState> = {}): PullRequestState {
     checks: [{ name: 'ci', state: 'pass' }],
     ...overrides,
   }
+}
+
+function checkedPr(): PullRequestState {
+  return cleanPr({
+    isDraft: false,
+    isCrossRepository: false,
+    headRefName: 'sa/sa-git',
+    headRefOid: git(root, ['rev-parse', 'HEAD']),
+    baseRefName: 'main',
+    baseRefOid: git(root, ['rev-parse', 'main']),
+  })
 }
 
 function makeService(gh: GhPort): SuperagentService {
@@ -280,15 +302,18 @@ describe('service PR workflow', () => {
     const gh = new FakeGh(cleanPr())
     const service = makeService(gh)
     await preparePushedBranch(service)
+    const pr = checkedPr()
+    gh.setPr(pr)
     pretendGitHub(true)
     await service.grantMandate('SA-GIT', 'git:pr:sa/sa-git', 'once', 'tester')
     await service.git('SA-GIT', 'pr', {}, SESSION)
 
     const pending = await service.git('SA-GIT', 'pr-merge', {}, SESSION)
-    expect(pending).toMatchObject({ status: 'approval_required', operation: 'git:pr-merge:sa/sa-git:main' })
+    const operation = `git:pr-merge:acme/demo:42:main:${pr.headRefOid}:${pr.baseRefOid}`
+    expect(pending).toMatchObject({ status: 'approval_required', operation })
     expect(gh.merged).toHaveLength(0)
 
-    await service.grantMandate('SA-GIT', 'git:pr-merge:sa/sa-git:main', 'once', 'tester')
+    await service.grantMandate('SA-GIT', operation, 'once', 'tester')
     const merged = await service.git('SA-GIT', 'pr-merge', {}, SESSION)
     expect(merged).toMatchObject({ status: 'pr-merged', number: 42, branch: 'sa/sa-git', base: 'main' })
     expect(merged.syncWarning).toBeUndefined()
@@ -300,10 +325,27 @@ describe('service PR workflow', () => {
     expect(events.some(item => item.type === 'git.pr-merged')).toBe(true)
   })
 
+  it('rejects approval reuse after the remote base moves', async () => {
+    const gh = new FakeGh(cleanPr())
+    const service = makeService(gh)
+    await preparePushedBranch(service)
+    const pr = checkedPr()
+    gh.setPr(pr)
+    pretendGitHub(true)
+
+    const pending = await service.git('SA-GIT', 'pr-merge', {}, SESSION)
+    await service.grantMandate('SA-GIT', String(pending.operation), 'once', 'tester')
+    gh.setPr({ ...pr, baseRefOid: pr.headRefOid })
+    await expect(service.git('SA-GIT', 'pr-merge', {}, SESSION)).rejects.toThrow(/与审核快照不一致/)
+    expect(gh.merged).toHaveLength(0)
+    expect(mandates.at(-1)?.revokedAt).toBeFalsy()
+  })
+
   it('reports a merged PR even when the local base cannot be synced', async () => {
     const gh = new FakeGh(cleanPr())
     const service = makeService(gh)
     await preparePushedBranch(service)
+    gh.setPr(checkedPr())
     // 配置里是 GitHub 地址，但传输指向一个不存在的目录：fetch 立刻失败，不联网。
     git(root, ['remote', 'set-url', 'origin', GITHUB_URL])
     git(root, ['config', 'url.file:///F:/definitely-not-a-repo/.insteadOf', GITHUB_URL])

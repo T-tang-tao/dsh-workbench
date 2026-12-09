@@ -1,8 +1,10 @@
 export type * from './files.js'
 export type * from './environments.js'
+export type * from './runtime.js'
 export type * from '../superagent/shared/api.js'
 export type * from '../work/model.js'
 export type * from '../work/legacy-plan-adapter.js'
+import type { EnvironmentOverride } from './environments.js'
 
 export interface RunRequest {
   projectId: string
@@ -18,6 +20,8 @@ export interface RunRequest {
   rerunFailed?: string
   /** 从版本测试计划发起时的来源计划 ID；写入运行归档并由计划视图回指。 */
   planId?: string
+  /** 环境门禁阻断后的人工放行；只对本次执行有效。 */
+  environmentOverride?: EnvironmentOverride
 }
 export interface CollectRequest { projectId: string; env: string; suite: string; level: string; keyword?: string; refresh?: boolean }
 export interface ProjectRow { id: string; name: string; path: string; projectRoot: string }
@@ -40,10 +44,25 @@ export interface EnvironmentRow { id: string; address: string; isDefault?: boole
 export interface DesignCase { caseId: string; title: string; module: string; suite: string; priority: string; automation: string; source: string; implemented: boolean }
 export interface ProjectView {
   project: ProjectRow; environments: EnvironmentRow[]; cases: DesignCase[]; defaultEnv: string; defaultSuite: string; defaultLevel: string; defaultReport: string
+  /** 从项目清单解析的源代码目录；非 Git 或不存在不视为可绑定的版本。 */
+  sourceCheckoutPath?: string
   /** 项目清单 TEST_PROJECT.yaml 的 SHA256；项目上下文用它标识项目元数据版本。 */
   revision?: string
   /** 项目约定的三份文件检查结果；缺省表示后端还没投影该字段，页面不提示。 */
   conventions?: ProjectConventions
+  /** 只读 Git 协作状态；旧后端或未配置 collaboration.mode=git 时缺省。 */
+  collaboration?: CollaborationView
+}
+/** 只读 Git 协作状态：不 fetch、不切分支、不提交。 */
+export type CollaborationRepoKind = 'assets' | 'code'
+export interface CollaborationRepoView {
+  repoRoot: string; kinds: CollaborationRepoKind[]; branch: string; baseline: string; head: string
+  dirty: boolean; changedCount: number; changed: string[]
+  ahead: number | null; behind: number | null; merged: boolean; remote: string; error: string
+}
+export interface CollaborationView {
+  available: boolean; mode: 'git' | 'local'; baselineBranch?: string; integrationBranch?: string
+  reason: string; repos: CollaborationRepoView[]; errors: string[]
 }
 /** 项目约定齐备性：三份文件分别是项目根 README.md、AGENTS.md 与资产侧产品文档模板。 */
 export interface ProjectConventions { ok: boolean; present: string[]; missing: string[]; checked: string[] }
@@ -60,11 +79,17 @@ export interface TaskView {
   timedOut?: boolean
   timeoutMs?: number
   workspaceRoot: string; archiveComplete: boolean; effectivePass: boolean
+  /** Formal run's clean local source checkout before and after execution; not a deployed endpoint attestation. */
+  sourceRevision?: { root: string; commit: string }
+  /** Runtime archive's environment manifest fingerprint (when available). */
+  environmentRevision?: string
   message: string; exitCode: number | null; command: CommandView
   /** 发起该任务的 DSH 会话；页面手动发起的运行没有归属，缺省即无入口。 */
   sessionId?: string
+  /** 本次运行的人工放行快照；缺省表示环境门禁正常通过或未走门禁。 */
+  environmentOverride?: EnvironmentOverride
 }
-export interface RunView { runId: string; projectId: string; env: string; suite: string; outputDir: string; state: string; archiveComplete: boolean; effectivePass: boolean; errors: string[]; planId?: string }
+export interface RunView { runId: string; projectId: string; env: string; suite: string; outputDir: string; state: string; archiveComplete: boolean; effectivePass: boolean; errors: string[]; planId?: string; envRevision?: string; environmentOverride?: EnvironmentOverride }
 export interface LogView { text: string; nextCursor: number; done: boolean }
 export interface ArtifactView { name: string; content: string; contentType: string; run?: RunView }
 
@@ -216,6 +241,19 @@ export interface ProductDocsView {
   modules: ProductDocsModule[]
   summary: { modules: number; ok: number; draft: number; stale: number; missing: number; invalid: number }
 }
+/** 基线分支上的产品文档状态：missing 表示基线没有该文档，unavailable 表示读取失败。 */
+export type ProductDocsBaselineState = 'missing' | 'active' | 'draft' | 'reviewing' | 'deprecated' | 'invalid' | 'unavailable'
+export interface ProductDocsBaselineModule {
+  moduleId: string; name: string; docPath: string; exists: boolean
+  state: ProductDocsBaselineState; status: string; version: string; updated: string
+  requirements: string[]; error: string
+}
+/** 只读基线覆盖投影；不复制文档正文，也不写第二套台账。 */
+export interface ProductDocsBaselineView {
+  projectId: string; generatedAt: string; available: boolean
+  baseline: string; baselineRef: string
+  modules: ProductDocsBaselineModule[]; errors: string[]; warnings: string[]
+}
 export interface AssetSummary {
   requirements: number; coveredRequirements: number; acceptanceCriteria: number; coveredAcceptanceCriteria: number
   highRiskUncovered: number; functionalCases: number; automationCases: number; implementedCases: number; openDefects: number
@@ -233,6 +271,77 @@ export interface AssetView {
   productDocs?: ProductDocsView
   /** Host 输入指纹；同一 revision 表示资产投影未变，页面无需重渲染。 */
   revision?: string
+}
+export type ReleaseStatus = 'draft' | 'active' | 'released' | 'archived'
+export type ReleaseMergeStatus = 'merged' | 'pushed' | 'branch_created' | 'not_started' | 'unknown'
+export interface ReleaseBlocker { code: string; level: 'error' | 'warning' | 'info'; message: string }
+export interface ReleaseRequirementView {
+  requirementId: string; title: string; module: string; requirementStatus: string
+  featureBranch: string; targetBranch: string; testAssetBranch: string
+  mergeStatus: ReleaseMergeStatus; mergeCommit: string; inBaseline: boolean | null
+  localRef: boolean; remoteRef: boolean; note: string; blockers: ReleaseBlocker[]
+}
+export interface ReleaseEvidenceInput {
+  commit: string
+  artifactRef: string
+  artifactSha256: string
+  verificationRef: string
+}
+export interface ReleaseEvidenceView extends ReleaseEvidenceInput {
+  baselineBranch: string
+  baselineCommit: string
+  recordedAt: string
+}
+export interface ReleasePlanView {
+  releaseId: string; name: string; status: ReleaseStatus; targetBranch: string; baselineBranch: string
+  owner: string; plannedAt: string; notes: string
+  evidence?: ReleaseEvidenceView
+  requirements: ReleaseRequirementView[]; blockers: ReleaseBlocker[]
+  mergedCount: number; inBaselineCount: number; unknownCount: number; checkedAt: string
+}
+export interface ReleasesGitView {
+  available: boolean; reason: string; lastFetchedAt: string; refsFetched: boolean
+  repos: { kind: string[]; root: string }[]; errors: string[]
+}
+export interface ReleasesSummary {
+  releases: number; requirements: number; merged: number; inBaseline: number; unknown: number; blockers: number
+}
+/** 版本计划只读投影；Git 状态是派生值，不写回 releases.yaml。 */
+export interface ReleasesView {
+  projectId: string; generatedAt: string; revision: number; ledgerPath: string; ledgerFound: boolean
+  git: ReleasesGitView; releases: ReleasePlanView[]; summary: ReleasesSummary
+  errors: string[]; warnings: string[]
+}
+export interface ReleaseRequirementWrite {
+  requirementId: string
+  featureBranch?: string
+  targetBranch?: string
+  testAssetBranch?: string
+  note?: string
+}
+export interface ReleasePlanWrite {
+  projectId: string
+  expectedRevision: number
+  idempotencyKey: string
+  releaseId: string
+  name: string
+  targetBranch?: string
+  baselineBranch?: string
+  testAssetBranch?: string
+  owner?: string
+  plannedAt?: string
+  notes?: string
+  requirements: ReleaseRequirementWrite[]
+}
+export interface ReleaseStatusWrite {
+  projectId: string
+  expectedRevision: number
+  idempotencyKey: string
+  releaseId: string
+  status: ReleaseStatus
+  confirmed?: boolean
+  reason?: string
+  evidence?: ReleaseEvidenceInput
 }
 export interface HistoryRequest { projectId: string; offset: number; limit: number }
 export interface HistoryPage { items: RunView[]; offset: number; limit: number; total: number }
@@ -291,7 +400,7 @@ export interface ImpactView {
   revision: string; errors: string[]; warnings: string[]
 }
 export interface ProjectWrite { projectId: string; json: string; expectedRevision?: string }
-export interface AnalysisRequest { projectId: string; base?: string; delayed?: boolean }
+export interface AnalysisRequest { projectId: string; base?: string; branch?: string; delayed?: boolean }
 export interface SuggestionWrite { projectId: string; analysisId: string; json: string }
 export interface CredentialWrite { projectId: string; remoteUrl: string; username: string; token: string }
 export interface CredentialView { configured: boolean; credentialId: string; message: string }
@@ -301,6 +410,36 @@ export interface ReviewSnapshot { requirementJson: string; readmePath: string; r
 export interface ReviewConfirmation { id: string; requirementId: string; requirementFingerprint: string; productDocumentFingerprint: string; productDocumentPath: string; confirmedAt: string; confirmedBy: string }
 export interface ReviewStatus { confirmed: boolean; history: ReviewConfirmation[] }
 export interface ConfirmProductDocumentRequest extends ReviewRequest { confirmedBy: string; productDocumentPath: string; fingerprints: ReviewFingerprints }
+export type ProductDocReviewConclusion = 'pass' | 'conditional' | 'return'
+export interface ProductDocReviewRequest {
+  projectId: string; moduleId: string; docPath: string; reviewer: string
+  conclusion: ProductDocReviewConclusion; note?: string
+  expectedBytes?: number; expectedMtime?: number
+}
+export interface ProductDocReviewResult {
+  ok: boolean; errorCode?: string; errorMessage?: string
+  docPath?: string; status?: string; reviewedBy?: string; reviewedAt?: string; reviewConclusion?: string
+}
+export interface ProductDocCommitRequest { projectId: string; moduleId: string; docPath: string; message: string }
+export interface ProductDocCommitResult {
+  ok: boolean; errorCode?: string; errorMessage?: string
+  commit?: string; short?: string; branch?: string; files?: string[]; message?: string
+}
+export interface PushBranchRequest { projectId: string }
+export interface PushBranchResult { ok: boolean; errorCode?: string; errorMessage?: string; branch?: string; remote?: string; output?: string }
+export interface CreatePrRequest { projectId: string; title: string; body: string }
+export interface CreatePrResult { ok: boolean; errorCode?: string; errorMessage?: string; branch?: string; base?: string; url?: string; number?: number | null }
+export interface PrCheckView { name: string; state: 'pass' | 'fail' | 'pending' }
+export interface PrStatusRequest { projectId: string }
+export interface PrStatusResult {
+  ok: boolean; errorCode?: string; errorMessage?: string; branch?: string; number?: number; url?: string
+  state?: 'OPEN' | 'CLOSED' | 'MERGED'; mergeable?: string; reviewDecision?: string
+  checks?: PrCheckView[]; blockers?: string[]
+}
+export interface PrMergeRequest { projectId: string }
+export interface PrMergeResult { ok: boolean; errorCode?: string; errorMessage?: string; number?: number; url?: string; output?: string; blockers?: string[] }
+export interface SyncBaselineRequest { projectId: string }
+export interface SyncBaselineResult { ok: boolean; errorCode?: string; errorMessage?: string; baseline?: string; branch?: string; head?: string; already?: boolean }
 
 export interface FunctionalReviewRequest { projectId: string; caseIds: string[]; reviewed: boolean }
 export interface OverviewProject { project: ProjectRow; summary: AssetSummary; errors: string[]; warnings: string[] }
@@ -314,6 +453,16 @@ export interface DocumentContent {
   path: string; title: string; content: string; truncated: boolean; bytes: number; mtime: number
 }
 export interface DocumentRequest { projectId: string; path: string }
+export interface DocumentHistoryRequest { projectId: string; path: string; limit?: number }
+export interface DocumentHistoryCommit { hash: string; short: string; author: string; date: string; subject: string }
+export interface DocumentHistoryResult { available: boolean; path: string; commits: DocumentHistoryCommit[]; errors: string[] }
+export interface DocumentBaselineRequest { projectId: string; path: string }
+export interface DocumentBaselineResult {
+  available: boolean; path: string; baseline: string; exists: boolean; version: string; status: string
+  changed: boolean; patch: string; truncated?: boolean; errors: string[]
+}
+export interface DocumentVersionRequest { projectId: string; path: string; commit: string }
+export interface DocumentVersionResult { available: boolean; path: string; commit: string; content: string; truncated: boolean; errors: string[] }
 
 /** Read-only project context request. Document bodies are returned only for explicitly selected catalog paths. */
 export interface ProjectContextRequest {
@@ -375,16 +524,207 @@ export interface CockpitView {
 export type ProjectInitMode = 'unified' | 'existing' | 'remote-code-separate-docs'
 /** 代码获取方式：空目录、克隆远端、引用本地已有代码、只登记远端 URL。 */
 export type CodeAcquisition = 'empty' | 'clone' | 'local-existing' | 'remote-only'
+/** 远端布局：远端根就是项目根（可已含 code/ 与 workspace/），还是纯代码仓库。 */
+export type ProjectInitRemoteLayout = 'project-root' | 'code-only'
+/** 文档来源：新建/补齐骨架、复用本地已有、克隆独立文档仓库、已有清单只读登记。 */
+export type ProjectInitDocsSource = 'create' | 'local-existing' | 'clone' | 'preserve'
 /** Git 策略：初始化仓库、跳过、保持现状。 */
 export type ProjectInitGitPolicy = 'init' | 'skip' | 'preserve'
 
 /** 页面上的来源选项；unsure 交由 Agent 判断。 */
-export type ProjectInitSource = 'unified' | 'existing' | 'remote-code-separate-docs' | 'unsure'
+export type ProjectInitSource = 'unified' | 'existing' | 'repository' | 'remote-code-separate-docs' | 'unsure'
 
 export interface ProjectInitGitState {
   isRepository: boolean
   dirty: boolean | null
   branch: string
+  /** 目录绝对路径；旧数据缺省。 */
+  path?: string
+  /** origin 地址；旧数据缺省。 */
+  remote?: string
+}
+
+/** GitHub 仓库列表行；只来自本机 gh CLI。 */
+export interface GithubRepository {
+  nameWithOwner: string
+  description: string
+  isPrivate: boolean
+  updatedAt: string
+  url?: string
+  defaultBranch?: string
+}
+
+export interface GithubRepositoryList {
+  repositories: GithubRepository[]
+  /** 空串表示成功；否则是可读原因（未安装/未登录/超时/解析失败）。 */
+  error: string
+}
+
+/** 本机 Git / GitHub CLI 的环境快照；单项失败只写该字段的 error，不影响其它项。 */
+export interface GitEnvToolInfo {
+  installed: boolean
+  version: string
+  path: string
+  error: string
+}
+
+export interface GitEnvSystemProxy {
+  supported: boolean
+  enabled: boolean
+  server: string
+  bypass: string
+  /** 非 Windows 或注册表读取失败时的可读原因；空串表示读取成功。 */
+  error: string
+}
+
+/** git 代理来源：配置项或环境变量；`selected` 表示按 git 优先级实际生效的那一条。 */
+export interface GitEnvProxySource {
+  key: string
+  value: string
+  origin: string
+  selected: boolean
+}
+
+export interface GitEnvProxy {
+  /** git 实际生效的代理；空串表示无任何代理来源。 */
+  effective: string
+  source: string
+  sources: GitEnvProxySource[]
+  noProxy: string
+  error: string
+}
+
+export interface GitEnvAccount {
+  host: string
+  account: string
+  protocol: string
+  scopes: string[]
+  /** 只保留掩码，完整 token 不进入页面、日志与操作记录。 */
+  tokenMasked: string
+  active: boolean
+}
+
+export interface GitEnvLogin {
+  installed: boolean
+  loggedIn: boolean
+  accounts: GitEnvAccount[]
+  error: string
+}
+
+export interface GitEnvSnapshot {
+  checkedAt: string
+  durationMs: number
+  platform: string
+  git: GitEnvToolInfo
+  gh: GitEnvToolInfo
+  systemProxy: GitEnvSystemProxy
+  gitProxy: GitEnvProxy
+  login: GitEnvLogin
+  /** 系统代理开启且 git 无任何代理来源。 */
+  mismatch: boolean
+  /** 可直接复制的 github.com 作用域代理命令；无可写值时为空串。 */
+  proxyCommand: string
+}
+
+export interface GitEnvLoginState {
+  status: 'idle' | 'waiting' | 'logged-in' | 'failed'
+  message: string
+  startedAt: string
+}
+
+export interface GitEnvRepository {
+  nameWithOwner: string
+  owner: string
+  isPrivate: boolean
+  defaultBranch: string
+  updatedAt: string
+}
+
+export interface GitEnvRepositoryList {
+  loggedIn: boolean
+  repositories: GitEnvRepository[]
+  error: string
+}
+
+export interface GitEnvProxyRequest {
+  action: 'set' | 'clear'
+  key: string
+  scope: 'global' | 'system'
+  value: string
+}
+
+export interface GitEnvProxyResult {
+  ok: boolean
+  key: string
+  scope: string
+  before: string
+  after: string
+  verified: boolean
+  errorCode: string
+  message: string
+  /** 命令输出摘要，已脱敏并限长。 */
+  output: string
+}
+
+/** C 端选中仓库后写入草稿的规范化来源。 */
+export interface ProjectInitRepository {
+  provider: 'github'
+  nameWithOwner: string
+  url: string
+  defaultBranch: string
+  isPrivate: boolean
+}
+
+export type ProjectGitTopology = 'single' | 'dual' | 'preserve' | 'skip'
+
+/** 初始化后项目配置页只读的 Git 拓扑。 */
+export interface ProjectGitTopologyView {
+  topology: ProjectGitTopology
+  root: ProjectInitGitState
+  code: ProjectInitGitState
+  workspace: ProjectInitGitState
+}
+
+/** 克隆后只读分析；布局决定 execute 时内容落到哪里。 */
+export interface ProjectInitAnalysis {
+  layout: 'project-root' | 'code-only' | 'workspace-only' | 'pure-code' | 'initialized'
+  entries: string[]
+  fileCount: number
+  totalBytes: number
+  hasCode: boolean
+  hasWorkspace: boolean
+  hasManifest: boolean
+  hasGit: boolean
+  hasSubmodules: boolean
+  hasLfs: boolean
+  empty: boolean
+}
+
+/** 重做前的只读对账投影。 */
+export interface ProjectInitRecovery {
+  initId: string
+  attempt: number
+  terminalState: string
+  leftovers: string[]
+  recommended: 'adopt' | 'cleanup' | 'preserve' | 'none'
+  reason: string
+}
+
+/** 初始化任务账一行；每个 attempt 一条。 */
+export interface ProjectInitRecord {
+  recordId: string
+  initId: string
+  attempt: number
+  projectId: string
+  projectName: string
+  projectRoot: string
+  workspaceRoot: string
+  state: 'starting' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
+  stage: string
+  startedAt: string
+  finishedAt: string
+  error: string
+  sessionId: string
 }
 
 export interface ProjectInitDetection {
@@ -406,6 +746,8 @@ export interface ProjectInitDetection {
 export interface ProjectInitActions {
   create: string[]
   clone: string
+  /** 独立文档仓库的克隆地址；没有文档克隆时为空。 */
+  docsClone?: string
   preserve: string[]
   never: string[]
 }
@@ -420,6 +762,20 @@ export interface ProjectInitDraft {
   projectRootRelative: string
   assetsDirRelative: string
   acquisition: CodeAcquisition
+  /** 从 GitHub 选中的仓库；粘贴地址或其它 Git 源时缺省。 */
+  repository?: ProjectInitRepository
+  /** 卡片选择的 Git 拓扑；旧计划缺省时按项目根是否已有 .git 推导。 */
+  gitTopology?: ProjectGitTopology
+  /** prepare 克隆到的临时目录；execute 用它移动而不是再次联网。 */
+  acquiredPath?: string
+  /** 克隆后分析的布局结论。 */
+  acquiredLayout?: ProjectInitAnalysis['layout']
+  /** 仅 clone 使用；旧计划缺省时页面按 code-only 处理。 */
+  remoteLayout?: ProjectInitRemoteLayout
+  /** 文档来源；旧计划缺省时由已有清单/目录推断。 */
+  docsSource?: ProjectInitDocsSource
+  docsRemoteUrl?: string
+  docsBranch?: string
   workspaceGit: ProjectInitGitPolicy
   projectGit: ProjectInitGitPolicy
   remoteUrl: string
@@ -435,7 +791,7 @@ export interface ProjectInitDraft {
   expectedRevision: string
 }
 
-/** 初始化阶段写入的第一条需求草稿。 */
+/** 兼容旧计划的字段；初始化不询问、不生成首条业务需求，可为空。 */
 export interface ProjectInitRequirementDraft {
   title: string
   description: string
@@ -443,7 +799,7 @@ export interface ProjectInitRequirementDraft {
   acceptance: string
 }
 
-/** 初始化草稿的局部更新；需求草稿字段允许逐项修改。 */
+/** 初始化草稿的局部更新；需求草稿仅作旧计划兼容，页面不再编辑。 */
 export type ProjectInitDraftPatch = Omit<Partial<ProjectInitDraft>, 'requirementDraft'> & {
   requirementDraft?: Partial<ProjectInitRequirementDraft>
 }
@@ -463,6 +819,8 @@ export interface ProjectInitPlan {
   actions: ProjectInitActions
   warnings: string[]
   blockingIssues: string[]
+  /** 克隆后分析结果；非克隆计划为 null。 */
+  analysis?: ProjectInitAnalysis | null
 }
 
 /** 只读扫描结果：已有项目目录的清单、代码目录、文档目录与 Git 状态。 */
@@ -500,6 +858,8 @@ export interface ProjectInitPrepareResult {
   initId: string
   planDigest: string
   expectedRevision: string
+  /** 当前 attempt 序号；execute 时递增。 */
+  attempt?: number
   plan: ProjectInitPlan
   draft: ProjectInitDraft
   detected: ProjectInitDetection
@@ -512,9 +872,14 @@ export interface ProjectInitPrepareResult {
 
 export interface ProjectInitProgress {
   initId: string
-  state: 'prepared' | 'running' | 'completed' | 'failed' | 'cancelled'
+  state: ProjectInitState
   stage: string
   stages: string[]
+  /** 状态读取时按心跳推断出的实际状态；旧 Host 缺省。 */
+  inferredState?: string
+  /** 当前 attempt 序号；0 表示尚未执行。 */
+  attempt?: number
+  heartbeatAt?: string
   /** 冻结后的计划；准备完成后随状态一起返回，供右栏实时显示已确认信息。 */
   plan?: ProjectInitPlan
   planDigest: string
@@ -522,18 +887,25 @@ export interface ProjectInitProgress {
   updatedAt: string
   error: string
   cancelRequested: boolean
+  recovery?: ProjectInitRecovery
   result?: ProjectInitResult
 }
+
+export type ProjectInitState = 'prepared' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
 
 export interface ProjectInitResult {
   initId: string
   state: 'completed' | 'failed' | 'cancelled'
+  attempt?: number
+  published?: boolean
   projectId: string
   projectName: string
   projectRoot: string
   assetsDir: string
   createdFiles: string[]
   sourceStatus: string
+  /** 文档来源结果；旧结果没有该字段时页面按空串处理。 */
+  docsStatus?: string
   gitStatus: { project: ProjectInitGitState; assets: ProjectInitGitState }
   requirementId: string
   requirementPath: string
@@ -664,6 +1036,8 @@ export interface RequirementVersionCreateDraftRequest {
   description?: string
   acceptanceCriteria?: string[]
   changes?: RequirementDraftChanges
+  /** 可选：保存 Draft 后自动加入该版本计划；仅 draft/active 可写。 */
+  releaseId?: string
 }
 export interface RequirementVersionRestoreAsDraftRequest {
   projectId: string
@@ -743,6 +1117,11 @@ export interface RequirementVersionCreateDraftResult extends RequirementVersionR
   version?: RequirementVersion
   row?: RequirementVersionLedgerRow
   warnings?: string[]
+  releaseId?: string
+  releaseJoined?: boolean
+  releaseRevision?: number
+  /** 版本存在但未加入时的原因；Typert 不支持字典字段，detail 只保留在 CLI 输出里。 */
+  releaseError?: { code: string; message: string }
 }
 export interface RequirementVersionRestoreAsDraftResult extends RequirementVersionCreateDraftResult {}
 export interface RequirementVersionApproveResult extends RequirementVersionCreateDraftResult {

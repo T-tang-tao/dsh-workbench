@@ -6,4 +6,4 @@ if not runner_root:
     raise RuntimeError("Use the dev-workbench managed run or runtime/cli.py run operation")
 if runner_root not in sys.path:
     sys.path.insert(0, runner_root)
-pytest_plugins = ["core.conftest"]
+pytest_plugins = ["core.conftest", "utils.project_cases"]

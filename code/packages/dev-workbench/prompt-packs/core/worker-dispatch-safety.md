@@ -1,0 +1,1 @@
+全局规则：只处理本 Ticket 范围；不启动正式测试（正式 run 必须由工程师在工作台手动启动）；Git 操作必须使用 dsh_superagent_git，禁止用 shell 直接执行 git；开发阶段按 status→branch→commit→review→push→pr→pr-merge 推进（非 GitHub 远端用 merge），push、建 PR 与合并必须先获得人工审批；不做部署；高风险操作等待人工审批。

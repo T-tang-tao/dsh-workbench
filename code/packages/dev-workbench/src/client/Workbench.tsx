@@ -4,6 +4,7 @@ import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { AgentContext, AgentServices } from './agent.js'
 import type { WorkbenchStore } from './store.js'
 import { FirstRunSetup, firstRunSetupSeen, type WorkbenchConfig } from './modules/ConnectionSettings.js'
+import { RuntimeSetup } from './modules/RuntimeSetup.js'
 import { domainDefinition, firstGroupSection, needsEnvironment, needsProject, resolveSectionId, sectionDefinition, type DomainId, type SectionGroupId, type SectionId } from './navigation.js'
 import { ProjectModal, Projects } from './Projects.js'
 import { AgentTask } from './modules/AgentTask.js'
@@ -13,21 +14,23 @@ import { Automation } from './modules/Automation.js'
 import { Cases } from './modules/Cases.js'
 import { Cockpit, ProjectOverview } from './modules/Cockpit.js'
 import { Changes } from './modules/Changes.js'
+import { Releases } from './modules/Releases.js'
 import { Defects } from './modules/Defects.js'
 import { DevTasks } from './modules/DevTasks.js'
-import { EnvironmentManager } from './modules/EnvironmentManager.js'
+import { Environments } from './modules/Environments.js'
+import { EnvironmentGateDialog } from './modules/EnvironmentHealth.js'
 import { Execution } from './modules/Execution.js'
 import { Feedback } from './modules/Feedback.js'
+import { GitEnvironment } from './modules/GitEnvironment.js'
 import { ProductDocs } from './modules/ProductDocs.js'
 import { ProjectAssets } from './modules/ProjectAssets.js'
 import { ProjectConfig } from './modules/ProjectConfig.js'
 import { ProjectFiles } from './modules/ProjectFiles.js'
 import { ProjectLifecycle } from './modules/ProjectLifecycle.js'
-import { Home } from './modules/Home.js'
+import { WorkEntry } from './modules/WorkEntry.js'
 import { Extensions } from './modules/Extensions.js'
 import { TeamPolicy } from './modules/TeamPolicy.js'
 import { AgentCenterHome } from './modules/agentCenter/AgentCenterHome.js'
-import { ProjectWork } from './modules/ProjectWork.js'
 import { WorkCenter } from './WorkCenter.js'
 import { ProjectWorks } from './modules/ProjectWorks.js'
 import { Proposals } from './modules/Proposals.js'
@@ -49,12 +52,12 @@ function Toast({ text, tone, onDismiss }: { text: string; tone: 'success' | 'war
 
 /** 子页内容组件。 */
 const sections: Record<Exclude<SectionId, 'config'>, (props: ModuleProps) => React.ReactElement> = {
-  home: props => <Home {...props} />,
+  home: props => <WorkEntry {...props} />,
   cockpit: props => <Cockpit {...props} />,
   'work-center': props => <WorkCenter api={props.store.api} services={props.services} />,
+  'git-env': props => <GitEnvironment {...props} />,
   'agent-center': props => <AgentCenterHome {...props} />,
   projects: props => <ProjectOverview {...props} />,
-  'project-work': props => <ProjectWork {...props} />,
   overview: props => <ProjectLifecycle {...props} />,
   assets: props => <ProjectAssets {...props} />,
   'project-works': props => <ProjectWorks api={props.store.api} projectId={props.state.filters.projectId} />,
@@ -65,18 +68,20 @@ const sections: Record<Exclude<SectionId, 'config'>, (props: ModuleProps) => Rea
   analysis: props => <Analysis {...props} />,
   cases: props => <Cases {...props} />,
   automation: props => <Automation {...props} />,
+  environments: props => <Environments {...props} />,
   execution: props => <><Execution {...props} /><Reports {...props} /></>,
   defects: props => <Defects {...props} />,
   proposals: props => <Proposals {...props} />,
   tasks: props => <DevTasks {...props} />,
   'ui-design-assets': props => <UiDesignAssets {...props} />,
   changes: props => <Changes {...props} />,
+  releases: props => <Releases {...props} />,
   capabilities: props => <Extensions {...props} />,
   policy: props => <TeamPolicy {...props} />,
   records: props => <AgentRecords {...props} />,
 }
 /** 页头「刷新」只服务带资产快照的页面；自带刷新动作的页面不再重复给同名按钮。 */
-const refreshableSections = new Set<SectionId>(['overview', 'assets', 'project-works', 'requirements', 'docs', 'files', 'feedback', 'proposals', 'tasks', 'ui-design-assets', 'cases', 'automation', 'execution', 'analysis', 'defects', 'changes'])
+const refreshableSections = new Set<SectionId>(['overview', 'assets', 'project-works', 'requirements', 'docs', 'files', 'feedback', 'proposals', 'tasks', 'ui-design-assets', 'cases', 'automation', 'execution', 'analysis', 'defects', 'changes', 'releases'])
 /** 只有这些页面读取资产快照；其余页面不因后台轮询去打 Host。 */
 const assetPollingSections = new Set<SectionId>(['overview', 'assets', 'requirements', 'docs', 'feedback', 'defects', 'proposals', 'analysis', 'cases', 'tasks', 'policy'])
 export function Workbench({ store, domain, section, openEnvironment, navigate, form, agentServices }: { store: WorkbenchStore; domain: DomainId; section?: SectionId; openEnvironment?: boolean; navigate: (target: SectionId | DomainId) => void; form: ConfigForm<WorkbenchConfig>; agentServices: AgentServices }) {
@@ -93,7 +98,6 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const Icon = activeDomain.icon
   const [agent, setAgent] = useState<AgentContext>()
   const agentSequence = useRef(0)
-  const [environmentOpen, setEnvironmentOpen] = useState(!!openEnvironment)
   const [firstRunDone, setFirstRunDone] = useState(() => firstRunSetupSeen())
   // 将外部导航目标同步到当前域选中的子页。
   useLayoutEffect(() => {
@@ -101,7 +105,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     if (store.getSnapshot().sections[activeDomain.id] !== pinned) store.setSection(pinned)
     setPinned(undefined)
   }, [store, activeDomain.id, pinned])
-  useLayoutEffect(() => { if (openEnvironment) setEnvironmentOpen(true) }, [openEnvironment])
+  useLayoutEffect(() => { if (openEnvironment) navigate('environments') }, [openEnvironment, navigate])
   const pageScroll = useRef<HTMLElement>(null)
   useLayoutEffect(() => { if (pageScroll.current) pageScroll.current.scrollTop = 0 }, [activeDomain.id, activeSection])
   // 换域/换子页时清掉上一页留下的错误条：它属于上一个页面的动作，
@@ -116,7 +120,6 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const generation = useRef(state.contextGeneration)
   useLayoutEffect(() => {
     setAgent(undefined)
-    if (generation.current !== state.contextGeneration) setEnvironmentOpen(false)
     generation.current = state.contextGeneration
   }, [state.contextGeneration])
   const onAgent: ModuleProps['onAgent'] = context => {
@@ -129,8 +132,10 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const props: ModuleProps = { store, state, navigate, onAgent, services: agentServices }
   const Module = sections[activeSection as Exclude<SectionId, 'config'>]
   const connected = !!state.workspace?.configured
-  // 首次打开且工作区尚未配置时直接弹窗索取路径，不让用户先去空状态页找入口。
-  const showFirstRun = !!state.workspace && !state.workspace.configured && !firstRunDone
+  // 首次打开且工作区尚未配置时直接弹窗索取路径；Git 管理就是给新机器自查用的，不能被首次配置弹窗挡住。
+  const showFirstRun = activeSection !== 'git-env' && !!state.workspace && !state.workspace.configured && !firstRunDone
+  // Runtime 未就绪时自动展示准备/失败面板；设置与 Git 环境不依赖 Python，仍可进入。
+  const runtimeBlocked = !!state.runtime && state.runtime.state !== 'ready' && activeSection !== 'config' && activeSection !== 'git-env'
   // 项目选择器跟随子页：工作空间的项目分区、Agent 团队与项目专业页需要项目上下文；我的工作、执行记录不需要。
   const showProject = needsProject(activeSection)
   // 项目专业页才用“当前还没有项目”替代整页；`policy` 已是工作区级团队画布，项目选择器只出现在规则视图内。
@@ -175,7 +180,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     if (grouped) {
       // 分区页签落到该分区第一个可见页；重复点击当前分区回到分区首页。
       if (id === activePrimary) { pageScroll.current?.scrollTo({ top: 0 }); return }
-      const first = firstGroupSection(id as SectionGroupId)
+      const first = firstGroupSection(id)
       if (first) store.setSection(first)
       return
     }
@@ -223,15 +228,15 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
         {needsEnvironment(activeSection) && <label className="twb-environment-select"><span>当前环境</span><select aria-label="当前测试环境" value={state.filters.env} disabled={!state.project || state.loading.includes('start')} onChange={event => store.updateFilters({ env: event.target.value })}>
           {!state.project?.environments.length && <option value="">未配置环境</option>}{state.project?.environments.map(env => <option key={env.id} value={env.id}>{env.id}</option>)}
         </select></label>}
-        {grouped && activeGroup === 'testing' && <button className="twb-nav-end" disabled={!state.project} onClick={() => setEnvironmentOpen(true)}><Settings2 size={15} />环境管理</button>}
+        {grouped && activeGroup === 'testing' && <button className="twb-nav-end" disabled={!state.project} onClick={() => navigate('environments')}><Settings2 size={15} />环境管理</button>}
       </div>}
     </div>}
     {state.error && <div className="twb-alert" role="alert"><strong>操作未完成</strong><span>{state.error}</span><button aria-label="关闭错误" onClick={() => store.clearError()}><X size={14} /></button></div>}
+    <EnvironmentGateDialog store={store} state={state} navigate={navigate} />
     {state.notice && <Toast text={state.notice} tone={state.noticeTone} onDismiss={dismissNotice} />}{state.hostTask && (state.hostTask.projectId !== state.filters.projectId || state.hostTask.workspaceRoot !== state.workspace?.workspaceRoot) && <div className="twb-notice twb-host-task"><span>另一个项目正在运行：{state.workspace?.projects.find(item => item.id === state.hostTask?.projectId)?.name || state.hostTask.projectId} · <Status value={state.hostTask.status} /></span><div><button disabled={state.hostTask.workspaceRoot !== state.workspace?.workspaceRoot || !state.workspace?.projects.some(item => item.id === state.hostTask?.projectId)} onClick={() => { void store.selectProject(state.hostTask!.projectId).then(() => navigate('execution')) }}>查看运行</button><button className="twb-danger" disabled={state.loading.includes('stop')} onClick={() => { void store.stop(state.hostTask!.taskId) }}>停止运行</button></div></div>}
-    <ErrorBoundary key={panelKey} title={definition.label}>{activeSection === 'work-center' ? <WorkCenter api={store.api} services={agentServices} projects={state.workspace?.projects ?? []} initialWorkId={store.viewFilter('work-center').query} onInitialWorkOpened={clearWorkOpenTarget} /> : state.loading.includes('workspace') ? <Loading label="正在读取项目数据…" /> : activeSection === 'config' ? <ProjectConfig {...props} form={form} /> : !state.workspace ? <section className="twb-card"><Empty title="工作区数据尚未读取" action={<button className="twb-primary" disabled={state.loading.includes('workspace')} onClick={() => { void store.loadWorkspace(true) }}><RefreshCw size={14} />重新读取</button>}><p>{state.error || '工作区配置尚未读取或读取失败；重新读取不会写入任何数据。若目录确实未配置，请到「工作台配置」选择项目数据目录。'}</p></Empty><div className="twb-empty-actions"><button onClick={() => navigate('config')}><Settings2 size={14} />去配置</button></div></section> : !connected ? <section className="twb-card"><Empty title="尚未配置项目数据"><p>请先选择项目数据目录并检查 Python 解释器。</p><p>{state.workspace?.message}</p></Empty><div className="twb-empty-actions"><button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button><button onClick={() => navigate('config')}><Settings2 size={14} />去配置</button></div></section> : requiresProject && state.loading.includes('project') ? <Loading label="正在读取项目…" /> : requiresProject && !state.project ? <section className="twb-card"><Empty title="当前还没有项目" action={<><button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button><button onClick={() => store.openProjectAttach()}><FolderInput size={14} />接入已有项目</button></>}><p>新建或接入项目后，即可开始管理文档、需求、测试和开发任务。</p></Empty></section> : <Module key={panelKey} {...props} />}</ErrorBoundary>
+    <ErrorBoundary key={panelKey} title={definition.label}>{runtimeBlocked ? <RuntimeSetup status={state.runtime} onRetry={() => store.retryRuntime()} /> : activeSection === 'work-center' ? <WorkCenter api={store.api} services={agentServices} projects={state.workspace?.projects ?? []} initialWorkId={store.viewFilter('work-center').query} onInitialWorkOpened={clearWorkOpenTarget} /> : activeSection === 'git-env' ? <GitEnvironment {...props} /> : state.loading.includes('workspace') ? <Loading label="正在读取项目数据…" /> : activeSection === 'config' ? <ProjectConfig {...props} form={form} /> : !state.workspace ? <section className="twb-card"><Empty title="工作区数据尚未读取" action={<button className="twb-primary" disabled={state.loading.includes('workspace')} onClick={() => { void store.loadWorkspace(true) }}><RefreshCw size={14} />重新读取</button>}><p>{state.error || '工作区配置尚未读取或读取失败；重新读取不会写入任何数据。若目录确实未配置，请到「工作台配置」选择项目数据目录。'}</p></Empty><div className="twb-empty-actions"><button onClick={() => navigate('config')}><Settings2 size={14} />去配置</button></div></section> : !connected ? <section className="twb-card"><Empty title="尚未配置项目数据"><p>请先选择项目数据目录，Python Runtime 会自动准备。</p><p>{state.workspace?.message}</p></Empty><div className="twb-empty-actions"><button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button><button onClick={() => navigate('config')}><Settings2 size={14} />去配置</button></div></section> : requiresProject && state.loading.includes('project') ? <Loading label="正在读取项目…" /> : requiresProject && !state.project ? <section className="twb-card"><Empty title="当前还没有项目" action={<><button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button><button onClick={() => store.openProjectAttach()}><FolderInput size={14} />接入已有项目</button></>}><p>新建或接入项目后，即可开始管理文档、需求、测试和开发任务。</p></Empty></section> : <Module key={panelKey} {...props} />}</ErrorBoundary>
     {state.projectDialog && <ProjectModal key={`project-dialog:${state.projectDialog.mode}`} store={store} state={state} services={agentServices} dialog={state.projectDialog} busy={state.loading.includes('project-mutation')} />}
-    {showFirstRun && <FirstRunSetup form={form} resolvedRoot={state.workspace?.workspaceRoot} probe={command => store.probeExecutable(command)} onDone={saved => { setFirstRunDone(true); if (saved) void store.ensureWorkspaceManifest() }} />}
-    {environmentOpen && state.project && <ErrorBoundary key={`environment:${state.workspace?.workspaceRoot}:${state.filters.projectId}`} title="环境管理" onClose={() => setEnvironmentOpen(false)}><EnvironmentManager {...props} onClose={() => setEnvironmentOpen(false)} /></ErrorBoundary>}
+    {showFirstRun && <FirstRunSetup form={form} resolvedRoot={state.workspace?.workspaceRoot} probe={command => store.probeExecutable(command)} runtime={state.runtime} onRetryRuntime={() => { void store.retryRuntime() }} onDone={saved => { setFirstRunDone(true); if (saved) void store.ensureWorkspaceManifest() }} />}
     {!!state.assets?.errors.length && <div className="twb-alert" role="alert"><strong>部分数据无法读取</strong>{state.assets.errors.map((message, index) => <p key={index}>{message}</p>)}</div>}
     {!!state.assets?.warnings.length && <details className="twb-asset-warnings"><summary>数据读取提示 ({state.assets.warnings.length})</summary>{state.assets.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
     {agent && <ErrorBoundary key={`agent-task:${agentSequence.current}`} title="Agent 任务" onClose={() => setAgent(undefined)}><AgentTask context={agent} services={agentServices} onClose={() => setAgent(current => current === agent ? undefined : current)} onAccepted={() => { if (store.getSnapshot().contextGeneration === state.contextGeneration) store.notify('已打开主控 Agent 会话。') }} /></ErrorBoundary>}

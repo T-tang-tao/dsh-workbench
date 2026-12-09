@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 
 /**
@@ -76,13 +76,30 @@ export interface GitStatus {
 export interface GitReview {
   branch: string
   base: string
+  baseCommit: string
   head: string
+  sourceCommit: string
   files: string[]
   stat: string
   patch: string
   truncated: boolean
   reviewPath: string
   reviewFile: string
+}
+
+export class IntegrationFailure extends Error {
+  constructor(
+    readonly operation: 'merge' | 'rebase',
+    readonly branch: string,
+    readonly base: string,
+    readonly sourceCommit: string,
+    readonly baseCommit: string,
+    readonly conflictPaths: string[],
+    readonly cleanupConfirmed: boolean,
+  ) {
+    super(`${operation} 未合成：${conflictPaths.length ? '存在冲突' : 'Git 操作失败'}；${cleanupConfirmed ? '已核对恢复到原分支与提交' : '未能确认恢复，保留现场，请人工核对'}`)
+    this.name = 'IntegrationFailure'
+  }
 }
 
 interface RunResult {
@@ -286,21 +303,25 @@ export async function reviewTask(cwd: string, ticketId: string, artifactsSubdir:
   const head = status.head ?? await must(repo, ['rev-parse', '--short', 'HEAD'])
   const base = validateRef(input.base ?? status.base, '基线分支')
   if (!await refExists(repo, base)) throw new Error(`基线分支 ${base} 不存在`)
-  const ahead = Number.parseInt(await must(repo, ['rev-list', '--count', `${base}..HEAD`]), 10)
+  const sourceCommit = await must(repo, ['rev-parse', '--verify', 'HEAD^{commit}'])
+  const baseCommit = await must(repo, ['rev-parse', '--verify', `${base}^{commit}`])
+  if (!sourceCommit.startsWith(head)) throw new Error('任务提交已改变，请重新生成审核材料')
+  const ahead = Number.parseInt(await must(repo, ['rev-list', '--count', `${baseCommit}..${sourceCommit}`]), 10)
   if (!Number.isFinite(ahead) || ahead === 0) throw new Error(`任务分支 ${branch} 还没有相对 ${base} 的提交`)
-  const files = ((await optional(repo, ['diff', '--name-only', `${base}...HEAD`])) ?? '').split('\n').map(item => item.trim()).filter(Boolean)
-  const stat = (await optional(repo, ['diff', '--stat', `${base}...HEAD`])) ?? ''
-  const rawPatch = (await optional(repo, ['diff', `${base}...HEAD`])) ?? ''
+  const range = `${baseCommit}...${sourceCommit}`
+  const files = (await must(repo, ['diff', '--name-only', range])).split('\n').map(item => item.trim()).filter(Boolean)
+  const stat = await must(repo, ['diff', '--stat', range])
+  const rawPatch = await must(repo, ['diff', range])
   const truncated = rawPatch.length > MAX_PATCH
   const patch = truncated ? `${rawPatch.slice(0, MAX_PATCH)}\n…（diff 已截断，共 ${rawPatch.length} 字符）` : rawPatch
   const reviewFile = join(repo, artifactsSubdir, ticketId, 'reviews', `${base}-${head}.md`)
-  await mkdir(join(repo, artifactsSubdir, ticketId, 'reviews'), { recursive: true })
+  await mkdir(dirname(reviewFile), { recursive: true })
   const body = [
     `# Code review · ${ticketId}`,
     '',
     `- 分支：${branch}`,
-    `- 基线：${base}`,
-    `- HEAD：${head}`,
+    `- 基线：${base} @ ${baseCommit}`,
+    `- HEAD：${sourceCommit}`,
     `- 文件：${files.length}`,
     '',
     '## 变更统计',
@@ -325,6 +346,8 @@ export async function reviewTask(cwd: string, ticketId: string, artifactsSubdir:
     stat,
     patch,
     truncated,
+    baseCommit,
+    sourceCommit,
     reviewPath: relative(repo, reviewFile).replace(/\\/g, '/'),
     reviewFile,
   }
@@ -361,23 +384,73 @@ export async function pullTask(cwd: string, ticketId: string, input: GitInput = 
   }
 }
 
+const REBASE_MARKERS = ['rebase-merge', 'rebase-apply'] as const
+const INTEGRATION_MARKERS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'sequencer', ...REBASE_MARKERS] as const
+
+async function hasGitMarker(repo: string, marker: string): Promise<boolean> {
+  const location = await must(repo, ['rev-parse', '--git-path', marker])
+  try {
+    await lstat(isAbsolute(location) ? location : join(repo, location))
+    return true
+  } catch (error) {
+    if ((error as { code?: string }).code === 'ENOENT') return false
+    throw error
+  }
+}
+
+async function cleanIntegrationWorkspace(repo: string): Promise<boolean> {
+  if ((await must(repo, ['status', '--porcelain=v1', '--untracked-files=normal'])) !== '') return false
+  for (const marker of INTEGRATION_MARKERS) if (await hasGitMarker(repo, marker)) return false
+  return true
+}
+
+export async function integrationWorkspaceRestored(cwd: string, branch: string, sourceCommit: string): Promise<boolean> {
+  const repo = await repositoryRoot(cwd)
+  return await optional(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD']) === branch
+    && await headCommit(repo) === sourceCommit && await cleanIntegrationWorkspace(repo)
+}
+
+async function rollbackIntegration(
+  repo: string, operation: 'merge' | 'rebase', branch: string, base: string, sourceCommit: string, baseCommit: string,
+): Promise<IntegrationFailure> {
+  const conflicts = await run(repo, ['diff', '--name-only', '--diff-filter=U', '-z'])
+  const conflictPaths = conflicts.code === 0 ? conflicts.stdout.split('\0').filter(Boolean).slice(0, 50) : []
+  let cleanupConfirmed = false
+  try {
+    const markers = operation === 'merge' ? ['MERGE_HEAD'] : REBASE_MARKERS
+    const interrupted = (await Promise.all(markers.map(marker => hasGitMarker(repo, marker)))).some(Boolean)
+    // Never abort an operation that was not observed, never reset or force-switch.
+    if (interrupted && (await run(repo, [operation, '--abort'])).code !== 0) {
+      return new IntegrationFailure(operation, branch, base, sourceCommit, baseCommit, conflictPaths, false)
+    }
+    if (await cleanIntegrationWorkspace(repo)) {
+      const current = await optional(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
+      const head = await headCommit(repo)
+      if (operation === 'merge' && current === base && head === baseCommit) {
+        await run(repo, ['switch', branch])
+      }
+      cleanupConfirmed = await integrationWorkspaceRestored(repo, branch, sourceCommit)
+    }
+  } catch { /* leave the worktree untouched if cleanup couldn't be verified */ }
+  return new IntegrationFailure(operation, branch, base, sourceCommit, baseCommit, conflictPaths, cleanupConfirmed)
+}
+
 export async function rebaseTask(cwd: string, ticketId: string, input: GitInput = {}): Promise<GitSync> {
   const repo = await repositoryRoot(cwd)
   const status = await repoStatus(repo, input.base)
   const branch = taskBranch(ticketId)
   if (status.branch !== branch) throw new Error(`请先切到任务分支 ${branch} 再 rebase，当前是 ${status.branch}`)
-  if (status.dirty) throw new Error('工作区有未提交改动，不能 rebase；请先提交')
+  if (!await cleanIntegrationWorkspace(repo)) throw new Error('工作区不干净或已有集成操作，不能 rebase')
   const base = validateRef(input.base ?? status.base, '基线分支')
   const remote = validateRef(input.remote ?? 'origin', '远端名称')
   if (!await refExists(repo, base)) throw new Error(`基线分支 ${base} 不存在`)
   if (await refExists(repo, `refs/remotes/${remote}/${branch}`)) {
     throw new Error(`任务分支 ${branch} 已推送到 ${remote}；rebase 会改写历史，需要 force push，已拒绝`)
   }
-  const rebased = await run(repo, ['rebase', base])
-  if (rebased.code !== 0) {
-    await run(repo, ['rebase', '--abort'])
-    throw new Error(`rebase 到 ${base} 失败：${(rebased.stderr || rebased.stdout).trim().slice(0, 1200)}`)
-  }
+  const sourceCommit = await must(repo, ['rev-parse', '--verify', 'HEAD^{commit}'])
+  const baseCommit = await must(repo, ['rev-parse', '--verify', `${base}^{commit}`])
+  const rebased = await run(repo, ['-c', 'rerere.enabled=false', 'rebase', baseCommit])
+  if (rebased.code !== 0) throw await rollbackIntegration(repo, 'rebase', branch, base, sourceCommit, baseCommit)
   return {
     branch,
     base,
@@ -439,23 +512,28 @@ export async function pushTask(cwd: string, ticketId: string, input: GitInput = 
   return { branch, remote, output: (result.stderr || result.stdout).trim() }
 }
 
-export async function mergeTask(cwd: string, ticketId: string, input: GitInput = {}): Promise<{ base: string; branch: string; head: string; alreadyMerged: boolean }> {
+export async function mergeTask(cwd: string, ticketId: string, input: GitInput = {}, expected?: { sourceCommit: string; baseCommit: string }): Promise<{ base: string; branch: string; head: string; alreadyMerged: boolean }> {
   const repo = await repositoryRoot(cwd)
   const status = await repoStatus(repo, input.base)
   const branch = taskBranch(ticketId)
   if (status.branch !== branch) throw new Error(`请先切到任务分支 ${branch} 再合并，当前是 ${status.branch}`)
-  if (status.dirty) throw new Error('工作区有未提交改动，不能合并')
+  if (!await cleanIntegrationWorkspace(repo)) throw new Error('工作区不干净或已有集成操作，不能合并')
   const base = validateRef(input.base ?? status.base, '基线分支')
   if (!await refExists(repo, base)) throw new Error(`基线分支 ${base} 不存在`)
-  const ancestor = await run(repo, ['merge-base', '--is-ancestor', branch, base])
-  if (ancestor.code === 0) return { base, branch, head: await must(repo, ['rev-parse', '--short', base]), alreadyMerged: true }
-  await must(repo, ['switch', base])
-  try {
-    await must(repo, ['merge', '--no-ff', branch, '-m', `merge ${branch} into ${base}`])
-  } catch (error) {
-    await run(repo, ['merge', '--abort'])
-    await run(repo, ['switch', branch])
-    throw error
+  const sourceCommit = await must(repo, ['rev-parse', '--verify', 'HEAD^{commit}'])
+  const baseCommit = await must(repo, ['rev-parse', '--verify', `${base}^{commit}`])
+  if (expected && (sourceCommit !== expected.sourceCommit || baseCommit !== expected.baseCommit)) {
+    throw new Error('任务提交或基线已变化，请重新核对审核材料')
   }
-  return { base, branch, head: await must(repo, ['rev-parse', '--short', base]), alreadyMerged: false }
+  const ancestor = await run(repo, ['merge-base', '--is-ancestor', sourceCommit, baseCommit])
+  if (ancestor.code === 0) return { base, branch, head: baseCommit, alreadyMerged: true }
+  if (ancestor.code !== 1) throw new Error('无法核对任务提交与基线的祖先关系')
+  await must(repo, ['switch', base])
+  if (await headCommit(repo) !== baseCommit || !await cleanIntegrationWorkspace(repo)) {
+    // Do not switch away or roll back unknown activity in a worktree we no longer recognize.
+    throw new IntegrationFailure('merge', branch, base, sourceCommit, baseCommit, [], false)
+  }
+  const result = await run(repo, ['-c', 'rerere.enabled=false', 'merge', '--no-ff', sourceCommit, '-m', `merge ${branch} into ${base}`])
+  if (result.code !== 0) throw await rollbackIntegration(repo, 'merge', branch, base, sourceCommit, baseCommit)
+  return { base, branch, head: await must(repo, ['rev-parse', 'HEAD']), alreadyMerged: false }
 }

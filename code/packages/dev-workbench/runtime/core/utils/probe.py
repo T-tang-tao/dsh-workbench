@@ -60,6 +60,17 @@ class ProbeCheckResult:
     request: Optional[Dict[str, Any]] = None
 
 
+@dataclass
+class UrlProbeResult:
+    """单次只读 URL 探活结果，供 HTTP 检查项与环境门禁共用。"""
+
+    passed: bool
+    detail: str
+    category: str
+    request: Optional[Dict[str, Any]] = None
+    response: Optional[Dict[str, Any]] = None
+
+
 def _coerce_expected_status(value: Any) -> tuple:
     """统一转成 ``tuple[int, ...]``：``Probe`` 字段对不同输入保持可比。"""
     if isinstance(value, (list, tuple)):
@@ -138,6 +149,60 @@ def resolve_probe_spec(env: Dict[str, Any]) -> tuple[Optional[Probe], bool]:
     ), False
 
 
+def probe_url(url: str, *, method: str = "GET", expected_status: Any = (200,),
+              timeout: float = 5, allow_redirects: bool = False) -> UrlProbeResult:
+    """单次只读 URL 探活；HTTP 检查项与 ``env-check`` 共用同一实现。
+
+    只接受 GET/HEAD；异常归入 ``timeout`` / ``unreachable``，状态码不匹配归入
+    ``auth_failed`` / ``status_mismatch``。证据只保留请求摘要与状态码，不含正文。
+    """
+    normalized_method = str(method).upper()
+    if normalized_method not in {"GET", "HEAD"}:
+        raise ProbeConfigError(f"探活方法必须是 GET 或 HEAD（探活不允写）：{normalized_method}")
+    expected = _coerce_expected_status(expected_status)
+    try:
+        timeout_value = float(timeout)
+    except (TypeError, ValueError) as e:
+        raise ProbeConfigError(f"探活超时类型非法: {timeout!r}") from e
+    if timeout_value <= 0:
+        raise ProbeConfigError("探活超时必须 > 0")
+
+    request_meta = {
+        "method": normalized_method,
+        "url": url,
+        "timeout": timeout_value,
+        "expected_status": list(expected),
+    }
+    expected_str = " or ".join(str(s) for s in expected)
+    try:
+        resp = requests.request(
+            normalized_method,
+            url,
+            timeout=timeout_value,
+            allow_redirects=bool(allow_redirects),
+        )
+    except Exception as e:
+        timed_out = isinstance(e, requests.exceptions.Timeout) or "timeout" in type(e).__name__.lower()
+        return UrlProbeResult(
+            passed=False,
+            detail=f"{type(e).__name__}: {str(e)[:120]}",
+            category="timeout" if timed_out else "unreachable",
+            request=request_meta,
+        )
+
+    detail = f"status={resp.status_code} (expected {expected_str})"
+    if resp.status_code in expected:
+        return UrlProbeResult(passed=True, detail=detail, category="",
+                              request=request_meta, response={"status": resp.status_code})
+    return UrlProbeResult(
+        passed=False,
+        detail=detail,
+        category="auth_failed" if resp.status_code in {401, 403} else "status_mismatch",
+        request=request_meta,
+        response={"status": resp.status_code},
+    )
+
+
 def run_http_probe(env: Dict[str, Any]) -> List[ProbeCheckResult]:
     """按 env 契约执行一次探活，返回该检查项的列表（0 或 1 项）。
 
@@ -167,55 +232,28 @@ def run_http_probe(env: Dict[str, Any]) -> List[ProbeCheckResult]:
     # 不应到这里还为 None（base_url 已存在 → resolve 至少返回 fallback）
     assert probe is not None  # noqa: S101 — 已被 resolve_probe_spec 守住
 
+    url = base.rstrip("/") + probe.path
     request_meta = {
         "method": probe.method,
-        "url": base.rstrip("/") + probe.path,
+        "url": url,
         "timeout": probe.timeout,
         "expected_status": list(probe.expected_status),
     }
-
-    try:
-        resp = requests.request(
-            probe.method,
-            base.rstrip("/") + probe.path,
-            timeout=probe.timeout,
-            allow_redirects=probe.allow_redirects,
-        )
-    except Exception as e:
-        detail = f"{type(e).__name__}: {str(e)[:120]}"
-        return [
-            ProbeCheckResult(
-                name="http.reachable",
-                passed=False,
-                detail=detail,
-                deprecated=used_fallback,
-                contract=request_meta,
-                request=request_meta,
-            )
-        ]
-
-    if probe.matches(resp.status_code):
-        expected_str = " or ".join(str(s) for s in probe.expected_status)
-        detail = f"status={resp.status_code} (expected {expected_str})"
-        if used_fallback:
-            detail += "（使用 /health 兼容 fallback，请尽快在 env 中显式声明 probe）"
-        return [
-            ProbeCheckResult(
-                name="http.reachable",
-                passed=True,
-                detail=detail,
-                deprecated=used_fallback,
-                contract=request_meta,
-                request=request_meta,
-            )
-        ]
-
-    expected = " or ".join(str(s) for s in probe.expected_status)
+    result = probe_url(
+        url,
+        method=probe.method,
+        expected_status=probe.expected_status,
+        timeout=probe.timeout,
+        allow_redirects=probe.allow_redirects,
+    )
+    detail = result.detail
+    if result.passed and used_fallback:
+        detail += "（使用 /health 兼容 fallback，请尽快在 env 中显式声明 probe）"
     return [
         ProbeCheckResult(
             name="http.reachable",
-            passed=False,
-            detail=f"status={resp.status_code} (expected {expected})",
+            passed=result.passed,
+            detail=detail,
             deprecated=used_fallback,
             contract=request_meta,
             request=request_meta,

@@ -15,6 +15,7 @@ export type EvalGate = 'PASS' | 'FAIL' | 'INCOMPLETE'
 export type Decision = 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'INCOMPLETE'
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired'
 export type RetryMode = 'new-session' | 'reassign' | 'resume'
+export type WorkflowRisk = 'low' | 'medium' | 'high'
 export type Autonomy = 'manual' | 'confirm' | 'auto'
 export type ContextStatus = 'complete' | 'missing' | 'stale'
 export type OriginKind = 'requirement' | 'proposal' | 'feedback' | 'defect' | 'document' | 'ticket' | 'text'
@@ -196,6 +197,7 @@ export interface AttachContextInput {
 export interface AcceptanceItem { acId: string; text: string; status: 'pending' | 'met' | 'unmet' }
 export type PlanRole = 'execute' | 'review' | 'test' | 'deliver'
 export type PlanStatus = 'PENDING' | 'RUNNING' | 'PASSED' | 'FAILED' | 'SKIPPED' | 'CANCELLED'
+export type DevelopmentReviewMode = 'standard' | 'deep'
 export interface PlanStep {
   id: string
   title: string
@@ -203,6 +205,8 @@ export interface PlanStep {
   agentId: string
   instruction: string
   role?: PlanRole
+  /** 仅开发执行步骤可选择；不授权审计、写入或降低验收门禁。 */
+  engineeringMode?: DevelopmentReviewMode
   /** 审核步骤的审核对象；缺省按阶段推导（requirements→requirement，其余→code）。 */
   reviewTarget?: ReviewTargetKind
   status?: PlanStatus
@@ -235,6 +239,7 @@ export interface TicketView {
   title: string
   goal: string
   kind: string
+  workflowRisk?: WorkflowRisk
   sourceKind: string
   status: TicketStatus
   stage: StageName
@@ -304,12 +309,23 @@ export interface AssignmentView {
   isolationId?: string
 }
 
+/** Recorded Host dispatch metadata; not the complete model context. */
+export interface SessionPromptTraceView {
+  pack: string
+  packVersion: number
+  pluginVersion: string
+  composedHash: string
+  teamRules?: { revision: number; hash: string }
+  fragments: { id: string; version: number; hash: string }[]
+}
+
 export interface SessionView {
   sessionId: string
   assignmentId: string
   ticketId: string
   agentId: string
   preset: string
+  promptTrace?: SessionPromptTraceView
   status: SessionStatus
   startedAt: string
   endedAt?: string
@@ -321,6 +337,16 @@ export interface SessionView {
 }
 
 export interface EvidenceView { acId: string; kind: string; locator: string; note: string }
+export interface DeepEngineeringReport {
+  scope: string
+  findings: string[]
+  tradeoffs: string
+  remainingRisks: string
+  evidenceLocators: string[]
+  performance:
+    | { status: 'not-applicable' | 'not-measured'; reason: string }
+    | { status: 'measured'; unit: string; environment: string; baseline: number; candidate: number; baselineRun: string; candidateRun: string }
+}
 export interface ReportView {
   reportId: string
   ticketId: string
@@ -328,6 +354,7 @@ export interface ReportView {
   sessionId: string
   state: ReportState
   summary: string
+  engineeringReport?: DeepEngineeringReport
   evidence: EvidenceView[]
   deliverables: string[]
   unresolved: string[]
@@ -335,8 +362,15 @@ export interface ReportView {
   createdAt: string
 }
 
+export type FormalQualityStatus = 'not-run' | 'blocked' | 'failed' | 'missing' | 'stale' | 'passed'
+export interface FormalQualityView {
+  status: FormalQualityStatus
+  source: 'workbench-run' | 'development-side' | 'none'
+  sourceCommit?: string
+  records: { locator: string; status: FormalQualityStatus }[]
+}
 export interface EvalCheck { name: string; ok: boolean; detail: string }
-export interface EvalView { evalId: string; ticketId: string; assignmentId: string; gate: EvalGate; checks: EvalCheck[]; summary: string; commit?: string; reviewIds?: string[]; createdAt: string }
+export interface EvalView { evalId: string; ticketId: string; assignmentId: string; gate: EvalGate; checks: EvalCheck[]; summary: string; commit?: string; reviewIds?: string[]; createdAt: string; formalQuality?: FormalQualityView }
 
 export type ReviewTargetKind = 'requirement' | 'code' | 'integration'
 export type ReviewResult = 'PASS' | 'NEEDS_FIX' | 'BLOCKED'
@@ -600,11 +634,44 @@ export interface RunCenterSummary {
   terminal: number
   leasedResources: number
 }
+export type RunCenterWorkflowKind = 'quick-fix' | 'feature' | 'full-project' | 'specialized'
+export interface WorkflowVerdictSample {
+  observed: number
+  passed: number
+}
+export interface WorkflowDurationSample {
+  sampleCount: number
+  medianMs?: number
+}
+export interface RunCenterAssessmentMetrics {
+  openBlockedTickets: number
+  firstExecutionEval: WorkflowVerdictSample
+  firstReview: Record<ReviewTargetKind, WorkflowVerdictSample>
+  reviewedTickets: number
+  requestedReworkTickets: number
+  cycleSampleCount: number
+  medianCycleTimeMs?: number
+  queueWait?: WorkflowDurationSample
+  dispatchLatency?: WorkflowDurationSample
+  stageDwell?: (WorkflowDurationSample & { stage: StageName })[]
+}
+export interface RunCenterWorkflowMetrics {
+  kind: RunCenterWorkflowKind
+  totalTickets: number
+  terminalTickets: number
+  completedTickets: number
+  /** Completed tickets with valid created/completed timestamps. */
+  elapsedSampleCount: number
+  /** Omitted below the minimum sample size. */
+  medianLeadTimeMs?: number
+  assessments?: RunCenterAssessmentMetrics
+}
 export interface RunCenterView {
   project: ProjectOption
   runs: RunCenterRunView[]
   events: EventView[]
   summary: RunCenterSummary
+  workflowMetrics?: RunCenterWorkflowMetrics[]
   revision: number
   updatedAt: string
 }
@@ -651,6 +718,7 @@ export interface TicketDetailView {
   sessions: SessionView[]
   reports: ReportView[]
   eval?: EvalView
+  qualityHistory?: { assignmentId: string; recordedAt: string; result: FormalQualityView }[]
   reviews: ReviewView[]
   policy?: PolicyView
   mandates: MandateView[]
@@ -719,17 +787,28 @@ export interface SuperagentTeamView {
   extensions?: AgentExtensionSet[]
 }
 
+export interface TechnicalAuditScope {
+  paths: string[]
+  dimensions: string[]
+  timeboxMinutes: number
+}
+
 export interface CreateTicketInput {
   projectId: string
   title: string
   goal: string
   kind?: string
+  workflowRisk?: WorkflowRisk
   stages?: StageName[]
   priority?: 'P0' | 'P1' | 'P2'
   autonomy?: Autonomy
   acceptance?: { acId?: string; text: string }[]
   plan?: PlanStep[]
   agentId?: string
+  /** Only accepted on explicitly human-created technical-audit tickets. */
+  technicalAudit?: TechnicalAuditScope
+  /** 已存在的同项目 Ticket；全部 COMPLETED 后才可派发。 */
+  dependsOn?: string[]
   links?: TicketLink[]
   sourceKind?: string
   requestId?: string
@@ -745,6 +824,7 @@ export interface ReportInput {
   ticketId: string
   state: ReportState
   summary: string
+  engineeringReport?: DeepEngineeringReport
   evidence?: ReportEvidenceInput[]
   deliverables?: string[]
   artifacts?: ReportArtifactInput[]

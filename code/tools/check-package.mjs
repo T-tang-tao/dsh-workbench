@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { resolveTaskTemp } from './task-temp.mjs'
 import { packages, selectedPackages } from './packages.mjs'
+import { validateSkillCatalog } from './check-skill-catalog.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const argument = process.argv[2] && !process.argv[2].startsWith('--package=') ? resolve(root, process.argv[2]) : undefined
@@ -23,6 +24,9 @@ function inspect(archive, target) {
         'lib/client-loader.js', 'lib/client.css', 'lib/typert.host.js',
         'lib/typert.remote-client.js', 'runtime/cli.py', 'runtime/dev_workbench/__main__.py',
         'runtime/core/pytest.ini', 'runtime/core/report/result_schema.json',
+        'runtime/testrunner/__init__.py', 'runtime/testrunner/fixtures.py',
+        'runtime/testrunner/api/__init__.py',
+        'runtime/testrunner/perf/__init__.py',
         'runtime/requirements.txt', 'templates/projects/_template/TEST_PROJECT.yaml',
         'templates/projects/_template/README.md', 'templates/projects/_template/AGENTS.md',
         'templates/docs/product-document.md', 'templates/docs/engineering-architecture.md', 'icon.svg',
@@ -87,6 +91,25 @@ function inspect(archive, target) {
     const extracted = spawnSync('tar', ['-xf', local, '-C', staging], { cwd: root })
     if (extracted.status !== 0) throw new Error(extracted.stderr?.toString() || 'Cannot extract plugin archive')
     const packedRoot = join(staging, 'package')
+    if (target.skills > 0) errors.push(...validateSkillCatalog(packedRoot))
+    if (target.runtime) {
+      const presetBlocks = [...patch.stdout.matchAll(/^    - id: preset-([a-z0-9-]+)\r?\n([\s\S]*?)(?=^    - id: |$(?![\s\S]))/gm)]
+      const baseUrl = pathToFileURL(join(packedRoot, 'package.json')).href
+      for (const preset of target.presets) {
+        const id = preset.replace(/^preset-/, '')
+        const [, , config] = presetBlocks.find(block => block[1] === id) ?? []
+        const expression = config?.match(/^ {14}prefix: !!js (.+)\r?$/m)?.[1]
+        try {
+          const expectedExpression = "process.getBuiltinModule('node:fs').readFileSync(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('dsh-dev-workbench/package.json').replace(/package\\.json$/, 'prompt-packs/presets/__PRESET__.md'), 'utf8').replace(/\\r\\n/g, '\\n')".replace('__PRESET__', id)
+          if (expression !== expectedExpression) throw new Error('Invalid package-relative persona expression')
+          const asset = join(packedRoot, 'prompt-packs', 'presets', `${id}.md`)
+          const expected = readFileSync(asset, 'utf8').replace(/\r\n/g, '\n')
+          if (!expected.trim()) throw new Error('Persona asset is empty')
+          const actual = new Function('process', 'baseUrl', `return (${expression})`)(process, baseUrl)
+          if (actual !== expected) throw new Error('Persona load differs from packaged asset')
+        } catch (error) { errors.push(`Preset ${id} persona cannot load: ${error.message}`) }
+      }
+    }
     for (const file of readdirSync(packedRoot, { recursive: true })) {
       if (statSync(join(packedRoot, file)).isDirectory()) continue
       // pnpm pack 会重写 package.json 的结尾换行；其身份/导出已在上方单独校验。

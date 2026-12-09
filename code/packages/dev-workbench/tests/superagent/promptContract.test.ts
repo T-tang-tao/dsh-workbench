@@ -56,7 +56,7 @@ describe('acceptance contract is derived from eval.ts', () => {
     const declared = allCheckNames()
     expect(new Set(declared).size).toBe(declared.length)
     expect([...declared].sort()).toEqual([...emitted].sort())
-    expect(declared.length).toBe(16)
+    expect(declared.length).toBe(17)
     for (const item of CHECK_CONTRACTS) {
       expect(item.rule.length).toBeGreaterThanOrEqual(10)
       expect(item.rule.length).toBeLessThanOrEqual(160)
@@ -98,6 +98,8 @@ describe('acceptance contract is derived from eval.ts', () => {
       expect(block).toContain('当前仓库 HEAD')
       expect(block).not.toContain('integration-coverage：')
     }
+    expect(acceptanceContractBlock('development')).not.toContain('deep-engineering-evidence：')
+    expect(acceptanceContractBlock('development', true)).toContain('deep-engineering-evidence：')
     expect(acceptanceContractBlock('requirements')).toContain('requirement-review：')
     expect(acceptanceContractBlock('requirements')).not.toContain('code-review：')
   })

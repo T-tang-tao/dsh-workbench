@@ -2,7 +2,7 @@
 title: dsh-workbench 仓库说明
 type: agent-guide
 created: 2026-10-29
-updated: 2026-11-22
+updated: 2026-12-08
 status: active
 audience: AI coding agents (进入 dsh-workbench 仓库时生效)
 ---
@@ -17,18 +17,18 @@ audience: AI coding agents (进入 dsh-workbench 仓库时生效)
 dsh-workbench/
 ├── AGENTS.md          ← 本文件
 ├── README.md          ← 项目介绍（是什么、怎么装、去哪读）
-├── .github/workflows/ ← CI/CD：dev 构建 Artifact，v*.*.* tag 发布 GitHub Release
+├── .github/           ← GitHub 仓库配置；当前不含自动构建与发布工作流
 ├── code/              ← 插件源码工程与工程文档区（code/docs/，含业务规格、索引与历史归档）
 └── workspace/         ← 资产工作区（需求 / 方案 / 用例 / 测试资产 / 报告）
 ```
 
 | 目录 | 放什么 |
 |---|---|
-| `.github/` | GitHub Actions 工作流；发布口径见 [CI/CD 说明](code/docs/ci-cd.md) |
+| `.github/` | GitHub 仓库配置；停用 CI 后的交付方式见 [本地构建与发布](code/docs/ci-cd.md) |
 | `code/` | 插件源码、构建配置、代码级单测、唯一工程文档区 `code/docs/` |
 | `workspace/` | 需求、方案、功能用例、pytest 用例与数据、测试环境、报告与证据 |
 
-- 构建产物（`.tgz`、校验文件）只由 CI 上传到 Actions Artifact 或 GitHub Release，**不提交进仓库**；本地产物写 `tmp/<task-id>/artifacts/`。
+- 构建产物（`.tgz`、校验文件）仅随人工交付或经授权发布，**不提交进仓库**；本地产物写 `tmp/<task-id>/artifacts/`。
 
 - **项目根目录** = 仓库根目录（本目录），即 `code` 与 `workspace` 的父目录。
 - **资产工作区** = `workspace/`；`workspace/TEST_PROJECT.yaml` 的 `project.root` 为 `".."`，即仓库根。
@@ -36,30 +36,12 @@ dsh-workbench/
 
 ## 计划归档与分支协作规则
 
-- 已收尾计划只作历史证据，不作活跃开发入口；如要恢复或启动新方向，先建立明确的活跃需求/计划入口并确认范围。
-- 开发任务每轮只认领一个 Task ID，只使用本轮指定的一个需求/计划文件作为唯一需求输入；可读取完成任务所必需的工程规格和源码，但不得要求用户整目录上传或顺手扩大范围。
-- 日常开发必须从最新 `dev` 分支创建本轮专属分支，命名遵循 `work/<task-id>-<short-name>`；不得直接在 `dev` 或 `master` 上开发。
-- 代码、测试、必要文档和状态/证据必须在同一分支、同一 PR 更新；PR 目标固定为 `dev`。
-- 只有验证真实通过且 PR 已合并到 `dev` 后，任务才可标记「已合并到 dev」；用户/项目负责人确认后才能标记「已验收」。不得虚报测试、在线验收或合并。
-- `master` 仅用于正式发布集成；不得将未验收的开发分支直接合入 master。
-- 发布集成：`dev` 上已验收的内容整体合入 `master`（merge，不 rebase、不 squash），`master` 不接受独立提交；正式版本在 `master` 或 `dev` 的同一提交上打 `v<package.json version>` tag，由 CI 生成 Release。
-
-```mermaid
-flowchart LR
-    D["dev（最新）"] -->|"切分支"| W["work/&lt;task-id&gt;-&lt;name&gt;"]
-    W -->|"pnpm verify 通过<br/>PR → dev"| D
-    D -->|"push：CI 验证 + 构建 Artifact"| A["Actions Artifact（30 天）"]
-    D -->|"已验收内容整体合入"| M["master（发布集成）"]
-    M -->|"打 tag v*.*.*"| R["GitHub Release<br/>tgz + SHA256SUMS.txt"]
-```
-
-### dev 更新后的 test Profile 自动同步
-
-- **只要 `dev` 代码更新，就自动构建并安装 test Profile，不再询问是否更新。** 标准命令是 `cd code && pnpm dev:sync`：`pnpm verify` → `pnpm pack:plugin` → `node tools/check-package.mjs` → 停旧 3094 实例 → `dsh plugin --profile test remove/add` → 重启 → 核对安装 `lib/host.js` 与源码构建 SHA256。
-- 本地钩子：`code` 下执行一次 `pnpm hooks:install`，安装 `post-merge` / `post-checkout`；钩子只在当前分支为 `dev` 时后台触发同步，`work/*` 分支不自动安装。
-- 同步镜像到 `tmp/dev-sync/`：包在 `artifacts/`、日志在 `logs/`、安装前 Profile/旧包备份在 `backup/`、状态在 `state.json`；失败时保留备份并报告，不静默吞错。
-- GitHub 侧仍由 `.github/workflows/plugin-release.yml` 在 `dev` push 后自动执行 verify + 打包 + 上传 Actions Artifact；本地 `pnpm dev:sync` 不创建 GitHub Release，也不把 tgz 提交进仓库。
-- 构建/发布不作为工作台产品能力实现；工作台只可在未来做只读的构建/发布可见性。
+- 已收尾计划只作历史证据。开工前先认领一张任务卡，按卡片指定的需求/计划与验收标准工作，不顺手扩大范围。
+- **用 CLI、IDE 或外部 Agent 直接开发**：先从远端 `dev` 读[研发协作规则](code/docs/development/collaboration.md)、[版本清单](code/docs/development/versions.yml)和任务卡。这是本仓库的开发规范，不是工作台产品的行为说明。
+- 版本任务从任务卡指定的 `origin/release/<版本>` 建专属任务分支，PR 只指向该版本分支；已明确批准的非版本小维护才用 `work/<任务号>-<简名> → dev`。未登记目标、未认领或依赖未就绪，不猜分支、不写入。
+- 同机并行写任务各用独立 worktree 和分支；同一任务分支只给一名写入者。执行者只提交任务 PR，不直推集成分支、不自行合并。区分「已合入版本」「已合入 dev」「已验收/已发布」。
+- `dev` 是开发主线，`master` 仅用于正式发布。仅将确认过的版本整体晋升；禁止将未验收的任务分支直接合入 `master`。创建 tag 或 GitHub Release 仍需另行授权。
+- GitHub 自动构建、测试和发布未启用。本地 test Profile 只在本轮明确允许时更新，禁止因文档 PR 或拉取代码擅自重启。已有本地钩子的人员需遵守同一授权边界，操作见[本地构建与发布](code/docs/ci-cd.md)。
 
 ## 二、路由
 

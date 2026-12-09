@@ -34,6 +34,9 @@ export const Config = schema.object({
   permissionCeiling: schema.string().default(DEFAULT_CONFIG.permissionCeiling).description('宿主允许的最高权限预设'),
   allowDangerFullAccess: schema.boolean().default(DEFAULT_CONFIG.allowDangerFullAccess).description('是否允许 danger-full-access（仍需人工逐次批准）'),
   promptMaxBytes: schema.number().default(DEFAULT_CONFIG.promptMaxBytes).description('派发提示词上限'),
+  stopTimeoutMs: schema.number().default(DEFAULT_CONFIG.stopTimeoutMs).description('等待 Runtime 停止确认的上限（毫秒），超时进入 quarantine'),
+  stopPollMs: schema.number().default(DEFAULT_CONFIG.stopPollMs).description('停止状态观察轮询间隔（毫秒）'),
+  sessionsProcessScoped: schema.boolean().default(DEFAULT_CONFIG.sessionsProcessScoped).description('Agent Session 是否与 Host 进程同生命周期；开启后旧 epoch 的 absent 可判为已停止'),
 })
 
 export const name = 'superagent'
@@ -203,7 +206,11 @@ export class Superagent extends TypertRemoteService {
     const agents = this.ctx.get('agents') as unknown as AgentsPort | undefined
     const workspaceRegistry = this.ctx.get('workspaceRegistry') as unknown as WorkspaceRegistryPort | undefined
     const permissionPresets = this.ctx.get('permissionPresets') as unknown as PermissionPresetsPort | undefined
-    this.runtime = new Runtime(this.ctx, { sessionController, agents, workspaceRegistry, permissionPresets })
+    this.runtime = new Runtime(this.ctx, { sessionController, agents, workspaceRegistry, permissionPresets }, {
+      stopTimeoutMs: this.config.stopTimeoutMs,
+      stopPollMs: this.config.stopPollMs,
+      sessionsProcessScoped: this.config.sessionsProcessScoped,
+    })
     this.policy = new PolicyEngine(this.store, this.config)
     const workbench = new WorkbenchAdapter(internalRegistry.require<RawWorkbench>('workbench'), internalRegistry.require<ContextCenterPort>('context-center'))
     const workControl = internalRegistry.has('work-control') ? internalRegistry.require<WorkControlPort>('work-control') : undefined

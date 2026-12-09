@@ -15,6 +15,34 @@ export const evalGateSchema = z.enum(['PASS', 'FAIL', 'INCOMPLETE'])
 export const decisionSchema = z.enum(['PASS', 'FAIL', 'NEEDS_REVIEW', 'INCOMPLETE'])
 export const approvalStatusSchema = z.enum(['pending', 'approved', 'rejected', 'expired'])
 
+/** 执行控制面：停止观察与停止状态都是可选字段，旧记录与旧代码可忽略。 */
+export const stopObservationStateSchema = z.enum(['running', 'stopping', 'stopped', 'absent', 'unknown'])
+export const stopObservationSchema = z.object({
+  state: stopObservationStateSchema,
+  source: z.enum(['session-controller', 'agents', 'cancel-ack']),
+  status: z.string().optional(),
+  epoch: z.string(),
+  at: z.string(),
+})
+export const stopStateSchema = z.enum(['stop-pending', 'stop-confirmed', 'quarantined'])
+export const stopRecordSchema = z.object({
+  state: stopStateSchema,
+  requestedAt: z.string(),
+  confirmedAt: z.string().optional(),
+  reason: z.string(),
+  requestedBy: z.enum(['cancel', 'pause', 'timeout', 'dispatch-failure', 'report', 'retry', 'recovery', 'manual']),
+  observation: stopObservationSchema.optional(),
+})
+export const quarantineSummarySchema = z.object({
+  state: z.enum(['stop-pending', 'quarantined']),
+  assignmentId: z.string(),
+  sessionId: z.string(),
+  isolationId: z.string().optional(),
+  reason: z.string(),
+  since: z.string(),
+  lastObservation: stopObservationSchema.optional(),
+})
+
 const acceptanceSchema = z.object({ acId: z.string(), text: z.string(), status: z.enum(['pending', 'met', 'unmet']) })
 export const planRoleSchema = z.enum(['execute', 'review', 'test', 'deliver'])
 export const planStatusSchema = z.enum(['PENDING', 'RUNNING', 'PASSED', 'FAILED', 'SKIPPED', 'CANCELLED'])
@@ -25,12 +53,19 @@ const planStepSchema = z.object({
   agentId: z.string(),
   instruction: z.string(),
   role: planRoleSchema.optional(),
+  engineeringMode: z.enum(['standard', 'deep']).optional(),
   /** 审核步骤的审核对象；缺省按阶段推导，旧计划没有该字段时行为不变。 */
   reviewTarget: z.enum(['requirement', 'code', 'integration']).optional(),
   status: planStatusSchema.optional(),
   dependsOn: z.array(z.string()).optional(),
 })
-const stageStateSchema = z.object({ name: stageNameSchema, status: stageStatusSchema, assignmentId: z.string().optional() })
+const stageStateSchema = z.object({
+  name: stageNameSchema,
+  status: stageStatusSchema,
+  assignmentId: z.string().optional(),
+  enteredAt: z.string().optional(),
+  acceptedAt: z.string().optional(),
+})
 const linkSchema = z.object({ kind: z.enum(['requirement', 'proposal', 'run', 'document', 'feedback', 'defect', 'ticket', 'work']), id: z.string(), title: z.string() })
 const originSchema = z.object({
   kind: z.enum(['requirement', 'proposal', 'feedback', 'defect', 'document', 'ticket', 'text']),
@@ -76,6 +111,12 @@ export const ticketSchema = z.object({
   title: z.string(),
   goal: z.string(),
   kind: z.string(),
+  workflowRisk: z.enum(['low', 'medium', 'high']).optional(),
+  technicalAudit: z.object({
+    paths: z.array(z.string()),
+    dimensions: z.array(z.string()),
+    timeboxMinutes: z.number().int().min(1).max(120),
+  }).optional(),
   sourceKind: z.string(),
   status: ticketStatusSchema,
   stage: stageNameSchema,
@@ -93,6 +134,8 @@ export const ticketSchema = z.object({
   activeStepId: z.string().optional(),
   /** Present while a start/retry waits for a worker slot; the scheduler drains it in order. */
   queuedAt: z.string().optional(),
+  /** Queued retries must resume the original Assignment, not fall through to a fresh dispatch. */
+  queuedRetry: z.object({ assignmentId: z.string(), mode: z.enum(['new-session', 'resume']) }).optional(),
   /** Set only when the user explicitly requests a manual independent review. */
   reviewDispatchRequestedAt: z.string().optional(),
   latestEvalId: z.string().optional(),
@@ -110,6 +153,8 @@ export const ticketSchema = z.object({
   contextMissing: z.array(z.string()).optional(),
   /** 最近一次 GitHub PR；缺失表示还没走 PR 环节。 */
   pullRequest: pullRequestSchema.optional(),
+  /** 停止未确认时面向 Run Center 的汇总；Ticket 主状态仍按原语义写入。 */
+  quarantine: quarantineSummarySchema.optional(),
 })
 
 export type PullRequestRecord = z.infer<typeof pullRequestSchema>
@@ -130,9 +175,30 @@ export const assignmentSchema = z.object({
   createdAt: z.string(),
   startedAt: z.string().optional(),
   deadlineAt: z.string().optional(),
+  dispatchTimings: z.array(z.object({
+    queuedAt: z.string().optional(),
+    preparedAt: z.string(),
+    confirmedAt: z.string(),
+  })).optional(),
   endedAt: z.string().optional(),
   endReason: assignmentEndSchema.optional(),
   isolationId: z.string().optional(),
+  /** 逻辑终态之后仍需保留槽位与隔离，直到停止确认。 */
+  stop: stopRecordSchema.optional(),
+})
+
+/** Prompt 审计元数据：只记录 ID、版本与哈希，不记录完整正文。 */
+export const promptTraceSchema = z.object({
+  pack: z.string(),
+  packVersion: z.number().int().positive(),
+  pluginVersion: z.string(),
+  composedHash: z.string(),
+  teamRules: z.object({ revision: z.number().int().nonnegative(), hash: z.string().regex(/^[a-f0-9]{64}$/) }).optional(),
+  fragments: z.array(z.object({
+    id: z.string(),
+    version: z.number().int().positive(),
+    hash: z.string(),
+  })),
 })
 
 export const sessionSchema = z.object({
@@ -146,10 +212,16 @@ export const sessionSchema = z.object({
   endedAt: z.string().optional(),
   error: z.string().optional(),
   metrics: sessionMetricsSchema.optional(),
+  /** 本次会话实际使用的 Prompt Pack 与片段版本；完整正文仍在任务产物 prompt.md。 */
+  promptTrace: promptTraceSchema.optional(),
+  auditReads: z.array(z.object({ path: z.string(), locator: z.string() })).optional(),
   /** 启动期工作区修复失败的一次性结论；一旦写入就不再每次启动重试。 */
   workspaceRepair: z.object({ at: z.string(), reason: z.string() }).optional(),
   isolationId: z.string().optional(),
   executionRoot: z.string().optional(),
+  /** 派发时的宿主进程标识；用于判断 absent 是否属于当前 Host。 */
+  hostEpoch: z.string().optional(),
+  stop: stopRecordSchema.optional(),
 })
 
 export const isolationIntentSchema = z.enum(['read', 'write', 'test'])
@@ -173,10 +245,32 @@ export const isolationSchema = z.object({
   mode: isolationModeSchema,
   status: isolationStatusSchema,
   cleanup: z.enum(['on-complete', 'retain-on-failure']),
+  integrationHold: z.object({ branch: z.string(), sourceCommit: z.string() }).optional(),
   createdAt: z.string(),
   releasedAt: z.string().optional(),
   releaseReason: z.string().optional(),
+  /** status 保持 leased/released/failed；停止是否可释放由 stop.state 决定。 */
+  stop: stopRecordSchema.optional(),
 })
+
+const shortEngineeringText = z.string().trim().min(1).max(500)
+const measurementRun = z.string().regex(/^run:[A-Za-z0-9._-]+$/)
+export const deepEngineeringReportSchema = z.object({
+  scope: shortEngineeringText,
+  findings: z.array(shortEngineeringText).max(12),
+  tradeoffs: shortEngineeringText,
+  remainingRisks: shortEngineeringText,
+  evidenceLocators: z.array(shortEngineeringText).min(1).max(16),
+  performance: z.union([
+    z.object({ status: z.literal('not-applicable'), reason: shortEngineeringText }).strict(),
+    z.object({ status: z.literal('not-measured'), reason: shortEngineeringText }).strict(),
+    z.object({
+      status: z.literal('measured'), unit: shortEngineeringText, environment: shortEngineeringText,
+      baseline: z.number().finite().nonnegative(), candidate: z.number().finite().nonnegative(),
+      baselineRun: measurementRun, candidateRun: measurementRun,
+    }).strict(),
+  ]),
+}).strict()
 
 export const reportSchema = z.object({
   reportId: z.string(),
@@ -186,10 +280,19 @@ export const reportSchema = z.object({
   state: reportStateSchema,
   summary: z.string(),
   evidence: z.array(evidenceSchema),
+  engineeringReport: deepEngineeringReportSchema.optional(),
   deliverables: z.array(z.string()),
   unresolved: z.array(z.string()),
   humanAction: z.string().optional(),
   createdAt: z.string(),
+})
+
+const formalQualityStatusSchema = z.enum(['not-run', 'blocked', 'failed', 'missing', 'stale', 'passed'])
+const formalQualitySchema = z.object({
+  status: formalQualityStatusSchema,
+  source: z.enum(['workbench-run', 'development-side', 'none']),
+  sourceCommit: z.string().optional(),
+  records: z.array(z.object({ locator: z.string(), status: formalQualityStatusSchema })),
 })
 
 export const evalSchema = z.object({
@@ -198,6 +301,7 @@ export const evalSchema = z.object({
   assignmentId: z.string(),
   gate: evalGateSchema,
   checks: z.array(evalCheckSchema),
+  formalQuality: formalQualitySchema.optional(),
   summary: z.string(),
   stage: stageNameSchema.optional(),
   commit: z.string().optional(),
@@ -363,6 +467,14 @@ export const effectSchema = z.object({
   attempts: z.number().int().nonnegative(),
   dueAt: z.string(),
   lastError: z.string().optional(),
+  /** 执行期间同 Key 又入队了新 payload：当前 handler 结束后必须再跑一轮。 */
+  rerunRequested: z.boolean().optional(),
+  /** 领取代次：每次领取写入新 token，执行结果只能提交给自己领取的那一代。 */
+  claimToken: z.string().optional(),
+  /** payload 版本：入队写入新 payload 就递增，领取时校验，避免旧快照覆盖新投递。 */
+  payloadVersion: z.number().int().nonnegative().optional(),
+  /** 执行租约；过期未续期说明上次执行已中断，可安全回收。 */
+  leaseUntil: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
@@ -376,6 +488,11 @@ export const notificationSchema = z.object({ notificationId: z.string(), ticketI
 export const idempotencySchema = z.object({ key: z.string(), value: z.string(), createdAt: z.string() })
 
 export type TicketRecord = z.infer<typeof ticketSchema>
+export type StopObservation = z.infer<typeof stopObservationSchema>
+export type StopObservationState = z.infer<typeof stopObservationStateSchema>
+export type StopRecord = z.infer<typeof stopRecordSchema>
+export type StopState = z.infer<typeof stopStateSchema>
+export type QuarantineSummary = z.infer<typeof quarantineSummarySchema>
 export type IsolationRecord = z.infer<typeof isolationSchema>
 export type AssignmentRecord = z.infer<typeof assignmentSchema>
 export type SessionRecord = z.infer<typeof sessionSchema>

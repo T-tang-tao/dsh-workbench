@@ -1,10 +1,19 @@
 import type { AssignmentRecord, EvalRecord, ReportRecord, ReviewRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { DevSideTestEvidence } from './devEvidence.ts'
+import type { SourceRevision } from '../../shared/source-revision.ts'
+import type { FormalQualityStatus, FormalQualityView } from '../shared/api.ts'
+import { isDeepDevelopmentStep } from './engineering-mode.ts'
+import { engineeringEvidenceProblems } from './engineering-evidence.ts'
 
 export interface RunEvidence {
   archiveComplete: boolean
   effectivePass: boolean
   taskId: string
+  status?: string
+  environmentOverride?: boolean
+  environment?: { id: string; revision: string }
+  projectId?: string
+  sourceRevision?: SourceRevision
 }
 
 export type ReviewTarget = 'requirement' | 'code' | 'integration'
@@ -26,16 +35,34 @@ export interface EvalInput {
   headCommit?: string
   /** 开发侧等效测试证据（从 workspace/ 内 pytest/junit 产物解析，见 devEvidence.ts）。 */
   devTestEvidence?: DevSideTestEvidence
+  /** Host-resolved file locators and HEAD from the assigned workspace. */
+  engineeringEvidence?: { files: readonly string[]; worktreeHead?: string }
+  formalSource?: SourceRevision
 }
 
 export interface EvalResult {
   gate: EvalRecord['gate']
   checks: EvalRecord['checks']
   summary: string
+  formalQuality: FormalQualityView
 }
 
-const TEST_CLAIM = /测试|用例|回归|正式运行|test/i
 const RUN_LOCATOR = /^run:([A-Za-z0-9._-]+)$/
+
+function formalRunStatus(locator: string, input: EvalInput): FormalQualityStatus {
+  const id = RUN_LOCATOR.exec(locator)?.[1]
+  const run = id ? input.runs.find(item => item.taskId === id && item.projectId === input.ticket.projectId) : undefined
+  if (!run) return 'missing'
+  if (run.environmentOverride || ['cancelled', 'interrupted', 'cleanup-failed'].includes(run.status ?? '')) return 'blocked'
+  if (['starting', 'running', 'cancelling'].includes(run.status ?? '')) return 'not-run'
+  if (['failed', 'timed_out'].includes(run.status ?? '')) return 'failed'
+  if (!run.archiveComplete) return 'missing'
+  if (!run.effectivePass) return 'failed'
+  if (!run.sourceRevision || !input.formalSource) return 'missing'
+  if (run.sourceRevision.root !== input.formalSource.root) return 'missing'
+  if (run.sourceRevision.commit !== input.formalSource.commit) return 'stale'
+  return 'passed'
+}
 
 /**
  * 一条机检的对外契约：名字必须与 `evaluate()` 里 `add()` 的名字逐字相同，
@@ -60,6 +87,7 @@ export const CHECK_NAMES = {
   session: 'session',
   policyVersion: 'policy-version',
   formalTest: 'formal-test',
+  deepEngineeringEvidence: 'deep-engineering-evidence',
   requirementReview: 'requirement-review',
   codeReview: 'code-review',
   codeReviewCommit: 'code-review-commit',
@@ -80,7 +108,8 @@ export const CHECK_CONTRACTS: readonly CheckContract[] = [
   { name: CHECK_NAMES.approvals, rule: '不得存在待审批事项。' },
   { name: CHECK_NAMES.session, rule: 'Session 记录缺失时不判失败；存在时 status 必须是 RUNNING 或 SUCCEEDED。' },
   { name: CHECK_NAMES.policyVersion, rule: 'Eval 记录的 policyVersion 必须等于当前预期策略版本。' },
-  { name: CHECK_NAMES.formalTest, rule: 'testing 阶段或声明 test 证据时，locator 为 run:<taskId> 且 archiveComplete 与 effectivePass 都为真（正式运行），或 workspace/ 内开发侧 junit/pytest 产物带通过数与 exit=0、至少两份文件（开发侧）；都不满足即不通过。' },
+  { name: CHECK_NAMES.formalTest, rule: 'testing 执行步骤或报告提交 kind=test / run: 证据时进行检查。每个当前 run:<taskId> 须是本项目归档通过的运行，匹配当前干净源码提交。明确的历史性能基线不算当前证据。未声明当前正式运行时才接受开发侧等效证据。' },
+  { name: CHECK_NAMES.deepEngineeringEvidence, rule: '仅显式 deep 开发执行步骤：结构化 engineeringReport 的引用须匹配本次 evidence 和实际文件、工作树提交或通过的正式运行。性能实测须引用两条不同的归档运行；未测只能说明原因。' },
   { name: CHECK_NAMES.requirementReview, rule: '仅当策略要求需求审核（requiredReviews 含 requirement）时判定：最近一次 requirement 审核的 result 必须是 PASS，且 artifactId 等于本次交付的需求资产 ID。' },
   { name: CHECK_NAMES.codeReview, rule: '仅当策略要求代码审核（requiredReviews 含 code）时判定：最近一次 code 审核的 result 必须是 PASS，且 findings 里没有 BLOCKER/CRITICAL/MAJOR。' },
   { name: CHECK_NAMES.codeReviewCommit, rule: '仅当策略要求代码审核时判定：代码审核的 commit 必须等于当前仓库 HEAD。' },
@@ -110,7 +139,11 @@ export function evaluate(input: EvalInput): EvalResult {
   const assignmentMatch = Boolean(input.assignment && report && report.assignmentId === input.assignment.assignmentId)
   add('assignment-match', assignmentMatch, assignmentMatch ? '汇报与当前 Assignment 一致' : '汇报与当前 Assignment 不一致')
 
-  const missingEvidence = input.ticket.acceptance.filter(item => !report?.evidence.some(evidence => evidence.acId === item.acId))
+  const performance = report?.engineeringReport?.performance
+  const historicalBaseline = performance?.status === 'measured' ? performance.baselineRun : undefined
+  const missingEvidence = input.ticket.acceptance.filter(item => !report?.evidence.some(
+    evidence => evidence.acId === item.acId && evidence.locator !== historicalBaseline,
+  ))
   add('acceptance-evidence', isReview || missingEvidence.length === 0, isReview
     ? '审核步骤以审核结论为准，不要求逐条验收证据'
     : missingEvidence.length === 0
@@ -150,21 +183,40 @@ export function evaluate(input: EvalInput): EvalResult {
   const policyOk = input.policyVersion === input.expectedPolicyVersion
   add('policy-version', policyOk, policyOk ? `策略版本 ${input.policyVersion}` : `策略版本 ${input.policyVersion} 与预期 ${input.expectedPolicyVersion} 不一致`)
 
+  const evidence = report?.evidence ?? []
+  // The locator prefix is an explicit formal-run claim, even when its ID is malformed.
+  const runLocators = [...new Set(evidence.map(item => item.locator).filter(locator => locator.startsWith('run:') && locator !== historicalBaseline))]
+  const projectRuns = input.formalSource
+    ? input.runs.filter(run => run.projectId === input.ticket.projectId && run.sourceRevision?.root === input.formalSource?.root)
+    : []
   const testClaim = !isReview && (input.ticket.stage === 'testing'
-    || (report?.evidence ?? []).some(evidence => TEST_CLAIM.test(evidence.note) && evidence.kind === 'test'))
+    || runLocators.length > 0 || evidence.some(item => item.kind === 'test' && item.locator !== historicalBaseline))
   let testOk = true
+  let formalQuality: FormalQualityView = { status: 'not-run', source: 'none', records: [] }
   let testDetail = '没有正式测试通过声明'
   if (testClaim) {
-    const runEvidence = (report?.evidence ?? [])
-      .map(evidence => RUN_LOCATOR.exec(evidence.locator))
-      .filter((match): match is RegExpExecArray => Boolean(match))
-    const passed = runEvidence.some(match => input.runs.some(run => run.taskId === match[1] && run.archiveComplete && run.effectivePass))
+    const records = runLocators.map(locator => ({ locator, status: formalRunStatus(locator, input) }))
+    const unverifiedRuns = records.filter(item => item.status !== 'passed').map(item => item.locator)
+    const passed = records.length > 0 && unverifiedRuns.length === 0
+    const priority: FormalQualityStatus[] = ['blocked', 'failed', 'stale', 'missing', 'not-run', 'passed']
+    formalQuality = records.length
+      ? {
+        source: 'workbench-run',
+        status: priority.find(status => records.some(item => item.status === status)) ?? 'missing',
+        ...(input.formalSource ? { sourceCommit: input.formalSource.commit } : {}),
+        records: records.slice(0, 32),
+      }
+      : { status: 'missing', source: 'none', records: [] }
     const dev = input.devTestEvidence
     const devOk = Boolean(dev && dev.tests > 0 && dev.failures === 0 && dev.errors === 0 && dev.exitCode === 0 && dev.artifacts.length >= 2)
-    testOk = passed || devOk
-    if (passed) {
-      testDetail = '正式测试证据来自归档完整且 effectivePass 的运行（来源：正式运行）'
+    testOk = passed || (runLocators.length === 0 && devOk)
+    if (unverifiedRuns.length > 0) {
+      testDetail = `正式测试引用缺失、未通过或非同项目当前源码版本：${unverifiedRuns.join('、')}`
+    } else if (passed) {
+      testDetail = '正式测试归档与同项目当前干净源码提交匹配（来源：正式运行；不证明远端部署版本）'
     } else if (devOk && dev) {
+      // The existing equivalent-evidence path remains valid for Eval, but is never a formal L3 pass.
+      formalQuality = { status: 'missing', source: 'development-side', records: [] }
       testDetail = `开发侧等效证据：${dev.command ? `${dev.command} · ` : ''}用例 ${dev.tests} 条、失败 ${dev.failures}、错误 ${dev.errors}、退出码 ${dev.exitCode}，证据 ${dev.artifacts.length} 份（${dev.artifacts.slice(0, 3).join('、')}${dev.artifacts.length > 3 ? '…' : ''}）（来源：开发侧）`
     } else if (dev) {
       const gaps = [
@@ -180,6 +232,12 @@ export function evaluate(input: EvalInput): EvalResult {
     }
   }
   add('formal-test', testOk, testDetail)
+
+  const assignedStep = input.ticket.plan.find(step => step.id === input.assignment?.stepId)
+  if (!isReview && input.ticket.stage === 'development' && isDeepDevelopmentStep(assignedStep)) {
+    const problems = engineeringEvidenceProblems(report, input.engineeringEvidence?.files ?? [], projectRuns, input.engineeringEvidence?.worktreeHead)
+    add('deep-engineering-evidence', !problems.length, problems.length ? problems.join('；') : '审视引用已定位，结论与实测口径仍需独立审核')
+  }
 
   const requiredReviews = input.requiredReviews ?? []
   const reviews = input.reviews ?? []
@@ -255,7 +313,7 @@ export function evaluate(input: EvalInput): EvalResult {
     : gate === 'FAIL'
       ? `验收失败：${failed.map(check => check.name).join(', ')}`
       : `证据不完整：${failed.map(check => check.name).join(', ')}`
-  return { gate, checks, summary }
+  return { gate, checks, summary, formalQuality }
 }
 
 export function runEvidenceFromLinks(links: { kind: string; id: string }[], runs: RunEvidence[]): RunEvidence[] {

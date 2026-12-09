@@ -1704,4 +1704,57 @@ describe('Work Artifact review Decisions and Project Asset promotion', () => {
     await expect(service.delete({ workId: planned.workId, expectedRevision: planned.revision })).rejects.toMatchObject({ code: 'WORK_DELETE_BLOCKED' })
   })
 
+  it('authorizes creation with the trusted actor instead of the request body', async () => {
+    const actors: string[] = []
+    const { service } = setup([], async request => { actors.push(request.actorId); return request.actorId === 'user' })
+    const origin = { kind: 'manual', sourceType: 'project', sourceId: 'project-alpha' } as const
+
+    // Agent 会话即便在请求体里声明 createdBy: 'user'，也不能通过项目关联授权。
+    await expect(service.create(input({ idempotencyKey: 'create-trusted-agent', origin, createdBy: 'user' }), 'agent-session-9'))
+      .rejects.toMatchObject({ code: 'WORK_PROJECT_ACCESS_DENIED' })
+
+    const created = await service.create(input({ idempotencyKey: 'create-trusted-human', origin, createdBy: 'forged-user' }), 'user')
+    expect(created.work.createdBy).toBe('user')
+    expect(created.work.projectLinks[0]?.linkedBy).toBe('user')
+    expect(created.work.statusHistory[0]?.changedBy).toBe('user')
+    expect(actors).toContain('agent-session-9')
+  })
+
+  it('evaluates the UI baseline gate against the newest impact artifact', async () => {
+    const { service } = setup()
+    const created = await service.create(input({ idempotencyKey: 'ui-impact-latest-work' }))
+    const workId = created.work.workId
+
+    async function addImpact(idempotencyKey: string, level: 'minor' | 'major' | 'new'): Promise<void> {
+      const current = await service.get(workId)
+      await service.createArtifact({
+        workId, expectedWorkRevision: current!.revision, idempotencyKey,
+        type: 'document', title: `UI impact ${level}`, locator: `impact/${idempotencyKey}.md`, checksum: 'a'.repeat(64),
+        metadata: { uiKind: 'impact', level },
+      })
+    }
+
+    // 旧 minor + 新 major：最新记录是 major，必须要求设计基线。
+    await addImpact('ui-impact-old-minor', 'minor')
+    await addImpact('ui-impact-new-major', 'major')
+    expect((await service.getCompletionGate(workId)).blockers.map(item => item.code)).toContain('ui-baseline-required')
+
+    // 旧 major + 新 minor：最新记录是 minor，不得再因旧 major 阻塞。
+    const second = await service.create(input({ idempotencyKey: 'ui-impact-latest-work-02' }))
+    const secondId = second.work.workId
+    const first = await service.get(secondId)
+    await service.createArtifact({
+      workId: secondId, expectedWorkRevision: first!.revision, idempotencyKey: 'ui-impact-old-major',
+      type: 'document', title: 'UI impact major', locator: 'impact/old-major.md', checksum: 'b'.repeat(64),
+      metadata: { uiKind: 'impact', level: 'major' },
+    })
+    const middle = await service.get(secondId)
+    await service.createArtifact({
+      workId: secondId, expectedWorkRevision: middle!.revision, idempotencyKey: 'ui-impact-new-minor',
+      type: 'document', title: 'UI impact minor', locator: 'impact/new-minor.md', checksum: 'c'.repeat(64),
+      metadata: { uiKind: 'impact', level: 'minor' },
+    })
+    expect((await service.getCompletionGate(secondId)).blockers.map(item => item.code)).not.toContain('ui-baseline-required')
+  })
+
 })

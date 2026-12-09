@@ -39,9 +39,16 @@ describe('审核 Agent 与会话接线', () => {
 
   it('cordis 补丁注册了两个审核 preset，供 Agent 会话真正挂载', async () => {
     const patch = await readFile(join(packageRoot, 'cordis.patch.yml'), 'utf8')
-    expect(patch).toContain('id: requirement-reviewer')
-    expect(patch).toContain('id: code-reviewer')
-    expect(patch).toContain('dsh_superagent_review')
+    const groups = [...patch.matchAll(/^    - id: preset-([a-z0-9-]+)\r?\n([\s\S]*?)(?=^    - id: |$(?![\s\S]))/gm)]
+    for (const preset of ['requirement-reviewer', 'code-reviewer']) {
+      const config = groups.find(group => group[1] === preset)?.[2]
+      expect(config).toContain("name: '@deepseek-ai/dsh-persona'")
+      expect(config).toContain('id: ' + preset)
+      const expression = config?.match(/^ {14}prefix: !!js (.+)\r?$/m)?.[1]
+      expect(expression).toContain('prompt-packs/presets/' + preset + '.md')
+      const persona = await readFile(join(packageRoot, 'prompt-packs', 'presets', preset + '.md'), 'utf8')
+      expect(persona).toContain('dsh_superagent_review')
+    }
   })
 
   it('注册的工具集合包含审核提交入口', () => {

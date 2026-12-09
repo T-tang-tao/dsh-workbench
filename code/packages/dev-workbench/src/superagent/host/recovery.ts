@@ -1,4 +1,5 @@
-import type { AssignmentRecord, SessionRecord, TicketRecord } from './schema.ts'
+import type { AssignmentRecord, IsolationRecord, SessionRecord, TicketRecord } from './schema.ts'
+import type { StopInput, StopResult } from './stop.ts'
 
 /**
  * Store surface needed to reconcile assignments left over by a previous host process.
@@ -65,4 +66,109 @@ export async function endStaleAssignments(store: RecoveryStore, now: string, tic
     }
   }
   return interrupted
+}
+
+/** 启动恢复只依赖这些读取与事件能力，便于用内存台账测试。 */
+export interface RecoveryVerificationStore {
+  allSessions(): SessionRecord[]
+  isolations(): IsolationRecord[]
+  session(sessionId: string): SessionRecord | undefined
+  appendEvent(ticketId: string, type: string, message: string): Promise<void>
+}
+
+export interface RecoveryStopPort {
+  stop(input: StopInput): Promise<StopResult>
+  quarantineWithoutSession(input: StopInput, reason: string): Promise<StopResult>
+}
+
+export interface RecoveryVerification {
+  checked: string[]
+  confirmed: string[]
+  quarantined: string[]
+}
+
+const RECOVERY_REASON = '宿主恢复：核验旧执行是否停止'
+
+/**
+ * 启动时核验旧执行是否真的停止，不能把 Session 的逻辑终态当成物理停止。
+ *
+ * - STARTING/RUNNING Session 与所有 leased 租约都进入核验；
+ * - 只有 Runtime 给出可判定的停止结果才允许释放隔离；
+ * - 没有 Session 记录的租约不向 Runtime 观察，直接 quarantine；
+ * - 已 quarantine 的旧执行再次核验时不再重复告警。
+ */
+export async function verifyStaleExecutions(
+  store: RecoveryVerificationStore,
+  stops: RecoveryStopPort,
+): Promise<RecoveryVerification> {
+  const result: RecoveryVerification = { checked: [], confirmed: [], quarantined: [] }
+  const checked = new Set<string>()
+
+  for (const session of store.allSessions()) {
+    if (session.status !== 'STARTING' && session.status !== 'RUNNING') continue
+    checked.add(session.sessionId)
+    await verifySession(store, stops, session, result)
+  }
+
+  for (const isolation of store.isolations()) {
+    if (isolation.status !== 'leased' || checked.has(isolation.sessionId)) continue
+    const session = store.session(isolation.sessionId)
+    if (session) {
+      checked.add(session.sessionId)
+      await verifySession(store, stops, session, result)
+      continue
+    }
+    if (isolation.stop?.state === 'stop-confirmed') continue
+
+    const repeated = isolation.stop?.state === 'quarantined'
+    const stopResult = await stops.quarantineWithoutSession({
+      sessionId: isolation.sessionId,
+      assignmentId: isolation.assignmentId,
+      ticketId: isolation.ticketId,
+      reason: RECOVERY_REASON,
+      requestedBy: 'recovery',
+      requireConfirmation: true,
+    }, '没有对应 Session 记录，无法证明旧执行已停止')
+    result.checked.push(isolation.sessionId)
+    if (stopResult.state === 'confirmed') {
+      result.confirmed.push(isolation.sessionId)
+      continue
+    }
+    result.quarantined.push(isolation.sessionId)
+    if (!repeated) {
+      await store.appendEvent(isolation.ticketId, 'recovery.runtime-unknown',
+        `旧 Session ${isolation.sessionId} 没有台账记录，隔离 ${isolation.isolationId} 已保留并进入人工恢复队列`).catch(() => undefined)
+    }
+  }
+
+  return result
+}
+
+async function verifySession(
+  store: RecoveryVerificationStore,
+  stops: RecoveryStopPort,
+  session: SessionRecord,
+  result: RecoveryVerification,
+): Promise<void> {
+  const repeated = session.stop?.state === 'quarantined'
+    || store.isolations().some(item => item.sessionId === session.sessionId && item.stop?.state === 'quarantined')
+  const stopResult = await stops.stop({
+    sessionId: session.sessionId,
+    assignmentId: session.assignmentId,
+    ticketId: session.ticketId,
+    reason: RECOVERY_REASON,
+    requestedBy: 'recovery',
+    requireConfirmation: true,
+    ...(repeated ? { retry: true } : {}),
+  })
+  result.checked.push(session.sessionId)
+  if (stopResult.state === 'confirmed') {
+    result.confirmed.push(session.sessionId)
+    return
+  }
+  result.quarantined.push(session.sessionId)
+  if (!repeated) {
+    await store.appendEvent(session.ticketId, 'recovery.runtime-unknown',
+      `旧 Session ${session.sessionId} 的执行状态无法确认，隔离已保留并进入人工恢复队列`).catch(() => undefined)
+  }
 }

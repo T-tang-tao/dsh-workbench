@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SuperagentStore } from '../../src/superagent/client/store.ts'
-import { enterProject, switchProject, type SuperagentServices } from '../../src/superagent/client/session.ts'
+import { enterProject, sendToOrchestrator, switchProject, type SuperagentServices } from '../../src/superagent/client/session.ts'
 
 const ORCHESTRATOR = 'sa-orchestrator-abc1234567'
 
@@ -20,14 +20,21 @@ function harness(input: {
   /** 当前项目：切换用例用它判断「切到的就是现在这个」。 */
   projectId?: string
   projects?: { id: string; projectRoot: string }[]
+  /** 模拟强制重读工作区；缺省表示重读后项目列表不变。 */
+  reload?: () => { id: string; projectRoot: string }[]
 }): Harness {
   const calls: string[] = []
   let archived = new Set(input.archived ?? [])
   let pinned = new Set(input.pinned ?? [])
+  let projects = input.projects ?? [{ id: 'demo', projectRoot: 'F:/demo' }]
   const store = {
+    connect: async (force?: boolean) => {
+      calls.push(force ? 'connect:force' : 'connect')
+      if (input.reload) projects = input.reload()
+    },
     selectProject: async (projectId: string) => { calls.push(`select:${projectId}`) },
     snapshot: () => ({
-      workspace: { projects: input.projects ?? [{ id: 'demo', projectRoot: 'F:/demo' }] },
+      workspace: { projects },
       workflow: undefined,
       projectId: input.projectId ?? 'demo',
     }),
@@ -117,5 +124,38 @@ describe('看板内切换项目', () => {
     const h = harness({ projectId: 'demo' })
     await expect(switchProject(h.store, h.services, 'ghost')).rejects.toThrow('项目不存在或未登记')
     expect(h.calls.some(call => call.startsWith('open:'))).toBe(false)
+  })
+
+  it('项目列表过期时先重读工作区，不把新登记项目当成不存在', async () => {
+    // 工作台刚登记的项目不在应用启动时的快照里：进入时重读一次即可继续。
+    const h = harness({
+      projectId: 'demo',
+      projects: [],
+      reload: () => [{ id: 'demo', projectRoot: 'F:/demo' }, { id: 'fresh', projectRoot: 'F:/fresh' }],
+    })
+    await enterProject(h.store, h.services, 'fresh', { openBoard: false })
+    expect(h.calls[0]).toBe('connect:force')
+    expect(h.calls).toContain('select:fresh')
+    expect(h.calls).toContain(`open:${ORCHESTRATOR}`)
+  })
+
+  it('重读后仍找不到项目才报未登记', async () => {
+    const h = harness({ projectId: 'demo', projects: [] })
+    await expect(enterProject(h.store, h.services, 'fresh', {})).rejects.toThrow('项目不存在或未登记')
+    expect(h.calls).toContain('connect:force')
+    expect(h.calls.some(call => call.startsWith('select:') || call.startsWith('open:'))).toBe(false)
+  })
+})
+
+describe('交给主控后保持看板布局', () => {
+  it('消息入队后重新打开会话并选中看板，主栏回到看板而不是新对话空页', async () => {
+    const h = harness({ projectId: 'demo' })
+    await sendToOrchestrator(h.store, h.services, 'demo', '目标：验证布局')
+    const promptAt = h.calls.findIndex(call => call.startsWith('prompt:'))
+    const conversationAt = h.calls.indexOf(`conversation:${ORCHESTRATOR}`)
+    expect(promptAt).toBeGreaterThanOrEqual(0)
+    // 工作区切换后会话目录可能还没就绪，发完消息必须再打开一次会话并选中看板。
+    expect(conversationAt).toBeGreaterThan(promptAt)
+    expect(h.calls).toContain(`board:${ORCHESTRATOR}`)
   })
 })

@@ -3,8 +3,11 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { environmentHttpPort, withEnvironmentHttpPort, updateEnvironmentSection, environmentHttpParts, withEnvironmentHttpPart, environmentScalarValue, withEnvironmentProbeStatuses, environmentDraftCanSave } from '../../src/shared/environments.js'
 import { EnvironmentManager } from '../../src/client/modules/EnvironmentManager.js'
+import { EnvironmentHealthPanel } from '../../src/client/modules/EnvironmentHealth.js'
+import { Environments } from '../../src/client/modules/Environments.js'
 import { WorkbenchStore } from '../../src/client/store.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
+import type { EnvironmentHealth } from '../../src/shared/api.js'
 
 describe('environment form values', () => {
   it('updates explicit HTTP ports while preserving IPv6, credentials and URL suffix', () => {
@@ -56,6 +59,18 @@ describe('environment form values', () => {
   })
 })
 
+describe('environment page runtime', () => {
+  it('renders through React runtime without relying on a React global', async () => {
+    const ok = <T,>(value: T) => Promise.resolve({ ok: true as const, value })
+    const store = new WorkbenchStore({
+      workspace: () => ok({ configured: true, workspaceRoot: 'C:/workspace', pythonExecutable: 'python', runtimeRoot: 'runtime', message: '', projects: [{ id: 'demo', path: 'C:/workspace/demo', name: '示例' }] }),
+      project: () => ok({ project: { id: 'demo', path: 'C:/workspace/demo', name: '示例' }, environments: [{ id: 'test', address: 'localhost' }], cases: [], defaultEnv: 'test', defaultSuite: 'api', defaultLevel: 'all', defaultReport: 'json' }),
+    } as unknown as WorkbenchRemote)
+    await store.loadWorkspace()
+    expect(() => renderToStaticMarkup(React.createElement(Environments, { store, state: store.getSnapshot(), navigate: () => {}, onAgent: () => {} }))).not.toThrow()
+  })
+})
+
 describe('environment drawer', () => {
   async function fixture(tab: 'variables' | 'http' | 'db' | 'advanced', malformed = false) {
     const ok = <T,>(value: T) => Promise.resolve({ ok: true as const, value })
@@ -64,7 +79,7 @@ describe('environment drawer', () => {
       project: () => ok({ project: { id: 'demo', path: 'C:/workspace/demo', name: '示例' }, environments: [{ id: 'test', address: 'localhost' }], cases: [], defaultEnv: 'test', defaultSuite: 'api', defaultLevel: 'all', defaultReport: 'json' }),
     } as unknown as WorkbenchRemote)
     await store.loadWorkspace()
-    const data = { variables: { region: 'test' }, http: { base_url: 'http://[::1]:8080', timeout: 10 }, db: { password: 'plain-test-value', port: 3306 }, unknown: { retained: true } }
+    const data = { variables: { region: 'test' }, accounts: { admin: { username: 'admin', password: 'secret-pass', note: '管理员' } }, http: { base_url: 'http://[::1]:8080', timeout: 10 }, db: { password: 'plain-test-value', port: 3306 }, unknown: { retained: true } }
     const raw = malformed ? 'http: [broken\n' : JSON.stringify(data, null, 2)
     const document = { projectId: 'demo', id: 'test', path: 'C:/workspace/demo/test_data/env-test.yaml', raw, dataJson: malformed ? '' : JSON.stringify(data), error: malformed ? 'Environment YAML is invalid' : '', revision: 'revision', defaultEnv: 'test' }
     store.saveEditorDraft('environment:C:/workspace:test', { document, raw, data: malformed ? null : data, dirty: true, rawEdited: malformed, tab })
@@ -86,11 +101,46 @@ describe('environment drawer', () => {
   })
   it('offers explicit variable types and keeps complex values in advanced YAML', async () => {
     const html = await fixture('variables')
-    for (const label of ['字符串', '数字', '布尔值', '变量类型']) expect(html).toContain(label)
+    for (const label of ['参数名', '值', '类型', '用例中引用', '{env.variables.region}']) expect(html).toContain(label)
+  })
+  it('renders the account table with masked passwords', async () => {
+    const html = await fixture('accounts')
+    for (const label of ['账号', '用户名', '密码', '用途', 'admin']) expect(html).toContain(label)
+    expect(html).toContain('type="password"')
   })
   it('restores the selected environment draft and preserves complete advanced values', async () => {
     const html = await fixture('advanced')
     for (const value of ['unknown', 'retained', '未保存草稿', '默认环境', '放弃草稿并重新读取']) expect(html).toContain(value)
     expect(html).toContain('aria-label="关闭环境管理"')
+  })
+})
+
+describe('environment health panel', () => {
+  async function panel(health?: EnvironmentHealth) {
+    const ok = <T,>(value: T) => Promise.resolve({ ok: true as const, value })
+    const store = new WorkbenchStore({
+      workspace: () => ok({ configured: true, workspaceRoot: 'C:/workspace', pythonExecutable: 'python', runtimeRoot: 'runtime', message: '', projects: [{ id: 'demo', path: 'C:/workspace/demo', name: '示例' }] }),
+      project: () => ok({ project: { id: 'demo', path: 'C:/workspace/demo', name: '示例' }, environments: [{ id: 'test', address: 'localhost' }], cases: [], defaultEnv: 'test', defaultSuite: 'api', defaultLevel: 'all', defaultReport: 'json' }),
+      environmentHealth: () => ok(health as EnvironmentHealth),
+    } as unknown as WorkbenchRemote)
+    await store.loadWorkspace()
+    if (health) await store.loadEnvironmentHealth(true)
+    return renderToStaticMarkup(React.createElement(EnvironmentHealthPanel, { store, state: store.getSnapshot(), navigate: () => {} }))
+  }
+  it('never presents an unchecked environment as healthy', async () => {
+    const html = await panel()
+    expect(html).toContain('未检测')
+    expect(html).toContain('状态未知不等于健康')
+    expect(html).not.toContain('环境正常')
+  })
+  it('renders required failures with the gate banner and troubleshooting hint', async () => {
+    const html = await panel({ projectId: 'demo', env: 'test', envRevision: 'rev-1', checkedAt: '2026-11-26T10:00:00+08:00', durationMs: 120, stale: false, passed: false, checks: [{ id: 'api', name: '用户服务', type: 'http', required: true, status: 'fail', category: 'unreachable', detail: 'ConnectionError: refused', durationMs: 100, evidence: { request: { method: 'GET', url: 'http://127.0.0.1:1/health' } } }] })
+    for (const text of ['服务监控', '用户服务', '必需', '异常', '正式执行将被拦截', '目标不可达', 'http://127.0.0.1:1/health']) expect(html).toContain(text)
+  })
+  it('treats optional failures as warnings without blocking', async () => {
+    const html = await panel({ projectId: 'demo', env: 'test', envRevision: 'rev-1', checkedAt: '2026-11-26T10:00:00+08:00', durationMs: 120, stale: false, passed: true, checks: [{ id: 'opt', name: '可选服务', type: 'http', required: false, status: 'fail', category: 'timeout', detail: 'timeout', durationMs: 100 }] })
+    expect(html).toContain('可选告警')
+    expect(html).toContain('失败只提示')
+    expect(html).not.toContain('正式执行将被拦截')
   })
 })

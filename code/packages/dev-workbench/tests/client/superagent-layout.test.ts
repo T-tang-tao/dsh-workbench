@@ -19,10 +19,23 @@ describe('SuperAgent center board + right chat layout', () => {
     expect(superagentIndex).toContain('boardViewSync?.(sessionId)')
   })
 
+  it('keeps the board visible in a blank orchestrator session through the hero frame', () => {
+    // 宿主在 blank 会话让 DefaultConversationViews 返回 null；看板必须由
+    // conversation.hero.frame 的 hoc 层补上，否则空主控会话中间只剩对话。
+    expect(superagentIndex).toContain("name: 'conversation.hero.frame'")
+    expect(superagentIndex).toContain("id: 'superagent-hero-board'")
+    expect(superagentIndex).toContain("'data-sa-hero-frame'")
+    expect(superagentIndex).toContain("'data-sa-board-view'")
+    expect(css).toContain('.sa-hero-frame[data-sa-hero-frame]')
+    expect(css).toContain('.sa-hero-frame[data-sa-hero-frame] > .sa-hero-original')
+    expect(css).toContain('.sa-hero-frame { display: contents; }')
+  })
+
   it('opens the board layout when the workbench home hands a task to the orchestrator', () => {
     // 工作首页「交给主控安排」必须直接进入 SuperAgent 布局；不能只打开普通对话。
     expect(superagentIndex).toContain('openBoard: true')
-    expect(superagentIndex).toContain('openConversation: true')
+    // 对话由 openBoardTab 打开一次；再调 openConversation 会重复 openSession，主栏与右栏各出现一个对话。
+    expect(superagentIndex).not.toContain('openConversation: true')
   })
 
   it('renders the conversation in a right sidebar tab instead of a board tab', () => {

@@ -470,8 +470,17 @@ def _plan(analysis: dict[str, Any], assets: dict[str, Any]) -> dict[str, Any]:
             "notes": "", "createdAt": analysis["createdAt"], "reviewedAt": "", "runIds": []}
 
 
+def _branch_name(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("分析分支不能为空")
+    branch = value.strip()
+    if branch.startswith(("-", "/")) or branch.endswith(("/", ".", ".lock")) or re.search(r"[\s~^:?*\[\\\x00-\x1f]", branch) or any(part in branch for part in ("..", "@{", "//")):
+        raise ValueError("分析分支不合法：不能以 - 或 / 开头，也不能包含空格或 ~ ^ : ? * [ \\ 等字符")
+    return branch
+
+
 def analyze(context, cache_root: str | Path, token: str = "", base: str = "", delayed: bool = False,
-            username: str = "x-access-token", expected_remote: str = "") -> dict[str, Any]:
+            username: str = "x-access-token", expected_remote: str = "", branch_override: str = "") -> dict[str, Any]:
     secrets = tuple(dict.fromkeys(value for value in (token, quote(token, safe=""),
                     base64.b64encode(f"{username or 'x-access-token'}:{token}".encode()).decode("ascii")) if token and value))
     with _locked(context) as state:
@@ -480,17 +489,18 @@ def analyze(context, cache_root: str | Path, token: str = "", base: str = "", de
             source = _source(state["source"])
             if expected_remote and source["url"] != expected_remote:
                 raise ValueError("分析期间远端仓库配置已变化，请刷新后重试")
+            target_branch = _branch_name(branch_override) if branch_override else source["branch"]
             assets = _assets(context)
             mappings = _mappings(state["mappings"], assets)
             environment = _environment(token, source["url"], username)
-            identity = hashlib.sha256(f"{context.project_dir.resolve()}\n{source['url']}\n{source['branch']}".encode()).hexdigest()
+            identity = hashlib.sha256(f"{context.project_dir.resolve()}\n{source['url']}\n{target_branch}".encode()).hexdigest()
             cache = Path(cache_root).resolve() / (identity + ".git")
             cache.mkdir(parents=True, exist_ok=True)
             if not (cache / "HEAD").is_file():
                 initialized = subprocess.run(["git", "init", "--bare", "--template=", str(cache)], env=environment, capture_output=True, timeout=30)
                 if initialized.returncode:
                     raise ValueError("无法初始化只读 Git 缓存目录")
-            _git(cache, ["fetch", "--no-tags", "--no-recurse-submodules", source["url"], f"+refs/heads/{source['branch']}:refs/heads/analysis"], environment)
+            _git(cache, ["fetch", "--no-tags", "--no-recurse-submodules", source["url"], f"+refs/heads/{target_branch}:refs/heads/analysis"], environment)
             head = _git(cache, ["rev-parse", "--verify", "refs/heads/analysis^{commit}"], environment).stdout.decode().strip()
             if not _SHA.fullmatch(head):
                 raise ValueError("远端返回的提交号不合法")
@@ -515,7 +525,7 @@ def analyze(context, cache_root: str | Path, token: str = "", base: str = "", de
                 return impact_view(context)
             fingerprint = hashlib.sha256(json.dumps(mappings, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
             same_range = next((row for row in state["analyses"]
-                               if row["base"] == baseline and row["head"] == head and row["branch"] == source["branch"]), None)
+                               if row["base"] == baseline and row["head"] == head and row["branch"] == target_branch), None)
             if same_range and same_range.get("mappingFingerprint") == fingerprint:
                 state.update(cursor=head, lastAttemptAt=attempted, lastSuccessAt=attempted, lastError="", warnings=[])
                 _persist(context, state)
@@ -536,7 +546,7 @@ def analyze(context, cache_root: str | Path, token: str = "", base: str = "", de
                     matches.append({"path": path, **_expand(references, assets), "source": "mapping", "rationale": ", ".join(row["pattern"] for row in rows)})
                 else:
                     unmapped.append(path)
-            analysis = {"id": "impact-" + uuid.uuid4().hex[:16], "base": baseline, "head": head, "branch": source["branch"], "createdAt": attempted,
+            analysis = {"id": "impact-" + uuid.uuid4().hex[:16], "base": baseline, "head": head, "branch": target_branch, "createdAt": attempted,
                         "mappingFingerprint": fingerprint,
                         "delayed": bool(delayed), "commits": commits, "files": files, "matches": matches, "unmapped": unmapped, "suggestions": [],
                         "diffPreview": diff_preview, "diffTruncated": diff_truncated,

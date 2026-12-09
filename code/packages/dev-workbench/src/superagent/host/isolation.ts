@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { cp, lstat, mkdir, rm, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { integrationWorkspaceRestored } from './git.ts'
 import type { IsolationRecord } from './schema.ts'
 import type { Store } from './store.ts'
 
@@ -45,6 +46,13 @@ export function assertPathWithin(root: string, candidate: string, label = '路�
   return candidatePath
 }
 
+/** Used for queue admission too; the real reservation still checks under the project lock. */
+export function findProjectWriteLease(records: readonly IsolationRecord[], projectRoot: string): IsolationRecord | undefined {
+  const key = resolve(projectRoot).toLowerCase()
+  return records.find(item => item.status === 'leased' && item.intent !== 'read'
+    && resolve(item.projectRoot).toLowerCase() === key)
+}
+
 function hashProject(projectRoot: string): string {
   return createHash('sha256').update(resolve(projectRoot).toLowerCase()).digest('hex').slice(0, 16)
 }
@@ -68,10 +76,6 @@ function runGit(cwd: string, args: string[]): Promise<{ code: number; stdout: st
   })
 }
 
-async function exists(path: string): Promise<boolean> {
-  return lstat(path).then(() => true).catch(() => false)
-}
-
 async function isGitRepository(projectRoot: string): Promise<boolean> {
   const result = await runGit(projectRoot, ['rev-parse', '--show-toplevel'])
   return result.code === 0 && Boolean(result.stdout.trim())
@@ -90,6 +94,9 @@ export class ExecutionIsolationManager {
   private readonly root: string
   private readonly now: () => string
   private readonly createWorktreeHook?: IsolationManagerOptions['createWorktree']
+  /** 按规范化 projectRoot 分键的进程内互斥；只覆盖租约创建，不覆盖 Agent 执行。 */
+  private readonly projectLocks = new Map<string, Promise<void>>()
+  private readonly portLocks = new Map<number, Promise<void>>()
 
   constructor(private readonly store: Store, options: IsolationManagerOptions = {}) {
     this.root = resolve(options.root ?? join(tmpdir(), 'dsh-workbench-superagent-isolation'))
@@ -97,17 +104,58 @@ export class ExecutionIsolationManager {
     this.createWorktreeHook = options.createWorktree
   }
 
+  private async withLock<K, T>(locks: Map<K, Promise<void>>, key: K, action: () => Promise<T>): Promise<T> {
+    const previous = locks.get(key) ?? Promise.resolve()
+    let unlock: () => void = () => undefined
+    const gate = new Promise<void>(resolveGate => { unlock = resolveGate })
+    const tail = previous.then(() => gate)
+    locks.set(key, tail)
+    await previous
+    try {
+      return await action()
+    } finally {
+      unlock()
+      if (locks.get(key) === tail) locks.delete(key)
+    }
+  }
+
   async acquire(request: IsolationRequest): Promise<IsolationRecord> {
+    // 检查 → 创建租约目录 → 写 lease.json → 落库必须原子，否则两个并发写请求
+    // 会同时通过“无冲突”检查，突破同项目写互斥。
+    const port = request.port
+    const acquireProject = () => this.withLock(this.projectLocks, resolve(request.projectRoot).toLowerCase(), () => this.acquireLocked(request))
+    if (port === undefined) return acquireProject()
+    if (!Number.isInteger(port) || port < 1024 || port > 65_535) {
+      throw new Error(`端口 ${port} 不在允许范围内`)
+    }
+    // 端口是 Host 资源。串行检查及落库也识别重启前留下的租约。
+    return this.withLock(this.portLocks, port, () => {
+      if (this.store.isolations().some(lease => lease.status === 'leased' && lease.port === port)) {
+        throw new Error(`端口 ${port} 已被另一个 Run 占用`)
+      }
+      return acquireProject()
+    })
+  }
+
+  private async acquireLocked(request: IsolationRequest): Promise<IsolationRecord> {
     const ticketId = safeIsolationSegment(request.ticketId, '任务单编号')
     const assignmentId = safeIsolationSegment(request.assignmentId, 'Assignment ID')
     const sessionId = safeIsolationSegment(request.sessionId, 'Session ID')
+    if (request.intent !== 'read' && !request.projectRoot.trim()) throw new Error('项目根目录为空，已拒绝写入隔离')
     const projectRoot = resolve(request.projectRoot)
-    const active = this.store.isolations().find(item =>
-      item.status === 'leased'
-      && resolve(item.projectRoot).toLowerCase() === projectRoot.toLowerCase()
-      && item.intent !== 'read'
-      && request.intent !== 'read')
-    if (active) throw new Error(`执行写入冲突：项目已有活动隔离租约 ${active.isolationId}`)
+    // lstat for writes: a directory-copy root must not be a symlink to the shared source.
+    const projectStat = await (request.intent === 'read' ? stat : lstat)(projectRoot).catch(() => undefined)
+    if (request.intent !== 'read' && !projectStat?.isDirectory()) {
+      throw new Error('项目根目录不存在、不可访问或不是目录，已拒绝写入隔离')
+    }
+    const active = request.intent === 'read' ? undefined : findProjectWriteLease(this.store.isolations(), projectRoot)
+    if (active) {
+      const state = active.stop?.state
+      if (state === 'stop-pending' || state === 'quarantined') {
+        throw new Error(`执行写入冲突：项目隔离租约 ${active.isolationId} 正在停止（${state}），拒绝新的写入执行`)
+      }
+      throw new Error(`执行写入冲突：项目已有活动隔离租约 ${active.isolationId}`)
+    }
 
     const isolationId = `iso-${ticketId}-${assignmentId}-${sessionId}`
     if (this.store.isolation(isolationId)?.status === 'leased') throw new Error(`隔离租约 ${isolationId} 已存在`)
@@ -136,8 +184,7 @@ export class ExecutionIsolationManager {
     let executionRoot = projectRoot
     let repoRoot: string | undefined
     let actualWorktree: string | undefined
-    const hasProject = await exists(projectRoot)
-    const git = hasProject && await isGitRepository(projectRoot)
+    const git = Boolean(projectStat?.isDirectory()) && await isGitRepository(projectRoot)
     if (git && request.createWorktree !== false && request.intent !== 'read') {
       const created = this.createWorktreeHook
         ? await this.createWorktreeHook(projectRoot, worktreePath)
@@ -150,8 +197,13 @@ export class ExecutionIsolationManager {
       executionRoot = worktreePath
       actualWorktree = worktreePath
       repoRoot = projectRoot
-    } else if (hasProject && request.intent !== 'read') {
-      await copyDirectory(projectRoot, worktreePath)
+    } else if (request.intent !== 'read') {
+      try {
+        await copyDirectory(projectRoot, worktreePath)
+      } catch (error) {
+        await rm(leaseRoot, { recursive: true, force: true })
+        throw error
+      }
       mode = 'directory'
       executionRoot = worktreePath
     } else if (git) {
@@ -160,10 +212,6 @@ export class ExecutionIsolationManager {
     }
 
     if (request.port !== undefined) {
-      if (!Number.isInteger(request.port) || request.port < 1024 || request.port > 65_535) {
-        await rm(leaseRoot, { recursive: true, force: true })
-        throw new Error(`端口 ${request.port} 不在允许范围内`)
-      }
       const portRoot = join(projectBucket, 'ports')
       const portLock = assertPathWithin(portRoot, join(portRoot, String(request.port)), '端口租约')
       await mkdir(portRoot, { recursive: true })
@@ -208,9 +256,20 @@ export class ExecutionIsolationManager {
     }
   }
 
-  async release(isolationId: string, reason: string, failed = false): Promise<IsolationRecord | undefined> {
+  async release(isolationId: string, reason: string, failed = false, options: { force?: boolean } = {}): Promise<IsolationRecord | undefined> {
     const record = this.store.isolation(isolationId)
     if (!record || record.status !== 'leased') return record
+    // stop-pending/quarantined 表示旧 Agent 可能仍在写；只有停止确认或显式强制释放才允许清理。
+    const stopState = record.stop?.state
+    if (!options.force && (stopState === 'stop-pending' || stopState === 'quarantined')) {
+      throw new Error(`隔离租约 ${isolationId} 尚未确认停止（${stopState}），拒绝释放`)
+    }
+    if (!options.force && record.integrationHold) {
+      const { branch, sourceCommit } = record.integrationHold
+      if (!await integrationWorkspaceRestored(record.executionRoot, branch, sourceCommit).catch(() => false)) {
+        throw new Error('集成工作区尚未恢复；保留隔离，等待人工核对')
+      }
+    }
     const projectBucket = join(this.root, hashProject(record.projectRoot))
     const leaseRoot = assertPathWithin(join(projectBucket, 'leases'), join(projectBucket, 'leases', isolationId), '隔离租约目录')
     await this.cleanupWorktree(record.projectRoot, record.worktreePath, record.mode)
@@ -221,6 +280,7 @@ export class ExecutionIsolationManager {
     return this.store.updateIsolation(isolationId, current => ({
       ...current,
       status: failed ? 'failed' : 'released',
+      integrationHold: undefined,
       releasedAt: this.now(),
       releaseReason: reason.slice(0, 500),
     }))
@@ -235,8 +295,49 @@ export class ExecutionIsolationManager {
   }
 
   async reconcile(activeSessionIds: Set<string>): Promise<void> {
-    for (const item of this.store.isolations().filter(value => value.status === 'leased' && !activeSessionIds.has(value.sessionId))) {
-      await this.release(item.isolationId, '宿主恢复：Session 已不活动', true).catch(() => undefined)
+    // 只有“已确认停止”的租约才允许在恢复期释放；缺 stop 的旧租约必须由
+    // verifyStaleExecutions 先向 Runtime 核验，不能因为 Session 不在活动集合就乐观释放。
+    for (const item of this.store.isolations().filter(value =>
+      value.status === 'leased'
+      && !activeSessionIds.has(value.sessionId)
+      && value.stop?.state === 'stop-confirmed')) {
+      await this.release(item.isolationId, '宿主恢复：停止已确认', false).catch(() => undefined)
+    }
+    await this.cleanupOrphanLeases()
+  }
+
+  /**
+   * 清理隔离根下的残留租约目录：
+   * - 无对应记录的目录是“创建后未落库”的孤儿，直接删除；
+   * - 记录已 released/failed 的目录是清理残留，直接删除；
+   * - leased 记录一律保留，交给恢复核验决定是否释放。
+   */
+  private async cleanupOrphanLeases(): Promise<void> {
+    let buckets: string[]
+    try {
+      buckets = (await readdir(this.root, { withFileTypes: true }))
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name)
+    } catch (error) {
+      if ((error as { code?: string }).code === 'ENOENT') return
+      throw error
+    }
+    const records = new Map(this.store.isolations().map(item => [item.isolationId, item]))
+    for (const bucket of buckets) {
+      const leasesRoot = assertPathWithin(this.root, join(this.root, bucket, 'leases'), '隔离租约根目录')
+      let entries
+      try {
+        entries = await readdir(leasesRoot, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue
+        const record = records.get(entry.name)
+        if (record?.status === 'leased') continue
+        const target = assertPathWithin(leasesRoot, join(leasesRoot, entry.name), '隔离租约目录')
+        await rm(target, { recursive: true, force: true }).catch(() => undefined)
+      }
     }
   }
 

@@ -1,22 +1,17 @@
 import React, { useMemo } from 'react'
 import { ArrowRight, FolderKanban, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
-import { overviewSort, type OverviewSort, type ProjectSummaryView, type WorkspaceHealthView } from './agentCenterView.js'
+import { overviewSort, projectNeedsHuman, type OverviewSort, type ProjectSummaryView, type WorkspaceHealthView } from './agentCenterView.js'
 import { WorkspaceHealthBar } from './WorkspaceHealthBar.js'
 import { ProjectSummaryCard } from './ProjectSummaryCard.js'
 import { Banner, EmptyBlock, LoadingBlock } from './AgentCenterCommon.js'
 
-/** 健康过滤与「只看需我处理」；保持为纯本地视图条件，不进 Host 查询。 */
+/** 健康过滤与「只看待人工处理」；保持为纯本地视图条件，不进 Host 查询。 */
 export type OverviewHealthFilter = 'all' | 'attention' | 'bad' | 'ok'
 export interface OverviewFilter { health: OverviewHealthFilter; onlyMine: boolean }
 export const EMPTY_OVERVIEW_FILTER: OverviewFilter = { health: 'all', onlyMine: false }
 
 const HEALTH_FILTER_LABEL: Record<OverviewHealthFilter, string> = { all: '全部', attention: '需关注', bad: '异常', ok: '正常' }
 const SORT_LABEL: Record<OverviewSort, string> = { risk: '风险优先', recent: '最近活动', name: '名称', favorite: '常用优先' }
-
-function needsMe(view: ProjectSummaryView): boolean {
-  if (view.error || view.level === 'bad' || view.level === 'attention') return true
-  return Boolean(view.counts && (view.counts.attention > 0 || view.counts.pendingApprovals > 0))
-}
 
 function matchesQuery(view: ProjectSummaryView, keyword: string): boolean {
   if (!keyword) return true
@@ -52,7 +47,7 @@ export function Overview({ views, health, loading, error, query, onQuery, filter
     const keyword = query.trim().toLowerCase()
     return overviewSort(views, sort, favorites).filter(view => {
       if (!matchesQuery(view, keyword)) return false
-      if (filter.onlyMine && !needsMe(view)) return false
+      if (filter.onlyMine && !projectNeedsHuman(view)) return false
       if (filter.health === 'all') return true
       return view.level === filter.health
     })
@@ -111,7 +106,7 @@ export function Overview({ views, health, loading, error, query, onQuery, filter
       </select>
       <label className="twb-ac-check">
         <input type="checkbox" checked={filter.onlyMine} onChange={event => onFilter({ onlyMine: event.target.checked })} />
-        <span>只看需我处理</span>
+        <span>只看待人工处理</span>
       </label>
       <select aria-label="项目排序" value={sort} onChange={event => onSort(event.target.value as OverviewSort)}>
         {(['risk', 'recent', 'name', 'favorite'] as OverviewSort[]).map(value => <option key={value} value={value}>{SORT_LABEL[value]}</option>)}
@@ -134,7 +129,7 @@ export function Overview({ views, health, loading, error, query, onQuery, filter
       </div>
       : <EmptyBlock
         title="没有匹配的项目"
-        detail="当前搜索或健康度筛选把所有项目都排除了；清空条件可查看全部项目。"
+        detail="当前筛选条件下没有匹配项目；清空条件可查看全部。"
         action={<button type="button" onClick={() => { onQuery(''); onFilter(EMPTY_OVERVIEW_FILTER) }}><TriangleAlert size={14} />清空筛选</button>}
       />}
     {filtered.length > 0 && <p className="twb-ac-overview-foot">

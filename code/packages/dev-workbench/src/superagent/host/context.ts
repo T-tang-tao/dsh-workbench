@@ -171,6 +171,9 @@ export function nextActionFor(
   const stage = stageLabel(ticket.stage)
   const flow = `${ticket.kind === 'requirement' ? '研发流程' : ticket.kind === 'bug' ? '缺陷修复流程' : '分析流程'} · 当前阶段 ${stage}`
   const pending = options.pendingApprovals ?? 0
+  if (ticket.queuedAt && ticket.queuedRetry && !pending) {
+    return { kind: 'wait', label: '重试排队中', detail: '等待槽位后续接原 Assignment，不创建新的分派' }
+  }
   if (ticket.status === 'COMPLETED') return { kind: 'none', label: '已完成', detail: '任务已完成，阶段执行记录已保留' }
   if (ticket.status === 'FAILED') return { kind: 'none', label: '已失败，需新建任务', detail: '任务已失败，需新建任务后继续' }
   if (ticket.status === 'CANCELLED') return { kind: 'none', label: '已取消', detail: '任务已取消，已停止阶段不会再派发新执行' }
@@ -202,6 +205,9 @@ export function nextActionFor(
       }
     }
     if (options.gate === 'PASS') {
+      if (nextStep?.stage === 'development' && (nextStep.role ?? 'execute') === 'execute' && nextStep.engineeringMode === 'deep') {
+        return { kind: 'continue', label: '继续深度审视', detail: '显式审视步骤需要独立执行证据，不能由前序汇报代替' }
+      }
       return { kind: 'review', label: `验收${KIND_SUBJECT[ticket.kind] ?? stage}`, detail: '验收通过后进入下一阶段' }
     }
     return { kind: 'retry', label: `重试${stage}`, detail: '最近一次 Eval 未通过' }

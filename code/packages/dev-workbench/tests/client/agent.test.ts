@@ -161,7 +161,8 @@ describe('Agent handoff', () => {
     expect(prompt).toContain('冻结草稿不等于问询结束')
     expect(prompt).toContain('每轮只问 1 个关键问题')
     expect(prompt).toContain('上述边界都定下且用户确认方案后')
-    expect(prompt).toContain('第一条需求草稿的标题与所属模块')
+    expect(prompt).not.toContain('第一条需求草稿')
+    expect(prompt).toContain('不要询问、不要生成任何业务需求或首条需求草稿')
   })
   it('uses the read-only project-init preset instead of the general testing preset', async () => {
     const events: unknown[] = []

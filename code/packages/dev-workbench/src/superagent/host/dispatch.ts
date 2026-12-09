@@ -1,13 +1,28 @@
+import { randomUUID } from 'node:crypto'
 import { REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, reviewTargetFor } from './agents.ts'
 import type { PolicyEngine } from './policy.ts'
 import { currentStep } from './plan.ts'
-import { rolePrompt } from './prompts.ts'
+import { rolePrompt, type WorkerPromptResult } from './prompts.ts'
+import { withComposedHash } from './promptPack.ts'
 import type { Runtime } from './runtime.ts'
 import type { ExecutionIsolationManager } from './isolation.ts'
+import type { StopCoordinator } from './stop.ts'
 import type { AssignmentRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { Store } from './store.ts'
+import { assertTicketDependenciesCompleted } from './ticket-dependencies.ts'
+import { TECHNICAL_AUDIT } from './technical-audit.ts'
 
 export type RetryMode = 'new-session' | 'reassign' | 'resume'
+
+/** 重试前的旧执行停止/隔离释放未确认：失败关闭，不创建新 Session。 */
+export class RetryStopUnconfirmedError extends Error {
+  readonly code = 'RETRY_STOP_UNCONFIRMED'
+
+  constructor(message: string) {
+    super(message)
+    this.name = 'RetryStopUnconfirmedError'
+  }
+}
 
 function deadlineFrom(now: string, timeoutMinutes: number): string {
   return new Date(Date.parse(now) + timeoutMinutes * 60_000).toISOString()
@@ -18,9 +33,11 @@ export interface DispatchDeps {
   policy: PolicyEngine
   runtime: Runtime
   isolation: ExecutionIsolationManager
+  /** 统一停止协议；缺失时退回旧的 cancel 补偿（兼容旧 Runtime 与测试替身）。 */
+  stops?: StopCoordinator
   revalidate(ticket: TicketRecord): Promise<void>
   instruction(ticket: TicketRecord): string
-  workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode?: string, permission?: string): string
+  workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode?: string, permission?: string): WorkerPromptResult
   timeoutMinutes(ticket: TicketRecord): number
   writeArtifacts(ticket: TicketRecord, assignmentId: string, prompt: string): Promise<void>
   deliver(
@@ -42,10 +59,14 @@ export class Dispatcher {
   private get policy(): PolicyEngine { return this.deps.policy }
   private get runtime(): Runtime { return this.deps.runtime }
 
-  async dispatch(ticket: TicketRecord): Promise<void> {
+  async dispatch(ticket: TicketRecord, queuedAt = ticket.queuedAt): Promise<void> {
+    const preparedAt = new Date().toISOString()
+    assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     await this.deps.revalidate(ticket)
     const step = currentStep(ticket)
     const reviewStep = step?.role === 'review'
+    const audit = ticket.kind === TECHNICAL_AUDIT
+    if (audit && (!ticket.technicalAudit || ticket.stage !== 'analysis' || step?.role !== 'execute')) throw new Error('技术审计缺少有效的只读分析计划')
     const reviewTarget = reviewStep && step ? reviewTargetFor(step.stage) : undefined
     const agent = step
       ? pickAgentForStep(this.store.agents(), step)
@@ -56,10 +77,11 @@ export class Dispatcher {
     }
     if (!agent) throw new Error(`没有可用的 Agent 执行阶段 ${ticket.stage}${step ? ` 的 ${step.role} 步骤` : ''}`)
     const policy = this.store.policy(`policy-${ticket.ticketId}-1`) ?? this.policy.defaultTicketPolicy(ticket)
-    const ceiling = reviewStep ? 'read-only' : this.policy.effectiveCeiling(policy)
+    const ceiling = reviewStep || audit ? 'read-only' : this.policy.effectiveCeiling(policy)
     const now = new Date().toISOString()
     const timeoutMinutes = this.deps.timeoutMinutes(ticket)
-    const assignmentId = `asg-${ticket.ticketId}-${ticket.attempt + 1}`
+    const attempt = Math.max(ticket.attempt, ...this.store.assignments(ticket.ticketId).map(item => item.attempt), 0) + 1
+    const assignmentId = `asg-${ticket.ticketId}-${attempt}`
     const assignment: AssignmentRecord = {
       assignmentId,
       ticketId: ticket.ticketId,
@@ -73,27 +95,11 @@ export class Dispatcher {
         : '调用 dsh_superagent_report 提交 ready 汇报、证据与交付物',
       status: 'DISPATCHING',
       sessionIds: [],
-      attempt: ticket.attempt + 1,
+      attempt,
       createdAt: now,
       deadlineAt: deadlineFrom(now, timeoutMinutes),
     }
-    await this.store.putAssignment(assignment)
-    await this.store.updateTicket(ticket.ticketId, current => ({
-      ...current,
-      status: 'ASSIGNED',
-      attempt: assignment.attempt,
-      activeAssignmentId: assignmentId,
-      activeStepId: step?.id,
-      blockedReason: undefined,
-      plan: step
-        ? current.plan.map(item => item.id === step.id ? { ...item, status: 'RUNNING' as const, agentId: agent.agentId } : item)
-        : current.plan,
-      stages: current.stages.map(item => item.name === current.stage ? { ...item, status: 'RUNNING' as const, assignmentId } : item),
-      revision: current.revision + 1,
-      updatedAt: now,
-    }))
-
-    const sessionId = `sa-worker-${ticket.ticketId}-${assignment.attempt}-${Date.now().toString(36)}`
+    const sessionId = `sa-worker-${ticket.ticketId}-${assignment.attempt}-${randomUUID()}`
     const session: SessionRecord = {
       sessionId,
       assignmentId,
@@ -103,23 +109,59 @@ export class Dispatcher {
       status: 'STARTING',
       startedAt: now,
       metrics: { messages: 0, toolCalls: 0 },
+      hostEpoch: this.runtime.hostEpoch,
     }
-    await this.store.putSession(session)
-    await this.store.updateAssignment(assignmentId, current => ({ ...current, sessionIds: [...current.sessionIds, sessionId], currentSessionId: sessionId }))
-
+    // 准备阶段（Assignment → Ticket → Session → Session 关联）与执行阶段同属一个补偿范围：
+    // 任意一次持久化失败都必须收口，不能把 Ticket 留在「有活动 Assignment、没有可用 Session」的中间态。
     try {
+      await this.store.putAssignment(assignment)
+      await this.store.updateTicket(ticket.ticketId, current => {
+        if (current.activeAssignmentId) {
+          const active = this.store.assignment(current.activeAssignmentId)
+          if (active?.status === 'DISPATCHING' || active?.status === 'RUNNING') {
+            throw new Error(`Ticket 已有活动 Assignment：${active.assignmentId}`)
+          }
+        }
+        const allowedStatuses = assignment.role === 'review' ? ['READY', 'BLOCKED', 'REVIEW'] : ['READY', 'BLOCKED']
+        if (!allowedStatuses.includes(current.status)) throw new Error(`Ticket 当前状态不允许派发：${current.status}`)
+        return {
+          ...current,
+          status: 'ASSIGNED',
+          attempt: assignment.attempt,
+          activeAssignmentId: assignmentId,
+          activeStepId: step?.id,
+          blockedReason: undefined,
+          plan: step
+            ? current.plan.map(item => item.id === step.id ? { ...item, status: 'RUNNING' as const, agentId: agent.agentId } : item)
+            : current.plan,
+          stages: current.stages.map(item => item.name === current.stage ? { ...item, status: 'RUNNING' as const, assignmentId } : item),
+          revision: current.revision + 1,
+          updatedAt: now,
+        }
+      })
+      await this.store.putSession(session)
+      await this.store.updateAssignment(assignmentId, current => {
+        if (current.status !== 'DISPATCHING') throw new Error('Assignment 已离开派发准备状态')
+        return {
+          ...current,
+          sessionIds: current.sessionIds.includes(sessionId) ? current.sessionIds : [...current.sessionIds, sessionId],
+          currentSessionId: sessionId,
+        }
+      })
+
       const isolation = await this.deps.isolation.acquire({
         ticketId: ticket.ticketId,
         assignmentId,
         sessionId,
         projectRoot: ticket.projectRoot,
-        intent: reviewStep ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
+        intent: reviewStep || audit ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
       })
-      await this.store.updateSession(sessionId, current => ({ ...current, isolationId: isolation.isolationId, executionRoot: isolation.executionRoot }))
+      const executionRoot = audit ? isolation.dataRoot : isolation.executionRoot
+      await this.store.updateSession(sessionId, current => ({ ...current, isolationId: isolation.isolationId, executionRoot }))
       await this.store.updateAssignment(assignmentId, current => ({ ...current, isolationId: isolation.isolationId }))
       await this.runtime.ensureSession({
         sessionId,
-        projectRoot: isolation.executionRoot,
+        projectRoot: executionRoot,
         preset: agent.preset,
         permission: ceiling,
         title: `${ticket.title} · ${ticket.stage}`,
@@ -133,7 +175,12 @@ export class Dispatcher {
         role: 'worker',
         preset: agent.preset,
       })
-      const prompt = this.deps.workerPrompt(ticket, assignmentId, agent.name, undefined, ceiling)
+      const composed = this.deps.workerPrompt(ticket, assignmentId, agent.name, undefined, ceiling)
+      const prompt = composed.text
+      await this.store.updateSession(sessionId, current => ({
+        ...current,
+        promptTrace: withComposedHash(composed.trace, prompt),
+      }))
       await this.deps.writeArtifacts(ticket, assignmentId, prompt)
       await this.deps.deliver(ticket.ticketId, sessionId, prompt, {
         ticketId: ticket.ticketId,
@@ -141,22 +188,37 @@ export class Dispatcher {
         form: 'assignment',
         id: `sa:assignment:${assignmentId}:${sessionId}`,
       })
-      await this.store.updateSession(sessionId, current => ({ ...current, status: 'RUNNING' }))
+      await this.store.updateSession(sessionId, current => {
+        if (current.status !== 'STARTING') throw new Error('Session 已离开启动状态')
+        return { ...current, status: 'RUNNING' }
+      })
       const runningAt = new Date().toISOString()
-      await this.store.updateAssignment(assignmentId, current => ({
-        ...current,
-        status: 'RUNNING',
-        startedAt: runningAt,
-        deadlineAt: deadlineFrom(runningAt, timeoutMinutes),
-      }))
-      await this.store.updateTicket(ticket.ticketId, current => ({
-        ...current,
-        status: 'IN_PROGRESS',
-        queuedAt: undefined,
-        revision: current.revision + 1,
-        updatedAt: new Date().toISOString(),
-      }))
+      await this.store.updateTicket(ticket.ticketId, current => {
+        if (current.activeAssignmentId !== assignmentId || current.status !== 'ASSIGNED') {
+          throw new Error('Ticket 派发所有权已变化，拒绝提交旧 Assignment')
+        }
+        return {
+          ...current,
+          status: 'IN_PROGRESS',
+          queuedAt: undefined,
+          revision: current.revision + 1,
+          updatedAt: runningAt,
+        }
+      })
       await this.store.appendEvent(ticket.ticketId, 'assignment.started', `${agent.name}（${sessionId}）开始执行 ${ticket.stage}`)
+      // Assignment RUNNING 是派发提交标记，必须最后落盘：之前的任何写入失败都走补偿，不会留下「运行中但未提交」的分派。
+      await this.store.updateAssignment(assignmentId, current => {
+        if (current.status !== 'DISPATCHING' || current.currentSessionId !== sessionId) {
+          throw new Error('Assignment 派发所有权已变化，拒绝提交 RUNNING')
+        }
+        return {
+          ...current,
+          status: 'RUNNING',
+          startedAt: runningAt,
+          dispatchTimings: [...(current.dispatchTimings ?? []), { queuedAt, preparedAt, confirmedAt: runningAt }],
+          deadlineAt: deadlineFrom(runningAt, timeoutMinutes),
+        }
+      })
     } catch (error) {
       await this.failDispatch(ticket, assignment, session, error)
       throw error
@@ -164,8 +226,28 @@ export class Dispatcher {
   }
 
   async relaunch(ticket: TicketRecord, assignment: AssignmentRecord, mode: RetryMode): Promise<void> {
+    // 并发重试与排队重试可能在拿到旧快照后才进入这里：先按当前台账重新校验所有权，
+    // 避免第二次重试停掉第一次刚创建的新 Session。
+    const liveAssignment = this.store.assignment(assignment.assignmentId)
+    if (!liveAssignment) throw new Error('原 Assignment 不存在')
+    if (liveAssignment.status === 'DISPATCHING' || liveAssignment.status === 'RUNNING') {
+      throw new Error('Assignment 已有活动 Session，拒绝重复重试')
+    }
+    const liveTicket = this.store.ticket(ticket.ticketId) ?? ticket
+    if (liveTicket.activeAssignmentId === assignment.assignmentId
+      && (liveTicket.status === 'ASSIGNED' || liveTicket.status === 'IN_PROGRESS')) {
+      throw new Error('Ticket 已在执行，拒绝重复重试')
+    }
+    assignment = liveAssignment
+    ticket = liveTicket
+    const queuedAt = ticket.queuedAt
+    const preparedAt = new Date().toISOString()
+    assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
+    await this.stopPreviousExecution(ticket, assignment)
     const step = assignment.stepId ? ticket.plan.find(item => item.id === assignment.stepId) : undefined
     const reviewStep = assignment.role === 'review' || step?.role === 'review'
+    const audit = ticket.kind === TECHNICAL_AUDIT
+    if (audit && (!ticket.technicalAudit || ticket.stage !== 'analysis' || !step || step.role !== 'execute' || reviewStep)) throw new Error('技术审计缺少有效的只读分析计划')
     let agent = this.store.agent(assignment.agentId)
     if (reviewStep) {
       if (!step || step.role !== 'review') throw new Error('审核分派没有关联审核步骤')
@@ -188,8 +270,8 @@ export class Dispatcher {
     const policy = this.store.policy(`policy-${ticket.ticketId}-1`) ?? this.policy.defaultTicketPolicy(ticket)
     const now = new Date().toISOString()
     const timeoutMinutes = this.deps.timeoutMinutes(ticket)
-    const permission = reviewStep ? 'read-only' : this.policy.effectiveCeiling(policy)
-    const sessionId = `sa-worker-${ticket.ticketId}-${assignment.attempt + 1}-${Date.now().toString(36)}`
+    const permission = reviewStep || audit ? 'read-only' : this.policy.effectiveCeiling(policy)
+    const sessionId = `sa-worker-${ticket.ticketId}-${assignment.attempt + 1}-${randomUUID()}`
     const session: SessionRecord = {
       sessionId,
       assignmentId: assignment.assignmentId,
@@ -199,39 +281,71 @@ export class Dispatcher {
       status: 'STARTING',
       startedAt: now,
       metrics: { messages: 0, toolCalls: 0 },
+      hostEpoch: this.runtime.hostEpoch,
     }
-    await this.store.putSession(session)
-    await this.deps.isolation.releaseForAssignment(assignment.assignmentId, '重试前释放旧执行隔离').catch(() => undefined)
-    await this.store.updateAssignment(assignment.assignmentId, current => ({
-      ...current,
-      status: 'DISPATCHING',
-      sessionIds: [...current.sessionIds, sessionId],
-      currentSessionId: sessionId,
-      deadlineAt: deadlineFrom(now, timeoutMinutes),
-      endedAt: undefined,
-      endReason: undefined,
-    }))
-    await this.store.updateTicket(ticket.ticketId, current => ({ ...current, status: 'IN_PROGRESS', attempt: current.attempt + 1, activeAssignmentId: assignment.assignmentId, activeStepId: step?.id ?? current.activeStepId, blockedReason: undefined, revision: current.revision + 1, updatedAt: now }))
+    // 重试的准备阶段同样整体进补偿范围：Session、隔离释放、Assignment 与 Ticket 的写入
+    // 任意一步失败，都要回到 BLOCKED 并留下审计事件，而不是停在「IN_PROGRESS 无可用会话」。
     try {
+      await this.store.putSession(session)
+      await this.store.updateAssignment(assignment.assignmentId, current => {
+        if (current.status === 'DISPATCHING' || current.status === 'RUNNING') {
+          throw new Error('Assignment 已有活动 Session，拒绝重复重试')
+        }
+        return {
+          ...current,
+          status: 'DISPATCHING',
+          sessionIds: current.sessionIds.includes(sessionId) ? current.sessionIds : [...current.sessionIds, sessionId],
+          currentSessionId: sessionId,
+          deadlineAt: deadlineFrom(now, timeoutMinutes),
+          endedAt: undefined,
+          endReason: undefined,
+        }
+      })
+      await this.store.updateTicket(ticket.ticketId, current => {
+        if (current.activeAssignmentId && current.activeAssignmentId !== assignment.assignmentId) {
+          throw new Error('Ticket 已由其他 Assignment 接管，拒绝覆盖')
+        }
+        if (!['BLOCKED', 'REVIEW', 'ASSIGNED', 'IN_PROGRESS'].includes(current.status)) {
+          throw new Error(`Ticket 当前状态不允许重试：${current.status}`)
+        }
+        return {
+          ...current,
+          status: 'IN_PROGRESS',
+          attempt: current.attempt + 1,
+          activeAssignmentId: assignment.assignmentId,
+          activeStepId: step?.id ?? current.activeStepId,
+          queuedAt: undefined,
+          queuedRetry: undefined,
+          blockedReason: undefined,
+          revision: current.revision + 1,
+          updatedAt: now,
+        }
+      })
       const isolation = await this.deps.isolation.acquire({
         ticketId: ticket.ticketId,
         assignmentId: assignment.assignmentId,
         sessionId,
         projectRoot: ticket.projectRoot,
-        intent: reviewStep ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
+        intent: reviewStep || audit ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
       })
-      await this.store.updateSession(sessionId, current => ({ ...current, isolationId: isolation.isolationId, executionRoot: isolation.executionRoot }))
+      const executionRoot = audit ? isolation.dataRoot : isolation.executionRoot
+      await this.store.updateSession(sessionId, current => ({ ...current, isolationId: isolation.isolationId, executionRoot }))
       await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, isolationId: isolation.isolationId }))
       await this.runtime.ensureSession({
         sessionId,
-        projectRoot: isolation.executionRoot,
+        projectRoot: executionRoot,
         preset: agent.preset,
         permission,
         title: `${ticket.title} · ${ticket.stage} · 重试 ${assignment.attempt + 1}`,
         roleText: rolePrompt(),
       })
       this.policy.register({ sessionId, ticketId: ticket.ticketId, assignmentId: assignment.assignmentId, agentId: agent.agentId, role: 'worker', preset: agent.preset })
-      const prompt = `${this.deps.workerPrompt(ticket, assignment.assignmentId, agent.name, mode, permission)}\n\n这是同一 Ticket 的第 ${assignment.attempt + 1} 次执行，请继续完成未完成的工作。`
+      const composed = this.deps.workerPrompt(ticket, assignment.assignmentId, agent.name, mode, permission)
+      const prompt = `${composed.text}\n\n这是同一 Ticket 的第 ${assignment.attempt + 1} 次执行，请继续完成未完成的工作。`
+      await this.store.updateSession(sessionId, current => ({
+        ...current,
+        promptTrace: withComposedHash(composed.trace, prompt),
+      }))
       await this.deps.writeArtifacts(ticket, assignment.assignmentId, prompt)
       await this.deps.deliver(ticket.ticketId, sessionId, prompt, {
         ticketId: ticket.ticketId,
@@ -239,35 +353,163 @@ export class Dispatcher {
         form: 'assignment',
         id: `sa:assignment:${assignment.assignmentId}:${sessionId}`,
       })
-      await this.store.updateSession(sessionId, current => ({ ...current, status: 'RUNNING' }))
+      await this.store.updateSession(sessionId, current => {
+        if (current.status !== 'STARTING') throw new Error('重试 Session 已离开启动状态')
+        return { ...current, status: 'RUNNING' }
+      })
       const runningAt = new Date().toISOString()
-      await this.store.updateAssignment(assignment.assignmentId, current => ({
-        ...current,
-        status: 'RUNNING',
-        startedAt: runningAt,
-        deadlineAt: deadlineFrom(runningAt, timeoutMinutes),
-        endedAt: undefined,
-        endReason: undefined,
-      }))
       await this.store.appendEvent(ticket.ticketId, 'assignment.retried', `重试 Session ${sessionId}`)
+      // Assignment RUNNING 同样是重试提交标记，最后落盘；失败由补偿统一收口。
+      await this.store.updateAssignment(assignment.assignmentId, current => {
+        if (current.status !== 'DISPATCHING' || current.currentSessionId !== sessionId) {
+          throw new Error('Assignment 重试所有权已变化，拒绝提交 RUNNING')
+        }
+        return {
+          ...current,
+          status: 'RUNNING',
+          startedAt: runningAt,
+          dispatchTimings: [...(current.dispatchTimings ?? []), { queuedAt, preparedAt, confirmedAt: runningAt }],
+          deadlineAt: deadlineFrom(runningAt, timeoutMinutes),
+          endedAt: undefined,
+          endReason: undefined,
+        }
+      })
     } catch (error) {
-      // 失败原因展示给用户：只留 message，不把 Error: 前缀写进票据与会话。
-      const message = error instanceof Error ? error.message : String(error)
-      await this.store.updateSession(sessionId, current => ({ ...current, status: 'FAILED', endedAt: now, error: message })).catch(() => undefined)
-      await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED', endReason: 'FAILED', endedAt: now })).catch(() => undefined)
-      await this.store.updateTicket(ticket.ticketId, current => ({ ...current, status: 'BLOCKED', blockedReason: `重试启动失败：${message}`, revision: current.revision + 1, updatedAt: now })).catch(() => undefined)
+      await this.failDispatch(ticket, assignment, session, error, '重试启动失败')
       throw error
     }
   }
 
-  private async failDispatch(ticket: TicketRecord, assignment: AssignmentRecord, session: SessionRecord, error: unknown): Promise<void> {
+  /**
+   * 重试的失败关闭前置条件：旧执行必须确认停止，旧隔离必须确认释放。
+   * 任一条件不满足都写 Ticket BLOCKED + `RETRY_STOP_UNCONFIRMED`，不创建新 Session。
+   */
+  async stopPreviousExecution(ticket: TicketRecord, assignment: AssignmentRecord): Promise<void> {
+    const sessionId = assignment.currentSessionId ?? assignment.sessionIds.at(-1)
+    const fail = async (detail: string): Promise<never> => {
+      const message = `RETRY_STOP_UNCONFIRMED：${detail}`
+      const at = new Date().toISOString()
+      await this.store.updateTicket(ticket.ticketId, current => {
+        if (current.activeAssignmentId && current.activeAssignmentId !== assignment.assignmentId) return current
+        return {
+          ...current,
+          status: 'BLOCKED',
+          queuedAt: undefined,
+          blockedReason: message.slice(0, 500),
+          revision: current.revision + 1,
+          updatedAt: at,
+        }
+      }).catch(() => undefined)
+      await this.store.appendEvent(ticket.ticketId, 'ticket.retry-blocked', message).catch(() => undefined)
+      throw new RetryStopUnconfirmedError(message)
+    }
+
+    if (sessionId) {
+      if (!this.deps.stops) return fail('Runtime 缺少统一停止协议，无法确认旧执行已停止')
+      let result
+      try {
+        result = await this.deps.stops.stop({
+          sessionId,
+          assignmentId: assignment.assignmentId,
+          ticketId: ticket.ticketId,
+          reason: '重试前确认旧执行停止',
+          requestedBy: 'retry',
+          retry: true,
+          requireConfirmation: true,
+        })
+      } catch (error) {
+        return fail(`旧执行停止请求失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (result.state !== 'confirmed') {
+        return fail(`旧执行停止未确认（${result.outcome.kind}）`)
+      }
+    } else {
+      try {
+        await this.deps.isolation.releaseForAssignment(assignment.assignmentId, '重试前释放无 Session 的旧隔离')
+      } catch (error) {
+        return fail(`旧隔离释放失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+
+    const unresolved = this.store.isolations(ticket.ticketId).filter(item =>
+      (item.assignmentId === assignment.assignmentId || (sessionId !== undefined && item.sessionId === sessionId))
+      && (item.status === 'leased' || item.status === 'failed'))
+    if (unresolved.length > 0) {
+      return fail(`旧隔离未确认释放：${unresolved.map(item => item.isolationId).join('、')}`)
+    }
+  }
+
+  /**
+   * 只补偿仍然拥有本次 Ticket/Session 的派发尝试。
+   * 所有写入保持幂等：已结束的记录不覆盖，被后续 Assignment 接管的 Ticket 不回退。
+   */
+  private async failDispatch(
+    ticket: TicketRecord,
+    assignment: AssignmentRecord,
+    session: SessionRecord,
+    error: unknown,
+    blockedPrefix = '启动失败',
+  ): Promise<void> {
     const now = new Date().toISOString()
     const message = error instanceof Error ? error.message : String(error)
-    await this.store.updateSession(session.sessionId, current => ({ ...current, status: 'FAILED', endedAt: now, error: message })).catch(() => undefined)
-    await this.store.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED', endReason: 'FAILED', endedAt: now })).catch(() => undefined)
-    await this.store.updateTicket(ticket.ticketId, current => ({ ...current, status: 'BLOCKED', blockedReason: `启动失败：${message}`, revision: current.revision + 1, updatedAt: now })).catch(() => undefined)
-    const isolationId = this.store.session(session.sessionId)?.isolationId
-    if (isolationId) await this.deps.isolation.release(isolationId, `启动失败：${message}`, true).catch(() => undefined)
-    await this.store.appendEvent(ticket.ticketId, 'assignment.failed', message)
+    const reason = `${blockedPrefix}：${message}`
+    const persistedSession = this.store.session(session.sessionId)
+
+    if (persistedSession && ['STARTING', 'RUNNING'].includes(persistedSession.status)) {
+      await this.store.updateSession(session.sessionId, current =>
+        ['STARTING', 'RUNNING'].includes(current.status)
+          ? { ...current, status: 'FAILED', endedAt: now, error: message }
+          : current).catch(() => undefined)
+      const stopping = this.deps.stops?.stop({
+        sessionId: session.sessionId,
+        assignmentId: assignment.assignmentId,
+        ticketId: ticket.ticketId,
+        reason: `${blockedPrefix}：${message}`,
+        requestedBy: 'dispatch-failure',
+      })
+      if (stopping) await stopping
+      else await this.runtime.cancel(session.sessionId).catch(() => undefined)
+    }
+    if (typeof this.policy.unregister === 'function') this.policy.unregister(session.sessionId)
+
+    const persistedAssignment = this.store.assignment(assignment.assignmentId)
+    const ownsAttempt = Boolean(persistedAssignment && (
+      persistedAssignment.currentSessionId === session.sessionId
+      || (!persistedAssignment.currentSessionId && persistedAssignment.attempt === assignment.attempt)
+    ))
+    if (persistedAssignment && ownsAttempt
+      && (persistedAssignment.status === 'DISPATCHING'
+        || (persistedAssignment.status === 'RUNNING' && persistedAssignment.currentSessionId === session.sessionId))) {
+      await this.store.updateAssignment(assignment.assignmentId, current =>
+        current.status === 'DISPATCHING'
+          || (current.status === 'RUNNING' && current.currentSessionId === session.sessionId)
+          ? { ...current, status: 'ENDED', endReason: 'FAILED', endedAt: now }
+          : current).catch(() => undefined)
+    }
+
+    // 只回退到 BLOCKED 当 Ticket 仍由这次尝试持有；已被接管或已结束的票据不覆盖。
+    const currentTicket = this.store.ticket(ticket.ticketId)
+    if (ownsAttempt && currentTicket?.activeAssignmentId === assignment.assignmentId
+      && ['ASSIGNED', 'IN_PROGRESS'].includes(currentTicket.status)) {
+      await this.store.updateTicket(ticket.ticketId, current =>
+        current.activeAssignmentId === assignment.assignmentId
+          && ['ASSIGNED', 'IN_PROGRESS'].includes(current.status)
+          ? { ...current, status: 'BLOCKED', blockedReason: reason, revision: current.revision + 1, updatedAt: now }
+          : current).catch(() => undefined)
+    }
+
+    // 隔离可能已创建但 isolationId 尚未落到 Session，按 Assignment + Session 精确认领后释放。
+    const isolationIds = new Set<string>()
+    if (persistedSession?.isolationId) isolationIds.add(persistedSession.isolationId)
+    for (const lease of this.store.isolations(ticket.ticketId)) {
+      if (lease.assignmentId === assignment.assignmentId && lease.sessionId === session.sessionId && lease.status === 'leased') {
+        isolationIds.add(lease.isolationId)
+      }
+    }
+    for (const isolationId of isolationIds) {
+      await this.deps.isolation.release(isolationId, reason, true).catch(() => undefined)
+    }
+
+    await this.store.appendEvent(ticket.ticketId, 'assignment.failed', message).catch(() => undefined)
   }
 }

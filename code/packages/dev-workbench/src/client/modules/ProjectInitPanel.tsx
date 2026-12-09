@@ -2,13 +2,14 @@ import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import { AlertTriangle, Bot, Check, Circle, GitBranch, LoaderCircle, RefreshCw, RotateCcw, Send, Square, X } from 'lucide-react'
 import type { AgentServices } from '../agent.js'
 import { sendSessionMessage } from '../agent.js'
-import type { CodeAcquisition, ProjectInitDraft, ProjectInitDraftPatch, ProjectInitGitPolicy, ProjectInitMode, ProjectInitPlan, ProjectInitProgress, ProjectInitResult } from '../../shared/api.js'
+import type { CodeAcquisition, ProjectInitDocsSource, ProjectInitDraft, ProjectInitDraftPatch, ProjectInitGitPolicy, ProjectInitMode, ProjectInitPlan, ProjectInitProgress, ProjectInitRemoteLayout, ProjectInitResult } from '../../shared/api.js'
 import type { WorkbenchStore } from '../store.js'
 import { Badge, Field } from '../ui.js'
 
 const SOURCE_LABELS = {
   unified: '新建统一仓库项目',
   existing: '接入已有项目',
+  repository: '从 GitHub 仓库开始',
   'remote-code-separate-docs': '远端代码 + 独立文档',
   unsure: '由 Agent 判断',
 } as const
@@ -26,6 +27,18 @@ const ACQUISITION_LABELS = {
   'remote-only': '只登记远端仓库，不下载代码',
 } as const
 
+const REMOTE_LAYOUT_LABELS: Record<ProjectInitRemoteLayout, string> = {
+  'project-root': '远端根就是项目根（可含 code/ 与 workspace/）',
+  'code-only': '远端只有代码（克隆到 code/）',
+}
+
+const DOCS_SOURCE_LABELS: Record<ProjectInitDocsSource, string> = {
+  create: '新建或补齐文档骨架',
+  'local-existing': '复用本地已有文档',
+  clone: '克隆独立文档仓库',
+  preserve: '已有清单只登记',
+}
+
 const GIT_LABELS: Record<ProjectInitGitPolicy, string> = {
   init: '初始化独立仓库',
   skip: '不初始化 Git',
@@ -38,6 +51,7 @@ const STATE_LABELS: Record<ProjectInitProgress['state'], string> = {
   completed: '已完成',
   failed: '初始化失败',
   cancelled: '已取消',
+  interrupted: '已中断',
 }
 
 const STAGE_LABELS: Record<string, string> = {
@@ -53,7 +67,7 @@ const STAGE_LABELS: Record<string, string> = {
   cancelled: '已取消',
 }
 
-const terminal = (state?: ProjectInitProgress['state']): boolean => state === 'completed' || state === 'failed' || state === 'cancelled'
+const terminal = (state?: ProjectInitProgress['state']): boolean => state === 'completed' || state === 'failed' || state === 'cancelled' || state === 'interrupted'
 
 /** Host 新补的状态字段（api.ts 未声明时按局部交叉类型读取，避免改动共享类型）。 */
 type InitStatusExtras = { cancelledAt?: string; plan?: ProjectInitPlan & { pendingDecisions?: PendingDecision[] } }
@@ -88,6 +102,7 @@ export function AdjustTimeoutNotice({ digest, busy, onRetry, onRetract, retractD
 function toneOf(state?: ProjectInitProgress['state']): 'gray' | 'blue' | 'green' | 'red' | 'amber' {
   if (state === 'completed') return 'green'
   if (state === 'failed') return 'red'
+  if (state === 'interrupted') return 'red'
   if (state === 'cancelled') return 'gray'
   if (state === 'running') return 'blue'
   if (state === 'prepared') return 'amber'
@@ -110,12 +125,13 @@ function ResultView({ result }: { result: ProjectInitResult }) {
     <div className="twb-init-result-head"><div><h3>{result.state === 'completed' ? '初始化完成' : result.state === 'cancelled' ? '初始化已取消' : '初始化未完成'}</h3><p>{result.projectName || '未生成项目'}</p></div><Badge tone={result.state === 'completed' ? 'green' : result.state === 'cancelled' ? 'gray' : 'red'}>{result.state === 'completed' ? '已完成' : '未完成'}</Badge></div>
     <dl className="twb-init-facts">
       <div><dt>代码来源</dt><dd>{result.sourceStatus || '—'}</dd></div>
-      <div><dt>需求台账</dt><dd>{result.requirementId ? `已写入 ${result.requirementId}` : '空骨架（业务需求进入项目后单独登记）'}</dd></div>
+      <div><dt>文档来源</dt><dd>{result.docsStatus || '—'}</dd></div>
+      <div><dt>需求台账</dt><dd>{result.requirementId ? `已写入 ${result.requirementId}` : '空骨架（业务需求进入项目后按需登记）'}</dd></div>
       <div><dt>代码仓库</dt><dd>{result.gitStatus.project.isRepository ? `${result.gitStatus.project.branch || '已初始化'}${result.gitStatus.project.dirty ? ' · 有未提交变更' : ''}` : '未初始化'}</dd></div>
       <div><dt>文档仓库</dt><dd>{result.gitStatus.assets.isRepository ? `${result.gitStatus.assets.branch || '已初始化'}${result.gitStatus.assets.dirty ? ' · 有未提交变更' : ''}` : '未初始化'}</dd></div>
     </dl>
-    <p className="twb-init-scope">本次只完成工程初始化：不写业务需求，也不创建首次 Git 提交。业务需求请进入项目后单独登记；需要首次提交时由你在项目里确认后执行。</p>
-    <details className="twb-identity"><summary>初始化详细信息</summary><dl className="twb-init-facts"><div><dt>项目标识</dt><dd>{result.projectId || '—'}</dd></div><div><dt>项目目录</dt><dd><code>{result.projectRoot || '—'}</code></dd></div><div><dt>项目数据目录</dt><dd><code>{result.assetsDir || '—'}</code></dd></div><div><dt>需求台账</dt><dd>{result.requirementId ? <><code>{result.requirementId}</code><small>{result.requirementPath}</small></> : <span>未写入任何业务需求；台账保持空骨架，业务需求请进入项目后单独登记。</span>}</dd></div></dl></details>
+    <p className="twb-init-scope">本次只完成工程初始化：不写业务需求，也不创建首次 Git 提交。业务需求请进入项目后按需登记，不需要可以跳过；需要首次提交时由你在项目里确认后执行。</p>
+    <details className="twb-identity"><summary>初始化详细信息</summary><dl className="twb-init-facts"><div><dt>项目标识</dt><dd>{result.projectId || '—'}</dd></div><div><dt>项目目录</dt><dd><code>{result.projectRoot || '—'}</code></dd></div><div><dt>项目数据目录</dt><dd><code>{result.assetsDir || '—'}</code></dd></div><div><dt>需求台账</dt><dd>{result.requirementId ? <><code>{result.requirementId}</code><small>{result.requirementPath}</small></> : <span>未写入任何业务需求；台账保持空骨架，业务需求请进入项目后按需登记（不需要可跳过）。</span>}</dd></div></dl></details>
     <FileList title="实际创建文件" items={result.createdFiles} empty="本次没有创建文件。" />
     <section className="twb-init-plan-files"><h4>检查结果</h4>{result.validations.length ? <ul>{result.validations.map((item, index) => <li key={`${item.name}:${index}`}><span className={item.ok ? 'twb-good' : 'twb-danger'}>{item.ok ? '通过' : '失败'}</span> {item.name}{item.detail ? <small>{item.detail}</small> : null}</li>)}</ul> : <p className="twb-muted">没有检查记录。</p>}</section>
     <FileList title="未执行项" items={result.notExecuted} empty="未读到未执行项清单，本次范围请按「初始化只做工程事务」核对。" />
@@ -318,6 +334,9 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
     {status && <section className="twb-init-progress" aria-live="polite">
       <div className="twb-init-panel-section-head"><div><h3>执行进度</h3><p>{status.state === 'cancelled' ? '已取消，未执行任何初始化步骤。' : status.error || (status.state === 'prepared' ? 'Agent 仍在确认方案；你确认后才会创建或修改项目文件。' : STAGE_LABELS[status.stage] || status.stage)}</p></div>{!terminal(status.state) && <button className="twb-link" disabled={working !== '' || session.executing} onClick={() => { void store.refreshProjectInit(session.initId) }}><RefreshCw size={13} />刷新</button>}</div>
       <StageList status={status} />
+      {typeof status.attempt === 'number' && status.attempt > 0 && <p className="twb-muted">第 {status.attempt} 次尝试{status.heartbeatAt ? ` · 心跳 ${status.heartbeatAt}` : ''}</p>}
+      {status.state === 'interrupted' && <div className="twb-init-blocker" role="alert"><AlertTriangle size={16} /><div><strong>初始化已中断</strong><p>{status.error || '进程心跳超时，产物已保留，可先对账再重做。'}</p></div></div>}
+      {status.recovery && status.recovery.recommended !== 'none' && <div className="twb-init-warning" role="status"><AlertTriangle size={16} /><div><strong>上次残留需要对账</strong><p>{status.recovery.reason}</p>{status.recovery.leftovers.length > 0 && <ul className="twb-init-scan-warnings">{status.recovery.leftovers.map(item => <li key={item}><code>{item}</code></li>)}</ul>}<div className="twb-init-edit-actions">{status.recovery.recommended === 'adopt' && <button disabled={working !== ''} onClick={() => { void store.resolveProjectInitRecovery(session.initId, 'adopt') }}>只补登记</button>}{status.recovery.recommended === 'cleanup' && <button disabled={working !== ''} onClick={() => { void store.resolveProjectInitRecovery(session.initId, 'cleanup') }}>清理本次残留</button>}<button disabled={working !== ''} onClick={() => { void store.resolveProjectInitRecovery(session.initId, 'preserve') }}>保留并手工处理</button></div></div></div>}
     </section>}
 
     {plan && draft ? <section className="twb-init-plan" aria-label="初始化方案">
@@ -337,14 +356,20 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
       <div className="twb-init-fields">
         <InitField title="项目名称"><input aria-label="初始化项目名称" value={draft.name} disabled={!canEdit} onChange={event => editDraft({ name: event.target.value })} /></InitField>
         <InitField title="项目标识"><input aria-label="初始化项目标识" value={draft.projectId} disabled={!canEdit} onChange={event => editDraft({ projectId: event.target.value })} /></InitField>
-        <InitField title="项目模式"><select aria-label="初始化项目模式" value={draft.mode} disabled={!canEdit} onChange={event => editDraft({ mode: event.target.value as ProjectInitMode })}>{Object.entries(MODE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></InitField>
+        <InitField title="项目模式"><select aria-label="初始化项目模式" value={draft.mode} disabled={!canEdit} onChange={event => { const mode = event.target.value as ProjectInitMode; editDraft(mode === 'remote-code-separate-docs' ? { mode, remoteLayout: 'code-only' } : { mode }) }}>{Object.entries(MODE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></InitField>
         <InitField title="代码获取"><select aria-label="初始化代码获取方式" value={draft.acquisition} disabled={!canEdit} onChange={event => editDraft({ acquisition: event.target.value as CodeAcquisition })}>{Object.entries(ACQUISITION_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></InitField>
+        {draft.acquisition === 'clone' && draft.mode !== 'remote-code-separate-docs' && <InitField title="远端布局"><select aria-label="初始化远端布局" value={draft.remoteLayout || 'code-only'} disabled={!canEdit} onChange={event => editDraft({ remoteLayout: event.target.value as ProjectInitRemoteLayout })}>{Object.entries(REMOTE_LAYOUT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></InitField>}
+        <InitField title="文档来源"><select aria-label="初始化文档来源" value={draft.docsSource || 'create'} disabled={!canEdit} onChange={event => editDraft({ docsSource: event.target.value as ProjectInitDocsSource })}>{Object.entries(DOCS_SOURCE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></InitField>
         <InitField title="项目目录" wide><input aria-label="初始化项目目录" value={draft.projectRoot} disabled={!canEdit} spellCheck={false} onChange={event => editDraft({ projectRoot: event.target.value })} /></InitField>
         <InitField title="项目数据目录" wide><input aria-label="初始化项目数据目录" value={draft.assetsDir} disabled={!canEdit} spellCheck={false} onChange={event => editDraft({ assetsDir: event.target.value })} /></InitField>
         <InitField title="项目 Git"><select aria-label="初始化项目 Git 策略" value={draft.projectGit} disabled={!canEdit} onChange={event => editDraft({ projectGit: event.target.value as ProjectInitGitPolicy })}>{(Object.entries(GIT_LABELS) as [ProjectInitGitPolicy, string][]).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></InitField>
         <InitField title="文档 Git"><select aria-label="初始化文档 Git 策略" value={draft.workspaceGit} disabled={!canEdit} onChange={event => editDraft({ workspaceGit: event.target.value as ProjectInitGitPolicy })}>{(Object.entries(GIT_LABELS) as [ProjectInitGitPolicy, string][]).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></InitField>
         <InitField title="远端仓库地址" wide><input aria-label="初始化远端仓库地址" value={draft.remoteUrl} disabled={!canEdit} spellCheck={false} placeholder="https://git.example.com/team/project.git" onChange={event => editDraft({ remoteUrl: event.target.value })} /></InitField>
         <InitField title="远端分支"><input aria-label="初始化远端分支" value={draft.branch} disabled={!canEdit} spellCheck={false} onChange={event => editDraft({ branch: event.target.value })} /></InitField>
+        {draft.docsSource === 'clone' && <>
+          <InitField title="文档远端地址" wide><input aria-label="初始化文档远端地址" value={draft.docsRemoteUrl || ''} disabled={!canEdit} spellCheck={false} placeholder="https://git.example.com/team/docs.git" onChange={event => editDraft({ docsRemoteUrl: event.target.value })} /></InitField>
+          <InitField title="文档分支"><input aria-label="初始化文档分支" value={draft.docsBranch || ''} disabled={!canEdit} spellCheck={false} placeholder={draft.branch || 'main'} onChange={event => editDraft({ docsBranch: event.target.value })} /></InitField>
+        </>}
         <InitField title="代码子目录"><input aria-label="初始化代码子目录" value={draft.sourceRepo} disabled={!canEdit} spellCheck={false} onChange={event => editDraft({ sourceRepo: event.target.value })} /></InitField>
         <InitField title="本地代码目录" wide><input aria-label="初始化本地代码目录" value={draft.localCodePath} disabled={!canEdit} spellCheck={false} onChange={event => editDraft({ localCodePath: event.target.value })} /></InitField>
       </div>
@@ -352,7 +377,7 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
       {!!pendingDecisions.length && <div className="twb-init-pending" role="status"><AlertTriangle size={16} /><div><strong>{pendingDecisions.length} 项决定未经你确认，暂用默认值</strong><ul>{pendingDecisions.map(item => <li key={item.field}><span>{item.label}</span>：<code>{item.value}</code>（待定，未确认）</li>)}</ul><p>这些值来自跳过或未回答的问题；确认前可直接在上方修改，或点「调整方案」说明要求。</p></div></div>}
       <div className="twb-init-plan-file-grid">
         <FileList title="将创建" items={plan.actions.create} empty="没有计划创建的文件。" />
-        <FileList title="将下载" items={plan.actions.clone ? [plan.actions.clone] : []} empty="不会下载代码。" />
+        <FileList title="将下载" items={[plan.actions.clone, plan.actions.docsClone].filter((value): value is string => !!value)} empty="不会下载代码或文档。" />
         <FileList title="将保留" items={plan.actions.preserve} empty="没有需要特别保留的内容。" />
         <FileList title="不修改" items={plan.actions.never} empty="没有额外限制。" />
       </div>

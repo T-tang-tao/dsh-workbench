@@ -81,6 +81,10 @@ def test_empty_create_builds_code_workspace_skeleton_and_project_root(workspace)
         "business_case 成为未知 fixture"
     )
     assert not list(workspace_dir.rglob("test_*.py"))
+    template_conftest = (CLI.parent.parent / "templates/projects/_template/conftest.py").read_text(encoding="utf-8")
+    assert "utils.project_cases" in template_conftest, (
+        "模板项目的 conftest 必须注册 utils.project_cases，否则从模板初始化的项目 @pytest.mark.case_data 失效"
+    )
     manifest = yaml.safe_load((workspace_dir / "TEST_PROJECT.yaml").read_text(encoding="utf-8"))
     assert manifest["project"]["root"] == ".."
     assert manifest["source"]["repo"] == "code"
@@ -396,6 +400,7 @@ def test_legacy_initialization_manifest_matches_actual_template_paths(tmp_path):
     manifest = init_project(template, tmp_path / "legacy", "legacy", "Legacy", "LEGACY", None)
     data = yaml.safe_load(manifest.read_text(encoding="utf-8"))
     assert data["execution"]["suites"]["api"] == "testcases"
+    assert data["execution"]["suites"]["perf"] == "testcases"
     assert data["assets"]["cases"] == "testcases"
     assert (manifest.parent / data["assets"]["defects"]).is_file()
 

@@ -3,7 +3,7 @@ import type { CollectedItem, LogView, RunRequest } from '../shared/api.js'
 export interface Filters { projectId: string; env: string; suite: string; level: string; keyword: string; report: RunRequest['report']; output: string }
 export const initialFilters: Filters = { projectId: '', env: '', suite: 'all', level: 'all', keyword: '', report: 'json', output: '' }
 /** Parameter choices accepted by the platform-independent Python CLI. */
-export const executionSuites = ['all', 'api', 'workflow', 'ui', 'perf'] as const
+export const executionSuites = ['all', 'api', 'workflow', 'perf'] as const
 export const executionLevels = ['P0', 'P1', 'P2'] as const
 
 /** An explicit nodeid preserves one parameterized instance instead of broadening to its case ID. */

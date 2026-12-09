@@ -1,7 +1,9 @@
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { ProductDocs, PRODUCT_DOC_SECTIONS, PRODUCT_DOC_TEMPLATE, documentBreadcrumb, firstProductDocHandoff, productDocAction, productDocHandoff, productDocStateLabel, sortProductDocModules } from '../../src/client/modules/ProductDocs.js'
+import { ProductDocs, PRODUCT_DOC_SECTIONS, PRODUCT_DOC_TEMPLATE, documentBreadcrumb, firstProductDocHandoff, productCurationHandoff, productDocAction, productDocHandoff, productDocStateLabel, sortProductDocModules } from '../../src/client/modules/ProductDocs.js'
+import { ProductDocReviewDialog } from '../../src/client/modules/ProductDocReviewDialog.js'
+import { ProductDocCommitDialog } from '../../src/client/modules/ProductDocCommitDialog.js'
 import { buildAgentPrompt } from '../../src/client/agent.js'
 import { WorkbenchStore } from '../../src/client/store.js'
 import type { ModuleProps } from '../../src/client/ui.js'
@@ -98,15 +100,34 @@ describe('product document status wording', () => {
     expect(firstProductDocHandoff([]).sources).toContain(PRODUCT_DOC_TEMPLATE)
   })
 
+  it('lists declared modules without a document and gives each row its own write entry', async () => {
+    const { props } = await fixture(docsView([docModule('login', '登录', 'missing'), docModule('auth', '认证', 'stale')]))
+    const html = renderToStaticMarkup(React.createElement(ProductDocs, props()))
+    // 缺文档模块不能因为文档树只列已有文件而从页面上消失。
+    expect(html).toContain('尚无产品文档')
+    expect(html).toContain('登录')
+    expect(html).toContain('尚无文档，点击梳理')
+    expect(html).not.toContain('待补')
+    expect(html).not.toContain('产品文档状态')
+  })
+
+  it('keeps the missing-module write entry when the project has no documents at all', async () => {
+    const { props } = await fixture(docsView([docModule('login', '登录', 'missing')]), [])
+    const html = renderToStaticMarkup(React.createElement(ProductDocs, props()))
+    expect(html).toContain('尚无产品文档')
+    expect(html).toContain('登录')
+    expect(html).toContain('按模板写第一份产品文档')
+  })
+
   it('orders modules by urgency so the worst state is always on top', () => {
     const sorted = sortProductDocModules([docModule('a', 'A', 'ok'), docModule('b', 'B', 'draft'), docModule('c', 'C', 'stale'), docModule('d', 'D', 'invalid'), docModule('e', 'E', 'missing')])
     expect(sorted.map(row => row.state)).toEqual(['missing', 'invalid', 'stale', 'draft', 'ok'])
   })
 
-  it('switches the single module button between writing a draft and updating it', () => {
-    expect(productDocAction(docModule('login', '登录', 'missing'))).toEqual({ label: '按模板写产品文档', disabled: false })
-    expect(productDocAction(docModule('login', '登录', 'stale'))).toEqual({ label: '更新产品文档', disabled: false })
-    expect(productDocAction(docModule('login', '登录', 'invalid'))).toEqual({ label: '更新产品文档', disabled: false })
+  it('uses one product curation entry for missing, stale and invalid documents', () => {
+    expect(productDocAction(docModule('login', '登录', 'missing'))).toEqual({ label: 'Agent 梳理产品', disabled: false })
+    expect(productDocAction(docModule('login', '登录', 'stale'))).toEqual({ label: 'Agent 梳理产品', disabled: false })
+    expect(productDocAction(docModule('login', '登录', 'invalid'))).toEqual({ label: 'Agent 梳理产品', disabled: false })
     // 已确认的模块只显示状态，不给重复写的入口，避免把合规文档改回草稿。
     expect(productDocAction(docModule('login', '登录', 'ok'))).toEqual({ label: '已同步', disabled: true })
   })
@@ -118,8 +139,8 @@ describe('product document page degradation', () => {
     const html = renderToStaticMarkup(React.createElement(ProductDocs, props()))
     expect(html).toContain('产品文档状态待确认')
     expect(html).not.toContain('已确认 0/')
-    // 缺字段只影响状态区，文档浏览与既有交接入口必须照常可用。
-    expect(html).toContain('交给 Agent 梳理文档')
+    // 缺字段只影响状态区，文档浏览与产品梳理入口必须照常可用。
+    expect(html).toContain('Agent 梳理产品')
   })
 
   it('keeps an unavailable result and its errors visible instead of claiming compliance', async () => {
@@ -141,12 +162,50 @@ describe('product document page degradation', () => {
     const { store, props } = await fixture(docsView([docModule('auth', '认证', 'stale')]))
     await store.readDocument('docs/功能模块/auth/产品文档.md')
     const html = renderToStaticMarkup(React.createElement(ProductDocs, props()))
-    expect(html).toContain('交给 Agent 梳理文档')
+    expect(html).toContain('Agent 梳理产品')
+    expect(html).toContain('项目文档体检')
     expect(html).toContain('评估影响')
     expect(html).toContain('刷新文档')
-    // 每模块的状态行没了，写入口按当前打开的文档定位模块。
-    expect(html).toContain('更新产品文档')
+    // 每模块的状态行没了，梳理入口按当前打开的文档定位模块。
+    expect(html).toContain('Agent 梳理产品')
+    expect(html).toContain('评审产品文档')
+    expect(html).toContain('提交文档')
+    expect(html).toContain('基线差异')
+    expect(html).toContain('版本历史')
     expect(html).not.toContain('刷新状态')
+  })
+
+  it('renders the human review dialog with reviewer, conclusion and note', async () => {
+    const { store } = await fixture(docsView([docModule('auth', '认证', 'draft')]))
+    const html = renderToStaticMarkup(React.createElement(ProductDocReviewDialog, {
+      store,
+      module: docModule('auth', '认证', 'draft'),
+      document: { path: 'docs/功能模块/auth/产品文档.md', title: '认证产品文档', content: '# 认证', truncated: false, bytes: 12, mtime: 3 },
+      onClose: () => {},
+    }))
+    for (const text of ['评审产品文档', '评审人', '产品文档评审结论', '通过', '有条件通过', '退回草稿', '记录评审结论']) expect(html).toContain(text)
+  })
+
+  it('blocks the review dialog while the document still has machine errors', async () => {
+    const { store } = await fixture(docsView([docModule('auth', '认证', 'invalid')]))
+    const html = renderToStaticMarkup(React.createElement(ProductDocReviewDialog, {
+      store,
+      module: docModule('auth', '认证', 'invalid', { issues: [{ level: 'error', code: 'PD8', message: '禁用词' }] }),
+      document: { path: 'docs/功能模块/auth/产品文档.md', title: '认证产品文档', content: '# 认证', truncated: false, bytes: 12, mtime: 3 },
+      onClose: () => {},
+    }))
+    expect(html).toContain('先修复再评审')
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>记录评审结论/)
+  })
+
+  it('renders the commit dialog without promising push or merge', async () => {
+    const { store } = await fixture(docsView([docModule('auth', '认证', 'draft')]))
+    const html = renderToStaticMarkup(React.createElement(ProductDocCommitDialog, {
+      store,
+      module: docModule('auth', '认证', 'draft'),
+      onClose: () => {},
+    }))
+    for (const text of ['提交产品文档', '提交信息', '提交到当前分支', '不推送、不建 PR、不合并']) expect(html).toContain(text)
   })
 })
 
@@ -169,6 +228,41 @@ describe('product document handoff payload', () => {
     expect(handoff.documentTask).toBeUndefined()
     expect(handoff.productDoc).toBe(true)
     expect(handoff.objective).toContain('12 章固定骨架')
+  })
+
+  it('adds baseline coverage and code-evidence rules to product curation', () => {
+    const handoff = productCurationHandoff(docModule('login', '登录', 'missing'), [], { baselineBranch: 'master', baselineRef: 'master', baselineAvailable: true })
+    expect(handoff.productCuration).toMatchObject({ baselineBranch: 'master', baselineRef: 'master', baselineState: 'missing', readOnly: false })
+    expect(handoff.sources).toContain('TEST_PROJECT.yaml')
+    const unknown = productCurationHandoff(docModule('login', '登录', 'missing'), [], { baselineBranch: 'master' })
+    expect(unknown.productCuration?.baselineState).toBe('unknown')
+    expect(unknown.objective).toContain('待确认')
+    const expected = (handoff.expected || []).join(' ')
+    expect(expected).toContain('git show')
+    expect(expected).toContain('文件 + 符号')
+    expect(expected).toContain('Q-xx')
+    expect(expected).toContain('status 只能 draft/reviewing')
+    expect(handoff.objective).toContain('梳理模块「登录」')
+  })
+
+  it('marks an active document as read-only curation', () => {
+    const baseline = { moduleId: 'login', name: '登录', docPath: 'docs/功能模块/login/产品文档.md', exists: true, state: 'active' as const, status: 'active', version: 'v1.0', updated: '', requirements: [], error: '' }
+    const handoff = productCurationHandoff(docModule('login', '登录', 'ok'), [], { baselineBranch: 'master', baseline: baseline, baselineAvailable: true })
+    expect(handoff.productCuration).toMatchObject({ baselineState: 'active', baselineVersion: 'v1.0', readOnly: true })
+    expect(handoff.productDoc).toBe(false)
+    expect(handoff.documentTask).toBeUndefined()
+    expect((handoff.expected || []).join(' ')).toContain('禁止改写正文')
+  })
+
+  it('carries the curation scope into the agent prompt', () => {
+    const base = { workspaceRoot: 'C:/workspace', projectId: 'demo', projectPath: 'C:/workspace/demo', env: 'test' }
+    const prompt = buildAgentPrompt({ ...base, ...productCurationHandoff(docModule('login', '登录', 'missing'), [], { baselineBranch: 'master', baselineAvailable: true }) })
+    expect(prompt).toContain('产品梳理：模块「login」')
+    expect(prompt).toContain('基线分支：master')
+    expect(prompt).toContain('git show')
+    expect(prompt).toContain('TEST_PROJECT.yaml')
+    expect(prompt).toContain('代码依据')
+    expect(prompt).toContain('不得把实现细节直接写成产品规则')
   })
 
   it('injects the writing hard rules only when the handoff names a module document', () => {

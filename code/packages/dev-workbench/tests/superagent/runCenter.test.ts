@@ -48,10 +48,68 @@ describe('P6-004 Run Center projection', () => {
     expect(rebuilt.events[0].message).not.toContain('abc123')
   })
 
+  it('groups tickets once, separates unfinished work, and omits undersampled lead times', () => {
+    const base = source()
+    type LedgerTicket = Parameters<typeof buildRunCenter>[1]['tickets'][number]
+    const ticket = base.tickets[0] as LedgerTicket
+    const tickets: readonly LedgerTicket[] = [
+      { ...ticket, ticketId: 'T-1', kind: 'bug', status: 'COMPLETED', completedAt: '2026-11-21T10:01:00.000Z' },
+      { ...ticket, ticketId: 'T-2', kind: 'defect', status: 'COMPLETED', completedAt: '2026-11-21T10:02:00.000Z' },
+      { ...ticket, ticketId: 'T-3', kind: 'bug', status: 'COMPLETED', completedAt: '2026-11-21T10:05:00.000Z' },
+      { ...ticket, ticketId: 'T-4', kind: 'bug', status: 'COMPLETED', completedAt: '2026-11-21T09:59:00.000Z' },
+      { ...ticket, ticketId: 'T-5', kind: 'bug', status: 'CANCELLED' },
+      { ...ticket, ticketId: 'T-6', kind: 'bug', status: 'IN_PROGRESS' },
+      { ...ticket, ticketId: 'T-7', kind: 'feature', status: 'COMPLETED', completedAt: '2026-11-21T10:04:00.000Z' },
+      { ...ticket, ticketId: 'T-8', projectId: 'other', kind: 'bug', status: 'COMPLETED' },
+    ]
+    const secondAssignment = { ...base.assignments[0], assignmentId: 'A-2' }
+    const view = buildRunCenter(project, { ...base, tickets, assignments: [...base.assignments, secondAssignment] })
+    expect(view.workflowMetrics).toEqual([
+      { kind: 'quick-fix', totalTickets: 6, terminalTickets: 5, completedTickets: 4, elapsedSampleCount: 3, medianLeadTimeMs: 120_000 },
+      { kind: 'feature', totalTickets: 1, terminalTickets: 1, completedTickets: 1, elapsedSampleCount: 1 },
+    ])
+  })
+
+  it('keeps duration unknown without valid execution timestamps', () => {
+    const base = source()
+    const assignment = base.assignments[0]
+    const session = base.sessions[0]
+    const currentRun = (patch: Partial<Parameters<typeof buildRunCenter>[1]>) =>
+      buildRunCenter(project, { ...base, ...patch }).runs[0]
+
+    expect(currentRun({}).durationMs).toBe(50_000)
+    expect(currentRun({ sessions: [{ ...session, status: 'FAILED' }] }).durationMs).toBeUndefined()
+    expect(currentRun({ sessions: [{ ...session, endedAt: 'invalid' }] }).durationMs).toBeUndefined()
+    expect(currentRun({ sessions: [], assignments: [{ ...assignment, startedAt: undefined }] }).durationMs).toBeUndefined()
+    expect(currentRun({ sessions: [{ ...session, status: 'SUCCEEDED', endedAt: '2026-11-21T10:00:20.000Z' }] }).durationMs).toBe(10_000)
+  })
+
   it('keeps queued and empty projects distinguishable', () => {
     const queued = buildRunCenter(project, source({ status: 'READY', activeAssignmentId: undefined, activeStepId: undefined, queuedAt: '2026-11-21T10:00:00.000Z' }))
     expect(queued.summary).toMatchObject({ total: 1, queued: 1, active: 0 })
     expect(queued.runs[0].actions).toMatchObject({ canCancel: true, canResume: false })
     expect(buildRunCenter(project, { tickets: [], assignments: [], sessions: [], isolations: [], reports: [], events: [], now: '2026-11-21T10:01:00.000Z' })).toMatchObject({ runs: [], summary: { total: 0 } })
+  })
+
+  it('explains a retained isolation when the stop is unconfirmed', () => {
+    const base = source()
+    const quarantine = {
+      state: 'quarantined' as const,
+      assignmentId: 'A-1',
+      sessionId: 'S-1',
+      isolationId: 'I-1',
+      reason: '宿主恢复：核验旧执行是否停止',
+      since: '2026-11-21T10:00:30.000Z',
+      lastObservation: { state: 'unknown' as const, source: 'session-controller' as const, epoch: 'epoch-old', at: '2026-11-21T10:00:40.000Z' },
+    }
+    const view = buildRunCenter(project, {
+      ...base,
+      tickets: [{ ...base.tickets[0], status: 'BLOCKED', blockedReason: '执行停止未确认', quarantine }],
+      isolations: [{ ...base.isolations[0], stop: { state: 'quarantined', requestedAt: quarantine.since, reason: quarantine.reason, requestedBy: 'recovery', observation: quarantine.lastObservation } }],
+    })
+    const codes = view.runs[0].diagnostics.map(item => item.code)
+    expect(codes).toContain('QUARANTINED')
+    expect(codes).toContain('RUNTIME_UNKNOWN')
+    expect(view.runs[0].resource?.status).toBe('leased')
   })
 })

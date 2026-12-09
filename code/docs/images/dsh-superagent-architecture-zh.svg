@@ -1,75 +1,62 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="980" viewBox="0 0 1600 980">
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="860" viewBox="0 0 1440 860" role="img" aria-labelledby="title desc">
+<title id="title">DSH Workbench 系统总览</title>
+<desc id="desc">用户通过 DSH Web 使用 Workbench、Work 和 SuperAgent。三个领域经 Host 服务协作，分别维护自己的状态；项目资产由工作区文件保存，Agent 执行由 DSH 原生会话提供。</desc>
 <defs>
-  <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#3976C6"/></marker>
-  <marker id="grayArrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#8793A3"/></marker>
-  <marker id="goldArrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#C58A27"/></marker>
   <style>
-    text{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#243247}
-    .title{font-size:30px;font-weight:700}.sub{font-size:15px;fill:#68778B}
-    .lane{fill:#F7F9FC;stroke:#DCE3EC;stroke-width:1.5}
-    .laneTitle{font-size:18px;font-weight:700;fill:#52647A}
-    .node{fill:#FFFFFF;stroke:#6F9BD4;stroke-width:2;rx:12}
-    .nodeBlue{fill:#EAF2FD;stroke:#3976C6;stroke-width:2;rx:12}
-    .nodeGreen{fill:#EAF6EF;stroke:#4D9A69;stroke-width:2;rx:12}
-    .nodeGold{fill:#FFF6E6;stroke:#C58A27;stroke-width:2;rx:12}
-    .nodeGray{fill:#F0F2F5;stroke:#A8B1BD;stroke-width:1.7;rx:10}
-    .label{font-size:18px;font-weight:700;text-anchor:middle}
-    .small{font-size:14px;fill:#65748A;text-anchor:middle}
-    .flow{fill:none;stroke:#3976C6;stroke-width:2.7;marker-end:url(#arrow)}
-    .data{fill:none;stroke:#8793A3;stroke-width:2;stroke-dasharray:7 6;marker-end:url(#grayArrow)}
-    .human{fill:none;stroke:#C58A27;stroke-width:2.4;stroke-dasharray:7 5;marker-end:url(#goldArrow)}
-    .greenFlow{fill:none;stroke:#4D9A69;stroke-width:2.7;marker-end:url(#arrow)}
+    text{font-family:Inter,"Noto Sans SC","Microsoft YaHei",sans-serif;fill:#182338}
+    .h1{font-size:30px;font-weight:750}.lead{font-size:16px;fill:#64748b}
+    .section{font-size:14px;font-weight:700;letter-spacing:1.2px;fill:#64748b}
+    .name{font-size:20px;font-weight:700}.body{font-size:14px;fill:#475569}.tiny{font-size:12px;fill:#64748b}
+    .card{fill:#fff;stroke:#d9e2ee;stroke-width:1.6}.blue{fill:#eff6ff;stroke:#93b9ed;stroke-width:1.8}
+    .violet{fill:#f5f3ff;stroke:#b7a8f5;stroke-width:1.8}.teal{fill:#ecfdf5;stroke:#85cfad;stroke-width:1.8}
+    .dark{fill:#182338}.darkText{fill:#fff}.line{fill:none;stroke:#7890ad;stroke-width:2.2}
+    .dashed{fill:none;stroke:#94a3b8;stroke-width:1.8;stroke-dasharray:7 6}
+    .pill{fill:#f1f5f9;stroke:#dbe3ed}.pillText{font-size:12px;font-weight:600;fill:#475569}
   </style>
+  <marker id="arr" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0 0 L0 6 L8 3Z" fill="#7890ad"/></marker>
+  <marker id="arrDash" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0 0 L0 6 L8 3Z" fill="#94a3b8"/></marker>
 </defs>
-<rect width="1600" height="980" fill="#FFFFFF"/>
-<text x="800" y="54" class="title" text-anchor="middle">DSH SuperAgent 架构与任务流转</text>
-<text x="800" y="82" class="sub" text-anchor="middle">主控负责理解与规划，编排层负责状态流转，Worker 负责执行，评估与决策形成闭环</text>
-<rect x="45" y="112" width="1510" height="150" class="lane" rx="16"/>
-<rect x="45" y="280" width="1510" height="190" class="lane" rx="16"/>
-<rect x="45" y="488" width="1510" height="170" class="lane" rx="16"/>
-<rect x="45" y="676" width="1510" height="190" class="lane" rx="16"/>
-<text x="70" y="143" class="laneTitle">交互与任务入口</text>
-<text x="70" y="311" class="laneTitle">任务编排与控制</text>
-<text x="70" y="519" class="laneTitle">Agent 执行</text>
-<text x="70" y="707" class="laneTitle">评估、决策与治理</text>
-<rect x="110" y="160" width="210" height="72" class="node"/>
-<text x="215" y="190" class="label">用户 / 开发入口</text><text x="215" y="213" class="small">提出目标、补充信息、确认决策</text>
-<rect x="430" y="150" width="290" height="92" class="nodeBlue"/>
-<text x="575" y="185" class="label">主控 Agent</text><text x="575" y="210" class="small">DSH 原生会话 · 意图理解 · 任务规划</text>
-<rect x="1050" y="160" width="250" height="72" class="nodeGray"/>
-<text x="1175" y="190" class="label">SuperAgent 看板</text><text x="1175" y="213" class="small">任务状态与执行进度展示</text>
-<path d="M320 196 H430" class="flow"/><path d="M720 196 H1050" class="data"/>
-<rect x="115" y="345" width="205" height="82" class="nodeBlue"/>
-<text x="217" y="378" class="label">任务服务</text><text x="217" y="402" class="small">Ticket 生命周期与状态</text>
-<rect x="390" y="345" width="220" height="82" class="node"/>
-<text x="500" y="378" class="label">上下文解析</text><text x="500" y="402" class="small">WorkbenchPort 只读查询</text>
-<rect x="680" y="345" width="205" height="82" class="node"/>
-<text x="782" y="378" class="label">调度器</text><text x="782" y="402" class="small">阶段选择 · Agent 分配</text>
-<rect x="955" y="345" width="205" height="82" class="node"/>
-<text x="1057" y="378" class="label">执行器</text><text x="1057" y="402" class="small">创建 Session · 启动执行</text>
-<rect x="1230" y="345" width="205" height="82" class="node"/>
-<text x="1332" y="378" class="label">报告接收</text><text x="1332" y="402" class="small">接收结构化 Report</text>
-<path d="M575 242 V292 H217 V345" class="flow"/><path d="M320 386 H390" class="flow"/><path d="M610 386 H680" class="flow"/><path d="M885 386 H955" class="flow"/><path d="M1160 386 H1230" class="flow"/>
-<rect x="240" y="550" width="250" height="78" class="nodeBlue"/>
-<text x="365" y="582" class="label">Worker Session</text><text x="365" y="606" class="small">在原生 DSH Agent Session 中运行</text>
-<rect x="650" y="550" width="230" height="78" class="node"/>
-<text x="765" y="582" class="label">工具与技能</text><text x="765" y="606" class="small">Tools / Skills / 外部系统</text>
-<rect x="1080" y="550" width="250" height="78" class="nodeGreen"/>
-<text x="1205" y="582" class="label">执行报告</text><text x="1205" y="606" class="small">结果、证据、异常与建议</text>
-<path d="M1057 427 V480 H365 V550" class="flow"/><path d="M490 589 H650" class="flow"/><path d="M880 589 H1080" class="flow"/><path d="M1332 427 V490 H1205 V550" class="flow"/>
-<rect x="130" y="742" width="220" height="82" class="node"/>
-<text x="240" y="775" class="label">结果评估 Eval</text><text x="240" y="799" class="small">检查交付质量与验收条件</text>
-<rect x="470" y="742" width="230" height="82" class="nodeBlue"/>
-<text x="585" y="775" class="label">决策引擎</text><text x="585" y="799" class="small">根据评估结果选择下一步</text>
-<rect x="850" y="710" width="190" height="66" class="nodeGreen"/><text x="945" y="749" class="label">通过 / 完成</text>
-<rect x="850" y="795" width="190" height="66" class="node"/><text x="945" y="834" class="label">返工 / 重试</text>
-<rect x="1190" y="742" width="250" height="82" class="nodeGold"/>
-<text x="1315" y="775" class="label">人工审批 / 处理</text><text x="1315" y="799" class="small">权限、风险、信息不足等情况</text>
-<path d="M1205 628 V690 H240 V742" class="flow"/><path d="M350 783 H470" class="flow"/><path d="M700 770 H850" class="greenFlow"/><path d="M700 800 H850" class="flow"/><path d="M700 825 H1190" class="human"/><path d="M945 795 V680 H1057 V427" class="flow"/><path d="M1315 742 V690 H585 V742" class="human"/><path d="M945 710 V680 H217 V427" class="greenFlow"/>
-<rect x="85" y="885" width="680" height="58" class="nodeGray"/>
-<text x="425" y="910" class="label">Workbench 项目资产</text><text x="425" y="931" class="small">需求、方案、测试、交付等内容通过公开只读接口提供上下文</text>
-<rect x="805" y="885" width="710" height="58" class="nodeGray"/>
-<text x="1160" y="910" class="label">治理与持久化</text><text x="1160" y="931" class="small">Ticket · Assignment · Session · Report · Eval · Event / Policy · Mandate · Approval</text>
-<path d="M425 885 V860 H500 V427" class="data"/><path d="M1160 885 V865 H1332 V427" class="data"/>
-<text x="800" y="968" class="small">首期边界：单 Worker、阶段串行、显式状态流转、关键节点人工确认；多 Worker 并行与自主触发属于后续扩展</text>
+<rect width="1440" height="860" fill="#f8fafc"/>
+<text x="72" y="72" class="h1">DSH Workbench · 系统总览</text>
+<text x="72" y="104" class="lead">一个 DSH 插件包，三个独立业务领域；共享宿主能力，但不混用业务状态与数据真相源。</text>
+
+<rect x="72" y="142" width="1296" height="110" rx="18" class="dark"/>
+<text x="112" y="181" class="section darkText">交互入口 · DSH WEB</text>
+<rect x="112" y="197" width="270" height="38" rx="9" fill="#334155"/><text x="247" y="222" text-anchor="middle" class="body darkText">Workbench · 项目研发工作台</text>
+<rect x="408" y="197" width="270" height="38" rx="9" fill="#334155"/><text x="543" y="222" text-anchor="middle" class="body darkText">Work · 跨项目工作任务</text>
+<rect x="704" y="197" width="270" height="38" rx="9" fill="#334155"/><text x="839" y="222" text-anchor="middle" class="body darkText">SuperAgent · 智能任务</text>
+<text x="1050" y="221" class="tiny darkText">页面 / 对话 / 操作</text>
+
+<path d="M247 252 V294 H300 V332 M543 252 V294 H720 V332 M839 252 V294 H1140 V332" class="line" marker-end="url(#arr)"/>
+<text x="72" y="318" class="section">插件服务层 · 同一发布包 dsh-dev-workbench</text>
+<rect x="72" y="340" width="390" height="230" rx="16" class="blue"/>
+<text x="104" y="382" class="name">Workbench Domain</text>
+<text x="104" y="410" class="body">项目注册 · 需求 · 方案 · 测试 · 交付</text>
+<rect x="104" y="438" width="326" height="42" rx="9" class="card"/><text x="267" y="464" text-anchor="middle" class="body">项目资产服务 · Python Runtime</text>
+<rect x="104" y="493" width="326" height="42" rx="9" class="pill"/><text x="267" y="519" text-anchor="middle" class="pillText">Remote：testWorkbench</text>
+
+<rect x="525" y="340" width="390" height="230" rx="16" class="violet"/>
+<text x="557" y="382" class="name">Work Domain</text>
+<text x="557" y="410" class="body">Work · Plan / Step · Run · Artifact · Decision</text>
+<rect x="557" y="438" width="326" height="42" rx="9" class="card"/><text x="720" y="464" text-anchor="middle" class="body">服务 · 仓储 · 完成门禁 · Run 适配</text>
+<rect x="557" y="493" width="326" height="42" rx="9" class="pill"/><text x="720" y="519" text-anchor="middle" class="pillText">独立 Work 存储域</text>
+
+<rect x="978" y="340" width="390" height="230" rx="16" class="teal"/>
+<text x="1010" y="382" class="name">SuperAgent Domain</text>
+<text x="1010" y="410" class="body">Ticket · Assignment · Session · Eval</text>
+<rect x="1010" y="438" width="326" height="42" rx="9" class="card"/><text x="1173" y="464" text-anchor="middle" class="body">调度 · Policy · 隔离 · 停止协调</text>
+<rect x="1010" y="493" width="326" height="42" rx="9" class="pill"/><text x="1173" y="519" text-anchor="middle" class="pillText">Remote：superagent</text>
+
+<path d="M462 454 H525 M915 454 H978" class="dashed"/>
+<text x="493" y="440" text-anchor="middle" class="tiny">独立领域</text><text x="946" y="440" text-anchor="middle" class="tiny">执行器适配</text>
+
+<path d="M267 570 V626 M720 570 V626 M1173 570 V626" class="line" marker-end="url(#arr)"/>
+<text x="72" y="610" class="section">持久化与执行资源</text>
+<rect x="72" y="642" width="390" height="136" rx="14" class="card"/>
+<text x="104" y="681" class="name">Workbench 项目资产</text><text x="104" y="710" class="body">需求 / 方案 / 用例 / 测试环境 / 报告</text><text x="104" y="745" class="tiny">项目文件与资产服务 · 项目资产权威来源</text>
+<rect x="525" y="642" width="390" height="136" rx="14" class="card"/>
+<text x="557" y="681" class="name">Work Domain Store</text><text x="557" y="710" class="body">Work / Plan / Step / Run / Artifact / Decision</text><text x="557" y="745" class="tiny">独立存储 · 版本化状态与验收记录</text>
+<rect x="978" y="642" width="390" height="136" rx="14" class="card"/>
+<text x="1010" y="681" class="name">SuperAgent 执行资源</text><text x="1010" y="710" class="body">独立 Ticket / Assignment / Session 账本</text><text x="1010" y="745" class="tiny">账本由插件持久化；原生会话由 DSH Runtime 管理</text>
+<text x="72" y="824" class="tiny">边界说明：Workbench 项目资产、Work 账本、SuperAgent 账本彼此独立；SuperAgent 通过内部只读端口读取 Workbench，上层 Run Adapter 不接管执行器生命周期。Agent 执行成功、Ticket 结束或 Run 成功，都不会自动改变其他领域的业务状态。</text>
 </svg>

@@ -1,7 +1,22 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import type { RunCenterRunView } from '../shared/api.ts'
+import type { RunCenterRunView, RunCenterWorkflowKind, WorkflowDurationSample } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
 import { duration, STAGE_LABEL, statusClass, STATUS_LABEL, time } from './labels.ts'
+
+const ROUTE_LABEL: Record<RunCenterWorkflowKind, string> = {
+  'quick-fix': '小修',
+  feature: '功能',
+  'full-project': '完整项目',
+  specialized: '专项',
+}
+
+function rate(passed: number, observed: number): string {
+  return observed ? `${passed}/${observed}` : '—'
+}
+
+function durationSample(sample: WorkflowDurationSample): string {
+  return `${sample.medianMs === undefined ? '—' : duration(sample.medianMs)}（有效样本 ${sample.sampleCount}）`
+}
 
 function tone(severity: string): string {
   return severity === 'error' ? 'bad' : severity === 'warning' ? 'warn' : 'info'
@@ -11,6 +26,7 @@ export function RunCenter({ store, onOpenRecord, onClose }: { store: SuperagentS
   const snap = useSyncExternalStore(store.subscribe, () => store.snapshot())
   const [filter, setFilter] = useState<'all' | 'active' | 'attention' | 'terminal'>('all')
   const [busy, setBusy] = useState('')
+  const [benchmarkNotice, setBenchmarkNotice] = useState('')
 
   useEffect(() => { void store.loadRunCenter() }, [store, snap.projectId])
 
@@ -44,6 +60,27 @@ export function RunCenter({ store, onOpenRecord, onClose }: { store: SuperagentS
     </section>
   )
 
+  const metrics = view.workflowMetrics ?? []
+  async function copyBenchmarkSnapshot(): Promise<void> {
+    if (!view) return
+    // Export metrics only. No requirements, model text, file paths, notes, or environment.
+    const snapshot = {
+      schemaVersion: 1, capturedAt: view.updatedAt,
+      runs: view.runs.map(run => ({
+        ticketId: run.ticketId, ticketStatus: run.ticketStatus,
+        ...(run.assignmentId ? { assignmentId: run.assignmentId, assignmentStatus: run.assignmentStatus } : {}),
+        ...(run.assignmentEndReason ? { assignmentEndReason: run.assignmentEndReason } : {}),
+        ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+        ...(run.assignmentStatus === 'ENDED' && run.durationMs !== undefined ? { durationMs: run.durationMs } : {}),
+      })),
+    }
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(snapshot, null, 2))
+      setBenchmarkNotice('基准快照已复制。只含状态、标识和耗时。')
+    } catch {
+      setBenchmarkNotice('无法复制基准快照，请确认剪贴板权限。')
+    }
+  }
   return (
     <section className="sa-run-center" aria-label="运行中心">
       <header className="sa-run-center-head">
@@ -58,6 +95,28 @@ export function RunCenter({ store, onOpenRecord, onClose }: { store: SuperagentS
         <button className={filter === 'terminal' ? 'active' : ''} onClick={() => setFilter('terminal')}><strong>{view.summary.terminal}</strong><span>已结束</span></button>
         <span className="sa-run-summary-resource">隔离租约 {view.summary.leasedResources}</span>
       </div>
+      {metrics.length > 0 && <details className="sa-run-events">
+        <summary>研发指标（按任务类型）</summary>
+        <button className="sa-btn" onClick={() => void copyBenchmarkSnapshot()}>复制基准快照</button>
+        {benchmarkNotice && <p className="sa-meta" role="status">{benchmarkNotice}</p>}
+        <p className="sa-muted">完成与结束按 Ticket 计；交付用时从建单到完成，有效时间样本少于 3 个时不显示中位数。首次验收按执行阶段计，首审按审核目标计；返工仅统计独立审核明确要求修改。</p>
+        <ul className="sa-events">{metrics.map(row => <li key={row.kind}>
+          {ROUTE_LABEL[row.kind]} · 共 {row.totalTickets} 张 · 完成 {row.completedTickets} / 结束 {row.terminalTickets} ·
+          交付用时中位数 {row.medianLeadTimeMs === undefined ? '—' : duration(row.medianLeadTimeMs)}（有效样本 {row.elapsedSampleCount}）
+          {row.assessments && <div className="sa-meta">
+            当前阻塞 {row.assessments.openBlockedTickets} 张 · 执行阶段首次验收 {rate(row.assessments.firstExecutionEval.passed, row.assessments.firstExecutionEval.observed)} ·
+            首审通过：需求 {rate(row.assessments.firstReview.requirement.passed, row.assessments.firstReview.requirement.observed)}／
+            代码 {rate(row.assessments.firstReview.code.passed, row.assessments.firstReview.code.observed)}／
+            汇总 {rate(row.assessments.firstReview.integration.passed, row.assessments.firstReview.integration.observed)} ·
+            要求返工 {rate(row.assessments.requestedReworkTickets, row.assessments.reviewedTickets)} 张 ·
+            执行周期中位数 {row.assessments.medianCycleTimeMs === undefined ? '—' : duration(row.assessments.medianCycleTimeMs)}（有效样本 {row.assessments.cycleSampleCount}）
+            {row.assessments.queueWait && <> · 排队用时 {durationSample(row.assessments.queueWait)}</>}
+            {row.assessments.dispatchLatency && <> · 派发用时 {durationSample(row.assessments.dispatchLatency)}</>}
+            {row.assessments.stageDwell?.length ? <div>阶段停留 {row.assessments.stageDwell.map(item =>
+              `${STAGE_LABEL[item.stage]} ${durationSample(item)}`).join('／')}</div> : null}
+          </div>}
+        </li>)}</ul>
+      </details>}
       {snap.error && <p className="sa-app-error">{snap.error}</p>}
       {runs.length === 0 && <p className="sa-empty">当前筛选没有运行记录。空列表与读取失败分开显示；可切换筛选或刷新。</p>}
       <div className="sa-run-list">

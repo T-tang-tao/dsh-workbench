@@ -221,6 +221,8 @@
 
 .sa-sessions li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sa-sessions li em { font-size: 12px; color: var(--sa-accent); font-style: normal; }
+.sa-prompt-trace { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
+.sa-prompt-trace summary { cursor: pointer; }
 .sa-session-broken { color: var(--sa-warn) !important; }
 
 .sa-warn { color: var(--sa-warn); }
@@ -2425,6 +2427,13 @@
 .sa-board-view { display: flex; flex-direction: column; flex: 1 1 auto; width: 100%; height: auto; min-height: 0; }
 .sa-board-view > .sa-hub { flex: 1 1 auto; height: auto; min-height: 0; }
 .sa-board-view-empty { align-items: center; justify-content: center; }
+/* 空白主控会话：宿主在 hero 时让 conversation.view 返回 null；hero.frame 层
+   把主栏内容换成看板，对话输入继续留在右栏「对话」tab。非主控会话保持
+   display:contents，不改变宿主 hero 的原有布局。 */
+.sa-hero-frame { display: contents; }
+.sa-hero-frame[data-sa-hero-frame] { display: flex; flex-direction: column; flex: 1 1 auto; width: 100%; min-height: 0; }
+.sa-hero-frame[data-sa-hero-frame] > .sa-hero-original { display: none; }
+.sa-hero-frame[data-sa-hero-frame] > .sa-board-view { flex: 1 1 auto; width: 100%; }
 [data-slot="main.conversation"]:has([data-sa-board-view]) header:has([data-slot="conversation.header"]),
 [data-slot="main.conversation"]:has([data-sa-board-view]) header:has([data-slot="conversation.session.header"]),
 [data-slot="main.conversation"]:has([data-sa-board-view]) [data-slot="conversation.header"],
