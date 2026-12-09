@@ -363,16 +363,35 @@ describe('review policy wiring', () => {
         steps: [{ stepId: step.id, scenarioIds: ['testing'], agentId, preset }],
       },
     })
-    const testAsset = vi.fn(async () => ({ revision: 'new-version' }))
+    const revision = 'a'.repeat(64)
+    const testAsset = vi.fn(async () => ({ revision }))
     const service = makeService(repo, undefined, new Map([[sessionId, {
       sessionId, assignmentId: assignment.assignmentId, ticketId: assignment.ticketId, agentId, role: 'worker', preset,
     }]]), { testAsset, context: async () => undefined, bind: async () => undefined })
     const request = { kind: 'script', action: 'write', path: 'test_check.py', expectedRevision: 'missing', text: 'def test_check(): assert True' } as const
-    await expect(service.scopedTestAsset(request, sessionId)).resolves.toEqual({ revision: 'new-version' })
+    await expect(service.scopedTestAsset(request, sessionId)).resolves.toEqual({ revision })
+    const detail = service.ticket(assignment.ticketId, sessionId)
+    expect(detail.sessions.find(item => item.sessionId === sessionId)?.testAssetWrites).toEqual([{ kind: 'script', revision }])
     expect(testAsset).toHaveBeenCalledWith('demo', 'scope', request)
     await repo.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED' }))
     await expect(service.scopedTestAsset(request, sessionId)).rejects.toThrow(/已结束/)
     expect(testAsset).toHaveBeenCalledTimes(1)
+  })
+
+  it('caps new evidence in the ticket detail while keeping older session identity', async () => {
+    const repo = store()
+    const service = makeService(repo)
+    const { assignment, sessionId } = await runningDevelopment(repo, {})
+    const session = repo.session(sessionId)!
+    const first = { callSeq: 1, resultSeq: 2, tool: 'dsh_superagent_report', outcome: 'returned' as const }
+    await repo.updateSession(sessionId, item => ({ ...item, toolEvidence: [first] }))
+    for (let index = 1; index <= 64; index++) {
+      await repo.putSession({ ...session, sessionId: 'later-' + index, startedAt: new Date(Date.UTC(2027, 0, index)).toISOString(), toolEvidence: [first] })
+    }
+    const detail = service.ticket(assignment.ticketId)
+    expect(detail.sessions).toHaveLength(65)
+    expect(detail.sessions.find(item => item.sessionId === sessionId)?.toolEvidence).toBeUndefined()
+    expect(detail.sessions.find(item => item.sessionId === 'later-64')?.toolEvidence).toEqual([first])
   })
 
   it('adds the independent review to createTicket custom plans', async () => {

@@ -7,7 +7,7 @@ import { ScenarioCompositionSettings } from '../../../scenarios/client/ScenarioC
 import { useScenarioComposition } from '../../../scenarios/client/useScenarioComposition.js'
 import type { AgentCenterService } from '../../../superagent/client/agentCenter.js'
 import { STAGE_LABEL } from '../../../superagent/client/labels.js'
-import type { AgentView, ScenarioTicketPreview } from '../../../superagent/shared/api.js'
+import type { AgentView, CapabilityView, ScenarioTicketPreview } from '../../../superagent/shared/api.js'
 
 const scenarios = scenarioRegistry.list()
 const label = (id: string) => scenarioRegistry.get(id)?.label ?? id
@@ -34,6 +34,8 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
 }) {
   const resource = useScenarioComposition(api, workspaceRoot, projectId, available)
   const [agents, setAgents] = useState<AgentView[]>()
+  const [catalog, setCatalog] = useState<CapabilityView[]>()
+  const [catalogError, setCatalogError] = useState('')
   const [teamError, setTeamError] = useState('')
   const [editing, setEditing] = useState(false)
   const [sceneId, setSceneId] = useState('')
@@ -52,6 +54,11 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
       if (active) setAgents(team.agents)
     }).catch(cause => {
       if (active) setTeamError(errorText(cause))
+    })
+    void service.catalog().then(items => {
+      if (active) setCatalog(items)
+    }).catch(cause => {
+      if (active) setCatalogError(errorText(cause))
     })
     return () => { active = false }
   }, [service])
@@ -165,8 +172,14 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
           <ul className="twb-plain-list">
             {scene.capabilities.skills.map(id => <li key={'skill:' + id}>Skill · {id}</li>)}
             {scene.capabilities.prompts.map(id => <li key={'prompt:' + id}>Prompt · {id}</li>)}
-            {scene.capabilities.tools.map(id => <li key={'tool:' + id}>工具 · {id}</li>)}
+            {scene.capabilities.tools.map(id => {
+              const entry = catalog?.find(item => item.capabilityId === 'tool:' + id)
+              const availability = entry?.availability === 'available' ? '可用' : entry?.availability === 'unavailable' ? '不可用' : '可用性未知'
+              const health = entry?.health === 'healthy' ? '健康' : entry?.health === 'degraded' ? '降级' : entry?.health === 'unhealthy' ? '异常' : '健康未知'
+              return <li key={'tool:' + id}><span>工具 · {id}</span><span>{entry ? '已登记 · ' + availability + ' · ' + health : catalog ? '当前目录未登记' : '目录状态未知'}</span></li>
+            })}
           </ul>
+          {catalogError && <p role="status">能力目录读取失败 · {catalogError}</p>}
           <p className="twb-muted">具体步骤的授权与加载状态由执行记录提供。</p>
         </details>}
       </aside>

@@ -41,7 +41,7 @@ import { deepEngineeringReportSchema } from './schema.ts'
 import { normalizeAuditScope, readAuditSource, TECHNICAL_AUDIT } from './technical-audit.ts'
 import { isTestDevelopmentStep, TEST_ASSET_TOOL } from './test-development.ts'
 import { Dispatcher } from './dispatch.ts'
-import { SessionMonitor } from './monitor.ts'
+import { SessionMonitor, type ObservedSessionEvent } from './monitor.ts'
 import { PolicyEngine, type SessionIdentity } from './policy.ts'
 import { Runtime } from './runtime.ts'
 import { StopCoordinator } from './stop.ts'
@@ -264,7 +264,7 @@ export class SuperagentService {
   }
 
   /** Accumulates native session events into per-session metrics; flushed at most twice a second. */
-  noteSessionEvent(sessionId: string, event: { type?: string } | undefined): void {
+  noteSessionEvent(sessionId: string, event: ObservedSessionEvent | undefined): void {
     this.monitor.noteSessionEvent(sessionId, event)
   }
 
@@ -2168,6 +2168,13 @@ export class SuperagentService {
     if (!port?.testAsset) throw new Error('测试资产服务未加载')
     const result = await port.testAsset(ticket.projectId, ticket.scenarioComposition!.workspaceIdentity, request)
     if (request.action === 'write') {
+      if (/^[a-f0-9]{64}$/.test(result.revision)) {
+        await this.store.updateSession(sessionId, session => ({
+          ...session,
+          testAssetWrites: [...(session.testAssetWrites ?? []).filter(item => item.kind !== request.kind || item.revision !== result.revision),
+            { kind: request.kind, revision: result.revision }].slice(-12),
+        })).catch(() => undefined)
+      }
       await this.store.appendEvent(ticket.ticketId, 'test-asset.saved', `测试资产 ${request.kind}/${request.path} · ${result.revision}`)
     }
     return result

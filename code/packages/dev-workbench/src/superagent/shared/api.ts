@@ -379,7 +379,16 @@ export interface SessionPromptTraceView {
   fragments: { id: string; version: number; hash: string }[]
 }
 
+export interface SessionToolEvidence {
+  callSeq: number
+  resultSeq: number
+  tool: string
+  outcome: 'returned' | 'error'
+}
+
 export interface SessionView {
+  toolEvidence?: SessionToolEvidence[]
+  testAssetWrites?: { kind: 'script' | 'data'; revision: string }[]
   scenarioExecution?: ScenarioExecutionRef
   sessionId: string
   assignmentId: string

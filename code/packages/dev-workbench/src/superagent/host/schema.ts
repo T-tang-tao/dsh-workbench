@@ -226,6 +226,16 @@ export const promptTraceSchema = z.object({
 })
 
 export const sessionSchema = z.object({
+  testAssetWrites: z.array(z.object({
+    kind: z.enum(['script', 'data']),
+    revision: z.string().regex(/^[a-f0-9]{64}$/),
+  })).max(12).optional(),
+  toolEvidence: z.array(z.object({
+    callSeq: z.number().int().nonnegative(),
+    resultSeq: z.number().int().nonnegative(),
+    tool: z.string().max(96),
+    outcome: z.enum(['returned', 'error']),
+  })).max(24).optional(),
   scenarioExecution: scenarioExecutionSchema.optional(),
   sessionId: z.string(),
   assignmentId: z.string(),

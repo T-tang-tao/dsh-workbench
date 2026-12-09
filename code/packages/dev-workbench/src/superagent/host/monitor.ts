@@ -6,7 +6,9 @@
  *   to close it (the service owns Report semantics, this class owns the timer);
  * - accumulate tool/message counters and flush them as session metrics.
  */
-import type { ReportInput } from '../shared/api.ts'
+import { scenarioRegistry } from '../../scenarios/builtins.ts'
+import { TEST_ASSET_TOOL } from './test-development.ts'
+import type { ReportInput, SessionToolEvidence } from '../shared/api.ts'
 import type { PolicyEngine } from './policy.ts'
 import type { Store } from './store.ts'
 
@@ -17,10 +19,31 @@ export interface SessionMonitorDeps {
   report(input: ReportInput, sessionId: string): Promise<unknown>
 }
 
+export interface ObservedSessionEvent {
+  type?: string
+  seq?: number
+  data?: unknown
+}
+
+const evidenceTools = new Set([
+  TEST_ASSET_TOOL, 'dsh_superagent_report', 'dsh_superagent_review',
+  ...scenarioRegistry.list().flatMap(scene => scene.capabilities?.tools ?? []),
+])
+const MAX_RECENT_TOOL_EVIDENCE = 24
+const MAX_PENDING_CALLS = 256
+
+interface PendingMetrics {
+  messages: number
+  toolCalls: number
+  tools: SessionToolEvidence[]
+  timer: ReturnType<typeof setTimeout>
+}
+
 export class SessionMonitor {
+  private readonly toolCalls = new Map<string, { tool: string; callSeq: number }>()
   private readonly idleTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly idleSamples = new Map<string, { count: number; lastAt: number }>()
-  private readonly metricPending = new Map<string, { messages: number; toolCalls: number; timer: ReturnType<typeof setTimeout> }>()
+  private readonly metricPending = new Map<string, PendingMetrics>()
 
   constructor(private readonly deps: SessionMonitorDeps) {}
 
@@ -79,7 +102,7 @@ export class SessionMonitor {
   }
 
   /** Accumulates native session events into per-session metrics; flushed at most twice a second. */
-  noteSessionEvent(sessionId: string, event: { type?: string } | undefined): void {
+  noteSessionEvent(sessionId: string, event: ObservedSessionEvent | undefined): void {
     const identity = this.deps.policy.identity(sessionId)
     if (!identity || identity.role !== 'worker') return
     const type = typeof event?.type === 'string' ? event.type : ''
@@ -89,6 +112,7 @@ export class SessionMonitor {
       pending = {
         messages: 0,
         toolCalls: 0,
+        tools: [],
         timer: setTimeout(() => { void this.flushSessionMetrics(sessionId) }, 500),
       }
       pending.timer.unref?.()
@@ -96,6 +120,34 @@ export class SessionMonitor {
     }
     if (type === 'tool/call') pending.toolCalls += 1
     else if (/message/.test(type)) pending.messages += 1
+    const observation = event && this.observeToolPair(sessionId, event)
+    if (observation) {
+      pending.tools.push(observation)
+      if (pending.tools.length > MAX_RECENT_TOOL_EVIDENCE) pending.tools.shift()
+    }
+  }
+
+  private observeToolPair(sessionId: string, event: ObservedSessionEvent): SessionToolEvidence | undefined {
+    if (event.seq === undefined || !Number.isSafeInteger(event.seq) || event.seq < 0
+      || !event.data || typeof event.data !== 'object') return
+    const data = event.data as { callId?: unknown; name?: unknown; message?: { toolCallId?: unknown; isError?: unknown } }
+    if (event.type === 'tool/call') {
+      if (typeof data.callId !== 'string' || data.callId.length > 256 || typeof data.name !== 'string' || !evidenceTools.has(data.name)) return
+      const key = JSON.stringify([sessionId, data.callId])
+      this.toolCalls.delete(key)
+      this.toolCalls.set(key, { tool: data.name, callSeq: event.seq })
+      if (this.toolCalls.size > MAX_PENDING_CALLS) {
+        const first = this.toolCalls.keys().next().value
+        if (first !== undefined) this.toolCalls.delete(first)
+      }
+      return
+    }
+    if (event.type !== 'tool/result' || typeof data.message?.toolCallId !== 'string' || data.message.toolCallId.length > 256) return
+    const key = JSON.stringify([sessionId, data.message.toolCallId])
+    const call = this.toolCalls.get(key)
+    if (!call || call.callSeq >= event.seq) return
+    this.toolCalls.delete(key)
+    return { ...call, resultSeq: event.seq, outcome: data.message.isError === true ? 'error' : 'returned' }
   }
 
   private async flushSessionMetrics(sessionId: string): Promise<void> {
@@ -106,6 +158,9 @@ export class SessionMonitor {
     if (!session) return
     await this.deps.store.updateSession(sessionId, current => ({
       ...current,
+      ...(pending.tools.length ? { toolEvidence: [...new Map(
+        [...(current.toolEvidence ?? []), ...pending.tools].map(item => [item.resultSeq, item]),
+      ).values()].sort((a, b) => a.resultSeq - b.resultSeq).slice(-MAX_RECENT_TOOL_EVIDENCE) } : {}),
       metrics: {
         messages: (current.metrics?.messages ?? 0) + pending.messages,
         toolCalls: (current.metrics?.toolCalls ?? 0) + pending.toolCalls,
@@ -120,5 +175,6 @@ export class SessionMonitor {
     this.idleSamples.clear()
     for (const pending of this.metricPending.values()) clearTimeout(pending.timer)
     this.metricPending.clear()
+    this.toolCalls.clear()
   }
 }

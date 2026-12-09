@@ -139,6 +139,32 @@ describe('SessionMonitor（真实 Store/PolicyEngine，假定时器）', () => {
     expect(monitored).toHaveLength(0)
   })
 
+  it('pairs allowlisted tool results across metric flushes without retaining payloads', async () => {
+    monitor.noteSessionEvent(SESSION, { type: 'tool/call', seq: 10, data: { callId: 'vendor-id', name: 'dsh_superagent_test_asset', arguments: 'private-input' } })
+    await vi.advanceTimersByTimeAsync(600)
+    monitor.noteSessionEvent(SESSION, { type: 'tool/result', seq: 11, data: { message: { toolCallId: 'vendor-id', content: 'private-output' } } })
+    monitor.noteSessionEvent(SESSION, { type: 'tool/result', seq: 12, data: { message: { toolCallId: 'orphan' } } })
+    monitor.noteSessionEvent(SESSION, { type: 'tool/call', seq: 13, data: { callId: 'unknown', name: 'unknown-private-name' } })
+    monitor.noteSessionEvent(SESSION, { type: 'tool/result', seq: 14, data: { message: { toolCallId: 'unknown' } } })
+    await vi.advanceTimersByTimeAsync(600)
+    expect(store.session(SESSION)?.toolEvidence).toEqual([
+      { callSeq: 10, resultSeq: 11, tool: 'dsh_superagent_test_asset', outcome: 'returned' },
+    ])
+  })
+
+  it('keeps only the latest 24 distinct paired results in storage', async () => {
+    for (let index = 1; index <= 30; index++) {
+      const callId = String(index)
+      monitor.noteSessionEvent(SESSION, { type: 'tool/call', seq: index * 2, data: { callId, name: 'dsh_superagent_report' } })
+      const event = { type: 'tool/result', seq: index * 2 + 1, data: { message: { toolCallId: callId, isError: true } } }
+      monitor.noteSessionEvent(SESSION, event)
+      monitor.noteSessionEvent(SESSION, event)
+    }
+    await vi.advanceTimersByTimeAsync(600)
+    expect(store.session(SESSION)?.toolEvidence).toHaveLength(24)
+    expect(store.session(SESSION)?.toolEvidence?.at(-1)).toEqual({ callSeq: 60, resultSeq: 61, tool: 'dsh_superagent_report', outcome: 'error' })
+  })
+
   it('tool/message 事件合并为 500ms 一次会话指标', async () => {
     monitor.noteSessionEvent(SESSION, { type: 'tool/call' })
     monitor.noteSessionEvent(SESSION, { type: 'tool/call' })

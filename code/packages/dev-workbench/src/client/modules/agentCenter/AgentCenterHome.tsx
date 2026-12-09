@@ -11,6 +11,7 @@ import { Banner } from './AgentCenterCommon.js'
 import { EMPTY_OVERVIEW_FILTER, Overview, type OverviewFilter } from './Overview.js'
 import { readPrefs, writePrefs } from './agentCenterPrefs.js'
 import { ProjectFleetCanvas } from './ProjectFleetCanvas.js'
+import { openWorkDetail } from '../Home.js'
 import { ProjectScenarioTeam } from './ProjectScenarioTeam.js'
 import { AgentCenterRunCenter } from './AgentCenterRunCenter.js'
 import { TicketDetailDrawer, type DrawerTab } from './TicketDetailDrawer.js'
@@ -271,6 +272,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
     busy={snapshot.actionBusy}
     actionError={snapshot.actionError}
     onOpenSession={openWorkerSession}
+    onOpenWork={id => openWorkDetail(workbench, navigate, id)}
     onAction={kind => { if (detailTicketId) void store.action(detailTicketId, kind) }}
     onRetry={retryMode => { if (detailTicketId) void store.retry(detailTicketId, retryMode) }}
     onStartReview={target => { if (detailTicketId) void store.startReview(detailTicketId, target) }}
