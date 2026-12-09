@@ -5,7 +5,7 @@ import type { AgentContext, AgentServices } from './agent.js'
 import type { WorkbenchStore } from './store.js'
 import { FirstRunSetup, firstRunSetupSeen, type WorkbenchConfig } from './modules/ConnectionSettings.js'
 import { RuntimeSetup } from './modules/RuntimeSetup.js'
-import { domainDefinition, needsEnvironment, needsProject, resolveSectionId, scenarioNavigationView, primarySectionTarget, sectionDefinition, type DomainId, type SectionId } from './navigation.js'
+import { domainDefinition, needsEnvironment, needsProject, navigationTabTarget, resolveSectionId, scenarioNavigationView, primarySectionTarget, sectionDefinition, type DomainId, type SectionId } from './navigation.js'
 import { ProjectModal, Projects } from './Projects.js'
 import { AgentTask } from './modules/AgentTask.js'
 import { AgentRecords } from './modules/AgentRecords.js'
@@ -185,16 +185,23 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     if (target) store.setSection(target)
     else if (id === activePrimary) pageScroll.current?.scrollTo({ top: 0 })
   }
-  const focusPrimaryTab = (id: string): void => { window.requestAnimationFrame(() => { document.querySelector<HTMLElement>(`[data-twb-primary-tab="${id}"]`)?.focus() }) }
-  const onPrimaryTabKey = (event: React.KeyboardEvent<HTMLButtonElement>): void => {
-    const index = primaryTabs.findIndex(item => item.id === activePrimary)
-    const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
-    const target = offset ? primaryTabs[((Math.max(index, 0) + offset) + primaryTabs.length) % primaryTabs.length] : event.key === 'Home' ? primaryTabs[0] : event.key === 'End' ? primaryTabs[primaryTabs.length - 1] : undefined
+  const onNavigationTabKey = <T extends { readonly id: string },>(
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    tabs: readonly T[],
+    focusedId: string,
+    select: (id: T['id']) => void,
+  ): void => {
+    const target = navigationTabTarget(tabs, focusedId, event.key)
     if (!target) return
     event.preventDefault()
-    if (target.id !== activePrimary) selectPrimary(target.id)
-    focusPrimaryTab(target.id)
+    const list = event.currentTarget.closest('[role="tablist"]')
+    select(target.id)
+    window.requestAnimationFrame(() => {
+      Array.from(list?.querySelectorAll<HTMLButtonElement>('button[role="tab"]') ?? [])
+        .find(button => button.dataset.twbTab === target.id)?.focus()
+    })
   }
+  const sectionTabStop = sectionTabs.find(item => item.id === activeSection)?.id ?? sectionTabs[0]?.id
   const contextVisible = showProject || needsEnvironment(activeSection)
   // 二级页签条只在有内容时渲染：分区内多个页面、档案页页名，或项目/环境上下文。
   const showSectionBar = showSectionTabs || archive || contextVisible
@@ -217,13 +224,13 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     {showNavRow && <nav className="twb-primary-nav" aria-label="页面导航">
       <div className="twb-nav-scroll">
         <div className="twb-nav-tabs" role="tablist" aria-label={grouped ? '工作空间分区' : `${activeDomain.label}页面`}>
-          {primaryTabs.map(item => <button key={item.id} type="button" role="tab" data-twb-primary-tab={item.id} tabIndex={activePrimary === item.id ? 0 : -1} aria-selected={activePrimary === item.id} aria-current={activePrimary === item.id ? 'page' : undefined} onKeyDown={onPrimaryTabKey} onClick={() => selectPrimary(item.id)}>{item.label}</button>)}
+          {primaryTabs.map(item => <button key={item.id} type="button" role="tab" data-twb-primary-tab={item.id} data-twb-tab={item.id} tabIndex={activePrimary === item.id ? 0 : -1} aria-selected={activePrimary === item.id} aria-current={activePrimary === item.id ? 'page' : undefined} onKeyDown={event => onNavigationTabKey(event, primaryTabs, item.id, selectPrimary)} onClick={() => selectPrimary(item.id)}>{item.label}</button>)}
         </div>
       </div>
     </nav>}
     {showSectionBar && <div className="twb-section-bar">
       {showSectionTabs && <div className="twb-section-tabs" role="tablist" aria-label="当前分区页面">
-        {sectionTabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={activeSection === item.id} onClick={() => store.setSection(item.id)}>{item.label}</button>)}
+        {sectionTabs.map(item => <button key={item.id} type="button" role="tab" data-twb-tab={item.id} tabIndex={sectionTabStop === item.id ? 0 : -1} aria-selected={activeSection === item.id} onKeyDown={event => onNavigationTabKey(event, sectionTabs, item.id, id => store.setSection(id))} onClick={() => store.setSection(item.id)}>{item.label}</button>)}
       </div>}
       {archive && <div className="twb-section-title"><span className="twb-section-label">{definition.label}</span><Hint text={definition.description} /></div>}
       {contextVisible && <div className="twb-section-meta">
