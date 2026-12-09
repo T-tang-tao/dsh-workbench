@@ -104,6 +104,37 @@ describe('composition-aware generated plan defaults', () => {
 })
 
 describe('business scope is independent of workflow stage and shared roles', () => {
+  it.each([
+    ['requirements', 'requirement'],
+    ['ui-design', 'ui-design'],
+    ['development', 'feature'],
+    ['testing', 'test-design'],
+    ['review', 'change'],
+    ['release', 'release-plan'],
+  ])('resolves the %s entry to its professional default %s', (entry, kind) => {
+    const result = resolveCompositionRoute({ entry })
+    expect(result.kind).toBe(kind)
+    expect(result.primaryScenarioIds).toEqual([entry])
+    expect(result.diagnostics).toEqual([])
+  })
+
+  it('separates release planning, product defect repair, and testing provenance', () => {
+    expect(resolveCompositionRoute({ kind: 'release-plan' }).route.stages).toEqual(['analysis'])
+    expect(resolveCompositionRoute({ kind: 'release-plan' }).primaryScenarioIds).toEqual(['release'])
+    expect(resolveCompositionRoute({ kind: 'feature' }).primaryScenarioIds).toEqual(['development'])
+    const repair = resolveCompositionRoute({ kind: 'defect', sourceType: 'defect' })
+    expect(repair.primaryScenarioIds).toEqual(['development'])
+    expect(repair.sourceScenarioIds).toEqual(['testing'])
+    expect(resolveCompositionRoute({ entry: 'testing', kind: 'feature' }).diagnostics.map(item => item.code)).toContain('entry-kind-mismatch')
+    expect(resolveCompositionRoute({ entry: 'release', kind: 'feature' }).diagnostics.map(item => item.code)).toContain('entry-kind-mismatch')
+  })
+
+  it('uses a professional entry card route unless the caller supplied explicit stages', () => {
+    const entry = 'requirements:requirement-design'
+    expect(resolveCompositionRoute({ entry }).route.stages).toEqual(['analysis', 'requirements'])
+    expect(resolveCompositionRoute({ entry, stages: ['analysis', 'requirements', 'delivery'] }).route.stages).toEqual(['analysis', 'requirements', 'delivery'])
+  })
+
   it('keeps test automation in testing even when its input is a product requirement', () => {
     const result = resolveCompositionPreview({ target, composition: view(['testing']), kind: 'automation', entry: 'testing:automation-dev', sourceType: 'requirement', plan, agents: scopedAgents })
     expect(result.primaryScenarioIds).toEqual(['testing'])
@@ -111,6 +142,7 @@ describe('business scope is independent of workflow stage and shared roles', () 
     expect(result.requiredScenarioIds).toEqual(['testing'])
     expect(result.expansionScenarioIds).toEqual([])
     expect(result.steps.every(item => item.scenarioIds.includes('testing'))).toBe(true)
+    expect(result.roles.find(item => item.agentId === TEST_DEVELOPMENT_AGENT.agentId)?.reasons).toEqual(['primary'])
     expect(result.capabilities.some(item => item.id === 'skill.test-workflow')).toBe(true)
     expect(result.capabilities.some(item => item.id === 'dsh_dev_create_proposal')).toBe(false)
   })

@@ -3,7 +3,7 @@ import type { ScenarioCompositionView } from '../../scenarios/composition.js'
 import type { ScenarioRegistry } from '../../scenarios/registry.js'
 import type { CapabilityView, PlanStep, StageName, WorkflowRisk } from '../shared/api.ts'
 import type { AgentRecord } from './schema.ts'
-import { REVIEWER_AGENT, REVIEWER_PRESET, stepReviewTarget } from './agents.ts'
+import { REVIEWER_AGENT, REVIEWER_PRESET, TEST_DEVELOPMENT_AGENT, stepReviewTarget } from './agents.ts'
 import { assertPlanDependencies } from './plan.ts'
 import { assertUpgradedWorkflow, FULL_STAGES, resolveWorkflowRoute } from './workflow-route.ts'
 
@@ -63,6 +63,7 @@ export function resolveCompositionRoute(input: CompositionRouteInput, registry: 
   const diagnostics: CompositionDiagnostic[] = []
   const primary = new Set<string>()
   let entryKind: string | undefined
+  let entryKinds: readonly string[] | undefined
   let suggestedStages: readonly string[] = []
   let expected: readonly string[] = []
   if (input.entry) {
@@ -73,7 +74,8 @@ export function resolveCompositionRoute(input: CompositionRouteInput, registry: 
       diagnostics.push(diagnostic('invalid-entry', 'block', '场景入口不存在或不属于指定场景。'))
     } else {
       primary.add(scenario.id)
-      entryKind = card?.kind
+      entryKind = card?.kind ?? scenario.launch?.defaultWorkflowKind
+      entryKinds = card ? [card.kind] : scenario.capabilities?.workflowKinds
       suggestedStages = card?.stages ?? []
       expected = card?.expected ?? scenario.launch?.expected ?? []
     }
@@ -82,7 +84,7 @@ export function resolveCompositionRoute(input: CompositionRouteInput, registry: 
   // Source ownership is provenance, not a request to perform work in another scenario.
   const sourceScenarioIds = source ? [source.id] : []
   const kind = input.kind?.trim() || entryKind || 'requirement'
-  if (entryKind && input.kind && kind !== entryKind) {
+  if (entryKinds && !entryKinds.includes(kind)) {
     diagnostics.push(diagnostic('entry-kind-mismatch', 'block', '任务类型与场景入口不一致，请重新选择入口。'))
   }
   if (!primary.size) {
@@ -91,10 +93,12 @@ export function resolveCompositionRoute(input: CompositionRouteInput, registry: 
     }
   }
   if (primary.size > 1) diagnostics.push(diagnostic('ambiguous-scenario', 'confirm', '任务类型对应多个业务场景；需确认具体工作对象与步骤归属。'))
-  if (input.stages?.some(stage => !FULL_STAGES.includes(stage)) || new Set(input.stages).size !== (input.stages?.length ?? 0)) {
+  const stages = input.stages ?? suggestedStages
+  const isStage = (stage: string): stage is StageName => FULL_STAGES.some(value => value === stage)
+  if (!stages.every(isStage) || new Set(stages).size !== stages.length) {
     diagnostics.push(diagnostic('invalid-stages', 'block', '阶段名称无效或重复。'))
   }
-  const route = resolveWorkflowRoute(kind, input.stages, input.risk)
+  const route = resolveWorkflowRoute(kind, stages.every(isStage) ? stages : undefined, input.risk)
   if (route.needsPlanConfirmation) diagnostics.push(diagnostic('risk-upgrade', 'confirm', route.reason))
   // The dedicated technical-audit service has separate human scope confirmation. This path cannot authorize it.
   if (kind === 'technical-audit') diagnostics.push(diagnostic('technical-audit-only', 'block', '技术审计必须使用现有用户直接确认范围的专用入口。'))
@@ -116,7 +120,7 @@ export function adaptDefaultCompositionPlan(kind: string, plan: readonly PlanSte
         : ['automation', 'test-design', 'test-run'].includes(kind) && step.stage === 'analysis' && step.agentId === 'agent-product'
           ? { agentId: 'agent-tester' }
           : kind === 'automation' && step.stage === 'development' && step.agentId === 'agent-developer'
-            ? { agentId: 'agent-test-developer' }
+            ? { agentId: TEST_DEVELOPMENT_AGENT.agentId }
             : {}),
   }))
 }
@@ -211,12 +215,14 @@ export function resolveCompositionPreview(input: CompositionPreviewInput, regist
     if (!explicitScene && resolved.primaryScenarioIds.length > 1) {
       diagnostics.push(diagnostic('step-scenario-unconfirmed', 'confirm', '多个业务场景的计划需明确每个步骤的工作对象。', step.id))
     }
-    if (resolved.kind === 'automation' && owners.includes('testing') && step.stage === 'development' && step.role !== 'review' && step.agentId !== 'agent-test-developer') {
+    const testDevelopment = resolved.kind === 'automation' && owners.includes('testing') && step.stage === 'development' && step.role !== 'review'
+    const usesTestDeveloper = testDevelopment && step.agentId === TEST_DEVELOPMENT_AGENT.agentId
+    if (testDevelopment && !usesTestDeveloper) {
       diagnostics.push(diagnostic('test-development-role-mismatch', 'block', '测试自动化开发须使用测试开发角色；产品开发必须作为明确独立的业务步骤。', step.id))
     }
     const reason: RoleReason = step.role === 'review' ? 'mandatory-review'
       : step.stage === 'design' && step.agentId === 'agent-uiux' ? 'conditional-ui'
-      : owners.some(id => primary.has(id) && registry.get(id)?.agents?.includes(step.agentId)) ? 'primary' : 'shared'
+      : (usesTestDeveloper && primary.has('testing')) || owners.some(id => primary.has(id) && registry.get(id)?.agents?.includes(step.agentId)) ? 'primary' : 'shared'
     const agent = strictStepAgent(input.agents, step)
     if (!agent) diagnostics.push(diagnostic('agent-unavailable', 'block', '所需 Agent 不存在、未启用、不可派发或审核身份不匹配：' + step.agentId, step.id))
     else {

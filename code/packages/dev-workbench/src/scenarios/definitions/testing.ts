@@ -1,6 +1,6 @@
 import { defineScenario } from '../registry.js'
 
-export const testingScenario = defineScenario({ id: 'testing', version: 1, label: '测试', description: '用例、自动化、环境、执行、报告与缺陷', entry: 'cases', agents: ['agent-tester', 'agent-test-developer'],
+export const testingScenario = defineScenario({ id: 'testing', version: 1, label: '测试', description: '用例、自动化、环境、执行、报告与缺陷', entry: 'cases', agents: ['agent-tester'],
   navigation: [
     { id: 'cases', label: '测试用例', description: '管理功能和自动化用例。', group: 'testing', order: 120, icon: 'FileCheck2', needsEnvironment: true },
     { id: 'automation', label: '接口与场景', description: '管理接口测试和业务场景。', group: 'testing', order: 130, icon: 'ListChecks', needsEnvironment: true },
@@ -43,7 +43,7 @@ export const testingScenario = defineScenario({ id: 'testing', version: 1, label
     } },
   ],
   sourceAssets: ["defect","test_report"],
-  launch: {"title":"设计或执行测试","placeholder":"描述目标需求、用例、测试环境或回归范围","expected":["测试范围与用例","环境检查及真实执行证据","结果分析与缺陷关联"],"boundary":"复用正式 Python 测试运行；必须通过环境与执行授权，不伪造测试结果。"},
+  launch: {"defaultWorkflowKind":"test-design","title":"设计或执行测试","placeholder":"描述目标需求、用例、测试环境或回归范围","expected":["测试范围与用例","环境检查及真实执行证据","结果分析与缺陷关联"],"boundary":"复用正式 Python 测试运行；必须通过环境与执行授权，不伪造测试结果。"},
   capabilities: {
     presets: ["dev-workbench","requirement-engineer"],
     skills: ["skill.test-design","skill.test-workflow","skill.assertion-check","skill.env-check","skill.report-template"],

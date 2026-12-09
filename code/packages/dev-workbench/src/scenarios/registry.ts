@@ -22,6 +22,7 @@ export interface ScenarioCapabilities {
 }
 
 export interface ScenarioLaunch {
+  readonly defaultWorkflowKind?: string
   readonly title: string
   readonly placeholder: string
   readonly expected: readonly string[]
@@ -70,6 +71,7 @@ export class ScenarioRegistry {
       if (!input.label.trim() || !input.description.trim() || !input.pages.length || !input.pages.includes(input.entry)) throw new Error(`Invalid scenario entry: ${input.id}`)
       if (input.navigation && (input.navigation.length !== input.pages.length || input.navigation.some(page => !input.pages.includes(page.id) || !page.label.trim() || !page.description.trim() || !page.group.trim() || !page.icon.trim() || !Number.isFinite(page.order)) || new Set(input.navigation.map(page => page.id)).size !== input.navigation.length)) throw new Error(`Invalid scenario navigation: ${input.id}`)
       if (input.launch && (!input.launch.title.trim() || !input.launch.placeholder.trim() || !input.launch.boundary.trim() || !input.launch.expected.length || input.launch.expected.some(item => !item.trim()))) throw new Error(`Invalid scenario launch: ${input.id}`)
+      if (input.launch?.defaultWorkflowKind !== undefined && !input.capabilities?.workflowKinds.includes(input.launch.defaultWorkflowKind)) throw new Error(`Invalid scenario launch workflow kind: ${input.id}`)
       for (const [name, values] of Object.entries({ dependencies: input.dependencies ?? [], agents: input.agents ?? [], ...(input.capabilities ?? {}) })) {
         if (values.some(value => !value.trim()) || new Set(values).size !== values.length) throw new Error(`Invalid or duplicate scenario ${name}: ${input.id}`)
       }
