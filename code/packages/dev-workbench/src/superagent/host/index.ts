@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '../shared/errors.ts'
 import type {
-  AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView, ScenarioReplanInput, ScenarioReplanPreview, ScenarioTicketPreview,
+  AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, ScenarioSourceOption, ScenarioTicketPreview,
   PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView, WorkControlView, WorkControlBindResult,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
@@ -358,8 +358,16 @@ export class Superagent extends TypertRemoteService {
       const preview = await this.service!.previewTicketComposition(input)
       if (!preview) return null
       const { kind, primaryScenarioIds, requiredScenarioIds, diagnostics, resolution, confirmation } = preview
-      return { kind, stages: preview.route.stages, primaryScenarioIds, requiredScenarioIds, diagnostics, resolution, confirmation }
+      const steps = preview.steps.map(({ step, scenarioIds, requestedAgentId }) => ({
+        stepId: step.id, title: step.title, stage: step.stage, agentId: requestedAgentId, scenarioIds,
+      }))
+      return { kind, stages: preview.route.stages, primaryScenarioIds, requiredScenarioIds, diagnostics, resolution, confirmation, steps }
     })
+  }
+
+  @Remote('scenarioSources')
+  async scenarioSources(projectId: string, kind: ScenarioSourceKind): Promise<ScenarioSourceOption[]> {
+    return this.run(async () => this.service!.scenarioSources(projectId, kind))
   }
 
   @Remote('planTicket')

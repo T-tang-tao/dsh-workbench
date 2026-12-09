@@ -110,7 +110,7 @@ export function resolveCompositionRoute(input: CompositionRouteInput, registry: 
  * Dedicated UI-design work uses the existing UI/UX preset via its stable Agent ID.
  * Conditional UI nodes from the confirmed Host plan are preserved by the preview below.
  */
-export function adaptDefaultCompositionPlan(kind: string, plan: readonly PlanStep[]): PlanStep[] {
+export function adaptDefaultCompositionPlan(kind: string, plan: readonly PlanStep[], stepScenarioIds?: Readonly<Record<string, string>>): PlanStep[] {
   return plan.map(step => ({
     ...step,
     ...(step.dependsOn ? { dependsOn: [...step.dependsOn] } : {}),
@@ -120,6 +120,7 @@ export function adaptDefaultCompositionPlan(kind: string, plan: readonly PlanSte
         : ['automation', 'test-design', 'test-run'].includes(kind) && step.stage === 'analysis' && step.agentId === 'agent-product'
           ? { agentId: 'agent-tester' }
           : kind === 'automation' && step.stage === 'development' && step.agentId === 'agent-developer'
+            && (stepScenarioIds?.[step.id] ?? 'testing') === 'testing'
             ? { agentId: TEST_DEVELOPMENT_AGENT.agentId }
             : {}),
   }))
@@ -219,6 +220,9 @@ export function resolveCompositionPreview(input: CompositionPreviewInput, regist
     const usesTestDeveloper = testDevelopment && step.agentId === TEST_DEVELOPMENT_AGENT.agentId
     if (testDevelopment && !usesTestDeveloper) {
       diagnostics.push(diagnostic('test-development-role-mismatch', 'block', '测试自动化开发须使用测试开发角色；产品开发必须作为明确独立的业务步骤。', step.id))
+    }
+    if (step.agentId === TEST_DEVELOPMENT_AGENT.agentId && !usesTestDeveloper) {
+      diagnostics.push(diagnostic('test-development-scope-mismatch', 'block', '测试开发角色仅可用于测试自动化步骤。', step.id))
     }
     const reason: RoleReason = step.role === 'review' ? 'mandatory-review'
       : step.stage === 'design' && step.agentId === 'agent-uiux' ? 'conditional-ui'

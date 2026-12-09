@@ -178,16 +178,22 @@ describe('review policy wiring', () => {
     })
     const service = makeService(repo, undefined, undefined, {
       composition: async projectId => config.read('workspace', projectId),
+      sourceVersion: async (workspace, source) => workspace === 'workspace' && source.projectId === 'demo' && source.assetId === 'REQ-01'
+        ? { fingerprint: 'authority', revision: '2' } : undefined,
       context: async () => undefined,
       bind: async () => undefined,
     })
-    const input = { title: '版本计划', goal: '确定范围', projectId: 'demo', scenarioEntry: 'release', autonomy: 'confirm' as const, acceptance: [{ text: '列出验收与回滚' }] }
+    const input = { title: '版本计划', goal: '确定范围', projectId: 'demo', scenarioEntry: 'release', autonomy: 'confirm' as const,
+      acceptance: [{ text: '列出验收与回滚' }], scenarioSource: { assetType: 'requirement' as const, assetId: 'REQ-01', revision: '2' } }
     const preview = await service.previewTicketComposition(input)
     expect(preview?.route.stages).toEqual(['analysis'])
     expect(repo.tickets()).toHaveLength(0)
-    const ticket = await service.createTicket(input, 'ui')
+    await expect(service.createTicket(input, 'ui')).rejects.toThrow(/确认/)
+    const ticket = await service.createTicket({ ...input, scenarioConfirmation: preview!.confirmation }, 'ui')
     expect(ticket.kind).toBe('release-plan')
     expect(ticket.scenarioComposition).toMatchObject({ entry: 'release', projectRevision: 0, primaryScenarioIds: ['release'] })
+    expect(ticket.scenarioComposition).toMatchObject({ sourceFingerprint: 'authority', source: { projectId: 'demo', assetId: 'REQ-01' } })
+    await expect(service.previewTicketComposition({ ...input, scenarioSource: { ...input.scenarioSource, revision: '1' } })).rejects.toThrow(/来源版本已变化/)
     expect(ticket.plan.map(step => step.agentId)).toEqual(preview?.steps.map(item => item.agentId))
     await config.write({ workspaceRoot: 'workspace', projectId: 'demo', expectedWorkspaceRevision: 0, expectedProjectRevision: 0, requestedIds: ['release'] })
     await expect(service.startTicket(ticket.ticketId)).rejects.toThrow(/场景组合.*变化/)

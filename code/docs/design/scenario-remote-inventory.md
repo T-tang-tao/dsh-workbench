@@ -229,6 +229,7 @@ issues: 170
 | Work 与主控 | `bindWorkControl` | `ensureWorkControl` | shared run |
 | Ticket 与执行 | `createTicket` | `createTicket` | shared run |
 | Ticket 与执行 | `previewTicketComposition` | `previewTicketComposition` | shared run |
+| Ticket 与执行 | `scenarioSources` | `scenarioSources` | shared run |
 | Ticket 与执行 | `planTicket` | `planTicket` | shared run |
 | Ticket 与执行 | `previewScenarioReplan` | `previewScenarioReplan` | shared run |
 | Ticket 与执行 | `confirmScenarioReplan` | `confirmScenarioReplan` | shared run |

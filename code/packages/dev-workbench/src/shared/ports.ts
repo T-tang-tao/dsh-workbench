@@ -239,6 +239,7 @@ export interface TestAssetResult {
 }
 
 export interface WorkControlPort {
+  scenarioSources?(projectId: string, kind: import('../superagent/shared/api.ts').ScenarioSourceKind): Promise<import('../superagent/shared/api.ts').ScenarioSourceOption[]>
   sourceVersion?(workspaceIdentity: string, source: NonNullable<WorkControlContext['scenarioSource']>): Promise<{ revision?: string; fingerprint: string } | undefined>
   testAsset?(projectId: string, expectedWorkspaceIdentity: string, request: TestAssetRequest): Promise<TestAssetResult>
   /** Read the current project composition using the owning Host's workspace identity. */

@@ -188,6 +188,28 @@ export class TestWorkbench extends TypertRemoteService {
     internalRegistry.provide<ContextCenterPort>('context-center', { context: request => this.projectContext(request, signal()) })
     internalRegistry.provide<WorkControlPort>('work-control', {
       context: workId => this.workControlContext(workId),
+      scenarioSources: async (projectId, kind) => {
+        const config = this.snapshot()
+        const signal = new AbortController().signal
+        if (kind === 'test_report') {
+          const page = await this.query<HistoryPage>('history-page',['--project',projectId,'--offset','0','--limit','50'],signal,config)
+          this.validateWorkspace(config.workspaceRoot)
+          return page.items.filter(run => run.projectId === projectId).map(run => ({
+            assetId: run.runId, title: [run.runId, run.env, run.suite].filter(Boolean).join(' · '),
+          }))
+        }
+        const field = kind === 'requirement' ? 'requirements'
+          : kind === 'proposal' ? 'proposals'
+          : kind === 'defect' ? 'defects' : undefined
+        if (!field) throw new Error('场景来源类型无效')
+        const assets = await this.query<AssetView>('assets',['--project',projectId],signal,config)
+        this.validateWorkspace(config.workspaceRoot)
+        if (assets.projectId !== projectId) throw new Error('来源项目不匹配')
+        return assets[field].map(row => ({
+          assetId: row.id, title: row.title || row.id,
+          ...(row.revision === undefined ? {} : { revision: String(row.revision) }),
+        }))
+      },
       sourceVersion: async (expectedWorkspace, source) => {
         const config = this.snapshot()
         if (workspaceIdentity(config.workspaceRoot) !== expectedWorkspace) throw new Error('来源所属工作区已变化')

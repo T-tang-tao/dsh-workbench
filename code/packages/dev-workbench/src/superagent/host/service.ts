@@ -7,7 +7,7 @@ import type {
   AcceptanceItem, AgentView, ApprovalView, CapabilityView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView, MigrationCheckView,
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
   ProjectOption, ProjectPolicy, ProjectWorkflow, ReportArtifactInput, ReportInput, ReportView, ReviewCoverageItem, ReviewInput, ReviewView, SessionView,
-  PromptStateView, ReviewTargetKind, ScenarioReplanInput, ScenarioReplanPreview, SavePromptsInput, StageName, StageState, SuperagentTeamView, SuperagentWorkspaceView,
+  PromptStateView, ReviewTargetKind, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, SavePromptsInput, StageName, StageState, SuperagentTeamView, SuperagentWorkspaceView,
   TaskContextView, TaskOrigin, TaskWorkflow, TicketDetailView, TicketLink, TicketStatus, TicketView, WaitingOn, WorkbenchContextItem, WorkspaceCapabilities, WorkControlView,
 } from '../shared/api.ts'
 import { effectiveTimeoutMinutes, type SuperagentConfig } from './config.ts'
@@ -633,6 +633,12 @@ export class SuperagentService {
     return items
   }
 
+  async scenarioSources(projectId: string, kind: ScenarioSourceKind) {
+    if (callerSessionId()) throw new Error('场景来源选择仅供用户使用')
+    const project = await this.requireProject(projectId)
+    return await this.deps.workControl?.scenarioSources?.(project.id, kind) ?? []
+  }
+
   async assetDetail(projectId: string, kind: OriginKind, id: string): Promise<AssetDetailView> {
     const project = await this.requireProject(projectId)
     const resolved = await this.resolveAsset(project.id, kind, id)
@@ -1009,7 +1015,15 @@ export class SuperagentService {
     if (entry && workContext && !workContext.projectIds.includes(project.id)) {
       throw new Error('场景工作任务必须明确关联本次执行项目')
     }
-    const source = workContext?.scenarioSource
+    if (input.scenarioSource && (!entry || callSession)) throw new Error('直接场景来源必须由用户选择')
+    const selected = input.scenarioSource
+    if (selected && (!['requirement', 'proposal', 'defect', 'test_report'].includes(selected.assetType)
+      || typeof selected.assetId !== 'string' || !selected.assetId.trim() || selected.assetId.length > 256)) {
+      throw new Error('场景来源类型或编号无效')
+    }
+    const source = workContext?.scenarioSource ?? (selected ? {
+      projectId: project.id, assetType: selected.assetType, assetId: selected.assetId.trim(), revision: selected.revision,
+    } : undefined)
     const routeInput = { entry, kind: input.kind, stages: input.stages, risk: input.workflowRisk, sourceType: source?.assetType }
     const sceneRoute = entry ? resolveCompositionRoute(routeInput) : undefined
     const kind = sceneRoute?.kind ?? (input.kind?.trim() || 'requirement')
@@ -1062,7 +1076,8 @@ export class SuperagentService {
       : input.plan?.length
       ? input.plan
       : defaultPlan(stages.filter(item => item.status !== 'PASSED').map(item => item.name), projectPolicy)
-    const normalized = normalizePlan(entry && !input.plan?.length && !technicalAudit ? adaptDefaultCompositionPlan(kind, rawPlan) : rawPlan, goal, input.agentId)
+    const normalized = normalizePlan(entry && !input.plan?.length && !technicalAudit
+      ? adaptDefaultCompositionPlan(kind, rawPlan, input.scenarioStepIds) : rawPlan, goal, input.agentId)
     const plan = applyReviewPolicy(route.riskUpgrade ? normalized.map(step => ({ ...step, status: 'PENDING' as const })) : normalized, projectPolicy).plan
     if (route.riskUpgrade) assertUpgradedWorkflow(plan, stages)
     assertPlanDependencies(plan, stages.map(item => item.name))
@@ -1073,9 +1088,11 @@ export class SuperagentService {
       plan, completedStages: stages.filter(item => item.status === 'PASSED').map(item => item.name),
       agents: this.store.agents(), stepScenarioIds: input.scenarioStepIds,
     }) : undefined
-    const confirmation = preview?.resolution === 'needs-confirmation'
+    const confirmation = preview && preview.resolution !== 'blocked'
       ? createHash('sha256').update(JSON.stringify({
-        projectId: project.id, title, goal, source, sourceFingerprint, acceptance, dependsOn, origin, imported, preview,
+        projectId: project.id, title, goal, source, sourceFingerprint, acceptance, dependsOn, origin,
+        imported: imported.map(({ snapshotAt: _snapshotAt, ...item }) => item), preview,
+        autonomy: input.autonomy ?? projectPolicy.autonomy, priority: input.priority ?? 'P1',
       })).digest('hex') : undefined
     return { title, goal, project, dependsOn, workContext, source, sourceFingerprint, entry, kind, technicalAudit, workflowRisk, route, stages, stage, origin, imported, acceptance, projectPolicy, plan, preview: preview && { ...preview, confirmation } }
   }
@@ -1163,7 +1180,8 @@ export class SuperagentService {
       title, goal, project, dependsOn, workContext, source, sourceFingerprint, entry, kind, technicalAudit, workflowRisk,
       route, stages, stage, origin, imported, acceptance, projectPolicy, plan, preview,
     } = await this.prepareTicket(input)
-    if (preview?.resolution === 'blocked' || (preview?.resolution === 'needs-confirmation'
+    const needsConfirmation = preview?.resolution === 'needs-confirmation' || Boolean(entry && !workContext)
+    if (preview?.resolution === 'blocked' || (preview && needsConfirmation
       && (callerSessionId() || createdBy !== 'ui' || input.scenarioConfirmation !== preview.confirmation))) {
       const reason = preview.diagnostics.filter(item => item.severity !== 'info').map(item => item.message).join('；')
       throw new Error(preview.resolution === 'blocked' ? reason : '请重新预览并确认场景任务：' + reason)

@@ -255,7 +255,11 @@ export interface ScenarioTicketPreview {
   diagnostics: { code: string; severity: 'block' | 'confirm' | 'info'; message: string; stepId?: string }[]
   resolution: 'blocked' | 'needs-confirmation' | 'resolved'
   confirmation?: string
+  steps?: { stepId: string; title: string; stage: StageName; scenarioIds: string[]; agentId: string }[]
 }
+
+export type ScenarioSourceKind = 'requirement' | 'proposal' | 'defect' | 'test_report'
+export interface ScenarioSourceOption { assetId: string; title: string; revision?: string }
 
 export interface ScenarioReplanInput {
   ticketId: string
@@ -839,6 +843,7 @@ export interface TechnicalAuditScope {
 export interface CreateTicketInput {
   /** Explicit professional entry for a direct human request. Work callers use the saved Work origin. */
   scenarioEntry?: string
+  scenarioSource?: { assetType: ScenarioSourceKind; assetId: string; revision?: string }
   scenarioStepIds?: Record<string, string>
   /** Digest returned by the read-only preview and explicitly confirmed by the human caller. */
   scenarioConfirmation?: string
