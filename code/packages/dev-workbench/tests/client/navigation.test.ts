@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SectionGroupId } from '../../src/client/navigation.js'
-import { domainDefinition, domainOf, domains, firstGroupSection, firstSection, isWorkspaceWide, legacyPanels, legacyTarget, needsEnvironment, needsProject, pageDefinition, panelKey, registeredLegacyPanels, resolveSectionId, sectionDefinition, sidebarDomains, workspaceGroups } from '../../src/client/navigation.js'
+import { navigationTabTarget, domainDefinition, domainOf, domains, firstGroupSection, firstSection, isWorkspaceWide, legacyPanels, legacyTarget, needsEnvironment, needsProject, pageDefinition, panelKey, registeredLegacyPanels, resolveSectionId, sectionDefinition, sidebarDomains, workspaceGroups } from '../../src/client/navigation.js'
 
 describe('work-first navigation contract', () => {
   it('orders three business entries and keeps the SuperAgent host entry separate', () => {
@@ -158,5 +158,23 @@ describe('work-first navigation contract', () => {
     expect(sectionDefinition('projects')).toMatchObject({ label: '项目总览', group: 'overview' })
     expect(sectionDefinition('records').label).toBe('执行记录')
     expect(sectionDefinition('policy').label).toBe('Agent 团队')
+  })
+})
+
+describe('workbench keyboard navigation', () => {
+  const tabs = [{ id: 'a' }, { id: 'b' }, { id: 'c' }] as const
+  it('wraps horizontally and supports Home / End', () => {
+    expect(navigationTabTarget(tabs, 'a', 'ArrowLeft')?.id).toBe('c')
+    expect(navigationTabTarget(tabs, 'c', 'ArrowRight')?.id).toBe('a')
+    expect(navigationTabTarget(tabs, 'b', 'Home')?.id).toBe('a')
+    expect(navigationTabTarget(tabs, 'b', 'End')?.id).toBe('c')
+  })
+  it('does not intercept unrelated keys or empty navigation', () => {
+    expect(navigationTabTarget(tabs, 'a', 'Tab')).toBeUndefined()
+    expect(navigationTabTarget([], 'a', 'ArrowRight')).toBeUndefined()
+  })
+  it('recovers from a hidden or stale focused page without skipping the first tab', () => {
+    expect(navigationTabTarget(tabs, 'missing', 'ArrowRight')?.id).toBe('a')
+    expect(navigationTabTarget(tabs, 'missing', 'ArrowLeft')?.id).toBe('c')
   })
 })
