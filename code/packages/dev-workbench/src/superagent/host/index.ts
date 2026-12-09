@@ -360,10 +360,10 @@ export class Superagent extends TypertRemoteService {
       const preview = await this.service!.previewTicketComposition(input)
       if (!preview) return null
       const { kind, primaryScenarioIds, requiredScenarioIds, diagnostics, resolution, confirmation } = preview
-      const steps = preview.steps.map(({ step, scenarioIds, requestedAgentId }) => ({
-        stepId: step.id, title: step.title, stage: step.stage, agentId: requestedAgentId, scenarioIds,
+      const steps = preview.steps.map(({ step, scenarioIds, requestedAgentId, preset, reason }) => ({
+        stepId: step.id, title: step.title, stage: step.stage, agentId: requestedAgentId, scenarioIds, preset, reason, dependsOn: step.dependsOn,
       }))
-      return { kind, stages: preview.route.stages, primaryScenarioIds, requiredScenarioIds, diagnostics, resolution, confirmation, steps }
+      return { kind, stages: preview.route.stages, primaryScenarioIds, requiredScenarioIds, diagnostics, resolution, confirmation, steps, config: preview.config, expected: preview.expected }
     })
   }
 

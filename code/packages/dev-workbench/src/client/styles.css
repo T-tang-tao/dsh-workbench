@@ -2735,3 +2735,16 @@
 .twb-scenario-capabilities h3 { margin: 4px 0; font-size: 13px; }
 .twb-scenario-capability-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
 .twb-scenario-capabilities dd { margin: 4px 0 8px; overflow-wrap: anywhere; }
+
+.twb-ac-scenario-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(230px, 32%);
+  gap: 16px;
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+.twb-ac-scenario-layout > aside { border: 1px solid var(--twb-border); border-radius: 10px; padding: 14px; }
+.twb-ac-page .twb-home-intent[aria-pressed="true"] { border-color: var(--twb-accent); }
+@container (max-width: 720px) {
+  .twb-ac-scenario-layout { grid-template-columns: minmax(0, 1fr); }
+}

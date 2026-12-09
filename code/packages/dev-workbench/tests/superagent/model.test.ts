@@ -39,6 +39,18 @@ function task(overrides: Partial<TaskWorkflow> = {}): TaskWorkflow {
 }
 
 describe('buildStageRail', () => {
+  it('shows only recorded stages and their saved status for the actual project workflow', () => {
+    const ticket = { ...task().ticket, stages: [
+      { name: 'analysis', status: 'PASSED' },
+      { name: 'development', status: 'RUNNING' },
+      { name: 'testing', status: 'PENDING' },
+    ] } satisfies TaskWorkflow['ticket']
+    const routed = task({ ticket, currentStage: 'development' })
+    expect(buildStageRail(routed, true).map(item => [item.stage, item.state])).toEqual([
+      ['analysis', 'ok'], ['development', 'active'], ['testing', 'muted'],
+    ])
+    expect(buildStageRail(task(), true)).toEqual([])
+  })
   it('固定六段并带上中文标签', () => {
     const rail = buildStageRail(task())
     expect(rail.map(segment => segment.stage)).toEqual([

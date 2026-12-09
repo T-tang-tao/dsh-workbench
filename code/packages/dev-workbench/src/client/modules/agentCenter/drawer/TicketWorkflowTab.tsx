@@ -1,3 +1,4 @@
+import { scenarioRegistry } from '../../../../scenarios/builtins.js'
 import React, { useEffect, useRef, useState } from 'react'
 import { MessageSquare } from 'lucide-react'
 import type { TaskWorkflow, TicketDetailView } from '../../../../superagent/shared/api.js'
@@ -21,6 +22,8 @@ export function TicketWorkflowTab({ detail, task, pod, nodeFocusId, onOpenSessio
   const [focus, setFocus] = useState<string | undefined>(nodeFocusId)
   const rows = useRef(new Map<string, HTMLElement>())
   const attempts = stageAttempts(task)
+  const assignments = new Map(detail.assignments.map(item => [item.assignmentId, item]))
+  const sessions = new Map(detail.sessions.map(item => [item.sessionId, item]))
 
   useEffect(() => {
     setFocus(nodeFocusId)
@@ -34,13 +37,14 @@ export function TicketWorkflowTab({ detail, task, pod, nodeFocusId, onOpenSessio
   }
 
   return <div className="twb-ac-tab-workflow">
-    <Block title="阶段轨道">
-      <div className="twb-ac-rail" aria-label="六阶段轨道">
+    <Block title="任务实际阶段">
+      <div className="twb-ac-rail" aria-label="任务实际阶段">
         {pod.stages.map(stage => <span key={stage.stage} className={`twb-ac-rail-seg is-${stage.state}${stage.current ? ' is-current' : ''}`}>
           <strong>{stage.label}</strong>
           <small>{stage.stateLabel}</small>
         </span>)}
       </div>
+      {!pod.stages.length && <p className="twb-ac-muted">任务未记录阶段。</p>}
       <p className="twb-ac-muted">轨道只回答「走到哪、卡在哪」；谁在做由下方节点图与 Assignment 记录回答。</p>
     </Block>
 
@@ -76,17 +80,30 @@ export function TicketWorkflowTab({ detail, task, pod, nodeFocusId, onOpenSessio
             </header>
             {row.attempts.length === 0
               ? <p className="twb-ac-muted">该阶段还没有执行记录（没有 Assignment / Session）。</p>
-              : <ul className="twb-ac-attempt-list">{row.attempts.map(attempt => <li key={`${attempt.assignmentId}:${attempt.attempt}`}>
+              : <ul className="twb-ac-attempt-list">{row.attempts.map(attempt => {
+                const assignment = assignments.get(attempt.assignmentId)
+                const session = attempt.sessionId ? sessions.get(attempt.sessionId) : undefined
+                const provenance = assignment?.scenarioExecution
+                const confirmed = provenance && assignment && session && session.assignmentId === assignment.assignmentId
+                  && session.scenarioExecution?.planFingerprint === provenance.planFingerprint
+                  && session.scenarioExecution.stepId === provenance.stepId
+                  && session.scenarioExecution.agentId === provenance.agentId
+                  && session.scenarioExecution.preset === provenance.preset
+                  && session.scenarioExecution.scenarioIds.join() === provenance.scenarioIds.join()
+                return <li key={`${attempt.assignmentId}:${attempt.attempt}`}>
                 <span className="twb-ac-attempt-no">第 {attempt.attempt} 次</span>
                 <StatusTag status={attempt.status} text={label(ASSIGNMENT_STATUS_LABEL, attempt.status, attempt.status)} />
                 <span>{PLAN_ROLE_LABEL[attempt.role ?? ''] ?? attempt.roleLabel}</span>
                 <span>{attempt.agentName || attempt.agentId}</span>
+                {provenance && <span className="twb-ac-muted">
+                  {confirmed ? '执行场景' : '分派场景（会话未核对）'} · {provenance.scenarioIds.map(id => scenarioRegistry.get(id)?.label ?? id).join('、')} · {provenance.preset}
+                </span>}
                 <span className="twb-ac-muted">
                   {attempt.startedAt ? `开始 ${time(attempt.startedAt)}` : '未记录开始'}{attempt.endedAt ? ` · 结束 ${time(attempt.endedAt)}` : ''}
                 </span>
                 <code title={attempt.assignmentId}>{attempt.assignmentId}</code>
                 {attempt.sessionId && <button type="button" className="twb-ac-link" onClick={() => onOpenSession(attempt.sessionId as string)}><MessageSquare size={12} />打开会话</button>}
-              </li>)}</ul>}
+              </li> })}</ul>}
             <Badge tone="gray">节点状态：{(() => { const node = pod.graph.nodes.find(item => item.nodeId === row.nodeId); if (!node) return '未记录'; return node.conflicts.length > 0 ? '状态待同步' : node.statusLabel })()}</Badge>
           </article>)}
         </div>}

@@ -1,6 +1,6 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
-  BoardView, CapabilityView, Decision, ProjectOption, ProjectPolicy, ProjectWorkflow, PromptStateView,
+  BoardView, CapabilityView, CreateTicketInput, Decision, ScenarioTicketPreview, ProjectOption, ProjectPolicy, ProjectWorkflow, PromptStateView,
   RetryMode, ReviewTargetKind, RunCenterView, SavePromptsInput, SuperagentTeamView, TaskWorkflow, TicketDetailView,
 } from '../shared/api.ts'
 import type { SuperagentApi, SuperagentStore } from './store.ts'
@@ -33,6 +33,7 @@ export type AgentCenterTicketAction = 'start' | 'continue' | 'pause' | 'resume' 
 
 export interface AgentCenterService {
   /** 工作区级能力目录（Agent + 工作台工具 + Python 测试引擎）。 */
+  previewComposition?(input: CreateTicketInput): Promise<ScenarioTicketPreview | null>
   catalog(): Promise<CapabilityView[]>
   /** 团队运行摘要所需的一次性快照：agents / capabilities / maxConcurrentWorkers。 */
   team(): Promise<AgentCenterTeam>
@@ -112,6 +113,9 @@ export function createAgentCenterService(
   services: SuperagentServices,
 ): AgentCenterService {
   return {
+    previewComposition: api.previewTicketComposition
+      ? input => withTimeout(unwrap(api.previewTicketComposition!(input)), BOARD_TIMEOUT_MS)
+      : undefined,
     async catalog(): Promise<CapabilityView[]> {
       return unwrap(api.getCapabilityCatalog())
     },

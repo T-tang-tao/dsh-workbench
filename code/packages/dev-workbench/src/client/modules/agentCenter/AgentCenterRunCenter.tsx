@@ -25,10 +25,11 @@ function matchesFilter(run: RunCenterRunView, filter: RunFilter): boolean {
  * summary 四态筛选完全在客户端按 RunCenterRunView.actions / diagnostics 计算，不改后端口径；
  * 动作取消/恢复复用 Ticket 动作，新会话重试走 retry(new-session)；诊断只在这里展示，不塞回 Pod。
  */
-export function AgentCenterRunCenter({ projects, projectId, projectName, view, loading, error, actionError, busy, onSelectProject, onRefresh, onAction, onRetry, onOpenTicket, onDismissActionError }: {
+export function AgentCenterRunCenter({ projects, projectId, projectName, hideProjectPicker, view, loading, error, actionError, busy, onSelectProject, onRefresh, onAction, onRetry, onOpenTicket, onDismissActionError }: {
   projects: ProjectOption[]
   projectId?: string
   projectName?: string
+  hideProjectPicker?: boolean
   view?: RunCenterView
   loading: boolean
   error?: string
@@ -51,7 +52,7 @@ export function AgentCenterRunCenter({ projects, projectId, projectName, view, l
     return counts
   }, [view])
 
-  const selector = <label className="twb-ac-project-select">
+  const selector = hideProjectPicker ? null : <label className="twb-ac-project-select">
     <span>项目</span>
     <select aria-label="运行中心项目" value={projectId ?? ''} disabled={!projects.length || loading} onChange={event => onSelectProject(event.target.value)}>
       {!projectId && <option value="">请选择项目</option>}

@@ -11,6 +11,7 @@ import { Banner } from './AgentCenterCommon.js'
 import { EMPTY_OVERVIEW_FILTER, Overview, type OverviewFilter } from './Overview.js'
 import { readPrefs, writePrefs } from './agentCenterPrefs.js'
 import { ProjectFleetCanvas } from './ProjectFleetCanvas.js'
+import { ProjectScenarioTeam } from './ProjectScenarioTeam.js'
 import { AgentCenterRunCenter } from './AgentCenterRunCenter.js'
 import { TicketDetailDrawer, type DrawerTab } from './TicketDetailDrawer.js'
 
@@ -90,6 +91,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
 
   // 轮询：总览 15s 重读一次；画布 3s 重读项目快照；运行中心额外重读运行中心。页面不可见时跳过。
   useEffect(() => {
+    if (view === 'scenarios') return
     const period = view === 'overview' ? OVERVIEW_POLL_MS : PROJECT_POLL_MS
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
@@ -108,6 +110,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
     void store.loadRunCenter()
   }, [view, snapshot.projectId, snapshot.runCenter, snapshot.runCenterLoading, snapshot.runCenterError, store])
 
+  const workspaceRoot = state.workspace?.workspaceRoot ?? ''
   const projectId = snapshot.projectId
   const project = snapshot.workflow?.project ?? snapshot.board?.project
     ?? snapshot.workspace?.projects.find(item => item.id === projectId)
@@ -143,7 +146,10 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
   const openPolicy = useCallback(() => {
     if (!projectId) return
     void workbench.selectProject(projectId)
-      .then(() => navigate('policy'))
+      .then(() => {
+        if (workbench.getSnapshot().project?.project.id !== projectId) throw new Error('未能切换到所选项目，请重试。')
+        navigate('policy')
+      })
       .catch(cause => workbench.fail(errorText(cause)))
   }, [workbench, navigate, projectId])
 
@@ -197,13 +203,15 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
   }, [store])
 
   const switchView = useCallback((next: AgentCenterView) => {
-    if (next === 'overview') { setView('overview'); return }
+    if (next === 'overview') { store.closeDetail(); setView('overview'); return }
     if (!snapshot.projectId) return
     setView(next)
     if (next === 'canvas') {
       if (!snapshot.board) void store.openProject(snapshot.projectId)
-    } else {
+    } else if (next === 'run-center') {
       void store.loadRunCenter()
+    } else {
+      store.closeDetail()
     }
   }, [snapshot.projectId, snapshot.workflow, snapshot.board, store])
 
@@ -279,15 +287,22 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
         <nav className="twb-ac-crumbs" aria-label="当前位置">
           {view === 'overview'
             ? <span aria-current="page">总览</span>
-            : <><button type="button" onClick={() => switchView('overview')}>总览</button><span aria-hidden="true">/</span><span>{projectName || '项目未选择'}</span>{view === 'run-center' && <><span aria-hidden="true">/</span><span aria-current="page">运行中心</span></>}</>}
+            : <><button type="button" onClick={() => switchView('overview')}>总览</button><span aria-hidden="true">/</span><span>{projectName || '项目未选择'}</span>{view === 'scenarios' && <><span aria-hidden="true">/</span><span aria-current="page">场景与团队</span></>}{view === 'run-center' && <><span aria-hidden="true">/</span><span aria-current="page">运行中心</span></>}</>}
         </nav>
         <div className="twb-ac-viewswitch" role="group" aria-label="Agent Center 视图">
           <button type="button" aria-pressed={view === 'overview'} className={view === 'overview' ? 'is-active' : undefined} onClick={() => switchView('overview')}>总览</button>
+          <button type="button" aria-pressed={view === 'scenarios'} className={view === 'scenarios' ? 'is-active' : undefined} disabled={!projectId} onClick={() => switchView('scenarios')}>场景与团队</button>
           <button type="button" aria-pressed={view === 'canvas'} className={view === 'canvas' ? 'is-active' : undefined} disabled={!projectId} title={projectId ? undefined : '先从总览选择一个项目'} onClick={() => switchView('canvas')}>项目画布</button>
           <button type="button" aria-pressed={view === 'run-center'} className={view === 'run-center' ? 'is-active' : undefined} disabled={!projectId} title={projectId ? undefined : '先从总览选择一个项目'} onClick={() => switchView('run-center')}>运行中心</button>
         </div>
       </div>
       <div className="twb-ac-head-actions">
+        {view !== 'overview' && <label className="twb-ac-project-switch"><span>项目</span>
+          <select aria-label="Agent 中心项目" value={projectId ?? ''} onChange={event => switchCanvasProject(event.target.value)}>
+            {!(snapshot.workspace?.projects ?? []).some(item => item.id === projectId) && <option value={projectId ?? ''}>{projectName || '请选择项目'}</option>}
+            {snapshot.workspace?.projects.map(item => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
+          </select>
+        </label>}
         {view === 'overview' && <>
           <button type="button" disabled={!workbenchProjectId} title={workbenchProjectId ? undefined : '当前没有工作面项目；先进入工作空间选择项目。'} onClick={() => openOrchestrator(workbenchProjectId)}><Bot size={14} />打开主控会话</button>
           <button type="button" disabled={snapshot.overviewLoading} aria-busy={snapshot.overviewLoading || undefined} onClick={() => { void store.loadOverview() }}><RefreshCw size={14} className={snapshot.overviewLoading ? 'twb-spin' : ''} />{snapshot.overviewLoading ? '正在刷新…' : '刷新'}</button>
@@ -334,7 +349,11 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
       onOpenProjects={() => navigate('projects')}
       onOpenConfig={() => navigate('config')}
     />}
-    {view === 'canvas' && <ProjectFleetCanvas
+    {view === 'scenarios' && projectId && <ProjectScenarioTeam key={JSON.stringify([workspaceRoot, projectId])}
+      api={workbench.api} service={service} workspaceRoot={workspaceRoot} projectId={projectId}
+      available={!!workspaceRoot && !!state.workspace?.configured && (!state.runtime || state.runtime.state === 'ready')}
+      onRules={openPolicy} />}
+    {view === 'canvas' && <ProjectFleetCanvas hideProjectPicker
       projectId={projectId ?? ''}
       projectName={projectName}
       projectRoot={projectRoot}
@@ -361,7 +380,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
       onOpenDependency={openDependency}
       busy={snapshot.actionBusy}
     />}
-    {view === 'run-center' && <AgentCenterRunCenter
+    {view === 'run-center' && <AgentCenterRunCenter hideProjectPicker
       projects={snapshot.workspace?.projects ?? []}
       projectId={projectId}
       projectName={projectName}

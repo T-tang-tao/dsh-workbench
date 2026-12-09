@@ -46,6 +46,11 @@ function stageState(task: TaskWorkflow, stage: StageName, index: number, nodes: 
   return index < task.progress.passed ? 'ok' : 'muted'
 }
 
+const RECORDED_STATE: Record<TaskWorkflow['ticket']['stages'][number]['status'], RailState> = {
+  PENDING: 'muted', READY: 'muted', RUNNING: 'active', REVIEW: 'warn',
+  PASSED: 'ok', FAILED: 'bad', SKIPPED: 'muted', CANCELLED: 'bad',
+}
+
 const STATE_LABEL: Record<RailState, string> = {
   ok: '已完成', active: '执行中', warn: '待验收', bad: '阻塞', muted: '未开始',
 }
@@ -54,10 +59,13 @@ const STATE_LABEL: Record<RailState, string> = {
  * 阶段轨道：6 段固定顺序，每段带状态色、尝试次数与产物数。
  * 只回答「走到哪、卡在哪」，不重复协作图的「谁在做」。
  */
-export function buildStageRail(task: TaskWorkflow): StageSegment[] {
-  return STAGE_ORDER.map((stage, index) => {
+export function buildStageRail(task: TaskWorkflow, plannedOnly = false): StageSegment[] {
+  const savedStages = task.ticket.stages ?? []
+  const stages = plannedOnly ? savedStages.map(item => item.name) : STAGE_ORDER
+  return stages.map((stage, index) => {
     const nodes = stageNodes(task, stage)
-    const state = stageState(task, stage, index, nodes)
+    const recorded = plannedOnly ? savedStages[index]?.status : undefined
+    const state = recorded ? RECORDED_STATE[recorded] : stageState(task, stage, index, nodes)
     const cancelled = task.ticket.status === 'CANCELLED' && stage === task.currentStage
       || nodes.some(node => node.status === 'CANCELLED')
     const attempt = nodes.reduce((max, node) => Math.max(max, node.attempt ?? 0), 0)
@@ -73,7 +81,7 @@ export function buildStageRail(task: TaskWorkflow): StageSegment[] {
       label: STAGE_LABEL[stage],
       current: !isTerminalTaskStatus(task.ticket.status) && stage === task.currentStage,
       state,
-      stateLabel: cancelled ? '已取消' : STATE_LABEL[state],
+      stateLabel: recorded === 'SKIPPED' ? '已跳过' : cancelled || recorded === 'CANCELLED' ? '已取消' : STATE_LABEL[state],
       attempt,
       artifacts,
       durationMs: durationMs > 0 ? durationMs : undefined,

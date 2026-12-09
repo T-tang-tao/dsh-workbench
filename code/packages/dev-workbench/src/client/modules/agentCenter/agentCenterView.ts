@@ -19,7 +19,7 @@ import {
  * - 依赖只来自 `dependsOn` / `parentTicketId`，不从标题或先后顺序推断。
  */
 
-export type AgentCenterView = 'overview' | 'canvas' | 'run-center'
+export type AgentCenterView = 'overview' | 'scenarios' | 'canvas' | 'run-center'
 export type ActivityBucket = 'attention' | 'running' | 'queued' | 'paused' | 'ready' | 'history'
 export type HistoryStatus = Extract<TicketStatus, 'COMPLETED' | 'CANCELLED' | 'FAILED'>
 
@@ -573,7 +573,7 @@ export function buildPod(task: TaskWorkflow, boardTicket?: BoardTicketView): Tic
     ...(boardTicket?.queuePosition !== undefined ? { queuePosition: boardTicket.queuePosition } : task.queuePosition !== undefined ? { queuePosition: task.queuePosition } : {}),
     pendingApprovals: task.pendingApprovals,
     progress: task.progress,
-    stages: buildStageRail(task),
+    stages: buildStageRail(task, true),
     graph: buildPodGraph(task),
     participants: participantsOf(task),
     ...(executor ? { currentExecutor: executor } : {}),

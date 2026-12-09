@@ -1,3 +1,4 @@
+import { scenarioRegistry } from '../../../scenarios/builtins.js'
 import React, { useEffect, useId, useRef } from 'react'
 import { X } from 'lucide-react'
 import type {
@@ -126,7 +127,16 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
           onClearActionError={onClearActionError}
         />
       case 'workflow':
-        return <TicketWorkflowTab detail={detail} task={task} pod={pod} nodeFocusId={nodeFocusId} onOpenSession={onOpenSession} />
+        return <>
+          <section aria-label="任务绑定的场景">
+            {detail.ticket.scenarioComposition ? <>
+              <h3>任务绑定的场景</h3>
+              <p>{detail.ticket.scenarioComposition.requiredScenarioIds.map(id => scenarioRegistry.get(id)?.label ?? id).join('、')}</p>
+              <p className="twb-ac-muted">建单配置 · 工作区版本 {detail.ticket.scenarioComposition.workspaceRevision} · 项目版本 {detail.ticket.scenarioComposition.projectRevision}</p>
+            </> : <p className="twb-ac-muted">此任务未记录场景组合。</p>}
+          </section>
+          <TicketWorkflowTab detail={detail} task={task} pod={pod} nodeFocusId={nodeFocusId} onOpenSession={onOpenSession} />
+        </>
       case 'participants':
         return <TicketParticipantsTab pod={pod} onOpenSession={onOpenSession} />
       case 'artifacts':

@@ -264,7 +264,10 @@ export interface ScenarioTicketPreview {
   diagnostics: { code: string; severity: 'block' | 'confirm' | 'info'; message: string; stepId?: string }[]
   resolution: 'blocked' | 'needs-confirmation' | 'resolved'
   confirmation?: string
-  steps?: { stepId: string; title: string; stage: StageName; scenarioIds: string[]; agentId: string }[]
+  config?: { workspaceRoot: string; projectId: string; workspaceRevision: number; projectRevision: number }
+  expected?: string[]
+  steps?: { stepId: string; title: string; stage: StageName; scenarioIds: string[]; agentId: string;
+    preset?: string; reason?: 'primary' | 'shared' | 'conditional-ui' | 'mandatory-review'; dependsOn?: string[] }[]
 }
 
 export type ScenarioSourceKind = 'requirement' | 'proposal' | 'defect' | 'test_report'

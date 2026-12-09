@@ -23,12 +23,13 @@ import { readCanvasPrefs, writeCanvasPrefs } from './agentCenterPrefs.js'
  * 数据只来自 workflow/board；读取失败保留旧快照并显式标注，失败不会被写成 0。
  * 成功完成/已取消只进历史；FAILED 在解决前留在「待处理与异常」。
  */
-export function ProjectFleetCanvas({ projectId, projectName, projectRoot, projects, onSelectProject, workflow, board, loading, error, stale, selectedTicketId, mode, onMode, onSelect, onSelectHistory, onOpenWorkerSession, onOpenOrchestrator, onNewRequirement, onAgentDirectory, onRunSettings, onRefresh, onBackOverview, onStart, onOpenDependency, busy }: {
+export function ProjectFleetCanvas({ projectId, projectName, projectRoot, projects, onSelectProject, hideProjectPicker, workflow, board, loading, error, stale, selectedTicketId, mode, onMode, onSelect, onSelectHistory, onOpenWorkerSession, onOpenOrchestrator, onNewRequirement, onAgentDirectory, onRunSettings, onRefresh, onBackOverview, onStart, onOpenDependency, busy }: {
   projectId: string
   projectName: string
   projectRoot: string
   projects: ProjectOption[]
   onSelectProject: (projectId: string) => void
+  hideProjectPicker?: boolean
   workflow?: ProjectWorkflow
   board?: BoardView
   loading: boolean
@@ -108,13 +109,13 @@ export function ProjectFleetCanvas({ projectId, projectName, projectRoot, projec
       <p className="twb-ac-muted" title={projectRoot || undefined}>{shortRoot(projectRoot)} · 更新于 {updatedAt ? time(updatedAt) : '未记录'}{stale ? ' · 显示的是上次成功读取的快照' : ''}</p>
     </div>
     <div className="twb-ac-project-bar-side">
-      <label className="twb-ac-project-switch">
+      {!hideProjectPicker && <label className="twb-ac-project-switch">
         <span>项目</span>
         <select aria-label="项目画布项目" value={projectId} disabled={!projects.length} onChange={event => onSelectProject(event.target.value)}>
           {!projects.some(item => item.id === projectId) && <option value={projectId}>{projectName || projectId || '当前项目'}</option>}
           {projects.map(item => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
         </select>
-      </label>
+      </label>}
       <div className="twb-ac-ident-counts" aria-label="需求计数">
         <span>活动 <strong>{activityTotal}</strong></span>
         <span>执行中 <strong>{counts.running}</strong></span>
