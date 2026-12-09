@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { buildAgentExtensions } from './extensions.ts'
 import { join, relative, resolve } from 'node:path'
@@ -8,7 +8,7 @@ import type {
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
   ProjectOption, ProjectPolicy, ProjectWorkflow, ReportArtifactInput, ReportInput, ReportView, ReviewCoverageItem, ReviewInput, ReviewView, SessionView,
   PromptStateView, ReviewTargetKind, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, SavePromptsInput, StageName, StageState, SuperagentTeamView, SuperagentWorkspaceView,
-  TaskContextView, TaskOrigin, TaskWorkflow, TicketDetailView, TicketLink, TicketStatus, TicketView, WaitingOn, WorkbenchContextItem, WorkspaceCapabilities, WorkControlView,
+  TaskContextView, TaskOrigin, TaskWorkflow, TicketDetailView, TicketLink, TicketStatus, TicketView, WaitingOn, WorkbenchContextItem, WorkspaceCapabilities, WorkControlView, WorkScenarioDraft,
 } from '../shared/api.ts'
 import { effectiveTimeoutMinutes, type SuperagentConfig } from './config.ts'
 import { AGENT_SEEDS, TEST_DEVELOPMENT_AGENT, REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, stepReviewTarget, STAGE_AGENT } from './agents.ts'
@@ -165,6 +165,16 @@ export interface TicketControlInput {
 }
 
 export class SuperagentService {
+  private readonly workScenarioPreviews = new Map<string, object>()
+  private readonly workScenarioDrafts = new Map<string, {
+    draft: WorkScenarioDraft
+    input: CreateTicketInput
+    revision: number
+    confirmation: string
+    expiresAt: number
+    pending?: boolean
+    ticket?: TicketView
+  }>()
   private readonly monitor: SessionMonitor
   private readonly approvalDesk: ApprovalDesk
   private readonly dispatcher: Dispatcher
@@ -988,7 +998,7 @@ export class SuperagentService {
     }
   }
 
-  private async prepareTicket(input: CreateTicketInput) {
+  private async prepareTicket(input: CreateTicketInput, confirmedWork?: WorkControlContext) {
     const title = input.title.trim()
     const goal = input.goal.trim()
     if (!title) throw new Error('任务标题不能为空')
@@ -997,7 +1007,7 @@ export class SuperagentService {
     const dependsOn = normalizeTicketDependencies(input.dependsOn, project.id, id => this.store.ticket(id))
     const callSession = callerSessionId()
     const callerWorkId = callSession ? Runtime.workIdFromSession(callSession) : undefined
-    let workContext: WorkControlContext | undefined
+    let workContext = confirmedWork
     if (callerWorkId) {
       if (!this.deps.workControl) throw new Error('工作任务主控端口未加载')
       workContext = await this.deps.workControl.context(callerWorkId)
@@ -1091,6 +1101,7 @@ export class SuperagentService {
     const confirmation = preview && preview.resolution !== 'blocked'
       ? createHash('sha256').update(JSON.stringify({
         projectId: project.id, title, goal, source, sourceFingerprint, acceptance, dependsOn, origin,
+        work: workContext && { id: workContext.workId, revision: workContext.revision },
         imported: imported.map(({ snapshotAt: _snapshotAt, ...item }) => item), preview,
         autonomy: input.autonomy ?? projectPolicy.autonomy, priority: input.priority ?? 'P1',
       })).digest('hex') : undefined
@@ -1179,21 +1190,94 @@ export class SuperagentService {
     if (identity.role !== 'orchestrator' || identity.workId !== workId || callerSessionId() !== sessionId) {
       throw new Error('当前会话不能预览该工作任务')
     }
-    const preview = await this.previewTicketComposition(input)
+    const safeInput = { ...input, autonomy: 'confirm' as const, requestId: undefined, scenarioConfirmation: undefined }
+    const marker = {}
+    this.workScenarioPreviews.set(workId, marker)
+    let latest = false
+    let prepared: Awaited<ReturnType<SuperagentService['prepareTicket']>>
+    try {
+      prepared = await this.prepareTicket(safeInput)
+    } finally {
+      latest = this.workScenarioPreviews.get(workId) === marker
+      if (latest) this.workScenarioPreviews.delete(workId)
+    }
+    const { preview, workContext, acceptance } = prepared
     if (!preview) return undefined
+    const steps = preview.steps.map(({ step, requestedAgentId, scenarioIds }) => ({
+      stepId: step.id, title: step.title, stage: step.stage, agentId: requestedAgentId, scenarioIds,
+    }))
+    if (latest && preview.resolution === 'needs-confirmation' && preview.confirmation && workContext && !this.workScenarioDrafts.get(workId)?.pending) {
+      if (Buffer.byteLength(JSON.stringify(safeInput)) > 64 * 1024) throw new Error('待确认草稿超过 64 KiB，请缩小任务范围')
+      const draftId = randomUUID()
+      const oldest = [...this.workScenarioDrafts].find(([id, item]) => id !== workId && !item.pending)
+      if (!this.workScenarioDrafts.has(workId) && this.workScenarioDrafts.size >= 128) {
+        if (!oldest) throw new Error('待确认草稿过多，请稍后重试')
+        this.workScenarioDrafts.delete(oldest[0])
+      }
+      this.workScenarioDrafts.delete(workId)
+      this.workScenarioDrafts.set(workId, {
+        revision: workContext.revision, expiresAt: Date.now() + 30 * 60_000, confirmation: preview.confirmation,
+        input: { ...safeInput, requestId: 'work-scenario:' + draftId },
+        draft: {
+          draftId, projectId: input.projectId, title: input.title, goal: input.goal,
+          acceptance: acceptance.map(item => item.text),
+          instructions: preview.steps.map(({ step }) => ({ stepId: step.id, text: step.instruction, dependsOn: step.dependsOn })),
+          preview: {
+            kind: preview.kind, stages: preview.route.stages, primaryScenarioIds: preview.primaryScenarioIds,
+            requiredScenarioIds: preview.requiredScenarioIds, diagnostics: preview.diagnostics, resolution: preview.resolution, steps,
+          },
+        },
+      })
+    } else if (latest && !this.workScenarioDrafts.get(workId)?.pending) {
+      this.workScenarioDrafts.delete(workId)
+    }
     return {
       route: preview.route,
       primaryScenarioIds: preview.primaryScenarioIds,
       requiredScenarioIds: preview.requiredScenarioIds,
       diagnostics: preview.diagnostics,
       resolution: preview.resolution,
-      steps: preview.steps.map(({ step, requestedAgentId, scenarioIds }) => ({
-        stepId: step.id, title: step.title, stage: step.stage, agentId: requestedAgentId, scenarioIds,
-      })),
+      ...(preview.resolution === 'needs-confirmation' ? { nextAction: '请用户打开关联 Work，读取待确认场景草稿并人工建单。' } : {}),
+      steps,
+    }
+  }
+
+  async workScenarioDraft(workId: string): Promise<WorkScenarioDraft | null> {
+    if (callerSessionId()) throw new Error('仅用户可以读取待确认草稿')
+    const item = this.workScenarioDrafts.get(workId)
+    if (!item || item.ticket || item.expiresAt <= Date.now()) return null
+    const context = await this.deps.workControl?.context(workId)
+    if (this.workScenarioDrafts.get(workId) !== item || !context || context.workId !== workId || context.archived || context.revision !== item.revision || !context.projectIds.includes(item.draft.projectId)) return null
+    return item.draft
+  }
+
+  async confirmWorkScenarioDraft(workId: string, draftId: string): Promise<TicketView> {
+    if (callerSessionId()) throw new Error('仅用户可以确认场景草稿')
+    const item = this.workScenarioDrafts.get(workId)
+    if (!item || item.draft.draftId !== draftId || item.expiresAt <= Date.now()) throw new Error('草稿已变化或过期，请重新读取')
+    if (item.pending) throw new Error('草稿正在确认，请稍后重试')
+    item.pending = true
+    try {
+      const context = await this.deps.workControl?.context(workId)
+      if (!context || context.workId !== workId || context.archived || !context.projectIds.includes(item.draft.projectId)) {
+        throw new Error('工作任务或执行项目不可用')
+      }
+      if (item.ticket) return item.ticket
+      if (context.revision !== item.revision) throw new Error('工作任务已变化，请通过主控重新预览')
+      const ticket = await this.persistTicket({ ...item.input, scenarioConfirmation: item.confirmation }, 'ui', context)
+      item.ticket = ticket
+      return ticket
+    } finally {
+      item.pending = false
     }
   }
 
   async createTicket(input: CreateTicketInput, createdBy: string): Promise<TicketView> {
+    if (input.requestId?.startsWith('work-scenario:')) throw new Error('请求标识由场景草稿确认保留')
+    return this.persistTicket(input, createdBy)
+  }
+
+  private async persistTicket(input: CreateTicketInput, createdBy: string, confirmedWork?: WorkControlContext): Promise<TicketView> {
     if (input.requestId) {
       const existing = this.store.idempotency(`create:${input.requestId}`)
       if (existing) return this.view(this.mustTicket(existing))
@@ -1201,7 +1285,12 @@ export class SuperagentService {
     const {
       title, goal, project, dependsOn, workContext, source, sourceFingerprint, entry, kind, technicalAudit, workflowRisk,
       route, stages, stage, origin, imported, acceptance, projectPolicy, plan, preview,
-    } = await this.prepareTicket(input)
+    } = await this.prepareTicket(input, confirmedWork)
+    if (confirmedWork) {
+      const current = await this.deps.workControl?.context(confirmedWork.workId)
+      if (!current || current.workId !== confirmedWork.workId || current.archived || current.revision !== confirmedWork.revision
+        || !current.projectIds.includes(project.id)) throw new Error('工作任务已变化，请通过主控重新预览')
+    }
     const needsConfirmation = preview?.resolution === 'needs-confirmation' || Boolean(entry && !workContext)
     if (preview?.resolution === 'blocked' || (preview && needsConfirmation
       && (callerSessionId() || createdBy !== 'ui' || input.scenarioConfirmation !== preview.confirmation))) {

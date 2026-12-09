@@ -256,6 +256,16 @@ export interface ScenarioExecutionRef {
   preset: string
 }
 
+export interface WorkScenarioDraft {
+  draftId: string
+  projectId: string
+  title: string
+  goal: string
+  acceptance: string[]
+  instructions: { stepId: string; text: string; dependsOn?: string[] }[]
+  preview: ScenarioTicketPreview
+}
+
 export interface ScenarioTicketPreview {
   kind: string
   stages: StageName[]

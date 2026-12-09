@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '../shared/errors.ts'
 import type {
   AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, ScenarioSourceOption, ScenarioTicketPreview,
-  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView, WorkControlView, WorkControlBindResult,
+  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView, WorkControlView, WorkControlBindResult, WorkScenarioDraft,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
 import { ChangeBus } from './events.ts'
@@ -347,6 +347,16 @@ export class Superagent extends TypertRemoteService {
   @Remote('bindWorkControl')
   async bindWorkControl(workId: string, sessionId: string): Promise<WorkControlBindResult> {
     return this.run(async () => this.service!.ensureWorkControl(workId, sessionId, callerSessionId() ?? 'user'))
+  }
+
+  @Remote('workScenarioDraft')
+  async workScenarioDraft(workId: string): Promise<WorkScenarioDraft | null> {
+    return this.run(async () => this.service!.workScenarioDraft(workId))
+  }
+
+  @Remote('confirmWorkScenarioDraft')
+  async confirmWorkScenarioDraft(workId: string, draftId: string): Promise<TicketView> {
+    return this.run(async () => this.service!.confirmWorkScenarioDraft(workId, draftId))
   }
 
   @Remote('createTicket')

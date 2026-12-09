@@ -154,6 +154,20 @@ export function apply(ctx: Context): void {
     }
 
     const workControl = {
+      async scenarioDraft(workId: string) {
+        const api = scoped.remote.superagent as unknown as SuperagentApi
+        if (!api.workScenarioDraft) return null
+        const result = await api.workScenarioDraft(workId)
+        if (!result.ok) throw new Error(result.error.message)
+        return result.value
+      },
+      async confirmScenarioDraft(workId: string, draftId: string) {
+        const api = scoped.remote.superagent as unknown as SuperagentApi
+        if (!api.confirmWorkScenarioDraft) throw new Error('当前 Host 未提供草稿确认')
+        const result = await api.confirmWorkScenarioDraft(workId, draftId)
+        if (!result.ok) throw new Error(result.error.message)
+        return { ticketId: result.value.ticketId }
+      },
       async open(workId: string): Promise<{ sessionId: string }> {
         const api = scoped.remote.superagent as unknown as SuperagentApi
         const contextResult = await api.workControlContext(workId)

@@ -1,3 +1,4 @@
+import type { WorkScenarioDraft } from '../superagent/shared/api.js'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AgentPreset } from '../shared/agent-preset.js'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -119,6 +120,8 @@ export interface SuperagentTaskHandoff {
 }
 /** Optional Work-scoped main-control opener; absent means SuperAgent is not loaded. */
 export interface SuperagentWorkControl {
+  scenarioDraft?(workId: string): Promise<WorkScenarioDraft | null>
+  confirmScenarioDraft?(workId: string, draftId: string): Promise<{ ticketId: string }>
   open(workId: string): Promise<{ sessionId: string }>
 }
 /** 项目·工作任务页只读展示的任务卡；由 SuperAgent 计算，不在工作台持久化。 */
