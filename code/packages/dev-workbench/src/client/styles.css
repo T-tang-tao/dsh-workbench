@@ -1810,17 +1810,24 @@
 .twb .twb-home-work:hover:not(:disabled) { background: var(--twb-soft); }
 .twb-home-work > strong { font-size: 13px; font-weight: 600; }
 .twb-home-work > span { color: var(--twb-muted); font-size: 12px; }
-@media (min-width: 1000px) {
+/* The host panel can be much narrower than the window. Use its actual content width. */
+@container workbench (min-width: 1100px) {
   .twb-home-goal button:first-of-type { margin-left: auto; }
 }
-@media (max-width: 1200px) {
+@container workbench (max-width: 1099px) {
   .twb-home-intent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .twb-home-columns { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 900px) {
+@container workbench (max-width: 719px) {
   .twb-home-goal button { flex: 1 1 auto; }
-  .twb-home-goal select { flex: 1 1 100%; }
+  .twb-home-goal select { flex: 1 1 100%; min-width: 0; }
+  .twb-home-columns { grid-template-columns: minmax(0, 1fr); }
+  .twb-section-bar { flex-wrap: wrap; }
+  .twb-section-meta { max-width: 100%; flex: 1 1 100%; flex-wrap: wrap; overflow: visible; justify-content: flex-start; }
+  .twb-section-tabs { flex-basis: 100%; }
+}
+@container workbench (max-width: 479px) {
   .twb-home-intent-grid { grid-template-columns: minmax(0, 1fr); }
+  .twb-home-goal button { flex: 1 1 100%; min-height: 44px; white-space: normal; }
 }
 
 /* 页面眉标与偏好/列表补样式（2026-11-23）：这些类此前只出现在 JSX，没有样式。 */
