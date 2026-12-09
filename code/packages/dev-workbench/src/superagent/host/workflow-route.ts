@@ -3,11 +3,12 @@ import { stepReviewTarget } from './agents.ts'
 
 export const FULL_STAGES: readonly StageName[] = ['analysis', 'requirements', 'design', 'development', 'testing', 'delivery']
 type Route = 'quick-fix' | 'feature' | 'full-project' | 'specialized'
-interface WorkflowRoute { level: Route; reason: string; stages: StageName[]; custom: boolean; riskUpgrade?: true; needsPlanConfirmation?: true }
+export interface WorkflowRoute { level: Route; reason: string; stages: StageName[]; custom: boolean; riskUpgrade?: true; needsPlanConfirmation?: true }
 
 const REPAIR_STAGES: readonly StageName[] = ['analysis', 'development', 'testing', 'delivery']
 const SPECIALIZED_STAGES = new Map<string, readonly StageName[]>([
   ['technical-audit', ['analysis']], ['analysis', ['analysis']], ['change', ['analysis']], ['research', ['analysis']],
+  ['release-plan', ['analysis']],
   ['document', ['analysis', 'requirements', 'delivery']],
   ['refactor', ['design', 'development', 'testing', 'delivery']],
   ['config', REPAIR_STAGES],

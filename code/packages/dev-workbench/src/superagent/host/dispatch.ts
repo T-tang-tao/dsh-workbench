@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, reviewTargetFor } from './agents.ts'
+import { strictStepAgent } from './composition-preview.ts'
+import { REVIEWER_AGENT, REVIEWER_PRESET, TEST_DEVELOPMENT_AGENT, pickAgent, pickAgentForStep, reviewTargetFor } from './agents.ts'
 import type { PolicyEngine } from './policy.ts'
 import { currentStep } from './plan.ts'
+import type { PlanStep } from '../shared/api.ts'
 import { rolePrompt, type WorkerPromptResult } from './prompts.ts'
 import { withComposedHash } from './promptPack.ts'
 import type { Runtime } from './runtime.ts'
@@ -11,6 +13,7 @@ import type { AssignmentRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { Store } from './store.ts'
 import { assertTicketDependenciesCompleted } from './ticket-dependencies.ts'
 import { TECHNICAL_AUDIT } from './technical-audit.ts'
+import { isTestDevelopmentStep } from './test-development.ts'
 
 export type RetryMode = 'new-session' | 'reassign' | 'resume'
 
@@ -26,6 +29,15 @@ export class RetryStopUnconfirmedError extends Error {
 
 function deadlineFrom(now: string, timeoutMinutes: number): string {
   return new Date(Date.parse(now) + timeoutMinutes * 60_000).toISOString()
+}
+
+function scenarioAgent(ticket: TicketRecord, agents: ReturnType<Store['agents']>, step?: PlanStep) {
+  if (!step) return undefined
+  const agent = strictStepAgent(agents, step)
+  const saved = ticket.scenarioComposition?.steps.find(item => item.stepId === step.id)
+  // Only current Host review policy may add an independent review after confirmation.
+  return saved ? agent?.agentId === saved.agentId && agent.preset === saved.preset ? agent : undefined
+    : step.role === 'review' ? agent : undefined
 }
 
 export interface DispatchDeps {
@@ -68,20 +80,31 @@ export class Dispatcher {
     const audit = ticket.kind === TECHNICAL_AUDIT
     if (audit && (!ticket.technicalAudit || ticket.stage !== 'analysis' || step?.role !== 'execute')) throw new Error('技术审计缺少有效的只读分析计划')
     const reviewTarget = reviewStep && step ? reviewTargetFor(step.stage) : undefined
-    const agent = step
-      ? pickAgentForStep(this.store.agents(), step)
-      : pickAgent(this.store.agents(), ticket.stage)
+    const agents = this.store.agents()
+    const agent = ticket.scenarioComposition
+      ? scenarioAgent(ticket, agents, step)
+      : step ? pickAgentForStep(agents, step) : pickAgent(agents, ticket.stage)
     if (!agent && reviewTarget) {
       const label = reviewTarget === 'code' ? '代码' : '需求'
       throw new Error(`固定${label} Reviewer 未绑定：需要 ${REVIEWER_AGENT[reviewTarget]} / ${REVIEWER_PRESET[reviewTarget]}，且 enabled、assignable`)
     }
     if (!agent) throw new Error(`没有可用的 Agent 执行阶段 ${ticket.stage}${step ? ` 的 ${step.role} 步骤` : ''}`)
+    const testDevelopment = isTestDevelopmentStep(ticket, step)
+    if (agent.agentId === TEST_DEVELOPMENT_AGENT.agentId && !testDevelopment) throw new Error('缺少已确认的测试开发步骤范围')
     const policy = this.store.policy(`policy-${ticket.ticketId}-1`) ?? this.policy.defaultTicketPolicy(ticket)
-    const ceiling = reviewStep || audit ? 'read-only' : this.policy.effectiveCeiling(policy)
+    const ceiling = reviewStep || audit || testDevelopment ? 'read-only' : this.policy.effectiveCeiling(policy)
     const now = new Date().toISOString()
     const timeoutMinutes = this.deps.timeoutMinutes(ticket)
     const attempt = Math.max(ticket.attempt, ...this.store.assignments(ticket.ticketId).map(item => item.attempt), 0) + 1
     const assignmentId = `asg-${ticket.ticketId}-${attempt}`
+    const composition = ticket.scenarioComposition
+    const scope = step && composition?.steps.find(item => item.stepId === step.id)
+    const reviewScopes = step?.role === 'review' ? composition?.steps
+      .filter(item => step.dependsOn?.includes(item.stepId)).flatMap(item => item.scenarioIds) ?? [] : []
+    const scenarioExecution = composition?.planFingerprint && step ? {
+      planFingerprint: composition.planFingerprint, stepId: step.id, agentId: agent.agentId, preset: agent.preset,
+      scenarioIds: scope?.scenarioIds ?? (reviewScopes.length ? [...new Set(reviewScopes)] : composition.primaryScenarioIds),
+    } : undefined
     const assignment: AssignmentRecord = {
       assignmentId,
       ticketId: ticket.ticketId,
@@ -98,6 +121,7 @@ export class Dispatcher {
       attempt,
       createdAt: now,
       deadlineAt: deadlineFrom(now, timeoutMinutes),
+      ...(scenarioExecution ? { scenarioExecution } : {}),
     }
     const sessionId = `sa-worker-${ticket.ticketId}-${assignment.attempt}-${randomUUID()}`
     const session: SessionRecord = {
@@ -110,6 +134,7 @@ export class Dispatcher {
       startedAt: now,
       metrics: { messages: 0, toolCalls: 0 },
       hostEpoch: this.runtime.hostEpoch,
+      ...(scenarioExecution ? { scenarioExecution } : {}),
     }
     // 准备阶段（Assignment → Ticket → Session → Session 关联）与执行阶段同属一个补偿范围：
     // 任意一次持久化失败都必须收口，不能把 Ticket 留在「有活动 Assignment、没有可用 Session」的中间态。
@@ -154,7 +179,7 @@ export class Dispatcher {
         assignmentId,
         sessionId,
         projectRoot: ticket.projectRoot,
-        intent: reviewStep || audit ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
+        intent: reviewStep || audit || testDevelopment ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
       })
       const executionRoot = audit ? isolation.dataRoot : isolation.executionRoot
       await this.store.updateSession(sessionId, current => ({ ...current, isolationId: isolation.isolationId, executionRoot }))
@@ -249,6 +274,12 @@ export class Dispatcher {
     const audit = ticket.kind === TECHNICAL_AUDIT
     if (audit && (!ticket.technicalAudit || ticket.stage !== 'analysis' || !step || step.role !== 'execute' || reviewStep)) throw new Error('技术审计缺少有效的只读分析计划')
     let agent = this.store.agent(assignment.agentId)
+    if (ticket.scenarioComposition) {
+      const exact = scenarioAgent(ticket, this.store.agents(), step)
+      if (!step || !exact || exact.agentId !== assignment.agentId || step.stage !== ticket.stage) {
+        throw new Error('原场景步骤的 Agent 或执行阶段已失效')
+      }
+    }
     if (reviewStep) {
       if (!step || step.role !== 'review') throw new Error('审核分派没有关联审核步骤')
       if (assignment.stage !== ticket.stage || step.stage !== ticket.stage) {
@@ -267,10 +298,12 @@ export class Dispatcher {
       }))
     }
     if (!agent) throw new Error('原 Assignment 的 Agent 不存在')
+    const testDevelopment = isTestDevelopmentStep(ticket, step)
+    if (agent.agentId === TEST_DEVELOPMENT_AGENT.agentId && !testDevelopment) throw new Error('缺少已确认的测试开发步骤范围')
     const policy = this.store.policy(`policy-${ticket.ticketId}-1`) ?? this.policy.defaultTicketPolicy(ticket)
     const now = new Date().toISOString()
     const timeoutMinutes = this.deps.timeoutMinutes(ticket)
-    const permission = reviewStep || audit ? 'read-only' : this.policy.effectiveCeiling(policy)
+    const permission = reviewStep || audit || testDevelopment ? 'read-only' : this.policy.effectiveCeiling(policy)
     const sessionId = `sa-worker-${ticket.ticketId}-${assignment.attempt + 1}-${randomUUID()}`
     const session: SessionRecord = {
       sessionId,
@@ -282,6 +315,7 @@ export class Dispatcher {
       startedAt: now,
       metrics: { messages: 0, toolCalls: 0 },
       hostEpoch: this.runtime.hostEpoch,
+      ...(assignment.scenarioExecution ? { scenarioExecution: assignment.scenarioExecution } : {}),
     }
     // 重试的准备阶段同样整体进补偿范围：Session、隔离释放、Assignment 与 Ticket 的写入
     // 任意一步失败，都要回到 BLOCKED 并留下审计事件，而不是停在「IN_PROGRESS 无可用会话」。
@@ -326,7 +360,7 @@ export class Dispatcher {
         assignmentId: assignment.assignmentId,
         sessionId,
         projectRoot: ticket.projectRoot,
-        intent: reviewStep || audit ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
+        intent: reviewStep || audit || testDevelopment ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
       })
       const executionRoot = audit ? isolation.dataRoot : isolation.executionRoot
       await this.store.updateSession(sessionId, current => ({ ...current, isolationId: isolation.isolationId, executionRoot }))

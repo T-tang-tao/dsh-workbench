@@ -58,6 +58,30 @@ describe('policy', () => {
     }
   })
 
+  it('allows the scoped test tool only for a confirmed testing development step', () => {
+    const step = { id: 'test-dev', title: '测试自动化', instruction: '', stage: 'development' as const, agentId: 'agent-test-developer' }
+    const scoped: TicketRecord = {
+      ...ticket, kind: 'automation', stage: 'development', plan: [step],
+      scenarioComposition: {
+        entry: 'testing:automation-dev', resolverVersion: 1, workspaceIdentity: 'a', workspaceRevision: 0, projectRevision: 0,
+        scenarioVersions: [], primaryScenarioIds: ['testing'], requiredScenarioIds: ['testing'],
+        steps: [{ stepId: step.id, scenarioIds: ['testing'], agentId: step.agentId, preset: 'dev-workbench' }],
+      },
+    }
+    const data = { ticket: () => scoped, assignment: () => ({ stepId: step.id }), policy: () => policy, mandates: () => [] } as unknown as Store
+    const guard = new PolicyEngine(data, DEFAULT_CONFIG)
+    guard.register({ sessionId: 'sa-test-dev', ticketId: scoped.ticketId, assignmentId: 'A', agentId: step.agentId, role: 'worker', preset: 'dev-workbench' })
+    guard.register({ sessionId: 'sa-product-dev', ticketId: scoped.ticketId, assignmentId: 'B', agentId: 'agent-developer', role: 'worker', preset: 'development-engineer' })
+    expect(guard.check('sa-test-dev', 'dsh_superagent_test_asset', {})).toBeUndefined()
+    expect(guard.check('sa-test-dev', 'dsh_superagent_report', {})).toBeUndefined()
+    for (const tool of ['write_file', 'bash', 'dsh_superagent_git', 'dsh_dev_start_run']) {
+      expect(guard.check('sa-test-dev', tool, {})?.hard).toBe(true)
+    }
+    expect(guard.check('sa-product-dev', 'dsh_superagent_test_asset', {})?.hard).toBe(true)
+    scoped.scenarioComposition!.steps[0].scenarioIds = ['development']
+    expect(guard.check('sa-test-dev', 'dsh_superagent_test_asset', {})?.hard).toBe(true)
+  })
+
   it('denies hard commands', () => {
     engine.register({ sessionId: 'sa-worker2', ticketId: 'SA-1', assignmentId: 'asg-1', agentId: 'agent-product', role: 'worker', preset: 'requirement-engineer' })
     expect(engine.check('sa-worker2', 'bash', { command: 'git push origin main' })?.hard).toBe(true)

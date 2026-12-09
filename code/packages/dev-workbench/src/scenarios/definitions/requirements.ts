@@ -19,7 +19,7 @@ export const requirementsScenario = defineScenario({ id: 'requirements', version
     } },
   ],
   sourceAssets: ["requirement"],
-  launch: {"title":"明确需求与验收标准","placeholder":"描述业务目标、现有问题或需要澄清的需求","expected":["需求草稿与来源","验收标准及影响范围","待确认事项与独立需求审核"],"boundary":"先阅读现有需求和产品文档，避免重复创建；草稿、评审及启用沿用原门禁。"},
+  launch: {"defaultWorkflowKind":"requirement","title":"明确需求与验收标准","placeholder":"描述业务目标、现有问题或需要澄清的需求","expected":["需求草稿与来源","验收标准及影响范围","待确认事项与独立需求审核"],"boundary":"先阅读现有需求和产品文档，避免重复创建；草稿、评审及启用沿用原门禁。"},
   capabilities: {
     presets: ["requirement-engineer","requirement-reviewer"],
     skills: ["skill.requirement-writing","skill.product-doc-writing","skill.traceability"],

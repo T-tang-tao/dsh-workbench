@@ -232,7 +232,63 @@ export interface WorkControlBindResult {
   title: string
 }
 
+export interface ScenarioTicketComposition {
+  entry: string
+  planFingerprint?: string
+  workId?: string
+  sourceFingerprint?: string
+  resolverVersion: number
+  workspaceIdentity: string
+  workspaceRevision: number
+  projectRevision: number
+  scenarioVersions: { id: string; version: number }[]
+  primaryScenarioIds: string[]
+  requiredScenarioIds: string[]
+  steps: { stepId: string; scenarioIds: string[]; agentId: string; preset: string }[]
+  source?: { projectId: string; assetType: string; assetId: string; revision?: string }
+}
+
+export interface ScenarioExecutionRef {
+  planFingerprint: string
+  stepId: string
+  scenarioIds: string[]
+  agentId: string
+  preset: string
+}
+
+export interface ScenarioTicketPreview {
+  kind: string
+  stages: StageName[]
+  primaryScenarioIds: string[]
+  requiredScenarioIds: string[]
+  diagnostics: { code: string; severity: 'block' | 'confirm' | 'info'; message: string; stepId?: string }[]
+  resolution: 'blocked' | 'needs-confirmation' | 'resolved'
+  confirmation?: string
+  steps?: { stepId: string; title: string; stage: StageName; scenarioIds: string[]; agentId: string }[]
+}
+
+export type ScenarioSourceKind = 'requirement' | 'proposal' | 'defect' | 'test_report'
+export interface ScenarioSourceOption { assetId: string; title: string; revision?: string }
+
+export interface ScenarioReplanInput {
+  ticketId: string
+  expectedRevision: number
+  plan?: PlanStep[]
+  acceptance?: { acId?: string; text: string }[]
+  stepScenarioIds?: Record<string, string>
+}
+
+export interface ScenarioReplanPreview extends ScenarioTicketPreview {
+  ticketId: string
+  revision: number
+  workspaceRevision: number
+  projectRevision: number
+  steps: { stepId: string; title: string; stage: StageName; agentId: string; scenarioIds: string[] }[]
+  acceptance: { acId: string; text: string }[]
+}
+
 export interface TicketView {
+  scenarioComposition?: ScenarioTicketComposition
   ticketId: string
   projectId: string
   projectRoot: string
@@ -288,6 +344,7 @@ export interface PullRequestView {
 }
 
 export interface AssignmentView {
+  scenarioExecution?: ScenarioExecutionRef
   assignmentId: string
   ticketId: string
   agentId: string
@@ -320,6 +377,7 @@ export interface SessionPromptTraceView {
 }
 
 export interface SessionView {
+  scenarioExecution?: ScenarioExecutionRef
   sessionId: string
   assignmentId: string
   ticketId: string
@@ -794,6 +852,12 @@ export interface TechnicalAuditScope {
 }
 
 export interface CreateTicketInput {
+  /** Explicit professional entry for a direct human request. Work callers use the saved Work origin. */
+  scenarioEntry?: string
+  scenarioSource?: { assetType: ScenarioSourceKind; assetId: string; revision?: string }
+  scenarioStepIds?: Record<string, string>
+  /** Digest returned by the read-only preview and explicitly confirmed by the human caller. */
+  scenarioConfirmation?: string
   projectId: string
   title: string
   goal: string

@@ -137,6 +137,7 @@ export interface LegacySuperagentExecutionSnapshot {
   }
   assignments: {
     assignmentId: string
+    scenarioExecution?: import('../superagent/shared/api.ts').ScenarioExecutionRef
     status: string
     endReason?: string
     currentSessionId?: string
@@ -145,6 +146,7 @@ export interface LegacySuperagentExecutionSnapshot {
   }[]
   sessions: {
     sessionId: string
+    scenarioExecution?: import('../superagent/shared/api.ts').ScenarioExecutionRef
     assignmentId: string
     status: string
     startedAt: string
@@ -225,7 +227,25 @@ export interface WorkMainControlBinding {
 }
 
 /** Cross-module port: read the Work context and persist the session binding. */
+export interface TestAssetRequest {
+  kind: 'script' | 'data'
+  path: string
+  action: 'read' | 'write'
+  text?: string
+  expectedRevision?: string
+}
+
+export interface TestAssetResult {
+  revision: string
+  text?: string | null
+}
+
 export interface WorkControlPort {
+  scenarioSources?(projectId: string, kind: import('../superagent/shared/api.ts').ScenarioSourceKind): Promise<import('../superagent/shared/api.ts').ScenarioSourceOption[]>
+  sourceVersion?(workspaceIdentity: string, source: NonNullable<WorkControlContext['scenarioSource']>): Promise<{ revision?: string; fingerprint: string } | undefined>
+  testAsset?(projectId: string, expectedWorkspaceIdentity: string, request: TestAssetRequest): Promise<TestAssetResult>
+  /** Read the current project composition using the owning Host's workspace identity. */
+  composition?(projectId: string): Promise<import('../scenarios/composition.js').ScenarioCompositionView>
   context(workId: string): Promise<WorkControlContext | undefined>
   bind(workId: string, binding: WorkMainControlBinding, expectedRevision: number): Promise<void>
 }

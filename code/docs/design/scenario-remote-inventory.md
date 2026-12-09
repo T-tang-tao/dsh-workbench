@@ -228,7 +228,11 @@ issues: 170
 | Work 与主控 | `workControlContext` | `workControlContext` | shared run |
 | Work 与主控 | `bindWorkControl` | `ensureWorkControl` | shared run |
 | Ticket 与执行 | `createTicket` | `createTicket` | shared run |
+| Ticket 与执行 | `previewTicketComposition` | `previewTicketComposition` | shared run |
+| Ticket 与执行 | `scenarioSources` | `scenarioSources` | shared run |
 | Ticket 与执行 | `planTicket` | `planTicket` | shared run |
+| Ticket 与执行 | `previewScenarioReplan` | `previewScenarioReplan` | shared run |
+| Ticket 与执行 | `confirmScenarioReplan` | `confirmScenarioReplan` | shared run |
 | Ticket 与执行 | `startTicket` | `startTicket` | shared run |
 | Ticket 与执行 | `continueTicket` | `continueTicket` | shared run |
 | Ticket 与执行 | `retryTicket` | `retryTicket` | shared run |
@@ -257,6 +261,7 @@ issues: 170
 | `dsh_superagent_read` | `ticket`、`tickets` | 无（不能据此判断下游授权） |
 | `dsh_superagent_agents` | `agents` | 无（不能据此判断下游授权） |
 | `dsh_superagent_audit_read` | `readTechnicalAuditFile` | 有 |
+| `dsh_superagent_test_asset` | `scopedTestAsset` | 有 |
 | `dsh_superagent_report` | `report` | 有 |
 | `dsh_superagent_review` | `submitReview` | 有 |
 | `dsh_superagent_deliverable` | `addDeliverable` | 无（不能据此判断下游授权） |

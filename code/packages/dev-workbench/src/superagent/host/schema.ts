@@ -112,6 +112,21 @@ export const ticketSchema = z.object({
   goal: z.string(),
   kind: z.string(),
   workflowRisk: z.enum(['low', 'medium', 'high']).optional(),
+  scenarioComposition: z.object({
+    entry: z.string(),
+    planFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    workId: z.string().optional(),
+    sourceFingerprint: z.string().optional(),
+    resolverVersion: z.number().int().positive(),
+    workspaceIdentity: z.string(),
+    workspaceRevision: z.number().int().nonnegative(),
+    projectRevision: z.number().int().nonnegative(),
+    scenarioVersions: z.array(z.object({ id: z.string(), version: z.number().int().positive() })),
+    primaryScenarioIds: z.array(z.string()),
+    requiredScenarioIds: z.array(z.string()),
+    steps: z.array(z.object({ stepId: z.string(), scenarioIds: z.array(z.string()), agentId: z.string(), preset: z.string() })),
+    source: z.object({ projectId: z.string(), assetType: z.string(), assetId: z.string(), revision: z.string().optional() }).optional(),
+  }).optional(),
   technicalAudit: z.object({
     paths: z.array(z.string()),
     dimensions: z.array(z.string()),
@@ -159,7 +174,16 @@ export const ticketSchema = z.object({
 
 export type PullRequestRecord = z.infer<typeof pullRequestSchema>
 
+const scenarioExecutionSchema = z.object({
+  planFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  stepId: z.string(),
+  scenarioIds: z.array(z.string()),
+  agentId: z.string(),
+  preset: z.string(),
+})
+
 export const assignmentSchema = z.object({
+  scenarioExecution: scenarioExecutionSchema.optional(),
   assignmentId: z.string(),
   ticketId: z.string(),
   agentId: z.string(),
@@ -202,6 +226,7 @@ export const promptTraceSchema = z.object({
 })
 
 export const sessionSchema = z.object({
+  scenarioExecution: scenarioExecutionSchema.optional(),
   sessionId: z.string(),
   assignmentId: z.string(),
   ticketId: z.string(),

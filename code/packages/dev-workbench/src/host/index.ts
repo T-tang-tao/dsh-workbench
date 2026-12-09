@@ -188,6 +188,62 @@ export class TestWorkbench extends TypertRemoteService {
     internalRegistry.provide<ContextCenterPort>('context-center', { context: request => this.projectContext(request, signal()) })
     internalRegistry.provide<WorkControlPort>('work-control', {
       context: workId => this.workControlContext(workId),
+      scenarioSources: async (projectId, kind) => {
+        const config = this.snapshot()
+        const signal = new AbortController().signal
+        if (kind === 'test_report') {
+          const page = await this.query<HistoryPage>('history-page',['--project',projectId,'--offset','0','--limit','50'],signal,config)
+          this.validateWorkspace(config.workspaceRoot)
+          return page.items.filter(run => run.projectId === projectId).map(run => ({
+            assetId: run.runId, title: [run.runId, run.env, run.suite].filter(Boolean).join(' · '),
+          }))
+        }
+        const field = kind === 'requirement' ? 'requirements'
+          : kind === 'proposal' ? 'proposals'
+          : kind === 'defect' ? 'defects' : undefined
+        if (!field) throw new Error('场景来源类型无效')
+        const assets = await this.query<AssetView>('assets',['--project',projectId],signal,config)
+        this.validateWorkspace(config.workspaceRoot)
+        if (assets.projectId !== projectId) throw new Error('来源项目不匹配')
+        return assets[field].map(row => ({
+          assetId: row.id, title: row.title || row.id,
+          ...(row.revision === undefined ? {} : { revision: String(row.revision) }),
+        }))
+      },
+      sourceVersion: async (expectedWorkspace, source) => {
+        const config = this.snapshot()
+        if (workspaceIdentity(config.workspaceRoot) !== expectedWorkspace) throw new Error('来源所属工作区已变化')
+        const signal = new AbortController().signal
+        if (source.assetType === 'test_report') {
+          const result = await this.query<{ fingerprint: string }>('report-fingerprint',['--project',source.projectId,'--run-id',source.assetId],signal,config)
+          this.validateWorkspace(config.workspaceRoot)
+          return result
+        }
+        const field = source.assetType === 'requirement' ? 'requirements'
+          : source.assetType === 'proposal' ? 'proposals'
+          : source.assetType === 'defect' ? 'defects' : undefined
+        if (!field) return undefined
+        const assets = await this.query<AssetView>('assets',['--project',source.projectId],signal,config)
+        this.validateWorkspace(config.workspaceRoot)
+        if (assets.projectId !== source.projectId) throw new Error('来源项目不匹配')
+        const row = assets[field].find(item => item.id === source.assetId)
+        if (!row) return undefined
+        return {
+          ...(row.revision === undefined ? {} : { revision: String(row.revision) }),
+          fingerprint: createHash('sha256').update(JSON.stringify(row)).digest('hex'),
+        }
+      },
+      testAsset: async (projectId, expectedWorkspaceIdentity, request) => {
+        const config = this.snapshot()
+        if (workspaceIdentity(config.workspaceRoot) !== expectedWorkspaceIdentity) throw new Error('测试资产所属工作区已变化')
+        return this.payload('scoped-test-asset',projectId,{...request},undefined,request.action==='write'?'mutation':false,config)
+      },
+      composition: async projectId => {
+        await this.ready()
+        const root = this.snapshot().workspaceRoot
+        await this.assertCompositionScope(root, projectId)
+        return this.compositions!.read(workspaceIdentity(root), projectId)
+      },
       bind: async (workId, binding: WorkMainControlBinding, expectedRevision: number) => {
         await this.ready()
         await this.workService!.bindMainControl({ workId, expectedRevision, ...binding }, binding.boundBy)

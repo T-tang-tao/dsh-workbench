@@ -17,7 +17,7 @@ export const reviewScenario = defineScenario({ id: 'review', version: 1, label: 
     } },
   ],
   sourceAssets: [],
-  launch: {"title":"审查代码与交付证据","placeholder":"描述要审核的提交、方案、风险或变更范围","expected":["版本绑定的变更审查","问题清单及证据","独立审核结论"],"boundary":"审核独立于开发执行者；保留既有 Reviewer、只读限制及 Eval。"},
+  launch: {"defaultWorkflowKind":"change","title":"审查代码与交付证据","placeholder":"描述要审核的提交、方案、风险或变更范围","expected":["版本绑定的变更审查","问题清单及证据","独立审核结论"],"boundary":"审核独立于开发执行者；保留既有 Reviewer、只读限制及 Eval。"},
   capabilities: {
     presets: ["code-reviewer","dev-workbench"],
     skills: [],

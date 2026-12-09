@@ -1,16 +1,20 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AGENT_SEEDS, TEST_DEVELOPMENT_AGENT } from '../../src/superagent/host/agents.ts'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
-import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
-import type { Runtime } from '../../src/superagent/host/runtime.ts'
+import type { PolicyEngine, SessionIdentity } from '../../src/superagent/host/policy.ts'
+import { Runtime } from '../../src/superagent/host/runtime.ts'
+import { withCallerSession } from '../../src/superagent/host/call-session.ts'
 import type { AssignmentRecord, PolicyRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
 import { SuperagentService } from '../../src/superagent/host/service.ts'
 import { Store } from '../../src/superagent/host/store.ts'
 import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
 import type { CreateTicketInput, PlanStep, ProjectPolicy } from '../../src/superagent/shared/api.ts'
+import type { WorkControlPort } from '../../src/shared/ports.ts'
+import { ScenarioCompositionService } from '../../src/scenarios/composition.ts'
+import { scenarioRegistry } from '../../src/scenarios/builtins.ts'
 
 const NOW = '2026-11-08T00:00:00.000Z'
 
@@ -76,14 +80,8 @@ interface RunningReviewFixture {
 function makeService(
   store: Store,
   maxConcurrentWorkers = DEFAULT_CONFIG.maxConcurrentWorkers,
-  identities = new Map<string, {
-    sessionId: string
-    ticketId: string
-    assignmentId: string
-    agentId: string
-    role: 'worker'
-    preset: string
-  }>(),
+  identities = new Map<string, SessionIdentity>(),
+  workControl?: WorkControlPort,
 ): SuperagentService {
   const ensured: Array<{ sessionId: string; permission: string; preset: string }> = []
   const runtime = {
@@ -113,6 +111,7 @@ function makeService(
       preset: string
     }) => identities.set(identity.sessionId, identity),
     block: async () => undefined,
+    check: () => undefined,
     policyVersion: () => 1,
     effectiveCeiling: () => 'workspace-write',
     bumpPolicy: async () => 2,
@@ -131,7 +130,7 @@ function makeService(
       createdAt: NOW,
     }),
   } as unknown as PolicyEngine
-  const service = new SuperagentService({ store, config: { ...DEFAULT_CONFIG, maxConcurrentWorkers }, runtime, workbench, policy })
+  const service = new SuperagentService({ store, config: { ...DEFAULT_CONFIG, maxConcurrentWorkers }, runtime, workbench, policy, workControl })
   Object.defineProperty(service, 'testEnsuredSessions', { value: ensured })
   return service
 }
@@ -163,6 +162,110 @@ describe('review policy wiring', () => {
     for (const agent of AGENT_SEEDS) await repo.putAgent(agent)
   }
 
+  it('uses the same Host preview and create plan, then blocks a stale first start', async () => {
+    const repo = store()
+    await seedAgents(repo)
+    const rows = new Map()
+    const config = new ScenarioCompositionService(scenarioRegistry, {
+      get: key => rows.get(key), put: async (key, value) => { rows.set(key, value) },
+    })
+    const service = makeService(repo, undefined, undefined, {
+      composition: async projectId => config.read('workspace', projectId),
+      sourceVersion: async (workspace, source) => workspace === 'workspace' && source.projectId === 'demo' && source.assetId === 'REQ-01'
+        ? { fingerprint: 'authority', revision: '2' } : undefined,
+      context: async () => undefined,
+      bind: async () => undefined,
+    })
+    const input = { title: '版本计划', goal: '确定范围', projectId: 'demo', scenarioEntry: 'release', autonomy: 'confirm' as const,
+      acceptance: [{ text: '列出验收与回滚' }], scenarioSource: { assetType: 'requirement' as const, assetId: 'REQ-01', revision: '2' } }
+    const preview = await service.previewTicketComposition(input)
+    expect(preview?.route.stages).toEqual(['analysis'])
+    expect(repo.tickets()).toHaveLength(0)
+    await expect(service.createTicket(input, 'ui')).rejects.toThrow(/确认/)
+    const ticket = await service.createTicket({ ...input, scenarioConfirmation: preview!.confirmation }, 'ui')
+    expect(ticket.kind).toBe('release-plan')
+    expect(ticket.scenarioComposition).toMatchObject({ entry: 'release', projectRevision: 0, primaryScenarioIds: ['release'] })
+    expect(ticket.scenarioComposition).toMatchObject({ sourceFingerprint: 'authority', source: { projectId: 'demo', assetId: 'REQ-01' } })
+    await expect(service.previewTicketComposition({ ...input, scenarioSource: { ...input.scenarioSource, revision: '1' } })).rejects.toThrow(/来源版本已变化/)
+    expect(ticket.plan.map(step => step.agentId)).toEqual(preview?.steps.map(item => item.agentId))
+    await config.write({ workspaceRoot: 'workspace', projectId: 'demo', expectedWorkspaceRevision: 0, expectedProjectRevision: 0, requestedIds: ['release'] })
+    await expect(service.startTicket(ticket.ticketId)).rejects.toThrow(/场景组合.*变化/)
+    expect(repo.assignments(ticket.ticketId)).toHaveLength(0)
+
+    const replan = { ticketId: ticket.ticketId, expectedRevision: ticket.revision }
+    await repo.updateTicket(ticket.ticketId, current => ({
+      ...current, status: 'BLOCKED', blockedReason: '场景组合已变化，请重新预览并确认任务计划', queuedAt: NOW,
+    }))
+    const refreshed = await service.previewScenarioReplan(replan)
+    expect(refreshed.projectRevision).toBe(1)
+    expect(repo.ticket(ticket.ticketId)?.scenarioComposition?.projectRevision).toBe(0)
+    await expect(service.confirmScenarioReplan({ ...replan, confirmation: 'stale' })).rejects.toThrow(/确认/)
+    const updated = await service.confirmScenarioReplan({ ...replan, confirmation: refreshed.confirmation! })
+    expect(updated.ticketId).toBe(ticket.ticketId)
+    expect(updated.scenarioComposition?.projectRevision).toBe(1)
+    expect(updated.status).toBe('READY')
+    expect(updated.queuedAt).toBeUndefined()
+    expect(repo.assignments(ticket.ticketId)).toHaveLength(0)
+    await expect(service.confirmScenarioReplan({ ...replan, confirmation: refreshed.confirmation! })).rejects.toThrow(/版本/)
+
+    const expanded = { ...input, scenarioEntry: 'ui-design' }
+    const pending = await service.previewTicketComposition(expanded)
+    expect(pending?.resolution).toBe('needs-confirmation')
+    expect(pending?.confirmation).toMatch(/^[a-f0-9]{64}$/)
+    await expect(service.createTicket(expanded, 'ui')).rejects.toThrow(/确认/)
+    await expect(service.createTicket({ ...expanded, goal: '改变目标', scenarioConfirmation: pending!.confirmation }, 'ui')).rejects.toThrow(/确认/)
+    await expect(service.createTicket({ ...expanded, scenarioConfirmation: pending!.confirmation }, 'agent')).rejects.toThrow(/确认/)
+    const confirmed = await service.createTicket({ ...expanded, scenarioConfirmation: pending!.confirmation }, 'ui')
+    expect(confirmed.scenarioComposition?.requiredScenarioIds).toEqual(['ui-design'])
+    const exact = repo.agent(confirmed.plan[0].agentId)!
+    await repo.putAgent({ ...exact, enabled: false })
+    await expect(service.startTicket(confirmed.ticketId)).rejects.toThrow(/没有可用的 Agent/)
+    expect(repo.assignments(confirmed.ticketId)).toHaveLength(0)
+  })
+
+  it('creates a Ticket from the stored Work entry and source, and rejects an Agent override', async () => {
+    const repo = store()
+    await seedAgents(repo)
+    const config = new ScenarioCompositionService(scenarioRegistry, {
+      get: () => undefined, put: async () => undefined,
+    })
+    const workId = '00000000-0000-4000-8000-000000000199'
+    const session = Runtime.workSessionId(workId)
+    const source = { projectId: 'demo', assetType: 'requirement', assetId: 'REQ-01', revision: '3' }
+    let currentSource = source
+    let currentFingerprint = 'ledger-v3'
+    const identity: SessionIdentity = {
+      sessionId: session, ticketId: '', assignmentId: '', agentId: 'agent-orchestrator',
+      role: 'orchestrator', preset: 'workbench-orchestrator', workId, projectIds: ['demo'],
+    }
+    const service = makeService(repo, undefined, new Map([[session, identity]]), {
+      composition: async projectId => config.read('workspace', projectId),
+      sourceVersion: async () => ({ revision: '3', fingerprint: currentFingerprint }),
+      context: async () => ({
+        workId, title: '设计', goal: '完成设计', status: 'draft', revision: 1, archived: false,
+        workspaceRoot: 'F:/demo', projectIds: ['demo'], projects: [], missingProjectIds: [],
+        scenarioId: 'ui-design', scenarioSource: currentSource,
+      }),
+      bind: async () => undefined,
+    })
+    const input = { title: '设计', goal: '完成设计', projectId: 'demo', autonomy: 'confirm' as const, acceptance: [{ text: '设计完成' }] }
+    const draft = await withCallerSession(session, () => service.previewWorkTicketComposition(input, session))
+    expect(draft?.route.stages).toEqual(['analysis', 'design'])
+    expect(draft).not.toHaveProperty('confirmation')
+    expect(repo.tickets()).toHaveLength(0)
+    await expect(withCallerSession(session, () => service.createTicket({ ...input, scenarioEntry: 'development' }, session))).rejects.toThrow(/已保存/)
+    const ticket = await withCallerSession(session, () => service.createTicket(input, session))
+    expect(ticket.kind).toBe('ui-design')
+    expect(ticket.scenarioComposition).toMatchObject({ source, primaryScenarioIds: ['ui-design'] })
+    expect(ticket.scenarioComposition?.sourceFingerprint).toBe('ledger-v3')
+    expect(ticket.scenarioComposition?.planFingerprint).toMatch(/^[a-f0-9]{64}$/)
+    expect(ticket.links).toContainEqual(expect.objectContaining({ id: workId, kind: 'work' }))
+    currentFingerprint = 'different-content-same-revision'
+    await expect(service.startTicket(ticket.ticketId)).rejects.toThrow(/原始来源.*变化/)
+    currentSource = { ...source, revision: '4' }
+    await expect(service.previewScenarioReplan({ ticketId: ticket.ticketId, expectedRevision: ticket.revision })).rejects.toThrow(/来源已变化/)
+  })
+
   function readyReviewTicket(over: Partial<TicketRecord> = {}): TicketRecord {
     return baseTicket({
       projectRoot,
@@ -174,6 +277,28 @@ describe('review policy wiring', () => {
       ...over,
     })
   }
+
+  it('writes the accepted scenario plan reference to both real dispatch records', async () => {
+    const repo = store()
+    await seedAgents(repo)
+    const config = new ScenarioCompositionService(scenarioRegistry, {
+      get: () => undefined, put: async () => undefined,
+    })
+    const service = makeService(repo, undefined, undefined, {
+      composition: async projectId => config.read('workspace', projectId),
+      context: async () => undefined, bind: async () => undefined,
+    })
+    const input = { projectId: 'demo', title: '发布计划', goal: '说明范围', scenarioEntry: 'release',
+      acceptance: [{ text: '提供范围' }], autonomy: 'confirm' as const }
+    const preview = await service.previewTicketComposition(input)
+    const ticket = await service.createTicket({ ...input, scenarioConfirmation: preview!.confirmation }, 'ui')
+    await repo.updateTicket(ticket.ticketId, current => ({ ...current, projectRoot }))
+    await service.startTicket(ticket.ticketId)
+    const [assignment] = repo.assignments(ticket.ticketId)
+    const [session] = repo.sessions(ticket.ticketId)
+    expect(assignment.scenarioExecution).toMatchObject({ planFingerprint: preview!.confirmation, scenarioIds: ['release'] })
+    expect(session.scenarioExecution).toEqual(assignment.scenarioExecution)
+  })
 
   async function manualPolicy(repo: Store): Promise<void> {
     await repo.putConfig('project-policy:demo', JSON.stringify({ autonomy: 'confirm', codeReviewMode: 'manual' }))
@@ -197,7 +322,7 @@ describe('review policy wiring', () => {
     const assignment: AssignmentRecord = {
       assignmentId: 'asg-exec',
       ticketId: ticket.ticketId,
-      agentId: 'agent-developer',
+      agentId: ticket.plan[0].agentId,
       stage: 'development',
       stepId: 'dev',
       role: 'execute',
@@ -217,14 +342,38 @@ describe('review policy wiring', () => {
       sessionId,
       assignmentId: assignment.assignmentId,
       ticketId: ticket.ticketId,
-      agentId: 'agent-developer',
-      preset: 'development-engineer',
+      agentId: assignment.agentId,
+      preset: assignment.agentId === TEST_DEVELOPMENT_AGENT.agentId ? TEST_DEVELOPMENT_AGENT.preset : 'development-engineer',
       status: 'RUNNING',
       startedAt: NOW,
       metrics: { messages: 0, toolCalls: 0 },
     })
     return { assignment, sessionId }
   }
+
+  it('binds scoped writes to the live test assignment, saved workspace and project', async () => {
+    const repo = store()
+    const { agentId, preset } = TEST_DEVELOPMENT_AGENT
+    const step = { id: 'dev', title: '测试开发', stage: 'development' as const, agentId, instruction: '编写 pytest', status: 'RUNNING' as const }
+    const { assignment, sessionId } = await runningDevelopment(repo, {
+      kind: 'automation', plan: [step],
+      scenarioComposition: {
+        entry: 'testing:automation-dev', resolverVersion: 1, workspaceIdentity: 'scope', workspaceRevision: 0, projectRevision: 0,
+        scenarioVersions: [], primaryScenarioIds: ['testing'], requiredScenarioIds: ['testing'],
+        steps: [{ stepId: step.id, scenarioIds: ['testing'], agentId, preset }],
+      },
+    })
+    const testAsset = vi.fn(async () => ({ revision: 'new-version' }))
+    const service = makeService(repo, undefined, new Map([[sessionId, {
+      sessionId, assignmentId: assignment.assignmentId, ticketId: assignment.ticketId, agentId, role: 'worker', preset,
+    }]]), { testAsset, context: async () => undefined, bind: async () => undefined })
+    const request = { kind: 'script', action: 'write', path: 'test_check.py', expectedRevision: 'missing', text: 'def test_check(): assert True' } as const
+    await expect(service.scopedTestAsset(request, sessionId)).resolves.toEqual({ revision: 'new-version' })
+    expect(testAsset).toHaveBeenCalledWith('demo', 'scope', request)
+    await repo.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED' }))
+    await expect(service.scopedTestAsset(request, sessionId)).rejects.toThrow(/已结束/)
+    expect(testAsset).toHaveBeenCalledTimes(1)
+  })
 
   it('adds the independent review to createTicket custom plans', async () => {
     const repo = store()

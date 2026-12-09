@@ -1,6 +1,19 @@
 import type { ReviewTargetKind } from '../shared/api.ts'
 import type { AgentRecord } from './schema.ts'
 
+/** Scoped to the confirmed testing automation development step. */
+export const TEST_DEVELOPMENT_AGENT: AgentRecord = {
+    agentId: 'agent-test-developer',
+    name: '测试开发 Agent',
+    description: '基于测试用例、接口、环境和测试数据编写自动化测试资产；不承担产品功能开发或正式测试授权',
+    domain: 'testing',
+    tags: ['testing', 'automation', 'test-data', 'assertions'],
+    preset: 'dev-workbench',
+    assignable: true,
+    enabled: true,
+    runtimeStatus: 'unknown',
+  }
+
 export const AGENT_SEEDS: AgentRecord[] = [
   {
     agentId: 'agent-orchestrator',
@@ -123,7 +136,7 @@ export function pickAgentForStep(
   agents: AgentRecord[],
   step: { stage: string; role?: string; agentId?: string; reviewTarget?: string },
 ): AgentRecord | undefined {
-  const enabled = agents.filter(agent => agent.enabled && agent.assignable)
+  const enabled = agents.filter(agent => agent.enabled && agent.assignable && agent.agentId !== TEST_DEVELOPMENT_AGENT.agentId)
   if (step.role === 'review') {
     const target = stepReviewTarget(step)
     const preferred = REVIEWER_AGENT[target]
@@ -156,7 +169,7 @@ export const STAGE_TAG: Record<string, string> = {
 }
 
 export function pickAgent(agents: AgentRecord[], stage: string, requested?: string): AgentRecord | undefined {
-  const enabled = agents.filter(agent => agent.enabled && agent.assignable)
+  const enabled = agents.filter(agent => agent.enabled && agent.assignable && agent.agentId !== TEST_DEVELOPMENT_AGENT.agentId)
   if (requested) return enabled.find(agent => agent.agentId === requested)
   const preferred = STAGE_AGENT[stage]
   const preferredAgent = enabled.find(agent => agent.agentId === preferred)

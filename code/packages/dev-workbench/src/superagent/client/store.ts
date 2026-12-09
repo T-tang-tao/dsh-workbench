@@ -1,7 +1,7 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   ApprovalView, AttachContextInput, Autonomy, BoardView, CapabilityView, CreateTicketInput, ProjectPolicy, ProjectWorkflow, PromptStateView,
-  ReviewTargetKind, SavePromptsInput,
+  ReviewTargetKind, SavePromptsInput, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, ScenarioSourceOption, ScenarioTicketPreview,
   MigrationCheckView, RunCenterView, SuperagentChange, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, WorkControlView, WorkControlBindResult,
 } from '../shared/api.ts'
 
@@ -32,6 +32,10 @@ export interface SuperagentApi {
   workControlContext(workId: string): Promise<RemoteResult<WorkControlView>>
   bindWorkControl(workId: string, sessionId: string): Promise<RemoteResult<WorkControlBindResult>>
   createTicket(input: CreateTicketInput): Promise<RemoteResult<TicketView>>
+  previewTicketComposition?(input: CreateTicketInput): Promise<RemoteResult<ScenarioTicketPreview | null>>
+  scenarioSources?(projectId: string, kind: ScenarioSourceKind): Promise<RemoteResult<ScenarioSourceOption[]>>
+  previewScenarioReplan?(input: ScenarioReplanInput): Promise<RemoteResult<ScenarioReplanPreview>>
+  confirmScenarioReplan?(input: ScenarioReplanInput & { confirmation: string }): Promise<RemoteResult<TicketView>>
   startTicket(ticketId: string): Promise<RemoteResult<TicketView>>
   continueTicket(ticketId: string): Promise<RemoteResult<TicketView>>
   retryTicket(ticketId: string, mode: 'new-session' | 'reassign' | 'resume'): Promise<RemoteResult<TicketView>>
@@ -485,10 +489,43 @@ export class SuperagentStore {
     return ticket
   }
 
+  canCreateScenarioTicket(): boolean {
+    return Boolean(this.api.previewTicketComposition && this.api.scenarioSources)
+  }
+
+  async previewScenarioTicket(input: CreateTicketInput): Promise<ScenarioTicketPreview> {
+    if (!this.api.previewTicketComposition) throw new Error('当前宿主不支持场景任务预览')
+    const preview = await unwrap(this.api.previewTicketComposition(input))
+    if (!preview) throw new Error('请选择专业场景')
+    return preview
+  }
+
+  async scenarioSources(projectId: string, kind: ScenarioSourceKind): Promise<ScenarioSourceOption[]> {
+    if (!this.api.scenarioSources) throw new Error('当前宿主不支持场景来源选择')
+    return unwrap(this.api.scenarioSources(projectId, kind))
+  }
+
   /** Starts a Ticket created from a draft card; the card shows the id if this fails. */
   async startTicket(ticketId: string): Promise<TicketView> {
     const ticket = await unwrap(this.api.startTicket(ticketId))
     await this.refresh().catch(() => undefined)
+    return ticket
+  }
+
+  canReconfirmScenario(): boolean {
+    return Boolean(this.api.previewScenarioReplan && this.api.confirmScenarioReplan)
+  }
+
+  async previewScenarioReplan(input: ScenarioReplanInput): Promise<ScenarioReplanPreview> {
+    if (!this.api.previewScenarioReplan) throw new Error('当前宿主不支持场景计划预览')
+    return unwrap(this.api.previewScenarioReplan(input))
+  }
+
+  async confirmScenarioReplan(input: ScenarioReplanInput & { confirmation: string }): Promise<TicketView> {
+    if (!this.api.confirmScenarioReplan) throw new Error('当前宿主不支持场景计划确认')
+    const ticket = await unwrap(this.api.confirmScenarioReplan(input))
+    await this.refresh().catch(() => undefined)
+    await this.selectIfSelected(ticket.ticketId).catch(() => undefined)
     return ticket
   }
 

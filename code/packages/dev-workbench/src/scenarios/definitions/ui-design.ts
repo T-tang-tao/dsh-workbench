@@ -7,7 +7,7 @@ export const uiDesignScenario = defineScenario({ id: 'ui-design', version: 1, la
   taskEntries: [
   ],
   sourceAssets: ["ui_baseline"],
-  launch: {"title":"设计界面与交互","placeholder":"描述目标用户、页面、交互或设计问题","expected":["设计简报与 UX 规格","设计系统、原型及 Mock","经批准的设计基线与开发交接"],"boundary":"使用已有 UI Design Work Artifact；需要 UI 变更时走设计评审与基线确认。"},
+  launch: {"defaultWorkflowKind":"ui-design","title":"设计界面与交互","placeholder":"描述目标用户、页面、交互或设计问题","expected":["设计简报与 UX 规格","设计系统、原型及 Mock","经批准的设计基线与开发交接"],"boundary":"使用已有 UI Design Work Artifact；需要 UI 变更时走设计评审与基线确认。"},
   capabilities: {
     presets: ["uiux-design-engineer"],
     skills: ["skill.ui-design-brief","skill.ui-impact-triage","skill.ui-product-ux","skill.ui-prototype"],

@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '../shared/errors.ts'
 import type {
-  AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView,
+  AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, ScenarioSourceOption, ScenarioTicketPreview,
   PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView, WorkControlView, WorkControlBindResult,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
@@ -135,6 +135,7 @@ export class Superagent extends TypertRemoteService {
       },
       assignments: detail.assignments.map(item => ({
         assignmentId: item.assignmentId,
+        ...(item.scenarioExecution ? { scenarioExecution: item.scenarioExecution } : {}),
         status: item.status,
         ...(item.endReason ? { endReason: item.endReason } : {}),
         ...(item.currentSessionId ? { currentSessionId: item.currentSessionId } : {}),
@@ -143,6 +144,7 @@ export class Superagent extends TypertRemoteService {
       })),
       sessions: detail.sessions.map(item => ({
         sessionId: item.sessionId,
+        ...(item.scenarioExecution ? { scenarioExecution: item.scenarioExecution } : {}),
         assignmentId: item.assignmentId,
         status: item.status,
         startedAt: item.startedAt,
@@ -352,9 +354,37 @@ export class Superagent extends TypertRemoteService {
     return this.run(async () => this.service!.createTicket(input, callerSessionId() ?? 'ui'))
   }
 
+  @Remote('previewTicketComposition')
+  async previewTicketComposition(input: CreateTicketInput): Promise<ScenarioTicketPreview | null> {
+    return this.run(async () => {
+      const preview = await this.service!.previewTicketComposition(input)
+      if (!preview) return null
+      const { kind, primaryScenarioIds, requiredScenarioIds, diagnostics, resolution, confirmation } = preview
+      const steps = preview.steps.map(({ step, scenarioIds, requestedAgentId }) => ({
+        stepId: step.id, title: step.title, stage: step.stage, agentId: requestedAgentId, scenarioIds,
+      }))
+      return { kind, stages: preview.route.stages, primaryScenarioIds, requiredScenarioIds, diagnostics, resolution, confirmation, steps }
+    })
+  }
+
+  @Remote('scenarioSources')
+  async scenarioSources(projectId: string, kind: ScenarioSourceKind): Promise<ScenarioSourceOption[]> {
+    return this.run(async () => this.service!.scenarioSources(projectId, kind))
+  }
+
   @Remote('planTicket')
   async planTicket(ticketId: string, plan: PlanStep[], acceptance: { acId?: string; text: string }[]): Promise<TicketView> {
     return this.run(async () => this.service!.planTicket(ticketId, plan, acceptance))
+  }
+
+  @Remote('previewScenarioReplan')
+  async previewScenarioReplan(input: ScenarioReplanInput): Promise<ScenarioReplanPreview> {
+    return this.run(async () => this.service!.previewScenarioReplan(input))
+  }
+
+  @Remote('confirmScenarioReplan')
+  async confirmScenarioReplan(input: ScenarioReplanInput & { confirmation: string }): Promise<TicketView> {
+    return this.run(async () => this.service!.confirmScenarioReplan(input))
   }
 
   @Remote('startTicket')

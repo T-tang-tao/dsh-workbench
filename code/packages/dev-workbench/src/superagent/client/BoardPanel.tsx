@@ -6,6 +6,7 @@ import type {
 import type { PolicySaveResult, SuperagentStore } from './store.ts'
 import { switchProject, type SuperagentServices } from './session.ts'
 import { TechnicalAuditDialog } from './TechnicalAuditDialog.tsx'
+import { ScenarioTicketDialog } from './ScenarioTicketDialog.tsx'
 import { RequirementComposer } from './RequirementComposer.tsx'
 import { TicketModal } from './TicketModal.tsx'
 import { RunCenter } from './RunCenter.tsx'
@@ -39,6 +40,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
   const [drawer, setDrawer] = useState(false)
   const [composer, setComposer] = useState(false)
   const [auditOpen, setAuditOpen] = useState(false)
+  const [scenarioProject, setScenarioProject] = useState<string>()
   const [policyOpen, setPolicyOpen] = useState(false)
   const [runCenterOpen, setRunCenterOpen] = useState(false)
   // §11 共享选中态：单一紧凑看板，一处选中收窄协作图 / 团队 / 通讯 / 任务四块。
@@ -217,6 +219,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
             ))}
           </select>
           <button className="sa-btn" onClick={() => setAuditOpen(true)}>只读审计</button>
+          {store.canCreateScenarioTicket() && <button className="sa-btn" onClick={() => setScenarioProject(project.id)}>新建场景任务</button>}
           <button className="sa-btn sa-run-center-btn" onClick={() => setRunCenterOpen(true)} title="查看项目所有执行、日志事件、资源和恢复状态">运行中心</button>
           <button
             className="sa-btn sa-policy-head-btn"
@@ -438,6 +441,10 @@ export function SuperagentBoard({ store, services, sessionId }: {
         setAuditOpen(false)
         void store.select(ticketId)
         store.notify('只读审计已建单，确认后可从看板启动。')
+      }} />}
+      {scenarioProject === project.id && <ScenarioTicketDialog key={project.id} projectId={project.id} projectName={project.name} store={store} onClose={() => setScenarioProject(undefined)} onCreated={ticketId => {
+        setScenarioProject(undefined)
+        setModal(ticketId)
       }} />}
       {composer && (
         <RequirementComposer

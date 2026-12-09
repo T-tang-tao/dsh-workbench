@@ -43,11 +43,11 @@ export const testingScenario = defineScenario({ id: 'testing', version: 1, label
     } },
   ],
   sourceAssets: ["defect","test_report"],
-  launch: {"title":"设计或执行测试","placeholder":"描述目标需求、用例、测试环境或回归范围","expected":["测试范围与用例","环境检查及真实执行证据","结果分析与缺陷关联"],"boundary":"复用正式 Python 测试运行；必须通过环境与执行授权，不伪造测试结果。"},
+  launch: {"defaultWorkflowKind":"test-design","title":"设计或执行测试","placeholder":"描述目标需求、用例、测试环境或回归范围","expected":["测试范围与用例","环境检查及真实执行证据","结果分析与缺陷关联"],"boundary":"复用正式 Python 测试运行；必须通过环境与执行授权，不伪造测试结果。"},
   capabilities: {
     presets: ["dev-workbench","requirement-engineer"],
     skills: ["skill.test-design","skill.test-workflow","skill.assertion-check","skill.env-check","skill.report-template"],
-    prompts: ["agent.preset.dev-workbench","workflow.worker.stage.testing"],
+    prompts: ["agent.preset.dev-workbench","workflow.worker.stage.testing","workflow.worker.stage.test-development"],
     workflowKinds: ["test-design","test-run","automation"],
     entryCards: ["test-design","automation-dev","test-execution"],
     tools: ["dsh_dev_collect_cases","dsh_dev_preview_run","dsh_dev_list_runs"],
