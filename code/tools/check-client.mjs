@@ -24,7 +24,12 @@ for (const target of selectedPackages()) {
     },
   })
   const plugin = contribution.factory(name => {
-    if (name === 'react' || name === 'react/jsx-runtime') return { Component: class {}, createElement: () => null, forwardRef: render => render }
+    if (name === 'react' || name === 'react/jsx-runtime') return {
+      Component: class {},
+      createElement: () => null,
+      createContext: value => ({ Provider: () => value }),
+      forwardRef: render => render,
+    }
     throw new Error(`Unexpected external dependency: ${name}`)
   })
   plugin.apply({

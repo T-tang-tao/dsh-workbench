@@ -1,10 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useContext, useEffect, useRef, useState } from 'react'
 import { ArrowRight, Plus } from 'lucide-react'
 import type { WorkCreateRequest } from '../../work/model.js'
 import { errorText, value, type WorkbenchRemote } from '../api.js'
 import type { SectionId } from '../navigation.js'
 import { scenarioHandoffEntry, scenarioHandoffTargets, type ScenarioSourceAssetType } from '../../scenarios/asset-handoff.js'
-import { readProjectScenarioPreferences } from '../../scenarios/preferences.js'
+import { ScenarioCompositionContext } from '../../scenarios/client/useScenarioComposition.js'
 
 type SourceType = ScenarioSourceAssetType
 
@@ -36,7 +36,9 @@ export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourc
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [target, setTarget] = useState('')
-  const targets = scenarioHandoffTargets(sourceType, workspaceRoot ? readProjectScenarioPreferences(workspaceRoot, projectId).enabled : undefined)
+  const composition = useContext(ScenarioCompositionContext)
+  const enabled = composition?.workspaceRoot === workspaceRoot && composition?.projectId === projectId ? composition.enabled : []
+  const targets = scenarioHandoffTargets(sourceType, enabled)
   const selectedTarget = targets.find(item => item?.id === target)
   const pending = useRef(false)
   const generation = useRef(0)
@@ -49,7 +51,7 @@ export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourc
     return () => { generation.current += 1 }
   }, [api, workspaceRoot, projectId, sourceType, sourceId, sourceRevision])
   const create = async () => {
-    if (pending.current || !projectId || !sourceId) return
+    if (pending.current || !projectId || !sourceId || (target && !selectedTarget)) return
     const requestGeneration = generation.current
     pending.current = true
     setBusy(true)
@@ -86,5 +88,5 @@ export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourc
       }
     }
   }
-  return <span className="twb-inline-actions">{!!targets.length && <select aria-label="续接目标场景" title="选择下一业务场景，不会自动执行" value={selectedTarget?.id ?? ''} disabled={busy} onChange={event => { setTarget(event.target.value); setError('') }}><option value="">通用工作</option>{targets.map(item => item && <option key={item.id} value={item.id}>{item.label}</option>)}</select>}<button type="button" disabled={busy || !projectId || !sourceId} title={!projectId ? '需要先选择项目' : undefined} onClick={() => { void create() }}>{busy ? '正在创建…' : <><Plus size={14} />续接到工作任务<ArrowRight size={13} /></>}</button>{error && <span className="twb-tone-amber" role="status">{error}</span>}</span>
+  return <span className="twb-inline-actions">{!!targets.length && <select aria-label="续接目标场景" title="选择下一业务场景，不会自动执行" value={selectedTarget?.id ?? ''} disabled={busy} onChange={event => { setTarget(event.target.value); setError('') }}><option value="">通用工作</option>{targets.map(item => item && <option key={item.id} value={item.id}>{item.label}</option>)}</select>}<button type="button" disabled={busy || !projectId || !sourceId || !!(target && !selectedTarget)} title={!projectId ? '需要先选择项目' : undefined} onClick={() => { void create() }}>{busy ? '正在创建…' : <><Plus size={14} />续接到工作任务<ArrowRight size={13} /></>}</button>{target && !selectedTarget && <button type="button" onClick={() => setTarget('')}>目标场景暂不可用，改用通用工作</button>}{error && <span className="twb-tone-amber" role="status">{error}</span>}</span>
 }

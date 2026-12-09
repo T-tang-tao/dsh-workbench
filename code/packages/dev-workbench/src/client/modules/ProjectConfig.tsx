@@ -5,7 +5,7 @@ import { Field, Hint, type ModuleProps } from '../ui.js'
 import { ConnectionSettings, type WorkbenchConfig } from './ConnectionSettings.js'
 
 /** 项目配置：连接设置、工作区默认项、目录迁移与环境概况。 */
-export function ProjectConfig({ store, state, navigate, form }: ModuleProps & { form: ConfigForm<WorkbenchConfig> }) {
+export function ProjectConfig({ store, state, navigate, form, scenarioSettings }: ModuleProps & { form: ConfigForm<WorkbenchConfig>; scenarioSettings?: React.ReactNode }) {
   const workspace = state.workspace
   const projects = workspace?.projects || []
   const [projectsRoot, setProjectsRoot] = useState(workspace?.projectsRoot || '')
@@ -57,6 +57,7 @@ export function ProjectConfig({ store, state, navigate, form }: ModuleProps & { 
       <div className="twb-inline-actions"><button className="twb-primary" disabled={!canSave || !dirty} title={!canSave ? '当前设置不可修改或正在保存。' : !dirty ? '没有需要保存的修改。' : undefined} onClick={() => { void submit() }}><Save size={15} />{busy ? '正在保存…' : saved ? '已保存' : '保存设置'}</button></div>
       <p className="twb-muted">默认项目目录留空时，新建项目会放在项目数据目录中；项目顺序：当前项目 → 默认项目 → 列表首个。</p>
     </section>
+    {scenarioSettings}
     <section className="twb-card"><div className="twb-section-head"><div><h2><FolderTree size={18} />项目目录迁移<Hint text="将项目移动到默认项目目录。执行前可先预览影响。" /></h2></div></div>
       <p className="twb-muted">修改默认项目目录后，请先保存再迁移。</p>
       <details className="twb-identity"><summary>目标位置</summary><code>{migrationTarget || '暂未设置'}</code></details>

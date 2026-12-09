@@ -4,8 +4,10 @@ import { scenarioRegistry } from '../builtins.js'
 import type { ProjectScenarioPreferences, ScenarioPreferences } from '../preferences.js'
 
 type PreferenceScope = 'workspace' | 'project'
-export function ScenarioControls({ preferences, workspacePreferences, projectId, selected, onSelect, onToggle, onReset, onInherit, disabled }: {
+export function ScenarioControls({ preferences, visibleIds, onConfigure, workspacePreferences, projectId, selected, onSelect, onToggle, onReset, onInherit, disabled }: {
   preferences: ProjectScenarioPreferences
+  visibleIds: readonly string[]
+  onConfigure: () => void
   workspacePreferences: ScenarioPreferences
   projectId: string
   selected: string
@@ -21,13 +23,13 @@ export function ScenarioControls({ preferences, workspacePreferences, projectId,
   return <>
     <label className="twb-environment-select"><span>研发场景</span><select aria-label="研发场景" value={selected} onChange={event => onSelect(event.target.value)}>
       <option value="">全部场景</option>
-      {scenarioRegistry.list().filter(item => preferences.enabled.includes(item.id)).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+      {scenarioRegistry.list().filter(item => visibleIds.includes(item.id)).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
     </select></label>
-    <details className="twb-more twb-scenario-menu"><summary aria-label="管理研发场景"><Settings2 size={14} />场景管理</summary>
+    <details className="twb-more twb-scenario-menu"><summary aria-label="场景显示偏好"><Settings2 size={14} />显示偏好</summary>
       <div className="twb-more-menu twb-scenario-menu-content">
-        <div className="twb-more-reason">选择需要显示的研发场景。隐藏场景不会删除资产或停止任务。</div>
-        {projectId && <><label><span>配置范围</span><select aria-label="场景配置范围" value={editingScope} onChange={event => setScope(event.target.value === 'project' ? 'project' : 'workspace')}><option value="project">当前项目</option><option value="workspace">工作区默认</option></select></label>
-        <div className="twb-more-reason">{editingScope === 'project' ? (preferences.inherited ? '当前项目继承工作区默认；修改后成为独立配置。' : '当前项目使用独立配置。') : '工作区默认适用于未设置独立配置的项目。'}</div></>}
+        <div className="twb-more-reason">选择个人导航中显示的场景。</div><button type="button" onClick={onConfigure}>配置场景组合</button>
+        {projectId && <><label><span>偏好范围</span><select aria-label="场景偏好范围" value={editingScope} onChange={event => setScope(event.target.value === 'project' ? 'project' : 'workspace')}><option value="project">当前项目</option><option value="workspace">工作区默认</option></select></label>
+        <div className="twb-more-reason">{editingScope === 'project' ? (preferences.inherited ? '当前项目继承工作区默认；修改后成为项目显示偏好。' : '当前项目使用单独的显示偏好。') : '工作区默认适用于未设置显示偏好的项目。'}</div></>}
         {scenarioRegistry.list().map(item => <label key={item.id} className="twb-scenario-option">
           <input type="checkbox" disabled={disabled} checked={editing.enabled.includes(item.id)} onChange={event => onToggle(editingScope, item.id, event.target.checked)} />
           <span><strong>{item.label}</strong><small>{item.description}</small>{!!item.dependencies?.length && <small>依赖：{item.dependencies.map(id => scenarioRegistry.get(id)?.label ?? id).join('、')}</small>}</span>

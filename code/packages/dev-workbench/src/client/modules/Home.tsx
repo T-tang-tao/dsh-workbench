@@ -40,11 +40,12 @@ export function openAllWorks(
 }
 
 type HomeProps = ModuleProps & {
+  scenarioEntries?: React.ReactNode
   projectId: string
   onProjectChange: (projectId: string) => void
 }
 
-export function Home({ store, state, navigate, services, projectId, onProjectChange }: HomeProps) {
+export function Home({ store, state, navigate, services, projectId, onProjectChange, scenarioEntries }: HomeProps) {
   const [goal, setGoal] = useState('')
   const [works, setWorks] = useState<Work[]>()
   const [listLoading, setListLoading] = useState(true)
@@ -190,6 +191,7 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
       <div className="twb-section-head"><div><h2>快速发起<Hint text="意图卡只提供建议，最终计划由主控结合上下文决定。" /></h2></div></div>
       <div className="twb-home-intent-grid">{intents.map(item => { const Icon = item.icon; return <button key={item.id} className="twb-home-intent" disabled={entryLocked} onClick={() => chooseIntent(item.title)}><Icon size={18} /><strong>{item.title}</strong><span>{item.description}</span></button> })}</div>
     </section>
+    {scenarioEntries}
     <section className="twb-home-columns">
       <HomeList loading={listPending} title="等你处理的工作" empty="暂无需要处理的工作" works={works?.filter(work => work.status === 'waiting_human')} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} footer={<p className="twb-muted twb-home-list-note">问题、缺陷、方案、用例与任务单的待决事项在「待我决定」。<button className="twb-link" onClick={() => navigate('cockpit')}>去查看<ArrowRight size={13} /></button></p>} />
       <HomeList loading={listPending} title="阻塞" empty="暂无阻塞工作任务" works={blocked} onOpenAll={openAllWorksAction} onOpenWork={workId => openWorkDetail(store, navigate, workId)} />
