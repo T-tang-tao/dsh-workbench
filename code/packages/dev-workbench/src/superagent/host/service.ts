@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { buildAgentExtensions } from './extensions.ts'
 import { join, relative, resolve } from 'node:path'
@@ -22,6 +23,7 @@ import { boardStats, stageProgress } from './board.ts'
 import { attachNeedsRefresh, contextOf, importedStagesFor, mergeImportedStages, nextActionFor, originSummary, shortHash, stageAfterImported, stageLabel, STAGE_LABELS, STAGE_ROLES } from './context.ts'
 import { buildTaskWorkflow } from './workflow.ts'
 import { assertUpgradedWorkflow, FULL_STAGES, resolveWorkflowRoute } from './workflow-route.ts'
+import { adaptDefaultCompositionPlan, COMPOSITION_RESOLVER_VERSION, resolveCompositionPreview, resolveCompositionRoute } from './composition-preview.ts'
 export { stagesFor } from './workflow-route.ts'
 import { EffectQueue } from './effects.ts'
 import { buildWorkControlPrompt, buildWorkerPromptWithTrace, formatPriorBlock, ORCHESTRATOR_PROMPT, type WorkerPromptResult } from './prompts.ts'
@@ -213,7 +215,10 @@ export class SuperagentService {
       runtime: this.deps.runtime,
       isolation: this.isolation,
       stops: this.stops,
-      revalidate: ticket => this.approvalDesk.revalidate(ticket),
+      revalidate: async ticket => {
+        await this.assertFreshScenarioComposition(ticket)
+        await this.approvalDesk.revalidate(ticket)
+      },
       instruction: ticket => this.instruction(ticket),
       timeoutMinutes: ticket => {
         const maximum = effectiveTimeoutMinutes(this.projectPolicy(ticket.projectId).timeoutMinutes, this.config.defaultTimeoutMinutes)
@@ -975,15 +980,11 @@ export class SuperagentService {
     }
   }
 
-  async createTicket(input: CreateTicketInput, createdBy: string): Promise<TicketView> {
+  private async prepareTicket(input: CreateTicketInput) {
     const title = input.title.trim()
     const goal = input.goal.trim()
     if (!title) throw new Error('任务标题不能为空')
     if (!goal) throw new Error('任务目标不能为空')
-    if (input.requestId) {
-      const existing = this.store.idempotency(`create:${input.requestId}`)
-      if (existing) return this.view(this.mustTicket(existing))
-    }
     const project = await this.requireProject(input.projectId)
     const dependsOn = normalizeTicketDependencies(input.dependsOn, project.id, id => this.store.ticket(id))
     const callSession = callerSessionId()
@@ -998,8 +999,18 @@ export class SuperagentService {
         throw new Error(`任务单项目必须属于该工作任务的关联项目：${project.id}`)
       }
     }
-    const sourceKind = input.sourceKind ?? (workContext ? 'work' : createdBy.startsWith('sa-orchestrator') ? 'chat' : 'workbench')
-    const kind = input.kind?.trim() || 'requirement'
+    if (callSession && input.scenarioEntry && input.scenarioEntry !== workContext?.scenarioId) {
+      throw new Error('Agent 必须沿用工作任务已保存的场景入口')
+    }
+    const entry = workContext?.scenarioId ?? input.scenarioEntry
+    if (input.scenarioStepIds && (!entry || callSession)) throw new Error('跨场景步骤必须由用户明确确认')
+    if (entry && workContext && !workContext.projectIds.includes(project.id)) {
+      throw new Error('场景工作任务必须明确关联本次执行项目')
+    }
+    const source = workContext?.scenarioSource
+    const routeInput = { entry, kind: input.kind, stages: input.stages, risk: input.workflowRisk, sourceType: source?.assetType }
+    const sceneRoute = entry ? resolveCompositionRoute(routeInput) : undefined
+    const kind = sceneRoute?.kind ?? (input.kind?.trim() || 'requirement')
     const technicalAudit = kind === TECHNICAL_AUDIT ? normalizeAuditScope(input.technicalAudit) : undefined
     if (input.technicalAudit !== undefined && !technicalAudit) throw new Error('仅 technical-audit 类型可以提交审计范围')
     if (technicalAudit && (callSession || input.stages?.length || input.plan?.length || input.origin || input.importedStages?.length)) {
@@ -1007,7 +1018,7 @@ export class SuperagentService {
     }
     const workflowRisk = input.workflowRisk
     if (workflowRisk !== undefined && !['low', 'medium', 'high'].includes(workflowRisk)) throw new Error('流程风险必须是 low、medium 或 high')
-    const route = resolveWorkflowRoute(kind, input.stages, workflowRisk)
+    const route = sceneRoute?.route ?? resolveWorkflowRoute(kind, input.stages, workflowRisk)
     if (route.needsPlanConfirmation) throw new Error('已确认高风险，缩短阶段不可执行；请先确认完整计划')
     const stages: StageState[] = route.stages.map(name => ({ name, status: 'PENDING' }))
     const origin = input.origin
@@ -1049,10 +1060,72 @@ export class SuperagentService {
       : input.plan?.length
       ? input.plan
       : defaultPlan(stages.filter(item => item.status !== 'PASSED').map(item => item.name), projectPolicy)
-    const normalized = normalizePlan(rawPlan, goal, input.agentId)
+    const normalized = normalizePlan(entry && !input.plan?.length && !technicalAudit ? adaptDefaultCompositionPlan(kind, rawPlan) : rawPlan, goal, input.agentId)
     const plan = applyReviewPolicy(route.riskUpgrade ? normalized.map(step => ({ ...step, status: 'PENDING' as const })) : normalized, projectPolicy).plan
     if (route.riskUpgrade) assertUpgradedWorkflow(plan, stages)
     assertPlanDependencies(plan, stages.map(item => item.name))
+    const composition = entry ? await this.readScenarioComposition(project.id) : undefined
+    const preview = composition ? resolveCompositionPreview({
+      ...routeInput, composition, target: { workspaceRoot: composition.workspaceRoot, projectId: project.id },
+      plan, completedStages: stages.filter(item => item.status === 'PASSED').map(item => item.name),
+      agents: this.store.agents(), stepScenarioIds: input.scenarioStepIds,
+    }) : undefined
+    const confirmation = preview?.resolution === 'needs-confirmation'
+      ? createHash('sha256').update(JSON.stringify({
+        projectId: project.id, title, goal, source, acceptance, dependsOn, origin, imported, preview,
+      })).digest('hex') : undefined
+    return { title, goal, project, dependsOn, workContext, source, entry, kind, technicalAudit, workflowRisk, route, stages, stage, origin, imported, acceptance, projectPolicy, plan, preview: preview && { ...preview, confirmation } }
+  }
+
+  private async readScenarioComposition(projectId: string) {
+    const composition = await this.deps.workControl?.composition?.(projectId)
+    if (!composition || composition.projectId !== projectId) throw new Error('无法读取当前项目的场景组合')
+    return composition
+  }
+
+  private async assertFreshScenarioComposition(ticket: TicketRecord): Promise<void> {
+    const saved = ticket.scenarioComposition
+    if (!saved || this.store.assignments(ticket.ticketId).length > 0) return
+    const current = await this.readScenarioComposition(ticket.projectId)
+    if (saved.resolverVersion !== COMPOSITION_RESOLVER_VERSION || current.workspaceRoot !== saved.workspaceIdentity
+      || current.workspaceRevision !== saved.workspaceRevision || current.projectRevision !== saved.projectRevision
+      || JSON.stringify(current.scenarioVersions) !== JSON.stringify(saved.scenarioVersions)) {
+      throw new Error('场景组合已变化，请重新预览并确认任务计划')
+    }
+  }
+
+  async previewTicketComposition(input: CreateTicketInput) {
+    const { preview } = await this.prepareTicket(input)
+    return preview
+  }
+
+  async createTicket(input: CreateTicketInput, createdBy: string): Promise<TicketView> {
+    if (input.requestId) {
+      const existing = this.store.idempotency(`create:${input.requestId}`)
+      if (existing) return this.view(this.mustTicket(existing))
+    }
+    const {
+      title, goal, project, dependsOn, workContext, source, entry, kind, technicalAudit, workflowRisk,
+      route, stages, stage, origin, imported, acceptance, projectPolicy, plan, preview,
+    } = await this.prepareTicket(input)
+    if (preview?.resolution === 'blocked' || (preview?.resolution === 'needs-confirmation'
+      && (callerSessionId() || createdBy !== 'ui' || input.scenarioConfirmation !== preview.confirmation))) {
+      const reason = preview.diagnostics.filter(item => item.severity !== 'info').map(item => item.message).join('；')
+      throw new Error(preview.resolution === 'blocked' ? reason : '请重新预览并确认场景任务：' + reason)
+    }
+    if (input.scenarioConfirmation && input.scenarioConfirmation !== preview?.confirmation) throw new Error('场景计划已变化，请重新预览并确认')
+    const scenarioComposition: TicketRecord['scenarioComposition'] = preview && entry ? {
+      entry, resolverVersion: preview.resolverVersion, workspaceIdentity: preview.config.workspaceRoot,
+      workspaceRevision: preview.config.workspaceRevision, projectRevision: preview.config.projectRevision,
+      scenarioVersions: preview.config.scenarioVersions, primaryScenarioIds: preview.primaryScenarioIds,
+      requiredScenarioIds: preview.requiredScenarioIds,
+      steps: preview.steps.map(item => {
+        if (!item.agentId || !item.preset) throw new Error('场景计划缺少可派发角色')
+        return { stepId: item.step.id, scenarioIds: item.scenarioIds, agentId: item.agentId, preset: item.preset }
+      }),
+      ...(source ? { source } : {}),
+    } : undefined
+    const sourceKind = input.sourceKind ?? (workContext ? 'work' : createdBy.startsWith('sa-orchestrator') ? 'chat' : 'workbench')
     const ticketId = this.nextTicketId()
     const now = new Date().toISOString()
     let links = (input.links ?? []).filter(link => link.kind !== 'text')
@@ -1105,6 +1178,7 @@ export class SuperagentService {
       ...(workflowRisk ? { workflowRisk } : {}),
       ...(technicalAudit ? { technicalAudit } : {}),
       sourceKind,
+      ...(scenarioComposition ? { scenarioComposition } : {}),
       status,
       stage,
       stages: stages.map(item => item.name === stage && item.status !== 'PASSED'
@@ -1152,6 +1226,7 @@ export class SuperagentService {
   async planTicket(ticketId: string, plan: PlanStep[], acceptance?: { acId?: string; text: string }[]): Promise<TicketView> {
     return this.store.updateTicket(ticketId, current => {
       if (current.kind === TECHNICAL_AUDIT) throw new Error('技术审计范围与计划固定，变更范围请重新确认并建单')
+      if (current.scenarioComposition) throw new Error('场景任务计划需重新预览并确认，不能通过旧入口替换')
       if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(current.status)) throw new Error(`任务单已结束（${current.status}），不能修改计划`)
       const nextAcceptance = acceptance?.length
         ? acceptance.map((item, index) => ({ acId: item.acId ?? `AC-${String(index + 1).padStart(2, '0')}`, text: item.text, status: 'pending' as const }))
@@ -1180,6 +1255,7 @@ export class SuperagentService {
     let ticket = this.mustTicket(ticketId)
     if (ticket.status === 'CREATED') throw new Error('Ticket 还没有计划或验收标准，不能启动')
     if (ticket.status !== 'READY') throw new Error(`Ticket 当前状态 ${ticket.status}，不能启动`)
+    await this.assertFreshScenarioComposition(ticket)
     assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     const policy = this.projectPolicy(ticket.projectId)
     const reviewed = applyReviewPolicy(ticket.plan, policy, true)
@@ -1400,6 +1476,7 @@ export class SuperagentService {
     if (!['BLOCKED', 'REVIEW'].includes(ticket.status)) throw new Error(`只有 BLOCKED/REVIEW 可以重试，当前 ${ticket.status}`)
     if (ticket.queuedRetry) return this.view(ticket)
     if (ticket.attempt >= ticket.maxAttempts) throw new Error(`已达最大重试次数 ${ticket.maxAttempts}，请拆分新 Ticket`)
+    await this.assertFreshScenarioComposition(ticket)
     assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     const latest = this.store.assignments(ticketId).at(-1)
     if (mode === 'reassign' || !latest) {

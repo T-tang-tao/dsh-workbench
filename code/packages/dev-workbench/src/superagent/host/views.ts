@@ -75,6 +75,7 @@ export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | 
     goal: projected.goal,
     kind: projected.kind,
     sourceKind: projected.sourceKind,
+    ...(projected.scenarioComposition ? { scenarioComposition: projected.scenarioComposition } : {}),
     ...(projected.workflowRisk ? { workflowRisk: projected.workflowRisk } : {}),
     status: projected.status,
     stage: projected.stage,

@@ -74,6 +74,7 @@ const sharedRemoteInventory = {
   "tickets": "Ticket 与执行",
   "ticket": "Ticket 与执行",
   "createTicket": "Ticket 与执行",
+  "previewTicketComposition": "Ticket 与执行",
   "planTicket": "Ticket 与执行",
   "startTicket": "Ticket 与执行",
   "continueTicket": "Ticket 与执行",

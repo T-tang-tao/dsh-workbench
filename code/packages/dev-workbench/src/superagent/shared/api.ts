@@ -232,7 +232,31 @@ export interface WorkControlBindResult {
   title: string
 }
 
+export interface ScenarioTicketComposition {
+  entry: string
+  resolverVersion: number
+  workspaceIdentity: string
+  workspaceRevision: number
+  projectRevision: number
+  scenarioVersions: { id: string; version: number }[]
+  primaryScenarioIds: string[]
+  requiredScenarioIds: string[]
+  steps: { stepId: string; scenarioIds: string[]; agentId: string; preset: string }[]
+  source?: { projectId: string; assetType: string; assetId: string; revision?: string }
+}
+
+export interface ScenarioTicketPreview {
+  kind: string
+  stages: StageName[]
+  primaryScenarioIds: string[]
+  requiredScenarioIds: string[]
+  diagnostics: { code: string; severity: 'block' | 'confirm' | 'info'; message: string; stepId?: string }[]
+  resolution: 'blocked' | 'needs-confirmation' | 'resolved'
+  confirmation?: string
+}
+
 export interface TicketView {
+  scenarioComposition?: ScenarioTicketComposition
   ticketId: string
   projectId: string
   projectRoot: string
@@ -794,6 +818,11 @@ export interface TechnicalAuditScope {
 }
 
 export interface CreateTicketInput {
+  /** Explicit professional entry for a direct human request. Work callers use the saved Work origin. */
+  scenarioEntry?: string
+  scenarioStepIds?: Record<string, string>
+  /** Digest returned by the read-only preview and explicitly confirmed by the human caller. */
+  scenarioConfirmation?: string
   projectId: string
   title: string
   goal: string

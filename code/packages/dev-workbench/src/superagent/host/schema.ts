@@ -112,6 +112,18 @@ export const ticketSchema = z.object({
   goal: z.string(),
   kind: z.string(),
   workflowRisk: z.enum(['low', 'medium', 'high']).optional(),
+  scenarioComposition: z.object({
+    entry: z.string(),
+    resolverVersion: z.number().int().positive(),
+    workspaceIdentity: z.string(),
+    workspaceRevision: z.number().int().nonnegative(),
+    projectRevision: z.number().int().nonnegative(),
+    scenarioVersions: z.array(z.object({ id: z.string(), version: z.number().int().positive() })),
+    primaryScenarioIds: z.array(z.string()),
+    requiredScenarioIds: z.array(z.string()),
+    steps: z.array(z.object({ stepId: z.string(), scenarioIds: z.array(z.string()), agentId: z.string(), preset: z.string() })),
+    source: z.object({ projectId: z.string(), assetType: z.string(), assetId: z.string(), revision: z.string().optional() }).optional(),
+  }).optional(),
   technicalAudit: z.object({
     paths: z.array(z.string()),
     dimensions: z.array(z.string()),

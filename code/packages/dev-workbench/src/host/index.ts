@@ -188,6 +188,12 @@ export class TestWorkbench extends TypertRemoteService {
     internalRegistry.provide<ContextCenterPort>('context-center', { context: request => this.projectContext(request, signal()) })
     internalRegistry.provide<WorkControlPort>('work-control', {
       context: workId => this.workControlContext(workId),
+      composition: async projectId => {
+        await this.ready()
+        const root = this.snapshot().workspaceRoot
+        await this.assertCompositionScope(root, projectId)
+        return this.compositions!.read(workspaceIdentity(root), projectId)
+      },
       bind: async (workId, binding: WorkMainControlBinding, expectedRevision: number) => {
         await this.ready()
         await this.workService!.bindMainControl({ workId, expectedRevision, ...binding }, binding.boundBy)

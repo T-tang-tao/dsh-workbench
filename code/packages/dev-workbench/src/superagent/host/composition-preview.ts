@@ -39,7 +39,7 @@ export interface CompositionPreviewInput extends CompositionRouteInput {
 
 type RoleReason = 'primary' | 'shared' | 'conditional-ui' | 'mandatory-review'
 type CapabilityType = 'preset' | 'skill' | 'prompt' | 'tool'
-interface CapabilityReference {
+export interface CapabilityReference {
   id: string
   type: CapabilityType
   scenarioIds: string[]
@@ -126,7 +126,7 @@ export function adaptDefaultCompositionPlan(kind: string, plan: readonly PlanSte
 }
 
 /** Match the prepared step exactly. Legacy pickAgent/pickAgentForStep remain untouched. */
-function strictStepAgent(agents: readonly AgentRecord[], step: PlanStep): AgentRecord | undefined {
+export function strictStepAgent(agents: readonly AgentRecord[], step: PlanStep): AgentRecord | undefined {
   const candidate = agents.find(item => item.agentId === step.agentId && item.enabled && item.assignable)
   if (!candidate) return undefined
   if (step.role !== 'review') return candidate
@@ -235,7 +235,7 @@ export function resolveCompositionPreview(input: CompositionPreviewInput, regist
       role.scenarioIds = orderedIds(registry, [...role.scenarioIds, ...owners])
       if (!role.reasons.includes(reason)) role.reasons.push(reason)
     }
-    return { step, requestedAgentId: step.agentId, agentId: agent?.agentId, scenarioIds: owners, reason }
+    return { step, requestedAgentId: step.agentId, agentId: agent?.agentId, preset: agent?.preset, scenarioIds: owners, reason }
   })
   // Registry dependencies are part of the expected composition, not silently enabled.
   const addDependencies = (id: string): void => {
@@ -247,13 +247,16 @@ export function resolveCompositionPreview(input: CompositionPreviewInput, regist
   const requiredScenarioIds = orderedIds(registry, required)
   const expansionScenarioIds = requiredScenarioIds.filter(id => !enabled.has(id))
   if (expansionScenarioIds.length) diagnostics.push(diagnostic('scenario-expansion', 'confirm', '本任务需要额外场景：' + expansionScenarioIds.join('、') + '；不自动修改项目组合。'))
+  if (requiredScenarioIds.some(id => !primary.has(id) && Object.values(input.stepScenarioIds ?? {}).includes(id))) {
+    diagnostics.push(diagnostic('cross-scenario', 'confirm', '请确认计划中明确标注的跨场景工作。'))
+  }
   const capabilities = capabilityReferences(registry, requiredScenarioIds, input.catalog)
   for (const capability of capabilities) {
     if (capability.availability === 'missing' || capability.availability === 'unavailable' || capability.health === 'unhealthy') {
       diagnostics.push(diagnostic('capability-reference-unavailable', 'info', '声明能力未登记或不可用：' + capability.id + '；具体步骤授权与运行条件由原 Host 门禁核验。'))
     }
   }
-  const resolution = diagnostics.some(item => item.severity === 'block') ? 'blocked'
+  const resolution: 'blocked' | 'needs-confirmation' | 'resolved' = diagnostics.some(item => item.severity === 'block') ? 'blocked'
     : diagnostics.some(item => item.severity === 'confirm') ? 'needs-confirmation' : 'resolved'
   return {
     resolverVersion: COMPOSITION_RESOLVER_VERSION,

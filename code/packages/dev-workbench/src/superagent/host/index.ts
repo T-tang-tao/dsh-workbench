@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '../shared/errors.ts'
 import type {
-  AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView,
+  AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView, ScenarioTicketPreview,
   PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView, WorkControlView, WorkControlBindResult,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
@@ -350,6 +350,16 @@ export class Superagent extends TypertRemoteService {
   @Remote('createTicket')
   async createTicket(input: CreateTicketInput): Promise<TicketView> {
     return this.run(async () => this.service!.createTicket(input, callerSessionId() ?? 'ui'))
+  }
+
+  @Remote('previewTicketComposition')
+  async previewTicketComposition(input: CreateTicketInput): Promise<ScenarioTicketPreview | null> {
+    return this.run(async () => {
+      const preview = await this.service!.previewTicketComposition(input)
+      if (!preview) return null
+      const { kind, primaryScenarioIds, requiredScenarioIds, diagnostics, resolution, confirmation } = preview
+      return { kind, stages: preview.route.stages, primaryScenarioIds, requiredScenarioIds, diagnostics, resolution, confirmation }
+    })
   }
 
   @Remote('planTicket')

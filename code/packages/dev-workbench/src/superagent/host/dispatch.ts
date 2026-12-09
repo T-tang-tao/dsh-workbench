@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { strictStepAgent } from './composition-preview.ts'
 import { REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, reviewTargetFor } from './agents.ts'
 import type { PolicyEngine } from './policy.ts'
 import { currentStep } from './plan.ts'
+import type { PlanStep } from '../shared/api.ts'
 import { rolePrompt, type WorkerPromptResult } from './prompts.ts'
 import { withComposedHash } from './promptPack.ts'
 import type { Runtime } from './runtime.ts'
@@ -26,6 +28,15 @@ export class RetryStopUnconfirmedError extends Error {
 
 function deadlineFrom(now: string, timeoutMinutes: number): string {
   return new Date(Date.parse(now) + timeoutMinutes * 60_000).toISOString()
+}
+
+function scenarioAgent(ticket: TicketRecord, agents: ReturnType<Store['agents']>, step?: PlanStep) {
+  if (!step) return undefined
+  const agent = strictStepAgent(agents, step)
+  const saved = ticket.scenarioComposition?.steps.find(item => item.stepId === step.id)
+  // Only current Host review policy may add an independent review after confirmation.
+  return saved ? agent?.agentId === saved.agentId && agent.preset === saved.preset ? agent : undefined
+    : step.role === 'review' ? agent : undefined
 }
 
 export interface DispatchDeps {
@@ -68,9 +79,10 @@ export class Dispatcher {
     const audit = ticket.kind === TECHNICAL_AUDIT
     if (audit && (!ticket.technicalAudit || ticket.stage !== 'analysis' || step?.role !== 'execute')) throw new Error('技术审计缺少有效的只读分析计划')
     const reviewTarget = reviewStep && step ? reviewTargetFor(step.stage) : undefined
-    const agent = step
-      ? pickAgentForStep(this.store.agents(), step)
-      : pickAgent(this.store.agents(), ticket.stage)
+    const agents = this.store.agents()
+    const agent = ticket.scenarioComposition
+      ? scenarioAgent(ticket, agents, step)
+      : step ? pickAgentForStep(agents, step) : pickAgent(agents, ticket.stage)
     if (!agent && reviewTarget) {
       const label = reviewTarget === 'code' ? '代码' : '需求'
       throw new Error(`固定${label} Reviewer 未绑定：需要 ${REVIEWER_AGENT[reviewTarget]} / ${REVIEWER_PRESET[reviewTarget]}，且 enabled、assignable`)
@@ -249,6 +261,12 @@ export class Dispatcher {
     const audit = ticket.kind === TECHNICAL_AUDIT
     if (audit && (!ticket.technicalAudit || ticket.stage !== 'analysis' || !step || step.role !== 'execute' || reviewStep)) throw new Error('技术审计缺少有效的只读分析计划')
     let agent = this.store.agent(assignment.agentId)
+    if (ticket.scenarioComposition) {
+      const exact = scenarioAgent(ticket, this.store.agents(), step)
+      if (!step || !exact || exact.agentId !== assignment.agentId || step.stage !== ticket.stage) {
+        throw new Error('原场景步骤的 Agent 或执行阶段已失效')
+      }
+    }
     if (reviewStep) {
       if (!step || step.role !== 'review') throw new Error('审核分派没有关联审核步骤')
       if (assignment.stage !== ticket.stage || step.stage !== ticket.stage) {

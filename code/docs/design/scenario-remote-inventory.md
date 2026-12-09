@@ -228,6 +228,7 @@ issues: 170
 | Work 与主控 | `workControlContext` | `workControlContext` | shared run |
 | Work 与主控 | `bindWorkControl` | `ensureWorkControl` | shared run |
 | Ticket 与执行 | `createTicket` | `createTicket` | shared run |
+| Ticket 与执行 | `previewTicketComposition` | `previewTicketComposition` | shared run |
 | Ticket 与执行 | `planTicket` | `planTicket` | shared run |
 | Ticket 与执行 | `startTicket` | `startTicket` | shared run |
 | Ticket 与执行 | `continueTicket` | `continueTicket` | shared run |

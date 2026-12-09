@@ -226,6 +226,8 @@ export interface WorkMainControlBinding {
 
 /** Cross-module port: read the Work context and persist the session binding. */
 export interface WorkControlPort {
+  /** Read the current project composition using the owning Host's workspace identity. */
+  composition?(projectId: string): Promise<import('../scenarios/composition.js').ScenarioCompositionView>
   context(workId: string): Promise<WorkControlContext | undefined>
   bind(workId: string, binding: WorkMainControlBinding, expectedRevision: number): Promise<void>
 }

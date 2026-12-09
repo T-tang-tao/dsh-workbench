@@ -5,12 +5,16 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
 import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
-import type { Runtime } from '../../src/superagent/host/runtime.ts'
+import { Runtime } from '../../src/superagent/host/runtime.ts'
+import { withCallerSession } from '../../src/superagent/host/call-session.ts'
 import type { AssignmentRecord, PolicyRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
 import { SuperagentService } from '../../src/superagent/host/service.ts'
 import { Store } from '../../src/superagent/host/store.ts'
 import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
 import type { CreateTicketInput, PlanStep, ProjectPolicy } from '../../src/superagent/shared/api.ts'
+import type { WorkControlPort } from '../../src/shared/ports.ts'
+import { ScenarioCompositionService } from '../../src/scenarios/composition.ts'
+import { scenarioRegistry } from '../../src/scenarios/builtins.ts'
 
 const NOW = '2026-11-08T00:00:00.000Z'
 
@@ -84,6 +88,7 @@ function makeService(
     role: 'worker'
     preset: string
   }>(),
+  workControl?: WorkControlPort,
 ): SuperagentService {
   const ensured: Array<{ sessionId: string; permission: string; preset: string }> = []
   const runtime = {
@@ -131,7 +136,7 @@ function makeService(
       createdAt: NOW,
     }),
   } as unknown as PolicyEngine
-  const service = new SuperagentService({ store, config: { ...DEFAULT_CONFIG, maxConcurrentWorkers }, runtime, workbench, policy })
+  const service = new SuperagentService({ store, config: { ...DEFAULT_CONFIG, maxConcurrentWorkers }, runtime, workbench, policy, workControl })
   Object.defineProperty(service, 'testEnsuredSessions', { value: ensured })
   return service
 }
@@ -162,6 +167,71 @@ describe('review policy wiring', () => {
   async function seedAgents(repo: Store): Promise<void> {
     for (const agent of AGENT_SEEDS) await repo.putAgent(agent)
   }
+
+  it('uses the same Host preview and create plan, then blocks a stale first start', async () => {
+    const repo = store()
+    await seedAgents(repo)
+    const rows = new Map()
+    const config = new ScenarioCompositionService(scenarioRegistry, {
+      get: key => rows.get(key), put: async (key, value) => { rows.set(key, value) },
+    })
+    const service = makeService(repo, undefined, undefined, {
+      composition: async projectId => config.read('workspace', projectId),
+      context: async () => undefined,
+      bind: async () => undefined,
+    })
+    const input = { title: '版本计划', goal: '确定范围', projectId: 'demo', scenarioEntry: 'release', autonomy: 'confirm' as const, acceptance: [{ text: '列出验收与回滚' }] }
+    const preview = await service.previewTicketComposition(input)
+    expect(preview?.route.stages).toEqual(['analysis'])
+    expect(repo.tickets()).toHaveLength(0)
+    const ticket = await service.createTicket(input, 'ui')
+    expect(ticket.kind).toBe('release-plan')
+    expect(ticket.scenarioComposition).toMatchObject({ entry: 'release', projectRevision: 0, primaryScenarioIds: ['release'] })
+    expect(ticket.plan.map(step => step.agentId)).toEqual(preview?.steps.map(item => item.agentId))
+    await config.write({ workspaceRoot: 'workspace', projectId: 'demo', expectedWorkspaceRevision: 0, expectedProjectRevision: 0, requestedIds: ['release'] })
+    await expect(service.startTicket(ticket.ticketId)).rejects.toThrow(/场景组合.*变化/)
+    expect(repo.assignments(ticket.ticketId)).toHaveLength(0)
+
+    const expanded = { ...input, scenarioEntry: 'ui-design' }
+    const pending = await service.previewTicketComposition(expanded)
+    expect(pending?.resolution).toBe('needs-confirmation')
+    expect(pending?.confirmation).toMatch(/^[a-f0-9]{64}$/)
+    await expect(service.createTicket(expanded, 'ui')).rejects.toThrow(/确认/)
+    await expect(service.createTicket({ ...expanded, goal: '改变目标', scenarioConfirmation: pending!.confirmation }, 'ui')).rejects.toThrow(/确认/)
+    await expect(service.createTicket({ ...expanded, scenarioConfirmation: pending!.confirmation }, 'agent')).rejects.toThrow(/确认/)
+    const confirmed = await service.createTicket({ ...expanded, scenarioConfirmation: pending!.confirmation }, 'ui')
+    expect(confirmed.scenarioComposition?.requiredScenarioIds).toEqual(['ui-design'])
+    const exact = repo.agent(confirmed.plan[0].agentId)!
+    await repo.putAgent({ ...exact, enabled: false })
+    await expect(service.startTicket(confirmed.ticketId)).rejects.toThrow(/没有可用的 Agent/)
+    expect(repo.assignments(confirmed.ticketId)).toHaveLength(0)
+  })
+
+  it('creates a Ticket from the stored Work entry and source, and rejects an Agent override', async () => {
+    const repo = store()
+    await seedAgents(repo)
+    const config = new ScenarioCompositionService(scenarioRegistry, {
+      get: () => undefined, put: async () => undefined,
+    })
+    const workId = '00000000-0000-4000-8000-000000000199'
+    const source = { projectId: 'demo', assetType: 'requirement', assetId: 'REQ-01', revision: '3' }
+    const service = makeService(repo, undefined, undefined, {
+      composition: async projectId => config.read('workspace', projectId),
+      context: async () => ({
+        workId, title: '设计', goal: '完成设计', status: 'draft', revision: 1, archived: false,
+        workspaceRoot: 'F:/demo', projectIds: ['demo'], projects: [], missingProjectIds: [],
+        scenarioId: 'ui-design', scenarioSource: source,
+      }),
+      bind: async () => undefined,
+    })
+    const session = Runtime.workSessionId(workId)
+    const input = { title: '设计', goal: '完成设计', projectId: 'demo', autonomy: 'confirm' as const }
+    await expect(withCallerSession(session, () => service.createTicket({ ...input, scenarioEntry: 'development' }, session))).rejects.toThrow(/已保存/)
+    const ticket = await withCallerSession(session, () => service.createTicket(input, session))
+    expect(ticket.kind).toBe('ui-design')
+    expect(ticket.scenarioComposition).toMatchObject({ source, primaryScenarioIds: ['ui-design'] })
+    expect(ticket.links).toContainEqual(expect.objectContaining({ id: workId, kind: 'work' }))
+  })
 
   function readyReviewTicket(over: Partial<TicketRecord> = {}): TicketRecord {
     return baseTicket({
