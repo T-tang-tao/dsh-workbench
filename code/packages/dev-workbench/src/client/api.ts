@@ -13,7 +13,11 @@ import type { RequirementVersionGetRequest, RequirementVersionGetResult, Require
 import type { GenerateUiHandoffRequest, ListUiDesignDraftsRequest, ReadUiDesignFileRequest, ReadUiDesignFileResult, RecordUiImpactRequest, RecordUiQaRequest, CreateUiVisualEditRequest, RegisterUiDesignVersionRequest, UiDesignAssetSummary, UiDesignCapabilities, UiDesignDraft, UiDesignVersionSummary, UiDesignVersionView, UiHandoffResult, UiImpactArtifactView, UiQaReportView, UiRegisterResult, UiVisualEditView } from '../shared/api.js'
 
 /** Structural face checked against the generated Remote namespace at the composition boundary. */
+import type { ScenarioCompositionRequest, ScenarioCompositionWrite, ScenarioCompositionView } from '../scenarios/composition.js'
+
 export interface WorkbenchRemote {
+  getScenarioComposition?(request: ScenarioCompositionRequest): Promise<RemoteResult<ScenarioCompositionView>>
+  saveScenarioComposition?(request: ScenarioCompositionWrite): Promise<RemoteResult<ScenarioCompositionView>>
   createWork(request: WorkCreateRequest): Promise<RemoteResult<WorkCreateResult>>
   getWork(workId: string): Promise<RemoteResult<Work | null>>
   listWorks(request: WorkListRequest): Promise<RemoteResult<Work[]>>

@@ -27,6 +27,8 @@ issues: 170
 | testing | `environmentHealth` | 显式排除 |
 | shared | `createProject` | 显式排除 |
 | shared | `updateWorkspaceConfig` | 显式排除 |
+| shared | `getScenarioComposition` | 显式排除（人类配置） |
+| shared | `saveScenarioComposition` | 显式排除（人类配置） |
 | shared | `previewProject` | `dsh_dev_preview_project` |
 | shared | `registerProject` | 显式排除 |
 | shared | `removeProject` | `dsh_dev_remove_project` |

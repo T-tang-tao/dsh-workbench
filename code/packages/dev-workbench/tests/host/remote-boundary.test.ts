@@ -117,3 +117,14 @@ describe('Workbench Remote 调用边界', () => {
     expect(created.work.createdBy).toBe('user')
   })
 })
+
+it('keeps composition configuration human-only at both Remote and tool bridge boundaries', async () => {
+  const fixture = host()
+  const input = { workspaceRoot: '/workspace', projectId: 'demo' }
+  const write = { ...input, expectedWorkspaceRevision: 0, expectedProjectRevision: 0, requestedIds: ['testing'] }
+  await asRemote(fixture, { kind: 'agent', sessionId: 'sa-agent-3' }, async () => {
+    await expect(fixture.service.getScenarioComposition(input)).rejects.toThrow(/不得直接调用 Work Remote getScenarioComposition/)
+    await expect(fixture.service.saveScenarioComposition(write)).rejects.toThrow(/不得直接调用 Work Remote saveScenarioComposition/)
+  })
+  await expect(withCallerSession('sa-agent-3', () => fixture.service.saveScenarioComposition(write))).rejects.toThrow(/human/i)
+})
