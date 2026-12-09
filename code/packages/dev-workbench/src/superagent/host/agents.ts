@@ -1,6 +1,19 @@
 import type { ReviewTargetKind } from '../shared/api.ts'
 import type { AgentRecord } from './schema.ts'
 
+/** Composition role definition; register only with scoped dispatch/context enforcement in #199. */
+export const TEST_DEVELOPMENT_AGENT: AgentRecord = {
+    agentId: 'agent-test-developer',
+    name: '测试开发 Agent',
+    description: '基于测试用例、接口、环境和测试数据编写自动化测试资产；不承担产品功能开发或正式测试授权',
+    domain: 'testing',
+    tags: ['testing', 'automation', 'test-data', 'assertions'],
+    preset: 'dev-workbench',
+    assignable: true,
+    enabled: true,
+    runtimeStatus: 'unknown',
+  }
+
 export const AGENT_SEEDS: AgentRecord[] = [
   {
     agentId: 'agent-orchestrator',
@@ -52,17 +65,6 @@ export const AGENT_SEEDS: AgentRecord[] = [
     description: '测试设计、用例与只读证据整理；不启动正式测试',
     domain: 'testing',
     tags: ['testing', 'cases', 'evidence'],
-    preset: 'dev-workbench',
-    assignable: true,
-    enabled: true,
-    runtimeStatus: 'unknown',
-  },
-  {
-    agentId: 'agent-test-developer',
-    name: '测试开发 Agent',
-    description: '基于测试用例、接口、环境和测试数据编写自动化测试资产；不承担产品功能开发或正式测试授权',
-    domain: 'testing',
-    tags: ['testing', 'automation', 'test-data', 'assertions'],
     preset: 'dev-workbench',
     assignable: true,
     enabled: true,
