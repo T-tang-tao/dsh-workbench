@@ -134,3 +134,5 @@ if (shared.errors.length) {
   shared.errors.forEach(error => console.error(error))
   process.exitCode = 1
 } else console.log('SuperAgent shared Remote inventory:', JSON.stringify(shared.counts))
+
+await import('./check-scenario-client.mjs')

@@ -171,3 +171,7 @@ prompt-packs/skill-catalog.json（schemaVersion 1）列出 15 个 Skill：
 ## Remote 全量静态归属核验
 
 见 [场景 Remote 归属及静态边界清单](scenario-remote-inventory.md)。在 `768c4f62eacb9c0549381a212f0fe787168d0be7` 上核验所有 174 个 Workbench Remote 的主要业务归属、工具描述/排除互斥及 invocation guard，未发现遗漏。验证链加入独立静态检查命令；此证据不能替代方法语义、生成 codec、业务链路或运行时权限回归。
+
+## 客户端全文件归属补充
+
+见 [场景客户端归属与扩展契约](scenario-client-inventory.md)。普通客户端、Agent Center、SuperAgent 客户端及场景组合根纳入 AST 直接调用清单；新增未分类的普通客户端源码导致 check:scenarios 失败。不等价于逐方法语义、权限与真实运行审计。
