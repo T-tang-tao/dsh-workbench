@@ -1790,6 +1790,8 @@
 .twb-home-intent > span { color: var(--twb-muted); font-size: 12px; line-height: 1.45; }
 .twb-home-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--twb-card-gap); }
 .twb-home-list .twb-section-head { min-height: 52px; }
+.twb-home-history-summary { padding: var(--twb-card-pad-y) var(--twb-card-pad-x); cursor: pointer; font-weight: 600; }
+.twb-home-history[open] > .twb-home-history-summary { border-bottom: 1px solid var(--twb-border); }
 .twb-home-list ul { list-style: none; margin: 0; padding: 0; }
 .twb-home-list li + li { border-top: 1px solid var(--twb-border); }
 .twb-home-list-empty { padding: 12px var(--twb-card-pad-x) 14px; margin: 0; }
