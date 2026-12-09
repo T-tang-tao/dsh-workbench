@@ -114,6 +114,7 @@ export const ticketSchema = z.object({
   workflowRisk: z.enum(['low', 'medium', 'high']).optional(),
   scenarioComposition: z.object({
     entry: z.string(),
+    workId: z.string().optional(),
     resolverVersion: z.number().int().positive(),
     workspaceIdentity: z.string(),
     workspaceRevision: z.number().int().nonnegative(),

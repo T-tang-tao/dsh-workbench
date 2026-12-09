@@ -1,10 +1,11 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 import type {
   ApprovalView, AssignmentView, DeliverableView, EvalView, EventView, MandateView, PolicyView, ReportView, ReviewView,
-  SessionView, StageName, TicketDetailView, TicketView,
+  ScenarioReplanPreview, SessionView, StageName, TicketDetailView, TicketView,
 } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
 import type { SuperagentServices } from './session.ts'
+import { scenarioRegistry } from '../../scenarios/builtins.ts'
 import { isStepBlocked, planRoleOf, stageIndex, topologicalPlan } from './collab.ts'
 import {
   CATEGORY_LABEL, COVERAGE_LABEL, PLAN_ROLE_LABEL, PLAN_STATUS_LABEL, REPORT_LABEL, REVIEW_RESULT_LABEL, REVIEW_TARGET_LABEL,
@@ -201,6 +202,9 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
   }
   return (
     <div className="sa-pane">
+      {ticket.scenarioComposition && detail.assignments.length === 0
+        && ['CREATED', 'READY', 'BLOCKED'].includes(ticket.status) && store.canReconfirmScenario()
+        && <ScenarioReplanPanel key={`${ticket.ticketId}:${ticket.revision}`} ticket={ticket} store={store} />}
       <section className="sa-block">
         <h3>目标</h3>
         <p className="sa-goal">{ticket.goal}</p>
@@ -299,6 +303,56 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
         </section>
       )}
     </div>
+  )
+}
+
+function ScenarioReplanPanel({ ticket, store }: { ticket: TicketView; store: SuperagentStore }) {
+  const [preview, setPreview] = useState<ScenarioReplanPreview>()
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string>()
+  const input = { ticketId: ticket.ticketId, expectedRevision: ticket.revision }
+  const check = async (): Promise<void> => {
+    setPending(true)
+    setError(undefined)
+    setPreview(undefined)
+    try { setPreview(await store.previewScenarioReplan(input)) }
+    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { setPending(false) }
+  }
+  const confirm = async (): Promise<void> => {
+    if (!preview?.confirmation) return
+    setPending(true)
+    setError(undefined)
+    try { await store.confirmScenarioReplan({ ...input, confirmation: preview.confirmation }); setPreview(undefined) }
+    catch (reason) {
+      setPreview(undefined)
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally { setPending(false) }
+  }
+  const scenarioLabel = (id: string): string => scenarioRegistry.get(id)?.label ?? id
+  return (
+    <section aria-label="场景计划确认" className="sa-section">
+      <h3>场景计划</h3>
+      <button type="button" className="sa-btn" disabled={pending} onClick={() => void check()}>
+        {pending && !preview ? '读取中…' : '预览当前场景配置'}
+      </button>
+      {error && <p role="alert">{error}</p>}
+      {preview && (
+        <div aria-live="polite">
+          <p>工作区版本 {preview.workspaceRevision} · 项目版本 {preview.projectRevision}</p>
+          <p>所需场景：{preview.requiredScenarioIds.map(scenarioLabel).join('、') || '无'}</p>
+          <ol>
+            {preview.steps.map(step => <li key={step.stepId}>{STAGE_LABEL[step.stage]} · {step.title} · {step.scenarioIds.map(scenarioLabel).join('、')}</li>)}
+          </ol>
+          {preview.diagnostics.map((item, index) => <p key={`${item.code}:${index}`}>{item.message}</p>)}
+          {preview.confirmation && (
+            <button type="button" className="sa-btn primary" disabled={pending} onClick={() => void confirm()}>
+              {pending ? '确认中…' : '确认此计划'}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
   )
 }
 

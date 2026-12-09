@@ -230,6 +230,8 @@ issues: 170
 | Ticket 与执行 | `createTicket` | `createTicket` | shared run |
 | Ticket 与执行 | `previewTicketComposition` | `previewTicketComposition` | shared run |
 | Ticket 与执行 | `planTicket` | `planTicket` | shared run |
+| Ticket 与执行 | `previewScenarioReplan` | `previewScenarioReplan` | shared run |
+| Ticket 与执行 | `confirmScenarioReplan` | `confirmScenarioReplan` | shared run |
 | Ticket 与执行 | `startTicket` | `startTicket` | shared run |
 | Ticket 与执行 | `continueTicket` | `continueTicket` | shared run |
 | Ticket 与执行 | `retryTicket` | `retryTicket` | shared run |

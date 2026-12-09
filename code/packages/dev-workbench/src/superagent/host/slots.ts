@@ -62,6 +62,16 @@ export class WorkerSlotManager {
   }
 
   async reserve<T>(ticketId: string, entrypoint: WorkerEntrypoint, action: () => Promise<T>): Promise<T> {
+    return this.exclusive(async () => {
+      const occupied = this.occupied()
+      if (occupied >= this.options.limit) throw new WorkerSlotCapacityError(occupied, this.options.limit)
+      this.options.onReserve?.({ ticketId, entrypoint, occupied, limit: this.options.limit })
+      return action()
+    })
+  }
+
+  /** Serialize changes to an unstarted plan against the first dispatch. */
+  async exclusive<T>(action: () => Promise<T>): Promise<T> {
     const previous = this.tail
     let unlock: () => void = () => undefined
     const gate = new Promise<void>(resolveGate => { unlock = resolveGate })
@@ -69,9 +79,6 @@ export class WorkerSlotManager {
     this.tail = tail
     await previous
     try {
-      const occupied = this.occupied()
-      if (occupied >= this.options.limit) throw new WorkerSlotCapacityError(occupied, this.options.limit)
-      this.options.onReserve?.({ ticketId, entrypoint, occupied, limit: this.options.limit })
       return await action()
     } finally {
       unlock()

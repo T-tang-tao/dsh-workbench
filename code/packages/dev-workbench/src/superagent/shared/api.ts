@@ -234,6 +234,7 @@ export interface WorkControlBindResult {
 
 export interface ScenarioTicketComposition {
   entry: string
+  workId?: string
   resolverVersion: number
   workspaceIdentity: string
   workspaceRevision: number
@@ -253,6 +254,23 @@ export interface ScenarioTicketPreview {
   diagnostics: { code: string; severity: 'block' | 'confirm' | 'info'; message: string; stepId?: string }[]
   resolution: 'blocked' | 'needs-confirmation' | 'resolved'
   confirmation?: string
+}
+
+export interface ScenarioReplanInput {
+  ticketId: string
+  expectedRevision: number
+  plan?: PlanStep[]
+  acceptance?: { acId?: string; text: string }[]
+  stepScenarioIds?: Record<string, string>
+}
+
+export interface ScenarioReplanPreview extends ScenarioTicketPreview {
+  ticketId: string
+  revision: number
+  workspaceRevision: number
+  projectRevision: number
+  steps: { stepId: string; title: string; stage: StageName; agentId: string; scenarioIds: string[] }[]
+  acceptance: { acId: string; text: string }[]
 }
 
 export interface TicketView {

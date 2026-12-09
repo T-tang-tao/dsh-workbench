@@ -193,6 +193,22 @@ describe('review policy wiring', () => {
     await expect(service.startTicket(ticket.ticketId)).rejects.toThrow(/场景组合.*变化/)
     expect(repo.assignments(ticket.ticketId)).toHaveLength(0)
 
+    const replan = { ticketId: ticket.ticketId, expectedRevision: ticket.revision }
+    await repo.updateTicket(ticket.ticketId, current => ({
+      ...current, status: 'BLOCKED', blockedReason: '场景组合已变化，请重新预览并确认任务计划', queuedAt: NOW,
+    }))
+    const refreshed = await service.previewScenarioReplan(replan)
+    expect(refreshed.projectRevision).toBe(1)
+    expect(repo.ticket(ticket.ticketId)?.scenarioComposition?.projectRevision).toBe(0)
+    await expect(service.confirmScenarioReplan({ ...replan, confirmation: 'stale' })).rejects.toThrow(/确认/)
+    const updated = await service.confirmScenarioReplan({ ...replan, confirmation: refreshed.confirmation! })
+    expect(updated.ticketId).toBe(ticket.ticketId)
+    expect(updated.scenarioComposition?.projectRevision).toBe(1)
+    expect(updated.status).toBe('READY')
+    expect(updated.queuedAt).toBeUndefined()
+    expect(repo.assignments(ticket.ticketId)).toHaveLength(0)
+    await expect(service.confirmScenarioReplan({ ...replan, confirmation: refreshed.confirmation! })).rejects.toThrow(/版本/)
+
     const expanded = { ...input, scenarioEntry: 'ui-design' }
     const pending = await service.previewTicketComposition(expanded)
     expect(pending?.resolution).toBe('needs-confirmation')
@@ -216,12 +232,13 @@ describe('review policy wiring', () => {
     })
     const workId = '00000000-0000-4000-8000-000000000199'
     const source = { projectId: 'demo', assetType: 'requirement', assetId: 'REQ-01', revision: '3' }
+    let currentSource = source
     const service = makeService(repo, undefined, undefined, {
       composition: async projectId => config.read('workspace', projectId),
       context: async () => ({
         workId, title: '设计', goal: '完成设计', status: 'draft', revision: 1, archived: false,
         workspaceRoot: 'F:/demo', projectIds: ['demo'], projects: [], missingProjectIds: [],
-        scenarioId: 'ui-design', scenarioSource: source,
+        scenarioId: 'ui-design', scenarioSource: currentSource,
       }),
       bind: async () => undefined,
     })
@@ -232,6 +249,8 @@ describe('review policy wiring', () => {
     expect(ticket.kind).toBe('ui-design')
     expect(ticket.scenarioComposition).toMatchObject({ source, primaryScenarioIds: ['ui-design'] })
     expect(ticket.links).toContainEqual(expect.objectContaining({ id: workId, kind: 'work' }))
+    currentSource = { ...source, revision: '4' }
+    await expect(service.previewScenarioReplan({ ticketId: ticket.ticketId, expectedRevision: ticket.revision })).rejects.toThrow(/来源已变化/)
   })
 
   function readyReviewTicket(over: Partial<TicketRecord> = {}): TicketRecord {

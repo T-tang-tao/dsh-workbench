@@ -1,7 +1,7 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   ApprovalView, AttachContextInput, Autonomy, BoardView, CapabilityView, CreateTicketInput, ProjectPolicy, ProjectWorkflow, PromptStateView,
-  ReviewTargetKind, SavePromptsInput,
+  ReviewTargetKind, SavePromptsInput, ScenarioReplanInput, ScenarioReplanPreview,
   MigrationCheckView, RunCenterView, SuperagentChange, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, WorkControlView, WorkControlBindResult,
 } from '../shared/api.ts'
 
@@ -32,6 +32,8 @@ export interface SuperagentApi {
   workControlContext(workId: string): Promise<RemoteResult<WorkControlView>>
   bindWorkControl(workId: string, sessionId: string): Promise<RemoteResult<WorkControlBindResult>>
   createTicket(input: CreateTicketInput): Promise<RemoteResult<TicketView>>
+  previewScenarioReplan?(input: ScenarioReplanInput): Promise<RemoteResult<ScenarioReplanPreview>>
+  confirmScenarioReplan?(input: ScenarioReplanInput & { confirmation: string }): Promise<RemoteResult<TicketView>>
   startTicket(ticketId: string): Promise<RemoteResult<TicketView>>
   continueTicket(ticketId: string): Promise<RemoteResult<TicketView>>
   retryTicket(ticketId: string, mode: 'new-session' | 'reassign' | 'resume'): Promise<RemoteResult<TicketView>>
@@ -489,6 +491,23 @@ export class SuperagentStore {
   async startTicket(ticketId: string): Promise<TicketView> {
     const ticket = await unwrap(this.api.startTicket(ticketId))
     await this.refresh().catch(() => undefined)
+    return ticket
+  }
+
+  canReconfirmScenario(): boolean {
+    return Boolean(this.api.previewScenarioReplan && this.api.confirmScenarioReplan)
+  }
+
+  async previewScenarioReplan(input: ScenarioReplanInput): Promise<ScenarioReplanPreview> {
+    if (!this.api.previewScenarioReplan) throw new Error('当前宿主不支持场景计划预览')
+    return unwrap(this.api.previewScenarioReplan(input))
+  }
+
+  async confirmScenarioReplan(input: ScenarioReplanInput & { confirmation: string }): Promise<TicketView> {
+    if (!this.api.confirmScenarioReplan) throw new Error('当前宿主不支持场景计划确认')
+    const ticket = await unwrap(this.api.confirmScenarioReplan(input))
+    await this.refresh().catch(() => undefined)
+    await this.selectIfSelected(ticket.ticketId).catch(() => undefined)
     return ticket
   }
 

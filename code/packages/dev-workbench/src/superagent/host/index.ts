@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '../shared/errors.ts'
 import type {
-  AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView, ScenarioTicketPreview,
+  AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView, ScenarioReplanInput, ScenarioReplanPreview, ScenarioTicketPreview,
   PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView, WorkControlView, WorkControlBindResult,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
@@ -365,6 +365,16 @@ export class Superagent extends TypertRemoteService {
   @Remote('planTicket')
   async planTicket(ticketId: string, plan: PlanStep[], acceptance: { acId?: string; text: string }[]): Promise<TicketView> {
     return this.run(async () => this.service!.planTicket(ticketId, plan, acceptance))
+  }
+
+  @Remote('previewScenarioReplan')
+  async previewScenarioReplan(input: ScenarioReplanInput): Promise<ScenarioReplanPreview> {
+    return this.run(async () => this.service!.previewScenarioReplan(input))
+  }
+
+  @Remote('confirmScenarioReplan')
+  async confirmScenarioReplan(input: ScenarioReplanInput & { confirmation: string }): Promise<TicketView> {
+    return this.run(async () => this.service!.confirmScenarioReplan(input))
   }
 
   @Remote('startTicket')
