@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest'
+import { scenarioRegistry } from '../../src/scenarios/builtins.js'
+import type { ScenarioCompositionView } from '../../src/scenarios/composition.js'
+import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
+import { resolveCompositionPreview, resolveCompositionRoute } from '../../src/superagent/host/composition-preview.ts'
+import type { PlanStep, StageName } from '../../src/superagent/shared/api.ts'
+
+function view(ids: string[]): ScenarioCompositionView {
+  const result = scenarioRegistry.resolveEnabled(ids)
+  return {
+    workspaceRoot: 'workspace', projectId: 'project-a', workspaceRevision: 1, projectRevision: 2,
+    workspaceRequestedIds: null, projectRequestedIds: ids, effectiveRequestedIds: ids,
+    enabled: [...result.enabled], diagnostics: [...result.diagnostics], inherited: false,
+    scenarioVersions: scenarioRegistry.list().filter(item => result.enabled.includes(item.id)).map(({ id, version }) => ({ id, version })),
+  }
+}
+const step = (stage: StageName, agentId: string, extra: Partial<PlanStep> = {}): PlanStep => ({
+  id: 'step-' + stage, title: stage, instruction: '', stage, agentId, role: 'execute', ...extra,
+})
+const plan = [
+  step('analysis', 'agent-product'),
+  step('development', 'agent-developer'),
+  step('development', 'agent-code-reviewer', { id: 'review-development', role: 'review', dependsOn: ['step-development'] }),
+  step('testing', 'agent-tester', { role: 'test' }),
+]
+const target = { workspaceRoot: 'workspace', projectId: 'project-a' }
+
+describe('composition-aware workflow preview', () => {
+  it('covers all 64 enabled subsets without changing the required plan or dropping review', () => {
+    const ids = scenarioRegistry.list().map(item => item.id)
+    expect(ids).toHaveLength(6)
+    for (let mask = 0; mask < (1 << ids.length); mask++) {
+      const selected = ids.filter((_, i) => mask & (1 << i))
+      const config = view(selected)
+      const result = resolveCompositionPreview({ target, composition: config, kind: 'automation', plan, agents: AGENT_SEEDS })
+      expect(result.config.enabled).toEqual(selected)
+      expect(result.route.stages).toEqual(['analysis', 'development', 'testing'])
+      expect(result.steps.map(item => item.step.id)).toEqual(plan.map(item => item.id))
+      expect(result.steps.find(item => item.step.id === 'review-development')?.agentId).toBe('agent-code-reviewer')
+      expect(result.expansionScenarioIds).toEqual(result.requiredScenarioIds.filter(id => !selected.includes(id)))
+      expect(result.roles.map(item => item.agentId).sort()).toEqual(['agent-code-reviewer', 'agent-developer', 'agent-product', 'agent-tester'])
+      expect(result.authorization).toBe('not-evaluated')
+      expect(config.enabled).toEqual(selected)
+    }
+  })
+  it('keeps public analysis with no professional scenario, and separates task-specific extensions', () => {
+    const empty = view([])
+    const analysis = resolveCompositionPreview({ target, composition: empty, kind: 'analysis', plan: [plan[0]], agents: AGENT_SEEDS })
+    expect(analysis.requiredScenarioIds).toEqual([])
+    expect(analysis.resolution).toBe('resolved')
+    const result = resolveCompositionPreview({ target, composition: view(['testing']), kind: 'automation', plan, agents: AGENT_SEEDS })
+    expect(result.primaryScenarioIds).toEqual(['testing'])
+    expect(result.expansionScenarioIds).toEqual(['development', 'review'])
+    expect(result.resolution).toBe('needs-confirmation')
+  })
+  it('never substitutes an unrelated agent or a reviewer with a different preset', () => {
+    const agents = AGENT_SEEDS.filter(agent => agent.agentId !== 'agent-developer').map(agent =>
+      agent.agentId === 'agent-code-reviewer' ? { ...agent, preset: 'development-engineer' as const } : agent)
+    const result = resolveCompositionPreview({ target, composition: view(scenarioRegistry.list().map(s => s.id)), kind: 'automation', plan, agents })
+    expect(result.resolution).toBe('blocked')
+    expect(result.steps.find(item => item.step.id === 'step-development')?.agentId).toBeUndefined()
+    expect(result.steps.find(item => item.step.id === 'review-development')?.agentId).toBeUndefined()
+    expect(result.diagnostics.map(item => item.code)).toContain('agent-unavailable')
+  })
+  it('keeps high-risk upgrade and entry provenance instead of shortening the route', () => {
+    const route = resolveCompositionRoute({ kind: 'bug', risk: 'high', stages: ['analysis', 'development'] })
+    expect(route.route.riskUpgrade).toBe(true)
+    expect(route.route.needsPlanConfirmation).toBe(true)
+    expect(route.route.stages).toEqual(['analysis', 'requirements', 'design', 'development', 'testing', 'delivery'])
+    const entry = resolveCompositionRoute({ entry: 'testing:automation-dev' })
+    expect(entry.kind).toBe('automation')
+    expect(entry.primaryScenarioIds).toEqual(['testing'])
+    expect(resolveCompositionRoute({ entry: 'testing:requirement-design' }).diagnostics.map(item => item.code)).toContain('invalid-entry')
+  })
+  it('rejects a mismatched project scope and does not infer missing capability telemetry', () => {
+    expect(() => resolveCompositionPreview({ target: { ...target, projectId: 'project-b' }, composition: view(['testing']), kind: 'automation', plan, agents: AGENT_SEEDS })).toThrow(/scope/i)
+    const result = resolveCompositionPreview({ target, composition: view(['testing']), kind: 'automation', plan, agents: AGENT_SEEDS })
+    expect(result.capabilities.filter(item => item.type === 'tool').every(item => item.availability === 'unknown')).toBe(true)
+  })
+  it('does not allow an ordinary preview to create or authorize technical audit', () => {
+    const result = resolveCompositionPreview({ target, composition: view(['review']), kind: 'technical-audit', plan: [plan[0]], agents: AGENT_SEEDS })
+    expect(result.resolution).toBe('blocked')
+    expect(result.diagnostics.map(item => item.code)).toContain('technical-audit-only')
+  })
+})
