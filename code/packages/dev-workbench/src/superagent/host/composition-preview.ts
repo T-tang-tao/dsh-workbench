@@ -97,6 +97,20 @@ export function resolveCompositionRoute(input: CompositionRouteInput, registry: 
   return { kind, route, primaryScenarioIds: orderedIds(registry, primary), suggestedStages: [...suggestedStages], expected: [...expected], diagnostics }
 }
 
+/**
+ * Adapt only a newly generated default plan, never an explicitly supplied or historical plan.
+ * Dedicated UI-design work uses the existing UI/UX preset via its stable Agent ID.
+ * Conditional UI nodes from the confirmed Host plan are preserved by the preview below.
+ */
+export function adaptDefaultCompositionPlan(kind: string, plan: readonly PlanStep[]): PlanStep[] {
+  return plan.map(step => ({
+    ...step,
+    ...(step.dependsOn ? { dependsOn: [...step.dependsOn] } : {}),
+    ...(kind === 'ui-design' && step.stage === 'design' && step.role !== 'review' && step.agentId === 'agent-architect'
+      ? { agentId: 'agent-uiux' } : {}),
+  }))
+}
+
 /** Match the prepared step exactly. Legacy pickAgent/pickAgentForStep remain untouched. */
 function strictStepAgent(agents: readonly AgentRecord[], step: PlanStep): AgentRecord | undefined {
   const candidate = agents.find(item => item.agentId === step.agentId && item.enabled && item.assignable)
