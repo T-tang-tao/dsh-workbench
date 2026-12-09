@@ -44,10 +44,17 @@ describe('Host scenario composition', () => {
     const { service } = setup(rows)
     expect(service.read('one', 'A')).toMatchObject({ enabled: ['testing'], effectiveRequestedIds: ['testing', 'future-scene'] })
     expect(service.read('one', 'A').diagnostics.join(' ')).toContain('future-scene')
-    await service.write({ workspaceRoot: 'one', projectId: 'A', expectedWorkspaceRevision: 4, expectedProjectRevision: 0, requestedIds: ['testing', 'future-scene', 'review'] })
+    await service.write({ workspaceRoot: 'one', projectId: 'A', expectedWorkspaceRevision: 4, expectedProjectRevision: 0, requestedIds: ['testing', 'review'] })
     expect(service.read('one', 'A').effectiveRequestedIds).toContain('future-scene')
     expect(service.read('one', 'B').effectiveRequestedIds).toEqual(['testing', 'future-scene'])
     await expect(service.write({ workspaceRoot: 'one', projectId: 'A', expectedWorkspaceRevision: 4, expectedProjectRevision: 1, requestedIds: ['not-installed'] })).rejects.toThrow(/unknown/i)
+    await service.write({ workspaceRoot: 'one', projectId: 'A', expectedWorkspaceRevision: 4, expectedProjectRevision: 1, requestedIds: [] })
+    expect(service.read('one', 'A')).toMatchObject({ enabled: [], inherited: false, projectRequestedIds: ['future-scene'] })
+    await service.write({ workspaceRoot: 'one', expectedWorkspaceRevision: 4, expectedProjectRevision: 0, requestedIds: ['review'] })
+    expect(service.read('one', 'B').effectiveRequestedIds).toEqual(['review', 'future-scene'])
+    await service.write({ workspaceRoot: 'one', expectedWorkspaceRevision: 5, expectedProjectRevision: 0, requestedIds: null })
+    await service.write({ workspaceRoot: 'one', projectId: 'A', expectedWorkspaceRevision: 6, expectedProjectRevision: 2, requestedIds: null })
+    expect(service.read('one', 'A')).toMatchObject({ inherited: true, diagnostics: [], projectRequestedIds: null })
   })
 
   it('fails closed on invalid records and rejects failed scope validation before persistence', async () => {

@@ -44,6 +44,7 @@ export interface ScenarioCompositionStore {
 const scopeKey = (workspaceRoot: string, projectId: string): string => JSON.stringify([workspaceRoot, projectId])
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(id)
 const validRevision = (revision: unknown): revision is number => typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0
+const maxRequestedIds = 128
 const copyIds = (ids: string[] | null | undefined): string[] | null => ids == null ? null : [...ids]
 
 function assertScope(workspaceRoot: string, projectId: string): void {
@@ -98,14 +99,18 @@ export class ScenarioCompositionService {
         throw new Error(`Scenario composition revision conflict: workspace=${current.workspaceRevision}, project=${current.projectRevision}`)
       }
       const requested = input.requestedIds
-      if (requested !== null && (!Array.isArray(requested) || requested.length > 128 || requested.some(id => !validId(id)))) throw new Error('Invalid scenario IDs')
-      const allowed = new Set([...(projectId ? current.effectiveRequestedIds : current.workspaceRequestedIds ?? []), ...(projectId ? current.projectRequestedIds ?? [] : [])])
-      if (requested?.some(id => !this.registry.get(id) && !allowed.has(id))) throw new Error('Unknown scenario ID')
+      if (requested !== null && (!Array.isArray(requested) || requested.length > maxRequestedIds || requested.some(id => !validId(id)))) throw new Error('Invalid scenario IDs')
+      const previous = projectId ? current.effectiveRequestedIds : current.workspaceRequestedIds ?? []
+      const unknownIds = new Set(previous.filter(id => !this.registry.get(id)))
+      if (requested?.some(id => !this.registry.get(id) && !unknownIds.has(id))) throw new Error('Unknown scenario ID')
+      // Older clients may only send known IDs. Only an explicit reset discards unknown IDs.
+      const nextIds = requested === null ? null : [...new Set([...requested, ...unknownIds])]
+      if (nextIds && nextIds.length > maxRequestedIds) throw new Error('Invalid scenario IDs')
       const nextRevision = (projectId ? current.projectRevision : current.workspaceRevision) + 1
       if (!validRevision(nextRevision)) throw new Error('Scenario composition revision exhausted')
       const record: ScenarioCompositionRecord = {
         schemaVersion: 1, workspaceRoot, projectId,
-        revision: nextRevision, requestedIds: requested === null ? null : [...new Set(requested)], updatedAt: new Date().toISOString(),
+        revision: nextRevision, requestedIds: nextIds, updatedAt: new Date().toISOString(),
       }
       await this.store.put(scopeKey(workspaceRoot, projectId), record)
       return this.read(workspaceRoot, projectId)
