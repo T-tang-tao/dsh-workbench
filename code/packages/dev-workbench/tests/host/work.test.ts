@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { TestWorkbench } from '../../src/host/index.ts'
 import { scenarioRegistry } from '../../src/scenarios/builtins.js'
 import { scenarioWorkPayload } from '../../src/scenarios/work-launch.js'
-import { scenarioHandoffEntry } from '../../src/scenarios/asset-handoff.js'
+import { scenarioHandoffEntry, scenarioHandoffTargets, type ScenarioSourceAssetType } from '../../src/scenarios/asset-handoff.js'
+import { buildWorkControlPrompt } from '../../src/superagent/host/prompts.ts'
+import type { WorkControlContext } from '../../src/shared/ports.ts'
 import { WorkService } from '../../src/work/service.ts'
 import type { WorkRepositoryPort } from '../../src/work/repository.ts'
 import type { WorkRecord } from '../../src/work/model.ts'
@@ -548,6 +550,54 @@ describe('scenario entry to existing Work Host boundary', () => {
     expect((await host.createWork(request)).work.workId).toBe(created.work.workId)
     const denied = setupHost([], async access => access.action !== 'link')
     await expect(denied.createWork(request)).rejects.toThrow(/Project access denied/)
+  })
+  it('carries every supported asset and destination through the real Host context into the Work main-control prompt', async () => {
+    const host = setupHost()
+    let visibleProjectIds = ['project-alpha', 'project-beta']
+    Object.assign(host, { workspace: async () => ({
+      configured: true, workspaceRoot: '/workspace',
+      projects: visibleProjectIds.map(id => ({ id, name: id, projectRoot: '/workspace/' + id })),
+    }) as unknown as WorkspaceView })
+    // Call the existing private implementation of the registered WorkControlPort, rather than mocking the prompt context.
+    const control = host as unknown as { workControlContext(workId: string): Promise<WorkControlContext | undefined> }
+    const types: ScenarioSourceAssetType[] = ['requirement', 'proposal', 'defect', 'test_report']
+    const workIds = new Set<string>()
+    for (const assetType of types) {
+      const sourceId = assetType + '-fixture-01'
+      for (const target of scenarioHandoffTargets(assetType)) {
+        const request = {
+          idempotencyKey: 'scene-matrix-' + assetType + '-' + target.id,
+          title: 'Follow up ' + sourceId,
+          goal: 'Inspect existing evidence; wait for human approval',
+          origin: { kind: 'project_asset', entry: scenarioHandoffEntry(assetType, target.id), sourceType: assetType, sourceId, sourceRevision: 'revision-7', sourceRef: { projectId: 'project-alpha', assetType, assetId: sourceId } },
+        }
+        const created = await host.createWork(request)
+        const work = created.work
+        workIds.add(work.workId)
+        expect(work.status).toBe('draft')
+        expect(work.runs ?? []).toHaveLength(0)
+        expect(await host.listWorkTicketLinks(work.workId)).toEqual([])
+        expect((await host.createWork(request)).work.workId).toBe(work.workId)
+        const context = (await control.workControlContext(work.workId))!
+        expect(context).toMatchObject({ workId: work.workId, scenarioId: target.id, primaryProjectId: 'project-alpha', scenarioSource: { projectId: 'project-alpha', assetType, assetId: sourceId, revision: 'revision-7' } })
+        const prompt = buildWorkControlPrompt(context)
+        expect(prompt).toContain('研发场景：' + target.label)
+        expect(prompt).toContain(assetType + '/' + sourceId)
+        expect(prompt).toContain('来源版本：revision-7')
+        expect(prompt).toContain('不是权限')
+        expect(prompt).toContain('不要修改 Work 状态')
+        // A removed project must not silently leak source references into a different project.
+        visibleProjectIds = ['project-beta']
+        const removed = (await control.workControlContext(work.workId))!
+        expect(removed.missingProjectIds).toEqual(['project-alpha'])
+        expect(removed.scenarioSource).toBeUndefined()
+        expect(removed.scenarioId).toBeUndefined()
+        expect(buildWorkControlPrompt(removed)).not.toContain(assetType + '/' + sourceId)
+        visibleProjectIds = ['project-alpha', 'project-beta']
+      }
+    }
+    expect(workIds.size).toBe(types.reduce((sum, type) => sum + scenarioHandoffTargets(type).length, 0))
+    expect(await host.listProjectWorks({ projectId: 'project-beta' })).toEqual([])
   })
   it('does not bypass project link authorization when a scenario is selected', async () => {
     const host = setupHost([], async request => request.action !== 'link')
