@@ -97,6 +97,7 @@ const sharedToolInventory = [
   "dsh_superagent_read",
   "dsh_superagent_agents",
   "dsh_superagent_audit_read",
+  "dsh_superagent_test_asset",
   "dsh_superagent_report",
   "dsh_superagent_review",
   "dsh_superagent_deliverable",
@@ -124,7 +125,7 @@ function inspectShared(host,tools,technicalAudit,known,expectedTools){
  }
  for(const name of Object.keys(known))if(!found.has(name))errors.push(`Stale SuperAgent Remote inventory: ${name}`);
  const auditRead=technicalAudit.match(/export const AUDIT_READ = '(dsh_superagent_[a-z_]+)'/)?.[1];
- const names=[...tools.matchAll(/^\s*name:\s*('dsh_superagent_[a-z_]+'|AUDIT_READ),/gm)].map(m=>m[1]==='AUDIT_READ'?auditRead:m[1].slice(1,-1));
+ const names=[...tools.matchAll(/^\s*name:\s*('dsh_superagent_[a-z_]+'|AUDIT_READ|TEST_ASSET_TOOL),/gm)].map(m=>m[1]==='AUDIT_READ'?auditRead:m[1]==='TEST_ASSET_TOOL'?'dsh_superagent_test_asset':m[1].slice(1,-1));
  if(names.length!==new Set(names).size||names.length!==expectedTools.length||names.some(name=>!expectedTools.includes(name))||expectedTools.some(name=>!names.includes(name)))errors.push('SuperAgent tool inventory mismatch');
  return {errors,rows,counts:{remotes:remotes.length,direct:rows.filter(r=>r.guard==='direct').length,wrapped:rows.filter(r=>r.guard==='shared run').length,tools:names.length}};
 }

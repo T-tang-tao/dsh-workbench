@@ -4,6 +4,8 @@ import type { Store } from './store.ts'
 import type { ApprovalRecord, MandateRecord, PolicyRecord, TicketRecord } from './schema.ts'
 import { endStaleAssignments } from './recovery.ts'
 import { AUDIT_READ, TECHNICAL_AUDIT } from './technical-audit.ts'
+import { TEST_DEVELOPMENT_AGENT } from './agents.ts'
+import { isTestDevelopmentStep, TEST_ASSET_TOOL } from './test-development.ts'
 
 export interface SessionIdentity {
   sessionId: string
@@ -67,7 +69,7 @@ const STAGE_WRITES = new Set([
 
 const GIT_TOOL = 'dsh_superagent_git'
 const WORKER_EXTRA_DENY = new Set(['dsh_superagent_submit', 'dsh_superagent_decide', 'dsh_superagent_agents', 'dsh_superagent_ticket'])
-const ORCHESTRATOR_EXTRA_DENY = new Set(['dsh_superagent_report', 'dsh_superagent_deliverable', GIT_TOOL])
+const ORCHESTRATOR_EXTRA_DENY = new Set(['dsh_superagent_report', 'dsh_superagent_deliverable', GIT_TOOL, TEST_ASSET_TOOL])
 
 export class PolicyEngine {
   private readonly sessions = new Map<string, SessionIdentity>()
@@ -123,6 +125,15 @@ export class PolicyEngine {
     }
     const ticket = this.store.ticket(identity.ticketId)
     if (!ticket) return { reason: '任务单不存在，拒绝执行', hard: true, operation: tool }
+    if (identity.agentId === TEST_DEVELOPMENT_AGENT.agentId || tool === TEST_ASSET_TOOL) {
+      const assignment = this.store.assignment(identity.assignmentId)
+      const step = assignment?.stepId ? ticket.plan.find(item => item.id === assignment.stepId) : undefined
+      if (identity.role !== 'worker' || identity.agentId !== TEST_DEVELOPMENT_AGENT.agentId
+        || identity.preset !== TEST_DEVELOPMENT_AGENT.preset || !isTestDevelopmentStep(ticket, step)
+        || ![TEST_ASSET_TOOL, 'dsh_superagent_report', 'dsh_superagent_read'].includes(tool)) {
+        return { reason: '测试开发只允许操作当前任务的测试资产、查看任务和汇报', hard: true, operation: tool }
+      }
+    }
     const policy = this.store.policy(`policy-${ticket.ticketId}-${this.policyVersion(ticket)}`) ?? this.store.policy(`policy-${ticket.ticketId}-1`)
     if (!policy) return { reason: '任务单缺少执行策略，拒绝执行', hard: true, operation: tool }
     if (ticket.projectRoot && !ticket.projectRoot.trim()) return { reason: '任务单缺少项目根目录，拒绝执行', hard: true, operation: tool }

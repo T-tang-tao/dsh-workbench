@@ -12,6 +12,8 @@
 import type { StageName } from '../shared/api.ts'
 import { scenarioRegistry } from '../../scenarios/builtins.ts'
 import { stageLabel } from './context.ts'
+import { currentStep } from './plan.ts'
+import { isTestDevelopmentStep } from './test-development.ts'
 import { CHECK_CONTRACTS, CHECK_NAMES, type CheckContract, type CheckName } from './eval.ts'
 import { composePrompt, PromptPackError, type ComposePromptInput, type PromptTrace } from './promptPack.ts'
 import type { ReportRecord, TicketRecord } from './schema.ts'
@@ -360,7 +362,9 @@ export function buildWorkerPromptWithTrace(facts: WorkerPromptFacts): WorkerProm
   const evidence = ticket.acceptance
     .map(item => `  {"acId":"${item.acId}","kind":"file|command|report|test|run","locator":"...","note":"..."}`)
     .join(',\n')
-  const stagePrompt = STAGE_PROMPTS[ticket.stage]
+  const stagePrompt = isTestDevelopmentStep(ticket, currentStep(ticket))
+    ? composePrompt({ ids: ['workflow.worker.stage.test-development'] })
+    : STAGE_PROMPTS[ticket.stage]
   const current = [facts.deepEngineeringReview && ticket.stage === 'development' ? '工程审视模式：deep（已确认计划）。' : '', dedupeInstruction(ticket.goal, instruction)].filter(Boolean).join('\n')
   // 摘空后只剩标题会留下一个空壳段落，宁可整段不出现。
   const importedSummary = summarizeDynamic(imported, ticket.goal)

@@ -188,6 +188,11 @@ export class TestWorkbench extends TypertRemoteService {
     internalRegistry.provide<ContextCenterPort>('context-center', { context: request => this.projectContext(request, signal()) })
     internalRegistry.provide<WorkControlPort>('work-control', {
       context: workId => this.workControlContext(workId),
+      testAsset: async (projectId, expectedWorkspaceIdentity, request) => {
+        const config = this.snapshot()
+        if (workspaceIdentity(config.workspaceRoot) !== expectedWorkspaceIdentity) throw new Error('测试资产所属工作区已变化')
+        return this.payload('scoped-test-asset',projectId,{...request},undefined,request.action==='write'?'mutation':false,config)
+      },
       composition: async projectId => {
         await this.ready()
         const root = this.snapshot().workspaceRoot

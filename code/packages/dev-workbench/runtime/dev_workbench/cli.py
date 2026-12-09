@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("init-workspace", "health", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "env-health", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "document-version", "product-docs", "product-docs-baseline", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-status", "pr-merge", "sync-baseline", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-init-recovery", "project-init-resolve", "project-git", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index", "releases", "save-release-plan", "set-release-status", "join-release-requirement"))
+    result.add_argument("operation", choices=("init-workspace", "health", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "scoped-test-asset", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "env-health", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "document-version", "product-docs", "product-docs-baseline", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-status", "pr-merge", "sync-baseline", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-init-recovery", "project-init-resolve", "project-git", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index", "releases", "save-release-plan", "set-release-status", "join-release-requirement"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -712,6 +712,7 @@ def dispatch(args, argv):
     writes_or_executes = writes_or_executes or args.operation == "requirement-versions" and str(payload.get("action") or "") in REQUIREMENT_VERSION_WRITE_ACTIONS
     writes_or_executes = writes_or_executes or args.operation == "check" and args.probe
     writes_or_executes = writes_or_executes or args.operation == "import-openapi" and payload.get("confirm", False)
+    writes_or_executes = writes_or_executes or args.operation == "scoped-test-asset" and payload.get("action") == "write"
     if not writes_or_executes:
         from workbench.io import read_snapshot
         with read_snapshot():
@@ -896,6 +897,9 @@ def dispatch_project(args, argv, workspace, payload, context):
     if args.operation == "functional-review":
         from dev_workbench.overview import review_functional
         return review_functional(context, payload.get("caseIds"), payload.get("reviewed")), 0
+    if args.operation == "scoped-test-asset":
+        from dev_workbench.test_assets import operate_test_asset
+        return operate_test_asset(context, payload), 0
     if args.operation in {"automation", "save-automation", "import-openapi"}:
         from dev_workbench.automation import automation_view, save_asset, import_openapi
         if args.operation == "automation":

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { strictStepAgent } from './composition-preview.ts'
-import { REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, reviewTargetFor } from './agents.ts'
+import { REVIEWER_AGENT, REVIEWER_PRESET, TEST_DEVELOPMENT_AGENT, pickAgent, pickAgentForStep, reviewTargetFor } from './agents.ts'
 import type { PolicyEngine } from './policy.ts'
 import { currentStep } from './plan.ts'
 import type { PlanStep } from '../shared/api.ts'
@@ -13,6 +13,7 @@ import type { AssignmentRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { Store } from './store.ts'
 import { assertTicketDependenciesCompleted } from './ticket-dependencies.ts'
 import { TECHNICAL_AUDIT } from './technical-audit.ts'
+import { isTestDevelopmentStep } from './test-development.ts'
 
 export type RetryMode = 'new-session' | 'reassign' | 'resume'
 
@@ -88,8 +89,10 @@ export class Dispatcher {
       throw new Error(`固定${label} Reviewer 未绑定：需要 ${REVIEWER_AGENT[reviewTarget]} / ${REVIEWER_PRESET[reviewTarget]}，且 enabled、assignable`)
     }
     if (!agent) throw new Error(`没有可用的 Agent 执行阶段 ${ticket.stage}${step ? ` 的 ${step.role} 步骤` : ''}`)
+    const testDevelopment = isTestDevelopmentStep(ticket, step)
+    if (agent.agentId === TEST_DEVELOPMENT_AGENT.agentId && !testDevelopment) throw new Error('缺少已确认的测试开发步骤范围')
     const policy = this.store.policy(`policy-${ticket.ticketId}-1`) ?? this.policy.defaultTicketPolicy(ticket)
-    const ceiling = reviewStep || audit ? 'read-only' : this.policy.effectiveCeiling(policy)
+    const ceiling = reviewStep || audit || testDevelopment ? 'read-only' : this.policy.effectiveCeiling(policy)
     const now = new Date().toISOString()
     const timeoutMinutes = this.deps.timeoutMinutes(ticket)
     const attempt = Math.max(ticket.attempt, ...this.store.assignments(ticket.ticketId).map(item => item.attempt), 0) + 1
@@ -166,7 +169,7 @@ export class Dispatcher {
         assignmentId,
         sessionId,
         projectRoot: ticket.projectRoot,
-        intent: reviewStep || audit ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
+        intent: reviewStep || audit || testDevelopment ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
       })
       const executionRoot = audit ? isolation.dataRoot : isolation.executionRoot
       await this.store.updateSession(sessionId, current => ({ ...current, isolationId: isolation.isolationId, executionRoot }))
@@ -285,10 +288,12 @@ export class Dispatcher {
       }))
     }
     if (!agent) throw new Error('原 Assignment 的 Agent 不存在')
+    const testDevelopment = isTestDevelopmentStep(ticket, step)
+    if (agent.agentId === TEST_DEVELOPMENT_AGENT.agentId && !testDevelopment) throw new Error('缺少已确认的测试开发步骤范围')
     const policy = this.store.policy(`policy-${ticket.ticketId}-1`) ?? this.policy.defaultTicketPolicy(ticket)
     const now = new Date().toISOString()
     const timeoutMinutes = this.deps.timeoutMinutes(ticket)
-    const permission = reviewStep || audit ? 'read-only' : this.policy.effectiveCeiling(policy)
+    const permission = reviewStep || audit || testDevelopment ? 'read-only' : this.policy.effectiveCeiling(policy)
     const sessionId = `sa-worker-${ticket.ticketId}-${assignment.attempt + 1}-${randomUUID()}`
     const session: SessionRecord = {
       sessionId,
@@ -344,7 +349,7 @@ export class Dispatcher {
         assignmentId: assignment.assignmentId,
         sessionId,
         projectRoot: ticket.projectRoot,
-        intent: reviewStep || audit ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
+        intent: reviewStep || audit || testDevelopment ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
       })
       const executionRoot = audit ? isolation.dataRoot : isolation.executionRoot
       await this.store.updateSession(sessionId, current => ({ ...current, isolationId: isolation.isolationId, executionRoot }))

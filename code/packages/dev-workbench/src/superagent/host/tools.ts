@@ -5,6 +5,8 @@ import type { CreateTicketInput, ReportInput, ReviewInput } from '../shared/api.
 import { callerSessionId, withCallerSession } from './call-session.ts'
 import type { SuperagentService, TicketControlOp } from './service.ts'
 import { resolveWorkflowRoute } from './workflow-route.ts'
+import type { TestAssetRequest } from '../../shared/ports.ts'
+import { TEST_ASSET_TOOL } from './test-development.ts'
 
 const safe = <T>(value: T): unknown => JSON.parse(JSON.stringify(value ?? null))
 
@@ -15,6 +17,29 @@ const textOutput = {
 
 export function registerTools(ctx: Context, service: SuperagentService): () => void {
   const disposers: (() => void)[] = []
+
+  disposers.push(ctx.tools.register({
+    name: TEST_ASSET_TOOL,
+    description: '测试开发专用：读取或保存当前项目声明目录里的 pytest 脚本和测试数据。路径相对指定类型的目录；保存必须携带上次读取的 revision（新文件为 missing）。不会运行测试。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['action', 'kind', 'path'],
+      properties: {
+        action: { type: 'string', enum: ['read', 'write'] },
+        kind: { type: 'string', enum: ['script', 'data'] },
+        path: { type: 'string' },
+        text: { type: 'string' },
+        expectedRevision: { type: 'string' },
+      },
+    },
+    output: textOutput,
+    async execute(args, exec) {
+      const sessionId = exec.agent?.id
+      if (!sessionId) throw new Error('测试资产工具必须来自已授权的测试开发会话')
+      return safe(await service.scopedTestAsset(args as unknown as TestAssetRequest, sessionId))
+    },
+  }))
 
   disposers.push(ctx.tools.register({
     name: 'dsh_superagent_draft',

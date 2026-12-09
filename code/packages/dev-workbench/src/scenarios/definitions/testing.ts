@@ -47,7 +47,7 @@ export const testingScenario = defineScenario({ id: 'testing', version: 1, label
   capabilities: {
     presets: ["dev-workbench","requirement-engineer"],
     skills: ["skill.test-design","skill.test-workflow","skill.assertion-check","skill.env-check","skill.report-template"],
-    prompts: ["agent.preset.dev-workbench","workflow.worker.stage.testing"],
+    prompts: ["agent.preset.dev-workbench","workflow.worker.stage.testing","workflow.worker.stage.test-development"],
     workflowKinds: ["test-design","test-run","automation"],
     entryCards: ["test-design","automation-dev","test-execution"],
     tools: ["dsh_dev_collect_cases","dsh_dev_preview_run","dsh_dev_list_runs"],

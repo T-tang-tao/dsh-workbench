@@ -225,7 +225,21 @@ export interface WorkMainControlBinding {
 }
 
 /** Cross-module port: read the Work context and persist the session binding. */
+export interface TestAssetRequest {
+  kind: 'script' | 'data'
+  path: string
+  action: 'read' | 'write'
+  text?: string
+  expectedRevision?: string
+}
+
+export interface TestAssetResult {
+  revision: string
+  text?: string | null
+}
+
 export interface WorkControlPort {
+  testAsset?(projectId: string, expectedWorkspaceIdentity: string, request: TestAssetRequest): Promise<TestAssetResult>
   /** Read the current project composition using the owning Host's workspace identity. */
   composition?(projectId: string): Promise<import('../scenarios/composition.js').ScenarioCompositionView>
   context(workId: string): Promise<WorkControlContext | undefined>

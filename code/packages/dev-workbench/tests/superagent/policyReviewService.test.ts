@@ -1,8 +1,8 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AGENT_SEEDS, TEST_DEVELOPMENT_AGENT } from '../../src/superagent/host/agents.ts'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
 import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
 import { Runtime } from '../../src/superagent/host/runtime.ts'
@@ -118,6 +118,7 @@ function makeService(
       preset: string
     }) => identities.set(identity.sessionId, identity),
     block: async () => undefined,
+    check: () => undefined,
     policyVersion: () => 1,
     effectiveCeiling: () => 'workspace-write',
     bumpPolicy: async () => 2,
@@ -267,7 +268,7 @@ describe('review policy wiring', () => {
     const assignment: AssignmentRecord = {
       assignmentId: 'asg-exec',
       ticketId: ticket.ticketId,
-      agentId: 'agent-developer',
+      agentId: ticket.plan[0].agentId,
       stage: 'development',
       stepId: 'dev',
       role: 'execute',
@@ -287,14 +288,38 @@ describe('review policy wiring', () => {
       sessionId,
       assignmentId: assignment.assignmentId,
       ticketId: ticket.ticketId,
-      agentId: 'agent-developer',
-      preset: 'development-engineer',
+      agentId: assignment.agentId,
+      preset: assignment.agentId === TEST_DEVELOPMENT_AGENT.agentId ? TEST_DEVELOPMENT_AGENT.preset : 'development-engineer',
       status: 'RUNNING',
       startedAt: NOW,
       metrics: { messages: 0, toolCalls: 0 },
     })
     return { assignment, sessionId }
   }
+
+  it('binds scoped writes to the live test assignment, saved workspace and project', async () => {
+    const repo = store()
+    const { agentId, preset } = TEST_DEVELOPMENT_AGENT
+    const step = { id: 'dev', title: '测试开发', stage: 'development' as const, agentId, instruction: '编写 pytest', status: 'RUNNING' as const }
+    const { assignment, sessionId } = await runningDevelopment(repo, {
+      kind: 'automation', plan: [step],
+      scenarioComposition: {
+        entry: 'testing:automation-dev', resolverVersion: 1, workspaceIdentity: 'scope', workspaceRevision: 0, projectRevision: 0,
+        scenarioVersions: [], primaryScenarioIds: ['testing'], requiredScenarioIds: ['testing'],
+        steps: [{ stepId: step.id, scenarioIds: ['testing'], agentId, preset }],
+      },
+    })
+    const testAsset = vi.fn(async () => ({ revision: 'new-version' }))
+    const service = makeService(repo, undefined, new Map([[sessionId, {
+      sessionId, assignmentId: assignment.assignmentId, ticketId: assignment.ticketId, agentId, role: 'worker', preset,
+    }]]), { testAsset, context: async () => undefined, bind: async () => undefined })
+    const request = { kind: 'script', action: 'write', path: 'test_check.py', expectedRevision: 'missing', text: 'def test_check(): assert True' } as const
+    await expect(service.scopedTestAsset(request, sessionId)).resolves.toEqual({ revision: 'new-version' })
+    expect(testAsset).toHaveBeenCalledWith('demo', 'scope', request)
+    await repo.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED' }))
+    await expect(service.scopedTestAsset(request, sessionId)).rejects.toThrow(/已结束/)
+    expect(testAsset).toHaveBeenCalledTimes(1)
+  })
 
   it('adds the independent review to createTicket custom plans', async () => {
     const repo = store()

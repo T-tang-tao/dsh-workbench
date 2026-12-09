@@ -11,7 +11,7 @@ import type {
   TaskContextView, TaskOrigin, TaskWorkflow, TicketDetailView, TicketLink, TicketStatus, TicketView, WaitingOn, WorkbenchContextItem, WorkspaceCapabilities, WorkControlView,
 } from '../shared/api.ts'
 import { effectiveTimeoutMinutes, type SuperagentConfig } from './config.ts'
-import { AGENT_SEEDS, REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, stepReviewTarget, STAGE_AGENT } from './agents.ts'
+import { AGENT_SEEDS, TEST_DEVELOPMENT_AGENT, REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, stepReviewTarget, STAGE_AGENT } from './agents.ts'
 import { capabilityCatalogOf } from './capabilities.ts'
 import { evaluate, type ReviewTarget } from './eval.ts'
 import { collectDevSideTestEvidence } from './devEvidence.ts'
@@ -39,13 +39,14 @@ import { isDeepDevelopmentStep, isDeepEngineeringDispatch } from './engineering-
 import { resolveEngineeringFiles } from './engineering-evidence.ts'
 import { deepEngineeringReportSchema } from './schema.ts'
 import { normalizeAuditScope, readAuditSource, TECHNICAL_AUDIT } from './technical-audit.ts'
+import { isTestDevelopmentStep, TEST_ASSET_TOOL } from './test-development.ts'
 import { Dispatcher } from './dispatch.ts'
 import { SessionMonitor } from './monitor.ts'
 import { PolicyEngine, type SessionIdentity } from './policy.ts'
 import { Runtime } from './runtime.ts'
 import { StopCoordinator } from './stop.ts'
 import { callerSessionId } from './call-session.ts'
-import type { WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
+import type { TestAssetRequest, WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
 import { buildRunCenter } from './run-center.ts'
 import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProject } from './migration.ts'
 import { ExecutionIsolationManager, findProjectWriteLease } from './isolation.ts'
@@ -267,7 +268,7 @@ export class SuperagentService {
   }
 
   async initialize(): Promise<void> {
-    for (const agent of AGENT_SEEDS) {
+    for (const agent of [...AGENT_SEEDS, ...(this.deps.workControl?.testAsset ? [TEST_DEVELOPMENT_AGENT] : [])]) {
       if (!this.store.agent(agent.agentId)) await this.store.putAgent(agent)
     }
     this.effects.register('deliver', async payload => {
@@ -1983,6 +1984,27 @@ export class SuperagentService {
       // 停止本轮 drain，等待槽位释放后的下一次触发。
       if (this.store.ticket(next.ticketId)?.queuedAt) return
     }
+  }
+
+  async scopedTestAsset(request: TestAssetRequest, sessionId: string) {
+    const identity = this.assertLiveAuthority(sessionId)
+    const ticket = this.mustTicket(identity.ticketId)
+    const assignment = this.store.assignment(identity.assignmentId)
+    const step = assignment?.stepId ? ticket.plan.find(item => item.id === assignment.stepId) : undefined
+    if (identity.role !== 'worker' || identity.agentId !== TEST_DEVELOPMENT_AGENT.agentId
+      || !isTestDevelopmentStep(ticket, step) || assignment?.agentId !== identity.agentId
+      || ticket.activeAssignmentId !== assignment.assignmentId || assignment.currentSessionId !== sessionId) {
+      throw new Error('仅当前测试开发步骤可访问测试资产写入工具')
+    }
+    const denied = this.policy.check(sessionId, TEST_ASSET_TOOL, request)
+    if (denied) throw new Error(denied.reason)
+    const port = this.deps.workControl
+    if (!port?.testAsset) throw new Error('测试资产服务未加载')
+    const result = await port.testAsset(ticket.projectId, ticket.scenarioComposition!.workspaceIdentity, request)
+    if (request.action === 'write') {
+      await this.store.appendEvent(ticket.ticketId, 'test-asset.saved', `测试资产 ${request.kind}/${request.path} · ${result.revision}`)
+    }
+    return result
   }
 
   async readTechnicalAuditFile(path: string, sessionId: string) {

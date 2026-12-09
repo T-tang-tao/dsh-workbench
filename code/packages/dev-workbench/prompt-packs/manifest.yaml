@@ -192,6 +192,16 @@ fragments:
     variables: []
     budget: 400
     source: workflows/worker/stage-development.md
+  - id: workflow.worker.stage.test-development
+    version: 1
+    type: workflow
+    appliesTo:
+      agent: worker
+      stage: development
+    includes: []
+    variables: []
+    budget: 400
+    source: workflows/worker/stage-test-development.md
   - id: workflow.worker.stage.testing
     version: 1
     type: workflow

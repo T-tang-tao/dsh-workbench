@@ -258,6 +258,7 @@ issues: 170
 | `dsh_superagent_read` | `ticket`、`tickets` | 无（不能据此判断下游授权） |
 | `dsh_superagent_agents` | `agents` | 无（不能据此判断下游授权） |
 | `dsh_superagent_audit_read` | `readTechnicalAuditFile` | 有 |
+| `dsh_superagent_test_asset` | `scopedTestAsset` | 有 |
 | `dsh_superagent_report` | `report` | 有 |
 | `dsh_superagent_review` | `submitReview` | 有 |
 | `dsh_superagent_deliverable` | `addDeliverable` | 无（不能据此判断下游授权） |
