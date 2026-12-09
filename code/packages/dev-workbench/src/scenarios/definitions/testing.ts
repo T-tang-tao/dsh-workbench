@@ -1,6 +1,6 @@
 import { defineScenario } from '../registry.js'
 
-export const testingScenario = defineScenario({ id: 'testing', version: 1, label: '测试', description: '用例、自动化、环境、执行、报告与缺陷', entry: 'cases', agents: ['agent-tester'],
+export const testingScenario = defineScenario({ id: 'testing', version: 1, label: '测试', description: '用例、自动化、环境、执行、报告与缺陷', entry: 'cases', agents: ['agent-tester', 'agent-test-developer'],
   navigation: [
     { id: 'cases', label: '测试用例', description: '管理功能和自动化用例。', group: 'testing', order: 120, icon: 'FileCheck2', needsEnvironment: true },
     { id: 'automation', label: '接口与场景', description: '管理接口测试和业务场景。', group: 'testing', order: 130, icon: 'ListChecks', needsEnvironment: true },
