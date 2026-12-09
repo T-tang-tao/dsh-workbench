@@ -233,8 +233,10 @@ describe('review policy wiring', () => {
     const workId = '00000000-0000-4000-8000-000000000199'
     const source = { projectId: 'demo', assetType: 'requirement', assetId: 'REQ-01', revision: '3' }
     let currentSource = source
+    let currentFingerprint = 'ledger-v3'
     const service = makeService(repo, undefined, undefined, {
       composition: async projectId => config.read('workspace', projectId),
+      sourceVersion: async () => ({ revision: '3', fingerprint: currentFingerprint }),
       context: async () => ({
         workId, title: '设计', goal: '完成设计', status: 'draft', revision: 1, archived: false,
         workspaceRoot: 'F:/demo', projectIds: ['demo'], projects: [], missingProjectIds: [],
@@ -243,12 +245,15 @@ describe('review policy wiring', () => {
       bind: async () => undefined,
     })
     const session = Runtime.workSessionId(workId)
-    const input = { title: '设计', goal: '完成设计', projectId: 'demo', autonomy: 'confirm' as const }
+    const input = { title: '设计', goal: '完成设计', projectId: 'demo', autonomy: 'confirm' as const, acceptance: [{ text: '设计完成' }] }
     await expect(withCallerSession(session, () => service.createTicket({ ...input, scenarioEntry: 'development' }, session))).rejects.toThrow(/已保存/)
     const ticket = await withCallerSession(session, () => service.createTicket(input, session))
     expect(ticket.kind).toBe('ui-design')
     expect(ticket.scenarioComposition).toMatchObject({ source, primaryScenarioIds: ['ui-design'] })
+    expect(ticket.scenarioComposition?.sourceFingerprint).toBe('ledger-v3')
     expect(ticket.links).toContainEqual(expect.objectContaining({ id: workId, kind: 'work' }))
+    currentFingerprint = 'different-content-same-revision'
+    await expect(service.startTicket(ticket.ticketId)).rejects.toThrow(/原始来源.*变化/)
     currentSource = { ...source, revision: '4' }
     await expect(service.previewScenarioReplan({ ticketId: ticket.ticketId, expectedRevision: ticket.revision })).rejects.toThrow(/来源已变化/)
   })

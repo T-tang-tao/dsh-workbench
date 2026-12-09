@@ -188,6 +188,29 @@ export class TestWorkbench extends TypertRemoteService {
     internalRegistry.provide<ContextCenterPort>('context-center', { context: request => this.projectContext(request, signal()) })
     internalRegistry.provide<WorkControlPort>('work-control', {
       context: workId => this.workControlContext(workId),
+      sourceVersion: async (expectedWorkspace, source) => {
+        const config = this.snapshot()
+        if (workspaceIdentity(config.workspaceRoot) !== expectedWorkspace) throw new Error('来源所属工作区已变化')
+        const signal = new AbortController().signal
+        if (source.assetType === 'test_report') {
+          const result = await this.query<{ fingerprint: string }>('report-fingerprint',['--project',source.projectId,'--run-id',source.assetId],signal,config)
+          this.validateWorkspace(config.workspaceRoot)
+          return result
+        }
+        const field = source.assetType === 'requirement' ? 'requirements'
+          : source.assetType === 'proposal' ? 'proposals'
+          : source.assetType === 'defect' ? 'defects' : undefined
+        if (!field) return undefined
+        const assets = await this.query<AssetView>('assets',['--project',source.projectId],signal,config)
+        this.validateWorkspace(config.workspaceRoot)
+        if (assets.projectId !== source.projectId) throw new Error('来源项目不匹配')
+        const row = assets[field].find(item => item.id === source.assetId)
+        if (!row) return undefined
+        return {
+          ...(row.revision === undefined ? {} : { revision: String(row.revision) }),
+          fingerprint: createHash('sha256').update(JSON.stringify(row)).digest('hex'),
+        }
+      },
       testAsset: async (projectId, expectedWorkspaceIdentity, request) => {
         const config = this.snapshot()
         if (workspaceIdentity(config.workspaceRoot) !== expectedWorkspaceIdentity) throw new Error('测试资产所属工作区已变化')

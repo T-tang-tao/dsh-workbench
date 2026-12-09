@@ -239,6 +239,7 @@ export interface TestAssetResult {
 }
 
 export interface WorkControlPort {
+  sourceVersion?(workspaceIdentity: string, source: NonNullable<WorkControlContext['scenarioSource']>): Promise<{ revision?: string; fingerprint: string } | undefined>
   testAsset?(projectId: string, expectedWorkspaceIdentity: string, request: TestAssetRequest): Promise<TestAssetResult>
   /** Read the current project composition using the owning Host's workspace identity. */
   composition?(projectId: string): Promise<import('../scenarios/composition.js').ScenarioCompositionView>

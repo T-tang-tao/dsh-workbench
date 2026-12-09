@@ -235,6 +235,7 @@ export interface WorkControlBindResult {
 export interface ScenarioTicketComposition {
   entry: string
   workId?: string
+  sourceFingerprint?: string
   resolverVersion: number
   workspaceIdentity: string
   workspaceRevision: number

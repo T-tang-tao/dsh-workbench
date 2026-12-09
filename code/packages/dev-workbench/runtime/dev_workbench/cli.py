@@ -27,7 +27,7 @@ class Parser(argparse.ArgumentParser):
 
 def parser():
     result = Parser(description="DSH test workbench: external assets, real pytest, verified evidence")
-    result.add_argument("operation", choices=("init-workspace", "health", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "overview", "cockpit", "automation", "save-automation", "scoped-test-asset", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "env-health", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "document-version", "product-docs", "product-docs-baseline", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-status", "pr-merge", "sync-baseline", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-init-recovery", "project-init-resolve", "project-git", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index", "releases", "save-release-plan", "set-release-status", "join-release-requirement"))
+    result.add_argument("operation", choices=("init-workspace", "health", "workspace", "project", "assets", "check", "audit", "collect", "run", "history", "history-page", "artifact", "report-fingerprint", "overview", "cockpit", "automation", "save-automation", "scoped-test-asset", "import-openapi", "impact", "configure-source", "analyze-changes", "impact-suggestions", "version-plan", "credential-set", "credential", "functional-review", "engines", "create-project", "preview-project", "register-project", "remove-project", "migrate-projects", "files", "upload-begin", "upload-chunk", "upload-finish", "upload-cancel", "file-chunk", "delete-file", "environments", "environment-document", "environment-operation", "env-health", "feedback", "create-feedback", "update-feedback", "proposals", "create-proposal", "update-proposal", "revise-proposal", "create-defect", "update-defect", "update-workspace-config", "documents", "document", "document-history", "document-baseline", "document-version", "product-docs", "product-docs-baseline", "product-doc-review", "product-doc-commit", "push-branch", "create-pr", "pr-status", "pr-merge", "sync-baseline", "review-snapshot", "review-status", "confirm-product-document", "project-init-inspect", "project-init-prepare", "project-init-execute", "project-init-status", "project-init-cancel", "project-init-recovery", "project-init-resolve", "project-git", "requirement-create", "requirement-update", "requirement-versions", "module-create", "entity-patch", "write-preview", "validate-entity", "ledger-normalize", "ui-design-index", "releases", "save-release-plan", "set-release-status", "join-release-requirement"))
     result.add_argument("--workspace", required=True)
     result.add_argument("--project")
     result.add_argument("--env")
@@ -262,6 +262,25 @@ def artifact(args, context):
     content_type = {".json": "application/json", ".html": "text/html", ".xml": "application/xml"}.get(path.suffix, "text/plain")
     return {"name": path.relative_to(directory).as_posix(), "content": path.read_text(encoding="utf-8"), "contentType": content_type,
             "run": run_view(directory, context.project_id)}
+
+
+def report_fingerprint(context, run_id):
+    import hashlib
+    from runner.artifacts import find_run_directory
+    from security.ids import validate_run_id
+    from security.paths import ensure_within
+
+    directory = find_run_directory(context.output_dir, validate_run_id(run_id), context.project_id, allow_damaged=True)
+    fingerprint = hashlib.sha256()
+    for name in ("run-manifest.json", "result.json", "env-check.json"):
+        path = ensure_within(directory / name, directory, label="report evidence")
+        fingerprint.update(name.encode("ascii") + b"\0")
+        if not path.is_file():
+            fingerprint.update(b"missing\0")
+            continue
+        with path.open("rb") as stream:
+            fingerprint.update(hashlib.file_digest(stream, "sha256").digest())
+    return {"fingerprint": fingerprint.hexdigest()}
 
 
 def execute(args, config, cli_argv):
@@ -970,6 +989,8 @@ def dispatch_project(args, argv, workspace, payload, context):
         return history_page(context, offset, limit), 0
     if args.operation == "artifact":
         return artifact(args, context), 0
+    if args.operation == "report-fingerprint":
+        return report_fingerprint(context, args.run_id), 0
     if args.operation == "check":
         from workbench.project import doctor
         data = doctor(context.manifest_path, env=args.env, probe=args.probe)

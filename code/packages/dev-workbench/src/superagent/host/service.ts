@@ -1067,6 +1067,7 @@ export class SuperagentService {
     if (route.riskUpgrade) assertUpgradedWorkflow(plan, stages)
     assertPlanDependencies(plan, stages.map(item => item.name))
     const composition = entry ? await this.readScenarioComposition(project.id) : undefined
+    const sourceFingerprint = composition && source ? await this.readScenarioSourceFingerprint(source, composition.workspaceRoot) : undefined
     const preview = composition ? resolveCompositionPreview({
       ...routeInput, composition, target: { workspaceRoot: composition.workspaceRoot, projectId: project.id },
       plan, completedStages: stages.filter(item => item.status === 'PASSED').map(item => item.name),
@@ -1074,13 +1075,13 @@ export class SuperagentService {
     }) : undefined
     const confirmation = preview?.resolution === 'needs-confirmation'
       ? createHash('sha256').update(JSON.stringify({
-        projectId: project.id, title, goal, source, acceptance, dependsOn, origin, imported, preview,
+        projectId: project.id, title, goal, source, sourceFingerprint, acceptance, dependsOn, origin, imported, preview,
       })).digest('hex') : undefined
-    return { title, goal, project, dependsOn, workContext, source, entry, kind, technicalAudit, workflowRisk, route, stages, stage, origin, imported, acceptance, projectPolicy, plan, preview: preview && { ...preview, confirmation } }
+    return { title, goal, project, dependsOn, workContext, source, sourceFingerprint, entry, kind, technicalAudit, workflowRisk, route, stages, stage, origin, imported, acceptance, projectPolicy, plan, preview: preview && { ...preview, confirmation } }
   }
 
   private scenarioSnapshot(entry: string, preview: ReturnType<typeof resolveCompositionPreview>,
-    source?: WorkControlContext['scenarioSource'], workId?: string): NonNullable<TicketRecord['scenarioComposition']> {
+    source?: WorkControlContext['scenarioSource'], workId?: string, sourceFingerprint?: string): NonNullable<TicketRecord['scenarioComposition']> {
     return {
       entry, resolverVersion: preview.resolverVersion, workspaceIdentity: preview.config.workspaceRoot,
       workspaceRevision: preview.config.workspaceRevision, projectRevision: preview.config.projectRevision,
@@ -1092,7 +1093,28 @@ export class SuperagentService {
       }),
       ...(source ? { source } : {}),
       ...(workId ? { workId } : {}),
+      ...(sourceFingerprint ? { sourceFingerprint } : {}),
     }
+  }
+
+  private async readScenarioSourceFingerprint(
+    source: NonNullable<WorkControlContext['scenarioSource']>, workspace: string,
+  ): Promise<string> {
+    const current = await this.deps.workControl?.sourceVersion?.(workspace, source)
+    if (!current?.fingerprint) throw new Error('原始来源无法核对，请刷新工作台并检查资产是否仍存在')
+    if (source.revision !== undefined && source.revision !== current.revision) {
+      throw new Error('原始来源版本已变化，请从最新资产重新发起')
+    }
+    return current.fingerprint
+  }
+
+  private async checkScenarioSource(saved: NonNullable<TicketRecord['scenarioComposition']>): Promise<string | undefined> {
+    if (!saved.source) return undefined
+    const fingerprint = await this.readScenarioSourceFingerprint(saved.source, saved.workspaceIdentity)
+    if (saved.sourceFingerprint && saved.sourceFingerprint !== fingerprint) {
+      throw new Error('原始来源内容已变化，请从最新资产重新发起')
+    }
+    return fingerprint
   }
 
   private async checkScenarioWork(ticket: TicketRecord): Promise<void> {
@@ -1123,6 +1145,8 @@ export class SuperagentService {
       || JSON.stringify(current.scenarioVersions) !== JSON.stringify(saved.scenarioVersions)) {
       throw new Error(SCENARIO_STALE)
     }
+    const fingerprint = await this.checkScenarioSource(saved)
+    if (fingerprint !== saved.sourceFingerprint) throw new Error(SCENARIO_STALE)
   }
 
   async previewTicketComposition(input: CreateTicketInput) {
@@ -1136,7 +1160,7 @@ export class SuperagentService {
       if (existing) return this.view(this.mustTicket(existing))
     }
     const {
-      title, goal, project, dependsOn, workContext, source, entry, kind, technicalAudit, workflowRisk,
+      title, goal, project, dependsOn, workContext, source, sourceFingerprint, entry, kind, technicalAudit, workflowRisk,
       route, stages, stage, origin, imported, acceptance, projectPolicy, plan, preview,
     } = await this.prepareTicket(input)
     if (preview?.resolution === 'blocked' || (preview?.resolution === 'needs-confirmation'
@@ -1145,7 +1169,7 @@ export class SuperagentService {
       throw new Error(preview.resolution === 'blocked' ? reason : '请重新预览并确认场景任务：' + reason)
     }
     if (input.scenarioConfirmation && input.scenarioConfirmation !== preview?.confirmation) throw new Error('场景计划已变化，请重新预览并确认')
-    const scenarioComposition = preview && entry ? this.scenarioSnapshot(entry, preview, source, workContext?.workId) : undefined
+    const scenarioComposition = preview && entry ? this.scenarioSnapshot(entry, preview, source, workContext?.workId, sourceFingerprint) : undefined
     const sourceKind = input.sourceKind ?? (workContext ? 'work' : createdBy.startsWith('sa-orchestrator') ? 'chat' : 'workbench')
     const ticketId = this.nextTicketId()
     const now = new Date().toISOString()
@@ -1260,6 +1284,7 @@ export class SuperagentService {
     await this.checkScenarioWork(ticket)
     const composition = await this.readScenarioComposition(ticket.projectId)
     if (composition.workspaceRoot !== saved.workspaceIdentity) throw new Error('任务所属工作区已变化')
+    const sourceFingerprint = await this.checkScenarioSource(saved)
     const complete = ticket.stages.filter(stage => stage.status === 'PASSED').map(stage => stage.name)
     const normalized = normalizePlan(input.plan ?? ticket.plan, ticket.goal)
     const plan = applyReviewPolicy(normalized.filter(step => !complete.includes(step.stage))
@@ -1278,7 +1303,7 @@ export class SuperagentService {
       stepScenarioIds: { ...retainedScopes, ...input.stepScenarioIds },
     })
     const confirmation = result.resolution !== 'blocked' ? createHash('sha256').update(JSON.stringify({
-      ticketId: ticket.ticketId, revision: ticket.revision, acceptance, result,
+      ticketId: ticket.ticketId, revision: ticket.revision, acceptance, sourceFingerprint, result,
     })).digest('hex') : undefined
     const preview: ScenarioReplanPreview = {
       ticketId: ticket.ticketId, revision: ticket.revision, kind: result.kind, stages: result.route.stages,
@@ -1290,7 +1315,7 @@ export class SuperagentService {
         stepId: step.id, title: step.title, stage: step.stage, agentId: requestedAgentId, scenarioIds,
       })),
     }
-    return { plan, acceptance, saved, result, preview }
+    return { plan, acceptance, saved, result, preview, sourceFingerprint }
   }
 
   async previewScenarioReplan(input: ScenarioReplanInput): Promise<ScenarioReplanPreview> {
@@ -1299,11 +1324,11 @@ export class SuperagentService {
 
   async confirmScenarioReplan(input: ScenarioReplanInput & { confirmation: string }): Promise<TicketView> {
     return this.slots.exclusive(async () => {
-      const { plan, acceptance, saved, result, preview } = await this.prepareScenarioReplan(input)
+      const { plan, acceptance, saved, result, preview, sourceFingerprint } = await this.prepareScenarioReplan(input)
       if (!preview.confirmation || preview.confirmation !== input.confirmation) {
         throw new Error('场景计划已变化或存在阻塞，请重新预览并确认')
       }
-      const composition = this.scenarioSnapshot(saved.entry, result, saved.source, saved.workId)
+      const composition = this.scenarioSnapshot(saved.entry, result, saved.source, saved.workId, sourceFingerprint)
       const updated = await this.store.updateTicket(input.ticketId, current => {
         this.assertScenarioReplanAllowed(current, input.expectedRevision)
         const stale = current.blockedReason === SCENARIO_STALE

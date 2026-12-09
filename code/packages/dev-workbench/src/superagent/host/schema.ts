@@ -115,6 +115,7 @@ export const ticketSchema = z.object({
   scenarioComposition: z.object({
     entry: z.string(),
     workId: z.string().optional(),
+    sourceFingerprint: z.string().optional(),
     resolverVersion: z.number().int().positive(),
     workspaceIdentity: z.string(),
     workspaceRevision: z.number().int().nonnegative(),
