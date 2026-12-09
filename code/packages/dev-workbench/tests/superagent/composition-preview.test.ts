@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { scenarioRegistry } from '../../src/scenarios/builtins.js'
 import type { ScenarioCompositionView } from '../../src/scenarios/composition.js'
 import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
-import { resolveCompositionPreview, resolveCompositionRoute } from '../../src/superagent/host/composition-preview.ts'
+import { adaptDefaultCompositionPlan, resolveCompositionPreview, resolveCompositionRoute } from '../../src/superagent/host/composition-preview.ts'
 import type { PlanStep, StageName } from '../../src/superagent/shared/api.ts'
 
 function view(ids: string[]): ScenarioCompositionView {
@@ -81,5 +81,23 @@ describe('composition-aware workflow preview', () => {
     const result = resolveCompositionPreview({ target, composition: view(['review']), kind: 'technical-audit', plan: [plan[0]], agents: AGENT_SEEDS })
     expect(result.resolution).toBe('blocked')
     expect(result.diagnostics.map(item => item.code)).toContain('technical-audit-only')
+  })
+})
+
+describe('composition-aware generated plan defaults', () => {
+  it('selects the dedicated UI/UX engineer for a UI design task without mutating the legacy default plan', () => {
+    const original = [step('analysis', 'agent-product'), step('design', 'agent-architect')]
+    const resolved = adaptDefaultCompositionPlan('ui-design', original)
+    expect(resolved.map(item => item.agentId)).toEqual(['agent-product', 'agent-uiux'])
+    expect(original[1].agentId).toBe('agent-architect')
+    const result = resolveCompositionPreview({ target, composition: view(['ui-design']), kind: 'ui-design', plan: resolved, agents: AGENT_SEEDS })
+    expect(result.resolution).toBe('resolved')
+    expect(result.roles.find(item => item.agentId === 'agent-uiux')?.reasons).toContain('conditional-ui')
+  })
+  it('keeps unrelated generated plans and all reviewer identities and dependencies intact', () => {
+    const result = adaptDefaultCompositionPlan('automation', plan)
+    expect(result).toEqual(plan)
+    expect(result).not.toBe(plan)
+    expect(result[2].dependsOn).not.toBe(plan[2].dependsOn)
   })
 })
