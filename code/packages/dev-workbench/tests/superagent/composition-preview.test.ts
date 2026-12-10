@@ -118,6 +118,28 @@ describe('business scope is independent of workflow stage and shared roles', () 
     expect(result.diagnostics).toEqual([])
   })
 
+  it('uses the requirement launch scope without changing shared or alternate workflow routes', () => {
+    expect(resolveCompositionRoute({ entry: 'requirements' }).route.stages).toEqual(['analysis', 'requirements'])
+    expect(resolveCompositionRoute({ entry: 'requirements', kind: 'requirement' }).route.stages).toEqual(['analysis', 'requirements'])
+    expect(resolveCompositionRoute({ entry: 'requirements', kind: 'document' }).route.stages).toEqual(['analysis', 'requirements', 'delivery'])
+    expect(resolveCompositionRoute({ entry: 'requirements', stages: ['analysis'] }).route.stages).toEqual(['analysis'])
+    expect(resolveCompositionRoute({ kind: 'requirement' }).route.stages).toEqual(['analysis', 'requirements', 'design', 'development', 'testing', 'delivery'])
+  })
+
+  it('assigns the release plan to an available development specialist without adding an execution stage', () => {
+    const adapted = adaptDefaultCompositionPlan('release-plan', [step('analysis', 'agent-product')])
+    expect(adapted.map(item => item.agentId)).toEqual(['agent-developer'])
+    const resolved = resolveCompositionPreview({
+      target, kind: 'release-plan', entry: 'release', composition: view(['release']), plan: adapted, agents: scopedAgents,
+    })
+    expect(resolved.route.stages).toEqual(['analysis'])
+    expect(resolved.roles).toMatchObject([{ agentId: 'agent-developer', preset: 'development-engineer', reasons: ['primary'] }])
+    const disabled = scopedAgents.map(agent => agent.agentId === 'agent-developer' ? { ...agent, enabled: false } : agent)
+    expect(resolveCompositionPreview({
+      target, kind: 'release-plan', entry: 'release', composition: view(['release']), plan: adapted, agents: disabled,
+    }).diagnostics.map(item => item.code)).toContain('agent-unavailable')
+  })
+
   it('separates release planning, product defect repair, and testing provenance', () => {
     expect(resolveCompositionRoute({ kind: 'release-plan' }).route.stages).toEqual(['analysis'])
     expect(resolveCompositionRoute({ kind: 'release-plan' }).primaryScenarioIds).toEqual(['release'])

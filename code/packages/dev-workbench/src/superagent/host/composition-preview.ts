@@ -76,7 +76,7 @@ export function resolveCompositionRoute(input: CompositionRouteInput, registry: 
       primary.add(scenario.id)
       entryKind = card?.kind ?? scenario.launch?.defaultWorkflowKind
       entryKinds = card ? [card.kind] : scenario.capabilities?.workflowKinds
-      suggestedStages = card?.stages ?? []
+      suggestedStages = card?.stages ?? scenario.launch?.defaultStages ?? []
       expected = card?.expected ?? scenario.launch?.expected ?? []
     }
   }
@@ -93,7 +93,8 @@ export function resolveCompositionRoute(input: CompositionRouteInput, registry: 
     }
   }
   if (primary.size > 1) diagnostics.push(diagnostic('ambiguous-scenario', 'confirm', '任务类型对应多个业务场景；需确认具体工作对象与步骤归属。'))
-  const stages = input.stages ?? suggestedStages
+  const initialStages = kind === entryKind ? suggestedStages : []
+  const stages = input.stages ?? initialStages
   const isStage = (stage: string): stage is StageName => FULL_STAGES.some(value => value === stage)
   if (!stages.every(isStage) || new Set(stages).size !== stages.length) {
     diagnostics.push(diagnostic('invalid-stages', 'block', '阶段名称无效或重复。'))
@@ -102,7 +103,7 @@ export function resolveCompositionRoute(input: CompositionRouteInput, registry: 
   if (route.needsPlanConfirmation) diagnostics.push(diagnostic('risk-upgrade', 'confirm', route.reason))
   // The dedicated technical-audit service has separate human scope confirmation. This path cannot authorize it.
   if (kind === 'technical-audit') diagnostics.push(diagnostic('technical-audit-only', 'block', '技术审计必须使用现有用户直接确认范围的专用入口。'))
-  return { kind, route, primaryScenarioIds: orderedIds(registry, primary), sourceScenarioIds, suggestedStages: [...suggestedStages], expected: [...expected], diagnostics }
+  return { kind, route, primaryScenarioIds: orderedIds(registry, primary), sourceScenarioIds, suggestedStages: [...initialStages], expected: [...expected], diagnostics }
 }
 
 /**
@@ -117,12 +118,14 @@ export function adaptDefaultCompositionPlan(kind: string, plan: readonly PlanSte
     ...(step.role === 'review' ? {}
       : kind === 'ui-design' && step.stage === 'design' && step.agentId === 'agent-architect'
         ? { agentId: 'agent-uiux' }
-        : ['automation', 'test-design', 'test-run'].includes(kind) && step.stage === 'analysis' && step.agentId === 'agent-product'
-          ? { agentId: 'agent-tester' }
-          : kind === 'automation' && step.stage === 'development' && step.agentId === 'agent-developer'
-            && (stepScenarioIds?.[step.id] ?? 'testing') === 'testing'
-            ? { agentId: TEST_DEVELOPMENT_AGENT.agentId }
-            : {}),
+        : kind === 'release-plan' && step.stage === 'analysis' && step.agentId === 'agent-product'
+          ? { agentId: 'agent-developer' }
+          : ['automation', 'test-design', 'test-run'].includes(kind) && step.stage === 'analysis' && step.agentId === 'agent-product'
+            ? { agentId: 'agent-tester' }
+            : kind === 'automation' && step.stage === 'development' && step.agentId === 'agent-developer'
+              && (stepScenarioIds?.[step.id] ?? 'testing') === 'testing'
+              ? { agentId: TEST_DEVELOPMENT_AGENT.agentId }
+              : {}),
   }))
 }
 
