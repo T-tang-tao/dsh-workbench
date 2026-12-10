@@ -34,6 +34,13 @@ describe('init records', () => {
     expect(records.list()[0].state).toBe('completed')
   })
 
+  it('does not present preliminary attempt zero as a live execution', async () => {
+    const records = new InitRecords(memoryStore())
+    await records.put(record(0, 'starting', '2026-01-01T00:00:00Z'))
+    await records.put(record(1, 'completed', '2026-01-01T00:01:00Z'))
+    expect(records.list().map(({ attempt, state }) => [attempt, state])).toEqual([[1, 'completed']])
+  })
+
   it('marks stale running records interrupted on reconcile', async () => {
     const records = new InitRecords(memoryStore())
     await records.put(record(1, 'running', '2026-01-01T00:00:00Z'))

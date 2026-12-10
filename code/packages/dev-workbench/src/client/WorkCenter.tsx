@@ -245,6 +245,12 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
     )
   }, [works, query, statusFilter, priorityFilter])
   const hasFilters = !!(query.trim() || statusFilter || priorityFilter || showArchived)
+  const workGroups = [
+    { label: '待处理', statuses: ['waiting_human', 'blocked', 'failed'], expanded: true },
+    { label: '进行中', statuses: ['in_progress'], expanded: true },
+    { label: '未开始', statuses: ['draft', 'ready'], expanded: false },
+    { label: '已结束', statuses: ['completed', 'canceled'], expanded: false },
+  ].map(group => ({ ...group, works: visibleWorks.filter(work => group.statuses.includes(work.status)) }))
   const activeWorks = works.filter(work => work.status === 'in_progress' || work.status === 'waiting_human').length
   const draftWorks = works.filter(work => work.status === 'draft').length
   const describeWorks = totalWorks > 0
@@ -499,8 +505,11 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
           >
             <p>{hasFilters ? '试着调整关键词或筛选条件。' : '从一个清晰的目标开始。新建后，工作任务会保存在独立工作域中，不依赖某个项目。'}</p>
           </Empty>
-        : <div className="twb-work-list" role="list" aria-label="工作任务列表">
-            {visibleWorks.map(work => <WorkRow
+        : <div className="twb-work-state-groups" aria-label="按状态分组的工作任务">
+            {workGroups.filter(group => group.works.length).map(group => <details key={group.label} open={group.expanded || !!statusFilter || !!query.trim()}>
+              <summary>{group.label} · {group.works.length}</summary>
+              <div className="twb-work-list" role="list" aria-label={group.label}>
+              {group.works.map(work => <WorkRow
               key={work.workId}
               work={work}
               projects={projects}
@@ -509,7 +518,9 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
               onArchive={() => requestArchive(work)}
               onRestore={() => { void restoreWork(work) }}
               onDelete={() => requestDelete(work)}
-            />)}
+              />)}
+              </div>
+            </details>)}
           </div>}
       {loaded && (hasMore || works.length < totalWorks) && <div className="twb-work-list-footer">
         <span>已显示 {visibleWorks.length} / {totalWorks} 个工作任务</span>
@@ -534,6 +545,7 @@ export function WorkRow({ work, projects, busy, onOpen, onArchive, onRestore, on
         {goal && <span className="twb-work-row-goal">{goal}</span>}
         <span className="twb-work-row-meta">
           <span>{projectText(work, projects)}</span>
+          <span>{originText(work)}</span>
           {work.owner && <span>负责人：{work.owner}</span>}
           <span>更新于 {formatTime(work.updatedAt)}</span>
         </span>

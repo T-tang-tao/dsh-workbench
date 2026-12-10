@@ -3,6 +3,7 @@ import { ArrowRight, Compass, FolderKanban, GitBranch, TriangleAlert } from 'luc
 import { Badge, Card, Empty, Hint, Loading, Metric, type ModuleProps, type Tone } from '../ui.js'
 import type { SectionId } from '../navigation.js'
 import { lifecycleOf } from '../projections.js'
+import { splitAssetErrors } from '../asset-diagnostics.js'
 import { gateSummary, stageProgress, stageSignals, STAGE_TARGETS, type StageAction, type StageState } from '../stages.js'
 import { ENTRY_CARDS } from '../entryCards.js'
 import type { CollaborationRepoView, RequirementChange } from '../../shared/api.js'
@@ -56,9 +57,11 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
   const summary = assets?.summary
   const requirements = assets?.requirements || []
   const baselines = requirements.filter(row => lifecycleOf(row.status) === 'active').length
-  const degraded = !!assets?.errors.length
-  const stage = stageProgress(assets)
-  const signals = stageSignals(assets)
+  const { caseValidation, readErrors } = splitAssetErrors(assets?.errors ?? [])
+  const degraded = readErrors.length > 0
+  const readable = assets && caseValidation.length ? { ...assets, errors: readErrors } : assets
+  const stage = stageProgress(readable)
+  const signals = stageSignals(readable)
   const gates = gateSummary(assets)
   const collaboration = state.project?.collaboration
   const [pushRepo, setPushRepo] = useState<CollaborationRepoView>()
@@ -225,12 +228,13 @@ export function ProjectLifecycle({ store, state, navigate }: Pick<ModuleProps, '
     <ProjectOnboarding state={state} navigate={navigate} />
 
     {!assets && loading ? <Loading label="正在读取项目资产…" /> : <>
-      {degraded && <div className="twb-alert" role="alert"><strong>当前项目数据存在读取问题</strong>{assets!.errors.map((message, index) => <p key={index}>{message}</p>)}<button onClick={() => { void store.loadAssets(true) }}>重试读取</button></div>}
+      {degraded && <div className="twb-alert" role="alert"><strong>当前项目数据存在读取问题</strong>{readErrors.map((message, index) => <p key={index}>{message}</p>)}<button onClick={() => { void store.loadAssets(true) }}>重试读取</button></div>}
+      {!!caseValidation.length && <div className="twb-alert" role="status"><strong>用例编号需要检查</strong><p>{caseValidation.length} 条用例的编号不合规。其他已读取的项目数据仍可查看，测试覆盖需核对。</p><button type="button" onClick={() => drill('cases')}>查看功能用例</button></div>}
       <section className="twb-overview twb-overview-projects" aria-label="当前项目数据统计">
         {metrics.map(metric => <Metric key={metric.label} label={metric.label} value={metricValue(metric.value, unknownTitle)} note={noteOf(metric.note)} tone={metricTone(metric.value, metric.tone)} onClick={known(metric.value) ? () => drill(metric.page, 'review' in metric && !!metric.review, 'automationTab' in metric ? metric.automationTab : undefined) : undefined} />)}
       </section>
       {!assets && <p className="twb-hint" role="status">部分项目数据尚未读取，暂不可用的指标不会按 0 计算。</p>}
-      {!!assets?.warnings.length && <details className="twb-asset-warnings"><summary>数据读取提示 ({assets.warnings.length})</summary>{assets.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
+      {!!assets?.warnings.length && <details className="twb-asset-warnings"><summary>数据提示 ({assets.warnings.length})</summary>{assets.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
     </>}
 
     <Card label="从这里开始工作" title="从这里开始工作" icon={<GitBranch size={18} />} hint="产品生命线只读；选一个工作入口，到「工作 › 任务」用一句话说明你要完成什么，再决定是交给你自己、专业 Agent 还是交给主控。">

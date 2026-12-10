@@ -4,12 +4,11 @@ import type { ModuleProps } from '../../ui.js'
 import { Loading } from '../../ui.js'
 import { errorText } from '../../api.js'
 import {
-  boardTicketOf, buildPod, isHistoryStatus, tasksOf, type AgentCenterView, type OverviewSort,
+  boardTicketOf, buildPod, isHistoryStatus, tasksOf, type AgentCenterView,
 } from './agentCenterView.js'
 import { createAgentCenterStore } from './agentCenterStore.js'
 import { Banner } from './AgentCenterCommon.js'
-import { EMPTY_OVERVIEW_FILTER, Overview, type OverviewFilter } from './Overview.js'
-import { readPrefs, writePrefs } from './agentCenterPrefs.js'
+import { RuntimeOverviewCanvas } from './RuntimeOverviewCanvas.js'
 import { ProjectFleetCanvas } from './ProjectFleetCanvas.js'
 import { openWorkDetail } from '../Home.js'
 import { ProjectScenarioTeam } from './ProjectScenarioTeam.js'
@@ -39,15 +38,6 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
   const [nodeFocus, setNodeFocus] = useState<string>()
   const [readOnly, setReadOnly] = useState(false)
   const [hidden, setHidden] = useState<string[]>([])
-  const initialPrefs = useMemo(() => readPrefs(), [])
-  const [overviewQuery, setOverviewQuery] = useState('')
-  const [overviewFilter, setOverviewFilter] = useState<OverviewFilter>(() => ({
-    health: initialPrefs.overviewHealth ?? 'all',
-    onlyMine: initialPrefs.overviewOnlyMine ?? false,
-  }))
-  const [overviewSort, setOverviewSort] = useState<OverviewSort>(() => initialPrefs.overviewSort ?? 'risk')
-  const [favorites, setFavorites] = useState<string[]>(() => initialPrefs.favorites ?? [])
-
   useEffect(() => { void store.connect(); return () => store.dispose() }, [store])
 
   // 工作空间的项目分区「打开项目看板」等入口通过 store 一次性交接项目/需求；消费后直接进入画布并打开详情。
@@ -63,17 +53,6 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
       if (target.ticketId) void store.selectTicket(target.ticketId)
     })
   }, [workbench, store])
-
-  // 只保存视图偏好（排序/筛选/收藏）；不保存选中 Ticket、抽屉或任何业务状态。
-  useEffect(() => {
-    writePrefs(current => ({
-      ...current,
-      overviewSort,
-      overviewHealth: overviewFilter.health,
-      overviewOnlyMine: overviewFilter.onlyMine,
-    }))
-  }, [overviewSort, overviewFilter])
-  useEffect(() => { writePrefs(current => ({ ...current, favorites })) }, [favorites])
 
   // 快捷键：`/` 聚焦当前视图的搜索框；输入控件内不拦截，避免二次跳焦。
   useEffect(() => {
@@ -332,25 +311,12 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
     {isVisible(snapshot.actionError) && <Banner tone="error" title="操作未完成" detail={snapshot.actionError} onDismiss={() => store.clearActionError()} />}
     {isVisible(snapshot.notice) && <Banner tone="info" title="操作已完成" detail={snapshot.notice} onDismiss={() => dismiss(snapshot.notice as string)} />}
 
-    {view === 'overview' && <Overview
-      views={store.summariesView()}
-      health={store.workspaceHealth()}
-      loading={snapshot.overviewLoading}
-      error={snapshot.overviewError}
-      query={overviewQuery}
-      onQuery={setOverviewQuery}
-      filter={overviewFilter}
-      onFilter={patch => setOverviewFilter(current => ({ ...current, ...patch }))}
-      sort={overviewSort}
-      onSort={setOverviewSort}
-      favorites={favorites}
-      onToggleFavorite={projectId => setFavorites(current => current.includes(projectId) ? current.filter(item => item !== projectId) : [...current, projectId])}
-      onOpenProject={openProject}
-      onOpenOrchestrator={target => openOrchestrator(target)}
-      onRefresh={() => { void store.loadOverview() }}
-      onOpenProjects={() => navigate('projects')}
-      onOpenConfig={() => navigate('config')}
-    />}
+    {view === 'overview' && <RuntimeOverviewCanvas rows={snapshot.summaries} stale={snapshot.overviewStale}
+      updatedAt={snapshot.overviewUpdatedAt} loadBoard={service ? projectId => service.board(projectId, false) : undefined} onSession={openWorkerSession}
+      onTicket={(projectId, ticketId, nodeId) => { void store.openProject(projectId).then(() => {
+        if (store.snapshot().projectId === projectId) openTicket(ticketId, nodeId)
+      }) }} />}
+    {view === 'overview' && isVisible(snapshot.overviewError) && <Banner tone="error" title="运行总览读取失败" detail={snapshot.overviewError} retry="重试" onRetry={() => { void store.loadOverview() }} busy={snapshot.overviewLoading} />}
     {view === 'scenarios' && projectId && <ProjectScenarioTeam key={JSON.stringify([workspaceRoot, projectId])}
       api={workbench.api} service={service} workspaceRoot={workspaceRoot} projectId={projectId}
       available={!!workspaceRoot && !!state.workspace?.configured && (!state.runtime || state.runtime.state === 'ready')}

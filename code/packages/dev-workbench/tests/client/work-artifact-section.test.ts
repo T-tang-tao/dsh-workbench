@@ -64,6 +64,15 @@ const render = (value: Work) => renderToStaticMarkup(React.createElement(WorkArt
 }))
 
 describe('Work Artifact summary UI', () => {
+  it('labels the exact current design instead of the artifact creation title', () => {
+    const v2 = { ...artifact().versions[0], metadata: { uiKind: 'prototype', designId: 'UI-TEST001', designVersion: 2 } }
+    const v3 = { ...v2, version: 2, metadata: { ...v2.metadata, designVersion: 3 } }
+    const html = render(work({ artifacts: [artifact({ type: 'code_change', title: 'UI 原型 UI-TEST001 v2', latestVersion: 2, versions: [v2, v3] })] }))
+    expect(html).toContain('UI 原型 UI-TEST001 v3')
+    expect(html).not.toContain('UI 原型 UI-TEST001 v2')
+  })
+
+
   it('shows the Artifact title, version and accepted status while details remain collapsed', () => {
     const html = render(work())
     expect(html).toContain('成果与正式资产')

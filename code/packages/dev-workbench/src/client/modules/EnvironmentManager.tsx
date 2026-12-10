@@ -7,10 +7,21 @@ import { errorText } from '../api.js'
 import { Badge, Field, Loading, Status, type ModuleProps } from '../ui.js'
 import { EnvironmentAccountsTable, EnvironmentVariablesTable } from './EnvironmentTables.js'
 
-/** 检查结论里 Runtime 会留下内部键前缀（`variable.TEST_API_BASE_URL:`、`configuration: http.base_url:`），
- *  直接渲染等于把实现细节丢给用户；这里换成「环境变量 X：」「配置项 Y：」再交给本地化。 */
+// Runtime may add a scope and category before the actionable field.
+function checkDetail(message: string): string {
+  return errorText(message).replace(/^\s*环境\s+(?=(?:configuration|credential)\s*:)/i, '').replace(/^\s*credential\s*:\s*(?=variable\.)/i, '')
+}
+
+export function environmentCheckTab(message: string): 'http' | null {
+  return /^\s*(?:环境\s+)?configuration\s*:\s*http\.base_url\s*:/i.test(message) ? 'http' : null
+}
+
 export function checkText(message: string): string {
-  return errorText(message)
+  const detail = checkDetail(message)
+  const missing = detail.match(/^\s*variable\.([A-Za-z0-9_]+)\s*:\s*必需环境变量未设置\s*[:：]\s*([A-Za-z0-9_]+)\s*$/i)
+  if (missing && missing[1] === missing[2]) return `必需环境变量 ${missing[1]} 未设置`
+  if (/^\s*configuration\s*:\s*http\.base_url\s*:\s*缺少有效\s+http\.base_url\s*$/i.test(detail)) return 'HTTP 基础地址：缺少有效地址'
+  return detail
     .replace(/^\s*variable\.([A-Za-z0-9_]+)\s*:\s*/i, (_match, name: string) => `环境变量 ${name}：`)
     .replace(/^\s*configuration\s*:\s*([\w.-]+)\s*:\s*/i, (_match, key: string) => `配置项 ${key}：`)
     .replace(/^\s*configuration\s*:\s*/i, '')
@@ -181,6 +192,12 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
             <div className="twb-section-head"><div><h3>{selected} {current.dirty && <Badge tone="amber">未保存草稿</Badge>}</h3><p className="twb-muted">修改后保存生效。</p></div><button disabled={locked || reading} onClick={() => { void read(selected, true) }}><RefreshCw size={14} />{current.dirty ? '放弃草稿并重新读取' : '重新读取'}</button></div>
             {current.document.error && <p className="twb-env-error" role="alert">配置格式有误，请在“高级配置”中修复。</p>}
             {current.dirty && environments && environments.revision !== current.document.revision && <p className="twb-env-error" role="status">配置已在其他窗口更新。当前草稿仍保留，重新读取后可合并修改。</p>}
+            <div className="twb-inline-actions"><button disabled={!!current.dirty || locked || state.loading.includes('check')} onClick={() => { store.updateFilters({ env: selected }); void store.check(false) }}><Settings2 size={14} />配置检查</button><button disabled={!!current.dirty || locked || state.loading.includes('check')} onClick={() => { store.updateFilters({ env: selected }); void store.check(true) }}><Radio size={14} />检查服务</button><span className="twb-muted">配置检查通过不代表服务已经连通。</span></div>
+            {state.check?.env === selected && <section className="twb-env-check" role="status"><h3>{state.check.title} · <Status value={state.check.result.status} /></h3><p className="twb-muted">{state.check.probe ? '已检查服务连通性' : '配置检查'} · {state.check.at}</p>{[...state.check.result.errors, ...state.check.result.warnings, ...state.check.result.notes].map((message, index) => <div className="twb-inline-actions" key={index}><span>{checkText(message)}</span>{environmentCheckTab(message) === 'http' && <button type="button" onClick={event => {
+              const target = current.document.error || !canForm ? 'advanced' : 'http'
+              remember({ ...current, tab: target })
+              event.currentTarget.ownerDocument.getElementById(tabGroup + '-' + target)?.focus()
+            }}>{canForm && !current.document.error ? '前往 HTTP 设置' : '打开高级配置'}</button>}</div>)}{state.check.result.status.toLowerCase() !== 'pass' && state.check.result.errors.length > 0 ? <p className="twb-hint">修改并保存后重新检查。如果缺少环境变量，请先设置该变量；如果是服务连通失败，请确认服务已启动。</p> : null}<details><summary>查看检查证据</summary><pre>{state.check.result.json}</pre></details></section>}
             <div className="twb-env-tabs" role="tablist" aria-label="环境编辑内容">
               {tabs.map(tab => <button type="button" key={tab.id} id={tabGroup + '-' + tab.id}
                 role="tab" tabIndex={current.tab === tab.id ? 0 : -1} aria-selected={current.tab === tab.id}
@@ -239,8 +256,7 @@ export function EnvironmentManager({ store, state, onClose, embedded = false }: 
             <div className="twb-editor-footer"><div className="twb-inline-actions"><button disabled={locked || current.dirty || isDefault || !!current.document.error || !environments} onClick={() => { void operate('default', selected) }}><Check size={14} />{isDefault ? '默认环境' : '设为默认'}</button><button disabled={locked || isDefault || rows.length <= 1 || !environments} onClick={() => setRemove(!remove)}><Trash2 size={14} />删除环境</button></div><button className="twb-primary" title={saveReason || undefined} disabled={locked || reading || !environmentDraftCanSave(current, portInvalid, invalidFields)} onClick={save}><Save size={14} />保存环境</button></div>
             {!!saveReason && current.dirty && <p className="twb-hint" role="status">{saveReason}</p>}
             {remove && <div className="twb-env-error"><p>删除环境 {selected}？未保存的草稿也会丢失。</p><div className="twb-inline-actions"><button disabled={locked} onClick={() => { void operate('delete', selected) }}>确认删除 {selected}</button><button onClick={() => setRemove(false)}>取消</button></div></div>}
-            <div className="twb-inline-actions"><button disabled={!!current.dirty || locked || state.loading.includes('check')} onClick={() => { store.updateFilters({ env: selected }); void store.check(false) }}><Settings2 size={14} />配置检查</button><button disabled={!!current.dirty || locked || state.loading.includes('check')} onClick={() => { store.updateFilters({ env: selected }); void store.check(true) }}><Radio size={14} />检查服务</button><span className="twb-muted">配置检查通过不代表服务已经连通。</span></div>
-            {state.check?.env === selected && <section className="twb-env-check"><h3>{state.check.title} · <Status value={state.check.result.status} /></h3><p className="twb-muted">{state.check.probe ? '已检查服务连通性' : '配置检查'} · {state.check.at}</p>{[...state.check.result.errors, ...state.check.result.warnings, ...state.check.result.notes].map((message, index) => <p key={index}>{checkText(message)}</p>)}{state.check.result.status.toLowerCase() !== 'pass' && state.check.result.errors.length > 0 ? <p className="twb-hint">修复建议：按上面列出的问题改好配置并保存，再点「配置检查」；服务类失败还需确认目标服务已启动、地址与端口与环境变量一致。</p> : null}<details><summary>查看检查证据</summary><pre>{state.check.result.json}</pre></details></section>}
+
           </>}
         </div>
       </div>

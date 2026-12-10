@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { build } from 'esbuild'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
 
@@ -25,6 +26,18 @@ it.skipIf(!browser)('keeps editor and horizontally scrollable lists inside a nar
   const fixture = width => `
     <div class="twb-viewport" style="width:${width}px">
       <main class="twb twb-page"><div class="twb-shell">
+        <div class="twb-section-bar"><div class="twb-section-tabs"><button>研发</button></div>
+          <div class="twb-section-meta"><div class="twb-project-menu">
+            <button aria-expanded="true">项目管理</button>
+            <div class="twb-project-menu-panel"><button>新建 / 接入项目</button></div>
+          </div></div>
+        </div>
+        <section class="twb-card twb-scenario-composition">
+          <div class="twb-section-head"><h2>场景组合</h2></div>
+          <div class="twb-config-body"><label class="twb-config-scope">配置范围<select><option>当前项目</option></select></label>
+            <fieldset class="twb-scenario-options"><legend>启用场景</legend><label>测试</label><label>发布</label></fieldset>
+          </div>
+        </section>
         <section class="twb-env-layout"><aside class="twb-env-list">环境</aside><div class="twb-env-editor">HTTP</div></section>
         <section class="twb-editor-panel"><fieldset class="twb-editor-fields"><div class="twb-editor twb-editor-structured">
           <div class="twb-request-line"><select aria-label="请求方法"><option>GET</option></select><input aria-label="接口路径" value="/api/health" /></div>
@@ -47,6 +60,12 @@ it.skipIf(!browser)('keeps editor and horizontally scrollable lists inside a nar
       const tableFits = region.getBoundingClientRect().right <= page.getBoundingClientRect().right;
       return {
         environmentStacked: box('.twb-env-editor').top >= box('.twb-env-list').bottom,
+        menuCanEscapeToolbar: getComputedStyle(page.querySelector('.twb-section-meta')).overflowY === 'visible'
+          && box('.twb-project-menu-panel').bottom > box('.twb-section-meta').bottom
+          && box('.twb-project-menu-panel').right <= page.getBoundingClientRect().right,
+        settingsInset: box('.twb-config-scope').left - box('.twb-scenario-composition').left >= 12,
+        settingsGroupsSpaced: box('.twb-scenario-options').top - box('.twb-config-scope').bottom >= 12,
+        settingsFits: box('.twb-scenario-options').right <= box('.twb-scenario-composition').right,
         tableFits,
         tableScrolls: region.scrollWidth > region.clientWidth,
         editorContainsInputs: inputs.every(input => input.getBoundingClientRect().right <= editor.right),
@@ -65,7 +84,37 @@ it.skipIf(!browser)('keeps editor and horizontally scrollable lists inside a nar
   expect(result, 'Chromium should report the computed geometry').toBeTruthy()
   const [wide, narrow] = JSON.parse(result!)
   expect(wide.environmentStacked).toBe(false)
+  expect(wide.menuCanEscapeToolbar).toBe(true)
+  expect([wide.settingsInset, wide.settingsGroupsSpaced, wide.settingsFits]).toEqual([true, true, true])
   expect(narrow).toEqual({
-    environmentStacked: true, tableFits: true, tableScrolls: true, editorContainsInputs: true, dependencyIsInline: true,
+    environmentStacked: true, menuCanEscapeToolbar: true, settingsInset: true, settingsGroupsSpaced: true, settingsFits: true, tableFits: true, tableScrolls: true, editorContainsInputs: true, dependencyIsInline: true,
   })
+}, 25_000)
+
+it.skipIf(!browser)('opens the approved prototype links inside its own preview document', async () => {
+  const scratch = join(root, '..', 'tmp', 'scenario-packages-202', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'studio-preview-'))
+  const target = join(home, 'fixture.html')
+  const source = join(root, 'packages/dev-workbench/src/client/modules/designStudioMetadata.ts')
+  const built = await build({ entryPoints: [source], platform: 'browser', bundle: true, format: 'iife', globalName: 'studio', write: false })
+  try {
+    await writeFile(target, '<!doctype html><pre id="studio-result"></pre><script>' + built.outputFiles[0].text +
+      '</script><script>const pages=[{name:"One", path:"index.html", source:"<a href=\\"two.html\\">next</a><a href=\\"https://example.invalid\\">outside</a>"},' +
+      '{name:"Two",path:"two.html",source:"<p>second page</p>"}];' +
+      'const view = document.createElement("iframe");' +
+      'view.srcdoc = studio.studioPrototypeHtml(document, "sample", pages, true);' +
+      'const out = document.querySelector("#studio-result");' +
+      'view.onload = () => { const d=view.contentDocument, link=d.querySelector("#page-1 a");' +
+      'const localOnly=[...d.querySelectorAll("a")].every(a=>a.getAttribute("href").startsWith("about:srcdoc#page-"));' +
+      'link?.click(); setTimeout(()=>{const second = view.contentDocument?.querySelector("#page-2");' +
+      'out.textContent=JSON.stringify({localOnly,selected: view.contentWindow.location.hash==="#page-2",shown: !!second && view.contentWindow.getComputedStyle(second).display!=="none"});},50); };' +
+      'document.body.append(view);</script>', 'utf8')
+    const { stdout } = await renderFile(browser!, ['--headless', '--disable-gpu', '--disable-background-networking', '--disable-extensions',
+      '--no-first-run', '--virtual-time-budget=1000', '--user-data-dir=' + join(home, 'profile'), '--dump-dom', pathToFileURL(target).href],
+    { encoding: 'utf8', timeout: 20_000, maxBuffer: 4_000_000, windowsHide: true })
+    const measured = stdout.match(/<pre id="studio-result">(.*?)<\/pre>/)?.[1]
+    expect(measured, 'Chromium should report the preview navigation result').toBeTruthy()
+    expect(JSON.parse(measured!)).toEqual({ localOnly: true, selected: true, shown: true })
+  } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
 }, 25_000)

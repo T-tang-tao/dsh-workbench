@@ -443,7 +443,7 @@ export function WorkUiDesignSection({ api, work, readOnly = false, onWorkUpdated
   }
 
   const selectedVersion = selected ? versions.find(item => item.designId === selected.designId && item.designVersion === selected.version) : undefined
-  const pending = selectedVersion ? pendingDecision(work, selectedVersion.artifactId) : undefined
+  const pending = selectedVersion && selectedVersion.status !== 'superseded' ? pendingDecision(work, selectedVersion.artifactId) : undefined
   const promoted = selectedVersion
     ? (work.artifactPromotions ?? []).some(item => item.artifactId === selectedVersion.artifactId && item.artifactVersion === selectedVersion.artifactVersion && item.projectId === projectId && item.targetType === 'ui_baseline' && item.status === 'succeeded')
     : false
@@ -492,7 +492,7 @@ export function WorkUiDesignSection({ api, work, readOnly = false, onWorkUpdated
           : <div className="twb-ui-design-layout">
             <div className="twb-ui-design-versions" role="list" aria-label="设计版本列表">
               <div className="twb-ui-design-versions-head"><strong>设计版本</strong><button disabled={readOnly} onClick={() => { void openRegister() }}>登记版本</button></div>
-              {versions.map(item => <button key={item.artifactId} role="listitem" className={`twb-ui-design-version ${selected?.designId === item.designId && selected.version === item.designVersion ? 'is-active' : ''}`} onClick={() => setSelected({ designId: item.designId, version: item.designVersion })}>
+              {versions.map(item => <button key={item.artifactId + ':' + item.artifactVersion} role="listitem" className={`twb-ui-design-version ${selected?.designId === item.designId && selected.version === item.designVersion ? 'is-active' : ''}`} onClick={() => setSelected({ designId: item.designId, version: item.designVersion })}>
                 <span><strong>{item.designId}</strong> v{item.designVersion}</span>
                 <span className="twb-flags"><Badge tone={versionStatusTones[item.status] ?? 'gray'}>{versionStatusLabels[item.status] ?? item.status}</Badge></span>
               </button>)}
@@ -529,7 +529,8 @@ export function WorkUiDesignSection({ api, work, readOnly = false, onWorkUpdated
                       </figure>)}</div>}
                   </div>
                 </> : <p className="twb-muted">Manifest 暂不可读；版本记录仍保留。修复 store 文件后可重新刷新。</p>}
-                {!readOnly && <div className="twb-ui-design-actions">
+                {detail.summary.status === 'superseded' && <p className="twb-muted">此版本已被后继版本替代，仅供查看。</p>}
+                {!readOnly && detail.summary.status !== 'superseded' && <div className="twb-ui-design-actions">
                   {pending
                     ? <><button className="twb-primary" disabled={busy} onClick={() => { setReason(''); setDialog({ kind: 'review', action: 'approve', version: detail.summary, decision: pending }) }}>批准基线</button><button className="twb-danger" disabled={busy} onClick={() => { setReason(''); setDialog({ kind: 'review', action: 'reject', version: detail.summary, decision: pending }) }}>驳回</button></>
                     : detail.summary.status === 'accepted'

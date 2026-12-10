@@ -38,6 +38,13 @@ type Dialog =
 function newIdempotencyKey(prefix: string): string {
   return `work-artifact-ui:${prefix}:${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
 }
+function artifactDisplayTitle(artifact: Artifact): string {
+  const metadata = artifact.versions.find(version => version.version === artifact.latestVersion)?.metadata
+  return metadata?.uiKind === 'prototype' && typeof metadata.designId === 'string' && typeof metadata.designVersion === 'number'
+    ? 'UI 原型 ' + metadata.designId + ' v' + metadata.designVersion
+    : artifact.title
+}
+
 function latestReview(work: Work, artifact: Artifact): ArtifactDecision | undefined {
   return [...work.artifactDecisions]
     .filter(item => item.artifactId === artifact.artifactId && item.decisionType === 'artifact_review')
@@ -93,7 +100,7 @@ export function WorkArtifactSection({ api, work, readOnly = false, onWorkUpdated
   const visible = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase()
     return artifacts.filter(artifact =>
-      (!needle || [artifact.title, artifact.artifactId, artifact.type, ...artifact.versions.flatMap(version => version.sourceRefs.map(source => source.sourceId))].join(' ').toLocaleLowerCase().includes(needle)) &&
+      (!needle || [artifactDisplayTitle(artifact), artifact.artifactId, artifact.type, ...artifact.versions.flatMap(version => version.sourceRefs.map(source => source.sourceId))].join(' ').toLocaleLowerCase().includes(needle)) &&
       (!stepFilter || artifact.stepId === stepFilter) &&
       (!statusFilter || artifact.status === statusFilter),
     ).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -187,7 +194,7 @@ export function WorkArtifactSection({ api, work, readOnly = false, onWorkUpdated
           return <li key={artifact.artifactId} className={expanded ? 'is-expanded' : ''}>
             <button type="button" className="twb-work-artifact-summary" aria-expanded={expanded} onClick={() => setExpandedId(expanded ? '' : artifact.artifactId)}>
               <span className="twb-work-artifact-icon"><FileCheck2 size={16} /></span>
-              <span className="twb-work-artifact-main"><strong>{artifact.title}</strong><small>{artifactTypes[artifact.type]} · v{artifact.latestVersion} · 修订 {artifact.revision} · 更新于 {formatTime(artifact.updatedAt)}</small></span>
+              <span className="twb-work-artifact-main"><strong>{artifactDisplayTitle(artifact)}</strong><small>{artifactTypes[artifact.type]} · v{artifact.latestVersion} · 修订 {artifact.revision} · 更新于 {formatTime(artifact.updatedAt)}</small></span>
               <Badge tone={artifactTones[artifact.status]}>{artifactStatuses[artifact.status]}</Badge>
               <span className="twb-work-artifact-chevron">{expanded ? '收起' : '详情'}</span>
             </button>
@@ -198,7 +205,7 @@ export function WorkArtifactSection({ api, work, readOnly = false, onWorkUpdated
                 <div><dt>创建人 / 时间</dt><dd>{artifact.createdBy} · {formatTime(artifact.createdAt)}</dd></div>
                 <div><dt>任务修订</dt><dd>v{artifact.workRevision}</dd></div>
                 {previous && <div><dt>替代来源</dt><dd>{previous.title} · {previous.artifactId.slice(0, 8)}</dd></div>}
-                {!!successors.length && <div><dt>后续版本</dt><dd>{successors.map(item => item.title).join('、')}</dd></div>}
+                {!!successors.length && <div><dt>后续版本</dt><dd>{successors.map(artifactDisplayTitle).join('、')}</dd></div>}
               </dl>
               <section className="twb-work-artifact-subsection">
                 <h4><History size={13} />不可变版本 <span>{artifact.versions.length}</span></h4>
@@ -259,7 +266,7 @@ export function WorkArtifactSection({ api, work, readOnly = false, onWorkUpdated
     {actionError && <div className="twb-alert" role="alert"><strong>评审操作失败</strong><span>{actionError}</span><button type="button" onClick={() => setActionError('')}>关闭</button></div>}
     {dialog && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setDialog(undefined) }}>
       <form className="twb-work-dialog twb-work-transition-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-work-artifact-dialog-title" onSubmit={submitDialog}>
-        <header><div><h2 id="twb-work-artifact-dialog-title">{dialog.kind === 'submit' ? '提交成果评审' : dialog.outcome === 'approved' ? '批准成果' : '拒绝成果'}</h2><p>{dialog.artifact.title} · v{dialog.artifact.latestVersion} · 操作绑定当前成果版本。</p></div><button type="button" aria-label="关闭评审窗口" disabled={busy} onClick={() => setDialog(undefined)}><X size={16} /></button></header>
+        <header><div><h2 id="twb-work-artifact-dialog-title">{dialog.kind === 'submit' ? '提交成果评审' : dialog.outcome === 'approved' ? '批准成果' : '拒绝成果'}</h2><p>{artifactDisplayTitle(dialog.artifact)} · v{dialog.artifact.latestVersion} · 操作绑定当前成果版本。</p></div><button type="button" aria-label="关闭评审窗口" disabled={busy} onClick={() => setDialog(undefined)}><X size={16} /></button></header>
         <label className="twb-work-form-field"><span>{dialog.kind === 'submit' ? '提交说明' : '决策理由'} <i>必填</i></span><textarea required minLength={1} maxLength={2000} rows={4} autoFocus value={reason} disabled={busy} onChange={event => setReason(event.target.value)} placeholder={dialog.kind === 'submit' ? '说明本版本的交付内容与评审重点。' : '说明批准依据或拒绝原因。'} /></label>
         <footer><button type="button" disabled={busy} onClick={() => setDialog(undefined)}>取消</button><button type="submit" className={dialog.kind === 'resolve' && dialog.outcome === 'rejected' ? 'twb-danger' : 'twb-primary'} disabled={busy || !reason.trim()}>{busy ? '正在提交…' : '确认'}</button></footer>
       </form>

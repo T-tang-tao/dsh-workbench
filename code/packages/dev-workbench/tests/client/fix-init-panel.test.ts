@@ -134,6 +134,8 @@ describe('项目初始化草稿面板（修复阶段）', () => {
       },
     } as unknown as Partial<ProjectInitProgress>))
     expect(html).toContain('本次只完成工程初始化')
+    expect(html).toContain('已执行')
+    expect(html).not.toContain('不可执行')
     expect(html).toContain('业务需求请进入项目后单独登记')
     expect(html).toContain('空骨架')
     expect(html).not.toContain('没有未执行项')
@@ -200,7 +202,9 @@ describe('项目初始化草稿面板（修复阶段）', () => {
   it('问题卡未就绪时给出等待提示而不是空白', async () => {
     // FB-20261031-048
     const html = await renderPanel(prepared({ plan: undefined } as unknown as Partial<ProjectInitProgress>))
-    expect(html).toContain('Agent 正在准备问题')
-    expect(html).toContain('问题卡就绪前这里会一直显示等待状态')
+    expect(html).toContain('等待初始化方案')
+    expect(html).toContain('如果左侧已有问题卡，请先回答')
+    expect(html).not.toContain('方案已就绪')
+    expect(html).toMatch(/aria-label="确认并初始化"[^>]*disabled/)
   })
 })

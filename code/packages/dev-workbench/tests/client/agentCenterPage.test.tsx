@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { RuntimeOverviewCanvas } from '../../src/client/modules/agentCenter/RuntimeOverviewCanvas.js'
 import { AgentCenterHome } from '../../src/client/modules/agentCenter/AgentCenterHome.js'
 import { ProjectFleetCanvas } from '../../src/client/modules/agentCenter/ProjectFleetCanvas.js'
 import { TicketDetailDrawer } from '../../src/client/modules/agentCenter/TicketDetailDrawer.js'
@@ -95,6 +96,18 @@ function detailOf(task: TaskWorkflow, patch: Partial<TicketDetailView> = {}): Ti
 const okHandlers = { onSelect: vi.fn(), onSelectHistory: vi.fn(), onMode: vi.fn(), onOpenWorkerSession: vi.fn(), onOpenOrchestrator: vi.fn(), onNewRequirement: vi.fn(), onAgentDirectory: vi.fn(), onRunSettings: vi.fn(), onRefresh: vi.fn(), onBackOverview: vi.fn(), onStart: vi.fn(), onOpenDependency: vi.fn(), onSelectProject: vi.fn() }
 
 describe('Agent Center page fallback', () => {
+  it('renders real running tickets from lightweight fleet summaries before loading deep workflow data', () => {
+    const running = ticket({ ticketId: 'T-01', title: 'QA visual regression' })
+    const entry = boardTicket(running, { activeAgent: { agentId: 'qa', name: 'Verifier', sessionId: 'session-1', startedAt: running.updatedAt } })
+    const summary = { ...board([entry], { total: 1, running: 1 }), tasks: undefined }
+    const html = renderToStaticMarkup(<RuntimeOverviewCanvas rows={[{ project: project(), board: summary }]} stale={false}
+      onTicket={() => {}} onSession={() => {}} />)
+    expect(html).toContain('QA visual regression')
+    expect(html).toContain('Verifier')
+    expect(html).toContain('1 项正在运行')
+    expect(html).not.toContain('当前版本未返回项目的流程节点')
+  })
+
   it('explains a missing SuperAgent service and never renders an empty project state', () => {
     const props = {
       store: {} as WorkbenchStore,

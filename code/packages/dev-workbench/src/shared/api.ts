@@ -1270,7 +1270,7 @@ export type {
   UiSourceRef,
 } from './ui-design.js'
 
-export type { UiDesignAssetSummary } from './ui-design.js'
+export type { UiDesignAssetSummary, UiDesignAssetSource } from './ui-design.js'
 
 export type { RecordUiQaRequest, UiQaBrowserState, UiQaClassification, UiQaEvidence, UiQaFinding, UiQaReportView } from './ui-design.js'
 

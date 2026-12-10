@@ -137,6 +137,7 @@ export interface RegisterUiDesignVersionRequest {
   version: number
   expectedWorkRevision?: number
   idempotencyKey?: string
+  studioDraft?: { fromVersion: number; expectedAcceptedChecksum: string; path: string; html: string }
 }
 
 export interface UiRegisterResult {
@@ -157,6 +158,8 @@ export interface ReadUiDesignFileRequest {
   version: number
   path: string
   encoding?: 'utf8' | 'base64'
+  /** Authoritative checksum of an accepted artifact, when reading a confirmed baseline. */
+  expectedAcceptedChecksum?: string
 }
 
 export interface ReadUiDesignFileResult {
@@ -166,6 +169,8 @@ export interface ReadUiDesignFileResult {
   content: string
   truncated: boolean
 }
+
+export type UiDesignAssetSource = { sourceType: 'requirement' | 'product_document'; sourceId: string }
 
 export interface UiDesignAssetSummary {
   designId: string
@@ -253,6 +258,7 @@ export interface CreateUiVisualEditRequest {
   instruction: string
   scope: UiVisualEditScope
   expectedOutcome: string[]
+  expectedManifestChecksum?: string
 }
 
 export interface UiVisualEditView {

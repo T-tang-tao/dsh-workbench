@@ -19,18 +19,16 @@ import { ProjectLifecycle } from './modules/ProjectLifecycle.js'
 import { WorkEntry } from './modules/WorkEntry.js'
 import { Extensions } from './modules/Extensions.js'
 import { TeamPolicy } from './modules/TeamPolicy.js'
+import { splitAssetErrors } from './asset-diagnostics.js'
 import { AgentCenterHome } from './modules/agentCenter/AgentCenterHome.js'
 import { WorkCenter } from './WorkCenter.js'
 import { ProjectWorks } from './modules/ProjectWorks.js'
 import { Empty, ErrorBoundary, Hint, Loading, Status, type ModuleProps } from './ui.js'
 import { scenarioRegistry } from '../scenarios/builtins.js'
 import { scenarioPage } from '../scenarios/client/index.js'
-import { ScenarioSelector, ScenarioVisibilityPreferences } from '../scenarios/client/controls.js'
-import { ScenarioCompositionSettings } from '../scenarios/client/ScenarioCompositionSettings.js'
+import { ScenarioSelector } from '../scenarios/client/controls.js'
 import { ScenarioCompositionContext, useScenarioComposition } from '../scenarios/client/useScenarioComposition.js'
-import { visibleScenarioIds } from '../scenarios/client/composition-state.js'
 import { ScenarioLaunchPanel } from '../scenarios/client/launch.js'
-import { readScenarioPreferences, readProjectScenarioPreferences, toggleScenarioPreference, writeScenarioPreferences, writeProjectScenarioPreferences } from '../scenarios/preferences.js'
 
 /** 成功/警告提示自动收起：提示只是瞬时反馈，长期停留会挡住页面底部；用户也可手动关闭。 */
 export const NOTICE_TIMEOUT_MS = 6000
@@ -67,36 +65,20 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   const activeDomain = domainDefinition(domain)
   const [pinned, setPinned] = useState<SectionId | undefined>(section ? resolveSectionId(section) : undefined)
   const activeSection = pinned ?? resolveSectionId(state.sections[activeDomain.id])
+  const assetReadErrors = activeSection === 'projects' ? splitAssetErrors(state.assets?.errors ?? []).readErrors : []
   // 工作空间这类带分组的域先按分区导航，分区内再列页面；其他域直接列页面。
   const workspaceRoot = state.workspace?.workspaceRoot ?? ''
   const scenarioProjectId = state.filters.projectId
-  const preferenceKey = JSON.stringify([workspaceRoot, scenarioProjectId])
-  const readPreferences = () => {
-    const workspace = readScenarioPreferences(workspaceRoot)
-    return { key: preferenceKey, workspace, project: readProjectScenarioPreferences(workspaceRoot, scenarioProjectId, undefined, workspace) }
-  }
-  const [savedPreferences, setSavedPreferences] = useState(readPreferences)
-  const effective = savedPreferences.key === preferenceKey ? savedPreferences : readPreferences()
-  const preferences = effective.project
-  useEffect(() => {
-    setSavedPreferences(readPreferences())
-  }, [workspaceRoot, scenarioProjectId])
   const selectedScenario = store.scenarioFocus(workspaceRoot, scenarioProjectId)
   const setSelectedScenario = (id: string): void => store.setScenarioFocus(workspaceRoot, scenarioProjectId, id)
-  const updateEnabled = (enabled: readonly string[] | null, scope: 'workspace' | 'project' = scenarioProjectId ? 'project' : 'workspace'): void => {
-    if (scope === 'project' && scenarioProjectId) {
-      setSavedPreferences({ ...effective, project: writeProjectScenarioPreferences(workspaceRoot, scenarioProjectId, enabled, effective.workspace) })
-    } else if (enabled !== null) {
-      const workspace = writeScenarioPreferences(workspaceRoot, enabled)
-      setSavedPreferences({ ...effective, workspace, project: effective.project.inherited ? { ...workspace, inherited: true } : effective.project })
-    }
+  const openScenarioSettings = () => {
+    store.setViewFilter('team-scene-settings', { query: 'open' })
+    navigate('policy')
   }
   const composition = useScenarioComposition(store.api, workspaceRoot, scenarioProjectId,
     !!workspaceRoot && !!state.workspace?.configured && (!state.runtime || state.runtime.state === 'ready'))
   // Earlier Hosts expose the established pages without a composition endpoint.
-  const visibleIds = store.api.getScenarioComposition
-    ? visibleScenarioIds(composition.view, preferences.enabled)
-    : preferences.enabled
+  const visibleIds = store.api.getScenarioComposition ? composition.view?.enabled ?? [] : scenarioRegistry.list().map(item => item.id)
   const navigationView = scenarioNavigationView(activeDomain, activeSection, selectedScenario, visibleIds)
   const { scenario, blockedScenario, visibleSections, groups, grouped, activeGroup, groupSections } = navigationView
   const openProjectScenario = async (id: string, projectId: string) => {
@@ -266,11 +248,11 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
     <EnvironmentGateDialog store={store} state={state} navigate={navigate} />
     {state.notice && <Toast text={state.notice} tone={state.noticeTone} onDismiss={dismissNotice} />}{state.hostTask && (state.hostTask.projectId !== state.filters.projectId || state.hostTask.workspaceRoot !== state.workspace?.workspaceRoot) && <div className="twb-notice twb-host-task"><span>另一个项目正在运行：{state.workspace?.projects.find(item => item.id === state.hostTask?.projectId)?.name || state.hostTask.projectId} · <Status value={state.hostTask.status} /></span><div><button disabled={state.hostTask.workspaceRoot !== state.workspace?.workspaceRoot || !state.workspace?.projects.some(item => item.id === state.hostTask?.projectId)} onClick={() => { void store.selectProject(state.hostTask!.projectId).then(() => navigate('execution')) }}>查看运行</button><button className="twb-danger" disabled={state.loading.includes('stop')} onClick={() => { void store.stop(state.hostTask!.taskId) }}>停止运行</button></div></div>}
     {scenario && !blockedScenario && composition.view && !composition.error && composition.phase === 'idle' && !runtimeBlocked && connected && state.project && !state.loading.includes('project') && <ErrorBoundary key={'scenario-launch:' + scenario.id + ':' + workspaceRoot + ':' + state.contextGeneration} title={scenario.label}><ScenarioLaunchPanel scenario={scenario} {...props} /></ErrorBoundary>}
-    <ErrorBoundary key={panelKey} title={definition.label}>{blockedScenario && connected && !runtimeBlocked && state.project ? <section className="twb-card"><Empty title={`${blockedScenario.label}场景暂不可用`} action={<>{(!store.api.getScenarioComposition || composition.view?.enabled.includes(blockedScenario.id)) ? <button onClick={() => updateEnabled(toggleScenarioPreference(preferences, blockedScenario.id, true))}>重新显示</button> : <button onClick={() => navigate('config')}>查看场景组合</button>}<button onClick={() => navigate('projects')}>返回项目总览</button></>}><p>{(!store.api.getScenarioComposition ? '当前显示偏好已隐藏此场景。' : composition.error) || (!composition.view ? '请先读取项目的场景组合。' : composition.view.enabled.includes(blockedScenario.id) ? '当前显示偏好已隐藏此场景。' : '当前场景组合未启用此场景。')}</p></Empty></section> : runtimeBlocked ? <RuntimeSetup status={state.runtime} onRetry={() => store.retryRuntime()} /> : activeSection === 'work-center' ? <WorkCenter api={store.api} services={agentServices} projects={state.workspace?.projects ?? []} initialWorkId={store.viewFilter('work-center').query} onInitialWorkOpened={clearWorkOpenTarget} /> : activeSection === 'git-env' ? <GitEnvironment {...props} /> : state.loading.includes('workspace') ? <Loading label="正在读取项目数据…" /> : activeSection === 'config' ? <ProjectConfig {...props} form={form} scenarioSettings={<><ScenarioCompositionSettings key={preferenceKey} resource={composition} projectId={scenarioProjectId} /><ScenarioVisibilityPreferences key={`preferences:${preferenceKey}`} preferences={preferences} workspacePreferences={effective.workspace} projectId={scenarioProjectId} disabled={!connected} onToggle={(scope, id, enabled) => updateEnabled(toggleScenarioPreference(scope === 'project' ? preferences : effective.workspace, id, enabled), scope)} onReset={scope => updateEnabled(scenarioRegistry.list().map(item => item.id), scope)} onInherit={() => updateEnabled(null, 'project')} /></>} /> : !state.workspace ? <section className="twb-card"><Empty title="工作区数据尚未读取" action={<button className="twb-primary" disabled={state.loading.includes('workspace')} onClick={() => { void store.loadWorkspace(true) }}><RefreshCw size={14} />重新读取</button>}><p>{state.error || '工作区配置尚未读取或读取失败；重新读取不会写入任何数据。若目录确实未配置，请到「工作台配置」选择项目数据目录。'}</p></Empty><div className="twb-empty-actions"><button onClick={() => navigate('config')}><Settings2 size={14} />去配置</button></div></section> : !connected ? <section className="twb-card"><Empty title="尚未配置项目数据"><p>请先选择项目数据目录，Python Runtime 会自动准备。</p><p>{state.workspace?.message}</p></Empty><div className="twb-empty-actions"><button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button><button onClick={() => navigate('config')}><Settings2 size={14} />去配置</button></div></section> : requiresProject && state.loading.includes('project') ? <Loading label="正在读取项目…" /> : requiresProject && !state.project ? <section className="twb-card"><Empty title="当前还没有项目" action={<><button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button><button onClick={() => store.openProjectAttach()}><FolderInput size={14} />接入已有项目</button></>}><p>新建或接入项目后，即可开始管理文档、需求、测试和开发任务。</p></Empty></section> : activeSection === 'home' ? <WorkEntry key={panelKey} {...props} composition={composition} onOpenScenario={openProjectScenario} /> : Module ? <Module key={panelKey} {...props} /> : <Empty title="页面暂不可用" />}</ErrorBoundary>
+    <ErrorBoundary key={panelKey} title={definition.label}>{blockedScenario && connected && !runtimeBlocked && state.project ? <section className="twb-card"><Empty title={`${blockedScenario.label}场景暂不可用`} action={<><button onClick={openScenarioSettings}>配置场景组合</button><button onClick={() => navigate('projects')}>返回项目总览</button></>}><p>{composition.error || (!composition.view ? '请先读取项目的场景组合。' : '当前场景组合未启用此场景。')}</p></Empty></section> : runtimeBlocked ? <RuntimeSetup status={state.runtime} onRetry={() => store.retryRuntime()} /> : activeSection === 'work-center' ? <WorkCenter api={store.api} services={agentServices} projects={state.workspace?.projects ?? []} initialWorkId={store.viewFilter('work-center').query} onInitialWorkOpened={clearWorkOpenTarget} /> : activeSection === 'git-env' ? <GitEnvironment {...props} /> : state.loading.includes('workspace') ? <Loading label="正在读取项目数据…" /> : activeSection === 'config' ? <ProjectConfig {...props} form={form} scenarioSettings={<section className="twb-card"><div className="twb-section-head"><h2>场景组合</h2><button type="button" onClick={openScenarioSettings}>配置场景组合</button></div></section>} /> : !state.workspace ? <section className="twb-card"><Empty title="工作区数据尚未读取" action={<button className="twb-primary" disabled={state.loading.includes('workspace')} onClick={() => { void store.loadWorkspace(true) }}><RefreshCw size={14} />重新读取</button>}><p>{state.error || '工作区配置尚未读取或读取失败；重新读取不会写入任何数据。若目录确实未配置，请到「工作台配置」选择项目数据目录。'}</p></Empty><div className="twb-empty-actions"><button onClick={() => navigate('config')}><Settings2 size={14} />去配置</button></div></section> : !connected ? <section className="twb-card"><Empty title="尚未配置项目数据"><p>请先选择项目数据目录，Python Runtime 会自动准备。</p><p>{state.workspace?.message}</p></Empty><div className="twb-empty-actions"><button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button><button onClick={() => navigate('config')}><Settings2 size={14} />去配置</button></div></section> : requiresProject && state.loading.includes('project') ? <Loading label="正在读取项目…" /> : requiresProject && !state.project ? <section className="twb-card"><Empty title="当前还没有项目" action={<><button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />初始化第一个项目</button><button onClick={() => store.openProjectAttach()}><FolderInput size={14} />接入已有项目</button></>}><p>新建或接入项目后，即可开始管理文档、需求、测试和开发任务。</p></Empty></section> : activeSection === 'home' ? <WorkEntry key={panelKey} {...props} composition={composition} onOpenScenario={openProjectScenario} /> : Module ? <Module key={panelKey} {...props} /> : <Empty title="页面暂不可用" />}</ErrorBoundary>
     {state.projectDialog && <ProjectModal key={`project-dialog:${state.projectDialog.mode}`} store={store} state={state} services={agentServices} dialog={state.projectDialog} busy={state.loading.includes('project-mutation')} />}
     {showFirstRun && <FirstRunSetup form={form} resolvedRoot={state.workspace?.workspaceRoot} probe={command => store.probeExecutable(command)} runtime={state.runtime} onRetryRuntime={() => { void store.retryRuntime() }} onDone={saved => { setFirstRunDone(true); if (saved) void store.ensureWorkspaceManifest() }} />}
-    {!!state.assets?.errors.length && <div className="twb-alert" role="alert"><strong>部分数据无法读取</strong>{state.assets.errors.map((message, index) => <p key={index}>{message}</p>)}</div>}
-    {!!state.assets?.warnings.length && <details className="twb-asset-warnings"><summary>数据读取提示 ({state.assets.warnings.length})</summary>{state.assets.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
+    {!!assetReadErrors.length && <div className="twb-alert" role="alert"><strong>部分项目资产无法读取</strong>{assetReadErrors.map((message, index) => <p key={index}>{message}</p>)}</div>}
+    {activeSection === 'projects' && !!state.assets?.warnings.length && <details className="twb-asset-warnings"><summary>数据提示 ({state.assets.warnings.length})</summary>{state.assets.warnings.map((message, index) => <p key={index}>{message}</p>)}</details>}
     {agent && <ErrorBoundary key={`agent-task:${agentSequence.current}`} title="Agent 任务" onClose={() => setAgent(undefined)}><AgentTask context={agent} services={agentServices} onClose={() => setAgent(current => current === agent ? undefined : current)} onAccepted={() => { if (store.getSnapshot().contextGeneration === state.contextGeneration) store.notify('已打开主控 Agent 会话。') }} /></ErrorBoundary>}
   </div></main></div></ScenarioCompositionContext.Provider>
 }

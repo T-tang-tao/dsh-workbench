@@ -119,8 +119,11 @@ def _risks(view) -> list:
     if isinstance(open_defects, int) and open_defects > 0:
         risks.append(f"{open_defects} 个缺陷未关闭")
     errors = view.get("errors") or []
-    if errors:
-        risks.append(f"{len(errors)} 项资产读取错误")
+    invalid_case_ids = sum(str(problem).lstrip().startswith("case_id 格式不合规:") for problem in errors)
+    if invalid_case_ids:
+        risks.append(f"{invalid_case_ids} 条用例编号有误")
+    if len(errors) > invalid_case_ids:
+        risks.append(f"{len(errors) - invalid_case_ids} 项资产读取错误")
     return risks
 
 

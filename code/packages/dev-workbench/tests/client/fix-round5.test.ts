@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { checkText } from '../../src/client/modules/EnvironmentManager.js'
+import { checkText, environmentCheckTab } from '../../src/client/modules/EnvironmentManager.js'
 import { formatTime, statusName } from '../../src/client/ui.js'
 
 describe('environment check messages drop internal keys', () => {
+  it('renders runtime-wrapped HTTP and missing environment variable reasons in user language', () => {
+    expect(checkText('环境 configuration: http.base_url: 缺少有效 http.base_url')).toBe('HTTP 基础地址：缺少有效地址')
+    expect(checkText('环境 credential: variable.TEST_API_BASE_URL: 必需环境变量未设置: TEST_API_BASE_URL')).toBe('必需环境变量 TEST_API_BASE_URL 未设置')
+    expect(environmentCheckTab('环境 configuration: http.base_url: 缺少有效 http.base_url')).toBe('http')
+    expect(environmentCheckTab('环境 credential: variable.TEST_API_BASE_URL: 必需环境变量未设置: TEST_API_BASE_URL')).toBeNull()
+  })
+
   it('turns a variable prefix into a readable subject', () => {
     expect(checkText('variable.TEST_API_BASE_URL: 未设置')).toBe('环境变量 TEST_API_BASE_URL：未设置')
   })

@@ -84,6 +84,7 @@ describe('Work UI design section', () => {
   it('keeps read-only mode from offering edits', () => {
     expect(section).toContain('readOnly = false')
     expect(section).toContain('disabled={readOnly}')
-    expect(section).toContain('{!readOnly && <div className="twb-ui-design-actions">')
+    expect(section).toContain("{!readOnly && detail.summary.status !== 'superseded' &&")
+    expect(section).toContain('此版本已被后继版本替代，仅供查看。')
   })
 })

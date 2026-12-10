@@ -21,7 +21,7 @@ import type { DocumentContent, DocumentList, DocumentHistoryRequest, DocumentHis
 import type { ReviewRequest, ReviewSnapshot, ReviewStatus, ConfirmProductDocumentRequest, ProductDocReviewRequest, ProductDocReviewResult, ProductDocCommitRequest, ProductDocCommitResult, PushBranchRequest, PushBranchResult, CreatePrRequest, CreatePrResult, PrStatusRequest, PrStatusResult, PrMergeRequest, PrMergeResult, SyncBaselineRequest, SyncBaselineResult } from '../shared/api.ts'
 import type { ModuleCreate, RequirementCreate, RequirementUpdate, EntityPatch, WritePreviewRequest, EntityValidationRequest, EntityWriteResult, WritePreviewResult } from '../shared/api.ts'
 import type { RequirementVersionGetRequest, RequirementVersionGetResult, RequirementVersionListRequest, RequirementVersionListResult, RequirementVersionCreateDraftRequest, RequirementVersionCreateDraftResult, RequirementVersionCompareRequest, RequirementVersionCompareResult, RequirementVersionRestoreAsDraftRequest, RequirementVersionRestoreAsDraftResult, RequirementVersionApproveRequest, RequirementVersionApproveResult, RequirementVersionActivationPreflightRequest, RequirementVersionActivationPreflightResult, RequirementVersionActivateRequest, RequirementVersionActivateResult } from '../shared/api.ts'
-import type { GenerateUiHandoffRequest, ListUiDesignDraftsRequest, ReadUiDesignFileRequest, ReadUiDesignFileResult, RecordUiImpactRequest, RecordUiQaRequest, CreateUiVisualEditRequest, RegisterUiDesignVersionRequest, UiDesignAssetSummary, UiDesignCapabilities, UiDesignDraft, UiDesignVersionSummary, UiDesignVersionView, UiHandoffResult, UiImpactArtifactView, UiQaReportView, UiRegisterResult, UiVisualEditView } from '../shared/ui-design.ts'
+import type { GenerateUiHandoffRequest, ListUiDesignDraftsRequest, ReadUiDesignFileRequest, ReadUiDesignFileResult, RecordUiImpactRequest, RecordUiQaRequest, CreateUiVisualEditRequest, RegisterUiDesignVersionRequest, UiDesignAssetSummary, UiDesignAssetSource, UiDesignCapabilities, UiDesignDraft, UiDesignVersionSummary, UiDesignVersionView, UiHandoffResult, UiImpactArtifactView, UiQaReportView, UiRegisterResult, UiVisualEditView } from '../shared/ui-design.ts'
 import { UiDesignService } from '../ui-design/service.ts'
 import { command, collectArgs, runCommand } from './command.ts'
 import { RuntimeManager } from './runtime/manager.ts'
@@ -435,7 +435,7 @@ export class TestWorkbench extends TypertRemoteService {
   }
   /** 初始化任务账写入失败不阻断工程初始化；页面单独显示读取失败。 */
   private async writeInitRecord(initId:string,attempt:number,state:InitRecord['state'],extra:Partial<InitRecord>={}):Promise<void>{
-    if(!this.initRecords)return
+    if(!this.initRecords||attempt<=0)return
     const now=new Date().toISOString()
     try{
       await this.initRecords.put({
@@ -834,7 +834,6 @@ export class TestWorkbench extends TypertRemoteService {
     try{
       const config=this.validateWorkspace(request.workspaceRoot)
       const result=await this.query<ProjectInitPrepareResult>('project-init-prepare',['--input'],new AbortController().signal,config,request as unknown as Record<string,unknown>)
-      await this.writeInitRecord(result.initId,result.attempt??0,'starting',{projectId:result.projectId,projectName:result.draft.name,projectRoot:result.draft.projectRoot,workspaceRoot:request.workspaceRoot,stage:'validating-plan'})
       return result
     }catch(error){throw errorOf(error)}
   }
@@ -853,7 +852,9 @@ export class TestWorkbench extends TypertRemoteService {
       try{
         const config=this.validateWorkspace(request.workspaceRoot)
         const status=await this.query<ProjectInitProgress>('project-init-status',['--input'],new AbortController().signal,config,{workspaceRoot:request.workspaceRoot,initId:request.initId})
-        await this.writeInitRecord(status.initId,status.attempt??0,status.state==='cancelled'?'cancelled':'failed',{workspaceRoot:request.workspaceRoot,stage:status.stage,error:status.error})
+        // A rejected request can leave the previous completed attempt unchanged; do not overwrite it.
+        const reported = status.inferredState || status.state
+        if(reported==='failed'||reported==='cancelled'||reported==='interrupted') await this.writeInitRecord(status.initId,status.attempt??0,reported,{workspaceRoot:request.workspaceRoot,stage:status.stage,error:status.error})
       }catch{}
       throw errorOf(error)
     }
@@ -1689,9 +1690,9 @@ export class TestWorkbench extends TypertRemoteService {
     try { await this.ready(); return await this.uiDesignService().capabilities() } catch(error) { throw errorOf(error) }
   }
   @Remote('listProjectUiDesignAssets')
-  async listProjectUiDesignAssets(projectId: string): Promise<UiDesignAssetSummary[]> {
+  async listProjectUiDesignAssets(projectId: string, source?: UiDesignAssetSource): Promise<UiDesignAssetSummary[]> {
     assertAgentRemoteCall('listProjectUiDesignAssets',this.ctx)
-    try { await this.ready(); return await this.uiDesignService().listProjectAssets(projectId, callerSessionId() ?? 'user') } catch(error) { throw errorOf(error) }
+    try { await this.ready(); return await this.uiDesignService().listProjectAssets(projectId, callerSessionId() ?? 'user', source) } catch(error) { throw errorOf(error) }
   }
   @Remote('recordUiQa')
   async recordUiQa(request: RecordUiQaRequest): Promise<UiQaReportView> {

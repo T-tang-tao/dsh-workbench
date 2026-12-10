@@ -48,6 +48,8 @@ export class InitRecords {
   list(): InitRecord[] {
     return [...this.store.entries()]
       .map(([, value]) => value)
+      // Historical v1 records retained preparation as attempt zero. They are not executions.
+      .filter(record => record.attempt > 0)
       .sort((left, right) => right.startedAt.localeCompare(left.startedAt))
       .slice(0, LIMIT)
   }

@@ -340,7 +340,7 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
     </section>
 
     {status && <section className="twb-init-progress" aria-live="polite">
-      <div className="twb-init-panel-section-head"><div><h3>执行进度</h3><p>{status.state === 'cancelled' ? '已取消，未执行任何初始化步骤。' : status.error || (status.state === 'prepared' ? 'Agent 仍在确认方案；你确认后才会创建或修改项目文件。' : STAGE_LABELS[status.stage] || status.stage)}</p></div>{!terminal(status.state) && <button className="twb-link" disabled={working !== '' || session.executing} onClick={() => { void store.refreshProjectInit(session.initId) }}><RefreshCw size={13} />刷新</button>}</div>
+      <div className="twb-init-panel-section-head"><div><h3>执行进度</h3><p>{status.state === 'cancelled' ? '已取消，未执行任何初始化步骤。' : status.error || (status.state === 'prepared' ? (!livePlan ? '正在等待初稿。' : pendingDecisions.length ? '草稿已生成，还有待确认事项。' : '方案已就绪，确认后才会创建或修改项目文件。') : STAGE_LABELS[status.stage] || status.stage)}</p></div>{!terminal(status.state) && <button className="twb-link" disabled={working !== '' || session.executing} onClick={() => { void store.refreshProjectInit(session.initId) }}><RefreshCw size={13} />刷新</button>}</div>
       <StageList status={status} />
       {typeof status.attempt === 'number' && status.attempt > 0 && <p className="twb-muted">第 {status.attempt} 次尝试{status.heartbeatAt ? ` · 心跳 ${status.heartbeatAt}` : ''}</p>}
       {status.state === 'interrupted' && <div className="twb-init-blocker" role="alert"><AlertTriangle size={16} /><div><strong>初始化已中断</strong><p>{status.error || '进程心跳超时，产物已保留，可先对账再重做。'}</p></div></div>}
@@ -348,7 +348,7 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
     </section>}
 
     {plan && draft ? <section className="twb-init-plan" aria-label="初始化方案">
-      <div className="twb-init-panel-section-head"><div><h3>初始化方案</h3><p>核对目录与 Git 设置（初始化不写业务需求，也不做首次提交）。</p></div>{planInvalidated ? <Badge tone="amber">方案更新中</Badge> : session.planEditsDirty ? <Badge tone="amber">待应用</Badge> : plan.blockingIssues.length ? <Badge tone="red">{plan.blockingIssues.length} 个阻塞项</Badge> : pendingDecisions.length ? <Badge tone="amber">{pendingDecisions.length} 项按默认值待定</Badge> : status?.state === 'prepared' ? <Badge tone="green">可确认</Badge> : <Badge tone="red">不可执行</Badge>}</div>
+      <div className="twb-init-panel-section-head"><div><h3>初始化方案</h3><p>核对目录与 Git 设置（初始化不写业务需求，也不做首次提交）。</p></div>{status?.state === 'completed' ? <Badge tone="green">已执行</Badge> : status?.state === 'cancelled' ? <Badge tone="gray">已取消</Badge> : status?.state === 'running' ? <Badge tone="blue">正在执行</Badge> : planInvalidated ? <Badge tone="amber">方案更新中</Badge> : session.planEditsDirty ? <Badge tone="amber">待应用</Badge> : plan.blockingIssues.length ? <Badge tone="red">{plan.blockingIssues.length} 个阻塞项</Badge> : pendingDecisions.length ? <Badge tone="amber">{pendingDecisions.length} 项按默认值待定</Badge> : status?.state === 'prepared' ? <Badge tone="green">可确认</Badge> : <Badge tone="red">不可执行</Badge>}</div>
       {planInvalidated && <div className="twb-init-warning" role="status"><AlertTriangle size={16} /><div><strong>方案正在更新</strong><p>Agent 正在根据调整意见或分析结果更新方案；新方案就绪前不能执行。不想再等待可以撤回调整，按当前方案继续。</p><div className="twb-init-edit-actions"><button aria-label="撤回调整" disabled={working !== '' || session.executing || !canRetract} onClick={retractAdjustment}><RotateCcw size={13} />撤回调整</button></div></div></div>}
       {adjustTimedOut && <AdjustTimeoutNotice digest={currentDigest} busy={working !== '' || session.executing} retractDisabled={!canRetract} onRetry={() => { void retryAdjustment() }} onRetract={retractAdjustment} />}
       {planStale && <p className="twb-init-stale" role="status">状态刷新时方案一度缺失，这里显示的是上一次读到的方案（摘要 <code>{shortHash(currentDigest)}</code>）；刷新前不能执行。</p>}
@@ -392,7 +392,7 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
       {!!plan.warnings.length && <div className="twb-init-warning" role="status"><AlertTriangle size={16} /><div><strong>警告</strong><ul>{plan.warnings.map((item, index) => <li key={`${item}:${index}`}>{item}</li>)}</ul></div></div>}
       {!!plan.blockingIssues.length && <div className="twb-init-blocker" role="alert"><AlertTriangle size={16} /><div><strong>确认前必须解决</strong><ul>{plan.blockingIssues.map((item, index) => <li key={`${item}:${index}`}>{item}</li>)}</ul><p>回到左侧对话调整方案，或先还原方案值；当前修改不能直接执行。</p></div></div>}
       {!plan.blockingIssues.length && !session.planEditsDirty && <p className="twb-init-confirm-note"><GitBranch size={14} />确认后按方案执行；不会自动 commit 或 push。失败时不登记项目。</p>}
-    </section> : <section className="twb-init-waiting" aria-live="polite"><LoaderCircle size={18} className="twb-init-spin" /><div><strong>Agent 正在准备问题</strong><p>{status ? '问题卡就绪前这里会一直显示等待状态；Agent 提出第一个问题后，方案会出现在这里。' : '正在读取会话状态，请稍候。'}</p></div></section>}
+    </section> : <section className="twb-init-waiting" aria-live="polite"><LoaderCircle size={18} className="twb-init-spin" /><div><strong>等待初始化方案</strong><p>如果左侧已有问题卡，请先回答。草稿就绪后会显示在这里，确认前不会创建项目文件。</p></div></section>}
     {status?.state === 'cancelled' && <section className="twb-init-cancelled" aria-label="取消确认" role="status">
       <div className="twb-init-panel-section-head"><div><h3>初始化已取消</h3><p>本会话已终止，不再继续任何步骤。</p></div><Badge tone="gray">已取消</Badge></div>
       <dl className="twb-init-facts">

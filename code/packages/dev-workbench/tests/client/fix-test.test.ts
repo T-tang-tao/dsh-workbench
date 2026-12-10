@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { errorText } from '../../src/client/api.js'
 import { Automation } from '../../src/client/modules/Automation.js'
+import { Defects } from '../../src/client/modules/Defects.js'
+import { Execution } from '../../src/client/modules/Execution.js'
 import { filterFunctionalCases, resultEvidence } from '../../src/client/projections.js'
 import type { ModuleProps } from '../../src/client/ui.js'
 import type { FunctionalCase } from '../../src/shared/api.js'
@@ -47,6 +49,31 @@ describe('test domain fixes', () => {
     expect(errorText('Run did not pass execution and quality gates (exit 2)')).toBe('运行未通过执行与质量门禁（退出码 2）。')
   })
 })
+describe('desktop execution and defect page states', () => {
+  const filter = { query: '', module: '', status: '', priority: '' }
+  const store = { viewFilter: () => filter, collectionCurrent: () => false, api: {} }
+  const base = {
+    store, navigate: () => {}, onAgent: () => {},
+    state: { loading: [], selected: [], selection: 'selected', filters: { projectId: 'demo', env: 'test', suite: 'api', level: 'all', report: 'json' }, logs: { text: '' } },
+  }
+  it('puts the only run action before detailed filters and keeps the uncollected reason', () => {
+    const html = renderToStaticMarkup(React.createElement(Execution, base as unknown as ModuleProps))
+    expect(html.match(/开始运行/g)).toHaveLength(1)
+    expect(html.indexOf('开始运行')).toBeLessThan(html.indexOf('执行范围'))
+    expect(html).toContain('环境：test · 已选 0 项')
+    expect(html).toContain('先收集当前环境与筛选范围')
+  })
+  it('separates a successfully loaded empty defect ledger from read failures', () => {
+    const view = (errors: string[], assets = true) => renderToStaticMarkup(React.createElement(Defects, {
+      ...base, state: { ...base.state, assets: assets ? { defects: [], modules: [], errors } : undefined },
+    } as unknown as ModuleProps))
+    expect(view([])).toContain('尚未登记缺陷')
+    expect(view(['defects.yaml: invalid YAML'])).toContain('缺陷记录未能读取')
+    expect(view([], false)).toContain('重新读取')
+    expect(view(['unrelated requirements.yaml'])).toContain('尚未登记缺陷')
+  })
+})
+
 describe('接口与场景分区', () => {
   const automation = {
     revision: 'r1', errors: [], warnings: [],

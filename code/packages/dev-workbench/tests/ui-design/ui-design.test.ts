@@ -131,6 +131,31 @@ describe('UI design schemas', () => {
 })
 
 describe('PrototypeStore', () => {
+  it('forks an edited page into a new draft, preserving its confirmed baseline and other files', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-ui-draft-'))
+    tempDirs.push(root)
+    const workId = '00000000-0000-4000-8000-000000000001'
+    const versionRoot = join(root, '.dsh-workbench', 'ui-prototypes', designId, 'v1')
+    await mkdir(join(versionRoot, 'assets'), { recursive: true })
+    await writeFile(join(versionRoot, 'manifest.yaml'), manifest(workId), 'utf8')
+    await writeFile(join(versionRoot, 'index.html'), '<h1>Confirmed</h1>', 'utf8')
+    await writeFile(join(versionRoot, 'assets', 'theme.css'), 'body{color:navy}', 'utf8')
+    const store = new PrototypeStore(async () => root)
+    const checksum = await store.checksumVersion(projectId, designId, 1)
+    const input = { projectId, designId, workId, fromVersion: 1, version: 2, expectedAcceptedChecksum: checksum,
+      path: 'index.html', html: '<h1>Draft</h1>', actor: 'tester', now: '2026-12-10T10:00:00Z' }
+    await expect(store.forkStudioDraft({ ...input, expectedAcceptedChecksum: '0'.repeat(64) }))
+      .rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })
+    await store.forkStudioDraft(input)
+    await expect(store.forkStudioDraft({ ...input, html: '<h1>Other edit</h1>' }))
+      .rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })
+    expect(await store.checksumVersion(projectId, designId, 1)).toBe(checksum)
+    const draft = await store.readManifest(projectId, designId, 2)
+    expect(draft.manifest).toMatchObject({ previousVersion: 1, version: 2, evidence: [] })
+    expect((await store.readVersionFile({ ...input, path: 'index.html', encoding: 'utf8' })).content).toBe('<h1>Draft</h1>')
+    expect((await store.readVersionFile({ ...input, path: 'assets/theme.css', encoding: 'utf8' })).content).toBe('body{color:navy}')
+  })
+
   it('reads a manifest, computes a stable checksum and rejects traversal', async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), 'dsh-ui-store-'))
     tempDirs.push(projectRoot)
@@ -151,6 +176,33 @@ describe('PrototypeStore', () => {
 })
 
 describe('UiDesignService', () => {
+  it('keeps prior registered drafts readable when a newer revision is appended', async () => {
+    const projectRoot = await mkdtemp(join(tmpdir(), 'dsh-ui-registered-history-'))
+    tempDirs.push(projectRoot)
+    const work = workService()
+    const service = new UiDesignService({ workService: work, projectRoot: async () => projectRoot })
+    const created = await work.create({ idempotencyKey: 'ui-history-work-01', title: 'Draft history', goal: 'Keep each registered revision visible' })
+    const workId = created.work.workId
+    await work.linkProject({ workId, projectId, relationType: 'context', isPrimary: false, expectedWorkRevision: created.work.revision })
+    for (const version of [1, 2]) {
+      const root = join(projectRoot, '.dsh-workbench', 'ui-prototypes', designId, 'v' + version)
+      await mkdir(root, { recursive: true })
+      await writeFile(join(root, 'manifest.yaml'), manifest(workId).replace('version: 1', 'version: ' + version), 'utf8')
+      await writeFile(join(root, 'settings.html'), '<h1>Design revision ' + version + '</h1>', 'utf8')
+    }
+    const first = await service.registerVersion({ workId, projectId, designId, version: 1 })
+    const next = await service.registerVersion({ workId, projectId, designId, version: 2 })
+    expect(next.artifactId).toBe(first.artifactId)
+    expect(await service.listVersions(workId)).toEqual([
+      expect.objectContaining({ designVersion: 2, artifactVersion: 2, status: 'generated', title: 'UI 原型 ' + designId + ' v2' }),
+      expect.objectContaining({ designVersion: 1, artifactVersion: 1, status: 'superseded', checksum: (await service.getVersion(workId, designId, 1)).summary.checksum }),
+    ])
+    expect((await service.getVersion(workId, designId, 1)).manifest?.version).toBe(1)
+    expect((await service.readFile({ workId, projectId, designId, version: 1, path: 'settings.html', encoding: 'utf8' })).content).toContain('Design revision 1')
+    expect(await service.listDrafts({ workId, projectId })).toEqual([])
+  })
+
+
   it('records impact, registers a prototype, blocks completion without a baseline and generates a handoff after acceptance', async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), 'dsh-ui-service-'))
     tempDirs.push(projectRoot)
@@ -166,6 +218,7 @@ describe('UiDesignService', () => {
     const versionDir = join(projectRoot, '.dsh-workbench', 'ui-prototypes', designId, 'v1')
     await mkdir(versionDir, { recursive: true })
     await writeFile(join(versionDir, 'manifest.yaml'), manifest(workId), 'utf8')
+    await writeFile(join(versionDir, 'settings.html'), '<h1>Confirmed preferences</h1>', 'utf8')
 
     const drafts = await service.listDrafts({ workId, projectId })
     expect(drafts.map(item => `${item.designId}@${item.version}`)).toContain(`${designId}@1`)
@@ -174,6 +227,11 @@ describe('UiDesignService', () => {
     const registered = await service.registerVersion({ workId, projectId, designId, version: 1, expectedWorkRevision: current!.revision })
     expect(registered.designId).toBe(designId)
     expect(registered.manifestChecksum).toMatch(/^[a-f0-9]{64}$/)
+    const registeredChecksum = (await service.getVersion(workId, designId, 1)).summary.checksum!
+
+    const studioDraft = { fromVersion: 1, expectedAcceptedChecksum: registeredChecksum, path: 'settings.html', html: '<h1>Revised preferences</h1>' }
+    await expect(service.registerVersion({ workId, projectId, designId, version: 2, studioDraft }))
+      .rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })
 
     const versions = await service.listVersions(workId)
     expect(versions.some(item => item.uiKind === 'prototype' && item.designVersion === 1)).toBe(true)
@@ -218,11 +276,10 @@ describe('UiDesignService', () => {
     const acceptedGate = await work.getCompletionGate(workId)
     expect(acceptedGate.blockers.some(item => item.code === 'ui-baseline-required')).toBe(false)
 
-    const v2Dir = join(projectRoot, '.dsh-workbench', 'ui-prototypes', designId, 'v2')
-    await mkdir(v2Dir, { recursive: true })
-    await writeFile(join(v2Dir, 'manifest.yaml'), manifest(workId).replace('version: 1', 'version: 2'), 'utf8')
     const beforeV2 = await work.get(workId)
-    const registeredV2 = await service.registerVersion({ workId, projectId, designId, version: 2, expectedWorkRevision: beforeV2!.revision })
+    const registeredV2 = await service.registerVersion({ workId, projectId, designId, version: 2, expectedWorkRevision: beforeV2!.revision, studioDraft })
+    expect((await service.readFile({ workId, projectId, designId, version: 2, path: 'settings.html', encoding: 'utf8' })).content).toContain('Revised preferences')
+    expect((await service.readFile({ workId, projectId, designId, version: 1, path: 'settings.html', encoding: 'utf8', expectedAcceptedChecksum: registeredChecksum })).content).toContain('Confirmed preferences')
     expect(registeredV2.artifactId).not.toBe(registered.artifactId)
     expect(registeredV2.status).toBe('generated')
     expect((await service.listVersions(workId)).some(item => item.designVersion === 2)).toBe(true)
@@ -243,6 +300,8 @@ describe('UiDesignService', () => {
     expect(v2Visual.artifactId).not.toBe(visual.artifactId)
 
     const projectAssets = await service.listProjectAssets(projectId)
+    expect(await service.listProjectAssets(projectId, 'user', { sourceType: 'requirement', sourceId: 'DEV_WORKBENCH-REQ-020' })).toHaveLength(1)
+    expect(await service.listProjectAssets(projectId, 'user', { sourceType: 'product_document', sourceId: 'DEV_WORKBENCH-REQ-020' })).toEqual([])
     expect(projectAssets.some(item => item.designId === designId && item.designVersion === 1 && item.workId === workId)).toBe(true)
 
     const blockedQa = await service.recordQa({
@@ -261,6 +320,24 @@ describe('UiDesignService', () => {
     const acceptedAsset = assetsAfterQa.find(item => item.designId === designId)
     expect(acceptedAsset?.qaResult).toBe('fail')
     expect(acceptedAsset?.promoted).toBe(false)
+    const baselineNote = {
+      workId, projectId, designId, designVersion: 1,
+      expectedManifestChecksum: registered.manifestChecksum,
+      target: { nodeId: 'screen.settings.form' }, instruction: '确认版表单批注',
+      scope: { allowedNodeIds: ['screen.settings.form'], protectedNodeIds: [],
+        allowTokenChanges: false, allowSharedComponentChanges: false, allowRouteChanges: false, allowMockChanges: false },
+      expectedOutcome: [],
+    }
+    expect((await service.createVisualEdit(baselineNote)).status).toBe('proposed')
+    await expect(service.createVisualEdit({ ...baselineNote, expectedManifestChecksum: '0'.repeat(64) }))
+      .rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })
+    await expect(service.createVisualEdit({ ...baselineNote, designVersion: 2, expectedManifestChecksum: registeredV2.manifestChecksum }))
+      .rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })
+    const baselineRead = { workId, projectId, designId, version: 1, path: 'manifest.yaml', encoding: 'utf8' as const, expectedAcceptedChecksum: registeredChecksum }
+    expect((await service.readFile(baselineRead)).content).toContain(designId)
+    await writeFile(join(versionDir, 'manifest.yaml'), manifest(workId) + '\n# changed', 'utf8')
+    await expect(service.readFile(baselineRead)).rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })
+    await writeFile(join(versionDir, 'manifest.yaml'), manifest(workId), 'utf8')
 
     // Linked projects are not interchangeable. A design is indexed only in its own project.
     const otherProject = 'project-beta'
@@ -272,6 +349,8 @@ describe('UiDesignService', () => {
     const handoff = await service.generateHandoff({ workId, projectId, designId, designVersion: 1 })
     expect(handoff.stale).toBe('unverified')
     expect(handoff.path).toBe('handoff.md')
+    expect((await service.readFile(baselineRead)).content).toContain(designId)
+    await expect(service.readFile({ ...baselineRead, path: 'handoff.md' })).rejects.toMatchObject({ code: 'UI_DESIGN_REVISION_CONFLICT' })
 
     const detail = await service.getVersion(workId, designId, 1)
     expect(detail.manifest?.screens[0]?.screenId).toBe('SCR-SETTINGS')

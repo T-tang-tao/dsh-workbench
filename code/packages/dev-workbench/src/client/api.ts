@@ -10,7 +10,7 @@ import type { FeedbackWorkflowBinding, FeedbackWorkflowLookup, FeedbackWorkflowA
 import type {} from '../shared/errors.js'
 import type { DocumentList, DocumentContent, DocumentHistoryRequest, DocumentHistoryResult, DocumentBaselineRequest, DocumentBaselineResult, DocumentVersionRequest, DocumentVersionResult, ArtifactView, AssetView, AutomationView, AutomationWrite, CheckView, CollectionView, CollectRequest, CommandView, CredentialView, CredentialWrite, DefectRow, DefectUpdate, DefectWrite, FeedbackRow, FeedbackUpdate, FeedbackWrite, FunctionalReviewRequest, HistoryPage, HistoryRequest, ImpactView, LogView, OpenApiPreview, OpenApiRequest, OverviewView, ProjectView, ProjectWrite, RefreshView, RunRequest, RunView, TaskView, WorkspaceView, AnalysisRequest, SuggestionWrite, ProposalRow, ProposalWrite, ProposalUpdate, ProposalReviseRequest, CockpitView, ReleasesView, ReleasePlanWrite, ReleaseStatusWrite, ProductDocsBaselineView } from '../shared/api.js'
 import type { RequirementVersionGetRequest, RequirementVersionGetResult, RequirementVersionListRequest, RequirementVersionListResult, RequirementVersionCreateDraftRequest, RequirementVersionCreateDraftResult, RequirementVersionCompareRequest, RequirementVersionCompareResult, RequirementVersionRestoreAsDraftRequest, RequirementVersionRestoreAsDraftResult, RequirementVersionApproveRequest, RequirementVersionApproveResult, RequirementVersionActivationPreflightRequest, RequirementVersionActivationPreflightResult, RequirementVersionActivateRequest, RequirementVersionActivateResult } from '../shared/api.js'
-import type { GenerateUiHandoffRequest, ListUiDesignDraftsRequest, ReadUiDesignFileRequest, ReadUiDesignFileResult, RecordUiImpactRequest, RecordUiQaRequest, CreateUiVisualEditRequest, RegisterUiDesignVersionRequest, UiDesignAssetSummary, UiDesignCapabilities, UiDesignDraft, UiDesignVersionSummary, UiDesignVersionView, UiHandoffResult, UiImpactArtifactView, UiQaReportView, UiRegisterResult, UiVisualEditView } from '../shared/api.js'
+import type { GenerateUiHandoffRequest, ListUiDesignDraftsRequest, ReadUiDesignFileRequest, ReadUiDesignFileResult, RecordUiImpactRequest, RecordUiQaRequest, CreateUiVisualEditRequest, RegisterUiDesignVersionRequest, UiDesignAssetSummary, UiDesignAssetSource, UiDesignCapabilities, UiDesignDraft, UiDesignVersionSummary, UiDesignVersionView, UiHandoffResult, UiImpactArtifactView, UiQaReportView, UiRegisterResult, UiVisualEditView } from '../shared/api.js'
 
 /** Structural face checked against the generated Remote namespace at the composition boundary. */
 import type { ScenarioCompositionRequest, ScenarioCompositionWrite, ScenarioCompositionView } from '../scenarios/composition.js'
@@ -48,7 +48,7 @@ export interface WorkbenchRemote {
   readUiDesignFile(request: ReadUiDesignFileRequest): Promise<RemoteResult<ReadUiDesignFileResult>>
   generateUiHandoff(request: GenerateUiHandoffRequest): Promise<RemoteResult<UiHandoffResult>>
   getUiDesignCapabilities(): Promise<RemoteResult<UiDesignCapabilities>>
-  listProjectUiDesignAssets(projectId: string): Promise<RemoteResult<UiDesignAssetSummary[]>>
+  listProjectUiDesignAssets(projectId: string, source?: UiDesignAssetSource): Promise<RemoteResult<UiDesignAssetSummary[]>>
   recordUiQa(request: RecordUiQaRequest): Promise<RemoteResult<UiQaReportView>>
   createUiVisualEdit(request: CreateUiVisualEditRequest): Promise<RemoteResult<UiVisualEditView>>
   createWorkArtifact(request: ArtifactCreateRequest): Promise<RemoteResult<Artifact>>

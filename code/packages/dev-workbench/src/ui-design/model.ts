@@ -129,6 +129,12 @@ export const uiRegisterVersionInputSchema = z.object({
   version: versionSchema,
   expectedWorkRevision: z.number().int().positive().optional(),
   idempotencyKey: z.string().trim().min(8).max(200).optional(),
+  studioDraft: z.object({
+    fromVersion: versionSchema,
+    expectedAcceptedChecksum: sha256Schema,
+    path: uiSafeRelativePathSchema.refine(value => /\.html?$/i.test(value)),
+    html: z.string().min(1).max(2 * 1024 * 1024),
+  }).strict().optional(),
 }).strict()
 
 export const uiListDraftsInputSchema = z.object({
@@ -143,6 +149,7 @@ export const uiReadFileInputSchema = z.object({
   version: versionSchema,
   path: uiSafeRelativePathSchema,
   encoding: z.enum(['utf8', 'base64']).default('utf8'),
+  expectedAcceptedChecksum: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }).strict()
 
 export const uiHandoffInputSchema = z.object({
@@ -206,6 +213,7 @@ export const uiVisualEditInputSchema = z.object({
   projectId: z.string().trim().min(1).max(256),
   designId: designIdSchema,
   designVersion: versionSchema,
+  expectedManifestChecksum: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
   target: uiVisualEditTargetSchema,
   instruction: z.string().trim().min(1).max(4000),
   scope: uiVisualEditScopeSchema,

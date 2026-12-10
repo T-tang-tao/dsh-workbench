@@ -105,6 +105,15 @@ def cockpit_workspace(asset_project):
     return workspace, beta
 
 
+def test_cockpit_distinguishes_invalid_case_ids_from_read_errors():
+    from dev_workbench.cockpit import _risks
+
+    assert _risks({"errors": ["case_id 格式不合规: 'short'"]}) == ["1 条用例编号有误"]
+    assert _risks({"errors": ["case_id 格式不合规: 'short'", "CSV 读取失败"]}) == [
+        "1 条用例编号有误", "1 项资产读取错误",
+    ]
+
+
 def test_cockpit_groups_every_open_ledger_row_into_todos(cockpit_workspace):
     from dev_workbench.cockpit import cockpit
 

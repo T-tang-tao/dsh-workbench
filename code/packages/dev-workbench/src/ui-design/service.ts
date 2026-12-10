@@ -85,22 +85,22 @@ function isQaForBaseline(artifact: Artifact, baseline: Artifact, projectId: stri
     && version.sourceRefs.some(ref => ref.sourceType === 'artifact' && ref.sourceId === baseline.artifactId && ref.sourceRevision === String(baseline.latestVersion))
 }
 
-function summaryOf(artifact: Artifact): UiDesignVersionSummary | undefined {
-  const version = latestVersion(artifact)
-  const designId = uiDesignIdOf(artifact)
-  const designVersion = uiDesignVersionOf(artifact)
-  const kind = uiKind(artifact)
-  if (!version || !designId || designVersion === undefined || !kind) return undefined
+function summaryOf(artifact: Artifact, version = latestVersion(artifact)): UiDesignVersionSummary | undefined {
+  const designId = version?.metadata.designId
+  const designVersion = version?.metadata.designVersion
+  const kind = version?.metadata.uiKind
+  if (!version || typeof designId !== 'string' || !designId || typeof designVersion !== 'number' || typeof kind !== 'string') return undefined
+  const current = version.version === artifact.latestVersion
   return {
     designId,
     designVersion,
     artifactId: artifact.artifactId,
     artifactRevision: artifact.revision,
-    artifactVersion: artifact.latestVersion,
+    artifactVersion: version.version,
     uiKind: kind,
-    status: artifact.status,
-    title: artifact.title,
-    updatedAt: artifact.updatedAt,
+    status: current ? artifact.status : 'superseded',
+    title: kind === 'prototype' ? 'UI 原型 ' + designId + ' v' + designVersion : artifact.title,
+    updatedAt: current ? artifact.updatedAt : version.createdAt,
     ...(version.checksum ? { checksum: version.checksum } : {}),
     ...(typeof version.metadata.manifestChecksum === 'string' ? { manifestChecksum: version.metadata.manifestChecksum } : {}),
   }
@@ -266,7 +266,10 @@ export class UiDesignService {
   }
 
   /** Read-only project projection of accepted Work design baselines; no copy of design bodies. */
-  async listProjectAssets(projectId: string, actor = 'user'): Promise<UiDesignAssetSummary[]> {
+  async listProjectAssets(projectId: string, actor = 'user', source?: import('../shared/ui-design.js').UiDesignAssetSource): Promise<UiDesignAssetSummary[]> {
+    if (source && (!['requirement', 'product_document'].includes(source.sourceType) || typeof source.sourceId !== 'string' || !source.sourceId || source.sourceId.length > 1000)) {
+      throw new UiDesignError('UI_DESIGN_MANIFEST_INVALID', 'Invalid design source filter')
+    }
     const works = await this.options.workService.listProjectWorks({ projectId, limit: 100 }, actor)
     const assets: UiDesignAssetSummary[] = []
     for (const work of works) {
@@ -281,6 +284,12 @@ export class UiDesignService {
         const designVersion = uiDesignVersionOf(artifact)
         if (!designId || designVersion === undefined || seen.has(designId)) continue
         seen.add(designId)
+        if (source) {
+          if (source.sourceType === 'requirement' && !version.sourceRefs.some(ref => ref.sourceId === source.sourceId)) continue
+          const { manifest } = await this.readAcceptedManifest(work, artifact, projectId, designId, designVersion)
+          if (!manifest.sourceRefs.some(ref => ref.sourceType === source.sourceType &&
+            (ref.sourceId === source.sourceId || source.sourceType === 'product_document' && ref.locator === source.sourceId))) continue
+        }
         const qa = work.artifacts
           .filter(item => isQaForBaseline(item, artifact, projectId))
           .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0]
@@ -308,9 +317,15 @@ export class UiDesignService {
     return assets.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || right.designVersion - left.designVersion)
   }
 
-  async listVersions(workId: string): Promise<UiDesignVersionSummary[]> {    const work = await this.work(workId)
+  async listVersions(workId: string): Promise<UiDesignVersionSummary[]> {
+    const work = await this.work(workId)
     return work.artifacts
-      .map(summaryOf)
+      .flatMap(artifact => uiKind(artifact) === 'prototype'
+        ? artifact.versions.filter(version => version.metadata.uiKind === 'prototype'
+          && version.metadata.designId === uiDesignIdOf(artifact)
+          && version.metadata.projectId === latestVersion(artifact)?.metadata.projectId)
+          .map(version => summaryOf(artifact, version))
+        : [summaryOf(artifact)])
       .filter((item): item is UiDesignVersionSummary => Boolean(item))
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || right.designVersion - left.designVersion)
   }
@@ -324,7 +339,9 @@ export class UiDesignService {
     const registered = new Set(
       work.artifacts
         .filter(artifact => uiKind(artifact) === 'prototype' && belongsToProject(artifact, input.projectId))
-        .map(artifact => `${uiDesignIdOf(artifact) ?? ''}@${uiDesignVersionOf(artifact) ?? 0}`),
+        .flatMap(artifact => artifact.versions.filter(version => version.metadata.uiKind === 'prototype'
+          && version.metadata.projectId === input.projectId && version.metadata.designId === uiDesignIdOf(artifact))
+          .map(version => `${version.metadata.designId}@${version.metadata.designVersion}`)),
     )
     return drafts.filter(draft => {
       const manifest = draft.manifest
@@ -342,6 +359,18 @@ export class UiDesignService {
     const work = await this.work(input.workId)
     this.assertProject(work, input.projectId)
     await this.projectRoot(input.projectId)
+    if (input.studioDraft) {
+      const draft = input.studioDraft
+      const latest = work.artifacts.filter(artifact => uiKind(artifact) === 'prototype' && uiDesignIdOf(artifact) === input.designId)
+        .sort((a, b) => (uiDesignVersionOf(b) ?? 0) - (uiDesignVersionOf(a) ?? 0))[0]
+      if (input.expectedWorkRevision !== undefined && work.revision !== input.expectedWorkRevision ||
+        !latest || !belongsToProject(latest, input.projectId) || latest.status !== 'accepted' ||
+        uiDesignVersionOf(latest) !== draft.fromVersion || latestVersion(latest)?.checksum !== draft.expectedAcceptedChecksum) {
+        throw new UiDesignError('UI_DESIGN_REVISION_CONFLICT', 'Create a draft only from the latest confirmed prototype')
+      }
+      await this.store.forkStudioDraft({ ...draft, projectId: input.projectId, designId: input.designId, version: input.version,
+        workId: work.workId, actor, now: this.now() })
+    }
     const loaded = await this.store.readManifest(input.projectId, input.designId, input.version)
     const manifest = loaded.manifest
     if (manifest.workId !== work.workId) throw new UiDesignError('UI_DESIGN_MANIFEST_INVALID', 'Manifest workId does not match the registration Work')
@@ -431,13 +460,15 @@ export class UiDesignService {
 
   async getVersion(workId: string, designId: string, version: number): Promise<UiDesignVersionView> {
     const work = await this.work(workId)
-    const artifact = work.artifacts.find(item => uiKind(item) === 'prototype' && uiDesignIdOf(item) === designId && uiDesignVersionOf(item) === version)
-    if (!artifact) throw new UiDesignError('UI_DESIGN_NOT_FOUND', 'Prototype artifact not found for ' + designId + ' v' + version)
-    const summary = summaryOf(artifact)
+    const findVersion = (artifact: Artifact) => artifact.versions.find(item => item.metadata.uiKind === 'prototype'
+      && item.metadata.designId === designId && item.metadata.designVersion === version
+      && item.metadata.projectId === latestVersion(artifact)?.metadata.projectId)
+    const artifact = work.artifacts.find(item => uiKind(item) === 'prototype' && uiDesignIdOf(item) === designId && findVersion(item))
+    const registered = artifact && findVersion(artifact)
+    if (!artifact || !registered) throw new UiDesignError('UI_DESIGN_NOT_FOUND', 'Prototype artifact not found for ' + designId + ' v' + version)
+    const summary = summaryOf(artifact, registered)
     if (!summary) throw new UiDesignError('UI_DESIGN_NOT_FOUND', 'Prototype artifact has no design metadata')
-    const registered = uiDesignVersionOf(artifact)
-    if (registered !== version) throw new UiDesignError('UI_DESIGN_NOT_FOUND', 'Design version ' + version + ' is not the current registered version')
-    const projectId = String(latestVersion(artifact)?.metadata.projectId ?? '')
+    const projectId = String(registered.metadata.projectId ?? '')
     const warnings: string[] = []
     if (!projectId) {
       warnings.push('Prototype artifact has no project metadata; manifest cannot be read')
@@ -448,7 +479,7 @@ export class UiDesignService {
       const loaded = await this.store.readManifest(projectId, designId, version)
       if (loaded.manifest.workId !== work.workId || loaded.manifest.projectId !== projectId) throw new UiDesignError('UI_DESIGN_MANIFEST_INVALID', 'Manifest Work/project mismatch')
       const manifest = toManifestView(loaded.manifest, loaded.manifestChecksum)
-      if (latestVersion(artifact)?.metadata.manifestChecksum && latestVersion(artifact)?.metadata.manifestChecksum !== loaded.manifestChecksum) {
+      if (registered.metadata.manifestChecksum && registered.metadata.manifestChecksum !== loaded.manifestChecksum) {
         warnings.push('Manifest checksum changed since registration')
       }
       return { summary, manifest, files: await this.store.listVersionFiles(projectId, designId, version), warnings }
@@ -464,6 +495,19 @@ export class UiDesignService {
     this.assertProject(work, input.projectId)
     const artifact = work.artifacts.find(item => uiKind(item) === 'prototype' && belongsToProject(item, input.projectId) && uiDesignIdOf(item) === input.designId && item.versions.some(version => version.metadata.designVersion === input.version && version.metadata.projectId === input.projectId))
     if (!artifact) throw new UiDesignError('UI_DESIGN_NOT_FOUND', 'Prototype artifact not found for ' + input.designId)
+    const expected = input.expectedAcceptedChecksum
+    if (expected && (artifact.status !== 'accepted' || uiDesignVersionOf(artifact) !== input.version || latestVersion(artifact)?.checksum !== expected)) {
+      throw new UiDesignError('UI_DESIGN_REVISION_CONFLICT', 'This design is not the requested accepted baseline')
+    }
+    const verify = async () => {
+      if (!expected) return
+      const checksum = await this.store.checksumVersion(input.projectId, input.designId, input.version)
+      if (checksum === expected) return
+      // Handoff generation can add a single derivative after approval; it is never part of a confirmed read.
+      if (input.path !== 'handoff.md' && await this.store.checksumVersion(input.projectId, input.designId, input.version, true) === expected) return
+      throw new UiDesignError('UI_DESIGN_REVISION_CONFLICT', 'Registered design files changed; review a new version before reading the baseline')
+    }
+    await verify()
     const file = await this.store.readVersionFile({
       projectId: input.projectId,
       designId: input.designId,
@@ -471,6 +515,7 @@ export class UiDesignService {
       path: input.path,
       encoding: input.encoding,
     })
+    await verify()
     return { path: input.path, bytes: file.bytes, encoding: input.encoding, content: file.content, truncated: false }
   }
 
@@ -639,7 +684,12 @@ export class UiDesignService {
     await this.projectRoot(input.projectId)
     const prototype = work.artifacts.find(artifact => uiKind(artifact) === 'prototype' && belongsToProject(artifact, input.projectId) && uiDesignIdOf(artifact) === input.designId && uiDesignVersionOf(artifact) === input.designVersion)
     if (!prototype) throw new UiDesignError('UI_DESIGN_NOT_FOUND', 'Registered prototype version not found for visual edit')
-    const loaded = await this.store.readManifest(input.projectId, input.designId, input.designVersion)
+    const loaded = input.expectedManifestChecksum
+      ? await this.readAcceptedManifest(work, prototype, input.projectId, input.designId, input.designVersion)
+      : await this.store.readManifest(input.projectId, input.designId, input.designVersion)
+    if (input.expectedManifestChecksum && (prototype.status !== 'accepted' || input.expectedManifestChecksum !== loaded.manifestChecksum)) {
+      throw new UiDesignError('UI_DESIGN_REVISION_CONFLICT', 'The selected design baseline has changed')
+    }
     const nodes = new Set(loaded.manifest.screens.flatMap(screen => screen.stableNodeIds))
     if (input.target.nodeId && !nodes.has(input.target.nodeId)) {
       throw new UiDesignError('UI_DESIGN_NODE_NOT_FOUND', 'Stable node ID is not in the registered manifest: ' + input.target.nodeId)
@@ -678,7 +728,7 @@ export class UiDesignService {
       recordedBy: record.recordedBy,
     })
     const sourceRefs = [{ sourceType: 'artifact' as const, sourceId: prototype.artifactId, sourceRevision: String(prototype.latestVersion) }]
-    const existing = work.artifacts.find(artifact => uiKind(artifact) === 'visual_edit' && uiDesignIdOf(artifact) === input.designId && uiDesignVersionOf(artifact) === input.designVersion)
+    const existing = work.artifacts.find(artifact => uiKind(artifact) === 'visual_edit' && belongsToProject(artifact, input.projectId) && uiDesignIdOf(artifact) === input.designId && uiDesignVersionOf(artifact) === input.designVersion)
     const expectedWorkRevision = work.revision
     const key = idempotencyKey('ui-visual-edit', record)
     const locator = 'work://ui-visual-edit/' + work.workId + '/' + input.designId + '/v' + input.designVersion + '/' + checksum.slice(0, 12)

@@ -4,7 +4,7 @@ import type { ScenarioCompositionResource } from './useScenarioComposition.js'
 
 type Scope = 'workspace' | 'project'
 
-export function ScenarioCompositionSettings({ resource, projectId }: { resource: ScenarioCompositionResource; projectId: string }) {
+export function ScenarioCompositionSettings({ resource, projectId, projectName }: { resource: ScenarioCompositionResource; projectId: string; projectName?: string }) {
   const [scope, setScope] = useState<Scope>(projectId ? 'project' : 'workspace')
   const [draft, setDraft] = useState<string[] | null>()
   const view = resource.view
@@ -30,25 +30,26 @@ export function ScenarioCompositionSettings({ resource, projectId }: { resource:
     setDraft([...next])
   }
 
-  return <section className="twb-card" aria-label="场景组合">
+  return <section className="twb-card twb-scenario-composition" aria-label="场景组合">
     <div className="twb-section-head"><div><h2>场景组合</h2></div></div>
+    <div className="twb-config-body">
     {resource.error && <p role="alert">{resource.error}</p>}
     {resource.error && <button type="button" disabled={busy} onClick={() => { setDraft(undefined); void resource.reload() }}>重新读取</button>}
     {!view ? <p className="twb-muted">{resource.available ? (resource.error ? '场景组合未读取。' : '正在读取场景组合…') : '工作区和 Runtime 就绪后可配置场景组合。'}</p> : <>
-      {projectId && <label>配置范围<select value={scope} disabled={busy} onChange={event => {
+      {projectId && <label className="twb-config-scope"><span>配置范围</span><select value={scope} disabled={busy} onChange={event => {
         setScope(event.target.value === 'project' ? 'project' : 'workspace')
         setDraft(undefined)
       }}><option value="project">当前项目</option><option value="workspace">工作区默认</option></select></label>}
-      <p className="twb-muted">{scope === 'project' ? '项目可以继承工作区组合，也可以保存单独的组合。' : '工作区组合适用于继承默认配置的项目。'}</p>
-      <div className="twb-req-fields">
+      <p className="twb-muted">{scope === 'project' ? `${projectName ? projectName + ' · ' : ''}项目可以继承工作区组合，也可以保存单独的组合。` : '工作区组合适用于继承默认配置的项目。'}</p>
+      <fieldset className="twb-scenario-options"><legend>启用场景</legend>
         {definitions.map(item => <label key={item.id}><input type="checkbox" disabled={!editable}
           checked={selectedIds.includes(item.id)}
           onChange={event => toggle(item.id, event.target.checked)} />{item.label}</label>)}
-      </div>
-      <p>当前生效 · {labels(savedEffective.enabled)}</p>
-      {dirty && <p role="status">保存后生效 · {labels(effective.enabled)}（尚未保存）</p>}
+      </fieldset>
+      <div className="twb-config-effective"><p>当前生效 · {labels(savedEffective.enabled)}</p>
+      {dirty && <p role="status">保存后生效 · {labels(effective.enabled)}（尚未保存）</p>}</div>
       {[...new Set([...view.diagnostics, ...effective.diagnostics])].map(message => <p key={message} className="twb-muted">{message}</p>)}
-      <div className="twb-inline-actions">
+      <div className="twb-config-actions">
         <button type="button" disabled={!editable || requested === null} onClick={() => setDraft(null)}>
           {scope === 'project' ? '改为继承（需保存）' : '恢复内置默认（需保存）'}
         </button>
@@ -57,5 +58,6 @@ export function ScenarioCompositionSettings({ resource, projectId }: { resource:
         }}>{resource.phase === 'saving' ? '正在保存…' : '保存场景组合'}</button>
       </div>
     </>}
+    </div>
   </section>
 }

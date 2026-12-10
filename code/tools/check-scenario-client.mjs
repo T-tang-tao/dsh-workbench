@@ -27,7 +27,8 @@ const byOwner = {
   ],
   "ui-design": [
     "WorkUiDesignSection.tsx",
-    "modules/UiDesignAssets.tsx"
+    "modules/UiDesignAssets.tsx",
+    "modules/designStudioMetadata.ts"
   ],
   "development": [
     "devTasks.ts",
@@ -75,6 +76,7 @@ const byOwner = {
     "agent.ts",
     "agentCenter.ts",
     "api.ts",
+    "asset-diagnostics.ts",
     "clientHandoffRules.ts",
     "clientPromptCatalog.ts",
     "desktop-retest.ts",

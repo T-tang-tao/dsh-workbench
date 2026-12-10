@@ -6,6 +6,7 @@ import type { ScenarioCompositionView } from '../../../scenarios/composition.js'
 import { ScenarioCompositionSettings } from '../../../scenarios/client/ScenarioCompositionSettings.js'
 import { useScenarioComposition } from '../../../scenarios/client/useScenarioComposition.js'
 import type { AgentCenterService } from '../../../superagent/client/agentCenter.js'
+import { SceneFlowGraph } from './SceneFlowGraph.js'
 import { STAGE_LABEL } from '../../../superagent/client/labels.js'
 import type { AgentView, CapabilityView, ScenarioTicketPreview } from '../../../superagent/shared/api.js'
 
@@ -24,13 +25,16 @@ export function isCurrentScenarioPreview(preview: ScenarioTicketPreview, view: S
     && config.workspaceRevision === view.workspaceRevision && config.projectRevision === view.projectRevision
 }
 
-export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, available, onRules }: {
+export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, available, onRules, embedded = false, settingsRequested = false, onSettingsHandled }: {
   api: WorkbenchRemote
   service: AgentCenterService
   workspaceRoot: string
   projectId: string
   available: boolean
   onRules: () => void
+  embedded?: boolean
+  settingsRequested?: boolean
+  onSettingsHandled?: () => void
 }) {
   const resource = useScenarioComposition(api, workspaceRoot, projectId, available)
   const [agents, setAgents] = useState<AgentView[]>()
@@ -38,6 +42,11 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
   const [catalogError, setCatalogError] = useState('')
   const [teamError, setTeamError] = useState('')
   const [editing, setEditing] = useState(false)
+  useEffect(() => {
+    if (!embedded || !settingsRequested) return
+    setEditing(true)
+    onSettingsHandled?.()
+  }, [embedded, settingsRequested, onSettingsHandled])
   const [sceneId, setSceneId] = useState('')
   const [kind, setKind] = useState('')
   const [goal, setGoal] = useState('')
@@ -79,18 +88,20 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
   const openScene = (id: string) => {
     dirty()
     setSceneId(id)
-    setKind(scenarioRegistry.get(id)?.capabilities?.workflowKinds[0] ?? '')
+    const picked = scenarioRegistry.get(id)
+    setKind(picked?.launch?.defaultWorkflowKind ?? picked?.capabilities?.workflowKinds[0] ?? '')
   }
-  const requestPreview = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (!service.previewComposition || !view || busy || !scene || !kind || !goal.trim()) return
+  const previewGoal = (goal.trim() || (embedded ? scene?.launch?.title : '')) ?? ''
+  const requestPreview = async (event?: React.FormEvent) => {
+    event?.preventDefault()
+    if (!service.previewComposition || !view || !scene || !kind || !previewGoal || !projectId || !view.enabled.includes(scene.id)) return
     const token = ++request.current
     setBusy(true)
     setPreview(undefined)
     setError('')
     try {
       const answer = await service.previewComposition({ projectId, title: (kinds[kind] ?? kind) + ' · ' + scene.label,
-        goal: goal.trim(), kind, scenarioEntry: scene.id, autonomy: 'confirm' })
+        goal: previewGoal, kind, scenarioEntry: scene.id, autonomy: 'confirm' })
       if (token !== request.current) return
       if (!answer || !isCurrentScenarioPreview(answer, view)) {
         setError('项目配置版本已变化或预览接口未提供版本，请重新读取组合。')
@@ -105,12 +116,16 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
     }
   }
 
+  useEffect(() => {
+    if (embedded && view && !resource.error && resource.phase === 'idle' && sceneId && kind) void requestPreview()
+  }, [embedded, sceneId, kind, projectId, service, view?.workspaceRevision, view?.projectRevision, resource.phase, resource.error])
+
   return <section className="twb-card" aria-label="项目场景与团队">
     <div className="twb-section-head"><div><h2>场景与团队</h2></div><div className="twb-inline-actions">
-      <button type="button" onClick={() => setEditing(current => !current)} aria-expanded={editing}>配置场景组合</button>
+      {embedded ? <button type="button" onClick={() => setEditing(true)} aria-expanded={editing}>配置场景组合</button> : <button type="button" onClick={onRules}>前往团队画布配置</button>}
       <button type="button" onClick={onRules}>项目策略</button>
     </div></div>
-    {editing && <ScenarioCompositionSettings resource={resource} projectId={projectId} />}
+    {embedded && editing && <ScenarioCompositionSettings resource={resource} projectId={projectId} />}
     {resource.error ? <p role="alert">{resource.error} <button type="button" onClick={() => { dirty(); void resource.reload() }}>重新读取</button></p>
       : !view ? <p role="status">{available ? '正在读取项目组合…' : '工作区就绪后可读取项目组合。'}</p>
         : <p className="twb-muted">{view.inherited ? '继承工作区默认' : '项目独立组合'} · 工作区版本 {view.workspaceRevision} · 项目版本 {view.projectRevision} · {view.enabled.length} 个已启用场景</p>}
@@ -143,10 +158,10 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
             <label>任务类型<select value={kind} onChange={event => { dirty(); setKind(event.target.value) }}>
               {scene.capabilities?.workflowKinds.map(id => <option key={id} value={id}>{kinds[id] ?? id}</option>)}
             </select></label>
-            <label>工作目标<textarea value={goal} maxLength={5000} required onChange={event => { dirty(); setGoal(event.target.value) }} /></label>
+            {!embedded && <label>工作目标<textarea value={goal} maxLength={5000} required onChange={event => { dirty(); setGoal(event.target.value) }} /></label>}
           </div>
           <div className="twb-inline-actions">
-            <button className="twb-primary" disabled={!view || !!resource.error || resource.phase !== 'idle' || busy || !kind || !goal.trim() || !service.previewComposition}>
+            <button className="twb-primary" disabled={!view || !!resource.error || resource.phase !== 'idle' || busy || !projectId || !kind || !previewGoal || !service.previewComposition || !view.enabled.includes(scene.id)}>
               {busy ? '正在读取预期流程…' : '预览流程与团队'}
             </button>
             {!service.previewComposition && <span className="twb-muted">当前 Host 未提供流程预览。</span>}
@@ -197,16 +212,14 @@ export function ScenarioExpectedFlow({ preview, focused, onFocus }: {
   onFocus: (id: string) => void
 }) {
   const steps = preview.steps ?? []
-  const titles = new Map(steps.map(step => [step.stepId, step.title]))
   return <section aria-label="Host 预期流程">
     <h3>预期流程</h3>
     <p>{preview.resolution === 'blocked' ? '存在阻塞' : preview.resolution === 'needs-confirmation' ? '需要人工确认' : '已解析'} · 执行授权待核验</p>
     <p>涉及场景 · {preview.requiredScenarioIds.map(label).join('、')}</p>
     {preview.diagnostics.filter(item => !item.stepId).map((item, index) => <p key={index}>{item.message}</p>)}
-    {steps.length ? <ol className="twb-plain-list">{steps.map(step => <li key={step.stepId}>
-      <button type="button" aria-pressed={step.stepId === focused} onClick={() => onFocus(step.stepId)}>{step.title}</button>
-      <span>{previewStageLabel(preview.kind, step.stage)} · {step.scenarioIds.map(label).join('、')}</span>
-      {!!step.dependsOn?.length && <span className="twb-muted">前置 · {step.dependsOn.map(id => titles.get(id) ?? id).join('、')}</span>}
-    </li>)}</ol> : <p className="twb-muted">Host 未返回步骤。</p>}
+    {steps.length ? <SceneFlowGraph focused={focused} onFocus={onFocus}
+      nodes={steps.map(step => ({ id: step.stepId, title: step.title, detail: previewStageLabel(preview.kind, step.stage), tone: 'reference' }))}
+      edges={steps.flatMap(step => (step.dependsOn ?? []).map(from => ({ from, to: step.stepId })))} />
+      : <p className="twb-muted">Host 未返回步骤。</p>}
   </section>
 }

@@ -10,6 +10,7 @@ import {
 } from '../agentCenter.js'
 import { Badge, Card, Empty, Hint, Loading, type ModuleProps } from '../ui.js'
 import { AgentProfile } from './agentCenter/AgentProfile.js'
+import { ProjectScenarioTeam } from './agentCenter/ProjectScenarioTeam.js'
 import { TeamCanvas } from './agentCenter/TeamCanvas.js'
 import { teamCanvasView, type TeamMemberView } from './agentCenter/teamCanvasView.js'
 
@@ -51,6 +52,14 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
   const [promptSaving, setPromptSaving] = useState(false)
   const [promptError, setPromptError] = useState<string>()
   const [view, setView] = useState<'canvas' | 'rules'>('canvas')
+  const settingsTarget = store.viewFilter('team-scene-settings').query
+  const [settingsRequested, setSettingsRequested] = useState(false)
+  useEffect(() => {
+    if (settingsTarget !== 'open') return
+    setView('canvas')
+    setSettingsRequested(true)
+    store.setViewFilter('team-scene-settings', { query: '' })
+  }, [settingsTarget, store])
   const [selectedId, setSelectedId] = useState<string>()
   const [pendingAgentId, setPendingAgentId] = useState<string>()
   const teamGeneration = useRef(0)
@@ -190,10 +199,16 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
     return <div className="twb-module twb-team-page">
       {teamHeader}
       {team.status === 'error' && team.value && <div className="twb-alert" role="alert"><AlertTriangle size={15} /><span>团队刷新失败：{team.error}；下面是上次成功读取的成员。</span><button type="button" onClick={loadTeam}>重试</button></div>}
+      <ProjectScenarioTeam key={JSON.stringify([state.workspace?.workspaceRoot, projectId])} api={store.api} service={service}
+        workspaceRoot={state.workspace?.workspaceRoot ?? ''} projectId={projectId}
+        available={!!state.workspace?.configured && (!state.runtime || state.runtime.state === 'ready')}
+        embedded settingsRequested={settingsRequested} onSettingsHandled={() => setSettingsRequested(false)}
+        onRules={() => setView('rules')} />
+      <details className="twb-asset-warnings"><summary>工作区成员目录</summary>
       <div className={`twb-team-layout${selected ? ' has-profile' : ''}`}>
         <TeamCanvas view={canvas} selectedId={selectedId} loading={team.status === 'loading'} error={team.status === 'error' ? team.error : undefined} onSelect={id => setSelectedId(current => current === id ? undefined : id)} onRuntime={() => navigate('agent-center')} onRetry={loadTeam} />
         {selected && <AgentProfile key={selected.agentId} member={selected} onClose={() => setSelectedId(undefined)} onRuntime={() => navigate('agent-center')} onOpenExtensions={() => navigate('capabilities')} />}
-      </div>
+      </div></details>
     </div>
   }
 

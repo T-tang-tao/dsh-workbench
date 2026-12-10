@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
-import { join, relative, resolve, sep } from 'node:path'
-import { parse as parseYaml } from 'yaml'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rmdir, stat, writeFile } from 'node:fs/promises'
+import { dirname, join, relative, resolve, sep } from 'node:path'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import type { UiDesignManifestView } from '../shared/ui-design.js'
 import { toManifestView, uiDesignManifestSchema } from './model.js'
 
@@ -134,7 +134,7 @@ export class PrototypeStore {
   }
 
   /** Deterministic SHA-256 over files (relative path + bytes) in one immutable version directory. */
-  async checksumVersion(projectId: string, designId: string, version: number): Promise<string> {
+  async checksumVersion(projectId: string, designId: string, version: number, excludeGeneratedHandoff = false): Promise<string> {
     const versionDir = await this.versionDir(projectId, designId, version)
     const files: string[] = []
     let total = 0
@@ -147,7 +147,8 @@ export class PrototypeStore {
           if (SKIP_DIRS.has(entry.name)) continue
           await walk(full)
         } else if (entry.isFile()) {
-          files.push(relative(versionDir, full).replaceAll('\\', '/'))
+          const rel = relative(versionDir, full).replaceAll('\\', '/')
+          if (!excludeGeneratedHandoff || rel !== 'handoff.md') files.push(rel)
         }
       }
     }
@@ -210,6 +211,65 @@ export class PrototypeStore {
       content: input.encoding === 'base64' ? buffer.toString('base64') : buffer.toString('utf8'),
       bytes: buffer.byteLength,
     }
+  }
+
+  async forkStudioDraft(input: { projectId: string; designId: string; version: number; fromVersion: number;
+    expectedAcceptedChecksum: string; path: string; html: string; workId: string; actor: string; now: string }): Promise<void> {
+    const { projectId, designId, version, fromVersion, path, html } = input
+    if (version !== fromVersion + 1 || !/\.html?$/i.test(path) || Buffer.byteLength(html, 'utf8') > MAX_FILE_BYTES) {
+      throw new UiDesignError('UI_DESIGN_MANIFEST_INVALID', 'Invalid prototype draft version, page or size')
+    }
+    const design = await this.designDir(projectId, designId)
+    const project = await realpath(await this.projectRoot(projectId))
+    const realDesign = await realpath(design)
+    if (realDesign !== join(project, '.dsh-workbench', 'ui-prototypes', designId)) {
+      throw new UiDesignError('UI_DESIGN_MANIFEST_INVALID', 'Design directory is not inside the canonical project store')
+    }
+    const verifySource = async () => {
+      const original = await this.checksumVersion(projectId, designId, fromVersion)
+      if (original === input.expectedAcceptedChecksum) return
+      if (await this.checksumVersion(projectId, designId, fromVersion, true) === input.expectedAcceptedChecksum) return
+      throw new UiDesignError('UI_DESIGN_REVISION_CONFLICT', 'Confirmed design files have changed')
+    }
+    await verifySource()
+    const loaded = await this.readManifest(projectId, designId, fromVersion)
+    if (loaded.manifest.projectId !== projectId || loaded.manifest.workId !== input.workId) {
+      throw new UiDesignError('UI_DESIGN_MANIFEST_INVALID', 'Prototype belongs to a different Work or project')
+    }
+    const files = await this.listVersionFiles(projectId, designId, fromVersion)
+    if (!files.includes(path) || files.length >= 200) throw new UiDesignError('UI_DESIGN_MANIFEST_INVALID', 'Select an existing HTML page from a prototype with fewer than 200 files')
+    const { manifestChecksum: _checksum, prototypeCommit: _commit, ...previous } = loaded.manifest
+    const manifest = uiDesignManifestSchema.parse({ ...previous, previousVersion: fromVersion, version,
+      createdAt: input.now, createdBy: input.actor, evidence: [] })
+    const target = join(realDesign, 'v' + version)
+    const present = await stat(target).then(() => true, error => {
+      if ((error as { code?: string }).code === 'ENOENT') return false
+      throw error
+    })
+    if (present) throw new UiDesignError('UI_DESIGN_REVISION_CONFLICT', 'Next design version already exists; open its draft instead')
+    const directory = await mkdtemp(join(realDesign, '.studio-draft-'))
+    for (const file of files) {
+      if (file === 'manifest.yaml' || file === 'handoff.md') continue
+      const target = await this.resolveInside(directory, file)
+      await mkdir(dirname(target), { recursive: true })
+      const data = file === path ? html : Buffer.from((await this.readVersionFile({
+        projectId, designId, version: fromVersion, path: file, encoding: 'base64',
+      })).content, 'base64')
+      await writeFile(target, data, { flag: 'wx' })
+    }
+    await writeFile(join(directory, 'manifest.yaml'), stringifyYaml(manifest), { flag: 'wx', encoding: 'utf8' })
+    await verifySource()
+    // Reserve with an exclusive directory creation. A concurrent draft must not be replaced.
+    try { await mkdir(target) } catch (error) {
+      if ((error as { code?: string }).code !== 'EEXIST') throw error
+      throw new UiDesignError('UI_DESIGN_REVISION_CONFLICT', 'Next design version already exists; open its draft instead')
+    }
+    // Move individual entries into our newly reserved directory, then publish the manifest last.
+    for (const entry of await readdir(directory)) if (entry !== 'manifest.yaml') {
+      await rename(join(directory, entry), join(target, entry))
+    }
+    await rename(join(directory, 'manifest.yaml'), join(target, 'manifest.yaml'))
+    await rmdir(directory).catch(() => undefined)
   }
 
   async listDrafts(projectId: string): Promise<DraftEntry[]> {

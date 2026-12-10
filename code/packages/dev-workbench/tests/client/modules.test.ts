@@ -299,6 +299,17 @@ describe('test engineer module content', () => {
     expect(html).toMatch(/value="draft" selected/)
     expect(store.getSnapshot().viewFilters.requirements?.lifecycle).toBe('draft')
   })
+  it('keeps project progress readable when only one case identifier needs correction', async () => {
+    const { store, props } = await fixture()
+    const current = store.getSnapshot().assets!
+    const assets = { ...current, errors: ["case_id 格式不合规: 'legacy_case'"], warnings: ['用例 legacy_case 未关联验收标准'] }
+    const html = renderToStaticMarkup(React.createElement(ProjectLifecycle, { ...props, state: { ...store.getSnapshot(), assets } }))
+    expect(html).toContain('用例编号需要检查')
+    expect(html).toContain('数据提示 (')
+    expect(html).not.toContain('数据读取提示')
+    expect(html).not.toContain('当前项目数据存在读取问题')
+    expect(html).not.toContain('质量门禁 PASS')
+  })
   it('shows no stage conclusion when the project snapshot is unreadable', async () => {
     const { store } = await fixture()
     const current = store.getSnapshot().assets!

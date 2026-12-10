@@ -40,13 +40,22 @@ function Unknown({ title }: { title?: string }) { return <span className="twb-mu
 
 function metricTone(value: number | null | undefined, tone: Tone): Tone { return value === null || value === undefined ? 'gray' : value > 0 ? tone : 'gray' }
 
-function progressCell(summary: AssetSummary | null): React.ReactNode {
+function progressCell(summary: AssetSummary | null, open: (destination: SectionId) => void, enabled: boolean): React.ReactNode {
   if (!summary) return <span className="twb-muted">项目数据读取失败，进度未知</span>
-  return <div className="twb-cockpit-progress">
-    {/* 口径写在行内：草稿需求不进基线分母，否则「需求 0 条」会被读成需求没有落盘。 */}
-    <span>需求 <b>{summary.requirements}</b> 条（基线口径，草稿不计入），已覆盖 <b>{summary.coveredRequirements}</b> 条</span>
-    <span>功能用例 <b>{summary.functionalCases}</b> 条，待评审 {summary.pendingReviews === undefined ? <Unknown /> : <b>{summary.pendingReviews}</b>}</span>
-    <span>高风险未覆盖 <b>{summary.highRiskUncovered}</b> 项，未关闭缺陷 <b>{summary.openDefects}</b> 个</span>
+  const covered = Math.max(0, Math.min(summary.coveredRequirements, summary.requirements))
+  return <div className="twb-project-digest" aria-label="项目摘要">
+    <button type="button" disabled={!enabled} onClick={() => open('requirements')}>
+      <span>需求覆盖 <small>（基线口径，草稿不计入）</small></span><strong>{summary.requirements ? covered + ' / ' + summary.requirements : '暂无基线'}</strong>
+      {summary.requirements > 0 && <progress aria-label="基线需求覆盖（不含草稿）" value={covered} max={summary.requirements} />}
+    </button>
+    <button type="button" disabled={!enabled} onClick={() => open('cases')}>
+      <span>功能用例</span><strong>{summary.functionalCases} 条</strong>
+      <small>{summary.pendingReviews === undefined ? '评审状态未读取' : summary.pendingReviews + ' 条待评审'}</small>
+    </button>
+    <button type="button" disabled={!enabled} onClick={() => open('defects')}>
+      <span>未关闭缺陷</span><strong>{summary.openDefects} 个</strong>
+      {summary.highRiskUncovered > 0 && <small>{summary.highRiskUncovered} 条高风险需求未覆盖</small>}
+    </button>
   </div>
 }
 
@@ -191,9 +200,11 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
     {/* 页头已经有标题与副标题，这里只放角色筛选与项目动作，避免同一屏出现两次「我的工作」。 */}
     <section className="twb-project-overview" aria-label="待我决定">
       <div className="twb-section-head">
-        <div className="twb-role-switch" role="group" aria-label="按角色筛选">
-          {(Object.keys(ROLE_LABELS) as Role[]).map(item => <button key={item} aria-pressed={role === item} className={role === item ? 'twb-role-active' : undefined} onClick={() => { setRole(item); writeRole(item) }}>{ROLE_LABELS[item]}</button>)}
-        </div>
+        <label className="twb-inline-actions"><span>工作类别</span>
+          <select aria-label="按工作类别筛选" value={role} onChange={event => { const next = event.target.value as Role; setRole(next); writeRole(next) }}>
+            {(Object.keys(ROLE_LABELS) as Role[]).map(item => <option key={item} value={item}>{ROLE_LABELS[item]}</option>)}
+          </select>
+        </label>
         <div className="twb-flags">
           <button className="twb-primary" onClick={() => store.openProjectInit()}><Plus size={14} />新建 / 接入项目</button>
           <button onClick={() => navigate('config')}><Settings2 size={14} />项目设置</button>
@@ -277,9 +288,9 @@ export function ProjectOverview({ store, state, navigate }: ModuleProps) {
   }, [projects, query])
 
   /** 进入项目：先切项目上下文，再落到产品生命线；项目不可访问时不切，避免上下文错位。 */
-  const enterProject = (projectId: string): void => {
+  const enterProject = (projectId: string, destination: SectionId = 'overview'): void => {
     if (!accessible(projectId)) { store.fail('该项目当前不可访问，可能已被移除或超出权限范围。'); return }
-    const enter = (): void => navigate('overview')
+    const enter = (): void => { if (store.getSnapshot().project?.project.id === projectId) navigate(destination) }
     if (store.getSnapshot().filters.projectId === projectId) { enter(); return }
     void store.selectProject(projectId).then(enter)
   }
@@ -290,12 +301,12 @@ export function ProjectOverview({ store, state, navigate }: ModuleProps) {
   return <div className="twb-module twb-cockpit">
     {/* 页头已经有「项目总览」标题与说明，这里只保留数据时间与动作，避免重复标题。 */}
     <section className="twb-project-overview" aria-label="项目总览">
-      <div className="twb-section-head">
-        <span className="twb-muted">数据更新 {formatTime(cockpit.generatedAt)}</span>
-        <div className="twb-flags">
+      <div className="twb-overview-tools" aria-label="项目总览操作">
+        <div className="twb-overview-refresh">
+          <span className="twb-muted">数据更新 {formatTime(cockpit.generatedAt)}</span>
           <button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button>
-          <button onClick={() => navigate('home')}>回工作入口</button>
         </div>
+        <button onClick={() => navigate('home')}>回工作入口</button>
       </div>
       <section className="twb-overview" aria-label="全局指标">
         <Metric label="项目总数" value={summary?.projects ?? projects.length} note="当前可访问项目" tone="blue" />
@@ -318,7 +329,7 @@ export function ProjectOverview({ store, state, navigate }: ModuleProps) {
           ? <Empty title="没有匹配的项目"><p>换个关键词试试，或清空搜索框查看全部项目。</p></Empty>
           : <div className="twb-table-scroll"><table><thead><tr><th>项目</th><th>关键进度</th><th>待处理</th><th>风险提示</th><th>操作</th></tr></thead><tbody>{filtered.map(project => <tr key={project.id}>
             <td><strong>{project.name || '未命名项目'}</strong><details className="twb-identity"><summary>项目信息</summary><code>{project.id}</code><code>{project.path}</code></details></td>
-            <td>{progressCell(project.summary)}</td>
+            <td>{progressCell(project.summary, destination => enterProject(project.id, destination), accessible(project.id))}</td>
             <td>{project.pending === null ? <Unknown /> : project.pending}</td>
             <td>{riskCell(project)}</td>
             <td><div className="twb-inline-actions"><button aria-label={`进入项目：${project.name || project.id}`} disabled={!accessible(project.id)} onClick={() => enterProject(project.id)}>进入项目</button></div></td>
