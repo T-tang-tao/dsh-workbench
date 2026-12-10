@@ -2407,6 +2407,9 @@
 .sa-run-events { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--sa-line); }
 .sa-run-events summary { cursor: pointer; color: var(--sa-sub); font-size: 12px; }
 .sa-run-events .sa-events { margin-top: 10px; }
+.sa-project-event-filter, .sa-project-event-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.sa-project-event-filter select { max-width: 100%; }
+.sa-project-events .sa-events li { flex-wrap: wrap; overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .sa-run-center-overlay { padding: 8px; }
   .sa-run-center { width: 100%; min-height: calc(100vh - 16px); padding: 14px; border-radius: 12px; }
