@@ -31,6 +31,10 @@ export function Automation(props: ModuleProps) {
   const active = tab === 'business' ? 'scenario' : 'api'
   const partitions = [{ id: 'api', label: '接口测试' }, { id: 'scenario', label: '业务测试' }] as const
   const [editor, setEditor] = useState<Editor | undefined>(() => store.editorDraft<Editor | undefined>('automation-editor', undefined))
+  const [replacement, setReplacement] = useState<{ editor?: Editor }>()
+  const saving = useRef(false)
+  const keepDraft = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (replacement) keepDraft.current?.focus() }, [replacement])
   const [importing, setImporting] = useState(false)
   // 编号冲突要显示在编号输入框旁：只弹全局提示的话，用户不知道是哪个字段让保存没生效。
   const [idError, setIdError] = useState('')
@@ -49,7 +53,25 @@ export function Automation(props: ModuleProps) {
   // 编辑面板固定在资产卡上方：只在用户主动新建/编辑时滚进可见区，输入框的 onChange 仍走 edit，不会每次按键都跳。
   const [revealTick, setRevealTick] = useState(0)
   const edit = (next?: Editor) => { setIdError(''); setEditor(next); next ? store.saveEditorDraft('automation-editor', next) : store.clearEditorDraft('automation-editor') }
-  const open = (next: Editor) => { setRevealTick(value => value + 1); edit(next) }
+  const activateEditor = (next?: Editor) => {
+    setReplacement(undefined)
+    if (next) setRevealTick(value => value + 1)
+    edit(next)
+  }
+  const requestEditor = (next?: Editor) => {
+    if (saving.current || state.loading.includes('save-automation')) return
+    if (next?.existingId && next.kind === editor?.kind && next.existingId === editor?.existingId) {
+      setRevealTick(value => value + 1)
+      return
+    }
+    if (editor && !editorSaved) {
+      setReplacement({ editor: next })
+      setRevealTick(value => value + 1)
+    } else {
+      activateEditor(next)
+    }
+  }
+  const open = (next: Editor) => requestEditor(next)
   useEffect(() => {
     if (!revealTick) return
     const reduce = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -57,10 +79,11 @@ export function Automation(props: ModuleProps) {
   }, [revealTick])
   const rows = (tab === 'api' ? data?.apiCases || [] : data?.scenarios || []).filter(item => matchesQuery([item.caseId, item.title, item.module], filter.query) && (!filter.module || matchesModule(item.module, filter.module)) && (!filter.status || (filter.status === 'reviewed' ? item.reviewed : !item.reviewed)) && (!enabledFilter || (enabledFilter === 'enabled' ? item.enabled : !item.enabled)))
   const save = async () => {
-    if (!editor) return
+    if (!editor || replacement || saving.current) return
     // 编号冲突在写盘前拦下：静默覆盖已有接口定义比报错更糟（F611）。
     const conflict = apiIdConflict(data?.apis || [], editor)
     if (conflict) { setIdError(conflict); return }
+    saving.current = true
     try {
       const fields = editor.kind === 'api' ? ['requestSchemaJson', 'responseSchemaJson'] : editor.kind === 'api-case' ? ['inputJson', 'assertionsJson'] : ['variablesJson']
       for (const field of fields) JSON.parse((editor.asset as unknown as Record<string, string>)[field])
@@ -70,7 +93,9 @@ export function Automation(props: ModuleProps) {
       // store 的成功回执固定是「自动化用例已保存。」，接口定义与业务场景按资产类型覆写。
       if (editor.kind !== 'api-case') store.notify(editor.kind === 'api' ? '接口定义已保存。' : '业务场景已保存。')
       edit(undefined)
-    } catch (error) { store.fail(`JSON 配置无效：${error instanceof Error ? error.message : String(error)}`) }
+    } catch (error) { store.fail(`JSON 配置无效：${error instanceof Error ? error.message : String(error)}`) } finally {
+      saving.current = false
+    }
   }
   return <div className="twb-module">
     <div className="twb-module-tabs" role="tablist" aria-label="接口与业务测试分区">{partitions.map((partition, index) => <button id={`twb-automation-tab-${partition.id}`} key={partition.id} role="tab" tabIndex={active === partition.id ? 0 : -1} aria-selected={active === partition.id} aria-controls="twb-automation-content" onKeyDown={event => { const next = event.key === 'ArrowRight' ? (index + 1) % partitions.length : event.key === 'ArrowLeft' ? (index + partitions.length - 1) % partitions.length : event.key === 'Home' ? 0 : event.key === 'End' ? partitions.length - 1 : -1; if (next >= 0) { event.preventDefault(); store.setAutomationTab(partitions[next].id); document.getElementById(`twb-automation-tab-${partitions[next].id}`)?.focus() } }} onClick={() => store.setAutomationTab(partition.id)}>{partition.label}</button>)}</div>
@@ -80,11 +105,20 @@ export function Automation(props: ModuleProps) {
           <div className="twb-editor-heading"><strong>{editor.kind === 'api' ? '接口定义' : editor.kind === 'api-case' ? '单接口用例' : '业务场景编排'}</strong><code>{('caseId' in editor.asset ? editor.asset.caseId : editor.asset.id) || '新建资产'}</code></div>
           <div className="twb-inline-actions">
             <button disabled={!editorSaved} title={editorSaved ? undefined : '保存后可交给 Agent 评审。'} onClick={() => onAgent({ objective: `评审${editor.kind === 'api' ? '接口定义' : '自动化用例'} ${'caseId' in editor.asset ? editor.asset.caseId : editor.asset.id}`, caseIds: 'caseId' in editor.asset ? [editor.asset.caseId] : [], expected: ['先读取已保存的接口与用例，保留编号和需求关联', '检查请求、步骤、数据提取、断言和清理流程，提出具体修改', '完成用例更新后报告证据，正式测试由工程师手动启动'] })}><Bot size={14} />准备 Agent 评审</button>
-            <button className="twb-primary" disabled={state.loading.includes('save-automation')} onClick={() => { void save() }}><Save size={14} />保存</button>
-            <button title="关闭编辑" aria-label="关闭编辑" onClick={() => edit(undefined)}><X size={15} /></button>
+            <button className="twb-primary" disabled={!!replacement || state.loading.includes('save-automation')} onClick={() => { void save() }}><Save size={14} />保存</button>
+            <button title="关闭编辑" aria-label="关闭编辑" disabled={state.loading.includes('save-automation')} onClick={() => requestEditor()}><X size={15} /></button>
           </div>
         </div>
-        <AutomationEditor editor={editor} apis={data?.apis || []} onChange={edit} idError={idError} onClearIdError={() => setIdError('')} />
+        {replacement && <div className="twb-inline-actions twb-editor-discard" role="group" aria-label="未保存草稿">
+          <span role="status">当前资产有未保存的草稿。</span>
+          <button type="button" ref={keepDraft} onClick={() => setReplacement(undefined)}>保留草稿</button>
+          <button type="button" className="twb-danger" onClick={() => activateEditor(replacement.editor)}>
+            {replacement.editor ? '放弃并切换资产' : '放弃并关闭'}
+          </button>
+        </div>}
+        <fieldset className="twb-editor-fields" disabled={!!replacement || state.loading.includes('save-automation')}>
+          <AutomationEditor editor={editor} apis={data?.apis || []} onChange={edit} idError={idError} onClearIdError={() => setIdError('')} />
+        </fieldset>
       </section>}
       {tab === 'api' && <section className="twb-asset-section"><div className="twb-section-head"><div><h2>接口定义<Hint text="管理接口定义，供单接口用例与业务场景引用。" /></h2></div><div className="twb-inline-actions"><button onClick={() => { setImporting(!importing); store.clearOpenApiPreview() }}><FileUp size={14} />导入 OpenAPI</button><button onClick={() => open({ kind: 'api', asset: apiDefault() })}><Plus size={14} />新建接口</button></div></div>
         <div className="twb-asset-filters"><label className="twb-search"><Search size={15} /><input aria-label="搜索接口定义" value={apiQuery} placeholder="按名称、编号或路径搜索接口" onChange={event => setApiQuery(event.target.value)} /></label><select aria-label="按模块筛选接口定义" value={apiModule} onChange={event => setApiModule(event.target.value)}><option value="">全部模块</option>{distinct((data?.apis || []).map(api => api.module)).map(module => <option key={module} value={module}>{module}</option>)}</select></div>
