@@ -118,3 +118,47 @@ it.skipIf(!browser)('opens the approved prototype links inside its own preview d
     expect(JSON.parse(measured!)).toEqual({ localOnly: true, selected: true, shown: true })
   } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
 }, 25_000)
+
+it.skipIf(!browser)('shows the team flow automatically, switches enabled scenes and opens node details without saving', async () => {
+  const work = join(root, 'packages/dev-workbench')
+  const scratch = join(root, '..', 'tmp', 'scenario-packages-202', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'team-scene-flow-'))
+  const target = join(home, 'fixture.html')
+  const css = await readFile(join(work, 'src/client/styles.css'), 'utf8')
+  try {
+    const built = await build({
+      stdin: { loader: 'jsx', resolveDir: work, contents: [
+        "import React from 'react'; import {createRoot} from 'react-dom/client';",
+        "import {ProjectScenarioTeam} from './src/client/modules/agentCenter/ProjectScenarioTeam.tsx';",
+        "import {RuntimeOverviewCanvas} from './src/client/modules/agentCenter/RuntimeOverviewCanvas.tsx';",
+        "const config={workspaceRoot:'QA',projectId:'P',workspaceRevision:1,projectRevision:2,workspaceRequestedIds:null,projectRequestedIds:['requirements','ui-design'],effectiveRequestedIds:['requirements','ui-design'],enabled:['requirements','ui-design'],inherited:false,diagnostics:[],scenarioVersions:[]};",
+        "let reads=0,writes=0;",
+        "const api={getScenarioComposition:async()=>({ok:true,value:config}),saveScenarioComposition:async()=>{writes++}};",
+        "const service={team:async()=>({agents:[]}),catalog:async()=>[],previewComposition:async input=>{reads++;const id=input.scenarioEntry;return {config,kind:input.kind,primaryScenarioIds:[id],requiredScenarioIds:[id],diagnostics:[],resolution:'resolved',steps:[{stepId:id+'1',title:id+' step one',stage:'analysis',agentId:'agent-product',scenarioIds:[id]},{stepId:id+'2',title:id+' step two',stage:'plan',agentId:'agent-uiux',scenarioIds:[id],dependsOn:[id+'1']}]}}};",
+        "createRoot(document.querySelector('main')).render(<ProjectScenarioTeam api={api} service={service} workspaceRoot='QA' projectId='P' available embedded onRules={()=>{}}/>);",
+        "const project={id:'P',name:'QA 项目',projectRoot:'fixture'};const ticket={ticketId:'T',title:'待办的 QA 任务',status:'READY'};const task={ticket,flowLabel:'需求',nodes:[{nodeId:'n1',title:'分析阶段',kind:'stage',roleLabel:'产品',status:'READY'},{nodeId:'n2',title:'方案阶段',kind:'stage',roleLabel:'方案',status:'PENDING'}],edges:[{from:'n1',to:'n2',kind:'dispatch'}],nextAction:{label:'开始分析'},currentStageLabel:'分析'};const board={project,revision:1,updatedAt:'Q',tickets:[{ticket}]};",
+        "let boardReads=0;createRoot(document.querySelector('#run')).render(<RuntimeOverviewCanvas rows={[{project,board}]} stale={false} onTicket={()=>{}} onSession={()=>{}} loadBoard={async()=>{boardReads++;return {...board,tasks:[task]}}}/>);",
+        "const graph=()=>document.querySelector('[aria-label=\"Agent 团队画布\"]');const run=()=>document.querySelector('[aria-label=\"运行总览画布\"]');",
+        "const clickRun=s=>[...run().querySelectorAll('button')].find(b=>b.querySelector('strong').textContent===s).click();",
+        "const finishRuntime=(team)=>{const g=run(); const first=[...g.querySelectorAll('button strong')].map(n=>n.textContent);clickRun('QA 项目');setTimeout(()=>{clickRun('未启动');setTimeout(()=>{clickRun('待办的 QA 任务');setTimeout(()=>{clickRun('方案阶段');setTimeout(()=>{const result={first,edges:g.querySelectorAll('svg path').length,details:document.querySelector('[aria-label=\"所选运行详情\"] h3').textContent,boardReads,selectedVisible:(()=>{const n=g.querySelector('.is-selected').getBoundingClientRect(),p=g.getBoundingClientRect();return n.left>=p.left&&n.right<=p.right;})(),detailsBelow:document.querySelector('[aria-label=\"所选运行详情\"]').getBoundingClientRect().top>=g.getBoundingClientRect().bottom,animated:g.querySelectorAll('path.is-running').length};document.querySelector('#result').textContent=JSON.stringify({...team,runtime:result});},40)},60)},50)},80)};",
+        "const take=()=>{const g=graph();const n=[...g.querySelectorAll('button.twb-team-node')];return {inset:document.querySelector('.twb-team-scene-toolbar').getBoundingClientRect().left-document.querySelector('[aria-label=\"工作流程\"]').getBoundingClientRect().left,n:n.map(i=>i.querySelector('strong').textContent),leftToRight:n[1].getBoundingClientRect().left>n[0].getBoundingClientRect().right,edge:g.querySelectorAll('path.twb-team-edge').length,scroll:g.scrollWidth>g.clientWidth};};",
+        "const ready=()=>{if(!graph()){setTimeout(ready,30);return}const first=take();const s=document.querySelector('[aria-label=\"团队画布场景\"]');s.value='ui-design';s.dispatchEvent(new Event('change',{bubbles:true}));setTimeout(()=>{const second=take();graph().querySelectorAll('button.twb-team-node')[1].click();setTimeout(()=>{const details=document.querySelector('[aria-label=\"场景与步骤详情\"] h3').textContent;finishRuntime({first,second,details,reads,writes,options:[...s.options].map(o=>o.value),hasEditForm:!!document.querySelector('[aria-label=\"场景组合\"]')});},50)},70);};",
+        "setTimeout(ready,30);",
+      ].join('\n') },
+      platform: 'browser', bundle: true, format: 'iife', write: false,
+    })
+    await writeFile(target, '<!doctype html><meta charset="utf-8"><style>' + css + '</style><div style="width:460px" class="twb-viewport"><main class="twb"></main><div id="run" class="twb"></div></div><pre id="result"></pre><script>' + built.outputFiles[0].text + '</script>', 'utf8')
+    const { stdout } = await renderFile(browser!, ['--headless', '--disable-gpu', '--disable-background-networking', '--disable-extensions', '--virtual-time-budget=2500', '--user-data-dir=' + join(home, 'profile'), '--dump-dom', pathToFileURL(target).href],
+      { encoding: 'utf8', timeout: 20_000, maxBuffer: 4_000_000, windowsHide: true })
+    const measured = stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1]
+    expect(measured, 'Chromium should report the interactive flow result').toBeTruthy()
+    const result = JSON.parse(measured!)
+    expect(result).toMatchObject({
+      first: { inset: 15, n: ['requirements step one', 'requirements step two'], leftToRight: true, edge: 1, scroll: true },
+      second: { n: ['ui-design step one', 'ui-design step two'], leftToRight: true, edge: 1, scroll: true },
+      details: 'ui-design step two', reads: 2, writes: 0, options: ['requirements', 'ui-design'], hasEditForm: false,
+      runtime: { first: ['工作区','QA 项目'], edges: 5, details: '方案阶段', boardReads: 1, selectedVisible: true, detailsBelow: true, animated: 0 },
+    })
+  } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
+}, 25_000)

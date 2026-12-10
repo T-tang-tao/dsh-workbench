@@ -157,6 +157,16 @@ describe('test engineer module content', () => {
     expect(html).toContain('tabindex="-1"')
     expect(html).toContain('class="twb-object-list"')
   })
+  it('keeps queued execution separate from genuinely running tasks on the workspace overview', async () => {
+    const { store, props } = await fixture()
+    await store.loadCockpit()
+    const state = { ...store.getSnapshot(), tasks: [{ status: 'queued' }, { status: 'running' }] as NonNullable<ReturnType<typeof store.getSnapshot>['tasks']> }
+    const html = renderToStaticMarkup(React.createElement(ProjectOverview, { ...props, state }))
+    expect(html).toContain('另有 1 项排队或切换中')
+    expect(html).toContain('查看运行总览')
+    expect(html).not.toContain('Agent 任务运行中')
+  })
+
   it('renders the work home and keeps the project overview in its own domain', async () => {
     const { store } = await fixture()
     await store.loadCockpit()

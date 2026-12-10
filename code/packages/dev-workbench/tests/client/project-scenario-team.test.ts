@@ -30,11 +30,27 @@ describe('project scenario team preview', () => {
     expect(isCurrentScenarioPreview({ ...preview, config: undefined }, config)).toBe(false)
   })
 
+  it('does not connect adjacent cards when the current scenario has no dependency between them', () => {
+    const [first, next] = preview.steps!
+    const independent = { ...first, stepId: 'independent', title: '独立资料检查', dependsOn: [] }
+    const html = renderToStaticMarkup(React.createElement(ScenarioExpectedFlow, {
+      preview: { ...preview, steps: [first, independent, next] }, focused: 'scripts', onFocus: () => {},
+    }))
+    expect(html).toContain('独立资料检查')
+    expect(html.match(/<path class="twb-team-edge/g)).toHaveLength(1)
+    expect(html).toContain('前置 · 测试设计')
+    expect(html).not.toContain('前置 · 独立资料检查')
+  })
+
   it('renders Host dependencies and leaves a development stage in the testing scenario', () => {
     const html = renderToStaticMarkup(React.createElement(ScenarioExpectedFlow, {
       preview, focused: 'scripts', onFocus: () => {},
     }))
     expect(html).toContain('编写测试脚本')
+    expect(html).toContain('Agent 团队画布')
+    expect(html).toContain('twb-team-node')
+    expect(html).toContain('twb-team-edge')
+    expect(html).toContain('agent-test-developer')
     expect(html).toContain('前置 · 测试设计')
     expect(html).toContain('涉及场景 · 测试')
     expect(html).toContain('执行授权待核验')

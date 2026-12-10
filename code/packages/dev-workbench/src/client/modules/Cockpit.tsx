@@ -279,7 +279,8 @@ export function ProjectOverview({ store, state, navigate }: ModuleProps) {
   const projects = cockpit?.projects || []
   const loading = state.loading.includes('cockpit')
   const tasksLoading = state.loading.includes('tasks')
-  const running = state.tasks ? state.tasks.filter(task => ACTIVE.has(task.status)).length : null
+  const running = state.tasks ? state.tasks.filter(task => task.status === 'running').length : null
+  const transitioning = state.tasks?.filter(task => task.status !== 'running' && ACTIVE.has(task.status)).length ?? 0
   const accessible = (projectId: string): boolean => !!state.workspace?.projects.some(project => project.id === projectId)
   const filtered = useMemo(() => {
     const keyword = query.trim().toLowerCase()
@@ -306,12 +307,12 @@ export function ProjectOverview({ store, state, navigate }: ModuleProps) {
           <span className="twb-muted">数据更新 {formatTime(cockpit.generatedAt)}</span>
           <button disabled={loading} aria-busy={loading || undefined} onClick={reload}><RefreshCw size={14} className={loading ? 'twb-spin' : undefined} />{loading ? '正在汇总…' : '重新汇总'}</button>
         </div>
-        <button onClick={() => navigate('home')}>回工作入口</button>
+        <div className="twb-inline-actions"><button onClick={() => navigate('agent-center')}>查看运行总览</button><button onClick={() => navigate('home')}>回工作入口</button></div>
       </div>
       <section className="twb-overview" aria-label="全局指标">
         <Metric label="项目总数" value={summary?.projects ?? projects.length} note="当前可访问项目" tone="blue" />
         <Metric label="待处理事项" value={summary?.pending === null || summary?.pending === undefined ? <Unknown /> : summary.pending} note={summary?.pending === null || summary?.pending === undefined ? '未读取' : '全部项目合计'} tone={metricTone(summary?.pending, 'amber')} />
-        <Metric label="运行中任务" value={running === null ? (tasksLoading ? '读取中…' : <Unknown title="执行记录服务未返回任务数；可到「Agent 中心 · 执行记录」重试" />) : running} note={running === null ? (tasksLoading ? '正在读取任务' : '任务数暂不可用') : 'Agent 任务运行中'} tone={metricTone(running, 'blue')} />
+        <Metric label="运行中任务" value={running === null ? (tasksLoading ? '读取中…' : <Unknown title="执行记录暂未返回任务数。运行总览可查看 Agent 任务。" />) : running} note={running === null ? (tasksLoading ? '正在读取任务' : '任务数暂不可用') : transitioning ? '另有 ' + transitioning + ' 项排队或切换中' : '仅计正在执行的工作台任务'} tone={metricTone(running, 'blue')} />
       </section>
     </section>
 

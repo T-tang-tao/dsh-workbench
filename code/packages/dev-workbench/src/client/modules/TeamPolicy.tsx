@@ -179,14 +179,14 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
 
   const teamHeader = <div className="twb-team-toolbar">
     <div className="twb-team-heading">
-      <h2>{view === 'canvas' ? '团队画布' : '团队规则'}</h2>
+      <h2>{view === 'canvas' ? 'Agent 团队' : '团队规则'}</h2>
       <p>{view === 'canvas'
-        ? '工作区级 · 1 主控 + 5 交付链（含条件 UI/UX） + 2 独立审核 · 点击成员查看档案与扩展'
-        : '工作区级规则与项目级策略分开；保存仍走 human-only + revision CAS。'}</p>
+        ? '按项目和场景查看角色、步骤与交接。'
+        : '分别查看工作区规则和当前项目的策略。'}</p>
     </div>
     <div className="twb-team-toolbar-actions">
       <div className="twb-team-switch" role="group" aria-label="团队视图">
-        <button type="button" aria-pressed={view === 'canvas'} className={view === 'canvas' ? 'is-active' : undefined} onClick={() => setView('canvas')}>团队画布</button>
+        <button type="button" aria-pressed={view === 'canvas'} className={view === 'canvas' ? 'is-active' : undefined} onClick={() => setView('canvas')}>工作流程</button>
         <button type="button" aria-pressed={view === 'rules'} className={view === 'rules' ? 'is-active' : undefined} onClick={() => setView('rules')}>团队规则</button>
       </div>
       <button type="button" aria-label="重新读取团队" disabled={team.status === 'loading'} onClick={loadTeam}>
@@ -199,12 +199,16 @@ export function TeamPolicy({ store, state, navigate, services }: ModuleProps) {
     return <div className="twb-module twb-team-page">
       {teamHeader}
       {team.status === 'error' && team.value && <div className="twb-alert" role="alert"><AlertTriangle size={15} /><span>团队刷新失败：{team.error}；下面是上次成功读取的成员。</span><button type="button" onClick={loadTeam}>重试</button></div>}
+      {!!state.workspace?.projects.length && <label className="twb-team-project-picker"><span>项目</span> <select aria-label="团队当前项目" value={projectId || ''} disabled={state.loading.includes('project')} onChange={event => { if (event.target.value) void store.selectProject(event.target.value) }}>
+        {!projectId && <option value="" disabled>选择项目</option>}
+        {state.workspace.projects.map(item => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
+      </select></label>}
       <ProjectScenarioTeam key={JSON.stringify([state.workspace?.workspaceRoot, projectId])} api={store.api} service={service}
         workspaceRoot={state.workspace?.workspaceRoot ?? ''} projectId={projectId}
         available={!!state.workspace?.configured && (!state.runtime || state.runtime.state === 'ready')}
         embedded settingsRequested={settingsRequested} onSettingsHandled={() => setSettingsRequested(false)}
         onRules={() => setView('rules')} />
-      <details className="twb-asset-warnings"><summary>工作区成员目录</summary>
+      <details className="twb-asset-warnings"><summary>工作区成员资料（不随场景切换）</summary>
       <div className={`twb-team-layout${selected ? ' has-profile' : ''}`}>
         <TeamCanvas view={canvas} selectedId={selectedId} loading={team.status === 'loading'} error={team.status === 'error' ? team.error : undefined} onSelect={id => setSelectedId(current => current === id ? undefined : id)} onRuntime={() => navigate('agent-center')} onRetry={loadTeam} />
         {selected && <AgentProfile key={selected.agentId} member={selected} onClose={() => setSelectedId(undefined)} onRuntime={() => navigate('agent-center')} onOpenExtensions={() => navigate('capabilities')} />}

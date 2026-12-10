@@ -74,10 +74,15 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
 
   const view = resource.view
   const scene = scenarioRegistry.get(sceneId)
+  const firstEnabled = scenarios.find(item => view?.enabled.includes(item.id))?.id
   const roleScenes = scene ? [scene] : scenarios.filter(item => view?.enabled.includes(item.id))
   const roleIds = [...new Set(roleScenes.flatMap(item => item.agents ?? []))]
   const result = preview && view && !resource.error && resource.phase === 'idle' && isCurrentScenarioPreview(preview, view) ? preview : undefined
   const focused = result?.steps?.find(step => step.stepId === focus)
+  const eligibleKinds = scene?.capabilities?.workflowKinds ?? []
+  const kindSelect = eligibleKinds.length > 1 && <label>任务类型 <select value={kind} onChange={event => { dirty(); setKind(event.target.value) }}>
+    {eligibleKinds.map(id => <option key={id} value={id}>{kinds[id] ?? id}</option>)}
+  </select></label>
   const dirty = () => {
     request.current += 1
     setBusy(false)
@@ -117,11 +122,16 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
   }
 
   useEffect(() => {
+    if (!embedded || !view || resource.phase !== 'idle') return
+    if ((!sceneId || !view.enabled.includes(sceneId)) && sceneId !== (firstEnabled ?? '')) openScene(firstEnabled ?? '')
+  }, [embedded, firstEnabled, sceneId, view, resource.phase])
+
+  useEffect(() => {
     if (embedded && view && !resource.error && resource.phase === 'idle' && sceneId && kind) void requestPreview()
   }, [embedded, sceneId, kind, projectId, service, view?.workspaceRevision, view?.projectRevision, resource.phase, resource.error])
 
-  return <section className="twb-card" aria-label="项目场景与团队">
-    <div className="twb-section-head"><div><h2>场景与团队</h2></div><div className="twb-inline-actions">
+  return <section className={embedded ? 'twb-card twb-team-workflow-panel' : 'twb-card'} aria-label={embedded ? '工作流程' : '项目场景与团队'}>
+    <div className="twb-section-head"><div><h2>{embedded ? '工作流程' : '场景与团队'}</h2></div><div className="twb-inline-actions">
       {embedded ? <button type="button" onClick={() => setEditing(true)} aria-expanded={editing}>配置场景组合</button> : <button type="button" onClick={onRules}>前往团队画布配置</button>}
       <button type="button" onClick={onRules}>项目策略</button>
     </div></div>
@@ -130,14 +140,17 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
       : !view ? <p role="status">{available ? '正在读取项目组合…' : '工作区就绪后可读取项目组合。'}</p>
         : <p className="twb-muted">{view.inherited ? '继承工作区默认' : '项目独立组合'} · 工作区版本 {view.workspaceRevision} · 项目版本 {view.projectRevision} · {view.enabled.length} 个已启用场景</p>}
     {!editing && view?.diagnostics.map(message => <p key={message} className="twb-muted">{message}</p>)}
-    <div className="twb-home-intent-grid" role="group" aria-label="场景筛选">
+    {embedded ? <div className="twb-team-scene-toolbar"><label><span>研发场景</span> <select disabled={!projectId || !view || !!resource.error} aria-label="团队画布场景" value={view?.enabled.includes(sceneId) ? sceneId : ''} onChange={event => openScene(event.target.value)}>
+      {!view?.enabled.includes(sceneId) && <option value="" disabled>{firstEnabled ? '选择场景' : '暂无启用场景'}</option>}
+      {scenarios.filter(item => view?.enabled.includes(item.id)).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+    </select></label>{kindSelect}<span className="twb-muted">只查看流程，不改配置、不派发任务</span></div> : <div className="twb-home-intent-grid" role="group" aria-label="场景筛选">
       <button className="twb-home-intent" type="button" aria-pressed={!sceneId} onClick={() => openScene('')}><strong>整体组合</strong></button>
       {scenarios.map(item => <button className="twb-home-intent" key={item.id} type="button" aria-pressed={item.id === sceneId} onClick={() => openScene(item.id)}>
         <strong>{item.label}</strong><span>{item.description}</span>
         <span>{view ? (view.enabled.includes(item.id) ? '已启用' : '未启用') : '启用状态未知'}</span>
       </button>)}
-    </div>
-    {!!roleIds.length && <details>
+    </div>}
+    {!!roleIds.length && !embedded && <details>
       <summary>{scene ? '场景声明角色' : '已启用场景的声明角色'}</summary>
       {teamError && <p role="status">工作区团队读取失败 · {teamError}</p>}
       <ul className="twb-plain-list">{roleIds.map(id => {
@@ -147,8 +160,11 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
         return <li key={id}><strong>{agent?.name ?? id}</strong><span>{status}</span></li>
       })}</ul>
     </details>}
-    {scene && <div className="twb-ac-scenario-layout">
+    {embedded && !projectId && <p className="twb-team-canvas" role="status">先选择项目，再查看该项目的场景工作流程。</p>}
+    {embedded && !!projectId && !scene && !resource.error && view && !firstEnabled && <p className="twb-team-canvas" role="status">当前组合未启用场景。启用并保存后，流程会显示在这里。</p>}
+    {scene && <div className={'twb-ac-scenario-layout' + (embedded ? ' twb-ac-scenario-layout-embedded' : '')}>
       <div>
+        {!embedded && <>
         <h3>{scene.label}</h3>
         <p className="twb-muted">{scene.launch?.boundary}</p>
         <p>来源资产 · {scene.sourceAssets?.join('、') || '按工作目标确认'}</p>
@@ -166,10 +182,13 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
             </button>
             {!service.previewComposition && <span className="twb-muted">当前 Host 未提供流程预览。</span>}
           </div>
-        </form>
+        </form></>}
+        {embedded && teamError && <p className="twb-muted">成员名称暂未读取，按 Host 角色编号显示。</p>}
+        {embedded && !service.previewComposition && <p role="status">当前 Host 未提供流程预览。</p>}
         {error && <p role="alert">{error} <button type="button" onClick={() => { dirty(); void resource.reload() }}>重新读取组合</button></p>}
         {preview && !result && <p role="status">配置已变化，请重新预览。</p>}
-        {result && <ScenarioExpectedFlow preview={result} focused={focus} onFocus={setFocus} />}
+        {result ? <ScenarioExpectedFlow preview={result} focused={focus} onFocus={setFocus} agents={agents} />
+          : embedded ? <div className="twb-team-canvas" role="status">{busy ? '正在读取场景流程…' : error ? '流程暂不可用' : '等待当前场景流程'}</div> : null}
       </div>
       <aside aria-label="场景与步骤详情">
         {focused ? <>
@@ -206,19 +225,21 @@ function previewStageLabel(kind: string | undefined, stage: keyof typeof STAGE_L
   return kind === 'test-design' && stage === 'testing' ? '测试设计' : STAGE_LABEL[stage]
 }
 
-export function ScenarioExpectedFlow({ preview, focused, onFocus }: {
+export function ScenarioExpectedFlow({ preview, focused, onFocus, agents }: {
   preview: ScenarioTicketPreview
   focused: string
   onFocus: (id: string) => void
+  agents?: readonly AgentView[]
 }) {
   const steps = preview.steps ?? []
-  return <section aria-label="Host 预期流程">
-    <h3>预期流程</h3>
+  return <section aria-label="当前场景工作流程">
     <p>{preview.resolution === 'blocked' ? '存在阻塞' : preview.resolution === 'needs-confirmation' ? '需要人工确认' : '已解析'} · 执行授权待核验</p>
     <p>涉及场景 · {preview.requiredScenarioIds.map(label).join('、')}</p>
     {preview.diagnostics.filter(item => !item.stepId).map((item, index) => <p key={index}>{item.message}</p>)}
-    {steps.length ? <SceneFlowGraph focused={focused} onFocus={onFocus}
-      nodes={steps.map(step => ({ id: step.stepId, title: step.title, detail: previewStageLabel(preview.kind, step.stage), tone: 'reference' }))}
+    {steps.length ? <SceneFlowGraph team focused={focused} onFocus={onFocus}
+      nodes={steps.map(step => ({ id: step.stepId, title: step.title, status: previewStageLabel(preview.kind, step.stage),
+        detail: step.reason ? reasons[step.reason] : undefined, agent: agents?.find(agent => agent.agentId === step.agentId)?.name || step.agentId,
+        role: step.reason === 'mandatory-review' ? 'review' : step.reason === 'conditional-ui' ? 'conditional' : 'delivery', tone: 'reference' }))}
       edges={steps.flatMap(step => (step.dependsOn ?? []).map(from => ({ from, to: step.stepId })))} />
       : <p className="twb-muted">Host 未返回步骤。</p>}
   </section>

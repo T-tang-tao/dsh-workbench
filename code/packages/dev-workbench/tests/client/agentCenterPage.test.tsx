@@ -105,6 +105,9 @@ describe('Agent Center page fallback', () => {
     expect(html).toContain('QA visual regression')
     expect(html).toContain('Verifier')
     expect(html).toContain('1 项正在运行')
+    expect(html).toContain('twb-scene-flow-scroll')
+    expect(html).toContain('<path')
+    expect(html).not.toContain('twb-runtime-projects')
     expect(html).not.toContain('当前版本未返回项目的流程节点')
   })
 
