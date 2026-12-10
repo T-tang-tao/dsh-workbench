@@ -308,6 +308,16 @@ describe('worker pilot uses the shipped pack', () => {
       .toEqual(['task.reviewer.dispatch'])
   })
 
+  it('tells the independent reviewer exactly which version bindings are required', () => {
+    const onlyTests = composeReviewerDispatch('code', 'SA-1', '审核测试资产', { requiresCommit: false }).text
+    const mixed = composeReviewerDispatch('code', 'SA-1', '审核代码与测试资产', { requiresCommit: true }).text
+    expect(onlyTests).toContain('dsh_superagent_test_asset action="review"')
+    expect(onlyTests).toContain('artifactRevision="')
+    expect(onlyTests).not.toContain('commit="')
+    expect(mixed).toContain('artifactRevision="')
+    expect(mixed).toContain('commit="')
+  })
+
   it('loads all eight Cordis personas from versioned assets with byte-equivalent text', () => {
     const packageUrl = new URL('../../package.json', import.meta.url)
     const patch = readFileSync(new URL('../../cordis.patch.yml', import.meta.url), 'utf8')
@@ -318,7 +328,7 @@ describe('worker pilot uses the shipped pack', () => {
       'dev-workbench': '04127ad4c32aa6d77b2118e0304317fa04d4ac9328d6b164b5cfff37c83d5b13',
       'workbench-orchestrator': '09f889fbd6d1e336fbcd00a33cc7c987704ae736fe3f71854e976495e03cf995',
       'requirement-reviewer': '2bce1b70d5ffd7c06eb002d1b0600fa6dd8c3992acb9d10b1c5d60266a1e3a8e',
-      'code-reviewer': '4efc78b1cb89c5c9e9c24c45ac41d2173a6bbd14e59b97949a05ede3f643b49c',
+      'code-reviewer': '6bc2c8062aa5c4d0d7a01f7e7db21e485548c83552981a6c97d3042a27659254',
       'uiux-design-engineer': '4eb70987dfe9002b5b2e64831b70d9ea4ced5044f6ec5d64a7763169cde69268',
     }
     const presets = [...patch.matchAll(/^    - id: preset-([a-z0-9-]+)\r?\n([\s\S]*?)(?=^    - id: |$(?![\s\S]))/gm)]
@@ -331,7 +341,7 @@ describe('worker pilot uses the shipped pack', () => {
       const fragment = composePrompt({ ids: [`agent.preset.${id}`] })
       expect(fragment.text).toBe(raw.trimEnd())
       expect(fragment.text).toContain('{{model}}')
-      expect(fragment.trace.fragments[0]).toMatchObject({ id: `agent.preset.${id}`, version: 1 })
+      expect(fragment.trace.fragments[0]).toMatchObject({ id: `agent.preset.${id}`, version: id === 'code-reviewer' ? 2 : 1 })
     }
   })
 

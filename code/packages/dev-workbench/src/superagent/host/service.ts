@@ -39,14 +39,14 @@ import { isDeepDevelopmentStep, isDeepEngineeringDispatch } from './engineering-
 import { resolveEngineeringFiles } from './engineering-evidence.ts'
 import { deepEngineeringReportSchema } from './schema.ts'
 import { normalizeAuditScope, readAuditSource, TECHNICAL_AUDIT } from './technical-audit.ts'
-import { isTestDevelopmentStep, TEST_ASSET_TOOL } from './test-development.ts'
+import { isTestDevelopmentStep, testAssetReviewFiles, testAssetReviewManifest, testAssetReviewScope, TEST_ASSET_TOOL, type TestAssetToolRequest } from './test-development.ts'
 import { Dispatcher } from './dispatch.ts'
 import { SessionMonitor } from './monitor.ts'
 import { PolicyEngine, type SessionIdentity } from './policy.ts'
 import { Runtime } from './runtime.ts'
 import { StopCoordinator } from './stop.ts'
 import { callerSessionId } from './call-session.ts'
-import type { TestAssetRequest, WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
+import type { WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
 import { buildRunCenter } from './run-center.ts'
 import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProject } from './migration.ts'
 import { ExecutionIsolationManager, findProjectWriteLease } from './isolation.ts'
@@ -2058,7 +2058,9 @@ export class SuperagentService {
         return
       }
     }
-    const head = await headCommit(ticket.projectRoot)
+    const reviewStep = step?.role === 'review' ? step : stageSteps(ticket).find(item => item.role === 'review')
+    const testAssetReview = await this.resolveTestAssetReview(ticket, reviewStep)
+    const head = testAssetReview?.requiresCommit === false ? undefined : await headCommit(ticket.projectRoot)
     const decision = decideNext({
       autonomy: ticket.autonomy,
       status: ticket.status,
@@ -2069,7 +2071,7 @@ export class SuperagentService {
       blockedReason: ticket.blockedReason,
       nextStep: nextStep ? { id: nextStep.id, role: nextStep.role ?? 'execute' } : undefined,
       lastRole: step?.role,
-      reviewOutcome: this.reviewOutcome(ticket, head),
+      reviewOutcome: reviewOutcome(this.store.reviews(ticket.ticketId), ticket, head, testAssetReview),
       reviewRetries: this.reviewRetries(ticket, target),
       repeatFindings: this.repeatedFindings(ticket, target),
       maxReviewRetries: policy.maxReviewRetries,
@@ -2241,24 +2243,64 @@ export class SuperagentService {
     }
   }
 
-  async scopedTestAsset(request: TestAssetRequest, sessionId: string) {
+  async scopedTestAsset(request: TestAssetToolRequest, sessionId: string) {
     const identity = this.assertLiveAuthority(sessionId)
     const ticket = this.mustTicket(identity.ticketId)
     const assignment = this.store.assignment(identity.assignmentId)
     const step = assignment?.stepId ? ticket.plan.find(item => item.id === assignment.stepId) : undefined
-    if (identity.role !== 'worker' || identity.agentId !== TEST_DEVELOPMENT_AGENT.agentId
-      || !isTestDevelopmentStep(ticket, step) || assignment?.agentId !== identity.agentId
+    if (identity.role !== 'worker' || !assignment || assignment.agentId !== identity.agentId
       || ticket.activeAssignmentId !== assignment.assignmentId || assignment.currentSessionId !== sessionId) {
-      throw new Error('仅当前测试开发步骤可访问测试资产写入工具')
+      throw new Error('测试资产操作必须来自当前活动分派')
     }
     const denied = this.policy.check(sessionId, TEST_ASSET_TOOL, request)
     if (denied) throw new Error(denied.reason)
     const port = this.deps.workControl
     if (!port?.testAsset) throw new Error('测试资产服务未加载')
-    const result = await port.testAsset(ticket.projectId, ticket.scenarioComposition!.workspaceIdentity, request)
-    if (request.action === 'write') {
-      await this.store.appendEvent(ticket.ticketId, 'test-asset.saved', `测试资产 ${request.kind}/${request.path} · ${result.revision}`)
+    const scope = testAssetReviewScope(ticket, step)
+    if (scope && step && identity.agentId === REVIEWER_AGENT.code && identity.preset === REVIEWER_PRESET.code) {
+      if (request.action === 'review') {
+        const manifest = await testAssetReviewManifest(this.store, ticket, step.id, scope, port)
+        this.assertLiveAuthority(sessionId, ticket.ticketId)
+        return manifest
+      }
+      if (request.action !== 'read') throw new Error('独立审核只能读取测试资产')
+      const file = testAssetReviewFiles(this.store, ticket, scope).find(asset => asset.kind === request.kind && asset.path === request.path)
+      if (!file) throw new Error('文件不属于当前审核范围')
+      const result = await port.testAsset(ticket.projectId, ticket.scenarioComposition!.workspaceIdentity, request)
+      this.assertLiveAuthority(sessionId, ticket.ticketId)
+      if (result.revision !== file.revision) throw new Error('测试资产修订已经变化，请重新读取审核范围')
+      return result
     }
+    if (identity.agentId !== TEST_DEVELOPMENT_AGENT.agentId || !isTestDevelopmentStep(ticket, step)
+      || (request.action !== 'read' && request.action !== 'write')
+      || !['script', 'data'].includes(request.kind) || typeof request.path !== 'string') {
+      throw new Error('仅当前测试开发步骤可读写有效测试资产')
+    }
+    const path = request.path.replaceAll('\\', '/')
+    const workspace = ticket.scenarioComposition!.workspaceIdentity
+    if (request.action === 'read') return port.testAsset(ticket.projectId, workspace, { ...request, path })
+
+    if (typeof request.text !== 'string') throw new Error('测试资产写入需要文本内容')
+    const prior = await port.testAsset(ticket.projectId, workspace, { action: 'read', kind: request.kind, path })
+    if (prior.revision !== request.expectedRevision) throw new Error('测试资产修订已经变化，请重新读取后保存')
+    this.assertLiveAuthority(sessionId, ticket.ticketId)
+    const writeId = randomUUID()
+    // Reserve the input before filesystem mutation. Review fails closed if the Host stops before recording the resulting revision.
+    await this.store.updateSession(sessionId, session => ({
+      ...session,
+      testAssetReviewFiles: [
+        ...(session.testAssetReviewFiles ?? []).filter(item => item.kind !== request.kind || item.path !== path),
+        { kind: request.kind, path, writeId },
+      ],
+    }))
+    const result = await port.testAsset(ticket.projectId, workspace, { ...request, path })
+    if (!/^[a-f0-9]{64}$/.test(result.revision)) throw new Error('测试资产服务返回了无效的写入修订')
+    await this.store.updateSession(sessionId, session => ({
+      ...session,
+      testAssetReviewFiles: session.testAssetReviewFiles?.map(item =>
+        item.writeId === writeId ? { kind: item.kind, path: item.path, revision: result.revision } : item),
+    }))
+    await this.store.appendEvent(ticket.ticketId, 'test-asset.saved', `测试资产 ${request.kind} · ${result.revision}`)
     return result
   }
 
@@ -2404,8 +2446,9 @@ export class SuperagentService {
     })
 
     const ticketBefore = this.mustTicket(input.ticketId)
-    const head = await headCommit(ticketBefore.projectRoot)
     const step = currentStep(ticketBefore)
+    const testAssetReview = await this.resolveTestAssetReview(ticketBefore, step)
+    const head = testAssetReview?.requiresCommit === false ? undefined : await headCommit(ticketBefore.projectRoot)
     const reviews = this.store.reviews(input.ticketId)
     const requiredReviews: ReviewTarget[] = step?.role === 'review' ? [activeReviewTarget(ticketBefore)] : []
     const candidates = report.evidence.some(item => item.locator.startsWith('run:'))
@@ -2432,6 +2475,7 @@ export class SuperagentService {
       reviews,
       requiredReviews,
       headCommit: head,
+      testAssetReview,
       deliverableAssets: reportDeliverables.map(item => ({ assetKind: item.assetKind, assetId: item.assetId })),
       ...(devTestEvidence ? { devTestEvidence } : {}),
       ...(engineeringEvidence ? { engineeringEvidence } : {}),
@@ -2533,8 +2577,15 @@ export class SuperagentService {
     }))
     const blocking = findings.filter(item => ['BLOCKER', 'CRITICAL', 'MAJOR'].includes(item.severity))
     if (input.result === 'PASS' && blocking.length > 0) throw new Error('存在阻断级问题，不能给出 PASS 结论')
-    const head = await headCommit(ticket.projectRoot)
-    if (target === 'code') {
+    const assetScope = target === 'code' ? testAssetReviewScope(ticket, step) : undefined
+    const assetReview = assetScope
+      ? await testAssetReviewManifest(this.store, ticket, step.id, assetScope, this.deps.workControl)
+      : undefined
+    if (assetReview && input.artifactRevision !== assetReview.artifactRevision) {
+      throw new Error('审核必须绑定当前测试资产修订，请重新读取审核范围')
+    }
+    const head = assetScope?.requiresCommit === false ? undefined : await headCommit(ticket.projectRoot)
+    if (target === 'code' && assetScope?.requiresCommit !== false) {
       if (!input.commit) throw new Error('代码审核必须绑定被审 Commit')
       if (!head) throw new Error('无法读取仓库当前 Commit')
       if (input.commit !== head) throw new Error(`审核 Commit ${input.commit.slice(0, 8)} 不是当前 HEAD ${head.slice(0, 8)}，请审核最新提交`)
@@ -2563,6 +2614,7 @@ export class SuperagentService {
       }
       coverage = items
     }
+    this.assertLiveAuthority(sessionId, ticket.ticketId)
     const round = this.store.reviews(ticket.ticketId).filter(item => item.targetKind === target).length + 1
     const review: ReviewRecord = {
       reviewId: `review-${ticket.ticketId}-${target}-${Date.now().toString(36)}`,
@@ -2577,11 +2629,11 @@ export class SuperagentService {
       findings: findings.map((item, index) => ({ ...item, id: item.id || `R${round}-${index + 1}` })),
       checks: input.checks,
       coverage,
-      commit: target === 'code' || target === 'integration' ? input.commit : undefined,
+      commit: (target === 'code' && assetScope?.requiresCommit !== false) || target === 'integration' ? input.commit : undefined,
       base: input.base,
       artifactKind: input.artifactKind,
       artifactId: input.artifactId,
-      artifactRevision: input.artifactRevision,
+      artifactRevision: assetReview?.artifactRevision ?? input.artifactRevision,
       round,
       createdAt: new Date().toISOString(),
     }
@@ -3299,8 +3351,11 @@ export class SuperagentService {
     return repeatedFindings(this.store.reviews(ticket.ticketId), ticket, target)
   }
 
-  private reviewOutcome(ticket: TicketRecord, head?: string): 'PASS' | 'NEEDS_FIX' | 'BLOCKED' | 'STALE' | 'MISSING' | undefined {
-    return reviewOutcome(this.store.reviews(ticket.ticketId), ticket, head)
+  private async resolveTestAssetReview(ticket: TicketRecord, step?: PlanStep) {
+    const scope = testAssetReviewScope(ticket, step)
+    if (!scope || !step) return undefined
+    const manifest = await testAssetReviewManifest(this.store, ticket, step.id, scope, this.deps.workControl).catch(() => undefined)
+    return { requiresCommit: scope.requiresCommit, revision: manifest?.artifactRevision }
   }
 
   private reviewFindingsBrief(ticket: TicketRecord): string {
@@ -3318,9 +3373,14 @@ export class SuperagentService {
       .join('\n') || '- 无'
     const reviewBrief = this.reviewFindingsBrief(ticket)
     const target = activeReviewTarget(ticket)
-    const instruction = this.instruction(ticket)
-    const review = currentStep(ticket)?.role === 'review'
-      ? composeReviewerDispatch(target, ticket.ticketId, instruction)
+    const step = currentStep(ticket)
+    const testAssets = testAssetReviewScope(ticket, step)
+    const originalInstruction = this.instruction(ticket)
+    const instruction = testAssets?.requiresCommit === false && originalInstruction === REVIEW_INSTRUCTION.code
+      ? '独立审核本阶段已保存的测试脚本和数据，按测试资产修订提交审核。'
+      : originalInstruction
+    const review = step?.role === 'review'
+      ? composeReviewerDispatch(target, ticket.ticketId, instruction, testAssets)
       : undefined
     const repairBlock = reviewBrief
       ? ['', '【上一轮审核未通过，必须修复】', reviewBrief, '修复后重新提交证据；如果本阶段还有审核步骤，会由审核 Agent 复审。'].join('\n')
@@ -3343,6 +3403,7 @@ export class SuperagentService {
       imported,
       prior,
       reviewBlock: review?.text ?? '',
+      testAssetReview: testAssets,
       reviewFragments: review?.fragments,
       deepEngineeringReview: isDeepEngineeringDispatch(ticket, currentStep(ticket)),
       repairBlock,

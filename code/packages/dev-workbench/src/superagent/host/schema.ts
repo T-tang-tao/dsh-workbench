@@ -226,6 +226,13 @@ export const promptTraceSchema = z.object({
 })
 
 export const sessionSchema = z.object({
+  // Relative file identities are private Host review inputs.
+  testAssetReviewFiles: z.array(z.object({
+    kind: z.enum(['script', 'data']),
+    path: z.string(),
+    revision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    writeId: z.string().optional(),
+  })).optional(),
   scenarioExecution: scenarioExecutionSchema.optional(),
   sessionId: z.string(),
   assignmentId: z.string(),

@@ -33,6 +33,7 @@ export interface EvalInput {
   requiredReviews?: ReviewTarget[]
   /** 当前仓库 HEAD，用于校验代码审核是否绑定最新提交。 */
   headCommit?: string
+  testAssetReview?: { revision?: string; requiresCommit: boolean }
   /** 开发侧等效测试证据（从 workspace/ 内 pytest/junit 产物解析，见 devEvidence.ts）。 */
   devTestEvidence?: DevSideTestEvidence
   /** Host-resolved file locators and HEAD from the assigned workspace. */
@@ -91,6 +92,7 @@ export const CHECK_NAMES = {
   requirementReview: 'requirement-review',
   codeReview: 'code-review',
   codeReviewCommit: 'code-review-commit',
+  testAssetReviewRevision: 'test-asset-review-revision',
   integrationReview: 'integration-review',
   integrationCoverage: 'integration-coverage',
   integrationCommit: 'integration-commit',
@@ -112,7 +114,8 @@ export const CHECK_CONTRACTS: readonly CheckContract[] = [
   { name: CHECK_NAMES.deepEngineeringEvidence, rule: '仅显式 deep 开发执行步骤：结构化 engineeringReport 的引用须匹配本次 evidence 和实际文件、工作树提交或通过的正式运行。性能实测须引用两条不同的归档运行；未测只能说明原因。' },
   { name: CHECK_NAMES.requirementReview, rule: '仅当策略要求需求审核（requiredReviews 含 requirement）时判定：最近一次 requirement 审核的 result 必须是 PASS，且 artifactId 等于本次交付的需求资产 ID。' },
   { name: CHECK_NAMES.codeReview, rule: '仅当策略要求代码审核（requiredReviews 含 code）时判定：最近一次 code 审核的 result 必须是 PASS，且 findings 里没有 BLOCKER/CRITICAL/MAJOR。' },
-  { name: CHECK_NAMES.codeReviewCommit, rule: '仅当策略要求代码审核时判定：代码审核的 commit 必须等于当前仓库 HEAD。' },
+  { name: CHECK_NAMES.codeReviewCommit, rule: '仅当策略要求代码审核且范围包含产品代码时判定：审核的 commit 必须等于当前仓库 HEAD。' },
+  { name: CHECK_NAMES.testAssetReviewRevision, rule: '审核涵盖测试资产时，审核的 artifactRevision 必须等于 Host 重新核验的测试资产修订摘要。' },
   { name: CHECK_NAMES.integrationReview, rule: '仅当策略要求交付汇总审核（requiredReviews 含 integration）时判定：最近一次 integration 审核的 result 必须是 PASS，且 findings 里没有 BLOCKER/CRITICAL/MAJOR。' },
   { name: CHECK_NAMES.integrationCoverage, rule: '仅当策略要求交付汇总审核时判定：汇总审核 coverage 里每条验收标准的 status 必须是 covered。' },
   { name: CHECK_NAMES.integrationCommit, rule: '仅当策略要求交付汇总审核时判定：汇总审核的 commit 必须等于当前仓库 HEAD。' },
@@ -267,14 +270,23 @@ export function evaluate(input: EvalInput): EvalResult {
         : review.result !== 'PASS'
           ? `代码审核结论 ${review.result}`
           : `代码审核存在 ${blocking.length} 个阻断问题：${blocking.map(item => item.id).join(', ')}`)
-    const commitOk = Boolean(review?.commit && input.headCommit) && review?.commit === input.headCommit
-    add('code-review-commit', commitOk, commitOk
-      ? `审核绑定提交 ${input.headCommit}`
-      : !review?.commit
-        ? '代码审核没有绑定 Commit'
-        : !input.headCommit
-          ? '无法读取当前仓库 HEAD，不能确认审核对应最新提交'
-          : `审核提交 ${review.commit} 与当前 HEAD ${input.headCommit} 不一致，需要重新审核`)
+    if (input.testAssetReview?.requiresCommit !== false) {
+      const commitOk = Boolean(review?.commit && input.headCommit) && review?.commit === input.headCommit
+      add('code-review-commit', commitOk, commitOk
+        ? `审核绑定提交 ${input.headCommit}`
+        : !review?.commit
+          ? '代码审核没有绑定 Commit'
+          : !input.headCommit
+            ? '无法读取当前仓库 HEAD，不能确认审核对应最新提交'
+            : `审核提交 ${review.commit} 与当前 HEAD ${input.headCommit} 不一致，需要重新审核`)
+    }
+    if (input.testAssetReview) {
+      const revision = input.testAssetReview.revision
+      const bound = Boolean(revision) && review?.artifactRevision === revision
+      add('test-asset-review-revision', bound, bound
+        ? `审核绑定测试资产修订 ${revision}`
+        : '缺少有效的测试资产修订审核，或资产已变化，需要重新审核')
+    }
   }
 
   if (requiredReviews.includes('integration')) {

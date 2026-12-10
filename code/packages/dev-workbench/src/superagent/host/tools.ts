@@ -5,8 +5,7 @@ import type { CreateTicketInput, ReportInput, ReviewInput } from '../shared/api.
 import { callerSessionId, withCallerSession } from './call-session.ts'
 import type { SuperagentService, TicketControlOp } from './service.ts'
 import { resolveWorkflowRoute } from './workflow-route.ts'
-import type { TestAssetRequest } from '../../shared/ports.ts'
-import { TEST_ASSET_TOOL } from './test-development.ts'
+import { TEST_ASSET_TOOL, type TestAssetToolRequest } from './test-development.ts'
 
 const safe = <T>(value: T): unknown => JSON.parse(JSON.stringify(value ?? null))
 
@@ -20,13 +19,13 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
 
   disposers.push(ctx.tools.register({
     name: TEST_ASSET_TOOL,
-    description: '测试开发专用：读取或保存当前项目声明目录里的 pytest 脚本和测试数据。路径相对指定类型的目录；保存必须携带上次读取的 revision（新文件为 missing）。不会运行测试。',
+    description: '测试开发可读取或保存本项目声明目录里的 pytest 脚本和数据。读写需指定 kind 和相对 path；保存需上次读取的 revision（新文件为 missing）。独立审核可用 review 查看本步骤待审资产及 artifactRevision，或用 read 读取所列文件。不会运行测试。',
     parameters: {
       type: 'object',
       additionalProperties: false,
-      required: ['action', 'kind', 'path'],
+      required: ['action'],
       properties: {
-        action: { type: 'string', enum: ['read', 'write'] },
+        action: { type: 'string', enum: ['read', 'write', 'review'] },
         kind: { type: 'string', enum: ['script', 'data'] },
         path: { type: 'string' },
         text: { type: 'string' },
@@ -36,8 +35,8 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
     output: textOutput,
     async execute(args, exec) {
       const sessionId = exec.agent?.id
-      if (!sessionId) throw new Error('测试资产工具必须来自已授权的测试开发会话')
-      return safe(await service.scopedTestAsset(args as unknown as TestAssetRequest, sessionId))
+      if (!sessionId) throw new Error('测试资产工具必须来自已授权的执行会话')
+      return safe(await service.scopedTestAsset(args as unknown as TestAssetToolRequest, sessionId))
     },
   }))
 
