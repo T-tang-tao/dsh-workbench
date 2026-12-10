@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import type { RunCenterRunView, RunCenterWorkflowKind, WorkflowDurationSample } from '../shared/api.ts'
+import type { EventView, RunCenterRunView, RunCenterWorkflowKind, WorkflowDurationSample } from '../shared/api.ts'
 import type { SuperagentStore } from './store.ts'
 import { duration, STAGE_LABEL, statusClass, STATUS_LABEL, time } from './labels.ts'
 
@@ -122,8 +122,52 @@ export function RunCenter({ store, onOpenRecord, onClose }: { store: SuperagentS
       <div className="sa-run-list">
         {runs.map(item => <RunCenterRow key={item.runId} item={item} busy={busy} onAction={action} onOpenRecord={onOpenRecord} />)}
       </div>
-      <details className="sa-run-events"><summary>项目事件（{view.events.length}）</summary>{view.events.length ? <ul className="sa-events">{view.events.slice(0, 50).map(event => <li key={event.eventId}><span>{time(event.at)}</span> <code>{event.type}</code> {event.message}</li>)}</ul> : <p className="sa-muted">尚无项目事件。</p>}</details>
+      <RunCenterProjectEvents key={view.project.id} events={view.events} />
     </section>
+  )
+}
+
+const PROJECT_EVENTS_PAGE_SIZE = 50
+
+function RunCenterProjectEvents({ events }: { events: EventView[] }) {
+  const [type, setType] = useState('')
+  const [page, setPage] = useState(0)
+  const types = useMemo(() => Array.from(new Set(events.map(event => event.type))).sort(), [events])
+  const filteredEvents = useMemo(() => type ? events.filter(event => event.type === type) : events, [events, type])
+  const lastPage = Math.max(0, Math.ceil(filteredEvents.length / PROJECT_EVENTS_PAGE_SIZE) - 1)
+  const currentPage = Math.min(page, lastPage)
+  const start = currentPage * PROJECT_EVENTS_PAGE_SIZE
+  const visibleEvents = filteredEvents.slice(start, start + PROJECT_EVENTS_PAGE_SIZE)
+
+  return (
+    <details className="sa-run-events sa-project-events">
+      <summary>项目事件（{events.length}）</summary>
+      {events.length === 0 && !type ? <p className="sa-muted">尚无项目事件。</p> : <>
+        <label className="sa-project-event-filter">
+          事件类型
+          <select className="sa-select" value={type} onChange={event => {
+            setType(event.target.value)
+            setPage(0)
+          }}>
+            <option value="">全部类型</option>
+            {type && !types.includes(type) && <option value={type}>{type}</option>}
+            {types.map(item => <option key={item} value={item}>{item}</option>)}
+          </select>
+        </label>
+        {visibleEvents.length ? <ul className="sa-events">
+          {visibleEvents.map(event => <li key={event.eventId}>
+            <span>{time(event.at)}</span><code>{event.type}</code><div>{event.message}</div>
+          </li>)}
+        </ul> : <p className="sa-muted" role="status">当前类型没有项目事件。</p>}
+        {filteredEvents.length > 0 && <div className="sa-project-event-pages" role="group" aria-label="项目事件分页">
+          <div className="sa-meta" role="status">第 {start + 1}–{start + visibleEvents.length} 条，共 {filteredEvents.length} 条</div>
+          {lastPage > 0 && <>
+            <button type="button" className="sa-btn small" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button>
+            <button type="button" className="sa-btn small" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>下一页</button>
+          </>}
+        </div>}
+      </>}
+    </details>
   )
 }
 
