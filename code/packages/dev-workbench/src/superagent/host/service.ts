@@ -35,6 +35,7 @@ import { projectExecutionState, ticketDetail, ticketView } from './views.ts'
 import { ApprovalDesk } from './approvals.ts'
 import { PromptBook } from './promptBook.ts'
 import { composeReviewerDispatch } from './reviewPrompts.ts'
+import { isProfessionalReviewGitRead } from './scenario-review.ts'
 import { isDeepDevelopmentStep, isDeepEngineeringDispatch } from './engineering-mode.ts'
 import { resolveEngineeringFiles } from './engineering-evidence.ts'
 import { deepEngineeringReportSchema } from './schema.ts'
@@ -1087,7 +1088,7 @@ export class SuperagentService {
       ? input.plan
       : defaultPlan(stages.filter(item => item.status !== 'PASSED').map(item => item.name), projectPolicy)
     const normalized = normalizePlan(entry && !input.plan?.length && !technicalAudit
-      ? adaptDefaultCompositionPlan(kind, rawPlan, input.scenarioStepIds) : rawPlan, goal, input.agentId)
+      ? adaptDefaultCompositionPlan(kind, rawPlan, input.scenarioStepIds, entry) : rawPlan, goal, input.agentId)
     const plan = applyReviewPolicy(route.riskUpgrade ? normalized.map(step => ({ ...step, status: 'PENDING' as const })) : normalized, projectPolicy).plan
     if (route.riskUpgrade) assertUpgradedWorkflow(plan, stages)
     assertPlanDependencies(plan, stages.map(item => item.name))
@@ -2659,11 +2660,15 @@ export class SuperagentService {
     const identity = this.assertLiveAuthority(sessionId, ticketId)
     if (identity.role !== 'worker') throw new Error('只有本 Ticket 的 Worker Session 可以执行 Git 操作')
     const ticket = this.mustTicket(ticketId)
-    if (ticket.stage !== 'development' && ticket.stage !== 'delivery') {
-      throw new Error('Git 操作只在开发或交付阶段可用')
+    const assignment = identity.assignmentId ? this.store.assignment(identity.assignmentId) : undefined
+    const step = ticket.plan.find(item => item.id === assignment?.stepId)
+    const professionalReviewRead = assignment?.role === 'review' && ticket.activeAssignmentId === assignment.assignmentId
+      && assignment.currentSessionId === sessionId && identity.agentId === REVIEWER_AGENT.code && identity.preset === REVIEWER_PRESET.code
+      && isProfessionalReviewGitRead(ticket, step, op)
+    if (ticket.stage !== 'development' && ticket.stage !== 'delivery' && !professionalReviewRead) {
+      throw new Error('当前阶段只允许已确认审核的只读 Git 操作')
     }
     if (ticket.status === 'COMPLETED' || ticket.status === 'CANCELLED') throw new Error(`Ticket 已${ticket.status === 'COMPLETED' ? '完成' : '取消'}，不能继续执行 Git 操作`)
-    const assignment = identity.assignmentId ? this.store.assignment(identity.assignmentId) : undefined
     const isolationRecords = (this.store as unknown as { isolations?: (id?: string) => { status: string; sessionId: string; executionRoot: string }[] }).isolations?.(ticketId) ?? []
     const executionRoot = isolationRecords.find(item => item.status === 'leased' && item.sessionId === sessionId)?.executionRoot ?? ticket.projectRoot
     if (assignment?.role === 'review' && !['status', 'log', 'diff', 'fetch', 'pr-status'].includes(op)) {
@@ -2677,7 +2682,7 @@ export class SuperagentService {
     switch (op) {
       case 'status': {
         const status = await repoStatus(executionRoot, input.base)
-        return { ...status, taskBranch: taskBranch(ticketId) }
+        return { ...status, taskBranch: taskBranch(ticketId), ...(professionalReviewRead ? { reviewCommit: await headCommit(executionRoot) } : {}) }
       }
       case 'log': {
         return { ...(await logRepo(executionRoot, input)) }

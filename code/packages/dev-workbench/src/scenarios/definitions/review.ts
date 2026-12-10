@@ -1,6 +1,6 @@
 import { defineScenario } from '../registry.js'
 
-export const reviewScenario = defineScenario({ id: 'review', version: 1, label: '审核', description: '代码变更与独立审核', entry: 'changes', agents: ['agent-code-reviewer'],
+export const reviewScenario = defineScenario({ id: 'review', version: 2, label: '审核', description: '代码变更与独立审核', entry: 'changes', agents: ['agent-code-reviewer'],
   navigation: [
     { id: 'changes', label: '代码变更与评审', description: '审阅代码变更和交付计划。', group: 'development', order: 180, icon: 'GitCompareArrows' },
   ],

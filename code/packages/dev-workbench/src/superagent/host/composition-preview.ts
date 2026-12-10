@@ -5,6 +5,7 @@ import type { CapabilityView, PlanStep, StageName, WorkflowRisk } from '../share
 import type { AgentRecord } from './schema.ts'
 import { REVIEWER_AGENT, REVIEWER_PRESET, TEST_DEVELOPMENT_AGENT, stepReviewTarget } from './agents.ts'
 import { assertPlanDependencies } from './plan.ts'
+import { isProfessionalReviewEntry, isProfessionalReviewStep } from './scenario-review.ts'
 import { assertUpgradedWorkflow, FULL_STAGES, resolveWorkflowRoute } from './workflow-route.ts'
 
 /** Read-only projection of the existing Host route and prepared plan. Never a dispatch or permission grant. */
@@ -111,11 +112,14 @@ export function resolveCompositionRoute(input: CompositionRouteInput, registry: 
  * Dedicated UI-design work uses the existing UI/UX preset via its stable Agent ID.
  * Conditional UI nodes from the confirmed Host plan are preserved by the preview below.
  */
-export function adaptDefaultCompositionPlan(kind: string, plan: readonly PlanStep[], stepScenarioIds?: Readonly<Record<string, string>>): PlanStep[] {
+export function adaptDefaultCompositionPlan(kind: string, plan: readonly PlanStep[], stepScenarioIds?: Readonly<Record<string, string>>, entry?: string): PlanStep[] {
   return plan.map(step => ({
     ...step,
     ...(step.dependsOn ? { dependsOn: [...step.dependsOn] } : {}),
     ...(step.role === 'review' ? {}
+      : isProfessionalReviewEntry(entry, kind) && step.stage === 'analysis' && (!stepScenarioIds?.[step.id] || stepScenarioIds[step.id] === 'review')
+        ? { agentId: REVIEWER_AGENT.code, role: 'review' as const, reviewTarget: 'code' as const,
+            title: '独立代码审核', instruction: '使用只读 Git 查看已提交的变更，审核并提交 Git 状态返回的 reviewCommit。' }
       : kind === 'ui-design' && step.stage === 'design' && step.agentId === 'agent-architect'
         ? { agentId: 'agent-uiux' }
         : kind === 'release-plan' && step.stage === 'analysis' && step.agentId === 'agent-product'
@@ -197,14 +201,21 @@ export function resolveCompositionPreview(input: CompositionPreviewInput, regist
   } catch (error) {
     diagnostics.push(diagnostic('invalid-plan', 'block', error instanceof Error ? error.message : String(error)))
   }
+  const professionalReview = isProfessionalReviewEntry(input.entry, resolved.kind)
   for (const stage of activeStages) {
-    if (!input.plan.some(step => step.stage === stage && step.role !== 'review')) {
+    if (!input.plan.some(step => step.stage === stage && (step.role !== 'review'
+      || (professionalReview && isProfessionalReviewStep(step))))) {
       diagnostics.push(diagnostic('missing-stage-step', 'block', '缺少阶段执行步骤：' + stage))
     }
     if ((stage === 'requirements' || stage === 'development') && !input.plan.some(step => step.stage === stage && step.role === 'review')) {
       diagnostics.push(diagnostic('missing-review', 'block', '缺少原有独立审核步骤：' + stage))
     }
   }
+  if (professionalReview && activeStages.includes('analysis') && !input.plan.some(step =>
+    isProfessionalReviewStep(step) && (input.stepScenarioIds?.[step.id] ?? 'review') === 'review')) {
+    diagnostics.push(diagnostic('missing-professional-review-step', 'block', '独立审核必须包含场景所属的固定代码 Reviewer。'))
+  }
+
   const planIds = new Set(input.plan.map(step => step.id))
   for (const [stepId, sceneId] of Object.entries(input.stepScenarioIds ?? {})) {
     if (!planIds.has(stepId) || !registry.get(sceneId)) diagnostics.push(diagnostic('invalid-step-scenario', 'block', '步骤业务场景无效：' + sceneId, stepId))
@@ -216,6 +227,9 @@ export function resolveCompositionPreview(input: CompositionPreviewInput, regist
     const explicitScene = input.stepScenarioIds && Object.hasOwn(input.stepScenarioIds, step.id) ? input.stepScenarioIds[step.id] : undefined
     const owners = orderedIds(registry, explicitScene ? [explicitScene] : resolved.primaryScenarioIds)
     if (explicitScene && registry.get(explicitScene)) required.add(explicitScene)
+    if (professionalReview && owners.includes('review') && !isProfessionalReviewStep(step)) {
+      diagnostics.push(diagnostic('invalid-professional-review-step', 'block', '审核场景步骤必须由固定代码 Reviewer 在分析阶段只读执行；其他业务步骤请明确场景。', step.id))
+    }
     if (!explicitScene && resolved.primaryScenarioIds.length > 1) {
       diagnostics.push(diagnostic('step-scenario-unconfirmed', 'confirm', '多个业务场景的计划需明确每个步骤的工作对象。', step.id))
     }
