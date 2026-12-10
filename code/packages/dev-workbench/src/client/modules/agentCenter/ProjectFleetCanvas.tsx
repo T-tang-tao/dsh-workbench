@@ -1,10 +1,11 @@
+import { scenarioRegistry } from '../../../scenarios/builtins.js'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Bot, FolderKanban, Plus, RefreshCw } from 'lucide-react'
 import { time } from '../../../superagent/client/labels.js'
 import type { BoardView, ProjectOption, ProjectWorkflow } from '../../../superagent/shared/api.js'
 import {
   EMPTY_ACTIVITY_FILTER, EMPTY_HISTORY_FILTER, activityBucket, activityCounts, activityGroups, activityStageGroups,
-  buildDependencies, historyCounts, historyRows, orchestratorSessionOf, tasksOf, updatedAtOf,
+  buildDependencies, historyCounts, historyRows, orchestratorSessionOf, scenarioTaskScope, tasksOf, ticketScenarioIds, updatedAtOf,
   type ActivityFilter, type HistoryFilter, type HistoryRow,
 } from './agentCenterView.js'
 import { Banner, EmptyBlock, LoadingBlock, shortRoot } from './AgentCenterCommon.js'
@@ -74,12 +75,16 @@ export function ProjectFleetCanvas({ projectId, projectName, projectRoot, projec
     setLayout(prefs.layout ?? 'state')
   }, [projectId, sort, layout, filter, historyFilter])
 
-  const tasks = tasksOf(workflow, board)
+  const [scenarioSelection, setScenarioSelection] = useState({ projectId, scope: '' })
+  const scope = scenarioSelection.projectId === projectId ? scenarioSelection.scope : ''
+  const allTasks = tasksOf(workflow, board)
+  const dependencies = useMemo(() => buildDependencies(allTasks), [allTasks])
+  const tasks = useMemo(() => scenarioTaskScope(allTasks, scope, dependencies), [allTasks, scope, dependencies])
+  const scenarioIds = [...new Set(allTasks.flatMap(task => ticketScenarioIds(task.ticket)))].sort()
   const counts = activityCounts(tasks)
   const history = historyCounts(tasks)
   const activityTotal = counts.attention + counts.running + counts.queued + counts.paused + counts.ready
   const historyTotal = history.COMPLETED + history.CANCELLED + history.FAILED
-  const dependencies = useMemo(() => buildDependencies(tasks), [tasks])
   const groups = useMemo(() => activityGroups(tasks, filter), [tasks, filter])
   const stageGroups = useMemo(() => activityStageGroups(tasks, filter), [tasks, filter])
   const allHistoryRows = useMemo(() => historyRows(tasks), [tasks])
@@ -159,6 +164,15 @@ export function ProjectFleetCanvas({ projectId, projectName, projectRoot, projec
     {identity}
     {orchestrator}
     {error && <Banner tone="warning" title="最近一次刷新失败" detail={`${error}；下面是上次成功读取的快照。`} retry="重试" onRetry={onRefresh} busy={loading} />}
+    <label className="twb-ac-project-switch">
+      <span>任务场景</span>
+      <select aria-label="项目任务场景" value={scope} onChange={event => setScenarioSelection({ projectId, scope: event.target.value })}>
+        <option value="">整体组合</option>
+        <option value=":cross">跨场景任务与依赖</option>
+        {scenarioIds.map(id => <option key={id} value={id}>{scenarioRegistry.get(id)?.label ?? id}</option>)}
+        <option value=":unrecorded">场景未记录</option>
+      </select>
+    </label>
     <CanvasToolbar
       mode={mode}
       onMode={onMode}
@@ -181,9 +195,9 @@ export function ProjectFleetCanvas({ projectId, projectName, projectRoot, projec
     {mode === 'activity'
       ? activityTotal === 0
         ? <EmptyBlock
-          title="当前没有进行中的需求"
+          title={scope ? '该场景范围内没有活动任务' : '当前没有进行中的需求'}
           detail={`已完成 ${history.COMPLETED} 个、已取消 ${history.CANCELLED} 个、失败 ${history.FAILED} 个；失败在解决前会留在活动画布的待处理组。`}
-          action={<><button type="button" className="twb-primary" onClick={() => onMode('history')}><FolderKanban size={14} />查看历史记录</button><button type="button" onClick={onNewRequirement}><Plus size={14} />＋新建需求</button></>}
+          action={<>{scope && <button type="button" onClick={() => setScenarioSelection({ projectId, scope: '' })}>查看整体组合</button>}<button type="button" className="twb-primary" onClick={() => onMode('history')}><FolderKanban size={14} />查看历史记录</button><button type="button" onClick={onNewRequirement}><Plus size={14} />＋新建需求</button></>}
         />
         : groups.length === 0
           ? <EmptyBlock

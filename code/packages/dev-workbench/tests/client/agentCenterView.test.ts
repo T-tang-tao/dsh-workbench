@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   activityBucket, activityCounts, activityGroups, activityStageGroups, acceptanceSummary, buildDependencies, buildPod, buildPodGraph,
-  dependencyNeighborhood, EMPTY_ACTIVITY_FILTER, EMPTY_HISTORY_FILTER, filterActivityTasks, historyCounts, historyRows,
+  dependencyNeighborhood, scenarioTaskScope, EMPTY_ACTIVITY_FILTER, EMPTY_HISTORY_FILTER, filterActivityTasks, historyCounts, historyRows,
   mergeWorkspaceHealth, overviewSort, participantsOf, projectNeedsHuman, summarizeProject, type ProjectFleetSummary,
 } from '../../src/client/modules/agentCenter/agentCenterView.js'
 import type {
@@ -365,5 +365,38 @@ describe('history and detail helpers', () => {
     })
     expect(acceptanceSummary(ticketView)).toEqual({ met: 1, total: 3, text: '已满足 1 / 3' })
     expect(acceptanceSummary(ticket({ ticketId: 'T-2', title: '空', acceptance: [] }))).toMatchObject({ met: 0, total: 0 })
+  })
+})
+
+describe('project canvas scene scope', () => {
+  const byScene = (id: string, primary: string, stepIds: string[] = [], dependsOn: string[] = []) => task({
+    ticket: ticket({
+      ticketId: id, title: id, stage: 'development', dependsOn,
+      scenarioComposition: {
+        entry: primary, resolverVersion: 1, workspaceIdentity: 'workspace', workspaceRevision: 0, projectRevision: 0,
+        scenarioVersions: [], primaryScenarioIds: [primary], requiredScenarioIds: [primary],
+        steps: stepIds.map((scene, index) => ({ stepId: String(index), scenarioIds: [scene], agentId: 'agent-reviewer', preset: 'shared' })),
+      },
+    }),
+  })
+  const test = byScene('auto', 'testing')
+  const product = byScene('product', 'development', [], ['auto'])
+  const plan = byScene('plan', 'requirements', ['ui-design'])
+  const same = byScene('same', 'testing', [], ['auto'])
+  const unknown = task({ ticket: ticket({ ticketId: 'old', title: '旧任务', dependsOn: ['product'] }) })
+  const rows = [test, product, plan, same, unknown]
+  const dependencies = buildDependencies(rows)
+  const ids = (scope: string) => scenarioTaskScope(rows, scope, dependencies).map(item => item.ticket.ticketId)
+
+  it('keeps testing automation in testing regardless of its development stage', () => {
+    expect(ids('testing')).toEqual(['auto', 'same'])
+    expect(ids('development')).toEqual(['product'])
+    expect(ids('ui-design')).toEqual(['plan'])
+  })
+
+  it('shows explicitly mixed work and disjoint saved dependencies while keeping unknown separate', () => {
+    expect(ids(':cross')).toEqual(['auto', 'product', 'plan'])
+    expect(ids(':unrecorded')).toEqual(['old'])
+    expect(ids('')).toHaveLength(5)
   })
 })

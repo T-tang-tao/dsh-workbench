@@ -695,6 +695,30 @@ export interface TicketDependency {
   targetTitle?: string
 }
 
+/** Only saved ticket scope is used; the active stage and Agent role do not define a business scenario. */
+export function ticketScenarioIds(ticket: TaskWorkflow['ticket']): string[] {
+  const composition = ticket.scenarioComposition
+  return composition ? [...new Set([...composition.primaryScenarioIds, ...composition.steps.flatMap(step => step.scenarioIds)])] : []
+}
+
+export function scenarioTaskScope(tasks: TaskWorkflow[], scope: string, dependencies: readonly TicketDependency[]): TaskWorkflow[] {
+  if (!scope) return tasks
+  const projectById = new Map(tasks.map(task => [task.ticket.ticketId, task.ticket.projectId] as const))
+  const scopes = new Map(tasks.map(task => [task.ticket.ticketId, ticketScenarioIds(task.ticket)] as const))
+  if (scope === ':unrecorded') return tasks.filter(task => !scopes.get(task.ticket.ticketId)?.length)
+  if (scope !== ':cross') return tasks.filter(task => scopes.get(task.ticket.ticketId)?.includes(scope))
+  const cross = new Set([...scopes].filter(([, ids]) => ids.length > 1).map(([id]) => id))
+  for (const edge of dependencies) {
+    if (projectById.get(edge.from) !== projectById.get(edge.to)) continue
+    const before = scopes.get(edge.from)
+    const after = scopes.get(edge.to)
+    if (!before?.length || !after?.length || before.some(id => after.includes(id))) continue
+    cross.add(edge.from)
+    cross.add(edge.to)
+  }
+  return tasks.filter(task => cross.has(task.ticket.ticketId))
+}
+
 export function buildDependencies(tasks: readonly TaskWorkflow[]): TicketDependency[] {
   const byId = new Map(tasks.map(task => [task.ticket.ticketId, task] as const))
   const edges: TicketDependency[] = []

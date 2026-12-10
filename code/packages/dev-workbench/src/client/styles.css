@@ -2767,3 +2767,4 @@
   overflow-wrap: anywhere;
 }
 .twb-work-plan-form .twb-step-dependency-list input { flex: none; width: auto; padding: 0; }
+.twb .twb-ac-pod-open { min-height: 28px; max-width: 100%; padding-inline: 0; text-align: start; }
