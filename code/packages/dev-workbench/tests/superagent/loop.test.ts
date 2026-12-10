@@ -4,9 +4,11 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ScenarioCompositionService } from '../../src/scenarios/composition.ts'
+import { scenarioRegistry } from '../../src/scenarios/builtins.ts'
 import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
-import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
+import { PolicyEngine } from '../../src/superagent/host/policy.ts'
 import type { Runtime } from '../../src/superagent/host/runtime.ts'
 import type { AssignmentRecord, PolicyRecord, SessionRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
 import { SuperagentService } from '../../src/superagent/host/service.ts'
@@ -155,7 +157,7 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
     const workbench = {
       available: () => true,
       projects: async () => [],
-      project: async () => undefined,
+      project: async (id: string) => id === 'demo' ? { id, name: 'Demo', projectRoot: root } : undefined,
       assets: async () => ({}),
       run: async () => undefined,
     } as unknown as WorkbenchPort
@@ -184,12 +186,18 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
       }),
     } as unknown as PolicyEngine
 
+    const composition = new ScenarioCompositionService(scenarioRegistry, { get: () => undefined, put: async () => undefined })
     service = new SuperagentService({
       store,
       config: { ...DEFAULT_CONFIG, artifactsSubdir: '.dev-workbench/superagent' },
       runtime,
       workbench,
       policy,
+      workControl: {
+        composition: async id => composition.read('workspace', id),
+        context: async () => undefined,
+        bind: async () => undefined,
+      },
     })
 
     const base = ticketFor(root)
@@ -218,6 +226,50 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
   })
 
   afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+
+  it('runs a standalone scenario review against the current commit without authorizing Git writes', async () => {
+    await store.updateAssignment('asg-legacy', item => ({ ...item, status: 'ENDED' }))
+    await store.updateTicket('SA-LOOP', item => ({ ...item, status: 'CANCELLED', activeAssignmentId: undefined }))
+    await store.putConfig('project-policy:demo', JSON.stringify({ codeReviewMode: 'automatic', requireFinalAcceptance: false }))
+    const baseline = git(root, ['rev-parse', 'HEAD'])
+    await writeFile(join(root, 'README.md'), '# reviewed change\n', 'utf8')
+    git(root, ['add', 'README.md'])
+    git(root, ['commit', '-m', 'review subject'])
+    const head = git(root, ['rev-parse', 'HEAD'])
+    const input = {
+      projectId: 'demo', scenarioEntry: 'review', title: '专业代码审核', goal: '审核已提交的变更',
+      acceptance: [{ text: '独立审核当前提交' }], autonomy: 'auto' as const,
+    }
+    const preview = await service.previewTicketComposition(input)
+    expect(preview?.steps.map(item => [item.step.stage, item.step.role, item.agentId]))
+      .toEqual([['analysis', 'review', 'agent-code-reviewer']])
+    const created = await service.createTicket({ ...input, scenarioConfirmation: preview!.confirmation }, 'ui')
+    expect(store.assignments(created.ticketId)).toHaveLength(0)
+    await service.startTicket(created.ticketId)
+    const reviewAssignment = store.assignment(store.ticket(created.ticketId)!.activeAssignmentId!)!
+    const session = reviewAssignment.currentSessionId!
+    expect(reviewAssignment.role).toBe('review')
+    expect(store.session(session)?.preset).toBe('code-reviewer')
+    const policy = new PolicyEngine(store, DEFAULT_CONFIG)
+    policy.register(identities.get(session)!)
+    expect(policy.check(session, 'dsh_superagent_git', { op: 'diff' })).toBeUndefined()
+    expect(policy.check(session, 'dsh_superagent_git', { op: 'fetch' })?.hard).toBe(true)
+    policy.register({ ...identities.get(session)!, preset: 'development-engineer' })
+    expect(policy.check(session, 'dsh_superagent_git', { op: 'diff' })?.hard).toBe(true)
+    expect(await service.git(created.ticketId, 'status', { base: baseline }, session))
+      .toMatchObject({ reviewCommit: head })
+    expect(await service.git(created.ticketId, 'diff', { base: baseline }, session)).toMatchObject({ files: ['README.md'] })
+    await expect(service.git(created.ticketId, 'commit', { message: 'denied' }, session)).rejects.toThrow(/只读/)
+    const review = { ticketId: created.ticketId, targetKind: 'code' as const, result: 'PASS' as const, summary: '审核通过' }
+    await expect(service.submitReview({ ...review, commit: baseline }, session)).rejects.toThrow(/不是当前 HEAD/)
+    await expect(service.submitReview({ ...review, commit: head }, session)).resolves.toMatchObject({ commit: head })
+    const outcome = await service.report({
+      ticketId: created.ticketId, state: 'ready', summary: '完成审核', evidence: [], deliverables: [], unresolved: [],
+    }, session)
+    expect(outcome.eval?.checks.find(item => item.name === 'code-review-commit')?.ok).toBe(true)
+    expect(outcome.ticket.status).toBe('COMPLETED')
+    expect(git(root, ['rev-parse', 'HEAD'])).toBe(head)
+  })
 
   it('审核步骤缺审核记录时打回重审，补交审核记录后才自动进入下一阶段', async () => {
     const first = await service.report({

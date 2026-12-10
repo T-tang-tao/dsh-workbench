@@ -4,6 +4,7 @@ import type { Store } from './store.ts'
 import type { ApprovalRecord, MandateRecord, PolicyRecord, TicketRecord } from './schema.ts'
 import { endStaleAssignments } from './recovery.ts'
 import { AUDIT_READ, TECHNICAL_AUDIT } from './technical-audit.ts'
+import { isProfessionalReviewEntry, isProfessionalReviewGitRead } from './scenario-review.ts'
 import { REVIEWER_AGENT, REVIEWER_PRESET, TEST_DEVELOPMENT_AGENT } from './agents.ts'
 import { isTestDevelopmentStep, testAssetReviewScope, TEST_ASSET_TOOL } from './test-development.ts'
 
@@ -151,7 +152,18 @@ export class PolicyEngine {
     if (identity.role === 'worker' && INTERACTIVE.has(tool)) return { reason: `Worker 不允许交互工具 ${tool}`, hard: true, operation: tool }
     if (identity.role === 'worker' && WORKER_EXTRA_DENY.has(tool)) return { reason: `Worker 不允许调用 ${tool}`, hard: true, operation: tool }
     if (identity.role === 'worker' && tool === GIT_TOOL && ticket.stage !== 'development' && ticket.stage !== 'delivery') {
-      return { reason: 'Git 操作只在开发或交付阶段可用', hard: true, operation: tool }
+      if (!isProfessionalReviewEntry(ticket.scenarioComposition?.entry, ticket.kind)) {
+        return { reason: 'Git 操作只在开发或交付阶段可用', hard: true, operation: tool }
+      }
+      const assignment = this.store.assignment(identity.assignmentId)
+      const step = ticket.plan.find(item => item.id === assignment?.stepId)
+      const op = (args as { op?: unknown } | null)?.op
+      if (assignment?.role !== 'review' || assignment.status !== 'RUNNING'
+        || ticket.activeAssignmentId !== assignment.assignmentId || assignment.currentSessionId !== sessionId
+        || identity.agentId !== REVIEWER_AGENT.code || identity.preset !== REVIEWER_PRESET.code
+        || !isProfessionalReviewGitRead(ticket, step, op)) {
+        return { reason: 'Git 操作只在开发、交付或已确认的只读审核中可用', hard: true, operation: tool }
+      }
     }
     if (identity.role === 'orchestrator' && ORCHESTRATOR_EXTRA_DENY.has(tool)) return { reason: `主控 Agent 不允许调用 ${tool}`, hard: true, operation: tool }
     if (tool === 'dsh_dev_start_run' || tool === 'dsh_dev_stop_run') return { reason: '正式测试只能由工程师在工作台手动启动', hard: true, operation: tool }
