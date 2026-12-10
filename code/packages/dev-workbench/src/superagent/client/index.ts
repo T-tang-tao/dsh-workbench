@@ -351,7 +351,9 @@ export function apply(ctx: Context): void {
 
     scoped.slots.inject('main', () => scoped.slots.register(
       { name: 'main', key: 'superagent' },
-      () => React.createElement(SuperagentHome, { store, services }),
+      () => React.createElement(SuperagentHome, { store, services, openWorkspace: configure => {
+        scoped.layout.selectPanel((configure ? 'dev-workbench-settings' : 'dev-workbench-project-space') as Parameters<typeof scoped.layout.selectPanel>[0])
+      } }),
     ))
     scoped.slots.inject('sidebar.panellist', () => scoped.slots.register(
       { name: 'sidebar.panellist', id: 'superagent', label: 'SuperAgent', order: -5 },

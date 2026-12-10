@@ -45,6 +45,8 @@ const GIT_LABELS: Record<ProjectInitGitPolicy, string> = {
   preserve: '保持现有 Git 拓扑',
 }
 
+import { canConfirmInitDefaults } from '../desktop-retest.js'
+
 const STATE_LABELS: Record<ProjectInitProgress['state'], string> = {
   prepared: '等待确认',
   running: '正在初始化',
@@ -55,6 +57,10 @@ const STATE_LABELS: Record<ProjectInitProgress['state'], string> = {
 }
 
 const STAGE_LABELS: Record<string, string> = {
+  'validating-source': '核对来源目录',
+  'acquiring-source': '获取项目来源',
+  'analyzing-source': '分析项目结构',
+  'freezing-plan': '冻结初始化方案',
   'validating-plan': '检查计划',
   'preparing-staging': '准备暂存目录',
   'acquiring-code': '获取代码',
@@ -70,12 +76,12 @@ const STAGE_LABELS: Record<string, string> = {
 const terminal = (state?: ProjectInitProgress['state']): boolean => state === 'completed' || state === 'failed' || state === 'cancelled' || state === 'interrupted'
 
 /** Host 新补的状态字段（api.ts 未声明时按局部交叉类型读取，避免改动共享类型）。 */
-type InitStatusExtras = { cancelledAt?: string; plan?: ProjectInitPlan & { pendingDecisions?: PendingDecision[] } }
+type InitStatusExtras = { cancelledAt?: string }
 type PendingDecision = { field: string; label: string; value: string }
 
 /** 用户跳过、由默认值补上的决定：必须显式标注，不能静默冻结（FB-20261031-005）。 */
 function pendingDecisionsOf(plan?: ProjectInitPlan): PendingDecision[] {
-  const list = (plan as (ProjectInitPlan & { pendingDecisions?: PendingDecision[] }) | undefined)?.pendingDecisions
+  const list = plan?.pendingDecisions
   return Array.isArray(list) ? list : []
 }
 
@@ -184,6 +190,7 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
   const planInvalidated = !!session?.planInvalidated || (!!stickyInvalid && stickyInvalid.initId === initId)
   const cancelledAt = (status as (ProjectInitProgress & InitStatusExtras) | undefined)?.cancelledAt
   const pendingDecisions = pendingDecisionsOf(plan)
+  const [acceptedDefaultsDigest, setAcceptedDefaultsDigest] = useState('')
 
   useEffect(() => {
     if (!sessionId || restoredFor === sessionId) return
@@ -248,7 +255,7 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
 
   const canEdit = !!plan && !planStale && status?.state === 'prepared' && !session.executing && !planInvalidated && working === ''
   const canRetract = !!status?.plan
-  const executable = !!plan && !!status && !planStale && !session.executing && !planInvalidated && !session.planEditsDirty && working === '' && !plan.blockingIssues.length && status.state === 'prepared'
+  const executable = !!plan && canConfirmInitDefaults(plan, acceptedDefaultsDigest) && !!status && !planStale && !session.executing && !planInvalidated && !session.planEditsDirty && working === '' && !plan.blockingIssues.length && status.state === 'prepared'
   const editDraft = (patch: ProjectInitDraftPatch) => store.editProjectInitPlan(session.initId, patch)
   const schemeFacts = (next?: ProjectInitProgress): string => {
     const planDigest = next?.plan?.planDigest || next?.planDigest || ''
@@ -318,7 +325,8 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
     finally { setWorking('') }
   }
 
-  return <div className="twb twb-init-panel">
+  return <div className="twb twb-init-panel twb-init-panel-active">
+    <div className="twb-init-panel-scroll">
     <header className="twb-init-panel-head">
       <div><h2>初始化草稿</h2><p>确认项目、目录与 Git 设置后执行。</p></div>
       <Badge tone={toneOf(status?.state)}>{status ? STATE_LABELS[status.state] : '正在沟通'}</Badge>
@@ -365,7 +373,7 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
         <InitField title="项目 Git"><select aria-label="初始化项目 Git 策略" value={draft.projectGit} disabled={!canEdit} onChange={event => editDraft({ projectGit: event.target.value as ProjectInitGitPolicy })}>{(Object.entries(GIT_LABELS) as [ProjectInitGitPolicy, string][]).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></InitField>
         <InitField title="文档 Git"><select aria-label="初始化文档 Git 策略" value={draft.workspaceGit} disabled={!canEdit} onChange={event => editDraft({ workspaceGit: event.target.value as ProjectInitGitPolicy })}>{(Object.entries(GIT_LABELS) as [ProjectInitGitPolicy, string][]).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></InitField>
         <InitField title="远端仓库地址" wide><input aria-label="初始化远端仓库地址" value={draft.remoteUrl} disabled={!canEdit} spellCheck={false} placeholder="https://git.example.com/team/project.git" onChange={event => editDraft({ remoteUrl: event.target.value })} /></InitField>
-        <InitField title="远端分支"><input aria-label="初始化远端分支" value={draft.branch} disabled={!canEdit} spellCheck={false} onChange={event => editDraft({ branch: event.target.value })} /></InitField>
+        {(draft.remoteUrl.trim() || draft.acquisition === 'clone') && <InitField title="远端分支"><input aria-label="初始化远端分支" value={draft.branch} disabled={!canEdit} spellCheck={false} onChange={event => editDraft({ branch: event.target.value })} /></InitField>}
         {draft.docsSource === 'clone' && <>
           <InitField title="文档远端地址" wide><input aria-label="初始化文档远端地址" value={draft.docsRemoteUrl || ''} disabled={!canEdit} spellCheck={false} placeholder="https://git.example.com/team/docs.git" onChange={event => editDraft({ docsRemoteUrl: event.target.value })} /></InitField>
           <InitField title="文档分支"><input aria-label="初始化文档分支" value={draft.docsBranch || ''} disabled={!canEdit} spellCheck={false} placeholder={draft.branch || 'main'} onChange={event => editDraft({ docsBranch: event.target.value })} /></InitField>
@@ -374,7 +382,7 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
         <InitField title="本地代码目录" wide><input aria-label="初始化本地代码目录" value={draft.localCodePath} disabled={!canEdit} spellCheck={false} onChange={event => editDraft({ localCodePath: event.target.value })} /></InitField>
       </div>
       <p className="twb-init-plan-meta" aria-label="方案核对信息">方案摘要 <code>{shortHash(plan.planDigest)}</code> · 数据版本 <code>{shortHash(status?.expectedRevision)}</code></p>
-      {!!pendingDecisions.length && <div className="twb-init-pending" role="status"><AlertTriangle size={16} /><div><strong>{pendingDecisions.length} 项决定未经你确认，暂用默认值</strong><ul>{pendingDecisions.map(item => <li key={item.field}><span>{item.label}</span>：<code>{item.value}</code>（待定，未确认）</li>)}</ul><p>这些值来自跳过或未回答的问题；确认前可直接在上方修改，或点「调整方案」说明要求。</p></div></div>}
+      {!!pendingDecisions.length && <div className="twb-init-pending" role="status"><AlertTriangle size={16} /><div><strong>{pendingDecisions.length} 项决定未经你确认，暂用默认值</strong><ul>{pendingDecisions.map(item => <li key={item.field}><span>{item.label}</span>：<code>{item.value}</code>（待定，未确认）</li>)}</ul><p>这些值来自跳过或未回答的问题；请先核对这些值，再勾选接受当前方案的默认值；也可以修改或请 Agent 重新准备方案。</p></div></div>}
       <div className="twb-init-plan-file-grid">
         <FileList title="将创建" items={plan.actions.create} empty="没有计划创建的文件。" />
         <FileList title="将下载" items={[plan.actions.clone, plan.actions.docsClone].filter((value): value is string => !!value)} empty="不会下载代码或文档。" />
@@ -400,11 +408,18 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
     {localNotice && <p className="twb-init-notice" role="status">{localNotice}</p>}
     {adjusting && !terminal(status?.state) && <section className="twb-init-adjust"><label htmlFor={`project-init-adjust-${session.initId}`}>要调整什么？</label><textarea id={`project-init-adjust-${session.initId}`} rows={4} value={adjustment} placeholder="例如：文档目录独立管理；先不拉取代码；调整项目名称或目录。" onChange={event => setAdjustment(event.target.value)} /><div><button disabled={!adjustment.trim() || working === 'adjust'} onClick={() => { void sendAdjustment() }}><Send size={14} />{working === 'adjust' ? '正在发送…' : '发送调整意见'}</button><button disabled={working === 'adjust'} onClick={() => setAdjusting(false)}>收起</button></div></section>}
 
-    <div className="twb-init-actions">
-      <button className="twb-primary twb-init-execute" aria-label="确认并初始化" title={session.planEditsDirty ? '请先点击「应用修改」' : undefined} disabled={!executable} onClick={() => { if (plan && status) void store.executeProjectInit(session.initId, plan.planDigest, status.expectedRevision) }}>{working === 'apply' ? <><LoaderCircle size={15} className="twb-init-spin" />正在应用修改…</> : session.planEditsDirty ? <><AlertTriangle size={15} />先应用修改</> : session.executing || status?.state === 'running' ? <><LoaderCircle size={15} className="twb-init-spin" />正在初始化…</> : status?.state === 'completed' ? <><Check size={15} />已完成</> : status?.state === 'cancelled' ? <><X size={15} />已取消</> : <><Check size={15} />确认并初始化</>}</button>
+    </div>
+    <div className="twb-init-footer">
+      {!!pendingDecisions.length && plan && status?.state === 'prepared' && <label className="twb-init-defaults-confirm">
+        <input type="checkbox" checked={acceptedDefaultsDigest === plan.planDigest} disabled={planInvalidated || session.planEditsDirty || session.executing} onChange={event => setAcceptedDefaultsDigest(event.target.checked ? plan.planDigest : '')} />
+        已核对并接受当前方案的 {pendingDecisions.length} 项待定默认值
+      </label>}
+      <div className="twb-init-actions">
+      <button className="twb-primary twb-init-execute" aria-label="确认并初始化" title={session.planEditsDirty ? '请先点击「应用修改」' : undefined} disabled={!executable} onClick={() => { if (plan && status) void store.executeProjectInit(session.initId, plan.planDigest, status.expectedRevision, acceptedDefaultsDigest) }}>{working === 'apply' ? <><LoaderCircle size={15} className="twb-init-spin" />正在应用修改…</> : session.planEditsDirty ? <><AlertTriangle size={15} />先应用修改</> : session.executing || status?.state === 'running' ? <><LoaderCircle size={15} className="twb-init-spin" />正在初始化…</> : status?.state === 'completed' ? <><Check size={15} />已完成</> : status?.state === 'cancelled' ? <><X size={15} />已取消</> : <><Check size={15} />确认并初始化</>}</button>
       <button disabled={session.executing || working !== '' || terminal(status?.state)} title={terminal(status?.state) ? '会话已结束，不能再向 Agent 发送消息' : undefined} onClick={() => setAdjusting(value => !value)}><RefreshCw size={14} />调整方案</button>
       <button disabled={session.executing || working !== '' || terminal(status?.state)} title={terminal(status?.state) ? '会话已结束，不能再向 Agent 发送消息' : undefined} onClick={() => { void analyzeOnly() }}><Bot size={14} />{working === 'analyze' ? '正在发送…' : '仅分析'}</button>
       <button className="twb-danger" disabled={session.executing || working === 'cancel' || terminal(status?.state)} onClick={() => { void cancel() }}><Square size={13} />{working === 'cancel' ? '正在取消…' : '取消初始化'}</button>
+      </div>
     </div>
   </div>
 }

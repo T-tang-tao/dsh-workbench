@@ -120,6 +120,9 @@ export function adaptDefaultCompositionPlan(kind: string, plan: readonly PlanSte
       : isProfessionalReviewEntry(entry, kind) && step.stage === 'analysis' && (!stepScenarioIds?.[step.id] || stepScenarioIds[step.id] === 'review')
         ? { agentId: REVIEWER_AGENT.code, role: 'review' as const, reviewTarget: 'code' as const,
             title: '独立代码审核', instruction: '使用只读 Git 查看已提交的变更，审核并提交 Git 状态返回的 reviewCommit。' }
+      : kind === 'test-design' && step.stage === 'testing'
+        ? { agentId: 'agent-tester', role: 'execute' as const, title: '设计功能用例',
+            instruction: '依据已确认需求和产品文档设计可评审的功能用例，给出风险和覆盖缺口；仅使用只读证据，不启动正式测试。' }
       : kind === 'ui-design' && step.stage === 'design' && step.agentId === 'agent-architect'
         ? { agentId: 'agent-uiux' }
         : kind === 'release-plan' && step.stage === 'analysis' && step.agentId === 'agent-product'

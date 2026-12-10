@@ -77,6 +77,7 @@ const byOwner = {
     "api.ts",
     "clientHandoffRules.ts",
     "clientPromptCatalog.ts",
+    "desktop-retest.ts",
     "entryCards.ts",
     "index.ts",
     "markdown.tsx",

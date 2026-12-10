@@ -820,6 +820,8 @@ export interface ProjectInitPlan {
   actions: ProjectInitActions
   warnings: string[]
   blockingIssues: string[]
+  /** 未获得答案、由默认值补齐的项目决定。 */
+  pendingDecisions?: { field: string; label: string; value: string }[]
   /** 克隆后分析结果；非克隆计划为 null。 */
   analysis?: ProjectInitAnalysis | null
 }

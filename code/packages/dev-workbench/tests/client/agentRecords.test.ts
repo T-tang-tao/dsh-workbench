@@ -66,7 +66,7 @@ describe('agent execution records', () => {
   it('states the empty ledger instead of implying history exists', async () => {
     const { props } = await fixture([])
     const html = renderToStaticMarkup(React.createElement(AgentRecords, props))
-    expect(html).toContain('当前项目还没有 Agent 任务')
+    expect(html).toContain('工作区尚无 Agent 任务记录')
     expect(html).not.toContain('最近对话')
   })
 })

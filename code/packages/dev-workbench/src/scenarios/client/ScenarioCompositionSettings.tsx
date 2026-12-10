@@ -14,11 +14,20 @@ export function ScenarioCompositionSettings({ resource, projectId }: { resource:
   const requested = draft === undefined ? savedIds : draft
   const selectedIds = requested ?? (scope === 'project' ? workspaceIds : definitions.map(item => item.id))
   const effective = scenarioRegistry.resolveEnabled(selectedIds)
+  const savedEffective = scenarioRegistry.resolveEnabled(savedIds ?? (scope === 'project' ? workspaceIds : definitions.map(item => item.id)))
+  const labels = (ids: readonly string[]) => ids.map(id => scenarioRegistry.get(id)?.label ?? id).join('、') || '无'
   const busy = resource.phase !== 'idle'
   const editable = !!view && !resource.error && !busy
   const dirty = draft !== undefined && JSON.stringify(draft) !== JSON.stringify(savedIds)
   const toggle = (id: string, checked: boolean) => {
-    setDraft(checked ? [...selectedIds, id] : selectedIds.filter(item => item !== id))
+    const next = new Set(checked ? [...selectedIds, id] : selectedIds.filter(item => item !== id))
+    const originallySelected = savedIds ?? (scope === 'project' ? workspaceIds : definitions.map(item => item.id))
+    if (next.size === originallySelected.length && originallySelected.every(item => next.has(item))) {
+      setDraft(undefined)
+      return
+    }
+    // Preserve retained IDs from newer Hosts instead of rewriting their configuration.
+    setDraft([...next])
   }
 
   return <section className="twb-card" aria-label="场景组合">
@@ -36,11 +45,12 @@ export function ScenarioCompositionSettings({ resource, projectId }: { resource:
           checked={selectedIds.includes(item.id)}
           onChange={event => toggle(item.id, event.target.checked)} />{item.label}</label>)}
       </div>
-      <p>生效场景{effective.enabled.length ? ' · ' + effective.enabled.map(id => scenarioRegistry.get(id)?.label).join('、') : ' · 无'}</p>
+      <p>当前生效 · {labels(savedEffective.enabled)}</p>
+      {dirty && <p role="status">保存后生效 · {labels(effective.enabled)}（尚未保存）</p>}
       {[...new Set([...view.diagnostics, ...effective.diagnostics])].map(message => <p key={message} className="twb-muted">{message}</p>)}
       <div className="twb-inline-actions">
         <button type="button" disabled={!editable || requested === null} onClick={() => setDraft(null)}>
-          {scope === 'project' ? '继承工作区默认' : '恢复内置默认'}
+          {scope === 'project' ? '改为继承（需保存）' : '恢复内置默认（需保存）'}
         </button>
         <button type="button" className="twb-primary" disabled={!editable || !dirty} onClick={async () => {
           if (draft !== undefined && await resource.save(scope, draft)) setDraft(undefined)

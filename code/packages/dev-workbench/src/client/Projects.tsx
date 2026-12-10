@@ -1,3 +1,4 @@
+import { canContinueProjectSource } from './desktop-retest.js'
 import React, { useEffect, useRef, useState } from 'react'
 import { Bot, FolderInput, FolderOpen, Github, Plus, Settings2, Star, Trash2, X } from 'lucide-react'
 import type { ProjectDialog, WorkbenchState, WorkbenchStore } from './store.js'
@@ -142,7 +143,14 @@ export function ProjectModal({ store, state, services, dialog, busy }: { store: 
   // 项目根与项目标识必须同名（远端代码 + 独立文档的本地目录名不参与判定）：不一致时进会话只能回头追问目录归属。
   // 目录里已有项目配置时比较对象是清单标识，不再要求改成目录名。
   const hint = existing || dialog.source === 'unified' ? identityHint(suggestedId, dialog.path, dialog.scan?.projectId || '') : undefined
-  const canContinue = !starting && !idInvalid && !hint && (!existing || !!dialog.path.trim()) && (!remote || !!dialog.remoteUrl.trim())
+  const canContinue = !starting && !idInvalid && !hint && canContinueProjectSource(dialog.source, dialog.path, scanning || picking, dialog.error, dialog.scan) && (!remote || !!dialog.remoteUrl.trim())
+  const blockedReason = dialog.mode === 'init' && !canContinue && !starting
+    ? dialog.error ? '请修正目录，重新检查后再继续。'
+      : scanning || picking ? '等待目录检查完成。'
+      : idInvalid || hint ? '请先修正项目标识。'
+      : existing ? '请选择已有项目目录并通过检查。'
+      : remote ? '请先填写或选择仓库地址。' : ''
+    : ''
   const pickDirectory = async () => {
     setLocalError(''); setPicking(true)
     try {
@@ -187,6 +195,7 @@ export function ProjectModal({ store, state, services, dialog, busy }: { store: 
     }
   }}>
     <div className="twb-project-heading"><div><h2>{title}</h2><p>{dialog.mode === 'init' ? '说明目标和现有资料，Agent 会与你确认边界后生成方案。' : '默认只从工作台移除，项目文件与历史证据保留。'}</p></div><button aria-label="关闭项目操作" disabled={busy || starting} onClick={close}><X size={17} /></button></div>
+    <div className="twb-project-dialog-body">
     {dialog.mode === 'init' && <>
       <fieldset className="twb-init-sources"><legend>项目从哪里来？</legend>{SOURCE_OPTIONS.map(option => <label key={option.id} className={`twb-init-source-card ${dialog.source === option.id ? 'active' : ''}`}>
         <input type="radio" name="project-init-source" value={option.id} checked={dialog.source === option.id} onChange={() => store.updateProjectDialog({ source: option.id })} />
@@ -224,6 +233,7 @@ export function ProjectModal({ store, state, services, dialog, busy }: { store: 
       <p className="twb-muted">正在执行、分析或保存的项目需等操作完成后再移除。</p>
     </section>}
     {(dialog.error || localError) && <div className="twb-project-error twb-alert" role="alert"><span>{dialog.error || localError}</span></div>}
-    <div className="twb-project-actions"><button type="button" disabled={busy || starting} onClick={close}>取消</button>{dialog.mode === 'init' ? <button type="button" className="twb-primary" disabled={!canContinue || busy} onClick={() => { void start() }}>{starting ? '正在连接 Agent…' : '继续'}</button> : <button type="button" className={dialog.deleteFiles ? 'twb-danger' : 'twb-primary'} disabled={busy} onClick={() => { void store.removeProject() }}>{busy ? '正在保存…' : dialog.deleteFiles ? '确认移除并删除文件' : '确认移除项目'}</button>}</div>
+    </div>
+    <div className="twb-project-actions">{blockedReason && <small className="twb-muted" role="status">{blockedReason}</small>}<button type="button" disabled={busy || starting} onClick={close}>取消</button>{dialog.mode === 'init' ? <button type="button" className="twb-primary" disabled={!canContinue || busy} onClick={() => { void start() }}>{starting ? '正在连接 Agent…' : '继续'}</button> : <button type="button" className={dialog.deleteFiles ? 'twb-danger' : 'twb-primary'} disabled={busy} onClick={() => { void store.removeProject() }}>{busy ? '正在保存…' : dialog.deleteFiles ? '确认移除并删除文件' : '确认移除项目'}</button>}</div>
   </div></div>
 }

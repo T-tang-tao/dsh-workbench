@@ -25,8 +25,6 @@ const vectors = {
 
 // Golden hashes of the complete legacy payloads before extracting the texts.
 const legacyHashes = {
-  "initBare": "a3d25f442fd6652eac4d5e751d012a2e53d5e9525b36ade3f4c91d2a46fc813c",
-  "initRemote": "c2f3851c31047afe7890b537713e2fd182f70c85485b97ca842819d162ec1b53",
   "devBare": "209080a5d6fef8cbd6b0159392b80841e6f72d015ee1118a9c26eb7b1a7fb0a0",
   "devScoped": "39c5fa80b3296499806ad74367cb16fcf67e3148d2732d23c6a6d9c486d822d6",
   "proposalBare": "ff5b8d25af0216c677ec06d56081bc1fd5c1dc3b656a99a3ec32289707695c9b",
@@ -35,6 +33,16 @@ const legacyHashes = {
 
 describe('versioned client handoff prompts', () => {
   for (const [id, run] of Object.entries(vectors)) {
+    if (id === 'initBare' || id === 'initRemote') {
+      it(`uses the v2 initialization confirmation rule for ${id}`, () => {
+        expect(CLIENT_PROMPT_CATALOG['client.project-init.handoff'].version).toBe(2)
+        const result = JSON.stringify(run())
+        expect(result).toContain('未确认的可选字段留空交给 Host 标为待定')
+        expect(result).toContain('确认并初始化')
+        expect(result).toContain(id === 'initBare' ? '保留 {{brief}} 原始内容' : 'https://example.test/code')
+      })
+      continue
+    }
     it(`preserves the legacy ${id} payload`, () => {
       const digest = createHash('sha256').update(JSON.stringify(run())).digest('hex')
       expect(digest).toBe(legacyHashes[id as keyof typeof legacyHashes])

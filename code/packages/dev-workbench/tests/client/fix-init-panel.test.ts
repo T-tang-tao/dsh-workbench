@@ -106,6 +106,9 @@ describe('项目初始化草稿面板（修复阶段）', () => {
     expect(html).toContain('分支')
     expect(html).toContain('待定，未确认')
     expect(html).toContain('1 项按默认值待定')
+    expect(html).toContain('已核对并接受当前方案的')
+    expect(html).toMatch(/aria-label="确认并初始化"[^>]*disabled/)
+    expect(html).toContain('twb-init-footer')
   })
 
   it('常驻展示可核对的方案摘要与数据版本', async () => {

@@ -67,11 +67,12 @@ describe('deliver page fixes', () => {
   it('routes an empty task ledger according to project availability', async () => {
     const props = await fixture(undefined, [])
     const html = renderToStaticMarkup(React.createElement(AgentRecords, props))
-    expect(html).toContain('当前项目还没有 Agent 任务')
+    expect(html).toContain('工作区尚无 Agent 任务记录')
     expect(html).toContain('打开工作入口')
     expect(html).not.toContain('新建 / 接入项目')
     const state = { ...props.state, workspace: props.state.workspace && { ...props.state.workspace, projects: [] } }
     const withoutProjects = renderToStaticMarkup(React.createElement(AgentRecords, { ...props, state }))
+    expect(withoutProjects).toContain('工作区尚未登记项目')
     expect(withoutProjects).toContain('新建 / 接入项目')
   })
 

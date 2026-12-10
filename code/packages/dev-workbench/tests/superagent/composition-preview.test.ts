@@ -86,6 +86,14 @@ describe('composition-aware workflow preview', () => {
 })
 
 describe('composition-aware generated plan defaults', () => {
+  it('routes test design to case design without silently converting a formal run', () => {
+    const original = [plan[0], plan[3]]
+    const design = adaptDefaultCompositionPlan('test-design', original)
+    expect(design[1]).toMatchObject({ stage: 'testing', title: '设计功能用例', agentId: 'agent-tester', role: 'execute' })
+    expect(design[1].instruction).toContain('不启动正式测试')
+    expect(adaptDefaultCompositionPlan('test-run', original)[1]).toEqual(original[1])
+    expect(original[1].role).toBe('test')
+  })
   it('selects the dedicated UI/UX engineer for a UI design task without mutating the legacy default plan', () => {
     const original = [step('analysis', 'agent-product'), step('design', 'agent-architect')]
     const resolved = adaptDefaultCompositionPlan('ui-design', original)

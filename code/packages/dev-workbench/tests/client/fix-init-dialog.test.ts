@@ -82,8 +82,10 @@ describe('project init dialog validation and directory access', () => {
     expect(html).toContain('项目标识「order-service」与项目目录名「legacy-service」不一致')
     expect(html).toContain('改用目录名 legacy-service')
     expect(button(html, '继续')).toContain('disabled')
-    // 一键改用目录名后冲突消失，继续按钮恢复可用。
+    // 改名仍需成功完成只读检查；检查结果绑定当前目录。
     store.updateProjectDialog({ id: 'legacy-service' })
+    expect(button(renderModal(store), '继续')).toContain('disabled')
+    await store.scanProjectSource()
     const fixed = renderModal(store)
     expect(fixed).not.toContain('不一致')
     expect(button(fixed, '继续')).not.toContain('disabled')

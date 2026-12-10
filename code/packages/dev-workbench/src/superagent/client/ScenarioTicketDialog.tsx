@@ -144,7 +144,7 @@ export function ScenarioTicketDialog({ projectId, projectName, store, onClose, o
                 {checked.preview.steps?.map(step => (
                   <li key={step.stepId}>
                     <label className="sa-field">
-                      <span>{STAGE_LABEL[step.stage]} · {step.title} · {step.agentId}</span>
+                      <span>{checked.preview.kind === 'test-design' && step.stage === 'testing' ? '测试设计' : STAGE_LABEL[step.stage]} · {step.title} · {step.agentId}</span>
                       <select value={stepScopes[step.stepId] ?? ''} onChange={event => {
                         const value = event.target.value
                         setStepScopes(previous => {

@@ -21,6 +21,8 @@ export function initialSections(): Record<DomainId, SectionId> {
 const sameSections = (left: Record<DomainId, SectionId>, right: Record<DomainId, SectionId>): boolean => domains.every(domain => left[domain.id] === right[domain.id])
 /** 反馈 FB-20261031-033：整页刷新后项目选择回退到工作区默认项目。这里按工作区记住用户最后一次
  *  手动选中的项目，刷新后优先恢复；只有该记忆失效（项目被移除）时才回退到 defaultProjectId。 */
+import { canConfirmInitDefaults } from './desktop-retest.js'
+
 const projectMemoryKey = (workspaceRoot: string): string => `dsh.workbench.project:${workspaceRoot}`
 function readProjectMemory(workspaceRoot: string): string {
   try { return (globalThis.localStorage?.getItem(projectMemoryKey(workspaceRoot)) || '').trim() } catch { return '' }
@@ -49,6 +51,7 @@ export interface WorkbenchState {
   viewFilters: Record<string, ViewFilter>; caseTab: 'functional' | 'automation' | 'executable'; overviewProjectIds: string[]
   overview?: OverviewView; automation?: AutomationView; impact?: ImpactView; openApiPreview?: OpenApiPreview; releases?: ReleasesView; productDocsBaseline?: ProductDocsBaselineView
   projectDialog?: ProjectDialog; projectInit?: ProjectInitSession; contextGeneration: number
+  scenarioFocusByProject?: Readonly<Record<string, string>>
   files?: FileView; environments?: EnvironmentView
   /** 当前选中环境最近一次健康检测；未检测过时缺省，页面不得显示为健康。 */
   environmentHealth?: EnvironmentHealth
@@ -122,6 +125,17 @@ export class WorkbenchStore {
   private readonly drafts = new Map<string, Filters>()
   private readonly projectViewFilters = new Map<string, Record<string, ViewFilter>>()
   private readonly editorDrafts = new Map<string, unknown>()
+  scenarioFocus(workspace: string, projectId: string): string {
+    return this.state.scenarioFocusByProject?.[JSON.stringify([workspace, projectId])] ?? ''
+  }
+  setScenarioFocus(workspace: string, projectId: string, id: string): void {
+    const key = JSON.stringify([workspace, projectId])
+    if (this.scenarioFocus(workspace, projectId) === id) return
+    const next = { ...this.state.scenarioFocusByProject }
+    if (id) next[key] = id
+    else delete next[key]
+    this.patch({ scenarioFocusByProject: next })
+  }
   private readonly projectTabs = new Map<string, Pick<WorkbenchState, 'sections' | 'automationTab'>>()
   private filesGeneration = 0
   private environmentsGeneration = 0
@@ -484,11 +498,11 @@ export class WorkbenchStore {
     this.patchProjectInit({ planInvalidated: false, error: "" })
   }
   /** 确认并初始化：一次点击对应一次事务；失败时保留失败阶段与未执行项。 */
-  async executeProjectInit(initId: string, planDigest: string, expectedRevision: string): Promise<boolean> {
+  async executeProjectInit(initId: string, planDigest: string, expectedRevision: string, acceptedDefaultsDigest = ''): Promise<boolean> {
     const workspace = this.state.workspace
     const session = this.state.projectInit
     const status = session?.status
-    if (!workspace?.configured || !session || session.executing || session.planInvalidated || session.planEditsDirty || session.initId !== initId || !planDigest.trim() || !expectedRevision.trim() || status?.state !== "prepared" || !status.plan || (status.plan.blockingIssues?.length ?? 0) > 0 || status.planDigest !== planDigest || status.expectedRevision !== expectedRevision) return false
+    if (!workspace?.configured || !session || session.executing || session.planInvalidated || session.planEditsDirty || session.initId !== initId || !planDigest.trim() || !expectedRevision.trim() || status?.state !== "prepared" || !status.plan || !canConfirmInitDefaults(status.plan, acceptedDefaultsDigest) || (status.plan.blockingIssues?.length ?? 0) > 0 || status.planDigest !== planDigest || status.expectedRevision !== expectedRevision) return false
     this.patchProjectInit({ executing: true, error: "" })
     try {
       const result = await value(this.api.executeProjectInit({ workspaceRoot: workspace.workspaceRoot, initId, planDigest, expectedRevision, idempotencyKey: `${initId}:${planDigest}` }))

@@ -159,7 +159,7 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
       <aside aria-label="场景与步骤详情">
         {focused ? <>
           <h3>{focused.title}</h3>
-          <p>{focused.scenarioIds.map(label).join('、')} · {STAGE_LABEL[focused.stage]}</p>
+          <p>{focused.scenarioIds.map(label).join('、')} · {previewStageLabel(result?.kind, focused.stage)}</p>
           <p>{focused.reason ? reasons[focused.reason] : '角色原因未上报'} · {focused.agentId}</p>
           <p>Preset · {focused.preset || '不可用或未上报'}</p>
           {result?.diagnostics.filter(item => item.stepId === focused.stepId).map((item, index) => <p key={index}>{item.message}</p>)}
@@ -187,6 +187,10 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
   </section>
 }
 
+function previewStageLabel(kind: string | undefined, stage: keyof typeof STAGE_LABEL): string {
+  return kind === 'test-design' && stage === 'testing' ? '测试设计' : STAGE_LABEL[stage]
+}
+
 export function ScenarioExpectedFlow({ preview, focused, onFocus }: {
   preview: ScenarioTicketPreview
   focused: string
@@ -201,7 +205,7 @@ export function ScenarioExpectedFlow({ preview, focused, onFocus }: {
     {preview.diagnostics.filter(item => !item.stepId).map((item, index) => <p key={index}>{item.message}</p>)}
     {steps.length ? <ol className="twb-plain-list">{steps.map(step => <li key={step.stepId}>
       <button type="button" aria-pressed={step.stepId === focused} onClick={() => onFocus(step.stepId)}>{step.title}</button>
-      <span>{STAGE_LABEL[step.stage]} · {step.scenarioIds.map(label).join('、')}</span>
+      <span>{previewStageLabel(preview.kind, step.stage)} · {step.scenarioIds.map(label).join('、')}</span>
       {!!step.dependsOn?.length && <span className="twb-muted">前置 · {step.dependsOn.map(id => titles.get(id) ?? id).join('、')}</span>}
     </li>)}</ol> : <p className="twb-muted">Host 未返回步骤。</p>}
   </section>

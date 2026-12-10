@@ -970,7 +970,10 @@
 
 
 .twb-project-first { flex: 0 0 auto; gap: 6px; min-height: 34px; padding-inline: 10px; color: var(--twb-accent); border-color: color-mix(in srgb, var(--twb-accent) 30%, var(--twb-border)); background: color-mix(in srgb, var(--twb-accent) 6%, var(--twb-panel)); }
-.twb-project-init-dialog { max-width: 860px; }
+.twb-project-init-dialog { display: flex; flex-direction: column; overflow: hidden; max-width: 860px; }
+.twb-project-init-dialog > .twb-project-heading, .twb-project-init-dialog > .twb-project-actions { flex: 0 0 auto; }
+.twb-project-dialog-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.twb-project-actions > small { margin-right: auto; }
 .twb-project-dialog textarea,
 .twb-init-panel textarea { width: 100%; min-width: 0; resize: vertical; padding: 10px 11px; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-bg); color: var(--twb-ink); font: 12px/1.7 "Cascadia Code", Consolas, "Microsoft YaHei", monospace; }
 .twb-project-dialog textarea:hover,
@@ -1003,6 +1006,12 @@
 .twb-init-scan-warnings { margin: 9px 0 0; padding-left: 16px; color: var(--twb-warning); font-size: 11.5px; overflow-wrap: anywhere; }
 .twb-init-scan-warnings li + li { margin-top: 4px; }
 .twb-init-panel { display: flex; flex-direction: column; gap: 16px; width: 100%; min-width: 0; height: 100%; overflow: auto; padding: 18px; background: var(--twb-bg); }
+.twb-init-panel.twb-init-panel-active { overflow: hidden; padding: 0; gap: 0; }
+.twb-init-panel-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 16px; padding: 18px; overscroll-behavior: contain; }
+.twb-init-panel-scroll > * { flex: 0 0 auto; }
+.twb-init-footer { flex: 0 0 auto; padding: 10px 14px; border-top: 1px solid var(--twb-border); background: var(--twb-panel); }
+.twb-init-defaults-confirm { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.twb-collect-diagnostics { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; }
 .twb-init-panel-empty { align-items: center; justify-content: center; text-align: center; }
 .twb-init-panel-empty-icon { display: grid; place-items: center; width: 52px; height: 52px; border: 1px solid color-mix(in srgb, var(--twb-accent) 24%, var(--twb-border)); border-radius: 15px; color: var(--twb-accent); background: color-mix(in srgb, var(--twb-accent) 8%, var(--twb-panel)); }
 .twb-init-panel-empty h2 { font-size: 17px; }
@@ -2718,8 +2727,10 @@
 .twb-check-owned { opacity: .62; }
 
 /* Scenario visibility is a workspace-local view preference, not an ACL. */
-.twb-scenario-menu { position: relative; }
-.twb-scenario-menu-content { width: min(290px, calc(100vw - 32px)); }
+.twb-scenario-selector { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.twb-scenario-selector > span { white-space: nowrap; }
+.twb-scenario-visibility-body { display: grid; gap: 10px; margin-top: 12px; }
+.twb-scenario-visibility > summary { cursor: pointer; }
 .twb-scenario-option { display: flex; align-items: flex-start; gap: 8px; padding: 6px 4px; }
 .twb-scenario-option input[type="checkbox"] { flex: 0 0 auto; margin-top: 3px; }
 .twb-scenario-option span { display: flex; flex-direction: column; min-width: 0; gap: 2px; }

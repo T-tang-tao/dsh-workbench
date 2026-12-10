@@ -7,16 +7,25 @@ import { enterProject, type SuperagentServices } from './session.ts'
  * The sidebar entry opens the project conversation directly. The panel only renders
  * while the session is being created, or when no project can be opened.
  */
-export function SuperagentHome({ store, services }: { store: SuperagentStore; services: SuperagentServices }) {
+export function SuperagentHome({ store, services, openWorkspace }: { store: SuperagentStore; services: SuperagentServices; openWorkspace?: (configure: boolean) => void }) {
   const snap = useSyncExternalStore(store.subscribe, () => store.snapshot())
   const started = useRef(false)
   const [phase, setPhase] = useState<'entering' | 'ready' | 'failed'>('entering')
   const [error, setError] = useState<string>()
-
-  useEffect(() => { void store.connect() }, [store])
+  const [fresh, setFresh] = useState(false)
+  const reload = async () => {
+    setFresh(false)
+    await store.connect(true)
+    setFresh(true)
+  }
+  useEffect(() => {
+    let active = true
+    void store.connect(true).then(() => { if (active) setFresh(true) })
+    return () => { active = false }
+  }, [store])
 
   useEffect(() => {
-    if (started.current || !snap.workspace) return
+    if (started.current || !fresh || snap.loading || snap.error || !snap.workspace) return
     const preferred = preferredProject(snap.workspace)
     const project = snap.workspace.projects.find(item => item.id === preferred) ?? snap.workspace.projects[0]
     if (!project) { setPhase('ready'); return }
@@ -25,7 +34,7 @@ export function SuperagentHome({ store, services }: { store: SuperagentStore; se
       setPhase('failed')
       setError(reason instanceof Error ? reason.message : String(reason))
     })
-  }, [snap.workspace, store, services])
+  }, [fresh, snap.workspace, snap.loading, snap.error, store, services])
 
   const enter = (projectId: string): void => {
     setPhase('entering')
@@ -37,13 +46,15 @@ export function SuperagentHome({ store, services }: { store: SuperagentStore; se
     })
   }
 
-  if (!snap.workspace) {
+  if (!fresh || snap.loading || !snap.workspace || snap.error) {
+    const failed = fresh && !snap.loading && (!!snap.error || !snap.workspace)
     return (
       <div className="sa-home">
         <div className="sa-home-card">
           <p className="sa-eyebrow">SuperAgent</p>
-          <h1>正在连接工作台…</h1>
-          <p className="sa-sub">{snap.loading ? '读取项目与主控会话。' : snap.error ?? '暂时无法读取工作台项目。'}</p>
+          <h1>{failed ? '工作台项目读取失败' : '正在连接工作台…'}</h1>
+          <p className="sa-sub">{failed ? snap.error ?? '暂时无法读取工作台项目。' : '读取项目与主控会话。'}</p>
+          {failed && <button type="button" className="sa-project-card" onClick={() => { void reload() }}>重新读取</button>}
         </div>
       </div>
     )
@@ -66,14 +77,15 @@ export function SuperagentHome({ store, services }: { store: SuperagentStore; se
     <div className="sa-home">
       <div className="sa-home-card">
         <p className="sa-eyebrow">SuperAgent</p>
-        <h1>选择一个项目开始</h1>
-        <p className="sa-sub">问题、记录、需求都交给主控 Agent；右侧工作流显示流程、当前步骤和下一步动作。</p>
+        <h1>{snap.workspace.projects.length ? '选择一个项目开始' : snap.workspace.workspaceRoot ? '工作区尚未登记项目' : '尚未配置项目数据目录'}</h1>
+        <p className="sa-sub">{snap.workspace.projects.length ? '问题、记录、需求都交给主控 Agent；右侧显示当前步骤与下一步。' : '请先在工作台新建或接入项目。'}</p>
+        {!snap.workspace.projects.length && openWorkspace && <button type="button" className="sa-project-card" onClick={() => openWorkspace(!snap.workspace?.workspaceRoot)}>{snap.workspace.workspaceRoot ? '去工作空间新建 / 接入' : '去工作台配置'}</button>}
         {error && <p className="sa-banner bad">{error}</p>}
         <div className="sa-home-projects">
           {snap.workspace.projects.map(project => (
             <button key={project.id} className="sa-project-card" onClick={() => enter(project.id)}>
               <strong>{project.name}</strong>
-              <span>{project.projectRoot}</span>
+              <span>{project.id === preferredProject(snap.workspace!) ? '当前工作台项目 · ' : ''}{project.projectRoot}</span>
             </button>
           ))}
         </div>
