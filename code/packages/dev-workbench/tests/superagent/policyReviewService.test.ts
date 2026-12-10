@@ -152,8 +152,8 @@ describe('review policy wiring', () => {
     await rm(projectRoot, { recursive: true, force: true })
   })
 
-  function store(): Store {
-    const value = new Store(memoryDomain() as never)
+  function store(domain = memoryDomain()): Store {
+    const value = new Store(domain as never)
     stores.push(value)
     return value
   }
@@ -391,7 +391,8 @@ describe('review policy wiring', () => {
   }
 
   it('binds scoped writes to the live test assignment, saved workspace and project', async () => {
-    const repo = store()
+    const domain = memoryDomain()
+    const repo = store(domain)
     const { agentId, preset } = TEST_DEVELOPMENT_AGENT
     const step = { id: 'dev', title: '测试开发', stage: 'development' as const, agentId, instruction: '编写 pytest', status: 'RUNNING' as const }
     const { assignment, sessionId } = await runningDevelopment(repo, {
@@ -409,8 +410,26 @@ describe('review policy wiring', () => {
     }]]), { testAsset, context: async () => undefined, bind: async () => undefined })
     const request = { kind: 'script', action: 'write', path: 'test_check.py', expectedRevision: 'missing', text: 'def test_check(): assert True' } as const
     await expect(service.scopedTestAsset(request, sessionId)).resolves.toEqual({ revision })
+    const eventTable = domain.table('events')
+    expect(Array.from(eventTable.entries())).toEqual([
+      [expect.any(String), expect.objectContaining({ type: 'test-asset.saved', message: '测试资产 script · ' + revision })],
+    ])
+    await eventTable.put('old-save', {
+      eventId: 'old-save', ticketId: assignment.ticketId, at: NOW,
+      type: 'test-asset.saved', message: '测试资产 data/internal/customer.json · ' + revision,
+    })
+    await eventTable.put('invalid-save', {
+      eventId: 'invalid-save', ticketId: assignment.ticketId, at: NOW,
+      type: 'test-asset.saved', message: '测试资产 script/old-project.py · invalid-revision',
+    })
+    const projectedEvents = service.events(assignment.ticketId)
+    expect(projectedEvents.map(item => item.message)).toEqual([
+      '测试资产 data · ' + revision, '测试资产已保存', '测试资产 script · ' + revision,
+    ])
     const detail = service.ticket(assignment.ticketId, sessionId)
     expect(detail.sessions.find(item => item.sessionId === sessionId)?.testAssetWrites).toEqual([{ kind: 'script', revision }])
+    expect(detail.events).toEqual(projectedEvents)
+    expect((await service.runCenter('demo')).events).toEqual([...projectedEvents].sort((a, b) => b.at.localeCompare(a.at)))
     expect(testAsset).toHaveBeenCalledWith('demo', 'scope', request)
     await repo.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED' }))
     await expect(service.scopedTestAsset(request, sessionId)).rejects.toThrow(/已结束/)
