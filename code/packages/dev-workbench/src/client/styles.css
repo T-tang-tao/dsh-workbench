@@ -386,9 +386,9 @@
 .twb-inline-actions h3 { margin-right: auto; }
 .twb-editor-panel { min-width: 0; border: 1px solid var(--twb-border); border-radius: 7px; background: var(--twb-panel); }
 .twb-editor { display: flex; flex-direction: column; gap: 17px; padding: 20px 0; min-width: 0; }
-.twb-editor-panel > .twb-editor { padding: 16px; }
+.twb-editor-panel > .twb-editor-fields > .twb-editor { padding: 16px; }
 /* 编辑面板参照 Postman / MeterSphere：请求行 + 分区页签，面板固定在资产卡上方展开。 */
-.twb-editor-panel > .twb-editor.twb-editor-structured { padding: 0; gap: 0; }
+.twb-editor-panel > .twb-editor-fields > .twb-editor.twb-editor-structured { padding: 0; gap: 0; }
 .twb-editor-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: var(--twb-card-pad-y) var(--twb-card-pad-x); border-bottom: 1px solid var(--twb-border); }
 .twb-editor-heading { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .twb-editor-heading strong { font-size: 14px; }
@@ -469,7 +469,7 @@
 .twb-trace-row .twb-badge { margin-top: 5px; }
 @container workbench (max-width: 1200px) { .twb-overview-projects { grid-template-columns: repeat(4, minmax(0, 1fr)); } .twb-overview-projects > .twb-metric { border-bottom: 1px solid var(--twb-border); } .twb-credential { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container workbench (max-width: 800px) { .twb-overview-projects { grid-template-columns: repeat(2, minmax(0, 1fr)); } .twb-module-tree { grid-template-columns: minmax(0, 1fr); } .twb-split { grid-template-rows: auto minmax(0, 1fr); } .twb-tree-panel { position: static; border-right: 0; padding: 0; } .twb-split > .twb-tree-panel { overflow: visible; } .twb-tree-panel nav { flex-direction: row; flex-wrap: wrap; } .twb-form-grid, .twb-step-json { grid-template-columns: minmax(0, 1fr); } .twb-trace-row { grid-template-columns: minmax(0, 1fr); } }
-@container workbench (max-width: 520px) { .twb-credential { grid-template-columns: minmax(0, 1fr); } .twb-editor-panel > .twb-editor { padding: 16px; } .twb-scan-status { margin-left: 0; width: 100%; } }
+@container workbench (max-width: 520px) { .twb-credential { grid-template-columns: minmax(0, 1fr); } .twb-editor-panel > .twb-editor-fields > .twb-editor { padding: 16px; } .twb-scan-status { margin-left: 0; width: 100%; } }
 .twb-module { display: flex; flex-direction: column; gap: var(--twb-card-gap); min-width: 0; }
 .twb-module > .twb-overview { margin-bottom: 0; }
 .twb-module > .twb-runtime, .twb-module > .twb-artifacts { margin-top: 0; }
@@ -2767,3 +2767,6 @@
   overflow-wrap: anywhere;
 }
 .twb-work-plan-form .twb-step-dependency-list input { flex: none; width: auto; padding: 0; }
+
+.twb-editor-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
+.twb-editor-discard { padding: 8px 16px; border-bottom: 1px solid var(--twb-border); }
