@@ -6,6 +6,14 @@ export function isProfessionalReviewEntry(entry: string | undefined, kind: strin
   return entry === 'review' && kind === 'change'
 }
 
+/** Candidate v1 generated a product-analysis step for this entry. Reconfirm it before dispatch. */
+export function hasLegacyProfessionalReviewPlan(ticket: TicketRecord): boolean {
+  if (!isProfessionalReviewEntry(ticket.scenarioComposition?.entry, ticket.kind) || ticket.plan.length !== 1) return false
+  const [step] = ticket.plan
+  return step.id === 'step-analysis' && step.stage === 'analysis' && step.role === 'execute'
+    && step.agentId === 'agent-product' && step.instruction === ticket.goal && !step.dependsOn?.length
+}
+
 export function isProfessionalReviewStep(step: PlanStep | undefined): boolean {
   return step?.stage === 'analysis' && step.role === 'review'
     && step.agentId === REVIEWER_AGENT.code && stepReviewTarget(step) === 'code'

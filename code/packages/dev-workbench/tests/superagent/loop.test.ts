@@ -245,6 +245,29 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
       .toEqual([['analysis', 'review', 'agent-code-reviewer']])
     const created = await service.createTicket({ ...input, scenarioConfirmation: preview!.confirmation }, 'ui')
     expect(store.assignments(created.ticketId)).toHaveLength(0)
+    const legacy = await store.updateTicket(created.ticketId, current => {
+      const saved = current.scenarioComposition!
+      return {
+        ...current,
+        plan: [{
+          id: 'step-analysis', title: '分析执行', stage: 'analysis', role: 'execute', status: 'PENDING',
+          instruction: current.goal, agentId: 'agent-product',
+        }],
+        scenarioComposition: {
+          ...saved,
+          scenarioVersions: saved.scenarioVersions.map(scene => scene.id === 'review' ? { ...scene, version: 1 } : scene),
+          steps: [{ stepId: 'step-analysis', scenarioIds: ['review'], agentId: 'agent-product', preset: 'requirement-engineer' }],
+        },
+      }
+    })
+    await expect(service.startTicket(legacy.ticketId)).rejects.toThrow(/重新预览/)
+    const replanInput = { ticketId: legacy.ticketId, expectedRevision: store.ticket(legacy.ticketId)!.revision }
+    const pending = await service.previewScenarioReplan(replanInput)
+    expect(pending.steps).toEqual([{ stepId: 'step-analysis', title: '独立代码审核', stage: 'analysis', agentId: 'agent-code-reviewer', scenarioIds: ['review'] }])
+    expect(store.ticket(legacy.ticketId)?.plan[0].agentId).toBe('agent-product')
+    const confirmed = await service.confirmScenarioReplan({ ...replanInput, confirmation: pending.confirmation! })
+    expect(confirmed.ticketId).toBe(legacy.ticketId)
+    expect(store.assignments(legacy.ticketId)).toHaveLength(0)
     await service.startTicket(created.ticketId)
     const reviewAssignment = store.assignment(store.ticket(created.ticketId)!.activeAssignmentId!)!
     const session = reviewAssignment.currentSessionId!

@@ -35,7 +35,7 @@ import { projectExecutionState, ticketDetail, ticketView } from './views.ts'
 import { ApprovalDesk } from './approvals.ts'
 import { PromptBook } from './promptBook.ts'
 import { composeReviewerDispatch } from './reviewPrompts.ts'
-import { isProfessionalReviewGitRead } from './scenario-review.ts'
+import { hasLegacyProfessionalReviewPlan, isProfessionalReviewGitRead } from './scenario-review.ts'
 import { isDeepDevelopmentStep, isDeepEngineeringDispatch } from './engineering-mode.ts'
 import { resolveEngineeringFiles } from './engineering-evidence.ts'
 import { deepEngineeringReportSchema } from './schema.ts'
@@ -1170,7 +1170,7 @@ export class SuperagentService {
     if (!saved || this.store.assignments(ticket.ticketId).length > 0) return
     await this.checkScenarioWork(ticket)
     const current = await this.readScenarioComposition(ticket.projectId)
-    if (saved.resolverVersion !== COMPOSITION_RESOLVER_VERSION || current.workspaceRoot !== saved.workspaceIdentity
+    if (hasLegacyProfessionalReviewPlan(ticket) || saved.resolverVersion !== COMPOSITION_RESOLVER_VERSION || current.workspaceRoot !== saved.workspaceIdentity
       || current.workspaceRevision !== saved.workspaceRevision || current.projectRevision !== saved.projectRevision
       || JSON.stringify(current.scenarioVersions) !== JSON.stringify(saved.scenarioVersions)) {
       throw new Error(SCENARIO_STALE)
@@ -1417,7 +1417,10 @@ export class SuperagentService {
     if (composition.workspaceRoot !== saved.workspaceIdentity) throw new Error('任务所属工作区已变化')
     const sourceFingerprint = await this.checkScenarioSource(saved)
     const complete = ticket.stages.filter(stage => stage.status === 'PASSED').map(stage => stage.name)
-    const normalized = normalizePlan(input.plan ?? ticket.plan, ticket.goal)
+    const legacyPlan = !input.plan && hasLegacyProfessionalReviewPlan(ticket)
+      ? adaptDefaultCompositionPlan(ticket.kind, ticket.plan, undefined, saved.entry)
+      : ticket.plan
+    const normalized = normalizePlan(input.plan ?? legacyPlan, ticket.goal)
     const plan = applyReviewPolicy(normalized.filter(step => !complete.includes(step.stage))
       .map(step => ({ ...step, status: 'PENDING' as const })), this.projectPolicy(ticket.projectId)).plan
     const acceptance = input.acceptance ? input.acceptance.filter(item => item.text.trim()).map((item, index) => ({
