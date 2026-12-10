@@ -14,17 +14,17 @@ status: draft
 
 | 优先级 | 源码位置 | 可确认的结构问题 / 改进依据 | 实施归属 |
 |---|---|---|---|
-| P0 | client/Workbench.tsx:66–80, 201–241；scenarios/client/controls.tsx:22–38 | 现有场景管理位于下拉与 details 菜单，文案是「选择需要显示」；项目业务组合不能由此浏览偏好表达。多层标题、导航、环境及场景启动区争夺纵向空间。 | #198 |
-| P0 | client/modules/Home.tsx:158–205；scenarios/client/launch.tsx:57–69 | 目标输入、意图卡及各场景折叠启动区是不同操作面；虽已有产物说明，入口缺少统一的组合语义、前置与团队预览。五类工作列表并列，每类最多展示五条，需区分待决优先级与历史。 | #198 |
-| P0 | client/modules/agentCenter/AgentCenterHome.tsx:51–74, 279–309；ProjectFleetCanvas.tsx:105–128；client/modules/TeamPolicy.tsx:173–267 | Agent 中心已有总览/画布/运行中心及目录跳转，画布内再次提供项目选择；规则页独立展示工作区规则、项目规则和团队。应将全局资源、项目预期团队与任务实际团队明确分层，而非再创建第四套页面。 | #197 |
-| P1 | client/modules/agentCenter/TicketPodCard.tsx:36–105；client/styles.css:2213 | 单卡同时含身份、状态、执行人、会话链接、完整阶段条、风险与依赖；外层 article role=button 又包内层按钮，形成键盘与读屏语义风险。多个任务时不利于快速扫读。已有真实参与者、阶段、冲突判断必须保留。 | #197 |
-| P1 | client/modules/agentCenter/TicketDetailDrawer.tsx:66–82,141–173；client/styles.css:2300 | 已有 Escape 和焦点恢复，但 fixed 全窗口右侧 420px，可能遮挡宿主内容；五个详情分区共用 tabpanel，需完善键盘 tab 语义、区分桌面非模态停靠与窄容器模态。 | #197 |
-| P1 | client/styles.css:45–46,129,339,359–365,492,806–808,1791 | 全宽 shell、重复 section-head 规则、viewport media 与容器查询并存；应统一容器断点与共享组件层级，不能假定宿主窗口宽度等于插件可用宽度。保留宿主 token、减少动效支持。 | #198（共享基础） |
-| P1 | client/ui.tsx:20–30,101–117；client/modules/Requirements.tsx:51–53,92–110；Proposals.tsx:71–75,136–151 | 已有 Card、Status、Hint、Empty、Loading，但业务页面仍手工拼接卡片/列表，需求和方案使用长 details 内联展开；长详情推挤其他列表项，且状态映射须保持业务语义。 | #201 |
-| P1 | client/modules/UiDesignAssets.tsx:35–52；Execution.tsx:24,37；Changes.tsx:135–175；Releases.tsx:254–294 | 设计资产表格、测试范围/运行详情、远端配置/影响分析/版本计划、发布表格采用不同结构。按资产列表、运行现场、分步风险操作三种模板统一，不把运行与发布危险按钮隐藏。 | #201 |
-| P1 | client/modules/ProjectConfig.tsx:38–79；superagent/client/Home.tsx:45–69 | 配置页混合项目登记异常、Runtime、默认项目、迁移与项目列表；独立 SuperAgent 仍有连接及项目入口。分组设置与连接恢复，兼容原宿主入口，不再制造另一项目配置真相源。 | #198/#201 |
+| P0 | client/Workbench.tsx；scenarios/client/controls.tsx | 现有场景管理位于下拉与 details 菜单，文案是「选择需要显示」；项目业务组合不能由此浏览偏好表达。多层标题、导航、环境及场景启动区争夺纵向空间。 | #198 |
+| P0 | client/modules/Home.tsx；scenarios/client/launch.tsx | 目标输入、意图卡及各场景折叠启动区是不同操作面；虽已有产物说明，入口缺少统一的组合语义、前置与团队预览。五类工作列表并列，每类最多展示五条，需区分待决优先级与历史。 | #198 |
+| P0 | client/modules/agentCenter/AgentCenterHome.tsx；ProjectFleetCanvas.tsx；client/modules/TeamPolicy.tsx | Agent 中心已有总览/画布/运行中心及目录跳转，画布内再次提供项目选择；规则页独立展示工作区规则、项目规则和团队。应将全局资源、项目预期团队与任务实际团队明确分层，而非再创建第四套页面。 | #197 |
+| P1 | client/modules/agentCenter/TicketPodCard.tsx；client/styles.css | 单卡同时含身份、状态、执行人、会话链接、完整阶段条、风险与依赖；外层 article role=button 又包内层按钮，形成键盘与读屏语义风险。多个任务时不利于快速扫读。已有真实参与者、阶段、冲突判断必须保留。 | #197 |
+| P1 | client/modules/agentCenter/TicketDetailDrawer.tsx；client/styles.css | 已有 Escape 和焦点恢复，但 fixed 全窗口右侧 420px，可能遮挡宿主内容；五个详情分区共用 tabpanel，需完善键盘 tab 语义、区分桌面非模态停靠与窄容器模态。 | #197 |
+| P1 | client/styles.css | 全宽 shell、重复 section-head 规则、viewport media 与容器查询并存；应统一容器断点与共享组件层级，不能假定宿主窗口宽度等于插件可用宽度。保留宿主 token、减少动效支持。 | #198（共享基础） |
+| P1 | client/ui.tsx；client/modules/Requirements.tsx；Proposals.tsx | 已有 Card、Status、Hint、Empty、Loading，但业务页面仍手工拼接卡片/列表，需求和方案使用长 details 内联展开；长详情推挤其他列表项，且状态映射须保持业务语义。 | #201 |
+| P1 | client/modules/UiDesignAssets.tsx；Execution.tsx；Changes.tsx；Releases.tsx | 设计资产表格、测试范围/运行详情、远端配置/影响分析/版本计划、发布表格采用不同结构。按资产列表、运行现场、分步风险操作三种模板统一，不把运行与发布危险按钮隐藏。 | #201 |
+| P1 | client/modules/ProjectConfig.tsx；superagent/client/Home.tsx | 配置页混合项目登记异常、Runtime、默认项目、迁移与项目列表；独立 SuperAgent 仍有连接及项目入口。分组设置与连接恢复，兼容原宿主入口，不再制造另一项目配置真相源。 | #198/#201 |
 
-已核对 navigation.ts:41,67–75,101–139,163–217 的导航贡献、别名、旧深链与项目要求；禁止按截图数量或文件数宣称全部页面审查完成。尚未逐文件完整走读的子页面和交互见第 5 节。
+已核对 navigation.ts 的导航贡献、别名、旧深链与项目要求；禁止按截图数量或文件数宣称全部页面审查完成。尚未逐文件完整走读的子页面和交互见第 5 节。
 
 ## 2. 信息架构与布局（拟实施）
 
@@ -94,30 +94,30 @@ Agent中心：[跨项目总览] [选择项目 / 快速操作]
 
 | 优先级 / 页面 | 源码位置（相对 src/） | 现状、问题及具体设计 |
 |---|---|---|
-| P1 待我决定 | client/modules/Cockpit.tsx:124–142,190–235 | 角色、待审批 Ticket、项目汇总各有读取状态；先展现待决/阻塞及直接处理入口，再呈现全局概览。部分项目读取失败应保留「部分可见」说明，不把汇总当全量。 |
-| P1 工作中心 | client/WorkCenter.tsx:127–149,373–394,417–465,529–542,618–656 | 列表、详情、创建/归档/删除各有独立状态与弹窗；采用同一列表详情容器、稳定选中 ID、回到原筛选位置，归档与删除操作分离；不移除既有分页、项目关联、错误及权限检查。 |
-| P1 计划 | client/WorkPlanSection.tsx:164–223 | 创建计划、追加步骤和验收历史内联于各计划卡，多选原生 select 选择前置步骤不易辨识依赖。改为步骤序号/标题/状态的可搜索多选及清晰的依赖摘要；保留原 Host 顺序、依赖、人工验收和历史只读。 |
-| P1 执行历史 | client/WorkRunSection.tsx:47–64,156–183 | 运行、日志、筛选、取消各自有状态，现有明确「成功不等于验收」。统一 Run 列表及选中 Run 详情，失败和日志读取异常置前；取消原因、真实状态、日志分页和步骤关联保持原样。 |
-| P1 成果 | client/WorkArtifactSection.tsx:57–68,156–222 | 筛选及展开成果与评审/晋升操作在同一面。以版本/来源/状态/动作组成行，详细内容、评审理由及晋升结果进详情；保留来源 URL 安全策略、错误恢复及权限。 |
-| P1 UI 设计成果 | client/WorkUiDesignSection.tsx:16–18,451–587 | 页面清单、Mock 清单和版本登记/评审/验收/微调等多个弹窗。按「影响判定 → 设计版本 → 评审基线 → QA 与微调」展示状态，版本和任务关联不能靠文本推断；占位截图、实际截图、Mock 与未知明确区分。用户本次免做截图是开发交付授权，不能移除产品内实际 UI QA 证据门禁。 |
-| P1 项目 | client/Projects.tsx:180–219；client/modules/ProjectWorks.tsx:51–78 | 新建/接入/移除共用对话框并有不同来源；用分步选择来源、只读扫描结果和确认范围，移除不等于删除文件。关联 Work 是同一数据的投影，详情应跳转同一工作 ID，不复制 Work。 |
-| P1 项目资产 | client/modules/ProjectAssets.tsx:94–213 | 资产概览、模块矩阵、关系图、缺口、成果回链、文档并列且信息量大。先模块/资产类型筛选，按概览→关系→缺口→来源详情排列；关系仍只来自既有引用，缺数据不画虚假边。 |
-| P0 资料读取状态 | client/modules/ProjectFiles.tsx:19–45,113–122 | 页头 `listing?.files.length ?? 0` 在未读到快照时显示 0，不能区分未加载与真实空列表。计数按 loading/error/known 分层；上传队列、选择项、预览和删除分开；项目切换、取消与请求身份延用现有保护。 |
-| P1 Git 环境 | client/modules/GitEnvironment.tsx:36–151,173–176,203–213 | CLI/登录/账号项目/代理设置各有卡与读取状态；连接状态先于仓库列表，配置操作与只读检查分组。代理弹窗声明仅本机 git 配置，保留该范围提示及原写入确认；键盘焦点按统一弹窗规范。 |
-| P1 反馈 | client/modules/Feedback.tsx:51–52,131–136,167–175,209–216 | 问题列表、转换状态/关联需求、GitHub Issues 同步设置、记录对话框混合展示。列表仅保留业务筛选和记录/转换入口，同步配置移入本页次级区域；不得简化转换的关联需求验证、状态流转及同步保护。 |
-| P1 产品文档 | client/modules/ProductDocs.tsx:252–257,262–274 | 已有模块树、阅读区与文档覆盖未知说明，但创建首份文档/策划并列主按钮。按当前状态选择首要操作，保留文档树定位、基线/评审/版本历史，未确认的草稿不计入覆盖。 |
-| P1 开发任务 | client/modules/DevTasks.tsx:54–69 | 来源为采纳方案、版本测试计划和影响分析，选中内容汇总在侧栏。统一来源类型、搜索/选择及交接预览，明确从源资产发起而非另建状态；保留多选和无可用来源引导。 |
-| P1 用例 | client/modules/Cases.tsx:13,30,37 | 功能用例、自动化用例各自筛选及计数；明确「功能用例设计」与「已有自动化实现需运行验证」两个视图。展示 AC 与缺口，不让实施状态看似已经通过执行。 |
-| P1 接口与自动化 | client/modules/Automation.tsx:75–100,122–132 | 已有接口/业务场景 tab、筛选、OpenAPI 导入和结构化编辑。保留方向键与编辑分区；将接口定义和接口用例的层次、导入预览及编辑脏状态明确化，窄屏以独立编辑面板减少上下挤压。 |
-| P1 测试环境 | client/modules/Environments.tsx:8；EnvironmentManager.tsx:174–177,224–230 | 健康面板与嵌入管理器并列，编辑器含五个 tab，当前仅 aria-selected 与点击；补 roving tabindex、tab/tabpanel 关系与方向键，明确未保存草稿、配置检查/连通性检查；保留秘密字段与原保存校验。 |
-| P1 报告 | client/modules/Reports.tsx:20–21 | 已归档历史与 Agent 执行记录是不同口径。标题先说明归档来源，空态区分「未归档」「无访问」「读取失败」；按真实 Run ID 跳转完整性、原始证据和结果，不跨两套记录伪造关联。 |
-| P1 缺陷 | client/modules/Defects.tsx:33,68–70,86–87,114–120 | 列表内联长详情、状态选择、精确回归及登记弹窗。以严重度/状态/复现与证据摘要排序，详情保留期望/实际/回归用例及合法下一状态；无回归证据不能用 UI 绕过关闭条件。 |
-| P1 分析 | client/modules/Analysis.tsx:18–31 | 配置检查与需求覆盖风险并列，告警和备注不同展开状态。按「环境就绪 → 覆盖缺口 → 风险与建议」组织，不把分析 Agent 建议变成执行结论，不修改覆盖阈值。 |
-| P1 能力 | client/modules/CapabilityCenter.tsx:53–63,86–120,140 | 已有类型、可用性、健康、来源筛选及能力 schema 展开。继续使用真实目录，增加项目所需/实际使用的区分，不以目录存在表示已授权或已调用；敏感 schema 内容按既有边界。 |
-| P1 执行记录 | client/modules/AgentRecords.tsx:79–97 | Agent 任务账与初始化记录分开；空任务账给出新建/接入项目操作。按当前项目是否存在选择空态行动，有项目无任务时引导执行，不将初始化中断当成功；会话不可用和执行证据缺失分开。 |
-| P1 独立 SuperAgent | superagent/client/BoardPanel.tsx:95,186–207,253–415,654,754；ChatTab.tsx:26–54 | 独立宿主任务面已有项目选择、任务分组、选中任务/通讯记录/运行中心覆盖层及宿主会话 slot。保留会话 slot 和旧路由，统一状态词汇、项目标题、任务与详情层级；不再在该面另造场景配置入口或执行数据。 |
-| P1 任务详情/审批 | superagent/client/TicketModal.tsx:40,90–133,204–257；PolicyEditor.tsx:63–87 | 任务详情包含目标、审批、阶段、验收、重试；策略编辑另有字段组。审批及验收决策置于明显区域，历史和正文可折叠，操作保留原授权/原因/禁用态与重试范围；不将用户本次开发授权推广为产品内免审批。 |
-| P1 运行中心 | superagent/client/RunCenter.tsx:85–125 | 已有项目执行状态、隔离资源及事件（视图最多展示 50 条事件）。保留原始系统作为正文权威，明确有限列表范围、筛选和更多记录入口；操作继续走现有恢复接口。 |
+| P1 待我决定 | client/modules/Cockpit.tsx | 角色、待审批 Ticket、项目汇总各有读取状态；先展现待决/阻塞及直接处理入口，再呈现全局概览。部分项目读取失败应保留「部分可见」说明，不把汇总当全量。 |
+| P1 工作中心 | client/WorkCenter.tsx | 列表、详情、创建/归档/删除各有独立状态与弹窗；采用同一列表详情容器、稳定选中 ID、回到原筛选位置，归档与删除操作分离；不移除既有分页、项目关联、错误及权限检查。 |
+| P1 计划 | client/WorkPlanSection.tsx | 创建计划、追加步骤和验收历史内联于各计划卡，多选原生 select 选择前置步骤不易辨识依赖。改为步骤序号/标题/状态的可搜索多选及清晰的依赖摘要；保留原 Host 顺序、依赖、人工验收和历史只读。 |
+| P1 执行历史 | client/WorkRunSection.tsx | 运行、日志、筛选、取消各自有状态，现有明确「成功不等于验收」。统一 Run 列表及选中 Run 详情，失败和日志读取异常置前；取消原因、真实状态、日志分页和步骤关联保持原样。 |
+| P1 成果 | client/WorkArtifactSection.tsx | 筛选及展开成果与评审/晋升操作在同一面。以版本/来源/状态/动作组成行，详细内容、评审理由及晋升结果进详情；保留来源 URL 安全策略、错误恢复及权限。 |
+| P1 UI 设计成果 | client/WorkUiDesignSection.tsx | 页面清单、Mock 清单和版本登记/评审/验收/微调等多个弹窗。按「影响判定 → 设计版本 → 评审基线 → QA 与微调」展示状态，版本和任务关联不能靠文本推断；占位截图、实际截图、Mock 与未知明确区分。用户本次免做截图是开发交付授权，不能移除产品内实际 UI QA 证据门禁。 |
+| P1 项目 | client/Projects.tsx；client/modules/ProjectWorks.tsx | 新建/接入/移除共用对话框并有不同来源；用分步选择来源、只读扫描结果和确认范围，移除不等于删除文件。关联 Work 是同一数据的投影，详情应跳转同一工作 ID，不复制 Work。 |
+| P1 项目资产 | client/modules/ProjectAssets.tsx | 资产概览、模块矩阵、关系图、缺口、成果回链、文档并列且信息量大。先模块/资产类型筛选，按概览→关系→缺口→来源详情排列；关系仍只来自既有引用，缺数据不画虚假边。 |
+| P0 资料读取状态 | client/modules/ProjectFiles.tsx | 页头 `listing?.files.length ?? 0` 在未读到快照时显示 0，不能区分未加载与真实空列表。计数按 loading/error/known 分层；上传队列、选择项、预览和删除分开；项目切换、取消与请求身份延用现有保护。 |
+| P1 Git 环境 | client/modules/GitEnvironment.tsx | CLI/登录/账号项目/代理设置各有卡与读取状态；连接状态先于仓库列表，配置操作与只读检查分组。代理弹窗声明仅本机 git 配置，保留该范围提示及原写入确认；键盘焦点按统一弹窗规范。 |
+| P1 反馈 | client/modules/Feedback.tsx | 问题列表、转换状态/关联需求、GitHub Issues 同步设置、记录对话框混合展示。列表仅保留业务筛选和记录/转换入口，同步配置移入本页次级区域；不得简化转换的关联需求验证、状态流转及同步保护。 |
+| P1 产品文档 | client/modules/ProductDocs.tsx | 已有模块树、阅读区与文档覆盖未知说明，但创建首份文档/策划并列主按钮。按当前状态选择首要操作，保留文档树定位、基线/评审/版本历史，未确认的草稿不计入覆盖。 |
+| P1 开发任务 | client/modules/DevTasks.tsx | 来源为采纳方案、版本测试计划和影响分析，选中内容汇总在侧栏。统一来源类型、搜索/选择及交接预览，明确从源资产发起而非另建状态；保留多选和无可用来源引导。 |
+| P1 用例 | client/modules/Cases.tsx | 功能用例、自动化用例各自筛选及计数；明确「功能用例设计」与「已有自动化实现需运行验证」两个视图。展示 AC 与缺口，不让实施状态看似已经通过执行。 |
+| P1 接口与自动化 | client/modules/Automation.tsx | 已有接口/业务场景 tab、筛选、OpenAPI 导入和结构化编辑。保留方向键与编辑分区；将接口定义和接口用例的层次、导入预览及编辑脏状态明确化，窄屏以独立编辑面板减少上下挤压。 |
+| P1 测试环境 | client/modules/Environments.tsx；EnvironmentManager.tsx | 健康面板与嵌入管理器并列，编辑器含五个 tab，当前仅 aria-selected 与点击；补 roving tabindex、tab/tabpanel 关系与方向键，明确未保存草稿、配置检查/连通性检查；保留秘密字段与原保存校验。 |
+| P1 报告 | client/modules/Reports.tsx | 已归档历史与 Agent 执行记录是不同口径。标题先说明归档来源，空态区分「未归档」「无访问」「读取失败」；按真实 Run ID 跳转完整性、原始证据和结果，不跨两套记录伪造关联。 |
+| P1 缺陷 | client/modules/Defects.tsx | 列表内联长详情、状态选择、精确回归及登记弹窗。以严重度/状态/复现与证据摘要排序，详情保留期望/实际/回归用例及合法下一状态；无回归证据不能用 UI 绕过关闭条件。 |
+| P1 分析 | client/modules/Analysis.tsx | 配置检查与需求覆盖风险并列，告警和备注不同展开状态。按「环境就绪 → 覆盖缺口 → 风险与建议」组织，不把分析 Agent 建议变成执行结论，不修改覆盖阈值。 |
+| P1 能力 | client/modules/CapabilityCenter.tsx | 已有类型、可用性、健康、来源筛选及能力 schema 展开。继续使用真实目录，增加项目所需/实际使用的区分，不以目录存在表示已授权或已调用；敏感 schema 内容按既有边界。 |
+| P1 执行记录 | client/modules/AgentRecords.tsx | Agent 任务账与初始化记录分开；空任务账给出新建/接入项目操作。按当前项目是否存在选择空态行动，有项目无任务时引导执行，不将初始化中断当成功；会话不可用和执行证据缺失分开。 |
+| P1 独立 SuperAgent | superagent/client/BoardPanel.tsx；ChatTab.tsx | 独立宿主任务面已有项目选择、任务分组、选中任务/通讯记录/运行中心覆盖层及宿主会话 slot。保留会话 slot 和旧路由，统一状态词汇、项目标题、任务与详情层级；不再在该面另造场景配置入口或执行数据。 |
+| P1 任务详情/审批 | superagent/client/TicketModal.tsx；PolicyEditor.tsx | 任务详情包含目标、审批、阶段、验收、重试；策略编辑另有字段组。审批及验收决策置于明显区域，历史和正文可折叠，操作保留原授权/原因/禁用态与重试范围；不将用户本次开发授权推广为产品内免审批。 |
+| P1 运行中心 | superagent/client/RunCenter.tsx | 已有项目执行状态、隔离资源及事件（视图最多展示 50 条事件）。保留原始系统作为正文权威，明确有限列表范围、筛选和更多记录入口；操作继续走现有恢复接口。 |
 
 ### 6.1 页面交付顺序及边界
 

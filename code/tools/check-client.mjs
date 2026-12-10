@@ -12,7 +12,8 @@ const MAX_CLIENT_BYTES = 4_000_000
 for (const target of selectedPackages()) {
   // Exercise the delivered ModuleLoader module, including read-only ESM exports.
   const source = await readFile(join(root, 'packages', target.dir, 'lib/client.js'), 'utf8')
-  assert.ok(source.length <= MAX_CLIENT_BYTES, `${target.name} client.js exceeds ${MAX_CLIENT_BYTES} bytes: ${source.length}`)
+  const bytes = Buffer.byteLength(source, 'utf8')
+  assert.ok(bytes <= MAX_CLIENT_BYTES, `${target.name} client.js exceeds ${MAX_CLIENT_BYTES} bytes: ${bytes}`)
   let contribution
   const styles = []
   const disposers = []
