@@ -174,6 +174,7 @@ export function reviewOutcome(
   reviews: ReviewRecord[],
   ticket: TicketRecord,
   head?: string,
+  testAssetReview?: { revision?: string; requiresCommit: boolean },
 ): 'PASS' | 'NEEDS_FIX' | 'BLOCKED' | 'STALE' | 'MISSING' | undefined {
   const reviewStep = stageSteps(ticket).find(step => step.role === 'review')
   if (!reviewStep) return undefined
@@ -185,7 +186,8 @@ export function reviewOutcome(
   if (review.result === 'NEEDS_FIX') return 'NEEDS_FIX'
   if (review.result === 'BLOCKED') return 'BLOCKED'
   if (target === 'code') {
-    if (!review.commit || !head || review.commit !== head) return 'STALE'
+    if (testAssetReview && (!testAssetReview.revision || review.artifactRevision !== testAssetReview.revision)) return 'STALE'
+    if (testAssetReview?.requiresCommit !== false && (!review.commit || !head || review.commit !== head)) return 'STALE'
     const blocking = review.findings.filter(item => ['BLOCKER', 'CRITICAL', 'MAJOR'].includes(item.severity))
     if (blocking.length > 0) return 'NEEDS_FIX'
   }

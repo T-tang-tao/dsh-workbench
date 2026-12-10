@@ -117,7 +117,7 @@ export function ticketDetail(store: Store, ticket: TicketRecord, view: TicketVie
   // In-session read inventory is internal; only cited evidence belongs in the report view.
   const storedSessions = store.sessions(ticket.ticketId)
   const firstEvidenceIndex = Math.max(0, storedSessions.length - 64)
-  const sessions = storedSessions.map(({ auditReads: _auditReads, toolEvidence, testAssetWrites, ...item }, index) =>
+  const sessions = storedSessions.map(({ auditReads: _auditReads, testAssetReviewFiles: _testAssetReviewFiles, toolEvidence, testAssetWrites, ...item }, index) =>
     index < firstEvidenceIndex ? item : { ...item, toolEvidence, testAssetWrites })
   const reports = store.reports(ticket.ticketId).map(item => ({ ...item }))
   const evalRecord = ticket.latestEvalId ? store.eval(ticket.latestEvalId) : undefined

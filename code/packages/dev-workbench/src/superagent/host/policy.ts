@@ -4,8 +4,8 @@ import type { Store } from './store.ts'
 import type { ApprovalRecord, MandateRecord, PolicyRecord, TicketRecord } from './schema.ts'
 import { endStaleAssignments } from './recovery.ts'
 import { AUDIT_READ, TECHNICAL_AUDIT } from './technical-audit.ts'
-import { TEST_DEVELOPMENT_AGENT } from './agents.ts'
-import { isTestDevelopmentStep, TEST_ASSET_TOOL } from './test-development.ts'
+import { REVIEWER_AGENT, REVIEWER_PRESET, TEST_DEVELOPMENT_AGENT } from './agents.ts'
+import { isTestDevelopmentStep, testAssetReviewScope, TEST_ASSET_TOOL } from './test-development.ts'
 
 export interface SessionIdentity {
   sessionId: string
@@ -128,10 +128,15 @@ export class PolicyEngine {
     if (identity.agentId === TEST_DEVELOPMENT_AGENT.agentId || tool === TEST_ASSET_TOOL) {
       const assignment = this.store.assignment(identity.assignmentId)
       const step = assignment?.stepId ? ticket.plan.find(item => item.id === assignment.stepId) : undefined
-      if (identity.role !== 'worker' || identity.agentId !== TEST_DEVELOPMENT_AGENT.agentId
-        || identity.preset !== TEST_DEVELOPMENT_AGENT.preset || !isTestDevelopmentStep(ticket, step)
-        || ![TEST_ASSET_TOOL, 'dsh_superagent_report', 'dsh_superagent_read'].includes(tool)) {
-        return { reason: '测试开发只允许操作当前任务的测试资产、查看任务和汇报', hard: true, operation: tool }
+      const action = (args as { action?: unknown } | null)?.action
+      const testDeveloper = identity.role === 'worker' && identity.agentId === TEST_DEVELOPMENT_AGENT.agentId
+        && identity.preset === TEST_DEVELOPMENT_AGENT.preset && isTestDevelopmentStep(ticket, step)
+        && [TEST_ASSET_TOOL, 'dsh_superagent_report', 'dsh_superagent_read'].includes(tool)
+      const testReviewer = identity.role === 'worker' && identity.agentId === REVIEWER_AGENT.code
+        && identity.preset === REVIEWER_PRESET.code && tool === TEST_ASSET_TOOL
+        && (action === 'review' || action === 'read') && testAssetReviewScope(ticket, step)
+      if (!testDeveloper && !testReviewer) {
+        return { reason: '测试资产操作限当前测试开发；独立审核只能读取本步骤的测试资产', hard: true, operation: tool }
       }
     }
     const policy = this.store.policy(`policy-${ticket.ticketId}-${this.policyVersion(ticket)}`) ?? this.store.policy(`policy-${ticket.ticketId}-1`)

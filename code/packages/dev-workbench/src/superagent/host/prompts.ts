@@ -140,6 +140,7 @@ export const STAGE_CHECKS: Record<StageName, readonly CheckName[]> = {
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
     CHECK_NAMES.unresolved, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
     CHECK_NAMES.formalTest, CHECK_NAMES.deepEngineeringEvidence, CHECK_NAMES.codeReview, CHECK_NAMES.codeReviewCommit,
+    CHECK_NAMES.testAssetReviewRevision,
   ],
   testing: [
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
@@ -166,8 +167,12 @@ export function stageCheckContracts(stage: StageName): CheckContract[] {
 }
 
 /** 验收契约段：只列本阶段会被判定的 check，口径由 `eval.ts` 定义。 */
-export function acceptanceContractBlock(stage: StageName, deepExecution = false): string {
-  const contracts = stageCheckContracts(stage).filter(item => deepExecution || item.name !== CHECK_NAMES.deepEngineeringEvidence)
+export function acceptanceContractBlock(stage: StageName, deepExecution = false, testAssets?: { requiresCommit: boolean }): string {
+  const contracts = stageCheckContracts(stage).filter(item =>
+    (deepExecution || item.name !== CHECK_NAMES.deepEngineeringEvidence)
+    && (testAssets || item.name !== CHECK_NAMES.testAssetReviewRevision)
+    && (testAssets?.requiresCommit !== false || item.name !== CHECK_NAMES.codeReviewCommit))
+
   if (contracts.length === 0) return ''
   return [
     '验收契约（本阶段会被判定的机检项，名字即 Eval check 名；每条都要在 evidence 里留可核查证据）：',
@@ -308,6 +313,7 @@ export interface WorkerPromptFacts {
   imported: string
   prior: string
   reviewBlock: string
+  testAssetReview?: { requiresCommit: boolean }
   reviewFragments?: readonly PromptTrace['fragments'][number][]
   repairBlock: string
   mode?: string
@@ -369,7 +375,7 @@ export function buildWorkerPromptWithTrace(facts: WorkerPromptFacts): WorkerProm
   // 摘空后只剩标题会留下一个空壳段落，宁可整段不出现。
   const importedSummary = summarizeDynamic(imported, ticket.goal)
   const deepExecution = Boolean(facts.deepEngineeringReview && !reviewBlock)
-  const contract = acceptanceContractBlock(ticket.stage, deepExecution)
+  const contract = acceptanceContractBlock(ticket.stage, deepExecution, facts.testAssetReview)
   const retry = mode ? `这是同一 Ticket 的重试（${mode}），Ticket、Assignment 与阶段都不变，请接着未完成的部分继续。` : ''
   const engineeringContract = deepExecution
     ? ' 深度开发还须填 engineeringReport：scope、findings、tradeoffs、remainingRisks、evidenceLocators、performance。未测填 not-measured，不适用填 not-applicable，均写明原因；实测须引用同口径的基线和改动后正式运行。'

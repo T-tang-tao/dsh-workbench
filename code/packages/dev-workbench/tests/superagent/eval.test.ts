@@ -34,6 +34,28 @@ describe('evaluate', () => {
     expect(result.checks.find(c => c.name === 'acceptance-evidence')?.ok).toBe(true)
   })
 
+  it('binds automation review to test assets and retains the commit check for mixed work', () => {
+    const revision = 'a'.repeat(64)
+    const reviewer = { ...assignment, role: 'review' as const, stage: 'development' as const }
+    const reviewed = {
+      reviewId: 'rv', ticketId: 'SA-1', assignmentId: reviewer.assignmentId, sessionId: session.sessionId,
+      stage: 'development' as const, reviewerAgentId: 'agent-code-reviewer', targetKind: 'code' as const,
+      result: 'PASS' as const, summary: '通过', findings: [], round: 1, createdAt: session.startedAt,
+      artifactRevision: revision,
+    }
+    const assess = (over: Partial<EvalInput>) => evaluate(input({
+      ticket: ticket({ kind: 'automation', stage: 'development' }), assignment: reviewer,
+      requiredReviews: ['code'], reviews: [reviewed],
+      testAssetReview: { revision, requiresCommit: false }, ...over,
+    }))
+    expect(assess({}).gate).toBe('PASS')
+    expect(assess({ testAssetReview: { revision: 'b'.repeat(64), requiresCommit: false } }).gate).not.toBe('PASS')
+    expect(assess({ testAssetReview: { requiresCommit: false } }).gate).not.toBe('PASS')
+    expect(assess({ testAssetReview: { revision, requiresCommit: true }, headCommit: 'head' }).gate).not.toBe('PASS')
+    expect(assess({
+      testAssetReview: { revision, requiresCommit: true }, reviews: [{ ...reviewed, commit: 'head' }], headCommit: 'head',
+    }).gate).toBe('PASS')
+  })
   it('is incomplete when evidence is missing', () => {
     const result = evaluate(input({ report: report({ evidence: [{ acId: 'AC-1', kind: 'file', locator: 'x', note: 'x' }] }) }))
     expect(result.gate).toBe('INCOMPLETE')

@@ -207,7 +207,7 @@ export function resolveCompositionPreview(input: CompositionPreviewInput, regist
     if (!planIds.has(stepId) || !registry.get(sceneId)) diagnostics.push(diagnostic('invalid-step-scenario', 'block', '步骤业务场景无效：' + sceneId, stepId))
   }
   const roles = new Map<string, { agentId: string; preset: string; stepIds: string[]; scenarioIds: string[]; reasons: RoleReason[] }>()
-  const steps = input.plan.map(original => {
+  const steps = input.plan.map((original, index) => {
     const step = { ...original, ...(original.dependsOn ? { dependsOn: [...original.dependsOn] } : {}) }
     if (!resolved.route.stages.includes(step.stage)) diagnostics.push(diagnostic('step-outside-route', 'block', '计划步骤不在当前路由阶段内。', step.id))
     const explicitScene = input.stepScenarioIds && Object.hasOwn(input.stepScenarioIds, step.id) ? input.stepScenarioIds[step.id] : undefined
@@ -218,6 +218,10 @@ export function resolveCompositionPreview(input: CompositionPreviewInput, regist
     }
     const testDevelopment = resolved.kind === 'automation' && owners.includes('testing') && step.stage === 'development' && step.role !== 'review'
     const usesTestDeveloper = testDevelopment && step.agentId === TEST_DEVELOPMENT_AGENT.agentId
+    if (usesTestDeveloper && !input.plan.slice(index + 1).some(item =>
+      item.stage === 'development' && item.role === 'review' && stepReviewTarget(item) === 'code')) {
+      diagnostics.push(diagnostic('missing-test-asset-review', 'block', '测试自动化开发后需要独立审核测试资产。', step.id))
+    }
     if (testDevelopment && !usesTestDeveloper) {
       diagnostics.push(diagnostic('test-development-role-mismatch', 'block', '测试自动化开发须使用测试开发角色；产品开发必须作为明确独立的业务步骤。', step.id))
     }

@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AGENT_SEEDS, TEST_DEVELOPMENT_AGENT } from '../../src/superagent/host/agents.ts'
+import { AGENT_SEEDS, REVIEWER_AGENT, REVIEWER_PRESET, TEST_DEVELOPMENT_AGENT } from '../../src/superagent/host/agents.ts'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
 import type { PolicyEngine, SessionIdentity } from '../../src/superagent/host/policy.ts'
 import { Runtime } from '../../src/superagent/host/runtime.ts'
@@ -390,33 +390,43 @@ describe('review policy wiring', () => {
     return { assignment, sessionId }
   }
 
-  it('binds scoped writes to the live test assignment, saved workspace and project', async () => {
+  it('binds a read-only review to current assets saved by the test development assignment', async () => {
     const domain = memoryDomain()
     const repo = store(domain)
     const { agentId, preset } = TEST_DEVELOPMENT_AGENT
     const step = { id: 'dev', title: '测试开发', stage: 'development' as const, agentId, instruction: '编写 pytest', status: 'RUNNING' as const }
+    const reviewStep = {
+      id: 'review', title: '测试资产审核', stage: 'development' as const, agentId: REVIEWER_AGENT.code,
+      role: 'review' as const, instruction: '审核实际测试资产', status: 'RUNNING' as const, dependsOn: ['dev'],
+    }
     const { assignment, sessionId } = await runningDevelopment(repo, {
-      kind: 'automation', plan: [step],
+      kind: 'automation', plan: [step, reviewStep],
       scenarioComposition: {
         entry: 'testing:automation-dev', resolverVersion: 1, workspaceIdentity: 'scope', workspaceRevision: 0, projectRevision: 0,
         scenarioVersions: [], primaryScenarioIds: ['testing'], requiredScenarioIds: ['testing'],
         steps: [{ stepId: step.id, scenarioIds: ['testing'], agentId, preset }],
       },
     })
-    const revision = 'a'.repeat(64)
-    const testAsset = vi.fn(async () => ({ revision }))
-    const service = makeService(repo, undefined, new Map([[sessionId, {
+    const saved = 'a'.repeat(64)
+    let current = saved
+    let persisted = false
+    const testAsset = vi.fn(async (_projectId: string, _workspace: string, request: { action: string }) => {
+      if (request.action === 'write') persisted = true
+      return { revision: persisted ? current : 'missing' }
+    })
+    const identities = new Map<string, SessionIdentity>([[sessionId, {
       sessionId, assignmentId: assignment.assignmentId, ticketId: assignment.ticketId, agentId, role: 'worker', preset,
-    }]]), { testAsset, context: async () => undefined, bind: async () => undefined })
+    }]])
+    const service = makeService(repo, undefined, identities, { testAsset, context: async () => undefined, bind: async () => undefined })
     const request = { kind: 'script', action: 'write', path: 'test_check.py', expectedRevision: 'missing', text: 'def test_check(): assert True' } as const
-    await expect(service.scopedTestAsset(request, sessionId)).resolves.toEqual({ revision })
+    await expect(service.scopedTestAsset(request, sessionId)).resolves.toEqual({ revision: saved })
     const eventTable = domain.table('events')
     expect(Array.from(eventTable.entries())).toEqual([
-      [expect.any(String), expect.objectContaining({ type: 'test-asset.saved', message: '测试资产 script · ' + revision })],
+      [expect.any(String), expect.objectContaining({ type: 'test-asset.saved', message: '测试资产 script · ' + saved })],
     ])
     await eventTable.put('old-save', {
       eventId: 'old-save', ticketId: assignment.ticketId, at: NOW,
-      type: 'test-asset.saved', message: '测试资产 data/internal/customer.json · ' + revision,
+      type: 'test-asset.saved', message: '测试资产 data/internal/customer.json · ' + saved,
     })
     await eventTable.put('invalid-save', {
       eventId: 'invalid-save', ticketId: assignment.ticketId, at: NOW,
@@ -424,16 +434,59 @@ describe('review policy wiring', () => {
     })
     const projectedEvents = service.events(assignment.ticketId)
     expect(projectedEvents.map(item => item.message)).toEqual([
-      '测试资产 data · ' + revision, '测试资产已保存', '测试资产 script · ' + revision,
+      '测试资产 data · ' + saved, '测试资产已保存', '测试资产 script · ' + saved,
     ])
     const detail = service.ticket(assignment.ticketId, sessionId)
-    expect(detail.sessions.find(item => item.sessionId === sessionId)?.testAssetWrites).toEqual([{ kind: 'script', revision }])
+    expect(detail.sessions.find(item => item.sessionId === sessionId)?.testAssetWrites).toEqual([{ kind: 'script', revision: saved }])
     expect(detail.events).toEqual(projectedEvents)
     expect((await service.runCenter('demo')).events).toEqual([...projectedEvents].sort((a, b) => b.at.localeCompare(a.at)))
     expect(testAsset).toHaveBeenCalledWith('demo', 'scope', request)
     await repo.updateAssignment(assignment.assignmentId, current => ({ ...current, status: 'ENDED' }))
     await expect(service.scopedTestAsset(request, sessionId)).rejects.toThrow(/已结束/)
-    expect(testAsset).toHaveBeenCalledTimes(1)
+    expect(testAsset).toHaveBeenCalledTimes(2)
+
+    const reviewSession = 'sa-reviewer-test-assets'
+    const reviewAssignment = {
+      ...assignment, agentId: REVIEWER_AGENT.code, assignmentId: 'asg-review', stepId: reviewStep.id,
+      sessionIds: [reviewSession], currentSessionId: reviewSession, role: 'review' as const,
+    }
+    await repo.putAssignment(reviewAssignment)
+    await repo.putSession({
+      ...repo.session(sessionId)!, sessionId: reviewSession, assignmentId: reviewAssignment.assignmentId,
+      agentId: REVIEWER_AGENT.code, preset: REVIEWER_PRESET.code, testAssetReviewFiles: undefined,
+    })
+    identities.set(reviewSession, {
+      ...identities.get(sessionId)!, sessionId: reviewSession, assignmentId: reviewAssignment.assignmentId,
+      agentId: REVIEWER_AGENT.code, preset: REVIEWER_PRESET.code,
+    })
+    await repo.updateTicket(assignment.ticketId, ticket => ({
+      ...ticket, activeAssignmentId: reviewAssignment.assignmentId, activeStepId: reviewStep.id,
+      plan: [{ ...step, status: 'PASSED' }, reviewStep],
+    }))
+    const settledFiles = repo.session(sessionId)?.testAssetReviewFiles ?? []
+    await repo.updateSession(sessionId, item => ({
+      ...item, testAssetReviewFiles: [...settledFiles, { kind: 'data', path: 'pending.json', writeId: 'interrupted' }],
+    }))
+    await expect(service.scopedTestAsset({ action: 'review' }, reviewSession)).rejects.toThrow(/写入未确认/)
+    await repo.updateSession(sessionId, item => ({ ...item, testAssetReviewFiles: settledFiles }))
+    const manifest = await service.scopedTestAsset({ action: 'review' }, reviewSession)
+    expect(manifest).toMatchObject({
+      files: [{ kind: 'script', path: request.path, revision: saved }],
+      artifactRevision: expect.stringMatching(/^[a-f0-9]{64}$/), requiresCommit: false,
+    })
+    expect(service.ticket(assignment.ticketId, reviewSession).sessions[0]).not.toHaveProperty('testAssetReviewFiles')
+    await expect(service.scopedTestAsset(request, reviewSession)).rejects.toThrow(/只能读取/)
+    await expect(service.scopedTestAsset({ ...request, action: 'read', path: 'unrelated.py' }, reviewSession))
+      .rejects.toThrow(/不属于当前审核范围/)
+    const revision = 'artifactRevision' in manifest ? manifest.artifactRevision : undefined
+    const review = {
+      ticketId: assignment.ticketId, targetKind: 'code' as const, result: 'PASS' as const, summary: '测试资产可审',
+    }
+    await expect(service.submitReview(review, reviewSession)).rejects.toThrow(/绑定当前测试资产修订/)
+    await expect(service.submitReview({ ...review, artifactRevision: revision }, reviewSession))
+      .resolves.toMatchObject({ result: 'PASS', artifactRevision: revision })
+    current = 'b'.repeat(64)
+    await expect(service.submitReview({ ...review, artifactRevision: revision }, reviewSession)).rejects.toThrow(/修订已经变化/)
   })
 
   it('caps new evidence in the ticket detail while keeping older session identity', async () => {

@@ -63,7 +63,7 @@ fragments:
     budget: 1200
     source: presets/requirement-reviewer.md
   - id: agent.preset.code-reviewer
-    version: 1
+    version: 2
     type: agent
     appliesTo:
       preset: code-reviewer
@@ -110,7 +110,7 @@ fragments:
     budget: 500
     source: workflows/review/integration.md
   - id: task.reviewer.dispatch
-    version: 1
+    version: 2
     type: task
     appliesTo:
       agent: reviewer
@@ -121,6 +121,7 @@ fragments:
       - { name: requirement, required: false }
       - { name: code, required: false }
       - { name: integration, required: false }
+      - { name: testAssets, required: false }
       - { name: nonRequirement, required: false }
       - { name: nonIntegration, required: false }
     budget: 2000
