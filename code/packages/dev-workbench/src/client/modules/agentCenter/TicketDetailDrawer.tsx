@@ -1,3 +1,4 @@
+import { navigationTabTarget } from '../../navigation.js'
 import { scenarioRegistry } from '../../../scenarios/builtins.js'
 import React, { useEffect, useId, useRef } from 'react'
 import { X } from 'lucide-react'
@@ -81,7 +82,7 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
       else {
         const id = ticketIdRef.current
         const selector = id ? `[data-ac-ticket="${id}"]` : '[data-ac-ticket]'
-        document.querySelector<HTMLElement>(selector)?.focus?.({ preventScroll: true })
+        document.querySelector<HTMLElement>(selector + ' .twb-ac-pod-open')?.focus({ preventScroll: true })
       }
     }
   }, [])
@@ -167,13 +168,22 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
         type="button"
         key={item.id}
         role="tab"
+        id={panelId + '-' + item.id}
+        tabIndex={tab === item.id ? 0 : -1}
         aria-selected={tab === item.id}
         aria-controls={panelId}
         className={tab === item.id ? 'is-active' : undefined}
         onClick={() => onTab(item.id)}
+        onKeyDown={event => {
+          const next = navigationTabTarget(TABS, item.id, event.key)
+          if (!next) return
+          event.preventDefault()
+          onTab(next.id)
+          event.currentTarget.ownerDocument.getElementById(panelId + '-' + next.id)?.focus()
+        }}
       >{item.label}</button>)}
     </div>
-    <div className="twb-ac-drawer-body" id={panelId} role="tabpanel" aria-label={TABS.find(item => item.id === tab)?.label ?? '详情'}>
+    <div className="twb-ac-drawer-body" id={panelId} role="tabpanel" aria-labelledby={panelId + '-' + tab} tabIndex={0}>
       {isHistory && <Banner tone="info" title="历史记录（只读）" detail="历史需求只保留查看入口；启动、暂停、验收、审批等写操作已隐藏。" onDismiss={undefined} />}
       {isHistory && <div className="twb-ac-inline"><button type="button" onClick={onReadOnlyHistory} className="twb-ac-link">返回历史记录列表</button></div>}
       {body()}

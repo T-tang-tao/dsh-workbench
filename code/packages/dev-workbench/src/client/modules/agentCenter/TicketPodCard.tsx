@@ -1,7 +1,8 @@
+import { scenarioRegistry } from '../../../scenarios/builtins.js'
 import React from 'react'
 import { Bot, GitBranch, MessageSquare, RefreshCw, TriangleAlert } from 'lucide-react'
 import { STAGE_LABEL, STATUS_LABEL, clock } from '../../../superagent/client/labels.js'
-import type { TicketDependency, TicketPodView } from './agentCenterView.js'
+import { ticketScenarioIds, type TicketDependency, type TicketPodView } from './agentCenterView.js'
 import { Badge, type Tone } from '../../ui.js'
 import { Progress, StatusTag, toneOf } from './AgentCenterCommon.js'
 import { TicketPodGraph } from './TicketPodGraph.js'
@@ -28,6 +29,7 @@ export function TicketPodCard({ pod, selected, onSelect, onOpenNode, onOpenSessi
   onRefresh?: () => void
 }): React.ReactElement {
   const ticket = pod.ticket
+  const scenes = ticketScenarioIds(ticket)
   const executor = pod.currentExecutor
   const deps = (dependencies ?? []).filter(edge => edge.to === ticket.ticketId)
   const teamText = pod.participants.length
@@ -35,22 +37,19 @@ export function TicketPodCard({ pod, selected, onSelect, onOpenNode, onOpenSessi
     : '还没有真实参与记录'
   return <article
     className={`twb-ac-pod${selected ? ' is-selected' : ''}`}
-    role="button"
-    tabIndex={0}
-    aria-pressed={selected}
-    aria-label={`需求 ${ticket.title}，${pod.statusLabel}`}
     data-ac-ticket={ticket.ticketId}
-    onClick={onSelect}
-    onKeyDown={event => {
-      if (event.target !== event.currentTarget) return
-      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect() }
+    onClick={event => {
+      if (!(event.target as HTMLElement).closest('button, a, input, select, textarea, summary')) onSelect()
     }}
   >
     {/* ① 身份 */}
     <header className="twb-ac-pod-head">
       <div className="twb-ac-pod-title">
-        <strong>{ticket.title || '未命名需求'}</strong>
+        <button type="button" className="twb-ac-link twb-ac-pod-open" aria-current={selected || undefined} onClick={onSelect}>
+          <strong>{ticket.title || '未命名需求'}</strong>
+        </button>
         <span className="twb-ac-muted"><code>{ticket.ticketId}</code>{pod.typeLabel ? ` · ${pod.typeLabel}` : ''}</span>
+        <span className="twb-ac-muted">{scenes.length ? scenes.map(id => scenarioRegistry.get(id)?.label ?? id).join('、') : '场景未记录'}</span>
       </div>
       <StatusTag status={ticket.status} text={pod.statusLabel} />
     </header>

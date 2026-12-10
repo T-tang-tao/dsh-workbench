@@ -2748,3 +2748,5 @@
 @container (max-width: 720px) {
   .twb-ac-scenario-layout { grid-template-columns: minmax(0, 1fr); }
 }
+
+.twb .twb-ac-pod-open { min-height: 28px; max-width: 100%; padding-inline: 0; text-align: start; }
