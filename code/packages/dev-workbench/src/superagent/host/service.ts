@@ -2175,7 +2175,7 @@ export class SuperagentService {
             { kind: request.kind, revision: result.revision }].slice(-12),
         })).catch(() => undefined)
       }
-      await this.store.appendEvent(ticket.ticketId, 'test-asset.saved', `测试资产 ${request.kind}/${request.path} · ${result.revision}`)
+      await this.store.appendEvent(ticket.ticketId, 'test-asset.saved', `测试资产 ${request.kind} · ${result.revision}`)
     }
     return result
   }

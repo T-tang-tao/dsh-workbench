@@ -9,6 +9,13 @@ import { superagentDomain } from './schema.ts'
 
 type DomainType = Domain<typeof superagentDomain>
 
+/** Older asset events embedded a tool path. Only the verified shape of its kind and digest is public. */
+function eventMessage(type: string, message: string): string {
+  if (type !== 'test-asset.saved') return message
+  const saved = /^测试资产 (script|data)(?:\/[\s\S]*)? · ([a-f0-9]{64})$/.exec(message)
+  return saved ? `测试资产 ${saved[1]} · ${saved[2]}` : '测试资产已保存'
+}
+
 export class Store {
   constructor(
     private readonly domain: DomainType,
@@ -109,10 +116,16 @@ export class Store {
   async appendEvent(ticketId: string, type: string, message: string): Promise<void> {
     const at = new Date().toISOString()
     const eventId = `evt-${ticketId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
-    await this.eventsTable.put(eventId, { eventId, ticketId, at, type, message })
+    await this.eventsTable.put(eventId, { eventId, ticketId, at, type, message: eventMessage(type, message) })
     this.changed(ticketId)
   }
-  events(ticketId: string): EventRecord[] { return [...this.eventsTable.entries()].map(([, value]) => value).filter(value => value.ticketId === ticketId).sort((a, b) => a.at.localeCompare(b.at)) }
+  events(ticketId: string): EventRecord[] {
+    return [...this.eventsTable.entries()]
+      .map(([, value]) => value)
+      .filter(value => value.ticketId === ticketId)
+      .sort((a, b) => a.at.localeCompare(b.at))
+      .map(value => ({ ...value, message: eventMessage(value.type, value.message) }))
+  }
 
   async putSource(value: SourceRecord): Promise<void> { await this.sourcesTable.put(value.sourceId, value) }
   async putTrigger(value: TriggerRecord): Promise<void> { await this.triggersTable.put(value.triggerId, value) }
