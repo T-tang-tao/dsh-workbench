@@ -203,6 +203,7 @@ export async function value<T>(request: Promise<RemoteResult<T>>): Promise<T> {
  *  直接渲染会把内部实现细节暴露给用户。这里按已知模式改写成可读中文，原文留在控制台便于排查。 */
 const errorPatterns: { pattern: RegExp; text: (match: RegExpMatchArray) => string }[] = [
   { pattern: /domain '([^']+)' is already open/i, text: () => '工作台状态存储已被占用，部分写操作可能失败；刷新页面可恢复。' },
+  { pattern: /Scenario composition revision conflict: workspace=\d+, project=\d+/i, text: () => '场景组合已在其他页面更新，本次保存未生效。请重新读取最新组合后重试。' },
   { pattern: /Impact revision conflict[^\n]*/i, text: () => '影响分析版本已过期（后台刚刚更新过扫描结果），请稍后重试保存。' },
   { pattern: /Git fetch failed \(exit (\d+)\)[^\n]*/i, text: match => { const detail = match[0].replace(/^Git fetch failed \(exit \d+\):?\s*/i, '').trim(); return `拉取远端仓库失败（git 退出码 ${match[1]}）：${detail || '请检查仓库地址、凭据与跟踪分支'}` } },
   { pattern: /Run did not pass execution and quality gates \(exit (\d+)\)/i, text: match => `运行未通过执行与质量门禁（退出码 ${match[1]}）。` },

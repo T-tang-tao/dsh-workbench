@@ -136,7 +136,7 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
       <button type="button" onClick={onRules}>项目策略</button>
     </div></div>
     {embedded && editing && <ScenarioCompositionSettings resource={resource} projectId={projectId} />}
-    {resource.error ? <p role="alert">{resource.error} <button type="button" onClick={() => { dirty(); void resource.reload() }}>重新读取</button></p>
+    {resource.error ? (!(embedded && editing) && <p role="alert">{resource.error} <button type="button" onClick={() => { dirty(); void resource.reload() }}>重新读取</button></p>)
       : !view ? <p role="status">{available ? '正在读取项目组合…' : '工作区就绪后可读取项目组合。'}</p>
         : <p className="twb-muted">{view.inherited ? '继承工作区默认' : '项目独立组合'} · 工作区版本 {view.workspaceRevision} · 项目版本 {view.projectRevision} · {view.enabled.length} 个已启用场景</p>}
     {!editing && view?.diagnostics.map(message => <p key={message} className="twb-muted">{message}</p>)}

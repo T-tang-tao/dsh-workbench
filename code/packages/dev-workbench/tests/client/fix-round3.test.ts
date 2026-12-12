@@ -2,6 +2,8 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { errorText } from '../../src/client/api.js'
+import { ScenarioCompositionService, type ScenarioCompositionRecord } from '../../src/scenarios/composition.js'
+import { scenarioRegistry } from '../../src/scenarios/builtins.js'
 import { Pagination, Status } from '../../src/client/ui.js'
 
 describe('error localisation patterns', () => {
@@ -40,6 +42,25 @@ describe('error localisation patterns', () => {
     expect(text).toContain('TEST_PROJECT.yaml')
     expect(text).toContain('项目配置 → 连接设置')
     expect(text).not.toContain('cannot be the workspace root')
+  })
+
+  it('explains a rejected stale scenario save while preserving the committed configuration', async () => {
+    const rows = new Map<string, ScenarioCompositionRecord>()
+    const service = new ScenarioCompositionService(scenarioRegistry, {
+      get: key => rows.get(key),
+      put: async (key, value) => { rows.set(key, structuredClone(value)) },
+    })
+    const request = { workspaceRoot: 'workspace', projectId: 'A', expectedWorkspaceRevision: 0, expectedProjectRevision: 0 }
+    await service.write({ ...request, requestedIds: ['requirements'] })
+    let text = ''
+    try { await service.write({ ...request, requestedIds: ['testing'] }) }
+    catch (error) { text = errorText(error) }
+    expect(service.read('workspace', 'A').enabled).toEqual(['requirements'])
+    expect(text).toContain('场景组合已在其他页面更新')
+    expect(text).toContain('本次保存未生效')
+    expect(text).toContain('重新读取')
+    expect(text).not.toContain('workspace=')
+    expect(errorText('Scenario composition scope mismatch')).toBe('Scenario composition scope mismatch')
   })
 
   it('strips an internal prefix when no rule matches', () => {
