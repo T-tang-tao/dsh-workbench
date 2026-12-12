@@ -73,7 +73,7 @@ export function ContinueWorkButton({ api, projectId, sourceType, sourceId, sourc
         origin,
       }))
       if (requestGeneration !== generation.current) return
-      notify(`已从来源资产创建 Work：${result.work.workId}`)
+      notify(`已续接到工作任务：${result.work.workId}`)
       onCreated?.(result.work.workId)
       navigate('work-center')
     } catch (cause) {

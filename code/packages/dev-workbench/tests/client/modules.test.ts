@@ -882,8 +882,8 @@ describe('domain navigation', () => {
     expect(legacyTarget('dev-workbench-works')).toMatchObject({ domain: 'workspace', section: 'work-center' })
     expect(legacyTarget('dev-workbench-run-center')).toMatchObject({ domain: 'agents', section: 'records' })
     expect(legacyTarget('dev-workbench-dev')).toMatchObject({ domain: 'workspace', section: 'proposals' })
-    // 'dev-workbench-requirements' 已成为需求域 key，不再走别名。
-    expect(legacyTarget('dev-workbench-requirements')).toBeUndefined()
+    // 历史需求面板作为隐藏别名保留，旧链接必须落到现行需求页。
+    expect(legacyTarget('dev-workbench-requirements')).toMatchObject({ domain: 'workspace', section: 'requirements' })
     expect(legacyTarget('dev-workbench-environments')).toMatchObject({ domain: 'workspace', section: 'environments' })
     expect(new Set(legacyPanels.map(panel => panel.key)).size).toBe(legacyPanels.length)
     expect(legacyPanels.every(panel => domainDefinition(panel.domain).sections.some(section => section.id === panel.section))).toBe(true)
