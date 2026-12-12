@@ -118,7 +118,17 @@ describe('work-first navigation contract', () => {
     expect(legacyTarget('dev-workbench-agents')).toMatchObject({ domain: 'agents', section: 'records' })
     expect(legacyTarget('dev-workbench-config')).toMatchObject({ domain: 'settings', section: 'config' })
     expect(legacyTarget('dev-workbench-environments')).toMatchObject({ domain: 'workspace', section: 'environments' })
-    expect(legacyTarget('dev-workbench-testing')).toBeUndefined()
+    for (const [key, section] of [
+      ['dev-workbench-requirements', 'requirements'],
+      ['dev-workbench-plan', 'proposals'],
+      ['dev-workbench-testing', 'cases'],
+      ['dev-workbench-delivery', 'changes'],
+    ] as const) {
+      const target = { key, domain: 'workspace', section }
+      expect(legacyTarget(key), key).toEqual(target)
+      expect(registeredLegacyPanels, key).toContainEqual(target)
+      expect(sidebarDomains.some(domain => domain.key === (key as string)), key).toBe(false)
+    }
     expect(new Set(legacyPanels.map(panel => panel.key)).size).toBe(legacyPanels.length)
     for (const panel of legacyPanels) expect(domainDefinition(panel.domain).sections.some(section => section.id === panel.section)).toBe(true)
   })
