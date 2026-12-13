@@ -225,7 +225,10 @@ export class Superagent extends TypertRemoteService {
   }
 
   private assertHumanRemote(operation: string): void {
-    const sessionId = callerSessionId()
+    const principal = this.ctx?.invocation?.peer?.principal as { kind?: string; sessionId?: string } | undefined
+    const sessionId = principal?.kind === 'agent'
+      ? (typeof principal.sessionId === 'string' && principal.sessionId ? principal.sessionId : 'unknown-agent')
+      : callerSessionId()
     const denial = hostRemoteDenial(sessionId, sessionId ? this.policy?.identity(sessionId) : undefined, operation)
     if (denial) throw new Error(denial.reason)
   }

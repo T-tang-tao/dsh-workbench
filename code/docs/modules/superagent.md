@@ -574,7 +574,7 @@ Agent 通过插件包内的 preset 与 AgentRegistry 静态注册；当前不支
 
 ### 10.1 Remote
 
-namespace `superagent`：
+namespace `superagent`。Remote 统一按 Host 固定的 `ctx.invocation.peer.principal` 检查调用身份：Agent principal 即使没有进程内会话标记、会话 ID 为空或与标记冲突，也必须在业务动作前拒绝。未带 Agent principal 的 UI/受信任内部调用继续走既有检查；进程内 Agent 会话标记仍不能绕过 Remote 守卫。共享包装和直接 Remote 均遵循此边界，角色专用工具保持原策略路径。接口如下：
 
 ```text
 workspace()
