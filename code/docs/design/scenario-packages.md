@@ -110,6 +110,8 @@ DSH Workbench 保持单一 dsh-dev-workbench 插件，DeepSeek Harness 提供原
 
 ### 影响矩阵与写入边界
 
+具体对象/接口、读写链路、唯一代码归属、页面状态、验收入口与未覆盖原因见[影响与验收对应索引](scenario-impact-index.md)。该索引区分已合入基线与拟集成候选，不替代 #170 语义审计或 #182/#202 产品验收。
+
 | 领域与已有证据（相对 src） | 改造/保留与写方 | 验证归属 |
 | --- | --- | --- |
 | scenarios/preferences.ts、registry.ts、definitions、entry-card.ts | #195 配置存储/接口；#196 定义与解析；原 registry 稳定 ID、unknown 保留；共同 schema 先冻结 | 64 组合、缺省/空/未知、继承、CAS、权限与版本 |
