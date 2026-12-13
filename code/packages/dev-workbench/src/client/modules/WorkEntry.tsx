@@ -4,7 +4,8 @@ import { ProjectWork } from './ProjectWork.js'
 import type { ModuleProps } from '../ui.js'
 import { scenarioRegistry } from '../../scenarios/builtins.js'
 import { useScenarioComposition, type ScenarioCompositionResource } from '../../scenarios/client/useScenarioComposition.js'
-import { readProjectScenarioPreferences } from '../../scenarios/preferences.js'
+import { useScenarioPreferences } from '../../scenarios/client/useScenarioPreferences.js'
+import { ScenarioVisibilityPreferences } from '../../scenarios/client/controls.js'
 import { visibleScenarioIds } from '../../scenarios/client/composition-state.js'
 
 type WorkEntryProps = ModuleProps & {
@@ -31,7 +32,8 @@ export function WorkEntry(props: WorkEntryProps) {
   const composition = current ? shared : alternate
   const [opening, setOpening] = useState('')
   const [failed, setFailed] = useState('')
-  const visible = visibleScenarioIds(composition?.view, readProjectScenarioPreferences(root, projectId).enabled)
+  const personal = useScenarioPreferences(root, projectId)
+  const visible = visibleScenarioIds(composition?.view, personal.preferences.enabled)
   const entries = scenarioRegistry.list().filter(item => visible.includes(item.id))
   const open = async (id: string) => {
     if (!props.onOpenScenario) return
@@ -54,6 +56,7 @@ export function WorkEntry(props: WorkEntryProps) {
             <strong>{item.label}</strong><span>{item.description}</span>
             {item.launch?.expected[0] && <span>预期产物 · {item.launch.expected[0]}</span>}
           </button>)}</div>}
+    <ScenarioVisibilityPreferences {...personal} />
     {failed === projectId && <p role="alert">未能切换到该项目，请重试。</p>}
   </section>
 

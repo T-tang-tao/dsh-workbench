@@ -38,7 +38,9 @@ issues: 182, 193, 202
 
 ```sh
 cd code
-cp -r ~/.dsh/profiles/test tmp/acceptance-backup/profile-test
+backup_dir="$(git rev-parse --show-toplevel)/tmp/issue-202/artifacts/acceptance-backup-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$backup_dir" && cp -a ~/.dsh/profiles/test "$backup_dir/profile-test" || exit 1
+# 仅在备份成功后继续安装；保留 backup_dir 路径供回退使用。
 # 记录当前已安装包版本与 SHA256，以及上一良好包路径
 ```
 
