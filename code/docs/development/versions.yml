@@ -12,4 +12,19 @@
 #     scope: <版本范围或追踪 Issue>
 #     acceptance: <验收条件与证据链接>
 #     status: planned
-versions: {}
+versions:
+  # v0.1.7 · 0.1.6 之后的维护版本。
+  # 登记来源：团队负责人 2026-12-19 确认按「先登记版本、再从版本分支修」推进；编号在
+  # package.json 0.1.6 基础上取补丁位，最终编号由项目负责人在治理 PR 中确认。
+  # 仍为 planned：当前仓库只含 origin/master 的合并提交（28c66e0，2026-12-09），
+  # 拿不到 origin/dev 的完整 SHA，也没有远端推送权限。base_commit 与 owner 由负责人
+  # 在 origin/dev 补齐；确认 release/v0.1.7 已存在且与该提交一致后，再把 status 改为
+  # active（仅 active 接收普通任务）。
+  "v0.1.7":
+    integration_branch: release/v0.1.7
+    promotion_target: dev
+    base_commit: ''
+    owner: ''
+    scope: 问题页首屏：GitHub Issues 同步设置折叠为可展开区域（前端客户端，Feedback.tsx）
+    acceptance: 问题页不滚动即可看到列表；同步设置默认折叠、展开后保存设置与立即同步行为不变；code 内 pnpm verify 全绿；页面复验证据归档到 workspace/reports/
+    status: planned
