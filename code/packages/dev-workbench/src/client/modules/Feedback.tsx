@@ -73,8 +73,14 @@ function stamp(value: string): string {
   return Number.isNaN(time.getTime()) ? value : time.toLocaleString('zh-CN', { hour12: false })
 }
 
+/** 「立即同步」只在同步开启且没有其他动作进行时可用；关闭时按钮禁用，原因写在 title 里。 */
+export function issuesSyncDisabled(mode: IssuesMode, busy: '' | 'load' | 'save' | 'sync'): boolean {
+  return !!busy || mode === 'off'
+}
+
 /**
- * GitHub Issues 同步卡片：设置按项目保存在 Host 存储里，同步结果与错误原样回显。
+ * GitHub Issues 同步设置：设置按项目保存在 Host 存储里，同步结果与错误原样回显。
+ * 常驻展开会把问题列表挤出首屏，因此默认折叠成 details；展开后表单与行为保持不变，折叠状态不持久化。
  * 关掉同步时按钮不可用；其余状态都允许「立即同步」，失败原因直接展示，不假装成功。
  */
 function GitHubIssues({ projectId, store }: { projectId: string; store: ModuleProps['store'] }) {
@@ -124,13 +130,15 @@ function GitHubIssues({ projectId, store }: { projectId: string; store: ModulePr
       if (next.imported > 0) void store.loadAssets(true)
     } catch (failure) { setActionError(errorText(failure)) } finally { setBusy('') }
   }
-  const modeName = mode === 'auto' ? `自动 · 每 ${validInterval ? minutes : '?'} 分钟` : mode === 'manual' ? '手动' : '关闭'
+  // 折叠行要能看出当前同步模式，但设置还没读回来时不能把「关闭」当成事实。
+  const modeName = !view ? (loadError ? '设置未读取' : '设置读取中') : mode === 'auto' ? `自动 · 每 ${validInterval ? minutes : '?'} 分钟` : mode === 'manual' ? '手动' : '关闭'
   const repositoryHint = !view ? '留空时用项目仓库信息推导 owner/repo。' : view.repositorySource === 'missing'
     ? '未从项目仓库推导出 GitHub 仓库，请填写 owner/repo 后再同步。'
     : view.repositorySource === 'derived' ? '已按项目仓库自动推导，可改为其他仓库。' : '仓库来自项目设置。'
-  return <div className="twb-issues-github" role="group" aria-label="GitHub Issues 同步设置">
-    <div className="twb-issues-github-main"><Github size={20} /><div><strong>GitHub Issues</strong><span className="twb-issues-github-badge">{modeName}</span>
-      <p>按设置读取仓库的 open Issues 并导入下方列表，不接 webhook、不自动建单、不自动转需求或推进需求状态。已导入的按 <code>github:owner/repo#编号</code> 去重，最多保留最近 500 条。</p></div></div>
+  return <details className="twb-issues-github">
+    <summary className="twb-issues-github-main"><Github size={20} /><div><strong>GitHub Issues 同步设置</strong><span className="twb-issues-github-badge">{modeName}</span>
+      <p>默认折叠；展开后可改同步模式、保存设置或立即同步。</p></div></summary>
+    <p className="twb-muted">按设置读取仓库的 open Issues 并导入下方列表，不接 webhook、不自动建单、不自动转需求或推进需求状态。已导入的按 <code>github:owner/repo#编号</code> 去重，最多保留最近 500 条。</p>
     {busy === 'load' ? <p className="twb-muted">正在读取同步设置…</p> : <>
       <div className="twb-issues-github-form">
         <Field title="同步模式"><select aria-label="GitHub Issues 同步模式" value={mode} disabled={!!busy} onChange={event => setMode(event.target.value as IssuesMode)}>{MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
@@ -140,7 +148,7 @@ function GitHubIssues({ projectId, store }: { projectId: string; store: ModulePr
       </div>
       <div className="twb-issues-github-actions">
         <button className="twb-primary" disabled={!!busy} onClick={() => { void save() }}>{busy === 'save' ? '正在保存…' : '保存设置'}</button>
-        <button disabled={!!busy || mode === 'off'} title={mode === 'off' ? '同步已关闭：请先选择手动或自动' : undefined} onClick={() => { void sync() }}><Github size={15} />{busy === 'sync' ? '正在同步…' : '立即同步'}</button>
+        <button disabled={issuesSyncDisabled(mode, busy)} title={mode === 'off' ? '同步已关闭：请先选择手动或自动' : undefined} onClick={() => { void sync() }}><Github size={15} />{busy === 'sync' ? '正在同步…' : '立即同步'}</button>
       </div>
       <p className="twb-issues-github-meta">上次同步：{stamp(view?.lastSyncAt || '')} · 最近一次导入 {view?.imported ?? 0} 条 · 跳过 {view?.skipped ?? 0} 条</p>
       {mode === 'auto' && <p className="twb-issues-github-meta">自动模式：每 {validInterval ? minutes : '?'} 分钟检查一次，失败记录原因并在下个间隔重试。</p>}
@@ -149,7 +157,7 @@ function GitHubIssues({ projectId, store }: { projectId: string; store: ModulePr
       {actionError && <div className="twb-alert" role="alert"><strong>{lastAction === 'save' ? '设置未保存' : '同步未完成'}</strong><p>{actionError}</p></div>}
       {notice && <p className="twb-tone-green" role="status">{notice}</p>}
     </>}
-  </div>
+  </details>
 }
 
 function FeedbackItem({ item, modules, onAgent, onUpdateStatus, onNotify }: { item: FeedbackRow; modules: readonly ModuleRow[]; onAgent: ModuleProps['onAgent']; onUpdateStatus: (status: string, linkedRequirementId?: string) => Promise<boolean>; onNotify: (notice: string) => void }) {
