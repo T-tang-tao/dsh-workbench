@@ -1,6 +1,7 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
@@ -236,15 +237,18 @@ describe('startup recovery verifies running executions', () => {
   }
 
   function isolationOf(ticketId: string, assignmentId: string, sessionId: string): IsolationRecord {
+    const isolationId = `iso-${ticketId}-${sessionId}`
+    const bucket = createHash('sha256').update(resolve(root).toLowerCase()).digest('hex').slice(0, 16)
+    const leaseRoot = join(isolationRoot, bucket, 'leases', isolationId)
     return {
-      isolationId: `iso-${ticketId}-${sessionId}`,
+      isolationId,
       ticketId,
       assignmentId,
       sessionId,
       projectRoot: root,
-      executionRoot: join(isolationRoot, sessionId),
-      dataRoot: join(isolationRoot, sessionId, 'data'),
-      reportRoot: join(isolationRoot, sessionId, 'reports'),
+      executionRoot: join(leaseRoot, 'worktree'),
+      dataRoot: join(leaseRoot, 'test-data'),
+      reportRoot: join(leaseRoot, 'reports'),
       env: {},
       intent: 'write',
       mode: 'directory',
@@ -390,6 +394,18 @@ describe('startup recovery verifies running executions', () => {
 
     expect(store.isolation('iso-SA-R14-sess-r14')).toMatchObject({ status: 'released', stop: { state: 'stop-confirmed' } })
     expect(store.events('SA-R14').some(item => item.type === 'execution.stop-confirmed')).toBe(true)
+  })
+
+  it('does not release a confirmed legacy lease with noncanonical output locations', async () => {
+    await seed('SA-R16', 'sess-r16', 'epoch-old')
+    const legacyReport = join(isolationRoot, 'legacy', 'reports')
+    await mkdir(legacyReport, { recursive: true })
+    await writeFile(join(legacyReport, 'report.txt'), 'unhanded legacy output')
+    await store.updateIsolation('iso-SA-R16-sess-r16', row => ({ ...row, reportRoot: legacyReport }))
+    service = buildService(fakeRuntime(stopped))
+    await service.initialize()
+    expect(store.isolation('iso-SA-R16-sess-r16')).toMatchObject({ status: 'leased', stop: { state: 'stop-confirmed' } })
+    expect(await readFile(join(legacyReport, 'report.txt'), 'utf8')).toBe('unhanded legacy output')
   })
 
   it('quarantines a lease with no Session record without asking the Runtime', async () => {
