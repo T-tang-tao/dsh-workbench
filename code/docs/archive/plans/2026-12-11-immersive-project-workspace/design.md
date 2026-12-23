@@ -1,3 +1,10 @@
+---
+title: Workbench 沉浸式工作区设计
+type: archive
+created: 2026-12-11
+status: archived
+---
+
 # Workbench 沉浸式「项目推进」工作区
 
 ## 目标

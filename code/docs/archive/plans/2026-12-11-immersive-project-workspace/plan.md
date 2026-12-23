@@ -1,3 +1,10 @@
+---
+title: Workbench 沉浸式工作区实施计划
+type: archive
+created: 2026-12-11
+status: archived
+---
+
 # Workbench Immersive Workspace Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox syntax.
