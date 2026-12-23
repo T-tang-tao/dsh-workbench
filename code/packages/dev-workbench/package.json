@@ -1,6 +1,6 @@
 {
   "name": "dsh-dev-workbench",
-  "version": "0.1.7-rc.2",
+  "version": "0.1.7-rc.3",
   "license": "MIT",
   "type": "module",
   "description": "DSH Workbench: test workbench and SuperAgent orchestration in one plugin",
