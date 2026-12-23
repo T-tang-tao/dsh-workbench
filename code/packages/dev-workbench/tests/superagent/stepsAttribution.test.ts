@@ -250,9 +250,9 @@ describe('阶段步骤归集与验收决策（F19）', () => {
     await report('SA-ATTR')
     git(root, ['add', '-A']); git(root, ['commit', '-m', 'fixture evidence'])
     const commit = git(root, ['rev-parse', 'HEAD'])
-    formalRun = { taskId: 'formal-1', projectId: ticket.projectId, status: 'passed', archiveComplete: true, effectivePass: true, sourceRevision: { root, commit } }
+    formalRun = { taskId: 'formal-1', projectId: ticket.projectId, status: 'passed', archiveComplete: true, effectivePass: true, sourceRevision: { root, commit }, passedCases: [{ caseId: 'formal-case', acceptanceCriteria: ticket.acceptance.map(item => item.acId), requirementIds: ['REQ'] }] }
     await store.putAssignment({ ...assignmentFor(ticket), assignmentId: 'asg-formal', stepId: 'step-formal', status: 'ENDED', endReason: 'COMPLETED', createdAt: '2026-12-23T00:00:00Z' })
-    await store.putEval({ evalId: 'eval-formal', ticketId: ticket.ticketId, assignmentId: 'asg-formal', stage: 'testing', gate: 'PASS', checks: [], summary: 'formal run', createdAt: '2026-12-23T19:00:00Z', formalQuality: { status: 'passed', source: 'workbench-run', sourceCommit: commit, records: [{ locator: 'run:formal-1', status: 'passed' }] } })
+    await store.putEval({ evalId: 'eval-formal', ticketId: ticket.ticketId, assignmentId: 'asg-formal', stage: 'testing', gate: 'PASS', checks: [], summary: 'formal run', createdAt: '2026-12-23T19:00:00Z', formalQuality: { status: 'passed', source: 'workbench-run', sourceCommit: commit, records: [{ locator: 'run:formal-1', status: 'passed', acIds: ticket.acceptance.map(item => item.acId) }] } })
     await store.updateTicket(ticket.ticketId, current => ({ ...current, latestEvalId: 'eval-formal', links: [{ kind: 'run', id: 'formal-1', title: 'formal run' }], plan: current.plan.map(step => step.id === 'step-formal' ? { ...step, status: 'PASSED' } : step) }))
     if (state === 'dirty') await writeFile(join(root, 'README.md'), 'changed after evaluation', 'utf8')
     if (state === 'failed') formalRun = { ...formalRun, status: 'failed', effectivePass: false }

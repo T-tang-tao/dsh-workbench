@@ -28,9 +28,23 @@ const input = (over: Partial<EvalInput> = {}): EvalInput => ({
 })
 
 describe('evaluate', () => {
+  it('rejects a passing formal run that executed a case for a different AC', () => {
+    const source = { root: '/p', commit: 'a'.repeat(40) }
+    const run = { taskId: 'formal-run', projectId: 'p', sourceRevision: source, archiveComplete: true, effectivePass: true,
+      passedCases: [{ caseId: 'case-2', acceptanceCriteria: ['AC-2'], requirementIds: ['REQ-2'] }] }
+    const testTicket = ticket({ stage: 'testing', acceptance: [{ acId: 'AC-1', text: 'a', status: 'pending' }] })
+    const testReport = report({ evidence: [{ acId: 'AC-1', kind: 'test', locator: 'run:formal-run', note: 'pass' }] })
+    const assess = (candidate: EvalInput['runs'][number]) =>
+      evaluate(input({ ticket: testTicket, report: testReport, formalSource: source, runs: [candidate] }))
+    expect(assess(run).formalQuality.status).toBe('missing')
+    expect(assess(run).gate).not.toBe('PASS')
+    const correct = { ...run, passedCases: [{ caseId: 'case-1', acceptanceCriteria: ['AC-1'], requirementIds: ['REQ-1'] }] }
+    expect(assess(correct).formalQuality).toMatchObject({ status: 'passed', records: [{ locator: 'run:formal-run', status: 'passed', acIds: ['AC-1'] }] })
+  })
+
   it('binds formal no-Git runs to the exact directory source without inventing a Git commit', () => {
     const source = { root: '/p', kind: 'directory' as const, digest: 'a'.repeat(64) }
-    const run = { taskId: 'directory-run', projectId: 'p', sourceRevision: source, archiveComplete: true, effectivePass: true }
+    const run = { taskId: 'directory-run', projectId: 'p', sourceRevision: source, archiveComplete: true, effectivePass: true, passedCases: [{ caseId: 'verified', acceptanceCriteria: ['AC-1','AC-2'], requirementIds: ['REQ'] }] }
     const testTicket = ticket({ stage: 'testing' })
     const testReport = report({ evidence: [
       { acId: 'AC-1', kind: 'test', locator: 'run:directory-run', note: 'formal' },
@@ -175,7 +189,7 @@ describe('evaluate', () => {
       },
     }
     const source = { root: '/p', commit: 'a'.repeat(40) }
-    const measuredRun = { taskId: 'run-1', projectId: 'p', sourceRevision: source, archiveComplete: true, effectivePass: true }
+    const measuredRun = { taskId: 'run-1', projectId: 'p', sourceRevision: source, archiveComplete: true, effectivePass: true, passedCases: [{ caseId: 'verified', acceptanceCriteria: ['AC-1','AC-2'], requirementIds: ['REQ'] }] }
     expect(check({ report: measured, formalSource: source, runs: [measuredRun] })?.ok).toBe(false)
     const environment = { id: 'test', revision: 'e'.repeat(64) }
     const prior = { ...measuredRun, taskId: 'prior', sourceRevision: { ...source, commit: 'b'.repeat(40) }, environment }
@@ -225,7 +239,7 @@ describe('evaluate', () => {
     expect(missing.gate).toBe('INCOMPLETE')
     expect(missing.checks.find(c => c.name === 'formal-test')?.ok).toBe(false)
     const formalSource = { root: '/p', commit: 'a'.repeat(40) }
-    const verified = { taskId: 'run-1', projectId: 'p', sourceRevision: formalSource, archiveComplete: true, effectivePass: true }
+    const verified = { taskId: 'run-1', projectId: 'p', sourceRevision: formalSource, archiveComplete: true, effectivePass: true, passedCases: [{ caseId: 'verified', acceptanceCriteria: ['AC-1'], requirementIds: ['REQ'] }] }
     const evaluateRun = (run: EvalInput['runs'][number]) =>
       evaluate(input({ ticket: testTicket, report: testReport, formalSource, runs: [run] }))
     const passed = evaluateRun(verified)

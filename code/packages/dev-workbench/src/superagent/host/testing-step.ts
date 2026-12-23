@@ -42,7 +42,7 @@ export function formalTestingEvidence(ticket: TicketRecord, assignments: readonl
   const quality = evaluation?.formalQuality
   if (assignment?.status !== 'ENDED' || assignment.endReason !== 'COMPLETED' || evaluation?.gate !== 'PASS'
     || quality?.source !== 'workbench-run' || quality.status !== 'passed' || !(readSourceRevision(quality.sourceRevision) || quality.sourceCommit) || !quality.records.length
-    || !quality.records.every(item => item.status === 'passed')) return undefined
+    || !quality.records.every(item => item.status === 'passed' && item.acIds?.length && item.acIds.every(id => ticket.acceptance.some(ac => ac.acId === id)))) return undefined
   return quality
 }
 

@@ -10,6 +10,8 @@ export interface WorkbenchProject {
   projectRoot: string
 }
 
+export interface FormalPassedCase { caseId: string; acceptanceCriteria: string[]; requirementIds: string[] }
+
 export interface WorkbenchRun {
   taskId: string
   status?: string
@@ -17,6 +19,7 @@ export interface WorkbenchRun {
   environment?: { id: string; revision: string }
   projectId?: string
   sourceRevision?: SourceRevision
+  passedCases?: FormalPassedCase[]
   archiveComplete: boolean
   effectivePass: boolean
 }

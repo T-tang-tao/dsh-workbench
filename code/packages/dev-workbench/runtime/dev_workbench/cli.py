@@ -203,7 +203,7 @@ def collection(spec):
         return payload, 0 if result.returncode == 0 and not payload["errors"] else 2
 
 
-def run_view(directory, project_id):
+def run_view(directory, project_id, include_case_proof=False):
     from runner.artifacts import inspect_run
     inspection = inspect_run(directory, expected={"project": project_id})
     plan_id = ""
@@ -223,11 +223,22 @@ def run_view(directory, project_id):
         environment_override = raw_override if isinstance(raw_override, dict) else None
     except (OSError, ValueError, AttributeError):
         identity = {}
-    return {"runId": str(identity.get("run_id", directory.name)), "projectId": project_id,
+    view = {"runId": str(identity.get("run_id", directory.name)), "projectId": project_id,
             "env": str(identity.get("env", "")), "suite": str(identity.get("suite", "")), "outputDir": str(directory),
             "state": inspection["state"], "archiveComplete": inspection["archive_complete"],
             "effectivePass": inspection["effective_pass"], "errors": inspection["errors"], "planId": plan_id,
             "envRevision": env_revision, "environmentOverride": environment_override}
+    if include_case_proof and inspection["archive_complete"] and inspection["effective_pass"]:
+        cases = (inspection.get("result") or {}).get("cases", [])
+        if len(cases) <= 1024:
+            view["passedCases"] = [
+                {"caseId": case["case_id"], "acceptanceCriteria": case.get("acceptance_criteria", []),
+                 "requirementIds": case.get("requirement_ids", [])}
+                for case in cases
+                if case.get("status") in ("success", "pass_flaky") and case.get("executed") is True
+                and case.get("finalized") is True and not case.get("out_of_scope", False)
+            ]
+    return view
 
 
 def run_directories(context):
@@ -261,7 +272,8 @@ def artifact(args, context):
         raise ValueError("Artifact does not exist")
     content_type = {".json": "application/json", ".html": "text/html", ".xml": "application/xml"}.get(path.suffix, "text/plain")
     return {"name": path.relative_to(directory).as_posix(), "content": path.read_text(encoding="utf-8"), "contentType": content_type,
-            "run": run_view(directory, context.project_id)}
+            "run": run_view(directory, context.project_id, include_case_proof=True)
+            if path.name == "run-manifest.json" else run_view(directory, context.project_id)}
 
 
 def report_fingerprint(context, run_id):

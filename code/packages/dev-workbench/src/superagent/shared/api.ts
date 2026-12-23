@@ -453,7 +453,7 @@ export interface FormalQualityView {
   source: 'workbench-run' | 'development-side' | 'none'
   sourceCommit?: string
   sourceRevision?: SourceRevision
-  records: { locator: string; status: FormalQualityStatus }[]
+  records: { locator: string; status: FormalQualityStatus; acIds?: string[] }[]
 }
 export interface EvalCheck { name: string; ok: boolean; detail: string }
 export interface EvalView { evalId: string; ticketId: string; assignmentId: string; gate: EvalGate; checks: EvalCheck[]; summary: string; commit?: string; reviewIds?: string[]; createdAt: string; formalQuality?: FormalQualityView }

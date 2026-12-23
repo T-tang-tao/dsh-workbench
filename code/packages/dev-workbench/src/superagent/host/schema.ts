@@ -367,7 +367,7 @@ const formalQualitySchema = z.object({
   source: z.enum(['workbench-run', 'development-side', 'none']),
   sourceCommit: z.string().optional(),
   sourceRevision: sourceRevisionSchema.optional(),
-  records: z.array(z.object({ locator: z.string(), status: formalQualityStatusSchema })),
+  records: z.array(z.object({ locator: z.string(), status: formalQualityStatusSchema, acIds: z.array(z.string()).optional() })),
 })
 
 export const evalSchema = z.object({

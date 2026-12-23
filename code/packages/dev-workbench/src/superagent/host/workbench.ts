@@ -167,6 +167,14 @@ export class WorkbenchAdapter implements WorkbenchPort {
         environment: typeof view.env === 'string' && view.env && typeof view.environmentRevision === 'string'
           && /^[a-f0-9]{64}$/.test(view.environmentRevision) ? { id: view.env, revision: view.environmentRevision } : undefined,
         sourceRevision: readRevision(view.sourceRevision),
+        ...(confirmed && Array.isArray(archive?.passedCases) && archive.passedCases.length <= 1024 ? {
+          passedCases: archive.passedCases.flatMap(item => {
+            if (!item || typeof item.caseId !== 'string' || !item.caseId || !Array.isArray(item.acceptanceCriteria)
+              || !Array.isArray(item.requirementIds) || !item.acceptanceCriteria.every((value: unknown) => typeof value === 'string')
+              || !item.requirementIds.every((value: unknown) => typeof value === 'string')) return []
+            return [{ caseId: item.caseId, acceptanceCriteria: item.acceptanceCriteria as string[], requirementIds: item.requirementIds as string[] }]
+          }),
+        } : {}),
         archiveComplete: view.archiveComplete === true && confirmed,
         effectivePass: view.effectivePass === true && confirmed && archive?.effectivePass === true,
       }

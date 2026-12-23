@@ -879,3 +879,33 @@ def test_artifact_named_directory_cannot_override_conflicting_manifest_identity(
     (directory / "result.json").write_text('{"schema_version": 3}', encoding="utf-8")
     with pytest.raises(ValueError, match="mismatch"):
         cli.artifact(SimpleNamespace(run_id="wanted", name="result.json"), context)
+
+
+def test_formal_archive_case_proof_uses_only_verified_executed_passes(asset_project):
+    from dev_workbench import cli
+    from runner.artifacts import atomic_json, finalize_run, initialize_run
+    from runner.project import project_context
+    from utils.result_builder import RunResult
+
+    context = project_context(asset_project[1])
+    identity = {"run_id": "case-proof", "project": "demo", "suite": "api", "env": "test"}
+    directory = context.output_dir / identity["run_id"]
+    initialize_run(directory, identity, env_revision="a" * 64)
+    RunResult.reset()
+    result = RunResult.instance()
+    result.start(**identity, level="all", start="now")
+    result.add_case({"case_id": "C-1", "name": "verified", "status": "success", "steps": [],
+                     "requirement_ids": ["REQ-1"], "acceptance_criteria": ["REQ-1-AC-001"]})
+    result.add_case({"case_id": "C-2", "name": "skipped", "status": "skipped", "steps": [],
+                     "requirement_ids": ["REQ-2"], "acceptance_criteria": ["REQ-2-AC-001"]})
+    result.write(str(directory))
+    atomic_json(directory / "env-check.json", {**identity, "passed": True, "scope": "not_required",
+                 "checks": [], "probe_executed": False})
+    inspection = finalize_run(directory, 0)
+    assert inspection["archive_complete"] and inspection["effective_pass"], inspection["errors"]
+    view = cli.artifact(SimpleNamespace(run_id="case-proof", name="run-manifest.json"), context)["run"]
+    assert view["passedCases"] == [{"caseId": "C-1", "acceptanceCriteria": ["REQ-1-AC-001"], "requirementIds": ["REQ-1"]}]
+    assert "passedCases" not in cli.run_view(directory, "demo")
+    (directory / "result.json").write_text("{}", encoding="utf-8")
+    damaged = cli.artifact(SimpleNamespace(run_id="case-proof", name="run-manifest.json"), context)["run"]
+    assert damaged["archiveComplete"] is False and "passedCases" not in damaged

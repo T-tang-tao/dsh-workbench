@@ -1,4 +1,5 @@
 import type { SourceRevision } from './source-revision.js'
+import type { FormalPassedCase } from './ports.js'
 export type * from './files.js'
 export type * from './environments.js'
 export type * from './runtime.js'
@@ -91,7 +92,7 @@ export interface TaskView {
   /** 本次运行的人工放行快照；缺省表示环境门禁正常通过或未走门禁。 */
   environmentOverride?: EnvironmentOverride
 }
-export interface RunView { runId: string; projectId: string; env: string; suite: string; outputDir: string; state: string; archiveComplete: boolean; effectivePass: boolean; errors: string[]; planId?: string; envRevision?: string; environmentOverride?: EnvironmentOverride }
+export interface RunView { runId: string; projectId: string; env: string; suite: string; outputDir: string; state: string; archiveComplete: boolean; effectivePass: boolean; errors: string[]; planId?: string; envRevision?: string; environmentOverride?: EnvironmentOverride; passedCases?: FormalPassedCase[] }
 export interface LogView { text: string; nextCursor: number; done: boolean }
 export interface ArtifactView { name: string; content: string; contentType: string; run?: RunView }
 

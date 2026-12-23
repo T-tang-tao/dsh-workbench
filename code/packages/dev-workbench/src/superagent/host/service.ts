@@ -2239,7 +2239,7 @@ export class SuperagentService {
         : undefined
       const runs = await this.runsFor(ticket).catch(() => [])
       if (!evidence || !formalSource || (evidence.sourceRevision ? !sameSourceRevision(evidence.sourceRevision, formalSource) : formalSource.kind === 'directory' || evidence.sourceCommit !== formalSource.commit)
-        || evidence.records.some(item => formalRunStatus(item.locator, { ticket, runs, formalSource }) !== 'passed')) {
+        || evidence.records.some(item => formalRunStatus(item.locator, { ticket, runs, formalSource }, item.acIds) !== 'passed')) {
         throw new Error('正式测试记录已失效或当前源码已变化，请重新核对正式运行')
       }
     }

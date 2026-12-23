@@ -1,3 +1,4 @@
+import type { FormalPassedCase } from '../../shared/ports.ts'
 import type { AssignmentRecord, EvalRecord, ReportRecord, ReviewRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { DevSideTestEvidence } from './devEvidence.ts'
 import { readSourceRevision, sameSourceRevision, type SourceRevision } from '../../shared/source-revision.ts'
@@ -15,6 +16,7 @@ export interface RunEvidence {
   environment?: { id: string; revision: string }
   projectId?: string
   sourceRevision?: SourceRevision
+  passedCases?: FormalPassedCase[]
 }
 
 export type ReviewTarget = 'requirement' | 'code' | 'integration'
@@ -53,7 +55,7 @@ export interface EvalResult {
 
 const RUN_LOCATOR = /^run:([A-Za-z0-9._-]+)$/
 
-export function formalRunStatus(locator: string, input: Pick<EvalInput, 'ticket' | 'runs' | 'formalSource'>): FormalQualityStatus {
+export function formalRunStatus(locator: string, input: Pick<EvalInput, 'ticket' | 'runs' | 'formalSource'>, acIds: readonly string[] = []): FormalQualityStatus {
   const id = RUN_LOCATOR.exec(locator)?.[1]
   const run = id ? input.runs.find(item => item.taskId === id && item.projectId === input.ticket.projectId) : undefined
   if (!run) return 'missing'
@@ -66,6 +68,8 @@ export function formalRunStatus(locator: string, input: Pick<EvalInput, 'ticket'
   if (!runSource || !formalSource || runSource.root !== formalSource.root) return 'missing'
   if ((runSource.kind === 'directory') !== (formalSource.kind === 'directory')) return 'missing'
   if (!sameSourceRevision(runSource, formalSource)) return 'stale'
+  if (acIds.some(id => !input.ticket.acceptance.some(ac => ac.acId === id)
+    || !run.passedCases?.some(test => test.acceptanceCriteria.includes(id)))) return 'missing'
   return 'passed'
 }
 
@@ -227,7 +231,10 @@ export function evaluate(input: EvalInput): EvalResult {
   let formalQuality: FormalQualityView = { status: 'not-run', source: 'none', records: [] }
   let testDetail = '没有正式测试通过声明'
   if (testClaim) {
-    const records = runLocators.map(locator => ({ locator, status: formalRunStatus(locator, input) }))
+    const records = runLocators.map(locator => {
+      const acIds = [...new Set(evidence.filter(item => item.locator === locator).map(item => item.acId))]
+      return { locator, acIds, status: acIds.length ? formalRunStatus(locator, input, acIds) : 'missing' as const }
+    })
     const unverifiedRuns = records.filter(item => item.status !== 'passed').map(item => item.locator)
     const passed = records.length > 0 && unverifiedRuns.length === 0
     const priority: FormalQualityStatus[] = ['blocked', 'failed', 'stale', 'missing', 'not-run', 'passed']
