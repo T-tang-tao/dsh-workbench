@@ -17,7 +17,7 @@ import { capabilityCatalogOf } from './capabilities.ts'
 import { evaluate, formalRunStatus, type ReviewTarget } from './eval.ts'
 import { collectDevSideTestEvidence } from './devEvidence.ts'
 import { formalTestingBlocker, formalTestingEvidence, requiredFormalTestingStep, testingStepPurpose } from './testing-step.ts'
-import { IntegrationFailure, commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
+import { IntegrationFailure, assertLinkedGitWorktree, commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
 import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, sameIntegrationTarget, type GitHubRemote, type GhPort } from './gh.ts'
 import { autoAction, decideNext, findingsFingerprint, type DecisionKind } from './autonomy.ts'
 import { promotionBlockers } from './promotion.ts'
@@ -3163,10 +3163,23 @@ export class SuperagentService {
       throw new Error('当前阶段只允许已确认审核的只读 Git 操作')
     }
     if (ticket.status === 'COMPLETED' || ticket.status === 'CANCELLED') throw new Error(`Ticket 已${ticket.status === 'COMPLETED' ? '完成' : '取消'}，不能继续执行 Git 操作`)
-    const isolationRecords = (this.store as unknown as { isolations?: (id?: string) => { status: string; sessionId: string; executionRoot: string }[] }).isolations?.(ticketId) ?? []
-    const executionRoot = isolationRecords.find(item => item.status === 'leased' && item.sessionId === sessionId)?.executionRoot ?? ticket.projectRoot
-    if (assignment?.role === 'review' && !['status', 'log', 'diff', 'fetch', 'pr-status'].includes(op)) {
-      throw new Error(`审核 Agent 只能只读查看 Git（status/log/diff/fetch/pr-status），不能执行 ${op}`)
+    const readOnly = ['status', 'log', 'diff', 'pr-status'].includes(op)
+    if (assignment?.role === 'review' && !readOnly) {
+      throw new Error(`审核 Agent 只能只读查看 Git（status/log/diff/pr-status），不能执行 ${op}`)
+    }
+    const session = this.store.session(sessionId)
+    const lease = assignment?.isolationId && session?.isolationId === assignment.isolationId
+      ? this.store.isolation(assignment.isolationId) : undefined
+    const validLease = lease?.status === 'leased' && lease.ticketId === ticketId && lease.sessionId === sessionId
+      && lease.assignmentId === assignment?.assignmentId && relative(lease.projectRoot, ticket.projectRoot) === ''
+      && session?.executionRoot && relative(session.executionRoot, lease.executionRoot) === ''
+    const executionRoot = validLease ? lease.executionRoot : ticket.projectRoot
+    if (!readOnly) {
+      if (!validLease || lease.mode !== 'worktree' || lease.intent === 'read' || !lease.worktreePath
+        || relative(lease.worktreePath, executionRoot) !== '' || !lease.repoRoot || relative(lease.repoRoot, ticket.projectRoot) !== '') {
+        throw new Error('Git write requires a current matching isolation lease')
+      }
+      await assertLinkedGitWorktree(ticket.projectRoot, executionRoot)
     }
     if (op === 'commit' && !this.projectPolicy(ticket.projectId).autoCommit) {
       await this.policy.block(ticketId, '自动提交已关闭：等待人工提交或开启项目策略的自动提交')

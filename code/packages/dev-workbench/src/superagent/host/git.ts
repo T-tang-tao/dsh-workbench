@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
-import { appendFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative } from 'node:path'
+import { appendFile, lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 /**
  * Controlled Git workflow for SuperAgent workers.
@@ -154,6 +154,21 @@ async function repositoryRoot(cwd: string): Promise<string> {
   const root = await optional(cwd, ['rev-parse', '--show-toplevel'])
   if (!root) throw new Error(`项目目录不是 Git 仓库：${cwd}`)
   return root
+}
+
+/** Never allow a recorded lease to redirect writes to a shared or unrelated checkout. */
+export async function assertLinkedGitWorktree(projectRoot: string, executionRoot: string): Promise<void> {
+  const project = await realpath(projectRoot)
+  const execution = await realpath(executionRoot)
+  if (relative(project, execution) === '' || relative(execution, await realpath(await repositoryRoot(execution))) !== '') {
+    throw new Error('Git write requires a linked worktree, not the original checkout')
+  }
+  // A linked worktree has a .git pointer file. A second cloned repo or a
+  // symlink to an unrelated checkout does not satisfy the same-common-dir proof.
+  const pointer = await lstat(join(execution, '.git'))
+  if (!pointer.isFile() || pointer.isSymbolicLink()) throw new Error('Git write requires a linked worktree')
+  const common = async (cwd: string) => realpath(resolve(cwd, await must(cwd, ['rev-parse', '--git-common-dir'])))
+  if (relative(await common(project), await common(execution)) !== '') throw new Error('Git worktree repository mismatch')
 }
 
 async function detectBase(root: string, branch: string): Promise<string> {

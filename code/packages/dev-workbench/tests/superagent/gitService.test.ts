@@ -9,11 +9,13 @@ import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
 import type { Runtime } from '../../src/superagent/host/runtime.ts'
 import type { Store } from '../../src/superagent/host/store.ts'
 import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
-import type { ApprovalRecord, DeliverableRecord, EvalRecord, EventRecord, MandateRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
+import type { ApprovalRecord, DeliverableRecord, EvalRecord, EventRecord, MandateRecord, TicketRecord, IsolationRecord } from '../../src/superagent/host/schema.ts'
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 30_000 })
 
 let root = ''
+let projectRoot = ''
+let lease: IsolationRecord | undefined
 let remote = ''
 let ticket: TicketRecord
 let approvals: ApprovalRecord[] = []
@@ -30,7 +32,7 @@ function git(cwd: string, args: string[]): string {
 
 function makeTicket(): TicketRecord {
   return {
-    ticketId: 'SA-GIT', projectId: 'demo', projectRoot: root, title: 'Git workflow', goal: 'prove git',
+    ticketId: 'SA-GIT', projectId: 'demo', projectRoot, title: 'Git workflow', goal: 'prove git',
     kind: 'requirement', sourceKind: 'chat', status: 'IN_PROGRESS', stage: 'development',
     stages: [{ name: 'development', status: 'RUNNING' }], acceptance: [{ acId: 'AC-1', text: 'done', status: 'pending' }],
     plan: [], autonomy: 'confirm', priority: 'P2', mode: 'async', attempt: 1, maxAttempts: 3,
@@ -42,6 +44,8 @@ function makeTicket(): TicketRecord {
 function makeStore(): Store {
   return {
     ticket: () => ticket,
+    isolation: () => lease,
+    isolations: () => lease ? [lease] : [],
     updateTicket: async (_id: string, fn: (value: TicketRecord) => TicketRecord) => {
       ticket = fn(ticket)
       return ticket
@@ -72,12 +76,12 @@ function makeStore(): Store {
     // 实时授权复核要求分派与 Session 记录可查且仍在运行，stub 必须反映这条真实契约，
     // 否则 fail-closed 会把用例本身挡在门外，测不到 Git 行为。
     assignment: () => ({
-      assignmentId: 'asg-1', ticketId: ticket.ticketId, agentId: 'agent-developer', stage: ticket.stage,
+      assignmentId: 'asg-1', isolationId: lease?.isolationId, ticketId: ticket.ticketId, agentId: 'agent-developer', stage: ticket.stage,
       instruction: '', expectedOutput: '', status: 'RUNNING', sessionIds: [SESSION], currentSessionId: SESSION,
       attempt: 1, createdAt: 'x',
     }),
     session: () => ({
-      sessionId: SESSION, assignmentId: 'asg-1', ticketId: ticket.ticketId, agentId: 'agent-developer',
+      sessionId: SESSION, assignmentId: 'asg-1', isolationId: lease?.isolationId, executionRoot: lease?.executionRoot, ticketId: ticket.ticketId, agentId: 'agent-developer',
       preset: 'development-engineer', status: 'RUNNING', startedAt: 'x',
     }),
     eval: (id: string) => evals.find(item => item.evalId === id),
@@ -130,6 +134,13 @@ beforeEach(async () => {
   git(root, ['remote', 'add', 'origin', remote])
   git(root, ['push', '-u', 'origin', 'main'])
 
+  projectRoot = root
+  git(projectRoot, ['switch', '--detach'])
+  root = await mkdtemp(join(tmpdir(), 'sa-git-worktree-'))
+  git(projectRoot, ['worktree', 'add', root, 'main'])
+  lease = { isolationId: 'lease-git', ticketId: 'SA-GIT', assignmentId: 'asg-1', sessionId: SESSION,
+    projectRoot, repoRoot: projectRoot, executionRoot: root, worktreePath: root, dataRoot: root, reportRoot: root,
+    env: {}, intent: 'write', mode: 'worktree', status: 'leased', cleanup: 'on-complete', createdAt: 'x' }
   ticket = makeTicket()
   evals = [{ evalId: 'eval-git', ticketId: 'SA-GIT', gate: 'PASS', decision: 'PASS', checks: [], createdAt: 'x' } as unknown as EvalRecord]
   approvals = []
@@ -141,11 +152,39 @@ beforeEach(async () => {
 afterEach(async () => {
   if (root) await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined)
   if (remote) await rm(remote, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined)
+  if (projectRoot) await rm(projectRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined)
   root = ''
+  projectRoot = ''
+  lease = undefined
   remote = ''
 })
 
 describe('service git workflow', () => {
+  it('never creates a task branch in the original checkout when no live isolation lease exists', async () => {
+    const service = makeService()
+    lease = undefined
+    const before = git(projectRoot, ['rev-parse', 'HEAD'])
+    await expect(service.git('SA-GIT', 'branch', {}, SESSION)).rejects.toThrow(/isolation lease/i)
+    expect(git(projectRoot, ['branch', '--show-current'])).toBe('')
+    expect(git(projectRoot, ['rev-parse', 'HEAD'])).toBe(before)
+    expect(git(projectRoot, ['branch', '--list', 'sa/sa-git'])).toBe('')
+  })
+
+  it.each(['released', 'wrong-assignment', 'readonly', 'shared-root', 'unrelated-repository'] as const)('rejects %s lease before any Git write', async kind => {
+    const service = makeService()
+    const prior = git(projectRoot, ['rev-parse', 'HEAD'])
+    const current = lease!
+    if (kind === 'released') lease = { ...current, status: 'released' }
+    else if (kind === 'wrong-assignment') lease = { ...current, assignmentId: 'other' }
+    else if (kind === 'readonly') lease = { ...current, intent: 'read' }
+    else if (kind === 'shared-root') lease = { ...current, executionRoot: projectRoot, worktreePath: projectRoot }
+    else lease = { ...current, executionRoot: remote, worktreePath: remote }
+    await expect(service.git('SA-GIT', 'branch', {}, SESSION)).rejects.toThrow()
+    expect(git(projectRoot, ['rev-parse', 'HEAD'])).toBe(prior)
+    expect(git(projectRoot, ['branch', '--list', 'sa/sa-git'])).toBe('')
+    expect(events).toHaveLength(0)
+  })
+
   it('runs branch, commit, review and blocks push until a mandate exists', async () => {
     const service = makeService()
     expect(await service.git('SA-GIT', 'status', {}, SESSION)).toMatchObject({ branch: 'main', base: 'main' })
