@@ -63,6 +63,8 @@ function makeStore(): Store {
       mandates[index] = fn(mandates[index])
       return mandates[index]
     },
+    pendingReports: () => [],
+    reports: () => [],
     deliverables: () => [...deliverables],
     putDeliverable: async (value: DeliverableRecord) => { deliverables.push(value) },
     appendEvent: async (ticketId: string, type: string, message: string) => {

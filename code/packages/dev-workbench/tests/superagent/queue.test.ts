@@ -492,7 +492,8 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     policy.identity = ((sessionId: string) => identities.get(sessionId) ?? originalIdentity(sessionId)) as never
 
     await service.report({ ticketId: 'SA-REP', state: 'progress', summary: '第一次', requestId: 'req-1' }, 'sa-worker-rep')
-    await service.report({ ticketId: 'SA-REP', state: 'progress', summary: '第二次', requestId: 'req-1' }, 'sa-worker-rep')
+    await service.report({ ticketId: 'SA-REP', state: 'progress', summary: '第一次', requestId: 'req-1' }, 'sa-worker-rep')
+    await expect(service.report({ ticketId: 'SA-REP', state: 'progress', summary: '第二次', requestId: 'req-1' }, 'sa-worker-rep')).rejects.toThrow('intent mismatch')
     expect(store.reports('SA-REP')).toHaveLength(1)
 
     await store.updateTicket('SA-REP', current => ({ ...current, status: 'BLOCKED' }))

@@ -343,6 +343,20 @@ export const reportSchema = z.object({
   deliverables: z.array(z.string()),
   unresolved: z.array(z.string()),
   humanAction: z.string().optional(),
+  receipt: z.object({
+    intentHash: z.string().regex(/^[a-f0-9]{64}$/),
+    baseRevision: z.number().int().nonnegative(),
+    artifacts: z.array(z.lazy(() => deliverableSchema)),
+    artifactLinks: z.array(linkSchema),
+    terminal: z.object({
+      evalRecord: z.lazy(() => evalSchema),
+      plan: z.array(planStepSchema),
+      attributedTitles: z.array(z.string()),
+      handoffCount: z.number().int().nonnegative().optional(),
+    }).optional(),
+    conflict: z.string().optional(),
+    complete: z.boolean(),
+  }).optional(),
   createdAt: z.string(),
 })
 

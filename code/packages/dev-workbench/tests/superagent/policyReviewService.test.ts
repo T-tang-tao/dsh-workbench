@@ -94,10 +94,11 @@ function makeService(
     prompt: async () => undefined,
     cancel: async () => undefined,
   } as unknown as Runtime
+  const registeredRoot = store.ticket('SA-POLICY')?.projectRoot ?? 'F:/demo'
   const workbench = {
     available: () => true,
-    projects: async () => [{ id: 'demo', name: 'Demo', projectRoot: 'F:/demo' }, ...(extraProject ? [{ id: 'other', name: 'Other', projectRoot: 'F:/other' }] : [])],
-    project: async (id: string) => extraProject && id === 'other' ? { id: 'other', name: 'Other', projectRoot: 'F:/other' } : { id: 'demo', name: 'Demo', projectRoot: 'F:/demo' },
+    projects: async () => [{ id: 'demo', name: 'Demo', projectRoot: registeredRoot }, ...(extraProject ? [{ id: 'other', name: 'Other', projectRoot: 'F:/other' }] : [])],
+    project: async (id: string) => extraProject && id === 'other' ? { id: 'other', name: 'Other', projectRoot: 'F:/other' } : { id: 'demo', name: 'Demo', projectRoot: registeredRoot },
     assets: async () => ({}),
     run: async () => undefined,
   } as unknown as WorkbenchPort

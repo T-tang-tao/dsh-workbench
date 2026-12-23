@@ -227,6 +227,63 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
 
   afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
+  it('repairs an interrupted progress report and rejects conflicting duplicate requests', async () => {
+    const input = { ticketId: 'SA-LOOP', state: 'progress' as const, summary: 'partial artifact', requestId: 'progress-retry',
+      artifacts: [{ kind: 'text' as const, id: 'artifact-1', title: 'Progress artifact' }] }
+    vi.spyOn(store, 'putDeliverable').mockRejectedValueOnce(new Error('synthetic report interruption'))
+    await expect(service.report(input, 'sa-worker-legacy')).rejects.toThrow('synthetic report interruption')
+    expect(store.reports('SA-LOOP')).toHaveLength(1)
+    await expect(service.report({ ...input, summary: 'changed intent' }, 'sa-worker-legacy')).rejects.toThrow()
+    await Promise.all([service.report(input, 'sa-worker-legacy'), service.report(input, 'sa-worker-legacy')])
+    expect(store.reports('SA-LOOP')).toHaveLength(1)
+    expect(store.deliverables('SA-LOOP')).toHaveLength(1)
+    expect(events().filter(event => event.type === 'report.progress')).toHaveLength(1)
+    expect(ticket().status).toBe('IN_PROGRESS')
+  })
+
+  it.each(['putReport', 'putSession', 'putAssignment', 'putEval', 'updateTicket', 'putReportEventOnce', 'completeReport'] as const)(
+    'repairs a terminal report after a durable %s write loses its response', async method => {
+      const input = { ticketId: 'SA-LOOP', state: 'ready' as const, summary: 'missing review', requestId: 'terminal-retry' }
+      const writeMethod = method === 'putSession' ? 'updateSession' : method === 'putAssignment' ? 'updateAssignment' : method
+      const put = store[writeMethod].bind(store) as (...args: any[]) => Promise<any>
+      vi.spyOn(store, writeMethod).mockImplementationOnce(async (...args: any[]) => {
+        await put(...args)
+        throw new Error('synthetic report response lost')
+      })
+      await expect(service.report(input, 'sa-worker-legacy')).rejects.toThrow('synthetic report response lost')
+      expect(store.reports('SA-LOOP')).toHaveLength(1)
+      if (method !== 'completeReport') {
+        expect(store.evals('SA-LOOP')).toHaveLength(0)
+        expect(service.ticket('SA-LOOP').reports[0].receiptState).toBe('pending')
+        expect(service.ticket('SA-LOOP').reports[0]).not.toHaveProperty('receipt')
+        await expect(service.decideTicket('SA-LOOP', 'PASS')).rejects.toThrow(/汇报正在恢复/)
+      }
+      try {
+        await service.initialize()
+        expect(store.evals('SA-LOOP')).toHaveLength(1)
+        expect(ticket().latestEvalId).toBe(store.evals('SA-LOOP')[0].evalId)
+        expect(store.assignment('asg-legacy')?.status).toBe('ENDED')
+        expect(events().filter(event => event.type === 'eval.recorded')).toHaveLength(1)
+        expect(ticket().status).toBe('BLOCKED')
+        expect(service.ticket('SA-LOOP').reports[0].receiptState).toBe('applied')
+      } finally { service.close() }
+    },
+  )
+
+  it('does not apply a pending report after its ticket revision changed', async () => {
+    const input = { ticketId: 'SA-LOOP', state: 'ready' as const, summary: 'missing review', requestId: 'stale-retry' }
+    vi.spyOn(store, 'updateSession').mockRejectedValueOnce(new Error('synthetic interruption'))
+    await expect(service.report(input, 'sa-worker-legacy')).rejects.toThrow('synthetic interruption')
+    await store.updateTicket('SA-LOOP', current => ({ ...current, revision: current.revision + 1 }))
+    try {
+      await service.initialize()
+      expect(store.evals('SA-LOOP')).toHaveLength(0)
+      expect(service.ticket('SA-LOOP').reports[0].receiptState).toBe('conflict')
+      expect(service.ticket('SA-LOOP').reports[0].receiptError).toContain('任务版本')
+      expect(ticket().latestEvalId).toBeUndefined()
+    } finally { service.close() }
+  })
+
   it('runs a standalone scenario review against the current commit without authorizing Git writes', async () => {
     await store.updateAssignment('asg-legacy', item => ({ ...item, status: 'ENDED' }))
     await store.updateTicket('SA-LOOP', item => ({ ...item, status: 'CANCELLED', activeAssignmentId: undefined }))

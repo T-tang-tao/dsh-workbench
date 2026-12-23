@@ -98,15 +98,37 @@ export class Store {
 
   report(id: string): ReportRecord | undefined { return this.reportsTable.get(id) }
   async putReport(value: ReportRecord): Promise<void> { await this.reportsTable.put(value.reportId, value); this.changed(value.ticketId) }
+  pendingReports(): ReportRecord[] {
+    return [...this.reportsTable.entries()].map(([, value]) => value).filter(value => value.receipt && !value.receipt.complete && !value.receipt.conflict)
+  }
+  async markReportConflict(id: string, reason: string): Promise<void> {
+    const next = await this.reportsTable.update(id, current => ({
+      ...current, receipt: current.receipt ? { ...current.receipt, conflict: reason } : undefined,
+    }))
+    this.changed(next.ticketId)
+  }
+  settledReports(ticketId: string): ReportRecord[] { return this.reports(ticketId).filter(report => !report.receipt || report.receipt.complete) }
+  async completeReport(id: string): Promise<ReportRecord> {
+    const next = await this.reportsTable.update(id, current => ({
+      ...current, receipt: current.receipt ? { ...current.receipt, complete: true } : undefined,
+    }))
+    this.changed(next.ticketId)
+    return next
+  }
   reports(ticketId: string): ReportRecord[] { return [...this.reportsTable.entries()].map(([, value]) => value).filter(value => value.ticketId === ticketId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) }
   reportByRequest(ticketId: string, requestId: string): ReportRecord | undefined {
     const reportId = `report-${ticketId}-${requestId}`
     return [...this.reportsTable.entries()].map(([, value]) => value).find(value => value.reportId === reportId)
   }
 
-  eval(id: string): EvalRecord | undefined { return this.evalsTable.get(id) }
+  eval(id: string): EvalRecord | undefined {
+    const value = this.evalsTable.get(id)
+    return value && !this.reports(value.ticketId).some(report => report.receipt && !report.receipt.complete && report.receipt.terminal?.evalRecord.evalId === id) ? value : undefined
+  }
   async putEval(value: EvalRecord): Promise<void> { await this.evalsTable.put(value.evalId, value); this.changed(value.ticketId) }
-  evals(ticketId: string): EvalRecord[] { return [...this.evalsTable.entries()].map(([, value]) => value).filter(value => value.ticketId === ticketId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) }
+  evals(ticketId: string): EvalRecord[] {
+    const provisional = new Set(this.reports(ticketId).filter(report => report.receipt && !report.receipt.complete).map(report => report.receipt?.terminal?.evalRecord.evalId))
+    return [...this.evalsTable.entries()].map(([, value]) => value).filter(value => value.ticketId === ticketId && !provisional.has(value.evalId)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) }
 
   review(id: string): ReviewRecord | undefined { return this.reviewsTable.get(id) }
   async putReview(value: ReviewRecord): Promise<void> { await this.reviewsTable.put(value.reviewId, value); this.changed(value.ticketId) }
@@ -131,7 +153,10 @@ export class Store {
   approvals(ticketId?: string): ApprovalRecord[] { return [...this.approvalsTable.entries()].map(([, value]) => value).filter(value => !ticketId || value.ticketId === ticketId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) }
 
   async putDeliverable(value: DeliverableRecord): Promise<void> { await this.deliverablesTable.put(value.deliverableId, value); this.changed(value.ticketId) }
-  deliverables(ticketId: string): DeliverableRecord[] { return [...this.deliverablesTable.entries()].map(([, value]) => value).filter(value => value.ticketId === ticketId).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) }
+  deliverables(ticketId: string): DeliverableRecord[] {
+    const provisional = new Set(this.reports(ticketId).filter(report => report.receipt && !report.receipt.complete).flatMap(report => report.receipt!.artifacts.map(artifact => artifact.deliverableId)))
+    return [...this.deliverablesTable.entries()].map(([, value]) => value).filter(value => value.ticketId === ticketId && !provisional.has(value.deliverableId)).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  }
 
   async appendEvent(ticketId: string, type: string, message: string): Promise<void> {
     const at = new Date().toISOString()
@@ -151,6 +176,17 @@ export class Store {
     }
     await this.eventsTable.put(eventId, record)
     this.changed(ticketId)
+  }
+  async putReportEventOnce(report: ReportRecord, index: number, type: string, message: string): Promise<void> {
+    const eventId = `evt-${report.reportId}-${index}`
+    const record = { eventId, ticketId: report.ticketId, at: report.createdAt, type, message: eventMessage(type, message) }
+    const existing = this.eventsTable.get(eventId)
+    if (existing) {
+      if (existing.ticketId !== record.ticketId || existing.at !== record.at || existing.type !== record.type || existing.message !== record.message) throw new Error('Report event receipt mismatch')
+      return
+    }
+    await this.eventsTable.put(eventId, record)
+    this.changed(report.ticketId)
   }
   events(ticketId: string): EventRecord[] {
     return [...this.eventsTable.entries()]

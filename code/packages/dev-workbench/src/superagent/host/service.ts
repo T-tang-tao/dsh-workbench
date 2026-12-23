@@ -300,11 +300,12 @@ export class SuperagentService {
     for (const ticket of this.store.tickets().filter(item => item.creationReceipt && !item.creationReceipt.complete)) {
       try { await this.finishTicketCreation(ticket) } catch { /* remains pending and replayable; never dispatch */ }
     }
+    await this.recoverReportReceipts()
     this.effects.start(2000)
     this.queueTimer = setInterval(() => {
       // expireAssignments 成功路径内部已 drain；清理失败时它会跳过 drain，
       // 这里不能再无条件补一次，否则会把状态未收口的 Ticket 当成可派发项。
-      void this.expireAssignments().catch(() => undefined)
+      void this.recoverReportReceipts().then(() => this.expireAssignments()).catch(() => undefined)
     }, 15000)
     this.queueTimer.unref?.()
     await this.recover()
@@ -609,7 +610,7 @@ export class SuperagentService {
       gate,
       assignments: this.store.assignments(ticket.ticketId),
       sessions: this.store.sessions(ticket.ticketId),
-      reports: this.store.reports(ticket.ticketId),
+      reports: this.store.settledReports(ticket.ticketId),
       deliverables: this.store.deliverables(ticket.ticketId),
       events: this.store.events(ticket.ticketId),
       agents: this.store.agents(),
@@ -1597,6 +1598,7 @@ export class SuperagentService {
   }
 
   async startTicket(ticketId: string): Promise<TicketView> {
+    this.assertReportSettled(ticketId)
     let ticket = this.mustTicket(ticketId)
     if (ticket.status === 'CREATED') throw new Error('Ticket 还没有计划或验收标准，不能启动')
     if (ticket.status !== 'READY') throw new Error(`Ticket 当前状态 ${ticket.status}，不能启动`)
@@ -1667,6 +1669,7 @@ export class SuperagentService {
    * Reviewer 派发出去；它不会提交审核结论，更不会代替最终验收。
    */
   async startReview(ticketId: string, targetKind: ReviewTargetKind): Promise<TicketDetailView> {
+    this.assertReportSettled(ticketId)
     const ticket = this.mustTicket(ticketId)
     const evalRecord = ticket.latestEvalId && this.store.eval(ticket.latestEvalId)
     const resumeAutomatic = !callerSessionId() && targetKind === 'code' && ticket.status === 'REVIEW'
@@ -1844,6 +1847,7 @@ export class SuperagentService {
     return this.detail(this.mustTicket(ticketId))
   }
   async continueTicket(ticketId: string): Promise<TicketView> {
+    this.assertReportSettled(ticketId)
     let ticket = this.mustTicket(ticketId)
     if (ticket.queuedRetry) throw new Error('原 Assignment 重试正在排队，不能启动其他步骤')
     const canContinueStep = (item: TicketRecord): boolean =>
@@ -1879,6 +1883,7 @@ export class SuperagentService {
 
   /** Re-evaluate a finished directory development or test preparation worker without retrying it or approving the stage. */
   async recheckDirectoryStepReport(ticketId: string, expectedEvalId: string): Promise<TicketView> {
+    this.assertReportSettled(ticketId)
     if (callerSessionId()) throw new Error('仅用户可以复核已完成的交付报告')
     if (this.reportRechecks.has(ticketId)) throw new Error('正在复核，请稍后刷新')
     this.reportRechecks.add(ticketId)
@@ -1899,7 +1904,7 @@ export class SuperagentService {
         || (ticket.activeAssignmentId && ticket.activeAssignmentId !== assignment.assignmentId)
         || (assignment.stepId && (!step || step.stage !== ticket.stage || step.role === 'review' || step.status !== 'FAILED'))
         || isDeepDevelopmentStep(step)) throw new Error('当前阻塞不是可复核的目录交付报告，请保留原记录')
-      const report = this.store.reports(ticketId).filter(item => item.assignmentId === assignment.assignmentId).at(-1)
+      const report = this.store.settledReports(ticketId).filter(item => item.assignmentId === assignment.assignmentId).at(-1)
       if (!report || report.state !== 'ready' || report.engineeringReport || report.sessionId !== assignment.currentSessionId
         || report.evidence.some(item => item.locator.startsWith('run:'))
         || (development && !report.evidence.some(item => item.kind === 'test'))) throw new Error('原报告缺失或包含正式运行声明，不能复核')
@@ -1962,6 +1967,7 @@ export class SuperagentService {
   }
 
   async retryTicket(ticketId: string, mode: 'new-session' | 'reassign' | 'resume'): Promise<TicketView> {
+    this.assertReportSettled(ticketId)
     const ticket = this.mustTicket(ticketId)
     if (!['BLOCKED', 'REVIEW'].includes(ticket.status)) throw new Error(`只有 BLOCKED/REVIEW 可以重试，当前 ${ticket.status}`)
     if (ticket.queuedRetry) return this.view(ticket)
@@ -2046,6 +2052,7 @@ export class SuperagentService {
   }
 
   async resumeTicket(ticketId: string): Promise<TicketView> {
+    this.assertReportSettled(ticketId)
     const updated = await this.store.updateTicket(ticketId, current => {
       if (current.status !== 'PAUSED') throw new Error(`Ticket 当前状态 ${current.status}，不能恢复`)
       return { ...current, status: 'READY', blockedReason: undefined, revision: current.revision + 1, updatedAt: new Date().toISOString() }
@@ -2121,7 +2128,7 @@ export class SuperagentService {
    * 每次 Agent 执行前重新核对当前授权，而不是只看注册时的快照：
    * 会话结束、Assignment 被替换、Ticket 终态之后，旧会话不得再产生副作用。
    */
-  private assertLiveAuthority(sessionId: string, ticketId?: string): SessionIdentity {
+  private assertLiveAuthority(sessionId: string, ticketId?: string, allowReportReplay = false): SessionIdentity {
     const identity = this.policy.identity(sessionId)
     if (!identity) {
       // 授权已撤销但仍保留同一条会话记录：迟到写入必须用稳定错误码拒绝。
@@ -2152,6 +2159,9 @@ export class SuperagentService {
       }
       const ticket = this.store.ticket(identity.ticketId)
       if (!ticket) throw new Error('Ticket 不存在，拒绝执行')
+      if (!allowReportReplay && this.store.pendingReports().some(report => report.ticketId === ticket.ticketId && report.receipt?.terminal)) {
+        throw new Error('Terminal report receipt pending recovery')
+      }
       if (['COMPLETED', 'CANCELLED', 'FAILED'].includes(ticket.status)) throw new Error(`Ticket 已${ticket.status}，拒绝执行`)
       if (ticket.activeAssignmentId && ticket.activeAssignmentId !== assignment.assignmentId) throw new Error('分派已被替换，拒绝执行')
       return identity
@@ -2191,6 +2201,7 @@ export class SuperagentService {
   }
 
   async decideTicket(ticketId: string, decision: 'PASS' | 'FAIL' | 'NEEDS_REVIEW' | 'INCOMPLETE', note?: string): Promise<TicketView> {
+    this.assertReportSettled(ticketId)
     const ticket = this.mustTicket(ticketId)
     if (!['REVIEW', 'BLOCKED'].includes(ticket.status)) throw new Error(`Ticket 当前状态 ${ticket.status}，不能验收`)
     const now = new Date().toISOString()
@@ -2209,6 +2220,7 @@ export class SuperagentService {
   }
 
   private async advanceTicket(ticketId: string, actor: 'human' | 'agent', note?: string): Promise<TicketView> {
+    this.assertReportSettled(ticketId)
     const ticket = this.mustTicket(ticketId)
     if (!['REVIEW', 'BLOCKED'].includes(ticket.status)) throw new Error(`Ticket 当前状态 ${ticket.status}，不能验收`)
     if (ticket.queuedRetry) throw new Error('原 Assignment 重试正在排队，不能提前验收')
@@ -2321,6 +2333,7 @@ export class SuperagentService {
   }
 
   private async maybeAutoAdvance(ticketId: string): Promise<void> {
+    this.assertReportSettled(ticketId)
     const ticket = this.store.ticket(ticketId)
     if (!ticket || ticket.queuedRetry) return
     const evalRecord = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
@@ -2604,18 +2617,47 @@ export class SuperagentService {
     return result
   }
 
+  private readonly reportTails = new Map<string, Promise<void>>()
+
+  private async withReportLock<T>(ticketId: string, run: () => Promise<T>): Promise<T> {
+    const previous = this.reportTails.get(ticketId) ?? Promise.resolve()
+    let release!: () => void
+    const tail = new Promise<void>(resolve => { release = resolve })
+    this.reportTails.set(ticketId, tail)
+    await previous
+    try { return await run() }
+    finally {
+      release()
+      if (this.reportTails.get(ticketId) === tail) this.reportTails.delete(ticketId)
+    }
+  }
+
   async report(input: ReportInput, sessionId: string): Promise<TicketDetailView> {
+    return this.withReportLock(input.ticketId, () => this.reportLocked(input, sessionId))
+  }
+
+  private async reportLocked(input: ReportInput, sessionId: string): Promise<TicketDetailView> {
     // 先过实时授权门：Session/Assignment 缺失或已被接管一律拒绝，再谈角色。
-    const identity = this.assertLiveAuthority(sessionId, input.ticketId)
+    const identity = this.assertLiveAuthority(sessionId, input.ticketId, true)
     if (identity.role !== 'worker') throw new Error('只有已注册的 Worker Session 可以汇报')
     const assignment = this.store.assignment(identity.assignmentId)
     if (!assignment) throw new Error('Assignment 不存在')
     const currentTicket = this.mustTicket(input.ticketId)
     const currentSession = this.store.session(sessionId)
+    const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable)
+      : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, item]) => [key, stable(item)])) : value
+    const intentHash = createHash('sha256').update(JSON.stringify(stable(input))).digest('hex')
     if (input.requestId) {
       const existing = this.store.reportByRequest(input.ticketId, input.requestId)
-      if (existing) return this.detail(this.mustTicket(existing.ticketId))
+      if (existing) {
+        if (existing.sessionId !== sessionId || existing.assignmentId !== assignment.assignmentId
+          || existing.receipt && existing.receipt.intentHash !== intentHash) throw new Error('Report request identity or intent mismatch')
+        if (existing.receipt?.conflict) throw new Error(existing.receipt.conflict)
+        if (existing.receipt && !existing.receipt.complete) await this.finishLiveReport(existing, assignment)
+        return this.detail(this.mustTicket(existing.ticketId))
+      }
     }
+    if (this.store.pendingReports().some(report => report.ticketId === input.ticketId)) throw new Error('Report receipt pending recovery')
     if (currentTicket.status !== 'IN_PROGRESS'
       || assignment.status !== 'RUNNING'
       || currentSession?.status !== 'RUNNING') {
@@ -2646,7 +2688,7 @@ export class SuperagentService {
     const engineeringReport = input.engineeringReport === undefined ? undefined : deepEngineeringReportSchema.parse(input.engineeringReport)
     const now = new Date().toISOString()
     const report: ReportRecord = {
-      reportId: `report-${input.ticketId}-${input.requestId || Date.now().toString(36)}`,
+      reportId: `report-${input.ticketId}-${input.requestId || randomUUID()}`,
       ticketId: input.ticketId,
       assignmentId: assignment.assignmentId,
       sessionId,
@@ -2666,24 +2708,20 @@ export class SuperagentService {
       files: await resolveEngineeringFiles(executionRoot, report),
       worktreeHead: await headCommit(executionRoot),
     } : undefined
-    if (engineeringEvidence) {
-      this.assertLiveAuthority(sessionId, input.ticketId)
-      const existing = input.requestId ? this.store.reportByRequest(input.ticketId, input.requestId) : undefined
-      if (existing) return this.detail(this.mustTicket(existing.ticketId))
-    }
+    if (engineeringEvidence) this.assertLiveAuthority(sessionId, input.ticketId)
     let directoryDefinitions: string[] | undefined
+    let handoffCount = 0
     if (input.state === 'ready' && lease && executionRoot && lease.mode === 'directory' && lease.intent !== 'read') {
       const paths = [...report.deliverables, ...(input.artifacts ?? []).map(item => item.path).filter((path): path is string => Boolean(path))]
       const count = await this.executionIsolation.stageDirectoryDeliverables(lease, paths)
       if (count && assignment.stage === 'development' && assignment.role !== 'review') {
         directoryDefinitions = await this.executionIsolation.directoryCheckpointPaths(lease)
       }
-      if (count) await this.store.appendEvent(input.ticketId, 'directory.handoff', '已为同一任务的下一阶段保留 ' + count + ' 个文件')
+      handoffCount = count
     }
-    await this.store.putReport(report)
     const artifacts: ReportArtifactInput[] = input.artifacts ?? []
     const reportDeliverables: DeliverableRecord[] = []
-    const artifactLinks: TicketLink[] = []
+    const artifactLinks: TicketRecord['links'] = []
     for (const [index, artifact] of artifacts.entries()) {
       if (!artifact.id || !artifact.title) continue
       const deliverable: DeliverableRecord = {
@@ -2701,35 +2739,24 @@ export class SuperagentService {
         assetVersionId: artifact.kind === 'requirement' && artifact.requirementVersionId && artifact.requirementVersionId.length <= 160 ? artifact.requirementVersionId : undefined,
         assetTitle: artifact.title,
       }
-      await this.store.putDeliverable(deliverable)
       reportDeliverables.push(deliverable)
       if (artifact.kind !== 'text') artifactLinks.push({ kind: artifact.kind, id: artifact.id, title: artifact.title })
     }
 
+    const succeeded = input.state === 'ready'
+    const ticketBefore = this.mustTicket(input.ticketId)
+    if (ticketBefore.revision !== currentTicket.revision) throw new Error('Ticket changed while preparing report')
     if (input.state === 'progress') {
-      await this.store.appendEvent(input.ticketId, 'report.progress', report.summary)
+      this.assertLiveAuthority(sessionId, input.ticketId)
+      report.receipt = { intentHash, baseRevision: ticketBefore.revision, artifacts: reportDeliverables, artifactLinks, complete: false }
+      await this.store.putReport(report)
+      await this.finishReport(report)
       return this.detail(this.mustTicket(input.ticketId))
     }
 
-    const session = this.store.session(sessionId)
-    const succeeded = input.state === 'ready'
-    if (session) {
-      await this.store.updateSession(sessionId, current => ({
-        ...current,
-        status: succeeded ? 'SUCCEEDED' : 'FAILED',
-        endedAt: now,
-        error: succeeded ? current.error : report.summary,
-      }))
-    }
-    await this.store.updateAssignment(assignment.assignmentId, current => ({
-      ...current,
-      status: 'ENDED',
-      endReason: succeeded ? 'COMPLETED' : input.state === 'blocked' ? 'INTERRUPTED' : 'FAILED',
-      endedAt: now,
-    }))
-    // 汇报先落终态并立即返回；停止确认与隔离释放由 StopCoordinator 异步完成。
-    try {
-      const ticketBefore = this.mustTicket(input.ticketId)
+    // Prepare the evaluation before changing any terminal state. The report record is
+    // the write-ahead receipt for its deterministic ledger mutations.
+    {
       const step = currentStep(ticketBefore)
       const testAssetReview = await this.resolveTestAssetReview(ticketBefore, step)
       const head = testAssetReview?.requiresCommit === false ? undefined : await headCommit(ticketBefore.projectRoot)
@@ -2756,7 +2783,7 @@ export class SuperagentService {
         ticket: ticketBefore,
         assignment,
         report,
-        session: this.store.session(sessionId),
+        session: currentSession && { ...currentSession, status: succeeded ? 'SUCCEEDED' : 'FAILED' },
         pendingApproval: this.store.approvals(input.ticketId).some(item => item.status === 'pending'),
         policyVersion: this.policy.policyVersion(ticketBefore),
         expectedPolicyVersion: this.policy.policyVersion(ticketBefore),
@@ -2772,7 +2799,7 @@ export class SuperagentService {
         ...(engineeringEvidence ? { engineeringEvidence } : {}),
         ...(formalSource ? { formalSource } : {}),
       })
-      const evalId = `eval-${input.ticketId}-${Date.now().toString(36)}`
+      const evalId = `eval-${report.reportId}`
       const evalRecord: EvalRecord = {
         evalId,
         ticketId: input.ticketId,
@@ -2789,50 +2816,128 @@ export class SuperagentService {
         reviewIds: reviews.filter(item => item.stage === ticketBefore.stage).map(item => item.reviewId),
         createdAt: now,
       }
-      await this.store.putEval(evalRecord)
-
-      const status: TicketStatus = evalRecord.gate === 'PASS' ? 'REVIEW' : 'BLOCKED'
-      const ticket = await this.store.updateTicket(input.ticketId, current => ({
-        ...current,
-        status,
-        latestEvalId: evalId,
-        stages: current.stages.map(item => item.name === current.stage ? { ...item, status: evalRecord.gate === 'PASS' ? 'REVIEW' as const : 'FAILED' as const } : item),
-        links: [
-          ...current.links.filter(link => !artifactLinks.some(item => item.kind === link.kind && item.id === link.id)),
-          ...artifactLinks,
-        ] as TicketRecord['links'],
-        blockedReason: evalRecord.gate === 'PASS' ? undefined : `验收未通过：${evalRecord.summary}`,
-        revision: current.revision + 1,
-        updatedAt: now,
-      }))
-      await this.store.appendEvent(input.ticketId, 'eval.recorded', `${evalRecord.gate}：${evalRecord.summary}`)
-      if (step) {
-        await this.markStep(input.ticketId, step.id, succeeded && evalRecord.gate === 'PASS' ? 'PASSED' : 'FAILED')
+      const plan = ticketBefore.plan.map(item => item.id === step?.id
+        ? { ...item, status: succeeded && evalRecord.gate === 'PASS' ? 'PASSED' as const : 'FAILED' as const } : item)
+      const attributed = succeeded && evalRecord.gate === 'PASS' && assignment.role !== 'review' && !testingStepPurpose(ticketBefore, assignment.stepId)
+        ? this.attributableStageSteps(plan, ticketBefore.stage, step?.id) : []
+      const finalPlan = plan.map(item => attributed.some(done => done.id === item.id) ? { ...item, status: 'PASSED' as const } : item)
+      this.assertLiveAuthority(sessionId, input.ticketId)
+      if (this.mustTicket(input.ticketId).revision !== ticketBefore.revision) throw new Error('Ticket changed while preparing report')
+      report.receipt = {
+        intentHash, baseRevision: ticketBefore.revision, artifacts: reportDeliverables, artifactLinks,
+        terminal: { evalRecord, plan: finalPlan, attributedTitles: attributed.map(item => item.title), handoffCount }, complete: false,
       }
-      // 一个 Assignment 干完整个阶段时，同阶段的其余执行步骤不会单独派发；
-      // 它们若一直 PENDING，人工验收会被「本阶段还有未完成的计划步骤」挡住（F19）。
-      // 审核步骤不在此列：它有自己的派发与结论门禁。
-      if (succeeded && evalRecord.gate === 'PASS' && assignment.role !== 'review' && !testingStepPurpose(ticketBefore, assignment.stepId)) {
-        await this.attributeStageSteps(input.ticketId, ticketBefore.stage, step?.id)
-      }
-      await this.relay(ticket, report, evalRecord, assignment)
-      await this.maybeAutoAdvance(input.ticketId).catch(async error => {
-        await this.store.appendEvent(input.ticketId, 'ticket.auto-advance-failed', String(error))
-      })
-      await this.drainWorkerQueue().catch(() => undefined)
+      await this.store.putReport(report)
+      await this.finishLiveReport(report, assignment)
       return this.detail(this.mustTicket(input.ticketId))
-    } finally {
-      // Return the durable report receipt before cancelling the same native tool turn.
-      // The host ledger already closed this assignment, so further scoped writes are rejected.
-      setTimeout(() => {
-          void this.stops.stop({
-            sessionId,
-            assignmentId: assignment.assignmentId,
-            ticketId: input.ticketId,
-            reason: `汇报结束：${input.state}`,
-            requestedBy: 'report',
-          })
-      }, 750).unref()
+    }
+  }
+
+  private assertReportSettled(ticketId: string): void {
+    if (this.store.pendingReports().some(report => report.ticketId === ticketId && report.receipt?.terminal)) {
+      throw new Error('汇报正在恢复写入，完成后才能推进任务')
+    }
+  }
+
+  private async finishLiveReport(report: ReportRecord, assignment: AssignmentRecord): Promise<void> {
+    const ticket = await this.finishReport(report)
+    const evalRecord = report.receipt?.terminal?.evalRecord
+    if (!evalRecord) return
+    await this.relay(ticket, report, evalRecord, assignment)
+    await this.maybeAutoAdvance(report.ticketId).catch(async error => {
+      await this.store.appendEvent(report.ticketId, 'ticket.auto-advance-failed', String(error))
+    })
+    await this.drainWorkerQueue().catch(() => undefined)
+  }
+
+  private async rejectReportReceipt(report: ReportRecord, reason: string): Promise<never> {
+    await this.store.markReportConflict(report.reportId, reason)
+    throw new Error(reason)
+  }
+
+  private async finishReport(report: ReportRecord): Promise<TicketRecord> {
+    const receipt = report.receipt
+    let ticket = this.mustTicket(report.ticketId)
+    if (!receipt || receipt.complete) return ticket
+    if (receipt.conflict) throw new Error(receipt.conflict)
+    const project = await this.requireProject(ticket.projectId)
+    if (relative(project.projectRoot, ticket.projectRoot) !== '') return this.rejectReportReceipt(report, '汇报所属项目路径已变化，请核对原会话证据')
+    const assignment = this.store.assignment(report.assignmentId)
+    const session = this.store.session(report.sessionId)
+    if (!assignment || !session || assignment.ticketId !== report.ticketId || session.ticketId !== report.ticketId
+      || session.assignmentId !== report.assignmentId || assignment.currentSessionId !== report.sessionId) {
+      return this.rejectReportReceipt(report, '汇报所属执行会话已变化，请核对原会话证据')
+    }
+    const terminal = receipt.terminal
+    // An existing terminal receipt may be completed after its own ticket CAS.
+    if (terminal && ticket.latestEvalId !== terminal.evalRecord.evalId
+      && (ticket.status !== 'IN_PROGRESS' || ticket.revision !== receipt.baseRevision || ticket.activeAssignmentId !== assignment.assignmentId)) {
+      return this.rejectReportReceipt(report, '任务版本已经变化，汇报无法自动落账，请复核原会话证据')
+    }
+    for (const artifact of receipt.artifacts) await this.store.putDeliverable(artifact)
+    if (!terminal) {
+      await this.store.putReportEventOnce(report, 0, 'report.progress', report.summary)
+      await this.store.completeReport(report.reportId)
+      return ticket
+    }
+    const { evalRecord, plan, attributedTitles } = terminal
+    const succeeded = report.state === 'ready'
+    const sessionStatus = succeeded ? 'SUCCEEDED' : 'FAILED'
+    const endReason = succeeded ? 'COMPLETED' : report.state === 'blocked' ? 'INTERRUPTED' : 'FAILED'
+    if (session.status !== sessionStatus || session.endedAt !== report.createdAt) {
+      if (session.status !== 'RUNNING') return this.rejectReportReceipt(report, '原会话状态已变化，请核对原会话证据')
+      await this.store.updateSession(report.sessionId, current => {
+        if (current.status !== 'RUNNING') throw new Error('Report receipt session already changed')
+        return { ...current, status: sessionStatus, endedAt: report.createdAt, error: succeeded ? current.error : report.summary }
+      })
+    }
+    if (assignment.status !== 'ENDED' || assignment.endedAt !== report.createdAt || assignment.endReason !== endReason) {
+      if (assignment.status !== 'RUNNING') return this.rejectReportReceipt(report, '原派发状态已变化，请核对原会话证据')
+      await this.store.updateAssignment(report.assignmentId, current => {
+        if (current.status !== 'RUNNING' || current.currentSessionId !== report.sessionId) throw new Error('Report receipt assignment already changed')
+        return { ...current, status: 'ENDED', endReason, endedAt: report.createdAt }
+      })
+    }
+    await this.store.putEval(evalRecord)
+    if (ticket.latestEvalId !== evalRecord.evalId) {
+      ticket = await this.store.updateTicket(report.ticketId, current => {
+        if (current.status !== 'IN_PROGRESS' || current.revision !== receipt.baseRevision || current.activeAssignmentId !== report.assignmentId) {
+          throw new Error('Report receipt ticket revision changed')
+        }
+        return {
+          ...current,
+          status: evalRecord.gate === 'PASS' ? 'REVIEW' : 'BLOCKED',
+          latestEvalId: evalRecord.evalId,
+          stages: current.stages.map(item => item.name === current.stage ? { ...item, status: evalRecord.gate === 'PASS' ? 'REVIEW' as const : 'FAILED' as const } : item),
+          links: [...current.links.filter(link => !receipt.artifactLinks.some(item => item.kind === link.kind && item.id === link.id)), ...receipt.artifactLinks],
+          plan,
+          blockedReason: evalRecord.gate === 'PASS' ? undefined : `质量未通过：${evalRecord.summary}`,
+          revision: current.revision + 1, updatedAt: report.createdAt,
+        }
+      })
+    }
+    await this.store.putReportEventOnce(report, 0, 'eval.recorded', `${evalRecord.gate}：${evalRecord.summary}`)
+    if (terminal.handoffCount) await this.store.putReportEventOnce(report, 2, 'directory.handoff', '已为同一任务的下一阶段保留 ' + terminal.handoffCount + ' 个文件')
+    if (attributedTitles.length) await this.store.putReportEventOnce(report, 1, 'ticket.steps-attributed', `本次汇报已通过 Eval，同阶段执行步骤一并记为完成：${attributedTitles.join('、')}`)
+    // Ended ledger sessions cannot write; stop the native session after returning
+    // the durable receipt to the reporting tool.
+    setTimeout(() => {
+      void this.stops.stop({ sessionId: report.sessionId, assignmentId: report.assignmentId, ticketId: report.ticketId,
+        reason: `汇报结束：${report.state}`, requestedBy: 'report' })
+    }, 750).unref()
+    await this.store.completeReport(report.reportId)
+    return ticket
+  }
+
+  private async recoverReportReceipts(): Promise<void> {
+    for (const report of this.store.pendingReports()) {
+      if (this.reportTails.has(report.ticketId)) continue
+      try {
+        await this.withReportLock(report.ticketId, async () => {
+          const current = this.store.report(report.reportId)
+          if (current?.receipt && !current.receipt.complete) await this.finishReport(current)
+        })
+      } catch { /* leave incomplete receipts visible and retryable; never promote on a failed CAS */ }
     }
   }
 
@@ -3404,7 +3509,7 @@ export class SuperagentService {
       assignments: tickets.flatMap(ticket => this.store.assignments(ticket.ticketId)),
       sessions: tickets.flatMap(ticket => this.store.sessions(ticket.ticketId)),
       isolations: tickets.flatMap(ticket => this.store.isolations(ticket.ticketId)),
-      reports: tickets.flatMap(ticket => this.store.reports(ticket.ticketId)),
+      reports: tickets.flatMap(ticket => this.store.settledReports(ticket.ticketId)),
       events: tickets.flatMap(ticket => this.store.events(ticket.ticketId)),
     })
   }
@@ -3418,7 +3523,7 @@ export class SuperagentService {
       assignments: tickets.flatMap(ticket => this.store.assignments(ticket.ticketId)),
       sessions: tickets.flatMap(ticket => this.store.sessions(ticket.ticketId)),
       isolations: tickets.flatMap(ticket => this.store.isolations(ticket.ticketId)),
-      reports: tickets.flatMap(ticket => this.store.reports(ticket.ticketId)),
+      reports: tickets.flatMap(ticket => this.store.settledReports(ticket.ticketId)),
       events: tickets.flatMap(ticket => this.store.events(ticket.ticketId)),
     })
     const capturedAt = new Date().toISOString()
@@ -3655,35 +3760,14 @@ export class SuperagentService {
    * 只归 PENDING：RUNNING/FAILED/SKIPPED/CANCELLED 保持原状，审核步骤不参与归集，
    * 这样「一次 Assignment 覆盖整阶段」不会让验收被永远不会派发的步骤卡住。
    */
-  private async attributeStageSteps(ticketId: string, stage: StageName, stepId?: string): Promise<string[]> {
-    const ticket = this.mustTicket(ticketId)
-    const nextDeep = ticket.plan.findIndex(item => item.stage === stage
+  private attributableStageSteps(plan: PlanStep[], stage: StageName, stepId?: string): PlanStep[] {
+    const nextDeep = plan.findIndex(item => item.stage === stage
       && isDeepDevelopmentStep(item) && item.status !== 'PASSED')
-    const rest = ticket.plan.filter((item, index) => item.stage === stage
+    return plan.filter((item, index) => item.stage === stage
       && (nextDeep < 0 || index < nextDeep)
       && item.id !== stepId
       && item.role !== 'review'
       && (item.status ?? 'PENDING') === 'PENDING')
-    if (rest.length === 0) return []
-    await this.store.updateTicket(ticketId, current => ({
-      ...current,
-      plan: current.plan.map(item => rest.some(done => done.id === item.id) ? { ...item, status: 'PASSED' as const } : item),
-      revision: current.revision + 1,
-      updatedAt: new Date().toISOString(),
-    }))
-    const titles = rest.map(item => item.title)
-    await this.store.appendEvent(ticketId, 'ticket.steps-attributed', `本次汇报已通过 Eval，同阶段执行步骤一并记为完成：${titles.join('、')}`)
-    return titles
-  }
-
-  private async markStep(ticketId: string, stepId: string | undefined, status: PlanStep['status']): Promise<void> {
-    if (!stepId) return
-    await this.store.updateTicket(ticketId, current => ({
-      ...current,
-      plan: current.plan.map(item => item.id === stepId ? { ...item, status } : item),
-      revision: current.revision + 1,
-      updatedAt: new Date().toISOString(),
-    })).catch(() => undefined)
   }
 
   private reviewRetries(ticket: TicketRecord, target: ReviewTarget): number {
@@ -3753,7 +3837,7 @@ export class SuperagentService {
           : []),
       ].join('\n')
       : ''
-    const prior = [formatPriorBlock(this.store.reports(ticket.ticketId), ticket.acceptance), requirementBlock].filter(Boolean).join('\n\n')
+    const prior = [formatPriorBlock(this.store.settledReports(ticket.ticketId), ticket.acceptance), requirementBlock].filter(Boolean).join('\n\n')
     const origin = ticket.origin
       ? `来源：${ticket.origin.kind} ${ticket.origin.id}｜${ticket.origin.title}\n来源摘要：${ticket.origin.summary ?? '无'}`
       : '来源：用户对话'

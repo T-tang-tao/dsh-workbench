@@ -44,9 +44,12 @@ export function TicketArtifactsTab({ detail, onOpenWork }: { detail: TicketDetai
           <div>
             <div className="twb-ac-inline">
               <Badge tone={toneOf(report.state)}>{label(REPORT_STATE_LABEL, report.state)}</Badge>
+              {report.receiptState === 'pending' && <Badge tone="amber">待恢复写入</Badge>}
+              {report.receiptState === 'conflict' && <Badge tone="red">写入冲突</Badge>}
               <code>{report.reportId}</code>
               <span className="twb-ac-muted">{time(report.createdAt)}</span>
             </div>
+            {report.receiptError && <p className="twb-ac-warn-text">{report.receiptError}</p>}
             <p>{report.summary || '未填写汇报摘要'}</p>
             {report.unresolved.length > 0 && <p className="twb-ac-warn-text">未解决：{report.unresolved.join('；')}</p>}
             {report.humanAction && <p className="twb-ac-warn-text">需要人工：{report.humanAction}</p>}

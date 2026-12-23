@@ -490,6 +490,8 @@ function Evidence({ reports, evalView, deliverables, reviews, quality }: {
       {reports.map(report => (
         <section className="sa-block" key={report.reportId}>
           <h3>{REPORT_LABEL[report.state] ?? report.state} <span className="sa-meta">{time(report.createdAt)}</span></h3>
+          {report.receiptState === 'pending' && <p role="status">汇报待恢复写入，尚未完成落账。</p>}
+          {report.receiptState === 'conflict' && <p role="alert">汇报写入冲突：{report.receiptError}</p>}
           <p>{report.summary}</p>
           {report.engineeringReport && <details>
             <summary>深度工程审视</summary>

@@ -439,6 +439,9 @@ export interface ReportView {
   deliverables: string[]
   unresolved: string[]
   humanAction?: string
+  /** Host ledger transaction state. Legacy reports omit it. */
+  receiptState?: 'pending' | 'applied' | 'conflict'
+  receiptError?: string
   createdAt: string
 }
 

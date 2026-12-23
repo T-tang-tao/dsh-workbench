@@ -69,7 +69,9 @@ export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | 
       : policy.codeReviewMode
   const proposedAction = nextActionFor(projected, context, { pendingApprovals: pending, gate, reviewMode })
   const formalBlocker = projected.stage === 'testing' && proposedAction.kind === 'review' ? formalTestingBlocker(projected, store.assignments(projected.ticketId), store.evals(projected.ticketId)) : undefined
-  const nextAction = ticket.creationReceipt && !ticket.creationReceipt.complete
+  const pendingReport = store.reports(ticket.ticketId).some(report => report.receipt?.terminal && !report.receipt.complete && !report.receipt.conflict)
+  const nextAction = pendingReport ? { kind: 'wait' as const, label: '等待汇报恢复', detail: '汇报已登记，正在恢复成果与判定写入。' }
+    : ticket.creationReceipt && !ticket.creationReceipt.complete
     ? { kind: 'wait' as const, label: '等待建单恢复', detail: projected.blockedReason }
     : formalBlocker ? { kind: 'retry' as const, label: '复核正式测试', detail: formalBlocker } : proposedAction
   return {
@@ -124,7 +126,10 @@ export function ticketDetail(store: Store, ticket: TicketRecord, view: TicketVie
   const firstEvidenceIndex = Math.max(0, storedSessions.length - 64)
   const sessions = storedSessions.map(({ auditReads: _auditReads, testAssetReviewFiles: _testAssetReviewFiles, toolEvidence, testAssetWrites, ...item }, index) =>
     index < firstEvidenceIndex ? item : { ...item, toolEvidence, testAssetWrites })
-  const reports = store.reports(ticket.ticketId).map(item => ({ ...item }))
+  const reports = store.reports(ticket.ticketId).map(({ receipt, ...item }) => ({
+    ...item,
+    ...(receipt ? { receiptState: receipt.complete ? 'applied' as const : receipt.conflict ? 'conflict' as const : 'pending' as const, receiptError: receipt.conflict } : {}),
+  }))
   const evalRecord = ticket.latestEvalId ? store.eval(ticket.latestEvalId) : undefined
   const policy = store.policy(`policy-${ticket.ticketId}-1`)
   return {

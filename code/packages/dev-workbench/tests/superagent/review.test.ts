@@ -166,6 +166,8 @@ describe('submitReview', () => {
       eval: () => requirementEval,
       evals: () => requirementEval ? [requirementEval] : [],
       approvals: () => [],
+      pendingReports: () => [],
+      reports: () => [],
       deliverables: () => [...deliverables],
       appendEvent: async (_ticketId: string, type: string, message: string) => { events.push({ type, message }) },
     } as unknown as Store
