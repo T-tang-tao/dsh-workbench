@@ -51,7 +51,7 @@ run().catch(error => { document.querySelector('#results').textContent = error.st
     await build({ entryPoints: [entry], bundle: true, outfile: join(home, 'fixture.js'), platform: 'browser', nodePaths: [join(root, 'packages/dev-workbench/node_modules'), join(root, 'node_modules')], define: { 'process.env.NODE_ENV': '"production"' } })
     const html = join(home, 'fixture.html')
     await writeFile(html, '<meta charset="utf-8"><pre id="results"></pre><script src="fixture.js"></script>')
-    const { stdout } = await promisify(execFile)(browser, ['--headless', '--no-sandbox', '--disable-gpu', '--virtual-time-budget=5000', '--user-data-dir=' + join(home, 'profile'), '--dump-dom', pathToFileURL(html).href], { timeout: 20000, maxBuffer: 4_000_000 })
+    const { stdout } = await promisify(execFile)(browser, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-logging', '--virtual-time-budget=5000', '--user-data-dir=' + join(home, 'profile'), '--dump-dom', pathToFileURL(html).href], { timeout: 20000, maxBuffer: 4_000_000, windowsHide: true })
     const rows = JSON.parse(stdout.match(/<pre id="results">(.*?)<\/pre>/)?.[1] ?? 'null')
     expect(rows).toHaveLength(4)
     for (const row of rows) {
@@ -60,5 +60,8 @@ run().catch(error => { document.querySelector('#results').textContent = error.st
       expect(row.after[1]).toBe(row.after[0])
       expect(row.warning).toBe(row.failed)
     }
-  } finally { await rm(home, { recursive: true, force: true }) }
+  } finally {
+    // Windows Chromium subprocesses may retain profile logs briefly after the main process exits.
+    await rm(home, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 })
+  }
 }, 30000)
