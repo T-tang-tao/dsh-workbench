@@ -55,7 +55,7 @@ Workbench client   ──✗──► SuperAgent 业务模块
 - Work 主控的读取与绑定由 `workControlContext` / `bindWorkControl` 与内部 `WorkControlPort` 承担；Work 持久保存 `mainControl`（会话、工作区根、项目锚点、时间与主体），绑定不是 Work 状态变更，也不写 Work 状态历史。
 - 从 Work 主控创建 Ticket 时按调用方会话自动写入 `{kind:'work'}` 链接；有项目关联时 Ticket 项目必须是关联项目之一，无项目 Work 不自动补关联，建单前必须显式选择项目。
 - **并发单位是 Ticket**，不是会话也不是 Agent 层级：同一项目可并列多张 Ticket，各有独立 Assignment / Session / Guard / Mandate；`parentTicketId` 与 `dependsOn` 表达拆分与依赖。用户从主控进入是把目标拆成多张 Ticket 交给各自 Worker，而不是派生下级主控。创建 Ticket 时可声明已存在的同项目前置 Ticket；依赖不可重复，与 `plan[].dependsOn` 分开。所有前置 Ticket 进入 `COMPLETED` 后才允许启动或重试；被拒绝的启动不占 Worker 槽，需在前置完成后重新启动。取消、失败、仅进入审核而未完成均不满足依赖。
-- 全局 Worker 槽由 Host 的 `maxConcurrentWorkers` 配置（默认值 1），`activeWorkers()` 跨所有 Ticket 统计。READY Ticket 在槽位繁忙或目标项目有未释放写租约时记录 `queuedAt`。出队在可派发项中按时间顺序；租约仍占用时保留该任务原队列时间，其他项目可继续，不提前创建 Assignment 或共享写入。项目策略页展示真实 Worker 使用量和队列；当前不提供多 Worker 并行或项目级配额；同一 Project 的冲突写执行由执行隔离租约互斥约束。Git 项目优先用 Worktree，非 Git 项目用隔离目录，测试数据与报告按租约隔离；显式申请的端口在同一 Host 内跨项目互斥，未确认停止的租约仍占用端口。写入/测试任务的项目根必须是可访问目录，否则拒绝派发。共享只读会话不写入项目。Windows 下 Git Worktree 的 add/remove 固定带 `-c core.longpaths=true`，避免深项目路径与隔离根拼接后超过 MAX_PATH；Worktree 创建或清理失败时不回退到共享写。
+- 全局 Worker 槽由 Host 的 `maxConcurrentWorkers` 配置（默认值 1），`activeWorkers()` 跨所有 Ticket 统计。READY Ticket 在槽位繁忙或目标项目有未释放写租约时记录 `queuedAt`。出队在可派发项中按时间顺序；租约仍占用时保留该任务原队列时间，其他项目可继续，不提前创建 Assignment 或共享写入。项目策略页展示真实 Worker 使用量和队列；全局槽位上限不自动提高，不提供项目级配额或分布式调度。同一项目仅允许经版本台账确认、固定 GitHub 仓库与任务分支、独立 worktree 且无未知停止或集成冲突的不同分支受控并行；未绑定版本、旧租约、非 Git 或测试写入保持项目互斥。同一仓库分支单写入者。Git 项目优先用 Worktree，非 Git 项目用隔离目录，测试数据与报告按租约隔离；显式申请的端口在同一 Host 内跨项目互斥，未确认停止的租约仍占用端口。写入/测试任务的项目根必须是可访问目录，否则拒绝派发。共享只读会话不写入项目。Windows 下 Git Worktree 的 add/remove 固定带 `-c core.longpaths=true`，避免深项目路径与隔离根拼接后超过 MAX_PATH；Worktree 创建或清理失败时不回退到共享写。
 
 ## 3. 术语与数据对象
 
@@ -448,7 +448,7 @@ Worker 通过唯一受控工具 `dsh_superagent_git` 执行标准 Git 流程，�
 
 - 发布门禁 `promotionBlockers` 由 `push` / `merge` / `pr` / `pr-merge` 共用：没有验收结论、验收非 `PASS`、验收对应旧 Commit、缺代码审核、审核非 `PASS`、存在阻断问题、审核对应旧 Commit，任一命中即拒绝并写 `git.denied` 事件；历史任务没有代码审核步骤时不额外要求审核记录。交付计划含汇总审核步骤时再叠加：缺汇总审核、汇总审核非 `PASS`、存在阻断问题、绑定 Commit 与 HEAD 不一致、或 AC 覆盖矩阵未覆盖全部验收标准，同样拒绝发布。
 - PR 环节只支持 `github.com`：读 `remote.origin.url` 的配置原文判断远端，其它远端拒绝 `pr` / `pr-status` / `pr-merge`；GitHub 仓库的 `merge` 直接拒绝并提示改走 PR。凭据沿用本机 `gh auth`，工作台不分发令牌；`gh` 未安装或未登录时报错并提示 `gh auth login`。
-- `pr-merge` 的前置判断：PR 必须 `OPEN`、`mergeable` 为 `MERGEABLE`、同仓库非草稿，HEAD 与基线完整 SHA 对应最新人工核对，`statusCheckRollup` 没有失败或未完成项；任一命中写 `git.pr-denied` 并拒绝，错误里带失败或未完成的检查名。
+- `pr-merge` 的前置判断：同一已核实仓库的合并在本 Host 内串行，每个等待调用获锁后重新检查身份、版本、审核快照与授权；PR 必须 `OPEN`、`mergeable` 为 `MERGEABLE`、同仓库非草稿，HEAD 与基线完整 SHA 对应最新人工核对，`statusCheckRollup` 没有失败或未完成项；任一命中写 `git.pr-denied` 并拒绝，错误里带失败或未完成的检查名。
 - 仅本 Ticket 的 Worker Session、且 Ticket 处于 `development` 或 `delivery` 阶段可调用；主控与其他阶段硬拒绝。
 - `push`/`merge`/`pr`/`pr-merge` 的审批操作分别为 `git:push:<branch>`、`git:merge:<branch>:<base>:<HEAD SHA>:<baseline SHA>`、`git:pr:<branch>`、`git:pr-merge:<repo>:<PR>:<base>:<HEAD SHA>:<baseline SHA>`；未授权时创建 once Approval、Ticket `BLOCKED`、事件 `git.approval-required`，Worker 必须 `report state=blocked`。批准后写 Mandate 并通知 Worker，重试同一操作即可执行；执行后 once Mandate 立即撤销。
 - `review` 写入前会把 `<artifactsSubdir>/` 追加到仓库 `.git/info/exclude`，避免 review 产物把工作区变脏而阻断后续 `merge` 或切分支。
@@ -633,7 +633,7 @@ Workbench 侧栏有四个业务域，Agent 中心是其中的独立入口（默�
 - 项目选择来自当前工作区已登记列表。项目列表在应用生命周期内缓存：进入项目时若目标不在快照里，先强制重读一次工作区再判断，不能把过期快照报成「项目不存在」；工作区本身读取失败时报真实原因，不掩盖成未登记。切换项目更换主控会话与看板上下文，失败显示可重试错误并保留原项目；不得将其他项目的旧响应显示为当前数据。
 - 客户端异步响应按 `projectId` 和请求代次校验；旧项目或旧任务响应必须丢弃。看板采用轮询：页面可见时每 2 秒读取，隐藏时暂停，不声明实时订阅。
 - 当前看板组织待办导航、阶段/工作流摘要、执行团队与近期事件。Ticket、Assignment 和 Session 是队列、状态与活动执行者的事实来源；节点数不等同 Worker 数。空态、失败、等待原因和可执行下一步必须可见。
-- 设置摘要展示 Host 实际上报的 Worker 数/全局上限、队列、策略和能力。Host 默认全局 Worker 上限为 1；项目级 Worker 配额和同项目并发写锁不支持。模型路由、自动推送、自动合并未接入时不提供可操作开关；执行隔离状态根据真实租约投影。设置读取失败时禁止保存；保存带 `expectedRevision`，冲突不得覆盖本地草稿。
+- 设置摘要展示 Host 实际上报的 Worker 数/全局上限、队列、策略和能力。Host 默认全局 Worker 上限为 1；不提供项目级 Worker 配额；已绑定版本的独立任务分支可受控并行，其他写任务沿用项目写锁。模型路由、自动推送、自动合并未接入时不提供可操作开关；执行隔离状态根据真实租约投影。设置读取失败时禁止保存；保存带 `expectedRevision`，冲突不得覆盖本地草稿。
 - 状态/文案/时间格式由 `packages/dev-workbench/src/superagent/client/labels.ts` 提供；事件与工作流视图使用同一 Ticket 快照和稳定对象引用，不以消息正文猜测归属。
 - 看板健康摘要与 Agent Center 同口径：`workers` / `maxWorkers` / `effects*` 是 Host 全局值，只取一次、不按项目相加；`queue` 由 Host 按项目计算，可合计。不得把各项目上报的 workers 相加，也不得把 Agent 目录成员数当成 Worker 数。
 - Agent Center 项目画布的 Pod 复用本模块 `buildFleetForest()` 投影（过滤 orchestrator 节点、参与者只来自 `attempts`、重试不派生第二张卡），不另建第二套图模型，也不在 SuperAgent 侧维护第二份页面状态。
@@ -800,7 +800,7 @@ maxAttempts=3  maxReviewRetries=2  maxTestRetries=2  timeoutMinutes=120
 - 旧配置 `autoRequirementReview` / `autoCodeReview` 只在读取时迁移：`true → automatic`、`false → manual`；新策略保存拒绝旧字段，避免新旧开关同时存在却无法判断谁生效。
 - `autoCommit=false` 时 Worker 的 Git 提交被拒绝并把 Ticket 置为 `BLOCKED`，等待人工提交或重新开启策略；`autoPush/autoMerge` 打开也不绕过审批与正式测试门禁。
 - Worker 槽位满时审核同时写 `queuedAt` 与 `reviewDispatchRequestedAt`；槽位释放后按 `queuedAt` 排序，以 `reviewDispatchRequestedAt` 判定审核意图并补派，不降级成普通执行。
-- Assignment 首次派发与同 Assignment 重试写入 `deadlineAt`；到期结束 Assignment/Session、将 Ticket 标为 `BLOCKED`、记录 `assignment.timed-out`、释放槽并补队列；重启恢复先处理超时。超时收口是「状态写成功才补队列」：Assignment/Session/Ticket 任一状态写失败会追加 `ticket.timeout-cleanup-failed` 事件并跳过本轮 `drainWorkerQueue()`，避免 Ticket 未收口就给同项目排队项派发并发 Worker；`assignment.timed-out` 的时长按该 Assignment 的 `deadlineAt`/`startedAt` 推算，不读当前策略（策略可能已被改）；隔离不在超时路径直接释放，而是先写 `stop-pending`，确认停止后由 StopCoordinator 释放，未确认则 `quarantined` 并保留隔离，不伪造已清理。同项目写隔离的 `acquire` 在进程内按规范化 `projectRoot` 互斥，临界区覆盖冲突检查、租约目录创建与落库；启动恢复保留 `leased` 租约；无记录或已 `released`/`failed` 的残留租约目录如仍有工作树也须保留，不能递归删除未知成果。Git 工作树回收先核实停止、租约路径、干净状态与持久提交引用，正常 `worktree remove` 后复核目录和 Git 登记均消失；任何失败保留租约并显示待回收，不等同于停止失败或已清理。正式停止后，运行数据及报告非空时先核验普通文件、大小与 SHA-256 清单，再保留原路径并记录独立回执；回收工作目录和空端口锁，不递归删除异常端口内容。重启保留未知非空产出及回执目录，回执不一致时拒绝继续清理。
+- Assignment 首次派发与同 Assignment 重试写入 `deadlineAt`；到期结束 Assignment/Session、将 Ticket 标为 `BLOCKED`、记录 `assignment.timed-out`、释放槽并补队列；重启恢复先处理超时。超时收口是「状态写成功才补队列」：Assignment/Session/Ticket 任一状态写失败会追加 `ticket.timeout-cleanup-failed` 事件并跳过本轮 `drainWorkerQueue()`，避免 Ticket 未收口就给同项目排队项派发并发 Worker；`assignment.timed-out` 的时长按该 Assignment 的 `deadlineAt`/`startedAt` 推算，不读当前策略（策略可能已被改）；隔离不在超时路径直接释放，而是先写 `stop-pending`，确认停止后由 StopCoordinator 释放，未确认则 `quarantined` 并保留隔离，不伪造已清理。同项目写隔离的 `acquire` 在进程内按规范化 `projectRoot` 互斥，版本任务另按 Host 验证的远端仓库身份串行认领，临界区覆盖分支冲突检查、租约目录创建与落库；已绑定版本的 Git 写租约固定仓库与任务分支，未知、旧版、非 Git、测试写入、未确认停止或集成冲突均不能作为并行放行凭证；启动恢复保留 `leased` 租约；无记录或已 `released`/`failed` 的残留租约目录如仍有工作树也须保留，不能递归删除未知成果。Git 工作树回收先核实停止、租约路径、干净状态与持久提交引用，正常 `worktree remove` 后复核目录和 Git 登记均消失；任何失败保留租约并显示待回收，不等同于停止失败或已清理。正式停止后，运行数据及报告非空时先核验普通文件、大小与 SHA-256 清单，再保留原路径并记录独立回执；回收工作目录和空端口锁，不递归删除异常端口内容。重启保留未知非空产出及回执目录，回执不一致时拒绝继续清理。
 - 被策略拦下只追加 `ticket.auto-gated` 事件说明原因，Ticket 状态与当前步骤保持不变，人工处理后可继续。
 - 自动或队列审核派发失败时，Ticket 转 `BLOCKED`，清空 `activeAssignmentId` / `activeStepId` / `queuedAt` / `reviewDispatchRequestedAt`，写 `review.dispatch-failed`；`maybeAutoAdvance()` 外层失败另写 `ticket.auto-advance-failed`，不留下看似可重试的活动审核状态。
 - 取消 Ticket 时结束活动 Assignment，清空 `activeAssignmentId` / `activeStepId` / `queuedAt` / `reviewDispatchRequestedAt`，当前阶段未完成的 stage / plan 步骤置 `CANCELLED`，已通过或跳过步骤保留；隔离与停止状态按 stop-pending/quarantine 规则延后处理，不在取消路径直接释放。

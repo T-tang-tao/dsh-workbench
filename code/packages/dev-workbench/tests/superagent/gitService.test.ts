@@ -207,6 +207,11 @@ describe('service git workflow', () => {
     lease!.seedCommit = ticket.versionTarget!.initialBaseCommit
     git(root, ['switch', '--detach', lease!.seedCommit])
     const service = makeService()
+    lease!.gitRepository = 'acme/demo'
+    lease!.gitScope = { repository: 'acme/demo', branch: 'sa/wrong-ticket' }
+    await expect(service.git('SA-GIT', 'branch', {}, SESSION)).rejects.toThrow(/scope/)
+    expect(git(projectRoot, ['branch','--list','sa/sa-git'])).toBe('')
+    lease!.gitScope = { repository: 'acme/demo', branch: 'sa/sa-git' }
     await expect(service.git('SA-GIT', 'branch', { base: 'main' }, SESSION)).rejects.toThrow(/release\/example/)
     expect(await service.git('SA-GIT', 'branch', {}, SESSION)).toMatchObject({ branch: 'sa/sa-git', base: 'release/example' })
     expect(git(root, ['rev-parse','HEAD'])).toBe(git(projectRoot, ['rev-parse','release/example']))

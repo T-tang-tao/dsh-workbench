@@ -3,7 +3,8 @@ import { execFile } from 'node:child_process'
 import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { integrationWorkspaceRestored } from './git.ts'
+import { integrationWorkspaceRestored, remoteUrl, taskBranch } from './git.ts'
+import { parseGitHubRemote } from './gh.ts'
 import type { IsolationRecord } from './schema.ts'
 import type { Store } from './store.ts'
 
@@ -21,6 +22,8 @@ export interface IsolationRequest {
   createWorktree?: boolean
   /** Host-selected exact Git commit for version-scoped assignments, including read-only reviewers. */
   seedCommit?: string
+  /** Host-derived scope, only for verified version Git write assignments. */
+  gitScope?: NonNullable<IsolationRecord['gitScope']>
 }
 
 export interface IsolationManagerOptions {
@@ -48,11 +51,32 @@ export function assertPathWithin(root: string, candidate: string, label = '路�
   return candidatePath
 }
 
-/** Used for queue admission too; the real reservation still checks under the project lock. */
-export function findProjectWriteLease(records: readonly IsolationRecord[], projectRoot: string): IsolationRecord | undefined {
+/** Scope derived from an immutable Host version target, never a worker command. */
+export function versionWriteScope(ticketId: string, repository: string): NonNullable<IsolationRecord['gitScope']> {
+  return { repository: repository.toLowerCase(), branch: taskBranch(ticketId) }
+}
+
+/** Queue admission and reservation use the same conservative conflict rules. */
+export function findProjectWriteLease(records: readonly IsolationRecord[], projectRoot: string,
+  scope?: IsolationRecord['gitScope'], repository = scope?.repository): IsolationRecord | undefined {
   const key = resolve(projectRoot).toLowerCase()
-  return records.find(item => item.status === 'leased' && item.intent !== 'read'
-    && resolve(item.projectRoot).toLowerCase() === key)
+  return records.find(item => {
+    if (item.status !== 'leased' || item.intent === 'read') return false
+    const sameRoot = resolve(item.projectRoot).toLowerCase() === key
+    const sameRepo = Boolean(repository && (item.gitRepository || item.gitScope?.repository) === repository)
+    if (!sameRoot && !sameRepo) return false
+    // A legacy, test, directory, unknown or quarantined lease cannot justify parallel execution.
+    if (!scope || !item.gitScope || item.mode !== 'worktree' || item.intent !== 'write' || !item.seedCommit ||
+      item.stop || item.integrationHold || scope.repository !== item.gitScope.repository ||
+      item.gitScope.branch !== taskBranch(item.ticketId) || item.gitRepository !== scope.repository) return true
+    return scope.branch === item.gitScope.branch
+  })
+}
+
+async function repositoryIdentity(projectRoot: string): Promise<string | undefined> {
+  const url = await remoteUrl(projectRoot, 'origin')
+  const repo = url && parseGitHubRemote(url)
+  return repo ? (repo.owner + '/' + repo.repo).toLowerCase() : undefined
 }
 
 function hashProject(projectRoot: string): string {
@@ -135,6 +159,7 @@ export class ExecutionIsolationManager {
   /** 按规范化 projectRoot 分键的进程内互斥；只覆盖租约创建，不覆盖 Agent 执行。 */
   private readonly projectLocks = new Map<string, Promise<void>>()
   private readonly portLocks = new Map<number, Promise<void>>()
+  private readonly repositoryLocks = new Map<string, Promise<void>>()
 
   constructor(private readonly store: Store, options: IsolationManagerOptions = {}) {
     this.root = resolve(options.root ?? join(tmpdir(), 'dsh-workbench-superagent-isolation'))
@@ -385,7 +410,9 @@ export class ExecutionIsolationManager {
     // 检查 → 创建租约目录 → 写 lease.json → 落库必须原子，否则两个并发写请求
     // 会同时通过“无冲突”检查，突破同项目写互斥。
     const port = request.port
-    const acquireProject = () => this.withLock(this.projectLocks, resolve(request.projectRoot).toLowerCase(), () => this.acquireLocked(request))
+    const repository = request.intent !== 'read' ? await repositoryIdentity(request.projectRoot) : undefined
+    const acquireRoot = () => this.withLock(this.projectLocks, resolve(request.projectRoot).toLowerCase(), () => this.acquireLocked(request, repository))
+    const acquireProject = () => repository ? this.withLock(this.repositoryLocks, repository, acquireRoot) : acquireRoot()
     if (port === undefined) return acquireProject()
     if (!Number.isInteger(port) || port < 1024 || port > 65_535) {
       throw new Error(`端口 ${port} 不在允许范围内`)
@@ -399,7 +426,7 @@ export class ExecutionIsolationManager {
     })
   }
 
-  private async acquireLocked(request: IsolationRequest): Promise<IsolationRecord> {
+  private async acquireLocked(request: IsolationRequest, repository?: string): Promise<IsolationRecord> {
     const ticketId = safeIsolationSegment(request.ticketId, '任务单编号')
     const assignmentId = safeIsolationSegment(request.assignmentId, 'Assignment ID')
     const sessionId = safeIsolationSegment(request.sessionId, 'Session ID')
@@ -410,7 +437,21 @@ export class ExecutionIsolationManager {
     if (request.intent !== 'read' && !projectStat?.isDirectory()) {
       throw new Error('项目根目录不存在、不可访问或不是目录，已拒绝写入隔离')
     }
-    const active = request.intent === 'read' ? undefined : findProjectWriteLease(this.store.isolations(), projectRoot)
+    const scope = request.gitScope
+    if (request.intent !== 'read' && repository !== await repositoryIdentity(projectRoot)) throw new Error('Git repository identity changed during reservation')
+    if (scope && (request.intent !== 'write' || !request.seedCommit || request.createWorktree === false ||
+      !repository || scope.repository !== repository || scope.branch !== taskBranch(ticketId))) {
+      throw new Error('Invalid version Git write scope: repository, task branch or exact commit mismatch')
+    }
+    const leases = this.store.isolations()
+    let active = request.intent === 'read' ? undefined : findProjectWriteLease(leases, projectRoot, scope, repository)
+    // Pre-upgrade Git leases may not carry a repository identity. Inspect their registered
+    // source rather than allowing a new scoped writer through a different checkout alias.
+    if (!active && repository && request.intent !== 'read') {
+      for (const legacy of leases.filter(item => item.status === 'leased' && item.intent !== 'read' && !item.gitRepository && item.repoRoot)) {
+        if (await repositoryIdentity(legacy.repoRoot!) === repository) { active = legacy; break }
+      }
+    }
     if (active) {
       const state = active.stop?.state
       if (state === 'stop-pending' || state === 'quarantined') {
@@ -523,6 +564,8 @@ export class ExecutionIsolationManager {
       executionRoot,
       ...(actualWorktree ? { worktreePath: actualWorktree } : {}),
       ...(request.seedCommit ? { seedCommit: request.seedCommit } : {}),
+      ...(repository ? { gitRepository: repository } : {}),
+      ...(scope ? { gitScope: scope } : {}),
       dataRoot,
       reportRoot,
       ...(request.port !== undefined ? { port: request.port } : {}),

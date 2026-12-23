@@ -28,7 +28,39 @@ async function tempDir(): Promise<string> {
   return mkdtemp(join(tmpdir(), 'dsh-isolation-test-'))
 }
 
-describe('execution isolation', () => {  it('retains interrupted test drafts only for retry of the same assignment after confirmed stop', async () => {
+describe('execution isolation', () => {
+  it('allows only distinct verified version task branches to lease independent worktrees in the same Git repository', async () => {
+    const root = await tempDir()
+    try {
+      const projectRoot=join(root,'repo'), alias=join(root,'alias')
+      await mkdir(projectRoot)
+      const git=(cwd:string,...args:string[])=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+      git(projectRoot,'init','-b','main')
+      git(projectRoot,'config','user.email','fixture@example.test');git(projectRoot,'config','user.name','Fixture')
+      await writeFile(join(projectRoot,'README.md'),'seed')
+      git(projectRoot,'add','.');git(projectRoot,'commit','-m','seed')
+      git(projectRoot,'remote','add','origin','https://github.com/fixture/scoped-work.git')
+      const seedCommit=git(projectRoot,'rev-parse','HEAD')
+      git(projectRoot,'worktree','add','--detach',alias,seedCommit)
+      const store=fakeStore(), manager=new ExecutionIsolationManager(store,{root:join(root,'leases')})
+      const req=(id:string,project=projectRoot)=>({ticketId:id,assignmentId:'A-'+id,sessionId:'S-'+id,projectRoot:project,intent:'write' as const,seedCommit,gitScope:{repository:'fixture/scoped-work',branch:'sa/'+id.toLowerCase()}})
+      const [a,c]=await Promise.all([manager.acquire(req('T1')),manager.acquire(req('T2'))])
+      expect(a.executionRoot).not.toBe(c.executionRoot)
+      expect(a.gitScope).toEqual({repository:'fixture/scoped-work',branch:'sa/t1'})
+      expect(c.gitScope).toEqual({repository:'fixture/scoped-work',branch:'sa/t2'})
+      expect([git(a.executionRoot,'rev-parse','HEAD'),git(c.executionRoot,'rev-parse','HEAD')]).toEqual([seedCommit,seedCommit])
+      await expect(manager.acquire({...req('T1',alias),assignmentId:'A3',sessionId:'S3'})).rejects.toThrow(/租约|branch/i)
+      await expect(manager.acquire({...req('T3'),gitScope:{repository:'fixture/wrong',branch:'sa/t3'}})).rejects.toThrow(/scope|仓库/i)
+      await expect(manager.acquire({...req('T3'),gitScope:{repository:'fixture/scoped-work',branch:'sa/t2'}})).rejects.toThrow(/scope|branch|分支/i)
+      await expect(manager.acquire({ticketId:'legacy',assignmentId:'AL',sessionId:'SL',projectRoot,intent:'write'})).rejects.toThrow(/租约/)
+      await store.updateIsolation(a.isolationId, lease=>({...lease,stop:{state:'quarantined',reason:'unknown writer',requestedBy:'recovery',requestedAt:'fixture'}}))
+      await expect(manager.acquire(req('T3'))).rejects.toThrow(/停止|quarantined|租约/)
+      expect(git(projectRoot,'status','--porcelain')).toBe('')
+      expect(git(projectRoot,'rev-parse','HEAD')).toBe(seedCommit)
+    } finally { await rm(root,{recursive:true,force:true}) }
+  })
+
+  it('retains interrupted test drafts only for retry of the same assignment after confirmed stop', async () => {
     const root = await tempDir()
     try {
       const projectRoot = join(root, 'project')

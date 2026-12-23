@@ -299,6 +299,8 @@ export const isolationSchema = z.object({
   executionRoot: z.string(),
   worktreePath: z.string().optional(),
   seedCommit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
+  gitRepository: z.string().optional(),
+  gitScope: z.object({ repository: z.string(), branch: z.string() }).optional(),
   dataRoot: z.string(),
   reportRoot: z.string(),
   port: z.number().int().positive().optional(),

@@ -19,6 +19,7 @@ import { collectDevSideTestEvidence } from './devEvidence.ts'
 import { formalTestingBlocker, formalTestingEvidence, requiredFormalTestingStep, testingStepPurpose } from './testing-step.ts'
 import { IntegrationFailure, assertLinkedGitWorktree, exactBranchCommit, effectivePushUrls, commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
 import { resolveVersionTarget, verifyVersionTarget, versionGitInput } from './version-target.ts'
+import { RepositoryIntegrationGate } from './repository-integration-gate.ts'
 import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, sameIntegrationTarget, type GitHubRemote, type GhPort } from './gh.ts'
 import { autoAction, decideNext, findingsFingerprint, type DecisionKind } from './autonomy.ts'
 import { promotionBlockers } from './promotion.ts'
@@ -53,7 +54,7 @@ import { callerSessionId } from './call-session.ts'
 import type { WorkControlContext, WorkControlPort } from '../../shared/ports.ts'
 import { buildRunCenter } from './run-center.ts'
 import { buildMigrationCheck, captureMigrationSnapshot, migrationEntitiesForProject } from './migration.ts'
-import { ExecutionIsolationManager, findProjectWriteLease } from './isolation.ts'
+import { ExecutionIsolationManager, findProjectWriteLease, versionWriteScope } from './isolation.ts'
 import { assertTicketDependenciesCompleted, normalizeTicketDependencies } from './ticket-dependencies.ts'
 import { countOccupiedWorkers, WorkerSlotManager, type WorkerEntrypoint } from './slots.ts'
 import type {
@@ -190,6 +191,7 @@ export class SuperagentService {
   private suppressWorkerDrain = false
   private readonly promptBook: PromptBook
   private readonly github: GhPort
+  private readonly integrationGate = new RepositoryIntegrationGate()
 
   constructor(private readonly deps: ServiceDeps) {
     // Constructed in the body: parameter properties are assigned after field
@@ -2548,7 +2550,8 @@ export class SuperagentService {
 
   private waitsForProjectWriteLease(ticket: TicketRecord): boolean {
     if (ticket.kind === TECHNICAL_AUDIT || ticket.reviewDispatchRequestedAt || currentStep(ticket)?.role === 'review') return false
-    const write = findProjectWriteLease(this.store.isolations(), ticket.projectRoot)
+    const scope = ticket.versionTarget && ticket.stage !== 'testing' ? versionWriteScope(ticket.ticketId, ticket.versionTarget.repository) : undefined
+    const write = findProjectWriteLease(this.store.isolations(), ticket.projectRoot, scope, ticket.versionTarget?.repository)
     if (!write) return false
     // A resume still confirms and releases its own previous lease; a different writer must wait.
     return write.assignmentId !== ticket.queuedRetry?.assignmentId
@@ -3177,6 +3180,20 @@ export class SuperagentService {
    * keeps control of everything that leaves the machine or lands on a base branch.
    */
   async git(ticketId: string, op: string, input: GitInput, sessionId: string): Promise<Record<string, unknown>> {
+    if (op !== 'pr-merge' && op !== 'merge') return this.gitOperation(ticketId, op, input, sessionId)
+    const identity = this.assertLiveAuthority(sessionId, ticketId)
+    if (identity.role !== 'worker') throw new Error('只有本 Ticket 的 Worker Session 可以执行 Git 操作')
+    const ticket = this.mustTicket(ticketId)
+    const url = ticket.versionTarget ? undefined : await remoteUrl(ticket.projectRoot, 'origin')
+    const remote = url && parseGitHubRemote(url)
+    const repository = ticket.versionTarget?.repository ?? (remote ? remote.owner + '/' + remote.repo : undefined)
+    const key = repository ? 'github:' + repository.toLowerCase() : 'local:' + resolve(ticket.projectRoot).toLowerCase()
+    // The whole operation (authority, version, persisted review, PR head/base and
+    // fresh mandate) is repeated after the preceding integration releases the gate.
+    return this.integrationGate.run(key, () => this.gitOperation(ticketId, op, input, sessionId))
+  }
+
+  private async gitOperation(ticketId: string, op: string, input: GitInput, sessionId: string): Promise<Record<string, unknown>> {
     const identity = this.assertLiveAuthority(sessionId, ticketId)
     if (identity.role !== 'worker') throw new Error('只有本 Ticket 的 Worker Session 可以执行 Git 操作')
     const ticket = this.mustTicket(ticketId)
@@ -3209,6 +3226,10 @@ export class SuperagentService {
         throw new Error('Git write requires a current matching isolation lease')
       }
       await assertLinkedGitWorktree(ticket.projectRoot, executionRoot)
+      if (lease.gitScope && (!ticket.versionTarget || lease.gitRepository !== ticket.versionTarget.repository ||
+        lease.gitScope.repository !== ticket.versionTarget.repository || lease.gitScope.branch !== taskBranch(ticketId))) {
+        throw new Error('Git write scope no longer matches the assigned version task branch')
+      }
       if (ticket.versionTarget && lease.intent === 'read' && await headCommit(executionRoot) !== lease.seedCommit) throw new Error('版本只读工作区提交已变化，拒绝使用过期证据')
     }
     if (op === 'commit' && !this.projectPolicy(ticket.projectId).autoCommit) {

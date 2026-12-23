@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -253,6 +254,43 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     } finally {
       await manager.release(held.isolationId, 'test')
       await rm(leaseRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('dispatches independent version tasks in two workers without modifying original source or refs', async () => {
+    const git=(...args:string[])=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+    git('init','-b','main');git('config','user.name','Fixture');git('config','user.email','fixture@example.test')
+    await writeFile(join(root,'README.md'),'fixture')
+    git('add','.');git('commit','-m','seed');git('branch','release/example')
+    const seed=git('rev-parse','HEAD')
+    git('remote','add','origin','https://github.com/fixture/repo.git')
+    git('update-ref','refs/remotes/origin/release/example',seed)
+    const deps=(service as unknown as {deps:ConstructorParameters<typeof SuperagentService>[0]}).deps
+    const ledger={projectId:'demo',revision:1,errors:[],git:{available:true,repos:[{root}]},releases:[{releaseId:'V1',status:'active',owner:'owner',targetBranch:'release/example',baselineBranch:'main',requirements:[{requirementId:'REQ-1',targetBranch:'release/example'},{requirementId:'REQ-2',targetBranch:'release/example'}]}]}
+    const leaseRoot=await mkdtemp(join(tmpdir(),'sa-scoped-queue-'))
+    const manager=new ExecutionIsolationManager(store,{root:leaseRoot})
+    const scoped=new SuperagentService({...deps,config:{...deps.config,maxConcurrentWorkers:2},isolation:manager,workbench:{...deps.workbench,releaseTargetSnapshot:async()=>ledger as never}})
+    const version=(id:string)=>({releaseId:'V1',ledgerRevision:1,repository:'fixture/repo',integrationBranch:'release/example',finalTarget:'main',owner:'owner',requirementIds:[id],initialBaseCommit:seed})
+    try {
+      for(const [id,req] of [['SA-V1','REQ-1'],['SA-V2','REQ-2']]) await store.putTicket(ticketOf(id,{links:[{kind:'requirement',id:req,title:req}],versionTarget:version(req)}))
+      await scoped.startTicket('SA-V1')
+      await scoped.startTicket('SA-V2')
+      expect(store.ticket('SA-V1')?.status).toBe('IN_PROGRESS')
+      expect(store.ticket('SA-V2')?.status).toBe('IN_PROGRESS')
+      const leases=store.isolations().filter(row=>row.status==='leased')
+      expect(leases).toHaveLength(2)
+      expect(new Set(leases.map(row=>row.executionRoot)).size).toBe(2)
+      expect(leases.map(row=>row.gitScope?.branch).sort()).toEqual(['sa/sa-v1','sa/sa-v2'])
+      expect(git('branch','--show-current')).toBe('main')
+      expect(git('rev-parse','HEAD')).toBe(seed)
+      // Existing documented control artifacts live under .dev-workbench, not
+      // the source tree. No tracked code or other untracked source may change.
+      expect(git('status','--porcelain','--untracked-files=all').split('\n').filter(line=>line&&!line.startsWith('?? .dev-workbench/'))).toEqual([])
+      expect(git('show','HEAD:README.md')).toBe('fixture')
+      expect(prompts).toHaveLength(2)
+    } finally {
+      for(const id of ['SA-V1','SA-V2']) if(store.ticket(id)?.status==='IN_PROGRESS') await scoped.cancelTicket(id)
+      await rm(leaseRoot,{recursive:true,force:true})
     }
   })
 

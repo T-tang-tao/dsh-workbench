@@ -8,7 +8,7 @@ import type { PlanStep } from '../shared/api.ts'
 import { rolePrompt, type WorkerPromptResult } from './prompts.ts'
 import { withComposedHash } from './promptPack.ts'
 import type { Runtime } from './runtime.ts'
-import type { ExecutionIsolationManager } from './isolation.ts'
+import { versionWriteScope, type ExecutionIsolationManager } from './isolation.ts'
 import type { StopCoordinator } from './stop.ts'
 import type { AssignmentRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { Store } from './store.ts'
@@ -181,6 +181,7 @@ export class Dispatcher {
         sessionId,
         projectRoot: ticket.projectRoot,
         ...(ticket.versionTarget ? { seedCommit: await versionSeedCommit(ticket.projectRoot, ticket.ticketId, ticket.versionTarget.integrationBranch, ticket.versionTarget.initialBaseCommit) } : {}),
+        ...(ticket.versionTarget && !reviewStep && !audit && !testDevelopment && ticket.stage !== 'testing' ? { gitScope: versionWriteScope(ticket.ticketId, ticket.versionTarget.repository) } : {}),
         intent: reviewStep || audit || testDevelopment ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
       })
       const executionRoot = audit ? isolation.dataRoot : isolation.executionRoot
@@ -364,6 +365,7 @@ export class Dispatcher {
         sessionId,
         projectRoot: ticket.projectRoot,
         ...(ticket.versionTarget ? { seedCommit: await versionSeedCommit(ticket.projectRoot, ticket.ticketId, ticket.versionTarget.integrationBranch, ticket.versionTarget.initialBaseCommit) } : {}),
+        ...(ticket.versionTarget && !reviewStep && !audit && !testDevelopment && ticket.stage !== 'testing' ? { gitScope: versionWriteScope(ticket.ticketId, ticket.versionTarget.repository) } : {}),
         intent: reviewStep || audit || testDevelopment ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
       })
       const executionRoot = audit ? isolation.dataRoot : isolation.executionRoot
