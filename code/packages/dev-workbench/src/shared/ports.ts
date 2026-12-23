@@ -1,7 +1,7 @@
 import type { SourceRevision } from './source-revision.js'
 /** Internal port types shared by TestWorkbench and SuperAgent inside one plugin. */
 import type { CapabilityView, ProjectOption } from '../superagent/shared/api.ts'
-import type { ProjectContextRequest, ProjectContextView } from './api.ts'
+import type { ProjectContextRequest, ProjectContextView, ReleasesView } from './api.ts'
 
 export interface WorkbenchProject {
   sourceCheckoutPath?: string
@@ -75,6 +75,7 @@ export interface WorkbenchPort {
   state?(): Promise<{ workspaceRoot?: string; defaultProjectId?: string }>
   project(projectId: string): Promise<WorkbenchProject | undefined>
   assets(projectId: string): Promise<WorkbenchAsset | undefined>
+  releaseTargetSnapshot?(projectId: string): Promise<ReleasesView>
   recoverActivationDeliveries?(projectId: string): Promise<RequirementActivationEvent[]>
   acknowledgeActivationDelivery?(projectId: string, event: RequirementActivationEvent, receiptId: string): Promise<boolean>
   registeredRequirement?(projectId: string, requirementId: string): Promise<string | undefined>
@@ -88,6 +89,7 @@ export interface RawWorkbench {
   workspace(signal?: AbortSignal): Promise<{ workspaceRoot?: string; defaultProjectId?: string; projects?: { id?: string; name?: string; path?: string; projectRoot?: string }[] }>
   project(projectId: string, signal?: AbortSignal): Promise<{ project?: { id?: string; name?: string; projectRoot?: string; path?: string }; sourceCheckoutPath?: string } | undefined>
   assets(projectId: string, signal?: AbortSignal): Promise<{ requirements?: Record<string, unknown>[]; proposals?: Record<string, unknown>[]; runs?: Record<string, unknown>[] } | undefined>
+  releaseTargetSnapshot?(projectId: string): Promise<ReleasesView>
   recoverActivationDeliveries?(projectId: string): Promise<Record<string, unknown> | undefined>
   acknowledgeActivationDelivery?(projectId: string, event: RequirementActivationEvent, receiptId: string): Promise<Record<string, unknown> | undefined>
   registeredRequirement?(projectId: string, requirementId: string): Promise<string | undefined>

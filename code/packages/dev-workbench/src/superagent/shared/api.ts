@@ -302,7 +302,19 @@ export interface ScenarioReplanPreview extends ScenarioTicketPreview {
   acceptance: { acId: string; text: string }[]
 }
 
+export interface TicketVersionTarget {
+  releaseId: string
+  ledgerRevision: number
+  repository: string
+  integrationBranch: string
+  finalTarget: string
+  owner: string
+  requirementIds: string[]
+  initialBaseCommit: string
+}
+
 export interface TicketView {
+  versionTarget?: TicketVersionTarget
   scenarioComposition?: ScenarioTicketComposition
   ticketId: string
   projectId: string

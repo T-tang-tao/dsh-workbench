@@ -182,6 +182,7 @@ export class TestWorkbench extends TypertRemoteService {
       workspace: (s = signal()) => this.workspace(s),
       project: (projectId, s = signal()) => this.project(projectId, s),
       assets: (projectId, s = signal()) => this.assets(projectId, s) as unknown as ReturnType<RawWorkbench['assets']>,
+      releaseTargetSnapshot: projectId => this.releaseTargetSnapshot(projectId),
       registeredRequirement: async (projectId, requirementId) => {
         const raw = await this.payload<Record<string, unknown>>('requirement-versions', projectId, { action: 'list', requirementId, limit: 1 }, undefined, false)
         const receipt = requirementVersionResult<RequirementVersionListResult>(raw, 'list')
@@ -1951,6 +1952,9 @@ export class TestWorkbench extends TypertRemoteService {
     assertAgentRemoteCall('assets',this.ctx)
     const result=await this.cachedQuery<AssetView>('assets',['--project',projectId],projectId,signal)
     return {...result.value,revision:result.revision}
+  }
+  async releaseTargetSnapshot(projectId: string): Promise<ReleasesView> {
+    return this.query<ReleasesView>('releases', ['--project', projectId], new AbortController().signal, this.snapshot())
   }
   @Remote('releases')
   async releases(projectId:string,signal:AbortSignal):Promise<ReleasesView>{

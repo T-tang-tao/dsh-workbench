@@ -160,6 +160,7 @@ async function repositoryRoot(cwd: string): Promise<string> {
 export async function assertLinkedGitWorktree(projectRoot: string, executionRoot: string): Promise<void> {
   const project = await realpath(projectRoot)
   const execution = await realpath(executionRoot)
+  if (!(await lstat(executionRoot)).isDirectory() || relative(resolve(executionRoot), execution) !== '') throw new Error('Git worktree path changed')
   if (relative(project, execution) === '' || relative(execution, await realpath(await repositoryRoot(execution))) !== '') {
     throw new Error('Git write requires a linked worktree, not the original checkout')
   }
@@ -169,6 +170,39 @@ export async function assertLinkedGitWorktree(projectRoot: string, executionRoot
   if (!pointer.isFile() || pointer.isSymbolicLink()) throw new Error('Git write requires a linked worktree')
   const common = async (cwd: string) => realpath(resolve(cwd, await must(cwd, ['rev-parse', '--git-common-dir'])))
   if (relative(await common(project), await common(execution)) !== '') throw new Error('Git worktree repository mismatch')
+}
+
+/** Resolve only a local branch ref, never a worker-supplied revision expression. */
+export async function exactBranchCommit(cwd: string, branch: string, requireRemoteMatch = false): Promise<string> {
+  const root = await repositoryRoot(cwd)
+  const name = validateRef(branch, 'branch')
+  if (name !== branch || name.startsWith('refs/') || (await run(root, ['check-ref-format', 'refs/heads/' + name])).code !== 0) {
+    throw new Error('Invalid branch ref')
+  }
+  const local = await optional(root, ['rev-parse', '--verify', `refs/heads/${name}^{commit}`])
+  const remote = await optional(root, ['rev-parse', '--verify', `refs/remotes/origin/${name}^{commit}`])
+  if (!local || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(local) || (requireRemoteMatch && remote !== local)) {
+    throw new Error(`Version branch ${name} local/remote ref is missing or not synchronized`)
+  }
+  return local
+}
+
+/** Resume a known local ticket branch, or start from the verified version integration commit. */
+export async function versionSeedCommit(cwd: string, ticketId: string, integrationBranch: string, initialBaseCommit: string): Promise<string> {
+  const root = await repositoryRoot(cwd)
+  const base = await exactBranchCommit(cwd, integrationBranch, true)
+  const branch = taskBranch(ticketId)
+  const task = await optional(root, ['rev-parse','--verify',`refs/heads/${branch}^{commit}`])
+  const remote = await optional(root, ['rev-parse','--verify',`refs/remotes/origin/${branch}^{commit}`])
+  if (!task && remote) throw new Error('Remote task branch exists without a verified local checkpoint; explicit handoff required')
+  if (task) {
+    if ((await run(root, ['merge-base','--is-ancestor',initialBaseCommit,task])).code !== 0
+      || (remote && (await run(root, ['merge-base','--is-ancestor',remote,task])).code !== 0)) {
+      throw new Error('Local task branch does not match the bound version or remote checkpoint')
+    }
+    return task
+  }
+  return base
 }
 
 async function detectBase(root: string, branch: string): Promise<string> {
@@ -309,9 +343,9 @@ async function ensureArtifactsExcluded(repo: string, artifactsSubdir: string): P
   await appendFile(excludePath, `${current && !current.endsWith('\n') ? '\n' : ''}${pattern}\n`, 'utf8')
 }
 
-export async function reviewTask(cwd: string, ticketId: string, artifactsSubdir: string, input: GitInput = {}): Promise<GitReview> {
+export async function reviewTask(cwd: string, ticketId: string, artifactsSubdir: string, input: GitInput = {}, reportRoot?: string): Promise<GitReview> {
   const repo = await repositoryRoot(cwd)
-  await ensureArtifactsExcluded(repo, artifactsSubdir)
+  if (!reportRoot) await ensureArtifactsExcluded(repo, artifactsSubdir)
   const status = await repoStatus(repo, input.base)
   const branch = taskBranch(ticketId)
   if (status.branch !== branch) throw new Error(`请先切到任务分支 ${branch} 再 review，当前是 ${status.branch}`)
@@ -329,7 +363,9 @@ export async function reviewTask(cwd: string, ticketId: string, artifactsSubdir:
   const rawPatch = await must(repo, ['diff', range])
   const truncated = rawPatch.length > MAX_PATCH
   const patch = truncated ? `${rawPatch.slice(0, MAX_PATCH)}\n…（diff 已截断，共 ${rawPatch.length} 字符）` : rawPatch
-  const reviewFile = join(repo, artifactsSubdir, ticketId, 'reviews', `${base}-${head}.md`)
+  const reviewFile = reportRoot
+    ? join(reportRoot, 'reviews', `${base.replaceAll('/', '_')}-${baseCommit.slice(0,12)}-${head}.md`)
+    : join(repo, artifactsSubdir, ticketId, 'reviews', `${base}-${head}.md`)
   await mkdir(dirname(reviewFile), { recursive: true })
   const body = [
     `# Code review · ${ticketId}`,
@@ -363,7 +399,7 @@ export async function reviewTask(cwd: string, ticketId: string, artifactsSubdir:
     truncated,
     baseCommit,
     sourceCommit,
-    reviewPath: relative(repo, reviewFile).replace(/\\/g, '/'),
+    reviewPath: (reportRoot ? resolve(reviewFile) : relative(repo, reviewFile)).replace(/\\/g, '/'),
     reviewFile,
   }
 }
@@ -491,9 +527,15 @@ export async function remoteUrl(cwd: string, remote = 'origin'): Promise<string 
 }
 
 /** 任务分支是否已经推到远端；PR 只能建在远端分支上。 */
-export async function branchPushed(cwd: string, branch: string, remote = 'origin'): Promise<boolean> {
+export async function branchPushed(cwd: string, branch: string, remote = 'origin', expectedHead?: string): Promise<boolean> {
   const repo = await repositoryRoot(cwd)
-  return refExists(repo, `refs/remotes/${remote}/${branch}`)
+  const ref = await optional(repo, ['rev-parse','--verify',`refs/remotes/${remote}/${branch}^{commit}`])
+  return Boolean(ref && (!expectedHead || expectedHead === ref))
+}
+
+export async function effectivePushUrls(cwd: string, remote = 'origin'): Promise<string[]> {
+  const repo = await repositoryRoot(cwd)
+  return (await must(repo, ['remote','get-url','--push','--all',validateRef(remote,'remote')])).split(/\r?\n/).filter(Boolean)
 }
 
 /**

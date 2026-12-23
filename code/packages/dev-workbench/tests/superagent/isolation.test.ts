@@ -63,6 +63,30 @@ describe('execution isolation', () => {  it('retains interrupted test drafts onl
   })
 
 
+  it('uses the pinned version commit for both write and read isolation, not project HEAD', async () => {
+    const root = await tempDir()
+    try {
+      const projectRoot = join(root, 'project')
+      await mkdir(projectRoot)
+      const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore','pipe','pipe'] }).trim()
+      git(projectRoot, 'init','-b','main'); git(projectRoot,'config','user.email','test@example.com'); git(projectRoot,'config','user.name','Test'); git(projectRoot,'config','commit.gpgsign','false')
+      await writeFile(join(projectRoot,'base.txt'),'main'); git(projectRoot,'add','.'); git(projectRoot,'commit','-m','main')
+      git(projectRoot,'switch','-c','release/example'); await writeFile(join(projectRoot,'base.txt'),'version'); git(projectRoot,'commit','-am','version')
+      const version = git(projectRoot,'rev-parse','HEAD'); git(projectRoot,'switch','main')
+      const store = fakeStore(); const manager = new ExecutionIsolationManager(store, { root: join(root,'isolations') })
+      const lease = await manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot, intent: 'write', seedCommit: version })
+      expect(git(lease.executionRoot,'rev-parse','HEAD')).toBe(version)
+      expect(await readFile(join(lease.executionRoot,'base.txt'),'utf8')).toBe('version')
+      const reviewer = await manager.acquire({ ticketId: 'T1', assignmentId: 'A2', sessionId: 'S2', projectRoot, intent: 'read', seedCommit: version })
+      expect(reviewer.mode).toBe('worktree')
+      expect(reviewer.executionRoot).not.toBe(projectRoot)
+      expect(git(reviewer.executionRoot,'rev-parse','HEAD')).toBe(version)
+      expect(await readFile(join(projectRoot,'base.txt'),'utf8')).toBe('main')
+      await expect(manager.acquire({ ticketId: 'T2', assignmentId: 'A3', sessionId: 'S3', projectRoot, intent: 'read', seedCommit: 'f'.repeat(40) })).rejects.toThrow()
+      expect(store.isolations()).toHaveLength(2)
+    } finally { await rm(root,{recursive:true,force:true}) }
+  })
+
   it('rejects traversal in identifiers and generated paths', () => {
     expect(() => safeIsolationSegment('../escape', 'Ticket ID')).toThrow('非法路径片段')
     expect(() => assertPathWithin('C:/root', 'C:/root/../escape', '执行工作区')).toThrow('越过隔离根目录')

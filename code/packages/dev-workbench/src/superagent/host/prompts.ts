@@ -372,7 +372,7 @@ export function buildWorkerPromptWithTrace(facts: WorkerPromptFacts): WorkerProm
   const stagePrompt = isTestDevelopmentStep(ticket, currentStep(ticket))
     ? composePrompt({ ids: ['workflow.worker.stage.test-development'] })
     : STAGE_PROMPTS[ticket.stage]
-  const current = [facts.deepEngineeringReview && ticket.stage === 'development' ? '工程审视模式：deep（已确认计划）。' : '', dedupeInstruction(ticket.goal, instruction)].filter(Boolean).join('\n')
+  const current = [facts.deepEngineeringReview && ticket.stage === 'development' ? '工程审视模式：deep（已确认计划）。' : '', dedupeInstruction(ticket.goal, instruction), ticket.versionTarget ? `已锁定版本 ${ticket.versionTarget.releaseId}，仓库 ${ticket.versionTarget.repository}；任务分支 sa/${ticket.ticketId.toLowerCase()}，PR 必须指向 ${ticket.versionTarget.integrationBranch}（最终目标 ${ticket.versionTarget.finalTarget}）。不要自行选择或覆盖目标。` : ''].filter(Boolean).join('\n')
   // 摘空后只剩标题会留下一个空壳段落，宁可整段不出现。
   const importedSummary = summarizeDynamic(imported, ticket.goal)
   const deepExecution = Boolean(facts.deepEngineeringReview && !reviewBlock)

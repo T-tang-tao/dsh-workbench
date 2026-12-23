@@ -71,6 +71,17 @@ export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionEr
       ]} />
     </Block>
 
+    {ticket.versionTarget && <Block title="版本与分支">
+      <Facts items={[
+        { label: '版本', value: ticket.versionTarget.releaseId },
+        { label: '远端仓库', value: ticket.versionTarget.repository },
+        { label: '任务分支', value: <code>sa/{ticket.ticketId.toLowerCase()}</code> },
+        { label: 'PR 目标', value: <code>{ticket.versionTarget.integrationBranch}</code> },
+        { label: '最终目标', value: <code>{ticket.versionTarget.finalTarget}</code> },
+        { label: '绑定时基线', value: <code title={ticket.versionTarget.initialBaseCommit}>{ticket.versionTarget.initialBaseCommit.slice(0, 12)}</code> },
+        { label: '版本负责人', value: ticket.versionTarget.owner },
+      ]} />
+    </Block>}
     <Block title="当前执行者">
       {pod.currentExecutor
         ? <div className="twb-ac-executor">

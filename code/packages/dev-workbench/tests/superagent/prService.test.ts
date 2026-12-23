@@ -19,6 +19,7 @@ const GITHUB_URL = 'https://github.com/acme/demo.git'
 
 let root = ''
 let projectRoot = ''
+let reportRoot = ''
 let lease: IsolationRecord | undefined
 let remote = ''
 let ticket: TicketRecord
@@ -209,8 +210,9 @@ beforeEach(async () => {
   git(projectRoot, ['switch', '--detach'])
   root = await mkdtemp(join(tmpdir(), 'sa-git-worktree-'))
   git(projectRoot, ['worktree', 'add', root, 'main'])
+  reportRoot = await mkdtemp(join(tmpdir(), 'sa-git-report-'))
   lease = { isolationId: 'lease-git', ticketId: 'SA-GIT', assignmentId: 'asg-1', sessionId: SESSION,
-    projectRoot, repoRoot: projectRoot, executionRoot: root, worktreePath: root, dataRoot: root, reportRoot: root,
+    projectRoot, repoRoot: projectRoot, executionRoot: root, worktreePath: root, dataRoot: root, reportRoot,
     env: {}, intent: 'write', mode: 'worktree', status: 'leased', cleanup: 'on-complete', createdAt: 'x' }
   ticket = ticketRecord()
   evals = [{ evalId: 'eval-git', ticketId: 'SA-GIT', gate: 'PASS', decision: 'PASS', checks: [], createdAt: 'x' } as unknown as EvalRecord]
@@ -226,6 +228,8 @@ afterEach(async () => {
   if (projectRoot) await rm(projectRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined)
   root = ''
   projectRoot = ''
+  if (reportRoot) await rm(reportRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined)
+  reportRoot = ''
   lease = undefined
   remote = ''
 })
@@ -254,6 +258,19 @@ describe('service PR workflow', () => {
 
     const again = await service.git('SA-GIT', 'pr', {}, SESSION)
     expect(again).toMatchObject({ status: 'pr-exists', number: 42 })
+  })
+
+  it('refuses to create a PR from an older remote task checkpoint', async () => {
+    const gh = new FakeGh(cleanPr())
+    const service = makeService(gh)
+    await preparePushedBranch(service)
+    await writeFile(join(root, 'new.ts'), 'new revision')
+    await service.git('SA-GIT','commit',{ message: 'feat: new revision' },SESSION)
+    await service.git('SA-GIT','review',{},SESSION)
+    pretendGitHub()
+    await expect(service.git('SA-GIT','pr',{},SESSION)).rejects.toThrow(/push/)
+    expect(gh.created).toHaveLength(0)
+    expect(approvals.filter(item => item.operation.startsWith('git:pr:'))).toHaveLength(0)
   })
 
   it('refuses to open a PR before the branch is pushed', async () => {

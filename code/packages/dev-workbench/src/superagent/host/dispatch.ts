@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { versionSeedCommit } from './git.ts'
 import { strictStepAgent } from './composition-preview.ts'
 import { REVIEWER_AGENT, REVIEWER_PRESET, TEST_DEVELOPMENT_AGENT, pickAgent, pickAgentForStep, reviewTargetFor } from './agents.ts'
 import type { PolicyEngine } from './policy.ts'
@@ -179,6 +180,7 @@ export class Dispatcher {
         assignmentId,
         sessionId,
         projectRoot: ticket.projectRoot,
+        ...(ticket.versionTarget ? { seedCommit: await versionSeedCommit(ticket.projectRoot, ticket.ticketId, ticket.versionTarget.integrationBranch, ticket.versionTarget.initialBaseCommit) } : {}),
         intent: reviewStep || audit || testDevelopment ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
       })
       const executionRoot = audit ? isolation.dataRoot : isolation.executionRoot
@@ -268,6 +270,7 @@ export class Dispatcher {
     const queuedAt = ticket.queuedAt
     const preparedAt = new Date().toISOString()
     assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
+    if (ticket.versionTarget) await this.deps.revalidate(ticket)
     await this.stopPreviousExecution(ticket, assignment)
     const step = assignment.stepId ? ticket.plan.find(item => item.id === assignment.stepId) : undefined
     const reviewStep = assignment.role === 'review' || step?.role === 'review'
@@ -360,6 +363,7 @@ export class Dispatcher {
         assignmentId: assignment.assignmentId,
         sessionId,
         projectRoot: ticket.projectRoot,
+        ...(ticket.versionTarget ? { seedCommit: await versionSeedCommit(ticket.projectRoot, ticket.ticketId, ticket.versionTarget.integrationBranch, ticket.versionTarget.initialBaseCommit) } : {}),
         intent: reviewStep || audit || testDevelopment ? 'read' : ticket.stage === 'testing' ? 'test' : 'write',
       })
       const executionRoot = audit ? isolation.dataRoot : isolation.executionRoot

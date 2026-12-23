@@ -17,7 +17,8 @@ import { capabilityCatalogOf } from './capabilities.ts'
 import { evaluate, formalRunStatus, type ReviewTarget } from './eval.ts'
 import { collectDevSideTestEvidence } from './devEvidence.ts'
 import { formalTestingBlocker, formalTestingEvidence, requiredFormalTestingStep, testingStepPurpose } from './testing-step.ts'
-import { IntegrationFailure, assertLinkedGitWorktree, commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
+import { IntegrationFailure, assertLinkedGitWorktree, exactBranchCommit, effectivePushUrls, commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
+import { resolveVersionTarget, verifyVersionTarget, versionGitInput } from './version-target.ts'
 import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, sameIntegrationTarget, type GitHubRemote, type GhPort } from './gh.ts'
 import { autoAction, decideNext, findingsFingerprint, type DecisionKind } from './autonomy.ts'
 import { promotionBlockers } from './promotion.ts'
@@ -232,6 +233,7 @@ export class SuperagentService {
       stops: this.stops,
       revalidate: async ticket => {
         await this.assertFreshScenarioComposition(ticket)
+        await this.assertTicketVersionTarget(ticket)
         await this.approvalDesk.revalidate(ticket)
       },
       instruction: ticket => this.instruction(ticket),
@@ -1137,6 +1139,13 @@ export class SuperagentService {
     if (route.needsPlanConfirmation) throw new Error('已确认高风险，缩短阶段不可执行；请先确认完整计划')
     const stages: StageState[] = route.stages.map(name => ({ name, status: 'PENDING' }))
     const origin = input.origin
+    const requirementIds = [...new Set([
+      ...((input.links ?? []).filter(link => link.kind === 'requirement').map(link => link.id)),
+      ...(origin?.kind === 'requirement' ? [origin.id] : []),
+      ...(source?.assetType === 'requirement' ? [source.assetId] : []),
+    ])]
+    const versionTarget = requirementIds.length && this.workbench.releaseTargetSnapshot
+      ? await resolveVersionTarget(await this.workbench.releaseTargetSnapshot(project.id), project.id, project.projectRoot, requirementIds) : undefined
     const imported = input.importedStages?.length
       ? input.importedStages
       : origin && !(workContext && origin.kind === 'text') ? importedStagesFor(origin) : []
@@ -1196,12 +1205,12 @@ export class SuperagentService {
     }) : undefined
     const confirmation = preview && preview.resolution !== 'blocked'
       ? createHash('sha256').update(JSON.stringify({
-        projectId: project.id, title, goal, source, sourceFingerprint, acceptance, dependsOn, origin,
+        projectId: project.id, title, goal, source, sourceFingerprint, acceptance, dependsOn, origin, versionTarget,
         work: workContext && { id: workContext.workId, revision: workContext.revision },
         imported: imported.map(({ snapshotAt: _snapshotAt, ...item }) => item), preview,
         autonomy: input.autonomy ?? projectPolicy.autonomy, priority: input.priority ?? 'P1',
       })).digest('hex') : undefined
-    return { title, goal, project, dependsOn, workContext, source, sourceFingerprint, entry, kind, technicalAudit, workflowRisk, route, stages, stage, origin, imported, acceptance, projectPolicy, plan, preview: preview && { ...preview, confirmation } }
+    return { title, goal, project, dependsOn, workContext, source, sourceFingerprint, entry, kind, technicalAudit, workflowRisk, route, stages, stage, origin, imported, acceptance, projectPolicy, plan, versionTarget, preview: preview && { ...preview, confirmation } }
   }
 
   private scenarioSnapshot(entry: string, preview: ReturnType<typeof resolveCompositionPreview>,
@@ -1414,7 +1423,7 @@ export class SuperagentService {
     }
     const {
       title, goal, project, dependsOn, workContext, source, sourceFingerprint, entry, kind, technicalAudit, workflowRisk,
-      route, stages, stage, origin, imported, acceptance, projectPolicy, plan, preview,
+      route, stages, stage, origin, imported, acceptance, projectPolicy, plan, preview, versionTarget,
     } = await this.prepareTicket(input, confirmedWork)
     if (confirmedWork) {
       const current = await this.deps.workControl?.context(confirmedWork.workId)
@@ -1477,6 +1486,7 @@ export class SuperagentService {
       ticketId,
       projectId: project.id,
       projectRoot: project.projectRoot,
+      ...(versionTarget ? { versionTarget } : {}),
       title,
       goal,
       kind,
@@ -1510,6 +1520,7 @@ export class SuperagentService {
     }
     const events: { type: string; message: string }[] = []
     const addEvent = (type: string, message: string) => events.push({ type, message })
+    if (versionTarget) addEvent('version.target-bound', JSON.stringify(versionTarget))
     addEvent('ticket.created', `创建任务单：${title}`)
     if (route.riskUpgrade) addEvent('workflow.risk-upgrade', route.reason)
     const skippedStages = input.stages?.length ? [] : FULL_STAGES.filter(name => !stages.some(item => item.name === name))
@@ -3145,6 +3156,21 @@ export class SuperagentService {
     return this.store.approvals(ticketId).map(item => ({ ...item }))
   }
 
+  private async assertTicketVersionTarget(ticket: TicketRecord, requireBinding = true): Promise<void> {
+    const requirements = [...new Set([
+      ...ticket.links.filter(link => link.kind === 'requirement').map(link => link.id),
+      ...(ticket.origin?.kind === 'requirement' ? [ticket.origin.id] : []),
+      ...(ticket.scenarioComposition?.source?.assetType === 'requirement' ? [ticket.scenarioComposition.source.assetId] : []),
+    ])]
+    if (ticket.versionTarget) {
+      if (!this.workbench.releaseTargetSnapshot) throw new Error('版本目标台账不可用')
+      await verifyVersionTarget(ticket.versionTarget, await this.workbench.releaseTargetSnapshot(ticket.projectId), ticket.projectId, ticket.projectRoot, requirements)
+    } else if (requireBinding && requirements.length && this.workbench.releaseTargetSnapshot) {
+      const planned = await resolveVersionTarget(await this.workbench.releaseTargetSnapshot(ticket.projectId), ticket.projectId, ticket.projectRoot, requirements)
+      if (planned) throw new Error('旧 Ticket 未绑定当前版本目标，须重新确认任务而不是默认 Git 分支')
+    }
+  }
+
   /**
    * The only Git write path for a worker. Branch/commit/review are local;
    * push and merge require a pending Approval plus a Mandate, so the human
@@ -3164,22 +3190,26 @@ export class SuperagentService {
     }
     if (ticket.status === 'COMPLETED' || ticket.status === 'CANCELLED') throw new Error(`Ticket 已${ticket.status === 'COMPLETED' ? '完成' : '取消'}，不能继续执行 Git 操作`)
     const readOnly = ['status', 'log', 'diff', 'pr-status'].includes(op)
+    await this.assertTicketVersionTarget(ticket, !readOnly)
+    if (ticket.versionTarget) input = versionGitInput(ticket.versionTarget, input)
     if (assignment?.role === 'review' && !readOnly) {
       throw new Error(`审核 Agent 只能只读查看 Git（status/log/diff/pr-status），不能执行 ${op}`)
     }
     const session = this.store.session(sessionId)
     const lease = assignment?.isolationId && session?.isolationId === assignment.isolationId
       ? this.store.isolation(assignment.isolationId) : undefined
-    const validLease = lease?.status === 'leased' && lease.ticketId === ticketId && lease.sessionId === sessionId
+    const validLease = lease?.status === 'leased' && !lease.stop && lease.ticketId === ticketId && lease.sessionId === sessionId
       && lease.assignmentId === assignment?.assignmentId && relative(lease.projectRoot, ticket.projectRoot) === ''
       && session?.executionRoot && relative(session.executionRoot, lease.executionRoot) === ''
     const executionRoot = validLease ? lease.executionRoot : ticket.projectRoot
-    if (!readOnly) {
-      if (!validLease || lease.mode !== 'worktree' || lease.intent === 'read' || !lease.worktreePath
+    if (ticket.versionTarget && (!validLease || !lease.seedCommit)) throw new Error('Version Git access requires a current matching isolation lease and source commit')
+    if (!readOnly || ticket.versionTarget) {
+      if (!validLease || lease.mode !== 'worktree' || (!readOnly && lease.intent === 'read') || !lease.worktreePath
         || relative(lease.worktreePath, executionRoot) !== '' || !lease.repoRoot || relative(lease.repoRoot, ticket.projectRoot) !== '') {
         throw new Error('Git write requires a current matching isolation lease')
       }
       await assertLinkedGitWorktree(ticket.projectRoot, executionRoot)
+      if (ticket.versionTarget && lease.intent === 'read' && await headCommit(executionRoot) !== lease.seedCommit) throw new Error('版本只读工作区提交已变化，拒绝使用过期证据')
     }
     if (op === 'commit' && !this.projectPolicy(ticket.projectId).autoCommit) {
       await this.policy.block(ticketId, '自动提交已关闭：等待人工提交或开启项目策略的自动提交')
@@ -3223,7 +3253,7 @@ export class SuperagentService {
         return result
       }
       case 'review': {
-        const review = await reviewTask(executionRoot, ticketId, this.config.artifactsSubdir, input)
+        const review = await reviewTask(executionRoot, ticketId, this.config.artifactsSubdir, input, lease!.reportRoot)
         await this.addDeliverable(ticketId, `code-review-${review.head}`, 'review', review.reviewPath, sessionId)
         await this.store.appendEvent(ticketId, 'git.reviewed', JSON.stringify({
           branch: review.branch,
@@ -3248,10 +3278,17 @@ export class SuperagentService {
       case 'push': {
         const status = await repoStatus(executionRoot, input.base)
         const branch = taskBranch(ticketId)
-        this.requireReviewed(ticketId, branch, status.head)
+        const review = this.requireReviewed(ticketId, branch, status.head)
+        if (ticket.versionTarget && (review.base !== ticket.versionTarget.integrationBranch || review.baseCommit !== await exactBranchCommit(executionRoot, ticket.versionTarget.integrationBranch, true))) throw new Error('审核目标或版本基线提交已变化，请重新审核')
         this.requirePromotable(ticketId, status.head, '推送')
         const remote = input.remote ?? 'origin'
         if (remote !== 'origin') throw new Error('当前只允许推送到 origin')
+        if (ticket.versionTarget) {
+          const urls = await effectivePushUrls(executionRoot, remote)
+          if (urls.length !== 1 || !urls.every(url => { const repo = parseGitHubRemote(url); return repo && `${repo.owner}/${repo.repo}`.toLowerCase() === ticket.versionTarget!.repository })) {
+            throw new Error('Git 实际推送地址与 Ticket 版本仓库不一致')
+          }
+        }
         const authorization = await this.authorizeGit(ticket, identity, `git:push:${branch}`, `推送任务分支 ${branch} 到 origin`)
         if ('approval' in authorization) return this.approvalReply(authorization.approval, `推送 ${branch}`)
         const result = await pushTask(executionRoot, ticketId, { remote })
@@ -3266,15 +3303,20 @@ export class SuperagentService {
         const remote = input.remote ?? 'origin'
         if (remote !== 'origin') throw new Error('当前只允许为 origin 创建 PR')
         const review = this.requireReviewed(ticketId, branch, status.head)
+        if (ticket.versionTarget && (review.base !== ticket.versionTarget.integrationBranch || review.baseCommit !== await exactBranchCommit(executionRoot, ticket.versionTarget.integrationBranch, true))) throw new Error('审核目标或版本基线提交已变化，请重新审核')
         this.requirePromotable(ticketId, status.head, '创建 PR')
         const github = await this.githubRemote(ticket, remote)
-        if (!await branchPushed(executionRoot, branch, remote)) {
+        const pushedHead = await headCommit(executionRoot)
+        if (!pushedHead || !await branchPushed(executionRoot, branch, remote, pushedHead)) {
           throw new Error(`任务分支 ${branch} 还没有推送到 ${remote}；请先执行 op="push"`)
         }
         const existing = ticket.pullRequest?.state === 'OPEN' && ticket.pullRequest.branch === branch
           ? ticket.pullRequest
           : undefined
-        if (existing) return { ...existing, status: 'pr-exists', repository: `${github.owner}/${github.repo}` }
+        if (existing) {
+          if (ticket.versionTarget && existing.base !== ticket.versionTarget.integrationBranch) throw new Error('现有 PR 目标与 Ticket 版本分支不一致')
+          return { ...existing, status: 'pr-exists', repository: `${github.owner}/${github.repo}` }
+        }
         const authorization = await this.authorizeGit(ticket, identity, `git:pr:${branch}`, `为 ${branch} 创建 PR（${github.owner}/${github.repo} → ${review.base}）`)
         if ('approval' in authorization) return this.approvalReply(authorization.approval, `创建 ${branch} 的 PR`)
         const diff = await diffTask(executionRoot, { base: review.base })
@@ -3292,6 +3334,7 @@ export class SuperagentService {
           body,
           base: review.base,
           head: branch,
+          repository: github,
         })
         await this.consumeGitMandate(authorization.mandate)
         await this.store.updateTicket(ticketId, current => ({
@@ -3315,8 +3358,8 @@ export class SuperagentService {
         const github = await this.githubRemote(ticket, input.remote ?? 'origin')
         const number = input.number ?? ticket.pullRequest?.number
         const pr = number !== undefined
-          ? await this.github.viewPr(executionRoot, number)
-          : await this.github.findPr(executionRoot, branch)
+          ? await this.github.viewPr(executionRoot, number, github)
+          : await this.github.findPr(executionRoot, branch, github)
         if (!pr) throw new Error(`本 Ticket 还没有 PR；请先执行 op="pr"（任务分支 ${branch}）`)
         const blockers = prBlockers(pr)
         return { ...pr, taskBranch: branch, repository: `${github.owner}/${github.repo}`, blockers, ready: blockers.length === 0 }
@@ -3336,8 +3379,8 @@ export class SuperagentService {
           throw new Error('当前工作区或源码提交未与完整审核记录绑定，请重新核对')
         }
         const pr = number !== undefined
-          ? await this.github.viewPr(executionRoot, number)
-          : await this.github.findPr(executionRoot, branch)
+          ? await this.github.viewPr(executionRoot, number, github)
+          : await this.github.findPr(executionRoot, branch, github)
         if (!pr) throw new Error(`本 Ticket 还没有 PR；请先执行 op="pr"（任务分支 ${branch}）`)
         const blockers = prBlockers(pr)
         if (!sameIntegrationTarget(pr, github, { number, branch, head: currentHead, base, baseCommit: review.baseCommit })) {

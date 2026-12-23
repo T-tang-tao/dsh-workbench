@@ -98,6 +98,20 @@ describe('version-bound remote integration', () => {
     expect(prBlockers({ ...pr, mergeable: 'UNKNOWN' })).not.toEqual([])
   })
 
+  it('selects the bound repository explicitly for PR creation and reads', async () => {
+    const calls: string[][] = []
+    const gh = new GhClient(async (_cwd, args) => {
+      calls.push(args)
+      const stdout = args[0] === '--version' ? 'gh' : args[1] === 'create' ? pr.url : args[1] === 'list' ? JSON.stringify([pr]) : JSON.stringify(pr)
+      return { code: 0, stderr: '', stdout }
+    })
+    await gh.createPr('/repo', { title: 'version', body: 'evidence', base: 'release/example', head: 'sa/sa-1', repository: remote })
+    await gh.viewPr('/repo', 12, remote)
+    await gh.findPr('/repo', 'sa/sa-1', remote)
+    for (const args of calls.slice(1)) expect(args).toContain('github.com/acme/demo')
+    expect(calls[1]).toContain('release/example')
+  })
+
   it('requires the reviewed SHA at the server and returns only a confirmed merge SHA', async () => {
     const calls: string[][] = []
     const merged = 'c'.repeat(40)

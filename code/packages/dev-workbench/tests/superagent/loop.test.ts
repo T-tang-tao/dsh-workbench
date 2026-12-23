@@ -13,6 +13,7 @@ import type { Runtime } from '../../src/superagent/host/runtime.ts'
 import type { AssignmentRecord, PolicyRecord, SessionRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
 import { SuperagentService } from '../../src/superagent/host/service.ts'
 import { Store } from '../../src/superagent/host/store.ts'
+import type { ReleasesView } from '../../src/shared/api.ts'
 import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
@@ -126,6 +127,7 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
   let identities: Map<string, { sessionId: string; ticketId: string; assignmentId: string; agentId: string; role: 'worker'; preset: string }>
   let prompts: { sessionId: string; text: string }[]
   let blocks: string[]
+  let versionLedger: ReleasesView | undefined
 
   const ticket = () => store.ticket('SA-LOOP')!
   const activeAssignment = () => store.assignment(ticket().activeAssignmentId ?? '')!
@@ -145,6 +147,7 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
     identities = new Map()
     prompts = []
     blocks = []
+    versionLedger = undefined
     for (const agent of AGENT_SEEDS) await store.putAgent(agent)
 
     const runtime = {
@@ -159,6 +162,7 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
       projects: async () => [],
       project: async (id: string) => id === 'demo' ? { id, name: 'Demo', projectRoot: root } : undefined,
       assets: async () => ({}),
+      releaseTargetSnapshot: async () => versionLedger ?? ({ projectId: 'demo', errors: [], releases: [] } as unknown as ReleasesView),
       run: async () => undefined,
     } as unknown as WorkbenchPort
 
@@ -226,6 +230,23 @@ describe('审核闭环（真实 Store + Service，假 Runtime）', () => {
   })
 
   afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+
+  it('persists a unique ledger-bound version target in the real Ticket store and read view', async () => {
+    git(root,['branch','release/example']); git(root,['update-ref','refs/remotes/origin/release/example','refs/heads/release/example'])
+    git(root,['remote','add','origin','https://github.com/acme/demo.git'])
+    versionLedger = { projectId: 'demo', revision: 4, errors: [], git: { available: true, repos: [{ root }] }, releases: [{
+      releaseId: 'V1', status: 'active', owner: 'owner', targetBranch: 'release/example', baselineBranch: 'main', requirements: [{ requirementId: 'REQ-1', targetBranch: 'release/example' }],
+    }] } as unknown as ReleasesView
+    const input = { projectId: 'demo', title: 'version work', goal: 'version work', autonomy: 'manual' as const,
+      links: [{ kind: 'requirement' as const, id: 'REQ-1', title: 'one' }], acceptance: [{ text: 'done' }], requestId: 'version-create' }
+    const view = await service.createTicket(input, 'ui')
+    expect(view.versionTarget).toMatchObject({ releaseId: 'V1', ledgerRevision: 4, integrationBranch: 'release/example', finalTarget: 'main', repository: 'acme/demo' })
+    expect(store.ticket(view.ticketId)?.versionTarget).toEqual(view.versionTarget)
+    expect(store.events(view.ticketId).filter(row => row.type === 'version.target-bound')).toHaveLength(1)
+    versionLedger.releases[0].owner = 'changed'
+    expect((await service.createTicket(input, 'ui')).versionTarget).toEqual(view.versionTarget)
+    expect(store.events(view.ticketId).filter(row => row.type === 'version.target-bound')).toHaveLength(1)
+  })
 
   it('repairs an interrupted progress report and rejects conflicting duplicate requests', async () => {
     const input = { ticketId: 'SA-LOOP', state: 'progress' as const, summary: 'partial artifact', requestId: 'progress-retry',

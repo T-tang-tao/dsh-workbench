@@ -8,6 +8,8 @@ import { SuperagentService } from '../../src/superagent/host/service.ts'
 import type { PolicyEngine } from '../../src/superagent/host/policy.ts'
 import type { Runtime } from '../../src/superagent/host/runtime.ts'
 import type { Store } from '../../src/superagent/host/store.ts'
+import type { ReleasesView } from '../../src/shared/api.ts'
+import { resolveVersionTarget } from '../../src/superagent/host/version-target.ts'
 import type { WorkbenchPort } from '../../src/superagent/host/workbench.ts'
 import type { ApprovalRecord, DeliverableRecord, EvalRecord, EventRecord, MandateRecord, TicketRecord, IsolationRecord } from '../../src/superagent/host/schema.ts'
 
@@ -15,7 +17,9 @@ vi.setConfig({ testTimeout: 120_000, hookTimeout: 30_000 })
 
 let root = ''
 let projectRoot = ''
+let reportRoot = ''
 let lease: IsolationRecord | undefined
+let versionLedger: ReleasesView | undefined
 let remote = ''
 let ticket: TicketRecord
 let approvals: ApprovalRecord[] = []
@@ -107,7 +111,7 @@ function makePolicy(): PolicyEngine {
 
 function makeService(): SuperagentService {
   const runtime = {} as Runtime
-  const workbench = {} as WorkbenchPort
+  const workbench = (versionLedger ? { releaseTargetSnapshot: async () => versionLedger! } : {}) as WorkbenchPort
   const policy = makePolicy()
   return new SuperagentService({
     store: makeStore(),
@@ -138,8 +142,9 @@ beforeEach(async () => {
   git(projectRoot, ['switch', '--detach'])
   root = await mkdtemp(join(tmpdir(), 'sa-git-worktree-'))
   git(projectRoot, ['worktree', 'add', root, 'main'])
+  reportRoot = await mkdtemp(join(tmpdir(), 'sa-git-report-'))
   lease = { isolationId: 'lease-git', ticketId: 'SA-GIT', assignmentId: 'asg-1', sessionId: SESSION,
-    projectRoot, repoRoot: projectRoot, executionRoot: root, worktreePath: root, dataRoot: root, reportRoot: root,
+    projectRoot, repoRoot: projectRoot, executionRoot: root, worktreePath: root, dataRoot: root, reportRoot,
     env: {}, intent: 'write', mode: 'worktree', status: 'leased', cleanup: 'on-complete', createdAt: 'x' }
   ticket = makeTicket()
   evals = [{ evalId: 'eval-git', ticketId: 'SA-GIT', gate: 'PASS', decision: 'PASS', checks: [], createdAt: 'x' } as unknown as EvalRecord]
@@ -155,7 +160,10 @@ afterEach(async () => {
   if (projectRoot) await rm(projectRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined)
   root = ''
   projectRoot = ''
+  if (reportRoot) await rm(reportRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined)
+  reportRoot = ''
   lease = undefined
+  versionLedger = undefined
   remote = ''
 })
 
@@ -185,6 +193,30 @@ describe('service git workflow', () => {
     expect(events).toHaveLength(0)
   })
 
+  it('uses saved version base instead of default HEAD and rejects target drift', async () => {
+    git(projectRoot, ['switch', '-c', 'release/example'])
+    await writeFile(join(projectRoot, 'README.md'), 'version baseline'); git(projectRoot, ['commit', '-am', 'version baseline'])
+    git(projectRoot, ['switch', '--detach'])
+    git(projectRoot, ['update-ref','refs/remotes/origin/release/example','refs/heads/release/example'])
+    git(projectRoot, ['remote','set-url','origin','https://github.com/acme/demo.git'])
+    versionLedger = { projectId: 'demo', revision: 1, errors: [], git: { available: true, repos: [{ root: projectRoot }] }, releases: [{
+      releaseId: 'V1', status: 'active', owner: 'maintainer', targetBranch: 'release/example', baselineBranch: 'main', requirements: [{ requirementId: 'REQ-1', targetBranch: 'release/example' }],
+    }] } as unknown as ReleasesView
+    ticket.links = [{ kind: 'requirement', id: 'REQ-1', title: 'one' }]
+    ticket.versionTarget = await resolveVersionTarget(versionLedger, 'demo', projectRoot, ['REQ-1'])
+    lease!.seedCommit = ticket.versionTarget!.initialBaseCommit
+    git(root, ['switch', '--detach', lease!.seedCommit])
+    const service = makeService()
+    await expect(service.git('SA-GIT', 'branch', { base: 'main' }, SESSION)).rejects.toThrow(/release\/example/)
+    expect(await service.git('SA-GIT', 'branch', {}, SESSION)).toMatchObject({ branch: 'sa/sa-git', base: 'release/example' })
+    expect(git(root, ['rev-parse','HEAD'])).toBe(git(projectRoot, ['rev-parse','release/example']))
+    await writeFile(join(root,'feature.ts'),'feature'); await service.git('SA-GIT', 'commit', { message: 'feat: version feature' }, SESSION)
+    expect(await service.git('SA-GIT', 'review', {}, SESSION)).toMatchObject({ base: 'release/example' })
+    versionLedger.releases[0].owner = 'changed'
+    await expect(service.git('SA-GIT','push',{}, SESSION)).rejects.toThrow(/版本目标/)
+    expect(approvals).toHaveLength(0)
+  })
+
   it('runs branch, commit, review and blocks push until a mandate exists', async () => {
     const service = makeService()
     expect(await service.git('SA-GIT', 'status', {}, SESSION)).toMatchObject({ branch: 'main', base: 'main' })
@@ -196,6 +228,9 @@ describe('service git workflow', () => {
 
     const review = await service.git('SA-GIT', 'review', {}, SESSION)
     expect(review).toMatchObject({ branch: 'sa/sa-git', base: 'main' })
+    expect(String(review.reviewPath).replaceAll('\\','/')).toContain(reportRoot.replaceAll('\\','/'))
+    expect(await readFile(String(review.reviewPath),'utf8')).toContain('Code review')
+    expect(git(root, ['status','--porcelain','--ignored=matching'])).toBe('')
     expect(deliverables.some(item => item.kind === 'review' && item.name === `code-review-${String(review.head)}`)).toBe(true)
     expect(events.some(item => item.type === 'git.reviewed')).toBe(true)
 

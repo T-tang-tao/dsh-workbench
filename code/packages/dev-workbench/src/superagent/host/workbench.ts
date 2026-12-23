@@ -90,6 +90,11 @@ export class WorkbenchAdapter implements WorkbenchPort {
     }
   }
 
+  async releaseTargetSnapshot(projectId: string) {
+    if (!this.service?.releaseTargetSnapshot) throw new Error('Release target ledger is unavailable')
+    return this.service.releaseTargetSnapshot(projectId)
+  }
+
   async registeredRequirement(projectId: string, requirementId: string): Promise<string | undefined> {
     try {
       return await this.service?.registeredRequirement?.(projectId, requirementId)

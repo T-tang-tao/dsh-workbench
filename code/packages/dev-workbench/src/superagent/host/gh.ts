@@ -209,11 +209,18 @@ export function buildPrBody(input: PrBodyInput): string {
 export interface GhPort {
   /** gh 是否可用（未安装时给出可执行提示，而不是静默失败）。 */
   available(cwd: string): Promise<boolean>
-  createPr(cwd: string, input: { title: string; body: string; base: string; head: string }): Promise<{ number: number; url: string }>
-  viewPr(cwd: string, number: number): Promise<PullRequestState>
+  createPr(cwd: string, input: { title: string; body: string; base: string; head: string; repository?: GitHubRemote }): Promise<{ number: number; url: string }>
+  viewPr(cwd: string, number: number, repository?: GitHubRemote): Promise<PullRequestState>
   /** 按 head 分支找 PR；没有则返回 undefined。 */
-  findPr(cwd: string, head: string): Promise<PullRequestState | undefined>
+  findPr(cwd: string, head: string, repository?: GitHubRemote): Promise<PullRequestState | undefined>
   mergePr(cwd: string, number: number, remote: GitHubRemote, expectedHead: string): Promise<string>
+}
+
+function repoArgs(repository?: GitHubRemote): string[] {
+  if (!repository) return []
+  if (repository.host !== 'github.com' || !/^[A-Za-z0-9_.-]+$/.test(repository.owner) || !/^[A-Za-z0-9_.-]+$/.test(repository.repo)
+    || [repository.owner, repository.repo].some(part => part === '.' || part === '..')) throw new Error('GitHub repository identity invalid')
+  return ['--repo', `github.com/${repository.owner}/${repository.repo}`]
 }
 
 export class GhClient implements GhPort {
@@ -230,10 +237,11 @@ export class GhClient implements GhPort {
     return result.code === 0
   }
 
-  async createPr(cwd: string, input: { title: string; body: string; base: string; head: string }): Promise<{ number: number; url: string }> {
+  async createPr(cwd: string, input: { title: string; body: string; base: string; head: string; repository?: GitHubRemote }): Promise<{ number: number; url: string }> {
     if (!await this.available(cwd)) throw new Error('未找到 gh CLI；请先安装 GitHub CLI 并执行 gh auth login')
     const url = await this.must(cwd, [
       'pr', 'create',
+      ...repoArgs(input.repository),
       '--base', input.base,
       '--head', input.head,
       '--title', input.title,
@@ -244,13 +252,13 @@ export class GhClient implements GhPort {
     return { number, url: url.split('\n').filter(Boolean).pop() ?? url }
   }
 
-  async viewPr(cwd: string, number: number): Promise<PullRequestState> {
-    const raw = await this.must(cwd, ['pr', 'view', String(number), '--json', PR_FIELDS])
+  async viewPr(cwd: string, number: number, repository?: GitHubRemote): Promise<PullRequestState> {
+    const raw = await this.must(cwd, ['pr', 'view', String(number), ...repoArgs(repository), '--json', PR_FIELDS])
     return parsePrView(raw)
   }
 
-  async findPr(cwd: string, head: string): Promise<PullRequestState | undefined> {
-    const raw = await this.must(cwd, ['pr', 'list', '--head', head, '--state', 'all', '--json', PR_FIELDS])
+  async findPr(cwd: string, head: string, repository?: GitHubRemote): Promise<PullRequestState | undefined> {
+    const raw = await this.must(cwd, ['pr', 'list', ...repoArgs(repository), '--head', head, '--state', 'all', '--json', PR_FIELDS])
     const list = JSON.parse(raw || '[]') as unknown[]
     if (!Array.isArray(list) || list.length === 0) return undefined
     return parsePrView(JSON.stringify(list[0]))

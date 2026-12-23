@@ -19,6 +19,8 @@ export interface IsolationRequest {
   port?: number
   cleanup?: IsolationRecord['cleanup']
   createWorktree?: boolean
+  /** Host-selected exact Git commit for version-scoped assignments, including read-only reviewers. */
+  seedCommit?: string
 }
 
 export interface IsolationManagerOptions {
@@ -58,9 +60,10 @@ function hashProject(projectRoot: string): string {
 }
 
 /** Git worktree 命令固定启用 Windows 长路径，避免项目深路径与隔离根拼接超过 MAX_PATH。 */
-export function worktreeGitArgs(action: 'add' | 'remove', worktreePath: string): string[] {
+export function worktreeGitArgs(action: 'add' | 'remove', worktreePath: string, seedCommit = 'HEAD'): string[] {
+  if (seedCommit !== 'HEAD' && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(seedCommit)) throw new Error('Invalid worktree seed commit')
   return action === 'add'
-    ? ['-c', 'core.longpaths=true', 'worktree', 'add', '--detach', worktreePath, 'HEAD']
+    ? ['-c', 'core.longpaths=true', 'worktree', 'add', '--detach', worktreePath, seedCommit]
     : ['-c', 'core.longpaths=true', 'worktree', 'remove', worktreePath]
 }
 
@@ -416,6 +419,13 @@ export class ExecutionIsolationManager {
       throw new Error(`执行写入冲突：项目已有活动隔离租约 ${active.isolationId}`)
     }
 
+    if (request.seedCommit !== undefined) {
+      if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(request.seedCommit) || request.createWorktree === false || !await isGitRepository(projectRoot)) {
+        throw new Error('Version isolation requires a valid exact Git commit')
+      }
+      const probe = await runGit(projectRoot, ['rev-parse', '--verify', `${request.seedCommit}^{commit}`])
+      if (probe.code !== 0 || probe.stdout.trim() !== request.seedCommit) throw new Error('Version isolation seed commit unavailable')
+    }
     const isolationId = `iso-${ticketId}-${assignmentId}-${sessionId}`
     if (this.store.isolation(isolationId)?.status === 'leased') throw new Error(`隔离租约 ${isolationId} 已存在`)
     const projectBucket = join(this.root, hashProject(projectRoot))
@@ -445,13 +455,20 @@ export class ExecutionIsolationManager {
     let actualWorktree: string | undefined
     const git = Boolean(projectStat?.isDirectory()) && await isGitRepository(projectRoot)
     const checkpoints = git ? [] : await this.directoryCheckpoints(request)
-    if (git && request.createWorktree !== false && request.intent !== 'read') {
+    if (git && request.createWorktree !== false && (request.intent !== 'read' || request.seedCommit)) {
       const created = this.createWorktreeHook
         ? await this.createWorktreeHook(projectRoot, worktreePath)
-        : (await runGit(projectRoot, worktreeGitArgs('add', worktreePath))).code === 0
+        : (await runGit(projectRoot, worktreeGitArgs('add', worktreePath, request.seedCommit))).code === 0
       if (!created) {
         await rm(leaseRoot, { recursive: true, force: true })
         throw new Error('无法创建独立 Git 工作树，已拒绝共享写入工作树')
+      }
+      if (request.seedCommit) {
+        const actual = await runGit(worktreePath, ['rev-parse','HEAD'])
+        if (actual.code !== 0 || actual.stdout.trim() !== request.seedCommit) {
+          // Preserve an unexpected worktree for recovery rather than deleting unknown changes.
+          throw new Error('Version isolation worktree HEAD does not match the requested commit')
+        }
       }
       mode = 'worktree'
       executionRoot = worktreePath
@@ -505,6 +522,7 @@ export class ExecutionIsolationManager {
       ...(repoRoot ? { repoRoot } : {}),
       executionRoot,
       ...(actualWorktree ? { worktreePath: actualWorktree } : {}),
+      ...(request.seedCommit ? { seedCommit: request.seedCommit } : {}),
       dataRoot,
       reportRoot,
       ...(request.port !== undefined ? { port: request.port } : {}),

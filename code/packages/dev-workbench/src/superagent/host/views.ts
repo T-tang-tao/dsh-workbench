@@ -78,6 +78,7 @@ export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | 
     ticketId: projected.ticketId,
     projectId: projected.projectId,
     projectRoot: projected.projectRoot,
+    ...(projected.versionTarget ? { versionTarget: projected.versionTarget } : {}),
     title: projected.title,
     goal: projected.goal,
     kind: projected.kind,
