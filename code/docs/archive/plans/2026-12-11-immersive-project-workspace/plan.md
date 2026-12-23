@@ -7,7 +7,7 @@
 **Architecture:** Keep existing workspace, Work, Ticket, and session services. Own the mode and selection explicitly, mount existing Workbench domains and SuperAgent inside it, and embed only the session verified for the selected work.
 
 **Tech Stack:** TypeScript, React, DSH slots, Vitest, native TT desktop.
-**Spec:** ../specs/2026-12-11-immersive-project-workspace-design.md
+**Spec:** ./design.md
 
 ## Global constraints
 - Keep Workspace, Agent Center, Workbench settings and Project Progress inside the mode. Reuse existing modules and canvas rather than rewrite them.

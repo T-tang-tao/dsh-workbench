@@ -38,4 +38,6 @@ status: archived
 | [plans/2026-11-direction-c/README.md](plans/2026-11-direction-c/README.md) | 方向 C Work / Project 双中心重构计划；31 项 DC-P1-001～DC-P6-006 已合入本地 dev，收尾验证与验收记录已归档；P6-007/P7 未启动。当前 Work 行为与数据契约见 [Work 规格](../modules/work.md) 和 [Work 数据模型](../work-data-model.md)，SuperAgent / Workbench 规则仍见各自现行规格 | 已落地，见 git log（2f74e63、be0233fa 及后续收尾提交） |
 | [design/environment-management.md](design/environment-management.md) | 环境管理扩展设计草案：环境级账号与自定义参数、HTTP/数据库/SSH 监控卡片、执行前健康门禁与人工放行；已按设计落地，行为并入 `modules/workbench.md` 环境章节与 `data-model.md` | 已实施，见 git log（本次环境管理扩展） |
 
+| [沉浸式工作区实施计划](plans/2026-12-11-immersive-project-workspace/plan.md) 与 [设计](plans/2026-12-11-immersive-project-workspace/design.md) | 单入口、项目推进和内嵌会话已落地到源码；实机补验继续由 #202 / #234 跟踪，现行规格在模块文档 | 3a1ca999 |
+
 实施完成后，把对应条目的结论和吸收提交替换为实际结果；不预填未发生的提交号。
