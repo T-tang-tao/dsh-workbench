@@ -201,7 +201,7 @@ it.skipIf(!browser)('never syncs Issues with an unsaved repository selection', a
         "createRoot(document.querySelector('main')).render(<Feedback store={store} state={{filters:{projectId:'qa-project'},loading:[]}} onAgent={()=>{throw Error('unexpected dispatch')}}/>);",
         "const action=label=>[...document.querySelectorAll('.twb-issues-github button')].find(b=>b.textContent===label);",
         "const field=()=>document.querySelector('[aria-label=\"GitHub 仓库\"]');",
-        "const ready=()=>{if(field()?.value!=='qa/old'){setTimeout(ready,25);return}document.querySelector('.twb-card-body').open=true;",
+        "const ready=()=>{if(field()?.value!=='qa/old'){setTimeout(ready,25);return}document.querySelector('details.twb-issues-github').open=true;",
         "const initial=!action('立即同步').disabled;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field(),'qa/new');field().dispatchEvent(new Event('input',{bubbles:true}));",
         "setTimeout(()=>{const blocked=action('立即同步').disabled;action('立即同步').click();setTimeout(()=>{action('保存设置').click();setTimeout(()=>{const savedEnabled=!action('立即同步').disabled;action('立即同步').click();setTimeout(()=>{document.querySelector('#result').textContent=JSON.stringify({initial,blocked,savedEnabled,calls});},50)},85)},65)},60);};setTimeout(ready,30);",
       ].join('\n') },

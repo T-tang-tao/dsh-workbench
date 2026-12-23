@@ -6,7 +6,7 @@ import { buildAgentPrompt } from '../../src/client/agent.js'
 import type { AgentContext } from '../../src/client/agent.js'
 import { documentDisplayTitle } from '../../src/client/modules/ProductDocs.js'
 import { RequirementForm, requirementActivationDocGate, requirementDocGate } from '../../src/client/modules/RequirementForm.js'
-import { Feedback } from '../../src/client/modules/Feedback.js'
+import { Feedback, issuesSyncDisabled } from '../../src/client/modules/Feedback.js'
 import { Requirements } from '../../src/client/modules/Requirements.js'
 import type { ModuleProps } from '../../src/client/ui.js'
 import type { ViewFilter } from '../../src/client/store.js'
@@ -229,6 +229,40 @@ describe('Issues 页（FB-059 / FB-060 / FB-069）', () => {
     // 关闭同步时「立即同步」不可点，原因写在 title 里而不是静默失败。
     expect(text).toMatch(/<button[^>]*disabled=""[^>]*title="同步已关闭[^"]*"[^>]*>.*立即同步/s)
     expect(text).toContain('上次同步：从未同步')
+  })
+  it('GitHub Issues 同步设置默认折叠成 details，不再占住标题与筛选器之间的首屏', () => {
+    const text = renderToStaticMarkup(React.createElement(Feedback, {
+      store: fakeStore(blankFilter), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1' })], modules: [] }), navigate: () => {}, onAgent: () => {},
+    } as unknown as ModuleProps))
+    const details = text.match(/<details[^>]*class="twb-issues-github"[^>]*>/)
+    expect(details).not.toBeNull()
+    expect(details?.[0]).not.toContain('open')
+    // 折叠行保留标题与当前同步模式，不展开也能看出有没有在同步；设置未读回时不把默认值当事实。
+    expect(text).toContain('GitHub Issues 同步设置')
+    expect(text).toContain('设置读取中')
+    // 保留最新桌面布局：筛选和问题列表优先，设置放在问题列表之后。
+    expect(text.indexOf('GitHub Issues 同步设置')).toBeGreaterThan(text.indexOf('记录问题'))
+    expect(text.indexOf('GitHub Issues 同步设置')).toBeGreaterThan(text.indexOf('aria-label="搜索内容"'))
+    expect(text.match(/<details[^>]*class="twb-issues-github"[^>]*>/g)).toHaveLength(1)
+    expect(text.match(/GitHub Issues 同步设置/g)).toHaveLength(1)
+  })
+  it('展开后保存设置与立即同步仍可用，禁用规则与折叠前一致', () => {
+    const text = renderToStaticMarkup(React.createElement(Feedback, {
+      store: fakeStore(blankFilter), state: fakeState({ feedback: [feedbackRow({ id: 'FB-1' })], modules: [] }), navigate: () => {}, onAgent: () => {},
+    } as unknown as ModuleProps))
+    // 折叠不卸载设置表单：展开后四项设置与两个动作都在原位。
+    expect(text).toContain('同步模式')
+    expect(text).toContain('自动间隔（分钟，5–1440）')
+    expect(text).toContain('仓库（owner/repo）')
+    expect(text).toContain('label 过滤（逗号分隔，可选）')
+    expect(text).toMatch(/<button class="twb-primary">保存设置<\/button>/)
+    expect(text).toContain('立即同步')
+    // 「立即同步」受模式、忙碌和已保存设置约束，折叠状态不参与判定。
+    expect(issuesSyncDisabled('off', '')).toBe(true)
+    expect(issuesSyncDisabled('manual', '')).toBe(false)
+    expect(issuesSyncDisabled('auto', '')).toBe(false)
+    expect(issuesSyncDisabled('manual', 'sync')).toBe(true)
+    expect(issuesSyncDisabled('manual', '', '尚未保存')).toBe(true)
   })
 })
 
