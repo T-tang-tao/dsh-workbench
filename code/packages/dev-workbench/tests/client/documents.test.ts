@@ -41,6 +41,27 @@ async function fixture() {
   return { store, props }
 }
 
+describe('product document list recovery', () => {
+  it('does not show an empty project when reading fails and clears only the document error on retry', async () => {
+    const { store, props } = await fixture()
+    const original = store.api.documents
+    store.fail('another operation failed')
+    Object.assign(store.api, { documents: () => Promise.reject(new Error('document runner exited')) })
+    await store.loadDocuments(true)
+    expect(store.getSnapshot().documentsError).toContain('document runner exited')
+    const failed = props()
+    const html = renderToStaticMarkup(React.createElement(ProductDocs, { ...failed, state: { ...failed.state, documents: undefined } }))
+    expect(html).toContain('产品文档读取失败')
+    expect(html).not.toContain('当前未找到产品文档')
+    expect(html).not.toContain('按模板写第一份产品文档')
+    Object.assign(store.api, { documents: original })
+    await store.loadDocuments(true)
+    expect(store.getSnapshot().documentsError).toBeUndefined()
+    expect(store.getSnapshot().documents?.documents.length).toBeGreaterThan(0)
+    expect(store.getSnapshot().error).toBe('another operation failed')
+  })
+})
+
 describe('lightweight markdown rendering', () => {
   it('keeps headings, lists and fenced code without dropping the body', () => {
     const blocks = markdownBlocks(content.content)

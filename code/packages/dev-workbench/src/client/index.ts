@@ -1,4 +1,7 @@
-import React from 'react'
+import React, { useSyncExternalStore } from 'react'
+import type { SessionProviderComponent } from '@deepseek-ai/dsh-client-ui-slots'
+import { WorkConversation } from '../superagent/client/ImmersiveProgress.js'
+import { ConversationSlotPanel } from '../superagent/client/ChatTab.js'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -11,9 +14,11 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import contribution from 'dsh-dev-workbench/remote'
 import { apply as applySuperagent } from '../superagent/client/index.js'
+import { createWorkbenchMode } from './workbenchMode.js'
+import { WorkbenchModeShell, workbenchModePanel } from './WorkbenchModeShell.js'
 import { Workbench } from './Workbench.js'
 import { WorkbenchStore } from './store.js'
-import { domains, domainDefinition, domainOf, firstSection, legacyTarget, registeredLegacyPanels, resolveSectionId, sidebarDomains, type DomainId, type SectionId } from './navigation.js'
+import { domains, domainDefinition, domainOf, firstSection, legacyTarget, registeredLegacyPanels, resolveSectionId, type DomainId, type SectionId } from './navigation.js'
 import type { WorkbenchConfig } from './modules/ConnectionSettings.js'
 import { ProjectInitPanel } from './modules/ProjectInitPanel.js'
 import type { SuperagentProjectService, SuperagentTaskHandoff, SuperagentWorkControl } from './agent.js'
@@ -25,6 +30,13 @@ import styles from './styles.css'
 import shellTreeStyles from './shell-tree.css'
 
 /** The namespace is mounted before its own dependency scope can activate. */
+declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface SlotMap {
+    'workbench.mode.init': { kind: 'single'; scope: 'root' }
+    'workbench.mode.init.conversation': { kind: 'single'; scope: 'session' }
+  }
+}
+
 export const inject = ['remote', 'slots', 'configForms']
 export function apply(ctx: Context): void {
   ctx.effect(() => {
@@ -50,9 +62,11 @@ export function apply(ctx: Context): void {
       const section = legacy ? legacy.section : isDomain ? firstSection(target as DomainId) : resolveSectionId(target)
       const domain = legacy ? legacy.domain : isDomain ? target as DomainId : domainOf(section).id
       store.setSection(section)
-      scoped.layout.selectPanel(domainDefinition(domain).key as PanelKey)
+      if (mode.active()) mode.enter(domain)
+      else scoped.layout.selectPanel(domainDefinition(domain).key as PanelKey)
     }
     let openFeedbackTab: ((sessionId: string) => void) | undefined
+    let openProjectInitRightTab: ((sessionId: string) => void) | undefined
     const agentServices = {
       workspaces: scoped.workspaces,
       sessions: scoped.sessions,
@@ -157,7 +171,8 @@ export function apply(ctx: Context): void {
       right.effect(() => () => { openFeedbackTab = undefined })
       right.effect(() => right.sidebarRightTabs.register({ id: feedbackTabId, kind: feedbackTabKind, priority: 'extension', title: () => '推进看板' }), 'dev-workbench: feedback workflow tab')
       right.slots.inject('sidebar.right.pane.tab', () => right.slots.register({ name: 'sidebar.right.pane.tab', key: feedbackTabId, inject: sessionId => ({ sessionId: String(sessionId) }) }, ({ sessionId }) => React.createElement(FeedbackWorkflowPanel, { api, store, services: agentServices, sessionId })))
-      store.setProjectInitOpener(openProjectInitTab)
+      openProjectInitRightTab = openProjectInitTab
+      right.effect(() => () => { openProjectInitRightTab = undefined })
       right.effect(() => right.sidebarRightTabs.register({
         id: projectInitTabId,
         kind: projectInitTabKind,
@@ -172,12 +187,71 @@ export function apply(ctx: Context): void {
       }, ({ sessionId }) => React.createElement(ProjectInitPanel, { store, services: agentServices, sessionId })))
     })
     // 需求文档 01：四个工作入口连续相邻；SuperAgent 主控由伴生插件独立注册并保持常驻。
-    const sidebarOrder = (index: number): number => -10 + index
+    function ProgressInitializations() {
+      useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+      React.useEffect(() => {
+        if (!store.getSnapshot().workspace) void store.loadWorkspace()
+      }, [])
+      const entries = store.savedProjectInitializations()
+      if (!entries.length) return null
+      return React.createElement('section', { 'aria-label': '项目初始化会话' },
+        React.createElement('h3', null, '项目初始化'),
+        entries.map(item => React.createElement('button', { key: item.sessionId, type: 'button', className: 'twb-progress-work', title: item.label, onClick: () => store.openProjectInitSession(item.sessionId) }, React.createElement('span', null, item.label))))
+    }
+    function ProjectInitPage({ SessionProvider, renderConversation }: {
+      SessionProvider: SessionProviderComponent
+      renderConversation: () => React.ReactNode
+    }) {
+      const { projectInit } = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+      return React.createElement('section', { className: 'twb-mode-init', 'aria-label': '项目初始化' },
+        React.createElement('header', null,
+          React.createElement('button', { type: 'button', onClick: () => mode.enter('progress') }, '返回项目推进')),
+        projectInit && React.createElement('div', { className: 'twb-mode-init-columns', key: projectInit.sessionId },
+          React.createElement('div', { className: 'twb-mode-init-chat sa-chat-tab' },
+            React.createElement(WorkConversation, { sessionId: projectInit.sessionId, sessions: scoped.sessions, SessionProvider, renderConversation })),
+          React.createElement(ProjectInitPanel, { store, services: agentServices, sessionId: projectInit.sessionId, immersive: true })),
+        !projectInit && React.createElement('p', { role: 'status' }, '没有正在准备的初始化草稿。'))
+    }
+    scoped.slots.inject('workbench.mode.init', () => scoped.slots.register({
+      name: 'workbench.mode.init',
+      children: { 'workbench.mode.init.conversation': { kind: 'single', scope: 'session' } },
+    }, ({ SessionProvider, renderSlot }) => React.createElement(ProjectInitPage, {
+      SessionProvider, renderConversation: () => renderSlot('workbench.mode.init.conversation', {}),
+    })))
+    scoped.slots.inject('workbench.mode.init.conversation', () => scoped.slots.register({
+      name: 'workbench.mode.init.conversation', inject: sessionId => ({ sessionId: String(sessionId) }),
+    }, ConversationSlotPanel))
+    const mode = createWorkbenchMode(() => scoped.slots.register({
+      name: 'root', priority: -15, children: { 'workbench.mode.progress': { kind: 'single', scope: 'root' }, 'workbench.mode.init': { kind: 'single', scope: 'root' } },
+    }, ({ renderSlot }) => React.createElement(WorkbenchModeShell, {
+      mode,
+      exit: () => { scoped.layout.selectPanel(null); mode.exit() },
+      renderDomain: domain => React.createElement(Workbench, { key: domain, store, domain, navigate, form, agentServices, immersive: true }),
+      renderProgress: () => renderSlot('workbench.mode.progress', { manageWork: () => navigate('work-center'), initializations: React.createElement(ProgressInitializations) }),
+      renderProjectInit: () => renderSlot('workbench.mode.init', {}),
+    })))
+    // Keep programmatic initialization inside the Workbench; only legacy panels use the native shell.
+    store.setProjectInitOpener(sessionId => {
+      if (mode.active()) {
+        mode.enter('project-init')
+        return
+      }
+      scoped.uiWorkspace.openSession(sessionId as Parameters<typeof scoped.uiWorkspace.openSession>[0])
+      openProjectInitRightTab?.(sessionId)
+    })
+    scoped.effect(() => () => mode.exit(), 'dev-workbench: immersive shell ownership')
+    scoped.effect(() => scoped.provide('workbench.mode.openProgress', () => {
+      if (!mode.active()) return false
+      mode.enter('progress')
+      return true
+    }), 'dev-workbench: internal project progress routing')
+    scoped.slots.inject('main', () => scoped.slots.register({ name: 'main', key: workbenchModePanel }, () => {
+      React.useLayoutEffect(() => { mode.enter() }, [])
+      return null
+    }))
+    scoped.slots.inject('sidebar.panellist', () => scoped.slots.register({ name: 'sidebar.panellist', id: workbenchModePanel, label: '开发工作台', order: -12 }, ({ size }: { size: number }) => React.createElement(domains[0].icon, { size, strokeWidth: 1.65 })))
     domains.forEach(domain => {
       scoped.slots.inject('main', () => scoped.slots.register({ name: 'main', key: domain.key }, () => React.createElement(Workbench, { store, domain: domain.id, navigate, form, agentServices })))
-    })
-    sidebarDomains.forEach((domain, index) => {
-      scoped.slots.inject('sidebar.panellist', () => scoped.slots.register({ name: 'sidebar.panellist', id: domain.key, label: domain.label, order: sidebarOrder(index) }, ({ size }: { size: number }) => React.createElement(domain.icon, { size, strokeWidth: 1.65 })))
     })
     // 旧 main key 仍可解析到对应域与子页，保存的链接不会失效；域已占用的 key 不重复注册。
     registeredLegacyPanels.forEach(legacy => {

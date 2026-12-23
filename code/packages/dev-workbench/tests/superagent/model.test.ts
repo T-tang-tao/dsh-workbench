@@ -102,7 +102,7 @@ describe('buildStageRail', () => {
     expect(design.attempt).toBe(2)
     expect(design.artifacts).toBe(2)
     expect(design.durationMs).toBe(720_000)
-    expect(design.summary).toBe('第 2 次尝试 · 2 个产物 · 12m')
+    expect(design.summary).toBe('2 次派工 · 2 个产物 · 12m')
   })
 
   it('已取消任务不再把残留的当前阶段投影成执行中', () => {
@@ -199,14 +199,14 @@ describe('fold', () => {
 })
 
 describe('taskGroup', () => {
-  it('把状态收成四组：待处理、进行中、阻塞、已完成', () => {
+  it('待启动任务不算进行中', () => {
     expect(taskGroup('REVIEW')).toBe('review')
     expect(taskGroup('PAUSED')).toBe('review')
     expect(taskGroup('BLOCKED')).toBe('blocked')
     expect(taskGroup('FAILED')).toBe('blocked')
     expect(taskGroup('COMPLETED')).toBe('done')
     expect(taskGroup('CANCELLED')).toBe('done')
-    expect(taskGroup('READY')).toBe('running')
+    expect(taskGroup('READY')).toBe('ready')
     expect(taskGroup('IN_PROGRESS')).toBe('running')
   })
 })
@@ -265,23 +265,25 @@ describe('visibleTaskGroups', () => {
     return { ...base, ticket: { ...base.ticket, ticketId, title, status } as TaskWorkflow['ticket'] }
   }
 
-  it('没有关键词时按四组固定顺序返回，空组也保留', () => {
+  it('没有关键词时按五组固定顺序返回，空组也保留', () => {
     const groups = visibleTaskGroups([
       withStatus('IN_PROGRESS', 'T-2', '进行二'),
       withStatus('REVIEW', 'T-1', '评审一'),
+      withStatus('READY', 'T-0', '待启动'),
     ], '')
-    expect(groups.map(group => group.key)).toEqual(['review', 'running', 'blocked', 'done'])
-    expect(groups[0].items.map(item => item.ticket.ticketId)).toEqual(['T-1'])
-    expect(groups[1].items.map(item => item.ticket.ticketId)).toEqual(['T-2'])
-    expect(groups[2].items).toHaveLength(0)
+    expect(groups.map(group => group.key)).toEqual(['ready', 'review', 'running', 'blocked', 'done'])
+    expect(groups[0].items.map(item => item.ticket.ticketId)).toEqual(['T-0'])
+    expect(groups[1].items.map(item => item.ticket.ticketId)).toEqual(['T-1'])
+    expect(groups[2].items.map(item => item.ticket.ticketId)).toEqual(['T-2'])
+    expect(groups[3].items).toHaveLength(0)
   })
 
   it('按标题、ID 与目标过滤，空白关键词等于不过滤', () => {
     const tasks = [withStatus('REVIEW', 'T-1', '评审一'), withStatus('IN_PROGRESS', 'T-2', '进行二')]
     const byTitle = visibleTaskGroups(tasks, '评审')
-    expect(byTitle[0].items).toHaveLength(1)
-    expect(byTitle[0].items[0].ticket.ticketId).toBe('T-1')
-    expect(visibleTaskGroups(tasks, 't-2')[1].items).toHaveLength(1)
-    expect(visibleTaskGroups(tasks, '   ')[0].items).toHaveLength(1)
+    expect(byTitle[1].items).toHaveLength(1)
+    expect(byTitle[1].items[0].ticket.ticketId).toBe('T-1')
+    expect(visibleTaskGroups(tasks, 't-2')[2].items).toHaveLength(1)
+    expect(visibleTaskGroups(tasks, '   ')[1].items).toHaveLength(1)
   })
 })

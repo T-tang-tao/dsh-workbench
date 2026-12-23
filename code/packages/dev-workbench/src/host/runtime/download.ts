@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, rename, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -55,15 +55,19 @@ export async function downloadFile(url: string, destination: string, options: Do
         callback(null, chunk)
       },
     })
+    // A host crash cannot leave an incomplete download at the cache path used by the provisioner.
+    const partial = `${destination}.part-${randomUUID()}`
     try {
-      await pipeline(Readable.fromWeb(response.body as never), counter, createWriteStream(destination))
+      await pipeline(Readable.fromWeb(response.body as never), counter, createWriteStream(partial, { flags: 'wx' }))
+      if (total && received !== total) {
+        throw new RuntimeInstallError('RUNTIME_DOWNLOAD_INCOMPLETE', `下载不完整：期望 ${total} 字节，实际 ${received} 字节`, { url, total, received })
+      }
+      await rename(partial, destination)
     } catch (error) {
-      await rm(destination, { force: true })
+      if (error instanceof RuntimeInstallError) throw error
       throw new RuntimeInstallError('RUNTIME_DOWNLOAD_FAILED', `下载 Python Runtime 失败：${messageOf(error)}`, { url })
-    }
-    if (total && received !== total) {
-      await rm(destination, { force: true })
-      throw new RuntimeInstallError('RUNTIME_DOWNLOAD_INCOMPLETE', `下载不完整：期望 ${total} 字节，实际 ${received} 字节`, { url, total, received })
+    } finally {
+      await rm(partial, { force: true })
     }
   })
 }

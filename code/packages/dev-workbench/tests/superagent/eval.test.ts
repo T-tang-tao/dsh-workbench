@@ -28,10 +28,67 @@ const input = (over: Partial<EvalInput> = {}): EvalInput => ({
 })
 
 describe('evaluate', () => {
+  it('rejects an older draft even when its requirement ID is registered', () => {
+    const result = evaluate(input({
+      ticket: ticket({ stage: 'requirements' }),
+      assignment: { ...assignment, stage: 'requirements' },
+      report: report({ deliverables: ['workspace/docs/requirements.yaml'] }),
+      deliverableAssets: [{ assetKind: 'requirement', assetId: 'LOGIN-REQ-001', assetVersionId: 'rv-old' }],
+      registeredRequirementVersions: new Map([['LOGIN-REQ-001', 'rv-current']]),
+    }))
+    expect(result.gate).not.toBe('PASS')
+  })
+
+  it('rejects a requirements report that only declares an unregistered draft ID', () => {
+    const result = evaluate(input({
+      ticket: ticket({ stage: 'requirements' }),
+      assignment: { ...assignment, stage: 'requirements' },
+      report: report({ deliverables: ['workspace/docs/requirements.yaml'] }),
+      deliverableAssets: [{ assetKind: 'requirement', assetId: 'LOGIN-REQ-001' }],
+    }))
+    expect(result.checks.find(c => c.name === 'requirement-registration')?.ok).toBe(false)
+    expect(result.gate).not.toBe('PASS')
+  })
+
+
+  it('only accepts IDs verified against the project requirement ledger', () => {
+    const base = input({
+      ticket: ticket({ stage: 'requirements' }),
+      assignment: { ...assignment, stage: 'requirements' },
+      report: report({ deliverables: ['workspace/docs/requirements.yaml'] }),
+      deliverableAssets: [{ assetKind: 'requirement', assetId: 'LOGIN-REQ-001', assetVersionId: 'rv-current' }],
+    })
+    expect(evaluate({ ...base, registeredRequirementVersions: new Map([['OTHER-REQ-001', 'rv-current']]) }).gate).not.toBe('PASS')
+    expect(evaluate({ ...base, registeredRequirementVersions: new Map([['LOGIN-REQ-001', 'rv-current']]) }).gate).toBe('PASS')
+  })
+
   it('passes when every acceptance item has evidence', () => {
     const result = evaluate(input())
     expect(result.gate).toBe('PASS')
     expect(result.checks.find(c => c.name === 'acceptance-evidence')?.ok).toBe(true)
+  })
+
+  it('treats declared local test definitions as code evidence before the testing stage', () => {
+    const called = report({
+      deliverables: ['code/tests/test_login.py', 'code/server/app.py'],
+      evidence: [
+        { acId: 'AC-1', kind: 'test', locator: 'code/tests/test_login.py::LoginFlowTest::test_ac01', note: 'source definition' },
+        { acId: 'AC-2', kind: 'file', locator: 'code/server/app.py', note: 'implementation' },
+      ],
+    })
+    const dev = evaluate(input({ ticket: ticket({ stage: 'development' }), report: called, directoryDefinitions: ['code/tests/test_login.py'] }))
+    expect(dev.checks.find(c => c.name === 'formal-test')?.ok).toBe(true)
+    expect(dev.formalQuality).toMatchObject({ status: 'not-run', source: 'none' })
+    const testing = evaluate(input({ ticket: ticket({ stage: 'testing' }), report: called }))
+    expect(testing.checks.find(c => c.name === 'formal-test')?.ok).toBe(false)
+    const missing = evaluate(input({ ticket: ticket({ stage: 'development' }), report: { ...called, deliverables: ['code/server/app.py'] } }))
+    expect(missing.checks.find(c => c.name === 'formal-test')?.ok).toBe(false)
+    const claim = evaluate(input({
+      ticket: ticket({ stage: 'development' }),
+      directoryDefinitions: ['code/tests/test_login.py'],
+      report: { ...called, evidence: [...called.evidence, { acId: 'AC-1', kind: 'test', locator: 'run:missing', note: 'formal claim' }] },
+    }))
+    expect(claim.checks.find(c => c.name === 'formal-test')?.ok).toBe(false)
   })
 
   it('binds automation review to test assets and retains the commit check for mixed work', () => {
@@ -274,5 +331,28 @@ describe('交付汇总审核的 AC 覆盖门禁', () => {
     const stale = evaluate(reviewInput({ commit: 'old999' }))
     expect(stale.checks.find(c => c.name === 'integration-commit')?.ok).toBe(false)
     expect(stale.gate).toBe('INCOMPLETE')
+  })
+})
+
+
+describe('multi-step testing evidence', () => {
+  const makeStep = (id: string, dependsOn: string[] = []) => ({ id, title: id, stage: 'testing' as const, role: 'execute' as const,
+    agentId: 'agent-tester', instruction: 'test', dependsOn })
+  const planned = ticket({ stage: 'testing', plan: [makeStep('design'), makeStep('scripts', ['design']), makeStep('archive', ['scripts'])] })
+  const testedReport = report({ deliverables: ['workspace/docs/test-plan.md'] })
+  it('accepts preparation without pretending it is the terminal test run', () => {
+    const result = evaluate(input({ ticket: planned, assignment: { ...assignment, stage: 'testing', stepId: 'design' }, report: testedReport }))
+    expect(result.gate).toBe('PASS')
+    expect(result.formalQuality.status).toBe('not-run')
+  })
+  it('still requires evidence from the terminal step, a detached step, or an explicit run claim', () => {
+    const archive = evaluate(input({ ticket: planned, assignment: { ...assignment, stage: 'testing', stepId: 'archive' }, report: testedReport }))
+    expect(archive.checks.find(check => check.name === 'formal-test')?.ok).toBe(false)
+    const detached = evaluate(input({ ticket: { ...planned, plan: [...planned.plan, makeStep('detached')] },
+      assignment: { ...assignment, stage: 'testing', stepId: 'design' }, report: testedReport }))
+    expect(detached.checks.find(check => check.name === 'formal-test')?.ok).toBe(false)
+    const claimed = evaluate(input({ ticket: planned, assignment: { ...assignment, stage: 'testing', stepId: 'design' },
+      report: { ...testedReport, evidence: [...testedReport.evidence, { acId: 'AC-1', kind: 'test', locator: 'run:missing', note: '' }] } }))
+    expect(claimed.checks.find(check => check.name === 'formal-test')?.ok).toBe(false)
   })
 })

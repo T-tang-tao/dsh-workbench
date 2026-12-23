@@ -1081,3 +1081,23 @@ def test_create_draft_with_locked_release_does_not_save_requirement(project):
     })
     assert result["error"]["code"] == "RELEASE_STATUS_LOCKED"
     assert (project / "docs/requirements.yaml").read_text(encoding="utf-8") == before
+
+def test_superagent_can_only_trust_a_draft_visible_in_the_project_catalog(project):
+    from workbench.catalog import load_catalog
+
+    created = versions.create_draft(project, create_payload())
+    rid = created["requirementId"]
+    ledger = project / "docs" / "requirements.yaml"
+    snapshot = yaml.safe_load(ledger.read_text(encoding="utf-8"))
+    assert any(row["requirement_id"] == rid for row in load_catalog(project).requirements)
+    assert versions.list_versions(project, rid)["workspaceVisibleVersionId"] == created["requirementVersionId"]
+
+    missing = {**snapshot, "requirements": [row for row in snapshot["requirements"] if row["requirement_id"] != rid]}
+    write_yaml(ledger, missing)
+    assert versions.list_versions(project, rid)["latestVersionId"] == created["requirementVersionId"]
+    assert versions.list_versions(project, rid)["workspaceVisibleVersionId"] is None
+
+    row = next(row for row in snapshot["requirements"] if row["requirement_id"] == rid)
+    row["title"] = "stale projection with the same revision"
+    write_yaml(ledger, snapshot)
+    assert versions.list_versions(project, rid)["workspaceVisibleVersionId"] is None

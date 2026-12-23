@@ -1182,6 +1182,29 @@ def create_draft(
         )
 
 
+def _workspace_visible_version(
+    project: Path | str, requirement_id: str, state: dict[str, Any], req_state: dict[str, Any]
+) -> str | None:
+    # The workspace catalog reads this ledger, not the immutable versions store.
+    if state.get("projectionPending"):
+        return None
+    from .requirements import requirement_rows
+
+    _, ledger = _ledger_parts(project)
+    rows = [row for row in requirement_rows(ledger) if row.get("requirement_id") == requirement_id]
+    projected = _projection_row(req_state)
+    if len(rows) != 1 or not isinstance(projected, dict):
+        return None
+    row = rows[0]
+    version_id = projected["requirementVersionId"]
+    status = "active" if req_state.get("activeVersionId") == version_id else "draft"
+    if row.get("revision") != req_state.get("revision") or row.get("status") != status:
+        return None
+    if _canonical_content(project, _content_from_row(row)) != _canonical_content(project, projected["content"]):
+        return None
+    return version_id
+
+
 def list_versions(
     project: Path | str,
     requirement_id: str,
@@ -1224,6 +1247,7 @@ def list_versions(
             "revision": int(req_state.get("revision") or 0),
             "activeVersionId": req_state.get("activeVersionId"),
             "latestVersionId": req_state.get("latestVersionId"),
+            "workspaceVisibleVersionId": _workspace_visible_version(project, requirement_id, state, req_state),
             "legacyUnversioned": False,
             "versionUnconfirmed": False,
             "versions": [_json_copy(item) for item in page],

@@ -163,7 +163,7 @@ function StageList({ status }: { status: ProjectInitProgress }) {
 }
 
 /** 右栏初始化草稿：结构化编辑只保存在客户端；冻结与执行仍以 Host 计划为准。 */
-export function ProjectInitPanel({ store, services, sessionId }: { store: WorkbenchStore; services: AgentServices; sessionId?: string }) {
+export function ProjectInitPanel({ store, services, sessionId, immersive = false }: { store: WorkbenchStore; services: AgentServices; sessionId?: string; immersive?: boolean }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const storedSession = state.projectInit
   const session = !sessionId || storedSession?.sessionId === sessionId ? storedSession : undefined
@@ -278,7 +278,7 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
     if (!text) return
     setWorking('adjust'); setLocalError(''); setLocalNotice('')
     try {
-      await sendSessionMessage(services, session.sessionId, `请先不要执行初始化。我要调整当前方案：\n${text}\n请更新确认项并重新提交初始化方案。`)
+      await sendSessionMessage(services, session.sessionId, `请先不要执行初始化。我要调整当前方案：\n${text}\n请更新确认项并重新提交初始化方案。`, { reveal: !immersive })
       store.invalidateProjectInitPlan(session.initId)
       setAdjustment(text); setAdjusting(false)
       setLocalNotice(`调整意见已发送（${formatMoment(new Date().toISOString())}）。等待 Agent 更新方案；超过 ${Math.round(ADJUST_TIMEOUT_MS / 1000)} 秒没有新方案会提示重试。`)
@@ -289,7 +289,7 @@ export function ProjectInitPanel({ store, services, sessionId }: { store: Workbe
   const analyzeOnly = async () => {
     setWorking('analyze'); setLocalError(''); setLocalNotice('')
     try {
-      await sendSessionMessage(services, session.sessionId, '请仅继续分析当前项目初始化方案，不要创建目录、下载代码、初始化 Git 或执行任何写操作；请明确列出仍需用户决定的事项。')
+      await sendSessionMessage(services, session.sessionId, '请仅继续分析当前项目初始化方案，不要创建目录、下载代码、初始化 Git 或执行任何写操作；请明确列出仍需用户决定的事项。', { reveal: !immersive })
       store.invalidateProjectInitPlan(session.initId)
       setLocalNotice('已请求 Agent 继续分析。方案更新后再确认执行。')
       startAdjustWatch()

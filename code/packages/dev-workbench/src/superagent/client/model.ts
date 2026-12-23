@@ -17,7 +17,7 @@ export interface StageSegment {
   artifacts: number
   durationMs?: number
   nodes: WorkflowNode[]
-  /** 折叠成一行时的摘要，如「2 次尝试 · 3 个产物 · 12m」。 */
+  /** 折叠成一行时的摘要，如「2 次派工 · 3 个产物 · 12m」。 */
   summary: string
 }
 
@@ -42,7 +42,7 @@ function stageState(task: TaskWorkflow, stage: StageName, index: number, nodes: 
   if (nodes.some(node => ACTIVE.includes(node.status))) return 'active'
   if (nodes.some(node => REVIEW.includes(node.status))) return 'warn'
   if (nodes.some(node => DONE.includes(node.status))) return 'ok'
-  if (stage === task.currentStage) return 'active'
+  if (stage === task.currentStage && task.ticket.status !== 'READY') return 'active'
   return index < task.progress.passed ? 'ok' : 'muted'
 }
 
@@ -65,14 +65,15 @@ export function buildStageRail(task: TaskWorkflow, plannedOnly = false): StageSe
   return stages.map((stage, index) => {
     const nodes = stageNodes(task, stage)
     const recorded = plannedOnly ? savedStages[index]?.status : undefined
-    const state = recorded ? RECORDED_STATE[recorded] : stageState(task, stage, index, nodes)
+    const paused = task.ticket.status === 'PAUSED' && stage === task.currentStage
+    const state = paused ? 'muted' : recorded ? RECORDED_STATE[recorded] : stageState(task, stage, index, nodes)
     const cancelled = task.ticket.status === 'CANCELLED' && stage === task.currentStage
       || nodes.some(node => node.status === 'CANCELLED')
     const attempt = nodes.reduce((max, node) => Math.max(max, node.attempt ?? 0), 0)
     const artifacts = nodes.reduce((sum, node) => sum + node.artifacts.length, 0)
     const durationMs = nodes.reduce((sum, node) => sum + (node.metrics?.durationMs ?? 0), 0)
     const parts = [
-      attempt > 1 ? `第 ${attempt} 次尝试` : '',
+      attempt > 1 ? `${attempt} 次派工` : '',
       artifacts > 0 ? `${artifacts} 个产物` : '',
       durationMs > 0 ? duration(durationMs) : '',
     ].filter(Boolean)
@@ -81,7 +82,7 @@ export function buildStageRail(task: TaskWorkflow, plannedOnly = false): StageSe
       label: STAGE_LABEL[stage],
       current: !isTerminalTaskStatus(task.ticket.status) && stage === task.currentStage,
       state,
-      stateLabel: recorded === 'SKIPPED' ? '已跳过' : cancelled || recorded === 'CANCELLED' ? '已取消' : STATE_LABEL[state],
+      stateLabel: paused ? '已暂停' : recorded === 'SKIPPED' ? '已跳过' : cancelled || recorded === 'CANCELLED' ? '已取消' : STATE_LABEL[state],
       attempt,
       artifacts,
       durationMs: durationMs > 0 ? durationMs : undefined,
@@ -138,10 +139,11 @@ export function recentItems(task: TaskWorkflow): RecentItem[] {
   return items.slice(0, RECENT_MAX)
 }
 
-export type TaskGroupKey = 'review' | 'running' | 'blocked' | 'done'
+export type TaskGroupKey = 'ready' | 'review' | 'running' | 'blocked' | 'done'
 
 /** 待办分组：先「等你动」再「跑着」再「卡住」最后「已结束」，已完成默认折叠。 */
 export function taskGroup(status: TicketStatus): TaskGroupKey {
+  if (status === 'READY') return 'ready'
   if (['REVIEW', 'PAUSED'].includes(status)) return 'review'
   if (['BLOCKED', 'FAILED'].includes(status)) return 'blocked'
   if (['COMPLETED', 'CANCELLED'].includes(status)) return 'done'
@@ -149,10 +151,11 @@ export function taskGroup(status: TicketStatus): TaskGroupKey {
 }
 
 export const TASK_GROUPS: { key: TaskGroupKey; label: string }[] = [
+  { key: 'ready', label: '待启动' },
   { key: 'review', label: '待处理' },
   { key: 'running', label: '进行中' },
   { key: 'blocked', label: '阻塞' },
-  { key: 'done', label: '已完成' },
+  { key: 'done', label: '已结束' },
 ]
 
 /**

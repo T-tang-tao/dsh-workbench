@@ -141,7 +141,8 @@ export class Runtime {
   async attachExisting(projectRoot: string, sessionId: string): Promise<{ ok: boolean; reason: string }> {
     try {
       const workspace = await this.workspace(projectRoot)
-      return { ok: await this.attach(workspace, sessionId), reason: '' }
+      await workspace.attachSession(sessionId)
+      return { ok: true, reason: '' }
     } catch (error) {
       return { ok: false, reason: reasonOf(error) }
     }

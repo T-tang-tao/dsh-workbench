@@ -28,6 +28,7 @@ interface GraphProps extends FleetProps {
   /** 返回失败文案时在卡片内就地展示，成功或无需结果时返回 undefined。 */
   onAct: (action: NextActionKind) => Promise<string | undefined> | void
   onProvide: () => void
+  showNodeActions?: boolean
 }
 
 const CARD_W = 220
@@ -200,7 +201,7 @@ export function AgentGraph(props: GraphProps) {
             </>
           ) : <span>暂无执行数据</span>}
         </div>
-        {isNext && (
+        {isNext && props.showNodeActions !== false && (
           <div className="sa-node-cta">
             <button className="sa-btn primary" onClick={event => { event.stopPropagation(); void runNext() }} disabled={acting}>
               {acting ? '处理中…' : ctaLabelForKind(task.nextAction.kind, task.nextAction.label)}
@@ -209,7 +210,7 @@ export function AgentGraph(props: GraphProps) {
           </div>
         )}
         <div className="fleet-node-actions">
-          {item.node.canOpenSession && item.node.sessionId && (
+          {props.showNodeActions !== false && item.node.canOpenSession && item.node.sessionId && (
             <button className="sa-text-btn" onClick={event => { event.stopPropagation(); onOpen(item.node) }}>打开会话</button>
           )}
           <button className="sa-text-btn" onClick={event => { event.stopPropagation(); onSelect() }}>任务详情</button>

@@ -905,7 +905,7 @@ export interface CreateTicketInput {
 export interface SubmitTicketInput extends CreateTicketInput { requestId: string }
 
 export interface ReportEvidenceInput { acId: string; kind: string; locator: string; note?: string }
-export interface ReportArtifactInput { kind: OriginKind; id: string; title: string; moduleId?: string; path?: string }
+export interface ReportArtifactInput { kind: OriginKind; id: string; title: string; moduleId?: string; path?: string; requirementVersionId?: string }
 export interface ReportInput {
   ticketId: string
   state: ReportState

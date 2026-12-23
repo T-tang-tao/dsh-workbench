@@ -14,7 +14,7 @@ import type { FleetForest, FleetNode, FleetProps } from './fleetForest.ts'
 import { AgentInspector } from './AgentInspector.tsx'
 import { NODE_STATUS_LABEL, STAGE_LABEL, statusClass } from '../labels.ts'
 
-type TeamProps = FleetProps & { forest: FleetForest }
+type TeamProps = FleetProps & { forest: FleetForest; showInspector?: boolean }
 
 export function AgentTeam(props: TeamProps) {
   const { forest, selectedNodeId, onFocus } = props
@@ -44,7 +44,7 @@ export function AgentTeam(props: TeamProps) {
         {agentCount === 0 && <p className="sa-muted">还没有团队成员。启动任务后，这里显示主控与各阶段 Agent。</p>}
       </div>
       {/* 就地展开：选中某成员时，把完整检视贴在同一块内，不另开抽屉。 */}
-      {selected && <AgentInspector {...props} node={selected} />}
+      {props.showInspector !== false && selected && <AgentInspector {...props} node={selected} />}
     </section>
   )
 }

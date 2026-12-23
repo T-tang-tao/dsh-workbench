@@ -41,6 +41,7 @@ export interface SuperagentApi {
   confirmScenarioReplan?(input: ScenarioReplanInput & { confirmation: string }): Promise<RemoteResult<TicketView>>
   startTicket(ticketId: string): Promise<RemoteResult<TicketView>>
   continueTicket(ticketId: string): Promise<RemoteResult<TicketView>>
+  recheckDirectoryStepReport?(ticketId: string, expectedEvalId: string): Promise<RemoteResult<TicketView>>
   retryTicket(ticketId: string, mode: 'new-session' | 'reassign' | 'resume'): Promise<RemoteResult<TicketView>>
   startReview(ticketId: string, targetKind: ReviewTargetKind): Promise<RemoteResult<TicketDetailView>>
   pauseTicket(ticketId: string): Promise<RemoteResult<TicketView>>
@@ -553,6 +554,18 @@ export class SuperagentStore {
       // 切换项目后旧任务的失败不该出现在新项目的看板上。
       if (this.snapshotValue.projectId === projectId) this.update({ error: text })
       return text
+    }
+  }
+
+  async recheckDirectoryStepReport(ticketId: string, evalId: string): Promise<string | undefined> {
+    if (!this.api.recheckDirectoryStepReport) return "当前工作台不支持复核已有报告"
+    const projectId = this.snapshotValue.projectId
+    try {
+      await unwrap(this.api.recheckDirectoryStepReport(ticketId, evalId))
+      await this.refresh()
+      await this.selectIfSelected(ticketId)
+    } catch (error) {
+      if (this.snapshotValue.projectId === projectId) return errorText(error)
     }
   }
 

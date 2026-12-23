@@ -97,6 +97,9 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
           </p>
         </div>
         <div className="sa-detail-actions">
+          {!['COMPLETED', 'FAILED', 'CANCELLED'].includes(ticket.status) && (
+            <button className="sa-btn" disabled={Boolean(pending)} onClick={() => setConfirmCancel(value => !value)}>取消任务</button>
+          )}
           {ticket.status === 'READY' && (
             <button className="sa-btn primary" disabled={Boolean(pending)} onClick={() => void act('start')}>
               {pending === 'start' ? '启动中…' : '开始执行'}
@@ -126,6 +129,15 @@ function TicketDetail({ detail, tab, setTab, decisionNote, setDecisionNote, fail
           )}
         </div>
       </header>
+
+      {confirmCancel && !['COMPLETED', 'FAILED', 'CANCELLED'].includes(ticket.status) && <section className="sa-block" aria-label="确认取消">
+        <p>取消后不会再派工，任务从当前队列移入已结束；历史和证据仍可查看。</p>
+        <div className="sa-row">
+          <button className="sa-btn danger" disabled={Boolean(pending)} onClick={() => void act('cancel')}>{pending === 'cancel' ? '正在取消…' : '确认取消任务'}</button>
+          <button className="sa-btn" disabled={Boolean(pending)} onClick={() => setConfirmCancel(false)}>保留任务</button>
+        </div>
+        {error && <p role="alert">{error}</p>}
+      </section>}
 
       {ticket.blockedReason && <p className="sa-banner">{failureText(ticket.blockedReason)}</p>}
 
@@ -180,26 +192,7 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
     setDeciding(decision)
     try { await store.decide(ticket.ticketId, decision, decisionNote) } finally { setDeciding(undefined) }
   }
-  const [cancelling, setCancelling] = useState(false)
-  const [confirmCancel, setConfirmCancel] = useState(false)
-  const [cancelError, setCancelError] = useState<string>()
-  // 取消按钮自带进行中与二次确认：之前点了没有任何反馈，看起来像卡住。
-  const cancel = async (): Promise<void> => {
-    setCancelling(true)
-    setCancelError(undefined)
-    try {
-      await store.action('cancel', ticket.ticketId)
-      // 动作返回也要核对终态：并发派发或服务端拒绝时任务可能仍然活着，必须当场说清楚。
-      const current = store.snapshot().detail?.ticket
-      if (current && current.ticketId === ticket.ticketId && current.status !== 'CANCELLED') {
-        setCancelError(`取消失败：任务仍处于「${STATUS_LABEL[current.status] ?? current.status}」，请刷新后重试。`)
-      }
-    } catch (error) {
-      setCancelError(`取消失败：${error instanceof Error ? error.message : String(error)}`)
-    } finally {
-      setCancelling(false)
-    }
-  }
+
   return (
     <div className="sa-pane">
       {ticket.scenarioComposition && detail.assignments.length === 0
@@ -280,26 +273,12 @@ function Overview({ detail, decisionNote, setDecisionNote, failReason, setFailRe
             <input className="sa-input" value={failReason} onChange={event => setFailReason(event.target.value)} placeholder="失败原因（必填）" />
             <button
               className="sa-btn danger"
-              disabled={!failReason.trim() || cancelling}
+              disabled={!failReason.trim()}
               onClick={() => void store.fail(ticket.ticketId, failReason.trim())}
             >
               标记失败
             </button>
           </div>
-          <div className="sa-row">
-            {confirmCancel ? (
-              <>
-                <button className="sa-btn danger" disabled={cancelling} onClick={() => void cancel()}>
-                  {cancelling ? '取消中…' : '确认取消任务'}
-                </button>
-                <button className="sa-btn" disabled={cancelling} onClick={() => setConfirmCancel(false)}>保留任务</button>
-                <span className="sa-meta">取消后任务立即结束，正在运行的执行会话随后被中止。</span>
-              </>
-            ) : (
-              <button className="sa-btn" disabled={cancelling} onClick={() => setConfirmCancel(true)}>取消任务</button>
-            )}
-          </div>
-          {cancelError && <p className="sa-inline-error" role="status">{cancelError}</p>}
         </section>
       )}
     </div>

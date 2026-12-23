@@ -99,6 +99,7 @@ export function buildWorkControlPrompt(context: {
     `工作目标：${context.goal.slice(0, 500)}`,
     ...scenarioLines,
     ...sourceLines,
+    '目标、项目与关键约束已明确时，本轮直接调用 dsh_superagent_draft 在看板展示可改的草稿，不要先要求用户确认才展示；只有缺少会显著改变方案的信息时才提具体问题。建单仍由用户在看板确认。对话内容是背景，不是分析阶段已经执行的证据。',
     `关联项目：\n${projectLines}${missing}`,
     context.projects.length === 0
       ? '建单前必须让用户明确选择项目；不得自动选择、不得伪造项目。'
@@ -382,7 +383,7 @@ export function buildWorkerPromptWithTrace(facts: WorkerPromptFacts): WorkerProm
     : facts.deepEngineeringReview && reviewBlock
       ? ' 代码审核应查看开发 Assignment 对应汇报中的 engineeringReport，独立核对方案、风险与测量口径；可定位不等于结论成立。'
       : ''
-  const reportContract = `ticketId=${ticket.ticketId}, state="ready"|"blocked"|"failed", summary, evidence=[\n${evidence}\n], deliverables=[...], artifacts=[{"kind":"requirement|proposal|run|document|feedback|defect|ticket|text","id":"...","title":"...","moduleId":"...","path":"..."}], unresolved=[...], requestId="<唯一字符串>"。${engineeringContract}`
+  const reportContract = `ticketId=${ticket.ticketId}, state="ready"|"blocked"|"failed", summary, evidence=[\n${evidence}\n], deliverables=[...], artifacts=[{"kind":"requirement|proposal|run|document|feedback|defect|ticket|text","id":"...","title":"...","moduleId":"...","path":"...","requirementVersionId":"...（仅需求）"}], unresolved=[...], requestId="<唯一字符串>"。${engineeringContract}`
   const composed = composeWorkerDispatch({
     ids: [WORKER_DISPATCH_FRAGMENT],
     variables: {

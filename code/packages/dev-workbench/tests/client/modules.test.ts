@@ -157,12 +157,13 @@ describe('test engineer module content', () => {
     expect(html).toContain('tabindex="-1"')
     expect(html).toContain('class="twb-object-list"')
   })
-  it('keeps queued execution separate from genuinely running tasks on the workspace overview', async () => {
+  it('does not invent a runtime count from stale test tasks when Agent overview is unread', async () => {
     const { store, props } = await fixture()
     await store.loadCockpit()
     const state = { ...store.getSnapshot(), tasks: [{ status: 'queued' }, { status: 'running' }] as NonNullable<ReturnType<typeof store.getSnapshot>['tasks']> }
     const html = renderToStaticMarkup(React.createElement(ProjectOverview, { ...props, state }))
-    expect(html).toContain('另有 1 项排队或切换中')
+    expect(html).toContain('运行状态暂不可用')
+    expect(html).not.toContain('另有 1 项排队或切换中')
     expect(html).toContain('查看运行总览')
     expect(html).not.toContain('Agent 任务运行中')
   })
@@ -182,6 +183,18 @@ describe('test engineer module content', () => {
     expect(overview).toContain('进入项目')
     expect(overview).toContain('回工作入口')
   })
+  it('keeps the blocked testing deep link from looking like an active overview or environment control', async () => {
+    const { store } = await fixture()
+    // A Host with composition support starts gated until its project composition is available.
+    Object.assign(store.api, { getScenarioComposition: vi.fn() })
+    const html = renderToStaticMarkup(React.createElement(Workbench, { store, domain: 'workspace', section: 'cases', navigate: () => {}, form: fakeForm(), agentServices: {} as AgentServices }))
+    expect(html).toContain('正在读取项目场景组合')
+    expect(html).not.toContain('测试场景暂不可用')
+    expect(html).not.toContain('aria-current="page"')
+    expect(html).not.toContain('aria-label="当前测试环境"')
+    expect(html).toMatch(/data-twb-primary-tab="[^"]+" data-twb-tab="[^"]+" tabindex="0" aria-selected="false"/)
+  })
+
   it('prompts for the project data root on first open and stops prompting once acknowledged', async () => {
     const values = new Map<string, string>()
     vi.stubGlobal('localStorage', {
@@ -468,6 +481,9 @@ describe('test engineer module content', () => {
     // 没有来源时只留一张空态卡，交接面板不出现。
     const bare = renderToStaticMarkup(React.createElement(DevTasks, { ...props, state: { ...snapshot, impact: undefined } }))
     expect(bare).toContain('还没有可用来源')
+    expect(bare).toContain('查看方案')
+    expect(bare).toContain('查看代码变更与评审')
+    expect(bare).not.toContain('「技术方案」')
     expect(bare.match(/class="twb-card"/g)?.length).toBe(1)
     expect(bare).not.toContain('本次交给 Agent')
   })

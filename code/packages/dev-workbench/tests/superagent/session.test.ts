@@ -159,3 +159,12 @@ describe('交给主控后保持看板布局', () => {
     expect(h.calls).toContain(`board:${ORCHESTRATOR}`)
   })
 })
+describe('DSH 0.3 主控入口只打开已经绑定的会话', () => {
+  it('进入项目不产生空白工作区会话，也不让两次导航相互竞争', async () => {
+    const h = harness({})
+    await enterProject(h.store, h.services, 'demo')
+    expect(h.calls.filter(x => x.startsWith('workspace:'))).toEqual([])
+    expect(h.calls.filter(x => x.startsWith('open:'))).toEqual([`open:${ORCHESTRATOR}`])
+    expect(h.calls.indexOf('refresh')).toBeLessThan(h.calls.indexOf(`open:${ORCHESTRATOR}`))
+  })
+})

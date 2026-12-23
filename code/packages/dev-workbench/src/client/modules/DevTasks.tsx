@@ -21,7 +21,7 @@ function labelById<T extends { id: string }>(rows: readonly T[], id: string, lab
 }
 
 /** 开发任务：由已采纳方案、提交影响分析与版本测试计划派生，只读聚合，不新增台账。 */
-export function DevTasks({ store, state, onAgent }: ModuleProps) {
+export function DevTasks({ store, state, navigate, onAgent }: ModuleProps) {
   const projectId = state.filters.projectId
   useEffect(() => {
     void store.loadAssets()
@@ -53,7 +53,7 @@ export function DevTasks({ store, state, onAgent }: ModuleProps) {
   const loading = !assets && busy
   const handoff = (): void => onAgent(devTask({ proposals: selectedProposals.length ? selectedProposals : proposals.map(item => item.id), plans: selectedPlans.length ? selectedPlans : plans.map(item => item.id), analyses: selectedAnalyses.length ? selectedAnalyses : analyses.map(item => item.id) }))
   return <div className="twb-module">
-    {loading ? <Loading label="正在读取方案与影响分析…" /> : nothing ? <section className="twb-card"><Empty title="还没有可用来源"><p>先在「技术方案」把方案推进到已采纳，或在「代码变更与评审」完成提交影响分析并保存版本测试计划。</p></Empty></section> : <div className="twb-workspace-grid">
+    {loading ? <Loading label="正在读取方案与影响分析…" /> : nothing ? <section className="twb-card"><Empty title="还没有可用来源" action={<><button type="button" onClick={() => navigate('proposals')}>查看方案</button><button type="button" onClick={() => navigate('changes')}>查看代码变更与评审</button></>}><p>采纳方案、完成提交影响分析或保存版本测试计划后，就能从这里选择来源。</p></Empty></section> : <div className="twb-workspace-grid">
       <div className="twb-stack">
         <section className="twb-card"><div className="twb-section-head"><h3>已采纳方案 ({proposals.length})</h3><SelectAll checked={proposals.every(item => picked.includes(`p:${item.id}`)) && proposals.length > 0} partial={proposals.some(item => picked.includes(`p:${item.id}`)) && !proposals.every(item => picked.includes(`p:${item.id}`))} disabled={!proposals.length} onChange={on => setPicked(current => on ? [...new Set([...current, ...proposals.map(item => `p:${item.id}`)])] : current.filter(item => !item.startsWith('p:')))} /></div>
           {!proposals.length ? <p className="twb-card-body twb-muted">没有已采纳或已实施的方案。</p> : <div className="twb-object-list">{proposals.map(item => <div className="twb-object" key={item.id}><label className="twb-object-summary"><input type="checkbox" checked={picked.includes(`p:${item.id}`)} onChange={event => toggle(`p:${item.id}`, event.target.checked)} /><div className="twb-object-heading"><strong>{item.title}</strong><small>{item.module || '未分组'} · {item.kind === 'new-module' ? '新增模块' : '迭代现有模块'}</small></div><BusinessStatus value={item.status} /></label>

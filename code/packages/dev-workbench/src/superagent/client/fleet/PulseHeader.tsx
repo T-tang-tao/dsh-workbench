@@ -5,7 +5,7 @@ import { buildFleetWorkItems, fleetDetail } from './fleetForest.ts'
 import { buildFleetFocus, focusSummary } from './focus.ts'
 
 export function PulseHeader({ task, store, selectedNodeId, focus: focusProp, onFocus }: FleetProps & { forest: FleetForest }) {
-  const detail = fleetDetail(store)
+  const detail = fleetDetail(store, task.ticket.ticketId)
   const workItems = buildFleetWorkItems(task, detail).length
   const messages = detail?.messages.length ?? 0
   // 统计全部取自 host 的 stats 口径：阶段按 Ticket 阶段、参与 Agent 与运行 Worker 按 Assignment，

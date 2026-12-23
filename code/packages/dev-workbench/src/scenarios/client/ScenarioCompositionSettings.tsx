@@ -4,9 +4,10 @@ import type { ScenarioCompositionResource } from './useScenarioComposition.js'
 
 type Scope = 'workspace' | 'project'
 
-export function ScenarioCompositionSettings({ resource, projectId, projectName }: { resource: ScenarioCompositionResource; projectId: string; projectName?: string }) {
+export function ScenarioCompositionSettings({ resource, projectId, projectName, onClose }: { resource: ScenarioCompositionResource; projectId: string; projectName?: string; onClose?: () => void }) {
   const [scope, setScope] = useState<Scope>(projectId ? 'project' : 'workspace')
   const [draft, setDraft] = useState<string[] | null>()
+  const [pending, setPending] = useState<{ target: 'close' } | { target: 'scope'; scope: Scope }>()
   const view = resource.view
   const definitions = scenarioRegistry.list()
   const workspaceIds = view?.workspaceRequestedIds ?? definitions.map(item => item.id)
@@ -17,8 +18,21 @@ export function ScenarioCompositionSettings({ resource, projectId, projectName }
   const savedEffective = scenarioRegistry.resolveEnabled(savedIds ?? (scope === 'project' ? workspaceIds : definitions.map(item => item.id)))
   const labels = (ids: readonly string[]) => ids.map(id => scenarioRegistry.get(id)?.label ?? id).join('、') || '无'
   const busy = resource.phase !== 'idle'
-  const editable = !!view && !resource.error && !busy
+  const editable = !!view && !resource.error && !busy && !pending
   const dirty = draft !== undefined && JSON.stringify(draft) !== JSON.stringify(savedIds)
+  const leave = (target: NonNullable<typeof pending>) => {
+    if (busy) return
+    if (dirty) { setPending(target); return }
+    if (target.target === 'close') onClose?.()
+    else { setScope(target.scope); setDraft(undefined) }
+  }
+  const discard = () => {
+    if (!pending || busy) return
+    setDraft(undefined)
+    setPending(undefined)
+    if (pending.target === 'close') onClose?.()
+    else setScope(pending.scope)
+  }
   const toggle = (id: string, checked: boolean) => {
     const next = new Set(checked ? [...selectedIds, id] : selectedIds.filter(item => item !== id))
     const originallySelected = savedIds ?? (scope === 'project' ? workspaceIds : definitions.map(item => item.id))
@@ -31,14 +45,18 @@ export function ScenarioCompositionSettings({ resource, projectId, projectName }
   }
 
   return <section className="twb-card twb-scenario-composition" aria-label="场景组合">
-    <div className="twb-section-head"><div><h2>场景组合</h2></div></div>
+    <div className="twb-section-head"><div><h2>场景组合</h2></div>{onClose && <button type="button" disabled={busy} onClick={() => leave({ target: 'close' })}>返回工作流程</button>}</div>
     <div className="twb-config-body">
+    {pending && <div className="twb-alert" role="alert"><strong>还有未保存的场景改动</strong>
+      <span>{pending.target === 'scope' ? '切换配置范围会放弃当前改动。' : '返回工作流程会放弃当前改动。'}</span>
+      <div className="twb-inline-actions"><button type="button" autoFocus onClick={() => setPending(undefined)}>继续编辑</button>
+      <button type="button" disabled={busy} onClick={discard}>确认放弃</button></div>
+    </div>}
     {resource.error && <p role="alert">{resource.error}</p>}
     {resource.error && <button type="button" disabled={busy} onClick={() => { setDraft(undefined); void resource.reload() }}>重新读取</button>}
     {!view ? <p className="twb-muted">{resource.available ? (resource.error ? '场景组合未读取。' : '正在读取场景组合…') : '工作区和 Runtime 就绪后可配置场景组合。'}</p> : <>
-      {projectId && <label className="twb-config-scope"><span>配置范围</span><select value={scope} disabled={busy} onChange={event => {
-        setScope(event.target.value === 'project' ? 'project' : 'workspace')
-        setDraft(undefined)
+      {projectId && <label className="twb-config-scope"><span>配置范围</span><select value={scope} disabled={busy || !!pending} onChange={event => {
+        leave({ target: 'scope', scope: event.target.value === 'project' ? 'project' : 'workspace' })
       }}><option value="project">当前项目</option><option value="workspace">工作区默认</option></select></label>}
       <p className="twb-muted">{scope === 'project' ? `${projectName ? projectName + ' · ' : ''}项目可以继承工作区组合，也可以保存单独的组合。` : '工作区组合适用于继承默认配置的项目。'}</p>
       <fieldset className="twb-scenario-options"><legend>启用场景</legend>

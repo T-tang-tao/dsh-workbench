@@ -83,9 +83,9 @@ export async function enterProject(
     await services.workspaces.pinSession(sessionId).catch(() => undefined)
   }
   await services.sessions.refresh().catch(() => undefined)
-  // Select the project workspace first so the conversation appears inside its
-  // workspace group, then open the bound session.
-  await services.uiWorkspace.openWorkspace(workspace.workspaceId, { agentPreset: 'workbench-orchestrator' }).catch(() => undefined)
+  // The bound session already belongs to the selected workspace. DSH 0.3 openWorkspace
+  // creates or reuses a blank conversation: opening it first races the actual orchestrator.
+  // Reveal the known session directly, without allocating a second conversation.
   services.uiWorkspace.openSession(sessionId)
   if (options.openBoard !== false) services.openBoardTab(sessionId)
 }

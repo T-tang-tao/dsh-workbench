@@ -58,7 +58,7 @@ export interface WorkbenchState {
   /** 正式执行前被门禁拦下的健康结论；存在时页面显示阻断弹窗。 */
   environmentBlock?: EnvironmentHealth
   sections: Record<DomainId, SectionId>; automationTab: 'api' | 'scenario'
-  documents?: DocumentList; document?: DocumentContent; tasks?: TaskView[]; projectGit?: ProjectGitTopologyView
+  documents?: DocumentList; documentsError?: string; document?: DocumentContent; tasks?: TaskView[]; projectGit?: ProjectGitTopologyView
   cockpit?: CockpitView
   pendingFileCleanups: PendingFileCleanup[]
   migration?: ProjectMigrateResult
@@ -74,7 +74,7 @@ export interface WorkbenchState {
 export interface AgentCenterTarget { projectId: string; ticketId?: string }
 
 const PROJECT_INIT_STORAGE_PREFIX = 'dsh-dev-workbench.project-init.v1:'
-type ProjectInitContext = Pick<ProjectInitSession, 'initId' | 'sessionId' | 'workspaceRoot' | 'source' | 'brief' | 'path' | 'remoteUrl' | 'branch' | 'assetsDir' | 'repositoryNameWithOwner' | 'assetRemoteUrl' | 'assetBranch' | 'gitTopology'>
+type ProjectInitContext = Pick<ProjectInitSession, 'initId' | 'sessionId' | 'workspaceRoot' | 'source' | 'brief' | 'path' | 'remoteUrl' | 'branch' | 'assetsDir' | 'repositoryNameWithOwner' | 'assetRemoteUrl' | 'assetBranch' | 'gitTopology'> & { suggestedName?: string; suggestedId?: string }
 const PROJECT_INIT_SOURCES: readonly ProjectInitSource[] = ['unified', 'existing', 'repository', 'remote-code-separate-docs', 'unsure']
 
 /** 浏览器本地存储只保存会话关联与首屏输入；Host 状态和冻结计划始终按 initId 重新读取。 */
@@ -88,7 +88,7 @@ function readProjectInitContext(sessionId: string): ProjectInitContext | undefin
   try {
     const parsed = JSON.parse(storage.getItem(projectInitStorageKey(sessionId)) || '') as Record<string, unknown>
     if (parsed.schemaVersion !== 1 || parsed.sessionId !== sessionId || typeof parsed.initId !== 'string' || typeof parsed.workspaceRoot !== 'string' || !PROJECT_INIT_SOURCES.includes(parsed.source as ProjectInitSource) || typeof parsed.brief !== 'string' || typeof parsed.path !== 'string' || typeof parsed.remoteUrl !== 'string' || typeof parsed.branch !== 'string' || typeof parsed.assetsDir !== 'string') return undefined
-    return { initId: parsed.initId, sessionId, workspaceRoot: parsed.workspaceRoot, source: parsed.source as ProjectInitSource, brief: parsed.brief, path: parsed.path, remoteUrl: parsed.remoteUrl, branch: parsed.branch, assetsDir: parsed.assetsDir, repositoryNameWithOwner: typeof parsed.repositoryNameWithOwner === 'string' ? parsed.repositoryNameWithOwner : undefined, assetRemoteUrl: typeof parsed.assetRemoteUrl === 'string' ? parsed.assetRemoteUrl : undefined, assetBranch: typeof parsed.assetBranch === 'string' ? parsed.assetBranch : undefined, gitTopology: parsed.gitTopology === 'dual' || parsed.gitTopology === 'preserve' || parsed.gitTopology === 'skip' ? parsed.gitTopology : 'single' }
+    return { initId: parsed.initId, sessionId, workspaceRoot: parsed.workspaceRoot, suggestedName: typeof parsed.suggestedName === 'string' ? parsed.suggestedName : undefined, suggestedId: typeof parsed.suggestedId === 'string' ? parsed.suggestedId : undefined, source: parsed.source as ProjectInitSource, brief: parsed.brief, path: parsed.path, remoteUrl: parsed.remoteUrl, branch: parsed.branch, assetsDir: parsed.assetsDir, repositoryNameWithOwner: typeof parsed.repositoryNameWithOwner === 'string' ? parsed.repositoryNameWithOwner : undefined, assetRemoteUrl: typeof parsed.assetRemoteUrl === 'string' ? parsed.assetRemoteUrl : undefined, assetBranch: typeof parsed.assetBranch === 'string' ? parsed.assetBranch : undefined, gitTopology: parsed.gitTopology === 'dual' || parsed.gitTopology === 'preserve' || parsed.gitTopology === 'skip' ? parsed.gitTopology : 'single' }
   } catch { return undefined }
 }
 function persistProjectInitContext(context: ProjectInitContext): void {
@@ -146,6 +146,7 @@ export class WorkbenchStore {
   private cockpitGeneration = 0
   private readonly taskSnapshots = new Map<string, TaskView>()
   private documentGeneration = 0
+  private documentsGeneration = 0
   private tasksGeneration = 0
   private projectGitProjectId = ''
   private readonly archiveInspections = new Map<string, RunView>()
@@ -272,7 +273,42 @@ export class WorkbenchStore {
   /** 注册原生会话右栏打开器；右栏能力不可用时主工作台继续工作。 */
   setProjectInitOpener(opener: (sessionId: string) => void): void { this.projectInitOpener = opener }
   /** 重新打开当前建项会话，不创建第二个初始化编号。 */
-  openProjectInitSession(): void { const session = this.state.projectInit; if (session) this.projectInitOpener?.(session.sessionId) }
+  openProjectInitSession(sessionId = this.state.projectInit?.sessionId): void {
+    if (sessionId && this.restoreProjectInitSession(sessionId)) {
+      this.projectInitOpener?.(sessionId)
+      return
+    }
+    // Local storage can be disabled. A still-live draft in the current workspace is safe to reopen.
+    const active = this.state.projectInit
+    const workspace = this.state.workspace
+    if (sessionId && active?.sessionId === sessionId && workspace?.configured
+      && sameWorkspaceRoot(active.workspaceRoot, workspace.workspaceRoot)) this.projectInitOpener?.(sessionId)
+  }
+
+  savedProjectInitializations(): { sessionId: string; label: string }[] {
+    const workspace = this.state.workspace
+    if (!workspace?.configured) return []
+    const storage = projectInitStorage()
+    const entries: { sessionId: string; label: string }[] = []
+    const append = (context: ProjectInitContext) => {
+      if (!sameWorkspaceRoot(context.workspaceRoot, workspace.workspaceRoot) || entries.some(row => row.sessionId === context.sessionId)) return
+      const label = [context.suggestedName, context.suggestedId, context.brief, context.path]
+        .find(text => text?.trim())?.trim().replace(/\s+/gu, ' ').slice(0, 88) || '未命名的初始化'
+      entries.push({ sessionId: context.sessionId, label })
+    }
+    try {
+      if (storage) for (let index = storage.length - 1; index >= 0 && entries.length < 8; index--) {
+        const key = storage.key(index)
+        if (!key?.startsWith(PROJECT_INIT_STORAGE_PREFIX)) continue
+        const context = readProjectInitContext(key.slice(PROJECT_INIT_STORAGE_PREFIX.length))
+        if (context) append(context)
+      }
+    } catch { /* local storage unavailable; keep the live draft visible */ }
+    const active = this.state.projectInit
+    if (active) append(active)
+    return entries.slice(0, 9)
+  }
+
   closeProjectDialog(): void { this.projectPreviewGeneration++; this.patch({ projectDialog: undefined }); this.loading("project-scan", false) }
   updateProjectDialog(patch: Partial<Pick<ProjectDialog, "source" | "brief" | "name" | "id" | "path" | "remoteUrl" | "branch" | "assetsDir" | "deleteFiles" | "repository" | "repositories" | "repositoriesError" | "codeSource" | "assetSource" | "assetRemoteUrl" | "assetBranch" | "gitTopology">>): void {
     const dialog = this.state.projectDialog; if (!dialog || this.state.loading.includes("project-mutation")) return
@@ -769,7 +805,7 @@ export class WorkbenchStore {
       const previous = this.state.workspace
       if (previous && workspace.workspaceRoot !== previous.workspaceRoot) {
         this.cacheEpoch++; this.cache.clear(); this.inflight.clear(); this.drafts.clear(); this.projectViewFilters.clear(); this.projectTabs.clear(); this.editorDrafts.clear(); this.taskSnapshots.clear(); this.tasksGeneration++; this.archiveInspections.clear(); this.overviewGeneration++; this.cockpitGeneration++; this.cache.set('workspace', workspace)
-        this.patch({ hostTask: undefined, task: undefined, tasks: undefined, assets: undefined, automation: undefined, impact: undefined, releases: undefined, productDocsBaseline: undefined, overview: undefined, cockpit: undefined, openApiPreview: undefined, documents: undefined, document: undefined, overviewProjectIds: [], collection: undefined, history: undefined, historyError: undefined, logs: emptyLogs(), viewFilters: {}, sections: initialSections(), filters: { ...initialFilters } })
+        this.patch({ hostTask: undefined, task: undefined, tasks: undefined, assets: undefined, automation: undefined, impact: undefined, releases: undefined, productDocsBaseline: undefined, overview: undefined, cockpit: undefined, openApiPreview: undefined, documents: undefined, documentsError: undefined, document: undefined, overviewProjectIds: [], collection: undefined, history: undefined, historyError: undefined, logs: emptyLogs(), viewFilters: {}, sections: initialSections(), filters: { ...initialFilters } })
       }
       // 同一工作区根下清单 revision 变化说明登记被别的写入方改过：旧驾驶舱快照不能再沿用。
       const revisionChanged = !!previous && workspace.workspaceRoot === previous.workspaceRoot && workspace.revision !== previous.revision
@@ -808,7 +844,7 @@ export class WorkbenchStore {
     const task = this.taskSnapshots.get(this.taskKey(this.state.workspace?.workspaceRoot || '', projectId))
     // 文档面向单项目：切换项目立即清空，避免把上一个项目的正文留在页面上。
     this.documentGeneration++
-    this.patch({ filters: { ...(this.drafts.get(projectId) || initialFilters), projectId }, project: undefined, assets: undefined, automation: undefined, impact: undefined, releases: undefined, productDocsBaseline: undefined, openApiPreview: undefined, files: undefined, environments: undefined, collection: undefined, selected: [], preview: undefined, history: undefined, historyError: undefined, check: undefined, probe: undefined, artifact: undefined, projectDialog: undefined, contextGeneration: this.state.contextGeneration + 1, rerun: '', selection: 'selected', runPlan: undefined, task, logs: emptyLogs(task?.taskId), error: '', documents: undefined, document: undefined, loading: this.state.loading.filter(item => ['workspace', 'refresh', 'start', 'stop', 'project-mutation'].includes(item)), ...(changing ? { viewFilters: this.projectViewFilters.get(projectId) || {}, ...(this.projectTabs.get(projectId) || { sections: initialSections(), automationTab: 'api' as const }) } : {}) })
+    this.patch({ filters: { ...(this.drafts.get(projectId) || initialFilters), projectId }, project: undefined, assets: undefined, automation: undefined, impact: undefined, releases: undefined, productDocsBaseline: undefined, openApiPreview: undefined, files: undefined, environments: undefined, collection: undefined, selected: [], preview: undefined, history: undefined, historyError: undefined, check: undefined, probe: undefined, artifact: undefined, projectDialog: undefined, contextGeneration: this.state.contextGeneration + 1, rerun: '', selection: 'selected', runPlan: undefined, task, logs: emptyLogs(task?.taskId), error: '', documents: undefined, documentsError: undefined, document: undefined, loading: this.state.loading.filter(item => ['workspace', 'refresh', 'start', 'stop', 'project-mutation'].includes(item)), ...(changing ? { viewFilters: this.projectViewFilters.get(projectId) || {}, ...(this.projectTabs.get(projectId) || { sections: initialSections(), automationTab: 'api' as const }) } : {}) })
     if (!projectId) return
     this.loading('project', true)
     try {
@@ -962,9 +998,13 @@ export class WorkbenchStore {
   }
   async loadDocuments(force = false): Promise<void> {
     const { projectId } = this.state.filters; if (!projectId) return
-    const token = this.generation; this.loading('documents', true)
-    try { const documents = await this.cached(`documents:${projectId}`, () => value(this.api.documents(projectId)), force); if (token === this.generation) this.patch({ documents }) }
-    catch (error) { if (token === this.generation) this.fail(error) } finally { if (token === this.generation) this.loading('documents', false) }
+    const token = this.generation
+    const request = ++this.documentsGeneration
+    const current = () => token === this.generation && request === this.documentsGeneration
+    this.loading('documents', true)
+    try { const documents = await this.cached(`documents:${projectId}`, () => value(this.api.documents(projectId)), force); if (current()) this.patch({ documents, documentsError: undefined }) }
+    catch (error) { if (current()) this.patch({ documentsError: errorText(error) }) }
+    finally { if (current()) this.loading('documents', false) }
   }
   /** 基线分支产品文档覆盖：只读投影，Git 失败时后端逐模块降级。 */
   async loadProductDocsBaseline(force = false): Promise<void> {

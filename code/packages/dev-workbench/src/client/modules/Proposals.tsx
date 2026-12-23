@@ -195,7 +195,7 @@ function ProposalEditor({ item, onClose, onSubmit }: {
   const ready = title.trim().length > 0 && description.trim().length > 0
   const changed = !!(draft().title || draft().description || draft().plan !== undefined || draft().impact !== undefined)
   const save = async () => { if (!ready || !changed || busy) return; setBusy(true); try { await onSubmit(draft()) } finally { setBusy(false) } }
-  return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><div ref={element} className="twb-project-dialog twb-req-form" role="dialog" aria-modal="true" aria-label="编辑方案正文" onKeyDown={event => {
+  return <div className="twb-project-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><div ref={element} className="twb-project-dialog twb-req-form twb-proposal-revise-dialog" role="dialog" aria-modal="true" aria-label="编辑方案正文" onKeyDown={event => {
     if (event.key === 'Escape' && !busy) { event.stopPropagation(); onClose() }
     if (event.key !== 'Tab') return
     const focusable = element.current?.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea:not(:disabled)')
@@ -205,7 +205,7 @@ function ProposalEditor({ item, onClose, onSubmit }: {
     if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
   }}>
     <div className="twb-project-heading"><div><h2><Pencil size={18} />编辑方案正文</h2><p className="twb-muted">修订会追加修订记录并刷新更新时间；模块、类型与依据来源不可改，变化请新建方案。</p></div><button aria-label="关闭方案修订" onClick={onClose}><X size={17} /></button></div>
-    <div className="twb-req-fields">
+    <div className="twb-req-fields twb-project-dialog-body">
       <Field title="方案标题（必填，最多 80 字）"><input autoFocus aria-label="方案标题" maxLength={80} value={title} onChange={event => setTitle(event.target.value)} /></Field>
       <Field title="方案描述（必填）"><textarea aria-label="方案描述" rows={4} value={description} onChange={event => setDescription(event.target.value)} /></Field>
       <Field title="实施计划"><textarea aria-label="实施计划" rows={5} value={plan} onChange={event => setPlan(event.target.value)} /></Field>
@@ -237,7 +237,7 @@ function ProposalForm({ modules, requirements, feedback, onClose, onSubmit, onAg
   useEffect(() => () => { returnTo.current?.focus() }, [])
   const split = splitIds
   // 关联需求/反馈必须真实存在：自由文本落库会破坏可追溯性，也会让方案依据出现凭空的「反馈 X」。
-  // 台账为空时 unknownIds 会跳过判存（与后端一致）：新建项目/可选反馈台账缺失仍可保存草稿。
+  // 新项目仍可保存不带关联的草稿；填了编号就必须在本项目台账中存在。
   const unknownRequirements = unknownIds(requirementIds, requirements)
   const unknownFeedback = unknownIds(feedbackIds, feedback)
   const ready = title.trim().length >= 4 && description.trim().length >= 10 && !unknownRequirements.length && !unknownFeedback.length
@@ -261,8 +261,8 @@ function ProposalForm({ modules, requirements, feedback, onClose, onSubmit, onAg
         <Field title="所属模块"><ModuleSelect modules={modules} value={moduleId} onChange={setModuleId} ariaLabel="所属模块" emptyLabel="未分组 / 由 Agent 判断" /></Field>
       </div>
       <div className="twb-form-grid">
-        <Field title="关联需求编号（可选，逗号分隔，必须是台账里已有的需求）"><input aria-label="关联需求编号" aria-invalid={!!unknownRequirements.length || undefined} value={requirementIds} placeholder="DEV_WORKBENCH-REQ-001" onChange={event => setRequirementIds(event.target.value)} />{!!unknownRequirements.length && <small className="twb-tone-amber" role="alert">{`关联需求不存在：${unknownRequirements.join('、')}`}</small>}</Field>
-        <Field title="关联反馈编号（可选，逗号分隔，必须是台账里已有的反馈）"><input aria-label="关联反馈编号" aria-invalid={!!unknownFeedback.length || undefined} value={feedbackIds} placeholder="FB-20261023-001" onChange={event => setFeedbackIds(event.target.value)} />{!!unknownFeedback.length && <small className="twb-tone-amber" role="alert">{`关联反馈不存在：${unknownFeedback.join('、')}`}</small>}</Field>
+        <Field title="关联需求编号（可选，逗号分隔，必须是台账里已有的需求）"><input aria-label="关联需求编号" aria-invalid={!!unknownRequirements.length || undefined} value={requirementIds} placeholder="例如：REQ-001" onChange={event => setRequirementIds(event.target.value)} />{!!unknownRequirements.length && <small className="twb-tone-amber" role="alert">{`关联需求不存在：${unknownRequirements.join('、')}`}</small>}</Field>
+        <Field title="关联反馈编号（可选，逗号分隔，必须是台账里已有的反馈）"><input aria-label="关联反馈编号" aria-invalid={!!unknownFeedback.length || undefined} value={feedbackIds} placeholder="例如：FB-001" onChange={event => setFeedbackIds(event.target.value)} />{!!unknownFeedback.length && <small className="twb-tone-amber" role="alert">{`关联反馈不存在：${unknownFeedback.join('、')}`}</small>}</Field>
       </div>
     </div>
     <div className="twb-project-actions">{!ready && <span className="twb-muted" role="status">{title.trim().length < 4 ? '还差方案标题：至少 4 个字。' : description.trim().length < 10 ? '还差方案描述：至少 10 个字。' : unknownRequirements.length ? '请先修正关联需求编号。' : '请先修正关联反馈编号。'}</span>}<button onClick={onClose}>取消</button><button disabled={!ready || busy} onClick={save}>{busy ? '正在保存…' : '保存草稿'}</button><button className="twb-primary" disabled={!ready || busy} onClick={() => onAgentSubmit(proposalTask(draft()))}><Bot size={15} />交给 Agent 审阅</button></div>

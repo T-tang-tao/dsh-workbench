@@ -11,18 +11,19 @@ export const REVIEW_INSTRUCTION = Object.fromEntries(
   REVIEW_TARGETS.map(target => [target, reviewPlanPrompts[target].text]),
 ) as Record<ReviewTargetKind, string>
 
-export function composeReviewerDispatch(target: ReviewTargetKind, ticketId: string, instruction: string, testAssets?: { requiresCommit: boolean }) {
+export function composeReviewerDispatch(target: ReviewTargetKind, ticketId: string, instruction: string, testAssets?: { requiresCommit: boolean }, directoryReview?: boolean) {
   const dispatched = composePrompt({
     ids: ['task.reviewer.dispatch'],
     variables: {
       ticketId,
       target,
       requirement: target === 'requirement' ? 'yes' : undefined,
-      code: target === 'code' && testAssets?.requiresCommit !== false ? 'yes' : undefined,
+      code: target === 'code' && !directoryReview && testAssets?.requiresCommit !== false ? 'yes' : undefined,
       testAssets: testAssets ? 'yes' : undefined,
+      directoryReview: directoryReview ? 'yes' : undefined,
       integration: target === 'integration' ? 'yes' : undefined,
-      nonRequirement: target !== 'requirement' && testAssets?.requiresCommit !== false ? 'yes' : undefined,
-      nonIntegration: target !== 'integration' && testAssets?.requiresCommit !== false ? 'yes' : undefined,
+      nonRequirement: target !== 'requirement' && !directoryReview && testAssets?.requiresCommit !== false ? 'yes' : undefined,
+      nonIntegration: target !== 'integration' && !directoryReview && testAssets?.requiresCommit !== false ? 'yes' : undefined,
     },
   })
   // A saved review step can predate the current pack or contain bespoke text.

@@ -65,6 +65,21 @@ async function fixture(productDocs?: ProductDocsView, documents = [authDoc]) {
 }
 
 describe('product document status wording', () => {
+  it('keeps Git baseline diagnostics behind details without hiding current documents', async () => {
+    const { props } = await fixture(docsView([]))
+    const current = props()
+    const html = renderToStaticMarkup(React.createElement(ProductDocs, {
+      ...current,
+      state: { ...current.state, productDocsBaseline: {
+        projectId: 'demo', generatedAt: '', available: false, baseline: 'master',
+        baselineRef: '', modules: [], errors: ['fatal: not a git repository'], warnings: [],
+      } },
+    }))
+    expect(html).toContain('暂时无法与 Git 基线对比，仍可浏览当前文档。')
+    expect(html).toMatch(/<details[^>]*><summary>查看基线详情<\/summary>.*fatal: not a git repository.*<\/details>/)
+    expect(html).toContain('docs/功能模块/auth/产品文档.md')
+  })
+
   it('uses the spec words for every machine-check state', () => {
     expect(productDocStateLabel('missing')).toBe('待补')
     expect(productDocStateLabel('draft')).toBe('草稿')

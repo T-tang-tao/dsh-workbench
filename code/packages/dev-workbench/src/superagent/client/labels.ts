@@ -21,7 +21,7 @@ export const WAITING_ON_LABEL: Record<WaitingOn, string> = TICKET_WAITING_LABELS
 export const NODE_STATUS_LABEL: Record<string, string> = {
   PASSED: '已完成', IN_PROGRESS: '执行中', RUNNING: '执行中', READY: '待执行', BLOCKED: '阻塞',
   FAILED: '失败', PENDING: '未开始', IMPORTED: '历史导入', REVIEW: '待验收', CANCELLED: '已取消',
-  IDLE: '待命',
+  PAUSED: '已暂停', IDLE: '待命',
 }
 
 export const KIND_LABEL: Record<string, string> = LINK_KIND_LABELS
@@ -145,7 +145,7 @@ const STATUS_PHRASE: Record<TicketStatus, (stage: string, attempt: number) => st
   PLANNING: stage => `主控 Agent 正在拆解目标，接下来是${stage}`,
   READY: stage => `等待启动${stage}阶段`,
   ASSIGNED: stage => `已分派执行 Agent，正在准备${stage}阶段`,
-  IN_PROGRESS: (stage, attempt) => `执行 Agent 正在推进${stage}阶段${attempt > 1 ? ` · 第 ${attempt} 次尝试` : ''}`,
+  IN_PROGRESS: stage => `执行 Agent 正在推进${stage}阶段`,
   BLOCKED: stage => `${stage}阶段被阻塞，需要你处理`,
   PAUSED: stage => `${stage}阶段已暂停，等你恢复`,
   REVIEW: stage => `${stage}阶段已交付，等你验收`,
@@ -166,6 +166,22 @@ export function statusPhrase(status: TicketStatus, stageLabel: string, attempt: 
  * 任务类型不是独立字段：由 Ticket.kind 与当前阶段共同表达。
  * 「问题转需求」「需求审核」「开发」「测试」都由这一处派生，列表和详情共用。
  */
+export function taskStatusPhrase(task: TaskWorkflow): string {
+  const { status, activeAssignmentId, attempt } = task.ticket
+  const active = activeAssignmentId && task.nodes
+    .flatMap(node => node.attempts ?? []).find(item => item.assignmentId === activeAssignmentId)
+  if (status === 'IN_PROGRESS' && active && active.role === 'review'
+    && (active.status === 'RUNNING' || active.status === 'DISPATCHING')) {
+    return (active.roleLabel || '独立审核') + '正在进行'
+  }
+  if (status === 'IN_PROGRESS' && task.ticket.activeStepId) {
+    const title = task.ticket.plan?.find(step => step.id === task.ticket.activeStepId && step.status === 'RUNNING')?.title
+    if (title) return '正在执行：' + title
+  }
+  if (status === 'REVIEW' && task.nextAction?.kind === 'continue') return '当前步骤已完成，等待继续'
+  return statusPhrase(status, task.currentStageLabel, attempt)
+}
+
 export function taskTypeLabel(task: TaskWorkflow): string {
   const { kind, status, stage } = task.ticket
   if (kind === 'bug') return '缺陷修复'

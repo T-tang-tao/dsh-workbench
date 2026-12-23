@@ -38,6 +38,13 @@ def test_list_is_empty_without_ledger(tmp_path):
 
 def test_create_writes_draft_with_prefixed_sequence(tmp_path):
     project = project_of(tmp_path)
+    area = project / "docs" / "功能模块"
+    (area / "requirements.yaml").write_text(
+        "requirements:\n  - requirement_id: dev-workbench-REQ-001\n    title: QA requirement\n", encoding="utf-8",
+    )
+    (area / "feedback.yaml").write_text(
+        "feedback:\n  - feedback_id: FB-20261023-001\n    title: QA feedback\n", encoding="utf-8",
+    )
     first = create_proposal(
         project,
         {"title": "拆分结算模块", "description": "订单与结算耦合过深", "kind": "new-module",
@@ -58,6 +65,17 @@ def test_create_writes_draft_with_prefixed_sequence(tmp_path):
     assert stored == {first["proposal_id"], second["proposal_id"]}
 
 
+@pytest.mark.parametrize(("field", "label"), [
+    ("linkedRequirementIds", "需求"),
+    ("linkedFeedbackIds", "反馈"),
+])
+def test_create_rejects_supplied_links_on_an_empty_ledger(tmp_path, field, label):
+    project = project_of(tmp_path)
+    with pytest.raises(ValueError, match=f"关联{label}编号不存在"):
+        create_proposal(project, {"title": "隔离方案", "description": "只验证现有编号", field: ["QA-NONEXISTENT-999"]})
+    assert list_proposals(project) == []
+
+
 def test_create_rejects_blank_fields_and_unknown_kind(tmp_path):
     project = project_of(tmp_path)
     with pytest.raises(ValueError):
@@ -72,6 +90,9 @@ def test_update_status_and_backfill_requirements(tmp_path):
     project = project_of(tmp_path)
     created = create_proposal(project, {"title": "拆分结算模块", "description": "订单与结算耦合过深"})
 
+    (project / "docs" / "功能模块" / "requirements.yaml").write_text(
+        "requirements:\n  - requirement_id: dev-workbench-REQ-001\n    title: QA requirement\n", encoding="utf-8",
+    )
     updated = update_proposal_status(project, created["proposal_id"], "accepted", ["dev-workbench-REQ-001"])
 
     assert updated["status"] == "accepted"

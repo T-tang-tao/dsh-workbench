@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type {
   AgentView, AttachContextInput, Autonomy, BoardView, NextAction, ProjectPolicy, StageName, TaskWorkflow,
-  TicketStatus, WorkflowNode, WorkbenchContextItem, WorkspaceCapabilities,
+  TicketStatus, WorkflowNode, WorkbenchContextItem, WorkspaceCapabilities, WorkScenarioDraft,
 } from '../shared/api.ts'
 import type { PolicySaveResult, SuperagentStore } from './store.ts'
 import { switchProject, type SuperagentServices } from './session.ts'
@@ -12,13 +12,14 @@ import { TicketModal } from './TicketModal.tsx'
 import { RunCenter } from './RunCenter.tsx'
 import {
   KIND_LABEL, NODE_STATUS_LABEL, STAGE_LABEL, STATUS_LABEL, WAITING_ON_LABEL, advanceHint, clock, duration,
-  ctaLabelForKind, statusClass, statusPhrase, taskTypeLabel, time, failureText } from './labels.ts'
+  ctaLabelForKind, statusClass, taskStatusPhrase, taskTypeLabel, time, failureText } from './labels.ts'
 import { activeNodes, buildStageRail, isTerminalTaskStatus, recentItems, taskCardView, visibleTaskGroups, type StageSegment } from './model.ts'
 import { clip } from './fold.ts'
 import { buildFleetForest, fleetDetail } from './fleet/fleetForest.ts'
 import { buildFleetFocus } from './fleet/focus.ts'
 import { AgentGraph } from './fleet/AgentGraph.tsx'
 import { AgentTeam } from './fleet/AgentTeam.tsx'
+import { AgentInspector } from './fleet/AgentInspector.tsx'
 import {
   AUTONOMY_OPTIONS, POLICY_DELIVERY_FLAGS, POLICY_FLAGS, POLICY_NUMBERS, POLICY_REVIEW_MODES, REVIEW_MODE_OPTIONS,
   RUNTIME_STATUS_LABEL, isPolicyDirty, nextPolicyDraft, nextQuickAutonomy, policySaveNotice, policySavePayload,
@@ -30,10 +31,14 @@ import { PulseTasks } from './fleet/PulseTasks.tsx'
 import { DeliveryCards, NarrativeBar } from './collabView.tsx'
 
 /** Right-side SuperAgent workspace: task list, current workflow and live context. */
-export function SuperagentBoard({ store, services, sessionId }: {
+export function SuperagentBoard({ store, services, sessionId, workId, readWorkProject, workDraftService, immersive = false }: {
   store: SuperagentStore
   services: SuperagentServices
   sessionId: string
+  immersive?: boolean
+  workId?: string
+  readWorkProject?: (sessionId: string) => Promise<string | undefined>
+  workDraftService?: { scenarioDraft(workId: string): Promise<WorkScenarioDraft | null>; confirmScenarioDraft(workId: string, draftId: string): Promise<{ ticketId: string }> }
 }) {
   const snap = useSyncExternalStore(store.subscribe, () => store.snapshot())
   const [modal, setModal] = useState<string>()
@@ -56,12 +61,26 @@ export function SuperagentBoard({ store, services, sessionId }: {
   // 切换项目要重开主控会话，期间禁用选择器，避免连点切换互相打断。
   const [switching, setSwitching] = useState(false)
 
+  const [boundProject, setBoundProject] = useState<string>()
+  const [workRouteState, setWorkRouteState] = useState<'loading' | 'unavailable' | 'ready'>('loading')
   useEffect(() => {
+    let current = true
     void (async () => {
-      await store.connect()
-      await store.attachSession(sessionId)
+      try {
+        await store.connect()
+        if (!current) return
+        if (!workId) { await store.attachSession(sessionId); return }
+        const projectId = await readWorkProject?.(sessionId)
+        if (!current) return
+        if (!projectId) { setWorkRouteState('unavailable'); return }
+        if (store.snapshot().projectId !== projectId) await store.selectProject(projectId)
+        if (current) { setBoundProject(projectId); setWorkRouteState('ready') }
+      } catch {
+        if (current && workId) setWorkRouteState('unavailable')
+      }
     })()
-  }, [store, sessionId])
+    return () => { current = false }
+  }, [store, sessionId, workId, readWorkProject])
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -71,16 +90,68 @@ export function SuperagentBoard({ store, services, sessionId }: {
   }, [store])
 
   const workflow = snap.workflow
-  const tasks = workflow?.tasks ?? snap.board?.tasks ?? []
+  const projectTasks = workflow?.tasks ?? snap.board?.tasks ?? []
+  const tasks = workId ? projectTasks.filter(item => item.ticket.links.some(link => link.kind === 'work' && link.id === workId)) : projectTasks
   const selectedId = snap.selectedTicketId ?? tasks[0]?.ticket.ticketId
   const task = tasks.find(item => item.ticket.ticketId === selectedId) ?? tasks[0]
   const project = workflow?.project ?? snap.board?.project
     ?? snap.workspace?.projects.find(item => item.id === snap.projectId)
   const recent = task ? recentItems(task) : []
   const [traceOpen, setTraceOpen] = useState(true)
+  const [recheckingReport, setRecheckingReport] = useState(false)
+  const [recheckError, setRecheckError] = useState<{ ticketId: string; message: string }>()
   const [guideKey, setGuideKey] = useState(0)
   const mainRef = useRef<HTMLElement | null>(null)
   const activeTicketId = task?.ticket.ticketId
+  useEffect(() => {
+    if (!workId || workRouteState !== 'ready' || project?.id !== boundProject || !activeTicketId || snap.selectedTicketId === activeTicketId) return
+    void store.select(activeTicketId)
+  }, [workId, workRouteState, project?.id, boundProject, activeTicketId, snap.selectedTicketId, store])
+  const [draft, setDraft] = useState<WorkScenarioDraft | null>(null)
+  const [draftClosed, setDraftClosed] = useState<string>()
+  const [draftNotice, setDraftNotice] = useState('')
+  const [draftBusy, setDraftBusy] = useState(false)
+  const draftSubmitting = useRef(false)
+  const confirmedDraft = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!workId || !workDraftService || !boundProject || workRouteState !== 'ready') return
+    let live = true
+    let reading = false
+    async function load() {
+      if (!live || reading || document.visibilityState === 'hidden') return
+      reading = true
+      try {
+        const item = await workDraftService!.scenarioDraft(workId!)
+        if (live) setDraft(item && item.projectId === boundProject && item.draftId !== confirmedDraft.current ? item : null)
+      } catch {
+        // A refresh failure should not replace an already displayed draft.
+      } finally { reading = false }
+    }
+    void load()
+    const timer = window.setInterval(() => { void load() }, 2000)
+    return () => { live = false; window.clearInterval(timer) }
+  }, [workId, workDraftService, boundProject, workRouteState])
+  const visibleDraft = draft?.projectId === boundProject ? draft : null
+  const showingDraft = !!visibleDraft && draftClosed !== visibleDraft.draftId
+  async function confirmVisibleDraft() {
+    if (!workId || !workDraftService || !visibleDraft || draftSubmitting.current || visibleDraft.preview.resolution === 'blocked') return
+    draftSubmitting.current = true
+    setDraftBusy(true)
+    setDraftNotice('')
+    try {
+      const { ticketId } = await workDraftService.confirmScenarioDraft(workId, visibleDraft.draftId)
+      confirmedDraft.current = visibleDraft.draftId
+      setDraft(null)
+      await store.refresh()
+      await store.select(ticketId)
+      setDraftNotice('已建单，尚未启动。请查看任务的下一步。')
+    } catch (error) {
+      setDraftNotice(error instanceof Error ? error.message : String(error))
+    } finally {
+      draftSubmitting.current = false
+      setDraftBusy(false)
+    }
+  }
 
   // 切任务后回到顶部：上一张任务的滚动位置对下一张任务没有意义。
   // 协作图保持用户当前的开合选择，不在切任务时替他决定。
@@ -96,7 +167,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
 
   
 
-  if (!project) {
+  if (!project || (workId && (workRouteState !== 'ready' || project.id !== boundProject))) {
     return (
       <div className="sa-hub">
         <div className="sa-app-head">
@@ -104,14 +175,14 @@ export function SuperagentBoard({ store, services, sessionId }: {
           <div><h2>SuperAgent</h2><p>智能任务编排</p></div>
         </div>
         <div className="sa-app-empty">
-          <p>{snap.loading ? '正在读取工作台…' : snap.error ?? '没有读取到工作台项目。'}</p>
+          <p>{workId && workRouteState === 'unavailable' ? '这条工作没有可确认的项目，请先在工作详情核对项目绑定。' : workId && (workRouteState !== 'ready' || project?.id !== boundProject) ? '正在进入这条工作所属的 SuperAgent 项目…' : snap.loading ? '正在读取工作台…' : snap.error ?? '没有读取到工作台项目。'}</p>
           <button className="sa-btn" onClick={() => void store.connect().then(() => store.refresh())}>重试</button>
         </div>
       </div>
     )
   }
 
-  const openTask = (item: TaskWorkflow): void => { void store.select(item.ticket.ticketId) }
+  const openTask = (item: TaskWorkflow): void => { if (visibleDraft) setDraftClosed(visibleDraft.draftId); void store.select(item.ticket.ticketId) }
   /**
    * 两类会话入口不能混：主控会话回答「谁在安排」，执行会话回答「谁在干活」。
    * 之前「打开主控会话」按钮实际优先跳到运行中的 Worker 会话，标签与行为不一致。
@@ -177,8 +248,14 @@ export function SuperagentBoard({ store, services, sessionId }: {
 
   // 单一紧凑看板公共数据：谱系森林（按血缘分层），全部只读派生。
   const forest = task ? buildFleetForest(task) : undefined
+  const resultNode = selectedNodeId ? forest?.byId.get(selectedNodeId)?.node : undefined
+  const scopedEval = task ? fleetDetail(store, task.ticket.ticketId)?.eval : undefined
+  const evalFailures = scopedEval?.checks.filter(check => !check.ok)
+  const recheckEvalId = task?.ticket.status === 'BLOCKED' && (task.ticket.stage === 'development' || task.ticket.stage === 'testing')
+    && scopedEval?.gate === 'INCOMPLETE' && evalFailures?.length === 1 && evalFailures[0].name === 'formal-test'
+    ? scopedEval.evalId : undefined
   // 聚焦只换算一次，图形 / 协作任务 / 事件流共用同一份显式映射（报告 F1）。
-  const focus = task ? buildFleetFocus(task, snap.detail, selectedNodeId) : undefined
+  const focus = task ? buildFleetFocus(task, fleetDetail(store, task.ticket.ticketId), selectedNodeId) : undefined
   const fleetProps = task ? {
     task, store, services,
     selectedNodeId, focus, onFocus: setSelectedNodeId,
@@ -186,9 +263,24 @@ export function SuperagentBoard({ store, services, sessionId }: {
     onOpenRecord: () => setModal(task.ticket.ticketId),
     onProvide: () => setDrawer(true),
   } : undefined
+  const taskActions = task ? (<TaskActions
+      task={task}
+      act={act}
+      hidePrimary={!immersive && traceOpen && Boolean(nextStageNode(task))}
+      onLocate={() => {
+        const card = mainRef.current?.querySelector<HTMLElement>('.sa-node.next')
+        // 减少动态效果模式下退回瞬时滚动，不强行播放平滑动画。
+        const smooth = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        card?.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' })
+        card?.querySelector<HTMLElement>('.sa-node-cta button')?.focus()
+      }}
+      onProvide={() => setDrawer(true)}
+      onOpenConversation={() => openExecution(task)}
+      onOpenRecord={() => setModal(task.ticket.ticketId)}
+    />) : null
 
   return (
-    <div className="sa-hub">
+    <div className="sa-hub" data-compact-work={immersive && tasks.length <= 1 && !visibleDraft ? true : undefined}>
       <header className="sa-app-head">
         <span className="sa-mark">SA</span>
         <div className="sa-app-title">
@@ -261,9 +353,14 @@ export function SuperagentBoard({ store, services, sessionId }: {
         <aside className="sa-side">
           <div className="sa-side-head">
             <h3>任务</h3>
-            <span>{tasks.length}</span>
+            <span>{tasks.length + (visibleDraft ? 1 : 0)}</span>
           </div>
-          <TaskList tasks={tasks} selected={task?.ticket.ticketId ?? ''} onSelect={openTask} />
+          {visibleDraft && <section className="sa-work-draft-side">
+            <button className={"sa-taskcard " + (showingDraft ? 'selected' : '')} aria-current={showingDraft ? 'true' : undefined} onClick={() => { setDraftClosed(undefined); mainRef.current?.scrollTo({ top: 0 }) }}>
+              <span className="sa-taskcard-main"><strong>{visibleDraft.title}</strong><span className="sa-taskcard-sub">{visibleDraft.preview.resolution === 'blocked' ? '草稿 · 需要调整' : '草稿 · 待确认'}</span></span>
+            </button>
+          </section>}
+          {(!visibleDraft || tasks.length > 0) && <TaskList tasks={tasks} selected={showingDraft ? '' : task?.ticket.ticketId ?? ''} onSelect={openTask} />}
           <div className="sa-side-foot">
             <AutonomySwitch autonomy={autonomy} onToggle={toggleAutonomy} />
             <button className="sa-btn small sa-policy-btn" onClick={openPolicy} aria-label="打开团队运行设置">团队运行设置</button>
@@ -271,23 +368,53 @@ export function SuperagentBoard({ store, services, sessionId }: {
         </aside>
 
         <main className="sa-main" ref={mainRef}>
-          {!task && (
+          {draftNotice && <p className="sa-app-notice" role="status">{draftNotice}</p>}
+          {showingDraft && visibleDraft && <section className="sa-work-draft-preview" aria-label="任务草稿">
+            <header>
+              <div><p className="sa-muted">草稿 · {visibleDraft.preview.resolution === 'blocked' ? '需要调整' : '待确认'}</p><h3>{visibleDraft.title}</h3></div>
+              <button className="sa-btn primary" disabled={draftBusy || visibleDraft.preview.resolution === 'blocked'} onClick={() => void confirmVisibleDraft()}>{draftBusy ? '正在建单…' : '确认并建单'}</button>
+            </header>
+            <p>{visibleDraft.goal}</p>
+            <p className="sa-muted">执行项目：{project.name}。建单不会启动 Agent。</p>
+            {visibleDraft.preview.diagnostics.filter(item => item.severity !== 'info').map((item, index) => <p key={index} className="sa-app-notice">{item.message}</p>)}
+            <h4>工作流程与分工</h4>
+            <ol className="sa-work-draft-steps">{visibleDraft.preview.steps?.map(step => {
+              const instruction = visibleDraft.instructions.find(item => item.stepId === step.stepId)
+              return <li key={step.stepId}>
+                <strong>{step.title}</strong><span className="sa-muted">{STAGE_LABEL[step.stage]} · {step.agentId}</span>
+                {!!instruction?.dependsOn?.length && <small>前置：{instruction.dependsOn.map(id => visibleDraft.preview.steps?.find(item => item.stepId === id)?.title ?? id).join('、')}</small>}
+                {instruction?.text && <details><summary>查看执行说明</summary><p>{instruction.text}</p></details>}
+              </li>
+            })}</ol>
+            <h4>验收条件</h4>
+            {visibleDraft.acceptance.length ? <ul>{visibleDraft.acceptance.map((text, i) => <li key={i}>{text}</li>)}</ul> : <p className="sa-muted">尚未填写验收条件。</p>}
+          </section>}
+          {!showingDraft && !task && (
             <div className="sa-app-empty">
-              <strong>这个项目还没有任务</strong>
+              <strong>{workId ? '这条工作还没有执行单' : '这个项目还没有任务'}</strong>
               <p>在左侧主控会话里说清目标，SuperAgent 会判断是直接回答、建单，还是拆成多个任务。</p>
               <p className="sa-muted">建单后，这里会显示当前状态、下一步和阶段轨道。</p>
               <button className="sa-btn" onClick={openOrchestrator} disabled={!orchestratorSession}>回到主控会话</button>
             </div>
           )}
 
-          {task && (
+          {!showingDraft && task && (
             <>
               {/* 任务头：标题 → 状态句及阻塞原因 → 目标摘要 → 辅助信息 → 阶段轨道。
                   Ticket ID、类型/状态徽标、重试次数并入辅助信息行，降低视觉权重。 */}
               <section className="sa-task-head">
                 <h1>{task.ticket.title}</h1>
-                <p className="sa-task-phrase">{statusPhrase(task.ticket.status, task.currentStageLabel, task.ticket.attempt)}</p>
+                <p className="sa-task-phrase">{taskStatusPhrase(task)}</p>
                 {task.ticket.blockedReason && <p className="sa-task-blocked">{failureText(task.ticket.blockedReason)}</p>}
+                {recheckEvalId && <button className="sa-btn" type="button" disabled={recheckingReport} onClick={() => {
+                  setRecheckingReport(true)
+                  setRecheckError(undefined)
+                  const ticketId = task.ticket.ticketId
+                  void store.recheckDirectoryStepReport(ticketId, recheckEvalId)
+                    .then(message => { if (message) setRecheckError({ ticketId, message }) })
+                    .finally(() => setRecheckingReport(false))
+                }}>{recheckingReport ? '正在复核…' : task.ticket.stage === 'testing' ? '复核已有测试准备报告' : '复核已有开发报告'}</button>}
+                {recheckEvalId && recheckError?.ticketId === task.ticket.ticketId && <p className="sa-task-blocked" role="alert">{recheckError.message}</p>}
                 <p className="sa-task-goal">{task.ticket.goal}</p>
                 <div className="sa-task-meta">
                   <span className="sa-task-badges">
@@ -305,8 +432,9 @@ export function SuperagentBoard({ store, services, sessionId }: {
                     </span>
                   )}
                   <span>第 {Math.min(task.progress.passed + 1, task.progress.total)}/{task.progress.total} 步 · {task.progress.percent}%</span>
+                  {workId && task.ticket.origin?.kind === 'text' && !task.context.importedStages.some(item => item.stage === 'analysis') && <span title="本次对话只作为分析参考">已带入需求背景</span>}
                   <span>上下文{task.context.status === 'complete' ? '完整' : task.context.status === 'missing' ? '缺失' : '已过期'}</span>
-                  {task.ticket.attempt > 0 && <span>第 {task.ticket.attempt} 次尝试</span>}
+                  {task.ticket.attempt > 0 && <span>第 {task.ticket.attempt} 次派工</span>}
                   <button className="sa-text-btn" onClick={() => setModal(task.ticket.ticketId)}>完整记录</button>
                 </div>
                 <StageRail
@@ -320,20 +448,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
                   onSelect={() => setModal(task.ticket.ticketId)}
                 />
               </section>
-
-              {/* REQ-003：三时态叙事条，点行落到对应取证视图。 */}
-              <NarrativeBar
-                task={task}
-                onOpenPlan={() => setModal(task.ticket.ticketId)}
-                onOpenSession={() => openExecution(task)}
-                onOpenDelivery={() => setModal(task.ticket.ticketId)}
-              />
-
-              {/* 单一紧凑看板：一行摘要条，无双视图切换。 */}
-              {forest && fleetProps && <PulseHeader {...fleetProps} forest={forest} />}
-
-              {/* REQ-005：PASSED 阶段交付卡，Ticket 级验收覆盖与阶段审核结论分列。 */}
-              <DeliveryCards task={task} detail={fleetDetail(store)} />
+              {immersive && task.nextAction.kind !== 'none' && taskActions}
 
               <section className="sa-trace">
                 <header className="sa-section-head">
@@ -352,6 +467,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
                   <AgentGraph
                     {...fleetProps}
                     forest={forest}
+                    showNodeActions={!immersive}
                     onOpen={node => {
                       if (!node.sessionId) return
                       services.openConversation(node.sessionId!)
@@ -362,25 +478,28 @@ export function SuperagentBoard({ store, services, sessionId }: {
                   />
                 )}
 
-                <TaskActions
-                  task={task}
-                  act={act}
-                  hidePrimary={traceOpen && Boolean(nextStageNode(task))}
-                  onLocate={() => {
-                    const card = mainRef.current?.querySelector<HTMLElement>('.sa-node.next')
-                    // 减少动态效果模式下退回瞬时滚动，不强行播放平滑动画。
-                    const smooth = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-                    card?.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' })
-                    card?.querySelector<HTMLElement>('.sa-node-cta button')?.focus()
-                  }}
-                  onProvide={() => setDrawer(true)}
-                  onOpenConversation={() => openExecution(task)}
-                  onOpenRecord={() => setModal(task.ticket.ticketId)}
-                />
+                {immersive && forest && fleetProps && resultNode && <AgentInspector forest={forest} {...fleetProps} node={resultNode} />}
+                {!immersive && taskActions}
+
               </section>
 
+              <ExecutionEvidence key={task.ticket.ticketId} collapsible={immersive}>
+              {/* REQ-003：三时态叙事条，点行落到对应取证视图。 */}
+              <NarrativeBar
+                task={task}
+                onOpenPlan={() => setModal(task.ticket.ticketId)}
+                onOpenSession={() => openExecution(task)}
+                onOpenDelivery={() => setModal(task.ticket.ticketId)}
+              />
+
+              {/* 单一紧凑看板：一行摘要条，无双视图切换。 */}
+              {forest && fleetProps && <PulseHeader {...fleetProps} forest={forest} />}
+
+              {/* REQ-005：PASSED 阶段交付卡，Ticket 级验收覆盖与阶段审核结论分列。 */}
+              <DeliveryCards task={task} detail={fleetDetail(store, task.ticket.ticketId)} />
+
               {/* Agent 团队：成员卡 + 就地展开检视（收编原独立抽屉）。 */}
-              {forest && fleetProps && <AgentTeam {...fleetProps} forest={forest} />}
+              {forest && fleetProps && <AgentTeam {...fleetProps} forest={forest} showInspector={!immersive} />}
 
               {/* 任务看板：协作任务 Kanban，紧凑化保留。 */}
               {fleetProps && <PulseTasks {...fleetProps} />}
@@ -414,6 +533,7 @@ export function SuperagentBoard({ store, services, sessionId }: {
                   <button className="sa-text-btn" onClick={() => setModal(task.ticket.ticketId)}>完整记录</button>
                 </div>
               </section>
+              </ExecutionEvidence>
 
 
             </>
@@ -1323,23 +1443,20 @@ export function WorkflowTree({ task, onOpen, onSelect, onAct, onProvide }: {
             : node.agentName ?? ''
           const open = expandedId === node.nodeId
           const archived = node.imported || node.status === 'CANCELLED'
-          const retry = !archived && (node.attempt ?? 0) > 1
           const edge = task.edges.find(item => item.to === node.nodeId && item.kind !== 'report')
           // 连线标签写动作短语，不写「分派/汇报」两个字让人猜是谁对谁。
           const linkLabel = pendingNext
             ? '下一步'
             : archived
               ? '导入'
-              : retry
-                ? `第 ${node.attempt} 次重试`
-                : edge
-                  ? `分派给 ${node.roleLabel}`
-                  : '汇报'
+              : edge
+                ? `分派给 ${node.roleLabel}`
+                : '汇报'
           return (
             <React.Fragment key={node.nodeId}>
               {linkLabel && (
                 <span
-                  className={`sa-graph-edge-label ${archived ? 'archived' : retry ? 'retry' : ''} ${pendingNext ? 'next' : ''}`}
+                  className={`sa-graph-edge-label ${archived ? 'archived' : ''} ${pendingNext ? 'next' : ''}`}
                   style={{ left: rowLeft + index * (CARD_W + GAP) + CARD_W / 2, top: MEMBER_TOP - 44 }}
                 >
                   {linkLabel}
@@ -1536,4 +1653,12 @@ function ContextDrawer({ store, task, onClose }: {
       </aside>
     </div>
   )
+}
+
+function ExecutionEvidence({ collapsible, children }: { collapsible: boolean; children: React.ReactNode }) {
+  if (!collapsible) return <>{children}</>
+  return <details className="sa-progress-evidence">
+    <summary><strong>执行记录与交付</strong><span>Agent、产物、通讯与上下文</span></summary>
+    <div className="sa-progress-evidence-body">{children}</div>
+  </details>
 }

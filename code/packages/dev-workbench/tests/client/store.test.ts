@@ -340,6 +340,27 @@ describe('shared workbench read model', () => {
     await second.refreshProjectInit('init-1')
     expect(second.getSnapshot().projectInit?.status?.plan?.planDigest).toBe('digest-1')
   })
+  it('lists saved initializations only in the selected workspace and reopens exactly the one clicked', async () => {
+    vi.stubGlobal('localStorage', memoryStorage())
+    const first = fixture().store
+    await first.loadWorkspace()
+    const context = { workspaceRoot: workspace.workspaceRoot, source: 'unified' as const, path: '', remoteUrl: '', branch: '', assetsDir: '' }
+    first.startProjectInitSession({ ...context, initId: 'a', sessionId: 'one', brief: '旧登录' })
+    first.startProjectInitSession({ ...context, initId: 'b', sessionId: 'two', brief: '待办清单 Demo', suggestedName: '待办清单 Demo' })
+    first.startProjectInitSession({ ...context, initId: 'c', sessionId: 'other', workspaceRoot: 'D:/other-workspace', brief: '其他工作区' })
+    const reloaded = fixture().store
+    const opener = vi.fn()
+    reloaded.setProjectInitOpener(opener)
+    await reloaded.loadWorkspace()
+    expect(reloaded.getSnapshot().projectInit).toBeUndefined()
+    expect(reloaded.savedProjectInitializations().map(row => row.sessionId)).toEqual(['two', 'one'])
+    expect(opener).not.toHaveBeenCalled()
+    reloaded.openProjectInitSession('other')
+    expect(opener).not.toHaveBeenCalled()
+    reloaded.openProjectInitSession('two')
+    expect(opener.mock.calls).toEqual([['two']])
+    expect(reloaded.getSnapshot().projectInit?.initId).toBe('b')
+  })
   it('does not restore a missing, corrupt or cross-workspace initialization record', async () => {
     const storage = memoryStorage()
     vi.stubGlobal('localStorage', storage)
@@ -369,6 +390,7 @@ describe('shared workbench read model', () => {
     await store.loadWorkspace()
     store.startProjectInitSession({ initId: 'init-1', sessionId: 'session-1', workspaceRoot: workspace.workspaceRoot, source: 'unified', brief: '新建项目', path: '', remoteUrl: '', branch: '', assetsDir: '' })
     expect(store.hasPersistedProjectInitSession('session-1')).toBe(false)
+    expect(store.savedProjectInitializations().map(row => row.sessionId)).toEqual(['session-1'])
     expect(store.getSnapshot().projectInit).toMatchObject({ initId: 'init-1', sessionId: 'session-1' })
   })
   it('starts and reopens one native initialization session without creating another init ID', async () => {

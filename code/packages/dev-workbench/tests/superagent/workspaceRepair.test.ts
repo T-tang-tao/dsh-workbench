@@ -157,6 +157,21 @@ describe('启动期历史会话工作区修复只收敛一次', () => {
     expect(store.events('SA-R2').some(item => item.type === 'session.workspace-unavailable')).toBe(false)
   })
 
+  it('does not register a native workspace for a historical isolated execution during startup', async () => {
+    await store.putTicket(ticketOf('SA-ISO'))
+    const sessionId = 'sa-worker-SA-ISO-1-1-check'
+    const executionRoot = join(root, 'execution-only', 'released')
+    await store.putSession({ ...sessionOf('SA-ISO', sessionId), executionRoot, isolationId: 'lease-iso' })
+    await bootstrap(async () => ({ ok: true, reason: '' }))
+
+    await service.initialize()
+    await service.initialize()
+
+    expect(repairs).toEqual([])
+    expect(store.session(sessionId)?.executionRoot).toBe(executionRoot)
+    expect(store.session(sessionId)?.workspaceRepair).toBeUndefined()
+  })
+
   it('没有 Ticket 的历史会话不触发修复', async () => {
     await store.putSession(sessionOf('SA-GONE', 'sa-worker-SA-GONE-1-1-mwkkt6v6'))
     await bootstrap(async () => ({ ok: false, reason: ENOENT }))

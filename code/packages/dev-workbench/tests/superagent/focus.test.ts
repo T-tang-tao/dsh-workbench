@@ -1,3 +1,6 @@
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { AgentInspector } from '../../src/superagent/client/fleet/AgentInspector.tsx'
 import { describe, expect, it } from 'vitest'
 import { buildTaskWorkflow, type WorkflowInput } from '../../src/superagent/host/workflow.ts'
 import { contextOf, importedStagesFor, nextActionFor } from '../../src/superagent/host/context.ts'
@@ -5,8 +8,9 @@ import type { AssignmentRecord, TicketRecord } from '../../src/superagent/host/s
 import type {
   AssignmentView, MessageView, ReportView, ReviewView, TicketDetailView, TicketView,
 } from '../../src/superagent/shared/api.ts'
+import type { SuperagentStore } from '../../src/superagent/client/store.ts'
 import type { FleetEventItem, FleetWorkItem } from '../../src/superagent/client/fleet/fleetForest.ts'
-import { buildFleetEvents, buildFleetForest, buildFleetWorkItems } from '../../src/superagent/client/fleet/fleetForest.ts'
+import { buildFleetEvents, buildFleetForest, buildFleetWorkItems, fleetDetail } from '../../src/superagent/client/fleet/fleetForest.ts'
 import {
   buildFleetFocus, focusMatchesEvent, focusMatchesWorkItem, focusSummary,
 } from '../../src/superagent/client/fleet/focus.ts'
@@ -199,4 +203,44 @@ describe('fleet focus mapping', () => {
       .filter(item => focusMatchesWorkItem(focus, item))
     expect(visible.map(item => item.id)).toEqual(['step-dev'])
   })
+})
+
+
+describe('fleet ticket detail isolation', () => {
+  it('does not reuse a previous ticket snapshot while the next ticket detail is loading', () => {
+    let detail = detailOf()
+    const store = { snapshot: () => ({ detail }) } as SuperagentStore
+    const first = detail.ticket.ticketId
+    const next = first + '-next'
+
+    expect(fleetDetail(store, first)).toBe(detail)
+    expect(fleetDetail(store, next)).toBeUndefined()
+
+    detail = { ...detail, ticket: { ...detail.ticket, ticketId: next } }
+    expect(fleetDetail(store, next)).toBe(detail)
+    expect(fleetDetail(store, first)).toBeUndefined()
+  })
+})
+
+it('shows expected outputs and only evidence and results for the selected workflow node', () => {
+  const testAssignment = assignment({ assignmentId: 'asg-test', stage: 'testing', currentSessionId: 's-test', sessionIds: ['s-test'] })
+  const flow = workflowOf(ticket(), [devAssignment, testAssignment])
+  const detail = detailOf({
+    assignments: [{ ...devAssignment, expectedOutput: '待办功能代码' }, testAssignment] as unknown as AssignmentView[],
+    reports: [
+      reportOf({ summary: '开发产物', evidence: [{ acId: 'AC-1', kind: 'file', locator: 'src/todo.ts', note: '' }] }),
+      reportOf({ reportId: 'r-other', ticketId: 'SA-OTHER', summary: '不相关任务结果' }),
+      reportOf({ reportId: 'r-test', assignmentId: 'asg-test', sessionId: 's-test', summary: '其他阶段结果', evidence: [{ acId: 'AC-1', kind: 'file', locator: 'tests/test-only.ts', note: '' }] }),
+    ],
+  })
+  const store = { snapshot: () => ({ detail }) } as unknown as SuperagentStore
+  const forest = buildFleetForest(flow)
+  const node = flow.nodes.find(item => item.stage === 'development')!
+  const ui = renderToStaticMarkup(React.createElement(AgentInspector, {
+    task: flow, store, forest, node, onFocus: () => {}, selectedNodeId: node.nodeId,
+  }))
+  expect(ui).toContain('待办功能代码')
+  expect(ui).toContain('开发产物')
+  expect(ui).toContain('src/todo.ts')
+  expect(ui).not.toMatch(/其他阶段结果|不相关任务结果|tests\/test-only/u)
 })

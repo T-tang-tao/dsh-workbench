@@ -139,19 +139,24 @@ export function buildTaskWorkflow(input: WorkflowInput): TaskWorkflow {
       startedAt: item.startedAt,
       endedAt: item.endedAt,
     }))
+    const activeRoleRuns = assignment
+      ? stageAssignments.filter(item => (item.role ?? 'execute') === (assignment.role ?? 'execute')).length
+      : undefined
     const executor = [...stageAssignments].reverse().find(item => !item.role || item.role === 'execute')
     const executorAgent = executor ? agents.get(executor.agentId) : undefined
     const stageDeliverables = deliverables.filter(item =>
       assignments.some(candidate => candidate.assignmentId === item.assignmentId && candidate.stage === stage.name))
+    const stopUnconfirmed = stage.name === ticket.stage && ticket.status === 'BLOCKED' && ticket.quarantine?.state === 'quarantined'
     const node: WorkflowNode = {
       nodeId: `stage-${stage.name}`,
       kind: snapshot ? 'imported' : 'stage',
       role: role.role,
       roleLabel: role.label,
       stage: stage.name,
-      status: snapshot ? 'IMPORTED' : stage.status,
+      status: snapshot ? 'IMPORTED' : stopUnconfirmed ? 'BLOCKED' : ticket.status === 'PAUSED' && stage.name === ticket.stage ? 'PAUSED' : stage.status,
       title: stageLabel(stage.name),
-      summary: snapshot?.summary
+      summary: (stopUnconfirmed ? '旧执行停止未确认，原执行目录已保留' : undefined)
+        ?? snapshot?.summary
         ?? latestReport?.summary
         ?? workflowStageSummary(stage.status),
       agentId: executor?.agentId ?? assignment?.agentId,
@@ -159,7 +164,7 @@ export function buildTaskWorkflow(input: WorkflowInput): TaskWorkflow {
       sessionId: assignment?.currentSessionId ?? assignmentSessions.at(-1)?.sessionId,
       attempts: attempts.length > 0 ? attempts : undefined,
       activeRoleLabel: attempts.at(-1)?.roleLabel,
-      attempt: assignment?.attempt ?? (stage.name === ticket.stage ? ticket.attempt : undefined),
+      attempt: activeRoleRuns,
       imported: Boolean(snapshot),
       metrics: metricsOf(assignmentSessions),
       artifacts: artifactsFor(stage.name, ticket, stageDeliverables),
@@ -182,8 +187,8 @@ export function buildTaskWorkflow(input: WorkflowInput): TaskWorkflow {
       })
     }
     const current = stageNodes.find(item => item.stage === ticket.stage)
-    if (current && (ticket.attempt > 1 || current.node.status === 'FAILED')) {
-      edges.push({ from: current.node.nodeId, to: current.node.nodeId, kind: 'retry', label: `重试 ${current.node.attempt ?? ticket.attempt}` })
+    if (current && (current.node.attempt ?? 0) > 1) {
+      edges.push({ from: current.node.nodeId, to: current.node.nodeId, kind: 'retry', label: `重试 ${current.node.attempt}` })
     }
     if (current && ['REVIEW', 'BLOCKED', 'FAILED'].includes(current.node.status)) {
       edges.push({ from: current.node.nodeId, to: 'orchestrator', kind: 'report', label: '汇报' })

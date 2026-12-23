@@ -89,6 +89,15 @@ export class WorkbenchAdapter implements WorkbenchPort {
     }
   }
 
+  async registeredRequirement(projectId: string, requirementId: string): Promise<string | undefined> {
+    try {
+      return await this.service?.registeredRequirement?.(projectId, requirementId)
+    } catch (error) {
+      this.report('requirement-registration', error)
+      return undefined
+    }
+  }
+
   async assets(projectId: string): Promise<WorkbenchAsset | undefined> {
     if (!this.service) return undefined
     try {

@@ -42,6 +42,7 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
   const [catalogError, setCatalogError] = useState('')
   const [teamError, setTeamError] = useState('')
   const [editing, setEditing] = useState(false)
+  const settingsButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!embedded || !settingsRequested) return
     setEditing(true)
@@ -132,10 +133,12 @@ export function ProjectScenarioTeam({ api, service, workspaceRoot, projectId, av
 
   return <section className={embedded ? 'twb-card twb-team-workflow-panel' : 'twb-card'} aria-label={embedded ? '工作流程' : '项目场景与团队'}>
     <div className="twb-section-head"><div><h2>{embedded ? '工作流程' : '场景与团队'}</h2></div><div className="twb-inline-actions">
-      {embedded ? <button type="button" onClick={() => setEditing(true)} aria-expanded={editing}>配置场景组合</button> : <button type="button" onClick={onRules}>前往团队画布配置</button>}
+      {embedded ? <button ref={settingsButton} type="button" disabled={editing} onClick={() => setEditing(true)} aria-expanded={editing}>配置场景组合</button> : <button type="button" onClick={onRules}>前往团队画布配置</button>}
       <button type="button" onClick={onRules}>项目策略</button>
     </div></div>
-    {embedded && editing && <ScenarioCompositionSettings resource={resource} projectId={projectId} />}
+    {embedded && editing && <ScenarioCompositionSettings resource={resource} projectId={projectId} onClose={() => {
+      setEditing(false); requestAnimationFrame(() => settingsButton.current?.focus())
+    }} />}
     {resource.error ? (!(embedded && editing) && <p role="alert">{resource.error} <button type="button" onClick={() => { dirty(); void resource.reload() }}>重新读取</button></p>)
       : !view ? <p role="status">{available ? '正在读取项目组合…' : '工作区就绪后可读取项目组合。'}</p>
         : <p className="twb-muted">{view.inherited ? '继承工作区默认' : '项目独立组合'} · 工作区版本 {view.workspaceRevision} · 项目版本 {view.projectRevision} · {view.enabled.length} 个已启用场景</p>}

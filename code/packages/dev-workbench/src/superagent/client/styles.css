@@ -2468,3 +2468,14 @@
 }
 .sa-chat-tab { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
 .sa-chat-tab > * { flex: 1 1 auto; min-width: 0; min-height: 0; }
+
+/* The draft lives in the existing task board, not in the conversation column. */
+.sa-work-draft-side { margin: 8px 12px 0; }
+.sa-work-draft-preview { margin: 14px; padding: 16px; border: 1px solid var(--sa-line); border-radius: 12px; overflow-wrap: anywhere; }
+.sa-work-draft-preview header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.sa-work-draft-preview h3, .sa-work-draft-preview header p { margin: 0 0 6px; }
+.sa-work-draft-preview h4 { margin: 16px 0 8px; }
+.sa-work-draft-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr)); gap: 10px; padding: 0; list-style-position: inside; }
+.sa-work-draft-steps li { border: 1px solid var(--sa-line); border-radius: 8px; padding: 9px 11px; }
+.sa-work-draft-steps li > span, .sa-work-draft-steps li > small { display: block; margin: 5px 0; }
+.sa-work-draft-steps details p { white-space: pre-wrap; margin-bottom: 0; }

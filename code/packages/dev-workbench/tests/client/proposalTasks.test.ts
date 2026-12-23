@@ -48,9 +48,9 @@ describe('proposal form id parsing', () => {
     expect(unknownIds('FB-1,FB-2', ['FB-1', 'FB-2'])).toEqual([])
   })
 
-  it('skips existence checks when the ledger is empty (optional feedback / new project)', () => {
-    expect(unknownIds('FB-20261023-001', [])).toEqual([])
-    expect(unknownIds('DEV_WORKBENCH-REQ-001', [])).toEqual([])
+  it('rejects supplied IDs on an empty ledger but accepts omitted links', () => {
+    expect(unknownIds('FB-20261023-001', [])).toEqual(['FB-20261023-001'])
+    expect(unknownIds('DEV_WORKBENCH-REQ-001', [])).toEqual(['DEV_WORKBENCH-REQ-001'])
     expect(unknownIds('', [])).toEqual([])
   })
 

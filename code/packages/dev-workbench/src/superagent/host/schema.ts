@@ -153,6 +153,10 @@ export const ticketSchema = z.object({
   queuedRetry: z.object({ assignmentId: z.string(), mode: z.enum(['new-session', 'resume']) }).optional(),
   /** Set only when the user explicitly requests a manual independent review. */
   reviewDispatchRequestedAt: z.string().optional(),
+  directoryCodeReview: z.object({
+    stepId: z.string(), producerAssignmentId: z.string(), revision: z.string().regex(/^[a-f0-9]{64}$/),
+    files: z.array(z.string()).min(1).max(256),
+  }).optional(),
   latestEvalId: z.string().optional(),
   latestDecision: decisionSchema.optional(),
   revision: z.number().int().nonnegative(),
@@ -348,6 +352,7 @@ export const evalSchema = z.object({
   stage: stageNameSchema.optional(),
   commit: z.string().optional(),
   reviewIds: z.array(z.string()).optional(),
+  verifiedRequirements: z.array(z.object({ requirementId: z.string().min(1), versionId: z.string().min(1).max(160) })).optional(),
   createdAt: z.string(),
 })
 
@@ -489,6 +494,7 @@ export const deliverableSchema = z.object({
   assetKind: z.enum(['requirement', 'proposal', 'run', 'document', 'feedback', 'defect', 'ticket']).optional(),
   assetId: z.string().optional(),
   assetModule: z.string().optional(),
+  assetVersionId: z.string().max(160).optional(),
   assetTitle: z.string().optional(),
 })
 

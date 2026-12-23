@@ -161,3 +161,19 @@ describe('context', () => {
     expect(attachNeedsRefresh(view)).toBe(true)
   })
 })
+
+
+describe('development review handoff', () => {
+  const pendingReview = ticket({ status: 'REVIEW', stage: 'development', plan: [
+    { id: 'build', title: 'Implement', stage: 'development', role: 'execute', agentId: 'dev', instruction: 'Implement', status: 'PASSED' },
+    { id: 'review', title: 'Review', stage: 'development', role: 'review', agentId: 'reviewer', instruction: 'Review', status: 'PENDING' },
+  ] })
+  it('offers independent review, not development acceptance, when set to manual', () => {
+    const action = nextActionFor(pendingReview, contextOf(pendingReview), { gate: 'PASS', reviewMode: 'manual' })
+    expect(action).toMatchObject({ kind: 'start-review', targetKind: 'code' })
+  })
+  it('does not offer acceptance when automatic independent review has not run', () => {
+    const action = nextActionFor(pendingReview, contextOf(pendingReview), { gate: 'PASS', reviewMode: 'automatic' })
+    expect(action).toMatchObject({ kind: 'wait', targetKind: 'code' })
+  })
+})

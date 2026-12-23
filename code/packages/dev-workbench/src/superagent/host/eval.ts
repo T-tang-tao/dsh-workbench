@@ -3,6 +3,7 @@ import type { DevSideTestEvidence } from './devEvidence.ts'
 import type { SourceRevision } from '../../shared/source-revision.ts'
 import type { FormalQualityStatus, FormalQualityView } from '../shared/api.ts'
 import { isDeepDevelopmentStep } from './engineering-mode.ts'
+import { testingStepPurpose } from './testing-step.ts'
 import { engineeringEvidenceProblems } from './engineering-evidence.ts'
 
 export interface RunEvidence {
@@ -27,7 +28,8 @@ export interface EvalInput {
   policyVersion: number
   expectedPolicyVersion: number
   runs: RunEvidence[]
-  deliverableAssets?: { assetKind?: string; assetId?: string }[]
+  deliverableAssets?: { assetKind?: string; assetId?: string; assetVersionId?: string }[]
+  registeredRequirementVersions?: ReadonlyMap<string, string>
   reviews?: ReviewRecord[]
   /** 本阶段计划要求哪些审核；为空表示不做审核门禁（兼容旧任务）。 */
   requiredReviews?: ReviewTarget[]
@@ -36,6 +38,7 @@ export interface EvalInput {
   testAssetReview?: { revision?: string; requiresCommit: boolean }
   /** 开发侧等效测试证据（从 workspace/ 内 pytest/junit 产物解析，见 devEvidence.ts）。 */
   devTestEvidence?: DevSideTestEvidence
+  directoryDefinitions?: readonly string[]
   /** Host-resolved file locators and HEAD from the assigned workspace. */
   engineeringEvidence?: { files: readonly string[]; worktreeHead?: string }
   formalSource?: SourceRevision
@@ -115,7 +118,7 @@ export const CHECK_CONTRACTS: readonly CheckContract[] = [
   { name: CHECK_NAMES.requirementReview, rule: '仅当策略要求需求审核（requiredReviews 含 requirement）时判定：最近一次 requirement 审核的 result 必须是 PASS，且 artifactId 等于本次交付的需求资产 ID。' },
   { name: CHECK_NAMES.codeReview, rule: '仅当策略要求代码审核（requiredReviews 含 code）时判定：最近一次 code 审核的 result 必须是 PASS，且 findings 里没有 BLOCKER/CRITICAL/MAJOR。' },
   { name: CHECK_NAMES.codeReviewCommit, rule: '仅当策略要求代码审核且范围包含产品代码时判定：审核的 commit 必须等于当前仓库 HEAD。' },
-  { name: CHECK_NAMES.testAssetReviewRevision, rule: '审核涵盖测试资产时，审核的 artifactRevision 必须等于 Host 重新核验的测试资产修订摘要。' },
+  { name: CHECK_NAMES.testAssetReviewRevision, rule: '审核绑定文件资产时，artifactRevision 必须等于 Host 重新核验的资产摘要。' },
   { name: CHECK_NAMES.integrationReview, rule: '仅当策略要求交付汇总审核（requiredReviews 含 integration）时判定：最近一次 integration 审核的 result 必须是 PASS，且 findings 里没有 BLOCKER/CRITICAL/MAJOR。' },
   { name: CHECK_NAMES.integrationCoverage, rule: '仅当策略要求交付汇总审核时判定：汇总审核 coverage 里每条验收标准的 status 必须是 covered。' },
   { name: CHECK_NAMES.integrationCommit, rule: '仅当策略要求交付汇总审核时判定：汇总审核的 commit 必须等于当前仓库 HEAD。' },
@@ -168,6 +171,20 @@ export function evaluate(input: EvalInput): EvalResult {
       ? '缺少交付物'
       : `${input.ticket.stage} 阶段缺少对应的${input.ticket.stage === 'requirements' ? '需求' : '方案'}资产交付物`))
 
+  if (!isReview && input.ticket.stage === 'requirements') {
+    const claims = assets.filter(item => item.assetKind === 'requirement' && item.assetId)
+    const ids = [...new Set(claims.map(item => item.assetId!))]
+    const missing = claims.filter(item => !item.assetVersionId
+      || input.registeredRequirementVersions?.get(item.assetId!) !== item.assetVersionId)
+      .map(item => item.assetId!)
+    const ok = ids.length > 0 && missing.length === 0
+    add('requirement-registration', ok, ok
+      ? '本次汇报绑定当前项目需求库的准确版本'
+      : missing.length > 0
+        ? '当前项目的需求库未确认以下需求：' + missing.join('、') + '的声明版本；未登记或非当前版本不允许放行'
+        : '没有可核对的需求 ID')
+  }
+
   const blocking = report?.unresolved ?? []
   add('unresolved', blocking.length === 0, blocking.length === 0 ? '没有未解决问题' : `未解决：${blocking.join('；')}`)
 
@@ -192,8 +209,17 @@ export function evaluate(input: EvalInput): EvalResult {
   const projectRuns = input.formalSource
     ? input.runs.filter(run => run.projectId === input.ticket.projectId && run.sourceRevision?.root === input.formalSource?.root)
     : []
-  const testClaim = !isReview && (input.ticket.stage === 'testing'
-    || runLocators.length > 0 || evidence.some(item => item.kind === 'test' && item.locator !== historicalBaseline))
+  // A Python node ID in host-staged source is a reference to test code,
+  // not a claim that the test ran. This exception never applies to run: claims,
+  // other stages, unchecked paths, or Git worktrees.
+  const stagedDefinitions = new Set(input.ticket.stage === 'development' ? input.directoryDefinitions ?? [] : [])
+  const isDefinition = (locator: string): boolean => {
+    const match = /^(code\/[^:\r\n]+\.py)((?:::[\w-]+)+(?: \+ (?:::[\w-]+)+)*)$/u.exec(locator)
+    return !!match && stagedDefinitions.has(match[1])
+  }
+  const testingPurpose = testingStepPurpose(input.ticket, input.assignment?.stepId)
+  const testClaim = !isReview && ((input.ticket.stage === 'testing' && testingPurpose !== 'prepare')
+    || runLocators.length > 0 || evidence.some(item => item.kind === 'test' && item.locator !== historicalBaseline && !isDefinition(item.locator)))
   let testOk = true
   let formalQuality: FormalQualityView = { status: 'not-run', source: 'none', records: [] }
   let testDetail = '没有正式测试通过声明'
@@ -212,11 +238,13 @@ export function evaluate(input: EvalInput): EvalResult {
       : { status: 'missing', source: 'none', records: [] }
     const dev = input.devTestEvidence
     const devOk = Boolean(dev && dev.tests > 0 && dev.failures === 0 && dev.errors === 0 && dev.exitCode === 0 && dev.artifacts.length >= 2)
-    testOk = passed || (runLocators.length === 0 && devOk)
+    testOk = passed || (testingPurpose !== 'verify' && runLocators.length === 0 && devOk)
     if (unverifiedRuns.length > 0) {
       testDetail = `正式测试引用缺失、未通过或非同项目当前源码版本：${unverifiedRuns.join('、')}`
     } else if (passed) {
       testDetail = '正式测试归档与同项目当前干净源码提交匹配（来源：正式运行；不证明远端部署版本）'
+    } else if (testingPurpose === 'verify') {
+      testDetail = '测试归档步骤需要真实且通过的正式运行；测试设计和开发侧自测不能代替。'
     } else if (devOk && dev) {
       // The existing equivalent-evidence path remains valid for Eval, but is never a formal L3 pass.
       formalQuality = { status: 'missing', source: 'development-side', records: [] }
@@ -284,8 +312,8 @@ export function evaluate(input: EvalInput): EvalResult {
       const revision = input.testAssetReview.revision
       const bound = Boolean(revision) && review?.artifactRevision === revision
       add('test-asset-review-revision', bound, bound
-        ? `审核绑定测试资产修订 ${revision}`
-        : '缺少有效的测试资产修订审核，或资产已变化，需要重新审核')
+        ? `审核绑定资产修订 ${revision}`
+        : '缺少有效的资产修订审核，或资产已变化，需要重新审核')
     }
   }
 

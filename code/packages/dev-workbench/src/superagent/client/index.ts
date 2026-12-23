@@ -11,16 +11,19 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-tool/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { Bot } from 'lucide-react'
 import contribution from 'dsh-dev-workbench/remote'
 import { SuperagentBoard } from './BoardPanel.js'
 import { ConversationSlotPanel, SuperagentChatTab } from './ChatTab.js'
+import { value as workbenchValue } from '../../client/api.js'
+import { ImmersiveProgress } from './ImmersiveProgress.js'
 import { SuperagentHome } from './Home.js'
 import { SuperagentStore, type SuperagentApi } from './store.js'
 import { sendToOrchestrator, type SuperagentServices } from './session.js'
 import { createProjectService, type SuperagentProjectService } from './project.js'
 import { createAgentCenterService, type AgentCenterService } from './agentCenter.ts'
 import { taskHandoffMessage } from './draft.js'
+import { createWorkControlKickoff } from './workControlKickoff.js'
+import { controlBoardScope, workProjectForSession } from './controlBoardScope.js'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
@@ -56,7 +59,7 @@ export function apply(ctx: Context): void {
     let chatWidthApplied = false
     /** 主控会话的持久化视图偏好：会话首次绑定/重新成为 current 时宿主按它恢复面板视图。 */
     const preferBoardView = (sessionId: string): void => {
-      if (!sessionId.startsWith('sa-orchestrator-')) return
+      if (!controlBoardScope(sessionId)) return
       try {
         const key = `dsh.conversation.${sessionId}`
         const current = JSON.parse(localStorage.getItem(key) ?? '{}')
@@ -65,12 +68,14 @@ export function apply(ctx: Context): void {
     }
     /** 偏好只影响下一次绑定；当前已挂载的会话用一次视图页签点击兜底。 */
     const ensureBoardView = (sessionId: string): void => {
-      if (!sessionId.startsWith('sa-orchestrator-')) return
+      if (!controlBoardScope(sessionId)) return
       preferBoardView(sessionId)
       if (typeof document === 'undefined') return
       let attempts = 0
       const attempt = (): void => {
-        const headers = document.querySelectorAll('[data-slot="conversation.session.header"], [data-slot="conversation.header"]')
+        const panel = [...document.querySelectorAll('[data-slot="main.conversation"]')].find(container =>
+          container.querySelector('[data-conversation-session]')?.getAttribute('data-conversation-session') === sessionId)
+        const headers = panel?.querySelectorAll('[data-slot="conversation.session.header"], [data-slot="conversation.header"]') ?? []
         const tab = [...headers].flatMap(header => [...header.querySelectorAll('button')]).find(button => button.textContent?.trim() === '面板')
         if (tab) { if (tab.getAttribute('aria-selected') !== 'true') tab.click(); return }
         if (attempts++ < 50) window.setTimeout(attempt, 200)
@@ -95,6 +100,8 @@ export function apply(ctx: Context): void {
     // 必须先写视图偏好再打开会话/注册视图：宿主在会话绑定和 conversation.view
     // 槽变化时都会按偏好恢复视图，偏好写晚了那一次恢复只能读到旧的默认对话。
     const openConversation = (sessionId: string): void => {
+      // Native Worker conversations already occupy the main pane; only control sessions pair the board with a right-hand chat.
+      if (!controlBoardScope(sessionId)) { scoped.uiWorkspace.openSession(sessionId as never); return }
       preferBoardView(sessionId)
       scoped.uiWorkspace.openSession(sessionId as never)
       boardViewSync?.(sessionId)
@@ -153,6 +160,9 @@ export function apply(ctx: Context): void {
       openBoardTab,
     }
 
+    let preferredProject = ''
+    let preferredWork = ''
+    const kickoffWorkControl = createWorkControlKickoff(services.sessions.prompt)
     const workControl = {
       async scenarioDraft(workId: string) {
         const api = scoped.remote.superagent as unknown as SuperagentApi
@@ -168,22 +178,31 @@ export function apply(ctx: Context): void {
         if (!result.ok) throw new Error(result.error.message)
         return { ticketId: result.value.ticketId }
       },
-      async open(workId: string): Promise<{ sessionId: string }> {
+      async open(workId: string, options?: { kickoff?: boolean }): Promise<{ sessionId: string }> {
         const api = scoped.remote.superagent as unknown as SuperagentApi
         const contextResult = await api.workControlContext(workId)
         if (!contextResult.ok) throw new Error(contextResult.error.message)
         const context = contextResult.value
         const workspace = await services.workspaces.create({ path: context.workspaceRoot })
+        if (services.workspaces.sessionState().archived.has(context.sessionId)) {
+          await services.workspaces.unarchiveSession(context.sessionId)
+        }
         await services.sessions.create({ workspaceId: workspace.workspaceId, agentPreset: 'workbench-orchestrator', sessionId: context.sessionId }).catch(() => undefined)
         const bindResult = await api.bindWorkControl(workId, context.sessionId)
         if (!bindResult.ok) throw new Error(bindResult.error.message)
         const bound = bindResult.value
+        if (options?.kickoff) await kickoffWorkControl(workId, bound.sessionId)
         await services.sessions.refresh().catch(() => undefined)
-        await services.uiWorkspace.openWorkspace(workspace.workspaceId, { agentPreset: 'workbench-orchestrator' }).catch(() => undefined)
-        // Work 主控是普通会话：主栏即对话，只切换会话、关闭项目看板视图；
-        // 不能再 openConversation 重复打开同一个会话（会同时出现两个对话）。
-        boardViewSync?.(bound.sessionId)
-        services.uiWorkspace.openSession(bound.sessionId)
+        // WorkCenter can arrive here from the immersive mode's explicit handoff
+        // button. Keep that action in the Workbench instead of changing native UI.
+        const openImmersive = (scoped as unknown as Record<string, unknown>)['workbench.mode.openProgress']
+        if (typeof openImmersive === 'function') {
+          preferredProject = context.primaryProjectId ?? ''
+          preferredWork = workId
+          if (openImmersive() === true) return { sessionId: bound.sessionId }
+        }
+        // DSH 0.3 reveal the known session directly; no extra blank workspace conversation.
+        openConversation(bound.sessionId)
         return { sessionId: bound.sessionId }
       },
     }
@@ -235,6 +254,21 @@ export function apply(ctx: Context): void {
       'superagent: agent center service',
     )
 
+    const readWorkProject = (sessionId: string): Promise<string | undefined> =>
+      workProjectForSession(async workId => {
+        const api = scoped.remote.superagent as unknown as SuperagentApi
+        const response = await api.workControlContext(workId)
+        if (!response.ok) throw new Error(response.error.message)
+        return response.value
+      }, sessionId)
+    const renderControlBoard = (sessionId: string): React.ReactNode => {
+      const scope = controlBoardScope(sessionId)
+      return scope ? React.createElement(SuperagentBoard, {
+        key: sessionId, store, services, sessionId,
+        ...(scope.kind === 'work' ? { workId: scope.workId, readWorkProject, workDraftService: workControl } : {}),
+      }) : null
+    }
+
     // 宿主在空白会话（hero）时让 conversation.view 整体返回 null：看板会随
     // 「还没有对话」一起消失。主控即使还没有对话也必须显示看板，因此在
     // conversation.hero.frame 上包一层，只把空白主控会话的 hero 内容换成看板；
@@ -248,9 +282,8 @@ export function apply(ctx: Context): void {
           return
         }
         const panel = host.current?.closest('[data-slot="main.conversation"]')
-          ?? document.querySelector('[data-slot="main.conversation"]')
         const sessionId = panel?.querySelector('[data-conversation-session]')?.getAttribute('data-conversation-session') ?? ''
-        const active = sessionId.startsWith('sa-orchestrator-')
+        const active = !!controlBoardScope(sessionId)
         setState(current => current.sessionId === sessionId && current.active === active ? current : { sessionId, active })
       }, [props.hero, props.children])
       if (!props.hero) return props.children
@@ -261,7 +294,7 @@ export function apply(ctx: Context): void {
           ? React.createElement(
             'div',
             { className: 'sa-board-view', 'data-sa-board-view': '' },
-            React.createElement(SuperagentBoard, { store, services, sessionId: state.sessionId }),
+            renderControlBoard(state.sessionId),
           )
           : null,
         React.createElement('div', { className: state.active ? 'sa-hero-original' : 'sa-hero-keep' }, props.children),
@@ -276,7 +309,7 @@ export function apply(ctx: Context): void {
     // 看板只注册在主控会话当前时：普通会话不出现「面板」视图页签。
     let disposeBoardView: (() => void) | undefined
     const syncBoardView = (sessionId: string): void => {
-      const wanted = sessionId.startsWith('sa-orchestrator-')
+      const wanted = !!controlBoardScope(sessionId)
       if (wanted && disposeBoardView === undefined) {
         disposeBoardView = scoped.slots.inject('conversation.view', () => scoped.slots.register({
           name: 'conversation.view',
@@ -287,7 +320,7 @@ export function apply(ctx: Context): void {
         }, ({ sessionId }: { sessionId: string }) => React.createElement(
           'div',
           { className: 'sa-board-view', 'data-sa-board-view': '' },
-          React.createElement(SuperagentBoard, { store, services, sessionId }),
+          renderControlBoard(sessionId),
         ))) as unknown as () => void
       } else if (!wanted && disposeBoardView !== undefined) {
         disposeBoardView()
@@ -310,7 +343,7 @@ export function apply(ctx: Context): void {
         const sync = (): void => {
           const sessionId = String(right.sidebarRight.mounted.getSnapshot() ?? '')
           syncBoardView(sessionId)
-          if (sessionId.startsWith('sa-orchestrator-')) {
+          if (controlBoardScope(sessionId)) {
             ensureBoardView(sessionId)
             applyChatWidth()
           }
@@ -318,7 +351,7 @@ export function apply(ctx: Context): void {
         const off = right.sidebarRight.mounted.subscribe(sync)
         sync()
         return off
-      }, 'superagent: keep board view for orchestrator session')
+      }, 'superagent: keep board view for controller session')
       chatOpener = (sessionId: string): void => {
         const attempt = (remaining: number): void => {
           retry = undefined
@@ -349,15 +382,44 @@ export function apply(ctx: Context): void {
       right.slots.inject('sa.chat.conversation', () => right.slots.register({ name: 'sa.chat.conversation' }, ConversationSlotPanel))
     })
 
+
+    scoped.inject(['remote.testWorkbench'], progress => {
+      const readWorkspace = () => workbenchValue(progress.remote.superagent.workspace())
+      const readTickets = (projectId: string) => workbenchValue(progress.remote.superagent.tickets(projectId))
+      progress.slots.inject('workbench.mode.progress', () => progress.slots.register({
+        name: 'workbench.mode.progress',
+        children: { 'workbench.mode.session': { kind: 'single', scope: 'session' } },
+      }, ({ SessionProvider, renderSlot, manageWork, initializations }) => React.createElement(ImmersiveProgress, {
+        api: progress.remote.testWorkbench, sessions: progress.sessions, SessionProvider, manageWork, initializations,
+        readWorkspace, readTickets,
+        preferredProject: () => preferredProject, rememberProject: projectId => { preferredProject = projectId },
+        preferredWork: () => preferredWork, rememberWork: workId => { preferredWork = workId },
+        renderConversation: () => renderSlot('workbench.mode.session', {}),
+        renderBoard: (sessionId, open) => {
+          const scope = controlBoardScope(sessionId)
+          return scope?.kind === 'work' ? React.createElement(SuperagentBoard, {
+            key: sessionId, store, services: { ...services, openConversation: target => {
+              if (target === sessionId) { open(target); return }
+              const current = store.snapshot()
+              const owned = current.workflow?.tasks.some(task =>
+                task.ticket.links.some(link => link.kind === 'work' && link.id === scope.workId)
+                && task.nodes.some(node => node.sessionId === target || node.attempts?.some(attempt => attempt.sessionId === target)))
+              if (owned) open(target)
+            }, openBoardTab: () => open(sessionId) },
+            sessionId, workId: scope.workId, readWorkProject, workDraftService: workControl, immersive: true,
+          }) : null
+        },
+      })))
+      progress.slots.inject('workbench.mode.session', () => progress.slots.register({
+        name: 'workbench.mode.session', inject: sessionId => ({ sessionId: String(sessionId) }),
+      }, ConversationSlotPanel))
+    })
+
     scoped.slots.inject('main', () => scoped.slots.register(
       { name: 'main', key: 'superagent' },
       () => React.createElement(SuperagentHome, { store, services, openWorkspace: configure => {
         scoped.layout.selectPanel((configure ? 'dev-workbench-settings' : 'dev-workbench-project-space') as Parameters<typeof scoped.layout.selectPanel>[0])
       } }),
-    ))
-    scoped.slots.inject('sidebar.panellist', () => scoped.slots.register(
-      { name: 'sidebar.panellist', id: 'superagent', label: 'SuperAgent', order: -5 },
-      ({ size }: { size: number }) => React.createElement(Bot, { size, strokeWidth: 1.65 }),
     ))
   })
 }

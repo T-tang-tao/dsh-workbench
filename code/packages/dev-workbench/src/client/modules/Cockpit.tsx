@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { Bot, Gauge, Plus, RefreshCw, Search, Settings2, TriangleAlert } from 'lucide-react'
 import type { AssetSummary, CockpitProjectRow, CockpitSummary, CockpitTodo, TaskView } from '../../shared/api.js'
 import type { SectionId } from '../navigation.js'
 import { Badge, Empty, Hint, Loading, Metric, Priority, Status, formatTime, statusTone, type ModuleProps, type Tone } from '../ui.js'
 import { pendingTodos, TICKET_TODO_SOURCE } from './collab.js'
+import { createAgentCenterStore } from './agentCenter/agentCenterStore.js'
+import { runtimeOverviewCounts } from './agentCenter/runtime-canvas-model.js'
 
 /** 运行中的任务状态。 */
 const ACTIVE = new Set(['queued', 'starting', 'running', 'cancelling'])
@@ -44,8 +46,8 @@ function progressCell(summary: AssetSummary | null, open: (destination: SectionI
   if (!summary) return <span className="twb-muted">项目数据读取失败，进度未知</span>
   const covered = Math.max(0, Math.min(summary.coveredRequirements, summary.requirements))
   return <div className="twb-project-digest" aria-label="项目摘要">
-    <button type="button" disabled={!enabled} onClick={() => open('requirements')}>
-      <span>需求覆盖 <small>（基线口径，草稿不计入）</small></span><strong>{summary.requirements ? covered + ' / ' + summary.requirements : '暂无基线'}</strong>
+    <button type="button" disabled={!enabled} title="需求覆盖（基线口径，草稿不计入）" aria-label={`需求覆盖（基线口径，草稿不计入）：${summary.requirements ? covered + ' / ' + summary.requirements : '暂无基线'}`} onClick={() => open('requirements')}>
+      <span>需求覆盖</span><strong>{summary.requirements ? covered + ' / ' + summary.requirements : '暂无基线'}</strong>
       {summary.requirements > 0 && <progress aria-label="基线需求覆盖（不含草稿）" value={covered} max={summary.requirements} />}
     </button>
     <button type="button" disabled={!enabled} onClick={() => open('cases')}>
@@ -60,13 +62,10 @@ function progressCell(summary: AssetSummary | null, open: (destination: SectionI
 }
 
 function riskCell(project: CockpitProjectRow): React.ReactNode {
-  if (!project.summary) {
-    return project.errors.length
-      ? <div className="twb-cockpit-errors">{project.errors.map((message, index) => <small className="twb-tone-amber" key={index}>{message}</small>)}</div>
-      : <Unknown />
-  }
   return <div className="twb-flags">
-    {project.risks.length
+    {!project.summary ? (project.errors.length
+      ? <div className="twb-cockpit-errors">{project.errors.map((message, index) => <small className="twb-tone-amber" key={index}>{message}</small>)}</div>
+      : <Unknown />) : project.risks.length
       ? project.risks.map((risk, index) => <Badge key={index} tone="amber"><TriangleAlert size={12} />{risk}</Badge>)
       : <span className="twb-muted">无已知风险</span>}
     {/* 数据提示要能展开看到原文：只计数等于死数字，读屏和鼠标都拿不到内容。 */}
@@ -200,7 +199,7 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
     {/* 页头已经有标题与副标题，这里只放角色筛选与项目动作，避免同一屏出现两次「我的工作」。 */}
     <section className="twb-project-overview" aria-label="待我决定">
       <div className="twb-section-head">
-        <label className="twb-inline-actions"><span>工作类别</span>
+        <label className="twb-inline-actions twb-cockpit-role-filter"><span>工作类别</span>
           <select aria-label="按工作类别筛选" value={role} onChange={event => { const next = event.target.value as Role; setRole(next); writeRole(next) }}>
             {(Object.keys(ROLE_LABELS) as Role[]).map(item => <option key={item} value={item}>{ROLE_LABELS[item]}</option>)}
           </select>
@@ -269,18 +268,28 @@ function MyWork({ store, state, navigate, services }: Pick<ModuleProps, 'store' 
 }
 
 /** 项目总览：跨项目汇总。单项目细节从这一页下钻到项目档案。 */
-export function ProjectOverview({ store, state, navigate }: ModuleProps) {
+export function ProjectOverview({ store, state, navigate, services }: ModuleProps) {
   const [query, setQuery] = useState('')
   useEffect(() => { if (!store.getSnapshot().cockpit) void store.loadCockpit() }, [store])
-  // 运行中任务是独立接口：项目总览同样要主动读一次，否则指标长期停在「未读取」。
-  useEffect(() => { if (!store.getSnapshot().tasks) void store.loadTasks() }, [store])
+  const agentService = services?.agentCenter
+  const workspaceRoot = state.workspace?.workspaceRoot
+  const runtimeStore = useMemo(() => createAgentCenterStore(agentService), [agentService, workspaceRoot])
+  const getRuntime = useCallback(() => runtimeStore.snapshot(), [runtimeStore])
+  const runtime = useSyncExternalStore(runtimeStore.subscribe, getRuntime, getRuntime)
+  useEffect(() => {
+    if (!workspaceRoot || !agentService) return
+    void runtimeStore.connect()
+    const interval = setInterval(() => { void runtimeStore.loadOverview() }, 15000)
+    return () => { clearInterval(interval); runtimeStore.dispose() }
+  }, [workspaceRoot, agentService, runtimeStore])
   const cockpit = state.cockpit
   const summary = cockpit?.summary
   const projects = cockpit?.projects || []
   const loading = state.loading.includes('cockpit')
-  const tasksLoading = state.loading.includes('tasks')
-  const running = state.tasks ? state.tasks.filter(task => task.status === 'running').length : null
-  const transitioning = state.tasks?.filter(task => task.status !== 'running' && ACTIVE.has(task.status)).length ?? 0
+  const counts = cockpit && runtime.overviewUpdatedAt && !runtime.overviewError && !runtime.overviewStale
+    ? runtimeOverviewCounts(runtime.summaries, projects.map(row => row.id)) : null
+  const running = counts?.running ?? null
+  const transitioning = counts?.queued ?? 0
   const accessible = (projectId: string): boolean => !!state.workspace?.projects.some(project => project.id === projectId)
   const filtered = useMemo(() => {
     const keyword = query.trim().toLowerCase()
@@ -295,7 +304,10 @@ export function ProjectOverview({ store, state, navigate }: ModuleProps) {
     if (store.getSnapshot().filters.projectId === projectId) { enter(); return }
     void store.selectProject(projectId).then(enter)
   }
-  const reload = (): void => { if (!loading) void store.loadCockpit() }
+  const reload = (): void => {
+    if (!loading) void store.loadCockpit()
+    if (workspaceRoot && agentService) void runtimeStore.loadOverview()
+  }
 
   if (!cockpit) return <div className="twb-module twb-cockpit">{loading ? <Loading label="正在汇总可访问项目…" /> : <section className="twb-card"><Empty title="未能读取全局概览" action={<button onClick={() => { void store.loadCockpit() }}>重试汇总</button>}><p>{state.error ? '读取失败，请重试。' : '请先在项目配置中选择项目数据目录。'}</p></Empty></section>}</div>
 
@@ -312,7 +324,7 @@ export function ProjectOverview({ store, state, navigate }: ModuleProps) {
       <section className="twb-overview" aria-label="全局指标">
         <Metric label="项目总数" value={summary?.projects ?? projects.length} note="当前可访问项目" tone="blue" />
         <Metric label="待处理事项" value={summary?.pending === null || summary?.pending === undefined ? <Unknown /> : summary.pending} note={summary?.pending === null || summary?.pending === undefined ? '未读取' : '全部项目合计'} tone={metricTone(summary?.pending, 'amber')} />
-        <Metric label="运行中任务" value={running === null ? (tasksLoading ? '读取中…' : <Unknown title="执行记录暂未返回任务数。运行总览可查看 Agent 任务。" />) : running} note={running === null ? (tasksLoading ? '正在读取任务' : '任务数暂不可用') : transitioning ? '另有 ' + transitioning + ' 项排队或切换中' : '仅计正在执行的工作台任务'} tone={metricTone(running, 'blue')} />
+        <Metric label="运行中任务" value={running === null ? (runtime.overviewLoading ? '读取中…' : <Unknown title="未能读取完整的 Agent 运行总览。" />) : running} note={running === null ? (runtime.overviewLoading ? '正在读取运行总览' : '运行状态暂不可用') : transitioning ? '另有 ' + transitioning + ' 项等待执行' : '与 Agent 中心运行总览一致'} tone={metricTone(running, 'blue')} />
       </section>
     </section>
 
@@ -328,11 +340,13 @@ export function ProjectOverview({ store, state, navigate }: ModuleProps) {
         ? <Empty title="没有可展示的项目" action={<><button disabled={!state.workspace?.configured} onClick={() => store.openProjectInit()}>新建项目</button><button disabled={!state.workspace?.configured} onClick={() => store.openProjectAttach()}>接入已有项目</button></>}><p>新建项目或接入已有项目后重新汇总。</p></Empty>
         : !filtered.length
           ? <Empty title="没有匹配的项目"><p>换个关键词试试，或清空搜索框查看全部项目。</p></Empty>
-          : <div className="twb-table-scroll"><table><thead><tr><th>项目</th><th>关键进度</th><th>待处理</th><th>风险提示</th><th>操作</th></tr></thead><tbody>{filtered.map(project => <tr key={project.id}>
+          : <div className="twb-table-scroll"><table><thead><tr><th>项目</th><th className="twb-project-digest-column">关键进度</th><th>待处理</th><th>风险提示</th><th>操作</th></tr></thead><tbody>{filtered.map(project => <tr key={project.id}>
             <td><strong>{project.name || '未命名项目'}</strong><details className="twb-identity"><summary>项目信息</summary><code>{project.id}</code><code>{project.path}</code></details></td>
             <td>{progressCell(project.summary, destination => enterProject(project.id, destination), accessible(project.id))}</td>
             <td>{project.pending === null ? <Unknown /> : project.pending}</td>
-            <td>{riskCell(project)}</td>
+            <td>{riskCell(project.id === state.filters.projectId && state.assets?.warnings.length
+              ? { ...project, warnings: [...new Set([...project.warnings, ...state.assets.warnings])] }
+              : project)}</td>
             <td><div className="twb-inline-actions"><button aria-label={`进入项目：${project.name || project.id}`} disabled={!accessible(project.id)} onClick={() => enterProject(project.id)}>进入项目</button></div></td>
           </tr>)}</tbody></table></div>}
     </section>

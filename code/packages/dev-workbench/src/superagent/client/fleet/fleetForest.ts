@@ -42,8 +42,9 @@ export interface FleetProps {
   onOpenTaskConversation?: () => void
 }
 
-export function fleetDetail(store: SuperagentStore): TicketDetailView | undefined {
-  return store.snapshot().detail
+export function fleetDetail(store: SuperagentStore, ticketId: string): TicketDetailView | undefined {
+  const detail = store.snapshot().detail
+  return detail?.ticket.ticketId === ticketId ? detail : undefined
 }
 
 /** 与主工作树 WorkflowTree 的 executed 判定一致：只回答「谁真的在做、做到哪」。 */

@@ -234,6 +234,6 @@ export function ProjectModal({ store, state, services, dialog, busy }: { store: 
     </section>}
     {(dialog.error || localError) && <div className="twb-project-error twb-alert" role="alert"><span>{dialog.error || localError}</span></div>}
     </div>
-    <div className="twb-project-actions">{blockedReason && <small className="twb-muted" role="status">{blockedReason}</small>}<button type="button" disabled={busy || starting} onClick={close}>取消</button>{dialog.mode === 'init' ? <button type="button" className="twb-primary" disabled={!canContinue || busy} onClick={() => { void start() }}>{starting ? '正在连接 Agent…' : '继续'}</button> : <button type="button" className={dialog.deleteFiles ? 'twb-danger' : 'twb-primary'} disabled={busy} onClick={() => { void store.removeProject() }}>{busy ? '正在保存…' : dialog.deleteFiles ? '确认移除并删除文件' : '确认移除项目'}</button>}</div>
+    <div className="twb-project-actions">{blockedReason && <small className="twb-muted" role="status">{blockedReason}</small>}<button type="button" disabled={busy || starting} onClick={close}>取消</button>{dialog.mode === 'init' ? <button type="button" className="twb-primary" disabled={!canContinue || busy} onClick={() => { void start() }}>{starting ? '正在连接 Agent…' : '继续到初始化会话'}</button> : <button type="button" className={dialog.deleteFiles ? 'twb-danger' : 'twb-primary'} disabled={busy} onClick={() => { void store.removeProject() }}>{busy ? '正在保存…' : dialog.deleteFiles ? '确认移除并删除文件' : '确认移除项目'}</button>}</div>
   </div></div>
 }

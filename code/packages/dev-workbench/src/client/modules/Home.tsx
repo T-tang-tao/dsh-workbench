@@ -86,17 +86,17 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
   const openMainControl = async (workId: string): Promise<void> => {
     setPendingHandoffWorkId(workId)
     if (!services?.superagentWorkControl) {
-      setHandoffError('SuperAgent 主控服务未加载。工作任务已经创建，可以重试打开主控。')
+      setHandoffError('SuperAgent 主控服务未加载。工作任务已经创建，可以重试交接主控。')
       return
     }
     setHandoffBusy(true)
     setHandoffError('')
     try {
-      await services.superagentWorkControl.open(workId)
+      await services.superagentWorkControl.open(workId, { kickoff: true })
       setPendingHandoffWorkId('')
       setHandoffError('')
       await load()
-      store.notify('工作任务已创建，并已交给 SuperAgent 主控安排。')
+      store.notify('工作已创建，已向 SuperAgent 主控发送规划请求。')
     } catch (reason) {
       // Work 已存在：保留原 ID，只允许重试打开主控，不能重新创建 Work。
       setHandoffError(errorText(reason))
@@ -179,7 +179,7 @@ export function Home({ store, state, navigate, services, projectId, onProjectCha
       {createError && <div className="twb-alert" role="alert"><strong>工作创建失败</strong><span>{createError}</span></div>}
       {listError && <div className="twb-alert" role="status"><strong>工作列表刷新失败</strong><span>{listError}。已有列表快照会保留，可以重试刷新。</span></div>}
       {handoffError && pendingHandoffWorkId && <div className="twb-alert" role="alert">
-        <strong>工作已创建，主控打开失败</strong>
+        <strong>工作已创建，主控交接失败</strong>
         <span>工作编号：{pendingHandoffWorkId} · {handoffError}</span>
         <div className="twb-inline-actions">
           <button disabled={handoffBusy} onClick={() => { void openMainControl(pendingHandoffWorkId) }}>{handoffBusy ? '正在重试…' : '重试打开主控'}</button>

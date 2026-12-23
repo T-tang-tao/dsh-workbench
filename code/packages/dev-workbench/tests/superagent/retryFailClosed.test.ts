@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -128,6 +128,7 @@ describe('retry fail-closed', () => {
   let ensureCalls: string[]
   let stopOutcome: StopOutcome
   let releaseError: Error | undefined
+  let checkpointPaths: string[]
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'sa-retry-fc-'))
@@ -139,6 +140,7 @@ describe('retry fail-closed', () => {
       observation: { state: 'stopped', source: 'agents', epoch: 'test', at: NOW },
     }
     releaseError = undefined
+    checkpointPaths = ['code/tests/test_login.py']
 
     const config = { ...DEFAULT_CONFIG, maxConcurrentWorkers: 3, artifactsSubdir: '.dev-workbench/superagent' }
     const project = { id: 'demo', name: 'Demo', projectRoot: root }
@@ -171,6 +173,7 @@ describe('retry fail-closed', () => {
       },
       releaseForAssignment: async () => undefined,
       reconcile: async () => undefined,
+      directoryCheckpointPaths: async () => checkpointPaths,
     }
     service = new SuperagentService({
       store,
@@ -193,6 +196,94 @@ describe('retry fail-closed', () => {
     await store.putSession(sessionOf())
     await store.putIsolation(isolationOf(root))
   }
+
+  async function seedRecheck(locator = 'code/tests/test_login.py::test_login'): Promise<void> {
+    const ticket = ticketOf(root)
+    const id = ticket.ticketId
+    await store.putTicket({
+      ...ticket, stage: 'development', latestEvalId: 'old-eval',
+      activeStepId: 'produce', blockedReason: 'formal-test',
+      plan: [
+        { id: 'produce', title: 'Develop', stage: 'development', role: 'execute', agentId: 'agent-developer', instruction: 'Implement', status: 'FAILED' },
+        { id: 'review', title: 'Independent review', stage: 'development', role: 'review', agentId: 'agent-code-reviewer', instruction: 'Review', status: 'PENDING' },
+      ],
+      stages: ticket.stages.map(stage => stage.name === 'development' ? { ...stage, status: 'FAILED' } : stage),
+    })
+    await store.putAssignment({ ...assignmentOf(), stage: 'development', stepId: 'produce', endReason: 'COMPLETED', isolationId: 'iso-old' })
+    await store.putSession({ ...sessionOf(), status: 'SUCCEEDED' })
+    await store.putIsolation({ ...isolationOf(root), status: 'released' })
+    await store.putReport({ reportId: 'old-report', ticketId: id, assignmentId: 'asg-old', sessionId: 'sa-old', state: 'ready',
+      summary: 'Implementation handed over', deliverables: ['code/tests/test_login.py'], unresolved: [], createdAt: NOW,
+      evidence: [{ acId: 'AC-1', kind: 'test', locator, note: 'test definition' }],
+    })
+    await store.putEval({ evalId: 'old-eval', ticketId: id, assignmentId: 'asg-old', stage: 'development', gate: 'INCOMPLETE',
+      checks: [{ name: 'formal-test', ok: false, detail: 'No execution proof' }], summary: 'formal-test', createdAt: NOW,
+    })
+  }
+
+  it('rechecks the original report without spawning a worker or approving independent review', async () => {
+    await seedRecheck()
+    const result = await service.recheckDirectoryStepReport('SA-RETRY-FC', 'old-eval')
+    expect(result.status).toBe('REVIEW')
+    const current = store.ticket('SA-RETRY-FC')!
+    expect(current.plan.map(step => step.status)).toEqual(['PASSED', 'PENDING'])
+    expect(store.eval(current.latestEvalId!)).toMatchObject({ gate: 'PASS', formalQuality: { status: 'not-run' } })
+    expect(store.eval('old-eval')?.gate).toBe('INCOMPLETE')
+    expect(ensureCalls).toEqual([])
+    await expect(service.recheckDirectoryStepReport('SA-RETRY-FC', 'old-eval')).rejects.toThrow()
+    expect(store.evals(current.ticketId)).toHaveLength(2)
+  })
+
+  it.each(['released', 'vanished after confirmed stop', 'still exists', 'not stopped', 'port may be held'])(
+    'rechecks an existing test design without a formal run if cleanup is %s', async cleanup => {
+    await seedRecheck()
+    checkpointPaths = ['workspace/docs/test-plan.md']
+    const id = 'SA-RETRY-FC'
+    await store.updateTicket(id, item => ({
+      ...item, stage: 'testing', plan: [
+        { id: 'produce', title: 'Design tests', stage: 'testing', agentId: 'agent-tester', instruction: 'Design', status: 'FAILED' },
+        { id: 'verify', title: 'Verify real run', stage: 'testing', agentId: 'agent-tester', instruction: 'Verify', dependsOn: ['produce'], status: 'PENDING' },
+      ],
+    }))
+    await store.updateAssignment('asg-old', item => ({ ...item, stage: 'testing' }))
+    await store.putReport({ ...store.report('old-report')!, deliverables: checkpointPaths,
+      evidence: [{ acId: 'AC-1', kind: 'file', locator: checkpointPaths[0], note: 'design only' }],
+    })
+    await store.putEval({ ...store.eval('old-eval')!, stage: 'testing' })
+    if (cleanup !== 'released') {
+      const executionRoot = join(root, 'isolated-worker')
+      if (cleanup === 'still exists') await mkdir(executionRoot)
+      await store.updateIsolation('iso-old', item => ({
+        ...item,
+        executionRoot,
+        status: 'failed',
+        releasedAt: NOW,
+        releaseReason: 'Windows EBUSY',
+        port: cleanup === 'port may be held' ? 49152 : undefined,
+        stop: cleanup === 'not stopped' ? undefined : {
+          state: 'stop-confirmed', requestedAt: NOW, reason: 'ready', requestedBy: 'report', confirmedAt: NOW,
+        },
+      }))
+    }
+    if (!['released', 'vanished after confirmed stop'].includes(cleanup)) {
+      await expect(service.recheckDirectoryStepReport(id, 'old-eval')).rejects.toThrow()
+      expect(store.ticket(id)).toMatchObject({ status: 'BLOCKED', latestEvalId: 'old-eval' })
+      expect(ensureCalls).toEqual([])
+      return
+    }
+    const result = await service.recheckDirectoryStepReport(id, 'old-eval')
+    expect(result.status).toBe('REVIEW')
+    expect(store.ticket(id)?.plan.map(step => step.status)).toEqual(['PASSED', 'PENDING'])
+    expect(store.eval(store.ticket(id)!.latestEvalId!)?.formalQuality?.status).toBe('not-run')
+    expect(ensureCalls).toEqual([])
+  })
+
+  it.each(['run:missing', 'code/tests/wrong.py::test_login'])('rejects unverified evidence %s without changing the blocked ticket', async locator => {
+    await seedRecheck(locator)
+    await expect(service.recheckDirectoryStepReport('SA-RETRY-FC', 'old-eval')).rejects.toThrow()
+    expect(store.ticket('SA-RETRY-FC')).toMatchObject({ status: 'BLOCKED', latestEvalId: 'old-eval' })
+    expect(ensureCalls).toEqual([])
+  })
 
   it('停止超时时不创建新 Session，Ticket 以 RETRY_STOP_UNCONFIRMED 阻塞', async () => {
     await seed()

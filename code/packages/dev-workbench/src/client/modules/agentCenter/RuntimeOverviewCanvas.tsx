@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import type { BoardView, TaskWorkflow } from '../../../superagent/shared/api.js'
 import { NODE_STATUS_LABEL, STATUS_LABEL } from '../../../superagent/client/labels.js'
 import { type ProjectFleetSummary, timeLabel } from './agentCenterView.js'
-import { runtimeBucket, runtimeNodeTone, type RuntimeBucket, type FlowTone } from './runtime-canvas-model.js'
+import { runtimeTaskBucket, runtimeNodeTone, type RuntimeBucket, type FlowTone } from './runtime-canvas-model.js'
 import { SceneFlowGraph, type SceneFlowNode, type SceneFlowEdge } from './SceneFlowGraph.js'
 
 const groups: [RuntimeBucket, string][] = [['running','正在运行'],['attention','需要处理'],['unknown','状态待同步'],['queued','等待执行'],['ready','未启动'],['ended','已结束']]
@@ -33,7 +33,7 @@ export function RuntimeOverviewCanvas({ rows, stale, updatedAt, loadBoard, onTic
     const entries = (board?.tickets ?? []).map(summary => {
       const task = tasks.get(summary.ticket.ticketId)
       const current = task && activeNode(task)
-      return { summary, task, current, bucket: runtimeBucket(summary.ticket, fresh && Boolean(current || summary.activeAgent?.sessionId)) }
+      return { summary, task, current, bucket: runtimeTaskBucket(summary, task, fresh) }
     })
     const isOpen = opened[id] ?? entries.some(item => item.bucket === 'running' || item.bucket === 'attention')
     return { row, fresh, entries, signature, detail, isOpen }

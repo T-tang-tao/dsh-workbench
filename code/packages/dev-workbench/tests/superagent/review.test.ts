@@ -141,6 +141,8 @@ describe('submitReview', () => {
   let sessionAssignmentId: string
   let reviewerPreset: string
   let deliverables: DeliverableRecord[]
+  let currentRequirementVersion: string | undefined
+  let requirementEval: import('../../src/superagent/host/schema.ts').EvalRecord | undefined
 
   function makeStore(): Store {
     return {
@@ -161,6 +163,8 @@ describe('submitReview', () => {
       }),
       putReview: async (value: ReviewRecord) => { reviews.push(value) },
       reviews: () => [...reviews],
+      eval: () => requirementEval,
+      evals: () => requirementEval ? [requirementEval] : [],
       deliverables: () => [...deliverables],
       appendEvent: async (_ticketId: string, type: string, message: string) => { events.push({ type, message }) },
     } as unknown as Store
@@ -171,7 +175,7 @@ describe('submitReview', () => {
       store: makeStore(),
       config: { ...DEFAULT_CONFIG, artifactsSubdir: '.dev-workbench/superagent' },
       runtime: {} as Runtime,
-      workbench: {} as WorkbenchPort,
+      workbench: { registeredRequirement: async () => currentRequirementVersion } as WorkbenchPort,
       policy: {
         identity: (sessionId: string) => sessionId === SESSION
           ? { sessionId, ticketId: ticket.ticketId, assignmentId: 'asg-1', agentId: assignmentAgentId, role: 'worker', preset: reviewerPreset }
@@ -198,6 +202,8 @@ describe('submitReview', () => {
     reviews = []
     events = []
     deliverables = []
+    currentRequirementVersion = undefined
+    requirementEval = undefined
     assignmentRole = 'review'
     assignmentStatus = 'RUNNING'
     assignmentAgentId = 'agent-code-reviewer'
@@ -299,7 +305,45 @@ describe('submitReview', () => {
     const view = await makeService().submitReview(own as never, SESSION)
     expect(view.artifactId).toBe('DEV_WORKBENCH-REQ-900')
     expect(view.targetKind).toBe('requirement')
+    // A newly version-bound draft cannot be reviewed against an older snapshot.
+    deliverables[0].assetVersionId = 'rv-current'
+    await expect(makeService().submitReview({ ...own, artifactRevision: 'rv-old' } as never, SESSION))
+      .rejects.toThrow(/需求版本/)
+    currentRequirementVersion = 'rv-current'
+    const exact = await makeService().submitReview({ ...own, artifactRevision: 'rv-current' } as never, SESSION)
+    expect(exact.artifactRevision).toBe('rv-current')
+    currentRequirementVersion = 'rv-new'
+    await expect(makeService().submitReview({ ...own, artifactRevision: 'rv-current' } as never, SESSION))
+      .rejects.toThrow(/需求版本已变更/)
   })
+
+  it('does not advance a verified requirement stage after its canonical version changes', async () => {
+    ticket = makeTicket({
+      projectRoot: root, stage: 'requirements', status: 'REVIEW', latestEvalId: 'eval-approval',
+      stages: [{ name: 'requirements', status: 'REVIEW' }],
+      plan: [],
+    })
+    requirementEval = {
+      evalId: 'eval-approval', ticketId: ticket.ticketId, assignmentId: 'asg-1', stage: 'requirements',
+      gate: 'PASS', checks: [], summary: 'ok', createdAt: '2026-12-11T00:00:00Z',
+      verifiedRequirements: [{ requirementId: 'LOGIN-REQ-001', versionId: 'rv-reviewed' }],
+    }
+    currentRequirementVersion = 'rv-new'
+    const service = makeService() as unknown as {
+      advanceTicket(id: string, actor: 'human'): Promise<unknown>
+    }
+    Object.assign(service, { view: () => ({ status: ticket.status }) })
+    const proof = requirementEval.verifiedRequirements
+    requirementEval = { ...requirementEval, verifiedRequirements: undefined }
+    await expect(service.advanceTicket(ticket.ticketId, 'human')).rejects.toThrow(/需求入库/)
+    expect(ticket.status).toBe('REVIEW')
+    requirementEval = { ...requirementEval, verifiedRequirements: proof }
+    await expect(service.advanceTicket(ticket.ticketId, 'human')).rejects.toThrow(/需求版本已变更/)
+    expect(ticket.status).toBe('REVIEW')
+    currentRequirementVersion = 'rv-reviewed'
+    await expect(service.advanceTicket(ticket.ticketId, 'human')).resolves.toMatchObject({ status: 'COMPLETED' })
+  })
+
 
   it('accepts an integration review only with a full AC coverage matrix', async () => {
     assignmentStage = 'delivery'

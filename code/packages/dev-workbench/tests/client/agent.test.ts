@@ -164,6 +164,22 @@ describe('Agent handoff', () => {
     expect(prompt).not.toContain('第一条需求草稿')
     expect(prompt).toContain('不要询问、不要生成任何业务需求或首条需求草稿')
   })
+  it('queues initialization without opening a native conversation before the Workbench can route it', async () => {
+    const opened: unknown[] = []
+    const services = {
+      workspaces: { create: async () => ({ workspaceId: 'w-init' }) },
+      sessions: {
+        create: async () => 's-init',
+        using: async (_id: string, _options: unknown, callback: (value: unknown) => Promise<unknown>) =>
+          callback({ binding: { session: { prompt: async () => ({ ok: true, value: { accepted: true } }) } } }),
+      },
+      uiWorkspace: { openSession: (id: unknown) => opened.push(id) },
+    } as unknown as AgentServices
+    const initContext: ProjectInitAgentContext = { workspaceRoot: 'C:/workspace', initId: 'init-1', source: 'unsure', brief: '' }
+    await expect(dispatchProjectInitSession(services, initContext, 'plan')).resolves.toMatchObject({ sessionId: 's-init', accepted: true })
+    expect(opened).toEqual([])
+  })
+
   it('uses the read-only project-init preset instead of the general testing preset', async () => {
     const events: unknown[] = []
     const services = {

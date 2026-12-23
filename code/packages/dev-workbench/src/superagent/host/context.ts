@@ -4,6 +4,7 @@ import type {
   TaskContextView, TaskOrigin, TicketLink,
 } from '../shared/api.ts'
 import { reviewTargetFor } from './agents.ts'
+import { testingStepPurpose } from './testing-step.ts'
 import { nextPendingStep } from './plan.ts'
 import type { TicketRecord } from './schema.ts'
 import type { WorkbenchAsset } from './workbench.ts'
@@ -180,6 +181,9 @@ export function nextActionFor(
   // PAUSED 只有一个合法动作：resumeTicket 把状态改回 READY。用 continue 会把看板
   // 送进 continueTicket，而它只接受 READY，用户看到的是「不能继续」。
   if (ticket.status === 'PAUSED') return { kind: 'resume', label: '恢复任务', detail: flow }
+  if (ticket.status === 'BLOCKED' && ticket.quarantine?.state === 'quarantined') {
+    return { kind: 'wait', label: '待确认旧执行已停止', detail: '已保留原执行目录。确认旧执行停止前，不启动新 Worker。' }
+  }
   if (ticket.status === 'BLOCKED') {
     if (!context.canContinue) {
       return {
@@ -205,6 +209,17 @@ export function nextActionFor(
       }
     }
     if (options.gate === 'PASS') {
+      if (nextStep?.role === 'review' && nextStep.stage === ticket.stage) {
+        const targetKind = nextStep.reviewTarget ?? reviewTargetFor(nextStep.stage)
+        const subject = targetKind === 'code' ? '代码' : targetKind === 'integration' ? '交付' : '需求'
+        const resumed = targetKind === 'code' && ticket.latestEvalId?.startsWith('eval-recheck-')
+        return options.reviewMode === 'manual' || resumed
+          ? { kind: 'start-review', label: `启动${subject}独立审核`, detail: '先派发 Reviewer；审核通过之后才能验收阶段', targetKind }
+          : { kind: 'wait', label: `等待${subject}独立审核`, detail: '开发交付的复核不等于独立审核；审核尚未完成，不能验收阶段', targetKind }
+      }
+      if (nextStep?.stage === 'testing' && testingStepPurpose(ticket, ticket.activeStepId) === 'prepare') {
+        return { kind: 'continue', label: `继续：${nextStep.title}`, detail: '只完成了当前测试准备步骤，尚未通过正式测试。' }
+      }
       if (nextStep?.stage === 'development' && (nextStep.role ?? 'execute') === 'execute' && nextStep.engineeringMode === 'deep') {
         return { kind: 'continue', label: '继续深度审视', detail: '显式审视步骤需要独立执行证据，不能由前序汇报代替' }
       }

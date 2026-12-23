@@ -2,7 +2,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { Work } from '../../src/shared/api.js'
-import { WorkRow } from '../../src/client/WorkCenter.js'
+import { WorkRow, workListGroups } from '../../src/client/WorkCenter.js'
 
 const work = (patch: Partial<Work> = {}): Work => ({
   workId: '00000000-0000-4000-8000-000000000001',
@@ -41,6 +41,18 @@ const render = (item: Work, projects: { id: string; name?: string }[] = []) => r
     onDelete: vi.fn(),
   }),
 )
+
+describe('work list group defaults', () => {
+  it('shows unstarted work when no active groups need attention, without opening finished work', () => {
+    expect(workListGroups([work(), work({ status: 'completed' })]).map(({ label, expanded }) => [label, expanded]))
+      .toEqual([['未开始', true], ['已结束', false]])
+  })
+
+  it('keeps waiting and in-progress work ahead of a folded backlog', () => {
+    expect(workListGroups([work(), work({ status: 'in_progress' }), work({ status: 'waiting_human' })]).map(({ label, expanded }) => [label, expanded]))
+      .toEqual([['待处理', true], ['进行中', true], ['未开始', false]])
+  })
+})
 
 describe('WorkRow', () => {
   it('renders a left-aligned row without repeating the goal as the title', () => {

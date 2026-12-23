@@ -79,10 +79,9 @@ def _known_requirement_ids(project: Path) -> set[str]:
 
 
 def _check_requirement_ids(project: Path, ids: list[str]) -> None:
-    known = _known_requirement_ids(project)
-    # 台账还没有任何需求时无法判存（新建项目/测试骨架）：跳过存在性校验，不阻断方案草稿。
-    if not known:
+    if not ids:
         return
+    known = _known_requirement_ids(project)
     unknown = [item for item in ids if item not in known]
     if unknown:
         raise ValueError(f"关联需求编号不存在：{'、'.join(unknown)}")
@@ -95,10 +94,9 @@ def _known_feedback_ids(project: Path) -> set[str]:
 
 
 def _check_feedback_ids(project: Path, ids: list[str]) -> None:
-    known = _known_feedback_ids(project)
-    # 反馈台账为空时无法判存（新建项目常见）：跳过存在性校验，不阻断方案草稿。
-    if not known:
+    if not ids:
         return
+    known = _known_feedback_ids(project)
     unknown = [item for item in ids if item not in known]
     if unknown:
         raise ValueError(f"关联反馈编号不存在：{'、'.join(unknown)}")

@@ -122,7 +122,7 @@ export interface SuperagentTaskHandoff {
 export interface SuperagentWorkControl {
   scenarioDraft?(workId: string): Promise<WorkScenarioDraft | null>
   confirmScenarioDraft?(workId: string, draftId: string): Promise<{ ticketId: string }>
-  open(workId: string): Promise<{ sessionId: string }>
+  open(workId: string, options?: { kickoff?: boolean }): Promise<{ sessionId: string }>
 }
 /** 项目·工作任务页只读展示的任务卡；由 SuperAgent 计算，不在工作台持久化。 */
 export interface SuperagentTaskCard {
@@ -482,13 +482,12 @@ export async function dispatchProjectInitSession(services: AgentServices, contex
   await services.sessions.using(target, { source: 'testWorkbenchTask' }, async reference => {
     const result = await reference.binding.session.prompt([{ type: 'text', text: prompt }], 'queue')
     if (!result.ok) throw new Error(result.error.message)
-    services.uiWorkspace.openSession(target)
   })
   return { sessionId, initId: context.initId, accepted: true }
 }
 
 /** 追加一轮对话：用户在右侧面板点「调整方案」后继续与同一个会话沟通。 */
-export async function sendSessionMessage(services: AgentServices, sessionId: string, text: string): Promise<void> {
+export async function sendSessionMessage(services: AgentServices, sessionId: string, text: string, { reveal = true }: { reveal?: boolean } = {}): Promise<void> {
   if (!sessionId || !text.trim()) throw new Error('需要会话编号与消息内容。')
   type SessionTarget = Parameters<AgentServices['sessions']['using']>[0]
   const target = sessionId as SessionTarget
@@ -496,5 +495,5 @@ export async function sendSessionMessage(services: AgentServices, sessionId: str
     const result = await reference.binding.session.prompt([{ type: 'text', text }], 'queue')
     if (!result.ok) throw new Error(result.error.message)
   })
-  services.uiWorkspace.openSession(target)
+  if (reveal) services.uiWorkspace.openSession(target)
 }

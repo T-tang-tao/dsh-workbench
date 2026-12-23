@@ -69,7 +69,7 @@ export function EventFooter({ filtered, total, hidden, clipped, isFiltered }: {
 }
 
 export function PulseEvents({ task, store, services, selectedNodeId, focus: focusProp, onFocus }: FleetProps) {
-  const detail = fleetDetail(store)
+  const detail = fleetDetail(store, task.ticket.ticketId)
   const rows = useMemo(() => buildFleetEvents(task, detail), [task, detail])
   const focus = useMemo(
     () => focusProp ?? buildFleetFocus(task, detail, selectedNodeId),

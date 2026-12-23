@@ -38,11 +38,21 @@ it.skipIf(!browser)('keeps editor and horizontally scrollable lists inside a nar
             <fieldset class="twb-scenario-options"><legend>启用场景</legend><label>测试</label><label>发布</label></fieldset>
           </div>
         </section>
+        <section class="twb-card"><div class="twb-section-head"><h2>需求</h2><div class="twb-inline-actions">
+          <details class="twb-more" open><summary>更多</summary><div class="twb-more-menu"><button>模块管理</button></div></details>
+        </div></div><div style="height:140px"></div></section>
+        <div class="twb-project-dialog twb-req-form twb-proposal-revise-dialog" style="max-height:350px">
+          <div class="twb-project-heading">编辑方案正文</div><div class="twb-req-fields twb-project-dialog-body"><div style="min-height:650px">表单内容</div></div>
+          <div class="twb-project-actions"><button>取消</button><button>保存修订</button></div>
+        </div>
         <section class="twb-env-layout"><aside class="twb-env-list">环境</aside><div class="twb-env-editor">HTTP</div></section>
         <section class="twb-editor-panel"><fieldset class="twb-editor-fields"><div class="twb-editor twb-editor-structured">
           <div class="twb-request-line"><select aria-label="请求方法"><option>GET</option></select><input aria-label="接口路径" value="/api/health" /></div>
         </div></fieldset></section>
         ${table}
+        <div class="twb-project-digest-wrap" style="max-width:${width > 500 ? 285 : 230}px">
+          <div class="twb-project-digest"><button>需求覆盖</button><button>功能用例</button><button>未关闭缺陷</button></div>
+        </div>
         <form class="twb-work-plan-form"><fieldset class="twb-step-dependencies"><div class="twb-step-dependency-list">
           <label><input type="checkbox" /><span>1. 核对前置步骤</span></label>
         </div></fieldset></form>
@@ -63,11 +73,17 @@ it.skipIf(!browser)('keeps editor and horizontally scrollable lists inside a nar
         menuCanEscapeToolbar: getComputedStyle(page.querySelector('.twb-section-meta')).overflowY === 'visible'
           && box('.twb-project-menu-panel').bottom > box('.twb-section-meta').bottom
           && box('.twb-project-menu-panel').right <= page.getBoundingClientRect().right,
+        sectionMenuAnchored: Math.abs(box('.twb-more-menu').right - box('.twb-more > summary').right) <= 2
+          && box('.twb-more-menu').top - box('.twb-more > summary').bottom >= 0
+          && box('.twb-more-menu').top - box('.twb-more > summary').bottom <= 10,
+        proposalFooterVisible: box('.twb-proposal-revise-dialog .twb-project-actions').bottom <= box('.twb-proposal-revise-dialog').bottom
+          && page.querySelector('.twb-proposal-revise-dialog .twb-project-dialog-body').scrollHeight > page.querySelector('.twb-proposal-revise-dialog .twb-project-dialog-body').clientHeight,
         settingsInset: box('.twb-config-scope').left - box('.twb-scenario-composition').left >= 12,
         settingsGroupsSpaced: box('.twb-scenario-options').top - box('.twb-config-scope').bottom >= 12,
         settingsFits: box('.twb-scenario-options').right <= box('.twb-scenario-composition').right,
         tableFits,
         tableScrolls: region.scrollWidth > region.clientWidth,
+        digestRows: new Set([...page.querySelectorAll('.twb-project-digest button')].map(button => button.getBoundingClientRect().top)).size,
         editorContainsInputs: inputs.every(input => input.getBoundingClientRect().right <= editor.right),
         dependencyIsInline: getComputedStyle(page.querySelector('.twb-step-dependency-list label')).flexDirection === 'row'
           && box('.twb-step-dependency-list input').width < 30
@@ -85,9 +101,12 @@ it.skipIf(!browser)('keeps editor and horizontally scrollable lists inside a nar
   const [wide, narrow] = JSON.parse(result!)
   expect(wide.environmentStacked).toBe(false)
   expect(wide.menuCanEscapeToolbar).toBe(true)
+  expect(wide.sectionMenuAnchored).toBe(true)
+  expect(wide.proposalFooterVisible).toBe(true)
+  expect(wide.digestRows).toBe(1)
   expect([wide.settingsInset, wide.settingsGroupsSpaced, wide.settingsFits]).toEqual([true, true, true])
   expect(narrow).toEqual({
-    environmentStacked: true, menuCanEscapeToolbar: true, settingsInset: true, settingsGroupsSpaced: true, settingsFits: true, tableFits: true, tableScrolls: true, editorContainsInputs: true, dependencyIsInline: true,
+    environmentStacked: true, menuCanEscapeToolbar: true, sectionMenuAnchored: true, proposalFooterVisible: true, settingsInset: true, settingsGroupsSpaced: true, settingsFits: true, tableFits: true, tableScrolls: true, digestRows: 3, editorContainsInputs: true, dependencyIsInline: true,
   })
 }, 25_000)
 
@@ -143,7 +162,8 @@ it.skipIf(!browser)('shows the team flow automatically, switches enabled scenes 
         "const clickRun=s=>[...run().querySelectorAll('button')].find(b=>b.querySelector('strong').textContent===s).click();",
         "const finishRuntime=(team)=>{const g=run(); const first=[...g.querySelectorAll('button strong')].map(n=>n.textContent);clickRun('QA 项目');setTimeout(()=>{clickRun('未启动');setTimeout(()=>{clickRun('待办的 QA 任务');setTimeout(()=>{clickRun('方案阶段');setTimeout(()=>{const result={first,edges:g.querySelectorAll('svg path').length,details:document.querySelector('[aria-label=\"所选运行详情\"] h3').textContent,boardReads,selectedVisible:(()=>{const n=g.querySelector('.is-selected').getBoundingClientRect(),p=g.getBoundingClientRect();return n.left>=p.left&&n.right<=p.right;})(),detailsBelow:document.querySelector('[aria-label=\"所选运行详情\"]').getBoundingClientRect().top>=g.getBoundingClientRect().bottom,animated:g.querySelectorAll('path.is-running').length};document.querySelector('#result').textContent=JSON.stringify({...team,runtime:result});},40)},60)},50)},80)};",
         "const take=()=>{const g=graph();const n=[...g.querySelectorAll('button.twb-team-node')];return {inset:document.querySelector('.twb-team-scene-toolbar').getBoundingClientRect().left-document.querySelector('[aria-label=\"工作流程\"]').getBoundingClientRect().left,n:n.map(i=>i.querySelector('strong').textContent),leftToRight:n[1].getBoundingClientRect().left>n[0].getBoundingClientRect().right,edge:g.querySelectorAll('path.twb-team-edge').length,scroll:g.scrollWidth>g.clientWidth};};",
-        "const ready=()=>{if(!graph()){setTimeout(ready,30);return}const first=take();const s=document.querySelector('[aria-label=\"团队画布场景\"]');s.value='ui-design';s.dispatchEvent(new Event('change',{bubbles:true}));setTimeout(()=>{const second=take();graph().querySelectorAll('button.twb-team-node')[1].click();setTimeout(()=>{const details=document.querySelector('[aria-label=\"场景与步骤详情\"] h3').textContent;finishRuntime({first,second,details,reads,writes,options:[...s.options].map(o=>o.value),hasEditForm:!!document.querySelector('[aria-label=\"场景组合\"]')});},50)},70);};",
+        "const checkSettings=(done)=>{const find=(s)=>[...document.querySelectorAll('button')].find(b=>b.textContent===s);find('配置场景组合').click();setTimeout(()=>{const form=document.querySelector('[aria-label=\"场景组合\"]');const back=find('返回工作流程');if(!back){done({hasBack:false});return}form.querySelectorAll('input[type=checkbox]')[2].click();setTimeout(()=>{const scope=form.querySelector('select');scope.value='workspace';scope.dispatchEvent(new Event('change',{bubbles:true}));setTimeout(()=>{const scopeHeld=scope.value==='project'&&!!find('继续编辑');find('继续编辑').click();setTimeout(()=>{find('返回工作流程').click();setTimeout(()=>{const closeHeld=!!find('确认放弃')&&!!document.querySelector('[aria-label=\"场景组合\"]');find('确认放弃').click();setTimeout(()=>done({hasBack:true,scopeHeld,closeHeld,closed:!document.querySelector('[aria-label=\"场景组合\"]')}),50)},40)},35)},40)},40)},40)};",
+        "const ready=()=>{if(!graph()){setTimeout(ready,30);return}const first=take();const s=document.querySelector('[aria-label=\"团队画布场景\"]');s.value='ui-design';s.dispatchEvent(new Event('change',{bubbles:true}));setTimeout(()=>{const second=take();graph().querySelectorAll('button.twb-team-node')[1].click();setTimeout(()=>{const details=document.querySelector('[aria-label=\"场景与步骤详情\"] h3').textContent;const hasEditForm=!!document.querySelector('[aria-label=\"场景组合\"]');checkSettings(settings=>finishRuntime({first,second,details,reads,writes,options:[...s.options].map(o=>o.value),hasEditForm,settings}));},50)},70);};",
         "setTimeout(ready,30);",
       ].join('\n') },
       platform: 'browser', bundle: true, format: 'iife', write: false,
@@ -158,7 +178,39 @@ it.skipIf(!browser)('shows the team flow automatically, switches enabled scenes 
       first: { inset: 15, n: ['requirements step one', 'requirements step two'], leftToRight: true, edge: 1, scroll: true },
       second: { n: ['ui-design step one', 'ui-design step two'], leftToRight: true, edge: 1, scroll: true },
       details: 'ui-design step two', reads: 2, writes: 0, options: ['requirements', 'ui-design'], hasEditForm: false,
+      settings: { hasBack: true, scopeHeld: true, closeHeld: true, closed: true },
       runtime: { first: ['工作区','QA 项目'], edges: 5, details: '方案阶段', boardReads: 1, selectedVisible: true, detailsBelow: true, animated: 0 },
     })
+  } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
+}, 25_000)
+
+it.skipIf(!browser)('never syncs Issues with an unsaved repository selection', async () => {
+  const work = join(root, 'packages/dev-workbench')
+  const scratch = join(root, '..', 'tmp', 'scenario-packages-202', 'scratch')
+  await mkdir(scratch, { recursive: true })
+  const home = await mkdtemp(join(scratch, 'issues-settings-'))
+  const target = join(home, 'fixture.html')
+  try {
+    const built = await build({
+      stdin: { loader: 'jsx', resolveDir: work, contents: [
+        "import React from 'react'; import {createRoot} from 'react-dom/client';",
+        "import {Feedback} from './src/client/modules/Feedback.tsx';",
+        "let settings={mode:'manual',intervalMinutes:30,labels:[],repository:'qa/old'}, calls=[];",
+        "const view=()=>({ok:true,value:{settings,repositorySource:'configured',imported:0,skipped:0}});",
+        "const store={viewFilter:()=>({query:'',module:'',status:'',priority:''}),loadAssets:async()=>{},api:{issuesSettings:async()=>view(),setIssuesSettings:async({projectId,...next})=>{settings=next;return view()},syncIssues:async(id)=>{calls.push([id,settings.repository]);return view()}}};",
+        "createRoot(document.querySelector('main')).render(<Feedback store={store} state={{filters:{projectId:'qa-project'},loading:[]}} onAgent={()=>{throw Error('unexpected dispatch')}}/>);",
+        "const action=label=>[...document.querySelectorAll('.twb-issues-github button')].find(b=>b.textContent===label);",
+        "const field=()=>document.querySelector('[aria-label=\"GitHub 仓库\"]');",
+        "const ready=()=>{if(field()?.value!=='qa/old'){setTimeout(ready,25);return}document.querySelector('.twb-card-body').open=true;",
+        "const initial=!action('立即同步').disabled;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field(),'qa/new');field().dispatchEvent(new Event('input',{bubbles:true}));",
+        "setTimeout(()=>{const blocked=action('立即同步').disabled;action('立即同步').click();setTimeout(()=>{action('保存设置').click();setTimeout(()=>{const savedEnabled=!action('立即同步').disabled;action('立即同步').click();setTimeout(()=>{document.querySelector('#result').textContent=JSON.stringify({initial,blocked,savedEnabled,calls});},50)},85)},65)},60);};setTimeout(ready,30);",
+      ].join('\n') },
+      platform: 'browser', bundle: true, format: 'iife', write: false,
+    })
+    await writeFile(target, '<!doctype html><meta charset="utf-8"><main></main><pre id="result"></pre><script>' + built.outputFiles[0].text + '</script>', 'utf8')
+    const { stdout } = await renderFile(browser!, ['--headless', '--disable-gpu', '--disable-background-networking', '--disable-extensions', '--virtual-time-budget=2000', '--user-data-dir=' + join(home, 'profile'), '--dump-dom', pathToFileURL(target).href], { encoding: 'utf8', timeout: 20_000, maxBuffer: 4_000_000, windowsHide: true })
+    const measured = stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1]
+    expect(measured, 'Chromium should report the simulated save and sync attempts').toBeTruthy()
+    expect(JSON.parse(measured!)).toEqual({ initial: true, blocked: true, savedEnabled: true, calls: [['qa-project', 'qa/new']] })
   } finally { await rm(home, { recursive: true, force: true, maxRetries: 3 }) }
 }, 25_000)

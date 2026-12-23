@@ -58,7 +58,7 @@ export function Feedback({ store, state, onAgent }: ModuleProps) {
     {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配问题' : '尚无问题'} action={items.length ? <button onClick={() => store.setViewFilter('feedback', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录第一条问题</button>}><p>{items.length ? '清空筛选条件查看全部问题。' : '记录问题、痛点或改进建议。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <FeedbackItem key={item.id} item={item} detailGroup={detailGroup} modules={state.assets?.modules || []} onAgent={onAgent} onUpdateStatus={(status, linkedRequirementId) => store.updateFeedbackStatus(item.id, status, linkedRequirementId)} onNotify={text => store.notify(text)} />)}</div>}
     {!!filtered.length && <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />}
     <details className="twb-card-body"><summary>GitHub Issues 同步设置</summary>
-      <GitHubIssues projectId={state.filters.projectId} store={store} />
+      <GitHubIssues key={state.filters.projectId} projectId={state.filters.projectId} store={store} />
     </details>
     {formOpen && <FeedbackForm modules={modules} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createFeedback(draft); if (saved) setFormOpen(false) }} />}
   </section>
@@ -78,7 +78,7 @@ function stamp(value: string): string {
 
 /**
  * GitHub Issues 同步卡片：设置按项目保存在 Host 存储里，同步结果与错误原样回显。
- * 关掉同步时按钮不可用；其余状态都允许「立即同步」，失败原因直接展示，不假装成功。
+ * 只允许用当前项目已保存的设置同步；失败原因直接展示。
  */
 function GitHubIssues({ projectId, store }: { projectId: string; store: ModuleProps['store'] }) {
   const [view, setView] = useState<IssuesSyncView>()
@@ -105,18 +105,27 @@ function GitHubIssues({ projectId, store }: { projectId: string; store: ModulePr
   }, [projectId, store])
   const minutes = Number(interval)
   const validInterval = Number.isInteger(minutes) && minutes >= 5 && minutes <= 1440
+  const draftRepository = repository.trim()
+  const draftLabels = labels.split(',').map(label => label.trim()).filter(Boolean)
+  const hasUnsavedSettings = !!view && (mode !== view.settings.mode
+    || minutes !== view.settings.intervalMinutes || draftRepository !== view.settings.repository
+    || JSON.stringify(draftLabels) !== JSON.stringify(view.settings.labels))
+  const syncBlockedReason = mode === 'off' ? '同步已关闭：请先选择手动或自动'
+    : !view ? '尚未读取已保存的同步设置'
+    : hasUnsavedSettings ? '请先保存修改，再同步 GitHub Issues。'
+    : undefined
   const save = async () => {
     if (busy) return
     if (!validInterval) { setActionError('自动同步间隔必须是 5–1440 之间的整数分钟。'); return }
     setBusy('save'); setLastAction('save'); setActionError(''); setNotice('')
     try {
-      const next = await value(store.api.setIssuesSettings({ projectId, mode, intervalMinutes: minutes, labels: labels.split(',').map(item => item.trim()).filter(Boolean), repository }))
+      const next = await value(store.api.setIssuesSettings({ projectId, mode, intervalMinutes: minutes, labels: draftLabels, repository: draftRepository }))
       setView(next); setMode(next.settings.mode); setInterval(String(next.settings.intervalMinutes))
       setRepository(next.settings.repository); setLabels(next.settings.labels.join(', ')); setNotice('设置已保存。')
     } catch (failure) { setActionError(errorText(failure)) } finally { setBusy('') }
   }
   const sync = async () => {
-    if (busy) return
+    if (busy || syncBlockedReason) return
     setBusy('sync'); setLastAction('sync'); setActionError(''); setNotice('')
     try {
       const next = await value(store.api.syncIssues(projectId))
@@ -138,16 +147,17 @@ function GitHubIssues({ projectId, store }: { projectId: string; store: ModulePr
       <div className="twb-issues-github-form">
         <Field title="同步模式"><select aria-label="GitHub Issues 同步模式" value={mode} disabled={!!busy} onChange={event => setMode(event.target.value as IssuesMode)}>{MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
         <Field title="自动间隔（分钟，5–1440）"><input aria-label="自动同步间隔（分钟）" type="number" min={5} max={1440} step={1} value={interval} disabled={!!busy || mode !== 'auto'} onChange={event => setInterval(event.target.value)} /></Field>
-        <Field title="仓库（owner/repo）"><input aria-label="GitHub 仓库" value={repository} placeholder="T-tang-tao/dsh-workbench" disabled={!!busy} onChange={event => setRepository(event.target.value)} /><small className="twb-muted">{repositoryHint}</small></Field>
+        <Field title="仓库（owner/repo）"><input aria-label="GitHub 仓库" value={repository} placeholder="例如：your-org/your-repo" disabled={!!busy} onChange={event => setRepository(event.target.value)} /><small className="twb-muted">{repositoryHint}</small></Field>
         <Field title="label 过滤（逗号分隔，可选）"><input aria-label="label 过滤" value={labels} placeholder="bug, enhancement" disabled={!!busy} onChange={event => setLabels(event.target.value)} /></Field>
       </div>
       <div className="twb-issues-github-actions">
         <button className="twb-primary" disabled={!!busy} onClick={() => { void save() }}>{busy === 'save' ? '正在保存…' : '保存设置'}</button>
-        <button disabled={!!busy || mode === 'off'} title={mode === 'off' ? '同步已关闭：请先选择手动或自动' : undefined} onClick={() => { void sync() }}><Github size={15} />{busy === 'sync' ? '正在同步…' : '立即同步'}</button>
+        <button disabled={!!busy || !!syncBlockedReason} title={syncBlockedReason} onClick={() => { void sync() }}><Github size={15} />{busy === 'sync' ? '正在同步…' : '立即同步'}</button>
       </div>
       <p className="twb-issues-github-meta">上次同步：{stamp(view?.lastSyncAt || '')} · 最近一次导入 {view?.imported ?? 0} 条 · 跳过 {view?.skipped ?? 0} 条</p>
       {mode === 'auto' && <p className="twb-issues-github-meta">自动模式：每 {validInterval ? minutes : '?'} 分钟检查一次，失败记录原因并在下个间隔重试。</p>}
       {view?.lastError && <div className="twb-alert" role="alert"><strong>上次同步失败</strong><p>{view.lastError}</p></div>}
+      {hasUnsavedSettings && <p className="twb-muted" role="status">有未保存的更改。请先保存，再立即同步。</p>}
       {loadError && <p className="twb-tone-amber" role="alert">{loadError}</p>}
       {actionError && <div className="twb-alert" role="alert"><strong>{lastAction === 'save' ? '设置未保存' : '同步未完成'}</strong><p>{actionError}</p></div>}
       {notice && <p className="twb-tone-green" role="status">{notice}</p>}

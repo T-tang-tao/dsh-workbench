@@ -85,7 +85,7 @@ describe('project lifecycle controls', () => {
     const store = await fixture(true)
     store.openProjectInit()
     const html = render(store)
-    const continueButton = html.match(/<button type="button" class="twb-primary"[^>]*>继续<\/button>/)?.[0] || ''
+    const continueButton = html.match(/<button type="button" class="twb-primary"[^>]*>继续到初始化会话<\/button>/)?.[0] || ''
     expect(continueButton).toContain('继续')
     expect(continueButton).not.toContain('disabled')
     expect(html).not.toContain('&lt;项目ID&gt;')

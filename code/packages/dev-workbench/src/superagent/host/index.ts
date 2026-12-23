@@ -26,12 +26,12 @@ import { internalRegistry } from '../../shared/registry.ts'
 import type { ContextCenterPort, LegacySuperagentExecutionSnapshot, RawSuperagent, RawWorkbench, SuperagentExecutionPort, WorkControlPort } from '../../shared/ports.ts'
 
 export interface Config extends SuperagentConfig {}
-export const Config = schema.object({
+export const Config: schema<any, Config> = schema.object({
   artifactsSubdir: schema.string().default(DEFAULT_CONFIG.artifactsSubdir).description('Ticket 产物目录，相对项目根目录'),
   maxConcurrentWorkers: schema.number().default(DEFAULT_CONFIG.maxConcurrentWorkers).description('同时执行的 Worker 数量，首期固定为 1'),
   defaultTimeoutMinutes: schema.number().default(DEFAULT_CONFIG.defaultTimeoutMinutes).description('执行超时时间（分钟）'),
   maxAttempts: schema.number().default(DEFAULT_CONFIG.maxAttempts).description('同一 Ticket 的最大执行次数'),
-  permissionCeiling: schema.string().default(DEFAULT_CONFIG.permissionCeiling).description('宿主允许的最高权限预设'),
+  permissionCeiling: schema.union(['read-only', 'workspace-write', 'danger-full-access'] as const).default(DEFAULT_CONFIG.permissionCeiling).description('宿主允许的最高权限预设'),
   allowDangerFullAccess: schema.boolean().default(DEFAULT_CONFIG.allowDangerFullAccess).description('是否允许 danger-full-access（仍需人工逐次批准）'),
   promptMaxBytes: schema.number().default(DEFAULT_CONFIG.promptMaxBytes).description('派发提示词上限'),
   stopTimeoutMs: schema.number().default(DEFAULT_CONFIG.stopTimeoutMs).description('等待 Runtime 停止确认的上限（毫秒），超时进入 quarantine'),
@@ -408,6 +408,11 @@ export class Superagent extends TypertRemoteService {
   @Remote('continueTicket')
   async continueTicket(ticketId: string): Promise<TicketView> {
     return this.run(async () => this.service!.continueTicket(ticketId))
+  }
+
+  @Remote('recheckDirectoryStepReport')
+  async recheckDirectoryStepReport(ticketId: string, expectedEvalId: string): Promise<TicketView> {
+    return this.run(async () => this.service!.recheckDirectoryStepReport(ticketId, expectedEvalId))
   }
 
   @Remote('retryTicket')

@@ -124,6 +124,17 @@ function goalText(work: Work): string {
   return work.goal.trim() === work.title.trim() ? '' : work.goal
 }
 
+export function workListGroups(works: readonly Work[]) {
+  const showUnstarted = !works.some(work => ['waiting_human', 'blocked', 'failed', 'in_progress'].includes(work.status))
+  return [
+    { label: '待处理', statuses: ['waiting_human', 'blocked', 'failed'], expanded: true },
+    { label: '进行中', statuses: ['in_progress'], expanded: true },
+    { label: '未开始', statuses: ['draft', 'ready'], expanded: showUnstarted },
+    { label: '已结束', statuses: ['completed', 'canceled'], expanded: false },
+  ].map(group => ({ ...group, works: works.filter(work => group.statuses.includes(work.status)) }))
+    .filter(group => group.works.length > 0)
+}
+
 export function WorkCenter({ api, services, projects = [], initialWorkId, onInitialWorkOpened }: { api: WorkbenchRemote; services?: AgentServices; projects?: readonly ProjectLabel[]; initialWorkId?: string; onInitialWorkOpened?: () => void }) {
   const [works, setWorks] = useState<Work[]>([])
   const [totalWorks, setTotalWorks] = useState(0)
@@ -132,12 +143,17 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
   const [loaded, setLoaded] = useState(false)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
-  const [listError, setListError] = useState('')
+  const [listFailure, setListFailure] = useState<{ filterKey: string; message: string }>()
+  const [loadedFilterKey, setLoadedFilterKey] = useState('')
   const [actionError, setActionError] = useState('')
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<WorkStatus | ''>('')
   const [priorityFilter, setPriorityFilter] = useState<WorkPriority | ''>('')
   const [showArchived, setShowArchived] = useState(false)
+  const filterKey = JSON.stringify([query.trim(), statusFilter, priorityFilter, showArchived])
+  const listError = listFailure?.filterKey === filterKey ? listFailure.message : ''
+  // 250ms 防抖期间也不能把上一个查询的空结果当成当前筛选结果。
+  const filterPending = loadedFilterKey !== filterKey && !listError
   const [selectedId, setSelectedId] = useState('')
   useEffect(() => {
     if (!initialWorkId) return
@@ -179,7 +195,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
     if (append) setLoadingMore(true)
     else if (silent && loadedRef.current) setRefreshing(true)
     else setLoading(true)
-    if (!append) setListError('')
+    if (!append) setListFailure(undefined)
     try {
       const page = await value(api.listWorkPage({
         limit: 100,
@@ -196,10 +212,11 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
       cursorRef.current = page.nextCursor ?? ''
       setHasMore(page.hasMore)
       setTotalWorks(page.total)
+      setLoadedFilterKey(filterKey)
       loadedRef.current = true
       setLoaded(true)
     } catch (error) {
-      if (request === listRequest.current) setListError(errorText(error))
+      if (request === listRequest.current) setListFailure({ filterKey, message: errorText(error) })
     } finally {
       if (request === listRequest.current) {
         setLoading(false)
@@ -207,7 +224,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
         setLoadingMore(false)
       }
     }
-  }, [api, showArchived, statusFilter, priorityFilter, query])
+  }, [api, filterKey, showArchived, statusFilter, priorityFilter, query])
 
   useEffect(() => {
     // 输入筛选时延迟 250ms 再请求，避免每个按键都打一次服务端。
@@ -245,12 +262,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
     )
   }, [works, query, statusFilter, priorityFilter])
   const hasFilters = !!(query.trim() || statusFilter || priorityFilter || showArchived)
-  const workGroups = [
-    { label: '待处理', statuses: ['waiting_human', 'blocked', 'failed'], expanded: true },
-    { label: '进行中', statuses: ['in_progress'], expanded: true },
-    { label: '未开始', statuses: ['draft', 'ready'], expanded: false },
-    { label: '已结束', statuses: ['completed', 'canceled'], expanded: false },
-  ].map(group => ({ ...group, works: visibleWorks.filter(work => group.statuses.includes(work.status)) }))
+  const workGroups = workListGroups(visibleWorks)
   const activeWorks = works.filter(work => work.status === 'in_progress' || work.status === 'waiting_human').length
   const draftWorks = works.filter(work => work.status === 'draft').length
   const describeWorks = totalWorks > 0
@@ -473,7 +485,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
       label="全部工作"
       className="twb-work-list-card"
       title={<><ListTodo size={18} />全部工作</>}
-      description={describeWorks ? <p className="twb-muted">{describeWorks}</p> : undefined}
+      description={!filterPending && describeWorks ? <p className="twb-muted">{describeWorks}</p> : undefined}
       body={false}
       actions={<div className="twb-inline-actions">
         <button disabled={refreshing || loading} onClick={() => { void loadWorks(true) }}><RefreshCw size={14} className={refreshing ? 'twb-spin' : ''} />{refreshing ? '正在刷新…' : '刷新'}</button>
@@ -494,7 +506,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
         <label className="twb-work-archived-toggle"><input type="checkbox" checked={showArchived} onChange={event => setShowArchived(event.target.checked)} />显示已归档</label>
         {hasFilters && <button className="twb-work-clear" onClick={() => { setQuery(''); setStatusFilter(''); setPriorityFilter(''); setShowArchived(false) }}>清除筛选</button>}
       </div>
-      {loading && !loaded ? <Loading label="正在加载工作列表…" /> : !loaded && listError
+      {filterPending || (loading && !loaded) ? <Loading label="正在加载工作列表…" /> : loadedFilterKey !== filterKey && listError
         ? <Empty title="工作列表暂不可用"><p>连接工作服务失败。可以重试读取，不会清除已有输入或筛选条件。</p></Empty>
         : visibleWorks.length === 0
         ? <Empty
@@ -506,7 +518,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
             <p>{hasFilters ? '试着调整关键词或筛选条件。' : '从一个清晰的目标开始。新建后，工作任务会保存在独立工作域中，不依赖某个项目。'}</p>
           </Empty>
         : <div className="twb-work-state-groups" aria-label="按状态分组的工作任务">
-            {workGroups.filter(group => group.works.length).map(group => <details key={group.label} open={group.expanded || !!statusFilter || !!query.trim()}>
+            {workGroups.map(group => <details key={group.label} open={group.expanded || !!statusFilter || !!query.trim()}>
               <summary>{group.label} · {group.works.length}</summary>
               <div className="twb-work-list" role="list" aria-label={group.label}>
               {group.works.map(work => <WorkRow
@@ -522,7 +534,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
               </div>
             </details>)}
           </div>}
-      {loaded && (hasMore || works.length < totalWorks) && <div className="twb-work-list-footer">
+      {loadedFilterKey === filterKey && (hasMore || works.length < totalWorks) && <div className="twb-work-list-footer">
         <span>已显示 {visibleWorks.length} / {totalWorks} 个工作任务</span>
         {hasMore && <button disabled={loadingMore} onClick={() => void loadWorks(true, true)}>{loadingMore ? '正在加载…' : '加载更多'}</button>}
       </div>}

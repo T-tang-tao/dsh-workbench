@@ -53,7 +53,19 @@ function input(source: TicketRecord, over: Partial<WorkflowInput> = {}): Workflo
   }
 }
 
-describe('workflow projection', () => {
+describe('workflow projection', () => {  it('shows a quarantined stage as blocked rather than still running', () => {
+    const source = ticket({
+      status: 'BLOCKED', blockedReason: '旧执行停止未确认',
+      stages: ticket().stages.map(stage => stage.name === 'design' ? { ...stage, status: 'RUNNING' } : stage),
+      quarantine: { state: 'quarantined', assignmentId: 'asg-1', sessionId: 's1', reason: '宿主恢复后停止未确认', since: 'x' },
+    })
+    const flow = buildTaskWorkflow(input(source, { assignments: [{ ...assignment, status: 'ENDED' }], sessions: [{ ...session, status: 'INTERRUPTED' }] }))
+    expect(flow.nodes.find(node => node.stage === 'design')).toMatchObject({ status: 'BLOCKED', summary: expect.stringContaining('停止') })
+    expect(flow.nodes.find(node => node.stage === 'development')?.status).toBe('PENDING')
+    expect(flow.nextAction).toMatchObject({ kind: 'wait', label: '待确认旧执行已停止' })
+  })
+
+
   it('renders imported stages as grey nodes before the current stage', () => {
     const flow = buildTaskWorkflow(input(ticket()))
     expect(flow.nodes).toHaveLength(7)
@@ -75,7 +87,7 @@ describe('workflow projection', () => {
 
   it('draws a retry self edge and a report edge back to the orchestrator', () => {
     const retried = ticket({ attempt: 2, status: 'BLOCKED', stage: 'design', stages: ticket().stages.map(item => item.name === 'design' ? { ...item, status: 'FAILED' as const } : item) })
-    const flow = buildTaskWorkflow(input(retried, { assignments: [{ ...assignment, attempt: 2, status: 'FAILED' }] }))
+    const flow = buildTaskWorkflow(input(retried, { assignments: [{ ...assignment, status: 'FAILED' }, { ...assignment, assignmentId: 'asg-retry', attempt: 2, status: 'FAILED' }] }))
     expect(flow.edges.some(edge => edge.kind === 'retry' && edge.from === 'stage-design' && edge.to === 'stage-design')).toBe(true)
     expect(flow.edges.some(edge => edge.kind === 'report' && edge.from === 'stage-design' && edge.to === 'orchestrator')).toBe(true)
   })
@@ -111,11 +123,11 @@ describe('workflow projection', () => {
   })
 
   it('lists execution, review and retry assignments separately inside one stage', () => {
-    const reviewing = ticket({ status: 'REVIEW', stage: 'development' })
+    const reviewing = ticket({ status: 'REVIEW', stage: 'development', attempt: 3 })
     const flow = buildTaskWorkflow(input(reviewing, {
       assignments: [
         { ...assignment, assignmentId: 'asg-dev', stage: 'development', agentId: 'agent-developer', role: 'execute', status: 'PASSED', sessionIds: ['s-dev'], currentSessionId: 's-dev' },
-        { ...assignment, assignmentId: 'asg-review', stage: 'development', agentId: 'agent-reviewer', role: 'review', status: 'RUNNING', sessionIds: ['s-review'], currentSessionId: 's-review' },
+        { ...assignment, assignmentId: 'asg-review', stage: 'development', agentId: 'agent-reviewer', role: 'review', status: 'RUNNING', attempt: 3, sessionIds: ['s-review'], currentSessionId: 's-review' },
       ],
       sessions: [
         { ...session, sessionId: 's-dev', assignmentId: 'asg-dev', agentId: 'agent-developer', status: 'SUCCEEDED' },
@@ -134,6 +146,8 @@ describe('workflow projection', () => {
       ['asg-review', '审核', '代码审核员'],
     ])
     expect(development?.sessionId).toBe('s-review')
+    expect(development?.attempt).toBe(1)
+    expect(flow.edges.some(edge => edge.kind === 'retry')).toBe(false)
   })
 
   it('counts participants and running workers from assignments, not graph nodes', () => {

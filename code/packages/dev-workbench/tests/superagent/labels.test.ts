@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  STAGE_LABEL, STAGE_ORDER, STATUS_LABEL, TASK_KIND_LABEL, clock, duration, failureText, relativeTime, statusClass, statusPhrase, taskTypeLabel, time,
+  STAGE_LABEL, STAGE_ORDER, STATUS_LABEL, TASK_KIND_LABEL, clock, duration, failureText, relativeTime, statusClass, statusPhrase, taskStatusPhrase, taskTypeLabel, time,
 } from '../../src/superagent/client/labels.ts'
 import type { TaskWorkflow } from '../../src/superagent/shared/api.ts'
 
@@ -44,8 +44,8 @@ describe('status phrase', () => {
     expect(statusPhrase('IN_PROGRESS', '开发', 1)).toBe('执行 Agent 正在推进开发阶段')
   })
 
-  it('mentions retries only after the first attempt', () => {
-    expect(statusPhrase('IN_PROGRESS', '开发', 2)).toContain('第 2 次尝试')
+  it('does not label dispatch count as retries', () => {
+    expect(statusPhrase('IN_PROGRESS', '开发', 2)).not.toContain('尝试')
     expect(statusPhrase('IN_PROGRESS', '开发', 1)).not.toContain('尝试')
   })
 
@@ -143,4 +143,31 @@ describe('task kind wording', () => {
     expect(TASK_KIND_LABEL['test-design']).toBe('测试设计')
     expect(TASK_KIND_LABEL.automation).toBe('自动化测试')
   })
+})
+
+
+it('names the actual running reviewer instead of calling it development', () => {
+  const task = {
+    ticket: { status: 'IN_PROGRESS', activeAssignmentId: 'audit', attempt: 6 },
+    currentStageLabel: '开发',
+    nodes: [{ attempts: [
+      { assignmentId: 'producer', role: 'execute', status: 'PASSED' },
+      { assignmentId: 'audit', role: 'review', status: 'RUNNING', roleLabel: '代码审核' },
+    ] }],
+  } as TaskWorkflow
+  expect(taskStatusPhrase(task)).toBe('代码审核正在进行')
+  expect(taskStatusPhrase({ ...task, ticket: { ...task.ticket, activeAssignmentId: 'producer' } })).not.toContain('代码审核')
+})
+
+it('distinguishes a planned testing step from a retry', () => {
+  const task = {
+    ticket: { status: 'IN_PROGRESS', activeStepId: 'T8', activeAssignmentId: 'test-worker', attempt: 8,
+      plan: [{ id: 'T8', title: '自动化实现', status: 'RUNNING', stage: 'testing' }] },
+    currentStageLabel: '测试',
+    nodes: [{ attempts: [{ assignmentId: 'test-worker', role: 'execute', status: 'RUNNING' }] }],
+  } as TaskWorkflow
+  expect(taskStatusPhrase(task)).toBe('正在执行：自动化实现')
+  const review = { ...task, ticket: { ...task.ticket, status: 'REVIEW' },
+    nextAction: { kind: 'continue', label: '继续：运行并归档' } } as TaskWorkflow
+  expect(taskStatusPhrase(review)).toBe('当前步骤已完成，等待继续')
 })

@@ -27,7 +27,41 @@ async function tempDir(): Promise<string> {
   return mkdtemp(join(tmpdir(), 'dsh-isolation-test-'))
 }
 
-describe('execution isolation', () => {
+describe('execution isolation', () => {  it('retains interrupted test drafts only for retry of the same assignment after confirmed stop', async () => {
+    const root = await tempDir()
+    try {
+      const projectRoot = join(root, 'project')
+      await mkdir(join(projectRoot, 'workspace', 'testcases', 'login'), { recursive: true })
+      const store = fakeStore()
+      const manager = new ExecutionIsolationManager(store, { root: join(root, 'isolations') })
+      const original = { ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot, intent: 'test' as const }
+      const lease = await manager.acquire(original)
+      const path = 'workspace/testcases/login/draft.yaml'
+      await writeFile(join(lease.executionRoot, path), 'draft: true')
+      await writeFile(join(lease.executionRoot, 'workspace/testcases/login/.env'), 'excluded')
+      const marker = { reason: 'host recovered', requestedBy: 'recovery' as const, requestedAt: 'x' }
+      await store.updateIsolation(lease.isolationId, row => ({ ...row, stop: { ...marker, state: 'quarantined' } }))
+      await expect(manager.release(lease.isolationId, 'blocked')).rejects.toThrow(/尚未确认停止/)
+      expect(await readFile(join(lease.executionRoot, path), 'utf8')).toBe('draft: true')
+      await store.updateIsolation(lease.isolationId, row => ({ ...row, stop: { ...marker, state: 'stop-confirmed', confirmedAt: 'y' } }))
+      await manager.release(lease.isolationId, 'recovered')
+      await expect(access(join(lease.executionRoot, path))).rejects.toThrow()
+      const reviewer = await manager.acquire({ ...original, assignmentId: 'A2', sessionId: 'S2', intent: 'read' })
+      await expect(access(join(reviewer.executionRoot, path))).rejects.toThrow()
+      await writeFile(join(projectRoot, path), 'draft: fresh')
+      await expect(manager.acquire({ ...original, sessionId: 'S-conflict' })).rejects.toThrow(/草稿与当前项目测试文件冲突/)
+      expect(await readFile(join(projectRoot, path), 'utf8')).toBe('draft: fresh')
+      await rm(join(projectRoot, path))
+      const retry = await manager.acquire({ ...original, sessionId: 'S3' })
+      expect(await readFile(join(retry.executionRoot, path), 'utf8')).toBe('draft: true')
+      await expect(access(join(retry.executionRoot, 'workspace/testcases/login/.env'))).rejects.toThrow()
+      await expect(access(join(projectRoot, path))).rejects.toThrow()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+
   it('rejects traversal in identifiers and generated paths', () => {
     expect(() => safeIsolationSegment('../escape', 'Ticket ID')).toThrow('非法路径片段')
     expect(() => assertPathWithin('C:/root', 'C:/root/../escape', '执行工作区')).toThrow('越过隔离根目录')
@@ -48,6 +82,37 @@ describe('execution isolation', () => {
     await manager.release(first.isolationId, 'test')
     await rm(root, { recursive: true, force: true })
     await rm(project, { recursive: true, force: true })
+  })
+
+  it('retains declared non-Git artifacts after cleanup for the same ticket only', async () => {
+    const root = await tempDir()
+    try {
+      const projectRoot = join(root, 'project')
+      await mkdir(join(projectRoot, 'workspace', 'docs'), { recursive: true })
+      const manager = new ExecutionIsolationManager(fakeStore(), { root: join(root, 'isolations') })
+      const lease = await manager.acquire({ ticketId: 'T1', assignmentId: 'A1', sessionId: 'S1', projectRoot, intent: 'write' })
+      const analysis = 'workspace/docs/analysis.md'
+      await writeFile(join(lease.executionRoot, analysis), 'verified analysis')
+      await writeFile(join(lease.executionRoot, 'workspace/.env'), 'not in the handoff')
+      expect(await manager.stageDirectoryDeliverables(lease, [analysis, 'workspace/.env', 'workspace/../outside'])).toBe(1)
+      expect(await manager.directoryCheckpointPaths(lease)).toEqual([analysis])
+      await manager.release(lease.isolationId, 'complete')
+      await expect(access(join(lease.executionRoot, analysis))).rejects.toThrow()
+      await expect(access(join(projectRoot, analysis))).rejects.toThrow()
+      const reviewer = await manager.acquire({ ticketId: 'T1', assignmentId: 'A2', sessionId: 'S2', projectRoot, intent: 'read' })
+      expect(reviewer.intent).toBe('read')
+      expect(await readFile(join(reviewer.executionRoot, analysis), 'utf8')).toBe('verified analysis')
+      const revision = await manager.directoryCheckpointRevision(lease)
+      expect(revision).toMatch(/^[a-f0-9]{64}$/)
+      expect(await manager.directoryCheckpointRevision(lease, reviewer)).toBe(revision)
+      await writeFile(join(reviewer.executionRoot, analysis), 'changed copy')
+      await expect(manager.directoryCheckpointRevision(lease, reviewer)).rejects.toThrow('不一致')
+      await expect(access(join(reviewer.executionRoot, 'workspace/.env'))).rejects.toThrow()
+      const other = await manager.acquire({ ticketId: 'T2', assignmentId: 'A3', sessionId: 'S3', projectRoot, intent: 'write' })
+      await expect(access(join(other.executionRoot, analysis))).rejects.toThrow()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('reserves ports across read leases and releases the lock', async () => {

@@ -22,7 +22,7 @@ const STATUS_FILTERS: { key: 'all' | WorkStatus; label: string }[] = [
 ]
 
 export function PulseTasks({ task, store, selectedNodeId, focus: focusProp, onFocus }: FleetProps) {
-  const detail = fleetDetail(store)
+  const detail = fleetDetail(store, task.ticket.ticketId)
   const items = useMemo(() => buildFleetWorkItems(task, detail), [task, detail])
   const focus = useMemo(
     () => focusProp ?? buildFleetFocus(task, detail, selectedNodeId),

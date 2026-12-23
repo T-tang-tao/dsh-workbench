@@ -35,6 +35,7 @@ export function ProjectConfig({ store, state, navigate, form, scenarioSettings }
   const missingConventions = conventions && !conventions.ok ? conventions : undefined
   // 登记失败的项目不会出现在 projects 里，但原因必须能在设置页逐条读到。
   const registrationWarnings = workspace?.warnings || []
+  const savedInitializations = store.savedProjectInitializations()
   return <div className="twb-module twb-project-config">
     {missingConventions && <section className="twb-card twb-conventions-hint" aria-label="项目约定未初始化">
       <div className="twb-section-head"><div><h2><Wrench size={18} />项目约定未初始化</h2><p className="twb-muted">该项目尚未启用项目约定（不影响工作台内使用）；需要外部 Agent（Codex / Claude）按项目规则协作时，再补齐 README.md、AGENTS.md 与产品文档模板。新建项目会自动写入这三份文件。</p></div></div>
@@ -78,6 +79,10 @@ export function ProjectConfig({ store, state, navigate, form, scenarioSettings }
       </table></div>}</div>
     </section>
     <section className="twb-card twb-config-projects"><div className="twb-section-head"><div><h2><FolderTree size={18} />项目列表<Hint text="项目名称、默认环境与位置；可在这里直接切换或移除。" /></h2></div><div className="twb-flags"><button onClick={() => store.openProjectInit()}><Plus size={14} />新建 / 接入项目</button></div></div>
+      {!!savedInitializations.length && <details className="twb-config-body"><summary>本机初始化记录</summary>
+        <ul className="twb-plain-list">{savedInitializations.map(item =>
+          <li key={item.sessionId}><button type="button" onClick={() => store.openProjectInitSession(item.sessionId)}>打开：{item.label}</button></li>)}</ul>
+      </details>}
       {!projects.length ? <p className="twb-muted">当前还没有项目。</p> : <div className="twb-table-scroll"><table><thead><tr><th>项目</th><th>默认环境</th><th>详细信息</th><th>操作</th></tr></thead><tbody>{projects.map(row => {
         const currentProject = state.filters.projectId === row.id
         return <tr key={row.id}><td><strong>{row.name}</strong>{row.id === workspace?.defaultProjectId && <span className="twb-muted"> · 默认</span>}</td><td>{currentProject ? <>{state.loading.includes('project') ? '正在读取…' : state.project ? state.project.defaultEnv || '未配置' : '未读取'}{state.project?.defaultEnv && <button className="twb-link" onClick={() => { store.updateFilters({ env: state.project?.defaultEnv || '' }); navigate('environments') }}>配置</button>}</> : <span className="twb-muted" title="默认环境只读取当前项目，切换项目后读取">切换后查看</span>}</td><td><details className="twb-identity"><summary>项目信息</summary><code>{row.id}</code><code>{row.projectRoot}</code></details></td><td><div className="twb-inline-actions"><button aria-label={currentProject ? `当前项目 ${row.name || row.id}` : `切换到 ${row.name || row.id}`} disabled={currentProject || busy} onClick={() => { void store.selectProject(row.id) }}>{currentProject ? '当前项目' : '切换'}</button><button aria-label={`移除 ${row.name || row.id}`} className="twb-danger" disabled={busy} onClick={() => store.openProjectDialog('remove', row.id)}><Trash2 size={14} />移除…</button></div></td></tr>

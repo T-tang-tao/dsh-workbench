@@ -221,6 +221,8 @@ describe('Issues 页（FB-059 / FB-060 / FB-069）', () => {
     expect(text).not.toContain('未连接')
     expect(text).not.toContain('连接 GitHub')
     expect(text).toContain('同步模式')
+    expect(text).toContain('placeholder="例如：your-org/your-repo"')
+    expect(text).not.toContain('placeholder="T-tang-tao/dsh-workbench"')
     expect(text).toContain('value="off"')
     expect(text).toContain('value="manual"')
     expect(text).toContain('value="auto"')
@@ -260,6 +262,8 @@ describe('需求列表页（FB-026 / FB-028 / FB-063 / FB-069）', () => {
   it('0 需求时仍给写需求入口', () => {
     const text = renderRequirements([], [])
     expect(text).toContain('项目尚无需求')
+    expect(text).toContain('直接写第一条需求，或从已有文档导入。')
+    expect(text).not.toContain('继续完善已有需求')
     expect(text.split('>写需求<').length - 1).toBe(2)
   })
   it('卡头描述只给数字，不重复页头目的', () => {

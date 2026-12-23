@@ -12,11 +12,13 @@ describe('SuperAgent center board + right chat layout', () => {
     expect(superagentIndex).toContain("id: BOARD_VIEW_ID")
     expect(superagentIndex).toContain("label: () => '面板'")
     expect(superagentIndex).toContain('syncBoardView(sessionId)')
-    expect(superagentIndex).toContain("sessionId.startsWith('sa-orchestrator-')")
+    expect(superagentIndex).toContain('const wanted = !!controlBoardScope(sessionId)')
     // 普通会话不注册看板视图。
     expect(superagentIndex).toContain('if (wanted && disposeBoardView === undefined)')
     expect(superagentIndex).toContain('disposeBoardView()')
     expect(superagentIndex).toContain('boardViewSync?.(sessionId)')
+    expect(superagentIndex).toContain('openConversation(bound.sessionId)')
+    expect(superagentIndex).toContain('React.createElement(SuperagentBoard')
   })
 
   it('keeps the board visible in a blank orchestrator session through the hero frame', () => {

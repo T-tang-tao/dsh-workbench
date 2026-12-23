@@ -57,6 +57,12 @@ const renderModal = (store: WorkbenchStore) => {
 const button = (html: string, label: string): string => (html.match(/<button[^>]*>[\s\S]*?<\/button>/g) || []).find(block => block.includes(label)) || ''
 
 describe('project init dialog validation and directory access', () => {
+  it('makes the initialization handoff explicit before leaving the workbench', async () => {
+    const store = await modalFixture()
+    store.openProjectInit()
+    expect(button(renderModal(store), '继续到初始化会话')).toContain('继续到初始化会话')
+  })
+
   it('keeps the directory picker usable before a path is typed', async () => {
     const store = await modalFixture()
     store.openProjectInit()
@@ -208,6 +214,20 @@ describe('cockpit readability of counts, buttons and loading state', () => {
     // FB-20261031-042：只写「1 条数据提示」等于死数字，必须能展开、有 title 且能看到原文。
     expect(html).toContain('title="需求 REQ-2 缺少验收标准"')
     expect(html).toContain('1 条数据提示</summary><p>需求 REQ-2 缺少验收标准</p>')
+  })
+
+  it('combines the active project asset warnings with its overview row without duplication', async () => {
+    const { store } = await cockpitFixture()
+    const base = store.getSnapshot()
+    const state = { ...base, filters: { ...base.filters, projectId: 'demo' },
+      assets: { warnings: ['需求 REQ-2 缺少验收标准', '用例 CASE-3 未关联需求'] } as NonNullable<typeof base.assets> }
+    const html = renderToStaticMarkup(React.createElement(ProjectOverview, { store, state, navigate: () => {}, onAgent: () => {} }))
+    expect(html).toContain('2 条数据提示</summary><p>需求 REQ-2 缺少验收标准</p><p>用例 CASE-3 未关联需求</p>')
+    const cockpit = state.cockpit!
+    const incomplete = { ...state, cockpit: { ...cockpit, projects: cockpit.projects.map(project => ({ ...project, summary: null, errors: ['项目概览统计未返回'] })) } }
+    const incompleteHtml = renderToStaticMarkup(React.createElement(ProjectOverview, { store, state: incomplete, navigate: () => {}, onAgent: () => {} }))
+    expect(incompleteHtml).toContain('项目概览统计未返回')
+    expect(incompleteHtml).toContain('2 条数据提示</summary>')
   })
 
   it('gives the repeated buttons a context in their accessible name', async () => {

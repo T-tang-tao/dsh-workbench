@@ -382,7 +382,7 @@ domain 版本当前保持 1：兼容扩展限于新增表及可选字段；旧�
 5. 通过 `AgentDelivery` 发送冻结消息：`messageId = MessageId('sa:assignment:' + assignmentId)`，`source = {kind:'dsh-workbench-superagent', form:'assignment', ticketId, assignmentId}`，`sessionPersistence` 去重（重复派发不产生第二条消息）。
 6. Ticket `ASSIGNED → IN_PROGRESS`，Assignment `RUNNING`；用户可直接在 Worker 会话发消息接管，记 `agent/inbox/claimed`、状态不变，最终仍需 Report。
 
-**启动期历史会话工作区修复（2026-11-17）**：历史 Worker 会话可能早于「Host 传 workspaceId」的版本创建，启动时补一次工作区成员关系；修复失败必须收敛，不在每次启动重复尝试。`sessions` 表记录可选字段 `workspaceRepair`（`{at, reason}`，domain 版本不变）：写入后启动修复直接跳过该会话，不再调 `workspaceRegistry.create`/`attachSession`；失败（如项目目录已删除、`realpath` 报 `ENOENT`）时写该标记（`reason` 为不含堆栈的可读原因）并给该 Ticket 记一条 `session.workspace-unavailable` 事件，同一 Session 不重复记录事件与日志。`SessionView` 透出 `workspaceRepair`，任务详情的会话列表在会话号后显示「工作区不可用」并以 `title` 给出原因；不把失效会话伪装成可用，也不因此阻断该 Ticket 的其它操作。修复成功不改写既有字段，不新建 Session、不改 Assignment 状态。
+**启动期历史会话工作区修复（2026-11-17）**：历史 Worker 会话可能早于「Host 传 workspaceId」的版本创建，启动时只尝试修复未使用隔离目录的历史会话成员关系。有隔离标识或执行根的会话不在启动时重新登记原生工作区，工作台继续按任务保留其记录；修复失败必须收敛，不在每次启动重复尝试。`sessions` 表记录可选字段 `workspaceRepair`（`{at, reason}`，domain 版本不变）：写入后启动修复直接跳过该会话，不再调 `workspaceRegistry.create`/`attachSession`；失败（如项目目录已删除、`realpath` 报 `ENOENT`）时写该标记（`reason` 为不含堆栈的可读原因）并给该 Ticket 记一条 `session.workspace-unavailable` 事件，同一 Session 不重复记录事件与日志。`SessionView` 透出 `workspaceRepair`，任务详情的会话列表在会话号后显示「工作区不可用」并以 `title` 给出原因；不把失效会话伪装成可用，也不因此阻断该 Ticket 的其它操作。修复成功不改写既有字段，不新建 Session、不改 Assignment 状态。
 
 ### 6.3 Worker 汇报
 
@@ -625,7 +625,7 @@ config()
 
 Workbench 侧栏有四个业务域，Agent 中心是其中的独立入口（默认页「运行总览」）；SuperAgent 另有「智能任务」入口（panel key 与 Remote namespace 为 `superagent`）。SuperAgent 以项目为上下文，用户切换项目时进入对应主控会话；主控负责建单、规划和汇总，Worker 会话负责执行。本节的看板是项目主控会话内的上下文面板，负责单项目的建单、审核、验收与运行设置；Agent Center 是工作台侧的另一个入口，承载跨项目总览、项目画布与执行记录，其页面契约见[导航、待我决定与项目档案页规格](workbench-cockpit.md)。
 
-- 页面布局（2026-11-23）：主栏是看板 `conversation.view`（view id `superagent-board`，只在项目主控会话注册），右栏是可折叠的「对话」tab（kind `dev-workbench-superagent-chat`）。进入项目时自动选中看板并打开/展开对话栏；普通会话不出现看板视图、不自动打开对话栏。Work 主控是普通会话：主栏即对话，不注册项目看板视图，也不重复打开右栏对话；打开会话只调用一次 `openSession`，重复调用会拿到已释放的会话引用并在主栏、右栏各出现一个对话。项目主控的看板偏好必须先于 `openSession` 与 `conversation.view` 注册写入：宿主在会话绑定和视图槽变化时按偏好恢复视图，偏好写晚了该次恢复只能落到默认对话，主栏与右栏就会各出现一个对话。宿主在空白会话（`session.blank`）时让 `DefaultConversationViews` 返回 null，因此主控会话即使还没有对话，也必须由 `conversation.hero.frame` 的 hoc 层把 hero 内容换成看板；普通空白会话保持 `display:contents`，不改变宿主 hero。发送第一条消息后会话转为 active，看板继续按偏好渲染。
+- 页面布局（2026-11-23）：主栏是看板 `conversation.view`（view id `superagent-board`，只在项目主控会话注册），右栏是可折叠的「对话」tab（kind `dev-workbench-superagent-chat`）。进入项目时自动选中看板并打开/展开对话栏；普通会话不出现看板视图、不自动打开对话栏。从 Work 交给主控沿用同一个 SuperAgent 看板及右栏对话：使用已验证的 Work 项目绑定与会话上下文，不另建面板；无有效项目绑定时不自动落到其它项目；打开会话只调用一次 `openSession`，重复调用会拿到已释放的会话引用并在主栏、右栏各出现一个对话。项目主控的看板偏好必须先于 `openSession` 与 `conversation.view` 注册写入：宿主在会话绑定和视图槽变化时按偏好恢复视图，偏好写晚了该次恢复只能落到默认对话，主栏与右栏就会各出现一个对话。宿主在空白会话（`session.blank`）时让 `DefaultConversationViews` 返回 null，因此主控会话即使还没有对话，也必须由 `conversation.hero.frame` 的 hoc 层把 hero 内容换成看板；普通空白会话保持 `display:contents`，不改变宿主 hero。发送第一条消息后会话转为 active，看板继续按偏好渲染。
 - 看板视图激活时隐藏主栏的会话头与 composer（对话由右栏承载）；折叠右栏后看板占满主栏，可用宿主右栏按钮或看板「回到主控会话」重新展开。看板是定高应用壳：高度沿 flex 链从宿主滚动视口经 `[data-conversation-scroll]`、viewArea 传到 `.sa-hub`，任务栏与主区各自滚动、外层会话视口不滚，并保留 `overflow-y:auto` 兜底防止内容被裁死；不得只依赖 `height:100%`，宿主会话活跃时 viewArea 为 `flex:1 0 auto; min-height:auto`（内容撑高），百分比高度会解析成 auto，导致内层拿不到高度、面板整块滚不动。
 
 - 从看板打开执行/主控会话统一使用 `services.openConversation(sessionId)`：保持看板在主栏，打开并聚焦右栏「对话」tab、按需展开，不再关闭看板或收起右栏。回到主控使用 `workflow.orchestratorSessionId`；查看执行会话优先选择运行中节点，否则选择最近可用的执行会话，不以主控会话冒充执行会话。

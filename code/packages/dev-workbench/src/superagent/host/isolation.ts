@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { cp, lstat, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { integrationWorkspaceRestored } from './git.ts'
@@ -90,6 +90,41 @@ async function copyDirectory(source: string, destination: string): Promise<void>
   })
 }
 
+const DIRECTORY_ARTIFACT_LIMIT = 64 * 1024 * 1024
+function artifactParts(path: string): string[] | undefined {
+  const parts = path.trim().replaceAll('\\', '/').split('/')
+  if (!['workspace', 'code'].includes(parts[0]) || parts.length < 2 || parts.length > 20
+    || parts.some(part => !part || part.trim() !== part || part.endsWith('.') || part.startsWith('.') || /[:*?"<>|\u0000-\u001f]/.test(part)
+      || ['node_modules', '__pycache__', 'tmp'].includes(part.toLowerCase())
+      || /\.(key|pem|pfx|p12)$/i.test(part))) return undefined
+  return parts
+}
+
+async function checkedFile(root: string, parts: string[], createParents: boolean): Promise<string> {
+  let current = root
+  if (!(await lstat(root)).isDirectory()) throw new Error('交接目录无效')
+  for (const part of parts.slice(0, -1)) {
+    current = assertPathWithin(root, join(current, part), '交接目录')
+    if (createParents) await mkdir(current).catch(error => { if (error.code !== 'EEXIST') throw error })
+    if (!(await lstat(current)).isDirectory()) throw new Error('交接路径不是普通目录')
+  }
+  const result = assertPathWithin(root, join(current, parts.at(-1)!), '交接文件')
+  const info = await lstat(result).catch(error => {
+    if (createParents && error.code === 'ENOENT') return undefined
+    throw error
+  })
+  if (info && !info.isFile()) throw new Error('交接只允许普通文件')
+  if (!createParents && (!info || info.size > DIRECTORY_ARTIFACT_LIMIT)) throw new Error('交接文件不存在或超限')
+  return result
+}
+
+export class RecoveryDraftPreservationError extends Error {
+  constructor(cause: unknown) {
+    super('未能安全保留旧执行草稿，隔离保持锁定', { cause })
+  }
+}
+
+
 export class ExecutionIsolationManager {
   private readonly root: string
   private readonly now: () => string
@@ -117,6 +152,230 @@ export class ExecutionIsolationManager {
       unlock()
       if (locks.get(key) === tail) locks.delete(key)
     }
+  }
+
+  private handoffRoot(record: Pick<IsolationRecord, 'projectRoot' | 'ticketId'>): string {
+    return join(this.root, hashProject(record.projectRoot), 'handoff', safeIsolationSegment(record.ticketId, 'Ticket'))
+  }
+
+  async stageDirectoryDeliverables(record: IsolationRecord, paths: readonly string[]): Promise<number> {
+    if (record.mode !== 'directory' || record.intent === 'read' || record.status !== 'leased') return 0
+    return this.withLock(this.projectLocks, resolve(record.projectRoot).toLowerCase(), async () => {
+      const live = this.store.isolation(record.isolationId)
+      if (!live || live.status !== 'leased' || live.sessionId !== record.sessionId) throw new Error('交接执行租约已失效')
+      const files = [...new Set(paths.map(value => artifactParts(value)?.join('/')).filter((value): value is string => Boolean(value)))]
+      if (!files.length) return 0
+      if (files.length > 256) throw new Error('交接文件太多，请仅申报本阶段必要产物')
+      const parent = this.handoffRoot(record)
+      await mkdir(parent, { recursive: true })
+      const target = assertPathWithin(parent, join(parent, safeIsolationSegment(record.assignmentId, 'Assignment')), '交接快照')
+      const temp = await mkdtemp(join(parent, 'pending-'))
+      let bytes = 0
+      try {
+        for (const path of files) {
+          const parts = artifactParts(path)!
+          const from = await checkedFile(record.executionRoot, parts, false)
+          bytes += (await lstat(from)).size
+          if (bytes > DIRECTORY_ARTIFACT_LIMIT) throw new Error('交接产物总大小超限')
+          await copyFile(from, await checkedFile(temp, parts, true))
+        }
+        await writeFile(join(temp, 'manifest.json'), JSON.stringify(files), 'utf8')
+        try {
+          await rename(temp, target)
+        } catch (error) {
+          const old = await readFile(join(target, 'manifest.json'), 'utf8').catch(() => undefined)
+          if (old !== JSON.stringify(files)) throw error
+          if (!Array.isArray(files) || files.length > 256) throw new Error('目录交接清单无效')
+          for (const path of files) {
+            const parts = artifactParts(path)!
+            const before = await readFile(await checkedFile(target, parts, false))
+            const now = await readFile(await checkedFile(temp, parts, false))
+            if (!before.equals(now)) throw new Error('此阶段已保留不同版本的交接产物')
+          }
+        }
+        return files.length
+      } finally {
+        await rm(temp, { recursive: true, force: true })
+      }
+    })
+  }
+
+  /** Only host-staged regular files from this exact directory assignment. */
+  async directoryCheckpointPaths(record: IsolationRecord): Promise<string[]> {
+    if (record.mode !== 'directory' || record.intent === 'read') return []
+    const parent = this.handoffRoot(record)
+    const folder = assertPathWithin(parent, join(parent, safeIsolationSegment(record.assignmentId, 'Assignment')), 'directory checkpoint')
+    const files: unknown = JSON.parse(await readFile(join(folder, 'manifest.json'), 'utf8'))
+    if (!Array.isArray(files) || files.length > 256) throw new Error('Invalid directory checkpoint manifest')
+    const verified: string[] = []
+    for (const path of files) {
+      const parts = typeof path === 'string' ? artifactParts(path) : undefined
+      if (!parts || path !== parts.join('/')) throw new Error('Invalid directory checkpoint path')
+      await checkedFile(folder, parts, false)
+      verified.push(path)
+    }
+    return verified
+  }
+
+  /** Bind a review to the host checkpoint and verify the reviewer received those exact files. */
+  async directoryCheckpointRevision(source: IsolationRecord, consumer?: IsolationRecord): Promise<string> {
+    if (consumer && (consumer.mode !== 'directory' || consumer.intent !== 'read' || consumer.status !== 'leased'
+      || consumer.ticketId !== source.ticketId || resolve(consumer.projectRoot).toLowerCase() !== resolve(source.projectRoot).toLowerCase())) {
+      throw new Error('审核隔离目录与交付任务不一致')
+    }
+    const paths = (await this.directoryCheckpointPaths(source)).sort()
+    if (!paths.length || new Set(paths).size !== paths.length) throw new Error('缺少可复核的目录交付快照')
+    const folder = assertPathWithin(this.handoffRoot(source),
+      join(this.handoffRoot(source), safeIsolationSegment(source.assignmentId, 'Assignment')), 'directory checkpoint')
+    const hash = createHash('sha256').update(JSON.stringify([source.ticketId, source.assignmentId]))
+    let bytes = 0
+    for (const path of paths) {
+      const parts = artifactParts(path)!
+      const file = await checkedFile(folder, parts, false)
+      bytes += (await lstat(file)).size
+      if (bytes > DIRECTORY_ARTIFACT_LIMIT) throw new Error('目录交付快照大小超限')
+      const contents = await readFile(file)
+      if (consumer) {
+        const received = await checkedFile(consumer.executionRoot, parts, false)
+        if ((await lstat(received)).size !== contents.length || !(await readFile(received)).equals(contents)) {
+          throw new Error('审核目录内容与交付快照不一致：' + path)
+        }
+      }
+      hash.update(JSON.stringify([path, createHash('sha256').update(contents).digest('hex')]))
+    }
+    return hash.digest('hex')
+  }
+
+  private recoveryPath(record: IsolationRecord): string {
+    const parent = join(this.root, hashProject(record.projectRoot), 'test-draft-recovery', safeIsolationSegment(record.ticketId, 'Ticket'))
+    return assertPathWithin(parent, join(parent, safeIsolationSegment(record.isolationId, 'Isolation')), '复原草稿目录')
+  }
+
+  /** Keep interrupted test inputs separate from accepted cross-step deliverables. */
+  private async preserveInterruptedTestDraft(record: IsolationRecord, leaseRoot: string): Promise<void> {
+    if (record.mode !== 'directory' || record.intent !== 'test'
+      || record.stop?.state !== 'stop-confirmed' || !['recovery', 'retry'].includes(record.stop.requestedBy)) return
+    try {
+      const target = this.recoveryPath(record)
+      const existing = await lstat(target).catch(error => {
+        if (error.code !== 'ENOENT') throw error
+        return undefined
+      })
+      if (existing) {
+        if (!existing.isDirectory()) throw new Error('草稿快照路径不合法')
+        await this.readRecoveryDraft(target)
+        return
+      }
+      if (relative(join(leaseRoot, 'worktree'), record.executionRoot) !== '') throw new Error('旧执行目录与租约不符')
+      for (const path of [leaseRoot, record.executionRoot, join(record.executionRoot, 'workspace'), join(record.executionRoot, 'workspace', 'testcases')]) {
+        const info = await lstat(path).catch(error => {
+          if (error.code !== 'ENOENT') throw error
+          return undefined
+        })
+        if (!info) return
+        if (!info.isDirectory()) throw new Error('旧执行目录不是普通目录')
+      }
+      await mkdir(dirname(target), { recursive: true })
+      const temp = await mkdtemp(join(dirname(target), 'pending-'))
+      const files: { path: string; sha256: string }[] = []
+      let byteCount = 0
+      let seen = 0
+      try {
+        const visit = async (parts: string[]): Promise<void> => {
+          for (const item of await readdir(join(record.executionRoot, ...parts), { withFileTypes: true })) {
+            if (++seen > 1500) throw new Error('旧执行草稿目录超出核验范围')
+            const path = [...parts, item.name].join('/')
+            const segments = artifactParts(path)
+            if (!segments || /(^|[._-])(secrets?|credentials?|passwords?)([._-]|$)/i.test(item.name)) continue
+            if (item.isDirectory()) { await visit(segments); continue }
+            if (!item.isFile() || !/\.(py|ya?ml|json|csv|md|txt)$/i.test(item.name)) continue
+            if (files.length >= 128) throw new Error('旧执行草稿文件过多')
+            const source = await checkedFile(record.executionRoot, segments, false)
+            const bytes = await readFile(source)
+            byteCount += bytes.byteLength
+            if (byteCount > 16 * 1024 * 1024) throw new Error('旧执行草稿文件过大')
+            await writeFile(await checkedFile(temp, segments, true), bytes, { flag: 'wx' })
+            files.push({ path, sha256: createHash('sha256').update(bytes).digest('hex') })
+          }
+        }
+        await visit(['workspace', 'testcases'])
+        if (!files.length) return
+        await writeFile(join(temp, 'manifest.json'), JSON.stringify(files), { encoding: 'utf8', flag: 'wx' })
+        await rename(temp, target)
+      } finally {
+        await rm(temp, { recursive: true, force: true })
+      }
+    } catch (error) {
+      throw new RecoveryDraftPreservationError(error)
+    }
+  }
+
+  private async readRecoveryManifest(folder: string): Promise<{ path: string; sha256: string }[]> {
+    if (!(await lstat(folder)).isDirectory()) throw new Error('草稿快照目录无效')
+    const index = await checkedFile(folder, ['manifest.json'], false)
+    if ((await lstat(index)).size > 64 * 1024) throw new Error('草稿快照清单超限')
+    const files = JSON.parse(await readFile(index, 'utf8')) as { path: string; sha256: string }[]
+    if (!Array.isArray(files) || files.length > 128 || files.some(item => !item
+      || typeof item.path !== 'string' || !item.path.startsWith('workspace/testcases/')
+      || artifactParts(item.path)?.join('/') !== item.path || !/^[a-f0-9]{64}$/.test(item.sha256))) throw new Error('草稿快照清单无效')
+    return files
+  }
+
+  private async restoreInterruptedTestDraft(request: IsolationRequest, executionRoot: string): Promise<void> {
+    if (request.intent !== 'test') return
+    const prior = this.store.isolations().filter(item => item.ticketId === request.ticketId && item.assignmentId === request.assignmentId
+      && resolve(item.projectRoot).toLowerCase() === resolve(request.projectRoot).toLowerCase()
+      && item.mode === 'directory' && item.intent === 'test' && item.sessionId !== request.sessionId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1)
+    if (!prior || prior.status !== 'released' || prior.stop?.state !== 'stop-confirmed') return
+    const folder = this.recoveryPath(prior)
+    const exists = await lstat(folder).catch(error => {
+      if (error.code === 'ENOENT') return undefined
+      throw error
+    })
+    if (!exists) return
+    const files = await this.readRecoveryDraft(folder)
+    for (const file of files) {
+      const parts = artifactParts(file.path)!
+      const path = await checkedFile(executionRoot, parts, true)
+      const current = await readFile(path).catch(error => {
+        if (error.code === 'ENOENT') return undefined
+        throw error
+      })
+      if (current && !current.equals(file.bytes)) throw new Error('旧草稿与当前项目测试文件冲突，已保留草稿等待处理')
+      if (!current) await writeFile(path, file.bytes, { flag: 'wx' })
+    }
+  }
+
+  private async readRecoveryDraft(folder: string): Promise<{ path: string; bytes: Buffer }[]> {
+    const drafts: { path: string; bytes: Buffer }[] = []
+    let byteCount = 0
+    for (const file of await this.readRecoveryManifest(folder)) {
+      const path = await checkedFile(folder, artifactParts(file.path)!, false)
+      byteCount += (await lstat(path)).size
+      if (byteCount > 16 * 1024 * 1024) throw new Error('保留的草稿文件超限')
+      const bytes = await readFile(path)
+      if (createHash('sha256').update(bytes).digest('hex') !== file.sha256) {
+        throw new Error('保留的草稿与快照不一致，拒绝自动恢复')
+      }
+      drafts.push({ path: file.path, bytes })
+    }
+    return drafts
+  }
+
+  private async directoryCheckpoints(request: IsolationRequest): Promise<string[]> {
+    const parent = this.handoffRoot(request)
+    const result: string[] = []
+    for (const prior of this.store.isolations()
+      .filter(item => item.ticketId === request.ticketId && item.assignmentId !== request.assignmentId
+        && resolve(item.projectRoot).toLowerCase() === resolve(request.projectRoot).toLowerCase()
+        && item.mode === 'directory' && item.intent !== 'read')
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+      const directory = assertPathWithin(parent, join(parent, safeIsolationSegment(prior.assignmentId, 'Assignment')), '交接快照')
+      try { if ((await lstat(directory)).isDirectory()) result.push(directory) }
+      catch (error) { if ((error as { code?: string }).code !== 'ENOENT') throw error }
+    }
+    return [...new Set(result)]
   }
 
   async acquire(request: IsolationRequest): Promise<IsolationRecord> {
@@ -185,6 +444,7 @@ export class ExecutionIsolationManager {
     let repoRoot: string | undefined
     let actualWorktree: string | undefined
     const git = Boolean(projectStat?.isDirectory()) && await isGitRepository(projectRoot)
+    const checkpoints = git ? [] : await this.directoryCheckpoints(request)
     if (git && request.createWorktree !== false && request.intent !== 'read') {
       const created = this.createWorktreeHook
         ? await this.createWorktreeHook(projectRoot, worktreePath)
@@ -197,9 +457,19 @@ export class ExecutionIsolationManager {
       executionRoot = worktreePath
       actualWorktree = worktreePath
       repoRoot = projectRoot
-    } else if (request.intent !== 'read') {
+    } else if (request.intent !== 'read' || checkpoints.length) {
       try {
         await copyDirectory(projectRoot, worktreePath)
+        for (const directory of checkpoints) {
+          const files = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8')) as string[]
+          if (!Array.isArray(files) || files.length > 256) throw new Error('目录交接清单无效')
+          for (const path of files) {
+            const parts = typeof path === 'string' ? artifactParts(path) : undefined
+            if (!parts) throw new Error('目录交接清单包含无效文件')
+            await copyFile(await checkedFile(directory, parts, false), await checkedFile(worktreePath, parts, true))
+          }
+        }
+        await this.restoreInterruptedTestDraft(request, worktreePath)
       } catch (error) {
         await rm(leaseRoot, { recursive: true, force: true })
         throw error
@@ -272,6 +542,7 @@ export class ExecutionIsolationManager {
     }
     const projectBucket = join(this.root, hashProject(record.projectRoot))
     const leaseRoot = assertPathWithin(join(projectBucket, 'leases'), join(projectBucket, 'leases', isolationId), '隔离租约目录')
+    await this.preserveInterruptedTestDraft(record, leaseRoot)
     await this.cleanupWorktree(record.projectRoot, record.worktreePath, record.mode)
     if (record.port !== undefined) {
       await rm(assertPathWithin(join(projectBucket, 'ports'), join(projectBucket, 'ports', String(record.port)), '端口租约'), { recursive: true, force: true })

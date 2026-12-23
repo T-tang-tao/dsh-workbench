@@ -52,6 +52,7 @@ export interface WorkbenchPort {
   state?(): Promise<{ workspaceRoot?: string; defaultProjectId?: string }>
   project(projectId: string): Promise<WorkbenchProject | undefined>
   assets(projectId: string): Promise<WorkbenchAsset | undefined>
+  registeredRequirement?(projectId: string, requirementId: string): Promise<string | undefined>
   context?(request: ProjectContextRequest): Promise<ProjectContextView | undefined>
   run(taskId: string): Promise<WorkbenchRun | undefined>
   capabilityCatalog?(): Promise<CapabilityView[]>
@@ -62,6 +63,7 @@ export interface RawWorkbench {
   workspace(signal?: AbortSignal): Promise<{ workspaceRoot?: string; defaultProjectId?: string; projects?: { id?: string; name?: string; path?: string; projectRoot?: string }[] }>
   project(projectId: string, signal?: AbortSignal): Promise<{ project?: { id?: string; name?: string; projectRoot?: string; path?: string }; sourceCheckoutPath?: string } | undefined>
   assets(projectId: string, signal?: AbortSignal): Promise<{ requirements?: Record<string, unknown>[]; proposals?: Record<string, unknown>[]; runs?: Record<string, unknown>[] } | undefined>
+  registeredRequirement?(projectId: string, requirementId: string): Promise<string | undefined>
   task?(taskId: string, signal?: AbortSignal): Promise<Record<string, unknown> | undefined>
   history?(projectId?: string, signal?: AbortSignal): Promise<Record<string, unknown>[] | undefined>
   capabilityCatalog?(signal?: AbortSignal): Promise<CapabilityView[]>

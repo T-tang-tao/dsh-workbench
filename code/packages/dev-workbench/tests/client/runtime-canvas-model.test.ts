@@ -24,3 +24,22 @@ describe('runtime canvas projection', () => {
     expect(runtimeBucket({ status: 'COMPLETED' }, false)).toBe('ended')
   })
 })
+
+
+it('counts the same fresh Agent tasks as the runtime canvas, not queued or inaccessible projects', async () => {
+  const { runtimeOverviewCounts } = await import('../../src/client/modules/agentCenter/runtime-canvas-model.js')
+  type Rows = Parameters<typeof runtimeOverviewCounts>[0]
+  const rows = [
+    { project: { id: 'qa' }, board: { tickets: [
+      { ticket: { ticketId: 'one', status: 'IN_PROGRESS' }, activeAgent: { sessionId: 'worker' } },
+      { ticket: { ticketId: 'two', status: 'ASSIGNED' } },
+      { ticket: { ticketId: 'three', status: 'BLOCKED' }, activeAgent: { sessionId: 'ended' } },
+      { ticket: { ticketId: 'four', status: 'IN_PROGRESS' } },
+    ] } },
+    { project: { id: 'other' }, board: { tickets: [{ ticket: { ticketId: 'five', status: 'IN_PROGRESS' }, activeAgent: { sessionId: 'other-worker' } }] } },
+  ] as unknown as Rows
+  expect(runtimeOverviewCounts(rows, ['qa'])).toEqual({ running: 1, queued: 1 })
+  expect(runtimeOverviewCounts([{ ...rows[0]!, stale: true }], ['qa'])).toBeNull()
+  expect(runtimeOverviewCounts([{ ...rows[0]!, error: 'failed' }], ['qa'])).toBeNull()
+  expect(runtimeOverviewCounts(rows, ['qa','missing'])).toBeNull()
+})

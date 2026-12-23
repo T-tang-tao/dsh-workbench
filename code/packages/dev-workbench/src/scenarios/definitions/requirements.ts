@@ -26,6 +26,6 @@ export const requirementsScenario = defineScenario({ id: 'requirements', version
     prompts: ["agent.preset.requirement-engineer","agent.preset.requirement-reviewer","workflow.reviewer.plan.requirement","workflow.worker.stage.requirements"],
     workflowKinds: ["requirement","document"],
     entryCards: ["requirement-design"],
-    tools: ["dsh_dev_get_feedback","dsh_dev_create_requirement_draft","dsh_dev_list_requirement_versions"],
+    tools: ["dsh_dev_get_feedback","dsh_dev_create_requirement_draft","dsh_dev_list_requirement_versions","dsh_dev_requirement_version_get"],
   },
 })
