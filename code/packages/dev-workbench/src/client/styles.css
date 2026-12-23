@@ -2898,11 +2898,11 @@
 /* The Workbench root replaces AppFrame, so it owns the normal Windows caption clearance. */
 html[data-windows-titlebar] .twb-mode { box-sizing:border-box; padding-top:var(--dsh-windows-titlebar-height, 40px); position:relative; }
 html[data-windows-titlebar] .twb-mode::before { content:''; position:absolute; inset:0 0 auto; height:var(--dsh-windows-titlebar-height,40px); background:var(--dsw-alias-bg-base,#fff); -webkit-app-region:drag; }
-.twb-mode { color:var(--dsw-alias-text-primary,#20242b); background:var(--dsw-alias-bg-base,#fff); }
-.twb-mode-head,.twb-progress-list,.twb-progress-chat { border-color:var(--dsw-alias-border-default,#e0e4eb); }
+.twb-mode { color:var(--dsw-alias-label-primary,#20242b); background:var(--dsw-alias-bg-base,#fff); }
+.twb-mode-head,.twb-progress-list,.twb-progress-chat { border-color:var(--dsw-alias-border-l4,#e0e4eb); }
 .twb-progress-work span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .twb-progress-work[aria-current=true] { font-weight:600; }
-.twb-progress-list h3 { color:var(--dsw-alias-text-secondary,#535e6e); }
+.twb-progress-list h3 { color:var(--dsw-alias-label-secondary,#535e6e); }
 .twb-progress .sa-hub[data-compact-work] .sa-side { display:none; }
 .twb-progress .sa-hub[data-compact-work] .sa-app-body { grid-template-columns:minmax(0,1fr); }
 @media(min-width:1051px) {
@@ -2916,8 +2916,8 @@ html[data-windows-titlebar] .twb-mode::before { content:''; position:absolute; i
 
 /* Project progress: keep the canvas primary; records are a secondary disclosure. */
 .twb-progress {
-  --progress-line: var(--dsw-alias-border-default, #e0e4eb);
-  --progress-muted: var(--dsw-alias-text-secondary, #535e6e);
+  --progress-line: var(--dsw-alias-border-l4, #e0e4eb);
+  --progress-muted: var(--dsw-alias-label-secondary, #535e6e);
   --progress-bg: var(--dsw-alias-bg-base, #fff);
   grid-template-columns: minmax(165px, 215px) minmax(0, 1fr);
 }

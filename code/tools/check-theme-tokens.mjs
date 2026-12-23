@@ -125,6 +125,8 @@ for (const file of collectFiles(packagesDir)) {
   const declarations = isStyle ? declaredTokens(text) : []
 
   for (const match of text.matchAll(/--dsh-[a-zA-Z0-9-]*/g)) {
+    // DSH 0.3.0-rc.4 sets the Windows caption geometry inline on documentElement; it is not a color token.
+    if (isStyle && match[0] === '--dsh-windows-titlebar-height' && shown.replaceAll('\\', '/').endsWith('/src/client/styles.css')) continue
     counters.dsh++
     problems.push(`${shown}:${lineAt(text, match.index)} 出现宿主从未定义的 --dsh-* 令牌 ${match[0]}`)
   }
