@@ -170,7 +170,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
   // 「刷新」是页级动作：只有带资产快照的页面需要它，自带刷新动作的页面不再重复。
   const showRefresh = !blockedScenario && (pageContribution?.refreshable ?? refreshableSections.has(activeSection))
   // 待我决定、Agent Center 与团队画布都是工作区级页面：切换当前项目不重建它们自身的视图状态，故 key 只随工作区变化。
-  const workspaceOnlyPanel = activeSection === 'cockpit' || activeSection === 'agent-center' || activeSection === 'policy'
+  const workspaceOnlyPanel = activeSection === 'cockpit' || activeSection === 'agent-center' || activeSection === 'policy' || activeSection === 'work-center'
   const panelKey = workspaceOnlyPanel ? `${activeSection}:${state.workspace?.workspaceRoot}` : `${activeSection}:${state.workspace?.workspaceRoot}:${state.filters.projectId}:${state.contextGeneration}`
   // FB-20261031-044：页头刷新的加载态不能只靠 disabled——要有 aria-busy 与文案变化，读屏才能知道正在刷新。
   const refreshing = state.loading.includes('refresh') || state.loading.includes('workspace') || state.loading.includes('project-mutation')

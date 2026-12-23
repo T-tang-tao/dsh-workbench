@@ -26,6 +26,15 @@ describe('Agent Center view preferences', () => {
     expect(readCanvasPrefs('missing')).toEqual({})
   })
 
+  it('does not carry the same project ID preferences into another workspace', () => {
+    memory.clear()
+    writeCanvasPrefs('same', { layout: 'stage', mode: 'history' }, 'D:/workspace-A')
+    writeCanvasPrefs('same', { layout: 'dependency' }, 'D:/workspace-B')
+    expect(readCanvasPrefs('same', 'D:/workspace-A')).toMatchObject({ layout: 'stage', mode:'history' })
+    expect(readCanvasPrefs('same', 'D:/workspace-B')).toEqual({ layout:'dependency' })
+    expect(readCanvasPrefs('same', 'D:/workspace-C')).toEqual({})
+  })
+
   it('falls back to empty preferences when storage is malformed', () => {
     memory.clear()
     memory.set('dsh.agent-center.prefs.v1', '{bad json')

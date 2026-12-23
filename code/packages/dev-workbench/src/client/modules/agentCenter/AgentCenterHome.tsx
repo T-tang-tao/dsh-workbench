@@ -1,3 +1,4 @@
+import { readCanvasPrefs, writeCanvasPrefs } from './agentCenterPrefs.js'
 import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { Bot, FolderKanban, Plus, RefreshCw, Settings2 } from 'lucide-react'
 import type { ModuleProps } from '../../ui.js'
@@ -174,13 +175,13 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
   const openProject = useCallback((target: string) => {
     if (!target) return
     setView('canvas')
-    setMode('activity')
+    setMode(readCanvasPrefs(target, workspaceRoot).mode === 'history' ? 'history' : 'activity')
     setReadOnly(false)
     setNodeFocus(undefined)
     setTab('overview')
     store.closeDetail()
     void store.openProject(target)
-  }, [store])
+  }, [store, workspaceRoot])
 
   const switchView = useCallback((next: AgentCenterView) => {
     if (next === 'overview') { store.closeDetail(); setView('overview'); return }
@@ -207,9 +208,9 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
     store.closeDetail()
     setReadOnly(false)
     setNodeFocus(undefined)
-    setMode('activity')
+    setMode(readCanvasPrefs(target, workspaceRoot).mode === 'history' ? 'history' : 'activity')
     void store.openProject(target)
-  }, [snapshot.projectId, store])
+  }, [snapshot.projectId, store, workspaceRoot])
 
   const closeDetail = useCallback(() => {
     setNodeFocus(undefined)
@@ -322,6 +323,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
       available={!!workspaceRoot && !!state.workspace?.configured && (!state.runtime || state.runtime.state === 'ready')}
       onRules={openPolicy} />}
     {view === 'canvas' && <ProjectFleetCanvas hideProjectPicker
+      workspaceRoot={workspaceRoot}
       projectId={projectId ?? ''}
       projectName={projectName}
       projectRoot={projectRoot}
@@ -334,7 +336,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
       stale={snapshot.projectStale}
       selectedTicketId={detailTicketId}
       mode={mode}
-      onMode={setMode}
+      onMode={next => { setMode(next); if (projectId) writeCanvasPrefs(projectId, { mode: next }, workspaceRoot) }}
       onSelect={openTicket}
       onSelectHistory={openHistoryTicket}
       onOpenWorkerSession={openWorkerSession}

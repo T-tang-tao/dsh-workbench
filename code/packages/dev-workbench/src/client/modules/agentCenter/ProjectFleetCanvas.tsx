@@ -24,8 +24,9 @@ import { readCanvasPrefs, writeCanvasPrefs } from './agentCenterPrefs.js'
  * 数据只来自 workflow/board；读取失败保留旧快照并显式标注，失败不会被写成 0。
  * 成功完成/已取消只进历史；FAILED 在解决前留在「待处理与异常」。
  */
-export function ProjectFleetCanvas({ projectId, projectName, projectRoot, projects, onSelectProject, hideProjectPicker, workflow, board, loading, error, stale, selectedTicketId, mode, onMode, onSelect, onSelectHistory, onOpenWorkerSession, onOpenOrchestrator, onNewRequirement, onAgentDirectory, onRunSettings, onRefresh, onBackOverview, onStart, onOpenDependency, busy }: {
+export function ProjectFleetCanvas({ projectId, workspaceRoot, projectName, projectRoot, projects, onSelectProject, hideProjectPicker, workflow, board, loading, error, stale, selectedTicketId, mode, onMode, onSelect, onSelectHistory, onOpenWorkerSession, onOpenOrchestrator, onNewRequirement, onAgentDirectory, onRunSettings, onRefresh, onBackOverview, onStart, onOpenDependency, busy }: {
   projectId: string
+  workspaceRoot?: string
   projectName: string
   projectRoot: string
   projects: ProjectOption[]
@@ -52,28 +53,29 @@ export function ProjectFleetCanvas({ projectId, projectName, projectRoot, projec
   onOpenDependency: (ticketId: string) => void
   busy?: string
 }): React.ReactElement {
-  const initialPrefs = readCanvasPrefs(projectId)
+  const prefsKey = JSON.stringify([workspaceRoot, projectId])
+  const initialPrefs = readCanvasPrefs(projectId, workspaceRoot)
   const [filter, setFilter] = useState<ActivityFilter>(() => initialPrefs.activityFilter ?? EMPTY_ACTIVITY_FILTER)
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>(() => initialPrefs.historyFilter ?? EMPTY_HISTORY_FILTER)
   const [sort, setSort] = useState<CanvasSort>(() => initialPrefs.sort ?? 'recent')
   const [layout, setLayout] = useState<CanvasLayout>(() => initialPrefs.layout ?? 'state')
   const [hoveredTicketId, setHoveredTicketId] = useState<string>()
   const groupsHost = useRef<HTMLDivElement>(null)
-  const prefsProject = useRef(projectId)
+  const prefsProject = useRef(prefsKey)
 
   // 切项目时加载该项目的视图偏好；同一项目内的筛选/排序/布局变化写回 localStorage（不写业务状态）。
   useEffect(() => {
-    if (prefsProject.current === projectId) {
-      writeCanvasPrefs(projectId, { sort, layout, activityFilter: filter, historyFilter })
+    if (prefsProject.current === prefsKey) {
+      writeCanvasPrefs(projectId, { sort, layout, activityFilter: filter, historyFilter }, workspaceRoot)
       return
     }
-    prefsProject.current = projectId
-    const prefs = readCanvasPrefs(projectId)
+    prefsProject.current = prefsKey
+    const prefs = readCanvasPrefs(projectId, workspaceRoot)
     setFilter(prefs.activityFilter ?? EMPTY_ACTIVITY_FILTER)
     setHistoryFilter(prefs.historyFilter ?? EMPTY_HISTORY_FILTER)
     setSort(prefs.sort ?? 'recent')
     setLayout(prefs.layout ?? 'state')
-  }, [projectId, sort, layout, filter, historyFilter])
+  }, [prefsKey, projectId, workspaceRoot, sort, layout, filter, historyFilter])
 
   const [scenarioSelection, setScenarioSelection] = useState({ projectId, scope: '' })
   const scope = scenarioSelection.projectId === projectId ? scenarioSelection.scope : ''

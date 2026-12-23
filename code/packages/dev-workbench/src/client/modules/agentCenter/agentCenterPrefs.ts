@@ -7,6 +7,7 @@ import type { CanvasLayout, CanvasSort } from './CanvasToolbar.js'
  * 不保存 Ticket 选中、抽屉开合或任何业务状态；读取失败/隐私模式一律静默回退默认值。
  */
 export interface CanvasViewPrefs {
+  mode?: 'activity' | 'history'
   sort?: CanvasSort
   layout?: CanvasLayout
   activityFilter?: ActivityFilter
@@ -32,9 +33,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function readPrefs(): AgentCenterPrefs {
-  const raw = storage()?.getItem(KEY)
-  if (!raw) return {}
   try {
+    const raw = storage()?.getItem(KEY)
+    if (!raw) return {}
     const parsed: unknown = JSON.parse(raw)
     if (!isRecord(parsed)) return {}
     return {
@@ -51,16 +52,21 @@ export function writePrefs(patch: (current: AgentCenterPrefs) => AgentCenterPref
   try { storage()?.setItem(KEY, JSON.stringify(patch(readPrefs()))) } catch { /* 隐私模式/配额失败不阻断页面 */ }
 }
 
-export function readCanvasPrefs(projectId: string): CanvasViewPrefs {
+function canvasScope(projectId: string, workspaceRoot?: string): string {
+  return workspaceRoot ? JSON.stringify([workspaceRoot, projectId]) : projectId
+}
+
+export function readCanvasPrefs(projectId: string, workspaceRoot?: string): CanvasViewPrefs {
   if (!projectId) return {}
-  const prefs = readPrefs().canvas?.[projectId]
+  const prefs = readPrefs().canvas?.[canvasScope(projectId, workspaceRoot)]
   return isRecord(prefs) ? prefs as CanvasViewPrefs : {}
 }
 
-export function writeCanvasPrefs(projectId: string, patch: Partial<CanvasViewPrefs>): void {
+export function writeCanvasPrefs(projectId: string, patch: Partial<CanvasViewPrefs>, workspaceRoot?: string): void {
   if (!projectId) return
+  const key = canvasScope(projectId, workspaceRoot)
   writePrefs(current => ({
     ...current,
-    canvas: { ...(current.canvas ?? {}), [projectId]: { ...(current.canvas?.[projectId] ?? {}), ...patch } },
+    canvas: { ...(current.canvas ?? {}), [key]: { ...(current.canvas?.[key] ?? {}), ...patch } },
   }))
 }
