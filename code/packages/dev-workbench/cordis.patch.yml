@@ -3,7 +3,7 @@
       name: dsh-dev-workbench
       config:
         workspaceRoot: !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:os').homedir(), '.dsh', 'dsh-workbench', 'project')
-        pythonExecutable: python
+        pythonExecutable: ""
     - id: preset-project-init
       name: '@deepseek-ai/dsh-agent-preset'
       config:
