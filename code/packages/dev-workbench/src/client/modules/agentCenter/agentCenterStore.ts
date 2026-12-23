@@ -52,6 +52,17 @@ function nowIso(): string {
   return new Date().toISOString()
 }
 
+const DETAIL_READ_TIMEOUT_MS = 15_000
+
+async function deadlineRead<T>(pending: Promise<T>, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([pending, new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label}超时，请原位重试`)), DETAIL_READ_TIMEOUT_MS)
+    })])
+  } finally { if (timer !== undefined) clearTimeout(timer) }
+}
+
 export class AgentCenterStore {
   private snapshotValue: AgentCenterSnapshot = {
     summaries: [],
@@ -127,11 +138,13 @@ export class AgentCenterStore {
         // 单项目失败时保留它上一次成功快照；整页首屏不会因一个项目嗝屁清空。
         const previous = new Map(this.snapshotValue.summaries.map(row => [row.project.id, row] as const))
         const summaries = rows.map((row): ProjectFleetSummary => {
-          if (row.board) return row
+          const wrongScope = row.board && (row.board.project.id !== row.project.id || row.board.project.projectRoot !== row.project.projectRoot)
+          if (row.board && !wrongScope) return row
+          const error = wrongScope ? '返回的项目看板与当前项目不一致' : row.error
           const prior = previous.get(row.project.id)
-          return prior?.board
-            ? { project: row.project, board: prior.board, ...(row.error ? { error: row.error } : {}), stale: true }
-            : row
+          return prior?.board && prior.board.project.projectRoot === row.project.projectRoot
+            ? { project: row.project, board: prior.board, ...(error ? { error } : {}), stale: true }
+            : { project: row.project, ...(error ? { error } : {}) }
         })
         const projects = summaries.map(row => row.project)
         const maxWorkers = Math.max(
@@ -271,7 +284,7 @@ export class AgentCenterStore {
       ...(switching ? { detail: undefined } : {}),
     })
     try {
-      const detail = await this.service.ticket(ticketId)
+      const detail = await deadlineRead(this.service.ticket(ticketId), '任务详情读取')
       if (token !== this.detailEpoch || this.snapshotValue.projectId !== projectId) return
       if (detail.ticket.ticketId !== ticketId || (projectId && detail.ticket.projectId !== projectId)) throw new Error('返回的任务详情与当前任务或项目不一致')
       this.update({ detail, detailLoading: false, detailError: undefined })

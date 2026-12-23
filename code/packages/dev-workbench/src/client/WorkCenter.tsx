@@ -4,6 +4,7 @@ import { Archive, ArrowLeft, ArrowRight, Clock3, ListTodo, MoreHorizontal, Plus,
 import type { Work, WorkPriority, WorkStatus, WorkTicketLink } from '../shared/api.js'
 import { workArchiveBlockers, workDeletable, workDeleteBlockers } from '../shared/work-lifecycle.js'
 import { errorText, value, type WorkbenchRemote } from './api.js'
+import { readWorkCenterPrefs, writeWorkCenterPrefs } from './workCenterPrefs.js'
 import { WorkCreateIntent } from './work-create-intent.js'
 import { scenarioRegistry } from '../scenarios/builtins.js'
 import { resolveScenarioHandoffTarget } from '../scenarios/asset-handoff.js'
@@ -136,7 +137,8 @@ export function workListGroups(works: readonly Work[]) {
     .filter(group => group.works.length > 0)
 }
 
-export function WorkCenter({ api, services, projects = [], initialWorkId, onInitialWorkOpened }: { api: WorkbenchRemote; services?: AgentServices; projects?: readonly ProjectLabel[]; initialWorkId?: string; onInitialWorkOpened?: () => void }) {
+export function WorkCenter({ api, services, projects = [], initialWorkId, onInitialWorkOpened, workspaceRoot = '' }: { api: WorkbenchRemote; services?: AgentServices; projects?: readonly ProjectLabel[]; initialWorkId?: string; onInitialWorkOpened?: () => void; workspaceRoot?: string }) {
+  const [remembered] = useState(() => readWorkCenterPrefs(workspaceRoot))
   const [works, setWorks] = useState<Work[]>([])
   const [totalWorks, setTotalWorks] = useState(0)
   const [hasMore, setHasMore] = useState(false)
@@ -147,15 +149,18 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
   const [listFailure, setListFailure] = useState<{ filterKey: string; message: string }>()
   const [loadedFilterKey, setLoadedFilterKey] = useState('')
   const [actionError, setActionError] = useState('')
-  const [query, setQuery] = useState('')
-  const [statusFilter, setStatusFilter] = useState<WorkStatus | ''>('')
-  const [priorityFilter, setPriorityFilter] = useState<WorkPriority | ''>('')
-  const [showArchived, setShowArchived] = useState(false)
+  const [query, setQuery] = useState(remembered.query)
+  const [statusFilter, setStatusFilter] = useState<WorkStatus | ''>(remembered.statusFilter)
+  const [priorityFilter, setPriorityFilter] = useState<WorkPriority | ''>(remembered.priorityFilter)
+  const [showArchived, setShowArchived] = useState(remembered.showArchived)
   const filterKey = JSON.stringify([query.trim(), statusFilter, priorityFilter, showArchived])
   const listError = listFailure?.filterKey === filterKey ? listFailure.message : ''
   // 250ms 防抖期间也不能把上一个查询的空结果当成当前筛选结果。
   const filterPending = loadedFilterKey !== filterKey && !listError
-  const [selectedId, setSelectedId] = useState('')
+  const [selectedId, setSelectedId] = useState(initialWorkId || remembered.selectedId)
+  useEffect(() => {
+    writeWorkCenterPrefs(workspaceRoot, { selectedId, query, statusFilter, priorityFilter, showArchived })
+  }, [workspaceRoot, selectedId, query, statusFilter, priorityFilter, showArchived])
   useEffect(() => {
     if (!initialWorkId) return
     setSelectedId(initialWorkId)
@@ -604,7 +609,9 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
     setTicketLinksLoading(true)
     setTicketLinksError('')
     void value(api.listWorkTicketLinks(work.workId)).then(result => {
-      if (current) setTicketLinks(result)
+      if (!current) return
+      if (result.some(link => link.workId !== work.workId)) throw new Error('返回的关联任务不属于当前工作')
+      setTicketLinks(result)
     }).catch(error => {
       if (current) setTicketLinksError(errorText(error))
     }).finally(() => {

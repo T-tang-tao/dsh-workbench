@@ -1,3 +1,5 @@
+import type { BoardView } from '../../../superagent/shared/api.js'
+import type { DrawerTab } from './TicketDetailDrawer.js'
 import type { OverviewHealthFilter } from './Overview.js'
 import type { ActivityFilter, HistoryFilter, OverviewSort } from './agentCenterView.js'
 import type { CanvasLayout, CanvasSort } from './CanvasToolbar.js'
@@ -8,6 +10,8 @@ import type { CanvasLayout, CanvasSort } from './CanvasToolbar.js'
  */
 export interface CanvasViewPrefs {
   mode?: 'activity' | 'history'
+  /** UI locator only, never cached business data or a session-open instruction. */
+  selection?: { ticketId: string; tab: DrawerTab; nodeId?: string } | null
   sort?: CanvasSort
   layout?: CanvasLayout
   activityFilter?: ActivityFilter
@@ -69,4 +73,18 @@ export function writeCanvasPrefs(projectId: string, patch: Partial<CanvasViewPre
     ...current,
     canvas: { ...(current.canvas ?? {}), [key]: { ...(current.canvas?.[key] ?? {}), ...patch } },
   }))
+}
+
+/** Resolve a saved view only against the freshly loaded, same-project board. */
+export function resolveCanvasResume(projectId: string, workspaceRoot: string, board?: BoardView) {
+  if (!workspaceRoot || !projectId || board?.project.id !== projectId) return undefined
+  const prefs = readCanvasPrefs(projectId, workspaceRoot)
+  const saved = prefs.selection
+  if (!saved || typeof saved.ticketId !== 'string' || !saved.ticketId || saved.ticketId.length > 256) return undefined
+  const ticket = board.tickets.map(row => row.ticket).find(row => row.ticketId === saved.ticketId && row.projectId === projectId)
+    ?? board.tasks?.map(row => row.ticket).find(row => row.ticketId === saved.ticketId && row.projectId === projectId)
+  if (!ticket) return undefined
+  const tab: DrawerTab = ['overview','workflow','participants','artifacts','events'].includes(saved.tab) ? saved.tab : 'overview'
+  const nodeId = typeof saved.nodeId === 'string' && saved.nodeId.length <= 256 ? saved.nodeId : undefined
+  return { ticketId: ticket.ticketId, tab, ...(nodeId ? { nodeId } : {}), readOnly: ['COMPLETED','CANCELLED'].includes(ticket.status) || (ticket.status === 'FAILED' && prefs.mode === 'history') }
 }

@@ -216,6 +216,8 @@ describe('activity buckets and groups', () => {
 
   it('separates unknown, pre-dispatch, assigned and executing tickets', () => {
     expect(activityBucket(ticket({ ticketId:'unknown', title:'u', status:'FUTURE_STATE' as never }))).toBe('unknown')
+    expect(activityBucket(ticket({ ticketId:'unknown', title:'u', status:'FUTURE_STATE' as never, queuedAt:'x' }))).toBe('unknown')
+    expect(activityBucket(ticket({ ticketId:'failed',title:'f',status:'FAILED',queuedAt:'x' }))).toBe('attention')
     expect(activityBucket(ticket({ ticketId:'created', title:'c',status:'CREATED' }))).toBe('planning')
     expect(activityBucket(ticket({ ticketId:'assigned', title:'a',status:'ASSIGNED' }))).toBe('queued')
     expect(activityBucket(ticket({ ticketId:'no-worker',title:'n',status:'IN_PROGRESS' }))).toBe('unknown')

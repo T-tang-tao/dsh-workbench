@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AgentCenterStore, createAgentCenterStore } from '../../src/client/modules/agentCenter/agentCenterStore.js'
 import { WorkbenchStore } from '../../src/client/store.js'
 import type { WorkbenchRemote } from '../../src/client/api.js'
@@ -211,6 +211,26 @@ describe('Agent Center store details and actions', () => {
     await store.openProject('p1'); await store.loadRunCenter()
     expect(store.snapshot().board).toBeUndefined(); expect(store.snapshot().projectError).toBeTruthy()
     expect(store.snapshot().runCenter).toBeUndefined(); expect(store.snapshot().runCenterError).toBeTruthy()
+  })
+
+  it('times out an unanswered detail and permits retry without accepting its late reply', async () => {
+    vi.useFakeTimers()
+    try {
+      const never = deferred<TicketDetailView>(); let first = true
+      const store = createAgentCenterStore(service({ ticket: async () => first ? never.promise : detail('A','p1') }))
+      await store.openProject('p1'); const pending = store.selectTicket('A')
+      await vi.advanceTimersByTimeAsync(16000); await pending
+      expect(store.snapshot().detailLoading).toBe(false); expect(store.snapshot().detailError).toContain('超时')
+      first = false; await store.selectTicket('A'); never.resolve(detail('WRONG','p2')); await Promise.resolve()
+      expect(store.snapshot().detail?.ticket.ticketId).toBe('A'); expect(store.snapshot().detailError).toBeUndefined()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('rejects a wrong-project board in the workspace overview', async () => {
+    const store = createAgentCenterStore(service({ boards: async () => [{ project:project('p1'), board:board('p2') }] }))
+    await store.connect()
+    expect(store.snapshot().summaries[0].board).toBeUndefined()
+    expect(store.snapshot().summaries[0].error).toBeTruthy()
   })
 
   it('does not surface a late action failure from the previous project', async () => {

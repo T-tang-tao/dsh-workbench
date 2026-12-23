@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { readCanvasPrefs, readPrefs, writeCanvasPrefs, writePrefs } from '../../src/client/modules/agentCenter/agentCenterPrefs.js'
+import { readCanvasPrefs, readPrefs, resolveCanvasResume, writeCanvasPrefs, writePrefs } from '../../src/client/modules/agentCenter/agentCenterPrefs.js'
 
 const memory = new Map<string, string>()
 vi.stubGlobal('localStorage', {
@@ -33,6 +33,18 @@ describe('Agent Center view preferences', () => {
     expect(readCanvasPrefs('same', 'D:/workspace-A')).toMatchObject({ layout: 'stage', mode:'history' })
     expect(readCanvasPrefs('same', 'D:/workspace-B')).toEqual({ layout:'dependency' })
     expect(readCanvasPrefs('same', 'D:/workspace-C')).toEqual({})
+  })
+
+  it('restores only a saved ticket that still exists inside the exact project board', () => {
+    memory.clear()
+    writeCanvasPrefs('p', { mode: 'history', selection: { ticketId:'T1', tab:'artifacts' } }, 'W1')
+    const board = { project: { id:'p' }, tickets: [{ ticket:{ ticketId:'T1', projectId:'p', status:'COMPLETED' } }] } as never
+    expect(resolveCanvasResume('p','W1',board)).toEqual({ ticketId:'T1',tab:'artifacts', readOnly:true })
+    expect(resolveCanvasResume('p','W2',board)).toBeUndefined()
+    expect(resolveCanvasResume('p','W1',{ project:{id:'other'}, tickets:[] } as never)).toBeUndefined()
+    expect(resolveCanvasResume('p','W1',{ project:{id:'p'}, tickets:[{ticket:{ticketId:'T1',projectId:'other',status:'COMPLETED'}}] } as never)).toBeUndefined()
+    writeCanvasPrefs('p',{selection:null},'W1')
+    expect(resolveCanvasResume('p','W1',board)).toBeUndefined()
   })
 
   it('falls back to empty preferences when storage is malformed', () => {

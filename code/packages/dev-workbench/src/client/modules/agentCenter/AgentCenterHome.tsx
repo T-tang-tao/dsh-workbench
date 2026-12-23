@@ -1,5 +1,5 @@
-import { readCanvasPrefs, writeCanvasPrefs } from './agentCenterPrefs.js'
-import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { readCanvasPrefs, resolveCanvasResume, writeCanvasPrefs } from './agentCenterPrefs.js'
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Bot, FolderKanban, Plus, RefreshCw, Settings2 } from 'lucide-react'
 import type { ModuleProps } from '../../ui.js'
 import { Loading } from '../../ui.js'
@@ -39,19 +39,21 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
   const [nodeFocus, setNodeFocus] = useState<string>()
   const [readOnly, setReadOnly] = useState(false)
   const [hidden, setHidden] = useState<string[]>([])
+  const resumeEpoch = useRef(0)
   useEffect(() => { void store.connect(); return () => store.dispose() }, [store])
 
   // 工作空间的项目分区「打开项目看板」等入口通过 store 一次性交接项目/需求；消费后直接进入画布并打开详情。
   useEffect(() => {
     const target = workbench.consumeAgentCenterTarget()
     if (!target) return
+    const epoch = ++resumeEpoch.current
     setView('canvas')
     setMode('activity')
     setTab('overview')
     setNodeFocus(undefined)
     setReadOnly(false)
     void store.openProject(target.projectId).then(() => {
-      if (target.ticketId && store.snapshot().projectId === target.projectId) void store.selectTicket(target.ticketId)
+      if (epoch === resumeEpoch.current && target.ticketId && store.snapshot().projectId === target.projectId) void store.selectTicket(target.ticketId)
     })
   }, [workbench, store])
 
@@ -100,6 +102,11 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
   const tasks = tasksOf(snapshot.workflow, snapshot.board)
   const detailTicketId = snapshot.detailTicketId
   const detailTask = detailTicketId ? tasks.find(task => task.ticket.ticketId === detailTicketId) : undefined
+  useEffect(() => {
+    if (view !== 'canvas' || !workspaceRoot || !projectId || !detailTicketId || snapshot.detailLoading || snapshot.detailError
+      || snapshot.detail?.ticket.ticketId !== detailTicketId || snapshot.detail.ticket.projectId !== projectId) return
+    writeCanvasPrefs(projectId, { mode, selection: { ticketId: detailTicketId, tab, ...(nodeFocus ? { nodeId: nodeFocus } : {}) } }, workspaceRoot)
+  }, [view, workspaceRoot, projectId, detailTicketId, snapshot.detail, snapshot.detailLoading, snapshot.detailError, mode, tab, nodeFocus])
   const detailPod = detailTask ? buildPod(detailTask, boardTicketOf(snapshot.board, detailTask.ticket.ticketId)) : undefined
   const drawerOpen = Boolean(detailTicketId)
   const workbenchProjectId = state.filters.projectId || state.project?.project.id
@@ -136,6 +143,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
 
   const openTicket = useCallback((ticketId: string, nodeId?: string) => {
     if (!ticketId) return
+    resumeEpoch.current += 1
     setNodeFocus(nodeId)
     // 打开：默认总览；点节点直接进执行流程。抽屉已打开时切换 Ticket 保留当前 Tab。
     if (nodeId) setTab('workflow')
@@ -146,6 +154,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
 
   const openHistoryTicket = useCallback((ticketId: string) => {
     if (!ticketId) return
+    resumeEpoch.current += 1
     setNodeFocus(undefined)
     if (!snapshot.detailTicketId) setTab('overview')
     setReadOnly(true)
@@ -154,6 +163,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
 
   const openRunTicket = useCallback((ticketId: string) => {
     if (!ticketId) return
+    resumeEpoch.current += 1
     // 运行中心点需求：回到项目画布的需求上下文，再打开执行流程。
     setView('canvas')
     setMode('activity')
@@ -166,56 +176,75 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
   const openDependency = useCallback((ticketId: string) => {
     const target = tasks.find(task => task.ticket.ticketId === ticketId)
     if (!target) { store.notify('依赖的需求不在当前项目快照中，可能已被移除。', 'error'); return }
+    resumeEpoch.current += 1
     setNodeFocus(undefined)
     if (!snapshot.detailTicketId) setTab('overview')
     setReadOnly(isHistoryStatus(target.ticket.status))
     void store.selectTicket(ticketId)
   }, [tasks, store, snapshot.detailTicketId])
 
+  const restoreCanvas = useCallback(async (target: string) => {
+    const epoch = ++resumeEpoch.current
+    const prefs = readCanvasPrefs(target, workspaceRoot)
+    setMode(prefs.mode === 'history' ? 'history' : 'activity')
+    setReadOnly(false); setNodeFocus(undefined); setTab('overview')
+    store.closeDetail()
+    await store.openProject(target)
+    const fresh = store.snapshot()
+    if (resumeEpoch.current !== epoch || fresh.projectId !== target || fresh.projectError) return
+    const resume = resolveCanvasResume(target, workspaceRoot, fresh.board)
+    if (!resume) return
+    setTab(resume.tab); setNodeFocus(resume.nodeId); setReadOnly(resume.readOnly)
+    if (resume.readOnly) setMode('history')
+    await store.selectTicket(resume.ticketId)
+  }, [store, workspaceRoot])
+
   const openProject = useCallback((target: string) => {
     if (!target) return
     setView('canvas')
-    setMode(readCanvasPrefs(target, workspaceRoot).mode === 'history' ? 'history' : 'activity')
-    setReadOnly(false)
-    setNodeFocus(undefined)
-    setTab('overview')
-    store.closeDetail()
-    void store.openProject(target)
-  }, [store, workspaceRoot])
+    void restoreCanvas(target)
+  }, [restoreCanvas])
 
   const switchView = useCallback((next: AgentCenterView) => {
-    if (next === 'overview') { store.closeDetail(); setView('overview'); return }
+    if (next === 'overview') { resumeEpoch.current += 1; store.closeDetail(); setView('overview'); return }
     if (!snapshot.projectId) return
+    if (next !== 'canvas') resumeEpoch.current += 1
     setView(next)
     if (next === 'canvas') {
-      if (!snapshot.board) void store.openProject(snapshot.projectId)
+      if (view !== 'canvas') void restoreCanvas(snapshot.projectId)
+      else if (!snapshot.board) void store.openProject(snapshot.projectId)
     } else if (next === 'run-center') {
       void store.loadRunCenter()
     } else {
       store.closeDetail()
     }
-  }, [snapshot.projectId, snapshot.workflow, snapshot.board, store])
+  }, [snapshot.projectId, snapshot.workflow, snapshot.board, store, view, restoreCanvas])
 
   const selectRunProject = useCallback((target: string) => {
     if (!target) return
     if (snapshot.projectId === target) { void store.loadRunCenter(); return }
+    resumeEpoch.current += 1
     void store.openProject(target).then(() => { if (store.snapshot().projectId === target) void store.loadRunCenter() })
   }, [snapshot.projectId, store])
 
   // 画布内的项目切换器：保持活动态、清空当前选中 Ticket 与节点焦点，再读新项目。
   const switchCanvasProject = useCallback((target: string) => {
     if (!target || target === snapshot.projectId) return
+    if (view === 'canvas') { void restoreCanvas(target); return }
+    resumeEpoch.current += 1
     store.closeDetail()
     setReadOnly(false)
     setNodeFocus(undefined)
     setMode(readCanvasPrefs(target, workspaceRoot).mode === 'history' ? 'history' : 'activity')
     void store.openProject(target)
-  }, [snapshot.projectId, store, workspaceRoot])
+  }, [snapshot.projectId, store, workspaceRoot, view, restoreCanvas])
 
   const closeDetail = useCallback(() => {
+    resumeEpoch.current += 1
     setNodeFocus(undefined)
+    if (workspaceRoot && snapshot.projectId) writeCanvasPrefs(snapshot.projectId, { selection: null }, workspaceRoot)
     store.closeDetail()
-  }, [store])
+  }, [store, workspaceRoot, snapshot.projectId])
 
   if (!service) {
     return <div className="twb-module twb-ac-page">

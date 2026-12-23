@@ -318,10 +318,12 @@ export const ACTIVITY_GROUP_LABEL: Record<ActivityBucket, string> = {
 /** 活动集合只由真实状态和排队标记决定；COMPLETED/CANCELLED 一律进历史。 */
 export function activityBucket(ticket: TicketView): ActivityBucket {
   if (ticket.status === 'COMPLETED' || ticket.status === 'CANCELLED') return 'history'
+  if (ticket.status === 'PAUSED') return 'paused'
+  if (ticket.status === 'BLOCKED' || ticket.status === 'FAILED') return 'attention'
+  if (!['CREATED','PLANNING','READY','ASSIGNED','IN_PROGRESS','REVIEW'].includes(ticket.status)) return 'unknown'
   if (ticket.queuedAt || ticket.waitingOn === 'queue') return 'queued'
   if (ticket.status === 'READY') return 'ready'
-  if (ticket.status === 'PAUSED') return 'paused'
-  if (ticket.status === 'REVIEW' || ticket.status === 'BLOCKED' || ticket.status === 'FAILED') return 'attention'
+  if (ticket.status === 'REVIEW') return 'attention'
   if (ticket.status === 'ASSIGNED') return 'queued'
   if (ticket.status === 'CREATED' || ticket.status === 'PLANNING') return 'planning'
   if (ticket.status === 'IN_PROGRESS') return ticket.activeAssignmentId ? 'running' : 'unknown'

@@ -115,7 +115,7 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
           detail={detail}
           task={task}
           pod={pod}
-          isHistory={isHistory}
+          isHistory={isHistory || Boolean(detailError)}
           busy={busy}
           actionError={actionError}
           onOpenSession={onOpenSession}
@@ -187,6 +187,7 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
     <div className="twb-ac-drawer-body" id={panelId} role="tabpanel" aria-labelledby={panelId + '-' + tab} tabIndex={0}>
       {isHistory && <Banner tone="info" title="历史记录（只读）" detail="历史需求只保留查看入口；启动、暂停、验收、审批等写操作已隐藏。" onDismiss={undefined} />}
       {isHistory && <div className="twb-ac-inline"><button type="button" onClick={onReadOnlyHistory} className="twb-ac-link">返回历史记录列表</button></div>}
+      {detail && detailError && <Banner tone="error" title="详情刷新失败，显示上一次成功快照" detail={detailError} retry="原位重试" onRetry={onRefresh} busy={detailLoading} />}
       {body()}
     </div>
   </aside>
