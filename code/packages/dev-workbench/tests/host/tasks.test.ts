@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream'
-import { mkdtemp, rm, appendFile } from 'node:fs/promises'
+import { mkdtemp, rm, appendFile, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -219,4 +219,25 @@ it('keeps cancellation unconfirmed after Host restart instead of manufacturing c
   expect(f.store.get(first.taskId)?.cancelRequested).toBe(true)
   expect(recovered.task(first.taskId).effectivePass).toBe(false)
   await recovered.close()
+})
+
+it('does not accept an archive or a successful receipt for a different run identity',async()=>{
+  const f=await fixture();const task=await f.tasks.start(request)
+  f.finish({exitCode:0,signal:null});f.release();await f.tasks.wait(task.taskId)
+  expect(f.tasks.task(task.taskId)).toMatchObject({archiveComplete:false,effectivePass:false})
+  expect(f.tasks.task(task.taskId).message).toContain('identity')
+  await f.tasks.close()
+})
+
+it('binds a complete matching runtime receipt to its unchanged registered source and environment',async()=>{
+  const f=await fixture();const checkoutPath=join(f.workspaceRoot,'source');await mkdir(checkoutPath);await writeFile(join(checkoutPath,'app.py'),'print(1)')
+  const envRevision='a'.repeat(64)
+  const tasks=new TaskManager(f.store,spec=>{
+    const runId=spec.argv[spec.argv.indexOf('--run-id')+1]
+    return {...f.spawn(),stdout:Readable.from([JSON.stringify({runId,projectId:request.projectId,env:request.env,envRevision,outputDir:'reports/current',archiveComplete:true,effectivePass:true,state:'completed',errors:[]})])}
+  },()=>({workspaceRoot:f.workspaceRoot,pythonExecutable:'python',runtimeRoot:f.workspaceRoot}))
+  const task=await tasks.start(request,undefined,undefined,undefined,{checkoutPath,projectRoot:f.workspaceRoot})
+  f.finish({exitCode:0,signal:null});f.release();await tasks.wait(task.taskId)
+  expect(tasks.task(task.taskId)).toMatchObject({archiveComplete:true,effectivePass:true,environmentRevision:envRevision,sourceRevision:{kind:'directory',digest:expect.stringMatching(/^[a-f0-9]{64}$/)}})
+  await tasks.close()
 })

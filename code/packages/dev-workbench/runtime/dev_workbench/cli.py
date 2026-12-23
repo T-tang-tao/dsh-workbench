@@ -327,7 +327,8 @@ def execute(args, config, cli_argv):
     errors = list(inspection["errors"])
     if rc and not errors:
         errors.append(f"Run did not pass execution and quality gates (exit {rc})")
-    return {"runId": spec.run_id, "outputDir": str(spec.output_dir), "exitCode": rc,
+    return {"runId": spec.run_id, "projectId": spec.project, "env": spec.env,
+            "envRevision": spec.env_revision, "outputDir": str(spec.output_dir), "exitCode": rc,
             "archiveComplete": inspection["archive_complete"], "effectivePass": inspection["effective_pass"],
             "state": inspection["state"], "errors": errors, "planId": spec.plan_id or ""}, rc
 

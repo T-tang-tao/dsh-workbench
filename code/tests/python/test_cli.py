@@ -252,6 +252,12 @@ def test_selected_native_nodeid_runs_once_and_records_actual_cli(assets):
     assert evidence["cases"][0]["nodeid"].endswith("test_native[2]")
     metadata = json.loads((Path(result["outputDir"]) / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["argv"][-2:] == ["--nodeid", nodeid]
+    manifest = json.loads((Path(result["outputDir"]) / "run-manifest.json").read_text(encoding="utf-8"))
+    assert result["projectId"] == manifest["identity"]["project"] == "demo"
+    assert result["env"] == manifest["identity"]["env"] == "alpha"
+    assert result["runId"] == manifest["identity"]["run_id"] == "selected-native"
+    assert result["envRevision"] == manifest["env_revision"] == metadata["envRevision"]
+    assert len(result["envRevision"]) == 64
     assert not list(assets[0].rglob("run.yaml"))
 
 
