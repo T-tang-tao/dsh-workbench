@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+import re
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +68,21 @@ def _next_feedback_id(existing: list[dict[str, Any]]) -> str:
     return f"{prefix}{sequence:03d}"
 
 
+_ISSUE_KEY = re.compile(r"github:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\#([1-9][0-9]*)", re.IGNORECASE)
+_ISSUE_SOURCE = re.compile(r"GitHub ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\#([1-9][0-9]*)", re.IGNORECASE)
+
+
+def _canonical_issue_key(value: Any, pattern: re.Pattern[str]) -> str | None:
+    match = pattern.fullmatch(value.strip()) if isinstance(value, str) else None
+    return f"github:{match.group(1).lower()}#{match.group(2)}" if match else None
+
+
+def feedback_external_key(item: dict[str, Any]) -> str | None:
+    if item.get("external_key"):
+        return _canonical_issue_key(item["external_key"], _ISSUE_KEY)
+    return _canonical_issue_key(item.get("source"), _ISSUE_SOURCE)
+
+
 def create_feedback(
     project: Path,
     fields: dict[str, Any],
@@ -85,6 +101,11 @@ def create_feedback(
     severity = fields.get("severity") or "medium"
     if severity not in VALID_SEVERITIES:
         raise ValueError(f"severity 必须是 low/medium/high，收到 {severity}")
+    external_key = None
+    if fields.get("externalKey") is not None:
+        external_key = _canonical_issue_key(fields.get("externalKey"), _ISSUE_KEY)
+        if not external_key or _canonical_issue_key(fields.get("source"), _ISSUE_SOURCE) != external_key:
+            raise WriteError("VALIDATION", "GitHub 外部键与反馈来源仓库或编号不一致", {"field": "externalKey"})
     path = feedback_ledger_path(project)
     with write_lock(project):
         data = load_data(path, {"feedback": []}) or {"feedback": []}
@@ -92,6 +113,14 @@ def create_feedback(
         if not isinstance(items, list):
             items = []
             data["feedback"] = items
+        if external_key:
+            matches = [row for row in items if isinstance(row, dict) and feedback_external_key(row) == external_key]
+            if len(matches) > 1:
+                raise WriteError("CONFLICT", "同一 GitHub Issue 已关联多条反馈，请先核对历史记录", {"externalKey": external_key})
+            if matches:
+                # The authoritative project ledger is also the receipt. A lost
+                # Host response, cache eviction or changed upstream title never duplicates/overwrites it.
+                return {**matches[0], "replayed_external": True}
         feedback = {
             "feedback_id": _next_feedback_id(items),
             "title": title,
@@ -106,6 +135,8 @@ def create_feedback(
             "updated": utc_now(),
             "updated_by": actor,
         }
+        if external_key:
+            feedback["external_key"] = external_key
         items.append(feedback)
         write_ledger(
             path,

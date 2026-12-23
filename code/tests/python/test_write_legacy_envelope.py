@@ -189,3 +189,27 @@ def test_concurrent_creates_queue_instead_of_busy(project):
     titles = [row["title"] for row in ledger(project, "feedback.yaml")["feedback"]]
     assert sum(1 for title in titles if title.startswith("并发反馈")) == 3
     assert len({item["id"] for item in results}) == 3
+
+
+def test_github_feedback_external_key_is_authoritative_and_idempotent(project):
+    first = call(project, "create-feedback", {
+        "title": "[#9] original", "description": "synthetic original", "source": "GitHub T-tang-tao/dsh-workbench#9",
+        "externalKey": "github:T-tang-tao/dsh-workbench#9",
+    })
+    assert first["ok"] and first["externalKey"] == "github:t-tang-tao/dsh-workbench#9"
+    before = ledger(project, "feedback.yaml")
+    replay = call(project, "create-feedback", {
+        "title": "[#9] upstream changed", "description": "do not overwrite local feedback",
+        "source": "GitHub t-tang-tao/DSH-WORKBENCH#9", "externalKey": "github:t-tang-tao/DSH-WORKBENCH#9",
+    })
+    assert replay["ok"] and replay["id"] == first["id"] and replay["replayedExternal"] is True
+    assert replay["title"] == first["title"]
+    assert ledger(project, "feedback.yaml") == before
+    legacy = call(project, "create-feedback", {"title": "[#10] old import", "description": "old host import",
+        "source": "GitHub T-tang-tao/dsh-workbench#10"})
+    migrated = call(project, "create-feedback", {"title": "[#10] same", "description": "retry",
+        "source": "GitHub t-tang-tao/DSH-WORKBENCH#10", "externalKey": "github:t-tang-tao/dsh-workbench#10"})
+    assert migrated["id"] == legacy["id"] and migrated["replayedExternal"] is True
+    bad = call(project, "create-feedback", {"title": "cross repo", "description": "wrong",
+        "source": "GitHub o/other#9", "externalKey": "github:t-tang-tao/dsh-workbench#9"})
+    assert bad["ok"] is False and bad["error"]["code"] == "VALIDATION"

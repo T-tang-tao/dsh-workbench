@@ -140,7 +140,7 @@ export interface DefectUpdate {
 /** Issue：使用中遇到的问题与痛点，转成需求前不进入覆盖率分母。 */
 export interface FeedbackRow {
   id: string; title: string; description: string; module: string; severity: string; status: string
-  source: string; linkedRequirementId: string; created: string
+  source: string; linkedRequirementId: string; created: string; externalKey?: string
   /** 台账行级乐观锁版本号，写工具用它做 expectedRevision。 */
   revision?: number
 }

@@ -33,7 +33,7 @@ import type { RuntimeConfig } from './command.ts'
 import { blockedMessage, completeOverride, overrideValid } from './environment-gate.ts'
 import { FeedbackWorkflows, feedbackWorkflowDomain, updateStage } from './feedback-workflow.ts'
 import type { WorkflowRecord } from './feedback-workflow.ts'
-import { IssuesSettingsManager, issueDescription, issueExternalKey, issueSource, issueTitle, issuesSettingsDomain, issuesSettingsOf, listGitHubIssues, repositoryFromRemote } from './issues.ts'
+import { IssuesSettingsManager, issueDescription, issueExternalKey, issueKeyFromFeedback, issueBelongsToRepository, issueSource, issueTitle, issuesSettingsDomain, issuesSettingsOf, listGitHubIssues, repositoryFromRemote } from './issues.ts'
 import type { GhIssue } from './issues.ts'
 import { GithubRepositoryService } from './github-repos.ts'
 import { GitEnvironmentService } from './git-environment.ts'
@@ -2107,8 +2107,8 @@ export class TestWorkbench extends TypertRemoteService {
    * 旧台账写工具：Python 侧返回统一信封（成功带行、失败带错误码），这里映射成 LedgerWriteResult。
    * 不能把行直接声明成 Remote 返回——失败分支是错误信封，行契约校验会判 invalid output（findings F22）。
    */
-  private async ledgerWrite(operation:string,projectId:string,payload:Record<string,unknown>):Promise<LedgerWriteResult>{
-    const raw=await this.payload<Record<string,unknown>>(operation,projectId,payload)
+  private async ledgerWrite(operation:string,projectId:string,payload:Record<string,unknown>,config?:RuntimeConfig):Promise<LedgerWriteResult>{
+    const raw=await this.payload<Record<string,unknown>>(operation,projectId,payload,undefined,'mutation',config)
     const warnings=Array.isArray(raw.warnings)?raw.warnings.filter((item):item is string=>typeof item==='string'):[]
     const warningField=warnings.length?{warningsJson:JSON.stringify(warnings)}:{}
     if(raw.ok===false){
@@ -2235,16 +2235,27 @@ export class TestWorkbench extends TypertRemoteService {
     let issues:GhIssue[]
     try{issues=await listGitHubIssues(repository,record.labels)}
     catch(error){return recordOutcome({imported:0,skipped:0,error:messageOf(error)},repository)}
+    if(issues.some(issue=>!issueBelongsToRepository(issue,repository)))return recordOutcome({imported:0,skipped:0,error:'GitHub Issue 来源仓库或编号不一致，已拒绝本次导入。'},repository)
+    // Read the project ledger, not the bounded settings cache, as the fast path.
+    // The durable Python writer repeats the same check under its lock for races
+    // and lost Host acknowledgements; failure to read here cannot cause duplicates.
+    const existing=new Set<string>()
+    try{
+      const view=await this.query<{feedback?:FeedbackRow[]}>('feedback',['--project',projectId],new AbortController().signal,config)
+      for(const row of view.feedback??[]){const key=issueKeyFromFeedback(row);if(key)existing.add(key)}
+    }catch{/* Python owns idempotency even if the snapshot is unavailable */}
     const keys:string[]=[]
     let imported=0
     let skipped=0
     for(const issue of issues){
       const key=issueExternalKey(repository,issue.number)
-      if(manager.hasImported(workspaceRoot,projectId,key)){skipped++;continue}
+      if(existing.has(key)){keys.push(key);skipped++;continue}
       try {
-        const created=await this.ledgerWrite('create-feedback',projectId,{projectId,title:issueTitle(issue),description:issueDescription(issue),severity:'medium',source:issueSource(repository,issue.number)})
+        const created=await this.ledgerWrite('create-feedback',projectId,{projectId,title:issueTitle(issue),description:issueDescription(issue),severity:'medium',source:issueSource(repository,issue.number),externalKey:key},config)
         if(created.ok!==true)throw new Error(`${created.errorCode??'ERROR'}：${created.errorMessage??'Issue 导入失败'}`)
-        keys.push(key);imported++
+        const importedRow = created.rowJson ? JSON.parse(created.rowJson) as {replayedExternal?:boolean} : undefined
+        keys.push(key);existing.add(key)
+        if(importedRow?.replayedExternal===true)skipped++;else imported++
       } catch(error) {
         // 已导入的保留；剩余不再尝试，错误如实返回，不把失败计成成功。
         return recordOutcome({keys,imported,skipped,error:`导入 Issue #${issue.number} 失败：${messageOf(error)}`},repository)

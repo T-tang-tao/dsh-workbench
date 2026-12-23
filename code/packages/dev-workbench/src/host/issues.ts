@@ -234,7 +234,23 @@ export async function listGitHubIssues(repository: string, labels: readonly stri
   return parseGhIssues(output)
 }
 
-export function issueExternalKey(repository: string, number: number): string { return `github:${repository}#${number}` }
+export function issueExternalKey(repository: string, number: number): string { return `github:${repository.toLowerCase()}#${number}` }
+
+export function issueKeyFromFeedback(row: { externalKey?: string; source?: string }): string | undefined {
+  const key = typeof row.externalKey === 'string' ? /^github:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$/i.exec(row.externalKey.trim()) : undefined
+  if (row.externalKey && !key) return undefined
+  const legacy = !key && typeof row.source === 'string' ? /^GitHub ([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$/i.exec(row.source.trim()) : undefined
+  const match = key || legacy
+  return match ? `github:${match[1].toLowerCase()}#${match[2]}` : undefined
+}
+
+export function issueBelongsToRepository(issue: GhIssue, repository: string): boolean {
+  try {
+    const url = new URL(issue.url)
+    return url.protocol === 'https:' && url.hostname === 'github.com' && !url.username && !url.password
+      && url.pathname.toLowerCase() === '/' + repository.toLowerCase() + '/issues/' + issue.number
+  } catch { return false }
+}
 
 export function issueTitle(issue: GhIssue): string {
   const title = issue.title.replace(/\s+/g, ' ').trim() || `GitHub Issue #${issue.number}`

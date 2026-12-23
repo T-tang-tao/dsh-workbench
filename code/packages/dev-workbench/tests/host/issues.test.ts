@@ -56,8 +56,13 @@ function service(manager: IssuesSettingsManager) {
     issues: manager,
     issueSyncs: new Map(),
     registered: async () => {},
-    query: async () => ({ source: { url: 'https://github.com/T-tang-tao/dsh-workbench.git' } }),
-    payload: async (_operation: string, _projectId: string, body: Record<string, unknown>) => { writes.push(body); return { id: `FB-${writes.length}` } },
+    query: async (op: string) => op === 'feedback' ? { feedback: writes.map(row => ({ externalKey: row.externalKey, source: row.source })) }
+      : ({ source: { url: 'https://github.com/T-tang-tao/dsh-workbench.git' } }),
+    payload: async (_operation: string, _projectId: string, body: Record<string, unknown>) => {
+      const existing = writes.find(row => row.externalKey === body.externalKey)
+      if (existing) return { id: 'FB-existing', replayedExternal: true }
+      writes.push(body); return { id: `FB-${writes.length}` }
+    },
   }) as unknown as TestWorkbench
   return { target, writes }
 }
@@ -135,7 +140,31 @@ describe('gh issue list', () => {
     const second = await target.syncIssues('p')
     expect(second).toMatchObject({ imported: 0, skipped: 2 })
     expect(writes).toHaveLength(2)
-    expect(issueExternalKey('T-tang-tao/dsh-workbench', 7)).toBe('github:T-tang-tao/dsh-workbench#7')
+    expect(issueExternalKey('T-tang-tao/dsh-workbench', 7)).toBe('github:t-tang-tao/dsh-workbench#7')
+  })
+
+  it('replays a durable import when the Host settings receipt is lost and repository case changes', async () => {
+    const { manager } = setup()
+    const { target, writes } = service(manager)
+    await target.setIssuesSettings({ projectId: 'p', mode: 'manual' })
+    respond(JSON.stringify([issue(7, 'first')]))
+    vi.spyOn(manager, 'record').mockRejectedValueOnce(new Error('synthetic settings receipt lost'))
+    await expect(target.syncIssues('p')).rejects.toThrow(/synthetic settings receipt lost/)
+    expect(writes).toHaveLength(1)
+    await target.setIssuesSettings({ projectId: 'p', repository: 'T-TANG-TAO/DSH-WORKBENCH' })
+    const replay = await target.syncIssues('p')
+    expect(replay).toMatchObject({ imported: 0, skipped: 1 })
+    expect(writes).toHaveLength(1)
+  })
+
+  it('rejects a GitHub issue from another repository before creating feedback', async () => {
+    const { manager } = setup()
+    const { target, writes } = service(manager)
+    await target.setIssuesSettings({ projectId: 'p', mode: 'manual' })
+    respond(JSON.stringify([{ ...issue(7), url: 'https://github.com/other/repo/issues/7' }]))
+    const result = await target.syncIssues('p')
+    expect(result.lastError).toContain('来源仓库或编号不一致')
+    expect(writes).toHaveLength(0)
   })
 
   it('refuses an explicit sync while the mode is off', async () => {

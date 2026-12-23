@@ -12,7 +12,7 @@ from security.paths import ensure_within
 from utils.case_schema import canonical_case_id
 from workbench.catalog import _catalog_requirements_path, _validate_id_format, apply_gates, audit, load_catalog
 from workbench.defects import defect_ledger_path
-from workbench.feedback import feedback_ledger_path
+from workbench.feedback import feedback_external_key, feedback_ledger_path
 from workbench.io import load_data
 from workbench.proposals import proposals_ledger_path
 
@@ -93,6 +93,8 @@ def feedback_view(item: dict[str, Any]) -> dict[str, Any]:
     """
     return {
         "id": text(item.get("feedback_id")),
+        **({"externalKey": feedback_external_key(item)} if feedback_external_key(item) else {}),
+        **({"replayedExternal": True} if item.get("replayed_external") is True else {}),
         "title": text(item.get("title")),
         "description": text(item.get("description")),
         "module": text(item.get("module")),
