@@ -1365,6 +1365,8 @@ export const workListSchema = z.object({
 
 /** 服务端过滤 + 游标分页：状态/优先级/关键字都在服务端生效，不受已加载条数限制。 */
 export const workPageRequestSchema = z.object({
+  projectId: z.string().trim().min(1).max(256).optional(),
+  queryMode: z.enum(['title-id']).optional(),
   status: workStatusSchema.optional(),
   priority: workPrioritySchema.optional(),
   query: z.string().trim().max(200).optional(),

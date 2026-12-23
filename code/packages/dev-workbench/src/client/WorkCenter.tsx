@@ -93,7 +93,7 @@ interface ProjectLabel { id: string; name?: string }
 function searchableText(work: Work): string {
   return [work.title, work.goal, work.description, work.workId, work.owner || '', ...work.labels, ...work.projectLinks.map(link => link.projectId)].join(' ').toLocaleLowerCase()
 }
-function WorkStatusBadge({ status }: { status: WorkStatus }) {
+export function WorkStatusBadge({ status }: { status: WorkStatus }) {
   return <Badge tone={statusTones[status] ?? 'gray'}>{statusLabels[status] ?? '未知状态'}</Badge>
 }
 function WorkPriorityBadge({ priority }: { priority: WorkPriority }) {

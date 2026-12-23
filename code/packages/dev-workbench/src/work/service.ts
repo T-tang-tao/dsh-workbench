@@ -319,17 +319,33 @@ export class WorkService {
    * 服务端过滤 + 游标分页。旧 list() 保留给既有调用方，语义不变；
    * 页面用 listPage()，超过一页的 Work 也能被搜索到。
    */
-  async listPage(input: WorkPageRequest = {}): Promise<WorkPage> {
+  async listPage(input: WorkPageRequest = {}, actorId = 'user'): Promise<WorkPage> {
     const request = workPageRequestSchema.parse(input)
     const limit = request.limit ?? 50
+    if (request.projectId) {
+      if (!await this.projectExists(request.projectId)) throw new WorkServiceError('WORK_PROJECT_NOT_FOUND', 'Project is not registered or accessible: ' + request.projectId)
+      await this.requireProjectAccess(request.projectId, actorId, 'read')
+    }
+    // A scoped search uses the original Work records and the same project ACL.
+    // Do not return a full multi-project Work if any of its linked projects are not readable.
+    const access = new Map<string, Promise<boolean>>()
+    if (request.projectId) access.set(request.projectId, Promise.resolve(true))
+    const readable = (id: string): Promise<boolean> => {
+      let pending = access.get(id)
+      if (!pending) { pending = this.projectExists(id).then(exists => exists && this.hasProjectAccess(id, actorId, 'read')); access.set(id,pending) }
+      return pending
+    }
     const needle = request.query?.toLocaleLowerCase()
     const cursor = decodeWorkCursor(request.cursor)
-    const matched = this.repository.all()
+    const candidates = this.repository.all()
+      .filter(record => !request.projectId || record.projectLinks.some(link => link.projectId === request.projectId))
       .filter(record => request.includeArchived === true || !record.archivedAt)
       .filter(record => !request.status || record.status === request.status)
       .filter(record => !request.priority || record.priority === request.priority)
-      .filter(record => !needle || workSearchText(record).includes(needle))
-      .sort(compareWorkRows)
+      .filter(record => !needle || (request.queryMode === 'title-id' ? `${record.title} ${record.workId}`.toLocaleLowerCase() : workSearchText(record)).includes(needle))
+    const matched = (request.projectId ? (await Promise.all(candidates.map(async record =>
+      (await Promise.all(record.projectLinks.map(link => readable(link.projectId)))).every(Boolean) ? record : undefined
+    ))).filter((row): row is WorkRecord => Boolean(row)) : candidates).sort(compareWorkRows)
     const remaining = cursor ? matched.filter(record => isAfterCursor(record, cursor)) : matched
     const page = remaining.slice(0, limit)
     const hasMore = remaining.length > limit

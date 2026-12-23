@@ -1082,7 +1082,7 @@ export class TestWorkbench extends TypertRemoteService {
   @Remote('listWorkPage')
   async listWorkPage(request:WorkPageRequest):Promise<WorkPage>{
     assertAgentRemoteCall('listWorkPage',this.ctx)
-    try{await this.ready();return await this.workService!.listPage(request)}catch(error){throw errorOf(error)}
+    try{await this.ready();return await this.workService!.listPage(request,callerSessionId()??'user')}catch(error){throw errorOf(error)}
   }
   @Remote('updateWork')
   async updateWork(request:WorkUpdateRequest):Promise<Work>{

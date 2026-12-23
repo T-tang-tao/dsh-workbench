@@ -242,3 +242,27 @@ it.skipIf(!browser)('keeps workspace header and context controls from colliding 
     expect(row.pageOverflow, `page overflow at ${[520,720,1100][index]}: ${JSON.stringify(row.offenders)}`).toBeLessThanOrEqual(1)
   }
 },25000)
+
+
+it.skipIf(!browser)('searches only the current authorized project, discards late results and supports keyboard opening and Escape focus', async () => {
+  const work = join(root,'packages/dev-workbench'), scratch=join(root,'..','tmp','workbench-search-233','scratch')
+  await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'search-'));const target=join(home,'fixture.html')
+  try {
+    const built=await build({stdin:{loader:'jsx',resolveDir:work,contents:[
+      "import React from 'react';import {createRoot} from 'react-dom/client';import {TopWorkSearch} from './src/client/TopWorkSearch.tsx';",
+      "let opened=[],queries=[];const row=(id,p)=>({workId:id,title:'同名工作 '+id,status:'draft',projectLinks:[{projectId:p}]});",
+      "const api={listWorkPage:request=>new Promise(resolve=>{queries.push(request);setTimeout(()=>resolve({ok:true,value:{items:[row(request.projectId+'-1',request.projectId),row(request.projectId+'-2',request.projectId)],total:2,hasMore:false}}),request.projectId==='A'?700:40)})};",
+      "const root=createRoot(document.querySelector('main'));const render=p=>root.render(<TopWorkSearch api={api} projectId={p} projectName={'项目 '+p} onOpenWork={id=>opened.push(id)}/>);render('A');",
+      "const trigger=()=>document.querySelector('[aria-label=\"搜索当前项目工作任务\"]');const input=()=>document.querySelector('[aria-label=\"按工作名称或编号搜索\"]');const set=v=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input(),v);input().dispatchEvent(new Event('input',{bubbles:true}));};",
+      "const key=k=>input().dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));",
+      "const start=()=>{if(!trigger()){setTimeout(start,20);return}trigger().click();setTimeout(()=>{set('old');setTimeout(()=>{render('B');setTimeout(()=>set('同名'),35);setTimeout(()=>{const rows=[...document.querySelectorAll('[role=option]')].map(e=>e.textContent);key('ArrowDown');key('Enter');setTimeout(()=>{trigger().click();setTimeout(()=>{key('Escape');setTimeout(()=>{document.querySelector('#result').textContent=JSON.stringify({rows,opened,queries,restored:document.activeElement===trigger()});},50)},60)},60)},850)},300)},50)};setTimeout(start,30);",
+    ].join('\n')},platform:'browser',bundle:true,format:'iife',write:false})
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><main></main><pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>','utf8')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--virtual-time-budget=3000','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
+    const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy();const result=JSON.parse(raw!)
+    expect(result.rows).toHaveLength(2);expect(result.rows.every((row:string)=>row.includes('B-'))).toBe(true)
+    expect(result.opened).toEqual(['B-2']);expect(result.restored).toBe(true)
+    expect(result.queries).toContainEqual({projectId:'A',query:'old',queryMode:'title-id',limit:20})
+    expect(result.queries).toContainEqual({projectId:'B',query:'同名',queryMode:'title-id',limit:20})
+  }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
+},25000)

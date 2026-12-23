@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { WorkService } from '../../src/work/service.ts'
 import type { WorkRepositoryPort } from '../../src/work/repository.ts'
-import type { WorkRecord } from '../../src/work/model.ts'
+import type { WorkRecord, WorkProjectAccessResolver } from '../../src/work/model.ts'
 
-function setup() {
+function setup(access?: WorkProjectAccessResolver) {
   const records = new Map<string, WorkRecord>()
   const repository: WorkRepositoryPort = {
     get: id => records.get(id),
@@ -21,7 +21,7 @@ function setup() {
   }
   let tick = 0
   const clock = () => new Date(Date.UTC(2026, 10, 28) + tick++ * 1000).toISOString()
-  return { records, service: new WorkService(repository, clock) }
+  return { records, service: new WorkService(repository, clock, undefined, undefined, access) }
 }
 
 async function seed(service: WorkService, count: number): Promise<void> {
@@ -65,6 +65,27 @@ describe('WorkService 列表分页', () => {
     const found = await service.listPage({ query: '工作任务 007' })
     expect(found.total).toBe(1)
     expect(found.items[0].title).toBe('工作任务 007')
+  })
+
+  it('searches authorized project Work title/ID across 120+ rows without leaking same-name or unregistered links', async () => {
+    const { service } = setup(async ({projectId,action}) => action !== 'read' || projectId !== 'denied')
+    await seed(service, 120)
+    const all = [...(await service.listPage({limit:100})).items]
+    const first = await service.listPage({limit:100})
+    all.push(...(await service.listPage({limit:100,cursor:first.nextCursor})).items)
+    const old = all.find(item=>item.title==='工作任务 007')!
+    for (const work of all) await service.linkProject({ workId: work.workId, projectId:'A', relationType:'primary', isPrimary:true, expectedWorkRevision:work.revision })
+    const collision = await service.create({ idempotencyKey:'collision-work-22222', title:old.title, goal:'different project' })
+    await service.linkProject({workId:collision.work.workId,projectId:'B',relationType:'primary',isPrimary:true,expectedWorkRevision:collision.work.revision})
+    const hidden = await service.create({ idempotencyKey:'hidden-work-22222', title:old.title, goal:'protected link' })
+    const linked = await service.linkProject({workId:hidden.work.workId,projectId:'A',relationType:'primary',isPrimary:true,expectedWorkRevision:hidden.work.revision})
+    await service.linkProject({workId:hidden.work.workId,projectId:'denied',relationType:'context',isPrimary:false,expectedWorkRevision:linked.revision})
+    const results = await service.listPage({projectId:'A',query:'工作任务 007',queryMode:'title-id',limit:20})
+    expect(results.total).toBe(1); expect(results.items.map(item=>item.workId)).toEqual([old.workId])
+    expect((await service.listPage({projectId:'A',query:old.workId,queryMode:'title-id'})).items[0]?.workId).toBe(old.workId)
+    expect((await service.listPage({projectId:'A',query:'验证服务端分页与过滤',queryMode:'title-id'})).total).toBe(0)
+    expect((await service.listPage({projectId:'A',query:'工作任务',queryMode:'title-id',limit:100})).total).toBe(120)
+    await expect(service.listPage({projectId:'denied',query:'工作任务 007',queryMode:'title-id'})).rejects.toMatchObject({code:'WORK_PROJECT_ACCESS_DENIED'})
   })
 
   it('applies status and priority filters across pages', async () => {

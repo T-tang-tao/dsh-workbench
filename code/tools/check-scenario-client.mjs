@@ -70,6 +70,7 @@ const byOwner = {
     "WorkArtifactSection.tsx",
     "WorkCenter.tsx",
     "workCenterPrefs.ts",
+    "TopWorkSearch.tsx",
     "WorkScenarioConfirmation.tsx",
     "WorkPlanSection.tsx",
     "WorkRunSection.tsx",

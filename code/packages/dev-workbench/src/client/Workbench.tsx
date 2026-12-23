@@ -20,6 +20,8 @@ import { WorkEntry } from './modules/WorkEntry.js'
 import { Extensions } from './modules/Extensions.js'
 import { TeamPolicy } from './modules/TeamPolicy.js'
 import { splitAssetErrors } from './asset-diagnostics.js'
+import { TopWorkSearch } from './TopWorkSearch.js'
+import { openWorkDetail } from './modules/Home.js'
 import { AgentCenterHome } from './modules/agentCenter/AgentCenterHome.js'
 import { WorkCenter } from './WorkCenter.js'
 import { ProjectWorks } from './modules/ProjectWorks.js'
@@ -251,6 +253,7 @@ export function Workbench({ store, domain, section, openEnvironment, navigate, f
         <div className="twb-header-title"><div className="twb-logo-mark"><Icon size={21} /></div><h1>{workspacePageHeading ? definition.label : scenario?.label ?? activeDomain.label}</h1><Hint text={workspacePageHeading ? definition.description : scenario?.description ?? activeDomain.description} /></div>
       </div>}
       <div className="twb-header-actions">
+        {activeDomain.id !== 'settings' && <TopWorkSearch api={store.api} projectId={state.workspace?.projects.some(row => row.id === scenarioProjectId) ? scenarioProjectId : ''} projectName={state.workspace?.projects.find(row => row.id === scenarioProjectId)?.name ?? ''} onOpenWork={id => openWorkDetail(store, navigate, id)} />}
         {projectInHeader && <div className="twb-page-project-context"><Projects store={store} state={state} services={agentServices} navigate={navigate} /></div>}
         {activeDomain.id === 'workspace' && <ScenarioSelector visibleIds={visibleIds} selected={scenario?.id ?? ''} onSelect={id => {
           setSelectedScenario(id)
