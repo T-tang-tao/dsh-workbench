@@ -66,6 +66,7 @@ function resourceView(item: IsolationRecord | undefined): RunResourceView | unde
     createdAt: item.createdAt,
     ...(item.releasedAt ? { releasedAt: item.releasedAt } : {}),
     ...(item.releaseReason ? { releaseReason: redactRunCenterText(item.releaseReason) } : {}),
+    ...(item.retainedOutputs ? { retainedOutputs: item.retainedOutputs } : {}),
   }
 }
 

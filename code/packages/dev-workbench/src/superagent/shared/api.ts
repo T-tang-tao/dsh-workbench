@@ -677,6 +677,7 @@ export interface RunResourceView {
   createdAt: string
   releasedAt?: string
   releaseReason?: string
+  retainedOutputs?: { retainedAt: string; manifestSha256: string; roots: { kind: 'data' | 'report'; files: number; bytes: number }[] }
 }
 export interface RunCenterActions {
   canCancel: boolean

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { integrationWorkspaceRestored } from './git.ts'
@@ -534,7 +534,7 @@ export class ExecutionIsolationManager {
     if (!options.force && (stopState === 'stop-pending' || stopState === 'quarantined')) {
       throw new Error(`隔离租约 ${isolationId} 尚未确认停止（${stopState}），拒绝释放`)
     }
-    if (!options.force && record.integrationHold) {
+    if ((!options.force || record.mode === 'worktree') && record.integrationHold) {
       const { branch, sourceCommit } = record.integrationHold
       if (!await integrationWorkspaceRestored(record.executionRoot, branch, sourceCommit).catch(() => false)) {
         throw new Error('集成工作区尚未恢复；保留隔离，等待人工核对')
@@ -546,25 +546,93 @@ export class ExecutionIsolationManager {
       if (stopState !== 'stop-confirmed' && !(stopState === undefined && failed && !this.store.session(record.sessionId))) throw new Error('Git 工作树尚未确认停止，拒绝释放')
       if (!record.worktreePath || relative(join(leaseRoot, 'worktree'), resolve(record.worktreePath)) !== '') throw new Error('Git 工作树与租约路径不一致，保留现场')
     }
-    await this.preserveInterruptedTestDraft(record, leaseRoot)
+    let retainedOutputs: IsolationRecord['retainedOutputs']
     try {
+      await this.preserveInterruptedTestDraft(record, leaseRoot)
+      retainedOutputs = await this.preserveRunOutputs(record, leaseRoot)
       await this.cleanupWorktree(record.projectRoot, record.worktreePath, record.mode)
+      if (record.port !== undefined) {
+        const portLock = assertPathWithin(join(projectBucket, 'ports'), join(projectBucket, 'ports', String(record.port)), '端口租约')
+        const info = await lstat(portLock).catch(error => { if (error.code === 'ENOENT') return undefined; throw error })
+        if (info) {
+          if (!info.isDirectory()) throw new Error('端口租约路径异常，保留现场')
+          await rmdir(portLock) // Never recursively remove unexpected port-lock content.
+        }
+      }
+      if (!failed || record.cleanup === 'on-complete') {
+        if (retainedOutputs) {
+          if (record.mode === 'directory') {
+            const expected = join(leaseRoot, 'worktree')
+            if (relative(expected, resolve(record.executionRoot)) !== '') throw new Error('目录执行路径与租约不一致')
+            const info = await lstat(expected).catch(error => { if (error.code === 'ENOENT') return undefined; throw error })
+            if (info && !info.isDirectory()) throw new Error('目录执行路径异常，保留现场')
+            if (info) await this.cleanupWorktree(record.projectRoot, expected, 'directory')
+          }
+        } else await rm(leaseRoot, { recursive: true, force: true })
+      }
     } catch (error) {
       await this.store.updateIsolation(isolationId, current => ({ ...current, status: 'leased', releasedAt: undefined,
+        ...(retainedOutputs ? { retainedOutputs } : {}),
         releaseReason: `待回收：${error instanceof Error ? error.message : String(error)}`.slice(0, 500) }))
       throw error
     }
-    if (record.port !== undefined) {
-      await rm(assertPathWithin(join(projectBucket, 'ports'), join(projectBucket, 'ports', String(record.port)), '端口租约'), { recursive: true, force: true })
-    }
-    if (!failed || record.cleanup === 'on-complete') await rm(leaseRoot, { recursive: true, force: true })
     return this.store.updateIsolation(isolationId, current => ({
       ...current,
       status: failed ? 'failed' : 'released',
       integrationHold: undefined,
+      ...(retainedOutputs ? { retainedOutputs } : {}),
       releasedAt: this.now(),
       releaseReason: reason.slice(0, 500),
     }))
+  }
+
+  /** Outputs stay at their original paths so previously recorded report locators remain valid. */
+  private async preserveRunOutputs(record: IsolationRecord, leaseRoot: string): Promise<IsolationRecord['retainedOutputs']> {
+    const files: { kind: 'data' | 'report'; path: string; sha256: string; bytes: number }[] = []
+    let total = 0
+    let seen = 0
+    for (const [kind, folder, expected] of [['data', record.dataRoot, 'test-data'], ['report', record.reportRoot, 'reports']] as const) {
+      if (relative(join(leaseRoot, expected), resolve(folder)) !== '') throw new Error('运行产出路径与租约不一致')
+      const info = await lstat(folder).catch(error => { if (error.code === 'ENOENT') return undefined; throw error })
+      if (!info) continue
+      if (!info.isDirectory()) throw new Error('运行产出目录异常，保留现场')
+      const visit = async (parts: string[]): Promise<void> => {
+        const dir = assertPathWithin(folder, join(folder, ...parts), '产出目录')
+        for (const entry of (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+          if (++seen > 2048 || parts.length > 24) throw new Error('运行产出超出核验范围，保留现场')
+          const path = [...parts, entry.name]
+          const absolute = assertPathWithin(folder, join(folder, ...path), '运行产出')
+          if (entry.isDirectory()) { await visit(path); continue }
+          if (!entry.isFile()) throw new Error('运行产出含非普通文件，保留现场')
+          const before = await lstat(absolute)
+          if (!before.isFile() || before.size > 32 * 1024 * 1024 || total + before.size > 128 * 1024 * 1024) throw new Error('运行产出超出核验范围，保留现场')
+          const bytes = await readFile(absolute)
+          const after = await lstat(absolute)
+          if (!after.isFile() || before.size !== bytes.length || after.size !== before.size || before.mtimeMs !== after.mtimeMs) throw new Error('运行产出核验时发生变化，保留现场')
+          total += bytes.length
+          files.push({ kind, path: path.join('/'), bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') })
+        }
+      }
+      await visit([])
+    }
+    const receiptPath = join(leaseRoot, 'outputs-retention.json')
+    const receipt = await lstat(receiptPath).catch(error => { if (error.code === 'ENOENT') return undefined; throw error })
+    if (!files.length) {
+      if (record.retainedOutputs || receipt) throw new Error('已保留的运行产出缺失，待核对')
+      return undefined
+    }
+    if (record.stop?.state !== 'stop-confirmed') throw new Error('运行产出未确认停止，保留现场')
+    const manifest = JSON.stringify(files)
+    const manifestSha256 = createHash('sha256').update(manifest).digest('hex')
+    if (receipt) {
+      if (!receipt.isFile() || receipt.size > 1024 * 1024 || await readFile(receiptPath, 'utf8') !== manifest) throw new Error('运行产出保留回执不一致，保留现场')
+    } else await writeFile(receiptPath, manifest, { flag: 'wx', encoding: 'utf8' })
+    if (record.retainedOutputs && record.retainedOutputs.manifestSha256 !== manifestSha256) throw new Error('运行产出保留内容已变化，待核对')
+    const roots = (['data', 'report'] as const).flatMap(kind => {
+      const entries = files.filter(file => file.kind === kind)
+      return entries.length ? [{ kind, files: entries.length, bytes: entries.reduce((sum, entry) => sum + entry.bytes, 0) }] : []
+    })
+    return { retainedAt: record.retainedOutputs?.retainedAt ?? this.now(), manifestSha256, roots }
   }
 
   async releaseForSession(sessionId: string, reason: string, failed = false): Promise<void> {
@@ -615,7 +683,7 @@ export class ExecutionIsolationManager {
       for (const entry of entries) {
         if (!entry.isDirectory()) continue
         const record = records.get(entry.name)
-        if (record?.status === 'leased') continue
+        if (record?.status === 'leased' || record?.retainedOutputs) continue
         const target = assertPathWithin(leasesRoot, join(leasesRoot, entry.name), '隔离租约目录')
         // A crash may leave an unregistered Git worktree or unhanded files even without a durable record.
         const worktree = await lstat(join(target, 'worktree')).catch(error => {
@@ -623,6 +691,12 @@ export class ExecutionIsolationManager {
           throw error
         })
         if (worktree) continue
+        const hasOutput = async (name: string) => {
+          const path = join(target, name)
+          const info = await lstat(path).catch(error => { if (error.code === 'ENOENT') return undefined; throw error })
+          return !!info && (!info.isDirectory() || (await readdir(path)).length > 0)
+        }
+        if (await hasOutput('reports') || await hasOutput('test-data') || await hasOutput('outputs-retention.json')) continue
         await rm(target, { recursive: true, force: true }).catch(() => undefined)
       }
     }

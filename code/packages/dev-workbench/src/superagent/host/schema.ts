@@ -295,6 +295,10 @@ export const isolationSchema = z.object({
   createdAt: z.string(),
   releasedAt: z.string().optional(),
   releaseReason: z.string().optional(),
+  retainedOutputs: z.object({
+    retainedAt: z.string(), manifestSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    roots: z.array(z.object({ kind: z.enum(['data', 'report']), files: z.number().int().positive(), bytes: z.number().int().nonnegative() })).max(2),
+  }).optional(),
   /** status 保持 leased/released/failed；停止是否可释放由 stop.state 决定。 */
   stop: stopRecordSchema.optional(),
 })
