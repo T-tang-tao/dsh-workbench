@@ -8,14 +8,14 @@
   <a href="https://github.com/T-tang-tao/dsh-workbench/releases"><img src="https://img.shields.io/github/v/release/T-tang-tao/dsh-workbench?display_name=tag" alt="Latest release"></a>
   <a href="https://github.com/T-tang-tao/dsh-workbench/actions/workflows/plugin-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/T-tang-tao/dsh-workbench/plugin-release.yml?branch=dev" alt="Build status"></a>
   <img src="https://img.shields.io/badge/platform-DSH%20Web-5865F2" alt="DSH Web">
-  <img src="https://img.shields.io/badge/license-see%20repository-lightgrey" alt="License">
+  <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
 </p>
 
-DSH Workbench 是一个面向研发团队的 **DSH Web 插件**。它以项目为工作上下文，组织需求、技术方案、测试资产、执行结果、缺陷回归和交付评审；同时提供跨项目 Work 工作域，以及用于分阶段委派和治理 Agent 任务的 SuperAgent。
+DSH Workbench 是一个面向研发团队的 **DSH Web / Desktop 插件**。它以项目为工作上下文，组织需求、技术方案、测试资产、执行结果、缺陷回归和交付评审；同时提供跨项目 Work 工作域，以及用于分阶段委派和治理 Agent 任务的 SuperAgent。
 
 它解决的不是“再做一个看板”，而是让研发过程中的**工作对象、执行状态、证据和人工决策能够相互关联、持续追溯**。它不是独立的项目管理 SaaS，也不是会绕过审批自动发布代码的 Agent 平台。
 
-> 当前插件版本：**0.1.6**。版本唯一来源是 [插件 package.json](code/packages/dev-workbench/package.json)。
+> `dev` 当前开发候选版：**0.1.7-rc.2**，适配 DSH 0.3.0-rc.4。正式发布仍为 **0.1.6**（[Releases](https://github.com/T-tang-tao/dsh-workbench/releases)），候选版不等于正式发布。版本唯一来源是 [插件 package.json](code/packages/dev-workbench/package.json)。
 
 ## 适合什么场景
 
