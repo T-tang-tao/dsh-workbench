@@ -21,7 +21,7 @@ const signal=()=>new AbortController().signal
 describe('requirement delivery trace Host boundary',()=>{
   it('reads only the registered project and sends exact canonical root to the read-only port',async()=>{
     const f=host();const result=await f.service.requirementDeliveryTrace('P','REQ-1',undefined,20,signal())
-    expect(result).toEqual({projectId:'P',requirementId:'REQ-1',total:0,tickets:[]})
+    expect(result).toEqual({projectId:'P',requirementId:'REQ-1',total:0,tickets:[],assetDiagnosticsCount:0})
     expect(f.trace).toHaveBeenCalledWith('P',projectRoot,'REQ-1',undefined,20)
     expect(f.query.mock.calls.map(item=>item[0])).toEqual(['project','assets'])
   })
@@ -29,8 +29,11 @@ describe('requirement delivery trace Host boundary',()=>{
     const f=host();await expect(withRemoteCaller('agent-test',()=>f.service.requirementDeliveryTrace('P','REQ-1',undefined,20,signal()))).rejects.toThrow(/Remote/)
     expect(f.trace).not.toHaveBeenCalled();expect(f.query).not.toHaveBeenCalled()
   })
-  it('rejects mismatched, missing, unreadable, or changed project scope instead of returning a false zero',async()=>{
-    for(const options of [{projectId:'OTHER'},{requirementId:'REQ-10'},{errors:['failed']},{workspaceSwitch:true}]){
+  it('makes unrelated asset quality errors explicit without losing an established requirement trace',async()=>{
+    const f=host({errors:['unrelated case naming error']});const result=await f.service.requirementDeliveryTrace('P','REQ-1',undefined,20,signal());expect(result.assetDiagnosticsCount).toBe(1);expect(f.trace).toHaveBeenCalledOnce()
+  })
+  it('rejects mismatched, missing or changed project scope instead of returning a false zero',async()=>{
+    for(const options of [{projectId:'OTHER'},{requirementId:'REQ-10'},{workspaceSwitch:true}]){
       const f=host(options);await expect(f.service.requirementDeliveryTrace('P','REQ-1',undefined,20,signal())).rejects.toThrow()
       expect(f.trace).not.toHaveBeenCalled()
     }

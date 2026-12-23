@@ -9,5 +9,5 @@ export interface RequirementTraceTicket {
   pullRequest?: {number:number;url?:string;branch:string;base:string;state?:string;mergeCommit?:string;versionBinding:'unknown'}
 }
 export interface RequirementDeliveryTrace {
-  projectId:string;requirementId:string;total:number;tickets:RequirementTraceTicket[];nextCursor?:string
+  projectId:string;requirementId:string;total:number;tickets:RequirementTraceTicket[];nextCursor?:string;assetDiagnosticsCount?:number
 }

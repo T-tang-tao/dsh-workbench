@@ -32,6 +32,8 @@ describe('authoritative requirement delivery trace',()=>{
     const claimOnly=buildRequirementTrace({projectId:'P',projectRoot:resolve('fixture-project'),requirementId:'REQ-1',tickets:[unlinked],evalsFor:()=>[],deliverablesFor:()=>artifacts})
     expect(claimOnly.total).toBe(0)
     expect(build([unlinked]).tickets[0].verifiedVersions[0].versionId).toBe('V1')
+    const sceneOnly={...ticket('T9'),links:[],scenarioComposition:{source:{assetType:'requirement',assetId:'REQ-1'}}} as TicketRecord
+    expect(build([sceneOnly]).tickets[0].ticketId).toBe('T9')
   })
   it('lists all matching tickets in bounded stable pages and rejects missing cursors',()=>{
     const rows=Array.from({length:101},(_,i)=>ticket('T'+String(i).padStart(3,'0')))

@@ -48,7 +48,7 @@ export function RequirementTracePanel({store,projectId,requirementId,versions,on
       <p className="twb-muted">需求登记版本证据与任务验收、测试、PR 分开显示；任务关联不等于同一需求版本已交付。</p>
       {loading&&<p role="status">正在读取交付追溯…</p>}
       {error&&<div role="alert"><p>{error}</p><button onClick={()=>setAttempt(v=>v+1)}>重试</button></div>}
-      {page&&<><p>关联任务 {page.total} 项</p>{!page.tickets.length&&<p className="twb-muted">暂无明确关联的任务。</p>}{page.tickets.map(row=><article className="twb-req-version" key={row.ticketId}>
+      {page&&<>{!!page.assetDiagnosticsCount&&<p className="twb-tone-amber" role="status">当前项目还有 {page.assetDiagnosticsCount} 项资产诊断；下列关联不代表资产校验或交付已通过。</p>}<p>关联任务 {page.total} 项</p>{!page.tickets.length&&<p className="twb-muted">暂无明确关联的任务。</p>}{page.tickets.map(row=><article className="twb-req-version" key={row.ticketId}>
         <div className="twb-inline-actions"><button onClick={()=>navigate(row.ticketId)}>{row.ticketId} · {row.title}</button><span>{STATUS_LABEL[row.status]||row.status}</span></div>
         <p>{requirementTraceVersionLabel(row,selected)}</p>
         {row.verifiedVersions.length>0&&<ul>{row.verifiedVersions.map(receipt=><li key={`${receipt.versionId}:${receipt.evalId}`}><code>{receipt.versionId}</code> · {receipt.evalId} · {formatTime(receipt.recordedAt)}</li>)}</ul>}

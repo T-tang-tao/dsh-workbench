@@ -2159,13 +2159,13 @@ export class TestWorkbench extends TypertRemoteService {
     return this.projectOperation(config,projectId,async()=>{
     const project=await this.query<ProjectView>('project',['--project',projectId],signal,{...config})
     const assets=await this.query<AssetView>('assets',['--project',projectId],signal,{...config})
-    if(project.project.id!==projectId||assets.projectId!==projectId||assets.errors.length||!assets.requirements.some(row=>row.id===requirementId))throw errorOf(new Error('当前项目需求不存在或资产不可读'))
+    if(project.project.id!==projectId||assets.projectId!==projectId||!assets.requirements.some(row=>row.id===requirementId))throw errorOf(new Error('当前项目需求不存在或资产不可读'))
     if(!internalRegistry.has('superagent-read'))throw errorOf(new Error('任务追溯服务未就绪'))
     const port=internalRegistry.require<RawSuperagent>('superagent-read')
     if(!port.requirementTrace)throw errorOf(new Error('任务追溯服务未就绪'))
     signal.throwIfAborted()
     if(workspaceIdentity(this.snapshot().workspaceRoot)!==workspaceIdentity(config.workspaceRoot))throw errorOf(new Error('项目工作区已发生变化'))
-    return port.requirementTrace(projectId,project.project.projectRoot,requirementId,cursor,limit)
+    return {...port.requirementTrace(projectId,project.project.projectRoot,requirementId,cursor,limit),assetDiagnosticsCount:assets.errors.length}
     })
   }
   @Remote('requirementVersionList')

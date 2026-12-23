@@ -30,7 +30,7 @@ export function buildRequirementTrace(input: Input): RequirementDeliveryTrace {
     const verified=evaluations.filter(row=>row.gate==='PASS'&&row.stage==='requirements').flatMap(row=>(row.verifiedRequirements??[])
       .filter(version=>version.requirementId===requirementId)
       .map(version=>({versionId:version.versionId,evalId:row.evalId,assignmentId:row.assignmentId,recordedAt:row.createdAt})))
-    const attached=ticket.links.some(link=>link.kind==='requirement'&&link.id===requirementId)||ticket.origin?.kind==='requirement'&&ticket.origin.id===requirementId
+    const attached=ticket.links.some(link=>link.kind==='requirement'&&link.id===requirementId)||ticket.origin?.kind==='requirement'&&ticket.origin.id===requirementId||ticket.scenarioComposition?.source?.assetType==='requirement'&&ticket.scenarioComposition.source.assetId===requirementId
     return attached||verified.length?[{ticket,evaluations,verified}]:[]
   }).sort((a,b)=>a.ticket.ticketId.localeCompare(b.ticket.ticketId))
   const offset=input.cursor===undefined?0:matches.findIndex(row=>row.ticket.ticketId===input.cursor)+1
