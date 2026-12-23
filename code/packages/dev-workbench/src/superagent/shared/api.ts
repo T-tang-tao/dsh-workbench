@@ -405,7 +405,12 @@ export interface PullRequestView {
   mergedBy?: string
 }
 
+/** Host snapshot of the exact active requirement version and canonical AC IDs. */
+export interface RequirementVersionBinding { requirementId:string; versionId:string; contentHash:string; acIds:string[] }
+export interface AssignmentRequirementScope { bindings:RequirementVersionBinding[]; unboundRequirementIds:string[] }
+
 export interface AssignmentView {
+  requirementScope?: AssignmentRequirementScope
   scenarioExecution?: ScenarioExecutionRef
   assignmentId: string
   ticketId: string
@@ -503,7 +508,8 @@ export interface FormalQualityView {
   records: { locator: string; status: FormalQualityStatus; acIds?: string[] }[]
 }
 export interface EvalCheck { name: string; ok: boolean; detail: string }
-export interface EvalView { evalId: string; ticketId: string; assignmentId: string; gate: EvalGate; checks: EvalCheck[]; summary: string; commit?: string; reviewIds?: string[]; createdAt: string; formalQuality?: FormalQualityView }
+export type RequirementScopeStatus = 'current' | 'legacy-unbound' | 'unverified' | 'changed' | 'unavailable'
+export interface EvalView { requirementScope?: AssignmentRequirementScope; requirementScopeStatus?: RequirementScopeStatus; evalId: string; ticketId: string; assignmentId: string; gate: EvalGate; checks: EvalCheck[]; summary: string; commit?: string; reviewIds?: string[]; createdAt: string; formalQuality?: FormalQualityView }
 
 export type ReviewTargetKind = 'requirement' | 'code' | 'integration'
 export type ReviewResult = 'PASS' | 'NEEDS_FIX' | 'BLOCKED'

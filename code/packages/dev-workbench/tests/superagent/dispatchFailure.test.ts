@@ -48,7 +48,7 @@ interface Harness {
 function harness(
   failBoundary?: Boundary,
   failAtCall = 1,
-  options: { agents?: AgentRecord[]; deliver?: DispatchDeps['deliver']; workerPrompt?: DispatchDeps['workerPrompt'] } = {},
+  options: { agents?: AgentRecord[]; deliver?: DispatchDeps['deliver']; workerPrompt?: DispatchDeps['workerPrompt']; captureRequirements?: DispatchDeps['captureRequirements']; assertRequirements?: DispatchDeps['assertRequirements'] } = {},
 ): Harness {
   const agents = options.agents ?? [WORKER]
   const ticket = ticketOf()
@@ -121,6 +121,8 @@ function harness(
       }),
     } as never,
     revalidate: async () => undefined,
+    captureRequirements:options.captureRequirements,
+    assertRequirements:options.assertRequirements,
     instruction: () => '执行',
     workerPrompt: options.workerPrompt ?? (() => ({
       text: '提示词',
@@ -142,6 +144,18 @@ function activeAssignments(harness: Harness): AssignmentRecord[] {
 }
 
 describe('Dispatcher 准备阶段的持久化失败补偿', () => {
+  it('persists the immutable requirement scope before dispatch and rechecks before model delivery',async()=>{
+    const scope={bindings:[{requirementId:'REQ-1',versionId:'V1',contentHash:'a'.repeat(64),acIds:['AC-1']}],unboundRequirementIds:[]}
+    const seen:unknown[]=[];const h=harness(undefined,1,{captureRequirements:async()=>scope,assertRequirements:async(_ticket,assignment)=>{seen.push(assignment.requirementScope)}})
+    await h.dispatcher.dispatch(h.ticket)
+    expect(activeAssignments(h)[0].requirementScope).toEqual(scope);expect(seen.length).toBeGreaterThanOrEqual(1);expect(seen.every(value=>JSON.stringify(value)===JSON.stringify(scope))).toBe(true)
+  })
+  it('blocks a stale requirement scope before delivering the worker prompt, preserving the captured facts',async()=>{
+    const scope={bindings:[{requirementId:'REQ-1',versionId:'V1',contentHash:'a'.repeat(64),acIds:['AC-1']}],unboundRequirementIds:[]}
+    const h=harness(undefined,1,{captureRequirements:async()=>scope,assertRequirements:async()=>{throw new Error('requirement version changed')}})
+    await expect(h.dispatcher.dispatch(h.ticket)).rejects.toThrow(/requirement version changed/)
+    expect(h.calls.deliver).toBeUndefined();expect(activeAssignments(h)).toHaveLength(0);expect([...h.assignments.values()][0].requirementScope).toEqual(scope)
+  })
   it('正常派发：一条活动分派、一条运行中的会话与开始事件', async () => {
     const h = harness()
     await h.dispatcher.dispatch(h.ticket)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
-import type { TicketRecord, EvalRecord, DeliverableRecord } from '../../src/superagent/host/schema.ts'
+import type { TicketRecord, EvalRecord, DeliverableRecord, AssignmentRecord } from '../../src/superagent/host/schema.ts'
 import { buildRequirementTrace } from '../../src/superagent/host/requirement-trace.ts'
 const ticket=(id:string,projectId='P',req='REQ-1'):TicketRecord=>({ticketId:id,projectId,projectRoot:resolve('fixture-project'),title:id,status:'BLOCKED',links:[{kind:'requirement',id:req,title:req},{kind:'run',id:'run-linked',title:'linked'}],acceptance:[{acId:'AC1',text:'criterion',status:'met'}],pullRequest:{number:7,url:'https://github.com/fixture/repo/pull/7',base:'release/v1',branch:'sa/'+id.toLowerCase(),state:'OPEN',createdAt:'x'}} as TicketRecord)
 const evals: EvalRecord[]=[
@@ -34,6 +34,13 @@ describe('authoritative requirement delivery trace',()=>{
     expect(build([unlinked]).tickets[0].verifiedVersions[0].versionId).toBe('V1')
     const sceneOnly={...ticket('T9'),links:[],scenarioComposition:{source:{assetType:'requirement',assetId:'REQ-1'}}} as TicketRecord
     expect(build([sceneOnly]).tickets[0].ticketId).toBe('T9')
+  })
+  it('exposes fixed assignment version evidence without treating an unbound run as version proof',()=>{
+    const raw={...ticket('T1'),links:[],origin:undefined}
+    const assignment={ticketId:'T1',assignmentId:'asg-bound',stage:'testing',createdAt:'2026-12-24',requirementScope:{bindings:[{requirementId:'REQ-1',versionId:'V2',contentHash:'b'.repeat(64),acIds:['AC1']}],unboundRequirementIds:[]}} as AssignmentRecord
+    const result=buildRequirementTrace({projectId:'P',projectRoot:resolve('fixture-project'),requirementId:'REQ-1',tickets:[raw],evalsFor:()=>evals,deliverablesFor:()=>[],assignmentsFor:()=>[assignment,{...assignment,ticketId:'foreign',assignmentId:'forged'}]})
+    expect(result.tickets[0].assignmentVersions).toEqual([{assignmentId:'asg-bound',stage:'testing',versionId:'V2',contentHash:'b'.repeat(64),acIds:['AC1'],recordedAt:'2026-12-24'}])
+    expect(result.tickets[0].runs.every(run=>run.versionBinding==='unknown')).toBe(true)
   })
   it('lists all matching tickets in bounded stable pages and rejects missing cursors',()=>{
     const rows=Array.from({length:101},(_,i)=>ticket('T'+String(i).padStart(3,'0')))

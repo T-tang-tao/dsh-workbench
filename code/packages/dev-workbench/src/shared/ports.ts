@@ -1,7 +1,7 @@
 import type { SourceRevision } from './source-revision.js'
 import type { RequirementDeliveryTrace } from '../superagent/shared/requirement-trace.ts'
 /** Internal port types shared by TestWorkbench and SuperAgent inside one plugin. */
-import type { CapabilityView, ProjectOption } from '../superagent/shared/api.ts'
+import type { CapabilityView, ProjectOption, RequirementVersionBinding } from '../superagent/shared/api.ts'
 import type { ProjectContextRequest, ProjectContextView, ReleasesView } from './api.ts'
 
 export interface WorkbenchProject {
@@ -80,6 +80,7 @@ export interface WorkbenchPort {
   recoverActivationDeliveries?(projectId: string): Promise<RequirementActivationEvent[]>
   acknowledgeActivationDelivery?(projectId: string, event: RequirementActivationEvent, receiptId: string): Promise<boolean>
   registeredRequirement?(projectId: string, requirementId: string): Promise<string | undefined>
+  activeRequirementBinding?(projectId:string,requirementId:string):Promise<RequirementVersionBinding|undefined>
   context?(request: ProjectContextRequest): Promise<ProjectContextView | undefined>
   run(taskId: string): Promise<WorkbenchRun | undefined>
   capabilityCatalog?(): Promise<CapabilityView[]>
@@ -94,6 +95,7 @@ export interface RawWorkbench {
   recoverActivationDeliveries?(projectId: string): Promise<Record<string, unknown> | undefined>
   acknowledgeActivationDelivery?(projectId: string, event: RequirementActivationEvent, receiptId: string): Promise<Record<string, unknown> | undefined>
   registeredRequirement?(projectId: string, requirementId: string): Promise<string | undefined>
+  activeRequirementBinding?(projectId:string,requirementId:string):Promise<RequirementVersionBinding|undefined>
   task?(taskId: string, signal?: AbortSignal): Promise<Record<string, unknown> | undefined>
   /** Fresh Host archive verification for the exact project/run; never trusts cached task flags. */
   runArchive?(projectId: string, runId: string, signal?: AbortSignal): Promise<Record<string, unknown> | undefined>

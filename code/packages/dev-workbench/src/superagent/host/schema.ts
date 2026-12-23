@@ -1,3 +1,4 @@
+import { assignmentRequirementScopeSchema } from '../../shared/requirement-binding.ts'
 import { sourceRevisionSchema } from '../../shared/source-revision.ts'
 import { z } from 'zod'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
@@ -218,6 +219,7 @@ const scenarioExecutionSchema = z.object({
 })
 
 export const assignmentSchema = z.object({
+  requirementScope:assignmentRequirementScopeSchema.optional(),
   scenarioExecution: scenarioExecutionSchema.optional(),
   assignmentId: z.string(),
   ticketId: z.string(),
@@ -395,6 +397,8 @@ const formalQualitySchema = z.object({
 })
 
 export const evalSchema = z.object({
+  requirementScope:assignmentRequirementScopeSchema.optional(),
+  requirementScopeStatus:z.enum(['current','legacy-unbound','unverified','changed','unavailable']).optional(),
   evalId: z.string(),
   ticketId: z.string(),
   assignmentId: z.string(),

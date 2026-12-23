@@ -1,5 +1,5 @@
 import { isAbsolute, relative, resolve } from 'node:path'
-import type { DeliverableRecord, EvalRecord, TicketRecord } from './schema.ts'
+import type { AssignmentRecord, DeliverableRecord, EvalRecord, TicketRecord } from './schema.ts'
 import type { RequirementDeliveryTrace, RequirementTraceTicket } from '../shared/requirement-trace.ts'
 
 interface Input {
@@ -9,6 +9,7 @@ interface Input {
   tickets: readonly TicketRecord[]
   evalsFor: (ticketId: string) => readonly EvalRecord[]
   deliverablesFor: (ticketId: string) => readonly DeliverableRecord[]
+  assignmentsFor?: (ticketId:string)=>readonly AssignmentRecord[]
   cursor?: string
   limit?: number
 }
@@ -30,12 +31,15 @@ export function buildRequirementTrace(input: Input): RequirementDeliveryTrace {
     const verified=evaluations.filter(row=>row.gate==='PASS'&&row.stage==='requirements').flatMap(row=>(row.verifiedRequirements??[])
       .filter(version=>version.requirementId===requirementId)
       .map(version=>({versionId:version.versionId,evalId:row.evalId,assignmentId:row.assignmentId,recordedAt:row.createdAt})))
+    const assignmentVersions=(input.assignmentsFor?.(ticket.ticketId)??[]).filter(row=>row.ticketId===ticket.ticketId).flatMap(row=>(row.requirementScope?.bindings??[])
+      .filter(binding=>binding.requirementId===requirementId)
+      .map(binding=>({assignmentId:row.assignmentId,stage:row.stage,versionId:binding.versionId,contentHash:binding.contentHash,acIds:binding.acIds,recordedAt:row.createdAt})))
     const attached=ticket.links.some(link=>link.kind==='requirement'&&link.id===requirementId)||ticket.origin?.kind==='requirement'&&ticket.origin.id===requirementId||ticket.scenarioComposition?.source?.assetType==='requirement'&&ticket.scenarioComposition.source.assetId===requirementId
-    return attached||verified.length?[{ticket,evaluations,verified}]:[]
+    return attached||verified.length||assignmentVersions.length?[{ticket,evaluations,verified,assignmentVersions}]:[]
   }).sort((a,b)=>a.ticket.ticketId.localeCompare(b.ticket.ticketId))
   const offset=input.cursor===undefined?0:matches.findIndex(row=>row.ticket.ticketId===input.cursor)+1
   if(input.cursor!==undefined&&!offset)throw new Error('invalid trace cursor')
-  const tickets:RequirementTraceTicket[]=matches.slice(offset,offset+limit).map(({ticket,evaluations,verified})=>{
+  const tickets:RequirementTraceTicket[]=matches.slice(offset,offset+limit).map(({ticket,evaluations,verified,assignmentVersions})=>{
     const reported=[...new Set(input.deliverablesFor(ticket.ticketId).filter(row=>row.ticketId===ticket.ticketId&&row.assetKind==='requirement'&&row.assetId===requirementId&&row.assetVersionId).map(row=>row.assetVersionId!))]
     const runs:RequirementTraceTicket['runs']=ticket.links.filter(link=>link.kind==='run'&&ref.test(link.id)).map(link=>({reference:link.id,kind:'ticket-link',status:'unverified',acIds:[],versionBinding:'unknown'}))
     for(const evaluation of evaluations){
@@ -50,7 +54,7 @@ export function buildRequirementTrace(input: Input): RequirementDeliveryTrace {
     const pr=ticket.pullRequest
     const commit=(value:string|undefined)=>value&&sha.test(value)?value:undefined
     const pullRequest=pr?{number:pr.number,url:pullRequestUrl(pr.url,pr.number),branch:pr.branch,base:pr.base,state:pr.state,mergeCommit:commit(pr.mergeCommit),createdSourceCommit:commit(pr.createdSourceCommit),createdBaseCommit:commit(pr.createdBaseCommit),mergedSourceCommit:commit(pr.mergedSourceCommit),mergedBaseCommit:commit(pr.mergedBaseCommit),mergedBy:pr.state==='MERGED'&&commit(pr.mergeCommit)?pr.mergedBy:undefined,versionBinding:'unknown' as const}:undefined
-    return {ticketId:ticket.ticketId,title:ticket.title,status:ticket.status,verifiedVersions:verified,reportedVersions:reported,acceptance:ticket.acceptance.map(({acId,text,status})=>({acId,text,status})),runs,pullRequest}
+    return {ticketId:ticket.ticketId,title:ticket.title,status:ticket.status,verifiedVersions:verified,reportedVersions:reported,assignmentVersions,acceptance:ticket.acceptance.map(({acId,text,status})=>({acId,text,status})),runs,pullRequest}
   })
   return {projectId,requirementId,total:matches.length,tickets,...(offset+tickets.length<matches.length?{nextCursor:tickets.at(-1)?.ticketId}:{})}
 }

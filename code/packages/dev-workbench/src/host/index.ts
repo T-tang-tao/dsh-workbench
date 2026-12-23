@@ -1,3 +1,4 @@
+import { requirementVersionBinding } from '../superagent/host/requirement-bindings.ts'
 import type { RequirementDeliveryTrace } from '../superagent/shared/requirement-trace.ts'
 import type { RequirementActivationReceiverPort } from '../shared/ports.ts'
 import { sourceRevisionSchema } from '../shared/source-revision.ts'
@@ -190,6 +191,23 @@ export class TestWorkbench extends TypertRemoteService {
         const visibleVersionId = raw.workspaceVisibleVersionId
         return receipt.ok && receipt.requirementId === requirementId
           && typeof visibleVersionId === 'string' && visibleVersionId === receipt.latestVersionId ? visibleVersionId : undefined
+      },
+      activeRequirementBinding: async (projectId,requirementId) => {
+        const config=this.snapshot()
+        const listRaw=await this.payload<Record<string,unknown>>('requirement-versions',projectId,{action:'list',requirementId,limit:1},undefined,false,config)
+        const list=requirementVersionResult<RequirementVersionListResult>(listRaw,'list')
+        if(!list.ok||list.requirementId!==requirementId)throw new Error(`需求 ${requirementId} 版本台账不可核验`)
+        if(!list.activeVersionId)return undefined
+        const requirementVersionId=list.activeVersionId
+        let version=list.versions?.find(row=>row.requirementVersionId===requirementVersionId)
+        if(!version){
+          const raw=await this.payload<Record<string,unknown>>('requirement-versions',projectId,{action:'get',requirementId,requirementVersionId},undefined,false,config)
+          const result=requirementVersionResult<RequirementVersionGetResult>(raw,'get',{requirementId,requirementVersionId})
+          if(!result.ok||!result.version)throw new Error(`需求 ${requirementId} 生效版本不可核验`)
+          version=result.version
+        }
+        if(version.requirementVersionId!==requirementVersionId||workspaceIdentity(config.workspaceRoot)!==workspaceIdentity(this.snapshot().workspaceRoot))throw new Error('需求版本读取范围已变化')
+        return requirementVersionBinding(requirementId,version)
       },
       task: (taskId) => this.task(taskId) as unknown as Promise<Record<string, unknown> | undefined>,
       recoverActivationDeliveries: (projectId) => this.payload<Record<string, unknown>>('requirement-versions', projectId, {action:'recover-activation-deliveries'}),

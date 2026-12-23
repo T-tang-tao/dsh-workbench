@@ -4,7 +4,7 @@ import { strictStepAgent } from './composition-preview.ts'
 import { REVIEWER_AGENT, REVIEWER_PRESET, TEST_DEVELOPMENT_AGENT, pickAgent, pickAgentForStep, reviewTargetFor } from './agents.ts'
 import type { PolicyEngine } from './policy.ts'
 import { currentStep } from './plan.ts'
-import type { PlanStep } from '../shared/api.ts'
+import type { AssignmentRequirementScope, PlanStep } from '../shared/api.ts'
 import { rolePrompt, type WorkerPromptResult } from './prompts.ts'
 import { withComposedHash } from './promptPack.ts'
 import type { Runtime } from './runtime.ts'
@@ -49,6 +49,8 @@ export interface DispatchDeps {
   /** 统一停止协议；缺失时退回旧的 cancel 补偿（兼容旧 Runtime 与测试替身）。 */
   stops?: StopCoordinator
   revalidate(ticket: TicketRecord): Promise<void>
+  captureRequirements?(ticket:TicketRecord):Promise<AssignmentRequirementScope|undefined>
+  assertRequirements?(ticket:TicketRecord,assignment:AssignmentRecord):Promise<void>
   instruction(ticket: TicketRecord): string
   workerPrompt(ticket: TicketRecord, assignmentId: string, agentName: string, mode?: string, permission?: string): WorkerPromptResult
   timeoutMinutes(ticket: TicketRecord): number
@@ -76,6 +78,7 @@ export class Dispatcher {
     const preparedAt = new Date().toISOString()
     assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     await this.deps.revalidate(ticket)
+    const requirementScope=await this.deps.captureRequirements?.(ticket)
     const step = currentStep(ticket)
     const reviewStep = step?.role === 'review'
     const audit = ticket.kind === TECHNICAL_AUDIT
@@ -123,6 +126,7 @@ export class Dispatcher {
       createdAt: now,
       deadlineAt: deadlineFrom(now, timeoutMinutes),
       ...(scenarioExecution ? { scenarioExecution } : {}),
+      ...(requirementScope ? {requirementScope}:{}),
     }
     const sessionId = `sa-worker-${ticket.ticketId}-${assignment.attempt}-${randomUUID()}`
     const session: SessionRecord = {
@@ -187,6 +191,7 @@ export class Dispatcher {
       const executionRoot = audit ? isolation.dataRoot : isolation.executionRoot
       await this.store.updateSession(sessionId, current => ({ ...current, isolationId: isolation.isolationId, executionRoot }))
       await this.store.updateAssignment(assignmentId, current => ({ ...current, isolationId: isolation.isolationId }))
+      await this.deps.assertRequirements?.(ticket,assignment)
       await this.runtime.ensureSession({
         sessionId,
         projectRoot: executionRoot,
@@ -210,6 +215,7 @@ export class Dispatcher {
         promptTrace: withComposedHash(composed.trace, prompt),
       }))
       await this.deps.writeArtifacts(ticket, assignmentId, prompt)
+      await this.deps.assertRequirements?.(ticket,assignment)
       await this.deps.deliver(ticket.ticketId, sessionId, prompt, {
         ticketId: ticket.ticketId,
         assignmentId,
@@ -272,6 +278,7 @@ export class Dispatcher {
     const preparedAt = new Date().toISOString()
     assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     if (ticket.versionTarget) await this.deps.revalidate(ticket)
+    await this.deps.assertRequirements?.(ticket,assignment)
     await this.stopPreviousExecution(ticket, assignment)
     const step = assignment.stepId ? ticket.plan.find(item => item.id === assignment.stepId) : undefined
     const reviewStep = assignment.role === 'review' || step?.role === 'review'
@@ -387,6 +394,7 @@ export class Dispatcher {
         promptTrace: withComposedHash(composed.trace, prompt),
       }))
       await this.deps.writeArtifacts(ticket, assignment.assignmentId, prompt)
+      await this.deps.assertRequirements?.(ticket,assignment)
       await this.deps.deliver(ticket.ticketId, sessionId, prompt, {
         ticketId: ticket.ticketId,
         assignmentId: assignment.assignmentId,

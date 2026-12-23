@@ -181,7 +181,7 @@ export class Superagent extends TypertRemoteService {
     internalRegistry.set<RawSuperagent>('superagent-read', {
       requirementTrace: (projectId,projectRoot,requirementId,cursor,limit) => {
         if (!this.store) throw new Error('SuperAgent trace storage unavailable')
-        return buildRequirementTrace({projectId,projectRoot,requirementId,cursor,limit,tickets:this.store.tickets(),evalsFor:id=>this.store!.evals(id),deliverablesFor:id=>this.store!.deliverables(id)})
+        return buildRequirementTrace({projectId,projectRoot,requirementId,cursor,limit,tickets:this.store.tickets(),evalsFor:id=>this.store!.evals(id),deliverablesFor:id=>this.store!.deliverables(id),assignmentsFor:id=>this.store!.assignments(id)})
       },
       tickets: () => (this.store?.tickets() ?? []).map(ticket => ({
         ticketId: ticket.ticketId,

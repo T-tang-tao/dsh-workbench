@@ -1,3 +1,4 @@
+import { captureRequirementScope, sameRequirementScope, requirementScopeStatus } from './requirement-bindings.ts'
 import { confirmedMergeActor } from './gh.ts'
 import type { RequirementActivationEvent } from '../../shared/ports.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -239,6 +240,10 @@ export class SuperagentService {
         await this.assertTicketVersionTarget(ticket)
         await this.assertFreshVersionHandoff(ticket)
         await this.approvalDesk.revalidate(ticket)
+      },
+      captureRequirements: ticket=>this.captureAssignmentRequirements(ticket),
+      assertRequirements: async (ticket,assignment)=>{
+        if(assignment.requirementScope&&!sameRequirementScope(assignment.requirementScope,await this.captureAssignmentRequirements(ticket)))throw new Error('需求生效版本已变化，保留原执行证据；请新建执行计划，不得复用旧分派')
       },
       instruction: ticket => this.instruction(ticket),
       timeoutMinutes: ticket => {
@@ -2330,6 +2335,7 @@ export class SuperagentService {
     const evalRecord = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
     if (evalRecord?.gate !== 'PASS') throw new Error('最近一次 Eval 未通过，不能直接验收通过')
     if (evalRecord.ticketId !== ticketId || (evalRecord.stage && evalRecord.stage !== ticket.stage)) throw new Error('最近一次 Eval 不属于当前任务阶段')
+    await this.assertEvaluationRequirementScope(ticket,evalRecord)
     if (this.store.approvals(ticketId).some(item => item.status === 'pending')) throw new Error('存在待审批事项，不能验收')
     const formalBlocker = ticket.stage === 'testing' ? formalTestingBlocker(ticket, this.store.assignments(ticketId), this.store.evals(ticketId)) : undefined
     if (formalBlocker) throw new Error(formalBlocker)
@@ -2903,18 +2909,22 @@ export class SuperagentService {
         ...(engineeringEvidence ? { engineeringEvidence } : {}),
         ...(formalSource ? { formalSource } : {}),
       })
+      const scopeStatus=assignment.requirementScope?requirementScopeStatus(assignment.requirementScope,await this.captureAssignmentRequirements(ticketBefore).catch(()=>undefined)):undefined
+      const scopeBlocked=scopeStatus==='changed'||scopeStatus==='unavailable'
+      const scopeDetail=scopeStatus==='changed'?'需求生效版本已变化；原运行保留为历史证据':scopeStatus==='unavailable'?'当前需求版本无法核验；原运行不视为当前交付':'需求执行范围未变更'
       const evalId = `eval-${report.reportId}`
       const evalRecord: EvalRecord = {
         evalId,
         ticketId: input.ticketId,
         assignmentId: assignment.assignmentId,
-        gate: input.state === 'failed' || input.state === 'dropped' ? 'FAIL' : evalResult.gate,
-        checks: evalResult.checks,
+        gate: input.state === 'failed' || input.state === 'dropped' || scopeBlocked ? 'FAIL' : evalResult.gate,
+        checks: scopeStatus?[...evalResult.checks,{name:'requirement-version-scope',ok:!scopeBlocked,detail:scopeDetail}]:evalResult.checks,
+        ...(assignment.requirementScope?{requirementScope:assignment.requirementScope,requirementScopeStatus:scopeStatus}:{}),
         formalQuality: evalResult.formalQuality,
         ...(evalResult.gate === 'PASS' && registeredRequirementVersions?.size ? {
           verifiedRequirements: [...registeredRequirementVersions].map(([requirementId, versionId]) => ({ requirementId, versionId })),
         } : {}),
-        summary: evalResult.summary,
+        summary: scopeBlocked?`${evalResult.summary}；${scopeDetail}`:evalResult.summary,
         stage: ticketBefore.stage,
         commit: head,
         reviewIds: reviews.filter(item => item.stage === ticketBefore.stage).map(item => item.reviewId),
@@ -3182,6 +3192,22 @@ export class SuperagentService {
     return this.store.approvals(ticketId).map(item => ({ ...item }))
   }
 
+  private async assertEvaluationRequirementScope(ticket:TicketRecord,evaluation:EvalRecord|undefined):Promise<void>{
+    if(!evaluation?.requirementScope)return
+    const status=requirementScopeStatus(evaluation.requirementScope,await this.captureAssignmentRequirements(ticket).catch(()=>undefined))
+    if(status==='changed'||status==='unavailable')throw new Error('需求生效版本已变化或不可核验；保留原证据，请重新确认执行范围')
+  }
+
+  private async captureAssignmentRequirements(ticket:TicketRecord){
+    if(!this.workbench.activeRequirementBinding)return undefined
+    let projectPromise:ReturnType<WorkbenchPort['project']>|undefined
+    return captureRequirementScope(ticket,async requirementId=>{
+      const project=await (projectPromise??=this.workbench.project(ticket.projectId))
+      if(!project||project.id!==ticket.projectId||relative(project.projectRoot,ticket.projectRoot)!=='')throw new Error('需求版本的项目范围不一致')
+      return this.workbench.activeRequirementBinding!(ticket.projectId,requirementId)
+    })
+  }
+
   private async assertTicketVersionTarget(ticket: TicketRecord, requireBinding = true, allowPendingHandoff = false): Promise<void> {
     if (ticket.versionHandoff?.state === 'pending' && !allowPendingHandoff) throw new Error('版本交接待确认，禁止派发或写入')
     if (ticket.versionHandoff && (!ticket.versionTarget || ticket.versionHandoff.repository !== ticket.versionTarget.repository ||
@@ -3408,7 +3434,7 @@ export class SuperagentService {
         const branch = taskBranch(ticketId)
         const review = this.requireReviewed(ticketId, branch, status.head)
         if (ticket.versionTarget && (review.base !== ticket.versionTarget.integrationBranch || review.baseCommit !== await exactBranchCommit(executionRoot, ticket.versionTarget.integrationBranch, true))) throw new Error('审核目标或版本基线提交已变化，请重新审核')
-        this.requirePromotable(ticketId, status.head, '推送')
+        await this.requirePromotable(ticketId, status.head, '推送')
         const remote = input.remote ?? 'origin'
         if (remote !== 'origin') throw new Error('当前只允许推送到 origin')
         if (ticket.versionTarget) {
@@ -3432,7 +3458,7 @@ export class SuperagentService {
         if (remote !== 'origin') throw new Error('当前只允许为 origin 创建 PR')
         const review = this.requireReviewed(ticketId, branch, status.head)
         if (ticket.versionTarget && (review.base !== ticket.versionTarget.integrationBranch || review.baseCommit !== await exactBranchCommit(executionRoot, ticket.versionTarget.integrationBranch, true))) throw new Error('审核目标或版本基线提交已变化，请重新审核')
-        this.requirePromotable(ticketId, status.head, '创建 PR')
+        await this.requirePromotable(ticketId, status.head, '创建 PR')
         const github = await this.githubRemote(ticket, remote)
         const pushedHead = await headCommit(executionRoot)
         if (!pushedHead || !await branchPushed(executionRoot, branch, remote, pushedHead)) {
@@ -3501,7 +3527,7 @@ export class SuperagentService {
         const base = input.base ?? status.base
         const review = this.requireReviewed(ticketId, branch, status.head)
         if (review.base !== base) throw new Error(`最近一次 review 的基线是 ${review.base}，与本次 PR 合并基线 ${base} 不一致`)
-        this.requirePromotable(ticketId, status.head, '合并 PR')
+        await this.requirePromotable(ticketId, status.head, '合并 PR')
         const github = await this.githubRemote(ticket, input.remote ?? 'origin')
         const number = input.number ?? ticket.pullRequest?.number
         if (ticket.pullRequest?.number && number !== ticket.pullRequest.number) throw new Error('不能合并非本 Ticket 绑定的 PR')
@@ -3579,7 +3605,7 @@ export class SuperagentService {
         const base = input.base ?? status.base
         const review = this.requireReviewed(ticketId, branch, status.head)
         if (review.base !== base) throw new Error(`最近一次 review 的基线是 ${review.base}，与本次合并基线 ${base} 不一致`)
-        this.requirePromotable(ticketId, status.head, '合并')
+        await this.requirePromotable(ticketId, status.head, '合并')
         const { sourceCommit, baseCommit } = review
         if (!sourceCommit || !baseCommit) throw new Error('缺少源和基线完整审核提交，请重新生成审核材料')
         const authorization = await this.authorizeGit(ticket, identity, `git:merge:${branch}:${base}:${sourceCommit}:${baseCommit}`,
@@ -3645,9 +3671,10 @@ export class SuperagentService {
   }
 
   /** 推送/合并前必须满足：当前 Commit 验收通过，且代码审核绑定同一 Commit。 */
-  private requirePromotable(ticketId: string, head: string | undefined, action: string): void {
+  private async requirePromotable(ticketId: string, head: string | undefined, action: string): Promise<void> {
     const ticket = this.mustTicket(ticketId)
     const evalRecord = ticket.latestEvalId ? this.store.eval(ticket.latestEvalId) : undefined
+    await this.assertEvaluationRequirementScope(ticket,evalRecord)
     const blockers = promotionBlockers({
       ticket,
       eval: evalRecord,
@@ -4091,7 +4118,14 @@ export class SuperagentService {
     for (const row of this.store.deliverables(ticket.ticketId)) {
       if (row.assetKind === 'requirement' && row.assetId && row.assetVersionId) requirementVersions.set(row.assetId, row.assetVersionId)
     }
-    const requirementBlock = requirementVersions.size
+    const assignmentScope=this.store.assignment(assignmentId)?.requirementScope
+    const requirementBlock = assignmentScope
+      ? ['本次分派固定的 Host 生效需求版本（读取精确版本，不自动替换为最新草稿）',
+        ...assignmentScope.bindings.map(binding=>`- ${binding.requirementId} · requirementVersionId=${binding.versionId} · contentHash=${binding.contentHash} · AC=${binding.acIds.join(',')}`),
+        ...assignmentScope.unboundRequirementIds.map(id=>`- ${id} · 历史版本未绑定；不得声称已核验版本`),
+        '如生效版本变化，停止推进并报告，不得把旧执行证据当作新版本交付。',
+      ].join('\n')
+      : requirementVersions.size
       ? ['需求库版本（按当前项目读取精确版本，勿以隔离 YAML 替代）：',
         ...Array.from(requirementVersions, ([id, version]) => `- ${id} ｜ requirementVersionId=${version}`),
         ...(step?.role === 'review' && target === 'requirement'
@@ -4127,7 +4161,7 @@ export class SuperagentService {
     const dir = this.artifactDir(ticket)
     await mkdir(join(dir, assignmentId), { recursive: true })
     await writeFile(join(dir, 'task.md'), `# ${ticket.title}\n\n## 目标\n\n${ticket.goal}\n\n## 验收标准\n\n${ticket.acceptance.map(item => `- [ ] ${item.acId} ${item.text}`).join('\n')}\n`, 'utf8')
-    await writeFile(join(dir, 'context.json'), JSON.stringify({ ticket: this.view(ticket), assignmentId }, null, 2), 'utf8')
+    await writeFile(join(dir, 'context.json'), JSON.stringify({ ticket: this.view(ticket), assignmentId, requirementScope:this.store.assignment(assignmentId)?.requirementScope }, null, 2), 'utf8')
     await writeFile(join(dir, assignmentId, 'prompt.md'), prompt, 'utf8')
   }
 

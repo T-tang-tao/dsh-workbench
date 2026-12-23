@@ -104,6 +104,10 @@ export class WorkbenchAdapter implements WorkbenchPort {
     }
   }
 
+  async activeRequirementBinding(projectId:string,requirementId:string){
+    return this.service?.activeRequirementBinding?.(projectId,requirementId)
+  }
+
   async assets(projectId: string): Promise<WorkbenchAsset | undefined> {
     if (!this.service) return undefined
     try {

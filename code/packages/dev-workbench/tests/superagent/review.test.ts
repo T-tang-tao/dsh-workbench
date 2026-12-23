@@ -178,7 +178,7 @@ describe('submitReview', () => {
       store: makeStore(),
       config: { ...DEFAULT_CONFIG, artifactsSubdir: '.dev-workbench/superagent' },
       runtime: {} as Runtime,
-      workbench: { registeredRequirement: async () => currentRequirementVersion } as WorkbenchPort,
+      workbench: { registeredRequirement: async () => currentRequirementVersion, project:async()=>({id:ticket.projectId,projectRoot:ticket.projectRoot,name:'fixture'}),activeRequirementBinding:async (_projectId:string,requirementId:string)=>currentRequirementVersion?{requirementId,versionId:currentRequirementVersion,contentHash:'a'.repeat(64),acIds:['AC-1']}:undefined } as WorkbenchPort,
       policy: {
         identity: (sessionId: string) => sessionId === SESSION
           ? { sessionId, ticketId: ticket.ticketId, assignmentId: 'asg-1', agentId: assignmentAgentId, role: 'worker', preset: reviewerPreset }
@@ -347,6 +347,15 @@ describe('submitReview', () => {
     await expect(service.advanceTicket(ticket.ticketId, 'human')).resolves.toMatchObject({ status: 'COMPLETED' })
   })
 
+
+  it('keeps a prior passed execution historical when the active requirement changes before human advancement',async()=>{
+    ticket=makeTicket({projectRoot:root,stage:'development',status:'REVIEW',latestEvalId:'eval-approval',stages:[{name:'development',status:'REVIEW'}],plan:[],links:[{kind:'requirement',id:'LOGIN-REQ-001',title:'fixture'}]})
+    requirementEval={evalId:'eval-approval',ticketId:ticket.ticketId,assignmentId:'asg-1',stage:'development',gate:'PASS',checks:[],summary:'ok',createdAt:'2026-12-11T00:00:00Z',requirementScope:{bindings:[{requirementId:'LOGIN-REQ-001',versionId:'rv-reviewed',contentHash:'a'.repeat(64),acIds:['AC-1']}],unboundRequirementIds:[]},requirementScopeStatus:'current'}
+    currentRequirementVersion='rv-new'
+    const service=makeService() as unknown as {advanceTicket(id:string,actor:'human'):Promise<unknown>}
+    await expect(service.advanceTicket(ticket.ticketId,'human')).rejects.toThrow(/需求生效版本已变化/)
+    expect(ticket.status).toBe('REVIEW');expect(requirementEval.gate).toBe('PASS');expect(requirementEval.requirementScope?.bindings[0].versionId).toBe('rv-reviewed')
+  })
 
   it('accepts an integration review only with a full AC coverage matrix', async () => {
     assignmentStage = 'delivery'
