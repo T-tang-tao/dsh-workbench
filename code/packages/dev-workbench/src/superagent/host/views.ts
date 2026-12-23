@@ -70,10 +70,17 @@ export function ticketView(store: Store, ticket: TicketRecord, gate: EvalGate | 
   const proposedAction = nextActionFor(projected, context, { pendingApprovals: pending, gate, reviewMode })
   const formalBlocker = projected.stage === 'testing' && proposedAction.kind === 'review' ? formalTestingBlocker(projected, store.assignments(projected.ticketId), store.evals(projected.ticketId)) : undefined
   const pendingReport = store.reports(ticket.ticketId).some(report => report.receipt?.terminal && !report.receipt.complete && !report.receipt.conflict)
+  const handoff=projected.versionHandoff
+  const received=handoff?.state==='confirmed' && !!handoff.confirmedAt && store.isolations(projected.ticketId).some(row=>
+    row.createdAt>=handoff.confirmedAt! && row.gitScope?.repository===handoff.repository && row.gitScope.branch===handoff.branch)
+  const handoffAction=handoff?.state==='pending'
+    ? {kind:'provide-context' as const,label:'确认远端交接检查点',detail:'交接未确认，禁止派发。'}
+    : handoff?.state==='confirmed' && projected.status==='BLOCKED' && !received
+      ? {kind:'retry' as const,label:'开始接手',detail:'远端检查点已核实，等待接手人明确启动。'} : undefined
   const nextAction = pendingReport ? { kind: 'wait' as const, label: '等待汇报恢复', detail: '汇报已登记，正在恢复成果与判定写入。' }
     : ticket.creationReceipt && !ticket.creationReceipt.complete
     ? { kind: 'wait' as const, label: '等待建单恢复', detail: projected.blockedReason }
-    : formalBlocker ? { kind: 'retry' as const, label: '复核正式测试', detail: formalBlocker } : proposedAction
+    : handoffAction ?? (formalBlocker ? { kind: 'retry' as const, label: '复核正式测试', detail: formalBlocker } : proposedAction)
   return {
     ticketId: projected.ticketId,
     projectId: projected.projectId,

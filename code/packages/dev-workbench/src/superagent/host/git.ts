@@ -194,7 +194,7 @@ export async function versionSeedCommit(cwd: string, ticketId: string, integrati
   const branch = taskBranch(ticketId)
   const task = await optional(root, ['rev-parse','--verify',`refs/heads/${branch}^{commit}`])
   const remote = await optional(root, ['rev-parse','--verify',`refs/remotes/origin/${branch}^{commit}`])
-  if (!task && remote) throw new Error('Remote task branch exists without a verified local checkpoint; explicit handoff required')
+  if (!task && remote) throw new Error('远端任务分支已存在，但缺少已核实的本地检查点，请先明确交接。')
   if (task) {
     if ((await run(root, ['merge-base','--is-ancestor',initialBaseCommit,task])).code !== 0
       || (remote && (await run(root, ['merge-base','--is-ancestor',remote,task])).code !== 0)) {
@@ -222,39 +222,39 @@ export async function acceptVersionTaskHandoff(cwd: string, ticketId: string, in
   const previousWriter = input.previousWriter.trim(), receivingHost = input.receivingHost.trim()
   if (input.previousWriterStopped !== true || !previousWriter || !receivingHost || previousWriter === receivingHost ||
     previousWriter.length > 256 || receivingHost.length > 256) {
-    throw new Error('Explicit stopped-writer and receiving-host confirmation required')
+    throw new Error('请先明确确认旧写入者已停止及本次接手身份。')
   }
   const hash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
   if (!hash.test(input.checkpoint) || !hash.test(input.initialBaseCommit) || input.checkpoint.length !== input.initialBaseCommit.length) {
-    throw new Error('Invalid full checkpoint commit')
+    throw new Error('远端检查点必须是有效的完整提交 SHA。')
   }
   const root = await repositoryRoot(cwd)
   const branch = validateRef(taskBranch(ticketId),'task branch')
   const ref = 'refs/heads/' + branch, tracking = 'refs/remotes/origin/' + branch
   if ((await run(root,['check-ref-format',ref])).code !== 0) throw new Error('Invalid task branch')
   const local = await optional(root,['rev-parse','--verify',ref+'^{commit}'])
-  if (local && local !== input.checkpoint) throw new Error('Existing local task checkpoint differs; refusing overwrite')
+  if (local && local !== input.checkpoint) throw new Error('本地任务分支已有不同检查点，拒绝覆盖。')
   const remoteCheckpoint = async (): Promise<string> => {
     const result = await run(root,['ls-remote','--exit-code','--heads','origin',ref])
     const matches = result.stdout.trim().split(/\r?\n/).filter(Boolean).map(line=>line.split('\t'))
     if (result.code !== 0 || matches.length !== 1 || matches[0][1] !== ref || !hash.test(matches[0][0])) {
-      throw new Error('Remote task checkpoint cannot be verified')
+      throw new Error('无法核实远端任务检查点，请检查仓库和网络。')
     }
     return matches[0][0]
   }
-  if (await remoteCheckpoint() !== input.checkpoint) throw new Error('Remote task checkpoint changed; handoff denied')
+  if (await remoteCheckpoint() !== input.checkpoint) throw new Error('远端任务检查点不一致，交接未确认。')
   const fetched = await run(root,['fetch','--no-tags','--no-write-fetch-head','origin',ref+':'+tracking])
-  if (fetched.code !== 0) throw new Error('Remote task checkpoint fetch failed; local task ref unchanged')
+  if (fetched.code !== 0) throw new Error('拉取远端检查点失败；本地任务分支未改变。')
   if (await optional(root,['rev-parse','--verify',tracking+'^{commit}']) !== input.checkpoint ||
-    await remoteCheckpoint() !== input.checkpoint) throw new Error('Remote task checkpoint changed during handoff')
+    await remoteCheckpoint() !== input.checkpoint) throw new Error('交接期间远端检查点变化，请重新确认。')
   if ((await run(root,['merge-base','--is-ancestor',input.initialBaseCommit,input.checkpoint])).code !== 0) {
-    throw new Error('Remote checkpoint is not descended from the bound version commit')
+    throw new Error('远端检查点不属于已绑定版本的提交历史。')
   }
   if (!local) {
     // Compare-and-set creation: do not overwrite a branch created concurrently.
     await must(root,['update-ref',ref,input.checkpoint,'0'.repeat(input.checkpoint.length)])
   } else if (await optional(root,['rev-parse','--verify',ref+'^{commit}']) !== input.checkpoint) {
-    throw new Error('Local task checkpoint changed during handoff')
+    throw new Error('交接期间本地任务检查点变化，拒绝覆盖。')
   }
   await must(root,['branch','--set-upstream-to','origin/'+branch,branch])
   return { branch, checkpoint:input.checkpoint, initialBaseCommit:input.initialBaseCommit, previousWriter, receivingHost, confirmedAt:new Date().toISOString() }
@@ -274,7 +274,7 @@ export async function verifyReceivedVersionCheckpoint(cwd: string, ticketId: str
   const cached=await optional(root,['rev-parse','--verify',tracking+'^{commit}'])
   if(!actual || !local || cached!==actual || (firstReceivingDispatch && (actual!==checkpoint || local!==checkpoint)) ||
     (await run(root,['merge-base','--is-ancestor',checkpoint,local])).code!==0) {
-    throw new Error('Remote handoff checkpoint changed or unavailable; confirm the handoff again before dispatch')
+    throw new Error('远端交接检查点已变化或不可读取，请重新确认后再启动。')
   }
 }
 
@@ -361,7 +361,7 @@ export async function ensureTaskBranch(cwd: string, ticketId: string, input: Git
     if (await refExists(repo, `refs/heads/${branch}`)) {
       await must(repo, ['switch', branch])
     } else {
-      if (remoteTask) throw new Error('Remote task branch exists without a verified local checkpoint; explicit handoff required')
+      if (remoteTask) throw new Error('远端任务分支已存在，但缺少已核实的本地检查点，请先明确交接。')
       const base = validateRef(input.base ?? status.base, '基线分支')
       if (!await refExists(repo, base) && !await refExists(repo, `refs/remotes/origin/${base}`)) {
         throw new Error(`基线分支 ${base} 不存在`)

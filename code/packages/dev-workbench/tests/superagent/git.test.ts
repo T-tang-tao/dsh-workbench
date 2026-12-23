@@ -81,7 +81,7 @@ describe('git workflow', () => {
     const checkpoint=git(root,['rev-parse','HEAD'])
     await pushTask(root,'SA-HANDOFF')
     git(root,['switch','main']);git(root,['branch','-D','sa/sa-handoff'])
-    await expect(ensureTaskBranch(root,'SA-HANDOFF',{base:'main'})).rejects.toThrow(/explicit handoff/)
+    await expect(ensureTaskBranch(root,'SA-HANDOFF',{base:'main'})).rejects.toThrow(/明确交接/)
     const input={checkpoint,initialBaseCommit,previousWriter:'old-device',receivingHost:'new-device',previousWriterStopped:true}
     await expect(acceptVersionTaskHandoff(root,'SA-HANDOFF',{...input,previousWriterStopped:false})).rejects.toThrow(/stopped|确认|停止/i)
     await expect(acceptVersionTaskHandoff(root,'SA-HANDOFF',{...input,checkpoint:'f'.repeat(40)})).rejects.toThrow(/checkpoint|commit|检查点/i)
