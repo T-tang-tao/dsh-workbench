@@ -28,6 +28,24 @@ const input = (over: Partial<EvalInput> = {}): EvalInput => ({
 })
 
 describe('evaluate', () => {
+  it('binds formal no-Git runs to the exact directory source without inventing a Git commit', () => {
+    const source = { root: '/p', kind: 'directory' as const, digest: 'a'.repeat(64) }
+    const run = { taskId: 'directory-run', projectId: 'p', sourceRevision: source, archiveComplete: true, effectivePass: true }
+    const testTicket = ticket({ stage: 'testing' })
+    const testReport = report({ evidence: [
+      { acId: 'AC-1', kind: 'test', locator: 'run:directory-run', note: 'formal' },
+      { acId: 'AC-2', kind: 'test', locator: 'run:directory-run', note: 'formal' },
+    ] })
+    const assess = (candidate: EvalInput['runs'][number]) =>
+      evaluate(input({ ticket: testTicket, report: testReport, formalSource: source, runs: [candidate] }))
+    expect(assess(run).formalQuality).toMatchObject({ status: 'passed', sourceRevision: source })
+    expect(assess(run).formalQuality).not.toHaveProperty('sourceCommit')
+    expect(assess({ ...run, sourceRevision: { ...source, digest: 'b'.repeat(64) } }).formalQuality.status).toBe('stale')
+    expect(assess({ ...run, sourceRevision: { ...source, root: '/other' } }).formalQuality.status).toBe('missing')
+    expect(assess({ ...run, sourceRevision: { root: source.root, commit: 'a'.repeat(64) } }).formalQuality.status).toBe('missing')
+    expect(assess({ ...run, archiveComplete: false }).formalQuality.status).toBe('missing')
+  })
+
   it('rejects an older draft even when its requirement ID is registered', () => {
     const result = evaluate(input({
       ticket: ticket({ stage: 'requirements' }),

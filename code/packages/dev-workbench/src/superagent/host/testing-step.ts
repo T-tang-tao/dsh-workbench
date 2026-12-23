@@ -1,3 +1,4 @@
+import { readSourceRevision } from '../../shared/source-revision.ts'
 import type { AssignmentRecord, EvalRecord, TicketRecord } from './schema.ts'
 
 /** Only an explicit, acyclic dependency chain with one terminal verification can
@@ -40,7 +41,7 @@ export function formalTestingEvidence(ticket: TicketRecord, assignments: readonl
     && item.assignmentId === assignment.assignmentId).at(-1)
   const quality = evaluation?.formalQuality
   if (assignment?.status !== 'ENDED' || assignment.endReason !== 'COMPLETED' || evaluation?.gate !== 'PASS'
-    || quality?.source !== 'workbench-run' || quality.status !== 'passed' || !quality.sourceCommit || !quality.records.length
+    || quality?.source !== 'workbench-run' || quality.status !== 'passed' || !(readSourceRevision(quality.sourceRevision) || quality.sourceCommit) || !quality.records.length
     || !quality.records.every(item => item.status === 'passed')) return undefined
   return quality
 }

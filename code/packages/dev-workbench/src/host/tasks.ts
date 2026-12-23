@@ -9,7 +9,7 @@ import { runCommand } from './command.ts'
 import type { RuntimeConfig } from './command.ts'
 import { callerSessionId } from './call-session.ts'
 import { workspaceIdentity } from './project-operations.ts'
-import { sourceRevision, type RunSourceLocation } from '../shared/source-revision.ts'
+import { sameSourceRevision, sourceRevision, type RunSourceLocation } from '../shared/source-revision.ts'
 
 export interface StoredTask extends TaskView { config: RuntimeConfig; logPath: string; cancelRequested: boolean }
 export interface TaskStore { entries(): StoredTask[]; get(id:string): StoredTask|undefined; put(task:StoredTask):Promise<void> }
@@ -192,7 +192,7 @@ export class TaskManager {
       const environmentRevision=observedRun && typeof result.envRevision==='string' && /^[a-f0-9]{64}$/.test(result.envRevision)
         ? result.envRevision : undefined
       const sourceAfter=observedRun && sourceBefore ? await sourceRevision(slot.sourceLocation) : undefined
-      const checkedSource=sourceBefore && sourceAfter && sourceBefore.root===sourceAfter.root && sourceBefore.commit===sourceAfter.commit
+      const checkedSource=sameSourceRevision(sourceBefore,sourceAfter)
         ? sourceAfter : undefined
       const current=this.record(initial.taskId)
       const cancelled=current.cancelRequested

@@ -1,3 +1,4 @@
+import type { SourceRevision } from './source-revision.js'
 export type * from './files.js'
 export type * from './environments.js'
 export type * from './runtime.js'
@@ -81,7 +82,7 @@ export interface TaskView {
   timeoutMs?: number
   workspaceRoot: string; archiveComplete: boolean; effectivePass: boolean
   /** Formal run's clean local source checkout before and after execution; not a deployed endpoint attestation. */
-  sourceRevision?: { root: string; commit: string }
+  sourceRevision?: SourceRevision
   /** Runtime archive's environment manifest fingerprint (when available). */
   environmentRevision?: string
   message: string; exitCode: number | null; command: CommandView

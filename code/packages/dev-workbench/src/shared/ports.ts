@@ -1,3 +1,4 @@
+import type { SourceRevision } from './source-revision.js'
 /** Internal port types shared by TestWorkbench and SuperAgent inside one plugin. */
 import type { CapabilityView, ProjectOption } from '../superagent/shared/api.ts'
 import type { ProjectContextRequest, ProjectContextView } from './api.ts'
@@ -15,7 +16,7 @@ export interface WorkbenchRun {
   environmentOverride?: boolean
   environment?: { id: string; revision: string }
   projectId?: string
-  sourceRevision?: { root: string; commit: string }
+  sourceRevision?: SourceRevision
   archiveComplete: boolean
   effectivePass: boolean
 }
@@ -65,6 +66,8 @@ export interface RawWorkbench {
   assets(projectId: string, signal?: AbortSignal): Promise<{ requirements?: Record<string, unknown>[]; proposals?: Record<string, unknown>[]; runs?: Record<string, unknown>[] } | undefined>
   registeredRequirement?(projectId: string, requirementId: string): Promise<string | undefined>
   task?(taskId: string, signal?: AbortSignal): Promise<Record<string, unknown> | undefined>
+  /** Fresh Host archive verification for the exact project/run; never trusts cached task flags. */
+  runArchive?(projectId: string, runId: string, signal?: AbortSignal): Promise<Record<string, unknown> | undefined>
   history?(projectId?: string, signal?: AbortSignal): Promise<Record<string, unknown>[] | undefined>
   capabilityCatalog?(signal?: AbortSignal): Promise<CapabilityView[]>
 }

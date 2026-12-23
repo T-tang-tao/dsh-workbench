@@ -1,6 +1,6 @@
 import type { AssignmentRecord, EvalRecord, ReportRecord, ReviewRecord, SessionRecord, TicketRecord } from './schema.ts'
 import type { DevSideTestEvidence } from './devEvidence.ts'
-import type { SourceRevision } from '../../shared/source-revision.ts'
+import { readSourceRevision, sameSourceRevision, type SourceRevision } from '../../shared/source-revision.ts'
 import type { FormalQualityStatus, FormalQualityView } from '../shared/api.ts'
 import { isDeepDevelopmentStep } from './engineering-mode.ts'
 import { testingStepPurpose } from './testing-step.ts'
@@ -62,9 +62,10 @@ export function formalRunStatus(locator: string, input: Pick<EvalInput, 'ticket'
   if (['failed', 'timed_out'].includes(run.status ?? '')) return 'failed'
   if (!run.archiveComplete) return 'missing'
   if (!run.effectivePass) return 'failed'
-  if (!run.sourceRevision || !input.formalSource) return 'missing'
-  if (run.sourceRevision.root !== input.formalSource.root) return 'missing'
-  if (run.sourceRevision.commit !== input.formalSource.commit) return 'stale'
+  const runSource = readSourceRevision(run.sourceRevision), formalSource = readSourceRevision(input.formalSource)
+  if (!runSource || !formalSource || runSource.root !== formalSource.root) return 'missing'
+  if ((runSource.kind === 'directory') !== (formalSource.kind === 'directory')) return 'missing'
+  if (!sameSourceRevision(runSource, formalSource)) return 'stale'
   return 'passed'
 }
 
@@ -234,7 +235,7 @@ export function evaluate(input: EvalInput): EvalResult {
       ? {
         source: 'workbench-run',
         status: priority.find(status => records.some(item => item.status === status)) ?? 'missing',
-        ...(input.formalSource ? { sourceCommit: input.formalSource.commit } : {}),
+        ...(input.formalSource ? { sourceRevision: input.formalSource, ...(input.formalSource.commit ? { sourceCommit: input.formalSource.commit } : {}) } : {}),
         records: records.slice(0, 32),
       }
       : { status: 'missing', source: 'none', records: [] }

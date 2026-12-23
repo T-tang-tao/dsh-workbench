@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { buildAgentExtensions } from './extensions.ts'
 import { join, relative, resolve } from 'node:path'
-import { sourceRevision } from '../../shared/source-revision.ts'
+import { sameSourceRevision, sourceRevision } from '../../shared/source-revision.ts'
 import type {
   AcceptanceItem, AgentView, ApprovalView, CapabilityView, AssetDetailView, AssignmentView, AttachContextInput, Autonomy, BoardTicketView, BoardView, MigrationCheckView,
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
@@ -2238,7 +2238,7 @@ export class SuperagentService {
         ? await sourceRevision({ checkoutPath: project.sourceCheckoutPath, projectRoot: project.projectRoot })
         : undefined
       const runs = await this.runsFor(ticket).catch(() => [])
-      if (!evidence || !formalSource || evidence.sourceCommit !== formalSource.commit
+      if (!evidence || !formalSource || (evidence.sourceRevision ? !sameSourceRevision(evidence.sourceRevision, formalSource) : formalSource.kind === 'directory' || evidence.sourceCommit !== formalSource.commit)
         || evidence.records.some(item => formalRunStatus(item.locator, { ticket, runs, formalSource }) !== 'passed')) {
         throw new Error('正式测试记录已失效或当前源码已变化，请重新核对正式运行')
       }

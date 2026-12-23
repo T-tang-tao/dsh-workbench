@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
@@ -24,5 +24,31 @@ it('stamps only a clean registered checkout and never substitutes a parent works
     expect(await sourceRevision({ checkoutPath: root, projectRoot: root })).toBeUndefined()
   } finally {
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+
+it('binds a no-Git source directory to its bounded deterministic file snapshot', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-directory-revision-'))
+  const outside = await mkdtemp(join(tmpdir(), 'dsh-directory-outside-'))
+  try {
+    await mkdir(join(root, 'nested'))
+    await writeFile(join(root, 'nested', 'a.txt'), 'original')
+    await writeFile(join(root, 'z.txt'), 'stable')
+    const initial = await sourceRevision({ checkoutPath: root, projectRoot: root })
+    expect(initial).toMatchObject({ kind: 'directory', digest: expect.stringMatching(/^[a-f0-9]{64}$/) })
+    expect(initial).not.toHaveProperty('commit')
+    expect(await sourceRevision({ checkoutPath: root, projectRoot: root })).toEqual(initial)
+    await writeFile(join(root, 'nested', 'a.txt'), 'changed')
+    const changed = await sourceRevision({ checkoutPath: root, projectRoot: root })
+    expect(changed).not.toEqual(initial)
+    await rename(join(root, 'nested', 'a.txt'), join(root, 'nested', 'b.txt'))
+    expect(await sourceRevision({ checkoutPath: root, projectRoot: root })).not.toEqual(changed)
+    await writeFile(join(outside, 'private.txt'), 'outside synthetic fixture')
+    await symlink(outside, join(root, 'junction'), process.platform === 'win32' ? 'junction' : 'dir')
+    expect(await sourceRevision({ checkoutPath: root, projectRoot: root })).toBeUndefined()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+    await rm(outside, { recursive: true, force: true })
   }
 })

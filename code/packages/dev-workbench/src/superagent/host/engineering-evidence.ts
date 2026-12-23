@@ -1,3 +1,4 @@
+import { readSourceRevision, sameSourceRevision } from '../../shared/source-revision.ts'
 import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type { RunEvidence } from './eval.ts'
@@ -59,7 +60,7 @@ export function engineeringEvidenceProblems(report: ReportRecord | undefined, re
     } else if (!baseline.environment || !candidate.environment || baseline.environment.id !== candidate.environment.id
       || baseline.environment.revision !== candidate.environment.revision) {
       issues.push('性能对比必须具有相同的运行环境 ID 与真实归档环境版本')
-    } else if (!baseline.sourceRevision || !candidate.sourceRevision || baseline.sourceRevision.commit === candidate.sourceRevision.commit) {
+    } else if (!readSourceRevision(baseline.sourceRevision) || !readSourceRevision(candidate.sourceRevision) || sameSourceRevision(baseline.sourceRevision, candidate.sourceRevision) || baseline.sourceRevision?.root !== candidate.sourceRevision?.root || (baseline.sourceRevision?.kind === 'directory') !== (candidate.sourceRevision?.kind === 'directory')) {
       issues.push('性能优化对比需要不同的、可核验的基线与候选源码提交')
     }
   }

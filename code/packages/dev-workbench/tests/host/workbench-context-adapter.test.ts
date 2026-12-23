@@ -23,3 +23,24 @@ it('keeps context optional for isolated adapters without a Host Context Center p
   const adapter = new WorkbenchAdapter({} as RawWorkbench)
   await expect(adapter.context({ projectId: 'demo' })).resolves.toBeUndefined()
 })
+
+
+it('revalidates the exact formal archive rather than trusting the old task flag', async () => {
+  const task = vi.fn().mockResolvedValue({
+    taskId: 'task-1', runId: 'run-1', projectId: 'demo', env: 'test', suite: 'api', status: 'completed',
+    environmentRevision: 'c'.repeat(64), archiveComplete: true, effectivePass: true,
+    sourceRevision: { root: '/project', commit: 'b'.repeat(40) },
+  })
+  const original = { runId: 'run-1', projectId: 'demo', env: 'test', suite: 'api', envRevision: 'c'.repeat(64), archiveComplete: true, effectivePass: true }
+  const runArchive = vi.fn().mockResolvedValue(original)
+  const adapter = new WorkbenchAdapter({ task, runArchive } as unknown as RawWorkbench)
+  await expect(adapter.run('task-1')).resolves.toMatchObject({ archiveComplete: true, effectivePass: true })
+  expect(runArchive).toHaveBeenCalledWith('demo', 'run-1', expect.any(AbortSignal))
+  runArchive.mockResolvedValueOnce({ ...original, archiveComplete: false, effectivePass: false })
+  await expect(adapter.run('task-1')).resolves.toMatchObject({ archiveComplete: false, effectivePass: false })
+  runArchive.mockResolvedValueOnce({ ...original, runId: 'different' })
+  await expect(adapter.run('task-1')).resolves.toMatchObject({ archiveComplete: false, effectivePass: false })
+  runArchive.mockRejectedValueOnce(new Error('archive missing'))
+  await expect(adapter.run('task-1')).resolves.toMatchObject({ archiveComplete: false, effectivePass: false })
+  await expect(new WorkbenchAdapter({ task } as unknown as RawWorkbench).run('task-1')).resolves.toMatchObject({ archiveComplete: false, effectivePass: false })
+})

@@ -1,3 +1,4 @@
+import { sourceRevisionSchema } from '../shared/source-revision.ts'
 import { resolveScenarioHandoffTarget } from '../scenarios/asset-handoff.ts'
 import { scenarioRegistry } from '../scenarios/builtins.ts'
 import { ScenarioCompositionService } from '../scenarios/composition.ts'
@@ -82,7 +83,7 @@ const packageRoot=dirname(createRequire(import.meta.url).resolve('dsh-dev-workbe
 const packageVersion=(():string=>{try{return (JSON.parse(readFileSync(join(packageRoot,'package.json'),'utf8')) as {version?:string}).version||'0.0.0'}catch{return '0.0.0'}})()
 type RuntimeRemoteCode='dev-workbench/runtime'|'dev-workbench/runtime-not-ready'|'dev-workbench/runtime-installing'|'dev-workbench/runtime-failed'
 const commandSchema=z.object({executable:z.string(),argv:z.array(z.string()),cwd:z.string(),display:z.string()})
-const taskSchema=z.object({taskId:z.string(),runId:z.string(),projectId:z.string(),env:z.string(),suite:z.string(),status:z.string(),createdAt:z.string(),startedAt:z.string().optional(),finishedAt:z.string(),outputDir:z.string(),workRunId:z.string().optional(),workspaceRoot:z.string(),archiveComplete:z.boolean(),effectivePass:z.boolean(),sourceRevision:z.object({root:z.string(),commit:z.string()}).optional(),environmentRevision:z.string().optional(),message:z.string(),exitCode:z.number().nullable(),command:commandSchema,config:z.object({workspaceRoot:z.string(),pythonExecutable:z.string(),runtimeRoot:z.string()}),logPath:z.string(),cancelRequested:z.boolean()})
+const taskSchema=z.object({taskId:z.string(),runId:z.string(),projectId:z.string(),env:z.string(),suite:z.string(),status:z.string(),createdAt:z.string(),startedAt:z.string().optional(),finishedAt:z.string(),outputDir:z.string(),workRunId:z.string().optional(),workspaceRoot:z.string(),archiveComplete:z.boolean(),effectivePass:z.boolean(),sourceRevision:sourceRevisionSchema.optional(),environmentRevision:z.string().optional(),message:z.string(),exitCode:z.number().nullable(),command:commandSchema,config:z.object({workspaceRoot:z.string(),pythonExecutable:z.string(),runtimeRoot:z.string()}),logPath:z.string(),cancelRequested:z.boolean()})
 const tasksDomain=defineDomain({name:'dev_workbench',version:1,tables:{tasks:domainTable(taskSchema)}})
 function errorOf(error:unknown):RemoteError<RuntimeRemoteCode> {
   if(error instanceof RuntimeNotReadyError){
@@ -188,6 +189,10 @@ export class TestWorkbench extends TypertRemoteService {
           && typeof visibleVersionId === 'string' && visibleVersionId === receipt.latestVersionId ? visibleVersionId : undefined
       },
       task: (taskId) => this.task(taskId) as unknown as Promise<Record<string, unknown> | undefined>,
+      runArchive: async (projectId, runId, s = signal()) => {
+        const view = await this.query<ArtifactView>('artifact', ['--project', projectId, '--run-id', runId, '--name', 'run-manifest.json'], s)
+        return view.run as unknown as Record<string, unknown> | undefined
+      },
       history: (projectId, s = signal()) => this.history(projectId ?? '', s) as unknown as Promise<Record<string, unknown>[] | undefined>,
       capabilityCatalog: (s = signal()) => this.capabilityCatalog(s),
     }

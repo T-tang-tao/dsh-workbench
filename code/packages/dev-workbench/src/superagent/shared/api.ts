@@ -1,3 +1,5 @@
+import type { SourceRevision } from '../../shared/source-revision.js'
+
 export type TicketStatus =
   | 'CREATED' | 'PLANNING' | 'READY' | 'ASSIGNED' | 'IN_PROGRESS'
   | 'BLOCKED' | 'PAUSED' | 'REVIEW' | 'COMPLETED' | 'FAILED' | 'CANCELLED'
@@ -450,6 +452,7 @@ export interface FormalQualityView {
   status: FormalQualityStatus
   source: 'workbench-run' | 'development-side' | 'none'
   sourceCommit?: string
+  sourceRevision?: SourceRevision
   records: { locator: string; status: FormalQualityStatus }[]
 }
 export interface EvalCheck { name: string; ok: boolean; detail: string }

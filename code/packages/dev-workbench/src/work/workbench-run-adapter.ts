@@ -70,6 +70,7 @@ export function projectWorkbenchRun(run: Run, task: TaskView, pythonRun?: RunVie
         taskId: task.taskId, pythonRunId: pythonRun.runId, state: pythonRun.state,
         archiveComplete: pythonRun.archiveComplete, effectivePass: pythonRun.effectivePass,
         ...(task.sourceRevision?.commit ? { sourceCommit: task.sourceRevision.commit } : {}),
+        ...(task.sourceRevision?.kind === 'directory' ? { sourceDirectoryDigest: task.sourceRevision.digest } : {}),
         ...(task.environmentRevision ? { environmentRevision: task.environmentRevision } : {}),
         errors: pythonRun.errors, ...(pythonRun.planId ? { planId: pythonRun.planId } : {}),
       },

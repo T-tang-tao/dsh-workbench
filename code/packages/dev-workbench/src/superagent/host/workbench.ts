@@ -1,3 +1,4 @@
+import { readSourceRevision } from '../../shared/source-revision.ts'
 import type { ProjectOption } from '../shared/api.ts'
 import type { CapabilityView, ProjectContextRequest, ProjectContextView } from '../../shared/api.ts'
 import type { ContextCenterPort } from '../../shared/ports.ts'
@@ -147,17 +148,27 @@ export class WorkbenchAdapter implements WorkbenchPort {
     if (!this.service?.task) return undefined
     try {
       const view = await this.service.task(taskId, this.signal())
-      if (!view) return undefined
+      if (!view || view.taskId !== taskId) return undefined
+      let archive: Record<string, unknown> | undefined
+      if (view.archiveComplete === true && typeof view.projectId === 'string' && typeof view.runId === 'string'
+        && this.service.runArchive) {
+        try { archive = await this.service.runArchive(view.projectId, view.runId, this.signal()) }
+        catch { /* missing/damaged archives are not formal evidence */ }
+      }
+      const confirmed = archive?.runId === view.runId && archive?.projectId === view.projectId
+        && archive?.env === view.env && archive?.suite === view.suite
+        && typeof view.environmentRevision === 'string' && archive?.envRevision === view.environmentRevision
+        && archive?.archiveComplete === true
       return {
         taskId: String(view.taskId ?? taskId),
         projectId: typeof view.projectId === 'string' ? view.projectId : undefined,
         status: typeof view.status === 'string' ? view.status : undefined,
-        environmentOverride: Boolean(view.environmentOverride),
+        environmentOverride: Boolean(view.environmentOverride || archive?.environmentOverride),
         environment: typeof view.env === 'string' && view.env && typeof view.environmentRevision === 'string'
           && /^[a-f0-9]{64}$/.test(view.environmentRevision) ? { id: view.env, revision: view.environmentRevision } : undefined,
         sourceRevision: readRevision(view.sourceRevision),
-        archiveComplete: view.archiveComplete === true,
-        effectivePass: view.effectivePass === true,
+        archiveComplete: view.archiveComplete === true && confirmed,
+        effectivePass: view.effectivePass === true && confirmed && archive?.effectivePass === true,
       }
     } catch (error) {
       this.report('run', error)
@@ -166,12 +177,7 @@ export class WorkbenchAdapter implements WorkbenchPort {
   }
 }
 
-function readRevision(value: unknown): WorkbenchRun['sourceRevision'] {
-  if (!value || typeof value !== 'object') return undefined
-  const { root, commit } = value as { root?: unknown; commit?: unknown }
-  return typeof root === 'string' && root && typeof commit === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)
-    ? { root, commit } : undefined
-}
+function readRevision(value: unknown): WorkbenchRun['sourceRevision'] { return readSourceRevision(value) }
 
 function arrayOf<T>(value: unknown): T[] {
   return Array.isArray(value) ? value as T[] : []

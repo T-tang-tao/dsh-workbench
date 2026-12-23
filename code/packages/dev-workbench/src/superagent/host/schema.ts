@@ -1,3 +1,4 @@
+import { sourceRevisionSchema } from '../../shared/source-revision.ts'
 import { z } from 'zod'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 
@@ -365,6 +366,7 @@ const formalQualitySchema = z.object({
   status: formalQualityStatusSchema,
   source: z.enum(['workbench-run', 'development-side', 'none']),
   sourceCommit: z.string().optional(),
+  sourceRevision: sourceRevisionSchema.optional(),
   records: z.array(z.object({ locator: z.string(), status: formalQualityStatusSchema })),
 })
 
