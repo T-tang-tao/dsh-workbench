@@ -12,6 +12,12 @@ describe('current project overview rendering',()=>{
     expect(html).toContain('Project A'); expect(html).toContain('负责人：未设置'); expect(html).toContain('目标交付日：未设置')
     expect(html).toContain('纳入验收</span><strong>0'); expect(html).not.toContain('已验收 / 纳入验收：'); expect(html).not.toContain('%')
   })
+  it('shows the authoritative read time if an empty board has no mutation timestamp',()=>{
+    const html=renderToStaticMarkup(<CurrentProjectOverview projectId="A" name="Project A" board={{...empty,updatedAt:''}} checkedAt="2026-12-24T00:00:00Z" loading={false} readError={false} onOpen={action}/>)
+    expect(html).toContain('数据读取')
+    expect(html).toContain('不含尚未建单的工作')
+    expect(html).not.toContain('任务更新 —')
+  })
   it('does not render previous project or stale metrics during load or error',()=>{
     const render=(loading:boolean,readError:boolean)=>renderToStaticMarkup(<CurrentProjectOverview projectId="B" name="Project B" board={empty} loading={loading} readError={readError} onOpen={action}/>)
     expect(render(true,false)).toContain('正在读取项目任务')

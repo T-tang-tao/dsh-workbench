@@ -13,8 +13,8 @@ const buckets = [
 type Bucket = typeof buckets[number]['key']
 
 /** Keyed by exact project at the call site; filter state cannot leak between projects. */
-export function CurrentProjectOverview({ projectId, name, board, loading, readError, onOpen }: {
-  projectId: string; name: string; board?: BoardView; loading: boolean; readError: boolean
+export function CurrentProjectOverview({ projectId, name, board, checkedAt, loading, readError, onOpen }: {
+  projectId: string; name: string; board?: BoardView; checkedAt?: string; loading: boolean; readError: boolean
   onOpen: (ticketId: string) => void
 }) {
   const [bucket, setBucket] = useState<Bucket>('blocked')
@@ -24,14 +24,14 @@ export function CurrentProjectOverview({ projectId, name, board, loading, readEr
   const open = (row: BoardTicketView) => { if (row.ticket.projectId === projectId) onOpen(row.ticket.ticketId) }
   return <section className="twb-card twb-project-current" aria-label="当前项目总览">
     <div className="twb-section-head"><div><h2>当前项目：{name || projectId}</h2><p className="twb-muted">负责人：未设置　·　目标交付日：未设置</p></div>
-      <span className="twb-muted">{metrics && board ? '任务更新 ' + formatTime(board.updatedAt) : '任务数据未确认'}</span>
+      <span className="twb-muted">{metrics && board ? board.updatedAt ? '任务更新 ' + formatTime(board.updatedAt) : checkedAt ? '数据读取 ' + formatTime(checkedAt) : '任务更新时间未记录' : '任务数据未确认'}</span>
     </div>
     {!metrics ? <p role={readError ? 'alert' : 'status'} className="twb-muted">{readError ? '任务数据读取失败，暂不可用' : loading ? '正在读取项目任务…' : '暂无完整可核对的任务数据'}</p> : <>
       <div className="twb-project-next">
         <strong>下一项动作</strong>
         {next ? <><span>{next.ticket.title}：{next.nextAction?.label || next.ticket.nextAction?.label || next.ticket.blockedReason || '查看任务详情'}</span><button onClick={() => open(next)}>查看任务</button></> : <span className="twb-muted">当前没有待人工处理的任务</span>}
       </div>
-      <p className="twb-muted">验收口径：含验收标准的非取消任务；仅完成且全部标准达标计入已验收。待验收为交付阶段待评审（不含排队）；阻塞与失败合计。</p>
+      <p className="twb-muted">验收口径：Agent 中心含验收标准的非取消任务单；仅完成且全部标准达标计入已验收，不含尚未建单的工作。待验收为交付阶段待评审（不含排队）；阻塞与失败合计。</p>
       <div className="twb-project-metrics">
         {buckets.map(item => <button key={item.key} type="button" aria-pressed={bucket === item.key} onClick={() => setBucket(item.key)}><span>{item.label}</span><strong>{metrics[item.key].length}</strong></button>)}
       </div>

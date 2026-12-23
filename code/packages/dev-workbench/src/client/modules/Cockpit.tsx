@@ -319,7 +319,7 @@ export function ProjectOverview({ store, state, navigate, services }: ModuleProp
     {/* 页头已经有「项目总览」标题与说明，这里只保留数据时间与动作，避免重复标题。 */}
     {current && <CurrentProjectOverview key={current.id} projectId={current.id} name={current.name}
       board={runtime.overviewUpdatedAt && !currentReadError ? runtimeRow?.board : undefined}
-      loading={runtime.overviewLoading} readError={currentReadError} onOpen={ticketId => {
+      checkedAt={runtime.overviewUpdatedAt} loading={runtime.overviewLoading} readError={currentReadError} onOpen={ticketId => {
         if (store.getSnapshot().filters.projectId !== current.id || !store.getSnapshot().workspace?.projects.some(project => project.id === current.id)) return
         store.openAgentCenter(current.id, ticketId)
         navigate('agent-center')

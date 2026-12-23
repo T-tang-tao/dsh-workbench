@@ -3031,7 +3031,10 @@ html[data-windows-titlebar] .twb-mode::before { content:''; position:absolute; i
 .twb-top-work-results code { color:var(--twb-muted); font-size:11px; overflow-wrap:anywhere; }
 @container workbench (max-width:520px) { .twb-top-work-search > button span { display:none; } }
 /* Current project: explicit, traceable metrics rather than a synthetic completion rate. */
-.twb-project-current .twb-project-next { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:10px 0; }
+.twb-project-current > :not(.twb-section-head) { margin-inline:16px; }
+.twb-project-current .twb-project-next { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-block:10px; }
+.twb-project-current > h3 { margin-block:12px 4px; }
+.twb-project-current > .twb-table-scroll { margin-block-end:16px; }
 .twb-project-next span { flex:1 1 230px; overflow-wrap:anywhere; }
 .twb-project-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(115px,1fr)); gap:8px; margin:12px 0; }
 .twb .twb-project-metrics button { display:flex; flex-direction:column; align-items:flex-start; gap:5px; white-space:normal; min-width:0; padding:10px; }
