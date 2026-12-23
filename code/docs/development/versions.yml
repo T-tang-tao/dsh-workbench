@@ -38,3 +38,14 @@ versions:
     scope: 问题页首屏：GitHub Issues 同步设置折叠为可展开区域（前端客户端，Feedback.tsx）
     acceptance: 问题页不滚动即可看到列表；同步设置默认折叠、展开后保存设置与立即同步行为不变；code 内 pnpm verify 全绿；页面复验证据归档到 workspace/reports/
     status: planned
+
+  # Owner directed a new version branch from current dev on 2026-12-24.
+  # Scope is the 37 open issues at that time, including existing scenario acceptance.
+  workbench-optimization:
+    integration_branch: release/workbench-optimization
+    promotion_target: dev
+    base_commit: f031454b7f4c2f522f1fdcd4da6b1caeaf17f82f
+    owner: T-tang-tao
+    scope: "#168, #170–#182, #194–#202, #216–#224, #230–#234; all 37 open issues in the 2026-12-24 snapshot."
+    acceptance: "#216 P0/P1/P2 gates; #182/#202 G1–G8; #234 exact candidate, compatibility and rollback; each issue evidenced, full engineering verification and independent review before promotion to dev. No master or formal release changes."
+    status: active
