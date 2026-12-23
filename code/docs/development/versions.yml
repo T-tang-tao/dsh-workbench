@@ -12,4 +12,12 @@
 #     scope: <版本范围或追踪 Issue>
 #     acceptance: <验收条件与证据链接>
 #     status: planned
-versions: {}
+versions:
+  scenario-packages:
+    integration_branch: release/scenario-packages
+    promotion_target: dev
+    base_commit: d276b2e6bb16b6e46f5014954770ebbfc1b664e2
+    owner: T-tang-tao
+    scope: "Existing scenario-packages release; #170–#182 and P0 acceptance remediation #193–#202; excludes #168."
+    acceptance: "#182 and #202: frozen exact SHA, independent review, full engineering/package verification, compatibility/rollback, all-page UI/UX and real test Profile acceptance; explicit maintainer sign-off."
+    status: active
