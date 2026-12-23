@@ -73,6 +73,8 @@ const byOwner = {
     "WorkPlanSection.tsx",
     "WorkRunSection.tsx",
     "Workbench.tsx",
+    "WorkbenchModeShell.tsx",
+    "workbenchMode.ts",
     "agent.ts",
     "agentCenter.ts",
     "api.ts",
