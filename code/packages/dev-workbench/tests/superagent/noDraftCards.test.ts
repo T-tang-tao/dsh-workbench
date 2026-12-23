@@ -23,7 +23,7 @@ describe('澄清式需求交互：取消对话任务卡', () => {
     expect(existsSync(join(packageRoot, 'src/superagent/client/TaskDraftCard.tsx'))).toBe(false)
   })
 
-  it('draft 工具只返回草稿文本，不渲染卡片、不建单', () => {
+  it('draft 工具普通对话只预览，绑定 Work 只由看板人工确认，不直接建单', () => {
     const tools: { name: string; description: string }[] = []
     const ctx = {
       tools: {
@@ -36,7 +36,10 @@ describe('澄清式需求交互：取消对话任务卡', () => {
     registerTools(ctx as never, {} as never)
     const draft = tools.find(item => item.name === 'dsh_superagent_draft')
     expect(draft?.description).toContain('不渲染卡片')
-    expect(draft?.description).toContain('不会显示任务卡')
+    expect(draft?.description).toContain('普通对话只返回预览')
+    expect(draft?.description).toContain('不直接建单')
+    expect(draft?.description).toContain('由用户在页面确认')
+    expect(draft?.description).toContain('绕开页面')
     expect(draft?.description).toContain('「通过」')
   })
 

@@ -131,7 +131,7 @@ export const STAGE_CHECKS: Record<StageName, readonly CheckName[]> = {
   requirements: [
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,
     CHECK_NAMES.unresolved, CHECK_NAMES.approvals, CHECK_NAMES.session, CHECK_NAMES.policyVersion,
-    CHECK_NAMES.requirementReview,
+    CHECK_NAMES.requirementRegistration, CHECK_NAMES.requirementReview,
   ],
   design: [
     CHECK_NAMES.reportReady, CHECK_NAMES.assignmentMatch, CHECK_NAMES.acceptanceEvidence, CHECK_NAMES.deliverables,

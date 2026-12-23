@@ -56,7 +56,7 @@ describe('acceptance contract is derived from eval.ts', () => {
     const declared = allCheckNames()
     expect(new Set(declared).size).toBe(declared.length)
     expect([...declared].sort()).toEqual([...emitted].sort())
-    expect(declared.length).toBe(18)
+    expect(declared.length).toBe(19)
     for (const item of CHECK_CONTRACTS) {
       expect(item.rule.length).toBeGreaterThanOrEqual(10)
       expect(item.rule.length).toBeLessThanOrEqual(160)

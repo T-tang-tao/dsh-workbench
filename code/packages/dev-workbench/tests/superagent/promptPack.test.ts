@@ -328,7 +328,7 @@ describe('worker pilot uses the shipped pack', () => {
       'dev-workbench': '04127ad4c32aa6d77b2118e0304317fa04d4ac9328d6b164b5cfff37c83d5b13',
       'workbench-orchestrator': '09f889fbd6d1e336fbcd00a33cc7c987704ae736fe3f71854e976495e03cf995',
       'requirement-reviewer': '2bce1b70d5ffd7c06eb002d1b0600fa6dd8c3992acb9d10b1c5d60266a1e3a8e',
-      'code-reviewer': '6bc2c8062aa5c4d0d7a01f7e7db21e485548c83552981a6c97d3042a27659254',
+      'code-reviewer': '072c4c1363d64dd6244df0ca5938ffa562c82cb07636500d725dd18cf5ad3dc4',
       'uiux-design-engineer': '4eb70987dfe9002b5b2e64831b70d9ea4ced5044f6ec5d64a7763169cde69268',
     }
     const presets = [...patch.matchAll(/^    - id: preset-([a-z0-9-]+)\r?\n([\s\S]*?)(?=^    - id: |$(?![\s\S]))/gm)]
@@ -341,7 +341,7 @@ describe('worker pilot uses the shipped pack', () => {
       const fragment = composePrompt({ ids: [`agent.preset.${id}`] })
       expect(fragment.text).toBe(raw.trimEnd())
       expect(fragment.text).toContain('{{model}}')
-      expect(fragment.trace.fragments[0]).toMatchObject({ id: `agent.preset.${id}`, version: id === 'code-reviewer' ? 2 : 1 })
+      expect(fragment.trace.fragments[0]).toMatchObject({ id: `agent.preset.${id}`, version: id === 'code-reviewer' ? 3 : 1 })
     }
   })
 

@@ -249,12 +249,17 @@ describe('review policy wiring', () => {
       bind: async () => undefined,
     })
     const input = { title: '设计', goal: '完成设计', projectId: 'demo', autonomy: 'confirm' as const, acceptance: [{ text: '设计完成' }] }
+    await expect(withCallerSession(session, () => service.createTicket({ ...input, scenarioEntry: 'development' }, session))).rejects.toThrow(/已保存/)
+    expect(repo.tickets()).toHaveLength(0)
     const draft = await withCallerSession(session, () => service.previewWorkTicketComposition(input, session))
     expect(draft?.route.stages).toEqual(['analysis', 'design'])
     expect(draft).not.toHaveProperty('confirmation')
     expect(repo.tickets()).toHaveLength(0)
-    await expect(withCallerSession(session, () => service.createTicket({ ...input, scenarioEntry: 'development' }, session))).rejects.toThrow(/已保存/)
-    const ticket = await withCallerSession(session, () => service.createTicket(input, session))
+    await expect(withCallerSession(session, () => service.createTicket(input, session))).rejects.toThrow(/看板确认草稿/)
+    expect(repo.tickets()).toHaveLength(0)
+    const pending = (await service.workScenarioDraft(workId))!
+    await expect(withCallerSession(session, () => service.confirmWorkScenarioDraft(workId, pending.draftId))).rejects.toThrow(/仅用户/)
+    const ticket = await service.confirmWorkScenarioDraft(workId, pending.draftId)
     expect(ticket.kind).toBe('ui-design')
     expect(ticket.scenarioComposition).toMatchObject({ source, primaryScenarioIds: ['ui-design'] })
     expect(ticket.scenarioComposition?.sourceFingerprint).toBe('ledger-v3')

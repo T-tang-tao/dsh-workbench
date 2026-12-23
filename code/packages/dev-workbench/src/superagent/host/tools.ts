@@ -42,7 +42,7 @@ export function registerTools(ctx: Context, service: SuperagentService): () => v
 
   disposers.push(ctx.tools.register({
     name: 'dsh_superagent_draft',
-    description: '主控 Agent 工具：整理研发方案，不直接建单。已绑定 Work 时会将草稿、流程与验收条件送到 SuperAgent 看板，由用户在页面确认；有阻塞时在页面提示。普通对话只返回预览。不要让已绑定 Work 的用户通过聊天回复通过来绕开页面。',
+    description: '主控 Agent 工具：整理研发方案，不直接建单。已绑定 Work 时会将草稿、流程与验收条件送到 SuperAgent 看板，由用户在页面确认；有阻塞时在页面提示。普通对话只返回预览，不渲染卡片。不要让已绑定 Work 的用户通过聊天回复「通过」来绕开页面。',
     parameters: {
       type: 'object',
       additionalProperties: false,
