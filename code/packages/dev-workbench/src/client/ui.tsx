@@ -168,26 +168,53 @@ export function useAnchorReveal<T extends HTMLElement>(anchorId: string, ready: 
   return container
 }
 /** 自绘弹窗的键盘闭环：挂载时把焦点移进弹窗（否则 Esc 事件根本到不了弹窗），卸载时还原到触发按钮。 */
-export function useDialogFocus<T extends HTMLElement>() {
+export function dialogFocusable(element: HTMLElement): HTMLElement[] {
+  return Array.from(element.querySelectorAll<HTMLElement>(
+    'button, select, input, textarea, a[href], summary, [tabindex], [contenteditable="true"]'
+  )).filter(node => node.tabIndex >= 0 && !node.matches(':disabled') && !node.closest('[hidden], [inert]') &&
+    node.getClientRects().length > 0 && node.ownerDocument.defaultView?.getComputedStyle(node).visibility === 'visible')
+    .sort((a, b) => (a.tabIndex || Number.MAX_SAFE_INTEGER) - (b.tabIndex || Number.MAX_SAFE_INTEGER))
+}
+
+export function useDialogFocus<T extends HTMLElement>(active = true) {
   const element = useRef<T>(null)
-  const returnTo = useRef<HTMLElement | null>(typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null))
+  const returnTo = useRef<HTMLElement | null>(null)
+  const previousActive = useRef(false)
+  if (active && !previousActive.current && typeof document !== 'undefined') returnTo.current = document.activeElement as HTMLElement | null
+  previousActive.current = active
   useEffect(() => {
+    if (!active) return
     const target = element.current
-    target?.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled)')?.focus()
-    if (typeof document !== 'undefined' && target && !target.contains(document.activeElement)) target.focus()
-    return () => returnTo.current?.focus()
-  }, [])
+    if (!target) return
+    const controls = dialogFocusable(target)
+    const initial = controls.find(node => node.hasAttribute('data-dialog-initial-focus'))
+      ?? controls.find(node => node.matches('input,textarea,select')) ?? controls[0]
+    if (initial) initial.focus({ preventScroll: true })
+    else { target.tabIndex = -1; target.focus({ preventScroll: true }) }
+    const trigger = returnTo.current
+    return () => { if (trigger?.isConnected && !trigger.matches(':disabled')) trigger.focus({ preventScroll: true }) }
+  }, [active])
   return element
 }
-/** Esc 关闭 + Tab 在弹窗内循环；配合 useDialogFocus 使用。 */
+
+export function trapDialogTab(element: HTMLElement, event: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'preventDefault'>): void {
+  if (event.key !== 'Tab') return
+  const controls = dialogFocusable(element)
+  const first = controls[0], last = controls[controls.length - 1]
+  if (!first || !last) { event.preventDefault(); element.tabIndex = -1; element.focus(); return }
+  const focused = element.ownerDocument.activeElement
+  if (!controls.includes(focused as HTMLElement) || (event.shiftKey ? focused === first : focused === last)) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus({ preventScroll: true })
+  }
+}
+
+/** Escape closes the nearest dialog; Tab cycles through its visible enabled controls. */
 export function dialogKeys(element: React.RefObject<HTMLElement | null>, onClose: () => void) {
   return (event: React.KeyboardEvent) => {
-    if (event.key === 'Escape') { event.stopPropagation(); onClose(); return }
-    if (event.key !== 'Tab') return
-    const focusable = element.current?.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea:not(:disabled)')
-    const first = focusable?.[0]; const last = focusable?.[focusable.length - 1]
-    if (!first || !last) return
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
-    if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+    const target = element.current
+    if (!target || event.defaultPrevented || (event.target instanceof Element && event.target.closest('[role="dialog"]') !== target)) return
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(); return }
+    trapDialogTab(target, event)
   }
 }

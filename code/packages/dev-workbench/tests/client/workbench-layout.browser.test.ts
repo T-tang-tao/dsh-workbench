@@ -289,3 +289,55 @@ it.skipIf(!browser)('drills project acceptance counts into exact tickets and rej
     expect(result.opened).toEqual(['A-blocked','A-pending','B-blocked'])
   }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
 },25000)
+
+it.skipIf(!browser)('traps focus only in an active dialog, skips hidden and disabled controls and restores the trigger', async () => {
+  const work=join(root,'packages/dev-workbench'),scratch=join(root,'..','tmp','workbench-dialog-217','scratch')
+  await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'focus-'));const target=join(home,'fixture.html')
+  try {
+    const built=await build({stdin:{loader:'jsx',resolveDir:work,contents:[
+      "import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {useDialogFocus,dialogKeys} from './src/client/ui.tsx';",
+      "function Fixture(){const [open,setOpen]=useState(false);const ref=useDialogFocus(open);return <><button id='trigger' onClick={()=>setOpen(true)}>Open</button><button id='outside'>Outside</button>{open&&<form ref={ref} tabIndex={-1} role='dialog' aria-modal='true' onKeyDown={dialogKeys(ref,()=>setOpen(false))}><button type='button' id='close'>Close</button><input id='initial' data-dialog-initial-focus/><input id='hidden' hidden/><button id='disabled' disabled>Disabled</button><button type='button' id='last'>Last</button><button type='button' id='hiddenEnd' style={{display:'none'}}>Hidden</button></form>}</>}",
+      "createRoot(document.querySelector('main')).render(<Fixture/>);const id=()=>document.activeElement.id;const el=id=>document.getElementById(id);const key=(k,shiftKey=false)=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:k,shiftKey,bubbles:true,cancelable:true}));",
+      "const start=()=>{if(!el('trigger')){setTimeout(start,20);return}el('trigger').focus();el('trigger').click();setTimeout(()=>{const initial=id();el('last').focus();const forward=key('Tab');const afterLast=id();el('close').focus();const back=key('Tab',true);const afterFirst=id();key('Escape');setTimeout(()=>{document.querySelector('#result').textContent=JSON.stringify({initial,forward,afterLast,back,afterFirst,restored:id(),closed:!document.querySelector('[role=dialog]')});},50)},50)};setTimeout(start,30);",
+    ].join('\n')},platform:'browser',bundle:true,format:'iife',write:false})
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><main></main><pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>','utf8')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--virtual-time-budget=1700','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
+    const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy();const result=JSON.parse(raw!)
+    expect(result).toEqual({initial:'initial',forward:false,afterLast:'close',back:false,afterFirst:'last',restored:'trigger',closed:true})
+  }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
+},25000)
+
+it.skipIf(!browser)('keeps a docked ticket drawer nonmodal and traps keyboard only when the host narrows', async () => {
+  const work=join(root,'packages/dev-workbench'),scratch=join(root,'..','tmp','workbench-drawer-217','scratch')
+  await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'drawer-'));const target=join(home,'fixture.html')
+  try {
+    const built=await build({stdin:{loader:'jsx',resolveDir:work,contents:[
+      "import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {TicketDetailDrawer} from './src/client/modules/agentCenter/TicketDetailDrawer.tsx';import {dialogFocusable} from './src/client/ui.tsx';",
+      "const noop=()=>{};function Fixture(){const [open,setOpen]=useState(false);return <div className='twb-ac-with-drawer'><button id='trigger' onClick={()=>setOpen(true)}>Open ticket</button>{open&&<TicketDetailDrawer tab='overview' onTab={noop} onClose={()=>setOpen(false)} isHistory={false} detailLoading={true} onOpenSession={noop} onAction={noop} onRetry={noop} onStartReview={noop} onDecide={noop} onApprove={noop} onRefresh={noop} onReadOnlyHistory={noop}/>}</div>}",
+      "createRoot(document.querySelector('main')).render(<Fixture/>);const drawer=()=>document.querySelector('.twb-ac-drawer');const trigger=()=>document.getElementById('trigger');const key=k=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));",
+      "const start=()=>{if(!trigger()){setTimeout(start,20);return}trigger().focus();trigger().click();setTimeout(()=>{const d=drawer();const docked=d.getAttribute('aria-modal');const initial=document.activeElement===d.querySelector('.twb-ac-drawer-close');dialogFocusable(d).at(-1).focus();const dockedTab=key('Tab');document.querySelector('main').style.width='700px';window.dispatchEvent(new Event('resize'));setTimeout(()=>{const modal=d.getAttribute('aria-modal');const controls=dialogFocusable(d);controls.at(-1).focus();const overlayTab=key('Tab');const loop=document.activeElement===controls[0];const shade=!!document.querySelector('.twb-ac-drawer-shade');key('Escape');setTimeout(()=>{document.querySelector('#result').textContent=JSON.stringify({docked,initial,dockedTab,modal,overlayTab,loop,shade,restored:document.activeElement===trigger(),closed:!drawer()});},50)},90)},90)};setTimeout(start,30);",
+    ].join('\n')},platform:'browser',bundle:true,format:'iife',write:false})
+    const css=await readFile(join(root,'packages/dev-workbench/src/client/styles.css'),'utf8')
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><main class="twb twb-page" style="width:1300px"></main><pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>','utf8')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--window-size=1500,900','--virtual-time-budget=2000','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
+    const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy();const result=JSON.parse(raw!)
+    expect(result).toEqual({docked:null,initial:true,dockedTab:true,modal:'true',overlayTab:false,loop:true,shade:true,restored:true,closed:true})
+  }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
+},25000)
+
+it.skipIf(!browser)('opens Work creation by keyboard, focuses the title and returns to the exact trigger on Escape', async () => {
+  const work=join(root,'packages/dev-workbench'),scratch=join(root,'..','tmp','workbench-work-dialog-217','scratch')
+  await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'workdialog-'));const target=join(home,'fixture.html')
+  try {
+    const built=await build({stdin:{loader:'jsx',resolveDir:work,contents:[
+      "import React from 'react';import {createRoot} from 'react-dom/client';import {WorkCenter} from './src/client/WorkCenter.tsx';import {dialogFocusable} from './src/client/ui.tsx';",
+      "const api={listWorkPage:async()=>({ok:true,value:{items:[],total:0,hasMore:false}})};createRoot(document.querySelector('main')).render(<WorkCenter api={api} workspaceRoot='fixture-only'/>);",
+      "const trigger=()=>[...document.querySelectorAll('button')].find(e=>e.textContent==='新建工作任务');const form=()=>document.querySelector('[aria-labelledby=twb-work-create-title]');const key=(k,shiftKey=false)=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:k,shiftKey,bubbles:true,cancelable:true}));",
+      "const start=()=>{if(!trigger()){setTimeout(start,20);return}trigger().focus();trigger().click();setTimeout(()=>{const initial=document.activeElement===form().querySelector('input');const focusable=dialogFocusable(form());focusable.at(-1).focus();const trapped=!key('Tab')&&document.activeElement===focusable[0];key('Escape');setTimeout(()=>{document.querySelector('#result').textContent=JSON.stringify({initial,trapped,restored:document.activeElement===trigger(),closed:!form()});},60)},70)};setTimeout(start,30);",
+    ].join('\n')},platform:'browser',bundle:true,format:'iife',write:false})
+    const css=await readFile(join(root,'packages/dev-workbench/src/client/styles.css'),'utf8')
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><main class="twb twb-page"></main><pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>','utf8')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--window-size=1200,800','--virtual-time-budget=2200','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
+    const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy();expect(JSON.parse(raw!)).toEqual({initial:true,trapped:true,restored:true,closed:true})
+  }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
+},25000)

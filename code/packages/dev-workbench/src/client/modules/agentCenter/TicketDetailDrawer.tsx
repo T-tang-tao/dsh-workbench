@@ -1,6 +1,6 @@
 import { navigationTabTarget } from '../../navigation.js'
 import { scenarioRegistry } from '../../../scenarios/builtins.js'
-import React, { useEffect, useId, useRef } from 'react'
+import React, { useEffect, useId, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import type {
   Decision, RetryMode, ReviewTargetKind, TaskWorkflow, TicketDetailView,
@@ -8,7 +8,7 @@ import type {
 import type { TicketPodView } from './agentCenterView.js'
 import { Banner, EmptyBlock, LoadingBlock, StatusTag } from './AgentCenterCommon.js'
 import { STATUS_LABEL } from '../../../superagent/client/labels.js'
-import { Badge } from '../../ui.js'
+import { Badge, trapDialogTab } from '../../ui.js'
 import { TicketOverviewTab } from './drawer/TicketOverviewTab.js'
 import { TicketWorkflowTab } from './drawer/TicketWorkflowTab.js'
 import { TicketParticipantsTab } from './drawer/TicketParticipantsTab.js'
@@ -55,6 +55,9 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
   onReadOnlyHistory: () => void
   onClearActionError?: () => void
 }): React.ReactElement {
+  const drawerRef = useRef<HTMLElement>(null)
+  const [overlay, setOverlay] = useState(false)
+  const overlayRef = useRef(false)
   const closeRef = useRef<HTMLButtonElement>(null)
   const returnTo = useRef<HTMLElement | null>(null)
   const closeHandler = useRef(onClose)
@@ -64,13 +67,38 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
   ticketIdRef.current = ticketId
   const title = pod?.ticket.title ?? detail?.ticket.title ?? '需求详情'
   const panelId = useId()
+  useEffect(() => {
+    const drawer = drawerRef.current
+    const page = drawer?.closest<HTMLElement>('.twb-page')
+    if (!drawer) return
+    let initialized = false
+    const update = () => {
+      const layout = page?.querySelector<HTMLElement>('.twb-ac-with-drawer')
+      const next = layout ? parseFloat(getComputedStyle(layout).paddingRight) < 1 : window.innerWidth <= 1100
+      if (initialized && next && !overlayRef.current && !drawer.contains(document.activeElement)) closeRef.current?.focus()
+      initialized = true
+      overlayRef.current = next
+      setOverlay(next)
+    }
+    update()
+    window.addEventListener('resize', update)
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(update)
+    if (page) observer?.observe(page)
+    return () => { window.removeEventListener('resize', update); observer?.disconnect() }
+  }, [])
+
 
   // 打开：记住触发元素、焦点进关闭按钮；Esc 关闭；卸载时把焦点还给触发元素（或当前选中卡片）。
   useEffect(() => {
     returnTo.current = typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null)
     closeRef.current?.focus()
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (event.defaultPrevented) return
+      const drawer = drawerRef.current
+      const nearest = event.target instanceof Element ? event.target.closest('[role="dialog"]') : null
+      if (nearest && nearest !== drawer) return
+      if (event.key === 'Tab' && overlayRef.current && drawer) { trapDialogTab(drawer, event); return }
+      if (event.key !== 'Escape') return
       event.preventDefault()
       event.stopPropagation()
       closeHandler.current()
@@ -150,7 +178,8 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
     }
   }
 
-  return <aside className="twb-ac-drawer" role="dialog" aria-label={`${title} 的需求详情`}>
+  return <>{overlay && <div className="twb-ac-drawer-shade" aria-hidden="true" onMouseDown={onClose} />}
+    <aside ref={drawerRef} tabIndex={-1} className="twb-ac-drawer" role="dialog" aria-modal={overlay || undefined} aria-label={`${title} 的需求详情`}>
     <header className="twb-ac-drawer-head">
       <div>
         <span className="twb-ac-eyebrow">需求详情</span>
@@ -190,5 +219,5 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
       {detail && detailError && <Banner tone="error" title="详情刷新失败，显示上一次成功快照" detail={detailError} retry="原位重试" onRetry={onRefresh} busy={detailLoading} />}
       {body()}
     </div>
-  </aside>
+  </aside></>
 }

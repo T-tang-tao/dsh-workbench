@@ -13,7 +13,7 @@ import { WorkPlanSection } from './WorkPlanSection.js'
 import { WorkRunSection } from './WorkRunSection.js'
 import { WorkArtifactSection } from './WorkArtifactSection.js'
 import { WorkUiDesignSection } from './WorkUiDesignSection.js'
-import { WORK_STATUS_LABELS, Status, Badge, Card, Empty, Hint, Loading, formatTime, statusName, type Tone } from './ui.js'
+import { WORK_STATUS_LABELS, Status, Badge, Card, Empty, Hint, Loading, formatTime, statusName, dialogKeys, useDialogFocus, type Tone } from './ui.js'
 import { ticketStageLabel, ticketStatusLabel, ticketWaitingLabel } from '../shared/task-labels.js'
 
 const statusLabels = WORK_STATUS_LABELS
@@ -168,6 +168,9 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
   const [deleteConfirmed, setDeleteConfirmed] = useState(false)
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState('')
+  const createDialog = useDialogFocus<HTMLFormElement>(createOpen)
+  const archiveDialog = useDialogFocus<HTMLFormElement>(!!archiveTarget)
+  const deleteDialog = useDialogFocus<HTMLFormElement>(!!deleteTarget)
   const createIntent = useRef<WorkCreateIntent | null>(null)
   if (!createIntent.current) createIntent.current = new WorkCreateIntent()
   const listRequest = useRef(0)
@@ -380,9 +383,9 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
 
   const dialogs = <>
     {createOpen && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !creating) setCreateOpen(false) }}>
-      <form className="twb-work-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-work-create-title" onSubmit={event => { event.preventDefault(); void createWork() }} onKeyDown={event => { if (event.key === 'Escape' && !creating) setCreateOpen(false) }}>
+      <form className="twb-work-dialog" ref={createDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="twb-work-create-title" onSubmit={event => { event.preventDefault(); void createWork() }} onKeyDown={dialogKeys(createDialog, () => { if (!creating) setCreateOpen(false) })}>
         <header><div><h2 id="twb-work-create-title">新建工作任务<Hint text="先写清目标和完成标准，创建后可以补计划和关联项目。" /></h2></div><button type="button" aria-label="关闭新建窗口" disabled={creating} onClick={() => setCreateOpen(false)}><X size={17} /></button></header>
-        <label className="twb-work-form-field"><span>工作标题 <i>必填</i></span><input autoFocus required maxLength={200} value={createTitle} disabled={creating} placeholder="例如：完成订单服务重构" onChange={event => setCreateTitle(event.target.value)} /></label>
+        <label className="twb-work-form-field"><span>工作标题 <i>必填</i></span><input data-dialog-initial-focus required maxLength={200} value={createTitle} disabled={creating} placeholder="例如：完成订单服务重构" onChange={event => setCreateTitle(event.target.value)} /></label>
         <label className="twb-work-form-field"><span>目标描述 <i>必填</i></span><textarea required maxLength={5000} rows={5} value={createGoal} disabled={creating} placeholder="描述预期结果、边界和完成标准。" onChange={event => setCreateGoal(event.target.value)} /></label>
         <label className="twb-work-form-field"><span>补充说明</span><textarea maxLength={10000} rows={3} value={createDescription} disabled={creating} placeholder="可选：背景、限制或相关信息。" onChange={event => setCreateDescription(event.target.value)} /></label>
         <label className="twb-work-form-field"><span>优先级</span><select value={createPriority} disabled={creating} onChange={event => setCreatePriority(event.target.value as WorkPriority)}>{priorityOptions.map(priority => <option key={priority} value={priority}>{priorityLabels[priority]}</option>)}</select></label>
@@ -391,7 +394,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
       </form>
     </div>}
     {archiveTarget && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !archiveBusy) setArchiveTarget(undefined) }}>
-      <form className="twb-work-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-work-archive-title" onSubmit={submitArchive} onKeyDown={event => { if (event.key === 'Escape' && !archiveBusy) setArchiveTarget(undefined) }}>
+      <form className="twb-work-dialog" ref={archiveDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="twb-work-archive-title" onSubmit={submitArchive} onKeyDown={dialogKeys(archiveDialog, () => { if (!archiveBusy) setArchiveTarget(undefined) })}>
         <header><div><h2 id="twb-work-archive-title">归档工作任务</h2><p>{archiveTarget.title}</p></div><button type="button" aria-label="关闭归档窗口" disabled={archiveBusy} onClick={() => setArchiveTarget(undefined)}><X size={17} /></button></header>
         <p className="twb-work-dialog-note">归档后不会出现在默认列表；计划、执行记录和成果都会保留，可随时恢复。</p>
         <label className="twb-work-form-field"><span>归档原因</span><textarea maxLength={500} rows={3} value={archiveReason} disabled={archiveBusy} onChange={event => setArchiveReason(event.target.value)} placeholder="可选：说明为什么归档。" /></label>
@@ -400,7 +403,7 @@ export function WorkCenter({ api, services, projects = [], initialWorkId, onInit
       </form>
     </div>}
     {deleteTarget && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !deleteBusy) setDeleteTarget(undefined) }}>
-      <form className="twb-work-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-work-delete-title" onSubmit={submitDelete} onKeyDown={event => { if (event.key === 'Escape' && !deleteBusy) setDeleteTarget(undefined) }}>
+      <form className="twb-work-dialog" ref={deleteDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="twb-work-delete-title" onSubmit={submitDelete} onKeyDown={dialogKeys(deleteDialog, () => { if (!deleteBusy) setDeleteTarget(undefined) })}>
         <header><div><h2 id="twb-work-delete-title">删除工作任务</h2><p>{deleteTarget.title}</p></div><button type="button" aria-label="关闭删除窗口" disabled={deleteBusy} onClick={() => setDeleteTarget(undefined)}><X size={17} /></button></header>
         <p className="twb-work-dialog-note">将永久删除这个工作任务及其项目关联记录，删除后不能恢复。</p>
         <dl className="twb-work-delete-summary">
@@ -578,6 +581,7 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
   const [transitionError, setTransitionError] = useState('')
+  const transitionDialog = useDialogFocus<HTMLFormElement>(!!target)
   const [ticketLinks, setTicketLinks] = useState<WorkTicketLink[]>([])
   const [ticketLinksLoading, setTicketLinksLoading] = useState(false)
   const [ticketLinksError, setTicketLinksError] = useState('')
@@ -709,10 +713,10 @@ function WorkDetail({ api, services, work, projects, onTransition, onWorkUpdated
         : <p className="twb-work-no-actions">{work.status === 'completed' ? '此工作任务已完成，状态不可再次修改。' : work.status === 'canceled' ? '此工作任务已取消，状态不可再次修改。' : '当前状态没有可执行的状态动作。'}</p>}
       {work.status === 'in_progress' && <p className="twb-work-gate-note">完成需要计划、步骤验收和执行证据全部满足；执行成功不等于工作任务已完成。</p>}
       {target && <div className="twb-work-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !saving) setTarget('') }}>
-        <form className="twb-work-dialog twb-work-transition-dialog" role="dialog" aria-modal="true" aria-labelledby="twb-work-transition-title" onSubmit={submitTransition} onKeyDown={event => { if (event.key === 'Escape' && !saving) setTarget('') }}>
+        <form className="twb-work-dialog twb-work-transition-dialog" ref={transitionDialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="twb-work-transition-title" onSubmit={submitTransition} onKeyDown={dialogKeys(transitionDialog, () => { if (!saving) setTarget('') })}>
           <header><div><h2 id="twb-work-transition-title">{transitionActionLabels[target] || `转为${transitionLabels[target]}`}</h2><p>状态变更会写入任务历史，不能通过覆盖记录撤销。</p></div><button type="button" aria-label="关闭状态操作" disabled={saving} onClick={() => setTarget('')}><X size={17} /></button></header>
           <div className="twb-work-transition-change"><span>{statusLabels[work.status]}</span><ArrowRight size={15} /><WorkStatusBadge status={target} /></div>
-          <label className="twb-work-form-field"><span>变更原因 <i>必填</i></span><textarea required minLength={1} maxLength={1000} rows={4} autoFocus value={reason} disabled={saving} placeholder={target === 'blocked' ? '说明阻塞原因，以及需要什么条件才能解除。' : target === 'waiting_human' ? '说明需要你补充的信息或作出的决定。' : target === 'canceled' ? '说明取消原因。' : '说明为什么可以进行这次状态变更。'} onChange={event => setReason(event.target.value)} /></label>
+          <label className="twb-work-form-field"><span>变更原因 <i>必填</i></span><textarea required minLength={1} maxLength={1000} rows={4} data-dialog-initial-focus value={reason} disabled={saving} placeholder={target === 'blocked' ? '说明阻塞原因，以及需要什么条件才能解除。' : target === 'waiting_human' ? '说明需要你补充的信息或作出的决定。' : target === 'canceled' ? '说明取消原因。' : '说明为什么可以进行这次状态变更。'} onChange={event => setReason(event.target.value)} /></label>
           {transitionError && <div className="twb-alert" role="alert"><strong>状态变更失败</strong><span>{transitionError}</span><button type="button" onClick={() => setTransitionError('')}>关闭</button></div>}
           <footer><button type="button" disabled={saving} onClick={() => setTarget('')}>取消</button><button type="submit" className="twb-primary" disabled={saving || !reason.trim()}>{saving ? '正在保存…' : '确认变更'}</button></footer>
         </form>

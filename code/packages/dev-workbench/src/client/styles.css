@@ -2340,6 +2340,7 @@
 
 /* 详情 Drawer：桌面 420px 右侧固定，画布保留；窄屏覆盖/全屏 */
 .twb-ac-with-drawer { padding-right: 420px; }
+.twb-ac-drawer-shade { position:fixed; inset:0; z-index:1199; background:color-mix(in srgb,var(--twb-ink) 14%,transparent); }
 .twb-ac-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 1200; display: flex; flex-direction: column; width: 420px; max-width: 100vw; border-left: 1px solid var(--twb-border); background: var(--twb-panel); box-shadow: -12px 0 32px color-mix(in srgb, var(--twb-ink) 12%, transparent); }
 .twb-ac-drawer-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 14px 16px 10px; border-bottom: 1px solid var(--twb-border); }
 .twb-ac-drawer-head h2 { margin-top: 2px; font-size: 16px; overflow-wrap: anywhere; }
