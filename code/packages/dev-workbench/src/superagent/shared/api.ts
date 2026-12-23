@@ -313,8 +313,32 @@ export interface TicketVersionTarget {
   initialBaseCommit: string
 }
 
+export interface VersionHandoffInput {
+  ticketId: string
+  expectedRevision: number
+  checkpoint: string
+  previousWriter: string
+  receivingHost: string
+  previousWriterStopped: boolean
+  replacePending?: boolean
+}
+export interface VersionHandoffReceipt {
+  state: 'pending' | 'confirmed'
+  repository: string
+  branch: string
+  checkpoint: string
+  initialBaseCommit: string
+  previousWriter: string
+  receivingHost: string
+  previousWriterStoppedByHuman: true
+  hostEpoch: string
+  requestedAt: string
+  confirmedAt?: string
+}
+
 export interface TicketView {
   versionTarget?: TicketVersionTarget
+  versionHandoff?: VersionHandoffReceipt
   scenarioComposition?: ScenarioTicketComposition
   ticketId: string
   projectId: string

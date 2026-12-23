@@ -9,7 +9,7 @@ import type {} from '@deepseek-ai/dsh-api-gateway'
 import type {} from '../shared/errors.ts'
 import type {
   AgentView, ApprovalView, AssetDetailView, CapabilityView, AssignmentView, AttachContextInput, Autonomy, BoardView, CreateTicketInput, EvalView, EventView, MandateView, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, ScenarioSourceOption, ScenarioTicketPreview,
-  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView, WorkControlView, WorkControlBindResult, WorkScenarioDraft,
+  PlanStep, ProjectPolicy, ProjectWorkflow, PromptStateView, ReportInput, ReviewTargetKind, SavePromptsInput, StageName, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, MigrationCheckView, RunCenterView, WorkControlView, WorkControlBindResult, WorkScenarioDraft, VersionHandoffInput,
 } from '../shared/api.ts'
 import { DEFAULT_CONFIG, type SuperagentConfig } from './config.ts'
 import { ChangeBus } from './events.ts'
@@ -422,6 +422,11 @@ export class Superagent extends TypertRemoteService {
   @Remote('retryTicket')
   async retryTicket(ticketId: string, mode: 'new-session' | 'reassign' | 'resume'): Promise<TicketView> {
     return this.run(async () => this.service!.retryTicket(ticketId, mode))
+  }
+
+  @Remote('confirmVersionHandoff')
+  async confirmVersionHandoff(input: VersionHandoffInput): Promise<TicketView> {
+    return this.run(async () => this.service!.confirmVersionHandoff(input), 'confirmVersionHandoff')
   }
 
   @Remote('startReview')

@@ -260,6 +260,24 @@ export async function acceptVersionTaskHandoff(cwd: string, ticketId: string, in
   return { branch, checkpoint:input.checkpoint, initialBaseCommit:input.initialBaseCommit, previousWriter, receivingHost, confirmedAt:new Date().toISOString() }
 }
 
+/** A confirmed handoff must still name the live remote checkpoint when
+ * dispatching, not merely the locally cached origin ref. After a verified
+ * receiving write lease, later local work may advance from the checkpoint.
+ */
+export async function verifyReceivedVersionCheckpoint(cwd: string, ticketId: string, checkpoint: string, firstReceivingDispatch: boolean): Promise<void> {
+  const root=await repositoryRoot(cwd), branch=validateRef(taskBranch(ticketId),'task branch')
+  const ref='refs/heads/'+branch, tracking='refs/remotes/origin/'+branch
+  const response=await run(root,['ls-remote','--exit-code','--heads','origin',ref])
+  const matches=response.stdout.trim().split(/\r?\n/).filter(Boolean).map(line=>line.split('\t'))
+  const actual=response.code===0&&matches.length===1&&matches[0][1]===ref?matches[0][0]:undefined
+  const local=await optional(root,['rev-parse','--verify',ref+'^{commit}'])
+  const cached=await optional(root,['rev-parse','--verify',tracking+'^{commit}'])
+  if(!actual || !local || cached!==actual || (firstReceivingDispatch && (actual!==checkpoint || local!==checkpoint)) ||
+    (await run(root,['merge-base','--is-ancestor',checkpoint,local])).code!==0) {
+    throw new Error('Remote handoff checkpoint changed or unavailable; confirm the handoff again before dispatch')
+  }
+}
+
 async function detectBase(root: string, branch: string): Promise<string> {
   const originHead = await optional(root, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])
   if (originHead) return originHead.replace(/^origin\//, '')

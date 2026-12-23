@@ -1,7 +1,7 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   BoardView, CapabilityView, CreateTicketInput, Decision, ScenarioTicketPreview, ProjectOption, ProjectPolicy, ProjectWorkflow, PromptStateView,
-  RetryMode, ReviewTargetKind, RunCenterView, SavePromptsInput, SuperagentTeamView, TaskWorkflow, TicketDetailView,
+  RetryMode, ReviewTargetKind, RunCenterView, SavePromptsInput, SuperagentTeamView, TaskWorkflow, TicketDetailView, VersionHandoffInput,
 } from '../shared/api.ts'
 import type { SuperagentApi, SuperagentStore } from './store.ts'
 import { enterProject, sendToOrchestrator, type SuperagentServices } from './session.ts'
@@ -55,6 +55,7 @@ export interface AgentCenterService {
   /** 执行 Ticket 状态动作；成功由调用方重读快照确认。 */
   action(ticketId: string, action: AgentCenterTicketAction): Promise<void>
   retry(ticketId: string, mode: RetryMode): Promise<void>
+  confirmVersionHandoff?(input: VersionHandoffInput): Promise<void>
   startReview(ticketId: string, targetKind: ReviewTargetKind): Promise<void>
   decide(ticketId: string, decision: Decision, note: string): Promise<void>
   /** 人工审批；decidedBy 固定 'ui'，与 SuperAgent 看板同一身份口径。 */
@@ -164,6 +165,9 @@ export function createAgentCenterService(
     async retry(ticketId: string, mode: RetryMode): Promise<void> {
       await unwrap(api.retryTicket(ticketId, mode))
     },
+    ...(api.confirmVersionHandoff ? { async confirmVersionHandoff(input: VersionHandoffInput): Promise<void> {
+      await unwrap(api.confirmVersionHandoff!(input))
+    } } : {}),
     async startReview(ticketId: string, targetKind: ReviewTargetKind): Promise<void> {
       await unwrap(api.startReview(ticketId, targetKind))
     },

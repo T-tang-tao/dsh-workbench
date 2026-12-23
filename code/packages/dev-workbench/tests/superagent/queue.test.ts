@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_SEEDS } from '../../src/superagent/host/agents.ts'
 import { DEFAULT_CONFIG } from '../../src/superagent/host/config.ts'
 import { ExecutionIsolationManager } from '../../src/superagent/host/isolation.ts'
+import { withCallerSession } from '../../src/superagent/host/call-session.ts'
 import { PolicyEngine } from '../../src/superagent/host/policy.ts'
 import type { Runtime } from '../../src/superagent/host/runtime.ts'
 import type { AssignmentRecord, SessionRecord, StageName, StageRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
@@ -125,6 +126,7 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     policy = new PolicyEngine(store, { ...DEFAULT_CONFIG })
 
     const runtime = {
+      hostEpoch: 'fixture-receiver',
       attachExisting: async () => ({ ok: true, reason: '' }),
       ensureSession: async (options: { sessionId: string }) => ({ id: options.sessionId }),
       prompt: async (sessionId: string, text: string) => { prompts.push({ sessionId, text }) },
@@ -291,6 +293,64 @@ describe('等待对象、排队与策略版本（真实 Store/PolicyEngine + 假
     } finally {
       for(const id of ['SA-V1','SA-V2']) if(store.ticket(id)?.status==='IN_PROGRESS') await scoped.cancelTicket(id)
       await rm(leaseRoot,{recursive:true,force:true})
+    }
+  })
+
+  it('requires a durable human version handoff receipt before dispatching a received checkpoint', async () => {
+    const git=(...args:string[])=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+    const remote=await mkdtemp(join(tmpdir(),'sa-handoff-remote-'))
+    const bare=(...args:string[])=>execFileSync('git',args,{cwd:remote,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+    bare('init','--bare','-b','main');git('init','-b','main');git('config','user.name','Fixture');git('config','user.email','fixture@example.test')
+    await writeFile(join(root,'README.md'),'fixture');git('add','.');git('commit','-m','seed')
+    git('branch','release/example');const seed=git('rev-parse','HEAD')
+    git('config','url.'+remote.replaceAll('\\','/')+'.insteadOf','https://github.com/fixture/handoff.git')
+    git('remote','add','origin','https://github.com/fixture/handoff.git');git('push','origin','main','release/example')
+    git('switch','-c','sa/sa-handoff');await writeFile(join(root,'checkpoint.txt'),'handoff');git('add','.');git('commit','-m','checkpoint')
+    const checkpoint=git('rev-parse','HEAD');git('push','origin','sa/sa-handoff');git('switch','main');git('branch','-D','sa/sa-handoff')
+    const deps=(service as unknown as {deps:ConstructorParameters<typeof SuperagentService>[0]}).deps
+    const ledger={projectId:'demo',revision:1,errors:[],git:{available:true,repos:[{root}]},releases:[{releaseId:'V1',status:'active',owner:'owner',targetBranch:'release/example',baselineBranch:'main',requirements:[{requirementId:'REQ-1',targetBranch:'release/example'}]}]}
+    const isolatedRoot=await mkdtemp(join(tmpdir(),'sa-handoff-isolated-'))
+    const manager=new ExecutionIsolationManager(store,{root:isolatedRoot})
+    const scoped=new SuperagentService({...deps,isolation:manager,workbench:{...deps.workbench,releaseTargetSnapshot:async()=>ledger as never}})
+    const id='SA-HANDOFF'
+    await store.putTicket(ticketOf(id,{status:'BLOCKED',links:[{kind:'requirement',id:'REQ-1',title:'req'}],versionTarget:{releaseId:'V1',ledgerRevision:1,repository:'fixture/handoff',integrationBranch:'release/example',finalTarget:'main',owner:'owner',requirementIds:['REQ-1'],initialBaseCommit:seed}}))
+    await store.putAssignment({...assignmentOf(id,'asg-old','old-remote-session'),status:'ENDED',endReason:'COMPLETED',endedAt:NOW})
+    await store.putSession({...sessionOf(id,'asg-old','old-remote-session'),status:'SUCCEEDED',endedAt:NOW})
+    const input={ticketId:id,expectedRevision:1,checkpoint,previousWriter:'old-device',receivingHost:'new-device',previousWriterStopped:true}
+    try {
+      await expect(withCallerSession('untrusted-worker',()=>scoped.confirmVersionHandoff(input))).rejects.toThrow(/仅用户/)
+      await expect(scoped.confirmVersionHandoff({...input,previousWriterStopped:false})).rejects.toThrow(/停止|stopped/i)
+      expect(store.ticket(id)?.versionHandoff).toBeUndefined()
+      await expect(scoped.confirmVersionHandoff({...input,checkpoint:'f'.repeat(40)})).rejects.toThrow(/checkpoint/)
+      const pending=store.ticket(id)!
+      expect(pending.versionHandoff).toMatchObject({state:'pending',checkpoint:'f'.repeat(40)})
+      expect(pending.status).toBe('BLOCKED')
+      await expect(scoped.retryTicket(id,'new-session')).rejects.toThrow(/交接待确认/)
+      expect(prompts).toHaveLength(0)
+      const revised={...input,expectedRevision:pending.revision}
+      await expect(scoped.confirmVersionHandoff(revised)).rejects.toThrow(/不能静默/)
+      const accepted=await scoped.confirmVersionHandoff({...revised,replacePending:true})
+      expect(accepted.versionHandoff).toMatchObject({state:'confirmed',checkpoint,previousWriter:'old-device',receivingHost:'new-device'})
+      expect(store.ticket(id)?.versionHandoff?.state).toBe('confirmed')
+      expect(git('rev-parse','HEAD')).toBe(seed)
+      expect(git('rev-parse','sa/sa-handoff')).toBe(checkpoint)
+      expect(prompts).toHaveLength(0)
+      await expect(scoped.confirmVersionHandoff(input)).rejects.toThrow(/revision|版本/i)
+      bare('update-ref','refs/heads/sa/sa-handoff',seed)
+      await expect(scoped.retryTicket(id,'new-session')).rejects.toThrow(/checkpoint/)
+      expect(store.ticket(id)?.status).toBe('BLOCKED')
+      expect(store.assignments(id)).toHaveLength(1)
+      expect(prompts).toHaveLength(0)
+      bare('update-ref','refs/heads/sa/sa-handoff',checkpoint)
+      const started=await scoped.retryTicket(id,'new-session')
+      expect(started.status).toBe('IN_PROGRESS')
+      expect(store.isolations(id).find(row=>row.status==='leased')?.seedCommit).toBe(checkpoint)
+      expect(prompts).toHaveLength(1)
+      expect(cancelled).not.toContain('old-remote-session')
+    } finally {
+      if(store.ticket(id)?.status==='IN_PROGRESS') await scoped.cancelTicket(id)
+      await rm(isolatedRoot,{recursive:true,force:true})
+      await rm(remote,{recursive:true,force:true})
     }
   })
 

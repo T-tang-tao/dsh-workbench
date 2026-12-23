@@ -3,7 +3,7 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   ApprovalView, AttachContextInput, Autonomy, BoardView, CapabilityView, CreateTicketInput, ProjectPolicy, ProjectWorkflow, PromptStateView,
   ReviewTargetKind, SavePromptsInput, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, ScenarioSourceOption, ScenarioTicketPreview,
-  MigrationCheckView, RunCenterView, SuperagentChange, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, WorkControlView, WorkControlBindResult,
+  MigrationCheckView, RunCenterView, SuperagentChange, SuperagentTeamView, SuperagentWorkspaceView, TicketDetailView, TicketView, WorkbenchContextItem, WorkControlView, WorkControlBindResult, VersionHandoffInput,
 } from '../shared/api.ts'
 
 export interface SuperagentApi {
@@ -43,6 +43,7 @@ export interface SuperagentApi {
   continueTicket(ticketId: string): Promise<RemoteResult<TicketView>>
   recheckDirectoryStepReport?(ticketId: string, expectedEvalId: string): Promise<RemoteResult<TicketView>>
   retryTicket(ticketId: string, mode: 'new-session' | 'reassign' | 'resume'): Promise<RemoteResult<TicketView>>
+  confirmVersionHandoff?(input: VersionHandoffInput): Promise<RemoteResult<TicketView>>
   startReview(ticketId: string, targetKind: ReviewTargetKind): Promise<RemoteResult<TicketDetailView>>
   pauseTicket(ticketId: string): Promise<RemoteResult<TicketView>>
   resumeTicket(ticketId: string): Promise<RemoteResult<TicketView>>

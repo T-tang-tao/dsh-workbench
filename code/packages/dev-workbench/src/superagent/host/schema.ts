@@ -114,6 +114,13 @@ export const ticketSchema = z.object({
     integrationBranch: z.string(), finalTarget: z.string(), owner: z.string(),
     requirementIds: z.array(z.string()).min(1), initialBaseCommit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
   }).optional(),
+  versionHandoff: z.object({
+    state: z.enum(['pending','confirmed']), repository: z.string(), branch: z.string(),
+    checkpoint: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+    initialBaseCommit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+    previousWriter: z.string(), receivingHost: z.string(), hostEpoch: z.string(), previousWriterStoppedByHuman: z.literal(true),
+    requestedAt: z.string(), confirmedAt: z.string().optional(),
+  }).optional(),
   title: z.string(),
   goal: z.string(),
   kind: z.string(),

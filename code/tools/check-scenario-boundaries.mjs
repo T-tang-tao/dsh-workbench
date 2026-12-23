@@ -85,6 +85,7 @@ const sharedRemoteInventory = {
   "continueTicket": "Ticket 与执行",
   "recheckDirectoryStepReport": "Ticket 与执行",
   "retryTicket": "Ticket 与执行",
+  "confirmVersionHandoff": "Ticket 与执行",
   "startReview": "Ticket 与执行",
   "pauseTicket": "Ticket 与执行",
   "resumeTicket": "Ticket 与执行",

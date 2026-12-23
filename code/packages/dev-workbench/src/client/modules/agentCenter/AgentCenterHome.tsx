@@ -284,6 +284,7 @@ export function AgentCenterHome({ store: workbench, state, navigate, services }:
     onOpenWork={id => openWorkDetail(workbench, navigate, id)}
     onAction={kind => { if (detailTicketId) void store.action(detailTicketId, kind) }}
     onRetry={retryMode => { if (detailTicketId) void store.retry(detailTicketId, retryMode) }}
+    onConfirmHandoff={service?.confirmVersionHandoff ? input => { if (detailTicketId === input.ticketId) void store.confirmVersionHandoff(input) } : undefined}
     onStartReview={target => { if (detailTicketId) void store.startReview(detailTicketId, target) }}
     onDecide={(decision, note) => { if (detailTicketId) void store.decide(detailTicketId, decision, note) }}
     onApprove={(approvalId, approve, scope) => { if (detailTicketId) void store.approve(detailTicketId, approvalId, approve, scope) }}

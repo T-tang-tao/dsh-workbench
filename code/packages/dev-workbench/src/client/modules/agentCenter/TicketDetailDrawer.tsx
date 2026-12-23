@@ -3,7 +3,7 @@ import { scenarioRegistry } from '../../../scenarios/builtins.js'
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import type {
-  Decision, RetryMode, ReviewTargetKind, TaskWorkflow, TicketDetailView,
+  Decision, RetryMode, ReviewTargetKind, TaskWorkflow, TicketDetailView, VersionHandoffInput,
 } from '../../../superagent/shared/api.js'
 import type { TicketPodView } from './agentCenterView.js'
 import { Banner, EmptyBlock, LoadingBlock, StatusTag } from './AgentCenterCommon.js'
@@ -31,7 +31,7 @@ const TABS: { id: DrawerTab; label: string }[] = [
  * 容器复用：切换 Ticket 不卸载，只换内容并保留当前 Tab；关闭只清选中（由页面 closeDetail 负责）。
  * 打开时焦点进入关闭按钮，关闭后还原到触发卡片；Esc 关闭；历史记录只读。
  */
-export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nodeFocusId, isHistory, busy, actionError, detailLoading, detailError, onOpenSession, onOpenWork, onAction, onRetry, onStartReview, onDecide, onApprove, onRefresh, onReadOnlyHistory, onClearActionError }: {
+export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nodeFocusId, isHistory, busy, actionError, detailLoading, detailError, onOpenSession, onOpenWork, onAction, onRetry, onConfirmHandoff, onStartReview, onDecide, onApprove, onRefresh, onReadOnlyHistory, onClearActionError }: {
   detail?: TicketDetailView
   task?: TaskWorkflow
   pod?: TicketPodView
@@ -48,6 +48,7 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
   onOpenSession: (sessionId: string) => void
   onAction: (kind: 'start' | 'continue' | 'pause' | 'resume' | 'cancel') => void
   onRetry: (mode: RetryMode) => void
+  onConfirmHandoff?: (input: VersionHandoffInput) => void
   onStartReview: (target: ReviewTargetKind) => void
   onDecide: (decision: Decision, note: string) => void
   onApprove: (approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket') => void
@@ -149,6 +150,7 @@ export function TicketDetailDrawer({ detail, task, pod, tab, onTab, onClose, nod
           onOpenSession={onOpenSession}
           onAction={onAction}
           onRetry={onRetry}
+          onConfirmHandoff={onConfirmHandoff}
           onStartReview={onStartReview}
           onDecide={onDecide}
           onApprove={onApprove}

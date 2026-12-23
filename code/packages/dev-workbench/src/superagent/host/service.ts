@@ -9,7 +9,7 @@ import type {
   CreateTicketInput, DeliverableView, EvalGate, EvalView, EventView, ImportedStage, MandateView, NextAction, OriginKind, PlanRole, PlanStep,
   ProjectOption, ProjectPolicy, ProjectWorkflow, ReportArtifactInput, ReportInput, ReportView, ReviewCoverageItem, ReviewInput, ReviewView, SessionView,
   PromptStateView, ReviewTargetKind, ScenarioReplanInput, ScenarioReplanPreview, ScenarioSourceKind, SavePromptsInput, StageName, StageState, SuperagentTeamView, SuperagentWorkspaceView,
-  TaskContextView, TaskOrigin, TaskWorkflow, TicketDetailView, TicketLink, TicketStatus, TicketView, WaitingOn, WorkbenchContextItem, WorkspaceCapabilities, WorkControlView, WorkScenarioDraft,
+  TaskContextView, TaskOrigin, TaskWorkflow, TicketDetailView, VersionHandoffInput, VersionHandoffReceipt, TicketLink, TicketStatus, TicketView, WaitingOn, WorkbenchContextItem, WorkspaceCapabilities, WorkControlView, WorkScenarioDraft,
 } from '../shared/api.ts'
 import { effectiveTimeoutMinutes, type SuperagentConfig } from './config.ts'
 import { AGENT_SEEDS, TEST_DEVELOPMENT_AGENT, REVIEWER_AGENT, REVIEWER_PRESET, pickAgent, pickAgentForStep, stepReviewTarget, STAGE_AGENT } from './agents.ts'
@@ -17,7 +17,7 @@ import { capabilityCatalogOf } from './capabilities.ts'
 import { evaluate, formalRunStatus, type ReviewTarget } from './eval.ts'
 import { collectDevSideTestEvidence } from './devEvidence.ts'
 import { formalTestingBlocker, formalTestingEvidence, requiredFormalTestingStep, testingStepPurpose } from './testing-step.ts'
-import { IntegrationFailure, assertLinkedGitWorktree, exactBranchCommit, effectivePushUrls, commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
+import { IntegrationFailure, acceptVersionTaskHandoff, verifyReceivedVersionCheckpoint, assertLinkedGitWorktree, exactBranchCommit, effectivePushUrls, commitTask, diffTask, ensureTaskBranch, fetchRepo, headCommit, logRepo, mergeTask, pullTask, pushTask, rebaseTask, remoteUrl, repoStatus, reviewTask, branchPushed, syncBaseAfterMerge, taskBranch, type GitInput } from './git.ts'
 import { resolveVersionTarget, verifyVersionTarget, versionGitInput } from './version-target.ts'
 import { RepositoryIntegrationGate } from './repository-integration-gate.ts'
 import { buildPrBody, GhClient, parseGitHubRemote, prBlockers, sameIntegrationTarget, type GitHubRemote, type GhPort } from './gh.ts'
@@ -236,6 +236,7 @@ export class SuperagentService {
       revalidate: async ticket => {
         await this.assertFreshScenarioComposition(ticket)
         await this.assertTicketVersionTarget(ticket)
+        await this.assertFreshVersionHandoff(ticket)
         await this.approvalDesk.revalidate(ticket)
       },
       instruction: ticket => this.instruction(ticket),
@@ -1680,6 +1681,8 @@ export class SuperagentService {
   async startTicket(ticketId: string): Promise<TicketView> {
     this.assertReportSettled(ticketId)
     let ticket = this.mustTicket(ticketId)
+    if (ticket.versionHandoff?.state === 'pending') throw new Error('版本交接待确认，禁止派发或写入')
+    await this.assertFreshVersionHandoff(ticket)
     if (ticket.status === 'CREATED') throw new Error('Ticket 还没有计划或验收标准，不能启动')
     if (ticket.status !== 'READY') throw new Error(`Ticket 当前状态 ${ticket.status}，不能启动`)
     await this.assertFreshScenarioComposition(ticket)
@@ -1813,6 +1816,8 @@ export class SuperagentService {
     source: 'manual' | 'automatic' | 'queue',
   ): Promise<TicketDetailView> {
     const ticket = this.mustTicket(ticketId)
+    if (ticket.versionHandoff?.state === 'pending') throw new Error('版本交接待确认，禁止派发或写入')
+    await this.assertFreshVersionHandoff(ticket)
     if (ticket.queuedRetry) throw new Error('原 Assignment 重试正在排队，不能启动新的审核')
     const active = ticket.activeAssignmentId ? this.store.assignment(ticket.activeAssignmentId) : undefined
     const activeStep = ticket.activeStepId
@@ -1929,6 +1934,8 @@ export class SuperagentService {
   async continueTicket(ticketId: string): Promise<TicketView> {
     this.assertReportSettled(ticketId)
     let ticket = this.mustTicket(ticketId)
+    if (ticket.versionHandoff?.state === 'pending') throw new Error('版本交接待确认，禁止派发或写入')
+    await this.assertFreshVersionHandoff(ticket)
     if (ticket.queuedRetry) throw new Error('原 Assignment 重试正在排队，不能启动其他步骤')
     const canContinueStep = (item: TicketRecord): boolean =>
       isDeepDevelopmentStep(nextPendingStep(item))
@@ -2049,15 +2056,29 @@ export class SuperagentService {
   async retryTicket(ticketId: string, mode: 'new-session' | 'reassign' | 'resume'): Promise<TicketView> {
     this.assertReportSettled(ticketId)
     const ticket = this.mustTicket(ticketId)
+    if (ticket.versionHandoff?.state === 'pending') throw new Error('版本交接待确认，禁止派发或写入')
+    await this.assertFreshVersionHandoff(ticket)
     if (!['BLOCKED', 'REVIEW'].includes(ticket.status)) throw new Error(`只有 BLOCKED/REVIEW 可以重试，当前 ${ticket.status}`)
     if (ticket.queuedRetry) return this.view(ticket)
     if (ticket.attempt >= ticket.maxAttempts) throw new Error(`已达最大重试次数 ${ticket.maxAttempts}，请拆分新 Ticket`)
     await this.assertFreshScenarioComposition(ticket)
     assertTicketDependenciesCompleted(ticket, id => this.store.ticket(id))
     const latest = this.store.assignments(ticketId).at(-1)
-    if (mode === 'reassign' || !latest) {
-      if (latest) await this.dispatcher.stopPreviousExecution(ticket, latest)
-      await this.store.updateTicket(ticketId, current => ({ ...current, status: 'READY', attempt: current.attempt + 1, activeAssignmentId: undefined, blockedReason: undefined, revision: current.revision + 1, updatedAt: new Date().toISOString() }))
+    const receipt=ticket.versionHandoff
+    // An explicitly received task may contain historical terminal assignments from
+    // the old Host. Do not try to control that remote Session. Only allow a new
+    // local assignment when all local execution records are demonstrably terminal.
+    const historicalHandoff=Boolean(latest && receipt?.state==='confirmed' && receipt.confirmedAt && latest.createdAt<=receipt.confirmedAt &&
+      this.store.assignments(ticketId).every(a=>a.status==='ENDED' && a.stop?.state!=='quarantined' && a.stop?.state!=='stop-pending') &&
+      this.store.sessions(ticketId).every(s=>s.status!=='STARTING'&&s.status!=='RUNNING') &&
+      this.store.isolations(ticketId).every(row=>row.status!=='leased'&&row.status!=='failed'))
+    if (historicalHandoff && mode==='resume') throw new Error('跨设备接手需新建接收端会话，不能恢复旧设备会话')
+    if (mode === 'reassign' || !latest || historicalHandoff) {
+      if (latest && !historicalHandoff) await this.dispatcher.stopPreviousExecution(ticket, latest)
+      await this.store.updateTicket(ticketId, current => {
+        if (historicalHandoff && current.revision!==ticket.revision) throw new Error('交接任务状态已变化，请重新确认')
+        return { ...current, status: 'READY', attempt: current.attempt + 1, activeAssignmentId: undefined, blockedReason: undefined, revision: current.revision + 1, updatedAt: new Date().toISOString() }
+      })
       return this.startTicket(ticketId)
     }
     const gate = reviewDispatchGate(nextPendingStep(ticket), this.projectPolicy(ticket.projectId))
@@ -2134,6 +2155,7 @@ export class SuperagentService {
   async resumeTicket(ticketId: string): Promise<TicketView> {
     this.assertReportSettled(ticketId)
     const updated = await this.store.updateTicket(ticketId, current => {
+      if (current.versionHandoff?.state === 'pending') throw new Error('版本交接待确认，禁止派发或写入')
       if (current.status !== 'PAUSED') throw new Error(`Ticket 当前状态 ${current.status}，不能恢复`)
       return { ...current, status: 'READY', blockedReason: undefined, revision: current.revision + 1, updatedAt: new Date().toISOString() }
     })
@@ -3159,7 +3181,12 @@ export class SuperagentService {
     return this.store.approvals(ticketId).map(item => ({ ...item }))
   }
 
-  private async assertTicketVersionTarget(ticket: TicketRecord, requireBinding = true): Promise<void> {
+  private async assertTicketVersionTarget(ticket: TicketRecord, requireBinding = true, allowPendingHandoff = false): Promise<void> {
+    if (ticket.versionHandoff?.state === 'pending' && !allowPendingHandoff) throw new Error('版本交接待确认，禁止派发或写入')
+    if (ticket.versionHandoff && (!ticket.versionTarget || ticket.versionHandoff.repository !== ticket.versionTarget.repository ||
+      ticket.versionHandoff.branch !== taskBranch(ticket.ticketId) || ticket.versionHandoff.initialBaseCommit !== ticket.versionTarget.initialBaseCommit)) {
+      throw new Error('版本交接回执与当前任务版本目标不一致')
+    }
     const requirements = [...new Set([
       ...ticket.links.filter(link => link.kind === 'requirement').map(link => link.id),
       ...(ticket.origin?.kind === 'requirement' ? [ticket.origin.id] : []),
@@ -3172,6 +3199,85 @@ export class SuperagentService {
       const planned = await resolveVersionTarget(await this.workbench.releaseTargetSnapshot(ticket.projectId), ticket.projectId, ticket.projectRoot, requirements)
       if (planned) throw new Error('旧 Ticket 未绑定当前版本目标，须重新确认任务而不是默认 Git 分支')
     }
+  }
+
+  private async assertFreshVersionHandoff(ticket: TicketRecord): Promise<void> {
+    const receipt=ticket.versionHandoff
+    if (!receipt) return
+    if (receipt.state !== 'confirmed' || !receipt.confirmedAt) throw new Error('版本交接待确认，禁止派发或写入')
+    const received=this.store.isolations(ticket.ticketId).some(lease=>lease.createdAt >= receipt.confirmedAt! &&
+      lease.gitScope?.repository===receipt.repository && lease.gitScope.branch===receipt.branch && lease.seedCommit)
+    await verifyReceivedVersionCheckpoint(ticket.projectRoot,ticket.ticketId,receipt.checkpoint,!received)
+  }
+
+  /** Human-only entrypoint; the Remote checks principal before calling. A pending
+   * write-ahead receipt blocks every dispatcher and Git operation until the
+   * checkpoint is verified and the confirmation is durably persisted.
+   */
+  async confirmVersionHandoff(input: VersionHandoffInput): Promise<TicketView> {
+    if (callerSessionId()) throw new Error('仅用户可以确认跨设备交接')
+    const previousWriter = typeof input.previousWriter === 'string' ? input.previousWriter.trim() : '', receivingHost = typeof input.receivingHost === 'string' ? input.receivingHost.trim() : ''
+    if (input.previousWriterStopped !== true || !previousWriter || !receivingHost || previousWriter === receivingHost ||
+      previousWriter.length > 256 || receivingHost.length > 256) throw new Error('请确认旧写入者已停止，并明确不同的接手身份')
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.checkpoint)) throw new Error('必须填写完整远端检查点 SHA')
+    const initial = this.mustTicket(input.ticketId)
+    if (!initial.versionTarget) throw new Error('该任务未绑定版本')
+    const hostEpoch = this.runtime.hostEpoch
+    if (!hostEpoch) throw new Error('接收 Host 身份不可核验')
+    const key = 'github:' + initial.versionTarget.repository.toLowerCase()
+    return this.integrationGate.run(key, async () => {
+      const pending = await this.slots.exclusive(async () => {
+        const ticket = this.mustTicket(input.ticketId)
+        const target = ticket.versionTarget
+        if (ticket.revision !== input.expectedRevision) throw new Error('任务版本已变化，请刷新后重试交接')
+        if (!target || target.repository !== initial.versionTarget!.repository) throw new Error('版本仓库已变化')
+        if (!['READY','BLOCKED','PAUSED'].includes(ticket.status) ||
+          this.store.assignments(ticket.ticketId).some(a => a.status !== 'ENDED' || a.stop?.state === 'quarantined' || a.stop?.state === 'stop-pending') ||
+          this.store.sessions(ticket.ticketId).some(s => s.status === 'STARTING' || s.status === 'RUNNING') ||
+          this.store.isolations(ticket.ticketId).some(row => row.status === 'leased' || row.status === 'failed')) {
+          throw new Error('当前任务或旧执行租约尚未确认停止，不能交接')
+        }
+        await this.assertTicketVersionTarget(ticket, true, true)
+        const existing = ticket.versionHandoff
+        if (existing?.state === 'pending' && input.replacePending !== true && (existing.checkpoint !== input.checkpoint ||
+          existing.previousWriter !== previousWriter || existing.receivingHost !== receivingHost)) {
+          throw new Error('存在未完成的交接回执，不能静默更换检查点或接手身份')
+        }
+        const receipt: VersionHandoffReceipt = {
+          state:'pending', repository:target.repository, branch:taskBranch(ticket.ticketId), checkpoint:input.checkpoint,
+          initialBaseCommit:target.initialBaseCommit, previousWriter, receivingHost, hostEpoch, previousWriterStoppedByHuman:true,
+          requestedAt:existing?.state === 'pending' && input.replacePending !== true ? existing.requestedAt : new Date().toISOString(),
+        }
+        return this.store.updateTicket(ticket.ticketId, current => {
+          if (current.revision !== ticket.revision) throw new Error('任务版本已变化，请刷新后重试交接')
+          return {...current,versionHandoff:receipt,status:'BLOCKED',queuedAt:undefined,queuedRetry:undefined,
+            blockedReason:'版本交接检查点待核验，禁止派发',revision:current.revision+1,updatedAt:new Date().toISOString()}
+        })
+      })
+      try {
+        const receipt = pending.versionHandoff!
+        await this.store.appendEvent(pending.ticketId,'version.handoff-requested',JSON.stringify(receipt))
+        const verified = await acceptVersionTaskHandoff(pending.projectRoot,pending.ticketId,{
+          checkpoint:receipt.checkpoint,initialBaseCommit:receipt.initialBaseCommit,
+          previousWriter,receivingHost,previousWriterStopped:true,
+        })
+        await this.assertTicketVersionTarget(pending,true,true)
+        const done=await this.store.updateTicket(pending.ticketId,current=>{
+          if (current.revision !== pending.revision || current.versionHandoff?.state !== 'pending') throw new Error('交接期间任务变化，禁止启动')
+          return {...current,versionHandoff:{...receipt,state:'confirmed',confirmedAt:verified.confirmedAt},
+            blockedReason:'远端检查点已核实，等待接手人明确启动',revision:current.revision+1,updatedAt:new Date().toISOString()}
+        })
+        await this.store.appendEvent(done.ticketId,'version.handoff-confirmed',JSON.stringify(done.versionHandoff))
+        return this.view(done)
+      } catch (error) {
+        const current=this.store.ticket(pending.ticketId)
+        if(current?.revision===pending.revision && current.versionHandoff?.state==='pending'){
+          await this.store.updateTicket(pending.ticketId, item=>({...item,blockedReason:'交接未确认：'+(error instanceof Error?error.message:String(error)),revision:item.revision+1,updatedAt:new Date().toISOString()}))
+          await this.store.appendEvent(pending.ticketId,'version.handoff-blocked','检查点或接手状态未核实，保留交接回执并禁止派发')
+        }
+        throw error
+      }
+    })
   }
 
   /**

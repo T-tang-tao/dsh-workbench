@@ -341,3 +341,21 @@ it.skipIf(!browser)('opens Work creation by keyboard, focuses the title and retu
     const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy();expect(JSON.parse(raw!)).toEqual({initial:true,trapped:true,restored:true,closed:true})
   }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
 },25000)
+
+it.skipIf(!browser)('requires explicit stop and replacement confirmation before submitting a handoff from the drawer', async () => {
+  const work=join(root,'packages/dev-workbench'),scratch=join(root,'..','tmp','workbench-handoff-168','scratch')
+  await mkdir(scratch,{recursive:true});const home=await mkdtemp(join(scratch,'handoff-'));const target=join(home,'fixture.html')
+  try {
+    const built=await build({stdin:{loader:'jsx',resolveDir:work,contents:[
+      "import React from 'react';import {createRoot} from 'react-dom/client';import {VersionHandoffPanel} from './src/client/modules/agentCenter/drawer/VersionHandoffPanel.tsx';",
+      "let calls=[];const ticket={ticketId:'SA-FIX',status:'BLOCKED',revision:7,versionHandoff:{state:'pending',checkpoint:'a'.repeat(40),previousWriter:'old',receivingHost:'new',requestedAt:'2026-12-24T00:00:00Z',previousWriterStoppedByHuman:true}};createRoot(document.querySelector('main')).render(<VersionHandoffPanel ticket={ticket} readOnly={false} busy={false} onConfirm={input=>calls.push(input)}/>);",
+      "const form=()=>document.querySelector('form');const submit=()=>form().querySelector('button[type=submit]');const checks=()=>[...form().querySelectorAll('input[type=checkbox]')];const set=(v)=>{const el=form().querySelector('[aria-label=\"远端检查点 SHA\"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,v);el.dispatchEvent(new Event('input',{bubbles:true}));};",
+      "const start=()=>{if(!form()){setTimeout(start,20);return}const initial=submit().disabled;set('b'.repeat(40));setTimeout(()=>{const replaced=checks().length===2;checks()[0].click();setTimeout(()=>{const stillBlocked=submit().disabled;checks()[1].click();setTimeout(()=>{const enabled=!submit().disabled;submit().click();setTimeout(()=>{document.querySelector('#result').textContent=JSON.stringify({initial,replaced,stillBlocked,enabled,calls});},40)},40)},40)},40)};setTimeout(start,30);",
+    ].join('\n')},platform:'browser',bundle:true,format:'iife',write:false})
+    const css=await readFile(join(root,'packages/dev-workbench/src/client/styles.css'),'utf8')
+    await writeFile(target,'<!doctype html><meta charset="utf-8"><style>'+css+'</style><main class="twb" style="width:400px"></main><pre id="result"></pre><script>'+built.outputFiles[0].text+'</script>','utf8')
+    const {stdout}=await renderFile(browser!,['--headless','--disable-gpu','--disable-background-networking','--disable-extensions','--virtual-time-budget=1500','--user-data-dir='+join(home,'profile'),'--dump-dom',pathToFileURL(target).href],{encoding:'utf8',timeout:20000,maxBuffer:4000000,windowsHide:true})
+    const raw=stdout.match(/<pre id="result">(.*?)<\/pre>/)?.[1];expect(raw).toBeTruthy()
+    expect(JSON.parse(raw!)).toEqual({initial:true,replaced:true,stillBlocked:true,enabled:true,calls:[{ticketId:'SA-FIX',expectedRevision:7,checkpoint:'b'.repeat(40),previousWriter:'old',receivingHost:'new',previousWriterStopped:true,replacePending:true}]})
+  }finally{await rm(home,{recursive:true,force:true,maxRetries:3})}
+},25000)

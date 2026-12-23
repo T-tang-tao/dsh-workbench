@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Bot, Check, MessageSquare, Package, Pause, Play, RefreshCw, RotateCcw, ShieldCheck, Square, TriangleAlert, Users } from 'lucide-react'
 import type {
-  Decision, RetryMode, ReviewTargetKind, TaskWorkflow, TicketDetailView,
+  Decision, RetryMode, ReviewTargetKind, TaskWorkflow, TicketDetailView, VersionHandoffInput,
 } from '../../../../superagent/shared/api.js'
 import { PLAN_ROLE_LABEL, STATUS_LABEL, STAGE_LABEL, WAITING_ON_LABEL, failureText, time } from '../../../../superagent/client/labels.js'
 import {
   acceptanceSummary, eventFeed, pendingApprovalsOf, type TicketPodView,
 } from '../agentCenterView.js'
 import { Badge } from '../../../ui.js'
+import { VersionHandoffPanel } from './VersionHandoffPanel.js'
 import {
   ACCEPTANCE_STATUS_LABEL, APPROVAL_STATUS_LABEL, ASSIGNMENT_STATUS_LABEL, Banner, Block, Facts, Progress, StatusTag, label,
 } from '../AgentCenterCommon.js'
@@ -19,7 +20,7 @@ import {
  * 写操作只调用页面 store 的 action/retry/startReview/decide/approve，不本地改状态；
  * 历史记录只读，隐藏全部写操作。
  */
-export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionError, onOpenSession, onAction, onRetry, onStartReview, onDecide, onApprove, onRefresh, onOpenArtifacts, onClearActionError }: {
+export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionError, onOpenSession, onAction, onRetry, onConfirmHandoff, onStartReview, onDecide, onApprove, onRefresh, onOpenArtifacts, onClearActionError }: {
   detail: TicketDetailView
   task: TaskWorkflow
   pod: TicketPodView
@@ -29,6 +30,7 @@ export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionEr
   onOpenSession: (sessionId: string) => void
   onAction: (kind: 'start' | 'continue' | 'pause' | 'resume' | 'cancel') => void
   onRetry: (mode: RetryMode) => void
+  onConfirmHandoff?: (input: VersionHandoffInput) => void
   onStartReview: (target: ReviewTargetKind) => void
   onDecide: (decision: Decision, note: string) => void
   onApprove: (approvalId: string, approve: boolean, scope: 'once' | 'session' | 'ticket') => void
@@ -81,6 +83,7 @@ export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionEr
         { label: '绑定时基线', value: <code title={ticket.versionTarget.initialBaseCommit}>{ticket.versionTarget.initialBaseCommit.slice(0, 12)}</code> },
         { label: '版本负责人', value: ticket.versionTarget.owner },
       ]} />
+      <VersionHandoffPanel key={ticket.ticketId} ticket={ticket} readOnly={isHistory} busy={anyBusy} onConfirm={onConfirmHandoff} />
     </Block>}
     <Block title="当前执行者">
       {pod.currentExecutor
@@ -115,7 +118,7 @@ export function TicketOverviewTab({ detail, task, pod, isHistory, busy, actionEr
         {(ticket.status === 'CREATED' || ticket.status === 'PLANNING') && <button type="button" className="twb-primary" disabled={anyBusy} aria-busy={busy === keyOf('continue') || undefined} onClick={() => onAction('continue')}><Play size={14} />{busyLabel('continue', '继续')}</button>}
         {(ticket.status === 'ASSIGNED' || ticket.status === 'IN_PROGRESS') && <button type="button" disabled={anyBusy} aria-busy={busy === keyOf('pause') || undefined} onClick={() => onAction('pause')}><Pause size={14} />{busyLabel('pause', '暂停')}</button>}
         {ticket.status === 'PAUSED' && <button type="button" className="twb-primary" disabled={anyBusy} aria-busy={busy === keyOf('resume') || undefined} onClick={() => onAction('resume')}><Play size={14} />{busyLabel('resume', '恢复')}</button>}
-        {(ticket.status === 'BLOCKED' || ticket.status === 'FAILED') && <button type="button" disabled={anyBusy} aria-busy={busy === keyOf('retry') || undefined} onClick={() => onRetry('new-session')}><RotateCcw size={14} />{busyLabel('retry', '重试（新会话）')}</button>}
+        {ticket.versionHandoff?.state !== 'pending' && (ticket.status === 'BLOCKED' || ticket.status === 'FAILED') && <button type="button" disabled={anyBusy} aria-busy={busy === keyOf('retry') || undefined} onClick={() => onRetry('new-session')}><RotateCcw size={14} />{busyLabel('retry', ticket.versionHandoff?.state === 'confirmed' ? '开始接手' : '重试（新会话）')}</button>}
         {ticket.status === 'REVIEW' && <button type="button" className="twb-primary" onClick={() => acceptanceRef.current?.scrollIntoView?.({ block: 'nearest' })}><Check size={14} />去验收区做决定</button>}
         {(ticket.status === 'BLOCKED' || ticket.status === 'FAILED') && (confirmCancel
           ? <>

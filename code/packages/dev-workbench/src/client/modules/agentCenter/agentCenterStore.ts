@@ -1,4 +1,4 @@
-import type { BoardView, ProjectOption, ProjectWorkflow, RunCenterView, TicketDetailView } from '../../../superagent/shared/api.ts'
+import type { BoardView, ProjectOption, ProjectWorkflow, RunCenterView, TicketDetailView, VersionHandoffInput } from '../../../superagent/shared/api.ts'
 import type { AgentCenterService } from '../../../superagent/client/agentCenter.ts'
 import { mergeWorkspaceHealth, summarizeProject, tasksOf, type ProjectFleetSummary, type ProjectSummaryView, type WorkspaceHealthView } from './agentCenterView.ts'
 
@@ -332,7 +332,7 @@ export class AgentCenterStore {
     }
   }
 
-  private async runAction(key: string, action: () => Promise<void>, success: string, ticketId?: string): Promise<void> {
+  private async runAction(key: string, action: () => Promise<void>, success: string, ticketId?: string, refreshOnError = false): Promise<void> {
     const projectId = this.snapshotValue.projectId
     const token = ++this.actionEpoch
     const current = () => token === this.actionEpoch && this.snapshotValue.projectId === projectId
@@ -343,6 +343,7 @@ export class AgentCenterStore {
       this.notify(success)
       await this.reloadAfterAction(ticketId, current)
     } catch (error) {
+      if (current() && refreshOnError) await this.reloadAfterAction(ticketId, current)
       if (current()) this.update({ actionError: messageOf(error) })
     } finally {
       if (current()) this.update({ actionBusy: undefined })
@@ -358,6 +359,17 @@ export class AgentCenterStore {
   async retry(ticketId: string, mode: 'new-session' | 'reassign' | 'resume' = 'new-session'): Promise<void> {
     if (!this.service) return
     await this.runAction(`${ticketId}:retry`, () => this.service!.retry(ticketId, mode), `已重试 ${ticketId}`, ticketId)
+  }
+
+  async confirmVersionHandoff(input: VersionHandoffInput): Promise<void> {
+    const detail=this.snapshotValue.detail?.ticket
+    if (!this.service?.confirmVersionHandoff || !detail || detail.ticketId!==input.ticketId ||
+      detail.revision!==input.expectedRevision || detail.projectId!==this.snapshotValue.projectId ||
+      this.snapshotValue.detailLoading || this.snapshotValue.detailError || this.snapshotValue.projectStale) {
+      this.update({actionError:'交接目标已变化或读取不完整，请重新打开当前任务'})
+      return
+    }
+    await this.runAction(input.ticketId+':handoff',()=>this.service!.confirmVersionHandoff!(input),'交接检查点已确认，等待手动启动',input.ticketId,true)
   }
 
   async startReview(ticketId: string, targetKind: 'requirement' | 'code' | 'integration'): Promise<void> {

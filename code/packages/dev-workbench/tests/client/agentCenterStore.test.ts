@@ -241,6 +241,26 @@ describe('Agent Center store details and actions', () => {
     expect(store.snapshot().actionError).toBeUndefined(); expect(store.snapshot().actionBusy).toBeUndefined()
   })
 
+  it('refreshes a durable pending handoff after an action error and refuses stale revisions or projects', async () => {
+    let revision=1
+    const confirm=vi.fn(async()=>{revision=2;throw new Error('remote checkpoint changed')})
+    const store=createAgentCenterStore(service({
+      ticket:async id=>{const value=detail(id);return {...value,ticket:{...value.ticket,revision}}},
+      confirmVersionHandoff:confirm,
+    }))
+    await store.openProject('p1');await store.selectTicket('A')
+    const input={ticketId:'A',expectedRevision:1,checkpoint:'a'.repeat(40),previousWriter:'old',receivingHost:'new',previousWriterStopped:true}
+    await store.confirmVersionHandoff(input)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(store.snapshot().detail?.ticket.revision).toBe(2)
+    expect(store.snapshot().actionError).toBe('remote checkpoint changed')
+    await store.confirmVersionHandoff(input)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    await store.openProject('p2')
+    await store.confirmVersionHandoff({...input,expectedRevision:2})
+    expect(confirm).toHaveBeenCalledTimes(1)
+  })
+
   it('shows action failures instead of pretending the ticket changed', async () => {
     let failure = true
     const store = createAgentCenterStore(service({

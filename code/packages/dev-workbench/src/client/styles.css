@@ -3040,3 +3040,10 @@ html[data-windows-titlebar] .twb-mode::before { content:''; position:absolute; i
 .twb .twb-project-metrics button { display:flex; flex-direction:column; align-items:flex-start; gap:5px; white-space:normal; min-width:0; padding:10px; }
 .twb-project-metrics button strong { font-size:20px; }
 .twb .twb-project-metrics button[aria-pressed="true"] { border-color:var(--twb-accent); color:var(--twb-accent); }
+.twb-ac-version-handoff { border-top:1px solid var(--twb-border); margin-top:10px; padding-top:10px; min-width:0; }
+.twb-ac-version-handoff summary { cursor:pointer; font-weight:600; }
+.twb-ac-handoff-form { display:grid; gap:8px; margin-top:8px; min-width:0; }
+.twb-ac-handoff-form label { display:grid; gap:3px; min-width:0; font-size:12px; }
+.twb-ac-handoff-form label input:not([type="checkbox"]) { width:100%; min-width:0; }
+.twb-ac-handoff-form .twb-ac-handoff-check { display:flex; align-items:flex-start; gap:6px; }
+.twb-ac-handoff-form .twb-ac-handoff-check input { flex:0 0 auto; margin-top:2px; }
