@@ -242,7 +242,7 @@ export function evaluate(input: EvalInput): EvalResult {
       ? {
         source: 'workbench-run',
         status: priority.find(status => records.some(item => item.status === status)) ?? 'missing',
-        ...(input.formalSource ? { sourceRevision: input.formalSource, ...(input.formalSource.commit ? { sourceCommit: input.formalSource.commit } : {}) } : {}),
+        ...(input.formalSource ? { sourceRevision: input.formalSource, ...(input.formalSource.kind !== 'directory' && input.formalSource.commit ? { sourceCommit: input.formalSource.commit } : {}) } : {}),
         records: records.slice(0, 32),
       }
       : { status: 'missing', source: 'none', records: [] }

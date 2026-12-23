@@ -1,3 +1,4 @@
+import { assertSupportedJsonSchema } from '@deepseek-ai/dsh-tools/src/json-schema.ts'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -86,6 +87,14 @@ describe('Capability Catalog', () => {
 
 
 describe('Workbench capability adapter', () => {
+  it('validates every generated tool schema against the actual pinned DSH runtime validator', async () => {
+    const tools = await workbenchToolCapabilities(packageRoot)
+    for (const tool of tools) {
+      expect(() => assertSupportedJsonSchema(tool.inputSchema), tool.name + ' input').not.toThrow()
+      expect(() => assertSupportedJsonSchema(tool.outputSchema), tool.name + ' output').not.toThrow()
+    }
+  })
+
   it('publishes the read-only SuperAgent capability catalog Remote', async () => {
     const generated = await import(new URL('../../lib/typert.remote-client.js', import.meta.url).href) as { default: { methods: Record<string, unknown> } }
     expect(generated.default.methods['superagent/getCapabilityCatalog']).toBeDefined()

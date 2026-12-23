@@ -5,23 +5,39 @@ import { z } from 'zod'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 
 export interface RunSourceLocation { checkoutPath: string; projectRoot: string }
-export type SourceRevision =
-  | { root: string; commit: string; kind?: 'git'; digest?: never }
-  | { root: string; kind: 'directory'; digest: string; commit?: never }
+/** Wire shape stays additive for legacy Git records. The Host validates the
+ * exclusive identity at the boundary; Typert cannot project an optional-discriminator union
+ * into DSH's supported Tool schema subset. */
+export interface SourceRevision {
+  root: string
+  kind?: 'git' | 'directory'
+  commit?: string
+  digest?: string
+}
+type VerifiedSourceRevision =
+  | { root: string; commit: string; kind?: 'git' }
+  | { root: string; kind: 'directory'; digest: string }
 
 // Keep legacy Git storage records readable; validate authoritative identity at use.
-export const sourceRevisionSchema = z.union([
-  z.object({ root: z.string(), commit: z.string(), kind: z.literal('git').optional() }),
-  z.object({ root: z.string(), kind: z.literal('directory'), digest: z.string().regex(/^[a-f0-9]{64}$/) }),
-])
+export const sourceRevisionSchema = z.object({
+  root: z.string(), kind: z.enum(['git', 'directory']).optional(),
+  commit: z.string().optional(), digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+}).superRefine((value, ctx) => {
+  if (value.kind === 'directory' ? !value.digest || value.commit !== undefined : value.commit === undefined || value.digest !== undefined) {
+    ctx.addIssue({ code: 'custom', message: 'Source revision must contain exactly one matching identity' })
+  }
+})
 const FULL_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 
-export function readSourceRevision(value: unknown): SourceRevision | undefined {
+export function readSourceRevision(value: unknown): VerifiedSourceRevision | undefined {
+  // No opposite-kind undefined/never fields in generated Tool JSON Schemas:
+  // DSH's pinned runtime rejects their unsupported schema nodes.
+  if (value && typeof value === 'object' && 'commit' in value && 'digest' in value) return undefined
   const parsed = sourceRevisionSchema.safeParse(value)
   if (!parsed.success || !parsed.data.root) return undefined
   const revision = parsed.data
-  if (revision.kind === 'directory') return revision
-  return FULL_SHA.test(revision.commit) ? revision : undefined
+  if (revision.kind === 'directory' && revision.digest) return { root: revision.root, kind: 'directory', digest: revision.digest }
+  return revision.commit && FULL_SHA.test(revision.commit) ? { root: revision.root, commit: revision.commit, ...(revision.kind === 'git' ? { kind: 'git' as const } : {}) } : undefined
 }
 
 export function sameSourceRevision(left: SourceRevision | undefined, right: SourceRevision | undefined): boolean {
@@ -46,7 +62,7 @@ async function hasGitMarker(root: string): Promise<boolean> {
 
 /** No silent exclusions: generated output or edits during the formal run invalidate
  * the snapshot. Links, nested repositories and unbounded trees fail closed. */
-async function directoryRevision(root: string): Promise<SourceRevision | undefined> {
+async function directoryRevision(root: string): Promise<VerifiedSourceRevision | undefined> {
   const start = Date.now(), entries: [string, string][] = []
   let bytes = 0, visited = 0
   const checkBudget = () => {
@@ -103,7 +119,7 @@ function git(cwd: string, args: string[]): Promise<string | undefined> {
 }
 
 /** Read-only boundary: accept only the declared checkout or the registered monorepo root, never an ancestor workspace repo. */
-export async function sourceRevision(location: RunSourceLocation | undefined): Promise<SourceRevision | undefined> {
+export async function sourceRevision(location: RunSourceLocation | undefined): Promise<VerifiedSourceRevision | undefined> {
   if (!location || !isAbsolute(location.checkoutPath) || !isAbsolute(location.projectRoot)) return undefined
   try {
     const checkout = await realpath(location.checkoutPath)
