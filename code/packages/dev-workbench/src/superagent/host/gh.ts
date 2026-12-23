@@ -54,6 +54,8 @@ export interface PullRequestState {
   isCrossRepository?: boolean
   isDraft?: boolean
   reviewDecision?: string
+  mergeCommit?: string
+  mergedBy?: string
   checks: PrCheck[]
 }
 
@@ -67,7 +69,7 @@ export type GhRunner = (cwd: string, args: string[]) => Promise<GhRun>
 
 const MAX_OUTPUT = 8 * 1024 * 1024
 const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
-const PR_FIELDS = 'number,url,state,mergeable,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,baseRefOid,reviewDecision,statusCheckRollup'
+const PR_FIELDS = 'number,url,state,mergeable,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,baseRefOid,reviewDecision,statusCheckRollup,mergeCommit,mergedBy'
 
 function defaultRunner(cwd: string, args: string[]): Promise<GhRun> {
   return new Promise(resolve => {
@@ -132,6 +134,18 @@ export function sameIntegrationTarget(pr: PullRequestState, remote: GitHubRemote
     return false
   }
 }
+
+/** A post-merge actor is evidence only when GitHub confirms the exact merged PR.
+ * The base commit may advance after merge; use the pre-merge checked snapshot separately. */
+export function confirmedMergeActor(pr:PullRequestState,remote:GitHubRemote,expected:{number:number;branch:string;head:string;base:string;mergeCommit:string}):string|undefined {
+  if(pr.state!=='MERGED'||pr.isCrossRepository!==false||pr.number!==expected.number||pr.headRefName!==expected.branch||pr.headRefOid!==expected.head||pr.baseRefName!==expected.base||!FULL_SHA.test(expected.mergeCommit)||pr.mergeCommit!==expected.mergeCommit||!pr.mergedBy||! /^[A-Za-z0-9-]{1,100}(?:\[bot\])?$/.test(pr.mergedBy))return undefined
+  try{
+    const url=new URL(pr.url)
+    if(url.origin!=='https://github.com'||url.username||url.password||url.search||url.hash||url.pathname.toLowerCase()!==`/${remote.owner}/${remote.repo}/pull/${pr.number}`.toLowerCase())return undefined
+    return pr.mergedBy
+  }catch{return undefined}
+}
+
 
 export interface PrBodyInput {
   ticket: TicketRecord
@@ -300,6 +314,8 @@ export function parsePrView(raw: string): PullRequestState {
     reviewDecision: parsed.reviewDecision === undefined || parsed.reviewDecision === null
       ? undefined
       : String(parsed.reviewDecision),
+    mergeCommit: parsed.mergeCommit && typeof parsed.mergeCommit==='object' && typeof (parsed.mergeCommit as {oid?:unknown}).oid==='string' && FULL_SHA.test((parsed.mergeCommit as {oid:string}).oid) ? (parsed.mergeCommit as {oid:string}).oid : undefined,
+    mergedBy: parsed.mergedBy && typeof parsed.mergedBy==='object' && typeof (parsed.mergedBy as {login?:unknown}).login==='string' ? (parsed.mergedBy as {login:string}).login : undefined,
     checks: normalizeChecks(parsed.statusCheckRollup),
   }
 }

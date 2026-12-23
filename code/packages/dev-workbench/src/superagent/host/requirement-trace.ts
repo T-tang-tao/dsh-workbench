@@ -48,7 +48,8 @@ export function buildRequirementTrace(input: Input): RequirementDeliveryTrace {
       }
     }
     const pr=ticket.pullRequest
-    const pullRequest=pr?{number:pr.number,url:pullRequestUrl(pr.url,pr.number),branch:pr.branch,base:pr.base,state:pr.state,mergeCommit:pr.mergeCommit&&sha.test(pr.mergeCommit)?pr.mergeCommit:undefined,versionBinding:'unknown' as const}:undefined
+    const commit=(value:string|undefined)=>value&&sha.test(value)?value:undefined
+    const pullRequest=pr?{number:pr.number,url:pullRequestUrl(pr.url,pr.number),branch:pr.branch,base:pr.base,state:pr.state,mergeCommit:commit(pr.mergeCommit),createdSourceCommit:commit(pr.createdSourceCommit),createdBaseCommit:commit(pr.createdBaseCommit),mergedSourceCommit:commit(pr.mergedSourceCommit),mergedBaseCommit:commit(pr.mergedBaseCommit),mergedBy:pr.state==='MERGED'&&commit(pr.mergeCommit)?pr.mergedBy:undefined,versionBinding:'unknown' as const}:undefined
     return {ticketId:ticket.ticketId,title:ticket.title,status:ticket.status,verifiedVersions:verified,reportedVersions:reported,acceptance:ticket.acceptance.map(({acId,text,status})=>({acId,text,status})),runs,pullRequest}
   })
   return {projectId,requirementId,total:matches.length,tickets,...(offset+tickets.length<matches.length?{nextCursor:tickets.at(-1)?.ticketId}:{})}

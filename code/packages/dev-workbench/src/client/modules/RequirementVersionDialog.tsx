@@ -234,7 +234,7 @@ export function RequirementVersionDialogView(props: RequirementVersionDialogView
   </div>
 }
 
-export function RequirementVersionDialog({ store, projectId, requirement, onClose, onRefine, docGate, onOpenDocs, onOpenTicket }: {
+export function RequirementVersionDialog({ store, projectId, requirement, onClose, onRefine, docGate, onOpenDocs, onOpenTicket, traceInitiallyOpen }: {
   store: WorkbenchStore
   projectId: string
   requirement: RequirementRow
@@ -243,6 +243,7 @@ export function RequirementVersionDialog({ store, projectId, requirement, onClos
   onOpenDocs?: () => void
   onRefine?: () => void
   onOpenTicket?: (ticketId:string)=>void
+  traceInitiallyOpen?:boolean
 }) {
   const [list, setList] = useState<RequirementVersionListResult>()
   const [preflight, setPreflight] = useState<RequirementVersionActivationPreflightResult>()
@@ -328,7 +329,7 @@ export function RequirementVersionDialog({ store, projectId, requirement, onClos
   return <RequirementVersionDialogView
     requirementId={requirement.id}
     requirementTitle={requirement.title}
-    tracePanel={onOpenTicket&&<RequirementTracePanel key={`${projectId}:${requirement.id}`} store={store} projectId={projectId} requirementId={requirement.id} versions={list?.versions||[]} onOpenTicket={onOpenTicket}/>}
+    tracePanel={onOpenTicket&&<RequirementTracePanel key={`${projectId}:${requirement.id}`} store={store} projectId={projectId} requirementId={requirement.id} versions={list?.versions||[]} initiallyOpen={traceInitiallyOpen} onOpenTicket={onOpenTicket}/>}
     onRefine={onRefine}
     docGate={docGate}
     onOpenDocs={onOpenDocs}

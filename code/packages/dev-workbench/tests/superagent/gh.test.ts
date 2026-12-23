@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildPrBody, GhClient, normalizeChecks, parseGitHubRemote, parsePrView, prBlockers, sameIntegrationTarget, type PullRequestState } from '../../src/superagent/host/gh.ts'
+import { buildPrBody, confirmedMergeActor, GhClient, normalizeChecks, parseGitHubRemote, parsePrView, prBlockers, sameIntegrationTarget, type PullRequestState } from '../../src/superagent/host/gh.ts'
 import type { EvalRecord, ReviewRecord, TicketRecord } from '../../src/superagent/host/schema.ts'
 
 describe('parseGitHubRemote', () => {
@@ -171,4 +171,12 @@ describe('buildPrBody', () => {
     expect(body).toContain('缺少代码审核记录')
     expect(body).toContain('暂无 Eval 记录')
   })
+})
+
+it('accepts a merge actor only from a confirmed, exact GitHub PR and merge commit',()=>{
+  const head='a'.repeat(40),merge='b'.repeat(40),remote={host:'github.com',owner:'acme',repo:'demo'}
+  const parsed=parsePrView(JSON.stringify({number:12,url:'https://github.com/acme/demo/pull/12',state:'MERGED',isCrossRepository:false,headRefName:'sa/demo',headRefOid:head,baseRefName:'main',baseRefOid:'c'.repeat(40),mergeCommit:{oid:merge},mergedBy:{login:'fixture-merger'}}))
+  const expected={number:12,branch:'sa/demo',head,base:'main',mergeCommit:merge}
+  expect(confirmedMergeActor(parsed,remote,expected)).toBe('fixture-merger')
+  for(const patch of [{state:'OPEN'},{mergeCommit:'d'.repeat(40)},{headRefOid:'d'.repeat(40)},{url:'https://github.com/acme/other/pull/12'},{mergedBy:undefined},{mergedBy:'untrusted actor'}])expect(confirmedMergeActor({...parsed,...patch} as PullRequestState,remote,expected)).toBeUndefined()
 })

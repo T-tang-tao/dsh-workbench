@@ -103,6 +103,15 @@ const pullRequestSchema = z.object({
   createdAt: z.string(),
   mergedAt: z.string().optional(),
   mergeCommit: z.string().optional(),
+  createdSourceCommit: z.string().optional(),
+  createdBaseCommit: z.string().optional(),
+  createdReviewId: z.string().optional(),
+  createdReviewAssignmentId: z.string().optional(),
+  mergedSourceCommit: z.string().optional(),
+  mergedBaseCommit: z.string().optional(),
+  mergedReviewId: z.string().optional(),
+  mergedReviewAssignmentId: z.string().optional(),
+  mergedBy: z.string().optional(),
 })
 
 export const ticketSchema = z.object({

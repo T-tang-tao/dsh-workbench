@@ -111,6 +111,7 @@ class FakeGh implements GhPort {
   created: { title: string; body: string; base: string; head: string }[] = []
   merged: number[] = []
   availableCalls = 0
+  failMergedReadback = false
 
   constructor(private pr: PullRequestState) {}
 
@@ -126,13 +127,13 @@ class FakeGh implements GhPort {
 
   setPr(pr: PullRequestState): void { this.pr = pr }
 
-  async viewPr(): Promise<PullRequestState> { return this.pr }
+  async viewPr(): Promise<PullRequestState> { if(this.failMergedReadback&&this.pr.state==='MERGED')throw new Error('readback unavailable');return this.pr }
 
   async findPr(): Promise<PullRequestState | undefined> { return this.pr }
 
   async mergePr(_cwd: string, number: number): Promise<string> {
     this.merged.push(number)
-    this.pr = { ...this.pr, state: 'MERGED' }
+    this.pr = { ...this.pr, state: 'MERGED', mergeCommit:this.pr.headRefOid, mergedBy:'fixture-merger' }
     return this.pr.headRefOid ?? ''
   }
 }
@@ -249,7 +250,7 @@ describe('service PR workflow', () => {
     await service.grantMandate('SA-GIT', 'git:pr:sa/sa-git', 'once', 'tester')
     const created = await service.git('SA-GIT', 'pr', {}, SESSION)
     expect(created).toMatchObject({ status: 'created', number: 42, branch: 'sa/sa-git', base: 'main', repository: 'acme/demo' })
-    expect(ticket.pullRequest).toMatchObject({ number: 42, branch: 'sa/sa-git', base: 'main', state: 'OPEN' })
+    expect(ticket.pullRequest).toMatchObject({ number: 42, branch: 'sa/sa-git', base: 'main', state: 'OPEN', createdSourceCommit:git(root,['rev-parse','HEAD']),createdBaseCommit:git(root,['rev-parse','main']) })
     expect(events.some(item => item.type === 'git.pr-created')).toBe(true)
     expect(gh.created[0]).toMatchObject({ base: 'main', head: 'sa/sa-git' })
     expect(gh.created[0].title).toContain('SA-GIT')
@@ -352,7 +353,7 @@ describe('service PR workflow', () => {
     expect(merged.syncWarning).toBeUndefined()
     expect(String(merged.head)).toMatch(/^[0-9a-f]+$/)
     expect(gh.merged).toEqual([42])
-    expect(ticket.pullRequest).toMatchObject({ number: 42, state: 'MERGED' })
+    expect(ticket.pullRequest).toMatchObject({ number: 42, state: 'MERGED',createdSourceCommit:pr.headRefOid,createdBaseCommit:pr.baseRefOid,mergedSourceCommit:pr.headRefOid,mergedBaseCommit:pr.baseRefOid,mergedBy:'fixture-merger' })
     expect(ticket.pullRequest?.mergedAt).toBeTruthy()
     expect(ticket.pullRequest?.mergeCommit).toBeTruthy()
     expect(events.some(item => item.type === 'git.pr-merged')).toBe(true)
@@ -375,7 +376,7 @@ describe('service PR workflow', () => {
   })
 
   it('reports a merged PR even when the local base cannot be synced', async () => {
-    const gh = new FakeGh(cleanPr())
+    const gh = new FakeGh(cleanPr());gh.failMergedReadback=true
     const service = makeService(gh)
     await preparePushedBranch(service)
     gh.setPr(checkedPr())
@@ -388,6 +389,7 @@ describe('service PR workflow', () => {
     const merged = await service.git('SA-GIT', 'pr-merge', {}, SESSION)
     expect(merged).toMatchObject({ status: 'pr-merged', number: 42 })
     expect(merged.syncWarning).toMatch(/PR 已合并，但本地 main 未同步/)
-    expect(ticket.pullRequest).toMatchObject({ number: 42, state: 'MERGED' })
+    expect(ticket.pullRequest).toMatchObject({ number: 42, state: 'MERGED',mergedSourceCommit:expect.stringMatching(/^[a-f0-9]{40}$/),mergedBaseCommit:expect.stringMatching(/^[a-f0-9]{40}$/) })
+    expect(ticket.pullRequest?.mergedBy).toBeUndefined()
   })
 })

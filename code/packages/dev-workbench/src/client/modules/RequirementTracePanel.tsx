@@ -17,8 +17,8 @@ export function requirementTraceVersionLabel(row:RequirementTraceTicket,selected
   return '版本归属未核验'
 }
 
-export function RequirementTracePanel({store,projectId,requirementId,versions,onOpenTicket}:{store:WorkbenchStore;projectId:string;requirementId:string;versions:readonly RequirementVersion[];onOpenTicket:(id:string)=>void}){
-  const [open,setOpen]=useState(false)
+export function RequirementTracePanel({store,projectId,requirementId,versions,initiallyOpen=false,onOpenTicket}:{store:WorkbenchStore;projectId:string;requirementId:string;versions:readonly RequirementVersion[];initiallyOpen?:boolean;onOpenTicket:(id:string)=>void}){
+  const [open,setOpen]=useState(initiallyOpen)
   const [selected,setSelected]=useState('')
   const [page,setPage]=useState<RequirementDeliveryTrace>()
   const [cursor,setCursor]=useState<string>()
@@ -41,7 +41,7 @@ export function RequirementTracePanel({store,projectId,requirementId,versions,on
     return()=>{live=false}
   },[store,projectId,requirementId,open,cursor,attempt])
   function navigate(id:string){if(store.getSnapshot().filters.projectId!==projectId)return;onOpenTicket(id)}
-  return <details className="twb-req-version-tools" onToggle={event=>setOpen(event.currentTarget.open)}>
+  return <details className="twb-req-version-tools" open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary>交付追溯（任务、验收、正式测试、PR）</summary>
     {open&&<>
       <label>查看需求版本 <select aria-label="追溯需求版本" value={selected} onChange={event=>setSelected(event.target.value)}>{!versions.length&&<option value="">尚无版本记录</option>}{versions.map(row=><option key={row.requirementVersionId} value={row.requirementVersionId}>{row.requirementVersionId} · {VERSION_STATUS[row.status]||row.status}</option>)}</select></label>
@@ -56,6 +56,7 @@ export function RequirementTracePanel({store,projectId,requirementId,versions,on
         <p>任务验收（非所选版本独立证明）</p>{row.acceptance.map(ac=><div key={ac.acId}><code>{ac.acId}</code> {ac.text} · {ACCEPTANCE_STATUS_LABEL[ac.status]||ac.status}</div>)}
         <p>测试记录</p>{row.runs.length?row.runs.map((run,index)=><div key={`${run.reference}:${run.evalId??index}`}><code>{run.reference}</code> · {run.kind==='formal-task'?'正式测试任务':'任务关联运行'} · {RUN_STATUS[run.status]||run.status} · 版本归属未核验{run.acIds.length?` · ${run.acIds.join('、')}`:''}{run.sourceCommit&&<div>源码提交 <code>{run.sourceCommit}</code></div>}</div>):<p className="twb-muted">暂无测试记录</p>}
         <p>PR：{row.pullRequest?<>{row.pullRequest.url?<a href={row.pullRequest.url} target="_blank" rel="noreferrer noopener">#{row.pullRequest.number}</a>:<code>#{row.pullRequest.number}</code>} · {row.pullRequest.branch} → {row.pullRequest.base} · {PR_STATUS[row.pullRequest.state||'']||'状态未知'} · 版本归属未核验</>:'暂无记录'}</p>
+        {row.pullRequest&&<details className="twb-identity"><summary>PR 源码与合并证据</summary><p>创建时源提交 <code>{row.pullRequest.createdSourceCommit||'未记录'}</code></p><p>创建时基线 <code>{row.pullRequest.createdBaseCommit||'未记录'}</code></p>{row.pullRequest.state==='MERGED'&&<><p>合并时源提交 <code>{row.pullRequest.mergedSourceCommit||'未记录'}</code></p><p>合并时基线 <code>{row.pullRequest.mergedBaseCommit||'未记录'}</code></p><p>合并提交 <code>{row.pullRequest.mergeCommit||'未记录'}</code></p><p>GitHub 合并人：{row.pullRequest.mergedBy||'未核验'}</p></>}</details>}
       </article>)}<div className="twb-inline-actions"><button disabled={!previous.length} onClick={()=>{setCursor(previous.at(-1));setPrevious(rows=>rows.slice(0,-1))}}>上一页</button><button disabled={!page.nextCursor} onClick={()=>{setPrevious(rows=>[...rows,cursor]);setCursor(page.nextCursor)}}>下一页</button><button onClick={()=>{setPrevious([]);setCursor(undefined);setAttempt(v=>v+1)}}>刷新</button></div></>}
     </>}
   </details>

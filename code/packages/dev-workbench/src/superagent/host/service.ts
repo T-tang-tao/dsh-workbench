@@ -1,3 +1,4 @@
+import { confirmedMergeActor } from './gh.ts'
 import type { RequirementActivationEvent } from '../../shared/ports.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -3472,6 +3473,9 @@ export class SuperagentService {
             base: review.base,
             branch,
             state: 'OPEN',
+            createdSourceCommit: head,
+            ...(review.baseCommit ? {createdBaseCommit:review.baseCommit}:{}),
+            ...(codeReview?.result==='PASS'&&codeReview.commit===head ? {createdReviewId:codeReview.reviewId,createdReviewAssignmentId:codeReview.assignmentId}:{}),
             createdAt: new Date().toISOString(),
           },
           revision: current.revision + 1,
@@ -3525,6 +3529,10 @@ export class SuperagentService {
           throw error
         })
         await this.consumeGitMandate(authorization.mandate)
+        // Merge is already confirmed by REST. A failed readback cannot undo it or prove an actor.
+        const mergedState=await this.github.viewPr(executionRoot,pr.number,github).catch(()=>undefined)
+        const mergedBy=mergedState?confirmedMergeActor(mergedState,github,{number:pr.number,branch,head:currentHead,base,mergeCommit}):undefined
+        const mergedReview=this.latestCodeReview(ticketId)
         let syncWarning: string | undefined
         try {
           await syncBaseAfterMerge(executionRoot, base, input.remote ?? 'origin')
@@ -3540,6 +3548,10 @@ export class SuperagentService {
             base,
             branch,
             state: 'MERGED',
+            mergedSourceCommit: currentHead,
+            mergedBaseCommit: review.baseCommit,
+            ...(mergedReview?.result==='PASS'&&mergedReview.commit===currentHead ? {mergedReviewId:mergedReview.reviewId,mergedReviewAssignmentId:mergedReview.assignmentId}:{}),
+            mergedBy,
             mergedAt: new Date().toISOString(),
             ...(mergeCommit ? { mergeCommit } : {}),
           },

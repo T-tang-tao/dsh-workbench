@@ -392,6 +392,17 @@ export interface PullRequestView {
   createdAt: string
   mergedAt?: string
   mergeCommit?: string
+  /** Immutable reviewed source/base facts; legacy PRs may omit them. */
+  createdSourceCommit?: string
+  createdBaseCommit?: string
+  createdReviewId?: string
+  createdReviewAssignmentId?: string
+  mergedSourceCommit?: string
+  mergedBaseCommit?: string
+  mergedReviewId?: string
+  mergedReviewAssignmentId?: string
+  /** GitHub-confirmed actor; absent when post-merge verification was unavailable. */
+  mergedBy?: string
 }
 
 export interface AssignmentView {
