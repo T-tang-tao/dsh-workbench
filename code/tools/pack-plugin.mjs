@@ -38,4 +38,19 @@ async function pack(target) {
   }
 }
 
-for (const target of targets) await pack(target)
+/** Pack is a delivery operation, not a copy of whichever lib/ artifacts happen
+ * to be present. Typecheck regenerates host/Remote but does not rebuild the
+ * browser bundle. Always run the full build before any package is assembled. */
+export function buildCurrentSource(run = spawnSync) {
+  const packageOptions = process.argv.slice(2).filter(arg => arg.startsWith('--package='))
+  const result = run(process.execPath, [join(root, 'scripts/build.mjs'), ...packageOptions], { cwd: root, stdio: 'inherit' })
+  if (result.error) throw result.error
+  if (result.status !== 0) throw new Error(`Full build before packaging failed (exit ${result.status ?? 'unknown'})`)
+}
+
+export async function packCurrentSource(build = buildCurrentSource, packOne = pack) {
+  build()
+  for (const target of targets) await packOne(target)
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) await packCurrentSource()
