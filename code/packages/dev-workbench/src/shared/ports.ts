@@ -1,4 +1,5 @@
 import type { SourceRevision } from './source-revision.js'
+import type { RequirementDeliveryTrace } from '../superagent/shared/requirement-trace.ts'
 /** Internal port types shared by TestWorkbench and SuperAgent inside one plugin. */
 import type { CapabilityView, ProjectOption } from '../superagent/shared/api.ts'
 import type { ProjectContextRequest, ProjectContextView, ReleasesView } from './api.ts'
@@ -215,6 +216,7 @@ export interface SuperagentExecutionPort {
 /** Read-only SuperAgent surface; consumers cannot mutate Ticket, Assignment or Session state. */
 export interface RawSuperagent {
   tickets(): LegacyTicketSnapshot[]
+  requirementTrace?(projectId:string,projectRoot:string,requirementId:string,cursor?:string,limit?:number):RequirementDeliveryTrace
 }
 
 /** A linked Project the main control may read; missing links are reported separately. */

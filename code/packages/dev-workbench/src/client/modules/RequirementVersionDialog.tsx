@@ -10,6 +10,7 @@ import type {
 } from '../../shared/api.js'
 import type { WorkbenchStore } from '../store.js'
 import { errorText, value } from '../api.js'
+import { RequirementTracePanel } from './RequirementTracePanel.js'
 import { Badge, Field, dialogKeys, formatTime, useDialogFocus } from '../ui.js'
 
 export interface RequirementVersionApprovalDraft {
@@ -26,6 +27,7 @@ export interface RequirementVersionDocGate {
 export interface RequirementVersionDialogViewProps {
   requirementId: string
   requirementTitle: string
+  tracePanel?: React.ReactNode
   list?: RequirementVersionListResult
   loading?: boolean
   preflight?: RequirementVersionActivationPreflightResult
@@ -226,12 +228,13 @@ export function RequirementVersionDialogView(props: RequirementVersionDialogView
         </div>
       </section>}
 
+      {props.tracePanel}
       <div className="twb-project-actions"><button onClick={close}>关闭</button></div>
     </div>
   </div>
 }
 
-export function RequirementVersionDialog({ store, projectId, requirement, onClose, onRefine, docGate, onOpenDocs }: {
+export function RequirementVersionDialog({ store, projectId, requirement, onClose, onRefine, docGate, onOpenDocs, onOpenTicket }: {
   store: WorkbenchStore
   projectId: string
   requirement: RequirementRow
@@ -239,6 +242,7 @@ export function RequirementVersionDialog({ store, projectId, requirement, onClos
   docGate?: RequirementVersionDocGate
   onOpenDocs?: () => void
   onRefine?: () => void
+  onOpenTicket?: (ticketId:string)=>void
 }) {
   const [list, setList] = useState<RequirementVersionListResult>()
   const [preflight, setPreflight] = useState<RequirementVersionActivationPreflightResult>()
@@ -324,6 +328,7 @@ export function RequirementVersionDialog({ store, projectId, requirement, onClos
   return <RequirementVersionDialogView
     requirementId={requirement.id}
     requirementTitle={requirement.title}
+    tracePanel={onOpenTicket&&<RequirementTracePanel key={`${projectId}:${requirement.id}`} store={store} projectId={projectId} requirementId={requirement.id} versions={list?.versions||[]} onOpenTicket={onOpenTicket}/>}
     onRefine={onRefine}
     docGate={docGate}
     onOpenDocs={onOpenDocs}

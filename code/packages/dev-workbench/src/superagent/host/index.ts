@@ -1,4 +1,5 @@
 import type { RequirementActivationReceiverPort } from '../../shared/ports.ts'
+import { buildRequirementTrace } from './requirement-trace.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -178,6 +179,10 @@ export class Superagent extends TypertRemoteService {
     this.domain = await this.ctx.storageDomain.open(superagentDomain)
     this.store = new Store(this.domain, ticketId => this.service?.noteChange(ticketId))
     internalRegistry.set<RawSuperagent>('superagent-read', {
+      requirementTrace: (projectId,projectRoot,requirementId,cursor,limit) => {
+        if (!this.store) throw new Error('SuperAgent trace storage unavailable')
+        return buildRequirementTrace({projectId,projectRoot,requirementId,cursor,limit,tickets:this.store.tickets(),evalsFor:id=>this.store!.evals(id),deliverablesFor:id=>this.store!.deliverables(id)})
+      },
       tickets: () => (this.store?.tickets() ?? []).map(ticket => ({
         ticketId: ticket.ticketId,
         projectId: ticket.projectId,

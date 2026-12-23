@@ -1,3 +1,4 @@
+import type { RequirementDeliveryTrace } from '../superagent/shared/requirement-trace.js'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { LegacyPlanProjection } from '../work/legacy-plan-adapter.js'
 import type { Plan, PlanCreateRequest, PlanTransitionRequest, ProjectWorksListRequest, Run, RunPage, RunPageRequest, RunCreateRequest, RunCreateResult, RunEvidenceAppendRequest, RunContextConfirmRequest, RunUpdateRequest, AgentRunStartRequest, TestRunStartRequest, Step, StepAcceptRequest, StepCreateRequest, StepTransitionRequest, StepUpdateRequest, Artifact, ArtifactCreateRequest, ArtifactVersionAppendRequest, ArtifactDecision, ArtifactPromotion, ArtifactSubmitRequest, ArtifactDecisionStartReviewRequest, ArtifactDecisionResolveRequest, ArtifactPromotionRequest, Work, WorkArchiveRequest, WorkCompletionGate, WorkCreateRequest, WorkCreateResult, WorkDeleteRequest, WorkDeleteResult, WorkListRequest, WorkPage, WorkPageRequest, WorkProjectLinkCreateRequest, WorkProjectUnlinkRequest, WorkRestoreRequest, WorkTicketLink, WorkTransitionRequest, WorkUpdateRequest } from '../shared/api.js'
@@ -124,6 +125,7 @@ export interface WorkbenchRemote {
   setReleaseStatus(request: ReleaseStatusWrite): Promise<RemoteResult<ReleasesView>>
   requirementVersionGet(request: RequirementVersionGetRequest): Promise<RemoteResult<RequirementVersionGetResult>>
   requirementVersionList(request: RequirementVersionListRequest): Promise<RemoteResult<RequirementVersionListResult>>
+  requirementDeliveryTrace(projectId:string,requirementId:string,cursor?:string,limit?:number):Promise<RemoteResult<RequirementDeliveryTrace>>
   requirementVersionCreateDraft(request: RequirementVersionCreateDraftRequest): Promise<RemoteResult<RequirementVersionCreateDraftResult>>
   requirementVersionCompare(request: RequirementVersionCompareRequest): Promise<RemoteResult<RequirementVersionCompareResult>>
   requirementVersionRestoreAsDraft(request: RequirementVersionRestoreAsDraftRequest): Promise<RemoteResult<RequirementVersionRestoreAsDraftResult>>

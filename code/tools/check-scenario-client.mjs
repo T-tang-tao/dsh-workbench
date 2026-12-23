@@ -22,6 +22,7 @@ const byOwner = {
     "modules/RequirementForm.tsx",
     "modules/RequirementIntakeDialog.tsx",
     "modules/RequirementVersionDialog.tsx",
+    "modules/RequirementTracePanel.tsx",
     "modules/Requirements.tsx",
     "requirementTasks.ts"
   ],

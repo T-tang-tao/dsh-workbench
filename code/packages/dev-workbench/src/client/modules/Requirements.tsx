@@ -2,7 +2,7 @@ import React, { useId, useEffect, useMemo, useState } from 'react'
 import { Bot, Code, FileInput, FilePlus2, FilterX, FolderPlus, Link2, ListChecks, ListPlus, PanelLeftClose, PanelLeftOpen, ShieldCheck } from 'lucide-react'
 import type { ReleasePlanView, RequirementChange, RequirementRow, ReviewStatus } from '../../shared/api.js'
 import { continueRequirementTask } from '../requirementTasks.js'
-import { filterRequirements } from '../projections.js'
+import { filterRequirements, linkedFeedback } from '../projections.js'
 import { releaseStatusLabel } from '../release-model.js'
 import { releaseOwners } from '../release-association.js'
 import { RequirementForm, type RequirementFormInitial, requirementActivationDocGate } from './RequirementForm.js'
@@ -61,7 +61,7 @@ export function Requirements(props: ModuleProps) {
     {moduleDialog && <ModuleManageDialog modules={treeModules} requirements={items} onAgent={onAgent} onClose={() => setModuleDialog(false)} />}
     {batchDialog && <BatchRequirementDialog modules={treeModules} requirements={items} onAgent={onAgent} onClose={() => setBatchDialog(false)} />}
     {intakeOpen && <RequirementIntakeDialog onAgent={onAgent} onClose={() => setIntakeOpen(false)} />}
-    {versionRequirement && <RequirementVersionDialog store={store} projectId={state.filters.projectId} requirement={versionRequirement} docGate={activationDocGate} onOpenDocs={() => { setVersionRequirement(undefined); navigate('docs') }} onClose={() => setVersionRequirement(undefined)} onRefine={() => { const target = versionRequirement; setVersionRequirement(undefined); setForm({ mode: 'refine', moduleId: target.module || '', moduleIsNew: false, intent: target.title || target.id, risk: target.risk, source: target.source, requirementIds: [target.id] }) }} />}
+    {versionRequirement && <RequirementVersionDialog store={store} projectId={state.filters.projectId} requirement={versionRequirement} docGate={activationDocGate} onOpenTicket={ticketId=>{store.openAgentCenter(state.filters.projectId,ticketId);setVersionRequirement(undefined);navigate('agent-center')}} onOpenDocs={() => { setVersionRequirement(undefined); navigate('docs') }} onClose={() => setVersionRequirement(undefined)} onRefine={() => { const target = versionRequirement; setVersionRequirement(undefined); setForm({ mode: 'refine', moduleId: target.module || '', moduleIsNew: false, intent: target.title || target.id, risk: target.risk, source: target.source, requirementIds: [target.id] }) }} />}
   </div>
 }
 
@@ -98,6 +98,7 @@ function Requirement({ detailGroup, requirement: item, store, state, onAgent, na
         <p className="twb-muted">版本：{releaseConflict ? '版本冲突，需要人工清理' : release ? `${release.name}（${release.releaseId}，${releaseStatusLabel(release.status)}）` : releasesReady ? '未关联版本' : '版本待确认'}</p>
       </details><Source value={item.source} />
       <div className="twb-inline-actions"><button type="button" onClick={() => { store.setViewFilter('ui-design-assets', { query: item.id, status: 'requirement' }); navigate('ui-design-assets') }}>查看关联设计</button></div>
+      {linkedFeedback(state.assets?.feedback||[],item.id).length>0&&<><h3>来源反馈</h3><div className="twb-inline-actions">{linkedFeedback(state.assets?.feedback||[],item.id).map(row=><button type="button" key={row.id} onClick={()=>{store.setViewFilter('feedback',{query:row.id,module:'',status:'',priority:''});navigate('feedback')}}>{row.externalKey||row.id} · {row.title}</button>)}</div></>}
       <h3>验收标准</h3>{item.acceptanceCriteria.length ? <div className="twb-ac-list">{item.acceptanceCriteria.map(ac => <div key={ac.id}><span>{ac.text || '未填写验收内容'}</span><code>{ac.id}</code><small className={ac.caseIds.length ? 'twb-tone-blue' : 'twb-tone-amber'}>{ac.caseIds.length ? ac.caseIds.join('、') : '尚无关联用例'}</small></div>)}</div> : <p className="twb-muted">该需求尚未填写验收标准。</p>}
       <h3><Link2 size={15} />功能用例 · 自动化用例</h3>{functional.length ? <div className="twb-trace-list">{functional.map(test => <div className="twb-trace-row" key={test.caseId}><div><strong>{test.title}</strong><code>{test.caseId}</code><p className="twb-preserve">{test.steps || '未填写测试步骤'}</p><small>期望：{test.expected || '未填写验证期望'}</small><span className={`twb-badge ${test.reviewed ? 'twb-tone-blue' : 'twb-tone-amber'}`}>{test.reviewed ? '已评审' : '待评审'}</span></div><div>{renderAutomation(automationFor(test.caseId, test.automationCaseIds || []))}</div></div>)}</div> : <p className="twb-tone-amber">未映射功能用例</p>}
       {!!directIds.length && <><h3>关联的自动化用例</h3>{renderAutomation(directIds)}</>}

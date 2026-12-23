@@ -1,3 +1,4 @@
+import type { RequirementDeliveryTrace } from '../superagent/shared/requirement-trace.ts'
 import type { RequirementActivationReceiverPort } from '../shared/ports.ts'
 import { sourceRevisionSchema } from '../shared/source-revision.ts'
 import { resolveScenarioHandoffTarget } from '../scenarios/asset-handoff.ts'
@@ -2150,6 +2151,23 @@ export class TestWorkbench extends TypertRemoteService {
   async requirementVersionGet(request:RequirementVersionGetRequest):Promise<RequirementVersionGetResult>{
     assertAgentRemoteCall('requirementVersionGet',this.ctx)
     const raw=await this.payload<Record<string,unknown>>('requirement-versions',request.projectId,{action:'get',requirementId:request.requirementId,requirementVersionId:request.requirementVersionId},undefined,false);return requirementVersionResult<RequirementVersionGetResult>(raw,'get',request)}
+  @Remote('requirementDeliveryTrace')
+  async requirementDeliveryTrace(projectId:string,requirementId:string,cursor:string|undefined,limit:number|undefined,signal:AbortSignal):Promise<RequirementDeliveryTrace>{
+    assertAgentRemoteCall('requirementDeliveryTrace',this.ctx)
+    await this.ready()
+    const config=this.snapshot()
+    return this.projectOperation(config,projectId,async()=>{
+    const project=await this.query<ProjectView>('project',['--project',projectId],signal,{...config})
+    const assets=await this.query<AssetView>('assets',['--project',projectId],signal,{...config})
+    if(project.project.id!==projectId||assets.projectId!==projectId||assets.errors.length||!assets.requirements.some(row=>row.id===requirementId))throw errorOf(new Error('当前项目需求不存在或资产不可读'))
+    if(!internalRegistry.has('superagent-read'))throw errorOf(new Error('任务追溯服务未就绪'))
+    const port=internalRegistry.require<RawSuperagent>('superagent-read')
+    if(!port.requirementTrace)throw errorOf(new Error('任务追溯服务未就绪'))
+    signal.throwIfAborted()
+    if(workspaceIdentity(this.snapshot().workspaceRoot)!==workspaceIdentity(config.workspaceRoot))throw errorOf(new Error('项目工作区已发生变化'))
+    return port.requirementTrace(projectId,project.project.projectRoot,requirementId,cursor,limit)
+    })
+  }
   @Remote('requirementVersionList')
   async requirementVersionList(request:RequirementVersionListRequest):Promise<RequirementVersionListResult>{
     assertAgentRemoteCall('requirementVersionList',this.ctx)

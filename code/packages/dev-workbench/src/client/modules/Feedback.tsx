@@ -3,7 +3,7 @@ import { Bot, FilterX, Github, MessageSquarePlus, X } from 'lucide-react'
 import type { FeedbackRow, IssuesMode, IssuesSyncView, ModuleRow } from '../../shared/api.js'
 import { errorText, value } from '../api.js'
 import { requirementTask } from '../requirementTasks.js'
-import { matchesModule } from '../projections.js'
+import { filterFeedback, githubIssueUrl } from '../projections.js'
 import { ModuleSelect } from './ModuleSelect.js'
 import { Badge, Empty, Field, Filters, Loading, Pagination, Priority, SEVERITY_LABELS, Source, dialogKeys, distinct, useAnchorReveal, useDialogFocus, type ModuleProps } from '../ui.js'
 
@@ -23,20 +23,7 @@ function statusLabel(value: string): string {
   return STATUS_OPTIONS.find(item => item.value === current)?.label || value || '未填写'
 }
 
-function filterFeedback(items: readonly FeedbackRow[], query: string, module: string, status: string, priority: string): FeedbackRow[] {
-  return items.filter(item => {
-    if (module && !matchesModule(item.module, module)) return false
-    if (status && normalizeStatus(item.status) !== status) return false
-    if (priority && item.severity !== priority) return false
-    if (query) {
-      const haystack = `${item.id} ${item.title} ${item.description}`.toLowerCase()
-      if (!haystack.includes(query.toLowerCase())) return false
-    }
-    return true
-  })
-}
-
-export function Feedback({ store, state, onAgent }: ModuleProps) {
+export function Feedback({ store, state, onAgent, navigate }: ModuleProps) {
   const detailGroup = useId()
   useEffect(() => { void store.loadAssets() }, [store, state.filters.projectId])
   const filter = store.viewFilter('feedback')
@@ -44,7 +31,7 @@ export function Feedback({ store, state, onAgent }: ModuleProps) {
   const anchor = useAnchorReveal<HTMLDivElement>(filter.query, !!state.assets)
   const items = state.assets?.feedback || []
   const modules = state.assets?.modules || []
-  const filtered = useMemo(() => filterFeedback(items, filter.query, filter.module, filter.status, filter.priority), [items, filter.query, filter.module, filter.status, filter.priority])
+  const filtered = useMemo(() => filterFeedback(items, filter), [items, filter.query, filter.module, filter.status, filter.priority])
   const [offset, setOffset] = useState(0)
   useEffect(() => { setOffset(0) }, [filter.query, filter.module, filter.status, filter.priority, state.filters.projectId])
   const rows = filtered.slice(offset, offset + 30)
@@ -55,7 +42,7 @@ export function Feedback({ store, state, onAgent }: ModuleProps) {
     </div>
     <Filters filter={filter} onChange={patch => store.setViewFilter('feedback', patch)} modules={modules.map(row => row.id)} priorities={distinct(items.map(item => item.severity)).map(value => ({ value, label: SEVERITY_LABELS[value.trim().toLowerCase()] || value }))} statuses={STATUS_OPTIONS.map(item => ({ value: item.value, label: item.label }))} />
     {/* 空态分两种：真没有问题才给「记录第一条问题」；筛选后为空给出清空筛选的动作，与提示文案一致。 */}
-    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配问题' : '尚无问题'} action={items.length ? <button onClick={() => store.setViewFilter('feedback', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录第一条问题</button>}><p>{items.length ? '清空筛选条件查看全部问题。' : '记录问题、痛点或改进建议。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <FeedbackItem key={item.id} item={item} detailGroup={detailGroup} modules={state.assets?.modules || []} onAgent={onAgent} onUpdateStatus={(status, linkedRequirementId) => store.updateFeedbackStatus(item.id, status, linkedRequirementId)} onNotify={text => store.notify(text)} />)}</div>}
+    {!state.assets && state.loading.includes('assets') ? <Loading /> : !rows.length ? <Empty title={items.length ? '当前筛选没有匹配问题' : '尚无问题'} action={items.length ? <button onClick={() => store.setViewFilter('feedback', { query: '', module: '', status: '', priority: '' })}><FilterX size={15} />清空筛选条件</button> : <button onClick={() => setFormOpen(true)}><MessageSquarePlus size={15} />记录第一条问题</button>}><p>{items.length ? '清空筛选条件查看全部问题。' : '记录问题、痛点或改进建议。'}</p></Empty> : <div className="twb-object-list" ref={anchor}>{rows.map(item => <FeedbackItem key={item.id} item={item} detailGroup={detailGroup} modules={state.assets?.modules || []} onAgent={onAgent} onUpdateStatus={(status, linkedRequirementId) => store.updateFeedbackStatus(item.id, status, linkedRequirementId)} onNotify={text => store.notify(text)} onOpenRequirement={state.assets?.requirements.some(row=>row.id===item.linkedRequirementId) ? () => { store.setViewFilter('requirements', { query: item.linkedRequirementId, module: '', status: '', priority: '', lifecycle: '' }); navigate('requirements') } : undefined} />)}</div>}
     {!!filtered.length && <Pagination offset={offset} count={rows.length} total={filtered.length} limit={30} onChange={setOffset} />}
     <GitHubIssues key={state.filters.projectId} projectId={state.filters.projectId} store={store} />
     {formOpen && <FeedbackForm modules={modules} onClose={() => setFormOpen(false)} onSubmit={async draft => { const saved = await store.createFeedback(draft); if (saved) setFormOpen(false) }} />}
@@ -170,7 +157,8 @@ function GitHubIssues({ projectId, store }: { projectId: string; store: ModulePr
   </details>
 }
 
-function FeedbackItem({ detailGroup, item, modules, onAgent, onUpdateStatus, onNotify }: { detailGroup?: string; item: FeedbackRow; modules: readonly ModuleRow[]; onAgent: ModuleProps['onAgent']; onUpdateStatus: (status: string, linkedRequirementId?: string) => Promise<boolean>; onNotify: (notice: string) => void }) {
+function FeedbackItem({ detailGroup, item, modules, onAgent, onUpdateStatus, onNotify, onOpenRequirement }: { detailGroup?: string; item: FeedbackRow; modules: readonly ModuleRow[]; onAgent: ModuleProps['onAgent']; onUpdateStatus: (status: string, linkedRequirementId?: string) => Promise<boolean>; onNotify: (notice: string) => void; onOpenRequirement?: () => void }) {
+  const issueUrl=githubIssueUrl(item.externalKey)
   const status = normalizeStatus(item.status)
   const converted = status === 'converted'
   const canConvert = status === 'open' && !item.linkedRequirementId
@@ -188,7 +176,8 @@ function FeedbackItem({ detailGroup, item, modules, onAgent, onUpdateStatus, onN
     <div className="twb-object-body">
       <p className="twb-preserve">{item.description || '未填写问题描述。'}</p><details className="twb-identity"><summary>问题信息</summary><code>{item.id}</code></details>
       <Source value={item.source} />
-      {item.linkedRequirementId && <p className="twb-tone-blue">已转需求：<code>{item.linkedRequirementId}</code></p>}
+      {item.externalKey&&<p>外部 Issue：{issueUrl?<a href={issueUrl} target="_blank" rel="noreferrer noopener">{item.externalKey}</a>:<code>{item.externalKey}</code>}</p>}
+      {item.linkedRequirementId && <p className="twb-tone-blue">已转需求：{onOpenRequirement?<button type="button" onClick={onOpenRequirement}>{item.linkedRequirementId}</button>:<><code>{item.linkedRequirementId}</code><small>（当前项目未找到对应需求）</small></>}</p>}
       <div className="twb-object-actions">
         <select aria-label={`选择问题 ${item.id} 的新状态`} disabled={updating} value={pending || status} onChange={event => setPendingStatus(event.target.value)}>{STATUS_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{pending === 'converted' && <input aria-label={`问题 ${item.id} 关联需求编号`} aria-invalid={missingRequirement || undefined} value={linked} placeholder="关联需求编号，例如 DEMO_SHOP-ORDERS-001" onChange={event => setLinked(event.target.value)} />}{pending && <><button className="twb-primary" disabled={updating || missingRequirement} aria-label={`保存问题 ${item.id} 状态`} onClick={() => { void update(pending) }}>保存状态</button><button disabled={updating} aria-label={`取消问题 ${item.id} 状态修改`} onClick={() => setPendingStatus('')}>取消</button></>}{missingRequirement && <span className="twb-tone-amber" role="alert">标记「已转需求」前请填写关联需求编号。</span>}{updating && <span role="status">正在保存…</span>}
         {canConvert && <button className="twb-primary" onClick={() => onAgent(requirementTask({

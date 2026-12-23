@@ -1,4 +1,4 @@
-import type { DefectRow, FunctionalCase, RequirementRow } from '../shared/api.js'
+import type { DefectRow, FeedbackRow, FunctionalCase, RequirementRow } from '../shared/api.js'
 import type { ViewFilter } from './store.js'
 
 export function matchesQuery(values: readonly unknown[], query: string): boolean { return !query.trim() || values.join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) }
@@ -14,7 +14,9 @@ export function requirementCoverage(requirement: RequirementRow): { linked: bool
 /** 生命周期分桶：只有草稿与基线是本工作台动作产生的两个状态，其余归到「其他状态」。 */
 export function lifecycleOf(status: string): string { const value = (status || 'draft').toLowerCase(); return value === 'active' || value === 'draft' ? value : 'other' }
 export function filterRequirements(items: readonly RequirementRow[], filter: ViewFilter): RequirementRow[] {
+  const exact = filter.query.trim() && items.some(item => item.id === filter.query.trim())
   return items.filter(item => {
+    if (exact && item.id !== filter.query.trim()) return false
     if (!matchesQuery([item.id, item.title, item.description, item.caseIds.join(' ')], filter.query)) return false
     if (filter.module && !matchesModule(item.module, filter.module)) return false
     if (filter.priority && filter.priority !== item.risk) return false
@@ -70,4 +72,26 @@ export function parseCaseProgressFromLogs(text: string, totalCases: number): Cas
   }
   const completed = success + fail + error + skipped + passFlaky
   return { completed, total: totalCases, success, fail, error, skipped, passFlaky }
+}
+
+/** Exact provenance IDs are also searchable; navigation never falls behind partial-ID matches. */
+export function filterFeedback(items: readonly FeedbackRow[], filter: ViewFilter): FeedbackRow[] {
+  const query=filter.query.trim().toLowerCase()
+  const isExact=(item:FeedbackRow)=>[item.id,item.externalKey,item.linkedRequirementId].some(value=>value?.toLowerCase()===query)
+  const exact=!!query&&items.some(isExact)
+  return items.filter(item=>(!filter.module||matchesModule(item.module,filter.module))
+    &&(!filter.status||(item.status==='analyzing'?'open':item.status)===filter.status)
+    &&(!filter.priority||item.severity===filter.priority)
+    &&(!query||(exact?isExact(item):matchesQuery([item.id,item.title,item.description,item.externalKey,item.linkedRequirementId],query))))
+}
+
+export function linkedFeedback(items:readonly FeedbackRow[],requirementId:string):FeedbackRow[]{
+  return items.filter(item=>!!requirementId&&item.linkedRequirementId===requirementId)
+}
+
+/** Only a canonical persisted GitHub key can yield an outside link. */
+export function githubIssueUrl(externalKey:string|undefined):string|undefined{
+  const matched=/^github:([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)#([1-9][0-9]*)$/.exec(externalKey||'')
+  if(!matched||matched[0]!==externalKey||['.','..'].includes(matched[1])||['.','..'].includes(matched[2]))return undefined
+  return `https://github.com/${matched[1]}/${matched[2]}/issues/${matched[3]}`
 }
